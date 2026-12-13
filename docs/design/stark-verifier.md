@@ -16,8 +16,8 @@ first three values are carried forward from earlier measurements.
 | `sphincs` plain | 88,565 (over) | ≤ 58,850 |
 | `hash2` | 19,217 (passed) | ≤ 19,898 |
 | Held-out Merkle layer, gas per turn | 333.2 (passed) | ≤ 338 |
-| `Fr255TornadoVerifier.verify` (`p27_b12_q17`) | 947,081 gas, 21,190 B (passed, full Runs proved) | ≤ 1,076,939 |
-| `Goldilocks3TornadoVerifier.verify` (`p28_b12_q17`) | 2,107,254 gas, 23,260 B (passed, full Runs proved) | ≤ 2,289,962 |
+| `Fr255TornadoVerifier.verify` (`p27_b12_q17`) | 926,389 gas, 21,172 B (passed, full Runs proved) | ≤ 1,076,939 |
+| `Goldilocks3TornadoVerifier.verify` (`p28_b12_q17`) | 2,076,677 gas, 22,400 B (passed, full Runs proved) | ≤ 2,289,962 |
 | `Fr255VmVerifier.verifyVm` (`p27_b12_q17`) | not built | 1,576,362 or less |
 
 The first three have source proofs. For plain `sphincs`, see
@@ -36,7 +36,7 @@ floor is 1,701,130 for withdraw and 1,702,310 for direct verify.
 These measures have different scopes. The Tornado rows report direct
 revm execution of production Rust bytecode for configured entries.
 Both have full source-to-runtime `Runs` proofs, fit EIP-170 and
-meet the gas limits. See [e-7e](#e-7e--packed-copies-word-ranges-and-literal-reuse)
+meet the gas limits. See [e-7f](#e-7f--loop-layouts-shared-countdowns-and-deep-operands)
 for the exact configurations, fixture scope and proof commands.
 
 <!-- Archived M31 rows at b297a16 under experimental/stwo-m31/
@@ -9600,4 +9600,298 @@ suite ran separately as described above.
 
 `git diff 20394f7 HEAD -- formal/Adder/{Lang,Plain,Evm,Check}.lean`
 is empty. `git grep -En '\b(axiom|sorry|native_decide)\b' HEAD --
+'formal/Adder/*.lean'` found no matches.
+
+## e-7f — Loop layouts, shared countdowns and deep operands
+
+**Watchdog** — zero kills, zero manual stops, no 12 GB retry.
+The highest process RSS was 5,231 MiB during the align PG28 proof,
+the largest command group reached 8,900 MiB during `make check`,
+and concurrent watched jobs peaked at 10,362 MiB. These are sampled
+maxima from columns 7, 9 and 11 of `/tmp/adder-dx/e7f/runs.txt`.
+The log includes a rejected operand layout, a draft Rust test compile
+error, proof driver corrections and intentional generator exits.
+
+| Entry | e-7e gas / B | e-7f proved gas / B | Gas saved | Below direct solc | Above e-7f target | EIP-170 spare B |
+|---|---:|---:|---:|---:|---:|---:|
+| F27 | 947,081 / 21,190 | 926,389 / 21,172 | 20,692 | 131,060 | 66,389 | 3,404 |
+| PG28 | 2,107,254 / 23,260 | 2,076,677 / 22,400 | 30,577 | 196,302 | 226,677 | 2,176 |
+
+Both builds beat the Foundry limits and the direct solc execution
+baselines of 1,057,449 and 2,272,979. Both missed this stage's goals
+of 860,000 and 1,850,000. The table uses reverse for F27 and both for
+PG28. These are measured results for one configured successful call
+each, with the same scope as e-7e.
+
+### Loop scheduling and the checker
+
+The production backend already counts down and tests the remaining
+count at the bottom of the loop. The first opportunity was a second
+subtraction for a descending index. Three new switches default to off.
+
+* `--fuse-count 1` uses the next count for a straight turn's
+  `remaining - 1` index. A single `PUSH0 NOT ADD` feeds both uses.
+  The scheduler drops the old count's rename when it has no remaining
+  reader. The rewrite excludes branched turns and an index exported as
+  a body output. For F27 body 67 this saves 13 gas on each of 1,071
+  turns. The initial version kept a useless `DUP1 POP` and measured
+  931,744 gas and 21,174 B. Removing that pair saved a further 5,355 gas.
+* `--align-turns 1` tries pairwise exchanges among the top three active
+  slots of a leaf loop with 2–12 slots. It replays the turn and accepts
+  only a lower local gas price. It preserves the opaque stack prefix and
+  parked slots. Setup and exit costs can increase, and a minimum among
+  these layouts may still require swaps.
+* `--deep-operands 1` retries failed operand placement when spilling is
+  enabled. For 1–8 operands, it targets at most `17 - arity` stack slots
+  before pushes, spills non-operands and retries the ordinary reload
+  path. This fixes the depth-16 refusal with depth-one frames and both
+  algebra options. The proof checks the actual stores, reloads and stack
+  operations.
+
+The checker change is confined to `exactIs`. A predecessor tag for
+slot k matches a subtraction node only when both inputs precede it
+and denote the corresponding variable and literal one, in that order.
+`exactIs_sound` uses the positive-count invariant to justify subtraction
+in the word model. `Adder.FactsTest` checks a positive case and rejects
+five mutations covering the wrong slot, step, argument order, opcode
+and a forward reference. `#print axioms exactIs_sound` reports only
+`[propext, Quot.sound]`.
+
+### Production measurements
+
+The baseline profiles ran first. Commands below use the private
+fixture directory and scratch watchdog. `trial.sh` runs
+`target/release/adder lean out/$k.graph "$dir" "$k"` with
+`--shapes 0 --beam 4 --again 0 --moves 3 --places 16 --turn-jumps 1 --hot 1`
+plus `--swap 2 --literal-turns 1` for F27 or `--swap 6` for PG28.
+It runs `evmrun split`, `prof`, `trace` and `ruby hot.rb` for each
+successful build. PG28 uses the same annotated sources and depth-one
+frame plan as e-7e. The re-export of `HotPG` matched the input graph.
+
+```sh
+export R=$PWD D=/tmp/adder-dx/e7f S=$PWD/.context/heldout/stark128
+export H=$S/e7f C=$S/e7e/pinned P=$S/e7e E=$S/e6e O=$S/e6d W=$D/watch.pl
+export A=$R/target/release/adder V=$R/target/release/evmrun
+export LEAN_NUM_THREADS=3 CHECK_JOBS=2 RERUN_JOBS=4
+cd "$H"
+for k in F27 PG28; do
+  perl "$W" base$k bash -ec 'n=$1
+    "$V" prof base/$n.hex "cd:$(cat base/$n.txt)"
+    "$V" split base/$n.hex 0 1 in:base/$n.txt
+    "$V" trace base/$n.hex "$(cat base/$n.txt)" >base/$n.trace
+    ruby hot.rb $n base base/$n.trace' -- "$k"
+done
+(. ./tools.sh; build HotPG; watch graphHot "$L" --run ExportHot.lean
+ cmp "$D/xgraphHot.log" out/PG28.graph)
+KEYS='F27 PG28' bash trial.sh align --stride-bounds 1 --pin 1 --align-turns 1
+KEYS=F27 bash trial.sh reverse --stride-bounds 1 --pin 1 --align-turns 1 --fuse-count 1
+KEYS=PG28 bash trial.sh dual --stride-bounds 1 --pin 1 --lanes 1 --lazy-mod 1
+KEYS=PG28 bash trial.sh room --stride-bounds 1 --pin 1 --lanes 1 --lazy-mod 1 --deep-operands 1
+KEYS=PG28 bash trial.sh both --stride-bounds 1 --pin 1 --lanes 1 --lazy-mod 1 --deep-operands 1 --align-turns 1
+```
+
+| Single successful call | F27 gas / B | PG28 gas / B |
+|---|---:|---:|
+| e-7e baseline | 947,081 / 21,190 | 2,107,254 / 23,260 |
+| align | 940,312 / 21,177 | 2,093,725 / 23,235 |
+| reverse | 926,389 / 21,172 | — |
+| dual | — | layout refused |
+| room | — | 2,090,206 / 22,425 |
+| both | — | 2,076,677 / 22,400 |
+
+Alignment alone saved 6,769 and 13,529 gas respectively. The fused
+count saved another 13,923 on F27. On PG28, the combination of operand
+retry and the two algebra options saved 17,048 gas relative to e-7e.
+The retry enables that build, so this measurement cannot isolate a gas
+saving from spilling alone.
+
+### Trace attribution
+
+The tables use execution gas. The split categories sum to the direct
+frame total. Stack shuffling and JUMPI counts from `prof` overlap
+those categories.
+
+| Category | F27 base | reverse | PG28 base | align | both |
+|---|---:|---:|---:|---:|---:|
+| Computing | 329,394 | 326,181 | 791,830 | 791,830 | 782,816 |
+| Needed copies | 256,706 | 253,493 | 656,764 | 656,764 | 646,852 |
+| Other copies | 168,328 | 154,062 | 370,896 | 357,367 | 359,245 |
+| Branches and loops | 192,437 | 192,437 | 250,804 | 250,804 | 250,804 |
+| Calls | 216 | 216 | 36,960 | 36,960 | 36,960 |
+| Stack shuffling | 304,148 | 289,882 | 730,793 | 717,264 | 713,547 |
+| JUMPI executions | 12,321 | 12,321 | 15,986 | 15,986 | 15,986 |
+
+`hot.rb` assigns each PC to the innermost turn range and attributes
+helper execution to its caller. Visits count executions of the turn's
+entry JUMPDEST. Unchecked counts are static IR diagnostics from the
+address operand of each load and store.
+
+| Trace body | Visits per body | e-7e gas | reverse or align | PG28 both | Unchecked / total |
+|---|---:|---:|---:|---:|---:|
+| F27 67 | 1,071 | 99,892 | 85,969 | — | 1/1 |
+| F27 34, 38 each | 298 | 92,304 | 90,516 | — | 6/6 |
+| F27 60 | 247 | 76,517 | 75,035 | — | 6/6 |
+| F27 41 | 356 | 61,907 | 60,851 | — | 0/0 |
+| F27 56 | 307 | 53,051 | 52,151 | — | 0/0 |
+| F27 57 | 119 | 52,632 | 52,632 | — | 3/6 |
+| F27 54 | 136 | 35,224 | 35,224 | — | 2/3 |
+| PG28 103 | 1,088 | 278,817 | 278,817 | 278,817 | 1/1 |
+| PG28 96 | 119 | 154,139 | 154,139 | 137,836 | 4/5 |
+| PG28 18 | 192 | 125,772 | 125,772 | 127,500 | 0/1 |
+| PG28 78 | 136 | 93,313 | 93,313 | 93,313 | 1/2 |
+| PG28 54, 58, 62 each | 289 | 89,901 | 88,167 | 88,167 | 6/6 |
+| PG28 84 | 238 | 74,108 | 72,680 | 72,680 | 6/6 |
+| PG28 75 | 323 | 61,013 | 61,013 | 61,013 | 1/2 |
+| PG28 76 | 204 | 38,641 | 38,641 | 38,641 | 1/2 |
+| PG28 69 | 354 | 47,188 | 44,580 | 44,580 | 0/0 |
+
+PG28 body 103 remains the largest cost. The alternate layout saves
+16,303 gas in body 96 and costs 1,728 more in body 18. Unchecked
+coverage stayed fixed. For example, proving a counter below its trip
+count does not establish that an offset plus that counter fits a
+separately sized array. The remaining strided and offset accesses
+retain their guards. This stage does not carry a byte pointer, partially
+unroll dynamic loops, change the frame calling convention or defer
+reverts. The unchanged branch counts show how much of the original
+loop cost remains.
+
+### Other workloads
+
+`cd "$H" && perl "$W" comparators bash phase.sh` runs production
+`adder lean` with the PG28 both settings plus `--fuse-count 1`, then
+`evmrun diff` against each existing artifact on the same calls. These
+are measured means against the stored artifacts, so they include the
+effects of earlier optimizations as well. In particular the gain on
+`externalLinearK` was already present in e-7e. All compared outcomes
+agreed. The six-call sphincs sample differs from the bar workload.
+
+| Workload | Calls | Reverts | Stored gas / B | Trial gas / B |
+|---|---:|---:|---:|---:|
+| filter-pair | 1,064 | 0 | 19,077 / 503 | 18,905 / 502 |
+| odd-totals | 1,000 | 0 | 2,987 / 331 | 3,037 / 277 |
+| layer | 5,001 | 1 | 1,052 / 158 | 1,068 / 130 |
+| externalLinearK | 3,002 | 0 | 20,086 / 2,286 | 12,885 / 1,166 |
+| Goldilocks3 constraintsK | 153 | 0 | 189,922 / 18,789 | 136,300 / 12,553 |
+| Goldilocks3 oodsK | 53 | 51 | 409,871 / 30,092 | 297,760 / 20,450 |
+| sphincs plain | 6 | 0 | 88,520 / 5,459 | 89,804 / 5,562 |
+| math words | 5,000 | 0 | 233 / 96 | 242 / 99 |
+| math muldiv-plain | 5,000 | 719 | 359 / 147 | 355 / 147 |
+| math muldiv-plain small factors | 5,000 | 3 | 147 / 147 | 155 / 147 |
+| math muldiv-plain small divisor | 5,000 | 4,998 | 95 / 147 | 98 / 147 |
+
+The last two rows use the following commands from `$H`. These
+comparisons leave the repository artifacts unchanged and carry
+no new source proof claims for the trial bytes.
+
+```sh
+old="$R/examples/math/artifacts/muldiv-plain.hex"
+perl "$W" smallFactors "$V" diff "$old" more/muldiv-plain.hex 3 5000 aa9a0912 cap:0:1000000007 cap:1:1000000007
+perl "$W" smallDivisor "$V" diff "$old" more/muldiv-plain.hex 3 5000 aa9a0912 cap:2:4000000000
+```
+
+### Fixtures and proof replay
+
+The private `out` directory pairs reverse F27 with align PG28.
+`both/out` pairs the same F27 with the faster PG28. The selections
+use the same calldata, configurations and sharing annotations. The
+following commands use the retained private drivers under `$H`.
+
+```sh
+cd "$H"
+bash measure2.sh
+(cd room && perl "$W" suiteroom ruby pureSuite.rb)
+(cd both && perl "$W" suiteboth ruby pureSuite.rb)
+bash workF.sh
+bash workPG.sh
+(cd both && bash probe.sh && bash compose.sh &&
+  (. ./tools.sh; watch TamperPG28 "$L" -s 65536 --run TamperPG28.lean PG28) &&
+  bash early.sh && bash finish.sh)
+bash verifyall.sh
+```
+
+`measure2.sh` runs `ruby pureSuite.rb`, then `evmrun split`, `prof`,
+`stretches` and `trace`. The suite replays `cases.in` with
+`evmrun call` and checks status and exact bytes against the paired
+Solidity `revm.txt`. All three suite runs agreed.
+
+| Collection | Configured entries | Getters | Constructors | Unit calls | Total |
+|---|---:|---:|---:|---:|---:|
+| Fr255 v2 | 46 | 3 | 11 | 81 | 141/141 |
+| Goldilocks3 | 60 | 57 | 13 | 161 | 291/291 |
+
+These totals include companion artifacts. F24, F24s, G26 and G26s
+reuse the previous bytes and measured 1,007,906, 1,200,731, 2,441,981
+and 2,515,645 gas respectively. Only the F27 and PG28 configurations
+below are the subjects of the new end-to-end proofs.
+
+The scripts split the generated transition, graph and rewrite
+certificates into Lean modules. Private glue ties the checked
+first and later turns to the existing relocation proofs. The faster
+PG28 required new node numbers, spill offsets, history witnesses and
+graph mutants. An initial check failed at PC 15,986 with the previous
+spill layout. Updating the layout in the proof drivers let the same
+packed-copy rule apply. The inspection drivers deliberately return
+nonzero after printing their cuts. Neither those exits nor failed
+proof drafts are counted as successful modules.
+
+`verifyall.sh` runs `bash checkproof.sh` in both directories. It checks
+the two universal `Runs` statements in `FinalAudit.lean`, then runs
+`ruby audit.rb` and `ruby closure.rb`. The audit compares measured hex
+with both embedded byte literals, hashes decoded bytes and counts
+local imports. The closure check verifies freshness and the form of
+negative assertions. Times sum successful module checks from
+`$D/runs.txt`, excluding generator runs, failed attempts, cached
+source dependencies and the final cross-check. Counts include shared
+negative examples imported by the Card itself.
+
+| Configuration | Modules | `decide +kernel` | Negative checks | Sum s | Process / group MiB |
+|---|---:|---:|---:|---:|---:|
+| F27 reverse | 78 | 3,965 | 464 | 855.9 | 3,098 / 3,098 |
+| F27 reverse with tests | 83 | 4,171 | 670 | 860.9 | 3,098 / 3,098 |
+| PG28 align | 74 | 5,758 | 480 | 1,148.4 | 5,231 / 5,231 |
+| PG28 align with tests | 81 | 6,065 | 787 | 1,159.1 | 5,231 / 5,231 |
+| PG28 both | 74 | 5,755 | 480 | 1,142.5 | 5,195 / 5,195 |
+| PG28 both with tests | 81 | 6,097 | 822 | 1,153.4 | 5,195 / 5,195 |
+
+All listed negative checks passed. These are counts of checked
+examples, with shared cases across configurations. The five dedicated
+counter-rule mutations are separate. For the production compiler
+invocations, `reverseF27` took 14.9 s, `alignPG28` 86.2 s and
+`bothPG28` 85.9 s under watch.
+
+| Runtime | SHA-256 of decoded bytes |
+|---|---|
+| F27 reverse | `bd7c5e657441a141473fe296237ac53e317aca35bf233d685e27dfe2b77f61e8` |
+| PG28 align | `18da8915759c7599f7cd5fc7d6de76c13f5f38ec9f689fe6d85cc265b0f30861` |
+| PG28 both | `954d24d3b9c85dc80b6b52cb98d2418664740769f317cc7909e3ff4f5deb398a` |
+
+Both joint imports passed with the current build directories first
+on `LEAN_PATH`. An earlier attempt resolved an older F27 dependency
+and failed on a duplicate declaration. For every modeled call,
+`CardF27.verified` proves `Runs cd CardF27.runtime (Outcome.of (runF27 cd))`.
+`CardPG28.verified` proves the analogous result for `runG28`.
+Both `.verified` and `.runs` print only `[propext, Quot.sound]`.
+The proofs cover source outcomes and exact runtime bytes. They leave
+gas, sufficient resources, deployment, implementations of abstract
+hash and precompile oracles, revm correctness, protocol security and
+universal agreement with Solidity outside their scope.
+
+### Final repository gate
+
+From the repository root, `bash "$D/gate.sh"` wrapped each of these
+commands in `perl "$W"` with labels endTest, endCheck, endRerun and
+endHeld. The held-out makefile supplies `cd e7f && ruby pureSuite.rb`
+for the stark128 parent directory. The faster PG28 suite ran separately.
+
+| Watched command | Result | Seconds | Process / group MiB |
+|---|---|---:|---:|
+| `make test` | 176 Rust tests passed | 19.2 | 947 / 1,578 |
+| `make check CHECK_JOBS=2 LEAN_NUM_THREADS=3` | passed | 653.1 | 3,031 / 8,900 |
+| `make rerun RERUN_JOBS=4 LEAN_NUM_THREADS=3` | byte-identical | 903.2 | 2,090 / 3,363 |
+| `MAKEFILES="$H/Heldout.mk" make heldout LEAN_NUM_THREADS=3` | passed | 182.1 | 3,023 / 4,925 |
+
+`git diff --numstat 31040f2 HEAD -- formal/Adder/{Lang,Plain,Evm,Check}.lean`
+shows only Check.lean, +8/−0. The proof is in Sound.lean. The dedicated
+checks ran under `cd formal && perl "$W" predTest lake build Adder.FactsTest`
+and again in the gate. `git grep -En '\b(axiom|sorry|native_decide)\b' HEAD --
 'formal/Adder/*.lean'` found no matches.

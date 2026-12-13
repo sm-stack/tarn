@@ -27,6 +27,12 @@ pub struct Options {
     pub literal_turns: bool,
     /// Try keeping a repeated wide literal on the stack within a segment.
     pub pin: bool,
+    /// Reuse the next count as a descending index in straight turns.
+    pub fuse_count: bool,
+    /// Price alternative backedge orders locally on leaf loops.
+    pub align_turns: bool,
+    /// Make room for a complete operand list when DUP16 is insufficient.
+    pub deep_operands: bool,
     /// Output word zero counts the payload words to return, excluding itself.
     /// An out-of-capacity count returns no data. Structured kernels only.
     pub counted_return: bool,
@@ -113,7 +119,7 @@ pub struct Options {
 
 impl Default for Options {
     fn default() -> Self {
-        Options { pin: false, literal_turns: false, hot: false, counted_return: false, beam: 24, max_moves: 5, max_swap: 6, lookahead: 3, slack: 1, runs: 500, spill: 0, wide: true, again: 20_000_000, strict: false, limit: u64::MAX, land: true, fall_cheap: false, turns: 1, period: 1, deep_entry: false, by_need: false, places: 0, turn_jumps: false, kept_from: 0, reach: 16, shapes: true, array_base: 0, rom_scratch: 0, reduce: false, pressure: false, remat: false }
+        Options { fuse_count: false, align_turns: false, deep_operands: false, pin: false, literal_turns: false, hot: false, counted_return: false, beam: 24, max_moves: 5, max_swap: 6, lookahead: 3, slack: 1, runs: 500, spill: 0, wide: true, again: 20_000_000, strict: false, limit: u64::MAX, land: true, fall_cheap: false, turns: 1, period: 1, deep_entry: false, by_need: false, places: 0, turn_jumps: false, kept_from: 0, reach: 16, shapes: true, array_base: 0, rom_scratch: 0, reduce: false, pressure: false, remat: false }
     }
 }
 
@@ -1937,6 +1943,24 @@ fn run_with(ops: &[Op], mut beam: Vec<State>, need: &mut Vec<u32>, p: u32, opt: 
                 offer(&mut best, state, stack, state.cost + moves_cost + op.gas, bytes);
             }
         }
+        // Pushing the first argument can bury the last one below DUP16.
+        // Only retry a failed beam. Evict non-operands until even the
+        // deepest input can be copied after the other operands are pushed.
+        // The ordinary slot allocator and segment reloads own these spills.
+        if best.is_empty() && opt.deep_operands && opt.places > 0 && (1..=8).contains(&op.req.len()) {
+            let room = Options { places: opt.places.min(17 - op.req.len()), ..*opt };
+            let next = |v: u32| reads.get(&v).and_then(|at| at.iter().copied().find(|&at| at > i)).unwrap_or(usize::MAX);
+            for from in &beam {
+                let state = evict(from.clone(), op, need, &next, &room);
+                if let Some((mut stack, gas, mut bytes)) = swapped_up(&state.stack, op, need, opt, &state.mem) {
+                    stack.truncate(stack.len() - op.req.len());
+                    stack.extend(op.result);
+                    stack.extend(&op.more);
+                    bytes.extend_from_slice(&op.tail);
+                    offer(&mut best, &state, stack, state.cost + gas + op.gas, bytes);
+                }
+            }
+        }
         // Where none is within reach, the copies nothing reads are dropped
         // first and the search is made again from there: the search for
         // one operation's operands takes the cheapest moves and leaves
@@ -2320,6 +2344,25 @@ mod tests {
     /// An operation that reads `req`, the deepest first, and leaves nothing.
     fn reads(req: Vec<u32>, imms: Vec<U256>) -> Op {
         Op { req, imms, commutes: false, result: None, tail: Vec::new(), gas: 0, wit: None, places: Vec::new(), more: Vec::new(), call: None }
+    }
+
+    #[test]
+    fn a_last_argument_at_dup16_can_survive_two_pushes() {
+        let op = reads(vec![IMM, IMM | 1, 0], vec![U256::from(7), U256::from(8)]);
+        let start = State { stack: (0..16).collect(), cost: 0, code: None, mem: vec![], top: 0 };
+        let mut need = vec![1; 16];
+        need[0] += 1;
+        let opt = Options { places: 16, max_moves: 3, max_swap: 2, ..Options::default() };
+        let try_layout = |options: &Options| run_with(std::slice::from_ref(&op), vec![start.clone()], &mut need.clone(), 16, options, false);
+        assert!(try_layout(&opt).is_err());
+        let states = try_layout(&Options { deep_operands: true, ..opt }).unwrap();
+        for state in states {
+            assert_eq!(state.top, 2);
+            let mut live = state.stack.clone();
+            live.extend(state.mem.iter().map(|&(v, _)| v));
+            live.sort_unstable();
+            assert_eq!(live, start.stack);
+        }
     }
 
     #[test]

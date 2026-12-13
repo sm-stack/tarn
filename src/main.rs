@@ -75,6 +75,10 @@
 //! --lanes 1 allows unpacking even under high register pressure and
 //! removes masks implied by numeric bounds. --lazy-mod 1 delays in-range
 //! modular operations. --pin 1 tries stack reuse of wide literals.
+//! --align-turns 1 tries local leaf-loop permutations even with --shapes 0.
+//! --fuse-count 1 shares a descending index with the backedge counter.
+//! --deep-operands 1 retries failed operand placement with spill headroom
+//! when --places is nonzero. All three are opt-in.
 //! For shared scalar frames, run `adder frame-plan graph names budget
 //! --hot 1` on the initial export with names from Lean's frame_names%.
 //! Re-export with adder.inlineFrames set to the resulting placement list.
@@ -1205,7 +1209,10 @@ fn options(args: &[String]) -> codegen::Options {
             "--slack" => opt.slack = value,
             "--runs" => opt.runs = value as u64,
             "--hot" => opt.hot = value != 0,
+            "--fuse-count" => opt.fuse_count = value != 0,
             "--pin" => opt.pin = value != 0,
+            "--align-turns" => opt.align_turns = value != 0,
+            "--deep-operands" => opt.deep_operands = value != 0,
             "--literal-turns" => opt.literal_turns = value != 0,
             "--spill" => opt.spill = value,
             "--counted-return" => opt.counted_return = value != 0,

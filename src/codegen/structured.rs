@@ -1946,6 +1946,33 @@ impl<'a> Emitter<'a> {
                 true
             });
         }
+        if self.opt.align_turns && self.scout.is_none() && lp.body.loops.is_empty()
+            && self.shapes[l].order.len() <= 12 && self.shapes[l].order.len() > 1
+        {
+            // The opaque prefix is carried unchanged. Try moving the
+            // recurrence and counter relative to one another before
+            // committing to the entry shuffle. Keep parked slots out of
+            // the search and never materialize a dropped counter.
+            let current = &self.shapes[l];
+            let work = super::WORK.with(|w| w.get());
+            let untried = super::UNTRIED.with(|f| f.get());
+            let mut best = current.clone();
+            let mut cost = self.turn_of(l, current, &[], need).unwrap_or(u32::MAX);
+            let n = current.order.len();
+            for i in n.saturating_sub(3)..n {
+                for j in i + 1..n {
+                    let mut trial = current.clone();
+                    trial.order.swap(i, j);
+                    super::WORK.with(|w| w.set(work));
+                    if let Ok(gas) = self.turn_of(l, &trial, &[], need) {
+                        if gas < cost { best = trial; cost = gas; }
+                    }
+                }
+            }
+            super::WORK.with(|w| w.set(work));
+            super::UNTRIED.with(|f| f.set(untried));
+            self.shapes[l] = best;
+        }
         let shape = self.shapes[l].clone();
         let head = Head::of(&self.low.loops[l].body, &self.inner[l], &shape.order, self.opt.reduce)?;
         let on_top = shape.order.last() == Some(&size);
@@ -5215,9 +5242,32 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
             op.more = op.more.iter().map(|&v| global(v)).collect();
             site(op, &places.inner[l].number, None);
         }
-        // One turn fewer: adding 2^256 - 1 is subtracting one.
-        let dec = ops.len();
-        ops.push(Op { req: vec![ctr, IMM], imms: vec![U256::MAX], commutes: true, result: Some(ctr2), tail: vec![0x01], gas: 3, wit: None, places: vec![], more: vec![], call: None });
+        // A straight turn can share its descending index with the next
+        // countdown. The ADD produces a .pred tag. Lean checks every use
+        // of that tag against a subtraction by literal one from this slot.
+        let descending = if opt.fuse_count && !branched {
+            ops.iter().enumerate().find_map(|(i, op)| {
+                let id = op.result?.checked_sub(base)?;
+                let &LOp::WSub(a, b) = lp.body.ops.get(id as usize)? else { return None };
+                (lp.body.ops[a as usize] == LOp::Turns && lp.body.ops[b as usize] == LOp::Num(U256::ONE)
+                    && !lp.body.outputs.contains(&id) && op.tail == [0x03]).then_some((i, base + a, base + id))
+            })
+        } else { None };
+        let ctr2 = descending.map_or(ctr2, |(_, _, index)| index);
+        let decrement = Op { req: vec![ctr, IMM], imms: vec![U256::MAX], commutes: true, result: Some(ctr2),
+            tail: vec![0x01], gas: 3, wit: None, places: vec![], more: vec![], call: None };
+        let dec = if let Some((i, alias, _)) = descending {
+            ops[i] = decrement;
+            // Erase the zero-instruction Turns rename if the index
+            // was its last reader. Otherwise the original count stays live.
+            if !ops.iter().any(|op| op.req.contains(&alias)) && !lp.body.outputs.contains(&(alias - base)) {
+                ops.retain(|op| op.result != Some(alias));
+            }
+            ops.len()
+        } else {
+            ops.push(decrement);
+            ops.len() - 1
+        };
         for (j, &next) in lp.body.outputs.iter().enumerate() {
             if lp.omitted.contains(&j) { continue; }
             let (req, imms) = match lp.body.ops[next as usize] {
@@ -5232,8 +5282,10 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
         }
         // What only the next turn reads, made by one instruction from what the
         // operations that stay put have computed by then.
-        let mut moved = vec![(dec, 0)];
-        for at in 0..dec {
+        let mut moved = Vec::new();
+        if descending.is_none() { moved.push((dec, 0)); }
+        let movable = if descending.is_some() { 0 } else { dec };
+        for at in 0..movable {
             let Some(result) = ops[at].result else { continue };
             let readers: Vec<usize> = (0..ops.len()).filter(|&j| j != at && ops[j].values().any(|v| v == result)).collect();
             // A load stays where it is written: before the stores after it.
@@ -5643,6 +5695,18 @@ mod tests {
             "B\nWV 0\nWV 1\nZ 1\nwadd 0 1\nS 3 0\nZ 4\nU 1\nT 2 6 5\nU 1\nwsub 1 8\nT 2 0 3\nT 2 1 9\nQ 7:01\nstop 2\nN 10 11\nW 4\nW 36\nU 20\nWL 0 2 0 0 1\nO 3\nQ ran:3\n"
         } else {
             "B\nWV 0\nWV 1\nwadd 0 1\nU 1\nwsub 1 3\nN 2 4\nW 4\nW 36\nU 20\nWL 0 2 0 0 1\nO 3\n"
+        }
+    }
+
+    #[test]
+    fn a_reverse_scan_reuses_only_the_unit_decrement() {
+        let text = "B\nWV 0\nWV 1\nU 1\nwsub 1 2\nwadd 0 3\nN 4\nW 4\nW 36\nWL 0 1 0 0\nO 2\n";
+        for (source, expected) in [(text.to_string(), 0), (text.replace("U 1", "U 2"), 1)] {
+            let (low, words, _) = laid(&source);
+            let opt = Options { shapes: false, align_turns: true, fuse_count: true, ..Options::default() };
+            let built = emit_structured(&low, &words.places, &opt, 0).unwrap();
+            assert_eq!(count_of(&built.code, 0x03), expected);
+            assert_eq!(count_of(&built.code, 0x57), 1);
         }
     }
 

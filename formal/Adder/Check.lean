@@ -166,6 +166,14 @@ def exactIs (μ : Nat) (c : Ctx) (t : Tag) (x : Nat) : Bool :=
     match c.node x with
     | some (.wvar k') => k' == k
     | _ => false
+  -- A loop's positive remaining count has already been decremented.
+  | .pred k =>
+    match c.node x with
+    | some (.op .sub [a, b]) =>
+      match c.node a, c.node b with
+      | some (.wvar j), some (.num 1) => j == k && decide (a < x ∧ b < x)
+      | _, _ => false
+    | _ => false
   | _ => false
 
 /-- Where a write the checker remembers lies. -/

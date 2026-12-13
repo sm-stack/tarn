@@ -779,7 +779,23 @@ theorem exactIs_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List
       subst this
       exact ⟨by rw [den_wvar μ cd L env g (ctx_node hc hn)]; exact ht.1, ht.2.1⟩
     · cases h
-  | pred k => simp [exactIs] at h
+  | pred k =>
+    simp only [exactIs] at h
+    split at h
+    · rename_i a b hn
+      split at h
+      · rename_i j ha hb
+        simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h
+        obtain ⟨rfl, hax, hbx⟩ := h
+        obtain ⟨hv, hw⟩ := ht
+        have lt : v < W := by omega
+        refine ⟨?_, lt⟩
+        rw [den_op μ cd L env g (ctx_node hc hn) (⟨hax, hbx, trivial⟩ : allBelow x [a,b])]
+        simp only [List.map, Op.eval, den_wvar μ cd L env g (ctx_node hc ha),
+          den_num μ cd L env g (ctx_node hc hb)]
+        rw [show env j + W - 1 = v + W by omega, Nat.add_mod_right, Nat.mod_eq_of_lt lt]
+      · cases h
+    · cases h
   | slot k mask scale base => simp [exactIs] at h
   | base k off lo hi => simp [exactIs] at h
   | way s ds => simp [exactIs] at h

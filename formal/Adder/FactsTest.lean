@@ -446,4 +446,17 @@ example : (derive sizes [] none [fitsSize 1 1] (.sizeDown 2 [(0,1)])).isNone := 
 example : (derive sizes [] none [] (.sizeDown 2 [])).isNone := by decide +kernel
 #print axioms derive_sound
 
+-- Only the predecessor of this counter can serve as its descending index.
+abbrev reverseScan : Ctx :=
+  ⟨Gen.ofList [.wvar 7, .num 1, .op .sub [0,1], .num 2, .op .sub [0,3],
+    .op .sub [1,0], .op .add [0,1], .op .sub [8,1], .wvar 7], 9, .nil, 0, [], []⟩
+
+example : exactIs μ reverseScan (.pred 7) 2 = true := by decide +kernel
+example : exactIs μ reverseScan (.pred 6) 2 = false := by decide +kernel
+example : exactIs μ reverseScan (.pred 7) 4 = false := by decide +kernel
+example : exactIs μ reverseScan (.pred 7) 5 = false := by decide +kernel
+example : exactIs μ reverseScan (.pred 7) 6 = false := by decide +kernel
+example : exactIs μ reverseScan (.pred 7) 7 = false := by decide +kernel
+#print axioms exactIs_sound
+
 end Adder.Kernel.FactsTest
