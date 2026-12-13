@@ -206,52 +206,53 @@ def bindArrays (c : Ctx) (outs : List Nat) : List Nat → List Nat → Bool
 def handoff (c : Ctx) (outs : List Nat) (ids : List Nat) : Bool :=
   bindArrays c outs ids outs
 
-theorem handoff_ok {B : Body} {c : Ctx} {ids : List Nat} {n r : Nat} {σ : St}
-    (hc : CtxOk B.nodes c) (h : handoff c B.anext ids = true) :
+theorem bindArrays_ok {B : Body} {c : Ctx} {ids outs : List Nat} {n r : Nat} {σ : St}
+    (hc : CtxOk B.nodes c) (h : bindArrays c B.anext ids outs = true) :
     let next := aturn μ cd L B n (r+1) σ
-    ids.map (aden μ cd L (loopEnv n next r) B.nodes) = next.arrs := by
+    ids.map (aden μ cd L (loopEnv n next r) B.nodes) =
+      outs.map (aden μ cd L (loopEnv n σ (r+1)) B.nodes) := by
   intro next
-  suffices ∀ as bs : List Nat, bindArrays c B.anext as bs = true →
-      as.map (aden μ cd L (loopEnv n next r) B.nodes) =
-      bs.map (aden μ cd L (loopEnv n σ (r+1)) B.nodes) from this ids B.anext h
-  intro as
-  induction as with
+  induction ids generalizing outs with
   | nil =>
-    intro bs e
-    cases bs with
+    cases outs with
     | nil => rfl
-    | cons => cases e
+    | cons => cases h
   | cons a as ih =>
-    intro bs e
-    cases bs with
-    | nil => cases e
+    cases outs with
+    | nil => cases h
     | cons b bs =>
-      obtain ⟨pair,rest⟩ := Bool.and_eq_true_iff.mp e
+      obtain ⟨pair,rest⟩ := Bool.and_eq_true_iff.mp h
       have eq := arrTurn_sound (μ := μ) (cd := cd) (Lb := L) (size := n) (r := r)
         (σ := σ) (E := noEnv) hc a b pair
       simp only [aenv,aden_regs] at eq
       simp only [List.map, List.cons.injEq]
-      exact ⟨eq, ih bs rest⟩
+      exact ⟨eq, ih rest⟩
+
+theorem handoff_ok {B : Body} {c : Ctx} {ids : List Nat} {n r : Nat} {σ : St}
+    (hc : CtxOk B.nodes c) (h : handoff c B.anext ids = true) :
+    let next := aturn μ cd L B n (r+1) σ
+    ids.map (aden μ cd L (loopEnv n next r) B.nodes) = next.arrs :=
+  bindArrays_ok hc h
 
 /-- After the transfers checked by the copy routine, restore a head in
     the layout indexed by the next logical state. Only the scalar tail
     is supplied by the caller. -/
-private theorem packed_turn {B : Body} {c : Ctx} {ids stack : List Nat} {tags : List Tag}
-    {pc n r : Nat} {σ : St} (hc : CtxOk B.nodes c) (bind : handoff c B.anext ids = true)
+private theorem packed_turn {B : Body} {ids stack : List Nat} {tags : List Tag}
+    {pc n r : Nat} {σ : St} {xs : List (List Nat)}
     (low : 32 ≤ lo)
     (small : lo < 2^64) (few : 2 * ids.length < 2^64)
     (tail : ∀ k, 2*W ≤ k → u k = 0) :
     let next := aturn μ cd L B n (r+1) σ
-    let E := aenv (laid lo (nth (caps next.arrs))) n next r
-    Holds u (pointers lo next.arrs) next.arrs →
-    lo + size next.arrs < W →
-    (∀ a ∈ next.arrs, a.length < 2^32) →
+    let E := aenv (laid lo (nth (caps xs))) n next r
+    ids.map (aden μ cd L (loopEnv n next r) B.nodes) = xs →
+    Holds u (pointers lo xs) xs →
+    lo + size xs < W →
+    (∀ a ∈ xs, a.length < 2^32) →
     Rel (TagOk μ cd L E B.nodes) tags stack →
     AState μ cd L E B.nodes ⟨pc,fields tags 0 ids,segments lo 0 ids⟩
-      ⟨pc,descriptors stack lo next.arrs,u⟩ := by
-  intro next E saved fits bounded live
-  have values := handoff_ok (μ := μ) (cd := cd) (L := L) (n := n) (r := r) (σ := σ) hc bind
-  have vals : ids.map (aden μ cd L E B.nodes) = next.arrs := by
+      ⟨pc,descriptors stack lo xs,u⟩ := by
+  intro next E values saved fits bounded live
+  have vals : ids.map (aden μ cd L E B.nodes) = xs := by
     refine Eq.trans (List.map_congr_left ?_) values
     exact fun i _ => aden_regs μ cd L _ _ _ i
   obtain ⟨mem,regs⟩ := reopen (env := E) (lo := lo) (j := 0)
@@ -279,30 +280,39 @@ theorem reclaim_turn {B : Body} {c : Ctx} {ids stack : List Nat} {tags : List Ta
   have fresh : ∀ k, 2*W ≤ k → u k = 0 := by
     intro k hk
     rw [pack.suffix k (by omega) (by omega),stage.suffix k (by omega) (by omega),tail k hk]
-  exact packed_turn hc bind (Nat.le_trans (by decide) (Nat.le_trans reserved base))
-    small few fresh (reclaim data safe base down stage pack).1 (Nat.lt_of_le_of_lt (Nat.add_le_add_right down _) fits) bounded live
+  exact packed_turn (B := B) (n := n) (r := r) (σ := σ)
+    (Nat.le_trans (by decide) (Nat.le_trans reserved base))
+    small few fresh (handoff_ok hc bind) (reclaim data safe base down stage pack).1
+    (Nat.lt_of_le_of_lt (Nat.add_le_add_right down _) fits) bounded live
 
-/-- One pass suffices when none of the payloads moves upwards. -/
-theorem slide_turn {B : Body} {c : Ctx} {ids stack : List Nat} {tags : List Tag}
-    {pc n r : Nat} {σ : St} (hc : CtxOk B.nodes c) (bind : handoff c B.anext ids = true)
+/-- One pass suffices when none of the payloads moves upwards.
+    Physical order is independent of parameter order. Put stable
+    buffers first, even when the first logical result changes length.
+    Only the parameter IDs actually checked here enter the new state. -/
+theorem slide_turn {B : Body} {c : Ctx} {ids outs stack : List Nat} {tags : List Tag}
+    {pc n r : Nat} {σ : St} (hc : CtxOk B.nodes c) (bind : bindArrays c B.anext ids outs = true)
     (reserved : 544 ≤ floor) (base : floor ≤ lo)
     (small : lo < 2^64) (few : 2 * ids.length < 2^64)
     (tail : ∀ k, 2*W ≤ k → m k = 0) :
     let next := aturn μ cd L B n (r+1) σ
-    let E := aenv (laid lo (nth (caps next.arrs))) n next r
-    Holds m ps next.arrs → downward lo ps next.arrs = true →
-    Moves floor m u lo ps next.arrs →
-    (∀ a ∈ next.arrs, a.length < 2^32) →
+    let xs := ids.map (aden μ cd L (loopEnv n next r) B.nodes)
+    let E := aenv (laid lo (nth (caps xs))) n next r
+    let results := outs.map (aden μ cd L (loopEnv n σ (r+1)) B.nodes)
+    Holds m ps results → downward lo ps results = true →
+    Moves floor m u lo ps results →
+    (∀ a ∈ results, a.length < 2^32) →
     Rel (TagOk μ cd L E B.nodes) tags stack →
     AState μ cd L E B.nodes ⟨pc,fields tags 0 ids,segments lo 0 ids⟩
-      ⟨pc,descriptors stack lo next.arrs,u⟩ := by
-  intro next E data ok move bounded live
+      ⟨pc,descriptors stack lo xs,u⟩ := by
+  intro next xs E results data ok move bounded live
+  have values : xs = results := bindArrays_ok hc bind
   have fits := (downward_safe ok (Nat.le_trans reserved base) (Nat.lt_trans small (by decide))).2
   have saved := move.downward_ok ok base data
   have fresh : ∀ k, 2*W ≤ k → u k = 0 := by
     intro k hk
     rw [move.suffix k (by omega) (by omega),tail k hk]
-  exact packed_turn hc bind (Nat.le_trans (by decide) (Nat.le_trans reserved base))
-    small few fresh saved fits bounded live
+  exact packed_turn (B := B) (n := n) (r := r) (σ := σ) (xs := xs)
+    (Nat.le_trans (by decide) (Nat.le_trans reserved base))
+    small few fresh rfl (values.symm ▸ saved) (values.symm ▸ fits) (values.symm ▸ bounded) live
 
 end Adder.Kernel.WordCopy

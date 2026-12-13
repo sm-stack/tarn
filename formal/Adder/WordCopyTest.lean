@@ -214,6 +214,9 @@ namespace Adder.Kernel.WordCopy.Test
 private def swap : Ctx :=
   ⟨Gen.ofList [.avar 0, .avar 1, .num 0, .anew 2 2],4,.nil,0,[],[]⟩
 
+-- Physical slot 0 keeps parameter 1. Slot 1 takes the fresh result.
+example : bindArrays swap [3,1] [1,0] [1,3] = true := by decide +kernel
+example : bindArrays swap [3,1] [1,0] [3,1] = false := by decide +kernel
 example : handoff swap [1,0] [0,1] = true := by decide +kernel
 example : handoff swap [3,3] [0,1] = true := by decide +kernel
 example : handoff swap [1,0] [1,0] = false := by decide +kernel
