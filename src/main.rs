@@ -75,6 +75,7 @@
 //! --lanes 1 allows unpacking even under high register pressure and
 //! removes masks implied by numeric bounds. --lazy-mod 1 delays in-range
 //! modular operations. --pin 1 tries stack reuse of wide literals.
+//! --cascade 1 shares compatible hash prefixes and switch tails.
 //! --align-turns 1 tries local leaf-loop permutations even with --shapes 0.
 //! --fuse-count 1 shares a descending index with the backedge counter.
 //! --deep-operands 1 retries failed operand placement with spill headroom
@@ -1210,6 +1211,7 @@ fn options(args: &[String]) -> codegen::Options {
             "--runs" => opt.runs = value as u64,
             "--hot" => opt.hot = value != 0,
             "--fuse-count" => opt.fuse_count = value != 0,
+            "--cascade" => opt.cascade = value != 0,
             "--pin" => opt.pin = value != 0,
             "--align-turns" => opt.align_turns = value != 0,
             "--deep-operands" => opt.deep_operands = value != 0,

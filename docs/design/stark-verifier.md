@@ -8,20 +8,21 @@ stage plans below describe that earlier target.
 
 ## The bar (2026-12-13)
 
-Each stage reports measured execution gas against these limits. The
-first three values are carried forward from earlier measurements.
+The finalized leanSPHINCS row uses the warm Foundry meter. The two
+Tornado rows use direct revm execution. The hash and Merkle results
+are historical measurements.
 
 | Target | Today | Limit |
 |---|---:|---:|
-| `sphincs` plain | 88,565 (over) | ≤ 58,850 |
+| [leanSPHINCS at 164608f](lean-sphincs.md), `verify` on `key0_0` | 78,752 warm, 78,067 direct, 5,607 B (over, full Runs proved) | ≤ 71,366 warm |
 | `hash2` | 19,217 (passed) | ≤ 19,898 |
 | Held-out Merkle layer, gas per turn | 333.2 (passed) | ≤ 338 |
 | `Fr255TornadoVerifier.verify` (`p27_b12_q17`) | 926,389 gas, 21,172 B (passed, full Runs proved) | ≤ 1,076,939 |
 | `Goldilocks3TornadoVerifier.verify` (`p28_b12_q17`) | 2,076,677 gas, 22,400 B (passed, full Runs proved) | ≤ 2,289,962 |
-| `Fr255VmVerifier.verifyVm` (`p27_b12_q17`) | not built | 1,576,362 or less |
+| `Fr255VmVerifier.verifyVm` (`p27_b12_q17`) | skipped | 1,576,362 or less |
 
-The first three have source proofs. For plain `sphincs`, see
-`make -C .context/heldout/sphincs-plain gas`. For `hash2`, see
+The first three have source proofs. The older plain `sphincs` below
+used a different scheme and bar. For `hash2`, see
 `adder lean out/hash2.graph artifacts hash2` and the `evmrun diff`
 on `hash2-canon.txt` and `hash2-edge.txt` in [layout.md](layout.md).
 For Merkle, see `make -C .context/heldout/stwo/merkle turn`, the
