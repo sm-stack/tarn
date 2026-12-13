@@ -1,5 +1,5 @@
-gas 311
+gas 300
 memory 3
 grows
-turn 139 225
+turn 134 217
 revert 10 28 4

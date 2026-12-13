@@ -802,15 +802,40 @@ def Job.givens (j : Job) (v : View) (facts : List (Nat × Bool)) : List ((Nat ×
     | .error _ => false
   owed.foldl (fun acc pc => if acc.any (·.1 == pc.1) then acc else acc ++ [pc]) []
 
+private def literalLength (μ : Nat) (c : Ctx) (k a : Nat) : Option Nat := do
+  if lenIs μ c (.lit k) a then return a
+  let some (.anew n _) := c.node a | none
+  let some (.alen b) := c.node n | none
+  guard (scaledAlias c a b && lenIs μ c (.lit k) b)
+  return b
+
 /-- Cut just after a literal index has been scaled. Its instruction
     consumed no witness, so the next word still names the index. -/
 def offsetCut (μ : Nat) (c : Ctx) (F : List (Nat × Nat)) (labels : List String) (total : Nat) :
     Nat → Nat → CState → List Nat → Option Nat
   | 0, _, _, _ => none
   | n+1, i, s, w =>
+    if labels[total - w.length]? == some "the index an offset is 32 times" &&
+        w.head?.any (fun x => (nextOff c x s).isSome) then some i else
     match fstep μ c F s w with
     | .next t u =>
       match c.instr s.pc, s.tags, w with
+      | some (.push d, _), _, x :: _ =>
+        let label := labels[total - w.length]?
+        -- A region base can have the same literal value as the
+        -- following byte size. Prefer the actual scaling operation.
+        -- A literal consumed directly by MLOAD/MSTORE is a spill
+        -- address, even if it equals the pending byte displacement.
+        let spill (pc : Nat) := (c.instr pc).any (fun (op,_) => op == .mload || op == .mstore)
+        let later := match c.instr t.pc with
+          | some (.push k, m) => (k == d && !spill (t.pc+m)) || (d == 32*k && match c.instr (t.pc+m) with
+              | some (.push 5, n) => (c.instr (t.pc+m+n)).any (·.1 == .shl)
+              | _ => false)
+          | _ => false
+        if !spill t.pc && !later && d > 0 && d % 32 == 0 &&
+           ((label == some "the index an offset is 32 times" && isNum c x (d/32)) ||
+            (label == some "the array a size in bytes is of" && (literalLength μ c (d/32) x).isSome)) then some (i+1)
+        else offsetCut μ c F labels total n (i+1) t u
       | some (.shl, _), .lit 5 :: .lit k :: _, x :: _ =>
         let label := labels[total - w.length]?
         if (label == some "the index an offset is 32 times" && isNum c x k) ||
@@ -1075,6 +1100,17 @@ def walk (j : Job) (v : View) (facts : Facts) : Nat → Nat → List Nat → Lis
       let limit := (lens.map (·.1)).getD limit
       let cut := if l.contains "the index an offset is 32 times" || l.contains "the array a size in bytes is of" then
         offsetCut j.μ v.c ((j.givens v facts.pairs).map (·.1)) l w.length limit 0 s w else none
+      if cut == some 0 then
+        let x :: ws := w | throw "missing stride witness"
+        let some next := nextOff v.c x s | throw "invalid stride"
+        let i ← fresh
+        let nn ← addState next
+        addCheck s!"stride{i}" s!"decide (nextOff {v.name} {x} {name} = some {nn})"
+        addMutant "nextOff" "a byte stride for another index"
+          (fun _ => s!"decide (nextOff {v.name} {x+1} {name} = some {nn})")
+          (fun _ => decide (nextOff v.c (x+1) s = some next))
+        return ← walk j v facts fuel (n-1) ws l.tail next nn s!"h{i}"
+          (pre ++ s!"nextOff_to {v.ok} {qT} stride{i} {h} fun _ h{i} =>\n  ")
       let m := cut.getD limit
       -- A piece the rules before refuse is run given what the facts
       -- say is inside, and then given only what it needs of that.
@@ -1094,15 +1130,22 @@ def walk (j : Job) (v : View) (facts : Facts) : Nat → Nat → List Nat → Lis
       let name' ← addState s'
       let used := w.take (w.length - w'.length)
       let (sn,nn,hn,wn) ← match cut, w', s'.tags with
-        | some _, x :: rest, .lit _ :: ts => do
-          if l[w.length - w'.length]? == some "the array a size in bytes is of" then
-            let next := { s' with tags := .size x :: ts }
-            let nn ← addState next
-            addCheck s!"size{i}" s!"literalSizeOk μ {v.name} {x} {name'} {nn}"
+        | some _, x :: rest, .lit d :: ts => do
+          -- A stride cut stops *before* ADD. The literal is still its
+          -- displacement and the next segment consumes the witness.
+          if (nextOff v.c x s').isSome then
+            pure (s',name',s!"h{i}",w')
+          else if l[w.length - w'.length]? == some "the array a size in bytes is of" then
+            let some a := literalLength j.μ v.c (d/32) x | throw "invalid literal size"
+            let lit := { s' with tags := .size a :: ts }
+            let nn ← addState lit
+            addCheck s!"size{i}" s!"literalSizeOk μ {v.name} {a} {name'} {nn}"
             addMutant "literalSizeOk" "a literal size for another array"
-              (fun _ => s!"literalSizeOk μ {v.name} {x+1} {name'} {nn}")
-              (fun _ => literalSizeOk j.μ v.c (x+1) s' next)
-            pure (next,nn,s!"(literalSize_ok {v.ok} size{i} h{i})",rest)
+              (fun _ => s!"literalSizeOk μ {v.name} {a+1} {name'} {nn}")
+              (fun _ => literalSizeOk j.μ v.c (a+1) s' lit)
+            let next := { s' with tags := .size x :: ts }
+            let (nameL,hL) ← lengthView j v lit next nn s!"(literalSize_ok {v.ok} size{i} h{i})"
+            pure (next,nameL,hL,rest)
           else
             let next := { s' with tags := .off x :: ts }
             let nn ← addState next
@@ -1189,6 +1232,24 @@ def forkMutants (j : Job) (v : View) (atJ : CState) (nameJ : String) (cond : Nat
   addMutant "aforkValOk" "the two sides of a branch exchanged"
     (fun _ => s!"aforkValOk μ {v.name} 0 {nameJ} {cond} {nameE} {nameT} []")
     (fun _ => aforkValOk j.μ v.c 0 atJ cond sE sT [])
+
+/-- Source order for both ordinary and shortened conditional jumps. -/
+def branchProof (j : Job) (v : View) (atJ : CState) (nameJ : String) (cond i : Nat) :
+    GenM (CState × CState × String × String × String) := do
+  let full := cforkVal j.μ v.c cond atJ
+  let some (sT,sE) := full <|> shortJump j.μ v.c cond atJ
+    | throw s!"no branch on node {cond} at code offset {atJ.pc}: {state atJ}"
+  let nameT ← addState sT
+  let nameE ← addState sE
+  if full.isSome then
+    addCheck s!"fork{i}" s!"aforkValOk μ {v.name} 0 {nameJ} {cond} {nameT} {nameE} []"
+    forkMutants j v atJ nameJ cond sT sE nameT nameE
+    return (sT,sE,nameT,nameE,"aforkVal_to")
+  let check (a b : String) := s!"decide (shortJump μ {v.name} {cond} {nameJ} = some ({a},{b}))"
+  addCheck s!"fork{i}" (check nameT nameE)
+  addMutant "shortJump" "the two sides of a shortened branch exchanged"
+    (fun _ => check nameE nameT) (fun _ => decide (shortJump j.μ v.c cond atJ = some (sE,sT)))
+  return (sT,sE,nameT,nameE,"shortJump_to")
 
 /-- The regions a state remembers: each with where region 0 starts and
     what it holds. -/
@@ -1566,14 +1627,9 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
   | .require condP steps wit revert rest, s, name, h => do
     let (atJ, nameJ, hJ, _, pre) ← j.walk v facts steps wit s name h
     let test ← lift (j.node v condP)
-    let cond := if (cforkVal j.μ v.c test atJ).isSome then test else under v.c facts.pairs (v.nodes.length + 1) test
-    let some (sT, sE) := cforkVal j.μ v.c cond atJ
-      | throw s!"no branch on node {cond} at code offset {atJ.pc}: {state atJ}"
+    let cond := if (cforkVal j.μ v.c test atJ <|> shortJump j.μ v.c test atJ).isSome then test else under v.c facts.pairs (v.nodes.length + 1) test
     let i ← fresh
-    let nameT ← addState sT
-    let nameE ← addState sE
-    addCheck s!"fork{i}" s!"aforkValOk μ {v.name} 0 {nameJ} {cond} {nameT} {nameE} []"
-    forkMutants j v atJ nameJ cond sT sE nameT nameE
+    let (sT,sE,nameT,nameE,branch) ← branchProof j v atJ nameJ cond i
     let (atR, _) ← lift (run j.μ v.c revert sE [])
     let some data := crevert v.c atR | throw s!"no REVERT the checker can read at code offset {atR.pc}"
     addCheck s!"revert{i}" s!"arevertOk μ {v.name} {revert} {nameE} [] {bytes data}"
@@ -1596,7 +1652,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
             (fun _ => knowsOk v.c facts'.pairs lv.fuel x false)
           break
       let restTerm ← follow j v facts' e rest sT nameT s!"h{i}"
-      return pre ++ s!"aforkVal_to {v.ok} {qT} fork{i} {hJ}\n  (fun c{i} _ h{i} =>\n  {restTerm})\n" ++
+      return pre ++ s!"{branch} {v.ok} {qT} fork{i} {hJ}\n  (fun c{i} _ h{i} =>\n  {restTerm})\n" ++
         s!"  (fun f{i} _ h{i} => revert_in (fail{lv.i} _ {fails}) (arevert_sound {v.ok} revert{i} h{i}))"
     -- A conditional check may test only the selected operand. Recover
     -- the actual source requirement including the surrounding tests.
@@ -1618,18 +1674,13 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
     let fails ← lift rejection
     let (s', name', h', made) ← news j facts' none 64 sT nameT s!"h{i}" ""
     let restTerm ← follow j v facts' e rest s' name' h'
-    return pre ++ s!"aforkVal_to {v.ok} {qT} fork{i} {hJ}\n  (fun c{i} _ h{i} =>\n  {made}{restTerm})\n" ++
+    return pre ++ s!"{branch} {v.ok} {qT} fork{i} {hJ}\n  (fun c{i} _ h{i} =>\n  {made}{restTerm})\n" ++
       s!"  (fun f{i} _ h{i} => revert_in (outcomeOf_refused {fails}) (arevert_sound {v.ok} revert{i} h{i}))"
   | .fork condP steps wit other taken ites _ rest _, s, name, h => do
     let (atJ, nameJ, hJ, _, pre) ← j.walk v facts steps wit s name h
     let cond ← lift (j.node v condP)
-    let some (sT, sE) := cforkVal j.μ v.c cond atJ
-      | throw s!"no branch on node {cond} at code offset {atJ.pc}: {state atJ}"
     let i ← fresh
-    let nameT ← addState sT
-    let nameE ← addState sE
-    addCheck s!"fork{i}" s!"aforkValOk μ {v.name} 0 {nameJ} {cond} {nameT} {nameE} []"
-    forkMutants j v atJ nameJ cond sT sE nameT nameE
+    let (sT,sE,nameT,nameE,branch) ← branchProof j v atJ nameJ cond i
     -- Each side to its end; the rest is written once and put after both.
     let mark (side : String) : View → Facts → CState → String → String → GenM String := fun vEnd fs s n h => do
       let known := " ".intercalate (fs.pairs.map fun (x, b) => s!"{x} {if b then 1 else 0}")
@@ -1730,7 +1781,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
         s!"(have j{i} := aread_regions {v.ok} {chk}{i} {proof} {hEnd};\n  {restTerm})"
       let termT := termT.replace s!"@@T{i}@@" (passT ++ after hT "chT" pT)
       let termE := termE.replace s!"@@E{i}@@" (passE ++ after hE "chE" pE)
-      return pre ++ s!"aforkVal_to {v.ok} {qT} fork{i} {hJ}\n  (fun c{i} _ h{i} =>\n  {termT})\n  (fun c{i} _ h{i} =>\n  {termE})"
+      return pre ++ s!"{branch} {v.ok} {qT} fork{i} {hJ}\n  (fun c{i} _ h{i} =>\n  {termT})\n  (fun c{i} _ h{i} =>\n  {termE})"
     let tags := (endT.tags.zip endE.tags).map fun (a, b) =>
       if a == b then a
       else match ites.find? fun o => slotChoose j.μ v.c cond true (.is o) a && slotChoose j.μ v.c cond false (.is o) b with
@@ -1751,7 +1802,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
       s!"(have j{i} := achoose_to {v.ok} c{i} {chk}{i} {hEnd};\n  {restTerm})"
     let termT := termT.replace s!"@@T{i}@@" (passT ++ after hT "chT")
     let termE := termE.replace s!"@@E{i}@@" (passE ++ after hE "chE")
-    return pre ++ s!"aforkVal_to {v.ok} {qT} fork{i} {hJ}\n  (fun c{i} _ h{i} =>\n  {termT})\n  (fun c{i} _ h{i} =>\n  {termE})"
+    return pre ++ s!"{branch} {v.ok} {qT} fork{i} {hJ}\n  (fun c{i} _ h{i} =>\n  {termT})\n  (fun c{i} _ h{i} =>\n  {termE})"
   | .leave condP steps wit taken out rest, s, name, h => do
     let (atJ, nameJ, hJ, _, pre) ← j.walk v facts steps wit s name h
     let cond0 ← lift (j.node v condP)
@@ -1794,7 +1845,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
       | .guard p turn => do
         let lt ← lift (j.node inner p)
         let some (.op op [x, y]) := inner.c.node lt | throw s!"GUARD of body {b} is not a comparison"
-        unless invOf.isSome && order.length == fsize && order.eraseDups.length == fsize && order.all (· < fsize) && (op == .lt || op == .eq) do
+        unless invOf.isSome && order.eraseDups.length == order.length && order.all (· < fsize) && (op == .lt || op == .eq) do
           throw s!"invalid GUARD or state slots for body {b}"
         pure (some (lt, x, y), turn)
       | _ => pure (none, turn)
@@ -1994,16 +2045,18 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
 
     let (atJ, _) ← lift (run j.μ inner.c head hd witH)
     let some (taken, exit) := (match guardTest with
-      | some _ => cforkVal j.μ inner.c z atJ
+      | some _ => cforkVal j.μ inner.c z atJ <|> xorJump j.μ inner.c z atJ
       | none => cfork inner.c words atJ)
       | throw s!"no loop head branch at code offset {atJ.pc}: {state atJ}"
     let nameT ← addState taken
     let nameX ← addState exit
+    let xorHead := (xorJump j.μ inner.c z atJ).isSome
     if guardTest.isSome then
-      addCheck s!"fork{i}" s!"aforkValOk μ {inner.name} {head} {nameH} {z} {nameT} {nameX} {nums witH}"
+      let check := if xorHead then "headForkOk" else "aforkValOk"
+      addCheck s!"fork{i}" s!"{check} μ {inner.name} {head} {nameH} {z} {nameT} {nameX} {nums witH}"
       addMutant "GUARD" "the head branching on another node"
-        (fun _ => s!"aforkValOk μ {inner.name} {head} {nameH} {z + 1} {nameT} {nameX} {nums witH}")
-        (fun _ => aforkValOk j.μ inner.c head hd (z + 1) taken exit witH)
+        (fun _ => s!"{check} μ {inner.name} {head} {nameH} {z + 1} {nameT} {nameX} {nums witH}")
+        (fun _ => headForkOk j.μ inner.c head hd (z + 1) taken exit witH)
     else
       addCheck s!"fork{i}" s!"aforkOk μ {inner.name} {head} {nameH} {words} {nameT} {nameX} []"
       mutate "aforkOk" exit (fun t => aforkOk j.μ inner.c head hd words taken t []) fun t =>
@@ -2234,7 +2287,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
         s!"  ({onFail})"
     let (rule, guardProof, args, bz) := match guardTest with
       | none => ("floop_leaves", "", "", "")
-      | some _ => ("floop_stop_head", s!"guard{i} ", s!"g{i} gap{i} ",
+      | some _ => (if xorHead then "floop_stop_test" else "floop_stop_head", s!"guard{i} ", s!"g{i} gap{i} ",
           s!"  (gapEntry_sound {v.ok} {inner.ok} bz{i} {facts.proof} {v.ctrH} {v.hb} _)\n  (by simp only [List.length_map]; exact ⟨rfl, rfl⟩)\n")
     return pre ++
       s!"{rule} (Lb := loopsBelow μ cd lowBodies {b}) (B := lowB{b}) (X := {X}) {inner.ok} {qT}\n" ++

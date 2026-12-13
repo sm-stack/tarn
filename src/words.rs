@@ -97,7 +97,7 @@ impl Shared {
 
     /// Try the stop-only layout when enabled.
     pub fn with_stops(source: &FGraph, outputs: &[u32], bodies: &[Body], requires: &[(u32, Vec<u8>)], share: bool, fold: AtOnce, stops: bool) -> Result<Shared, String> {
-        Self::with_options(source, outputs, bodies, requires, share, fold, arrays::Options { stops, simplify: false })
+        Self::with_options(source, outputs, bodies, requires, share, fold, arrays::Options { stops, simplify: false, split_reads: true })
     }
 
     pub fn with_options(source: &FGraph, outputs: &[u32], bodies: &[Body], requires: &[(u32, Vec<u8>)], share: bool, fold: AtOnce, options: arrays::Options) -> Result<Shared, String> {
@@ -215,6 +215,8 @@ impl Shared {
 /// loops and calls name, and the same for those bodies.
 #[derive(Clone)]
 pub struct Places {
+    /// Lowered shifts carrying an Off (true) or Size (false) certificate.
+    pub offsets: HashMap<u32, bool>,
     /// The lowered LT that can replace the count at this loop's head.
     pub guard: Option<u32>,
     pub node: Vec<u32>,
@@ -435,11 +437,19 @@ fn nodes(low: &Lowered, size: u32, numbers: &Numbers) -> (String, Vec<u32>) {
     (graph, node)
 }
 
-/// For a copy whose arrays became memory: what the witness of each
-/// operation's instruction is to a checker that reads the copy with its
-/// arrays, one line for each node of the kernel of words. `unit` is 0 for
-/// the kernel and `b + 1` for body `b`, and `to` where each node of that
-/// copy went.
+fn offsets(shared: &Shared, unit: usize, low: &Lowered) -> HashMap<u32, bool> {
+    let Some(why) = shared.why.get(unit) else { return HashMap::new() };
+    low.origin.iter().enumerate().filter_map(|(i, f)| {
+        if !matches!(low.ops[i], LOp::ShlBy(..)) { return None; }
+        match why.get(f)? {
+            arrays::Why::Off(_) => Some((i as u32, true)),
+            arrays::Why::Size(_) => Some((i as u32, false)),
+            _ => None,
+        }
+    }).collect()
+}
+
+/// For each position of the lowered kernel, its witness in the copy with arrays.
 fn array_lines(shared: &Shared, unit: usize, to: &[u32], low: &Lowered, node: &[u32]) -> String {
     let Some(why) = shared.why.get(unit) else { return String::new() };
     let mut lines = String::new();
@@ -789,7 +799,7 @@ pub fn words(source: &FGraph, outputs: &[u32], bodies: &[Body], requires: &[(u32
         facts += &map_lines(kept);
     }
     shared.bounds.iter().for_each(|line| facts += &format!("{line}\n"));
-    Ok(Words { graph, facts, node: node.clone(), places: Places { guard: None, node, number: numbers.of.clone(), inner: inside }, notes, low: kept })
+    Ok(Words { graph, facts, node: node.clone(), places: Places { offsets: offsets(shared, 0, low), guard: None, node, number: numbers.of.clone(), inner: inside }, notes, low: kept })
 }
 
 /// A requirement in the graph text: its node, and the bytes it reverts with.
@@ -881,7 +891,7 @@ fn inner(low: &Lowered, numbers: &Numbers, bodies: &[Body], shared: &Shared, wri
             }
         }
         let guard = shared.guards.get(&number).and_then(|&lt| lp.body.at(lt));
-        out.push(Places { guard, node, number: numbers.inner[l].of.clone(), inner: deeper });
+        out.push(Places { offsets: offsets(shared, number + 1, &lp.body), guard, node, number: numbers.inner[l].of.clone(), inner: deeper });
     }
     Ok(out)
 }

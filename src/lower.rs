@@ -247,6 +247,9 @@ impl LOp {
 /// A loop whose number of turns is an input, lowered.
 #[derive(Clone)]
 pub struct LoopLow {
+    /// Physical stack slots elided by the array layout. Logical indices,
+    /// including those of the bounds certificates, never change.
+    pub omitted: Vec<usize>,
     /// The body; its outputs are the next state.
     pub body: Lowered,
     /// Upper bound of each state component at the head of every turn.
@@ -532,7 +535,7 @@ fn lower_graph(
                             .map(|j| g.nodes.iter().any(|n| matches!(*n, FNode::WLoop(other, k) if k == j && g.loops[other as usize].body == spec.body && g.loops[other as usize].count.is_none())))
                             .collect();
                         let low = lower_fn(spec.body, body, bodies, &head, &used);
-                        LoopLow { body: low, head, init: spec.init.clone(), count: None, number: spec.body, words, exact: used }
+                        LoopLow { omitted: vec![], body: low, head, init: spec.init.clone(), count: None, number: spec.body, words, exact: used }
                     });
                     let out = lowered.body.outputs[j as usize] as usize;
                     if matches!(node, FNode::WLoop(..)) { (LOp::LoopOut(l, j), U256::MAX, true) } else { (LOp::LoopOut(l, j), lowered.body.bound[out], false) }
@@ -552,7 +555,7 @@ fn lower_graph(
                 let lowered = loops[l as usize].get_or_insert_with(|| {
                     let init: Vec<U256> = spec.init.iter().zip(&words).map(|(&i, &w)| if w { U256::MAX } else { bound[i as usize] }).collect();
                     let (body, head) = lower_body(&bodies[spec.body as usize], bodies, &init);
-                    LoopLow { body, head, init: spec.init.clone(), count: spec.count, number: spec.body, words, exact: Vec::new() }
+                    LoopLow { omitted: vec![], body, head, init: spec.init.clone(), count: spec.count, number: spec.body, words, exact: Vec::new() }
                 });
                 if matches!(node, FNode::WLoop(..)) {
                     (LOp::LoopOut(l, j), U256::MAX, true)

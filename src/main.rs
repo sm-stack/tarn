@@ -217,6 +217,7 @@ fn turn_note(turns: &[u32]) -> String {
 struct Kernel {
     source: Parsed,
     copies: Vec<Copy>,
+    split: Option<Shared>,
 }
 
 /// A copy of a kernel to lower: what it is called in a build's report,
@@ -245,7 +246,7 @@ impl Kernel {
         let arrays = source.graph.has_arrays() || source.bodies.iter().any(|body| body.graph.has_arrays());
         let (share, fold) = (share || arrays, fold && !arrays);
         let copy = |share: bool, fold: AtOnce| {
-            Shared::with_options(&source.graph, &source.outputs, &source.bodies, &source.requires, share, fold, adder::arrays::Options { stops, simplify }).unwrap_or_else(|why| {
+            Shared::with_options(&source.graph, &source.outputs, &source.bodies, &source.requires, share, fold, adder::arrays::Options { stops, simplify, split_reads: false }).unwrap_or_else(|why| {
                 eprintln!("not laid out: {why}");
                 std::process::exit(1)
             })
@@ -272,7 +273,16 @@ impl Kernel {
                 copies.push(Copy { how, share, at_once: true, hinted: false, shared: all });
             }
         }
-        Kernel { source, copies }
+        // Independently bounded reads need no cut for safety. Keep the
+        // eager graph as a competitor: a load may fail to sink or the
+        // extra jump may cost more than the work saved.
+        let split = if arrays {
+            let plain = &copies[0].shared;
+            Shared::with_options(&source.graph, &source.outputs, &source.bodies, &source.requires, true,
+                AtOnce::Nowhere, adder::arrays::Options { stops, simplify, split_reads: true })
+                .ok().filter(|s| differs(s, &plain.graph.nodes, &plain.bodies))
+        } else { None };
+        Kernel { source, copies, split }
     }
 
     fn words(&self, shared: &Shared, low: &lower::Lowered) -> Result<adder::words::Words, String> {
@@ -484,6 +494,19 @@ impl Kernel {
                     Err(why) => println!("  [{label}, {how}] no copy of a last read: {why}"),
                 },
                 Err(why) => why.into_iter().for_each(|why| println!("  [{label}, {how}] {why}")),
+            }
+        }
+        if let Some(s) = &self.split {
+            lower::turn_jumps(true);
+            let low = lower::lower_structured(&s.graph, &s.outputs, &s.bodies, &s.requires);
+            lower::turn_jumps(false);
+            if let Ok(words) = self.words(s, &low) {
+                if let Ok(new) = codegen::worked(|| codegen::emit_structured(&low, &words.places, opt, base)).0 {
+                    if best.as_ref().is_none_or(|(old, _)| new.improves(old)) {
+                        println!("  [{label}] kept short-circuit guards on private reads");
+                        return Some((new, words));
+                    }
+                }
             }
         }
         let (built, at) = best?;

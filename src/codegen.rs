@@ -91,11 +91,13 @@ pub struct Options {
     pub array_base: usize,
     /// Dedicated word above hash scratch for a single packed read.
     pub rom_scratch: usize,
+    /// Try the reduced array layout against the unmodified schedule.
+    pub reduce: bool,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Options { beam: 24, max_moves: 5, max_swap: 6, lookahead: 3, slack: 1, runs: 500, spill: 0, wide: true, again: 20_000_000, strict: false, limit: u64::MAX, land: true, fall_cheap: false, turns: 1, period: 1, deep_entry: false, by_need: false, places: 0, kept_from: 0, reach: 16, shapes: true, array_base: 0, rom_scratch: 0 }
+        Options { beam: 24, max_moves: 5, max_swap: 6, lookahead: 3, slack: 1, runs: 500, spill: 0, wide: true, again: 20_000_000, strict: false, limit: u64::MAX, land: true, fall_cheap: false, turns: 1, period: 1, deep_entry: false, by_need: false, places: 0, kept_from: 0, reach: 16, shapes: true, array_base: 0, rom_scratch: 0, reduce: false }
     }
 }
 
@@ -1283,7 +1285,7 @@ fn path(nodes: &[Search<Vec<u8>>], mut at: usize) -> Vec<u8> {
 const CALL_LAYOUTS: usize = 300_000;
 
 /// What a deep search is asked: all of what it reads.
-type Asked = (Vec<u32>, Vec<u32>, Vec<U256>, Vec<Option<usize>>, Vec<u32>, Vec<bool>, Vec<(u32, u16)>, [u64; 7]);
+type Asked = (bool, Vec<u32>, Vec<u32>, Vec<U256>, Vec<Option<usize>>, Vec<u32>, Vec<bool>, Vec<(u32, u16)>, [u64; 7]);
 
 thread_local! {
     /// The deep searches made, each with what it found. A kernel is built
@@ -1319,7 +1321,7 @@ fn arrangements(start: &[u32], op: &Op, need: &[u32], dup_ok: &[bool], opt: &Opt
         return arrangements_new(start, op, need, dup_ok, opt, deep, mem);
     }
     let numbers = [opt.max_moves as u64, opt.slack as u64, opt.runs, opt.kept_from as u64, opt.places as u64, opt.reach as u64, opt.max_swap as u64];
-    let asked: Asked = (start.to_vec(), op.req.clone(), op.imms.clone(), op.places.clone(), need.to_vec(), dup_ok.to_vec(), mem.to_vec(), numbers);
+    let asked: Asked = (op.commutes, start.to_vec(), op.req.clone(), op.imms.clone(), op.places.clone(), need.to_vec(), dup_ok.to_vec(), mem.to_vec(), numbers);
     if let Some(found) = DEEP.with(|deep| deep.borrow().get(&asked).cloned()) {
         return found;
     }
@@ -1520,6 +1522,11 @@ fn swapped_up(start: &[u32], op: &Op, need: &[u32], opt: &Options, mem: &[(u32, 
         return None;
     }
     for (at, &v) in (len - k..len).zip(&op.req) {
+        // The top two operands may already be in the other legal
+        // order. For modular arithmetic the modulus stays below both.
+        if op.commutes && at + 2 == len && matches(&stack, op) {
+            break;
+        }
         if stack[at] == v {
             continue;
         }
