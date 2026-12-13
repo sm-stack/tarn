@@ -407,3 +407,7 @@ example : (carr μ fixed .cdcopy 1 (fixedAt 96) [4]).isSome = false := by decide
 end
 
 end Adder.Kernel.RegionTest
+
+/-- info: 'Adder.Kernel.floop_layout' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms Adder.Kernel.floop_layout

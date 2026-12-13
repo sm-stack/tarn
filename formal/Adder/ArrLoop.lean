@@ -9,6 +9,10 @@ each a state read in another view (`stateView`, over `view_ok` of
 `Region.lean`): a slot of the stack against a slot, a region's array
 against an array.
 
+`floop_layout` allows a layout per state and countdown. Its caller must
+prove the next complete machine state in that layout. The current
+generator uses the constant-layout specialization `floop_leaves`.
+
 `aloop_leaves` is `loop_leaves` of `Loop.lean` for such a state: a turn
 may require and may leave, and what the kernel's `turns` end in is what
 the exit's state is read with.
@@ -1767,6 +1771,66 @@ theorem round_sound {cd : Call} {B : Body} {c : Ctx} (hc : CtxOk B.nodes c) {E :
       (fun b l r' ht hle => boundTurn_sound hc ht hle) inv uses h
   · cases h
 
+/-- Bounds concern logical word and array values only. They are still
+    valid when an array moves, once its contents have been reestablished. -/
+theorem BoundsHold.relayout {cd : Call} {E : Env} {size r : Nat} {σ : St} {g : List Node}
+    {ρ : Nat → Nat} {bs : List Bound}
+    (h : BoundsHold μ cd Lb (aenv E size σ r) g ρ bs) (E' : Env) :
+    BoundsHold μ cd Lb (aenv E' size σ r) g ρ bs := by
+  have eq : Qty.val μ cd Lb (aenv E' size σ r) g ρ = Qty.val μ cd Lb (aenv E size σ r) g ρ := by
+    funext q
+    cases q <;> simp only [Qty.val, aenv, den_regs, aden_regs]
+  intro b hb
+  have ok := h b hb
+  cases b with
+  | le l r => simp only [Bound.Holds, eq]; exact ok
+  | sign x nz => simp only [Bound.Holds, aenv, den_regs] at ok ⊢; exact ok
+
+/-- Loop induction with a layout indexed by the state and countdown. The
+    continuation needs a complete head (or exit) in the new layout.
+    In particular a changed capacity cannot be justified by matching
+    stack tags alone. A failing turn does not owe a new layout. -/
+theorem floop_layout [Modulus μ] {cd : Call} {B : Body} {c : Ctx} (hc : CtxOk B.nodes c)
+    {Q : Machine → Prop} (hQ : Back cd c.code Q) {X : List Nat → Prop} (layout : St → Nat → Env)
+    {reqs : List (Nat × List Nat)} (hreq : B.requires = turnReqs reqs (nestedReq B.requires)) {size nF : Nat}
+    {head taken exit : CState} {wF : List Nat} {inv : List Bound} {ρ : Nat → Nat}
+    (hsize : B.next.length = size)
+    (hfork : aforkOk μ c nF head size taken exit wF = true)
+    (hbody : ∀ (r : Nat) (σ : St) (m : Machine),
+      let next := aturn μ cd Lb B size (r + 1) σ
+      let nextEnv := aenv (layout next r) size next r
+      AState μ cd Lb (aenv (layout σ (r + 1)) size σ (r + 1)) B.nodes taken m →
+      BoundsHold μ cd Lb (aenv (layout σ (r + 1)) size σ (r + 1)) B.nodes ρ inv →
+      (∀ m', TurnResult μ cd Lb (aenv (layout σ (r + 1)) size σ (r + 1)) B reqs none →
+        Stops μ cd Lb (aenv (layout σ (r + 1)) size σ (r + 1)) B.nodes B.stop false →
+        AState μ cd Lb nextEnv B.nodes head m' →
+        BoundsHold μ cd Lb (aenv (layout σ (r + 1)) size next r) B.nodes ρ inv → Q m') →
+      (∀ m', TurnResult μ cd Lb (aenv (layout σ (r + 1)) size σ (r + 1)) B reqs none →
+        Stops μ cd Lb (aenv (layout σ (r + 1)) size σ (r + 1)) B.nodes B.stop true →
+        AState μ cd Lb nextEnv B.nodes exit m' →
+        BoundsHold μ cd Lb (aenv (layout σ (r + 1)) size next r) B.nodes ρ inv → Q m') →
+      (∀ data, TurnResult μ cd Lb (aenv (layout σ (r + 1)) size σ (r + 1)) B reqs (some data) → X data) → Q m) :
+    ∀ (r : Nat) (σ : St) (m : Machine),
+      AState μ cd Lb (aenv (layout σ r) size σ r) B.nodes head m →
+      BoundsHold μ cd Lb (aenv (layout σ r) size σ r) B.nodes ρ inv →
+      (∀ σ' r' m', turns μ cd Lb B r σ = .done σ' → AState μ cd Lb (aenv (layout σ' r') size σ' r') B.nodes exit m' →
+        BoundsHold μ cd Lb (aenv (layout σ' r') size σ' r') B.nodes ρ inv → Q m') →
+      (∀ data, turns μ cd Lb B r σ = .failed data → X data) →
+      Q m
+  | 0, σ, m, hm, hI, k, _ => by
+      refine afork_to hc hQ hfork hm (fun hne => ?_) (fun _ m' hm' => k σ 0 m' rfl hm' hI)
+      simp [aenv_apply] at hne
+  | r + 1, σ, m, hm, hI, k, kf => by
+      subst hsize
+      refine afork_to hc hQ hfork hm (fun _ m' hm' => ?_) (fun hz' => ?_)
+      · refine hbody r σ m' hm' hI (fun m'' hh hs hm'' hI' => ?_) (fun m'' hh hs hm'' hI' => ?_) (fun data hf => ?_)
+        · have ht := turns_go μ cd Lb _ r _ _ (aturn_goes hreq hh hs)
+          exact floop_layout hc hQ layout hreq rfl hfork hbody r _ m'' hm'' (hI'.relayout _)
+            (fun σ' r' m' hd => k σ' r' m' (by rw [ht]; exact hd)) (fun data hd => kf data (by rw [ht]; exact hd))
+        · exact k _ r m'' (turns_stop μ cd Lb _ r _ _ (aturn_stops hreq hh hs)) hm'' (hI'.relayout _)
+        · exact kf data (turns_fail μ cd Lb _ r _ data (aturn_fails hreq hf))
+      · simp [aenv_apply] at hz'
+
 /-- LEAVES, with regions and bounds: `aloop_leaves`, where the loop's
     bounds `inv` hold at its head, a turn is run with them and owes them
     of the next, and the state the loop ends in has them. -/
@@ -1795,20 +1859,14 @@ theorem floop_leaves [Modulus μ] {cd : Call} {B : Body} {c : Ctx} (hc : CtxOk B
       (∀ σ' r' m', turns μ cd Lb B r σ = .done σ' → AState μ cd Lb (aenv E size σ' r') B.nodes exit m' →
         BoundsHold μ cd Lb (aenv E size σ' r') B.nodes ρ inv → Q m') →
       (∀ data, turns μ cd Lb B r σ = .failed data → X data) →
-      Q m
-  | 0, σ, m, hm, hI, k, _ => by
-      refine afork_to hc hQ hfork hm (fun hne => ?_) (fun _ m' hm' => k σ 0 m' rfl hm' hI)
-      simp [aenv_apply] at hne
-  | r + 1, σ, m, hm, hI, k, kf => by
-      subst hsize
-      refine afork_to hc hQ hfork hm (fun _ m' hm' => ?_) (fun hz' => ?_)
-      · refine hbody r σ m' hm' hI (fun m'' hh hs hm'' hI' => ?_) (fun m'' hh hs hm'' hI' => ?_) (fun data hf => ?_)
-        · have ht := turns_go μ cd Lb _ r _ _ (aturn_goes hreq hh hs)
-          exact floop_leaves hc hQ hreq rfl hfork hbody hstep r _ m'' (astep_transfer hc hstep hm'') hI'
-            (fun σ' r' m' hd => k σ' r' m' (by rw [ht]; exact hd)) (fun data hd => kf data (by rw [ht]; exact hd))
-        · exact k _ r m'' (turns_stop μ cd Lb _ r _ _ (aturn_stops hreq hh hs)) hm'' hI'
-        · exact kf data (turns_fail μ cd Lb _ r _ data (aturn_fails hreq hf))
-      · simp [aenv_apply] at hz'
+      Q m := by
+  refine floop_layout hc hQ (fun _ _ => E) hreq hsize hfork ?_
+  intro r σ m
+  dsimp only
+  intro ht hi go stop fail
+  exact hbody r σ m ht hi
+    (fun m' ok more hb bounds => go m' ok more (astep_transfer hc hstep hb) bounds)
+    stop fail
 
 /-! ### Bounds into a loop or a function, and out of one -/
 
