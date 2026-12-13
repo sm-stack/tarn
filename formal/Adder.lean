@@ -25,6 +25,7 @@ import Adder.Kernel
 import Adder.Bridge
 import Adder.KernelProps
 import Adder.Region
+import Adder.WordCopyTest
 import Adder.Facts
 import Adder.ArrLoop
 import Adder.RefineArr
