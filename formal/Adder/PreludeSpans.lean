@@ -2,6 +2,7 @@
    the kernel and its graph format. Only look inside reachable declarations
    from the user's source tree. Read parsed syntax so comments and strings are skipped. -/
 import Adder.Read
+import Adder.PreludeABI
 
 namespace Adder.Project
 open Lean Elab Command
@@ -46,9 +47,13 @@ partial def writeSpans (entry : Name) (offset : Nat) (file : String) : CommandEl
         return
       for a in s.getArgs do visit scope a
       if s.isOfKind `«term__[_]_!» then record scope "aget" line
-      if s.getNumArgs > 0 && s[0].getAtomVal == "dispatch!" then
+      if s.getNumArgs > 0 && ["dispatch!", "dispatchMay!"].contains s[0].getAtomVal then
         for item in s.getArgs do
           for route in item.getArgs do
+            if let `(($abi:str, $_)) := route then
+              if let .ok (sig, arity, _) := ABI.route abi.getString then
+                let routeLine := (map.toPosition (route.getPos?.getD p)).line
+                record scope "abi" routeLine s!"{sig} {arity} {abi.getString}"
             if let `(($sig:num, $arity:num, $_, $abi:str)) := route then
               let routeLine := (map.toPosition (route.getPos?.getD p)).line
               record scope "abi" routeLine s!"{sig.getNat} {arity.getNat} {abi.getString}"
@@ -70,8 +75,10 @@ partial def writeSpans (entry : Name) (offset : Nat) (file : String) : CommandEl
         | "+" => record scope "wadd" line
         | "-" => record scope "wsub" line
         | "*" => record scope "wmul" line
-        | "<" => record scope "lt" line
-        | "==" => record scope "eq" line
+        | "/" => record scope "wdiv" line
+        | "%" => record scope "wmod" line
+        | "<" | ">" | "<=" | ">=" => record scope "lt" line
+        | "==" | "!=" => record scope "eq" line
         | _ => pure ()
       if s.isOfKind ``Parser.Term.doReturn then record scope "return" line
     let start := r.range.pos

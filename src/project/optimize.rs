@@ -50,6 +50,20 @@ impl Candidate {
         })
     }
 
+    // Keep a single objective throughout a competition. The model price
+    // survives only for builds without a workload.
+    fn measure(&mut self, cases: &[Case]) -> Result<()> {
+        let mut total = 0u128;
+        for case in cases {
+            let out = case
+                .measure(&self.code, "")
+                .map_err(|e| format!("test '{}' failed in revm: {e}", case.name))?;
+            total += u128::from(out.gas);
+        }
+        self.price = total;
+        Ok(())
+    }
+
     fn publish(&self, dir: &str, name: &str) -> Result<()> {
         fs::create_dir_all(dir)?;
         let dst = Path::new(dir).join(name);
@@ -79,11 +93,20 @@ fn consider(best: &mut Option<Candidate>, c: Candidate) {
     }
 }
 
-// Compete across both frame plans before accepting a cascade. Equal prices
-// preserve the existing layout, even if cascading would save a few bytes.
-fn winner(base: Option<Candidate>, cascade: Option<Candidate>) -> Option<Candidate> {
+// Preserve the strict model improvement rule for cascade. With measurements
+// every layout competes on execution gas, then runtime size.
+fn winner(
+    base: Option<Candidate>,
+    cascade: Option<Candidate>,
+    measured: bool,
+) -> Option<Candidate> {
     match (base, cascade) {
-        (Some(b), Some(c)) if c.price < b.price => Some(c),
+        (Some(b), Some(c))
+            if c.price < b.price
+                || (measured && c.price == b.price && c.code.len() < b.code.len()) =>
+        {
+            Some(c)
+        }
         (b, c) => b.or(c),
     }
 }
@@ -114,6 +137,9 @@ impl Project {
         let tmp = tempfile::tempdir_in(".")?;
         let mut best = None;
         let mut cascade = None;
+        let measured = !fast && !self.test.is_empty();
+        let mut measured_count = 0;
+        let mut rejected = None;
         let mut failure = String::new();
         let mut failed_module = "Export";
         for (module, plan) in forms {
@@ -127,6 +153,17 @@ impl Project {
                 .collect();
             let wide =
                 loops.len() > 1 && loops.iter().any(|lp| lp.init.len() + lp.ainit.len() >= 5);
+            // Each precompile emits a status and an output projection. Multiple
+            // calls keep wide argument lists live through the layout search.
+            let many_calls = std::iter::once(&graph.graph)
+                .chain(graph.bodies.iter().map(|b| &b.graph))
+                .any(|g| {
+                    g.nodes
+                        .iter()
+                        .filter(|n| matches!(n, adder::graph::FNode::Pre(..)))
+                        .count()
+                        > 2
+                });
             let mut dev_built = false;
             for (i, flags) in DEV.iter().chain(SEARCH).chain([&CASCADE]).enumerate() {
                 let dev = i < DEV.len();
@@ -143,7 +180,7 @@ impl Project {
                 if wide {
                     cmd.args(["--shapes", "0"]);
                 }
-                if wide && !dev {
+                if (wide || many_calls) && !dev {
                     cmd.args(["--beam", "3", "--moves", "3", "--swap", "6", "--again", "0"]);
                 } else if !dev && *flags != "--hot 0" {
                     cmd.args(["--beam", "6", "--moves", "4", "--swap", "6", "--again", "0"]);
@@ -163,13 +200,21 @@ impl Project {
                     let path = out.join(stem);
                     if path.with_extension("hex").exists() {
                         emitted = true;
-                        let candidate = Candidate::read(path, runs, &plan)?;
-                        if candidate.code.len() > CODE_LIMIT {
+                        let mut candidate = Candidate::read(path, runs, &plan)?;
+                        if !(1..=CODE_LIMIT).contains(&candidate.code.len()) {
                             failed_module = module;
                             failure =
-                                format!("layout exceeds EIP-170 ({} bytes)", candidate.code.len());
+                                format!("invalid runtime size ({} bytes)", candidate.code.len());
+                            continue;
                         }
-                        dev_built |= dev && (1..=CODE_LIMIT).contains(&candidate.code.len());
+                        if measured {
+                            if let Err(e) = candidate.measure(&self.test) {
+                                rejected = Some(e);
+                                continue;
+                            }
+                            measured_count += 1;
+                        }
+                        dev_built |= dev;
                         if *flags == CASCADE {
                             consider(&mut cascade, candidate);
                         } else {
@@ -184,7 +229,10 @@ impl Project {
             }
         }
         let cascade_path = cascade.as_ref().map(|c| c.path.clone());
-        let best = winner(best, cascade).ok_or_else(|| {
+        let best = winner(best, cascade, measured).ok_or_else(|| {
+            if let Some(e) = rejected {
+                return format!("no candidate passed the configured tests\n{e}");
+            }
             let reason = spans::diagnostic(failed_module, &self.entry, &failure);
             format!("no deployable layout (EIP-170 limit {CODE_LIMIT} B)\n{reason}")
         })?;
@@ -231,6 +279,13 @@ impl Project {
             CODE_LIMIT - best.code.len(),
             best.gas
         );
+        if measured {
+            println!(
+                "  Measured revm gas {} total · {} tests · {measured_count} passing candidates",
+                best.price,
+                self.test.len()
+            );
+        }
         println!("  .adder/{dir}/{}.hex", self.name);
         Ok(best.code)
     }
@@ -239,6 +294,32 @@ impl Project {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn revm_beats_the_model_and_ties_favor_smaller_runtimes() {
+        let cases = [toml::from_str::<Case>("name = 'stop'\nreturns = []").unwrap()];
+        let measured = |code: &[u8], price| {
+            let mut c = Candidate {
+                code: code.to_vec(),
+                gas: 0,
+                price,
+                path: PathBuf::new(),
+                plan: String::new(),
+            };
+            c.measure(&cases)?;
+            Ok::<_, Box<dyn std::error::Error>>(c)
+        };
+        let mut best = None;
+        // PUSH0 POP STOP costs 4. STOP with unreachable data costs 0.
+        let slow = measured(&[0x5f, 0x50, 0], 1).unwrap();
+        assert_eq!(slow.price, 4);
+        consider(&mut best, slow);
+        consider(&mut best, measured(&[0; 4], 9999).unwrap());
+        assert_eq!(best.as_ref().unwrap().price, 0);
+        let cascade = measured(&[0], 9999).unwrap();
+        assert_eq!(winner(best, Some(cascade), true).unwrap().code, [0]);
+        assert!(measured(&[0x5f, 0x5f, 0xfd], 0).is_err());
+    }
 
     #[test]
     fn rejects_regressions_and_enforces_eip170_before_comparing_prices() {
@@ -258,10 +339,10 @@ mod tests {
         let mut cascade = None;
         consider(&mut cascade, make(CODE_LIMIT + 1, 1, 200));
         consider(&mut cascade, make(CODE_LIMIT - 2, 102, 200));
-        let best = winner(best, cascade);
+        let best = winner(best, cascade, false);
         assert_eq!(best.as_ref().unwrap().gas, 100);
         let mut cascade = None;
         consider(&mut cascade, make(CODE_LIMIT - 3, 102, 200));
-        assert_eq!(winner(best, cascade).unwrap().gas, 102);
+        assert_eq!(winner(best, cascade, false).unwrap().gas, 102);
     }
 }

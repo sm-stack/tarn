@@ -23,6 +23,8 @@ fn kind(n: &FNode) -> &'static str {
         WAdd(..) => "wadd",
         WMul(..) => "wmul",
         WSub(..) => "wsub",
+        WDiv(..) => "wdiv",
+        WMod(..) => "wmod",
         Lt(..) => "lt",
         Eq(..) => "eq",
         WLoop(..) | ALoop(..) | Loop(..) => "loop",

@@ -154,11 +154,17 @@ reach the random inputs. Without signatures it uses your test selectors and
 argument counts. Calls send zero wei. A mismatch prints replayable calldata.
 The report separates execution gas for returns and reverts.
 
-Fuzzing generates ABI heads only. Use explicit tests for dynamic tails and
-nonzero value. Bound user-controlled loops and allocations before executing
-them. A revm halt fails the run. Contracts using chain hashes or precompiles
-currently need explicit tests because the local Lean evaluator lacks those
-chain operations.
+For `bytes`, `uint256[]` and `bytes32[]`, Adder generates ABI offsets,
+lengths and padded tails. The first seven calls per dynamic signature use
+lengths 0, 1, 31, 32, 33, 64 and 65. The next eight probe bad offsets,
+an oversized length, missing or incorrect selectors and a truncated tail.
+Allow at least 16 calls per dynamic signature to reach random lengths.
+Without signatures only the head words can be inferred.
+
+The Lean evaluator computes Ethereum Keccak-256 locally. Use explicit
+`[[test]]` cases for precompiles, other dynamic types and nonzero call value.
+Bound user-controlled loops and allocations before executing them. A revm
+halt fails the run.
 
 ## Expose two Solidity functions
 
@@ -168,15 +174,18 @@ The two routes implement `add(uint256,uint256)` and `mul(uint256,uint256)`.
 ```lean
 def add (cd : Call) : Outcome :=
   dispatch! cd [
-    (0x771602f7, 2, [arg0 cd + arg1 cd], "add(uint256,uint256)(uint256)"),
-    (0xc8a4ac9c, 2, [arg0 cd * arg1 cd], "mul(uint256,uint256)(uint256)")]
+    ("add(uint256 a, uint256 b)(uint256)", [arg0 cd + arg1 cd]),
+    ("mul(uint256,uint256)(uint256)", [arg0 cd * arg1 cd])]
 ```
 
-Each route gives a selector, minimum argument word count, result list and
-optional ABI signature. Annotate all routes together. Adder checks the input
-selector and head word count and uses the annotations in place of the
-manifest signatures. Three-part routes still work with manifest signatures.
-Raw selector hashes alone cannot recover function names. Use distinct selectors and the same result length on each route.
+Lean computes each selector from the function name and canonical input
+types during compilation. Parameter names and return types stay in the
+generated ABI. Adder checks the selector and ABI head width independently
+and uses the routes in place of the manifest signatures. The numeric forms
+`(selector, words, result)` and `(selector, words, result, "signature")`
+still work. Include signatures on every route or supply them in the manifest.
+
+Use distinct selectors and the same result length on each route.
 The first match wins. Short calls, unknown selectors and calls carrying
 value revert with empty data. Append a case for the second route and run
 `adder test`, then `adder build` and `adder verify` to check both routes
@@ -190,12 +199,91 @@ args = [2, 3]
 returns = [6]
 ```
 
+### Route a handler that can revert
+
+Use `dispatchMay!` for handlers of type `May (List Word)`. For example,
+replace the starter source with this file and replace the starter test
+cases with the two below. Run `adder test --fuzz 64` to check both routes.
+
+```lean
+import Adder.Prelude
+open Adder.Prelude
+
+def digest (cd : Call) : May (List Word) := do
+  let (off, n) ← abiBytes cd 0
+  requireErr! n <= 256, 0x12345678
+  return [Adder.keccakBytes cd (calldataSlice cd off n)]
+
+def first (cd : Call) : May (List Word) := do
+  let (off, count) ← abiUintArray cd 0
+  require! count != 0
+  return [cd off]
+
+def add (cd : Call) : May (List Word) :=
+  dispatchMay! cd [
+    ("digest(bytes proof)(bytes32)", digest cd),
+    ("items(uint256[] values)(uint256)", first cd)]
+```
+
+```toml
+[[test]]
+name = "empty digest"
+selector = "1b27a36f"
+args = [32, 0]
+returns = ["0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470"]
+
+[[test]]
+name = "two items"
+selector = "b0367821"
+args = [32, 2, 9, 7]
+returns = [9]
+```
+
+The first word is a byte offset relative to the end of the selector.
+The second is a length. The decoders return an **absolute calldata offset**
+past that length and either a byte length (`abiBytes`) or an element count
+(`abiUintArray`, `abiBytes32Array`). Pass the zero-based head slot to each
+decoder. Read element `i` at `cd (off + 32 * i)` after checking `i < count`.
+
+Malformed inputs revert with empty data. The decoder requires an aligned
+offset beyond its slot, room for the length word and enough complete words
+for the padded tail. It checks capacity before scaling a count. String
+routes also guard against offsets into later head slots. With manual
+dispatch, check each offset against the full head size yourself. These
+are bounds checks. They allow aliasing, gaps, nonzero padding and extra
+trailing bytes. Use explicit application limits for hashing and loops.
+
+### Call an Osaka precompile
+
+The wrappers return `Option Word`. Match the result in a `May` handler.
+
+```lean
+def power (cd : Call) : May (List Word) := do
+  match modexp cd (arg0 cd) (arg1 cd) (argWord cd 2) with
+  | none => throw []
+  | some v => return [v]
+```
+
+| Call | Input |
+| --- | --- |
+| `sha256 cd (calldataSlice cd off n)` | Calldata bytes, or use `(Adder.wordBytes x)` for one word |
+| `modexp cd base exponent modulus` | Three 32-byte integers |
+| `ecrecover cd digest v r s` | Message digest and Ethereum signature |
+| `p256Verify cd digest r s x y` | Message digest, signature and public key coordinates |
+
+A failed call gives `none`. A successful call with empty output gives
+`some 0` because the output word starts at zero. Check that recovery
+produced a nonzero address or that P-256 returned 1 before accepting a
+signature. A branchless layout can execute precompiles even on other
+routes. Measure the whole workload with `adder profile`.
+
 ## Write a branch or a loop
 
 Opening `Adder.Prelude` scopes the word operators to your code. `Word` and
 `U256` spell Lean's `Nat`. The operators `+`, `-`, `*` wrap at 256 bits.
+Both `/` and `%` give zero for a zero divisor.
 Use `&&&`, `|||`, `^^^`, `<<<` and `>>>` for bit operations. Comparisons
-`<` and `==` work in guards and produce 0 or 1 in word contexts.
+`<`, `<=`, `>`, `>=`, `==` and `!=` work in guards and produce 0 or 1 in word contexts.
 `argWord cd i` reads argument `i` starting at zero. `selector cd` reads
 the selector alone. `calldataSlice cd offset length` uses byte offsets.
 
@@ -393,14 +481,22 @@ state of at least five slots, Adder bounds the search by keeping source slot
 order and narrowing the beam.
 
 Adder discards empty runtimes and anything over the EIP-170 limit of 24,576
-bytes. Among successful candidates it minimizes
-`200 × runtime bytes + optimizer_runs × estimated execution gas`, breaking
-ties by size. The cascade pass can share hash prefixes and switch tails.
-It replaces an existing winner only for a strictly lower cost.
-The estimate prices structured loops at eight trips each.
-The summary shows the model for one turn per loop. Actual gas varies by
-input. The default is 200 calls. Use `adder build --runs 1000` for a one-off
-override or `--runs 0` to favor size alone.
+bytes. When `Adder.toml` contains tests, Adder runs each eligible candidate
+in revm. A wrong result, unexpected revert or halt disqualifies that
+candidate. The winner has the **lowest total measured execution gas** over
+all cases, including expected reverts. Smaller runtime size breaks ties.
+Each test counts once, so choose examples representative of your traffic.
+`adder profile` reports the same total for the selected runtime.
+Fast builds skip this competition.
+
+Without tests, the ranking uses
+`200 × runtime bytes + optimizer_runs × estimated execution gas`, with
+eight trips per structured loop. Cascade must strictly improve this cost.
+The summary shows the model for one turn per loop. The default is 200
+runs. `adder build --runs 1000` changes the layout search for one build.
+With no tests, `--runs 0` ranks by size alone. Builds with tests still
+rank the resulting layouts by measured gas. Multiple precompile calls
+use a narrower search to limit memory use.
 
 After changing the source, run `adder test`, `adder build`, then
 `adder verify`. Verification checks the **existing** output against the

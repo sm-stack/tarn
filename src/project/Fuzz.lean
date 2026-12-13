@@ -21,7 +21,7 @@ run_cmd do
   for line in (← IO.FS.lines "fuzz.inputs") do
     let data := ((line.splitOn " ").filterMap String.toNat?).toArray
     let cd : Adder.Call := {data := fun i => data[i]?.getD 0, size := data.size, value := 0,
-                            chain := {hash := fun _ => 0}}
+                            chain := {hash := Adder.ABI.keccak256}}
     let (status, bytes) := match adderOracle cd with
       | .returns ws => ("return", ws.flatMap Adder.wordBytes)
       | .reverts bs => ("revert", bs)

@@ -101,11 +101,16 @@ impl Case {
         Ok(())
     }
 
-    pub(super) fn check(&self, code: &[u8], spans: &str) -> Result<()> {
+    pub(super) fn measure(&self, code: &[u8], spans: &str) -> Result<evmrun::Outcome> {
         let (world, data) = self.input(code)?;
         let out = world.call(&data);
         self.expect(&out)
             .map_err(|e| format!("{e}{}", cause(&out, spans)))?;
+        Ok(out)
+    }
+
+    pub(super) fn check(&self, code: &[u8], spans: &str) -> Result<()> {
+        let out = self.measure(code, spans)?;
         println!(
             "  PASS  {} ({} gas){}",
             self.name,

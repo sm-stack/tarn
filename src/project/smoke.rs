@@ -21,6 +21,186 @@ fn adder(dir: &Path, args: &[&str], success: bool) -> String {
     log
 }
 
+const DYNAMIC: &str = r#"import Adder.Prelude
+open Adder.Prelude
+
+def digest (cd : Call) : May (List Word) := do
+  let (off, n) ← abiBytes cd 0
+  requireErr! n <= 256, 0x12345678
+  return [Adder.keccakBytes cd (calldataSlice cd off n)]
+
+def items (cd : Call) : May (List Word) := do
+  let (off, n) ← abiUintArray cd 0
+  require! n != 0
+  return [cd off / n + cd off % n]
+
+def blocks (cd : Call) : May (List Word) := do
+  let (off, n) ← abiBytes32Array cd 0
+  if n > 0 then return [cd off]
+  return [0]
+
+def add (cd : Call) : May (List Word) :=
+  dispatchMay! cd [
+    ("digest(bytes proof)(bytes32)", digest cd),
+    ("items(uint256[])(uint256)", items cd),
+    ("blocks(bytes32[])(bytes32)", blocks cd)]
+"#;
+
+const DYNAMIC_CASES: &str = r#"[[test]]
+name = "empty digest"
+selector = "1b27a36f"
+args = [32, 0]
+returns = ["0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470"]
+
+[[test]]
+name = "one zero byte"
+selector = "1b27a36f"
+args = [32, 1, 0]
+returns = ["0xbc36789e7a1e281436464229828f817d6612f7b477d66591ff96a9e064bcc98a"]
+
+[[test]]
+name = "nonempty items"
+selector = "b0367821"
+args = [32, 2, 9, 0]
+returns = [5]
+
+[[test]]
+name = "blocks"
+selector = "0c08f272"
+args = [32, 1, 42]
+returns = [42]
+
+[[test]]
+name = "offset in head"
+selector = "1b27a36f"
+args = [0, 0]
+revert = ""
+
+[[test]]
+name = "offset wrap"
+selector = "1b27a36f"
+args = ["0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe0", 0]
+revert = ""
+
+[[test]]
+name = "length wrap"
+selector = "1b27a36f"
+args = [32, "0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"]
+revert = ""
+
+[[test]]
+name = "count times 32 wraps"
+selector = "b0367821"
+args = [32, "0x0800000000000000000000000000000000000000000000000000000000000000"]
+revert = ""
+
+[[test]]
+name = "missing final word"
+selector = "0c08f272"
+args = [32, 2, 1]
+revert = ""
+
+[[test]]
+name = "nonpayable digest"
+selector = "1b27a36f"
+args = [32, 0]
+value = 1
+revert = ""
+
+[[test]]
+name = "unaligned offset"
+selector = "1b27a36f"
+args = [33, 0, 0]
+revert = ""
+
+[[test]]
+name = "over application limit"
+selector = "1b27a36f"
+args = [32, 257, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+revert = "12345678"
+"#;
+
+const OSAKA: &str = r#"import Adder.Prelude
+open Adder.Prelude
+
+def power (cd : Call) : May (List Word) := do
+  require! argWord cd 2 >= 1
+  match modexp cd (arg0 cd) (arg1 cd) (argWord cd 2) with
+  | none => throw []
+  | some v => return [v]
+
+def hashInput (cd : Call) : May (List Word) := do
+  match sha256 cd (calldataSlice cd 4 32) with
+  | none => throw []
+  | some v => return [v]
+
+def recover (cd : Call) : May (List Word) := do
+  match ecrecover cd (arg0 cd) (arg1 cd) (argWord cd 2) (argWord cd 3) with
+  | none => throw []
+  | some v => return [v]
+
+def checkSig (cd : Call) : May (List Word) := do
+  match p256Verify cd (arg0 cd) (arg1 cd) (argWord cd 2) (argWord cd 3) (argWord cd 4) with
+  | none => throw []
+  | some v => return [v]
+
+def add (cd : Call) : May (List Word) :=
+  dispatchMay! cd [
+    ("power(uint256,uint256,uint256)(uint256)", power cd),
+    ("hash(bytes32)(bytes32)", hashInput cd),
+    ("recover(bytes32,uint256,bytes32,bytes32)(address)", recover cd),
+    ("p256(bytes32,uint256,uint256,uint256,uint256)(bool)", checkSig cd)]
+"#;
+
+const OSAKA_CASES: &str = r#"[[test]]
+name = "power"
+selector = "38caf90b"
+args = [3, 4, 13]
+returns = [3]
+
+[[test]]
+name = "SHA-256 of one word"
+selector = "d8389dc5"
+args = [0]
+returns = ["0x66687aadf862bd776c8fc18b8e9f8e20089714856ee233b3902a591d0d5f2925"]
+
+[[test]]
+name = "invalid ec signature"
+selector = "708c4651"
+args = [0, 0, 0, 0]
+returns = [0]
+
+[[test]]
+name = "invalid P256 signature"
+selector = "ff7180d6"
+args = [0, 0, 0, 0, 0]
+returns = [0]
+
+# Public test vectors with digest, secret scalar and nonce all equal to 1.
+# For each curve r is the generator's x coordinate and s = r + 1.
+[[test]]
+name = "recover known address"
+selector = "708c4651"
+args = [
+    1, 27,
+    "0x79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+    "0x79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81799"
+]
+returns = ["0x7e5f4552091a69125d5dfcb7b8c2659029395bdf"]
+
+[[test]]
+name = "valid P256 signature"
+selector = "ff7180d6"
+args = [
+    1,
+    "0x6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296",
+    "0x6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c297",
+    "0x6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296",
+    "0x4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5"
+]
+returns = [1]
+"#;
+
 const PURE: &str = r#"import Adder.Prelude
 open Adder.Prelude
 
@@ -81,7 +261,7 @@ open Adder.Prelude
 def add (cd : Call) : Outcome :=
   dispatch! cd [
     (0x771602f7, 2, [arg0 cd + arg1 cd], "add(uint256,uint256)(uint256)"),
-    (0xc8a4ac9c, 2, [arg0 cd * arg1 cd], "mul(uint256,uint256)(uint256)")]
+    ("mul(uint256,uint256)(uint256)", [arg0 cd * arg1 cd])]
 "#;
 
 const PAIR: &str = r#"import Adder.Prelude
@@ -164,6 +344,8 @@ def add (cd : Call) : May (List Word) := do
 fn projects() {
     let temp = tempfile::tempdir().unwrap();
     for (name, source, proof) in [
+        ("dynamic", DYNAMIC, "low"),
+        ("osaka", OSAKA, "low"),
         ("cascade", CASCADE, "low"),
         ("mixed", MIXED, "plan"),
         ("pair", PAIR, "plan"),
@@ -186,7 +368,14 @@ fn projects() {
         if !source.is_empty() {
             fs::write(dir.join("src/Main.lean"), source).unwrap();
         }
-        if name == "mixed" || name == "cascade" {
+        if matches!(name, "dynamic" | "osaka") {
+            cases.truncate(cases.find("[[test]]").unwrap());
+            cases.push_str(if name == "dynamic" {
+                DYNAMIC_CASES
+            } else {
+                OSAKA_CASES
+            });
+        } else if name == "mixed" || name == "cascade" {
             let short = if name == "mixed" { 0 } else { 3 };
             cases = cases.replace("revert = \"\"", &format!("returns = [{short}]"));
         } else if name == "field" {
@@ -330,7 +519,18 @@ returns = [7]
         }
         let hex = base.with_extension("hex");
         let runtime = fs::read_to_string(&hex).unwrap();
-        let tests = if name == "pair" || name == "mixed" {
+        let tests = if name == "dynamic" {
+            let log = run(&["test", "--fuzz", "96"]);
+            assert!(log.contains("96 passed · Lean vs revm"));
+            assert!(log.contains("revert 0x12345678 at src/Main.lean:6"));
+            let abi: serde_json::Value =
+                serde_json::from_slice(&fs::read(base.with_extension("abi.json")).unwrap())
+                    .unwrap();
+            for (i, ty) in ["bytes", "uint256[]", "bytes32[]"].iter().enumerate() {
+                assert_eq!(abi[i]["inputs"][0]["type"], *ty);
+            }
+            log
+        } else if name == "pair" || name == "mixed" {
             run(&["test", "--fuzz", "16"])
         } else {
             run(&["test"])
@@ -338,6 +538,18 @@ returns = [7]
         assert!(tests.contains("PASS") && tests.contains(" gas)"));
         assert_eq!(fs::read_to_string(&hex).unwrap(), runtime);
         let report = run(&["profile"]);
+        let total = report
+            .split_once("Total gas ")
+            .unwrap()
+            .1
+            .split_whitespace()
+            .next()
+            .unwrap();
+        assert!(
+            built.contains(&format!("Measured revm gas {total} total")),
+            "{built}\n{report}"
+        );
+        assert!(built.contains("passing candidates"));
         assert!(!report.contains("Transaction adjustment"), "{report}");
         for label in [
             "Total gas",
@@ -411,7 +623,7 @@ returns = [7]
             let parts = fs::read_to_string(dir.join(".adder/Artifact.modules")).unwrap();
             assert!(parts.lines().count() > 1);
         }
-        if matches!(name, "starter" | "cascade" | "mixed") {
+        if matches!(name, "starter" | "cascade" | "mixed" | "dynamic" | "osaka") {
             let supplied = format!("0x{runtime}");
             let audit = match name {
                 "starter" => run(&["audit", ".adder/out/starter.hex"]),
@@ -541,6 +753,10 @@ returns = [7]
             assert!(run(&["build", "--runs", "0"]).contains("0 runs"));
             fs::write(&manifest, cases.replace("returns = [5]", "returns = [6]")).unwrap();
             assert!(adder(&dir, &["test"], false).contains("FAIL"));
+            assert!(adder(&dir, &["build"], false).contains("two plus three"));
+            fs::write(&manifest, cases.split("[[test]]").next().unwrap()).unwrap();
+            let fallback = run(&["build"]);
+            assert!(fallback.contains("modelled gas") && !fallback.contains("Measured revm"));
             fs::write(
                 dir.join("src/Main.lean"),
                 "import Adder.Prelude\ndef add := missingWord\n",

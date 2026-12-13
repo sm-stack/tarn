@@ -2571,7 +2571,10 @@ def inlineLink (rhs primary : Expr) : MetaM Expr := do
     if seen.contains c then continue
     seen := seen.insert c
     if let some i := env.getModuleIdxFor? c then
-      if [`Init, `Std, `Lean, `Adder].contains env.header.moduleNames[i.toNat]!.getRoot then continue
+      -- Prelude decoders are ordinary May helpers. Distribute their binds
+      -- just like user-defined helpers while keeping Plain operations opaque.
+      let mod := env.header.moduleNames[i.toNat]!
+      if mod != `Adder.Prelude && [`Init, `Std, `Lean, `Adder].contains mod.getRoot then continue
     let some (.defnInfo info) := env.find? c | continue
     if hasSmartUnfoldingDecl env c then continue
     if adder.scalarFrames.get (← getOptions) && plainFn.hasTag env c &&
