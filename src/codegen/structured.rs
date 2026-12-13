@@ -393,6 +393,17 @@ impl Mark {
 }
 
 impl Structured {
+    /// Admit a speculative layout only for a strict improvement without
+    /// increasing stack, memory, code, or the model's path and turn costs.
+    pub fn improves(&self, old: &Self) -> bool {
+        self.code.len() <= old.code.len() && self.memory_end <= old.memory_end
+            && self.top <= old.top && self.gas_at <= old.gas_at && self.gas <= old.gas
+            && self.loops_at.len() == old.loops_at.len()
+            && self.loops_at.iter().zip(&old.loops_at).all(|(a, b)| a.1 <= b.1)
+            && (self.gas < old.gas || self.code.len() < old.code.len() || self.turns != old.turns)
+            && no_way_dearer(self, old)
+    }
+
     /// What the model says the code costs, for a check against a run:
     /// the costlier path with one turn of each loop and what of it is
     /// memory's, a turn of each loop with the place of the JUMPI that
@@ -793,7 +804,7 @@ struct Head {
 }
 
 impl Head {
-    fn of(body: &Lowered, places: &Places, order: &[usize]) -> Result<Self, String> {
+    fn of(body: &Lowered, places: &Places, order: &[usize], reduce: bool) -> Result<Self, String> {
         let depth = |slot| order.iter().rev().position(|&s| s == slot);
         if let Some(d) = depth(body.outputs.len()) {
             return Ok(Self { test: vec![0x80 + d as u8], guard: None });
@@ -811,7 +822,9 @@ impl Head {
             _ => Err("stop operand is not an input"),
         };
         let mut test = vec![copy(y, 0)?, copy(x, 1)?, opcode];
-        if opcode == 0x14 { test.push(0x15); }
+        if opcode == 0x14 {
+            if reduce { test[2] = 0x18; } else { test.push(0x15); }
+        }
         Ok(Self { test, guard: Some(lt) })
     }
 
@@ -1111,6 +1124,16 @@ impl<'a> Emitter<'a> {
         self.steps += 1;
     }
 
+    /// The shortened proof starts before XOR, the usual one at JUMPI.
+    fn jump_target(&mut self, label: usize, xor: bool, at: &mut At) {
+        if xor {
+            self.code.push(0x18);
+            at.cost += 3;
+        }
+        self.push_label(label);
+        self.steps -= xor as usize;
+    }
+
     /// Append the code of a schedule. A call ends the piece being laid out
     /// at its JUMP, which the checker follows by the function's own check:
     /// the return address is the JUMPDEST after it, and the entry is filled
@@ -1181,7 +1204,11 @@ impl<'a> Emitter<'a> {
             // A branch's last pseudo-op consumes its test in the model.
             // JUMPI has yet to consume it on the machine. Keep that word
             // on top, above every reload.
-            let branch = ops.last().is_some_and(|op| op.result.is_none() && op.tail.is_empty() && op.req.len() == 1);
+            let branch = ops.last().is_some_and(|op| op.result.is_none() && op.tail.is_empty() && (op.req.len() == 1 || (!tidy && !op.req.is_empty())));
+            if branch && ops.last().unwrap().req.len() > 1 {
+                beam.retain(|s| s.mem.is_empty());
+                if beam.is_empty() { return Err("reload would separate branch operands".into()); }
+            }
             for state in &mut beam {
                 let (mut stack, cost, mut bytes) = if branch {
                     (state.stack.clone(), 0, Vec::new())
@@ -1350,6 +1377,47 @@ impl<'a> Emitter<'a> {
         vec![Op { req: vec![c], imms: vec![], commutes: false, result: None, tail: vec![], gas: 0, wit: None, places: vec![], more: vec![], call: None }]
     }
 
+    /// Peel a single-use predicate at the end of this basic block.
+    /// Its operand is still needed once, now by the jump itself.
+    fn predicate(&self, pending: &mut Vec<Op>, need: &mut [u32], c: u32, invert: bool) -> (u32, bool, bool) {
+        if !self.opt.reduce || need[c as usize] != 1 { return (c,false,false); }
+        let unary = |v: u32, op: &Op| match self.low.ops[v as usize] {
+            LOp::IsZero(x) if op.req == [x] => Some(x),
+            LOp::Eq(x,k) if op.req == [x, IMM] && matches!(self.low.ops[k as usize], LOp::Num(n) if n.is_zero()) => Some(x),
+            _ => None,
+        };
+        let Some(last) = pending.last().filter(|o| o.result == Some(c)) else { return (c,false,false) };
+        let Some(x) = unary(c,last) else { return (c,false,false) };
+        if let [.., prev, _] = pending.as_slice() {
+            if prev.result == Some(x) && need[x as usize] == 1 {
+                if let Some(y) = unary(x,prev) {
+                    pending.truncate(pending.len()-2);
+                    need[c as usize] = 0;
+                    need[x as usize] = 0;
+                    return (y,false,false);
+                }
+                if !invert && matches!(self.low.ops[c as usize], LOp::IsZero(_)) && prev.tail == [0x14] {
+                    // Keep the operands in source order for xorJump.
+                    pending.pop();
+                    let eq = pending.last_mut().unwrap();
+                    eq.req.reverse();
+                    eq.commutes = false;
+                    eq.tail.clear();
+                    eq.result = None;
+                    eq.wit = None;
+                    eq.gas = 0;
+                    need[c as usize] = 0;
+                    need[x as usize] = 0;
+                    return (c,false,true);
+                }
+            }
+        }
+        if !invert { return (c,false,false); }
+        pending.pop();
+        need[c as usize] = 0;
+        (x,true,false)
+    }
+
     /// The choices of the branch `id` leads that its join gives a value,
     /// each with the value of its side taken and of its other side.
     fn chosen(&self, id: usize) -> Vec<(usize, u32, u32)> {
@@ -1382,10 +1450,11 @@ impl<'a> Emitter<'a> {
     fn require(&mut self, asked: usize, value: u32, pending: &mut Vec<Op>, at: At, need: &mut Vec<u32>) -> Result<At, String> {
         let (id, data) = self.required[asked].clone();
         let data = &data[..];
-        pending.extend(self.branch_ops(value));
-        let at = self.run(&std::mem::take(pending), at, need)?;
+        let (test, _, xor) = self.predicate(pending, need, value, false);
+        if !xor { pending.extend(self.branch_ops(test)); }
+        let mut at = self.run(&std::mem::take(pending), at, need)?;
         let holds = self.label();
-        self.push_label(holds);
+        self.jump_target(holds, xor, &mut at);
         self.cut(&format!("REQUIRE {}", self.position[id]));
         let jumpi = self.code.len();
         self.code.push(0x57);
@@ -1498,8 +1567,17 @@ impl<'a> Emitter<'a> {
         }
         let at = At { stack: at.stack, cost: at.cost + copied };
         // What the loop starts from is under its state for good: moved, not copied.
+        // Match a nested guarded frame to the enclosing stack. Move
+        // last uses in place, then push duplicates and literals above.
+        if self.opt.reduce && self.inner[l].guard.is_some() && !self.shapes[l].order.contains(&size) {
+            let init = &self.low.loops[l].init;
+            self.shapes[l].order.sort_by_key(|&j| {
+                let v = init[j];
+                at.stack.iter().position(|&x| x == v && need[v as usize] == 1).unwrap_or(usize::MAX)
+            });
+        }
         let shape = self.shapes[l].clone();
-        let head = Head::of(&self.low.loops[l].body, &self.inner[l], &shape.order)?;
+        let head = Head::of(&self.low.loops[l].body, &self.inner[l], &shape.order, self.opt.reduce)?;
         let on_top = shape.order.last() == Some(&size);
         let mut entering = Vec::new();
         if let (LOp::Word(offset), false, None) = (self.low.ops[count as usize], on_top, head.guard) {
@@ -1616,7 +1694,9 @@ impl<'a> Emitter<'a> {
         };
         // Count instructions up to JUMPI, then list the slots from the top.
         let slots: Vec<String> = shape.order.iter().rev().map(|slot| slot.to_string()).collect();
-        self.plan.push(format!("HEAD {} : {}", head.test.len() + 2, slots.join(" ")));
+        // XOR, PUSH and JUMPI form a single truthiness proof.
+        let before = if head.test.last() == Some(&0x18) { head.test.len() } else { head.test.len() + 2 };
+        self.plan.push(format!("HEAD {} : {}", before, slots.join(" ")));
         if let Some(lt) = head.guard {
             self.plan.push(format!("GUARD {}", self.inner[l].node[lt as usize]));
         }
@@ -1715,7 +1795,7 @@ impl<'a> Emitter<'a> {
             let lay = |s: &[Shape]| emit_laid(body, &self.inner[l], &self.body_opt, 0, &[], s, None, self.functions, self.memory, Variant { together, ..Variant::default() }, Some(&frame), None);
             let mut built = lay(&shapes);
             if built.is_err() && self.inner[l].inner.iter().any(|p| p.guard.is_some()) {
-                built = lay(&body.loops.iter().map(|lp| Shape::plain(lp.init.len())).collect::<Vec<_>>());
+                built = lay(&body.loops.iter().map(|lp| project_frame(Shape::plain(lp.init.len()), lp)).collect::<Vec<_>>());
             }
             match built {
                 Ok(Laid::Turn(piece)) => {
@@ -1738,7 +1818,7 @@ impl<'a> Emitter<'a> {
     /// what a layout is worth is known before the kernel is built with
     /// it. `need` is as it stands where the loop starts.
     fn turn_of(&self, l: usize, shape: &Shape, rest: &[u32], need: &[u32]) -> Result<u32, String> {
-        let head = Head::of(&self.low.loops[l].body, &self.inner[l], &shape.order)?;
+        let head = Head::of(&self.low.loops[l].body, &self.inner[l], &shape.order, self.opt.reduce)?;
         if let Some(piece) = self.turn_piece(l, &shape.order, rest, &head)? {
             return Ok(piece.cost + head.gas() + 1);
         }
@@ -1832,6 +1912,11 @@ impl<'a> Emitter<'a> {
                     continue;
                 }
             }
+            if let Some((a, b)) = self.reversed_hash(id) {
+                at = self.hash_choice(id, a, b, std::mem::take(&mut pending), at, need)?;
+                at = self.due(region, Some(place), &mut pending, at, need)?;
+                continue;
+            }
             // A branch whose sides meet here.
             let mut join = Join { label: self.label(), meet: None, after: Vec::new(), costs: Vec::new(), into: None };
             self.fork(id, std::mem::take(&mut pending), at, need, &[], &mut join, true)?;
@@ -1844,6 +1929,66 @@ impl<'a> Emitter<'a> {
             at = self.due(region, Some(place), &mut pending, at, need)?;
         }
         Ok((at, pending))
+    }
+
+    /// Two single-use hashes differing only in the order of their
+    /// words can share both stores and KECCAK. Check the actual ops
+    /// too, to exclude pre-stores, literals, reloads and other work.
+    fn reversed_hash(&self, id: usize) -> Option<(u32, u32)> {
+        if !self.opt.reduce || self.members[&id] != [id] || self.loose.contains(&id)
+            || self.switches.contains_key(&id) || self.shared.contains_key(&id)
+            || self.asks.values().flatten().any(|ask| ask.2 == Ask::Inside(id)) {
+            return None;
+        }
+        let LOp::Ite(_, x, y) = self.low.ops[id] else { return None };
+        let (yes, no) = self.arms[&id];
+        let pair = |side, h: u32| {
+            if self.asks.contains_key(&side) || self.region[h as usize] != side
+                || self.order.iter().any(|&i| self.region[i] == side && i != h as usize) {
+                return None;
+            }
+            let LOp::Hash(2, [a,b,..]) = self.low.ops[h as usize] else { return None };
+            let [one,two,hash] = self.ops[h as usize].as_slice() else { return None };
+            (one.req == [a, IMM] && two.req == [b, IMM] && hash.wit == Some(h)).then_some((a,b))
+        };
+        let (a,b) = pair(yes, x)?;
+        (pair(no, y)? == (b,a)).then_some((a,b))
+    }
+
+    fn hash_choice(&mut self, id: usize, a: u32, b: u32, mut pending: Vec<Op>, at: At, need: &mut Vec<u32>) -> Result<At, String> {
+        let LOp::Ite(c, x, y) = self.low.ops[id] else { unreachable!() };
+        // One read of each input replaces two. Neither arm computes a
+        // separate stack result. Nothing may be reloaded above the triple.
+        for v in [a,b,x,y] { need[v as usize] -= 1; }
+        pending.extend(self.ops[id].iter().cloned());
+        let (test, flip, _) = self.predicate(&mut pending, need, c, true);
+        let mut op = self.branch_ops(test).pop().unwrap();
+        op.req = if flip { vec![a,b,test] } else { vec![b,a,test] };
+        pending.push(op);
+        let at = self.run(&pending, at, need)?;
+        let label = self.label();
+        self.push_label(label);
+        self.cut(&format!("FORK {}", self.position[c as usize]));
+        self.marks.push((self.code.len(), Mark::Side(3, 0)));
+        self.code.extend([0x57, 0x90]);
+        self.place(label);
+        self.code.extend([0x60,32,0x52,0x60,64,0x52,0x60,64,0x60,32,0x20]);
+        // Each proof follows the same suffix with its own hash witness.
+        self.plan.push("ELSE".into());
+        self.steps = if flip { 8 } else { 9 };
+        self.wit.push(y);
+        self.cut("SEG");
+        self.plan.push("THEN".into());
+        self.steps = if flip { 9 } else { 8 };
+        self.wit.push(x);
+        self.cut("SEG");
+        self.plan.push(format!("JOIN {}", self.position[id]));
+        self.trace.last_mut().unwrap().push(Step::Fork { test: c, less: if flip { (0,3) } else { (3,0) }, taken: vec![], other: vec![] });
+        let cost = at.cost + 13 + 3 + 1 + 60;
+        self.paths.extend([cost, cost-3]);
+        let mut stack = at.stack;
+        stack.push(id as u32);
+        Ok(At { stack, cost })
     }
 
     /// The branch `id`, after the operations `pending`: the side not taken
@@ -1859,10 +2004,11 @@ impl<'a> Emitter<'a> {
         }
         let LOp::Ite(c, ..) = self.low.ops[id] else { panic!("operation {id} is no branch") };
         pending.extend(self.ops[id].iter().cloned());
-        pending.extend(self.branch_ops(c));
-        let at = self.run(&pending, at, need)?;
-
         let (taken, other) = self.arms[&id];
+        let can_flip = !self.shared.contains_key(&id) && join.into.is_none() && self.weight(other) <= self.weight(taken) && !self.opt.fall_cheap;
+        let (test, flip, xor) = self.predicate(&mut pending, need, c, can_flip);
+        if !xor { pending.extend(self.branch_ops(test)); }
+        let mut at = self.run(&pending, at, need)?;
         let chosen = self.chosen(id);
         // The requirements next in turn that its sides test.
         let home = self.region[id];
@@ -1877,7 +2023,7 @@ impl<'a> Emitter<'a> {
         let second = self.shared.get(&id).copied();
         let entered = join.into.clone().filter(|into| into.inner == id && into.came.is_none());
         let to_taken = self.label();
-        self.push_label(to_taken);
+        self.jump_target(to_taken, xor, &mut at);
         self.cut(&format!("FORK {}", self.position[c as usize]));
         let (mark, from) = (self.marks.len(), join.costs.len());
         self.marks.push((self.code.len(), Mark::Side(0, 0)));
@@ -1912,17 +2058,22 @@ impl<'a> Emitter<'a> {
         let ends = |e: &Self, went: bool| chosen.iter().flat_map(|&(choice, x, y)| e.arm_end(choice, if went { x } else { y })).chain(tail.iter().cloned()).collect::<Vec<Op>>();
         let (heavy, light) = (self.weight(other), self.weight(taken));
         let apart = entered.is_none() && if self.opt.fall_cheap { heavy < light } else { heavy > light };
-        let entry = at.cost + 14;
+        let entry = at.cost + 14 - flip as u32;
         let waits = second.map(|inner| join.into.replace(Into { inner, reads: in_taken.clone(), came: None }));
 
         // PUSH2 and JUMPI; on the side taken, the JUMPDEST it starts at.
         self.plan.push("ELSE".into());
         let (marks_other, apart_other) = (self.marks.len(), self.apart.len());
         self.trace.push(Vec::new());
-        let start = At { stack: at.stack.clone(), cost: at.cost + 13 };
+        if flip {
+            self.set_apart();
+            self.place(to_taken);
+        }
+        let start = At { stack: at.stack.clone(), cost: at.cost + 13 + flip as u32 };
         self.path.push((c, false));
         self.side(other, start, &mut need_other, Vec::new(), ends(self, false), join, apart && falls)?;
         self.path.pop();
+        if flip { self.rejoin(); }
         let mut steps_other = self.trace.pop().expect("the side's steps");
         let between = join.costs.len();
         // What the second test left for this one, where it came.
@@ -1979,7 +2130,7 @@ impl<'a> Emitter<'a> {
                 enters = there.cost + 1;
                 self.place(block.unwrap_or(to_taken));
                 self.plan.push("BLOCK".into());
-            } else {
+            } else if !flip {
                 self.place(to_taken);
             }
             self.trace.push(Vec::new());
@@ -2019,7 +2170,7 @@ impl<'a> Emitter<'a> {
             }
             let top = not_taken.max(is_taken);
             let less = (top - is_taken, top - not_taken);
-            self.marks[mark].1 = Mark::Side(less.0, less.1);
+            self.marks[mark].1 = if flip { Mark::Side(less.1, less.0) } else { Mark::Side(less.0, less.1) };
             // A requirement tested inside a side: the gas up to it is the
             // side's own, and a run is held to the costlier way's price,
             // which is that and what a call saves by taking the side.
@@ -2219,7 +2370,7 @@ impl<'a> Emitter<'a> {
             };
             Op { req, imms, commutes: false, result: Some(name), tail: vec![], gas: 0, wit: None, places: vec![], more: vec![], call: None }
         };
-        let mut ends: Vec<Op> = values.iter().zip(&exit.names).map(|(&v, &to)| name(v, to)).collect();
+        let mut ends: Vec<Op> = values.iter().zip(&exit.names).filter(|(_, to)| exit.layout.contains(to)).map(|(&v, &to)| name(v, to)).collect();
         if let Some(zero) = exit.zero {
             ends.push(Op { req: vec![IMM], imms: vec![U256::ZERO], commutes: false, result: Some(zero), tail: vec![], gas: 0, wit: None, places: vec![], more: vec![], call: None });
         }
@@ -2243,7 +2394,7 @@ impl<'a> Emitter<'a> {
         self.known.insert(c, out);
         let start = At { stack: at.stack.clone(), cost: at.cost + 13 + out as u32 };
         let (there, mut last) = self.steps_of(gone, start, &mut need_gone, None, Vec::new())?;
-        if values.iter().any(|v| !self.number(*v) && !there.stack.contains(v) && !last.iter().any(|op| op.result == Some(*v))) {
+        if values.iter().zip(&exit.names).any(|(v, to)| exit.layout.contains(to) && !self.number(*v) && !there.stack.contains(v) && !last.iter().any(|op| op.result == Some(*v))) {
             return Err("a way out of a turn leaves a value that is not computed by then".into());
         }
         last.extend(ends);
@@ -2554,6 +2705,75 @@ fn gather<'a>(low: &'a Lowered, places: &'a Places, into: &mut BTreeMap<usize, (
     }
 }
 
+/// Solve liveness on the physical loop frames. A forwarded variable
+/// needs no slot unless its result is observed, including through an
+/// enclosing loop. The two edges out of a live slot account for the
+/// zero-turn result and the back edge. Ordinary operations, requirements
+/// and stops are roots, so a store or failure can never disappear here.
+fn strip_frames(low: &mut Lowered) -> bool {
+    #[derive(Default)]
+    struct Uses {
+        edges: Vec<Vec<usize>>,
+        roots: Vec<usize>,
+    }
+    impl Uses {
+        fn scan(&mut self, g: &Lowered, parent: Option<usize>) {
+            let starts: Vec<_> = g.loops.iter().map(|lp| {
+                let start = self.edges.len();
+                self.edges.resize_with(start + lp.init.len(), Vec::new);
+                start
+            }).collect();
+            let slot = |id: u32| match g.ops[id as usize] {
+                LOp::Var(j) => parent.map(|p| p + j as usize),
+                LOp::LoopOut(l, j) if g.loops[l as usize].count.is_some() => Some(starts[l as usize] + j as usize),
+                _ => None,
+            };
+            for op in &g.ops {
+                self.roots.extend(op.reads(false).into_iter().filter_map(|(v, _)| slot(v)));
+            }
+            self.roots.extend(g.requires.iter().filter_map(|&(v, _)| slot(v)));
+            self.roots.extend(g.stop_at.and_then(slot));
+            for (j, &out) in g.outputs.iter().enumerate() {
+                match (parent, slot(out)) {
+                    (Some(p), Some(from)) => self.edges[p + j].push(from),
+                    // Keep computed results, including all memory effects.
+                    (Some(p), None) => self.roots.push(p + j),
+                    (None, Some(from)) => self.roots.push(from),
+                    _ => {}
+                }
+            }
+            for (lp, &start) in g.loops.iter().zip(&starts) {
+                self.roots.extend(lp.count.and_then(slot));
+                for (j, &arg) in lp.init.iter().enumerate() {
+                    self.edges[start + j].extend(slot(arg));
+                    if lp.count.is_none() { self.roots.push(start + j); }
+                }
+            }
+            for (lp, start) in g.loops.iter().zip(starts) {
+                self.scan(&lp.body, lp.count.map(|_| start));
+            }
+        }
+    }
+    fn apply(g: &mut Lowered, live: &mut &[bool]) {
+        for lp in &mut g.loops {
+            let (slots, rest) = live.split_at(lp.init.len());
+            lp.omitted = (0..slots.len()).filter(|&i| !slots[i]).collect();
+            *live = rest;
+        }
+        for lp in &mut g.loops { apply(&mut lp.body, live); }
+    }
+    let mut uses = Uses::default();
+    uses.scan(low, None);
+    let mut live = vec![false; uses.edges.len()];
+    while let Some(id) = uses.roots.pop() {
+        if !std::mem::replace(&mut live[id], true) {
+            uses.roots.extend(&uses.edges[id]);
+        }
+    }
+    apply(low, &mut live.as_slice());
+    live.contains(&false)
+}
+
 /// The plan is for the check against the kernel of words: `places` says
 /// which node of that kernel each lowered operation is, and the same for
 /// each body, with its number there. `base` is the offset the code is
@@ -2576,7 +2796,7 @@ pub fn emit_structured(low: &Lowered, places: &Places, opt: &Options, base: usiz
     if any_op(low, &|op| matches!(op, LOp::HashAt(_) | LOp::HashPair(..))) {
         return Err("a kernel that keeps arrays and hashes two words a bit puts in order is not laid out: they would be stored where a read past an array's end finds zero".into());
     }
-    let build = |low: &Lowered, opt: &Options| {
+    let build_one = |low: &Lowered, opt: &Options| {
         emit_arrays(low, places, opt, base).or_else(|why| {
             if opt.places != 0 || !(why.contains("no stack arrangement") || why.contains("no swaps and pops")) {
                 return Err(why);
@@ -2590,6 +2810,26 @@ pub fn emit_structured(low: &Lowered, places: &Places, opt: &Options, base: usiz
             built.notes.push(format!("local memory after {why}"));
             Ok(built)
         })
+    };
+    let build = |low: &Lowered, opt: &Options| {
+        let start = work_done();
+        let untried = super::UNTRIED.with(|f| f.get());
+        let old = build_one(low, opt);
+        let mut projected = low.clone();
+        let stripped = strip_frames(&mut projected);
+        if !stripped && !any_op(low, &|op| matches!(op, LOp::Eq(..) | LOp::Pick(..) | LOp::Hash(2, _) | LOp::ShlBy(..))) {
+            return old;
+        }
+        let spent = super::WORK.with(|w| w.replace(start));
+        let flag = super::UNTRIED.with(|f| f.replace(untried));
+        let new = build_one(&projected, &Options { reduce: true, shapes: false, ..*opt });
+        super::WORK.with(|w| w.set(spent));
+        super::UNTRIED.with(|f| f.set(flag));
+        match (new, old) {
+            (Ok(new), Ok(old)) if new.improves(&old) => Ok(new),
+            (Ok(new), Err(_)) => Ok(new),
+            (_, old) => old,
+        }
     };
     if any_op(low, &|op| matches!(op, LOp::Rom(..))) {
         let mut placed = low.clone();
@@ -3192,6 +3432,52 @@ fn parts_ahead(low: &Lowered, region: &[usize], skip: &[usize]) -> Vec<(u32, usi
     kept.iter().map(|key| (key.1, span(key).0)).collect()
 }
 
+/// Reuse a scaled induction variable for constant displacements. Stay
+/// within one region or use a definition before the first branch, so
+/// the shift dominates the add. Keep the index witness for nextOff.
+fn reduce_offsets(low: &Lowered, places: &Places, order: &[usize], region: &[usize], ops: &mut [Vec<Op>]) {
+    let mut scaled = HashMap::new();
+    let mut before = HashMap::new();
+    let mut entry = true;
+    for &id in order {
+        entry &= region[id] == 0 && !matches!(low.ops[id], LOp::Ite(..) | LOp::LoopOut(..));
+        let Some(&offset) = places.offsets.get(&(id as u32)) else { continue };
+        let LOp::ShlBy(_, index) = low.ops[id] else { continue };
+        if let LOp::Num(k) = low.ops[index as usize] {
+            let [op] = ops[id].as_mut_slice() else { continue };
+            if k > U256::ZERO && k <= U256::from(u32::MAX) && op.req == [IMM, IMM | 1] && op.wit.is_some() {
+                op.req.clear();
+                op.imms.clear();
+                op.places.clear();
+                op.tail = push_bytes(k << 5);
+            }
+            continue;
+        }
+        if !offset { continue; }
+        scaled.insert((region[id], index), id as u32);
+        if entry { before.insert(index, id as u32); }
+        let LOp::WAdd(i, k) = low.ops[index as usize] else { continue };
+        let LOp::Num(d) = low.ops[k as usize] else { continue };
+        let Some(&prev) = scaled.get(&(region[id], i)).or_else(|| before.get(&i)) else { continue };
+        if d > U256::from(u32::MAX) { continue; }
+        let [op] = ops[id].as_mut_slice() else { continue };
+        if op.tail != [0x1b] || op.req != [index, IMM] || op.wit.is_none() { continue; }
+        op.req[0] = prev;
+        op.imms[0] = d << 5;
+        op.places = vec![None];
+        op.tail[0] = 0x01;
+        // If the unscaled increment served only this address, it
+        // needn't run at all. Leave any load bundled with it alone.
+        if matches!(ops[index as usize].as_slice(), [add] if add.tail == [0x01] && add.result == Some(index))
+            && !low.outputs.contains(&index) && low.stop_at != Some(index)
+            && !low.requires.iter().any(|&(v, _)| v == index)
+            && !low.loops.iter().any(|lp| lp.init.contains(&index) || lp.count == Some(index))
+            && !low.ops.iter().enumerate().any(|(j, op)| j != id && op.reads(false).iter().any(|&(v, _)| v == index)) {
+            ops[index as usize].clear();
+        }
+    }
+}
+
 /// The stack operations of each operation of `region`, in the order they
 /// run, its branches' sides first. A side starts with what the bytes hashes
 /// take held before the branch, and after it they hold what neither side
@@ -3628,11 +3914,16 @@ impl Asking<'_> {
     }
 }
 
+fn project_frame(mut shape: Shape, lp: &crate::lower::LoopLow) -> Shape {
+    shape.order.retain(|slot| !lp.omitted.contains(slot));
+    shape
+}
+
 fn initial_shapes(low: &Lowered, places: &Places) -> Vec<Shape> {
     low.loops.iter().zip(&places.inner).map(|(lp, inner)| {
         let mut shape = Shape::plain(lp.init.len());
         if inner.guard.is_some() { shape.order.pop(); }
-        shape
+        project_frame(shape, lp)
     }).collect()
 }
 
@@ -3645,7 +3936,7 @@ fn emit_shaped(low: &Lowered, places: &Places, opt: &Options, base: usize, funct
         (built.scores.len() == tried.len()).then_some(built.scores)
     };
     let emit_with = |spill: &[u32], shapes: &[Shape]| emit_with(low, places, opt, base, spill, shapes, function, functions, memory, variant, None);
-    let counted = || low.loops.iter().map(|lp| Shape::plain(lp.init.len())).collect::<Vec<_>>();
+    let counted = || low.loops.iter().map(|lp| project_frame(Shape::plain(lp.init.len()), lp)).collect::<Vec<_>>();
     let mut shapes = initial_shapes(low, places);
     // What one build of the kernel takes: the layouts its searches look at.
     let before = work_done();
@@ -3681,7 +3972,10 @@ fn emit_shaped(low: &Lowered, places: &Places, opt: &Options, base: usize, funct
         // the places it allows. Else every order with the count taken first
         // or last, and then, in the best, each such operation at each place.
         let size = low.loops[l].init.len();
-        let all = if shapes[l].order.contains(&size) { Shape::all(size) } else { Shape::guarded(size) };
+        let mut all = if shapes[l].order.contains(&size) { Shape::all(size) } else { Shape::guarded(size) };
+        for shape in &mut all {
+            shape.order.retain(|slot| !low.loops[l].omitted.contains(slot));
+        }
         let places = best.places[l].clone();
         // The counted orders each occur twice, for the two placements
         // of the decrement. A guarded order occurs once.
@@ -4033,6 +4327,7 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
     }
     let mut ops: Vec<Vec<Op>> = vec![Vec::new(); n];
     build_ops(&mut b, low, &order, &region, &arms, 0, &mut ops);
+    if opt.reduce { reduce_offsets(low, places, &order, &region, &mut ops); }
     // The tests of a chain laid out as a jump by a table are not computed.
     let (switches, chained, tests) = match variant.ways {
         true => find_switches(low, &region, &arms, &b.uses),
@@ -4160,6 +4455,10 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
         }
         let mut next: Vec<u32> = Vec::new();
         for (j, &o) in low.outputs.iter().enumerate() {
+            if !turn.order.contains(&j) {
+                next.push(o);
+                continue;
+            }
             let number = matches!(low.ops[o as usize], LOp::Const(_) | LOp::Num(_));
             if !number && !low.outputs[..j].contains(&o) {
                 next.push(o);
@@ -4278,14 +4577,18 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
         inner.fn_writes = writes_of(&places.inner[l].number, &lp.body.loops);
         // Tables go in memory after the words the outputs are returned in.
         let mut placed = Vec::new();
+        // Sibling loops have disjoint table lifetimes. Each entry
+        // fully initializes its tables with CODECOPY, even on re-entry.
+        let mut cursor = fed_top;
         for t in 0..lp.body.tables.len() as u32 {
             let mask = lp.body.ops.iter().find_map(|op| match *op {
                 LOp::Pick(of, mask) if of == t => Some(mask as usize),
                 _ => None,
             });
             let words = mask.map_or(0, |mask| mask + 1);
-            placed.push((memory_top, words));
-            memory_top += 32 * words;
+            placed.push((cursor, words));
+            cursor += 32 * words;
+            memory_top = memory_top.max(cursor);
         }
         inner.table_base = placed.iter().map(|&(place, _)| place).collect();
         tables.push(placed);
@@ -4319,6 +4622,7 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
                 tried.node(id, &mut made[id]);
             }
             let turn: Vec<usize> = (0..nb as usize).collect();
+            if opt.reduce { reduce_offsets(&lp.body, &places.inner[l], &turn, &vec![0; turn.len()], &mut made); }
             stores_early(&tried, &turn, &|_| false, &mut made);
             ops = made.into_iter().flatten().collect();
             let found = seeds.iter().filter(|&&(word, at, ..)| tried.seed_used.contains(&(word, at))).count();
@@ -4354,6 +4658,7 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
         let dec = ops.len();
         ops.push(Op { req: vec![ctr, IMM], imms: vec![U256::MAX], commutes: true, result: Some(ctr2), tail: vec![0x01], gas: 3, wit: None, places: vec![], more: vec![], call: None });
         for (j, &next) in lp.body.outputs.iter().enumerate() {
+            if lp.omitted.contains(&j) { continue; }
             let (req, imms) = match lp.body.ops[next as usize] {
                 LOp::Const(c) | LOp::Num(c) => (vec![IMM], vec![c]),
                 _ => (vec![base + next], vec![]),
@@ -4778,6 +5083,42 @@ mod tests {
             at += if (0x60..=0x7f).contains(&code[at]) { code[at] as usize - 0x5e } else { 1 };
         }
         count
+    }
+
+    #[test]
+    fn consecutive_indices_share_one_scaled_word() {
+        let text = "U 20\nU 0\nanew 0 1\nW 4\nU f\nD 3 4\naget 2 5\nU 1\nwadd 5 7\naget 2 8\nwadd 6 9\nO 10\n";
+        let (_, _, built) = laid(text);
+        assert_eq!(count_of(&built.code, 0x1b), 1);
+        assert_eq!(count_of(&built.code, 0x51), 2);
+        assert!(built.code.windows(3).any(|w| w == [0x60, 32, 0x01]));
+    }
+
+    #[test]
+    fn reversed_words_share_the_stores_and_the_hash() {
+        let text = "U 4\nU 0\nanew 0 1\naget 2 1\nW 4\nW 36\nkeccak 3 4\nkeccak 4 3\nT 5 6 7\nO 8\n";
+        let (_, _, built) = laid(text);
+        assert_eq!(count_of(&built.code, 0x20), 1);
+        assert_eq!(count_of(&built.code, 0x56), 0);
+        assert!(built.code.windows(3).any(|w| w == [0x57, 0x90, 0x5b]));
+    }
+
+    #[test]
+    fn sibling_tables_are_initialized_separately_in_one_range() {
+        let text = "B\nV 0\nK 3 1 0 1 2 3\nA 0 1\nN 2\nB\nV 0\nK 1 1 4 5\nM 0 1\nN 2\nI 4\nW 36\nL 0 1 0 0\nL 1 1 0 2\nO 3\n";
+        let (_, _, built) = laid(text);
+        assert_eq!(count_of(&built.code, 0x39), 2);
+        assert_eq!(built.table_end, 32 * (1 + 4));
+    }
+
+    #[test]
+    fn a_pass_through_is_live_only_if_observed() {
+        let text = "B\nWV 0\nWV 1\nU 1\nwadd 0 2\nN 3 1\nW 4\nW 36\nU 20\nWL 0 2 0 0 1\nWL 0 2 1 0 1\nO 3\n";
+        let (mut low, _, _) = laid(text);
+        assert!(strip_frames(&mut low));
+        assert_eq!(low.loops[0].omitted, [1]);
+        let (mut both, _, _) = laid(&text.replace("O 3", "O 3 4"));
+        assert!(!strip_frames(&mut both));
     }
 
     #[test]

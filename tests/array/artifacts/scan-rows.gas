@@ -1,8 +1,8 @@
-gas 515
+gas 452
 memory 12
 grows
-turn 135 140
-turn 189 289
+turn 124 140
+turn 173 247
 revert 20 49 19
-side 89 217 0
-revert 103 -153 19
+side 78 217 0
+revert 92 -141 19

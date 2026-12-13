@@ -134,7 +134,7 @@ def lengthSlot (μ : Nat) (c : Ctx) (f a : Tag) : Bool :=
       | _ => false
     | .len b => lenIs μ c a b
     | .size b => match a with
-      | .size x => scaledAlias c x b
+      | .size x => scaledAlias c x b || scaledAlias c b x
       | _ => false
     | _ => false
 
@@ -161,7 +161,9 @@ theorem lengthView_ok [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List
     · cases hf
   · exact lenIs_sound hc hv hf
   · split at hf
-    · exact Eq.trans hv (scaledAlias_sound hc hf)
+    · rcases Bool.or_eq_true_iff.mp hf with h | h
+      · exact Eq.trans hv (scaledAlias_sound hc h)
+      · exact Eq.trans hv (scaledAlias_sound hc h).symm
     · cases hf
   · cases hf
 
@@ -2393,17 +2395,207 @@ theorem headGuard_closed {cd : Call} {L : Loops} {env : Env} {g : List Node} {c 
     exact Nat.one_ne_zero (e.symm.trans ht)
   · exact guard_closed hc h.1 gap ht
 
+/-- Add the byte stride to a previously scaled index. Every operation
+    wraps in the word ring, including the source index increment. -/
+def nextOff (c : Ctx) (x : Nat) (s : CState) : Option CState :=
+  match c.instr s.pc, s.tags, c.node x with
+  | some (.add, n), .lit d :: .off i :: ts, some (.op .add [j,k]) =>
+    match c.node k with
+    | some (.num r) =>
+      if j = i ∧ j < x ∧ k < x ∧ d = 32 * r % W then
+        some ⟨s.pc+n, .off x :: ts, s.mem⟩
+      else none
+    | _ => none
+  | _, _, _ => none
+
+theorem nextOff_to {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx}
+    (hc : CtxOk g c) {Q : Machine → Prop} (hQ : Back cd c.code Q)
+    {s t : CState} {x : Nat} (h : decide (nextOff c x s = some t) = true)
+    {m : Machine} (hm : AState μ cd L env g s m)
+    (k : ∀ m', AState μ cd L env g t m' → Q m') : Q m := by
+  replace h := of_decide_eq_true h
+  unfold nextOff at h
+  split at h <;> try contradiction
+  rename_i n d i ts j a hi ht hn
+  split at h <;> try contradiction
+  rename_i r hr
+  split at h <;> try contradiction
+  rename_i e
+  obtain ⟨rfl,hj,ha,rfl⟩ := e
+  cases h
+  obtain ⟨⟨pc,hs,mem⟩,reg⟩ := hm
+  rw [ht] at hs
+  obtain ⟨sl,he,hs⟩ := rel_lit hs
+  obtain ⟨v,tl,hv,hv',rest⟩ := rel_cons hs
+  change v = 32 * den μ cd L env g j % W at hv'
+  refine hQ m ⟨s.pc+n, (32*r%W + v)%W :: tl, m.mem⟩
+    (by simp [step,pc,instr_decode hc hi,execI,he,hv]) (k _ ⟨⟨rfl,⟨?_,rest⟩,mem⟩,reg⟩)
+  have hx := den_op μ cd L env g (ctx_node hc hn) (⟨hj,ha,trivial⟩ : allBelow x [j,a])
+  change _ = 32 * den μ cd L env g x % W
+  simp only [hx,List.map,Op.eval,den_num μ cd L env g (ctx_node hc hr),hv',
+    Nat.mul_mod_mod,Nat.mod_add_mod,Nat.add_mod_mod,Nat.mul_add,Nat.add_comm]
+
+/-- XOR is interchangeable with inequality only at a branch. No tag
+    identifying its word with the boolean result escapes this rule. -/
+def xorJump (μ : Nat) (c : Ctx) (z : Nat) (s : CState) : Option (CState × CState) :=
+  match c.instr s.pc, s.tags, c.node z with
+  | some (.xor,n), a :: b :: ts, some (.op .iszero [t]) =>
+    match c.node t, c.instr (s.pc+n) with
+    | some (.op .eq [x,y]), some (.push d,p) =>
+      match c.instr (s.pc+n+p) with
+      | some (.jumpi,q) =>
+        if t < z ∧ x < t ∧ y < t ∧ exactIs μ c a x = true ∧ exactIs μ c b y = true ∧ c.dest d = true then
+          some (⟨d,ts,s.mem⟩,⟨s.pc+n+p+q,ts,s.mem⟩)
+        else none
+      | _ => none
+    | _, _ => none
+  | _, _, _ => none
+
+private theorem xor_zero (a b : Nat) : Nat.xor a b = 0 ↔ a = b := by
+  constructor
+  · intro e
+    have h := congrArg (fun u => u ^^^ b) e
+    simpa [Nat.xor_assoc] using h
+  · rintro rfl
+    exact Nat.xor_self _
+
+theorem xorJump_to [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
+    {Q : Machine → Prop} (hQ : Back cd c.code Q)
+    {z : Nat} {s taken fall : CState}
+    (h : xorJump μ c z s = some (taken,fall))
+    {m : Machine} (hm : AState μ cd L env g s m)
+    (kT : Chosen (den μ cd L env g z) true → ∀ m', AState μ cd L env g taken m' → Q m')
+    (kF : Chosen (den μ cd L env g z) false → ∀ m', AState μ cd L env g fall m' → Q m') : Q m := by
+  unfold xorJump at h
+  split at h <;> try contradiction
+  rename_i n a b ts t hi ht hz
+  split at h <;> try contradiction
+  rename_i x y d p he hp
+  split at h <;> try contradiction
+  rename_i q hq
+  split at h <;> try contradiction
+  rename_i e
+  obtain ⟨lt,lx,ly,ex,ey,hd⟩ := e
+  cases h
+  obtain ⟨⟨pc,hs,mem⟩,reg⟩ := hm
+  rw [ht] at hs
+  obtain ⟨u,sl,hu,ha,hs⟩ := rel_cons hs
+  obtain ⟨v,tl,hv,hb,rest⟩ := rel_cons hs
+  have eq := den_op μ cd L env g (ctx_node hc he) (⟨lx,ly,trivial⟩ : allBelow t [x,y])
+  have neg := den_op μ cd L env g (ctx_node hc hz) (⟨lt,trivial⟩ : allBelow z [t])
+  simp only [List.map, Op.eval, eq, ← (exactIs_sound hc ha ex).1, ← (exactIs_sound hc hb ey).1] at neg
+  refine hQ m ⟨s.pc+n, Nat.xor u v :: tl, m.mem⟩
+    (by simp [step,pc,instr_decode hc hi,execI,hu,hv]) ?_
+  refine hQ _ ⟨s.pc+n+p, d :: Nat.xor u v :: tl, m.mem⟩
+    (by simp [step,instr_decode hc hp,execI]) ?_
+  by_cases hzero : u ^^^ v = 0
+  · exact hQ _ ⟨s.pc+n+p+q,tl,m.mem⟩ (by simp [step,instr_decode hc hq,execI,hzero])
+      (kF (by simp [Chosen,neg,(xor_zero u v).mp hzero]) _ ⟨⟨rfl,rest,mem⟩,reg⟩)
+  · exact hQ _ ⟨d,tl,m.mem⟩ (by simp [step,instr_decode hc hq,execI,hzero,dest_sound hc hd])
+      (kT (by simp [Chosen,neg,mt (xor_zero u v).mpr hzero]) _ ⟨⟨rfl,rest,mem⟩,reg⟩)
+
+/-- A boolean negation, including a word compared to literal zero. -/
+def zeroOf (c : Ctx) (z : Nat) : Option Nat :=
+  match c.node z with
+  | some (.op .iszero [x]) => if x < z then some x else none
+  | some (.op .eq [x,k]) => if x < z ∧ k < z ∧ c.node k = some (.num 0) then some x else none
+  | _ => none
+
+theorem zeroOf_chosen {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
+    {z x : Nat} (h : zeroOf c z = some x) {nz : Bool}
+    (hval : Chosen (den μ cd L env g x) nz) : Chosen (den μ cd L env g z) (!nz) := by
+  suffices den μ cd L env g z = (if den μ cd L env g x = 0 then 1 else 0) by
+    cases nz <;> simp [Chosen] at hval <;> simp [Chosen,this,hval]
+  unfold zeroOf at h
+  split at h
+  · rename_i a hn
+    split at h <;> try contradiction
+    rename_i ha
+    cases h
+    exact den_op μ cd L env g (ctx_node hc hn) (⟨ha,trivial⟩ : allBelow z [x])
+  · rename_i a k hn
+    split at h <;> try contradiction
+    rename_i he
+    cases h
+    simpa only [List.map,Op.eval,den_num μ cd L env g (ctx_node hc he.2.2)] using
+      den_op μ cd L env g (ctx_node hc hn) (⟨he.1,he.2.1,trivial⟩ : allBelow z [x,k])
+  · contradiction
+
+/-- Recover the source arms after reversing the jump or cancelling
+    two negations. This only relates zero tests, never word values. -/
+def shortJump (μ : Nat) (c : Ctx) (z : Nat) (s : CState) : Option (CState × CState) :=
+  match xorJump μ c z s with
+  | some r => some r
+  | none =>
+    match zeroOf c z with
+    | some x =>
+      match cforkVal μ c x s with
+      | some (f,t) => some (t,f)
+      | none =>
+        match zeroOf c x with
+        | some y => cforkVal μ c y s
+        | none => none
+    | none => none
+
+theorem shortJump_to [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
+    {Q : Machine → Prop} (hQ : Back cd c.code Q)
+    {z : Nat} {s taken fall : CState}
+    (h : decide (shortJump μ c z s = some (taken,fall)) = true)
+    {m : Machine} (hm : AState μ cd L env g s m)
+    (kT : Chosen (den μ cd L env g z) true → ∀ m', AState μ cd L env g taken m' → Q m')
+    (kF : Chosen (den μ cd L env g z) false → ∀ m', AState μ cd L env g fall m' → Q m') : Q m := by
+  replace h := of_decide_eq_true h
+  unfold shortJump at h
+  split at h
+  · rename_i r he
+    cases h
+    exact xorJump_to hc hQ he hm kT kF
+  split at h <;> try contradiction
+  rename_i x hx
+  split at h
+  · rename_i f t ht
+    cases h
+    exact aforkVal_to hc hQ (n := 0) (w := []) (x := x) (taken := fall) (fall := taken)
+      (by simp [aforkValOk,arun,ht]) hm
+      (fun e => kF (zeroOf_chosen hc hx e)) (fun e => kT (zeroOf_chosen hc hx e))
+  split at h <;> try contradiction
+  rename_i y hy
+  exact aforkVal_to hc hQ (n := 0) (w := []) (x := y) (taken := taken) (fall := fall)
+    (by simp [aforkValOk,arun,h]) hm
+    (fun e => kT (zeroOf_chosen hc hx (zeroOf_chosen hc hy e)))
+    (fun e => kF (zeroOf_chosen hc hx (zeroOf_chosen hc hy e)))
+
+def headForkOk (μ : Nat) (c : Ctx) (n : Nat) (a : CState) (z : Nat) (taken fall : CState) (w : List Nat) : Bool :=
+  aforkValOk μ c n a z taken fall w ||
+    match arun μ c n a [] with
+    | .at s => decide (xorJump μ c z s = some (taken,fall))
+    | _ => false
+
+theorem headFork_to [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
+    {Q : Machine → Prop} (hQ : Back cd c.code Q)
+    {n z : Nat} {a taken fall : CState} {w : List Nat}
+    (h : headForkOk μ c n a z taken fall w = true)
+    {m : Machine} (hm : AState μ cd L env g a m)
+    (kT : Chosen (den μ cd L env g z) true → ∀ m', AState μ cd L env g taken m' → Q m')
+    (kF : Chosen (den μ cd L env g z) false → ∀ m', AState μ cd L env g fall m' → Q m') : Q m := by
+  unfold headForkOk at h
+  rcases Bool.or_eq_true_iff.mp h with h | h
+  · exact aforkVal_to hc hQ h hm kT kF
+  split at h <;> try contradiction
+  rename_i s hr
+  exact arun_to hc hQ (b := s) (fun _ hs => xorJump_to hc hQ (of_decide_eq_true h) hs kT kF) n a [] m hm hr
+
 /-- The natural counter occurs only in the source and the invariant.
     At zero the head must fall through. With turns left that same edge
     must implement a full stopping turn, including its requirements. -/
-theorem floop_stop_head [Modulus μ] {cd : Call} {B : Body} {c : Ctx} (hc : CtxOk B.nodes c)
+theorem floop_stop_test [Modulus μ] {cd : Call} {B : Body} {c : Ctx} (hc : CtxOk B.nodes c)
     {Q : Machine → Prop} (hQ : Back cd c.code Q) {X : List Nat → Prop} {E : Env}
     {reqs : List (Nat × List Nat)} (hreq : B.requires = turnReqs reqs (nestedReq B.requires)) {size nF : Nat}
     {head taken exit back : CState} {lt x y fuel : Nat} {inv : List Bound} {ρ : Nat → Nat}
     (hsize : B.next.length = size)
     {z : Nat} {go : Bool} {w : List Nat}
     (hguard : headGuardOk c inv lt x y z go w = true)
-    (hfork : aforkValOk μ c nF head z taken exit w = true)
+    (hfork : headForkOk μ c nF head z taken exit w = true)
     (hfirst : firstExitOk c lt fuel B.next B.anext B.stop (!go) = true)
     (hheld : ∀ (r : Nat) (σ : St), Chosen (den μ cd Lb (aenv E size σ (r + 1)) B.nodes lt) (!go) →
       TurnResult μ cd Lb (aenv E size σ (r + 1)) B reqs none)
@@ -2434,19 +2626,32 @@ theorem floop_stop_head [Modulus μ] {cd : Call} {B : Body} {c : Ctx} (hc : CtxO
       (∀ data, turns μ cd Lb B r σ = .failed data → X data) →
       Q m
   | 0, σ, m, hm, hI, gap, _, k, _ => by
-      refine aforkVal_to hc hQ hfork hm (fun ht => False.elim (headGuard_closed hc hguard hI gap (headGuard_chosen hc hguard ht))) (fun _ m' hm' => k σ 0 m' rfl hm' hI)
+      refine headFork_to hc hQ hfork hm (fun ht => False.elim (headGuard_closed hc hguard hI gap (headGuard_chosen hc hguard ht))) (fun _ m' hm' => k σ 0 m' rfl hm' hI)
   | r + 1, σ, m, hm, hI, gap, hlen, k, kf => by
       subst hsize
-      refine aforkVal_to hc hQ hfork hm (fun ht m' hm' => ?_) (fun hf m' hm' => ?_)
+      refine headFork_to hc hQ hfork hm (fun ht m' hm' => ?_) (fun hf m' hm' => ?_)
       · refine hbody r σ m' (headGuard_chosen hc hguard ht) gap hm' hI (fun m'' hh hs hm'' hI' => ?_) (fun m'' hh hs hm'' hI' => ?_) (fun data hf => ?_)
         · have ht := turns_go μ cd Lb _ r _ _ (aturn_goes hreq hh hs)
-          exact floop_stop_head hc hQ hreq rfl hguard hfork hfirst hheld hbody hstep r _ m'' (astep_transfer hc hstep hm'') hI'.1 hI'.2
+          exact floop_stop_test hc hQ hreq rfl hguard hfork hfirst hheld hbody hstep r _ m'' (astep_transfer hc hstep hm'') hI'.1 hI'.2
             (by simp [aturn])
             (fun σ' r' m' hd => k σ' r' m' (by rw [ht]; exact hd)) (fun data hd => kf data (by rw [ht]; exact hd))
         · exact k _ r m'' (turns_stop μ cd Lb _ r _ _ (aturn_stops hreq hh hs)) hm'' hI'
         · exact kf data (turns_fail μ cd Lb _ r _ data (aturn_fails hreq hf))
       · exact k σ (r + 1) m' (turns_stop μ cd Lb _ r _ _
           (firstExit_sound hc hreq hfirst hlen (headGuard_chosen hc hguard hf) (hheld r σ (headGuard_chosen hc hguard hf)))) hm' hI
+
+/-- Earlier certificates use the ordinary conditional jump. -/
+abbrev floop_stop_head [Modulus μ] {cd : Call} {B : Body} {c : Ctx} (hc : CtxOk B.nodes c)
+    {Q : Machine → Prop} (hQ : Back cd c.code Q) {X : List Nat → Prop} {E : Env}
+    {reqs : List (Nat × List Nat)} (hreq : B.requires = turnReqs reqs (nestedReq B.requires)) {size nF : Nat}
+    {head taken exit back : CState} {lt x y fuel : Nat} {inv : List Bound} {ρ : Nat → Nat}
+    (hsize : B.next.length = size)
+    {z : Nat} {go : Bool} {w : List Nat}
+    (hguard : headGuardOk c inv lt x y z go w = true)
+    (hfork : aforkValOk μ c nF head z taken exit w = true) :=
+  floop_stop_test (μ := μ) (fuel := fuel) (Lb := Lb) (X := X) (E := E) (back := back) (inv := inv) (ρ := ρ)
+    hc hQ hreq hsize hguard (nF := nF) (head := head) (taken := taken) (exit := exit)
+    (by simp [headForkOk, hfork])
 
 /-- Specialization for existing LT certificates. -/
 abbrev floop_stop_only [Modulus μ] {cd : Call} {B : Body} {c : Ctx} (hc : CtxOk B.nodes c)

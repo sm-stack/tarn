@@ -853,6 +853,7 @@ struct Finder<'a> {
     guards: HashMap<usize, u32>,
     sites: Vec<usize>,
     fixed: bool,
+    split_reads: bool,
     graph: &'a FGraph,
     bodies: &'a [Body],
     requires: Vec<u32>,
@@ -1304,8 +1305,29 @@ impl<'a> Finder<'a> {
             // even if every index is already bounded on both sides.
             let guard = unit.checked_sub(1).and_then(|b| self.guards.get(&b));
             let takes = |cut: &Cut| shown.values().any(|(taken, _)| taken.iter().any(|t| t.0 == cut.first || t.0 == cut.second));
+            // Even an independently safe load can be avoided. Only
+            // split a scalar guard when its right operand actually
+            // contains a load private to that side. A shared read, a
+            // store, and a word-valued AND are never a reason to split.
+            let saves_load = |o: u32, cut: &Cut| {
+                if need[o as usize].is_some() || !g.nodes.iter().any(|n| matches!(n, FNode::Ite(c,..) if base(g,*c).0 == o)) {
+                    return false;
+                }
+                let mut seen = HashSet::new();
+                let mut todo = vec![cut.second];
+                while let Some(v) = todo.pop() {
+                    if !seen.insert(v) || !need[v as usize].as_ref().is_some_and(|t| t.contains(&(cut.first, cut.and))) { continue; }
+                    match g.nodes[v as usize] {
+                        FNode::AGet(..) if self.free[unit].contains(&v) => return true,
+                        FNode::IsZero(_) | FNode::Eq(..) | FNode::Lt(..) | FNode::SLt(..) | FNode::Or(..) | FNode::And(..) =>
+                            todo.extend(g.nodes[v as usize].reads()),
+                        _ => {}
+                    }
+                }
+                false
+            };
             let before = cuts.len();
-            cuts.retain(|&o, cut| takes(cut) || (stops == Some(o) && guard == Some(&base(g, cut.first).0)));
+            cuts.retain(|&o, cut| takes(cut) || (stops == Some(o) && guard == Some(&base(g, cut.first).0)) || (self.split_reads && saves_load(o, cut)));
             if cuts.len() == before {
                 break shown;
             }
@@ -1353,7 +1375,7 @@ pub fn find(graph: &FGraph, bodies: &[Body], requires: &[(u32, Vec<u8>)]) -> Fou
 }
 
 pub(crate) fn find_with_stops(graph: &FGraph, bodies: &[Body], requires: &[(u32, Vec<u8>)], stops: bool) -> Found {
-    find_options(graph, bodies, requires, crate::arrays::Options { stops, simplify: false })
+    find_options(graph, bodies, requires, crate::arrays::Options { stops, simplify: false, split_reads: true })
 }
 
 pub(crate) fn find_options(graph: &FGraph, bodies: &[Body], requires: &[(u32, Vec<u8>)], options: crate::arrays::Options) -> Found {
@@ -1365,18 +1387,19 @@ pub(crate) fn find_options(graph: &FGraph, bodies: &[Body], requires: &[(u32, Ve
     }
     // With the reasons the checker reads; and with the others too, kept
     // only where they pay for an access more.
-    let plain = find_with(graph, bodies, requires, false, sites.clone(), options.simplify);
-    let more = find_with(graph, bodies, requires, true, sites, options.simplify);
+    let plain = find_with(graph, bodies, requires, false, sites.clone(), options);
+    let more = find_with(graph, bodies, requires, true, sites, options);
     let paid = |found: &Found| -> usize { (0..found.free.len()).map(|unit| found.free[unit].len() + found.held[unit].len() + found.stores[unit].len()).sum() };
     if (paid(&more), more.guards.len()) > (paid(&plain), plain.guards.len()) { more } else { plain }
 }
 
-fn find_with(graph: &FGraph, bodies: &[Body], requires: &[(u32, Vec<u8>)], more: bool, sites: Vec<usize>, fixed: bool) -> Found {
+fn find_with(graph: &FGraph, bodies: &[Body], requires: &[(u32, Vec<u8>)], more: bool, sites: Vec<usize>, options: crate::arrays::Options) -> Found {
     let units = bodies.len() + 1;
     let mut finder = Finder {
         guards: HashMap::new(),
         sites,
-        fixed,
+        fixed: options.simplify,
+        split_reads: options.split_reads,
         graph,
         bodies,
         requires: requires.iter().map(|(r, _)| *r).collect(),
@@ -1429,7 +1452,7 @@ mod tests {
         let text = "B\nWV 0\nWV 1\nAV 0\nwsub 0 1\nU d\nwmul 4 3\nU 5\nwadd 6 5\naget 2 7\nAN 2\nN 0\nU 4\nU 2d\nU 0\nanew 1 2\nXL 0 0 w 0 0 | 3\nO 4\n";
         let bounds = |s: &str| {
             let p = parse(s);
-            find_options(&p.graph, &p.bodies, &p.requires, crate::arrays::Options { stops: true, simplify: true })
+            find_options(&p.graph, &p.bodies, &p.requires, crate::arrays::Options { stops: true, simplify: true, split_reads: true })
         };
 
         // Act
@@ -1456,7 +1479,7 @@ mod tests {
         let p = parse(&text);
 
         // Act
-        let got = find_options(&p.graph, &p.bodies, &[], crate::arrays::Options { stops: false, simplify: true });
+        let got = find_options(&p.graph, &p.bodies, &[], crate::arrays::Options { stops: false, simplify: true, split_reads: true });
 
         // Assert
         for unit in [1, 2] {
@@ -1545,6 +1568,17 @@ mod tests {
         // Assert: the AND is cut, and the read lies past its first side.
         assert_eq!(found.cuts[0].get(&10), Some(&Cut { first: 6, second: 9, and: true }));
         assert_eq!(found.held[0].get(&7), Some(&vec![(6, true)]));
+    }
+
+    #[test]
+    fn independent_bounds_still_allow_short_circuiting_a_private_load() {
+        let g = "U 4\nU 0\nanew 0 1\nW 0\nZ 3\naget 2 1\nZ 5\nD 4 6\nT 7 0 1\nO 8\n";
+        for test in ["D 4 6", "or 4 6"] {
+            let r = found(&g.replace("D 4 6",test));
+            assert!(r.free[0].contains(&5) && r.cuts[0].contains_key(&7));
+        }
+        assert!(found(&g.replace("D 4 6", "D 3 6")).cuts[0].is_empty());
+        assert!(found(&g.replace("O 8", "wadd 8 5\nO 9")).cuts[0].is_empty());
     }
 
     #[test]
