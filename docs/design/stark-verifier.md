@@ -16,8 +16,8 @@ first three values are carried forward from earlier measurements.
 | `sphincs` plain | 88,565 (over) | ≤ 58,850 |
 | `hash2` | 19,217 (passed) | ≤ 19,898 |
 | Held-out Merkle layer, gas per turn | 333.2 (passed) | ≤ 338 |
-| `Fr255TornadoVerifier.verify` (`p27_b12_q17`) | not built | ≤ 1,076,939 |
-| `Goldilocks3TornadoVerifier.verify` (`p28_b12_q17`) | not built | 2,289,962 or less |
+| `Fr255TornadoVerifier.verify` (`p27_b12_q17`) | 4,001,591 (experimental, unproved, over) | ≤ 1,076,939 |
+| `Goldilocks3TornadoVerifier.verify` (`p28_b12_q17`) | 7,960,413 (experimental, unproved, over) | 2,289,962 or less |
 | `Fr255VmVerifier.verifyVm` (`p27_b12_q17`) | not built | 1,576,362 or less |
 
 The first three have source proofs. For plain `sphincs`, see
@@ -33,8 +33,10 @@ limit is the Foundry external-call measurement in the v2 README
 `make -C .context/heldout/stark128 gas` reports 1,057,449 execution
 gas inside the direct revm frame for a 41,975 B proof. The EIP-7623
 floor is 1,701,130 for withdraw and 1,702,310 for direct verify.
-These measures have different scopes. None measures a compiled Adder
-verifier.
+These measures have different scopes. The e-6b entry measurements use
+an experimental heap layout on the exported graphs. Neither full
+verifier has a bytecode theorem. See the e-6b section for commands,
+comparisons and the status of the production backend.
 
 <!-- Archived M31 rows at b297a16 under experimental/stwo-m31/
 Poseidon2TornadoVerifier.verify 2,330,568
@@ -6102,6 +6104,235 @@ the actual comparison made by `make heldout`.
 | sphincs-plain, refused | 24 / 20 | 12653 / 12395 | 14934 / 5459 | 1.180 |
 | sphincs-plain, signed | 200 / 0 | 74366 / 12395 | 88511 / 5459 | 1.190 |
 | sphincs-plain, changed | 4800 / 0 | 54688 / 12395 | 91770 / 5459 | 1.678 |
+
+## e-6b — Ordered failures and the first full execution measurements
+
+**One manual stop, no RSS kills.** The first Fr255 layout probe
+(`cv2verifyK`, exit 143 after 54.6 s, 21/21 MiB process/group) was
+stopped after sampling the bounds search. The largest observed RSS was
+5,109/5,109 MiB on the Goldilocks3 entry source proof. The watch sampled
+process trees every 100 ms with limits of 5,500 MiB per process and
+6,000 MiB in aggregate. The local relocation checks that ran alongside
+the regression included that job in the aggregate limit.
+
+**Status.** The four source-to-graph theorems and the three relocation
+routines in each measured standard runtime are checked. None of the four
+full programs has a source-to-bytecode `Runs` theorem. The six execution
+measurements below use a separate experimental emitter in the private
+workspace. They are not certified optimizer results.
+
+### Ordered failure in a turn
+
+`git merge --no-ff 74cfd70` brought Wave 1 into `746ba34` at `27a1939`.
+The only merge conflict was in this document. Both the precompile tests
+and Wave 1 ran in the combined check. Compare the trust boundary with
+`git diff 746ba34 HEAD -- formal/Adder/{Lang,Plain,Evm,Check}.lean`
+(empty). After merging, `cargo test` passed (21.5 s, 631/1,280 MiB)
+and `cd formal && lake build` passed (15.3 s, 1,322/1,492 MiB).
+
+Each nested requirement now carries the number of earlier direct tests.
+The number survives sharing, simplification, lowering and witness emission.
+The scheduler rejects variants crossing a failure boundary. The proof of a
+mixed turn uses `Asked` for the ordered success prefix and `Refused` for
+the first failure, including its exact bytes. Direct-only turns keep
+their earlier compact witnesses.
+
+`make -C tests/array nested` compares the new two-pass loop with solc
+on flags 0 through 31. All 32 calls agreed, including 31 reverts.
+Mean execution was 234 vs 643 gas (0.364×), size 339 vs 512 B. The cost
+model agreed on each path. `Arr.twoPass_bytecode` uses only
+`[propext, Quot.sound]`. `grep -c 'decide +kernel' tests/array/formal/Arr/TwoPassArtifact.lean`
+counts 113 checks. The array tamper run includes 90 refusals for this
+kernel including moving or dropping a nested failure. Reproduce with
+`make -C tests/array tamper` and count `Refused:` in
+`tests/array/formal/TwoPassTamper.lean`.
+
+### Source proofs and first production refusal
+
+Use `D=/tmp/adder-dx/e6b` and `H=.context/heldout/stark128/e6b`.
+Commands below run in `$H` with `D` exported. The private copy passes
+the call through field inversion, rejects zero explicitly and uses
+`modexpWord cd x P_MINUS_2 P`, including failure of the call.
+The originals are unchanged. These commands include the export and
+the production layout attempt. The latter runs `adder lean` with
+`--shapes 0 --beam 3 --again 0 --swap 6 --places 9`.
+
+```sh
+bash export.sh Constants Field Oods Fri Verifier Probes v2-verifyK v2-entry \
+  GConstants GField GOods GFri GVerifier GApi GProbes goldilocks3-verifyK goldilocks3-entry
+wc -l out/{v2,goldilocks3}{verifyK,entry}.graph
+bash build d v2verifyK v2entry goldilocks3verifyK goldilocks3entry
+```
+
+| Source | Graph lines | Outcome s | Process/group MiB | Export s | Export MiB | First fresh result, body / lowered node |
+|---|---:|---:|---:|---:|---:|---:|
+| Fr255 verifyK | 4,099 | 37.7 | 2,330/2,330 | 1.0 | 1,303/1,303 | 64 / 209 |
+| Fr255 entry | 4,300 | 81.5 | 2,569/2,569 | 0.9 | 1,305/1,305 | 66 / 209 |
+| Goldilocks3 verifyK | 13,463 | 126.5 | 4,231/4,231 | 1.1 | 1,310/1,310 | 91 / 326 |
+| Goldilocks3 entry | 13,674 | 222.4 | 5,109/5,109 | 1.1 | 1,312/1,312 | 93 / 326 |
+
+All four `#print axioms` results for `.outcome` are
+`[propext, Quot.sound]`. The ordered requirements are now representable.
+Both FRI loops first fail layout with `returns array 0 ... without an input region`.
+In the exported verify graphs, inspect the zero-based bodies with
+`awk 'BEGIN{b=-1} /^B$/{b++} b==64 && /^(anew|AN|Q) /' out/v2verifyK.graph`
+and use body 91 for Goldilocks3. The former makes eight arrays in a turn,
+returning three new arrays. The latter makes seven and returns two.
+The source arrays can shrink, and one initial array is empty. Assigning
+the output the input's region would not prove its length or contents.
+`RegionHolds` requires equality to capacity, and `astep_transfer` threads
+the same bases and capacities around the back edge. A preflight now
+reports this before the global bounds search.
+
+### Execution experiment
+
+The private `profile.mjs` reads the graphs, shares repeated arithmetic
+subgraphs with up to two word inputs via JUMP, and represents arrays by
+pointers to a length and consecutive words. Single-chain writes can be
+deferred to a back edge. Fresh results are copied above the turn, then
+restored over the retired heap. The fixed slots and this heap are a
+different convention from the optimizer's region checker. In particular
+the experimental emitter uses word zero as a heap pointer. Its artifacts
+are for measurement only. The first constructor parameters of the entry
+graph and chain ID 31337 are bound before lowering. Direct `verifyK`
+uses its fixed standard parameters and omits the entry ABI checks.
+
+```sh
+bash harness.sh
+perl "$D/watch.pl" bench7 bash probe v2 goldilocks3
+node units.mjs
+bash units Fu*.lean Gu*.lean
+perl "$D/watch.pl" suite2 bash suite
+perl "$D/watch.pl" traceb bash trace
+```
+
+`bash suite` regenerates Solidity references from local init code and
+compares with the pinned reference files before comparing status and
+all return or revert bytes. Constructor, getter and unit harnesses use
+separate graphs and ABI adapters. The totals are not counts of calls to
+one runtime. `bash probe` took 3.9 s (304/371 MiB) and `bash suite`
+5.6 s (318/402 MiB).
+
+| Family | Entry | Constructor | Getter | Unit | All |
+|---|---:|---:|---:|---:|---:|
+| Fr255 v2 | 46/46 | 11/11 | 3/3 | 81/81 | 141/141 |
+| Goldilocks3 | 60/60 | 13/13 | 57/57 | 161/161 | 291/291 |
+
+The local Osaka frame uses a 16M gas limit. Gas excludes transaction
+intrinsic costs, the L1 floor, creation and the caller. Compare the
+first line of `out/<id>.ops` with the first field of
+`{v2,goldilocks3}/out/<id>.gas` from `bash trace`. The size is printed
+by `bash probe`. All six entries fit EIP-170 and all six lose on gas.
+
+| Entry fixture | Runtime B | Experimental gas | Solidity direct | Ratio |
+|---|---:|---:|---:|---:|
+| F27 | 21,036 | 4,001,591 | 1,057,449 | 3.784× |
+| F24 | 21,036 | 4,259,346 | 1,108,831 | 3.841× |
+| F24s | 21,036 | 4,730,631 | 1,309,144 | 3.614× |
+| G28 | 24,050 | 7,960,413 | 2,272,979 | 3.502× |
+| G26 | 24,051 | 8,902,534 | 2,439,632 | 3.649× |
+| G26s | 24,051 | 9,208,590 | 2,482,646 | 3.709× |
+
+The raw verifyK measurements from `bash probe` are 20,586 B and
+3,999,845 gas (F27), 23,590 B and 7,958,343 gas (G28).
+The following groups are disjoint. Run
+`./frame out/F27.hex "$(cat out/F27.txt)" profile` and repeat for G28.
+Non-call gas is grouped by instruction PC. The residual for STATICCALL
+uses actual frame gas so temporary forwarded gas is counted only to
+the extent consumed.
+
+| Gas by routine | F27 | G28 |
+|---|---:|---:|
+| Main excluding STATICCALL | 1,683,208 | 2,391,822 |
+| Forward copy | 1,026,943 | 2,819,119 |
+| Read element | 672,901 | 923,368 |
+| In-place change | 311,102 | 439,960 |
+| Shared arithmetic | 0 | 1,206,152 |
+| Hash array | 97,421 | 30,158 |
+| Functional update | 71,625 | 22,729 |
+| Restore | 53,992 | 47,192 |
+| Save | 36,524 | 31,924 |
+| Clone | 24,832 | 34,823 |
+| Allocate | 10,551 | 13,166 |
+| STATICCALL including precompile | 12,492 | 0 |
+
+The copy cost includes clones and functional updates. It cannot all be
+attributed to FRI compaction. Profiling by opcode instead gives MLOAD
+605,286/1,118,376 and PUSH2 562,719/1,054,815. Avoiding unnecessary
+clones and keeping more operands on the stack are candidates for
+measurement. These costs are specific to this experimental layout.
+
+### Verified parts of the heap experiment
+
+`WordCopy.lean` checks the 58-byte shared copy routine and proves
+the forward loop, overlapping downward copy and return via `Back`.
+`HeapCall.lean` checks the 40-byte staging and 69-byte restoration
+adapters. It proves the nested calls, header-based sizes, saved
+pointers, cursor increments and preserved memory. `Relocate.lean`
+proves the two-pass memory operation over a list of arrays. It allows
+aliasing sources and zero-length payloads with a one-word header.
+Under its nonwrap and layout premises the resulting packed image
+uses the new lengths and preserves the live heap prefix.
+
+`cd formal && lake build Adder.WordCopyTest` checks two complete
+small EVM programs (85 and 227 B) against their calldata specifications.
+It checks eight raw byte mutations and guards the axioms of both
+`Runs` theorems and of `compact`, `save_call` and `restore_call`.
+Each uses only `[propext, Quot.sound]`.
+
+In the private directory, `bash certify F27 v2verifyK G28 goldilocks3verifyK`
+runs `lean -s65536 --run "$ROOT/formal/HeapCert.lean" runtime.hex output.lean copyPC savePC restorePC`
+then `lean -s65536 output.lean`. The generator takes instruction
+offsets as hints. The proof checks the decoded instruction table
+against the actual bytes in chunks, then each routine. The checks
+below include 22 decoded-instruction mutations per runtime, counted
+with `grep -c '^example' Heap*.lean`. Count the decisions with
+`grep -c 'decide +kernel' Heap*.lean`. Both generated continuation
+theorems report `[propext, Quot.sound]`.
+
+| Runtime | Proof s | Process/group MiB | Decisions | Mutations rejected |
+|---|---:|---:|---:|---:|
+| Fr255 verifyK | 27.2 | 1,166/1,166 | 43 | 22/22 |
+| Fr255 entry F27 | 27.6 | 1,185/1,185 | 43 | 22/22 |
+| Goldilocks3 verifyK | 36.0 | 1,281/1,281 | 48 | 22/22 |
+| Goldilocks3 entry G28 | 37.5 | 1,301/1,301 | 48 | 22/22 |
+
+The table covers the relocation routines exclusively. The remaining
+obligation is a state relation for the full caller that tracks pointer
+slots, actual lengths, available heap space and aliases through every
+turn, plus checked lowering of the rest of the program including helper
+calls. The source proofs stop at the graph. No full verifier tamper
+campaign or whole-program proof-size measurement is available. Fixture
+agreement does not establish semantics on other inputs. Lean also
+abstracts hash and precompile behavior, and does not prove gas, the
+Solidity implementation or the cryptographic protocol.
+
+### Regression
+
+Export `LEAN_NUM_THREADS=2 CHECK_JOBS=1 RERUN_JOBS=2` at the root.
+The commands below were run under `perl "$D/watch.pl" LABEL ...`.
+`HELDOUT` selects all six directories providing the `check` target.
+The additional stark128 Makefile has no such target. It is covered
+by the separate runs above.
+
+| Command | Seconds | Process/group MiB | Result |
+|---|---:|---:|---|
+| `make test` | 13.5 | 885/970 | 149 tests passed |
+| `make check CHECK_JOBS=1 LEAN_NUM_THREADS=2` | 498.7 | 2,866/3,698 | passed |
+| `make rerun RERUN_JOBS=2 LEAN_NUM_THREADS=2` | 924.9 | 2,208/2,726 | byte comparison passed at exit |
+| `make heldout LEAN_NUM_THREADS=2 HELDOUT=".context/heldout/arrays .context/heldout/draw .context/heldout/imt-do .context/heldout/rpow .context/heldout/sphincs-plain-row1 .context/heldout/sphincs-plain"` | 52.3 | 2,003/3,608 | passed |
+
+During the full rerun, keeping a projection used only for failure
+regenerated one fact in `scan-rows.facts` (`A 2 10 is 8`). It was
+committed as `883590c` during the run. The final comparison therefore
+used the updated HEAD. A separate post-commit `bash "$D/post"`
+(6.8 s, 1,360/1,427 MiB) regenerated scan-rows in another directory,
+compared all its artifacts with `cmp`, compared generated Lean text,
+built `Arr.Statements` and rechecked the scan-rows tamper file.
+The standalone relocation modules were added after the full check.
+A final `cd formal && lake build` and a generator test on the 227 B
+runtime passed, including rejection of a staging PC of 61 in place
+of 60 (`bash "$D/unitfinal"`, 6.4 s, 1,287/1,353 MiB).
 
 ## The first design, as it was written
 
