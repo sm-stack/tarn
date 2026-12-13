@@ -48,6 +48,89 @@ struct Source {
     metadata: String,
 }
 
+pub(super) fn wrapper(text: &str) -> Option<&str> {
+    text.lines().next()?.strip_suffix(" wrapper")
+}
+
+type Rows<'a> = HashMap<&'a str, Vec<(&'a str, &'a str, &'a str)>>;
+
+fn trace_rows<'a>(
+    raw: &Rows<'a>,
+    frames: &[&str],
+    scope: &'a str,
+    kind: &str,
+    nested: bool,
+) -> Vec<(&'a str, &'a str)> {
+    let mut found = vec![];
+    let mut todo = vec![(scope, 0)];
+    while let Some((name, i)) = todo.pop() {
+        let Some(&(op, line, child)) = raw.get(name).and_then(|rs| rs.get(i)) else {
+            continue;
+        };
+        todo.push((name, i + 1));
+        if op == kind {
+            found.push((line, child));
+        }
+        if (op == "apply" || (nested && op == "loop"))
+            && !frames.contains(&child)
+            && !todo.iter().any(|&(n, _)| n == child)
+        {
+            todo.push((child, 0));
+        }
+    }
+    found
+}
+
+// A reader refusal predates the graph. Resolve its occurrence against
+// parsed syntax, following inlined helpers and entering loop bodies.
+pub(super) fn reader_diagnostic(text: &str, entry: &str, log: &str) -> Option<String> {
+    let (_, tail) = log.split_once("[adder-site ")?;
+    let (tag, _) = tail.split_once(']')?;
+    let fields: Vec<_> = tag.split_whitespace().collect();
+    let [scope, kind, index] = fields[..] else {
+        return None;
+    };
+    let mut raw = Rows::new();
+    for row in text.lines() {
+        let fields: Vec<_> = row.split_whitespace().collect();
+        if let [name, op, line, child] = fields[..] {
+            raw.entry(name).or_default().push((op, line, child));
+        }
+    }
+    let names = log
+        .split_once("[adder-frames ")
+        .and_then(|(_, s)| s.split_once(']'))
+        .map_or("", |p| p.0);
+    let frames: Vec<_> = names
+        .split_whitespace()
+        .map(|s| s.trim_end_matches(".counted"))
+        .collect();
+    let root = if scope == "entry" {
+        wrapper(text).unwrap_or(entry)
+    } else {
+        *frames.get(scope.strip_prefix("frame")?.parse::<usize>().ok()?)?
+    };
+    let matches = trace_rows(&raw, &frames, root, kind, true);
+    let (line, _) = matches.get(index.parse::<usize>().ok()?)?;
+    let snippet = line.rsplit_once(':').and_then(|(path, n)| {
+        let src = fs::read_to_string(Path::new("..").join(path)).ok()?;
+        Some(
+            src.lines()
+                .nth(n.parse::<usize>().ok()?.checked_sub(1)?)?
+                .trim()
+                .to_owned(),
+        )
+    });
+    let at = match snippet {
+        Some(code) => format!("{line} (`{code}`)"),
+        None => line.to_string(),
+    };
+    Some(
+        log.replace(&format!("[adder-site {tag}]"), &format!("{at}:"))
+            .replace(&format!(" [adder-frames {names}]"), ""),
+    )
+}
+
 fn locations(module: &str, entry: &str) -> Result<Source> {
     let text = fs::read_to_string(format!("{module}.source"))?;
     let names = fs::read_to_string(format!("{module}.frames"))?;
@@ -76,25 +159,8 @@ fn locations(module: &str, entry: &str) -> Result<Source> {
     }
     // Follow applications that the reader wrote into this scope. A kept
     // frame gets its own unit below. Limit recursion to acyclic call paths.
-    let rows = |scope, kind| {
-        let mut found = vec![];
-        let mut todo = vec![(scope, 0)];
-        while let Some((name, i)) = todo.pop() {
-            let Some(&(op, line, child)) = raw.get(name).and_then(|rs| rs.get(i)) else {
-                continue;
-            };
-            todo.push((name, i + 1));
-            if op == kind {
-                found.push((line, child));
-            } else if op == "apply"
-                && !frames.contains(&child)
-                && !todo.iter().any(|&(n, _)| n == child)
-            {
-                todo.push((child, 0));
-            }
-        }
-        found
-    };
+    let rows = |scope, kind| trace_rows(&raw, &frames, scope, kind, false);
+    let entry = wrapper(&text).unwrap_or(entry);
     let start = rows(entry, "def")
         .first()
         .map_or("src/Main.lean:1", |r| r.0);
@@ -444,6 +510,24 @@ pub(super) fn save(dst: &Path, module: &str, entry: &str, code: &[u8]) -> Result
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reader_sites_follow_wrappers_and_skip_kept_helpers() {
+        let source = "f.entry wrapper\nf.entry apply src/Main.lean:3 handler\n\
+            handler apply src/Main.lean:5 kept\nkept loop src/Lib.lean:7 body\n\
+            handler loop src/Main.lean:10 outer\nouter loop src/Main.lean:11 inner\n";
+        for (site, expected) in [
+            ("entry loop 0", "src/Main.lean:10"),
+            ("entry loop 1", "src/Main.lean:11"),
+            ("frame0 loop 0", "src/Lib.lean:7"),
+        ] {
+            let msg = format!("[adder-site {site}] failed [adder-frames kept.counted]");
+            assert_eq!(
+                reader_diagnostic(source, "f", &msg).unwrap(),
+                format!("{expected}: failed")
+            );
+        }
+    }
 
     #[test]
     fn refusals_use_access_body_and_result_locations() {

@@ -3690,7 +3690,7 @@ partial def keepsArrays (name : Name) : CoreM Bool := do
         !(lo.nat? == some 0 || lo.rawNatLit? == some 0) || (step.find? fun y => (rangeFor? y).isSome).isSome).isSome then return (true, met)
     for used in info.value.getUsedConstants do
       if used == ``Array.replicate || used == ``Array.set! || used == ``Array.size || used == ``arrBytes ||
-          used == ``keccakBytes || used == ``precompileWord || used == ``modexpWord ||
+          used == ``keccakBytes || used == `Adder.Prelude.keccakSlice || used == ``precompileWord || used == ``modexpWord ||
           used == ``List.toArray || used == ``Array.mk || used == ``Array.mkEmpty then
         return (true, met)
       if met.contains used || !ours used then continue
@@ -3727,6 +3727,67 @@ elab "frame_refl " arity:num : tactic => do
   let (xs,g) ← (← Tactic.getMainGoal).introN 2
   closeFrame g xs[0]! arity.getNat
   Tactic.replaceMainGoal []
+
+-- Diagnostic replay only. Count source operations in execution order so
+-- the project driver can attach the original spelling and location even
+-- when no graph was emitted. The kernel still checks Ap.checked itself.
+private def boundName : E → String
+  | .var i => s!"variable #{i}"
+  | .num n => toString n
+  | .arg i => s!"argument #{i}"
+  | _ => "computed expression"
+
+private def explainBody (scope : String) (masks : Array (List Bool)) (p : Ap) (top : Bool)
+    (B : Trie Nat) (tp : Nat) : StateT (Nat × Nat) (Except String) (List Bool × Bool) := do
+  match p with
+  | .ret vs => return (fitMask B vs, false)
+  | .word d o rest =>
+    if let .nat op x y := o then
+      unless natOk op false x y B [] do
+        throw s!"{scope}: unbounded Nat arithmetic at variable #{d}. How to fix: use wrapping word arithmetic (open Adder.Prelude) or bound the operands first."
+    explainBody scope masks rest top (bput B d (o.hi B)) (d+1)
+  | .arr _ op rest =>
+    if let .anew len _ := op then
+      let i ← modifyGet fun (a,l) => (a, (a+1,l))
+      unless hiBelow B len do
+        throw s!"[adder-site {scope} anew {i}] anew length ({boundName len}) is not known below 2^256. How to fix: bind the length as n and write `require! n < 4096` before `let mut a := zeros n` outside branches."
+    explainBody scope masks rest top B tp
+  | .req alt c _ rest =>
+    let B := if top then learnB (if alt then .not c else c) B tp else B
+    let (m, _) ← explainBody scope masks rest top B tp
+    return (m, true)
+  | .join _ a b ks d rest =>
+    let (ma, fa) ← explainBody scope masks a false B tp
+    let (mb, fb) ← explainBody scope masks b false B tp
+    let (m, f) ← explainBody scope masks rest top (withFit (List.zipWith (· && ·) ma mb) ks d B) (d + ks.length)
+    return (m, fa || fb || f)
+  | .loop count ks init cw wc ca body d rest =>
+    let i ← modifyGet fun (a,l) => (l, (a,l+1))
+    let site := s!"[adder-site {scope} loop {i}] for loop ({boundName count})"
+    if wc && !hiBelow B count then
+      throw s!"{site} needs a count below 2^256. How to fix: write `require! n < 4096` before `for j in [0:n] do` outside branches."
+    let cws := cwAll count cw wc
+    let on := fitLoop ks init body B
+    let (_, fails) ← explainBody scope masks body true (captureB B cws ks.length (withFit on ks 0 .nil))
+      (ks.length + cws.length + ca.length)
+    if fails && !top then
+      throw s!"{site} can revert inside a branch or kept function. How to fix: move the loop outside the branch and use `let turns := if enabled != 0 then n else 0` then `for j in [0:turns] do`."
+    let (m, f) ← explainBody scope masks rest top (withFit on ks d B) (d + ks.length)
+    return (m, fails || f)
+  | .call g _ ks d rest =>
+    explainBody scope masks rest top (withFit (masks[g]?.getD []) ks d B) (d + ks.length)
+
+/-- Explain a rejected body without changing the acceptance predicate. -/
+def explainApFailure (fns : List (List Bool × Ap)) (p : Ap) : String := Id.run do
+  let mut masks := #[]
+  for (pk, body) in fns do
+    match (explainBody s!"frame{masks.size}" masks body false .nil pk.length).run' (0,0) with
+    | .error msg => return msg
+    | .ok (_,true) => return s!"frame{masks.size} can revert. How to fix: inline the helper or move its requirement to the caller."
+    | .ok (m,false) => masks := masks.push m
+  match (explainBody "entry" masks p true .nil 0).run' (0,0) with
+  | .error msg => return msg
+  | .ok _ => return "Unsupported array body. How to fix: use word operations in arrays and return only words."
 
 /-- Declares, for a function `name` that keeps arrays, what the module's
     header lists of one, under `as` where given: `read`, `fns`, `body`,
@@ -3800,9 +3861,14 @@ def declareArr (name : Name) (say : Option (Name × Name) := none) (as : Option 
     unsafe evalExpr Bool (mkConst ``Bool)
       (mkApp2 (mkConst ``Adder.Ap.checked) (mkConst (shown ++ `fns)) (mkConst (shown ++ `body)))
   unless passes do
-    throwError "the reader read {shown} as a body that does not pass `Ap.checked` (DoArr.lean). {""
-      }How to fix: open Adder.Prelude for wrapping word arithmetic. Avoid field operations in arrays. {""
-      }Bound lengths before allocating (for example `require! n < 4294967296`) and keep indexed loop counts below 2^256. A failing loop needs an unconditional or scheduled entry."
+    let why ← liftTermElabM do
+      unsafe evalExpr String (mkConst ``String)
+        (mkApp2 (mkConst ``explainApFailure) (mkConst (shown ++ `fns)) (mkConst (shown ++ `body)))
+    -- Use the same frame order as reify_arr%. Only re-read on refusal.
+    let (_, frames, _) ← liftTermElabM <| readWithFrames name (arr := true)
+    let names := String.intercalate " " (frames.toList.map fun f => f.1.toString)
+    let context := if names.isEmpty then "" else s!" [adder-frames {names}]"
+    throwError "Ap.checked refused {shown}. {why}{context}"
   elabCommand (← `(def $kernel : Adder.Kernel.Compiled := Adder.Ap.kernel $m $fns $body))
   elabCommand (← `(set_option maxRecDepth 1000000 in
     theorem $checked : Adder.Ap.checked $fns $body = true := by decide +kernel))
@@ -4079,9 +4145,10 @@ def sourceEntry (name : Name) : MetaM Name := do
   if t.getUsedConstants.any (recordType env) then return name ++ `asWords
   return name
 
-private partial def staticWords (t : Expr) : MetaM Nat := do
+partial def staticWords (t : Expr) : MetaM Nat := do
   let t ← whnf t
   if t.isConstOf ``Nat then return 1
+  if t.isAppOfArity ``Prod 2 then return (← staticWords (t.getArg! 0)) + (← staticWords t.appArg!)
   if let some (_,fields) ← recordFields? t then
     return (← fields.mapM staticWords).sum
   throwError "a record at the ABI boundary needs Word fields. Decode arrays inside the entry from Call"

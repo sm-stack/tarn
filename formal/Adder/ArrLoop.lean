@@ -1643,6 +1643,19 @@ theorem lt_bound {cd : Call} {L : Loops} {env : Env} {g : List Node} {x n c C : 
   · rw [e, if_neg hlt] at h'
     exact absurd rfl h'
 
+/-- The false arm of C < n certifies the inclusive allocation guard n <= C. -/
+theorem le_bound {cd : Call} {L : Loops} {env : Env} {g : List Node} {x n c C : Nat}
+    (hx : nodeAt g x = some (.op .lt [c, n])) (hb : allBelowB x [c, n] = true) (hc : nodeAt g c = some (.num C))
+    (hC : C < 2 ^ 32) (h : Chosen (den μ cd L env g x) false) : den μ cd L env g n < 2 ^ 32 := by
+  have e := den_op μ cd L env g hx (allBelowB_sound _ hb)
+  simp only [List.map, Op.eval] at e
+  rw [den_num μ cd L env g hc] at e
+  have h' : den μ cd L env g x = 0 := h
+  by_cases hlt : C < den μ cd L env g n
+  · rw [e, if_pos hlt] at h'
+    contradiction
+  · omega
+
 theorem den_laid (μ : Nat) (cd : Call) (L : Loops) (lo : Nat) (caps : Nat → Nat) (g : List Node) (i : Nat) :
     den μ cd L (laid lo caps) g i = den μ cd L noEnv g i := by
   rw [laid_regs, den_regs]

@@ -421,8 +421,8 @@ def WOp.hi (B : Trie Nat) : WOp → Option Nat
   | .of e => e.hi B
   | .least a b => hiMin (a.hi B) (b.hi B)
   | .nat o a b => some (natHi o a b B)
-  | .alen _ | .idx _ => some (W - 1)
-  | _ => none
+  | .alen _ | .idx _ | .dhash .. | .ahash .. | .pre .. => some (W - 1)
+  | .aget .. => none
 
 /-- One bit per *word*. Unknown siblings need not invalidate a length. -/
 def fitMask (B : Trie Nat) : List Val → List Bool
@@ -508,9 +508,9 @@ def zeroFlag : List Val → Bool
 
 /-- A function of the kernel: its body's number, the kinds of its
     parameters and of its results. -/
-abbrev FnTable := List (Nat × List Bool × List Bool)
+abbrev FnTable := List (Nat × List Bool × List Bool × List Bool)
 
-def fnAt : FnTable → Nat → Option (Nat × List Bool × List Bool)
+def fnAt : FnTable → Nat → Option (Nat × List Bool × List Bool × List Bool)
   | [], _ => none
   | a :: _, 0 => some a
   | _ :: l, i + 1 => fnAt l i
@@ -564,6 +564,8 @@ structure AFlat where
   reqs : List AReq
   ws : List Nat
   as : List Nat
+  /-- Per-word bounds available even on speculative paths off the top. -/
+  fit : List Bool
 
 /-- A check-only loop has no state to project. Give `ran` a node of
     its own, projecting the first carried word. Nothing reads its value. -/
@@ -585,24 +587,24 @@ def loopWitness (ks : List Bool) (node : Kernel.Out → Kernel.Node) : List Kern
     `if` and kept function. -/
 def Ap.comp (fm : FnTable) :
     Ap → List (Nat × Bool) → Bool → Option Nat → Trie Nat → Nat → Nat → Trie Nat → Trie Nat → Nat → Nat → AFlat
-  | .ret vals, _, _, _, _, _, _, ci, ai, sz, n =>
+  | .ret vals, _, _, _, B, _, _, ci, ai, sz, n =>
     let rv := vcomp vals ci ai sz n
-    ⟨rv.ok, rv.nodes, [], [], rv.ws, rv.as⟩
+    ⟨rv.ok, rv.nodes, [], [], rv.ws, rv.as, fitMask B vals⟩
   | .word d o rest, gd, top, cnt, B, tp, nb, ci, ai, sz, n =>
     let ro := wcomp B cnt ci ai sz n o
     let f := rest.comp fm gd top cnt (bput B d (o.hi B)) (d + 1) nb (ci.put (d + 1) d ro.at_) ai sz (n + ro.nodes.length)
-    ⟨decide (tp ≤ d) && ro.ok && f.ok, ro.nodes ++ f.nodes, f.bodies, f.reqs, f.ws, f.as⟩
+    ⟨decide (tp ≤ d) && ro.ok && f.ok, ro.nodes ++ f.nodes, f.bodies, f.reqs, f.ws, f.as, f.fit⟩
   | .arr d o rest, gd, top, cnt, B, tp, nb, ci, ai, sz, n =>
     let ro := acomp top B ci ai sz n o
     let f := rest.comp fm gd top cnt B tp nb ci (ai.put (d + 1) d ro.at_) sz (n + ro.nodes.length)
-    ⟨ro.ok && f.ok, ro.nodes ++ f.nodes, f.bodies, f.reqs, f.ws, f.as⟩
+    ⟨ro.ok && f.ok, ro.nodes ++ f.nodes, f.bodies, f.reqs, f.ws, f.as, f.fit⟩
   | .req orElse t data rest, gd, top, cnt, B, tp, nb, ci, ai, sz, n =>
     let rc := ecomp (cond orElse t.word t.nword) ci sz n
     let gc := gcomp gd rc.at_ (n + rc.nodes.length)
     let f := rest.comp fm gd top cnt (cond top (learnB (cond orElse (.not t) t) B tp) B) tp nb ci ai sz
       (n + rc.nodes.length + gc.1.length)
     ⟨(!top || gd.isEmpty) && rc.ok && f.ok && decide (rc.at_ < n + rc.nodes.length),
-      rc.nodes ++ (gc.1 ++ f.nodes), f.bodies, ⟨gc.2, data, none⟩ :: f.reqs, f.ws, f.as⟩
+      rc.nodes ++ (gc.1 ++ f.nodes), f.bodies, ⟨gc.2, data, none⟩ :: f.reqs, f.ws, f.as, f.fit⟩
   | .join t a b ks at_ rest, gd, top, cnt, B, tp, nb, ci, ai, sz, n =>
     let rc := ecomp t.word ci sz n
     let fa := a.comp fm ((rc.at_, true) :: gd) false cnt B tp nb ci ai sz (n + rc.nodes.length)
@@ -610,12 +612,13 @@ def Ap.comp (fm : FnTable) :
       (n + rc.nodes.length + fa.nodes.length)
     let n3 := n + rc.nodes.length + fa.nodes.length + fb.nodes.length
     let p := bindI ks at_ (List.range' n3 (nF ks)) (List.range' (n3 + nF ks) (nT ks)) (ci, ai)
-    let f := rest.comp fm gd top cnt B (at_ + ks.length) (nb + fa.bodies.length + fb.bodies.length) p.1 p.2 sz
+    let f := rest.comp fm gd top cnt (withFit (List.zipWith (· && ·) fa.fit fb.fit) ks at_ B)
+      (at_ + ks.length) (nb + fa.bodies.length + fb.bodies.length) p.1 p.2 sz
       (n3 + nF ks + nT ks)
     ⟨decide (tp ≤ at_) && rc.ok && fa.ok && fb.ok && decide (rc.at_ < n + rc.nodes.length) &&
         decide (kinds a.rets = ks) && decide (kinds b.rets = ks) && f.ok,
       rc.nodes ++ (fa.nodes ++ (fb.nodes ++ ((ites rc.at_ fa.ws fb.ws ++ aites rc.at_ fa.as fb.as) ++ f.nodes))),
-      fa.bodies ++ (fb.bodies ++ f.bodies), fa.reqs ++ (fb.reqs ++ f.reqs), f.ws, f.as⟩
+      fa.bodies ++ (fb.bodies ++ f.bodies), fa.reqs ++ (fb.reqs ++ f.reqs), f.ws, f.as, f.fit⟩
   | .loop count ks init cw wc ca body at_ rest, gd, top, cnt, B, tp, nb, ci, ai, sz, n =>
     let cws := cwAll count cw wc
     let rc := ecomp count ci sz n
@@ -647,19 +650,19 @@ def Ap.comp (fm : FnTable) :
         (((List.range' 0 (nF ks)).map (fun j => Kernel.Node.loop b rc.at_ (ri.ws ++ rw.ws) (ri.as ++ ra.as) (.word j)) ++
           (List.range' 0 (nT ks)).map (fun j => Kernel.Node.loop b rc.at_ (ri.ws ++ rw.ws) (ri.as ++ ra.as) (.arr j))) ++
             (extra ++ f.nodes)))),
-      fb.bodies ++ (bd :: f.bodies), ask ++ f.reqs, f.ws, f.as⟩
+      fb.bodies ++ (bd :: f.bodies), ask ++ f.reqs, f.ws, f.as, f.fit⟩
   | .call g args ks at_ rest, gd, top, cnt, B, tp, nb, ci, ai, sz, n =>
     let ra := vcomp args ci ai sz n
     let n1 := n + ra.nodes.length
     let p := bindI ks at_ (List.range' n1 (nF ks)) (List.range' (n1 + nF ks) (nT ks)) (ci, ai)
-    let f := rest.comp fm gd top cnt B (at_ + ks.length) nb p.1 p.2 sz (n1 + nF ks + nT ks)
     match fnAt fm g with
-    | some (b, pk, rk) =>
+    | some (b, pk, rk, mask) =>
+      let f := rest.comp fm gd top cnt (withFit mask ks at_ B) (at_ + ks.length) nb p.1 p.2 sz (n1 + nF ks + nT ks)
       ⟨decide (tp ≤ at_) && ra.ok && decide (kinds args = pk) && decide (ks = rk) && f.ok,
         ra.nodes ++ (((List.range' 0 (nF ks)).map (fun j => Kernel.Node.call b ra.ws ra.as (.word j)) ++
           (List.range' 0 (nT ks)).map (fun j => Kernel.Node.call b ra.ws ra.as (.arr j))) ++ f.nodes),
-        f.bodies, f.reqs, f.ws, f.as⟩
-    | none => ⟨false, [], [], [], [], []⟩
+        f.bodies, f.reqs, f.ws, f.as, f.fit⟩
+    | none => ⟨false, [], [], [], [], [], []⟩
 
 /-- The functions as bodies of the kernel, each after those of its own
     loops: the table of them, the bodies, and whether all were compiled. -/
@@ -668,7 +671,7 @@ def fnsComp : List (List Bool × Ap) → FnTable → List Kernel.Body → Bool �
   | (pk, body) :: l, fm, Bs, ok =>
     let p := bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) (.nil, .nil)
     let fb := body.comp fm [] false none .nil pk.length Bs.length p.1 p.2 (nF pk) (nF pk + nT pk)
-    fnsComp l (fm ++ [(Bs.length + fb.bodies.length, pk, kinds body.rets)])
+    fnsComp l (fm ++ [(Bs.length + fb.bodies.length, pk, kinds body.rets, fb.fit)])
       (Bs ++ (fb.bodies ++ [⟨prelude (nF pk) (nT pk) ++ fb.nodes, fb.ws, fb.as, [], none⟩]))
       (ok && fb.ok && fb.reqs.isEmpty)
 

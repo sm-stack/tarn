@@ -2541,13 +2541,15 @@ def news (j : Job) (facts : Facts) (before : Option (CState × String × String)
       | _ =>
         facts.findSome? fun (x, nz, fact) =>
           match nodeAt j.k.nodes x with
-          | some (.op .lt [n', c]) =>
+          | some (.op .lt [a, b]) =>
+            let (n', c) := if nz then (a, b) else (b, a)
             (match nodeAt j.k.nodes c with
               | some (.num cap) =>
-                if nz && n' == n && cap ≤ 2 ^ 32 && n < x && c < x then some do
-                  addClaim s!"new{i}x" s!"nodeAt lowNodes {x} = some (.op .lt [{n}, {c}])"
+                if n' == n && (if nz then cap ≤ 2 ^ 32 else cap < 2 ^ 32) && n < x && c < x then some do
+                  addClaim s!"new{i}x" s!"nodeAt lowNodes {x} = some (.op .lt [{a}, {b}])"
                   addClaim s!"new{i}c" s!"nodeAt lowNodes {c} = some (.num {hex cap})"
-                  pure s!"(lt_bound new{i}x (by decide) new{i}c (by decide) {fact})"
+                  let lemma := if nz then "lt_bound" else "le_bound"
+                  pure s!"({lemma} new{i}x (by decide) new{i}c (by decide) {fact})"
                 else none
               | _ => none)
           | _ => none

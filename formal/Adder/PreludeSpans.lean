@@ -1,8 +1,7 @@
 /- Optional source locations for the project driver. This is separate from
    the kernel and its graph format. Only look inside reachable declarations
    from the user's source tree. Read parsed syntax so comments and strings are skipped. -/
-import Adder.Read
-import Adder.PreludeABI
+import Adder.Prelude
 
 namespace Adder.Project
 open Lean Elab Command
@@ -11,8 +10,20 @@ partial def writeSpans (entry : Name) (offset : Nat) (file : String) : CommandEl
   let env ← getEnv
   let all ← liftCoreM <| Read.reached entry
   let rows ← IO.mkRef #[]
+  let routes := ABI.routes.getState env
+  if !routes.isEmpty then
+    rows.modify (·.push s!"{entry} wrapper\n")
+    for (f,sig) in routes do
+      let .ok (id, arity, _) := ABI.route sig | continue
+      let r ← findDeclarationRanges? f
+      let line := (r.map (·.range.pos.line)).getD 1
+      let at_ := match env.getModuleIdxFor? f with
+        | none => s!"src/Main.lean:{line - offset}"
+        | some i => "src/" ++ (env.header.moduleNames[i.toNat]!.toString.replace "." "/") ++ s!".lean:{line}"
+      rows.modify (·.push s!"{entry} abi {at_} {id} {arity} {sig}\n{entry} apply {at_} {f}\n")
   let mut maps : Std.HashMap String FileMap := {}
   for f in all do
+    if f == entry && !routes.isEmpty then continue
     let some (.defnInfo info) := env.find? f | continue
     let some r ← findDeclarationRanges? f | continue
     let mut (path, map, skip) := ("src/Main.lean", ← getFileMap, offset)
@@ -46,7 +57,9 @@ partial def writeSpans (entry : Name) (offset : Nat) (file : String) : CommandEl
         for a in s.getArgs do visit nested a
         return
       for a in s.getArgs do visit scope a
-      if s.isOfKind `«term__[_]_!» then record scope "aget" line
+      if s.isOfKind `«term__[_]_!» || s.isOfKind ``Prelude.arrayRead then record scope "aget" line
+      if s.isOfKind ``Prelude.arrayWrite then record scope "aset" line
+      if s.isOfKind ``Prelude.zeroArray then record scope "anew" line
       if s.getNumArgs > 0 && ["dispatch!", "dispatchMay!"].contains s[0].getAtomVal then
         for item in s.getArgs do
           for route in item.getArgs do
@@ -85,6 +98,8 @@ partial def writeSpans (entry : Name) (offset : Nat) (file : String) : CommandEl
     record f.toString "def" start.line (if Read.plainFn.hasTag env f then "frame" else "-")
     let (s, _, _) := Parser.parseCommand ctx {env, options := ← getOptions}
       {pos := map.ofPosition start} {}
+    if s.isOfKind ``Prelude.errorDecl then
+      if let some code := info.value.nat? then record f.toString "errorDecl" start.line (toString code)
     visit f.toString s
   IO.FS.writeFile file (String.join (← rows.get).toList)
 

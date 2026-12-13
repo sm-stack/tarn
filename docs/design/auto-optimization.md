@@ -607,3 +607,70 @@ for candidate prices. To reproduce a single trial, append
 flags. Use 1 for full expansion, 2 or 4 for grouping and 3 for motion.
 The v15 and v32 byte budgets were 14,557 and 6,384. For independent
 forwarding and word trials append `--forward 1` or `--reduce-words 1`.
+
+## Ziren CompactShrink after the c-1 through c-3 merge
+
+The [Osaka fixture](ziren-compact-verifier.md) saved **336,305 gas per
+verification** with two different layouts and the same Lean sources.
+The table separates the pinned fast replay from the two-module experiment.
+All three use the same proof, solc 0.8.30, Osaka transaction cap and
+ordinary contract size checks. Deployment includes the 34 auxiliaries.
+Runtime size sums the 58 Adder modules.
+
+| Build | Raw tx gas | Zero tx gas | Deployment gas | Runtime bytes |
+| --- | ---: | ---: | ---: | ---: |
+| 9ccb741 published baseline | 13,573,843 | 13,453,303 | 23,574,708 | 56,422 |
+| 287c2e6 pinned replay | 13,573,843 | 13,453,303 | 23,574,708 | 56,422 |
+| 287c2e6 with two selected layouts | 13,237,538 | 13,116,998 | 23,569,414 | 56,394 |
+
+Raw and zero ABI inputs stayed at 206,852 and 181,636 bytes. Execution
+gas fell from 10,378,619 to 10,042,314 and from 10,597,083 to 10,260,778.
+The raw trace attributes the entire change to two calls.
+
+| Module | Call gas before → after | Runtime bytes before → after |
+| --- | ---: | ---: |
+| binding | 536,729 → 412,246 | 5,151 → 5,209 |
+| rounds | 1,804,857 → 1,593,035 | 2,301 → 2,215 |
+
+### Reproduction and scope
+
+The isolated release build at 287c2e6 includes cbb23ea. The source
+closure passed `project.py check`. Recompiling the existing Lean exports
+with the fast layout settings, including the four documented rewrite
+exceptions, reproduced all 58 hashes in `ziren-compact/modules.txt`.
+Fast builds skip the measured search. For the experiment, two fresh
+exports used the raw call frames from Anvil as revm cases. The search
+was time-limited. These results describe selected candidates, with no
+claim of an exhaustive search or of a gain attributable to one pass.
+
+To reproduce the two layouts from those projects, use the merged binary
+in each generated `.adder` directory with the original frame choices.
+Keep the original `--simplify 0` exception for binding. A faster trial
+with simplification enabled failed rewrite replay and was discarded.
+
+```sh
+adder lean Export.graph out binding --runs 200 --turns 8 --hot 1 --pin 1 \
+  --simplify 0 --shapes 0 --beam 3 --moves 3 --swap 6 --again 0
+adder lean Export.graph out rounds --runs 200 --turns 8 --hot 0 \
+  --shapes 0 --beam 3 --moves 3 --swap 6 --again 0
+```
+
+Both changed runtimes passed `adder verify` and `adder audit`, with
+kernel replay, two tamper checks and only `[propext, Quot.sound]`.
+The other 56 matched their existing certified bytes. The experiment used
+a separate manifest and regenerated creation wrappers as in `replay.sh`.
+The two replacement SHA-256 values are
+
+```text
+binding e1d169fee94183fbbeb3dd3467c303a884d0f0860b5b99490d4d3b377dbb1a94
+rounds d1911ff67d7b4968fb8621b7c06ced573ea11afeb84e91e9a18f3a8307fc3e7a
+```
+
+The table uses fresh-node deployment order. Measuring stock first on the
+same node changed the addresses and deployment gas to 23,574,876 /
+23,574,852 for the pinned replay and 23,569,570 / 23,569,546 for the
+experiment. Verification gas stayed identical across deployment orders.
+The stock-first comparisons agreed on 435 raw and 439 zero cases, passed
+804 direct frames, refused 1,608 length changes and passed both Foundry
+fork tests. The proofs cover individual runtimes. Composition and
+equivalence to the upstream verifier remain outside these theorems.

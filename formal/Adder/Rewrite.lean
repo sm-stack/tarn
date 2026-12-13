@@ -252,7 +252,9 @@ def matchesNode (c : Ctx) (r : Option Nat) (w : Nat) (n n' : Node) : Bool :=
   | .alen a =>
     match c.node a with
     | some (.alit xs) => decide (n' = .num (xs.length % W))
-    | _ => false
+    | _ => match get c (aroot c (a+1) a) with
+      | some (.anew n _) => scalar n' && small c r w && decide (n = w)
+      | _ => false
   | _ => false
 
 def check (t : Cert) (ls : List Nat) (r : Option Nat) (i : Nat) : Bool :=
@@ -613,7 +615,20 @@ theorem match_ok (hi : CtxOk ir t.dst) (hb : Bound r env) {w n n'}
       rw [expose hi hd]
       change ((xs.length % W, []), none) = (((aden μ cd L' env ir a).length % W, []), none)
       rw [aden_alit _ _ _ _ _ (ctx_node hi ha)]
-    · cases e
+    · split at e
+      · rename_i n v ha
+        simp only [Bool.and_eq_true, decide_eq_true_eq] at e
+        have hl := readsB_sound _ (lookup ha).2
+        have hw := small_ok (values (μ := μ) (cd := cd) (L' := L') hi hb) e.1.2
+        have tail : (atNode μ cd L' env ir w).1.2 = [] ∧ (atNode μ cd L' env ir w).2 = none := by
+          rw [expose hi hd]
+          have h := e.1.1
+          cases n' <;> first | exact ⟨rfl,rfl⟩ | cases h
+        refine Prod.ext (Prod.ext ?_ tail.1) tail.2
+        change den μ cd L' env ir w = (aden μ cd L' env ir a).length % W
+        rw [← aroot_len hi (a+1) a, aden_anew μ cd L' env ir (ctx_node hi (lookup ha).1) hl.1 hl.2,
+          List.length_replicate, e.2, Nat.mod_eq_of_lt hw]
+      · cases e
   · cases e
 
 def Agree (μ : Nat) (cd : Call) (L L' : Loops) (env : Env) (g ir : List Node) (t : Cert) (n : Nat) :=

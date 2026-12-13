@@ -35,7 +35,10 @@ Low-level commands: lean evm fragment frame-plan mutants inject inline yul pack 
 #[serde(deny_unknown_fields)]
 struct Project {
     name: String,
+    #[serde(default = "default_entry")]
     entry: String,
+    max_heartbeats: Option<u64>,
+    kernel_seconds: Option<u64>,
     adder_path: Option<PathBuf>,
     adder_git: Option<String>,
     adder_rev: Option<String>,
@@ -47,6 +50,10 @@ struct Project {
     test: Vec<Case>,
     #[serde(default)]
     signatures: Vec<String>,
+}
+
+fn default_entry() -> String {
+    "contract".into()
 }
 
 // Lake resolves ordinary module imports directly against the source tree.
@@ -92,7 +99,6 @@ fn init(dir: &Path) -> Result<()> {
     let config = format!(
         r#"name = "{name}"
 entry = "add"
-signatures = ["add(uint256 a, uint256 b)(uint256 result)"]
 optimizer_runs = 200
 adder_path = {}
 
@@ -201,6 +207,11 @@ impl Project {
             }
         }
         let modules = toml::Value::Array(modules);
+        let options = format!(
+            r#"leanOptions = {{ maxHeartbeats = {}, maxRecDepth = 65536, weak.adder.kernelSeconds = {} }}"#,
+            self.max_heartbeats.unwrap_or(2_000_000),
+            self.kernel_seconds.unwrap_or(30)
+        );
         let config = format!(
             r#"name = "contract"
 defaultTargets = ["Statements"]
@@ -211,16 +222,29 @@ defaultTargets = ["Statements"]
 name = "Sources"
 srcDir = "../src"
 roots = {modules}
+{options}
 
 [[lean_lib]]
 name = "Planned"
+{options}
 
 [[lean_lib]]
 name = "Statements"
 roots = {roots}
+{options}
 "#
         );
         write_changed("lakefile.toml", &config).map(drop)
+    }
+
+    fn lean_entry(&self, module: &str) -> Result<String> {
+        let source = fs::read_to_string(format!("{module}.source"))?;
+        let wrapper = format!("{}.entry", self.entry);
+        Ok(if spans::wrapper(&source) == Some(wrapper.as_str()) {
+            wrapper
+        } else {
+            self.entry.clone()
+        })
     }
 
     fn export(&self, plan: &str) -> Result<&'static str> {
@@ -231,6 +255,11 @@ roots = {roots}
         let offset = template.lines().position(|l| l == "@MAIN@").unwrap();
         let main = fs::read_to_string("../src/Main.lean")?;
         let src = template
+            .replace(
+                "@HEARTBEATS@",
+                &self.max_heartbeats.unwrap_or(2_000_000).to_string(),
+            )
+            .replace("@SECONDS@", &self.kernel_seconds.unwrap_or(30).to_string())
             .replace("@OFFSET@", &offset.to_string())
             .replace("@ENTRY@", &self.entry)
             .replace("@MODULE@", module)
@@ -245,6 +274,11 @@ roots = {roots}
                     &format!("{file}:{}:", offset + line),
                     &format!("src/Main.lean:{line}:"),
                 );
+            }
+            if let Ok(source) = fs::read_to_string(format!("{module}.source")) {
+                if let Some(detail) = spans::reader_diagnostic(&source, &self.entry, &log) {
+                    return Err(detail.into());
+                }
             }
             return Err(log.into());
         }

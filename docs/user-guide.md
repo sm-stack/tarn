@@ -47,27 +47,24 @@ Forge is only needed to run Foundry tests.
 
 ```lean
 import Adder.Prelude
-
 open Adder.Prelude
-
-def add (cd : Call) : May (List Word) := do
-  require! matchSelector cd 0x771602f7 2
-  return [arg0 cd + arg1 cd]
+@[abi "add(uint256 a, uint256 b)(uint256 result)"]
+def add (a b : Word) : Word := a + b
 ```
 
-`matchSelector cd sig n` checks the four-byte selector, zero call value and
-at least `4 + 32 * n` calldata bytes. Extra bytes are allowed. A zero flag
-makes `require!` revert with empty data. For a pure `Outcome`, use
-`ensure flag (.returns [result])`.
+Lean computes the selector and generates `add.entry : Call → May (List Word)`.
+It checks the selector, zero call value and at least two argument words,
+then reads the arguments and encodes the result. Extra bytes are allowed.
+A short call, unknown selector or nonzero call value reverts with empty data.
+The same signature supplies the JSON ABI, fuzz inputs and Solidity interface.
 
-`Adder.toml` names the output and the Lean declaration. The generated
+`Adder.toml` names the output and the entry. The generated
 `adder_path` points to the checkout used to build the CLI. You can change it
 to a path relative to the project directory, as shown here.
 
 ```toml
 name = "sum"
 entry = "add"
-signatures = ["add(uint256 a, uint256 b)(uint256 result)"]
 optimizer_runs = 200
 adder_path = ".."
 
@@ -86,6 +83,12 @@ revert = ""
 Run commands in the directory containing `Adder.toml`. Adder generates the
 Lake package, `plain_kernel`, graph, proof inputs and statements inside
 `.adder/`. Edit the manifest and Lean files under `src/`.
+
+The generated Lake package sets `maxHeartbeats` to 2,000,000,
+`maxRecDepth` to 65,536 and `adder.kernelSeconds` to 30. For a larger
+project, set `max_heartbeats` or `kernel_seconds` above the first
+`[[test]]`. You can omit `entry` for annotated functions. The generated
+wrapper then has the name `contract.entry`.
 
 ### Use Adder from another repository
 
@@ -108,7 +111,7 @@ Build output stays under `.adder/`.
 ### Keep the editor responsive
 
 Ordinary projects can leave `plain_kernel` to the CLI. If you write it
-explicitly, defer it in the Lean language server while editing a large
+explicitly for a manual `Call` entry, defer it in the Lean language server while editing a large
 function.
 
 ```lean
@@ -168,20 +171,19 @@ halt fails the run.
 
 ## Expose two Solidity functions
 
-Keep `entry = "add"` and replace the starter definition with this one.
-The two routes implement `add(uint256,uint256)` and `mul(uint256,uint256)`.
+Append a second annotated function to the four-line starter. Both routes
+share the same generated entry.
 
 ```lean
-def add (cd : Call) : Outcome :=
-  dispatch! cd [
-    ("add(uint256 a, uint256 b)(uint256)", [arg0 cd + arg1 cd]),
-    ("mul(uint256,uint256)(uint256)", [arg0 cd * arg1 cd])]
+@[abi "mul(uint256 a, uint256 b)(uint256 result)"]
+def mul (a b : Word) : Word := a * b
 ```
 
 Lean computes each selector from the function name and canonical input
 types during compilation. Parameter names and return types stay in the
 generated ABI. Adder checks the selector and ABI head width independently
-and uses the routes in place of the manifest signatures. The numeric forms
+and uses the routes in place of the manifest signatures. For manual
+`dispatch!` and `dispatchMay!` entries, the numeric forms
 `(selector, words, result)` and `(selector, words, result, "signature")`
 still work. Include signatures on every route or supply them in the manifest.
 
@@ -199,7 +201,69 @@ args = [2, 3]
 returns = [6]
 ```
 
-### Route a handler that can revert
+## Write typed contracts
+
+A static argument takes one `Word`. You can return a word, a tuple or a
+structure of words. Use `May` to allow a revert. Fields are encoded in
+declaration order. The number of result words must match the signature
+and be the same on all routes. Use canonical ABI types and keep values
+in range yourself, including 0 or 1 for `bool`.
+
+### Guard a loop and update an array
+
+Replace the starter definitions with the following function. For a test
+use `selector = "b4bb58fb"`, `args = [7, 3]` and `returns = [7, 8]`.
+Replace the short-call test selector too.
+
+```lean
+@[abi "mix(uint256 x, uint256 n)(uint256 a, uint256 b)"]
+def mix (x n : Word) : May (Word × Word) := do
+  require! n < 8
+  let mut a := zeros 9
+  for j in [0:n] do
+    a[j] := x + j
+  return (a[0], a[1])
+```
+
+The guard rejects 8 and above. For dynamic storage use a guard such as
+`require! len < 4096` before `let mut a := zeros len`. Choose the limit
+for your contract. A bit mask would change which inputs it accepts.
+With `open Adder.Prelude`, indexing a word array uses `a[i]!` semantics
+and assignment uses `a := a.set! i v`. Other collections, including
+`List` and `ByteArray`, retain normal proof obligations.
+
+### Decode dynamic inputs and declare errors
+
+```lean
+error! BadLength()
+
+@[abi "first(bytes data)(uint256 value)"]
+def first (cd : Call) (s : BytesSlice) : May Word := do
+  requireErr! s.len != 0, BadLength
+  return cd.byteAt s.off
+
+@[abi "digest(bytes data)(bytes32 value)"]
+def digest (cd : Call) (s : BytesSlice) : Word := keccakSlice cd s
+
+@[abi "items(uint256[] data)(uint256 count)"]
+def items (s : ArraySlice) : May Word := do
+  return s.len
+```
+
+The optional leading `cd : Call` gives access to calldata and chain
+operations. It takes no ABI slot. A slice's `off` is an absolute byte
+offset. Its `len` counts bytes for `bytes` and elements for `uint256[]`
+or `bytes32[]`. Read element `i` with `cd (s.off + 32 * i)` after checking
+`i < s.len`. The decoder checks alignment, the full head and padded tail.
+The low-level byte and word readers do not enforce slice boundaries.
+
+### Use a manual entry that can revert
+
+Without `@[abi]`, the CLI uses the exact declaration named by `entry`.
+Existing `cd : Call` contracts can keep their selector checks and
+`signatures` settings. `matchSelector cd sig n` checks the selector,
+zero value and the minimum head length. A zero flag makes `require!`
+revert with empty data.
 
 Use `dispatchMay!` for handlers of type `May (List Word)`. For example,
 replace the starter source with this file and replace the starter test
@@ -288,7 +352,7 @@ Use `&&&`, `|||`, `^^^`, `<<<` and `>>>` for bit operations. Comparisons
 the selector alone. `calldataSlice cd offset length` uses byte offsets.
 
 Start with the original two test cases for the following examples.
-For a pure branch, replace the definition of `add` with this one.
+For a pure branch, replace the attribute and definition of `add` with this one.
 The two starter cases still pass. Try `args = [9, 3]` with `returns = [6]`.
 
 ```lean
@@ -361,7 +425,7 @@ structure State where
   sum : Word
   buf : Array Word
 
-def TooLarge := 0x218e0a07
+error! TooLarge()
 
 @[plain_fn] def checkSize (n : Word) : May Word := do
   requireErr! n < 8, TooLarge
@@ -394,9 +458,8 @@ entry boundary use `entry.asWords`, a generated Lean definition that reads
 arguments starting at byte 4 and flattens returned words. Check the selector
 and length explicitly. Decode dynamic arrays from `Call` inside the entry.
 
-For a Solidity custom error without arguments, use the first four bytes
-of the Keccak hash of its signature. Here `cast sig 'TooLarge()'` gives
-`0x218e0a07`. `throw (customError TooLarge)` sends the same bytes as a
+`error! TooLarge()` computes the four-byte Keccak selector `0x218e0a07`
+at elaboration time. `throw (customError TooLarge)` sends the same bytes as a
 failed `requireErr!`. To test the example as written, append this case.
 
 ```toml
@@ -521,7 +584,9 @@ After changing the source, run `adder test`, `adder build`, then
 current source and builds if the hex file is missing. Adder selects the
 straight-line witness, structured plan or array lowering proof and runs
 Lake on `.adder/Statements.lean`. The theorem `Verified.bytecode` states
-`Runs` or `Returns` for every call. Lean checks the exact axiom list
+`Runs` or `Returns` for every call. For the starter it proves
+`∀ cd : Adder.Call, Adder.Runs cd Verified.code (Adder.Outcome.of (add.entry cd))`,
+including dispatch and decoding. Lean checks the exact axiom list
 `[propext, Quot.sound]` and rejects two altered runtimes against the
 instruction table. The printed SHA-256 hashes the decoded runtime bytes.
 
@@ -540,7 +605,8 @@ memory bounds. The model takes hashes and precompiles from the chain.
 ## Deploy from Foundry
 
 `adder build` writes the runtime, creation code and standard JSON ABI under
-`.adder/out/`. The top-level `signatures` array uses
+`.adder/out/`. Annotated projects get the ABI directly from `@[abi]`.
+For a manual entry, the optional top-level `signatures` array uses
 `functionName(input types)(output types)`. Parameter names are optional.
 Use canonical types such as `uint256`. Without any signatures the ABI is
 empty. Check the declared types against the Lean logic. The theorem covers

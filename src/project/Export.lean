@@ -3,16 +3,21 @@ import Adder.Export
 import Adder.Prelude
 @MAIN@
 
+set_option maxHeartbeats @HEARTBEATS@
+set_option maxRecDepth 65536
+set_option adder.kernelSeconds @SECONDS@
 set_option Elab.inServer false
 set_option adder.scalarFrames true
 set_option adder.inlineFrames @PLAN@
 
 open Lean Elab Command Adder.Read Adder.Prelude in
 run_cmd do
-  let f := `@ENTRY@
+  let f ← exportContract `@ENTRY@
+  if (← get).messages.hasErrors then return
   Adder.Project.writeSpans f @OFFSET@ "@MODULE@.source"
   unless (← getEnv).contains (f ++ `kernel) do
     elabCommand (← `(plain_kernel $(mkIdent f)))
+  if (← get).messages.hasErrors then return
   if !(← liftCoreM <| keptBelow f).isEmpty then
     let f ← liftTermElabM <| sourceEntry f
     let base := if (← getEnv).contains (countedName f) then countedName f else f
@@ -23,6 +28,7 @@ run_cmd do
   else
     IO.FS.writeFile "@MODULE@.frames" ""
 
-#eval do
-  let file ← IO.FS.Handle.mk "@MODULE@.graph" .write
-  IO.withStdout (IO.FS.Stream.ofHandle file) (Adder.exportArrays @ENTRY@.kernel)
+  let kernel := mkIdent (f ++ `kernel)
+  elabCommand (← `(#eval do
+    let file ← IO.FS.Handle.mk "@MODULE@.graph" .write
+    IO.withStdout (IO.FS.Stream.ofHandle file) (Adder.exportArrays $kernel)))

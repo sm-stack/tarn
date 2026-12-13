@@ -10,7 +10,65 @@ namespace Adder.PreludeTest
 #guard (ABI.route "add(uint256 a, uint256 b)(uint256)").toOption == some (0x771602f7, 2, #[])
 #guard (ABI.route "f(uint256[2],bytes,bytes32[])").toOption.map Prod.snd == some (4, #[2,3])
 
+-- The actual word flags emitted by require!, starting with no bound.
+example : (learnB (.eq (.op2 .lt (.var 0) (.num 8)) (.num 0)) .nil 1).get 0 =
+    some 7 := by decide +kernel
+example : (learnB (.eq (.op1 .iszero (.op2 .lt (.num 8) (.var 0))) (.num 0)) .nil 1).get 0 =
+    some 8 := by decide +kernel
+example : (learnB (.eq (.op2 .lt (.var 0) (.num 8)) (.num 1)) .nil 1).get 0 =
+    none := by decide +kernel
+example : hi2 .or (some W) (some 1) = none := rfl
+example : hi2 .xor none (some 1) = none := rfl
+example : hi2 .mod none (some 7) = some 7 := rfl
+example : hi2 .byte none none = some 255 := rfl
+example : hi2 .slt none none = some 1 := rfl
+example : hi1 .not = some (W - 1) := rfl
+
+-- Only one of two word results fits. Neither a call nor a join may
+-- transfer that fact to its sibling, or from only one branch.
+private def pairBody (first : E) : Ap := .ret [.w first, .w (.num W)]
+private def allocate (i : Nat) : Ap :=
+  .arr 2 (.anew (.var i) (.num 0)) (.ret [.w (.num 0)])
+private def viaCall (i : Nat) := Ap.checked [([], pairBody (.num 2))]
+  (.call 0 [] [false, false] 0 (allocate i))
+private def viaJoin (other : Nat) (i : Nat) := Ap.checked []
+  (.join (.lt (.arg 0) (.num 1)) (pairBody (.num 2)) (pairBody (.num other))
+    [false, false] 0 (allocate i))
+example : viaCall 0 = true := by decide +kernel
+example : viaCall 1 = false := by decide +kernel
+example : viaJoin 3 0 = true := by decide +kernel
+example : viaJoin 3 1 = false := by decide +kernel
+example : viaJoin W 0 = false := by decide +kernel
+
+-- A loop with a requirement is legal at the top, but not under a join.
+private def checkingLoop : Ap :=
+  .loop (.num 2) [false] [.w (.num 0)] [] false []
+    (.req false (.eq (.var 0) (.num 1)) [] (.ret [.w (.num 0), .w (.var 0)]))
+    0 (.ret [.w (.var 0)])
+private def branchedLoop : Ap :=
+  .join (.lt (.arg 0) (.num 1)) checkingLoop (.ret [.w (.num 0)])
+    [false] 0 (.ret [.w (.var 0)])
+#guard Ap.checked [] checkingLoop
+#guard !(Ap.checked [] branchedLoop)
+#guard (Read.explainApFailure [] branchedLoop).contains "move the loop outside the branch"
+
 open Adder.Prelude
+
+error! BadLength()
+example : BadLength = 0x5aed9cff := rfl
+example (a : List Nat) (i : Nat) (h : LT.lt i a.length) : a[i] = a[i]'h := rfl
+example (a : ByteArray) (i : Nat) (h : LT.lt i a.size) : a[i] = a[i]'h := rfl
+example (a : Array Nat) (i : Nat) : a[i] = a[i]! := rfl
+example (i : Nat) : (zeros 3)[i] = (zeros 3)[i]! := rfl
+
+def update (cd : Call) : May (List Word) := do
+  let n := arg0 cd
+  require! n < 4096
+  let mut a := zeros n
+  a[0] := 3
+  return [a.size]
+
+plain_kernel update
 
 def operators (x y : Word) : List Word :=
   [x != y, x <= y, x > y, x >= y, x / y, x % y,

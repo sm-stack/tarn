@@ -165,7 +165,14 @@ fn step(g: &mut FGraph, seen: &[U256], node: FNode, index: bool, unpack: bool, a
             let first = g.node(Or(a, b));
             Some(g.node(Or(first, c)))
         }
-        ALen(a) => {
+        ALen(mut a) => {
+            // Updating an array preserves its length. The checked rewrite
+            // also needs the original count to fit in a word.
+            if matches!(g.nodes[a as usize], ASet(..)) {
+                while let ASet(base, ..) = g.nodes[a as usize] { a = base; }
+                let ANew(n, _) = g.nodes[a as usize] else { return None };
+                return matches!(g.nodes[n as usize], Word(_) | Read(_)).then_some(n);
+            }
             let ALit(t) = g.nodes[a as usize] else { return None };
             Some(g.node(Num(U256::from(g.tables[t as usize].len()))))
         }

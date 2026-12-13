@@ -82,4 +82,39 @@ def route (signature : String) : Except String (Nat × Nat × Array Nat) := do
   let canonical := name.trimAscii.toString ++ "(" ++ String.intercalate "," types.toList ++ ")"
   return (keccak256 (canonical.toUTF8.data.toList.map UInt8.toNat) >>> 224, words, offsets)
 
+/-- Parameter types in source order, without optional argument names. -/
+def types (signature : String) : Except String (Array String × Array String) := do
+  let [_, inputs, results] := signature.splitOn "(" | throw "expected name(types)(results)"
+  let parse (s : String) : Except String (Array String) := do
+    let s := s.trimAscii
+    unless s.endsWith ")" do throw "missing ')' in ABI signature"
+    let s := (s.dropEnd 1).trimAscii
+    if s.isEmpty then return #[]
+    (s.toString.splitOn ",").toArray.mapM fun p => do
+      let some t := (p.split Char.isWhitespace).find? (!·.isEmpty) | throw "empty ABI parameter"
+      return t.toString
+  return (← parse inputs, ← parse results)
+
+open Lean
+
+syntax (name := abi) &"abi " str : attr
+
+/-- Keep declared order within each module, including imported project sources. -/
+initialize routes : SimplePersistentEnvExtension (Name × String) (Array (Name × String)) ←
+  registerSimplePersistentEnvExtension {
+    addEntryFn := Array.push
+    addImportedFn := Array.flatten
+  }
+
+initialize registerBuiltinAttribute {
+  name := `abi
+  descr := "Expose a typed Adder function through a Solidity ABI route"
+  add := fun decl stx kind => do
+    unless kind == .global do throwError "abi must be global"
+    let sig := stx[1].isStrLit?.getD ""
+    if let .error e := route sig then throwErrorAt stx e
+    if let .error e := types sig then throwErrorAt stx e
+    modifyEnv fun env => routes.addEntry env (decl, sig)
+}
+
 end Adder.ABI

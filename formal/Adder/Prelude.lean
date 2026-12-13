@@ -5,6 +5,8 @@ of Plain directly, including inside Array Nat and for loops.
 import Adder.Read
 import Adder.PreludeABI
 
+def Adder.Call.byteAt (cd : Adder.Call) (o : Nat) := Adder.wbyte 0 (cd o)
+
 namespace Adder.Prelude
 
 export Adder (Call May Outcome)
@@ -39,6 +41,33 @@ def customError (code : Nat) := Adder.selectorBytes code
 
 scoped macro "requireErr! " flag:term ", " code:term : doElem =>
   `(doElem| if ($flag : Nat) = 0 then throw (customError $code))
+
+scoped macro (name := zeroArray) "zeros " n:term:arg : term => `(Array.replicate $n (0 : Nat))
+
+scoped macro (name := arrayWrite) (priority := high) a:ident noWs "[" i:term "]" " := " v:term : doElem =>
+  `(doElem| $a:ident := Array.set! $a $i $v)
+
+open Lean Elab Term Meta in
+scoped elab:max (name := arrayRead) (priority := high) a:term noWs "[" i:term "]" : term <= expected => do
+  let xs ← elabTerm a none
+  if Read.isArr (← instantiateMVars (← whnf (← inferType xs))) then
+    return ← mkAppM ``GetElem?.getElem! #[xs, ← elabTermEnsuringType i (mkConst ``Nat)]
+  elabTerm (← `(getElem $a $i (by get_elem_tactic))) expected
+
+scoped macro (name := errorDecl) "error! " id:ident "(" ")" : command => do
+  let sig := id.getId.getString! ++ "()"
+  let code := ABI.keccak256 (sig.toUTF8.data.toList.map UInt8.toNat) >>> 224
+  `(def $id : Nat := $(Lean.quote code))
+
+structure BytesSlice where
+  off : Word
+  len : Word
+
+structure ArraySlice where
+  off : Word
+  len : Word
+
+def keccakSlice (cd : Call) (s : BytesSlice) := Adder.keccakBytes cd (Adder.dataBytes cd s.off s.len)
 
 -- Check head and tail independently of any wrapped address. The head
 -- must contain the slot, and the aligned offset must point past that slot
@@ -111,6 +140,86 @@ scoped macro "dispatch! " cd:term:arg " [" routes:term,+ "]" : term =>
 /-- Route a nonpayable call to a May handler, preserving its revert data. -/
 scoped macro "dispatchMay! " cd:term:arg " [" routes:term,+ "]" : term =>
   dispatchRoutes cd routes.getElems true
+
+section
+open Lean Meta Elab Term Command
+
+-- Elaborate the result once. Project the fields of a local, never copies
+-- of a call that may itself allocate, loop or revert.
+elab "abi_words% " width:num x:term:arg : term => do
+  let v ← elabTerm x none
+  let t ← whnf (← inferType v)
+  let may := t.isAppOfArity ``Except 2
+  let result ← if may then whnf t.appArg! else pure t
+  let n ← Read.staticWords result
+  unless n == width.getNat do throwErrorAt x "ABI declares {width.getNat} results but the function returns {n} words"
+  let m := mkApp (mkConst ``Except [0,0]) (mkApp (mkConst ``List [0]) (mkConst ``Nat))
+  let pack (r : Expr) := do
+    let ws ← mkListLit (mkConst ``Nat) (← Read.encodeFields r).toList
+    mkAppOptM ``Pure.pure #[some m, none, none, some ws]
+  if may then
+    let k ← withLocalDeclD `result result fun r => do mkLambdaFVars #[r] (← pack r)
+    mkAppOptM ``Bind.bind #[some m, none, none, none, some v, some k]
+  else
+    withLetDecl `result result v fun r => do mkLetFVars #[r] (← pack r)
+
+private def handler (cd : Ident) (name : Name) (sig : String) : TermElabM Term := do
+  let .ok (inputs, outputs) := ABI.types sig | throwError "invalid ABI signature {sig}"
+  if outputs.any (fun t => t.contains '[' || t == "bytes" || t == "string") then
+    throwError "{name}: ABI results must be static words"
+  let params ← forallTelescope (← getConstInfo name).type fun xs _ => xs.mapM fun x => do whnf (← inferType x)
+  let call := params[0]?.any (·.isConstOf ``Call)
+  unless params.size == inputs.size + call.toNat do throwError "{name}: expected {inputs.size} ABI parameters and an optional leading Call"
+  let mut app : Term := mkIdent (`_root_ ++ name)
+  if call then app ← `($app $cd)
+  let mut decoders : Array (Ident × Term) := #[]
+  for i in [:inputs.size] do
+    let t := params[i + call.toNat]!
+    let ty := inputs[i]!
+    let slot := quote i
+    let arg ← if ty == "bytes" || ty == "uint256[]" || ty == "bytes32[]" then do
+      let bytes := ty == "bytes"
+      let slice := if bytes then ``BytesSlice else ``ArraySlice
+      unless t.isConstOf slice do throwError "{name}: input {i+1} ({ty}) expects {slice}"
+      let pair := mkIdent (Name.mkSimple s!"slice{i}")
+      let decoder ← if bytes then `(abiBytes $cd $slot) else `(abiUintArray $cd $slot)
+      decoders := decoders.push (pair, decoder)
+      if bytes then `(BytesSlice.mk $pair.1 $pair.2) else `(ArraySlice.mk $pair.1 $pair.2)
+    else do
+      unless t.isConstOf ``Nat && !ty.contains '[' && ty != "string" do
+        throwError "{name}: input {i+1} ({ty}) expects a single Word, bytes or uint256[]"
+      `(argWord $cd $slot)
+    app ← `($app $arg)
+  let mut body ← `(abi_words% $(Syntax.mkNumLit (toString outputs.size)) ($app))
+  for (pair, decoder) in decoders.reverse do
+    body ← `(Bind.bind $decoder (fun $pair => $body))
+  return body
+
+/-- Synthesize a transparent entry in the generated project module. -/
+def exportContract (name : Name) : CommandElabM Name := do
+  let routes := ABI.routes.getState (← getEnv)
+  if routes.isEmpty then return name
+  let entry := name ++ `entry
+  let cd := mkIdent `cd
+  let mut items := #[]
+  let mut seen := #[]
+  let mut width := none
+  for (f,sig) in routes do
+    let .ok (selector, _, _) := ABI.route sig | throwError "invalid ABI signature {sig}"
+    let .ok (_, outputs) := ABI.types sig | throwError "invalid ABI signature {sig}"
+    if let some n := width then
+      unless n == outputs.size do
+        throwError "{f}: all routes of one kernel must return the same number of words (expected {n}, got {outputs.size})"
+    width := some outputs.size
+    if seen.contains selector then throwError "duplicate selector for {f}"
+    seen := seen.push selector
+    let body ← liftTermElabM <| handler cd f sig
+    items := items.push (← `(($(quote sig), $body)))
+  elabCommand (← `(def $(mkIdent (`_root_ ++ entry)) ($cd : Adder.Call) : Adder.May (List Nat) :=
+    dispatchMay! $cd [$items,*]))
+  return entry
+
+end
 
 scoped infixl:65 (priority := high) " + " => Adder.wadd
 scoped infixl:65 (priority := high) " - " => Adder.wsub

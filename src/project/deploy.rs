@@ -140,7 +140,7 @@ contract {name} {{
     }}
 }}
 "#,
-            entry = self.entry
+            entry = self.lean_entry(module)?
         );
         fs::write(base.with_extension("sol"), sol)?;
         println!("Exported I{name} and {name} · .adder/out/{}.sol", self.name);

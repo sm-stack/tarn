@@ -339,10 +339,257 @@ def add (cd : Call) : May (List Word) := do
   return [b[i]!]
 "#;
 
+fn forge_starter(dir: &Path) {
+    let foundry = dir.join("foundry");
+    fs::create_dir_all(foundry.join("test")).unwrap();
+    fs::copy(
+        dir.join(".adder/out/starter.sol"),
+        foundry.join("test/Starter.sol"),
+    )
+    .unwrap();
+    fs::write(foundry.join("foundry.toml"), "[profile.default]\n").unwrap();
+    fs::write(
+        foundry.join("test/Starter.t.sol"),
+        r#"// SPDX-License-Identifier: UNLICENSED
+pragma solidity ^0.8.20;
+import "./Starter.sol";
+
+contract StarterTest {
+    function testAdd() external {
+        IStarter instance = IStarter(address(new Starter()));
+        require(instance.add(2, 3) == 5);
+    }
+}
+"#,
+    )
+    .unwrap();
+    let out = Command::new("forge")
+        .current_dir(foundry)
+        .arg("test")
+        .output()
+        .unwrap();
+    let log = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success() && log.contains("testAdd()"),
+        "{log}\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    print!("{log}");
+}
+
+fn typed_projects(root: &Path) {
+    let mix = r#"import Adder.Prelude
+open Adder.Prelude
+@[abi "mix(uint256 x, uint256 n)(uint256 a, uint256 b)"]
+def mix (x n : Word) : May (Word × Word) := do
+  require! n < 8
+  let mut a := zeros 9
+  for j in [0:n] do
+    a[j] := x + j
+  return (a[0], a[1])
+"#;
+    let routes = r#"import Adder.Prelude
+open Adder.Prelude
+error! BadLength()
+@[abi "first(bytes data)(uint256 value)"]
+def first (cd : Call) (s : BytesSlice) : May Word := do
+  requireErr! s.len != 0, BadLength
+  return cd.byteAt s.off
+@[abi "digest(bytes data)(bytes32 value)"]
+def digest (cd : Call) (s : BytesSlice) : Word := keccakSlice cd s
+@[abi "items(uint256[] data)(uint256 count)"]
+def items (s : ArraySlice) : May Word := do
+  return s.len
+"#;
+    for (name, source, tests) in [
+        (
+            "mix",
+            mix,
+            r#"[[test]]
+name = "three writes"
+selector = "b4bb58fb"
+args = [7, 3]
+returns = [7, 8]
+
+[[test]]
+name = "empty"
+selector = "b4bb58fb"
+args = [7, 0]
+returns = [0, 0]
+
+[[test]]
+name = "limit"
+selector = "b4bb58fb"
+args = [7, 8]
+revert = ""
+"#,
+        ),
+        (
+            "routes",
+            routes,
+            r#"[[test]]
+name = "empty byte"
+selector = "936fc730"
+args = [32, 0]
+revert = "5aed9cff"
+
+[[test]]
+name = "first byte"
+selector = "936fc730"
+args = [32, 1, "0x4200000000000000000000000000000000000000000000000000000000000000"]
+returns = [66]
+
+[[test]]
+name = "empty digest"
+selector = "1b27a36f"
+args = [32, 0]
+returns = ["0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470"]
+
+[[test]]
+name = "items"
+selector = "b0367821"
+args = [32, 2, 42, 0]
+returns = [2]
+
+[[test]]
+name = "missing word"
+selector = "b0367821"
+args = [32, 1]
+revert = ""
+"#,
+        ),
+    ] {
+        adder(root, &["init", name], true);
+        let dir = root.join(name);
+        let manifest = dir.join("Adder.toml");
+        let mut config = fs::read_to_string(&manifest).unwrap();
+        config.truncate(config.find("[[test]]").unwrap());
+        assert!(!config.contains("signatures"));
+        config = config.replace(
+            "entry = \"add\"",
+            "max_heartbeats = 2200000\nkernel_seconds = 35",
+        );
+        fs::write(manifest, config + tests).unwrap();
+        let main = dir.join("src/Main.lean");
+        fs::write(&main, source).unwrap();
+        let run = |args: &[&str]| adder(&dir, args, true);
+        let log = run(&["test"]);
+        let lake = fs::read_to_string(dir.join(".adder/lakefile.toml")).unwrap();
+        assert!(
+            lake.contains("maxHeartbeats = 2200000") && lake.contains("adder.kernelSeconds = 35")
+        );
+        run(&["build", "--fast"]);
+        let profile = run(&["profile"]);
+        let proof = run(&["verify"]);
+        assert!(proof.contains("Adder.Outcome.of (contract.entry cd)"));
+        if name == "routes" {
+            assert!(
+                log.contains("revert 0x5aed9cff at src/Main.lean:6"),
+                "{log}"
+            );
+            run(&["export", "--sol"]);
+            let sol = fs::read_to_string(dir.join(".adder/out/routes.sol")).unwrap();
+            for method in [
+                "first(bytes calldata",
+                "digest(bytes calldata",
+                "items(uint256[] calldata",
+            ] {
+                assert!(sol.contains(method), "{sol}");
+            }
+        } else {
+            assert!(profile.contains("src/Main.lean:7  loop"), "{profile}");
+        }
+        assert!(run(&["audit"]).contains("[propext, Quot.sound]"));
+        if name == "mix" {
+            let negative = r#"import Adder.Prelude
+open Adder.Prelude
+def contract (cd : Call) : May (List Word) := do
+  let a := zeros 3
+  let n := a[arg0 cd]
+  let b := zeros n
+  return [b[0]]
+"#;
+            fs::write(&main, negative).unwrap();
+            let why = adder(&dir, &["build", "--fast"], false);
+            for msg in [
+                "src/Main.lean:6",
+                "zeros n",
+                "anew length",
+                "How to fix:",
+                "require! n < 4096",
+            ] {
+                assert!(why.contains(msg), "{why}");
+            }
+            for guard in ["n < 4096", "n <= 4095"] {
+                fs::write(
+                    &main,
+                    negative.replace("  let b", &format!("  require! {guard}\n  let b")),
+                )
+                .unwrap();
+                run(&["build", "--fast"]);
+                run(&["verify"]);
+            }
+            let bad_loop = mix.replace("  require! n < 8", "  let n := (zeros 3)[x]");
+            fs::write(&main, bad_loop).unwrap();
+            let why = adder(&dir, &["build", "--fast"], false);
+            assert!(
+                why.contains("src/Main.lean:7")
+                    && why.contains("for loop")
+                    && why.contains("How to fix:"),
+                "{why}"
+            );
+            fs::write(
+                &main,
+                r#"import Adder.Prelude
+open Adder.Prelude
+structure Result where
+  count : Word
+  value : Word
+@[abi "length(uint256 len)(uint256 count, uint256 value)"]
+def length (len : Word) : May Result := do
+  require! len < 4096
+  let mut a := zeros len
+  a[0] := 3
+  return ⟨a.size, a[0]⟩
+"#,
+            )
+            .unwrap();
+            run(&["build", "--fast"]);
+            run(&["verify"]);
+        } else {
+            fs::write(
+                dir.join("src/Extra.lean"),
+                r#"import Adder.Prelude
+open Adder.Prelude
+@[abi "verify(bytes pk, bytes msg, bytes sig)(bool ok)"]
+def verify (cd : Call) (pk msg sig : BytesSlice) : May Word := do
+  require! pk.len != 0
+  require! sig.len != 0
+  return cd.byteAt pk.off + msg.len == cd.byteAt sig.off
+"#,
+            )
+            .unwrap();
+            fs::write(&main, "import Extra\n").unwrap();
+            run(&["build", "--fast"]);
+            run(&["verify"]);
+            let spans = fs::read_to_string(dir.join(".adder/Export.source")).unwrap();
+            assert!(spans.contains("abi src/Extra.lean:3"), "{spans}");
+            fs::write(
+                &main,
+                routes.replace("uint256 count)", "uint256 count, uint256 other)"),
+            )
+            .unwrap();
+            let why = adder(&dir, &["build", "--fast"], false);
+            assert!(why.contains("same number of words"), "{why}");
+        }
+    }
+}
+
 #[test]
-#[ignore = "requires Lake and the pinned Lean toolchain"]
+#[ignore = "requires Lake, the pinned Lean toolchain, and Forge"]
 fn projects() {
     let temp = tempfile::tempdir().unwrap();
+    typed_projects(temp.path());
     for (name, source, proof) in [
         ("dynamic", DYNAMIC, "low"),
         ("osaka", OSAKA, "low"),
@@ -449,6 +696,10 @@ returns = [2]
 "#,
             ),
             "records" => {
+                cases.insert_str(
+                    0,
+                    "signatures = [\"add(uint256 a, uint256 b)(uint256 result)\"]\n",
+                );
                 fs::write(dir.join("src/Field.lean"), HELPERS).unwrap();
                 cases.push_str(
                     r#"
@@ -531,6 +782,8 @@ returns = [7]
                 assert_eq!(abi[i]["inputs"][0]["type"], *ty);
             }
             log
+        } else if name == "starter" {
+            run(&["test", "--fuzz", "32"])
         } else if name == "pair" || name == "mixed" {
             run(&["test", "--fuzz", "16"])
         } else {
@@ -725,6 +978,8 @@ returns = [7]
             assert!(!report.contains("guarded array"), "{report}");
         }
         if name == "starter" {
+            run(&["export", "--sol"]);
+            forge_starter(&dir);
             let mut flipped = evmrun::from_hex(&runtime);
             flipped[1] ^= 1;
             let corrupt = evmrun::to_hex(&flipped);

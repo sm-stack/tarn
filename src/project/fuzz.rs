@@ -145,7 +145,7 @@ impl Project {
         }
         write_changed(
             "Fuzz.lean",
-            &include_str!("Fuzz.lean").replace("@ENTRY@", &self.entry),
+            &include_str!("Fuzz.lean").replace("@ENTRY@", &self.lean_entry("Export")?),
         )?;
         let mut seed = SEED;
         let world = evmrun::World::new(code);

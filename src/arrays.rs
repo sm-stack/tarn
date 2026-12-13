@@ -229,12 +229,18 @@ fn allocation_bounds(g: &FGraph, bodies: &[Body], requires: &[(u32, Vec<u8>)]) -
     for body in bodies { uses.push(used(body, &uses)); }
     let mut bounds = vec![None; g.nodes.len()];
     for &(r, _) in requires {
-        if let Lt(x, y) = g.nodes[r as usize] {
-            if let Num(n) = g.nodes[y as usize] {
-                if let Some(cap) = n.checked_sub(U256::from(1)).and_then(small) {
-                    let bound = &mut bounds[x as usize];
-                    *bound = Some(cap.min(bound.unwrap_or(cap)));
-                }
+        let (x, y, strict) = match g.nodes[r as usize] {
+            Lt(x, y) => (x, y, true),
+            IsZero(test) => match g.nodes[test as usize] {
+                Lt(y, x) => (x, y, false),
+                _ => continue,
+            },
+            _ => continue,
+        };
+        if let Num(n) = g.nodes[y as usize] {
+            if let Some(cap) = n.checked_sub(U256::from(strict as u8)).and_then(small) {
+                let bound = &mut bounds[x as usize];
+                *bound = Some(cap.min(bound.unwrap_or(cap)));
             }
         }
     }

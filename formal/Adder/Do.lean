@@ -394,6 +394,7 @@ def E.same (s b : E) : Bool :=
 /-- A bound of an operation's result from its operands'. -/
 def hi1 : Op → Option Nat
   | .iszero => some 1
+  | .not => some (W - 1)
   | _ => none
 
 def hiMin (hx hy : Option Nat) : Option Nat :=
@@ -404,11 +405,16 @@ def hiMin (hx hy : Option Nat) : Option Nat :=
 
 def hi2 (o : Op) (hx hy : Option Nat) : Option Nat :=
   match o with
-  | .lt | .eq => some 1
+  | .lt | .eq | .slt => some 1
+  | .byte => some 255
+  | .or | .xor =>
+    match hx, hy with
+    | some x, some y => if x < W ∧ y < W then some (W - 1) else none
+    | _, _ => none
   | .add => some (match hx, hy with | some x, some y => min (x + y) (W - 1) | _, _ => W - 1)
   | .mul => some (match hx, hy with | some x, some y => min (x * y) (W - 1) | _, _ => W - 1)
-  | .sub => some (W - 1)
-  | .and => hiMin hx hy
+  | .sub | .sdiv | .smod | .exp | .sar => some (W - 1)
+  | .and | .mod => hiMin hx hy
   | .div => hx
   | .shl => some (W - 1)
   | .shr => hy
@@ -441,6 +447,11 @@ def bindsB : List E → Trie Nat → Nat → Trie Nat
 
 /-- What a test that did not hold says: `s < g` where the flag is set, else `s ≤ g`. -/
 def Cnd.fails : Cnd → Option (Bool × E × E)
+  | .eq flag zero =>
+    match flag, zero with
+    | .op2 .lt a b, .num 0 => some (true, a, b)
+    | .op1 .iszero (.op2 .lt b a), .num 0 => some (false, a, b)
+    | _, _ => none
   | .lt a b => some (false, b, a)
   | .le a b => some (true, b, a)
   | .not (.lt a b) => some (true, a, b)
@@ -665,9 +676,10 @@ theorem mod_W_le (x : Nat) : x % 2 ^ 256 ≤ W - 1 := le_pred_W (Nat.mod_lt x W_
 
 theorem hi1_sound (o : Op) (x h : Nat) (hh : hi1 o = some h) : un o x ≤ h := by
   cases o <;> first | (simp only [hi1, reduceCtorEq] at hh; done) | skip
-  have := Option.some.inj hh; subst this
-  show wiszero x ≤ 1
-  unfold wiszero; split <;> decide
+  all_goals have := Option.some.inj hh; subst this
+  · show wiszero x ≤ 1
+    unfold wiszero; split <;> decide
+  · exact Nat.sub_le _ _
 
 theorem hi2_sound (o : Op) (x y : Nat) (hx hy : Option Nat) (h : Nat)
     (sx : ∀ p, hx = some p → x ≤ p) (sy : ∀ q, hy = some q → y ≤ q) (hh : hi2 o hx hy = some h) :
@@ -705,10 +717,37 @@ theorem hi2_sound (o : Op) (x y : Nat) (hx hy : Option Nat) (h : Nat)
     split
     · exact Nat.zero_le _
     · exact Nat.le_trans (Nat.div_le_self _ _) hxp
+  · -- sdiv
+    have := Option.some.inj hh; subst this
+    simp only [bin, sdivW, signed]
+    split <;> (try split) <;> first | exact Nat.zero_le _ | exact mod_W_le _
+  · -- mod
+    have hxy : wmod x y ≤ min x y := by
+      unfold wmod
+      split
+      · exact Nat.zero_le _
+      · exact Nat.le_min.mpr ⟨Nat.mod_le _ _, Nat.le_of_lt (Nat.mod_lt _ (Nat.pos_of_ne_zero ‹_›))⟩
+    apply Nat.le_trans hxy
+    cases hx with
+    | none => exact Nat.le_trans (Nat.min_le_right _ _) (sy h hh)
+    | some p =>
+      cases hy with
+      | none => have := Option.some.inj hh; subst this; exact Nat.le_trans (Nat.min_le_left _ _) (sx p rfl)
+      | some q => have := Option.some.inj hh; subst this; exact Nat.le_min.mpr ⟨Nat.le_trans (Nat.min_le_left _ _) (sx p rfl), Nat.le_trans (Nat.min_le_right _ _) (sy q rfl)⟩
+  · -- smod
+    have := Option.some.inj hh; subst this
+    simp only [bin, smodW, signed]
+    split <;> (try split) <;> first | exact Nat.zero_le _ | exact mod_W_le _
+  · -- exp
+    have := Option.some.inj hh; subst this
+    exact mod_W_le _
   · -- lt
     have := Option.some.inj hh; subst this
     show wlt x y ≤ 1
     unfold wlt; split <;> decide
+  · -- slt
+    have := Option.some.inj hh; subst this
+    simp only [bin, sltW]; split <;> (try split) <;> decide
   · -- eq
     have := Option.some.inj hh; subst this
     show weq x y ≤ 1
@@ -723,6 +762,22 @@ theorem hi2_sound (o : Op) (x y : Nat) (hx hy : Option Nat) (h : Nat)
       | some q =>
         have := Option.some.inj hh; subst this
         exact Nat.le_min.mpr ⟨Nat.le_trans Nat.and_le_left (sx p rfl), Nat.le_trans Nat.and_le_right (sy q rfl)⟩
+  · -- or
+    simp only [hi2] at hh
+    split at hh <;> try contradiction
+    split at hh <;> try contradiction
+    rename_i p q hlt
+    have := Option.some.inj hh; subst this
+    exact le_pred_W (Nat.or_lt_two_pow (Nat.lt_of_le_of_lt (sx p rfl) hlt.1)
+      (Nat.lt_of_le_of_lt (sy q rfl) hlt.2))
+  · -- xor
+    simp only [hi2] at hh
+    split at hh <;> try contradiction
+    split at hh <;> try contradiction
+    rename_i p q hlt
+    have := Option.some.inj hh; subst this
+    exact le_pred_W (Nat.xor_lt_two_pow (Nat.lt_of_le_of_lt (sx p rfl) hlt.1)
+      (Nat.lt_of_le_of_lt (sy q rfl) hlt.2))
   · -- shl
     have := Option.some.inj hh; subst this
     show wshl x y ≤ _
@@ -736,6 +791,20 @@ theorem hi2_sound (o : Op) (x y : Nat) (hx hy : Option Nat) (h : Nat)
     unfold wshr
     split
     · exact Nat.le_trans (Nat.div_le_self _ _) hyq
+    · exact Nat.zero_le _
+  · -- sar
+    have := Option.some.inj hh; subst this
+    simp only [bin, sarW]
+    split <;> (try split)
+    · exact Nat.sub_le _ _
+    · exact Nat.le_refl _
+    · exact Nat.le_trans (Nat.div_le_self _ _) (le_pred_W
+        (Nat.lt_trans (Nat.lt_of_not_ge ‹_›) (by decide : 2 ^ 255 < W)))
+    · exact Nat.zero_le _
+  · -- byte
+    have := Option.some.inj hh; subst this
+    simp only [bin, wbyte]; split
+    · exact Nat.le_sub_one_of_lt (Nat.mod_lt _ (by decide : 0 < 256))
     · exact Nat.zero_le _
 
 theorem ter_le (o : Op) (a b m : Nat) : ter o a b m ≤ m := by
@@ -930,7 +999,18 @@ theorem fails_sound (μ : Nat) (cd : Call) (ctx : Trie Nat) (r : Nat) : ∀ (c :
       simp only [Cnd.fails, Option.some.injEq, Prod.mk.injEq] at hf
       obtain ⟨h1, h2, h3⟩ := hf; subst h1 h2 h3
       exact ⟨fun _ => Nat.lt_of_not_le hn, Nat.le_of_lt (Nat.lt_of_not_le hn)⟩
-  | .eq _ _, _, _, _, hf, _ => by simp only [Cnd.fails, reduceCtorEq] at hf
+  | .eq flag zero, st, s, g, hf, hn => by
+      simp only [Cnd.fails] at hf
+      split at hf
+      · simp only [Option.some.injEq, Prod.mk.injEq] at hf
+        obtain ⟨h1, h2, h3⟩ := hf; subst h1 h2 h3
+        rename_i s g; have h := Decidable.not_not.mp (mt (word_den μ cd ctx r (.lt s g)).1.mpr hn)
+        exact ⟨fun _ => h, Nat.le_of_lt h⟩
+      · simp only [Option.some.injEq, Prod.mk.injEq] at hf
+        obtain ⟨h1, h2, h3⟩ := hf; subst h1 h2 h3
+        rename_i g s; have h := Decidable.not_not.mp (mt (word_den μ cd ctx r (.le s g)).1.mpr hn)
+        exact ⟨fun h => Bool.noConfusion h, h⟩
+      · contradiction
   | .not (.lt a b), st, s, g, hf, hn => by
       simp only [Cnd.fails, Option.some.injEq, Prod.mk.injEq] at hf
       obtain ⟨h1, h2, h3⟩ := hf; subst h1 h2 h3

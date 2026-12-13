@@ -40,7 +40,7 @@ impl Project {
             ),
             _ => return Err("missing or inconsistent proof files. Run adder build".into()),
         };
-        let entry = &self.entry;
+        let entry = &self.lean_entry(module)?;
         let inputs = files
             .split_whitespace()
             .map(|ext| format!("\"{base}.{ext}\""))
