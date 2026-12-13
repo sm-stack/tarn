@@ -53,18 +53,19 @@ and exceeds Ethereum's transaction cap.
 ## Ziren CompactShrink (f-2c)
 
 The [Keccak256Suite comparison](ziren-compact-verifier.md) used identical
-ABI calls against OPSuccinct at `f7fcb145` and a mixed verifier on Osaka.
-Both fit the 16,777,216 gas cap. Each cell gives transaction / execution gas.
+ABI calls against OPSuccinct at `f7fcb145` and Adder on Osaka. Both fit
+the 16,777,216 gas cap. Each cell gives transaction / execution gas.
 
 | Entry | Raw | Zero runs |
 |---|---:|---:|
 | OPSuccinct | 13,775,279 / 10,580,055 | 13,646,830 / 10,790,610 |
-| Mixed | 13,675,432 / 10,480,208 | 13,546,981 / 10,690,761 |
+| Adder | 13,573,843 / 10,378,619 | 13,453,303 / 10,597,083 |
 
-Deployment fell from 144,547,882 to 93,934,871 gas (35.01%). All 874
-decisions agreed. Fifteen Adder modules have universal `Runs` proofs.
-The entry, 28 native kernels and parts of WHIR remain outside Lean, so
-the end-to-end port is incomplete.
+Deployment fell from 144,547,882 to 23,574,708 gas (83.69%). All 874
+decisions agreed. The 58 Adder modules cover the 35,058 KVE2 instructions
+and WHIR computation. Each has a universal `Runs` theorem linking the
+deployed runtime to Lean. The Solidity and Yul dispatchers, composition
+and equivalence to Ziren remain outside these proofs.
 
 <!-- Archived M31 rows at b297a16 under experimental/stwo-m31/
 Poseidon2TornadoVerifier.verify 2,330,568

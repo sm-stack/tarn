@@ -2,9 +2,7 @@ diff --git a/contracts/ziren-shrink-verifier/native/compile.py b/contracts/ziren
 --- a/contracts/ziren-shrink-verifier/native/compile.py
 +++ b/contracts/ziren-shrink-verifier/native/compile.py
 @@ -19,0 +20 @@
-+from adder_profile import modules, adder, boundaries, entry_patch
-@@ -1760,0 +1762 @@
-+            if any(lo<=at<hi for lo,hi in modules):continue
++from adder_profile import modules, adder, boundaries, entry_patch, aggregate_artifact
 @@ -2427,0 +2430 @@
 +    assert c.program_hash.hex()=='3690663e35f0b4fd054c87befaecca4ffba28103d6cb490e0033f1023afa1e96'
 @@ -2478 +2481,3 @@
@@ -20,84 +18,28 @@ diff --git a/contracts/ziren-shrink-verifier/native/compile.py b/contracts/ziren
 -        if p.name=='INativeQueryEvaluator.sol' and a.base_power_window:text=windowed_power_interface(text)
 @@ -2620 +2622,0 @@
 -            if a.base_power_window:text=windowed_whir_points(text)
-@@ -2635 +2637 @@
+@@ -2635,2 +2637 @@
 -        closing_name='NativeQueryEvaluator' if a.offload_queries else 'NativeClosingEvaluator'
-+        closing_name='NativeClosingEvaluator'
+-        closing_artifact=compile_contract_artifact(a.solc,src,'src/'+closing_name+'.sol',closing_name,a.closing_runs)
++        closing_artifact=aggregate_artifact()
+@@ -2664 +2666 @@
+-        from whir_aot import aot_whir_source
++        from adder_whir import aot_whir_source
+@@ -2667 +2668 @@
+-                    a.native_closing_driver,a.fast_sample,a.validated_leaf_fields,a.canonical_query_inputs)),\
++                    not a.native_closing_driver,a.fast_sample,a.validated_leaf_fields,a.canonical_query_inputs)),\
 @@ -2680 +2682 @@
 -    (src/'CompiledTerminalVerifier.sol').write_text(entry.replace(check,tail_hash))
 +    (src/'CompiledTerminalVerifier.sol').write_text(entry_patch(entry,c,kernels).replace(check,tail_hash))
 @@ -2694 +2696 @@
 -        (a.out/(r['name']+'.yul')).write_text(source)
 +        (a.out/(r['name']+('.lean' if r['name'] in modules.values() else '.yul'))).write_text(source)
-diff --git a/contracts/ziren-shrink-verifier/native/whir_aot.py b/contracts/ziren-shrink-verifier/native/whir_aot.py
---- a/contracts/ziren-shrink-verifier/native/whir_aot.py
-+++ b/contracts/ziren-shrink-verifier/native/whir_aot.py
-@@ -11,0 +12 @@
-+from adder_profile import batch, final_check, domain_powers, row_fold
-@@ -163,4 +164 @@
--        emit(f'''for {{ let q:=0 }} lt(q,{len(places)}) {{ q:=add(q,1) }} {{
--            merkle{height}(add({f0},mul(q,{fs})),{4 * rows * width},add({h0},mul(q,{hs})),mload(add({indices_at},mul(q,32))),{root_expr}) }}''')
--        heights.add(height)
--
-+        emit(batch(len(places),f0,fs,h0,hs,4*rows*width,height,indices_at,root_expr))
-@@ -168,9 +166 @@
--        emit(f'''{{ let buffer:=mload(0x40)
--          mstore(buffer,shl(224,{selector("domainPowers(uint256,uint256[])")}))
--          mstore(add(buffer,4),{log}) mstore(add(buffer,36),64) mstore(add(buffer,68),{count})
--          mcopy(add(buffer,100),{src},{32 * count})
--          if iszero(staticcall(gas(),closing,buffer,{100 + 32 * count},0,0)) {{ returndatacopy(buffer,0,returndatasize()) revert(buffer,returndatasize()) }}
--          if iszero(eq(returndatasize(),{64 + 32 * count})) {{ fail({whir_error}) }}
--          returndatacopy(buffer,0,{64 + 32 * count})
--          if or(iszero(eq(mload(buffer),32)),iszero(eq(mload(add(buffer,32)),{count}))) {{ fail({whir_error}) }}
--          mcopy({dst},add(buffer,64),{32 * count}) }}''')
-+        emit(domain_powers(log,count,src,dst))
-@@ -180,33 +170 @@
--        padded = (length + 31) // 32 * 32
--        if initial:
--            rows = batch_lengths
--            sig = 'foldInitialCanonical(bytes,uint256[][],uint256)'
--            lp_bytes = 32 + 32 * len(rows) + sum(32 + 32 * n for n in rows)
--            body = [f'mstore(add(buffer,4),96) mstore(add(buffer,36),{96 + 32 + padded}) mstore(add(buffer,68),mload({fold_point_at}))',
--                    f'mstore(add(buffer,100),{length}) calldatacopy(add(buffer,132),{offset},{length})']
--            at = 4 + 96 + 32 + padded
--            body.append(f'mstore(add(buffer,{at}),{len(rows)})')
--            heads = at + 32
--            cursor = 32 * len(rows)
--            lam = lambda_at
--            for i, n in enumerate(rows):
--                body.append(f'mstore(add(buffer,{heads + 32 * i}),{cursor})')
--                body.append(f'mstore(add(buffer,{heads + cursor}),{n}) mcopy(add(buffer,{heads + cursor + 32}),{lam},{32 * n})')
--                lam += 32 * n
--                cursor += 32 + 32 * n
--            size = at + lp_bytes
--        else:
--            sig = 'foldRowsCanonical(bytes,uint256[])'
--            body = [f'mstore(add(buffer,4),64) mstore(add(buffer,36),{64 + 32 + padded})',
--                    f'mstore(add(buffer,68),{length}) calldatacopy(add(buffer,100),{offset},{length})',
--                    f'mstore(add(buffer,{4 + 64 + 32 + padded}),{fold_len}) mcopy(add(buffer,{4 + 64 + 32 + padded + 32}),{fold_point_at},{32 * fold_len})']
--            size = 4 + 64 + 32 + padded + 32 + 32 * fold_len
--        emit('{ let buffer:=mload(0x40)')
--        emit(f'mstore(buffer,shl(224,{selector(sig)}))')
--        for line in body:
--            emit(line)
--        emit(f'''if iszero(staticcall(gas(),closing,buffer,{size},0,0)) {{ returndatacopy(buffer,0,returndatasize()) revert(buffer,returndatasize()) }}
--          if iszero(eq(returndatasize(),{64 + 32 * count})) {{ fail({whir_error}) }}
--          returndatacopy(buffer,0,{64 + 32 * count})
--          if or(iszero(eq(mload(buffer),32)),iszero(eq(mload(add(buffer,32)),{count}))) {{ fail({whir_error}) }}
--          mcopy({scratch},add(buffer,64),{32 * count}) }}''')
-+        emit(row_fold(offset,length,count,fold_point_at,fold_len,initial,batch_lengths,lambda_at,scratch))
-@@ -292,13 +250 @@
--    emit(f'''for {{ let q:=0 }} lt(q,{cfg["finalQueries"]}) {{ q:=add(q,1) }} {{
--        let x:=mload(add({final_bases},mul(q,32)))
--        if iszero(lt(x,{P})) {{ fail({whir_error}) }}
--        let acc:=0
--        for {{ let src:={poly_at + 32 * len(final_poly)} }} gt(src,{poly_at}) {{}} {{
--            src:=sub(src,32)
--            let product:=add(mul(acc,x),mload(src))
--            acc:=or(or(mod(and(product,0xffffffffffffffff),{P}),shl(64,mod(and(shr(64,product),0xffffffffffffffff),{P}))),or(shl(128,mod(and(shr(128,product),0xffffffffffffffff),{P})),shl(192,mod(shr(192,product),{P}))))
--        }}
--        let horner:=or(or(and(acc,0xffffffff),shl(32,and(shr(64,acc),0xffffffff))),or(shl(64,and(shr(128,acc),0xffffffff)),shl(96,shr(192,acc))))
--        if iszero(eq(mload(add({scratch},mul(q,32))),horner)) {{ mstore(0,shl(224,{whir_error})) mstore(4,4) revert(0,36) }}
--    }}''')
--
-+    emit(final_check(final_bases,scratch,poly_at,cfg['finalQueries'],len(final_poly)))
+diff --git a/scripts/build-native.py b/scripts/build-native.py
+--- a/scripts/build-native.py
++++ b/scripts/build-native.py
+@@ -11 +11 @@
+-proof-cache bulk-observe dead-arithmetic closing-module fast-sample inplace-tail
++bulk-observe dead-arithmetic closing-module fast-sample inplace-tail
+@@ -16 +16 @@
+-fixed-whir-profile calldata-closing native-closing-driver vector-proof-cache direct-updates contiguous-results offload-proof-cache
++fixed-whir-profile direct-updates contiguous-results

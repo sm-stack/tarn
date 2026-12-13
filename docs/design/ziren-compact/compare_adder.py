@@ -210,7 +210,9 @@ def expected(name):
 
 def encoded(mode):
     def enc(v):
-        return v if mode == "raw" else v[:5] + encode_zero_runs(raw[:5] + v[5:], n, h)[5:]
+        return (
+            v if mode == "raw" else v[:5] + encode_zero_runs(raw[:5] + v[5:], n, h)[5:]
+        )
 
     for name, packet, digest in cases():
         yield name, enc(packet), digest
@@ -223,7 +225,11 @@ def encoded(mode):
     if mode == "zero":
         assert decode(v, n, h) == raw
         for cmd in [0, 32767, 32768, 65535]:
-            yield "field run " + str(cmd), v[:38] + cmd.to_bytes(2, "big") + v[40:], output
+            yield (
+                "field run " + str(cmd),
+                v[:38] + cmd.to_bytes(2, "big") + v[40:],
+                output,
+            )
 
 
 if __name__ == "__main__":
@@ -234,7 +240,9 @@ if __name__ == "__main__":
         ]
         entries = [rep["entry_address"] for rep in reports]
         for rep in reports:
-            assert rep["complete_verification_succeeded"] and rep["capped_osaka_receipt"]
+            assert (
+                rep["complete_verification_succeeded"] and rep["capped_osaka_receipt"]
+            )
             tx = rpc("eth_getTransactionByHash", rep["transaction_hash"])
             assert tx["to"] == rep["entry_address"] and int(tx["gas"], 16) == CAP
             assert bytes.fromhex(tx["input"][2:]) == abi(next(encoded(mode))[1], output)
