@@ -16,8 +16,8 @@ first three values are carried forward from earlier measurements.
 | `sphincs` plain | 88,565 (over) | ≤ 58,850 |
 | `hash2` | 19,217 (passed) | ≤ 19,898 |
 | Held-out Merkle layer, gas per turn | 333.2 (passed) | ≤ 338 |
-| `Fr255TornadoVerifier.verify` (`p27_b12_q17`) | 1,933,290 gas, 22,415 B (over, full Runs proved) | ≤ 1,076,939 |
-| `Goldilocks3TornadoVerifier.verify` (`p28_b12_q17`) | 3,459,225 gas, 23,301 B (over, full Runs proved) | 2,289,962 or less |
+| `Fr255TornadoVerifier.verify` (`p27_b12_q17`) | 982,953 gas, 18,618 B (passed, full Runs proved) | ≤ 1,076,939 |
+| `Goldilocks3TornadoVerifier.verify` (`p28_b12_q17`) | 2,287,693 gas, 20,908 B (passed, full Runs proved) | ≤ 2,289,962 |
 | `Fr255VmVerifier.verifyVm` (`p27_b12_q17`) | not built | 1,576,362 or less |
 
 The first three have source proofs. For plain `sphincs`, see
@@ -36,7 +36,7 @@ floor is 1,701,130 for withdraw and 1,702,310 for direct verify.
 These measures have different scopes. The Tornado rows report direct
 revm execution of production Rust bytecode for configured entries.
 Both have full source-to-runtime `Runs` proofs, fit EIP-170 and
-exceed the gas limits. See [e-6e](#e-6e--full-source-and-runtime-proofs-for-f27-and-pg28)
+meet the gas limits. See [e-7c](#e-7c--gas-weighted-layouts-and-carried-array-lengths)
 for the exact configurations, fixture scope and proof commands.
 
 <!-- Archived M31 rows at b297a16 under experimental/stwo-m31/
@@ -7683,6 +7683,304 @@ examples in `RelocationTamper.lean` and the compact differential
 
 `git diff --numstat a8c0c1a HEAD -- formal/Adder/{Lang,Plain,Evm,Check}.lean`
 is empty. The proofs added no new trusted primitive.
+
+## e-7c — Gas-weighted layouts and carried array lengths
+
+**One watchdog stop.** The first PG28 front section repeated the same
+continuation four times. The watchdog stopped `PGFront` after 223.0 s
+at 7,721 MiB process and group (8,515 MiB combined). The replacement
+checks the shared continuation once in `PGShared` and uses it in
+`PGInitial`. No higher-cap retry. Across all runs, the maximum process and single-group readings
+were both 7,721 MiB. The highest simultaneous total was 8,976 MiB.
+Successful runs peaked at 5,189 MiB per process and 6,256 MiB per
+group. These are sampled RSS from the watch logs. Some draft Rust
+builds and Lean terms failed during development. The private split
+drivers also use deliberate generator exits to capture partial terms.
+
+### What the traces showed
+
+I profiled the e-6e bytes first. The largest change came from recovering
+the bounds on the nested tree loops. On F27, bodies 34, 38 and 60 fell
+from 931,998 to 261,125 gas together. On PG28, the four corresponding
+loops fell from 1,125,514 to 343,811. In each of these loops all six
+accesses lost their guards and the trace stopped pushing two-byte memory
+addresses immediately before loads and stores.
+
+These are the ten hottest original bodies per verifier. Each row compares
+the same computation. Removing one shared helper renumbered later PG28
+bodies. PCs and counts refer to the compiled layout. A turn here counts a
+visit to the start of the emitted range, so a changed layout can change
+that count. Gas goes to the innermost range, with shared arithmetic
+attributed to its caller. The access column counts static unguarded
+loads and stores over all array accesses in the IR. `hot.rb` identifies
+the masking multiply on a guarded address. The proof checks the
+instructions and their evidence independently of this profiling heuristic.
+
+| Entry | Body | PC range before → after | Visits | Gas | After hash 300 | Unchecked | PUSH2 memory |
+|---|---:|---|---:|---:|---:|---:|---:|
+| F27 | 38 | 10556-11037 → 8419-8551 | 304 → 298 | 329187 → 92304 | 329187 → 92304 | 0/6 → 6/6 | 16048 → 0 |
+| F27 | 34 | 9360-9841 → 7706-7838 | 304 → 298 | 329187 → 92304 | 41140 → 10272 | 0/6 → 6/6 | 16048 → 0 |
+| F27 | 60 | 16426-16907 → 13010-13142 | 253 → 247 | 273624 → 76517 | 273624 → 76517 | 0/6 → 6/6 | 13345 → 0 |
+| F27 | 67 | 18153-18220 → 14442-14479 | 1071 | 181288 → 108460 | 181288 → 108460 | 0/1 → 1/1 | 6426 → 2142 |
+| F27 | 57 | 15378-15674 → 12152-12344 | 119 | 84762 → 61319 | 84762 → 61319 | 0/6 → 1/6 | 4284 → 1904 |
+| F27 | 54 | 14390-14612 → 11388-11505 | 136 | 63580 → 35632 | 63580 → 35632 | 1/3 → 2/3 | 3213 → 816 |
+| F27 | 41 | 11483-11589 → 8920-9026 | 356 | 63401 | 63401 | 0/0 | 498 |
+| F27 | 40 | 11353-11433 → 8846-8870 | 357 | 60979 → 22423 | 60979 → 22423 | 0/0 | 3570 → 0 |
+| F27 | 31 | 8710-8839 → 7244-7315 | 204 | 58837 → 31909 | 0 | 0/2 → 2/2 | 2244 → 612 |
+| F27 | 56 | 14769-14875 → 11600-11706 | 307 | 54320 | 54320 | 0/0 | 423 |
+| PG28 | 104 → 103 | 20443-20494 → 17720-17832 | 1088 | 464865 → 373473 | 464865 → 373473 | 0/1 → 1/1 | 0 |
+| PG28 | 63 → 62 | 11397-11821 → 10192-10324 | 297 → 289 | 294085 → 89901 | 294085 → 89901 | 0/6 → 6/6 | 11880 → 0 |
+| PG28 | 55 → 54 | 9282-9706 → 8721-8853 | 297 → 289 | 294085 → 89901 | 30931 → 7772 | 0/6 → 6/6 | 11880 → 0 |
+| PG28 | 59 → 58 | 10277-10701 → 9390-9522 | 297 → 289 | 294085 → 89901 | 294085 → 89901 | 0/6 → 6/6 | 11880 → 0 |
+| PG28 | 85 → 84 | 17342-17766 → 14858-14990 | 246 → 238 | 243259 → 74108 | 243259 → 74108 | 0/6 → 6/6 | 9840 → 0 |
+| PG28 | 97 → 96 | 19234-19486 → 16352-16685 | 119 | 210426 → 173655 | 210426 → 173655 | 0/5 → 2/5 | 1785 → 714 |
+| PG28 | 19 → 18 | 2765-2834 → 2937-3007 | 192 | 134028 → 129612 | 0 | 0/4 → 4/4 | 192 |
+| PG28 | 79 → 78 | 15066-15231 → 12917-12987 | 136 | 131937 → 100521 | 131937 → 100521 | 0/2 → 1/2 | 2176 → 272 |
+| PG28 | 76 → 75 | 14163-14347 → 12276-12372 | 323 | 130135 → 70703 | 130135 → 70703 | 0/2 → 1/2 | 5168 → 646 |
+| PG28 | 77 → 76 | 14426-14610 → 12449-12545 | 204 | 82297 → 44761 | 82297 → 44761 | 0/2 → 1/2 | 3264 → 408 |
+
+| revm metric | F27 before → after | PG28 before → after |
+|---|---:|---:|
+| Gas after KECCAK256 number 300 | 1,369,559 → 707,400 | 2,703,810 → 1,754,700 |
+| Stack shuffling gas | 726,581 → 311,500 | 1,432,254 → 754,210 |
+| Push gas | 376,273 → 163,765 | 560,971 → 442,769 |
+| PUSH2 gas | 294,069 → 86,457 | 304,149 → 96,546 |
+| PUSH2 immediately before MLOAD or MSTORE, executions | 83,022 → 14,651 | 72,119 → 6,971 |
+| CODECOPY gas | 6,681 → 6,680 | 16,830 → 16,830 |
+| CALLDATACOPY gas | 707 → 707 | 1,679 → 1,679 |
+| Shared FN entries | 0 → 0 | 4,823 → 3,381 |
+
+The memory-address count includes fixed data and spills. Both PUSH1 and
+PUSH2 cost three gas. Shrinking the immediate saves one byte. Avoiding the
+spill saves execution gas. PG28's old `split` calls bucket was 116,064
+**gas**. The new bucket is 81,456 gas. That distinction matters when
+deciding which helpers merit inlining. Copy opcodes were a much smaller
+target. This stage retains the existing compaction and clearing algorithm.
+It does not implement loop-carried byte-offset strength reduction or
+region coloring. PG28 body 103 still uses 373,473 gas, including 153,408
+in helpers. Body 96 still has three guarded accesses out of five.
+
+### Compiler and proof changes
+
+- `--hot 1` enables a different layout objective. Default builds keep
+  the conservative comparison. Among structured candidates, a deployable
+  layout ranks first. The estimate prices 200 gas per linked byte plus
+  `--runs` times execution gas (default 500). Starting from one turn,
+  each loop contributes its extra turns weighted by the trip count of
+  its enclosing loops. `--turns` defaults to eight in this mode. Prices
+  saturate and the structured output rejects code above 24,576 B.
+  Individual cold paths can get dearer. These prices guide search only.
+- The search raises the minimum nested beam to three and spends more
+  work on shared helpers of up to 96 operations (beam at least 16, five
+  moves and six swaps). Pressure scheduling and rematerialization compete
+  even when one adds bytes. F27 chose 18,618 B over an 18,528 B pressure
+  candidate. PG28 chose 20,908 B over a 20,309 B pressure candidate.
+- The bound search carries more word/length relations, substitutes known
+  terms and searches for combinations with slack. Shared scalar calls
+  preserve applicable array facts. Lean proves that a word length fits
+  and accepts the reverse inequality only with evidence that the actual
+  length fits. The large Rust search sentinel is serialized as the true
+  word modulus. Lean rechecks the linear combination at full precision.
+  `FactsTest` exercises missing and invalid evidence. The loop rule
+  carries a separate state predicate alongside `BoundsHold`. The proof
+  generator retains parked words and constants through turns.
+- PG28 uses the same computation with the sharing annotation removed
+  from one scalar helper (`mulBase`) in a private source copy. This is
+  an explicit inlining choice. The compiler has no verifier-specific
+  recognizer. The other shared helpers retain their jump frames.
+  The new source link is checked with scalar frames enabled.
+
+### Execution measurements
+
+| Configuration | Prior gas | New gas | Prior bytes | New bytes | Direct solc | Bar |
+|---|---:|---:|---:|---:|---:|---:|
+| F27 | 1,933,290 | 982,953 | 22,415 | 18,618 | 1,057,449 | 1,076,939 |
+| PG28 | 3,459,225 | 2,287,693 | 23,301 | 20,908 | 2,272,979 | 2,289,962 |
+| F24 | 2,412,643 | 1,038,092 | 23,582 | 18,611 | — | — |
+| F24s | 2,699,060 | 1,230,284 | 23,582 | 18,611 | — | — |
+| PG26 | 3,879,343 | 2,465,782 | 23,705 | 20,929 | — | — |
+| PG26s | 4,075,864 | 2,538,705 | 23,705 | 20,929 | — | — |
+
+The named entries are below their bars by 93,986 and 2,269 gas.
+F27 beats direct solc by 74,496. PG28 loses by 14,714. Both miss the
+stretch goals of 950,000 and 1,900,000. Prior figures and direct solc
+are from e-6e. The companion rows use the e-6e fixture harness baselines.
+
+| Optimized `evmrun split` | Compute | Needed copies | Other copies | Branches and loops | Calls |
+|---|---:|---:|---:|---:|---:|
+| F27 | 356,042 | 259,565 | 174,693 | 192,437 | 216 |
+| PG28 | 832,125 | 697,306 | 426,002 | 250,804 | 81,456 |
+
+| Optimized `stretches` | Through hash 10 | 11–100 | 101–200 | 201–300 | Rest |
+|---|---:|---:|---:|---:|---:|
+| F27 | 85,130 | 122,718 | 33,821 | 33,884 | 707,400 |
+| PG28 | 381,200 | 83,847 | 33,740 | 34,206 | 1,754,700 |
+
+The replay matched exact status and bytes for 141/141 Fr255 cases
+(46 entry, 3 getter, 11 constructor, 81 unit) and 291/291 Goldilocks3
+cases (60 entry, 57 getter, 13 constructor, 161 unit). The suites use
+the configured entries and separate companion harnesses. Neither single
+runtime processes the entire suite by itself.
+
+### Search and sharing experiments
+
+These single-call measurements use the e-6e graphs for the first
+three rows. All use `--hot 1 --turn-jumps 1 --shapes 0 --again 0
+--moves 3`. Each entry gives gas, runtime bytes and watched compile
+seconds. The small budget uses F27/PG28 places 9/10. The others use
+16. Swaps are 2/6 except at beam 10, where both use 10.
+
+| Layout | F27 gas / B / s | PG28 gas / B / s |
+|---|---:|---:|
+| Beam 1 (`bash budget.sh`) | 1,299,463 / 20,893 / 3.5 | 2,693,066 / 21,684 / 8.8 |
+| Beam 4 (`bash budget.sh`) | 982,953 / 18,618 / 3.8 | 2,314,236 / 19,576 / 9.6 |
+| Beam 10 (`bash wide.sh`) | 982,433 / 18,612 / 21.3 | 2,293,436 / 19,585 / 25.0 |
+| Selected beam 4 with PG28 selective inlining (`bash next.sh`) | 982,953 / 18,618 / 3.9 | 2,287,693 / 20,908 / 10.1 |
+
+The extra search at beam 10 saved 520 gas on F27 at over five times
+the compile time. It still left PG28 above the limit. At beam 4 the
+one PG28 annotation change saved 26,543 gas at a cost of 1,332 bytes.
+The selected row has the full proofs. These experiments measure
+combinations of search parameters. They do not isolate a beam effect.
+
+### Proof and tamper audit
+
+The checked statements are
+`∀ cd, Runs cd CardF27.runtime (Outcome.of (runF27 cd))` and
+`∀ cd, Runs cd CardPG28.runtime (Outcome.of (runG28 cd))`.
+Both `verified` and the corresponding kernel `runs` print only
+`[propext, Quot.sound]`. The checked composition includes the source
+link, graph rewrites, ordered failures, first and recurring turns,
+heap relocation and the exact runtime literal. As in e-6e the private
+proofs compose generated modules with specialized continuation proofs.
+Stock `GenArr` alone does not emit these entire proofs. In PG28 the
+inner allocation changes the heap layout. The turn proof uses
+`BoundsHold.relayout` on entry to that scope and again on exit.
+
+| Import closure | Modules | `decide +kernel` | Cumulative s | Peak process / group MiB | With extra tests, modules / s | Negative checks refused |
+|---|---:|---:|---:|---:|---:|---:|
+| CardF27 | 77 | 3,961 | 741.4 | 3,097 / 3,097 | 82 / 746.7 | 670/670 |
+| CardPG28 | 161 | 5,766 | 1,093.9 | 5,189 / 5,189 | 171 / 1,121.8 | 787/787 |
+
+`ruby audit.rb` walks local imports, counts literal tactic invocations
+and negative examples, and sums the latest successful watch time per
+module. These totals exclude imported libraries, cached external source
+dependencies, extraction, failed drafts and retries. They include 464
+and 235 negative examples in the respective closures. Including the
+separate tests gives 4,167 and 6,318 kernel decisions. Negative checks
+exercise trace decoding, pointer selection, copies, guards, bounds,
+relocation, loop exits, scalar rewrites and F27 precompile calls.
+They count checked examples, without claiming distinct mutations or
+exhaustive coverage. The final Card modules alone took 1.2 and 1.3 s
+at 1,434 and 1,480 MiB process and group, respectively.
+
+The audit compares each literal with both its Sites module and the
+measured hex. SHA-256 of the decoded runtime bytes follows.
+
+| Entry | SHA-256 |
+|---|---|
+| F27 | `97933e7d942c3af5b3b0e6554a9b7eee22e1f539390d970281f0f33867317dfe` |
+| PG28 | `3efbd17d04d9730533dc3d0fb197fa2b56581666acb461f85ca35877773cd813` |
+
+The proofs quantify over calls in the Lean model. They do not establish
+gas sufficiency, deployment, the cost model, revm behavior, mathematical
+correctness of the hash or precompile oracles, protocol security, or
+equivalence to Solidity on untested inputs. No new full proof is claimed
+for the companion configurations, getters, constructors or unit harnesses.
+
+### Other workloads
+
+Mean execution gas on matching inputs below compares the prior
+artifacts with the hot candidates. `more.sh` uses the selected search
+budget with six swaps. `comp.sh` uses beam 3 and nine places for the
+two standalone Goldilocks3 components after the first layout attempts
+failed. The six known SPHINCS cases differ from the bar workload.
+
+| Workload | Matching inputs | Mean gas before → after | B before → after |
+|---|---:|---:|---:|
+| filter-pair | 1,064 | 24,627 → 19,125 | 761 → 505 |
+| odd-totals | 1,000 | 2,987 → 3,037 | 331 → 277 |
+| layer | 5,001 | 1,052 → 1,068 | 158 → 130 |
+| externalLinearK | 3,002 | 20,086 → 19,249 | 2,286 → 2,167 |
+| Plain SPHINCS | 6 | 88,520 → 89,804 | 5,459 → 5,562 |
+| Goldilocks3 constraintsK | 153 | 189,922 → 178,116 | 18,789 → 17,895 |
+| Goldilocks3 oodsK | no deployable candidate | — | 30,092 → 30,888 rejected |
+
+Only the improved in-repo filter-pair was regenerated and re-proved.
+Its tamper file contains 128 negative examples. The held-out component
+trials are differential measurements only. With no deployable layout
+among its candidates, standalone oodsK failed the hot mode size check.
+Its smallest observed pressure candidate was 28,741 B.
+
+### Commands and final gates
+
+Run from the repository root. Drivers, manifests, fixtures and verifier
+proofs remain private in the held-out workspace. The watcher records
+elapsed seconds and process, group and simultaneous RSS in
+`$D/runs.txt`. The compiler and Lean scripts use the same limits.
+
+```sh
+export LEAN_NUM_THREADS=3 CHECK_JOBS=2 RERUN_JOBS=4
+export R=$PWD D=/tmp/adder-dx/e7c S="$PWD/.context/heldout/stark128"
+export H="$S/e7c" E="$S/e6e" O="$S/e6d" W="$D/watch.pl"
+export A="$R/target/release/adder" V="$R/target/release/evmrun"
+cd "$E/out"
+for k in F27 PG28; do
+  perl "$W" "$k.profile" bash -c '
+    n=$1
+    "$V" split "$n.hex" 0 1 "in:$n.txt"
+    "$V" prof "$n.hex" "cd:$(cat "$n.txt")"
+    "$V" stretches "$n.hex" "$(cat "$n.txt")" KECCAK256 10 100 200 300
+    "$V" trace "$n.hex" "$(cat "$n.txt")" > "$H/$n.trace"
+  ' -- "$k"
+done
+cd "$H"
+bash inline.sh
+bash next.sh
+bash measure.sh
+bash budget.sh
+bash wide.sh
+for k in F27 PG28; do
+  ruby hot.rb "$k" "$E/out" "$k.trace" > "$D/$k.before"
+  ruby hot.rb "$k" out "out/$k.trace" > "$D/$k.after"
+done
+perl "$W" suite ruby pureSuite.rb
+perl "$W" more bash more.sh
+perl "$W" comp bash comp.sh
+ruby audit.rb
+for k in F27 PG28; do
+  bash lean.sh $(cat "$k.proofs" "$k.tests")
+done
+cd "$R"
+perl "$W" filter bash "$D/filter.sh"
+grep -c '^example' tests/array/formal/FilterPairTamper.lean
+bash "$D/gate.sh"
+git diff eaa0a78 HEAD -- formal/Adder/{Lang,Plain,Evm,Check}.lean
+```
+
+`inline.sh` checks the PG28 source and runs
+`bash trial.sh selective --hot 1 --places 16 --turn-jumps 1 --beam 4`.
+`next.sh` recompiles and compares hex, facts, plan and low against the
+selected files in `out/`. The exact effective compiler invocation is
+`"$A" lean "out/$k.graph" finalBuild "$k" --shapes 0 --beam 4 --again 0
+--moves 3 --swap "$swap" --places 16 --turn-jumps 1 --hot 1`.
+The F27 and PG28 rebuilds peaked at 30/30 and 49/49 MiB process/group.
+`measure.sh` builds the four companions and repeats the profile commands
+on the selected files. The fixture comparison took 1.2 s at 45/48 MiB.
+The private proof extraction used `bash edges.sh`,
+`bash route.sh Post2 Next2` and `bash pgroute.sh PGStart PGMore`.
+The manifest commands above replay the resulting Lean files in
+dependency order. No generator exit counts as proof acceptance.
+
+| Watched command in gate.sh | Result | Seconds | Peak process / group MiB |
+|---|---|---:|---:|
+| `make test` | 169 passed | 14.7 | 899 / 1,535 |
+| `make check CHECK_JOBS=2 LEAN_NUM_THREADS=3` | passed | 246.8 | 2,879 / 6,256 |
+| `make rerun RERUN_JOBS=4 LEAN_NUM_THREADS=3` | byte-identical | 840.4 | 2,205 / 3,893 |
+| `MAKEFILES="$H/Heldout.mk" make heldout LEAN_NUM_THREADS=3` | passed | 47.7 | 2,027 / 5,206 |
+
+The held-out makefile adds a fixture check in the stark128 parent.
+The diff against eaa0a78 is empty in Lang, Plain, Evm and Check.
 
 ## The first design, as it was written
 

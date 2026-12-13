@@ -393,6 +393,34 @@ impl Mark {
 }
 
 impl Structured {
+    /// Each turn includes its nested loops once. Charge the extra trips
+    /// at the frequency of the containing loops. BODY records are in
+    /// postorder, as are turn costs. Shared copy routines have no BODY.
+    pub fn hot_cost(&self, opt: &Options) -> (bool, u128, usize) {
+        let bytes = self.linked().len();
+        let trips = u128::from(opt.turns.max(1));
+        let mut gas = u128::from(self.gas);
+        let mut depth = 0u32;
+        let mut turns = self.loops_at.iter();
+        for line in &self.plan {
+            if line.starts_with("LOOP ") {
+                depth += 1;
+            } else if line.starts_with("BODY ") {
+                depth = depth.saturating_sub(1);
+                if let Some(&(_, cost)) = turns.next() {
+                    let extra = (trips - 1).saturating_mul(trips.saturating_pow(depth));
+                    gas = gas.saturating_add(extra.saturating_mul(u128::from(cost)));
+                }
+            }
+        }
+        let total = gas.saturating_mul(u128::from(opt.runs)).saturating_add(200 * bytes as u128);
+        (bytes > crate::pack::CODE_LIMIT, total, bytes)
+    }
+
+    pub fn prefer(&self, old: &Self, opt: &Options) -> bool {
+        if opt.hot { self.hot_cost(opt) < old.hot_cost(opt) } else { self.improves(old) }
+    }
+
     /// Admit a speculative layout only for a strict improvement without
     /// increasing stack, memory, code, or the model's path and turn costs.
     pub fn improves(&self, old: &Self) -> bool {
@@ -3135,7 +3163,7 @@ pub fn emit_structured(low: &Lowered, places: &Places, opt: &Options, base: usiz
         super::WORK.with(|w| w.set(spent));
         super::UNTRIED.with(|f| f.set(flag));
         match (new, old) {
-            (Ok(new), Ok(old)) if new.improves(&old) || old.code.len() > 24576 && new.code.len() < old.code.len() => Ok(new),
+            (Ok(new), Ok(old)) if new.prefer(&old, opt) || old.code.len() > 24576 && new.code.len() < old.code.len() => Ok(new),
             (Ok(new), Err(_)) => Ok(new),
             (_, old) => old,
         }
@@ -3334,7 +3362,11 @@ fn emit_whole(low: &Lowered, places: &Places, opt: &Options, base: usize) -> Res
     let mut notes: Vec<String> = Vec::new();
     for (&number, &(body, inside, args)) in &found {
         let lens = into.get(&number).cloned().unwrap_or_default();
-        let built = emit_unit(body, inside, opt, 0, Some((args, &lens)), &functions, memory).map_err(|why| format!("function {number}: {why}"))?;
+        // Shared helpers amortize a deeper search across all call sites.
+        let helper = if opt.hot && body.ops.len() <= 96 {
+            Options { beam: opt.beam.max(16), max_moves: opt.max_moves.max(5), max_swap: opt.max_swap.max(6), ..*opt }
+        } else { *opt };
+        let built = emit_unit(body, inside, &helper, 0, Some((args, &lens)), &functions, memory).map_err(|why| format!("function {number}: {why}"))?;
         // What it may write: where it and what it calls hash, and its tables.
         let mut writes = vec![(0, 32 * body.scratch()), (memory, built.memory_end)];
         if opt.rom_scratch != 0 { writes.push((opt.rom_scratch, opt.rom_scratch + 32)); }
@@ -4928,7 +4960,7 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
 
     // Each loop body gets its own stretch of value numbers, and so do the
     // names its state takes around a turn.
-    let body_opt = Options { runs: if opt.max_moves < 4 && local { 500 } else { u64::MAX }, ..*opt };
+    let body_opt = Options { beam: if opt.hot { opt.beam.max(3) } else { opt.beam }, runs: if opt.max_moves < 4 && local { 500 } else { u64::MAX }, ..*opt };
     let mut position: Vec<u32> = places.node.clone();
     let mut loops = Vec::new();
     let mut pairs = b.pairs.clone();
@@ -5421,6 +5453,18 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hot_prices_extra_nested_trips_and_respects_the_runtime_limit() {
+        let (_, _, mut code) = laid(summing(false));
+        let opt = Options { hot: true, turns: 4, runs: 10, ..Options::default() };
+        code.plan = ["LOOP 1", "LOOP 2", "BODY 3", "BODY 4"].map(str::to_owned).to_vec();
+        code.loops_at = vec![(2, 10), (8, 50)];
+        let bytes = code.linked().len();
+        assert_eq!(code.hot_cost(&opt), (false, 200 * bytes as u128 + 10 * (code.gas as u128 + 270), bytes));
+        code.code.resize(crate::pack::CODE_LIMIT + 1, 1);
+        assert!(code.hot_cost(&opt).0);
+    }
 
     #[test]
     fn caller_parking_requires_stack_only_callees() {

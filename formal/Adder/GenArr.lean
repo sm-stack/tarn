@@ -297,11 +297,13 @@ def parseWhy (t : String) : Option Why :=
   | ["neither", i, f] => do return .neither (← i.toNat?) (f == "1")
   | ["fixed", x, b] => do return .fixed (← x.toNat?) (b == "1")
   | ["size", x] => x.toNat?.map .size
+  | ["sizeWord", x] => x.toNat?.map .sizeWord
   | ["same", i, d] => do return .same (← i.toNat?) (d == "1")
   | ["strict", i, u] => do return .strict (← i.toNat?) (← parseUses u)
   | ["below", i] => i.toNat?.map .below
   | ["num", x, up] => do return .num (← x.toNat?) (up == "1")
   | ["turns", x] => x.toNat?.map .turns
+  | ["sizeDown", x, u] => do return .sizeDown (← x.toNat?) (← parseUses u)
   | ["subUp", x, u] => do return .subUp (← x.toNat?) (← parseUses u)
   | ["subDown", x, u, w] => do return .subDown (← x.toNat?) (← parseUses u) (← parseUses w)
   | ["addUp", x] => x.toNat?.map .addUp
@@ -339,11 +341,13 @@ def whyText : Why → String
   | .neither i f => s!".neither {i} {boolText f}"
   | .fixed x b => s!".fixed {x} {boolText b}"
   | .size x => s!".size {x}"
+  | .sizeWord x => s!".sizeWord {x}"
   | .same i d => s!".same {i} {boolText d}"
   | .strict i u => s!".strict {i} {usesText u}"
   | .below i => s!".below {i}"
   | .num x up => s!".num {x} {boolText up}"
   | .turns x => s!".turns {x}"
+  | .sizeDown x u => s!".sizeDown {x} {usesText u}"
   | .subUp x u => s!".subUp {x} {usesText u}"
   | .subDown x u w => s!".subDown {x} {usesText u} {usesText w}"
   | .addUp x => s!".addUp {x}"
@@ -388,6 +392,7 @@ def Cert.over (c : Cert) (fuel : Nat) (P : List Bound) (shift : Nat) :
     | .same i d => .same (at_ i) d
     | .strict i u => .strict (at_ i) (us u)
     | .below i => .below (at_ i)
+    | .sizeDown x u => .sizeDown x (us u)
     | .subUp x u => .subUp x (us u)
     | .subDown x u w => .subDown x (us u) (us w)
     | .addDown x w => .addDown x (us w)
@@ -2318,7 +2323,7 @@ def parkedLengths (j : Job) (v : View) (init loans : List Nat) (s : CState) (nam
     region that holds an array the path's facts make the one the turn
     leaves of the component `head` holds there is said to hold that
     (`areadOk`). Nothing where no region is read anew. -/
-def turnMem (lo : Nat) (c : Ctx) (anext : List Nat) (K : List (Nat × Bool)) (fuel : Nat)
+def turnMem (j : Job) (c : Ctx) (anext : List Nat) (K : List (Nat × Bool)) (fuel : Nat)
     (head mem : List Seg) : Option (List Seg) :=
   let heads := regions head
   let want (r b : Nat) : Nat :=
@@ -2335,7 +2340,10 @@ def turnMem (lo : Nat) (c : Ctx) (anext : List Nat) (K : List (Nat × Bool)) (fu
     match t with
     | .arr b => want r b != b
     | _ => false
-  if anew then some (viewMemAt lo mem fun r b => some (want r b)) else none
+  -- Rebinding a conditional store must retain the spill window and
+  -- constant pool of the enclosing frame. areadOk rechecks every slot.
+  let frame := if j.heap then j.poolWords mem ++ j.parked mem (fun _ t => some t) else []
+  if anew then some (frame ++ viewMemAt j.lo mem fun r b => some (want r b)) else none
 
 /-- A slot under a loop's or a function's own, at place `q`. -/
 def underTag (q : Nat) : Tag → Tag
@@ -2776,10 +2784,22 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
     if j.heap && v.body.isNone && endT.tags.head? != endE.tags.head? then
       if let .turns b cnt sz steps (w₁ :: w₂ :: ws) hd ord tr next := rest then
         if let (.size r, .is y) := (← lift (j.wit v w₁), ← lift (j.wit v w₂)) then
-          if r == y && steps ≥ 25 && (v.c.node r matches some (.aite ..)) then
+          if r == y && (v.c.node r matches some (.aite ..)) then
+            -- The scheduler can change the number of stack operations
+            -- between a descriptor join and the shared copy. Follow only
+            -- decoded instruction boundaries inside this plan segment.
+            let mut pc := endT.pc
+            let mut count := 0
+            for _ in [:steps] do
+              if let some (_,some _) := copySite? v.c pc [r] then break
+              let some (_,width) := v.c.instr pc | throw "missing copy setup"
+              pc := pc + width
+              count := count + 1
+            unless count + 4 ≤ steps do throw "shared copy crosses plan boundary"
+            let setup := count
             let side (s : CState) (n h : String) (fs : Facts) (known : String) : GenM (CState × String × String) := do
               let some (Tag.len x) := s.tags[2]? | throw "missing materialization length"
-              let (a,na,ha,_,preCopy) ← walk j v fs 43 21 [x] ["size"] s n h ""
+              let (a,na,ha,_,preCopy) ← walk j v fs (2*setup+1) setup [x] ["size"] s n h ""
               let .size z :: src :: dst :: _ := a.tags | throw s!"bad materialization stack at {a.pc}"
               let some ri := baseOf a.mem src | throw "missing source region"
               let some rj := baseOf a.mem dst | throw "missing destination region"
@@ -2810,7 +2830,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
               | .len a => if a == x then .len r else tag
               | _ => tag}
             let (nb,hb) ← rebindLength v t bound nt s!"j{i}" x r
-            let cont ← follow j v passed e (.turns b cnt sz (steps-25) ws hd ord tr next) bound nb hb
+            let cont ← follow j v passed e (.turns b cnt sz (steps-setup-4) ws hd ord tr next) bound nb hb
             let (bind,cont) := shared nt cont
             let termT := termT.replace s!"@@T{i}@@" (passT ++ pt ++ cont)
             let termE := termE.replace s!"@@E{i}@@" (passE ++ pu ++ cont)
@@ -3164,7 +3184,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
         { inner with bounds := inv, bname := s!"inv{b}", hb := s!"i{i}", ctr := some words,
                      ctrH := s!"(aenv_turns _ _ σ{i} r{i})" }
       | none => inner
-    let carried := if j.heap && v.body.isNone && bnds.isNone then carriedColumn j inner B b ainit else none
+    let carried := if j.heap && v.body.isNone && guardTest.isNone then carriedColumn j inner B b ainit else none
     let (ruleA,extraArg,startArg,innerT) ← match carried with
       | none => pure ("aloop_leaves","","",innerT)
       | some (q,k) => do
@@ -3301,7 +3321,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
                 | none => t)
             | _ => t)
         | _ => t
-      let memR := turnMem j.lo inner.c B.anext fs.pairs fuel hd.mem sB.mem
+      let memR := turnMem j inner.c B.anext fs.pairs fuel hd.mem sB.mem
       let sR : CState := { sB with tags := tags, mem := memR.getD sB.mem }
       let (nameR, hR) ← if sR == sB then pure (nameB, hB) else if memR.isSome then do
         let nameR ← addState sR
@@ -3384,7 +3404,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
       let n ← fresh
       -- A region the way out left as it was, read as what the turn
       -- leaves of it on this path.
-      let (sL, nameL, hL) ← match turnMem j.lo inner.c B.anext fs.pairs fuel exit.mem sL.mem with
+      let (sL, nameL, hL) ← match turnMem j inner.c B.anext fs.pairs fuel exit.mem sL.mem with
         | none => pure (sL, nameL, hL)
         | some mem => do
           let sR : CState := { sL with mem := mem }
@@ -3571,13 +3591,13 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
         s!"  have a{i} := {exitLemma} {v.ok} {inner.ok} ({turned}.trans d{i}){exitDone} exit{i} {hA} x{i};\n  {restTerm})\n" ++
         s!"  ({onFail})"
     let (rule, guardProof, args, bz) := match guardTest with
-      | none => ("floop_leaves", "", "", "")
+      | none => (if carried.isSome then "floop_preserving" else "floop_leaves", "", "", "")
       | some _ => (if xorHead then "floop_stop_test" else "floop_stop_head", s!"guard{i} ", s!"g{i} gap{i} ",
           s!"  (gapEntry_sound {v.ok} {inner.ok} bz{i} {facts.proof} {v.ctrH} {v.hb} _)\n  (by simp only [List.length_map]; exact ⟨rfl, rfl⟩)\n")
     return pre ++
       s!"{rule} (Lb := loopsBelow μ cd lowBodies {b}) (B := lowB{b}) (X := {X}) {inner.ok} {qT}\n" ++
-      s!"  (reqs := {requirements reqs}) rfl rfl {guardProof}fork{i}\n{first}  (fun r{i} σ{i} _ {args}t{i} i{i} go{i} stop{i} {failName} =>\n  {turnTerm})\n" ++
-      s!"  step{i} _ _ _ (aentry_transfer {v.ok} {inner.ok} entry{i} {hA})\n" ++
+      s!"  (reqs := {requirements reqs}) rfl rfl {guardProof}fork{i}\n{first}  {extraArg}(fun r{i} σ{i} _ {extraHyp}{args}t{i} i{i} go{i} stop{i} {failName} =>\n  {turnTerm})\n" ++
+      s!"  step{i} _ _ _ (aentry_transfer {v.ok} {inner.ok} entry{i} {hA}){startArg}\n" ++
       s!"  (entry_bounds {v.ok} {inner.ok} entryB{i} {facts.proof} {v.ctrH} {v.hb} _)\n{bz}  (fun _ _ _ d{i} x{i} xI{i} =>\n" ++
       s!"  have a{i} := {exitLemma} {v.ok} {inner.ok} ({turned}.trans d{i}){exitDone} exit{i} {hA} x{i};\n  {exitT}{restTerm})\n" ++
       s!"  ({onFail})"

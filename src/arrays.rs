@@ -595,6 +595,7 @@ fn copier(body: &Body) -> Option<U256> {
 
 #[derive(Clone, Copy)]
 pub struct Options {
+    pub hot: bool,
     pub stops: bool,
     pub simplify: bool,
     /// Also split guards whose private reads already have bounds.
@@ -897,7 +898,7 @@ impl Unit<'_> {
 /// kernel requires: an array's length must be one a requirement holds
 /// below 2^32, so that no address of an entry wraps.
 pub fn flatten(graph: &FGraph, bodies: &[Body], requires: &[(u32, Vec<u8>)]) -> Result<Flat, String> {
-    flatten_with(graph, bodies, requires, Options { stops: true, simplify: false, split_reads: true })
+    flatten_with(graph, bodies, requires, Options { stops: true, simplify: false, split_reads: true, hot: false })
 }
 
 pub(crate) fn flatten_with(graph: &FGraph, bodies: &[Body], requires: &[(u32, Vec<u8>)], options: Options) -> Result<Flat, String> {
@@ -1558,7 +1559,7 @@ mod tests {
 
         // Act
         let (g, _) = copies_with(&p.graph, &p.bodies, true).expect("fixed copy");
-        let flat = flatten_with(&g, &p.bodies, &[], Options { stops: true, simplify: true, split_reads: true }).unwrap();
+        let flat = flatten_with(&g, &p.bodies, &[], Options { stops: true, simplify: true, split_reads: true, hot: false }).unwrap();
 
         // Assert
         assert!(copies(&p.graph, &p.bodies).is_none());

@@ -1,10 +1,10 @@
-gas 1533
-memory 48
+gas 1304
+memory 51
 grows
-turn 97 107
-turn 643 998
-turn 700 1144
-side 264 0 17
-side 429 3 0
-side 549 1095 0
-side 574 1 0
+turn 69 109
+turn 421 757
+turn 447 905
+side 236 7 0
+side 256 3 0
+side 354 858 0
+side 375 0 2

@@ -197,7 +197,7 @@ regen: tools
 	cd formal && for k in $(KERNELS) compact; do $(EXPORT) $$k > ../out/$$k.graph || exit 1; done
 	for k in $(SINGLE); do $(ADDER) lean out/$$k.graph artifacts $$k || exit 1; done
 	for k in $(NESTED); do $(ADDER) lean out/$$k.graph artifacts $$k --shapes 0 --beam 3 --again 0 || exit 1; done
-	$(ADDER) lean out/filter-pair.graph artifacts filter-pair --shapes 0 --beam 5 --again 1 --swap 6
+	$(ADDER) lean out/filter-pair.graph artifacts filter-pair --shapes 0 --beam 4 --again 0 --moves 3 --swap 6 --places 16 --turn-jumps 1 --hot 1
 	$(ADDER) lean out/odd-totals.graph artifacts odd-totals --shapes 0 --beam 10 --again 1 --swap 6
 	$(ADDER) lean out/compact.graph artifacts compact --shapes 0 --beam 3 --again 0 --swap 6 --places 9
 	$(MAKE) proofs

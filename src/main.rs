@@ -1,5 +1,9 @@
 //! adder: compile a kernel graph to EVM bytecode and check the bytes against it.
 //!
+//! For structured kernels, --hot 1 prices runtime gas over --runs calls
+//! (default 500) and --turns trips per loop (default 8), plus 200 gas per
+//! deployed byte. It permits individual paths to get more expensive.
+//!
 //! A graph is the text `formal/Adder/Export.lean` prints.
 //!
 //!   adder lean <graph> <outdir> <name> [search]       bytecode inside the subset Lean models, straight-line
@@ -249,11 +253,11 @@ impl Kernel {
         })
     }
 
-    fn try_of(source: Parsed, Copies { share, fold, stops, simplify }: Copies) -> Result<Kernel, String> {
+    fn try_of(source: Parsed, Copies { share, fold, stops, simplify, hot }: Copies) -> Result<Kernel, String> {
         let arrays = source.graph.has_arrays() || source.bodies.iter().any(|body| body.graph.has_arrays());
         let (share, fold) = (share || arrays, fold && !arrays);
         let copy_with = |share: bool, fold: AtOnce, split_reads: bool| {
-            let build = |roots: &[u32]| Shared::with_options(&source.graph, roots, &source.bodies, &source.requires, share, fold, adder::arrays::Options { stops, simplify, split_reads });
+            let build = |roots: &[u32]| Shared::with_options(&source.graph, roots, &source.bodies, &source.requires, share, fold, adder::arrays::Options { stops, simplify, split_reads, hot });
             let mut shared = build(&source.outputs)?;
             // Failure is observable even when no return value is used.
             if source.ran.iter().any(|&(_, id, _)| id as usize >= shared.to.len()) {
@@ -294,7 +298,7 @@ impl Kernel {
         // Independently bounded reads need no cut for safety. Keep the
         // eager graph as a competitor: a load may fail to sink or the
         // extra jump may cost more than the work saved.
-        let split = if arrays {
+        let split = if arrays && !hot {
             let plain = &copies[0].shared;
             copy_with(true, AtOnce::Nowhere, true)
                 .ok().filter(|s| differs(s, &plain.graph.nodes, &plain.bodies))
@@ -406,7 +410,9 @@ impl Kernel {
         let price = |built: &codegen::Structured| cost(built.gas, built.linked().len(), opt.runs);
         let mut lowered = Vec::new();
         let mut best: Option<(codegen::Structured, usize)> = None;
-        let nowhere_dearer = |new: &_, kept: &_| nowhere_dearer(new, kept, opt.runs);
+        let nowhere_dearer = |new: &codegen::Structured, kept: &_| {
+            if opt.hot { new.prefer(kept, opt) } else { nowhere_dearer(new, kept, opt.runs) }
+        };
         // Each copy, and where a turn of a loop has a choice between words
         // the copy again with the choice a branch of the turn and not a
         // mask: one more way to lay the copy out, taken where no way
@@ -472,7 +478,7 @@ impl Kernel {
                     // that came before it: taken like swaps to any depth,
                     // where no way through is dearer.
                     let another = *at_once || *hinted || jumps;
-                    let better = |kept: &codegen::Structured| match another {
+                    let better = |kept: &codegen::Structured| match another || opt.hot {
                         true => nowhere_dearer(&built, kept),
                         false => (price(&built), ways(&built)) < (price(kept), ways(kept)),
                     };
@@ -482,7 +488,7 @@ impl Kernel {
                     };
                     match &best {
                         Some((kept, _)) if !better(kept) => {
-                            if another && price(&built) < price(kept) {
+                            if !opt.hot && another && price(&built) < price(kept) {
                                 let ways = [dearer("way", &built.paths, &kept.paths), dearer("turn", &built.turns, &kept.turns)].concat();
                                 println!("  [{label}, {how}] cheaper by {} over {} calls, not taken: dearer on {}", price(kept) - price(&built), opt.runs, ways.join(", "));
                             }
@@ -563,9 +569,13 @@ impl Kernel {
                 let (size, old_size) = (new.linked().len(), built.linked().len());
                 // A deployable runtime takes precedence over an oversized
                 // one even when their per-path costs are incomparable.
-                let take = size <= old_size && ((size <= 24_576 && old_size > 24_576)
-                    || new.improves(&built)
-                    || fixed.is_some_and(|n| new.improves_fixed(&built, n)));
+                let take = if opt.hot {
+                    new.prefer(&built, opt)
+                } else {
+                    size <= old_size && ((size <= adder::pack::CODE_LIMIT && old_size > adder::pack::CODE_LIMIT)
+                        || new.improves(&built)
+                        || fixed.is_some_and(|n| new.improves_fixed(&built, n)))
+                };
                 println!("  [{label}, {how}] {} B, modelled gas {}{}", new.linked().len(), new.gas, if take { ", kept" } else { "" });
                 if take { built = new; }
             }
@@ -893,7 +903,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
             let trial = codegen::Options { array_base: 32, ..*opt };
             if let Ok(other) = Kernel::try_of(candidate, share) {
                 if let Some((new, words)) = other.try_structured(&trial, 0, "forwarded") {
-                    if new.improves(&built) && new.linked().len() <= built.linked().len() {
+                    if new.prefer(&built, opt) {
                         (built, lowered) = (new, words);
                         std::fs::write(&sidecar, proof).expect("write");
                     }
@@ -924,13 +934,18 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
         if let Some((candidate, witness)) = alternative {
             let other = Kernel::of(candidate, share);
             if let Some((new, words)) = other.try_structured(opt, 0, "simplified") {
-                if nowhere_dearer(&new, &built, opt.runs) {
+                let take = if opt.hot { new.prefer(&built, opt) } else { nowhere_dearer(&new, &built, opt.runs) };
+                if take {
                     (built, lowered) = (new, words);
                     std::fs::write(&sidecar, witness).expect("write");
                 }
             }
         }
         let code = built.linked();
+        if opt.hot && code.len() > adder::pack::CODE_LIMIT {
+            eprintln!("hot layout exceeds EIP-170 ({} bytes)", code.len());
+            std::process::exit(1);
+        }
         builds.push(Build { tag: "structured", file: name.to_string(), code, gas: built.gas, words: lowered.graph, facts: lowered.facts, low: lowered.low, guide: ("plan", built.plan.join("\n") + "\n"), model: built.model() });
     } else {
         for Copy { how, shared, .. } in &kernel.copies {
@@ -1078,6 +1093,7 @@ fn compile_yul(input: &str, out: &str) {
 /// Which copies of a kernel are lowered.
 #[derive(Clone, Copy)]
 struct Copies {
+    hot: bool,
     stops: bool,
     simplify: bool,
     share: bool,
@@ -1126,7 +1142,7 @@ fn pack_code(hexfile: &str, signatures: &str, name: &str, outdir: &str, hash: &s
 /// the copy with numbers added to a word at once.
 fn sharing(args: &[String]) -> Copies {
     let off = |name: &str| args.chunks(2).any(|pair| pair[0] == name && pair[1] == "0");
-    Copies { simplify: !off("--simplify"), stops: !off("--stop-only"), share: !off("--share"), fold: !off("--fold") }
+    Copies { hot: flag(args, "--hot").is_some_and(|x| x != "0"), simplify: !off("--simplify"), stops: !off("--stop-only"), share: !off("--share"), fold: !off("--fold") }
 }
 
 /// The graph of the same kernel with its functions written in place.
@@ -1165,6 +1181,7 @@ fn options(args: &[String]) -> codegen::Options {
             "--lookahead" => opt.lookahead = value,
             "--slack" => opt.slack = value,
             "--runs" => opt.runs = value as u64,
+            "--hot" => opt.hot = value != 0,
             "--spill" => opt.spill = value,
             "--counted-return" => opt.counted_return = value != 0,
             "--places" => opt.places = value,
@@ -1178,6 +1195,7 @@ fn options(args: &[String]) -> codegen::Options {
             other => panic!("unknown option {other}"),
         }
     }
+    if opt.hot && flag(args, "--turns").is_none() { opt.turns = 8; }
     opt
 }
 

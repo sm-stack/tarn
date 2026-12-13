@@ -434,4 +434,16 @@ example : Rom.imageOk [0, 128] ⟨1,5,1⟩ [2^255 + 1] = false := by decide +ker
 example : Rom.imageOk [0, 128] ⟨0,5,1⟩ [2^255] = false := by decide +kernel
 example : Rom.imageOk [] ⟨W-1,0,2⟩ [0,0] = false := by decide +kernel
 
+-- The reduced size is always a word. The converse requires a strict
+-- bound on the original length, attached to the correct array.
+abbrev sizes : Ctx := ⟨Gen.ofList [.avar 0, .avar 1, .alen 0], 3, .nil, 0, [], []⟩
+def fitsSize (a k : Nat) : Bound := .le ⟨[(.len a, 1)], k⟩ (.num W)
+example : (derive sizes [] none [] (.sizeWord 2)).isSome := by decide +kernel
+example : (derive sizes [] none [] (.sizeWord 1)).isNone := by decide +kernel
+example : (derive sizes [] none [fitsSize 0 1] (.sizeDown 2 [(0,1)])).isSome := by decide +kernel
+example : (derive sizes [] none [fitsSize 0 0] (.sizeDown 2 [(0,1)])).isNone := by decide +kernel
+example : (derive sizes [] none [fitsSize 1 1] (.sizeDown 2 [(0,1)])).isNone := by decide +kernel
+example : (derive sizes [] none [] (.sizeDown 2 [])).isNone := by decide +kernel
+#print axioms derive_sound
+
 end Adder.Kernel.FactsTest

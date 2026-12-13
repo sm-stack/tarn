@@ -511,6 +511,10 @@ inductive Why where
   | below (i : Nat)
   /-- A size reduced to a word never exceeds the true length. -/
   | size (x : Nat)
+  /-- ALen is a word even when no static length is known. -/
+  | sizeWord (x : Nat)
+  /-- Recover the other inequality only with evidence that the size fits. -/
+  | sizeDown (x : Nat) (word : List (Nat × Nat))
   | fixed (x : Nat) (up : Bool)
   /-- The two directions of a successful EQ. -/
   | same (i : Nat) (forward : Bool)
@@ -580,6 +584,17 @@ def derive (c : Ctx) (K : List (Nat × Bool)) (ctr : Option Nat) (known : List B
   | .size x =>
     (match c.node x with
       | some (.alen a) => if a < x then some (.le (.one (.node x)) (.one (.len a))) else none
+      | _ => none)
+  | .sizeDown x word =>
+    (match c.node x with
+      | some (.alen a) =>
+        if a < x ∧ follows known word ⟨[(.len a, 1)], 1⟩ (.num W) = true then
+          some (.le (.one (.len a)) (.one (.node x)))
+        else none
+      | _ => none)
+  | .sizeWord x =>
+    (match c.node x with
+      | some (.alen a) => if a < x then some (.le ⟨[(.node x, 1)], 1⟩ (.num W)) else none
       | _ => none)
   | .same i forward =>
     (match nth? known i with
@@ -802,6 +817,32 @@ theorem derive_sound {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ct
         bsimp
         rw [den_alen μ cd L env g (ctx_node hc hn) ha]
         exact Nat.mod_le _ _
+      · cases h
+    · cases h
+  | sizeDown x word =>
+    simp only [derive] at h
+    split at h
+    · rename_i a hn
+      split at h
+      · rename_i ha
+        cases h
+        have hw := follows_le _ known hle ha.2
+        bsimp_at hw
+        bsimp
+        rw [den_alen μ cd L env g (ctx_node hc hn) ha.1, Nat.mod_eq_of_lt hw]
+        exact Nat.le_refl _
+      · cases h
+    · cases h
+  | sizeWord x =>
+    simp only [derive] at h
+    split at h
+    · rename_i a hn
+      split at h
+      · rename_i ha
+        cases h
+        bsimp
+        rw [den_alen μ cd L env g (ctx_node hc hn) ha]
+        exact Nat.mod_lt _ (Nat.two_pow_pos 256)
       · cases h
     · cases h
   | same i forward =>

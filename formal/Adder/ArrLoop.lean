@@ -2106,6 +2106,51 @@ theorem floop_leaves [Modulus μ] {cd : Call} {B : Body} {c : Ctx} (hc : CtxOk B
     (fun m' ok more hb bounds => go m' ok more (astep_transfer hc hstep hb) bounds)
     stop fail
 
+/-- Keep a logical property of the carried arrays alongside the arithmetic bounds.
+    Only a continuing turn needs to preserve the extra property. -/
+theorem floop_preserving [Modulus μ] {cd : Call} {B : Body} {c : Ctx} (hc : CtxOk B.nodes c)
+    {Q : Machine → Prop} (hQ : Back cd c.code Q) {X : List Nat → Prop} {E : Env}
+    {reqs : List (Nat × List Nat)} (hreq : B.requires = turnReqs reqs (nestedReq B.requires)) {size nF : Nat}
+    {head taken exit back : CState} {wF : List Nat} {inv : List Bound} {ρ : Nat → Nat}
+    (hsize : B.next.length = size)
+    (hfork : aforkOk μ c nF head size taken exit wF = true)
+    (I : St → Prop)
+    (keep : ∀ r σ τ, turn μ cd Lb B r σ = .go τ → I σ → I τ)
+    (hbody : ∀ (r : Nat) (σ : St) (m : Machine), I σ →
+      AState μ cd Lb (aenv E size σ (r + 1)) B.nodes taken m →
+      BoundsHold μ cd Lb (aenv E size σ (r + 1)) B.nodes ρ inv →
+      (∀ m', TurnResult μ cd Lb (aenv E size σ (r + 1)) B reqs none →
+        Stops μ cd Lb (aenv E size σ (r + 1)) B.nodes B.stop false →
+        AState μ cd Lb (aenv E size σ (r + 1)) B.nodes back m' →
+        BoundsHold μ cd Lb (aenv E size (aturn μ cd Lb B size (r + 1) σ) r) B.nodes ρ inv → Q m') →
+      (∀ m', TurnResult μ cd Lb (aenv E size σ (r + 1)) B reqs none →
+        Stops μ cd Lb (aenv E size σ (r + 1)) B.nodes B.stop true →
+        AState μ cd Lb (aenv E size (aturn μ cd Lb B size (r + 1) σ) r) B.nodes exit m' →
+        BoundsHold μ cd Lb (aenv E size (aturn μ cd Lb B size (r + 1) σ) r) B.nodes ρ inv → Q m') →
+      (∀ data, TurnResult μ cd Lb (aenv E size σ (r + 1)) B reqs (some data) → X data) → Q m)
+    (hstep : astepOk μ c B.next B.anext size head back = true) :
+    ∀ (r : Nat) (σ : St) (m : Machine),
+      AState μ cd Lb (aenv E size σ r) B.nodes head m → I σ →
+      BoundsHold μ cd Lb (aenv E size σ r) B.nodes ρ inv →
+      (∀ σ' r' m', turns μ cd Lb B r σ = .done σ' → AState μ cd Lb (aenv E size σ' r') B.nodes exit m' →
+        BoundsHold μ cd Lb (aenv E size σ' r') B.nodes ρ inv → Q m') →
+      (∀ data, turns μ cd Lb B r σ = .failed data → X data) →
+      Q m
+  | 0, σ, m, hm, _, hi, k, _ => by
+      refine afork_to hc hQ hfork hm (fun hne => ?_) (fun _ m' hm' => k σ 0 m' rfl hm' hi)
+      simp [aenv_apply] at hne
+  | r + 1, σ, m, hm, hI, hi, k, kf => by
+      subst hsize
+      refine afork_to hc hQ hfork hm (fun _ m' hm' => ?_) (fun hz' => ?_)
+      · refine hbody r σ m' hI hm' hi (fun m'' hh hs hm'' hi' => ?_) (fun m'' hh hs hm'' hi' => ?_) (fun data hf => ?_)
+        · have ht := turns_go μ cd Lb _ r _ _ (aturn_goes hreq hh hs)
+          exact floop_preserving hc hQ hreq rfl hfork I keep hbody hstep r _ m'' (astep_transfer hc hstep hm'')
+            (keep _ _ _ (aturn_goes hreq hh hs) hI) hi'
+            (fun σ' r' m' hd => k σ' r' m' (by rw [ht]; exact hd)) (fun data hd => kf data (by rw [ht]; exact hd))
+        · exact k _ r m'' (turns_stop μ cd Lb _ r _ _ (aturn_stops hreq hh hs)) hm'' hi'
+        · exact kf data (turns_fail μ cd Lb _ r _ data (aturn_fails hreq hf))
+      · simp [aenv_apply] at hz'
+
 /-! ### Bounds into a loop or a function, and out of one -/
 
 /-- The values a body's bounds take from the view around it: quantity
