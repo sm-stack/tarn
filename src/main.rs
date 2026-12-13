@@ -70,6 +70,10 @@
 //! given): the more, the less a byte of code counts against a unit of gas.
 
 //!
+//! --word-bounds 1 propagates bounds through AND and DIV. --static-entries 1
+//! folds fixed region addresses. --read-schedule 1 schedules read-only runs,
+//! --entry-cost 1 prices entry shuffles in --align-turns, and --keep-spills 1
+//! retains dominating spill slots across local edges.
 //! With --hot 1, --literal-turns 1 rematerializes pooled constants in
 //! inner turns. --immediate-offsets 1 emits a literal offset at each
 //! array address ADD. --hot-body N selects a source loop body for a
@@ -279,11 +283,11 @@ impl Kernel {
         })
     }
 
-    fn try_of(source: Parsed, Copies { share, fold, stops, simplify, hot, stride_bounds, .. }: Copies) -> Result<Kernel, String> {
+    fn try_of(source: Parsed, Copies { share, fold, stops, simplify, hot, word_bounds, stride_bounds, .. }: Copies) -> Result<Kernel, String> {
         let arrays = source.graph.has_arrays() || source.bodies.iter().any(|body| body.graph.has_arrays());
         let (share, fold) = (share || arrays, fold && !arrays);
         let copy_with = |share: bool, fold: AtOnce, split_reads: bool| {
-            let build = |roots: &[u32]| Shared::with_options(&source.graph, roots, &source.bodies, &source.requires, share, fold, adder::arrays::Options { stops, simplify, split_reads, hot, stride_bounds });
+            let build = |roots: &[u32]| Shared::with_options(&source.graph, roots, &source.bodies, &source.requires, share, fold, adder::arrays::Options { stops, simplify, split_reads, hot, word_bounds, stride_bounds });
             let mut shared = build(&source.outputs)?;
             // Failure is observable even when no return value is used.
             if source.ran.iter().any(|&(_, id, _)| id as usize >= shared.to.len()) {
@@ -1133,6 +1137,7 @@ fn compile_yul(input: &str, out: &str) {
 struct Copies {
     save_cost: bool,
     algebra: adder::simplify::Algebra,
+    word_bounds: bool,
     stride_bounds: bool,
     hot: bool,
     stops: bool,
@@ -1187,6 +1192,7 @@ fn sharing(args: &[String]) -> Copies {
     Copies {
         save_cost: false,
         algebra: adder::simplify::Algebra { lanes: on("--lanes"), lazy_mod: on("--lazy-mod") },
+        word_bounds: on("--word-bounds"),
         stride_bounds: on("--stride-bounds"),
         hot: on("--hot"),
         simplify: !off("--simplify"),
@@ -1222,7 +1228,7 @@ fn options(args: &[String]) -> codegen::Options {
     for pair in args.chunks(2).filter(|pair| !["--placed", "--form", "--as", "--hint"].contains(&pair[0].as_str())) {
         let value: usize = pair[1].parse().expect("option value");
         match pair[0].as_str() {
-            "--share" | "--fold" | "--stop-only" | "--simplify" | "--stride-bounds" | "--lanes" | "--lazy-mod" => {}
+            "--share" | "--fold" | "--stop-only" | "--simplify" | "--stride-bounds" | "--word-bounds" | "--lanes" | "--lazy-mod" => {}
             "--beam" => opt.beam = value,
             "--moves" => opt.max_moves = value,
             // A depth that is asked for is the only one tried.
@@ -1239,6 +1245,10 @@ fn options(args: &[String]) -> codegen::Options {
             "--align-turns" => opt.align_turns = value != 0,
             "--deep-operands" => opt.deep_operands = value != 0,
             "--bounded-joins" => opt.bounded_joins = value != 0,
+            "--static-entries" => opt.static_entries = value != 0,
+            "--read-schedule" => opt.read_schedule = value != 0,
+            "--entry-cost" => opt.entry_cost = value != 0,
+            "--keep-spills" => opt.keep_spills = value != 0,
             "--immediate-offsets" => opt.immediate_offsets = value != 0,
             "--hot-body" => {
                 if let Some(slot) = opt.hot_bodies.iter_mut().find(|id| **id == usize::MAX) {

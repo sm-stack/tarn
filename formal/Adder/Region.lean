@@ -1519,6 +1519,33 @@ theorem literalOff_ok {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : C
     exact ⟨(show v = d from hv).trans (hd.trans (by rw [den_num _ _ _ _ _ (ctx_node hc hn)])),rest⟩
   · cases h
 
+/-- A direct address needs a separate proof of the physical base.
+    The following read or write still checks the region and index bound. -/
+def litEntryOk (c : Ctx) (j base x : Nat) (a b : CState) : Bool :=
+  match a.tags, c.node x with
+  | .lit d :: t, some (.num i) =>
+    decide (d = base + 32 * i ∧ d < W ∧ b = ⟨a.pc, .entry j x :: t, a.mem⟩)
+  | _, _ => false
+
+theorem litEntry_ok {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx}
+    (hc : CtxOk g c) {a b : CState} {m : Machine} {j base x : Nat}
+    (h : litEntryOk c j base x a b = true) (hm : AState μ cd L env g a m)
+    (hb : env.base j = base) : AState μ cd L env g b m := by
+  unfold litEntryOk at h
+  split at h
+  · rename_i d t i ht hn
+    obtain ⟨hd,hw,rfl⟩ := of_decide_eq_true h
+    obtain ⟨⟨pc,hs,mem⟩,hr⟩ := hm
+    rw [ht] at hs
+    obtain ⟨v,sl,he,hv,rest⟩ := rel_cons hs
+    refine ⟨⟨pc,?_,mem⟩,hr⟩
+    rw [he]
+    refine ⟨?_,rest⟩
+    show v = (env.base j + 32 * den μ cd L env g x) % W
+    rw [hb, den_num _ _ _ _ _ (ctx_node hc hn), ← hd, Nat.mod_eq_of_lt hw]
+    exact hv
+  · cases h
+
 def literalSizeOk (μ : Nat) (c : Ctx) (x : Nat) (a b : CState) : Bool :=
   match a.tags with
   | .lit d :: t =>

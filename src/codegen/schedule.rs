@@ -1,16 +1,27 @@
-//! Schedule straight runs of pure instructions. Memory, pseudo-ops,
-//! calls and control delimit runs, including implicit loads from spills.
+//! Schedule straight runs of pure instructions and optional memory reads.
+//! Writes, compound operations, calls and control always delimit runs.
 //! Value names belong to the stack search. Witnesses stay with their ops.
 use super::{run_with, Op, Options, State, IMM};
 use std::cmp::Reverse;
 use std::collections::HashMap;
 
-fn pure(op: &Op) -> bool {
+// Accept precisely MLOAD or a single PUSH immediately followed by MLOAD.
+// Do not classify a compound instruction by its last byte alone.
+fn read(op: &Op) -> bool {
+    match &op.tail[..] {
+        [0x51] => true,
+        [push @ 0x5f..=0x7f, data @ .., 0x51] => data.len() == usize::from(push - 0x5f),
+        _ => false,
+    }
+}
+
+fn movable(op: &Op, reads: bool) -> bool {
     op.result.is_some()
         && op.call.is_none()
         && op.more.is_empty()
         && op.places.iter().all(Option::is_none)
-        && matches!(&op.tail[..], [0x01..=0x0b | 0x10..=0x1d | 0x34..=0x36])
+        && (matches!(&op.tail[..], [0x01..=0x0b | 0x10..=0x1d | 0x34..=0x36])
+            || reads && (read(op) || matches!(&op.tail[..], [0x5f] | [0x60, _] | [0x61, _, _])))
 }
 
 // Sethi-Ullman counts on the DAG. Only charge a shared predecessor
@@ -80,7 +91,8 @@ fn split(run: &mut [Op], names: &mut Vec<u32>, first: usize, out: &mut Vec<Op>) 
         let op = &run[i];
         let v = op.result.unwrap();
         let Some(reads) = uses.get(&v) else { continue };
-        if op.values().any(|a| a as usize >= first)
+        if read(op)
+            || op.values().any(|a| a as usize >= first)
             || op.gas > 3
             || op.values().count() > 1
             || op.imms.iter().any(|c| c.byte_len() > 2)
@@ -127,6 +139,7 @@ pub(super) fn schedule(
     let mut plan = Vec::with_capacity(ops.len());
     let first = need.len();
     let mut names = Vec::new();
+    let pure = |op: &Op| movable(op, opt.read_schedule);
     for run in ops.chunk_by(|a, b| pure(a) == pure(b)) {
         if run.len() < 3 || !pure(&run[0]) {
             plan.extend_from_slice(run);
@@ -201,11 +214,40 @@ mod tests {
         assert_eq!(order(&ops), [1, 2, 3, 0, 4, 5]);
         let mut load = op(9, &[0]);
         load.tail = vec![0x51];
-        assert!(!pure(&load));
+        assert!(!movable(&load, false));
+        assert!(movable(&load, true));
         load.tail = vec![0x35];
-        assert!(pure(&load));
+        assert!(movable(&load, true));
         load.places.push(Some(0));
-        assert!(!pure(&load));
+        assert!(!movable(&load, true));
+    }
+
+    #[test]
+    fn read_schedule_moves_a_load_with_its_users_but_stops_at_effects() {
+        let mut load = op(4, &[]);
+        load.tail = vec![0x61, 0x01, 0x00, 0x51];
+        let ops = [op(3, &[0]), load.clone(), op(5, &[4, 2]), op(6, &[3, 5])];
+        assert!(ops.iter().all(|op| movable(op, true)));
+        assert_eq!(order(&ops), [1, 2, 0, 3]);
+        for tail in [vec![0x52], vec![0x20], vec![0xfa], vec![0x52, 0x51], vec![0x60, 0, 0x51, 0x51]] {
+            load.tail = tail;
+            assert!(!movable(&load, true));
+        }
+    }
+
+    #[test]
+    fn rematerialize_a_small_push_but_never_a_read() {
+        let mut ops = vec![op(0, &[]), op(1, &[IMM]), op(2, &[0, 1])];
+        ops[0].tail = vec![0x60, 7];
+        ops[1].tail = vec![0x51];
+        ops.extend((3..16).map(|i| op(i, &[i - 1])));
+        ops.push(op(16, &[0, 1]));
+        assert!(ops.iter().all(|op| movable(op, true)));
+        let (mut names, mut plan) = (vec![], vec![]);
+        split(&mut ops, &mut names, 17, &mut plan);
+        assert_eq!(names, [0]);
+        assert_eq!(plan.iter().filter(|op| read(op)).count(), 1);
+        assert_eq!(plan[16].tail, [0x60, 7]);
     }
 
     #[test]

@@ -422,6 +422,21 @@ example : masked 6 2 0 = false := by decide +kernel -- OR
 example : masked 3 2 7 = false := by decide +kernel -- one entry short
 example : masked 3 2 2 = false := by decide +kernel -- not a table
 
+abbrev variableCtx : Ctx := ⟨Gen.ofList [.word 4, .word 36, .op .and [0,1],
+  .op .div [0,1], .op .sdiv [0,1], .op .and [0,6], .op .div [6,1]], 7, .nil, 0, [], []⟩
+
+example : derive variableCtx [] none [] (.maskVar 2 0) =
+    some (.le (.one (.node 2)) (.one (.node 0))) := by decide +kernel
+example : derive variableCtx [] none [] (.maskVar 2 1) =
+    some (.le (.one (.node 2)) (.one (.node 1))) := by decide +kernel
+example : derive variableCtx [] none [] (.maskVar 2 2) = none := by decide +kernel
+example : derive variableCtx [] none [] (.maskVar 3 0) = none := by decide +kernel
+example : derive variableCtx [] none [] (.maskVar 5 0) = none := by decide +kernel
+example : derive variableCtx [] none [] (.divUp 3) =
+    some (.le (.one (.node 3)) (.one (.node 0))) := by decide +kernel
+example : derive variableCtx [] none [] (.divUp 4) = none := by decide +kernel
+example : derive variableCtx [] none [] (.divUp 6) = none := by decide +kernel
+
 abbrev emptyCtx : Ctx := ⟨Gen.ofList [.alit [], .word 4], 2, .nil, 0, [], []⟩
 
 example : Simplify.matchesNode emptyCtx none 2 (.aget 0 1) (.num 0) = true := by decide +kernel

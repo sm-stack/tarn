@@ -29,6 +29,14 @@ pub struct Options {
     pub literal_turns: bool,
     /// Fold certified literal offsets into the address instruction.
     pub immediate_offsets: bool,
+    /// Fold a checked literal index into a fixed region base.
+    pub static_entries: bool,
+    /// Schedule across reads and split cheap values on long turns.
+    pub read_schedule: bool,
+    /// Include the one-time entry shuffle when comparing loop shapes.
+    pub entry_cost: bool,
+    /// Keep dominating spills across local edges.
+    pub keep_spills: bool,
     /// Source body numbers selected for a bounded last-read search.
     pub hot_bodies: [usize; 3],
     /// Try keeping a repeated wide literal on the stack within a segment.
@@ -127,7 +135,7 @@ pub struct Options {
 
 impl Default for Options {
     fn default() -> Self {
-        Options { immediate_offsets: false, hot_bodies: [usize::MAX; 3], cascade: false, fuse_count: false, align_turns: false, deep_operands: false, bounded_joins: false, pin: false, literal_turns: false, hot: false, counted_return: false, beam: 24, max_moves: 5, max_swap: 6, lookahead: 3, slack: 1, runs: 500, spill: 0, wide: true, again: 20_000_000, strict: false, limit: u64::MAX, land: true, fall_cheap: false, turns: 1, period: 1, deep_entry: false, by_need: false, places: 0, turn_jumps: false, kept_from: 0, reach: 16, shapes: true, array_base: 0, rom_scratch: 0, reduce: false, pressure: false, remat: false }
+        Options { static_entries: false, read_schedule: false, entry_cost: false, keep_spills: false, immediate_offsets: false, hot_bodies: [usize::MAX; 3], cascade: false, fuse_count: false, align_turns: false, deep_operands: false, bounded_joins: false, pin: false, literal_turns: false, hot: false, counted_return: false, beam: 24, max_moves: 5, max_swap: 6, lookahead: 3, slack: 1, runs: 500, spill: 0, wide: true, again: 20_000_000, strict: false, limit: u64::MAX, land: true, fall_cheap: false, turns: 1, period: 1, deep_entry: false, by_need: false, places: 0, turn_jumps: false, kept_from: 0, reach: 16, shapes: true, array_base: 0, rom_scratch: 0, reduce: false, pressure: false, remat: false }
     }
 }
 

@@ -96,6 +96,8 @@ pub enum Why {
     Made(u32, bool),
     Literal(u32),
     Mask(u32, u32),
+    MaskVar(u32, u32),
+    DivUp(u32),
     Long(u32, u32),
     Pick(usize, u32, bool),
 }
@@ -237,6 +239,7 @@ struct Ctx<'a> {
     reducers: HashMap<Key, Vec<usize>>,
     late: bool,
     hot: bool,
+    word_bounds: bool,
     stride_bounds: bool,
     budget: u32,
     from: Vec<Option<(Why, Vec<usize>)>>,
@@ -248,7 +251,7 @@ struct Ctx<'a> {
 
 impl<'a> Ctx<'a> {
     fn new(g: &'a FGraph, ctr: Option<u32>, hyps: &[Bound]) -> Ctx<'a> {
-        let mut ctx = Ctx { g, ctr, known: Vec::new(), deltas: Vec::new(), reduce: HashMap::new(), expand: HashMap::new(), reducers: HashMap::new(), late: false, hot: false, stride_bounds: false, budget: 20_000, from: Vec::new(), index: HashMap::new(), tried: HashSet::new(), more: false };
+        let mut ctx = Ctx { g, ctr, known: Vec::new(), deltas: Vec::new(), reduce: HashMap::new(), expand: HashMap::new(), reducers: HashMap::new(), late: false, hot: false, word_bounds: false, stride_bounds: false, budget: 20_000, from: Vec::new(), index: HashMap::new(), tried: HashSet::new(), more: false };
         hyps.iter().for_each(|b| ctx.hyp(b.clone()));
         ctx
     }
@@ -284,7 +287,7 @@ impl<'a> Ctx<'a> {
         if self.hot {
             let at = self.known.len() - 1;
             match why {
-                Why::SubUp(x, _) | Why::AddUp(x) | Why::Num(x, true) | Why::Pick(_, x, true) => {
+                Why::SubUp(x, _) | Why::DivUp(x) | Why::AddUp(x) | Why::Num(x, true) | Why::Pick(_, x, true) => {
                     self.reduce.insert(Key::Q(Qty::Node(x)), at);
                 }
                 Why::SubDown(x, ..) | Why::SizeDown(x, _) | Why::AddDown(x, _) |
@@ -391,6 +394,14 @@ impl<'a> Ctx<'a> {
                     if once(&mut self.tried, 1) {
                         self.add(Bound::Le(Side::num(1), Side::one(q)), Why::Turns(x), vec![]);
                     }
+                }
+                FNode::And(a, b) if self.word_bounds && once(&mut self.tried, 13) => {
+                    for m in [a,b] {
+                        self.add(Bound::Le(Side::one(q), Side::one(Qty::Node(m))), Why::MaskVar(x, m), vec![]);
+                    }
+                }
+                FNode::WDiv(a, _) if self.word_bounds && once(&mut self.tried, 14) => {
+                    self.add(Bound::Le(Side::one(q), Side::one(Qty::Node(a))), Why::DivUp(x), vec![]);
                 }
                 FNode::WSub(a, b) => {
                     let (qa, qb) = (Qty::Node(a), Qty::Node(b));
@@ -588,21 +599,33 @@ impl<'a> Ctx<'a> {
         while let Some((id, times)) = need.pop_last() {
             let here = Side::one(Qty::Node(id));
             let fact = |l, r| self.index.get(&Bound::Le(l, r)).copied();
-            let mut add = |i: u32, k: u64| -> Option<()> {
+            let add = |need: &mut BTreeMap<u32,u64>, i: u32, k: u64| -> Option<()> {
                 let next = need.entry(i).or_default();
                 *next = next.checked_add(times.checked_mul(k)?)?;
                 Some(())
             };
             let at = match self.g.nodes[id as usize] {
+                FNode::And(i, j) if self.word_bounds => {
+                    // Prefer a term already in the sum, then a known ceiling.
+                    let m = [i,j].into_iter().min_by_key(|m| {
+                        (!need.contains_key(m), self.ceiling(*m).map_or(u128::MAX, |c| c.0))
+                    })?;
+                    add(&mut need, m, 1)?;
+                    fact(here, Side::one(Qty::Node(m)))?
+                }
+                FNode::WDiv(i, _) if self.word_bounds => {
+                    add(&mut need, i, 1)?;
+                    fact(here, Side::one(Qty::Node(i)))?
+                }
                 FNode::WAdd(i, j) => {
-                    add(i, 1)?;
-                    add(j, 1)?;
+                    add(&mut need, i, 1)?;
+                    add(&mut need, j, 1)?;
                     fact(here, Side::of(&[(Qty::Node(i), 1), (Qty::Node(j), 1)], 0))?
                 }
                 FNode::WMul(c, i) => {
                     let FNode::Num(k) = self.g.nodes[c as usize] else { return None };
                     let k = u64::try_from(k).ok()?;
-                    if k != 0 { add(i, k)?; }
+                    if k != 0 { add(&mut need, i, k)?; }
                     fact(here, Side::of(&[(Qty::Node(i), k)], 0))?
                 }
                 FNode::WSub(n, r) => {
@@ -878,6 +901,8 @@ fn why_text(why: &Why) -> String {
         Why::MulUp(x) => format!("mulUp:{x}"),
         Why::ShrUp(x) => format!("shrUp:{x}"),
         Why::Literal(a) => format!("literal:{a}"),
+        Why::MaskVar(x, m) => format!("maskVar:{x}:{m}"),
+        Why::DivUp(x) => format!("divUp:{x}"),
         Why::Mask(x, m) => format!("mask:{x}:{m}"),
         Why::Made(a, up) => format!("made:{a}:{}", *up as u8),
         Why::Long(a, b) => format!("long:{a}:{b}"),
@@ -1046,6 +1071,7 @@ fn progress(spec: &LoopSpec, body: &Body, entry: &Ctx, end: &Ctx, split: Option<
 
 struct Finder<'a> {
     hot: bool,
+    word_bounds: bool,
     stride_bounds: bool,
     guards: HashMap<usize, u32>,
     sites: Vec<usize>,
@@ -1083,6 +1109,7 @@ impl<'a> Finder<'a> {
         let mut ctx = Ctx::new(g, ctr, hyps);
         ctx.more = self.more;
         ctx.hot = self.hot;
+        ctx.word_bounds = self.word_bounds;
         ctx.stride_bounds = self.stride_bounds;
         // A wide caller can ask for thousands of speculative invariants
         // at every loop. Bound the search for each independently. Failure
@@ -1591,7 +1618,7 @@ pub fn find(graph: &FGraph, bodies: &[Body], requires: &[(u32, Vec<u8>)]) -> Fou
 }
 
 pub(crate) fn find_with_stops(graph: &FGraph, bodies: &[Body], requires: &[(u32, Vec<u8>)], stops: bool) -> Found {
-    find_options(graph, bodies, requires, crate::arrays::Options { stops, simplify: false, split_reads: true, stride_bounds: false, hot: false })
+    find_options(graph, bodies, requires, crate::arrays::Options { stops, simplify: false, split_reads: true, word_bounds: false, stride_bounds: false, hot: false })
 }
 
 pub(crate) fn find_options(graph: &FGraph, bodies: &[Body], requires: &[(u32, Vec<u8>)], options: crate::arrays::Options) -> Found {
@@ -1614,6 +1641,7 @@ fn find_with(graph: &FGraph, bodies: &[Body], requires: &[(u32, Vec<u8>)], more:
     let units = bodies.len() + 1;
     let mut finder = Finder {
         hot: options.hot,
+        word_bounds: options.word_bounds,
         stride_bounds: options.hot && options.stride_bounds,
         guards: HashMap::new(),
         sites,
@@ -1648,6 +1676,24 @@ mod tests {
     }
 
     #[test]
+    fn variable_masks_and_division_preserve_a_strict_index_bound() {
+        for op in ["D 1 2", "D 2 1", "wdiv 1 2"] {
+            let check = |limit| {
+                let text = format!("alit 0 0 0 0 0 0 0\nW 4\nW 24\nU {limit}\nS 1 3\n{op}\nwadd 1 5\naget 0 6\nO 7\nQ 4\n");
+                let p = parse(&text);
+                find_options(&p.graph, &p.bodies, &p.requires, crate::arrays::Options {
+                    stops: true, simplify: true, split_reads: true, hot: true, stride_bounds: true, word_bounds: true,
+                })
+            };
+            let got = check(4);
+            assert!(got.free[0].contains(&7), "{op}");
+            let why = if op.starts_with('D') { "maskVar:5:1" } else { "divUp:5" };
+            assert!(got.lines.iter().any(|line| line.contains(why)));
+            assert!(!check(5).free[0].contains(&7));
+        }
+    }
+
+    #[test]
     fn a_mask_proves_an_index_only_below_the_literal_length() {
         for args in ["1 2", "2 1"] {
             let text = format!("alit 4 3 2 1\nW 4\nU 3\nD {args}\naget 0 3\nO 4\n");
@@ -1671,7 +1717,7 @@ mod tests {
         let text = "B\nWV 0\nWV 1\nAV 0\nwsub 0 1\nU d\nwmul 4 3\nU 5\nwadd 6 5\naget 2 7\nAN 2\nN 0\nU 4\nU 2d\nU 0\nanew 1 2\nXL 0 0 w 0 0 | 3\nO 4\n";
         let bounds = |s: &str| {
             let p = parse(s);
-            find_options(&p.graph, &p.bodies, &p.requires, crate::arrays::Options { stops: true, simplify: true, split_reads: true, stride_bounds: false, hot: false })
+            find_options(&p.graph, &p.bodies, &p.requires, crate::arrays::Options { stops: true, simplify: true, split_reads: true, word_bounds: false, stride_bounds: false, hot: false })
         };
 
         // Act
@@ -1698,7 +1744,7 @@ mod tests {
         let p = parse(&text);
 
         // Act
-        let got = find_options(&p.graph, &p.bodies, &[], crate::arrays::Options { stops: false, simplify: true, split_reads: true, stride_bounds: false, hot: false });
+        let got = find_options(&p.graph, &p.bodies, &[], crate::arrays::Options { stops: false, simplify: true, split_reads: true, word_bounds: false, stride_bounds: false, hot: false });
 
         // Assert
         for unit in [1, 2] {
@@ -1902,7 +1948,7 @@ mod tests {
             let text = format!("B\nWV 0\nWV 1\nAV 0\nwsub 0 1\nU 2\nwmul 4 3\nU {off}\nwadd 5 6\naget 2 7\naset 2 3 8\nAN 9\nN 0\nW 0\nU 0\nanew 0 1\nU {shrink}\nshrby 3 0\nXL 0 4 a 0 4 | 2\naget 5 1\nO 6\n");
             let p = parse(&text);
             find_options(&p.graph, &p.bodies, &[], crate::arrays::Options {
-                stops: true, simplify: true, split_reads: true, hot: true, stride_bounds: true,
+                stops: true, simplify: true, split_reads: true, hot: true, word_bounds: true, stride_bounds: true,
             })
         };
         let ok = find(1, 1);
@@ -1918,7 +1964,7 @@ mod tests {
             let text = format!("U {n}\nU 0\nanew 0 1\nalen 2\nU 1\nwsub 3 4\naget 2 5\nO 6\n");
             let p = parse(&text);
             find_options(&p.graph, &[], &[], crate::arrays::Options {
-                stops: true, simplify: false, split_reads: false, stride_bounds: false, hot: true,
+                stops: true, simplify: false, split_reads: false, word_bounds: false, stride_bounds: false, hot: true,
             })
         };
         let ok = find("8");

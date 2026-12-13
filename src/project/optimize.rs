@@ -24,10 +24,13 @@ const BOUNDED_SEARCH: &[&str] = &[
 ];
 
 // Preserve the cheaper single-pass options when a combination loses.
-// Only these two extra searches get the local strict beam.
+// These combinations get the local strict beam. Keep earlier trials
+// intact so measured gas can reject a change in guard or stack layout.
 const COMBINED: &[&str] = &[
     "--hot 1 --stride-bounds 1 --align-turns 1 --fuse-count 1 --deep-operands 1 --literal-turns 1 --immediate-offsets 1",
     "--hot 1 --pin 1 --stride-bounds 1 --lanes 1 --lazy-mod 1 --align-turns 1 --fuse-count 1 --deep-operands 1 --literal-turns 1 --immediate-offsets 1 --cascade 1",
+    "--hot 1 --stride-bounds 1 --align-turns 1 --fuse-count 1 --deep-operands 1 --literal-turns 1 --immediate-offsets 1 --word-bounds 1 --static-entries 1 --read-schedule 1 --entry-cost 1 --keep-spills 1",
+    "--hot 1 --pin 1 --stride-bounds 1 --lanes 1 --lazy-mod 1 --align-turns 1 --fuse-count 1 --deep-operands 1 --literal-turns 1 --immediate-offsets 1 --cascade 1 --word-bounds 1 --static-entries 1 --read-schedule 1 --entry-cost 1 --keep-spills 1",
 ];
 
 const INLINE_LIMIT: usize = CODE_LIMIT - 512;
@@ -326,7 +329,8 @@ impl Project {
                             }
                         }
                         dev_built |= dev;
-                        if flags.ends_with("--cascade 1") {
+                        // A combined trial may add options after cascade.
+                        if flags.contains("--cascade 1") {
                             consider(&mut cascade, candidate);
                         } else {
                             consider(&mut best, candidate);

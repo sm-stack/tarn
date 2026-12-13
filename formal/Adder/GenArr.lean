@@ -312,6 +312,8 @@ def parseWhy (t : String) : Option Why :=
   | ["mulUp", x] => x.toNat?.map .mulUp
   | ["shrUp", x] => x.toNat?.map .shrUp
   | ["literal", a] => a.toNat?.map .literal
+  | ["maskVar", x, m] => do return .maskVar (← x.toNat?) (← m.toNat?)
+  | ["divUp", x] => x.toNat?.map .divUp
   | ["mask", x, m] => do return .mask (← x.toNat?) (← m.toNat?)
   | ["made", a, up] => do return .made (← a.toNat?) (up == "1")
   | ["long", a, b] => do return .long (← a.toNat?) (← b.toNat?)
@@ -356,6 +358,8 @@ def whyText : Why → String
   | .mulUp x => s!".mulUp {x}"
   | .shrUp x => s!".shrUp {x}"
   | .literal a => s!".literal {a}"
+  | .maskVar x m => s!".maskVar {x} {m}"
+  | .divUp x => s!".divUp {x}"
   | .mask x m => s!".mask {x} {m}"
   | .made a up => s!".made {a} {boolText up}"
   | .long a b => s!".long {a} {b}"
@@ -955,9 +959,29 @@ private def literalLength (μ : Nat) (c : Ctx) (k a : Nat) : Option Nat := do
   guard (scaledAlias c a b && lenIs μ c (.lit k) b)
   return b
 
+/-- Only the initial run of fixed allocations has known addresses.
+    A heap also has headers, so its payloads retain ordinary addressing. -/
+private def Job.fixedRegions (j : Job) : List (Nat × Nat × Nat) := Id.run do
+  if j.heap then return []
+  let mut base := j.lo
+  let mut regions := #[]
+  for node in j.k.nodes do
+    let .anew n _ := node | continue
+    let some (.num k) := nodeAt j.k.nodes n | break
+    if k ≥ 2^32 then break
+    regions := regions.push (base,n,k)
+    base := base + 32*k
+  return regions.toList
+
+private def directEntry (j : Job) (c : Ctx) (x d pc : Nat) : Option (Nat × Nat) := do
+  guard (j.lo ≤ d && (c.instr pc).any (fun (op,_) => op == .mload || op == .mstore))
+  let some (.num i) := c.node x | none
+  (indexed j.fixedRegions).findSome? fun ((base,_,k),r) =>
+    if i < k && d == base + 32*i then some (r,base) else none
+
 /-- Cut just after a literal index has been scaled. Its instruction
     consumed no witness, so the next word still names the index. -/
-def offsetCut (μ : Nat) (c : Ctx) (F : List (Nat × Nat)) (labels : List String) (total : Nat) :
+def offsetCut (j : Job) (μ : Nat) (c : Ctx) (F : List (Nat × Nat)) (labels : List String) (total : Nat) :
     Nat → Nat → CState → List Nat → Option Nat
   | 0, _, _, _ => none
   | n+1, i, s, w =>
@@ -986,16 +1010,17 @@ def offsetCut (μ : Nat) (c : Ctx) (F : List (Nat × Nat)) (labels : List String
         -- the ADD to a region base. Other zeroes can be scratch addresses.
         let zeroOff := label == some "the index an offset is 32 times" &&
           (c.instr t.pc).any (·.1 == .add) && s.tags.head?.any (fun b => (baseOf s.mem b).isSome)
-        if !spill t.pc && !later && (d > 0 || zeroOff) && d % 32 == 0 &&
+        if label == some "the index an offset is 32 times" && (directEntry j c x d t.pc).isSome then some (i+1)
+        else if !spill t.pc && !later && (d > 0 || zeroOff) && d % 32 == 0 &&
            ((label == some "the index an offset is 32 times" && isNum c x (d/32)) ||
             (label == some "the array a size in bytes is of" && (literalLength μ c (d/32) x).isSome)) then some (i+1)
-        else offsetCut μ c F labels total n (i+1) t u
+        else offsetCut j μ c F labels total n (i+1) t u
       | some (.shl, _), .lit 5 :: .lit k :: _, x :: _ =>
         let label := labels[total - w.length]?
         if (label == some "the index an offset is 32 times" && isNum c x k) ||
             (label == some "the array a size in bytes is of" && lenIs μ c (.lit k) x) then some (i+1)
-        else offsetCut μ c F labels total n (i+1) t u
-      | _, _, _ => offsetCut μ c F labels total n (i+1) t u
+        else offsetCut j μ c F labels total n (i+1) t u
+      | _, _, _ => offsetCut j μ c F labels total n (i+1) t u
     | _ => none
 
 /-- At a read witness, recover the two immediates (base and scratch)
@@ -2140,7 +2165,7 @@ def walk (j : Job) (v : View) (facts : Facts) : Nat → Nat → List Nat → Lis
         return ← walk j v facts fuel n w l t nn hn pre
       let limit := (lens.map (·.1)).getD limit
       let cut := if l.contains "the index a test of an index is of" || l.contains "the index an offset is 32 times" || l.contains "the array a size in bytes is of" then
-        offsetCut j.μ v.c ((j.givens v facts.pairs).map (·.1)) l w.length limit 0 s w else none
+        offsetCut j j.μ v.c ((j.givens v facts.pairs).map (·.1)) l w.length limit 0 s w else none
       if cut == some 0 then
         if l.head? == some "the index a test of an index is of" then
           let x :: a :: ws := w | throw "missing comparison witness"
@@ -2198,6 +2223,14 @@ def walk (j : Job) (v : View) (facts : Facts) : Nat → Nat → List Nat → Lis
             let next := { s' with tags := .size x :: ts }
             let (nameL,hL) ← lengthView j v lit next nn s!"(literalSize_ok {v.ok} size{i} h{i})"
             pure (next,nameL,hL,rest)
+          else if let some (r,base) := directEntry j v.c x d s'.pc then
+            let next := { s' with tags := .entry r x :: ts }
+            let nn ← addState next
+            let claim := fun b => s!"litEntryOk {v.name} {r} {b} {x} {name'} {nn}"
+            addCheck s!"entry{i}" (claim base)
+            addMutant "litEntryOk" "a different region base"
+              (fun _ => claim (base+32)) (fun _ => litEntryOk v.c r (base+32) x s' next)
+            pure (next,nn,s!"(litEntry_ok {v.ok} entry{i} h{i} (fixedBase{r} cd))",rest)
           else
             let next := { s' with tags := .off x :: ts }
             let nn ← addState next
@@ -3624,9 +3657,12 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
       else pure (after', nf, hf)
     let v' := {v' with prior := (arrive,nameA,hA) :: v'.prior}
     let restTerm := made ++ (← follow j v' facts e rest after' nf hf)
+    -- The body is elaborated before aentry_transfer supplies E. Fix the
+    -- enclosing frame now so a direct access can reduce (aenv E ..).base.
+    let frame := if turnTerm.contains "litEntry_ok" then s!" (E := entryFrame {hA})" else ""
     if bnds.isNone then
       return pre ++
-        s!"{ruleA} (Lb := loopsBelow μ cd lowBodies {b}) (B := lowB{b}) (X := {X}) {inner.ok} {qT}\n" ++
+        s!"{ruleA}{frame} (Lb := loopsBelow μ cd lowBodies {b}) (B := lowB{b}) (X := {X}) {inner.ok} {qT}\n" ++
         s!"  (reqs := {requirements reqs}) rfl rfl fork{i}\n  {extraArg}(fun r{i} σ{i} _ {extraHyp}t{i} go{i} stop{i} {failName} =>\n  {turnTerm})\n" ++
         s!"  step{i} _ _ _ (aentry_transfer {v.ok} {inner.ok} entry{i} {hA}){startArg}\n  (fun _ _ _ d{i} x{i} =>\n" ++
         s!"  have a{i} := {j.stepProof s!"{exitLemma} {v.ok} {inner.ok} ({turned}.trans d{i}){exitDone} exit{i} {hA} x{i}"};\n  {restTerm})\n" ++
@@ -3636,7 +3672,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
       | some _ => (if xorHead then "floop_stop_test" else "floop_stop_head", s!"guard{i} ", s!"g{i} gap{i} ",
           s!"  (gapEntry_sound {v.ok} {inner.ok} bz{i} {facts.proof} {v.ctrH} {v.hb} _)\n  (by simp only [List.length_map]; exact ⟨rfl, rfl⟩)\n")
     return pre ++
-      s!"{rule} (Lb := loopsBelow μ cd lowBodies {b}) (B := lowB{b}) (X := {X}) {inner.ok} {qT}\n" ++
+      s!"{rule}{frame} (Lb := loopsBelow μ cd lowBodies {b}) (B := lowB{b}) (X := {X}) {inner.ok} {qT}\n" ++
       s!"  (reqs := {requirements reqs}) rfl rfl {guardProof}fork{i}\n{first}  {extraArg}(fun r{i} σ{i} _ {extraHyp}{args}t{i} i{i} go{i} stop{i} {failName} =>\n  {turnTerm})\n" ++
       s!"  step{i} _ _ _ (aentry_transfer {v.ok} {inner.ok} entry{i} {hA}){startArg}\n" ++
       s!"  (entry_bounds {v.ok} {inner.ok} entryB{i} {facts.proof} {v.ctrH} {v.hb} _)\n{bz}  (fun _ _ _ d{i} x{i} xI{i} =>\n" ++
@@ -3805,7 +3841,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
 
 /-- The definitions of the check: the bytes, the kernel's nodes and
     bodies written out, the tries and the contexts. -/
-def defs (j : Job) (codeHex : String) (splitProof : Bool := false) : Except String String := do
+def defs (j : Job) (codeHex : String) (splitProof direct : Bool := false) : Except String String := do
   let k := j.k
   let codeText := String.ofList (codeHex.toList.filter Char.isAlphanum)
   let mut out := s!"/-- Bytecode length in bytes. -/\ndef codeLen : Nat := {j.code.length}\n\n" ++
@@ -3884,6 +3920,15 @@ def defs (j : Job) (codeHex : String) (splitProof : Bool := false) : Except Stri
     for (n, r) in indexed lens do
       out := out ++ s!"theorem cap{r} (cd : Call) : (env cd).cap {r} = den μ cd (sem cd) (env cd) lowNodes {n} := by\n" ++
         s!"  rw [den_laid]\n  show capOf{r} cd = _\n  unfold capOf{r}\n  rfl\n\n"
+  let fixed := if direct then j.fixedRegions else []
+  for ((base,_,_),r) in indexed fixed do
+    out := out ++ s!"theorem fixedBase{r} (cd : Call) : (env cd).base {r} = {base} := "
+    match r with
+    | 0 => out := out ++ "rfl\n\n"
+    | p+1 =>
+      let some (_,n,k) := fixed[p]? | throw "missing previous region"
+      out := out ++ s!"by\n  change (env cd).base {p} + 32 * (env cd).cap {p} = _\n" ++
+        s!"  rw [fixedBase{p}, cap{p}, den_num μ cd (sem cd) (env cd) lowNodes (r := {n}) (c := {k}) (by decide +kernel)]\n\n"
   out := out ++ s!"/-- What the kernel asks. -/\nabbrev reqs : List Req := {asksText k.requires}\n\n" ++
     "/-- What the kernel does, with its regions laid. -/\n" ++
     "abbrev goal (cd : Call) : Outcome := outcomeOf μ cd (sem cd) (env cd) lowNodes ctx.outs reqs\n\n"
@@ -4409,9 +4454,13 @@ def structured (k : Kernel.Compiled) (t : Target) (codeHex factsText planText lo
     return made ++ (← follow j j.top [] {} plan s name h)
   let (term, written) ← job.run {}
   let proofImports := if term.contains "adder_step%" || term.contains "sharedJoin " then ["Adder.GenArr"] else []
-  let mut out := header t (["Adder.ArrLoop", "Adder.RefineArr"] ++ proofImports ++ (if written.checks.contains "WordCopy.startsSmall" then ["Adder.Carried"] else []) ++ (if written.checks.contains "PrefixHash.check" then ["Adder.PrefixHash"] else []) ++ (if written.checks.contains "Select.run" then ["Adder.Select"] else []) ++ (if j.heap || written.checks.contains "WordCopy.entryOk" then ["Adder.HeapRegion"] else []) ++ (if written.checks.contains "Snapshot.run" then ["Adder.Snapshot"] else []) ++ (if j.hasCalls then ["Adder.Precompile"] else if j.hasSlices then ["Adder.Slice"] else if written.images.isEmpty then [] else ["Adder.Rom"])) ++ (rw?.map (·.defs)).getD "" ++ modulusDefs j.μ t.kernel ++ (← defs j codeHex splitProof)
+  let mut out := header t (["Adder.ArrLoop", "Adder.RefineArr"] ++ proofImports ++ (if written.checks.contains "WordCopy.startsSmall" then ["Adder.Carried"] else []) ++ (if written.checks.contains "PrefixHash.check" then ["Adder.PrefixHash"] else []) ++ (if written.checks.contains "Select.run" then ["Adder.Select"] else []) ++ (if j.heap || written.checks.contains "WordCopy.entryOk" then ["Adder.HeapRegion"] else []) ++ (if written.checks.contains "Snapshot.run" then ["Adder.Snapshot"] else []) ++ (if j.hasCalls then ["Adder.Precompile"] else if j.hasSlices then ["Adder.Slice"] else if written.images.isEmpty then [] else ["Adder.Rom"])) ++ (rw?.map (·.defs)).getD "" ++ modulusDefs j.μ t.kernel ++ (← defs j codeHex splitProof (term.contains "litEntry_ok"))
   unless graphOnly do
     out := out ++ "def s : CState := ⟨0, [], []⟩\n\n" ++ written.defs ++ written.checks
+    if term.contains "entryFrame " then
+      out := out ++ "abbrev entryFrame {cd : Call} {L : Loops} {e : Env} {g : List Node} {a : CState} {m : Machine}\n" ++
+        "    (_ : AState μ cd L e g a m) : Env :=\n" ++
+        "  { e with kept := savedWords a m, saved := capture (aden μ cd L e g) e.saved }\n\n"
     out := out ++ "/-- The code does what the kernel says, its regions laid. -/\n"
     out := out ++ "theorem run (cd : Call) : Runs cd ctx.code (goal cd) := by\n"
     out := out ++ "  show Reaches cd ctx.code ⟨0, [], fun _ => 0⟩ (goal cd)\n"

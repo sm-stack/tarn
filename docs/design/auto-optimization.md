@@ -291,3 +291,173 @@ only `propext` and `Quot.sound`. Runtime SHA-256 values are
 with `cargo test --release --test project -- --ignored --nocapture`.
 All 13 project fixtures passed. `make check` passed the six test
 directories and four examples, including the new mix verification.
+
+## Stage c-2 (P1)
+
+Against `af3eeb1`, the same two prepared-key calls saved **431,836 gas
+(11.02%) on v15** and **8,566 (0.375%) on v32**. Folding fixed addresses alone
+saved 304,878 gas on v15. The remaining gap between the
+two sources is 1,211,014 gas. The four example runtimes stayed byte-identical.
+
+### Measured builds
+
+Arrows run from c-1 to c-2. A single value means both builds matched.
+Gas is the revm sum across the configured calls. Copies includes pushes.
+Bytes include data. Build seconds include Lean export, search and pricing,
+with separate proof times below. Both sides used fresh project directories
+for ML-DSA and mix and a warm export for the other five. Times are single
+observations on a shared Mac with concurrent jobs.
+
+| Project | Gas | Copies | Memory | Control | Bytes | Build seconds |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| v15 | 3,919,597 → 3,487,761 | 2,094,436 → 1,843,266 | 248,337 → 244,123 | 92,524 | 10,001 → 9,507 | 193.77 → 295.00 |
+| v32 | 2,285,313 → 2,276,747 | 1,235,566 → 1,227,492 | 65,631 → 65,565 | 50,964 | 17,878 → 17,680 | 41.56 → 60.28 |
+| mix | 12,750 → 9,736 | 6,356 → 4,902 | 1,692 | 1,076 | 197 → 172 | 28.40 → 38.41 |
+| Arr.window | 218 → 195 | 117 → 103 | 18 | 0 | 61 → 54 | 0.69891 → 0.84745 |
+| Merkle.verify | 4,085 | 1,462 | 306 | 415 | 96 | 10.57 → 13.37 |
+| Calldata.sum | 694 | 345 | 6 | 175 | 73 | 0.94439 → 1.28 |
+| Math.mulDivPlain | 156 | 74 | 6 | 31 | 147 | 0.70666 → 0.85483 |
+| Exp64.pow | 6,487 | 2,720 | 6 | 1,891 | 4,701 | 6.86 → 7.80 |
+
+The seed and bad challenge cost 1,743,718 and 1,744,043 gas on v15,
+1,138,211 and 1,138,536 on v32. Each mix call cost 4,868 gas.
+
+### What changed
+
+* **Bounds.** `maskVar` bounds AND by either operand. For example,
+  `k + (k &&& (128 - width)) ≤ 2*k` puts the index below 256 when
+  `k < 128`. `divUp` bounds unsigned division by its dividend, including
+  division by zero. Lean checks the operator, operand identities and
+  graph order before admitting the fact.
+* **Addresses.** For a proven literal index in a fixed prefix of regions,
+  emit `PUSH(base + 32*k)` with `MLOAD` or `MSTORE`. The store still
+  consumes its value. A dynamic capacity ends the prefix. Heap payloads
+  and parameters with conflicting caller layouts keep ordinary addressing.
+  `litEntry_ok` requires the physical base equality proved from earlier
+  capacities. The subsequent memory step still checks the region and bound.
+* **Stack layout.** Schedule arithmetic with reads, including fused
+  literal loads. Writes, calls, hashes and implicit spill loads split runs.
+  Rematerialize cheap values across gaps of at least 12 instructions,
+  never loads. Selected hot segments of 49–512 operations get an extra
+  trial with a million work units. Loop alignment prices the incoming
+  shuffle once plus body cost times the literal count (otherwise eight).
+  It tries up to six deeper swaps, checking a 500,000-unit budget between
+  trials. Dominating spills can stay in the reserved window beside the
+  constant pool through tests and loop boundaries. Uses reload on demand.
+  Arm-local spills and overflow still return to the stack.
+
+### Selection and ablations
+
+The two new combinations compete with all earlier candidates on measured
+gas, then bytes. In the bounded search, trials 6 and 7 extend 4 and 5
+respectively. Trial 7 includes cascade. Times below are per candidate
+from the build trace. The smaller v15 Export-6 lost by 308,003 gas.
+
+| Trial | Gas | Bytes | Seconds |
+| --- | ---: | ---: | ---: |
+| v15 Export-6 | 3,795,764 | 9,097 | 23.57 |
+| v15 Export-7 | 3,795,770 | 9,098 | 24.17 |
+| v15 Planned-6 | 3,487,761 | 9,507 | 24.30 |
+| v15 Planned-7 | 3,487,767 | 9,508 | 25.56 |
+| v32 Export-6 | 2,276,859 | 17,770 | 8.96 |
+| v32 Export-7 | 2,276,747 | 17,680 | 9.44 |
+| mix Export-6 | 11,728 | 187 | 0.89 |
+| mix Export-7 | 11,728 | 187 | 0.89 |
+| mix Planned-6 | 9,736 | 172 | 1.04 |
+| mix Planned-7 | 9,736 | 172 | 1.07 |
+
+The following runs fix the c-1 winning graph and search settings.
+Each cell gives **gas / bytes / seconds** for one compiler invocation,
+excluding graph export and revm execution. “Both” enables bounds and
+static addressing. The three “Both +” rows each start from that pair.
+
+| Enabled | v15 Planned | v32 Export |
+| --- | ---: | ---: |
+| c-1 settings | 3,919,597 / 10,001 / 19.59 | 2,285,313 / 17,878 / 7.38 |
+| Bounds | 3,817,197 / 9,987 / 21.36 | 2,285,313 / 17,878 / 8.04 |
+| Static addresses | 3,614,719 / 9,554 / 20.05 | 2,284,189 / 17,698 / 8.12 |
+| Both | 3,512,319 / 9,540 / 20.33 | 2,284,189 / 17,698 / 7.91 |
+| Both + read scheduling | 3,487,947 / 9,513 / 21.80 | 2,276,765 / 17,682 / 8.34 |
+| Both + entry cost | 3,512,121 / 9,532 / 26.96 | 2,284,171 / 17,696 / 11.27 |
+| Both + parking | 3,512,319 / 9,540 / 22.29 | 2,284,189 / 17,698 / 10.52 |
+| All except parking | 3,487,761 / 9,507 / 24.51 | 2,276,747 / 17,680 / 9.48 |
+| All | 3,487,761 / 9,507 / 28.51 | 2,276,747 / 17,680 / 11.55 |
+
+Disabling parking reproduced both full runtimes byte for byte. Most of
+the remaining benefit came from scheduling across reads. The entry
+estimate saved another 186 gas on v15 and 18 on v32 over the read trial.
+
+### Verification and independent replay
+
+Both winners passed `adder verify` and `adder audit`, including kernel
+replay, two tamper checks each and byte equality with the supplied code.
+Only `propext` and `Quot.sound` appeared in the dependency reports.
+The proof runs preceded a spill helper extraction and a fix for
+recognizing cascade when more flags follow it. The final release
+reproduced the checked runtime, facts, plan, lowered graph, frames and
+rewrite byte for byte. The generated proofs use
+`litEntry_ok` 387 times on v15 and 71 times on v32. The four core files
+`Lang.lean`, `Plain.lean`, `Evm.lean` and `Check.lean` have zero diff.
+
+| Source | Modules | Verify s | Audit s | Runtime SHA-256 |
+| --- | ---: | ---: | ---: | --- |
+| v15 | 65 | 211.53 | 190.83 | `9780f697ac813c9e7d680fad6e984677d30930c49f38a6fa090a997b9fd0ed1d` |
+| v32 | 45 | 199.46 | 156.40 | `614bfa1ba40a4fb63866f7b4a675c6ca2394451bcb6aa3358d5492e5ff02d8bb` |
+
+All 3,163 decisions matched per revision and source. All 1,123 accepted
+calls were cheaper for each source. The independent f-3 replay includes
+the same address bridge as c-1. The theorem covers the prepared-key
+entry and excludes the bridge.
+
+| Source | Corpus gas c-1 → c-2 | Cheaper | Tied | Costlier |
+| --- | ---: | ---: | ---: | ---: |
+| v15 | 5,470,010,982 → 4,772,815,177 | 2,963 | 200 | 0 |
+| v32 | 3,127,789,456 → 3,118,081,560 | 2,504 | 659 | 0 |
+
+The Rust suite passed 199 tests. All 13 Lake smoke projects, six test
+directories and four examples passed. The selected mix and window
+runtimes also passed their region proofs.
+
+### Reproduction
+
+Use the c-1 input recipe above, including the same six-file hashes,
+manifests, selectors, calls and 200 runs. Build on each revision with
+the corresponding release binary. The private f-3 sources, vectors and
+driver stay outside the repository.
+
+```sh
+export LEAN_NUM_THREADS=2 CHECK_JOBS=2 CARGO_BUILD_JOBS=2
+cargo build --release --workspace
+export PATH="$PWD/target/release:$PATH"
+(cd "$project" && ADDER_BUILD_TRACE=1 adder build && adder profile)
+
+# For each ML-DSA winner, in an isolated f-3 replay directory
+(cd "$project" && adder verify && adder audit .adder/out/mldsa.hex)
+xxd -r -p "$project/.adder/out/mldsa.hex" > "$replay/vectors/deployed.bin"
+(cd "$replay" && /tmp/adder-dx/f3/direct adder > results.tsv)
+
+# On c-2
+make test
+cargo test --release --test project -- --ignored --nocapture
+make check
+```
+
+For a single ablation, run this Bash command in the project with
+`version=v15` or `version=v32`. Set `extra` to the flags for that row
+and `out` to a fresh directory name. Price both manifest cases with
+the selector followed by the concatenated 32-byte argument words in hex.
+
+```bash
+graph=Planned
+opts=(--hot-body 23 --hot-body 14 --hot-body 17)
+if [[ $version == v32 ]]; then
+  graph=Export
+  opts=(--hot-body 16 --hot-body 24 --hot-body 22 --pin 1 --lanes 1 --lazy-mod 1 --cascade 1)
+fi
+extra=(--word-bounds 1 --static-entries 1 --read-schedule 1 --entry-cost 1 --keep-spills 1)
+/usr/bin/time -p adder __candidate ".adder/$graph.graph" "$out" \
+  --runs 200 --turns 8 --hot 1 --stride-bounds 1 --align-turns 1 --fuse-count 1 \
+  --deep-operands 1 --literal-turns 1 --immediate-offsets 1 "${opts[@]}" \
+  --bounded-joins 1 --places 32 --shapes 0 --beam 3 --moves 3 --swap 6 --again 0 "${extra[@]}"
+evmrun call "$out/code.hex" "$calldata"
+```

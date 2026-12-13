@@ -97,7 +97,7 @@ impl Shared {
 
     /// Try the stop-only layout when enabled.
     pub fn with_stops(source: &FGraph, outputs: &[u32], bodies: &[Body], requires: &[(u32, Vec<u8>)], share: bool, fold: AtOnce, stops: bool) -> Result<Shared, String> {
-        Self::with_options(source, outputs, bodies, requires, share, fold, arrays::Options { stops, simplify: false, split_reads: true, stride_bounds: false, hot: false })
+        Self::with_options(source, outputs, bodies, requires, share, fold, arrays::Options { stops, simplify: false, split_reads: true, word_bounds: false, stride_bounds: false, hot: false })
     }
 
     pub fn with_options(source: &FGraph, outputs: &[u32], bodies: &[Body], requires: &[(u32, Vec<u8>)], share: bool, fold: AtOnce, options: arrays::Options) -> Result<Shared, String> {
@@ -215,6 +215,8 @@ impl Shared {
 pub struct Places {
     /// Lowered shifts carrying an Off (true) or Size (false) certificate.
     pub offsets: HashMap<u32, bool>,
+    /// Displacement from the array base for direct literal accesses.
+    pub entries: HashMap<u32, usize>,
     /// The lowered LT that can replace the count at this loop's head.
     pub guard: Option<u32>,
     pub node: Vec<u32>,
@@ -447,6 +449,14 @@ fn nodes(low: &Lowered, size: u32, numbers: &Numbers) -> (String, Vec<u32>) {
     (graph, node)
 }
 
+fn entries(shared: &Shared, unit: usize, low: &Lowered) -> HashMap<u32, usize> {
+    let Some(why) = shared.why.get(unit) else { return HashMap::new() };
+    low.origin.iter().enumerate().filter_map(|(i, f)| match why.get(f)? {
+        arrays::Why::Direct(d) => Some((i as u32, *d)),
+        _ => None,
+    }).collect()
+}
+
 fn offsets(shared: &Shared, unit: usize, low: &Lowered) -> HashMap<u32, bool> {
     let Some(why) = shared.why.get(unit) else { return HashMap::new() };
     low.origin.iter().enumerate().filter_map(|(i, f)| {
@@ -472,7 +482,7 @@ fn array_lines(shared: &Shared, unit: usize, to: &[u32], low: &Lowered, node: &[
             Some(arrays::Why::Inside(i, a)) => format!("inside {i} {a}"),
             Some(arrays::Why::Off(i)) => format!("off {i}"),
             Some(arrays::Why::Size(a)) => format!("size {a}"),
-            Some(arrays::Why::Plain) => "plain".to_string(),
+            Some(arrays::Why::Plain | arrays::Why::Direct(_)) => "plain".to_string(),
             Some(arrays::Why::Mask(v)) => format!("mask {v}"),
             Some(arrays::Why::Read(r)) => format!("read {r}"),
             Some(arrays::Why::Store(r)) => format!("store {r}"),
@@ -818,7 +828,7 @@ pub fn words(source: &FGraph, outputs: &[u32], bodies: &[Body], requires: &[(u32
         facts += &map_lines(kept);
     }
     shared.bounds.iter().for_each(|line| facts += &format!("{line}\n"));
-    Ok(Words { graph, facts, node: node.clone(), places: Places { offsets: offsets(shared, 0, low), guard: None, node, number: numbers.of.clone(), inner: inside }, notes, low: kept })
+    Ok(Words { graph, facts, node: node.clone(), places: Places { entries: entries(shared, 0, low), offsets: offsets(shared, 0, low), guard: None, node, number: numbers.of.clone(), inner: inside }, notes, low: kept })
 }
 
 /// A requirement in the graph text: its node, and the bytes it reverts with.
@@ -910,7 +920,7 @@ fn inner(low: &Lowered, numbers: &Numbers, bodies: &[Body], shared: &Shared, wri
             }
         }
         let guard = shared.guards.get(&number).and_then(|&lt| lp.body.at(lt));
-        out.push(Places { offsets: offsets(shared, number + 1, &lp.body), guard, node, number: numbers.inner[l].of.clone(), inner: deeper });
+        out.push(Places { entries: entries(shared, number + 1, &lp.body), offsets: offsets(shared, number + 1, &lp.body), guard, node, number: numbers.inner[l].of.clone(), inner: deeper });
     }
     Ok(out)
 }
