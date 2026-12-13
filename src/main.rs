@@ -84,6 +84,7 @@
 //! Re-export with adder.inlineFrames set to the resulting placement list.
 //! Budget is the estimated number of additional bytes for expansion.
 mod frame_plan;
+mod project;
 
 use adder::codegen;
 use adder::graph::{parse, parse_contract, Parsed};
@@ -962,6 +963,9 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
             eprintln!("hot layout exceeds EIP-170 ({} bytes)", code.len());
             std::process::exit(1);
         }
+        if share.save_cost {
+            std::fs::write(format!("{outdir}/{name}.cost"), built.hot_cost(opt).1.to_string()).expect("write");
+        }
         builds.push(Build { tag: "structured", file: name.to_string(), code, gas: built.gas, words: lowered.graph, facts: lowered.facts, low: lowered.low, guide: ("plan", built.plan.join("\n") + "\n"), model: built.model() });
     } else {
         for Copy { how, shared, .. } in &kernel.copies {
@@ -1109,6 +1113,7 @@ fn compile_yul(input: &str, out: &str) {
 /// Which copies of a kernel are lowered.
 #[derive(Clone, Copy)]
 struct Copies {
+    save_cost: bool,
     algebra: adder::simplify::Algebra,
     stride_bounds: bool,
     hot: bool,
@@ -1162,6 +1167,7 @@ fn sharing(args: &[String]) -> Copies {
     let off = |name: &str| args.chunks(2).any(|pair| pair[0] == name && pair[1] == "0");
     let on = |name: &str| flag(args, name).is_some_and(|x| x != "0");
     Copies {
+        save_cost: false,
         algebra: adder::simplify::Algebra { lanes: on("--lanes"), lazy_mod: on("--lazy-mod") },
         stride_bounds: on("--stride-bounds"),
         hot: on("--hot"),
@@ -1235,6 +1241,8 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     let count = |i: usize| args[i].parse::<usize>().expect("count");
     match args.get(1).map(String::as_str) {
+        Some("init" | "build" | "test" | "verify" | "--help" | "-h") => project::run(&args[1..]),
+        Some("__candidate") if args.len() >= 4 => lean(&args[2], &args[3], "code", &options(&args[4..]), Copies { save_cost: true, ..sharing(&args[4..]) }, None, "called", &[], None),
         Some("frame-plan") => {
             let opt = options(&args[5..]);
             assert!(opt.hot, "frame planning requires --hot 1");
@@ -1250,7 +1258,7 @@ fn main() {
         Some("yul") => compile_yul(&args[2], &args[3]),
         Some("opcodes") => print!("{}", pack::opcodes()),
         Some("pack") => pack_code(&args[2], &args[3], &args[4], &args[5], &args[6], &args[7], &args[8..]),
-        _ => eprintln!("usage: adder lean|evm|fragment|mutants|inject|inline|yul|pack|opcodes ...; see the top of src/main.rs"),
+        _ => eprintln!("usage: adder init|build|test|verify|lean|evm|fragment|mutants|inject|inline|yul|pack|opcodes ...; see the top of src/main.rs"),
     }
 }
 

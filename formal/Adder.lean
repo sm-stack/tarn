@@ -33,5 +33,8 @@ import Adder.RegionTest
 import Adder.FactsTest
 import Adder.RefineArrTest
 import Adder.GenArr
+import Adder.CountedReturn
 import Adder.PrecompileTest
 import Adder.AlgebraTest
+import Adder.Prelude
+import Adder.PreludeTest
