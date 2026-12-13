@@ -104,7 +104,45 @@ fn unreduced(g: &FGraph, x: u32, m: u32) -> u32 {
     }
 }
 
-fn step(g: &mut FGraph, seen: &[U256], node: FNode, index: bool, unpack: bool) -> Option<u32> {
+/// Numeric upper endpoint, inclusive. Unknown graph parameters need not
+/// even be words in the local refinement theorem. Match its finite fuel.
+fn upper(g: &FGraph, x: u32, fuel: usize) -> Option<U256> {
+    let next = fuel.checked_sub(1)?;
+    let at = |a| upper(g, a, next);
+    match g.nodes[x as usize] {
+        Num(n) => Some(n),
+        Word(_) | Read(_) | ALen(_) => Some(U256::MAX),
+        And(a, b) => literal(g, b).or_else(|| literal(g, a)),
+        ShrBy(s, a) => Some(at(a)? >> shift(g, s)?),
+        WMod(_, m) | WAddMod(_, _, m) | WMulMod(_, _, m) => Some(literal(g, m)?.saturating_sub(U256::ONE)),
+        WAdd(a, b) => at(a)?.checked_add(at(b)?),
+        WMul(a, b) => at(a)?.checked_mul(at(b)?),
+        _ => None,
+    }
+}
+
+/// Erase a reduction only at a use that reduces by the same modulus.
+/// The original residue remains available at every other use.
+fn lazy_arg(g: &mut FGraph, x: u32, m: u32) -> u32 {
+    let raw = match g.nodes[x as usize] {
+        WAddMod(a, b, n) if n == m => WAdd(a, b),
+        WMulMod(a, b, n) if n == m => WMul(a, b),
+        _ => return unreduced(g, x, m),
+    };
+    let (WAdd(a, b) | WMul(a, b)) = raw else { unreachable!() };
+    let fits = upper(g, a, 12).zip(upper(g, b, 12)).and_then(|(i, j)| {
+        if matches!(raw, WAdd(..)) { i.checked_add(j) } else { i.checked_mul(j) }
+    });
+    if fits.is_some() { g.node(raw) } else { x }
+}
+
+#[derive(Clone, Copy, Default)]
+pub struct Algebra {
+    pub lanes: bool,
+    pub lazy_mod: bool,
+}
+
+fn step(g: &mut FGraph, seen: &[U256], node: FNode, index: bool, unpack: bool, algebra: Algebra) -> Option<u32> {
     let is = |x, n: u32| literal(g, x) == Some(U256::from(n));
     match node {
         // Expose a length test before the alternative which needs it.
@@ -158,15 +196,24 @@ fn step(g: &mut FGraph, seen: &[U256], node: FNode, index: bool, unpack: bool) -
         ShrBy(s, x) if unpack => slice(g, seen, x, shift(g, s)?, U256::MAX),
         And(a, b) if unpack => {
             let (x, m) = if let Some(m) = literal(g, b) { (a, m) } else { (b, literal(g, a)?) };
-            if (seen[x as usize] & !m).is_zero() { Some(x) } else { slice(g, seen, x, 0, m) }
+            if (seen[x as usize] & !m).is_zero() || (algebra.lanes && upper(g, x, 12)
+                .is_some_and(|n| m.trailing_ones() >= n.bit_len().max(1))) {
+                Some(x)
+            } else { slice(g, seen, x, 0, m) }
         }
+        WMod(x, m) if algebra.lazy_mod && upper(g, x, 12).zip(literal(g, m)).is_some_and(|(a,n)| a < n) => Some(x),
         WMod(x, m) => match g.nodes[x as usize] {
             WMod(_, n) | WAddMod(_, _, n) | WMulMod(_, _, n) if n == m => Some(x),
             _ => None,
         },
         WAddMod(x, y, m) | WMulMod(x, y, m) => {
-            let (a, b) = (unreduced(g, x, m), unreduced(g, y, m));
             let mul = matches!(node, WMulMod(..));
+            // Multiplication by one already has a single MOD witness.
+            let unit = mul && (is(unreduced(g, x, m), 1) || is(unreduced(g, y, m), 1));
+            let (a, b) = if algebra.lazy_mod && !unit {
+                (lazy_arg(g, x, m), lazy_arg(g, y, m))
+            } else { (unreduced(g, x, m), unreduced(g, y, m)) };
+            let is = |x, n: u32| literal(g, x) == Some(U256::from(n));
             let next = if mul && (is(a, 1) || is(b, 1)) {
                 WMod(if is(a, 1) { b } else { a }, m)
             } else if mul { WMulMod(a, b, m) } else { WAddMod(a, b, m) };
@@ -281,7 +328,7 @@ fn select_store(g: &mut FGraph, c: u32, x: u32, y: u32) -> Option<u32> {
     Some(g.node(ASet(base, i, value)))
 }
 
-fn unit(source: &mut FGraph, roots: &[u32], unpack: bool, forward: bool, writes: &[Vec<bool>]) -> Vec<u32> {
+fn unit(source: &mut FGraph, roots: &[u32], unpack: bool, forward: bool, writes: &[Vec<bool>], algebra: Algebra) -> Vec<u32> {
     let mut index = vec![false; source.nodes.len()];
     for (id, &node) in source.nodes.iter().enumerate().rev() {
         match node {
@@ -358,7 +405,7 @@ fn unit(source: &mut FGraph, roots: &[u32], unpack: bool, forward: bool, writes:
             },
             _ => None,
         };
-        let next = version.or(forwarded).or_else(|| step(&mut g, &seen, mapped, index, unpack));
+        let next = version.or(forwarded).or_else(|| step(&mut g, &seen, mapped, index, unpack, algebra));
         changed |= next.is_some();
         to.push(next.unwrap_or_else(|| g.node(mapped)));
         while seen.len() < g.nodes.len() {
@@ -373,8 +420,8 @@ fn unit(source: &mut FGraph, roots: &[u32], unpack: bool, forward: bool, writes:
         }
     }
     for (l, k, copy) in detached { g.loops[l].ainit[k] = copy; }
-    if unpack && source.has_arrays() && crowded(&g, roots.iter().map(|&r| to[r as usize])) {
-        return unit(source, roots, false, forward, writes);
+    if unpack && !algebra.lanes && source.has_arrays() && crowded(&g, roots.iter().map(|&r| to[r as usize])) {
+        return unit(source, roots, false, forward, writes, algebra);
     }
     *source = g;
     to
@@ -464,21 +511,21 @@ pub fn rewrite(source: &mut Parsed) -> String {
 }
 
 pub fn rewrite_with(source: &mut Parsed, forward: bool) -> String {
-    rewrite_inner(source, forward, false)
+    rewrite_inner(source, forward, false, Algebra::default())
 }
 
 /// Retry a rejected layout with independent arguments for destructive calls.
 pub fn detach(source: &mut Parsed) -> String {
-    rewrite_inner(source, false, true)
+    rewrite_inner(source, false, true, Algebra::default())
 }
 
-fn rewrite_inner(source: &mut Parsed, forward: bool, detach: bool) -> String {
+pub fn rewrite_inner(source: &mut Parsed, forward: bool, detach: bool, algebra: Algebra) -> String {
     let mut changed = false;
     let mut witness = String::new();
     let writes = if detach { crate::arrays::writes(&source.bodies) } else { Vec::new() };
     let mut run = |id, g: &mut FGraph, roots: Vec<u32>| {
         let old = g.nodes.clone();
-        let to = unit(g, &roots, true, forward, &writes);
+        let to = unit(g, &roots, true, forward, &writes, algebra);
         changed |= g.nodes != old || to.iter().enumerate().any(|(i, &x)| x as usize != i);
         let ids = to.iter().map(u32::to_string).collect::<Vec<_>>().join(" ");
         witness += &format!("MAP {id} {ids}\n{}\n", g.to_text(&[]).trim_end());
@@ -623,9 +670,13 @@ mod tests {
 
     // Compare every intermediate, including nodes no end still reads.
     fn checked(text: &str) -> (FGraph, Vec<u32>) {
+        checked_with(text, Algebra::default())
+    }
+
+    fn checked_with(text: &str, algebra: Algebra) -> (FGraph, Vec<u32>) {
         let mut p = parse(text);
         let before = p.graph.clone();
-        let to = unit(&mut p.graph, &p.outputs, true, false, &[]);
+        let to = unit(&mut p.graph, &p.outputs, true, false, &[], algebra);
         for x in [U256::ZERO, U256::ONE, U256::MAX, U256::from(0x1234)] {
             for y in [U256::MAX, U256::from(0xabcd), U256::ZERO] {
                 for m in [U256::ZERO, U256::ONE, U256::from(13), U256::MAX] {
@@ -656,6 +707,31 @@ mod tests {
         assert_eq!(t[9], t[10]);
         assert_eq!(g.nodes[t[9] as usize], ShlBy(t[2], t[0]));
         assert_eq!(g.nodes[t[14] as usize], WSub(t[2], t[11]));
+    }
+
+    #[test]
+    fn delay_uses_a_proved_endpoint_and_keeps_observed_residues() {
+        let text = "W 0\nW 32\nU ff\nD 0 2\nD 1 2\nU 61\nwmulmod 3 4 5\nwmulmod 4 4 5\nwaddmod 6 7 5\nwaddmod 8 6 5\nwaddmod 6 7 2\nwmulmod 0 1 5\nwaddmod 11 6 5\nO 6 9 10 12\n";
+        let (g, t) = checked_with(text, Algebra { lazy_mod: true, lanes: false });
+        let at = |i: usize| g.nodes[t[i] as usize];
+        assert_eq!(at(6), WMulMod(t[3], t[4], t[5]));
+        let WAddMod(a, b, _) = at(8) else { panic!() };
+        assert_eq!(g.nodes[a as usize], WMul(t[3], t[4]));
+        assert_eq!(g.nodes[b as usize], WMul(t[4], t[4]));
+        let WAddMod(sum, _, _) = at(9) else { panic!() };
+        assert_eq!(g.nodes[sum as usize], WAdd(a, b));
+        assert_eq!(at(10), WAddMod(t[6], t[7], t[2]));
+        assert_eq!(at(12), WAddMod(t[11], a, t[5]));
+    }
+
+    #[test]
+    fn mask_and_modulus_require_different_strict_endpoints() {
+        let text = "W 0\nW 32\nU 7f\nU ff\nU fe\nD 0 2\nD 1 2\nwadd 5 6\nD 7 3\nwmod 7 3\nwmod 7 4\nD 7 2\nO 8 9 10 11\n";
+        let (_, t) = checked_with(text, Algebra { lazy_mod: true, lanes: true });
+        assert_eq!(t[7], t[8]);
+        assert_eq!(t[7], t[9]);
+        assert_ne!(t[7], t[10]);
+        assert_ne!(t[7], t[11]);
     }
 
     #[test]

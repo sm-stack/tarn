@@ -34,3 +34,4 @@ import Adder.FactsTest
 import Adder.RefineArrTest
 import Adder.GenArr
 import Adder.PrecompileTest
+import Adder.AlgebraTest

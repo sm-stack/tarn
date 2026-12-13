@@ -514,6 +514,31 @@ structure ForkBlock where
   output : CState
   lemmaName : Lean.Name
 
+/-- Cut a two-clamp packed slice at the first instruction after KECCAK.
+    Count decoded instructions, including the packing loop just once.
+    This permits PUSH widths, stack schedules and the hash suffix to
+    change without reusing a stale segment count. The caller supplies
+    the proof of the clamps, scratch frame and exact stack transition. -/
+def ForkBlock.packed (c : Ctx) (unit condition joinPC witnesses : Nat)
+    (input output : CState) (lemmaName : Lean.Name) : Except String ForkBlock := do
+  unless input.pc < joinPC && joinPC < output.pc && output.pc ≤ c.stop &&
+      c.dest joinPC do throw "bad packed slice join"
+  let mut pc := joinPC
+  for count in [:output.pc - joinPC] do
+    let some (op, width) := c.instr pc | throw "missing instruction in packed slice"
+    if let some (.push w, _) := c.instr (pc+18) then
+      if PackLow.check c pc w then
+        for suffix in [PackLow.lightFinish, PackLow.finish] do
+          if Rom.trace c suffix (pc+38) == some output.pc then
+            let body := PackLow.setup pc ++ [.jump] ++ PackLow.row w ++ PackLow.test pc ++
+              [.jumpi,.pop,.pop,.pop]
+            -- The straight suffix starts at the joining JUMPDEST.
+            return ⟨unit,condition,0,0,1,count + body.length + suffix.length,
+              witnesses,input,output,lemmaName⟩
+    if op == .keccak then break
+    pc := pc + width
+  throw "no checked packed hash at this cut"
+
 def ForkBlock.resume (block : ForkBlock) (rest : Plan) : Except String Plan := do
   let mut next := rest
   for _ in [:block.moreForks] do

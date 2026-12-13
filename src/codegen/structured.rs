@@ -1005,6 +1005,42 @@ pub(super) fn restore_order(stack: &[u32], target: &[u32]) -> Option<(Vec<u32>, 
     Some((stack, 3 * bytes.len() as u32, bytes))
 }
 
+/// Name the largest repeated literal in one straight stretch. The extra
+/// scheduler value has no graph witness: PUSH and DUP both produce the
+/// same literal tag. Keep the ordinary schedule as a fallback, including
+/// when the pin would survive the stretch or create a new spill.
+fn pinned(ops: &[Op], id: u32) -> Option<(Vec<Op>, u32)> {
+    let mut counts = BTreeMap::<U256, u32>::new();
+    for op in ops {
+        for &v in &op.req {
+            if v & IMM == 0 { continue; }
+            let i = (v ^ IMM) as usize;
+            if op.places.get(i).copied().flatten().is_some() { continue; }
+            let n = op.imms[i];
+            if n.bit_len() > 56 { *counts.entry(n).or_default() += 1; }
+        }
+    }
+    let (value, uses) = counts.into_iter().filter(|&(_, count)| count >= 2)
+        .max_by_key(|(n, count)| n.bit_len() * (*count - 1) as usize)?;
+    let mut result = Vec::with_capacity(ops.len() + 1);
+    let mut first = true;
+    for mut op in ops.iter().cloned() {
+        for v in &mut op.req {
+            if *v & IMM == 0 { continue; }
+            let i = (*v ^ IMM) as usize;
+            if op.places.get(i).copied().flatten().is_some() || op.imms[i] != value { continue; }
+            if first {
+                result.push(Op { req: vec![], imms: vec![], commutes: false, result: Some(id),
+                    tail: push_bytes(value), gas: 3, wit: None, places: vec![], more: vec![], call: None });
+                first = false;
+            }
+            *v = id;
+        }
+        result.push(op);
+    }
+    Some((result, uses))
+}
+
 fn instructions(bytes: &[u8]) -> usize {
     let (mut at, mut count) = (0, 0);
     while at < bytes.len() {
@@ -1349,8 +1385,22 @@ impl<'a> Emitter<'a> {
                     }
                 }
             }
+            if opt.pin && start.mem.is_empty() && ops.len() <= 192 {
+                let id = need.len() as u32;
+                if let Some((trial, uses)) = pinned(ops, id) {
+                    let mut counts = need.clone();
+                    counts.push(uses);
+                    let search = Options { places: 0, pressure: false, ..*opt };
+                    if let Ok(states) = run_with(&trial, vec![start.clone()], &mut counts, self.p, &search, tidy) {
+                        candidates.extend(states.into_iter().filter(|s| s.mem.is_empty() && !s.stack.contains(&id)));
+                    }
+                }
+            }
             let mut beam = run_with(ops, vec![start], need, self.p, opt, tidy)?;
             beam.extend(candidates);
+            if opt.pin {
+                beam.sort_by_cached_key(|s| (s.cost, s.chunks().iter().map(|c| c.0.len()).sum::<usize>()));
+            }
             beam
         };
         if opt.places > 0 && (self.local || !self.low.loops.is_empty()) {
@@ -5478,6 +5528,27 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pin_reuses_only_immediate_operands_and_preserves_witnesses() {
+        let wide = U256::from(u64::MAX);
+        let op = Op {
+            req: vec![IMM, 0, IMM | 1], imms: vec![wide, wide], commutes: false,
+            result: Some(1), tail: vec![0x08], gas: 8, wit: Some(5),
+            places: vec![None, Some(32)], more: vec![], call: None,
+        };
+        assert!(pinned(std::slice::from_ref(&op), 3).is_none());
+        let (trial, count) = pinned(&[op.clone(), op], 3).unwrap();
+        assert_eq!(count, 2);
+        assert_eq!(trial.len(), 3);
+        assert_eq!(trial[0].tail, push_bytes(wide));
+        assert_eq!(trial[0].result, Some(3));
+        assert_eq!(trial[0].wit, None);
+        for use_op in &trial[1..] {
+            assert_eq!(use_op.req, [3, 0, IMM | 1]);
+            assert_eq!(use_op.wit, Some(5));
+        }
+    }
 
     #[test]
     fn hot_prices_extra_nested_trips_and_respects_the_runtime_limit() {

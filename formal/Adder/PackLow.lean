@@ -166,9 +166,45 @@ private theorem slice (m : Mem) (p : Nat) (xs : List Nat) (a n : Nat) :
       exact ih _ _ _ h.2
 
 def finish : List Instr := [.swap 6,.pop,.swap 1,.swap 5,.keccak]
-def hashCheck (c : Ctx) (pc w r a i n : Nat) : Bool :=
-  check c pc w && decide (Rom.trace c finish (pc+38) = some (pc+43) ∧
+def packedCheck (tail : List Instr) (bytes : Nat) (c : Ctx) (pc w r a i n : Nat) : Bool :=
+  check c pc w && decide (Rom.trace c tail (pc+38) = some (pc+bytes) ∧
     c.node r = some (.hashOf [.arr a i n w]) ∧ a < r ∧ i < r ∧ n < r)
+
+def hashCheck := packedCheck finish 43
+
+/-- The short suffix drops a temporary without rotating saved values. -/
+def lightFinish : List Instr := [.swap 2,.pop,.swap 1,.keccak]
+def lightCheck := packedCheck lightFinish 42
+
+private theorem packedBack (tail : List Instr) (bytes : Nat) {μ : Nat} {env : Env} {L : Loops}
+    (hc : CtxOk g c) (hq : Back cd c.code Q) {pc w r a i n : Nat}
+    (ok : packedCheck tail bytes c pc w r a i n = true)
+    (p d : Nat) (s : List Nat) (m : Mem) :
+    let xs := aden μ cd L env g a
+    let start := den μ cd L env g i
+    let count := den μ cd L env g n
+    let used := min count (xs.length-start)
+    let src := p + 32*min start xs.length
+    readWords m p xs.length = xs →
+    p+32*xs.length ≤ d → d+w*used+32 < W →
+    (∀ u : Mem, cd.chain.hash (bytesAt u d (w*used)) % W = den μ cd L env g r →
+      Rom.trace c tail (pc+38) = some (pc+bytes) →
+      (∀ k, k < d ∨ d+w*used+32 ≤ k → u k = m k) →
+      Q ⟨pc+38,d::w*used::s,u⟩) →
+    Q ⟨pc,w*used::src::d::w*used::s,m⟩ := by
+  intro xs start count used src read apart room cont
+  simp only [packedCheck,Bool.and_eq_true,decide_eq_true_eq] at ok
+  obtain ⟨ok,last,node,ha,hi,hn⟩ := ok
+  have short : w ≤ 32 := Nat.le_of_lt (of_decide_eq_true ok).2.1
+  have clear : src + 32*used ≤ d := by unfold src used; omega
+  apply back hc hq ok used src d _ m (by omega) (by omega)
+  let u := pack w used src d m
+  let l := w*used
+  have val : cd.chain.hash (bytesAt u d l) % W = den μ cd L env g r := by
+    rw [packed _ _ _ _ _ short clear, slice m p xs start count read,
+      den_eq μ cd L env g r _ (ctx_node hc node) ⟨⟨ha,hi,hn⟩,trivial⟩]
+    simp [evalNode,partBytes,den,aden,xs,start,count]
+  exact cont u val last (fun _ h => outside _ _ _ _ _ h)
 
 theorem hashBack {μ : Nat} {env : Env} {L : Loops}
     (hc : CtxOk g c) (hq : Back cd c.code Q) {pc w r a i n : Nat}
@@ -185,17 +221,9 @@ theorem hashBack {μ : Nat} {env : Env} {L : Loops}
       Q ⟨pc+43,den μ cd L env g r::x::y::z::b::s,u⟩) →
     Q ⟨pc,w*used::src::d::w*used::b::x::y::z::t::s,m⟩ := by
   intro xs start count used src read apart room cont
-  simp only [hashCheck,Bool.and_eq_true,decide_eq_true_eq] at ok
-  obtain ⟨ok,last,node,ha,hi,hn⟩ := ok
-  have short : w ≤ 32 := Nat.le_of_lt (of_decide_eq_true ok).2.1
-  have clear : src + 32*used ≤ d := by unfold src used; omega
-  apply back hc hq ok used src d _ m (by omega) (by omega)
-  let u := pack w used src d m
+  apply packedBack finish 43 hc hq ok p d _ m read apart room
+  intro u val last outsideScratch
   let l := w*used
-  have val : cd.chain.hash (bytesAt u d l) % W = den μ cd L env g r := by
-    rw [packed _ _ _ _ _ short clear, slice m p xs start count read,
-      den_eq μ cd L env g r _ (ctx_node hc node) ⟨⟨ha,hi,hn⟩,trivial⟩]
-    simp [evalNode,partBytes,den,aden,xs,start,count]
   have fin : Rom.Block cd c.code finish (d::l::b::x::y::z::t::s) u
       (cd.chain.hash (bytesAt u d l) % W::x::y::z::b::s) u :=
     .cons (t := t::l::b::x::y::z::d::s) (n := u) (fun _ _ => rfl) <|
@@ -204,8 +232,35 @@ theorem hashBack {μ : Nat} {env : Env} {L : Loops}
     .cons (t := d::l::x::y::z::b::s) (n := u) (fun _ _ => rfl) <|
     .cons (fun _ _ => rfl) .nil
   rw [val] at fin
-  exact fin.back hc hq last (cont u (fun _ h => outside _ _ _ _ _ h))
+  exact fin.back hc hq last (cont u outsideScratch)
 
+
+theorem lightBack {μ : Nat} {env : Env} {L : Loops}
+    (hc : CtxOk g c) (hq : Back cd c.code Q) {pc w r a i n : Nat}
+    (ok : lightCheck c pc w r a i n = true)
+    (p d t : Nat) (s : List Nat) (m : Mem) :
+    let xs := aden μ cd L env g a
+    let start := den μ cd L env g i
+    let count := den μ cd L env g n
+    let used := min count (xs.length-start)
+    let src := p + 32*min start xs.length
+    readWords m p xs.length = xs →
+    p+32*xs.length ≤ d → d+w*used+32 < W →
+    (∀ u : Mem, (∀ k, k < d ∨ d+w*used+32 ≤ k → u k = m k) →
+      Q ⟨pc+42,den μ cd L env g r::s,u⟩) →
+    Q ⟨pc,w*used::src::d::w*used::t::s,m⟩ := by
+  intro xs start count used src read apart room cont
+  apply packedBack lightFinish 42 hc hq ok p d _ m read apart room
+  intro u val last outsideScratch
+  let l := w*used
+  have fin : Rom.Block cd c.code lightFinish (d::l::t::s) u
+      (cd.chain.hash (bytesAt u d l) % W::s) u :=
+    .cons (t := t::l::d::s) (n := u) (fun _ _ => rfl) <|
+    .cons (t := l::d::s) (n := u) (fun _ _ => rfl) <|
+    .cons (t := d::l::s) (n := u) (fun _ _ => rfl) <|
+    .cons (fun _ _ => rfl) .nil
+  rw [val] at fin
+  exact fin.back hc hq last (cont u outsideScratch)
 
 /-- Retain the old tags outside the spill window. Reintroduce the
     parked words only with proofs of their final loads. -/

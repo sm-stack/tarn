@@ -389,6 +389,169 @@ def isOp (c : Ctx) (w : Nat) (o : Op) (xs : List Nat) := decide (get c w = some 
 theorem Values.eqOp (h : Values c r v) {w o xs} (e : isOp c w o xs = true) :
     v w = o.eval (xs.map v) := h.op (of_decide_eq_true e)
 
+/-- Inclusive numeric bounds for delayed reduction. A parameter can denote
+    an arbitrary natural. Only explicit operations and word facts bound it.
+    Refuse a wrapped upper endpoint, even if its residue would be small. -/
+def upper (c : Ctx) : Nat → Nat → Option Nat
+  | 0, _ => none
+  | f+1, i =>
+    match get c i with
+    | some (.op .add [a,b]) => do
+      let n := (← upper c f a) + (← upper c f b)
+      if n < W then some n else none
+    | some (.op .mul [a,b]) => do
+      let n := (← upper c f a) * (← upper c f b)
+      if n < W then some n else none
+    | some (.op .shr [s,a]) => do
+      let k ← lit c s
+      if k < 256 then some ((← upper c f a) / 2^k) else none
+    | some (.op .mod [_,m]) | some (.op .addmod [_,_,m]) | some (.op .mulmod [_,_,m]) =>
+      (lit c m).map (· - 1)
+    | _ => bits c 2 i
+
+private theorem residue_le (x m : Nat) : (if m = 0 then 0 else x % m) ≤ m-1 := by
+  split
+  · exact Nat.zero_le _
+  · have := Nat.mod_lt x (y := m) (by omega); omega
+
+theorem upper_ok (h : Values c r v) : ∀ f i n, upper c f i = some n → v i ≤ n
+  | 0, _, _, e => by cases e
+  | f+1, i, n, e => by
+    simp only [upper] at e
+    split at e
+    · rename_i a b hi
+      obtain ⟨x,hx,he⟩ := Option.bind_eq_some_iff.mp e
+      obtain ⟨y,hy,he⟩ := Option.bind_eq_some_iff.mp he
+      split at he <;> cases he
+      rw [h.op hi]
+      exact Nat.le_trans (Nat.mod_le _ _) (Nat.add_le_add (upper_ok h f a x hx) (upper_ok h f b y hy))
+    · rename_i a b hi
+      obtain ⟨x,hx,he⟩ := Option.bind_eq_some_iff.mp e
+      obtain ⟨y,hy,he⟩ := Option.bind_eq_some_iff.mp he
+      split at he <;> cases he
+      rw [h.op hi]
+      exact Nat.le_trans (Nat.mod_le _ _) (Nat.mul_le_mul (upper_ok h f a x hx) (upper_ok h f b y hy))
+    · rename_i s a hi
+      obtain ⟨k,hk,he⟩ := Option.bind_eq_some_iff.mp e
+      split at he
+      · obtain ⟨x,hx,he⟩ := Option.bind_eq_some_iff.mp he
+        cases he
+        rw [h.op hi]
+        simp only [List.map, Op.eval, h.litEq hk, if_pos (by assumption : k < 256)]
+        exact Nat.div_le_div_right (upper_ok h f a x hx)
+      · cases he
+    · rename_i a m hi
+      obtain ⟨k,hk,rfl⟩ := Option.map_eq_some_iff.mp e
+      rw [h.op hi, ← h.litEq hk]; exact residue_le (v a) _
+    · rename_i a b m hi
+      obtain ⟨k,hk,rfl⟩ := Option.map_eq_some_iff.mp e
+      rw [h.op hi, ← h.litEq hk]; exact residue_le (v a + v b) _
+    · rename_i a b m hi
+      obtain ⟨k,hk,rfl⟩ := Option.map_eq_some_iff.mp e
+      rw [h.op hi, ← h.litEq hk]; exact residue_le (v a * v b) _
+    · exact Nat.le_of_testBit (bits_ok h 2 i n e)
+
+/-- A sum or product of bounded words may be narrower than the word
+    mask. Test all bits up through the inclusive numeric endpoint. -/
+def narrow (c : Ctx) (w x m : Nat) : Bool :=
+  w == x && match upper c 12 x with
+    | some n => (mask (n.log2 + 1) &&& m) == mask (n.log2 + 1)
+    | none => false
+
+theorem narrow_ok (h : Values c r v) {w x m} (e : narrow c w x m = true) :
+    v w = v x &&& m := by
+  simp only [narrow, Bool.and_eq_true, beq_iff_eq] at e
+  obtain ⟨rfl,e⟩ := e
+  split at e
+  · rename_i n hn
+    have bound := low (Nat.lt_of_le_of_lt (upper_ok h 12 _ n hn) Nat.lt_log2_self)
+    apply Nat.eq_of_testBit_eq
+    intro i
+    rw [Nat.testBit_and]
+    cases hi : (v _).testBit i with
+    | false => rfl
+    | true =>
+      have t := congrArg (fun a : Nat => a.testBit i) (eq_of_beq e)
+      simp only [Nat.testBit_and, bound i hi, Bool.true_and] at t
+      exact t.symm
+  · cases e
+
+def belowMod (c : Ctx) (x m : Nat) : Bool :=
+  match upper c 12 x, lit c m with
+  | some a, some n => decide (a < n)
+  | _, _ => false
+
+theorem belowMod_ok (h : Values c r v) {x m} (e : belowMod c x m = true) :
+    Op.mod.eval [v x, v m] = v x := by
+  unfold belowMod at e
+  split at e
+  · rename_i a n ha hn
+    have lt := Nat.lt_of_le_of_lt (upper_ok h 12 x a ha) (of_decide_eq_true e)
+    simp [Op.eval, h.litEq hn, Nat.ne_of_gt (Nat.lt_of_le_of_lt (Nat.zero_le _) lt), Nat.mod_eq_of_lt lt]
+  · cases e
+
+/-- At a reducing use, either keep the old argument, use the ordinary
+    simplifier, or prove its unreduced operation cannot overflow. -/
+def congruent (c : Ctx) (m x a : Nat) : Bool :=
+  a == x || a == raw c m x ||
+    match get c x with
+    | some (.op .addmod [i,j,n]) => n == m && isOp c a .add [i,j] &&
+        match upper c 12 i, upper c 12 j with
+        | some l, some r => decide (l+r < W)
+        | _, _ => false
+    | some (.op .mulmod [i,j,n]) => n == m && isOp c a .mul [i,j] &&
+        match upper c 12 i, upper c 12 j with
+        | some l, some r => decide (l*r < W)
+        | _, _ => false
+    | _ => false
+
+theorem congruent_ok (h : Values c r v) {m x a} (hm : v m ≠ 0)
+    (e : congruent c m x a = true) : v a % v m = v x % v m := by
+  simp only [congruent, Bool.or_eq_true, beq_iff_eq] at e
+  rcases e with (rfl | rfl) | e
+  · rfl
+  · exact raw_ok h m x hm
+  split at e
+  · rename_i i j n hx
+    simp only [Bool.and_eq_true, beq_iff_eq] at e
+    obtain ⟨⟨rfl,ha⟩,e⟩ := e
+    split at e
+    · rename_i l u hl hu
+      have lt := Nat.lt_of_le_of_lt (Nat.add_le_add (upper_ok h 12 i l hl) (upper_ok h 12 j u hu)) (of_decide_eq_true e)
+      simp [h.eqOp ha, h.op hx, Op.eval, hm, Nat.mod_eq_of_lt lt]
+    · cases e
+  · rename_i i j n hx
+    simp only [Bool.and_eq_true, beq_iff_eq] at e
+    obtain ⟨⟨rfl,ha⟩,e⟩ := e
+    split at e
+    · rename_i l u hl hu
+      have lt := Nat.lt_of_le_of_lt (Nat.mul_le_mul (upper_ok h 12 i l hl) (upper_ok h 12 j u hu)) (of_decide_eq_true e)
+      simp [h.eqOp ha, h.op hx, Op.eval, hm, Nat.mod_eq_of_lt lt]
+    · cases e
+  · cases e
+
+def delayed (c : Ctx) (w : Nat) (o : Op) (x y m : Nat) : Bool :=
+  match get c w with
+  | some (.op op [a,b,n]) => decide (op = o) && n == m && congruent c m x a && congruent c m y b
+  | _ => false
+
+theorem delayed_ok (h : Values c r v) {w o x y m} (ho : o = .addmod ∨ o = .mulmod)
+    (e : delayed c w o x y m = true) : v w = o.eval [v x, v y, v m] := by
+  unfold delayed at e
+  split at e
+  · rename_i op a b n hw
+    simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at e
+    obtain ⟨⟨⟨rfl,rfl⟩,ha⟩,hb⟩ := e
+    rw [h.op hw]
+    by_cases hm : v n = 0
+    · rcases ho with rfl | rfl <;> simp [Op.eval, hm]
+    rcases ho with rfl | rfl
+    · simp only [List.map, Op.eval, if_neg hm]
+      rw [Nat.add_mod, congruent_ok h hm ha, congruent_ok h hm hb, ← Nat.add_mod]
+    · simp only [List.map, Op.eval, if_neg hm]
+      rw [Nat.mul_mod, congruent_ok h hm ha, congruent_ok h hm hb, ← Nat.mul_mod]
+  · cases e
+
 def modular (c : Ctx) (w : Nat) (o : Op) (x y m : Nat) : Bool :=
   let a := raw c m x
   let b := raw c m y
@@ -487,16 +650,16 @@ def step (c : Ctx) (r : Option Nat) (w : Nat) : Op → List Nat → Bool
     | none => false
   | .and, [a,b] =>
     match lit c b, lit c a with
-    | some m, _ => slice c w 16 a 0 m
-    | _, some m => slice c w 16 b 0 m
+    | some m, _ => slice c w 16 a 0 m || narrow c w a m
+    | _, some m => slice c w 16 b 0 m || narrow c w b m
     | _, _ => false
   | .or, [a,t] =>
     match get c t, get c w with
     | some (.op .or [b,d]), some (.op .or [p,q]) => d == q && isOp c p .or [a,b]
     | _, _ => false
-  | .mod, [a,m] => w == a && reduced c a m
-  | .mulmod, [x,y,m] => modular c w .mulmod x y m
-  | .addmod, [x,y,m] => modular c w .addmod x y m
+  | .mod, [a,m] => w == a && (reduced c a m || belowMod c a m)
+  | .mulmod, [x,y,m] => modular c w .mulmod x y m || delayed c w .mulmod x y m
+  | .addmod, [x,y,m] => modular c w .addmod x y m || delayed c w .addmod x y m
   | _, _ => false
 
 theorem step_ok (h : Values c r v) {w o xs} (e : step c r w o xs = true) :
@@ -532,9 +695,9 @@ theorem step_ok (h : Values c r v) {w o xs} (e : step c r w o xs = true) :
     change v w = v a &&& v b
     split at e
     · rename_i m hm
-      rw [h.litEq hm]; exact slice_ok h w _ _ _ _ e
+      rw [h.litEq hm]; exact (Bool.or_eq_true_iff.mp e).elim (slice_ok h w _ _ _ _) (narrow_ok h)
     · rename_i m hm _
-      rw [Nat.and_comm, h.litEq hm]; exact slice_ok h w _ _ _ _ e
+      rw [Nat.and_comm, h.litEq hm]; exact (Bool.or_eq_true_iff.mp e).elim (slice_ok h w _ _ _ _) (narrow_ok h)
     · cases e
   · split at e
     · rename_i b d p q ht hw
@@ -542,9 +705,9 @@ theorem step_ok (h : Values c r v) {w o xs} (e : step c r w o xs = true) :
       simp [h.op ht, h.op hw, h.eqOp e.2, e.1, Op.eval, Nat.or_assoc]
     · cases e
   · simp only [Bool.and_eq_true, beq_iff_eq] at e
-    rw [e.1]; exact (reduced_ok h e.2).symm
-  · exact modular_ok h (.inr rfl) e
-  · exact modular_ok h (.inl rfl) e
+    rw [e.1]; exact ((Bool.or_eq_true_iff.mp e.2).elim (reduced_ok h) (belowMod_ok h)).symm
+  · exact (Bool.or_eq_true_iff.mp e).elim (modular_ok h (.inr rfl)) (delayed_ok h (.inr rfl))
+  · exact (Bool.or_eq_true_iff.mp e).elim (modular_ok h (.inl rfl)) (delayed_ok h (.inl rfl))
   · cases e
 
 end Adder.Kernel.Simplify

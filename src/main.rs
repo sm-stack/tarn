@@ -72,6 +72,9 @@
 //!
 //! With --hot 1, --literal-turns 1 rematerializes pooled constants in
 //! inner turns. --stride-bounds 1 tries scaled induction certificates.
+//! --lanes 1 allows unpacking even under high register pressure and
+//! removes masks implied by numeric bounds. --lazy-mod 1 delays in-range
+//! modular operations. --pin 1 tries stack reuse of wide literals.
 //! For shared scalar frames, run `adder frame-plan graph names budget
 //! --hot 1` on the initial export with names from Lean's frame_names%.
 //! Re-export with adder.inlineFrames set to the resulting placement list.
@@ -262,7 +265,7 @@ impl Kernel {
         })
     }
 
-    fn try_of(source: Parsed, Copies { share, fold, stops, simplify, hot, stride_bounds }: Copies) -> Result<Kernel, String> {
+    fn try_of(source: Parsed, Copies { share, fold, stops, simplify, hot, stride_bounds, .. }: Copies) -> Result<Kernel, String> {
         let arrays = source.graph.has_arrays() || source.bodies.iter().any(|body| body.graph.has_arrays());
         let (share, fold) = (share || arrays, fold && !arrays);
         let copy_with = |share: bool, fold: AtOnce, split_reads: bool| {
@@ -845,11 +848,11 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
     if share.simplify && adder::simplify::eligible(&source) {
         let arrays = source.graph.has_arrays() || source.bodies.iter().any(|b| b.graph.has_arrays());
         let mut candidate = read_graph(path);
-        let witness = adder::simplify::rewrite(&mut candidate);
+        let witness = adder::simplify::rewrite_inner(&mut candidate, false, false, share.algebra);
         if arrays && std::iter::once(&source.graph).chain(source.bodies.iter().map(|b| &b.graph))
             .any(|g| g.nodes.iter().any(|n| matches!(n, adder::graph::FNode::ANew(..)))) {
             let mut other = read_graph(path);
-            let proof = adder::simplify::rewrite_with(&mut other, true);
+            let proof = adder::simplify::rewrite_inner(&mut other, true, false, share.algebra);
             if proof != witness { scalar = Some((other, proof)); }
         }
         if !witness.is_empty() {
@@ -873,7 +876,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
                 if !copy.graph.has_arrays() || copy.graph.loops.is_empty() || !adder::simplify::eligible(&copy) {
                     return None;
                 }
-                let proof = adder::simplify::detach(&mut copy);
+                let proof = adder::simplify::rewrite_inner(&mut copy, false, true, share.algebra);
                 Kernel::try_of(copy, share).inspect_err(|e| eprintln!("detached layout: {e}")).ok().map(|k| (k, proof))
             };
             if let Some((k, proof)) = retry() {
@@ -1102,6 +1105,7 @@ fn compile_yul(input: &str, out: &str) {
 /// Which copies of a kernel are lowered.
 #[derive(Clone, Copy)]
 struct Copies {
+    algebra: adder::simplify::Algebra,
     stride_bounds: bool,
     hot: bool,
     stops: bool,
@@ -1152,7 +1156,16 @@ fn pack_code(hexfile: &str, signatures: &str, name: &str, outdir: &str, hash: &s
 /// the copy with numbers added to a word at once.
 fn sharing(args: &[String]) -> Copies {
     let off = |name: &str| args.chunks(2).any(|pair| pair[0] == name && pair[1] == "0");
-    Copies { stride_bounds: flag(args, "--stride-bounds").is_some_and(|x| x != "0"), hot: flag(args, "--hot").is_some_and(|x| x != "0"), simplify: !off("--simplify"), stops: !off("--stop-only"), share: !off("--share"), fold: !off("--fold") }
+    let on = |name: &str| flag(args, name).is_some_and(|x| x != "0");
+    Copies {
+        algebra: adder::simplify::Algebra { lanes: on("--lanes"), lazy_mod: on("--lazy-mod") },
+        stride_bounds: on("--stride-bounds"),
+        hot: on("--hot"),
+        simplify: !off("--simplify"),
+        stops: !off("--stop-only"),
+        share: !off("--share"),
+        fold: !off("--fold"),
+    }
 }
 
 /// The graph of the same kernel with its functions written in place.
@@ -1181,7 +1194,7 @@ fn options(args: &[String]) -> codegen::Options {
     for pair in args.chunks(2).filter(|pair| !["--placed", "--form", "--as", "--hint"].contains(&pair[0].as_str())) {
         let value: usize = pair[1].parse().expect("option value");
         match pair[0].as_str() {
-            "--share" | "--fold" | "--stop-only" | "--simplify" | "--stride-bounds" => {}
+            "--share" | "--fold" | "--stop-only" | "--simplify" | "--stride-bounds" | "--lanes" | "--lazy-mod" => {}
             "--beam" => opt.beam = value,
             "--moves" => opt.max_moves = value,
             // A depth that is asked for is the only one tried.
@@ -1192,6 +1205,7 @@ fn options(args: &[String]) -> codegen::Options {
             "--slack" => opt.slack = value,
             "--runs" => opt.runs = value as u64,
             "--hot" => opt.hot = value != 0,
+            "--pin" => opt.pin = value != 0,
             "--literal-turns" => opt.literal_turns = value != 0,
             "--spill" => opt.spill = value,
             "--counted-return" => opt.counted_return = value != 0,
