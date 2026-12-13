@@ -38,17 +38,12 @@ fn words(xs: &[Word]) -> Result<Vec<u8>> {
 }
 
 impl Case {
-    pub(super) fn check(&self, code: &[u8]) -> Result<()> {
+    fn input(&self, code: &[u8]) -> Result<(evmrun::World, Vec<u8>)> {
         let mut data = bytes(self.selector.as_deref().unwrap_or_default())?;
         if self.selector.is_some() && data.len() != 4 {
             return Err("expected a four-byte selector".into());
         }
         data.extend(words(&self.args)?);
-        let (revert, expected) = match (&self.returns, &self.revert) {
-            (Some(xs), None) => (false, words(xs)?),
-            (None, Some(s)) => (true, bytes(s)?),
-            _ => return Err("set exactly one of returns or revert".into()),
-        };
         let mut world = evmrun::World::new(code);
         if let Some(value) = &self.value {
             let value = value.value()?;
@@ -57,7 +52,15 @@ impl Case {
             }
             world = world.sending(value);
         }
-        let out = world.call(&data);
+        Ok((world, data))
+    }
+
+    fn expect(&self, out: &evmrun::Outcome) -> Result<()> {
+        let (revert, expected) = match (&self.returns, &self.revert) {
+            (Some(xs), None) => (false, words(xs)?),
+            (None, Some(s)) => (true, bytes(s)?),
+            _ => return Err("set exactly one of returns or revert".into()),
+        };
         if out.reverted != revert
             || out.output != expected
             || (!out.reverted && out.error.is_some())
@@ -72,7 +75,21 @@ impl Case {
             )
             .into());
         }
+        Ok(())
+    }
+
+    pub(super) fn check(&self, code: &[u8]) -> Result<()> {
+        let (world, data) = self.input(code)?;
+        let out = world.call(&data);
+        self.expect(&out)?;
         println!("  PASS  {} ({} gas)", self.name, out.gas);
         Ok(())
+    }
+
+    pub(super) fn profile(&self, code: &[u8]) -> Result<(evmrun::Outcome, evmrun::Profile)> {
+        let (world, data) = self.input(code)?;
+        let (out, profile) = world.profile(&data);
+        self.expect(&out)?;
+        Ok((out, profile))
     }
 }

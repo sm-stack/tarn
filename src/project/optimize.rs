@@ -14,6 +14,7 @@ const SEARCH: &[&str] = &[
     "--hot 1 --lanes 1 --lazy-mod 1",
     "--hot 1 --align-turns 1 --fuse-count 1 --deep-operands 1",
 ];
+const CASCADE: &str = "--hot 1 --cascade 1";
 
 struct Candidate {
     path: PathBuf,
@@ -78,6 +79,15 @@ fn consider(best: &mut Option<Candidate>, c: Candidate) {
     }
 }
 
+// Compete across both frame plans before accepting a cascade. Equal prices
+// preserve the existing layout, even if cascading would save a few bytes.
+fn winner(base: Option<Candidate>, cascade: Option<Candidate>) -> Option<Candidate> {
+    match (base, cascade) {
+        (Some(b), Some(c)) if c.price < b.price => Some(c),
+        (b, c) => b.or(c),
+    }
+}
+
 impl Project {
     pub(super) fn build(&self, fast: bool, runs: u64, dir: &str) -> Result<Vec<u8>> {
         let start = std::time::Instant::now();
@@ -103,10 +113,12 @@ impl Project {
         // search independently and retain the complete winning proof input.
         let tmp = tempfile::tempdir_in(".")?;
         let mut best = None;
+        let mut cascade = None;
         let mut failure = String::new();
+        let mut failed_module = "Export";
         for (module, plan) in forms {
             let mut dev_built = false;
-            for (i, flags) in DEV.iter().chain(SEARCH).enumerate() {
+            for (i, flags) in DEV.iter().chain(SEARCH).chain([&CASCADE]).enumerate() {
                 let dev = i < DEV.len();
                 if (dev && dev_built) || (!dev && fast) {
                     continue;
@@ -121,24 +133,57 @@ impl Project {
                 if !dev && *flags != "--hot 0" {
                     cmd.args(["--beam", "6", "--moves", "4", "--swap", "6", "--again", "0"]);
                 }
-                if let Err(e) = run_command(&mut cmd) {
-                    failure = e.to_string();
-                    continue;
-                }
+                // Straight-line searches may print all refusals to stdout
+                // and exit successfully without emitting a runtime.
+                let log = match run_command(&mut cmd) {
+                    Ok(log) => log,
+                    Err(e) => {
+                        failed_module = module;
+                        failure = e.to_string();
+                        continue;
+                    }
+                };
+                let mut emitted = false;
                 for stem in ["code", "code-loop"] {
                     let path = out.join(stem);
                     if path.with_extension("hex").exists() {
+                        emitted = true;
                         let candidate = Candidate::read(path, runs, &plan)?;
+                        if candidate.code.len() > CODE_LIMIT {
+                            failed_module = module;
+                            failure =
+                                format!("layout exceeds EIP-170 ({} bytes)", candidate.code.len());
+                        }
                         dev_built |= dev && (1..=CODE_LIMIT).contains(&candidate.code.len());
-                        consider(&mut best, candidate);
+                        if *flags == CASCADE {
+                            consider(&mut cascade, candidate);
+                        } else {
+                            consider(&mut best, candidate);
+                        }
                     }
+                }
+                if !emitted {
+                    failed_module = module;
+                    failure = String::from_utf8_lossy(&log).into_owned();
                 }
             }
         }
-        let best = best.ok_or_else(|| {
-            format!("no deployable layout (EIP-170 limit {CODE_LIMIT} B)\n{failure}")
+        let best = winner(best, cascade).ok_or_else(|| {
+            let reason = spans::diagnostic(failed_module, &self.entry, &failure);
+            format!("no deployable layout (EIP-170 limit {CODE_LIMIT} B)\n{reason}")
         })?;
         best.publish(dir, &self.name)?;
+        let module = if best.plan.is_empty() {
+            "Export"
+        } else {
+            "Planned"
+        };
+        spans::save(
+            &Path::new(dir).join(&self.name),
+            module,
+            &self.entry,
+            &best.code,
+        )?;
         println!(
             "Built {} ({}, {:.2?})",
             self.name,
@@ -179,7 +224,13 @@ mod tests {
         consider(&mut best, make(CODE_LIMIT, 100, 200));
         consider(&mut best, make(CODE_LIMIT - 1, 102, 200));
         assert_eq!(best.as_ref().unwrap().gas, 100);
-        consider(&mut best, make(CODE_LIMIT - 3, 102, 200));
-        assert_eq!(best.unwrap().gas, 102);
+        let mut cascade = None;
+        consider(&mut cascade, make(CODE_LIMIT + 1, 1, 200));
+        consider(&mut cascade, make(CODE_LIMIT - 2, 102, 200));
+        let best = winner(best, cascade);
+        assert_eq!(best.as_ref().unwrap().gas, 100);
+        let mut cascade = None;
+        consider(&mut cascade, make(CODE_LIMIT - 3, 102, 200));
+        assert_eq!(winner(best, cascade).unwrap().gas, 102);
     }
 }

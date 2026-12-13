@@ -974,6 +974,13 @@ pub(crate) fn flatten_with(graph: &FGraph, bodies: &[Body], requires: &[(u32, Ve
         let mut next_base = None;
         let (mut last, mut now): (Option<u32>, HashMap<u32, u32>) = (None, HashMap::new());
         for (id, node) in g.nodes.iter().enumerate() {
+            // Node numbers change during sharing. Include the access's
+            // ordinal within its body for diagnostics in the project driver.
+            let location = |op: &str, why: &str| {
+                let nth = g.nodes[..id].iter()
+                    .filter(|n| std::mem::discriminant(*n) == std::mem::discriminant(node)).count();
+                format!("unit {unit} {op} {nth}: {why}")
+            };
             let at = match *node {
                 FNode::ALit(t) if heap && g.tables[t as usize].is_empty() => {
                     let zero = u.word(FNode::Num(U256::ZERO));
@@ -995,7 +1002,7 @@ pub(crate) fn flatten_with(graph: &FGraph, bodies: &[Body], requires: &[(u32, Ve
                 }
                 FNode::ANew(count, value) => {
                     if !heap && g.nodes[value as usize] != FNode::Num(U256::ZERO) {
-                        return Err("a new array of entries that are not the number 0 is not laid out".into());
+                        return Err(location("anew", "a new array of entries that are not the number 0 is not laid out"));
                     }
                     if heap {
                         let n = u.to[count as usize];
@@ -1012,7 +1019,7 @@ pub(crate) fn flatten_with(graph: &FGraph, bodies: &[Body], requires: &[(u32, Ve
                         base
                     } else {
                         if sizes[count as usize].is_none() {
-                            return Err("an array is as long as a node says that no requirement of the kernel holds below 2^32".into());
+                            return Err(location("anew", "an array is as long as a node says that no requirement of the kernel holds below 2^32"));
                         }
                         let end = match last {
                             Some(_) if next_base.is_some() => next_base.take(),
@@ -1037,7 +1044,7 @@ pub(crate) fn flatten_with(graph: &FGraph, bodies: &[Body], requires: &[(u32, Ve
                     u.word(FNode::WVar(words as u32 + j))
                 }
                 FNode::ASet(a, i, v) => {
-                    u.live(a, "a store")?;
+                    u.live(a, "a store").map_err(|e| location("aset", &e))?;
                     (u.len[id], u.root[id]) = (u.len[a as usize], u.root[a as usize]);
                     if by_choice.contains(&(id as u32)) {
                         // Stored by its choice, on the side that sets it.
@@ -1134,7 +1141,7 @@ pub(crate) fn flatten_with(graph: &FGraph, bodies: &[Body], requires: &[(u32, Ve
                     }
                 }
                 FNode::AGet(a, i) => {
-                    u.live(a, "a read")?;
+                    u.live(a, "a read").map_err(|e| location("aget", &e))?;
                     let held = found.held[unit].get(&(id as u32));
                     if found.free[unit].contains(&(id as u32)) || held.is_some() {
                         let address = u.address(a, i);
@@ -1272,7 +1279,7 @@ pub(crate) fn flatten_with(graph: &FGraph, bodies: &[Body], requires: &[(u32, Ve
                             if spec.count.is_none() || writes(k) || inner.reads.get(k) == Some(&true) {
                                 u.live(a, "a loop or a call").map_err(|e| format!("unit {unit} node {id} body {} input {k}: {e}", spec.body))?;
                                 if spec.ainit.iter().enumerate().any(|(i, &b)| i != k && b == a && writes(i)) {
-                                    return Err("a loop observes another parameter written in place".into());
+                                    return Err(format!("unit {unit} node {id} body {} input {k}: a loop observes another parameter written in place", spec.body));
                                 }
                             }
                             lens.push(u.len[a as usize]);

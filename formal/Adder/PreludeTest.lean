@@ -1,4 +1,5 @@
 import Adder.Prelude
+import Adder.PreludeSpans
 
 namespace Adder.PreludeTest
 open Adder.Prelude
@@ -27,6 +28,29 @@ def digest (cd : Call) : May (List Word) := do
   return [keccakBytes cd (calldataSlice cd 4 (arg0 cd &&& 31))]
 
 plain_kernel digest
+
+def router (cd : Call) : Outcome :=
+  dispatch! cd [
+    (0x771602f7, 2, [arg0 cd + arg1 cd]),
+    (0xc8a4ac9c, 2, [arg0 cd * arg1 cd])]
+
+plain_kernel router
+
+def testEarly (cd : Call) : May (List Word) := do
+  let n := arg0 cd
+  if n == 0 then return [7]
+  return [n + 2]
+
+plain_kernel testEarly
+
+def testFill (cd : Call) : May (List Word) := do
+  let n := arg0 cd
+  require! n < 8
+  let a := Array.fill n 5
+  if n == 0 then return [7]
+  return [a[1]!]
+
+plain_kernel testFill
 
 /-- info: 'Adder.PreludeTest.scan.outcome' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in

@@ -1,6 +1,8 @@
 //! The two-file project interface. All relative build paths below are inside .adder.
 mod cases;
 mod optimize;
+mod profile;
+mod spans;
 mod verify;
 
 use adder::pack::CODE_LIMIT;
@@ -14,10 +16,11 @@ use std::{
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
-const HELP: &str = "Usage: adder init <dir> | build [--fast] [--runs N] | test | verify
+const HELP: &str = "Usage: adder init <dir> | build [--fast] [--runs N] | test | profile | verify
   init     Create Adder.toml and src/Main.lean
   build    Select the cheapest deployable runtime, or compile quickly with --fast
   test     Build with --fast and run [[test]] cases in revm
+  profile  Measure the selected runtime across [[test]] cases and show array guards
   verify   Check the current runtime against the Lean entry (build if missing)
 Low-level commands: lean evm fragment frame-plan mutants inject inline yul pack opcodes";
 
@@ -28,6 +31,7 @@ struct Project {
     entry: String,
     adder_path: PathBuf,
     optimizer_runs: Option<u64>,
+    proof_split_segments: Option<usize>,
     #[serde(default)]
     test: Vec<Case>,
 }
@@ -88,7 +92,7 @@ fn write_changed(path: &str, data: &str) -> Result<bool> {
     Ok(true)
 }
 
-fn run_command(cmd: &mut Command) -> Result<()> {
+fn run_command(cmd: &mut Command) -> Result<Vec<u8>> {
     let out = cmd
         .output()
         .map_err(|e| format!("cannot run {cmd:?}: {e}"))?;
@@ -100,11 +104,11 @@ fn run_command(cmd: &mut Command) -> Result<()> {
         )
         .into());
     }
-    Ok(())
+    Ok(out.stdout)
 }
 
 fn lake(args: &[&str]) -> Result<()> {
-    run_command(Command::new("lake").args(args))
+    run_command(Command::new("lake").args(args)).map(drop)
 }
 
 impl Project {
@@ -136,7 +140,32 @@ impl Project {
         env::set_current_dir(".adder")?;
         write_changed(".gitignore", "*\n")?;
         write_changed("lean-toolchain", &toolchain)?;
+        if p.proof_split_segments == Some(0) {
+            return Err("proof_split_segments must be positive".into());
+        }
+        if p.configure()? && Path::new("lake-manifest.json").exists() {
+            lake(&["update"])?;
+        }
+        Ok(p)
+    }
+
+    fn configure(&self) -> Result<bool> {
+        let formal = Path::new("..")
+            .join(&self.adder_path)
+            .join("formal")
+            .canonicalize()?;
         let path = toml::Value::String(formal.to_str().ok_or("adder_path must be UTF-8")?.into());
+        let parts = fs::read_to_string("Artifact.modules").unwrap_or_default();
+        let roots = ["Export", "Artifact", "Statements"]
+            .into_iter()
+            .chain(
+                parts
+                    .lines()
+                    .filter(|s| s.starts_with("Artifact") && *s != "Artifact"),
+            )
+            .map(|s| toml::Value::String(s.into()))
+            .collect();
+        let roots = toml::Value::Array(roots);
         let config = format!(
             r#"name = "contract"
 defaultTargets = ["Statements"]
@@ -150,13 +179,10 @@ name = "Planned"
 
 [[lean_lib]]
 name = "Statements"
-roots = ["Export", "Artifact", "Statements"]
+roots = {roots}
 "#
         );
-        if write_changed("lakefile.toml", &config)? && Path::new("lake-manifest.json").exists() {
-            lake(&["update"])?;
-        }
-        Ok(p)
+        write_changed("lakefile.toml", &config)
     }
 
     fn export(&self, plan: &str) -> Result<&'static str> {
@@ -167,6 +193,7 @@ roots = ["Export", "Artifact", "Statements"]
         let offset = template.lines().position(|l| l == "@MAIN@").unwrap();
         let main = fs::read_to_string("../src/Main.lean")?;
         let src = template
+            .replace("@OFFSET@", &offset.to_string())
             .replace("@ENTRY@", &self.entry)
             .replace("@MODULE@", module)
             .replace("@PLAN@", &serde_json::to_string(plan)?)
@@ -184,7 +211,7 @@ roots = ["Export", "Artifact", "Statements"]
             return Err(log.into());
         }
         // Lake may have the olean cached even if a generated file was removed.
-        if ["graph", "frames"]
+        if ["graph", "frames", "source"]
             .iter()
             .any(|ext| !Path::new(&format!("{module}.{ext}")).is_file())
         {
@@ -256,6 +283,7 @@ fn execute(args: &[String]) -> Result<()> {
             }
             println!("{} passed", p.test.len());
         }
+        "profile" => p.profile(runs)?,
         "verify" => p.verify(runs)?,
         _ => return Err(HELP.into()),
     }

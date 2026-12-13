@@ -1,4 +1,4 @@
-import Adder.Read
+import Adder.PreludeSpans
 import Adder.Export
 @MAIN@
 
@@ -8,6 +8,7 @@ set_option adder.inlineFrames @PLAN@
 open Lean Elab Command Adder.Read in
 run_cmd do
   let f := `@ENTRY@
+  Adder.Project.writeSpans f @OFFSET@ "@MODULE@.source"
   unless (← getEnv).contains (f ++ `kernel) do
     elabCommand (← `(plain_kernel $(mkIdent f)))
   if (← liftCoreM <| keepsArrays f) && !(← liftCoreM <| keptBelow f).isEmpty then

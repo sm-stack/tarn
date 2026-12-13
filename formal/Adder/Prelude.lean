@@ -56,4 +56,29 @@ scoped elab:50 (priority := high) a:term:51 " == " b:term:51 : term <= ty => do
   if ty.isMVar || ty.isProp then elabTerm (← `(Adder.weq $a $b ≠ 0)) ty
   else elabTerm (← `(Adder.weq $a $b)) ty
 
+
+/-- Route a nonpayable call by selector, minimum argument count and result words.
+    The last guard rejects unmatched calls. All branches return the same number of words. -/
+scoped macro "dispatch! " cd:term:arg " [" routes:term,+ "]" : term => do
+  let mut rest : Option (Lean.TSyntax `term) := none
+  for item in routes.getElems.reverse do
+    let `(($sig, $arity, $result)) := item
+      | Lean.Macro.throwErrorAt item "expected (selector, argument count, result words)"
+    let flag ← `(matchSelector $cd $sig $arity)
+    let yes ← `(Adder.Outcome.returns $result)
+    rest := some (← match rest with
+      | none => `(ensure $flag $yes)
+      | some other => `(if $flag ≠ 0 then $yes else $other))
+  return rest.get!
+
+/-- Initialize a word array via a zero allocation followed by a bounded loop. -/
+scoped macro "Array.fill " n:term:arg v:term:arg : term =>
+  `(Id.run do
+    let count := $n
+    let value := $v
+    let mut buf := Array.replicate count 0
+    for i in [0:count] do
+      buf := buf.set! i value
+    return buf)
+
 end Adder.Prelude

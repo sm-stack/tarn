@@ -1243,7 +1243,7 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     let count = |i: usize| args[i].parse::<usize>().expect("count");
     match args.get(1).map(String::as_str) {
-        Some("init" | "build" | "test" | "verify" | "--help" | "-h") => project::run(&args[1..]),
+        Some("init" | "build" | "test" | "profile" | "verify" | "--help" | "-h") => project::run(&args[1..]),
         Some("__candidate") if args.len() >= 4 => lean(&args[2], &args[3], "code", &options(&args[4..]), Copies { save_cost: true, ..sharing(&args[4..]) }, None, "called", &[], None),
         Some("frame-plan") => {
             let opt = options(&args[5..]);
@@ -1260,7 +1260,7 @@ fn main() {
         Some("yul") => compile_yul(&args[2], &args[3]),
         Some("opcodes") => print!("{}", pack::opcodes()),
         Some("pack") => pack_code(&args[2], &args[3], &args[4], &args[5], &args[6], &args[7], &args[8..]),
-        _ => eprintln!("usage: adder init|build|test|verify|lean|evm|fragment|mutants|inject|inline|yul|pack|opcodes ...; see the top of src/main.rs"),
+        _ => eprintln!("usage: adder init|build|test|profile|verify|lean|evm|fragment|mutants|inject|inline|yul|pack|opcodes ...; see the top of src/main.rs"),
     }
 }
 

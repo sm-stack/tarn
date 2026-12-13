@@ -16,10 +16,20 @@ impl Project {
             );
         }
         let module = self.export(&fs::read_to_string(format!("{base}.frames"))?)?;
+        let threshold = self.proof_split_segments.unwrap_or(24);
         let (generator, mode, files) = match (has("wit"), has("plan"), has("low")) {
             (true, false, false) => ("Adder.Gen", "artifact", "hex ir facts wit"),
             (false, true, false) => ("Adder.Gen", "structured", "hex ir facts plan"),
-            (false, true, true) => ("Adder.Kernel.GenArr", "structured", "hex facts plan low"),
+            (false, true, true) => {
+                let plan = fs::read_to_string(format!("{base}.plan"))?;
+                let segments = plan.lines().filter(|s| s.contains(" :")).count();
+                let split = segments >= threshold || len >= 4096;
+                (
+                    "Adder.Kernel.GenArr",
+                    if split { "modules" } else { "structured" },
+                    "hex facts plan low",
+                )
+            }
             _ => return Err("missing or inconsistent proof files. Run adder build".into()),
         };
         let entry = &self.entry;
@@ -33,16 +43,34 @@ impl Project {
         } else {
             "Adder.Gen"
         };
+        // GenArr takes a soft source-byte limit instead of an output path
+        // in modules mode. It splits only at declaration boundaries.
+        let output = if mode == "modules" {
+            threshold
+                .saturating_mul(2048)
+                .clamp(8192, 65536)
+                .to_string()
+        } else {
+            "Artifact.lean".into()
+        };
         let gen = include_str!("Gen.lean")
             .replace("@MODULE@", module)
             .replace("@ENTRY@", entry)
             .replace("@LIB@", lib)
             .replace("@GEN@", generator)
             .replace("@MODE@", mode)
+            .replace("@OUTPUT@", &output)
             .replace("@INPUTS@", &inputs);
         write_changed("Gen.lean", &gen)?;
         lake(&["build", &format!("+{lib}")])?;
         lake(&["env", "lean", "Gen.lean"])?;
+        if mode == "modules" {
+            let parts = fs::read_to_string("Artifact.modules")?;
+            println!("Checking {} proof modules", parts.lines().count());
+        } else if Path::new("Artifact.modules").exists() {
+            fs::remove_file("Artifact.modules")?;
+        }
+        self.configure()?;
 
         let spec = fs::read_to_string(format!("{module}.spec"))?;
         let (claim, value) = spec.split_once(' ').ok_or("missing Lean statement")?;
