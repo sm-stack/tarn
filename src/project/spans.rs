@@ -11,7 +11,7 @@ struct Site {
     unit: usize,
     node: usize,
     kind: &'static str,
-    line: usize,
+    line: String,
 }
 
 fn kind(n: &FNode) -> &'static str {
@@ -40,52 +40,85 @@ fn graph(p: &Parsed, unit: usize) -> &FGraph {
 
 struct Source {
     sites: Vec<Site>,
-    entry: usize,
-    result: usize,
-    bodies: Vec<usize>,
+    entry: String,
+    result: String,
+    bodies: Vec<String>,
+    metadata: String,
 }
 
 fn locations(module: &str, entry: &str) -> Result<Source> {
     let text = fs::read_to_string(format!("{module}.source"))?;
     let names = fs::read_to_string(format!("{module}.frames"))?;
     let p = crate::read_graph(&format!("{module}.graph"));
-    let mut scopes = HashMap::<_, Vec<_>>::new();
+    let mut raw = HashMap::<_, Vec<_>>::new();
+    let mut metadata = String::new();
+    let frames: Vec<_> = names
+        .lines()
+        .map(|s| s.trim_end_matches(".counted"))
+        .collect();
+    for (body, name) in frames.iter().enumerate() {
+        writeln!(metadata, "frame {body} {name}")?;
+    }
     for row in text.lines() {
         let fields: Vec<_> = row.split_whitespace().collect();
         if let [scope, op, line, nested] = fields[..] {
-            scopes
-                .entry((scope, op))
-                .or_default()
-                .push((line.parse::<usize>()?, nested));
+            raw.entry(scope).or_default().push((op, line, nested));
+            if op == "def" && nested == "frame" {
+                writeln!(metadata, "helper {scope} {line}")?;
+            }
+            if op == "error" {
+                let code: ruint::aliases::U256 = nested.parse()?;
+                writeln!(metadata, "error {:08x} {line}", code.as_limbs()[0] as u32)?;
+            }
         }
     }
-    let rows = |name, op| {
-        scopes
-            .get(&(name, op))
-            .map(Vec::as_slice)
-            .unwrap_or_default()
+    // Follow applications that the reader wrote into this scope. A kept
+    // frame gets its own unit below. Limit recursion to acyclic call paths.
+    let rows = |scope, kind| {
+        let mut found = vec![];
+        let mut todo = vec![(scope, 0)];
+        while let Some((name, i)) = todo.pop() {
+            let Some(&(op, line, child)) = raw.get(name).and_then(|rs| rs.get(i)) else {
+                continue;
+            };
+            todo.push((name, i + 1));
+            if op == kind {
+                found.push((line, child));
+            } else if op == "apply"
+                && !frames.contains(&child)
+                && !todo.iter().any(|&(n, _)| n == child)
+            {
+                todo.push((child, 0));
+            }
+        }
+        found
     };
-    let start = rows(entry, "def").first().map_or(1, |r| r.0);
+    let start = rows(entry, "def")
+        .first()
+        .map_or("src/Main.lean:1", |r| r.0);
     let result = rows(entry, "return").last().map_or(start, |r| r.0);
     let mut work = vec![(0, entry, start)];
     let mut sites = Vec::new();
-    let mut bodies = vec![0; p.bodies.len() + 1];
+    let mut bodies = vec![String::new(); p.bodies.len() + 1];
     while let Some((unit, scope, base)) = work.pop() {
-        if bodies[unit] != 0 {
+        if !bodies[unit].is_empty() {
             continue;
         }
-        bodies[unit] = base;
+        bodies[unit] = base.into();
         let g = graph(&p, unit);
-        let mut loops = rows(scope, "loop").iter();
+        let mut loops = rows(scope, "loop").into_iter();
         let mut headers = Vec::new();
         for lp in &g.loops {
             let body = lp.body as usize;
             let (line, child) = if lp.count.is_some() {
-                loops.next().copied().unwrap_or((base, ""))
+                loops.next().unwrap_or((base, ""))
             } else {
-                let name = names.lines().nth(body).unwrap_or("");
+                let name = frames.get(body).copied().unwrap_or("");
                 (rows(name, "def").first().map_or(base, |r| r.0), name)
             };
+            if lp.count.is_some() {
+                writeln!(metadata, "turn {body} {line}")?;
+            }
             headers.push((line, lp.count.is_some()));
             work.push((body + 1, child, line));
         }
@@ -123,14 +156,15 @@ fn locations(module: &str, entry: &str) -> Result<Source> {
                 unit,
                 node,
                 kind: op,
-                line,
+                line: line.into(),
             });
         }
     }
     Ok(Source {
         sites,
-        entry: start,
-        result,
+        entry: start.into(),
+        result: result.into(),
+        metadata,
         bodies,
     })
 }
@@ -139,8 +173,13 @@ pub(super) fn diagnostic(module: &str, entry: &str, error: &str) -> String {
     let Ok(src) = locations(module, entry) else {
         return error.into();
     };
-    let mut line = src.entry;
-    let body_line = |unit| src.bodies.get(unit).copied().filter(|&line| line != 0);
+    let mut line = src.entry.as_str();
+    let body_line = |unit| {
+        src.bodies
+            .get(unit)
+            .map(String::as_str)
+            .filter(|line| !line.is_empty())
+    };
     if let Some((_, rest)) = error.split_once("unit ") {
         let mut words = rest.split_whitespace();
         let unit = words.next().and_then(|x| x.parse().ok()).unwrap_or(0);
@@ -162,7 +201,7 @@ pub(super) fn diagnostic(module: &str, entry: &str, error: &str) -> String {
             .filter(|s| s.unit == unit && s.kind == op)
             .nth(nth)
         {
-            line = s.line;
+            line = &s.line;
         }
     }
     let (why, hint) = if error.contains("exceeds EIP-170") {
@@ -204,7 +243,7 @@ pub(super) fn diagnostic(module: &str, entry: &str, error: &str) -> String {
                 let (number, _) = rest.split_once(':')?;
                 body_line(number.parse::<usize>().ok()?.checked_add(1)?)
             })
-            .unwrap_or(src.result);
+            .unwrap_or(&src.result);
         (
             "Cannot arrange the live values on the EVM stack for this result.",
             "Use fewer simultaneous temporaries or move part of the calculation into an @[plain_fn] helper. If you used --fast, retry with adder build.",
@@ -223,9 +262,9 @@ pub(super) fn diagnostic(module: &str, entry: &str, error: &str) -> String {
                     .map(|(_, reason)| reason)
             })
             .unwrap_or(error.trim());
-        return format!("src/Main.lean:{line}: cannot lay out {entry}\n{detail}");
+        return format!("{line}: cannot lay out {entry}\n{detail}");
     };
-    format!("src/Main.lean:{line}: {why}\n  How to fix: {hint}")
+    format!("{line}: {why}\n  How to fix: {hint}")
 }
 
 // Carry source positions through the proof's MAP (rewrite), M (sharing)
@@ -346,7 +385,10 @@ fn scalar(facts: &str) -> HashMap<Id, (usize, bool)> {
 pub(super) fn fingerprint(entry: &str, code: &[u8]) -> Result<String> {
     let mut hash = Sha256::new();
     hash.update(entry);
-    hash.update(Sha256::digest(fs::read("../src/Main.lean")?));
+    for file in sources()? {
+        hash.update(Sha256::digest(file.as_os_str().as_encoded_bytes()));
+        hash.update(Sha256::digest(fs::read(file)?));
+    }
     hash.update(code);
     Ok(format!("{:x}", hash.finalize()))
 }
@@ -367,9 +409,10 @@ pub(super) fn save(dst: &Path, module: &str, entry: &str, code: &[u8]) -> Result
         scalar(&facts)
     };
     let mut text = format!(
-        "{}\nentry src/Main.lean:{}\n",
+        "{}\nentry {}\n{}",
         fingerprint(entry, code)?,
-        src.entry
+        src.entry,
+        src.metadata
     );
     for s in src.sites {
         let u = s.unit;
@@ -385,7 +428,7 @@ pub(super) fn save(dst: &Path, module: &str, entry: &str, code: &[u8]) -> Result
             .unwrap_or(("-".into(), false));
         writeln!(
             text,
-            "{u} {} {} src/Main.lean:{} {ir} {}",
+            "{u} {} {} {} {ir} {}",
             s.node,
             s.kind,
             s.line,
@@ -407,7 +450,7 @@ mod tests {
         fs::write(module.with_extension("frames"), "").unwrap();
         fs::write(
             module.with_extension("source"),
-            "f def 4 -\nf loop 8 inner\ninner aget 9 -\nf return 12 -\n",
+            "f def src/Main.lean:4 -\nf loop src/Main.lean:8 inner\ninner aget src/Main.lean:9 -\nf return src/Main.lean:12 -\n",
         )
         .unwrap();
         fs::write(

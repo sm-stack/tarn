@@ -2,7 +2,7 @@ use super::*;
 use sha2::{Digest, Sha256};
 
 impl Project {
-    pub(super) fn verify(&self, runs: u64) -> Result<()> {
+    pub(super) fn verify(&self, runs: u64) -> Result<Vec<u8>> {
         let base = format!("out/{}", self.name);
         let has = |ext: &str| Path::new(&format!("{base}.{ext}")).is_file();
         if !has("hex") {
@@ -120,8 +120,8 @@ end Verified
         println!("Verified {} · {generator} ({mode})", self.name);
         println!("  ∀ cd, Adder.{claim} cd Verified.code {value}");
         println!("  Axioms [propext, Quot.sound] · 2 tamper checks passed");
-        println!("  Runtime SHA-256 {:x}", Sha256::digest(code));
+        println!("  Runtime SHA-256 {:x}", Sha256::digest(&code));
         println!("  .adder/Statements.lean");
-        Ok(())
+        Ok(code)
     }
 }

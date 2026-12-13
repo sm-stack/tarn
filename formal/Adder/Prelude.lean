@@ -33,6 +33,12 @@ def ensure (flag : Nat) (rest : Outcome) := Outcome.require flag [] rest
 /-- Require a nonzero word in a May block. -/
 scoped macro "require! " flag:term : doElem => `(doElem| if ($flag : Nat) = 0 then throw [])
 
+/-- Revert payload of a Solidity custom error without arguments. -/
+def customError (code : Nat) := Adder.selectorBytes code
+
+scoped macro "requireErr! " flag:term ", " code:term : doElem =>
+  `(doElem| if ($flag : Nat) = 0 then throw (customError $code))
+
 scoped infixl:65 (priority := high) " + " => Adder.wadd
 scoped infixl:65 (priority := high) " - " => Adder.wsub
 scoped infixl:70 (priority := high) " * " => Adder.wmul
@@ -61,14 +67,20 @@ scoped elab:50 (priority := high) a:term:51 " == " b:term:51 : term <= ty => do
     The last guard rejects unmatched calls. All branches return the same number of words. -/
 scoped macro "dispatch! " cd:term:arg " [" routes:term,+ "]" : term => do
   let mut rest : Option (Lean.TSyntax `term) := none
+  let mut annotations := 0
   for item in routes.getElems.reverse do
-    let `(($sig, $arity, $result)) := item
-      | Lean.Macro.throwErrorAt item "expected (selector, argument count, result words)"
+    let (sig, arity, result) ← match item with
+      | `(($sig, $arity, $result)) => pure (sig, arity, result)
+      | `(($sig:num, $arity:num, $result, $_:str)) => pure (⟨sig.raw⟩, ⟨arity.raw⟩, result)
+      | _ => Lean.Macro.throwErrorAt item "expected (selector, argument count, result words) with an optional ABI signature"
+    if let `(($_, $_, $_, $_:str)) := item then annotations := annotations + 1
     let flag ← `(matchSelector $cd $sig $arity)
     let yes ← `(Adder.Outcome.returns $result)
     rest := some (← match rest with
       | none => `(ensure $flag $yes)
       | some other => `(if $flag ≠ 0 then $yes else $other))
+  if annotations != 0 && annotations != routes.getElems.size then
+    Lean.Macro.throwError "include ABI signatures on every dispatch! route or set signatures in Adder.toml"
   return rest.get!
 
 /-- Initialize a word array via a zero allocation followed by a bounded loop. -/

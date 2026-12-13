@@ -1,6 +1,6 @@
 /- Optional source locations for the project driver. This is separate from
    the kernel and its graph format. Only look inside reachable declarations
-   from this file. Read parsed syntax so comments and strings are skipped. -/
+   from the user's source tree. Read parsed syntax so comments and strings are skipped. -/
 import Adder.Read
 
 namespace Adder.Project
@@ -8,43 +8,74 @@ open Lean Elab Command
 
 partial def writeSpans (entry : Name) (offset : Nat) (file : String) : CommandElabM Unit := do
   let env ← getEnv
-  let map ← getFileMap
-  let ctx := Parser.mkInputContext map.source "src/Main.lean"
+  let all ← liftCoreM <| Read.reached entry
   let rows ← IO.mkRef #[]
-  let record (scope op : String) (line : Nat) (child := "-") := do
-    rows.modify (·.push s!"{scope} {op} {line - offset} {child}\n")
-  let rec visit (scope : String) (s : Syntax) : IO Unit := do
-    let some p := s.getPos? | return
-    let line := (map.toPosition p).line
-    let nested := s!"{scope}@{p.byteIdx}"
-    if s.isOfKind ``Parser.Term.doFor then
-      record scope "loop" line nested
-      for a in s.getArgs do visit nested a
-      return
-    for a in s.getArgs do visit scope a
-    if s.isOfKind `«term__[_]_!» then record scope "aget" line
-    if s.isOfKind ``Parser.Term.app then
-      let name := s[0].getId
-      if name == `Array.replicate then record scope "anew" line
-      if let .str _ "set!" := name then record scope "aset" line
-    if s.getNumArgs > 0 && s[0].getAtomVal == "Array.fill" then
-      record scope "anew" line
-      record scope "loop" line nested
-      record nested "aset" line
-    if s.getNumArgs == 3 then
-      match s[1].getAtomVal with
-      | "+" => record scope "wadd" line
-      | "-" => record scope "wsub" line
-      | "*" => record scope "wmul" line
-      | "<" => record scope "lt" line
-      | "==" => record scope "eq" line
-      | _ => pure ()
-    if s.isOfKind ``Parser.Term.doReturn then record scope "return" line
-  for f in ← liftCoreM <| Read.reached entry do
-    if (env.getModuleIdxFor? f).isSome then continue
+  let mut maps : Std.HashMap String FileMap := {}
+  for f in all do
+    let some (.defnInfo info) := env.find? f | continue
     let some r ← findDeclarationRanges? f | continue
+    let mut (path, map, skip) := ("src/Main.lean", ← getFileMap, offset)
+    if let some i := env.getModuleIdxFor? f then
+      path := "src/" ++ (env.header.moduleNames[i.toNat]!.toString.replace "." "/") ++ ".lean"
+      skip := 0
+      if let some cached := maps[path]? then map := cached
+      else
+        let src := System.FilePath.mk ("../" ++ path)
+        unless ← src.pathExists do continue
+        map := (← IO.FS.readFile src).toFileMap
+        maps := maps.insert path map
+    let ctx := Parser.mkInputContext map.source path
+    let record (scope op : String) (line : Nat) (child := "-") := do
+      rows.modify (·.push s!"{scope} {op} {path}:{line - skip} {child}\n")
+    let used := info.value.getUsedConstants
+    let resolve (n : Name) := used.find? fun c =>
+      (c == n || c.toString.endsWith ("." ++ n.toString)) && all.contains c
+    let recordError (scope : String) (line : Nat) (code : Syntax) : IO Unit := do
+      if let some n := code.isNatLit? then record scope "error" line (toString n)
+      else if code.isIdent then
+        if let some c := resolve code.getId then
+          if let some v := (env.find? c).bind (·.value?) then
+            if let some n := v.nat? then record scope "error" line (toString n)
+    let rec visit (scope : String) (s : Syntax) : IO Unit := do
+      let some p := s.getPos? | return
+      let line := (map.toPosition p).line
+      let nested := s!"{scope}@{p.byteIdx}"
+      if s.isOfKind ``Parser.Term.doFor then
+        record scope "loop" line nested
+        for a in s.getArgs do visit nested a
+        return
+      for a in s.getArgs do visit scope a
+      if s.isOfKind `«term__[_]_!» then record scope "aget" line
+      if s.getNumArgs > 0 && s[0].getAtomVal == "dispatch!" then
+        for item in s.getArgs do
+          for route in item.getArgs do
+            if let `(($sig:num, $arity:num, $_, $abi:str)) := route then
+              let routeLine := (map.toPosition (route.getPos?.getD p)).line
+              record scope "abi" routeLine s!"{sig.getNat} {arity.getNat} {abi.getString}"
+      if s.getNumArgs > 0 && s[0].getAtomVal == "requireErr!" then
+        recordError scope line s.getArgs.back!
+      if s.isOfKind ``Parser.Term.app then
+        if let `(customError $code) := s then recordError scope line code
+        let name := s[0].getId
+        if s[0].isIdent then
+          if let some c := resolve name then record scope "apply" line c.toString
+        if name == `Array.replicate then record scope "anew" line
+        if let .str _ "set!" := name then record scope "aset" line
+      if s.getNumArgs > 0 && s[0].getAtomVal == "Array.fill" then
+        record scope "anew" line
+        record scope "loop" line nested
+        record nested "aset" line
+      if s.getNumArgs == 3 then
+        match s[1].getAtomVal with
+        | "+" => record scope "wadd" line
+        | "-" => record scope "wsub" line
+        | "*" => record scope "wmul" line
+        | "<" => record scope "lt" line
+        | "==" => record scope "eq" line
+        | _ => pure ()
+      if s.isOfKind ``Parser.Term.doReturn then record scope "return" line
     let start := r.range.pos
-    record f.toString "def" start.line
+    record f.toString "def" start.line (if Read.plainFn.hasTag env f then "frame" else "-")
     let (s, _, _) := Parser.parseCommand ctx {env, options := ← getOptions}
       {pos := map.ofPosition start} {}
     visit f.toString s

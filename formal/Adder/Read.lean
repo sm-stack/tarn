@@ -440,11 +440,23 @@ def keep (env : Array Expr) (type e : Expr) : ReadM Expr := do
 /-- A term with nothing in it that is not known as the function is read. -/
 def known (e : Expr) : Bool := !e.hasLooseBVars && !e.hasExprMVar
 
-/-- Whether a turn of a `for` may leave it: it has a `break` or a `throw`. -/
-def mayLeave (step : Expr) : Bool :=
-  (step.find? fun x =>
-    x.isConstOf ``ForInStep.done || x.isConstOf ``Except.error || x.isConstOf ``MonadExcept.throw ||
-    x.isConstOf ``throwThe || x.isConstOf ``throw).isSome
+/-- Whether a turn may leave, including throws in helpers that are inlined. -/
+private def raises (env : Environment) (step : Expr) : Bool := Id.run do
+  let mut todo := step.getUsedConstants
+  let mut seen : NameSet := {}
+  while !todo.isEmpty do
+    let n := todo.back!
+    todo := todo.pop
+    if [``Except.error, ``MonadExcept.throw, ``throwThe, ``throw].contains n then return true
+    if seen.contains n then continue
+    seen := seen.insert n
+    if let some i := env.getModuleIdxFor? n then
+      if [`Lean, `Std, `Init, `Adder].contains env.header.moduleNames[i.toNat]!.getRoot then continue
+    if let some (.defnInfo f) := env.find? n then todo := todo ++ f.value.getUsedConstants
+  return false
+
+def mayLeave (env : Environment) (step : Expr) : Bool :=
+  step.getUsedConstants.contains ``ForInStep.done || raises env step
 
 /-- The value of a number that is known. It must be a word. -/
 def number (e : Expr) : ReadM Nat := do
@@ -554,6 +566,31 @@ def assembleDp (items : Array Item) (outs : List Expr) : MetaM Expr := do
       | _ => throwError "the reader met an item of a function that keeps arrays in one that keeps none"
   return body
 
+-- A flat record uses the same slots as its fields in constructor order.
+-- Only closed, nondependent fields have a fixed layout.
+private def recordType (env : Environment) (c : Name) : Bool :=
+  isStructure env c && c != ``Call && c != ``PUnit &&
+    (env.getModuleIdxFor? c).all fun i =>
+      ![`Lean, `Std, `Init, `Adder].contains env.header.moduleNames[i.toNat]!.getRoot
+
+private def recordFields? (t : Expr) : MetaM (Option (Name × Array Expr)) := do
+  let .const c [] := t | return none
+  unless recordType (← getEnv) c do return none
+  let ctor := (← getConstInfoInduct c).ctors.head!
+  let mut ty := (← getConstInfoCtor ctor).type
+  let mut fields := #[]
+  while ty.isForall do
+    if ty.bindingDomain!.hasLooseBVars then throwError "dependent fields in {c} have no fixed layout"
+    fields := fields.push ty.bindingDomain!
+    ty := ty.bindingBody!
+  return some (ctor, fields)
+
+-- A shared frame cannot transfer an exception or take a record argument.
+-- Keep such calls in the caller, including wrappers around throwing helpers.
+private def inlineHelper (env : Environment) (c : Name) : Bool := Id.run do
+  let some (.defnInfo f) := env.find? c | return false
+  return f.type.getUsedConstants.any (recordType env) || raises env f.value
+
 /-- The kinds of what a function that keeps arrays passes on: a number,
     an array of numbers, or a tuple of them. -/
 partial def kindsOf (type : Expr) : MetaM (Array Bool) := do
@@ -567,6 +604,8 @@ partial def kindsOf (type : Expr) : MetaM (Array Bool) := do
     let payload ← kindsOf type.appArg!
     if payload.contains true then throwError "an optional loop result cannot own an array"
     return #[false] ++ payload
+  if let some (_, fields) ← recordFields? type then
+    return (← fields.mapM kindsOf).flatten
   throwError "the reader cannot read {type}: what a function that keeps arrays passes on is a number, {""
     }an array of numbers, or a tuple of them"
 
@@ -584,6 +623,14 @@ partial def stateValue (type : Expr) (xs : Array Expr) : MetaM Expr := do
     return mkApp4 (mkConst ``Prod.mk [0,0]) a b (← stateValue a xs[:n].toArray) (← stateValue b xs[n:].toArray)
   if t.isAppOf ``Option then
     return mkApp3 (mkConst ``tagged) t.appArg! xs[0]! (← stateValue t.appArg! xs[1:].toArray)
+  if let some (ctor, fields) ← recordFields? t then
+    let mut args := #[]
+    let mut i := 0
+    for field in fields do
+      let j := i + (← kindsOf field).size
+      args := args.push (← stateValue field xs[i:j].toArray)
+      i := j
+    return mkAppN (mkConst ctor) args
   return xs[0]!
 
 /-- Numbers and arrays as the tuple of them. -/
@@ -772,7 +819,7 @@ partial def head (env : Array Expr) (e : Expr) : ReadM Expr := do
         return ← aloop env #[args[1]!, args[3]!, args[4]!, args[2]!] args[0]!
       -- One that may break or raise is a loop whatever its count.
       if name == ``loopExc && args.size == 5 &&
-          (!known (args[3]!.instantiateRev env) || mayLeave args[2]!) then
+          (!known (args[3]!.instantiateRev env) || mayLeave (← getEnv) args[2]!) then
         return ← loop env #[args[1]!, args[3]!, args[4]!, args[2]!] (some args[0]!)
       if name == ``Outcome.require && args.size == 3 then
         let (cond, _) ← nat env args[0]!
@@ -805,6 +852,9 @@ partial def head (env : Array Expr) (e : Expr) : ReadM Expr := do
             let c := mkApp2 (mkConst ``weq) a b
             return mkApp3 (mkConst ``choose) c (args[3]!.instantiateRev env) (args[4]!.instantiateRev env)
           let p := args[1]!.instantiateRev env
+          if p.isAppOfArity ``Ne 3 && (← whnf (p.getArg! 0)).isConstOf ``Nat then
+            let c := mkApp2 (mkConst ``weq) (p.getArg! 1) p.appArg!
+            return mkApp3 (mkConst ``choose) c (args[4]!.instantiateRev env) (args[3]!.instantiateRev env)
           if [``LT.lt, ``LE.le, ``GT.gt, ``GE.ge].contains (p.getAppFn.constName?.getD .anonymous) && p.getAppNumArgs == 4 &&
               (← whnf (p.getArg! 0)).isConstOf ``Nat then
             let (x,y) := (p.getArg! 2, p.getArg! 3)
@@ -819,7 +869,7 @@ partial def head (env : Array Expr) (e : Expr) : ReadM Expr := do
       let args := args.map (·.instantiateRev env)
       if args.all (!·.hasExprMVar) then return mkAppN fn args
       -- A function kept as one, of a function that keeps arrays: a call.
-      let shared := plainFn.hasTag (← getEnv) name && !(expandAt (← getOptions) name (some (← get).level))
+      let shared := plainFn.hasTag (← getEnv) name && !inlineHelper (← getEnv) name && !(expandAt (← getOptions) name (some (← get).level))
       if (← get).arr && shared then
         if let some v ← acall name us args then return v
       -- A function kept as one: a call, unless every function is written out.
@@ -1574,6 +1624,13 @@ partial def vals (type : Expr) (env : Array Expr) (e : Expr) : ReadM (Array Expr
     unless v.isAppOf ``Option.some || v.isAppOf ``tagged do refuse v "expected an option"
     let flag ← if v.isAppOf ``tagged then do pure (valW (← nat #[] (v.getArg! 1)).1) else pure (num 1)
     return #[flag] ++ (← vals t.appArg! #[] v.appArg!)
+  if let some (ctor, fields) ← recordFields? t then
+    let (info, v) ← constructed (← head env e)
+    unless info.name == ctor do refuse v "expected a record"
+    let mut out := #[]
+    for field in fields, arg in v.getAppArgs do
+      out := out ++ (← vals field #[] arg)
+    return out
   return #[valW (← nat env e).1]
 
 /-- A `for` of a function that keeps arrays, `args` being the type of its
@@ -1729,7 +1786,8 @@ partial def acall (name : Name) (us : List Level) (args : Array Expr) : ReadM (O
   -- a region through a call only so.
   let live := (← get).live
   let scalar := !takes.contains (some true) && !rks.contains true
-  let through := if scalar && adder.scalarFrames.get (← getOptions) then #[] else live.filter (!handed.contains ·)
+  let omitArrays := adder.scalarFrames.get (← getOptions) || (← get).side || live.any (· ≥ acarriedFrom)
+  let through := if scalar && omitArrays then #[] else live.filter (!handed.contains ·)
   unless through.isEmpty do
     if (← get).side then
       fail "it is called in a side of an `if` while the function keeps an array it is not given. Call it before the `if`"
@@ -1824,7 +1882,7 @@ partial def loop (env : Array Expr) (args : Array Expr) (raises : Option Expr :=
   let starts ← parts k env args[2]!
   let startField ← starts.mapM arithmetic
   -- A turn that may break or raise says first whether it breaks.
-  let exits := raises.isSome && mayLeave args[3]!
+  let exits := raises.isSome && mayLeave (← getEnv) args[3]!
   -- The body, read on its own: the state is its first variables.
   let outer ← get
   set { outer with items := #[], depth := k, level := 1, side := false, carried := #[], chosen := #[], stops := none,
@@ -2349,6 +2407,16 @@ elab "frame_names% " f:ident : term => do
   let (_,frames,_) ← readWithFrames (← realizeGlobalConstNoOverloadWithInfo f) (arr := true)
   return mkStrLit (String.intercalate "\n" (frames.toList.map fun e => e.1.toString))
 
+-- Scalar functions and their loops share a numbering space. Preserve
+-- holes so a function's name stays aligned with the plan's FN number.
+elab "scalar_frame_names% " f:ident : term => do
+  let (_,_,frames) ← readWithFrames (← realizeGlobalConstNoOverloadWithInfo f)
+  let mut names := #[]
+  for (c, i) in frames do
+    while names.size < i do names := names.push "-"
+    names := names.push c.toString
+  return mkStrLit (String.intercalate "\n" names.toList)
+
 elab "scheduled% " f:ident : term => do
   let x ← readFunction (← realizeGlobalConstNoOverloadWithInfo f) (arr := true) (lower := true)
   return x.appArg!.appArg!
@@ -2439,6 +2507,10 @@ theorem chooseEq (x y a b : Nat) :
     (if x = y then a else b) = choose (weq x y) a b := by
   by_cases h : x = y <;> simp [choose, weq, h]
 
+theorem chooseNe (x y a b : Nat) :
+    (if x ≠ y then a else b) = choose (weq x y) b a := by
+  by_cases h : x = y <;> simp [choose, weq, h]
+
 theorem chooseLt (x y a b : Nat) :
     (if x < y then a else b) = choose (wlt x y) a b := by
   by_cases h : x < y <;> simp [choose, wlt, h]
@@ -2472,7 +2544,7 @@ def inlineLink (rhs : Expr) : MetaM Expr := do
   let env ← getEnv
   let mut rules : SimpTheorems := {}
   for lemma in [``hashSuffix, ``bind_assoc, ``pure_bind, ``idBind, ``bindIf, ``Nat.beq_eq, ``Nat.beq_eq_true_eq, ``chooseEq,
-      ``chooseLt, ``chooseLe, ``raiseBind, ``testNot, ``decide_eq_true_eq, ``Bool.not_eq_true, ``decide_eq_false_iff_not] do
+      ``chooseNe, ``chooseLt, ``chooseLe, ``raiseBind, ``testNot, ``decide_eq_true_eq, ``Bool.not_eq_true, ``decide_eq_false_iff_not] do
     rules ← rules.addConst lemma
   let mut inline : NameSet := {}
   let mut todo := rhs.getUsedConstants
@@ -2486,7 +2558,8 @@ def inlineLink (rhs : Expr) : MetaM Expr := do
       if [`Init, `Std, `Lean, `Adder].contains env.header.moduleNames[i.toNat]!.getRoot then continue
     let some (.defnInfo info) := env.find? c | continue
     if hasSmartUnfoldingDecl env c then continue
-    if adder.scalarFrames.get (← getOptions) && plainFn.hasTag env c && !expandAt (← getOptions) c (some 0) then continue
+    if adder.scalarFrames.get (← getOptions) && plainFn.hasTag env c &&
+        !inlineHelper env c && !expandAt (← getOptions) c (some 0) then continue
     inline := inline.insert c
     todo := todo ++ info.value.getUsedConstants
   let ctx ← Simp.mkContext (config := {implicitDefEqProofs := false, maxSteps := 500000}) (simpTheorems := #[rules])
@@ -2574,6 +2647,8 @@ partial def encodeFields (s : Expr) : MetaM (Array Expr) := do
     let flag ← mkAppM ``Bool.toNat #[← mkAppM ``Option.isSome #[s]]
     let zero ← mkAppOptM ``default #[some t.appArg!, none]
     return #[flag] ++ (← encodeFields (← mkAppM ``Option.getD #[s, zero]))
+  if let some (_, fields) ← recordFields? t then
+    return (← (Array.range fields.size).mapM fun i => encodeFields (mkProj t.constName! i s)).flatten
   return #[s]
 
 def encoder (t : Expr) : MetaM Expr := withLocalDeclD `s t fun s => do
@@ -2646,7 +2721,7 @@ mutual
 partial def linkTurn (goal : MVarId) (fields : List Expr) (cont : Bool := false) : MetaM Unit := goal.withContext do
   if let x :: xs := fields then
     let t ← whnf (← inferType x)
-    if t.isAppOf ``Prod || t.isConstOf ``Bool || t.isAppOf ``Option then
+    if t.isAppOf ``Prod || t.isConstOf ``Bool || t.isAppOf ``Option || (← recordFields? t).isSome then
       for sub in ← goal.cases x.fvarId! do
         linkTurn sub.mvarId (sub.fields.toList ++ xs.map sub.subst.apply) cont
     else linkTurn goal xs cont
@@ -3261,7 +3336,8 @@ def linkId (lhs rhs : Expr) : MetaM Expr := do
   let proof ← inlineLink rhs
   let proof ← cutLink (← inferType proof) proof
   let some (_, src, _) := (← inferType proof).eq? | return proof
-  unless src.getUsedConstants.contains ``loopId || src.getUsedConstants.contains ``Option do return proof
+  unless src.getUsedConstants.contains ``loopId || src.getUsedConstants.contains ``Option ||
+      (src.getUsedConstants.contains ``loopExc && src.getUsedConstants.any (recordType (← getEnv))) do return proof
   let x := mkAppN lhs.getAppFn (lhs.getAppArgs.set! 3 (← whnf (lhs.getArg! 3)))
   let pr ← abstractFrames x src
 
@@ -3572,7 +3648,8 @@ partial def keepsArrays (name : Name) : CoreM Bool := do
     let some (.defnInfo info) := env.find? c | return (false, met)
     let mut met := met
     if (info.value.find? fun x => (rangeFor? x).any fun (m, state, lo, _, _, step) =>
-        m.isConstOf ``Id || state.getUsedConstants.contains ``Option || !(lo.nat? == some 0 || lo.rawNatLit? == some 0) || (step.find? fun y => (rangeFor? y).isSome).isSome).isSome then return (true, met)
+        m.isConstOf ``Id || state.getUsedConstants.contains ``Option || state.getUsedConstants.any (recordType env) ||
+        !(lo.nat? == some 0 || lo.rawNatLit? == some 0) || (step.find? fun y => (rangeFor? y).isSome).isSome).isSome then return (true, met)
     for used in info.value.getUsedConstants do
       if used == ``Array.replicate || used == ``Array.set! || used == ``Array.size || used == ``arrBytes ||
           used == ``keccakBytes || used == ``precompileWord || used == ``modexpWord ||
@@ -3956,12 +4033,69 @@ def uptoForm (name : Name) (less : Nat := 0) (limit : Nat := uptoMost) : Command
   discard <| declare top false (some (name, same)) (some (uptoName name))
   return true
 
+/-- Project entries may group static ABI words into records. Internal
+    records may own arrays too, but a dynamic ABI needs explicit decoding. -/
+def sourceEntry (name : Name) : MetaM Name := do
+  let env ← getEnv
+  let t := (← getConstInfo name).type
+  if t.getUsedConstants.any (recordType env) then return name ++ `asWords
+  return name
+
+private partial def staticWords (t : Expr) : MetaM Nat := do
+  let t ← whnf t
+  if t.isConstOf ``Nat then return 1
+  if let some (_,fields) ← recordFields? t then
+    return (← fields.mapM staticWords).sum
+  throwError "a record at the ABI boundary needs Word fields. Decode arrays inside the entry from Call"
+
+elab "word_entry% " f:ident : term => do
+  let name ← realizeGlobalConstNoOverloadWithInfo f
+  withLocalDeclD `cd (Lean.mkConst ``Call) fun cd => do
+    let mut app := Lean.mkConst name
+    let mut ty := (← getConstInfo name).type
+    let mut offset := 4
+    while ty.isForall do
+      let t ← whnf ty.bindingDomain!
+      let arg ← if t.isConstOf ``Call then pure cd else do
+        let n ← staticWords t
+        let xs := (Array.range n).map fun j => mkApp2 (Lean.mkConst ``Call.word) cd (mkRawNatLit (offset + 32*j))
+        stateValue t xs
+      if !t.isConstOf ``Call then offset := offset + 32 * (← staticWords t)
+      app := mkApp app arg
+      ty := ty.bindingBody!.instantiate1 arg
+    let t ← whnf ty
+    let may := t.isAppOfArity ``Except 2
+    let result ← if may then whnf t.appArg! else pure t
+    if (← recordFields? result).isSome then
+      discard <| staticWords result
+      let words (x : Expr) := do mkListLit (Lean.mkConst ``Nat) (← encodeFields x).toList
+      if may then
+        let m := t.appFn!
+        let k ← withLocalDeclD `result result fun x => do
+          let out ← mkAppOptM ``Pure.pure #[some m, none, none, some (← words x)]
+          mkLambdaFVars #[x] out
+        app ← mkAppOptM ``Bind.bind #[some m, none, none, none, some app, some k]
+      else
+        app ← withLetDecl `result result app fun x => do mkLetFVars #[x] (← words x)
+    mkLambdaFVars #[cd] app
+
 /-- Declares what the module's header lists, for the function `f`; and
     where the function calls one kept as a function (`plain_fn`), the same
     under `f.placed` for the kernel with every function written out where
     it is called: both state `f`, and the optimizer keeps the cheaper. -/
 elab "plain_kernel " f:ident : command => do
   let name ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo f
+  let source ← liftTermElabM <| sourceEntry name
+  if source != name then
+    elabCommand (← `(def $(mkIdent (`_root_ ++ source)) := word_entry% $f))
+    if (← get).messages.hasErrors then return
+    let counted? ← (counted source).run' {}
+    let same := counted?.map fun c => (source, c ++ `same)
+    if ← liftCoreM (keepsArrays source) then
+      declareArr (counted?.getD source) same (some name)
+    else
+      discard <| declare (counted?.getD source) false same (some name)
+    return
   -- A function that keeps arrays has the one kernel.
   if ← liftCoreM (keepsArrays name) then return ← declareArrFor name
   if ← declareFor name false then

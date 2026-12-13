@@ -117,6 +117,16 @@ impl Project {
         let mut failure = String::new();
         let mut failed_module = "Export";
         for (module, plan) in forms {
+            // Permuting multiple wide loop states can dominate every
+            // search. Use the backend's fixed source ordering in that case.
+            let graph = crate::read_graph(&format!("{module}.graph"));
+            let loops: Vec<_> = std::iter::once(&graph.graph)
+                .chain(graph.bodies.iter().map(|b| &b.graph))
+                .flat_map(|g| &g.loops)
+                .filter(|lp| lp.count.is_some())
+                .collect();
+            let wide =
+                loops.len() > 1 && loops.iter().any(|lp| lp.init.len() + lp.ainit.len() >= 5);
             let mut dev_built = false;
             for (i, flags) in DEV.iter().chain(SEARCH).chain([&CASCADE]).enumerate() {
                 let dev = i < DEV.len();
@@ -130,7 +140,12 @@ impl Project {
                     .arg(&out)
                     .args(["--runs", &runs.to_string(), "--turns", "8"])
                     .args(flags.split_whitespace());
-                if !dev && *flags != "--hot 0" {
+                if wide {
+                    cmd.args(["--shapes", "0"]);
+                }
+                if wide && !dev {
+                    cmd.args(["--beam", "3", "--moves", "3", "--swap", "6", "--again", "0"]);
+                } else if !dev && *flags != "--hot 0" {
                     cmd.args(["--beam", "6", "--moves", "4", "--swap", "6", "--again", "0"]);
                 }
                 // Straight-line searches may print all refusals to stdout
@@ -172,12 +187,24 @@ impl Project {
             let reason = spans::diagnostic(failed_module, &self.entry, &failure);
             format!("no deployable layout (EIP-170 limit {CODE_LIMIT} B)\n{reason}")
         })?;
-        best.publish(dir, &self.name)?;
         let module = if best.plan.is_empty() {
             "Export"
         } else {
             "Planned"
         };
+        let signatures = self.abi(module)?;
+        best.publish(dir, &self.name)?;
+        if dir == "out" {
+            let sol = Path::new(dir).join(&self.name).with_extension("sol");
+            if sol.exists() {
+                fs::remove_file(sol)?;
+            }
+            self.artifacts(&best.code, &signatures)?;
+            println!(
+                "  .adder/out/{}.abi.json · .adder/out/{}.creation.hex",
+                self.name, self.name
+            );
+        }
         spans::save(
             &Path::new(dir).join(&self.name),
             module,

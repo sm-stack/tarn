@@ -56,6 +56,44 @@ plain_kernel testFill
 #guard_msgs in
 #print axioms scan.outcome
 
+structure Pair where
+  x : Word
+  y : Nat
+
+def checkedPair (p : Pair) : May Pair := do
+  require! p.x < 10
+  return {p with x := p.x + p.y}
+
+plain_kernel checkedPair
+
+@[plain_fn] def small (x : Word) : May Word := do
+  require! x < 5
+  return x
+
+def withRecord (cd : Call) : May (List Word) := do
+  let mut s : Pair := ⟨0, 1⟩
+  for i in [1:arg0 cd] do
+    let x ← small i
+    s := { x := s.x + x, y := s.y + 1 }
+  return [s.x, s.y]
+
+def withTuple (cd : Call) : May (List Word) := do
+  let mut s := (0, 1)
+  for i in [1:arg0 cd] do
+    let x ← small i
+    s := (s.1 + x, s.2 + 1)
+  return [s.1, s.2]
+
+plain_kernel withRecord
+plain_kernel withTuple
+
+-- No record allocation or projection survives in the compiled program.
+example : withRecord.raw = withTuple.raw := rfl
+
+/-- info: 'Adder.PreludeTest.withRecord.outcome' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms withRecord.outcome
+
 end Adder.PreludeTest
 
 -- Importing the Prelude alone must preserve Nat subtraction.

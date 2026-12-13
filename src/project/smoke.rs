@@ -57,8 +57,58 @@ open Adder.Prelude
 
 def add (cd : Call) : Outcome :=
   dispatch! cd [
-    (0x771602f7, 2, [arg0 cd + arg1 cd]),
-    (0xc8a4ac9c, 2, [arg0 cd * arg1 cd])]
+    (0x771602f7, 2, [arg0 cd + arg1 cd], "add(uint256,uint256)(uint256)"),
+    (0xc8a4ac9c, 2, [arg0 cd * arg1 cd], "mul(uint256,uint256)(uint256)")]
+"#;
+
+const PAIR: &str = r#"import Adder.Prelude
+open Adder.Prelude
+
+structure Args where
+  a : Word
+  b : Nat
+
+structure ResultWord where
+  value : Word
+
+def add (cd : Call) (p : Args) : May ResultWord := do
+  require! matchSelector cd 0x771602f7 2
+  return ⟨p.a + p.b⟩
+"#;
+
+const RECORD: &str = r#"import Field
+open Adder.Prelude
+def add (cd : Call) : May (List Word) := do
+  require! matchSelector cd 0x771602f7 2
+  let n ← checkSize (arg0 cd)
+  work n (arg1 cd)
+"#;
+
+const HELPERS: &str = r#"import Adder.Prelude
+open Adder.Prelude
+structure Totals where
+  sum : Word
+  count : Nat
+structure State where
+  totals : Totals
+  buf : Array Word
+@[plain_fn] def bump (x : Word) := x + 1
+@[plain_fn] def step (s : State) (i : Word) : State :=
+  { s with totals := {sum := s.totals.sum + i, count := s.totals.count + 1},
+           buf := s.buf.set! i (bump i) }
+def TooLarge := 0x12345678
+@[plain_fn] def checkSize (n : Word) : May Word := do
+  requireErr! n < 8, TooLarge
+  return n
+def work (n x : Word) : May (List Word) := do
+  let mut st : State := ⟨⟨0,0⟩, Array.replicate n 0⟩
+  for i in [0:n] do
+    st := step st i
+  let mut acc := x
+  for i in [0:n] do
+    for j in [0:n] do
+      acc := acc + (if i = 0 then bump st.buf[j]! else st.buf[j]!)
+  return [acc - st.totals.sum * n - n * n]
 "#;
 
 const FILL: &str = r#"import Adder.Prelude
@@ -91,6 +141,7 @@ def add (cd : Call) : May (List Word) := do
 fn projects() {
     let temp = tempfile::tempdir().unwrap();
     for (name, source, proof) in [
+        ("pair", PAIR, "plan"),
         ("starter", "", "plan"),
         ("branch", PURE, "plan"),
         ("array", ARRAY, "low"),
@@ -98,6 +149,7 @@ fn projects() {
         ("router", ROUTER, "plan"),
         ("fill", FILL, "low"),
         ("guard", GUARDED, "low"),
+        ("records", RECORD, "low"),
     ] {
         adder(temp.path(), &["init", name], true);
         let dir = temp.path().join(name);
@@ -155,6 +207,18 @@ returns = [6]
             );
         }
         match name {
+            "records" => {
+                fs::write(dir.join("src/Field.lean"), HELPERS).unwrap();
+                cases.push_str(
+                    r#"
+[[test]]
+name = "too large"
+selector = "771602f7"
+args = [8, 0]
+revert = "12345678"
+"#,
+                );
+            }
             "array" => cases.insert_str(0, "proof_split_segments = 2\n"),
             "router" => cases.push_str(
                 r#"
@@ -207,7 +271,11 @@ returns = [7]
         }
         let hex = base.with_extension("hex");
         let runtime = fs::read_to_string(&hex).unwrap();
-        let tests = run(&["test"]);
+        let tests = if name == "pair" {
+            run(&["test", "--fuzz", "16"])
+        } else {
+            run(&["test"])
+        };
         assert!(tests.contains("PASS") && tests.contains(" gas)"));
         assert_eq!(fs::read_to_string(&hex).unwrap(), runtime);
         let report = run(&["profile"]);
@@ -234,11 +302,93 @@ returns = [7]
             assert!(report.contains("require! i < n"));
             assert!(!report.contains("guarded array write"));
         }
-        let certificate = run(&["verify"]);
+        if name == "records" || name == "router" {
+            let fuzz = run(&["test", "--fuzz", "32"]);
+            assert!(
+                fuzz.contains("32 passed · Lean vs revm")
+                    && fuzz.matches("gas min / avg / max").count() == 2
+            );
+            if name == "records" {
+                for log in [&tests, &report] {
+                    assert!(
+                        log.contains("revert 0x12345678 at src/Field.lean:15"),
+                        "{log}"
+                    );
+                }
+                for (line, count) in [(19, 2), (22, 2), (23, 4)] {
+                    assert!(
+                        report
+                            .lines()
+                            .any(|s| s.contains(&format!("src/Field.lean:{line}  loop"))
+                                && s.contains(&format!("{count} completed iterations"))),
+                        "{report}"
+                    );
+                }
+                assert!(
+                    report.contains("shared frame bump")
+                        && report.contains("inlined checkSize")
+                        && report.contains("inlined step")
+                );
+                assert_eq!(
+                    fuzz.lines().rev().take(3).collect::<Vec<_>>(),
+                    run(&["test", "--fuzz", "32"])
+                        .lines()
+                        .rev()
+                        .take(3)
+                        .collect::<Vec<_>>()
+                );
+            }
+        }
+        let certificate = if name == "records" {
+            run(&["export", "--sol"])
+        } else {
+            run(&["verify"])
+        };
         let digest = Sha256::digest(evmrun::from_hex(&runtime));
         assert!(certificate.contains(&format!("{digest:x}")));
         assert!(certificate.contains("[propext, Quot.sound]"));
         assert!(certificate.contains("2 tamper checks passed"));
+        if name == "records" || name == "router" {
+            let abi: serde_json::Value =
+                serde_json::from_slice(&fs::read(base.with_extension("abi.json")).unwrap())
+                    .unwrap();
+            assert_eq!(abi[0]["name"], "add");
+            assert_eq!(abi[0]["inputs"][1]["type"], "uint256");
+            if name == "router" {
+                assert_eq!(abi[1]["name"], "mul");
+            }
+            let init =
+                evmrun::from_hex(&fs::read_to_string(base.with_extension("creation.hex")).unwrap());
+            let deployed = evmrun::World::new(&[]).create(&[0; 32], &init).unwrap();
+            assert_eq!(deployed.code, evmrun::from_hex(&runtime));
+            let mut input = evmrun::from_hex("771602f7");
+            input.resize(68, 0);
+            input[35] = 2;
+            input[67] = 3;
+            let out = evmrun::World::new(&deployed.code).call(&input);
+            assert!(out.error.is_none() && out.output.len() == 32 && out.output[31] == 5);
+            println!("Deployed {name} · verified runtime matches · add(2, 3) returned 5");
+        }
+        if name == "records" {
+            let sol = fs::read_to_string(base.with_extension("sol")).unwrap();
+            for text in [
+                "interface IRecords",
+                "contract Records",
+                "Verified.bytecode",
+                "Lean entry add",
+                &format!("{digest:x}"),
+                &runtime,
+            ] {
+                assert!(sol.contains(text));
+            }
+            fs::write(
+                dir.join("src/Field.lean"),
+                HELPERS.replace("0x12345678", "0x12345679"),
+            )
+            .unwrap();
+            assert!(adder(&dir, &["profile"], false).contains("source or runtime changed"));
+            assert!(adder(&dir, &["test"], false).contains("0x12345679 at src/Field.lean:15"));
+        }
         if name == "array" {
             assert!(certificate.contains("GenArr (modules)"));
             let parts = fs::read_to_string(dir.join(".adder/Artifact.modules")).unwrap();

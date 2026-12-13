@@ -47,19 +47,83 @@ fn guards(text: &str) {
     }
 }
 
-// A turn spans the taken loop test up to and including the next test.
-// Attribute only an unambiguous loop. Layout can clone or unroll bodies.
-fn single_loop<'a>(spans: &'a str, model: &str) -> Option<(&'a str, usize)> {
-    let mut turns = model.lines().filter_map(|s| s.strip_prefix("turn "));
-    let pc = turns.next()?.split_whitespace().next()?.parse().ok()?;
-    let mut loops = spans.lines().filter_map(|line| {
-        let mut words = line.split_whitespace();
-        (words.nth(2)? == "loop").then(|| words.next()).flatten()
+// The backend records turns when it closes BODY, including nested
+// loops before their parents. Copy routines have no corresponding BODY.
+fn loops<'a>(spans: &'a str, plan: &str, model: &str) -> Vec<(&'a str, usize, LoopGas)> {
+    let sites = metadata(spans, "turn");
+    let mut turns = model.lines().filter_map(|s| {
+        s.strip_prefix("turn ")?
+            .split_whitespace()
+            .next()?
+            .parse()
+            .ok()
     });
-    let at = loops.next()?;
-    (turns.next().is_none() && loops.all(|line| line == at)).then_some((at, pc))
+    let mut stack = vec![];
+    let mut result = vec![];
+    for line in plan.lines() {
+        let mut words = line.split_whitespace();
+        match words.next() {
+            Some("LOOP") => stack.push(words.next().unwrap_or("")),
+            Some("BODY") => {
+                if let (Some(body), Some(pc)) = (stack.pop(), turns.next()) {
+                    if let Some(&at) = sites.get(body) {
+                        result.push((at, pc, LoopGas::default()));
+                    }
+                }
+            }
+            _ => (),
+        }
+    }
+    result
 }
 
+fn metadata<'a>(text: &'a str, tag: &str) -> BTreeMap<&'a str, &'a str> {
+    text.lines()
+        .filter_map(|s| {
+            let mut w = s.split_whitespace();
+            (w.next()? == tag).then_some((w.next()?, w.next()?))
+        })
+        .collect()
+}
+
+// FN addresses are byte offsets in the linked runtime. Attribute any
+// trailing literal data to the last range so the budget adds up exactly.
+fn budget(size: usize, spans: &str, plan: &str, placement: &str) {
+    let frames = metadata(spans, "frame");
+    let mut starts = vec![(0, "entry")];
+    for (id, pc) in metadata(plan, "FN") {
+        if let Ok(pc) = pc.parse::<usize>() {
+            if pc < size {
+                starts.push((pc, frames.get(id).copied().unwrap_or(id)));
+            }
+        }
+    }
+    starts.sort_unstable();
+    println!("Code size · {size} / {CODE_LIMIT} B (including data)");
+    for (i, &(start, name)) in starts.iter().enumerate() {
+        let end = starts.get(i + 1).map_or(size, |x| x.0);
+        let label = if i == 0 {
+            "entry and inline code".into()
+        } else {
+            format!("shared frame {name}")
+        };
+        println!("  {label} · {} B", end - start);
+    }
+    for (name, at) in metadata(spans, "helper") {
+        let shared = starts.iter().skip(1).any(|&(_, n)| n == name);
+        if !shared {
+            println!("  inlined {name} · {at}");
+        } else if let Some(site) = placement
+            .split(',')
+            .find(|s| s.split('@').next() == Some(name))
+        {
+            println!("  also inlined {site} · {at}");
+        }
+    }
+}
+
+// A completed turn spans a taken test through the next test. Outer
+// totals include inner turns and calls. An early revert ends the trace.
 #[derive(Default)]
 struct LoopGas {
     turns: usize,
@@ -113,23 +177,26 @@ impl Project {
         );
         let mut total = 0;
         let model = fs::read_to_string(base.with_extension("gas")).unwrap_or_default();
-        let site = single_loop(&spans, &model);
-        let mut measured = LoopGas::default();
+        let plan = fs::read_to_string(base.with_extension("plan")).unwrap_or_default();
+        let placement = fs::read_to_string(base.with_extension("frames"))?;
+        budget(code.len(), &spans, &plan, &placement);
+        let mut loops = loops(&spans, &plan, &model);
         let mut groups = [0u64; 6];
         let mut ops = BTreeMap::<&str, (u64, u64)>::new();
         for case in &self.test {
             let (out, trace) = case
-                .profile(&code)
+                .profile(&code, &spans)
                 .map_err(|e| format!("{} — {e}", case.name))?;
             println!(
-                "  {} · {} gas ({})",
+                "  {} · {} gas ({}){}",
                 case.name,
                 out.gas,
-                if out.reverted { "revert" } else { "return" }
+                if out.reverted { "revert" } else { "return" },
+                cases::cause(&out, &spans)
             );
             total += out.gas;
-            if let Some((_, pc)) = site {
-                measured.measure(pc, &trace.steps);
+            for (_, pc, measured) in &mut loops {
+                measured.measure(*pc, &trace.steps);
             }
             for (op, (gas, count)) in trace.ops {
                 groups[group(op)] += gas;
@@ -152,7 +219,7 @@ impl Project {
         for (op, (count, gas)) in ops.into_iter().take(5) {
             println!("  {op:<12} {gas:>6} gas · {count} executions");
         }
-        if let Some((at, _)) = site {
+        for (at, _, measured) in loops {
             println!(
                 "  {at}  loop · {} gas across {} completed iterations",
                 measured.gas, measured.turns
