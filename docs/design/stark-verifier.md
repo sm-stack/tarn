@@ -5246,6 +5246,284 @@ the passing path, a length inherited from the wrong array and a stale
 region after a clearing store. Use `grep -c '^/-! Refused:' tests/array/formal/*Tamper.lean`
 and the two review commands above.
 
+## Whole-verifier source equations (e-5e)
+
+Implementation commits `96eaa9a`, `0ab467d` and `7952566`. The four trust files are unchanged.
+
+### Bounds and source correspondence
+
+A loop now inherits the bounds of captured words. Each expression is
+evaluated in the enclosing bound environment, before any slots of the
+new frame are populated. The proof of `captureB_ok` uses the separation
+of the state and capture indices. A mask selects just those initial
+words known to fit. The turn must prove that those same positions fit
+on every successful exit, including a break. An arbitrary accumulator
+alongside a length therefore need not fit. The bound here is one EVM
+word (less than 2^256). Region allocation still has a separate 2^32
+obligation in the backend.
+
+The reader shares repeated scalar folds within a frame, restores the
+cache after an alternative, and starts with an empty cache inside a
+turn. Before scheduling, it removes unused array captures and renumbers
+the retained frame. A pure loop in the source may occur under a
+projection, and its first occurrence can be in a different order from
+the reader's bindings. Match the state encoding and, for competing
+loops, compare counts, initial states and turns. These comparisons
+guide proof search. Lean still checks the resulting application of
+`loopId_link` and the continuation at a fresh result.
+
+Array links use explicit equations for helper applications, lets,
+choices and loop continuations. Selecting a known test retains the
+proof of that selection. Otherwise conversion can evaluate the
+arithmetic of the next test just to compare the two continuations.
+Intermediate statements quantify over the current local context.
+For the scheduling equation, expose the changed trie paths, abstract
+common payloads and specialize the proved continuation at the actual
+values. A raw body that already checks can skip optional rescheduling
+on a large input. In either case the exported body itself must pass
+`Ap.checked` by kernel reduction. The three regression statements in
+`Adder.ReadTest` cover a captured length, reversed order of two pure
+loops and a chain of four dependent 255-turn folds.
+
+### Direct bytecode
+
+At deep loop entries, arrange the accessible suffix without touching
+the older prefix. When the first needed operand is too deep, park
+the suffix in scratch and reload entry operands last. Compute the next
+allocation boundary before a loop can drop its predecessor. The proof
+generator establishes pending regions before entering their loops and
+uses the existing length and copy rules. For a staged requirement check
+the empty prefix has value `none`. Giving this value explicitly to
+`Eq.refl` avoids comparing two complete node lists at the first step.
+This one proof line also changes in the scaled fixture.
+
+### Source probes
+
+In `.context/heldout/stark128/e5e`, with `D=/tmp/adder-dx/e5e` and
+`LEAN_NUM_THREADS=3`, run the following. The driver copies the original
+probes and adds a per-equation limit and `#print axioms`. It runs
+`lean --run final/$id.lean` under `perl "$D/watch.pl"`. The summary
+checks the axiom lines and counts the exported graph with `wc -l`
+after removing the axiom report. The time includes import, proof,
+axiom traversal and graph export. The two peaks for each run are
+the largest process RSS and the total RSS of its group, in MiB,
+sampled at approximately 0.1 s intervals.
+
+```bash
+fr=(v2-{selectorsK,oodsK,constraintsK,hornerK,poseidonK,deepK,friK,verifyK,entry})
+g=(goldilocks3-{oodsK,constraintsK,hornerK,poseidonK,deepK,friK,verifyK,entry})
+bash run90 final "${fr[@]}"
+bash run90 final "${g[@]}"
+bash summarize "${fr[@]}" "${g[@]}"
+```
+
+| Source | Probe | Lines | Seconds | Process / group MiB |
+|---|---|---:|---:|---:|
+| Fr255 | selectorsK | 364 | 1.7 | 1,378 / 1,384 |
+| Fr255 | oodsK | 1,036 | 5.8 | 1,511 / 1,517 |
+| Fr255 | constraintsK | 634 | 1.7 | 1,452 / 1,459 |
+| Fr255 | hornerK | 47 | 1.1 | 1,322 / 1,328 |
+| Fr255 | poseidonK | 106 | 1.1 | 1,351 / 1,358 |
+| Fr255 | deepK | 946 | 3.0 | 1,479 / 1,486 |
+| Fr255 | friK | 1,131 | 3.1 | 1,496 / 1,503 |
+| Fr255 | verifyK | 4,193 | 35.5 | 2,102 / 2,108 |
+| Fr255 | entry | 4,394 | 76.6 | 2,163 / 2,170 |
+| Goldilocks3 | oodsK | 7,178 | 19.1 | 2,446 / 2,452 |
+| Goldilocks3 | constraintsK | 5,082 | 7.9 | 2,064 / 2,070 |
+| Goldilocks3 | hornerK | 90 | 1.0 | 1,328 / 1,335 |
+| Goldilocks3 | poseidonK | 580 | 1.3 | 1,372 / 1,379 |
+| Goldilocks3 | deepK | 2,398 | 4.6 | 1,652 / 1,658 |
+| Goldilocks3 | friK | 4,804 | 12.0 | 2,015 / 2,022 |
+| Goldilocks3 | verifyK | 13,463 | 100.7 | 3,749 / 3,756 |
+| Goldilocks3 | entry | 13,674 | 188.6 | 3,791 / 3,797 |
+
+The measured runs are the `release-` rows of `$D/runs.txt`.
+After the retained-helper fix, `bash confirm "${fr[@]}" "${g[@]}"`
+uses the release build and checks each graph and axiom report
+against its previous run with `cmp`. Goldilocks3 entry used 14 s
+per equation, the others 90. Neither sets a time budget on the
+whole file. The order in the log starts with the largest four
+probes, then the remaining Fr255 and Goldilocks3 components.
+
+Checking `Ap.checked` before constructing the source proof reduced
+observed peak process RSS on Goldilocks3 verifyK and entry from
+4,315 and 4,905 MiB to 3,749 and 3,791 MiB. Compare the
+`final-goldilocks3-verifyK` and `l82-goldilocks3-entry` rows.
+Runs overlapped with other jobs, including the optimizer rerun.
+These are single observations. All final source runs stayed under
+4 GB RSS. The goal of a few seconds per file is still open.
+Sampling the earlier verifyK with `sample PID 1` showed expression
+replacement, case splitting and simplification. A late sample
+was traversing declarations in `#print axioms`. These samples
+give no breakdown of elapsed time.
+
+All 17 source equations depend on `[propext, Quot.sound]`. These are
+equalities between source outcomes and graph outcomes. They say
+nothing about the validity of a STARK protocol.
+
+### First layout refusal
+
+Run `bash high v2-verifyK graph` and `bash high goldilocks3-verifyK graph`
+under the same watch. The command is
+`adder lean out/$id.graph out "$id" --shapes 0 --beam 3 --again 0 --swap 6 --places 16`.
+The initial probes used explicitly scheduled exports from `bash bare`.
+The Fr255 export is identical by `cmp`. The final Goldilocks3 graph
+differs, so the same probe was run on that graph as well. Each
+refused before layout in about 0.1 s, too fast to sample its RSS.
+
+`src/words.rs` refuses a turn with more than one `ran` or with both
+a `ran` and a direct requirement, before stack layout or size checks.
+Both graphs hit both restrictions. Count bodies from zero with
+`awk '/^B$/{b++} /^Q .*ran:/ && NF>2 {print NR,b-1,$0;exit}' out/$id.graph`.
+
+| Graph | Body | Line | Inner failure sites | Other requirements |
+|---|---:|---:|---|---:|
+| Fr255 | 66 | 3,002 | 106, 137 | 7 |
+| Goldilocks3 | 91 | 10,041 | 86, 117, 152 | 10 |
+
+A layout must preserve failure order across those inner loops and
+ordinary tests, including the data of the first failure. No byte size,
+execution gas or bytecode theorem for a full verifier follows yet.
+
+### Fr255 execution and proof checks
+
+In the same directory run `node baseline.mjs`, `bash high v2-selectorsK graph`,
+`bash high v2-oodsK graph`, `bash measure.sh selectorsK oodsK`,
+`bash prove selectorsK buildS` and `bash prove oodsK buildO`.
+Wrap each `high` and `measure.sh` with `perl "$D/watch.pl" LABEL`.
+The proof driver wraps each Lean invocation. The Solidity fallback
+calls the original library and returns raw bytes, with local solc
+0.8.36, via IR, 500 runs and Cancun. The fallback includes calldata
+handling. `evmrun diff` compares the two bytecodes on both sets and
+`evmrun cost` checks the model on their concatenation with `path:any`.
+Each row is the measured mean of 64 matching executions.
+
+| Kernel | Path | Adder B | solc B | Adder gas | solc gas | Adder / solc |
+|---|---|---:|---:|---:|---:|---:|
+| selectorsK | return | 2,616 | 2,013 | 67,568 | 51,355 | 1.316 |
+| selectorsK | revert | 2,616 | 2,013 | 26,804 | 34,308 | 0.781 |
+| oodsK | return | 10,257 | 12,137 | 93,980 | 96,426 | 0.975 |
+| oodsK | revert | 10,257 | 12,137 | 93,994 | 96,334 | 0.976 |
+
+The returning OODS cases use zero mixing coefficient and zero samples.
+These are synthetic component calls. The cost model agrees on all
+exercised paths. Two paths per kernel had no calls.
+
+| Kernel | Layout s (process / group MiB) | Artifact s (process / group MiB) | Kernel decisions | Refused | Tamper s (process / group MiB) |
+|---|---:|---:|---:|---:|---:|
+| selectorsK | 9.3 (736 / 743) | 11.8 (1,780 / 1,780) | 247 | 150 / 150 | 2.3 (1,408 / 1,408) |
+| oodsK | 42.8 (1,877 / 1,883) | 41.6 (2,871 / 2,871) | 446 | 169 / 169 | 4.3 (1,696 / 1,696) |
+
+Use `grep -c 'decide +kernel' {selectorsK,oodsK}Artifact.lean` and
+`grep -c '^/-! Refused:' {selectorsK,oodsK}Tamper.lean`. Proof time
+is `lean -o NAMEArtifact.olean NAMEArtifact.lean` alone. The final
+checks `lean selectorsKCheck.lean` and `lean oodsKCheck.lean` took 0.9 s
+(1,198 / 1,198 MiB) and 0.8 s (1,267 / 1,267 MiB). Both prove
+`Runs` for the source call with `[propext, Quot.sound]`. This covers
+the modeled outcomes for arbitrary calls, excluding gas, Solidity
+equivalence and the security of the verifier.
+
+### Resource observations
+
+Two development checks of the selectors artifact, `s40pr` and `lc`,
+were terminated by the watch at 8,223 / 8,223 and 8,201 / 8,201 MiB
+(process / group) while isolating the empty requirement prefix.
+A separate experiment expanding products by projections reached
+8,272 / 8,276 MiB on Goldilocks3 verifyK and the watch stopped it
+as well. That change was discarded. No larger allowance was used.
+There were 18 other terminated trials,
+including abandoned timing and diagnostic runs. The highest among
+them was `auditd`, 8,121 / 8,121 MiB. The old entry experiments
+`l75-v2-entry` and `l75-goldilocks3-entry` were stopped at peaks
+of 7,228 / 7,233 and 6,166 / 6,171 MiB. RSS is sampled and can
+differ from physical footprint under compression. During the stopped
+entry experiments macOS reported a peak physical footprint of 11.1G
+(`grep footprint "$D/late.sample"`). The watcher limits RSS. It does
+not bound physical footprint or rule out peaks between samples.
+Other attempts with short equation deadlines returned kernel timeout
+errors. Two short overlaps
+during development ran three Lean processes before the extra job
+was stopped. The combined samples for those runs reached 5,847
+and 5,703 MiB. A two-seat lock now serializes excess watch jobs.
+The combined RSS high during development was 10,171 MiB.
+Use `grep 'exit 143' "$D/runs.txt"` and
+`sort -nk11 "$D/runs.txt" | tail` for the individual records.
+
+| Trial | Seconds | Process / group MiB | End |
+|---|---:|---:|---|
+| `l6-v2-oodsK` | 72.2 | 8,065 / 8,069 | stopped |
+| `l10-v2-constraintsK` | 36.1 | 6,737 / 6,743 | stopped |
+| `l28-v2-verifyK` | 107.0 | 6,557 / 6,561 | stopped |
+| `auditc` | 49.2 | 5,244 / 5,244 | stopped |
+| `auditd` | 58.8 | 8,121 / 8,121 | stopped |
+| `s40pr` | 35.5 | 8,223 / 8,223 | watch |
+| `mark1` | 30.1 | 6,573 / 6,573 | stopped |
+| `s41` | 28.0 | 6,460 / 6,460 | stopped |
+| `s42` | 22.0 | 4,869 / 4,869 | stopped |
+| `after` | 11.6 | 4,662 / 4,662 | stopped |
+| `align` | 17.7 | 6,278 / 6,278 | stopped |
+| `lc` | 26.4 | 8,201 / 8,201 | watch |
+| `l44-v2-oodsK` | 25.5 | 4,737 / 4,744 | stopped |
+| `l50-goldilocks3-friK` | 48.1 | 1,540 / 1,547 | stopped |
+| `osamp` | 48.3 | 1,713 / 1,713 | stopped |
+| `l63-v2-oodsK` | 145.1 | 1,446 / 1,446 | stopped |
+| `l65-v2-verifyK` | 7.0 | 1,684 / 1,684 | stopped |
+| `l73-goldilocks3-entry` | 93.9 | 2,274 / 2,280 | stopped |
+| `l75-goldilocks3-entry` | 198.1 | 6,166 / 6,171 | stopped |
+| `l75-v2-entry` | 194.3 | 7,228 / 7,233 | stopped |
+| `l84-goldilocks3-verifyK` | 133.1 | 8,272 / 8,276 | watch |
+
+### Regression and recovery
+
+Use `perl "$D/watch.pl" LABEL make …` with `LEAN_NUM_THREADS=3`.
+The top-level check ran once and exited 2. In an array program with a
+separately compiled helper the new path moved the caller's bind
+inside the helper and failed to prove `sortUnique.link`. Commit
+`0ab467d` tries conversion first for a nonempty function table.
+The resumed array tests then found stale references in generated
+tamper proofs. Regenerating the proof files changed state names in
+Sort and OddTotals. Commit `7952566` synchronized them. There was
+no edit to any `artifacts/` file.
+
+Count Rust passes with `awk '/test result:/{s+=$4} END{print s}' "$D/gatetest.log"`
+and directory passes with `grep -c 'check passed' "$D"/{checkTests,resumeExamples}.log`.
+The recovery runs use the Makefile targets from the interrupted check.
+The six test and twelve example checks passed, including `tests/control`
+pulled in as a prerequisite. During recovery, two parallel directory
+builds spawned at least four Lean child processes at once under Lake.
+The cap on top-level jobs did not constrain Lake's own fan-out.
+
+| Command | Result | Seconds | Process / group MiB |
+|---|---|---:|---:|
+| `make test` | 142 passed | 12.9 | 838 / 924 |
+| `make check CHECK_JOBS=2 LEAN_NUM_THREADS=3` | failed at Arr.Functions | 102.4 | 2,208 / 9,257 |
+| `cd tests/array/formal && lake build Arr.Functions` | passed | 14.5 | 1,741 / 1,800 |
+| `make lean` | passed, including ReadTest | 13.2 | 2,196 / 2,260 |
+| `make -j2 CHECK_JOBS=2 check@tests/{array,do,hash,meaning,straight}` | failed at SortTamper | 78.4 | 2,013 / 9,444 |
+| `make -C tests/array proofs` | passed | 13.1 | 1,357 / 1,416 |
+| Same test targets after regeneration | 6 passed | 130.3 | 2,347 / 6,130 |
+| `make -j2 CHECK_JOBS=2` with all `check@examples/*` targets | 12 passed | 407.0 | 3,026 / 7,960 |
+| `make rerun RERUN_JOBS=4 LEAN_NUM_THREADS=3` | exit 0, byte-identical | 515.3 | 2,214 / 4,150 |
+| `make heldout LEAN_NUM_THREADS=3` | exit 0, 6 passed | 167.6 | 3,029 / 4,959 |
+
+The optimizer rerun followed `7952566`. The last OODS proof overlapped
+the start of heldout, with three Lean processes observed including
+two Lake children. Combined RSS reached 7,106 MiB during heldout.
+Use the same `HELDOUT` argument as e-5c-2,
+`HELDOUT=".context/heldout/arrays .context/heldout/draw .context/heldout/imt-do .context/heldout/rpow .context/heldout/sphincs-plain-row1 .context/heldout/sphincs-plain"`.
+The stark128 Makefile has no check target. The separate probes above
+cover the requested components.
+
+Use `awk '/inputs agree,/{n+=$1;r+=$4} END{print n,r}' target/check/*.log`
+and the same command with `"$D/gateheldout.log"` for heldout.
+The totals are 818,592 comparisons with 138,387 reverts and 60,826
+with 10,809 reverts, respectively. These can count the same input more
+than once. The losing B/A ranges agree with the e-5c-2 table.
+`grep -c '^/-! Refused:' tests/array/formal/*Tamper.lean` gives
+1,452 refusals in the array suite, separate from the 319 above.
+`git diff b23f107 HEAD -- formal/Adder/{Lang,Plain,Evm,Check}.lean`
+is empty.
+
 ## The first design, as it was written
 
 What follows is the plan of the first pass, unchanged but for this
