@@ -1656,6 +1656,7 @@ inductive Plan where
   | ways (sel ite steps : Nat) (wit : List Nat) (sides : List Plan) (rest : Plan)
   | loop (body count size steps : Nat) (wit : List Nat) (head : Nat) (order : List Nat) (turn : Nat)
       (turnWit : List Nat) (rest : Plan)
+  | both (x y steps : Nat) (wit : List Nat) (rest : Plan)
   | require (cond steps : Nat) (wit : List Nat) (revert : Nat) (rest : Plan)
   /-- A call of function `f`: the steps to its JUMP, and the nodes of its results. -/
   | call (f steps : Nat) (wit res : List Nat) (rest : Plan)
@@ -1697,7 +1698,7 @@ def pairsOf : List Nat → List (Nat × Nat)
 /-- The loops a plan runs, each by its body and its count. -/
 partial def Plan.loops : Plan → List (Nat × Nat)
   | .seg _ _ rest => rest.loops
-  | .require _ _ _ _ rest => rest.loops
+  | .both _ _ _ _ rest | .require _ _ _ _ rest => rest.loops
   | .loop b count _ _ _ _ _ _ _ rest => (b, count) :: rest.loops
   | .turns b count _ _ _ _ _ _ rest => (b, count) :: rest.loops
   | .fork _ _ _ other taken _ _ rest _ => other.loops ++ taken.loops ++ rest.loops
@@ -1737,6 +1738,10 @@ partial def parsePlan (μ : Nat) : List String → Except String (Plan × List S
       return (.seg (head.getD 0 0) wit rest, after)
     else if line.startsWith "END" then
       return (.last (head.getD 0 0) wit, lines)
+    else if line.startsWith "BOTH " then do
+      let [x,y,steps] := head | throw "expected BOTH x y steps"
+      let (rest, after) ← parsePlan μ lines
+      return (.both x y steps wit rest, after)
     else if line.startsWith "REQUIRE" then do
       match lines with
       | l :: after =>
@@ -2887,6 +2892,25 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
         return s!"({r.rule "seg_sound" "seg_to"} seg{i}{wr} {h} fun _ h{i} =>\n  {rest})"
       | .done n => throw s!"the code returns {n} steps into a piece that should go on"
       | .fail n bad => throw s!"the checker refuses step {n} of a piece, at code offset {bad.pc}"
+  | .both x y steps wit rest, s, name, h => do
+    if r.back.isSome then throw "combined requirements outside the main code"
+    let .at n before _ := advance μ c steps 0 s wit | throw "cannot reach combined requirements"
+    let some (t,f) := bothZero μ c x y before | throw "invalid combined requirements"
+    let i ← fresh
+    let a ← addState before
+    let b ← addState t
+    let z ← addState f
+    addCheck s!"seg{i}" s!"segOk μ ctx {n} {name} {a} {← addWitness wit}"
+    addCheck s!"pair{i}" s!"decide (bothZero μ ctx {x} {y} {a} = some ({b},{z}))"
+    addCheck s!"revert{i}" s!"revertOk μ ctx 3 {z} [] []"
+    let first ← r.failsAt facts x s!"cx{i}"
+    let fs := facts ++ [⟨s!"cx{i}", x, true, none, false⟩]
+    let second ← r.failsAt fs y s!"cy{i}"
+    let term ← follow μ c r (fs ++ [⟨s!"cy{i}", y, true, none, false⟩]) atJoin rest t b s!"h{i}"
+    let fail (why : String) := s!"{r.revertRule} {why} (revert_sound ctx_ok revert{i} h{i})"
+    return s!"(seg_sound ctx_ok seg{i} {h} fun _ j{i} =>\n  bothZero_sound ctx_ok pair{i} j{i}\n" ++
+      s!"  (fun cx{i} cy{i} _ h{i} => {term})\n  (fun cx{i} _ h{i} => {fail first})\n" ++
+      s!"  (fun cx{i} cy{i} _ h{i} => {fail second}))"
   | .require cond steps wit revert rest, s, name, h => do
     if r.back.isSome && r.leave.isNone then throw "a requirement inside a function or a turn of a loop whose body asks nothing"
     if steps > 400 then
@@ -2927,11 +2951,13 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
       -- requirement's node is the choice of it: the state at the JUMPI is
       -- read again with that slot as the node, a choice at a time, by the
       -- facts of the path (`choose_sound`).
-      let (sT, sE, nameT, nameE, h, before) ← match cforkVal μ c cond atJumpi with
+      let reversed := reversedFork μ c cond atJumpi
+      let rule := if reversed.isSome then "reversedFork" else "forkVal"
+      let (sT, sE, nameT, nameE, h, before) ← match reversed <|> cforkVal μ c cond atJumpi with
         | some (sT, sE) => do
           let nameT ← addState sT
           let nameE ← addState sE
-          addCheck s!"fork{i}" s!"forkValOk μ ctx {n} {name} {cond} {nameT} {nameE} {← addWitness wit}"
+          addCheck s!"fork{i}" s!"{rule}Ok μ ctx {n} {name} {cond} {nameT} {nameE} {← addWitness wit}"
           pure (sT, sE, nameT, nameE, h, "")
         | none => do
           let (dest, top, below) ← match atJumpi.tags with
@@ -2957,7 +2983,7 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
             | throw s!"no branch on node {cond} at code offset {atJumpi.pc}"
           let nameT ← addState sT
           let nameE ← addState sE
-          addCheck s!"fork{i}" s!"forkValOk μ ctx 0 {nameR} {cond} {nameT} {nameE} []"
+          addCheck s!"fork{i}" s!"{rule}Ok μ ctx 0 {nameR} {cond} {nameT} {nameE} []"
           pure (sT, sE, nameT, nameE, read, before)
       -- The data is what the checker reads at the REVERT; the kernel must say the same.
       let data ← match advance μ c revert 0 sE [] with
@@ -2972,11 +2998,11 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
       -- and tells the path nothing new.
       if let some known := facts.find? fun f => f.node == cond && f.nz then
         let restTerm ← follow μ c r facts atJoin rest sT nameT s!"h{i}"
-        return s!"({before}forkVal_sound ctx_ok fork{i} {h}\n  (fun _ _ h{i} => {restTerm})\n" ++
+        return s!"({before}{rule}_sound ctx_ok fork{i} {h}\n  (fun _ _ h{i} => {restTerm})\n" ++
           s!"  (fun c{i} _ _ => absurd c{i} {known.name}))"
       let failing ← r.failsAt facts cond s!"c{i}"
       let restTerm ← follow μ c r (facts ++ [⟨s!"c{i}", cond, true, none, false⟩]) atJoin rest sT nameT s!"h{i}"
-      return s!"({before}forkVal_sound ctx_ok fork{i} {h}\n  (fun c{i} _ h{i} => {restTerm})\n" ++
+      return s!"({before}{rule}_sound ctx_ok fork{i} {h}\n  (fun c{i} _ h{i} => {restTerm})\n" ++
         s!"  (fun c{i} _ h{i} => {r.revertRule} {failing} (revert_sound ctx_ok revert{i} h{i})))"
     | .done n => throw s!"the code returns {n} steps into a piece that should test a requirement"
     | .fail n bad => throw s!"the checker refuses step {n} before a requirement, at code offset {bad.pc}"
@@ -3045,12 +3071,14 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
     if r.back.isSome ∧ r.leave.isNone ∧ !asked.isEmpty then throw "a requirement inside a function or a turn of a loop whose body asks nothing"
     match advance μ c steps 0 s wit with
     | .at n atJumpi _ =>
-      let some (sT, sE) := cforkVal μ c cond atJumpi
+      let reversed := if r.back.isNone then reversedFork μ c cond atJumpi else none
+      let rule := if reversed.isSome then "reversedFork" else "forkVal"
+      let some (sT, sE) := reversed <|> cforkVal μ c cond atJumpi
         | throw s!"no branch on node {cond} at code offset {atJumpi.pc}"
       let i ← fresh
       let nameT ← addState sT
       let nameE ← addState sE
-      addCheck s!"fork{i}" s!"forkValOk μ {r.ctx} {n} {name} {cond} {nameT} {nameE} {← addWitness wit}"
+      addCheck s!"fork{i}" s!"{rule}Ok μ {r.ctx} {n} {name} {cond} {nameT} {nameE} {← addWitness wit}"
       -- A requirement asked twice, or known before the branch, is one fact.
       let asked := asked.eraseDups.filter fun req => !facts.any fun f => f.node == req && f.nz
       let asked := match r.leave with
@@ -3166,7 +3194,7 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
       modify fun (w : Written) =>
         let inside := (w.joins.drop before).take sides
         { w with joins := w.joins.take before ++ w.joins.drop (before + sides) ++ [text] ++ inside }
-      return s!"(forkVal_sound ctx_ok fork{i} {h}\n  (fun c{i} _ h{i} => {haveT}{termT})\n  (fun c{i} _ h{i} => {haveE}{termE}))"
+      return s!"({rule}_sound ctx_ok fork{i} {h}\n  (fun c{i} _ h{i} => {haveT}{termT})\n  (fun c{i} _ h{i} => {haveE}{termE}))"
     | .done n => throw s!"the code returns {n} steps into a piece that should branch"
     | .fail n bad => throw s!"the checker refuses step {n} before a branch, at code offset {bad.pc}"
   | .ways sel ite steps wit sides rest, s, name, h => do
@@ -3465,11 +3493,12 @@ def structured (μ : Nat) (k : Src) (t : Target) (codeHex irText factsText plan 
     else
       out := out ++ s!"    Returns cd code ({source.term}.outs.map (Adder.den {source.term}.modulus cd {sem})) := by\n"
       out := out ++ "  have h := runs cd\n"
-    if !links.isEmpty then
-      -- Split modules mark den irreducible. Use the explicit empty-guard equation.
+    if source.read || !links.isEmpty then
+      -- Standalone scalar proofs can also be split, with den irreducible.
+      -- Use the empty-guard equation for the compiled kernel.
       out := out ++ s!"  rw [show {original}.requires = upReqs [] from by decide +kernel, outcomeOf_nil] at h\n  exact h\n\n"
     else
-      out := out ++ s!"  rw [show {if source.read then original else source.term}.requires = [] from by decide +kernel] at h\n  exact h\n\n"
+      out := out ++ s!"  rw [show {source.term}.requires = [] from by decide +kernel] at h\n  exact h\n\n"
   -- Where the kernel was read from a function, what the code does is said
   -- of the function: the reader's theorem that the kernel is the function,
   -- whichever kernel of the function this one is.
@@ -4089,13 +4118,15 @@ where
 
 /-- The first requirement of a plan that reaches it in straight pieces: the
     state its piece starts from, its node, the piece's steps and witness, and
-    the steps from the JUMPI not taken to the REVERT. -/
-def firstRequire (μ : Nat) (c : Ctx) : Plan → CState → Except String (CState × Nat × Nat × List Nat × Nat)
+    the steps from the failure edge to the REVERT. The optional second node
+    belongs to a pair checked by one OR and JUMPI. -/
+def firstRequire (μ : Nat) (c : Ctx) : Plan → CState → Except String (CState × Nat × Option Nat × Nat × List Nat × Nat)
   | .seg steps wit rest, s =>
     match advance μ c steps 0 s wit with
     | .at _ s' _ => firstRequire μ c rest s'
     | _ => .error "the checker does not follow the plan to its first requirement"
-  | .require cond steps wit revert _, s => .ok (s, cond, steps, wit, revert)
+  | .require cond steps wit revert _, s => .ok (s, cond, none, steps, wit, revert)
+  | .both x y steps wit _, s => .ok (s, x, some y, steps, wit, 3)
   | _, _ => .error "tamper cases need a kernel with no branch or loop on an input before its first requirement"
 
 /-- A file stating that the checker refuses corruptions of a kernel's first
@@ -4108,24 +4139,33 @@ def tamperRequire (μ : Nat) (a : Against) (t : Target) (artifact : String) (cod
     Except String String := do
   let code := fromHex codeHex
   let c := a.context code
-  let (start, cond, steps, wit, revert) ← firstRequire μ c plan ⟨0, [], []⟩
+  let (start, cond, pair, steps, wit, revert) ← firstRequire μ c plan ⟨0, [], []⟩
   let (n, atJumpi) ← match advance μ c steps 0 start wit with
     | .at n s _ => pure (n, s)
     | _ => throw "the checker does not reach the first requirement's JUMPI"
-  let some (holds, fails) := cforkVal μ c cond atJumpi
+  let fork := fun ctx => match pair with
+    | some y => bothZero μ ctx cond y atJumpi
+    | none => reversedFork μ ctx cond atJumpi <|> cforkVal μ ctx cond atJumpi
+  let some (holds, fails) := fork c
     | throw s!"no branch on node {cond} at code offset {atJumpi.pc}"
+  let some jump := findFrom code (· == .jumpi) atJumpi.pc
+    | throw "no JUMPI in the first requirement"
+  let rule := if (reversedFork μ c cond atJumpi).isSome then "reversedForkOk" else "forkValOk"
+  let rejected := fun (j : Nat) => match pair with
+    | some y => s!"bothZero μ ctx{j} {cond} {y} before = none"
+    | none => s!"{rule} μ ctx{j} {n} start {cond} holds fails wit = false"
   let atRevert ← match advance μ c revert 0 fails [] with
     | .at _ s _ => pure s
     | _ => throw "the checker does not reach the first requirement's REVERT"
   let some data := crevert c atRevert | throw "no REVERT the checker can read"
-  let untested := code.set atJumpi.pc 0x56
+  let untested := code.set jump 0x56
   let unreverted := code.set atRevert.pc 0x5b
   -- The data's last byte: the failing side starts by pushing the data.
   let pushed := match decode (drop fails.pc code) with
     | some (.push _, len) => len
     | _ => 1
   let misnamed := code.set (fails.pc + pushed - 1) (code.getD (fails.pc + pushed - 1) 0 ^^^ 1)
-  if forkValOk μ (a.context untested) n start cond holds fails wit then
+  if (fork (a.context untested)).isSome then
     throw "the checker accepts a requirement that is never tested"
   if revertOk μ (a.context unreverted) revert fails [] data then
     throw "the checker accepts a failed requirement that does not revert"
@@ -4140,9 +4180,14 @@ def tamperRequire (μ : Nat) (a : Against) (t : Target) (artifact : String) (cod
   -- number of its context.
   let mut cases : List (String × List Nat × (Nat → String)) := [
     ("the requirement's JUMPI turned into JUMP, so that it is never tested", untested,
-      fun j => s!"forkValOk μ ctx{j} {n} start {cond} holds fails wit = false"),
+      rejected),
     ("the requirement's REVERT turned into JUMPDEST, so that the code goes on where it fails", unreverted,
       fun j => s!"revertOk μ ctx{j} {revert} fails [] {bytes data} = false")]
+  if pair.isSome then
+    out := out ++ s!"def before : CState := {state atJumpi}\n\n"
+    let masked := code.set atJumpi.pc 0x16
+    if (fork (a.context masked)).isSome then throw "the checker accepts AND in a combined requirement"
+    cases := cases ++ [("the OR of two failures turned into AND", masked, rejected)]
   if !data.isEmpty then
     cases := cases ++ [("one bit of the data the requirement reverts with", misnamed,
       fun j => s!"revertOk μ ctx{j} {revert} fails [] {bytes data} = false")]
@@ -4182,10 +4227,17 @@ def firstLoop (μ : Nat) (c : Ctx) : Plan → CState →
     match advance μ c steps 0 s wit with
     | .at _ s' _ => firstLoop μ c rest s'
     | _ => .error "the checker does not follow the plan to its first loop"
+  | .both x y steps wit rest, s =>
+    match advance μ c steps 0 s wit with
+    | .at _ before _ =>
+      match bothZero μ c x y before with
+      | some (holds, _) => firstLoop μ c rest holds
+      | none => .error "invalid combined requirement before loop"
+    | _ => .error "invalid combined requirement before loop"
   | .require cond steps wit _ rest, s =>
     match advance μ c steps 0 s wit with
     | .at _ atJumpi _ =>
-      match cforkVal μ c cond atJumpi with
+      match reversedFork μ c cond atJumpi <|> cforkVal μ c cond atJumpi with
       | some (holds, _) => firstLoop μ c rest holds
       | none => .error s!"no branch on node {cond} at code offset {atJumpi.pc}"
     | _ => .error "the checker does not follow the plan to its first loop"
@@ -4301,17 +4353,24 @@ partial def firstLeaves (μ : Nat) (c : Ctx) : Plan → CState →
     match advance μ c steps 0 s wit with
     | .at _ s' _ => firstLeaves μ c rest s'
     | _ => none
+  | .both x y steps wit rest, s =>
+    match advance μ c steps 0 s wit with
+    | .at _ before _ =>
+      match bothZero μ c x y before with
+      | some (holds, _) => firstLeaves μ c rest holds
+      | none => none
+    | _ => none
   | .require cond steps wit _ rest, s =>
     match advance μ c steps 0 s wit with
     | .at _ atJumpi _ =>
-      match cforkVal μ c cond atJumpi with
+      match reversedFork μ c cond atJumpi <|> cforkVal μ c cond atJumpi with
       | some (holds, _) => firstLeaves μ c rest holds
       | none => none
     | _ => none
   | .fork cond steps wit other taken _ _ _ _, s =>
     match advance μ c steps 0 s wit with
     | .at _ atJumpi _ =>
-      match cforkVal μ c cond atJumpi with
+      match reversedFork μ c cond atJumpi <|> cforkVal μ c cond atJumpi with
       | some (sT, sE) => (firstLeaves μ c taken sT).orElse fun _ => firstLeaves μ c other sE
       | none => none
     | _ => none

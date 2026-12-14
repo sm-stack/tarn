@@ -2741,6 +2741,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
     addMutant "alastOk" "a RETURN said to be a step sooner"
       (fun _ => s!"alastOk μ {v.name} {n - 1} {name'} {numbers w'}") (fun _ => alastOk j.μ v.c (n - 1) s' w')
     return pre ++ s!"alast_asked {v.ok} last{i} {h'} {← lift (asked j v facts)}"
+  | .both .., _, _, _ => throw "BOTH needs the word checker"
   | .require condP steps wit revert rest, s, name, h => do
     let (atJ, nameJ, hJ, _, pre) ← j.walk v facts steps wit s name h
     let test ← lift (j.node v condP)

@@ -311,6 +311,17 @@ workspace: tools
 scoped: tools
 	mkdir -p out
 	perl -e 'for my $$n (0..9) { for my $$k (0..99) { print join("",map { sprintf("%064x", $$_) } $$n, map { $$k < 8 && $$k == $$_ ? 0 : $$k + $$_ + 1 } 0..7),"\n" } }' > out/scoped.txt
+	# On either side of the join only the selected region is hashed.
+	# Use a fresh layout so a change in scheduling is exercised by check.
+	cd formal && $(EXPORT) scaled > ../out/scaled.graph
+	$(ADDER) lean out/scaled.graph out scaled --shapes 0 --again 0 --beam 3
+	for n in 0 2; do \
+	  data=$$(printf 'f8db3cf2%064x%064x%064x' $$n 4 5); \
+	  $(EVMRUN) trace out/scaled.hex $$data > out/scaled-$$n.trace || exit 1; \
+	  test "$$(grep -c ' KECCAK256 ' out/scaled-$$n.trace)" = 1 || exit 1; \
+	  grep -q ' RETURN ' out/scaled-$$n.trace || exit 1; \
+	done
+	$(EVMRUN) diff baseline/out-r500/Scoped.sol/Scaled.json out/scaled.hex 0 0 f8db3cf2 in:out/scoped.txt
 	$(EVMRUN) diff baseline/out-r500/Scoped.sol/Scaled.json artifacts/scaled.hex 0 0 f8db3cf2 in:out/scoped.txt
 	$(EVMRUN) cost artifacts/scaled.hex artifacts/scaled.gas 0 0 f8db3cf2 in:out/scoped.txt path:any
 	$(EVMRUN) diff baseline/out-r500/Scoped.sol/Buckets.json artifacts/buckets.hex 0 0 ae307777 in:out/scoped.txt

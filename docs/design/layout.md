@@ -183,12 +183,13 @@ and measured follows it.
   price, which is the side's own gas and what the sides around it
   save (`Mark::Revert`, set when each branch around it is done).
 - When it is taken. As the other ways are, by gas on the costlier
-  path over `--runs` calls and 200 a byte, and only where no way
-  through gets dearer than in the layout kept without it: each call
-  that returns and each revert, compared path by path (`Step`,
-  `no_way_dearer`), not by the list of joins, which the two layouts
-  do not share. A kernel with no two choices of one test is laid out
-  as before, to the same bytes.
+  path over `--runs` calls and 200 a byte. `no_way_dearer` compares
+  paths by their tests (`Step`), since layouts can have different joins.
+  Returning paths have zero allowance. Since [c-5](codegen-c5.md),
+  a matching failure can cost up to 16 gas more per comparison if the
+  maximum modeled return cost or code size strictly falls. This pays
+  for checking two predicates before the first failure and landing on
+  a shared empty revert. Payloads and failure order are preserved.
 - Not done: `late` with it (the order just before a first reader
   would have to know the groups); a choice joining a group whose
   leader comes before something it reads, by moving that; a group
@@ -1283,7 +1284,13 @@ function: written out, the verifier's reverts are dearer without this
 
 ### A side of a branch that holds no code
 
-Evaluated and not built. A side of a branch that computes nothing still
+[Stage c-5](codegen-c5.md) handles a single-use `ISZERO` immediately
+before the branch when the entire fall-through is a jump to the join.
+Removing that `ISZERO` lets the other arm fall through, saving 14 gas
+on the empty side, 4 on the active side and 6 bytes. The original
+experiment below concerns a test that would need an *extra* `ISZERO`.
+
+In the original layout a side of a branch that computes nothing still
 pays a jump: where it is the side not taken, `PUSH2 JUMP` over the
 other (11 gas) and the JUMPDEST it lands on.
 
