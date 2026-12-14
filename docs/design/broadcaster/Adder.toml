@@ -1,0 +1,9 @@
+name = "broadcaster"
+adder_path = "../../.."
+kernel_seconds = 240
+max_heartbeats = 32000000
+bounded_layout = true
+
+# The auto-inlined layout fails proof generation on requirement order.
+[build]
+inline = "never"

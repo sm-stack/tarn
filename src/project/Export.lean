@@ -26,6 +26,8 @@ run_cmd do
 -- @OUTPUT@
   if !(← liftCoreM <| keptBelow f).isEmpty then
     let f ← liftTermElabM <| sourceEntry f
+    -- Follow plain_kernel through frontend lowering before locating counted loops.
+    let f := if (← getEnv).contains (f ++ `lowered) then f ++ `lowered else f
     let base := if (← getEnv).contains (countedName f) then countedName f else f
     if ← liftCoreM <| keepsArrays f then
       elabCommand (← `(#eval IO.FS.writeFile "@MODULE@.frames" (frame_names% $(mkIdent base))))
