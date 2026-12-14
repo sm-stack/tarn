@@ -422,7 +422,7 @@ impl Structured {
                 }
             }
         }
-        let total = gas.saturating_mul(u128::from(opt.runs)).saturating_add(200 * bytes as u128);
+        let total = if opt.objects { gas } else { gas.saturating_mul(u128::from(opt.runs)).saturating_add(200 * bytes as u128) };
         (bytes > crate::pack::CODE_LIMIT, total, bytes)
     }
 
@@ -1266,6 +1266,62 @@ fn pinned(ops: &[Op], id: u32) -> Option<(Vec<Op>, u32)> {
     Some((result, uses))
 }
 
+// Move a literal below the preceding expression. Scan instruction
+// boundaries inside one straight schedule (no labels or relocation
+// sites). At depth d, DUPn reads through the new literal iff n > d.
+// Never exchange the operands of the arithmetic instruction itself.
+fn early_literals(code: &mut Vec<u8>, start: usize) -> u32 {
+    let mut pcs: Vec<usize> = Vec::new();
+    let mut pc = start;
+    let mut saved = 0;
+    while pc < code.len() {
+        let op = code[pc];
+        if matches!(op, 0x03 | 0x04 | 0x06 | 0x1b | 0x1c)
+            && pcs.len() >= 2
+            && code[pcs[pcs.len() - 1]] == 0x90
+            && matches!(code[pcs[pcs.len() - 2]], 0x5f..=0x7f)
+        {
+            let [prefix @ .., push, swap] = pcs.as_slice() else {
+                unreachable!()
+            };
+            let mut need = 1usize;
+            let mut deeper = Vec::new();
+            for &at in prefix.iter().rev() {
+                match code[at] {
+                    0x5f..=0x7f => need -= 1,
+                    dup @ 0x80..=0x8f => {
+                        need -= 1;
+                        if usize::from(dup - 0x7f) > need {
+                            if dup == 0x8f {
+                                break;
+                            }
+                            deeper.push(at);
+                        }
+                    }
+                    0x01..=0x07 | 0x10..=0x14 | 0x16..=0x18 | 0x1b..=0x1d => need += 1,
+                    0x08 | 0x09 => need += 2,
+                    0x15 | 0x19 | 0x35 | 0x51 => (),
+                    _ => break,
+                }
+                if need == 0 {
+                    for idx in deeper {
+                        code[idx] += 1;
+                    }
+                    code[at..*swap].rotate_right(swap - push);
+                    code.remove(*swap);
+                    pc -= 1;
+                    saved += 3;
+                    pcs.clear();
+                    break;
+                }
+            }
+        }
+        pcs.push(pc);
+        pc += 1 + usize::from(op.saturating_sub(0x5f)) * usize::from(op <= 0x7f);
+    }
+    saved
+}
+
 fn instructions(bytes: &[u8]) -> usize {
     let (mut at, mut count) = (0, 0);
     while at < bytes.len() {
@@ -1457,6 +1513,7 @@ impl<'a> Emitter<'a> {
     /// in where the function is placed.
     fn append(&mut self, state: &State) -> u32 {
         let mut saved = 0;
+        let mut start = self.code.len();
         for (mut bytes, wit, call) in state.chunks() {
             let Some(site) = call else {
                 if !self.in_body || self.orient_turns { saved += Op::orient(&mut bytes); }
@@ -1465,6 +1522,11 @@ impl<'a> Emitter<'a> {
                 self.code.extend(bytes);
                 continue;
             };
+            if self.opt.objects && self.opt.hot_frames[0].is_some() {
+                let gas = early_literals(&mut self.code, start);
+                self.steps -= gas as usize / 3;
+                saved += gas;
+            }
             // PUSH2 return, PUSH2 entry; then JUMP and JUMPDEST.
             let cut = bytes.len() - 2;
             self.steps += instructions(&bytes[..cut]);
@@ -1481,6 +1543,12 @@ impl<'a> Emitter<'a> {
             self.code.push(0x56);
             self.place(back);
             self.steps = 1;
+            start = self.code.len();
+        }
+        if self.opt.objects && self.opt.hot_frames[0].is_some() {
+            let gas = early_literals(&mut self.code, start);
+            self.steps -= gas as usize / 3;
+            saved += gas;
         }
         saved
     }
@@ -1825,7 +1893,7 @@ impl<'a> Emitter<'a> {
                     bytes.push(0x51);
                     cost += 6;
                 } else {
-                    let (push, gas) = push_const(*imms.get(j)?, self.opt.runs);
+                    let (push, gas) = push_const(*imms.get(j)?, (!self.opt.objects).then_some(self.opt.runs));
                     bytes.extend(push);
                     cost += gas;
                 }
@@ -2544,22 +2612,39 @@ impl<'a> Emitter<'a> {
             self.steps = 0;
             At { stack: Vec::new(), cost }
         } else {
+            // Equal words below a loop are distinct saved slots in the
+            // certificate. A restack must never replace one by a DUP of
+            // another, even when both held the same value on entry.
+            let mut prefix = rest.clone();
             let mut reads = vec![0u32; need.len()];
+            if self.opt.objects {
+                for i in 0..prefix.len() {
+                    if prefix[..i].contains(&prefix[i]) {
+                        prefix[i] = reads.len() as u32;
+                        reads.push(0);
+                    }
+                }
+            }
+            let slots = |state: &[u32], counter: u32| {
+                let mut stack = layout(state, counter);
+                stack[..prefix.len()].copy_from_slice(&prefix);
+                stack
+            };
             for op in &ops {
                 op.values().for_each(|v| reads[v as usize] += 1);
             }
             // What the next turn starts from must survive this one.
-            for &v in rest.iter().chain(&ids.out).chain([&ids.ctr2]).chain(named.keys()) {
+            for &v in prefix.iter().chain(&ids.out).chain([&ids.ctr2]).chain(named.keys()) {
                 reads[v as usize] += 1;
             }
             self.in_body = true;
             let focused = self.focused;
             self.focused = self.opt.hot_bodies.contains(&(lp.number as usize));
-            let back = layout(&ids.out, ids.ctr2);
+            let back = slots(&ids.out, ids.ctr2);
             let before_names = (self.body_opt.places > 0 || self.opt.bounded_joins).then(|| back.iter().map(|v|
                 named.iter().find_map(|(x, y)| (y == v).then_some(*x)).unwrap_or(*v)).collect::<Vec<_>>());
             let toward = before_names.as_deref();
-            let turned = self.run_to(&ops, At { stack: layout(&ids.state, ids.ctr), cost: 0 }, &mut reads, |stack| stack.iter().map(|v| named.get(v).unwrap_or(v)).eq(back.iter()), toward);
+            let turned = self.run_to(&ops, At { stack: slots(&ids.state, ids.ctr), cost: 0 }, &mut reads, |stack| stack.iter().map(|v| named.get(v).unwrap_or(v)).eq(back.iter()), toward);
             self.in_body = false;
             self.focused = focused;
             let turned = turned.map_err(|e| format!("straight turn {}: {e}", self.numbers[l]))?;
@@ -3689,11 +3774,11 @@ impl<'a> Emitter<'a> {
 
 /// The functions `low` calls, from its own code, its loops' bodies and
 /// their own: each by its number, with its body and how many arguments.
-fn gather<'a>(low: &'a Lowered, places: &'a Places, into: &mut BTreeMap<usize, (&'a Lowered, &'a Places, usize)>) {
+fn gather<'a>(low: &'a Lowered, places: &'a Places, into: &mut BTreeMap<usize, (&'a Lowered, &'a Places, usize, usize)>) {
     for (l, lp) in low.loops.iter().enumerate() {
         gather(&lp.body, &places.inner[l], into);
         if lp.count.is_none() {
-            into.entry(places.number[l]).or_insert((&lp.body, &places.inner[l], lp.init.len()));
+            into.entry(places.number[l]).or_insert((&lp.body, &places.inner[l], lp.init.len(), lp.number as usize));
         }
     }
 }
@@ -3995,9 +4080,9 @@ fn emit_arrays(low: &Lowered, places: &Places, opt: &Options, base: usize) -> Re
     // of that one.
     let ends = |built: &Structured| built.top.max(built.memory_end).max(opt.rom_scratch + 32).div_ceil(32) * 32;
     let whole = |from: usize| emit_whole(low, places, &Options { array_base: from, ..*opt }, base);
-    let mut from = ends(&emit_whole(low, places, &Options { array_base: 1 << 15, shapes: false, ..*opt }, base)?);
+    let mut from = ends(&emit_whole(low, places, &Options { array_base: 1 << 15, shapes: false, hot_frames: [None; 16], ..*opt }, base)?);
     let mut built = whole(from)?;
-    if opt.shapes && ends(&built) != from {
+    if (opt.shapes && ends(&built) != from) || (opt.hot_frames[0].is_some() && ends(&built) > from) {
         from = ends(&whole(1 << 15)?);
         built = whole(from)?;
     }
@@ -4040,7 +4125,7 @@ fn emit_whole(low: &Lowered, places: &Places, opt: &Options, base: usize) -> Res
     // (`fed_hashes`) and is made by code laid out once, the kernel's own
     // or another function's, and by no turn of a loop: then what many
     // calls return need not lie on the stack together.
-    let units: Vec<(&Lowered, &Places)> = std::iter::once((low, places)).chain(found.values().map(|&(body, inside, _)| (body, inside))).collect();
+    let units: Vec<(&Lowered, &Places)> = std::iter::once((low, places)).chain(found.values().map(|&(body, inside, _, _)| (body, inside))).collect();
     let mut into: BTreeMap<usize, Vec<u8>> = BTreeMap::new();
     let lands = |into: &BTreeMap<usize, Vec<u8>>, l: u32| into.get(&places.number[l as usize]).cloned();
     let mut wanted: BTreeMap<usize, Vec<u8>> = BTreeMap::new();
@@ -4075,7 +4160,7 @@ fn emit_whole(low: &Lowered, places: &Places, opt: &Options, base: usize) -> Res
         memory = memory.max(opt.rom_scratch + 32).max(32 * (low.scratch_without(&fed) + 1));
     }
     let mut notes: Vec<String> = Vec::new();
-    for (&number, &(body, inside, args)) in &found {
+    for (&number, &(body, inside, args, source)) in &found {
         let lens = into.get(&number).cloned().unwrap_or_default();
         // Shared helpers amortize a deeper search across all call sites.
         let hot_leaf = opt.objects && opt.bounded_joins && body.loops.is_empty() && body.ops.len() <= 64;
@@ -4097,6 +4182,57 @@ fn emit_whole(low: &Lowered, places: &Places, opt: &Options, base: usize) -> Res
                         if other.code.len() <= built.code.len() && other.gas < built.gas {
                             built = other;
                         }
+                    }
+                }
+            }
+        }
+        // Compare complete functions with the same lowered graph, region
+        // base and callee ABIs. Propagate only the winner's clobber set,
+        // jump/data relocations and plan. Repeat on both scratch passes.
+        if opt.objects && opt.hot_frames.contains(&Some(source)) {
+            let mut hot = Options {
+                beam: helper.beam.max(6),
+                max_moves: 4,
+                hot: true,
+                shapes: true,
+                again: 1_000_000,
+                pin: true,
+                immediate_offsets: true,
+                entry_cost: true,
+                fuse_count: true,
+                align_turns: true,
+                read_schedule: true,
+                limit: work_done().saturating_add(6_000_000),
+                ..helper
+            };
+            for (slot, lp) in hot
+                .hot_bodies
+                .iter_mut()
+                .zip(body.loops.iter().filter(|lp| lp.count.is_some()))
+            {
+                *slot = lp.number as usize;
+            }
+            let tiny = body.loops.is_empty() && built.code.len() <= 256;
+            if tiny {
+                hot.beam = 128;
+                hot.max_moves = 6;
+            }
+            let start_work = work_done();
+            let price = |b: &Structured| (b.gas_at, b.gas, b.code.len());
+            for strict in [false, true] {
+                if strict && !tiny && work_done() - start_work > hot.again {
+                    break;
+                }
+                if tiny {
+                    hot.limit = work_done().saturating_add(8_000_000);
+                }
+                if let Ok(other) = layout(&Options {
+                    strict,
+                    pressure: strict && tiny,
+                    ..hot
+                }) {
+                    if price(&other) < price(&built) {
+                        built = other;
                     }
                 }
             }
@@ -4230,6 +4366,8 @@ fn emit_unit(low: &Lowered, places: &Places, opt: &Options, base: usize, functio
 }
 
 fn emit_unit_as(low: &Lowered, places: &Places, opt: &Options, base: usize, function: Option<(usize, &[u8])>, functions: &BTreeMap<usize, Function>, memory: usize) -> Result<Structured, String> {
+    let price = |built: &Structured| if opt.objects { u128::from(built.gas) }
+        else { built.gas as u128 * opt.runs as u128 + 200 * built.code.len() as u128 };
     if opt.pressure {
         let mut tests = HashSet::new();
         let together = low.ops.iter().any(|op| matches!(op, LOp::Ite(c, ..) if !tests.insert(*c)));
@@ -4261,7 +4399,6 @@ fn emit_unit_as(low: &Lowered, places: &Places, opt: &Options, base: usize, func
                 built
             });
             let sent = if straight && opt.places == 0 { emit_sent(low, places, opt, base, functions, memory) } else { None };
-            let price = |built: &Structured| built.gas as u128 * opt.runs as u128 + 200 * built.code.len() as u128;
             return match (needed, sent) {
                 (Some(needed), Some(sent)) => Ok(if price(&sent) < price(&needed) { sent } else { needed }),
                 (needed, sent) => needed.or(sent).ok_or(()).or(as_written),
@@ -4274,9 +4411,8 @@ fn emit_unit_as(low: &Lowered, places: &Places, opt: &Options, base: usize, func
     // before the first branch, with each chain of tests of one node as a
     // jump by a table, and with each two and all three of these: the
     // cheapest is kept, by gas on the costlier path over `runs` calls plus
-    // 200 a byte. One that is only smaller is not taken where it makes
+    // 200 a byte (execution alone for objects). A smaller version must not make
     // some way through dearer.
-    let price = |built: &Structured| built.gas as u128 * opt.runs as u128 + 200 * built.code.len() as u128;
     let none_dearer = |new: &Structured, old: &Structured| new.paths.len() == old.paths.len() && new.paths.iter().zip(&old.paths).all(|(new, old)| new <= old);
     let mut best = as_written;
     let first: Option<(u64, Vec<u32>)> = best.as_ref().ok().map(|built| (built.gas, built.paths.clone()));
@@ -5428,7 +5564,7 @@ fn emit_shaped(low: &Lowered, places: &Places, opt: &Options, base: usize, funct
 /// longer than so many before an operation: the longest stack that makes
 /// a build, and then each shorter while the price falls.
 fn emit_sent(low: &Lowered, places: &Places, opt: &Options, base: usize, functions: &BTreeMap<usize, Function>, memory: usize) -> Option<Structured> {
-    let price = |built: &Structured| built.gas + (built.linked().len() as u64 * 200).div_ceil(opt.runs.max(1));
+    let price = |built: &Structured| built.gas + if opt.objects { 0 } else { (built.linked().len() as u64 * 200).div_ceil(opt.runs.max(1)) };
     let mut best: Option<Structured> = None;
     for most in (4..=MOST_PLACES).rev() {
         match emit_shaped(low, places, &Options { places: most, ..*opt }, base, None, functions, memory, Variant::default()) {
@@ -5604,7 +5740,7 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
         fn counts(g: &Lowered, seen: &mut BTreeMap<U256,usize>) {
             for op in &g.ops {
                 if let LOp::Num(v) | LOp::Const(v) = op {
-                    if push_const(*v, 500).0.len() > 12 {
+                    if push_const(*v, Some(500)).0.len() > 12 {
                         *seen.entry(*v).or_default() += 1;
                     }
                 }
@@ -6474,6 +6610,27 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn early_literal_keeps_operand_order_and_dup_sources() {
+        for op in [0x03, 0x04, 0x06, 0x1b, 0x1c] {
+            // PUSH 7, DUP1, PUSH 2, ADD, PUSH 0x9003, SWAP1, op.
+            let mut code = vec![
+                0x60, 7, 0x80, 0x60, 2, 1, 0x61, 0x90, 3, 0x90, op, 0x5f, 0x52, 0x60, 32, 0x5f,
+                0xf3,
+            ];
+            let before = evmrun::World::new(&code).call(&[]);
+            assert_eq!(early_literals(&mut code, 2), 3);
+            let after = evmrun::World::new(&code).call(&[]);
+            assert_eq!(after.error, None);
+            assert_eq!(before.output, after.output);
+            assert_eq!(before.gas, after.gas + 3);
+        }
+        for prefix in [0x8f, 0x5b, 0x91] {
+            let mut code = vec![prefix, 0x60, 2, 0x90, 0x06];
+            assert_eq!(early_literals(&mut code, 0), 0);
+        }
+    }
 
     #[test]
     fn stride_needs_a_matching_shift_and_ordered_cases() {

@@ -557,6 +557,14 @@ values at their last use. With no tests, nesting depth guides that choice.
 Set `ADDER_BUILD_TRACE=1` to see profile counts, the proposed inline plan
 and the size, price and elapsed time of each passing candidate.
 
+For projects without explicit frames, the optimizer can also share a
+repeated arithmetic helper defined in `src/Main.lean`. For split array
+projects it can inline a leaf in one caller while keeping it shared
+elsewhere. `adder profile` reports exclusive gas by linked frame, including
+dispatch and call stubs. Set `inline = "never"` under `[build]` to disable
+the alternative source placements. See the
+[placement model and Ziren measurements](design/auto-inlining-c6.md).
+
 Single-contract candidates must be nonempty and fit the EIP-170 limit of
 24,576 bytes. If none fits, Adder tries [partitioning](#build-and-deploy-a-bundle). When `Adder.toml` contains tests, Adder runs each eligible candidate
 in revm. A wrong result, unexpected revert or halt disqualifies that
@@ -669,14 +677,18 @@ These settings are optional. Put them in their own table in `Adder.toml`
 ```toml
 [build]
 split = "auto"
+inline = "auto"
+# max_contracts = 8
 # max_module_bytes = 10500
 # max_proof_weight = 1200
 ```
 
 An explicit byte cap also triggers partitioning below the protocol limit.
-After a split, each module is limited to 22,500 bytes or your smaller
-cap. The proof budget counts decoded instructions in the
-assigned function bodies, including the entry. It excludes generated call
+Each module can use up to 24,576 bytes or the smaller configured cap.
+The default limit of eight contracts includes Main. Inlining can change
+the partition and increase the contract count. The proof budget counts
+decoded instructions in the assigned function bodies, including the entry
+and each local replica. It excludes generated call
 stubs and dispatch. Use `split = "never"` to require one contract under
 EIP-170 and ignore the optional caps. The separate top-level
 `proof_split_segments` setting controls Lean file size only.
@@ -700,9 +712,12 @@ The maximum end offset is 65,504. Keep dynamic offset decoding, validation
 and resizing in Main. The planner keeps loop-nested array and slice calls local.
 
 Include representative `[[test]]` cases. Adder uses their call counts,
-then runs up to three candidate bundles in revm and keeps the cheapest
-one across those cases. Run `adder profile` to see module sizes, calls and
-gas. An **unexecuted cut** warning means the tests missed that call site.
+then runs the best cuts for each layout in revm. It may duplicate a
+small shared leaf to turn external calls into local jumps. Satellites can
+call later satellites in the manifest. Deployment starts at the end of
+that list and finishes with Main. Adder minimizes total execution gas
+across the cases, breaking ties by contract count and total runtime bytes.
+Run `adder profile` to see module sizes, calls and gas. An **unexecuted cut** warning means the tests missed that call site.
 Add a case that reaches it to measure its cost.
 
 `adder build` writes Main to `.adder/out/<name>.hex`. A bundle also has

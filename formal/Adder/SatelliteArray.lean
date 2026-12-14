@@ -1,6 +1,7 @@
 /- A cold, length-preserving transformation of one array. The child owns a
    fresh region. Only the result overwrites the caller's input region. -/
 import Adder.Satellite
+import Adder.RefineArr
 import Adder.WordCopy
 
 namespace Adder.Kernel.Dense
@@ -199,6 +200,19 @@ theorem packetWords (cd : Call) (f n d b : Nat) (mem : Nat → Nat)
   intro i hi
   simp [satelliteInput,hi]
 
+/-- After stripping length-preserving writes, the input may have
+    passed unchanged through a counted loop before the first write. -/
+def transformLen (bs : List Body) (f : Nat) (g : List Node) (c : Ctx) (y a : Nat) : Bool :=
+  sameLen c y a || retained bs 12 f g [] (aroot c (y+1) y) == a
+
+theorem transformLen_sound (hc : CtxOk g c) {bs f y a} {env : Env}
+    (h : transformLen bs f g c y a = true) :
+    (aden μ cd (loopsBelow μ cd bs f) env g y).length =
+      (aden μ cd (loopsBelow μ cd bs f) env g a).length := by
+  rcases Bool.or_eq_true_iff.mp h with direct | kept
+  · exact sameLen_sound hc direct
+  · rw [← aroot_len hc (y+1) y, ← retained_ok μ cd bs 12 f g [] _ env rfl, eq_of_beq kept]
+
 set_option maxHeartbeats 2500000 in
 theorem stubArray (hc : CtxOk g c) {bs f addr code pc j ok t e r lo region a y i done}
     {xs : List Nat} {E : Env} {rest : List Tag} {cursor : Tag} {view : List Seg}
@@ -207,8 +221,8 @@ theorem stubArray (hc : CtxOk g c) {bs f addr code pc j ok t e r lo region a y i
     (checked : ∀ n, satelliteOk ⟨addr,code,f,n+1,n⟩ ⟨addr,code,f,n+1,n⟩ = true)
     (pin : cd.chain.codeAt addr = code)
     (pureBody : g.all closed = true) (pureBelow : safeBelow bs f g = true)
-    (remote : ∀ input : Call, input 0 = f → At input code 0 (.returns (mapped μ bs f g y input)))
-    (var : c.node a = some (.avar 0)) (len : sameLen c y a = true)
+    (remote : ∀ input : Call, input.chain = cd.chain → input 0 = f → At input code 0 (.returns (mapped μ bs f g y input)))
+    (var : c.node a = some (.avar 0)) (len : transformLen bs f g c y a = true)
     (live : regionAt i view 0 = some (lo,.arr a))
     (safe : Slice.scratch view cursor region lo = true)
     (h : trace c (headerArray f) e = some done)
@@ -240,7 +254,7 @@ theorem stubArray (hc : CtxOk g c) {bs f addr code pc j ok t e r lo region a y i
   have val : aden μ cd L env g a = xs := aden_avar _ _ _ _ _ (ctx_node hc var)
   have nc : n = env.cap i := hn.1.trans hl
   have nx : n = xs.length := by rw [hn.1,val]
-  have size : ws.length = n := (sameLen_sound hc len).trans hn.1.symm
+  have size : ws.length = n := (transformLen_sound hc len).trans hn.1.symm
   have ns : n < 2^32 := nc.symm ▸ fit.small
   have apart : base+32*n ≤ d := by
     rw [baseEq.1,nc]
@@ -291,7 +305,7 @@ theorem stubArray (hc : CtxOk g c) {bs f addr code pc j ok t e r lo region a y i
     unfold mapped payload ws env L
     rw [hcount,show readWords input.data 64 n = xs from same.2.2,
       aden_regs,aden,aden,sameBelow ch pureBelow _,sameEval ch _ _ pureBody]
-  have run := remote input same.1
+  have run := remote input rfl same.1
   rw [res] at run
   let z := copyBytes (wordsBytes ws) base (32*n) u
   have outside (q : Nat) (hq : q < base ∨ base+32*n ≤ q) : z q = u q :=

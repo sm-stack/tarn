@@ -337,7 +337,7 @@ theorem stub (hc : CtxOk g c) {bs f} {body : List Node} {next : List Nat} {k e o
     (checked : satelliteOk ⟨addr,code,id,k,next.length⟩ ⟨addr,code,id,k,next.length⟩ = true)
     (pin : cd.chain.codeAt addr = code)
     (pureBody : body.all closed = true) (pureBelow : safeBelow bs f body = true)
-    (remote : ∀ input : Call, input 0 = id →
+    (remote : ∀ input : Call, input.chain = cd.chain → input 0 = id →
       At input code 0 (.returns (result μ bs f body next k input)))
     (a : trace c (send ⟨addr,code,id,k,next.length⟩ o) e = some pc)
     (b : c.instr pc = some (.staticcall,1))
@@ -373,7 +373,7 @@ theorem stub (hc : CtxOk g c) {bs f} {body : List Node} {next : List Nat} {k e o
     have ch : input.chain = cd.chain := rfl
     unfold result inputs ws wapplied den
     simp only [same.2,sameBelow ch pureBelow _,sameEval ch _ _ pureBody]
-  have run := remote input same.1
+  have run := remote input rfl same.1
   rw [res] at run
   have good : ∀ x ∈ ws, x < W := run.2
   let p := copyBytes (wordsBytes ws) o (32*next.length) m
@@ -670,11 +670,14 @@ theorem endpointBack (cd : Call) (code ws : List Nat) : Back cd code (endpoint c
 
 def enterArr (lo k r e : Nat) := [.jumpdest,.push lo] ++ readArgs 32 k ++ [.push r,.push e]
 
+/-- A word endpoint starts with no live regions, but its first allocation
+    must start at the cursor passed by the wrapper. -/
 theorem frameArr (hc : CtxOk g c) {bs f next lo k e pc j r ts}
     (vars : varSlots c 0 k ts = true)
     (a : trace c (enterArr lo k r e) pc = some j) (b : c.instr j = some (.jump,1))
     (de : c.dest e = true)
-    (body : ∀ m, AState μ cd (loopsBelow μ cd bs f) (wcallEnv (inputs cd k)) g
+    (body : ∀ m, AState μ cd (loopsBelow μ cd bs f)
+        (withRegs (laid lo (fun _ => 0)) (wcallEnv (inputs cd k))) g
         ⟨e,.lit r :: (ts ++ [.lit lo]),[Slice.reserve]⟩ m →
         endpoint cd c.code (result μ bs f g next k cd) m) :
     At cd c.code pc (.returns (result μ bs f g next k cd)) := by
@@ -690,20 +693,21 @@ theorem frameArr (hc : CtxOk g c) {bs f next lo k e pc j r ts}
   apply (endpointBack ..).next _ ⟨e,r::(xs++[lo]),mem⟩ (by simp [step,instr_decode hc b,execI,dest_sound hc de])
   apply body
   have fresh := Slice.seal_ok (u := ⟨0,[],[Slice.reserve]⟩) (by decide +kernel)
-    (astart_ok μ cd (loopsBelow μ cd bs f) (wcallEnv xs) g)
+    (astart_ok μ cd (loopsBelow μ cd bs f) (withRegs (laid lo (fun _ => 0)) (wcallEnv xs)) g)
   refine ⟨⟨rfl,⟨rfl,?_⟩,fresh.1.2.2⟩,fresh.2⟩
   apply (varSlots_iff hc vars _ _).mpr
-  have h : (List.range' 0 k).map (wcallEnv xs).word = xs := by
+  have h : (List.range' 0 k).map (withRegs (laid lo (fun _ => 0)) (wcallEnv xs)).word = xs := by
     rw [← hk]; exact argsRange xs
-  change ∃ below, xs ++ [lo] = (List.range' 0 k).map (wcallEnv xs).word ++ below ∧ _
   rw [h]
   exact ⟨[lo],rfl,(readProps cd.data k 32).2,⟨rfl,trivial⟩⟩
 
-theorem finishArr [Modulus μ] (hc : CtxOk g c) {s : CState} {m next t}
+theorem finishArr [Modulus μ] (hc : CtxOk g c) {s : CState} {m next t E}
     (ok : matchesOut μ c s.tags next = true)
     (l : trace c (leave next.length) s.pc = some t) (z : c.instr t = some (.ret,1))
-    (hm : AState μ cd L env g s m) :
+    (hm : AState μ cd L (withRegs E env) g s m) :
     endpoint cd c.code (next.map (den μ cd L env g)) m := by
+  rw [← show den μ cd L (withRegs E env) g = den μ cd L env g from
+    funext (den_regs μ cd L E env g)]
   obtain ⟨pc,st,mem⟩ := m
   obtain ⟨eq,good⟩ := matchesOut_sound hc ok hm.1.2.1
   change st = _ at eq
@@ -739,7 +743,7 @@ theorem stubArr (hc : CtxOk g c) {next : List Nat} {w bs f addr code pc j ok t e
     (checked : satelliteOk ⟨addr,code,f,args.length+w,next.length⟩ ⟨addr,code,f,args.length+w,next.length⟩ = true)
     (pin : cd.chain.codeAt addr = code)
     (pureBody : covered g (32*(args.length+1)) (32*(args.length+w+1)) 0 g = true) (pureBelow : safeBelow bs f g = true)
-    (remote : ∀ input : Call, input 0 = f →
+    (remote : ∀ input : Call, input.chain = cd.chain → input 0 = f →
       At input code 0 (.returns (result μ bs f g next args.length input)))
     (vars : varSlots c 0 args.length ts = true)
     (safe : Slice.scratch view cursor region lo = true)
@@ -800,7 +804,7 @@ theorem stubArr (hc : CtxOk g c) {next : List Nat} {w bs f addr code pc j ok t e
         congr 1
         funext x
         rw [den_regs,den,den,sameBelow ch pureBelow _,windowEval ch _ _ pureBody window]
-      have run := remote input same.1
+      have run := remote input rfl same.1
       rw [res] at run
       have good : ∀ x ∈ ws, x < W := run.2
       let p := copyBytes (wordsBytes ws) d (32*next.length) m

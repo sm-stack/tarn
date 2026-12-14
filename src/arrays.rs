@@ -958,7 +958,12 @@ pub(crate) fn flatten_with(graph: &FGraph, bodies: &[Body], requires: &[(u32, Ve
     let scoped = |i: usize| remote.contains(&i) && uses[i].roots.iter().all(Option::is_some);
     let mut needs: Vec<bool> = Vec::new();
     for b in bodies {
-        needs.push(remote.contains(&needs.len()) || uses[needs.len()].heap || b.graph.nodes.iter().any(|x| matches!(x, FNode::HashData(..) | FNode::Pre(..) | FNode::HashArr(_, _, _, 1..=31)))
+        // A local word leaf can borrow the caller's frame without
+        // touching its allocation frontier. Keep the cursor for any
+        // potential remote payload, nested calls or scratch operations.
+        let word_leaf = options.hot && !b.graph.has_arrays() && b.graph.loops.is_empty()
+            && b.anext.is_empty() && !b.graph.nodes.iter().any(|x| matches!(x, FNode::HashData(..) | FNode::Pre(..)));
+        needs.push((remote.contains(&needs.len()) && !word_leaf) || uses[needs.len()].heap || b.graph.nodes.iter().any(|x| matches!(x, FNode::HashData(..) | FNode::Pre(..) | FNode::HashArr(_, _, _, 1..=31)))
             || b.graph.loops.iter().any(|lp| needs[lp.body as usize]));
     }
     let sizes = allocation_bounds(graph, bodies, requires);

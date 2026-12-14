@@ -93,7 +93,7 @@ impl Project {
             .replace("@INPUTS@", &inputs);
         let gen = if let Some(b) = &bundle {
             let header = gen.split_once("#eval do").unwrap().0;
-            format!("{header}#eval Adder.Kernel.Gen.bundle {entry}.kernel \"{entry}.kernel\" \"{base}\" {} {limit}\n", b.lean())
+            format!("{header}#eval Adder.Kernel.Gen.bundle {entry}.kernel \"{entry}.kernel\" \"{base}\" {} {limit} \"{module}\"\n", b.lean())
         } else {
             gen
         };

@@ -23,22 +23,32 @@ pub(super) struct Settings {
     pub(super) refine: bool,
     #[serde(default)]
     pub(super) external_rom: bool,
+    #[serde(default)]
+    inline: Mode,
     max_module_bytes: Option<usize>,
     max_proof_weight: Option<usize>,
+    max_contracts: Option<usize>,
 }
 
 impl Settings {
+    pub fn auto_inline(&self) -> bool {
+        self.inline == Mode::Auto
+    }
     pub fn can_split(&self) -> bool {
         self.split == Mode::Auto && !self.external_rom
+    }
+    fn contracts(&self) -> usize {
+        self.max_contracts.unwrap_or(8)
     }
     pub fn validate(&self) -> Result<()> {
         if self
             .max_module_bytes
             .is_some_and(|b| !(1..=CODE_LIMIT).contains(&b))
             || self.max_proof_weight == Some(0)
+            || self.contracts() == 0
         {
             return Err(
-                "max_module_bytes must be 1..24576 and max_proof_weight must be positive".into(),
+                "max_module_bytes must be 1..24576, max_contracts and max_proof_weight must be positive".into(),
             );
         }
         Ok(())
@@ -47,7 +57,6 @@ impl Settings {
         if self.split == Mode::Never {
             return Ok(code.len() > CODE_LIMIT);
         }
-        // The implicit 22,500 B target applies only once a cut is needed.
         if code.len() > self.max_module_bytes.unwrap_or(CODE_LIMIT) {
             return Ok(true);
         }
@@ -107,6 +116,7 @@ struct Frame {
     data: Vec<(usize, Vec<u8>)>,
     plan: String,
     local: bool,
+    replicate: bool,
     transform: bool,
     slice_words: usize,
     array_words: usize,
@@ -152,6 +162,7 @@ struct Graph {
     jumps: Vec<usize>,
     limit: usize,
     cap: usize,
+    contracts: usize,
 }
 
 fn normalize(mut p: Vec<usize>) -> Vec<usize> {
@@ -179,11 +190,11 @@ fn loop_floor(depth: u32) -> u64 {
 #[derive(Default)]
 struct Overhead {
     cold: BTreeSet<(usize, usize)>,
-    high: BTreeMap<usize, usize>,
+    high: BTreeMap<(usize, usize), usize>,
     gas: u128,
 }
 impl Overhead {
-    fn add(&mut self, g: &Graph, e: &Edge, bin: usize) {
+    fn add(&mut self, g: &Graph, e: &Edge, sender: usize, bin: usize) {
         let f = &g.nodes[e.to];
         let base = f.lo.unwrap_or(SCRATCH).div_ceil(32);
         let header = if f.transform {
@@ -201,7 +212,7 @@ impl Overhead {
             if self.cold.insert((case, bin)) {
                 self.gas += 2600 - 100;
             }
-            let high = self.high.entry(case).or_default();
+            let high = self.high.entry((case, sender)).or_default();
             if end > *high {
                 self.gas += memory(end as u128) - memory(*high as u128);
                 *high = end;
@@ -222,6 +233,7 @@ struct Search {
 }
 impl Search {
     fn offer(&mut self, g: &Graph, p: Vec<usize>) {
+        let Some(p) = g.ordered(p) else { return };
         if !g.feasible(&p) {
             return;
         }
@@ -244,6 +256,7 @@ impl Search {
         self.visits += 1;
         let mut sizes = [(0usize, 0usize); 14];
         let mut cut = BTreeSet::new();
+        let mut wrappers = BTreeSet::new();
         let mut lower = Overhead::default();
         for (i, f) in g.nodes.iter().enumerate() {
             if groups[i] >= at {
@@ -261,14 +274,19 @@ impl Search {
                 continue;
             }
             let f = &g.nodes[e.to];
-            if p[e.from] != 0 || f.local {
+            if f.replicate {
+                continue;
+            }
+            if p[e.to] == 0 || f.local {
                 return;
             }
-            if cut.insert(e.to) {
-                sizes[0].0 += f.stub();
+            if cut.insert((p[e.from], e.to)) {
+                sizes[p[e.from]].0 += f.stub();
+            }
+            if wrappers.insert(e.to) {
                 sizes[p[e.to]].0 += f.wrapper();
             }
-            lower.add(g, e, p[e.to]);
+            lower.add(g, e, p[e.from], p[e.to]);
         }
         if sizes.iter().any(|&(b, w)| b > g.limit || w > g.cap) {
             return;
@@ -280,7 +298,7 @@ impl Search {
             self.offer(g, p.to_vec());
             return;
         }
-        for bin in 0..=last + 1 {
+        for bin in 0..=(last + 1).min(g.contracts - 1) {
             for (i, &id) in groups.iter().enumerate() {
                 if id == at {
                     p[i] = bin;
@@ -295,30 +313,65 @@ impl Search {
 }
 
 impl Graph {
+    // Restricted growth labels follow source order (often leaves first).
+    // Order the quotient graph, keeping Main first. A contraction can
+    // create a cycle even though the source graph itself is acyclic.
+    fn ordered(&self, p: Vec<usize>) -> Option<Vec<usize>> {
+        if self
+            .edges
+            .iter()
+            .all(|e| self.nodes[e.to].replicate || p[e.from] <= p[e.to])
+        {
+            return Some(p);
+        }
+        let n = 1 + p.iter().max()?;
+        let mut degree = vec![0; n];
+        let mut children = vec![vec![]; n];
+        for e in &self.edges {
+            let (a, b) = (p[e.from], p[e.to]);
+            if a != b && !self.nodes[e.to].replicate {
+                if b == 0 {
+                    return None;
+                }
+                children[a].push(b);
+                degree[b] += 1;
+            }
+        }
+        let mut ready: BTreeSet<_> = (0..n).filter(|&i| degree[i] == 0).collect();
+        let mut rank = vec![0; n];
+        for i in 0..n {
+            let b = ready.pop_first()?;
+            rank[b] = i;
+            for &c in &children[b] {
+                degree[c] -= 1;
+                if degree[c] == 0 {
+                    ready.insert(c);
+                }
+            }
+        }
+        Some(p.into_iter().map(|b| rank[b]).collect())
+    }
+
     fn cost(&self, e: &Edge) -> u128 {
         let f = &self.nodes[e.to];
         let words = (f.inputs + f.outputs) as u128;
         let copied = f.array_words as u128;
         // SWAP/PUSH/MSTORE in one VM, PUSH/load in the other. Include
         // dispatch, success branch, warm account and fresh child memory.
-        let per_call = 100
-            + 60
-            + 15 * words
-            + 6 * copied
-            + memory((f.outputs as u128).max(copied));
+        let per_call = 100 + 60 + 15 * words + 6 * copied + memory((f.outputs as u128).max(copied));
         u128::from(e.calls.max(e.floor)) * per_call
     }
     fn score(&self, p: &[usize]) -> (u128, usize) {
         let mut gas = Overhead::default();
         for e in &self.edges {
-            if p[e.from] != p[e.to] {
-                gas.add(self, e, p[e.to]);
+            if p[e.from] != p[e.to] && !self.nodes[e.to].replicate {
+                gas.add(self, e, p[e.from], p[e.to]);
             }
         }
         (gas.gas, *p.iter().max().unwrap())
     }
     fn feasible(&self, p: &[usize]) -> bool {
-        self.excess(p) == Some((0, 0))
+        p.iter().all(|&b| b < self.contracts) && self.excess(p) == Some((0, 0))
     }
 
     // Distinguish an illegal edge from a temporary capacity violation.
@@ -327,15 +380,8 @@ impl Graph {
     fn excess(&self, p: &[usize]) -> Option<(usize, usize)> {
         let mut sizes = vec![(0, 0); p.len()];
         let mut stubs = BTreeSet::new();
-        for e in &self.edges {
-            if p[e.from] != p[e.to] {
-                // Satellite proofs are independent. They cannot call Main or one another.
-                if p[e.from] != 0 || self.nodes[e.to].local {
-                    return None;
-                }
-                stubs.insert(e.to);
-            }
-        }
+        let mut wrappers = BTreeSet::new();
+        let mut anchored = vec![false; p.len()];
         for (i, f) in self.nodes.iter().enumerate() {
             let bin = &mut sizes[p[i]];
             if p[i] != 0 && bin.0 == 0 {
@@ -343,10 +389,37 @@ impl Graph {
             }
             bin.0 += f.bytes();
             bin.1 += f.work;
-            if stubs.contains(&i) {
-                bin.0 += f.wrapper();
-                sizes[0].0 += f.stub();
+        }
+        for e in &self.edges {
+            let (a, b) = (p[e.from], p[e.to]);
+            if a == b {
+                anchored[e.to] = true;
+                continue;
             }
+            if !stubs.insert((a, e.to)) {
+                continue;
+            }
+            let f = &self.nodes[e.to];
+            if f.replicate {
+                sizes[a].0 += f.bytes();
+                sizes[a].1 += f.work;
+            } else {
+                if a >= b || f.local {
+                    return None;
+                }
+                sizes[a].0 += f.stub();
+                if wrappers.insert(e.to) {
+                    sizes[b].0 += f.wrapper();
+                }
+            }
+        }
+        if self
+            .nodes
+            .iter()
+            .enumerate()
+            .any(|(i, f)| f.replicate && !anchored[i])
+        {
+            return None;
         }
         Some(sizes.into_iter().fold((0, 0), |(bytes, work), (b, w)| {
             (
@@ -370,7 +443,9 @@ impl Graph {
                         continue;
                     }
                     let mut try_it = |q: Vec<usize>, j: usize| {
-                        let q = normalize(q);
+                        let Some(q) = self.ordered(normalize(q)) else {
+                            return;
+                        };
                         if self.feasible(&q) {
                             let trial = (self.score(&q), i, j, q);
                             if best.as_ref().is_none_or(|b| trial < *b) {
@@ -411,6 +486,85 @@ impl Graph {
         Ok(self.search()?.best.remove(0).1)
     }
 
+    // Contracting an edge also contracts all paths between its
+    // endpoints. Otherwise a path through a third bin creates a cycle.
+    // Use the same closure to repair mandatory groups before packing.
+    fn contract_paths(&self, p: &[usize], a: usize, b: usize) -> Vec<usize> {
+        let reachable = |start: usize, reverse: bool| {
+            let mut seen = vec![false; p.len()];
+            seen[start] = true;
+            loop {
+                let mut changed = false;
+                for e in &self.edges {
+                    if self.nodes[e.to].replicate {
+                        continue;
+                    }
+                    let (u, v) = if reverse {
+                        (p[e.to], p[e.from])
+                    } else {
+                        (p[e.from], p[e.to])
+                    };
+                    if seen[u] && !seen[v] {
+                        seen[v] = true;
+                        changed = true;
+                    }
+                }
+                if !changed {
+                    return seen;
+                }
+            }
+        };
+        let from = reachable(a, false);
+        let to = reachable(b, true);
+        normalize(
+            p.iter()
+                .map(|&i| if from[i] && to[i] { a } else { i })
+                .collect(),
+        )
+    }
+
+    fn dag_seed(&self, mut p: Vec<usize>, hot_first: bool) -> Option<Vec<usize>> {
+        if self.ordered(p.clone()).is_none() {
+            for i in 0..p.len() {
+                p = self.contract_paths(&p, p[i], p[i]);
+            }
+        }
+        p = self.ordered(p)?;
+        if hot_first {
+            let mut edges: Vec<_> = self
+                .edges
+                .iter()
+                .filter(|e| !self.nodes[e.to].replicate)
+                .collect();
+            edges.sort_by_key(|e| std::cmp::Reverse(self.cost(e)));
+            for e in edges {
+                if p[e.from] == p[e.to] {
+                    continue;
+                }
+                let q = self.contract_paths(&p, p[e.from], p[e.to]);
+                let trial = self.ordered(q)?;
+                if self.excess(&trial) == Some((0, 0)) {
+                    p = trial;
+                }
+            }
+        }
+        // Adjacent bins can always be contracted in this order without
+        // forming a cycle. Retain that order across successful merges.
+        let mut bin = 0;
+        while bin < *p.iter().max()? {
+            let trial = p
+                .iter()
+                .map(|&b| b - usize::from(b > bin))
+                .collect::<Vec<_>>();
+            if self.excess(&trial) == Some((0, 0)) {
+                p = trial;
+            } else {
+                bin += 1;
+            }
+        }
+        self.feasible(&p).then_some(p)
+    }
+
     fn search(&self) -> Result<Search> {
         for f in &self.nodes {
             if f.bytes() > CODE_LIMIT || f.bytes() > self.limit || f.work > self.cap {
@@ -420,7 +574,7 @@ impl Graph {
         let mut search = Search::default();
         let mut groups: Vec<_> = (0..self.nodes.len()).collect();
         for e in &self.edges {
-            if self.nodes[e.to].local {
+            if self.nodes[e.to].local && !self.nodes[e.to].replicate {
                 groups = merge(&groups, groups[e.from], groups[e.to]);
             }
         }
@@ -445,6 +599,24 @@ impl Graph {
             if let Some(p) = self.seed(seed, &order) {
                 search.offer(self, self.refine(p.clone()));
                 search.offer(self, p);
+            }
+        }
+        // Also try contiguous pieces of a topological ordering, including
+        // chains too large to fit any star. Merge private dependencies
+        // first and anchor a replicated leaf at its busiest caller.
+        for i in (1..self.nodes.len()).filter(|&i| self.nodes[i].replicate) {
+            let e = self
+                .edges
+                .iter()
+                .filter(|e| e.to == i)
+                .max_by_key(|e| e.calls)
+                .unwrap();
+            groups = merge(&groups, groups[e.from], groups[i]);
+        }
+        for hot_first in [false, true] {
+            if let Some(q) = self.dag_seed(groups.clone(), hot_first) {
+                search.offer(self, self.refine(q.clone()));
+                search.offer(self, q);
             }
         }
         if *groups.iter().max().unwrap() < 14 {
@@ -497,8 +669,15 @@ impl Graph {
                 .map(|i| if home.contains(&i) { 0 } else { i })
                 .collect();
             for e in &edges {
-                if !home.contains(&e.from) || self.nodes[e.to].local {
+                if !self.nodes[e.to].replicate
+                    && (!home.contains(&e.from) || self.nodes[e.to].local)
+                {
                     p = merge(&p, p[e.from], p[e.to]);
+                }
+            }
+            for e in &edges {
+                if self.nodes[e.to].replicate {
+                    p[e.to] = p[e.from];
                 }
             }
             p = normalize(p);
@@ -522,7 +701,7 @@ impl Graph {
                 let Some((_, _, q)) = repair else { break };
                 p = q;
             }
-            if self.feasible(&p) {
+            if self.excess(&p) == Some((0, 0)) {
                 break;
             }
             let Some(e) = edges
@@ -547,11 +726,11 @@ impl Graph {
         }
         for e in edges {
             let q = merge(&p, p[e.from], p[e.to]);
-            if self.feasible(&q) {
+            if self.excess(&q) == Some((0, 0)) {
                 p = q
             }
         }
-        if !self.feasible(&p) {
+        if self.excess(&p) != Some((0, 0)) {
             return None;
         }
         // Pack remaining disconnected groups without adding a boundary.
@@ -560,7 +739,7 @@ impl Graph {
             let mut j = i + 1;
             while j <= *p.iter().max().unwrap() {
                 let q = merge(&p, i, j);
-                if self.feasible(&q) {
+                if self.excess(&q) == Some((0, 0)) {
                     p = q
                 } else {
                     j += 1
@@ -568,14 +747,14 @@ impl Graph {
             }
             i += 1;
         }
-        Some(p)
+        self.feasible(&p).then_some(p)
     }
 }
 
 type Relocations = (usize, Vec<usize>, Vec<(usize, usize)>, Vec<(usize, usize)>);
 // Array frame names enumerate definitions. The graph also numbers
 // counted loop bodies, which have no entry in that list.
-fn array_names<'a>(graph: &adder::graph::Parsed, names: &[&'a str]) -> Vec<&'a str> {
+pub(super) fn array_names<'a>(graph: &adder::graph::Parsed, names: &[&'a str]) -> Vec<&'a str> {
     let calls: BTreeSet<_> = std::iter::once(&graph.graph)
         .chain(graph.bodies.iter().map(|b| &b.graph))
         .flat_map(|g| &g.loops)
@@ -591,7 +770,13 @@ fn array_names<'a>(graph: &adder::graph::Parsed, names: &[&'a str]) -> Vec<&'a s
     aligned
 }
 
-fn frames(path: &Path, code: &[u8], names: &str, settings: &Settings) -> Result<Graph> {
+fn frames(
+    path: &Path,
+    code: &[u8],
+    names: &str,
+    settings: &Settings,
+    graph: &adder::graph::Parsed,
+) -> Result<Graph> {
     let no_cut = || {
         format!("atomic entry or array-state component ({} B) has no eligible FN cut; EIP-170 limit {CODE_LIMIT} B",code.len())
     };
@@ -604,7 +789,6 @@ fn frames(path: &Path, code: &[u8], names: &str, settings: &Settings) -> Result<
         serde_json::from_slice(&fs::read(path.with_extension("reloc"))?)?;
     let plan = fs::read_to_string(path.with_extension("plan"))?;
     let facts = fs::read_to_string(path.with_extension("facts"))?;
-    let graph = crate::read_graph("Export.graph");
     let source: Vec<usize> = if arrays {
         (0..graph.bodies.len()).collect()
     } else {
@@ -614,7 +798,11 @@ fn frames(path: &Path, code: &[u8], names: &str, settings: &Settings) -> Result<
             .collect()
     };
     let names: Vec<_> = names.split_whitespace().collect();
-    let names = if arrays { array_names(&graph, &names) } else { names };
+    let names = if arrays {
+        array_names(graph, &names)
+    } else {
+        names
+    };
     let mut nodes = vec![Frame {
         name: "Main".into(),
         ..Frame::default()
@@ -827,6 +1015,25 @@ fn frames(path: &Path, code: &[u8], names: &str, settings: &Settings) -> Result<
                 }
                 continue;
             }
+            // Cursor-free leaves have no valid remote stub ABI.
+            let cursor_free = std::iter::once(&graph.graph)
+                .chain(graph.bodies.iter().map(|b| &b.graph))
+                .flat_map(|g| &g.loops)
+                .any(|lp| lp.body as usize == f.id && lp.init.len() == f.inputs);
+            // A shared local leaf need not force all its callers into
+            // the same bin. There is no stub ABI in this layout.
+            f.replicate = cursor_free
+                && !f.local
+                && f.bytes() < 2048
+                && body.graph.loops.is_empty()
+                && edges
+                    .iter()
+                    .filter(|e| e.to == i)
+                    .map(|e| e.from)
+                    .collect::<BTreeSet<_>>()
+                    .len()
+                    > 1;
+            f.local |= cursor_free;
             f.local |= !(1..=16).contains(&f.inputs)
                 || f.outputs > 16
                 || !body.anext.is_empty()
@@ -841,7 +1048,8 @@ fn frames(path: &Path, code: &[u8], names: &str, settings: &Settings) -> Result<
         nodes,
         edges,
         jumps,
-        limit: settings.max_module_bytes.unwrap_or(22500).min(22500),
+        limit: settings.max_module_bytes.unwrap_or(CODE_LIMIT),
+        contracts: settings.contracts(),
         cap: settings.max_proof_weight.unwrap_or(usize::MAX),
     })
 }
@@ -868,9 +1076,7 @@ fn array_stub(code: &mut Vec<u8>, id: usize, addr: &[u8]) -> usize {
     // Retain the byte length for the call's return buffer.
     code.extend([0x82, 0x60, 32, 0x02, 0x80, 0x83, 0x60, 64, 0x84, 0x01, 0x5e]);
     assert_eq!(code.len(), start + 24);
-    code.extend([
-        0x82, 0x81, 0x60, 64, 0x01, 0x83, 0x73,
-    ]);
+    code.extend([0x82, 0x81, 0x60, 64, 0x01, 0x83, 0x73]);
     code.extend(addr);
     code.extend([0x5f, 0x19]);
     let pc = code.len();
@@ -951,6 +1157,8 @@ struct Route {
     id: usize,
     target: usize,
     stub: Option<usize>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    callers: Vec<(usize, usize)>,
 }
 #[derive(Serialize, Deserialize, Default, PartialEq)]
 struct Module {
@@ -966,6 +1174,8 @@ struct Module {
     plan: String,
     #[serde(skip)]
     sites: Vec<(usize, usize)>,
+    #[serde(skip)]
+    ranges: Vec<(usize, usize, usize)>,
 }
 impl Module {
     fn finish(&mut self) -> Result<()> {
@@ -988,9 +1198,17 @@ pub(super) struct Bundle {
 
 impl Graph {
     fn link(&self, code: &[u8], p: &[usize]) -> Result<Bundle> {
-        let mut satellites: Vec<Module> = vec![];
+        let mut satellites: Vec<Module> = (0..*p.iter().max().unwrap())
+            .map(|_| Module::default())
+            .collect();
         let mut main = Module::default();
-        for bin in (1..=*p.iter().max().unwrap()).chain([0]) {
+        for bin in (0..=satellites.len()).rev() {
+            let called: BTreeSet<_> = self
+                .edges
+                .iter()
+                .filter(|e| p[e.from] == bin)
+                .map(|e| e.to)
+                .collect();
             let mut m = Module::default();
             let mut entries = BTreeMap::new();
             let mut fixups = vec![];
@@ -998,7 +1216,7 @@ impl Graph {
             let remote: BTreeSet<_> = self
                 .edges
                 .iter()
-                .filter(|e| p[e.to] == bin && p[e.from] != bin)
+                .filter(|e| p[e.to] == bin && p[e.from] != bin && !self.nodes[e.to].replicate)
                 .map(|e| e.to)
                 .collect();
             if bin != 0 {
@@ -1018,6 +1236,7 @@ impl Graph {
                         id: f.id,
                         target,
                         stub: None,
+                        callers: vec![],
                     });
                     m.code.push(0x5b);
                     if f.transform {
@@ -1065,8 +1284,9 @@ impl Graph {
             }
             for (i, f) in self.nodes.iter().enumerate() {
                 let start = m.code.len();
-                if p[i] == bin {
+                if p[i] == bin || (f.replicate && called.contains(&i)) {
                     entries.insert(i, start);
+                    m.ranges.push((start, start + f.end - f.start, i));
                     m.functions.push(f.name.clone());
                     m.weight += f.work;
                     m.code.extend(&code[f.start..f.end]);
@@ -1093,11 +1313,16 @@ impl Graph {
                         m.plan += &format!("FN {} {start} {} {}\n", f.id, f.inputs, f.outputs);
                     }
                     m.plan += &f.plan;
-                } else if bin == 0 {
+                } else if called.contains(&i) {
                     let sat = &mut satellites[p[i] - 1];
                     if let Some(route) = sat.routes.iter_mut().find(|r| r.id == f.id) {
                         entries.insert(i, start);
-                        route.stub = Some(stub(&mut m.code, f, &bytes(&sat.address)?));
+                        let pc = stub(&mut m.code, f, &bytes(&sat.address)?);
+                        if bin == 0 {
+                            route.stub = Some(pc)
+                        } else {
+                            route.callers.push((bin - 1, pc))
+                        }
                         debug_assert_eq!(m.code.len() - start, f.stub());
                         m.plan +=
                             &format!("FN {} {start} {} {}\nRET 0 :\n", f.id, f.inputs, f.outputs);
@@ -1121,7 +1346,7 @@ impl Graph {
             if bin == 0 {
                 main = m
             } else {
-                satellites.push(m)
+                satellites[bin - 1] = m
             }
         }
         if satellites.is_empty() {
@@ -1136,11 +1361,246 @@ impl Graph {
     }
 }
 
-pub(super) fn partition(path: &Path, code: &[u8], p: &Project, names: &str) -> Result<Bundle> {
-    let mut g = frames(path, code, names, &p.build)?;
-    let mut search = g.search()?;
+// An object can have many call sites for the same callee, including sites
+// in different turns. Expand a caller/callee pair atomically: the reader
+// can still abstract the callee in every other frame equation.
+impl Graph {
+    fn expansion_plans(
+        &self,
+        source: &adder::graph::Parsed,
+        bundle: &Bundle,
+        settings: &Settings,
+        measured: bool,
+    ) -> Vec<String> {
+        let mut groups = BTreeMap::<_, (usize, u64)>::new();
+        let mut totals = vec![0u64; self.nodes.len()];
+        for e in &self.edges {
+            let hits = if measured { e.calls } else { e.floor };
+            totals[e.to] = totals[e.to].saturating_add(hits);
+            let group = groups.entry((e.from, e.to)).or_default();
+            group.0 += 1;
+            group.1 = group.1.saturating_add(hits);
+        }
+        let mut choices = vec![];
+        for ((from, to), (sites, hits)) in groups {
+            let caller = &self.nodes[from];
+            let f = &self.nodes[to];
+            let b = &source.bodies[f.id];
+            // Leave the entry and large, branching or stateful callees alone.
+            // Array frames pass a scratch cursor in addition to word inputs.
+            if from == 0
+                || f.inputs > 5
+                || f.outputs != 1
+                || b.graph.nodes.len() > 64
+                || b.graph.has_arrays()
+                || !b.graph.loops.is_empty()
+                || !b.anext.is_empty()
+                || !b.requires.is_empty()
+                || !b.ran.is_empty()
+                || b.stop.is_some()
+                || hits < 8 * sites as u64
+            {
+                continue;
+            }
+            // Two jumps, destinations and PUSH2s, plus argument/result moves.
+            // A wide leaf may lose literal sharing in the caller's narrower beam.
+            let saved = 24 + 3 * (f.inputs + f.outputs);
+            let bytes = sites * f.bytes().max(4 * b.graph.nodes.len());
+            let benefit = u128::from(hits) * saved as u128;
+            let score = benefit * 1024 / bytes.max(1) as u128;
+            choices.push((
+                std::cmp::Reverse(score),
+                std::cmp::Reverse(totals[to]),
+                &caller.name,
+                &f.name,
+                hits / sites as u64,
+                bytes,
+                sites * b.graph.nodes.len(),
+            ));
+        }
+        choices.sort_unstable();
+        let Some(peak) = choices.iter().map(|c| c.4).max() else {
+            return vec![];
+        };
+        let mut plans = vec![];
+        // Retain small frontiers to expose marginal losses. Later
+        // prefixes spend aggregate capacity, irrespective of which bin
+        // happened to contain a caller before re-export.
+        let limit = settings.max_module_bytes.unwrap_or(CODE_LIMIT);
+        let first = bundle.satellites.len() + 1;
+        // At the first expanded budget, measure both the high-rate
+        // prefix and a wider trial. The latter may overflow an indivisible
+        // component even with ample total capacity.
+        let budgets = std::iter::once((first, peak / 8, 192))
+            .chain([(first + 1, peak / 8, 192), (first + 1, peak / 16, 384)])
+            .chain((first + 2..=first + choices.len() + 2).map(|k| (k, 0, usize::MAX)));
+        for (k, threshold, per_caller) in budgets.take_while(|b| b.0 <= settings.contracts()) {
+            let mut room = k
+                .saturating_mul(limit)
+                .saturating_sub(bundle.monolithic_bytes);
+            let mut selected = vec![];
+            let mut added = BTreeMap::<_, usize>::new();
+            for &(_, _, caller, callee, rate, bytes, nodes) in &choices {
+                let count = added.entry(caller).or_default();
+                if rate < threshold || bytes > room || *count + nodes > per_caller {
+                    continue;
+                }
+                room -= bytes;
+                *count += nodes;
+                selected.push(format!("{callee}@{caller}"));
+            }
+            selected.sort();
+            let plan = selected.join(",");
+            if !plan.is_empty() && !plans.contains(&plan) {
+                plans.push(plan);
+            }
+            if selected.len() == choices.len() {
+                break;
+            }
+        }
+        plans
+    }
+}
+
+pub(super) struct Partition {
+    pub bundle: Bundle,
+    pub price: u128,
+    pub plans: Vec<String>,
+    pub hot: Vec<usize>,
+    pub exclusive: BTreeMap<String, u64>,
+    pub leaf_cost: BTreeMap<String, u64>,
+    pub hits: BTreeMap<String, u64>,
+}
+
+impl Partition {
+    pub fn rank(&self) -> (u128, usize, usize) {
+        (
+            self.price,
+            self.bundle.satellites.len(),
+            self.bundle.main.bytes
+                + self
+                    .bundle
+                    .satellites
+                    .iter()
+                    .map(|m| m.bytes)
+                    .sum::<usize>(),
+        )
+    }
+}
+
+impl Graph {
+    fn replicate_leaves(&mut self) -> bool {
+        let mut changed = false;
+        for i in 1..self.nodes.len() {
+            let f = &self.nodes[i];
+            if f.replicate
+                || f.local
+                || f.transform
+                || f.slice_words != 0
+                || f.bytes() >= 2048
+                || self.edges.iter().any(|e| e.from == i)
+            {
+                continue;
+            }
+            let callers: BTreeSet<_> = self
+                .edges
+                .iter()
+                .filter(|e| e.to == i && e.calls > 0)
+                .map(|e| e.from)
+                .collect();
+            if callers.len() > 1 {
+                self.nodes[i].replicate = true;
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    fn profile(&self, bundle: &Bundle, cases: &[Case]) -> Result<Vec<u64>> {
+        let mut gas = vec![0; self.nodes.len()];
+        for case in cases {
+            let trace = bundle.run(case)?.1;
+            for (i, m) in std::iter::once(&bundle.main)
+                .chain(&bundle.satellites)
+                .enumerate()
+            {
+                let addr = if i == 0 {
+                    evmrun::TARGET
+                } else {
+                    create2_address(PROXY, &[0; 32], &init_code(&m.code)?)
+                };
+                for (j, &(start, address)) in trace.contracts.iter().enumerate() {
+                    if address != addr {
+                        continue;
+                    }
+                    let end = trace
+                        .contracts
+                        .get(j + 1)
+                        .map_or(trace.steps.len(), |r| r.0);
+                    for &(pc, _, cost) in &trace.steps[start..end] {
+                        let pos = m.ranges.partition_point(|r| r.0 <= pc);
+                        if pos > 0 {
+                            let (_, stop, id) = m.ranges[pos - 1];
+                            if pc < stop {
+                                gas[id] += cost;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Ok(gas)
+    }
+}
+
+pub(super) fn partition(
+    path: &Path,
+    code: &[u8],
+    p: &Project,
+    module: &str,
+    plan_inline: bool,
+    prior: Option<&BTreeMap<String, u64>>,
+) -> Result<Partition> {
+    let graph = crate::read_graph(&format!("{module}.graph"));
+    let names = fs::read_to_string(format!("{module}.frames"))?;
+    let mut g = frames(path, code, &names, &p.build, &graph)?;
+    // Carry call rates across exports by source pair. Expanded graphs
+    // renumber objects and change PCs. A blind pilot can exhaust Osaka's
+    // gas cap on a hot boundary before producing any useful samples.
+    let key = |nodes: &[Frame], e: &Edge| format!("{}@{}", nodes[e.to].name, nodes[e.from].name);
+    if let Some(prior) = prior {
+        let mut sites = BTreeMap::new();
+        for e in &g.edges {
+            *sites.entry(key(&g.nodes, e)).or_insert(0u64) += 1;
+        }
+        for e in &mut g.edges {
+            let pair = key(&g.nodes, e);
+            if let Some(hits) = prior.get(&pair) {
+                e.calls = hits.div_ceil(sites[&pair]);
+            }
+        }
+    }
+    let mut search = match g.search() {
+        Ok(s) => s,
+        Err(_) if g.replicate_leaves() => g.search()?,
+        Err(e) => return Err(e),
+    };
     if !p.test.is_empty() {
-        let pilot = g.link(code, &search.best[0].1)?;
+        let pilot = |g: &Graph, search: &Search| {
+            search.best.iter().find_map(|(_, cut)| {
+                let b = g.link(code, cut).ok()?;
+                p.test.iter().all(|case| b.run(case).is_ok()).then_some(b)
+            })
+        };
+        let pilot = if let Some(b) = pilot(&g, &search) {
+            b
+        } else {
+            if !g.replicate_leaves() {
+                return Err("no pilot passed the workload".into());
+            }
+            search = g.search()?;
+            pilot(&g, &search).ok_or("no pilot passed the workload")?
+        };
         let mut counts = BTreeMap::<usize, (u64, Vec<usize>)>::new();
         let mut lengths = BTreeMap::new();
         let transforms: BTreeMap<_, _> = g
@@ -1204,37 +1664,101 @@ pub(super) fn partition(path: &Path, code: &[u8], p: &Project, names: &str) -> R
     let mut winner = None;
     // A more expensive cut can run out of forwarded gas even when the
     // pilot passed. Score only cuts that satisfy every manifest case.
-    'cuts: for ((estimate, _), plan) in search.best {
-        let mut bundle = g.link(code, &plan)?;
-        let mut gas = 0u128;
-        for case in &p.test {
-            match bundle.run(case) {
-                Ok((out, _)) => gas += u128::from(out.gas),
-                Err(e) => {
-                    eprintln!("  Cut estimate {estimate} rejected · {e}");
-                    continue 'cuts;
+    for replicate in [false, true] {
+        if replicate {
+            if p.test.is_empty() || !g.replicate_leaves() {
+                break;
+            }
+            search = g.search().unwrap_or_default();
+        }
+        'cuts: for ((estimate, _), plan) in std::mem::take(&mut search.best) {
+            let mut bundle = g.link(code, &plan)?;
+            // With no samples, price the remaining frame transitions as well
+            // as the cut. Otherwise every legal expansion would tie at zero.
+            let mut gas = if p.test.is_empty() {
+                estimate
+                    + g.edges
+                        .iter()
+                        .map(|e| {
+                            let f = &g.nodes[e.to];
+                            u128::from(e.floor) * (24 + 3 * (f.inputs + f.outputs)) as u128
+                        })
+                        .sum::<u128>()
+            } else {
+                0
+            };
+            for case in &p.test {
+                match bundle.run(case) {
+                    Ok((out, _)) => gas += u128::from(out.gas),
+                    Err(e) => {
+                        eprintln!("  Cut estimate {estimate} rejected · {e}");
+                        continue 'cuts;
+                    }
                 }
             }
-        }
-        if !p.test.is_empty() {
-            println!("  Cut estimate {estimate} · revm {gas} gas");
-            for e in &g.edges {
-                if e.calls == 0 && plan[e.from] != plan[e.to] {
-                    bundle.warnings.push(format!(
-                        "unexecuted cut {} → {} (site {}, static floor {})",
-                        g.nodes[e.from].name, g.nodes[e.to].name, e.pc, e.floor
-                    ));
+            if !p.test.is_empty() {
+                println!(
+                    "  Cut estimate {estimate} · revm {gas} gas · {} contracts{}",
+                    1 + bundle.satellites.len(),
+                    if replicate { " · leaf sharing" } else { "" }
+                );
+                for e in &g.edges {
+                    if e.calls == 0 && plan[e.from] != plan[e.to] && !g.nodes[e.to].replicate {
+                        bundle.warnings.push(format!(
+                            "unexecuted cut {} → {} (site {}, static floor {})",
+                            g.nodes[e.from].name, g.nodes[e.to].name, e.pc, e.floor
+                        ));
+                    }
                 }
             }
-        }
-        if winner.as_ref().is_none_or(|(best, _)| gas < *best) {
-            winner = Some((gas, bundle));
-        }
-        if p.test.is_empty() {
-            break;
+            let bytes =
+                bundle.main.bytes + bundle.satellites.iter().map(|m| m.bytes).sum::<usize>();
+            let rank = (gas, bundle.satellites.len(), bytes);
+            if winner.as_ref().is_none_or(|(best, _)| rank < *best) {
+                winner = Some((rank, bundle));
+            }
+            if p.test.is_empty() {
+                break;
+            }
         }
     }
-    Ok(winner.ok_or("no candidate partition")?.1)
+    let ((price, _, _), bundle) = winner.ok_or("no candidate partition")?;
+    let gas = g.profile(&bundle, &p.test)?;
+    let mut ranked: Vec<_> = (1..g.nodes.len()).filter(|&i| gas[i] > 0).collect();
+    ranked.sort_by_key(|&i| std::cmp::Reverse(gas[i]));
+    let hot = ranked.into_iter().take(16).map(|i| g.nodes[i].id).collect();
+    let exclusive = g
+        .nodes
+        .iter()
+        .enumerate()
+        .map(|(i, f)| (f.name.clone(), gas[i]))
+        .collect();
+    let mut entries = vec![0u64; gas.len()];
+    for e in &g.edges {
+        entries[e.to] += e.calls;
+    }
+    let mut hits = BTreeMap::new();
+    let mut leaf_cost = BTreeMap::new();
+    for e in &g.edges {
+        let key = key(&g.nodes, e);
+        *hits.entry(key.clone()).or_default() += e.calls;
+        *leaf_cost.entry(key).or_default() +=
+            ((gas[e.to] as u128 * e.calls as u128) / entries[e.to].max(1) as u128) as u64;
+    }
+    let plans = if plan_inline && path.with_extension("low").exists() {
+        g.expansion_plans(&graph, &bundle, &p.build, !p.test.is_empty())
+    } else {
+        vec![]
+    };
+    Ok(Partition {
+        bundle,
+        price,
+        plans,
+        hot,
+        exclusive,
+        leaf_cost,
+        hits,
+    })
 }
 
 pub(super) fn clear(dir: &str, project: &str) -> Result<()> {
@@ -1260,7 +1784,7 @@ pub(super) fn clear(dir: &str, project: &str) -> Result<()> {
 }
 
 impl Bundle {
-    pub fn publish(&self, p: &Project, dir: &str) -> Result<Vec<u8>> {
+    pub fn publish(&self, p: &Project, dir: &str, module: &str) -> Result<Vec<u8>> {
         if (0..self.satellites.len()).any(|i| p.name.eq_ignore_ascii_case(&format!("sat_{i}"))) {
             return Err("project name conflicts with a generated satellite filename".into());
         }
@@ -1281,26 +1805,28 @@ impl Bundle {
             )?;
             fs::write(dst.with_extension("plan"), &m.plan)?;
         }
-        spans::save(&base, "Export", &p.entry, &self.main.code)?;
+        spans::save(&base, module, &p.entry, &self.main.code)?;
         if dir == "out" {
             let sol = base.with_extension("sol");
             if sol.exists() {
                 fs::remove_file(sol)?;
             }
-            p.artifacts(&self.main.code, &p.abi("Export")?)?;
+            p.artifacts(&self.main.code, &p.abi(module)?)?;
             self.script(&p.name)?;
         }
         fs::write(
             Path::new(dir).join("bundle.json"),
             serde_json::to_string_pretty(self)?,
         )?;
-        println!(
-            "Built {} · {} B monolith → Main + {} satellites",
-            p.name,
-            self.monolithic_bytes,
-            self.satellites.len()
-        );
-        self.table();
+        if dir == "out" {
+            println!(
+                "Built {} · {} B monolith → Main + {} satellites",
+                p.name,
+                self.monolithic_bytes,
+                self.satellites.len()
+            );
+            self.table();
+        }
         Ok(self.main.code.clone())
     }
     pub fn load(dir: &str, code: &[u8]) -> Result<Option<Self>> {
@@ -1353,7 +1879,7 @@ impl Bundle {
         }
     }
     pub fn install(&self, world: &mut evmrun::World) -> Result<()> {
-        for m in &self.satellites {
+        for m in self.satellites.iter().rev() {
             world.deploy(
                 create2_address(PROXY, &[0; 32], &init_code(&m.code)?),
                 &m.code,
@@ -1376,7 +1902,7 @@ impl Bundle {
         }
         let mut world = evmrun::World::new(&[]);
         let mut deploy = 0;
-        for m in self.satellites.iter().chain([&self.main]) {
+        for m in self.satellites.iter().rev().chain([&self.main]) {
             let made = world.create(&[0; 32], &init_code(&m.code)?)?;
             if made.code != m.code {
                 return Err("CREATE2 runtime mismatch".into());
@@ -1386,12 +1912,101 @@ impl Bundle {
         println!("  CREATE2 deployment execution gas {deploy}");
         Ok(())
     }
+    // A PC is meaningful only in the contract executing it. Attribute the
+    // dispatch prefix, Main's stubs and each shared frame separately.
+    pub fn profile_frames(&self, project: &str, trace: &evmrun::Profile) -> Result<()> {
+        let stubs: BTreeSet<_> = self
+            .satellites
+            .iter()
+            .flat_map(|m| &m.routes)
+            .flat_map(|r| {
+                r.stub
+                    .map(|_| (0, r.id))
+                    .into_iter()
+                    .chain(r.callers.iter().map(|&(i, _)| (i + 1, r.id)))
+            })
+            .collect();
+        for (i, m) in std::iter::once(&self.main)
+            .chain(&self.satellites)
+            .enumerate()
+        {
+            let (address, file) = if i == 0 {
+                (evmrun::TARGET, project.to_owned())
+            } else {
+                (
+                    create2_address(PROXY, &[0; 32], &init_code(&m.code)?),
+                    format!("sat_{}", i - 1),
+                )
+            };
+            let plan = fs::read_to_string(format!("out/{file}.plan"))?;
+            let mut names = m.functions.iter();
+            let mut rows = vec![(
+                0,
+                if i == 0 {
+                    names.next().ok_or("missing Main")?.clone()
+                } else {
+                    format!("{file} dispatcher")
+                },
+                0u64,
+                0u64,
+            )];
+            for line in plan.lines().filter_map(|l| l.strip_prefix("FN ")) {
+                let mut fields = line.split_whitespace();
+                let id: usize = fields.next().ok_or("missing FN id")?.parse()?;
+                let start: usize = fields.next().ok_or("missing FN entry")?.parse()?;
+                if start < rows.last().unwrap().0 || start >= m.bytes {
+                    return Err("invalid frame offset".into());
+                }
+                let name = if stubs.contains(&(i, id)) {
+                    format!("stub {id}")
+                } else {
+                    names.next().ok_or("missing frame name")?.clone()
+                };
+                rows.push((start, name, 0, 0));
+            }
+            if names.next().is_some() {
+                return Err("missing frame plan".into());
+            }
+            for (j, &(start, addr)) in trace.contracts.iter().enumerate() {
+                if addr != address {
+                    continue;
+                }
+                let end = trace
+                    .contracts
+                    .get(j + 1)
+                    .map_or(trace.steps.len(), |r| r.0);
+                for &(pc, _, gas) in &trace.steps[start..end] {
+                    let index = rows.partition_point(|r| r.0 <= pc) - 1;
+                    let row = &mut rows[index];
+                    row.2 += gas;
+                    row.3 += u64::from(pc == row.0);
+                }
+            }
+            for (_, name, gas, entries) in rows {
+                println!("  {file} · {name} · {entries} entries · {gas} exclusive gas");
+            }
+        }
+        Ok(())
+    }
+
     pub fn profile_calls(&self, trace: &evmrun::Profile) {
         for (i, m) in self.satellites.iter().enumerate() {
             let mut calls = 0;
             let mut gas = 0;
             for pc in m.routes.iter().filter_map(|r| r.stub) {
                 if let Some(&(g, n)) = trace.static_calls.get(&(evmrun::TARGET, pc)) {
+                    calls += n;
+                    gas += g;
+                }
+            }
+            for &(from, pc) in m.routes.iter().flat_map(|r| &r.callers) {
+                let source = &self.satellites[from];
+                let addr = create2_address(
+                    PROXY,
+                    &[0; 32],
+                    &init_code(&source.code).expect("linked runtime"),
+                );
+                if let Some(&(g, n)) = trace.static_calls.get(&(addr, pc)) {
                     calls += n;
                     gas += g;
                 }
@@ -1407,10 +2022,11 @@ impl Bundle {
                 .iter()
                 .map(|r| {
                     format!(
-                        "({},{},{})",
+                        "({},{},{},{:?})",
                         r.id,
                         r.target,
-                        r.stub.map_or("none".into(), |n| format!("some {n}"))
+                        r.stub.map_or("none".into(), |n| format!("some {n}")),
+                        r.callers
                     )
                 })
                 .collect::<Vec<_>>()
@@ -1442,6 +2058,7 @@ impl Bundle {
             self.satellites
                 .iter()
                 .enumerate()
+                .rev()
                 .map(|(i, m)| (format!("sat_{i}"), m.code.as_slice()))
                 .chain([(name.to_owned(), self.main.code.as_slice())]),
         )
@@ -1536,7 +2153,7 @@ mod tests {
     #[test]
     fn array_stub_round_trips_payload() {
         for n in [0, 1, 8, 64] {
-            let data: Vec<u8> = (0..32*n).map(|i| i as u8).collect();
+            let data: Vec<u8> = (0..32 * n).map(|i| i as u8).collect();
             // Install the source at zero. Pass scratch, count, base and return PC.
             let mut code = evmrun::from_hex("365f5f37");
             push(&mut code, 2048);
@@ -1594,7 +2211,93 @@ mod tests {
             jumps: vec![],
             limit,
             cap,
+            contracts: 8,
         }
+    }
+
+    #[test]
+    fn placement_expands_across_bins_up_to_the_contract_budget() {
+        use adder::graph::FNode;
+        let mut src = adder::graph::parse("B\nWV 0\nwmul 0 0\nN 1\nW 4\nwcall 0 0 0\nO 1\n");
+        let mut g = star(500, 50);
+        g.nodes[1].id = 0;
+        for (e, (from, hits)) in g.edges.iter_mut().zip([(2, 50), (2, 30), (3, 0)]) {
+            e.to = 1;
+            e.from = from;
+            e.calls = hits;
+            e.floor = if from == 3 { 64 } else { 1 };
+        }
+        let bundle = Bundle {
+            main: Module {
+                functions: vec!["f2".into()],
+                bytes: 300,
+                ..Default::default()
+            },
+            satellites: vec![Module {
+                functions: vec!["f3".into()],
+                bytes: 400,
+                ..Default::default()
+            }],
+            monolithic_bytes: 650,
+            warnings: vec![],
+        };
+        let mut settings = Settings {
+            max_module_bytes: Some(500),
+            ..Default::default()
+        };
+        assert_eq!(g.expansion_plans(&src, &bundle, &settings, true), ["f1@f2"]);
+        assert_eq!(
+            g.expansion_plans(&src, &bundle, &settings, false),
+            ["f1@f3"]
+        );
+        // The caller has less than 200 bytes left. A third bin is legal.
+        settings.max_module_bytes = Some(400);
+        assert_eq!(g.expansion_plans(&src, &bundle, &settings, true), ["f1@f2"]);
+        settings.max_contracts = Some(2);
+        assert!(g.expansion_plans(&src, &bundle, &settings, true).is_empty());
+        settings = Settings::default();
+        g.nodes[1].inputs = 6;
+        assert!(g.expansion_plans(&src, &bundle, &settings, true).is_empty());
+        g.nodes[1].inputs = 2;
+        src.bodies[0].graph.nodes.push(FNode::AVar(0));
+        assert!(g.expansion_plans(&src, &bundle, &settings, true).is_empty());
+        g.edges.extend_from_within(0..2);
+        src.bodies[0].graph.nodes = vec![FNode::WVar(0); 49];
+        assert_eq!(g.expansion_plans(&src, &bundle, &settings, true), ["f1@f2"]);
+        assert_eq!(settings.contracts(), 8);
+        assert!(toml::from_str::<Settings>("max_contracts = 0")
+            .unwrap()
+            .validate()
+            .is_err());
+        assert!(Settings::default().auto_inline());
+        assert!(!toml::from_str::<Settings>("inline = \"never\"")
+            .unwrap()
+            .auto_inline());
+        assert!(toml::from_str::<Settings>("inline = \"sometimes\"").is_err());
+    }
+
+    #[test]
+    fn quotient_order_rejects_cycles_and_counts_replicas_once_per_caller_bin() {
+        let mut g = star(500, 30);
+        g.edges[1].from = 1;
+        g.edges[2].from = 2;
+        assert_eq!(g.ordered(vec![0, 2, 1, 1]), Some(vec![0, 1, 2, 2]));
+        assert_eq!(g.ordered(vec![0, 1, 2, 1]), None);
+        assert_eq!(g.contract_paths(&[0, 1, 2, 3], 1, 3), vec![0, 1, 1, 1]);
+        assert_eq!(g.contract_paths(&[0, 1, 2, 1], 1, 1), vec![0, 1, 1, 1]);
+        assert_eq!(g.ordered(vec![0, 1, 0, 2]), None);
+        g.contracts = 2;
+        assert!(!g.feasible(&[0, 1, 2, 2]));
+        g.edges.push(Edge {
+            from: 0,
+            ..g.edges[2].clone()
+        });
+        g.edges.push(g.edges.last().unwrap().clone());
+        assert!(g.replicate_leaves());
+        let p = [0, 0, 1, 1];
+        assert!(g.feasible(&p));
+        g.cap = 29;
+        assert!(!g.feasible(&p));
     }
 
     #[test]
@@ -1809,6 +2512,7 @@ mod tests {
             jumps: vec![],
             limit: 512,
             cap: 100,
+            contracts: 8,
         };
         let b = g.link(&[0x61, 0, 0, 0x5b, 0x56], &[0, 1]).unwrap();
         let sat = evmrun::World::new(&b.satellites[0].code);

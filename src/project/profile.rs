@@ -271,6 +271,7 @@ impl Project {
             );
             if let Some(b) = &bundle {
                 b.profile_calls(&trace);
+                b.profile_frames(&self.name, &trace)?;
             }
             total += out.gas;
             for (_, pc, measured) in &mut loops {

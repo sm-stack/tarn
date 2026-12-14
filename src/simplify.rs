@@ -144,6 +144,9 @@ pub struct Algebra {
     pub lanes: bool,
     pub lazy_mod: bool,
     pub reduce: bool,
+    /// Respect the scalar and word bounds of the array rewrite certificate
+    /// across separately linked functions.
+    pub objects: bool,
 }
 
 fn step(g: &mut FGraph, seen: &[U256], node: FNode, index: bool, unpack: bool, algebra: Algebra) -> Option<u32> {
@@ -153,7 +156,7 @@ fn step(g: &mut FGraph, seen: &[U256], node: FNode, index: bool, unpack: bool, a
     let is = |x, n: u32| literal(g, x) == Some(U256::from(n));
     // Substitution exposes e.g. a[0] + 0. An arbitrary source array
     // contains naturals, so removing the wrapping add needs Simplify.small.
-    let small = |x: u32| !algebra.reduce || matches!(g.nodes[x as usize],
+    let small = |x: u32| !(algebra.reduce || algebra.objects) || matches!(g.nodes[x as usize],
         Num(_) | Word(_) | Read(_) | ALen(_) | WAdd(..) | WSub(..) | WMul(..) | ShlBy(..));
     match node {
         // Expose a length test before the alternative which needs it.
@@ -440,6 +443,15 @@ fn unit(source: &mut FGraph, roots: &[u32], unpack: bool, forward: bool, writes:
             _ => None,
         };
         let next = version.or(forwarded).or_else(|| step(&mut g, &seen, mapped, index, unpack, algebra));
+        // A loop or call projection can carry a failure. Replacing a
+        // total word operation by that projection changes the certificate's
+        // failure component. A shift of an unconstrained function argument
+        // also cannot justify stripping a high-bit mask on natural numbers.
+        let next = next.filter(|&v| !algebra.objects || match (mapped, g.nodes[v as usize]) {
+            (And(..), ShrBy(..)) => false,
+            (_, WLoop(..) | Loop(..) | ALoop(..)) => false,
+            _ => true,
+        });
         changed |= next.is_some();
         to.push(next.unwrap_or_else(|| g.node(mapped)));
         while seen.len() < g.nodes.len() {
@@ -597,6 +609,14 @@ pub fn rewrite_inner(source: &mut Parsed, forward: bool, detach: bool, algebra: 
 mod tests {
     use super::*;
     use crate::graph::parse;
+
+    #[test]
+    fn object_rewrites_preserve_call_failure_and_unbounded_shift_masks() {
+        let mut p = parse("B\nWV 0\nN 0\nW 4\nwcall 0 0 0\nU 0\nshrby 2 1\nU c0\nshrby 4 1\nU ffffffffffffffff\nD 5 6\nO 3 7\n");
+        rewrite_inner(&mut p, false, false, Algebra { objects: true, lanes: true, ..Default::default() });
+        assert!(matches!(p.graph.nodes[p.outputs[0] as usize], ShrBy(..)));
+        assert!(matches!(p.graph.nodes[p.outputs[1] as usize], And(..)));
+    }
 
     #[test]
     fn store_choice_only_merges_matching_snapshots() {

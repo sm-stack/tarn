@@ -49,6 +49,7 @@ import Adder.PrefixHash
 import Adder.Export
 import Adder.ArrLoop
 import Adder.RefineArr
+import Adder.SatelliteArray
 
 namespace Adder.Kernel.GenArr
 
@@ -572,6 +573,7 @@ structure Remote where
   satellite : Nat
   addr : Nat
   pc : Nat
+  route : String
 
 structure Job where
   μ : Nat
@@ -601,6 +603,7 @@ structure Job where
   heap : Bool
   blocks : List ForkBlock := []
   share : Bool := false
+  satellite : Bool := false
   remotes : List Remote := []
   rom : Option (Nat × List Nat) := none
   reloads : List Nat := []
@@ -621,7 +624,7 @@ def Job.poolWords (j : Job) (mem : List Seg) : List Seg :=
     entry and on every incoming edge of the relevant head or join. -/
 def Job.inParkingWindow (j : Job) (depth off : Nat) : Bool :=
   let last := j.pool.foldl max 0
-  (j.heap && !j.fns.isEmpty && j.reloads.contains off) ||
+  ((j.heap || j.satellite) && !j.fns.isEmpty && j.reloads.contains off) ||
   !j.pool.isEmpty && off > last && off ≤ last + (depth+1) * 128 * 32
 
 /-- Candidate words outside the hash scratch and constant pool. A loop
@@ -2544,7 +2547,7 @@ def turnMem (j : Job) (c : Ctx) (anext : List Nat) (K : List (Nat × Bool)) (fue
     | _ => false
   -- Rebinding a conditional store must retain the spill window and
   -- constant pool of the enclosing frame. areadOk rechecks every slot.
-  let frame := j.poolWords mem ++ (if j.heap then j.parked mem (fun _ t => some t) else [])
+  let frame := j.poolWords mem ++ (if j.heap || j.satellite then j.parked mem (fun _ t => some t) else [])
   if anew then some (frame ++ viewMemAt j.lo mem fun r b => some (want r b)) else none
 
 /-- A slot under a loop's or a function's own, at place `q`. -/
@@ -3276,7 +3279,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
       -- This only prunes candidates. astepOk checks every retained slot.
       let writes := Id.run do
         let mut slots := []
-        if !j.heap || guardTest.isSome then return slots
+        if !(j.heap || j.satellite) || guardTest.isSome then return slots
         let .at branch := arun j.μ inner.c head { arrive with tags := top ++ under } [] | return slots
         let some (body,_) := cfork inner.c words branch | return slots
         for pos in [body.pc:arrive.pc] do
@@ -3659,7 +3662,8 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
         pure s!"  first{i} (fun r{i} σ{i} g{i} => {← held inner fs i})\n"
     let start := guardTest.toList.map fun (lt, _, _) => (lt, go, s!"g{i}")
     let turnTerm ← follow j innerT start { turn := some lv, back := some back, out := some out, round := some sideRound } turn taken nameT s!"t{i}"
-    let turnTerm := j.stepProof turnTerm
+    let turnTerm := if j.share && (j.satellite || !j.remotes.isEmpty) then s!"adder_turn% ({turnTerm})"
+                    else j.stepProof turnTerm
     -- After the loop: what its state ended as is the kernel's `loop`
     -- nodes, and what lay under it is as it was.
     let outNode (o : Out) : Option Nat := v.nodes.findIdx? (· == .loop b count init ainit o)
@@ -3861,9 +3865,10 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
       let under := (indexed (before.tags.drop (fn.args + 1))).map fun (t, q) => underTag (q + fn.args + 1) t
       -- Both static and dynamic layouts can reserve a constant pool.
       -- The callee gets no permission to read a caller's hidden array.
-      -- Reborrow parked scalars at their exact entry offsets.
+      -- A satellite with no local allocations can still have calls
+      -- across spills. Reborrow parked scalars at their entry offsets.
       let frame := j.poolWords before.mem ++
-        if j.heap then j.parked before.mem (fun off t =>
+        if j.heap || j.satellite then j.parked before.mem (fun off t =>
             if bnd t < W then some (.kept (before.tags.length + off)) else none)
         else []
       pure ⟨before.pc, before.tags.take 1 ++ params ++ under,
@@ -3942,7 +3947,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
             | some o => .is o
             | none => .any)
       let frame := j.poolWords sL.mem ++
-        if j.heap then j.parked sL.mem (fun off t =>
+        if j.heap || j.satellite then j.parked sL.mem (fun off t =>
             if t == .kept (before.tags.length + off) then lookupWord before.mem off else none)
         else []
       let root := retained j.k.bodies 12 f B.nodes []
@@ -4011,6 +4016,8 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
         if let [y] := B.anext then
           let .addr k :: .len x :: cursor :: under := tail | throw "bad array input"
           unless args.isEmpty && aargs.length == 1 do throw "expected one array"
+          unless Dense.transformLen j.k.bodies f B.nodes inner.c y x do
+            throw s!"remote function {f} does not preserve the input length"
           let last : CState := ⟨r,.addr k :: .len y :: under,⟨.region k j.lo,0,.arr y,0⟩::first.mem⟩
           let nameL ← addState last
           let ns := s!"ArtifactSat{link.satellite}"
@@ -4020,7 +4027,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
             s!"(done := {first.pc+24}) (i := {k}) (a := {x}) (y := {y}) " ++
             s!"(rest := {list (under.map tag)}) (cursor := {tag cursor}) (view := {nameF}.mem) {inner.ok} {qT}\n  " ++
             s!"(fun _ => Dense.certified {ns}.nonempty (by decide +kernel) (by decide +kernel)) (Pins.pin{link.satellite} (chain := cd.chain)) " ++
-            s!"(by decide +kernel) (by decide +kernel) {ns}.route{f}" ++
+            s!"(by decide +kernel) (by decide +kernel) {link.route}" ++
             String.join (List.replicate 13 " (by decide +kernel)") ++ s!" e{i} fun _ remote{i} =>\n  {next}"
         else
           let ts := tail.take args.length
@@ -4038,7 +4045,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
             s!"(pc := {link.pc}) (j := {link.pc+4}) (ok := {link.pc+8}) (t := {endPc}) (e := {first.pc}) (r := {r}) (lo := {j.lo}) (region := {liveCursor first.mem}) " ++
             s!"(ts := {list (ts.map tag)}) (rest := {list (under.map tag)}) (cursor := {tag cursor}) (view := {nameF}.mem) {inner.ok} {qT}\n  " ++
             s!"(Dense.certified {ns}.nonempty (by decide +kernel) (by decide +kernel)) (Pins.pin{link.satellite} (chain := cd.chain)) " ++
-            s!"(by rw [List.length_map]; decide +kernel) (by decide +kernel) {ns}.route{f}" ++
+            s!"(by rw [List.length_map]; decide +kernel) (by decide +kernel) {link.route}" ++
             String.join ((List.range 11).map fun n =>
               if [0,2,3].contains n then " (by rw [List.length_map]; decide +kernel)" else " (by decide +kernel)") ++ s!" e{i} fun _ remote{i} =>\n  {next}"
     return pre ++
@@ -4214,7 +4221,7 @@ def jobOf (src : Kernel.Compiled) (codeHex factsText planText lowText : String) 
   return (⟨k.modulus, k, src, maps, keeps, fuel, code, table, stop, parseWits factsText, fns, lo,
     ← parseBounds factsText, seeds, pool,
     (List.range stop).any fun pc => table.get pc == some (.dup 1,1) &&
-      (Rom.trace ⟨.nil,0,table,stop,code,[]⟩ WordCopy.reserveCode pc).isSome, [], false, [], none, reloads⟩, plan)
+      (Rom.trace ⟨.nil,0,table,stop,code,[]⟩ WordCopy.reserveCode pc).isSome, [], false, false, [], none, reloads⟩, plan)
 
 /-- The start: word 0 of memory is 0, and the regions whose lengths are
     literals are new. -/
@@ -4672,6 +4679,10 @@ def structured (k : Kernel.Compiled) (t : Target) (codeHex factsText planText lo
       (term.replace "(by decide +kernel)" "(adder_step% (by decide +kernel))").replace
         "(by rw [List.length_map]; decide +kernel)" "(adder_step% (by rw [List.length_map]; decide +kernel))"
     else term
+  -- Above eight full module budgets a single continuation can dominate
+  -- kernel memory. Factor its loop proofs out while keeping small jobs cheap.
+  let large := term.utf8ByteSize > 8 * 65536 && term.contains "adder_turn% "
+  let term := if large then term else term.replace "adder_turn% " "adder_step% "
   let proofImports := if term.contains "Simplify.forward_to" || term.contains "adder_step%" || term.contains "sharedJoin " then ["Adder.StepProof"] else []
   let mut out := header t (["Adder.ArrLoop", "Adder.RefineArr"] ++ proofImports ++ (if written.checks.contains "ArrayJoin." then ["Adder.ArrayJoin"] else []) ++ (if written.checks.contains "WordCopy.startsSmall" then ["Adder.Carried"] else []) ++ (if written.checks.contains "PrefixHash.check" then ["Adder.PrefixHash"] else []) ++ (if written.checks.contains "Select.run" then ["Adder.Select"] else []) ++ (if j.heap || !remotes.isEmpty || written.checks.contains "WordCopy.entryOk" then ["Adder.HeapRegion"] else []) ++ (if written.checks.contains "Snapshot.bulkRun" then ["Adder.Snapshot"] else []) ++ (if j.hasCalls then ["Adder.Precompile"] else if j.hasSlices then ["Adder.Slice"] else if written.images.isEmpty then [] else ["Adder.Rom"])) ++ (rw?.map (·.defs)).getD "" ++ modulusDefs j.μ t.kernel ++ (← defs j codeHex splitProof (term.contains "litEntry_ok"))
   out := out ++ pins
@@ -4690,7 +4701,8 @@ def structured (k : Kernel.Compiled) (t : Target) (codeHex factsText planText lo
     out := out ++ s!"theorem run (cd : Call){bind} : Runs cd ctx.code (goal cd) := by\n"
     out := out ++ "  show Reaches cd ctx.code ⟨0, [], fun _ => 0⟩ (goal cd)\n"
     out := out ++ "  have h0 := zero_ok zero (astart_ok μ cd (sem cd) (env cd) lowNodes)\n"
-    out := out ++ s!"  exact (\n  {term})\n\n"
+    let wrapper := if large then "adder_run% " else ""
+    out := out ++ s!"  exact {wrapper}(\n  {term})\n\n"
   out := out ++ (← upperDefs j) ++ (← upper j sides)
   out := out ++ "/-! The nodes the upper check ran against are the kernel's. -/\n\n"
   out := out ++ s!"theorem nodes_same : {t.kernel}.nodes = srcNodes := by decide +kernel\n\n"
@@ -4775,6 +4787,8 @@ def writeModules (ns text : String) (limit : Nat) : IO Unit := do
       count := count + 1
       pieces := 0
       current := header ⟨"", [name],ns⟩ [] ++ options
+    -- Only the module containing the large proof needs the elaborators.
+    if decl.contains "adder_run% " then current := "import Adder.TurnProof\n" ++ current
     if decl.startsWith "theorem table" && decl.contains "pieceOk" then pieces := pieces + 1
     -- Each prefix can reduce the full graph, even in a short declaration.
     if decl.startsWith "theorem asks" && decl.contains "reqsRanOkA passed" then pieces := pieces + 2

@@ -5,9 +5,11 @@ from collections import Counter
 from contextlib import contextmanager
 import hashlib
 import json
+import re
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.request
 from pathlib import Path
@@ -59,10 +61,51 @@ def staticcalls(frame):
     return (f for f in frames(frame) if f["type"] == "STATICCALL")
 
 
-def cost_of(data, gas, trace):
+def category(op):
+    if op in ("SHA3", "KECCAK256"):
+        return "Hash"
+    if op in ("CALL", "CALLCODE", "STATICCALL", "DELEGATECALL"):
+        return "Calls"
+    if op in ("MLOAD", "MSTORE", "MSTORE8", "MSIZE"):
+        return "Memory"
+    if op in ("JUMP", "JUMPI", "JUMPDEST", "STOP", "RETURN", "REVERT"):
+        return "Control"
+    if op == "POP" or op.startswith(("DUP", "SWAP", "PUSH")) or op.endswith("COPY"):
+        return "Copies"
+    return "Compute"
+
+
+def cost_of(rpc, data, gas, trace, contracts=()):
     cost = 16*len(data) - 12*data.count(0)
     assert gas > 21000 + 10*(cost//4)  # EIP-7623 floor
-    return dict(abi=len(data), calldata=cost, execution=gas-cost-21000,
+    execution = gas - cost - 21000
+    # Re-run Anvil's exact deployed runtimes with the Osaka opcode tracer.
+    # The top-level target is relocated. All embedded callees stay in place.
+    with tempfile.TemporaryDirectory() as d:
+        def runtime(addr):
+            path = Path(d) / addr
+            path.write_text(rpc("eth_getCode", addr, "latest")[2:])
+            return str(path)
+        cd = Path(d) / "input"
+        cd.write_text(data.hex())
+        others = {f["to"].lower() for f in staticcalls(trace)}
+        others.update(d["address"].lower() for c in contracts for d in [c, *c.get("children", [])])
+        command = [HERE.parents[2] / "target/release/evmrun", "prof",
+                   runtime(trace["to"]), f"file:{cd}"]
+        command += [f"{a}={runtime(a)}" for a in sorted(others)]
+        # The reference closing evaluator keeps its driver in slot zero.
+        for c in contracts:
+            if c["name"] == "closing":
+                addr = c["address"]
+                value = rpc("eth_getStorageAt", addr, "0x0", "latest")
+                command.append(f"slot:{addr}:0:{value}")
+        log = subprocess.check_output(command, text=True)
+    assert f" gas={execution} ret=32B" in log and "err=" not in log, log[:300]
+    groups = Counter()
+    for op, amount in re.findall(r"^    (\w+) +n=\d+ +gas=(\d+)", log, re.M):
+        groups[category(op)] += int(amount)
+    assert sum(groups.values()) == execution, (groups, execution)
+    return dict(abi=len(data), calldata=cost, execution=execution, categories=dict(groups),
                 transaction=gas, staticcalls=sum(1 for _ in staticcalls(trace)))
 
 
@@ -107,7 +150,7 @@ def measure(out, solc, url):
     rpc, send = client(url)
     bundle = json.loads((out / "bundle.json").read_text())
     report = {"node": rpc("web3_clientVersion"), "hardfork": rpc("anvil_nodeInfo")["hardFork"], "contracts": {}}
-    for i, module in enumerate(bundle["satellites"] + [bundle["main"]]):
+    for i, module in [*reversed(list(enumerate(bundle["satellites"]))), (None, bundle["main"])]:
         name = "ziren" if module is bundle["main"] else f"sat_{i}"
         addr = "0x" + module["address"]
         assert rpc("eth_getCode", addr, "latest") == "0x"
@@ -138,11 +181,12 @@ def measure(out, solc, url):
             assert child["type"] == "STATICCALL" and child["to"].lower() == main
             assert child["input"] == "0x" + raw.hex()
             entry = child
-        result = cost_of(data, gas, trace)
+        result = cost_of(rpc, data, gas, trace)
         # The first ABI word in an Adder stub selects the graph function.
         hits = Counter()
-        for call in entry.get("calls", []):
-            assert call["type"] == "STATICCALL" and not call.get("calls")
+        for call in staticcalls(entry):
+            if call is entry:
+                continue
             target = call["to"].lower()
             fn = int(call["input"][2:66], 16)
             assert fn in routes[target] and not call.get("error")
@@ -221,7 +265,7 @@ def reference(build, url, selected=None):
         tx, receipt, gas = send(data.hex(), entry)
         assert rpc("eth_call", tx, "latest") == "0x" + "1".zfill(64)
         trace = rpc("debug_traceTransaction", receipt["transactionHash"], {"tracer": "callTracer"})
-        result[mode] = cost_of(data, gas, trace)
+        result[mode] = cost_of(rpc, data, gas, trace, contracts)
         counts = Counter(call["to"].lower() for call in staticcalls(trace))
         for contract in contracts:
             for deployed in [contract, *contract.get("children", [])]:
@@ -261,11 +305,20 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("project", type=Path)
     parser.add_argument("--solc", default="solc")
+    parser.add_argument("--proof", type=Path, default=PROOF, help="Pinned fixture beside upstream/")
+    parser.add_argument("--z1", type=Path, help="Archived z-1 output directory")
+    parser.add_argument("--c6", type=Path, help="Archived c-6 output directory")
     parser.add_argument("--stock", type=Path, help="Cached OPSuccinct build directory")
     parser.add_argument("--manual", type=Path, help="Selected f-2c run with modules.txt and build/")
     args = parser.parse_args()
+    PROOF = args.proof.resolve()
+    UPSTREAM = PROOF.parent / "upstream/contracts/ziren-shrink-verifier"
     with osaka() as url:
         report = measure(args.project / ".adder/out", args.solc, url)
+    for name, out in [("z-1", args.z1), ("c-6", args.c6)]:
+        if out:
+            with osaka() as url:
+                report[name] = measure(out, args.solc, url)
     if args.stock:
         with osaka() as url:
             report["stock"] = reference(args.stock, url)

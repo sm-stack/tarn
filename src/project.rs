@@ -84,6 +84,14 @@ impl ExportPlan {
         }
     }
 
+    fn from_frames(frames: String) -> Self {
+        if frames.is_empty() {
+            Self::Spec
+        } else {
+            Self::Inline(frames)
+        }
+    }
+
     fn load(base: &Path) -> Result<Self> {
         let frames = fs::read_to_string(base.with_extension("frames"))?;
         let marker = base.with_extension("refinement");
@@ -92,10 +100,8 @@ impl ExportPlan {
                 return Err("invalid refinement plan. Run adder build".into());
             }
             Ok(Self::Refined)
-        } else if frames.is_empty() {
-            Ok(Self::Spec)
         } else {
-            Ok(Self::Inline(frames))
+            Ok(Self::from_frames(frames))
         }
     }
 
@@ -348,6 +354,14 @@ roots = {roots}
             .replace("@OFFSET@", &offset.to_string())
             .replace("@ENTRY@", &self.entry)
             .replace("@MODULE@", module)
+            .replace(
+                "@OUTLINE@",
+                if plan.frames().starts_with('+') {
+                    include_str!("project/Outline.lean")
+                } else {
+                    ""
+                },
+            )
             .replace("@PLAN@", &serde_json::to_string(plan.frames())?)
             .replace("@LIBRARY@", library)
             .replace("@PREPARE@", prepare)

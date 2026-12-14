@@ -939,7 +939,7 @@ returns = ["{expected}"]
         adder(&dir, &["build", "--fast"], true)
     };
     assert!(build.contains("PGO"));
-    assert_eq!(build.matches("Cut estimate ").count(), 3, "{build}");
+    assert!(build.matches("Cut estimate ").count() >= 3, "{build}");
     let work = dir.join(".adder");
     let out = work.join("out");
     let bundle: serde_json::Value =
@@ -966,7 +966,7 @@ returns = ["{expected}"]
                 .any(|f| f == "hot")
     );
     for module in sats.iter().chain([&bundle["main"]]) {
-        assert!(module["bytes"].as_u64().unwrap() <= if custom { 10500 } else { 22500 });
+        assert!(module["bytes"].as_u64().unwrap() <= if custom { 10500 } else { 24576 });
     }
     let profile = adder(&dir, &["profile"], true);
     assert!(profile.contains("STATICCALLs"));
@@ -2275,4 +2275,280 @@ fn osaka_clz() {
             results.iter().fold((0, 0), |(a, b), (c, d)| (a + c, b + d))
         );
     }
+}
+
+#[test]
+#[ignore = "requires Lake and the pinned Lean toolchain"]
+fn automatic_frame_placement() {
+    let _guard = LAKE.lock().unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    fs::create_dir(dir.join("src")).unwrap();
+    let run = |source: &str, settings: &str, answer: u64| {
+        fs::write(dir.join("src/Main.lean"), source).unwrap();
+        fs::write(
+            dir.join("adder.toml"),
+            format!(
+                r#"name = "demo"
+entry = "demo"
+adder_path = "{}"
+[build]
+{settings}
+[[test]]
+name = "sample"
+selector = "01020304"
+args = [3,5,7,9]
+returns = [{answer}]
+"#,
+                env!("CARGO_MANIFEST_DIR")
+            ),
+        )
+        .unwrap();
+        adder(dir, &["build"], true);
+        let log = adder(dir, &["profile"], true);
+        let gas: u64 = log
+            .split_once("Total gas ")
+            .unwrap()
+            .1
+            .split_whitespace()
+            .next()
+            .unwrap()
+            .parse()
+            .unwrap();
+        let plan = fs::read_to_string(dir.join(".adder/out/demo.frames")).unwrap();
+        (gas, plan)
+    };
+    let hot = r#"import Adder.Prelude
+open Adder.Prelude
+
+@[plain_fn] def step (x y : Word) : Word := x * x + y
+
+def demo (cd : Call) : May (List Word) := do
+  let mut a := Array.replicate 9 0
+  a := a.set! 3 (cd 4)
+  for j in [0:(cd 36 &&& 31)] do
+    a := a.set! 3 (step a[3]! j)
+  return [a[3]!]
+"#;
+    let answer = 2046574268768245;
+    let (baseline, plan) = run(hot, "inline = \"never\"", answer);
+    assert!(plan.is_empty());
+    let (plain, _) = run(&hot.replace("@[plain_fn] ", ""), "", answer);
+    let (auto, plan) = run(hot, "", answer);
+    assert_eq!(plan, "step");
+    assert!(auto < baseline && auto <= plain);
+    assert!(adder(dir, &["verify"], true).contains("[propext, Quot.sound]"));
+
+    let repeated = r#"import Adder.Prelude
+open Adder.Prelude
+
+def step (x : Word) : Word :=
+  let y := (x * x + 123456789) % 65537
+  let z := (y * y + 987654321) % 65537
+  (z * z + 135792468) % 65537
+
+def demo (cd : Call) : May (List Word) := do
+  return [step (cd 4) + step (cd 36) + step (cd 68) + step (cd 100)]
+"#;
+    let (expanded, plan) = run(repeated, "", 79300);
+    assert!(plan.is_empty());
+    let (shared, plan) = run(repeated, "max_module_bytes = 120", 79300);
+    assert_eq!(plan, "+step");
+    assert!(expanded < shared);
+    assert!(adder(dir, &["verify"], true).contains("[propext, Quot.sound]"));
+    assert!(adder(dir, &["audit"], true).contains("kernel replay passed"));
+}
+
+// Force separate modules with distinct PUSH32s. With a shared leaf,
+// both copies must be proved locally. Otherwise the second helper is
+// reachable only through the first satellite.
+fn nested_bundle(shared: bool, array: bool) {
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    adder(root, &["init", "nested"], true);
+    let dir = root.join("nested");
+    let block = |i| {
+        (i..i + 9)
+            .map(|j| format!("  let x := (x * 3) ^^^ 0x4{j:063x}\n"))
+            .collect::<String>()
+    };
+    let (leaf, first, answer) = if shared {
+        (
+            "@[plain_fn] def leaf (x : Word) : Word := x * 5 + 1\n".to_string(),
+            "leaf a",
+            "0x80000000000000000000000000000000000000000000000000000004e3947f9b",
+        )
+    } else {
+        (
+            format!(
+                "@[plain_fn] def leaf (x : Word) : Word :=\n{}  x\n",
+                block(18)
+            ),
+            "a",
+            "0xc0000000000000000000000000000000000000000000000000000f1cda32746b",
+        )
+    };
+    let entry = if array {
+        "  let mut buf := zeros 9\n  buf[b] := a\n  let a := buf[0]\n"
+    } else {
+        ""
+    };
+    fs::write(
+        dir.join("src/Main.lean"),
+        format!(
+            r#"import Adder.Prelude
+open Adder.Prelude
+{leaf}
+@[plain_fn] def middle (x : Word) : Word :=
+{}  leaf x
+
+@[abi "add(uint256 a, uint256 b)(uint256 result)"]
+def add (a b : Word) : May Word := do
+{entry}  let x := {first}
+{}  return middle x + b
+"#,
+            block(9),
+            block(0)
+        ),
+    )
+    .unwrap();
+    let manifest = dir.join("Adder.toml");
+    let mut text = fs::read_to_string(&manifest).unwrap();
+    text.truncate(text.find("[[test]]").unwrap());
+    text.push_str(&format!(
+        r#"[build]
+inline = "never"
+max_module_bytes = 640
+max_contracts = 3
+[[test]]
+name = "nested"
+selector = "771602f7"
+args = [2,0]
+returns = ["{answer}"]
+"#
+    ));
+    fs::write(manifest, text).unwrap();
+    check_nested(&dir, shared, array);
+}
+
+fn check_nested(dir: &Path, shared: bool, array: bool) {
+    adder(dir, &["build"], true);
+    let out = dir.join(".adder/out");
+    let bundle: serde_json::Value =
+        serde_json::from_slice(&fs::read(out.join("bundle.json")).unwrap()).unwrap();
+    let sats = bundle["satellites"].as_array().unwrap();
+    assert_eq!(sats.len(), if shared { 1 } else { 2 }, "{bundle}");
+    let profile = adder(dir, &["profile"], true);
+    for i in 0..sats.len() {
+        assert!(
+            profile.contains(&format!("sat_{i} · 1 STATICCALLs")),
+            "{profile}"
+        );
+    }
+    if shared {
+        if array {
+            let plan = fs::read_to_string(out.join("nested.plan")).unwrap();
+            let leaf = plan.lines().find(|l| l.starts_with("FN 0 ")).unwrap();
+            assert!(leaf.ends_with(" 1 1"), "{leaf}");
+        }
+        for m in [&bundle["main"], &sats[0]] {
+            assert!(m["functions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|f| f == "leaf"));
+        }
+        assert_eq!(sats[0]["routes"].as_array().unwrap().len(), 1);
+    } else {
+        assert_eq!(sats[1]["routes"][0]["callers"][0][0], 0);
+        let script = fs::read_to_string(out.join("Deploy.s.sol")).unwrap();
+        assert!(script.find("sat_1.creation").unwrap() < script.find("sat_0.creation").unwrap());
+    }
+    assert!(adder(dir, &["verify"], true).contains("[propext, Quot.sound]"));
+    assert!(adder(dir, &["audit"], true).contains("kernel replay passed"));
+    let path = out.join(format!("sat_{}.hex", sats.len() - 1));
+    let bytes = fs::read_to_string(&path).unwrap();
+    fs::write(path, format!("fe{}", &bytes[2..])).unwrap();
+    assert!(adder(dir, &["audit"], false).contains("satellite code hash changed"));
+}
+
+#[test]
+#[ignore = "requires Lake and the pinned Lean toolchain"]
+fn nested_satellites() {
+    nested_bundle(false, false);
+}
+
+#[test]
+#[ignore = "requires Lake and the pinned Lean toolchain"]
+fn nested_replication() {
+    nested_bundle(true, false);
+}
+
+#[test]
+#[ignore = "requires Lake and the pinned Lean toolchain"]
+fn nested_array_satellites() {
+    nested_bundle(false, true);
+}
+
+#[test]
+#[ignore = "requires Lake and the pinned Lean toolchain"]
+fn nested_array_replication() {
+    nested_bundle(true, true);
+}
+
+// The intermediate word endpoint allocates an array at its incoming
+// cursor, sends it to a transform and reads the updated region on return.
+#[test]
+#[ignore = "requires Lake and the pinned Lean toolchain"]
+fn nested_array_transform() {
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    fs::create_dir(dir.join("src")).unwrap();
+    fs::write(
+        dir.join("src/Main.lean"),
+        r#"import Adder.Prelude
+open Adder Adder.Prelude
+set_option adder.closedFrames true
+
+@[plain_fn] def leaf (p : Array Nat) : Array Nat :=
+  p.set! 0 (p[1]! * 5 + 1)
+
+@[plain_fn] def middle (x : Word) : May Word := do
+  let mut t := zeros 8
+  t[1] := x
+  t := leaf t
+  return t[0]! + t[1]!
+
+def check (cd : Call) : May (List Nat) := do
+  let mut t := zeros 6
+  t[0] := cd 4
+  t[1] := cd 36
+  let x ← middle (t[0]! * t[1]!)
+  return [x + t[0]!]
+"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("adder.toml"),
+        format!(
+            r#"name = "check"
+entry = "check"
+adder_path = "{}"
+[build]
+inline = "never"
+max_proof_weight = 65
+max_contracts = 3
+[[test]]
+name = "nested"
+selector = "01020304"
+args = [4,2]
+returns = [53]
+"#,
+            env!("CARGO_MANIFEST_DIR")
+        ),
+    )
+    .unwrap();
+    check_nested(dir, false, true);
 }

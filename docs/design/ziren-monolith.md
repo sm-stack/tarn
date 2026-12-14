@@ -1,5 +1,59 @@
 # Ziren CompactShrink as one Lean entry
 
+## Stage c-7
+
+[Hot scheduling and placement](multi-contract-c7.md) saved **680,743
+execution gas** against c-6 on both transports. The winner expands 27
+caller/callee pairs, schedules 16 hot frames and uses three runtimes.
+Main is 23,367 bytes and its satellites are 9,004 and 18,812 bytes.
+The [fresh Osaka measurements](ziren-monolith/osaka-c7.json) include
+opcode totals for all five builds and 24 rejected mutations per Adder build.
+
+| Transport | Execution | Transaction | STATICCALLs | Gas below cap |
+|---|---:|---:|---:|---:|
+| Raw | 11,598,892 | 14,794,116 | 9 | 1,983,100 |
+| Mode 3 | 11,942,482 | 14,798,702 | 10 | 1,978,514 |
+
+Both paths still cost more than OPSuccinct and f-2c. Copies alone cost
+6,328,443 raw gas. Mode 3 adds a separate decoder outside the theorem.
+
+`adder verify` and `adder audit` passed with both satellite code pins
+and only `[propext, Quot.sound]`. Kernel replay covered `Planned`, 230
+generated modules and `Statements`. All 12 external tamper checks passed.
+See the [proof results and hashes](multi-contract-c7.md#proof-generation).
+
+## Stage c-6
+
+[Automatic placement](auto-inlining-c6.md) reduced raw execution by
+**1,025,112 gas** on the unchanged verifier. Main has 23,266 bytes and
+the satellite has 23,810 bytes. The two contracts cost 10,241,192 gas
+to deploy, up 496,296. The optional 1,072-byte decoder adds 286,873.
+The [fresh Osaka results](ziren-monolith/osaka-c6.json) include the
+same 24 rejected mutations as the baseline.
+
+| Version and transport | Execution | Transaction | STATICCALLs | Gas below cap |
+|---|---:|---:|---:|---:|
+| 4732c99 raw | 13,304,747 | 16,499,971 | 8 | 277,245 |
+| c-6 raw | 12,279,635 | 15,474,859 | 8 | 1,302,357 |
+| 4732c99 mode 3 | 13,648,337 | 16,504,557 | 9 | 272,659 |
+| c-6 mode 3 | 12,623,225 | 15,479,445 | 9 | 1,297,771 |
+
+The reader expands 22 caller/callee pairs, including `E4.mul` in
+`Whir.query` and `Fold.mul` in five callers. The final 46,586-byte
+object splits at the same three routes. The c-6 proof imports `Planned`
+and pins `ArtifactSat0.code` at
+`0x50f77c35283ff39808f27af1d1fbc392f93362e3`. Its 216 generated
+modules comprise 34 for the satellite and 182 for Main.
+`adder verify` and `adder audit` passed, including sequential kernel replay
+and both built-in tamper checks. The compositional `Runs` theorem depends
+only on `[propext, Quot.sound]`. All 11 external tamper tests passed.
+The raw transaction remains above both reference verifiers.
+The sections below record the original z-1 measurements and proof.
+Use commit `a828861` for c-6 and `4732c99` for z-1. Disabling inlining
+on c-7 still permits hot scheduling and replication.
+
+## Stage z-1 baseline
+
 Stage z-1 compiles [one verifier](ziren-monolith/src/Main.lean) into **two EVM contracts**.
 The automatic partition reduces deployment gas and calls substantially. Verification
 costs more than either reference on this fixture. Both transports fit Osaka's
@@ -216,12 +270,12 @@ calldata, Lake outputs and generated proof sources.
 ```sh
 export LEAN_NUM_THREADS=2 CHECK_JOBS=1 CARGO_BUILD_JOBS=2
 export RUST_MIN_STACK=33554432 PYTHONDONTWRITEBYTECODE=1
-export TMPDIR=/tmp/adder-dx/z1
+export TMPDIR="$PWD/.context/tmp"
 mkdir -p "$TMPDIR"
 D=$PWD/docs/design/ziren-monolith
 A=$PWD/target/release/adder
 P=$(mktemp -d "$TMPDIR/replay.XXXXXXXX")
-cargo build --release
+cargo build --release --workspace
 python3 "$D/project.py" "$P"
 (cd "$P" && "$A" build && "$A" profile)
 (cd "$P/.adder" && lake env lean "$D/Replay.lean")
@@ -231,16 +285,17 @@ python3 "$D/measure.py" "$P" --solc solc
 (cd formal && lake build +Adder.SatelliteTest +Adder.GenBundle)
 cargo test --release --test project -- --ignored borrowed_array_results satellite_with_private_scratch cold_boundaries
 make test
-git diff db524e5 -- formal/Adder/{Lang,Plain,Evm,Check}.lean
+git diff 318f68c -- formal/Adder/{Lang,Plain,Evm,Check}.lean
 ```
 
 To repeat the additional module checks, run these loops in the same shell.
-The entry from `Main.lean` is part of `Export`, which the audit replays.
+The audit replays the selected entry module, `Export` for z-1 and
+`Planned` for c-6 and c-7. The native replay uses the original `Export`.
 
 ```sh
 (set -e
  cd formal
- for m in ArrLoop HeapRegion SatelliteArray Read StepProof GenArr GenBundle SatelliteTest
+ for m in ArrLoop HeapRegion SatelliteArray Read ReadTest StepProof TurnProof GenArr GenBundle SatelliteTest
  do
    lake env leanchecker "Adder.$m"
  done)

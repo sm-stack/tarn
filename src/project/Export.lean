@@ -2,7 +2,7 @@ import Adder.PreludeSpans
 import Adder.Export
 @LIBRARY@
 @MAIN@
-
+@OUTLINE@
 set_option maxHeartbeats @HEARTBEATS@
 set_option maxRecDepth 65536
 set_option adder.kernelSeconds @SECONDS@

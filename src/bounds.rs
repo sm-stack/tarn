@@ -1155,6 +1155,7 @@ fn progress(spec: &LoopSpec, body: &Body, entry: &Ctx, end: &Ctx, split: Option<
 }
 
 struct Finder<'a> {
+    satellites: bool,
     hot: bool,
     word_bounds: bool,
     stride_bounds: bool,
@@ -1499,6 +1500,15 @@ impl<'a> Finder<'a> {
             for (via, j, k) in shapes {
                 let Bound::Le(vl, vr) = &via else { continue };
                 let Some(found) = end.prove(vl, vr) else { continue };
+                // A remote array stub sees only the entry invariant. Do
+                // not export a result bound that needs the internal path
+                // through a loop or another call in the satellite.
+                if self.satellites && arrays == 1 && spec.init.is_empty()
+                    && body.next.is_empty() && body.anext.len() == 1
+                    && end.cert(std::slice::from_ref(&found)).hyps.iter().any(|h| !inv.contains(h))
+                {
+                    continue;
+                }
                 let out = match (j, via.clone()) {
                     (None, Bound::Le(Side { ts, .. }, _)) => match (ts[0].0, left(k)) {
                         (Qty::Ghost(i), Some(len)) => Some(Bound::Le(Side::one(ghosts[i as usize]), Side::one(len))),
@@ -1760,6 +1770,7 @@ fn find_with(graph: &FGraph, bodies: &[Body], requires: &[(u32, Vec<u8>)], more:
         }
     }
     let mut finder = Finder {
+        satellites: options.satellites,
         maxima,
         stops: options.stops,
         changed: false,
@@ -1768,7 +1779,9 @@ fn find_with(graph: &FGraph, bodies: &[Body], requires: &[(u32, Vec<u8>)], more:
         stride_bounds: options.hot && options.stride_bounds,
         guards: HashMap::new(),
         sites,
-        fixed: options.simplify,
+        // A remote transform is proved on every payload. Its caller's
+        // literal length cannot justify an unchecked access in the child.
+        fixed: options.simplify && !options.satellites,
         split_reads: options.split_reads,
         graph,
         bodies,
@@ -1811,6 +1824,20 @@ mod tests {
 
     fn inside(f: &crate::arrays::Flat, unit: usize) -> usize {
         f.why[unit].values().filter(|w| matches!(w, crate::arrays::Why::Inside(..))).count()
+    }
+
+    #[test]
+    fn remote_array_bounds_do_not_rely_on_private_loop_facts() {
+        let p = parse("B\nAV 0\nAN 0\nN\nB\nAV 0\nU 1\nXL 0 1 a 0 | 0\nAN 2\nN\nU 4\nU 0\nanew 0 1\nxcall 1 a 0 | 2\nalen 3\nO 4\n");
+        let back = |satellites| {
+            let f = find_options(&p.graph, &p.bodies, &p.requires, crate::arrays::Options {
+                stops: true, simplify: false, satellites, split_reads: true,
+                word_bounds: false, stride_bounds: false, forward: false, hot: true,
+            });
+            f.lines.into_iter().find(|l| l.starts_with("BK 0 1 ")).unwrap()
+        };
+        assert!(back(false).contains("0,1:l2/0,1:l3"));
+        assert!(back(true).split(';').skip(1).all(|s| s.trim().is_empty()));
     }
 
     #[test]
