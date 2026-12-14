@@ -645,7 +645,7 @@ and every opcode used by the runtime.
 ## Build and deploy a bundle
 
 With the default settings, a contract that fits in 24,576 bytes stays in one
-piece. If no single layout fits, Adder looks for scalar functions marked
+piece. If no single layout fits, Adder looks for functions marked
 `@[plain_fn]` that can run in separate contracts. Calls from your client
 still use the original Solidity ABI on Main.
 
@@ -660,17 +660,36 @@ split = "auto"
 ```
 
 An explicit byte cap also triggers partitioning below the protocol limit.
-With no explicit cap, Adder targets at most 22,500 bytes per module once
-partitioning starts. The proof budget counts decoded instructions in the
+After a split, each module is limited to 22,500 bytes or your smaller
+cap. The proof budget counts decoded instructions in the
 assigned function bodies, including the entry. It excludes generated call
 stubs and dispatch. Use `split = "never"` to require one contract under
 EIP-170 and ignore the optional caps. The separate top-level
 `proof_split_segments` setting controls Lean file size only.
 
-If the build cannot cut a large frame, extract smaller scalar helpers with
-explicit word inputs and fixed word results. Keep calldata reads, array
-state and validation in Main. Include representative `[[test]]` cases to
-guide placement. Run `adder profile` to see the partition, calls and gas.
+A program can exceed 64 KiB in total. Individual functions still have to
+fit, so mark cold stages with `@[plain_fn]`. A word helper can hash memory
+or use `sha256`, `modexp`, `ecrecover` and `p256Verify`. For example, this
+helper maps failure to zero.
+
+```lean
+@[plain_fn] def power (cd : Call) (x : Word) : Word :=
+  (modexp cd x 5 17).getD 0
+```
+
+An array project can also offload a helper that takes one bounded or fixed
+`Array Word` and returns that array with updated elements. Length must stay
+the same. Hashes and precompiles can consume calldata slices at literal
+offsets after the function ID and argument words. Use a constant length or
+a length bounded by a literal mask, such as `calldataSlice cd 68 (x &&& 31)`.
+The maximum end offset is 65,504. Keep dynamic offset decoding, validation
+and resizing in Main. The planner keeps loop-nested array and slice calls local.
+
+Include representative `[[test]]` cases. Adder uses their call counts,
+then runs up to three candidate bundles in revm and keeps the cheapest
+one across those cases. Run `adder profile` to see module sizes, calls and
+gas. An **unexecuted cut** warning means the tests missed that call site.
+Add a case that reaches it to measure its cost.
 
 `adder build` writes Main to `.adder/out/<name>.hex`. A bundle also has
 `sat_0.hex` and subsequent satellite files, creation code, `bundle.json`

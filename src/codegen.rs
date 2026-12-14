@@ -21,6 +21,9 @@ pub use structured::{emit_structured, link, Structured};
 
 #[derive(Clone, Copy)]
 pub struct Options {
+    /// Project candidates keep oversized frame sets relocatable.
+    pub project: bool,
+    pub objects: bool,
     /// Compare loop-weighted execution and deployment cost in structured code.
     pub hot: bool,
     /// Hoist overlapping hash prefixes and share straight switch tails.
@@ -135,7 +138,7 @@ pub struct Options {
 
 impl Default for Options {
     fn default() -> Self {
-        Options { static_entries: false, read_schedule: false, entry_cost: false, keep_spills: false, immediate_offsets: false, hot_bodies: [usize::MAX; 3], cascade: false, fuse_count: false, align_turns: false, deep_operands: false, bounded_joins: false, pin: false, literal_turns: false, hot: false, counted_return: false, beam: 24, max_moves: 5, max_swap: 6, lookahead: 3, slack: 1, runs: 500, spill: 0, wide: true, again: 20_000_000, strict: false, limit: u64::MAX, land: true, fall_cheap: false, turns: 1, period: 1, deep_entry: false, by_need: false, places: 0, turn_jumps: false, kept_from: 0, reach: 16, shapes: true, array_base: 0, rom_scratch: 0, reduce: false, pressure: false, remat: false }
+        Options { project: false, objects: false, static_entries: false, read_schedule: false, entry_cost: false, keep_spills: false, immediate_offsets: false, hot_bodies: [usize::MAX; 3], cascade: false, fuse_count: false, align_turns: false, deep_operands: false, bounded_joins: false, pin: false, literal_turns: false, hot: false, counted_return: false, beam: 24, max_moves: 5, max_swap: 6, lookahead: 3, slack: 1, runs: 500, spill: 0, wide: true, again: 20_000_000, strict: false, limit: u64::MAX, land: true, fall_cheap: false, turns: 1, period: 1, deep_entry: false, by_need: false, places: 0, turn_jumps: false, kept_from: 0, reach: 16, shapes: true, array_base: 0, rom_scratch: 0, reduce: false, pressure: false, remat: false }
     }
 }
 
@@ -535,6 +538,7 @@ fn push2(value: usize) -> Vec<u8> {
 /// Turns lowered nodes into stack operations. Ids past the lowered nodes name
 /// p, the loop's table pointer, and that pointer after its increment.
 struct Builder<'a> {
+    objects: bool,
     low: &'a Lowered,
     uses: Vec<u32>,
     p: u32,
@@ -623,6 +627,7 @@ impl<'a> Builder<'a> {
             }
         }
         Builder {
+            objects: opt.objects,
             low,
             uses,
             p: n as u32,
@@ -1264,7 +1269,7 @@ impl<'a> Builder<'a> {
             LOp::MemCopy(src, bytes, dst) => {
                 // Share a transfer across multiple moves in a relocating
                 // frame. Leave single sites inline, including snapshots.
-                let share = self.low.ops.iter().any(|op| matches!(op, LOp::After(..)))
+                let share = !self.objects && self.low.ops.iter().any(|op| matches!(op, LOp::After(..)))
                     && self.low.ops.iter().filter(|op| matches!(op, LOp::MemCopy(..))).nth(1).is_some();
                 let (code, cost) = if share { (&CALL_COPY[..], 181) } else { (&COPY_WORDS[..], 145) };
                 self.emit(ops, &[dst, src, bytes], false, false, r, 0, cost, None);

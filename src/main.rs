@@ -283,11 +283,11 @@ impl Kernel {
         })
     }
 
-    fn try_of(source: Parsed, Copies { share, fold, stops, simplify, hot, word_bounds, stride_bounds, forward, .. }: Copies) -> Result<Kernel, String> {
+    fn try_of(source: Parsed, Copies { share, fold, stops, simplify, satellites, hot, word_bounds, stride_bounds, forward, .. }: Copies) -> Result<Kernel, String> {
         let arrays = source.graph.has_arrays() || source.bodies.iter().any(|body| body.graph.has_arrays());
         let (share, fold) = (share || arrays, fold && !arrays);
         let copy_with = |share: bool, fold: AtOnce, split_reads: bool| {
-            let build = |roots: &[u32]| Shared::with_options(&source.graph, roots, &source.bodies, &source.requires, share, fold, adder::arrays::Options { stops, simplify, split_reads, hot, word_bounds, stride_bounds, forward });
+            let build = |roots: &[u32]| Shared::with_options(&source.graph, roots, &source.bodies, &source.requires, share, fold, adder::arrays::Options { stops, simplify, satellites, split_reads, hot, word_bounds, stride_bounds, forward });
             let mut shared = build(&source.outputs)?;
             // Failure is observable even when no return value is used.
             if source.ran.iter().any(|&(_, id, _)| id as usize >= shared.to.len()) {
@@ -990,6 +990,16 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
             let reloc = serde_json::to_vec(&(built.code.len(), &built.jumps, &built.calls, &built.refs)).unwrap();
             std::fs::write(format!("{outdir}/{name}.reloc"), reloc).expect("write");
         }
+        if built.objects {
+            // Object archives have no executable .hex, even temporarily.
+            std::fs::write(format!("{outdir}/{name}.obj"), code).expect("write");
+            write_low(outdir, name, &lowered.low);
+            for (ext, text) in [("ir", lowered.graph), ("facts", lowered.facts),
+                    ("plan", built.plan.join("\n") + "\n"), ("gas", built.model())] {
+                std::fs::write(format!("{outdir}/{name}.{ext}"), text).expect("write");
+            }
+            return;
+        }
         if opt.hot && code.len() > adder::pack::CODE_LIMIT {
             eprintln!("hot layout exceeds EIP-170 ({} bytes)", code.len());
             std::process::exit(1);
@@ -1145,6 +1155,7 @@ fn compile_yul(input: &str, out: &str) {
 #[derive(Clone, Copy)]
 struct Copies {
     save_cost: bool,
+    satellites: bool,
     expand: u32,
     budget: usize,
     forward: bool,
@@ -1203,6 +1214,7 @@ fn sharing(args: &[String]) -> Copies {
     let on = |name: &str| flag(args, name).is_some_and(|x| x != "0");
     Copies {
         save_cost: false,
+        satellites: on("--objects"),
         expand: flag(args, "--expand").and_then(|x| x.parse().ok()).unwrap_or(0),
         budget: flag(args, "--budget").and_then(|x| x.parse().ok()).unwrap_or(pack::CODE_LIMIT),
         forward: on("--forward"),
@@ -1277,6 +1289,7 @@ fn options(args: &[String]) -> codegen::Options {
             "--turn-jumps" => opt.turn_jumps = value != 0,
             "--reach" => opt.reach = value,
             "--shapes" => opt.shapes = value != 0,
+            "--objects" => opt.objects = value != 0,
             "--land" => opt.land = value != 0,
             "--fall-cheap" => opt.fall_cheap = value != 0,
             "--turns" => opt.turns = value as u64,
@@ -1293,7 +1306,7 @@ fn main() {
     let count = |i: usize| args[i].parse::<usize>().expect("count");
     match args.get(1).map(String::as_str) {
         Some("deploy" | "doctor" | "audit" | "init" | "build" | "test" | "profile" | "verify" | "export" | "--help" | "-h") => project::run(&args[1..]),
-        Some("__candidate") if args.len() >= 4 => lean(&args[2], &args[3], "code", &options(&args[4..]), Copies { save_cost: true, ..sharing(&args[4..]) }, None, "called", &[], None),
+        Some("__candidate") if args.len() >= 4 => lean(&args[2], &args[3], "code", &codegen::Options { project: true, ..options(&args[4..]) }, Copies { save_cost: true, ..sharing(&args[4..]) }, None, "called", &[], None),
         Some("cascade-plan") => {
             let plan = std::fs::read_to_string(&args[2]).expect("read plan");
             let size = from_hex(&std::fs::read_to_string(&args[3]).expect("read hex")).len();

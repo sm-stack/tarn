@@ -1,64 +1,105 @@
 # Automatic contract partitioning
 
-A project has one source entry and one external ABI. A large build can put
-fixed-width helpers in independently verified, stateless contracts. Main
-keeps the original dispatcher, argument checks and revert behavior. A caller
-only needs Main's address.
+A project keeps one Lean entry and one external Solidity ABI. Main validates
+the arguments and handles reverts. It can call independently verified,
+stateless satellites through `STATICCALL`. Clients need only Main's address.
 
 ## Choosing a layout
 
 `[build].split` defaults to `"auto"`. The normal single-contract competition
-runs first. A layout up to 24,576 bytes remains eligible unless an explicit
-`max_module_bytes` or `max_proof_weight` excludes it. Once a split is needed,
-the default byte budget is 22,500 per contract. The proof budget is unlimited
-by default. `"never"` ignores both tuning limits and requires a deployable
-single runtime.
+runs first. A layout up to 24,576 bytes stays eligible unless an explicit
+`max_module_bytes` or `max_proof_weight` excludes it. A split uses the smaller
+of 22,500 bytes and the configured cap for **each** runtime, including Main.
+The proof budget defaults to unlimited. `"never"` ignores both tuning limits
+and requires a deployable single runtime.
 
-The planner in [split.rs](../../src/project/split.rs) uses a scalar layout
-with stack arguments and results. The backend records jump, return-address,
-function-call and literal-data relocations while emitting the original
-layout. The linker patches these offsets when it moves a frame. Arbitrary
-bytes inside a PUSH immediate are never treated as relocation sites.
+### Stage s-2 frame layout
 
-* Vertices are the entry and the `FN` bodies. The byte budget includes
-  literal data, stubs, dispatch and return wrappers. Proof weight estimates
-  the work of checking the original frame bodies, one unit per decoded
-  instruction. Shared protocol lemmas and generated glue have zero weight.
-  This estimate does not bound peak memory or elapsed proof time.
-* The allowed cut goes from Main to a satellite. A satellite's own callees
-  must be local to it. The planner groups these dependencies and can move
-  callers and their ancestors home to Main. External calldata reads, call
-  value and array state cannot cross this boundary. The independence proof
-  conservatively checks all earlier bodies in the lowered loop environment.
-  A project using the array lowering path stays atomic. Extract word-only
-  routines before attempting to split such a workload.
-* Each edge costs `calls × (100 + 3 × (input_words + output_words))`.
-  The prior is eight turns per nesting level. Heavy edges are coarsened
-  first subject to both budgets. Disconnected groups can share a satellite.
-  Kernighan–Lin refinement tries swaps and moves, locks touched vertices
-  during a pass and commits the best prefix. The objective minimizes cut
-  cost first and satellite count second. Stable frame and site order break
-  ties. This is a heuristic and can miss a feasible or cheaper layout.
-* With manifest cases, the second pass injects the uncut code in an Osaka
-  revm account and counts executed call-site jumps. This measures even an
-  oversized layout without trying to deploy it. Adder retains a new cut only
-  when it improves the measured objective and checks every case again on
-  the linked bundle. The cost proxy omits cold access and memory expansion.
-  Use `adder profile` for actual gas.
+The [structured backend](../../src/codegen/structured.rs) emits the entry
+and each lowered `FN` as an independent unit at PC zero. It knows their sizes
+before rebasing jumps or resolving calls. For an oversized project it keeps
+a relocatable object archive and a plan. The archive has no executable hex
+file. Its offsets are host integers, so a frame can start beyond 65,535.
+The `monolithic_bytes` field reports the aggregate object size before adding
+stubs and dispatchers. It does not imply that this buffer was executable.
 
-A single oversized frame needs a source-level boundary. The current linker
-also inherits the backend's PUSH2 limit on the initial layout. A layout
-that cannot be emitted in the first place cannot be partitioned.
+The [planner](../../src/project/split.rs) uses one vertex per frame and a
+directed edge per call site. The byte estimate includes literal data, stubs,
+dispatch and return wrappers. Proof weight counts decoded body instructions,
+excluding data and generated glue. It predicts neither elapsed proof time
+nor peak memory. A single frame that exceeds a budget needs a smaller
+source-level boundary.
+
+Each candidate gets a separate layout per module. The linker resolves local
+branches, continuations, calls and table references using backend relocation
+records. Only module-local offsets need to fit `PUSH2`. It links satellites
+first, then patches the resulting addresses into Main. It checks the final
+runtime sizes again. A satellite can call its own local functions. Cross-module
+edges must go from Main to a satellite.
+
+### Search and measurement
+
+1. Coalesce mandatory local edges. Assign each call a floor of `8^d` for its
+   deepest enclosing counted-loop depth, including enclosing callers. A
+   non-loop call has floor one. Array and slice calls under loops stay local.
+2. Seed with heavy-edge, topological, reverse-topological and descending
+   frame-size order. Kernighan–Lin / FM refinement tries legal pair exchanges
+   and single moves, locks touched vertices during a pass and keeps the best
+   prefix. Converging seeds can also contribute distinct feasible neighbors.
+3. For up to 14 coarsened vertices, branch and bound enumerates placements
+   once up to satellite renaming. It prunes illegal directed cuts, capacity
+   violations and partial costs worse than the third incumbent. A completed
+   search proves the minimum **of the surrogate** for these frames and
+   constraints. Each search stops after 200,000 visits and reports when
+   capped. Capped searches and larger graphs have no global guarantee.
+4. With manifest tests, execute a feasible pilot bundle on Osaka revm.
+   Map `(contract address, jump PC)` back to the original call site.
+   Re-score with `max(measured calls, floor)` and the largest observed
+   array length. Re-run the search and consider the original candidates
+   under the new costs. `adder profile` warns about selected cuts that no
+   manifest case exercised.
+5. Rank by estimated overhead, then satellite count and stable placement
+   order. Link and execute up to three distinct feasible finalists on every
+   case. Check the declared results and select the lowest total measured
+   execution gas, breaking ties in ranking order. With no cases, use the
+   best static placement. This competition measures only the supplied inputs
+   and finalists. Deployment gas is reported separately.
+
+The surrogate charges 100 gas for each warm access and another 2,500 for
+the first access to a satellite per transaction. It estimates dispatch
+and dense marshaling at 60 gas plus 15 per input or output word, adds
+53 per array word for the packing loop and child copy, or 6 per slice
+word for two copies. It estimates memory expansion with
+`C(w) = 3w + floor(w² / 512)`, once to the caller's estimated high-water
+mark and separately for each child. Before profiling, array sizes use
+allocation bounds where available and 256 words otherwise. Scratch locations,
+dispatch paths and input distributions can differ from the estimate.
 
 ## Protocol and deployment
 
-The input is a 32-byte function ID followed by consecutive 32-byte words.
-The result contains only the fixed number of output words. Main uses scratch
-memory starting at byte 4096, preserves the return PC and the rest of the
-stack, and jumps back with the results. A satellite compares the first word
-against each exported frame ID and reverts on an unknown ID. The protocol
-has no dynamic offsets or Solidity selector. The external `@[abi]` continues
-to use the normal Solidity selector.
+The dense input starts with a 32-byte function ID. A satellite rejects an
+unknown ID. The protocol has no Solidity selector. The external `@[abi]`
+still uses the normal Solidity selector.
+
+* **Word helpers** take consecutive words and return fixed-width words.
+  The scalar backend keeps scratch at byte 4096. In an array project the
+  split pass threads GenArr's scratch cursor above live regions. The child
+  shares `cd.chain`, so memory hashes and Osaka precompiles see the same
+  chain functions. Raw calldata reads, size and value stay local.
+* **Array transforms** accept one fixed or bounded `Array Word` and return
+  the same length through updates of that argument. Main packs
+  `[id, length, elements…]` above live arrays, bypassing the copy loop at
+  length zero. The satellite reads a 32-bit length and uses `CALLDATACOPY`
+  into its own first region. It returns exactly the element bytes. Main
+  writes them directly into the destination region. Additional parameters,
+  multiple arrays and resizing are outside this convention.
+* **Calldata slices** used by a hash or precompile need a literal offset.
+  The length can be a literal or a word masked with a literal, for example
+  `calldataSlice cd 68 (x &&& 31)`. The offset must follow the dense prefix
+  (32 bytes per word, including the ID), and the maximum end must be at
+  most 65,504 bytes. Main uses `CALLDATACOPY` to preserve the entire bounded
+  window at its original byte offsets, rounding its end up to a whole word.
+  Dynamic offsets and slices that overlap the prefix remain local.
 
 Main is `.adder/out/<name>.hex`. Satellite files use `sat_N.hex`; each runtime
 has a matching creation file and plan. `bundle.json` records frame membership,
@@ -76,7 +117,7 @@ argument of `adder audit` supplies Main. The satellites come from local files.
 
 ## Proof boundary
 
-The changes to the model are a default-empty `Chain.codeAt` in
+Stage s-2 reuses the s-1 model unchanged. Its two additions were a default-empty `Chain.codeAt` in
 [Lang](../../formal/Adder/Lang.lean) and a nested `STATICCALL` step in
 [Evm](../../formal/Adder/Evm.lean). The existing Osaka precompile lookup
 takes priority, including addresses 11 through 17 and 256. Empty code still
@@ -102,7 +143,17 @@ Its endpoint statement has the following form.
 theorem runs (cd : Call) : Runs cd code (Outcome.of (entry cd))
 ```
 
-The satellite entry dispatches to the corresponding lowered word functions.
+For word helpers, `sameEval` uses equality of the chains. `windowEval`
+checks the bounds of the byte operands against the already evaluated
+prefix and proves equality over the copied window. Leaf functions ignore
+unrelated earlier bodies. A function containing calls or loops conservatively
+requires all earlier bodies to be calldata-independent.
+`Dense.stubArr` restores the full memory view outside scratch.
+[SatelliteArray](../../formal/Adder/SatelliteArray.lean) proves packing,
+unpacking, exact length, and preservation of every neighboring region
+when `copyBytes` updates the destination.
+
+The satellite entry dispatches to the corresponding lowered functions.
 Main uses a proved route lemma per remote frame. It imports the satellite's
 `runs` and result bounds through that lemma, with a separate nonempty-code
 certificate. This is a constant number of lemma applications per boundary
@@ -128,6 +179,36 @@ cover changes to each descriptor field. The integration test also replaces
 the first satellite opcode and requires audit to fail.
 
 ## Measurements
+
+### Stage s-2 fixtures
+
+The [project tests](../../src/project/smoke.rs) generate two single-source
+Lean projects. Both call `add(2, 8)` with default byte limits. Measurements
+exclude transaction intrinsic gas.
+
+| Project | Aggregate FN bytes | Main bytes | Satellite bytes | Execution gas | CREATE2 gas |
+| --- | ---: | ---: | --- | ---: | ---: |
+| arrayhash | 26,138 | 21,960 | 4,395 | 14,559 | 5,353,610 |
+| large | 71,299 | 21,259 | 21,843 + 21,843 + 8,739 | 44,597 | 14,916,950 |
+
+`arrayhash` writes an array, feeds its second element through twelve
+arithmetic and KECCAK256 stages and reads its first element after the
+remote calls. `large` keeps the loop helper local and runs 33 arithmetic
+stages. Three distinct finalists tied on each workload. Both passed
+verification, kernel replay, satellite mutation refusal and a local Osaka
+Anvil broadcast through Forge. The deployed runtimes matched the bundle.
+The ABI results matched direct Lean evaluation.
+
+The smaller `cold_boundaries` fixtures force a split by proof weight.
+The array transform used 4,059 gas for seven elements and 3,161 for zero.
+A fixed nine-element array with seven populated entries used 4,147 gas.
+A 32-byte slice at offset 68 used 3,545 gas. A masked three-byte slice at
+the same offset used 3,551 gas. With a live array in Main,
+SHA-256 used 3,699 gas, modexp 4,242, ecrecover 6,697 and P-256 verification
+10,617. The last two use invalid signature inputs to exercise the zero
+result. These figures include Main and its satellite.
+
+### Explicit byte cap
 
 The oversized fixture in [smoke.rs](../../src/project/smoke.rs) uses an ABI
 entry, a loop calling `hot` and twelve cold arithmetic stages. The monolith

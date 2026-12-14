@@ -1,4 +1,4 @@
-import Adder.Satellite
+import Adder.SatelliteArray
 import Adder.Gen
 
 namespace Adder.Kernel
@@ -44,6 +44,23 @@ example : returned (nested (echoValue ++ [0xfd])) = [0,42] := by decide +kernel
 example : nested [0xfe] = none := rfl
 example : nested [] = none := rfl
 
+-- Two live words surround the destination. The child hashes the copied
+-- input, then passes that hash to SHA-256 using the same abstract chain.
+private def sharedChain (width : Nat) :=
+  let child := [0x5f,0x35,0x5f,0x52,0x60,32,0x5f,0x20,0x5f,0x52,
+    0x60,32,0x5f,0x60,32,0x5f,0x60,2,0x5f,0x19,0xfa,0x50,0x60,32,0x5f,0xf3]
+  let chain : Chain := {
+    hash := fun xs => beNat xs 0 + 1
+    precompile := fun p xs =>
+      if p = .sha256 then some (wordBytes (beNat xs 0 + 2)) else none
+    codeAt := fun _ => child }
+  let cd : Call := ⟨fun _ => 0,0,0,chain⟩
+  let mem := fun i => if i = 31 then 42 else if i = 95 then 7 else 0
+  returned (exec cd [0xfa,0x50,0x60,96,0x5f,0xf3] 32 ⟨0,[W-1,257,0,32,32,width],mem⟩)
+
+example : sharedChain 32 = [42,45,7] := by decide +kernel
+example : sharedChain 31 ≠ [42,45,7] := by decide +kernel
+
 /-- info: 'Adder.Kernel.satellite_sound' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms satellite_sound
@@ -55,3 +72,63 @@ end Adder.Kernel
 /-- info: 'Adder.Kernel.Dense.frame' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms Adder.Kernel.Dense.frame
+
+namespace Adder.Kernel.Dense
+
+-- Hashing and precompiles see the parent's chain. Only the copied
+-- calldata window, if present, may be read from the child call.
+example : ([.keccak [0], .hashOf [.word 0 0 32],
+    .pre .sha256 false [.word 0 0 32], .pre .modexp true [],
+    .pre .ecRecover false [], .pre .p256Verify true []] : List Node).all closed = true :=
+  by decide +kernel
+example : closed (.hashOf [.data 0 1]) = false := by decide +kernel
+example : closed (.pre .sha256 true [.data 0 1]) = false := by decide +kernel
+example : closed .value = false := by decide +kernel
+
+private def window : List Node := [.num 68, .num 32, .hashOf [.data 0 1]]
+example : covered window 64 100 0 window = true := by decide +kernel
+example : covered window 64 99 0 window = false := by decide +kernel
+example : covered window 69 100 0 window = false := by decide +kernel
+example : covered window 64 100 0 [.hashOf [.data 0 1]] = false := by decide +kernel
+
+private def masked : List Node :=
+  [.num 68, .wvar 0, .num 31, .op .and [1,2], .hashOf [.data 0 3]]
+example : covered masked 64 99 0 masked = true := by decide +kernel
+example : covered masked 64 98 0 masked = false := by decide +kernel
+example : covered masked 64 99 4 [.hashOf [.data 0 1]] = false := by decide +kernel
+example : safeBelow [.plain window [2]] 1 masked = true := by decide +kernel
+example : safeBelow [.plain window [2]] 1 [.call 0 [] [] (.word 0)] = false :=
+  by decide +kernel
+
+/-- info: 'Adder.Kernel.Dense.sameEval' depends on axioms: [propext] -/
+#guard_msgs in
+#print axioms sameEval
+
+/-- info: 'Adder.Kernel.Dense.windowEval' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms windowEval
+
+/-- info: 'Adder.Kernel.Dense.stubArr' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms stubArr
+
+/-- info: 'Adder.Kernel.Dense.arrayFrame' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms arrayFrame
+
+/-- info: 'Adder.Kernel.Dense.packArray' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms packArray
+
+/-- info: 'Adder.Kernel.Dense.packetWords' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms packetWords
+
+/-- info: 'Adder.Kernel.Dense.stubArray' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms stubArray
+
+/-- info: 'Adder.Kernel.Dense.finishArray' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms finishArray
+end Adder.Kernel.Dense

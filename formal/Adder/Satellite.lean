@@ -2,14 +2,32 @@
    instruction table, just like the ordinary local function body. -/
 import Adder.Rom
 import Adder.Call
+import Adder.ArrLoop
+import Adder.Slice
 
 namespace Adder.Kernel.Dense
 open Rom
 
 variable {cd : Call} {c : Ctx} {g : List Node} {μ : Nat}
 
+def memoryPart : Part → Bool
+  | .data .. => false
+  | _ => true
+
+theorem sameParts (a b : Call) (xs : List Nat) (ys : List (List Nat)) {ps : List Part}
+    (ok : ps.all memoryPart = true) :
+    ps.flatMap (partBytes a xs ys) = ps.flatMap (partBytes b xs ys) := by
+  induction ps with
+  | nil => rfl
+  | cons p ps ih =>
+    simp only [List.all_cons, Bool.and_eq_true] at ok
+    rw [List.flatMap_cons,List.flatMap_cons,ih ok.2]
+    have hp := ok.1
+    cases p <;> first | rfl | contradiction
+
 def closed : Node → Bool
-  | .input .. | .word .. | .read .. | .size | .value | .acopy .. | .pre .. | .hashOf .. => false
+  | .input .. | .word .. | .read .. | .size | .value | .acopy .. => false
+  | .pre _ _ ps | .hashOf ps => ps.all memoryPart
   | _ => true
 
 theorem sameEval {a b : Call} (h : a.chain = b.chain) (L : Loops) (e : Env)
@@ -22,7 +40,11 @@ theorem sameEval {a b : Call} (h : a.chain = b.chain) (L : Loops) (e : Env)
     simp only [List.all_cons, Bool.and_eq_true] at ok
     have hn : evalNode μ a L e xs ys n = evalNode μ b L e xs ys n := by
       have good := ok.1
-      cases n <;> simp only [closed] at good <;> first | contradiction | rfl | simp only [evalNode,Call.hashWords,Call.hashParts,h]
+      cases n <;> simp only [closed] at good <;> first
+        | contradiction
+        | rfl
+        | simp only [evalNode,precompileWord,precompileBytes,sameParts a b xs ys good,h]
+        | simp only [evalNode,Call.hashWords,Call.hashParts,h]
     rw [evalFrom, evalFrom, hn, ih ok.2]
 
 def closedBelow (bs : List Body) : Nat → Bool
@@ -57,6 +79,35 @@ theorem sameLoops {a b : Call} (h : a.chain = b.chain) (bs : List Body) (n : Nat
         rw [sameEval h L _ hc]
       simp only [L] at ht ha
       simp only [ht,ha]
+
+-- A leaf does not inspect the earlier bodies. In particular several
+-- unrelated calldata windows can each have their own satellite.
+def leafNode : Node → Bool
+  | .loop .. | .call .. => false
+  | _ => true
+
+def safeBelow (bs : List Body) (n : Nat) (ns : List Node) :=
+  ns.all leafNode || closedBelow bs n
+
+theorem leafEval (a : Call) (L R : Loops) (e : Env) {ns : List Node}
+    (leaf : ns.all leafNode = true) : eval μ a L e ns = eval μ a R e ns := by
+  suffices ∀ xs ys, evalFrom μ a L e ns xs ys = evalFrom μ a R e ns xs ys from this [] []
+  induction ns with
+  | nil => intros; rfl
+  | cons x ns ih =>
+    intro xs ys
+    simp only [List.all_cons,Bool.and_eq_true] at leaf
+    have h : evalNode μ a L e xs ys x = evalNode μ a R e xs ys x := by
+      have := leaf.1
+      cases x <;> first | rfl | contradiction
+    rw [evalFrom,evalFrom,h,ih leaf.2]
+
+theorem sameBelow {a b : Call} (ch : a.chain = b.chain) {bs : List Body} {n : Nat}
+    {ns : List Node} (ok : safeBelow bs n ns = true) (e : Env) :
+    eval μ a (loopsBelow μ a bs n) e ns = eval μ a (loopsBelow μ b bs n) e ns := by
+  rcases Bool.or_eq_true_iff.mp ok with leaf | below
+  · exact leafEval a _ _ e leaf
+  · rw [sameLoops ch bs n below]
 
 theorem args_eq (xs tail : List Nat) :
     (List.range xs.length).map (nth (xs ++ tail)) = xs := by
@@ -285,7 +336,7 @@ theorem certified {addr id k n : Nat} {code : List Nat}
 theorem stub (hc : CtxOk g c) {bs f} {body : List Node} {next : List Nat} {k e o addr code id pc j ok t}
     (checked : satelliteOk ⟨addr,code,id,k,next.length⟩ ⟨addr,code,id,k,next.length⟩ = true)
     (pin : cd.chain.codeAt addr = code)
-    (pureBody : body.all closed = true) (pureBelow : closedBelow bs f = true)
+    (pureBody : body.all closed = true) (pureBelow : safeBelow bs f body = true)
     (remote : ∀ input : Call, input 0 = id →
       At input code 0 (.returns (result μ bs f body next k input)))
     (a : trace c (send ⟨addr,code,id,k,next.length⟩ o) e = some pc)
@@ -321,7 +372,7 @@ theorem stub (hc : CtxOk g c) {bs f} {body : List Node} {next : List Nat} {k e o
   have res : result μ bs f body next args.length input = ws := by
     have ch : input.chain = cd.chain := rfl
     unfold result inputs ws wapplied den
-    simp only [same.2,sameLoops ch bs f pureBelow,sameEval ch _ _ pureBody]
+    simp only [same.2,sameBelow ch pureBelow _,sameEval ch _ _ pureBody]
   have run := remote input same.1
   rw [res] at run
   have good : ∀ x ∈ ws, x < W := run.2
@@ -378,4 +429,422 @@ theorem stub (hc : CtxOk g c) {bs f} {body : List Node} {next : List Nat} {k e o
       have := landed_get len off start h i hi
       cases this
 
+
+-- The tail cursor is a physical argument, invisible to the source.
+def writesAt (i : Nat) : Nat → List Instr
+  | 0 => []
+  | n+1 => [.swap 1,.dup 2,.push i,.add,.mstore] ++ writesAt (i+32) n
+
+def readsAt (i : Nat) : Nat → List Instr
+  | 0 => []
+  | n+1 => readsAt (i+32) n ++ [.dup 1,.push i,.add,.mload,.swap 2,.swap 1]
+
+theorem writeBlock (code : List Nat) (xs s : List Nat) (d i : Nat) (mem : Nat → Nat)
+    (hw : ∀ x ∈ xs, x < W) (fit : d + i + 32*xs.length < W) :
+    ∃ m, Block cd code (writesAt i xs.length) (d::(xs ++ s)) mem (d::s) m ∧
+      readWords m (d+i) xs.length = xs ∧
+      (∀ j, j < d+i ∨ d+i+32*xs.length ≤ j → m j = mem j) := by
+  induction xs generalizing i mem with
+  | nil => exact ⟨mem,.nil,rfl,fun _ _ => rfl⟩
+  | cons x xs ih =>
+    rw [List.length_cons] at fit
+    let p := storeWord mem (d+i) x
+    obtain ⟨m,run,read,away⟩ := ih (i+32) p (fun y hy => hw y (by simp [hy])) (by omega)
+    refine ⟨m, .cons (t := x::d::(xs++s)) (n := mem) (fun _ _ => rfl) <|
+      .cons (t := d::x::d::(xs++s)) (n := mem) (fun _ _ => rfl) <|
+      .cons (t := i::d::x::d::(xs++s)) (n := mem) (fun _ _ => rfl) <|
+      .cons (t := (d+i)::x::d::(xs++s)) (n := mem)
+        (fun _ _ => by simp only [execI,Nat.mod_eq_of_lt (show d+i < W by omega),Nat.add_comm i d]) <|
+      .cons (fun _ _ => rfl) run, ?_, ?_⟩
+    · rw [List.length_cons,readWords,Nat.add_assoc d i,read,loadWord_congr (g := p)
+        (fun j hj => away _ (by omega)),loadWord_store_same,Nat.mod_eq_of_lt (hw x (by simp))]
+    · intro j hj
+      rw [List.length_cons] at hj
+      rw [away _ (by omega)]; unfold p; rw [storeWord_out _ _ _ (by omega)]
+
+theorem readBlock (code : List Nat) (d r : Nat) (s : List Nat) (m : Nat → Nat) (n i : Nat)
+    (fit : d+i+32*n < W) :
+    Block cd code (readsAt i n) (d::r::s) m (d::r::(readWords m (d+i) n ++ s)) m := by
+  induction n generalizing i with
+  | zero => exact .nil
+  | succ n ih =>
+    let u := readWords m (d+(i+32)) n ++ s
+    let x := loadWord m (d+i)
+    rw [readWords,Nat.add_assoc d i]
+    exact (ih (i+32) (by omega)).append <|
+      .cons (t := d::d::r::u) (n := m) (fun _ _ => rfl) <|
+      .cons (t := i::d::d::r::u) (n := m) (fun _ _ => rfl) <|
+      .cons (t := (d+i)::d::r::u) (n := m)
+        (fun _ _ => by simp only [execI,Nat.mod_eq_of_lt (show d+i < W by omega),Nat.add_comm i d]) <|
+      .cons (t := x::d::r::u) (n := m) (fun _ _ => rfl) <|
+      .cons (t := r::d::x::u) (n := m) (fun _ _ => rfl) <|
+      .cons (fun _ _ => rfl) .nil
+
+theorem cursorSwap (xs : List Nat) (d r : Nat) (s : List Nat) :
+    swapN (xs.length+1) (r::(xs++d::s)) = some (d::(xs++r::s)) := by
+  have aux : nth? (xs++d::s) xs.length = some d ∧ setN (xs++d::s) xs.length r = xs++r::s := by
+    induction xs with
+    | nil => exact ⟨rfl,rfl⟩
+    | cons x xs ih => simp [nth?,setN,ih]
+  simp [swapN,aux]
+
+-- A calldata window follows the dense words at its original offset.
+-- A masked runtime length can use either literal operand as its bound.
+def sliceLimit (g : List Node) (i : Nat) : Option Nat :=
+  match nodeAt g i with
+  | some (.num n) => some n
+  | some (.op .and [a,b]) =>
+    if a < i ∧ b < i then
+      match nodeAt g a, nodeAt g b with
+      | some (.num n), _ | _, some (.num n) => some n
+      | _, _ => none
+    else none
+  | _ => none
+
+theorem sliceLimit_sound {i n : Nat} (h : sliceLimit g i = some n) :
+    den μ cd L env g i ≤ n := by
+  unfold sliceLimit at h
+  split at h
+  · rename_i k hk
+    rw [den_num μ cd L env g hk, Option.some.inj h]
+    exact Nat.le_refl _
+  · rename_i a b hop
+    split at h
+    · rename_i ha
+      rw [den_op μ cd L env g hop ⟨ha.1,ha.2,trivial⟩]
+      simp only [List.map,Op.eval]
+      split at h
+      · rename_i k hk
+        rw [den_num μ cd L env g hk,Option.some.inj h]
+        exact Nat.and_le_left
+      · rename_i k hk _
+        rw [den_num μ cd L env g hk,Option.some.inj h]
+        exact Nat.and_le_right
+      · contradiction
+    · contradiction
+  · contradiction
+
+def coveredPart (g : List Node) (low high i : Nat) : Part → Bool
+  | .data x y =>
+    match nodeAt g x, sliceLimit g y with
+    | some (.num o), some n => decide (x < i ∧ y < i ∧ low ≤ o ∧ o+n ≤ high)
+    | _,_ => false
+  | _ => true
+
+def covered (g : List Node) (low high : Nat) : Nat → List Node → Bool
+  | _, [] => true
+  | i, n::ns =>
+    (match n with
+      | .pre _ _ ps | .hashOf ps => ps.all (coveredPart g low high i)
+      | _ => closed n) && covered g low high (i+1) ns
+
+theorem windowEval {a b : Call} (ch : a.chain = b.chain) (L : Loops) (e : Env)
+    {low high : Nat} (ok : covered g low high 0 g = true)
+    (same : ∀ k, low ≤ k → k < high → a.data k % 256 = b.data k % 256) :
+    eval μ a L e g = eval μ b L e g := by
+  suffices ∀ ns xs ys, covered g low high (List.length xs) ns = true →
+      evalFrom μ a L e ns xs ys = eval μ a L e g →
+      evalFrom μ a L e ns xs ys = evalFrom μ b L e ns xs ys from this g [] [] ok rfl
+  intro ns
+  induction ns with
+  | nil => intros; rfl
+  | cons n ns ih =>
+    intro xs ys check eq
+    simp only [covered,Bool.and_eq_true] at check
+    have lit {i v} (hi : i < xs.length) (hv : nodeAt g i = some (.num v)) : nth xs i = v := by
+      rw [← evalFrom_prefix μ a L e (n::ns) xs ys i hi,eq]
+      exact den_num _ _ _ _ _ hv
+    have parts (ps : List Part) (hp : ps.all (coveredPart g low high xs.length) = true) :
+        ps.flatMap (partBytes a xs ys) = ps.flatMap (partBytes b xs ys) := by
+      induction ps with
+      | nil => rfl
+      | cons p ps tail =>
+        simp only [List.all_cons,Bool.and_eq_true] at hp
+        rw [List.flatMap_cons,List.flatMap_cons,tail hp.2]
+        congr 1
+        have good := hp.1
+        cases p with
+        | data x y =>
+          simp only [coveredPart] at good
+          split at good
+          · rename_i o l ho hl
+            obtain ⟨hx,hy,hlo,hhi⟩ := of_decide_eq_true good
+            have bound : nth xs y ≤ l := by
+              rw [← evalFrom_prefix μ a L e (n::ns) xs ys y hy,eq]
+              exact sliceLimit_sound hl
+            rw [partBytes,partBytes,lit hx ho]
+            exact bytesAt_congr _ _ _ (fun i hi => same _ (by omega) (by omega))
+          · contradiction
+        | _ => rfl
+    have hn : evalNode μ a L e xs ys n = evalNode μ b L e xs ys n := by
+      have good := check.1
+      cases n <;> simp only [closed] at good <;> first
+        | contradiction
+        | rfl
+        | simp only [evalNode,precompileWord,precompileBytes,parts _ good,ch]
+        | simp only [evalNode,Call.hashWords,Call.hashParts,ch]
+    rw [evalFrom,evalFrom,← hn]
+    exact ih _ _ (by simpa using check.2) eq
+
+def extendData (o words : Nat) : List Instr :=
+  if words = 0 then [] else [.push (32*words),.push o,.dup 3,.push o,.add,.cdcopy]
+
+theorem extendBlock (code : List Nat) (s : List Nat) (d o w : Nat) (m : Nat → Nat)
+    (h : d+o < W) : Block cd code (extendData o w) (d::s) m (d::s)
+      (copyData cd.data o (d+o) (32*w) m) := by
+  unfold extendData
+  split
+  · subst w
+    rw [show copyData cd.data o (d+o) (32*0) m = m by funext i; simp [copyData]; omega]
+    exact .nil
+  · exact .cons (t := (32*w)::d::s) (n := m) (fun _ _ => rfl) <|
+      .cons (t := o::(32*w)::d::s) (n := m) (fun _ _ => rfl) <|
+      .cons (t := d::o::(32*w)::d::s) (n := m) (fun _ _ => rfl) <|
+      .cons (t := o::d::o::(32*w)::d::s) (n := m) (fun _ _ => rfl) <|
+      .cons (t := (d+o)::o::(32*w)::d::s) (n := m) (fun _ _ => by simp [execI,Nat.add_comm o d,Nat.mod_eq_of_lt h]) <|
+      .cons (fun _ _ => rfl) .nil
+
+def sendArr (a : Satellite) (w : Nat) : List Instr :=
+  [.jumpdest,.swap (a.inputs+1),.push a.id,.swap 1] ++ (writesAt 0 (a.inputs+1) ++ extendData (32*(a.inputs+1)) w) ++
+  [.push (32*a.outputs),.dup 2,.push (32*(a.inputs+w+1)),.dup 4,.push a.addr,.push 0,.not]
+
+def varSlots (c : Ctx) : Nat → Nat → List Tag → Bool
+  | _, 0, [] => true
+  | i, k+1, .is x::ts => decide (c.node x = some (.wvar i)) && varSlots c (i+1) k ts
+  | _, _, _ => false
+
+variable {L : Loops} {env : Env}
+
+theorem varSlots_iff (hc : CtxOk g c) {ts : List Tag} {i k : Nat}
+    (ok : varSlots c i k ts = true) (rest : List Tag) (st : List Nat) :
+    Rel (TagOk μ cd L env g) (ts ++ rest) st ↔
+      ∃ below, st = (List.range' i k).map env.word ++ below ∧
+        (∀ x ∈ (List.range' i k).map env.word, x < W) ∧ Rel (TagOk μ cd L env g) rest below := by
+  induction k generalizing i ts st with
+  | zero =>
+    cases ts <;> simp_all [varSlots]
+  | succ k ih =>
+    match ts with
+    | [] => contradiction
+    | t::ts =>
+      cases t <;> try contradiction
+      simp only [varSlots,Bool.and_eq_true,decide_eq_true_eq] at ok
+      cases st with
+      | nil => simp [Rel,List.range'_succ]
+      | cons v vs =>
+        simp only [List.cons_append,Rel,TagOk,den_wvar μ cd L env g (ctx_node hc ok.1),
+          ih ok.2 vs,List.range'_succ,List.map_cons,List.cons.injEq]
+        constructor
+        · rintro ⟨⟨rfl,h⟩,b,rfl,w,t⟩
+          exact ⟨b,⟨rfl,rfl⟩,by simp only [List.forall_mem_cons]; exact ⟨h,w⟩,t⟩
+        · rintro ⟨b,⟨rfl,rfl⟩,w,t⟩
+          exact ⟨⟨rfl,w _ (by simp)⟩,b,rfl,fun x hx => w x (by simp [hx]),t⟩
+
+theorem argsRange (args : List Nat) :
+    (List.range' 0 args.length).map (nth args) = args := by
+  simpa [List.range_eq_range'] using args_eq args []
+
+def matchesOut (μ : Nat) (c : Ctx) : List Tag → List Nat → Bool
+  | [], [] => true
+  | t::ts, x::xs => exactIs μ c t x && matchesOut μ c ts xs
+  | _, _ => false
+
+theorem matchesOut_sound [Modulus μ] (hc : CtxOk g c) {ts xs st}
+    (ok : matchesOut μ c ts xs = true) (h : Rel (TagOk μ cd L env g) ts st) :
+    st = xs.map (den μ cd L env g) ∧ ∀ x ∈ st, x < W := by
+  induction xs generalizing ts st with
+  | nil => cases ts <;> cases st <;> simp_all [matchesOut,Rel]
+  | cons x xs ih =>
+    cases ts <;> cases st <;> try contradiction
+    simp only [matchesOut,Bool.and_eq_true] at ok
+    obtain ⟨eq,w⟩ := exactIs_sound hc h.1 ok.1
+    obtain ⟨e,b⟩ := ih ok.2 h.2
+    exact ⟨by rw [eq,e]; rfl,by simp only [List.forall_mem_cons]; exact ⟨w,b⟩⟩
+
+def endpoint (cd : Call) (code ws : List Nat) (m : Machine) : Prop :=
+  Reaches cd code m (.returns ws) ∧ Good (.returns ws)
+
+theorem endpointBack (cd : Call) (code ws : List Nat) : Back cd code (endpoint cd code ws) :=
+  ⟨fun _ _ h q => ⟨reaches_next h q.1,q.2⟩,
+   fun _ _ h q => ⟨(back_reaches cd code _).through _ _ h q.1,q.2⟩⟩
+
+def enterArr (lo k r e : Nat) := [.jumpdest,.push lo] ++ readArgs 32 k ++ [.push r,.push e]
+
+theorem frameArr (hc : CtxOk g c) {bs f next lo k e pc j r ts}
+    (vars : varSlots c 0 k ts = true)
+    (a : trace c (enterArr lo k r e) pc = some j) (b : c.instr j = some (.jump,1))
+    (de : c.dest e = true)
+    (body : ∀ m, AState μ cd (loopsBelow μ cd bs f) (wcallEnv (inputs cd k)) g
+        ⟨e,.lit r :: (ts ++ [.lit lo]),[Slice.reserve]⟩ m →
+        endpoint cd c.code (result μ bs f g next k cd) m) :
+    At cd c.code pc (.returns (result μ bs f g next k cd)) := by
+  let xs := inputs cd k
+  let mem := fun _ : Nat => 0
+  have hk : xs.length = k := (readProps cd.data k 32).1
+  have read := blockUnder (readBlockArgs (cd := cd) c.code mem k 32) [lo]
+  have start : Block cd c.code (enterArr lo k r e) [] mem (e::r::(xs++[lo])) mem :=
+    (Block.cons (i := .jumpdest) (t := []) (n := mem) (fun _ _ => rfl) <|
+      .cons (i := .push lo) (fun _ _ => rfl) read).append <|
+      .cons (t := r::(xs++[lo])) (n := mem) (fun _ _ => rfl) <| .cons (fun _ _ => rfl) .nil
+  apply start.back hc (endpointBack cd c.code (result μ bs f g next k cd)) a
+  apply (endpointBack ..).next _ ⟨e,r::(xs++[lo]),mem⟩ (by simp [step,instr_decode hc b,execI,dest_sound hc de])
+  apply body
+  have fresh := Slice.seal_ok (u := ⟨0,[],[Slice.reserve]⟩) (by decide +kernel)
+    (astart_ok μ cd (loopsBelow μ cd bs f) (wcallEnv xs) g)
+  refine ⟨⟨rfl,⟨rfl,?_⟩,fresh.1.2.2⟩,fresh.2⟩
+  apply (varSlots_iff hc vars _ _).mpr
+  have h : (List.range' 0 k).map (wcallEnv xs).word = xs := by
+    rw [← hk]; exact argsRange xs
+  change ∃ below, xs ++ [lo] = (List.range' 0 k).map (wcallEnv xs).word ++ below ∧ _
+  rw [h]
+  exact ⟨[lo],rfl,(readProps cd.data k 32).2,⟨rfl,trivial⟩⟩
+
+theorem finishArr [Modulus μ] (hc : CtxOk g c) {s : CState} {m next t}
+    (ok : matchesOut μ c s.tags next = true)
+    (l : trace c (leave next.length) s.pc = some t) (z : c.instr t = some (.ret,1))
+    (hm : AState μ cd L env g s m) :
+    endpoint cd c.code (next.map (den μ cd L env g)) m := by
+  obtain ⟨pc,st,mem⟩ := m
+  obtain ⟨eq,good⟩ := matchesOut_sound hc ok hm.1.2.1
+  change st = _ at eq
+  have hp : pc = s.pc := hm.1.1
+  subst pc
+  rw [← eq]
+  have hl : st.length = next.length := by rw [eq,List.length_map]
+  obtain ⟨p,block,read,_⟩ := pack (cd := cd) c.code 0 [] st 0 mem good
+  rw [hl,List.append_nil] at block
+  have fin : Block cd c.code (leave next.length) st mem [0,32*next.length,0] p :=
+    (Block.cons (i := .jumpdest) (t := st) (n := mem) (fun _ _ => rfl)
+      (.cons (i := .push 0) (fun _ _ => rfl) block)).append <|
+        .cons (t := [32*next.length,0]) (n := p) (fun _ _ => rfl) <| .cons (fun _ _ => rfl) .nil
+  apply fin.back hc (endpointBack ..) l
+  refine ⟨reaches_done ?_,good⟩
+  rw [hl] at read
+  simp [step,instr_decode hc z,execI,read]
+
+theorem tagOutputs (xs : List Nat) (good : ∀ x ∈ xs.map (den μ cd L env g), x < W) :
+    Rel (TagOk μ cd L env g) (xs.map Tag.is) (xs.map (den μ cd L env g)) := by
+  induction xs with
+  | nil => trivial
+  | cons x xs ih =>
+    simp only [List.map_cons,List.forall_mem_cons] at good
+    exact ⟨⟨rfl,good.1⟩,ih good.2⟩
+
+/-- The physical last argument is GenArr's reserved tail. All tags in
+    the borrowed memory view survive, including hidden caller regions. -/
+theorem stubArr (hc : CtxOk g c) {next : List Nat} {w bs f addr code pc j ok t e r lo region}
+    {args : List Nat} {E : Env} {ts rest : List Tag} {cursor : Tag} {view : List Seg}
+    {m : Machine} {Q : Machine → Prop}
+    (back : Back cd c.code Q)
+    (checked : satelliteOk ⟨addr,code,f,args.length+w,next.length⟩ ⟨addr,code,f,args.length+w,next.length⟩ = true)
+    (pin : cd.chain.codeAt addr = code)
+    (pureBody : covered g (32*(args.length+1)) (32*(args.length+w+1)) 0 g = true) (pureBelow : safeBelow bs f g = true)
+    (remote : ∀ input : Call, input 0 = f →
+      At input code 0 (.returns (result μ bs f g next args.length input)))
+    (vars : varSlots c 0 args.length ts = true)
+    (safe : Slice.scratch view cursor region lo = true)
+    (small : args.length < 16 ∧ next.length ≤ 16 ∧ w ≤ 2047)
+    (a : trace c (sendArr ⟨addr,code,f,args.length,next.length⟩ w) e = some pc)
+    (b : c.instr pc = some (.staticcall,1))
+    (jump : trace c [.push ok] (pc+1) = some j) (cond : c.instr j = some (.jumpi,1))
+    (dest : c.dest ok = true) (get : trace c ([.jumpdest] ++ readsAt 0 next.length ++ [.pop]) ok = some t)
+    (endOp : c.instr t = some (.jump,1)) (hr : c.dest r = true)
+    (hm : AState μ cd (loopsBelow μ cd bs f) (withRegs E (wcallEnv args)) g
+        ⟨e,.lit r :: (ts ++ cursor::rest),view⟩ m)
+    (kont : ∀ m', AState μ cd (loopsBelow μ cd bs f) (withRegs E (wcallEnv args)) g
+        ⟨r,next.map Tag.is ++ rest,view⟩ m' → Q m') : Q m := by
+  obtain ⟨start,stack,mem⟩ := m
+  have hp : start = e := hm.1.1
+  subst start
+  cases stack with
+  | nil => cases hm.1.2.1
+  | cons ret stack =>
+    have he : ret = r := hm.1.2.1.1
+    subst ret
+    obtain ⟨tail,eq,words,hrest⟩ := (varSlots_iff hc vars _ _).mp hm.1.2.1.2
+    change stack = (List.range' 0 args.length).map (nth args) ++ tail at eq
+    change ∀ x ∈ (List.range' 0 args.length).map (nth args), x < W at words
+    rw [argsRange] at eq words
+    subst stack
+    cases tail with
+    | nil => cases hrest
+    | cons d below =>
+      have hd := (Slice.location hm.2 hrest.1 safe).2.1
+      have hf : f < W := by
+        simp only [satelliteOk,Bool.and_eq_true,decide_eq_true_eq] at checked
+        exact checked.2.2.2
+      have all : ∀ x ∈ f::args, x < W := by rw [List.forall_mem_cons]; exact ⟨hf,words⟩
+      obtain ⟨u,put,read,away⟩ := writeBlock (cd := cd) c.code (f::args) [] d 0 mem all
+        (by rw [List.length_cons]; omega)
+      rw [List.length_cons] at read away
+      let o := 32*(args.length+1)
+      let m := copyData cd.data o (d+o) (32*w) u
+      let input := satelliteInput cd m d (32*(args.length+w+1))
+      have window : ∀ k, o ≤ k → k < 32*(args.length+w+1) → input.data k % 256 = cd.data k % 256 := by
+        intro k hk h
+        have add : o+(d+k-(d+o)) = k := by omega
+        simp only [input,satelliteInput,if_pos h,m,copyData,
+          if_pos (show d+o ≤ d+k ∧ d+k < d+o+32*w by constructor <;> omega), add,Nat.mod_mod]
+      have same : readWords input.data 0 (args.length+1) = f::args := by
+        refine Eq.trans (read_congr _ _ _ ?_) read
+        intro i h
+        simp only [input,satelliteInput,Nat.zero_add,Nat.add_zero,if_pos (show i < 32*(args.length+w+1) by omega),
+          m,copyData,if_neg (show ¬(d+o ≤ d+i ∧ d+i < d+o+32*w) by omega),Nat.mod_mod]
+      rw [readWords,List.cons.injEq] at same
+      let ws := next.map (den μ cd (loopsBelow μ cd bs f) (withRegs E (wcallEnv args)) g)
+      have hl : ws.length = next.length := List.length_map _
+      have res : result μ bs f g next args.length input = ws := by
+        have ch : input.chain = cd.chain := rfl
+        unfold result inputs ws wapplied
+        simp only [same.2]
+        congr 1
+        funext x
+        rw [den_regs,den,den,sameBelow ch pureBelow _,windowEval ch _ _ pureBody window]
+      have run := remote input same.1
+      rw [res] at run
+      have good : ∀ x ∈ ws, x < W := run.2
+      let p := copyBytes (wordsBytes ws) d (32*next.length) m
+      obtain ⟨memOk,regs⟩ := Slice.memory (m := p) hm.2 hm.1.2.2 hrest.1 safe (by
+        intro i hi
+        simp only [p,copyBytes,if_neg (by omega : ¬(d ≤ i ∧ i < d + min (32*next.length) (wordsBytes ws).length))]
+        have big : 2^32 < W := by decide
+        unfold m
+        rw [copyData,if_neg (show ¬(d+o ≤ i ∧ i < d+o+32*w) by omega)]
+        exact away i (by omega))
+      apply back.through _ ⟨r,ws++below,p⟩ _ (kont _ ⟨⟨rfl,rel_append _ _ (tagOutputs next good) hrest.2,memOk⟩,regs⟩)
+      intro extra out tail
+      let s := below ++ extra
+      have packAll : Block cd c.code (writesAt 0 (args.length+1) ++ extendData o w) (d::((f::args)++r::s)) mem (d::r::s) m := by
+        apply Block.append (t := d::r::s) (n := u)
+        · simpa using blockUnder put (r::s)
+        · exact extendBlock _ _ _ _ _ _ (by omega)
+      let n := 32*next.length
+      let l := 32*(args.length+w+1)
+      have start : Block cd c.code (sendArr ⟨addr,code,f,args.length,next.length⟩ w) (r::(args++d::s)) mem
+          ((W-1)::addr::d::l::d::n::d::r::s) m :=
+        (Block.cons (i := .jumpdest) (t := r::(args++d::s)) (n := mem) (fun _ _ => rfl) <|
+         .cons (i := .swap (args.length+1)) (t := d::(args++r::s)) (n := mem)
+            (fun _ _ => by simp only [execI,cursorSwap]) <|
+         .cons (i := .push f) (t := f::d::(args++r::s)) (n := mem) (fun _ _ => rfl) <|
+         .cons (i := .swap 1) (fun _ _ => rfl) packAll).append <|
+          .cons (t := n::d::r::s) (n := m) (fun _ _ => rfl) <|
+          .cons (t := d::n::d::r::s) (n := m) (fun _ _ => rfl) <|
+          .cons (t := l::d::n::d::r::s) (n := m) (fun _ _ => rfl) <|
+          .cons (t := d::l::d::n::d::r::s) (n := m) (fun _ _ => rfl) <|
+          .cons (t := addr::d::l::d::n::d::r::s) (n := m) (fun _ _ => rfl) <|
+          .cons (t := 0::addr::d::l::d::n::d::r::s) (n := m) (fun _ _ => rfl) <|
+          .cons (fun _ _ => rfl) .nil
+      simp only [List.append_assoc,List.cons_append] at tail ⊢
+      apply start.back hc (back_reaches ..) a
+      apply satellite_sound checked pin (instr_decode hc b) same.1 (fun _ _ h => h.symm ▸ run.1) hl
+      have push : Block cd c.code [.push ok] (1::d::r::s) p (ok::1::d::r::s) p := .cons (fun _ _ => rfl) .nil
+      apply push.back hc (back_reaches ..) jump
+      apply reaches_next (m' := ⟨ok,d::r::s,p⟩) (by simp [step,instr_decode hc cond,execI,dest_sound hc dest])
+      have final := readBlock (cd := cd) c.code d r s p next.length 0 (by omega)
+      have readOut : readWords p (d+0) next.length = ws := by simpa [p,hl] using copied cd ws m d good
+      rw [readOut] at final
+      have finish := (Block.cons (i := .jumpdest) (t := d::r::s) (n := p) (fun _ _ => rfl) final).append
+        (Block.cons (i := .pop) (t := r::(ws++s)) (n := p) (fun _ _ => rfl) .nil)
+      apply finish.back hc (back_reaches ..) get
+      exact reaches_next (by simp [step,instr_decode hc endOp,execI,dest_sound hc hr,s]) tail
 end Adder.Kernel.Dense

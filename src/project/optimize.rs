@@ -133,10 +133,16 @@ impl Candidate {
     }
 
     fn publish(&self, dir: &str, name: &str) -> Result<()> {
+        Self::publish_plan(&self.path, dir, name, &self.plan)?;
+        fs::write(Path::new(dir).join(name).with_extension("hex"), evmrun::to_hex(&self.code))?;
+        Ok(())
+    }
+
+    fn publish_plan(path: &Path, dir: &str, name: &str, plan: &str) -> Result<()> {
         fs::create_dir_all(dir)?;
         let dst = Path::new(dir).join(name);
         for ext in ["ir", "facts", "gas", "low", "rewrite", "plan", "wit"] {
-            let from = self.path.with_extension(ext);
+            let from = path.with_extension(ext);
             let to = dst.with_extension(ext);
             if from.exists() {
                 fs::copy(from, to)?;
@@ -144,8 +150,7 @@ impl Candidate {
                 fs::remove_file(to)?;
             }
         }
-        fs::write(dst.with_extension("frames"), &self.plan)?;
-        fs::write(dst.with_extension("hex"), evmrun::to_hex(&self.code))?;
+        fs::write(dst.with_extension("frames"), plan)?;
         Ok(())
     }
 }
@@ -367,6 +372,12 @@ impl Project {
                 let mut emitted = false;
                 for stem in ["code", "code-loop"] {
                     let path = out.join(stem);
+                    if let Ok(meta) = path.with_extension("obj").metadata() {
+                        emitted = true;
+                        oversized = Some(meta.len() as usize);
+                        dev_built |= dev;
+                        continue;
+                    }
                     if path.with_extension("hex").exists() {
                         emitted = true;
                         let mut candidate = Candidate::read(path, runs, &plan)?;
@@ -470,23 +481,40 @@ impl Project {
         if best.is_none() && cascade.is_none() && rejected.is_none() {
             if let Some(size) = oversized {
                 self.build.allow_split(size)?;
-                let out = tmp.path().join("frames");
-                // Keep source frame numbers and use the stack-only convention
-                // at every boundary. The regular search can inline both.
-                run_command(
-                    Command::new(env::current_exe()?)
-                        .arg("__candidate")
-                        .arg("Export.graph")
+                let graph = crate::read_graph("Export.graph");
+                // Modexp consumes six packed operands plus the scratch pointer.
+                let pre = std::iter::once(&graph.graph)
+                    .chain(graph.bodies.iter().map(|b| &b.graph))
+                    .any(|g| g.nodes.iter().any(|n| matches!(n, adder::graph::FNode::Pre(..))));
+                // Try the no-inlining form before adding any scratch parameters.
+                // The second pass keeps source frame IDs and local PCs even
+                // when a proof budget forced a cut below the protocol limit.
+                let emit = |objects: bool| -> Result<PathBuf> {
+                    let out = tmp.path().join(if objects { "objects" } else { "frames" });
+                    let mut cmd = Command::new(env::current_exe()?);
+                    cmd.args(["__candidate", "Export.graph"])
                         .arg(&out)
                         .args(DEV[1].split_whitespace())
-                        .args(["--simplify", "0", "--land", "0"]),
-                )?;
-                let mut candidate = Candidate::read(out.join("code"), runs, "")?;
-                if self.build.exceeds(&candidate.path, &candidate.code)? {
-                    let bundle = split::partition(&candidate.path, &candidate.code, self, &names)?;
-                    candidate.publish(dir, &self.name)?;
+                        .args(["--simplify", "0", "--land", "0"]);
+                    if pre { cmd.args(["--moves", "7"]); }
+                    if objects { cmd.args(["--objects", "1"]); }
+                    run_command(&mut cmd)?;
+                    Ok(out.join("code"))
+                };
+                let path = emit(false)?;
+                let candidate = if path.with_extension("obj").exists() {
+                    None
+                } else {
+                    let c = Candidate::read(path, runs, "")?;
+                    (!self.build.exceeds(&c.path, &c.code)?).then_some(c)
+                };
+                let Some(mut candidate) = candidate else {
+                    let path = emit(true)?;
+                    let objects = fs::read(path.with_extension("obj"))?;
+                    let bundle = split::partition(&path, &objects, self, &names)?;
+                    Candidate::publish_plan(&path, dir, &self.name, "")?;
                     return bundle.publish(self, dir);
-                }
+                };
                 // Disabling inlining can itself bring the frame layout under budget.
                 if measured {
                     candidate.measure(&self.test)?;

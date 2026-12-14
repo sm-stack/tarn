@@ -222,7 +222,7 @@ pub(crate) fn writes(bodies: &[Body]) -> Vec<Vec<bool>> {
 
 /// Inclusive upper bounds, for a word or the length of an array. Keep
 /// arithmetic in u32 so a bound that could cross the limit is discarded.
-fn allocation_bounds(g: &FGraph, bodies: &[Body], requires: &[(u32, Vec<u8>)]) -> Vec<Option<u32>> {
+pub fn allocation_bounds(g: &FGraph, bodies: &[Body], requires: &[(u32, Vec<u8>)]) -> Vec<Option<u32>> {
     use FNode::*;
     let small = |n: U256| (n <= U256::from(u32::MAX)).then(|| n.to::<u32>());
     let mut uses = Vec::new();
@@ -605,6 +605,8 @@ fn copier(body: &Body) -> Option<U256> {
 
 #[derive(Clone, Copy)]
 pub struct Options {
+    /// Pass the tail scratch cursor through potential satellite calls.
+    pub satellites: bool,
     /// Propagate upper bounds through unsigned division and variable masks.
     pub word_bounds: bool,
     /// Reuse the stored word for a read with a proven index bound.
@@ -926,7 +928,7 @@ impl Unit<'_> {
 /// kernel requires: an array's length must be one a requirement holds
 /// below 2^32, so that no address of an entry wraps.
 pub fn flatten(graph: &FGraph, bodies: &[Body], requires: &[(u32, Vec<u8>)]) -> Result<Flat, String> {
-    flatten_with(graph, bodies, requires, Options { stops: true, simplify: false, split_reads: true, word_bounds: false, stride_bounds: false, forward: false, hot: false })
+    flatten_with(graph, bodies, requires, Options { stops: true, simplify: false, satellites: false, split_reads: true, word_bounds: false, stride_bounds: false, forward: false, hot: false })
 }
 
 pub(crate) fn flatten_with(graph: &FGraph, bodies: &[Body], requires: &[(u32, Vec<u8>)], options: Options) -> Result<Flat, String> {
@@ -938,9 +940,11 @@ pub(crate) fn flatten_with(graph: &FGraph, bodies: &[Body], requires: &[(u32, Ve
     // callee) need another invariant argument after the array lengths.
     let dynamic = graph.loops.iter().any(|l| uses[l.body as usize].heap)
         || graph.nodes.iter().any(|node| matches!(*node, FNode::ANew(_, v) if graph.nodes[v as usize] != FNode::Num(U256::ZERO)));
+    let remote: std::collections::BTreeSet<_> = std::iter::once(graph).chain(bodies.iter().map(|b| &b.graph))
+        .flat_map(|g| &g.loops).filter(|l| options.satellites && l.count.is_none()).map(|l| l.body as usize).collect();
     let mut needs: Vec<bool> = Vec::new();
     for b in bodies {
-        needs.push(uses[needs.len()].heap || b.graph.nodes.iter().any(|x| matches!(x, FNode::HashData(..) | FNode::Pre(..) | FNode::HashArr(_, _, _, 1..=31)))
+        needs.push(remote.contains(&needs.len()) || uses[needs.len()].heap || b.graph.nodes.iter().any(|x| matches!(x, FNode::HashData(..) | FNode::Pre(..) | FNode::HashArr(_, _, _, 1..=31)))
             || b.graph.loops.iter().any(|lp| needs[lp.body as usize]));
     }
     let sizes = allocation_bounds(graph, bodies, requires);
@@ -1508,7 +1512,7 @@ mod tests {
         let lower = |tail: &str| {
             let p = parse(&format!("{text}{tail}"));
             flatten_with(&p.graph, &p.bodies, &[], Options {
-                stops: true, simplify: true, split_reads: true, word_bounds: true, stride_bounds: true, hot: true, forward: false,
+                stops: true, simplify: true, satellites: false, split_reads: true, word_bounds: true, stride_bounds: true, hot: true, forward: false,
             }).unwrap()
         };
         let single = lower("O 4\n");
@@ -1651,7 +1655,7 @@ mod tests {
 
         // Act
         let (g, _) = copies_with(&p.graph, &p.bodies, true).expect("fixed copy");
-        let flat = flatten_with(&g, &p.bodies, &[], Options { stops: true, simplify: true, split_reads: true, word_bounds: false, stride_bounds: false, forward: false, hot: false }).unwrap();
+        let flat = flatten_with(&g, &p.bodies, &[], Options { stops: true, simplify: true, satellites: false, split_reads: true, word_bounds: false, stride_bounds: false, forward: false, hot: false }).unwrap();
 
         // Assert
         assert!(copies(&p.graph, &p.bodies).is_none());

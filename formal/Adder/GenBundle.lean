@@ -1,7 +1,7 @@
-/- Untrusted writer for scalar split artifacts. Each satellite imports
+/- Untrusted writer for split artifacts. Each satellite imports
    only the source and library. Main imports their closed endpoint proofs. -/
 import Adder.GenArr
-import Adder.Satellite
+import Adder.SatelliteArray
 
 namespace Adder.Kernel.Gen
 
@@ -12,6 +12,28 @@ structure ModulePlan where
   routes : List (Nat × Nat × Option Nat)
 
 def ModulePlan.ns (m : ModulePlan) := s!"ArtifactSat{m.index}"
+
+def dispatch (m : ModulePlan) (fns : List FnPlan) (base : String)
+    (endpoint : FnPlan → Nat → Except String (String × String)) : Except String String := do
+  let mut out := base
+  let mut value := ""
+  let mut proof := ""
+  let mut cases := ""
+  for ((f,target,_),i) in m.routes.zip (List.range m.routes.length) do
+    let some fn := fns.find? (·.number == f) | throw "missing satellite frame"
+    let (res,hit) ← endpoint fn target
+    let pc := i*10
+    value := value ++ s!"if {f} = cd 0 then .returns ({res} cd) else\n  "
+    proof := proof ++ s!"Dense.branch (id := {f}) (pc := {pc}) (target := {target}) (j := {pc+9}) (d := 1) ctx_ok (by decide +kernel) (by decide +kernel) (by decide +kernel) ({hit}) <|\n  "
+    cases := cases ++ s!"theorem route{f} (cd : Call) (h : cd 0 = {f}) : Dense.At cd code 0 (.returns ({res} cd)) := by\n" ++
+      s!"  have run := runs cd\n  have good := (checked cd).2\n  simp [entry,answer,h] at run good\n  exact ⟨run,good⟩\n\n"
+  let endPc := m.routes.length*10
+  out := out ++ s!"def answer (cd : Call) : Outcome :=\n  {value}.reverts []\n\n" ++
+    s!"theorem checked (cd : Call) : Dense.At cd code 0 (answer cd) :=\n  {proof}Dense.fallback (pc := {endPc}) (j := {endPc+2}) (d := 1) ctx_ok (by decide +kernel) (by decide +kernel)\n\n" ++
+    "def entry (cd : Call) : May (List Nat) := match answer cd with\n  | .returns ws => .ok ws\n  | .reverts bs => .error bs\n\n" ++
+    "theorem runs (cd : Call) : Runs cd code (Outcome.of (entry cd)) := by\n  have h := (checked cd).1\n  unfold entry\n  cases he : answer cd <;> rw [he] at h <;> exact h\n\n" ++
+    s!"/-- info: '{m.ns}.runs' depends on axioms: [propext, Quot.sound] -/\n#guard_msgs in\n#print axioms runs\n\n" ++ cases
+  return out ++ s!"end\nend {m.ns}\n"
 
 def satText (k : Src) (kernel ir facts code plan : String) (m : ModulePlan) :
     Except String String := do
@@ -27,29 +49,68 @@ def satText (k : Src) (kernel ir facts code plan : String) (m : ModulePlan) :
   let mut out := header ⟨kernel,["Export","Adder.Satellite","Adder.Plain"],m.ns⟩ [] ++
     modulusDefs μ kernel ++ lowerDefs l code ++
     "theorem nonempty : code.isEmpty = false := by decide +kernel\n\n" ++ sections
-  let mut value := ""
-  let mut proof := ""
-  let mut cases := ""
-  for ((f,target,_),i) in m.routes.zip (List.range m.routes.length) do
-    let some fn := fns.find? (·.number == f) | throw "missing satellite frame"
+  dispatch m fns out fun fn target => do
+    let f := fn.number
     let res := s!"Dense.result μ lowBodies {f} lowBody{f} lowNext{f} {fn.args}"
     let some j := Rom.trace l.low (Dense.enter fn.args (target+8+4*fn.args) fn.entry) target
       | throw s!"bad dense wrapper for frame {f}"
     let r := j+1
     let some t := Rom.trace l.low (Dense.leave fn.results) r | throw "bad return wrapper"
-    let pc := i*10
     let hit := s!"Dense.frame (pc := {target}) (r := {r}) (j := {j}) (t := {t}) (d := 1) (u := 1) ctx_ok (fncode{f} cd)" ++ String.join (List.replicate 7 " (by decide +kernel)")
-    value := value ++ s!"if {f} = cd 0 then .returns ({res} cd) else\n  "
-    proof := proof ++ s!"Dense.branch (id := {f}) (pc := {pc}) (target := {target}) (j := {pc+9}) (d := 1) ctx_ok (by decide +kernel) (by decide +kernel) (by decide +kernel) ({hit}) <|\n  "
-    cases := cases ++ s!"theorem route{f} (cd : Call) (h : cd 0 = {f}) : Dense.At cd code 0 (.returns ({res} cd)) := by\n" ++
-      s!"  have run := runs cd\n  have good := (checked cd).2\n  simp [entry,answer,h] at run good\n  exact ⟨run,good⟩\n\n"
-  let endPc := m.routes.length*10
-  out := out ++ s!"def answer (cd : Call) : Outcome :=\n  {value}.reverts []\n\n" ++
-    s!"theorem checked (cd : Call) : Dense.At cd code 0 (answer cd) :=\n  {proof}Dense.fallback (pc := {endPc}) (j := {endPc+2}) (d := 1) ctx_ok (by decide +kernel) (by decide +kernel)\n\n" ++
-    "def entry (cd : Call) : May (List Nat) := match answer cd with\n  | .returns ws => .ok ws\n  | .reverts bs => .error bs\n\n" ++
-    "theorem runs (cd : Call) : Runs cd code (Outcome.of (entry cd)) := by\n  have h := (checked cd).1\n  unfold entry\n  cases he : answer cd <;> rw [he] at h <;> exact h\n\n" ++
-    s!"/-- info: '{m.ns}.runs' depends on axioms: [propext, Quot.sound] -/\n#guard_msgs in\n#print axioms runs\n\n" ++ cases
-  return out ++ s!"end\nend {m.ns}\n"
+    return (res,hit)
+
+def arraySat (given : Kernel.Compiled) (kernel facts low code plan : String) (lo : Nat)
+    (m : ModulePlan) : Except String String := do
+  let (j,_) ← GenArr.jobOf given code facts (s!"REGIONS {lo}\nEND 0 :\n" ++ plan) low
+  let job : GenM String := do
+    let mut out := ""
+    for (f,target,_) in m.routes do
+      let some fn := j.fns.find? (·.number == f) | throw "missing satellite body"
+      let (v,B) ← GenArr.lift (j.inside f)
+      if let [y] := B.anext then
+        let some a := B.nodes.findIdx? (· == .avar 0) | throw "missing input array"
+        let r := target+37
+        let first : CState := ⟨fn.entry,[.lit r,.addr 0,.len a,.addr 1],Dense.arrayView lo a⟩
+        let name ← addState first
+        let ret := fun (_ : GenArr.View) (_ : GenArr.Facts) (s : CState) (n h : String) => do
+          let .addr i :: .len x :: [] := s.tags | throw s!"bad array output {state s}"
+          let some t := Rom.trace v.c Dense.arrayReturn s.pc | throw "invalid array return"
+          pure <| s!"Dense.finishArray (s := {n}) (j := {i}) (a := {x}) (lo := {lo}) (y := {y}) (t := {t}) {v.ok}" ++
+            String.join (List.replicate 5 " (by decide +kernel)") ++ s!" {h}"
+        let term ← GenArr.follow j v [] {ret := some ret} fn.plan first name "h"
+        let result := s!"Dense.mapped μ lowBodies {f} lowBody{f} {y} cd"
+        let proof := term.replace GenArr.qT s!"(Dense.endpointBack cd ctx.code ({result}))"
+        out := out ++ s!"theorem hit{f} (cd : Call) : Dense.At cd code {target} (.returns ({result})) :=\n  " ++
+          s!"Dense.arrayFrame (a := {a}) (lo := {lo}) (r := {r}) (e := {fn.entry}) (j := {r-1}) {v.ok}" ++
+          String.join (List.replicate 5 " (by decide +kernel)") ++ s!" fun _ (h : AState μ cd _ _ _ {name} _) =>\n  {proof}\n\n"
+        continue
+      let k := fn.args-1
+      let ts ← (List.range k).mapM fun i => do
+        let some x := B.nodes.findIdx? (· == .wvar i) | throw s!"unused argument {i} in satellite {f}"
+        pure (Tag.is x)
+      let r := target+11+4*k
+      let first : CState := ⟨fn.entry,.lit r :: (ts ++ [.lit lo]),[Slice.reserve]⟩
+      let name ← addState first
+      let ret := fun (_ : GenArr.View) (_ : GenArr.Facts) (s : CState) (n h : String) => do
+        let some t := Rom.trace v.c (Dense.leave fn.results) s.pc | throw "invalid satellite return"
+        pure s!"Dense.finishArr (s := {n}) (t := {t}) {v.ok} (by decide +kernel) (by decide +kernel) (by decide +kernel) {h}"
+      let term ← GenArr.follow j v [] {ret := some ret} fn.plan first name "h"
+      let result := s!"Dense.result μ lowBodies {f} lowBody{f} lowB{f}.next {k} cd"
+      let proof := term.replace GenArr.qT s!"(Dense.endpointBack cd ctx.code ({result}))"
+      out := out ++ s!"theorem hit{f} (cd : Call) : Dense.At cd code {target} (.returns ({result})) :=\n  " ++
+        s!"Dense.frameArr (ts := {list (ts.map tag)}) (lo := {lo}) (r := {r}) (e := {fn.entry}) (j := {r-1}) {v.ok} " ++
+        String.join (List.replicate 4 " (by decide +kernel)") ++ s!" fun _ (h : AState μ cd _ _ _ {name} _) =>\n  {proof}\n\n"
+    return out
+  let (hits,w) ← job.run {}
+  let out := header ⟨kernel,["Export","Adder.SatelliteArray","Adder.GenArr"],m.ns⟩ [] ++
+    modulusDefs j.μ kernel ++ (← GenArr.defs j code true) ++
+    "theorem nonempty : code.isEmpty = false := by decide +kernel\n\n" ++ w.defs ++ w.checks ++ hits
+  dispatch m j.fns out fun fn _ => do
+    let f := fn.number
+    let (_,B) ← j.inside f
+    if let [y] := B.anext then
+      return (s!"Dense.mapped μ lowBodies {f} lowBody{f} {y}", s!"hit{f} cd")
+    return (s!"Dense.result μ lowBodies {f} lowBody{f} lowB{f}.next {fn.args-1}", s!"hit{f} cd")
 
 def bundle (given : Kernel.Compiled) (kernel base : String) (modules : List ModulePlan) (limit : Nat) : IO Unit := do
   let k := Src.ofRead given
@@ -57,21 +118,30 @@ def bundle (given : Kernel.Compiled) (kernel base : String) (modules : List Modu
   let facts ← IO.FS.readFile (base ++ ".facts")
   let code ← IO.FS.readFile (base ++ ".hex")
   let plan ← IO.FS.readFile (base ++ ".plan")
-  let (_,after) ← IO.ofExcept (parsePlan k.c.modulus (plan.splitOn "\n"))
+  let low ← if ← System.FilePath.pathExists (base ++ ".low") then IO.FS.readFile (base ++ ".low") else pure ""
+  let lines := plan.splitOn "\n"
+  let lo := (nats (lines.headD "")).headD 0
+  let (_,after) ← IO.ofExcept (parsePlan k.c.modulus (if low.isEmpty then lines else lines.drop 1))
   let fns ← IO.ofExcept (parseFns k.c.modulus after)
   let mut links := []
+  let mut remotes : List GenArr.Remote := []
   let mut pins := "class Pins (chain : Chain) : Prop where\n"
   let mut names := ""
   for m in modules do
     let file := s!"out/sat_{m.index}"
     let sat ← IO.FS.readFile (file ++ ".hex")
-    let text ← IO.ofExcept (satText k kernel ir facts sat (← IO.FS.readFile (file ++ ".plan")) m)
+    let satPlan ← IO.FS.readFile (file ++ ".plan")
+    let text ← IO.ofExcept (if low.isEmpty then satText k kernel ir facts sat satPlan m
+      else arraySat given kernel facts low sat satPlan lo m)
     GenArr.writeModules m.ns text limit
     names := names ++ (← IO.FS.readFile (m.ns ++ ".modules"))
     pins := pins ++ s!"  pin{m.index} : chain.codeAt {m.addr} = {m.ns}.code\n"
     for (f,_,stub) in m.routes do
       let some pc := stub | continue
       let some fn := fns.find? (·.number == f) | throw (IO.userError "missing remote frame")
+      if !low.isEmpty then
+        remotes := ⟨f,m.index,m.addr,pc⟩::remotes
+        continue
       let o := 4096
       let ok := pc+8
       let j := pc+4
@@ -84,8 +154,10 @@ def bundle (given : Kernel.Compiled) (kernel base : String) (modules : List Modu
         s!"    (Dense.certified {m.ns}.nonempty (by decide +kernel) (by decide +kernel)) (Pins.pin{m.index} (chain := cd.chain)) (by decide +kernel) (by decide +kernel) {m.ns}.route{f}\n   " ++
         String.join (List.replicate 7 " (by decide +kernel)") ++ "\n\n"
       links := (f,region,link)::links
-  let main ← IO.ofExcept (structured k.c.modulus k ⟨kernel,"Export"::"Adder.Satellite"::modules.map ModulePlan.ns,"Artifact"⟩
-    code ir facts plan none "" links (pins ++ "\n"))
+  let target : Target := ⟨kernel,"Export"::"Adder.Satellite"::modules.map ModulePlan.ns,"Artifact"⟩
+  let main ← IO.ofExcept (if low.isEmpty then
+    structured k.c.modulus k target code ir facts plan none "" links (pins ++ "\n")
+    else GenArr.structured given { target with imports := "Adder.SatelliteArray" :: target.imports } code facts plan low "" true false [] remotes (pins ++ "\n"))
   GenArr.writeModules "Artifact" main limit
   IO.FS.writeFile "Artifact.modules" (names ++ (← IO.FS.readFile "Artifact.modules"))
 

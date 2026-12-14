@@ -84,6 +84,9 @@ use crate::words::Places;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub struct Structured {
+    /// Concatenated frame objects. Branch operands are frame-relative,
+    /// calls and table sites unresolved. Never execute this buffer.
+    pub objects: bool,
     /// What was chosen between ways of laying it out, for whoever reads the
     /// build's report.
     pub notes: Vec<String>,
@@ -503,6 +506,9 @@ impl Structured {
     /// The code with its tables right after it, when it starts at offset 0
     /// and nothing follows.
     pub fn linked(&self) -> Vec<u8> {
+        if self.objects {
+            return [&self.code[..], &self.data[..]].concat();
+        }
         link(self.code.clone(), &[(0, self)])
     }
 }
@@ -3695,6 +3701,13 @@ pub fn emit_structured(low: &Lowered, places: &Places, opt: &Options, base: usiz
         }
         let opt = &Options { rom_scratch: scratch, ..*opt };
         let mut built = build(&placed, opt)?;
+        // The ROM is external to the emitted units. If its offsets would
+        // overflow, collect relocations again with local frame PCs.
+        let payload = built.data.len() + data.iter().map(Vec::len).sum::<usize>();
+        let transfer = super::COPY_WORDS.len() + 6;
+        if opt.project && !built.objects && built.code.len() + payload + transfer > 65536 {
+            built = build(&placed, &Options { objects: true, ..*opt })?;
+        }
         link_rom(&mut built, data, base)?;
         return Ok(built);
     }
@@ -3740,6 +3753,11 @@ fn link_rom(built: &mut Structured, data: Vec<Vec<u8>>, base: usize) -> Result<(
         if code[pc..].starts_with(&super::CALL_COPY) { copies.push(pc); }
         pc += 1 + if (0x60..=0x7f).contains(&code[pc]) { (code[pc] - 0x5f) as usize } else { 0 };
     }
+    if built.objects && !copies.is_empty() {
+        // This preliminary object set only communicates oversize. The
+        // partition pass emits each transfer inline at its owning frame.
+        return Ok(());
+    }
     if !copies.is_empty() {
         let entry = code.len();
         // Move the return address below the three arguments. The inline
@@ -3757,16 +3775,22 @@ fn link_rom(built: &mut Structured, data: Vec<Vec<u8>>, base: usize) -> Result<(
         built.plan.push(format!("TRANSFER {} {}", base + entry, copies.len()));
     }
     let data_len = built.data.len() + data.iter().map(Vec::len).sum::<usize>();
-    if base + code.len() + data_len > 65536 {
+    if !built.objects && base + code.len() + data_len > 65536 {
         return Err(format!("layout beyond PUSH2 at {base} ({} code bytes, {data_len} data bytes)", code.len()));
+    }
+    let mut starts = vec![0];
+    if built.objects {
+        starts.extend(built.plan.iter().filter_map(|l| l.strip_prefix("FN ")?.split_whitespace().nth(1)?.parse::<usize>().ok()));
     }
     built.rom = data.into_iter().map(|bytes| (bytes, Vec::new())).collect();
     let mut at = 0;
     while at < code.len() {
+        let frame = starts[starts.partition_point(|&s| s <= at) - 1];
         if let Some(&w) = code.get(at+19).filter(|&&w| (1..32).contains(&w)) {
             if code[at..].starts_with(&super::pack_low(w)) {
                 for (site, target) in [(7, 26), (32, 10)] {
-                    let pc = u16::try_from(base + at + target).map_err(|_| "packed hash exceeds PUSH2")?;
+                    if built.objects { built.jumps.push(at+site); }
+                    let pc = u16::try_from(base + at - frame + target).map_err(|_| "packed hash exceeds PUSH2")?;
                     code[at+site..at+site+2].copy_from_slice(&pc.to_be_bytes());
                 }
                 built.loops_at.push((at+34, 63));
@@ -3779,7 +3803,8 @@ fn link_rom(built: &mut Structured, data: Vec<Vec<u8>>, base: usize) -> Result<(
             built.loops_at.push((at+36, 50));
             built.marks.push((at+4, Mark::Side(0, 113)));
             for (site, target) in [(2, 11), (8, 40), (34, 19)] {
-                let pc = u16::try_from(base + at + target).map_err(|_| "copy exceeds PUSH2")?;
+                if built.objects { built.jumps.push(at+site); }
+                let pc = u16::try_from(base + at - frame + target).map_err(|_| "copy exceeds PUSH2")?;
                 code[at+site..at+site+2].copy_from_slice(&pc.to_be_bytes());
             }
         }
@@ -3789,6 +3814,16 @@ fn link_rom(built: &mut Structured, data: Vec<Vec<u8>>, base: usize) -> Result<(
             sites.push(at + 1);
         }
         at += if (0x60..=0x7f).contains(&code[at]) { code[at] as usize - 0x5e } else { 1 };
+    }
+    if built.objects {
+        // A ROM can be referenced from independently deployed modules.
+        // Give each relocation its own payload in the object archive.
+        for (bytes, sites) in built.rom.drain(..) {
+            for site in sites {
+                built.refs.push((site, built.data.len()));
+                built.data.extend(&bytes);
+            }
+        }
     }
     Ok(())
 }
@@ -3822,6 +3857,9 @@ fn emit_arrays(low: &Lowered, places: &Places, opt: &Options, base: usize) -> Re
     }
     let mut source = HashMap::new();
     walk(low, places, &mut source);
+    if built.objects {
+        for (_, id) in &mut built.calls { *id = source[id]; }
+    }
     for line in built.plan.iter_mut() {
         let mut parts = line.splitn(3, ' ');
         if let (Some(head @ ("LOOP" | "CALL" | "FN" | "SEED")), Some(number), Some(rest)) = (parts.next(), parts.next(), parts.next()) {
@@ -3912,6 +3950,12 @@ fn emit_whole(low: &Lowered, places: &Places, opt: &Options, base: usize) -> Res
     }
     let mut main = emit_unit(low, places, opt, base, None, &functions, memory)?;
     main.notes.extend(notes);
+    // Decide while every FN is still an independent PC-zero unit. Even
+    // the last frame of a large project has only local PUSH2 operands.
+    let size = main.code.len() + functions.values().map(|f| f.built.code.len()).sum::<usize>();
+    let data = main.data.len() + functions.values().map(|f| f.built.data.len()).sum::<usize>();
+    main.objects = opt.project && (opt.objects || size > crate::pack::CODE_LIMIT || size + data > 65536);
+    if !main.objects && base + size > 65536 { return Err("layout beyond PUSH2".into()); }
     let mut entries: HashMap<usize, usize> = HashMap::new();
     for (&number, function) in &functions {
         let start = main.code.len();
@@ -3928,7 +3972,7 @@ fn emit_whole(low: &Lowered, places: &Places, opt: &Options, base: usize) -> Res
         main.plan.push(format!("FN {number} {} {} {}{at}", base + start, function.args, function.results));
         main.plan.extend(function.built.plan.iter().cloned());
         main.code.extend(&function.built.code);
-        for &at in &function.built.jumps {
+        for &at in function.built.jumps.iter().filter(|_| !main.objects) {
             let target = ((main.code[start + at] as usize) << 8 | main.code[start + at + 1] as usize) + base + start;
             main.code[start + at] = (target >> 8) as u8;
             main.code[start + at + 1] = target as u8;
@@ -3941,6 +3985,7 @@ fn emit_whole(low: &Lowered, places: &Places, opt: &Options, base: usize) -> Res
         main.refs.extend(function.built.refs.iter().map(|&(at, offset)| (start + at, main.data.len() + offset)));
         main.data.extend(&function.built.data);
     }
+    if main.objects { return Ok(main); }
     for &(at, number) in &main.calls {
         let entry = entries[&number];
         main.code[at] = (entry >> 8) as u8;
@@ -6162,7 +6207,7 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
             mark => (at, mark),
         })
         .collect();
-    Ok(Laid::Whole(Structured { rom: Vec::new(), notes: Vec::new(), gas_at, code: e.code, gas, plan: e.plan, data: e.data, refs: e.refs, turns: e.turns, places: e.loops.iter().map(|ids| ids.ranges()).collect(), paths: e.paths, jumps, calls: e.calls, memory_end: memory_top, table_end, loops_at: e.loops_at, marks, memory, trace: e.trace.pop().expect("the kernel's steps"), top: highest, grows: false, scores: e.scores }))
+    Ok(Laid::Whole(Structured { objects: false, rom: Vec::new(), notes: Vec::new(), gas_at, code: e.code, gas, plan: e.plan, data: e.data, refs: e.refs, turns: e.turns, places: e.loops.iter().map(|ids| ids.ranges()).collect(), paths: e.paths, jumps, calls: e.calls, memory_end: memory_top, table_end, loops_at: e.loops_at, marks, memory, trace: e.trace.pop().expect("the kernel's steps"), top: highest, grows: false, scores: e.scores }))
 }
 
 #[cfg(test)]

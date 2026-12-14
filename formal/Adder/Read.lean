@@ -783,6 +783,13 @@ partial def head (env : Array Expr) (e : Expr) : ReadM Expr := do
     | .lam .. => enter env fn env args 0
     | .const name us =>
       if name == ``tagged || name == ``stepOf || isOperation name then return e.instantiateRev env
+      -- A pure helper may explicitly map precompile failure to zero.
+      -- This is the value projection of WOp.pre, including on failure.
+      if (← get).arr && name == ``Option.getD && args.size == 3 &&
+          (args[1]!.isAppOf ``precompileWord || args[1]!.isAppOf ``modexpWord) &&
+          ((args[2]!.nat? == some 0) || (args[2]!.rawNatLit? == some 0)) then
+        let result ← head env args[1]!
+        if result.isAppOf ``tagged then return result.appArg!
       if (← get).arr && (name == ``precompileWord || name == ``modexpWord) then
         let a := args.map (·.instantiateRev env)
         unless a.size == (if name == ``modexpWord then 4 else 3) && some a[0]! == (← get).call do

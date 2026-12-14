@@ -473,6 +473,7 @@ mod tests {
         use crate::arrays::{flatten_with, Options};
         let text="B\nWV 0\nAV 0\nU 3\naset 1 2 0\naget 3 2\nAN 3\nN 4\nU 8\nW 0\nU 0\nanew 0 2\nXL 0 0 w 0 1 | 3\nO 4\n";
         let opts = Options {
+            satellites: false,
             forward: true,
             word_bounds: true,
             stride_bounds: true,

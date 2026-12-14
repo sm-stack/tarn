@@ -1,4 +1,4 @@
-//! Partition linked scalar frames. All addresses and continuations come from
+//! Partition independently emitted FN objects. All addresses and continuations come from
 //! backend relocation records, never a search for PUSH patterns in bytecode.
 use super::*;
 use adder::pack::init_code;
@@ -95,15 +95,32 @@ struct Frame {
     data: Vec<(usize, Vec<u8>)>,
     plan: String,
     local: bool,
+    transform: bool,
+    slice_words: usize,
+    array_words: usize,
+    relative: bool,
+    lo: Option<usize>,
 }
 impl Frame {
     fn bytes(&self) -> usize {
         self.end - self.start + self.data.iter().map(|(_, d)| d.len()).sum::<usize>()
     }
     fn wrapper(&self) -> usize {
-        25 + 4 * self.inputs + 5 * self.outputs
+        if self.transform {
+            return 10 + ARRAY_ENTER + 7;
+        }
+        25 + 4 * self.inputs + 5 * self.outputs - usize::from(self.lo.is_some())
     }
     fn stub(&self) -> usize {
+        if self.transform {
+            return ARRAY_STUB;
+        }
+        if self.lo.is_some() {
+            return 48
+                + 7 * self.inputs
+                + 8 * self.outputs
+                + 12 * usize::from(self.slice_words != 0);
+        }
         55 + 5 * (self.inputs + self.outputs)
     }
 }
@@ -113,6 +130,9 @@ struct Edge {
     to: usize,
     pc: usize,
     calls: u64,
+    floor: u64,
+    // Distinct manifest transactions which executed this jump.
+    cases: Vec<usize>,
 }
 struct Graph {
     nodes: Vec<Frame>,
@@ -134,20 +154,156 @@ fn merge(p: &[usize], a: usize, b: usize) -> Vec<usize> {
     normalize(p.iter().map(|&x| if x == b { a } else { x }).collect())
 }
 
+fn memory(words: u128) -> u128 {
+    3 * words + words * words / 512
+}
+
+fn loop_floor(depth: u32) -> u64 {
+    8u64.saturating_pow(depth)
+}
+
+// The first access per account and transaction costs 2,600 instead of
+// 100. Memory expansion is paid once up to the caller's high-water mark.
+#[derive(Default)]
+struct Overhead {
+    cold: BTreeSet<(usize, usize)>,
+    high: BTreeMap<usize, usize>,
+    gas: u128,
+}
+impl Overhead {
+    fn add(&mut self, g: &Graph, e: &Edge, bin: usize) {
+        let f = &g.nodes[e.to];
+        let base = f.lo.unwrap_or(SCRATCH).div_ceil(32);
+        let header = if f.transform {
+            2
+        } else {
+            f.inputs + usize::from(f.lo.is_none())
+        };
+        let end = base + (header + f.array_words).max(f.outputs);
+        // Unobserved calls share a single static transaction.
+        for &case in if e.cases.is_empty() {
+            &[0][..]
+        } else {
+            &e.cases
+        } {
+            if self.cold.insert((case, bin)) {
+                self.gas += 2600 - 100;
+            }
+            let high = self.high.entry(case).or_default();
+            if end > *high {
+                self.gas += memory(end as u128) - memory(*high as u128);
+                *high = end;
+            }
+        }
+        self.gas += g.cost(e);
+    }
+}
+
+const MAX_VISITS: usize = 200_000;
+const TOP: usize = 3;
+
+#[derive(Default)]
+struct Search {
+    best: Vec<((u128, usize), Vec<usize>)>,
+    visits: usize,
+    capped: bool,
+}
+impl Search {
+    fn offer(&mut self, g: &Graph, p: Vec<usize>) {
+        if !g.feasible(&p) {
+            return;
+        }
+        let item = (g.score(&p), p);
+        if let Err(i) = self.best.binary_search(&item) {
+            if i < TOP {
+                self.best.insert(i, item);
+                self.best.truncate(TOP);
+            }
+        }
+    }
+
+    // Restricted growth strings enumerate each unlabeled placement once.
+    // Decided cuts, cold bins and committed bytes can only grow.
+    fn visit(&mut self, g: &Graph, groups: &[usize], p: &mut [usize], at: usize, last: usize) {
+        if self.visits == MAX_VISITS {
+            self.capped = true;
+            return;
+        }
+        self.visits += 1;
+        let mut sizes = [(0usize, 0usize); 14];
+        let mut cut = BTreeSet::new();
+        let mut lower = Overhead::default();
+        for (i, f) in g.nodes.iter().enumerate() {
+            if groups[i] >= at {
+                continue;
+            }
+            let bin = &mut sizes[p[i]];
+            if p[i] != 0 && bin.0 == 0 {
+                bin.0 += 3;
+            }
+            bin.0 += f.bytes();
+            bin.1 += f.work;
+        }
+        for e in &g.edges {
+            if groups[e.from] >= at || groups[e.to] >= at || p[e.from] == p[e.to] {
+                continue;
+            }
+            let f = &g.nodes[e.to];
+            if p[e.from] != 0 || f.local {
+                return;
+            }
+            if cut.insert(e.to) {
+                sizes[0].0 += f.stub();
+                sizes[p[e.to]].0 += f.wrapper();
+            }
+            lower.add(g, e, p[e.to]);
+        }
+        if sizes.iter().any(|&(b, w)| b > g.limit || w > g.cap) {
+            return;
+        }
+        if self.best.len() == TOP && (lower.gas, last) > self.best[TOP - 1].0 {
+            return;
+        }
+        if !groups.contains(&at) {
+            self.offer(g, p.to_vec());
+            return;
+        }
+        for bin in 0..=last + 1 {
+            for (i, &id) in groups.iter().enumerate() {
+                if id == at {
+                    p[i] = bin;
+                }
+            }
+            self.visit(g, groups, p, at + 1, last.max(bin));
+            if self.capped {
+                break;
+            }
+        }
+    }
+}
+
 impl Graph {
     fn cost(&self, e: &Edge) -> u128 {
         let f = &self.nodes[e.to];
-        u128::from(e.calls) * (100 + 3 * (f.inputs + f.outputs) as u128)
+        let words = (f.inputs + f.outputs) as u128;
+        let copied = f.array_words as u128;
+        // SWAP/PUSH/MSTORE in one VM, PUSH/load in the other. Include
+        // dispatch, success branch, warm account and fresh child memory.
+        let per_call = 100
+            + 60
+            + 15 * words
+            + (if f.transform { 53 } else { 6 }) * copied
+            + memory((f.outputs as u128).max(copied));
+        u128::from(e.calls.max(e.floor)) * per_call
     }
     fn score(&self, p: &[usize]) -> (u128, usize) {
-        (
-            self.edges
-                .iter()
-                .filter(|e| p[e.from] != p[e.to])
-                .map(|e| self.cost(e))
-                .sum(),
-            *p.iter().max().unwrap(),
-        )
+        let mut gas = Overhead::default();
+        for e in &self.edges {
+            if p[e.from] != p[e.to] {
+                gas.add(self, e, p[e.to]);
+            }
+        }
+        (gas.gas, *p.iter().max().unwrap())
     }
     fn feasible(&self, p: &[usize]) -> bool {
         self.excess(p) == Some((0, 0))
@@ -238,15 +394,89 @@ impl Graph {
             }
         }
     }
+    #[cfg(test)]
     fn plan(&self) -> Result<Vec<usize>> {
+        Ok(self.search()?.best.remove(0).1)
+    }
+
+    fn search(&self) -> Result<Search> {
         for f in &self.nodes {
             if f.bytes() > CODE_LIMIT || f.bytes() > self.limit || f.work > self.cap {
                 return Err(format!("atomic frame {} ({} B, proof weight {}) exceeds module budget ({} B, weight {}, EIP-170 {CODE_LIMIT} B)",f.name,f.bytes(),f.work,self.limit,self.cap).into());
             }
         }
+        let mut search = Search::default();
+        let mut groups: Vec<_> = (0..self.nodes.len()).collect();
+        for e in &self.edges {
+            if self.nodes[e.to].local {
+                groups = merge(&groups, groups[e.from], groups[e.to]);
+            }
+        }
+        // Source bodies form a DAG. Kahn order also works for shared callees.
+        let mut degree = vec![0; self.nodes.len()];
+        for e in &self.edges {
+            degree[e.to] += 1;
+        }
+        let mut ready: BTreeSet<_> = (0..degree.len()).filter(|&i| degree[i] == 0).collect();
+        let mut order = vec![0; degree.len()];
+        for rank in 0..degree.len() {
+            let i = ready.pop_first().ok_or("cyclic FN dependency")?;
+            order[i] = rank;
+            for e in self.edges.iter().filter(|e| e.from == i) {
+                degree[e.to] -= 1;
+                if degree[e.to] == 0 {
+                    ready.insert(e.to);
+                }
+            }
+        }
+        for seed in 0..4 {
+            if let Some(p) = self.seed(seed, &order) {
+                search.offer(self, self.refine(p.clone()));
+                search.offer(self, p);
+            }
+        }
+        if *groups.iter().max().unwrap() < 14 {
+            search.visit(self, &groups, &mut vec![0; groups.len()], 1, 0);
+        } else if search.best.len() < TOP {
+            // Converging seeds can leave only one placement. Keep legal
+            // neighbors for measurement, including swaps of full bins.
+            for (_, p) in search.best.clone() {
+                for i in 1..p.len() {
+                    for b in 0..=*p.iter().max().unwrap() + 1 {
+                        if b != p[i] {
+                            let mut q = p.clone();
+                            q[i] = b;
+                            search.offer(self, normalize(q));
+                        }
+                    }
+                    for j in i + 1..p.len() {
+                        if p[i] != p[j] {
+                            let mut q = p.clone();
+                            q.swap(i, j);
+                            search.offer(self, normalize(q));
+                        }
+                    }
+                }
+            }
+        }
+        if search.best.is_empty() {
+            return Err("no feasible stateless FN cut including dispatcher and call stubs; raise the module budgets or expose smaller frames".into());
+        }
+        Ok(search)
+    }
+
+    fn seed(&self, seed: usize, order: &[usize]) -> Option<Vec<usize>> {
         let mut p: Vec<usize>;
         let mut edges: Vec<_> = self.edges.iter().collect();
-        edges.sort_by_key(|e| (std::cmp::Reverse(self.cost(e)), e.from, e.to, e.pc));
+        edges.sort_by_key(|e| {
+            let key = match seed {
+                0 => u128::MAX - self.cost(e),
+                1 => order[e.to] as u128,
+                2 => u128::MAX - order[e.to] as u128,
+                _ => u128::MAX - self.nodes[e.to].bytes() as u128,
+            };
+            (key, e.from, e.to, e.pc)
+        });
         // Coarsen non-entry callees with their callers. If a component is
         // too large, promote its caller and ancestors to Main and retry.
         let mut home = BTreeSet::from([0]);
@@ -310,7 +540,7 @@ impl Graph {
             }
         }
         if !self.feasible(&p) {
-            return Err("no feasible stateless FN cut including dispatcher and call stubs; raise the module budgets or expose smaller scalar frames".into());
+            return None;
         }
         // Pack remaining disconnected groups without adding a boundary.
         let mut i = 1;
@@ -326,26 +556,33 @@ impl Graph {
             }
             i += 1;
         }
-        Ok(self.refine(p))
+        Some(p)
     }
 }
 
 type Relocations = (usize, Vec<usize>, Vec<(usize, usize)>, Vec<(usize, usize)>);
 fn frames(path: &Path, code: &[u8], names: &str, settings: &Settings) -> Result<Graph> {
     let no_cut = || {
-        format!("atomic entry or array-state component ({} B) has no scalar FN cut; EIP-170 limit {CODE_LIMIT} B",code.len())
+        format!("atomic entry or array-state component ({} B) has no eligible FN cut; EIP-170 limit {CODE_LIMIT} B",code.len())
     };
-    if path.with_extension("low").exists() || !path.with_extension("reloc").exists() {
+    let arrays = path.with_extension("low").exists();
+    let relative = path.with_extension("obj").exists();
+    if !path.with_extension("reloc").exists() {
         return Err(no_cut().into());
     }
     let (end, jumps, calls, mut refs): Relocations =
         serde_json::from_slice(&fs::read(path.with_extension("reloc"))?)?;
     let plan = fs::read_to_string(path.with_extension("plan"))?;
     let facts = fs::read_to_string(path.with_extension("facts"))?;
-    let source: Vec<usize> = facts
-        .lines()
-        .filter_map(|l| l.strip_prefix("B ")?.parse().ok())
-        .collect();
+    let graph = crate::read_graph("Export.graph");
+    let source: Vec<usize> = if arrays {
+        (0..graph.bodies.len()).collect()
+    } else {
+        facts
+            .lines()
+            .filter_map(|l| l.strip_prefix("B ")?.parse().ok())
+            .collect()
+    };
     let names: Vec<_> = names.split_whitespace().collect();
     let mut nodes = vec![Frame {
         name: "Main".into(),
@@ -379,26 +616,36 @@ fn frames(path: &Path, code: &[u8], names: &str, settings: &Settings) -> Result<
             f.plan.push('\n');
         }
     }
+    let lo = if arrays {
+        Some(
+            plan.lines()
+                .next()
+                .and_then(|l| l.strip_prefix("REGIONS "))
+                .ok_or_else(no_cut)?
+                .parse()?,
+        )
+    } else {
+        None
+    };
     for i in 0..nodes.len() {
         let stop = nodes.get(i + 1).map_or(end, |f| f.start);
         let f = &mut nodes[i];
         f.end = stop;
+        f.relative = relative;
+        f.lo = lo;
         f.work = weight(&code[f.start..stop]);
     }
     let owner = |pc| nodes.partition_point(|f| f.start <= pc) - 1;
-    let graph = crate::read_graph("Export.graph");
-    fn depth(g: &adder::graph::Parsed, b: usize, target: usize) -> Option<u32> {
-        let unit = g.bodies.get(b).map_or(&g.graph, |f| &f.graph);
-        unit.loops
-            .iter()
-            .filter_map(|lp| {
-                if lp.count.is_some() {
-                    depth(g, lp.body as usize, target).map(|d| d + 1)
-                } else {
-                    (lp.body as usize == target).then_some(0)
-                }
-            })
-            .max()
+    // Body numbers decrease along calls. Propagate the deepest enclosing
+    // count through wrappers as well as through nested counted bodies.
+    let mut nesting = vec![0u32; graph.bodies.len() + 1];
+    for i in (0..nesting.len()).rev() {
+        let unit = graph.bodies.get(i).map_or(&graph.graph, |b| &b.graph);
+        for lp in &unit.loops {
+            let depth = nesting[i] + u32::from(lp.count.is_some());
+            let child = &mut nesting[lp.body as usize];
+            *child = (*child).max(depth);
+        }
     }
     let mut edges = vec![];
     for (site, id) in calls {
@@ -410,17 +657,14 @@ fn frames(path: &Path, code: &[u8], names: &str, settings: &Settings) -> Result<
             .find(|(_, f)| f.id == id)
             .ok_or_else(no_cut)?
             .0;
-        let caller = if from == 0 {
-            graph.bodies.len()
-        } else {
-            source[nodes[from].id]
-        };
-        let d = depth(&graph, caller, source[id]).unwrap_or(0);
+        let d = nesting[source[id]];
         edges.push(Edge {
             from,
             to,
             pc: site + 2,
-            calls: 8u64.saturating_pow(d),
+            calls: 0,
+            floor: loop_floor(d),
+            cases: vec![],
         });
     }
     refs.sort_by_key(|x| x.1);
@@ -438,31 +682,135 @@ fn frames(path: &Path, code: &[u8], names: &str, settings: &Settings) -> Result<
     for (i, pc, buf) in data {
         nodes[i].data.push((pc, buf))
     }
-    // Calldata/array-dependent frames must stay in the original execution.
-    // Mirror Dense.closedBelow. The proof treats preceding loop bodies
-    // as one environment, so even an indirect read must stay in Main.
+    // The current body may also carry a checked window of calldata.
+    // Mirror Dense.safeBelow. Leaves ignore the entire earlier environment.
+    // For a nested call or loop, check the environment for indirect reads.
     let mut closed = true;
     let mut local = vec![];
     for &b in &source {
         use adder::graph::FNode::*;
         let body = &graph.bodies.get(b).ok_or_else(no_cut)?.graph;
-        closed &= !body.has_arrays()
-            && !body.nodes.iter().any(|n| {
-                matches!(
-                    n,
-                    Word(..) | Input(..) | Read(..) | Size | Value | Pre(..) | HashOf(..)
-                )
-            });
-        local.push(!closed);
+        local.push(!closed && !body.loops.is_empty());
+        closed &= !body.nodes.iter().any(|n| {
+            matches!(
+                n,
+                Word(..)
+                    | Input(..)
+                    | Read(..)
+                    | Size
+                    | Value
+                    | Pre(_, _, true, ..)
+                    | HashData(..)
+                    | ACopy(..)
+            )
+        });
     }
-    for f in nodes.iter_mut().skip(1) {
+    // Use the same inclusive allocation bounds as array lowering.
+    // A dynamic length with no tighter static estimate gets a prior.
+    let mut lengths = BTreeMap::<usize, usize>::new();
+    if arrays {
+        let units = std::iter::once((&graph.graph, &graph.requires))
+            .chain(graph.bodies.iter().map(|b| (&b.graph, &b.requires)));
+        for (unit, requires) in units {
+            if !unit
+                .loops
+                .iter()
+                .any(|lp| lp.count.is_none() && !lp.ainit.is_empty())
+            {
+                continue;
+            }
+            let bounds = adder::arrays::allocation_bounds(unit, &graph.bodies, requires);
+            for lp in unit.loops.iter().filter(|lp| lp.count.is_none()) {
+                if let [x] = lp.ainit[..] {
+                    let words = bounds[x as usize].unwrap_or(256) as usize;
+                    let n = lengths.entry(lp.body as usize).or_default();
+                    *n = (*n).max(words);
+                }
+            }
+        }
+    }
+    for (i, f) in nodes.iter_mut().enumerate().skip(1) {
         f.local = *local.get(f.id).ok_or_else(no_cut)?;
+        let body = &graph.bodies[source[f.id]];
+        use adder::graph::FNode::*;
+        let literal = |x: u32| match body.graph.nodes[x as usize] {
+            Num(k) => usize::try_from(k).ok(),
+            _ => None,
+        };
+        let mut end = 32 * f.inputs;
+        for n in &body.graph.nodes {
+            let parts = match *n {
+                Word(..) | Input(..) | Read(..) | Size | Value | ACopy(..) => {
+                    f.local = true;
+                    break;
+                }
+                Pre(_, _, true, xs, _) => xs.words(),
+                HashData(o, n, _) => vec![o, n],
+                _ => continue,
+            };
+            let [o, n] = parts[..] else {
+                f.local = true;
+                break;
+            };
+            // Dense.sliceLimit proves the same upper bound for a masked
+            // length. Copy the entire bounded window even on a short call.
+            let bound = match body.graph.nodes[n as usize] {
+                And(a, _) if matches!(body.graph.nodes[a as usize], Num(_)) => literal(a),
+                And(_, b) => literal(b),
+                _ => literal(n),
+            };
+            let (Some(off), Some(len)) = (literal(o), bound) else {
+                f.local = true;
+                break;
+            };
+            // Leave the ID and argument prefix intact. Keep absolute
+            // offsets so the child reads exactly the checked source slice.
+            end = end.max(off.saturating_add(len));
+            if !arrays || off < 32 * f.inputs || end > 65504 || !body.anext.is_empty() {
+                f.local = true;
+                break;
+            }
+            f.slice_words = end.div_ceil(32) - f.inputs;
+        }
+        if f.slice_words != 0 {
+            f.array_words = f.slice_words;
+            f.local |= edges.iter().any(|e| e.to == i && e.floor > 1);
+        }
+        if arrays {
+            if let [mut out] = body.anext[..] {
+                while let ASet(prev, _, _) = body.graph.nodes[out as usize] {
+                    out = prev;
+                }
+                f.transform = matches!(body.graph.nodes[out as usize], AVar(0))
+                    && f.inputs == 3
+                    && f.outputs == 2
+                    && body.next.is_empty()
+                    && body.requires.is_empty();
+            }
+            if f.transform {
+                f.local |= edges.iter().any(|e| e.to == i && e.floor > 1);
+                if let Some(&words) = lengths.get(&f.id) {
+                    f.array_words = words;
+                } else {
+                    f.local = true;
+                }
+                continue;
+            }
+            f.local |= !(1..=16).contains(&f.inputs)
+                || f.outputs > 16
+                || !body.anext.is_empty()
+                || body
+                    .graph
+                    .nodes
+                    .iter()
+                    .any(|n| matches!(n, adder::graph::FNode::AVar(_)));
+        }
     }
     Ok(Graph {
         nodes,
         edges,
         jumps,
-        limit: settings.max_module_bytes.unwrap_or(22500),
+        limit: settings.max_module_bytes.unwrap_or(22500).min(22500),
         cap: settings.max_proof_weight.unwrap_or(usize::MAX),
     })
 }
@@ -475,8 +823,81 @@ fn patch(code: &mut [u8], site: usize, v: usize) {
     code[site..site + 2].copy_from_slice(&u16::try_from(v).expect("PUSH2 offset").to_be_bytes());
 }
 const SCRATCH: usize = 4096;
+// Child clamps untrusted lengths to 32 bits and copies the payload to
+// region zero. It returns the transformed region without an ABI header.
+const ARRAY_ENTER: usize = 37;
+const ARRAY_STUB: usize = 100;
+
+fn array_stub(code: &mut Vec<u8>, id: usize, addr: &[u8]) -> usize {
+    let start = code.len();
+    code.extend([0x5b, 0x92]);
+    push(code, id);
+    code.extend([0x81, 0x52, 0x82, 0x60, 32, 0x82, 0x01, 0x52, 0x82, 0x15]);
+    push(code, start + 53);
+    code.push(0x57);
+    code.extend([
+        0x82, 0x60, 32, 0x02, 0x82, 0x01, 0x82, 0x60, 64, 0x83, 0x01, 0x03, 0x83,
+    ]);
+    let copy = code.len();
+    code.extend([
+        0x5b, 0x80, 0x51, 0x82, 0x82, 0x01, 0x52, 0x60, 32, 0x01, 0x80, 0x83, 0x14, 0x15,
+    ]);
+    push(code, copy);
+    code.extend([0x57, 0x50, 0x50, 0x50]);
+    assert_eq!(code.len(), start + 53);
+    code.extend([
+        0x5b, 0x82, 0x60, 32, 0x02, 0x82, 0x81, 0x60, 64, 0x01, 0x83, 0x73,
+    ]);
+    code.extend(addr);
+    code.extend([0x5f, 0x19]);
+    let pc = code.len();
+    code.push(0xfa);
+    push(code, pc + 8);
+    code.extend([0x57, 0x5f, 0x5f, 0xfd, 0x5b, 0x50, 0x90, 0x91, 0x56]);
+    assert_eq!(code.len() - start, ARRAY_STUB);
+    pc
+}
+
 fn stub(code: &mut Vec<u8>, f: &Frame, addr: &[u8]) -> usize {
+    if f.transform {
+        return array_stub(code, f.id, addr);
+    }
     code.push(0x5b);
+    if f.lo.is_some() {
+        // [return, words..., scratch] → [scratch, id, words..., return]
+        code.push(0x8f + f.inputs as u8);
+        push(code, f.id);
+        code.push(0x90);
+        for i in 0..f.inputs {
+            code.extend([0x90, 0x81]);
+            push(code, 32 * i);
+            code.extend([0x01, 0x52]);
+        }
+        if f.slice_words > 0 {
+            push(code, 32 * f.slice_words);
+            push(code, 32 * f.inputs);
+            code.push(0x82);
+            push(code, 32 * f.inputs);
+            code.extend([0x01, 0x37]);
+        }
+        push(code, 32 * f.outputs);
+        code.push(0x81);
+        push(code, 32 * (f.inputs + f.slice_words));
+        code.extend([0x83, 0x73]);
+        code.extend(addr);
+        code.extend([0x5f, 0x19]);
+        let pc = code.len();
+        code.push(0xfa);
+        push(code, pc + 8);
+        code.extend([0x57, 0x5f, 0x5f, 0xfd, 0x5b]);
+        for i in (0..f.outputs).rev() {
+            code.push(0x80);
+            push(code, 32 * i);
+            code.extend([0x01, 0x51, 0x91, 0x90]);
+        }
+        code.extend([0x50, 0x56]);
+        return pc;
+    }
     push(code, f.id);
     code.push(0x90);
     for i in 0..=f.inputs {
@@ -520,6 +941,8 @@ struct Module {
     code: Vec<u8>,
     #[serde(skip)]
     plan: String,
+    #[serde(skip)]
+    sites: Vec<(usize, usize)>,
 }
 impl Module {
     fn finish(&mut self) -> Result<()> {
@@ -536,6 +959,8 @@ pub(super) struct Bundle {
     monolithic_bytes: usize,
     main: Module,
     satellites: Vec<Module>,
+    #[serde(default)]
+    warnings: Vec<String>,
 }
 
 impl Graph {
@@ -572,11 +997,36 @@ impl Graph {
                         stub: None,
                     });
                     m.code.push(0x5b);
-                    for j in (1..=f.inputs).rev() {
+                    if f.transform {
+                        let lo = f.lo.unwrap();
+                        m.code.extend([
+                            0x64, 1, 0, 0, 0, 0, 0x60, 32, 0x35, 0x06, 0x80, 0x60, 32, 0x02, 0x80,
+                            0x60, 64,
+                        ]);
+                        push(&mut m.code, lo);
+                        m.code.push(0x37);
+                        push(&mut m.code, lo);
+                        m.code.extend([0x01, 0x90]);
+                        push(&mut m.code, lo);
+                        let resume = m.code.len() + 7;
+                        assert_eq!(resume - target, ARRAY_ENTER);
+                        push(&mut m.code, resume);
+                        fixups.push((m.code.len() + 1, i));
+                        push(&mut m.code, 0);
+                        m.code
+                            .extend([0x56, 0x5b, 0x90, 0x60, 32, 0x02, 0x90, 0xf3]);
+                        continue;
+                    }
+                    if let Some(lo) = f.lo {
+                        push(&mut m.code, lo);
+                    }
+                    let words = f.inputs - usize::from(f.lo.is_some());
+                    for j in (1..=words).rev() {
                         push(&mut m.code, 32 * j);
                         m.code.push(0x35);
                     }
-                    push(&mut m.code, target + 8 + 4 * f.inputs);
+                    let resume = m.code.len() + 7;
+                    push(&mut m.code, resume);
                     fixups.push((m.code.len() + 1, i));
                     push(&mut m.code, 0);
                     m.code.extend([0x56, 0x5b, 0x5f]);
@@ -603,12 +1053,14 @@ impl Graph {
                         .filter(|&&x| (f.start..f.end).contains(&x))
                     {
                         let old = u16::from_be_bytes([code[at], code[at + 1]]) as usize;
+                        let old = if f.relative { f.start + old } else { old };
                         if !(f.start..f.end).contains(&old) {
                             return Err("unsupported cross-frame jump".into());
                         }
                         patch(&mut m.code, start + (at - f.start), start + (old - f.start));
                     }
                     for e in self.edges.iter().filter(|e| e.from == i) {
+                        m.sites.push((start + (e.pc - f.start), e.pc));
                         fixups.push((start + (e.pc - f.start) - 2, e.to))
                     }
                     for (at, buf) in &f.data {
@@ -654,6 +1106,7 @@ impl Graph {
         }
         Ok(Bundle {
             monolithic_bytes: code.len(),
+            warnings: vec![],
             main,
             satellites,
         })
@@ -662,40 +1115,95 @@ impl Graph {
 
 pub(super) fn partition(path: &Path, code: &[u8], p: &Project, names: &str) -> Result<Bundle> {
     let mut g = frames(path, code, names, &p.build)?;
-    let mut plan = g.plan()?;
+    let mut search = g.search()?;
     if !p.test.is_empty() {
-        // Measure the uncut layout in an injected revm account. Even a layout
-        // too large to CREATE has unambiguous per-site counters this way.
-        let mut counts = BTreeMap::<usize, u64>::new();
-        for case in &p.test {
-            for (pc, op, _) in case.profile(code, "")?.1.steps {
-                if op == 0x56 {
-                    *counts.entry(pc).or_default() += 1
+        let pilot = g.link(code, &search.best[0].1)?;
+        let mut counts = BTreeMap::<usize, (u64, Vec<usize>)>::new();
+        let mut lengths = BTreeMap::new();
+        let transforms: BTreeMap<_, _> = g
+            .edges
+            .iter()
+            .filter(|e| g.nodes[e.to].transform)
+            .map(|e| (e.pc, e.to))
+            .collect();
+        for (test, case) in p.test.iter().enumerate() {
+            let trace = pilot.run(case)?.1;
+            for (i, m) in std::iter::once(&pilot.main)
+                .chain(&pilot.satellites)
+                .enumerate()
+            {
+                let addr = if i == 0 {
+                    evmrun::TARGET
+                } else {
+                    create2_address(PROXY, &[0; 32], &init_code(&m.code)?)
+                };
+                for &(pc, site) in &m.sites {
+                    if let Some(jump) = trace.jumps.get(&(addr, pc)) {
+                        if let (Some(&i), Some(n)) = (transforms.get(&site), jump.second) {
+                            let len = lengths.entry(i).or_insert(0);
+                            *len = (*len).max(n as usize);
+                        }
+                        let (calls, cases) = counts.entry(site).or_default();
+                        *calls += jump.calls;
+                        cases.push(test);
+                    }
                 }
             }
         }
         for e in &mut g.edges {
-            e.calls = counts.get(&e.pc).copied().unwrap_or_default()
+            (e.calls, e.cases) = counts.remove(&e.pc).unwrap_or_default();
         }
-        let better = g.refine(plan.clone());
-        // A greedy coarsening under the measured weights can get stuck.
-        // Retain the known feasible static cut in that case.
-        for candidate in g.plan().into_iter().chain([better]) {
-            if g.score(&candidate) < g.score(&plan) {
-                plan = candidate
-            }
+        for (i, n) in lengths {
+            g.nodes[i].array_words = n;
+        }
+        let initial = search;
+        search = g.search().unwrap_or_default();
+        for (_, plan) in initial.best {
+            search.offer(&g, plan);
         }
         println!(
-            "  PGO · {} cases · cut cost {}",
+            "  PGO · {} cases · {} candidates",
             p.test.len(),
-            g.score(&plan).0
+            search.best.len()
         );
     }
-    let b = g.link(code, &plan)?;
-    for case in &p.test {
-        b.run(case)?;
+    if search.visits > 0 {
+        println!(
+            "  Branch-and-bound · {} visits · {}",
+            search.visits,
+            if search.capped {
+                "work cap reached"
+            } else {
+                "exact surrogate optimum"
+            }
+        );
     }
-    Ok(b)
+    let mut winner = None;
+    for ((estimate, _), plan) in search.best {
+        let mut bundle = g.link(code, &plan)?;
+        let mut gas = 0u128;
+        for case in &p.test {
+            gas += u128::from(bundle.run(case)?.0.gas);
+        }
+        if !p.test.is_empty() {
+            println!("  Cut estimate {estimate} · revm {gas} gas");
+            for e in &g.edges {
+                if e.calls == 0 && plan[e.from] != plan[e.to] {
+                    bundle.warnings.push(format!(
+                        "unexecuted cut {} → {} (site {}, static floor {})",
+                        g.nodes[e.from].name, g.nodes[e.to].name, e.pc, e.floor
+                    ));
+                }
+            }
+        }
+        if winner.as_ref().is_none_or(|(best, _)| gas < *best) {
+            winner = Some((gas, bundle));
+        }
+        if p.test.is_empty() {
+            break;
+        }
+    }
+    Ok(winner.ok_or("no candidate partition")?.1)
 }
 
 pub(super) fn clear(dir: &str, project: &str) -> Result<()> {
@@ -832,6 +1340,9 @@ impl Bundle {
     }
     pub fn profile_deployment(&self) -> Result<()> {
         self.table();
+        for warning in &self.warnings {
+            println!("  warning: {warning}");
+        }
         let mut world = evmrun::World::new(&[]);
         let mut deploy = 0;
         for m in self.satellites.iter().chain([&self.main]) {
@@ -848,10 +1359,10 @@ impl Bundle {
         for (i, m) in self.satellites.iter().enumerate() {
             let mut calls = 0;
             let mut gas = 0;
-            for &(pc, op, g) in &trace.steps {
-                if op == 0xfa && m.routes.iter().any(|r| r.stub == Some(pc)) {
-                    calls += 1;
-                    gas += g
+            for pc in m.routes.iter().filter_map(|r| r.stub) {
+                if let Some(&(g, n)) = trace.static_calls.get(&(evmrun::TARGET, pc)) {
+                    calls += n;
+                    gas += g;
                 }
             }
             println!("  sat_{i} · {calls} STATICCALLs · {gas} gas (call overhead)");
@@ -1011,11 +1522,137 @@ mod tests {
                     to: i + 1,
                     pc: i,
                     calls,
+                    floor: 1,
+                    cases: vec![],
                 })
                 .collect(),
             jumps: vec![],
             limit,
             cap,
+        }
+    }
+
+    #[test]
+    fn bounded_search_matches_exhaustive_unlabelled_top_three() {
+        let mut g = star(405, 20);
+        g.nodes.push(Frame {
+            end: 81,
+            work: 6,
+            ..g.nodes[1].clone()
+        });
+        g.edges.push(Edge {
+            to: 4,
+            calls: 2,
+            ..g.edges[0].clone()
+        });
+        let mut all = BTreeSet::new();
+        // Deliberately enumerate labelled placements, including duplicates.
+        for mut code in 0..5usize.pow(4) {
+            let mut p = vec![0];
+            for _ in 1..5 {
+                p.push(code % 5);
+                code /= 5;
+            }
+            let p = normalize(p);
+            if g.feasible(&p) {
+                all.insert((g.score(&p), p));
+            }
+        }
+        let mut exact = Search::default();
+        exact.visit(&g, &[0, 1, 2, 3, 4], &mut [0; 5], 1, 0);
+        assert!(!exact.capped && exact.visits < MAX_VISITS);
+        assert_eq!(exact.best, all.into_iter().take(TOP).collect::<Vec<_>>());
+        assert_eq!(exact.best.len(), TOP);
+        assert_eq!(exact.best, g.search().unwrap().best);
+        exact.visits = MAX_VISITS;
+        exact.visit(&g, &[0, 1, 2, 3, 4], &mut [0; 5], 1, 0);
+        assert!(exact.capped);
+    }
+
+    #[test]
+    fn four_seeds_refine_and_retain_distinct_large_candidates() {
+        let mut g = star(2000, 50);
+        for i in 4..16 {
+            g.nodes.push(Frame {
+                id: i,
+                end: 100 + i,
+                ..g.nodes[1].clone()
+            });
+            g.edges.push(Edge {
+                to: i,
+                calls: i as u64,
+                ..g.edges[0].clone()
+            });
+        }
+        let order: Vec<_> = (0..16).collect();
+        let seeds: Vec<_> = (0..4).map(|s| g.seed(s, &order).unwrap()).collect();
+        let search = g.search().unwrap();
+        assert_eq!(search.visits, 0);
+        assert_eq!(search.best.len(), TOP);
+        assert!(search.best.windows(2).all(|a| a[0] < a[1]));
+        assert!(search.best[0].0 < g.score(&seeds[1]));
+        assert!(g.score(&g.refine(seeds[1].clone())) < g.score(&seeds[1]));
+        assert_eq!(search.best, g.search().unwrap().best);
+    }
+
+    #[test]
+    fn uncovered_nested_edge_keeps_its_static_floor() {
+        let mut g = star(330, 20);
+        g.edges[0].calls = 0;
+        g.edges[0].floor = loop_floor(2);
+        assert_eq!(loop_floor(0), 1);
+        assert_eq!(loop_floor(1), 8);
+        assert_eq!(loop_floor(2), 64);
+        assert_eq!(g.plan().unwrap(), [0, 0, 1, 1]);
+    }
+
+    #[test]
+    fn charge_cold_per_account_per_case_and_copy_per_word() {
+        let mut g = star(2000, 100);
+        g.edges[0].cases = vec![0];
+        g.edges[2].cases = vec![0];
+        let p = [0, 1, 0, 1];
+        let dense = 60 + 15 * 2 + memory(1);
+        assert_eq!(g.score(&p).0, 2600 + 100 + 2 * dense + memory(130));
+        assert_eq!(g.score(&[0, 1, 0, 2]).0, g.score(&p).0 + 2500);
+        g.edges[2].cases = vec![1];
+        assert_eq!(g.score(&p).0, 2 * (2600 + dense + memory(130)));
+        let f = &mut g.nodes[1];
+        f.lo = Some(64);
+        f.transform = true;
+        f.array_words = 512;
+        assert_eq!(
+            g.score(&[0, 1, 0, 0]).0,
+            2600 + 60 + 30 + 53 * 512 + memory(512) + memory(516)
+        );
+        assert_eq!(memory(512), 2048);
+    }
+
+    #[test]
+    fn relocates_last_frame_beyond_64k_only_inside_its_module() {
+        let mut g = star(22500, 100);
+        let mut code = vec![0; 72000];
+        for (i, f) in g.nodes.iter_mut().enumerate() {
+            f.start = 18000 * i;
+            f.end = f.start + 18000;
+            f.relative = true;
+            let at = f.end - 10;
+            g.jumps.push(at);
+            patch(&mut code, at, 17999);
+            code[f.end - 1] = 0x5b;
+        }
+        for (i, e) in g.edges.iter_mut().enumerate() {
+            e.pc = 4 * i + 3;
+        }
+        let b = g.link(&code, &g.plan().unwrap()).unwrap();
+        assert_eq!(b.satellites.len(), 3);
+        for m in &b.satellites {
+            let pc = m.code.len() - 10;
+            assert!(m.code.len() <= 22500);
+            assert_eq!(
+                usize::from(u16::from_be_bytes([m.code[pc], m.code[pc + 1]])),
+                m.code.len() - 1
+            );
         }
     }
 
@@ -1101,6 +1738,8 @@ mod tests {
                 to: 1,
                 pc: 2,
                 calls: 1,
+                floor: 1,
+                cases: vec![],
             }],
             jumps: vec![],
             limit: 512,

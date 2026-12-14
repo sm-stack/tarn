@@ -52,6 +52,14 @@ pub struct Outcome {
     pub reverted: bool,
 }
 
+#[derive(Default)]
+pub struct JumpProfile {
+    pub calls: u64,
+    /// Largest second argument at an FN jump (destination, return PC,
+    /// first argument, second argument). Only interpreted at known sites.
+    pub second: Option<u32>,
+}
+
 /// Gas and count per opcode, by name.
 #[derive(Default)]
 pub struct Profile {
@@ -60,6 +68,10 @@ pub struct Profile {
     pub steps: Vec<(usize, u8, u64)>,
     /// The length of memory after each of them, in bytes.
     pub memory: Vec<usize>,
+    /// Per-contract branch counts. PCs overlap between nested calls.
+    pub jumps: BTreeMap<(Address, usize), JumpProfile>,
+    /// Net gas and completed calls per STATICCALL site, excluding child steps.
+    pub static_calls: BTreeMap<(Address, usize), (u64, u64)>,
 }
 
 #[derive(Default)]
@@ -87,9 +99,19 @@ impl<CTX> Inspector<CTX, EthInterpreter> for Tracer {
                 let total = &mut self.profile.ops.get_mut("STATICCALL").unwrap().0;
                 *total = *total - *cost + net;
                 *cost = net;
+                let site = self.profile.static_calls.entry((caller, resume - 1)).or_default();
+                site.0 += net;
+                site.1 += 1;
             }
         }
         self.opcode = interp.bytecode.opcode();
+        if self.opcode == 0x56 {
+            let jump = self.profile.jumps.entry((caller, pc)).or_default();
+            jump.calls += 1;
+            if let Ok(n) = interp.stack.peek(3) {
+                jump.second = jump.second.max(u32::try_from(n).ok());
+            }
+        }
         if self.opcode == 0xfa {
             self.forwarded.push((caller, pc + 1, self.profile.steps.len(), interp.gas.remaining()));
         }
@@ -310,6 +332,18 @@ mod tests {
         let (out, trace) = world.profile(&[]);
         assert_eq!(trace.ops["STATICCALL"], (2600, 1));
         assert_eq!(out.gas, trace.steps.iter().map(|s| s.2).sum::<u64>());
+    }
+
+    #[test]
+    fn satellite_precompile_at_same_pc_is_a_separate_site() {
+        let child = address!("0x0000000000000000000000000000000000000b0b");
+        let mut world = World::new(&from_hex("5f5f5f5f610b0b5afa00"));
+        world.deploy(child, &from_hex("5f5f5f5f6100025afa00"));
+        let (out, trace) = world.profile(&[]);
+        assert!(out.error.is_none());
+        assert_eq!(trace.static_calls[&(TARGET, 8)], (2600, 1));
+        assert_eq!(trace.static_calls[&(child, 8)], (160, 1));
+        assert_eq!(trace.ops["STATICCALL"], (2760, 2));
     }
 
     #[test]

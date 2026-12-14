@@ -563,6 +563,12 @@ def ForkBlock.resume (block : ForkBlock) (rest : Plan) : Except String Plan := d
   | .seg n w tail => do let (m, ws) ← cut n w; return .seg m ws tail
   | _ => throw "expected a straight segment after composite block"
 
+structure Remote where
+  number : Nat
+  satellite : Nat
+  addr : Nat
+  pc : Nat
+
 structure Job where
   μ : Nat
   /-- The copy the optimizer lowered: what the code is checked against. -/
@@ -591,6 +597,7 @@ structure Job where
   heap : Bool
   blocks : List ForkBlock := []
   share : Bool := false
+  remotes : List Remote := []
 
 -- Solve a step's postponed goals before abstracting it over the enclosing
 -- continuations. Otherwise every binder can revisit all the later goals.
@@ -1063,7 +1070,7 @@ def isSlice : Node → Bool
   | _ => false
 
 def Job.hasSlices (j : Job) : Bool :=
-  j.k.nodes.any isSlice || j.k.bodies.any (fun b => b.nodes.any isSlice)
+  !j.remotes.isEmpty || j.k.nodes.any isSlice || j.k.bodies.any (fun b => b.nodes.any isSlice)
 
 def Job.hasCalls (j : Job) : Bool :=
   let call := fun n : Node => n matches .pre ..
@@ -3724,6 +3731,25 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
     let (before, nameB, hB, _, pre) ← j.walk v facts (steps + 1) wit s name h
     let some fn := j.fns.find? (·.number == f) | throw s!"the plan has no function {f}"
     if before.pc != fn.entry then throw s!"the call of function {f} is at code offset {before.pc}, not at its entry"
+    -- A folded base + size can arrive as an entry at index capacity.
+    -- Recover the region boundary before borrowing the caller's view.
+    let (before,nameB,hB) ← if j.remotes.isEmpty || v.body.isSome then pure (before,nameB,hB) else do
+      let targets := (indexed before.tags).filterMap fun
+        | (.entry r _,q) => some (q,Tag.addr (r+1))
+        | _ => none
+      if j.heap then payloadView j v before nameB hB targets else do
+        let mut step := (before,nameB,hB)
+        for (n,r) in indexed (v.nodes.filterMap fun | .anew n _ => some n | _ => none) do
+          let (a,na,ha) := step
+          let some (_, .arr arr) := regionAt r a.mem 0 | continue
+          let tags := a.tags.map fun t => if t == .entry r n then .addr (r+1) else t
+          let u := {a with tags}
+          if a == u || !WordCopy.capacityOk j.μ v.c r n arr a u then continue
+          let nu ← addState u
+          let i ← fresh
+          addCheck s!"cursor{i}" s!"WordCopy.capacityOk μ {v.name} {r} {n} {arr} {na} {nu}"
+          step := (u,nu,s!"(WordCopy.capacity_ok {v.ok} cursor{i} (cap{r} cd) {ha})")
+        pure step
     let (inner, B) ← lift (j.inside f)
     let invOf := (j.bnd.inv.find? (·.1 == f)).map (·.2)
     unless B.requires.isEmpty do throw s!"called function {f} has requirements"
@@ -3869,7 +3895,43 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
               s!"have b{i} := bounds_append {v.hb} (back_bounds (B := lowB{f}) {v.ok} {inner.ok} {called} backB{i} {fs.proof} {vR.hb});\n  ")
       let restTerm ← follow j v' facts e rest after nameR s!"a{i}"
       pure s!"have a{i} := {j.stepProof s!"aback_transfer (B := lowB{f}) {v.ok} {inner.ok} {called} back{i} {hB} {hL}"};\n  {backT}{restTerm}"
-    let fnTerm ← follow j innerF [] { ret := some ret } fn.plan first nameF s!"e{i}"
+    let fnTerm ← match j.remotes.find? (·.number == f) with
+      | none => follow j innerF [] { ret := some ret } fn.plan first nameF s!"e{i}"
+      | some link => do
+        let .lit r :: tail := first.tags | throw "satellite needs a literal return PC"
+        if let [y] := B.anext then
+          let .addr k :: .len x :: cursor :: under := tail | throw "bad array input"
+          unless args.isEmpty && aargs.length == 1 do throw "expected one array"
+          let last : CState := ⟨r,.addr k :: .len y :: under,⟨.region k j.lo,0,.arr y,0⟩::first.mem⟩
+          let nameL ← addState last
+          let ns := s!"ArtifactSat{link.satellite}"
+          let next ← ret innerF [] last nameL s!"remote{i}"
+          pure <| s!"Dense.stubArray (bs := lowBodies) (f := {f}) (addr := {link.addr}) (code := {ns}.code) " ++
+            s!"(pc := {link.pc}) (j := {link.pc+4}) (ok := {link.pc+8}) (t := {link.pc+12}) (e := {first.pc}) (r := {r}) (lo := {j.lo}) (region := {(regions first.mem).length}) " ++
+            s!"(branch := {first.pc+18}) (loop := {first.pc+32}) (done := {first.pc+53}) (i := {k}) (a := {x}) (y := {y}) " ++
+            s!"(rest := {list (under.map tag)}) (cursor := {tag cursor}) (view := {nameF}.mem) {inner.ok} {qT}\n  " ++
+            s!"(fun _ => Dense.certified {ns}.nonempty (by decide +kernel) (by decide +kernel)) (Pins.pin{link.satellite} (chain := cd.chain)) " ++
+            s!"(by decide +kernel) (by decide +kernel) {ns}.route{f}" ++
+            String.join (List.replicate 18 " (by decide +kernel)") ++ s!" e{i} fun _ remote{i} =>\n  {next}"
+        else
+          let ts := tail.take args.length
+          let cursor :: under := tail.drop args.length | throw "missing satellite scratch"
+          unless aargs.isEmpty && B.anext.isEmpty && fn.args == args.length+1 do
+            throw "unsupported satellite argument shape"
+          let last : CState := ⟨r,B.next.map Tag.is ++ under,first.mem⟩
+          let nameL ← addState last
+          let ns := s!"ArtifactSat{link.satellite}"
+          let endPc := link.pc + 10 + 8 * B.next.length
+          let next ← ret innerF [] last nameL s!"remote{i}"
+          let some (.push width,_) := inner.c.instr (link.pc-27) | throw "missing satellite input length"
+          let w := width / 32 - fn.args
+          pure <| s!"Dense.stubArr (w := {w}) (bs := lowBodies) (f := {f}) (next := lowB{f}.next) (addr := {link.addr}) (code := {ns}.code) " ++
+            s!"(pc := {link.pc}) (j := {link.pc+4}) (ok := {link.pc+8}) (t := {endPc}) (e := {first.pc}) (r := {r}) (lo := {j.lo}) (region := {(regions first.mem).length}) " ++
+            s!"(ts := {list (ts.map tag)}) (rest := {list (under.map tag)}) (cursor := {tag cursor}) (view := {nameF}.mem) {inner.ok} {qT}\n  " ++
+            s!"(Dense.certified {ns}.nonempty (by decide +kernel) (by decide +kernel)) (Pins.pin{link.satellite} (chain := cd.chain)) " ++
+            s!"(by rw [List.length_map]; decide +kernel) (by decide +kernel) {ns}.route{f}" ++
+            String.join ((List.range 11).map fun n =>
+              if [0,2,3].contains n then " (by rw [List.length_map]; decide +kernel)" else " (by decide +kernel)") ++ s!" e{i} fun _ remote{i} =>\n  {next}"
     return pre ++
       s!"have e{i} := {j.stepProof s!"aenter_transfer (Lb := loopsBelow μ cd lowBodies {f}) {v.ok} {inner.ok} enter{i} {hB}"};\n  {enterT}{fnTerm}"
   | .ways .., _, _, _ => throw "a jump by a table in a kernel that keeps arrays"
@@ -4038,7 +4100,7 @@ def jobOf (src : Kernel.Compiled) (codeHex factsText planText lowText : String) 
   return (⟨k.modulus, k, src, maps, keeps, fuel, code, table, stop, parseWits factsText, fns, lo,
     ← parseBounds factsText, seeds, pool,
     (List.range stop).any fun pc => table.get pc == some (.dup 1,1) &&
-      (Rom.trace ⟨.nil,0,table,stop,code,[]⟩ WordCopy.reserveCode pc).isSome, [], false⟩, plan)
+      (Rom.trace ⟨.nil,0,table,stop,code,[]⟩ WordCopy.reserveCode pc).isSome, [], false, []⟩, plan)
 
 /-- The start: word 0 of memory is 0, and the regions whose lengths are
     literals are new. -/
@@ -4478,13 +4540,13 @@ def arrayRewrite (k : Kernel.Compiled) (term text : String) : Except String (Opt
     semantics without asserting anything about execution of the code. -/
 def structured (k : Kernel.Compiled) (t : Target) (codeHex factsText planText lowText : String)
     (witness : String := "") (splitProof : Bool := false) (graphOnly : Bool := false)
-    (blocks : List ForkBlock := []) : Except String String := do
+    (blocks : List ForkBlock := []) (remotes : List Remote := []) (pins : String := "") : Except String String := do
   let rw? ← arrayRewrite k t.kernel witness
   let original := t.kernel
   let k := (rw?.map (·.kernel)).getD k
   let t := if rw?.isSome then { t with kernel := "intermediate", imports := t.imports ++ ["Adder.Rewrite"] ++ (if witness.startsWith "UNROLL\n" || witness.startsWith "EDIT " then ["Adder.Read"] else []) } else t
   let (j, plan) ← jobOf k codeHex factsText planText lowText
-  let j := { j with blocks, share := splitProof }
+  let j := { j with blocks, share := splitProof, remotes }
   let sides ← j.sides
   let job : GenM String := do
     if graphOnly then return ""
@@ -4492,7 +4554,9 @@ def structured (k : Kernel.Compiled) (t : Target) (codeHex factsText planText lo
     return made ++ (← follow j j.top [] {} plan s name h)
   let (term, written) ← job.run {}
   let proofImports := if term.contains "Simplify.forward_to" || term.contains "adder_step%" || term.contains "sharedJoin " then ["Adder.GenArr"] else []
-  let mut out := header t (["Adder.ArrLoop", "Adder.RefineArr"] ++ proofImports ++ (if written.checks.contains "WordCopy.startsSmall" then ["Adder.Carried"] else []) ++ (if written.checks.contains "PrefixHash.check" then ["Adder.PrefixHash"] else []) ++ (if written.checks.contains "Select.run" then ["Adder.Select"] else []) ++ (if j.heap || written.checks.contains "WordCopy.entryOk" then ["Adder.HeapRegion"] else []) ++ (if written.checks.contains "Snapshot.run" then ["Adder.Snapshot"] else []) ++ (if j.hasCalls then ["Adder.Precompile"] else if j.hasSlices then ["Adder.Slice"] else if written.images.isEmpty then [] else ["Adder.Rom"])) ++ (rw?.map (·.defs)).getD "" ++ modulusDefs j.μ t.kernel ++ (← defs j codeHex splitProof (term.contains "litEntry_ok"))
+  let mut out := header t (["Adder.ArrLoop", "Adder.RefineArr"] ++ proofImports ++ (if written.checks.contains "WordCopy.startsSmall" then ["Adder.Carried"] else []) ++ (if written.checks.contains "PrefixHash.check" then ["Adder.PrefixHash"] else []) ++ (if written.checks.contains "Select.run" then ["Adder.Select"] else []) ++ (if j.heap || !remotes.isEmpty || written.checks.contains "WordCopy.entryOk" then ["Adder.HeapRegion"] else []) ++ (if written.checks.contains "Snapshot.run" then ["Adder.Snapshot"] else []) ++ (if j.hasCalls then ["Adder.Precompile"] else if j.hasSlices then ["Adder.Slice"] else if written.images.isEmpty then [] else ["Adder.Rom"])) ++ (rw?.map (·.defs)).getD "" ++ modulusDefs j.μ t.kernel ++ (← defs j codeHex splitProof (term.contains "litEntry_ok"))
+  out := out ++ pins
+  let bind := if remotes.isEmpty then "" else " [Pins cd.chain]"
   unless graphOnly do
     out := out ++ "def s : CState := ⟨0, [], []⟩\n\n" ++ written.defs ++ written.checks
     if term.contains "entryFrame " then
@@ -4500,7 +4564,7 @@ def structured (k : Kernel.Compiled) (t : Target) (codeHex factsText planText lo
         "    (_ : AState μ cd L e g a m) : Env :=\n" ++
         "  { e with kept := savedWords a m, saved := capture (aden μ cd L e g) e.saved }\n\n"
     out := out ++ "/-- The code does what the kernel says, its regions laid. -/\n"
-    out := out ++ "theorem run (cd : Call) : Runs cd ctx.code (goal cd) := by\n"
+    out := out ++ s!"theorem run (cd : Call){bind} : Runs cd ctx.code (goal cd) := by\n"
     out := out ++ "  show Reaches cd ctx.code ⟨0, [], fun _ => 0⟩ (goal cd)\n"
     out := out ++ "  have h0 := zero_ok zero (astart_ok μ cd (sem cd) (env cd) lowNodes)\n"
     out := out ++ s!"  exact (\n  {term})\n\n"
@@ -4515,7 +4579,7 @@ def structured (k : Kernel.Compiled) (t : Target) (codeHex factsText planText lo
   else
     out := out ++ "/-- On every call the code does what the kernel says: it reverts where a\n"
     out := out ++ "    requirement fails, and returns the outputs where none does. -/\n"
-    out := out ++ "theorem runs (cd : Call) :\n"
+    out := out ++ s!"theorem runs (cd : Call){bind} :\n"
     out := out ++ s!"    Runs cd code (Adder.Kernel.Compiled.outcome {original} cd) := by\n"
   if witness.startsWith "UNROLL\n" then out := out ++ "  rw [← flatOutcome cd]\n"
   else if rw?.isSome then out := out ++ "  rw [← (rewritten cd).1]\n"

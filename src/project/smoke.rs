@@ -1,7 +1,9 @@
 //! Run with cargo test --release --test project -- --ignored --nocapture.
-//! One test keeps concurrent Lake writes out of the shared adder package.
+//! Serialize Lake writes to the shared Adder package.
 use sha2::{Digest, Sha256};
 use std::{fs, path::Path, process::Command};
+
+static LAKE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn adder(dir: &Path, args: &[&str], success: bool) -> String {
     let output = Command::new(env!("CARGO_BIN_EXE_adder"))
@@ -474,6 +476,7 @@ revert = ""
         fs::write(&main, source).unwrap();
         let run = |args: &[&str]| adder(&dir, args, true);
         let log = run(&["test"]);
+        assert!(!dir.join(".adder/out/bundle.json").exists());
         let lake = fs::read_to_string(dir.join(".adder/lakefile.toml")).unwrap();
         assert!(
             lake.contains("maxHeartbeats = 2200000") && lake.contains("adder.kernelSeconds = 35")
@@ -586,40 +589,181 @@ def verify (cd : Call) (pk msg sig : BytesSlice) : May Word := do
     }
 }
 
+// Force a cut by proof weight. The call reads the second live word and
+// Main reads the first after the call, including on the precompile paths.
+#[test]
+#[ignore = "requires Lake and the pinned Lean toolchain"]
+fn cold_boundaries() {
+    let _guard = LAKE.lock().unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    for (name, expr, answer) in [
+        ("power", "(modexp cd x 5 17).getD 0", "7"),
+        (
+            "digest",
+            "(sha256 cd (Adder.wordBytes x)).getD 0",
+            "0xd9147961436944f43cd99d28b2bbddbf452ef872b30c8279e255e7daafc7f948",
+        ),
+        ("recover", "(ecrecover cd x 0 0 0).getD 0", "2"),
+        ("pverify", "(p256Verify cd x 0 0 0 0).getD 0", "2"),
+        (
+            "slice",
+            "Adder.keccakBytes cd (calldataSlice cd 68 32) + x",
+            "0xbeced09521047d05b8960b7e7bcc1d1292cf3e4b2a6b63f48335cbde5f7545d7",
+        ),
+        (
+            "masked",
+            "Adder.keccakBytes cd (calldataSlice cd 68 (x &&& 31)) + x",
+            "0x800d501693feda2226878e1ec7869eef8919dbc5bd10c2bcd031b94d73492865",
+        ),
+        ("transform", "", "15"),
+        ("fixed", "", "15"),
+    ] {
+        adder(temp.path(), &["init", name], true);
+        let dir = temp.path().join(name);
+        let array = matches!(name, "transform" | "fixed");
+        let slice = matches!(name, "slice" | "masked");
+        let helper = if array {
+            "def cold (raw : Array Word) : Array Word := raw.set! 0 (raw[1]! * 5)".to_string()
+        } else if slice {
+            format!("def cold (cd : Call) (x : Word) : May Word := do\n  return {expr}")
+        } else {
+            format!("def cold (cd : Call) (x : Word) : Word := {expr}")
+        };
+        let call = if array { "" } else { "(cd : Call) " };
+        let size = if name == "transform" { "b" } else { "9" };
+        let result = if array {
+            "buf := cold buf\n  return buf[0]"
+        } else if slice {
+            "return (← cold cd buf[1]) + buf[0]"
+        } else {
+            "return cold cd buf[1] + buf[0]"
+        };
+        let source = format!(
+            r#"import Adder.Prelude
+open Adder.Prelude
+@[plain_fn] {helper}
+@[abi "add(uint256 a, uint256 b)(uint256 result)"]
+def add {call}(a b : Word) : May Word := do
+  require! b < 8
+  let mut buf := zeros {size}
+  for i in [0:b] do
+    buf[i] := a + i
+  {result}
+"#
+        );
+        fs::write(dir.join("src/Main.lean"), source).unwrap();
+        let manifest = dir.join("Adder.toml");
+        let mut text = fs::read_to_string(&manifest).unwrap();
+        text.truncate(text.find("[[test]]").unwrap());
+        let weight = if name == "transform" { 100 } else { 90 };
+        let args = match name {
+            "masked" => {
+                r#"2,7,"0xabcdef0000000000000000000000000000000000000000000000000000000000""#
+            }
+            "slice" => "2,7,42",
+            _ => "2,7",
+        };
+        text.push_str(&format!(
+            r#"[build]
+max_proof_weight = {weight}
+[[test]]
+name = "cold call"
+selector = "771602f7"
+args = [{args}]
+returns = ["{answer}"]
+"#
+        ));
+        if name == "transform" {
+            text.push_str(
+                r#"[[test]]
+name = "empty"
+selector = "771602f7"
+args = [2,0]
+returns = [0]
+"#,
+            );
+        }
+        fs::write(&manifest, &text).unwrap();
+        assert!(adder(&dir, &["build", "--fast"], true).contains("sat_0"));
+        let profile = adder(&dir, &["profile"], true);
+        assert!(profile.contains("2600 gas (call overhead)"));
+        let proof = adder(&dir, &["verify"], true);
+        assert!(proof.contains("codeAt") && proof.contains("[propext, Quot.sound]"));
+        if name == "power" {
+            let missed = text
+                .replace("2,7", "2,8")
+                .replace("returns = [\"7\"]", "revert = \"\"");
+            fs::write(&manifest, missed).unwrap();
+            adder(&dir, &["build", "--fast"], true);
+            assert!(adder(&dir, &["profile"], true).contains("unexecuted cut Main → cold"));
+        }
+    }
+}
+
 // Hundreds of distinct PUSH32 constants keep the unsplit layout above
 // EIP-170 even with the optimizer enabled. The hot loop is in the ABI entry.
-fn auto_partition(root: &Path) {
-    adder(root, &["init", "large"], true);
-    let dir = root.join("large");
+fn auto_partition(root: &Path, name: &str) {
+    adder(root, &["init", name], true);
+    let dir = root.join(name);
+    let array = name == "arrayhash";
+    let stages = if name == "large" { 33 } else { 12 };
+    let custom = name == "custom";
     let mut source = String::from(
         r#"import Adder.Prelude
 open Adder.Prelude
-set_option maxHeartbeats 10000000
+set_option maxHeartbeats 12000000
 set_option maxRecDepth 65536
-@[plain_fn] def hot (x i : Word) := x * 5 + i
 "#,
     );
-    for i in 0..12 {
-        source.push_str(&format!("@[plain_fn] def cold{i} (x : Word) : Word :=\n"));
+    let param = if array { "(cd : Call) " } else { "" };
+    if !array {
+        source.push_str("@[plain_fn] def hot (x i : Word) := x * 5 + i\n");
+    }
+    for i in 0..stages {
+        source.push_str(&format!(
+            "@[plain_fn] def cold{i} {param}(x : Word) : Word :=\n"
+        ));
         for j in 0..58 {
             source.push_str(&format!("  let x := (x * 3) ^^^ 0x4{:063x}\n", i * 58 + j));
         }
-        source.push_str("  x\n");
+        source.push_str(if array {
+            "  Adder.keccak cd [x]\n"
+        } else {
+            "  x\n"
+        });
     }
-    source.push_str(
+    source.push_str(if array {
+        r#"@[abi "add(uint256 a, uint256 b)(uint256 result)"]
+def add (cd : Call) (a b : Word) : May Word := do
+  require! b < 9
+  let mut buf := zeros 9
+  for i in [0:b] do
+    buf[i] := a + i
+  let mut x := buf[1]
+"#
+    } else {
         r#"@[abi "add(uint256 a, uint256 b)(uint256 result)"]
 def add (a b : Word) : May Word := do
   let mut x := a
   for i in [0:b] do
     x := hot x i
-"#,
-    );
-    for i in 0..12 {
-        source.push_str(&format!("  x := cold{i} x\n"));
+"#
+    });
+    let call = if array { "cd " } else { "" };
+    for i in 0..stages {
+        source.push_str(&format!("  x := cold{i} {call}x\n"));
     }
-    source.push_str("  return x\n");
+    source.push_str(if array {
+        "  return x + buf[0]\n"
+    } else {
+        "  return x\n"
+    });
     fs::write(dir.join("src/Main.lean"), source).unwrap();
-    let expected = "0xd30cf879ffe269e5da4066f30c335d1d3ca4a2e8b8161549a78574bffef47246";
+    let expected = match name {
+        "arrayhash" => "0x4c44e17c1ab51203c12ad94c053c2c40b03ce381a783a78a87ff21cfdf1989c3",
+        "large" => "0xdba427d593d033dd00ad1f8dbfea03319f3755c4f5a7ee68fc82579eac42ab07",
+        _ => "0xd30cf879ffe269e5da4066f30c335d1d3ca4a2e8b8161549a78574bffef47246",
+    };
     let manifest = dir.join("Adder.toml");
     let mut text = fs::read_to_string(&manifest).unwrap();
     text.truncate(text.find("[[test]]").unwrap());
@@ -638,28 +782,47 @@ returns = ["{expected}"]
     ));
     // Exercise the EIP-170 trigger without a custom byte cap first.
     let default = text.replace("max_module_bytes = 10500\n", "");
-    fs::write(&manifest, default.replace("\"auto\"", "\"never\"")).unwrap();
-    assert!(adder(&dir, &["build", "--fast"], false).contains("EIP-170"));
-    fs::write(&manifest, default).unwrap();
-    assert!(adder(&dir, &["build", "--fast"], true).contains("sat_0"));
-    // Force two independent satellite proof chains in the same project.
-    fs::write(&manifest, text).unwrap();
-    let build = adder(&dir, &["build"], true);
+    let build = if custom {
+        fs::write(&manifest, default.replace("\"auto\"", "\"never\"")).unwrap();
+        assert!(adder(&dir, &["build", "--fast"], false).contains("EIP-170"));
+        fs::write(&manifest, default).unwrap();
+        assert!(adder(&dir, &["build", "--fast"], true).contains("sat_0"));
+        fs::write(&manifest, text).unwrap();
+        adder(&dir, &["build"], true)
+    } else {
+        fs::write(&manifest, default).unwrap();
+        adder(&dir, &["build", "--fast"], true)
+    };
     assert!(build.contains("PGO"));
+    assert_eq!(build.matches("Cut estimate ").count(), 3, "{build}");
     let work = dir.join(".adder");
     let out = work.join("out");
     let bundle: serde_json::Value =
         serde_json::from_slice(&fs::read(out.join("bundle.json")).unwrap()).unwrap();
-    assert!(bundle["monolithic_bytes"].as_u64().unwrap() > 24576);
+    assert!(
+        bundle["monolithic_bytes"].as_u64().unwrap() > if name == "large" { 70000 } else { 25000 }
+    );
     let sats = bundle["satellites"].as_array().unwrap();
-    assert!(sats.len() >= 2);
-    assert!(bundle["main"]["functions"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|f| f == "hot"));
+    assert!(
+        sats.len()
+            >= if array {
+                1
+            } else if custom {
+                2
+            } else {
+                3
+            }
+    );
+    assert!(
+        array
+            || bundle["main"]["functions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|f| f == "hot")
+    );
     for module in sats.iter().chain([&bundle["main"]]) {
-        assert!(module["bytes"].as_u64().unwrap() <= 10500);
+        assert!(module["bytes"].as_u64().unwrap() <= if custom { 10500 } else { 22500 });
     }
     let profile = adder(&dir, &["profile"], true);
     assert!(profile.contains("STATICCALLs"));
@@ -674,12 +837,17 @@ returns = ["{expected}"]
 
     // Run the original Lean function and the generated deployment script
     // independently, comparing each to the manifest answer.
+    let eval = if array {
+        "add ⟨fun _ => 0,0,0,{hash := Adder.ABI.keccak256}⟩ 2 8"
+    } else {
+        "add 2 8"
+    };
     fs::write(
         work.join("Compare.lean"),
         format!(
             r#"import Export
 #eval show IO Unit from do
-  match add 2 8 with
+  match {eval} with
   | .ok w => unless w == {expected} do throw (IO.userError "wrong result")
   | .error _ => throw (IO.userError "reverted")
 "#
@@ -727,8 +895,11 @@ contract BundleTest {{
 #[test]
 #[ignore = "requires Lake, the pinned Lean toolchain, and Forge"]
 fn projects() {
+    let _guard = LAKE.lock().unwrap();
     let temp = tempfile::tempdir().unwrap();
-    auto_partition(temp.path());
+    for name in ["custom", "arrayhash", "large"] {
+        auto_partition(temp.path(), name);
+    }
     typed_projects(temp.path());
     for (name, source, proof) in [
         ("dynamic", DYNAMIC, "low"),
@@ -911,6 +1082,7 @@ returns = [7]
         }
         let hex = base.with_extension("hex");
         let runtime = fs::read_to_string(&hex).unwrap();
+        assert!(!dir.join(".adder/out/bundle.json").exists());
         let tests = if name == "dynamic" {
             let log = run(&["test", "--fuzz", "96"]);
             assert!(log.contains("96 passed · Lean vs revm"));

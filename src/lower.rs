@@ -778,6 +778,18 @@ fn lower_graph(
             }
         }
     }
+    // PureCall checks the status and value together even when the
+    // source consumes just one. Both projections read the same inputs.
+    for id in 0..n {
+        if let LOp::Pre(addr, flag, data, xs, slot) = ops[id] {
+            if live[id] {
+                let other = LOp::Pre(addr, !flag, data, xs, slot);
+                if let Some(j) = ops.iter().position(|op| *op == other) {
+                    live[j] = true;
+                }
+            }
+        }
+    }
     // A hash of two words that a bit puts in order, each read by nothing
     // else, takes them from memory: see `LOp::HashAt`. The bit is a
     // comparison, an ISZERO or an AND with 1, which the checker can see is
