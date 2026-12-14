@@ -1,9 +1,9 @@
-gas 416
+gas 413
 memory 3
-turn 160 93
-turn 221 48
+turn 159 93
+turn 220 48
 fail 20 32 5
 revert 30 60 4
-revert 48 98 4
-revert 61 127 4
-fail 80 170 5
+revert 47 95 4
+revert 60 124 4
+fail 79 167 5

@@ -300,6 +300,7 @@ fn exact_op(op: &LOp) -> Option<(&'static str, Vec<u32>)> {
         LOp::WMod(a, b) => ("wmod", vec![a, b]),
         LOp::Or(a, b) => ("or", vec![a, b]),
         LOp::Xor(a, b) => ("xor", vec![a, b]),
+        LOp::Clz(a) => ("clz", vec![a]),
         LOp::Not(a) => ("not", vec![a]),
         LOp::ShlBy(s, a) => ("shlby", vec![s, a]),
         LOp::ShrBy(s, a) => ("shrby", vec![s, a]),
@@ -338,7 +339,7 @@ fn exact_op(op: &LOp) -> Option<(&'static str, Vec<u32>)> {
 /// The nodes a source node on exact words takes, in its instruction's order.
 fn exact_args(node: &FNode) -> Vec<u32> {
     match *node {
-        FNode::IsZero(a) | FNode::Not(a) | FNode::Read(a) => vec![a],
+        FNode::IsZero(a) | FNode::Not(a) | FNode::Clz(a) | FNode::Read(a) => vec![a],
         FNode::Size | FNode::Value => vec![],
         FNode::Hash(count, words) => hashed(count, &words).to_vec(),
         FNode::HashOf(parts) => parts.words(),

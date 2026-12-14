@@ -196,7 +196,7 @@ tamper-run: lean
 	cd formal && $(GEN) sha tamper Arr.ShaTamper Arr.ShaArtifact $(call FILES,sha) ShaTamper.lean $(PRECOMPILE)
 	cd formal && $(GEN) shrink tamper Arr.ShrinkTamper Arr.ShrinkArtifact $(call FILES,shrink) ShrinkTamper.lean newOk maskedSizeOk
 	cd formal && $(GEN) snapshot tamper Arr.SnapshotTamper Arr.SnapshotArtifact $(call FILES,snapshot) SnapshotTamper.lean newOk commonSize
-	cd formal && $(GEN) forkBuffer tamper Arr.ForkBufferTamper Arr.ForkBufferArtifact $(call FILES,forkBuffer) ForkBufferTamper.lean newOk snapshotSource snapshotResult snapshotArray copyRoot copyChoice inheritedSize copyEmpty copyDelta copyRead copyWrite copyStep copyBack copyOverlap
+	cd formal && $(GEN) forkBuffer tamper Arr.ForkBufferTamper Arr.ForkBufferArtifact $(call FILES,forkBuffer) ForkBufferTamper.lean newOk snapshotSource snapshotResult snapshotArray copyRoot copyChoice inheritedSize copyOrder copyDestination copyOpcode copyOverlap
 	grep -q "different snapshot" formal/SnapshotTamper.lean
 	grep -q "suspended array" formal/ForkBufferTamper.lean
 	grep -q "unrelated array argument" formal/ForkBufferTamper.lean
@@ -348,6 +348,6 @@ versions: tools
 
 .PHONY: compact
 compact: tools
-	grep -Fxq "def code := bytesOf 237 0x$$(cat artifacts/compact.hex)" formal/Arr/CompactLayout.lean
+	grep -Fxq "def code := bytesOf 199 0x$$(cat artifacts/compact.hex)" formal/Arr/CompactLayout.lean
 	$(EVMRUN) diff baseline/out-r500/Resize.sol/Compact.json artifacts/compact.hex 1 1000 4d1bade2
 	$(EVMRUN) cost artifacts/compact.hex artifacts/compact.gas 1 1000 4d1bade2

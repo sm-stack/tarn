@@ -365,7 +365,7 @@ def instrOf : Op → Instr
   | .add => .add | .mul => .mul | .sub => .sub | .div => .div | .sdiv => .sdiv
   | .mod => .mod | .smod => .smod | .addmod => .addmod | .mulmod => .mulmod | .exp => .exp
   | .lt => .lt | .slt => .slt | .eq => .eq | .iszero => .iszero | .and => .and | .or => .or
-  | .xor => .xor | .not => .not | .shl => .shl | .shr => .shr | .sar => .sar | .byte => .byte
+  | .xor => .xor | .not => .not | .clz => .clz | .shl => .shl | .shr => .shr | .sar => .sar | .byte => .byte
 
 /-- Whether the instruction gives the same word with its first two taken in
     the other order. -/
@@ -399,8 +399,11 @@ def cword (μ : Nat) (c : Ctx) (i : Instr) (next : Nat) (s : CState) (w : List N
   | r :: w' =>
     match c.node r with
     | some (.op o args) =>
-      if i = instrOf o ∧ args.length = o.arity ∧ allBelowB r args = true ∧
-          (exactAll μ c s.tags args = true ∨ (o.comm = true ∧ exactAll μ c s.tags (swap2 args) = true)) then
+      if args.length = o.arity ∧ allBelowB r args = true ∧
+          ((i = instrOf o ∧ (exactAll μ c s.tags args = true ∨
+            (o.comm = true ∧ exactAll μ c s.tags (swap2 args) = true))) ∨
+           (((o = .lt ∧ i = .gt) ∨ (o = .slt ∧ i = .sgt)) ∧
+            exactAll μ c s.tags (swap2 args) = true)) then
         some (⟨next, .is r :: drop o.arity s.tags, s.mem⟩, w')
       else none
     | _ => none
@@ -802,6 +805,7 @@ def cexec (μ : Nat) (c : Ctx) (i : Instr) (next : Nat) (s : CState) (w : List N
     | _ => .fail
   | .sdiv => .fail
   | .smod => .fail
+  | .gt | .sgt | .clz | .mcopy | .extcodecopy => .fail
   | .slt => .fail
   | .sar => .fail
   | .exp => .fail
@@ -1167,6 +1171,12 @@ def carr (μ : Nat) (c : Ctx) (i : Instr) (next : Nat) (s : CState) (w : List Na
   | .lt =>
     (match s.tags, w with
       | tx :: tn :: t, x :: a :: w' =>
+        if exactIs μ c tx x = true ∧ lenIs μ c tn a = true then some (⟨next, .inside x a none :: t, s.mem⟩, w')
+        else none
+      | _, _ => none)
+  | .gt =>
+    (match s.tags, w with
+      | tn :: tx :: t, x :: a :: w' =>
         if exactIs μ c tx x = true ∧ lenIs μ c tn a = true then some (⟨next, .inside x a none :: t, s.mem⟩, w')
         else none
       | _, _ => none)

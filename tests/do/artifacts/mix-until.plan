@@ -1,10 +1,10 @@
 LOOP 1 6 3 15 : 3 5 6
 HEAD 3 : 3 0 1 2
 LEAVES stop
-LEAVE 5 1 6 : 4 5
-OUT 7 : 
-CALL 0 11 : 6 ; 7
+LEAVE 5 1 5 : 4
+OUT 6 :
+CALL 0 12 : 6 ; 7
 BODY 9 : 9
-END 7 : 
-FN 0 113 2 1
+END 7 :
+FN 0 112 2 1
 RET 7 : 4 5

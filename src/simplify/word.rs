@@ -11,6 +11,7 @@ fn fold(g: &FGraph, op: FNode) -> Option<U256> {
         And(a, b) => at(a)? & at(b)?,
         Or(a, b) => at(a)? | at(b)?,
         Xor(a, b) => at(a)? ^ at(b)?,
+        Clz(a) => U256::from(at(a)?.leading_zeros()),
         Not(a) => !at(a)?,
         Lt(a, b) => U256::from(at(a)? < at(b)?),
         Eq(a, b) => U256::from(at(a)? == at(b)?),

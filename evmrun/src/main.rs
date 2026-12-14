@@ -441,7 +441,7 @@ struct Model {
     /// The place of each KECCAK256 over an array's entries (`hash`): it
     /// is counted at 30, the words it takes being the call's.
     hashes: HashSet<usize>,
-    /// The place of each CALLDATACOPY into an array (`copy`): it is
+    /// The place of each array CALLDATACOPY, CODECOPY or MCOPY. Each is
     /// counted at 3, the words it copies being the call's.
     copies: HashSet<usize>,
 }
@@ -521,7 +521,7 @@ impl Model {
                 0xfa => 100,
                 0x0a => 60,
                 0x20 if self.hashes.contains(&pc) => 30,
-                0x37 | 0x39 if self.copies.contains(&pc) => 3,
+                0x37 | 0x39 | 0x5e if self.copies.contains(&pc) => 3,
                 _ => gas as i64 - (memory - paid),
             };
             paid = memory;

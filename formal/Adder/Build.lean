@@ -138,6 +138,8 @@ def xor (x y : Word) : K Word := emitWord (.op .xor [x.id, y.id])
 /-- Every bit flipped. -/
 def flip (x : Word) : K Word := emitWord (.op .not [x.id])
 
+def clz (x : Word) : K Word := emitWord (.op .clz [x.id])
+
 /-- `x` shifted left by `k` bits, within 2^256. -/
 def shl (k : Nat) (x : Word) : K Word := do
   emitWord (.op .shl [(← emitWord (.num k)).id, x.id])

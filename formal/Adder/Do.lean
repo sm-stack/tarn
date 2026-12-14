@@ -395,6 +395,7 @@ def E.same (s b : E) : Bool :=
 def hi1 : Op → Option Nat
   | .iszero => some 1
   | .not => some (W - 1)
+  | .clz => some 256
   | _ => none
 
 def hiMin (hx hy : Option Nat) : Option Nat :=
@@ -680,6 +681,8 @@ theorem hi1_sound (o : Op) (x h : Nat) (hh : hi1 o = some h) : un o x ≤ h := b
   · show wiszero x ≤ 1
     unfold wiszero; split <;> decide
   · exact Nat.sub_le _ _
+  · show clzW x ≤ 256
+    unfold clzW; dsimp only; split <;> omega
 
 theorem hi2_sound (o : Op) (x y : Nat) (hx hy : Option Nat) (h : Nat)
     (sx : ∀ p, hx = some p → x ≤ p) (sy : ∀ q, hy = some q → y ≤ q) (hh : hi2 o hx hy = some h) :

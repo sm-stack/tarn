@@ -280,7 +280,7 @@ pub fn matched(signatures: &str, kernel: &str) -> Result<Vec<Function>, String> 
 }
 
 /// The forks, in order, an instruction of the code may have come with.
-const FORKS: [&str; 4] = ["Frontier", "Byzantium", "Constantinople", "Shanghai"];
+const FORKS: [&str; 6] = ["Frontier", "Byzantium", "Constantinople", "Shanghai", "Cancun", "Osaka"];
 
 /// An opcode the model of `Evm.lean` has: its name, how many bytes follow
 /// it, and the fork it came with as an index of `FORKS`. Nothing for any
@@ -300,7 +300,9 @@ fn instruction(op: u8) -> Option<(String, usize, usize)> {
         0x09 => plain("MULMOD", 0),
         0x0a => plain("EXP", 0),
         0x10 => plain("LT", 0),
+        0x11 => plain("GT", 0),
         0x12 => plain("SLT", 0),
+        0x13 => plain("SGT", 0),
         0x14 => plain("EQ", 0),
         0x15 => plain("ISZERO", 0),
         0x16 => plain("AND", 0),
@@ -311,12 +313,14 @@ fn instruction(op: u8) -> Option<(String, usize, usize)> {
         0x1b => plain("SHL", 2),
         0x1c => plain("SHR", 2),
         0x1d => plain("SAR", 2),
+        0x1e => plain("CLZ", 5),
         0x20 => plain("KECCAK256", 0),
         0x34 => plain("CALLVALUE", 0),
         0x35 => plain("CALLDATALOAD", 0),
         0x36 => plain("CALLDATASIZE", 0),
         0x37 => plain("CALLDATACOPY", 0),
         0x39 => plain("CODECOPY", 0),
+        0x3c => plain("EXTCODECOPY", 0),
         0x50 => plain("POP", 0),
         0x51 => plain("MLOAD", 0),
         0x52 => plain("MSTORE", 0),
@@ -324,6 +328,7 @@ fn instruction(op: u8) -> Option<(String, usize, usize)> {
         0x56 => plain("JUMP", 0),
         0x57 => plain("JUMPI", 0),
         0x5b => plain("JUMPDEST", 0),
+        0x5e => plain("MCOPY", 4),
         0x5f => plain("PUSH0", 3),
         0x60..=0x7f => Some((format!("PUSH{}", op - 0x5f), (op - 0x5f) as usize, 0)),
         0x80..=0x8f => plain(&format!("DUP{}", op - 0x7f), 0),

@@ -9,7 +9,7 @@ def Adder.Call.byteAt (cd : Adder.Call) (o : Nat) := Adder.wbyte 0 (cd o)
 
 namespace Adder.Prelude
 
-export Adder (Call May Outcome)
+export Adder (Call May Outcome wclz)
 
 -- Keep the element type syntactically Nat, even under Array.
 scoped notation "Word" => Nat

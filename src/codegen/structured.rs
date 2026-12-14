@@ -183,7 +183,7 @@ fn array_hashes(code: &[u8]) -> Vec<usize> {
 fn array_copies(code: &[u8]) -> Vec<usize> {
     let (mut at, mut found) = (0, Vec::new());
     while at < code.len() {
-        if code[at] == 0x37 || (at >= 3 && code[at-3..=at] == [0x5f, 0x19, 0x82, 0x39]) {
+        if matches!(code[at], 0x37 | 0x5e) || (at >= 3 && code[at-3..=at] == [0x5f, 0x19, 0x82, 0x39]) {
             found.push(at);
         }
         at += if (0x60..=0x7f).contains(&code[at]) { code[at] as usize - 0x5e } else { 1 };
@@ -736,7 +736,7 @@ fn stage_calls(ops: &[Op], counts: &mut Vec<u32>) -> Option<Vec<Op>> {
                     if let Some(k) = earliest(b) {
                         let pure = |op: &Op| op.result.is_some() && op.more.is_empty()
                             && op.places.iter().all(Option::is_none)
-                            && matches!(op.tail.as_slice(), [0x01..=0x0b | 0x10..=0x1d | 0x35 | 0x36]);
+                            && matches!(op.tail.as_slice(), [0x01..=0x0b | 0x10..=0x1e | 0x35 | 0x36]);
                         if earliest(a) == chunk.len().checked_sub(1) && chunk.iter().all(pure)
                             && chunk[k + 1..].iter().flat_map(Op::values).all(|v| earliest(v).is_none_or(|j| j > k))
                         {
@@ -840,7 +840,7 @@ fn cascade_arms(code: &[u8], targets: &[usize], fixups: &[(usize, usize)], join:
         let mut pc = 0;
         while pc < prefix.len() {
             pc += match prefix[pc] {
-                0x01..=0x0b | 0x10..=0x1d | 0x20 | 0x35 | 0x36 | 0x50..=0x53 | 0x5f | 0x80..=0x9f => 1,
+                0x01..=0x0b | 0x10..=0x1e | 0x20 | 0x35 | 0x36 | 0x50..=0x53 | 0x5f | 0x80..=0x9f => 1,
                 op @ 0x60..=0x7f => (op - 0x5f) as usize + 1,
                 _ => return None,
             };
@@ -884,7 +884,10 @@ struct Emitter<'a> {
     /// The options for a loop's body: a call runs it many times, so there a
     /// byte of code is never worth a unit of gas.
     body_opt: Options,
+    orient_turns: bool,
     in_body: bool,
+    /// This emitter generates a complete turn, including its exits.
+    turn: bool,
     focused: bool,
     /// Whether the kernel keeps arrays (`dropping_first`).
     arrays: bool,
@@ -1450,9 +1453,11 @@ impl<'a> Emitter<'a> {
     /// at its JUMP, which the checker follows by the function's own check:
     /// the return address is the JUMPDEST after it, and the entry is filled
     /// in where the function is placed.
-    fn append(&mut self, state: &State) {
-        for (bytes, wit, call) in state.chunks() {
+    fn append(&mut self, state: &State) -> u32 {
+        let mut saved = 0;
+        for (mut bytes, wit, call) in state.chunks() {
             let Some(site) = call else {
+                if !self.in_body || self.orient_turns { saved += Op::orient(&mut bytes); }
                 self.steps += instructions(&bytes);
                 self.wit.extend(wit);
                 self.code.extend(bytes);
@@ -1475,6 +1480,7 @@ impl<'a> Emitter<'a> {
             self.place(back);
             self.steps = 1;
         }
+        saved
     }
 
     /// End the piece being laid out, as plan line `head`.
@@ -1725,8 +1731,8 @@ impl<'a> Emitter<'a> {
         } else {
             (self.mem, self.mem_top) = (best.mem.clone(), best.top);
         }
-        self.append(best);
-        Ok(At { stack: best.stack.clone(), cost: at.cost + best.cost })
+        let saved = self.append(best);
+        Ok(At { stack: best.stack.clone(), cost: at.cost + best.cost - saved })
     }
 
     /// Schedule `ops` from `at`, then swaps and pops to a layout `done` accepts:
@@ -1773,7 +1779,7 @@ impl<'a> Emitter<'a> {
         }
         let (cost, state, stack, moves) = best.ok_or("no swaps and pops reach the required stack after a segment")?;
         (self.mem, self.mem_top) = (state.mem.clone(), self.mem_top.max(state.top));
-        self.append(state);
+        let cost = cost - self.append(state);
         self.steps += instructions(&moves);
         self.code.extend(moves);
         Ok(At { stack, cost: at.cost + cost })
@@ -2000,8 +2006,8 @@ impl<'a> Emitter<'a> {
 
     /// Peel a single-use predicate at the end of this basic block.
     /// Its operand is still needed once, now by the jump itself.
-    fn predicate(&self, pending: &mut Vec<Op>, need: &mut [u32], c: u32, invert: bool) -> (u32, bool, bool) {
-        if !self.opt.reduce || need[c as usize] != 1 { return (c,false,false); }
+    fn predicate(&self, pending: &mut Vec<Op>, need: &mut [u32], c: u32, invert: bool, exiting: bool) -> (u32, bool, bool) {
+        if (!self.opt.reduce && !exiting) || need[c as usize] != 1 { return (c,false,false); }
         let unary = |v: u32, op: &Op| match self.low.ops[v as usize] {
             LOp::IsZero(x) if op.req == [x] => Some(x),
             LOp::Eq(x,k) if op.req == [x, IMM] && matches!(self.low.ops[k as usize], LOp::Num(n) if n.is_zero()) => Some(x),
@@ -2017,7 +2023,7 @@ impl<'a> Emitter<'a> {
                     need[x as usize] = 0;
                     return (y,false,false);
                 }
-                if !invert && matches!(self.low.ops[c as usize], LOp::IsZero(_)) && prev.tail == [0x14] {
+                if !invert && !exiting && matches!(self.low.ops[c as usize], LOp::IsZero(_)) && prev.tail == [0x14] {
                     // Keep the operands in source order for xorJump.
                     pending.pop();
                     let eq = pending.last_mut().unwrap();
@@ -2148,7 +2154,7 @@ impl<'a> Emitter<'a> {
                 }
             }
         }
-        let (test, _, xor) = self.predicate(pending, need, value, false);
+        let (test, _, xor) = self.predicate(pending, need, value, false, self.turn);
         if !xor { pending.extend(self.branch_ops(test, need)); }
         let mut at = self.run_with(&std::mem::take(pending), at, need, false, spine)?;
         let holds = self.label();
@@ -2780,7 +2786,7 @@ impl<'a> Emitter<'a> {
         // separate stack result. Nothing may be reloaded above the triple.
         for v in [a,b,x,y] { need[v as usize] -= 1; }
         pending.extend(self.ops[id].iter().cloned());
-        let (test, flip, _) = self.predicate(&mut pending, need, c, true);
+        let (test, flip, _) = self.predicate(&mut pending, need, c, true, false);
         let mut op = self.branch_ops(test, need).pop().unwrap();
         op.req.splice(0..0, if flip { [a,b] } else { [b,a] });
         pending.push(op);
@@ -2855,7 +2861,7 @@ impl<'a> Emitter<'a> {
         let reverse = self.compact && falls && join.meet.is_none() && can_flip
             && need[c as usize] == 1 && matches!(self.low.ops[c as usize], LOp::IsZero(_))
             && pending.last().is_some_and(|op| op.result == Some(c) && op.tail == [0x15]);
-        let (test, flip, xor) = self.predicate(&mut pending, need, c, can_flip);
+        let (test, flip, xor) = self.predicate(&mut pending, need, c, can_flip, false);
         if !xor { pending.extend(self.branch_ops(test, need)); }
         let mut at = self.run_with(&pending, at, need, false, self.region[id] == 0)?;
         let chosen = self.chosen(id);
@@ -3253,7 +3259,11 @@ impl<'a> Emitter<'a> {
         let exit = self.exit.clone().expect("a turn that leaves has an exit");
         let LOp::Ite(c, ..) = self.low.ops[id] else { panic!("operation {id} is no branch") };
         pending.extend(self.ops[id].iter().cloned());
-        pending.extend(self.branch_ops(c, need));
+        // Keep the source side in LEAVE. Only the physical JUMPI and its
+        // cost annotation change when we peel the last zero test.
+        let (test, flip, _) = self.predicate(&mut pending, need, c, true, true);
+        let jump_out = out ^ flip;
+        pending.extend(self.branch_ops(test, need));
         let at = self.run(&pending, at, need)?;
         let (taken, other) = self.arms[&id];
         let (gone, stays) = if out { (taken, other) } else { (other, taken) };
@@ -3290,12 +3300,12 @@ impl<'a> Emitter<'a> {
         values.iter().filter(|&&v| !self.number(v)).for_each(|&v| read[v as usize] += 1);
         let mut need_stays: Vec<u32> = need.iter().zip(&read).map(|(n, r)| n - r).collect();
 
-        if out {
+        if jump_out {
             self.set_apart();
             self.place(to_taken);
         }
         self.known.insert(c, out);
-        let start = At { stack: at.stack.clone(), cost: at.cost + 13 + out as u32 };
+        let start = At { stack: at.stack.clone(), cost: at.cost + 13 + jump_out as u32 };
         let (there, mut last) = self.steps_of(gone, start, &mut need_gone, None, Vec::new())?;
         if values.iter().zip(&exit.names).any(|(v, to)| exit.layout.contains(to) && !self.number(*v) && !there.stack.contains(v) && !last.iter().any(|op| op.result == Some(*v))) {
             return Err("a way out of a turn leaves a value that is not computed by then".into());
@@ -3307,15 +3317,15 @@ impl<'a> Emitter<'a> {
         self.code.push(0x56);
         self.steps += 1;
         self.cut("OUT");
-        self.left.push((mark, out, there.cost + 11));
-        if out {
+        self.left.push((mark, jump_out, there.cost + 11));
+        if jump_out {
             self.rejoin();
         } else {
             self.place(to_taken);
         }
 
         self.known.insert(c, !out);
-        let start = At { stack: at.stack, cost: at.cost + 14 - out as u32 };
+        let start = At { stack: at.stack, cost: at.cost + 14 - jump_out as u32 };
         let (at, mut pending) = self.steps_of(stays, start, &mut need_stays, None, Vec::new())?;
         pending.extend(chosen.iter().flat_map(|&(choice, x, y)| self.arm_end(choice, if out { y } else { x })));
         *need = need_stays;
@@ -3433,8 +3443,8 @@ impl<'a> Emitter<'a> {
         }
         let Some((best, left)) = found else { return Err(failed.expect("an order was tried")) };
         *need = left;
-        self.append(&best);
-        let mut at = At { stack: best.stack.clone(), cost: at.cost + best.cost };
+        let saved = self.append(&best);
+        let mut at = At { stack: best.stack.clone(), cost: at.cost + best.cost - saved };
         let found = (start..self.code.len().saturating_sub(32)).rev().find(|&i| self.code[i] == 0x7f && self.code[i + 1..i + 33] == mark).expect("the table's PUSH32");
         self.code[found + 1..found + 33].fill(0);
         let (table_at, mut base_at) = (found + 1, self.code.len() - 3);
@@ -4160,22 +4170,30 @@ fn emit_unit(low: &Lowered, places: &Places, opt: &Options, base: usize, functio
             || low.ops.iter().any(|op| matches!(op, LOp::Ite(c, ..) if matches!(low.ops[*c as usize], LOp::IsZero(_))))
     };
     let countdown = opt.array_base == 0 && !forks && low.loops.iter().any(|lp| lp.count.is_some());
-    if !compact && !countdown { return Ok(best); }
+    // Scouting straight turns prices them before emission. Apply their
+    // comparison savings only once the loop orders have been chosen.
+    let orient = opt.shapes && opt.array_base == 0 && low.loops.iter().filter(|lp| lp.count.is_some()).nth(1).is_some()
+        && best.code.windows(2).any(|w| matches!(w, [0x90, 0x10 | 0x12]));
+    if !compact && !countdown && !orient { return Ok(best); }
 
     // Keep the winning loop orders and decrement positions. Trying a
     // different stack prefix must not exhaust later searches' work budget.
     let work = work_done();
     let flag = super::UNTRIED.with(|f| f.get());
-    for hoist in [true, false] {
-        if (hoist && !countdown) || (!hoist && !compact) { continue; }
-        let variant = Variant { compact, hoist, ..best.variant };
+    for (enabled, hoist, dual) in [(countdown, true, false), (compact, false, false), (orient, false, true)] {
+        if !enabled { continue; }
+        let variant = if dual { Variant { orient_turns: true, ..best.variant } }
+            else { Variant { compact, hoist, ..best.variant } };
         let trial = emit_with(low, places, opt, base, &[], &best.shapes, function, functions, memory, variant, None);
         super::WORK.with(|w| w.set(work));
         super::UNTRIED.with(|f| f.set(flag));
         let Ok(mut new) = trial else { continue };
-        // The price includes one turn. Equal turn costs make the comparison
-        // hold at zero iterations and at every larger count.
-        if new.turns == best.turns && new.improves(&best) {
+        // The price includes one turn. For a fixed layout, discounting a
+        // turn must also leave the zero-turn cost no higher.
+        let turns = |s: &Structured| s.turns.iter().map(|&n| u64::from(n)).sum::<u64>();
+        let safe = if dual { new.gas + turns(&best) <= best.gas + turns(&new) }
+            else { new.turns == best.turns };
+        if safe && new.improves(&best) {
             // Empty arms and peeled tests often have no witnesses.
             for line in &mut new.plan {
                 line.truncate(line.trim_end().len());
@@ -4289,6 +4307,8 @@ fn emit_unit_as(low: &Lowered, places: &Places, opt: &Options, base: usize, func
 /// How a kernel that branches is laid out, other than as it is written.
 #[derive(Clone, Copy, Default)]
 struct Variant {
+    /// Apply dual comparisons to straight turns after choosing loop orders.
+    orient_turns: bool,
     hoist: bool,
     /// Try the shorter branches and arm-local array reads.
     compact: bool,
@@ -5448,7 +5468,7 @@ fn emit_laid(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: 
 fn stack_only_code(mut code: &[u8]) -> bool {
     while let Some((&op, rest)) = code.split_first() {
         code = match op {
-            0x01..=0x0b | 0x10..=0x1d | 0x34..=0x36 | 0x50 | 0x56..=0x58 | 0x5b | 0x5f | 0x80..=0x9f => rest,
+            0x01..=0x0b | 0x10..=0x1e | 0x34..=0x36 | 0x50 | 0x56..=0x58 | 0x5b | 0x5f | 0x80..=0x9f => rest,
             0x60..=0x7f => match rest.get((op - 0x5f) as usize..) {
                 Some(next) => next,
                 None => return false,
@@ -6137,7 +6157,9 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
         rets: Vec::new(),
         calls: Vec::new(),
         body_opt,
+        orient_turns: variant.orient_turns,
         in_body: false,
+        turn: turn.is_some(),
         focused: turn.is_some_and(|t| t.focused),
         arrays: opt.array_base > 0,
         minus, delayed: HashMap::new(),
@@ -6661,6 +6683,40 @@ mod tests {
     }
 
     #[test]
+    fn break_and_revert_do_not_read_the_remaining_words() {
+        // Scan up to n words, stopping on zero and rejecting x >= 128.
+        // An unreachable suffix must cost no loop iterations.
+        let (_, _, built) = laid("B\nWV 0\nWV 1\nWV 2\nwsub 1 2\nU 1\nwadd 3 4\nU 4\nU 20\nwmul 7 5\nwadd 6 8\nread 9\nZ 10\nwadd 0 10\nU 1\nU 0\nT 11 13 14\nT 11 0 12\nU 1\nU 80\nS 10 18\nZ 19\nZ 20\nT 11 17 21\nQ 22:42\nstop 15\nN 16 1\nW 4\nU 101\nS 0 1\nW 4\nW 4\nU 0\nWL 0 3 0 5 4\nWL 0 3 1 5 4\nO 6\nQ 2 ran:6\n");
+        let world = evmrun::World::new(&built.linked());
+        let run = |n: usize, at: usize, value: u8| {
+            let mut data = vec![0; 36 + 32 * n];
+            data[35] = n as u8;
+            for i in 0..n {
+                data[67 + 32*i] = if i == at { value } else { 1 };
+            }
+            world.profile(&data)
+        };
+        let (_, empty) = run(0, 0, 0);
+        let header = empty.ops["CALLDATALOAD"].1;
+        for at in [0, 7, 15, 16] {
+            for value in [0, 128] {
+                let (out, trace) = run(16, at, value);
+                assert_eq!(trace.ops["CALLDATALOAD"].1, header + (at+1).min(16) as u64);
+                if at < 16 && value == 128 {
+                    assert!(out.reverted);
+                    assert_eq!(out.output, [0x42]);
+                } else {
+                    assert!(out.error.is_none());
+                    assert_eq!(out.output, U256::from(at).to_be_bytes::<32>());
+                }
+                if at < 16 {
+                    assert_eq!(out.gas, run(64, at, value).0.gas);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn strict_search_spends_work_only_in_selected_bodies() {
         use crate::codegen::{worked, HOT_LEFT, HOT_WORK};
         let (low, words, _) = laid(summing(false));
@@ -6754,9 +6810,9 @@ mod tests {
         // the steps say the same gas up to it by either test.
         assert!(built.plan.iter().any(|line| line == "INTO"));
         assert_eq!(built.plan.iter().filter(|line| *line == "INTO").count(), built.plan.iter().filter(|line| *line == "BLOCK").count());
-        assert_eq!(count_of(&built.code, 0x10), 1);
+        assert_eq!(count_of(&built.code, 0x11), 1);
         assert_eq!(count_of(&built.code, 0xfd), 1);
-        assert!(first_of(&built.code, 0x57) < first_of(&built.code, 0x10));
+        assert!(first_of(&built.code, 0x57) < first_of(&built.code, 0x11));
         assert_eq!(built.marks.iter().filter(|(_, mark)| matches!(mark, Mark::Revert(..))).count(), 1);
         let upto = |steps: &[Step]| steps.iter().find_map(|step| if let Step::Revert { upto, .. } = step { Some(*upto) } else { None });
         let first = built.trace.iter().find_map(|step| match step {
@@ -7047,11 +7103,11 @@ mod tests {
         let (_, _, built) = laid_with_stops(text, false);
 
         // Assert: two ways out; before the first only the test of j is
-        // made, its LT and ISZERO, and the read comes after it.
+        // made, a single comparison, and the read comes after it.
         let leaves: Vec<&String> = built.plan.iter().filter(|line| line.starts_with("LEAVE ")).collect();
         assert_eq!(leaves.len(), 2);
         let made = |line: &str| line.split(" : ").nth(1).map_or(0, |nodes| nodes.split_whitespace().count());
-        assert_eq!(made(leaves[0]), 2);
+        assert_eq!(made(leaves[0]), 1);
         assert!(made(leaves[1]) > 2);
         assert_eq!(built.plan.iter().filter(|line| line.starts_with("OUT")).count(), 2);
     }

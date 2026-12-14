@@ -1,14 +1,14 @@
-gas 903
+gas 901
 memory 6
 grows
 hash 365
 copy 28
-turn 111 264
+turn 111 262
 turn 209 137
 turn 357 202
-turn 419 96
+turn 425 94
 revert 14 28 4
 side 158 0 2
-revert 221 559 4
+revert 221 557 4
 side 302 0 2
-side 403 123 0
+side 402 0 123

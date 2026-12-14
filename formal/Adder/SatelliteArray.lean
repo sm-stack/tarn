@@ -136,31 +136,27 @@ theorem finishArray (hc : CtxOk g c) {L env E} {s : CState} {m y t j lo a}
   · simp [step,instr_decode hc z,execI,b,k]; exact read
   · rw [← read]; exact (readProps ..).2
 
-def headerArray (f done : Nat) : List Instr :=
+def headerArray (f : Nat) : List Instr :=
   [.jumpdest,.swap 3,.push f,.dup 2,.mstore,.dup 3,.push 32,.dup 3,.add,.mstore,
-   .dup 3,.iszero,.push done]
-def prepareArray : List Instr :=
-  [.dup 3,.push 32,.mul,.dup 3,.add,.dup 3,.push 64,.dup 4,.add,.sub,.dup 4]
+   .dup 3,.push 32,.mul,.dup 1,.dup 4,.push 64,.dup 5,.add,.mcopy]
 def invokeArray (addr : Nat) : List Instr :=
-  [.jumpdest,.dup 3,.push 32,.mul,.dup 3,.dup 2,.push 64,.add,.dup 4,.push addr,.push 0,.not]
+  [.dup 3,.dup 2,.push 64,.add,.dup 4,.push addr,.push 0,.not]
 
 def packet (f n d b : Nat) (mem : Nat → Nat) :=
-  WordCopy.move n b (d+64) (storeWord (storeWord mem d f) (d+32) n)
+  WordCopy.bulk n b (d+64) (storeWord (storeWord mem d f) (d+32) n)
 
 set_option maxHeartbeats 1200000 in
-theorem packArray (hc : CtxOk g c) {f r e j loop done d b n mem s} {Q : Machine → Prop}
+theorem packArray (hc : CtxOk g c) {f r e done d b n mem s} {Q : Machine → Prop}
     (back : Back cd c.code Q)
-    (h : trace c (headerArray f done) e = some j) (op : c.instr j = some (.jumpi,1))
-    (dest : c.dest done = true) (prep : trace c prepareArray (j+1) = some loop)
-    (copy : WordCopy.check c loop = true) (endPc : loop+21 = done)
-    (high : d+64+32*n < W) (apart : b+32*n ≤ d)
-    (k : Q ⟨done,d::b::n::r::s,packet f n d b mem⟩) :
+    (h : trace c (headerArray f) e = some done)
+    (high : d+64+32*n < W)
+    (k : Q ⟨done,(32*n)::d::b::n::r::s,packet f n d b mem⟩) :
     Q ⟨e,r::b::n::d::s,mem⟩ := by
   let m := storeWord mem d f
   let u := storeWord m (d+32) n
   let tail := d::b::n::r::s
-  have blk : Block cd c.code (headerArray f done) (r::b::n::d::s) mem
-      (done::(if n=0 then 1 else 0)::tail) u :=
+  have blk : Block cd c.code (headerArray f) (r::b::n::d::s) mem
+      ((32*n)::tail) (packet f n d b mem) :=
     .cons (t := r::b::n::d::s) (n := mem) (fun _ _ => rfl) <|
     .cons (t := tail) (n := mem) (fun _ _ => rfl) <|
     .cons (t := f::tail) (n := mem) (fun _ _ => rfl) <|
@@ -172,34 +168,15 @@ theorem packArray (hc : CtxOk g c) {f r e j loop done d b n mem s} {Q : Machine 
     .cons (t := (d+32)::n::tail) (n := m) (fun _ _ => by simp [execI,Nat.mod_eq_of_lt (show d+32 < W by omega)]) <|
     .cons (t := tail) (n := u) (fun _ _ => rfl) <|
     .cons (t := n::tail) (n := u) (fun _ _ => rfl) <|
-    .cons (t := (if n=0 then 1 else 0)::tail) (n := u) (fun _ _ => rfl) <|
+    .cons (t := 32::n::tail) (n := u) (fun _ _ => rfl) <|
+    .cons (t := (32*n)::tail) (n := u) (fun _ _ => by simp [execI,Nat.mod_eq_of_lt (show 32*n < W by omega)]) <|
+    .cons (t := (32*n)::(32*n)::tail) (n := u) (fun _ _ => rfl) <|
+    .cons (t := b::(32*n)::(32*n)::tail) (n := u) (fun _ _ => rfl) <|
+    .cons (t := 64::b::(32*n)::(32*n)::tail) (n := u) (fun _ _ => rfl) <|
+    .cons (t := d::64::b::(32*n)::(32*n)::tail) (n := u) (fun _ _ => rfl) <|
+    .cons (t := (d+64)::b::(32*n)::(32*n)::tail) (n := u) (fun _ _ => by simp [execI,Nat.mod_eq_of_lt (show d+64 < W by omega)]) <|
     .cons (fun _ _ => rfl) .nil
-  apply blk.back hc back h
-  cases n with
-  | zero =>
-    apply back.next _ _ _ k
-    simp [step,instr_decode hc op,execI,dest_sound hc dest,packet,WordCopy.move,tail,u,m]
-  | succ n =>
-    apply back.next _ ⟨j+1,tail,u⟩ (by simp [step,instr_decode hc op,execI])
-    let bytes := 32*(n+1)
-    let stop := b+bytes
-    let delta := (d+64+W-b)%W
-    have block : Block cd c.code prepareArray tail u (b::delta::stop::tail) u :=
-      .cons (t := (n+1)::tail) (n := u) (fun _ _ => rfl) <|
-      .cons (t := 32::(n+1)::tail) (n := u) (fun _ _ => rfl) <|
-      .cons (t := bytes::tail) (n := u) (fun _ _ => by simp [execI,bytes,Nat.mod_eq_of_lt (show 32*(n+1) < W by omega)]) <|
-      .cons (t := b::bytes::tail) (n := u) (fun _ _ => rfl) <|
-      .cons (t := stop::tail) (n := u) (fun _ _ => by simp [execI,stop,Nat.mod_eq_of_lt (show b+bytes < W by omega)]) <|
-      .cons (t := b::stop::tail) (n := u) (fun _ _ => rfl) <|
-      .cons (t := 64::b::stop::tail) (n := u) (fun _ _ => rfl) <|
-      .cons (t := d::64::b::stop::tail) (n := u) (fun _ _ => rfl) <|
-      .cons (t := (d+64)::b::stop::tail) (n := u) (fun _ _ => by simp [execI,Nat.mod_eq_of_lt (show d+64 < W by omega)]) <|
-      .cons (t := delta::stop::tail) (n := u) (fun _ _ => rfl) <| .cons (fun _ _ => rfl) .nil
-    apply block.back hc back prep
-    apply WordCopy.back hc back copy n b (d+64) delta tail u (by omega) high
-    · unfold delta
-      rw [Nat.mod_add_mod,Nat.sub_add_cancel (by omega),Nat.add_mod_right,Nat.mod_eq_of_lt (by omega)]
-    · rw [endPc]; exact k
+  exact blk.back hc back h k
 
 theorem packetWords (cd : Call) (f n d b : Nat) (mem : Nat → Nat)
     (hf : f < W) (hn : n < W) (apart : b+32*n ≤ d) :
@@ -209,11 +186,11 @@ theorem packetWords (cd : Call) (f n d b : Nat) (mem : Nat → Nat)
   let u := storeWord m (d+32) n
   have eq : readWords (packet f n d b mem) d (n+1+1) = f::n::readWords mem b n := by
     have head (o : Nat) (ho : o+32 ≤ d+64) : loadWord (packet f n d b mem) o = loadWord u o :=
-      loadWord_congr fun _ hi => WordCopy.outside _ _ _ _ (by omega)
+      loadWord_congr fun _ hi => WordCopy.bulk_outside _ _ _ _ (by omega)
     rw [readWords,readWords,head _ (by omega), head _ (by omega),show d+32+32=d+64 by omega]
     have first : loadWord u d = loadWord m d :=
       loadWord_congr fun _ hi => storeWord_out _ _ _ (by omega)
-    rw [first,packet,WordCopy.copied _ _ _ _ (by omega),
+    rw [first,packet,WordCopy.bulk_copied _ _ _ _,
         WordCopy.unchanged n b (m := mem) (by
           intro i _ hi
           rw [storeWord_out _ _ _ (by omega),storeWord_out _ _ _ (by omega)])]
@@ -223,7 +200,7 @@ theorem packetWords (cd : Call) (f n d b : Nat) (mem : Nat → Nat)
   simp [satelliteInput,hi]
 
 set_option maxHeartbeats 2500000 in
-theorem stubArray (hc : CtxOk g c) {bs f addr code pc j ok t e r lo region a y i loop done branch}
+theorem stubArray (hc : CtxOk g c) {bs f addr code pc j ok t e r lo region a y i done}
     {xs : List Nat} {E : Env} {rest : List Tag} {cursor : Tag} {view : List Seg}
     {m : Machine} {Q : Machine → Prop}
     (back : Back cd c.code Q)
@@ -234,9 +211,7 @@ theorem stubArray (hc : CtxOk g c) {bs f addr code pc j ok t e r lo region a y i
     (var : c.node a = some (.avar 0)) (len : sameLen c y a = true)
     (live : regionAt i view 0 = some (lo,.arr a))
     (safe : Slice.scratch view cursor region lo = true)
-    (h : trace c (headerArray f done) e = some branch) (op : c.instr branch = some (.jumpi,1))
-    (dest : c.dest done = true) (prep : trace c prepareArray (branch+1) = some loop)
-    (copy : WordCopy.check c loop = true) (endPc : loop+21 = done)
+    (h : trace c (headerArray f) e = some done)
     (start : trace c (invokeArray addr) done = some pc)
     (b : c.instr pc = some (.staticcall,1))
     (jump : trace c [.push ok] (pc+1) = some j) (cond : c.instr j = some (.jumpi,1))
@@ -324,7 +299,7 @@ theorem stubArray (hc : CtxOk g c) {bs f addr code pc j ok t e r lo region a y i
   obtain ⟨hm',hr'⟩ := Slice.memory (m := u) hm.2 hm.1.2.2 ht safe (by
     intro q hq
     unfold u packet
-    rw [WordCopy.outside _ _ _ _ (by omega),storeWord_out _ _ _ (by omega),storeWord_out _ _ _ (by omega)])
+    rw [WordCopy.bulk_outside _ _ _ _ (by omega),storeWord_out _ _ _ (by omega),storeWord_out _ _ _ (by omega)])
   obtain ⟨hw',hz⟩ := region_stored hm' hr' (mem' := z) (r := y) fit
     (by intro q hq; rw [outside q (by have := fit.lo_le; omega)])
     (by intro q _ hq; change q < env.base i ∨ env.base i + 32 * env.cap i ≤ q at hq; exact outside q (by omega)) (size.trans nc)
@@ -337,18 +312,14 @@ theorem stubArray (hc : CtxOk g c) {bs f addr code pc j ok t e r lo region a y i
       rw [← baseEq.1,← readOut]
       exact readAt _ _ _ _ (by omega))
   have next := kont ⟨ret,base::n::below,z⟩ ⟨⟨rfl,⟨baseEq,⟨size.symm,hn.2⟩,hrest⟩,hw'⟩,hz⟩
-  apply packArray hc back h op dest prep copy endPc high apart
+  apply packArray hc back h high
   apply back.through _ _ _ next
   intro extra out tail
   let s := below ++ extra
   let stack := d::base::n::ret::s
   let l := 32*(n+1+1)
-  have blk : Block cd c.code (invokeArray addr) stack u
+  have blk : Block cd c.code (invokeArray addr) ((32*n)::stack) u
       ((W-1)::addr::d::l::base::(32*n)::stack) u :=
-    .cons (t := stack) (n := u) (fun _ _ => rfl) <|
-    .cons (t := n::stack) (n := u) (fun _ _ => rfl) <|
-    .cons (t := 32::n::stack) (n := u) (fun _ _ => rfl) <|
-    .cons (t := (32*n)::stack) (n := u) (fun _ _ => by simp [execI,Nat.mod_eq_of_lt (show 32*n < W by omega)]) <|
     .cons (t := base::(32*n)::stack) (n := u) (fun _ _ => rfl) <|
     .cons (t := (32*n)::base::(32*n)::stack) (n := u) (fun _ _ => rfl) <|
     .cons (t := 64::(32*n)::base::(32*n)::stack) (n := u) (fun _ _ => rfl) <|

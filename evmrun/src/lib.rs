@@ -283,6 +283,61 @@ mod tests {
     const RETURN_42: &str = "602a5f5260205ff3";
 
     #[test]
+    fn osaka_comparisons_and_leading_zeroes() {
+        let gt = World::new(&from_hex("6020355f35115f5260205ff3"));
+        let sgt = World::new(&from_hex("6020355f35135f5260205ff3"));
+        let clz = World::new(&from_hex("5f351e5f5260205ff3"));
+        let mut words = vec![[0; 32], [0xff; 32]];
+        let mut seed = [1; 32];
+        for bit in 0..256 {
+            let mut power = [0; 32];
+            power[31 - bit / 8] = 1 << (bit % 8);
+            seed = keccak(&seed);
+            words.extend([power, seed]);
+        }
+        for (i, a) in words.iter().enumerate() {
+            let count = a.iter().position(|&b| b != 0).map_or(256, |j| 8 * j + a[j].leading_zeros() as usize);
+            let (out, profile) = clz.profile(a);
+            assert_eq!(out.output, U256::from(count).to_be_bytes::<32>());
+            assert_eq!(profile.ops["CLZ"], (5, 1));
+            for b in [a, &words[(i + 1) % words.len()]] {
+                let data = [*a, *b].concat();
+                let signed = if (a[0] ^ b[0]) >= 128 { a[0] < 128 } else { a > b };
+                for (vm, expected) in [(&gt, a > b), (&sgt, signed)] {
+                    assert_eq!(vm.call(&data).output, U256::from(expected as u8).to_be_bytes::<32>());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn mcopy_reads_a_snapshot_even_for_unaligned_overlap() {
+        let data: Vec<u8> = (0..128).collect();
+        for (dst, src, len) in [(1, 0, 91), (0, 1, 91), (65, 2, 33), (17, 17, 64), (255, 255, 0)] {
+            let mut code = from_hex("60805f5f37");
+            code.extend([0x60, len, 0x60, src, 0x60, dst, 0x5e, 0x60, 128, 0x5f, 0xf3]);
+            let mut expected = data.clone();
+            if len > 0 {
+                expected.copy_within(src as usize..(src + len) as usize, dst as usize);
+            }
+            let (out, profile) = World::new(&code).profile(&data);
+            assert_eq!(out.output, expected);
+            assert_eq!(profile.ops["MCOPY"], (3 + 3 * u64::from(len).div_ceil(32), 1));
+        }
+    }
+
+    #[test]
+    fn extcodecopy_masks_the_address_and_zero_pads() {
+        let mut code = from_hex("6006600160037f");
+        code.extend([0xff; 12]);
+        code.extend(PROXY.as_slice());
+        code.extend(from_hex("3c600a5ff3"));
+        let mut world = World::new(&code);
+        world.deploy(PROXY, &[0x60, 0x42, 0x5f, 0x52]);
+        assert_eq!(world.call(&[]).output, [0, 0, 0, 0x42, 0x5f, 0x52, 0, 0, 0, 0]);
+    }
+
+    #[test]
     fn profile_excludes_unused_precompile_gas() {
         // Empty input to SHA-256, twice, with full gas forwarding.
         let world = World::new(&from_hex("60205f5f5f60025f19fa5060205f5f5f60025f19fa5000"));

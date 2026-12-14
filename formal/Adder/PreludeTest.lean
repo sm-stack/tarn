@@ -2,6 +2,14 @@ import Adder.Prelude
 import Adder.PreludeSpans
 
 namespace Adder.PreludeTest
+
+example : wclz 0 = 256 := by decide +kernel
+example : wclz 1 = 255 := by decide +kernel
+example : wclz (2^255) = 0 := by decide +kernel
+example : wclz (W-1) = 0 := by decide +kernel
+example : wclz W = 256 := by decide +kernel
+example : wclz (W+2) = 254 := by decide +kernel
+
 -- Keccak domain padding shares a byte at 135 and adds a block at 136.
 #guard ABI.keccak256 (List.replicate 135 0) ==
   0x29e3704feeca7fb9ba229f0fa04d9b36449cf3ad6e1d85d9cfff3a10df9abc3e

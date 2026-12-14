@@ -1127,6 +1127,7 @@ theorem cexec_next {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx}
     · cases h
   | sdiv => simp [cexec] at h
   | smod => simp [cexec] at h
+  | gt | sgt | clz | mcopy | extcodecopy => simp [cexec] at h
   | slt => simp [cexec] at h
   | sar => simp [cexec] at h
   | exp => simp [cexec] at h
@@ -1338,6 +1339,7 @@ theorem cexec_done [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List No
   | not => simp only [cexec] at h; split at h <;> cases h
   | sdiv => simp [cexec] at h
   | smod => simp [cexec] at h
+  | gt | sgt | clz | mcopy | extcodecopy => simp [cexec] at h
   | slt => simp [cexec] at h
   | sar => simp [cexec] at h
   | exp => simp [cexec] at h
@@ -1580,6 +1582,12 @@ theorem map_swap2 {α β : Type} (f : α → β) : ∀ (l : List α), (swap2 l).
   | [_] => rfl
   | _ :: _ :: _ => rfl
 
+/-- External code is selected by the low 160 bits and zero-padded by CODECOPY. -/
+theorem extcodecopy_step (cd : Call) (code : List Nat) (pc next addr dst off len : Nat)
+    (s : List Nat) (mem : Nat → Nat) :
+    execI cd code .extcodecopy next ⟨pc,addr::dst::off::len::s,mem⟩ =
+      .next ⟨next,s,copyCode (cd.chain.codeAt (addr % 2^160)) off dst len mem⟩ := rfl
+
 /-- The machine's step for an `Op`: its words leave the stack and its word
     takes their place. -/
 theorem execI_op (cd : Call) (code : List Nat) (o : Op) (nxt pc : Nat) (vals rest : List Nat)
@@ -1596,6 +1604,11 @@ theorem _root_.Adder.Op.eval_lt (o : Op) {vals : List Nat} (h : vals.length = o.
     o.eval vals < W := by
   have hW : 0 < W := by decide
   cases o
+  case clz =>
+    obtain ⟨a, rfl⟩ := len1 h
+    show clzW a < W
+    have : 256 < W := by decide
+    unfold clzW; dsimp only; split <;> omega
   case iszero => obtain ⟨a, rfl⟩ := len1 h; exact bit_lt_W _
   case not =>
     obtain ⟨a, rfl⟩ := len1 h
@@ -1730,9 +1743,15 @@ theorem cword_next [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List No
       split at h
       · rename_i hcond
         cases h
-        obtain ⟨hi, hlen, hbelow, hexact⟩ := hcond
-        subst hi
+        obtain ⟨hlen, hbelow, ways⟩ := hcond
         have hden := den_op μ cd L env g (ctx_node hc hn) (allBelowB_sound _ hbelow)
+        rcases ways with ⟨rfl, hexact⟩ | ⟨rev, he⟩
+        case inr =>
+          obtain ⟨rest, rfl, hlt, hdrop⟩ := exactAll_sound hc tags (swap2 args) st he hs
+          rw [swap2_length, hlen] at hdrop
+          rcases rev with ⟨rfl,rfl⟩ | ⟨rfl,rfl⟩ <;> obtain ⟨a,b,rfl⟩ := len2 hlen
+          · exact ⟨_, rfl, rfl, ⟨⟨hden.symm, bit_lt_W _⟩, hdrop⟩, hm⟩
+          · exact ⟨_, rfl, rfl, ⟨⟨hden.symm, sltW_lt _ _⟩, hdrop⟩, hm⟩
         -- The words the instruction takes, as the stack holds them.
         have key : ∃ vals rest, st = vals ++ rest ∧ vals.length = o.arity ∧ (∀ v, v ∈ vals → v < W) ∧
             o.eval vals = den μ cd L env g r ∧ Rel (TagOk μ cd L env g) (drop o.arity tags) rest := by

@@ -329,6 +329,26 @@ struct Op {
 }
 
 impl Op {
+    /// A terminal SWAP1 changes only the two consumed operands. Choose the
+    /// dual comparison without changing the surviving stack. Walk instruction
+    /// boundaries because a PUSH immediate can also end in 0x90.
+    fn orient(bytes: &mut Vec<u8>) -> u32 {
+        let [.., 0x90, op @ (0x10 | 0x12)] = bytes.as_slice() else { return 0 };
+        let dual = *op + 1;
+        let swap = bytes.len() - 2;
+        let mut pc = 0;
+        while pc < swap {
+            pc += match bytes[pc] {
+                op @ 0x60..=0x7f => (op - 0x5e) as usize,
+                _ => 1,
+            };
+        }
+        if pc != swap { return 0; }
+        bytes.pop();
+        bytes[swap] = dual;
+        3
+    }
+
     fn values(&self) -> impl Iterator<Item = u32> + '_ {
         self.req.iter().copied().filter(|r| r & IMM == 0)
     }
@@ -538,7 +558,6 @@ fn push2(value: usize) -> Vec<u8> {
 /// Turns lowered nodes into stack operations. Ids past the lowered nodes name
 /// p, the loop's table pointer, and that pointer after its increment.
 struct Builder<'a> {
-    objects: bool,
     low: &'a Lowered,
     uses: Vec<u32>,
     p: u32,
@@ -627,7 +646,6 @@ impl<'a> Builder<'a> {
             }
         }
         Builder {
-            objects: opt.objects,
             low,
             uses,
             p: n as u32,
@@ -1092,6 +1110,7 @@ impl<'a> Builder<'a> {
             LOp::WSub(a, b) => self.emit(ops, &[b, a], false, false, r, 0x03, 3, None),
             LOp::WDiv(a, b) => self.emit(ops, &[b, a], false, false, r, 0x04, 5, None),
             LOp::WMod(a, b) => self.emit(ops, &[b, a], false, false, r, 0x06, 5, None),
+            LOp::Clz(a) => self.emit(ops, &[a], false, false, r, 0x1e, 5, None),
             LOp::Not(a) => self.emit(ops, &[a], false, false, r, 0x19, 3, None),
             LOp::WShl(k, a) => self.emit(ops, &[a], false, false, r, 0x1b, 3, Some(U256::from(k))),
             // The amount of a shift on top of the word it shifts.
@@ -1267,13 +1286,10 @@ impl<'a> Builder<'a> {
                 self.emit(ops, &[value, effect], false, false, r, 0x50, 2, None);
             }
             LOp::MemCopy(src, bytes, dst) => {
-                // Share a transfer across multiple moves in a relocating
-                // frame. Leave single sites inline, including snapshots.
-                let share = !self.objects && self.low.ops.iter().any(|op| matches!(op, LOp::After(..)))
-                    && self.low.ops.iter().filter(|op| matches!(op, LOp::MemCopy(..))).nth(1).is_some();
-                let (code, cost) = if share { (&CALL_COPY[..], 181) } else { (&COPY_WORDS[..], 145) };
-                self.emit(ops, &[dst, src, bytes], false, false, r, 0, cost, None);
-                ops.last_mut().unwrap().tail = code.to_vec();
+                // bytes :: src :: dst → dst :: src :: bytes :: dst.
+                // Charge the variable word component at the actual copy PC.
+                self.emit(ops, &[dst, src, bytes], false, false, r, 0, 9, None);
+                ops.last_mut().unwrap().tail = vec![0x90, 0x82, 0x5e];
             }
             LOp::CdCopy(off, len, base) => {
                 self.emit(ops, &[len, off, base], false, false, None, 0x37, 3, None);
@@ -1289,7 +1305,7 @@ impl<'a> Builder<'a> {
             LOp::Neg(_) | LOp::Shr(..) | LOp::Eq(..) | LOp::Lt(..) | LOp::IsZero(_) | LOp::And(..) | LOp::Pick(..) => true,
             LOp::Read(_) | LOp::Size | LOp::Value | LOp::Hash(..) | LOp::HashAt(_) => true,
             LOp::WAdd(..) | LOp::WSub(..) | LOp::WMul(..) | LOp::WDiv(..) | LOp::WMod(..) => true,
-            LOp::Or(..) | LOp::Xor(..) | LOp::Not(_) | LOp::WShl(..) | LOp::WAddMod(..) | LOp::WMulMod(..) => true,
+            LOp::Or(..) | LOp::Xor(..) | LOp::Not(_) | LOp::Clz(_) | LOp::WShl(..) | LOp::WAddMod(..) | LOp::WMulMod(..) => true,
             LOp::ShlBy(..) | LOp::ShrBy(..) | LOp::Sar(..) | LOp::SDiv(..) | LOp::SMod(..) | LOp::SLt(..) | LOp::WExp(..) => true,
             LOp::Mod(_) | LOp::Byte(..) | LOp::Rom(..) | LOp::MLoad(_) | LOp::MemCopy(..) | LOp::Slice(..) | LOp::HashPrefix(..) | LOp::HashMem(..) => true,
             _ => false,
@@ -1958,7 +1974,14 @@ fn run_with(ops: &[Op], mut beam: Vec<State>, need: &mut Vec<u32>, p: u32, opt: 
             beam = beam.into_iter().map(|state| evict(state, op, need, &next, opt)).collect();
         }
         let mut best: HashMap<(Vec<u32>, Vec<(u32, u16)>), State> = HashMap::new();
-        let offer = |best: &mut HashMap<(Vec<u32>, Vec<(u32, u16)>), State>, from: &State, stack: Vec<u32>, cost: u32, bytes: Vec<u8>| {
+        let offer = |best: &mut HashMap<(Vec<u32>, Vec<(u32, u16)>), State>, from: &State, stack: Vec<u32>, cost: u32, mut bytes: Vec<u8>| {
+            // In multi-loop shape search an entry shuffle can change the
+            // entire next loop. Preserve beam ordering until emission.
+            let cost = if opt.shapes && opt.deep_entry && opt.array_base == 0 {
+                cost
+            } else {
+                cost - Op::orient(&mut bytes)
+            };
             let key = (stack, from.mem.clone());
             if best.get(&key).is_some_and(|s| s.cost <= cost) {
                 return;
@@ -2389,6 +2412,22 @@ mod tests {
     /// An operation that reads `req`, the deepest first, and leaves nothing.
     fn reads(req: Vec<u32>, imms: Vec<U256>) -> Op {
         Op { req, imms, commutes: false, result: None, tail: Vec::new(), gas: 0, wit: None, places: Vec::new(), more: Vec::new(), call: None }
+    }
+
+    #[test]
+    fn comparisons_absorb_a_swap_but_never_push_data() {
+        for (lt, gt) in [(0x10, 0x11), (0x12, 0x13)] {
+            let mut op = reads(vec![1, 0], vec![]);
+            op.tail = vec![lt];
+            op.gas = 3;
+            let start = State { stack: vec![0, 1], cost: 0, code: None, mem: vec![], top: 0 };
+            let states = run_with(&[op.clone()], vec![start], &mut vec![1, 1], 2, &Options::default(), true).unwrap();
+            assert_eq!(states[0].bytes(), [gt]);
+            assert_eq!(states[0].cost, 3);
+            let mut data = vec![0x61, 0x80, 0x90, lt];
+            assert_eq!(Op::orient(&mut data), 0);
+            assert_eq!(data, [0x61, 0x80, 0x90, lt]);
+        }
     }
 
     #[test]

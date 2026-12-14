@@ -92,11 +92,11 @@ instance : Modulus μ := ⟨by decide, by decide⟩
 theorem modulus_ok : intermediate.modulus = μ := by decide +kernel
 
 /-- Bytecode length in bytes. -/
-def codeLen : Nat := 237
+def codeLen : Nat := 199
 
 /-- The bytecode as one big-endian number. -/
 def codeNat : Nat :=
-  0x600435601f81166040818061003f565b8084038086019060051b8401527fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff015b8061000f578160051b808401848280610059575050610076565b810181830390915b80518282015260200180831415610061575050505b9450945050909181806100be565b8082038481109060051b840181029081516001010290527fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff015b8061008457506044358381109060051b83018102906024350290529383209160051b9020905f5260205260405ff3
+  0x600435601f81166040818061003f565b8084038086019060051b8401527fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff015b8061000f578160051b808401848290825e945094505090918180610098565b8082038481109060051b840181029081516001010290527fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff015b8061005e57506044358381109060051b83018102906024350290529383209160051b9020905f5260205260405ff3
 
 /-- The deployed bytes. Irreducible so that only the kernel ever expands them. -/
 @[irreducible] def code : List Nat := bytesOf codeLen codeNat
@@ -161,9 +161,9 @@ def bodyT1 : Trie Node :=
   (.node (some (.wvar 0)) (.node (some (.wvar 1)) (.node (some (.op .sub [0, 1])) (.node (some (.aset 2 3 6)) .nil .nil) .nil) (.node (some (.num 0x1)) .nil .nil)) (.node (some (.avar 0)) (.node (some (.aget 2 3)) (.node (some (.num 0x0)) .nil .nil) .nil) (.node (some (.op .add [4, 5])) .nil .nil)))
 
 def tableT : Trie (Instr × Nat) :=
-  (.node (some (.push 0x4, 2)) (.node none (.node (some (.push 0x1f, 2)) (.node (some (.push 0x40, 2)) (.node (some (.jumpdest, 1)) (.node none (.node (some (.jumpdest, 1)) (.node (some (.dup 1, 1)) .nil .nil) (.node (some (.dup 1, 1)) .nil .nil)) (.node (some (.swap 1, 1)) .nil .nil)) (.node none (.node (some (.push 0x59, 3)) (.node (some (.dup 5, 1)) .nil .nil) (.node (some (.dup 4, 1)) .nil .nil)) (.node (some (.push 0x61, 3)) .nil .nil))) (.node (some (.push 0x5, 2)) (.node none (.node none (.node (some (.sub, 1)) .nil .nil) (.node (some (.cdload, 1)) .nil .nil)) (.node (some (.mstore, 1)) .nil .nil)) (.node none (.node none .nil (.node (some (.mul, 1)) .nil .nil)) (.node (some (.swap 5, 1)) .nil .nil)))) (.node (some (.push 0x3f, 3)) (.node (some (.dup 1, 1)) (.node none (.node none (.node (some (.jump, 1)) .nil .nil) (.node (some (.jumpi, 1)) .nil .nil)) (.node (some (.mload, 1)) .nil (.node (some (.swap 1, 1)) .nil .nil))) (.node none (.node (some (.pop, 1)) (.node (some (.swap 1, 1)) .nil .nil) (.node (some (.swap 1, 1)) .nil .nil)) (.node (some (.pop, 1)) .nil .nil))) (.node (some (.add, 1)) (.node none (.node (some (.add, 1)) (.node (some (.swap 1, 1)) .nil .nil) (.node (some (.swap 1, 1)) .nil .nil)) (.node (some (.dup 1, 1)) .nil (.node (some (.push 0x0, 1)) .nil .nil))) (.node none (.node (some (.add, 1)) (.node (some (.mstore, 1)) .nil .nil) (.node (some (.dup 4, 1)) .nil .nil)) (.node (some (.pop, 1)) .nil .nil))))) (.node (some (.dup 2, 1)) (.node (some (.dup 2, 1)) (.node (some (.dup 5, 1)) (.node none (.node (some (.push 0xf, 3)) .nil .nil) (.node (some (.jumpdest, 1)) .nil (.node (some (.swap 1, 1)) .nil .nil))) (.node none (.node none (.node (some (.dup 2, 1)) .nil .nil) (.node (some (.dup 2, 1)) .nil .nil)) .nil)) (.node (some (.shl, 1)) (.node none (.node (some (.dup 1, 1)) (.node (some (.dup 2, 1)) .nil .nil) (.node (some (.dup 2, 1)) .nil .nil)) (.node none .nil (.node (some (.push 0x40, 2)) .nil .nil))) (.node none (.node (some (.jumpdest, 1)) (.node (some (.mul, 1)) .nil .nil) (.node (some (.mstore, 1)) .nil .nil)) (.node (some (.swap 5, 1)) .nil .nil)))) (.node none (.node (some (.add, 1)) (.node none (.node (some (.dup 2, 1)) (.node (some (.dup 1, 1)) .nil .nil) (.node (some (.push 0x44, 2)) .nil .nil)) (.node (some (.dup 3, 1)) .nil (.node (some (.mstore, 1)) .nil .nil))) (.node none (.node (some (.push 0x76, 3)) (.node (some (.mload, 1)) .nil .nil) .nil) (.node (some (.pop, 1)) .nil .nil))) (.node (some (.push 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff, 33)) (.node none (.node (some (.dup 3, 1)) .nil .nil) (.node (some (.eq, 1)) .nil .nil)) (.node none (.node (some (.dup 4, 1)) .nil (.node (some (.swap 2, 1)) .nil .nil)) (.node (some (.swap 2, 1)) (.node (some (.add, 1)) .nil .nil) .nil)))))) (.node (some (.cdload, 1)) (.node none (.node none (.node (some (.dup 1, 1)) (.node none (.node (some (.dup 1, 1)) (.node (some (.push 0xbe, 3)) .nil .nil) (.node (some (.push 0x84, 3)) .nil .nil)) (.node (some (.swap 2, 1)) .nil (.node (some (.shl, 1)) .nil .nil))) (.node none (.node none (.node (some (.add, 1)) .nil .nil) (.node (some (.add, 1)) .nil .nil)) .nil)) (.node none (.node none (.node (some (.shl, 1)) (.node (some (.dup 5, 1)) .nil .nil) (.node (some (.dup 4, 1)) .nil .nil)) (.node (some (.push 0x20, 2)) .nil (.node (some (.mstore, 1)) .nil .nil))) (.node none (.node (some (.jump, 1)) (.node (some (.add, 1)) .nil .nil) (.node (some (.swap 1, 1)) .nil .nil)) (.node (some (.pop, 1)) .nil .nil)))) (.node none (.node (some (.dup 7, 1)) (.node none (.node (some (.jumpi, 1)) (.node (some (.jumpdest, 1)) .nil .nil) (.node (some (.pop, 1)) .nil .nil)) (.node (some (.dup 3, 1)) .nil (.node (some (.push 0x0, 1)) .nil .nil))) (.node none (.node (some (.pop, 1)) (.node (some (.dup 2, 1)) .nil .nil) (.node (some (.push 0x24, 2)) .nil .nil)) (.node (some (.pop, 1)) .nil .nil))) (.node (some (.mstore, 1)) (.node none (.node (some (.dup 5, 1)) (.node (some (.push 0x5, 2)) .nil .nil) (.node (some (.push 0x5, 2)) .nil .nil)) (.node (some (.dup 4, 1)) .nil (.node (some (.ret, 1)) .nil .nil))) (.node none (.node (some (.dup 2, 1)) (.node (some (.push 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff, 33)) .nil .nil) (.node (some (.keccak, 1)) .nil .nil)) (.node (some (.swap 1, 1)) .nil .nil))))) (.node (some (.and, 1)) (.node (some (.dup 1, 1)) (.node (some (.sub, 1)) (.node none .nil (.node (some (.dup 1, 1)) .nil (.node (some (.keccak, 1)) .nil .nil))) (.node none (.node (some (.jumpi, 1)) (.node (some (.mul, 1)) .nil .nil) (.node (some (.mul, 1)) .nil .nil)) (.node (some (.jumpi, 1)) .nil .nil))) (.node (some (.dup 5, 1)) (.node none (.node (some (.dup 5, 1)) (.node (some (.lt, 1)) .nil .nil) (.node (some (.lt, 1)) .nil .nil)) (.node (some (.add, 1)) .nil .nil)) (.node none (.node (some (.dup 2, 1)) (.node (some (.swap 1, 1)) .nil .nil) (.node (some (.swap 4, 1)) .nil .nil)) (.node (some (.pop, 1)) .nil .nil)))) (.node (some (.jump, 1)) (.node (some (.swap 1, 1)) (.node none (.node (some (.push 0x5, 2)) (.node (some (.dup 3, 1)) .nil .nil) .nil) (.node (some (.add, 1)) .nil (.node (some (.push 0x20, 2)) .nil .nil))) (.node none (.node none (.node (some (.push 0x1, 2)) .nil .nil) (.node (some (.cdload, 1)) .nil .nil)) (.node (some (.jumpdest, 1)) .nil .nil))) (.node none (.node none (.node (some (.dup 1, 1)) (.node (some (.shl, 1)) .nil .nil) (.node (some (.shl, 1)) .nil .nil)) (.node (some (.iszero, 1)) .nil .nil)) (.node (some (.add, 1)) (.node (some (.sub, 1)) .nil (.node (some (.push 0x5, 2)) .nil .nil)) (.node (some (.dup 2, 1)) (.node (some (.jumpdest, 1)) .nil .nil) .nil)))))))
+  (.node (some (.push 0x4, 2)) (.node none (.node (some (.push 0x1f, 2)) (.node (some (.push 0x40, 2)) (.node (some (.jumpdest, 1)) (.node none (.node (some (.jumpdest, 1)) .nil (.node (some (.mstore, 1)) .nil .nil)) (.node (some (.dup 1, 1)) (.node (some (.push 0x44, 2)) .nil .nil) .nil)) (.node none (.node (some (.dup 3, 1)) .nil .nil) (.node (some (.mload, 1)) .nil .nil))) (.node (some (.push 0x5, 2)) .nil (.node none (.node (some (.swap 2, 1)) (.node (some (.add, 1)) .nil .nil) .nil) (.node none (.node (some (.swap 2, 1)) .nil .nil) .nil)))) (.node (some (.push 0x3f, 3)) (.node (some (.dup 1, 1)) (.node none (.node none .nil (.node (some (.push 0x40, 2)) .nil .nil)) (.node (some (.dup 2, 1)) (.node (some (.dup 2, 1)) .nil .nil) .nil)) (.node none (.node (some (.swap 5, 1)) .nil .nil) (.node (some (.mul, 1)) (.node (some (.mstore, 1)) .nil .nil) .nil))) (.node (some (.add, 1)) (.node none (.node (some (.add, 1)) .nil .nil) (.node (some (.dup 2, 1)) (.node (some (.dup 2, 1)) .nil .nil) .nil)) (.node none .nil (.node none (.node (some (.swap 1, 1)) .nil .nil) .nil))))) (.node (some (.dup 2, 1)) (.node (some (.dup 2, 1)) (.node (some (.dup 5, 1)) (.node none (.node (some (.push 0xf, 3)) .nil .nil) (.node (some (.sub, 1)) (.node (some (.cdload, 1)) .nil .nil) .nil)) (.node none (.node (some (.swap 5, 1)) .nil .nil) (.node none (.node (some (.mul, 1)) .nil .nil) .nil))) (.node (some (.shl, 1)) (.node none (.node (some (.dup 1, 1)) .nil .nil) (.node (some (.dup 5, 1)) (.node (some (.dup 4, 1)) .nil .nil) .nil)) (.node none (.node (some (.dup 1, 1)) (.node (some (.dup 1, 1)) .nil .nil) .nil) .nil))) (.node none (.node (some (.add, 1)) (.node none (.node (some (.dup 2, 1)) .nil (.node (some (.push 0x0, 1)) .nil .nil)) (.node (some (.swap 1, 1)) (.node (some (.swap 1, 1)) .nil .nil) .nil)) (.node none (.node (some (.pop, 1)) .nil .nil) (.node (some (.mstore, 1)) (.node (some (.dup 4, 1)) .nil .nil) .nil))) (.node (some (.push 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff, 33)) (.node none (.node (some (.dup 3, 1)) .nil .nil) (.node (some (.swap 1, 1)) (.node (some (.swap 1, 1)) .nil .nil) .nil)) (.node none (.node (some (.jump, 1)) (.node (some (.jumpi, 1)) .nil .nil) .nil) (.node none (.node (some (.swap 1, 1)) .nil .nil) .nil)))))) (.node (some (.cdload, 1)) (.node none (.node none (.node (some (.dup 1, 1)) (.node none (.node (some (.dup 1, 1)) .nil (.node (some (.push 0x20, 2)) .nil .nil)) (.node (some (.dup 3, 1)) .nil .nil)) (.node none (.node (some (.mcopy, 1)) .nil .nil) (.node (some (.push 0x1, 2)) (.node (some (.cdload, 1)) .nil .nil) .nil))) (.node none (.node none (.node (some (.shl, 1)) .nil .nil) (.node (some (.shl, 1)) (.node (some (.shl, 1)) .nil .nil) .nil)) (.node none (.node (some (.dup 2, 1)) (.node (some (.jumpdest, 1)) .nil .nil) .nil) (.node none (.node (some (.push 0x5, 2)) .nil .nil) .nil)))) (.node none (.node (some (.dup 7, 1)) (.node none (.node (some (.jumpi, 1)) .nil .nil) (.node (some (.lt, 1)) (.node (some (.lt, 1)) .nil .nil) .nil)) (.node none (.node (some (.pop, 1)) .nil .nil) (.node (some (.swap 1, 1)) (.node (some (.swap 4, 1)) .nil .nil) .nil))) (.node (some (.mstore, 1)) (.node none (.node (some (.dup 5, 1)) .nil .nil) (.node (some (.mul, 1)) (.node (some (.mul, 1)) .nil .nil) .nil)) (.node none .nil (.node none (.node (some (.keccak, 1)) .nil .nil) .nil))))) (.node (some (.and, 1)) (.node (some (.dup 1, 1)) (.node (some (.sub, 1)) (.node none (.node none .nil (.node (some (.mstore, 1)) .nil .nil)) (.node (some (.dup 5, 1)) (.node (some (.dup 4, 1)) .nil .nil) .nil)) (.node none (.node (some (.pop, 1)) .nil .nil) (.node (some (.add, 1)) (.node (some (.swap 1, 1)) .nil .nil) .nil))) (.node (some (.dup 5, 1)) (.node none (.node (some (.dup 5, 1)) .nil .nil) (.node (some (.add, 1)) (.node (some (.add, 1)) .nil .nil) .nil)) (.node none (.node (some (.push 0x98, 3)) (.node (some (.push 0x5e, 3)) .nil .nil) .nil) (.node none (.node (some (.shl, 1)) .nil .nil) .nil)))) (.node (some (.jump, 1)) (.node (some (.swap 1, 1)) (.node none (.node (some (.push 0x5, 2)) .nil (.node (some (.ret, 1)) .nil .nil)) (.node (some (.push 0x5, 2)) (.node (some (.push 0x5, 2)) .nil .nil) .nil)) (.node none (.node (some (.swap 1, 1)) .nil .nil) (.node (some (.push 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff, 33)) (.node (some (.keccak, 1)) .nil .nil) .nil))) (.node none (.node none (.node (some (.swap 1, 1)) .nil .nil) (.node (some (.dup 2, 1)) (.node (some (.push 0x24, 2)) .nil .nil) .nil)) (.node (some (.add, 1)) (.node (some (.jumpdest, 1)) (.node (some (.pop, 1)) .nil .nil) .nil) (.node none (.node (some (.push 0x0, 1)) .nil .nil) .nil)))))))
 
-abbrev ctx : Ctx := ⟨graphT, 19, tableT, 237, code, [16, 18]⟩
+abbrev ctx : Ctx := ⟨graphT, 19, tableT, 199, code, [16, 18]⟩
 
 abbrev inside0 : Ctx := ⟨bodyT0, 8, ctx.table, ctx.stop, ctx.code, []⟩
 
@@ -254,29 +254,29 @@ def s23 : CState := ⟨78, [.size 6, .addr 0, .addr 1, .size 6, .lit 0x0, .len 6
 def w24 : List Nat := [
   6]
 
-def s26 : CState := ⟨119, [.addr 1, .size 6, .lit 0x0, .len 6, .addr 0, .any, .any], [⟨.region 1 64, 0, .arr 11, 0⟩, ⟨.region 1 64, 0, .arr 9, 0⟩, ⟨.region 0 64, 0, .arr 6, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
+def s26 : CState := ⟨81, [.addr 1, .size 6, .lit 0x0, .len 6, .addr 0, .any, .any], [⟨.region 1 64, 0, .arr 11, 0⟩, ⟨.region 1 64, 0, .arr 9, 0⟩, ⟨.region 0 64, 0, .arr 6, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
 
-def s28 : CState := ⟨190, [.len 6, .len 6, .addr 1, .len 6, .addr 0, .size 6], [⟨.region 1 64, 0, .arr 11, 0⟩, ⟨.region 1 64, 0, .arr 9, 0⟩, ⟨.region 0 64, 0, .arr 6, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
+def s28 : CState := ⟨152, [.len 6, .len 6, .addr 1, .len 6, .addr 0, .size 6], [⟨.region 1 64, 0, .arr 11, 0⟩, ⟨.region 1 64, 0, .arr 9, 0⟩, ⟨.region 0 64, 0, .arr 6, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
 
 def w29 : List Nat := [
 ]
 
-def s32 : CState := ⟨190, [.is 7, .is 7, .addr 1, .len 6, .addr 0, .size 6], [⟨.region 1 64, 0, .arr 11, 0⟩, ⟨.region 1 64, 0, .arr 9, 0⟩, ⟨.region 0 64, 0, .arr 6, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
+def s32 : CState := ⟨152, [.is 7, .is 7, .addr 1, .len 6, .addr 0, .size 6], [⟨.region 1 64, 0, .arr 11, 0⟩, ⟨.region 1 64, 0, .arr 9, 0⟩, ⟨.region 0 64, 0, .arr 6, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
 
-def s33 : CState := ⟨190, [.exact 1, .is 0, .addr 1, .len 2, .addr 0, .kept 5], [⟨.region 1 64, 0, .arr 2, 0⟩, ⟨.region 0 64, 0, .kept 12, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
+def s33 : CState := ⟨152, [.exact 1, .is 0, .addr 1, .len 2, .addr 0, .kept 5], [⟨.region 1 64, 0, .arr 2, 0⟩, ⟨.region 0 64, 0, .kept 12, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
 
 abbrev inv1 : List Bound := ([.le ⟨[(.ghost 0, 1)], 0⟩ ⟨[(.len 2, 1)], 0⟩, .le ⟨[(.len 2, 1)], 0⟩ ⟨[(.ghost 0, 1)], 0⟩, .le ⟨[(.node 1, 1)], 0⟩ ⟨[(.node 0, 1)], 0⟩] : List Bound)
 
-def s34 : CState := ⟨132, [.pos 1, .is 0, .addr 1, .len 2, .addr 0, .kept 5], [⟨.region 1 64, 0, .arr 2, 0⟩, ⟨.region 0 64, 0, .kept 12, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
+def s34 : CState := ⟨94, [.pos 1, .is 0, .addr 1, .len 2, .addr 0, .kept 5], [⟨.region 1 64, 0, .arr 2, 0⟩, ⟨.region 0 64, 0, .kept 12, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
 
-def s35 : CState := ⟨196, [.lit 0x0, .is 0, .addr 1, .len 2, .addr 0, .kept 5], [⟨.region 1 64, 0, .arr 2, 0⟩, ⟨.region 0 64, 0, .kept 12, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
+def s35 : CState := ⟨158, [.lit 0x0, .is 0, .addr 1, .len 2, .addr 0, .kept 5], [⟨.region 1 64, 0, .arr 2, 0⟩, ⟨.region 0 64, 0, .kept 12, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
 
-def s37 : CState := ⟨190, [.pred 1, .is 0, .addr 1, .len 2, .addr 0, .kept 5], [⟨.region 1 64, 0, .arr 7, 0⟩, ⟨.region 1 64, 0, .arr 2, 0⟩, ⟨.region 0 64, 0, .kept 12, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
+def s37 : CState := ⟨152, [.pred 1, .is 0, .addr 1, .len 2, .addr 0, .kept 5], [⟨.region 1 64, 0, .arr 7, 0⟩, ⟨.region 1 64, 0, .arr 2, 0⟩, ⟨.region 0 64, 0, .kept 12, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
 
 def w38 : List Nat := [
   3, 3, 2, 3, 4, 6, 6, 7]
 
-def s40 : CState := ⟨196, [.lit 0x0, .any, .addr 1, .len 12, .addr 0, .size 6], [⟨.region 1 64, 0, .arr 12, 0⟩, ⟨.region 0 64, 0, .arr 6, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
+def s40 : CState := ⟨158, [.lit 0x0, .any, .addr 1, .len 12, .addr 0, .size 6], [⟨.region 1 64, 0, .arr 12, 0⟩, ⟨.region 0 64, 0, .arr 6, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
 
 abbrev bnd30 : List Bound := bnd9 ++ ([.le ⟨[(.len 11, 1)], 0⟩ ⟨[(.len 12, 1)], 0⟩, .le ⟨[(.len 12, 1)], 0⟩ ⟨[(.len 11, 1)], 0⟩] : List Bound)
 
@@ -317,7 +317,7 @@ theorem new20 : newOk ctx 1 64 9 8 s19 s21 = true := by decide +kernel
 
 theorem seg22 : asegOk μ ctx 8 s21 s23 w24 = true := by decide +kernel
 
-theorem clone25 : decide (Snapshot.run ctx 11 s23 = some s26) = true := by decide +kernel
+theorem clone25 : decide (Snapshot.bulkRun ctx 11 s23 = some s26) = true := by decide +kernel
 
 theorem seg27 : asegOk μ ctx 11 s26 s28 w29 = true := by decide +kernel
 
@@ -354,13 +354,13 @@ theorem run (cd : Call) : Runs cd ctx.code (goal cd) := by
   fseg_to inside0_ok (back_reaches cd ctx.code (goal cd)) seg15 (within_sound inside0_ok given15 known_nil (aenv_turns _ _ σ9 r9) i9) t9 fun _ h15 =>
   go9 _ Held.nil rfl h15 (round_sound inside0_ok round18 known_nil i9))
   step9 _ _ _ (aentry_transfer ctx_ok inside0_ok entry9 (lengthView_ok ctx_ok lens10 h6))
-  (entry_bounds ctx_ok inside0_ok entryB9 known_nil (fun _ h => by cases h) (bounds_nil (ρ := fun _ => 0)) _)
+  (entry_bounds ctx_ok inside0_ok entryB9 known_nil (fun _ h => False.elim (Option.some_ne_none _ (Eq.symm h))) (bounds_nil (ρ := fun _ => 0)) _)
   (fun _ _ _ d9 x9 xI9 =>
   have a9 := aexit_at ctx_ok inside0_ok ((turnedOf_at μ cd bodyAt0 _ _).trans d9) exit9 (lengthView_ok ctx_ok lens10 h6) x9;
   have b9 := bounds_append (bounds_nil (ρ := fun _ => 0)) (exit_bounds ctx_ok inside0_ok ((turnedOf_at μ cd bodyAt0 _ _).trans d9) exitB9 xI9);
   have n20 := new_ok ctx_ok new20 rfl (fun _ => rfl) (cap1 cd) (liveSize_ok ctx_ok inherit20 a9) a9;
   aseg_to ctx_ok (back_reaches cd ctx.code (goal cd)) seg22 n20 fun _ h22 =>
-  Snapshot.copy_to ctx_ok (back_reaches cd ctx.code (goal cd)) (of_decide_eq_true clone25) h22 fun _ h25 =>
+  Snapshot.bulk_to ctx_ok (back_reaches cd ctx.code (goal cd)) (of_decide_eq_true clone25) h22 fun _ h25 =>
   aseg_to ctx_ok (back_reaches cd ctx.code (goal cd)) seg27 h25 fun _ h27 =>
   floop_leaves (Lb := loopsBelow μ cd lowBodies 1) (B := lowB1) (X := fun _ => True) inside1_ok (back_reaches cd ctx.code (goal cd))
   (reqs := []) rfl rfl fork30
@@ -368,7 +368,7 @@ theorem run (cd : Call) : Runs cd ctx.code (goal cd) := by
   aseg_to inside1_ok (back_reaches cd ctx.code (goal cd)) seg36 t30 fun _ h36 =>
   go30 _ Held.nil rfl h36 (round_sound inside1_ok round39 known_nil i30))
   step30 _ _ _ (aentry_transfer ctx_ok inside1_ok entry30 (lengthView_ok ctx_ok lens31 h27))
-  (entry_bounds ctx_ok inside1_ok entryB30 known_nil (fun _ h => by cases h) b9 _)
+  (entry_bounds ctx_ok inside1_ok entryB30 known_nil (fun _ h => False.elim (Option.some_ne_none _ (Eq.symm h))) b9 _)
   (fun _ _ _ d30 x30 xI30 =>
   have a30 := aexit_at ctx_ok inside1_ok ((turnedOf_at μ cd bodyAt1 _ _).trans d30) exit30 (lengthView_ok ctx_ok lens31 h27) x30;
   have b30 := bounds_append b9 (exit_bounds ctx_ok inside1_ok ((turnedOf_at μ cd bodyAt1 _ _).trans d30) exitB30 xI30);

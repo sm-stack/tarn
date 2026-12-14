@@ -69,6 +69,9 @@ def weq (a b : Nat) : Nat := if a = b then 1 else 0
 /-- 1 where `a` is zero, else 0. -/
 def wiszero (a : Nat) : Nat := if a = 0 then 1 else 0
 
+/-- Leading zero bits in the low 256 bits, including 256 for zero. -/
+def wclz (a : Nat) : Nat := clzW a
+
 def wand (a b : Nat) : Nat := Nat.land a b
 
 def wor (a b : Nat) : Nat := Nat.lor a b

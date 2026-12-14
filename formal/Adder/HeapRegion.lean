@@ -715,22 +715,22 @@ variable {μ : Nat} {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx
 /-- Materialize a conditional descriptor before joining the branches.
     The copy size can come from a third array, provided all three
     capacities agree. Check the actual source against the path facts. -/
-def materialize (c : Ctx) (K : List (Nat × Bool)) (entry r i j k : Nat) (s : CState) : Option CState :=
+def materialize (c : Ctx) (K : List (Nat × Bool)) (r i j k : Nat) (s : CState) : Option CState :=
   match s.tags with
   | .size x :: ts :: td :: rest =>
     match regionAt i s.mem 0, regionAt j s.mem 0 with
     | some (_, .arr u), some (lo, .arr _) =>
-      if sharedCopy c s.pc entry && holdsLen c s.mem k x &&
+      if Snapshot.bulkCheck c s.pc && holdsLen c s.mem k x &&
           decide (i < j ∧ baseOf s.mem ts = some i ∧ baseOf s.mem td = some j ∧
             aunder c K c.nodes u = aunder c K c.nodes r) then
-        some ⟨s.pc+8,td::rest,⟨.region j lo,0,.arr r,0⟩::s.mem⟩
+        some ⟨s.pc+3,td::rest,⟨.region j lo,0,.arr r,0⟩::s.mem⟩
       else none
     | _, _ => none
   | _ => none
 
 theorem materialize_to [Modulus μ] {Q : Machine → Prop} (hc : CtxOk g c) (hq : Back cd c.code Q)
-    {K : List (Nat × Bool)} {s t : CState} {m : Machine} {r entry i j k : Nat}
-    (ok : materialize c K entry r i j k s = some t)
+    {K : List (Nat × Bool)} {s t : CState} {m : Machine} {r i j k : Nat}
+    (ok : materialize c K r i j k s = some t)
     (choice : Known μ cd L env g K)
     (cap : env.cap i = env.cap j) (len : env.cap k = env.cap i)
     (st : AState μ cd L env g s m) (cont : ∀ m', AState μ cd L env g t m' → Q m') : Q m := by
@@ -764,16 +764,16 @@ theorem materialize_to [Modulus μ] {Q : Machine → Prop} (hc : CtxOk g c) (hq 
   have bd := baseOf_sound hr hdst hj
   clear hsize
   subst bytes src dst
-  refine sharedBack hc hq program (env.cap i) _ _ _ _ hs (cap.symm ▸ fj.fitsW) ?_
-  let mem' := move (env.cap i) (env.base i) (env.base j) mem
+  refine Snapshot.bulkBack hc hq program (env.cap i) _ _ _ _ ?_
+  let mem' := bulk (env.cap i) (env.base i) (env.base j) mem
   have hr' := region_stored (mem' := mem') hm hr fj
-    (fun a h => congrArg (· % 256) (outside _ _ _ _ (Or.inl (Nat.lt_of_lt_of_le h fj.lo_le))))
-    (fun a _ h => outside _ _ _ _ (by rwa [cap]))
+    (fun a h => congrArg (· % 256) (bulk_outside _ _ _ _ (Or.inl (Nat.lt_of_lt_of_le h fj.lo_le))))
+    (fun a _ h => bulk_outside _ _ _ _ (by rwa [cap]))
     (show (aden μ cd L env g r).length = env.cap j by rw [result,size,cap])
     (fun a h => by
       rw [← cap] at h
       rw [result, ← read a h, ← Snapshot.readNth mem' _ _ _ h, ← Snapshot.readNth mem _ _ _ h,
-        copied _ _ _ _ (Or.inr (base_apart fi.adj lt))])
+        bulk_copied _ _ _ _])
   exact cont _ ⟨⟨rfl,⟨hdst,hrest⟩,hr'.1⟩,hr'.2⟩
 
 /-- A zero-capacity payload and the following cursor have the same

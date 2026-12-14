@@ -91,13 +91,33 @@ def runWith (trace : Ctx → Nat → Bool) (width : Nat) (c : Ctx) (r : Nat) (s 
     | _, _, _ => none
   | _, _ => none
 
+/-- Preserve dst under the three MCOPY operands, including for length zero. -/
+def bulkCheck (c : Ctx) (p : Nat) : Bool :=
+  decide (Rom.trace c [.swap 1,.dup 3,.mcopy] p = some (p+3))
+
+theorem bulkBack (hc : CtxOk g c) (hq : Back cd c.code Q) {p : Nat} (ok : bulkCheck c p = true)
+    (n src dst : Nat) (s : List Nat) (m : Nat → Nat)
+    (k : Q ⟨p+3,dst::s,WordCopy.bulk n src dst m⟩) :
+    Q ⟨p,32*n::src::dst::s,m⟩ := by
+  have blk : Rom.Block cd c.code [.swap 1,.dup 3,.mcopy] (32*n::src::dst::s) m
+      (dst::s) (WordCopy.bulk n src dst m) :=
+    .cons (t := src::32*n::dst::s) (n := m) (fun _ _ => rfl) <|
+    .cons (t := dst::src::32*n::dst::s) (n := m) (fun _ _ => rfl) <|
+    .cons (fun _ _ => rfl) .nil
+  exact blk.back hc hq (of_decide_eq_true ok) k
+
+def bulkRun := runWith bulkCheck 3
+
 def run := runWith check 41
 
 /-- Both encodings have to establish the exact return PC, memory and stack. -/
-theorem copyWith {trace : Ctx → Nat → Bool} {width : Nat}
+theorem copyWith {move : Nat → Nat → Nat → (Nat → Nat) → Nat → Nat}
+    (outside : ∀ n src dst m {k}, k < dst ∨ dst + 32*n ≤ k → move n src dst m k = m k)
+    (copied : ∀ n src dst m, src + 32*n ≤ dst → readWords (move n src dst m) dst n = readWords m src n)
+    {trace : Ctx → Nat → Bool} {width : Nat}
     (execute : ∀ {p}, trace c p = true → ∀ (n src dst : Nat) (s : List Nat) (m : Nat → Nat),
       src + 32*n < W → dst + 32*n < W →
-      Q ⟨p+width,dst::s,WordCopy.move n src dst m⟩ → Q ⟨p,32*n::src::dst::s,m⟩)
+      Q ⟨p+width,dst::s,move n src dst m⟩ → Q ⟨p,32*n::src::dst::s,m⟩)
     {L : Loops} {env : Env} {s t : CState} {m : Machine} {r : Nat}
     (hc : CtxOk g c) (ok : runWith trace width c r s = some t)
     (st : AState μ cd L env g s m) (k : ∀ m', AState μ cd L env g t m' → Q m') : Q m := by
@@ -138,21 +158,27 @@ theorem copyWith {trace : Ctx → Nat → Bool} {width : Nat}
   clear hsize
   subst bytes src dst
   refine execute program (env.cap i) _ _ _ _ hs (cap.symm ▸ fj.fitsW) ?_
-  let mem' := WordCopy.move (env.cap i) (env.base i) (env.base j) mem
+  let mem' := move (env.cap i) (env.base i) (env.base j) mem
   have hr' := region_stored (mem' := mem') hm hr fj
-    (fun a h => congrArg (· % 256) (WordCopy.outside _ _ _ _ (Or.inl (Nat.lt_of_lt_of_le h fj.lo_le))))
-    (fun a _ h => WordCopy.outside _ _ _ _ (by rwa [cap]))
+    (fun a h => congrArg (· % 256) (outside _ _ _ _ (Or.inl (Nat.lt_of_lt_of_le h fj.lo_le))))
+    (fun a _ h => outside _ _ _ _ (by rwa [cap]))
     (show (aden μ cd L env g r).length = env.cap j by rw [result,size,cap])
     (fun a h => by
       rw [← cap] at h
       rw [result, ← read a h, ← readNth mem' _ _ _ h, ← readNth mem _ _ _ h,
-        WordCopy.copied _ _ _ _ (Or.inr (base_apart fi.adj lt))])
+        copied _ _ _ _ (base_apart fi.adj lt)])
   exact k _ ⟨⟨rfl,⟨hdst,hrest⟩,hr'.1⟩,hr'.2⟩
 
 theorem copy_to {L : Loops} {env : Env} {s t : CState} {m : Machine} {r : Nat}
     (hc : CtxOk g c) (hq : Back cd c.code Q) (ok : run c r s = some t)
     (st : AState μ cd L env g s m) (k : ∀ m', AState μ cd L env g t m' → Q m') : Q m :=
-  copyWith (trace := check) (width := 41) (back hc hq) hc ok st k
+  copyWith WordCopy.outside (fun _ _ _ _ h => WordCopy.copied _ _ _ _ (.inr h)) (trace := check) (width := 41) (back hc hq) hc ok st k
+
+theorem bulk_to {L : Loops} {env : Env} {s t : CState} {m : Machine} {r : Nat}
+    (hc : CtxOk g c) (hq : Back cd c.code Q) (ok : bulkRun c r s = some t)
+    (st : AState μ cd L env g s m) (k : ∀ m', AState μ cd L env g t m' → Q m') : Q m :=
+  copyWith WordCopy.bulk_outside (fun _ _ _ _ _ => WordCopy.bulk_copied ..)
+    (trace := bulkCheck) (width := 3) (fun h n a b s m _ _ => bulkBack hc hq h n a b s m) hc ok st k
 
 end Adder.Kernel.Snapshot
 /-- info: 'Adder.Kernel.Snapshot.copy_to' depends on axioms: [propext, Quot.sound] -/

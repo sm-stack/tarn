@@ -20,7 +20,7 @@ fn movable(op: &Op, reads: bool) -> bool {
         && op.call.is_none()
         && op.more.is_empty()
         && op.places.iter().all(Option::is_none)
-        && (matches!(&op.tail[..], [0x01..=0x0b | 0x10..=0x1d | 0x34..=0x36])
+        && (matches!(&op.tail[..], [0x01..=0x0b | 0x10..=0x1e | 0x34..=0x36])
             || reads && (read(op) || matches!(&op.tail[..], [0x5f] | [0x60, _] | [0x61, _, _])))
 }
 
