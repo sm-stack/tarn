@@ -37,6 +37,121 @@ namespace Adder.Kernel
 
 variable {μ : Nat}
 
+/-! ### Refining a branch on a zero test
+
+Only the choice is reversed. Its operand need not be a Boolean. -/
+
+def negatedTest (c : Ctx) (z : Nat) : Option Nat :=
+  match c.node z with
+  | some (.op .iszero [x]) => if x < z then some x else none
+  | _ => none
+
+theorem negatedTest_chosen {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx}
+    (hc : CtxOk g c) {z x : Nat} (h : negatedTest c z = some x) {nz : Bool}
+    (hx : Chosen (den μ cd L env g x) nz) : Chosen (den μ cd L env g z) (!nz) := by
+  unfold negatedTest at h
+  split at h <;> try contradiction
+  rename_i a hn
+  split at h <;> try contradiction
+  rename_i ha
+  cases h
+  have e := den_op μ cd L env g (ctx_node hc hn) (⟨ha,trivial⟩ : allBelow z [x])
+  cases nz <;> simp [Chosen] at hx <;> simp [Chosen,e,Op.eval,hx]
+
+def reversedFork (μ : Nat) (c : Ctx) (z : Nat) (s : CState) : Option (CState × CState) :=
+  match negatedTest c z with
+  | some x => (cforkVal μ c x s).map Prod.swap
+  | none => none
+
+def reversedForkOk (μ : Nat) (c : Ctx) (n : Nat) (a : CState) (z : Nat) (t f : CState) (w : List Nat) : Bool :=
+  match crun μ c n a w with
+  | .at s => decide (reversedFork μ c z s = some (t,f))
+  | _ => false
+
+theorem reversedFork_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx}
+    (hc : CtxOk g c) {n z : Nat} {a t f : CState} {w : List Nat}
+    (h : reversedForkOk μ c n a z t f w = true) {m : Machine} (hm : StateOk μ cd L env g a m) {out : Outcome}
+    (kT : Chosen (den μ cd L env g z) true → ∀ m', StateOk μ cd L env g t m' → Reaches cd c.code m' out)
+    (kF : Chosen (den μ cd L env g z) false → ∀ m', StateOk μ cd L env g f m' → Reaches cd c.code m' out) :
+    Reaches cd c.code m out := by
+  unfold reversedForkOk at h
+  split at h <;> try contradiction
+  rename_i s hr
+  unfold reversedFork at h
+  split at h <;> try contradiction
+  rename_i x hx
+  have hf : cforkVal μ c x s = some (f,t) := by
+    cases he : cforkVal μ c x s with
+    | none => simp [he] at h
+    | some pair =>
+      rcases pair with ⟨u,v⟩
+      simp [he] at h
+      rw [h.1,h.2]
+  exact forkVal_sound hc (n := n) (w := w) (x := x) (taken := f) (fall := t)
+    (by simp [forkValOk,hr,hf]) hm
+    (fun e => kF (negatedTest_chosen hc hx e)) (fun e => kT (negatedTest_chosen hc hx e))
+
+/-- Two consecutive zero requirements. The failure continuations
+    retain their source order, even when both would fail. -/
+def bothZero (μ : Nat) (c : Ctx) (x y : Nat) (s : CState) : Option (CState × CState) :=
+  match c.instr s.pc, s.tags, negatedTest c x, negatedTest c y with
+  | some (.or,n), b :: a :: ts, some u, some v =>
+    match c.instr (s.pc+n) with
+    | some (.push d,p) =>
+      match c.instr (s.pc+n+p) with
+      | some (.jumpi,q) =>
+        if exactIs μ c a u = true ∧ exactIs μ c b v = true ∧ c.dest d = true then
+          some (⟨s.pc+n+p+q,ts,s.mem⟩,⟨d,ts,s.mem⟩)
+        else none
+      | _ => none
+    | _ => none
+  | _, _, _, _ => none
+
+theorem bothZero_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx}
+    (hc : CtxOk g c) {x y : Nat} {s t f : CState}
+    (h : decide (bothZero μ c x y s = some (t,f)) = true)
+    {m : Machine} (hm : StateOk μ cd L env g s m) {out : Outcome}
+    (ok : Chosen (den μ cd L env g x) true → Chosen (den μ cd L env g y) true →
+      ∀ m', StateOk μ cd L env g t m' → Reaches cd c.code m' out)
+    (first : Chosen (den μ cd L env g x) false →
+      ∀ m', StateOk μ cd L env g f m' → Reaches cd c.code m' out)
+    (second : Chosen (den μ cd L env g x) true → Chosen (den μ cd L env g y) false →
+      ∀ m', StateOk μ cd L env g f m' → Reaches cd c.code m' out) :
+    Reaches cd c.code m out := by
+  replace h := of_decide_eq_true h
+  unfold bothZero at h
+  split at h <;> try contradiction
+  rename_i n b a ts u v hi ht hx hy
+  split at h <;> try contradiction
+  rename_i d p hp
+  split at h <;> try contradiction
+  rename_i q hq
+  split at h <;> try contradiction
+  rename_i e
+  obtain ⟨ex,ey,hd⟩ := e
+  cases h
+  obtain ⟨pc,hs,mem⟩ := hm
+  rw [ht] at hs
+  obtain ⟨r,sl,hr,hb,hs⟩ := rel_cons hs
+  obtain ⟨l,tl,hl,ha,rest⟩ := rel_cons hs
+  have el := (exactIs_sound hc ha ex).1
+  have er := (exactIs_sound hc hb ey).1
+  refine reaches_next (m' := ⟨s.pc+n, (r ||| l) :: tl, m.mem⟩)
+    (by simp [step,pc,instr_decode hc hi,execI,hr,hl]) ?_
+  refine reaches_next (m' := ⟨s.pc+n+p, d :: (r ||| l) :: tl, m.mem⟩)
+    (by simp [step,instr_decode hc hp,execI]) ?_
+  by_cases hz : r ||| l = 0
+  · obtain ⟨h1,h2⟩ := Nat.or_eq_zero_iff.mp hz
+    exact reaches_next (m' := ⟨s.pc+n+p+q,tl,m.mem⟩) (by simp [step,instr_decode hc hq,execI,hz])
+      (ok (negatedTest_chosen hc hx (nz := false) (el.symm.trans h2))
+        (negatedTest_chosen hc hy (nz := false) (er.symm.trans h1)) _ ⟨rfl,rest,mem⟩)
+  · refine reaches_next (m' := ⟨d,tl,m.mem⟩) (by simp [step,instr_decode hc hq,execI,hz,dest_sound hc hd]) ?_
+    by_cases h0 : l = 0
+    · have hn : r ≠ 0 := fun he => hz (Nat.or_eq_zero_iff.mpr ⟨he,h0⟩)
+      exact second (negatedTest_chosen hc hx (nz := false) (el.symm.trans h0))
+        (negatedTest_chosen hc hy (nz := true) (er ▸ hn)) _ ⟨rfl,rest,mem⟩
+    · exact first (negatedTest_chosen hc hx (nz := true) (el ▸ h0)) _ ⟨rfl,rest,mem⟩
+
 /-! ### A word that stands for a field element -/
 
 /-- Node `x` is some word read as a field element, and the tagged word is exactly that word. -/

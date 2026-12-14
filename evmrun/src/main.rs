@@ -434,7 +434,7 @@ struct Model {
     ways: HashMap<usize, HashMap<usize, i64>>,
     /// By the place of a requirement's JUMPI: the gas up to it and with
     /// it, and of the revert that follows.
-    reverts: HashMap<usize, (i64, i64)>,
+    reverts: HashMap<usize, (i64, i64, bool)>,
     /// The code keeps arrays as long as a call says (`grows`): what a call
     /// pays for memory is then not held to the model's figure.
     grows: bool,
@@ -478,7 +478,7 @@ impl Model {
                 ["hash", at] => drop(hashes.insert(number(at) as usize)),
                 ["copy", at] => drop(copies.insert(number(at) as usize)),
                 ["side", at, taken, other] => drop(sides.insert(number(at) as usize, (number(taken), number(other)))),
-                ["revert", at, upto, tail] => drop(reverts.insert(number(at) as usize, (number(upto), number(tail)))),
+                [mode @ ("revert" | "fail"), at, upto, tail] => drop(reverts.insert(number(at) as usize, (number(upto), number(tail), mode == "fail"))),
                 ["ways", at, ref places @ ..] => {
                     let places = places.iter().map(|place| place.split_once(':').unwrap_or_else(|| panic!("{figures}: {line}")));
                     ways.insert(number(at) as usize, places.map(|(place, less)| (number(place) as usize, number(less))).collect());
@@ -542,9 +542,9 @@ impl Model {
                     None => tally.wrong.push(format!("call {n}: the jump at {pc} goes to {next:?}, a place the model has not")),
                 }
             }
-            if let Some(&(upto, tail)) = self.reverts.get(&pc) {
+            if let Some(&(upto, tail, on_jump)) = self.reverts.get(&pc) {
                 assert_eq!(op, 0x57, "{figures}: offset {pc} is no JUMPI");
-                if !jumped {
+                if jumped == on_jump {
                     failed = Some((pc, spent - beyond + less, upto, tail));
                 }
             }

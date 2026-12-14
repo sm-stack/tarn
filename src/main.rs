@@ -265,7 +265,7 @@ struct Copy {
     shared: Shared,
 }
 
-/// Cheaper over the expected calls and no way through dearer.
+/// Cheaper over the expected calls and no return path dearer.
 fn nowhere_dearer(new: &codegen::Structured, kept: &codegen::Structured, runs: u64) -> bool {
     let price = |b: &codegen::Structured| cost(b.gas, b.linked().len(), runs);
     let no_dearer = |a: &[u32], b: &[u32]| a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x <= y);
@@ -508,7 +508,7 @@ impl Kernel {
                     // that came before it: taken like swaps to any depth,
                     // where no way through is dearer.
                     let another = *at_once || *hinted || jumps;
-                    let better = |kept: &codegen::Structured| match another || opt.hot {
+                    let better = |kept: &codegen::Structured| match another || opt.hot || built.hoisted() {
                         true => nowhere_dearer(&built, kept),
                         false => (price(&built), ways(&built)) < (price(kept), ways(kept)),
                     };
@@ -543,7 +543,7 @@ impl Kernel {
             let better = |new: &codegen::Structured| best.as_ref().is_none_or(|(kept, _)| nowhere_dearer(new, kept));
             match codegen::worked(|| codegen::emit_structured(low, &words.places, &wide, base)).0 {
                 Ok(built) if better(&built) => {
-                    println!("  [{label}, {how}] swaps to any depth: {} B, modelled gas {}, cheaper and no way through dearer: kept", built.linked().len(), built.gas);
+                    println!("  [{label}, {how}] swaps to any depth: {} B, modelled gas {}, cheaper and no return path dearer: kept", built.linked().len(), built.gas);
                     best = Some((built, at));
                 }
                 Ok(built) => println!("  [{label}, {how}] swaps to any depth: {} B, modelled gas {}, not cheaper or dearer some way through", built.linked().len(), built.gas),
@@ -557,7 +557,7 @@ impl Kernel {
             match codegen::stricter(opt, *spent) {
                 Ok(strict) => match codegen::worked(|| codegen::emit_structured(low, &words.places, &strict, base)).0 {
                     Ok(built) if best.as_ref().is_some_and(|(kept, _)| nowhere_dearer(&built, kept)) => {
-                        println!("  [{label}, {how}] no copy of a last read: {} B, modelled gas {}, cheaper and no way through dearer: kept", built.linked().len(), built.gas);
+                        println!("  [{label}, {how}] no copy of a last read: {} B, modelled gas {}, cheaper and no return path dearer: kept", built.linked().len(), built.gas);
                         best.as_mut().expect("a copy").0 = built;
                     }
                     Ok(built) => println!("  [{label}, {how}] no copy of a last read: {} B, modelled gas {}, not cheaper or dearer some way through", built.linked().len(), built.gas),
