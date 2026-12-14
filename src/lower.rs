@@ -129,6 +129,10 @@ pub enum LOp {
     /// copied to an address (third), an array's base; its value is that
     /// base, under a new name.
     CdCopy(u32, u32, u32),
+    /// Select the payload length for a new array region.
+    JoinLen(u32, u32, u32),
+    /// Select the source and copy its payload into the reserved region.
+    JoinCopy(u32, u32, u32, u32, u32),
     /// Bytes from one array region to a disjoint destination, leaving its base.
     MemCopy(u32, u32, u32),
     Reserve(u32, u32),
@@ -173,7 +177,8 @@ impl LOp {
             LOp::HashOf(parts) => parts.words().into_iter().map(|word| (word, true)).collect(),
             LOp::HashPair(parts, _, place) => parts.words().into_iter().chain(place).map(|word| (word, true)).collect(),
             LOp::Hash(count, words) => hashed(count, &words).iter().map(|&word| (word, true)).collect(),
-            LOp::Sel(c, x, y) => vec![(c, true), (x, true), (y, true)],
+            LOp::JoinCopy(c, x, y, n, d) => [c, x, y, n, d].map(|a| (a, true)).to_vec(),
+            LOp::JoinLen(c, x, y) | LOp::Sel(c, x, y) => vec![(c, true), (x, true), (y, true)],
             LOp::HashAt(all) => all.iter().map(|&word| (word, true)).collect(),
             LOp::Forward(a, _) | LOp::Rom(_, a, ..) | LOp::MLoad(a) => vec![(a, true)],
             LOp::MStore(a, v, base) => vec![(a, true), (v, true), (base, true)],
@@ -255,6 +260,8 @@ impl LOp {
             LOp::Fill(..) => LOp::Fill(to[0], to[1], to[2]),
             LOp::Forward(_, id) => LOp::Forward(to[0], id),
             LOp::After(..) => LOp::After(to[0], to[1]),
+            LOp::JoinLen(..) => LOp::JoinLen(to[0], to[1], to[2]),
+            LOp::JoinCopy(..) => LOp::JoinCopy(to[0], to[1], to[2], to[3], to[4]),
             LOp::MemCopy(..) => LOp::MemCopy(to[0], to[1], to[2]),
             LOp::CdCopy(..) => LOp::CdCopy(to[0], to[1], to[2]),
             LOp::HashAt(_) => {
@@ -385,6 +392,8 @@ fn model_cost(op: &LOp) -> u64 {
         LOp::Forward(..) => 1,
         LOp::Rom(_, _, test, _) => 39 + if *test { 25 } else { 0 },
         LOp::MLoad(_) | LOp::MStore(..) | LOp::Base(None) => 3,
+        LOp::JoinLen(..) => 23,
+        LOp::JoinCopy(..) => 29,
         // And 3 a word, which the call gives.
         LOp::PackLow(..) | LOp::Reserve(..) | LOp::Fill(..) | LOp::After(..) | LOp::MemCopy(..) => 3,
         LOp::CdCopy(..) => 3,
@@ -671,6 +680,8 @@ fn lower_graph(
             FNode::Fill(a, b, v) => (LOp::Fill(a, b, v), U256::MAX, true),
             FNode::Forward(a, id) => (LOp::Forward(a, id), U256::MAX, true),
             FNode::After(a, b) => (LOp::After(a, b), U256::MAX, true),
+            FNode::JoinLen(c, x, y, _) => (LOp::JoinLen(c, x, y), U256::MAX, true),
+            FNode::JoinCopy(c, x, y, n, d) => (LOp::JoinCopy(c, x, y, n, d), U256::MAX, true),
             FNode::MemCopy(off, len, base) => (LOp::MemCopy(off, len, base), U256::MAX, true),
             FNode::CdCopy(off, len, base) => (LOp::CdCopy(off, len, base), U256::MAX, true),
             FNode::ALit(_) | FNode::ANew(..) | FNode::ASet(..) | FNode::AIte(..) | FNode::AVar(_) | FNode::AGet(..) | FNode::ALen(_) | FNode::HashData(..) | FNode::HashArr(..) | FNode::ALoop(..) | FNode::ACopy(..) => {

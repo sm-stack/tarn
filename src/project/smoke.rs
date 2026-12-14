@@ -475,6 +475,7 @@ revert = ""
         let main = dir.join("src/Main.lean");
         fs::write(&main, source).unwrap();
         let run = |args: &[&str]| adder(&dir, args, true);
+        run(&["check"]);
         let log = run(&["test"]);
         assert!(!dir.join(".adder/out/bundle.json").exists());
         let lake = fs::read_to_string(dir.join(".adder/lakefile.toml")).unwrap();
@@ -1269,6 +1270,9 @@ returns = [7]
             _ => {}
         }
         fs::write(&manifest, &cases).unwrap();
+        if name == "starter" {
+            run(&["check"]);
+        }
         run(&["build", "--fast"]);
         let expected = if name == "field" {
             "500 runs"
@@ -1703,6 +1707,7 @@ fn frontend_control_cursor() {
             env!("CARGO_MANIFEST_DIR")
         );
         fs::write(dir.join("Adder.toml"), manifest).unwrap();
+        adder(dir, &["check"], true);
         adder(dir, &["build"], true);
         let log = adder(dir, &["test", "--fuzz", "64"], true);
         assert!(log.contains("PASS") && log.contains("64 passed · Lean vs revm"));
@@ -1874,4 +1879,126 @@ revert = ""
             assert_eq!(out.gas, 62);
         }
     }
+}
+
+#[test]
+#[ignore = "requires Lake and the pinned Lean toolchain"]
+fn reader_check_and_array_join() {
+    let _guard = LAKE.lock().unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    fs::create_dir(dir.join("src")).unwrap();
+    let main = dir.join("src/Main.lean");
+    fs::write(
+        dir.join("Adder.toml"),
+        format!(
+            r#"name = "join"
+adder_path = "{}"
+[[test]]
+name = "short"
+selector = "00000000"
+args = [0,33,44]
+returns = [2,33,55,0]
+[[test]]
+name = "long"
+selector = "00000000"
+args = [1,33,44]
+returns = [3,0,55,44]
+"#,
+            env!("CARGO_MANIFEST_DIR")
+        ),
+    )
+    .unwrap();
+    fs::write(dir.join("src/Field.lean"), "import Adder.Prelude\n\ndef broken (x : Nat) : Nat :=\n  x + 1\n\ndef middle (x : Nat) := broken x\n").unwrap();
+    fs::write(&main, "import Field\nopen Adder\ndef contract (x : Nat) : May (List Nat) := do\n  return [middle x]\n").unwrap();
+    for args in [&["check"][..], &["build", "--fast"]] {
+        let error = adder(dir, args, false);
+        assert!(!error.contains("LEAN_PATH="), "{error}");
+        for part in [
+            "contract → middle → broken",
+            "src/Field.lean:3:4",
+            "src/Field.lean:4:4 in broken",
+            "wadd",
+        ] {
+            assert!(error.contains(part), "{error}");
+        }
+    }
+    fs::write(
+        &main,
+        r#"import Adder.Prelude
+open Adder.Prelude
+def contract (cd : Call) : May (List Word) := do
+  let a := zeros 3
+  let n := a[arg0 cd]
+  let b := zeros n
+  return [b[0]]
+"#,
+    )
+    .unwrap();
+    let error = adder(dir, &["check"], false);
+    assert!(
+        !error.contains(".adder/src/") && !error.contains("LEAN_PATH="),
+        "{error}"
+    );
+    for part in [
+        "src/Main.lean:6:11 in contract",
+        "zeros n",
+        "require! n < 4096",
+    ] {
+        assert!(error.contains(part), "{error}");
+    }
+    fs::write(
+        &main,
+        r#"import Adder.Prelude
+open Adder.Prelude
+
+def contract (cd : Call) : May (List Word) := do
+  let a := (zeros 3).set! 2 (argWord cd 2)
+  let b := (zeros 2).set! 0 (arg1 cd)
+  let c := if arg0 cd != 0 then a else b
+  let d := c.set! 1 55
+  return [d.size, d[0]!, d[1]!, d[2]!]
+"#,
+    )
+    .unwrap();
+    for _ in 0..2 {
+        assert!(adder(dir, &["check"], true).contains("Checked join"));
+        for file in [
+            "out",
+            "DryRun.graph",
+            "Export.graph",
+            "Artifact.lean",
+            "Statements.lean",
+        ] {
+            assert!(!dir.join(".adder").join(file).exists(), "{file}");
+        }
+    }
+    adder(dir, &["build"], true);
+    // `test` fuzzes the fast layout. Exercise the optimized bytes we
+    // actually audit on both sides, including the short out-of-bounds read.
+    let runtime = fs::read_to_string(dir.join(".adder/out/join.hex")).unwrap();
+    let code = evmrun::from_hex(&runtime);
+    let world = evmrun::World::new(&code);
+    for (flag, len, first, last, gas) in [(0, 2, 33, 0, 518), (1, 3, 0, 44, 527)] {
+        let input = format!("00000000{flag:064x}{:064x}{:064x}", 33, 44);
+        let out = world.call(&evmrun::from_hex(&input));
+        let expected = format!("{len:064x}{first:064x}{:064x}{last:064x}", 55);
+        assert!(out.error.is_none() && !out.reverted);
+        assert_eq!(out.output, evmrun::from_hex(&expected));
+        assert_eq!((out.gas, code.len()), (gas, 175));
+    }
+    let log = adder(dir, &["test", "--fuzz", "64"], true);
+    assert!(log.contains("64 passed · Lean vs revm"));
+    assert!(adder(dir, &["verify"], true).contains("∀ cd, Adder.Runs cd Verified.code"));
+    let proof = fs::read_to_string(dir.join(".adder/Artifact.lean")).unwrap();
+    for rule in [
+        "ArrayJoin.count_to",
+        "WordCopy.open_checked",
+        "ArrayJoin.copy_to",
+    ] {
+        assert!(proof.contains(rule), "{rule}");
+    }
+    assert!(adder(dir, &["audit"], true)
+        .contains("Axioms [propext, Quot.sound] · 2 tamper checks passed · kernel replay passed"));
+    assert!(adder(dir, &["audit", "0xfe"], false).contains("mismatch"));
 }

@@ -51,15 +51,23 @@ partial def writeSpans (entry : Name) (offset : Nat) (file : String) : CommandEl
     let rec visit (scope : String) (s : Syntax) : IO Unit := do
       let some p := s.getPos? | return
       let line := (map.toPosition p).line
+      -- Keep the original line-only rows for profiles. Diagnostic
+      -- occurrences additionally identify the declaration and column.
+      let site (op : String) (pos := p) := do
+        let at_ := map.toPosition pos
+        rows.modify (·.push s!"{scope} site.{op} {path}:{at_.line - skip}:{at_.column} {f}\n")
       let nested := s!"{scope}@{p.byteIdx}"
       if s.isOfKind ``Parser.Term.doFor then
+        site "loop"
         record scope "loop" line nested
         for a in s.getArgs do visit nested a
         return
       for a in s.getArgs do visit scope a
       if s.isOfKind `«term__[_]_!» || s.isOfKind ``Prelude.arrayRead then record scope "aget" line
       if s.isOfKind ``Prelude.arrayWrite then record scope "aset" line
-      if s.isOfKind ``Prelude.zeroArray then record scope "anew" line
+      if s.isOfKind ``Prelude.zeroArray then
+        site "anew"
+        record scope "anew" line
       if s.getNumArgs > 0 && ["dispatch!", "dispatchMay!"].contains s[0].getAtomVal then
         for item in s.getArgs do
           for route in item.getArgs do
@@ -77,17 +85,21 @@ partial def writeSpans (entry : Name) (offset : Nat) (file : String) : CommandEl
         let name := s[0].getId
         if s[0].isIdent then
           if let some c := resolve name then record scope "apply" line c.toString
-        if name == `Array.replicate then record scope "anew" line
+        if name == `Array.replicate then
+          site "anew"
+          record scope "anew" line
         if let .str _ "set!" := name then record scope "aset" line
       if s.getNumArgs > 0 && s[0].getAtomVal == "Array.fill" then
+        site "anew"
         record scope "anew" line
+        site "loop"
         record scope "loop" line nested
         record nested "aset" line
       if s.getNumArgs == 3 then
         match s[1].getAtomVal with
-        | "+" => record scope "wadd" line
-        | "-" => record scope "wsub" line
-        | "*" => record scope "wmul" line
+        | "+" => site "wadd" (s[1].getPos?.getD p); record scope "wadd" line
+        | "-" => site "wsub" (s[1].getPos?.getD p); record scope "wsub" line
+        | "*" => site "wmul" (s[1].getPos?.getD p); record scope "wmul" line
         | "/" => record scope "wdiv" line
         | "%" => record scope "wmod" line
         | "<" | ">" | "<=" | ">=" => record scope "lt" line
@@ -95,6 +107,8 @@ partial def writeSpans (entry : Name) (offset : Nat) (file : String) : CommandEl
         | _ => pure ()
       if s.isOfKind ``Parser.Term.doReturn then record scope "return" line
     let start := r.range.pos
+    let decl := r.selectionRange.pos
+    rows.modify (·.push s!"{f} site.def {path}:{decl.line - skip}:{decl.column} {f}\n")
     record f.toString "def" start.line (if Read.plainFn.hasTag env f then "frame" else "-")
     let (s, _, _) := Parser.parseCommand ctx {env, options := ← getOptions}
       {pos := map.ofPosition start} {}

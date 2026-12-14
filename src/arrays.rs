@@ -142,6 +142,15 @@ fn taken(body: &Body) -> usize {
     named.max().unwrap_or(0).max(body.anext.len())
 }
 
+/// A conditional in-place store and a copy-on-write snapshot already
+/// have a destination. Other choices need a fresh header and payload.
+fn materializes(g: &FGraph, c: u32, x: u32, y: u32) -> bool {
+    x != y && !matches!(g.nodes[x as usize], FNode::ASet(a, ..) if a == y)
+        && !matches!(g.nodes[y as usize], FNode::ASet(a, ..) if a == x)
+        && !(g.nodes[c as usize] == FNode::Num(U256::ONE)
+            && matches!(g.nodes[y as usize], FNode::ANew(n, _) if g.nodes[n as usize] == FNode::ALen(x)))
+}
+
 /// The parameter whose place each array node of a body has, where it has
 /// one's; and which parameters the body may write. `below` is the same of
 /// the bodies before it, which it may name.
@@ -163,8 +172,8 @@ fn used(body: &Body, below: &[Use]) -> Use {
             FNode::AGet(a, _) | FNode::HashArr(a, ..) => {
                 if let Some(j) = root[a as usize] { reads[j as usize] = true; }
             }
-            FNode::AIte(_, x, y) => {
-                if root[x as usize] == root[y as usize] {
+            FNode::AIte(c, x, y) => {
+                if !materializes(g, c, x, y) && root[x as usize] == root[y as usize] {
                     root[id] = root[x as usize];
                 } else {
                     choice_allocates = true;
@@ -938,7 +947,8 @@ pub(crate) fn flatten_with(graph: &FGraph, bodies: &[Body], requires: &[(u32, Ve
     }
     // Only bodies that use the tail of memory (directly or through a
     // callee) need another invariant argument after the array lengths.
-    let dynamic = graph.loops.iter().any(|l| uses[l.body as usize].heap)
+    let dynamic = graph.nodes.iter().any(|node| matches!(*node, FNode::AIte(c, x, y) if materializes(graph, c, x, y)))
+        || graph.loops.iter().any(|l| uses[l.body as usize].heap)
         || graph.nodes.iter().any(|node| matches!(*node, FNode::ANew(_, v) if graph.nodes[v as usize] != FNode::Num(U256::ZERO)));
     let remote: std::collections::BTreeSet<_> = std::iter::once(graph).chain(bodies.iter().map(|b| &b.graph))
         .flat_map(|g| &g.loops).filter(|l| options.satellites && l.count.is_none()).map(|l| l.body as usize).collect();
@@ -1174,20 +1184,27 @@ pub(crate) fn flatten_with(graph: &FGraph, bodies: &[Body], requires: &[(u32, Ve
                         let test = u.word(FNode::IsZero(u.to[c as usize]));
                         u.gone[a as usize] = true;
                         u.store(a, i, v, Some(test), id as u32)
-                    } else if heap {
+                    } else {
                         u.live(x, "a choice")?;
                         u.live(y, "a choice")?;
-                        let n = u.choice(cuts, c, u.len[x as usize], u.len[y as usize]);
-                        let source = u.choice(cuts, c, u.to[x as usize], u.to[y as usize]);
+                        let cursor =
+                            scratch.ok_or("a conditional store still has other readers")?;
+                        let r = id as u32;
+                        let test = u.to[c as usize];
+                        let n = u.made(
+                            FNode::JoinLen(test, u.len[x as usize], u.len[y as usize], r),
+                            Why::Size(r),
+                        );
                         u.len[id] = n;
                         u.root[id] = Some(arrays + id as u32);
-                        let target = u.word(FNode::Reserve(scratch.unwrap(), n));
-                        let size = u.sized(id as u32);
-                        let result = u.word(FNode::MemCopy(source, size, target));
+                        let target = u.word(FNode::Reserve(cursor, n));
+                        let size = u.sized(r);
+                        let result = u.made(
+                            FNode::JoinCopy(test, u.to[x as usize], u.to[y as usize], size, target),
+                            Why::Copy(r),
+                        );
                         scratch = Some(u.word(FNode::WAdd(result, size)));
                         result
-                    } else {
-                        return Err("a choice of arrays that is not an array with an entry set or as it was is not laid out".into());
                     }
                 }
                 FNode::AGet(a, i) if matches!(g.nodes[a as usize], FNode::ALit(_)) => {
@@ -1509,6 +1526,40 @@ mod tests {
     fn flat(text: &str) -> Result<Flat, String> {
         let parsed = parse(text);
         flatten(&parsed.graph, &parsed.bodies, &parsed.requires)
+    }
+
+    #[test]
+    fn array_choice_reserves_the_selected_length_and_copies_the_selected_source() {
+        for arms in ["aite 0 4 5", "aite 0 5 4"] {
+            let f = flat(&format!(
+                "W 4\nU 0\nU 2\nU 3\nanew 2 1\nanew 3 1\n{arms}\naget 6 1\nO 7\n"
+            ))
+            .unwrap();
+            let nodes = &f.graph.nodes;
+            let (a, b) = if arms.ends_with('5') { (4, 5) } else { (5, 4) };
+            let FNode::JoinCopy(test, x, y, bytes, dst) = nodes[f.to[6] as usize] else {
+                panic!("no copy")
+            };
+            assert_eq!((test, x, y), (f.to[0], f.to[a], f.to[b]));
+            let FNode::Reserve(_, n) = nodes[dst as usize] else {
+                panic!("no reserve")
+            };
+            assert_eq!(
+                nodes[n as usize],
+                FNode::JoinLen(test, f.to[a - 2], f.to[b - 2], 6)
+            );
+            assert_eq!(f.why[0][&bytes], Why::Size(6));
+        }
+    }
+
+    #[test]
+    fn array_choice_preserves_both_modified_payloads() {
+        let f = flat("W 4\nU 0\nU 2\nU 3\nanew 2 1\nanew 3 1\naset 4 1 0\naset 5 2 0\naite 0 6 7\naget 8 1\nO 9\n").unwrap();
+        assert!(
+            matches!(f.graph.nodes[f.to[8] as usize], FNode::JoinCopy(_, x, y, ..)
+            if (x,y) == (f.to[6],f.to[7]))
+        );
+        assert_eq!(f.why[0][&f.to[8]], Why::Copy(8));
     }
 
     #[test]

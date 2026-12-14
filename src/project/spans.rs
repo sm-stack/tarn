@@ -81,6 +81,18 @@ fn trace_rows<'a>(
     found
 }
 
+// A located refusal already has the user file and call path. Keep
+// Lake's full output for unrelated or multiple errors.
+pub(super) fn located_refusal(log: &str) -> Option<String> {
+    let (before, message) = log.split_once(": While reading ")?;
+    let (_, header) = before.split_once("\nerror: ")?;
+    let (message, _) = message.split_once("\nerror: Lean exited")?;
+    if header.contains('\n') || message.contains("\nerror: ") {
+        return None;
+    }
+    Some(format!("While reading {message}"))
+}
+
 // A reader refusal predates the graph. Resolve its occurrence against
 // parsed syntax, following inlined helpers and entering loop bodies.
 pub(super) fn reader_diagnostic(text: &str, entry: &str, log: &str) -> Option<String> {
@@ -105,30 +117,48 @@ pub(super) fn reader_diagnostic(text: &str, entry: &str, log: &str) -> Option<St
         .split_whitespace()
         .map(|s| s.trim_end_matches(".counted"))
         .collect();
-    let root = if scope == "entry" {
+    let unique = matches!(index, "unique" | "local");
+    let root = if index == "unique" {
+        scope
+    } else if scope == "entry" {
         wrapper(text).unwrap_or(entry)
     } else {
         *frames.get(scope.strip_prefix("frame")?.parse::<usize>().ok()?)?
     };
-    let matches = trace_rows(&raw, &frames, root, kind, true);
-    let (line, _) = matches.get(index.parse::<usize>().ok()?)?;
+    let marker = format!("[adder-site {tag}]");
+    let clean = log.replace(&format!(" [adder-frames {names}]"), "");
+    let sites = trace_rows(&raw, &frames, root, &format!("site.{kind}"), true);
+    let site = if unique {
+        let mut local = sites
+            .iter()
+            .copied()
+            .filter(|&(_, decl)| index == "local" || decl == root);
+        local.next().filter(|_| local.next().is_none())
+    } else {
+        sites.get(index.parse::<usize>().ok()?).copied()
+    };
+    let (line, label) = if let Some((pos, decl)) = site {
+        (pos.rsplit_once(':')?.0, format!("{pos} in {decl}"))
+    } else if unique {
+        // Several matches, or a macro with no concrete token. Keep the
+        // declaration range reported by the reader.
+        return Some(clean.replace(&format!("{marker} "), ""));
+    } else {
+        let matches = trace_rows(&raw, &frames, root, kind, true);
+        let Some(&(line, _)) = matches.get(index.parse::<usize>().ok()?) else {
+            return Some(clean.replace(&format!("{marker} "), ""));
+        };
+        (line, line.to_owned())
+    };
     let snippet = line.rsplit_once(':').and_then(|(path, n)| {
         let src = fs::read_to_string(Path::new("..").join(path)).ok()?;
-        Some(
-            src.lines()
-                .nth(n.parse::<usize>().ok()?.checked_sub(1)?)?
-                .trim()
-                .to_owned(),
-        )
+        Some(src.lines().nth(n.parse::<usize>().ok()?.checked_sub(1)?)?.trim().to_owned())
     });
     let at = match snippet {
-        Some(code) => format!("{line} (`{code}`)"),
-        None => line.to_string(),
+        Some(code) => format!("{label} (`{code}`)"),
+        None => label,
     };
-    Some(
-        log.replace(&format!("[adder-site {tag}]"), &format!("{at}:"))
-            .replace(&format!(" [adder-frames {names}]"), ""),
-    )
+    Some(clean.replace(&marker, &format!("{at}:")))
 }
 
 fn locations(module: &str, entry: &str) -> Result<Source> {
@@ -527,6 +557,30 @@ mod tests {
                 format!("{expected}: failed")
             );
         }
+    }
+
+    #[test]
+    fn ambiguous_arithmetic_keeps_the_declaration_location() {
+        let source = "helper site.wadd src/Lib.lean:4:3 helper\nhelper site.wadd src/Lib.lean:5:3 helper\n";
+        let msg = "While reading f → helper at src/Lib.lean:3:4\n[adder-site helper wadd unique] failed";
+        assert_eq!(
+            reader_diagnostic(source, "f", msg).unwrap(),
+            "While reading f → helper at src/Lib.lean:3:4\nfailed"
+        );
+    }
+
+    #[test]
+    fn array_arithmetic_uses_the_single_site_in_an_inlined_helper() {
+        let source = "f apply src/Main.lean:3 helper\nhelper site.wmul src/Lib.lean:5:3 helper\n";
+        let msg = "[adder-site entry wmul local] unbounded Nat arithmetic";
+        assert_eq!(
+            reader_diagnostic(source, "f", msg).unwrap(),
+            "src/Lib.lean:5:3 in helper: unbounded Nat arithmetic"
+        );
+        assert_eq!(
+            reader_diagnostic("", "f", "[adder-site entry anew 0] failed").unwrap(),
+            "failed"
+        );
     }
 
     #[test]

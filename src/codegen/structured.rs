@@ -158,7 +158,7 @@ fn any_op(low: &Lowered, which: &dyn Fn(&LOp) -> bool) -> bool {
 
 /// An operation on an array's memory (`arrays::flatten`).
 fn on_array(op: &LOp) -> bool {
-    matches!(op, LOp::Rom(..) | LOp::MLoad(_) | LOp::MStore(..) | LOp::Base(_) | LOp::Pre(..) | LOp::Slice(..) | LOp::HashPrefix(..) | LOp::HashMem(..) | LOp::Reserve(..) | LOp::Fill(..) | LOp::After(..) | LOp::MemCopy(..) | LOp::PackLow(..) | LOp::CdCopy(..))
+    matches!(op, LOp::Rom(..) | LOp::MLoad(_) | LOp::MStore(..) | LOp::Base(_) | LOp::Pre(..) | LOp::Slice(..) | LOp::HashPrefix(..) | LOp::HashMem(..) | LOp::Reserve(..) | LOp::Fill(..) | LOp::After(..) | LOp::JoinCopy(..) | LOp::MemCopy(..) | LOp::PackLow(..) | LOp::CdCopy(..))
 }
 
 /// The places in `code` of each KECCAK256 whose length and offset are not
@@ -3827,7 +3827,7 @@ pub fn emit_structured(low: &Lowered, places: &Places, opt: &Options, base: usiz
             (_, old) => old,
         }
     };
-    if any_op(low, &|op| matches!(op, LOp::Rom(..) | LOp::MemCopy(..) | LOp::Fill(..) | LOp::PackLow(..))) {
+    if any_op(low, &|op| matches!(op, LOp::Rom(..) | LOp::JoinCopy(..) | LOp::MemCopy(..) | LOp::Fill(..) | LOp::PackLow(..))) {
         let mut placed = low.clone();
         let mut data = Vec::new();
         place_rom(&mut placed, &mut HashMap::new(), &mut data)?;

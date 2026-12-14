@@ -21,9 +21,10 @@ use std::{
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
-const HELP: &str = "Usage: adder init <dir> | build [--fast] [--runs N] | test [--fuzz N] | profile | deploy [--rpc-url URL --broadcast] | verify | export --sol | audit [file|0xHEX] | doctor
+const HELP: &str = "Usage: adder init <dir> | check | build [--fast] [--runs N] | test [--fuzz N] | profile | deploy [--rpc-url URL --broadcast] | verify | export --sol | audit [file|0xHEX] | doctor
   deploy   Verify and run the CREATE2 deployment script in Forge (local simulation)
   doctor   Check tools, pinned Lean version and Adder library
+  check    Elaborate the entry and check the supported subset without generating bytecode or proofs
   audit    Recheck the proof and compare deployed runtime bytes with Verified.code
   init     Create Adder.toml and src/Main.lean
   build    Select the cheapest deployable runtime, or compile quickly with --fast
@@ -58,6 +59,7 @@ struct Project {
 
 #[derive(Clone, Debug, PartialEq)]
 enum ExportPlan {
+    Check,
     Spec,
     Inline(String),
     Refined,
@@ -66,6 +68,7 @@ enum ExportPlan {
 impl ExportPlan {
     fn module(&self) -> &'static str {
         match self {
+            Self::Check => "DryRun",
             Self::Spec => "Export",
             Self::Inline(_) => "Planned",
             Self::Refined => "Refined",
@@ -268,7 +271,7 @@ impl Project {
         }
         let modules = toml::Value::Array(modules);
         let options = format!(
-            r#"leanOptions = {{ maxHeartbeats = {}, maxRecDepth = 65536, weak.adder.kernelSeconds = {} }}"#,
+            r#"leanOptions = {{ maxHeartbeats = {}, maxRecDepth = 65536, weak.adder.kernelSeconds = {}, weak.adder.projectSites = true }}"#,
             self.max_heartbeats.unwrap_or(2_000_000),
             self.kernel_seconds.unwrap_or(30)
         );
@@ -282,6 +285,10 @@ defaultTargets = ["Statements"]
 name = "Sources"
 srcDir = "../src"
 roots = {modules}
+{options}
+
+[[lean_lib]]
+name = "DryRun"
 {options}
 
 [[lean_lib]]
@@ -321,6 +328,13 @@ roots = {roots}
             _ => ("", "pure true"),
         };
         let template = include_str!("project/Export.lean");
+        let check = plan == &ExportPlan::Check;
+        let (reader, output) = template.split_once("-- @OUTPUT@").unwrap();
+        let template = if check {
+            reader.replace("@CHECK@", "set_option adder.checkOnly true")
+        } else {
+            reader.replace("@CHECK@", "") + output
+        };
         let offset = template.lines().position(|l| l == "@MAIN@").unwrap();
         let main = fs::read_to_string("../src/Main.lean")?;
         let src = template
@@ -339,7 +353,10 @@ roots = {roots}
         let file = format!("{module}.lean");
         write_changed(&file, &src)?;
         if let Err(e) = lake(&["build", &format!("+{module}")]) {
-            let mut log = e.to_string();
+            // Lean's file name inside the message may be absolute, while
+            // Lake prints a relative name in the diagnostic header.
+            let absolute = env::current_dir()?.join(&file);
+            let mut log = e.to_string().replace(absolute.to_string_lossy().as_ref(), &file);
             for line in 1..=main.lines().count() {
                 log = log.replace(
                     &format!("{file}:{}:", offset + line),
@@ -348,10 +365,16 @@ roots = {roots}
             }
             if let Ok(source) = fs::read_to_string(format!("{module}.source")) {
                 if let Some(detail) = spans::reader_diagnostic(&source, &self.entry, &log) {
-                    return Err(detail.into());
+                    log = detail;
                 }
             }
+            if let Some(message) = spans::located_refusal(&log) {
+                return Err(message.into());
+            }
             return Err(log.into());
+        }
+        if check {
+            return Ok(module);
         }
         // Lake may have the olean cached even if a generated file was removed.
         if ["graph", "frames", "source"]
@@ -439,9 +462,14 @@ fn execute(args: &[String]) -> Result<()> {
     if cmd == "init" || !rest.is_empty() {
         return Err(HELP.into());
     }
+    let started = std::time::Instant::now();
     let p = Project::open()?;
     let runs = runs.or(p.optimizer_runs).unwrap_or(200);
     match cmd.as_str() {
+        "check" => {
+            p.export(&ExportPlan::Check)?;
+            println!("Checked {} ({:.2?})", p.name, started.elapsed());
+        }
         "build" => {
             p.build(fast, runs, "out")?;
         }

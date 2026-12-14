@@ -42,6 +42,7 @@ import Adder.PackLow
 import Adder.Gen
 import Adder.Precompile
 import Adder.HeapRegion
+import Adder.ArrayJoin
 import Adder.Carried
 import Adder.Select
 import Adder.PrefixHash
@@ -639,11 +640,20 @@ def Job.parked (j : Job) (mem : List Seg) (rename : Nat → Tag → Option Tag) 
     empty literal. Number those headers in graph order with the others. -/
 def heapAllocations (nodes : List Node) : List (Nat × Nat) :=
   let zero := nodes.findIdx? (· == .num 0)
-  (indexed nodes).filterMap fun
+  -- Join reserves are witnessed by an appended zero, length, allocation
+  -- triple. Schedule them at their owner, keeping all source indices stable.
+  let rec suffix : List (Node × Nat) → List (Nat × Nat × Nat)
+    | (.anew n z,w)::(.alen r,i)::(.num 0,j)::tail =>
+      if n == i && z == j && (nodes[r]? matches some (.aite ..)) then
+        (r,w,n)::suffix tail
+      else []
+    | _ => []
+  let joins := suffix (indexed nodes).reverse
+  ((indexed nodes).take (nodes.length - 3*joins.length)).filterMap fun
     | (.anew n _,r) => some (r,n)
     | (.alit [],r) => zero.map (r,·)
-    | (.aite _ a b,_) => do
-      -- Reuse the empty branch as the zero initialization witness.
+    | (.aite _ a b,r) => do
+      if let some (_,w,n) := joins.find? (·.1 == r) then return (w,n)
       let .anew n _ ← nodes[a]? | none
       let .loop .. ← nodes[b]? | none
       return (a,n)
@@ -1871,6 +1881,16 @@ theorem refresh{b} (cd : Call){params} ({envs} : Kernel.Env) (r : Nat) (σ : St)
 "
 
 def heapSmall (j : Job) (v : View) (facts : Facts) (s : CState) (name h : String) (n : Nat) : GenM String := do
+  if let some (.alen r) := v.c.node n then
+    if let some (.aite _ a b) := v.c.node r then
+      let owner := fun x => s.mem.findSome? fun seg => do
+        let .region i _ := seg.place | none
+        guard (holdsLen v.c s.mem i x)
+        return i
+      if let (some x,some y) := (owner a,owner b) then
+        let i ← fresh
+        addCheck s!"joinBound{i}" s!"ArrayJoin.bounded {v.name} {n} {r} {x} {y} {name}"
+        return s!"(ArrayJoin.bounded_ok {v.ok} joinBound{i} {h})"
   if let some parent := v.body then
     if let some (q,k,prop) := v.carried then
       if let some (.op .mul [p,_]) := v.c.node n then
@@ -2000,6 +2020,27 @@ def walk (j : Job) (v : View) (facts : Facts) : Nat → Nat → List Nat → Lis
         let hf := j.withinProof v facts i h
         return ← walk j v facts fuel (n-1) w.tail l.tail t nn s!"h{i}"
           (pre ++ s!"Simplify.forward_to {v.ok} {qT} forward{i} {hf} {h} fun _ h{i} =>\n  ")
+      let joinSite := if j.heap && v.nodes.any (· matches .aite ..) then
+        pluginCut (fun c pc ws => do
+          let r :: _ := ws | none
+          let some (.aite ..) := c.node r | none
+          let _ ← Rom.trace c ArrayJoin.selectCode pc
+          return (r,(Rom.trace c ArrayJoin.copyCode pc).isSome))
+          j.μ v.c ((j.givens v facts.pairs).map (·.1)) (min n 400) 0 s w else none
+      if let some (0,r,copy) := joinSite then
+        let steps := if copy then 9 else 7
+        if steps > n then throw "array selection crosses a plan boundary"
+        let rule := if copy then ArrayJoin.copy else ArrayJoin.count
+        let op := if copy then "copy" else "count"
+        let some t := rule j.μ v.c r s | throw s!"invalid array {op} {r} at {s.pc}: {stateText s}"
+        let i ← fresh
+        let nn ← addState t
+        let claim := fun x => s!"decide (ArrayJoin.{op} μ {v.name} {x} {name} = some {nn})"
+        addCheck s!"join{i}" (claim r)
+        addMutant s!"join{op}" "different array choice" (fun _ => claim (r+1))
+          (fun _ => rule j.μ v.c (r+1) s == some t)
+        return ← walk j v facts fuel (n-steps) w.tail l.tail t nn s!"h{i}"
+          (pre ++ s!"ArrayJoin.{op}_to {v.ok} {qT} join{i} {h} fun _ h{i} =>\n  ")
       let prefixSite := if v.nodes.any (· matches .hashOf [.arr _ _ _ 32]) then
         pluginCut (fun c pc w => do
           let r :: _ := w | none
@@ -2192,6 +2233,7 @@ def walk (j : Job) (v : View) (facts : Facts) : Nat → Nat → List Nat → Lis
       let limit := min ((site.map (·.1)).getD (min n 400)) ((win.map (·.1)).getD 400)
       let limit := min limit ((call.map (·.1)).getD limit)
       let limit := min limit ((clone.map (·.1)).getD limit)
+      let limit := min limit ((joinSite.map (·.1)).getD limit)
       let limit := min limit ((prefixSite.map (·.1)).getD limit)
       let limit := min limit ((forwarded.map (·.1)).getD limit)
       let limit := min limit ((sel.map (·.1)).getD limit)
@@ -4027,16 +4069,15 @@ def defs (j : Job) (codeHex : String) (splitProof direct : Bool := false) : Exce
       "    nth (lengths.map (den μ cd (sem cd) noEnv lowNodes)) i = den μ cd (sem cd) (env cd) lowNodes n :=\n" ++
       "  (nth_map (den μ cd (sem cd) noEnv lowNodes) lengths i n h).trans\n" ++
       s!"    (den_laid μ cd (sem cd) {j.lo} (caps cd) lowNodes n).symm\n\n"
-    if splitProof then
-      -- Resolve the physical slot before comparing denotations. Reducing
-      -- the graph during unification can dwarf the whole loop proof.
-      out := out ++ "theorem heapLookup (cd : Call) (i : Nat) :\n" ++
-        "    (env cd).cap (2*i+1) = nth (lengths.map (den μ cd (sem cd) noEnv lowNodes)) i := by\n" ++
-        "  change (if (2*i+1)%2 = 0 then 1 else nth _ ((2*i+1)/2)) = _\n" ++
-        "  rw [if_neg (by omega),show (2*i+1)/2 = i by omega]\n\n"
+    -- Resolve the physical slot before comparing denotations. Reducing
+    -- the graph during unification can dwarf the whole loop proof.
+    out := out ++ "theorem heapLookup (cd : Call) (i : Nat) :\n" ++
+      "    (env cd).cap (2*i+1) = nth (lengths.map (den μ cd (sem cd) noEnv lowNodes)) i := by\n" ++
+      "  change (if (2*i+1)%2 = 0 then 1 else nth _ ((2*i+1)/2)) = _\n" ++
+      "  rw [if_neg (by omega),show (2*i+1)/2 = i by omega]\n\n"
     for (n, r) in indexed lens do
       let proof := s!"payloadCap cd {r} {n} rfl"
-      let rhs := if splitProof then s!"(heapLookup cd {r}).trans ({proof})" else proof
+      let rhs := s!"(heapLookup cd {r}).trans ({proof})"
       out := out ++ s!"theorem cap{r} (cd : Call) : (env cd).cap {2*r+1} = den μ cd (sem cd) (env cd) lowNodes {n} := {rhs}\n\n"
   else if splitProof && !lens.isEmpty then
     -- Project the node ID before referring to its denotation. Comparing
@@ -4607,7 +4648,7 @@ def structured (k : Kernel.Compiled) (t : Target) (codeHex factsText planText lo
         "(by rw [List.length_map]; decide +kernel)" "(adder_step% (by rw [List.length_map]; decide +kernel))"
     else term
   let proofImports := if term.contains "Simplify.forward_to" || term.contains "adder_step%" || term.contains "sharedJoin " then ["Adder.StepProof"] else []
-  let mut out := header t (["Adder.ArrLoop", "Adder.RefineArr"] ++ proofImports ++ (if written.checks.contains "WordCopy.startsSmall" then ["Adder.Carried"] else []) ++ (if written.checks.contains "PrefixHash.check" then ["Adder.PrefixHash"] else []) ++ (if written.checks.contains "Select.run" then ["Adder.Select"] else []) ++ (if j.heap || !remotes.isEmpty || written.checks.contains "WordCopy.entryOk" then ["Adder.HeapRegion"] else []) ++ (if written.checks.contains "Snapshot.bulkRun" then ["Adder.Snapshot"] else []) ++ (if j.hasCalls then ["Adder.Precompile"] else if j.hasSlices then ["Adder.Slice"] else if written.images.isEmpty then [] else ["Adder.Rom"])) ++ (rw?.map (·.defs)).getD "" ++ modulusDefs j.μ t.kernel ++ (← defs j codeHex splitProof (term.contains "litEntry_ok"))
+  let mut out := header t (["Adder.ArrLoop", "Adder.RefineArr"] ++ proofImports ++ (if written.checks.contains "ArrayJoin." then ["Adder.ArrayJoin"] else []) ++ (if written.checks.contains "WordCopy.startsSmall" then ["Adder.Carried"] else []) ++ (if written.checks.contains "PrefixHash.check" then ["Adder.PrefixHash"] else []) ++ (if written.checks.contains "Select.run" then ["Adder.Select"] else []) ++ (if j.heap || !remotes.isEmpty || written.checks.contains "WordCopy.entryOk" then ["Adder.HeapRegion"] else []) ++ (if written.checks.contains "Snapshot.bulkRun" then ["Adder.Snapshot"] else []) ++ (if j.hasCalls then ["Adder.Precompile"] else if j.hasSlices then ["Adder.Slice"] else if written.images.isEmpty then [] else ["Adder.Rom"])) ++ (rw?.map (·.defs)).getD "" ++ modulusDefs j.μ t.kernel ++ (← defs j codeHex splitProof (term.contains "litEntry_ok"))
   out := out ++ pins
   let bind := if remotes.isEmpty then "" else " [Pins cd.chain]"
   unless graphOnly do

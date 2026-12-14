@@ -173,6 +173,21 @@ def isOperation (name : Name) : Bool :=
 initialize plainFn : TagAttribute ←
   registerTagAttribute `plain_fn "a function the reader keeps as a function of the kernel"
 
+register_option adder.checkOnly : Bool := {
+  defValue := false
+  descr := "stop plain_kernel after reading and checking the program"
+}
+
+register_option adder.projectSites : Bool := {
+  defValue := false
+  descr := "attach operation keys for PreludeSpans"
+}
+
+register_option adder.provenance : Bool := {
+  defValue := true
+  descr := "locate reader refusals at user declarations"
+}
+
 /-- Keep scalar calls independent of the caller's array environment.
     The backend separately checks whether it can park live values across
     the call. Leave the explicit pass-through convention available for
@@ -372,7 +387,11 @@ structure Reading where
   facts : Array (Expr × Expr) := #[]
   /-- Nat's operations read: the number of each one's binding, and how it
       was written. -/
-  natural : Array (Nat × String) := #[]
+  natural : Array (Nat × String × Array Name × Name) := #[]
+  /-- Source calls currently being unfolded. A returned head may be
+      inspected later, after its defining call has already returned. -/
+  path : Array Name := #[]
+  origin : Option (Expr × Array Name) := none
   /-- The name a number not known was bound under, for a refusal. -/
   names : Std.HashMap MVarId Name := {}
   /-- Where a turn of a `for` is read: its count, an atom outside it. -/
@@ -406,6 +425,65 @@ structure Reading where
   afns : Array (Name × Array Bool × Array Bool × Expr) := #[]
 
 abbrev ReadM := StateRefT Reading MetaM
+
+private def sourceName (n : Name) : Name :=
+  match n with
+  | .str p "counted" | .str p "asWords" => if p.isAnonymous then n else sourceName p
+  | _ => n
+
+/-- Preserve the innermost user frame even across generated commands.
+    A local reference belongs to this file map. Imported ranges do not. -/
+private def located (path : Array Name) (ex : Exception) : CoreM Exception := do
+  let .error ref msg := ex | return ex
+  if msg.hasTag (· == `adderReader) || !adder.provenance.get (← getOptions) then return ex
+  let env ← getEnv
+  for name in path.reverse do
+    let some r ← findDeclarationRanges? name | continue
+    let pos := r.selectionRange.pos
+    let (file,site) ← match env.getModuleIdxFor? name with
+      | some i => pure ("src/" ++ (env.header.moduleNames[i.toNat]!.toString.replace "." "/") ++ ".lean",ref)
+      | none => do
+        let map ← getFileMap
+        pure (← getFileName, Syntax.atom (.synthetic (map.ofPosition pos) (map.ofPosition r.selectionRange.endPos) true) "")
+    let calls := String.intercalate " → " (path.toList.map toString)
+    let at_ := s!"{file}:{pos.line}:{pos.column}"
+    return .error site (.tagged `adderReader m!"While reading {calls} at {at_}\n{msg}")
+  return ex
+
+-- A deferred arithmetic check knows the operator and the declaration,
+-- but no longer has syntax. Let the driver resolve only a unique site.
+private def arithmeticSite (path : Array Name) (op : Name) : ReadM String := do
+  unless adder.projectSites.get (← getOptions) do return ""
+  let some name := path.back? | return ""
+  let kind := if op == ``NOp.add then "wadd" else if op == ``NOp.mul then "wmul" else "wsub"
+  return s!"[adder-site {name} {kind} unique] "
+
+private def inSource {α} (path : Array Name) (action : ReadM α) : ReadM α := do
+  let old := (← get).path
+  modify fun s => {s with path}
+  try action
+  catch e => throw (← located path e)
+  finally modify fun s => {s with path := old}
+
+private def inCall (n : Name) (action : ReadM Expr) : ReadM Expr := do
+  if !adder.provenance.get (← getOptions) then return ← action
+  let env ← getEnv
+  let name := sourceName n
+  if let some i := env.getModuleIdxFor? name then
+    if [`Init, `Std, `Lean, `Adder].contains env.header.moduleNames[i.toNat]!.getRoot then return ← action
+  let path := (← get).path
+  if path.back? == some name || name.isInternal then return ← action
+  let path := path.push name
+  let v ← inSource path action
+  let st ← get
+  if !st.origin.any (fun (e,p) => e == v && p.size > path.size) then
+    set {st with origin := some (v,path)}
+  return v
+
+private def atHead {α} (v : Expr) (action : ReadM α) : ReadM α := do
+  let some (e,path) := (← get).origin | return ← action
+  modify fun s => {s with origin := none}
+  if e == v then inSource path action else action
 
 def bool (b : Bool) : Expr := mkConst (if b then ``Bool.true else ``Bool.false)
 
@@ -865,6 +943,11 @@ partial def head (env : Array Expr) (e : Expr) : ReadM Expr := do
         if type.isConstOf ``Outcome then return ← choice env args
         if type.isAppOf ``Except then return ← mayIf env args
         if type.isAppOf ``ForInStep then return (← mayIf env args).appArg!
+        if (← get).arr && isArr type then
+          let err := mkApp (mkConst ``List [0]) (mkConst ``Nat)
+          let ok := mkApp2 (mkConst ``Except.ok [0,0]) err type
+          let ty := mkApp2 (mkConst ``Except [0,0]) err type
+          return (← mayIf env #[ty,args[1]!,args[2]!,mkApp ok args[3]!,mkApp ok args[4]!]).appArg!
         -- Keep comparisons intact before Nat.decLt unfolds to a successor.
         if type.isConstOf ``Nat then
           if let some (a, b) ← natEq? (args[1]!.instantiateRev env) then
@@ -889,26 +972,27 @@ partial def head (env : Array Expr) (e : Expr) : ReadM Expr := do
       if args.all (!·.hasExprMVar) then return mkAppN fn args
       -- A function kept as one, of a function that keeps arrays: a call.
       let shared := plainFn.hasTag (← getEnv) name && !inlineHelper (← getEnv) name && !(expandAt (← getOptions) name (some (← get).level))
-      if (← get).arr && shared then
-        if let some v ← acall name us args then return v
-      -- A function kept as one: a call, unless every function is written out.
-      if !(← get).placed && !(← get).place.contains name && shared then
-        if let some v ← call name us args then return v
-      match ← getConstInfo name with
-      | .defnInfo info =>
-        if hasSmartUnfoldingDecl (← getEnv) name then
-          -- A recursive function: Lean unfolds it one step, on arguments
-          -- named first so that nothing is computed twice.
-          let app := mkAppN fn (← bindAll (← inferType fn) args)
-          let some next ← unfoldDefinition? app | refuse app "it recurses on what is not known"
+      inCall name do
+        if (← get).arr && shared then
+          if let some v ← acall name us args then return v
+        -- A function kept as one: a call, unless every function is written out.
+        if !(← get).placed && !(← get).place.contains name && shared then
+          if let some v ← call name us args then return v
+        match ← getConstInfo name with
+        | .defnInfo info =>
+          if hasSmartUnfoldingDecl (← getEnv) name then
+            -- A recursive function: Lean unfolds it one step, on arguments
+            -- named first so that nothing is computed twice.
+            let app := mkAppN fn (← bindAll (← inferType fn) args)
+            let some next ← unfoldDefinition? app | refuse app "it recurses on what is not known"
+            head #[] next
+          else enter #[] (info.value.instantiateLevelParams info.levelParams us) #[] args 0
+        | .recInfo _ =>
+          let app := mkAppN fn args
+          let next ← whnfCore app
+          if next == app then refuse app "it takes apart what is not known"
           head #[] next
-        else enter #[] (info.value.instantiateLevelParams info.levelParams us) #[] args 0
-      | .recInfo _ =>
-        let app := mkAppN fn args
-        let next ← whnfCore app
-        if next == app then refuse app "it takes apart what is not known"
-        head #[] next
-      | _ => refuse (mkAppN fn args)
+        | _ => refuse (mkAppN fn args)
     | .mvar m =>
       if let some (kept, term) := (← get).later[m]? then
         if ← stopsAt m then return ← stopped env fn args
@@ -1353,6 +1437,9 @@ partial def bindAll (type : Expr) (args : Array Expr) : ReadM (Array Expr) := do
 /-- A number as an `E`, and whether it is a field element. -/
 partial def nat (env : Array Expr) (e : Expr) : ReadM (Expr × Bool) := do
   let v ← head env e
+  atHead v (natHead v)
+
+partial def natHead (v : Expr) : ReadM (Expr × Bool) := do
   if v.isConstOf ``Bool.true || v.isConstOf ``Bool.false then
     return (mkApp (mkConst ``E.num) (mkRawNatLit (if v.isConstOf ``Bool.true then 1 else 0)), false)
   -- Nat's own `+`, `*` or `-`: a binding of a `do` function, which `Dp.fits`
@@ -1361,7 +1448,7 @@ partial def nat (env : Array Expr) (e : Expr) : ReadM (Expr × Bool) := do
     if v.hasExprMVar then
       let shown ← written v
       unless (← get).may do
-        throwError "the reader cannot read {shown}: Nat's own arithmetic is read in a function that returns {""
+        throwError "{← arithmeticSite (← get).path op}the reader cannot read {shown}: Nat's own arithmetic is read in a function that returns {""
           }`May`. In any other write `wadd`, `wmul` or `wsub`"
       let (a, _) ← nat #[] (v.getArg! 4)
       let (b, _) ← nat #[] (v.getArg! 5)
@@ -1397,12 +1484,12 @@ partial def nat (env : Array Expr) (e : Expr) : ReadM (Expr × Bool) := do
         modify fun s => { s with indexed := true }
         return (← wbind (mkApp (mkConst ``WOp.idx) (varNo ((var? a).getD 0))), false)
       if (← get).level > 0 && !index then
-        throwError "the reader cannot read {shown} in a loop's body: Nat's own arithmetic is read outside loops, {""
+        throwError "{← arithmeticSite (← get).path op}the reader cannot read {shown} in a loop's body: Nat's own arithmetic is read outside loops, {""
           }but for the `i` of a `for i in [0:n]` and `n - i`"
       let exact := index || op == ``NOp.sub && (← get).facts.contains (b, a)
       let d := (← get).depth
       modify fun s => { s with items := s.items.push (.nat op exact a b), depth := d + 1,
-                               natural := s.natural.push (d, shown) }
+                               natural := s.natural.push (d, shown, s.path, op) }
       return (mkApp (mkConst ``E.var) (mkRawNatLit d), false)
   -- What is read of an array the function keeps: a word under a name.
   if (← get).arr then
@@ -1572,6 +1659,9 @@ partial def wbind (o : Expr) : ReadM Expr := do
     for a literal, which gets a local binding by value. -/
 partial def arrv (env : Array Expr) (e : Expr) : ReadM Expr := do
   let v ← head env e
+  atHead v (arrvHead v)
+
+partial def arrvHead (v : Expr) : ReadM Expr := do
   -- A closed application can still allocate mutable storage. Stop at
   -- the allocator before considering evaluation as a constant table.
   let v ← if known v && !isArrayOp (v.getAppFn.constName?.getD .anonymous) then
@@ -2167,9 +2257,6 @@ partial def gateSide (test : Expr) (p : Expr) (endAt : Nat) (rest : Expr) (early
     return mkAppN (mkConst ``Ap.join) #[test,old,put,← kindsLit #[true],a[0]!,tail]
   return mkApp p.appFn! tail
 
-def guardedArm (p : Expr) : Bool :=
-  p.getUsedConstants.contains ``Ap.loop || p.getUsedConstants.contains ``AOp.anew
-
 def wordJoin (p : Expr) : Bool :=
   ((p.getArg! 3).listLit?).any fun (_,ks) => ks.all (·.isConstOf ``Bool.false)
 
@@ -2180,10 +2267,17 @@ def guardedJoin (p : Expr) : Bool := Id.run do
   if wordJoin p then
     let fails := fun (x : Expr) => x.getUsedConstants.contains ``Ap.loop && x.getUsedConstants.contains ``Ap.req
     return (passive a && fails b) || (passive b && fails a)
+  -- Only a loop needs a zero-turn schedule. Two live arrays can
+  -- now cross the join directly, even when one arm allocates and
+  -- the continuation writes to the selected result.
   return (p.getArg! 3).isAppOf ``List.cons && (p.getArg! 3).appFn!.appArg!.isConstOf ``Bool.true &&
     (p.getArg! 3).appArg!.isAppOf ``List.nil &&
-    ((a.isAppOf ``Ap.ret && guardedArm b) || (b.isAppOf ``Ap.ret && guardedArm a) ||
-      (a.isAppOf ``Ap.ret && b.isAppOf ``Ap.ret && a != b && passive p.appArg!))
+    ((a.isAppOf ``Ap.ret && b.getUsedConstants.contains ``Ap.loop) ||
+      (b.isAppOf ``Ap.ret && a.getUsedConstants.contains ``Ap.loop) ||
+      -- Keep the existing hash specialization. It can hash each
+      -- input in place and select the digest without copying payloads.
+      (a.isAppOf ``Ap.ret && b.isAppOf ``Ap.ret && a != b && passive p.appArg! &&
+        p.appArg!.getUsedConstants.contains ``WOp.ahash))
 
 def skipLeft (p : Expr) : Bool :=
   if wordJoin p then passive (p.getArg! 1) else (p.getArg! 1).isAppOf ``Ap.ret
@@ -2399,10 +2493,11 @@ def readMay (name : Name) (call : Expr) (lower : Bool) : ReadM Expr := do
   let found ← try closed (Option Nat) unfit
     catch e => throwError "the reader could not run `Dp.unfit` on the body of {name}: {e.toMessageData}"
   if let some d := found then
-    let shown := ((← get).natural.find? (·.1 == d)).map (·.2) |>.getD s!"binding {d}"
+    let (shown,path,op) := ((← get).natural.find? (·.1 == d)).map (·.2) |>.getD (s!"binding {d}",(← get).path,.anonymous)
     -- A function with a `for` is read from `counted`'s rewriting of it.
     let name := if name.isStr && name.getString! == "counted" then name.getPrefix else name
-    throwError "the reader cannot read `{shown}` in {name}: no bound says it is the word's operation. {""
+    let site ← arithmeticSite path op
+    inSource path <| throwError "{site}the reader cannot read `{shown}` in {name}: no bound says it is the word's operation. {""
       }A sum or a product must be below 2^256 by what bounds its operands, and what is subtracted from must be: {""
       }bound them with a requirement before it (`if x ≥ 2 ^ 64 then throw ...`), or write `wadd`, `wmul`, `wsub`"
   let listType := mkApp (mkConst ``List [0]) fnType
@@ -2411,7 +2506,7 @@ def readMay (name : Name) (call : Expr) (lower : Bool) : ReadM Expr := do
 
 /-- The function `name` as its modulus and a `Prog`, its parameters the
     calldata words. A function with no field arithmetic has p for a modulus. -/
-private def readWithFrames (name : Name) (placed : Bool := false) (place : Array Name := #[]) (arr : Bool := false) (lower : Bool := false) :
+private def readBody (name : Name) (placed : Bool := false) (place : Array Name := #[]) (arr : Bool := false) (lower : Bool := false) :
     MetaM (Expr × Array (Name × Array Bool × Array Bool × Expr) × Array (Name × Nat)) := do
   let (call, arity, kind) ← signature name
   let read : ReadM Expr := do
@@ -2448,8 +2543,13 @@ private def readWithFrames (name : Name) (placed : Bool := false) (place : Array
       unless c < m do
         throwError "the reader cannot read a loop: its state holds the number {c}, which is not below the modulus {m}"
     return mkApp4 (mkConst ``Prod.mk [.zero, .zero]) (mkConst ``Nat) (mkConst ``Prog) (mkRawNatLit m) prog
-  let (prog, st) ← read.run {}
+  let (prog, st) ← read.run {path := #[sourceName name]}
   return (prog, st.afns, st.fns.map fun (n,i,_,_,_) => (n,i))
+
+private def readWithFrames (name : Name) (placed := false) (place : Array Name := #[]) (arr := false) (lower := false) :
+    MetaM (Expr × Array (Name × Array Bool × Array Bool × Expr) × Array (Name × Nat)) := do
+  try readBody name placed place arr lower
+  catch e => throw (← located #[sourceName name] e)
 
 def readFunction (name : Name) (placed : Bool := false) (place : Array Name := #[]) (arr : Bool := false) (lower : Bool := false) :
     MetaM Expr := do
@@ -2566,6 +2666,10 @@ theorem hashSuffix (cd : Call) (x n y : Nat) :
     rcases List.mem_append.mp hb with h | h
     · exact wordBytes_mod x b h
     · exact wordBytes_mod y b (List.mem_of_mem_drop h)
+
+theorem arrayIf {α : Type} (p : Prop) [Decidable p] (a b : Array Nat) (k : Array Nat → α) :
+    k (if p then a else b) = (if p then k a else k b) := by
+  split <;> rfl
 
 theorem bindIf {α β : Type} {m : Type → Type} [Bind m] (p : Prop) [Decidable p] (a b : m α) (k : α → m β) :
     (if p then a else b) >>= k = (if p then a >>= k else b >>= k) := by
@@ -2690,6 +2794,14 @@ def inlineLink (rhs primary : Expr) : MetaM Expr := do
       let ty ← inferType e
       let pf := mkApp4 (mkConst ``inlineStep [← getLevel ty]) ty e b (← mkEqRefl b)
       return .visit {expr := b, proof? := some pf}
+    if let .letE n ty val body _ := e then
+      let val := val.consumeMData
+      if val.isAppOfArity ``_root_.ite 5 && isArr (← whnf ty) then
+        let k := mkLambda n .default ty body
+        let pr := mkApp6 (mkConst ``arrayIf) (← inferType e) (val.getArg! 1) (val.getArg! 2)
+          (val.getArg! 3) val.appArg! k
+        let some (_,_,rhs) := (← inferType pr).eq? | return .continue
+        return .visit {expr := rhs, proof? := some pr}
     if e.isLet then return ← byDef (e.letBody!.instantiate1 e.letValue!)
     if e.isHeadBetaTarget then return ← byDef e.headBeta
     if let some n := e.getAppFn.constName? then
@@ -3695,6 +3807,7 @@ def declare (name : Name) (placed : Bool) (say : Option (Name × Name) := none) 
       (mkApp2 (mkConst ``Adder.Prog.checked) (mkRawNatLit modulus) (mkConst (under ++ `expr)))
   unless passes do
     throwError "the reader read {name} as a body that does not pass `Prog.checked` (Expr.lean)"
+  if adder.checkOnly.get (← getOptions) then return false
   let meaning ← if kind == .outcome then `(Adder.Prog.out) else `(Adder.Prog.den)
   if kind == .may then
     -- The function is its `Dp`, by unfolding; the `Dp` passes; and so it is the body.
@@ -3917,7 +4030,8 @@ private def explainBody (scope : String) (masks : Array (List Bool)) (p : Ap) (t
   | .word d o rest =>
     if let .nat op x y := o then
       unless natOk op false x y B [] do
-        throw s!"{scope}: unbounded Nat arithmetic at variable #{d}. How to fix: use wrapping word arithmetic (open Adder.Prelude) or bound the operands first."
+        let kind := match op with | .add => "wadd" | .mul => "wmul" | .sub => "wsub"
+        throw s!"[adder-site {scope} {kind} local] {scope}: unbounded Nat arithmetic at variable #{d}. How to fix: use wrapping word arithmetic (open Adder.Prelude) or bound the operands first."
     explainBody scope masks rest top (bput B d (o.hi B)) (d+1)
   | .arr _ op rest =>
     if let .anew len _ := op then
@@ -3956,7 +4070,7 @@ def explainApFailure (fns : List (List Bool × Ap)) (p : Ap) : String := Id.run 
   for (pk, body) in fns do
     match (explainBody s!"frame{masks.size}" masks body false .nil pk.length).run' (0,0) with
     | .error msg => return msg
-    | .ok (_,true) => return s!"frame{masks.size} can revert. How to fix: inline the helper or move its requirement to the caller."
+    | .ok (_,true) => return s!"[adder-site frame{masks.size} def 0] frame{masks.size} can revert. How to fix: inline the helper or move its requirement to the caller."
     | .ok (m,false) => masks := masks.push m
   match (explainBody "entry" masks p true .nil 0).run' (0,0) with
   | .error msg => return msg
@@ -4004,7 +4118,7 @@ def declareArr (name : Name) (say : Option (Name × Name) := none) (as : Option 
   let actual ← `((Adder.afnsOf $m $cd $fns 0 Adder.noAFns))
   let mut impl := actual
   let mut eqImpl ← `(rfl)
-  if adder.scalarFrames.get (← getOptions) then
+  if adder.scalarFrames.get (← getOptions) && !adder.checkOnly.get (← getOptions) then
     let (_,frames,_) ← liftTermElabM <| readWithFrames name (arr := true)
     if adder.closedFrames.get (← getOptions) then
       impl ← `(Adder.noAFns)
@@ -4128,6 +4242,7 @@ def declareArr (name : Name) (say : Option (Name × Name) := none) (as : Option 
     let names := String.intercalate " " (frames.toList.map fun f => f.1.toString)
     let context := if names.isEmpty then "" else s!" [adder-frames {names}]"
     throwError "Ap.checked refused {shown}. {why}{context}"
+  if adder.checkOnly.get (← getOptions) then return
   elabCommand (← `(def $kernel : Adder.Kernel.Compiled := Adder.Ap.kernel $m $fns $body))
   elabCommand (← `(set_option maxRecDepth 1000000 in
     theorem $checked : Adder.Ap.checked $fns $body = true := by decide +kernel))
@@ -4418,8 +4533,7 @@ partial def staticWords (t : Expr) : MetaM Nat := do
     return (← fields.mapM staticWords).sum
   throwError "a record at the ABI boundary needs Word fields. Decode arrays inside the entry from Call"
 
-elab "word_entry% " f:ident : term => do
-  let name ← realizeGlobalConstNoOverloadWithInfo f
+private def wordEntry (name : Name) : TermElabM Expr :=
   withLocalDeclD `cd (Lean.mkConst ``Call) fun cd => do
     let mut app := Lean.mkConst name
     let mut ty := (← getConstInfo name).type
@@ -4449,6 +4563,11 @@ elab "word_entry% " f:ident : term => do
         app ← withLetDecl `result result app fun x => do mkLetFVars #[x] (← words x)
     mkLambdaFVars #[cd] app
 
+elab "word_entry% " f:ident : term => do
+  let name ← realizeGlobalConstNoOverloadWithInfo f
+  try wordEntry name
+  catch e => throw (← located #[name] e)
+
 /-- Declares what the module's header lists, for the function `f`; and
     where the function calls one kept as a function (`plain_fn`), the same
     under `f.placed` for the kernel with every function written out where
@@ -4456,25 +4575,27 @@ elab "word_entry% " f:ident : term => do
 elab "plain_kernel " f:ident : command => do
   if ← deferKernel then return
   let name ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo f
-  let source ← liftTermElabM <| sourceEntry name
-  if source != name then
-    elabCommand (← `(def $(mkIdent (`_root_ ++ source)) := word_entry% $f))
-    if (← get).messages.hasErrors then return
-    let counted? ← (counted source).run' {}
-    let same := counted?.map fun c => (source, c ++ `same)
-    if ← liftCoreM (keepsArrays source) then
-      declareArr (counted?.getD source) same (some name)
-    else
-      discard <| declare (counted?.getD source) false same (some name)
-    return
-  -- A function that keeps arrays has the one kernel.
-  if ← liftCoreM (keepsArrays name) then return ← declareArrFor name
-  if ← declareFor name false then
-    -- Where the body cannot be read with its functions written out, a loop
-    -- then lying inside a loop, there is the one kernel.
-    let saved ← get
-    try discard <| declareFor name true catch _ => set saved
-    if (← get).messages.hasErrors then set saved
+  try
+    let source ← liftTermElabM <| sourceEntry name
+    if source != name then
+      elabCommand (← `(def $(mkIdent (`_root_ ++ source)) := word_entry% $f))
+      if (← get).messages.hasErrors then return
+      let counted? ← (counted source).run' {}
+      let same := counted?.map fun c => (source, c ++ `same)
+      if ← liftCoreM (keepsArrays source) then
+        declareArr (counted?.getD source) same (some name)
+      else
+        discard <| declare (counted?.getD source) false same (some name)
+      return
+    -- A function that keeps arrays has the one kernel.
+    if ← liftCoreM (keepsArrays name) then return ← declareArrFor name
+    if ← declareFor name false then
+      -- Where the body cannot be read with its functions written out, a loop
+      -- then lying inside a loop, there is the one kernel.
+      let saved ← get
+      try discard <| declareFor name true catch _ => set saved
+      if (← get).messages.hasErrors then set saved
+  catch e => throw (← liftCoreM <| located #[name] e)
 
 /-- `plain_kernel f called`: as `plain_kernel f`, with nothing under
     `f.placed`. For a function that calls functions so often that the
@@ -4483,7 +4604,8 @@ elab "plain_kernel " f:ident : command => do
 elab "plain_kernel " f:ident &" called" : command => do
   if ← deferKernel then return
   let name ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo f
-  discard <| declareFor name false
+  try discard <| declareFor name false
+  catch e => throw (← liftCoreM <| located #[name] e)
 
 /-- `plain_kernel f placing`: after `plain_kernel f called`, for each
     function `g` marked `plain_fn` that `f` reaches, the same once more
@@ -4499,7 +4621,7 @@ elab "plain_kernel " f:ident &" placing" gs:ident* : command => do
   let name ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo f
   let given ← liftCoreM <| gs.mapM fun g => realizeGlobalConstNoOverloadWithInfo g
   let each ← if given.isEmpty then liftCoreM (keptBelow name) else pure given
-  if each.isEmpty then throwError "{name} reaches no function marked `plain_fn`"
+  if each.isEmpty then throwErrorAt f "{name} reaches no function marked `plain_fn`"
   for g in each do
     let saved ← get
     -- What `declareFor` answers is whether a function is left, not this.
@@ -4531,13 +4653,13 @@ elab "plain_kernel " f:ident " unrolled " ks:num+ : command => do
       let saved ← get
       try discard <| declareFor name true catch _ => set saved
       if (← get).messages.hasErrors then set saved
-  for k in ks do
-    let k := k.getNat
+  for arg in ks do
+    let k := arg.getNat
     let e := k.log2
     unless 2 ≤ k && 2 ^ e == k && e < 256 do
-      throwError "a loop is unrolled 2, 4, 8, ... turns at a time: {k} is no such number"
+      throwErrorAt arg "a loop is unrolled 2, 4, 8, ... turns at a time: {k} is no such number"
     let some by_ ← (unroll e name).run' {}
-      | throwError "{name} has no loop to unroll: none whose count is not written and whose step does not read the turns left"
+      | throwErrorAt f "{name} has no loop to unroll: none whose count is not written and whose step does not read the turns left"
     let say := some (name, by_ ++ `same)
     if ← declare by_ false say then
       let saved ← get

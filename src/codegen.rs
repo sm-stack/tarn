@@ -1285,6 +1285,18 @@ impl<'a> Builder<'a> {
             LOp::After(value, effect) => {
                 self.emit(ops, &[value, effect], false, false, r, 0x50, 2, None);
             }
+            LOp::JoinLen(c, x, y) | LOp::JoinCopy(c, x, y, ..) => {
+                // y :: c :: x -> x + (y - x) * iszero(c). In a copy the
+                // selected address sits directly over bytes :: dst.
+                let mut tail = vec![0x82, 0x90, 0x03, 0x90, 0x15, 0x02, 0x01];
+                if let LOp::JoinCopy(_, _, _, bytes, dst) = self.low.ops[id] {
+                    self.emit(ops, &[dst, bytes, x, c, y], false, false, r, 0, 29, None);
+                    tail.extend([0x82, 0x5e]);
+                } else {
+                    self.emit(ops, &[x, c, y], false, false, r, 0, 23, None);
+                }
+                ops.last_mut().unwrap().tail = tail;
+            }
             LOp::MemCopy(src, bytes, dst) => {
                 // bytes :: src :: dst → dst :: src :: bytes :: dst.
                 // Charge the variable word component at the actual copy PC.
@@ -1307,7 +1319,7 @@ impl<'a> Builder<'a> {
             LOp::WAdd(..) | LOp::WSub(..) | LOp::WMul(..) | LOp::WDiv(..) | LOp::WMod(..) => true,
             LOp::Or(..) | LOp::Xor(..) | LOp::Not(_) | LOp::Clz(_) | LOp::WShl(..) | LOp::WAddMod(..) | LOp::WMulMod(..) => true,
             LOp::ShlBy(..) | LOp::ShrBy(..) | LOp::Sar(..) | LOp::SDiv(..) | LOp::SMod(..) | LOp::SLt(..) | LOp::WExp(..) => true,
-            LOp::Mod(_) | LOp::Byte(..) | LOp::Rom(..) | LOp::MLoad(_) | LOp::MemCopy(..) | LOp::Slice(..) | LOp::HashPrefix(..) | LOp::HashMem(..) => true,
+            LOp::Mod(_) | LOp::Byte(..) | LOp::Rom(..) | LOp::MLoad(_) | LOp::JoinLen(..) | LOp::JoinCopy(..) | LOp::MemCopy(..) | LOp::Slice(..) | LOp::HashPrefix(..) | LOp::HashMem(..) => true,
             _ => false,
         };
         if asks && ops.len() > before {

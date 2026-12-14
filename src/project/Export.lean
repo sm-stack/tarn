@@ -9,6 +9,7 @@ set_option adder.kernelSeconds @SECONDS@
 set_option Elab.inServer false
 set_option adder.scalarFrames true
 set_option adder.inlineFrames @PLAN@
+@CHECK@
 
 open Lean Elab Command Adder.Read Adder.Prelude in
 run_cmd do
@@ -22,6 +23,7 @@ run_cmd do
   unless (← getEnv).contains (f ++ `kernel) do
     elabCommand (← `(plain_kernel $(mkIdent f)))
   if (← get).messages.hasErrors then return
+-- @OUTPUT@
   if !(← liftCoreM <| keptBelow f).isEmpty then
     let f ← liftTermElabM <| sourceEntry f
     let base := if (← getEnv).contains (countedName f) then countedName f else f

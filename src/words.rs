@@ -176,11 +176,31 @@ impl Shared {
 
     /// The copy with its arrays as memory, where it has any: what is
     /// lowered then.
-    fn flat(self, options: arrays::Options) -> Result<Shared, String> {
+    fn flat(mut self, options: arrays::Options) -> Result<Shared, String> {
         if !self.graph.has_arrays() && !self.bodies.iter().any(|body| body.graph.has_arrays()) {
             return Ok(self);
         }
         let flat = arrays::flatten_with(&self.graph, &self.bodies, &self.requires, options)?;
+        // Supply an explicit zero-initialized allocation for each join.
+        // Appending witnesses keeps the source map stable. The checker
+        // validates the ALen edge and the actual reserve independently.
+        for (g, lowered) in std::iter::once((&mut self.graph, &flat.graph)).chain(
+            self.bodies
+                .iter_mut()
+                .zip(&flat.bodies)
+                .map(|(a, b)| (&mut a.graph, &b.graph)),
+        ) {
+            for node in &lowered.nodes {
+                if let FNode::JoinLen(_, _, _, r) = *node {
+                    let z = g.nodes.len() as u32;
+                    g.nodes.extend([
+                        FNode::Num(U256::ZERO),
+                        FNode::ALen(r),
+                        FNode::ANew(z + 1, z),
+                    ]);
+                }
+            }
+        }
         let through = |to: &[u32], flat: &[u32]| -> Vec<u32> { to.iter().map(|&t| if t == u32::MAX { t } else { flat[t as usize] }).collect() };
         Ok(Shared {
             outputs: through(&self.outputs, &flat.to),
@@ -330,6 +350,8 @@ fn exact_op(op: &LOp) -> Option<(&'static str, Vec<u32>)> {
         LOp::Fill(a, b, v) => ("fill", vec![a, b, v]),
         LOp::Forward(a, _) => ("forward", vec![a]),
         LOp::After(a, b) => ("after", vec![a, b]),
+        LOp::JoinLen(c, x, y) => ("joinlen", vec![c, x, y]),
+        LOp::JoinCopy(c, x, y, n, d) => ("joincopy", vec![c, x, y, n, d]),
         LOp::MemCopy(off, len, base) => ("memcopy", vec![off, len, base]),
         LOp::CdCopy(off, len, base) => ("cdcopy", vec![off, len, base]),
         _ => return None,

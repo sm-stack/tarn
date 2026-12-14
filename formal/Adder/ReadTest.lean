@@ -7,6 +7,9 @@ import Adder.Prelude
 
 namespace Adder.ReadTest
 
+-- Keep the message-only regression cases independent of line numbers.
+set_option adder.provenance false
+
 /-! ### Read -/
 
 /-- Two requirements are asked in the order they are written, each with its
@@ -1830,6 +1833,59 @@ run_cmd do
   for n in [``Read.pureStepIf, ``early.outcome, ``twoTails.outcome, ``helperBreak.outcome,
             ``localBreak.outcome, ``stopImmediately.outcome, ``arrayThrow.outcome,
             ``arrayTurnThrow.outcome, ``bothBounds.outcome] do
+    for dep in ← collectAxioms n do
+      unless dep == ``propext || dep == ``Quot.sound do throwError "{n} depends on {dep}"
+
+set_option adder.provenance true
+
+def unsupportedSum (x : Nat) := x + 1
+def viaSum (x : Nat) := unsupportedSum x
+def delayedSum (x : Nat) : May (List Nat) := do return [viaSum x]
+
+-- Test the actual exception reference, both immediately and when
+-- Dp.unfit discovers an unbounded operation after unfolding has finished.
+open Lean Elab Command in
+run_cmd do
+  let some range ← findDeclarationRanges? ``unsupportedSum | throwError "missing range"
+  for entry in [``viaSum, ``delayedSum] do
+    try
+      discard <| liftTermElabM (Read.readFunction entry)
+      throwError "accepted unbounded arithmetic"
+    catch e =>
+      let .error ref msg := e | throw e
+      let text ← msg.toString
+      unless ref.getPos? == some ((← getFileMap).ofPosition range.selectionRange.pos) &&
+          text.contains "viaSum → Adder.ReadTest.unsupportedSum" &&
+          text.contains s!"ReadTest.lean:{range.selectionRange.pos.line}:4" do throw e
+
+def differentLengths (x : Nat) : May (List Nat) := do
+  let a := if x = 0 then (Array.replicate 2 0).set! 0 x else (Array.replicate 3 0).set! 2 x
+  let b := a.set! 1 55
+  return [b.size,b[1]!]
+
+plain_kernel differentLengths
+
+-- A one-sided allocation must keep the other arm when a write follows.
+def oneFreshArm (x : Nat) : May (List Nat) := do
+  let a := (Array.replicate 3 0).set! 2 x
+  let b := if x = 0 then a else Array.replicate 2 0
+  let c := b.set! 1 55
+  return [c.size,c[1]!]
+
+plain_kernel oneFreshArm
+
+def readOnlyChoice (x : Nat) : May (List Nat) := do
+  let a := (Array.replicate 3 0).set! 2 x
+  let b := (Array.replicate 2 0).set! 0 x
+  let c := if x = 0 then a else b
+  return [c.size,c[0]!,c[2]!]
+
+plain_kernel readOnlyChoice
+example : readOnlyChoice.kernel.nodes.any (fun n => n matches .aite ..) = true := by decide +kernel
+
+open Lean in
+run_cmd do
+  for n in [``Read.arrayIf, ``differentLengths.outcome, ``oneFreshArm.outcome, ``readOnlyChoice.outcome] do
     for dep in ← collectAxioms n do
       unless dep == ``propext || dep == ``Quot.sound do throwError "{n} depends on {dep}"
 
