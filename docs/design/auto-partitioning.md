@@ -244,8 +244,14 @@ by changing the proof cap. The inputs were `(count, shift) = (7, 7)` and
 | Execution gas for 7 powers | 6,746 | 8,300 |
 | Execution gas for 64 powers | 34,733 | 50,879 |
 | CREATE2 deployment execution gas | 213,294 | 215,102 |
-| First verify, seconds | 6.69 | 5.92 |
-| Maximum RSS, bytes | 1,604,435,968 | 1,535,213,568 |
+| First verify, seconds | 6.99 | 5.97 |
+| Maximum RSS, bytes | 1,589,116,928 | 1,566,490,624 |
+
+With the 174-instruction cap, branch and bound completed in eight visits.
+The three finalists cost 41,479, 59,179 and 59,709 gas across the two
+transactions. With the tighter cap it completed in six visits and revm
+priced the two finalists at 59,179 and 64,661 gas. In both searches the
+surrogate ranked the measured winner first.
 
 Keeping `power` local saved 16,146 gas for 64 iterations. The gas figures
 exclude transaction intrinsic gas. The profiler charges child steps
