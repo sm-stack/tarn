@@ -1,0 +1,15 @@
+name = "guarded"
+entry = "target"
+adder_path = "../../../.."
+
+[[test]]
+name = "canonical"
+selector = "00000000"
+args = [42]
+returns = [42]
+
+[[test]]
+name = "noncanonical"
+selector = "00000000"
+args = [101]
+revert = ""

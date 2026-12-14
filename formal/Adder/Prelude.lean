@@ -156,7 +156,7 @@ elab "abi_words% " width:num x:term:arg : term => do
   unless n == width.getNat do throwErrorAt x "ABI declares {width.getNat} results but the function returns {n} words"
   let m := mkApp (mkConst ``Except [0,0]) (mkApp (mkConst ``List [0]) (mkConst ``Nat))
   let pack (r : Expr) := do
-    let ws ← mkListLit (mkConst ``Nat) (← Read.encodeFields r).toList
+    let ws ← mkListLit (mkConst ``Nat) (← Read.encodeStatic r).toList
     mkAppOptM ``Pure.pure #[some m, none, none, some ws]
   if may then
     let k ← withLocalDeclD `result result fun r => do mkLambdaFVars #[r] (← pack r)
@@ -169,10 +169,12 @@ private def handler (cd : Ident) (name : Name) (sig : String) : TermElabM Term :
   if outputs.any (fun t => t.contains '[' || t == "bytes" || t == "string") then
     throwError "{name}: ABI results must be static words"
   let params ← forallTelescope (← getConstInfo name).type fun xs _ => xs.mapM fun x => do whnf (← inferType x)
-  let call := params[0]?.any (·.isConstOf ``Call)
+  let implicitCall := params[0]?.any (·.isConstOf ``CallCtx)
+  let call := implicitCall || params[0]?.any (·.isConstOf ``Call)
   unless params.size == inputs.size + call.toNat do throwError "{name}: expected {inputs.size} ABI parameters and an optional leading Call"
   let mut app : Term := mkIdent (`_root_ ++ name)
-  if call then app ← `($app $cd)
+  if implicitCall then app ← `(@$(mkIdent (`_root_ ++ name)) (Adder.CallCtx.mk $cd))
+  else if call then app ← `($app $cd)
   let mut decoders : Array (Ident × Term) := #[]
   for i in [:inputs.size] do
     let t := params[i + call.toNat]!
@@ -181,11 +183,25 @@ private def handler (cd : Ident) (name : Name) (sig : String) : TermElabM Term :
     let arg ← if ty == "bytes" || ty == "uint256[]" || ty == "bytes32[]" then do
       let bytes := ty == "bytes"
       let slice := if bytes then ``BytesSlice else ``ArraySlice
-      unless t.isConstOf slice do throwError "{name}: input {i+1} ({ty}) expects {slice}"
+      let typed := !bytes && t.isAppOf ``CallArray
+      if typed then
+        let elem := if ty == "uint256[]" then ``Adder.U256 else ``Bytes32
+        unless ← isDefEq t.appArg! (mkConst elem) do throwError "{name}: expected CallArray {elem}"
+      unless typed || t.isConstOf slice do throwError "{name}: input {i+1} ({ty}) expects {slice}"
       let pair := mkIdent (Name.mkSimple s!"slice{i}")
       let decoder ← if bytes then `(abiBytes $cd $slot) else `(abiUintArray $cd $slot)
       decoders := decoders.push (pair, decoder)
-      if bytes then `(BytesSlice.mk $pair.1 $pair.2) else `(ArraySlice.mk $pair.1 $pair.2)
+      if typed then `(Adder.CallArray.mk $pair.1 $pair.2)
+      else if bytes then `(BytesSlice.mk $pair.1 $pair.2) else `(ArraySlice.mk $pair.1 $pair.2)
+    else if t.isAppOf ``Word256 then do
+      let expected := if ty == "uint256" then ``Adder.U256 else ``Bytes32
+      unless (ty == "uint256" || ty == "bytes32") && (← isDefEq t (mkConst expected)) do
+        throwError "{name}: {ty} does not match {t}"
+      `(Adder.Word256.read $cd $(quote (4 + i * 32)))
+    else if t.isConstOf ``Address && ty == "address" then
+      `(Adder.Address.ofWord (argWord $cd $slot))
+    else if t.isAppOf ``Adder.Fp && ty == "uint256" then
+      `(Adder.Fp.ofWord (argWord $cd $slot))
     else do
       unless t.isConstOf ``Nat && !ty.contains '[' && ty != "string" do
         throwError "{name}: input {i+1} ({ty}) expects a single Word, bytes or uint256[]"
@@ -416,3 +432,18 @@ def Fp.mul (p a b : Word) := wmulmod a b p
 def Fp.madd (p a s b : Word) := (a * s + b) % p
 
 end Adder.Prelude
+
+namespace Adder
+scoped macro "revert! " code:term : doElem =>
+  `(doElem| throw (Adder.Prelude.customError $code))
+end Adder
+
+namespace Adder.Prelude.BytesSlice
+
+/-- Typed digest using the dispatcher's instance. -/
+def hash [CallCtx] (bs : BytesSlice) : Bytes32 :=
+  ⟨bs.keccak currentCall, Nat.mod_lt _ (by decide)⟩
+
+def readByte [CallCtx] (bs : BytesSlice) (i : Nat) := bs.byteAt currentCall i
+
+end Adder.Prelude.BytesSlice

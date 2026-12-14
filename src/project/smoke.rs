@@ -2578,3 +2578,50 @@ fn highlevel_frontend() {
         assert!(audit.contains("kernel replay passed"), "{audit}");
     }
 }
+
+#[test]
+#[ignore = "requires Lake and the pinned Lean toolchain"]
+fn highlevel_types() {
+    let _guard = LAKE.lock().unwrap();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/highlevel/f5");
+    for name in [
+        "sum",
+        "merkle",
+        "typed",
+        "pair",
+        "standalone",
+        "rlp",
+        "fast",
+        "guarded",
+        "missing",
+    ] {
+        let dir = root.join(name);
+        adder(&dir, &["check"], true);
+        adder(&dir, &["test"], true);
+        let build = adder(&dir, &["build"], true);
+        let profile = adder(&dir, &["profile"], true);
+        adder(&dir, &["verify"], true);
+        let audit = adder(&dir, &["audit"], true);
+        assert!(audit.contains("Axioms [propext, Quot.sound]"), "{audit}");
+        assert!(audit.contains("kernel replay passed"), "{audit}");
+        match name {
+            "standalone" => assert!(audit.contains("(next.asWords cd)"), "{audit}"),
+            "fast" | "guarded" => {
+                assert!(build.contains("Selected library"), "{build}");
+                assert!(dir.join(format!(".adder/out/{name}.refinement")).exists());
+                if name == "fast" {
+                    assert!(audit.contains("[target (cd 4) (cd 36)]"), "{audit}");
+                    assert!(
+                        profile.contains("Hotspot: mix (")
+                            && profile.contains("@[impl mix fastFn]")
+                    );
+                }
+            }
+            "missing" => {
+                assert!(build.contains("no applicable library equations"), "{build}");
+                assert!(!dir.join(".adder/out/missing.refinement").exists());
+            }
+            _ => (),
+        }
+    }
+}

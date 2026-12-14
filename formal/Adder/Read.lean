@@ -139,6 +139,7 @@ import Adder.Do
 import Adder.For
 import Adder.PlainProps
 import Adder.ArrPlain
+import Adder.Lower
 
 namespace Adder.Read
 
@@ -2716,10 +2717,6 @@ theorem arrayIf {α : Type} (p : Prop) [Decidable p] (a b : Array Nat) (k : Arra
     k (if p then a else b) = (if p then k a else k b) := by
   split <;> rfl
 
-theorem bindIf {α β : Type} {m : Type → Type} [Bind m] (p : Prop) [Decidable p] (a b : m α) (k : α → m β) :
-    (if p then a else b) >>= k = (if p then a >>= k else b >>= k) := by
-  split <;> rfl
-
 theorem idBind {α β : Type} (x : Id α) (k : α → Id β) : x >>= k = k x := rfl
 
 theorem pureStepIf {σ : Type} (p : Prop) [Decidable p] (a b : ForInStep σ) :
@@ -2747,9 +2744,6 @@ theorem chooseLe (x y a b : Nat) :
 theorem testNot (p : Prop) [Decidable p] {α : Type} (a b : α) :
     (if (!decide p) = true then a else b) = (if ¬p then a else b) := by
   by_cases h : p <;> simp [h]
-
-theorem raiseBind {α β : Type} (e : List Nat) (k : α → May β) :
-    ((throw e : May α) >>= k) = throw e := rfl
 
 theorem runId {α : Type} (x : Id α) : Id.run x = x := rfl
 theorem pureId {α : Type} (x : α) : (pure x : Id α) = x := rfl
@@ -2889,6 +2883,7 @@ theorem encTurnIf {σ τ : Type} (enc : σ → τ) (p : Prop) [Decidable p] (a b
 partial def encodeFields (s : Expr) : MetaM (Array Expr) := do
   let t ← whnf (← inferType s)
   if t.isConstOf ``PUnit then return #[]
+  if nominal t then return #[mkApp (mkAppN (mkConst (t.getAppFn.constName! ++ `val)) t.getAppArgs) s]
   if t.isConstOf ``Bool then return #[← mkAppM ``Bool.toNat #[s]]
   if t.isAppOf ``Prod then
     return (← encodeFields (mkProj ``Prod 0 s)) ++ (← encodeFields (mkProj ``Prod 1 s))
@@ -4577,15 +4572,72 @@ def sourceEntry (name : Name) : MetaM Name := do
   let env ← getEnv
   let t := (← getConstInfo name).type
   if t.getUsedConstants.any (recordType env) then return name ++ `asWords
+  if ← forallTelescope t fun xs r => do
+      for x in xs do
+        let a ← whnf (← inferType x)
+        if nominal a || a.isConstOf ``CallCtx then return true
+      let r ← whnf r
+      if r.isAppOf ``Except then return !(← whnf r.appArg!).isAppOf ``List
+      return nominal r || r.isConstOf ``Bool then
+    return name ++ `asWords
   return name
 
-partial def staticWords (t : Expr) : MetaM Nat := do
-  let t ← whnf t
-  if t.isConstOf ``Nat then return 1
-  if t.isAppOfArity ``Prod 2 then return (← staticWords (t.getArg! 0)) + (← staticWords t.appArg!)
+/-- Encode a static result in constructor order. Each casesOn projects
+    one word. Unused payload slots are zero, including for empty cases.
+    Unlike the loop encoder, this needs no Inhabited payload instance. -/
+partial def encodeStatic (s : Expr) : MetaM (Array Expr) := do
+  let t ← whnf (← inferType s)
+  if t.isConstOf ``Nat || t.isConstOf ``Bool || nominal t then return ← encodeFields s
+  if t.isAppOf ``Prod then
+    return (← encodeStatic (mkProj ``Prod 0 s)) ++ (← encodeStatic (mkProj ``Prod 1 s))
   if let some (_,fields) ← recordFields? t then
-    return (← fields.mapM staticWords).sum
-  throwError "a record at the ABI boundary needs Word fields. Decode arrays inside the entry from Call"
+    return (← (Array.range fields.size).mapM fun i => encodeStatic (mkProj t.constName! i s)).flatten
+  let some n := t.getAppFn.constName? | throwError "expected a static ABI type, got {t}"
+  if n == `Adder.Prelude.BytesSlice || n == `Adder.Prelude.ArraySlice then
+    return #[mkProj n 0 s, mkProj n 1 s]
+  unless variant (← getEnv) n do
+    throwError "a record at the ABI boundary needs Word fields. Decode arrays inside the entry from Call"
+  let ctors := (← getConstInfoInduct n).ctors.toArray
+  let us := t.getAppFn.constLevels!
+  let mut width := 1
+  let mut alts := #[]
+  for i in [:ctors.size] do
+    let ty ← instantiateForall (← inferType (mkConst ctors[i]! us)) t.getAppArgs
+    let (values, zero) ← forallTelescope ty fun fields _ => do
+      let mut values := #[mkRawNatLit i]
+      for f in fields do
+        if (← inferType f).hasAnyFVar (fun id => fields.any (·.fvarId! == id)) then
+          throwError "dependent payload in {n} has no fixed layout"
+        values := values ++ (← encodeStatic f)
+      return (← values.mapM (mkLambdaFVars fields ·), ← mkLambdaFVars fields (mkRawNatLit 0))
+    width := max width values.size
+    alts := alts.push (values, zero)
+  let motive := mkLambda `item .default t (mkConst ``Nat)
+  let cases := mkAppN (mkConst (n ++ `casesOn) (1 :: us)) t.getAppArgs
+  return (Array.range width).map fun j =>
+    mkAppN (mkApp2 cases motive s) (alts.map fun (values,zero) => values[j]?.getD zero)
+
+def staticWords (t : Expr) : MetaM Nat :=
+  withLocalDeclD `result t fun x => do return (← encodeStatic x).size
+
+private partial def decodeStatic (cd t : Expr) (offset : Nat) : MetaM Expr := do
+  let t ← whnf t
+  let word := mkApp2 (mkConst ``Call.word) cd (mkRawNatLit offset)
+  if t.isConstOf ``Nat then return word
+  if t.isAppOf ``Prod then
+    let a := t.getArg! 0
+    return mkApp4 (mkConst ``Prod.mk [0,0]) a t.appArg! (← decodeStatic cd a offset)
+      (← decodeStatic cd t.appArg! (offset + 32 * (← staticWords a)))
+  if t.isAppOf ``Word256 then return mkApp3 (mkConst ``Word256.read) t.appArg! cd (mkRawNatLit offset)
+  if t.isConstOf ``Address then return mkApp (mkConst ``Address.ofWord) word
+  if t.isAppOf ``Fp then return ← mkAppOptM ``Fp.ofWord #[some t.appArg!,none,some word]
+  let some (ctor, fields) ← recordFields? t | throwError "unsupported static parameter {t}"
+  let mut pos := offset
+  let mut args := #[]
+  for field in fields do
+    args := args.push (← decodeStatic cd field pos)
+    pos := pos + 32 * (← staticWords field)
+  return mkAppN (mkConst ctor) args
 
 private def wordEntry (name : Name) : TermElabM Expr :=
   withLocalDeclD `cd (Lean.mkConst ``Call) fun cd => do
@@ -4594,19 +4646,17 @@ private def wordEntry (name : Name) : TermElabM Expr :=
     let mut offset := 4
     while ty.isForall do
       let t ← whnf ty.bindingDomain!
-      let arg ← if t.isConstOf ``Call then pure cd else do
-        let n ← staticWords t
-        let xs := (Array.range n).map fun j => mkApp2 (Lean.mkConst ``Call.word) cd (mkRawNatLit (offset + 32*j))
-        stateValue t xs
-      if !t.isConstOf ``Call then offset := offset + 32 * (← staticWords t)
+      let arg ← if t.isConstOf ``Call then pure cd
+        else if t.isConstOf ``CallCtx then pure (mkApp (mkConst ``CallCtx.mk) cd)
+        else decodeStatic cd t offset
+      unless t.isConstOf ``Call || t.isConstOf ``CallCtx do offset := offset + 32 * (← staticWords t)
       app := mkApp app arg
       ty := ty.bindingBody!.instantiate1 arg
     let t ← whnf ty
     let may := t.isAppOfArity ``Except 2
     let result ← if may then whnf t.appArg! else pure t
-    if (← recordFields? result).isSome then
-      discard <| staticWords result
-      let words (x : Expr) := do mkListLit (Lean.mkConst ``Nat) (← encodeFields x).toList
+    if !result.isAppOf ``List && !result.isConstOf ``Outcome then
+      let words (x : Expr) := do mkListLit (Lean.mkConst ``Nat) (← encodeStatic x).toList
       if may then
         let m := t.appFn!
         let k ← withLocalDeclD `result result fun x => do
@@ -4622,6 +4672,44 @@ elab "word_entry% " f:ident : term => do
   try wordEntry name
   catch e => throw (← located #[name] e)
 
+/-- Proof-producing normalization precedes ordinary counting and unrolling.
+    Skip the pass entirely for legacy entries. -/
+def lowerEntry (source : Name) : CommandElabM (Option Name) := do
+  let env ← getEnv
+  let all ← liftCoreM <| reached source
+  let mut inline : NameSet := {}
+  for n in all.reverse do
+    let some (.defnInfo info) := env.find? n | continue
+    let used := info.value.getUsedConstants
+    -- Early returns use an internal Option carried by the array reader.
+    if used.contains ``ForIn.forIn || (← getMatcherInfo? n).isSome then continue
+    if used.any fun c => inline.contains c || needsLower env c then
+      inline := inline.insert n
+  unless inline.contains source do return none
+  let .defnInfo info ← getConstInfo source | return none
+  let (value,proof) ← liftTermElabM <| lowerValue info.value inline
+  if value == info.value then return none
+  let name := source ++ `lowered
+  liftCoreM <| addDecl (.defnDecl {info with name, value})
+  let type ← liftTermElabM <| mkEq (mkConst name) (mkConst source)
+  liftCoreM <| addDecl (.thmDecl {name := name ++ `same, levelParams := [], type, value := proof})
+  return some name
+
+def declareLowered (source name base : Name) (link : Option Name := none) : CommandElabM Unit := do
+  let k := adder.unroll.get (← getOptions)
+  let next ← if k == 1 then (counted base).run' {} else do
+    unless 2 ≤ k && 2 ^ k.log2 == k && k.log2 < 256 do throwError "invalid adder.unroll"
+    (unroll k.log2 base).run' {}
+  let mut same := link.getD (base ++ `same)
+  if let some n := next then
+    let proof ← liftTermElabM <| mkEqTrans (mkConst (n ++ `same)) (mkConst same)
+    let type ← liftTermElabM <| inferType proof
+    same := n ++ `original
+    liftCoreM <| addDecl (.thmDecl {name := same, levelParams := [], type, value := proof})
+  let f := next.getD base
+  if ← liftCoreM (keepsArrays f) then declareArr f (some (source,same)) (some name)
+  else discard <| declare f false (some (source,same)) (some name)
+
 /-- Declares what the module's header lists, for the function `f`; and
     where the function calls one kept as a function (`plain_fn`), the same
     under `f.placed` for the kernel with every function written out where
@@ -4634,6 +4722,8 @@ elab "plain_kernel " f:ident : command => do
     if source != name then
       elabCommand (← `(def $(mkIdent (`_root_ ++ source)) := word_entry% $f))
       if (← get).messages.hasErrors then return
+    if let some base ← lowerEntry source then return ← declareLowered source name base
+    if source != name then
       let counted? ← (counted source).run' {}
       let same := counted?.map fun c => (source, c ++ `same)
       if ← liftCoreM (keepsArrays source) then

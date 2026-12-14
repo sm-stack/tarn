@@ -42,3 +42,4 @@ import Adder.PreludeTest
 import Adder.SatelliteTest
 import Adder.GenBundle
 import Adder.SwarTest
+import Adder.TypesTest

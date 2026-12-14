@@ -456,7 +456,11 @@ import Adder.GenBundle
         let mut failure = String::new();
         let mut failed_module = "Export";
         // Run the original forms first, retaining them on exact ties.
-        let compete = self.build.refine && measured;
+        let compete = measured
+            && (self.build.refine
+                || fs::read_to_string("Export.source")?
+                    .lines()
+                    .any(|line| line.split_whitespace().nth(1) == Some("impl")));
         if compete {
             match self.export(&ExportPlan::Refined) {
                 Ok(_) => forms.insert(0, ExportPlan::Refined),

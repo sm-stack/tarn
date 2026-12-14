@@ -209,6 +209,45 @@ pub(super) fn sample(path: &Path, code: &[u8], cases: &[Case], limit: usize) -> 
     })
 }
 
+// Attribute executed instructions to their enclosing shared function.
+// The scalar linker renumbers bodies. Unknown frames still end the previous
+// range. Inline helpers have no PC interval and get no invented gas share.
+fn frame_ranges<'a>(
+    spans: &'a str,
+    plan: &str,
+    scalar_facts: Option<&str>,
+) -> BTreeMap<usize, Option<&'a str>> {
+    let frames = metadata(spans, "frame");
+    let source = scalar_facts.map(|facts| {
+        facts
+            .lines()
+            .filter_map(|s| s.strip_prefix("B "))
+            .collect::<Vec<_>>()
+    });
+    metadata(plan, "FN")
+        .into_iter()
+        .filter_map(|(id, pc)| {
+            let body = match &source {
+                Some(ids) => id.parse::<usize>().ok().and_then(|i| ids.get(i).copied()),
+                None => Some(id),
+            };
+            let name = body
+                .and_then(|n| frames.get(n).copied())
+                .filter(|n| *n != "-");
+            Some((pc.parse().ok()?, name))
+        })
+        .collect()
+}
+
+fn hotspot(gas: &BTreeMap<&str, u64>, total: u64) -> Option<String> {
+    let (name, cost) = gas.iter().max_by_key(|(_, cost)| **cost)?;
+    if *cost == 0 || total == 0 {
+        return None;
+    }
+    let pct = *cost as f64 * 100. / total as f64;
+    Some(format!("Hotspot: {name} ({pct:.1}% of traced gas) — use @[impl {name} fastFn] on a proof of equality to try a verified fast path."))
+}
+
 impl Project {
     pub(super) fn profile(&self, runs: u64) -> Result<()> {
         if self.test.is_empty() && !Path::new("out/bundle.json").exists() {
@@ -253,6 +292,11 @@ impl Project {
             budget(code.len(), &spans, &plan, &placement);
             loops(&plan, &model)
         };
+        let facts = fs::read_to_string(base.with_extension("facts")).unwrap_or_default();
+        let scalar = !base.with_extension("low").exists();
+        let ranges = frame_ranges(&spans, &plan, scalar.then_some(facts.as_str()));
+        let mut by_frame = BTreeMap::new();
+        let mut traced = 0;
         let mut groups = [0u64; 6];
         let mut ops = BTreeMap::<&str, (u64, u64)>::new();
         for case in &self.test {
@@ -274,6 +318,14 @@ impl Project {
                 b.profile_frames(&self.name, &trace)?;
             }
             total += out.gas;
+            if bundle.is_none() {
+                for &(pc, _, gas) in &trace.steps {
+                    traced += gas;
+                    if let Some((_, Some(name))) = ranges.range(..=pc).next_back() {
+                        *by_frame.entry(*name).or_default() += gas;
+                    }
+                }
+            }
             for (_, pc, measured) in &mut loops {
                 measured.measure(*pc, &trace.steps);
             }
@@ -306,6 +358,9 @@ impl Project {
             );
         }
         guards(&spans);
+        if let Some(hint) = hotspot(&by_frame, traced) {
+            println!("{hint}");
+        }
         Ok(())
     }
 }
@@ -313,6 +368,21 @@ impl Project {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hotspot_uses_linked_body_ids_and_excludes_entry() {
+        let spans = "frame 3 light\nframe 5 heavy\n";
+        let plan = "FN 0 31\nFN 1 41\nFN 2 73\n";
+        let ranges = frame_ranges(spans, plan, Some("B 5\nB 3\nB 4\n"));
+        assert_eq!(
+            ranges,
+            [(31, Some("heavy")), (41, Some("light")), (73, None)].into()
+        );
+        assert!(ranges.range(..=30).next_back().is_none());
+        let hint = hotspot(&[("light", 3), ("heavy", 6)].into(), 12).unwrap();
+        assert!(hint.contains("heavy (50.0%") && hint.contains("@[impl heavy fastFn]"));
+        assert!(hotspot(&BTreeMap::new(), 0).is_none());
+    }
 
     #[test]
     fn frame_counts_follow_executed_entries_and_source_numbers() {

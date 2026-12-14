@@ -10,6 +10,8 @@ partial def writeSpans (entry : Name) (offset : Nat) (file : String) : CommandEl
   let env ← getEnv
   let all ← liftCoreM <| Read.reached entry
   let rows ← IO.mkRef #[]
+  for (target, _) in Library.implementations.getState env do
+    if all.contains target then rows.modify (·.push s!"{entry} impl {target}\n")
   let routes := ABI.routes.getState env
   if !routes.isEmpty then
     rows.modify (·.push s!"{entry} wrapper\n")
@@ -78,7 +80,7 @@ partial def writeSpans (entry : Name) (offset : Nat) (file : String) : CommandEl
             if let `(($sig:num, $arity:num, $_, $abi:str)) := route then
               let routeLine := (map.toPosition (route.getPos?.getD p)).line
               record scope "abi" routeLine s!"{sig.getNat} {arity.getNat} {abi.getString}"
-      if s.getNumArgs > 0 && s[0].getAtomVal == "requireErr!" then
+      if s.getNumArgs > 0 && ["requireErr!", "revert!"].contains s[0].getAtomVal then
         recordError scope line s.getArgs.back!
       if s.isOfKind ``Parser.Term.app then
         if let `(customError $code) := s then recordError scope line code

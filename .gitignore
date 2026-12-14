@@ -22,3 +22,6 @@
 # Local
 /.context/
 .DS_Store
+
+# Adder project builds
+.adder/
