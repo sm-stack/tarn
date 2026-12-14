@@ -774,7 +774,9 @@ fn hinted(kernel: &Kernel, path: &str, name: &str, opt: &codegen::Options, share
 /// arithmetic instruction, in execution order, the node of that kernel it
 /// makes.
 fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Copies, placed: Option<&str>, first: &str, forms: &[(String, String)], hint: Option<&str>) {
-    let functions = parse_contract(&std::fs::read_to_string(path).expect("read graph"));
+    let text = std::fs::read_to_string(path).expect("read graph");
+    let functions = parse_contract(&text);
+    let opt = &codegen::Options { dynamic_return: text.lines().any(|l| l == "DYNAMIC_RETURN"), ..*opt };
     std::fs::create_dir_all(outdir).expect("create outdir");
     let sidecar = format!("{outdir}/{name}.rewrite");
     // A later build with no rewrite must not pick up an old certificate.
@@ -933,7 +935,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
     // With `--places`, a kernel in a straight line is laid out as one that
     // is more, its values sent to memory past that many on the stack: to
     // measure that layout where the other builds. No Rust check then.
-    let straight_line = !opt.counted_return && kernel.source.graph.plain() && kernel.source.requires.is_empty() && opt.places == 0;
+    let straight_line = !opt.dynamic_return && !opt.counted_return && kernel.source.graph.plain() && kernel.source.requires.is_empty() && opt.places == 0;
     // A hint for a kernel that is more is a hint for one of its functions.
     if let (false, Some(path)) = (straight_line, hint) {
         kernel.hint(path);
@@ -1385,4 +1387,30 @@ fn counted_return_checks_capacity_before_scaling() {
     let (built, _) = k.try_structured(&opts, 0, "test").unwrap();
     assert!(built.plan.iter().any(|s| s.starts_with("COUNTED_RETURN ")));
     assert!(built.linked().ends_with(&[0x5f,0x51,0x80,0x60,3,0x90,0x10,0x02,0x60,5,0x1b,0x60,32,0xf3]));
+}
+
+#[test]
+fn dynamic_return_copies_only_live_bytes() {
+    let graph = adder::graph::parse("W 4\nW 36\nW 68\nW 100\nW 132\nO 0 1 2 3 4\n");
+    let k = Kernel::try_of(graph, sharing(&[])).unwrap();
+    let opts = codegen::Options { dynamic_return: true, shapes: false, ..Default::default() };
+    let (built, _) = k.try_structured(&opts, 0, "test").unwrap();
+    assert!(built.plan.iter().any(|s| s.starts_with("END_DYNAMIC ")));
+    let world = evmrun::World::new(&built.linked());
+    for h in 0..=3usize {
+        for n in [0, 1, 5, 31, 32, 33, 64, 65, 513] {
+            let mut input = vec![0; 4];
+            for v in [h, 164, n, 32, n] {
+                input.extend(ruint::aliases::U256::from(v).to_be_bytes::<32>());
+            }
+            input.extend((0..n).map(|i| i as u8));
+            input.extend([0xff; 32]);
+            let mut expected = input[100..100 + if h <= 2 { 32*h } else { 0 }].to_vec();
+            expected.extend_from_slice(&input[164..164+n]);
+            expected.resize(expected.len().next_multiple_of(32), 0);
+            let out = world.call(&input);
+            assert!(out.error.is_none());
+            assert_eq!(out.output, expected, "head={h} bytes={n}");
+        }
+    }
 }

@@ -5,6 +5,7 @@ of Plain directly, including inside Array Nat and for loops.
 import Adder.Read
 import Adder.Cursor
 import Adder.PreludeABI
+import Adder.DynamicReturn
 
 def Adder.Call.byteAt (cd : Adder.Call) (o : Nat) := Adder.wbyte 0 (cd o)
 
@@ -145,18 +146,51 @@ scoped macro "dispatchMay! " cd:term:arg " [" routes:term,+ "]" : term =>
 section
 open Lean Meta Elab Term Command
 
+/-- None preserves the original fixed layout. Otherwise reserve enough
+    head slots for the widest static result and the two dynamic header words. -/
+def returnSlots (env : Environment) : Option Nat := Id.run do
+  let mut widths := #[]
+  let mut dynamic := false
+  for (_,sig) in ABI.routes.getState env do
+    let .ok (_,outs) := ABI.types sig | continue
+    let tail := outs == #["bytes"] || outs == #["uint256[]"]
+    dynamic := dynamic || tail
+    widths := widths.push (if tail then 2 else outs.size)
+  if dynamic || widths.any (· != widths[0]!) then return some (widths.foldl max 0)
+  return none
+
+private def checkedSlice (n bound : Nat) (ws : List Nat) : May (List Nat) := do
+  require! wlt n bound
+  return ws
+
 -- Elaborate the result once. Project the fields of a local, never copies
 -- of a call that may itself allocate, loop or revert.
-elab "abi_words% " width:num x:term:arg : term => do
+elab "abi_words% " signature:str x:term:arg : term => do
+  let .ok (_,outs) := ABI.types signature.getString | throwError "invalid ABI signature"
+  let slots := returnSlots (← getEnv)
   let v ← elabTerm x none
   let t ← whnf (← inferType v)
   let may := t.isAppOfArity ``Except 2
   let result ← if may then whnf t.appArg! else pure t
-  let n ← Read.staticWords result
-  unless n == width.getNat do throwErrorAt x "ABI declares {width.getNat} results but the function returns {n} words"
   let m := mkApp (mkConst ``Except [0,0]) (mkApp (mkConst ``List [0]) (mkConst ``Nat))
   let pack (r : Expr) := do
-    let ws ← mkListLit (mkConst ``Nat) (← Read.encodeStatic r).toList
+    let lit := mkRawNatLit
+    let list := mkListLit (mkConst ``Nat)
+    let pad (n : Nat) := List.replicate (slots.getD n - n) (lit 0)
+    if outs == #["bytes"] || outs == #["uint256[]"] then
+      let bytes := outs == #["bytes"]
+      let typed ← isDefEq result (mkApp (mkConst ``CallArray) (mkConst ``Adder.U256))
+      let slice := if bytes then ``BytesSlice else if typed then ``CallArray else ``ArraySlice
+      unless result.isAppOf slice do throwErrorAt x "expected {if bytes then "BytesSlice" else "CallArray U256 or ArraySlice"}"
+      let off := mkProj slice 0 r
+      let n := mkProj slice 1 r
+      let len := if bytes then n else mkApp2 (mkConst ``wmul) n (lit 32)
+      let ws ← list ([lit 2,off,len,lit 32,n] ++ pad 2)
+      return mkApp3 (mkConst ``checkedSlice) n (lit (if bytes then 2^248 else 2^243)) ws
+    let values := (← Read.encodeStatic r).toList
+    let n := values.length
+    unless n == outs.size do throwErrorAt x "ABI declares {outs.size} results but the function returns {n} words"
+    let ws ← list (if slots.isSome then [lit n,lit 0,lit 0] ++ values ++ pad n else values)
     mkAppOptM ``Pure.pure #[some m, none, none, some ws]
   if may then
     let k ← withLocalDeclD `result result fun r => do mkLambdaFVars #[r] (← pack r)
@@ -166,8 +200,8 @@ elab "abi_words% " width:num x:term:arg : term => do
 
 private def handler (cd : Ident) (name : Name) (sig : String) : TermElabM Term := do
   let .ok (inputs, outputs) := ABI.types sig | throwError "invalid ABI signature {sig}"
-  if outputs.any (fun t => t.contains '[' || t == "bytes" || t == "string") then
-    throwError "{name}: ABI results must be static words"
+  if outputs != #["bytes"] && outputs != #["uint256[]"] && outputs.any (fun t => t.contains '[' || t == "bytes" || t == "string") then
+    throwError "{name}: expected static results, a single bytes or a single uint256[]"
   let params ← forallTelescope (← getConstInfo name).type fun xs _ => xs.mapM fun x => do whnf (← inferType x)
   let implicitCall := params[0]?.any (·.isConstOf ``CallCtx)
   let call := implicitCall || params[0]?.any (·.isConstOf ``Call)
@@ -207,7 +241,7 @@ private def handler (cd : Ident) (name : Name) (sig : String) : TermElabM Term :
         throwError "{name}: input {i+1} ({ty}) expects a single Word, bytes or uint256[]"
       `(argWord $cd $slot)
     app ← `($app $arg)
-  let mut body ← `(abi_words% $(Syntax.mkNumLit (toString outputs.size)) ($app))
+  let mut body ← `(abi_words% $(quote sig) ($app))
   for (pair, decoder) in decoders.reverse do
     body ← `(Bind.bind $decoder (fun $pair => $body))
   return body
@@ -220,20 +254,17 @@ def exportContract (name : Name) : CommandElabM Name := do
   let cd := mkIdent `cd
   let mut items := #[]
   let mut seen := #[]
-  let mut width := none
   for (f,sig) in routes do
     let .ok (selector, _, _) := ABI.route sig | throwError "invalid ABI signature {sig}"
-    let .ok (_, outputs) := ABI.types sig | throwError "invalid ABI signature {sig}"
-    if let some n := width then
-      unless n == outputs.size do
-        throwError "{f}: all routes of one kernel must return the same number of words (expected {n}, got {outputs.size})"
-    width := some outputs.size
     if seen.contains selector then throwError "duplicate selector for {f}"
     seen := seen.push selector
     let body ← liftTermElabM <| handler cd f sig
     items := items.push (← `(($(quote sig), $body)))
   elabCommand (← `(def $(mkIdent (`_root_ ++ entry)) ($cd : Adder.Call) : Adder.May (List Nat) :=
     dispatchMay! $cd [$items,*]))
+  if (returnSlots (← getEnv)).isSome then
+    elabCommand (← `(def $(mkIdent (`_root_ ++ entry ++ `response)) ($cd : Adder.Call) :=
+      Adder.Kernel.DynamicReturn.result $cd (Adder.Outcome.of ($(mkIdent entry) $cd))))
   return entry
 
 end

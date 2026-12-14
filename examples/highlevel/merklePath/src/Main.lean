@@ -1,10 +1,11 @@
 import Adder.Prelude
-open Adder.Prelude Adder
-
-def hashPair (cd : Call) (a b : Word) : Word :=
-  if b < a then keccak cd [b, a] else keccak cd [a, b]
+open Adder
 
 set_option adder.unroll 4
+
+def hashPair [CallCtx] (a b : Bytes32) : Bytes32 :=
+  if b < a then hashTwo b a else hashTwo a b
+
 @[abi "verify(bytes32[],bytes32,bytes32)(bool)"]
-def verify (cd : Call) (proof : ArraySlice) (root leaf : Word) : Word :=
-  proof.foldl cd leaf (hashPair cd) == root
+def verify [CallCtx] (proof : CallArray Bytes32) (root leaf : Bytes32) : Bool :=
+  proof.foldl leaf hashPair == root

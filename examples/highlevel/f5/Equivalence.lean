@@ -1,5 +1,4 @@
-import src.Main
-import merklePath.src.Main
+import Showcase
 import f5.sum.src.Main
 import f5.merkle.src.Main
 
@@ -7,19 +6,22 @@ open Adder
 namespace F5
 
 theorem sum_eq [c : CallCtx] (xs : CallArray U256) :
-    (sum xs).val = _root_.sum c.cd ⟨xs.off, xs.len⟩ :=
+    (sum xs).val = HighLevel.sum c.cd ⟨xs.off, xs.len⟩ :=
   CallArray.erase xs 0 (· + ·) wadd (fun _ _ => rfl)
 
 theorem pair_eq [c : CallCtx] (a b : Bytes32) :
-    (hashPair a b).val = _root_.hashPair c.cd a.val b.val := by
+    (hashPair a b).val = HighLevel.hashPair c.cd a.val b.val := by
   change (if b.val < a.val then hashTwo b a else hashTwo a b).val = _
-  by_cases h : b.val < a.val <;> simp [_root_.hashPair, wlt, h] <;> rfl
+  by_cases h : b.val < a.val <;> simp [HighLevel.hashPair, wlt, h] <;> rfl
 
 theorem verify_eq [c : CallCtx] (xs : CallArray Bytes32) (root leaf : Bytes32) :
-    (verify xs root leaf).toNat = _root_.verify c.cd ⟨xs.off, xs.len⟩ root.val leaf.val := by
+    (verify xs root leaf).toNat = HighLevel.verify c.cd ⟨xs.off, xs.len⟩ root.val leaf.val := by
   unfold verify
-  rw [Word256.flag, CallArray.erase _ _ _ (_root_.hashPair c.cd) pair_eq]
+  rw [Word256.flag, CallArray.erase _ _ _ (HighLevel.hashPair c.cd) pair_eq]
   rfl
+
+example [CallCtx] : sum = _root_.sum := rfl
+example [CallCtx] : verify = _root_.verify := rfl
 
 open Lean in
 run_cmd do

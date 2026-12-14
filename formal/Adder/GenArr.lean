@@ -609,6 +609,7 @@ structure Job where
   remotes : List Remote := []
   rom : Option (Nat × List Nat) := none
   reloads : List Nat := []
+  dynamic : Bool := false
 
 def Job.stepProof (j : Job) (term : String) : String :=
   if j.share then s!"adder_step% ({term})" else term
@@ -2862,6 +2863,12 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
     join v facts s name h
   | .last steps wit, s, name, h => do
     if v.body.isSome then throw "END inside a body"
+    if j.dynamic then
+      let (st, finalName, proof, _, pre) ← j.walk v facts steps wit s name h
+      unless DynamicReturn.check j.μ v.c st do throw "invalid dynamic return descriptor or instructions"
+      let i ← fresh
+      addCheck s!"last{i}" s!"DynamicReturn.check μ {v.name} {finalName}"
+      return pre ++ s!"DynamicReturn.last_asked {v.ok} last{i} ({proof}).1 {← lift (asked j v facts)}"
     let w ← lift (j.witness v wit)
     let labels ← lift (j.labels v wit)
     -- A final piece can itself contain reads needing bounds or literal offsets.
@@ -2939,8 +2946,8 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
     let (s', name', h', made) ← news j facts' none 64 sT nameT s!"h{i}" ""
     let restTerm ← follow j v facts' e rest s' name' h'
     return pre ++ s!"{branch} {v.ok} {qT} fork{i} {hJ}\n  (fun c{i} _ h{i} =>\n  {made}{restTerm})\n" ++
-      s!"  (fun f{i} _ h{i} => revert_in (outcomeOf_refused {fails}) (arevert_sound {v.ok} revert{i} h{i}))"
-  | .fork condP steps wit other taken ites _ rest _, s, name, h => do
+      s!"  (fun f{i} _ h{i} => revert_in ({refusalRule j.dynamic} {fails}) (arevert_sound {v.ok} revert{i} h{i}))"
+  | .fork condP steps wit other taken ites _ rest named, s, name, h => do
     for block in j.blocks do
       unless block.unit == v.id && block.condition == condP && block.before ≤ steps &&
           block.beforeWitnesses ≤ wit.length && s.pc ≤ block.input.pc &&
@@ -3091,11 +3098,18 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
             let termT := termT.replace s!"@@T{i}@@" (passT ++ pt ++ cont)
             let termE := termE.replace s!"@@E{i}@@" (passE ++ pu ++ cont)
             return pre ++ bind ++ s!"{branch} {v.ok} {qT} fork{i} {hJ}\n  (fun c{i} _ h{i} =>\n  {termT})\n  (fun c{i} _ h{i} =>\n  {termE})"
+    -- Distinct descriptor fields often have the same literal on both
+    -- paths. Resolve their plan positions, then check both paths as usual.
+    let nameSlots (tags : List Tag) := named.foldl (fun ts (p,k) =>
+      match j.node v p with
+      | .ok o => ts.set k (.is o)
+      | .error _ => ts) tags
     let plain : CState := ⟨endT.pc, (endT.tags.zip endE.tags).map fun (a, b) =>
       if a == b then a
       else match ites.find? fun o => slotChoose j.μ v.c cond true (.is o) a && slotChoose j.μ v.c cond false (.is o) b with
         | some o => .is o
         | none => a, endT.mem⟩
+    let plain := { plain with tags := nameSlots plain.tags }
     unless achooseOk j.μ v.c cond true endT plain && achooseOk j.μ v.c cond false endE plain do
       let choices := ites ++ (indexed v.nodes).filterMap fun
         | (.ite .., o) => some o
@@ -3120,7 +3134,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
               if aunder v.c KT fuel o == aunder v.c KT fuel a && aunder v.c KE fuel o == aunder v.c KE fuel b then some o else none
             | _ => none
         | none => none
-      let joined : CState := ⟨endT.pc, tags, mem⟩
+      let joined : CState := ⟨endT.pc, nameSlots tags, mem⟩
       unless areadOk j.μ v.c KT fuel endT joined && areadOk j.μ v.c KE fuel endE joined do
         throw s!"the sides of the branch on node {cond} do not meet: {state endT} and {state endE}, read as {state joined}"
       let nameJ' ← addState joined
@@ -3140,12 +3154,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
       let termT := termT.replace s!"@@T{i}@@" (passT ++ after hT "chT" pT)
       let termE := termE.replace s!"@@E{i}@@" (passE ++ after hE "chE" pE)
       return pre ++ bind ++ s!"{branch} {v.ok} {qT} fork{i} {hJ}\n  (fun c{i} _ h{i} =>\n  {termT})\n  (fun c{i} _ h{i} =>\n  {termE})"
-    let tags := (endT.tags.zip endE.tags).map fun (a, b) =>
-      if a == b then a
-      else match ites.find? fun o => slotChoose j.μ v.c cond true (.is o) a && slotChoose j.μ v.c cond false (.is o) b with
-        | some o => .is o
-        | none => a
-    let joined : CState := ⟨endT.pc, tags, endT.mem⟩
+    let joined := plain
     unless achooseOk j.μ v.c cond true endT joined && achooseOk j.μ v.c cond false endE joined do
       throw s!"the sides of the branch on node {cond} do not join: {state endT} and {state endE}"
     let nameJ' ← addState joined
@@ -3799,7 +3808,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
         let propagate ← match e.turn with
           | none => do
             let proof ← lift (refused j v facts x [] failed true)
-            pure s!"outcomeOf_refused {proof}"
+            pure s!"{refusalRule j.dynamic} {proof}"
           | some outer => do
             let h ← orderedTurn v facts outer.fuel parent (some (.inr (x,failed)))
             pure s!"fail{outer.i} _ {h}"
@@ -4177,7 +4186,9 @@ def defs (j : Job) (codeHex : String) (splitProof direct : Bool := false)
         s!"  rw [fixedBase{p}, cap{p}, den_num μ cd (sem cd) (env cd) lowNodes (r := {n}) (c := {k}) (by decide +kernel)]\n\n"
   out := out ++ s!"/-- What the kernel asks. -/\nnoncomputable abbrev reqs : List Req := {asksText k.requires}\n\n" ++
     "/-- What the kernel does, with its regions laid. -/\n" ++
-    "abbrev goal (cd : Call) : Outcome := outcomeOf μ cd (sem cd) (env cd) lowNodes ctx.outs reqs\n\n"
+    "abbrev goal (cd : Call) : Outcome := " ++
+    (if j.dynamic then "(DynamicReturn.result cd (outcomeOf μ cd (sem cd) (env cd) lowNodes ctx.outs reqs))"
+     else "outcomeOf μ cd (sem cd) (env cd) lowNodes ctx.outs reqs") ++ "\n\n"
   return out
 
 /-- The copy's Q line lists only nonzero tests. Insert each loop
@@ -4252,7 +4263,7 @@ def jobOf (src : Kernel.Compiled) (codeHex factsText planText lowText : String) 
   return (⟨k.modulus, k, src, maps, keeps, fuel, code, table, stop, parseWits factsText, fns, lo,
     ← parseBounds factsText, seeds, pool,
     (List.range stop).any fun pc => table.get pc == some (.dup 1,1) &&
-      (Rom.trace ⟨.nil,0,table,stop,code,[]⟩ WordCopy.reserveCode pc).isSome, [], false, false, [], none, reloads⟩, plan)
+      (Rom.trace ⟨.nil,0,table,stop,code,[]⟩ WordCopy.reserveCode pc).isSome, [], false, false, [], none, reloads, planText.contains "END_DYNAMIC "⟩, plan)
 
 /-- The start: word 0 of memory is 0, and the regions whose lengths are
     literals are new. -/
@@ -4700,6 +4711,7 @@ def structured (k : Kernel.Compiled) (t : Target) (codeHex factsText planText lo
   let t := if rw?.isSome then { t with kernel := "intermediate", imports := t.imports ++ ["Adder.Rewrite"] ++ (if witness.startsWith "UNROLL\n" || witness.startsWith "EDIT " then ["Adder.Read"] else []) } else t
   let (j, plan) ← jobOf k codeHex factsText planText lowText
   let j := { j with blocks, share := splitProof, remotes, rom }
+  let t := if j.dynamic then { t with imports := "Adder.DynamicReturn" :: t.imports } else t
   let sides ← j.sides
   let job : GenM String := do
     if graphOnly then return ""
@@ -4746,14 +4758,16 @@ def structured (k : Kernel.Compiled) (t : Target) (codeHex factsText planText lo
     out := out ++ "/-- On every call the code does what the kernel says: it reverts where a\n"
     out := out ++ "    requirement fails, and returns the outputs where none does. -/\n"
     out := out ++ s!"theorem runs (cd : Call){bind} :\n"
-    out := out ++ s!"    Runs cd code (Adder.Kernel.Compiled.outcome {original} cd) := by\n"
+    let finalGoal := returnGoal j.dynamic s!"(Adder.Kernel.Compiled.outcome {original} cd)"
+    out := out ++ s!"    Runs cd code {finalGoal} := by\n"
   if witness.startsWith "UNROLL\n" then out := out ++ "  rw [← flatOutcome cd]\n"
   else if rw?.isSome then out := out ++ "  rw [← (rewritten cd).1]\n"
   out := out ++ "  unfold Adder.Kernel.Compiled.outcome\n"
   out := out ++ "  rw [modulus_ok, nodes_same, bodies_same, outs_same, reqs_same]\n"
   unless graphOnly do
     out := out ++ "  have h := run cd\n"
-    out := out ++ "  rw [show goal cd = outcomeOf μ cd (sem cd) noEnv lowNodes ctx.outs reqs from\n"
+    out := out ++ (if j.dynamic then "  unfold goal at h\n  rw [show outcomeOf μ cd (sem cd) (env cd) lowNodes ctx.outs reqs = " else "  rw [show goal cd = ") ++
+      "outcomeOf μ cd (sem cd) noEnv lowNodes ctx.outs reqs from\n"
     out := out ++ s!"    outcomeOf_laid μ cd (sem cd) {j.lo} (caps cd) lowNodes ctx.outs reqs] at h\n"
   let finish := if graphOnly then "" else "  exact h\n"
   if sides.head?.any j.staged then

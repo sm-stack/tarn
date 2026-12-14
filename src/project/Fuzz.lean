@@ -15,6 +15,8 @@ run_cmd do
     | .list => `(Adder.Outcome.returns $call)
     | .outcome => pure call
     | .may => `(Adder.Outcome.of $call)
+  let body ← if (Adder.Prelude.returnSlots (← getEnv)).isSome then
+    `($(mkIdent (name ++ `response)) $cd) else pure body
   elabCommand (← `(def $(mkIdent `adderOracle) ($cd : Adder.Call) : Adder.Outcome := $body))
 
 #eval do
@@ -24,5 +26,6 @@ run_cmd do
                             chain := {hash := Adder.ABI.keccak256}}
     let (status, bytes) := match adderOracle cd with
       | .returns ws => ("return", ws.flatMap Adder.wordBytes)
+      | .raw bs => ("return", bs)
       | .reverts bs => ("revert", bs)
     IO.println s!"oracle {status} {String.intercalate " " (bytes.map toString)}"

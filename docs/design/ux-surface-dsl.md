@@ -15,21 +15,22 @@ two-route example, slices, errors and an array loop.
 2. The generated Export or Planned module calls `exportContract`. Without
    annotations it returns the manifest entry unchanged. Otherwise it
    generates a transparent `<entry>.entry : Adder.Call → Adder.May (List Nat)`.
-   The manifest entry defaults to `contract`. Duplicate selectors and
-   inconsistent result widths are rejected before generating a graph.
+   The manifest entry defaults to `contract`. The wrapper rejects duplicate
+   selectors and checks each result against its own signature.
 3. `dispatchMay!` checks the selector, call value and minimum head length.
-   Each static input is one `argWord`. An optional leading `Call` receives
-   the original call. `abiBytes` and `abiUintArray` check offsets, alignment
+   Each static input is one `argWord`. An optional `[CallCtx]` or leading
+   `Call` receives the original call. `abiBytes` and `abiUintArray` check offsets, alignment
    and available padded data. The dispatcher also keeps every dynamic
    offset beyond the complete head. A slice holds the absolute byte
    offset and the number of bytes or array elements. The handler is
    responsible for individual accesses within that slice.
 4. The wrapper binds a successful result once and flattens words, products
    and static word records in declaration order. A `May` failure preserves
-   the exact payload. The existing kernel has a fixed output width.
-   Dynamic results and nested dynamic arguments are unsupported. A
-   declared narrower ABI type, including `bool`, still has a word-sized
-   Lean representation. The contract owns the range check.
+   the exact payload. Mixed widths and single `bytes` or `uint256[]` results
+   use a [checked dynamic exit](dynamic-return-f6.md). The generated
+   `<entry>.entry.response` describes the observable outcome, including
+   padding. A typed `Bool` becomes 0 or 1. Contracts returning plain words
+   remain responsible for narrower ABI ranges.
 5. The reader reifies the wrapper. The generated kernel equation, bytecode
    checker and final statement use that same definition. For the starter,
    Lean checks the following proposition, including malformed calls.
@@ -42,8 +43,7 @@ The proof relates the concrete runtime to the generated Lean entry under
 Adder's EVM model. The ABI description and its agreement with the
 author's intended interface are reviewable separately. Fuzzing uses the
 same entry and tests the encoding against revm. The Solidity constructor
-returns the verified runtime. No change to Lang, Plain, Evm or Check is
-needed.
+returns the verified runtime.
 
 ## Scoped syntax
 

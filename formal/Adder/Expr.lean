@@ -563,7 +563,7 @@ def asks : List (Nat × List Nat) → Outcome → Outcome
 
 /-- What follows an outcome that returns: one that reverts stays. -/
 def Outcome.next : Outcome → Outcome → Outcome
-  | .returns _, X => X
+  | .returns _, X | .raw _, X => X
   | .reverts data, _ => .reverts data
 
 /-! ### As nodes -/

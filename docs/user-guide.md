@@ -187,7 +187,7 @@ and uses the routes in place of the manifest signatures. For manual
 `(selector, words, result)` and `(selector, words, result, "signature")`
 still work. Include signatures on every route or supply them in the manifest.
 
-Use distinct selectors and the same result length on each route.
+Use distinct selectors. Each `@[abi]` route can declare its own result length.
 The first match wins. Short calls, unknown selectors and calls carrying
 value revert with empty data. Append a case for the second route and run
 `adder test`, then `adder build` and `adder verify` to check both routes
@@ -205,9 +205,42 @@ returns = [6]
 
 A static argument takes one `Word`. You can return a word, a tuple or a
 structure of words. Use `May` to allow a revert. Fields are encoded in
-declaration order. The number of result words must match the signature
-and be the same on all routes. Use canonical ABI types and keep values
-in range yourself, including 0 or 1 for `bool`.
+declaration order. Each static result must match the word count
+in its own signature. Use `Unit` for no outputs. Use canonical ABI types and
+keep values in range, including 0 or 1 for `bool`.
+
+### Mix static and dynamic results
+
+A route can return a calldata slice directly or inside `May`. Use
+`BytesSlice` for a single `bytes` result and `CallArray U256` or
+`ArraySlice` for a single `uint256[]` result.
+
+```lean
+import Adder.Prelude
+open Adder
+open Adder.Prelude (BytesSlice)
+
+@[abi "ping()()"]
+def ping : Unit := ()
+
+@[abi "words(uint256[])(uint256[])"]
+def words (xs : CallArray U256) : CallArray U256 := xs
+
+@[abi "echo(bytes)(bytes)"]
+def echo (data : BytesSlice) : May BytesSlice := do
+  return data
+```
+
+The slice offset is absolute in calldata. The length counts bytes for
+`bytes` and elements for `uint256[]`. The encoder supplies the ABI offset,
+length and zero padding. For example, a five-byte payload yields three
+words in a manifest test, with 32 in the first word, 5 in the second and
+the five bytes left-aligned in the third. Use a slice within the decoded
+input when computing a subrange. Heap arrays and tuples containing
+dynamic fields are outside this interface.
+
+See the [six-route project](../examples/highlevel/f6/src/Main.lean) and
+[return proofs and measurements](design/dynamic-return-f6.md).
 
 ### Guard a loop and update an array
 

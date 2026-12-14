@@ -3218,8 +3218,21 @@ impl<'a> Emitter<'a> {
         let meet = join.meet.as_deref().unwrap_or(&[]);
         let alike: Vec<String> = chosen
             .iter()
-            .filter(|choice| choice.1 == choice.2)
-            .filter_map(|choice| meet.iter().rev().position(|&v| v as usize == choice.0).map(|slot| format!("{} {slot}", self.position[choice.0])))
+            // Separate literal nodes can encode the same value (especially
+            // empty tail fields). Name every live descriptor choice so that
+            // even indistinguishable pairs have unambiguous witnesses.
+            .filter(|choice| self.opt.dynamic_return || choice.1 == choice.2)
+            .filter_map(|choice| {
+                // A nested fork can fall straight into an enclosing join.
+                // Follow the arm renames to the name in that final layout.
+                let mut name = choice.0 as u32;
+                for op in tail {
+                    if op.req == [name] && op.tail.is_empty() {
+                        if let Some(result) = op.result { name = result; }
+                    }
+                }
+                meet.iter().rev().position(|&v| v == name).map(|slot| format!("{} {slot}", self.position[choice.0]))
+            })
             .collect();
         let alike = if alike.is_empty() { String::new() } else { format!(" @ {}", alike.join(" ")) };
         self.plan.push(format!("JOIN {}{asked}{alike}", nodes(&mut chosen.iter().map(|choice| choice.0))));
@@ -6558,7 +6571,24 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
             let init = 9 * e.pool.len() as u32;
             let at = e.run(&prologue, At { stack: vec![], cost: init }, &mut need)?;
             let at = e.region(0, at, &mut need, tail, None)?;
-            let end = if opt.counted_return {
+            let end = if opt.dynamic_return {
+                // Adder.Kernel.DynamicReturn.check verifies the entire suffix.
+                // END_DYNAMIC counts only the preceding ordinary instructions.
+                let slots = low.outputs.len().checked_sub(3).ok_or("missing return descriptor")?;
+                e.cut("END_DYNAMIC");
+                e.code.extend([0x5f, 0x51, 0x80]);
+                e.code.extend(push_bytes(U256::from(slots + 1)));
+                e.code.extend([
+                    0x90, 0x10, 0x02, 0x60, 5, 0x1b, 0x60, 32, // bounded head size
+                    0x51, 0x60, 1, 0x60, 248, 0x1b, 0x60, 64, 0x51, 0x06, // n, off, head
+                    0x5f, 0x83, 0x60, 96, 0x01, 0x82, 0x01, 0x52, // clear padding
+                    0x80, 0x82, 0x84, 0x60, 96, 0x01, 0x37, // copy n bytes
+                    0x90, 0x50, 0x60, 31, 0x01, 0x60, 5, 0x1c, 0x60, 5, 0x1b,
+                    0x01, 0x60, 96, 0xf3, // RETURN(96, head + ceil32(n))
+                ]);
+                // Base opcode cost. Project selection measures copy and expansion in revm.
+                121
+            } else if opt.counted_return {
                 // [n, payload ...] is a bounded response buffer. Never
                 // let a malformed count return unrelated scratch data.
                 if low.outputs.is_empty() { return Err("counted return requires a count".into()); }

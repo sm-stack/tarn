@@ -4047,13 +4047,15 @@ theorem frame_eq (F : AFns) (i : Nat) (f : List Nat → May Nat)
       cases k <;> cases ks <;> first | rfl | exact (hf ws as_).symm
   · rfl
 
+private def finishFrame (g : MVarId) : MetaM Unit := g.withContext do
+  let some (_,_,rhs) := (← g.getType).eq? | throwError "expected frame equation"
+  g.assign (← mkEqRefl rhs)
+
 private def closeFrame (g : MVarId) (ws : FVarId) : Nat → MetaM Unit
-  | 0 => g.withContext do
-    let some (_,_,rhs) := (← g.getType).eq? | throwError "expected frame equation"
-    g.assign (← mkEqRefl rhs)
+  | 0 => finishFrame g
   | k+1 => g.withContext do
     for sub in ← g.cases ws do
-      if sub.fields.isEmpty then closeFrame sub.mvarId ws 0
+      if sub.fields.isEmpty then finishFrame sub.mvarId
       else closeFrame sub.mvarId sub.fields.back!.fvarId! k
 
 elab "frame_refl " arity:num : tactic => do
@@ -4587,6 +4589,7 @@ def sourceEntry (name : Name) : MetaM Name := do
     Unlike the loop encoder, this needs no Inhabited payload instance. -/
 partial def encodeStatic (s : Expr) : MetaM (Array Expr) := do
   let t ← whnf (← inferType s)
+  if t.isConstOf ``Unit || t.isConstOf ``PUnit then return #[]
   if t.isConstOf ``Nat || t.isConstOf ``Bool || nominal t then return ← encodeFields s
   if t.isAppOf ``Prod then
     return (← encodeStatic (mkProj ``Prod 0 s)) ++ (← encodeStatic (mkProj ``Prod 1 s))

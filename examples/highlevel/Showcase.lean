@@ -14,6 +14,16 @@ namespace HighLevel
 set_option maxHeartbeats 12000000
 set_option maxRecDepth 8192
 
+-- Reference handlers for comparing the original decoder and low-level graphs.
+def sum (cd : Call) (xs : ArraySlice) : Word :=
+  xs.foldl cd 0 (fun acc x => acc + x)
+
+def hashPair (cd : Call) (a b : Word) : Word :=
+  if b < a then keccak cd [b, a] else keccak cd [a, b]
+
+def verify (cd : Call) (proof : ArraySlice) (root leaf : Word) : Word :=
+  proof.foldl cd leaf (hashPair cd) == root
+
 theorem sum_eq (cd : Call) (first n : Word) :
     sum cd ⟨first,n⟩ = Calldata.sumFrom cd first n := rfl
 
@@ -52,7 +62,7 @@ theorem verifyChecked_eq (cd : Call) (off root leaf : Word) :
   rw [show hashPair cd = Merkle.hashPair cd from funext (fun a => funext (hash_eq cd a))]
   rfl
 
-theorem baby_eq (cd : Call) : babyScalar cd = compute cd := by
+theorem baby_eq (cd : Call) : @babyScalar ⟨cd⟩ = compute cd := by
   unfold babyScalar compute
   simp only [bind_assoc, pure_bind]
   rfl
