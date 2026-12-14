@@ -211,6 +211,11 @@ def measure(out, solc, url):
             result["rejected"].append(label)
         rpc("eth_call", dict(tx, data="0x"+data[:-32].hex()), "latest", reject=True)
         result["rejected"].append("truncated")
+        assert len(result["rejected"]) == (16 if mode == "raw" else 8)
+        deployed = [c for name, c in report["contracts"].items()
+                    if mode == "zero" or name != "ZeroRuns"]
+        result.update(contract_count=len(deployed), runtime_bytes=sum(c["size"] for c in deployed),
+                      deploy=sum(c["deploy"] for c in deployed), reverts=len(result["rejected"]))
         report[mode] = result
     return report
 
@@ -266,6 +271,9 @@ def reference(build, url, selected=None):
         assert rpc("eth_call", tx, "latest") == "0x" + "1".zfill(64)
         trace = rpc("debug_traceTransaction", receipt["transactionHash"], {"tracer": "callTracer"})
         result[mode] = cost_of(rpc, data, gas, trace, contracts)
+        deployed = [c for parent in contracts for c in [parent, *parent.get("children", [])]]
+        result[mode].update(contract_count=len(deployed), runtime_bytes=sum(c["size"] for c in deployed),
+                            deploy=result["deploy"])
         counts = Counter(call["to"].lower() for call in staticcalls(trace))
         for contract in contracts:
             for deployed in [contract, *contract.get("children", [])]:
@@ -308,6 +316,7 @@ if __name__ == "__main__":
     parser.add_argument("--proof", type=Path, default=PROOF, help="Pinned fixture beside upstream/")
     parser.add_argument("--z1", type=Path, help="Archived z-1 output directory")
     parser.add_argument("--c6", type=Path, help="Archived c-6 output directory")
+    parser.add_argument("--c7", type=Path, help="Archived c-7 output directory")
     parser.add_argument("--stock", type=Path, help="Cached OPSuccinct build directory")
     parser.add_argument("--manual", type=Path, help="Selected f-2c run with modules.txt and build/")
     args = parser.parse_args()
@@ -315,7 +324,7 @@ if __name__ == "__main__":
     UPSTREAM = PROOF.parent / "upstream/contracts/ziren-shrink-verifier"
     with osaka() as url:
         report = measure(args.project / ".adder/out", args.solc, url)
-    for name, out in [("z-1", args.z1), ("c-6", args.c6)]:
+    for name, out in [("z-1", args.z1), ("c-6", args.c6), ("c-7", args.c7)]:
         if out:
             with osaka() as url:
                 report[name] = measure(out, args.solc, url)

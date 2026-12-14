@@ -28,7 +28,10 @@ def product (x y : Word) :=
   let modulus := 0xfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffd
   let ac := wmulmod a c modulus
   let bd := wmulmod b d modulus
-  let cross := wmulmod a d modulus + wmulmod b c modulus
+  -- With B = 2^128, MULMOD folds B² to 3. Even for the sums, the
+  -- folded low and high coefficients are below 2^66 and 2^65.
+  -- Subtracting ac and bd leaves nonnegative coefficients in both lanes.
+  let cross := wmulmod (a+b) (c+d) modulus - ac - bd
   let z0 := wmod ((ac &&& wide) + 3 * (bd >>> 128)) prime
   let z1 := wmod (cross &&& wide) prime
   let z2 := wmod ((ac >>> 128) + (bd &&& wide)) prime

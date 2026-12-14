@@ -1,5 +1,28 @@
 # Ziren CompactShrink as one Lean entry
 
+## Stage z-2
+
+[Karatsuba and packed WHIR folding](ziren-parity-z2.md) raised execution
+and transaction cost by **45,966 gas** versus c-7 on each transport.
+Compute fell by 31,414 gas, while copies, memory and control together
+rose by 77,380. The compiler and trusted core are unchanged from `2729dee`.
+
+| Transport | Execution | Transaction | STATICCALLs | Contracts | Runtime bytes | Deploy gas | Gas below cap |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Raw | 11,644,858 | 14,840,082 | 9 | 3 | 51,891 | 11,330,684 | 1,937,134 |
+| Mode 3 | 11,988,448 | 14,844,668 | 10 | 4 | 52,963 | 11,617,557 | 1,932,548 |
+
+The [six-build Osaka comparison](ziren-monolith/osaka-z2.json) includes
+both valid calls and all 24 rejected mutations for each monolith. Native
+Lean returned `[1]` on the raw input. Mode 3 forwarded the identical
+bytes through the separate decoder. The [differential checks](ziren-monolith/Parity.lean)
+cover every real folding row, maximum values and seeded random inputs.
+
+`adder verify` and `adder audit` passed with both satellite pins and
+only `[propext, Quot.sound]`. Kernel replay covered `Planned`, all 219
+generated modules and `Statements`. Both built-in and all 12 external
+tamper checks passed. See [proof and replay](ziren-parity-z2.md#proof-and-replay).
+
 ## Stage c-7
 
 [Hot scheduling and placement](multi-contract-c7.md) saved **680,743
@@ -278,19 +301,19 @@ P=$(mktemp -d "$TMPDIR/replay.XXXXXXXX")
 cargo build --release --workspace
 python3 "$D/project.py" "$P"
 (cd "$P" && "$A" build && "$A" profile)
-(cd "$P/.adder" && lake env lean "$D/Replay.lean")
+(cd "$P/.adder" && lake env lean "$D/Replay.lean" && lake env lean "$D/Parity.lean")
 (cd "$P" && "$A" verify && "$A" audit)
 python3 "$D/tamper.py" "$P" --adder "$A"
 python3 "$D/measure.py" "$P" --solc solc
 (cd formal && lake build +Adder.SatelliteTest +Adder.GenBundle)
 cargo test --release --test project -- --ignored borrowed_array_results satellite_with_private_scratch cold_boundaries
 make test
-git diff 318f68c -- formal/Adder/{Lang,Plain,Evm,Check}.lean
+git diff 2729dee -- formal/Adder/{Lang,Plain,Evm,Check}.lean
 ```
 
 To repeat the additional module checks, run these loops in the same shell.
 The audit replays the selected entry module, `Export` for z-1 and
-`Planned` for c-6 and c-7. The native replay uses the original `Export`.
+`Planned` for c-6, c-7 and z-2. The native replay uses the original `Export`.
 
 ```sh
 (set -e
@@ -310,11 +333,14 @@ The audit replays the selected entry module, `Export` for z-1 and
 
 The comparison used the following cached builds with
 [OPSuccinct at f7fcb145](https://github.com/ProjectZKM/OPSuccinct/tree/f7fcb145efb4602369ab3a2282e166612286e3f9).
-Substitute the corresponding run directory when replaying elsewhere.
+For the z-2 comparison, set `Z1`, `C6` and `C7` to the archived
+`.adder/out` directories from `4732c99`, `a828861` and `42242e0`.
+Omit those flags for any builds you wish to skip.
 
 ```sh
 base=.context/heldout/ziren-compact
 python3 "$D/measure.py" "$P" --solc solc \
+  --z1 "$Z1" --c6 "$C6" --c7 "$C7" \
   --stock "$base/baseline" --manual "$base/recheck.8GMJWTyK"
 ```
 
