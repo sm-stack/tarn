@@ -1121,7 +1121,11 @@ pub fn parse(text: &str) -> Parsed {
         here.push(id);
     }
     inputs.sort();
-    Parsed { graph, outputs, inputs, position, bodies, requires, ran }
+    let parsed = Parsed { graph, outputs, inputs, position, bodies, requires, ran };
+    if crate::verify_ir::enabled() {
+        crate::verify_ir::parsed(&parsed).expect("invalid IR after parsing");
+    }
+    parsed
 }
 
 impl FGraph {

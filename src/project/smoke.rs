@@ -4,6 +4,21 @@ use ruint::aliases::U256;
 use sha2::{Digest, Sha256};
 use std::{fs, path::Path, process::Command};
 
+#[path = "../regression/budget.rs"]
+mod budget;
+
+// Reuse the optimized artifacts built by make check. The fast-build
+// ratchet in make test intentionally runs without any PGO search.
+fn optimized_budget(name: &str, profile: &str) {
+    let budgets: serde_json::Value =
+        serde_json::from_str(include_str!("../regression/gas.json")).unwrap();
+    budget::check(
+        name,
+        profile,
+        serde_json::from_value(budgets["optimized"][name].clone()).unwrap(),
+    );
+}
+
 static LAKE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn adder(dir: &Path, args: &[&str], success: bool) -> String {
@@ -1321,13 +1336,28 @@ returns = [7]
         assert!(tests.contains("PASS") && tests.contains(" gas)"));
         assert_eq!(fs::read_to_string(&hex).unwrap(), runtime);
         let report = run(&["profile"]);
-        let total = report
-            .split_once("Total gas ")
-            .unwrap()
-            .1
-            .split_whitespace()
-            .next()
-            .unwrap();
+        // Profile retains the negative tests. PGO excludes them when
+        // there is at least one successful call.
+        let mut returns = report
+            .lines()
+            .filter_map(|line| {
+                let (_, tail) = line.split_once(" · ")?;
+                tail.strip_suffix(" gas (return)")?.parse::<u64>().ok()
+            })
+            .peekable();
+        let total = if returns.peek().is_some() {
+            returns.sum::<u64>()
+        } else {
+            report
+                .split_once("Total gas ")
+                .unwrap()
+                .1
+                .split_whitespace()
+                .next()
+                .unwrap()
+                .parse()
+                .unwrap()
+        };
         assert!(
             built.contains(&format!("Measured revm gas {total} total")),
             "{built}\n{report}"
@@ -2429,6 +2459,33 @@ returns = ["{answer}"]
 "#
     ));
     fs::write(manifest, text).unwrap();
+    if !shared && !array {
+        fs::write(
+            dir.join("foundry.toml"),
+            include_str!("../../examples/highlevel/f6/foundry.toml"),
+        )
+        .unwrap();
+        fs::create_dir(dir.join("test")).unwrap();
+        fs::write(
+            dir.join("test/Nested.t.sol"),
+            format!(
+                r#"// SPDX-License-Identifier: UNLICENSED
+pragma solidity ^0.8.20;
+import {{INested}} from "../.adder/out/INested.sol";
+import {{NestedDeploy}} from "../.adder/out/NestedDeploy.sol";
+
+contract NestedTest {{
+    function testBundle() public {{
+        INested target = NestedDeploy.deploy();
+        require(target.add(2, 0) == {answer});
+        require(address(NestedDeploy.deploy()) == address(target));
+    }}
+}}
+"#
+            ),
+        )
+        .unwrap();
+    }
     check_nested(&dir, shared, array);
 }
 
@@ -2439,6 +2496,20 @@ fn check_nested(dir: &Path, shared: bool, array: bool) {
         serde_json::from_slice(&fs::read(out.join("bundle.json")).unwrap()).unwrap();
     let sats = bundle["satellites"].as_array().unwrap();
     assert_eq!(sats.len(), if shared { 1 } else { 2 }, "{bundle}");
+    if !shared && !array {
+        let result = Command::new("forge")
+            .current_dir(dir)
+            .args(["test", "--root", "."])
+            .output()
+            .unwrap();
+        let log = String::from_utf8_lossy(&result.stdout);
+        assert!(
+            result.status.success() && log.contains("[PASS] testBundle"),
+            "{log}\n{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        print!("{log}");
+    }
     let profile = adder(dir, &["profile"], true);
     for i in 0..sats.len() {
         assert!(
@@ -2474,7 +2545,7 @@ fn check_nested(dir: &Path, shared: bool, array: bool) {
 }
 
 #[test]
-#[ignore = "requires Lake and the pinned Lean toolchain"]
+#[ignore = "requires Lake and the pinned Lean toolchain and Forge"]
 fn nested_satellites() {
     nested_bundle(false, false);
 }
@@ -2576,6 +2647,10 @@ fn highlevel_frontend() {
         if subdir == "refinement" {
             assert!(dir.join(".adder/out/binary.refinement").exists(), "{build}");
         }
+        if subdir != "refinement" {
+            let name = format!("highlevel/{subdir}");
+            optimized_budget(name.trim_end_matches('/'), &adder(&dir, &["profile"], true));
+        }
         // Refresh the proof when a previous run built different bytes.
         adder(&dir, &["verify"], true);
         let audit = adder(&dir, &["audit"], true);
@@ -2614,6 +2689,9 @@ fn highlevel_types() {
         let audit = adder(&dir, &["audit"], true);
         assert!(audit.contains("Axioms [propext, Quot.sound]"), "{audit}");
         assert!(audit.contains("kernel replay passed"), "{audit}");
+        if name == "pair" {
+            optimized_budget("highlevel/f5/pair", &profile);
+        }
         match name {
             "standalone" => assert!(audit.contains("(next.asWords cd)"), "{audit}"),
             "fast" | "guarded" => {
@@ -2900,6 +2978,7 @@ fn highlevel_returns() {
     run(&["check"]);
     run(&["test", "--fuzz", "60"]);
     run(&["build", "-j", "1"]);
+    optimized_budget("highlevel/f6", &run(&["profile"]));
     run(&["verify"]);
     let audit = run(&["audit"]);
     assert!(audit.contains("contract.entry.response cd"), "{audit}");

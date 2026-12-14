@@ -93,7 +93,15 @@ fn files(dir: &Path) -> Result<Vec<PathBuf>> {
 // edit that leaves the graph unchanged still gets fresh spans and pricing.
 pub(super) fn layout(cmd: &mut Command, cache: bool) -> Result<Vec<u8>> {
     if !cache {
-        return run_command(cmd);
+        let result = run_command(cmd);
+        // A verifier failure is a compiler bug even when another candidate
+        // can be laid out. Never silently treat it as a search refusal.
+        if adder::verify_ir::enabled() {
+            if let Err(e) = &result {
+                assert!(!e.to_string().contains("invalid IR "), "{e}");
+            }
+        }
+        return result;
     }
     let mut args = cmd.get_args();
     let command = args.next().unwrap();

@@ -29,6 +29,18 @@ fn declaration(ps: &[Param], place: &str) -> String {
         .join(", ")
 }
 
+pub(super) fn abi_json(signatures: &[Signature]) -> Vec<serde_json::Value> {
+    signatures
+        .iter()
+        .map(|s| {
+            json!({
+                "type":"function","name":s.name,"inputs":params(&s.inputs),
+                "outputs":params(&s.outputs),"stateMutability":"view"
+            })
+        })
+        .collect::<Vec<_>>()
+}
+
 impl Project {
     pub(super) fn abi(&self, module: &str) -> Result<Vec<Signature>> {
         let mut signatures = vec![];
@@ -67,17 +79,15 @@ impl Project {
         Ok(signatures)
     }
 
-    pub(super) fn artifacts(&self, code: &[u8], signatures: &[Signature]) -> Result<()> {
+    pub(super) fn artifacts(
+        &self,
+        code: &[u8],
+        signatures: &[Signature],
+        dependencies: &[&[u8]],
+    ) -> Result<()> {
         let base = Path::new("out").join(&self.name);
-        let abi = signatures
-            .iter()
-            .map(|s| {
-                json!({
-                    "type":"function","name":s.name,"inputs":params(&s.inputs),
-                    "outputs":params(&s.outputs),"stateMutability":"view"
-                })
-            })
-            .collect::<Vec<_>>();
+        let abi = abi_json(signatures);
+        foundry::emit(&self.name, &abi, code, dependencies)?;
         fs::write(
             base.with_extension("abi.json"),
             serde_json::to_string_pretty(&abi)?,
@@ -97,15 +107,11 @@ impl Project {
         let base = Path::new("out").join(&self.name);
         let module = ExportPlan::load(&base)?.module();
         let signatures = self.abi(module)?;
-        self.artifacts(&code, &signatures)?;
+        self.artifacts(&code, &signatures, &[])?;
         if signatures.is_empty() {
             return Err("set signatures in Adder.toml or annotate dispatch! routes to generate a Solidity interface".into());
         }
-        let mut name = self.name.replace('-', "_");
-        if name.as_bytes()[0].is_ascii_digit() {
-            name.insert(0, 'C')
-        }
-        name[..1].make_ascii_uppercase();
+        let name = foundry::contract_name(&self.name);
         let mut methods = String::new();
         for sig in signatures {
             let inputs = declaration(&sig.inputs, "calldata");

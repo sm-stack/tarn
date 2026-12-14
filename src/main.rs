@@ -292,6 +292,9 @@ impl Kernel {
     }
 
     fn try_of(source: Parsed, Copies { share, fold, stops, simplify, satellites, specialize, hot, word_bounds, stride_bounds, forward, .. }: Copies) -> Result<Kernel, String> {
+        if cfg!(test) || adder::verify_ir::enabled() {
+            adder::verify_ir::parsed(&source).expect("invalid IR before sharing");
+        }
         let arrays = source.graph.has_arrays() || source.bodies.iter().any(|body| body.graph.has_arrays());
         let (share, fold) = (share || arrays, fold && !arrays);
         let copy_with = |share: bool, fold: AtOnce, split_reads: bool| {
@@ -1328,7 +1331,12 @@ fn options(args: &[String]) -> codegen::Options {
 }
 
 fn main() {
-    let args: Vec<String> = std::env::args().collect();
+    let mut args: Vec<String> = std::env::args().collect();
+    if args.iter().any(|s| s == "--verify-ir") {
+        args.retain(|s| s != "--verify-ir");
+        // Inherited by every layout candidate, before any workers start.
+        std::env::set_var("ADDER_VERIFY_IR", "1");
+    }
     let count = |i: usize| args[i].parse::<usize>().expect("count");
     match args.get(1).map(String::as_str) {
         Some("deploy" | "doctor" | "audit" | "init" | "check" | "build" | "test" | "profile" | "verify" | "export" | "--help" | "-h") => project::run(&args[1..]),

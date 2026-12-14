@@ -14,3 +14,4 @@ pub mod period;
 pub mod simplify;
 pub mod words;
 pub mod yul;
+pub mod verify_ir;

@@ -1,0 +1,819 @@
+use super::*;
+
+impl<'a> Emitter<'a> {
+    /// Lay out `region`, then `tail`.
+    pub(super) fn region(&mut self, region: usize, at: At, need: &mut Vec<u32>, tail: Vec<Op>, target: Option<&[u32]>) -> Result<At, String> {
+        let lead = if region == 0 { std::mem::take(&mut self.lead) } else { Vec::new() };
+        let mut at = at;
+        if region == 0 { self.park(&mut at, need); }
+        let (at, mut pending) = self.steps_of(region, at, need, None, lead)?;
+        pending.extend(tail);
+        match target {
+            Some(layout) => {
+                // p was kept for every turn of the loops: now it is read by
+                // what is left, and then dropped.
+                need[self.p as usize] = pending.iter().flat_map(|op| op.values()).filter(|&v| v == self.p).count() as u32 + self.keeps_p as u32;
+                for &v in layout {
+                    if let Some(&slot) = self.parked.get(&v) {
+                        let mut bytes = push_bytes(U256::from(slot));
+                        bytes.push(0x51);
+                        pending.push(Op { req: vec![], imms: vec![], commutes: false, result: Some(v), tail: bytes, gas: 6, wit: None, places: vec![], more: vec![], call: None });
+                    }
+                }
+                self.run_to(&pending, at, need, |stack| stack == layout, Some(layout))
+            }
+            None => self.run(&pending, at, need),
+        }
+    }
+
+    /// The operations of `region` in their order, its loops and branches
+    /// laid out, up to the branch `last` if one is named: where the code
+    /// then stands, and the operations not yet scheduled.
+    pub(super) fn steps_of(&mut self, region: usize, mut at: At, need: &mut Vec<u32>, last: Option<usize>, mut pending: Vec<Op>) -> Result<(At, Vec<Op>), String> {
+        at = self.due(region, None, &mut pending, at, need)?;
+        for (place, id) in self.order.clone().into_iter().enumerate() {
+            // A choice another leads is made where that one is; and one
+            // nothing reads is the body's stop alone, a word the branches
+            // that leave stand for (`leaving`): it is never made.
+            let unread = matches!(self.low.ops[id], LOp::Ite(..)) && !self.arms.contains_key(&id);
+            if self.region[id] != region || self.led.contains(&id) || unread {
+                continue;
+            }
+            if last == Some(id) {
+                break;
+            }
+            if let Some(&l) = self.first.get(&id) {
+                at = self.run_with(&std::mem::take(&mut pending), at, need, false, region == 0)?;
+                if region == 0 { self.park(&mut at, need); }
+                at = self.lay_loop(l, region == 0, at, need)?;
+                if region == 0 { self.park(&mut at, need); }
+            }
+            if !matches!(self.low.ops[id], LOp::Ite(..)) {
+                self.held_here(id)?;
+                pending.extend(self.ops[id].iter().cloned());
+                at = self.due(region, Some(place), &mut pending, at, need)?;
+                continue;
+            }
+            if let (LOp::Ite(c, ..), false) = (self.low.ops[id], self.switches.contains_key(&id)) {
+                // A branch whose test a way out has settled: its side.
+                if let Some(&nonzero) = self.known.get(&c) {
+                    let (taken, other) = self.arms[&id];
+                    let (lives, dead) = if nonzero { (taken, other) } else { (other, taken) };
+                    let chosen = self.chosen(id);
+                    let mut gone = vec![0u32; need.len()];
+                    self.reads(dead, &mut gone);
+                    gone[c as usize] += !self.chained.contains(&id) as u32;
+                    for &(choice, x, y) in &chosen {
+                        self.arm_end(choice, if nonzero { y } else { x }).iter().flat_map(|op| op.values()).for_each(|v| gone[v as usize] += 1);
+                    }
+                    need.iter_mut().zip(&gone).for_each(|(n, g)| *n -= g);
+                    pending.extend(self.ops[id].iter().cloned());
+                    (at, pending) = self.steps_of(lives, at, need, None, std::mem::take(&mut pending))?;
+                    pending.extend(chosen.iter().flat_map(|&(choice, x, y)| self.arm_end(choice, if nonzero { x } else { y })));
+                    at = self.due(region, Some(place), &mut pending, at, need)?;
+                    continue;
+                }
+                if self.leaves.contains_key(&id) {
+                    (at, pending) = self.leave(id, std::mem::take(&mut pending), at, need)?;
+                    at = self.due(region, Some(place), &mut pending, at, need)?;
+                    continue;
+                }
+            }
+            if let Some((a, b)) = self.reversed_hash(id) {
+                at = self.hash_choice(id, a, b, std::mem::take(&mut pending), at, need)?;
+                at = self.due(region, Some(place), &mut pending, at, need)?;
+                continue;
+            }
+            // A branch whose sides meet here.
+            let mut join = Join { label: self.label(), meet: None, after: Vec::new(), costs: Vec::new(), into: None };
+            self.fork(id, std::mem::take(&mut pending), at, need, &[], &mut join, true)?;
+            self.place(join.label);
+            // Each way through, with the JUMPDEST they meet at.
+            self.paths.extend(join.costs.iter().map(|cost| cost + 1));
+            let cost = join.costs.iter().max().expect("a branch has sides") + 1;
+            at = At { stack: join.meet.expect("the sides of a branch meet"), cost };
+            *need = join.after;
+            at = self.due(region, Some(place), &mut pending, at, need)?;
+        }
+        Ok((at, pending))
+    }
+
+    /// Two single-use hashes differing only in the order of their
+    /// words can share both stores and KECCAK. Check the actual ops
+    /// too, to exclude pre-stores, literals, reloads and other work.
+    fn reversed_hash(&self, id: usize) -> Option<(u32, u32)> {
+        if !self.opt.reduce || self.members[&id] != [id] || self.loose.contains(&id)
+            || self.switches.contains_key(&id) || self.shared.contains_key(&id)
+            || self.asks.values().flatten().any(|ask| ask.2 == Ask::Inside(id)) {
+            return None;
+        }
+        let LOp::Ite(_, x, y) = self.low.ops[id] else { return None };
+        let (yes, no) = self.arms[&id];
+        let pair = |side, h: u32| {
+            if self.asks.contains_key(&side) || self.region[h as usize] != side
+                || self.order.iter().any(|&i| self.region[i] == side && i != h as usize) {
+                return None;
+            }
+            let LOp::Hash(2, [a,b,..]) = self.low.ops[h as usize] else { return None };
+            let [one,two,hash] = self.ops[h as usize].as_slice() else { return None };
+            (one.req == [a, IMM] && two.req == [b, IMM] && hash.wit == Some(h)).then_some((a,b))
+        };
+        let (a,b) = pair(yes, x)?;
+        (pair(no, y)? == (b,a)).then_some((a,b))
+    }
+
+    fn hash_choice(&mut self, id: usize, a: u32, b: u32, mut pending: Vec<Op>, at: At, need: &mut Vec<u32>) -> Result<At, String> {
+        let LOp::Ite(c, x, y) = self.low.ops[id] else { unreachable!() };
+        // One read of each input replaces two. Neither arm computes a
+        // separate stack result. Nothing may be reloaded above the triple.
+        for v in [a,b,x,y] { need[v as usize] -= 1; }
+        pending.extend(self.ops[id].iter().cloned());
+        let (test, flip, _) = self.predicate(&mut pending, need, c, true, false);
+        let mut op = self.branch_ops(test, need).pop().unwrap();
+        op.req.splice(0..0, if flip { [a,b] } else { [b,a] });
+        pending.push(op);
+        let at = self.run(&pending, at, need)?;
+        let label = self.label();
+        self.push_label(label);
+        self.cut(&format!("FORK {}", self.position[c as usize]));
+        self.marks.push((self.code.len(), Mark::Side(3, 0)));
+        self.code.extend([0x57, 0x90]);
+        self.place(label);
+        self.code.extend([0x60,32,0x52,0x60,64,0x52,0x60,64,0x60,32,0x20]);
+        // Each proof follows the same suffix with its own hash witness.
+        self.plan.push("ELSE".into());
+        self.steps = if flip { 8 } else { 9 };
+        self.wit.push(y);
+        self.cut("SEG");
+        self.plan.push("THEN".into());
+        self.steps = if flip { 9 } else { 8 };
+        self.wit.push(x);
+        self.cut("SEG");
+        self.plan.push(format!("JOIN {}", self.position[id]));
+        self.trace.last_mut().unwrap().push(Step::Fork { test: c, less: if flip { (0,3) } else { (3,0) }, taken: vec![], other: vec![] });
+        let cost = at.cost + 13 + 3 + 1 + 60;
+        self.paths.extend([cost, cost-3]);
+        let mut stack = at.stack;
+        stack.push(id as u32);
+        Ok(At { stack, cost })
+    }
+
+    /// With two opposite choices on their last reads, either the current
+    /// layout or one SWAP must realize the joint result. Return the two
+    /// stack indices in taken order. Each input must have a unique slot.
+    pub(super) fn exchange(&self, chosen: &[(usize, u32, u32)], stack: &[u32], need: &[u32]) -> Option<(usize, usize)> {
+        let &[(_, a, b), (_, x, y)] = chosen else { return None };
+        if a == b || (a, b) != (y, x) || self.number(a) || self.number(b)
+            || need[a as usize] != 2 || need[b as usize] != 2 || !self.mem.is_empty()
+            || stack.iter().enumerate().any(|(i, &v)| stack[..i].contains(&v))
+        {
+            return None;
+        }
+        let i = stack.iter().position(|&v| v == a)?;
+        let j = stack.iter().position(|&v| v == b)?;
+        (i.max(j) + 1 == stack.len() && i.abs_diff(j) <= 16).then_some((i, j))
+    }
+
+    /// The branch `id`, after the operations `pending`: the side not taken
+    /// falls through, and each side ends where `join` says, with `tail`
+    /// run after its own value has the branch's name. One side of the two
+    /// comes to that place with no jump, if `falls` and it is the last code
+    /// before it: the costlier one. Where that is the side not taken, the
+    /// side taken is laid out apart, after the rest of the code.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn fork(&mut self, id: usize, mut pending: Vec<Op>, at: At, need: &mut Vec<u32>, tail: &[Op], join: &mut Join, falls: bool) -> Result<(), String> {
+        if let Some(switch) = self.switches.get(&id).cloned() {
+            if self.opt.cascade { pending.extend(self.ops[id].iter().cloned()); }
+            return self.switch(switch, pending, at, need, tail, join, falls);
+        }
+        let LOp::Ite(c, ..) = self.low.ops[id] else { panic!("operation {id} is no branch") };
+        pending.extend(self.ops[id].iter().cloned());
+        let (taken, other) = self.arms[&id];
+        // Sink an independent bit test to its consumer. The condition
+        // is then already on top when the conditional jump needs it.
+        if self.opt.cascade && self.members[&id].len() == 2 {
+            if let Some(i) = pending.iter().rposition(|op| op.result == Some(c) && op.tail == [0x16]) {
+                if pending[i + 1..].iter().all(|op| op.call.is_none() && !op.values().any(|v| v == c)) {
+                    let test = pending.remove(i);
+                    pending.push(test);
+                }
+            }
+        }
+        let can_flip = !self.shared.contains_key(&id) && join.into.is_none() && self.weight(other) <= self.weight(taken) && !self.opt.fall_cheap;
+        let reverse = self.compact && falls && join.meet.is_none() && can_flip
+            && need[c as usize] == 1 && matches!(self.low.ops[c as usize], LOp::IsZero(_))
+            && pending.last().is_some_and(|op| op.result == Some(c) && op.tail == [0x15]);
+        let (test, flip, xor) = self.predicate(&mut pending, need, c, can_flip, false);
+        if !xor { pending.extend(self.branch_ops(test, need)); }
+        let mut at = self.run_with(&pending, at, need, false, self.region[id] == 0)?;
+        let chosen = self.chosen(id);
+        // The requirements next in turn that its sides test.
+        let home = self.region[id];
+        let done = self.asked.get(&home).copied().unwrap_or(0);
+        let inside: Vec<usize> = self.asks.get(&home).map_or(Vec::new(), |asks| asks[done..].iter().take_while(|ask| ask.2 == Ask::Inside(id)).map(|ask| ask.0).collect());
+        if !inside.is_empty() {
+            self.asked.insert(home, done + inside.len());
+        }
+        // The first of two tests whose taken sides are one block
+        // (`shared_pairs`), or the second: its taken side goes on into
+        // the block the first test jumps to.
+        let second = self.shared.get(&id).copied();
+        let entered = join.into.clone().filter(|into| into.inner == id && into.came.is_none());
+        let to_taken = self.label();
+        let reverse = reverse && !xor && !flip && inside.is_empty()
+            && self.wit.last() == Some(&c) && self.code.last() == Some(&0x15);
+        let fork = self.plan.len();
+        let saved = reverse.then(|| (self.code.len() - 1, self.fixups.len(), self.steps - 1, self.wit.clone()));
+        self.jump_target(to_taken, xor, &mut at);
+        self.cut(&format!("FORK {}", self.position[c as usize]));
+        let (mark, from) = (self.marks.len(), join.costs.len());
+        self.marks.push((self.code.len(), Mark::Side(0, 0)));
+        self.code.push(0x57);
+
+        // What each side still reads: everything ahead but the other side.
+        let (mut in_taken, mut in_other) = (vec![0u32; need.len()], vec![0u32; need.len()]);
+        self.reads(taken, &mut in_taken);
+        self.reads(other, &mut in_other);
+        for &(choice, x, y) in &chosen {
+            for op in self.arm_end(choice, x) {
+                op.values().for_each(|v| in_taken[v as usize] += 1);
+            }
+            for op in self.arm_end(choice, y) {
+                op.values().for_each(|v| in_other[v as usize] += 1);
+            }
+        }
+        let mut need_other: Vec<u32> = need.iter().zip(&in_taken).map(|(n, t)| n - t).collect();
+        let mut need_taken: Vec<u32> = need.iter().zip(&in_other).map(|(n, o)| n - o).collect();
+        // The side not taken of the first test leads to the block too,
+        // through the second: what the block reads is read ahead of it,
+        // until the second test, whose other side reads none of it.
+        if second.is_some() {
+            need_other = need.clone();
+        }
+        if let Some(into) = &entered {
+            for (left, read) in need_other.iter_mut().zip(&into.reads) {
+                *left = left.checked_sub(*read).ok_or("a block two tests lead to reads what the second test's side has read")?;
+            }
+        }
+        // Each choice's value on a side takes the choice's name.
+        let ends = |e: &Self, went: bool| chosen.iter().flat_map(|&(choice, x, y)| e.arm_end(choice, if went { x } else { y })).chain(tail.iter().cloned()).collect::<Vec<Op>>();
+        let (heavy, light) = (self.weight(other), self.weight(taken));
+        let apart = entered.is_none() && if self.opt.fall_cheap { heavy < light } else { heavy > light };
+        // Two opposite choices on values already on the stack are just
+        // a conditional exchange. Let the true path keep the incoming
+        // layout. The false path executes one SWAP before the join.
+        if self.opt.cascade && falls && !flip && second.is_none() && join.into.is_none() && join.meet.is_none()
+            && inside.is_empty() && tail.is_empty() && chosen.len() == 2 && self.members[&id].len() == 2
+            && [taken, other].iter().all(|side| !self.asks.contains_key(side) && !self.order.iter().any(|&i| self.region[i] == *side))
+        {
+            if let Some((i, j)) = self.exchange(&chosen, &at.stack, need) {
+                let (p, a, b) = chosen[0];
+                let q = chosen[1].0;
+                let mut stack = at.stack;
+                stack[i] = p as u32;
+                stack[j] = q as u32;
+                join.meet = Some(stack);
+                join.after = need.clone();
+                join.after[a as usize] = 0;
+                join.after[b as usize] = 0;
+                join.costs.extend([at.cost + 16, at.cost + 13]);
+                self.marks[mark].1 = Mark::Side(3, 0);
+                self.trace.last_mut().unwrap().push(Step::Fork { test: c, less: (3, 0), taken: vec![], other: vec![] });
+                self.code.push(0x8f + i.abs_diff(j) as u8);
+                // Both labels name the JUMPDEST placed by steps_of.
+                self.fixups.last_mut().unwrap().1 = join.label;
+                self.plan.extend(["ELSE".into(), "SEG 1 : ".into(), "THEN".into(), "SEG 0 : ".into(),
+                    format!("JOIN {} {}", self.position[p], self.position[q])]);
+                return Ok(());
+            }
+        }
+        let mut entry = at.cost + 14 - flip as u32;
+        let waits = second.map(|inner| join.into.replace(Into { inner, reads: in_taken.clone(), came: None }));
+
+        // PUSH2 and JUMPI; on the side taken, the JUMPDEST it starts at.
+        self.plan.push("ELSE".into());
+        let (marks_other, apart_other) = (self.marks.len(), self.apart.len());
+        self.trace.push(Vec::new());
+        if flip {
+            self.set_apart();
+            self.place(to_taken);
+        }
+        let start = At { stack: at.stack.clone(), cost: at.cost + 13 + flip as u32 };
+        self.path.push((c, false));
+        self.side(other, start, &mut need_other, Vec::new(), ends(self, false), join, apart && falls)?;
+        self.path.pop();
+        if flip { self.rejoin(); }
+        let mut steps_other = self.trace.pop().expect("the side's steps");
+        let between = join.costs.len();
+        // The emitted side, including all stack cleanup, must be just
+        // PUSH2 join, JUMP. Replace the entire suffix before placing the
+        // active arm. Source order stays unchanged in the plan and trace.
+        let direct = saved.filter(|&(_, fixes, _, _)| !apart && self.plan.len() == fork + 3
+            && self.fixups.len() == fixes + 2 && self.fixups[fixes + 1].1 == join.label
+            && self.code[self.marks[mark].0 + 1..] == [0x61, 0, 0, 0x56]);
+        let direct = if let Some((start, fixes, steps, mut wit)) = direct {
+            wit.pop();
+            self.wit = wit;
+            self.steps = steps;
+            self.plan.truncate(fork);
+            self.code.truncate(start);
+            self.fixups.truncate(fixes);
+            self.push_label(join.label);
+            self.cut(&format!("FORK {}", self.position[c as usize]));
+            self.marks[mark].0 = self.code.len();
+            self.code.push(0x57);
+            self.plan.extend(["ELSE".into(), "SEG 0 : ".into()]);
+            join.costs[from] -= 14;
+            entry -= 4;
+            true
+        } else { false };
+        // What the second test left for this one, where it came.
+        let came = match waits {
+            Some(before) => {
+                let mine = std::mem::replace(&mut join.into, before).expect("what the first test said");
+                Some(mine.came.ok_or("the second of two tests that lead to one block is not the last of the first's side")?)
+            }
+            None => None,
+        };
+
+        self.plan.push("THEN".into());
+        let (marks_taken, apart_taken) = (self.marks.len(), self.apart.len());
+        if entered.is_some() {
+            // The side taken of the second test goes on into the first
+            // test's block: the first lays it out, just before the
+            // block, and its segment's line is written then.
+            self.plan.extend(["SEG".to_string(), "INTO".to_string()]);
+            let came = Came { mark, test: c, label: to_taken, stack: at.stack, cost: at.cost + 14, line: self.plan.len() - 2, costs: (from, between), steps: steps_other, marks: (marks_other, marks_taken), apart: (apart_other, apart_taken) };
+            join.into.as_mut().expect("what the first test said").came = Some(came);
+        } else {
+            if apart {
+                self.set_apart();
+            }
+            // Where the second test's taken side starts: what its own
+            // side left on the stack is dropped, to the stack this test
+            // left and what is read ahead of its block, and the code
+            // falls into the block, whose start the plan marks. Both
+            // tests come to the block with the same stack, value for
+            // value.
+            // Where this test left a value the block does not read and
+            // the second test's side has read for the last time, the
+            // block starts without it: this test's way drops it first
+            // and jumps over the second's start.
+            let (mut enters, mut entry, mut layout) = (0, entry, at.stack.clone());
+            if let Some(came) = &came {
+                let whole = self.dropping_first(&came.stack, &need_taken, &|stack: &[u32]| stack == &at.stack[..], Some(&at.stack)).is_some();
+                let mut block = None;
+                if !whole {
+                    layout.retain(|&v| need_taken[v as usize] > 0);
+                    self.place(to_taken);
+                    let there = self.settle(At { stack: at.stack.clone(), cost: entry }, &need_taken, |stack| stack == &layout[..], Some(&layout))?;
+                    let label = self.label();
+                    self.push_label(label);
+                    self.code.push(0x56);
+                    self.steps += 1;
+                    self.cut("SEG");
+                    (entry, block) = (there.cost + 12, Some(label));
+                }
+                self.place(came.label);
+                let there = self.settle(At { stack: came.stack.clone(), cost: came.cost }, &need_taken, |stack| stack == &layout[..], Some(&layout))?;
+                self.plan[came.line] = format!("SEG {} : ", self.steps);
+                self.steps = 0;
+                enters = there.cost + 1;
+                self.place(block.unwrap_or(to_taken));
+                self.plan.push("BLOCK".into());
+            } else if !flip && !direct {
+                self.place(to_taken);
+            }
+            self.trace.push(Vec::new());
+            let start = At { stack: layout, cost: entry };
+            // A block two tests lead to is laid out with neither known.
+            if second.is_none() {
+                self.path.push((c, true));
+            }
+            self.side(taken, start, &mut need_taken, Vec::new(), ends(self, true), join, !apart && falls)?;
+            if second.is_none() {
+                self.path.pop();
+            }
+            let mut steps_taken = self.trace.pop().expect("the side's steps");
+            // What each side costs at most, to where the sides meet: a call
+            // that goes the cheaper way costs that much less than the model's.
+            let most = |costs: &[u32]| costs.iter().copied().max().expect("a side has a way through");
+            let through: Vec<u32> = join.costs[between..].to_vec();
+            let (mut not_taken, is_taken) = (most(&join.costs[from..between]), most(&through));
+            if let Some(mut came) = came {
+                // The ways through the block from the second test: each
+                // dearer than from the first by what lies between the
+                // two. The second test is a branch whose taken side is
+                // the block, with the block's steps as they are met on
+                // that way.
+                let more = enters.checked_sub(entry).ok_or("the second of two tests that lead to one block comes before the first")?;
+                let through: Vec<u32> = through.iter().map(|cost| cost + more).collect();
+                let (not_second, is_second) = (most(&join.costs[came.costs.0..came.costs.1]), most(&through));
+                let top = not_second.max(is_second);
+                let less = (top - is_second, top - not_second);
+                self.marks[came.mark].1 = Mark::Side(less.0, less.1);
+                self.dearer(came.marks.0..came.marks.1, came.apart.0..came.apart.1, less.1, &mut came.steps);
+                let mut block = steps_taken.clone();
+                raise(&mut block, more + less.0);
+                steps_other.push(Step::Fork { test: came.test, less, taken: block, other: came.steps });
+                not_taken = not_taken.max(is_second);
+                join.costs.extend(through);
+            }
+            let top = not_taken.max(is_taken);
+            let less = (top - is_taken, top - not_taken);
+            self.marks[mark].1 = if flip || direct { Mark::Side(less.1, less.0) } else { Mark::Side(less.0, less.1) };
+            // A requirement tested inside a side: the gas up to it is the
+            // side's own, and a run is held to the costlier way's price,
+            // which is that and what a call saves by taking the side.
+            self.dearer(marks_other..marks_taken, apart_other..apart_taken, less.1, &mut steps_other);
+            self.dearer(marks_taken..self.marks.len(), apart_taken..self.apart.len(), less.0, &mut steps_taken);
+            if apart {
+                self.rejoin();
+            }
+            self.trace.last_mut().expect("a list of steps").push(Step::Fork { test: c, less, taken: steps_taken, other: steps_other });
+        }
+
+        // The choices the join gives a value, and after them the
+        // requirements the sides tested.
+        let nodes = |ids: &mut dyn Iterator<Item = usize>| ids.map(|id| self.position[id].to_string()).collect::<Vec<_>>().join(" ");
+        let asked = if inside.is_empty() { String::new() } else { format!(" ; {}", nodes(&mut inside.iter().map(|&asked| self.required[asked].0))) };
+        // A choice both of whose sides are one value: the sides hold its
+        // slot alike, so the plan says which slot is the choice's, from
+        // the top.
+        let meet = join.meet.as_deref().unwrap_or(&[]);
+        let alike: Vec<String> = chosen
+            .iter()
+            // Separate literal nodes can encode the same value (especially
+            // empty tail fields). Name every live descriptor choice so that
+            // even indistinguishable pairs have unambiguous witnesses.
+            .filter(|choice| self.opt.dynamic_return || choice.1 == choice.2)
+            .filter_map(|choice| {
+                // A nested fork can fall straight into an enclosing join.
+                // Follow the arm renames to the name in that final layout.
+                let mut name = choice.0 as u32;
+                for op in tail {
+                    if op.req == [name] && op.tail.is_empty() {
+                        if let Some(result) = op.result { name = result; }
+                    }
+                }
+                meet.iter().rev().position(|&v| v == name).map(|slot| format!("{} {slot}", self.position[choice.0]))
+            })
+            .collect();
+        let alike = if alike.is_empty() { String::new() } else { format!(" @ {}", alike.join(" ")) };
+        self.plan.push(format!("JOIN {}{asked}{alike}", nodes(&mut chosen.iter().map(|choice| choice.0))));
+        Ok(())
+    }
+
+
+/// The requirements tested in the code of `marks` and in the pieces
+    /// `apart` laid apart, with `steps` the same as they nest: the gas up
+    /// to each is `by` more.
+    pub(super) fn dearer(&mut self, marks: std::ops::Range<usize>, apart: std::ops::Range<usize>, by: u32, steps: &mut [Step]) {
+        let add = |mark: &mut (usize, Mark)| {
+            if let Mark::Revert(upto, _) | Mark::Fail(upto) = &mut mark.1 {
+                *upto += by as i64;
+            }
+        };
+        self.marks[marks].iter_mut().for_each(add);
+        self.apart[apart].iter_mut().flat_map(|apart| apart.marks.iter_mut()).for_each(add);
+        raise(steps, by);
+    }
+
+    /// A chain of tests of one node, after the operations `pending`: the
+    /// node, on top, picks a byte of a table, a literal of 32 bytes, and a
+    /// JUMP goes to the place that byte gives. BYTE leaves 0 for a node of
+    /// 32 or more, so nothing is asked of the node: 0 is the side taken
+    /// where no test holds, the byte of every number not tested, and the
+    /// other sides are counted from it. The sides follow, each a block
+    /// that starts at a JUMPDEST and ends where `join` says, the costlier
+    /// last (`fork`). Where that is the side of no test the others lie
+    /// before it and the byte is subtracted from its place; else it comes
+    /// first and the byte is added.
+    ///
+    /// A side that lays out nothing, the stack at the jump being the
+    /// layout the sides meet in, has no block: its byte leads to the
+    /// place they meet, which lies past every side. So the bytes are then
+    /// added to a place before the sides. Where the node is known to be
+    /// at most a number below 32 (`mask_of`) that place is the JUMP's own
+    /// and every value up to the number has its byte, the side of no test
+    /// like any other; a value past the number would find 0 and jump to
+    /// the JUMP, which is no JUMPDEST. Where the node may be any word the
+    /// byte 0 must stay the side of no test, so that side has to lie first
+    /// and have a block.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn switch(&mut self, switch: Switch, pending: Vec<Op>, at: At, need: &mut Vec<u32>, tail: &[Op], join: &mut Join, falls: bool) -> Result<(), String> {
+        let depth = switch.links.len();
+        // Each side: its region, what gives its value the names of the
+        // branches it lies in, and how deep in the chain it is.
+        let link = |e: &Self, t: usize| e.arm_end(switch.links[t].0, switch.links[t + 1].0 as u32);
+        let mut sides: Vec<(usize, Vec<Op>, usize)> = Vec::new();
+        for (i, &(ite, _, taken)) in switch.links.iter().enumerate() {
+            let LOp::Ite(_, x, _) = self.low.ops[ite] else { panic!("operation {ite} is no branch") };
+            sides.push((taken, self.arm_end(ite, x), i));
+        }
+        let LOp::Ite(_, _, y) = self.low.ops[switch.links[depth - 1].0] else { panic!("the chain ends in no branch") };
+        sides.push((switch.default, self.arm_end(switch.links[depth - 1].0, y), depth - 1));
+        // The costlier side last, where it falls into the place they meet.
+        let weights: Vec<u32> = sides.iter().map(|side| self.weight(side.0)).collect();
+        let cheap = self.opt.fall_cheap;
+        let last = (0..sides.len()).max_by_key(|&j| (if cheap { u32::MAX - weights[j] } else { weights[j] }, j)).expect("a chain has sides");
+        let first = if last == depth { None } else { Some(depth) };
+        let order: Vec<usize> = first.into_iter().chain((0..sides.len()).filter(|&j| j != last && Some(j) != first)).chain([last]).collect();
+
+        // PUSH32 table, SWAP1, BYTE, PUSH2 the place of the side of no test,
+        // ADD or SUB. Or the table pushed before the operations that
+        // compute the node for this jump alone, so that the node comes to
+        // lie over it and nothing is swapped; or that with those
+        // operations run last, where nothing after them reads what they
+        // make. Whichever costs least, the earlier on a tie. The table is
+        // found again by its bytes, which are filled in below.
+        let fold = if first.is_some() { 0x01 } else { 0x03 };
+        let mark = [0xa5u8; 32];
+        let table_push: Vec<u8> = std::iter::once(0x7f).chain(mark).collect();
+        let op = |req: Vec<u32>, result: Option<u32>, tail: Vec<u8>, gas: u32, wit: Option<u32>| Op { req, imms: vec![], commutes: false, result, tail, gas, wit, places: vec![], more: vec![], call: None };
+        let mut swapped = pending.clone();
+        swapped.push(op(vec![switch.sel], None, table_push.iter().copied().chain([0x90, 0x1a, 0x61, 0, 0, fold]).collect(), 15, Some(switch.sel)));
+        // The operation that makes the node, with those just before it
+        // that make what this jump alone reads: the table goes before them.
+        let mut wanted = vec![switch.sel];
+        let made = pending.iter().rposition(|op| op.result == Some(switch.sel));
+        let mut from = made.map_or(pending.len(), |at| at + 1);
+        while from > 0 && pending[from - 1].result.is_some_and(|made| wanted.contains(&made)) && pending[from - 1].more.is_empty() && pending[from - 1].call.is_none() {
+            from -= 1;
+            wanted.extend(pending[from].values().filter(|&v| need[v as usize] == 1));
+        }
+        let push = op(vec![], Some(switch.table), table_push.clone(), 3, None);
+        let read = op(vec![switch.table, switch.sel], None, vec![0x1a, 0x61, 0, 0, fold], 9, Some(switch.sel));
+        let mut orders: Vec<Vec<Op>> = vec![swapped];
+        if let Some(made) = made.filter(|&at| from <= at) {
+            let (before, rest) = pending.split_at(from);
+            let (own, after) = rest.split_at(made + 1 - from);
+            orders.push(before.iter().chain([&push]).chain(own).chain(after).chain([&read]).cloned().collect());
+            let makes = |v: u32| own.iter().any(|op| op.result == Some(v));
+            if !after.is_empty() && !after.iter().any(|op| op.values().any(makes)) {
+                orders.push(before.iter().chain(after).chain([&push]).chain(own).chain([&read]).cloned().collect());
+            }
+        }
+        let start = self.code.len();
+        let opt = if self.in_body { &self.body_opt } else { self.opt };
+        // The switch consumes an implicit destination above the
+        // visible stack. Its jump sequence must not leave any spills.
+        let opt = &Options { places: 0, ..*opt };
+        let cheapest = |ops: &[Op], need: &mut Vec<u32>| -> Result<State, String> {
+            let beam = run_with(ops, vec![State { stack: at.stack.clone(), cost: 0, code: None, mem: vec![], top: 0 }], need, self.p, opt, false)?;
+            Ok(beam.into_iter().min_by_key(|s| s.cost).expect("beam is never empty here"))
+        };
+        let mut found: Option<(State, Vec<u32>)> = None;
+        let mut failed = None;
+        for (i, order) in orders.iter().enumerate() {
+            let mut left = need.clone();
+            left[switch.table as usize] += (i > 0) as u32;
+            match cheapest(order, &mut left) {
+                Ok(state) if found.as_ref().is_none_or(|(best, _)| state.cost < best.cost) => found = Some((state, left)),
+                Ok(_) => {}
+                Err(why) => failed = failed.or(Some(why)),
+            }
+        }
+        let Some((best, left)) = found else { return Err(failed.expect("an order was tried")) };
+        *need = left;
+        let saved = self.append(&best);
+        let mut at = At { stack: best.stack.clone(), cost: at.cost + best.cost - saved };
+        let found = (start..self.code.len().saturating_sub(32)).rev().find(|&i| self.code[i] == 0x7f && self.code[i + 1..i + 33] == mark).expect("the table's PUSH32");
+        self.code[found + 1..found + 33].fill(0);
+        let (table_at, mut base_at) = (found + 1, self.code.len() - 3);
+        if opt.cascade {
+            let LOp::Ite(_, value, _) = self.low.ops[switch.links[0].0] else { unreachable!() };
+            let len = at.stack.len();
+            if let Some(k) = at.stack.iter().position(|&v| v == value) {
+                if k + 1 < len && len - k <= 16 {
+                    self.code.extend([0x90, 0x8f + (len - k) as u8, 0x90]);
+                    self.steps += 3;
+                    at.cost += 9;
+                    at.stack.swap(k, len - 1);
+                }
+            }
+        }
+        let shift_wit = if opt.cascade { self.wit.clone() } else { Vec::new() };
+        let switch_steps = self.steps;
+        self.cut(&format!("WAYS {} {}", self.position[switch.sel as usize], self.position[switch.links[0].0]));
+        let mut jump_at = self.code.len();
+        self.code.push(0x56);
+        let bound = mask_of(self.low, switch.sel);
+        let (mut labels, mut direct) = (vec![0usize; sides.len()], vec![false; sides.len()]);
+        let leads = first.is_some();
+
+        // What each side alone reads.
+        let own: Vec<Vec<u32>> = sides
+            .iter()
+            .map(|(region, value, _)| {
+                let mut reads = vec![0u32; need.len()];
+                self.reads(*region, &mut reads);
+                value.iter().flat_map(|op| op.values()).for_each(|v| reads[v as usize] += 1);
+                reads
+            })
+            .collect();
+        let mut targets = vec![0usize; sides.len()];
+        // What each side costs at most, to where the sides meet.
+        let mut most = vec![0u32; sides.len()];
+        let (fix, plan, placed, costs) = (self.fixups.len(), self.plan.len(), self.placed.len(), join.costs.len());
+        let metadata = |e: &Self| (e.marks.len(), e.calls.len(), e.ways.len(), e.loops_at.len(), e.apart.len());
+        let before = metadata(self);
+        for (nth, &j) in order.iter().enumerate() {
+            let from = join.costs.len();
+            self.plan.push(format!("CASE {j}"));
+            let label = self.label();
+            labels[j] = label;
+            targets[j] = self.code.len();
+            let (plan_from, fixups_from) = (self.plan.len(), self.fixups.len());
+            self.place(label);
+            // Not what the other sides read, nor the names of the branches
+            // deeper in the chain than this side.
+            let mut need_side = need.clone();
+            for (_, reads) in own.iter().enumerate().filter(|(other, _)| *other != j) {
+                need_side.iter_mut().zip(reads).for_each(|(n, r)| *n -= r);
+            }
+            for t in sides[j].2..depth - 1 {
+                link(self, t).iter().flat_map(|op| op.values()).for_each(|v| need_side[v as usize] -= 1);
+            }
+            // What lay between the tests this side is past it computes first, and not the rest.
+            let mut first: Vec<Op> = Vec::new();
+            for id in self.order.clone() {
+                let Some(&(_, test)) = switch.before.iter().find(|(op, _)| *op == id) else { continue };
+                match test < j {
+                    true => first.extend(self.ops[id].iter().cloned()),
+                    false => self.ops[id].iter().flat_map(|op| op.values()).for_each(|v| need_side[v as usize] -= 1),
+                }
+            }
+            let ends: Vec<Op> = sides[j].1.iter().cloned().chain((0..sides[j].2).rev().flat_map(|t| link(self, t))).chain(tail.iter().cloned()).collect();
+            // The JUMP, and the JUMPDEST the side starts at.
+            let start = At { stack: at.stack.clone(), cost: at.cost + 9 };
+            self.side(sides[j].0, start, &mut need_side, first, ends, join, falls && nth + 1 == order.len())?;
+            // A block that is its JUMPDEST and the jump to where the sides
+            // meet is left out: the table leads there.
+            let block = &self.code[targets[j]..];
+            let nothing = block.len() == 5 && block[0] == 0x5b && block[1] == 0x61 && block[4] == 0x56;
+            let only = self.plan.len() == plan_from + 1 && self.fixups.len() == fixups_from + 1;
+            if nothing && only && !self.opt.cascade && (bound.is_some() || (leads && j != depth)) {
+                self.code.truncate(targets[j]);
+                self.plan.truncate(plan_from);
+                self.fixups.truncate(fixups_from);
+                self.placed.pop();
+                *join.costs.last_mut().expect("the side's gas") -= 12;
+                direct[j] = true;
+            }
+            most[j] = join.costs[from..].iter().copied().max().expect("a side has a way through");
+        }
+        // An unrestricted BYTE table has a zero displacement for its
+        // default. Put that (longest) case first and fall through shorter
+        // suffixes. Every path still starts at its own JUMPDEST.
+        let mut folded = false;
+        let mut strided = false;
+        if self.opt.cascade && falls && first.is_none() && !direct.contains(&true)
+            && self.placed.len() == placed + sides.len() && join.costs.len() == costs + sides.len()
+            && metadata(self) == before
+        {
+            if let Some(arms) = cascade_arms(&self.code, &targets, &self.fixups[fix..], join.label, &mut self.plan[plan..]) {
+                self.fixups.truncate(fix);
+                self.code.truncate(targets[0]);
+                self.placed.truncate(placed);
+                let mut arms = arms;
+                if found + 33 <= base_at - 2 && self.code[base_at - 2] == 0x1a && shift_wit.len() >= 3 {
+                    let extract = &self.code[found + 33..base_at - 2];
+                    if let Some((padded, r, a, m)) = stride_layout(self.low, &switch, &arms, extract) {
+                        let n = shift_wit.len();
+                        if shift_wit[n-2..] == [switch.sel, switch.sel] && matches!(self.low.ops[switch.sel as usize], LOp::And(s,_) if s == shift_wit[n-3]) {
+                            let mut dispatch = vec![extract[0] - 1, 0x60, a, 0x1c, 0x60, m, 0x16];
+                            dispatch.extend_from_slice(&extract[7..]);
+                            dispatch.extend_from_slice(&self.code[base_at - 1..]);
+                            self.code.truncate(found);
+                            self.code.extend(dispatch);
+                            jump_at -= 34;
+                            base_at -= 34;
+                            self.steps = switch_steps - 2;
+                            self.wit.extend_from_slice(&shift_wit[..n-3]);
+                            self.wit.extend([r, switch.sel]);
+                            self.cut(&format!("WAYS {} {}", self.position[switch.sel as usize], self.position[switch.links[0].0]));
+                            self.plan.swap_remove(plan - 1);
+                            arms = padded;
+                            strided = true;
+                        }
+                    }
+                }
+                // The empty suffix can enter the join itself.
+                let shared = arms[0].is_empty();
+                for j in (0..=depth).rev() {
+                    targets[j] = self.code.len();
+                    self.labels[labels[j]] = self.base + targets[j];
+                    self.placed.push((labels[j], targets[j]));
+                    if shared {
+                        let seg = &mut self.plan[plan + 2*j + 1];
+                        let (n, wit) = seg[4..].split_once(" : ").unwrap();
+                        *seg = format!("SEG {} : {wit}", n.parse::<usize>().unwrap() - 1);
+                    }
+                    if !shared || j > 0 { self.code.push(0x5b); }
+                    self.code.extend(&arms[j]);
+                    most[j] = most[j] + j as u32 - if j < depth { 11 } else { 0 } - shared as u32 - 6 * strided as u32;
+                    join.costs[costs + j] = most[j];
+                }
+                self.code[base_at + 2] = if strided { 0x03 } else { 0x01 };
+                folded = true;
+            }
+        }
+        let top = most.iter().copied().max().expect("a chain has sides");
+        let ways = (0..sides.len()).map(|j| (if direct[j] { join.label } else { labels[j] }, top - most[j])).collect();
+        self.marks.push((jump_at, Mark::Ways(ways)));
+        self.trace.last_mut().expect("a list of steps").push(Step::Ways);
+        if direct.iter().any(|&d| d) {
+            let to = |j: usize| if direct[j] { join.label } else { labels[j] };
+            let side_of = |value: usize| switch.links.iter().position(|link| link.1 == value).unwrap_or(depth);
+            let base = match bound {
+                Some(mask) => {
+                    let base = self.label();
+                    self.labels[base] = self.base + jump_at;
+                    self.placed.push((base, jump_at));
+                    self.code[base_at + 2] = 0x01;
+                    self.ways.extend((0..=mask).map(|value| (table_at + value, base, to(side_of(value)))));
+                    base
+                }
+                None => {
+                    self.ways.extend(switch.links.iter().map(|link| (table_at + link.1, labels[depth], to(side_of(link.1)))));
+                    labels[depth]
+                }
+            };
+            self.fixups.push((base_at, base));
+            self.plan.push(format!("JOIN {}", self.position[switch.links[0].0]));
+            return Ok(());
+        }
+        if strided {
+            self.fixups.push((base_at, labels[0]));
+            self.plan.push(format!("JOIN {}", self.position[switch.links[0].0]));
+            return Ok(());
+        }
+        self.fixups.push((base_at, labels[depth]));
+        for &(_, value, _) in &switch.links {
+            let side = switch.links.iter().position(|link| link.1 == value).expect("a test of the chain");
+            let apart = if folded || first.is_some() { targets[side].checked_sub(targets[depth]) } else { targets[depth].checked_sub(targets[side]) };
+            let Some(Ok(offset)) = apart.map(u8::try_from) else {
+                return Err("the sides of a chain of tests lie too far apart for a table of bytes".into());
+            };
+            self.code[table_at + value] = offset;
+        }
+        self.plan.push(format!("JOIN {}", self.position[switch.links[0].0]));
+        Ok(())
+    }
+
+    /// One side of a branch: the operations of `region`, then `tail`, then
+    /// the swaps and pops to the layout the sides meet in, and a jump
+    /// there unless the code falls into it. The first side laid out fixes
+    /// the layout: one copy of each value still read, nothing else. A
+    /// side that ends in a branch whose value is its own does not come back
+    /// from it: that branch's sides go where this one would.
+    pub(super) fn side(&mut self, region: usize, at: At, need: &mut Vec<u32>, first: Vec<Op>, tail: Vec<Op>, join: &mut Join, falls: bool) -> Result<(), String> {
+        let last = self.order.iter().rev().copied().find(|&id| self.region[id] == region);
+        let inner = match self.together {
+            false => last.filter(|&id| self.arms.contains_key(&id) && tail.first().is_some_and(|op| op.req == [id as u32])),
+            // With several choices to a branch: the branch the side's last
+            // operation belongs to, where nothing else of the side follows
+            // its first choice, no requirement waits for its join, and it
+            // is no jump by a table.
+            true => self.members.iter().find(|(_, group)| last.is_some_and(|last| group.contains(&last))).map(|(&leader, _)| leader).filter(|leader| {
+                let place = |id: usize| self.order.iter().position(|&at| at == id).expect("an operation of the order");
+                let alone = self.order[place(*leader) + 1..].iter().all(|id| self.region[*id] != region || self.members[leader].contains(id));
+                let waits = self.asks.get(&region).is_some_and(|asks| asks.iter().any(|ask| matches!(ask.2, Ask::Here(Some(after)) if after >= place(*leader))));
+                alone && !waits && !self.switches.contains_key(leader)
+            }),
+        };
+        let (at, mut pending) = self.steps_of(region, at, need, inner, first)?;
+        if let Some(id) = inner {
+            return self.fork(id, pending, at, need, &tail, join, falls);
+        }
+        if self.asks.get(&region).is_some_and(|asks| self.asked.get(&region).copied().unwrap_or(0) < asks.len()) {
+            return Err("a side of a branch ends before a requirement it is to test".into());
+        }
+        pending.extend(tail);
+        let at = self.run(&pending, at, need)?;
+        let at = match join.meet.clone() {
+            None => {
+                let after = need.clone();
+                let clean = |stack: &[u32]| stack.iter().all(|&v| after[v as usize] > 0 && stack.iter().filter(|&&s| s == v).count() == 1);
+                let at = self.settle(at, &after, clean, None)?;
+                (join.meet, join.after) = (Some(at.stack.clone()), after);
+                at
+            }
+            Some(meet) => {
+                assert_eq!(*need, join.after, "the sides of a branch leave different reads ahead");
+                self.settle(at, need, |stack| stack == &meet[..], Some(&meet))?
+            }
+        };
+        let mut cost = at.cost;
+        if !falls {
+            self.push_label(join.label);
+            self.code.push(0x56);
+            self.steps += 1;
+            cost += 11;
+        }
+        self.cut("SEG");
+        join.costs.push(cost);
+        Ok(())
+    }
+}

@@ -1,0 +1,1034 @@
+use super::*;
+
+/// The longest stack the scheduler is asked to keep where it sends values
+/// to memory (`Options::places`): one more and an operand lies past
+/// DUP16 with the others copied above it.
+pub(super) const MOST_PLACES: usize = 17;
+
+/// The same, with the values `spill` kept in memory.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn emit_with(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: &[u32], shapes: &[Shape], function: Option<(usize, &[u8])>, functions: &BTreeMap<usize, Function>, memory: usize, variant: Variant, scout: Option<(usize, &[Shape])>) -> Result<Structured, String> {
+    let lay = |variant: Variant| match emit_laid(low, places, opt, base, spill, shapes, function, functions, memory, variant, None, scout) {
+        Ok(Laid::Whole(built)) => Ok(built),
+        Ok(Laid::Turn(_)) => unreachable!("no turn was asked for"),
+        Err(why) => Err(why),
+    };
+    let inside = lay(variant);
+    // A loop its side of a branch would not take: before the branch.
+    let on_a_side = low.loops.iter().any(|lp| lp.count.is_some()) && low.ops.iter().any(|op| matches!(op, LOp::Ite(..)));
+    match inside {
+        Err(_) if on_a_side && !variant.outside => lay(Variant { outside: true, ..variant }).or(inside),
+        inside => inside,
+    }
+}
+
+/// The same; or, with `turn`, a turn of a loop from the layout its head has
+/// to the layout its test finds, the last piece left open. With `scout`,
+/// a turn of that loop is priced in each of the layouts given as well.
+/// Where two tests lead to one block it is laid out so and as before,
+/// and the dearer on its costlier path is left.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn emit_laid(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: &[u32], shapes: &[Shape], function: Option<(usize, &[u8])>, functions: &BTreeMap<usize, Function>, memory: usize, variant: Variant, turn: Option<&TurnFrame>, scout: Option<(usize, &[Shape])>) -> Result<Laid, String> {
+    let lay = |shared: bool| emit_laid_as(low, places, opt, base, spill, shapes, function, functions, memory, Variant { shared, settled: true, ..variant }, turn, scout);
+    if !opt.shapes && opt.array_base > 0 && opt.max_moves < 4 { return lay(false); }
+    if variant.settled {
+        return lay(variant.shared);
+    }
+    let Ok(shared) = lay(true) else { return lay(false) };
+    let price = |laid: &Laid| match laid {
+        Laid::Whole(built) => (built.gas, built.code.len()),
+        Laid::Turn(piece) => (piece.cost as u64, piece.code.len()),
+    };
+    match lay(false) {
+        Ok(plain) if price(&plain).0 < price(&shared).0 => Ok(plain),
+        _ => Ok(shared),
+    }
+}
+
+pub(super) fn stack_only_code(mut code: &[u8]) -> bool {
+    while let Some((&op, rest)) = code.split_first() {
+        code = match op {
+            0x01..=0x0b | 0x10..=0x1e | 0x34..=0x36 | 0x50 | 0x56..=0x58 | 0x5b | 0x5f | 0x80..=0x9f => rest,
+            0x60..=0x7f => match rest.get((op - 0x5f) as usize..) {
+                Some(next) => next,
+                None => return false,
+            },
+            _ => return false,
+        };
+    }
+    true
+}
+
+/// `emit_laid`, with or without a block two tests lead to, as `variant`
+/// says.
+#[allow(clippy::too_many_arguments)]
+fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: &[u32], shapes: &[Shape], function: Option<(usize, &[u8])>, functions: &BTreeMap<usize, Function>, memory: usize, variant: Variant, turn: Option<&TurnFrame>, scout: Option<(usize, &[Shape])>) -> Result<Laid, String> {
+    let original = (opt, memory);
+    let n = low.ops.len();
+    let several = low.loops.iter().filter(|lp| lp.count.is_some()).count() > 1;
+    // A loop of a kernel that keeps arrays starts from where each array
+    // lies and how long it is besides its words: as deep, in any unit.
+    let opt = &Options { deep_entry: several || opt.array_base > 0, ..*opt };
+    // A turn whose stop is a choice of numbers on a test no other choice
+    // takes (its words are all stored, none chosen) branches on the stop
+    // itself: there is no other place to leave from.
+    let branched;
+    let low = match stop_alone(low).filter(|_| turn.is_some()).or(variant.late_stop.then_some(())) {
+        Some(()) => {
+            let mut with_stop = low.clone();
+            with_stop.stop_branch = true;
+            branched = with_stop;
+            &branched
+        }
+        None => low,
+    };
+    let mut b = Builder::new(low, opt);
+    if let Some(frame) = turn {
+        // A turn pushes its own constants, and finds its tables in memory.
+        b.pin = false;
+        b.table_base = frame.table_base.clone();
+    }
+    // What a call costs is what the function does.
+    let cost_of = |numbers: &[usize], loops: &[crate::lower::LoopLow]| -> HashMap<u32, u32> {
+        let called = (0..loops.len()).filter(|&l| loops[l].count.is_none());
+        called.filter_map(|l| functions.get(&numbers[l]).map(|f| (l as u32, f.built.gas as u32))).collect()
+    };
+    let writes_of = |numbers: &[usize], loops: &[crate::lower::LoopLow]| -> HashMap<u32, Vec<(usize, usize)>> {
+        let called = (0..loops.len()).filter(|&l| loops[l].count.is_none());
+        called.filter_map(|l| functions.get(&numbers[l]).map(|f| (l as u32, f.writes.clone()))).collect()
+    };
+    b.fn_gas = cost_of(&places.number, &low.loops);
+    b.fn_writes = writes_of(&places.number, &low.loops);
+    // The hashes that calls write into, in this code alone: the kernel's
+    // own, or a function's.
+    let lands = |l: u32| functions.get(&places.number[l as usize]).filter(|f| !f.into.is_empty()).map(|f| f.into.clone());
+    let any_lands = (0..low.loops.len() as u32).any(|l| low.loops[l as usize].count.is_none() && lands(l).is_some());
+    let feeds = match any_lands {
+        false => Vec::new(),
+        true => fed_hashes(low, &lands).ok_or("a function that writes its results in memory is called where no hash takes them")?,
+    };
+    if any_lands && function.is_some_and(|(_, lens)| !lens.is_empty()) {
+        return Err("a function that writes its results in memory calls another that does".into());
+    }
+    // And the hashes that take the ends of several loops laid out here.
+    let mut feeds = feeds;
+    if turn.is_none() {
+        let taken: Vec<usize> = feeds.iter().map(|fed| fed.hash).collect();
+        feeds.extend(apart_hashes(low, &taken, opt.cascade));
+        feeds.sort_by_key(|fed| fed.hash);
+    }
+    let fed: Vec<usize> = feeds.iter().map(|fed| fed.hash).collect();
+    if function.is_some() {
+        if low.ops.iter().any(|op| matches!(op, LOp::Turns)) {
+            return Err("a function reads the turns left: it has none".into());
+        }
+        if !low.requires.is_empty() {
+            return Err("a requirement in a function".into());
+        }
+    }
+    let mut map = MemoryMap::new(low, opt, &fed);
+    // Straight lines keep transient slots. Structured control can
+    // carry only dominating spills in a separate parking window.
+    let straight = low.loops.is_empty() && !low.ops.iter().any(|op| matches!(op, LOp::Ite(..))) && function.is_none() && turn.is_none();
+    let counted = opt.array_base > 0 && functions.is_empty() && !low.loops.is_empty() && function.is_none() && turn.is_none() && low.requires.is_empty()
+        && !any_op(low, &|op| matches!(op, LOp::Ite(..) | LOp::Pick(..)))
+        && low.loops.iter().all(|lp| lp.count.is_some() && lp.body.loops.is_empty() && lp.body.requires.is_empty() && lp.body.stop_at.is_none());
+    // Check every callee, including transitive calls. A helper that
+    // touches memory would need a frame disjoint from caller parking.
+    let stack_only = functions.values().all(|f| stack_only_code(&f.built.code));
+    // A relocatable array frame can spill above the previous frames'
+    // high-water mark. Propagate its end to later frames and array placement.
+    let private_window = opt.objects && opt.bounded_joins && opt.array_base > 0;
+    let local = opt.places > 0 && opt.array_base > 0 && (private_window || (function.is_none() && stack_only))
+        && !any_op(low, &|op| matches!(op, LOp::Pick(..))) && !straight && !counted;
+    let reserve = local && opt.max_moves < 4 && opt.reduce && n > 150 && !low.loops.is_empty();
+    map.allocate(&mut b, feeds, memory, spill, opt.kept_from, private_window);
+    let fed_top = map.fed_top();
+    // Intern large constants shared by many turns. This window is
+    // initialized once, below all local parking and spill slots.
+    let mut pool = turn.map_or_else(BTreeMap::new, |t| t.pool.clone());
+    if reserve && turn.is_none() && function.is_none() {
+        fn counts(g: &Lowered, seen: &mut BTreeMap<U256,usize>) {
+            for op in &g.ops {
+                if let LOp::Num(v) | LOp::Const(v) = op {
+                    if push_const(*v, Some(500)).0.len() > 12 {
+                        *seen.entry(*v).or_default() += 1;
+                    }
+                }
+            }
+            for lp in &g.loops { counts(&lp.body, seen); }
+        }
+        let mut seen = BTreeMap::new();
+        counts(low, &mut seen);
+        for (v, uses) in seen {
+            if uses >= 2 {
+                pool.insert(v, map.constant());
+            }
+        }
+    }
+    let (park_from, kept_from) = map.reserve(reserve);
+    let opt = &Options { kept_from, places: if straight || counted || local { opt.places } else { 0 }, ..*opt };
+
+    // An arm is what the outputs reach only through one edge of an `Ite`,
+    // or of every `Ite` laid out as one branch with it (`grouped`). A node
+    // in several arms belongs to the smallest, the innermost.
+    let all = reach(low, &[]);
+    let alone: Vec<Vec<usize>> = (0..n).filter(|&id| all[id] && matches!(low.ops[id], LOp::Ite(..))).map(|id| vec![id]).collect();
+    if alone.iter().any(|ite| matches!(low.ops[ite[0]], LOp::Ite(c, ..) if matches!(low.ops[c as usize], LOp::Const(_)))) {
+        return Err("a branch on a constant".into());
+    }
+    let groups = match variant.together {
+        true => grouped(low, &all, alone, variant.outside).ok_or("the choices of one test do not settle into branches")?,
+        false => alone,
+    };
+    let blocks = if variant.shared { shared_pairs(low, &all, &groups) } else { Vec::new() };
+    if variant.shared && blocks.is_empty() {
+        return Err("no two tests lead to one block".into());
+    }
+    if variant.shared && (variant.late || variant.needed || variant.ways) {
+        return Err("a block two tests lead to is laid out in the order as written, with no jump by a table".into());
+    }
+    let (region, arms) = sides(low, &all, &groups, &blocks);
+    let region = settled(low, &all, region, &arms, variant.outside, variant.compact && !variant.shared);
+
+    if groups.iter().any(|group| group.iter().any(|&id| region[id] != region[group[0]])) {
+        return Err("the choices of one branch do not lie in one region".into());
+    }
+    let members: HashMap<usize, Vec<usize>> = groups.iter().map(|group| (group[0], group.clone())).collect();
+    let led: HashSet<usize> = groups.iter().flat_map(|group| group[1..].iter().copied()).collect();
+
+    // An input is loaded where it is first read if every reader is a plain
+    // operation of one region: then the first reader comes before the others
+    // on every path. Any other input is loaded before everything.
+    let mut readers: Vec<Option<usize>> = vec![None; n];
+    let mut early = vec![false; n];
+    let mut read = |x: u32, by: Option<usize>, early: &mut Vec<bool>| match (by, readers[x as usize]) {
+        (Some(r), None) => readers[x as usize] = Some(r),
+        (Some(r), Some(seen)) if r == seen => {}
+        _ => early[x as usize] = true,
+    };
+    for id in 0..n {
+        match low.ops[id] {
+            LOp::Ite(c, x, y) => {
+                read(c, Some(region[id]), &mut early);
+                read(x, None, &mut early);
+                read(y, None, &mut early);
+            }
+            // A call reads its arguments where it is made.
+            LOp::LoopOut(l, _) if low.loops[l as usize].count.is_none() => {
+                low.loops[l as usize].init.iter().for_each(|&x| read(x, Some(region[id]), &mut early));
+            }
+            op => op.reads(low.word[id]).into_iter().for_each(|(x, _)| read(x, Some(region[id]), &mut early)),
+        }
+    }
+    let roots = low.outputs.iter().chain(low.requires.iter().map(|(node, _)| node));
+    for &x in roots.chain(low.loops.iter().filter(|l| l.count.is_some()).flat_map(|l| &l.init)) {
+        early[x as usize] = true;
+    }
+
+    // Everything every path needs first: p, the wide constants, those inputs.
+    let mut prologue = b.pins(0..0);
+    let reduces = |ops: &[LOp]| ops.iter().any(|op| matches!(op, LOp::AddMod(..) | LOp::MulMod(..) | LOp::Mod(_) | LOp::Neg(_)));
+    // A turn finds p under its state.
+    prologue.retain(|op| turn.is_none() || op.result != Some(b.p));
+    if turn.is_none() && !reduces(&low.ops) && low.loops.iter().any(|l| reduces(&l.body.ops)) {
+        // Only a loop body reduces: it still finds p where the kernel keeps it.
+        prologue.insert(0, Op { req: vec![], imms: vec![], commutes: false, result: Some(b.p), tail: push_bytes(low.modulus), gas: 3, wit: None, places: vec![], more: vec![], call: None });
+    }
+    for id in (0..n as u32).filter(|&id| early[id as usize]) {
+        b.load(id, &mut prologue);
+    }
+    let pins: HashSet<u32> = (0..n as u32).filter(|&id| matches!(low.ops[id as usize], LOp::Const(_) | LOp::Num(_)) && b.pinned(id)).collect();
+    b.regions = region.clone();
+    if variant.together && (variant.late || variant.ways) {
+        return Err("the choices of one test as one branch are laid out in the order as written, with no jump by a table".into());
+    }
+    let order: Vec<usize> = match (variant.late, variant.needed) {
+        (true, _) => late_order(low, &region, &arms).ok_or("the order as written is the only one")?,
+        (false, true) => needed_order(low).ok_or("the order as written is the only one")?,
+        (false, false) => (0..n).collect(),
+    };
+    // Where each requirement is tested: after the operation that makes its
+    // node, or inside the sides of the branch that chooses it.
+    let mut asking = Asking { low, region: &region, arms: &arms, members: &members, led: &led, order: &order, inside: variant.together, asks: HashMap::new() };
+    asking.lay(0, low.requires.iter().enumerate().map(|(k, &(node, _))| (k, node)).collect())?;
+    let asks = asking.asks;
+    if variant.together && groups.iter().all(|group| group.len() == 1) && asks.values().flatten().all(|ask| matches!(ask.2, Ask::Here(_))) {
+        return Err("no two choices of one test, and no requirement a side of a branch asks".into());
+    }
+    // A choice no join gives a value: every reader of it is a requirement
+    // tested inside its sides, or the side of such a choice.
+    let mut loose: HashSet<usize> = HashSet::new();
+    for id in (0..n).rev().filter(|&id| all[id] && matches!(low.ops[id], LOp::Ite(..))) {
+        let read = |by: usize| match low.ops[by] {
+            LOp::Ite(c, x, y) => [c, x, y].iter().enumerate().filter(|&(i, &v)| v as usize == id && !(i > 0 && loose.contains(&by))).count(),
+            LOp::LoopOut(l, _) => low.loops[l as usize].init.iter().chain(&low.loops[l as usize].count).filter(|&&v| v as usize == id).count(),
+            op => op.reads(low.word[by]).iter().filter(|(v, _)| *v as usize == id).count(),
+        };
+        let reads: usize = (0..n).filter(|&by| all[by]).map(read).sum::<usize>() + low.outputs.iter().filter(|&&o| o as usize == id).count();
+        let here = asks.values().flatten().filter(|ask| ask.1 as usize == id && matches!(ask.2, Ask::Here(_))).count();
+        let inside = asks.values().flatten().any(|ask| ask.1 as usize == id && matches!(ask.2, Ask::Inside(_)));
+        if inside && reads + here == 0 {
+            loose.insert(id);
+        }
+    }
+    if variant.ahead {
+        let ahead = parts_ahead(low, &region, &fed, opt.cascade);
+        if ahead.is_empty() {
+            return Err("no part is stored ahead of the branches".into());
+        }
+        let mut held: Vec<Option<(u32, u8)>> = Vec::new();
+        for (word, to) in ahead {
+            b.emit(&mut prologue, &[word], false, false, None, 0x52, 3, Some(U256::from(to)));
+            held.resize(held.len().max(to + 32), None);
+            (0..32).for_each(|j| held[to + j] = Some((word, j as u8)));
+        }
+        b.held.insert(0, held);
+    }
+    let mut ops: Vec<Vec<Op>> = vec![Vec::new(); n];
+    // The tests of a chain laid out as a jump by a table are not computed.
+    let (switches, chained, tests) = match variant.ways {
+        true => find_switches(low, &region, &arms, &b.uses),
+        false => (HashMap::new(), HashSet::new(), Vec::new()),
+    };
+    if variant.ways && switches.is_empty() {
+        return Err("no chain of tests of one node of few values".into());
+    }
+    let empty = HashMap::new();
+    build_ops(if opt.cascade && opt.array_base == 0 && low.loops.is_empty() { &switches } else { &empty }, &mut b, low, &order, &region, &arms, 0, &mut ops);
+    if opt.reduce { reduce_offsets(low, places, &order, &region, &mut ops); }
+    let mut offsets = if opt.immediate_offsets || opt.static_entries { immediate_offsets(low, places, opt, &mut ops) } else { HashMap::new() };
+    tests.iter().for_each(|&test| ops[test].clear());
+    // A stop that is the ISZERO of a test and that nothing reads is, as a
+    // choice of numbers nothing reads, a word the branches that leave
+    // stand for (`leaving`): it is not computed.
+    if let Some(stop) = low.stop_at.filter(|&stop| matches!(low.ops[stop as usize], LOp::IsZero(_))) {
+        let read = low.ops.iter().any(|op| match *op {
+            LOp::Ite(c, x, y) => [c, x, y].contains(&stop),
+            LOp::LoopOut(l, _) => low.loops[l as usize].init.contains(&stop) || low.loops[l as usize].count == Some(stop),
+            op => op.reads(false).iter().any(|&(x, _)| x == stop),
+        });
+        if !variant.late_stop && !read && !low.outputs.contains(&stop) {
+            ops[stop as usize].clear();
+        }
+    }
+    let regions: BTreeSet<usize> = region.iter().copied().collect();
+    for which in regions {
+        let mine: Vec<usize> = order.iter().copied().filter(|&id| region[id] == which).collect();
+        let stays = |id: usize| matches!(low.ops[id], LOp::Ite(..)) || low.requires.iter().any(|&(node, _)| node as usize == id) || asks.values().flatten().any(|ask| ask.1 as usize == id);
+        stores_early(opt.cascade, &b, &mine, &stays, &mut ops);
+    }
+    if opt.cascade && variant.together && !variant.shared && !variant.ways && low.requires.is_empty() && low.stop_at.is_none() && low.loops.is_empty() {
+        before_exchange(low, &order, &groups, &arms, &region, &mut ops);
+    }
+    // Each call by its place among the calls, with the function's number.
+    let mut sites: Vec<(usize, Vec<u32>)> = Vec::new();
+    let landed = b.landed.clone();
+    let mut site = |op: &mut Op, numbers: &[usize], landed: Option<&HashMap<u32, Vec<u32>>>| {
+        if let Some(l) = op.call {
+            op.call = Some(sites.len() as u32);
+            // The results: left on the stack, or in memory.
+            let results = landed.and_then(|landed| landed.get(&l)).cloned().unwrap_or_else(|| op.more.iter().rev().copied().collect());
+            sites.push((numbers[l as usize], results));
+        }
+    };
+    ops.iter_mut().flatten().for_each(|op| site(op, &places.number, Some(&landed)));
+    let mut values = b.values() as u32;
+    let minus = (variant.hoist && turn.is_none()).then(|| {
+        let id = values;
+        values += 1;
+        prologue.insert(0, Op { req: vec![], imms: vec![], commutes: false, result: Some(id),
+            tail: vec![0x5f, 0x19], gas: 5, wit: None, places: vec![], more: vec![], call: None });
+        id
+    });
+    let mut switches = switches;
+    let mut chains: Vec<usize> = switches.keys().copied().collect();
+    chains.sort();
+    for id in chains {
+        switches.get_mut(&id).expect("a chain").table = values;
+        values += 1;
+    }
+    // A function starts with its arguments on the stack, the first on top,
+    // and the return address over them. It ends with its results in their
+    // place, the first on top, under that address, and nothing else of its
+    // own: a result takes a name of its own where two are one value or one
+    // is a number, and else is the value where it lies.
+    let mut tail = Vec::new();
+    let mut frame: Option<(Vec<u32>, Vec<u32>)> = None;
+    let mut leaving: Option<Exit> = None;
+    if let Some((args, lens)) = function.filter(|(_, lens)| !lens.is_empty()) {
+        // A function that writes its results in memory finds the address
+        // under its arguments, stores each result as a whole word at its
+        // place past it, the first lowest, and leaves only the return
+        // address.
+        let mut fresh = || {
+            values += 1;
+            values - 1
+        };
+        let given: Vec<u32> = (0..args as u32).map(|j| low.ops.iter().position(|op| *op == LOp::Var(j)).map_or_else(&mut fresh, |i| i as u32)).collect();
+        let (back, address) = (fresh(), fresh());
+        let mut past = 0usize;
+        for (&o, &len) in low.outputs.iter().zip(lens) {
+            let to = if past == 0 {
+                address
+            } else {
+                let to = fresh();
+                tail.push(Op { req: vec![address, IMM], imms: vec![U256::from(past)], commutes: true, result: Some(to), tail: vec![0x01], gas: 3, wit: None, places: vec![], more: vec![], call: None });
+                to
+            };
+            let (mut req, imms) = match low.ops[o as usize] {
+                LOp::Const(c) | LOp::Num(c) if !b.pinned(o) => (vec![IMM], vec![c]),
+                _ => (vec![o], vec![]),
+            };
+            req.push(to);
+            tail.push(Op { req, imms, commutes: false, result: None, tail: vec![0x52], gas: 3, wit: None, places: vec![], more: vec![], call: None });
+            past += len as usize;
+        }
+        let start: Vec<u32> = std::iter::once(address).chain(given.iter().rev().copied()).chain([back]).collect();
+        frame = Some((start, vec![back]));
+    } else if let Some((args, _)) = function {
+        let mut fresh = || {
+            values += 1;
+            values - 1
+        };
+        let given: Vec<u32> = (0..args as u32).map(|j| low.ops.iter().position(|op| *op == LOp::Var(j)).map_or_else(&mut fresh, |i| i as u32)).collect();
+        let back = fresh();
+        let plain = |o: u32| !matches!(low.ops[o as usize], LOp::Const(_) | LOp::Num(_)) || b.pinned(o);
+        let distinct = low.outputs.iter().all(|&o| plain(o) && low.outputs.iter().filter(|&&other| other == o).count() == 1);
+        let results: Vec<u32> = if distinct { low.outputs.clone() } else { low.outputs.iter().map(|_| fresh()).collect() };
+        if !distinct {
+            for (&o, &name) in low.outputs.iter().zip(&results).rev() {
+                let (req, imms) = match low.ops[o as usize] {
+                    LOp::Const(c) | LOp::Num(c) if !b.pinned(o) => (vec![IMM], vec![c]),
+                    _ => (vec![o], vec![]),
+                };
+                tail.push(Op { req, imms, commutes: false, result: Some(name), tail: vec![], gas: 0, wit: None, places: vec![], more: vec![], call: None });
+            }
+        }
+        let start: Vec<u32> = given.iter().rev().copied().chain([back]).collect();
+        let end: Vec<u32> = results.iter().rev().copied().chain([back]).collect();
+        frame = Some((start, end));
+    } else if let Some(turn) = turn {
+        // A turn starts with what lies under the state, then the state in
+        // the loop's order. It ends with the counter (if present) one
+        // less and each component's next value in its place: a next value
+        // is the value where it lies, and takes a name of its own where it
+        // is a number or another component's as well.
+        let mut fresh = || {
+            values += 1;
+            values - 1
+        };
+        let size = low.outputs.len();
+        let under: Vec<u32> = (0..turn.rest).map(|i| if turn.p == Some(i) { b.p } else { fresh() }).collect();
+        let state: Vec<u32> = (0..size as u32).map(|j| low.ops.iter().position(|op| *op == LOp::Var(j)).map_or_else(&mut fresh, |i| i as u32)).collect();
+        let less = fresh();
+        if turn.guard.is_none() {
+            tail.push(Op { req: vec![b.ptr, IMM], imms: vec![U256::MAX], commutes: true, result: Some(less), tail: vec![0x01], gas: 3, wit: None, places: vec![], more: vec![], call: None });
+        }
+
+        let mut next: Vec<u32> = Vec::new();
+        for (j, &o) in low.outputs.iter().enumerate() {
+            if !turn.order.contains(&j) {
+                next.push(o);
+                continue;
+            }
+            let number = matches!(low.ops[o as usize], LOp::Const(_) | LOp::Num(_));
+            if !number && !low.outputs[..j].contains(&o) {
+                next.push(o);
+                continue;
+            }
+            let (req, imms) = match low.ops[o as usize] {
+                LOp::Const(c) | LOp::Num(c) => (vec![IMM], vec![c]),
+                _ => (vec![o], vec![]),
+            };
+            let name = fresh();
+            tail.push(Op { req, imms, commutes: false, result: Some(name), tail: vec![], gas: 0, wit: None, places: vec![], more: vec![], call: None });
+            next.push(name);
+        }
+        let lay = |state: &[u32], counter: u32| -> Vec<u32> { under.iter().copied().chain(turn.order.iter().map(|&slot| if slot == size { counter } else { state[slot] })).collect() };
+        frame = Some((lay(&state, b.ptr), lay(&next, less)));
+        // A stop that is the number 0 is no way out: the turn of a loop
+        // that only requires, as a reader of a function writes it.
+        if !variant.late_stop && low.stop_at.is_some_and(|stop| !matches!(low.ops[stop as usize], LOp::Num(zero) if zero.is_zero())) {
+            // A counted loop leaves 0 in its counter slot.
+            let zero = fresh();
+            let names: Vec<u32> = (0..size).map(|_| fresh()).collect();
+            leaving = Some(Exit { label: 0, layout: lay(&names, zero), names, zero: turn.guard.is_none().then_some(zero) });
+        }
+    } else {
+        b.outputs(&mut tail);
+    }
+
+    for &(r, _) in &low.requires {
+        if matches!(low.ops[r as usize], LOp::Const(_) | LOp::Num(_)) {
+            return Err("a requirement on a constant".into());
+        }
+        if region[r as usize] != 0 {
+            return Err("a requirement inside a branch".into());
+        }
+    }
+
+    // Each loop body gets its own stretch of value numbers, and so do the
+    // names its state takes around a turn.
+    let body_opt = Options { beam: if opt.hot { opt.beam.max(3) } else { opt.beam }, runs: if opt.max_moves < 4 && local { opt.runs.saturating_mul(opt.turns.max(1)) } else { u64::MAX }, ..*opt };
+    let mut position: Vec<u32> = places.node.clone();
+    let mut loops = Vec::new();
+    let mut pairs = b.pairs.clone();
+    let mut tables: Vec<Vec<(usize, usize)>> = Vec::new();
+    let mut nested: Vec<Option<(Lowered, Vec<usize>)>> = Vec::new();
+    let mut memory_top = fed_top;
+    let mut first: HashMap<usize, usize> = HashMap::new();
+    for (l, lp) in low.loops.iter().enumerate() {
+        let Some(at) = (0..n).find(|&id| matches!(low.ops[id], LOp::LoopOut(of, _) if of as usize == l)) else {
+            loops.push(LoopIds { ops: vec![], state: vec![], out: vec![], after: vec![], ctr: 0, ctr2: 0, spent: 0, loaded: 0, moved: vec![], pre: vec![], literals: vec![] });
+            tables.push(Vec::new());
+            nested.push(None);
+            continue;
+        };
+        if lp.count.is_none() {
+            // A function: its code is its own, and a call is one operation.
+            loops.push(LoopIds { ops: vec![], state: vec![], out: vec![], after: vec![], ctr: 0, ctr2: 0, spent: 0, loaded: 0, moved: vec![], pre: vec![], literals: vec![] });
+            tables.push(Vec::new());
+            nested.push(None);
+            continue;
+        }
+        first.insert(at, l);
+        // A turn containing a range needs its own value numbers, just
+        // like a turn that branches. The recursive layout emits its plan.
+        let contains_loop = lp.body.loops.iter().any(|inner| inner.count.is_some());
+        // A choice between words was lowered to a mask. A choice left a
+        // choice (`lower::turn_jumps`) is a branch of the turn, and the
+        // turn a code of its own: `lay_loop`.
+        let branched = lp.body.ops.iter().any(|op| matches!(op, LOp::Ite(..)));
+        // A turn that requires, or that ends the loop by a node of its
+        // own (`Lowered::stop_at`), is a code of its own too: its REVERT
+        // and its way out are laid out as a kernel's are.
+        let branched = contains_loop || branched || lp.body.stop_at.is_some() || !lp.body.requires.is_empty();
+        if branched && lp.body.ops.iter().enumerate().any(|(id, op)| matches!(op, LOp::Ite(..)) && !lp.body.word[id]) {
+            return Err("a branch inside a loop's body is not laid out: there a `choose` between residues may only put in order the two words of a hash, on a comparison, an ISZERO or an AND with 1".into());
+        }
+        let (size, nb) = (lp.init.len(), lp.body.ops.len() as u32);
+        let base = values;
+        values += nb;
+        let mut fresh = || {
+            values += 1;
+            values - 1
+        };
+        let state: Vec<u32> = (0..size as u32)
+            .map(|j| lp.body.ops.iter().position(|op| *op == LOp::Var(j)).map_or_else(&mut fresh, |i| base + i as u32))
+            .collect();
+        let out: Vec<u32> = (0..size).map(|_| fresh()).collect();
+        let after: Vec<u32> = (0..size as u32)
+            .map(|j| (0..n).find(|&id| low.ops[id] == LOp::LoopOut(l as u32, j)).map_or_else(&mut fresh, |id| id as u32))
+            .collect();
+        let (ctr, ctr2, spent, loaded) = (fresh(), fresh(), fresh(), fresh());
+
+        // The body sees p where the kernel keeps it, and pushes its own constants.
+        // The parts of the body's hash that are components of the state no
+        // turn changes, kept as words: (the word, where its bytes begin,
+        // the first of its bytes and how many, the value it starts from).
+        let hashes: Vec<Parts> = lp.body.ops.iter().filter_map(|op| match *op {
+            LOp::HashOf(parts) | LOp::HashPair(parts, ..) => Some(parts),
+            _ => None,
+        }).collect();
+        let mut seeds: Vec<(u32, usize, (u8, u8), u32)> = Vec::new();
+        if let [parts] = &hashes[..] {
+            let (words, cuts) = (parts.words(), parts.cuts());
+            let (_, at) = window(&cuts);
+            for i in 0..cuts.len() {
+                if let LOp::Var(j) = lp.body.ops[words[i] as usize] {
+                    let j = j as usize;
+                    if cuts[i].1 > 0 && lp.words.get(j) == Some(&true) && lp.body.outputs.get(j) == Some(&words[i]) {
+                        seeds.push((words[i], at[i], cuts[i], lp.init[j]));
+                    }
+                }
+            }
+        }
+        let mut inner = Builder::new(&lp.body, &body_opt);
+        inner.pin = false;
+        inner.fn_gas = cost_of(&places.inner[l].number, &lp.body.loops);
+        inner.fn_writes = writes_of(&places.inner[l].number, &lp.body.loops);
+        // Tables go in memory after the words the outputs are returned in.
+        let mut placed = Vec::new();
+        // Sibling loops have disjoint table lifetimes. Each entry
+        // fully initializes its tables with CODECOPY, even on re-entry.
+        let mut cursor = fed_top;
+        for t in 0..lp.body.tables.len() as u32 {
+            let mask = lp.body.ops.iter().find_map(|op| match *op {
+                LOp::Pick(of, mask) if of == t => Some(mask as usize),
+                _ => None,
+            });
+            let words = mask.map_or(0, |mask| mask + 1);
+            placed.push((cursor, words));
+            cursor = MemoryMap::slot(cursor, words);
+            memory_top = memory_top.max(cursor);
+        }
+        inner.table_base = placed.iter().map(|&(place, _)| place).collect();
+        tables.push(placed);
+        if branched {
+            nested.push(Some((lp.body.clone(), inner.table_base.clone())));
+            loops.push(LoopIds { ops: vec![], state, out, after, ctr, ctr2, spent, loaded, moved: vec![], pre: vec![], literals: vec![] });
+            continue;
+        }
+        nested.push(None);
+        // Every writer of a slot must agree. Other scratch users, nested
+        // loops and calls invalidate the argument. A zero-trip path must
+        // not pay for a pre-store, so require a known positive count.
+        let mut literals = Vec::new();
+        let mut slots = Vec::new();
+        if opt.pressure && opt.array_base > 0 && lp.body.loops.is_empty()
+            && matches!(low.ops[lp.count.unwrap() as usize], LOp::Num(n) if n > U256::ONE)
+            && !lp.body.ops.iter().any(|op| matches!(op, LOp::HashOf(_) | LOp::HashPair(..) | LOp::HashAt(_) | LOp::Slice(..) | LOp::Rom(..))) {
+            for i in 0..4 {
+                let mut writers = lp.body.ops.iter().filter_map(|op| match op {
+                    LOp::Hash(n, xs) if i < *n as usize => Some(xs[i]),
+                    _ => None,
+                });
+                let Some(x) = writers.next() else { continue };
+                if let LOp::Num(value) = lp.body.ops[x as usize] {
+                    if writers.all(|y| y == x) {
+                        slots.push((x, MemoryMap::slot(32, i)));
+                        literals.push((MemoryMap::slot(32, i), value));
+                    }
+                }
+            }
+        }
+        // The body is built as if memory held those parts; one that a store
+        // of the turn runs over is stored in the turn after all, and is then
+        // not stored before the loop.
+        let mut ops: Vec<Op>;
+        let mut inner_offsets = HashMap::new();
+        loop {
+            let mut tried = Builder::new(&lp.body, &body_opt);
+            tried.pin = false;
+            tried.fn_gas = inner.fn_gas.clone();
+            tried.fn_writes = inner.fn_writes.clone();
+            tried.table_base = inner.table_base.clone();
+            if !seeds.is_empty() {
+                let top = seeds.iter().map(|&(_, at, cut, _)| at + cut.1 as usize).max().unwrap_or(0);
+                let mut held = vec![None; top];
+                for &(word, at, cut, _) in &seeds {
+                    (0..cut.1 as usize).for_each(|j| held[at + j] = Some((word, cut.0 + j as u8)));
+                }
+                tried.held.insert(0, held);
+                tried.seeded = seeds.iter().map(|&(word, at, ..)| (word, at)).collect();
+            }
+            tried.seeded.extend_from_slice(&slots);
+            let mut made: Vec<Vec<Op>> = vec![Vec::new(); nb as usize];
+            for id in 0..nb as usize {
+                tried.node(id, &mut made[id]);
+            }
+            let turn: Vec<usize> = (0..nb as usize).collect();
+            if opt.reduce { reduce_offsets(&lp.body, &places.inner[l], &turn, &vec![0; turn.len()], &mut made); }
+            if opt.immediate_offsets || opt.static_entries { inner_offsets = immediate_offsets(&lp.body, &places.inner[l], opt, &mut made); }
+            stores_early(false, &tried, &turn, &|_| false, &mut made);
+            ops = made.into_iter().flatten().collect();
+            let found = seeds.iter().filter(|&&(word, at, ..)| tried.seed_used.contains(&(word, at))).count();
+            if found == seeds.len() {
+                inner = tried;
+                break;
+            }
+            seeds.retain(|&(word, at, ..)| tried.seed_used.contains(&(word, at)));
+        }
+        seeds.sort_by_key(|&(_, at, cut, _)| at - cut.0 as usize);
+        let pre: Vec<(u32, usize)> = seeds.iter().map(|&(_, at, cut, from)| (from, at - cut.0 as usize)).collect();
+        let (inner_p, outer_p, inner_counter) = (inner.p, b.p, inner.ptr);
+        let global = |v: u32| {
+            if v & IMM != 0 {
+                v
+            } else if v == inner_p {
+                outer_p
+            } else if v == inner_counter {
+                ctr
+            } else {
+                base + v
+            }
+        };
+        offsets.extend(inner_offsets.into_iter().map(|(add, off)| (global(add), global(off))));
+        pairs.extend(inner.pairs.iter().map(|(&first, &second)| (global(first), global(second))));
+        for op in &mut ops {
+            op.req = op.req.iter().map(|&v| global(v)).collect();
+            op.result = op.result.map(global);
+            op.wit = op.wit.map(global);
+            op.more = op.more.iter().map(|&v| global(v)).collect();
+            site(op, &places.inner[l].number, None);
+        }
+        // A straight turn can share its descending index with the next
+        // countdown. The ADD produces a .pred tag. Lean checks every use
+        // of that tag against a subtraction by literal one from this slot.
+        let descending = if opt.fuse_count && !branched {
+            ops.iter().enumerate().find_map(|(i, op)| {
+                let id = op.result?.checked_sub(base)?;
+                let &LOp::WSub(a, b) = lp.body.ops.get(id as usize)? else { return None };
+                (lp.body.ops[a as usize] == LOp::Turns && lp.body.ops[b as usize] == LOp::Num(U256::ONE)
+                    && !lp.body.outputs.contains(&id) && op.tail == [0x03]).then_some((i, base + a, base + id))
+            })
+        } else { None };
+        let ctr2 = descending.map_or(ctr2, |(_, _, index)| index);
+        let decrement = Op { req: vec![ctr, minus.unwrap_or(IMM)], imms: if minus.is_some() { vec![] } else { vec![U256::MAX] }, commutes: true, result: Some(ctr2),
+            tail: vec![0x01], gas: 3, wit: None, places: vec![], more: vec![], call: None };
+        let dec = if let Some((i, alias, _)) = descending {
+            ops[i] = decrement;
+            // Erase the zero-instruction Turns rename if the index
+            // was its last reader. Otherwise the original count stays live.
+            if !ops.iter().any(|op| op.req.contains(&alias)) && !lp.body.outputs.contains(&(alias - base)) {
+                ops.retain(|op| op.result != Some(alias));
+            }
+            ops.len()
+        } else {
+            ops.push(decrement);
+            ops.len() - 1
+        };
+        for (j, &next) in lp.body.outputs.iter().enumerate() {
+            if lp.omitted.contains(&j) { continue; }
+            let (req, imms) = match lp.body.ops[next as usize] {
+                LOp::Const(c) | LOp::Num(c) => (vec![IMM], vec![c]),
+                _ => (vec![base + next], vec![]),
+            };
+            ops.push(Op { req, imms, commutes: false, result: Some(out[j]), tail: vec![], gas: 0, wit: None, places: vec![], more: vec![], call: None });
+        }
+        position.resize(values as usize, 0);
+        for (i, &node) in places.inner[l].node.iter().enumerate() {
+            position[base as usize + i] = node;
+        }
+        // What only the next turn reads, made by one instruction from what the
+        // operations that stay put have computed by then.
+        let mut moved = Vec::new();
+        if descending.is_none() { moved.push((dec, 0)); }
+        let movable = if descending.is_some() { 0 } else { dec };
+        for at in 0..movable {
+            let Some(result) = ops[at].result else { continue };
+            let readers: Vec<usize> = (0..ops.len()).filter(|&j| j != at && ops[j].values().any(|v| v == result)).collect();
+            // A load stays where it is written: before the stores after it.
+            if ops[at].tail.len() != 1 || ops[at].tail == [0x51] || readers.len() != 1 || readers[0] <= dec {
+                continue;
+            }
+            let made = |v: u32| (0..at).rev().find(|&j| ops[j].result == Some(v));
+            let makers: Vec<usize> = ops[at].values().filter_map(made).collect();
+            if makers.iter().any(|j| moved.iter().any(|(m, _)| m == j)) {
+                continue;
+            }
+            moved.push((at, makers.iter().map(|&j| j + 1).max().unwrap_or(0)));
+        }
+        loops.push(LoopIds { ops, state, out, after, ctr, ctr2, spent, loaded, moved, pre, literals });
+    }
+    position.resize(values as usize, 0);
+
+    let mut e = Emitter {
+        low,
+        opt,
+        functions,
+        inner: &places.inner,
+        memory,
+        nested,
+        keeps_p: turn.is_some_and(|turn| turn.p.is_some()),
+        numbers: &places.number,
+        sites,
+        rets: Vec::new(),
+        calls: Vec::new(),
+        body_opt,
+        orient_turns: variant.orient_turns,
+        in_body: false,
+        turn: turn.is_some(),
+        focused: turn.is_some_and(|t| t.focused),
+        arrays: opt.array_base > 0,
+        minus, delayed: HashMap::new(),
+        compact: variant.compact && frame.is_none() && opt.array_base == 0,
+        failure: None,
+        position,
+        p: b.p,
+        ops,
+        region,
+        tables,
+        data: Vec::new(),
+        refs: Vec::new(),
+        arms,
+        pins,
+        required: low.requires.iter().map(|(node, data)| (*node as usize, data.clone())).collect(),
+        asks,
+        asked: HashMap::new(),
+        members,
+        led,
+        loose,
+        together: variant.together,
+        trace: vec![Vec::new()],
+        turns: vec![0; loops.len()],
+        offsets,
+        pairs,
+        paths: Vec::new(),
+        shapes: shapes.to_vec(),
+        loops,
+        first,
+        code: Vec::new(),
+        fixups: Vec::new(),
+        labels: Vec::new(),
+        base,
+        plan: Vec::new(),
+        steps: 0,
+        wit: Vec::new(),
+        order,
+        switches,
+        chained,
+        placed: Vec::new(),
+        apart: Vec::new(),
+        aside: Vec::new(),
+        ways: Vec::new(),
+        loops_at: Vec::new(),
+        marks: Vec::new(),
+        lead: Vec::new(),
+        exit: None,
+        leaves: HashMap::new(),
+        known: HashMap::new(),
+        left: Vec::new(),
+        path: Vec::new(),
+        shared: blocks.iter().map(|&(first, second)| (groups[first][0], groups[second][0])).collect(),
+        scout: scout.map(|(l, tried)| (l, tried.to_vec())),
+        scores: Vec::new(),
+        mem: Vec::new(),
+        mem_top: 0,
+        inner_end: 0,
+        pool,
+        parked: turn.map_or_else(HashMap::new, |t| t.inherited.clone()),
+        park_from,
+        park_under: turn.map_or(0, |t| t.rest),
+        local,
+        under: turn.map_or(0, |t| t.p.unwrap_or(t.rest)),
+    };
+    let mut prologue = if e.switches.is_empty() { prologue } else { e.lead = prologue; Vec::new() };
+    let mut need = vec![0u32; values as usize];
+    for op in prologue.iter().chain(&e.lead).chain(&tail) {
+        op.values().for_each(|v| need[v as usize] += 1);
+    }
+    e.reads(0, &mut need);
+    if let Some(id) = minus {
+        need[id as usize] += 1;
+        // Move single-use calldata loads next to the loop using them.
+        // This frees stack slots and can pay for PUSH0 NOT even at zero turns.
+        for (l, lp) in low.loops.iter().enumerate().filter(|(_, lp)| lp.count.is_some()) {
+            prologue.retain(|op| {
+                if op.tail == [0x35] && op.result.is_some_and(|v| need[v as usize] == 1 && lp.init.contains(&v)) {
+                    e.delayed.entry(l).or_default().push(op.clone());
+                    return false;
+                }
+                true
+            });
+        }
+    }
+    // A loop body reads p from under its state on every turn: p is never spent.
+    let turn_reduces = e.nested.iter().flatten().any(|(body, _)| reduces(&body.ops));
+    if turn_reduces || e.loops.iter().any(|l| l.ops.iter().any(|op| op.values().any(|v| v == e.p))) {
+        need[e.p as usize] += 1;
+    }
+
+    // Where the memory of its own that it touches ends: its tables, and
+    // the hashes its calls write into.
+    let table_end = if memory_top > fed_top || !fed.is_empty() { memory_top } else { 0 };
+    let (mut memory, mut highest) = (0, 0);
+    if let (Some(turn), Some((start, end))) = (turn, &frame) {
+        e.steps = turn.steps;
+        end.iter().for_each(|&v| need[v as usize] += 1);
+        // What says the turn leaves: the body's own stop.
+        if turn.guard.is_some() && leaving.is_none() {
+            return Err("no exit for the stop comparison".into());
+        }
+        if let (Some(done), Some(mut exit)) = (low.stop_at, leaving) {
+            exit.label = e.label();
+            e.exit = Some(exit);
+            e.leaves = match e.leaving(done) {
+                Err(_) if turn.guard.is_none() && !e.number(done) => {
+                    return emit_laid_as(low, places, original.0, base, spill, shapes, function, functions, original.1,
+                        Variant { late_stop: true, ..variant }, Some(turn), scout);
+                }
+                result => result?,
+            };
+            if let Some(lt) = turn.guard {
+                e.take_guard(lt, &mut need)?;
+            }
+            // What a side that leaves reads is kept until its branch.
+            for (_, values) in e.leaves.values() {
+                values.iter().filter(|&&v| !e.number(v)).for_each(|&v| need[v as usize] += 1);
+            }
+        }
+        let at = e.run(&prologue, At { stack: start.clone(), cost: 0 }, &mut need)?;
+        let at = if variant.late_stop {
+            // Test the actual stop after computing all projections. The
+            // continuing path has its ordinary predecessor. On the other
+            // path replace it by zero before jumping to the common exit.
+            let stop = low.stop_at.expect("late stop");
+            let size = low.outputs.len();
+            let depth = turn.order.iter().rev().position(|&j| j == size)
+                .filter(|&i| i <= 16).ok_or("counter out of reach at late exit")?;
+            let mut finish = end.clone();
+            finish.push(stop);
+            need[stop as usize] += 1;
+            let mut at = e.region(0, at, &mut need, tail, Some(&finish))?;
+            let label = e.label();
+            let jump = e.label();
+            e.exit = Some(Exit { label, layout: end.clone(), names: Vec::new(), zero: None });
+            e.push_label(jump);
+            e.cut(&format!("LEAVE {} 1", places.node[stop as usize]));
+            let mark = e.marks.len();
+            e.marks.push((e.code.len(), Mark::Side(0,0)));
+            e.code.push(0x57);
+            at.stack.pop();
+            at.cost += 13;
+            e.set_apart();
+            e.place(jump);
+            if depth != 0 { e.code.push(0x8f + depth as u8); }
+            e.code.extend([0x50, 0x5f]);
+            if depth != 0 { e.code.push(0x8f + depth as u8); }
+            e.steps += if depth == 0 { 2 } else { 4 };
+            e.push_label(label);
+            e.code.push(0x56);
+            e.steps += 1;
+            e.cut("OUT");
+            e.left.push((mark, true, at.cost + 16 + if depth == 0 { 0 } else { 6 }));
+            e.rejoin();
+            at
+        } else { e.region(0, at, &mut need, tail, Some(end))? };
+        if !(e.ways.is_empty() && e.data.is_empty()) {
+            return Err("a turn with a branch has a table of its own".into());
+        }
+        // A way that leaves saves a call the rest of its turn, the test
+        // the head would make after it, and the turn the model counts for
+        // a loop's JUMPI taken and never passed again.
+        for &(mark, taken, upto) in &e.left {
+            let Some(less) = (2 * (at.cost + turn.head_gas) + 1).checked_sub(upto) else {
+                if turn.guard.is_none() && low.stop_at.is_some_and(|s| !e.number(s)) && !variant.late_stop {
+                    return emit_laid_as(low, places, original.0, base, spill, shapes, function, functions, original.1,
+                        Variant { late_stop: true, ..variant }, Some(turn), scout);
+                }
+                return Err("a way out of a turn is dearer than two turns".into());
+            };
+            e.marks[mark].1 = if taken { Mark::Side(less, 0) } else { Mark::Side(0, less) };
+        }
+        let wit = e.wit.iter().flat_map(|id| [e.offsets.get(id), Some(id), e.pairs.get(id)]).flatten().map(|&id| e.position[id as usize].to_string()).collect();
+        map.verify(e.mem_top as usize, memory_top)?;
+        let scratch_end = e.inner_end.max(if e.mem_top > 0 { MemoryMap::slot(opt.kept_from, e.mem_top as usize) } else { 0 });
+        return Ok(Laid::Turn(Piece { scratch_end, loops_at: e.loops_at, code: e.code, placed: e.placed, fixups: e.fixups, calls: e.calls, marks: e.marks, apart: e.apart, labels: e.labels.len(), plan: e.plan, steps: e.steps, wit, cost: at.cost, exit: e.exit.map(|exit| exit.label) }));
+    }
+    let gas = match &frame {
+        None => {
+            for (&v, &addr) in &e.pool {
+                e.code.extend(push_bytes(v));
+                e.code.extend(push_bytes(U256::from(addr)));
+                e.code.push(0x52);
+                e.inner_end = e.inner_end.max(addr+32);
+                e.steps += 3;
+            }
+            let init = 9 * e.pool.len() as u32;
+            let at = e.run(&prologue, At { stack: vec![], cost: init }, &mut need)?;
+            let at = e.region(0, at, &mut need, tail, None)?;
+            let end = if opt.dynamic_return {
+                // Adder.Kernel.DynamicReturn.check verifies the entire suffix.
+                // END_DYNAMIC counts only the preceding ordinary instructions.
+                let slots = low.outputs.len().checked_sub(3).ok_or("missing return descriptor")?;
+                e.cut("END_DYNAMIC");
+                e.code.extend([0x5f, 0x51, 0x80]);
+                e.code.extend(push_bytes(U256::from(slots + 1)));
+                e.code.extend([
+                    0x90, 0x10, 0x02, 0x60, 5, 0x1b, 0x60, 32, // bounded head size
+                    0x51, 0x60, 1, 0x60, 248, 0x1b, 0x60, 64, 0x51, 0x06, // n, off, head
+                    0x5f, 0x83, 0x60, 96, 0x01, 0x82, 0x01, 0x52, // clear padding
+                    0x80, 0x82, 0x84, 0x60, 96, 0x01, 0x37, // copy n bytes
+                    0x90, 0x50, 0x60, 31, 0x01, 0x60, 5, 0x1c, 0x60, 5, 0x1b,
+                    0x01, 0x60, 96, 0xf3, // RETURN(96, head + ceil32(n))
+                ]);
+                // Base opcode cost. Project selection measures copy and expansion in revm.
+                121
+            } else if opt.counted_return {
+                // [n, payload ...] is a bounded response buffer. Never
+                // let a malformed count return unrelated scratch data.
+                if low.outputs.is_empty() { return Err("counted return requires a count".into()); }
+                e.code.extend([0x5f, 0x51, 0x80]); // n, n
+                e.code.extend(push_bytes(U256::from(low.outputs.len())));
+                e.code.extend([0x90, 0x10, 0x02, 0x60, 5, 0x1b, 0x60, 32, 0xf3]);
+                e.steps += 11;
+                e.cut("COUNTED_RETURN");
+                31
+            } else {
+                e.code.extend(push_bytes(U256::from(MemoryMap::words(low.outputs.len()))));
+                e.code.extend([0x5f, 0xf3]);
+                e.steps += 3;
+                e.cut("END");
+                if low.outputs.is_empty() { 4 } else { 5 }
+            };
+            // Memory is paid for up to the highest byte the code touches:
+            // the words returned, what it hashes, the values kept there,
+            // the hashes calls write into, and the tables, the functions'
+            // among them.
+            let tables = functions.values().map(|function| function.built.table_end).max().unwrap_or(0).max(table_end);
+            let top = map.high_water(low.reach_without(&fed), e.mem_top as usize, e.inner_end, tables);
+            memory = memory_gas(top.div_ceil(32) as u64);
+            highest = top;
+            at.cost as u64 + end + memory
+        }
+        Some((start, end)) => {
+            // The entry is a JUMPDEST; the last piece ends at the JUMP back.
+            e.code.push(0x5b);
+            e.steps = 1;
+            end.iter().for_each(|&v| need[v as usize] += 1);
+            let at = e.run(&prologue, At { stack: start.clone(), cost: 1 }, &mut need)?;
+            let at = e.region(0, at, &mut need, tail, Some(end))?;
+            e.cut("RET");
+            e.code.push(0x56);
+            at.cost as u64 + 8
+        }
+    };
+
+    if let Some(label) = e.failure {
+        e.place(label);
+        e.code.extend([0x5f, 0x5f, 0xfd]);
+    }
+    e.gather_apart();
+    // The gas at the turns expected: the mean over the counts around that
+    // number, the same counts whatever the form, so that a form that takes
+    // its loop several turns at a time is priced on as many steps as one
+    // that does not. A loop whose count is the number shifted right takes
+    // that many turns, one whose count is the number under a mask those.
+    let turns_of = |count: u32, n: u64| -> i64 {
+        let number = |id: u32| match low.ops[id as usize] {
+            LOp::Num(c) | LOp::Const(c) => Some(c.saturating_to::<u64>()),
+            _ => None,
+        };
+        let shifted = |by: u64| if by < 64 { n >> by } else { 0 };
+        (match low.ops[count as usize] {
+            LOp::Shr(by, _) => shifted(by as u64),
+            LOp::ShrBy(by, _) => number(by).map_or(n, shifted),
+            LOp::And(a, b) => number(a).or(number(b)).map_or(n, |mask| n & mask),
+            _ => n,
+        }) as i64
+    };
+    let half = opt.turns.min(8);
+    let counts: Vec<u64> = if half == 0 { vec![opt.turns] } else { (opt.turns - half..opt.turns + half).collect() };
+    let at = |n: u64| gas as i64 + low.loops.iter().enumerate().filter_map(|(l, lp)| lp.count.map(|count| (turns_of(count, n) - 1) * e.turns[l] as i64)).sum::<i64>();
+    let gas_at = (counts.iter().map(|&n| at(n)).sum::<i64>() / counts.len() as i64).max(0) as u64;
+    let mut jumps = e.rets;
+    for (at, label) in e.fixups {
+        let target = e.labels[label];
+        e.code[at] = (target >> 8) as u8;
+        e.code[at + 1] = target as u8;
+        jumps.push(at);
+    }
+    for (at, base, to) in e.ways {
+        let Some(Ok(offset)) = e.labels[to].checked_sub(e.labels[base]).map(u8::try_from) else {
+            return Err("the sides of a chain of tests lie too far apart for a table of bytes".into());
+        };
+        e.code[at] = offset;
+    }
+    // The places a jump by a table leads to, within this code.
+    let marks = e
+        .marks
+        .into_iter()
+        .map(|(at, mark)| match mark {
+            Mark::Ways(ways) => (at, Mark::Ways(ways.into_iter().map(|(label, less)| (e.labels[label] - e.base, less)).collect())),
+            mark => (at, mark),
+        })
+        .collect();
+    map.verify(e.mem_top as usize, memory_top)?;
+    if private_window {
+        memory_top = memory_top.max(e.inner_end);
+        if e.mem_top > 0 { memory_top = memory_top.max(MemoryMap::slot(opt.kept_from, e.mem_top as usize)); }
+    }
+    Ok(Laid::Whole(Structured { variant, shapes: shapes.to_vec(), objects: false, rom: Vec::new(), external_rom: Vec::new(), notes: Vec::new(), gas_at, code: e.code, gas, plan: e.plan, data: e.data, refs: e.refs, turns: e.turns, places: e.loops.iter().map(|ids| ids.ranges()).collect(), paths: e.paths, jumps, calls: e.calls, memory_end: memory_top, table_end, loops_at: e.loops_at, marks, memory, trace: e.trace.pop().expect("the kernel's steps"), top: highest, grows: false, scores: e.scores }))
+}

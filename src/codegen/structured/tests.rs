@@ -1,0 +1,1025 @@
+use super::*;
+use super::{layout::stack_only_code, variants::focus_loops, peephole::pad_step};
+
+#[test]
+fn early_literal_keeps_operand_order_and_dup_sources() {
+    for op in [0x03, 0x04, 0x05, 0x06, 0x07, 0x10, 0x11, 0x12, 0x13, 0x1a, 0x1b, 0x1c, 0x1d] {
+        // PUSH 7, DUP1, PUSH 2, ADD, PUSH 0x9003, SWAP1, op.
+        let mut code = vec![
+            0x60, 7, 0x80, 0x60, 2, 1, 0x61, 0x90, 3, 0x90, op, 0x5f, 0x52, 0x60, 32, 0x5f,
+            0xf3,
+        ];
+        let before = evmrun::World::new(&code).call(&[]);
+        assert_eq!(early_literals(&mut code, 2), 3);
+        let after = evmrun::World::new(&code).call(&[]);
+        assert_eq!(after.error, None);
+        assert_eq!(before.output, after.output);
+        assert_eq!(before.gas, after.gas + 3);
+    }
+    for prefix in [0x8f, 0x5b, 0x91] {
+        let mut code = vec![prefix, 0x60, 2, 0x90, 0x06];
+        assert_eq!(early_literals(&mut code, 0), 0);
+    }
+}
+
+#[test]
+fn early_modulus_preserves_the_rom_reload() {
+    for copy in [0x39, 0x3c] {
+        let mut code = vec![copy, 0x61, 0, 32, 0x51, 0x60, 240, 0x1c, 0x60, 36, 0x35, 0x61, 48, 1, 0x91, 9];
+        let before = code.clone();
+        assert_eq!(early_literals(&mut code, 0), 0);
+        assert_eq!(code, before);
+    }
+    // Bytes inside PUSH data must not create a false boundary.
+    let mut code = vec![0x60, 0x39, 0x60, 32, 0x51, 0x60, 7, 0x90, 3];
+    assert_eq!(early_literals(&mut code, 0), 3);
+}
+
+#[test]
+fn early_copies_cross_only_self_contained_expressions() {
+    for (mut code, gas) in [
+        (vec![0x60, 7, 0x60, 2, 0x81, 0x90, 3, 0x81, 0x90, 4], 6),
+        (vec![0x60, 7, 0x60, 2, 0x80, 0x82, 0x91, 8], 3),
+        (vec![0x60, 7, 0x60, 2, 0x81, 0x90, 0x60, 9, 0x91, 9], 3),
+    ] {
+        code.extend([0x5f, 0x52, 0x60, 32, 0x5f, 0xf3]);
+        let before = evmrun::World::new(&code).call(&[]);
+        assert_eq!(early_literals(&mut code, 2), gas);
+        let after = evmrun::World::new(&code).call(&[]);
+        assert_eq!(after.error, None);
+        assert_eq!(before.output, after.output);
+        assert_eq!(before.gas, after.gas + u64::from(gas));
+    }
+    for mut code in [vec![0x5f, 0x80, 0x90, 3], vec![0x5f, 0x5f, 0x81, 0x91, 8]] {
+        assert_eq!(early_literals(&mut code, 0), 0);
+    }
+}
+
+#[test]
+fn stride_needs_a_matching_shift_and_ordered_cases() {
+    let graph = crate::graph::FGraph::over(U256::from(17));
+    let mut low = crate::lower::lower(&graph, &[], None, false);
+    low.ops = vec![LOp::Var(0), LOp::Num(U256::from(8)), LOp::ShrBy(1, 0),
+        LOp::Num(U256::from(3)), LOp::And(2, 3), LOp::Num(U256::from(6)), LOp::ShrBy(5, 0)];
+    let mut sw = Switch { sel: 4, links: vec![(0,0,0), (0,1,0), (0,2,0)],
+        default: 0, table: 0, before: vec![] };
+    let arms = [vec![], vec![0x60, 2], vec![0x60, 1, 1], vec![0x60, 3]];
+    let extract = [0x81, 0x60, 8, 0x1c, 0x60, 3, 0x16];
+    let (steps, witness, shift, mask) = stride_layout(&low, &sw, &arms, &extract).unwrap();
+    assert_eq!((witness, shift, mask), (6, 6, 12));
+    assert!(steps[1..].iter().all(|s| s.len() == 3));
+    sw.links.swap(0, 1);
+    assert!(stride_layout(&low, &sw, &arms, &extract).is_none());
+    sw.links.swap(0, 1);
+    low.ops.pop();
+    assert!(stride_layout(&low, &sw, &arms, &extract).is_none());
+}
+
+#[test]
+fn stride_padding_changes_only_the_width_of_a_push() {
+    assert_eq!(pad_step(&[0x5f,0x60,7,0x52], 6), Some(vec![0x5f,0x62,0,0,7,0x52]));
+    assert_eq!(pad_step(&[0x5f], 2), None);
+    assert_eq!(pad_step(&[0x60,7], 1), None);
+    assert_eq!(pad_step(&[0x60,7], 34), None);
+    assert_eq!(pad_step(&[0x61,0x60], 4), None);
+}
+
+#[test]
+fn cascading_preserves_each_witness_and_counts_fallthrough_destinations() {
+    // Three paths that compute x, x + 2, and (x * 3) + 2.
+    let code = [0x5b,0x61,0,0,0x56, 0x5b,0x60,2,1,0x61,0,0,0x56, 0x5b,0x60,3,2,0x60,2,1];
+    let mut plan = ["CASE 0","SEG 3 : ","CASE 1","SEG 5 : 1","CASE 2","SEG 5 : 2 3"].map(str::to_owned);
+    let arms = cascade_arms(&code, &[0,5,13], &[(2,7),(10,7)], 7, &mut plan).unwrap();
+    assert_eq!(arms, [vec![], vec![0x60,2,1], vec![0x60,3,2]]);
+    assert_eq!(plan[1], "SEG 1 : ");
+    assert_eq!(plan[3], "SEG 4 : 1");
+    assert_eq!(plan[5], "SEG 7 : 2 3");
+}
+
+#[test]
+fn cascade_rejects_push_data_control_flow_and_other_exits_atomically() {
+    let original = ["CASE 0","SEG 4 : 1","CASE 1","SEG 3 : 2"].map(str::to_owned);
+    let mut plan = original.clone();
+    for prefix in [0x60, 0x56, 0x58, 0x5b] {
+        let code = [0x5b,1,0x61,0,0,0x56,0x5b,prefix,1];
+        assert!(cascade_arms(&code, &[0,6], &[(3,7)], 7, &mut plan).is_none());
+        assert_eq!(plan, original);
+    }
+    let code = [0x5b,1,0x61,0,0,0x56,0x5b,2,1];
+    assert!(cascade_arms(&code, &[0,6], &[(3,6)], 7, &mut plan).is_none());
+    assert_eq!(plan, original);
+}
+
+#[test]
+fn cascade_swaps_two_live_words_without_a_second_jump() {
+    let (low, words, _) = laid("W 0\nW 32\nW 64\nT 0 1 2\nT 0 2 1\nO 3 4\n");
+    let opt = Options { cascade: true, ..Options::default() };
+    let built = emit_structured(&low, &words.places, &opt, 0).unwrap();
+    assert_eq!(count_of(&built.code, 0x57), 1);
+    assert_eq!(count_of(&built.code, 0x56), 0);
+    assert!(built.plan.iter().any(|line| line == "SEG 0 : "));
+}
+
+#[test]
+fn cascade_stages_only_registers_and_respects_dependencies() {
+    let call = Op { req: vec![IMM, 0, 1, 3, 2], imms: vec![U256::from(32u32)],
+        commutes: false, result: None, tail: vec![0x56], gas: 8, wit: None,
+        places: vec![], more: vec![], call: Some(0) };
+    let read = |v, result| Op { req: vec![v], imms: vec![], tail: vec![0x35],
+        result: Some(result), call: None, ..call.clone() };
+    let mut ops = [call.clone(), read(0, 2), read(1, 3), call.clone(), call.clone()];
+    let stage = |ops: &[Op]| stage_calls(ops, &mut vec![2; 4]);
+    let trial = stage(&ops).unwrap();
+    assert_eq!(trial[6].req, [4, 5, 6, 3, 2]);
+    assert_eq!((trial[4].result, trial[5].result), (Some(3), Some(2)));
+    ops[2].req = vec![2];
+    assert_eq!(stage(&ops).unwrap()[4].result, Some(2));
+    ops[3].places = vec![Some(64)];
+    assert!(stage(&ops).is_none());
+}
+
+#[test]
+fn pin_reuses_only_immediate_operands_and_preserves_witnesses() {
+    let wide = U256::from(u64::MAX);
+    let op = Op {
+        req: vec![IMM, 0, IMM | 1], imms: vec![wide, wide], commutes: false,
+        result: Some(1), tail: vec![0x08], gas: 8, wit: Some(5),
+        places: vec![None, Some(32)], more: vec![], call: None,
+    };
+    assert!(pinned(std::slice::from_ref(&op), 3).is_none());
+    let (trial, count) = pinned(&[op.clone(), op], 3).unwrap();
+    assert_eq!(count, 2);
+    assert_eq!(trial.len(), 3);
+    assert_eq!(trial[0].tail, push_bytes(wide));
+    assert_eq!(trial[0].result, Some(3));
+    assert_eq!(trial[0].wit, None);
+    for use_op in &trial[1..] {
+        assert_eq!(use_op.req, [3, 0, IMM | 1]);
+        assert_eq!(use_op.wit, Some(5));
+    }
+}
+
+#[test]
+fn hot_prices_extra_nested_trips_and_respects_the_runtime_limit() {
+    let (_, _, mut code) = laid(summing(false));
+    let opt = Options { hot: true, turns: 4, runs: 10, ..Options::default() };
+    code.plan = ["LOOP 1", "LOOP 2", "BODY 3", "BODY 4"].map(str::to_owned).to_vec();
+    code.loops_at = vec![(2, 10), (8, 50)];
+    let bytes = code.linked().len();
+    assert_eq!(code.hot_cost(&opt), (false, 200 * bytes as u128 + 10 * (code.gas as u128 + 270), bytes));
+    code.code.resize(crate::pack::CODE_LIMIT + 1, 1);
+    assert!(code.hot_cost(&opt).0);
+}
+
+#[test]
+fn only_dominating_spills_stay_parked_below_the_transient_area() {
+    let mut state = State { stack: vec![], mem: vec![(2, 0), (3, 1), (4, 2)], top: 3, cost: 0, code: None };
+    let mut bytes = vec![];
+    let mut stack = vec![];
+    // Slot 1 holds p, and slot 2 overflows into the transient area.
+    finish_spills(&mut state, &mut stack, &mut bytes, 1, 32, 96, 3);
+    assert_eq!(state.mem, [(2, 0)]);
+    assert_eq!(stack, [3, 4]);
+    assert_eq!(bytes, [0x60, 64, 0x51, 0x90, 0x60, 96, 0x51, 0x90]);
+    assert_eq!(state.cost, 18);
+    // No reservation on an arm. Slot zero must return to the stack.
+    bytes.clear();
+    finish_spills(&mut state, &mut stack, &mut bytes, 0, 96, 96, 3);
+    assert_eq!(bytes, [0x60, 96, 0x51]);
+    assert!(state.mem.is_empty());
+}
+
+#[test]
+fn caller_parking_requires_stack_only_callees() {
+    assert!(stack_only_code(&[0x5b, 0x61, 0x51, 0x52, 0x90, 0x01, 0x56]));
+    for op in [0x20, 0x39, 0x51, 0x52, 0x5e, 0xfa, 0xff, 0x61] {
+        assert!(!stack_only_code(&[0x60, 0x42, op, 0x56]));
+    }
+}
+
+/// The next number below `below` of a fixed sequence.
+fn next(seed: &mut u64, below: u64) -> u32 {
+    *seed ^= *seed << 13;
+    *seed ^= *seed >> 7;
+    *seed ^= *seed << 17;
+    (*seed % below) as u32
+}
+
+/// A few steps over six tests and three requirements: branches, some
+/// with steps inside them down to `depth`, and requirements.
+fn steps(seed: &mut u64, depth: usize) -> Vec<Step> {
+    let mut steps = Vec::new();
+    for _ in 0..next(seed, 5) {
+        let inside = |seed: &mut u64| if depth > 0 && next(seed, 3) == 0 { self::steps(seed, depth - 1) } else { Vec::new() };
+        steps.push(match next(seed, 4) {
+            0 => Step::Revert { asked: next(seed, 3) as usize, upto: next(seed, 200), tail: next(seed, 50) },
+            _ => Step::Fork { test: next(seed, 6), less: (next(seed, 20), next(seed, 20)), taken: inside(seed), other: inside(seed) },
+        });
+    }
+    steps
+}
+
+#[test]
+fn only_failures_can_spend_the_revert_allowance() {
+    let trace = |upto| [Step::Revert { asked: 0, upto, tail: 4 }];
+    let old = trace(20);
+    let compare = |gas, upto, allowance| {
+        none_dearer((gas, &trace(upto)), (100, &old), &HashSet::new(), allowance)
+    };
+    assert!(compare(99, 36, 16));
+    assert!(!compare(99, 37, 16));
+    assert!(!compare(100, 21, 0));
+    assert!(!compare(101, 19, 16));
+}
+
+#[test]
+fn tests_counted_apart_give_the_answer_of_the_walk() {
+    // Arrange: pairs of traces, the second's costlier path dearer by
+    // up to 60, so that some pairs have a way that is dearer and some
+    // have none.
+    let mut seed = 0x2545f4914f6cdd1d;
+    let pairs: Vec<(Vec<Step>, Vec<Step>, i64)> = (0..4000).map(|_| (steps(&mut seed, 2), steps(&mut seed, 2), next(&mut seed, 60) as i64)).collect();
+
+    // Act: each pair compared with its bare tests counted apart, and
+    // with every test walked both ways.
+    let answers: Vec<(bool, bool, usize)> = pairs
+        .iter()
+        .map(|(new, old, more)| {
+            let mut tests = HashMap::new();
+            bare(new, &mut tests);
+            bare(old, &mut tests);
+            let alone: HashSet<u32> = tests.into_iter().filter(|&(_, bare)| bare).map(|(test, _)| test).collect();
+            (none_dearer((1000, new), (1000 + more, old), &alone, 16), none_dearer((1000, new), (1000 + more, old), &HashSet::new(), 16), alone.len())
+        })
+        .collect();
+
+    // Assert: the same answer for every pair, with both answers and
+    // tests counted apart among them.
+    assert!(answers.iter().all(|(apart, walked, _)| apart == walked));
+    assert!(answers.iter().filter(|(_, walked, alone)| *walked && *alone > 0).count() > 100);
+    assert!(answers.iter().filter(|(_, walked, alone)| !*walked && *alone > 0).count() > 100);
+}
+
+/// A kernel's text lowered and laid out as `adder lean` does its shared
+/// copy: what was lowered, the kernel of words and the code.
+fn laid(text: &str) -> (Lowered, crate::words::Words, Structured) {
+    laid_with_stops(text, true)
+}
+
+fn laid_with_stops(text: &str, stops: bool) -> (Lowered, crate::words::Words, Structured) {
+    use crate::words::{words, AtOnce, Shared};
+    let source = crate::graph::parse(text);
+    let shared = Shared::with_stops(&source.graph, &source.outputs, &source.bodies, &source.requires, true, AtOnce::Nowhere, stops).expect("a copy that is laid out");
+    let low = crate::lower::lower_structured(&shared.graph, &shared.outputs, &shared.bodies, &shared.requires);
+    let words = words(&source.graph, &source.outputs, &source.bodies, &source.requires, &source.ran, &shared, &low).unwrap();
+    let built = emit_structured(&low, &words.places, &Options::default(), 0).unwrap();
+    (low, words, built)
+}
+
+/// A turn adds n to a sum and takes one from n. With `ends` it stops
+/// at n = 0 and requires the sum not to wrap.
+fn summing(ends: bool) -> &'static str {
+    if ends {
+        "B\nWV 0\nWV 1\nZ 1\nwadd 0 1\nS 3 0\nZ 4\nU 1\nT 2 6 5\nU 1\nwsub 1 8\nT 2 0 3\nT 2 1 9\nQ 7:01\nstop 2\nN 10 11\nW 4\nW 36\nU 20\nWL 0 2 0 0 1\nO 3\nQ ran:3\n"
+    } else {
+        "B\nWV 0\nWV 1\nwadd 0 1\nU 1\nwsub 1 3\nN 2 4\nW 4\nW 36\nU 20\nWL 0 2 0 0 1\nO 3\n"
+    }
+}
+
+#[test]
+fn break_and_revert_do_not_read_the_remaining_words() {
+    // Scan up to n words, stopping on zero and rejecting x >= 128.
+    // An unreachable suffix must cost no loop iterations.
+    let (_, _, built) = laid("B\nWV 0\nWV 1\nWV 2\nwsub 1 2\nU 1\nwadd 3 4\nU 4\nU 20\nwmul 7 5\nwadd 6 8\nread 9\nZ 10\nwadd 0 10\nU 1\nU 0\nT 11 13 14\nT 11 0 12\nU 1\nU 80\nS 10 18\nZ 19\nZ 20\nT 11 17 21\nQ 22:42\nstop 15\nN 16 1\nW 4\nU 101\nS 0 1\nW 4\nW 4\nU 0\nWL 0 3 0 5 4\nWL 0 3 1 5 4\nO 6\nQ 2 ran:6\n");
+    let world = evmrun::World::new(&built.linked());
+    let run = |n: usize, at: usize, value: u8| {
+        let mut data = vec![0; 36 + 32 * n];
+        data[35] = n as u8;
+        for i in 0..n {
+            data[67 + 32*i] = if i == at { value } else { 1 };
+        }
+        world.profile(&data)
+    };
+    let (_, empty) = run(0, 0, 0);
+    let header = empty.ops["CALLDATALOAD"].1;
+    for at in [0, 7, 15, 16] {
+        for value in [0, 128] {
+            let (out, trace) = run(16, at, value);
+            assert_eq!(trace.ops["CALLDATALOAD"].1, header + (at+1).min(16) as u64);
+            if at < 16 && value == 128 {
+                assert!(out.reverted);
+                assert_eq!(out.output, [0x42]);
+            } else {
+                assert!(out.error.is_none());
+                assert_eq!(out.output, U256::from(at).to_be_bytes::<32>());
+            }
+            if at < 16 {
+                assert_eq!(out.gas, run(64, at, value).0.gas);
+            }
+        }
+    }
+}
+
+#[test]
+fn single_contract_schedules_a_literal_before_the_expression() {
+    let (_, _, built) = laid("W 4\nU 7\nwsub 0 1\nO 2\n");
+    assert_eq!(count_of(&built.code, 0x90), 0);
+    let mut data = [0; 36];
+    data[35] = 10;
+    assert_eq!(evmrun::World::new(&built.linked()).call(&data).output[31], 3);
+}
+
+#[test]
+fn bounded_turn_prices_counter_decrements_by_literal_trips() {
+    let source = summing(true).replace("U 1\nwsub 1 8", &format!("U {:x}\nwadd 1 8", U256::MAX));
+    let pushes = |count: &str| {
+        let (low, words, _) = laid(&source.replace("U 20", count));
+        let opt = Options { runs: 200, turns: 1, max_moves: 3, places: 14, array_base: 4096, ..Options::default() };
+        let built = emit_with(&low, &words.places, &opt, 0, &[], &[Shape::plain(2)], None,
+            &BTreeMap::new(), 128, Variant::default(), None).unwrap();
+        count_of(&built.code, 0x7f)
+    };
+    assert_eq!(pushes("U 1"), 0);
+    assert!(pushes("U 20") > 0);
+}
+
+#[test]
+fn nested_focus_prefers_inner_loops_and_skips_function_frames() {
+    let (mut low, _, _) = laid(summing(false));
+    let mut outer = low.loops[0].clone();
+    outer.number = 3;
+    outer.body = low.clone();
+    low.loops = vec![outer.clone(), outer];
+    low.loops[1].count = None;
+    low.loops[1].number = 4;
+    let mut slots = [usize::MAX; 3];
+    focus_loops(&low, &mut slots);
+    assert_eq!(slots, [0, 3, usize::MAX]);
+}
+
+#[test]
+fn strict_search_spends_work_only_in_selected_bodies() {
+    use crate::codegen::{worked, HOT_LEFT, HOT_WORK};
+    let (low, words, _) = laid(summing(false));
+    let remaining = |id| {
+        let opt = Options { shapes: false, beam: 3, max_moves: 3, again: 0,
+            hot_bodies: [id, usize::MAX, usize::MAX], ..Options::default() };
+        worked(|| {
+            emit_structured(&low, &words.places, &opt, 0).unwrap();
+            HOT_LEFT.with(|left| left.get())
+        }).0
+    };
+    assert_eq!(remaining(1), HOT_WORK);
+    assert!(remaining(0) < HOT_WORK);
+}
+
+#[test]
+fn a_reverse_scan_reuses_only_the_unit_decrement() {
+    let text = "B\nWV 0\nWV 1\nU 1\nwsub 1 2\nwadd 0 3\nN 4\nW 4\nW 36\nWL 0 1 0 0\nO 2\n";
+    for (source, expected) in [(text.to_string(), 0), (text.replace("U 1", "U 2"), 1)] {
+        let (low, words, _) = laid(&source);
+        let opt = Options { shapes: false, align_turns: true, fuse_count: true, ..Options::default() };
+        let built = emit_structured(&low, &words.places, &opt, 0).unwrap();
+        assert_eq!(count_of(&built.code, 0x03), expected);
+        assert_eq!(count_of(&built.code, 0x57), 1);
+    }
+}
+
+#[test]
+fn a_turn_is_priced_in_a_layout_at_what_the_kernel_built_in_it_gives() {
+    for ends in [false, true] {
+        // Arrange: a loop whose turn is a straight line, and one whose
+        // turn branches; every layout of its state.
+        let (low, words, _) = laid(summing(ends));
+        let (opt, none) = (Options::default(), BTreeMap::new());
+        let memory = 32 * low.outputs.len().max(low.scratch_without(&[]));
+        let all = Shape::all(low.loops[0].init.len());
+        let build = |shape: &Shape, scout| emit_with(&low, &words.places, &opt, 0, &[], std::slice::from_ref(shape), None, &none, memory, Variant::default(), scout);
+
+        // Act: a turn priced in each, where the loop lies in the
+        // plain build.
+        let priced = build(&Shape::plain(low.loops[0].init.len()), Some((0, &all[..]))).ok().expect("the plain build").scores;
+
+        // Assert: the price is the turn of the kernel built so, and
+        // some layout has one.
+        assert_eq!(priced.len(), all.len());
+        assert!(priced.iter().any(|turn| turn.is_some()));
+        for (shape, turn) in all.iter().zip(&priced) {
+            if let (Some(turn), Ok(built)) = (turn, build(shape, None)) {
+                assert_eq!(built.turns[0], *turn);
+            }
+        }
+    }
+}
+
+/// A word that is `v * v` where word 0 of the call is not zero, and
+/// else where word 0x20 is not; `v + 1` where both are zero: two
+/// tests whose taken sides are one value. With `asks`, the kernel
+/// requires `v` to be below word 0x60 where either test is taken.
+fn two_tests(asks: bool) -> String {
+    let value = "W 0\nW 32\nW 64\nU 1\nwmul 2 2\nwadd 2 3\nT 1 4 5\nT 0 4 6\n";
+    if asks { format!("{value}W 96\nS 2 8\nT 1 9 3\nT 0 9 10\nO 7\nQ 11\n") } else { format!("{value}O 7\n") }
+}
+
+#[test]
+fn two_tests_with_one_value_on_their_taken_sides_lead_to_one_block() {
+    // Arrange, Act
+    let (_, _, built) = laid(&two_tests(false));
+
+    // Assert: the product is computed once, past the first test and
+    // not before it, and the second test's taken side goes on into
+    // the first's.
+    assert_eq!(count_of(&built.code, 0x02), 1);
+    assert_eq!(count_of(&built.code, 0x57), 2);
+    assert!(first_of(&built.code, 0x57) < first_of(&built.code, 0x02));
+    assert_eq!(built.plan.iter().filter(|line| *line == "INTO").count(), 1);
+}
+
+#[test]
+fn a_requirement_in_a_block_two_tests_lead_to_is_tested_once_at_one_price() {
+    // Arrange: the choices of one test laid out as one branch, so
+    // that the sides test the requirement.
+    let (low, words, _) = laid(&two_tests(true));
+    let memory = 32 * low.outputs.len().max(low.scratch_without(&[]));
+
+    // Act
+    let built = emit_with(&low, &words.places, &Options::default(), 0, &[], &[], None, &BTreeMap::new(), memory, Variant { together: true, shared: true, settled: true, ..Variant::default() }, None);
+    let built = built.map_err(|why| panic!("{why}")).ok().expect("a build");
+
+    // Assert: the comparison and its REVERT lie once in the code,
+    // past the first test; the call that fails it has one mark, and
+    // the steps say the same gas up to it by either test.
+    assert!(built.plan.iter().any(|line| line == "INTO"));
+    assert_eq!(built.plan.iter().filter(|line| *line == "INTO").count(), built.plan.iter().filter(|line| *line == "BLOCK").count());
+    assert_eq!(count_of(&built.code, 0x11), 1);
+    assert_eq!(count_of(&built.code, 0xfd), 1);
+    assert!(first_of(&built.code, 0x57) < first_of(&built.code, 0x11));
+    assert_eq!(built.marks.iter().filter(|(_, mark)| matches!(mark, Mark::Revert(..))).count(), 1);
+    let upto = |steps: &[Step]| steps.iter().find_map(|step| if let Step::Revert { upto, .. } = step { Some(*upto) } else { None });
+    let first = built.trace.iter().find_map(|step| match step {
+        Step::Fork { taken, other, .. } if upto(taken).is_some() => Some((taken, other)),
+        _ => None,
+    });
+    let Some((taken, other)) = first else { panic!("no branch whose taken side requires") };
+    let Some(Step::Fork { taken: block, .. }) = other.last() else { panic!("no second test") };
+    assert_eq!(upto(taken), upto(block));
+}
+
+#[test]
+fn a_test_of_two_that_must_both_hold_leads_to_one_block_where_either_fails() {
+    // Arrange: an array of n entries; where word 0x20 is below n
+    // and the entry there is word 0x40, that word, and else the
+    // square of word 0x60 more than it.
+    let text = "W 0\nU 100000000\nS 0 1\nU 0\nanew 0 3\nW 32\nS 5 0\naget 4 5\nW 64\nE 7 8\nD 6 9\nW 96\nwmul 11 11\nwadd 12 8\nT 10 8 13\nO 14\nQ 2\n";
+
+    // Act
+    let (_, _, built) = laid(text);
+
+    // Assert: the square is computed at one place, which the first
+    // test jumps to and the second's taken side goes on into.
+    assert_eq!(count_of(&built.code, 0x02), 1);
+    assert_eq!(built.plan.iter().filter(|line| *line == "INTO").count(), 1);
+    assert_eq!(built.plan.iter().filter(|line| *line == "BLOCK").count(), 1);
+}
+
+/// How many of the code's bytes are the opcode, outside what a PUSH
+/// carries.
+fn count_of(code: &[u8], opcode: u8) -> usize {
+    let (mut at, mut count) = (0, 0);
+    while at < code.len() {
+        count += (code[at] == opcode) as usize;
+        at += if (0x60..=0x7f).contains(&code[at]) { code[at] as usize - 0x5e } else { 1 };
+    }
+    count
+}
+
+#[test]
+fn consecutive_indices_share_one_scaled_word() {
+    let text = "U 20\nU 0\nanew 0 1\nW 4\nU f\nD 3 4\naget 2 5\nU 1\nwadd 5 7\naget 2 8\nwadd 6 9\nO 10\n";
+    let (_, _, built) = laid(text);
+    assert_eq!(count_of(&built.code, 0x1b), 1);
+    assert_eq!(count_of(&built.code, 0x51), 2);
+    assert!(built.code.windows(3).any(|w| w == [0x60, 32, 0x01]));
+}
+
+#[test]
+fn reversed_words_share_the_stores_and_the_hash() {
+    let text = "U 4\nU 0\nanew 0 1\naget 2 1\nW 4\nW 36\nkeccak 3 4\nkeccak 4 3\nT 5 6 7\nO 8\n";
+    let (_, _, built) = laid(text);
+    assert_eq!(count_of(&built.code, 0x20), 1);
+    assert_eq!(count_of(&built.code, 0x56), 0);
+    assert!(built.code.windows(3).any(|w| w == [0x57, 0x90, 0x5b]));
+}
+
+#[test]
+fn sibling_tables_are_initialized_separately_in_one_range() {
+    let text = "B\nV 0\nK 3 1 0 1 2 3\nA 0 1\nN 2\nB\nV 0\nK 1 1 4 5\nM 0 1\nN 2\nI 4\nW 36\nL 0 1 0 0\nL 1 1 0 2\nO 3\n";
+    let (_, _, built) = laid(text);
+    assert_eq!(count_of(&built.code, 0x39), 2);
+    assert_eq!(built.table_end, 32 * (1 + 4));
+}
+
+#[test]
+fn a_pass_through_is_live_only_if_observed() {
+    let text = "B\nWV 0\nWV 1\nU 1\nwadd 0 2\nN 3 1\nW 4\nW 36\nU 20\nWL 0 2 0 0 1\nWL 0 2 1 0 1\nO 3\n";
+    let (mut low, _, _) = laid(text);
+    assert!(strip_frames(&mut low));
+    assert_eq!(low.loops[0].omitted, [1]);
+    let (mut both, _, _) = laid(&text.replace("O 3", "O 3 4"));
+    assert!(!strip_frames(&mut both));
+}
+
+#[test]
+fn literal_reads_copy_one_big_endian_entry_at_each_width() {
+    for width in [1usize, 2, 4, 8, 16, 32] {
+        // One byte more than the preceding width forces rounding up.
+        let last = (U256::ONE << (4 * width)) | U256::ONE;
+        let (_, _, built) = laid(&format!("W 4\nalit 1 {last:x}\naget 1 0\nO 2\n"));
+        let code = built.linked();
+        let data = &code[built.code.len()..];
+        assert_eq!(data.len(), 2 * width);
+        assert_eq!(&data[..width], &U256::ONE.to_be_bytes::<32>()[32 - width..]);
+        assert_eq!(&data[width..], &last.to_be_bytes::<32>()[32 - width..]);
+        assert_eq!(count_of(&built.code, 0x39), 1);
+        assert_eq!(count_of(&built.code, 0x10), 1);
+        assert_eq!(count_of(&built.code, 0x1c), usize::from(width != 32));
+    }
+}
+
+#[test]
+fn external_tables_share_one_pinned_image_and_preserve_zero_suffixes() {
+    let (low, words, _) = laid("W 4\nW 36\nalit 1 2\nalit 102 300\naget 2 0\naget 3 1\naget 2 1\nO 4 5 6\n");
+    let opt = Options { external_rom: true, ..Options::default() };
+    let built = emit_structured(&low, &words.places, &opt, 0).unwrap();
+    let code = built.linked();
+    assert_eq!(count_of(&code, 0x3c), 3);
+    assert_eq!(count_of(&code, 0x39), 0);
+    assert_eq!(built.external_rom, [0, 1, 2, 1, 2, 3, 0]);
+    let mut world = evmrun::World::new(&code);
+    let init = crate::pack::init_code(&built.external_rom).unwrap();
+    assert_eq!(world.create(&[0; 32], &init).unwrap().code, built.external_rom);
+    for (i, j, expected) in [(0, 1, [1, 0x300, 2]), (2, 0, [0, 0x102, 1]), (255, 2, [0; 3])] {
+        let mut input = [0; 68];
+        input[35] = i;
+        input[67] = j;
+        let out = world.call(&input);
+        assert_eq!(out.output, expected.map(|x| U256::from(x).to_be_bytes::<32>()).concat());
+    }
+}
+
+#[test]
+fn selector_entries_share_a_literal_and_both_read_from_after_the_code() {
+    let (_, _, part) = laid("W 4\nalit 1 2\nU 1\nD 2 0\naget 1 3\nO 4\n");
+    assert_eq!(count_of(&part.code, 0x10), 0);
+    let n = part.code.len();
+    let both = link(part.code.repeat(2), &[(0, &part), (n, &part)]);
+    assert_eq!(&both[2*n..], &[1, 2]);
+    let at = part.rom[0].1[0];
+    for i in [at, n + at] {
+        assert_eq!(u16::from_be_bytes([both[i], both[i+1]]) as usize, 2*n);
+    }
+}
+
+#[test]
+fn an_empty_table_needs_no_codecopy_even_with_a_variable_index() {
+    let (_, _, built) = laid("W 4\nalit\naget 1 0\nO 2\n");
+    assert_eq!(count_of(&built.code, 0x39), 0);
+    assert_eq!(built.code, built.linked());
+}
+
+#[test]
+fn reloaded_turn_words_can_be_reordered_only_with_reachable_swaps() {
+    let start: Vec<_> = (0..17).collect();
+    let goal: Vec<_> = start.iter().rev().copied().collect();
+    let (stack, gas, moves) = restore_order(&start, &goal).unwrap();
+    assert_eq!(stack, goal);
+    assert_eq!(gas, moves.len() as u32 * 3);
+    let mut copy = start;
+    for op in moves { copy.swap(16, 16 - (op - 0x8f) as usize); }
+    assert_eq!(copy, goal);
+    copy.push(17);
+    assert!(restore_order(&copy, &(0..18).collect::<Vec<_>>()).is_none());
+}
+
+#[test]
+fn cycles_place_reachable_words_and_refuse_invalid_targets() {
+    let mut start: Vec<_> = (0..6).collect();
+    let mut goals = vec![];
+    permutations(&mut start, 0, &mut goals);
+    for goal in goals {
+        let goal: Vec<u32> = goal.into_iter().map(|v| v as u32).collect();
+        let (stack, gas, moves) = cycle_order(&[0,1,2,3,4,5], &goal).unwrap();
+        assert_eq!(gas, moves.len() as u32 * 3);
+        let mut replay = [0,1,2,3,4,5];
+        for op in moves { replay.swap(5, 5 - (op - 0x8f) as usize); }
+        assert_eq!(stack, goal);
+        assert_eq!(replay.as_slice(), goal);
+    }
+    let mut wide: Vec<_> = (0..18).collect();
+    let goal = wide.clone();
+    wide[1..].rotate_right(1);
+    let (_, gas, _) = cycle_order(&wide, &goal).unwrap();
+    assert_eq!(gas, 16 * 3);
+    assert!(gas < restore_order(&wide, &goal).unwrap().1);
+    wide.swap(0, 1);
+    assert!(cycle_order(&wide, &goal).is_none());
+    assert!(cycle_order(&[1,1], &[2,1]).is_none());
+    assert!(cycle_order(&[1,2], &[1]).is_none());
+    assert!(cycle_order(&[0,1,0], &[1,0,0]).is_some());
+}
+
+/// n words of the call into an array, and its entry 1 returned.
+const FILL: &str = "B\nWV 0\nWV 1\nAV 0\nwsub 0 1\nU 20\nwmul 4 3\nread 5\naset 2 3 6\nAN 7\nN 0\nW 0\nU 100000000\nS 0 1\nU 0\nanew 0 3\nXL 0 0 a 0 0 | 4\nU 1\naget 5 6\n";
+
+#[test]
+fn literal_entries_fold_the_prefix_and_index_into_the_memory_instruction() {
+    let text = "U 9\nU 0\nanew 0 1\nU a\nanew 3 1\nU 3\nW 4\naset 4 5 6\naget 7 5\naget 2 5\nwadd 8 9\nO 10\n";
+    let (low, words, _) = laid(text);
+    let opt = Options { static_entries: true, places: 16, ..Options::default() };
+    let built = emit_structured(&low, &words.places, &opt, 0).unwrap();
+    let code = built.linked();
+    let base: usize = built.plan[0].strip_prefix("REGIONS ").unwrap().parse().unwrap();
+    // Only the second allocation and the sum of the two loads add.
+    assert_eq!(count_of(&code, 0x01), 2);
+    for (index, opcode) in [(3, 0x51), (12, 0x51), (12, 0x52)] {
+        let mut bytes = push_bytes(U256::from(base + 32 * index));
+        bytes.push(opcode);
+        assert!(code.windows(bytes.len()).any(|w| w == bytes), "{code:02x?}");
+    }
+}
+
+#[test]
+fn each_array_base_gets_an_adjacent_literal_without_spill_traffic() {
+    for (index, push_add) in [("0", &[0x5f, 1][..]), ("3", &[0x60, 0x60, 1]), ("8", &[0x61, 1, 0, 1])] {
+        let text = format!("U 9\nU 0\nanew 0 1\nU a\nanew 3 1\nU {index}\naget 2 5\naget 4 5\nwadd 6 7\nO 8\n");
+        let (low, words, _) = laid(&text);
+        let opt = Options { immediate_offsets: true, places: 16, ..Options::default() };
+        let built = emit_structured(&low, &words.places, &opt, 0).unwrap();
+        let code = built.linked();
+        assert_eq!(code.windows(push_add.len()).filter(|w| *w == push_add).count(), 2, "{code:02x?}");
+        // Only the array loads and the return store remain.
+        assert_eq!((count_of(&code, 0x51), count_of(&code, 0x52)), (2, 1));
+    }
+}
+
+#[test]
+fn an_array_lies_past_the_code_s_own_memory_and_word_0_is_kept() {
+    // Arrange
+    let text = format!("{FILL}O 7\nQ 2\n");
+
+    // Act
+    let (_, _, built) = laid(&text);
+
+    // Assert: a store a turn and the read, then the result stored
+    // for the return; the array past word 0, its base pushed; and a
+    // model that says memory is as long as the call says.
+    let code = built.linked();
+    assert_eq!((count_of(&code, 0x52), count_of(&code, 0x51)), (2, 1));
+    assert!(built.grows && built.memory_end >= 32);
+    let base = [0x60, built.memory_end.div_ceil(32) as u8 * 32];
+    assert!(code.windows(2).any(|pair| pair == base));
+    assert!(built.model().lines().any(|line| line == "grows"));
+}
+
+#[test]
+fn a_kernel_that_keeps_an_array_hashes_words_past_word_0() {
+    // Arrange: the entry and the hash of the count, added.
+    let text = format!("{FILL}keccak 0\nwadd 7 8\nO 9\nQ 2\n");
+    let source = crate::graph::parse(&text);
+    let shared = crate::words::Shared::of(&source.graph, &source.outputs, &source.bodies, &source.requires, true, crate::words::AtOnce::Nowhere).expect("a copy that is laid out");
+    let low = crate::lower::lower_structured(&shared.graph, &shared.outputs, &shared.bodies, &shared.requires);
+    let words = crate::words::words(&source.graph, &source.outputs, &source.bodies, &source.requires, &source.ran, &shared, &low).unwrap();
+
+    // Act
+    let built = emit_structured(&low, &words.places, &Options::default(), 0);
+
+    // Assert: the word hashed is stored at 32 and hashed from there,
+    // so that word 0 stays the 0 a read past an array's end finds.
+    let built = built.expect("a kernel that is laid out");
+    assert!(built.code.windows(5).any(|at| at == [0x60, 0x20, 0x60, 0x20, 0x20]));
+}
+
+#[test]
+fn a_turn_that_stops_and_requires_leaves_and_reverts_inside_the_loop() {
+    // Arrange
+    let text = summing(true);
+
+    // Act
+    let (low, words, built) = laid(text);
+
+    // Assert: the stop and the requirement are tests of the turn, one
+    // JUMPI each beside the loop's own, and the model has the revert.
+    let body = &low.loops[0].body;
+    assert!(body.stop_at.is_some());
+    assert_eq!(body.requires.len(), 1);
+    let line = |head: &str| built.plan.iter().filter(|line| line.starts_with(head)).count();
+    assert_eq!((line("LEAVES stop"), line("REQUIRE"), line("REVERT")), (1, 1, 1));
+    assert_eq!(count_of(&built.linked(), 0x57), 3);
+    assert_eq!(built.model().lines().filter(|line| line.starts_with("revert")).count(), 1);
+    // The kernel of words says the same of its body, and asks the loop.
+    let has = |head: &str| words.graph.lines().any(|line| line.starts_with(head));
+    assert!(has("stop ") && has("Q ran:"));
+    assert!(words.graph.lines().any(|line| line.starts_with("Q ") && line.ends_with(":01")));
+    assert!(words.facts.lines().any(|line| line.starts_with("S ")));
+}
+
+#[test]
+fn nested_turns_relocate_both_tests_and_the_inner_revert() {
+    // The outer turn keeps its own count while the inner adds one
+    // per turn, failing at zero. Both Q lines name a loop result.
+    let text = "B\nWV 0\nU 1\nwadd 0 1\nQ 0:42\nN 2\n\
+                B\nWV 0\nWV 1\nWL 0 1 0 0\nQ ran:2\nN 2 1\n\
+                W 4\nW 36\nW 68\nWL 1 0 0 1 2\nO 3\nQ ran:3\n";
+    let (_, words, built) = laid(text);
+    let code = built.linked();
+    assert_eq!(words.graph.lines().filter(|l| l.starts_with("Q ran:")).count(), 2);
+    assert_eq!(built.loops_at.len(), 2);
+    assert!(built.loops_at.iter().all(|&(pc, gas)| code[pc] == 0x57 && gas > 0));
+    let tests: Vec<_> = built.marks.iter().filter(|(_, m)| matches!(m, Mark::Revert(..))).collect();
+    assert_eq!(tests.len(), 1);
+    assert_eq!(code[tests[0].0], 0x57);
+    assert!(tests[0].0 < built.loops_at[0].0 && built.loops_at[0].0 < built.loops_at[1].0);
+}
+
+#[test]
+fn a_nested_failure_cannot_silently_pass_another_check() {
+    use crate::words::{AtOnce, Shared};
+    let p = crate::graph::parse("B\nWV 0\nQ 0:42\nN 0\n\
+        B\nWV 0\nWL 0 0 0 0\nQ 0:41 ran:1\nN 1\n\
+        W 4\nWL 1 0 0 0\nO 1\nQ ran:1\n");
+    let copy = Shared::with_stops(&p.graph, &p.outputs, &p.bodies, &p.requires, true, AtOnce::Nowhere, true);
+    let copy = copy.unwrap();
+    assert_eq!(copy.bodies[1].ran, [(1, 1)]);
+}
+
+const SHIFT: &str = "B\nWV 0\nWV 1\nU 0\nU 1\nAV 0\nwsub 0 3\naget 4 5\nS 2 0\nZ 7\nS 1 6\nZ 9\nor 8 10\naset 4 0 6\nZ 11\naite 13 12 4\nT 11 3 2\nT 11 0 5\nstop 15\nAN 14\nN 16 1\nW 0\nU 100000000\nS 0 1\nU 0\nU 1\nS 3 0\nwsub 0 4\nanew 0 3\nW 20\nXL 0 0 a 0 6 8 | 7\naget 9 3\nO 10\nQ 2 5\n";
+
+#[test]
+fn a_stop_that_is_an_or_leaves_at_each_side_and_reads_past_the_first() {
+    // Arrange: a turn that moves entry j - 1 to entry j and stops
+    // where j is 0 or the entry is not above a key; n entries, n
+    // above 0, from j = n - 1.
+    let text = SHIFT;
+
+    // Act
+    let (_, _, built) = laid_with_stops(text, false);
+
+    // Assert: two ways out; before the first only the test of j is
+    // made, a single comparison, and the read comes after it.
+    let leaves: Vec<&String> = built.plan.iter().filter(|line| line.starts_with("LEAVE ")).collect();
+    assert_eq!(leaves.len(), 2);
+    let made = |line: &str| line.split(" : ").nth(1).map_or(0, |nodes| nodes.split_whitespace().count());
+    assert_eq!(made(leaves[0]), 1);
+    assert!(made(leaves[1]) > 2);
+    assert_eq!(built.plan.iter().filter(|line| line.starts_with("OUT")).count(), 2);
+}
+
+#[test]
+fn the_first_stop_replaces_the_counter_and_the_other_still_leaves() {
+    // Arrange, Act
+    let (_, _, counted) = laid_with_stops(SHIFT, false);
+    let (_, words, guarded) = laid(SHIFT);
+
+    // Assert: one fewer conditional jump, an LT at the head instead
+    // of the DUP, the other exit still inside the turn.
+    assert!(words.facts.lines().any(|line| line.starts_with("BZ ")));
+    assert!(guarded.plan.iter().any(|line| line.starts_with("GUARD ")));
+    assert_eq!(guarded.plan.iter().filter(|line| line.starts_with("LEAVE ")).count(), 1);
+    assert_eq!(count_of(&guarded.linked(), 0x57) + 1, count_of(&counted.linked(), 0x57));
+    assert!(guarded.turns[0] < counted.turns[0]);
+}
+
+#[test]
+fn a_short_count_or_a_stop_that_updates_the_state_keeps_the_counter() {
+    // Arrange: the count can be too small, or the first exit
+    // changes the key even when j is zero.
+    for text in [SHIFT.replace("XL 0 0 a", "XL 0 3 a"), SHIFT.replace("N 16 1", "N 16 3")] {
+        // Act
+        let (_, _, guarded) = laid(&text);
+
+        // Assert
+        assert!(!guarded.plan.iter().any(|line| line.starts_with("GUARD ")));
+        assert_eq!(guarded.linked(), laid_with_stops(&text, false).2.linked());
+    }
+}
+
+#[test]
+fn the_stop_replaces_only_a_test_before_which_nothing_can_fail() {
+    // Arrange: advance i from zero to n, requiring entry i to be
+    // nonzero. A second body requires i itself at the stop.
+    let text = "B\nWV 0\nWV 1\nAV 0\nU 1\nS 0 1\nZ 4\naget 2 0\nwadd 0 3\nT 5 0 7\nT 5 3 6\nU 0\nT 5 3 10\nQ 9:01\nstop 11\nAN 2\nN 8 1\nW 0\nU 100000000\nS 0 1\nU 0\nanew 0 3\nXL 0 0 w 0 3 0 | 4\nO 5\nQ 2 ran:5\n";
+
+    // Act
+    let (_, _, guarded) = laid(text);
+    let (_, _, counted) = laid(&text.replace("T 5 3 6", "T 5 0 6"));
+
+    // Assert
+    assert!(guarded.plan.iter().any(|line| line.starts_with("GUARD ")));
+    assert!(!guarded.plan.iter().any(|line| line.starts_with("LEAVE")));
+    assert_eq!(guarded.model().lines().filter(|line| line.starts_with("revert")).count(), 2);
+    assert!(!counted.plan.iter().any(|line| line.starts_with("GUARD ")));
+}
+
+/// The first place of an opcode in a code, past the data of pushes.
+fn first_of(code: &[u8], opcode: u8) -> Option<usize> {
+    let mut at = 0;
+    while at < code.len() {
+        if code[at] == opcode {
+            return Some(at);
+        }
+        at += if (0x60..=0x7f).contains(&code[at]) { code[at] as usize - 0x5e } else { 1 };
+    }
+    None
+}
+
+#[test]
+fn a_read_only_its_side_s_test_shows_is_laid_inside_that_side_with_no_test() {
+    // Arrange: an array of n entries; a choice on word 0x20 of the
+    // call being below n and the entry there being word 0x40.
+    let text = "W 0\nU 100000000\nS 0 1\nU 0\nanew 0 3\nW 20\nS 5 0\naget 4 5\nW 40\nE 7 8\nD 6 9\nT 10 8 3\nO 11\nQ 2\n";
+
+    // Act
+    let (low, _, built) = laid(text);
+
+    // Assert: the read is held to the test of the index, no product
+    // masks its address, and its MLOAD comes after a JUMPI: the
+    // branch on the first side of the AND.
+    assert_eq!(low.held.len(), 1);
+    assert_eq!(count_of(&built.code, 0x02), 0);
+    assert_eq!(count_of(&built.code, 0x51), 1);
+    assert!(first_of(&built.code, 0x57) < first_of(&built.code, 0x51));
+}
+
+#[test]
+fn empty_arm_jumps_to_the_join_on_the_unmodified_word() {
+    // The bit mask can produce 2. Only the branch choice is reversed.
+    let (_, _, built) = laid("W 4\nW 36\nU 2\nD 1 2\nZ 3\nU 3\nwmul 0 5\nT 4 6 0\nO 7\n");
+    assert_eq!(count_of(&built.code, 0x15), 0);
+    assert_eq!(count_of(&built.code, 0x56), 0);
+    assert_eq!(count_of(&built.code, 0x57), 1);
+    assert!(built.plan.iter().any(|line| line.trim_end() == "SEG 0 :"));
+}
+
+#[test]
+fn countdown_reuses_the_word_under_the_loop_state() {
+    // A Merkle fold with a root read only after the last turn.
+    let body = "B\nWV 0\nWV 1\nread 1\nS 2 0\nT 3 2 0\nT 3 0 2\nkeccak 4 5\nU 20\nwadd 1 7\nN 6 8\n";
+    let main = "W 4\nW 36\nW 68\nU 4\nwadd 0 3\nU 20\nwadd 4 5\nread 4\nWL 0 7 0 2 6\nWL 0 7 1 2 6\nE 8 1\nO 10\n";
+    let (_, _, built) = laid(&format!("{body}{main}"));
+    assert!(built.hoisted());
+    assert!(built.code.starts_with(&[0x5f, 0x19]));
+    assert_eq!(count_of(&built.code, 0x7f), 0);
+}
+
+#[test]
+fn an_exclusive_hash_can_pass_a_read_but_not_a_write() {
+    use crate::graph::{FGraph, FNode};
+    let mut graph = FGraph::default();
+    let base = graph.node(FNode::Word(0));
+    let len = graph.node(FNode::Word(32));
+    let hash = graph.node(FNode::HashMem(base, len));
+    let read = graph.node(FNode::MLoad(base));
+    let choice = graph.node(FNode::Ite(len, hash, read));
+    let mut low = crate::lower::lower_structured(&graph, &[choice, read], &[], &[]);
+    let side = |low: &Lowered| {
+        let all = reach(low, &[]);
+        let (regions, arms) = sides(low, &all, &[vec![low.outputs[0] as usize]], &[]);
+        settled(low, &all, regions, &arms, false, true)[low.at(hash).unwrap() as usize]
+    };
+    assert_eq!(side(&low), 1);
+    low.ops[low.outputs[1] as usize] = LOp::MStore(base, len, base);
+    assert_eq!(side(&low), 0);
+}
+
+#[test]
+fn adjacent_zero_requirements_share_only_empty_failures() {
+    let checks = "value\nZ 0\nsize\nU 24\nS 2 3\nZ 4\nW 4\nZ 6\nU 1\nO 8\nQ 1 5 7\n";
+    let (_, _, built) = laid(checks);
+    assert!(built.plan.iter().any(|line| line.starts_with("BOTH ")));
+    assert_eq!(count_of(&built.code, 0xfd), 1);
+    assert_eq!(count_of(&built.code, 0x57), 2);
+    let (_, _, payload) = laid(&checks.replace("Q 1 ", "Q 1:ab "));
+    assert!(!payload.plan.iter().any(|line| line.starts_with("BOTH ")));
+    assert_eq!(count_of(&payload.code, 0xfd), 2);
+}
+
+#[test]
+fn a_held_read_stays_on_its_side_past_a_read_but_not_a_store() {
+    // Arrange: only the taken side reads the first entry. The second
+    // read, also an output, occurs between that read and the branch.
+    use crate::graph::{FGraph, FNode};
+    let mut graph = FGraph::default();
+    let a = graph.node(FNode::Word(0));
+    let b = graph.node(FNode::Word(32));
+    let first = graph.node(FNode::MLoad(a));
+    let second = graph.node(FNode::MLoad(b));
+    let choice = graph.node(FNode::Ite(b, first, second));
+    graph.held.insert(first, vec![(b, true)]);
+    let mut low = crate::lower::lower_structured(&graph, &[choice, second], &[], &[]);
+    let side = |low: &Lowered| {
+        let all = reach(low, &[]);
+        let (regions, arms) = sides(low, &all, &[vec![low.outputs[0] as usize]], &[]);
+        settled(low, &all, regions, &arms, false, false)[low.at(first).unwrap() as usize]
+    };
+
+    // Act
+    let across_read = side(&low);
+    low.ops[low.outputs[1] as usize] = LOp::MStore(b, a, a);
+    let across_store = side(&low);
+
+    // Assert
+    assert_eq!(across_read, 1);
+    assert_eq!(across_store, 0);
+}
+
+#[test]
+fn a_held_read_is_not_laid_where_its_test_is_not_known() {
+    // Arrange: the same kernel, lowered, and its one held read said
+    // to wait on a test no branch of the code is on.
+    use crate::words::{words, AtOnce, Shared};
+    let source = crate::graph::parse("W 0\nU 100000000\nS 0 1\nU 0\nanew 0 3\nW 20\nS 5 0\naget 4 5\nW 40\nE 7 8\nD 6 9\nT 10 8 3\nO 11\nQ 2\n");
+    let shared = Shared::of(&source.graph, &source.outputs, &source.bodies, &source.requires, true, AtOnce::Nowhere).expect("a copy that is laid out");
+    let mut low = crate::lower::lower_structured(&shared.graph, &shared.outputs, &shared.bodies, &shared.requires);
+    let words = words(&source.graph, &source.outputs, &source.bodies, &source.requires, &source.ran, &shared, &low).unwrap();
+    let other = low.ops.iter().position(|op| matches!(op, LOp::Eq(..))).expect("the second side's test") as u32;
+    low.held.values_mut().for_each(|tests| *tests = vec![(other, true)]);
+
+    // Act
+    let built = emit_structured(&low, &words.places, &Options::default(), 0);
+
+    // Assert
+    assert!(built.is_err_and(|why| why.contains("no test of its index")));
+}
+
+#[test]
+fn where_a_turn_s_requirement_is_written_does_not_change_its_code() {
+    // Arrange: the same turn, what it requires written after what it
+    // leaves, as a reader of a function writes it.
+    let late = "B\nWV 0\nWV 1\nZ 1\nwadd 0 1\nU 1\nwsub 1 4\nT 2 0 3\nT 2 1 5\nS 3 0\nZ 8\nU 1\nT 2 10 9\nQ 11:01\nstop 2\nN 6 7\nW 4\nW 36\nU 20\nWL 0 2 0 0 1\nO 3\nQ ran:3\n";
+
+    // Act
+    let ((_, _, first), (_, _, second)) = (laid(summing(true)), laid(late));
+
+    // Assert
+    assert_eq!(first.linked(), second.linked());
+}
+
+#[test]
+fn a_stop_that_is_a_choice_of_numbers_is_the_test_it_chooses_on() {
+    // Arrange: the same turn, its stop 1 where n is 0 and 0 elsewhere.
+    let chosen = "B\nWV 0\nWV 1\nZ 1\nwadd 0 1\nS 3 0\nZ 4\nU 1\nT 2 6 5\nU 1\nwsub 1 8\nT 2 0 3\nT 2 1 9\nU 1\nU 0\nT 2 12 13\nQ 7:01\nstop 14\nN 10 11\nW 4\nW 36\nU 20\nWL 0 2 0 0 1\nO 3\nQ ran:3\n";
+
+    // Act
+    let ((_, _, first), (_, _, second)) = (laid(summing(true)), laid(chosen));
+
+    // Assert: the choice is never made.
+    assert_eq!(first.linked(), second.linked());
+}
+
+#[test]
+fn a_turn_whose_stop_is_zero_requires_and_has_no_way_out() {
+    // Arrange: the turn requires the sum not to wrap and never stops,
+    // its stop the number 0, as a `for` with a `throw` alone is read.
+    let text = "B\nWV 0\nWV 1\nwadd 0 1\nS 2 0\nZ 3\nU 1\nwsub 1 5\nU 0\nQ 4:01\nstop 7\nN 2 6\nW 4\nW 36\nU 20\nWL 0 2 0 0 1\nO 3\nQ ran:3\n";
+
+    // Act
+    let (low, _, built) = laid(text);
+
+    // Assert: the requirement's JUMPI and the loop's, and no exit.
+    assert!(low.loops[0].body.stop_at.is_some());
+    let line = |head: &str| built.plan.iter().filter(|line| line.starts_with(head)).count();
+    assert_eq!((line("LEAVES"), line("REQUIRE"), line("REVERT")), (0, 1, 1));
+    assert_eq!(count_of(&built.linked(), 0x57), 2);
+}
+
+#[test]
+fn a_turn_that_neither_stops_nor_requires_is_laid_out_as_before() {
+    // Arrange
+    let text = summing(false);
+
+    // Act
+    let (low, words, built) = laid(text);
+
+    // Assert: one JUMPI, the loop's, and nothing of a stop anywhere.
+    assert!(low.loops[0].body.stop_at.is_none());
+    assert!(!built.plan.iter().any(|line| line.starts_with("LEAVES") || line.starts_with("REVERT")));
+    assert_eq!(count_of(&built.linked(), 0x57), 1);
+    assert!(!words.graph.lines().any(|line| line.starts_with("stop ") || line.starts_with("Q ")));
+    assert!(!words.facts.lines().any(|line| line.starts_with("S ") || line.starts_with("Q ")));
+}
+
+#[test]
+fn a_loop_that_may_fail_and_that_nothing_reads_is_refused() {
+    // Arrange: the loop's result is asked to have run and not returned.
+    use crate::words::{words, AtOnce, Shared};
+    let text = summing(true).replace("O 3\n", "O 0\n");
+    let source = crate::graph::parse(&text);
+    let shared = Shared::of(&source.graph, &source.outputs, &source.bodies, &source.requires, true, AtOnce::Nowhere).expect("a copy that is laid out");
+    let low = crate::lower::lower_structured(&shared.graph, &shared.outputs, &shared.bodies, &shared.requires);
+
+    // Act
+    let refused = words(&source.graph, &source.outputs, &source.bodies, &source.requires, &source.ran, &shared, &low);
+
+    // Assert
+    assert!(refused.is_err_and(|why| why.contains("nothing reads")));
+}
