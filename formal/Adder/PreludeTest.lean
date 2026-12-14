@@ -302,4 +302,68 @@ run_cmd do
     for dep in ← collectAxioms n do
       unless dep == ``propext || dep == ``Quot.sound do throwError "{n} depends on {dep}"
 
+section
+open Adder.Prelude
+set_option maxHeartbeats 2000000
+set_option maxRecDepth 4096
+
+def readBytes (cd : Call) : May (List Word) := do
+  let (start, len) ← abiBytes cd 0
+  let bs : BytesSlice := ⟨start, len⟩
+  return [bs.keccak cd, bs.byteAt cd 0, bs.wordAt cd 1]
+plain_kernel readBytes
+
+def predicates (cd : Call) (n : Word) : List Word :=
+  let xs : ArraySlice := ⟨36,n⟩
+  [xs.get cd 2, xs.all cd (fun x => x < 10), xs.any cd (fun x => x == 2)]
+plain_kernel predicates
+
+def widths (cd : Call) : May (List Word) := do
+  let x : PackedSlice := ⟨.u16,0⟩
+  let y : PackedSlice := ⟨.u32,1⟩
+  let result ← PackedBuf.init .u32 2 (fun i => Fp.add 65537 (x.get cd i) (y.get cd i))
+  return returnWords! 2 result
+plain_kernel widths
+
+def shortZip (seed : Word) : May (List Word) := do
+  let a := Array.tabulate 5 (fun i => seed + i)
+  let b := Array.tabulate 3 (fun i => seed * i)
+  return returnWords! 3 (Array.zipWith (fun x y => x + y) a b)
+plain_kernel shortZip
+
+def selected (a b : Word) : Word := if b < a then b else a
+def direct (a b : Word) : Word := choose (b < a) b a
+def ordered (cd : Call) (a b : Word) : Word :=
+  if b < a then keccak cd [b,a] else keccak cd [a,b]
+def orderedInputs (cd : Call) (a b : Word) : Word :=
+  keccak cd [if b < a then b else a, if b < a then a else b]
+def byHand (cd : Call) (a b : Word) : Word :=
+  let flag : Word := b < a
+  keccak cd [choose flag b a, choose flag a b]
+
+plain_kernel selected
+plain_kernel direct
+plain_kernel ordered
+plain_kernel orderedInputs
+plain_kernel byHand
+
+example : selected.expr = direct.expr := rfl
+example : ordered.expr = byHand.expr := rfl
+example : shortZip 2 = .ok [2,5,8] := by
+  simp only [shortZip, forIn_id_turns]
+  rfl
+example : predicates (blank 0) 0 = [0,1,0] := rfl
+example : predicates (blank 0) 2 = [0,1,0] := rfl
+example : Array.all #[2,4] (fun x => x) = 1 := by
+  simp only [forIn_id_turns]
+  rfl
+example : Array.any #[0,2] (fun x => x) = 1 := by
+  simp only [forIn_id_turns]
+  rfl
+example : returnWords! 0 (zeros 0) = [] := rfl
+example : Fp.mul 7 3 5 = 1 := rfl
+example : Fp.madd 7 3 5 2 = 3 := rfl
+
+end
+
 end Adder.PreludeTest

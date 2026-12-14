@@ -296,4 +296,123 @@ scoped macro "Array.fill " n:term:arg v:term:arg : term =>
       buf := buf.set! i value
     return buf)
 
+/-- Unchecked word access. The caller supplies an index below the slice
+    length. Like CALLDATALOAD, the offset is absolute after adding the base. -/
+def ArraySlice.get (xs : ArraySlice) (cd : Call) (i : Word) :=
+  cd (xs.off + 32 * i)
+
+/-- Carry the next address, so there is no index multiplication per turn. -/
+def ArraySlice.foldl (xs : ArraySlice) (cd : Call) (init : Word)
+    (step : Word → Word → Word) : Word :=
+  (iterate xs.len (init, xs.off) fun _ ((acc, pos) : Word × Word) =>
+    (step acc (cd pos), pos + 32)).1
+
+/-- Predicates return word flags. Any nonzero word counts as true. -/
+def ArraySlice.all (xs : ArraySlice) (cd : Call) (p : Word → Word) :=
+  xs.foldl cd 1 fun acc x => wand acc (wiszero (wiszero (p x)))
+
+def ArraySlice.any (xs : ArraySlice) (cd : Call) (p : Word → Word) :=
+  xs.foldl cd 0 fun acc x => wor acc (wiszero (wiszero (p x)))
+
+def BytesSlice.keccak (bs : BytesSlice) (cd : Call) := keccakSlice cd bs
+
+/-- Unchecked byte offset, including for word reads. A partial final word
+    may include adjacent calldata. -/
+def BytesSlice.wordAt (bs : BytesSlice) (cd : Call) (i : Word) := cd (bs.off + i)
+def BytesSlice.byteAt (bs : BytesSlice) (cd : Call) (i : Word) := wbyte 0 (bs.wordAt cd i)
+
+/- The same static list as spelling out the reads. Bind the array once. -/
+open Lean in
+scoped macro "returnWords! " n:num a:term:arg : term => do
+  let items ← (Array.range n.getNat).mapM fun i => `(buf[$(quote i)]!)
+  `(let buf : Array Nat := $a; ([$items,*] : List Nat))
+
+-- Word-specialized forms. Keep the index loop visible to plain_kernel.
+scoped macro "Array.tabulate " n:term:arg f:term:arg : term =>
+  `(Id.run do
+    let count : Nat := $n
+    let fn : Nat → Nat := $f
+    let mut buf := zeros count
+    for i in [0:count] do
+      buf[i] := fn i
+    return buf)
+
+scoped macro "Array.map " f:term:arg a:term:arg : term =>
+  `(let xs : Array Nat := $a
+    Array.tabulate xs.size (fun i => ($f : Nat → Nat) xs[i]))
+
+scoped macro "Array.zipWith " f:term:arg a:term:arg b:term:arg : term =>
+  `(let xs : Array Nat := $a
+    let ys : Array Nat := $b
+    let n := if xs.size < ys.size then xs.size else ys.size
+    Array.tabulate n (fun i => ($f : Nat → Nat → Nat) xs[i] ys[i]))
+
+scoped macro "Array.foldl " f:term:arg init:term:arg a:term:arg : term =>
+  `(Id.run do
+    let xs : Array Nat := $a
+    let fn : Nat → Nat → Nat := $f
+    let mut acc : Nat := $init
+    for i in [0:xs.size] do
+      acc := fn acc xs[i]
+    return acc)
+
+-- Comparisons already produce canonical flags. Other predicates need
+-- normalization before the bitwise reduction, even for nonzero even words.
+open Lean Elab Term in
+scoped elab "predicateFlag% " x:term:arg : term => do
+  let e ← instantiateMVars (← elabTermEnsuringType x (mkConst ``Nat))
+  let test := e.consumeMData.headBeta.consumeMData
+  if test.isAppOf ``wlt || test.isAppOf ``weq || test.isAppOf ``wiszero then return e
+  return mkApp (mkConst ``wiszero) (mkApp (mkConst ``wiszero) e)
+
+scoped macro "Array.all " a:term:arg p:term:arg : term =>
+  `(Array.foldl (fun acc x => Adder.wand acc (predicateFlag% (($p : Nat → Nat) x))) 1 $a)
+
+scoped macro "Array.any " a:term:arg p:term:arg : term =>
+  `(Array.foldl (fun acc x => Adder.wor acc (predicateFlag% (($p : Nat → Nat) x))) 0 $a)
+
+inductive Lane where
+  | u64 | u32 | u16
+
+def Lane.bits : Lane → Nat
+  | .u64 => 64
+  | .u32 => 32
+  | .u16 => 16
+
+def Lane.count (w : Lane) := 256 / w.bits
+def Lane.shift (w : Lane) (j : Word) := (j % w.count) * w.bits
+
+/-- Unchecked packed calldata, starting at a word index. Within each word
+    the first lane occupies the least significant bits. -/
+structure PackedSlice where
+  width : Lane
+  start : Word
+
+def PackedSlice.get (xs : PackedSlice) (cd : Call) (j : Word) :=
+  let w := xs.width
+  let x := cd (32 * xs.start + 32 * (j / w.count))
+  (x >>> w.shift j) &&& (2 ^ w.bits - 1)
+
+/-- Build n words in increasing lane order. The callback must produce a
+    value fitting one lane. Larger results spill into the next lane. -/
+scoped macro "PackedBuf.init " width:term:arg n:term:arg f:term:arg : term =>
+  `(show May (Array Nat) from do
+    let w : Lane := $width
+    let count : Nat := $n
+    let fn : Nat → Nat := $f
+    let mut buf := zeros count
+    for j in [0:count * w.count] do
+      let i := j / w.count
+      let shift := w.shift j
+      let y := fn j
+      buf[i] := buf[i] ||| (y <<< shift)
+    return buf)
+
+def Fp.add (p a b : Word) := waddmod a b p
+def Fp.mul (p a b : Word) := wmulmod a b p
+
+/-- BabyScalar semantics: multiply and add as wrapping words, then reduce.
+    For field arithmetic with wider intermediates use add and mul separately. -/
+def Fp.madd (p a s b : Word) := (a * s + b) % p
+
 end Adder.Prelude

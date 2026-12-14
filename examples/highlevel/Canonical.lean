@@ -1,0 +1,74 @@
+import TypedSum
+import TypedVerify
+import Showcase
+
+namespace HighLevel
+
+open Adder
+open Adder.Prelude (matchSelector argWord abiUintArray)
+
+private theorem sub_size (cd : Call) (x : Nat) (h : x ≤ dataSize cd) :
+    wsub (dataSize cd) x = dataSize cd - x := by
+  have hs : dataSize cd < 2^256 := Nat.mod_lt _ (by decide)
+  unfold wsub
+  rw [Nat.add_sub_assoc h, Nat.add_mod_left, Nat.mod_eq_of_lt (by omega)]
+
+theorem decode (cd : Call) (off n : Nat) (hoff : off = 32 ∨ off = 96)
+    (ho : argWord cd 0 = off) (hn : cd (off + 4) = n)
+    (hl : n < 2^64) (h : off + 36 + n * 32 ≤ dataSize cd) :
+    abiUintArray cd 0 = .ok (off + 36,n) := by
+  have a : wlt (dataSize cd) 36 = 0 := if_neg (by omega)
+  have b : wlt 0 (wdiv (wsub (dataSize cd) 4) 32) = 1 := by
+    rw [sub_size cd 4 (by omega)]
+    exact if_pos (show 0 < (dataSize cd - 4) / 32 by omega)
+  have c : wlt (wsub (dataSize cd) 36) off = 0 := by
+    rw [sub_size cd 36 (by omega)]
+    exact if_neg (by omega)
+  have d : wlt (wdiv (wsub (dataSize cd) (off + 36)) 32) n = 0 := by
+    rw [sub_size cd _ (by omega)]
+    exact if_neg (show ¬ (dataSize cd - (off + 36)) / 32 < n by omega)
+  conv => lhs; whnf
+  rw [ho, a, b, c, show wadd off 4 = off + 4 from Nat.mod_eq_of_lt (by omega),
+      show wadd off 36 = off + 36 from Nat.mod_eq_of_lt (by omega), hn, d]
+  have aligned : wand (wiszero (wmod off 32)) (wlt 0 (wdiv off 32)) = 1 := by
+    rcases hoff with rfl | rfl <;> rfl
+  rw [aligned]
+  change (.ok (off + 36, wmul n 1) : May (Nat × Nat)) = _
+  rw [wmul, Nat.mul_one, Nat.mod_eq_of_lt (by omega)]
+
+theorem canonicalSum (cd : Call) (n : Nat) (hs : Prelude.selector cd = 0x0194db8e)
+    (hv : callValue cd = 0) (ho : argWord cd 0 = 32) (hn : cd 36 = n)
+    (hl : n < 2^64) (h : 68 + n * 32 ≤ dataSize cd) :
+    TypedSum.entry cd = Calldata.sumChecked cd (argWord cd 0) := by
+  have hm : matchSelector cd 0x0194db8e 1 = 1 := by
+    simp [matchSelector, weq, hs, hv, wiszero, wlt, show ¬ dataSize cd < 36 by omega]
+    rfl
+  rw [TypedSum.entry, hm, if_pos (by decide), decode cd 32 n (.inl rfl) ho hn hl h, ho]
+  simp [Calldata.sumChecked, Cursor.afterSelector, hv, wadd, wmul, wiszero, wlt, hn,
+    Nat.mod_eq_of_lt (show n * 32 < 2^256 by omega),
+    Nat.mod_eq_of_lt (show 68 + n * 32 < 2^256 by omega), hl, Nat.not_lt.mpr h,
+    show 67 < dataSize cd by omega, show ¬ dataSize cd < 36 by omega]
+  rfl
+
+theorem canonicalVerify (cd : Call) (n : Nat) (hs : Prelude.selector cd = 0x5a9a49c7)
+    (hv : callValue cd = 0) (ho : argWord cd 0 = 96) (hn : cd 100 = n)
+    (hl : n < 2^64) (h : 132 + n * 32 ≤ dataSize cd) :
+    TypedVerify.entry cd = Merkle.verifyChecked cd (argWord cd 0) (cd 36) (cd 68) := by
+  have hm : matchSelector cd 0x5a9a49c7 3 = 1 := by
+    simp [matchSelector, weq, hs, hv, wiszero, wlt, show ¬ dataSize cd < 100 by omega]
+    rfl
+  rw [TypedVerify.entry, hm, ho, if_pos (by decide), decode cd 96 n (.inr rfl) ho hn hl h,
+    ← verifyChecked_eq]
+  simp [verifyChecked, legacy, Cursor.afterSelector, hv, wadd, wmul, wiszero, wlt, hn,
+    Nat.mod_eq_of_lt (show n * 32 < 2^256 by omega),
+    Nat.mod_eq_of_lt (show 132 + n * 32 < 2^256 by omega), hl, Nat.not_lt.mpr h,
+    show 131 < dataSize cd by omega, show ¬ dataSize cd < 100 by omega]
+  rfl
+
+open Lean in
+run_cmd do
+  for n in [``canonicalSum, ``canonicalVerify] do
+    for dep in ← collectAxioms n do
+      unless [``propext, ``Quot.sound].contains dep do throwError "{n} depends on {dep}"
+
+end HighLevel

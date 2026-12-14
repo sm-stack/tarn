@@ -1911,6 +1911,17 @@ mod tests {
     }
 
     #[test]
+    fn zip_output_can_select_either_live_length() {
+        // zipWith allocates min(xs.size, ys.size). An unrelated word
+        // substituted for either size must still need a bound.
+        let text = "U 8\nU 3\nU 0\nanew 0 2\nanew 1 2\nalen 3\nalen 4\nS 5 6\nW 4\nT 7 5 6\nanew 9 2\naget 10 2\nO 11\n";
+        flat(text).expect("both lengths fit");
+        for choice in ["T 7 8 6", "T 7 5 8"] {
+            assert!(flat(&text.replace("T 7 5 6", choice)).is_err());
+        }
+    }
+
+    #[test]
     fn a_second_array_lies_where_the_first_ends() {
         // Arrange: two arrays of n and of m entries.
         let text = "W 0\nW 20\nU 100000000\nS 0 2\nS 1 2\nU 0\nanew 0 5\nanew 1 5\naget 7 5\naget 6 5\nwadd 8 9\nO 10\nQ 3 4\n";

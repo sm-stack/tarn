@@ -66,6 +66,9 @@ requires = $(patsubst $(CURDIR)/%/formal,%,$(abspath $(addprefix $(1)/formal/,$(
 beside   = $(if $(filter $(1),$(TESTS)),$(TESTS),$(EXAMPLES))
 $(foreach d,$(ALL),$(eval check@$(d): $(addprefix check@,$(filter $(call beside,$(d)),$(call requires,$(d))))))
 
+# This project has its Lake package at the project root, alongside Adder.toml.
+check@examples/highlevel: check@examples/calldata check@examples/merkle
+
 heldout: build
 	for dir in $(HELDOUT); do $(MAKE) -C $$dir check || exit 1; done
 
