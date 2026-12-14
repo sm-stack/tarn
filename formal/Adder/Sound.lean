@@ -2814,6 +2814,7 @@ theorem satellite_sound {cd : Call} {code : List Nat} {a b : Satellite}
   have run := sub _ id rfl
   apply reaches_invoke (resume := fun
     | .returns xs => ⟨pc+d,1::s,copyBytes (wordsBytes xs) dst (32*ws.length) mem⟩
+    | .raw bs => ⟨pc+d,1::s,copyBytes bs dst (32*ws.length) mem⟩
     | .reverts bs => ⟨pc+d,0::s,copyBytes bs dst (32*ws.length) mem⟩) _ run
   · simp only [width]; exact tail
   · simp only [width,step,op,execI,ne_eq,not_true_eq_false,if_false,hp,pin,ne, Bool.false_eq_true,satelliteInput]

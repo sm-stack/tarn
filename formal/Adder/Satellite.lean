@@ -258,6 +258,7 @@ def result (μ : Nat) (bs : List Body) (f : Nat) (body : List Node) (next : List
 def Good (out : Outcome) : Prop :=
   match out with
   | .returns ws => ∀ x ∈ ws, x < W
+  | .raw _ => False
   | .reverts _ => True
 
 def At (cd : Call) (code : List Nat) (pc : Nat) (out : Outcome) :=

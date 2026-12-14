@@ -21,7 +21,7 @@ roots = ["BabyScalar"]
 [[lean_lib]]
 name = "Showcase"
 roots = [
-  "src.Main", "merklePath.src.Main", "baby.src.Main", "combinators.src.Main", "refinement.src.Main",
+  "f6.src.Main", "ReturnSpec", "src.Main", "merklePath.src.Main", "baby.src.Main", "combinators.src.Main", "refinement.src.Main",
   "Showcase", "ArraySpec", "Imperative", "Bench", "TypedSum", "TypedVerify", "Canonical",
   "f5.sum.src.Main", "f5.merkle.src.Main", "f5.Equivalence",
   "f5.typed.src.Main", "f5.pair.src.Main", "f5.standalone.src.Main", "f5.rlp.src.Main",

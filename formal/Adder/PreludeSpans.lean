@@ -38,7 +38,7 @@ partial def writeSpans (entry : Name) (offset : Nat) (file : String) : CommandEl
         unless ← src.pathExists do continue
         map := (← IO.FS.readFile src).toFileMap
         maps := maps.insert path map
-    let ctx := Parser.mkInputContext map.source path
+    let ctx := Parser.mkInputContext map.source path (endPos_valid := Nat.le_refl _)
     let record (scope op : String) (line : Nat) (child := "-") := do
       rows.modify (·.push s!"{scope} {op} {path}:{line - skip} {child}\n")
     let used := info.value.getUsedConstants

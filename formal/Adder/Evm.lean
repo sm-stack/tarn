@@ -11,8 +11,8 @@ not follow the EVM):
   is. MSTORE writes the 32 bytes of a word and MLOAD reads 32 as a word,
   big end first, at any offset; CODECOPY writes bytes of the code, and
   zeros past its end; REVERT returns bytes of memory;
-- RETURN returns whole words: it fails unless its length is a multiple of
-  32, since what a call returns is words here (`Outcome`, in `Lang.lean`);
+- RETURN reads exactly the requested bytes, represented as big-endian
+  words for aligned lengths and as bytes otherwise;
 - calldata is a byte at each offset, and CALLDATALOAD reads 32 of them as a
   word (`Call.word`); CALLDATASIZE and CALLVALUE leave the call's two
   numbers, each as a word (`Call`, in `Lang.lean`);
@@ -245,6 +245,7 @@ def execI (cd : Call) (code : List Nat) (i : Instr) (next : Nat) (m : Machine) :
           let data := fun i => if i < inLen then m.mem (inOff + i) % 256 else 0
           .invoke ⟨data, inLen, 0, cd.chain⟩ target fun
             | .returns ws => ⟨next, 1 :: s, copyBytes (wordsBytes ws) outOff outLen m.mem⟩
+            | .raw bs => ⟨next, 1 :: s, copyBytes bs outOff outLen m.mem⟩
             | .reverts bs => ⟨next, 0 :: s, copyBytes bs outOff outLen m.mem⟩
     | _ => .fail
   | .push v => .next ⟨next, v :: m.stack, m.mem⟩
@@ -413,7 +414,8 @@ def execI (cd : Call) (code : List Nat) (i : Instr) (next : Nat) (m : Machine) :
   | .jumpdest => .next ⟨next, m.stack, m.mem⟩
   | .ret =>
     match m.stack with
-    | o :: len :: _ => if len % 32 = 0 then .done (.returns (readWords m.mem o (len / 32))) else .fail
+    | o :: len :: _ => if len % 32 = 0 then .done (.returns (readWords m.mem o (len / 32)))
+      else .done (.raw (bytesAt m.mem o len))
     | _ => .fail
   | .revert =>
     match m.stack with

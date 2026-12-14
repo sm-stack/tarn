@@ -13,6 +13,7 @@ import Adder.Rewrite
 import Adder.Loop
 import Adder.Call
 import Adder.Aside
+import Adder.DynamicReturn
 
 namespace Adder.Kernel.Gen
 
@@ -2063,6 +2064,7 @@ def Leaving.failsAt (lv : Leaving) (c : Ctx) (ctx label : String) (data : List N
 
 /-- How the states are read and what is to be reached, as Lean text. -/
 structure Reading where
+  dynamic : Bool := false
   /-- The loops, parameters and nodes the states are about. -/
   sem : String
   goal : String
@@ -2184,7 +2186,13 @@ where
 /-- The rules for the last piece and for a REVERT, by what the kernel asks. -/
 def Reading.lastRule (r : Reading) : String := if r.asks.isEmpty then "last_held" else "last_asked"
 
-def Reading.revertRule (r : Reading) : String := if r.asks.isEmpty then "revert_at" else "revert_asked"
+def Reading.revertRule (r : Reading) : String :=
+  (if r.dynamic then "DynamicReturn." else "") ++ (if r.asks.isEmpty then "revert_at" else "revert_asked")
+
+def refusalRule (dynamic : Bool) := if dynamic then "DynamicReturn.refused" else "outcomeOf_refused"
+
+def returnGoal (dynamic : Bool) (goal : String) :=
+  if dynamic then s!"(DynamicReturn.result cd {goal})" else goal
 
 /-- A proof that the requirement on node `cond` is the first to fail, from the
     fact `fails` that it does and the facts of the path for those before it. -/
@@ -2808,7 +2816,7 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
                 if x' = x then (facts.find? fun f => f.node == u && f.nz).map fun f => s!"(Refused.failedIf {f.name} {failed})"
                 else none
               | _ => none) s!"the loop of node {x}" with
-          | .ok proof => pure s!"fun _ f{i} => outcomeOf_refused {proof}"
+          | .ok proof => pure s!"fun _ f{i} => {refusalRule r.dynamic} {proof}"
           | .error why => throw why
       -- After it, the path knows that it did not fail.
       let (ranHave, ranFact) : String × List Fact := match askNode with
@@ -2872,6 +2880,15 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
         return s!"(seg_sound ctx_ok seg{i} {h} fun _ h{i} =>\n  {rest})"
       | .done n => throw s!"the code returns after {n} steps, sooner than its plan says"
       | .fail n bad => throw s!"the checker refuses step {n} of the last piece, at code offset {bad.pc}"
+    else
+    if r.dynamic then
+      let .at n endState _ := advance μ c steps 0 s wit | throw "cannot reach dynamic return"
+      unless DynamicReturn.check μ c endState do throw "invalid dynamic return descriptor or instructions"
+      let i ← fresh
+      let finalName ← addState endState
+      addCheck s!"seg{i}" s!"segOk μ ctx {n} {name} {finalName} {← addWitness wit}"
+      addCheck s!"last{i}" s!"DynamicReturn.check μ ctx {finalName}"
+      return s!"(seg_sound ctx_ok seg{i} {h} fun _ end{i} => DynamicReturn.{r.lastRule} ctx_ok last{i} end{i} {← r.held facts})"
     else
     match advance μ c steps 0 s wit with
     | .done n =>
@@ -3420,7 +3437,10 @@ def structured (μ : Nat) (k : Src) (t : Target) (codeHex irText factsText plan 
   let asking := !l.asks.isEmpty
   if asking && !k.read then throw "a kernel written with `Build` asks of no loop that it did not fail"
   let goal := if asking then s!"(outcomeOf μ cd {low} ctx.outs reqs)" else s!"(outcomeOf μ cd {low} ctx.outs (upReqs reqs))"
-  let reading : Reading := { sem := low, goal := goal, kernel := ⟨l.nodes, l.outs, l.bodies, l.reqs, μ⟩, bodies := "lowBodies", fns := fns, asks := l.asks }
+  let dynamic := plan.contains "END_DYNAMIC "
+  if dynamic && (!k.read || stated.isSome) then throw "dynamic return needs a project entry"
+  let t := if dynamic then { t with imports := "Adder.DynamicReturn" :: t.imports } else t
+  let reading : Reading := { dynamic, sem := low, goal := returnGoal dynamic goal, kernel := ⟨l.nodes, l.outs, l.bodies, l.reqs, μ⟩, bodies := "lowBodies", fns := fns, asks := l.asks }
   let noJoin : List Fact → CState → String → String → GenM String := fun _ _ _ _ => throw "JOIN outside a branch"
   -- Each function first, in the order of their numbers: one that calls
   -- another comes after it. Then the kernel's own code.
@@ -3472,7 +3492,8 @@ def structured (μ : Nat) (k : Src) (t : Target) (codeHex irText factsText plan 
   out := out ++ "    where a requirement fails, and returns the outputs where none does. -/\n"
   out := out ++ "theorem runs (cd : Call) :\n"
   if source.read then
-    out := out ++ s!"    Runs cd code (Adder.Kernel.Compiled.outcome {original} cd) := by\n"
+    let finalGoal := returnGoal dynamic s!"(Adder.Kernel.Compiled.outcome {original} cd)"
+    out := out ++ s!"    Runs cd code {finalGoal} := by\n"
     if rw?.isSome then out := out ++ "  rw [← (rewritten cd).1]\n"
     out := out ++ "  unfold Adder.Kernel.Compiled.outcome\n"
   else
@@ -3489,7 +3510,7 @@ def structured (μ : Nat) (k : Src) (t : Target) (codeHex irText factsText plan 
     if source.read then out := out ++ s!"  rw [show upReqs {source.reqs} = {source.term}.requires from by decide +kernel] at h\n"
     else out := out ++ s!"  rw [← outcome_src μ cd {source.term}]\n"
   out := out ++ "  exact h\n\n"
-  if k.c.requires.isEmpty && !asking then
+  if k.c.requires.isEmpty && !asking && !dynamic then
     out := out ++ "/-- The kernel requires nothing: on every calldata the code returns its outputs. -/\n"
     out := out ++ "theorem returns (cd : Call) :\n"
     if source.read then

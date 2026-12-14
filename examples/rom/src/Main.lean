@@ -37,7 +37,7 @@ def twiddles : Array Word := #[
   2639, 1630, 11950, 2566, 11499, 5291, 10593, 9430]
 
 /-- Two independent radix-2 twiddle products, with explicit index checks. -/
-def products (i x j y : Word) : May (List Word) := do
+def products (i x j y : Word) : May (Word × Word) := do
   require! i < 256
   require! j < 256
-  return [Adder.wmulmod x twiddles[i]! 12289, Adder.wmulmod y twiddles[j]! 12289]
+  return (Adder.wmulmod x twiddles[i]! 12289, Adder.wmulmod y twiddles[j]! 12289)

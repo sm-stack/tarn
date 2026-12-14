@@ -423,9 +423,10 @@ def loopsBelow (μ : Nat) (cd : Call) (bodies : List Body) : Nat → Loops
 /-- What the bodies of a kernel compute: all of them. -/
 def loopsOf (μ : Nat) (cd : Call) (bodies : List Body) : Loops := loopsBelow μ cd bodies bodies.length
 
-/-- What a call does: it returns words, or it reverts with some bytes of data. -/
+/-- What a call does: aligned successes use words, other successes and reverts use bytes. -/
 inductive Outcome where
   | returns (out : List Nat)
+  | raw (data : List Nat)
   | reverts (data : List Nat)
 
 /-- The four bytes of a selector. -/

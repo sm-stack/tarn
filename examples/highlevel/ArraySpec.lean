@@ -130,7 +130,7 @@ theorem combine_eq (seed : Nat) :
       (let xs := (List.ofFn (fun i : Fin 8 => wadd seed i)).toArray
        let ys := xs.map (fun x => wmul x 2)
        let zs := Array.zipWith wadd xs ys
-       .ok [zs.toList.foldl wadd 0, (zs.all (· < 100)).toNat, (zs.any (fun x => decide (x = 12))).toNat]) := by
+       .ok (zs.toList.foldl wadd 0, (zs.all (· < 100)).toNat, (zs.any (fun x => decide (x = 12))).toNat)) := by
   have small (zs : Array Nat) :
       reduce (fun s x => wand s (wlt x 100)) 1 zs = (zs.all (· < 100)).toNat := by
     have eq := all_eq zs (fun x => wlt x 100)
@@ -154,8 +154,8 @@ theorem combine_eq (seed : Nat) :
   change (let xs := tab 8 (wadd seed)
           let ys := mapped (fun x => wmul x 2) xs
           let zs := zipped wadd xs ys
-          Except.ok [reduce wadd 0 zs, reduce (fun s x => wand s (wlt x 100)) 1 zs,
-            reduce (fun s x => wor s (weq x 12)) 0 zs]) = _
+          Except.ok (reduce wadd 0 zs, reduce (fun s x => wand s (wlt x 100)) 1 zs,
+            reduce (fun s x => wor s (weq x 12)) 0 zs)) = _
   simp only [tab_eq, map_eq, zip_eq, small, found, fold_eq]
 
 end HighLevel

@@ -237,6 +237,8 @@ impl Project {
 
         let spec = fs::read_to_string(format!("{module}.spec"))?;
         let (claim, value) = spec.split_once(' ').ok_or("missing Lean statement")?;
+        let dynamic = claim == "Dynamic";
+        let claim = if dynamic { "Runs" } else { claim };
         let (meaning, link) = match claim {
             "Runs" => ("outcome", "runs"),
             "Returns" => ("denote", "returns"),
@@ -257,6 +259,12 @@ impl Project {
         } else {
             bundle.as_ref().map(split::Bundle::pins).unwrap_or_default()
         };
+        let kernel = format!("({entry}.kernel.{meaning} cd)");
+        let kernel = if dynamic {
+            format!("(Adder.Kernel.DynamicReturn.result cd {kernel})")
+        } else {
+            kernel
+        };
         let statements = format!(
             r#"import Artifact
 
@@ -270,7 +278,7 @@ set_option maxHeartbeats 4000000
 @[irreducible] def code : List Nat := Adder.bytesOf {len} 0x{hex}
 
 theorem bytecode (cd : Adder.Call){pins} : Adder.{claim} cd code {value} := by
-{instance}  have h : Adder.{claim} cd Artifact.code ({entry}.kernel.{meaning} cd) := Artifact.{lemma} cd
+{instance}  have h : Adder.{claim} cd Artifact.code {kernel} := Artifact.{lemma} cd
   have same : Artifact.code = code := by
     unfold Artifact.code code
     rfl

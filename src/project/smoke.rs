@@ -586,7 +586,7 @@ def verify (cd : Call) (pk msg sig : BytesSlice) : May Word := do
             )
             .unwrap();
             let why = adder(&dir, &["build", "--fast"], false);
-            assert!(why.contains("same number of words"), "{why}");
+            assert!(why.contains("ABI declares 2 results"), "{why}");
         }
     }
 }
@@ -2878,4 +2878,190 @@ def main (args : List String) : IO UInt32 :=
     )
     .unwrap();
     assert!(generate("bad.plan", false).contains("no call of function 1"));
+}
+
+fn damaged_exits(code: &[u8]) -> impl Iterator<Item = (usize, String)> + '_ {
+    // Locate the checked exit even when code for cold branches follows it.
+    let end = evmrun::from_hex("379050601f0160051c60051b016060f3");
+    let start = code.windows(end.len()).position(|w| w == end).unwrap();
+    [0, 4, 14, 15].into_iter().map(move |i| {
+        let mut altered = code.to_vec();
+        altered[start + i] ^= 1;
+        (start + i, evmrun::to_hex(&altered))
+    })
+}
+
+#[test]
+#[ignore = "requires Lake and the pinned Lean toolchain"]
+fn highlevel_returns() {
+    let _guard = LAKE.lock().unwrap();
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/highlevel/f6");
+    let run = |args: &[&str]| adder(&dir, args, true);
+    run(&["check"]);
+    run(&["test", "--fuzz", "60"]);
+    run(&["build", "-j", "1"]);
+    run(&["verify"]);
+    let audit = run(&["audit"]);
+    assert!(audit.contains("contract.entry.response cd"), "{audit}");
+    assert!(audit
+        .contains("Axioms [propext, Quot.sound] · 2 tamper checks passed · kernel replay passed"));
+    run(&["export", "--sol"]);
+    let base = dir.join(".adder/out/mixed");
+    let abi: serde_json::Value =
+        serde_json::from_slice(&fs::read(base.with_extension("abi.json")).unwrap()).unwrap();
+    let routes = abi.as_array().unwrap();
+    assert_eq!(routes.len(), 6);
+    for (name, expected) in [
+        ("next", vec!["uint256"]),
+        ("pair", vec!["uint256", "uint256"]),
+        ("ping", vec![]),
+        ("equal", vec!["bool"]),
+        ("words", vec!["uint256[]"]),
+        ("echo", vec!["bytes"]),
+    ] {
+        let route = routes.iter().find(|r| r["name"] == name).unwrap();
+        let types: Vec<_> = route["outputs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["type"].as_str().unwrap())
+            .collect();
+        assert_eq!(types, expected, "{name}");
+    }
+
+    // Exercise the deployed, optimized runtime with nonzero trailing calldata.
+    let init = evmrun::from_hex(&fs::read_to_string(base.with_extension("creation.hex")).unwrap());
+    let code = evmrun::World::new(&[])
+        .create(&[0; 32], &init)
+        .unwrap()
+        .code;
+    let world = evmrun::World::new(&code);
+    for (selector, width) in [("624fbfdc", 1usize), ("dc95fc7e", 32)] {
+        for n in [0usize, 1, 5, 31, 32, 33, 64] {
+            let mut input = evmrun::from_hex(selector);
+            input.extend(U256::from(32).to_be_bytes::<32>());
+            input.extend(U256::from(n).to_be_bytes::<32>());
+            input.extend((0..n * width).map(|i| i as u8));
+            let mut expected = input[4..].to_vec();
+            expected.resize(expected.len().next_multiple_of(32), 0);
+            input.extend([0xff; 32]);
+            let out = world.call(&input);
+            assert!(out.error.is_none());
+            assert_eq!(out.output, expected);
+        }
+    }
+    for (offset, altered) in damaged_exits(&code) {
+        let supplied = format!("0x{altered}");
+        let msg = adder(&dir, &["audit", &supplied], false);
+        assert!(
+            msg.contains(&format!("runtime mismatch at byte {offset}")),
+            "{msg}"
+        );
+    }
+}
+
+#[test]
+#[ignore = "requires Lake and the pinned Lean toolchain"]
+fn region_return() {
+    let _guard = LAKE.lock().unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    fs::create_dir(dir.join("src")).unwrap();
+    fs::write(
+        dir.join("Adder.toml"),
+        format!(
+            r#"name = "slice"
+adder_path = "{}"
+
+[[test]]
+name = "drop the first byte"
+selector = "bcc0f6fa"
+args = [32, 3, "0xaabbccffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"]
+returns = [32, 2, "0xbbcc000000000000000000000000000000000000000000000000000000000000"]
+
+[[test]]
+name = "empty"
+selector = "bcc0f6fa"
+args = [32, 0]
+revert = ""
+"#,
+            env!("CARGO_MANIFEST_DIR")
+        ),
+    )
+    .unwrap();
+    // A region supplies the slice length, forcing the array proof generator.
+    fs::write(
+        dir.join("src/Main.lean"),
+        r#"import Adder.Prelude
+open Adder
+open Adder.Prelude (BytesSlice)
+
+@[abi "trim(bytes)(bytes)"]
+def trim (bs : BytesSlice) : May BytesSlice := do
+  if bs.len = 0 then throw []
+  let mut sizes := Array.replicate 8 0
+  sizes := sizes.set! 1 (wsub bs.len 1)
+  return ⟨wadd bs.off 1, sizes[1]!⟩
+"#,
+    )
+    .unwrap();
+    adder(dir, &["test"], true);
+    adder(dir, &["build", "--fast"], true);
+    assert!(adder(dir, &["verify"], true).contains("Adder.Kernel.GenArr"));
+    assert!(adder(dir, &["audit"], true).contains("kernel replay passed"));
+
+    // Force proof generation to check each damaged exit against the same kernel.
+    let path = dir.join(".adder/out/slice.hex");
+    let code = evmrun::from_hex(&fs::read_to_string(&path).unwrap());
+    for (_, altered) in damaged_exits(&code) {
+        fs::write(&path, altered).unwrap();
+        let msg = adder(dir, &["verify"], false);
+        assert!(msg.contains("invalid dynamic return"), "{msg}");
+    }
+}
+
+#[test]
+#[ignore = "requires Lake and the pinned Lean toolchain"]
+fn mixed_static_returns() {
+    let _guard = LAKE.lock().unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    fs::create_dir(dir.join("src")).unwrap();
+    fs::write(
+        dir.join("Adder.toml"),
+        format!(
+            r#"name = "mixed"
+adder_path = "{}"
+
+[[test]]
+name = "empty"
+selector = "5c36b186"
+args = []
+returns = []
+
+[[test]]
+name = "triple"
+selector = "edd004e5"
+args = [7]
+returns = [7,8,9]
+"#,
+            env!("CARGO_MANIFEST_DIR")
+        ),
+    )
+    .unwrap();
+    fs::write(
+        dir.join("src/Main.lean"),
+        r#"import Adder.Prelude
+open Adder
+@[abi "ping()()"]
+def ping : May Unit := pure ()
+@[abi "next(uint256)(uint256,uint256,uint256)"]
+def next (x : U256) := (x, x + 1, x + 2)
+"#,
+    )
+    .unwrap();
+    adder(dir, &["test"], true);
+    adder(dir, &["build", "--fast"], true);
+    adder(dir, &["verify"], true);
+    assert!(adder(dir, &["audit"], true).contains("kernel replay passed"));
 }

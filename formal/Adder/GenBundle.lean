@@ -72,8 +72,8 @@ def dispatch (m : ModulePlan) (links : Links) (fns : List FnPlan) (base : String
   let endPc := m.routes.length*10
   out := out ++ s!"def answer (cd : Call) : Outcome :=\n  {value}.reverts []\n\n" ++
     s!"theorem checked (cd : Call){links.bind} : Dense.At cd code 0 (answer cd) :=\n  {proof}Dense.fallback (pc := {endPc}) (j := {endPc+2}) (d := 1) ctx_ok (by decide +kernel) (by decide +kernel)\n\n" ++
-    "def entry (cd : Call) : May (List Nat) := match answer cd with\n  | .returns ws => .ok ws\n  | .reverts bs => .error bs\n\n" ++
-    s!"theorem runs (cd : Call){links.bind} : Runs cd code (Outcome.of (entry cd)) := by\n  have h := (checked cd).1\n  unfold entry\n  cases he : answer cd <;> rw [he] at h <;> exact h\n\n" ++
+    "def entry (cd : Call) : May (List Nat) := match answer cd with\n  | .returns ws => .ok ws\n  | .raw _ => .error []\n  | .reverts bs => .error bs\n\n" ++
+    s!"theorem runs (cd : Call){links.bind} : Runs cd code (Outcome.of (entry cd)) := by\n  obtain ⟨h,good⟩ := checked cd\n  unfold entry\n  cases he : answer cd <;> rw [he] at h good <;> first | exact h | exact False.elim good\n\n" ++
     s!"/-- info: '{m.ns}.runs' depends on axioms: [propext, Quot.sound] -/\n#guard_msgs in\n#print axioms runs\n\n" ++ cases
   return out ++ s!"end\nend {m.ns}\n"
 

@@ -1,7 +1,8 @@
 import Adder.Swar
 open Adder.Prelude Adder.Swar
 
-def babyScalar (cd : Call) : May (List Word) := do
+def babyScalar [Adder.CallCtx] : May (List Word) := do
+  let cd := Adder.currentCall
   let s := cd 0
   let a : PackedSlice := ⟨.u64, 1⟩
   let b : PackedSlice := ⟨.u64, 1 + 64⟩

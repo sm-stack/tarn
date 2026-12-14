@@ -34,7 +34,9 @@ run_cmd do
   else
     IO.FS.writeFile "@MODULE@.frames" ""
 
+  let dynamic := (Adder.Prelude.returnSlots (← getEnv)).isSome
   let kernel := mkIdent (f ++ `kernel)
   elabCommand (← `(#eval do
     let file ← IO.FS.Handle.mk "@MODULE@.graph" .write
+    if $(quote dynamic) then file.putStrLn "DYNAMIC_RETURN"
     IO.withStdout (IO.FS.Stream.ofHandle file) (Adder.exportArrays $kernel)))

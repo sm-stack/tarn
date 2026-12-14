@@ -1,0 +1,147 @@
+name = "mixed"
+adder_path = "../../.."
+max_heartbeats = 8000000
+
+[[test]]
+name = "one word"
+selector = "edd004e5"
+args = [41]
+returns = [42]
+
+[[test]]
+name = "two words"
+selector = "9280bddf"
+args = [7, 8]
+returns = [15, 56]
+
+[[test]]
+name = "empty result"
+selector = "5c36b186"
+args = []
+returns = []
+
+[[test]]
+name = "true"
+selector = "df6ea8cf"
+args = [7, 7]
+returns = [1]
+
+[[test]]
+name = "false"
+selector = "df6ea8cf"
+args = [8, 7]
+returns = [0]
+
+[[test]]
+name = "0 elements"
+selector = "dc95fc7e"
+args = [32, 0]
+returns = [32, 0]
+
+[[test]]
+name = "1 elements"
+selector = "dc95fc7e"
+args = [32, 1, 1]
+returns = [32, 1, 1]
+
+[[test]]
+name = "2 elements"
+selector = "dc95fc7e"
+args = [32, 2, 1, 2]
+returns = [32, 2, 1, 2]
+
+[[test]]
+name = "3 elements"
+selector = "dc95fc7e"
+args = [32, 3, 1, 2, 3]
+returns = [32, 3, 1, 2, 3]
+
+[[test]]
+name = "4 elements"
+selector = "dc95fc7e"
+args = [32, 4, 1, 2, 3, 4]
+returns = [32, 4, 1, 2, 3, 4]
+
+[[test]]
+name = "5 elements"
+selector = "dc95fc7e"
+args = [32, 5, 1, 2, 3, 4, 5]
+returns = [32, 5, 1, 2, 3, 4, 5]
+
+[[test]]
+name = "6 elements"
+selector = "dc95fc7e"
+args = [32, 6, 1, 2, 3, 4, 5, 6]
+returns = [32, 6, 1, 2, 3, 4, 5, 6]
+
+[[test]]
+name = "7 elements"
+selector = "dc95fc7e"
+args = [32, 7, 1, 2, 3, 4, 5, 6, 7]
+returns = [32, 7, 1, 2, 3, 4, 5, 6, 7]
+
+[[test]]
+name = "8 elements"
+selector = "dc95fc7e"
+args = [32, 8, 1, 2, 3, 4, 5, 6, 7, 8]
+returns = [32, 8, 1, 2, 3, 4, 5, 6, 7, 8]
+
+[[test]]
+name = "64 elements"
+selector = "dc95fc7e"
+args = [32, 64, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64]
+returns = [32, 64, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64]
+
+[[test]]
+name = "0 bytes"
+selector = "624fbfdc"
+args = [32, 0]
+returns = [32, 0]
+
+[[test]]
+name = "5 bytes"
+selector = "624fbfdc"
+args = [32, 5, "0x0102030405ffffffffffffffffffffffffffffffffffffffffffffffffffffff"]
+returns = [32, 5, "0x0102030405000000000000000000000000000000000000000000000000000000"]
+
+[[test]]
+name = "32 bytes"
+selector = "624fbfdc"
+args = [32, 32, "0x0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20"]
+returns = [32, 32, "0x0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20"]
+
+[[test]]
+name = "33 bytes"
+selector = "624fbfdc"
+args = [32, 33, "0x0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20", "0x21ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"]
+returns = [32, 33, "0x0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20", "0x2100000000000000000000000000000000000000000000000000000000000000"]
+
+[[test]]
+name = "64 bytes"
+selector = "624fbfdc"
+args = [32, 64, "0x0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20", "0x2122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f40"]
+returns = [32, 64, "0x0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20", "0x2122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f40"]
+
+[[test]]
+name = "truncated bytes"
+selector = "624fbfdc"
+args = [32, 33, 1]
+revert = ""
+
+[[test]]
+name = "truncated words"
+selector = "dc95fc7e"
+args = [32, 2, 1]
+revert = ""
+
+[[test]]
+name = "invalid offset"
+selector = "dc95fc7e"
+args = [0, 1, 42]
+revert = ""
+
+[[test]]
+name = "unknown selector"
+selector = "ffffffff"
+args = []
+revert = ""

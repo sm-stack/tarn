@@ -1,7 +1,7 @@
 import Adder.Prelude
 
 open Adder.Prelude in
-def bitLength (x : Word) : Word := 256 - wclz x
+def bitLength (x : Adder.U256) : Word := 256 - wclz x.val
 
 -- Binary search. Each comparison selects a half and contributes one offset.
 def scan1 (x : Nat) := if x = 0 then 0 else 1
@@ -85,9 +85,10 @@ theorem scan_correct (x : Nat) (hx : x < Adder.W) :
   have h128 := half (k := 64) (by decide) h64
   exact half (k := 128) (by decide) h128 x hx
 
-theorem same_length (x : Nat) (hx : x < Adder.W) : bitLength x = scan256 x := by
+theorem same_length (x : Nat) (hx : x < Adder.W) : bitLength ⟨x,hx⟩ = scan256 x := by
   rw [scan_correct x hx]
   unfold bitLength Adder.wclz Adder.clzW Adder.wsub
+  dsimp only
   rw [Nat.mod_eq_of_lt hx]
   by_cases h : x = 0
   · subst x
