@@ -10,9 +10,10 @@ no review: Lean's kernel checks them.
 
 `mulDivPlain_bytecode` is about a kernel read from an ordinary Lean
 function, and states the function itself. To read it takes that function
-(`Math/MulDivPlain.lean`), the arithmetic it is written with
-(`formal/Adder/Plain.lean`), and `Evm.lean` for the opcodes and `Runs`,
-with `Call`, `W` and `Outcome` from `Lang.lean`. It takes nothing else
+(`Math/MulDivPlain.lean`), the scoped notation in `Adder.Prelude`, the
+arithmetic and `Outcome.of` in `formal/Adder/Plain.lean`, and `Evm.lean`
+for the opcodes and `Runs`, with `Call`, `W` and `Outcome` from `Lang.lean`.
+It takes nothing else
 of `Lang.lean`, and nothing of `Build.lean`: no node, no `eval`, no
 `outcome`.
 
@@ -135,7 +136,7 @@ def mulDivPlainCode : List Nat := MulDivPlainArtifact.code
 /-- On every calldata the code does what `mulDivPlain` of the three argument
     words is: the function as it is written, with no kernel between. -/
 theorem mulDivPlain_bytecode (cd : Call) :
-    Runs cd mulDivPlainCode (mulDivPlain (cd 4) (cd 36) (cd 68)) := by
+    Runs cd mulDivPlainCode (Outcome.of (mulDivPlain (cd 4) (cd 36) (cd 68))) := by
   have h : Runs cd mulDivPlainCode (mulDivPlain.kernel.outcome cd) := MulDivPlainArtifact.runs cd
   rwa [mulDivPlain.outcome] at h
 

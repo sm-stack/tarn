@@ -7,46 +7,46 @@ It reverts with no data where the quotient does not fit in a word, or `d` is
 zero. That the result is otherwise the rounded-down quotient is not proved
 here either. Its bytecode is that of `MulDiv.lean`, byte for byte.
 -/
-import Adder.Read
+import Adder.Prelude
 
 open Adder
+open scoped Adder.Prelude
 
 namespace Math
 
 /-- One step of Newton's iteration for the inverse of `d` modulo 2^256. -/
-def newton (d inv : Nat) : Nat := wmul inv (wsub 2 (wmul d inv))
+def newton (d inv : Nat) : Nat := inv * (2 - d * inv)
 
-def mulDivPlain (a b d : Nat) : Outcome :=
+def mulDivPlain (a b d : Nat) : May (List Nat) := do
   -- The product as two words: the low one, and the high one from the
   -- product modulo 2^256 - 1.
-  let mm := wmulmod a b (2 ^ 256 - 1)
-  let prod0 := wmul a b
-  let prod1 := wsub (wsub mm prod0) (wlt mm prod0)
+  let mm := wmulmod a b (Nat.sub W 1)
+  let prod0 := a * b
+  let prod1 := mm - prod0 - (mm < prod0)
   -- The quotient fits when the high word is below `d`; then `d` is not zero.
-  .require (wlt prod1 d) [] <|
+  require! prod1 < d
   -- No high word: one division.
-  let short := wdiv prod0 d
+  if !prod1 then return [prod0 / d]
   -- Otherwise make the division exact by taking the remainder off the product.
   let remainder := wmulmod a b d
-  let high := wsub prod1 (wlt prod0 remainder)
-  let low := wsub prod0 remainder
+  let high := prod1 - (prod0 < remainder)
+  let low := prod0 - remainder
   -- Take the powers of two out of `d`, and shift the product down by them.
-  let twos := wand (wsub 0 d) d
-  let odd := wdiv d twos
-  let lowShifted := wdiv low twos
-  let carry := wadd (wdiv (wsub 0 twos) twos) 1
-  let dividend := wor lowShifted (wmul high carry)
+  let twos := (0 - d) &&& d
+  let odd := d / twos
+  let lowShifted := low / twos
+  let carry := (0 - twos) / twos + 1
+  let dividend := lowShifted ||| (high * carry)
   -- The inverse of the odd part modulo 2^256: correct to four bits, then
   -- doubled six times.
-  let seed := wxor (wmul 3 odd) 2
+  let seed := (3 * odd) ^^^ 2
   let inv := newton odd seed
   let inv := newton odd inv
   let inv := newton odd inv
   let inv := newton odd inv
   let inv := newton odd inv
   let inv := newton odd inv
-  let long := wmul dividend inv
-  .returns [choose (wiszero prod1) short long]
+  return [dividend * inv]
 
 plain_kernel mulDivPlain
 

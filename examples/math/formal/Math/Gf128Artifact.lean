@@ -303,7 +303,7 @@ theorem returns (cd : Call) :
   have h := runs cd
   unfold Adder.Kernel.Compiled.outcome at h
   unfold Adder.Kernel.Compiled.denote
-  rw [show Math.gf128Mul.kernel.requires = [] from by decide +kernel] at h
+  rw [show Math.gf128Mul.kernel.requires = upReqs [] from by decide +kernel, outcomeOf_nil] at h
   exact h
 
 end

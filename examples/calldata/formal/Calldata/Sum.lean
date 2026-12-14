@@ -11,32 +11,31 @@ a call, and reverts as it does, with no data: that no value is sent, that
 the data holds the argument word, that the array's start and length are
 below 2^64, and that the data holds the length and every element.
 -/
-import Adder.Read
+import Adder.Prelude
 
 open Adder
+open scoped Adder.Prelude
 
 namespace Calldata
 
 /-- The words from the one at `first` on, `n` of them, added up within 2^256. -/
 def sumFrom (cd : Call) (first n : Nat) : Nat :=
-  (iterate n (0, first) fun _ ((acc, at_) : Nat × Nat) => (wadd acc (cd at_), wadd at_ 32)).1
+  (iterate n (0, first) fun _ ((acc, at_) : Nat × Nat) => (acc + cd at_, at_ + 32)).1
 
 def sum (cd : Call) (off : Nat) : Nat :=
-  let start := wadd off 4
-  sumFrom cd (wadd start 32) (cd start)
+  let start := off + Cursor.afterSelector
+  sumFrom cd (start + 32) (cd start)
 
-def sumChecked (cd : Call) (off : Nat) : Outcome :=
+def sumChecked (cd : Call) (off : Nat) : May (List Nat) := do
   let size := dataSize cd
-  .require (wiszero (callValue cd)) [] <|
-  .require (wiszero (wlt size 36)) [] <|
-  .require (wlt off (2 ^ 64)) [] <|
-  let start := wadd off 4
-  .require (wlt (wadd start 31) size) [] <|
+  require! !(callValue cd) && size >= 36 && off < 2 ^ 64
+  let start := off + Cursor.afterSelector
+  require! start + 31 < size
   let n := cd start
-  .require (wlt n (2 ^ 64)) [] <|
-  let first := wadd start 32
-  .require (wiszero (wlt size (wadd first (wmul n 32)))) [] <|
-  .returns [sumFrom cd first n]
+  require! n < 2 ^ 64
+  let first := start + 32
+  require! first + n * 32 <= size
+  return [sumFrom cd first n]
 
 plain_kernel sum unrolled 4
 plain_kernel sumChecked unrolled 4

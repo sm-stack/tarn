@@ -22,13 +22,13 @@ def pow (x y z : Nat) : May (List Nat) := do
     return [choose (wlt Exp64.mask128 l) 0 (Exp64.pow2 (wand (wsub Exp64.mask128 l) Exp64.mask128))]
 
 /-- `Exp64.powChecked`: `pow` behind solc's decoder. -/
-def powChecked (cd : Call) : May (List Nat) := do
+def powChecked (cd : Call) (x y z : Nat) : May (List Nat) := do
   if callValue cd ≠ 0 then throw []
   if dataSize cd < 100 then throw []
-  if cd 4 ≥ 2 ^ 128 then throw []
-  if cd 36 ≥ 2 ^ 128 then throw []
-  if cd 68 ≥ 2 ^ 128 then throw []
-  pow (cd 4) (cd 36) (cd 68)
+  if x ≥ 2 ^ 128 then throw []
+  if y ≥ 2 ^ 128 then throw []
+  if z ≥ 2 ^ 128 then throw []
+  pow x y z
 
 plain_kernel powChecked
 

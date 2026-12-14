@@ -28,7 +28,7 @@ With the halves of each operand 128 bits apart, one such product modulo
 2^256 is `e0` below and `e1` above (at most 26 pairs meet), and one more
 of the upper halves is `e2`.
 -/
-import Adder.Read
+import Adder.Prelude
 
 open Adder
 
@@ -40,69 +40,72 @@ def low64 : Nat := 2 ^ 64 - 1
 /-- The low 64 bits of each half of a word. -/
 def halves64 : Nat := low64 + low64 * 2 ^ 128
 
+/-- A bit at every fifth position, from bit `k`. The intermediate exceeds
+    a word, so compute the mask before opening the word operators. -/
+def every5 (k : Nat) : Nat := (2 ^ 260 - 1) / 31 * 2 ^ k % 2 ^ 256
+
+open scoped Adder.Prelude
+
 /-- The two coefficients of an element 128 bits apart: `c0` at bit 0 and
     `c1` at bit 128. -/
-def apart (a : Nat) : Nat := wor (wand a low64) (wshl 128 (wand (wshr 64 a) low64))
+def apart (a : Nat) : Nat := (a &&& low64) ||| (((a >>> 64) &&& low64) <<< 128)
 
 /-- The two halves of `t`, each of up to 128 bits, reduced modulo
     x^64 + x^4 + x^3 + x + 1 and put side by side as an element. What the
     upper 64 bits of a half come to is added below, and what that pushes
     past bit 63, at most four bits, once more. -/
 def reduceBoth (t : Nat) : Nat :=
-  let lo := wand t halves64
-  let hi := wand (wshr 64 t) halves64
-  let spill := wand (wxor (wxor (wshr 63 hi) (wshr 61 hi)) (wshr 60 hi)) halves64
-  let v := wxor hi spill
-  let r := wand (wxor (wxor (wxor (wxor lo v) (wshl 1 v)) (wshl 3 v)) (wshl 4 v)) halves64
-  wor (wand r low64) (wshr 64 r)
+  let lo := t &&& halves64
+  let hi := (t >>> 64) &&& halves64
+  let spill := ((hi >>> 63) ^^^ (hi >>> 61) ^^^ (hi >>> 60)) &&& halves64
+  let v := hi ^^^ spill
+  let r := (lo ^^^ v ^^^ (v <<< 1) ^^^ (v <<< 3) ^^^ (v <<< 4)) &&& halves64
+  (r &&& low64) ||| (r >>> 64)
 
 /-- From `p`, which holds `e0` below and `c0 d1` above, and `q`, which holds
     `c1 d0` below and `e2` above: `e0 + e2` below and `e1 + x e2` above. -/
 def folded (p q : Nat) : Nat :=
-  let e2 := wshr 128 q
-  wxor (wxor (wxor p (wshl 128 q)) e2) (wshl 129 e2)
+  let e2 := q >>> 128
+  p ^^^ (q <<< 128) ^^^ e2 ^^^ (e2 <<< 129)
 
 /-- The product without carries of the low 64 bits of `x` and all of `y`,
     a bit of `x` at a time. -/
 def clmulBits (x y : Nat) : Nat :=
-  (List.range 64).foldl (fun acc i => wxor acc (wmul (wand (wshr i x) 1) (wshl i y))) 0
+  (List.range 64).foldl (fun acc i => acc ^^^ (((x >>> i) &&& 1) * (y <<< i))) 0
 
 /-- The product, a bit at a time. -/
 def gf128MulBits (a b : Nat) : Nat :=
   let y := apart b
-  reduceBoth (folded (clmulBits a y) (clmulBits (wshr 64 a) y))
-
-/-- A bit at every fifth position, from bit `k`. -/
-def every5 (k : Nat) : Nat := (2 ^ 260 - 1) / 31 * 2 ^ k % 2 ^ 256
+  reduceBoth (folded (clmulBits a y) (clmulBits (a >>> 64) y))
 
 /-- The product without carries of two words, modulo 2^256, by twenty-five
     integer products; right while fewer than 32 pairs of bits of one pair of
     remainders meet at a position. -/
 def clmul5 (x y : Nat) : Nat :=
-  let x0 := wand x (every5 0)
-  let x1 := wand x (every5 1)
-  let x2 := wand x (every5 2)
-  let x3 := wand x (every5 3)
-  let x4 := wand x (every5 4)
-  let y0 := wand y (every5 0)
-  let y1 := wand y (every5 1)
-  let y2 := wand y (every5 2)
-  let y3 := wand y (every5 3)
-  let y4 := wand y (every5 4)
-  let z0 := wxor (wxor (wxor (wxor (wmul x0 y0) (wmul x1 y4)) (wmul x2 y3)) (wmul x3 y2)) (wmul x4 y1)
-  let z1 := wxor (wxor (wxor (wxor (wmul x0 y1) (wmul x1 y0)) (wmul x2 y4)) (wmul x3 y3)) (wmul x4 y2)
-  let z2 := wxor (wxor (wxor (wxor (wmul x0 y2) (wmul x1 y1)) (wmul x2 y0)) (wmul x3 y4)) (wmul x4 y3)
-  let z3 := wxor (wxor (wxor (wxor (wmul x0 y3) (wmul x1 y2)) (wmul x2 y1)) (wmul x3 y0)) (wmul x4 y4)
-  let z4 := wxor (wxor (wxor (wxor (wmul x0 y4) (wmul x1 y3)) (wmul x2 y2)) (wmul x3 y1)) (wmul x4 y0)
-  wor (wor (wor (wor (wand z0 (every5 0)) (wand z1 (every5 1))) (wand z2 (every5 2))) (wand z3 (every5 3)))
-    (wand z4 (every5 4))
+  let x0 := x &&& every5 0
+  let x1 := x &&& every5 1
+  let x2 := x &&& every5 2
+  let x3 := x &&& every5 3
+  let x4 := x &&& every5 4
+  let y0 := y &&& every5 0
+  let y1 := y &&& every5 1
+  let y2 := y &&& every5 2
+  let y3 := y &&& every5 3
+  let y4 := y &&& every5 4
+  let z0 := x0 * y0 ^^^ x1 * y4 ^^^ x2 * y3 ^^^ x3 * y2 ^^^ x4 * y1
+  let z1 := x0 * y1 ^^^ x1 * y0 ^^^ x2 * y4 ^^^ x3 * y3 ^^^ x4 * y2
+  let z2 := x0 * y2 ^^^ x1 * y1 ^^^ x2 * y0 ^^^ x3 * y4 ^^^ x4 * y3
+  let z3 := x0 * y3 ^^^ x1 * y2 ^^^ x2 * y1 ^^^ x3 * y0 ^^^ x4 * y4
+  let z4 := x0 * y4 ^^^ x1 * y3 ^^^ x2 * y2 ^^^ x3 * y1 ^^^ x4 * y0
+  (z0 &&& every5 0) ||| (z1 &&& every5 1) ||| (z2 &&& every5 2) |||
+    (z3 &&& every5 3) ||| (z4 &&& every5 4)
 
 /-- The product, by integer products. -/
 def gf128Mul (a b : Nat) : Nat :=
   let x := apart a
   let y := apart b
-  let e2 := clmul5 (wshr 128 x) (wshr 128 y)
-  reduceBoth (wxor (wxor (clmul5 x y) e2) (wshl 129 e2))
+  let e2 := clmul5 (x >>> 128) (y >>> 128)
+  reduceBoth (clmul5 x y ^^^ e2 ^^^ (e2 <<< 129))
 
 plain_kernel gf128MulBits
 plain_kernel gf128Mul

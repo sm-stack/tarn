@@ -6,14 +6,15 @@ call's data, and the value sent with it.
 The read is the EVM's: past the end of the data it finds zeros in a real
 call, and the offset wraps at 2^256 as the EVM's arithmetic does.
 -/
-import Adder.Read
+import Adder.Prelude
 
 open Adder
+open scoped Adder.Prelude
 
 namespace Calldata
 
 def peek (cd : Call) (i : Nat) : List Nat :=
-  [cd (wadd 36 (wmul i 32)), dataSize cd, callValue cd]
+  [cd (36 + i * 32), dataSize cd, callValue cd]
 
 plain_kernel peek
 
