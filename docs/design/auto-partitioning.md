@@ -189,12 +189,13 @@ exclude transaction intrinsic gas.
 | Project | Aggregate FN bytes | Main bytes | Satellite bytes | Execution gas | CREATE2 gas |
 | --- | ---: | ---: | --- | ---: | ---: |
 | arrayhash | 26,138 | 21,960 | 4,395 | 14,559 | 5,353,610 |
-| large | 71,299 | 21,259 | 21,843 + 21,843 + 8,739 | 44,597 | 14,916,950 |
+| large | 73,457 | 21,332 | 21,843 + 21,843 + 10,923 | 45,776 | 15,369,924 |
 
 `arrayhash` writes an array, feeds its second element through twelve
 arithmetic and KECCAK256 stages and reads its first element after the
-remote calls. `large` keeps the loop helper local and runs 33 arithmetic
-stages. Three distinct finalists tied on each workload. Both passed
+remote calls. `large` keeps the loop helper local and runs 34 arithmetic
+stages. The tests enforce aggregate sizes above 25 KiB and 70 KiB, respectively.
+Three distinct finalists tied on each workload. Both passed
 verification, kernel replay, satellite mutation refusal and a local Osaka
 Anvil broadcast through Forge. The deployed runtimes matched the bundle.
 The ABI results matched direct Lean evaluation.

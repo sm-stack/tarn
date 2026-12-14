@@ -706,7 +706,7 @@ fn auto_partition(root: &Path, name: &str) {
     adder(root, &["init", name], true);
     let dir = root.join(name);
     let array = name == "arrayhash";
-    let stages = if name == "large" { 33 } else { 12 };
+    let stages = if name == "large" { 34 } else { 12 };
     let custom = name == "custom";
     let mut source = String::from(
         r#"import Adder.Prelude
@@ -761,7 +761,7 @@ def add (a b : Word) : May Word := do
     fs::write(dir.join("src/Main.lean"), source).unwrap();
     let expected = match name {
         "arrayhash" => "0x4c44e17c1ab51203c12ad94c053c2c40b03ce381a783a78a87ff21cfdf1989c3",
-        "large" => "0xdba427d593d033dd00ad1f8dbfea03319f3755c4f5a7ee68fc82579eac42ab07",
+        "large" => "0xe5d29a04a3c9846564df12e843c89f12c27dfd7b68388b1e8cbd3793bbda620e",
         _ => "0xd30cf879ffe269e5da4066f30c335d1d3ca4a2e8b8161549a78574bffef47246",
     };
     let manifest = dir.join("Adder.toml");
@@ -799,9 +799,8 @@ returns = ["{expected}"]
     let out = work.join("out");
     let bundle: serde_json::Value =
         serde_json::from_slice(&fs::read(out.join("bundle.json")).unwrap()).unwrap();
-    assert!(
-        bundle["monolithic_bytes"].as_u64().unwrap() > if name == "large" { 70000 } else { 25000 }
-    );
+    let min_kib = if name == "large" { 70 } else { 25 };
+    assert!(bundle["monolithic_bytes"].as_u64().unwrap() > min_kib * 1024);
     let sats = bundle["satellites"].as_array().unwrap();
     assert!(
         sats.len()
@@ -894,10 +893,18 @@ contract BundleTest {{
 
 #[test]
 #[ignore = "requires Lake, the pinned Lean toolchain, and Forge"]
+fn large_project() {
+    let _guard = LAKE.lock().unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    auto_partition(temp.path(), "large");
+}
+
+#[test]
+#[ignore = "requires Lake, the pinned Lean toolchain, and Forge"]
 fn projects() {
     let _guard = LAKE.lock().unwrap();
     let temp = tempfile::tempdir().unwrap();
-    for name in ["custom", "arrayhash", "large"] {
+    for name in ["custom", "arrayhash"] {
         auto_partition(temp.path(), name);
     }
     typed_projects(temp.path());
