@@ -84,9 +84,12 @@ fn searches(bounded: bool) -> impl Iterator<Item = &'static str> {
         .chain(COMBINED.iter().copied())
 }
 
-fn run_layout(mut cmd: Command) -> (std::time::Duration, std::result::Result<Vec<u8>, String>) {
+fn run_layout(
+    mut cmd: Command,
+    cache: bool,
+) -> (std::time::Duration, std::result::Result<Vec<u8>, String>) {
     let clock = std::time::Instant::now();
-    let result = run_command(&mut cmd).map_err(|e| e.to_string());
+    let result = cache::layout(&mut cmd, cache).map_err(|e| e.to_string());
     (clock.elapsed(), result)
 }
 
@@ -284,13 +287,17 @@ impl Project {
         dir: &str,
     ) -> Result<Vec<u8>> {
         let mut placement = String::new();
-        let mut index = 0;
+        let project = cache::Key::project(self)?;
         let prior = best.hits.clone();
-        let mut trial = |plan: &str, hot: &[usize], simplify: bool| -> Result<_> {
-            index += 1;
+        let trial = |plan: &str, hot: &[usize], simplify: bool| -> Result<_> {
             let plan = ExportPlan::from_frames(plan.to_owned());
-            let module = self.export(&plan)?;
-            let out = tmp.join(format!("inline-{index}"));
+            let module = if hot.is_empty() {
+                self.trial_export(&plan, &project)?
+            } else {
+                plan.module().to_owned()
+            };
+            let module = module.as_str();
+            let out = tempfile::tempdir_in(tmp)?.keep();
             let mut cmd = Command::new(env::current_exe()?);
             cmd.args(["__candidate", &format!("{module}.graph")])
                 .arg(&out)
@@ -315,7 +322,7 @@ impl Project {
                 // keep the matching certificate for satellite and Main.
                 cmd.args(["--lanes", "1"]);
             }
-            run_command(&mut cmd)?;
+            cache::layout(&mut cmd, !self.no_cache)?;
             let path = out.join("code");
             let objects = fs::read(path.with_extension("obj"))?;
             let candidate = split::partition(&path, &objects, self, module, false, Some(&prior))?;
@@ -331,11 +338,15 @@ impl Project {
                 let check = out.join("CheckLayout.lean");
                 let entry = self.lean_entry(module)?;
                 let links = candidate.bundle.lean();
-                fs::write(&check, format!(r#"import {module}
+                fs::write(
+                    &check,
+                    format!(
+                        r#"import {module}
 import Adder.GenBundle
 #eval Adder.Kernel.Gen.bundle {entry}.kernel "{entry}.kernel" {base} {links} 65536 "{module}" true
-"#))?;
-                lake(&["build", "+Adder.GenBundle"])?;
+"#
+                    ),
+                )?;
                 lake(&["env", "lean", check.to_str().ok_or("invalid check path")?])?;
             }
             Ok((candidate, path))
@@ -359,15 +370,19 @@ import Adder.GenBundle
             if stage == 2 {
                 plans = vec![rollback.plan()];
             }
-            for plan in &plans {
-                if plan.is_empty() || !tried.insert(plan.clone()) {
-                    continue;
-                }
+            let pending = plans
+                .iter()
+                .filter(|plan| !plan.is_empty() && tried.insert((*plan).clone()))
+                .collect();
+            let results = parallel(self.jobs.min(2), pending, |plan| {
+                (plan, trial(plan, &[], false).map_err(|e| e.to_string()))
+            });
+            for (plan, result) in results {
                 if stage > 0 {
                     println!("  Per-caller rollback · {plan}");
                 }
                 println!("  Inline trial · {plan}");
-                match trial(plan, &[], false) {
+                match result {
                     Ok((candidate, file)) => {
                         if plan.split(',').count() > accepted.split_terminator(',').count() {
                             accepted = plan.clone();
@@ -383,11 +398,23 @@ import Adder.GenBundle
                 }
             }
         }
+        let chosen = ExportPlan::from_frames(placement.clone());
+        if let ExportPlan::Inline(frames) = &chosen {
+            self.export(&chosen)?;
+            println!("  Selected inlining · {frames}");
+        }
         if !fast && !best.hot.is_empty() && path.with_extension("low").exists() {
             let hot = best.hot.clone();
-            for simplify in [false, true] {
+            lake(&["build", "+Adder.GenBundle"])?;
+            let results = parallel(self.jobs.min(2), vec![false, true], |simplify| {
+                (
+                    simplify,
+                    trial(&placement, &hot, simplify).map_err(|e| e.to_string()),
+                )
+            });
+            for (simplify, result) in results {
                 println!("  Hot frames {hot:?} · simplify {simplify}");
-                match trial(&placement, &hot, simplify) {
+                match result {
                     Ok((candidate, file)) if candidate.rank() < best.rank() => {
                         best = candidate;
                         path = file;
@@ -398,17 +425,44 @@ import Adder.GenBundle
             }
         }
         println!("  Selected bundle · {} gas", best.price);
-        let placement = ExportPlan::from_frames(placement);
-        if let ExportPlan::Inline(frames) = &placement {
-            self.export(&placement)?;
-            println!("  Selected inlining · {frames}");
-        }
-        let module = placement.module();
-        Candidate::publish_plan(&path, dir, &self.name, &placement)?;
-        best.bundle.publish(self, dir, module)
+        Candidate::publish_plan(&path, dir, &self.name, &chosen)?;
+        best.bundle.publish(self, dir, chosen.module())
     }
 
     pub(super) fn build(&self, fast: bool, runs: u64, dir: &str) -> Result<Vec<u8>> {
+        if self.no_cache || dir != "out" {
+            return self.compete(fast, runs, dir);
+        }
+        let mut key = cache::Key::project(self)?;
+        key.add([fast as u8]);
+        key.add(runs.to_le_bytes());
+        let stamp = Path::new("cache/build").join(key.digest());
+        let base = Path::new(dir).join(&self.name);
+        let products = || -> Result<cache::Key> {
+            let mut result = key.clone();
+            result.directory(Path::new(dir))?;
+            let plan = ExportPlan::load(&base)?;
+            for ext in ["lean", "source", "graph", "frames"] {
+                result.file(format!("{}.{ext}", plan.module()))?;
+            }
+            Ok(result)
+        };
+        if products().is_ok_and(|sum| sum.matches(&stamp)) {
+            let code = bytes(fs::read_to_string(base.with_extension("hex"))?.trim())?;
+            println!(
+                "Built {} (cache hit, {} B) · .adder/out/{}.hex",
+                self.name,
+                code.len(),
+                self.name
+            );
+            return Ok(code);
+        }
+        let code = self.compete(fast, runs, dir)?;
+        products()?.save(&stamp)?;
+        Ok(code)
+    }
+
+    fn compete(&self, fast: bool, runs: u64, dir: &str) -> Result<Vec<u8>> {
         let start = std::time::Instant::now();
         self.export(&ExportPlan::Spec)?;
         let mut forms = vec![ExportPlan::Spec];
@@ -432,15 +486,30 @@ import Adder.GenBundle
             let mut cmd = Command::new(env::current_exe()?);
             cmd.args(["__candidate", "Export.graph"])
                 .arg(&out)
-                .args(["--runs", &runs.to_string(), "--turns", &MODEL_TURNS.to_string()])
-                .args(BOUNDED_OBJECTS.split_whitespace()).args(["--simplify", "0", "--land", "0"]);
+                .args([
+                    "--runs",
+                    &runs.to_string(),
+                    "--turns",
+                    &MODEL_TURNS.to_string(),
+                ])
+                .args(BOUNDED_OBJECTS.split_whitespace())
+                .args(["--simplify", "0", "--land", "0"]);
             let path = out.join("code");
-            if run_command(&mut cmd).is_ok() && path.with_extension("obj").exists() {
+            if cache::layout(&mut cmd, !self.no_cache).is_ok()
+                && path.with_extension("obj").exists()
+            {
                 let objects = fs::read(path.with_extension("obj"))?;
                 if self.build.exceeds(&path, &objects)? {
                     match split::partition(&path, &objects, self, "Export", auto_inline, None) {
                         Ok(bundle) => {
-                            return self.choose_partition(bundle, fast, path, tmp.path(), runs, dir);
+                            return self.choose_partition(
+                                bundle,
+                                fast,
+                                path,
+                                tmp.path(),
+                                runs,
+                                dir,
+                            );
                         }
                         Err(e) => eprintln!("  Bounded partition rejected · {e}"),
                     }
@@ -511,67 +580,81 @@ import Adder.GenBundle
                 .chain((1..=7).filter(|_| measured).map(|m| ("", m)))
                 .enumerate()
                 .peekable();
-            let mut pending = None;
-            while let Some((i, (base, mode))) = trials.next() {
-                let mut flags = base.to_owned();
-                if mode != 0 {
-                    if seed.0 == u128::MAX || !adder::simplify::eligible(&graph) {
-                        continue;
+            // DEV decides whether to retry and the first structured layout
+            // supplies profiling data. Freeze that profile before batching
+            // the seed search, then freeze the seed for edits 1 through 6.
+            // Edit 7 needs the measured results of edits 2, 3 and 4.
+            while let Some(&(first, (_, phase))) = trials.peek() {
+                let mut batch = vec![];
+                while let Some(&(i, (base, mode))) = trials.peek() {
+                    if i != first
+                        && (first < DEV.len()
+                            || (phase == 0 && (baseline.is_none() || mode != 0))
+                            || mode == 7)
+                    {
+                        break;
                     }
-                    let budget = INLINE_LIMIT.saturating_sub(seed.1);
-                    let nodes = || {
-                        std::iter::once(&graph.graph)
-                            .chain(graph.bodies.iter().map(|b| &b.graph))
-                            .flat_map(|g| &g.nodes)
-                    };
-                    use adder::graph::FNode::*;
-                    // At most one extra layout. Only compose edits that
-                    // individually saved gas on this form and seed.
-                    let edit = if mode == 7 {
-                        if motion >= seed.0 || group.0 >= seed.0 { continue; }
-                        30 + group.2
-                    } else { mode };
-                    match edit {
-                        5 if nodes().any(|n| matches!(n, ASet(..)))
-                            && nodes().any(|n| matches!(n, AGet(..))) =>
-                        {
-                            flags = format!("{} --forward 1", seed.2)
+                    trials.next();
+                    let mut flags = base.to_owned();
+                    if mode != 0 {
+                        if seed.0 == u128::MAX || !adder::simplify::eligible(&graph) {
+                            continue;
                         }
-                        6 if nodes().any(|n| {
-                            matches!(n, ALit(_) | WDiv(..) | WMul(..) | ShlBy(..) | ShrBy(..))
-                        }) =>
-                        {
-                            flags = format!("{} --reduce-words 1", seed.2)
-                        }
-                        1..=4 | 32 | 34 if !loops.is_empty() => {
-                            let hot = hot_bodies(&graph, sample.as_ref());
-                            if adder::simplify::expand(&mut graph.clone(), edit, &hot, budget)
-                                .is_none()
-                            {
+                        let budget = INLINE_LIMIT.saturating_sub(seed.1);
+                        let nodes = || {
+                            std::iter::once(&graph.graph)
+                                .chain(graph.bodies.iter().map(|b| &b.graph))
+                                .flat_map(|g| &g.nodes)
+                        };
+                        use adder::graph::FNode::*;
+                        // At most one extra layout. Only compose edits that
+                        // individually saved gas on this form and seed.
+                        let edit = if mode == 7 {
+                            if motion >= seed.0 || group.0 >= seed.0 {
                                 continue;
                             }
-                            flags = format!("{} --expand {edit} --budget {budget}", seed.2);
+                            30 + group.2
+                        } else {
+                            mode
+                        };
+                        match edit {
+                            5 if nodes().any(|n| matches!(n, ASet(..)))
+                                && nodes().any(|n| matches!(n, AGet(..))) =>
+                            {
+                                flags = format!("{} --forward 1", seed.2)
+                            }
+                            6 if nodes().any(|n| {
+                                matches!(n, ALit(_) | WDiv(..) | WMul(..) | ShlBy(..) | ShrBy(..))
+                            }) =>
+                            {
+                                flags = format!("{} --reduce-words 1", seed.2)
+                            }
+                            1..=4 | 32 | 34 if !loops.is_empty() => {
+                                let hot = hot_bodies(&graph, sample.as_ref());
+                                if adder::simplify::expand(&mut graph.clone(), edit, &hot, budget)
+                                    .is_none()
+                                {
+                                    continue;
+                                }
+                                flags = format!("{} --expand {edit} --budget {budget}", seed.2);
+                            }
+                            _ => continue,
                         }
-                        _ => continue,
                     }
-                }
-                let flags = flags.as_str();
-                let dev = i < DEV.len();
-                if (dev && dev_built) || (!dev && fast) {
-                    continue;
-                }
-                let combined = mode != 0 || COMBINED.contains(&flags);
-                if mode == 0 && combined && scalar {
-                    continue;
-                }
-                let directory = |index: usize| tmp.path().join(format!("{module}-{index}"));
-                let out = directory(i);
-                let exe = env::current_exe()?;
-                let command = |index, flags: &str| {
-                    let mut cmd = Command::new(&exe);
+                    let flags = flags.as_str();
+                    let dev = i < DEV.len();
+                    if (dev && dev_built) || (!dev && fast) {
+                        continue;
+                    }
+                    let combined = mode != 0 || COMBINED.contains(&flags);
+                    if mode == 0 && combined && scalar {
+                        continue;
+                    }
+                    let out = tmp.path().join(format!("{module}-{i}"));
+                    let mut cmd = Command::new(env::current_exe()?);
                     cmd.arg("__candidate")
                         .arg(format!("{module}.graph"))
-                        .arg(directory(index))
+                        .arg(&out)
                         .args([
                             "--runs",
                             &runs.to_string(),
@@ -609,130 +692,140 @@ import Adder.GenBundle
                     } else if !dev && flags != "--hot 0" {
                         cmd.args(["--beam", "6", "--moves", "4", "--swap", "6", "--again", "0"]);
                     }
-                    cmd
-                };
-                // Once profiling is complete, adjacent bounded layouts of
-                // the same kind share all inputs and write separate files.
-                // Run at most two. Consume results in the original order
-                // so that ties, diagnostics and the seed stay deterministic.
-                let (elapsed, result) = if let Some(done) = pending.take() {
-                    done
-                } else if let Some(&(j, (next, 0))) = trials.peek().filter(|(_, (next, _))| {
-                    self.bounded_layout && measured && sample.is_some() && !scalar
-                        && !dev && mode == 0 && COMBINED.contains(next) == combined
-                }) {
-                    let other = command(j, next);
-                    std::thread::scope(|scope| {
-                        let worker = scope.spawn(move || run_layout(other));
-                        let here = run_layout(command(i, flags));
-                        pending = Some(worker.join().expect("layout worker"));
-                        here
-                    })
-                } else {
-                    run_layout(command(i, flags))
-                };
-                // Straight-line searches may print all refusals to stdout
-                // and exit successfully without emitting a runtime.
-                let log = match result {
-                    Ok(log) => log,
-                    Err(e) => {
-                        failed_module = module;
-                        failure = e;
-                        continue;
-                    }
-                };
-                let mut emitted = false;
-                for stem in ["code", "code-loop"] {
-                    let path = out.join(stem);
-                    if let Ok(meta) = path.with_extension("obj").metadata() {
-                        emitted = true;
-                        oversized = Some(meta.len() as usize);
-                        dev_built |= dev;
-                        continue;
-                    }
-                    if path.with_extension("hex").exists() {
-                        emitted = true;
-                        if self.build.external_rom && !path.with_extension("rom.hex").exists() {
-                            failure = "external_rom requires a live literal array lookup".into();
+                    batch.push((i, base, mode, flags.to_owned(), out, cmd));
+                }
+                let results = parallel(self.jobs, batch, |(i, base, mode, flags, out, command)| {
+                    (
+                        i,
+                        base,
+                        mode,
+                        flags,
+                        out,
+                        run_layout(command, !self.no_cache),
+                    )
+                });
+                for (i, base, mode, flags, out, (elapsed, result)) in results {
+                    let dev = i < DEV.len();
+                    let combined = mode != 0 || COMBINED.contains(&flags.as_str());
+                    // Straight-line searches may print all refusals to stdout
+                    // and exit successfully without emitting a runtime.
+                    let log = match result {
+                        Ok(log) => log,
+                        Err(e) => {
+                            failed_module = module;
+                            failure = e;
                             continue;
                         }
-                        let mut candidate = Candidate::read(path, runs, &plan)?;
-                        let limit = if mode == 0 { CODE_LIMIT } else { INLINE_LIMIT };
-                        if self.build.exceeds(&candidate.path, &candidate.code)? {
-                            oversized = Some(candidate.code.len());
+                    };
+                    let mut emitted = false;
+                    for stem in ["code", "code-loop"] {
+                        let path = out.join(stem);
+                        if let Ok(meta) = path.with_extension("obj").metadata() {
+                            emitted = true;
+                            oversized = Some(meta.len() as usize);
                             dev_built |= dev;
                             continue;
                         }
-                        if !(1..=limit).contains(&candidate.code.len()) {
-                            failed_module = module;
-                            failure =
-                                format!("invalid runtime size ({} bytes)", candidate.code.len());
-                            continue;
-                        }
-                        if measured {
-                            if let Err(e) = candidate.measure(&self.test) {
-                                rejected = Some(e);
+                        if path.with_extension("hex").exists() {
+                            emitted = true;
+                            if self.build.external_rom && !path.with_extension("rom.hex").exists() {
+                                failure =
+                                    "external_rom requires a live literal array lookup".into();
                                 continue;
                             }
-                            if mode == 0 && (combined || (scalar && flags.starts_with("--hot 1"))) {
-                                seed = seed.min((candidate.price, candidate.code.len(), base));
+                            let mut candidate = Candidate::read(path, runs, &plan)?;
+                            let limit = if mode == 0 { CODE_LIMIT } else { INLINE_LIMIT };
+                            if self.build.exceeds(&candidate.path, &candidate.code)? {
+                                oversized = Some(candidate.code.len());
+                                dev_built |= dev;
+                                continue;
                             }
-                            if matches!(mode, 2 | 4) {
-                                group = group.min((candidate.price, candidate.code.len(), mode));
-                            } else if mode == 3 {
-                                motion = motion.min(candidate.price);
+                            if !(1..=limit).contains(&candidate.code.len()) {
+                                failed_module = module;
+                                failure = format!(
+                                    "invalid runtime size ({} bytes)",
+                                    candidate.code.len()
+                                );
+                                continue;
                             }
-                            let score = &mut scores[usize::from(plan == ExportPlan::Refined)];
-                            let key = (candidate.price, candidate.code.len());
-                            *score = Some(score.map_or(key, |prev| key.min(prev)));
-                            measured_count += 1;
-                        }
-                        if trace {
-                            let inside = std::fs::read_to_string(candidate.path.with_extension("facts"))
-                                .map(|facts| facts.lines().filter(|line| line.starts_with("A ") && line.split_whitespace().nth(3) == Some("inside")).count())
-                                .unwrap_or_default();
-                            eprintln!(
-                                "{module}-{i} {:?} · {} B · price {} · inside {inside} · {flags}",
-                                elapsed,
-                                candidate.code.len(),
-                                candidate.price
-                            );
-                        }
-                        if !fast
-                            && baseline.is_none()
-                            && candidate.path.with_extension("plan").exists()
-                        {
-                            baseline = Some(candidate.code.len());
-                            match profile::sample(
-                                &candidate.path,
-                                &candidate.code,
-                                &self.test,
-                                INLINE_LIMIT,
-                            ) {
-                                Ok(s) => {
-                                    if trace {
-                                        eprintln!(
-                                            "Frame calls {:?} · loop gas {:?} · cascade {:?}",
-                                            s.calls, s.gas, s.cascade
-                                        );
-                                    }
-                                    sample = Some(s);
+                            if measured {
+                                if let Err(e) = candidate.measure(&self.test) {
+                                    rejected = Some(e);
+                                    continue;
                                 }
-                                Err(e) => eprintln!("Skipping layout profile: {e}"),
+                                if mode == 0
+                                    && (combined || (scalar && flags.starts_with("--hot 1")))
+                                {
+                                    seed = seed.min((candidate.price, candidate.code.len(), base));
+                                }
+                                if matches!(mode, 2 | 4) {
+                                    group =
+                                        group.min((candidate.price, candidate.code.len(), mode));
+                                } else if mode == 3 {
+                                    motion = motion.min(candidate.price);
+                                }
+                                let score = &mut scores[usize::from(plan == ExportPlan::Refined)];
+                                let key = (candidate.price, candidate.code.len());
+                                *score = Some(score.map_or(key, |prev| key.min(prev)));
+                                measured_count += 1;
                             }
-                        }
-                        dev_built |= dev;
-                        // A combined trial may add options after cascade.
-                        if flags.contains("--cascade 1") {
-                            consider(&mut cascade, candidate);
-                        } else {
-                            consider(&mut best, candidate);
+                            if trace {
+                                let inside =
+                                    std::fs::read_to_string(candidate.path.with_extension("facts"))
+                                        .map(|facts| {
+                                            facts
+                                                .lines()
+                                                .filter(|line| {
+                                                    line.starts_with("A ")
+                                                        && line.split_whitespace().nth(3)
+                                                            == Some("inside")
+                                                })
+                                                .count()
+                                        })
+                                        .unwrap_or_default();
+                                eprintln!(
+                                    "{module}-{i} {:?} · {} B · price {} · inside {inside} · {flags}",
+                                    elapsed,
+                                    candidate.code.len(),
+                                    candidate.price
+                                );
+                            }
+                            if !fast
+                                && baseline.is_none()
+                                && candidate.path.with_extension("plan").exists()
+                            {
+                                baseline = Some(candidate.code.len());
+                                match profile::sample(
+                                    &candidate.path,
+                                    &candidate.code,
+                                    &self.test,
+                                    INLINE_LIMIT,
+                                ) {
+                                    Ok(s) => {
+                                        if trace {
+                                            eprintln!(
+                                                "Frame calls {:?} · loop gas {:?} · cascade {:?}",
+                                                s.calls, s.gas, s.cascade
+                                            );
+                                        }
+                                        sample = Some(s);
+                                    }
+                                    Err(e) => eprintln!("Skipping layout profile: {e}"),
+                                }
+                            }
+                            dev_built |= dev;
+                            // A combined trial may add options after cascade.
+                            if flags.contains("--cascade 1") {
+                                consider(&mut cascade, candidate);
+                            } else {
+                                consider(&mut best, candidate);
+                            }
                         }
                     }
-                }
-                if !emitted {
-                    failed_module = module;
-                    failure = String::from_utf8_lossy(&log).into_owned();
+                    if !emitted {
+                        failed_module = module;
+                        failure = String::from_utf8_lossy(&log).into_owned();
+                    }
                 }
             }
             if module == "Export" && auto_inline {
@@ -760,7 +853,7 @@ import Adder.GenBundle
                         eprintln!("Frame budget {budget} B · {plan}");
                     }
                     let plan = ExportPlan::Inline(plan);
-                    match self.export(&plan) {
+                    match self.stage_plan(&plan) {
                         Ok(_) => {
                             if !plan.frames().starts_with('+')
                                 || !fs::read_to_string("Planned.frames")?.is_empty()
@@ -794,7 +887,7 @@ import Adder.GenBundle
                         .args(["--simplify", "0", "--land", "0"]);
                     if pre { cmd.args(["--moves", "7"]); }
                     if objects { cmd.args(["--objects", "1"]); }
-                    run_command(&mut cmd)?;
+                    cache::layout(&mut cmd, !self.no_cache)?;
                     Ok(out.join("code"))
                 };
                 let path = emit(false)?;

@@ -47,7 +47,7 @@ def moduleLinks (down : List ModulePlan) (caller : Option Nat) (fns : List FnPla
       let t := ok+1+5*fn.results
       let region := Dense.scratch o fn.args fn.results
       let link := s!"theorem fnAt{f} : bodyAt lowBodies {f} = some (.plain lowBody{f} lowNext{f}) := rfl\n\n" ++
-        s!"def region{f} : Region := {regionText region}\n\ndef span{f} : Span := []\n\ndef exit{f} : List Seg := []\n\n" ++
+        s!"noncomputable def region{f} : Region := {regionText region}\n\nnoncomputable def span{f} : Span := []\n\nnoncomputable def exit{f} : List Seg := []\n\n" ++
         s!"theorem fncode{f} (cd : Call) : FnCode μ cd ctx.code (loopsBelow μ cd lowBodies {f}) lowBody{f} lowNext{f} {fn.args} {fn.entry} {list (fn.ins.map toString)} {list (fn.outs.map toString)} region{f} span{f} 0 1 exit{f} :=\n" ++
         s!"  Dense.stub (o := {o}) (addr := {m.addr}) (code := {m.ns}.code) (id := {f}) (pc := {pc}) (j := {j}) (ok := {ok}) (t := {t}) ctx_ok\n" ++
         s!"    (Dense.certified {m.ns}.nonempty (by decide +kernel) (by decide +kernel)) (Pins.pin{m.index} (chain := cd.chain)) (by decide +kernel) (by decide +kernel) {route}\n   " ++
@@ -115,7 +115,7 @@ private def endpointProof (term result : String) : String :=
   else proof.replace "adder_turn% " "adder_step% "
 
 def arraySat (given : Kernel.Compiled) (source kernel facts low code plan : String) (lo : Nat)
-    (m : ModulePlan) (links : Links) : Except String String := do
+    (m : ModulePlan) (links : Links) (shared : Option String) : Except String String := do
   let (j,_) ← GenArr.jobOf given code facts (s!"REGIONS {lo}\nEND 0 :\n" ++ plan) low
   -- Discharge postponed obligations at each step, as in the split Main
   -- proof. Otherwise each enclosing continuation revisits the whole tail.
@@ -162,7 +162,7 @@ def arraySat (given : Kernel.Compiled) (source kernel facts low code plan : Stri
   let (hits,w) ← job.run {}
   let imports := if w.checks.contains "PureCall." then ["Adder.Precompile"] else []
   let out := header ⟨kernel,[source,"Adder.SatelliteArray","Adder.StepProof"] ++ links.imports,m.ns⟩ imports ++
-    modulusDefs j.μ kernel ++ (← GenArr.defs j code true) ++
+    modulusDefs j.μ kernel ++ (← GenArr.defs j code true (shared := shared)) ++
     "theorem nonempty : code.isEmpty = false := by decide +kernel\n\n" ++ links.pins ++ w.defs ++ w.checks ++
     (hits.replace "(by decide +kernel)" "(adder_step% (by decide +kernel))")
   dispatch m links j.fns out fun fn _ => do
@@ -189,6 +189,7 @@ def bundle (given : Kernel.Compiled) (kernel base : String) (modules : List Modu
   let rw? ← IO.ofExcept (GenArr.arrayRewrite given kernel witness)
   let loweredSource := (rw?.map (·.kernel)).getD given
   let mut names := ""
+  let mut shared := none
   for m in modules.reverse do
     let file := ((System.FilePath.mk base).parent.getD "." / s!"sat_{m.index}").toString
     let sat ← IO.FS.readFile (file ++ ".hex")
@@ -196,7 +197,8 @@ def bundle (given : Kernel.Compiled) (kernel base : String) (modules : List Modu
     let localFns ← IO.ofExcept (parseFns k.c.modulus (satPlan.splitOn "\n"))
     let links ← IO.ofExcept (moduleLinks (modules.filter (·.index > m.index)) (some m.index) localFns !low.isEmpty)
     let text ← IO.ofExcept (if low.isEmpty then satText k source kernel ir facts sat satPlan m links
-      else arraySat loweredSource source kernel facts low sat satPlan lo m links)
+      else arraySat loweredSource source kernel facts low sat satPlan lo m links shared)
+    if shared.isNone then shared := some m.ns
     unless checkOnly do
       GenArr.writeModules m.ns text limit
       names := names ++ (← IO.FS.readFile (m.ns ++ ".modules"))
@@ -204,9 +206,8 @@ def bundle (given : Kernel.Compiled) (kernel base : String) (modules : List Modu
   let target : Target := ⟨kernel,source::"Adder.Satellite"::modules.map ModulePlan.ns,"Artifact"⟩
   let main ← IO.ofExcept (if low.isEmpty then
     structured k.c.modulus k target code ir facts plan none "" links.scalar links.pins
-    else GenArr.structured given { target with imports := "Adder.SatelliteArray" :: target.imports } code facts plan low witness true false [] links.arrays links.pins)
+    else GenArr.structured given { target with imports := "Adder.SatelliteArray" :: target.imports } code facts plan low witness true false [] links.arrays links.pins (shared := shared))
   if checkOnly then return
-  GenArr.writeModules "Artifact" main limit
-  IO.FS.writeFile "Artifact.modules" (names ++ (← IO.FS.readFile "Artifact.modules"))
+  GenArr.writeModules "Artifact" main limit names
 
 end Adder.Kernel.Gen

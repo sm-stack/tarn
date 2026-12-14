@@ -869,12 +869,12 @@ private def expandText (pre : String) (k : Kernel.Compiled) (term : String) (par
     let some b := dst[u]? | throw "missing unit"
     for (x,tag) in [(a,"Old"),(b,"New")] do
       if tag == "New" && a == b then
-        defs := defs ++ s!"def {pre}exNew{u} := {pre}exOld{u}\n\n"
+        defs := defs ++ s!"noncomputable def {pre}exNew{u} := {pre}exOld{u}\n\n"
       else
         let stop := match x.stop with | none => "none" | some s => s!"some {s}"
-        defs := defs ++ s!"def {pre}ex{tag}{u} : Body := ⟨{list (x.nodes.map print)}, {loopNums x.next}, {loopNums x.anext}, {asksText x.requires}, {stop}⟩\n\n"
+        defs := defs ++ s!"noncomputable def {pre}ex{tag}{u} : Body := ⟨{list (x.nodes.map print)}, {loopNums x.next}, {loopNums x.anext}, {asksText x.requires}, {stop}⟩\n\n"
     if u > 0 then names := names ++ [s!"{pre}exNew{u}"]
-  defs := defs ++ s!"def {pre}expanded : Adder.Kernel.Compiled := ⟨{pre}exNew0.nodes, {pre}exNew0.next, {list names}, {pre}exNew0.requires, {k.modulus}⟩\ndef {pre}skipped : List Nat := {loopNums skip}\n"
+  defs := defs ++ s!"noncomputable def {pre}expanded : Adder.Kernel.Compiled := ⟨{pre}exNew0.nodes, {pre}exNew0.next, {list names}, {pre}exNew0.requires, {k.modulus}⟩\nnoncomputable def {pre}skipped : List Nat := {loopNums skip}\n\n"
   let mut steps := s!"  have h0 := Simplify.syncZero {pre}skipped {term}.modulus cd {term}.bodies {pre}expanded.bodies\n"
   for u in (List.range bodies.length |>.map (·+1)) ++ [0] do
     let level := if u == 0 then bodies.length else u-1
@@ -883,7 +883,7 @@ private def expandText (pre : String) (k : Kernel.Compiled) (term : String) (par
       pr := "by contradiction"
     else if let some (_,t,sites) := edits.find? (·.1 == u) then
       let ctx (c : Ctx) := s!"⟨{trie print c.graph}, {c.nodes}, .nil, 0, [], []⟩"
-      defs := defs ++ s!"def {pre}exCert{u} : Simplify.Cert := ⟨{ctx t.src},{ctx t.dst},{trie toString t.map}⟩\n"
+      defs := defs ++ s!"noncomputable def {pre}exCert{u} : Simplify.Cert := ⟨{ctx t.src},{ctx t.dst},{trie toString t.map}⟩\n\n"
       let mut proof := ""
       let mut lo : Nat := 0
       let add (s x : String) := if s == "" then x else s!"(Simplify.Span.join {s} {x})"
@@ -943,15 +943,15 @@ private def readMap (k : Kernel.Compiled) (term : String) (parse : String → Op
   let mut steps := s!"  have h0 := Simplify.initial rwBound {term}.modulus cd {term}.bodies intermediate.bodies\n"
   let mut bodies := []
   let mut names := []
-  defs := defs ++ s!"def rwBound : List Nat := {list (bounded.map toString)}\n\n"
+  defs := defs ++ s!"noncomputable def rwBound : List Nat := {list (bounded.map toString)}\n\n"
   for ((a,b,t),u) in indexed units.toList do
     let r := if u == 0 then none else Simplify.boundAt bounded (u-1) a
     let counter := match r with | none => "none" | some j => s!"(some {j})"
     for (body,side) in [(a,"rwOld"),(b,"rwNew")] do
       let stop := match body.stop with | none => "none" | some j => s!"some {j}"
-      defs := defs ++ s!"def {side}{u} : Body :=\n  ⟨{list (body.nodes.map print)},\n   {list (body.next.map toString)}, {list (body.anext.map toString)}, {asksText body.requires}, {stop}⟩\n\n"
+      defs := defs ++ s!"noncomputable def {side}{u} : Body :=\n  ⟨{list (body.nodes.map print)},\n   {list (body.next.map toString)}, {list (body.anext.map toString)}, {asksText body.requires}, {stop}⟩\n\n"
     let ctx (c : Ctx) := s!"⟨{trie print c.graph}, {c.nodes}, .nil, 0, [], []⟩"
-    defs := defs ++ s!"def rwCert{u} : Simplify.Cert :=\n  ⟨{ctx t.src},\n   {ctx t.dst},\n   {trie toString t.map}⟩\n\n"
+    defs := defs ++ s!"noncomputable def rwCert{u} : Simplify.Cert :=\n  ⟨{ctx t.src},\n   {ctx t.dst},\n   {trie toString t.map}⟩\n\n"
     let mut proof := ""
     let n := a.nodes.length
     for lo in [0:n+1:100] do
@@ -973,7 +973,7 @@ private def readMap (k : Kernel.Compiled) (term : String) (parse : String → Op
       steps := steps ++ s!"  have h{u} := h{u-1}.extend (a := rwOld{u}) (b := rwNew{u}) (by decide +kernel) (by decide +kernel) converted{u}\n"
   let some (_,top,_) := units[0]? | throw "missing top"
   let mid : Kernel.Compiled := ⟨top.nodes, top.next, bodies, top.requires, k.modulus⟩
-  defs := defs ++ s!"def intermediate : Adder.Kernel.Compiled :=\n  ⟨rwNew0.nodes, rwNew0.next, {list names}, rwNew0.requires, {k.modulus}⟩\n\n"
+  defs := defs ++ s!"noncomputable def intermediate : Adder.Kernel.Compiled :=\n  ⟨rwNew0.nodes, rwNew0.next, {list names}, rwNew0.requires, {k.modulus}⟩\n\n"
   defs := defs ++ s!"theorem rewritten (cd : Call) : intermediate.outcome cd = {term}.outcome cd ∧ intermediate.denote cd = {term}.denote cd := by\n"
   defs := defs ++ steps ++ s!"  have e : Simplify.top {term} = rwOld0 := by decide +kernel\n  apply Simplify.sound (ls := rwBound) cd (by decide +kernel) h{bodies.length}\n  rw [e]\n  exact converted0\n\n"
   return some ⟨mid,defs,mutants⟩
@@ -1029,16 +1029,16 @@ def upper (μ : Nat) (k : Src) (l : Lowered) (source : Names) : Except String St
   let nested := l.bodies.any (namesBodies ·.nodes)
   let invDef (b : Nat) (cert : BodyFacts) : String :=
     "/-- The bound of each component of the state at the head of every turn. -/\n" ++
-    s!"def inv{b} : List Nat := {list (cert.inv.map hex)}\n\n" ++
+    s!"noncomputable def inv{b} : List Nat := {list (cert.inv.map hex)}\n\n" ++
     (match cert.out with
-      | some bounds => s!"/-- The bound of each result. -/\ndef out{b} : List Nat := {list (bounds.map hex)}\n\n"
+      | some bounds => s!"/-- The bound of each result. -/\nnoncomputable def out{b} : List Nat := {list (bounds.map hex)}\n\n"
       | none => "")
   let invs := numbers.map fun b =>
     if ((l.bodyFacts[b]?).bind (·.out)).isSome then s!"([], {sources.getD b 0})" else s!"(inv{b}, {sources.getD b 0})"
   let fns := numbers.filterMap fun b =>
     ((l.bodyFacts[b]?).bind (·.out)).map fun _ => s!"({b}, inv{b}, out{b}, {sources.getD b 0})"
   let frameDef := "/-- The bounds of each loop body's state, and the source's body it stands for. -/\n" ++
-    s!"abbrev frame : Frame := ⟨[], {list invs}, {list fns}⟩\n\n"
+    s!"noncomputable abbrev frame : Frame := ⟨[], {list invs}, {list fns}⟩\n\n"
   if nested then
     out := out ++ "".intercalate ((l.bodyFacts.zip numbers).map fun (cert, b) => invDef b cert) ++ frameDef
   for (low, cert) in l.bodies.zip l.bodyFacts do
@@ -1061,22 +1061,22 @@ def upper (μ : Nat) (k : Src) (l : Lowered) (source : Names) : Except String St
       if !endsOk μ sc T m (downReqs srcBody.requires) (downReqs low.requires) cert.reqs srcBody.stop low.stop cert.stop then
         throw s!"what loop body {b} asks, or the node that stops it, is not exactly the source's"
     out := out ++ s!"/-! {if cert.out.isSome then "Function" else "Loop"} body {b} of the kernel of words, and body {cert.src} of the source. -/\n\n"
-    out := out ++ s!"def srcBody{b} : List Node := {list (srcBody.nodes.map node)}\n\n"
-    out := out ++ s!"def srcNext{b} : List Nat := {list (srcBody.next.map toString)}\n\n"
+    out := out ++ s!"noncomputable def srcBody{b} : List Node := {list (srcBody.nodes.map node)}\n\n"
+    out := out ++ s!"noncomputable def srcNext{b} : List Nat := {list (srcBody.next.map toString)}\n\n"
     out := out ++ s!"theorem srcAt{b} : bodyAt {source.bodies} {cert.src} = some ({bodyText s!"srcBody{b}" s!"srcNext{b}" srcBody}) := by decide +kernel\n\n"
-    out := out ++ s!"def srcBodyT{b} : Trie Node :=\n  {trie node sc.graph}\n\n"
+    out := out ++ s!"noncomputable def srcBodyT{b} : Trie Node :=\n  {trie node sc.graph}\n\n"
     out := out ++ s!"abbrev srcB{b} : Ctx := ⟨srcBodyT{b}, {sc.nodes}, .nil, 0, [], []⟩\n\n"
     out := out ++ s!"theorem srcB{b}_ok : CtxOk srcBody{b} srcB{b} := ⟨by decide +kernel, by decide⟩\n\n"
-    out := out ++ s!"def lowBodyT{b} : Trie Node :=\n  {trie node lc.graph}\n\n"
+    out := out ++ s!"noncomputable def lowBodyT{b} : Trie Node :=\n  {trie node lc.graph}\n\n"
     out := out ++ s!"abbrev lowB{b} : Ctx := ⟨lowBodyT{b}, {lc.nodes}, .nil, 0, [], []⟩\n\n"
     out := out ++ s!"theorem lowB{b}_ok : CtxOk lowBody{b} lowB{b} := ⟨by decide +kernel, by decide⟩\n\n"
     if !nested then out := out ++ invDef b cert
     if namesBodies low.nodes then
       out := out ++ "/-- Its own bounds, and those of the bodies it may name. -/\n"
-      out := out ++ s!"abbrev frame{b} : Frame :=\n  ⟨inv{b}, invsSeen {cert.src} (frame.invs.take {b}), fnsSeen {cert.src} (fnsBelow {b} frame.fns)⟩\n\n"
+      out := out ++ s!"noncomputable abbrev frame{b} : Frame :=\n  ⟨inv{b}, invsSeen {cert.src} (frame.invs.take {b}), fnsSeen {cert.src} (fnsBelow {b} frame.fns)⟩\n\n"
     else
-      out := out ++ s!"abbrev frame{b} : Frame := ⟨inv{b}, [], []⟩\n\n"
-    out := out ++ s!"def bfactT{b} : Trie Entry :=\n  {trie entry T}\n\n"
+      out := out ++ s!"noncomputable abbrev frame{b} : Frame := ⟨inv{b}, [], []⟩\n\n"
+    out := out ++ s!"noncomputable def bfactT{b} : Trie Entry :=\n  {trie entry T}\n\n"
     out := out ++ coveredText s!"bfacts{b}_" s!"frame{b}" s!"srcB{b}" s!"lowB{b}" s!"bfactT{b}" m
     if cert.out.isSome then
       out := out ++ "/-- The results stand for the source's, within their bounds. -/\n"
@@ -1135,11 +1135,11 @@ def upper (μ : Nat) (k : Src) (l : Lowered) (source : Names) : Except String St
     out := out ++ "theorem loops (cd : Call) :\n"
     out := out ++ s!"    LoopsRel μ frame.invs frame.fns (loopsOf μ cd lowBodies) (loopsOf μ cd {source.bodies}) :=\n"
     out := out ++ s!"  loops_rel (rels{numbers.length} cd) rfl rfl (by decide +kernel)\n\n"
-  out := out ++ s!"def srcT : Trie Node :=\n  {trie node l.src.graph}\n\n"
+  out := out ++ s!"noncomputable def srcT : Trie Node :=\n  {trie node l.src.graph}\n\n"
   out := out ++ s!"abbrev src : Ctx := ⟨srcT, {l.src.nodes}, .nil, 0, [], []⟩\n\n"
   out := out ++ s!"theorem src_ok : CtxOk {source.nodes} src := ⟨by decide +kernel, by decide⟩\n\n"
   out := out ++ "/-- What each node of the kernel of words stands for in the source. -/\n"
-  out := out ++ s!"def factT : Trie Entry :=\n  {trie entry factT}\n\n"
+  out := out ++ s!"noncomputable def factT : Trie Entry :=\n  {trie entry factT}\n\n"
   out := out ++ coveredText "facts" "frame" "src" "ctx" "factT" n
   out := out ++ s!"theorem outs_ok : outsOk μ src factT {n} {source.term}.outs ctx.outs {list (l.outFacts.map toString)} = true := by\n"
   out := out ++ "  decide +kernel\n\n"
@@ -1157,14 +1157,14 @@ def Lowered.loops (l : Lowered) : String :=
     trie of its nodes. -/
 def wordDefs (l : Lowered) : String :=
   "/-- The kernel of words the code was laid out from. -/\n" ++
-  s!"def lowNodes : List Node := [\n  {",\n  ".intercalate (l.nodes.map node)}]\n\n" ++
+  s!"noncomputable def lowNodes : List Node := [\n  {",\n  ".intercalate (l.nodes.map node)}]\n\n" ++
   "".intercalate ((l.bodies.zip (List.range l.bodies.length)).map fun (body, b) =>
-    s!"def lowBody{b} : List Node := {list (body.nodes.map node)}\n\n" ++
-    s!"def lowNext{b} : List Nat := {list (body.next.map toString)}\n\n") ++
+    s!"noncomputable def lowBody{b} : List Node := {list (body.nodes.map node)}\n\n" ++
+    s!"noncomputable def lowNext{b} : List Nat := {list (body.next.map toString)}\n\n") ++
   (if l.bodies.isEmpty then "" else
     "/-- Its loop bodies. -/\n" ++
-    s!"def lowBodies : List Body := {list ((l.bodies.zip (List.range l.bodies.length)).map fun (body, b) => bodyText s!"lowBody{b}" s!"lowNext{b}" body)}\n\n") ++
-  s!"def graphT : Trie Node :=\n  {trie node l.low.graph}\n\n"
+    s!"noncomputable def lowBodies : List Body := {list ((l.bodies.zip (List.range l.bodies.length)).map fun (body, b) => bodyText s!"lowBody{b}" s!"lowNext{b}" body)}\n\n") ++
+  s!"noncomputable def graphT : Trie Node :=\n  {trie node l.low.graph}\n\n"
 
 /-- How many bytes of code one evaluation of the instruction table's check
     covers, at least. Lean's kernel keeps what it computes within one
@@ -1237,13 +1237,13 @@ def tableProof (code : List Nat) (stop : Nat) (table claim : String) (num : Stri
 def lowerDefs (l : Lowered) (codeHex : String) : String :=
   let c := l.low
   let codeText := String.ofList (codeHex.toList.filter Char.isAlphanum)
-  s!"/-- Bytecode length in bytes. -/\ndef codeLen : Nat := {c.code.length}\n\n" ++
-  s!"/-- The bytecode as one big-endian number. -/\ndef codeNat : Nat :=\n  0x{codeText}\n\n" ++
+  s!"/-- Bytecode length in bytes. -/\nnoncomputable def codeLen : Nat := {c.code.length}\n\n" ++
+  s!"/-- The bytecode as one big-endian number. -/\nnoncomputable def codeNat : Nat :=\n  0x{codeText}\n\n" ++
   "/-- The deployed bytes. Irreducible so that only the kernel ever expands them. -/\n" ++
-  "@[irreducible] def code : List Nat := bytesOf codeLen codeNat\n\n" ++
+  "@[irreducible] noncomputable def code : List Nat := bytesOf codeLen codeNat\n\n" ++
   "/-! The lower check: the code computes the kernel of words. -/\n\n" ++
   wordDefs l ++
-  s!"def tableT : Trie (Instr × Nat) :=\n  {trie (fun (i, len) => s!"{instr i}, {len}") c.table}\n\n" ++
+  s!"noncomputable def tableT : Trie (Instr × Nat) :=\n  {trie (fun (i, len) => s!"{instr i}, {len}") c.table}\n\n" ++
   s!"abbrev ctx : Ctx := ⟨graphT, {c.nodes}, tableT, {c.stop}, code, {list (c.outs.map toString)}⟩\n\n" ++
   "theorem graph_ok : graphOk lowNodes ctx.graph ctx.nodes = true := by decide +kernel\n\n" ++
   tableProof c.code c.stop "tableT" "tableOk ctx.table ctx.stop ctx.code 0 0" ++
@@ -1267,8 +1267,8 @@ def artifact (μ : Nat) (k : Src) (t : Target) (codeHex irText factsText : Strin
   let mut close := ""
   let mut i := 0
   for seg in segs do
-    defs := defs ++ s!"def s{i} : CState := {state seg.start}\n\n"
-    defs := defs ++ s!"def w{i} : List Nat := {numbers seg.witness}\n\n"
+    defs := defs ++ s!"noncomputable def s{i} : CState := {state seg.start}\n\n"
+    defs := defs ++ s!"noncomputable def w{i} : List Nat := {numbers seg.witness}\n\n"
     match seg.stop with
     | some _ =>
       proofs := proofs ++ s!"theorem seg{i} : segOk μ ctx {seg.steps} s{i} s{i + 1} w{i} = true := by decide +kernel\n\n"
@@ -1971,12 +1971,12 @@ def fresh : GenM Nat := modifyGet fun w => (w.next, { w with next := w.next + 1 
 
 def addState (s : CState) : GenM String := do
   let i ← fresh
-  modify fun w => { w with defs := w.defs ++ s!"def s{i} : CState := {state s}\n\n" }
+  modify fun w => { w with defs := w.defs ++ s!"noncomputable def s{i} : CState := {state s}\n\n" }
   return s!"s{i}"
 
 def addWitness (w : List Nat) : GenM String := do
   let i ← fresh
-  modify fun x => { x with defs := x.defs ++ s!"def w{i} : List Nat := {numbers w}\n\n" }
+  modify fun x => { x with defs := x.defs ++ s!"noncomputable def w{i} : List Nat := {numbers w}\n\n" }
   return s!"w{i}"
 
 def addCheck (name claim : String) : GenM Unit :=
@@ -2714,9 +2714,9 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
       let outer := r
       let r : Reading := if aside then { r with back := some s!"hA{i}", region := some s!"aside{i}", span := none } else r
       let wroteBefore := (← get).wrote.length
-      addDef s!"def nodes{i} : List Node := {list (body.nodes.map node)}"
-      addDef s!"def next{i} : List Nat := {list (body.next.map toString)}"
-      addDef s!"def bodyT{i} : Trie Node :=\n  {trie node cb.graph}"
+      addDef s!"noncomputable def nodes{i} : List Node := {list (body.nodes.map node)}"
+      addDef s!"noncomputable def next{i} : List Nat := {list (body.next.map toString)}"
+      addDef s!"noncomputable def bodyT{i} : Trie Node :=\n  {trie node cb.graph}"
       addDef s!"abbrev inside{i} : Ctx := ⟨bodyT{i}, {cb.nodes}, ctx.table, ctx.stop, ctx.code, []⟩"
       let (nameP, nameH, nameT, nameE, nameN) :=
         (← addState top, ← addState atHead, ← addState taken, ← addState exit, ← addState afterTop)
@@ -2746,7 +2746,7 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
       if !keeps then
         addCheck s!"entry{i}" s!"entryOk μ {r.ctx} inside{i} {initText} {size} {count} {nameP} {nameH}"
       else
-        addDef s!"def mid{i} : List Seg := {list (mid.map fun w => s!"⟨{place w.place}, {w.len}, {tag w.tag}, {w.start}⟩")}"
+        addDef s!"noncomputable def mid{i} : List Seg := {list (mid.map fun w => s!"⟨{place w.place}, {w.len}, {tag w.tag}, {w.start}⟩")}"
         addCheck s!"entry{i}" s!"entryKeeps μ {r.ctx} inside{i} {initText} {size} {count} {nameP} {nameH} mid{i}"
       let entered := if keeps then "entry_keeps" else "entry_transfer"
       addCheck s!"fork{i}" s!"forkOk μ inside{i} {head} {nameH} {size} {nameT} {nameE} []"
@@ -2830,7 +2830,7 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
         let region ← match regionOf ((← get).wrote.drop wroteBefore) [] with
           | .ok region => pure region
           | .error why => throw why
-        addDef s!"/-- The stretches of memory the loop on body {b} may write. -/\ndef aside{i} : Region := {regionText region}"
+        addDef s!"/-- The stretches of memory the loop on body {b} may write. -/\nnoncomputable def aside{i} : Region := {regionText region}"
         let kept : CState := ⟨after.pc, after.tags, gone region ++ arrive.mem⟩
         let nameK ← addState kept
         modify fun w => { w with put := w.put ++ [(region, arrive, after, kept)] }
@@ -3044,9 +3044,9 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
       let after : CState := ⟨exit.pc, afterTags, exit.mem⟩
       let nameA ← addState arrive
       addCheck s!"seg{i}" s!"segOk μ ctx {n} {name} {nameA} {← addWitness wit}"
-      addDef s!"def nodes{i} : List Node := {list (body.nodes.map node)}"
-      addDef s!"def next{i} : List Nat := {list (body.next.map toString)}"
-      addDef s!"def bodyT{i} : Trie Node :=\n  {trie node cb.graph}"
+      addDef s!"noncomputable def nodes{i} : List Node := {list (body.nodes.map node)}"
+      addDef s!"noncomputable def next{i} : List Nat := {list (body.next.map toString)}"
+      addDef s!"noncomputable def bodyT{i} : Trie Node :=\n  {trie node cb.graph}"
       addDef s!"abbrev inside{i} : Ctx := ⟨bodyT{i}, {cb.nodes}, ctx.table, ctx.stop, ctx.code, []⟩"
       let (nameH, nameT, nameE, nameB, nameN) :=
         (← addState atHead, ← addState taken, ← addState exit, ← addState back, ← addState after)
@@ -3358,20 +3358,20 @@ def functionText (μ : Nat) (bodies : List Body) (c : Ctx) (main : Reading) (fn 
   let regionOnly := if fn.at_.isSome then "" else
     s!"  have hQ : BackIn cd ctx.code region{f} _ := hQ\n"
   return s!"/-! Function {f}: body {f} of the kernel of words, entered at code offset {fn.entry}. -/\n\n" ++
-    s!"def fnT{f} : Trie Node :=\n  {trie node cf.graph}\n\n" ++
+    s!"noncomputable def fnT{f} : Trie Node :=\n  {trie node cf.graph}\n\n" ++
     s!"abbrev fn{f} : Ctx := ⟨fnT{f}, {cf.nodes}, ctx.table, ctx.stop, ctx.code, []⟩\n\n" ++
     s!"theorem fn{f}_ok : CtxOk lowBody{f} fn{f} := ⟨by decide +kernel, table_ok⟩\n\n" ++
     s!"theorem fnAt{f} : bodyAt lowBodies {f} = some (.plain lowBody{f} lowNext{f}) := rfl\n\n" ++
-    s!"def enter{f} : CState := {state start}\n\n" ++
+    s!"noncomputable def enter{f} : CState := {state start}\n\n" ++
     "/-- The stretches of memory the function may write, each an offset and a\n" ++
     "    length: it leaves the rest of memory as it finds it. -/\n" ++
-    s!"def region{f} : Region := {regionText region}\n\n" ++
+    s!"noncomputable def region{f} : Region := {regionText region}\n\n" ++
     "/-- And the stretches past the address it is given, each the parameter, an\n" ++
     "    offset from it and a length. -/\n" ++
-    s!"def span{f} : Span := {spanText}\n\n" ++
+    s!"noncomputable def span{f} : Span := {spanText}\n\n" ++
     written.defs ++
     "/-- What the function remembers of memory at its last JUMP. -/\n" ++
-    s!"def exit{f} : List Seg := {exitName}.mem\n\n" ++
+    s!"noncomputable def exit{f} : List Seg := {exitName}.mem\n\n" ++
     written.checks ++
     s!"/-- What the code of function {f} does: from its entry, with the arguments and a\n" ++
     "    return address in its slots, it comes to that address with its results,\n" ++
@@ -3448,14 +3448,14 @@ def structured (μ : Nat) (k : Src) (t : Target) (codeHex irText factsText plan 
   if asking then
     out := out ++ "/-- What the kernel of words asks: a node required, with the data to revert\n"
     out := out ++ "    with, or of a loop that it did not fail. -/\n"
-    out := out ++ s!"abbrev reqs : List Req := {asksText l.asks}\n\n"
+    out := out ++ s!"noncomputable abbrev reqs : List Req := {asksText l.asks}\n\n"
   else
     out := out ++ "/-- What the kernel of words requires, each with the data to revert with. -/\n"
-    out := out ++ s!"abbrev reqs : List (Nat × List Nat) := {requirements l.reqs}\n\n"
+    out := out ++ s!"noncomputable abbrev reqs : List (Nat × List Nat) := {requirements l.reqs}\n\n"
   out := out ++ pins
   let intro := out
   out := sections
-  out := out ++ "def s : CState := ⟨0, [], []⟩\n\n" ++ written.defs ++ written.checks ++ String.join written.joins
+  out := out ++ "noncomputable def s : CState := ⟨0, [], []⟩\n\n" ++ written.defs ++ written.checks ++ String.join written.joins
   out := out ++ "/-- The code does what the kernel of words says. -/\n"
   out := out ++ "theorem run (cd : Call) :\n"
   out := out ++ s!"    Runs cd ctx.code {reading.goal} :=\n"

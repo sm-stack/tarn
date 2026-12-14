@@ -1287,7 +1287,7 @@ def romStep (j : Job) (v : View) (facts : Facts) (s : CState) (name h : String) 
   unless (← get).images.contains b do
     unless Rom.imageOk image z.t z.xs do throw s!"bad packed table at {b}"
     modify fun w => { w with images := b :: w.images, defs := w.defs ++
-      s!"def {tab} : Rom.Table := ⟨{b}, {z.t.shift}, {z.t.len}⟩\n\ndef entries{b} : List Nat := {list (z.xs.map hex)}\n\n" }
+      s!"noncomputable def {tab} : Rom.Table := ⟨{b}, {z.t.shift}, {z.t.len}⟩\n\nnoncomputable def entries{b} : List Nat := {list (z.xs.map hex)}\n\n" }
     addCheck s!"image{b}" s!"Rom.imageOk {src} {tab} entries{b}"
     let byte := (image.getD b 0 + 1) % 256
     addMutant "imageOk" "a changed byte in packed code"
@@ -1900,7 +1900,7 @@ def movingInvariant (j : Job) (plan : Plan) (b : Nat) (head : CState) : Except S
       | some (i,limit) => s!"WordCopy.sizeInv {i} {limit} σ"
       | none => "True"
   let keep := if bounded then "bs.relayout _" else "bs"
-  return s!"def invariant{b} (cd : Call){params} (A : Kernel.Env) (_ : Bool) (E : Kernel.Env) (r : Nat) (σ : St) :=
+  return s!"noncomputable def invariant{b} (cd : Call){params} (A : Kernel.Env) (_ : Bool) (E : Kernel.Env) (r : Nat) (σ : St) :=
   WordCopy.Moving A E {slot} {j.lo} ({logical})
 
 theorem refresh{b} (cd : Call){params} ({envs} : Kernel.Env) (r : Nat) (σ : St)
@@ -3383,8 +3383,8 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
         let K := facts.pairs
         unless entryOwes v.c K v.ctr v.bounds whys inner.c init ainit words (some count) ghosts inv uses do
           throw s!"the bounds of body {b} are not owed where its loop is entered: {key}"
-        unless ((← get).defs.splitOn s!"abbrev inv{b} :").length > 1 do
-          modify fun w => { w with defs := w.defs ++ s!"abbrev inv{b} : List Bound := {boundsText inv}\n\n" }
+        unless ((← get).defs.splitOn s!"noncomputable abbrev inv{b} :").length > 1 do
+          modify fun w => { w with defs := w.defs ++ s!"noncomputable abbrev inv{b} : List Bound := {boundsText inv}\n\n" }
         let text (K : String) (init : List Nat) (ghosts : List Qty) (uses : List (List (Nat × Nat))) : String :=
           s!"entryOwes {v.name} {K} {optText v.ctr} {v.bname} {whysText whys} {inner.name} {nums init} {nums ainit} {words} (some {count}) {qtysText ghosts} inv{b} {usesList uses}"
         addCheck s!"entryB{i}" (text facts.text init ghosts uses)
@@ -3773,7 +3773,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
           (fun _ => exitOwes v.c inner.c b count init ainit words [] inv cert.whys outs vias cert.uses)
         if outs.isEmpty then pure (v, "")
         else do
-          modify fun w => { w with defs := w.defs ++ s!"abbrev bnd{i} : List Bound := {v.bname} ++ {boundsText outs}\n\n" }
+          modify fun w => { w with defs := w.defs ++ s!"noncomputable abbrev bnd{i} : List Bound := {v.bname} ++ {boundsText outs}\n\n" }
           let proof := s!"(exit_bounds {v.ok} {inner.ok} ({turned}.trans d{i}) exitB{i} xI{i})"
           let proof := if !layout.isEmpty then s!"(WordCopy.boundsAt {proof} rfl rfl)" else proof
           pure ({ v with bounds := v.bounds ++ outs, bname := s!"bnd{i}", hb := s!"b{i}" },
@@ -3922,8 +3922,8 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
         let K := facts.pairs
         unless entryOwes v.c K v.ctr v.bounds whys inner.c args aargs args.length none ghosts inv uses do
           throw s!"the bounds of function {f} are not owed where it is called: {key}"
-        unless ((← get).defs.splitOn s!"abbrev inv{f} :").length > 1 do
-          modify fun w => { w with defs := w.defs ++ s!"abbrev inv{f} : List Bound := {boundsText inv}\n\n" }
+        unless ((← get).defs.splitOn s!"noncomputable abbrev inv{f} :").length > 1 do
+          modify fun w => { w with defs := w.defs ++ s!"noncomputable abbrev inv{f} : List Bound := {boundsText inv}\n\n" }
         let size := args.length
         let text (given : String) (ghosts : List Qty) (uses : List (List (Nat × Nat))) : String :=
           s!"entryOwes {v.name} {facts.text} {optText v.ctr} {v.bname} {whysText whys} {inner.name} {given} {nums aargs} {size} none {qtysText ghosts} inv{f} {usesList uses}"
@@ -4017,7 +4017,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
             (fun _ => backOwes v.c inner.c K f args aargs B.next B.anext [] vR.bounds whys outs vias uses)
           if outs.isEmpty then pure (v, "")
           else do
-            modify fun w => { w with defs := w.defs ++ s!"abbrev bnd{i} : List Bound := {v.bname} ++ {boundsText outs}\n\n" }
+            modify fun w => { w with defs := w.defs ++ s!"noncomputable abbrev bnd{i} : List Bound := {v.bname} ++ {boundsText outs}\n\n" }
             let proof := s!"(back_bounds{layout} (B := lowB{f}) {v.ok} {inner.ok} {called} backB{i} {fs.proof} {vR.hb})"
             let proof := if !layout.isEmpty then s!"(WordCopy.boundsAt {proof} rfl rfl)" else proof
             pure ({ v with bounds := v.bounds ++ outs, bname := s!"bnd{i}", hb := s!"b{i}" },
@@ -4074,26 +4074,38 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
 
 /-- The definitions of the check: the bytes, the kernel's nodes and
     bodies written out, the tries and the contexts. -/
-def defs (j : Job) (codeHex : String) (splitProof direct : Bool := false) : Except String String := do
+def defs (j : Job) (codeHex : String) (splitProof direct : Bool := false)
+    (shared : Option String := none) : Except String String := do
   let k := j.k
   let codeText := String.ofList (codeHex.toList.filter Char.isAlphanum)
-  let mut out := s!"/-- Bytecode length in bytes. -/\ndef codeLen : Nat := {j.code.length}\n\n" ++
-    s!"/-- The bytecode as one big-endian number. -/\ndef codeNat : Nat :=\n  0x{codeText}\n\n" ++
+  let mut out := s!"/-- Bytecode length in bytes. -/\nnoncomputable def codeLen : Nat := {j.code.length}\n\n" ++
+    s!"/-- The bytecode as one big-endian number. -/\nnoncomputable def codeNat : Nat :=\n  0x{codeText}\n\n" ++
     "/-- The deployed bytes. Irreducible so that only the kernel ever expands them. -/\n" ++
-    "@[irreducible] def code : List Nat := bytesOf codeLen codeNat\n\n" ++
-    "/-! The kernel's nodes and bodies, written out: the checks run against these. -/\n\n" ++
-    s!"def lowNodes : List Node := {nodesText k.nodes}\n\n"
-  for (B, b) in indexed k.bodies do
-    let stop := match B.stop with
-      | some st => s!"(some {st})"
-      | none => "none"
-    out := out ++ s!"def lowBody{b} : List Node := {nodesText B.nodes}\n\n" ++
-      s!"def lowB{b} : Body := ⟨lowBody{b}, {nums B.next}, {nums B.anext}, {asksText B.requires}, {stop}⟩\n\n"
-  out := out ++ s!"def lowBodies : List Body := {list ((List.range k.bodies.length).map fun b => s!"lowB{b}")}\n\n"
-  out := out ++ s!"def graphT : Trie Node :=\n  {trie anode (ofList k.nodes)}\n\n"
-  for (B, b) in indexed k.bodies do
-    out := out ++ s!"def bodyT{b} : Trie Node :=\n  {trie anode (ofList B.nodes)}\n\n"
-  out := out ++ s!"def tableT : Trie (Instr × Nat) :=\n  {trie (fun (i, len) => s!"{instr i}, {len}") j.table}\n\n" ++
+    "@[irreducible] noncomputable def code : List Nat := bytesOf codeLen codeNat\n\n" ++
+    "/-! The kernel's nodes and bodies, written out: the checks run against these. -/\n\n"
+  -- A bundle uses a single lowered graph. Its last satellite is already
+  -- imported by every caller. Only instruction tables are contract-local.
+  if let some base := shared then
+    out := out ++ s!"noncomputable abbrev lowNodes := {base}.lowNodes\n\n" ++
+      s!"noncomputable abbrev graphT := {base}.graphT\n\n" ++
+      s!"noncomputable abbrev lowBodies := {base}.lowBodies\n\n"
+    for (_, b) in indexed k.bodies do
+      out := out ++ s!"noncomputable abbrev lowBody{b} := {base}.lowBody{b}\n\n" ++
+        s!"noncomputable abbrev lowB{b} := {base}.lowB{b}\n\n" ++
+        s!"noncomputable abbrev bodyT{b} := {base}.bodyT{b}\n\n"
+  else
+    out := out ++ s!"noncomputable def lowNodes : List Node := {nodesText k.nodes}\n\n"
+    for (B, b) in indexed k.bodies do
+      let stop := match B.stop with
+        | some st => s!"(some {st})"
+        | none => "none"
+      out := out ++ s!"noncomputable def lowBody{b} : List Node := {nodesText B.nodes}\n\n" ++
+        s!"noncomputable def lowB{b} : Body := ⟨lowBody{b}, {nums B.next}, {nums B.anext}, {asksText B.requires}, {stop}⟩\n\n"
+    out := out ++ s!"noncomputable def lowBodies : List Body := {list ((List.range k.bodies.length).map fun b => s!"lowB{b}")}\n\n"
+    out := out ++ s!"noncomputable def graphT : Trie Node :=\n  {trie anode (ofList k.nodes)}\n\n"
+    for (B, b) in indexed k.bodies do
+      out := out ++ s!"noncomputable def bodyT{b} : Trie Node :=\n  {trie anode (ofList B.nodes)}\n\n"
+  out := out ++ s!"noncomputable def tableT : Trie (Instr × Nat) :=\n  {trie (fun (i, len) => s!"{instr i}, {len}") j.table}\n\n" ++
     s!"abbrev ctx : Ctx := ⟨graphT, {k.nodes.length}, tableT, {j.stop}, code, {nums k.outs}⟩\n\n"
   for (B, b) in indexed k.bodies do
     out := out ++ s!"abbrev inside{b} : Ctx := ⟨bodyT{b}, {B.nodes.length}, ctx.table, ctx.stop, ctx.code, []⟩\n\n"
@@ -4109,8 +4121,8 @@ def defs (j : Job) (codeHex : String) (splitProof direct : Bool := false) : Exce
     | _ => none)
   out := out ++ "/-- What the bodies compute. -/\nabbrev sem (cd : Call) : Loops := loopsOf μ cd lowBodies\n\n"
   if j.heap then
-    out := out ++ s!"def lengths : List Nat := {nums lens}\n\n" ++
-      "def caps (cd : Call) (r : Nat) := if r % 2 = 0 then 1 else nth (lengths.map (den μ cd (sem cd) noEnv lowNodes)) (r / 2)\n\n" ++
+    out := out ++ s!"noncomputable def lengths : List Nat := {nums lens}\n\n" ++
+      "noncomputable def caps (cd : Call) (r : Nat) := if r % 2 = 0 then 1 else nth (lengths.map (den μ cd (sem cd) noEnv lowNodes)) (r / 2)\n\n" ++
       s!"abbrev env (cd : Call) : Env := laid {j.lo} (caps cd)\n\n" ++
       "theorem code_short : ctx.code.length < W := by decide +kernel\n\n" ++
       "theorem payloadCap (cd : Call) (i n : Nat) (h : nth? lengths i = some n) :\n" ++
@@ -4130,8 +4142,8 @@ def defs (j : Job) (codeHex : String) (splitProof direct : Bool := false) : Exce
   else if splitProof && !lens.isEmpty then
     -- Project the node ID before referring to its denotation. Comparing
     -- two capacities by reduction can otherwise evaluate the entire graph.
-    out := out ++ s!"def lengths : List Nat := {nums lens}\n\n" ++
-      "def caps (cd : Call) (r : Nat) := nth (lengths.map (den μ cd (sem cd) noEnv lowNodes)) r\n\n" ++
+    out := out ++ s!"noncomputable def lengths : List Nat := {nums lens}\n\n" ++
+      "noncomputable def caps (cd : Call) (r : Nat) := nth (lengths.map (den μ cd (sem cd) noEnv lowNodes)) r\n\n" ++
       s!"abbrev env (cd : Call) : Env := laid {j.lo} (caps cd)\n\n" ++
       "theorem cap_at (cd : Call) (i n : Nat) (h : nth? lengths i = some n) :\n" ++
       "    (env cd).cap i = den μ cd (sem cd) (env cd) lowNodes n :=\n" ++
@@ -4143,10 +4155,10 @@ def defs (j : Job) (codeHex : String) (splitProof direct : Bool := false) : Exce
     -- Each length is a definition of its own that nothing unfolds, so that
     -- the elaborator never evaluates a node to tell which region is which.
     for (n, r) in indexed lens do
-      out := out ++ s!"@[irreducible] def capOf{r} (cd : Call) : Nat := den μ cd (sem cd) noEnv lowNodes {n}\n\n"
+      out := out ++ s!"@[irreducible] noncomputable def capOf{r} (cd : Call) : Nat := den μ cd (sem cd) noEnv lowNodes {n}\n\n"
     out := out ++
       "/-- How many words each region is: what its array is made with. -/\n" ++
-      s!"def caps ({if lens.isEmpty then "_cd" else "cd"} : Call) : Nat → Nat := fun r =>\n  nth {list ((indexed lens).map fun (_, r) => s!"capOf{r} cd")} r\n\n" ++
+      s!"noncomputable def caps ({if lens.isEmpty then "_cd" else "cd"} : Call) : Nat → Nat := fun r =>\n  nth {list ((indexed lens).map fun (_, r) => s!"capOf{r} cd")} r\n\n" ++
       s!"/-- The regions, one after another from offset {j.lo} on. -/\n" ++
       s!"abbrev env (cd : Call) : Env := laid {j.lo} (caps cd)\n\n"
     for (n, r) in indexed lens do
@@ -4161,7 +4173,7 @@ def defs (j : Job) (codeHex : String) (splitProof direct : Bool := false) : Exce
       let some (_,n,k) := fixed[p]? | throw "missing previous region"
       out := out ++ s!"by\n  change (env cd).base {p} + 32 * (env cd).cap {p} = _\n" ++
         s!"  rw [fixedBase{p}, cap{p}, den_num μ cd (sem cd) (env cd) lowNodes (r := {n}) (c := {k}) (by decide +kernel)]\n\n"
-  out := out ++ s!"/-- What the kernel asks. -/\nabbrev reqs : List Req := {asksText k.requires}\n\n" ++
+  out := out ++ s!"/-- What the kernel asks. -/\nnoncomputable abbrev reqs : List Req := {asksText k.requires}\n\n" ++
     "/-- What the kernel does, with its regions laid. -/\n" ++
     "abbrev goal (cd : Call) : Outcome := outcomeOf μ cd (sem cd) (env cd) lowNodes ctx.outs reqs\n\n"
   return out
@@ -4315,14 +4327,14 @@ def upperDefs (j : Job) : Except String String := do
   let k := j.src
   let mut out := "/-! The kernel's nodes and bodies, written out, and where each node is in\n" ++
     "the copy the checks above ran against. -/\n\n" ++
-    s!"def srcNodes : List Node := {nodesText k.nodes}\n\n"
+    s!"noncomputable def srcNodes : List Node := {nodesText k.nodes}\n\n"
   for (B, b) in indexed k.bodies do
-    out := out ++ s!"def srcBody{b} : List Node := {nodesText B.nodes}\n\n" ++
-      s!"def srcB{b} : Body := ⟨srcBody{b}, {nums B.next}, {nums B.anext}, {asksText B.requires}, {stopText B.stop}⟩\n\n"
-  out := out ++ s!"def srcBodies : List Body := {list ((List.range k.bodies.length).map fun b => s!"srcB{b}")}\n\n"
-  out := out ++ s!"def srcT : Trie Node :=\n  {trie anode (ofList k.nodes)}\n\n"
+    out := out ++ s!"noncomputable def srcBody{b} : List Node := {nodesText B.nodes}\n\n" ++
+      s!"noncomputable def srcB{b} : Body := ⟨srcBody{b}, {nums B.next}, {nums B.anext}, {asksText B.requires}, {stopText B.stop}⟩\n\n"
+  out := out ++ s!"noncomputable def srcBodies : List Body := {list ((List.range k.bodies.length).map fun b => s!"srcB{b}")}\n\n"
+  out := out ++ s!"noncomputable def srcT : Trie Node :=\n  {trie anode (ofList k.nodes)}\n\n"
   for (B, b) in indexed k.bodies do
-    out := out ++ s!"def srcT{b} : Trie Node :=\n  {trie anode (ofList B.nodes)}\n\n"
+    out := out ++ s!"noncomputable def srcT{b} : Trie Node :=\n  {trie anode (ofList B.nodes)}\n\n"
   out := out ++ s!"abbrev src : Ctx := ⟨srcT, {k.nodes.length}, ctx.table, ctx.stop, ctx.code, {nums k.outs}⟩\n\n"
   for (B, b) in indexed k.bodies do
     out := out ++ s!"abbrev src{b} : Ctx := ⟨srcT{b}, {B.nodes.length}, ctx.table, ctx.stop, ctx.code, []⟩\n\n"
@@ -4330,13 +4342,13 @@ def upperDefs (j : Job) : Except String String := do
   for (_, b) in indexed k.bodies do
     out := out ++ s!"theorem src{b}_ok : CtxOk srcBody{b} src{b} := ⟨by decide +kernel, table_ok⟩\n\n" ++
       s!"theorem srcAt{b} : bodyAt srcBodies {b} = some srcB{b} := rfl\n\n"
-  out := out ++ s!"/-- What the kernel asks. -/\nabbrev srcReqs : List Req := {asksText k.requires}\n\n"
-  out := out ++ s!"def mapT : Trie Nat :=\n  {trie toString (← j.mapOf 0)}\n\n"
+  out := out ++ s!"/-- What the kernel asks. -/\nnoncomputable abbrev srcReqs : List Req := {asksText k.requires}\n\n"
+  out := out ++ s!"noncomputable def mapT : Trie Nat :=\n  {trie toString (← j.mapOf 0)}\n\n"
   for (_, b) in indexed k.bodies do
-    out := out ++ s!"def mapT{b} : Trie Nat :=\n  {trie toString (← j.mapOf (b + 1))}\n\n"
+    out := out ++ s!"noncomputable def mapT{b} : Trie Nat :=\n  {trie toString (← j.mapOf (b + 1))}\n\n"
   out := out ++ "/-- The arrays every turn of each body leaves as they were, and the bodies\n" ++
     "    that copy the call's data, each with the offset it copies from. -/\n" ++
-    s!"def keeps : Keeps := ⟨{list (j.keeps.kept.map nums)}, {list (j.keeps.copies.map pairText)}, {j.keeps.level}⟩\n\n"
+    s!"noncomputable def keeps : Keeps := ⟨{list (j.keeps.kept.map nums)}, {list (j.keeps.copies.map pairText)}, {j.keeps.level}⟩\n\n"
   return out
 
 /-- Only projections that are unchanged on success, with a matching
@@ -4374,7 +4386,7 @@ def stages (j : Job) (top : Side) : Except String String := do
       throw s!"cannot validate successful projections after requirement {lo}"
     unless nodesOkA R top.src top.low top.map j.fuel 0 n && reqsRanOkA R top.src top.low top.map j.fuel n rs us do
       throw s!"upper check failed on requirements {lo} to {hi} with {n} nodes, {keepsText R}"
-    out := out ++ s!"def passed{i} : Keeps := {keepsText R}\n\n" ++
+    out := out ++ s!"noncomputable def passed{i} : Keeps := {keepsText R}\n\n" ++
       s!"theorem roots{i} : rootsOk lowBodies lowNodes ctx keeps passed{i} {j.fuel} {asksText ws} = true := by decide +kernel\n\n" ++
       s!"theorem nodes{i} : nodesOkA passed{i} src ctx mapT {j.fuel} 0 {n} = true := by decide +kernel\n\n" ++
       s!"theorem asks{i} : reqsRanOkA passed{i} src ctx mapT {j.fuel} {n} {asksText rs} {asksText us} = true := by decide +kernel\n\n"
@@ -4416,7 +4428,7 @@ def afterEntry (j : Job) (sd : Side) : Option String := do
     guard (rootsOk j.k.bodies C.nodes sd.low K A j.fuel ws &&
       nodesOkA A sd.src sd.low sd.map j.fuel 0 cut && reqsRanOkA A sd.src sd.low sd.map j.fuel cut rs us)
     let key := s!"B{b}_{i}"
-    out := out ++ s!"def prior{key} : Keeps := {keepsText A}\n\n" ++
+    out := out ++ s!"noncomputable def prior{key} : Keeps := {keepsText A}\n\n" ++
       s!"theorem root{key} : rootsOk lowBodies lowBody{b} inside{b} {sd.keepsName} prior{key} {j.fuel} {asksText ws} = true := by decide +kernel\n\n" ++
       s!"theorem pre{key} : nodesOkA prior{key} {both} 0 {cut} = true := by decide +kernel\n\n" ++
       s!"theorem ask{key} : reqsRanOkA prior{key} {both} {cut} {asksText rs} {asksText us} = true := by decide +kernel\n\n"
@@ -4426,7 +4438,7 @@ def afterEntry (j : Job) (sd : Side) : Option String := do
   return out ++ s!"theorem passes{b} (cd : Call) (hk : LoopsKeep cd (keeps.upTo {b}) (loopsBelow μ cd lowBodies {b})) (e : Env) :\n" ++
     s!"    askedAt μ cd (loopsBelow μ cd lowBodies {b}) e lowBody{b} lowB{b}.requires = askedAt μ cd (loopsBelow μ cd lowBodies {b}) e srcBody{b} srcB{b}.requires := by\n" ++
     steps ++ s!"  exact pass{i}\n\n" ++
-    s!"def after{b} : Keeps := {keepsText R}\n\n" ++
+    s!"noncomputable def after{b} : Keeps := {keepsText R}\n\n" ++
     s!"theorem postRoot{b} : rootsOk lowBodies lowBody{b} inside{b} {sd.keepsName} after{b} {j.fuel} lowB{b}.requires = true := by decide +kernel\n\n" ++
     s!"theorem afterRun{b} : nodesOkA after{b} {both} 0 {n} = true := by decide +kernel\n\n" ++
     s!"theorem upEnds{b} : endsOkA after{b} inside{b} mapT{b} {j.fuel} {n} \{ srcB{b} with requires := [] } \{ lowB{b} with requires := [] } src{b} after{b} = true := by decide +kernel\n\n" ++
@@ -4669,7 +4681,7 @@ def arrayRewrite (k : Kernel.Compiled) (term text : String) : Except String (Opt
   let flat ← parseLow k.modulus (String.intercalate "\n" ((text.splitOn "\n").drop 1))
   unless flat.bodies.isEmpty && flat.requires.isEmpty do throw "expected a straight unrolling"
   let defs := "set_option maxRecDepth 8192\nset_option maxHeartbeats 2000000\n\n" ++
-    s!"def intermediate : Adder.Kernel.Compiled :=\n  ⟨{list (flat.nodes.map anode)}, {nums flat.outs}, [], [], {k.modulus}⟩\n\n" ++
+    s!"noncomputable def intermediate : Adder.Kernel.Compiled :=\n  ⟨{list (flat.nodes.map anode)}, {nums flat.outs}, [], [], {k.modulus}⟩\n\n" ++
     s!"kernel_rfl flatOutcome : ∀ cd : Call, intermediate.outcome cd = {term}.outcome cd\n\n"
   return some ⟨flat, defs, ""⟩
 
@@ -4679,7 +4691,7 @@ def arrayRewrite (k : Kernel.Compiled) (term text : String) : Except String (Opt
 def structured (k : Kernel.Compiled) (t : Target) (codeHex factsText planText lowText : String)
     (witness : String := "") (splitProof : Bool := false) (graphOnly : Bool := false)
     (blocks : List ForkBlock := []) (remotes : List Remote := []) (pins : String := "")
-    (rom : Option (Nat × List Nat) := none) : Except String String := do
+    (rom : Option (Nat × List Nat) := none) (shared : Option String := none) : Except String String := do
   let rw? ← arrayRewrite k t.kernel witness
   let original := t.kernel
   let k := (rw?.map (·.kernel)).getD k
@@ -4701,15 +4713,15 @@ def structured (k : Kernel.Compiled) (t : Target) (codeHex factsText planText lo
   let large := term.utf8ByteSize > 8 * 65536 && term.contains "adder_turn% "
   let term := if large then term else term.replace "adder_turn% " "adder_step% "
   let proofImports := if term.contains "Simplify.forward_to" || term.contains "adder_step%" || term.contains "sharedJoin " then ["Adder.StepProof"] else []
-  let mut out := header t (["Adder.ArrLoop", "Adder.RefineArr"] ++ proofImports ++ (if written.checks.contains "ArrayJoin." then ["Adder.ArrayJoin"] else []) ++ (if written.checks.contains "WordCopy.startsSmall" then ["Adder.Carried"] else []) ++ (if written.checks.contains "PrefixHash.check" then ["Adder.PrefixHash"] else []) ++ (if written.checks.contains "Select.run" then ["Adder.Select"] else []) ++ (if j.heap || !remotes.isEmpty || written.checks.contains "WordCopy.entryOk" then ["Adder.HeapRegion"] else []) ++ (if written.checks.contains "Snapshot.bulkRun" then ["Adder.Snapshot"] else []) ++ (if j.hasCalls then ["Adder.Precompile"] else if j.hasSlices then ["Adder.Slice"] else if written.images.isEmpty then [] else ["Adder.Rom"])) ++ (rw?.map (·.defs)).getD "" ++ modulusDefs j.μ t.kernel ++ (← defs j codeHex splitProof (term.contains "litEntry_ok"))
+  let mut out := header t (["Adder.ArrLoop", "Adder.RefineArr"] ++ proofImports ++ (if written.checks.contains "ArrayJoin." then ["Adder.ArrayJoin"] else []) ++ (if written.checks.contains "WordCopy.startsSmall" then ["Adder.Carried"] else []) ++ (if written.checks.contains "PrefixHash.check" then ["Adder.PrefixHash"] else []) ++ (if written.checks.contains "Select.run" then ["Adder.Select"] else []) ++ (if j.heap || !remotes.isEmpty || written.checks.contains "WordCopy.entryOk" then ["Adder.HeapRegion"] else []) ++ (if written.checks.contains "Snapshot.bulkRun" then ["Adder.Snapshot"] else []) ++ (if j.hasCalls then ["Adder.Precompile"] else if j.hasSlices then ["Adder.Slice"] else if written.images.isEmpty then [] else ["Adder.Rom"])) ++ (rw?.map (·.defs)).getD "" ++ modulusDefs j.μ t.kernel ++ (← defs j codeHex splitProof (term.contains "litEntry_ok") shared)
   out := out ++ pins
   if let some (addr,bs) := rom then
     unless remotes.isEmpty && !written.images.isEmpty do throw "expected a standalone external table lookup"
-    out := out ++ s!"def romBytes : List Nat := bytesOf {bs.length} 0x{toHex bs}\n\n" ++
+    out := out ++ s!"noncomputable def romBytes : List Nat := bytesOf {bs.length} 0x{toHex bs}\n\n" ++
       s!"class Pins (chain : Chain) : Prop where\n  rom : chain.codeAt ({hex addr} % 2^160) = romBytes\n\n"
   let bind := if remotes.isEmpty && rom.isNone then "" else " [Pins cd.chain]"
   unless graphOnly do
-    out := out ++ "def s : CState := ⟨0, [], []⟩\n\n" ++ written.defs ++ written.checks
+    out := out ++ "noncomputable def s : CState := ⟨0, [], []⟩\n\n" ++ written.defs ++ written.checks
     if term.contains "entryFrame " then
       out := out ++ "abbrev entryFrame {cd : Call} {L : Loops} {e : Env} {g : List Node} {a : CState} {m : Machine}\n" ++
         "    (_ : AState μ cd L e g a m) : Env :=\n" ++
@@ -4779,44 +4791,75 @@ def tamper (k : Kernel.Compiled) (t : Target) (artifact : String) (codeHex facts
     out := out ++ s!"/-! Refused: {key}. -/\n\nexample : {claim} = false := by\n  decide +kernel\n\n"
   return out ++ s!"end\n\nend {t.namespace_}\n"
 
-/-- Split at complete generated declaration boundaries. Every module imports
-    its predecessor, so the final module exposes the usual theorem and the
-    same definitions to the tamper driver. Write names in compilation order. -/
-def writeModules (ns text : String) (limit : Nat) : IO Unit := do
+def writeChanged (path : System.FilePath) (text : String) : IO Unit := do
+  if ← path.pathExists then
+    if (← IO.FS.readFile path) == text then return
+  IO.FS.writeFile path text
+
+-- Only whole top-level commands emitted by the generators are movable.
+-- Closed decisions need the definitions, never a previous decision.
+private def classifyDecl (decl : String) : Nat :=
+  let cmd := if decl.startsWith "/--" then (decl.splitOn "-/\n").getLast?.getD decl else decl
+  if cmd.startsWith "noncomputable def " || cmd.startsWith "@[irreducible] noncomputable def " ||
+      cmd.startsWith "abbrev " || cmd.startsWith "noncomputable abbrev " || cmd.startsWith "instance " || cmd.startsWith "class Pins " then 0
+  else if cmd.startsWith "kernel_rfl " || cmd.startsWith "theorem " && (cmd.endsWith ":= by decide +kernel" ||
+      cmd.endsWith ":= by\n  decide +kernel") then 1
+  else 2
+
+/-- Keep data in large parts. Send independent decisions to siblings with the
+    same imports, then join them before checking the dependent continuations. -/
+def writeModules (ns text : String) (limit : Nat) (prior : String := "") : IO Unit := do
   let marker := "noncomputable section\n\n"
   let [intro, body] := text.splitOn marker | throw (IO.userError "unexpected generated header")
-  -- Do not normalize the whole graph during elaboration of the continuation
-  -- proof. The kernel still checks the same term and every concrete decision.
   let options := "set_option Elab.async false\nset_option maxRecDepth 32768\nset_option maxHeartbeats 4000000\n\n" ++
     "attribute [local irreducible] Adder.Kernel.evalFrom Adder.Kernel.eval Adder.Kernel.den Adder.Kernel.aden\n\n"
-  let mut current := intro ++ marker ++ options
-  let mut modules := #[]
-  let mut count := 0
-  let mut pieces := 0
+  -- A tiny bundle member would spend more time importing than checking.
+  let compact := text.utf8ByteSize < limit && !body.contains "pieceOk " && !body.contains "adder_run% "
+  let mut groups : Array (Array String) := #[#[], #[], #[]]
   for decl in body.splitOn "\n\n" do
-    -- A piece of the instruction table is small in source bytes but can
-    -- require a large reduction of bytesOf on a very wide numeral.
-    if (current.utf8ByteSize ≥ limit || pieces ≥ 5) && (decl.startsWith "def " || decl.startsWith "theorem " ||
-        decl.startsWith "abbrev " || decl.startsWith "@[irreducible] def ") then
-      let name := s!"{ns}Part{count}"
-      IO.FS.writeFile (name ++ ".lean") (current ++ s!"end\nend {ns}\n")
+    groups := groups.modify (if compact then 2 else classifyDecl decl) (·.push decl)
+  let mut modules : Array String := #[]
+  let mut imports := []
+  for stage in [:3] do
+    let budget := if stage == 0 then 786432 else if stage == 1 then limit else max limit 131072
+    let mut shards := #[]
+    let mut current := ""
+    let mut pieces := 0
+    for decl in groups[stage]! do
+      if (current.utf8ByteSize ≥ budget || pieces ≥ 5) &&
+          (stage != 2 || decl.startsWith "theorem " || decl.startsWith "/--") then
+        shards := shards.push current
+        current := ""
+        pieces := 0
+      -- Table reductions and open conversion proofs can be far more
+      -- expensive than their printed size suggests.
+      if decl.startsWith "theorem table" && decl.contains "pieceOk" then pieces := pieces + 3
+      if decl.startsWith "kernel_rfl " then pieces := pieces + 3
+      if decl.startsWith "theorem asks" && decl.contains "reqsRanOkA passed" then pieces := pieces + 2
+      if (decl.startsWith "theorem " || decl.startsWith "/--" && decl.contains "\ntheorem ") && decl.utf8ByteSize > 65536 then
+        let chunks := min 8 ((decl.utf8ByteSize + 65535) / 65536)
+        current := current ++ s!"set_option maxHeartbeats {4000000 * chunks} in\n"
+      current := current ++ decl ++ "\n\n"
+    unless current.isEmpty do shards := shards.push current
+    let mut leaves := []
+    for i in [:shards.size] do
+      let chunk := shards[i]!
+      let last := stage == 2 && i+1 == shards.size
+      let name := if last then ns else s!"{ns}Part{modules.size}"
+      let start := if imports.isEmpty then intro ++ marker else header ⟨"",imports,ns⟩ []
+      let extra := if chunk.contains "adder_run% " then "import Adder.TurnProof\n" else ""
+      let trailer := if last then "" else s!"end\nend {ns}\n"
+      writeChanged (name ++ ".lean") (extra ++ start ++ options ++ chunk ++ trailer)
       modules := modules.push name
-      count := count + 1
-      pieces := 0
-      current := header ⟨"", [name],ns⟩ [] ++ options
-    -- Only the module containing the large proof needs the elaborators.
-    if decl.contains "adder_run% " then current := "import Adder.TurnProof\n" ++ current
-    if decl.startsWith "theorem table" && decl.contains "pieceOk" then pieces := pieces + 1
-    -- Each prefix can reduce the full graph, even in a short declaration.
-    if decl.startsWith "theorem asks" && decl.contains "reqsRanOkA passed" then pieces := pieces + 2
-    -- A continuation theorem cannot be split between modules. Give
-    -- oversized declarations a proportionate, still bounded budget.
-    if (decl.startsWith "theorem " || decl.startsWith "/--" && decl.contains "\ntheorem ") && decl.utf8ByteSize > 65536 then
-      let chunks := min 8 ((decl.utf8ByteSize + 65535) / 65536)
-      current := current ++ s!"set_option maxHeartbeats {4000000 * chunks} in\n"
-    current := current ++ decl ++ "\n\n"
-  IO.FS.writeFile (ns ++ ".lean") current
-  IO.FS.writeFile (ns ++ ".modules") (String.join ((modules.push ns).toList.map (· ++ "\n")))
+      if stage == 1 then leaves := name :: leaves else imports := [name]
+    unless leaves.isEmpty do imports := leaves.reverse
+  writeChanged (ns ++ ".modules") (prior ++ String.join (modules.toList.map (· ++ "\n")))
+  for item in ← (System.FilePath.mk ".").readDir do
+    let file := item.fileName
+    let stem := ns ++ "Part"
+    if file.startsWith stem && file.endsWith ".lean" then
+      if let some i := ((file.drop stem.length).dropEnd 5).toString.toNat? then
+        if i+1 ≥ modules.size then IO.FS.removeFile item.path
 
 /-- Produce the instruction-level certificates for a relocating layout.
     The consuming proof still has to discharge sizes, direction, the
@@ -5488,9 +5531,9 @@ def main (k : Kernel.Compiled) (kernel : String) (imports : List String) (args :
           return 0
       let layout := ns ++ "Layout"
       if let some (frame,text) := bufferFiles k kernel ns layout imports hex plan then
-        IO.FS.writeFile (layout ++ ".lean") frame
-        IO.FS.writeFile (ns ++ ".lean") text
-        IO.FS.writeFile (ns ++ ".modules") s!"{layout}\n{ns}\n"
+        writeChanged (layout ++ ".lean") frame
+        writeChanged (ns ++ ".lean") text
+        writeChanged (ns ++ ".modules") s!"{layout}\n{ns}\n"
         return 0
     match structured k ⟨kernel, imports, ns⟩ hex (← IO.FS.readFile factsFile)
         plan (← IO.FS.readFile lowFile) (← rewriteFile hexFile) true (mode == "refinement") blocks (rom := rom) with

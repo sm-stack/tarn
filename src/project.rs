@@ -1,5 +1,6 @@
 //! The two-file project interface. All relative build paths below are inside .adder.
 mod audit;
+mod cache;
 mod cases;
 mod deploy;
 mod doctor;
@@ -24,6 +25,8 @@ use std::{
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 const HELP: &str = "Usage: adder init <dir> | check | build [--fast] [--runs N] | test [--fuzz N] | profile | deploy [--rpc-url URL --broadcast] | verify | export --sol | audit [file|0xHEX [rom-file|0xHEX]] | doctor
+  -j N     Bound concurrent build, verify or audit jobs (default CHECK_JOBS or up to four)
+  --no-cache  Bypass Adder caches for build, verify or audit
   deploy   Verify and run the CREATE2 deployment script in Forge (local simulation)
   doctor   Check tools, pinned Lean version and Adder library
   check    Elaborate the entry and check the supported subset without generating bytecode or proofs
@@ -39,6 +42,10 @@ Low-level commands: lean evm fragment frame-plan mutants inject inline yul pack 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Project {
+    #[serde(skip)]
+    jobs: usize,
+    #[serde(skip)]
+    no_cache: bool,
     name: String,
     #[serde(default = "default_entry")]
     entry: String,
@@ -124,6 +131,10 @@ fn default_entry() -> String {
 // Lake resolves ordinary module imports directly against the source tree.
 // Include relative names in the fingerprint so moves invalidate old spans.
 fn sources() -> Result<Vec<PathBuf>> {
+    lean_sources(Path::new("../src"))
+}
+
+fn lean_sources(root: &Path) -> Result<Vec<PathBuf>> {
     fn visit(dir: &Path, paths: &mut Vec<PathBuf>) -> Result<()> {
         for item in fs::read_dir(dir)? {
             let item = item?;
@@ -137,7 +148,7 @@ fn sources() -> Result<Vec<PathBuf>> {
         Ok(())
     }
     let mut paths = vec![];
-    visit(Path::new("../src"), &mut paths)?;
+    visit(root, &mut paths)?;
     paths.sort();
     Ok(paths)
 }
@@ -211,6 +222,37 @@ fn run_command(cmd: &mut Command) -> Result<Vec<u8>> {
         .into());
     }
     Ok(out.stdout)
+}
+
+// Keep scheduling independent from selection. Joining by input index also
+// makes failures reproducible when several jobs fail.
+fn parallel<T: Send, U: Send>(jobs: usize, tasks: Vec<T>, run: impl Fn(T) -> U + Sync) -> Vec<U> {
+    if jobs <= 1 || tasks.len() <= 1 {
+        return tasks.into_iter().map(run).collect();
+    }
+    let count = jobs.min(tasks.len());
+    let queue = std::sync::Mutex::new(tasks.into_iter().enumerate());
+    std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..count)
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut done = vec![];
+                    loop {
+                        let task = queue.lock().unwrap().next();
+                        let Some((i, task)) = task else { break };
+                        done.push((i, run(task)));
+                    }
+                    done
+                })
+            })
+            .collect();
+        let mut results: Vec<_> = workers
+            .into_iter()
+            .flat_map(|w| w.join().expect("project worker"))
+            .collect();
+        results.sort_unstable_by_key(|(i, _)| *i);
+        results.into_iter().map(|(_, result)| result).collect()
+    })
 }
 
 fn lake(args: &[&str]) -> Result<()> {
@@ -326,8 +368,7 @@ roots = {roots}
         })
     }
 
-    fn export(&self, plan: &ExportPlan) -> Result<&'static str> {
-        let module = plan.module();
+    fn export_source(&self, plan: &ExportPlan, module: &str) -> Result<(String, usize, String)> {
         // Keep the cold build to one Lean invocation. Remap diagnostics
         // for the embedded source back to the file the user edits.
         // Older pinned libraries need no refinement support for a plain export.
@@ -366,13 +407,76 @@ roots = {roots}
             .replace("@LIBRARY@", library)
             .replace("@PREPARE@", prepare)
             .replace("@MAIN@", &main);
+        Ok((src, offset, main))
+    }
+
+    // A speculative placement only needs the reader's side files. Use
+    // separate paths so different plans can be evaluated concurrently.
+    fn trial_export(&self, plan: &ExportPlan, project: &cache::Key) -> Result<String> {
+        let mut key = project.clone();
+        key.add(plan.frames());
+        let dir = Path::new("cache/plans").join(key.digest());
+        let module = format!("{}/Planned", dir.display());
+        let (src, _, _) = self.export_source(plan, &module)?;
+        key.add(&src);
+        let stamp = dir.join("digest");
+        let products = || -> Result<cache::Key> {
+            let mut sum = key.clone();
+            for ext in ["graph", "frames", "source"] {
+                sum.file(format!("{module}.{ext}"))?;
+            }
+            Ok(sum)
+        };
+        if self.no_cache || !products().is_ok_and(|sum| sum.matches(&stamp)) {
+            fs::create_dir_all(&dir)?;
+            let file = format!("{module}.lean");
+            write_changed(&file, &src)?;
+            lake(&[
+                "env",
+                "lean",
+                "-Dweak.adder.projectSites=true",
+                "-DmaxRecDepth=65536",
+                &format!(
+                    "-DmaxHeartbeats={}",
+                    self.max_heartbeats.unwrap_or(2_000_000)
+                ),
+                &format!(
+                    "-Dweak.adder.kernelSeconds={}",
+                    self.kernel_seconds.unwrap_or(30)
+                ),
+                &file,
+            ])?;
+            products()?.save(&stamp)?;
+        }
+        Ok(module)
+    }
+
+    // Single-contract competition has at most one inline form. Publish
+    // its side files for diagnostics, leaving Lake to compile Planned only
+    // if verify needs to import it.
+    fn stage_plan(&self, plan: &ExportPlan) -> Result<()> {
+        let trial = self.trial_export(plan, &cache::Key::project(self)?)?;
+        let (src, _, _) = self.export_source(plan, "Planned")?;
+        write_changed("Planned.lean", &src)?;
+        for ext in ["graph", "frames", "source"] {
+            fs::copy(format!("{trial}.{ext}"), format!("Planned.{ext}"))?;
+        }
+        Ok(())
+    }
+
+    fn export(&self, plan: &ExportPlan) -> Result<&'static str> {
+        let module = plan.module();
+        let check = plan == &ExportPlan::Check;
+        let (src, offset, main) = self.export_source(plan, module)?;
         let file = format!("{module}.lean");
         write_changed(&file, &src)?;
         if let Err(e) = lake(&["build", &format!("+{module}")]) {
             // Lean's file name inside the message may be absolute, while
             // Lake prints a relative name in the diagnostic header.
             let absolute = env::current_dir()?.join(&file);
-            let mut log = e.to_string().replace(absolute.to_string_lossy().as_ref(), &file);
+            let mut log = e
+                .to_string()
+                .replace(absolute.to_string_lossy().as_ref(), &file);
             for line in 1..=main.lines().count() {
                 log = log.replace(
                     &format!("{file}:{}:", offset + line),
@@ -392,12 +496,27 @@ roots = {roots}
         if check {
             return Ok(module);
         }
-        // Lake may have the olean cached even if a generated file was removed.
-        if ["graph", "frames", "source"]
-            .iter()
-            .any(|ext| !Path::new(&format!("{module}.{ext}")).is_file())
+        // Lake tracks the module, but not the graph or other side effects
+        // of elaboration. Repair deleted or changed side files on a hit.
+        let mut key = cache::Key::default();
+        key.add(&src);
+        key.file(verify::olean(module))?;
+        let stamp = Path::new("cache/export").join(key.digest());
+        let products = || -> Result<cache::Key> {
+            let mut sum = key.clone();
+            for ext in ["graph", "frames", "source"] {
+                sum.file(format!("{module}.{ext}"))?;
+            }
+            Ok(sum)
+        };
+        let current = products();
+        if current.is_err()
+            || (stamp.exists() && !current.as_ref().is_ok_and(|k| k.matches(&stamp)))
         {
-            lake(&["env", "lean", &file])?;
+            lake(&["env", "lean", "-Dweak.adder.projectSites=true", &file])?;
+            products()?.save(&stamp)?;
+        } else if !stamp.exists() {
+            current?.save(&stamp)?;
         }
         if plan == &ExportPlan::Refined && fs::metadata("Refined.graph")?.len() == 0 {
             return Err("no applicable library equations".into());
@@ -426,10 +545,42 @@ fn execute(args: &[String]) -> Result<()> {
     if cmd == "doctor" && rest.is_empty() {
         return doctor::run();
     }
+    let mut jobs = None;
+    let mut no_cache = false;
+    let mut positional = vec![];
+    if matches!(cmd.as_str(), "build" | "verify" | "audit") {
+        while let Some((arg, more)) = rest.split_first() {
+            rest = more;
+            match arg.as_str() {
+                "-j" if jobs.is_none() => {
+                    let (n, more) = rest.split_first().ok_or("-j expects a positive integer")?;
+                    jobs = Some(
+                        n.parse::<usize>()
+                            .ok()
+                            .filter(|&n| n > 0)
+                            .ok_or("-j expects a positive integer")?,
+                    );
+                    rest = more;
+                }
+                "--no-cache" if !no_cache => no_cache = true,
+                _ => positional.push(arg.clone()),
+            }
+        }
+        rest = &positional;
+    }
+    let open = || -> Result<Project> {
+        let mut p = Project::open()?;
+        p.jobs = jobs
+            .or_else(|| env::var("CHECK_JOBS").ok()?.parse().ok())
+            .unwrap_or_else(|| std::thread::available_parallelism().map_or(1, usize::from))
+            .clamp(1, 4);
+        p.no_cache = no_cache;
+        Ok(p)
+    };
     if cmd == "audit" && rest.len() <= 2 {
         let supplied = rest.first().map(|arg| audit::input(arg)).transpose()?;
         let rom = rest.get(1).map(|arg| audit::input(arg)).transpose()?;
-        return Project::open()?.audit(supplied, rom);
+        return open()?.audit(supplied, rom);
     }
     let (mut fast, mut runs) = (false, None);
     while cmd == "build" && !rest.is_empty() {
@@ -473,14 +624,14 @@ fn execute(args: &[String]) -> Result<()> {
         if flag != "--rpc-url" || broadcast != "--broadcast" {
             return Err(HELP.into());
         }
-        let p = Project::open()?;
+        let p = open()?;
         return p.deploy(p.optimizer_runs.unwrap_or(200), Some(url));
     }
     if cmd == "init" || !rest.is_empty() {
         return Err(HELP.into());
     }
     let started = std::time::Instant::now();
-    let p = Project::open()?;
+    let p = open()?;
     let runs = runs.or(p.optimizer_runs).unwrap_or(200);
     match cmd.as_str() {
         "check" => {

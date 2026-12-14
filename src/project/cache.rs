@@ -1,0 +1,196 @@
+//! Content fingerprints for local build products. No proof or replay results
+//! are cached here. Include file names and lengths, including for empty files.
+use super::*;
+use sha2::{Digest, Sha256};
+use std::sync::OnceLock;
+
+#[derive(Default, Clone)]
+pub(super) struct Key(Sha256);
+
+impl Key {
+    pub fn add(&mut self, bytes: impl AsRef<[u8]>) {
+        let bytes = bytes.as_ref();
+        self.0.update((bytes.len() as u64).to_le_bytes());
+        self.0.update(bytes);
+    }
+
+    pub fn file(&mut self, path: impl AsRef<Path>) -> Result<()> {
+        let path = path.as_ref();
+        self.add(path.as_os_str().as_encoded_bytes());
+        self.add(fs::read(path)?);
+        Ok(())
+    }
+
+    pub fn directory(&mut self, dir: &Path) -> Result<()> {
+        for path in files(dir)? {
+            self.file(path)?;
+        }
+        Ok(())
+    }
+
+    pub fn digest(&self) -> String {
+        format!("{:x}", self.0.clone().finalize())
+    }
+
+    pub fn matches(&self, stamp: impl AsRef<Path>) -> bool {
+        fs::read_to_string(stamp).ok().as_deref() == Some(&self.digest())
+    }
+
+    pub fn save(&self, path: &Path) -> Result<()> {
+        let parent = path.parent().unwrap();
+        fs::create_dir_all(parent)?;
+        let tmp = tempfile::NamedTempFile::new_in(parent)?;
+        fs::write(tmp.path(), self.digest())?;
+        tmp.persist(path)?;
+        Ok(())
+    }
+
+    fn compiler() -> Result<Self> {
+        static HASH: OnceLock<Key> = OnceLock::new();
+        if let Some(key) = HASH.get() {
+            return Ok(key.clone());
+        }
+        let mut key = Key::default();
+        key.file(env::current_exe()?)?;
+        let _ = HASH.set(key.clone());
+        Ok(key)
+    }
+
+    pub fn project(p: &Project) -> Result<Self> {
+        let mut key = Self::compiler()?;
+        key.file(if Path::new("../Adder.toml").exists() {
+            "../Adder.toml"
+        } else {
+            "../adder.toml"
+        })?;
+        key.file("lean-toolchain")?;
+        key.file("lake-manifest.json")?;
+        for path in sources()? {
+            key.file(path)?;
+        }
+        let formal = p.formal(Path::new(".."))?;
+        key.file(formal.join("lakefile.toml"))?;
+        for file in lean_sources(&formal.join("Adder"))? {
+            key.file(file)?;
+        }
+        Ok(key)
+    }
+}
+
+fn files(dir: &Path) -> Result<Vec<PathBuf>> {
+    let mut paths = vec![];
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        if entry.file_type()?.is_file() {
+            paths.push(entry.path());
+        }
+    }
+    paths.sort();
+    Ok(paths)
+}
+
+// Only the graph and exact arguments affect a layout. In particular a source
+// edit that leaves the graph unchanged still gets fresh spans and pricing.
+pub(super) fn layout(cmd: &mut Command, cache: bool) -> Result<Vec<u8>> {
+    if !cache {
+        return run_command(cmd);
+    }
+    let mut args = cmd.get_args();
+    let command = args.next().unwrap();
+    debug_assert_eq!(command, "__candidate");
+    let graph = args.next().unwrap();
+    let out = PathBuf::from(args.next().unwrap());
+    let mut key = Key::compiler()?;
+    key.add(fs::read(graph)?);
+    for arg in args {
+        key.add(arg.as_encoded_bytes());
+    }
+    let parent = Path::new("cache/layout");
+    let root = parent.join(key.digest());
+    let stamp = root.join("digest");
+    let data = root.join("data");
+    let digest = |dir: &Path| -> Result<Key> {
+        let mut sum = key.clone();
+        for file in files(dir)? {
+            sum.add(file.file_name().unwrap().as_encoded_bytes());
+            sum.add(fs::read(file)?);
+        }
+        Ok(sum)
+    };
+    if digest(&data).is_ok_and(|sum| sum.matches(&stamp)) {
+        fs::create_dir_all(&out)?;
+        for file in files(&data)? {
+            fs::copy(&file, out.join(file.file_name().unwrap()))?;
+        }
+        return Ok(vec![]);
+    }
+    let log = run_command(cmd)?;
+    if !["code.hex", "code-loop.hex", "code.obj", "code-loop.obj"]
+        .iter()
+        .any(|name| out.join(name).is_file())
+    {
+        return Ok(log);
+    }
+    fs::create_dir_all(parent)?;
+    let tmp = tempfile::tempdir_in(parent)?;
+    let dir = tmp.path().join("data");
+    fs::create_dir(&dir)?;
+    for file in files(&out)? {
+        fs::copy(&file, dir.join(file.file_name().unwrap()))?;
+    }
+    digest(&dir)?.save(&tmp.path().join("digest"))?;
+    // Concurrent publishers have the same key. A damaged entry can be
+    // replaced without touching the live output directory.
+    if root.exists() {
+        let old = tempfile::tempdir_in(parent)?;
+        fs::rename(&root, old.path().join("old"))?;
+    }
+    fs::rename(tmp.path(), root)?;
+    Ok(log)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fingerprints_cover_names_bytes_options_and_missing_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("out");
+        fs::create_dir(&dir).unwrap();
+        let stamp = tmp.path().join("stamp");
+        let key = |option: &[u8]| {
+            let mut k = Key::default();
+            k.add(option);
+            k.directory(&dir).unwrap();
+            k
+        };
+        let file = dir.join("data");
+        fs::write(&file, b"abcd").unwrap();
+        key(b"fast").save(&stamp).unwrap();
+        assert!(key(b"fast").matches(&stamp));
+        assert!(!key(b"full").matches(&stamp));
+        fs::write(&file, b"abce").unwrap();
+        assert!(!key(b"fast").matches(&stamp));
+        fs::write(&file, b"abcd").unwrap();
+        fs::rename(&file, dir.join("other")).unwrap();
+        assert!(!key(b"fast").matches(&stamp));
+        fs::remove_file(dir.join("other")).unwrap();
+        assert!(!key(b"fast").matches(&stamp));
+    }
+
+    #[test]
+    fn scheduling_preserves_tie_order_and_limits_workers() {
+        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+        let active = AtomicUsize::new(0);
+        let peak = AtomicUsize::new(0);
+        let result = parallel(2, (0..8).collect(), |i| {
+            peak.fetch_max(active.fetch_add(1, SeqCst) + 1, SeqCst);
+            std::thread::sleep(std::time::Duration::from_millis(8 - i));
+            active.fetch_sub(1, SeqCst);
+            i
+        });
+        assert_eq!(result, (0..8).collect::<Vec<_>>());
+        assert!(peak.load(SeqCst) <= 2);
+    }
+}

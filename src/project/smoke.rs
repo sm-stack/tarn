@@ -2562,7 +2562,12 @@ fn highlevel_frontend() {
         let dir = root.join(subdir);
         adder(&dir, &["check"], true);
         adder(&dir, &["test"], true);
-        let build = adder(&dir, &["build"], true);
+        // These assertions inspect fresh trial diagnostics on repeated runs too.
+        let build = if subdir == "baby" {
+            adder(&dir, &["build", "--no-cache"], true)
+        } else {
+            adder(&dir, &["build"], true)
+        };
         if subdir == "baby" {
             // Arbitrary calldata has no field or scalar range guarantees.
             assert!(build.contains("no applicable library equations"), "{build}");
@@ -2598,7 +2603,12 @@ fn highlevel_types() {
         let dir = root.join(name);
         adder(&dir, &["check"], true);
         adder(&dir, &["test"], true);
-        let build = adder(&dir, &["build"], true);
+        // These assertions inspect fresh trial diagnostics on repeated runs too.
+        let build = if matches!(name, "fast" | "guarded" | "missing") {
+            adder(&dir, &["build", "--no-cache"], true)
+        } else {
+            adder(&dir, &["build"], true)
+        };
         let profile = adder(&dir, &["profile"], true);
         adder(&dir, &["verify"], true);
         let audit = adder(&dir, &["audit"], true);
@@ -2623,5 +2633,117 @@ fn highlevel_types() {
             }
             _ => (),
         }
+    }
+}
+
+#[test]
+#[ignore = "requires Lake and the pinned Lean toolchain"]
+fn cached_build_and_proof_replay() {
+    let _guard = LAKE.lock().unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    fs::create_dir(dir.join("src")).unwrap();
+    let source = dir.join("src/Main.lean");
+    fs::write(&source, ARRAY).unwrap();
+    let config = dir.join("Adder.toml");
+    let manifest = format!(
+        "name = \"array\"\nentry = \"add\"\nadder_path = \"{}\"\nproof_split_segments = 1\n",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    fs::write(&config, &manifest).unwrap();
+    let build = || adder(dir, &["build", "--fast", "-j", "2"], true).contains("cache hit");
+    assert!(!build());
+    let clock = std::time::Instant::now();
+    assert!(build());
+    assert!(clock.elapsed().as_secs_f64() < 2.0);
+    fs::write(&source, format!("{ARRAY}\n-- changed source\n")).unwrap();
+    assert!(!build());
+    fs::write(&config, format!("{manifest}optimizer_runs = 42\n")).unwrap();
+    assert!(!build());
+    assert!(!adder(dir, &["build", "--fast", "--runs", "43"], true).contains("cache hit"));
+    let work = dir.join(".adder");
+    let runtime = work.join("out/array.hex");
+    let bytes = fs::read_to_string(&runtime).unwrap();
+    fs::write(&runtime, "00").unwrap();
+    assert!(!build());
+    assert_eq!(fs::read_to_string(&runtime).unwrap(), bytes);
+    let verify = || adder(dir, &["verify", "-j", "2"], true).contains("generation cache hit");
+    assert!(!verify());
+    let manifest = work.join("Artifact.modules");
+    let modules = fs::read_to_string(&manifest).unwrap();
+    assert!(modules.lines().count() > 1);
+    let first = modules.lines().next().unwrap();
+    let part = work.join(format!("{first}.lean"));
+    let data = fs::read_to_string(&part).unwrap();
+    assert!(data.contains("noncomputable def tableT"));
+    let c = fs::read_to_string(work.join(format!(".lake/build/ir/{first}.c"))).unwrap();
+    assert!(!c.contains("Artifact_tableT") && c.len() < 16384);
+    let modified = || fs::metadata(&part).unwrap().modified().unwrap();
+    let before = modified();
+    assert!(verify());
+    fs::write(work.join("out/extra"), "invalidate").unwrap();
+    assert!(!verify());
+    assert_eq!(before, modified());
+    fs::write(&part, "-- damaged").unwrap();
+    fs::write(&manifest, "Artifact\n").unwrap();
+    let stale = work.join("ArtifactPart999.lean");
+    fs::write(&stale, "").unwrap();
+    assert!(!verify());
+    assert_eq!(fs::read_to_string(&part).unwrap(), data);
+    assert_eq!(fs::read_to_string(&manifest).unwrap(), modules);
+    assert!(!stale.exists());
+    let audit = adder(dir, &["audit", "-j", "2"], true);
+    assert!(audit.contains("generation cache hit") && audit.contains("kernel replay passed"));
+    for code in [
+        bytes[..bytes.len() - 2].to_string(),
+        format!("fe{}", &bytes[2..]),
+    ] {
+        assert!(
+            adder(dir, &["audit", &format!("0x{code}"), "-j", "2"], false)
+                .contains("runtime mismatch")
+        );
+    }
+}
+
+#[test]
+#[ignore = "requires Lake and the pinned Lean toolchain"]
+fn proof_shards_are_siblings() {
+    let _guard = LAKE.lock().unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    adder(dir, &["init", "dag"], true);
+    let root = dir.join("dag");
+    adder(&root, &["build", "--fast"], true);
+    let work = root.join(".adder");
+    fs::write(
+        work.join("Split.lean"),
+        r#"import Adder.GenArr
+open Adder.Kernel
+#eval do
+  let header := Gen.header ⟨"", [], "Probe"⟩ []
+  let data := "noncomputable def w : Nat := 1\n\n"
+  let checks := String.join ((List.range 12).map fun i =>
+    s!"theorem seg{i} : w = 1 := by decide +kernel\n\n")
+  GenArr.writeModules "Probe" (header ++ data ++ checks ++ "end\n\nend Probe\n") 128
+"#,
+    )
+    .unwrap();
+    for args in [
+        vec!["build", "+Adder.GenArr"],
+        vec!["env", "lean", "Split.lean"],
+    ] {
+        assert!(Command::new("lake")
+            .args(args)
+            .current_dir(&work)
+            .status()
+            .unwrap()
+            .success());
+    }
+    let read = |name| fs::read_to_string(work.join(format!("{name}.lean"))).unwrap();
+    let join = read("Probe");
+    assert!(join.contains("import ProbePart1\nimport ProbePart2"));
+    for name in ["ProbePart1", "ProbePart2"] {
+        assert!(read(name).contains("import ProbePart0\n"));
+        assert!(!read(name).contains("import ProbePart1\n"));
     }
 }
