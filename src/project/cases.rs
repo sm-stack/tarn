@@ -61,7 +61,7 @@ impl Case {
             self.args.len(),
         ))
     }
-    fn input(&self, code: &[u8]) -> Result<(evmrun::World, Vec<u8>)> {
+    pub(super) fn input(&self, code: &[u8]) -> Result<(evmrun::World, Vec<u8>)> {
         let mut data = bytes(self.selector.as_deref().unwrap_or_default())?;
         if self.selector.is_some() && data.len() != 4 {
             return Err("expected a four-byte selector".into());
@@ -78,7 +78,7 @@ impl Case {
         Ok((world, data))
     }
 
-    fn expect(&self, out: &evmrun::Outcome) -> Result<()> {
+    pub(super) fn expect(&self, out: &evmrun::Outcome) -> Result<()> {
         let (revert, expected) = match (&self.returns, &self.revert) {
             (Some(xs), None) => (false, words(xs)?),
             (None, Some(s)) => (true, bytes(s)?),

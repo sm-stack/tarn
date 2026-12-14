@@ -210,7 +210,7 @@ pub(super) fn sample(path: &Path, code: &[u8], cases: &[Case], limit: usize) -> 
 
 impl Project {
     pub(super) fn profile(&self, runs: u64) -> Result<()> {
-        if self.test.is_empty() {
+        if self.test.is_empty() && !Path::new("out/bundle.json").exists() {
             return Err("add a [[test]] case to Adder.toml".into());
         }
         let base = Path::new("out").join(&self.name);
@@ -234,19 +234,28 @@ impl Project {
             code.len(),
             CODE_LIMIT - code.len()
         );
+        let bundle = split::Bundle::load("out", &code)?;
         let mut total = 0;
         let model = fs::read_to_string(base.with_extension("gas")).unwrap_or_default();
         let plan = fs::read_to_string(base.with_extension("plan")).unwrap_or_default();
         let placement = fs::read_to_string(base.with_extension("frames"))?;
-        budget(code.len(), &spans, &plan, &placement);
         let sites = metadata(&spans, "turn");
-        let mut loops = loops(&plan, &model);
+        let mut loops = if let Some(b) = &bundle {
+            b.profile_deployment()?;
+            // The model's turn PCs belong to the original uncut layout.
+            vec![]
+        } else {
+            budget(code.len(), &spans, &plan, &placement);
+            loops(&plan, &model)
+        };
         let mut groups = [0u64; 6];
         let mut ops = BTreeMap::<&str, (u64, u64)>::new();
         for case in &self.test {
-            let (out, trace) = case
-                .profile(&code, &spans)
-                .map_err(|e| format!("{} — {e}", case.name))?;
+            let (out, trace) = match &bundle {
+                Some(b) => b.run(case)?,
+                None => case.profile(&code, &spans)
+                    .map_err(|e| format!("{} — {e}", case.name))?,
+            };
             println!(
                 "  {} · {} gas ({}){}",
                 case.name,
@@ -254,6 +263,9 @@ impl Project {
                 if out.reverted { "revert" } else { "return" },
                 cases::cause(&out, &spans)
             );
+            if let Some(b) = &bundle {
+                b.profile_calls(&trace);
+            }
             total += out.gas;
             for (_, pc, measured) in &mut loops {
                 measured.measure(*pc, &trace.steps);

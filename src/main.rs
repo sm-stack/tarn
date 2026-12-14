@@ -986,6 +986,10 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
             }
         }
         let code = built.linked();
+        if share.save_cost && (!built.calls.is_empty() || built.code.len() < code.len()) {
+            let reloc = serde_json::to_vec(&(built.code.len(), &built.jumps, &built.calls, &built.refs)).unwrap();
+            std::fs::write(format!("{outdir}/{name}.reloc"), reloc).expect("write");
+        }
         if opt.hot && code.len() > adder::pack::CODE_LIMIT {
             eprintln!("hot layout exceeds EIP-170 ({} bytes)", code.len());
             std::process::exit(1);
@@ -1288,7 +1292,7 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     let count = |i: usize| args[i].parse::<usize>().expect("count");
     match args.get(1).map(String::as_str) {
-        Some("doctor" | "audit" | "init" | "build" | "test" | "profile" | "verify" | "export" | "--help" | "-h") => project::run(&args[1..]),
+        Some("deploy" | "doctor" | "audit" | "init" | "build" | "test" | "profile" | "verify" | "export" | "--help" | "-h") => project::run(&args[1..]),
         Some("__candidate") if args.len() >= 4 => lean(&args[2], &args[3], "code", &options(&args[4..]), Copies { save_cost: true, ..sharing(&args[4..]) }, None, "called", &[], None),
         Some("cascade-plan") => {
             let plan = std::fs::read_to_string(&args[2]).expect("read plan");

@@ -241,6 +241,8 @@ def Precompile.ofAddr : Nat → Option Precompile
 structure Chain where
   hash : List Nat → Nat
   precompile : Precompile → List Nat → Option (List Nat) := fun _ _ => none
+  /-- Stateless satellite runtimes. Unknown addresses have no code. -/
+  codeAt : Nat → List Nat := fun _ => []
 
 /-- Big-endian bytes as a number. -/
 def beNat : List Nat → Nat → Nat

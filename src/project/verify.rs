@@ -29,7 +29,8 @@ impl Project {
         } else {
             0
         };
-        let split = segments >= threshold || len >= 4096;
+        let bundle = split::Bundle::load("out", &code)?;
+        let split = bundle.is_some() || segments >= threshold || len >= 4096;
         let (generator, mode, files) = match (has("wit"), has("plan"), has("low")) {
             (true, false, false) => ("Adder.Gen", "artifact", "hex ir facts wit"),
             (false, true, false) => ("Adder.Gen", "structured", "hex ir facts plan"),
@@ -46,7 +47,9 @@ impl Project {
             .map(|ext| format!("\"{base}.{ext}\""))
             .collect::<Vec<_>>()
             .join(", ");
-        let lib = if has("low") || split {
+        let lib = if bundle.is_some() {
+            "Adder.GenBundle"
+        } else if has("low") || split {
             "Adder.GenArr"
         } else {
             "Adder.Gen"
@@ -78,6 +81,12 @@ impl Project {
             .replace("@OUTPUT@", output)
             .replace("@SPLIT@", &post)
             .replace("@INPUTS@", &inputs);
+        let gen = if let Some(b) = &bundle {
+            let header = gen.split_once("#eval do").unwrap().0;
+            format!("{header}#eval Adder.Kernel.Gen.bundle {entry}.kernel \"{entry}.kernel\" \"{base}\" {} {limit}\n", b.lean())
+        } else {
+            gen
+        };
         write_changed("Gen.lean", &gen)?;
         lake(&["build", &format!("+{lib}")])?;
         lake(&["env", "lean", "Gen.lean"])?;
@@ -98,6 +107,7 @@ impl Project {
         };
         let lemma = if has("wit") { "returns" } else { link };
         let hex = evmrun::to_hex(&code);
+        let (pins, instance) = bundle.as_ref().map(split::Bundle::pins).unwrap_or_default();
         let statements = format!(
             r#"import Artifact
 
@@ -110,8 +120,8 @@ set_option maxHeartbeats 4000000
 
 @[irreducible] def code : List Nat := Adder.bytesOf {len} 0x{hex}
 
-theorem bytecode (cd : Adder.Call) : Adder.{claim} cd code {value} := by
-  have h : Adder.{claim} cd Artifact.code ({entry}.kernel.{meaning} cd) := Artifact.{lemma} cd
+theorem bytecode (cd : Adder.Call){pins} : Adder.{claim} cd code {value} := by
+{instance}  have h : Adder.{claim} cd Artifact.code ({entry}.kernel.{meaning} cd) := Artifact.{lemma} cd
   have same : Artifact.code = code := by
     unfold Artifact.code code
     rfl
@@ -140,6 +150,9 @@ end Verified
         }
         write_changed("Statements.lean", &statements)?;
         lake(&["build", "+Statements"])?;
+        if split::Bundle::load("out", &code)? != bundle {
+            return Err("bundle changed during verification".into());
+        }
         if bytes(fs::read_to_string(format!("{base}.hex"))?.trim())? != code {
             return Err("runtime changed during verification".into());
         }
@@ -159,6 +172,9 @@ end Verified
             {
                 lake(&["env", "leanchecker", target])?;
             }
+            if split::Bundle::load("out", &code)? != bundle {
+                return Err("bundle changed during verification".into());
+            }
             if bytes(fs::read_to_string(format!("{base}.hex"))?.trim())? != code {
                 return Err("runtime changed during audit".into());
             }
@@ -167,8 +183,12 @@ end Verified
             }
             return Ok(code);
         }
-        println!("Verified {} · {generator} ({mode})", self.name);
-        println!("  ∀ cd, Adder.{claim} cd Verified.code {value}");
+        if bundle.is_some() {
+            println!("Verified {} · Adder.GenBundle (compositional)", self.name);
+        } else {
+            println!("Verified {} · {generator} ({mode})", self.name);
+        }
+        println!("  ∀ cd{pins}, Adder.{claim} cd Verified.code {value}");
         println!("  Axioms [propext, Quot.sound] · 2 tamper checks passed");
         println!("  Runtime SHA-256 {:x}", Sha256::digest(&code));
         println!("  .adder/Statements.lean");

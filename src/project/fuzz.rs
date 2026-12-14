@@ -148,7 +148,10 @@ impl Project {
             &include_str!("Fuzz.lean").replace("@ENTRY@", &self.lean_entry("Export")?),
         )?;
         let mut seed = SEED;
-        let world = evmrun::World::new(code);
+        let mut world = evmrun::World::new(code);
+        if let Some(bundle) = split::Bundle::load("test", code)? {
+            bundle.install(&mut world)?;
+        }
         let mut gas = [vec![], vec![]];
         let mut start = 0;
         while start < n {

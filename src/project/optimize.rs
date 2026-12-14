@@ -195,6 +195,7 @@ impl Project {
         let measured = !fast && !self.test.is_empty();
         let mut measured_count = 0;
         let mut rejected = None;
+        let mut oversized = None;
         let mut failure = String::new();
         let mut failed_module = "Export";
         while let Some((module, plan)) = forms.pop() {
@@ -370,6 +371,11 @@ impl Project {
                         emitted = true;
                         let mut candidate = Candidate::read(path, runs, &plan)?;
                         let limit = if mode == 0 { CODE_LIMIT } else { INLINE_LIMIT };
+                        if self.build.exceeds(&candidate.path, &candidate.code)? {
+                            oversized = Some(candidate.code.len());
+                            dev_built |= dev;
+                            continue;
+                        }
                         if !(1..=limit).contains(&candidate.code.len()) {
                             failed_module = module;
                             failure =
@@ -461,6 +467,34 @@ impl Project {
             }
         }
         let cascade_path = cascade.as_ref().map(|c| c.path.clone());
+        if best.is_none() && cascade.is_none() && rejected.is_none() {
+            if let Some(size) = oversized {
+                self.build.allow_split(size)?;
+                let out = tmp.path().join("frames");
+                // Keep source frame numbers and use the stack-only convention
+                // at every boundary. The regular search can inline both.
+                run_command(
+                    Command::new(env::current_exe()?)
+                        .arg("__candidate")
+                        .arg("Export.graph")
+                        .arg(&out)
+                        .args(DEV[1].split_whitespace())
+                        .args(["--simplify", "0", "--land", "0"]),
+                )?;
+                let mut candidate = Candidate::read(out.join("code"), runs, "")?;
+                if self.build.exceeds(&candidate.path, &candidate.code)? {
+                    let bundle = split::partition(&candidate.path, &candidate.code, self, &names)?;
+                    candidate.publish(dir, &self.name)?;
+                    return bundle.publish(self, dir);
+                }
+                // Disabling inlining can itself bring the frame layout under budget.
+                if measured {
+                    candidate.measure(&self.test)?;
+                    measured_count += 1;
+                }
+                best = Some(candidate);
+            }
+        }
         let best = winner(best, cascade, measured).ok_or_else(|| {
             if let Some(e) = rejected {
                 return format!("no candidate passed the configured tests\n{e}");
@@ -478,6 +512,7 @@ impl Project {
         };
         let signatures = self.abi(module)?;
         best.publish(dir, &self.name)?;
+        split::clear(dir, &self.name)?;
         if dir == "out" {
             let sol = Path::new(dir).join(&self.name).with_extension("sol");
             if sol.exists() {

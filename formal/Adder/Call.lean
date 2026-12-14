@@ -100,7 +100,7 @@ theorem execI_under (cd : Call) (code : List Nat) (i : Instr) (nxt : Nat) (m m' 
       · cases h
       split at h
       · split at h <;> cases h <;> simp_all
-      · cases h
+      · split at h <;> cases h
     · cases h
   case dup j =>
     simp only [execI, Machine.under] at h ⊢
@@ -138,13 +138,20 @@ theorem step_under (cd : Call) (code : List Nat) (m m' : Machine) (below : List 
     exact execI_under cd code i _ m m' below h
   · cases h
 
+theorem Through.under {cd code m n} (h : Through cd code m n) (below : List Nat) :
+    Through cd code (m.under below) (n.under below) := by
+  intro rest out
+  simpa [Machine.under] using h (below ++ rest) out
+
 theorem back_under {cd : Call} {code : List Nat} {Q : Machine → Prop} (hQ : Back cd code Q) (below : List Nat) :
     Back cd code (fun m => Q (m.under below)) :=
-  fun m m' h q => hQ _ _ (step_under cd code m m' below h) q
+  ⟨fun m m' h q => hQ _ _ (step_under cd code m m' below h) q,
+   fun _ _ h q => hQ.through _ _ (h.under below) q⟩
 
 theorem backIn_under {cd : Call} {code : List Nat} {R : Region} {Q : Machine → Prop} (hQ : BackIn cd code R Q)
     (below : List Nat) : BackIn cd code R (fun m => Q (m.under below)) :=
-  fun m m' h hk q => hQ _ _ (step_under cd code m m' below h) hk q
+  ⟨fun m m' h hk q => hQ _ _ (step_under cd code m m' below h) hk q,
+   fun _ _ h hk q => hQ.through _ _ (h.under below) hk q⟩
 
 /-! ### A parameter the body does not read -/
 

@@ -3933,13 +3933,15 @@ fn emit_whole(low: &Lowered, places: &Places, opt: &Options, base: usize) -> Res
             main.code[start + at] = (target >> 8) as u8;
             main.code[start + at + 1] = target as u8;
         }
+        // Retain relocation sites when the finished layout is partitioned.
+        main.jumps.extend(function.built.jumps.iter().map(|at| start + at));
         main.calls.extend(function.built.calls.iter().map(|&(at, called)| (start + at, called)));
         main.loops_at.extend(function.built.loops_at.iter().map(|&(at, gas)| (start + at, gas)));
         main.marks.extend(function.built.marks.iter().map(|(at, mark)| (start + at, mark.moved(start))));
         main.refs.extend(function.built.refs.iter().map(|&(at, offset)| (start + at, main.data.len() + offset)));
         main.data.extend(&function.built.data);
     }
-    for (at, number) in std::mem::take(&mut main.calls) {
+    for &(at, number) in &main.calls {
         let entry = entries[&number];
         main.code[at] = (entry >> 8) as u8;
         main.code[at + 1] = entry as u8;

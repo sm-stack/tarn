@@ -7,6 +7,7 @@ mod fuzz;
 mod optimize;
 mod profile;
 mod spans;
+mod split;
 mod verify;
 
 use adder::pack::CODE_LIMIT;
@@ -20,7 +21,8 @@ use std::{
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
-const HELP: &str = "Usage: adder init <dir> | build [--fast] [--runs N] | test [--fuzz N] | profile | verify | export --sol | audit [file|0xHEX] | doctor
+const HELP: &str = "Usage: adder init <dir> | build [--fast] [--runs N] | test [--fuzz N] | profile | deploy [--rpc-url URL --broadcast] | verify | export --sol | audit [file|0xHEX] | doctor
+  deploy   Verify and run the CREATE2 deployment script in Forge (local simulation)
   doctor   Check tools, pinned Lean version and Adder library
   audit    Recheck the proof and compare deployed runtime bytes with Verified.code
   init     Create Adder.toml and src/Main.lean
@@ -45,6 +47,8 @@ struct Project {
     optimizer_runs: Option<u64>,
     #[serde(default)]
     bounded_layout: bool,
+    #[serde(default)]
+    build: split::Settings,
     proof_split_segments: Option<usize>,
     #[serde(default)]
     test: Vec<Case>,
@@ -154,7 +158,12 @@ fn lake(args: &[&str]) -> Result<()> {
 
 impl Project {
     fn open() -> Result<Self> {
-        let config = fs::read_to_string("Adder.toml").map_err(|e| {
+        let config = fs::read_to_string(if Path::new("Adder.toml").exists() {
+            "Adder.toml"
+        } else {
+            "adder.toml"
+        })
+        .map_err(|e| {
             format!("cannot read Adder.toml ({e}). Run adder init <dir> to start a project")
         })?;
         let p: Self = toml::from_str(&config)?;
@@ -178,6 +187,7 @@ impl Project {
         if p.proof_split_segments == Some(0) {
             return Err("proof_split_segments must be positive".into());
         }
+        p.build.validate()?;
         p.configure_library()?;
         Ok(p)
     }
@@ -352,6 +362,16 @@ fn execute(args: &[String]) -> Result<()> {
         }
         rest = &[];
     }
+    if cmd == "deploy" && !rest.is_empty() {
+        let [flag, url, broadcast] = rest else {
+            return Err(HELP.into());
+        };
+        if flag != "--rpc-url" || broadcast != "--broadcast" {
+            return Err(HELP.into());
+        }
+        let p = Project::open()?;
+        return p.deploy(p.optimizer_runs.unwrap_or(200), Some(url));
+    }
     if cmd == "init" || !rest.is_empty() {
         return Err(HELP.into());
     }
@@ -368,9 +388,14 @@ fn execute(args: &[String]) -> Result<()> {
                 return Err("add a [[test]] case to Adder.toml".into());
             }
             println!("Running {} tests in revm (execution gas)", p.test.len());
+            let bundle = split::Bundle::load("test", &code)?;
             let mut failed = 0;
             for case in &p.test {
-                if let Err(e) = case.check(&code, &spans) {
+                let result = match &bundle {
+                    Some(b) => b.run(case).map(drop),
+                    None => case.check(&code, &spans),
+                };
+                if let Err(e) = result {
                     failed += 1;
                     eprintln!("  FAIL  {} — {e}", case.name);
                 }
@@ -384,6 +409,7 @@ fn execute(args: &[String]) -> Result<()> {
             }
         }
         "profile" => p.profile(runs)?,
+        "deploy" => p.deploy(runs, None)?,
         "verify" => {
             p.verify(runs)?;
         }

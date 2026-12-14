@@ -65,7 +65,7 @@ pub struct Profile {
 #[derive(Default)]
 struct Tracer {
     gas: Option<GasInspector>,
-    forwarded: Option<u64>,
+    forwarded: Vec<(Address, usize, usize, u64)>,
     opcode: u8,
     pc: usize,
     profile: Profile,
@@ -73,22 +73,25 @@ struct Tracer {
 
 impl<CTX> Inspector<CTX, EthInterpreter> for Tracer {
     fn step(&mut self, interp: &mut Interpreter<EthInterpreter>, _: &mut CTX) {
-        // step_end sees the debit before a precompile refunds unused
-        // forwarded gas. With no intervening EVM frame, the next step
-        // is the caller's continuation. Charge its actual balance delta.
-        if let Some(before) = self.forwarded.take() {
-            if interp.bytecode.pc() == self.pc + 1 {
-                if let Some((_, 0xfa, cost)) = self.profile.steps.last_mut() {
-                    let net = before.saturating_sub(interp.gas.remaining());
-                    let total = &mut self.profile.ops.get_mut("STATICCALL").unwrap().0;
-                    *total = *total - *cost + net;
-                    *cost = net;
-                }
+        // STATICCALL debits forwarded gas before returning unused gas.
+        // At the caller's continuation, exclude separately traced child
+        // steps from the balance delta. Precompiles have no child steps.
+        let caller = interp.input.target_address;
+        let pc = interp.bytecode.pc();
+        if let Some(&(target, resume, index, before)) = self.forwarded.last() {
+            if target == caller && pc == resume {
+                self.forwarded.pop();
+                let child: u64 = self.profile.steps[index + 1..].iter().map(|s| s.2).sum();
+                let net = before.saturating_sub(interp.gas.remaining()).saturating_sub(child);
+                let cost = &mut self.profile.steps[index].2;
+                let total = &mut self.profile.ops.get_mut("STATICCALL").unwrap().0;
+                *total = *total - *cost + net;
+                *cost = net;
             }
         }
         self.opcode = interp.bytecode.opcode();
         if self.opcode == 0xfa {
-            self.forwarded = Some(interp.gas.remaining());
+            self.forwarded.push((caller, pc + 1, self.profile.steps.len(), interp.gas.remaining()));
         }
         self.pc = interp.bytecode.pc();
         self.gas.get_or_insert_with(GasInspector::new).step(&interp.gas);
@@ -298,6 +301,15 @@ mod tests {
 
         assert_eq!(outcome.error.as_deref(), Some("execution reverted"));
         assert_eq!(outcome.gas, 4);
+    }
+
+    #[test]
+    fn satellite_profile_excludes_child_execution_and_refunded_gas() {
+        let mut world = World::new(&from_hex("5f5f5f5f610b0b5afa00"));
+        world.deploy(address!("0x0000000000000000000000000000000000000b0b"), &from_hex(RETURN_42));
+        let (out, trace) = world.profile(&[]);
+        assert_eq!(trace.ops["STATICCALL"], (2600, 1));
+        assert_eq!(out.gas, trace.steps.iter().map(|s| s.2).sum::<u64>());
     }
 
     #[test]

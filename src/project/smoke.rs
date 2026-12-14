@@ -482,6 +482,7 @@ revert = ""
         let profile = run(&["profile"]);
         let proof = run(&["verify"]);
         assert!(proof.contains("Adder.Outcome.of (contract.entry cd)"));
+        assert!(!dir.join(".adder/out/bundle.json").exists());
         if name == "routes" {
             assert!(
                 log.contains("revert 0x5aed9cff at src/Main.lean:6"),
@@ -585,10 +586,149 @@ def verify (cd : Call) (pk msg sig : BytesSlice) : May Word := do
     }
 }
 
+// Hundreds of distinct PUSH32 constants keep the unsplit layout above
+// EIP-170 even with the optimizer enabled. The hot loop is in the ABI entry.
+fn auto_partition(root: &Path) {
+    adder(root, &["init", "large"], true);
+    let dir = root.join("large");
+    let mut source = String::from(
+        r#"import Adder.Prelude
+open Adder.Prelude
+set_option maxHeartbeats 10000000
+set_option maxRecDepth 65536
+@[plain_fn] def hot (x i : Word) := x * 5 + i
+"#,
+    );
+    for i in 0..12 {
+        source.push_str(&format!("@[plain_fn] def cold{i} (x : Word) : Word :=\n"));
+        for j in 0..58 {
+            source.push_str(&format!("  let x := (x * 3) ^^^ 0x4{:063x}\n", i * 58 + j));
+        }
+        source.push_str("  x\n");
+    }
+    source.push_str(
+        r#"@[abi "add(uint256 a, uint256 b)(uint256 result)"]
+def add (a b : Word) : May Word := do
+  let mut x := a
+  for i in [0:b] do
+    x := hot x i
+"#,
+    );
+    for i in 0..12 {
+        source.push_str(&format!("  x := cold{i} x\n"));
+    }
+    source.push_str("  return x\n");
+    fs::write(dir.join("src/Main.lean"), source).unwrap();
+    let expected = "0xd30cf879ffe269e5da4066f30c335d1d3ca4a2e8b8161549a78574bffef47246";
+    let manifest = dir.join("Adder.toml");
+    let mut text = fs::read_to_string(&manifest).unwrap();
+    text.truncate(text.find("[[test]]").unwrap());
+    text.push_str(&format!(
+        r#"max_heartbeats = 12000000
+kernel_seconds = 120
+[build]
+split = "auto"
+max_module_bytes = 10500
+[[test]]
+name = "eight"
+selector = "771602f7"
+args = [2, 8]
+returns = ["{expected}"]
+"#
+    ));
+    // Exercise the EIP-170 trigger without a custom byte cap first.
+    let default = text.replace("max_module_bytes = 10500\n", "");
+    fs::write(&manifest, default.replace("\"auto\"", "\"never\"")).unwrap();
+    assert!(adder(&dir, &["build", "--fast"], false).contains("EIP-170"));
+    fs::write(&manifest, default).unwrap();
+    assert!(adder(&dir, &["build", "--fast"], true).contains("sat_0"));
+    // Force two independent satellite proof chains in the same project.
+    fs::write(&manifest, text).unwrap();
+    let build = adder(&dir, &["build"], true);
+    assert!(build.contains("PGO"));
+    let work = dir.join(".adder");
+    let out = work.join("out");
+    let bundle: serde_json::Value =
+        serde_json::from_slice(&fs::read(out.join("bundle.json")).unwrap()).unwrap();
+    assert!(bundle["monolithic_bytes"].as_u64().unwrap() > 24576);
+    let sats = bundle["satellites"].as_array().unwrap();
+    assert!(sats.len() >= 2);
+    assert!(bundle["main"]["functions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|f| f == "hot"));
+    for module in sats.iter().chain([&bundle["main"]]) {
+        assert!(module["bytes"].as_u64().unwrap() <= 10500);
+    }
+    let profile = adder(&dir, &["profile"], true);
+    assert!(profile.contains("STATICCALLs"));
+    let verify = adder(&dir, &["verify"], true);
+    assert!(verify.contains("codeAt") && verify.contains("Adder.Outcome.of (add.entry cd)"));
+    assert!(adder(&dir, &["audit"], true).contains("kernel replay passed"));
+    let sat = out.join("sat_0.hex");
+    let original = fs::read_to_string(&sat).unwrap();
+    fs::write(&sat, format!("fe{}", &original[2..])).unwrap();
+    assert!(adder(&dir, &["audit"], false).contains("satellite code hash changed"));
+    fs::write(sat, original).unwrap();
+
+    // Run the original Lean function and the generated deployment script
+    // independently, comparing each to the manifest answer.
+    fs::write(
+        work.join("Compare.lean"),
+        format!(
+            r#"import Export
+#eval show IO Unit from do
+  match add 2 8 with
+  | .ok w => unless w == {expected} do throw (IO.userError "wrong result")
+  | .error _ => throw (IO.userError "reverted")
+"#
+        ),
+    )
+    .unwrap();
+    assert!(Command::new("lake")
+        .args(["env", "lean", "Compare.lean"])
+        .current_dir(&work)
+        .status()
+        .unwrap()
+        .success());
+    fs::create_dir_all(work.join("test")).unwrap();
+    fs::write(
+        work.join("test/Bundle.t.sol"),
+        format!(
+            r#"// SPDX-License-Identifier: UNLICENSED
+pragma solidity ^0.8.20;
+import "../out/Deploy.s.sol";
+interface IEntry {{ function add(uint256, uint256) external view returns (uint256); }}
+contract BundleTest {{
+    function testBundle() external {{
+        address main = new Deploy().run();
+        require(IEntry(main).add(2, 8) == {expected});
+    }}
+}}
+"#
+        ),
+    )
+    .unwrap();
+    let result = Command::new("forge")
+        .args(["test", "--root", "."])
+        .current_dir(&work)
+        .output()
+        .unwrap();
+    let log = String::from_utf8_lossy(&result.stdout);
+    assert!(
+        result.status.success() && log.contains("testBundle()"),
+        "{log}\n{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    print!("{log}");
+}
+
 #[test]
 #[ignore = "requires Lake, the pinned Lean toolchain, and Forge"]
 fn projects() {
     let temp = tempfile::tempdir().unwrap();
+    auto_partition(temp.path());
     typed_projects(temp.path());
     for (name, source, proof) in [
         ("dynamic", DYNAMIC, "low"),
@@ -979,6 +1119,7 @@ returns = [7]
         }
         if name == "starter" {
             run(&["export", "--sol"]);
+            assert!(!dir.join(".adder/out/bundle.json").exists());
             forge_starter(&dir);
             let mut flipped = evmrun::from_hex(&runtime);
             flipped[1] ^= 1;

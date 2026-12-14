@@ -105,6 +105,20 @@ structure Ctx where
   /-- Positions of the kernel's outputs. -/
   outs : List Nat
 
+/-- The dense protocol uses one word for the function ID followed by input
+    words. Bind the actual call site to the independently proved endpoint. -/
+structure Satellite where
+  addr : Nat
+  code : List Nat
+  id : Nat
+  inputs : Nat
+  outputs : Nat
+  deriving DecidableEq
+
+def satelliteOk (expected actual : Satellite) : Bool :=
+  decide (expected = actual) && !actual.code.isEmpty && (Precompile.ofAddr actual.addr).isNone &&
+  decide (256 ≤ actual.addr ∧ actual.addr < 2^160 ∧ actual.id < W)
+
 def Ctx.node (c : Ctx) (r : Nat) : Option Node :=
   if r < c.nodes then c.graph.get r else none
 

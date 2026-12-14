@@ -1,0 +1,1119 @@
+//! Partition linked scalar frames. All addresses and continuations come from
+//! backend relocation records, never a search for PUSH patterns in bytecode.
+use super::*;
+use adder::pack::init_code;
+use evmrun::{create2_address, keccak, to_hex, PROXY};
+use serde::Serialize;
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Default, Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+enum Mode {
+    #[default]
+    Auto,
+    Never,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Settings {
+    #[serde(default)]
+    split: Mode,
+    max_module_bytes: Option<usize>,
+    max_proof_weight: Option<usize>,
+}
+
+impl Settings {
+    pub fn validate(&self) -> Result<()> {
+        if self
+            .max_module_bytes
+            .is_some_and(|b| !(1..=CODE_LIMIT).contains(&b))
+            || self.max_proof_weight == Some(0)
+        {
+            return Err(
+                "max_module_bytes must be 1..24576 and max_proof_weight must be positive".into(),
+            );
+        }
+        Ok(())
+    }
+    pub fn exceeds(&self, path: &Path, code: &[u8]) -> Result<bool> {
+        if self.split == Mode::Never {
+            return Ok(code.len() > CODE_LIMIT);
+        }
+        // The implicit 22,500 B target applies only once a cut is needed.
+        if code.len() > self.max_module_bytes.unwrap_or(CODE_LIMIT) {
+            return Ok(true);
+        }
+        let Some(cap) = self.max_proof_weight else {
+            return Ok(false);
+        };
+        // The byte cap includes literal data, but the proof estimate
+        // must use the same instruction boundary as the frame planner.
+        let reloc = path.with_extension("reloc");
+        let end = if reloc.exists() {
+            serde_json::from_slice::<Relocations>(&fs::read(reloc)?)?.0
+        } else {
+            code.len()
+        };
+        Ok(weight(&code[..end]) > cap)
+    }
+    pub fn allow_split(&self, size: usize) -> Result<()> {
+        if self.split == Mode::Never {
+            return Err(format!(
+                "split = never: runtime {size} B exceeds EIP-170 ({CODE_LIMIT} B)"
+            )
+            .into());
+        }
+        Ok(())
+    }
+}
+
+// One unit per decoded instruction, independent of PUSH immediate width.
+fn weight(code: &[u8]) -> usize {
+    let (mut i, mut n) = (0, 0);
+    while i < code.len() {
+        let op = code[i];
+        i += 1 + if (0x60..=0x7f).contains(&op) {
+            usize::from(op - 0x5f)
+        } else {
+            0
+        };
+        n += 1;
+    }
+    n
+}
+
+#[derive(Default, Clone)]
+struct Frame {
+    name: String,
+    id: usize,
+    start: usize,
+    end: usize,
+    inputs: usize,
+    outputs: usize,
+    work: usize,
+    data: Vec<(usize, Vec<u8>)>,
+    plan: String,
+    local: bool,
+}
+impl Frame {
+    fn bytes(&self) -> usize {
+        self.end - self.start + self.data.iter().map(|(_, d)| d.len()).sum::<usize>()
+    }
+    fn wrapper(&self) -> usize {
+        25 + 4 * self.inputs + 5 * self.outputs
+    }
+    fn stub(&self) -> usize {
+        55 + 5 * (self.inputs + self.outputs)
+    }
+}
+#[derive(Clone)]
+struct Edge {
+    from: usize,
+    to: usize,
+    pc: usize,
+    calls: u64,
+}
+struct Graph {
+    nodes: Vec<Frame>,
+    edges: Vec<Edge>,
+    jumps: Vec<usize>,
+    limit: usize,
+    cap: usize,
+}
+
+fn normalize(mut p: Vec<usize>) -> Vec<usize> {
+    let mut ids = BTreeMap::new();
+    for x in &mut p {
+        let n = ids.len();
+        *x = *ids.entry(*x).or_insert(n);
+    }
+    p
+}
+fn merge(p: &[usize], a: usize, b: usize) -> Vec<usize> {
+    normalize(p.iter().map(|&x| if x == b { a } else { x }).collect())
+}
+
+impl Graph {
+    fn cost(&self, e: &Edge) -> u128 {
+        let f = &self.nodes[e.to];
+        u128::from(e.calls) * (100 + 3 * (f.inputs + f.outputs) as u128)
+    }
+    fn score(&self, p: &[usize]) -> (u128, usize) {
+        (
+            self.edges
+                .iter()
+                .filter(|e| p[e.from] != p[e.to])
+                .map(|e| self.cost(e))
+                .sum(),
+            *p.iter().max().unwrap(),
+        )
+    }
+    fn feasible(&self, p: &[usize]) -> bool {
+        self.excess(p) == Some((0, 0))
+    }
+
+    // Distinguish an illegal edge from a temporary capacity violation.
+    // Moving a small function home can save more than its body size in
+    // stub bytes, and several such moves may be needed before KL starts.
+    fn excess(&self, p: &[usize]) -> Option<(usize, usize)> {
+        let mut sizes = vec![(0, 0); p.len()];
+        let mut stubs = BTreeSet::new();
+        for e in &self.edges {
+            if p[e.from] != p[e.to] {
+                // Satellite proofs are independent. They cannot call Main or one another.
+                if p[e.from] != 0 || self.nodes[e.to].local {
+                    return None;
+                }
+                stubs.insert(e.to);
+            }
+        }
+        for (i, f) in self.nodes.iter().enumerate() {
+            let bin = &mut sizes[p[i]];
+            if p[i] != 0 && bin.0 == 0 {
+                bin.0 += 3;
+            }
+            bin.0 += f.bytes();
+            bin.1 += f.work;
+            if stubs.contains(&i) {
+                bin.0 += f.wrapper();
+                sizes[0].0 += f.stub();
+            }
+        }
+        Some(sizes.into_iter().fold((0, 0), |(bytes, work), (b, w)| {
+            (
+                bytes + b.saturating_sub(self.limit),
+                work + w.saturating_sub(self.cap),
+            )
+        }))
+    }
+    // KL pair exchanges and single moves. Lock a vertex after use in a
+    // pass, committing only the best prefix, including across neutral moves.
+    fn refine(&self, mut p: Vec<usize>) -> Vec<usize> {
+        loop {
+            let mut cur = p.clone();
+            let mut locked = vec![false; p.len()];
+            locked[0] = true;
+            let before = self.score(&p);
+            for _ in 1..p.len() {
+                let mut best = None;
+                for i in 1..p.len() {
+                    if locked[i] {
+                        continue;
+                    }
+                    let mut try_it = |q: Vec<usize>, j: usize| {
+                        let q = normalize(q);
+                        if self.feasible(&q) {
+                            let trial = (self.score(&q), i, j, q);
+                            if best.as_ref().is_none_or(|b| trial < *b) {
+                                best = Some(trial)
+                            }
+                        }
+                    };
+                    for j in i + 1..p.len() {
+                        if !locked[j] && cur[i] != cur[j] {
+                            let mut q = cur.clone();
+                            q.swap(i, j);
+                            try_it(q, j);
+                        }
+                    }
+                    for b in 0..=*cur.iter().max().unwrap() {
+                        if cur[i] != b {
+                            let mut q = cur.clone();
+                            q[i] = b;
+                            try_it(q, i)
+                        }
+                    }
+                }
+                let Some((score, i, j, q)) = best else { break };
+                locked[i] = true;
+                locked[j] = true;
+                cur = q;
+                if score < self.score(&p) {
+                    p = cur.clone()
+                }
+            }
+            if self.score(&p) >= before {
+                return p;
+            }
+        }
+    }
+    fn plan(&self) -> Result<Vec<usize>> {
+        for f in &self.nodes {
+            if f.bytes() > CODE_LIMIT || f.bytes() > self.limit || f.work > self.cap {
+                return Err(format!("atomic frame {} ({} B, proof weight {}) exceeds module budget ({} B, weight {}, EIP-170 {CODE_LIMIT} B)",f.name,f.bytes(),f.work,self.limit,self.cap).into());
+            }
+        }
+        let mut p: Vec<usize>;
+        let mut edges: Vec<_> = self.edges.iter().collect();
+        edges.sort_by_key(|e| (std::cmp::Reverse(self.cost(e)), e.from, e.to, e.pc));
+        // Coarsen non-entry callees with their callers. If a component is
+        // too large, promote its caller and ancestors to Main and retry.
+        let mut home = BTreeSet::from([0]);
+        loop {
+            p = (0..self.nodes.len())
+                .map(|i| if home.contains(&i) { 0 } else { i })
+                .collect();
+            for e in &edges {
+                if !home.contains(&e.from) || self.nodes[e.to].local {
+                    p = merge(&p, p[e.from], p[e.to]);
+                }
+            }
+            p = normalize(p);
+            while let Some((bytes, work)) = self.excess(&p) {
+                if (bytes, work) == (0, 0) {
+                    break;
+                }
+                let repair = edges
+                    .iter()
+                    .filter(|e| p[e.from] == 0 && p[e.to] != 0)
+                    .filter_map(|e| {
+                        let q = merge(&p, 0, p[e.to]);
+                        let (b, w) = self.excess(&q)?;
+                        (b <= bytes && w <= work && (b, w) != (bytes, work)).then_some((
+                            (b, w),
+                            self.score(&q),
+                            q,
+                        ))
+                    })
+                    .min();
+                let Some((_, _, q)) = repair else { break };
+                p = q;
+            }
+            if self.feasible(&p) {
+                break;
+            }
+            let Some(e) = edges
+                .iter()
+                .find(|e| !home.contains(&e.from) && !home.contains(&e.to))
+            else {
+                break;
+            };
+            home.insert(e.from);
+            // A newly local function needs all of its callers at home.
+            loop {
+                let old = home.len();
+                for e in &edges {
+                    if home.contains(&e.to) {
+                        home.insert(e.from);
+                    }
+                }
+                if home.len() == old {
+                    break;
+                }
+            }
+        }
+        for e in edges {
+            let q = merge(&p, p[e.from], p[e.to]);
+            if self.feasible(&q) {
+                p = q
+            }
+        }
+        if !self.feasible(&p) {
+            return Err("no feasible stateless FN cut including dispatcher and call stubs; raise the module budgets or expose smaller scalar frames".into());
+        }
+        // Pack remaining disconnected groups without adding a boundary.
+        let mut i = 1;
+        while i <= *p.iter().max().unwrap() {
+            let mut j = i + 1;
+            while j <= *p.iter().max().unwrap() {
+                let q = merge(&p, i, j);
+                if self.feasible(&q) {
+                    p = q
+                } else {
+                    j += 1
+                }
+            }
+            i += 1;
+        }
+        Ok(self.refine(p))
+    }
+}
+
+type Relocations = (usize, Vec<usize>, Vec<(usize, usize)>, Vec<(usize, usize)>);
+fn frames(path: &Path, code: &[u8], names: &str, settings: &Settings) -> Result<Graph> {
+    let no_cut = || {
+        format!("atomic entry or array-state component ({} B) has no scalar FN cut; EIP-170 limit {CODE_LIMIT} B",code.len())
+    };
+    if path.with_extension("low").exists() || !path.with_extension("reloc").exists() {
+        return Err(no_cut().into());
+    }
+    let (end, jumps, calls, mut refs): Relocations =
+        serde_json::from_slice(&fs::read(path.with_extension("reloc"))?)?;
+    let plan = fs::read_to_string(path.with_extension("plan"))?;
+    let facts = fs::read_to_string(path.with_extension("facts"))?;
+    let source: Vec<usize> = facts
+        .lines()
+        .filter_map(|l| l.strip_prefix("B ")?.parse().ok())
+        .collect();
+    let names: Vec<_> = names.split_whitespace().collect();
+    let mut nodes = vec![Frame {
+        name: "Main".into(),
+        ..Frame::default()
+    }];
+    for line in plan.lines() {
+        if let Some(header) = line.strip_prefix("FN ") {
+            let fields = header
+                .split_whitespace()
+                .map(str::parse::<usize>)
+                .collect::<std::result::Result<Vec<_>, _>>()?;
+            let [id, start, inputs, outputs] = fields[..] else {
+                return Err(no_cut().into());
+            };
+            let name = source
+                .get(id)
+                .and_then(|&b| names.get(b))
+                .filter(|s| **s != "-")
+                .map_or_else(|| format!("FN{id}"), |s| s.to_string());
+            nodes.push(Frame {
+                name,
+                id,
+                start,
+                inputs,
+                outputs,
+                ..Frame::default()
+            });
+        } else {
+            let f = nodes.last_mut().unwrap();
+            f.plan.push_str(line);
+            f.plan.push('\n');
+        }
+    }
+    for i in 0..nodes.len() {
+        let stop = nodes.get(i + 1).map_or(end, |f| f.start);
+        let f = &mut nodes[i];
+        f.end = stop;
+        f.work = weight(&code[f.start..stop]);
+    }
+    let owner = |pc| nodes.partition_point(|f| f.start <= pc) - 1;
+    let graph = crate::read_graph("Export.graph");
+    fn depth(g: &adder::graph::Parsed, b: usize, target: usize) -> Option<u32> {
+        let unit = g.bodies.get(b).map_or(&g.graph, |f| &f.graph);
+        unit.loops
+            .iter()
+            .filter_map(|lp| {
+                if lp.count.is_some() {
+                    depth(g, lp.body as usize, target).map(|d| d + 1)
+                } else {
+                    (lp.body as usize == target).then_some(0)
+                }
+            })
+            .max()
+    }
+    let mut edges = vec![];
+    for (site, id) in calls {
+        let from = owner(site);
+        let to = nodes
+            .iter()
+            .enumerate()
+            .skip(1)
+            .find(|(_, f)| f.id == id)
+            .ok_or_else(no_cut)?
+            .0;
+        let caller = if from == 0 {
+            graph.bodies.len()
+        } else {
+            source[nodes[from].id]
+        };
+        let d = depth(&graph, caller, source[id]).unwrap_or(0);
+        edges.push(Edge {
+            from,
+            to,
+            pc: site + 2,
+            calls: 8u64.saturating_pow(d),
+        });
+    }
+    refs.sort_by_key(|x| x.1);
+    let data: Vec<_> = refs
+        .iter()
+        .enumerate()
+        .map(|(i, &(pc, off))| {
+            let stop = refs
+                .get(i + 1)
+                .map_or(code.len(), |r| end + r.1)
+                .min(code.len());
+            (owner(pc), pc, code[(end + off).min(stop)..stop].to_vec())
+        })
+        .collect();
+    for (i, pc, buf) in data {
+        nodes[i].data.push((pc, buf))
+    }
+    // Calldata/array-dependent frames must stay in the original execution.
+    // Mirror Dense.closedBelow. The proof treats preceding loop bodies
+    // as one environment, so even an indirect read must stay in Main.
+    let mut closed = true;
+    let mut local = vec![];
+    for &b in &source {
+        use adder::graph::FNode::*;
+        let body = &graph.bodies.get(b).ok_or_else(no_cut)?.graph;
+        closed &= !body.has_arrays()
+            && !body.nodes.iter().any(|n| {
+                matches!(
+                    n,
+                    Word(..) | Input(..) | Read(..) | Size | Value | Pre(..) | HashOf(..)
+                )
+            });
+        local.push(!closed);
+    }
+    for f in nodes.iter_mut().skip(1) {
+        f.local = *local.get(f.id).ok_or_else(no_cut)?;
+    }
+    Ok(Graph {
+        nodes,
+        edges,
+        jumps,
+        limit: settings.max_module_bytes.unwrap_or(22500),
+        cap: settings.max_proof_weight.unwrap_or(usize::MAX),
+    })
+}
+
+fn push(code: &mut Vec<u8>, v: usize) {
+    code.push(0x61);
+    code.extend(u16::try_from(v).expect("PUSH2 offset").to_be_bytes());
+}
+fn patch(code: &mut [u8], site: usize, v: usize) {
+    code[site..site + 2].copy_from_slice(&u16::try_from(v).expect("PUSH2 offset").to_be_bytes());
+}
+const SCRATCH: usize = 4096;
+fn stub(code: &mut Vec<u8>, f: &Frame, addr: &[u8]) -> usize {
+    code.push(0x5b);
+    push(code, f.id);
+    code.push(0x90);
+    for i in 0..=f.inputs {
+        code.push(0x90);
+        push(code, SCRATCH + 32 * i);
+        code.push(0x52);
+    }
+    for v in [32 * f.outputs, SCRATCH, 32 * (f.inputs + 1), SCRATCH] {
+        push(code, v)
+    }
+    code.push(0x73);
+    code.extend(addr);
+    code.extend([0x5f, 0x19]);
+    let pc = code.len();
+    code.push(0xfa);
+    push(code, pc + 8);
+    code.extend([0x57, 0x5f, 0x5f, 0xfd, 0x5b]);
+    for i in (0..f.outputs).rev() {
+        push(code, SCRATCH + 32 * i);
+        code.extend([0x51, 0x90])
+    }
+    code.push(0x56);
+    pc
+}
+
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+struct Route {
+    id: usize,
+    target: usize,
+    stub: Option<usize>,
+}
+#[derive(Serialize, Deserialize, Default, PartialEq)]
+struct Module {
+    functions: Vec<String>,
+    routes: Vec<Route>,
+    weight: usize,
+    bytes: usize,
+    address: String,
+    keccak256: String,
+    #[serde(skip)]
+    code: Vec<u8>,
+    #[serde(skip)]
+    plan: String,
+}
+impl Module {
+    fn finish(&mut self) -> Result<()> {
+        self.bytes = self.code.len();
+        let at = create2_address(PROXY, &[0; 32], &init_code(&self.code)?);
+        self.address = to_hex(at.as_slice());
+        self.keccak256 = to_hex(&keccak(&self.code));
+        Ok(())
+    }
+}
+
+#[derive(Serialize, Deserialize, PartialEq)]
+pub(super) struct Bundle {
+    monolithic_bytes: usize,
+    main: Module,
+    satellites: Vec<Module>,
+}
+
+impl Graph {
+    fn link(&self, code: &[u8], p: &[usize]) -> Result<Bundle> {
+        let mut satellites: Vec<Module> = vec![];
+        let mut main = Module::default();
+        for bin in (1..=*p.iter().max().unwrap()).chain([0]) {
+            let mut m = Module::default();
+            let mut entries = BTreeMap::new();
+            let mut fixups = vec![];
+            let mut data = vec![];
+            let remote: BTreeSet<_> = self
+                .edges
+                .iter()
+                .filter(|e| p[e.to] == bin && p[e.from] != bin)
+                .map(|e| e.to)
+                .collect();
+            if bin != 0 {
+                for &i in &remote {
+                    m.code.extend([0x5f, 0x35]);
+                    push(&mut m.code, self.nodes[i].id);
+                    m.code.push(0x14);
+                    push(&mut m.code, 0);
+                    m.code.push(0x57);
+                }
+                m.code.extend([0x5f, 0x5f, 0xfd]);
+                for (row, &i) in remote.iter().enumerate() {
+                    let f = &self.nodes[i];
+                    let target = m.code.len();
+                    patch(&mut m.code, 10 * row + 7, target);
+                    m.routes.push(Route {
+                        id: f.id,
+                        target,
+                        stub: None,
+                    });
+                    m.code.push(0x5b);
+                    for j in (1..=f.inputs).rev() {
+                        push(&mut m.code, 32 * j);
+                        m.code.push(0x35);
+                    }
+                    push(&mut m.code, target + 8 + 4 * f.inputs);
+                    fixups.push((m.code.len() + 1, i));
+                    push(&mut m.code, 0);
+                    m.code.extend([0x56, 0x5b, 0x5f]);
+                    for j in 0..f.outputs {
+                        m.code.push(0x90);
+                        push(&mut m.code, 32 * j);
+                        m.code.push(0x52)
+                    }
+                    push(&mut m.code, 32 * f.outputs);
+                    m.code.extend([0x5f, 0xf3]);
+                    debug_assert_eq!(m.code.len() - target + 10, f.wrapper());
+                }
+            }
+            for (i, f) in self.nodes.iter().enumerate() {
+                let start = m.code.len();
+                if p[i] == bin {
+                    entries.insert(i, start);
+                    m.functions.push(f.name.clone());
+                    m.weight += f.work;
+                    m.code.extend(&code[f.start..f.end]);
+                    for &at in self
+                        .jumps
+                        .iter()
+                        .filter(|&&x| (f.start..f.end).contains(&x))
+                    {
+                        let old = u16::from_be_bytes([code[at], code[at + 1]]) as usize;
+                        if !(f.start..f.end).contains(&old) {
+                            return Err("unsupported cross-frame jump".into());
+                        }
+                        patch(&mut m.code, start + (at - f.start), start + (old - f.start));
+                    }
+                    for e in self.edges.iter().filter(|e| e.from == i) {
+                        fixups.push((start + (e.pc - f.start) - 2, e.to))
+                    }
+                    for (at, buf) in &f.data {
+                        data.push((start + (*at - f.start), buf));
+                    }
+                    if i > 0 {
+                        m.plan += &format!("FN {} {start} {} {}\n", f.id, f.inputs, f.outputs);
+                    }
+                    m.plan += &f.plan;
+                } else if bin == 0 {
+                    let sat = &mut satellites[p[i] - 1];
+                    if let Some(route) = sat.routes.iter_mut().find(|r| r.id == f.id) {
+                        entries.insert(i, start);
+                        route.stub = Some(stub(&mut m.code, f, &bytes(&sat.address)?));
+                        debug_assert_eq!(m.code.len() - start, f.stub());
+                        m.plan +=
+                            &format!("FN {} {start} {} {}\nRET 0 :\n", f.id, f.inputs, f.outputs);
+                    }
+                }
+            }
+            for (at, i) in fixups {
+                patch(&mut m.code, at, entries[&i]);
+            }
+            for (at, buf) in data {
+                let pos = m.code.len();
+                patch(&mut m.code, at, pos);
+                m.code.extend(buf);
+            }
+            if m.code.len() > self.limit {
+                return Err(
+                    format!("linked module {} B exceeds {} B", m.code.len(), self.limit).into(),
+                );
+            }
+            m.finish()?;
+            if bin == 0 {
+                main = m
+            } else {
+                satellites.push(m)
+            }
+        }
+        if satellites.is_empty() {
+            return Err("partition has no remote frames".into());
+        }
+        Ok(Bundle {
+            monolithic_bytes: code.len(),
+            main,
+            satellites,
+        })
+    }
+}
+
+pub(super) fn partition(path: &Path, code: &[u8], p: &Project, names: &str) -> Result<Bundle> {
+    let mut g = frames(path, code, names, &p.build)?;
+    let mut plan = g.plan()?;
+    if !p.test.is_empty() {
+        // Measure the uncut layout in an injected revm account. Even a layout
+        // too large to CREATE has unambiguous per-site counters this way.
+        let mut counts = BTreeMap::<usize, u64>::new();
+        for case in &p.test {
+            for (pc, op, _) in case.profile(code, "")?.1.steps {
+                if op == 0x56 {
+                    *counts.entry(pc).or_default() += 1
+                }
+            }
+        }
+        for e in &mut g.edges {
+            e.calls = counts.get(&e.pc).copied().unwrap_or_default()
+        }
+        let better = g.refine(plan.clone());
+        // A greedy coarsening under the measured weights can get stuck.
+        // Retain the known feasible static cut in that case.
+        for candidate in g.plan().into_iter().chain([better]) {
+            if g.score(&candidate) < g.score(&plan) {
+                plan = candidate
+            }
+        }
+        println!(
+            "  PGO · {} cases · cut cost {}",
+            p.test.len(),
+            g.score(&plan).0
+        );
+    }
+    let b = g.link(code, &plan)?;
+    for case in &p.test {
+        b.run(case)?;
+    }
+    Ok(b)
+}
+
+pub(super) fn clear(dir: &str, project: &str) -> Result<()> {
+    let path = Path::new(dir);
+    for entry in fs::read_dir(path)? {
+        let file = entry?.path();
+        let name = file.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        if name.split('.').next() == Some(project) && name.starts_with("sat_") {
+            continue;
+        }
+        if matches!(name, "bundle.json" | "Deploy.s.sol")
+            || name
+                .strip_prefix("sat_")
+                .and_then(|s| s.split_once('.'))
+                .is_some_and(|(n, ext)| {
+                    n.parse::<usize>().is_ok() && matches!(ext, "hex" | "plan" | "creation.hex")
+                })
+        {
+            fs::remove_file(file)?
+        }
+    }
+    Ok(())
+}
+
+impl Bundle {
+    pub fn publish(&self, p: &Project, dir: &str) -> Result<Vec<u8>> {
+        if (0..self.satellites.len()).any(|i| p.name.eq_ignore_ascii_case(&format!("sat_{i}"))) {
+            return Err("project name conflicts with a generated satellite filename".into());
+        }
+        clear(dir, &p.name)?;
+        let base = Path::new(dir).join(&p.name);
+        for (name, m) in self
+            .satellites
+            .iter()
+            .enumerate()
+            .map(|(i, m)| (format!("sat_{i}"), m))
+            .chain([(p.name.clone(), &self.main)])
+        {
+            let dst = Path::new(dir).join(&name);
+            fs::write(dst.with_extension("hex"), to_hex(&m.code))?;
+            fs::write(
+                dst.with_extension("creation.hex"),
+                to_hex(&init_code(&m.code)?),
+            )?;
+            fs::write(dst.with_extension("plan"), &m.plan)?;
+        }
+        spans::save(&base, "Export", &p.entry, &self.main.code)?;
+        if dir == "out" {
+            let sol = base.with_extension("sol");
+            if sol.exists() {
+                fs::remove_file(sol)?;
+            }
+            p.artifacts(&self.main.code, &p.abi("Export")?)?;
+            self.script(&p.name)?;
+        }
+        fs::write(
+            Path::new(dir).join("bundle.json"),
+            serde_json::to_string_pretty(self)?,
+        )?;
+        println!(
+            "Built {} · {} B monolith → Main + {} satellites",
+            p.name,
+            self.monolithic_bytes,
+            self.satellites.len()
+        );
+        self.table();
+        Ok(self.main.code.clone())
+    }
+    pub fn load(dir: &str, code: &[u8]) -> Result<Option<Self>> {
+        let file = Path::new(dir).join("bundle.json");
+        if !file.exists() {
+            if Path::new(dir).join("sat_0.plan").exists()
+                && !Path::new(dir).join("sat_0.frames").exists()
+            {
+                return Err("missing bundle.json. Run adder build".into());
+            }
+            return Ok(None);
+        }
+        let mut bundle: Self = serde_json::from_slice(&fs::read(file)?)?;
+        if bundle.satellites.is_empty() {
+            return Err("empty satellite manifest".into());
+        }
+        bundle.main.code = code.to_vec();
+        for (i, m) in bundle.satellites.iter_mut().enumerate() {
+            m.code = bytes(fs::read_to_string(format!("{dir}/sat_{i}.hex"))?.trim())?;
+        }
+        for (i, m) in bundle
+            .satellites
+            .iter_mut()
+            .chain([&mut bundle.main])
+            .enumerate()
+        {
+            let old = (m.bytes, m.address.clone(), m.keccak256.clone());
+            m.finish()?;
+            if old != (m.bytes, m.address.clone(), m.keccak256.clone()) {
+                return Err(format!("bundle runtime mismatch at module {i}: size, CREATE2 address or satellite code hash changed").into());
+            }
+        }
+        Ok(Some(bundle))
+    }
+    fn table(&self) {
+        println!("Partition · runtime bytes · proof weight · functions");
+        for (name, m) in self
+            .satellites
+            .iter()
+            .enumerate()
+            .map(|(i, m)| (format!("sat_{i}"), m))
+            .chain([("Main".into(), &self.main)])
+        {
+            println!(
+                "  {name} · {} B · {} · {}",
+                m.bytes,
+                m.weight,
+                m.functions.join(", ")
+            );
+        }
+    }
+    pub fn install(&self, world: &mut evmrun::World) -> Result<()> {
+        for m in &self.satellites {
+            world.deploy(
+                create2_address(PROXY, &[0; 32], &init_code(&m.code)?),
+                &m.code,
+            )
+        }
+        Ok(())
+    }
+    pub fn run(&self, case: &Case) -> Result<(evmrun::Outcome, evmrun::Profile)> {
+        let (mut world, data) = case.input(&self.main.code)?;
+        self.install(&mut world)?;
+        let (out, trace) = world.profile(&data);
+        case.expect(&out)
+            .map_err(|e| format!("{}: {e}", case.name))?;
+        Ok((out, trace))
+    }
+    pub fn profile_deployment(&self) -> Result<()> {
+        self.table();
+        let mut world = evmrun::World::new(&[]);
+        let mut deploy = 0;
+        for m in self.satellites.iter().chain([&self.main]) {
+            let made = world.create(&[0; 32], &init_code(&m.code)?)?;
+            if made.code != m.code {
+                return Err("CREATE2 runtime mismatch".into());
+            }
+            deploy += made.gas;
+        }
+        println!("  CREATE2 deployment execution gas {deploy}");
+        Ok(())
+    }
+    pub fn profile_calls(&self, trace: &evmrun::Profile) {
+        for (i, m) in self.satellites.iter().enumerate() {
+            let mut calls = 0;
+            let mut gas = 0;
+            for &(pc, op, g) in &trace.steps {
+                if op == 0xfa && m.routes.iter().any(|r| r.stub == Some(pc)) {
+                    calls += 1;
+                    gas += g
+                }
+            }
+            println!("  sat_{i} · {calls} STATICCALLs · {gas} gas (call overhead)");
+        }
+    }
+    pub fn lean(&self) -> String {
+        let mut modules = vec![];
+        for (i, m) in self.satellites.iter().enumerate() {
+            let routes = m
+                .routes
+                .iter()
+                .map(|r| {
+                    format!(
+                        "({},{},{})",
+                        r.id,
+                        r.target,
+                        r.stub.map_or("none".into(), |n| format!("some {n}"))
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(",");
+            modules.push(format!("⟨{i}, 0x{}, [{routes}]⟩", m.address));
+        }
+        format!("[{}]", modules.join(","))
+    }
+    pub fn pins(&self) -> (String, String) {
+        let mut binders = String::new();
+        let mut fields = vec![];
+        for (i, m) in self.satellites.iter().enumerate() {
+            binders += &format!(
+                " (pin{i} : cd.chain.codeAt 0x{} = ArtifactSat{i}.code)",
+                m.address
+            );
+            fields.push(format!("pin{i}"));
+        }
+        (
+            binders,
+            format!(
+                "  letI : Artifact.Pins cd.chain := ⟨{}⟩\n",
+                fields.join(",")
+            ),
+        )
+    }
+    pub fn script(&self, name: &str) -> Result<()> {
+        script(
+            name,
+            self.satellites
+                .iter()
+                .chain([&self.main])
+                .map(|m| m.code.as_slice()),
+        )
+    }
+}
+
+fn script<'a>(name: &str, modules: impl Iterator<Item = &'a [u8]>) -> Result<()> {
+    let mut body = String::new();
+    let modules: Vec<_> = modules.collect();
+    let last = modules.len() - 1;
+    for (i, code) in modules.into_iter().enumerate() {
+        let file = if i == last {
+            name.to_owned()
+        } else {
+            format!("sat_{i}")
+        };
+        let init = init_code(code)?;
+        body += &format!(
+            "        deployed = install(\"out/{file}.creation.hex\", hex\"{}\", hex\"{}\");\n",
+            to_hex(&keccak(&init)),
+            to_hex(&keccak(code))
+        );
+    }
+    let source = format!(
+        r#"// SPDX-License-Identifier: UNLICENSED
+pragma solidity ^0.8.20;
+interface Vm {{
+    function readFile(string calldata) external view returns (string memory);
+    function parseBytes(string calldata) external pure returns (bytes memory);
+    function startBroadcast() external;
+    function stopBroadcast() external;
+}}
+contract Deploy {{
+    Vm constant vm = Vm(address(uint160(uint256(keccak256("hevm cheat code")))));
+    address constant proxy = 0x4e59b44847b379578588920cA78FbF26c0B4956C;
+    function install(string memory path, bytes32 initHash, bytes32 runtimeHash) internal returns (address deployedAt) {{
+        bytes memory init = vm.parseBytes(string.concat("0x", vm.readFile(path)));
+        require(keccak256(init) == initHash, "creation bytes changed");
+        deployedAt = address(uint160(uint256(keccak256(abi.encodePacked(hex"ff", proxy, bytes32(0), initHash)))));
+        if (deployedAt.code.length == 0) {{
+            (bool ok,) = proxy.call(abi.encodePacked(bytes32(0), init));
+            require(ok, "CREATE2 failed");
+        }}
+        require(deployedAt.codehash == runtimeHash, "runtime changed");
+    }}
+    function run() public returns (address deployed) {{
+        require(proxy.codehash == keccak256(hex"{}"), "missing CREATE2 proxy");
+        vm.startBroadcast();
+{body}        vm.stopBroadcast();
+    }}
+}}
+"#,
+        evmrun::PROXY_CODE
+    );
+    write_changed("out/Deploy.s.sol", &source)?;
+    write_changed(
+        "foundry.toml",
+        r#"[profile.default]
+src = "out"
+out = "forge-out"
+fs_permissions = [{ access = "read", path = "./out" }]
+"#,
+    )?;
+    Ok(())
+}
+
+impl Project {
+    pub(super) fn deploy(&self, runs: u64, rpc: Option<&str>) -> Result<()> {
+        let code = self.verify(runs)?;
+        if let Some(b) = Bundle::load("out", &code)? {
+            b.script(&self.name)?;
+        } else {
+            script(&self.name, std::iter::once(code.as_slice()))?;
+        }
+        let mut cmd = Command::new("forge");
+        cmd.args(["script", "out/Deploy.s.sol:Deploy", "--root", "."]);
+        if let Some(url) = rpc {
+            cmd.args(["--rpc-url", url, "--broadcast"]);
+        }
+        if !cmd.status()?.success() {
+            return Err("Forge deployment failed".into());
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn star(limit: usize, cap: usize) -> Graph {
+        Graph {
+            nodes: (0..4)
+                .map(|i| Frame {
+                    name: format!("f{i}"),
+                    id: i,
+                    inputs: 1,
+                    outputs: 1,
+                    end: 100,
+                    work: 10,
+                    ..Default::default()
+                })
+                .collect(),
+            edges: [1, 8, 1]
+                .into_iter()
+                .enumerate()
+                .map(|(i, calls)| Edge {
+                    from: 0,
+                    to: i + 1,
+                    pc: i,
+                    calls,
+                })
+                .collect(),
+            jumps: vec![],
+            limit,
+            cap,
+        }
+    }
+
+    #[test]
+    fn hot_loop_stays_local_and_ties_are_stable() {
+        let g = star(330, 20);
+        let p = g.plan().unwrap();
+        assert_eq!(p, [0, 1, 0, 1]);
+        assert_eq!(p, g.plan().unwrap());
+        assert!(!g.feasible(&[0, 0, 0, 1]));
+        assert!(!star(329, 20).feasible(&p));
+        assert!(!star(330, 19).feasible(&p));
+    }
+
+    #[test]
+    fn several_small_helpers_can_make_room_for_the_last_stub() {
+        let mut g = star(205, 30);
+        g.nodes[1].end = 20;
+        g.nodes[2].end = 20;
+        assert_eq!(g.plan().unwrap(), [0, 0, 0, 1]);
+    }
+
+    #[test]
+    fn kl_swaps_full_bins_and_respects_uncuttable_calls() {
+        let mut g = star(330, 20);
+        let before = vec![0, 0, 1, 1];
+        let after = g.refine(before.clone());
+        assert!(g.score(&after) < g.score(&before));
+        assert_eq!(after, [0, 1, 0, 1]);
+        g.nodes[1].local = true;
+        assert_eq!(g.plan().unwrap(), before);
+    }
+
+    #[test]
+    fn never_uses_the_protocol_limit_and_atomic_frames_are_diagnosed() {
+        let never: Settings = toml::from_str("split = 'never'\nmax_module_bytes = 100").unwrap();
+        assert!(!never
+            .exceeds(Path::new("code"), &vec![0; CODE_LIMIT])
+            .unwrap());
+        assert!(never
+            .allow_split(CODE_LIMIT + 1)
+            .unwrap_err()
+            .to_string()
+            .contains("EIP-170"));
+        let mut g = star(CODE_LIMIT, 100);
+        g.nodes[2].end = CODE_LIMIT + 1;
+        assert!(g.plan().unwrap_err().to_string().contains("f2"));
+        assert_eq!(weight(&[0x61, 0xfa, 0x00, 0x5b]), 2);
+    }
+
+    #[test]
+    fn embedded_data_only_counts_towards_bytes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("code");
+        fs::write(path.with_extension("reloc"), "[3, [], [], []]").unwrap();
+        let mut settings: Settings = toml::from_str("max_proof_weight = 1").unwrap();
+        let code = [0x61, 0, 0, 0xfa, 0x56];
+        assert!(!settings.exceeds(&path, &code).unwrap());
+        settings.max_module_bytes = Some(4);
+        assert!(settings.exceeds(&path, &code).unwrap());
+    }
+
+    #[test]
+    fn dense_dispatch_reads_two_raw_words_and_rejects_an_unknown_id() {
+        // Runtime of the local frame returns both inputs unchanged.
+        let g = Graph {
+            nodes: vec![
+                Frame {
+                    end: 3,
+                    ..Default::default()
+                },
+                Frame {
+                    id: 42,
+                    start: 3,
+                    end: 5,
+                    inputs: 2,
+                    outputs: 2,
+                    ..Default::default()
+                },
+            ],
+            edges: vec![Edge {
+                from: 0,
+                to: 1,
+                pc: 2,
+                calls: 1,
+            }],
+            jumps: vec![],
+            limit: 512,
+            cap: 100,
+        };
+        let b = g.link(&[0x61, 0, 0, 0x5b, 0x56], &[0, 1]).unwrap();
+        let sat = evmrun::World::new(&b.satellites[0].code);
+        let mut data = [0; 96];
+        data[31] = 42;
+        data[63] = 11;
+        data[95] = 7;
+        assert_eq!(sat.call(&data).output, data[32..]);
+        data[31] = 43;
+        assert!(sat.call(&data).reverted);
+    }
+}

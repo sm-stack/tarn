@@ -3371,7 +3371,8 @@ def functionText (μ : Nat) (bodies : List Body) (c : Ctx) (main : Reading) (fn 
     against the kernel of words, and the upper check carries the outcome to
     the source. -/
 def structured (μ : Nat) (k : Src) (t : Target) (codeHex irText factsText plan : String)
-    (stated : Option String := none) (witness : String := "") : Except String String := do
+    (stated : Option String := none) (witness : String := "")
+    (links : List (Nat × Region × String) := []) (pins : String := "") : Except String String := do
   let original := if k.read then t.kernel else s!"(up (compile {t.kernel}))"
   let rw? ← readRewrite k.full original parseNode node witness
   let k := (rw?.map fun w => Src.ofRead w.kernel).getD k
@@ -3393,7 +3394,13 @@ def structured (μ : Nat) (k : Src) (t : Target) (codeHex irText factsText plan 
   let job : GenM (String × String) := do
     let mut sections := ""
     for fn in fns do
-      sections := sections ++ (← functionText μ l.bodies l.low reading fn)
+      -- A remote frame supplies the same FnCode interface. Its region
+      -- and empty landing list are checked by Dense.stub in the artifact.
+      match links.lookup fn.number with
+      | none => sections := sections ++ (← functionText μ l.bodies l.low reading fn)
+      | some (region, text) =>
+        modify fun w => { w with regions := (fn.number, region, []) :: w.regions }
+        sections := sections ++ text
     return (sections, ← follow μ l.low reading [] noJoin parsed ⟨0, [], []⟩ "s" "h")
   let ((sections, term), written) ← job.whole
   let above ← upper μ k l source
@@ -3412,7 +3419,9 @@ def structured (μ : Nat) (k : Src) (t : Target) (codeHex irText factsText plan 
   else
     out := out ++ "/-- What the kernel of words requires, each with the data to revert with. -/\n"
     out := out ++ s!"abbrev reqs : List (Nat × List Nat) := {requirements l.reqs}\n\n"
-  out := out ++ sections
+  out := out ++ pins
+  let intro := out
+  out := sections
   out := out ++ "def s : CState := ⟨0, [], []⟩\n\n" ++ written.defs ++ written.checks ++ String.join written.joins
   out := out ++ "/-- The code does what the kernel of words says. -/\n"
   out := out ++ "theorem run (cd : Call) :\n"
@@ -3456,7 +3465,11 @@ def structured (μ : Nat) (k : Src) (t : Target) (codeHex irText factsText plan 
     else
       out := out ++ s!"    Returns cd code ({source.term}.outs.map (Adder.den {source.term}.modulus cd {sem})) := by\n"
       out := out ++ "  have h := runs cd\n"
-    out := out ++ s!"  rw [show {if source.read then original else source.term}.requires = [] from by decide +kernel] at h\n  exact h\n\n"
+    if !links.isEmpty then
+      -- Split modules mark den irreducible. Use the explicit empty-guard equation.
+      out := out ++ s!"  rw [show {original}.requires = upReqs [] from by decide +kernel, outcomeOf_nil] at h\n  exact h\n\n"
+    else
+      out := out ++ s!"  rw [show {if source.read then original else source.term}.requires = [] from by decide +kernel] at h\n  exact h\n\n"
   -- Where the kernel was read from a function, what the code does is said
   -- of the function: the reader's theorem that the kernel is the function,
   -- whichever kernel of the function this one is.
@@ -3467,7 +3480,10 @@ def structured (μ : Nat) (k : Src) (t : Target) (codeHex irText factsText plan 
     out := out ++ "set_option linter.defProp false in\n"
     out := out ++ "/-- What the code does, as the function the kernel was read from is written. -/\n"
     out := out ++ s!"def function (cd : Call) := Eq.mp (congrArg ({claim} cd code) ({reader} cd)) ({proved} cd)\n\n"
-  return out ++ s!"end\n\nend {t.namespace_}\n"
+  -- Only bundle proofs acquire the explicit chain premise. Lean checks
+  -- that every use of a frame has the instance for that exact chain.
+  if !links.isEmpty then out := out.replace "(cd : Call)" "(cd : Call) [Pins cd.chain]"
+  return intro ++ out ++ s!"end\n\nend {t.namespace_}\n"
 
 /-! ### A contract of several functions
 

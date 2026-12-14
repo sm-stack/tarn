@@ -212,6 +212,8 @@ structure Machine where
 inductive Step where
   | next (m : Machine)
   | done (out : Outcome)
+  /-- Defer a nested call to exec, where fuel decreases on both branches. -/
+  | invoke (input : Call) (target : List Nat) (resume : Outcome → Machine)
   | fail
 
 /-- Run instruction `i`, where `next` is the offset of the instruction after it. -/
@@ -227,7 +229,13 @@ def execI (cd : Call) (code : List Nat) (i : Instr) (next : Nat) (m : Machine) :
           match cd.chain.precompile p (bytesAt m.mem inOff inLen) with
           | some out => .next ⟨next, 1 :: s, copyBytes out outOff (min outLen out.length) m.mem⟩
           | none => .next ⟨next, 0 :: s, m.mem⟩
-        | none => .fail
+        | none =>
+          let target := cd.chain.codeAt addr
+          if target.isEmpty then .fail else
+          let data := fun i => if i < inLen then m.mem (inOff + i) % 256 else 0
+          .invoke ⟨data, inLen, 0, cd.chain⟩ target fun
+            | .returns ws => ⟨next, 1 :: s, copyBytes (wordsBytes ws) outOff outLen m.mem⟩
+            | .reverts bs => ⟨next, 0 :: s, copyBytes bs outOff outLen m.mem⟩
     | _ => .fail
   | .push v => .next ⟨next, v :: m.stack, m.mem⟩
   | .dup j =>
@@ -392,6 +400,10 @@ def exec (cd : Call) (code : List Nat) : Nat → Machine → Option Outcome
   | fuel + 1, m =>
     match step cd code m with
     | .next m' => exec cd code fuel m'
+    | .invoke input target resume =>
+      match exec input target fuel ⟨0, [], fun _ => 0⟩ with
+      | some result => exec cd code fuel (resume result)
+      | none => none
     | .done out => some out
     | .fail => none
 

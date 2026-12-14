@@ -38,3 +38,5 @@ import Adder.PrecompileTest
 import Adder.AlgebraTest
 import Adder.Prelude
 import Adder.PreludeTest
+import Adder.SatelliteTest
+import Adder.GenBundle

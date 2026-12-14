@@ -77,7 +77,7 @@ theorem execI_frame {cd : Call} {code : List Nat} {i : Instr} {nxt : Nat} {m m' 
           rw [if_neg (by omega)]
         · cases h
           rfl
-      · cases h
+      · split at h <;> cases h
     · cases h
   case cdcopy =>
     simp only [execI] at h
@@ -666,12 +666,17 @@ theorem grew_kept {env : Env} {R : Region} {P : Span} {old new : List Seg} {mem 
     one, if that step left memory outside the region as it was: what a
     function's code is proved of, so that what it is proved to leave may
     be used by whoever calls it. -/
-def BackIn (cd : Call) (code : List Nat) (R : Region) (Q : Machine → Prop) : Prop :=
-  ∀ m m', step cd code m = .next m' → Kept R m.mem m'.mem → Q m' → Q m
+structure BackIn (cd : Call) (code : List Nat) (R : Region) (Q : Machine → Prop) : Prop where
+  next : ∀ m m', step cd code m = .next m' → Kept R m.mem m'.mem → Q m' → Q m
+  through : ∀ m m', Through cd code m m' → Kept R m.mem m'.mem → Q m' → Q m
+
+instance {cd code R Q} : CoeFun (BackIn cd code R Q)
+    (fun _ => ∀ m m', step cd code m = .next m' → Kept R m.mem m'.mem → Q m' → Q m) := ⟨BackIn.next⟩
 
 theorem Back.within {cd : Call} {code : List Nat} {Q : Machine → Prop} (h : Back cd code Q) (R : Region) :
     BackIn cd code R Q :=
-  fun m m' hs _ q => h m m' hs q
+  ⟨fun m m' hs _ q => h m m' hs q,
+   fun m m' hs _ q => h.through m m' hs q⟩
 
 /-- A region inside another: every stretch of the first lies in a stretch of the second. -/
 def regionSub (R R' : Region) : Bool := R.all fun p => within R' p.1 p.2
@@ -691,7 +696,8 @@ theorem Kept.mono {R R' : Region} (hsub : regionSub R R' = true) {mem mem' : Nat
 
 theorem BackIn.sub {cd : Call} {code : List Nat} {R R' : Region} {Q : Machine → Prop} (h : BackIn cd code R' Q)
     (hsub : ∀ k, inRegion R k → inRegion R' k) : BackIn cd code R Q :=
-  fun m m' hs hk q => h m m' hs (hk.sub hsub) q
+  ⟨fun m m' hs hk q => h m m' hs (hk.sub hsub) q,
+   fun m m' hs hk q => h.through m m' hs (hk.sub hsub) q⟩
 
 theorem BackIn.mono {cd : Call} {code : List Nat} {R R' : Region} {Q : Machine → Prop} (h : BackIn cd code R' Q)
     (hsub : regionSub R R' = true) : BackIn cd code R Q :=
@@ -701,7 +707,8 @@ theorem BackIn.mono {cd : Call} {code : List Nat} {R R' : Region} {Q : Machine �
     a step that keeps it so. -/
 theorem BackIn.kept {cd : Call} {code : List Nat} {R : Region} {Q : Machine → Prop} (h : BackIn cd code R Q)
     (mem0 : Nat → Nat) : BackIn cd code R (fun m => Kept R mem0 m.mem → Q m) :=
-  fun m m' hs hk q hkm => h m m' hs hk (q (hkm.trans hk))
+  ⟨fun m m' hs hk q hkm => h m m' hs hk (q (hkm.trans hk)),
+   fun m m' hs hk q hkm => h.through m m' hs hk (q (hkm.trans hk))⟩
 
 /-! ### The rules, for a region -/
 

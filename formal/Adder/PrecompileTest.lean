@@ -17,9 +17,9 @@ example (cd : Call) (g a : Nat) (h : g ≠ W - 1) :
     execI cd [] .staticcall 1 ⟨0,[g,a,0,0,0,32],fun _ => 0⟩ = .fail := by
   simp [execI,h]
 
-example (cd : Call) (a : Nat) (h : Precompile.ofAddr a = none) :
+example (cd : Call) (a : Nat) (h : Precompile.ofAddr a = none) (empty : cd.chain.codeAt a = []) :
     execI cd [] .staticcall 1 ⟨0,[W-1,a,0,0,0,32],fun _ => 0⟩ = .fail := by
-  simp [execI,h]
+  simp [execI,h,empty]
 
 example : [0,18,255,257,W-1].all (fun a => (Precompile.ofAddr a).isNone) = true := by
   decide +kernel

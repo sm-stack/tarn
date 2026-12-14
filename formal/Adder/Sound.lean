@@ -2749,8 +2749,56 @@ theorem exec_more (cd : Call) (code : List Nat) : ∀ (fuel k : Nat) (m : Machin
       simp only [exec] at h ⊢
       cases hs : step cd code m with
       | next m' => rw [hs] at h; simpa [hs] using exec_more cd code fuel k m' out h
+      | invoke input target resume =>
+        rw [hs] at h
+        cases hr : exec input target fuel ⟨0, [], fun _ => 0⟩ with
+        | none => simp [hr] at h
+        | some result =>
+          simp only [hr] at h
+          simp only [exec_more input target fuel k _ _ hr]
+          exact exec_more cd code fuel k _ _ h
       | done o => rw [hs] at h; simpa [hs] using h
       | fail => rw [hs] at h; simp at h
+
+/-- The two independent fuel witnesses need not agree. Increase each
+    to their sum before stepping over the call. -/
+theorem reaches_invoke {cd input : Call} {code target : List Nat} {m : Machine}
+    {resume : Outcome → Machine} {result out : Outcome}
+    (h : step cd code m = .invoke input target resume)
+    (sub : Runs input target result) (tail : Reaches cd code (resume result) out) :
+    Reaches cd code m out := by
+  obtain ⟨a, ha⟩ := sub
+  obtain ⟨b, hb⟩ := tail
+  refine ⟨a + b + 1, ?_⟩
+  simp only [exec, h, exec_more input target a b _ _ ha]
+  rw [Nat.add_comm]
+  exact exec_more cd code b a _ _ hb
+
+def satelliteInput (cd : Call) (mem : Nat → Nat) (off len : Nat) : Call :=
+  ⟨fun i => if i < len then mem (off+i) % 256 else 0, len, 0, cd.chain⟩
+
+/-- The endpoint proof is consumed once. No assumption about hash
+    injectivity or the behavior of unregistered code is needed. -/
+theorem satellite_sound {cd : Call} {code : List Nat} {a b : Satellite}
+    {pc d src dst : Nat} {mem : Nat → Nat} {s ws : List Nat} {out : Outcome}
+    (ok : satelliteOk a b = true) (pin : cd.chain.codeAt b.addr = a.code)
+    (op : decode (drop pc code) = some (.staticcall,d))
+    (id : (satelliteInput cd mem src (32*(b.inputs+1))) 0 = b.id)
+    (sub : ∀ input : Call, input 0 = a.id → input = satelliteInput cd mem src (32*(a.inputs+1)) →
+      Runs input a.code (.returns ws))
+    (width : ws.length = a.outputs)
+    (tail : Reaches cd code ⟨pc+d,1::s,copyBytes (wordsBytes ws) dst (32*b.outputs) mem⟩ out) :
+    Reaches cd code ⟨pc,(W-1)::b.addr::src::(32*(b.inputs+1))::dst::(32*b.outputs)::s,mem⟩ out := by
+  simp only [satelliteOk, Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true',
+    Option.isNone_iff_eq_none] at ok
+  obtain ⟨⟨⟨rfl, ne⟩, hp⟩, _⟩ := ok
+  have run := sub _ id rfl
+  apply reaches_invoke (resume := fun
+    | .returns xs => ⟨pc+d,1::s,copyBytes (wordsBytes xs) dst (32*ws.length) mem⟩
+    | .reverts bs => ⟨pc+d,0::s,copyBytes bs dst (32*ws.length) mem⟩) _ run
+  · simp only [width]; exact tail
+  · simp only [width,step,op,execI,ne_eq,not_true_eq_false,if_false,hp,pin,ne, Bool.false_eq_true,satelliteInput]
+    congr 1
 
 /-- A call ends one way: the model is a function of the code and the
     calldata. So two theorems about the same bytes are about the same
@@ -3073,12 +3121,22 @@ any set of machines `Q` that holds of a machine where it holds of the one
 a step later: `Reaches` an outcome is one such set, and so is, for a
 function, reaching it with the caller's slots under the stack. -/
 
-/-- A set of machines that holds of a machine where it holds of the next. -/
-def Back (cd : Call) (code : List Nat) (Q : Machine → Prop) : Prop :=
-  ∀ m m', step cd code m = .next m' → Q m' → Q m
+/-- A proved transition that also works with arbitrary hidden stack slots.
+    This lets a nested invocation compose through loops and local frames. -/
+def Through (cd : Call) (code : List Nat) (m n : Machine) : Prop :=
+  ∀ (below : List Nat) out,
+    Reaches cd code { n with stack := n.stack ++ below } out →
+    Reaches cd code { m with stack := m.stack ++ below } out
+
+structure Back (cd : Call) (code : List Nat) (Q : Machine → Prop) : Prop where
+  next : ∀ m m', step cd code m = .next m' → Q m' → Q m
+  through : ∀ m m', Through cd code m m' → Q m' → Q m
+
+instance {cd code Q} : CoeFun (Back cd code Q)
+    (fun _ => ∀ m m', step cd code m = .next m' → Q m' → Q m) := ⟨Back.next⟩
 
 theorem back_reaches (cd : Call) (code : List Nat) (out : Outcome) : Back cd code (fun m => Reaches cd code m out) :=
-  fun _ _ h r => reaches_next h r
+  ⟨fun _ _ h r => reaches_next h r, fun _ _ h => by simpa using h [] out⟩
 
 theorem crun_to [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
     {Q : Machine → Prop} (hQ : Back cd c.code Q) {b : CState}

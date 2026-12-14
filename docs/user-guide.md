@@ -549,8 +549,8 @@ values at their last use. With no tests, nesting depth guides that choice.
 Set `ADDER_BUILD_TRACE=1` to see profile counts, the proposed inline plan
 and the size, price and elapsed time of each passing candidate.
 
-Adder discards empty runtimes and anything over the EIP-170 limit of 24,576
-bytes. When `Adder.toml` contains tests, Adder runs each eligible candidate
+Single-contract candidates must be nonempty and fit the EIP-170 limit of
+24,576 bytes. If none fits, Adder tries [partitioning](#build-and-deploy-a-bundle). When `Adder.toml` contains tests, Adder runs each eligible candidate
 in revm. A wrong result, unexpected revert or halt disqualifies that
 candidate. The winner has the **lowest total measured execution gas** over
 all cases, including expected reverts. Smaller runtime size breaks ties.
@@ -633,6 +633,55 @@ The constructor returns the exact verified bytes. For direct deployment,
 send the decoded `sum.creation.hex` as transaction data without a recipient.
 The ten-byte creation prefix uses PUSH0. Select a chain supporting Shanghai
 and every opcode used by the runtime.
+
+## Build and deploy a bundle
+
+With the default settings, a contract that fits in 24,576 bytes stays in one
+piece. If no single layout fits, Adder looks for scalar functions marked
+`@[plain_fn]` that can run in separate contracts. Calls from your client
+still use the original Solidity ABI on Main.
+
+These settings are optional. Put them in their own table in `Adder.toml`
+(or `adder.toml`), after the top-level project settings.
+
+```toml
+[build]
+split = "auto"
+# max_module_bytes = 10500
+# max_proof_weight = 1200
+```
+
+An explicit byte cap also triggers partitioning below the protocol limit.
+With no explicit cap, Adder targets at most 22,500 bytes per module once
+partitioning starts. The proof budget counts decoded instructions in the
+assigned function bodies, including the entry. It excludes generated call
+stubs and dispatch. Use `split = "never"` to require one contract under
+EIP-170 and ignore the optional caps. The separate top-level
+`proof_split_segments` setting controls Lean file size only.
+
+If the build cannot cut a large frame, extract smaller scalar helpers with
+explicit word inputs and fixed word results. Keep calldata reads, array
+state and validation in Main. Include representative `[[test]]` cases to
+guide placement. Run `adder profile` to see the partition, calls and gas.
+
+`adder build` writes Main to `.adder/out/<name>.hex`. A bundle also has
+`sat_0.hex` and subsequent satellite files, creation code, `bundle.json`
+and `Deploy.s.sol`. Keep these files together. Run `adder verify` and
+`adder audit` as usual. Each satellite gets its own proof. The theorem for
+Main assumes the exact satellite bytes at each listed address. An audit
+checks the local satellites even when you supply Main's runtime as an
+argument. To check a live deployment, also compare `cast code` at every
+satellite address in the manifest with its local runtime.
+
+`adder deploy` verifies the selected output and simulates deployment in
+Forge. For a bundle use this script in place of `export --sol`. For a real
+deployment, configure a Foundry signer such as `ETH_KEYSTORE_ACCOUNT` and
+run `adder deploy --rpc-url "$RPC_URL" --broadcast`. The chain must have
+the standard deterministic deployment proxy. The script checks the proxy,
+creation bytes and deployed code hashes and reuses matching contracts.
+
+See [Automatic partitioning](design/auto-partitioning.md) for the protocol,
+proof assumptions and reproducible benchmarks.
 
 ## Audit a deployment
 
