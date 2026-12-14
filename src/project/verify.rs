@@ -237,7 +237,8 @@ impl Project {
 
         let spec = fs::read_to_string(format!("{module}.spec"))?;
         let (claim, value) = spec.split_once(' ').ok_or("missing Lean statement")?;
-        let dynamic = claim == "Dynamic";
+        let paired = claim == "Pair";
+        let dynamic = paired || claim == "Dynamic";
         let claim = if dynamic { "Runs" } else { claim };
         let (meaning, link) = match claim {
             "Runs" => ("outcome", "runs"),
@@ -260,7 +261,9 @@ impl Project {
             bundle.as_ref().map(split::Bundle::pins).unwrap_or_default()
         };
         let kernel = format!("({entry}.kernel.{meaning} cd)");
-        let kernel = if dynamic {
+        let kernel = if paired {
+            format!("(Adder.Kernel.DynamicReturn.Pair.result cd {kernel})")
+        } else if dynamic {
             format!("(Adder.Kernel.DynamicReturn.result cd {kernel})")
         } else {
             kernel

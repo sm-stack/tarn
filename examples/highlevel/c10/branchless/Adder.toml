@@ -1,0 +1,14 @@
+name = "branchless"
+entry = "branchless"
+adder_path = "../../../.."
+max_heartbeats = 24000000
+kernel_seconds = 180
+[[test]]
+name = "sample"
+args = [5,17,32]
+returns = [0]
+
+[[test]]
+name = "always true"
+args = [5,32,32]
+returns = [5]

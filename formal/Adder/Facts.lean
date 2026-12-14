@@ -534,6 +534,8 @@ inductive Why where
   | addDown (x : Nat) (word : List (Nat × Nat))
   /-- A number times `b`, at most that. -/
   | shlUp (x : Nat)
+  /-- A variable left shift with an independently proved ceiling. -/
+  | shlBound (x k : Nat) (uses : List (Nat × Nat))
   | mulUp (x : Nat)
   /-- A right-hand literal bounds MUL above even when the product wraps. -/
   | mulRight (x : Nat)
@@ -660,6 +662,13 @@ def derive (c : Ctx) (K : List (Nat × Bool)) (ctr : Option Nat) (known : List B
           some (.le ⟨[(.node a, 1), (.node b, 1)], 0⟩ (.one (.node x)))
         else none
       | _ => none)
+  | .shlBound x k uses =>
+    match c.node x with
+    | some (.op .shl [s, a]) =>
+      if s < x ∧ a < x ∧ k < 60 ∧ follows known uses (.one (.node s)) (.num k) = true then
+        some (.le (.one (.node x)) ⟨[(.node a, 2^k)], 0⟩)
+      else none
+    | _ => none
   | .shlUp x =>
     match c.node x with
     | some (.op .shl [s, a]) =>
@@ -1018,6 +1027,26 @@ theorem derive_sound {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ct
         have hW := follows_le _ known hle hw
         bsimp_at hW
         rw [Nat.mod_eq_of_lt (by omega)] at e
+        bsimp
+        omega
+      · cases h
+    · cases h
+  | shlBound x k uses =>
+    simp only [derive] at h
+    split at h
+    · rename_i s a hn
+      split at h
+      · rename_i hh
+        cases h
+        obtain ⟨hs,ha,hk,hu⟩ := hh
+        have ub := follows_le _ known hle hu
+        bsimp_at ub
+        have e := den_op μ cd L env g (ctx_node hc hn) (⟨hs, ha, trivial⟩ : allBelow x [s, a])
+        simp only [List.map, Op.eval, if_pos (show den μ cd L env g s < 256 by omega)] at e
+        have step := Nat.mul_le_mul_left (den μ cd L env g a)
+          (Nat.pow_le_pow_right (by decide : 0 < 2) (show den μ cd L env g s ≤ k by omega))
+        have le := Nat.le_trans (Nat.mod_le _ W) step
+        rw [Nat.mul_comm _ (2^k)] at le
         bsimp
         omega
       · cases h

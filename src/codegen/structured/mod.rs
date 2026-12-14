@@ -102,7 +102,7 @@ use variants::{emit_arrays, emit_whole};
 mod regions;
 use regions::{Switch, Ask, Asks, Asking, mask_of, find_switches, late_order, needed_order, parts_ahead, immediate_offsets, reduce_offsets, build_ops, before_exchange, stores_early, sides, shared_pairs, settled, grouped};
 mod layout;
-use layout::{MOST_PLACES, emit_with, emit_laid};
+use layout::{emit_with, emit_laid};
 #[cfg(test)]
 mod tests;
 
@@ -1108,27 +1108,45 @@ pub fn emit_structured(low: &Lowered, places: &Places, opt: &Options, base: usiz
         crate::verify_ir::lowered(low).expect("invalid IR before structured emission");
         crate::verify_ir::placement(low, places).expect("invalid IR after placement");
     }
-    if opt.array_base == 0 && !places.regions && !any_op(low, &on_array) {
-        return emit_whole(low, places, opt, base);
-    }
-    if any_op(low, &|op| matches!(op, LOp::HashAt(_) | LOp::HashPair(..))) {
+    let arrays = opt.array_base != 0 || places.regions || any_op(low, &on_array);
+    if arrays && any_op(low, &|op| matches!(op, LOp::HashAt(_) | LOp::HashPair(..))) {
         return Err("a kernel that keeps arrays and hashes two words a bit puts in order is not laid out: they would be stored where a read past an array's end finds zero".into());
     }
     let build_one = |low: &Lowered, opt: &Options| {
-        emit_arrays(low, places, opt, base).or_else(|why| {
+        let emit = |options: &Options| if arrays { emit_arrays(low, places, options, base) }
+            else { emit_whole(low, places, options, base) };
+        emit(opt).or_else(|why| {
+            // Scalar pressure trials already have a working layout. Retrying
+            // them with bounded joins can move work ahead of early reverts
+            // that the hot-path score does not measure.
+            if !arrays && opt.pressure { return Err(why); }
             if opt.places != 0 || !(why.contains("no stack arrangement") || why.contains("no swaps and pops")) {
                 return Err(why);
             }
-            // Prefer retaining every word a DUP reaches. Leave headroom
-            // for operands if even that fails. Keep the ROM retry stable.
-            let retry = |n| emit_arrays(low, places, &Options {
-                places: n, beam: opt.beam.min(3), shapes: false, ..*opt
-            }, base);
-            let mut built = if opt.rom_scratch == 0 { retry(16).or_else(|_| retry(13))? } else { retry(13)? };
+            // Exhaust the normal development search before accepting a
+            // spill layout for a shallow scalar program.
+            if !arrays && opt.max_moves == 1 && opt.beam == 1 {
+                if let Ok(built) = emit(&Options { beam: 2, max_moves: 5, max_swap: 6, ..*opt }) {
+                    return Ok(built);
+                }
+            }
+            // Retry only a failed layout. Both frontends use the same
+            // scheduler and the same bottom-up allocation of FN windows.
+            let retry = |n| emit(&Options {
+                places: n, beam: opt.beam.min(3), shapes: false,
+                deep_operands: true, bounded_joins: true, ..*opt
+            });
+            let mut built = retry(15).or_else(|_| retry(12))?;
+            // A final consumer can use SWAP16, keeping one extra word
+            // resident when it need not duplicate that word.
+            if let Ok(full) = retry(if low.loops.is_empty() { 17 } else { 16 }) {
+                if full.prefer(&built, opt) { built = full; }
+            }
             built.notes.push(format!("local memory after {why}"));
             Ok(built)
         })
     };
+    if !arrays { return build_one(low, opt); }
     let build = |low: &Lowered, opt: &Options| {
         if opt.pressure {
             let mut projected = low.clone();
@@ -1338,7 +1356,7 @@ fn emit_shaped(low: &Lowered, places: &Places, opt: &Options, base: usize, funct
     }
     let straight = low.loops.is_empty() && !low.ops.iter().any(|op| matches!(op, LOp::Ite(..))) && function.is_none();
     // Nor where the scheduler sends values there as it goes.
-    if (first.is_ok() && opt.spill == 0) || !straight || opt.places > 0 {
+    if opt.spill == 0 || !straight || opt.places > 0 {
         return first;
     }
     // The stack cannot hold it all: the most read of the computed values go
@@ -1355,33 +1373,5 @@ fn emit_shaped(low: &Lowered, places: &Places, opt: &Options, base: usize, funct
     if opt.spill > 0 {
         return emit_with(&wanted[..opt.spill.min(wanted.len())], &shapes);
     }
-    // Each one more costs a PUSH and an MLOAD a read where a DUP did: the
-    // fewest that make a build are the cheapest.
-    for count in 1..=wanted.len().min(16) {
-        if let Ok(built) = emit_with(&wanted[..count], &shapes) {
-            return Ok(built);
-        }
-    }
     first
-}
-
-/// A kernel in a straight line that the stack cannot hold, with values
-/// sent to memory as the code is laid out (`evict`), where the stack is
-/// longer than so many before an operation: the longest stack that makes
-/// a build, and then each shorter while the price falls.
-fn emit_sent(low: &Lowered, places: &Places, opt: &Options, base: usize, functions: &BTreeMap<usize, Function>, memory: usize) -> Option<Structured> {
-    let price = |built: &Structured| built.gas + if opt.objects { 0 } else { (built.linked().len() as u64 * 200).div_ceil(opt.runs.max(1)) };
-    let mut best: Option<Structured> = None;
-    for most in (4..=MOST_PLACES).rev() {
-        match emit_shaped(low, places, &Options { places: most, ..*opt }, base, None, functions, memory, Variant::default()) {
-            Ok(built) if best.as_ref().is_none_or(|kept| price(&built) < price(kept)) => best = Some(built),
-            Ok(_) => break,
-            Err(_) if best.is_some() => break,
-            Err(_) => {}
-        }
-    }
-    best.map(|mut built| {
-        built.notes = vec!["laid out with values sent to memory as the stack is laid out".into()];
-        built
-    })
 }

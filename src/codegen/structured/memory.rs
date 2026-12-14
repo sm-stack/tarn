@@ -77,9 +77,13 @@ impl MemoryMap {
         memory: usize,
         spill: &[u32],
         inherited: usize,
-        private: bool,
+        low: &Lowered,
     ) {
-        let start = memory.max(self.base());
+        // The enclosing layout has already emitted all called frames.
+        // Their high-water mark is the floor of this frame, including
+        // explicitly requested permanent spills.
+        self.spills = memory.max(self.base())..memory.max(self.base());
+        let start = Self::slot(self.base(), spill.len());
         self.feeds = start..start;
         for fed in feeds {
             let at = self.feeds.end;
@@ -90,12 +94,68 @@ impl MemoryMap {
             b.spilled.insert(id, self.spills.end);
             self.spills.end = Self::slot(self.spills.end, 1);
         }
-        let bottom = self
-            .spills
-            .end
-            .max(inherited)
-            .max(if private { self.feeds.end } else { 0 });
+        // Sibling loops reuse the table area. The pool and spills live
+        // across turns and must be above the widest table set.
+        let tables = low.loops.iter().filter(|lp| lp.count.is_some()).map(|lp| {
+            (0..lp.body.tables.len()).map(|t| lp.body.ops.iter().find_map(|op| match op {
+                LOp::Pick(of, mask) if *of as usize == t => Some(*mask as usize + 1),
+                _ => None,
+            }).unwrap_or(0)).sum()
+        }).max().unwrap_or(0);
+        let bottom = inherited.max(Self::slot(self.feeds.end, tables));
         self.pool = bottom..bottom;
+    }
+
+    /// Spill from the top, so even a bottom word beyond SWAP16 can
+    /// participate. Slots are reusable immediately after reconstruction.
+    pub(in crate::codegen) fn restack(base: usize, start: &[u32], wanted: &[u32],
+        imms: &[U256], places: &[Option<usize>]) -> Option<(u32, Vec<u8>)> {
+        if start.len() > u16::MAX as usize || start.iter().any(|v| v & IMM != 0) { return None; }
+        let slot = |i: usize| push_bytes(U256::from(MemoryMap::slot(base, i)));
+
+        // Leave the common prefix on the stack. Spill just the suffix,
+        // plus prefix values too deep to duplicate after rebuilding.
+        let mut keep = start.iter().zip(wanted).take_while(|(x,y)| x == y).count();
+        for (j,&v) in wanted.iter().enumerate().skip(keep) {
+            if v & IMM != 0 { continue; }
+            let i = start.iter().rposition(|&x| x == v)?;
+            if i < keep && j - i > 16 { keep = i; }
+        }
+        let mut bytes = Vec::new();
+        let mut cost = 0;
+        for i in (keep..start.len()).rev() {
+            if wanted[keep..].contains(&start[i]) {
+                bytes.extend(slot(i));
+                bytes.push(0x52);
+                cost += 6;
+            } else {
+                bytes.push(0x50);
+                cost += 2;
+            }
+        }
+        for (j,&v) in wanted.iter().enumerate().skip(keep) {
+            if v & IMM != 0 {
+                if let Some(Some(addr)) = places.get((v & !IMM) as usize) {
+                    bytes.extend(push_bytes(U256::from(*addr)));
+                    bytes.push(0x51);
+                    cost += 6;
+                    continue;
+                }
+                let n = *imms.get((v & !IMM) as usize)?;
+                cost += if n.is_zero() { 2 } else { 3 };
+                bytes.extend(push_bytes(n));
+            } else if let Some(depth) = wanted[..j].iter().rev().take(16).position(|&x| x == v) {
+                bytes.push(0x80 + depth as u8);
+                cost += 3;
+            } else {
+                let i = start.iter().rposition(|&x| x == v)?;
+                if i < keep { return None; }
+                bytes.extend(slot(i));
+                bytes.push(0x51);
+                cost += 6;
+            }
+        }
+        Some((cost, bytes))
     }
 
     pub(super) fn constant(&mut self) -> usize {

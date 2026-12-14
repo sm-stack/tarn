@@ -222,7 +222,7 @@ impl<'a> Emitter<'a> {
         };
         // At loop entry the last op renames its operands in place.
         // They are physically still above the scheduler's visible stack.
-        let opt = &Options { kept_from: spill_base, places: if tidy && !self.low.loops.is_empty() { 0 } else { opt.places }, ..*opt };
+        let opt = &Options { kept_from: spill_base, places: if tidy { 0 } else { opt.places }, ..*opt };
         // The outer frame below p has no operands in this turn. Leave
         // it in place, even across the entry of an inner loop.
         let under = if self.in_body && opt.places > 0 && stack.len() > 16 {
@@ -254,13 +254,19 @@ impl<'a> Emitter<'a> {
                     // Preserve seed stores and any loaded counter. Only the
                     // final pseudo-op renames its operands into the loop frame.
                     let op = entry.ok_or_else(|| e.clone())?;
-                    let states = run_with(&ops[..ops.len()-1], vec![start], need, self.p, opt, tidy)?;
+                    let prefix = Options { places: self.opt.places, ..*opt };
+                    let states = run_with(&ops[..ops.len()-1], vec![start], need, self.p, &prefix, tidy)?;
                     for v in op.values() { need[v as usize] -= 1; }
-                    let candidates: Vec<_> = states.into_iter().filter_map(|state| {
-                        let stack: Vec<_> = state.stack.iter().copied().filter(|&v| need[v as usize] > 0).collect();
-                        let (cost, bytes) = self.restack(&state.stack, stack.iter().chain(&op.req).copied(), &op.imms, &op.places)?;
-                        Some(State { stack, cost: state.cost + cost, code: Some(Rc::new(Chunk { prev: state.code, bytes, wit: None, call: None })),
-                            mem: Vec::new(), top: state.top.max(state.stack.len() as u16) })
+                    let candidates: Vec<_> = states.into_iter().filter_map(|mut state| {
+                        let mut full = state.stack.clone();
+                        let mut loads = vec![];
+                        finish_spills(&mut state, &mut full, &mut loads, 0, spill_base, spill_base, self.p);
+                        let stack: Vec<_> = full.iter().copied().enumerate().filter_map(|(i,v)|
+                            (need[v as usize] > 0 && !full[..i].contains(&v)).then_some(v)).collect();
+                        let (cost, bytes) = self.restack(&full, stack.iter().chain(&op.req).copied(), &op.imms, &op.places)?;
+                        loads.extend(bytes);
+                        Some(State { stack, cost: state.cost + cost, code: Some(Rc::new(Chunk { prev: state.code, bytes: loads, wit: None, call: None })),
+                            mem: Vec::new(), top: state.top.max(full.len() as u16) })
                     }).collect();
                     if candidates.is_empty() { return Err(e); }
                     candidates
@@ -348,10 +354,6 @@ impl<'a> Emitter<'a> {
             // on top, above every reload.
             let branch = ops.last().is_some_and(|op| op.result.is_none() && op.tail.is_empty() && (op.req.len() == 1 || (!tidy && !op.req.is_empty())));
             let depth = if branch { ops.last().unwrap().req.len() } else { 0 };
-            if depth > 16 {
-                beam.retain(|s| s.mem.is_empty());
-                if beam.is_empty() { return Err("reload would separate branch operands".into()); }
-            }
             for state in &mut beam {
                 let (mut stack, cost, mut bytes) = if branch {
                     (state.stack.clone(), 0, Vec::new())
@@ -431,7 +433,7 @@ impl<'a> Emitter<'a> {
                 best = Some((state.cost + cost, state, stack, bytes));
             }
         }
-        if best.is_none() && (self.local || self.in_body && self.body_opt.places > 0) {
+        if best.is_none() && self.opt.places > 0 {
             if let Some(target) = toward.filter(|t| done(t)) {
                 for state in &beam {
                     if !state.mem.is_empty() { continue; }
@@ -510,61 +512,18 @@ impl<'a> Emitter<'a> {
     }
 
     pub(super) fn restack(&self, start: &[u32], wanted: impl Iterator<Item=u32>, imms: &[U256], places: &[Option<usize>]) -> Option<(u32, Vec<u8>)> {
-        if start.len() > u16::MAX as usize || start.iter().any(|v| v & IMM != 0) { return None; }
-        let slot = |i: usize| push_bytes(U256::from(MemoryMap::slot(self.opt.kept_from, i)));
         let wanted: Vec<_> = wanted.collect();
-        // Leave the common prefix on the stack. Spill just the suffix,
-        // plus prefix values too deep to duplicate after rebuilding.
-        let mut keep = start.iter().zip(&wanted).take_while(|(x,y)| x == y).count();
         if self.opt.max_moves < 4 {
+            let keep = start.iter().zip(&wanted).take_while(|(x,y)| x == y).count();
             if let Some(path) = self.permute(start, &wanted, keep, imms, places) { return Some(path); }
         }
-        for (j,&v) in wanted.iter().enumerate().skip(keep) {
-            if v & IMM != 0 { continue; }
-            let i = start.iter().rposition(|&x| x == v)?;
-            if i < keep && j - i > 16 { keep = i; }
-        }
-        let mut bytes = Vec::new();
-        let mut cost = 0;
-        for i in (keep..start.len()).rev() {
-            if wanted[keep..].contains(&start[i]) {
-                bytes.extend(slot(i));
-                bytes.push(0x52);
-                cost += 6;
-            } else {
-                bytes.push(0x50);
-                cost += 2;
-            }
-        }
-        for (j,&v) in wanted.iter().enumerate().skip(keep) {
-            if v & IMM != 0 {
-                if let Some(Some(addr)) = places.get((v & !IMM) as usize) {
-                    bytes.extend(push_bytes(U256::from(*addr)));
-                    bytes.push(0x51);
-                    cost += 6;
-                    continue;
-                }
-                let n = *imms.get((v & !IMM) as usize)?;
-                cost += if n.is_zero() { 2 } else { 3 };
-                bytes.extend(push_bytes(n));
-            } else if let Some(depth) = wanted[..j].iter().rev().take(16).position(|&x| x == v) {
-                bytes.push(0x80 + depth as u8);
-                cost += 3;
-            } else {
-                let i = start.iter().rposition(|&x| x == v)?;
-                if i < keep { return None; }
-                bytes.extend(slot(i));
-                bytes.push(0x51);
-                cost += 6;
-            }
-        }
-        Some((cost, bytes))
+        MemoryMap::restack(self.opt.kept_from, start, &wanted, imms, places)
     }
 
     /// Swaps and pops from `at` to a layout `done` accepts.
     pub(super) fn settle(&mut self, at: At, need: &[u32], done: impl Fn(&[u32]) -> bool, toward: Option<&[u32]>) -> Result<At, String> {
         let (stack, cost, bytes) = self.dropping_first(&at.stack, need, &done, toward).or_else(|| {
-            if !self.local || self.in_body || !self.mem.is_empty() { return None; }
+            if self.opt.places == 0 || !self.mem.is_empty() { return None; }
             let target = toward.map(Vec::from).unwrap_or_else(|| at.stack.iter().enumerate()
                 .filter_map(|(i,&v)| (v & IMM == 0 && need[v as usize] > 0 && !at.stack[..i].contains(&v)).then_some(v)).collect());
             if !done(&target) { return None; }

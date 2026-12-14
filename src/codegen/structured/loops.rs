@@ -191,30 +191,6 @@ impl<'a> Emitter<'a> {
             self.plan.push(format!("SEED {} {offset}", self.numbers[l]));
         }
         entering.push(self.enter(l, &shape));
-        let mut at = at;
-        if !self.in_body && self.opt.places > 0 && self.mem.is_empty() && at.stack.len() > 17
-            && !(self.local && self.opt.max_moves < 4) {
-            // An operand buried beyond SWAP16 before the entry can
-            // be brought back by parking the suffix in scratch, then
-            // reloading the operands last. Nothing survives in memory.
-            let req = &entering.last().unwrap().req;
-            if let Some(i) = at.stack.iter().position(|v| req.contains(v)) {
-                let width = at.stack.len() - i;
-                if width > 17 && width <= u16::MAX as usize {
-                    let mut order: Vec<_> = (i..at.stack.len()).collect();
-                    order.sort_by_key(|&j| req.contains(&at.stack[j]));
-                    for (step,j) in (i..at.stack.len()).rev().chain(order.iter().copied()).enumerate() {
-                        self.code.extend(push_bytes(U256::from(MemoryMap::slot(self.opt.kept_from, j-i))));
-                        self.code.push(if step < width { 0x52 } else { 0x51 });
-                        self.steps += 2;
-                        at.cost += 6;
-                    }
-                    self.mem_top = self.mem_top.max(width as u16);
-                    let tail: Vec<_> = order.iter().map(|&j| at.stack[j]).collect();
-                    at.stack[i..].copy_from_slice(&tail);
-                }
-            }
-        }
         let at = self.run_with(&entering, at, need, true, false)?;
         // Under the state the loop's code sees p, constants and calldata
         // words. What else is still read after the loop, and in a function

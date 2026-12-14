@@ -14,7 +14,10 @@ run_cmd do
     | .list => s!"Returns ({value})"
     | .outcome => s!"Runs ({value})"
     | .may => s!"Runs (Adder.Outcome.of ({value}))"
-  let claim := if (Adder.Prelude.returnSlots (← getEnv)).isSome then
+  let env ← getEnv
+  let claim := if Adder.Prelude.pairedReturn env then
+    s!"Pair ({f}.response cd)"
+  else if (Adder.Prelude.returnSlots env).isSome then
     s!"Dynamic ({f}.response cd)" else claim
   IO.FS.writeFile "@MODULE@.spec" claim
 

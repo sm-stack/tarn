@@ -2063,9 +2063,29 @@ def Leaving.failsAt (lv : Leaving) (c : Ctx) (ctx label : String) (data : List N
     else throw s!"a turn reverts on a path that does not know whether its requirement on node {x} holds, knowing {lv.text}"
   throw s!"a turn reverts on a path where each of its requirements holds, knowing {lv.text}"
 
+inductive ReturnMode where
+  | fixed | single | pair
+  deriving BEq
+
+def returnMode (plan : String) : ReturnMode :=
+  if plan.contains "END_DYNAMIC_PAIR " then .pair
+  else if plan.contains "END_DYNAMIC " then .single else .fixed
+
+def ReturnMode.dynamic (mode : ReturnMode) := mode != .fixed
+
+def ReturnMode.prefixName : ReturnMode → String
+  | .fixed => ""
+  | .single => "DynamicReturn."
+  | .pair => "DynamicReturn.Pair."
+
+def ReturnMode.check : ReturnMode → Nat → Ctx → CState → Bool
+  | .fixed => fun _ _ _ => false
+  | .single => DynamicReturn.check
+  | .pair => DynamicReturn.Pair.check
+
 /-- How the states are read and what is to be reached, as Lean text. -/
 structure Reading where
-  dynamic : Bool := false
+  mode : ReturnMode := .fixed
   /-- The loops, parameters and nodes the states are about. -/
   sem : String
   goal : String
@@ -2188,12 +2208,12 @@ where
 def Reading.lastRule (r : Reading) : String := if r.asks.isEmpty then "last_held" else "last_asked"
 
 def Reading.revertRule (r : Reading) : String :=
-  (if r.dynamic then "DynamicReturn." else "") ++ (if r.asks.isEmpty then "revert_at" else "revert_asked")
+  r.mode.prefixName ++ (if r.asks.isEmpty then "revert_at" else "revert_asked")
 
-def refusalRule (dynamic : Bool) := if dynamic then "DynamicReturn.refused" else "outcomeOf_refused"
+def refusalRule (mode : ReturnMode) := if mode.dynamic then mode.prefixName ++ "refused" else "outcomeOf_refused"
 
-def returnGoal (dynamic : Bool) (goal : String) :=
-  if dynamic then s!"(DynamicReturn.result cd {goal})" else goal
+def returnGoal (mode : ReturnMode) (goal : String) :=
+  if mode.dynamic then s!"({mode.prefixName}result cd {goal})" else goal
 
 /-- A proof that the requirement on node `cond` is the first to fail, from the
     fact `fails` that it does and the facts of the path for those before it. -/
@@ -2539,7 +2559,7 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
         addCheck s!"goes{i}" s!"goesOk {r.ctx} {lv.stopText} {lv.text} {lv.fuel}"
         let held ← lv.held c r.ctx s!"{i}"
         modify fun w => { w with ends := (nameC, chosen) :: w.ends }
-        return s!"({r.rule "seg_sound" "seg_to"} seg{i} {h} fun _ h{i} =>\n" ++
+        return s!"({r.rule "seg_sound" "seg_to"} seg{i}{wr} {h} fun _ h{i} =>\n" ++
           s!"      {r.kont} _ {held} (goes_on (r := r) (σ := σ) {r.ctx}_ok goes{i} {lv.proof})\n" ++
           s!"        (read_under {r.ctx}_ok read{i} {lv.proof} h{i}))"
     | .done n => throw s!"the code returns {n} steps into a turn of a loop"
@@ -2569,7 +2589,9 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
       let termOut ← follow μ c (side taken) facts atJoin out sOut nameOut s!"h{i}"
       let termOn ← follow μ c (side !taken) facts atJoin rest sOn nameOn s!"h{i}"
       let (termT, termF) := if taken then (termOut, termOn) else (termOn, termOut)
-      return s!"({rule}_to {r.ctx}_ok {r.q} fork{i} {h}\n  (fun c{i} _ h{i} => {termT})\n  (fun c{i} _ h{i} => {termF}))"
+      let wr ← inRegionCheck r i s sT name nameT "t"
+      let more ← if rule == "turnJump" then inRegionCheck r i s sE name nameF "e" else pure ""
+      return s!"({rule}_{if r.region.isSome then "in" else "to"} {r.ctx}_ok {r.q} fork{i}{wr}{more} {h}\n  (fun c{i} _ h{i} => {termT})\n  (fun c{i} _ h{i} => {termF}))"
     | .done n => throw s!"the code returns {n} steps into a piece that should branch"
     | .fail n bad => throw s!"the checker refuses step {n} before a way out of a turn, at code offset {bad.pc}"
   | .out steps wit, s, name, h => do
@@ -2586,7 +2608,8 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
         throw s!"a way out of a turn does not come to the loop's exit with what the kernel's turn leaves: it holds {left.tags.map tag} at {left.pc}, the exit {lv.exit.tags.map tag} at {lv.exit.pc}, knowing {lv.text}"
       addCheck s!"leave{i}" s!"leaveOk μ {r.ctx} next{lv.i} {lv.size} {lv.stopText} {lv.text} {lv.fuel} {lv.nameE} {nameL}"
       let held ← lv.held c r.ctx s!"{i}"
-      return s!"(seg_to {r.ctx}_ok {r.q} seg{i} {h} fun _ h{i} =>\n" ++
+      let wr ← inRegionCheck r i s left name nameL
+      return s!"({r.rule "seg_sound" "seg_to"} seg{i}{wr} {h} fun _ h{i} =>\n" ++
         s!"      have l{i} := leave_transfer (r := r) (σ := σ) {r.ctx}_ok leave{i} {lv.proof} h{i}\n" ++
         s!"      s{lv.i} _ {held} l{i}.1 l{i}.2)"
     | .done n => throw s!"the code returns {n} steps into a way out of a turn"
@@ -2719,7 +2742,7 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
             | _ => false) then
           throw s!"the kernel does not ask whether the loop of node {x} failed, and its turn requires"
         pure (some x)
-      let aside := plainLoop && (r.span.isSome || ((← get).asides && lost))
+      let aside := r.span.isSome || ((← get).asides && lost)
       let outer := r
       let r : Reading := if aside then { r with back := some s!"hA{i}", region := some s!"aside{i}", span := none } else r
       let wroteBefore := (← get).wrote.length
@@ -2804,8 +2827,8 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
       -- that the kernel's outcome is to revert with them: what the code
       -- does in the turn, and what the kernel asks of the loop.
       let rule := if ends then
-          s!"loop_leaves (Lb := {below}) (X := {if failing then s!"fun data => {r.goal} = .reverts data" else "fun _ => True"}) " ++
-          s!"inside{i}_ok {q}\n    (next := next{i}) (size := {size}) (reqs := {requirements breqs}) (stop := {stopText}) rfl fork{i}"
+          s!"{if r.region.isSome then "loop_leaves_in" else "loop_leaves"} (Lb := {below}) (X := {if failing then s!"fun data => {r.goal} = .reverts data" else "fun _ => True"}) " ++
+          s!"inside{i}_ok {q}\n    (next := next{i}) (size := {size}) (reqs := {requirements breqs}) (stop := {stopText}) rfl fork{i}{wrF}"
         else s!"{if r.region.isSome then "loop_in" else "loop_to"} (Lb := {below}) inside{i}_ok {q} fork{i}{wrF}"
       let failed := s!"(failed_with {r.ctx}_ok asked{i} (loop{i} cd _ _) f{i})"
       let refused ← match askNode with
@@ -2817,7 +2840,7 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
                 if x' = x then (facts.find? fun f => f.node == u && f.nz).map fun f => s!"(Refused.failedIf {f.name} {failed})"
                 else none
               | _ => none) s!"the loop of node {x}" with
-          | .ok proof => pure s!"fun _ f{i} => {refusalRule r.dynamic} {proof}"
+          | .ok proof => pure s!"fun _ f{i} => {refusalRule r.mode} {proof}"
           | .error why => throw why
       -- After it, the path knows that it did not fail.
       let (ranHave, ranFact) : String × List Fact := match askNode with
@@ -2850,14 +2873,14 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
             addCheck s!"sub{i}" s!"regionSub aside{i} {mine}"
             pure ("aside_in", if outer.span.isSome then s!" (fun _ hin => inRegion_right (regionSub_in sub{i} hin))"
               else s!" (fun _ hin => regionSub_in sub{i} hin)")
-          | none => pure ("aside_to", "")
-        let inner ← if hidden.isEmpty then pure s!"{looped s!"b{i}"}\n    kA{i} _ {out}" else do
+          | none => pure (if failing then "aside_reaches" else "aside_to", "")
+        let inner ← if hidden.isEmpty then pure s!"{looped s!"b{i}"}\n    kA{i} _ {out}{closing}" else do
           addCheck s!"under{i}" s!"underOk {seen} {nameA} {nameP} {nameN} {nameU}"
           pure <| s!"under_in hA{i} under{i} b{i}\n" ++
-            s!"  (fun _ hQ{i} _ p{i} kont{i} => {looped s!"p{i}"}\n    kont{i} _ {out})\n  fun _ u{i} => kA{i} _ u{i}"
+            s!"  (fun _ hQ{i} _ p{i} kont{i} => {looped s!"p{i}"}\n    kont{i} _ {out}{closing})\n  fun _ u{i} => kA{i} _ u{i}"
         let restTerm ← follow μ c outer facts atJoin rest kept nameK s!"s{i}"
         return s!"({outer.rule "seg_sound" "seg_to"} seg{i}{wr} {h} fun _ a{i} =>\n  {asideRule} {outer.q}{sub} kept{i} a{i}\n" ++
-          s!"  (fun _ hA{i} _ b{i} kA{i} => {inner})\n  fun _ s{i} =>\n  {restTerm})"
+          s!"  (fun _ hA{i} {if failing then s!"abort{i} " else ""}_ b{i} kA{i} => {inner})\n  fun _ s{i} =>\n  {restTerm})"
       if hidden.isEmpty then
         let restTerm ← follow μ c r facts atJoin rest after nameU out
         return s!"({r.rule "seg_sound" "seg_to"} seg{i}{wr} {h} fun _ a{i} =>\n  {looped s!"a{i}"}\n  {restTerm}{closing})"
@@ -2882,14 +2905,14 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
       | .done n => throw s!"the code returns after {n} steps, sooner than its plan says"
       | .fail n bad => throw s!"the checker refuses step {n} of the last piece, at code offset {bad.pc}"
     else
-    if r.dynamic then
+    if r.mode.dynamic then
       let .at n endState _ := advance μ c steps 0 s wit | throw "cannot reach dynamic return"
-      unless DynamicReturn.check μ c endState do throw "invalid dynamic return descriptor or instructions"
+      unless r.mode.check μ c endState do throw "invalid dynamic return descriptor or instructions"
       let i ← fresh
       let finalName ← addState endState
       addCheck s!"seg{i}" s!"segOk μ ctx {n} {name} {finalName} {← addWitness wit}"
-      addCheck s!"last{i}" s!"DynamicReturn.check μ ctx {finalName}"
-      return s!"(seg_sound ctx_ok seg{i} {h} fun _ end{i} => DynamicReturn.{r.lastRule} ctx_ok last{i} end{i} {← r.held facts})"
+      addCheck s!"last{i}" s!"{r.mode.prefixName}check μ ctx {finalName}"
+      return s!"(seg_sound ctx_ok seg{i} {h} fun _ end{i} => {r.mode.prefixName}{r.lastRule} ctx_ok last{i} end{i} {← r.held facts})"
     else
     match advance μ c steps 0 s wit with
     | .done n =>
@@ -2962,8 +2985,10 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
         let side (nz : Bool) : Leaving := { lv with known := lv.known ++ [(cond, nz, s!"c{i}")] }
         let fails ← (side false).failsAt c r.ctx s!"{i}" data
         let restTerm ← follow μ c { r with leave := some (side true) } facts atJoin rest sT nameT s!"h{i}"
-        return s!"({rule}_to {r.ctx}_ok {r.q} fork{i} {h}\n  (fun c{i} _ h{i} => {restTerm})\n" ++
-          s!"  (fun c{i} _ h{i} => revert_in (x{lv.i} _ {fails}) (revert_sound {r.ctx}_ok revert{i} h{i})))"
+        let wr ← inRegionCheck r i s sT name nameT "t"
+        let more ← if rule == "turnJump" then inRegionCheck r i s sE name nameE "e" else pure ""
+        return s!"({rule}_{if r.region.isSome then "in" else "to"} {r.ctx}_ok {r.q} fork{i}{wr}{more} {h}\n  (fun c{i} _ h{i} => {restTerm})\n" ++
+          s!"  (fun c{i} _ h{i} => {if r.region.isSome then s!"abort{lv.i} _ " else ""}(revert_in (x{lv.i} _ {fails}) (revert_sound {r.ctx}_ok revert{i} h{i}))))"
       | .done n => throw s!"the code returns {n} steps into a piece that should test a requirement"
       | .fail n bad => throw s!"the checker refuses step {n} before a requirement of a turn, at code offset {bad.pc}"
     else
@@ -3438,10 +3463,11 @@ def structured (μ : Nat) (k : Src) (t : Target) (codeHex irText factsText plan 
   let asking := !l.asks.isEmpty
   if asking && !k.read then throw "a kernel written with `Build` asks of no loop that it did not fail"
   let goal := if asking then s!"(outcomeOf μ cd {low} ctx.outs reqs)" else s!"(outcomeOf μ cd {low} ctx.outs (upReqs reqs))"
-  let dynamic := plan.contains "END_DYNAMIC "
+  let mode := returnMode plan
+  let dynamic := mode.dynamic
   if dynamic && (!k.read || stated.isSome) then throw "dynamic return needs a project entry"
   let t := if dynamic then { t with imports := "Adder.DynamicReturn" :: t.imports } else t
-  let reading : Reading := { dynamic, sem := low, goal := returnGoal dynamic goal, kernel := ⟨l.nodes, l.outs, l.bodies, l.reqs, μ⟩, bodies := "lowBodies", fns := fns, asks := l.asks }
+  let reading : Reading := { mode, sem := low, goal := returnGoal mode goal, kernel := ⟨l.nodes, l.outs, l.bodies, l.reqs, μ⟩, bodies := "lowBodies", fns := fns, asks := l.asks }
   let noJoin : List Fact → CState → String → String → GenM String := fun _ _ _ _ => throw "JOIN outside a branch"
   -- Each function first, in the order of their numbers: one that calls
   -- another comes after it. Then the kernel's own code.
@@ -3493,7 +3519,7 @@ def structured (μ : Nat) (k : Src) (t : Target) (codeHex irText factsText plan 
   out := out ++ "    where a requirement fails, and returns the outputs where none does. -/\n"
   out := out ++ "theorem runs (cd : Call) :\n"
   if source.read then
-    let finalGoal := returnGoal dynamic s!"(Adder.Kernel.Compiled.outcome {original} cd)"
+    let finalGoal := returnGoal mode s!"(Adder.Kernel.Compiled.outcome {original} cd)"
     out := out ++ s!"    Runs cd code {finalGoal} := by\n"
     if rw?.isSome then out := out ++ "  rw [← (rewritten cd).1]\n"
     out := out ++ "  unfold Adder.Kernel.Compiled.outcome\n"

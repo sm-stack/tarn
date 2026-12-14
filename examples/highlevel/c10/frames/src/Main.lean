@@ -1,0 +1,18 @@
+import Adder.Prelude
+open Adder Adder.Prelude
+
+error! InvalidProof()
+
+structure Totals where
+  sum : Word
+  product : Word
+
+@[plain_fn] def step (p : Totals) : May Totals := do
+  require! (0 < p.sum)
+  if p.product = 0 then revert! InvalidProof
+  return ⟨wadd p.sum p.product, wmul p.sum p.product⟩
+
+@[abi "totals(uint256,uint256)(uint256,uint256)"]
+def totals (a b : Word) : May Totals := do
+  let first ← step ⟨a,b⟩
+  step first

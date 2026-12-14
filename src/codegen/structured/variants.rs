@@ -104,7 +104,7 @@ pub(super) fn emit_whole(low: &Lowered, places: &Places, opt: &Options, base: us
         } else { *opt };
         // Sibling leaf frames never coexist. Reuse the low scratch window
         // for their streamed outputs and advertise the entire clobber range.
-        let local_feed = opt.cascade && opt.array_base == 0 && opt.rom_scratch == 0
+        let local_feed = opt.places == 0 && opt.cascade && opt.array_base == 0 && opt.rom_scratch == 0
             && body.loops.is_empty() && lens.is_empty() && !apart_hashes(body, &[], true).is_empty();
         let start = if local_feed { 0 } else { memory };
         let layout = |search: &Options| emit_unit(body, inside, search, 0, Some((args, &lens)), &functions, start);
@@ -333,10 +333,7 @@ fn emit_unit_as(low: &Lowered, places: &Places, opt: &Options, base: usize, func
         // it fails, each operation is run where the first that reads it
         // needs it. A value read once, long after the source computes it,
         // does not wait on the stack under what is computed between.
-        // A kernel in a straight line is then also laid out with values
-        // sent to memory as it goes, and the cheaper of the two kept.
-        let straight = low.loops.is_empty() && function.is_none();
-        if as_written.is_err() && (needed_order(low).is_some() || straight) {
+        if as_written.is_err() && needed_order(low).is_some() {
             if !opt.by_need {
                 super::untried();
                 return as_written;
@@ -345,11 +342,7 @@ fn emit_unit_as(low: &Lowered, places: &Places, opt: &Options, base: usize, func
                 built.notes = vec!["laid out with each operation where it is first needed".into()];
                 built
             });
-            let sent = if straight && opt.places == 0 { emit_sent(low, places, opt, base, functions, memory) } else { None };
-            return match (needed, sent) {
-                (Some(needed), Some(sent)) => Ok(if price(&sent) < price(&needed) { sent } else { needed }),
-                (needed, sent) => needed.or(sent).ok_or(()).or(as_written),
-            };
+            return needed.ok_or(()).or(as_written);
         }
         return as_written;
     }

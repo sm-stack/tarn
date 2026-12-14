@@ -429,6 +429,12 @@ example : derive shiftCtx [] none [] (.shlUp 2) =
 example : derive shiftCtx [] none [] (.shlUp 3) = none := by decide +kernel
 example : derive shiftCtx [] none [] (.shlUp 5) = none := by decide +kernel
 
+example : derive shiftCtx [] none [.le (.one (.node 1)) (.num 2)] (.shlBound 3 2 [(0,1)]) =
+    some (.le (.one (.node 3)) ⟨[(.node 0,4)],0⟩) := by decide +kernel
+example : derive shiftCtx [] none [.le (.one (.node 1)) (.num 3)] (.shlBound 3 2 [(0,1)]) =
+    none := by decide +kernel
+example : derive shiftCtx [] none [] (.shlBound 3 2 []) = none := by decide +kernel
+
 abbrev productCtx : Ctx := ⟨Gen.ofList [.num 4, .word 4, .op .mul [0,1],
   .op .mul [1,0], .op .mul [0,4]], 5, .nil, 0, [], []⟩
 

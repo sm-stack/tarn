@@ -8,6 +8,7 @@ set_option maxRecDepth 65536
 set_option adder.kernelSeconds @SECONDS@
 set_option Elab.inServer false
 set_option adder.scalarFrames true
+@PROJECT_ARRAYS@
 set_option adder.inlineFrames @PLAN@
 @CHECK@
 
@@ -37,8 +38,10 @@ run_cmd do
     IO.FS.writeFile "@MODULE@.frames" ""
 
   let dynamic := (Adder.Prelude.returnSlots (← getEnv)).isSome
+  let paired := Adder.Prelude.pairedReturn (← getEnv)
   let kernel := mkIdent (f ++ `kernel)
   elabCommand (← `(#eval do
     let file ← IO.FS.Handle.mk "@MODULE@.graph" .write
-    if $(quote dynamic) then file.putStrLn "DYNAMIC_RETURN"
+    if $(quote paired) then file.putStrLn "PAIR_RETURN"
+    else if $(quote dynamic) then file.putStrLn "DYNAMIC_RETURN"
     IO.withStdout (IO.FS.Stream.ofHandle file) (Adder.exportArrays $kernel)))

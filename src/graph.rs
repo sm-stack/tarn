@@ -512,6 +512,14 @@ impl FGraph {
         self.intern(FNode::ALoop(at, j))
     }
 
+    /// The region checker also proves direct reverts across internal calls.
+    pub fn needs_regions(&self, bodies: &[Body]) -> bool {
+        self.has_arrays() || bodies.iter().any(|b| b.graph.has_arrays()) ||
+            std::iter::once(self).chain(bodies.iter().map(|b| &b.graph))
+                .flat_map(|g| &g.loops)
+                .any(|s| s.count.is_none() && bodies[s.body as usize].ends())
+    }
+
     /// Whether some node is an array, or reads one.
     pub fn has_arrays(&self) -> bool {
         use FNode::*;
@@ -958,7 +966,7 @@ pub fn parse(text: &str) -> Parsed {
         let number = |i: usize| args[i].parse::<u32>().expect("number");
         let at = |i: usize| here[number(i) as usize];
         let id = match kind {
-            "P" | "DYNAMIC_RETURN" => continue,
+            "P" | "DYNAMIC_RETURN" | "PAIR_RETURN" => continue,
             "B" => {
                 outer = Some((std::mem::replace(&mut graph, faithful()), std::mem::take(&mut here)));
                 continue;

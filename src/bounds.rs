@@ -92,6 +92,7 @@ pub enum Why {
     /// asked.
     AddDown(u32, Uses),
     ShlUp(u32),
+    ShlBound(u32, u32, Uses),
     MulUp(u32),
     MulRight(u32),
     MulDown(u32, Uses),
@@ -522,6 +523,23 @@ impl<'a> Ctx<'a> {
                         if let (Some(k), true) = (small(k).filter(|&k| k < 60), once(&mut self.tried, 15)) {
                             self.add(Bound::Le(Side::one(q), Side::of(&[(Qty::Node(a), 1 << k)], 0)), Why::ShlUp(x), vec![]);
                         }
+                    } else if self.word_bounds {
+                        // A masked or independently bounded shift can be
+                        // charged at its worst lane. The checker replays
+                        // the evidence for the shift before using 2^k.
+                        if let FNode::And(u, v) = self.g.nodes[s as usize] {
+                            for mask in [u, v] {
+                                if let FNode::Num(m) = self.g.nodes[mask as usize] {
+                                    if let Some(k) = small(m).filter(|&k| k < 60) {
+                                        self.add(Bound::Le(Side::one(Qty::Node(s)), Side::num(k)), Why::Mask(s, mask), vec![]);
+                                    }
+                                }
+                            }
+                        }
+                        if let Some((k, at)) = self.ceiling(s).filter(|&(k, _)| k < 60) {
+                            let scale = Side::of(&[(Qty::Node(a), 1 << k)], 0);
+                            self.add(Bound::Le(Side::one(q), scale), Why::ShlBound(x, k as u32, vec![(at, 1)]), vec![at]);
+                        }
                     }
                 }
                 FNode::ShrBy(s, a) => {
@@ -713,8 +731,7 @@ impl<'a> Ctx<'a> {
                     fact(here, Side::of(&[(Qty::Node(i), 1), (Qty::Node(j), 1)], 0))?
                 }
                 FNode::ShlBy(c, i) => {
-                    let FNode::Num(k) = self.g.nodes[c as usize] else { return None };
-                    let scale = 1u64.checked_shl(u32::try_from(k).ok()?)?;
+                    let scale = self.shift_scale(c)?;
                     add(&mut need, i, scale)?;
                     fact(here, Side::of(&[(Qty::Node(i), scale)], 0))?
                 }
@@ -755,23 +772,38 @@ impl<'a> Ctx<'a> {
         let node = |i| Side::one(Qty::Node(i));
         let scale = |i, k| Side::of(&[(Qty::Node(i), k)], 0);
         let fact = |l, r| self.index.get(&Bound::Le(l, r)).copied();
+        // Substitute one proved inequality at a time. Accumulate
+        // coefficients outside-in so (g+j)<<s scales the offset too.
         let mut uses = Vec::new();
-        let (mul, offset) = match self.g.nodes[x as usize] {
-            FNode::WAdd(i, j) => {
-                let (m, c) = if matches!(self.g.nodes[i as usize], FNode::Num(_)) { (j, i) } else { (i, j) };
-                let (off, at) = self.ceiling(c)?;
-                uses.push((at, 1));
-                uses.push((fact(node(x), Side::of(&[(Qty::Node(i), 1), (Qty::Node(j), 1)], 0))?, 1));
-                (m, off)
-            }
-            _ => (x, 0),
-        };
-        let FNode::WMul(c, i) = self.g.nodes[mul as usize] else { return None };
-        let FNode::Num(k) = self.g.nodes[c as usize] else { return None };
-        let k = u64::try_from(k).ok()?;
+        let (mut i, mut k, mut offset) = (x, 1u64, 0u128);
+        loop {
+            let (next, factor) = match self.g.nodes[i as usize] {
+                FNode::WAdd(u, v) => {
+                    let (term, (off, at)) = [(u,v), (v,u)].into_iter()
+                        .filter_map(|(term, c)| Some((term, self.ceiling(c)?)))
+                        .min_by_key(|(_, (off, _))| *off)?;
+                    offset = offset.checked_add(off.checked_mul(k.into())?)?;
+                    uses.push((at, k));
+                    uses.push((fact(node(i), Side::of(&[(Qty::Node(u), 1), (Qty::Node(v), 1)], 0))?, k));
+                    i = term;
+                    continue;
+                }
+                FNode::WMul(u, v) => {
+                    let (c, term) = if matches!(self.g.nodes[u as usize], FNode::Num(_)) { (u,v) } else { (v,u) };
+                    let FNode::Num(m) = self.g.nodes[c as usize] else { return None };
+                    (term, u64::try_from(m).ok()?)
+                }
+                FNode::ShlBy(c, term) => {
+                    (term, self.shift_scale(c)?)
+                }
+                _ => break,
+            };
+            uses.push((fact(node(i), scale(next, factor))?, k));
+            k = k.checked_mul(factor)?;
+            i = next;
+        }
         if offset >= u128::from(k) { return None; }
         let FNode::WSub(n, r) = self.g.nodes[i as usize] else { return None };
-        uses.push((fact(node(mul), scale(i, k))?, 1));
         uses.push((fact(Side::of(&[(Qty::Node(i), 1), (Qty::Node(r), 1)], 0), node(n))?, k));
         uses.extend(self.positive(r, k)?);
         uses.push((fact(scale(n, k), Side::one(Qty::Len(a)))?, 1));
@@ -787,6 +819,14 @@ impl<'a> Ctx<'a> {
         }
         self.countdown_lower(r, 1)?.into_iter()
             .map(|(at, n)| Some((at, times.checked_mul(n)?))).collect()
+    }
+
+    fn shift_scale(&self, id: u32) -> Option<u64> {
+        let shift = match self.g.nodes[id as usize] {
+            FNode::Num(n) => u32::try_from(n).ok()?,
+            _ => u32::try_from(self.ceiling(id)?.0).ok()?,
+        };
+        1u64.checked_shl(shift)
     }
 
     fn ceiling(&self, id: u32) -> Option<(u128, usize)> {
@@ -826,6 +866,7 @@ impl<'a> Ctx<'a> {
                 Why::SizeDown(x, uses) => Why::SizeDown(*x, renamed(uses)),
                 Why::SubUp(x, uses) => Why::SubUp(*x, renamed(uses)),
                 Why::SubDown(x, uses, word) => Why::SubDown(*x, renamed(uses), renamed(word)),
+                Why::ShlBound(x, k, u) => Why::ShlBound(*x, *k, renamed(u)),
                 Why::MulDown(x, word) => Why::MulDown(*x, renamed(word)),
                 Why::AddDown(x, word) => Why::AddDown(*x, renamed(word)),
                 Why::Pick(i, x, up) => Why::Pick(name(*i), *x, *up),
@@ -1009,6 +1050,7 @@ fn why_text(why: &Why) -> String {
         Why::AddUp(x) => format!("addUp:{x}"),
         Why::AddDown(x, word) => format!("addDown:{x}:{}", uses_text(word)),
         Why::MulDown(x, word) => format!("mulDown:{x}:{}", uses_text(word)),
+        Why::ShlBound(x, k, u) => format!("shlBound:{x}:{k}:{}", uses_text(u)),
         Why::ShlUp(x) => format!("shlUp:{x}"),
         Why::MulUp(x) => format!("mulUp:{x}"),
         Why::MulRight(x) => format!("mulRight:{x}"),
@@ -2009,6 +2051,28 @@ mod tests {
         });
         assert!(got.free[1].contains(&6));
         assert!(got.lines.iter().any(|l| l.contains("shlUp:5")));
+    }
+
+    #[test]
+    fn variable_shift_requires_a_checked_ceiling() {
+        for (mask, free) in [(2, true), (3, false)] {
+            let p = parse(&format!("B\nWV 0\nWV 1\nAV 0\nwsub 0 1\nU {mask}\nW 0\nD 4 5\nshlby 6 3\nU 3\nwmul 7 8\nU 7\nwadd 10 9\naget 2 11\nAN 2\nN 0\nU 2b\nU 200\nU 0\nanew 1 2\nXL 0 0 w 0 0 | 3\nO 4\n"));
+            let got = optimized(&p);
+            assert_eq!(inside(&got, 1) == 0, free);
+            assert_eq!(got.bounds.iter().any(|line| line.contains("shlBound:7:2:")), free);
+        }
+    }
+
+    #[test]
+    fn affine_shift_with_offset_on_either_side_checks_the_last_lane() {
+        for add in ["8 7", "7 8"] {
+            for (len, free) in [("200", true), ("1ff", false)] {
+                // j + 3 * (g << 2), g <= 42, j = 7.
+                let p = parse(&format!("B\nWV 0\nWV 1\nAV 0\nwsub 0 1\nU 2\nshlby 4 3\nU 3\nwmul 5 6\nU 7\nwadd {add}\naget 2 9\nAN 2\nN 0\nU 2b\nU {len}\nU 0\nanew 1 2\nXL 0 0 w 0 0 | 3\nO 4\n"));
+                let got = optimized(&p);
+                assert_eq!(inside(&got, 1) == 0, free);
+            }
+        }
     }
 
     #[test]

@@ -4,6 +4,25 @@ use super::*;
 /// words below the branch operands that are still on the machine.
 pub(super) fn finish_spills(state: &mut State, stack: &mut Vec<u32>, bytes: &mut Vec<u8>, depth: usize,
     base: usize, transient: usize, p: u32) {
+    // The terminator operands are still on the machine stack. If a
+    // reload cannot rotate past them, park them above every live slot.
+    if depth > 16 && !state.mem.is_empty() {
+        let first = state.mem.iter().map(|&(_, s)| s as usize + 1).max().unwrap_or(0);
+        let slots = first..first + depth;
+        state.top = state.top.max(slots.end as u16);
+        for i in slots.clone() {
+            bytes.extend(push_bytes(U256::from(MemoryMap::slot(base, i))));
+            bytes.push(0x52);
+            state.cost += 6;
+        }
+        finish_spills(state, stack, bytes, 0, base, transient, p);
+        for i in slots.rev() {
+            bytes.extend(push_bytes(U256::from(MemoryMap::slot(base, i))));
+            bytes.push(0x51);
+            state.cost += 6;
+        }
+        return;
+    }
     state.mem.retain(|&(v, slot)| {
         if stack.contains(&v) { return false; }
         let addr = MemoryMap::slot(base, slot as usize);

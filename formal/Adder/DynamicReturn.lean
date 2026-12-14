@@ -26,47 +26,47 @@ def result (cd : Call) : Outcome → Outcome
   | .returns ws => .returns (encode cd ws)
   | x => x
 
-def suffix : List Instr :=
-  [.mload, .push 1, .push 248, .shl, .push 64, .mload, .mod,
-   .push 0, .dup 4, .push 96, .add, .dup 3, .add, .mstore,
-   .dup 1, .dup 3, .dup 5, .push 96, .add, .cdcopy,
-   .swap 1, .pop, .push 31, .add, .push 5, .shr, .push 5, .shl, .add, .push 96]
+def suffixFor (base sizeAt : Nat) : List Instr :=
+  [.mload, .push 1, .push 248, .shl, .push sizeAt, .mload, .mod,
+   .push 0, .dup 4, .push base, .add, .dup 3, .add, .mstore,
+   .dup 1, .dup 3, .dup 5, .push base, .add, .cdcopy,
+   .swap 1, .pop, .push 31, .add, .push 5, .shr, .push 5, .shl, .add, .push base]
 
 def buffer (cd : Call) (m : Nat → Nat) (b off n : Nat) :=
   copyData cd.data off b n (storeWord m (b+n) 0)
 
-theorem block (cd : Call) (code s : List Nat) (m : Nat → Nat) (h : Nat)
-    (small : 32*h < limit) :
-    let n := loadWord m 64 % limit
-    Rom.Block cd code suffix (32::32*h::s) m (96::32*(h+(n+31)/32)::s)
-      (buffer cd m (96+32*h) (loadWord m 32) n) := by
+theorem blockFor (base sizeAt ptr : Nat) (bounded : base ≤ 224) (cd : Call) (code s : List Nat) (m : Nat → Nat) (h : Nat)
+    (small : 32*h < 4*limit) :
+    let n := loadWord m sizeAt % limit
+    Rom.Block cd code (suffixFor base sizeAt) (ptr::32*h::s) m (base::32*(h+(n+31)/32)::s)
+      (buffer cd m (base+32*h) (loadWord m ptr) n) := by
   let a := 32*h
-  let b := 96+a
-  let off := loadWord m 32
-  let n := loadWord m 64 % limit
+  let b := base+a
+  let off := loadWord m ptr
+  let n := loadWord m sizeAt % limit
   let k := (n+31)/32
   let t := n::off::a::s
   let p := storeWord m (b+n) 0
   let q := buffer cd m b off n
   have hn : n < limit := Nat.mod_lt _ (by decide)
-  have big : 2*limit+128 < W := by decide
-  have hb : (96+a)%W = b := Nat.mod_eq_of_lt (by unfold a; omega)
+  have big : 6*limit+256 < W := by decide
+  have hb : (base+a)%W = b := Nat.mod_eq_of_lt (by unfold a; omega)
   have he : (n+b)%W = b+n := by rw [Nat.add_comm, Nat.mod_eq_of_lt (by unfold b a; omega)]
   have hr : (31+n)%W = n+31 := by rw [Nat.add_comm, Nat.mod_eq_of_lt (by omega)]
   have hk : (k*32)%W = 32*k := by rw [Nat.mul_comm, Nat.mod_eq_of_lt (by unfold k; omega)]
   have ht : (32*k+a)%W = 32*(h+k) := by
     rw [Nat.mod_eq_of_lt (by unfold k a; omega), Nat.mul_add, Nat.add_comm]
-  unfold suffix
+  unfold suffixFor
   refine .cons (t := off::a::s) (n := m) (fun _ _ => rfl) <|
     .cons (t := 1::off::a::s) (n := m) (fun _ _ => rfl) <|
     .cons (t := 248::1::off::a::s) (n := m) (fun _ _ => rfl) <|
     .cons (t := limit::off::a::s) (n := m) (fun _ _ => rfl) <|
-    .cons (t := 64::limit::off::a::s) (n := m) (fun _ _ => rfl) <|
-    .cons (t := loadWord m 64::limit::off::a::s) (n := m) (fun _ _ => rfl) <|
+    .cons (t := sizeAt::limit::off::a::s) (n := m) (fun _ _ => rfl) <|
+    .cons (t := loadWord m sizeAt::limit::off::a::s) (n := m) (fun _ _ => rfl) <|
     .cons (t := t) (n := m) (fun _ _ => rfl) <|
     .cons (t := 0::t) (n := m) (fun _ _ => rfl) <|
     .cons (t := a::0::t) (n := m) (fun _ _ => rfl) <|
-    .cons (t := 96::a::0::t) (n := m) (fun _ _ => rfl) <|
+    .cons (t := base::a::0::t) (n := m) (fun _ _ => rfl) <|
     .cons (t := b::0::t) (n := m) (fun _ _ => by simp only [execI,hb]) <|
     .cons (t := n::b::0::t) (n := m) (fun _ _ => rfl) <|
     .cons (t := (b+n)::0::t) (n := m) (fun _ _ => by simp only [execI,he]) <|
@@ -74,7 +74,7 @@ theorem block (cd : Call) (code s : List Nat) (m : Nat → Nat) (h : Nat)
     .cons (t := n::t) (n := p) (fun _ _ => rfl) <|
     .cons (t := off::n::t) (n := p) (fun _ _ => rfl) <|
     .cons (t := a::off::n::t) (n := p) (fun _ _ => rfl) <|
-    .cons (t := 96::a::off::n::t) (n := p) (fun _ _ => rfl) <|
+    .cons (t := base::a::off::n::t) (n := p) (fun _ _ => rfl) <|
     .cons (t := b::off::n::t) (n := p) (fun _ _ => by simp only [execI,hb]) <|
     .cons (t := t) (n := q) (fun _ _ => rfl) <|
     .cons (t := off::n::a::s) (n := q) (fun _ _ => rfl) <|
@@ -87,6 +87,9 @@ theorem block (cd : Call) (code s : List Nat) (m : Nat → Nat) (h : Nat)
     .cons (t := 32*k::a::s) (n := q) (fun _ _ => by simp only [execI,if_pos (by decide : 5 < 256),show 2^5 = 32 by decide,hk]) <|
     .cons (t := 32*(h+k)::s) (n := q) (fun _ _ => by simp only [execI,ht]) <|
     .cons (fun _ _ => rfl) .nil
+
+
+abbrev suffix := suffixFor 96 64
 
 theorem words_eq {m p : Nat → Nat} (k o d : Nat)
     (same : ∀ i, i < 32*k → m (o+i) % 256 = p (d+i) % 256) :
@@ -108,9 +111,9 @@ theorem split_words (m : Nat → Nat) (o h k : Nat) :
     rw [Nat.succ_add, readWords, ih, readWords,
       show o+32*(h+1) = o+32+32*h by omega, List.cons_append]
 
-theorem contents (cd : Call) (m : Nat → Nat) (h off n : Nat) :
-    readWords (buffer cd m (96+32*h) off n) 96 (h+(n+31)/32) =
-      readWords m 96 h ++ payload cd off n := by
+theorem contentsFor (base : Nat) (cd : Call) (m : Nat → Nat) (h off n : Nat) :
+    readWords (buffer cd m (base+32*h) off n) base (h+(n+31)/32) =
+      readWords m base h ++ payload cd off n := by
   rw [split_words]
   congr 1
   · apply words_eq
@@ -118,7 +121,7 @@ theorem contents (cd : Call) (m : Nat → Nat) (h off n : Nat) :
     rw [buffer, copyData, if_neg (by omega), storeWord, if_neg (by omega)]
   · apply words_eq
     intro i hi
-    let b := 96+32*h
+    let b := base+32*h
     by_cases lt : i < n
     · simp [buffer,copyData,lt]
     have z : (bytesOf 32 0).getD (b+i-(b+n)) 0 = 0 :=
@@ -164,10 +167,10 @@ theorem sound [Modulus μ] (hc : CtxOk g c) (ok : check μ c s = true)
     rw [← hm.1] at ht
     apply Rom.Block.back hc (back_reaches cd c.code _)
       ((setup cd _ m.stack m.mem _ (Nat.lt_trans fit big)).append
-        (block cd _ _ _ h (by omega))) ht
+        (blockFor 96 64 32 (by decide) cd _ _ _ h (by omega))) ht
     apply reaches_done
     simp only [step, instr_decode hc ret, execI, Nat.mul_mod_right, if_true,
-      Nat.mul_div_cancel_left _ (by decide : 0 < 32), contents]
+      Nat.mul_div_cancel_left _ (by decide : 0 < 32), contentsFor]
   · cases trace
 
 theorem last_held [Modulus μ] (hc : CtxOk g c) (ok : check μ c s = true)
@@ -253,4 +256,145 @@ theorem static_abi (cd : Call) (xs unused : List Nat) :
   change xs ++ [] = xs
   exact List.append_nil _
 
+namespace Pair
+-- [head count, first offset/size, second offset/size, length, present, head...].
+-- The optional word is the second tail's ABI length (bytes or elements).
+-- Without it the descriptor also covers a single tail or a static result.
+def encode (cd : Call) : List Nat → List Nat
+  | h::a::n::b::k::v::p::xs =>
+    xs.take (count (xs.length+1) h) ++ payload cd a (n % limit) ++
+      [v].take (p % 2) ++ payload cd b (k % limit)
+  | _ => []
+
+def result (cd : Call) : Outcome → Outcome
+  | .returns ws => .returns (encode cd ws)
+  | x => x
+
+def bridge : List Instr :=
+  [.dup 2, .add, .push 160, .mload, .swap 1, .mstore,
+   .push 2, .push 192, .mload, .mod, .push 32, .mul, .add, .push 96]
+
+theorem insert (cd : Call) (code s : List Nat) (m : Nat → Nat) (h : Nat)
+    (small : 32*h < 3*limit) :
+    Rom.Block cd code bridge (224::32*h::s) m (96::32*(h+loadWord m 192 % 2)::s)
+      (storeWord m (224+32*h) (loadWord m 160)) := by
+  let a := 32*h
+  let b := 224+a
+  let v := loadWord m 160
+  let k := loadWord m 192 % 2
+  let q := storeWord m b v
+  have big : 3*limit+256 < W := by decide
+  have hb : (a+224)%W = b := by rw [Nat.add_comm, Nat.mod_eq_of_lt (by unfold a; omega)]
+  have hp : loadWord q 192 = loadWord m 192 := loadWord_congr fun _ hi =>
+    storeWord_out _ _ _ (Or.inl (by unfold b; omega))
+  have hk : (32*k)%W = 32*k := Nat.mod_eq_of_lt (by unfold k; omega)
+  have ht : (32*k+a)%W = 32*(h+k) := by
+    rw [Nat.mod_eq_of_lt (by unfold a k; omega), Nat.mul_add, Nat.add_comm]
+  unfold bridge
+  refine .cons (t := a::224::a::s) (n := m) (fun _ _ => rfl) <|
+    .cons (t := b::a::s) (n := m) (fun _ _ => by simp only [execI,hb]) <|
+    .cons (t := 160::b::a::s) (n := m) (fun _ _ => rfl) <|
+    .cons (t := v::b::a::s) (n := m) (fun _ _ => rfl) <|
+    .cons (t := b::v::a::s) (n := m) (fun _ _ => rfl) <|
+    .cons (t := a::s) (n := q) (fun _ _ => rfl) <|
+    .cons (t := 2::a::s) (n := q) (fun _ _ => rfl) <|
+    .cons (t := 192::2::a::s) (n := q) (fun _ _ => rfl) <|
+    .cons (t := loadWord m 192::2::a::s) (n := q) (fun _ _ => by simp only [execI,hp]) <|
+    .cons (t := k::a::s) (n := q) (fun _ _ => rfl) <|
+    .cons (t := 32::k::a::s) (n := q) (fun _ _ => rfl) <|
+    .cons (t := 32*k::a::s) (n := q) (fun _ _ => by simp only [execI,hk]) <|
+    .cons (t := 32*(h+k)::s) (n := q) (fun _ _ => by simp only [execI,ht]) <|
+    .cons (fun _ _ => rfl) .nil
+
+theorem inserted (m : Nat → Nat) (h p v : Nat) (hv : v < W) :
+    readWords (storeWord m (224+32*h) v) 224 (h+p%2) =
+      readWords m 224 h ++ [v].take (p%2) := by
+  rw [split_words]
+  congr 1
+  · exact words_eq _ _ _ fun _ hi => by rw [storeWord_out _ _ _ (Or.inl (by omega))]
+  · rcases (show p%2 = 0 ∨ p%2 = 1 by omega) with h | h <;>
+      simp [h, readWords, loadWord_store_same, Nat.mod_eq_of_lt hv]
+
+def check (μ : Nat) (c : Ctx) (s : CState) : Bool :=
+  let slots := c.outs.length - 7
+  decide (7 ≤ c.outs.length ∧ 32*(slots+1) < limit) &&
+    checkOuts μ c s.mem 0 c.outs &&
+    match Rom.trace c (program (slots+1) ++ suffixFor 224 64 ++ bridge ++ suffixFor 224 128) s.pc with
+    | some pc => c.instr pc == some (.ret,1)
+    | none => false
+
+theorem sound [Modulus μ] (hc : CtxOk g c) (ok : check μ c s = true)
+    (hm : StateOk μ cd L env g s m) :
+    Reaches cd c.code m (result cd (.returns (c.outs.map (den μ cd L env g)))) := by
+  simp only [check, Bool.and_eq_true, decide_eq_true_eq] at ok
+  obtain ⟨⟨⟨size,fit⟩,outs⟩,trace⟩ := ok
+  split at trace
+  · rename_i last ht
+    have ret := eq_of_beq trace
+    have read := checkOuts_sound hc hm.2.2 c.outs 0 outs
+    let slots := c.outs.length - 7
+    let h := count (slots+1) (loadWord m.mem 0)
+    have le : h ≤ slots := by unfold h count; split <;> omega
+    change 32*(slots+1) < limit at fit
+    have big : limit < W := by decide
+    rw [← read, show c.outs.length = slots+7 by unfold slots; omega]
+    change Reaches cd c.code m (.returns (encode cd (loadWord m.mem 0 :: loadWord m.mem 32 ::
+      loadWord m.mem 64 :: loadWord m.mem 96 :: loadWord m.mem 128 :: loadWord m.mem 160 ::
+      loadWord m.mem 192 :: readWords m.mem 224 slots)))
+    rw [encode, length_words, takeWords _ _ _ _ le]
+    rw [← hm.1] at ht
+    let n := loadWord m.mem 64 % limit
+    let u := h + (n+31)/32
+    let y := buffer cd m.mem (224+32*h) (loadWord m.mem 32) n
+    let z := storeWord y (224+32*u) (loadWord y 160)
+    have hy (i : Nat) (hi : i ≤ 192) : loadWord y i = loadWord m.mem i := by
+      apply loadWord_congr
+      intro j hj
+      unfold y
+      rw [buffer, copyData, if_neg (by omega), storeWord_out _ _ _ (Or.inl (by omega))]
+    have hz (i : Nat) (hi : i ≤ 192) : loadWord z i = loadWord m.mem i :=
+      Eq.trans (loadWord_congr fun _ hj => storeWord_out _ _ _ (Or.inl (by omega))) (hy i hi)
+    have hn : n < limit := Nat.mod_lt _ (by decide)
+    have wide : 256 < limit := by decide
+    have hu : 32*u < 3*limit := by unfold u; omega
+    have final := blockFor 224 128 96 (by decide) cd c.code m.stack z (u+loadWord y 192%2) (by omega)
+    rw [hz 128 (by decide), hz 96 (by decide)] at final
+    apply Rom.Block.back hc (back_reaches cd c.code _)
+      ((((setup cd _ m.stack m.mem _ (Nat.lt_trans fit big)).append
+          (blockFor 224 64 32 (by decide) cd _ _ _ h (by omega))).append
+          (insert cd _ _ y u hu)).append final) ht
+    apply reaches_done
+    simp only [step, instr_decode hc ret, execI, Nat.mul_mod_right, if_true,
+      Nat.mul_div_cancel_left _ (by decide : 0 < 32), contentsFor, z,
+      inserted _ _ _ _ (loadWord_lt _ _), hy 192 (by decide), hy 160 (by decide)]
+    simp only [y, u, contentsFor, n, h]
+  · cases trace
+
+theorem last_held [Modulus μ] (hc : CtxOk g c) (ok : check μ c s = true)
+    (hm : StateOk μ cd L env g s m) {reqs} (hr : Held μ cd L env g reqs) :
+    Reaches cd c.code m (result cd (outcomeOf μ cd L env g c.outs (upReqs reqs))) := by
+  rw [outcomeOf_held hr]
+  exact sound hc ok hm
+
+theorem last_asked [Modulus μ] (hc : CtxOk g c) (ok : check μ c s = true)
+    (hm : StateOk μ cd L env g s m) {reqs} (hr : Asked μ cd L env g reqs) :
+    Reaches cd c.code m (result cd (outcomeOf μ cd L env g c.outs reqs)) := by
+  rw [outcomeOf_asked hr]
+  exact sound hc ok hm
+
+theorem refused {reqs data outs} (hf : Refused μ cd L env g reqs data) :
+    result cd (outcomeOf μ cd L env g outs reqs) = .reverts data := by
+  rw [outcomeOf_refused hf]; rfl
+
+theorem revert_at {reqs data outs code} (hf : FailsAt μ cd L env g reqs data)
+    (h : Reaches cd code m (.reverts data)) :
+    Reaches cd code m (result cd (outcomeOf μ cd L env g outs (upReqs reqs))) := by
+  rw [outcomeOf_failsAt hf]; exact h
+
+theorem revert_asked {reqs data outs code} (hf : Refused μ cd L env g reqs data)
+    (h : Reaches cd code m (.reverts data)) :
+    Reaches cd code m (result cd (outcomeOf μ cd L env g outs reqs)) := by
+  rw [refused hf]; exact h
+
+end Pair
 end Adder.Kernel.DynamicReturn

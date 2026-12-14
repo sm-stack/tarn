@@ -1,10 +1,5 @@
 use super::*;
 
-/// The longest stack the scheduler is asked to keep where it sends values
-/// to memory (`Options::places`): one more and an operand lies past
-/// DUP16 with the others copied above it.
-pub(super) const MOST_PLACES: usize = 17;
-
 /// The same, with the values `spill` kept in memory.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn emit_with(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: &[u32], shapes: &[Shape], function: Option<(usize, &[u8])>, functions: &BTreeMap<usize, Function>, memory: usize, variant: Variant, scout: Option<(usize, &[Shape])>) -> Result<Structured, String> {
@@ -43,20 +38,6 @@ pub(super) fn emit_laid(low: &Lowered, places: &Places, opt: &Options, base: usi
         Ok(plain) if price(&plain).0 < price(&shared).0 => Ok(plain),
         _ => Ok(shared),
     }
-}
-
-pub(super) fn stack_only_code(mut code: &[u8]) -> bool {
-    while let Some((&op, rest)) = code.split_first() {
-        code = match op {
-            0x01..=0x0b | 0x10..=0x1e | 0x34..=0x36 | 0x50 | 0x56..=0x58 | 0x5b | 0x5f | 0x80..=0x9f => rest,
-            0x60..=0x7f => match rest.get((op - 0x5f) as usize..) {
-                Some(next) => next,
-                None => return false,
-            },
-            _ => return false,
-        };
-    }
-    true
 }
 
 /// `emit_laid`, with or without a block two tests lead to, as `variant`
@@ -122,7 +103,7 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
         if low.ops.iter().any(|op| matches!(op, LOp::Turns)) {
             return Err("a function reads the turns left: it has none".into());
         }
-        if !low.requires.is_empty() {
+        if !low.requires.is_empty() && opt.array_base == 0 {
             return Err("a requirement in a function".into());
         }
     }
@@ -130,19 +111,9 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
     // Straight lines keep transient slots. Structured control can
     // carry only dominating spills in a separate parking window.
     let straight = low.loops.is_empty() && !low.ops.iter().any(|op| matches!(op, LOp::Ite(..))) && function.is_none() && turn.is_none();
-    let counted = opt.array_base > 0 && functions.is_empty() && !low.loops.is_empty() && function.is_none() && turn.is_none() && low.requires.is_empty()
-        && !any_op(low, &|op| matches!(op, LOp::Ite(..) | LOp::Pick(..)))
-        && low.loops.iter().all(|lp| lp.count.is_some() && lp.body.loops.is_empty() && lp.body.requires.is_empty() && lp.body.stop_at.is_none());
-    // Check every callee, including transitive calls. A helper that
-    // touches memory would need a frame disjoint from caller parking.
-    let stack_only = functions.values().all(|f| stack_only_code(&f.built.code));
-    // A relocatable array frame can spill above the previous frames'
-    // high-water mark. Propagate its end to later frames and array placement.
-    let private_window = opt.objects && opt.bounded_joins && opt.array_base > 0;
-    let local = opt.places > 0 && opt.array_base > 0 && (private_window || (function.is_none() && stack_only))
-        && !any_op(low, &|op| matches!(op, LOp::Pick(..))) && !straight && !counted;
-    let reserve = local && opt.max_moves < 4 && opt.reduce && n > 150 && !low.loops.is_empty();
-    map.allocate(&mut b, feeds, memory, spill, opt.kept_from, private_window);
+    let local = opt.places > 0 && !straight;
+    let reserve = local && (opt.keep_spills || low.ops.iter().any(|o| matches!(o, LOp::Ite(..)))) && opt.max_moves < 4 && opt.reduce && n > 150 && !low.loops.is_empty();
+    map.allocate(&mut b, feeds, memory, spill, opt.kept_from, low);
     let fed_top = map.fed_top();
     // Intern large constants shared by many turns. This window is
     // initialized once, below all local parking and spill slots.
@@ -167,7 +138,7 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
         }
     }
     let (park_from, kept_from) = map.reserve(reserve);
-    let opt = &Options { kept_from, places: if straight || counted || local { opt.places } else { 0 }, ..*opt };
+    let opt = &Options { kept_from, ..*opt };
 
     // An arm is what the outputs reach only through one edge of an `Ite`,
     // or of every `Ite` laid out as one branch with it (`grouped`). A node
@@ -922,20 +893,33 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
             let end = if opt.dynamic_return {
                 // Adder.Kernel.DynamicReturn.check verifies the entire suffix.
                 // END_DYNAMIC counts only the preceding ordinary instructions.
-                let slots = low.outputs.len().checked_sub(3).ok_or("missing return descriptor")?;
-                e.cut("END_DYNAMIC");
+                let descriptor = if opt.pair_return { 7 } else { 3 };
+                let slots = low.outputs.len().checked_sub(descriptor).ok_or("missing return descriptor")?;
+                e.cut(if opt.pair_return { "END_DYNAMIC_PAIR" } else { "END_DYNAMIC" });
                 e.code.extend([0x5f, 0x51, 0x80]);
                 e.code.extend(push_bytes(U256::from(slots + 1)));
-                e.code.extend([
-                    0x90, 0x10, 0x02, 0x60, 5, 0x1b, 0x60, 32, // bounded head size
-                    0x51, 0x60, 1, 0x60, 248, 0x1b, 0x60, 64, 0x51, 0x06, // n, off, head
-                    0x5f, 0x83, 0x60, 96, 0x01, 0x82, 0x01, 0x52, // clear padding
-                    0x80, 0x82, 0x84, 0x60, 96, 0x01, 0x37, // copy n bytes
+                e.code.extend([0x90, 0x10, 0x02, 0x60, 5, 0x1b, 0x60, 32]);
+                let base = (32 * descriptor) as u8;
+                // DynamicReturn.suffixFor leaves the base and new size on the stack.
+                let copy = |size_at| [
+                    0x51, 0x60, 1, 0x60, 248, 0x1b, 0x60, size_at, 0x51, 0x06,
+                    0x5f, 0x83, 0x60, base, 0x01, 0x82, 0x01, 0x52,
+                    0x80, 0x82, 0x84, 0x60, base, 0x01, 0x37,
                     0x90, 0x50, 0x60, 31, 0x01, 0x60, 5, 0x1c, 0x60, 5, 0x1b,
-                    0x01, 0x60, 96, 0xf3, // RETURN(96, head + ceil32(n))
-                ]);
+                    0x01, 0x60, base,
+                ];
+                e.code.extend(copy(64));
+                if opt.pair_return {
+                    // Pair.bridge writes the length and advances by (present % 2) words.
+                    e.code.extend([
+                        0x81, 0x01, 0x60, 160, 0x51, 0x90, 0x52,
+                        0x60, 2, 0x60, 192, 0x51, 0x06, 0x60, 32, 0x02, 0x01, 0x60, 96,
+                    ]);
+                    e.code.extend(copy(128));
+                }
+                e.code.push(0xf3);
                 // Base opcode cost. Project selection measures copy and expansion in revm.
-                121
+                if opt.pair_return { 257 } else { 121 }
             } else if opt.counted_return {
                 // [n, payload ...] is a bounded response buffer. Never
                 // let a malformed count return unrelated scratch data.
@@ -1026,9 +1010,10 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
         })
         .collect();
     map.verify(e.mem_top as usize, memory_top)?;
-    if private_window {
+    if opt.places > 0 {
         memory_top = memory_top.max(e.inner_end);
         if e.mem_top > 0 { memory_top = memory_top.max(MemoryMap::slot(opt.kept_from, e.mem_top as usize)); }
     }
+    let table_end = if opt.places > 0 && (e.mem_top > 0 || e.inner_end > 0) { table_end.max(memory_top) } else { table_end };
     Ok(Laid::Whole(Structured { variant, shapes: shapes.to_vec(), objects: false, rom: Vec::new(), external_rom: Vec::new(), notes: Vec::new(), gas_at, code: e.code, gas, plan: e.plan, data: e.data, refs: e.refs, turns: e.turns, places: e.loops.iter().map(|ids| ids.ranges()).collect(), paths: e.paths, jumps, calls: e.calls, memory_end: memory_top, table_end, loops_at: e.loops_at, marks, memory, trace: e.trace.pop().expect("the kernel's steps"), top: highest, grows: false, scores: e.scores }))
 }

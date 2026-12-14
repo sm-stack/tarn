@@ -142,11 +142,31 @@ fn taken(body: &Body) -> usize {
     named.max().unwrap_or(0).max(body.anext.len())
 }
 
+fn array_readers(g: &FGraph) -> Vec<Vec<usize>> {
+    let mut readers: Vec<Vec<usize>> = vec![Vec::new(); g.nodes.len()];
+    for (id, node) in g.nodes.iter().enumerate() {
+        let reads = match *node {
+            FNode::Loop(l, _) | FNode::WLoop(l, _) | FNode::ALoop(l, _) => g.loops[l as usize].ainit.clone(),
+            node => node.reads(),
+        };
+        reads.into_iter().for_each(|x| readers[x as usize].push(id));
+    }
+    readers
+}
+
+fn conditional_store(g: &FGraph, readers: &[Vec<usize>], body: Option<&Body>, id: usize) -> bool {
+    let left = |id: usize| body.is_some_and(|body| body.anext.contains(&(id as u32)));
+    match g.nodes[id] {
+        FNode::ASet(a, ..) => !left(id) && !readers[id].is_empty() && readers[id].iter().all(|&r| matches!(g.nodes[r], FNode::AIte(_, x, y) if (x, y) == (id as u32, a) || (x, y) == (a, id as u32))),
+        _ => false,
+    }
+}
+
 /// A conditional in-place store and a copy-on-write snapshot already
 /// have a destination. Other choices need a fresh header and payload.
-fn materializes(g: &FGraph, c: u32, x: u32, y: u32) -> bool {
-    x != y && !matches!(g.nodes[x as usize], FNode::ASet(a, ..) if a == y)
-        && !matches!(g.nodes[y as usize], FNode::ASet(a, ..) if a == x)
+fn materializes(g: &FGraph, readers: &[Vec<usize>], body: Option<&Body>, c: u32, x: u32, y: u32) -> bool {
+    x != y && !matches!(g.nodes[x as usize], FNode::ASet(a, ..) if a == y && conditional_store(g, readers, body, x as usize))
+        && !matches!(g.nodes[y as usize], FNode::ASet(a, ..) if a == x && conditional_store(g, readers, body, y as usize))
         && !(g.nodes[c as usize] == FNode::Num(U256::ONE)
             && matches!(g.nodes[y as usize], FNode::ANew(n, _) if g.nodes[n as usize] == FNode::ALen(x)))
 }
@@ -159,6 +179,7 @@ fn used(body: &Body, below: &[Use]) -> Use {
     let mut root: Vec<Option<u32>> = vec![None; g.nodes.len()];
     let mut writes = vec![false; taken(body)];
     let mut reads = vec![false; taken(body)];
+    let readers = array_readers(g);
     let mut choice_allocates = false;
     for (id, node) in g.nodes.iter().enumerate() {
         match *node {
@@ -173,7 +194,7 @@ fn used(body: &Body, below: &[Use]) -> Use {
                 if let Some(j) = root[a as usize] { reads[j as usize] = true; }
             }
             FNode::AIte(c, x, y) => {
-                if !materializes(g, c, x, y) && root[x as usize] == root[y as usize] {
+                if !materializes(g, &readers, Some(body), c, x, y) && root[x as usize] == root[y as usize] {
                     root[id] = root[x as usize];
                 } else {
                     choice_allocates = true;
@@ -964,7 +985,8 @@ pub(crate) fn flatten_with(graph: &FGraph, bodies: &[Body], requires: &[Requirem
     }
     // Only bodies that use the tail of memory (directly or through a
     // callee) need another invariant argument after the array lengths.
-    let dynamic = graph.nodes.iter().any(|node| matches!(*node, FNode::AIte(c, x, y) if materializes(graph, c, x, y)))
+    let readers = array_readers(graph);
+    let dynamic = graph.nodes.iter().any(|node| matches!(*node, FNode::AIte(c, x, y) if materializes(graph, &readers, None, c, x, y)))
         || graph.loops.iter().any(|l| uses[l.body as usize].heap)
         || graph.nodes.iter().any(|node| matches!(*node, FNode::ANew(_, v) if graph.nodes[v as usize] != FNode::Num(U256::ZERO)));
     let remote: std::collections::BTreeSet<_> = std::iter::once(graph).chain(bodies.iter().map(|b| &b.graph))
@@ -1052,19 +1074,9 @@ pub(crate) fn flatten_with(graph: &FGraph, bodies: &[Body], requires: &[Requirem
         let floor = (heap && body.is_some() && !call).then(|| u.word(FNode::WVar(words as u32 + 2 * arrays + 1)));
         // An entry set only for a choice of arrays to take or leave is
         // stored by the choice, under its test.
-        let mut readers: Vec<Vec<usize>> = vec![Vec::new(); n];
-        for (id, node) in g.nodes.iter().enumerate() {
-            let reads = match *node {
-                FNode::Loop(l, _) | FNode::WLoop(l, _) | FNode::ALoop(l, _) => g.loops[l as usize].ainit.clone(),
-                node => node.reads(),
-            };
-            reads.into_iter().for_each(|x| readers[x as usize].push(id));
-        }
+        let readers = array_readers(g);
         let left = |id: usize| body.is_some_and(|body| body.anext.contains(&(id as u32)));
-        let chosen = |id: usize| match g.nodes[id] {
-            FNode::ASet(a, ..) => !left(id) && !readers[id].is_empty() && readers[id].iter().all(|&r| matches!(g.nodes[r], FNode::AIte(_, x, y) if (x, y) == (id as u32, a) || (x, y) == (a, id as u32))),
-            _ => false,
-        };
+        let chosen = |id| conditional_store(g, &readers, body, id);
         let cuts = &found.cuts[unit];
         let by_choice: std::collections::HashSet<u32> = found.stores[unit].values().map(|(set, _)| *set).collect();
         let mut stored = vec![false; n];

@@ -55,6 +55,20 @@ theorem aside_to {cd : Call} {L : Loops} {env : Env} {g : List Node} {code : Lis
     (kont : ∀ m', StateOk μ cd L env g after m' → Q m') : Q m :=
   aside_in (hQ.within R) (fun _ hk => hk) h hm hin kont
 
+/-- A reverting arm has no continuation that observes the saved memory. -/
+theorem aside_reaches {cd : Call} {L : Loops} {env : Env} {g : List Node} {code : List Nat} {R : Region}
+    {out : Outcome} (hQ : Back cd code (fun m => Reaches cd code m out))
+    {a b after : CState} (h : asideOk R a b after = true) {m : Machine} (hm : StateOk μ cd L env g a m)
+    (hin : ∀ (Q' : Machine → Prop), BackIn cd code R Q' →
+      (∀ m', Reaches cd code m' out → Q' m') → ∀ m0, StateOk μ cd L env g a m0 →
+      (∀ m1, StateOk μ cd L env g b m1 → Q' m1) → Q' m0)
+    (kont : ∀ m', StateOk μ cd L env g after m' → Reaches cd code m' out) : Reaches cd code m out := by
+  simp only [asideOk, decide_eq_true_eq] at h
+  subst h
+  refine hin (fun m' => Kept R m.mem m'.mem → Reaches cd code m' out) ((hQ.within R).kept m.mem)
+    (fun _ hr _ => hr) m hm (fun m1 hm1 hk => ?_) (Kept.refl R m.mem)
+  exact kont m1 ⟨hm1.1, hm1.2.1, memOk_gone hk hm.2.2⟩
+
 /-- info: 'Adder.Kernel.aside_in' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms aside_in

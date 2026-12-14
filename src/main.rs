@@ -295,7 +295,7 @@ impl Kernel {
         if cfg!(test) || adder::verify_ir::enabled() {
             adder::verify_ir::parsed(&source).expect("invalid IR before sharing");
         }
-        let arrays = adder::graph::has_payloads(&source.requires, &source.bodies) || source.graph.has_arrays() || source.bodies.iter().any(|body| body.graph.has_arrays());
+        let arrays = adder::graph::has_payloads(&source.requires, &source.bodies) || source.graph.needs_regions(&source.bodies);
         let (share, fold) = (share || arrays, fold && !arrays);
         let copy_with = |share: bool, fold: AtOnce, split_reads: bool| {
             let build = |roots: &[u32]| Shared::with_options(&source.graph, roots, &source.bodies, &source.requires, share, fold, adder::arrays::Options { stops, simplify, satellites, specialize, split_reads, hot, word_bounds, stride_bounds, forward });
@@ -779,7 +779,12 @@ fn hinted(kernel: &Kernel, path: &str, name: &str, opt: &codegen::Options, share
 fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Copies, placed: Option<&str>, first: &str, forms: &[(String, String)], hint: Option<&str>) {
     let text = std::fs::read_to_string(path).expect("read graph");
     let functions = parse_contract(&text);
-    let opt = &codegen::Options { dynamic_return: text.lines().any(|l| l == "DYNAMIC_RETURN"), ..*opt };
+    let pair_return = text.lines().any(|l| l == "PAIR_RETURN");
+    let opt = &codegen::Options {
+        dynamic_return: pair_return || text.lines().any(|l| l == "DYNAMIC_RETURN"),
+        pair_return,
+        ..*opt
+    };
     std::fs::create_dir_all(outdir).expect("create outdir");
     let sidecar = format!("{outdir}/{name}.rewrite");
     // A later build with no rewrite must not pick up an old certificate.
@@ -881,9 +886,10 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
     }
     let mut alternative = None;
     if share.simplify && adder::simplify::eligible(&source) {
-        let arrays = adder::graph::has_payloads(&source.requires, &source.bodies) || source.graph.has_arrays() || source.bodies.iter().any(|b| b.graph.has_arrays());
+        let arrays = adder::graph::has_payloads(&source.requires, &source.bodies) || source.graph.needs_regions(&source.bodies);
         let mut candidate = read_graph(path);
-        let mut witness = adder::simplify::expand(&mut candidate, share.expand, &opt.hot_bodies, share.budget).unwrap_or_default();
+        let expand = if opt.objects { adder::simplify::expand_selected } else { adder::simplify::expand };
+        let mut witness = expand(&mut candidate, share.expand, &opt.hot_bodies, share.budget).unwrap_or_default();
         if !witness.is_empty() { unrolled = None; }
         let expanded = !witness.is_empty();
         witness += &adder::simplify::rewrite_inner(&mut candidate, false, false, adder::simplify::Algebra {
@@ -1233,17 +1239,20 @@ fn pack_code(hexfile: &str, signatures: &str, name: &str, outdir: &str, hash: &s
 fn sharing(args: &[String]) -> Copies {
     let off = |name: &str| args.chunks(2).any(|pair| pair[0] == name && pair[1] == "0");
     let on = |name: &str| flag(args, name).is_some_and(|x| x != "0");
+    // A bundle trial must keep the scratch argument of remote word
+    // frames even when the selected loop has been expanded away.
+    let expanding_bundle = on("--objects") && on("--expand");
     Copies {
         save_cost: false,
         satellites: on("--objects"),
-        specialize: on("--deep-hot"),
+        specialize: !expanding_bundle && on("--deep-hot"),
         expand: flag(args, "--expand").and_then(|x| x.parse().ok()).unwrap_or(0),
         budget: flag(args, "--budget").and_then(|x| x.parse().ok()).unwrap_or(pack::CODE_LIMIT),
         forward: on("--forward"),
         algebra: adder::simplify::Algebra { objects: on("--objects"), lanes: on("--lanes"), lazy_mod: on("--lazy-mod"), reduce: on("--reduce-words") },
         word_bounds: on("--word-bounds"),
         stride_bounds: on("--stride-bounds"),
-        hot: on("--hot") || args.chunks(2).any(|pair| pair[0]=="--hot-frame"),
+        hot: !expanding_bundle && (on("--hot") || args.chunks(2).any(|pair| pair[0]=="--hot-frame")),
         simplify: !off("--simplify"),
         stops: !off("--stop-only"),
         share: !off("--share"),

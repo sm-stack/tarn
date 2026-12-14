@@ -300,7 +300,7 @@ impl Project {
         let weight = self.workload("Export")?.iter().map(Case::weight).sum::<u64>() as usize;
         let project = cache::Key::project(self)?;
         let prior = best.hits.clone();
-        let trial = |plan: &str, hot: &[usize], simplify: bool, deep: bool| -> Result<_> {
+        let trial = |plan: &str, hot: &[usize], simplify: bool, deep: bool, edit: u32, bodies: &[usize]| -> Result<_> {
             let plan = ExportPlan::from_frames(plan.to_owned());
             let module = if hot.is_empty() {
                 self.trial_export(&plan, &project)?
@@ -325,6 +325,10 @@ impl Project {
                     ["--simplify", "0", "--land", "0"]
                 })
                 .args(INLINE_OBJECTS.split_whitespace());
+            if edit != 0 {
+                cmd.args(["--expand", &edit.to_string(), "--budget", "2048"]);
+                for body in bodies { cmd.args(["--hot-body", &body.to_string()]); }
+            }
             if deep {
                 cmd.args(["--deep-hot", "1"]);
             }
@@ -390,7 +394,7 @@ import Adder.GenBundle
                 .filter(|plan| !plan.is_empty() && tried.insert((*plan).clone()))
                 .collect();
             let results = parallel(self.jobs.min(2), pending, |plan| {
-                (plan, trial(plan, &[], false, false).map_err(|e| e.to_string()))
+                (plan, trial(plan, &[], false, false, 0, &[]).map_err(|e| e.to_string()))
             });
             for (plan, result) in results {
                 if stage > 0 {
@@ -419,7 +423,7 @@ import Adder.GenBundle
         let mut finalists = vec![(placement.clone(), best.hot.clone())];
         if let Some(plan) = joint.filter(|p| !tried.contains(p)) {
             println!("  Cold split inline trial · {plan}");
-            match trial(&plan, &[], false, false) {
+            match trial(&plan, &[], false, false, 0, &[]) {
                 Ok((candidate, file)) => {
                     finalists.push((plan.clone(), candidate.hot.clone()));
                     if candidate.beats(&best, runs, weight) {
@@ -446,7 +450,7 @@ import Adder.GenBundle
                 }
                 let variants = vec![(false, false), (true, false), (true, true)];
                 let results = parallel(self.jobs.min(2), variants, |(simplify, deep)| {
-                    let result = trial(&plan, &hot, simplify, deep).map_err(|e| e.to_string());
+                    let result = trial(&plan, &hot, simplify, deep, 0, &[]).map_err(|e| e.to_string());
                     ((simplify, deep), result)
                 });
                 for ((simplify, deep), result) in results {
@@ -463,10 +467,33 @@ import Adder.GenBundle
                 }
             }
         }
-        let chosen = ExportPlan::from_frames(placement);
+        let chosen = ExportPlan::from_frames(placement.clone());
         if let ExportPlan::Inline(frames) = &chosen {
             self.export(&chosen)?;
             println!("  Selected inlining · {frames}");
+        }
+        if !fast && !best.expand.is_empty() && !best.hot.is_empty() {
+            let bodies = best.expand.clone();
+            let hot = best.hot.clone();
+            let cases = self.workload(chosen.module())?;
+            let graph = crate::read_graph(&format!("{}.graph", chosen.module()));
+            for edit in [1, 2, 4] {
+                if adder::simplify::expand_selected(&mut graph.clone(), edit, &bodies, 2048).is_none() { continue; }
+                println!("  Bundle --expand {edit} · bodies {bodies:?}");
+                match trial(&placement, &hot, true, true, edit, &bodies) {
+                    Ok((candidate, file)) if candidate.beats(&best, runs, weight)
+                        && cases.iter().all(|case| match (candidate.bundle.run(case), best.bundle.run(case)) {
+                            (Ok((new, _)), Ok((old, _))) => new.gas <= old.gas,
+                            _ => false,
+                        }) => {
+                            println!("  Improved bundle · {} → {} gas", best.price, candidate.price);
+                            best = candidate;
+                            path = file;
+                        }
+                    Ok(_) => (),
+                    Err(e) => eprintln!("  Skipping expansion · {e}"),
+                }
+            }
         }
         println!("  Selected bundle · {} gas", best.price);
         Candidate::publish_plan(&path, dir, &self.name, &chosen)?;

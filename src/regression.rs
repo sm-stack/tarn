@@ -165,3 +165,92 @@ fn pgo_selection() {
     assert_eq!(gas(&log, "Measured revm gas "), gas(&report, "Total gas "));
     assert!(run(dir, &["test"]).contains("3 passed"));
 }
+
+#[test]
+fn computed_returns_and_shared_records() {
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    for name in [
+        "highlevel/c10/flags",
+        "highlevel/c10/branchless",
+        "highlevel/c10/frames",
+        "highlevel/c10/stress",
+        "highlevel/c10/heapstress",
+        "highlevel/c10/heap10",
+        "highlevel/c10/live",
+        "highlevel/c10/heaplive",
+        "highlevel/c10/bundle",
+        "highlevel/c10/multi",
+        "highlevel/c10/consumer",
+        "highlevel/c10/affine",
+        "highlevel/c10",
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        fixture(dir, name);
+        if name.ends_with("/affine") {
+            run(dir, &["build", "--verify-ir", "-j", "1"]);
+            let facts = fs::read_to_string(dir.join(".adder/out/affine.facts")).unwrap();
+            assert!(facts.contains("shlBound:"), "{facts}");
+        } else if name.ends_with("/bundle") {
+            let log = run(dir, &["build", "--verify-ir", "-j", "1"]);
+            assert!(log.contains("Improved bundle") && log.contains("Main + 1 satellites"), "{log}");
+            let edits = fs::read_to_string(dir.join(".adder/out/check.rewrite")).unwrap();
+            assert!(edits.lines().any(|l| l.starts_with("SITE ")));
+        } else {
+            run(dir, &["build", "--fast", "--verify-ir", "-j", "1"]);
+        }
+        let report = run(dir, &["profile"]);
+        if name.ends_with("/multi") || name.ends_with("/consumer") {
+            assert!(report.contains("1 STATICCALLs") && report.contains("combine.payload"), "{report}");
+        } else if name.ends_with("/bundle") {
+            assert!(report.contains("1 STATICCALLs"));
+        } else if name.ends_with("live") {
+            let entry = name.rsplit('/').next().unwrap();
+            let plan = fs::read_to_string(dir.join(format!(".adder/out/{entry}.plan"))).unwrap();
+            for op in ["LEAVE ", "REVERT ", "FORK ", "JOIN "] {
+                assert!(plan.contains(op), "{plan}");
+            }
+        } else if name.ends_with("/branchless") {
+            let plan = fs::read_to_string(dir.join(".adder/out/branchless.plan")).unwrap();
+            assert!(plan.contains("LOOP ") && !plan.contains("FORK "), "{plan}");
+            let manual = tempfile::tempdir().unwrap();
+            fixture(manual.path(), name);
+            let src = manual.path().join("src/Main.lean");
+            let body = fs::read_to_string(&src).unwrap();
+            let explicit = body.replace("if i < cd 32 then acc else 0", "choose (wlt i (cd 32)) acc 0");
+            assert_ne!(body, explicit);
+            fs::write(src, explicit).unwrap();
+            run(manual.path(), &["build", "--fast", "--verify-ir", "-j", "1"]);
+            let runtime = ".adder/out/branchless.hex";
+            assert_eq!(
+                fs::read(dir.join(runtime)).unwrap(),
+                fs::read(manual.path().join(runtime)).unwrap()
+            );
+        } else if name.ends_with("/flags") {
+            let plan = fs::read_to_string(dir.join(".adder/out/flags.plan")).unwrap();
+            assert_eq!(plan.matches("FN ").count(), 1, "{plan}");
+            assert_eq!(plan.matches("CALL ").count(), 2, "{plan}");
+        } else if name.ends_with("frames") {
+            let plan = fs::read_to_string(dir.join(".adder/out/frames.plan")).unwrap();
+            assert_eq!(plan.matches("FN ").count(), 1);
+            assert_eq!(plan.matches("CALL ").count(), 2);
+            assert_eq!(plan.split_once("FN ").unwrap().1.matches("REVERT ").count(), 2);
+        } else if name.ends_with("stress") {
+            let entry = name.rsplit('/').next().unwrap();
+            let plan = fs::read_to_string(dir.join(format!(".adder/out/{entry}.plan"))).unwrap();
+            assert_eq!(plan.matches("FN ").count(), 2);
+            assert_eq!(plan.matches("CALL ").count(), 4);
+            assert!(plan.contains("FORK ") && plan.contains("JOIN "));
+        } else if name == "highlevel/c10" {
+            fs::create_dir(dir.join("test")).unwrap();
+            for file in ["test/Tails.t.sol", "foundry.toml"] {
+                fs::copy(Path::new("examples/highlevel/c10").join(file), dir.join(file)).unwrap();
+            }
+            forge(dir);
+        }
+        let proof = run(dir, &["verify", "-j", "1"]);
+        assert!(proof.contains("2 tamper checks passed"), "{proof}");
+        let audit = run(dir, &["audit", "-j", "1"]);
+        assert!(audit.contains("[propext, Quot.sound]") && audit.contains("kernel replay passed"), "{audit}");
+    }
+}
