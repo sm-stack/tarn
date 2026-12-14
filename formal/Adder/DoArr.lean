@@ -34,7 +34,8 @@ inductive WOp where
   | aget (a : Nat) (i : E)
   | alen (a : Nat)
   | least (a b : E)
-  | pre (p : Precompile) (status data : Bool) (args : E)
+  | apre (p : Precompile) (status : Bool) (a : Nat) (start count : E) (lane : Nat)
+  | pre (p : Precompile) (status data : Bool) (args : E) (lane : Nat)
   | dhash (off len : E) (pref : Option E)
   | ahash (a : Nat) (s c : E) (w : Nat)
   | idx (x : Nat)
@@ -92,10 +93,12 @@ def WOp.den (μ : Nat) (cd : Call) : WOp → Trie Nat → Trie (Array Nat) → N
   | .aget a i, c, ac, r => (aval ac a)[i.den μ cd c r]!
   | .alen a, _, ac, _ => (aval ac a).size
   | .least a b, c, _, r => min (a.den μ cd c r) (b.den μ cd c r)
-  | .pre p status data args, c, _, r =>
+  | .apre p status a s n lane, c, ac, r =>
+    Kernel.projectCall status (Kernel.preAt cd p (arrBytes (aval ac a) (s.den μ cd c r) (n.den μ cd c r) 32) lane)
+  | .pre p status data args lane, c, _, r =>
     let xs := args.dens μ cd c r
-    Kernel.projectCall status (precompileWord cd p
-      (Kernel.callInput cd data xs))
+    Kernel.projectCall status (Kernel.preAt cd p
+      (Kernel.callInput cd data xs) lane)
   | .dhash o n none, c, _, r => keccakBytes cd (dataBytes cd (o.den μ cd c r) (n.den μ cd c r))
   | .dhash o n (some x), c, _, r =>
     keccakBytes cd (wordBytes (x.den μ cd c r) ++ dataBytes cd (o.den μ cd c r) (n.den μ cd c r))
@@ -364,9 +367,9 @@ def wcomp (B : Trie Nat) (cnt : Option Nat) (ci ai : Trie Nat) (sz n : Nat) : WO
     | some x => ⟨true, n, [.alen x]⟩
     | none => ⟨false, n, []⟩
   | .least a b => ecomp (.ite (.op2 .lt a b) a b) ci sz n
-  | .pre p status data args =>
+  | .pre p status data args lane =>
     let rp := ecomps args ci sz n
-    ⟨rp.1, n + rp.2.2.length, rp.2.2 ++ [.pre p status (Kernel.callParts data rp.2.1)]⟩
+    ⟨rp.1, n + rp.2.2.length, rp.2.2 ++ [.pre p status (Kernel.callParts data rp.2.1) lane]⟩
   | .dhash a b none =>
     let ra := ecomp a ci sz n
     let rb := ecomp b ci sz (n + ra.nodes.length)
@@ -378,6 +381,13 @@ def wcomp (B : Trie Nat) (cnt : Option Nat) (ci ai : Trie Nat) (sz n : Nat) : WO
     let rc := ecomp c ci sz (n + ra.nodes.length + rb.nodes.length)
     ⟨ra.ok && rb.ok && rc.ok, n + ra.nodes.length + rb.nodes.length + rc.nodes.length,
       ra.nodes ++ (rb.nodes ++ (rc.nodes ++ [.hashOf [.word ra.at_ 0 32, .data rb.at_ rc.at_]]))⟩
+  | .apre p status a s c lane =>
+    let rs := ecomp s ci sz n
+    let rc := ecomp c ci sz (n + rs.nodes.length)
+    match ai.get a with
+    | some x => ⟨rs.ok && rc.ok, n + rs.nodes.length + rc.nodes.length,
+        rs.nodes ++ (rc.nodes ++ [.pre p status [.arr x rs.at_ rc.at_ 32] lane])⟩
+    | none => ⟨false, n, []⟩
   | .ahash a s c w =>
     let rs := ecomp s ci sz n
     let rc := ecomp c ci sz (n + rs.nodes.length)
@@ -421,7 +431,7 @@ def WOp.hi (B : Trie Nat) : WOp → Option Nat
   | .of e => e.hi B
   | .least a b => hiMin (a.hi B) (b.hi B)
   | .nat o a b => some (natHi o a b B)
-  | .alen _ | .idx _ | .dhash .. | .ahash .. | .pre .. => some (W - 1)
+  | .alen _ | .idx _ | .dhash .. | .ahash .. | .apre .. | .pre .. => some (W - 1)
   | .aget .. => none
 
 /-- One bit per *word*. Unknown siblings need not invalidate a length. -/

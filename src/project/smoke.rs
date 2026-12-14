@@ -759,14 +759,14 @@ fn cold_boundaries() {
     let _guard = LAKE.lock().unwrap();
     let temp = tempfile::tempdir().unwrap();
     for (name, expr, answer) in [
-        ("power", "(modexp cd x 5 17).getD 0", "7"),
+        ("power", "modexp cd x 5 17", "7"),
         (
             "digest",
-            "(sha256 cd (Adder.wordBytes x)).getD 0",
+            "sha256 cd (Adder.wordBytes x)",
             "0xd9147961436944f43cd99d28b2bbddbf452ef872b30c8279e255e7daafc7f948",
         ),
-        ("recover", "(ecrecover cd x 0 0 0).getD 0", "2"),
-        ("pverify", "(p256Verify cd x 0 0 0 0).getD 0", "2"),
+        ("recover", "ecrecover cd x 0 0 0", "2"),
+        ("pverify", "p256Verify cd x 0 0 0 0", "2"),
         (
             "slice",
             "Adder.keccakBytes cd (calldataSlice cd 68 32) + x",
@@ -784,8 +784,11 @@ fn cold_boundaries() {
         let dir = temp.path().join(name);
         let array = matches!(name, "transform" | "fixed");
         let slice = matches!(name, "slice" | "masked");
+        let precompile = matches!(name, "power" | "digest" | "recover" | "pverify");
         let helper = if array {
             "def cold (raw : Array Word) : Array Word := raw.set! 0 (raw[1]! * 5)".to_string()
+        } else if precompile {
+            format!("def cold (cd : Call) (x : Word) : May Word := do\n  match {expr} with\n  | none => throw []\n  | some w => return w")
         } else if slice {
             format!("def cold (cd : Call) (x : Word) : May Word := do\n  return {expr}")
         } else {
@@ -795,7 +798,7 @@ fn cold_boundaries() {
         let size = if name == "transform" { "b" } else { "9" };
         let result = if array {
             "buf := cold buf\n  return buf[0]"
-        } else if slice {
+        } else if slice || precompile {
             "return (← cold cd buf[1]) + buf[0]"
         } else {
             "return cold cd buf[1] + buf[0]"

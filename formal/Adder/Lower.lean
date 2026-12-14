@@ -86,12 +86,26 @@ private def eraseFold (fold : Expr) (ctx : Simp.Context) (methods : Simp.Methods
     let h ← mkLambdaFVars #[a,b] (← r.getProof)
     return mkAppN (mkConst ``CallArray.erase) #[d,inst,xs,init,step,raw,h]
 
+/-- Erase the type of each limb at its producer, leaving one array for the
+    memory reader. No map loop or second buffer is generated. -/
+theorem limbSet (xs : Array U256) (i : Nat) (x : U256) :
+    (xs.set! i x).map Word256.val = (xs.map Word256.val).set! i x.val :=
+  Array.map_setIfInBounds
+
+theorem limbReplicate (n : Nat) (x : U256) :
+    (Array.replicate n x).map Word256.val = Array.replicate n x.val :=
+  Array.map_replicate
+
+theorem limbLiteral (xs : List U256) :
+    (Array.mk xs).map Word256.val = Array.mk (xs.map Word256.val) :=
+  List.map_toArray
+
 /-- Normalize only the user definitions on paths to typed operations or
     eliminators. Leave the decoder, word operations and loops opaque. -/
 def lowerValue (rhs : Expr) (inline : NameSet) : MetaM (Expr × Expr) := do
   let env ← getEnv
   let mut rules : SimpTheorems := {}
-  for lemma in [``natFlag, ``flagAnd, ``flagOr, ``flagNot, ``flagNe, ``addrLt, ``addrLe, ``addrGt, ``addrGe,
+  for lemma in [``limbSet, ``limbReplicate, ``limbLiteral, ``List.map_cons, ``List.map_nil, ``natFlag, ``flagAnd, ``flagOr, ``flagNot, ``flagNe, ``addrLt, ``addrLe, ``addrGt, ``addrGe,
       ``Word256.flag, ``Word256.valIf, ``boolEq, ``boolLt, ``boolIf, ``addrFlag, ``fpFlag,
       ``Word256.leVal, ``Word256.geVal, ``Word256.gtVal, ``Word256.eqVal, ``bindIf, ``raiseBind, ``pure_bind, ``bind_assoc] do
     rules ← rules.addConst lemma

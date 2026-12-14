@@ -616,7 +616,7 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
             }
         };
         offsets.extend(inner_offsets.into_iter().map(|(add, off)| (global(add), global(off))));
-        pairs.extend(inner.pairs.iter().map(|(&first, &second)| (global(first), global(second))));
+        pairs.extend(inner.pairs.iter().map(|(&first, second)| (global(first), second.iter().copied().map(global).collect())));
         for op in &mut ops {
             op.req = op.req.iter().map(|&v| global(v)).collect();
             op.result = op.result.map(global);
@@ -873,7 +873,7 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
             };
             e.marks[mark].1 = if taken { Mark::Side(less, 0) } else { Mark::Side(0, less) };
         }
-        let wit = e.wit.iter().flat_map(|id| [e.offsets.get(id), Some(id), e.pairs.get(id)]).flatten().map(|&id| e.position[id as usize].to_string()).collect();
+        let wit = e.wit.iter().flat_map(|id| e.offsets.get(id).into_iter().chain([id]).chain(e.pairs.get(id).into_iter().flatten())).map(|&id| e.position[id as usize].to_string()).collect();
         map.verify(e.mem_top as usize, memory_top)?;
         let scratch_end = e.inner_end.max(if e.mem_top > 0 { MemoryMap::slot(opt.kept_from, e.mem_top as usize) } else { 0 });
         return Ok(Laid::Turn(Piece { scratch_end, loops_at: e.loops_at, code: e.code, placed: e.placed, fixups: e.fixups, calls: e.calls, marks: e.marks, apart: e.apart, labels: e.labels.len(), plan: e.plan, steps: e.steps, wit, cost: at.cost, exit: e.exit.map(|exit| exit.label) }));

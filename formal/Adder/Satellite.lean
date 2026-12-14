@@ -10,6 +10,10 @@ open Rom
 
 variable {cd : Call} {c : Ctx} {g : List Node} {μ : Nat}
 
+theorem samePre {a b : Call} (h : a.chain = b.chain) (p bs i) :
+    preAt a p bs i = preAt b p bs i := by
+  cases i <;> simp only [preAt, precompileWord, precompileBytes, h]
+
 def memoryPart : Part → Bool
   | .data .. => false
   | _ => true
@@ -27,7 +31,7 @@ theorem sameParts (a b : Call) (xs : List Nat) (ys : List (List Nat)) {ps : List
 
 def closed : Node → Bool
   | .input .. | .word .. | .read .. | .size | .value | .acopy .. => false
-  | .pre _ _ ps | .hashOf ps => ps.all memoryPart
+  | .pre _ _ ps _ | .hashOf ps => ps.all memoryPart
   | _ => true
 
 theorem sameEval {a b : Call} (h : a.chain = b.chain) (L : Loops) (e : Env)
@@ -43,7 +47,7 @@ theorem sameEval {a b : Call} (h : a.chain = b.chain) (L : Loops) (e : Env)
       cases n <;> simp only [closed] at good <;> first
         | contradiction
         | rfl
-        | simp only [evalNode,precompileWord,precompileBytes,sameParts a b xs ys good,h]
+        | simp only [evalNode,sameParts a b xs ys good,samePre h,h]
         | simp only [evalNode,Call.hashWords,Call.hashParts,h]
     rw [evalFrom, evalFrom, hn, ih ok.2]
 
@@ -574,7 +578,7 @@ def covered (g : List Node) (low high : Nat) : Nat → List Node → Bool
   | _, [] => true
   | i, n::ns =>
     (match n with
-      | .pre _ _ ps | .hashOf ps => ps.all (coveredPart g low high i)
+      | .pre _ _ ps _ | .hashOf ps => ps.all (coveredPart g low high i)
       | _ => closed n) && covered g low high (i+1) ns
 
 theorem windowEval {a b : Call} (ch : a.chain = b.chain) (L : Loops) (e : Env)
@@ -620,7 +624,7 @@ theorem windowEval {a b : Call} (ch : a.chain = b.chain) (L : Loops) (e : Env)
       cases n <;> simp only [closed] at good <;> first
         | contradiction
         | rfl
-        | simp only [evalNode,precompileWord,precompileBytes,parts _ good,ch]
+        | simp only [evalNode,parts _ good,samePre ch,ch]
         | simp only [evalNode,Call.hashWords,Call.hashParts,ch]
     rw [evalFrom,evalFrom,← hn]
     exact ih _ _ (by simpa using check.2) eq

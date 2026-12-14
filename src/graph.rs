@@ -7,6 +7,14 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ops::{Add, Mul};
 
+/// Precompile input in the graph and in the lowered instruction.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum CallInput {
+    Words = 0,
+    Calldata = 1,
+    Memory = 2,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum FNode {
     /// The calldata word at this byte offset, read as its residue mod p.
@@ -109,8 +117,8 @@ pub enum FNode {
     HashArr(u32, u32, u32, u32),
     /// Calldata offset, length in bytes and an optional leading word.
     HashData(u32, u32, Option<u32>),
-    /// Address, status projection, calldata mode, arguments, (scratch, clear after use) after layout.
-    Pre(u32, bool, bool, Parts, Option<(u32, bool)>),
+    /// Address, projection (0 legacy result, 1 flag, 2–9 output words), input mode, arguments, (scratch, clear after use) after layout.
+    Pre(u32, u8, CallInput, Parts, Option<(u32, bool)>),
     /// Array (second) of the state the graph's loop (first) ends in, or
     /// of what its function returns.
     ALoop(u32, u32),
@@ -1064,9 +1072,10 @@ pub fn parse(text: &str) -> Parsed {
             "acopy" => graph.node(FNode::ACopy(at(0), at(1))),
             "pre" => {
                 let (addr, status, data) = (number(0), number(1), number(2));
-                assert!(matches!(addr, 1..=17 | 256) && status <= 1 && data <= 1 && (data == 0 || args.len() == 5), "invalid precompile");
+                assert!(matches!(addr, 1..=17 | 256) && status <= 9 && ((data == 0 && status <= 1) || (data == 1 && args.len() == 5) || (data == 2 && args.len() == 6)), "invalid precompile");
                 let xs: Vec<_> = (3..args.len()).map(at).collect();
-                graph.node(FNode::Pre(addr, status == 1, data == 1, Parts::new(&xs, &vec![(0, 32); xs.len()]), None))
+                let input = match data { 0 => CallInput::Words, 1 => CallInput::Calldata, _ => CallInput::Memory };
+                graph.node(FNode::Pre(addr, status as u8, input, Parts::new(&xs, &vec![(0, 32); xs.len()]), None))
             }
             "hdata" if matches!(args.len(), 2 | 3) => graph.node(FNode::HashData(at(0), at(1), (args.len() == 3).then(|| at(2)))),
             "harr" => graph.node(FNode::HashArr(at(0), at(1), at(2), number(3))),
@@ -1233,7 +1242,7 @@ impl FGraph {
                 FNode::Pre(a, ok, data, xs, b) => {
                     let op = b.map_or("pre".to_string(), |(base, clear)| format!("static {base} {}", clear as u8));
                     let args = xs.words().iter().map(|x| format!(" {x}")).collect::<String>();
-                    format!("{op} {a} {} {}{args}\n", ok as u8, data as u8)
+                    format!("{op} {a} {} {}{args}\n", ok, data as u8)
                 }
                 FNode::HashData(o, n, p) => format!("hdata {o} {n}{}\n", p.map_or(String::new(), |x| format!(" {x}"))),
                 FNode::Slice(b, o, n, p) => format!("slice {b} {o} {n}{}\n", p.map_or(String::new(), |x| format!(" {x}"))),
@@ -1332,7 +1341,7 @@ mod tests {
             let parsed = parse(&text);
             assert_eq!(parsed.graph.to_text(&parsed.outputs), text);
         }
-        for bad in ["0 1 0", "18 1 0", "257 0 0", "5 2 0", "2 0 1 0", "1 1 2"] {
+        for bad in ["0 1 0", "18 1 0", "257 0 0", "5 2 0", "13 10 1 0 0", "2 0 1 0", "1 1 2"] {
             let text = format!("W 4\npre {bad}\nO 1\n");
             assert!(std::panic::catch_unwind(|| parse(&text)).is_err());
         }

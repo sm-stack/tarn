@@ -794,7 +794,7 @@ struct Emitter<'a> {
     /// A PUSH embedded in an address ADD needs its own offset witness first.
     offsets: HashMap<u32, u32>,
     /// The second node of a witness of two, by the first.
-    pairs: HashMap<u32, u32>,
+    pairs: HashMap<u32, Vec<u32>>,
     /// See `Structured::paths`.
     paths: Vec<u32>,
     /// The operations whose word must be nonzero, each with the data to revert

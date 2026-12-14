@@ -32,7 +32,7 @@ def allowed (c : Ctx) (ls : List Nat) : Node → Bool
   | _ => true
 
 def scalar : Node → Bool
-  | .op .. | .num .. | .wvar .. | .word .. | .read .. | .aget .. => true
+  | .op .. | .num .. | .wvar .. | .word .. | .read .. | .aget .. | .pre .. => true
   | _ => false
 
 /-- Follow a bounded chain of functional updates to a fresh array.

@@ -158,8 +158,7 @@ impl<'a> Emitter<'a> {
         let named: Vec<u32> = self.wit.drain(..).collect();
         let wit: Vec<String> = named
             .iter()
-            .flat_map(|id| [self.offsets.get(id), Some(id), self.pairs.get(id)])
-            .flatten()
+            .flat_map(|id| self.offsets.get(id).into_iter().chain([id]).chain(self.pairs.get(id).into_iter().flatten()))
             .map(|&id| self.position[id as usize].to_string())
             .collect();
         self.plan.push(format!("{head} {} : {}{more}", self.steps, wit.join(" ")));

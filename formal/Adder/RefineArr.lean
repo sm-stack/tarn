@@ -33,7 +33,7 @@ added at once (`Refine.lean` has those, for a kernel of words); a body
 that asks; a body of the copy with more arrays than the source's; an array
 kept through a function.
 -/
-import Adder.Sound
+import Adder.PrecompileBound
 
 namespace Adder.Kernel
 
@@ -79,7 +79,7 @@ def Node.sent (fw fa : Nat → Nat) : Node → Node
   | .acopy a off => .acopy (fa a) (fw off)
   | .aget a i => .aget (fa a) (fw i)
   | .alen a => .alen (fa a)
-  | .pre p status parts => .pre p status (parts.map (Part.sent fw fa))
+  | .pre p status parts lane => .pre p status (parts.map (Part.sent fw fa)) lane
   | .hashOf parts => .hashOf (parts.map (Part.sent fw fa))
 
 def Part.wrefs : Part → List Nat
@@ -124,7 +124,7 @@ def Node.wrefs : Node → List Nat
   | .acopy _ off => [off]
   | .aget _ i => [i]
   | .alen _ => []
-  | .pre _ _ parts | .hashOf parts => parts.flatMap Part.wrefs
+  | .pre _ _ parts _ | .hashOf parts => parts.flatMap Part.wrefs
 
 /-- The nodes a node reads as arrays. -/
 def Node.arefs : Node → List Nat
@@ -158,7 +158,7 @@ def Node.arefs : Node → List Nat
   | .acopy a _ => [a]
   | .aget a _ => [a]
   | .alen a => [a]
-  | .pre _ _ parts | .hashOf parts => parts.flatMap Part.arefs
+  | .pre _ _ parts _ | .hashOf parts => parts.flatMap Part.arefs
 
 theorem map_sent {v v' : List Nat} {f : Nat → Nat} :
     ∀ (l : List Nat), (∀ x, x ∈ l → nth v (f x) = nth v' x) → (l.map f).map (nth v) = l.map (nth v')
@@ -275,7 +275,7 @@ theorem evalNode_sent (μ : Nat) (cd : Call) (L : Loops) (env : Env) {v v' : Lis
   | alen a0 =>
     simp only [Node.sent, evalNode]
     rw [ha a0 (by simp [Node.arefs])]
-  | pre _ _ parts | hashOf parts =>
+  | pre _ _ parts _ | hashOf parts =>
     simp only [Node.sent, evalNode]
     rw [parts_sent cd parts hw ha]
 
@@ -362,7 +362,7 @@ theorem readsB_sound {k : Nat} (n : Node) (h : n.readsB k = true) : ReadsBelow k
     have h2 : i < k := by simpa [Node.wrefs, allBelowB] using hw
     exact ⟨h1, h2⟩
   | alen a => simpa [Node.arefs, allBelowB, ReadsBelow] using ha
-  | pre _ _ parts | hashOf parts => exact partsBelow_of parts hw ha
+  | pre _ _ parts _ | hashOf parts => exact partsBelow_of parts hw ha
 
 /-! ### An array a loop leaves as it was -/
 
@@ -865,6 +865,7 @@ def isWordNode (ic : Ctx) (x : Nat) : Bool :=
   | some (.read y) => decide (y < x)
   | some (.alen a) => decide (a < x)
   | some (.num c) => decide (c < W)
+  | some (n@(.pre ..)) => n.readsB x
   | _ => false
 
 /-- COPY. A loop over a body that copies the call's data, run once for
@@ -1146,6 +1147,9 @@ theorem isWordNode_sound (hi : CtxOk ir ic) {x : Nat} (h : isWordNode ic x = tru
   · rename_i c hn
     rw [den_num μ cd L env ir (ctx_node hi hn)]
     exact of_decide_eq_true h
+  · rename_i p status parts lane hn
+    rw [den_eq μ cd L env ir x _ (ctx_node hi hn) (readsB_sound _ h)]
+    exact preAt_lt cd p status _ lane
   · cases h
 
 theorem copy_sound (hg : CtxOk g src) (hi : CtxOk ir ic) (hK : Rooted μ cd L env ir ic K fuel) {s w : Nat} {n : Node}

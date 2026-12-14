@@ -594,7 +594,7 @@ struct Builder<'a> {
     spilled: HashMap<u32, usize>,
     /// The second node the checker takes at an instruction that takes two,
     /// by the first: both are named in the witness, one after the other.
-    pairs: HashMap<u32, u32>,
+    pairs: HashMap<u32, Vec<u32>>,
     /// For a bit that a `HashAt` right after it is placed by: that hash. Its
     /// two fixed stores then come before the bit is computed, which may
     /// take a word they read for the last time.
@@ -867,7 +867,7 @@ impl<'a> Builder<'a> {
             tail.push(0x20);
             let gas = 36 + 6 * total.div_ceil(32) as u32;
             ops.push(Op { req: vec![], imms: vec![], commutes: false, result: Some(id as u32), tail, gas, wit: Some(id as u32), places: vec![], more: vec![], call: None });
-            self.pairs.insert(id as u32, id as u32);
+            self.pairs.insert(id as u32, vec![id as u32]);
             return;
         }
         let region = self.regions.get(id).copied().unwrap_or(0);
@@ -953,7 +953,7 @@ impl<'a> Builder<'a> {
                     copy.req.insert(0, IMM | copy.imms.len() as u32);
                     copy.imms.push(U256::from(cuts[i].1));
                     copy.wit = Some(data);
-                    self.pairs.insert(data, bit);
+                    self.pairs.insert(data, vec![bit]);
                     (span(w).0..span(w).1).for_each(|j| held[j] = None);
                 }
             }
@@ -969,7 +969,36 @@ impl<'a> Builder<'a> {
         ops.push(Op { req: vec![], imms: vec![], commutes: false, result: Some(id as u32), tail, gas, wit: Some(id as u32), places: vec![], more: vec![], call: None });
         // The checker takes the hash, then the bit that places a pair, or
         // the hash again where none does.
-        self.pairs.insert(id as u32, pair.map_or(id as u32, |(_, place)| place[4]));
+        self.pairs.insert(id as u32, vec![pair.map_or(id as u32, |(_, place)| place[4])]);
+    }
+
+    // PureCall.wideProgram starts with [scratch, offset, length]. Clear the
+    // entire output with CODECOPY from beyond the runtime before STATICCALL.
+    // Leave the status on top and the requested words in increasing order.
+    fn wide_call(addr: u32, data: crate::graph::CallInput, last: u8, lanes: &[(u32, u8)]) -> (Vec<u8>, u32) {
+        let mut tail = Vec::new();
+        let size = (u32::from(last) + 1).next_power_of_two();
+        let len = push_bytes(U256::from(size * 32));
+        let mut gas = 142 + size * 3;
+        if data == crate::graph::CallInput::Calldata {
+            // Preserve the length. Copy the input once above the output.
+            tail.extend([0x82, 0x82, 0x82, 0x61, 1, 0, 1, 0x37, 0x90, 0x50, 0x80, 0x61, 1, 0, 1, 0x90]);
+            gas += 35;
+        }
+        tail.extend(&len);
+        tail.extend([0x5f, 0x19, 0x82, 0x39]);
+        tail.extend(&len);
+        tail.extend([0x81, 0x93, 0x90, 0x92]);
+        tail.extend(push_bytes(U256::from(addr)));
+        tail.extend([0x5f, 0x19, 0xfa]);
+        for &(_, index) in lanes.iter().rev() {
+            tail.push(0x81);
+            tail.extend(push_bytes(U256::from(index * 32)));
+            tail.extend([1, 0x51, 0x91, 0x90]);
+            gas += if index == 0 { 17 } else { 18 };
+        }
+        tail.extend([0x90, 0x50]);
+        (tail, gas)
     }
 
     fn node(&mut self, id: usize, ops: &mut Vec<Op>) {
@@ -1074,7 +1103,7 @@ impl<'a> Builder<'a> {
                 }
                 self.emit(ops, &[x, s], false, false, None, 0x52, 3, None);
                 ops.last_mut().expect("just pushed").wit = Some(m0);
-                self.pairs.insert(m0, m1);
+                self.pairs.insert(m0, vec![m1]);
                 ops.push(Op { req: vec![], imms: vec![], commutes: false, result: r, tail: vec![0x60, 0x40, 0x5f, 0x20], gas: 47, wit: None, places: vec![], more: vec![], call: None });
             }
             LOp::Size => ops.push(Op { req: vec![], imms: vec![], commutes: false, result: r, tail: vec![0x36], gas: 2, wit: None, places: vec![], more: vec![], call: None }),
@@ -1197,48 +1226,68 @@ impl<'a> Builder<'a> {
                 self.emit(ops, &[end], false, false, r, 0, 0, None);
                 ops.last_mut().expect("just pushed").tail.clear();
             }
-            LOp::Pre(addr, status, data, xs, (base, clear)) => {
-                // Compute both projections in a single indivisible operation.
-                // The second witness names the payload, even if scheduled first.
-                let other = self.low.ops.iter().position(|&op| op == LOp::Pre(addr, !status, data, xs, (base, clear)));
-                let (ok, val) = if status { (Some(id), other) } else { (other, Some(id)) };
+            LOp::Pre(addr, _, data, xs, (base, clear)) => {
+                // Schedule the status and every requested word as one operation.
+                // The witness names the status first, then words in stack order.
+                let projection = |lane| self.low.ops.iter().position(|&op| op == LOp::Pre(addr, lane, data, xs, (base, clear)));
+                let (ok, val) = (projection(1), projection(0));
+                let lanes: Vec<_> = (2..=9).filter_map(|lane| projection(lane).map(|v| (v as u32, lane - 2))).collect();
                 if !ok.is_some_and(|x| self.pairs.contains_key(&(x as u32))) {
                     let words = xs.words();
                     let args = words.iter().copied().rev().chain([base]).collect::<Vec<_>>();
-                    let mut tail = Vec::new();
-                    // d holds the output. Input starts at d+32.
-                    if data {
-                        tail.extend([0x90, 0x82, 0x90, 0x82, 0x60, 32, 0x01, 0x37]);
+                    if let Some(&(_, last)) = lanes.last() {
+                        let flag = ok.expect("wide precompile needs a status") as u32;
+                        assert!(val.is_none() && !clear);
+                        let (bytes, gas) = Self::wide_call(addr, data, last, &lanes);
+                        let values: Vec<_> = lanes.iter().map(|x| x.0).collect();
+                        let mut stack = values.iter().copied().rev();
+                        self.emit(ops, &args, false, false, stack.next(), 0, gas, None);
+                        let call = ops.last_mut().unwrap();
+                        call.tail = bytes;
+                        call.more = stack.chain([flag]).collect();
+                        call.wit = Some(flag);
+                        self.pairs.insert(flag, values);
                     } else {
-                        for i in 1..=words.len() {
-                            tail.extend([0x90, 0x81]);
-                            tail.extend(push_bytes(U256::from(MemoryMap::words(i))));
-                            tail.extend([0x01, 0x52]);
+                        let mut tail = Vec::new();
+                        if data == crate::graph::CallInput::Memory {
+                            // d off len -> off len d 32 d. Only the result is cleared.
+                            tail.extend([0x5f, 0x81, 0x52, 0x60, 32, 0x81, 0x93, 0x90, 0x92]);
+                        } else {
+                            // d holds the output. Input starts at d+32.
+                            if data == crate::graph::CallInput::Calldata {
+                                tail.extend([0x90, 0x82, 0x90, 0x82, 0x60, 32, 0x01, 0x37]);
+                            } else {
+                                for i in 1..=words.len() {
+                                    tail.extend([0x90, 0x81]);
+                                    tail.extend(push_bytes(U256::from(MemoryMap::words(i))));
+                                    tail.extend([0x01, 0x52]);
+                                }
+                                tail.extend(push_bytes(U256::from(MemoryMap::words(words.len()))));
+                                tail.push(0x90);
+                            }
+                            // A later allocation expects zeros at d. Save d for CODECOPY.
+                            if clear { tail.extend([0x90, 0x81]); }
+                            // d n -> d+32 n d 32 d. Clear the whole output first.
+                            tail.extend([0x5f, 0x81, 0x52, 0x90, 0x60, 32, 0x82, 0x90, 0x91, 0x81, 0x60, 32, 0x01]);
                         }
-                        tail.extend(push_bytes(U256::from(MemoryMap::words(words.len()))));
-                        tail.push(0x90);
-                    }
-                    // A later allocation expects zeros at d. Save d for CODECOPY.
-                    if clear { tail.extend([0x90, 0x81]); }
-                    // d n -> d+32 n d 32 d. Clear the whole output first.
-                    tail.extend([0x5f, 0x81, 0x52, 0x90, 0x60, 32, 0x82, 0x90, 0x91, 0x81, 0x60, 32, 0x01]);
-                    tail.extend(push_bytes(U256::from(addr)));
-                    tail.extend([0x5f, 0x19, 0xfa, 0x90, 0x51, 0x90]);
-                    let mut gas = crate::lower::pre_cost(data, words.len() as u32, clear);
-                    if clear {
-                        let count = words.len() as u32 + 1;
-                        tail.extend(push_bytes(U256::from(MemoryMap::words(count as usize))));
-                        tail.extend([0x5f, 0x19, 0x84, 0x39, 0x91, 0x50, 0x90]);
-                    }
-                    if ok.is_none() { tail.push(0x50); gas += 2; }
-                    if val.is_none() { tail.extend([0x90, 0x50]); gas += 5; }
-                    self.emit(ops, &args, false, false, val.map(|v| v as u32), 0, gas, None);
-                    let call = ops.last_mut().expect("just pushed");
-                    call.tail = tail;
-                    call.more = ok.into_iter().map(|x| x as u32).collect();
-                    call.wit = ok.or(val).map(|x| x as u32);
-                    if let (Some(o), Some(v)) = (ok, val) {
-                        self.pairs.insert(o as u32, v as u32);
+                        tail.extend(push_bytes(U256::from(addr)));
+                        tail.extend([0x5f, 0x19, 0xfa, 0x90, 0x51, 0x90]);
+                        let mut gas = crate::lower::pre_cost(data, words.len() as u32, clear);
+                        if clear {
+                            let count = words.len() as u32 + 1;
+                            tail.extend(push_bytes(U256::from(MemoryMap::words(count as usize))));
+                            tail.extend([0x5f, 0x19, 0x84, 0x39, 0x91, 0x50, 0x90]);
+                        }
+                        if ok.is_none() { tail.push(0x50); gas += 2; }
+                        if val.is_none() { tail.extend([0x90, 0x50]); gas += 5; }
+                        self.emit(ops, &args, false, false, val.map(|v| v as u32), 0, gas, None);
+                        let call = ops.last_mut().expect("just pushed");
+                        call.tail = tail;
+                        call.more = ok.into_iter().map(|x| x as u32).collect();
+                        call.wit = ok.or(val).map(|x| x as u32);
+                        if let (Some(o), Some(v)) = (ok, val) {
+                            self.pairs.insert(o as u32, vec![v as u32]);
+                        }
                     }
                 }
             }

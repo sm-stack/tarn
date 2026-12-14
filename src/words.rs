@@ -448,7 +448,7 @@ fn nodes(low: &Lowered, size: u32, numbers: &Numbers) -> (String, Vec<u32>) {
             }
             LOp::Pre(addr, status, data, xs, (base, clear)) => {
                 let args = xs.words().into_iter().map(|x| format!(" {}", n(x))).collect::<String>();
-                format!("static {} {} {addr} {} {}{args}", n(base), clear as u8, status as u8, data as u8)
+                format!("static {} {} {addr} {} {}{args}", n(base), clear as u8, status, data as u8)
             }
             LOp::Rom(t, i, test, _) => format!("rom {t} {} {}", n(i), test as u8),
             // The table is read by the turns left, the parameter after the state.

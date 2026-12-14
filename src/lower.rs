@@ -124,7 +124,7 @@ pub enum LOp {
     HashPrefix(u32, u32, u32),
     /// A single scratch lifetime, from the first write through KECCAK256.
     Slice(u32, u32, u32, Option<u32>),
-    Pre(u32, bool, bool, Parts, (u32, bool)),
+    Pre(u32, u8, crate::graph::CallInput, Parts, (u32, bool)),
     /// As many bytes (second) of the call's data from an offset (first)
     /// copied to an address (third), an array's base; its value is that
     /// base, under a new name.
@@ -342,8 +342,9 @@ pub(crate) fn slice_cost(prefix: Option<u32>) -> u32 {
 
 /// Warm STATICCALL and its surrounding instructions. Variable callee
 /// work is charged by revm, outside the layout model.
-pub(crate) fn pre_cost(data: bool, count: u32, clear: bool) -> u32 {
-    let input = if data { 21 } else { 15 * count + if count == 0 { 5 } else { 6 } };
+pub(crate) fn pre_cost(data: crate::graph::CallInput, count: u32, clear: bool) -> u32 {
+    if data == crate::graph::CallInput::Memory { return 140; }
+    let input = if data == crate::graph::CallInput::Calldata { 21 } else { 15 * count + if count == 0 { 5 } else { 6 } };
     let wipe = if clear { 28 + 3 * (count + 1) } else { 0 };
     149 + input + wipe
 }
@@ -810,11 +811,12 @@ fn lower_graph(
     // PureCall checks the status and value together even when the
     // source consumes just one. Both projections read the same inputs.
     for id in 0..n {
-        if let LOp::Pre(addr, flag, data, xs, slot) = ops[id] {
+        if let LOp::Pre(addr, _, data, xs, slot) = ops[id] {
             if live[id] {
-                let other = LOp::Pre(addr, !flag, data, xs, slot);
-                if let Some(j) = ops.iter().position(|op| *op == other) {
-                    live[j] = true;
+                for (j, op) in ops.iter().enumerate() {
+                    if matches!(op, LOp::Pre(a, _, d, x, s) if (*a,*d,*x,*s) == (addr,data,xs,slot)) {
+                        live[j] = true;
+                    }
                 }
             }
         }

@@ -190,6 +190,9 @@ fn used(body: &Body, below: &[Use]) -> Use {
                     writes[j as usize] = true;
                 }
             }
+            FNode::Pre(_, _, crate::graph::CallInput::Memory, xs, _) => {
+                if let Some(j) = root[xs.words()[0] as usize] { reads[j as usize] = true; }
+            }
             FNode::AGet(a, _) | FNode::HashArr(a, ..) => {
                 if let Some(j) = root[a as usize] { reads[j as usize] = true; }
             }
@@ -518,6 +521,11 @@ pub fn tidy(g: &FGraph, roots: &[u32], below: &[Vec<bool>]) -> Option<(FGraph, V
             FNode::ACopy(a, off) => {
                 let a = now(&mut out, &mut later, &passed, &mut changed, t(a));
                 out.node(FNode::ACopy(a, t(off)))
+            }
+            FNode::Pre(p, ok, crate::graph::CallInput::Memory, xs, None) => {
+                let args = xs.words();
+                let a = now(&mut out, &mut later, &passed, &mut changed, t(args[0]));
+                out.node(FNode::Pre(p, ok, crate::graph::CallInput::Memory, xs.of(&[a, t(args[1]), t(args[2])]), None))
             }
             FNode::HashArr(a, start, count, width) => {
                 let a = now(&mut out, &mut later, &passed, &mut changed, t(a));
@@ -1293,10 +1301,16 @@ pub(crate) fn flatten_with(graph: &FGraph, bodies: &[Body], requires: &[Requirem
                     u.made(FNode::CdCopy(u.to[off as usize], bytes, u.to[a as usize]), Why::Copy(id as u32))
                 }
                 FNode::Pre(a, ok, data, xs, _) => {
+                    if ok > 1 && !g.nodes.contains(&FNode::Pre(a, 1, data, xs, None)) {
+                        return Err("wide precompile requires a status projection".into());
+                    }
+                    if ok > 1 && g.nodes.contains(&FNode::Pre(a, 0, data, xs, None)) {
+                        return Err("use one output convention for identical precompile inputs".into());
+                    }
                     // Use the current array name, including its loop result. Rebuilding
                     // all earlier capacities loses the link to their live regions.
                     let clear = !heap && g.nodes[id+1..].iter().any(|n| matches!(n, FNode::ANew(..)));
-                    if clear && data {
+                    if clear && data != crate::graph::CallInput::Words {
                         return Err("dynamic precompile scratch before a future allocation".into());
                     }
                     let base = if let Some(before) = last {
@@ -1304,7 +1318,7 @@ pub(crate) fn flatten_with(graph: &FGraph, bodies: &[Body], requires: &[Requirem
                         u.live(held, "precompile scratch")?;
                         let size = u.sized(held);
                         u.made(FNode::WAdd(u.to[held as usize], size), Why::Plain)
-                    } else if heap && id > 0 && g.nodes[id-1] == FNode::Pre(a, !ok, data, xs, None) {
+                    } else if heap && id > 0 && matches!(g.nodes[id-1], FNode::Pre(p, _, d, x, None) if (p,d,x) == (a,data,xs)) {
                         // The preceding projection fenced the cursor. Both results
                         // belong to one call, so use its original base. The fence
                         // after this node still depends on both projections.
@@ -1315,9 +1329,19 @@ pub(crate) fn flatten_with(graph: &FGraph, bodies: &[Body], requires: &[Requirem
                     } else {
                         scratch.unwrap_or_else(|| u.word(FNode::Base(None)))
                     };
-                    let args = xs.words().into_iter().map(|x| u.to[x as usize]).collect::<Vec<_>>();
-                    if args.len() > 14 { return Err("precompile input exceeds the stack window".into()); }
-                    u.made(FNode::Pre(a, ok, data, xs.of(&args), Some((base, clear))), Why::Hash(id as u32))
+                    let args = xs.words();
+                    let lowered = if data == crate::graph::CallInput::Memory {
+                        let (array, start, count) = (args[0], args[1], args[2]);
+                        u.live(array, "precompile input")?;
+                        if g.nodes[start as usize] != FNode::Num(U256::ZERO) || u.to[count as usize] != u.len[array as usize] {
+                            return Err("precompile memory input requires the whole array".into());
+                        }
+                        crate::graph::Parts::new(&[u.to[array as usize], u.sized(array)], &[(0, 32); 2])
+                    } else {
+                        if args.len() > 14 { return Err("precompile input exceeds the stack window".into()); }
+                        xs.of(&args.into_iter().map(|x| u.to[x as usize]).collect::<Vec<_>>())
+                    };
+                    u.made(FNode::Pre(a, ok, data, lowered, Some((base, clear))), Why::Hash(id as u32))
                 }
                 FNode::HashData(off, len, pref) => {
                     // The extra word must not wrap the length passed to SHA3.
@@ -1725,6 +1749,18 @@ mod tests {
         assert_eq!(bases.len(), 2);
         assert_eq!(bases[0], bases[1]);
         assert!(matches!(g[bases[0] as usize], FNode::WAdd(..)));
+    }
+
+    #[test]
+    fn wide_precompile_needs_status_and_the_whole_live_region() {
+        let graph = "U 0\nU 2\nanew 1 0\nalen 2\npre 13 1 2 2 0 3\npre 13 9 2 2 0 3\nO 4 5\n";
+        let f = flat(graph).unwrap();
+        for id in [4, 5] {
+            let FNode::Pre(_, _, crate::graph::CallInput::Memory, args, _) = f.graph.nodes[f.to[id] as usize] else { panic!() };
+            assert_eq!(args.words()[0], f.to[2]);
+        }
+        assert!(flat(&graph.replace("2 0 3", "2 1 3")).is_err());
+        assert!(flat("U 0\nU 1\npre 13 9 1 0 1\nO 2\n").is_err());
     }
 
     #[test]

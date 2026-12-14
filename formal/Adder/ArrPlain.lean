@@ -14,6 +14,7 @@ What it does not do: say anything of a body the compiler refused
 (`Ap.checked`), or of the code: that is the checker's.
 -/
 import Adder.DoArr
+import Adder.PrecompileBound
 
 namespace Adder
 
@@ -424,7 +425,7 @@ theorem wcomp_ok {sz r : Nat} (hsz : env.word sz = r) (o : WOp) (cnt : Option Na
       · simp [choose, wlt, h, Nat.min_eq_right (Nat.le_of_not_lt h)]
     rw [WOp.den, he]
     exact ecomp_ok hsz (.ite (.op2 .lt a b) a b) V A ctx ci hl ht hok
-  | pre p status data args =>
+  | pre p status data args lane =>
     simp only [wcomp] at hok ⊢
     have hp := ecomps_ok (μ := μ) (cd := cd) (L := L) hsz args V A ctx ci hl ht hok
     refine last_ok _ _ V A rfl ?_
@@ -458,6 +459,25 @@ theorem wcomp_ok {sz r : Nat} (hsz : env.word sz = r) (o : WOp) (cnt : Option Na
       rw [evalFrom_append, evalFrom_append]
       show cd.chain.hash _ % W = _
       rw [prefixed_hash, hc.2, (hb.ev _).2, ((ha.ev _).ev _).2]
+      rfl
+  | apre p status a s c lane =>
+    simp only [wcomp] at hok ⊢
+    cases ha : ai.get a with
+    | none => simp [ha] at hok
+    | some x =>
+      simp only [ha, Bool.and_eq_true] at hok ⊢
+      have hs := ecomp_ok (μ := μ) (cd := cd) (L := L) hsz s V A ctx ci hl ht hok.1
+      have hl1 := Kernel.evalFrom_length μ cd L env (ecomp s ci sz V.length).nodes V A hl
+      have hcc := ecomp_ok (μ := μ) (cd := cd) (L := L) hsz c _ _ ctx ci hl1 (ht.ev _) (by rw [evalFrom_len]; exact hok.2)
+      rw [evalFrom_len] at hcc
+      obtain ⟨_, g2, _⟩ := ((hat.ev (μ := μ) (cd := cd) (L := L) (env := env) hl (ecomp s ci sz V.length).nodes).ev
+        (μ := μ) (cd := cd) (L := L) (env := env) hl1
+        (ecomp c ci sz (V.length + (ecomp s ci sz V.length).nodes.length)).nodes) a x ha
+      rw [← List.append_assoc]
+      refine last_ok _ _ V A (by rw [List.length_append, Nat.add_assoc]) ?_
+      rw [evalFrom_append]
+      show Kernel.projectCall status (Kernel.preAt cd p _ lane) = _
+      simp only [List.flatMap_cons, List.flatMap_nil, List.append_nil, Kernel.partBytes, g2, hcc.2, (hs.ev _).2]
       rfl
   | ahash a s c w =>
     simp only [wcomp] at hok ⊢
@@ -1335,24 +1355,6 @@ theorem WordsFit.both {a b : List Bool} {ws : List Nat} (h : WordsFit a ws ∨ W
     · rw [List.tail_zipWith]
       exact ih (h.imp And.right And.right)
 
-private theorem pre_lt (cd : Call) (p : Precompile) (status : Bool) (input : List Nat) :
-    Kernel.projectCall status (precompileWord cd p input) < W := by
-  cases status
-  · unfold precompileWord
-    cases precompileBytes cd p input with
-    | none => exact W_pos
-    | some out =>
-      let bytes := ((out.take 32).map (· % 256) ++ List.replicate (32 - out.length) 0)
-      have len : bytes.length = 32 := by simp [bytes]; omega
-      have h := Kernel.beNat_lt bytes 0 0 (by
-        intro x hx
-        simp only [bytes, List.mem_append, List.mem_map, List.mem_replicate] at hx
-        rcases hx with ⟨y, _, rfl⟩ | ⟨_, rfl⟩
-        · exact Nat.mod_lt _ (by decide)
-        · decide) (by decide)
-      rw [len] at h
-      exact h
-  · cases precompileWord cd p input <;> first | exact W_pos | exact (by decide : 1 < W)
 
 end
 
@@ -1452,10 +1454,10 @@ theorem sound_word (d : Nat) (o : WOp) (rest : Ap) (ih : Sound μ cd Bs F fm res
       · subst h; exact Nat.le_trans (Nat.min_le_left _ _) (hi_sound μ cd r hb a _ ha)
       · subst h; exact Nat.le_min.mpr ⟨Nat.le_trans (Nat.min_le_left _ _) (hi_sound μ cd r hb a _ ha),
           Nat.le_trans (Nat.min_le_right _ _) (hi_sound μ cd r hb b _ hb')⟩
-    | pre p status data args =>
+    | pre p status data args lane | apre p status _ _ _ lane =>
       simp only [WOp.hi, Option.some.injEq] at hh
       subst h
-      exact le_pred_W (pre_lt cd p status _)
+      exact le_pred_W (preAt_lt cd p status _ lane)
     | dhash o n x =>
       simp only [WOp.hi, Option.some.injEq] at hh
       subst h
