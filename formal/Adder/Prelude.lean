@@ -3,6 +3,7 @@ Open Adder.Prelude locally around a contract. The reader sees the operations
 of Plain directly, including inside Array Nat and for loops.
 -/
 import Adder.Read
+import Adder.Cursor
 import Adder.PreludeABI
 
 def Adder.Call.byteAt (cd : Adder.Call) (o : Nat) := Adder.wbyte 0 (cd o)
@@ -257,6 +258,33 @@ scoped elab:50 (priority := high) a:term:51 " >= " b:term:51 : term <= ty => do
 
 scoped elab:50 (priority := high) a:term:51 " <= " b:term:51 : term <= ty => do
   comparison (← `(Adder.wiszero (Adder.wlt $b $a))) ty
+
+-- Truth means nonzero, including for inputs other than comparison flags.
+-- Prelude is also open in metaprograms using Lean's ordinary Bool.
+open Lean Elab Term in
+private def logical (word boolean : Term) (ty : Expr) : TermElabM Expr := do
+  if let some e ← observing? (withoutErrToSorry (comparison word ty)) then return e
+  elabTerm boolean ty
+
+scoped elab:40 (priority := high) "!" a:term:40 : term <= ty => do
+  logical (← `(Adder.wiszero $a)) (← `(Bool.not $a)) ty
+
+scoped elab:35 (priority := high) a:term:35 " && " b:term:36 : term <= ty => do
+  logical (← `(if ($a : Nat) = 0 then (0 : Nat) else Adder.wiszero (Adder.wiszero $b)))
+    (← `(Bool.and $a $b)) ty
+
+scoped elab:30 (priority := high) a:term:30 " || " b:term:31 : term <= ty => do
+  logical (← `(if ($a : Nat) = 0 then Adder.wiszero (Adder.wiszero $b) else (1 : Nat)))
+    (← `(Bool.or $a $b)) ty
+
+-- Keep individual comparisons visible to Cnd.fails and check the right
+-- conjunct only after the left one has passed.
+scoped macro_rules
+  | `(doElem| require! ($x)) => `(doElem| require! $x)
+  | `(doElem| require! $x && $y) => `(doElem| do require! $x; require! $y)
+  | `(doElem| requireErr! ($x), $code) => `(doElem| requireErr! $x, $code)
+  | `(doElem| requireErr! $x && $y, $code) =>
+    `(doElem| do requireErr! $x, $code; requireErr! $y, $code)
 
 /-- Initialize a word array via a zero allocation followed by a bounded loop. -/
 scoped macro "Array.fill " n:term:arg v:term:arg : term =>

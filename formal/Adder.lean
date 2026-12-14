@@ -19,6 +19,7 @@ import Adder.For
 import Adder.DoArr
 import Adder.ArrPlain
 import Adder.Read
+import Adder.Cursor
 import Adder.ReadTest
 import Adder.PlainProps
 import Adder.Kernel

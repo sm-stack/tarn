@@ -1687,3 +1687,191 @@ returns = [428717762, 643076643, 1071794405, 1500512167]
         }
     }
 }
+
+#[test]
+#[ignore = "requires Lake and the pinned Lean toolchain"]
+fn frontend_control_cursor() {
+    let _guard = LAKE.lock().unwrap();
+    let build = |name: &str, entry: &str, cases: &str| {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        fs::create_dir(dir.join("src")).unwrap();
+        let source = format!("import Adder.Prelude\nopen Adder.Prelude\n{entry}");
+        fs::write(dir.join("src/Main.lean"), source).unwrap();
+        let manifest = format!(
+            "name = \"{name}\"\nadder_path = \"{}\"\n{cases}",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        fs::write(dir.join("Adder.toml"), manifest).unwrap();
+        adder(dir, &["build"], true);
+        let log = adder(dir, &["test", "--fuzz", "64"], true);
+        assert!(log.contains("PASS") && log.contains("64 passed · Lean vs revm"));
+        assert!(adder(dir, &["verify"], true).contains("∀ cd, Adder.Runs cd Verified.code"));
+        // Audit replays Export, every Artifact module and Statements with leanchecker.
+        assert!(adder(dir, &["audit"], true).contains(
+            "Axioms [propext, Quot.sound] · 2 tamper checks passed · kernel replay passed"
+        ));
+        evmrun::from_hex(&fs::read_to_string(dir.join(format!(".adder/out/{name}.hex"))).unwrap())
+    };
+    build(
+        "turns",
+        r#"def advance (stop _i acc : Word) : May (ForInStep Word) := do
+  if acc == stop then return .done (acc + 10)
+  return .yield (acc + 1)
+
+def contract (cd : Call) : May (List Word) := do
+  let n := arg0 cd &&& 7
+  let stop := arg1 cd &&& 7
+  let r ← forIn (m := May) [0:n] 0 (advance stop)
+  let mut x := r
+  if n < 4 then
+    if stop == 0 then return [r]
+    x := r + 2
+  else x := r + 1
+  requireErr! x < 10 && !(x == 5), 0x11223344
+  return [x * 2]
+"#,
+        r#"bounded_layout = true
+[[test]]
+name = "zero turns"
+selector = "00000000"
+args = [0,0]
+returns = [0]
+[[test]]
+name = "break and early return bypass the guard"
+selector = "00000000"
+args = [3,0]
+returns = [10]
+[[test]]
+name = "ordinary completion"
+selector = "00000000"
+args = [2,7]
+returns = [8]
+[[test]]
+name = "break followed by revert"
+selector = "00000000"
+args = [7,2]
+revert = "11223344"
+[[test]]
+name = "second conjunct fails"
+selector = "00000000"
+args = [3,7]
+revert = "11223344"
+"#,
+    );
+    build(
+        "branch",
+        r#"def contract (cd : Call) : May (List Word) := do
+  let mut a := zeros 2
+  if arg0 cd &&& 1 == 0 then
+    let t := arg1 cd + 1
+    requireErr! t != 1, 0xdeadbeef
+    throw [7]
+  else
+    a[0] := arg1 cd
+  return [a[0]]
+"#,
+        r#"[[test]]
+name = "first failure after binding"
+selector = "00000000"
+args = [0,0]
+revert = "deadbeef"
+[[test]]
+name = "terminal throw"
+selector = "00000000"
+args = [2,4]
+revert = "07"
+[[test]]
+name = "live array"
+selector = "00000000"
+args = [1,42]
+returns = [42]
+"#,
+    );
+    build(
+        "views",
+        r#"def contract (cd : Call) : May (List Word) := do
+  let (n,pos) ← Cursor.u32 cd Cursor.afterSelector
+  let ((off,len),pos) ← Cursor.takeBytes cd pos n 28
+  let (count,pos) ← Cursor.readWord cd pos
+  let ((base,k),pos) ← Cursor.takeWords cd pos count 8
+  Cursor.requireEnd cd pos
+  require! k != 0
+  return [off, len, base, k, cd base]
+"#,
+        r#"[[test]]
+name = "packed bytes followed by word array"
+selector = "00000000"
+args = ["0x0000001c0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c",1,42]
+returns = [8,28,68,1,42]
+[[test]]
+name = "array truncated"
+selector = "00000000"
+args = ["0x0000001c0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c",2,42]
+revert = ""
+[[test]]
+name = "unconsumed element"
+selector = "00000000"
+args = ["0x0000001c0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c",1,42,0]
+revert = ""
+"#,
+    );
+    let cases = r#"[[test]]
+name = "packed order"
+selector = "12345678"
+args = ["0x0000000100000002000000000000000300000000000000000000000000000004",5]
+returns = [1,2,3,4,5]
+[[test]]
+name = "extra word"
+selector = "12345678"
+args = ["0x0000000100000002000000000000000300000000000000000000000000000004",5,0]
+revert = ""
+"#;
+    let order = |parser| {
+        format!(
+            r#"def contract (cd : Call) : May (List Word) := do
+  require! selector cd == 0x12345678
+{parser}
+  require! version == 1 && ! (amount == 0)
+  return [version, market, expiry, amount, digest]
+"#
+        )
+    };
+    let cursor = build(
+        "packed",
+        &order("  let (version, market, expiry, amount, digest) ← readExact! cd 4 [u32,u32,u64,u128,bytes32]"),
+        cases,
+    );
+    let manual = build(
+        "manual",
+        &order(
+            r#"  if Adder.dataSize cd ≠ 68 then throw []
+  let version := cd 4 >>> 224
+  let market := cd 8 >>> 224
+  let expiry := cd 12 >>> 192
+  let amount := cd 20 >>> 128
+  let digest := cd 36"#,
+        ),
+        cases,
+    );
+    assert_eq!(cursor, manual);
+    let input = evmrun::from_hex(&format!(
+        "12345678{:08x}{:08x}{:016x}{:032x}{:064x}",
+        1, 2, 3, 4, 5
+    ));
+    for code in [&cursor, &manual] {
+        let world = evmrun::World::new(code);
+        let valid = world.call(&input);
+        assert!(valid.error.is_none());
+        assert_eq!((valid.gas, code.len()), (203, 100));
+        for data in [
+            input[..67].to_vec(),
+            [&input[..], &[0]].concat(),
+            [&input[..], &[0xff]].concat(),
+        ] {
+            let out = world.call(&data);
+            assert!(out.reverted && out.output.is_empty());
+            assert_eq!(out.gas, 62);
+        }
+    }
+}

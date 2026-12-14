@@ -198,3 +198,108 @@ end Adder.PreludeTest
 
 -- Importing the Prelude alone must preserve Nat subtraction.
 example : (0 : Nat) - 1 = 0 := rfl
+example : (true && !false || false) = true := rfl
+
+namespace Adder.PreludeTest
+section
+open Adder.Prelude
+
+example (b : Bool) : (if !b then 1 else 0) = (if b then 0 else 1) := by cases b <;> rfl
+example (b : Bool) : (b && !b) = false := by cases b <;> rfl
+example (x : Word) : (0 && x : Word) = 0 := rfl
+example (x : Word) : (7 || x : Word) = 1 := rfl
+
+def logicalFlags (x y : Word) : List Word :=
+  [!x, x && y, x || y, if x && !y then 42 else 7, x < 3 && y <= 9 || x == 8]
+
+plain_kernel logicalFlags
+
+example : logicalFlags 0 0 = [1,0,0,7,1] := by decide +kernel
+example : logicalFlags 0 11 = [1,0,1,7,0] := by decide +kernel
+example : logicalFlags 8 0 = [0,0,1,42,1] := by decide +kernel
+example : logicalFlags 2 4 = [0,1,1,7,1] := by decide +kernel
+
+def checkedFlags (x y : Word) : May (List Word) := do
+  requireErr! (x < 8 && y <= 8), 0xdeadbeef
+  require! x || y
+  return [HMul.hMul x y]
+
+plain_kernel checkedFlags
+
+def packed (cd : Call) : May (List Word) := do
+  let (a,b,c,d,e) ← readExact! cd 4 [u32, u32, u64, u128, bytes32]
+  return [a,b,c,d,e]
+
+def manual (cd : Call) : May (List Word) := do
+  if dataSize cd ≠ 68 then throw []
+  return [cd 4 >>> 224, cd 8 >>> 224, cd 12 >>> 192, cd 20 >>> 128, cd 36]
+
+plain_kernel packed
+plain_kernel manual
+
+example : packed.body = manual.body := rfl
+
+theorem packed_wrong_length (cd : Call) (h : dataSize cd ≠ 68) : packed cd = .error [] := by
+  unfold packed
+  rw [Cursor.requireEnd_revert _ _ h]
+  rfl
+
+def variableLayout (cd : Call) : May (List Word) := do
+  let pos := Cursor.afterSelector
+  let (n,pos) ← Cursor.u32 cd pos
+  let ((off,len),pos) ← Cursor.takeBytes cd pos n 32
+  let (w,pos) ← Cursor.readWord cd pos
+  let ((base,k),pos) ← Cursor.takeWords cd pos w 4
+  Cursor.requireEnd cd pos
+  return [off,len,base,k]
+
+plain_kernel variableLayout
+
+def sequential (cd : Call) : May (List Word) := do
+  let pos ← Cursor.skip cd 0 4
+  let (a,pos) ← Cursor.u64 cd pos
+  let (b,pos) ← Cursor.u128 cd pos
+  let (c,pos) ← Cursor.bytes32 cd pos
+  let (d,pos) ← Cursor.u256 cd pos
+  let room ← Cursor.remaining cd pos
+  Cursor.requireEnd cd pos
+  return [a,b,c,d,room]
+
+plain_kernel sequential
+
+private def blank (size : Word) : Call := ⟨fun _ => 0, size, 0, {hash := fun _ => 0}⟩
+
+example : Cursor.remaining (blank 3) 4 = .error [] := rfl
+example : Cursor.remaining (blank 7) 4 = .ok 3 := rfl
+example : Cursor.skip (blank 7) 4 (W - 1) = .error [] := rfl
+example : Cursor.takeBytes (blank 10) 4 6 6 = .ok ((4,6),10) := rfl
+example : Cursor.takeBytes (blank 10) 4 6 5 = .error [] := rfl
+example : Cursor.takeWords (blank 68) 4 2 2 = .ok ((4,2),68) := rfl
+example : Cursor.takeWords (blank 67) 4 2 2 = .error [] := rfl
+example : Cursor.takeWords (blank 68) 4 2 1 = .error [] := rfl
+example : Cursor.takeWords (blank 4) 4 (2^251) (2^251) = .error [] := rfl
+
+end
+
+example : checkedFlags 7 8 = .ok [56] := rfl
+example : checkedFlags 0 0 = .error [] := rfl
+example : checkedFlags 8 8 = .error [222,173,190,239] := rfl
+example : checkedFlags 1 9 = .error [222,173,190,239] := rfl
+example : packed (blank 67) = .error [] := rfl
+example : packed (blank 69) = .error [] := rfl
+set_option maxRecDepth 4096 in
+example : variableLayout (blank 40) = .ok [8,0,40,0] := rfl
+set_option maxRecDepth 4096 in
+example : variableLayout (blank 41) = .error [] := rfl
+example : sequential (blank 92) = .ok [0,0,0,0,0] := rfl
+example : sequential (blank 91) = .error [] := rfl
+
+open Lean in
+run_cmd do
+  for n in [``Cursor.requireEnd_iff, ``Cursor.requireEnd_revert, ``packed_wrong_length,
+            ``logicalFlags.denote, ``checkedFlags.outcome, ``packed.outcome, ``manual.outcome,
+            ``variableLayout.outcome, ``sequential.outcome] do
+    for dep in ← collectAxioms n do
+      unless dep == ``propext || dep == ``Quot.sound do throwError "{n} depends on {dep}"
+
+end Adder.PreludeTest

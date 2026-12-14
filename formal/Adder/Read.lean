@@ -96,9 +96,8 @@ the reader can give the kernel a different schedule, with a separate
 proof relating its run to the direct reading. A failing loop must
 be unconditional after scheduling.
 Not read of such a function: field arithmetic,
-Nat arithmetic without a word bound, a `throw` in a kept function
-or as all a side of an `if` does after it binds, a call in
-a side of an `if`, an array a function takes and does not return, and
+Nat arithmetic without a word bound, a `throw` in a kept function,
+a call in a side of an `if`, an array a function takes and does not return, and
 `plain_kernel f called`. A `throw` in a turn of a `for`, under its
 `if`s or not, is a requirement of the turn's body, asked under the
 tests around it, and the kernel asks that the loop ran (`DoArr.lean`).
@@ -440,14 +439,15 @@ def keep (env : Array Expr) (type e : Expr) : ReadM Expr := do
 /-- A term with nothing in it that is not known as the function is read. -/
 def known (e : Expr) : Bool := !e.hasLooseBVars && !e.hasExprMVar
 
-/-- Whether a turn may leave, including throws in helpers that are inlined. -/
-private def raises (env : Environment) (step : Expr) : Bool := Id.run do
+/-- Follow inlined helpers when choosing the loop's state layout. -/
+private def raises (env : Environment) (step : Expr) (breaks := false) : Bool := Id.run do
   let mut todo := step.getUsedConstants
   let mut seen : NameSet := {}
   while !todo.isEmpty do
     let n := todo.back!
     todo := todo.pop
     if [``Except.error, ``MonadExcept.throw, ``throwThe, ``throw].contains n then return true
+    if breaks && (n == ``ForInStep.done || n == ``stepOf) then return true
     if seen.contains n then continue
     seen := seen.insert n
     if let some i := env.getModuleIdxFor? n then
@@ -455,8 +455,13 @@ private def raises (env : Environment) (step : Expr) : Bool := Id.run do
     if let some (.defnInfo f) := env.find? n then todo := todo ++ f.value.getUsedConstants
   return false
 
-def mayLeave (env : Environment) (step : Expr) : Bool :=
-  step.getUsedConstants.contains ``ForInStep.done || raises env step
+private partial def mayLeave (step : Expr) : ReadM Bool := do
+  if raises (← getEnv) step true then return true
+  -- A local step can itself close over another delayed definition.
+  for m in ← getMVars step do
+    if let some (env, e) := (← get).later[m]? then
+      if ← mayLeave (e.instantiateRev env) then return true
+  return false
 
 -- Reduce closed data with the kernel, then read constructors using Lean's
 -- typed decoders. In particular a failed check cannot be read as success.
@@ -595,7 +600,8 @@ private def recordFields? (t : Expr) : MetaM (Option (Name × Array Expr)) := do
 -- Keep such calls in the caller, including wrappers around throwing helpers.
 private def inlineHelper (env : Environment) (c : Name) : Bool := Id.run do
   let some (.defnInfo f) := env.find? c | return false
-  return f.type.getUsedConstants.any (recordType env) || raises env f.value
+  return f.type.getUsedConstants.any (recordType env) || f.type.getUsedConstants.contains ``ForInStep ||
+    raises env f.value
 
 /-- The kinds of what a function that keeps arrays passes on: a number,
     an array of numbers, or a tuple of them. -/
@@ -831,9 +837,9 @@ partial def head (env : Array Expr) (e : Expr) : ReadM Expr := do
       if name == ``loopExc && args.size == 5 && (← get).arr then
         return ← aloop env #[args[1]!, args[3]!, args[4]!, args[2]!] args[0]!
       -- One that may break or raise is a loop whatever its count.
-      if name == ``loopExc && args.size == 5 &&
-          (!known (args[3]!.instantiateRev env) || mayLeave (← getEnv) args[2]!) then
-        return ← loop env #[args[1]!, args[3]!, args[4]!, args[2]!] (some args[0]!)
+      if name == ``loopExc && args.size == 5 then
+        if !known (args[3]!.instantiateRev env) || (← mayLeave (args[2]!.instantiateRev env)) then
+          return ← loop env #[args[1]!, args[3]!, args[4]!, args[2]!] (some args[0]!)
       if name == ``Outcome.require && args.size == 3 then
         let (cond, _) ← nat env args[0]!
         let bytes := args[1]!.instantiateRev env
@@ -858,7 +864,7 @@ partial def head (env : Array Expr) (e : Expr) : ReadM Expr := do
         let type ← whnf (args[0]!.instantiateRev env)
         if type.isConstOf ``Outcome then return ← choice env args
         if type.isAppOf ``Except then return ← mayIf env args
-        if type.isAppOf ``ForInStep && (← get).arr then return (← mayIf env args).appArg!
+        if type.isAppOf ``ForInStep then return (← mayIf env args).appArg!
         -- Keep comparisons intact before Nat.decLt unfolds to a successor.
         if type.isConstOf ``Nat then
           if let some (a, b) ← natEq? (args[1]!.instantiateRev env) then
@@ -1047,8 +1053,8 @@ partial def thrown (v : Expr) : ReadM (Option (List Nat)) := do
 partial def sideOf (env : Array Expr) (e : Expr) (through : Bool := false) :
     ReadM (Array Item × Option (List Nat) × Option Expr × Array Expr × Option (Expr × Expr)) := do
   let outer ← get
-  -- Read `through`, it stops only where the side it is in does.
-  let stops := if through && outer.arr && outer.level > 0 then #[] else if through then outer.stops.getD #[] else outer.later.toArray.map fun (kept : MVarId × Array Expr × Expr) => kept.1
+  -- A terminal arm must join with a terminal arm, even inside another join.
+  let stops := if through then #[] else outer.later.toArray.map fun kept => kept.1
   set { outer with items := #[], stops := some stops }
   let v ← head env e
   -- A side with nothing not known in it is Lean's to work out.
@@ -1085,12 +1091,15 @@ partial def sideOf (env : Array Expr) (e : Expr) (through : Bool := false) :
     -- The end of a turn of a `for`, or of the function.
     let x ← head #[] v.appArg!
     let broke := x.isAppOfArity ``ForInStep.done 2
-    let given ← if x.isAppOfArity ``ForInStep.yield 2 || broke then do
+    let given ← if x.isAppOfArity ``stepOf 3 then do
+        turn := some (v.appFn!, x.getArg! 0)
+        pure ((← nat #[] (x.getArg! 1)).1 :: (← leaves x.appArg!))
+      else if x.isAppOfArity ``ForInStep.yield 2 || broke then do
         turn := some (v.appFn!, x.appFn!.appArg!)
         let state ← leaves x.appArg!
         -- Where the turn may break or raise, it says first whether it breaks.
         if (← get).exits then pure (mkApp (mkConst ``E.num) (mkRawNatLit (if broke then 1 else 0)) :: state)
-        else if broke then throwError "the reader cannot read a loop: `break` in a function its body calls"
+        else if broke then throwError "unexpected break in a non-exiting loop layout"
         else pure state
       else if (← whnf v.appFn!.appArg!).isAppOf ``List then items x
       else leaves x
@@ -1139,7 +1148,7 @@ partial def mayIf (env : Array Expr) (args : Array Expr) : ReadM Expr := do
     return ← require true data args[3]!
   -- One side ends and the other goes on: the rest is read as that side's.
   let (ia, ra, ka, oa, ta, ib, rb, kb, ob, tb, sb) ←
-    if ra.isNone && rb.isNone && ka.isSome != kb.isSome then do
+    if ra.isNone && rb.isNone && ka.map Expr.getAppFn != kb.map Expr.getAppFn then do
       let after ← get
       set { before with atoms := after.atoms, aatoms := after.aatoms, later := after.later, names := after.names,
                         depth := d + 1 }
@@ -1168,15 +1177,6 @@ partial def mayIf (env : Array Expr) (args : Array Expr) : ReadM Expr := do
   unless ra.isSome || rb.isSome || oa.size == ob.size do
     throwError "the reader cannot read an `if` of a `do` function: one side gives {oa.size} numbers {""
       }to what follows and the other {ob.size}"
-  match ka, kb with
-  | some x, some y =>
-    unless x.getAppFn == y.getAppFn do
-      throwError "the reader cannot read an `if` of a `do` function: its sides go on differently"
-  | some _, none | none, some _ =>
-    unless ra.isSome || rb.isSome do
-      throwError "the reader cannot read an `if` of a `do` function: one side returns and the other goes on. {""
-        }Return after the `if`, or on both sides"
-  | none, none => pure ()
   let a ← body ia ra oa
   let b ← body ib rb ob
   let db := (← get).depth
@@ -1366,17 +1366,19 @@ partial def nat (env : Array Expr) (e : Expr) : ReadM (Expr × Bool) := do
       let (a, _) ← nat #[] (v.getArg! 4)
       let (b, _) ← nat #[] (v.getArg! 5)
       -- In a turn of a `for`, its `i`: the count less the turns left.
+      -- A literal range with a helper exit is a real loop too. Carry the
+      -- count so the same exact subtraction fact applies in either layout.
+      let st ← get
+      let a ← if op == ``NOp.sub && b == turnsLeft && st.counts == some a && (num? a).isSome then do
+          let slot := (st.carried.idxOf? a).getD st.carried.size
+          if slot == st.carried.size then modify fun s => { s with carried := s.carried.push a }
+          pure (mkApp (mkConst ``E.var) (mkRawNatLit (carriedFrom + slot)))
+        else pure a
       let st ← get
       let index := op == ``NOp.sub && b == turnsLeft && st.counts.isSome &&
         (var? a).any fun n => n ≥ carriedFrom && st.carried[n - carriedFrom]? == st.counts
       -- In an Ap, distinguish the range index from bounded Nat operations.
       if st.arr then
-        -- A count that is written out is taken along as the count is.
-        if op == ``NOp.sub && b == turnsLeft && st.counts == some a && (num? a).isSome then
-          let slot := (st.carried.idxOf? a).getD st.carried.size
-          if slot == st.carried.size then modify fun s => { s with carried := s.carried.push a }
-          modify fun s => { s with indexed := true }
-          return (← wbind (mkApp (mkConst ``WOp.idx) (varNo (carriedFrom + slot))), false)
         unless index do
           -- For [lo:hi], the subtraction uses hi rather than the count.
           -- A calldata argument retains its word bound inside a turn.
@@ -1737,24 +1739,37 @@ partial def ajoin (result cnd : Expr) (sa sb : Nat) (ia : Array Item) (ra : Opti
     (ob : Array Expr) (tb : Option (Expr × Expr)) : ReadM Expr := do
   let fail {α : Type} (why : String) : ReadM α :=
     throwError "the reader cannot read an `if` of a function that keeps arrays: {why}"
-  if ra.isSome || rb.isSome then fail "a side raises after its bindings. Raise before them, and outside a loop"
-  let ks := oa.map (·.isAppOf ``Val.a)
-  unless ks == ob.map (·.isAppOf ``Val.a) do fail "its sides do not give the same numbers and arrays to what follows"
-  match ka, kb with
-  | some x, some y => unless x.getAppFn == y.getAppFn do fail "its sides go on differently"
-  | some _, none | none, some _ => fail "one side returns and the other goes on. Return after the `if`, or on both sides"
-  | none, none => pure ()
-  let a ← assembleAp ia sa (← apRet oa)
-  let b ← assembleAp ib sb (← apRet ob)
+  let ks := (if ra.isSome then ob else oa).map (·.isAppOf ``Val.a)
+  unless rb.isSome || ks == ob.map (·.isAppOf ``Val.a) do
+    fail "its sides do not give the same numbers and arrays to what follows"
   let db := (← get).depth
+  -- Ap.req ends the selected arm after any earlier requirements. The
+  -- unreachable return must still typecheck, without using sibling slots.
+  let body (items : Array Item) (start stop : Nat) (raised : Option (List Nat)) (outs : Array Expr) :
+      ReadM Expr := do
+    let some data := raised | assembleAp items start (← apRet outs)
+    let zero := mkApp (mkConst ``E.num) (mkRawNatLit 0)
+    let mut tail ← apRet (ks.map fun isArray => if isArray then valA (varNo stop) else valW zero)
+    if ks.contains true then
+      let empty := mkApp (mkConst ``AOp.alit) (← mkListLit (mkConst ``Nat) [])
+      tail := mkApp3 (mkConst ``Ap.arr) (varNo stop) empty tail
+    assembleAp (items.push (.throwIf (mkApp2 (mkConst ``Cnd.eq) zero zero) data)) start tail
+  let a ← body ia sa sb ra oa
+  let b ← body ib sb db rb ob
   let mut chosen := #[]
   for j in [:ks.size] do
     -- A number both sides give is that number: whether a turn breaks,
     -- where neither side does, stays the 0 that says no turn may.
-    let same := (num? oa[j]!.appArg!).isSome && num? oa[j]!.appArg! == num? ob[j]!.appArg!
+    let same := ra.isNone && rb.isNone && (num? oa[j]!.appArg!).isSome &&
+      num? oa[j]!.appArg! == num? ob[j]!.appArg!
     chosen := chosen.push (← if ks[j]! then newArr (db + j)
       else newAtom (if same then oa[j]!.appArg! else mkApp (mkConst ``E.var) (mkRawNatLit (db + j))) false)
   modify fun s => { s with items := s.items.push (.ajoin cnd a b ks db), depth := db + ks.size }
+  if let (some data, some _) := (ra, rb) then
+    -- Both paths have already failed. Tell the enclosing side that no
+    -- result shape is available here.
+    return mkApp3 (mkConst ``Except.error [0,0]) (mkApp (mkConst ``List [0]) (mkConst ``Nat)) result
+      (← mkListLit (mkConst ``Nat) (data.map mkRawNatLit))
   match ka.orElse fun _ => kb with
   | some call =>
     let mut j := 0
@@ -1906,7 +1921,7 @@ partial def loop (env : Array Expr) (args : Array Expr) (raises : Option Expr :=
   let starts ← parts k env args[2]!
   let startField ← starts.mapM arithmetic
   -- A turn that may break or raise says first whether it breaks.
-  let exits := raises.isSome && mayLeave (← getEnv) args[3]!
+  let exits := raises.isSome && (← mayLeave (args[3]!.instantiateRev env))
   -- The body, read on its own: the state is its first variables.
   let outer ← get
   set { outer with items := #[], depth := k, level := 1, side := false, carried := #[], chosen := #[], stops := none,
@@ -1927,7 +1942,7 @@ partial def loop (env : Array Expr) (args : Array Expr) (raises : Option Expr :=
       else
         let (info, next) ← constructed (← head #[] v.appArg!)
         if info.name == ``ForInStep.done then
-          unless exits do fail "`break` in a function its body calls"
+          unless exits do fail "unexpected break in a non-exiting loop layout"
           mark := mkApp (mkConst ``E.num) (mkRawNatLit 1)
         else unless info.name == ``ForInStep.yield do fail "a turn of a `for` ends in the next state or in `break`"
         parts k #[] next.appArg!
@@ -2558,6 +2573,10 @@ theorem bindIf {α β : Type} {m : Type → Type} [Bind m] (p : Prop) [Decidable
 
 theorem idBind {α β : Type} (x : Id α) (k : α → Id β) : x >>= k = k x := rfl
 
+theorem pureStepIf {σ : Type} (p : Prop) [Decidable p] (a b : ForInStep σ) :
+    (pure (if p then a else b) : May _) = (if p then pure a else pure b) := by
+  split <;> rfl
+
 theorem chooseEq (x y a b : Nat) :
     (if x = y then a else b) = choose (weq x y) a b := by
   by_cases h : x = y <;> simp [choose, weq, h]
@@ -2604,7 +2623,7 @@ theorem negWord (m a : Nat) (h : 0 < m ∧ m < 2 ^ 256) :
 def inlineLink (rhs primary : Expr) : MetaM Expr := do
   let env ← getEnv
   let mut rules : SimpTheorems := {}
-  for lemma in [``hashSuffix, ``bind_assoc, ``pure_bind, ``idBind, ``bindIf, ``Nat.beq_eq, ``Nat.beq_eq_true_eq, ``chooseEq,
+  for lemma in [``hashSuffix, ``bind_assoc, ``pure_bind, ``idBind, ``bindIf, ``pureStepIf, ``Nat.beq_eq, ``Nat.beq_eq_true_eq, ``chooseEq,
       ``chooseNe, ``chooseLt, ``chooseLe, ``raiseBind, ``testNot, ``decide_eq_true_eq, ``Bool.not_eq_true, ``decide_eq_false_iff_not] do
     rules ← rules.addConst lemma
   let mut inline : NameSet := {}

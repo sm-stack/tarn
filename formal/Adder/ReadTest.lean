@@ -3,7 +3,7 @@ Tests of `Read.lean`: what the reader makes of a function, and what it
 refuses. What it reads wrongly Lean's kernel refuses for it, in `f.link`;
 these are the cases where it must say so itself, and say why.
 -/
-import Adder.Read
+import Adder.Prelude
 
 namespace Adder.ReadTest
 
@@ -1701,5 +1701,136 @@ example : hasFrameCall mixedFrame.kernel.nodes = true ∧
 #guard_msgs in
 #print axioms mixedFrame.outcome
 end
+
+section
+open Adder.Prelude
+
+-- The inner return bypasses the outer continuation, including its revert.
+def early (x y : Word) : May (List Word) := do
+  let mut r := x
+  if x == 0 then
+    if y == 0 then return [7]
+    r := y + 2
+  else r := x + y
+  require! r != 9 && ! (r == 0)
+  return [r * 2]
+
+plain_kernel early
+
+-- Distinct delayed calls can also end opposite arms.
+def twoTails (x y : Word) : May (List Word) := do
+  let add := fun z => (pure [z + 4] : May (List Word))
+  let mul := fun z => (pure [z * 2] : May (List Word))
+  if x == 0 then
+    if y == 0 then return [22]
+    add y
+  else mul x
+
+plain_kernel twoTails
+
+@[plain_fn] def advance (stop _i acc : Word) : May (ForInStep Word) := do
+  if acc == stop then return .done (acc + 10)
+  return .yield (acc + 1)
+
+def delegateTurn (stop i acc : Word) := advance stop i acc
+
+def helperBreak (n stop : Word) : May (List Word) := do
+  let acc ← forIn (m := May) [0:n] 0 (delegateTurn stop)
+  return [acc]
+
+plain_kernel helperBreak
+
+def localBreak (stop : Word) : May (List Word) := do
+  let step := fun i x => (pure (if i == stop then ForInStep.done x else .yield (x + 1)) : May _)
+  let acc ← forIn (m := May) [0:5] 0 step
+  return [acc]
+
+plain_kernel localBreak
+
+def stopNow (_i x : Word) : May (ForInStep Word) := pure (.done (x + 1))
+
+def stopImmediately (n : Word) : May (List Word) := do
+  let acc ← forIn (m := May) [0:n] 0 stopNow
+  return [acc]
+
+plain_kernel stopImmediately
+
+def arrayThrow (x y : Word) : May (List Word) := do
+  let mut a := zeros 2
+  if x == 0 then
+    let t := y + 1
+    requireErr! t != 1 && t != 2, 0x12345678
+    throw [7]
+  else a[0] := y
+  a[1] := x
+  return [a[0],a[1]]
+
+plain_kernel arrayThrow
+
+def arrayTurnThrow (n stop : Word) : May (List Word) := do
+  let mut a := zeros 1
+  for i in [0:n] do
+    if i != stop then a[0] := i
+    else
+      let t := a[0] + 1
+      require! t < 5
+      throw [9]
+  return [a[0]]
+
+plain_kernel arrayTurnThrow
+
+-- Both tests are needed to justify ordinary Nat addition.
+def bothBounds (x y : Word) : May (List Word) := do
+  require! (x < 10 && !(y > 7))
+  return [HAdd.hAdd x y]
+
+plain_kernel bothBounds
+
+def eitherBound (x y : Word) : May (List Word) := do
+  require! x < 10 || y < 8
+  return [HAdd.hAdd x y]
+
+/-- error: the reader cannot read `x + y` in Adder.ReadTest.eitherBound: no bound says it is the word's operation. A sum or a product must be below 2^256 by what bounds its operands, and what is subtracted from must be: bound them with a requirement before it (`if x ≥ 2 ^ 64 then throw ...`), or write `wadd`, `wmul`, `wsub` -/
+#guard_msgs in
+plain_kernel eitherBound
+
+end
+
+private def checkResult (actual expected : May (List Nat)) : Bool :=
+  match actual, expected with
+  | .ok a, .ok b | .error a, .error b => a == b
+  | _, _ => false
+
+#guard checkResult (early 0 0) (.ok [7])
+#guard checkResult (early 0 7) (.error [])
+#guard checkResult (early 2 3) (.ok [10])
+#guard checkResult (twoTails 0 0) (.ok [22])
+#guard checkResult (twoTails 0 3) (.ok [7])
+#guard checkResult (twoTails 3 0) (.ok [6])
+#guard checkResult (helperBreak 0 0) (.ok [0])
+#guard checkResult (helperBreak 8 0) (.ok [10])
+#guard checkResult (helperBreak 8 2) (.ok [12])
+#guard checkResult (helperBreak 2 2) (.ok [2])
+#guard checkResult (localBreak 2) (.ok [2])
+#guard checkResult (localBreak 6) (.ok [5])
+#guard checkResult (stopImmediately 0) (.ok [0])
+#guard checkResult (stopImmediately 5) (.ok [1])
+#guard checkResult (arrayThrow 0 1) (.error [18,52,86,120])
+#guard checkResult (arrayThrow 0 2) (.error [7])
+#guard checkResult (arrayThrow 1 2) (.ok [2,1])
+#guard checkResult (arrayTurnThrow 6 5) (.error [])
+#guard checkResult (arrayTurnThrow 6 2) (.error [9])
+#guard checkResult (arrayTurnThrow 6 6) (.ok [5])
+#guard checkResult (bothBounds 9 7) (.ok [16])
+#guard checkResult (bothBounds 9 8) (.error [])
+#guard checkResult (bothBounds 10 7) (.error [])
+
+open Lean in
+run_cmd do
+  for n in [``Read.pureStepIf, ``early.outcome, ``twoTails.outcome, ``helperBreak.outcome,
+            ``localBreak.outcome, ``stopImmediately.outcome, ``arrayThrow.outcome,
+            ``arrayTurnThrow.outcome, ``bothBounds.outcome] do
+    for dep in ← collectAxioms n do
+      unless dep == ``propext || dep == ``Quot.sound do throwError "{n} depends on {dep}"
 
 end Adder.ReadTest
