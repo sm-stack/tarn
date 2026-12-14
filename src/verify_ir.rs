@@ -158,6 +158,7 @@ pub fn graph(
                     let array = matches!(
                         (node, k),
                         (ASet(..) | AGet(..) | ALen(..) | ACopy(..) | HashArr(..), 0)
+                            | (Pre(_, _, crate::graph::CallInput::Memory, _, None), 0)
                             | (AIte(..), 1 | 2)
                     );
                     operand(g, x, i, array)?;

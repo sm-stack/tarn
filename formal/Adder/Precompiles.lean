@@ -1,0 +1,165 @@
+import Adder.Prelude
+
+namespace Adder.Precompiles
+
+def slice (cd : Call) (p : Precompile) (off len : Nat) : May Nat := do
+  match precompileWord cd p (dataBytes cd off len) with
+  | none => throw []
+  | some w => return w
+
+def recover (cd : Call) (h v r s : Nat) : May Nat := do
+  match precompileWord cd .ecRecover ([h,v,r,s].flatMap wordBytes) with
+  | none => throw []
+  | some w => return w
+
+def verify (cd : Call) (h r s x y : Nat) : May Nat := do
+  match precompileWord cd .p256Verify ([h,r,s,x,y].flatMap wordBytes) with
+  | none => throw []
+  | some w => return w
+
+def power (cd : Call) (b e m : Nat) : May Nat := do
+  match modexpWord cd b e m with
+  | none => throw []
+  | some w => return w
+
+/-- Read a live array in place. Each element contributes a big-endian word. -/
+def array (cd : Call) (p : Precompile) (xs : Array Nat) : May Nat := do
+  match precompileWord cd p (arrBytes xs 0 xs.size 32) with
+  | none => throw []
+  | some w => return w
+
+def limb (cd : Call) (p : Precompile) (xs : Array Nat) (i : Nat) : May Nat := do
+  match Kernel.preAt cd p (arrBytes xs 0 xs.size 32) i with
+  | none => throw []
+  | some w => return w
+
+def sliceLimb (cd : Call) (p : Precompile) (off len i : Nat) : May Nat := do
+  match Kernel.preAt cd p (dataBytes cd off len) i with
+  | none => throw []
+  | some w => return w
+
+end Adder.Precompiles
+
+namespace Adder.Surface
+
+def sha256 [CallCtx] (input : BytesSlice) : May Bytes32 := do
+  let w ← Precompiles.slice currentCall .sha256 input.off input.len
+  return ⟨wadd w 0, Nat.mod_lt _ (by decide)⟩
+
+def ripemd160 [CallCtx] (input : BytesSlice) : May U256 := do
+  let w ← Precompiles.slice currentCall .ripemd160 input.off input.len
+  return ⟨wadd w 0, Nat.mod_lt _ (by decide)⟩
+
+def ecrecover [CallCtx] (digest : Bytes32) (v r s : U256) : May Address := do
+  let w ← Precompiles.recover currentCall digest.val v.val r.val s.val
+  let signer := Address.ofWord w
+  if signer.val = 0 then throw []
+  return signer
+
+def p256Verify [CallCtx] (digest : Bytes32) (r s x y : U256) : May Bool := do
+  let w ← Precompiles.verify currentCall digest.val r.val s.val x.val y.val
+  return w == 1
+
+def modexp [CallCtx] (base exponent modulus : U256) : May U256 := do
+  let w ← Precompiles.power currentCall base.val exponent.val modulus.val
+  return ⟨wadd w 0, Nat.mod_lt _ (by decide)⟩
+
+def bn254Pairing [CallCtx] (input : BytesSlice) : May Bool := do
+  let w ← Precompiles.slice currentCall .bn254Pairing input.off input.len
+  return w == 1
+
+def bls12Pairing [CallCtx] (input : BytesSlice) : May Bool := do
+  let w ← Precompiles.slice currentCall .bls12Pairing input.off input.len
+  return w == 1
+
+/-- Copy the full byte string, including any partial final word. -/
+def datacopy [CallCtx] (input : BytesSlice) : May (List Nat) :=
+  match precompileBytes currentCall .identity (dataBytes currentCall input.off input.len) with
+  | none => throw []
+  | some bs => .ok bs
+
+abbrev G1 := U256 × U256
+abbrev BlsG1 := G1 × G1
+abbrev BlsG2 := BlsG1 × BlsG1
+
+private def word (x : Nat) : U256 := ⟨wadd x 0, Nat.mod_lt _ (by decide)⟩
+
+private def point [CallCtx] (p : Precompile) (xs : Array Nat) : May G1 := do
+  let x ← Precompiles.limb currentCall p xs 1
+  let y ← Precompiles.limb currentCall p xs 2
+  return (word x, word y)
+
+private def slicePair [CallCtx] (p : Precompile) (input : BytesSlice) : May G1 := do
+  let x ← Precompiles.sliceLimb currentCall p input.off input.len 1
+  let y ← Precompiles.sliceLimb currentCall p input.off input.len 2
+  return (word x, word y)
+
+private def pointG1 [CallCtx] (p : Precompile) (xs : Array Nat) : May BlsG1 := do
+  let a ← point p xs
+  let b ← Precompiles.limb currentCall p xs 3
+  let c ← Precompiles.limb currentCall p xs 4
+  return (a, word b, word c)
+
+private def pointG2 [CallCtx] (p : Precompile) (xs : Array Nat) : May BlsG2 := do
+  let a ← pointG1 p xs
+  let b ← Precompiles.limb currentCall p xs 5
+  let c ← Precompiles.limb currentCall p xs 6
+  let d ← Precompiles.limb currentCall p xs 7
+  let e ← Precompiles.limb currentCall p xs 8
+  return (a, (word b, word c), word d, word e)
+
+def sha256Words [CallCtx] (xs : Array U256) : May Bytes32 := do
+  let w ← Precompiles.array currentCall .sha256 (xs.map Word256.val)
+  return ⟨wadd w 0, Nat.mod_lt _ (by decide)⟩
+
+def bn254Add [CallCtx] (a b : G1) : May G1 := do
+  point .bn254Add #[a.1.val, a.2.val, b.1.val, b.2.val]
+
+def bn254Mul [CallCtx] (a : G1) (scalar : U256) : May G1 := do
+  point .bn254Mul #[a.1.val, a.2.val, scalar.val]
+
+def bn254PairingWords [CallCtx] (xs : Array U256) : May Bool := do
+  let w ← Precompiles.array currentCall .bn254Pairing (xs.map Word256.val)
+  return w == 1
+
+def blake2f [CallCtx] (input : BytesSlice) : May (U256 × U256) := do
+  if input.len ≠ 213 then throw []
+  slicePair .blake2f input
+
+def kzgPointEval [CallCtx] (input : BytesSlice) : May (U256 × U256) := do
+  if input.len ≠ 192 then throw []
+  slicePair .kzgPointEval input
+
+def bls12G1Add [CallCtx] (a b : BlsG1) : May BlsG1 := do
+  pointG1 .bls12G1Add #[a.1.1.val, a.1.2.val, a.2.1.val, a.2.2.val, b.1.1.val, b.1.2.val, b.2.1.val, b.2.2.val]
+
+def bls12G1MSM [CallCtx] (xs : Array U256) : May BlsG1 := do
+  pointG1 .bls12G1Msm (xs.map Word256.val)
+
+def bls12G2Add [CallCtx] (a b : BlsG2) : May BlsG2 := do
+  pointG2 .bls12G2Add #[a.1.1.1.val, a.1.1.2.val, a.1.2.1.val, a.1.2.2.val, a.2.1.1.val, a.2.1.2.val, a.2.2.1.val, a.2.2.2.val, b.1.1.1.val, b.1.1.2.val, b.1.2.1.val, b.1.2.2.val, b.2.1.1.val, b.2.1.2.val, b.2.2.1.val, b.2.2.2.val]
+
+def bls12G2MSM [CallCtx] (xs : Array U256) : May BlsG2 := do
+  pointG2 .bls12G2Msm (xs.map Word256.val)
+
+def bls12MapFpToG1 [CallCtx] (fp : U256 × U256) : May BlsG1 := do
+  pointG1 .bls12MapFpToG1 #[fp.1.val, fp.2.val]
+
+def bls12MapFp2ToG2 [CallCtx] (fp : G1 × G1) : May BlsG2 := do
+  pointG2 .bls12MapFp2ToG2 #[fp.1.1.val, fp.1.2.val, fp.2.1.val, fp.2.2.val]
+
+/-- EIP-198 wire format (three length fields, then big-endian operands).
+    The result buffer holds two limbs. -/
+def modexpLimbs [CallCtx] (input : Array U256) : May G1 := do
+  point .modexp (input.map Word256.val)
+
+/-- Byte-length operands, including sub-word exponents. -/
+def modexp512 [CallCtx] (input : BytesSlice) : May G1 := do
+  slicePair .modexp input
+
+/-- The first 32 bytes of the copy, zero padded on the right. -/
+def identityWord [CallCtx] (input : BytesSlice) : May Bytes32 := do
+  let w ← Precompiles.slice currentCall .identity input.off input.len
+  return ⟨wadd w 0, Nat.mod_lt _ (by decide)⟩
+
+end Adder.Surface

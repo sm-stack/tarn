@@ -1,0 +1,6 @@
+import Adder.Precompiles
+open Adder.Surface
+
+@[abi "shaPair(uint256,uint256)(bytes32)"]
+def shaPair [CallCtx] (x y : U256) : May Bytes32 := do
+  sha256Words #[x,y]

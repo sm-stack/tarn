@@ -193,8 +193,9 @@ def exportArrayNode : Kernel.Node → Except String String
   | .avar j => pure s!"AV {j}"
   | .aget a i => pure s!"aget {a} {i}"
   | .alen a => pure s!"alen {a}"
-  | .pre p status parts => do
-    let label := s!"pre {p.addr} {status.toNat}"
+  | .pre p status parts lane => do
+    let label := s!"pre {p.addr} {if lane == 0 then status.toNat else lane+1}"
+    if let [.arr a s n 32] := parts then return s!"{label} 2 {a} {s} {n}"
     if let [.data o n] := parts then return s!"{label} 1 {o} {n}"
     let xs ← parts.mapM fun
       | .word x 0 32 => pure (toString x)

@@ -6,6 +6,7 @@ use std::{fs, path::Path, process::Command};
 
 #[path = "../regression/budget.rs"]
 mod budget;
+mod security;
 
 // Reuse the optimized artifacts built by make check. The fast-build
 // ratchet in make test intentionally runs without any PGO search.
@@ -747,6 +748,7 @@ returns = [11,5,9]
     assert!(adder(dir, &["profile"], true).contains("1 STATICCALL"));
     let proof = adder(dir, &["verify"], true);
     assert!(proof.contains("codeAt") && proof.contains("[propext, Quot.sound]"));
+    assert!(adder(dir, &["audit"], true).contains("kernel replay passed"));
 }
 
 // Force a cut by proof weight. The call reads the second live word and
@@ -757,14 +759,14 @@ fn cold_boundaries() {
     let _guard = LAKE.lock().unwrap();
     let temp = tempfile::tempdir().unwrap();
     for (name, expr, answer) in [
-        ("power", "(modexp cd x 5 17).getD 0", "7"),
+        ("power", "modexp cd x 5 17", "7"),
         (
             "digest",
-            "(sha256 cd (Adder.wordBytes x)).getD 0",
+            "sha256 cd (Adder.wordBytes x)",
             "0xd9147961436944f43cd99d28b2bbddbf452ef872b30c8279e255e7daafc7f948",
         ),
-        ("recover", "(ecrecover cd x 0 0 0).getD 0", "2"),
-        ("pverify", "(p256Verify cd x 0 0 0 0).getD 0", "2"),
+        ("recover", "ecrecover cd x 0 0 0", "2"),
+        ("pverify", "p256Verify cd x 0 0 0 0", "2"),
         (
             "slice",
             "Adder.keccakBytes cd (calldataSlice cd 68 32) + x",
@@ -782,8 +784,11 @@ fn cold_boundaries() {
         let dir = temp.path().join(name);
         let array = matches!(name, "transform" | "fixed");
         let slice = matches!(name, "slice" | "masked");
+        let precompile = matches!(name, "power" | "digest" | "recover" | "pverify");
         let helper = if array {
             "def cold (raw : Array Word) : Array Word := raw.set! 0 (raw[1]! * 5)".to_string()
+        } else if precompile {
+            format!("def cold (cd : Call) (x : Word) : May Word := do\n  match {expr} with\n  | none => throw []\n  | some w => return w")
         } else if slice {
             format!("def cold (cd : Call) (x : Word) : May Word := do\n  return {expr}")
         } else {
@@ -793,7 +798,7 @@ fn cold_boundaries() {
         let size = if name == "transform" { "b" } else { "9" };
         let result = if array {
             "buf := cold buf\n  return buf[0]"
-        } else if slice {
+        } else if slice || precompile {
             "return (← cold cd buf[1]) + buf[0]"
         } else {
             "return cold cd buf[1] + buf[0]"
@@ -2143,7 +2148,7 @@ fn osaka_rom() {
     assert_eq!(rom[0], 0);
     let statement = fs::read_to_string(dir.join(".adder/Statements.lean")).unwrap();
     assert!(statement.contains(&format!(
-        "cd.chain.codeAt 0x{} = Adder.bytesOf 513 0x{}",
+        "cd.chain.codeAt 0x{} = _root_.Adder.bytesOf 513 0x{}",
         evmrun::to_hex(deployed.at.as_slice()),
         evmrun::to_hex(&rom)
     )));

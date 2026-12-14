@@ -1,3 +1,5 @@
+import Adder.Precompiles
+import Adder.Read
 import Adder.Precompile
 import Adder.Export
 
@@ -33,4 +35,52 @@ example : (List.range 5).map (copyBytes [257,2] 1 1 (fun _ => 9)) = [9,1,9,9,9] 
 /-- info: 'Adder.Kernel.PureCall.call_to' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms PureCall.call_to
+end Adder
+
+namespace Adder
+set_option adder.provenance false
+
+def failOpen (cd : Call) (x : Nat) : May (List Nat) := do
+  match precompileWord cd .bn254Pairing (wordBytes x) with
+  | none => return [0]
+  | some v => return [v]
+
+/-- error: the reader cannot read precompileWord _ Precompile.bn254Pairing (wordBytes _): precompile failure (none) must revert -/
+#guard_msgs in
+plain_kernel failOpen
+
+def fallbackZero (cd : Call) (x : Nat) : May (List Nat) := do
+  return [(modexpWord cd x x x).getD 0]
+
+/-- error: the reader cannot read Option.getD (modexpWord _ _ _ _) 0: match the precompile directly and revert on none -/
+#guard_msgs in
+plain_kernel fallbackZero
+end Adder
+
+namespace Adder.Surface
+private abbrev mock (out : Option (List Nat)) : CallCtx :=
+  ⟨⟨fun _ => 0, 0, 0, { hash := fun _ => 0, precompile := fun _ _ => out }⟩⟩
+
+private def verifyMock (out : Option (List Nat)) : May Bool :=
+  letI := mock out
+  p256Verify 0 0 0 0 0
+
+example : verifyMock none = .error [] := by rfl
+example : verifyMock (some []) = .ok false := by rfl
+example : verifyMock (some (wordBytes 2)) = .ok false := by rfl
+example : verifyMock (some (wordBytes 1)) = .ok true := by rfl
+example : (letI := mock (some []); ecrecover 0 0 0 0) = .error [] := by rfl
+end Adder.Surface
+
+namespace Adder
+set_option adder.provenance false
+
+def falseOnFailure (cd : Call) (x : Nat) : May Bool := do
+  match precompileWord cd .bn254Pairing (wordBytes x) with
+  | none => return false
+  | some w => return w == 1
+
+/-- error: the reader cannot read precompileWord _ Precompile.bn254Pairing (wordBytes _): precompile failure (none) must revert -/
+#guard_msgs in
+plain_kernel falseOnFailure
 end Adder

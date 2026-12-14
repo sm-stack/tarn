@@ -40,7 +40,7 @@ import Adder.Columns
 import Adder.GenHandoff
 import Adder.PackLow
 import Adder.Gen
-import Adder.Precompile
+import Adder.WideProof
 import Adder.HeapRegion
 import Adder.ArrayJoin
 import Adder.Carried
@@ -151,7 +151,7 @@ def anode : Node → String
   | .acopy a off => s!".acopy {a} {off}"
   | .aget a i => s!".aget {a} {i}"
   | .alen a => s!".alen {a}"
-  | .pre p status ps => s!".pre ({repr p}) {status} {list (ps.map partText)}"
+  | .pre p status ps lane => s!".pre ({repr p}) {status} {list (ps.map partText)} {lane}"
   | .hashOf parts => s!".hashOf {list (parts.map partText)}"
   | n => node n
 
@@ -189,10 +189,16 @@ def parseArrNode (line : String) : Option Node :=
   | ["acopy", a, off] => do return .acopy (← a.toNat?) (← off.toNat?)
   | ["aget", a, i] => do return .aget (← a.toNat?) (← i.toNat?)
   | ["alen", a] => a.toNat?.map .alen
+  | ["pre", addr, status, "2", a, start, count] => do
+    let p ← Precompile.ofAddr (← addr.toNat?)
+    let i ← status.toNat?
+    guard (i ≤ 9)
+    return .pre p (status == "1") [.arr (← a.toNat?) (← start.toNat?) (← count.toNat?) 32] (i-1)
   | "pre" :: addr :: status :: data :: args => do
     let p ← Precompile.ofAddr (← addr.toNat?)
-    guard (["0","1"].contains status && ["0","1"].contains data)
-    return .pre p (status == "1") (callParts (data == "1") (← args.mapM String.toNat?))
+    let i ← status.toNat?
+    guard (i ≤ 9 && ["0","1"].contains data)
+    return .pre p (status == "1") (callParts (data == "1") (← args.mapM String.toNat?)) (i-1)
   | ["hdata", o, n] => do return .hashOf [.data (← o.toNat?) (← n.toNat?)]
   | ["hdata", o, n, p] => do return .hashOf [.word (← p.toNat?) 0 32, .data (← o.toNat?) (← n.toNat?)]
   | ["harr", a, start, count, width] => do
@@ -1107,10 +1113,25 @@ structure CallSite where
   clear : Bool
   xs : List Nat
   finish : Nat
+  memory : Bool
+  wide : Option (Nat × PureCall.Outputs × Nat)
 
 def preSite? (c : Ctx) (pc : Nat) (w : List Nat) : Option CallSite := do
   let flag::val::_ := w | none
-  let .pre p true parts ← c.node flag | none
+  let .pre p true parts 0 ← c.node flag | none
+  if let [part] := parts then
+    let mut outs := []
+    for r in w.tail.take 8 do
+      let some (.pre q false ps (k+1)) := c.node r | break
+      if p != q || parts != ps then break
+      outs := outs ++ [(r,k)]
+      for len in [32,64,128,256] do
+        let ins := PureCall.wideProgram part p.addr len outs
+        if let some stop := Rom.trace c ins pc then
+          return ⟨flag,val,p.addr,false,false,[],stop,false,some (len,outs,ins.length)⟩
+  if let [.arr _ _ _ 32] := parts then
+    let stop ← Rom.trace c (PureCall.direct p.addr) pc
+    return ⟨flag,val,p.addr,false,false,[],stop,true,none⟩
   let (data,xs) ← match parts with
     | [.data o n] => pure (true,[o,n])
     | ps => do
@@ -1120,7 +1141,7 @@ def preSite? (c : Ctx) (pc : Nat) (w : List Nat) : Option CallSite := do
       pure (false,xs)
   for clear in [false,true] do
     if let some stop := Rom.trace c (PureCall.program p.addr data clear xs.length) pc then
-      return ⟨flag,val,p.addr,data,clear,xs,stop⟩
+      return ⟨flag,val,p.addr,data,clear,xs,stop,false,none⟩
   none
 
 /-- Header and payload occupy separate regions. Count the live prefix at this PC. -/
@@ -1132,10 +1153,24 @@ def liveCursor (mem : List Seg) : Nat :=
 def callStep (j : Job) (v : View) (s : CState) (name h : String) (z : CallSite) :
     GenM (CState × String × String × String) := do
   let i ← fresh
-  let ts := s.tags.drop (1 + z.xs.length)
+  if let some (len,outs,_) := z.wide then
+    let u := { s with pc := z.finish, tags := .is z.flag :: (outs.map (fun x => Tag.is x.1) ++ s.tags.drop 3) }
+    let nn ← addState u
+    let count := liveCursor s.mem
+    unless PureCall.wideOk j.μ v.c count j.lo z.flag z.addr len outs s u do
+      throw s!"invalid wide precompile at {s.pc}: {state s}"
+    let ps := list (outs.map fun (r,k) => s!"({r},{k})")
+    addCheck s!"pre{i}" s!"PureCall.wideOk μ {v.name} {count} {j.lo} {z.flag} {z.addr} {len} {ps} {name} {nn}"
+    return (u,nn,s!"h{i}",s!"PureCall.wide_to {v.ok} {qT} pre{i} {h} fun _ h{i} =>\n  ")
+  let ts := s.tags.drop (if z.memory then 3 else 1 + z.xs.length)
   let u := { s with pc := z.finish, tags := .is z.flag :: .is z.val :: ts }
   let nn ← addState u
   let count := liveCursor s.mem
+  if z.memory then
+    unless PureCall.memOk v.c count j.lo z.flag z.val z.addr s u do
+      throw s!"invalid memory precompile at {s.pc}: {state s}"
+    addCheck s!"pre{i}" s!"PureCall.memOk {v.name} {count} {j.lo} {z.flag} {z.val} {z.addr} {name} {nn}"
+    return (u,nn,s!"h{i}",s!"PureCall.mem_to {v.ok} {qT} pre{i} {h} fun _ h{i} =>\n  ")
   let claim (ctx post : String) :=
     s!"PureCall.ok μ {ctx} {count} {j.lo} {z.flag} {z.val} {z.addr} {z.data} {z.clear} {nums z.xs} {name} {post}"
   let test (c : Ctx) := PureCall.ok j.μ c count j.lo z.flag z.val z.addr z.data z.clear z.xs s
@@ -2262,7 +2297,11 @@ def walk (j : Job) (v : View) (facts : Facts) : Nat → Nat → List Nat → Lis
         pluginCut preSite? j.μ v.c ((j.givens v facts.pairs).map (·.1)) (min n 400) 0 s w else none
       if let some (0,z) := call then
         let (u,nn,hn,term) ← callStep j v s name h z
-        let steps := (PureCall.program z.addr z.data z.clear z.xs.length).length
+        if let some (_,outs,steps) := z.wide then
+          if steps > n then throw "a wide call straddles a plan boundary"
+          let count := outs.length + 1
+          return ← walk j v facts fuel (n - steps) (w.drop count) (l.drop count) u nn hn (pre ++ term)
+        let steps := (if z.memory then PureCall.direct z.addr else PureCall.program z.addr z.data z.clear z.xs.length).length
         if steps > n then throw "a precompile straddles a plan boundary"
         return ← walk j v facts fuel (n - steps) (w.drop 2) (l.drop 2) u nn hn (pre ++ term)
       let win := if v.nodes.any isSlice then pluginCut window? j.μ v.c ((j.givens v facts.pairs).map (·.1)) (min n 400) 0 s w else none
@@ -4115,7 +4154,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
           let ns := s!"ArtifactSat{link.satellite}"
           let next ← ret innerF [] last nameL s!"remote{i}"
           pure <| s!"Dense.stubArray (bs := lowBodies) (f := {f}) (addr := {link.addr}) (code := {ns}.code) " ++
-            s!"(pc := {link.pc}) (j := {link.pc+4}) (ok := {link.pc+8}) (t := {link.pc+12}) (e := {first.pc}) (r := {r}) (lo := {j.lo}) (region := {liveCursor first.mem}) " ++
+            s!"{Gen.stubPCs link.pc} (t := {link.pc+12}) (e := {first.pc}) (r := {r}) (lo := {j.lo}) (region := {liveCursor first.mem}) " ++
             s!"(done := {first.pc+24}) (i := {k}) (a := {x}) (y := {y}) " ++
             s!"(rest := {list (under.map tag)}) (cursor := {tag cursor}) (view := {nameF}.mem) {inner.ok} {qT}\n  " ++
             s!"(fun _ => Dense.certified {ns}.nonempty (by decide +kernel) (by decide +kernel)) (Pins.pin{link.satellite} (chain := cd.chain)) " ++
@@ -4134,7 +4173,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
           let some (.push width,_) := inner.c.instr (link.pc-27) | throw "missing satellite input length"
           let w := width / 32 - fn.args
           pure <| s!"Dense.stubArr (args := GenArr.frameArgs e{i}) (w := {w}) (bs := lowBodies) (f := {f}) (next := lowB{f}.next) (addr := {link.addr}) (code := {ns}.code) " ++
-            s!"(pc := {link.pc}) (j := {link.pc+4}) (ok := {link.pc+8}) (t := {endPc}) (e := {first.pc}) (r := {r}) (lo := {j.lo}) (region := {liveCursor first.mem}) " ++
+            s!"{Gen.stubPCs link.pc} (t := {endPc}) (e := {first.pc}) (r := {r}) (lo := {j.lo}) (region := {liveCursor first.mem}) " ++
             s!"(ts := {list (ts.map tag)}) (rest := {list (under.map tag)}) (cursor := {tag cursor}) (view := {nameF}.mem) {inner.ok} {qT}\n  " ++
             s!"(Dense.certified {ns}.nonempty (by decide +kernel) (by decide +kernel)) (Pins.pin{link.satellite} (chain := cd.chain)) " ++
             s!"(by rw [List.length_map]; decide +kernel) (by decide +kernel) {link.route}" ++
@@ -4792,7 +4831,7 @@ def structured (k : Kernel.Compiled) (t : Target) (codeHex factsText planText lo
   let large := term.utf8ByteSize > 8 * 65536 && term.contains "adder_turn% "
   let term := if large then term else term.replace "adder_turn% " "adder_step% "
   let proofImports := if term.contains "Simplify.forward_to" || term.contains "adder_step%" || term.contains "sharedJoin " then ["Adder.StepProof"] else []
-  let mut out := header t (["Adder.ArrLoop", "Adder.RefineArr"] ++ proofImports ++ (if written.checks.contains "ArrayJoin." then ["Adder.ArrayJoin"] else []) ++ (if written.checks.contains "WordCopy.startsSmall" then ["Adder.Carried"] else []) ++ (if written.checks.contains "PrefixHash.check" then ["Adder.PrefixHash"] else []) ++ (if written.checks.contains "Select.run" then ["Adder.Select"] else []) ++ (if j.heap || !remotes.isEmpty || written.checks.contains "WordCopy.entryOk" then ["Adder.HeapRegion"] else []) ++ (if written.checks.contains "Snapshot.bulkRun" then ["Adder.Snapshot"] else []) ++ (if j.hasCalls then ["Adder.Precompile"] else if j.hasSlices then ["Adder.Slice"] else if written.images.isEmpty then [] else ["Adder.Rom"])) ++ (rw?.map (·.defs)).getD "" ++ modulusDefs j.μ t.kernel ++ (← defs j codeHex splitProof (term.contains "litEntry_ok") shared)
+  let mut out := header t (["Adder.ArrLoop", "Adder.RefineArr"] ++ proofImports ++ (if written.checks.contains "ArrayJoin." then ["Adder.ArrayJoin"] else []) ++ (if written.checks.contains "WordCopy.startsSmall" then ["Adder.Carried"] else []) ++ (if written.checks.contains "PrefixHash.check" then ["Adder.PrefixHash"] else []) ++ (if written.checks.contains "Select.run" then ["Adder.Select"] else []) ++ (if j.heap || !remotes.isEmpty || written.checks.contains "WordCopy.entryOk" then ["Adder.HeapRegion"] else []) ++ (if written.checks.contains "Snapshot.bulkRun" then ["Adder.Snapshot"] else []) ++ (if j.hasCalls then ["Adder.WideProof"] else if j.hasSlices then ["Adder.Slice"] else if written.images.isEmpty then [] else ["Adder.Rom"])) ++ (rw?.map (·.defs)).getD "" ++ modulusDefs j.μ t.kernel ++ (← defs j codeHex splitProof (term.contains "litEntry_ok") shared)
   out := out ++ pins
   if let some (addr,bs) := rom then
     unless remotes.isEmpty && !written.images.isEmpty do throw "expected a standalone external table lookup"

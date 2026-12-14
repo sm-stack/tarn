@@ -30,7 +30,7 @@ pub(super) fn indirect_reads(graph: &adder::graph::Parsed, source: &[usize]) -> 
         let indirect = body.loops.iter().any(|lp| !closed.contains(&(lp.body as usize)));
         local.push(indirect);
         if !indirect && !body.nodes.iter().any(|n| matches!(n,
-            Word(..) | Input(..) | Read(..) | Size | Value | Pre(_, _, true, ..)
+            Word(..) | Input(..) | Read(..) | Size | Value | Pre(_, _, adder::graph::CallInput::Calldata, ..)
                 | HashData(..) | ACopy(..)
         )) {
             closed.insert(b);
@@ -212,7 +212,7 @@ pub(super) fn frames(
                     f.local = true;
                     break;
                 }
-                Pre(_, _, true, xs, _) => xs.words(),
+                Pre(_, _, adder::graph::CallInput::Calldata, xs, _) => xs.words(),
                 HashData(o, n, _) => vec![o, n],
                 _ => continue,
             };

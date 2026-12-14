@@ -235,9 +235,14 @@ impl World {
 
     /// Call the contract under test. State changes are not kept.
     pub fn call(&self, calldata: &[u8]) -> Outcome {
+        self.call_at(TARGET, calldata)
+    }
+
+    /// Execute a call at an address installed in this world, including CREATE2 deployments.
+    pub fn call_at(&self, at: Address, calldata: &[u8]) -> Outcome {
         let context = Context::mainnet().with_db(self.db.clone()).modify_cfg_chained(|cfg| cfg.spec = SpecId::OSAKA);
         let mut evm = context.build_mainnet();
-        let result = evm.transact_one(self.tx(calldata)).expect("transaction is valid");
+        let result = evm.transact_one(self.tx_to(at, calldata)).expect("transaction is valid");
         outcome(result, calldata)
     }
 

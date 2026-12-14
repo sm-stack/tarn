@@ -250,42 +250,44 @@ impl Project {
         let (pins, instance) = if let Some(r) = &rom {
             (
                 format!(
-                    " (pinRom : cd.chain.codeAt 0x{} = Adder.bytesOf {} 0x{})",
+                    " (pinRom : cd.chain.codeAt 0x{} = _root_.Adder.bytesOf {} 0x{})",
                     r.address(),
                     r.code.len(),
                     evmrun::to_hex(&r.code)
                 ),
-                "  letI : Artifact.Pins cd.chain := ⟨pinRom⟩\n".to_owned(),
+                "  letI : _root_.Artifact.Pins cd.chain := ⟨pinRom⟩\n".to_owned(),
             )
         } else {
             bundle.as_ref().map(split::Bundle::pins).unwrap_or_default()
         };
-        let kernel = format!("({entry}.kernel.{meaning} cd)");
+        let kernel = format!("(_root_.{entry}.kernel.{meaning} cd)");
         let kernel = if paired {
-            format!("(Adder.Kernel.DynamicReturn.Pair.result cd {kernel})")
+            format!("(_root_.Adder.Kernel.DynamicReturn.Pair.result cd {kernel})")
         } else if dynamic {
-            format!("(Adder.Kernel.DynamicReturn.result cd {kernel})")
+            format!("(_root_.Adder.Kernel.DynamicReturn.result cd {kernel})")
         } else {
             kernel
         };
         let statements = format!(
             r#"import Artifact
 
--- Read the entry in src/Main.lean, Prelude, Plain and the Call and EVM semantics.
+-- Review src/Main.lean and its imports, Prelude/Surface, Types, Cursor, ABI routing
+-- and DynamicReturn (slice length n % 2^248), plus Lang, Plain and Evm.
+-- The codeAt hypotheses pin external runtimes for the duration of each call.
 -- This model does not bound gas or physical memory. Chain supplies hashes and precompiles.
 namespace Verified
 
 set_option maxRecDepth 65536
 set_option maxHeartbeats 4000000
 
-@[irreducible] def code : List Nat := Adder.bytesOf {len} 0x{hex}
+@[irreducible] def code : _root_.List _root_.Nat := _root_.Adder.bytesOf {len} 0x{hex}
 
-theorem bytecode (cd : Adder.Call){pins} : Adder.{claim} cd code {value} := by
-{instance}  have h : Adder.{claim} cd Artifact.code {kernel} := Artifact.{lemma} cd
-  have same : Artifact.code = code := by
-    unfold Artifact.code code
+theorem bytecode (cd : _root_.Adder.Call){pins} : _root_.Adder.{claim} cd code {value} := by
+{instance}  have h : _root_.Adder.{claim} cd _root_.Artifact.code {kernel} := _root_.Artifact.{lemma} cd
+  have same : _root_.Artifact.code = code := by
+    unfold _root_.Artifact.code code
     rfl
-  rw [{entry}.{meaning}, same] at h
+  rw [_root_.{entry}.{meaning}, same] at h
   exact h
 
 /-- info: 'Verified.bytecode' depends on axioms: [propext, Quot.sound] -/
@@ -294,9 +296,9 @@ theorem bytecode (cd : Adder.Call){pins} : Adder.{claim} cd code {value} := by
 
 -- The instruction table used in the proof must refuse both a truncated
 -- runtime and one whose first opcode has been replaced by INVALID.
-example : Adder.Kernel.tableOk Artifact.ctx.table Artifact.ctx.stop [] 0 0 = false := by
+example : _root_.Adder.Kernel.tableOk _root_.Artifact.ctx.table _root_.Artifact.ctx.stop [] 0 0 = false := by
   decide +kernel
-example : Adder.Kernel.tableOk Artifact.ctx.table Artifact.ctx.stop (0xfe :: code.tail) 0 0 = false := by
+example : _root_.Adder.Kernel.tableOk _root_.Artifact.ctx.table _root_.Artifact.ctx.stop (0xfe :: code.tail) 0 0 = false := by
   decide +kernel
 
 end Verified
@@ -331,7 +333,8 @@ end Verified
             if artifacts != artifact_names(split)? {
                 return Err("proof manifest changed during verification".into());
             }
-            audit::replay(module, &artifacts, self.jobs)?;
+            audit::check_type(module, &self.entry, &code, rom.as_ref(), bundle.as_ref())?;
+            audit::replay(module, &artifacts)?;
             if ExportPlan::load(Path::new(&base))? != plan {
                 return Err("export plan changed during audit".into());
             }
@@ -354,6 +357,8 @@ end Verified
         } else {
             println!("Verified {} · {generator} ({mode})", self.name);
         }
+        let pins = pins.replace("_root_.", "");
+        let value = value.replace("_root_.", "");
         println!("  ∀ cd{pins}, Adder.{claim} cd Verified.code {value}");
         println!("  Axioms [propext, Quot.sound] · 2 tamper checks passed");
         println!("  Runtime SHA-256 {:x}", Sha256::digest(&code));

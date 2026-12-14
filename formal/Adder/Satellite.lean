@@ -10,6 +10,10 @@ open Rom
 
 variable {cd : Call} {c : Ctx} {g : List Node} {μ : Nat}
 
+theorem samePre {a b : Call} (h : a.chain = b.chain) (p bs i) :
+    preAt a p bs i = preAt b p bs i := by
+  cases i <;> simp only [preAt, precompileWord, precompileBytes, h]
+
 def memoryPart : Part → Bool
   | .data .. => false
   | _ => true
@@ -27,7 +31,7 @@ theorem sameParts (a b : Call) (xs : List Nat) (ys : List (List Nat)) {ps : List
 
 def closed : Node → Bool
   | .input .. | .word .. | .read .. | .size | .value | .acopy .. => false
-  | .pre _ _ ps | .hashOf ps => ps.all memoryPart
+  | .pre _ _ ps _ | .hashOf ps => ps.all memoryPart
   | _ => true
 
 theorem sameEval {a b : Call} (h : a.chain = b.chain) (L : Loops) (e : Env)
@@ -43,7 +47,7 @@ theorem sameEval {a b : Call} (h : a.chain = b.chain) (L : Loops) (e : Env)
       cases n <;> simp only [closed] at good <;> first
         | contradiction
         | rfl
-        | simp only [evalNode,precompileWord,precompileBytes,sameParts a b xs ys good,h]
+        | simp only [evalNode,sameParts a b xs ys good,samePre h,h]
         | simp only [evalNode,Call.hashWords,Call.hashParts,h]
     rw [evalFrom, evalFrom, hn, ih ok.2]
 
@@ -380,6 +384,7 @@ theorem stub (hc : CtxOk g c) {bs f} {body : List Node} {next : List Nat} {k e o
     (a : trace c (send ⟨addr,code,id,k,next.length⟩ o) e = some pc)
     (b : c.instr pc = some (.staticcall,1))
     (jump : trace c [.push ok] (pc+1) = some j) (cond : c.instr j = some (.jumpi,1))
+    (_fail : trace c [.push 0,.push 0,.revert] (j+1) = some ok)
     (dest : c.dest ok = true) (get : trace c (.jumpdest :: loads o next.length) ok = some t)
     (endOp : c.instr t = some (.jump,1)) :
     FnCode μ cd c.code (loopsBelow μ cd bs f) body next k e (k::List.range k)
@@ -573,7 +578,7 @@ def covered (g : List Node) (low high : Nat) : Nat → List Node → Bool
   | _, [] => true
   | i, n::ns =>
     (match n with
-      | .pre _ _ ps | .hashOf ps => ps.all (coveredPart g low high i)
+      | .pre _ _ ps _ | .hashOf ps => ps.all (coveredPart g low high i)
       | _ => closed n) && covered g low high (i+1) ns
 
 theorem windowEval {a b : Call} (ch : a.chain = b.chain) (L : Loops) (e : Env)
@@ -619,7 +624,7 @@ theorem windowEval {a b : Call} (ch : a.chain = b.chain) (L : Loops) (e : Env)
       cases n <;> simp only [closed] at good <;> first
         | contradiction
         | rfl
-        | simp only [evalNode,precompileWord,precompileBytes,parts _ good,ch]
+        | simp only [evalNode,parts _ good,samePre ch,ch]
         | simp only [evalNode,Call.hashWords,Call.hashParts,ch]
     rw [evalFrom,evalFrom,← hn]
     exact ih _ _ (by simpa using check.2) eq
@@ -789,6 +794,7 @@ theorem stubArr (hc : CtxOk g c) {next : List Nat} {w bs f addr code pc j ok t e
     (a : trace c (sendArr ⟨addr,code,f,args.length,next.length⟩ w) e = some pc)
     (b : c.instr pc = some (.staticcall,1))
     (jump : trace c [.push ok] (pc+1) = some j) (cond : c.instr j = some (.jumpi,1))
+    (_fail : trace c [.push 0,.push 0,.revert] (j+1) = some ok)
     (dest : c.dest ok = true) (get : trace c ([.jumpdest] ++ readsAt 0 next.length ++ [.pop]) ok = some t)
     (endOp : c.instr t = some (.jump,1)) (hr : c.dest r = true)
     (hm : AState μ cd (loopsBelow μ cd bs f) (withRegs E (wcallEnv args)) g

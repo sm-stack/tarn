@@ -1,0 +1,15 @@
+name = "bn254mul"
+adder_path = "../../../.."
+
+[[test]]
+name = "bn254Mul two words"
+selector = "24b912e5"
+args = [
+    "0x2bd3e6d0f3b142924f5ca7b49ce5b9d54c4703d7ae5648e61d02268b1a0a9fb7",
+    "0x21611ce0a6af85915e2f1d70300909ce2e49dfad4a4619c8390cae66cefdb204",
+    "0x00000000000000000000000000000000000000000000000011138ce750fa15c2"
+]
+returns = [
+    "0x070a8d6a982153cae4be29d434e8faef8a47b274a053f5a4ee2a6c9c13c31e5c",
+    "0x031b8ce914eba3a9ffb989f9cdd5b0f01943074bf4f0f315690ec3cec6981afc"
+]

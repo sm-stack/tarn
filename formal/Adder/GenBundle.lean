@@ -43,13 +43,12 @@ def moduleLinks (down : List ModulePlan) (caller : Option Nat) (fns : List FnPla
         continue
       let o := 4096
       let ok := pc+8
-      let j := pc+4
       let t := ok+1+5*fn.results
       let region := Dense.scratch o fn.args fn.results
       let link := s!"theorem fnAt{f} : bodyAt lowBodies {f} = some (.plain lowBody{f} lowNext{f}) := rfl\n\n" ++
         s!"noncomputable def region{f} : Region := {regionText region}\n\nnoncomputable def span{f} : Span := []\n\nnoncomputable def exit{f} : List Seg := []\n\n" ++
         s!"theorem fncode{f} (cd : Call) : FnCode μ cd ctx.code (loopsBelow μ cd lowBodies {f}) lowBody{f} lowNext{f} {fn.args} {fn.entry} {list (fn.ins.map toString)} {list (fn.outs.map toString)} region{f} span{f} 0 1 exit{f} :=\n" ++
-        s!"  Dense.stub (o := {o}) (addr := {m.addr}) (code := {m.ns}.code) (id := {f}) (pc := {pc}) (j := {j}) (ok := {ok}) (t := {t}) ctx_ok\n" ++
+        s!"  Dense.stub (o := {o}) (addr := {m.addr}) (code := {m.ns}.code) (id := {f}) {stubPCs pc} (t := {t}) ctx_ok\n" ++
         s!"    (Dense.certified {m.ns}.nonempty (by decide +kernel) (by decide +kernel)) (Pins.pin{m.index} (chain := cd.chain)) (by decide +kernel) (by decide +kernel) {route}\n   " ++
         String.join (List.replicate 7 " (by decide +kernel)") ++ "\n\n"
       links := (f,region,link)::links

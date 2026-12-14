@@ -97,7 +97,7 @@ inductive Node where
   | alen (a : Nat)
   /-- The hash of these parts, one's bytes after another's. -/
   | hashOf (parts : List Part)
-  | pre (p : Precompile) (status : Bool) (parts : List Part)
+  | pre (p : Precompile) (status : Bool) (parts : List Part) (lane : Nat := 0)
   deriving DecidableEq, Repr
 
 /-- Words and arrays: a loop's state, a function's arguments, its results. -/
@@ -174,6 +174,12 @@ def partBytes (cd : Call) (vals : List Nat) (avals : List (List Nat)) : Part →
 def projectCall (status : Bool) (out : Option Nat) : Nat :=
   if status then out.isSome.toNat else out.getD 0
 
+/-- Projection zero preserves the original one-word interface. Lanes 1–8
+    address a zero-padded output buffer, numbered from the first word. -/
+def preAt (cd : Call) (p : Precompile) (input : List Nat) : Nat → Option Nat
+  | 0 => precompileWord cd p input
+  | k+1 => (precompileBytes cd p input).map fun bs => loadWord (fun i => bs.getD i 0) (32*k)
+
 def callParts (data : Bool) (xs : List Nat) : List Part :=
   match data, xs with
   | true, [o,n] => [.data o n]
@@ -227,7 +233,7 @@ def evalNode (μ : Nat) (cd : Call) (L : Loops) (env : Env) (vals : List Nat) (a
   | .acopy a off => (0, (List.range (anth avals a).length).map fun i => cd ((nth vals off + 32 * i % W) % W))
   | .aget a i => (nth (anth avals a) (nth vals i), [])
   | .alen a => ((anth avals a).length % W, [])
-  | .pre p status parts => (projectCall status (precompileWord cd p (parts.flatMap (partBytes cd vals avals))), [])
+  | .pre p status parts lane => (projectCall status (preAt cd p (parts.flatMap (partBytes cd vals avals)) lane), [])
   | .hashOf parts => (cd.chain.hash (parts.flatMap (partBytes cd vals avals)) % W, [])
 
 def evalFrom (μ : Nat) (cd : Call) (L : Loops) (env : Env) : List Node → List Nat → List (List Nat) → List Nat × List (List Nat)

@@ -114,18 +114,35 @@ that text; it does not add a subcommand.
 
 ### Trust Boundary
 
-A bytecode theorem rests on exactly three things a person must read: the
-kernel's Lean source, `Lang.lean` and `Evm.lean`. Keep it that way. For a
-kernel read from an ordinary function the three are the function,
-`Plain.lean` and `Evm.lean` (with `Call` and how a word of its data is
-read, `W`, `P`, `Outcome`, the bytes of an error and `maskFor` from
-`Lang.lean`): the kernel language is not among them. Say in each
-`Statements.lean` which it is.
+Read the proposition in `Statements.lean` and follow the definitions it
+uses. For a high-level project, the meaning of the specification includes
+all of the following where used.
 
-- A final theorem is about every call: it takes `cd : Call` and no
-  hypothesis. The data is bytes, each read `% 256` whatever number the
-  function gives (`bytesAt`), so a word of it is a word by proof. Do not
-  bring back a hypothesis on the call to make a proof pass.
+- `src/Main.lean`, its imports, the configured entry and any generated
+  `entry`, `asWords` or `response` wrapper determine the function being proved.
+- `Prelude.lean` (including `Adder.Surface`), `Types.lean` and `Cursor.lean`
+  define word operations, type conversions, slices and calldata reads.
+  Review ABI routing in `PreludeABI.lean` and `Prelude.lean`, including
+  selectors, argument decoding, value checks and revert behavior.
+- `DynamicReturn.lean` encodes the response. Each dynamic calldata slice
+  uses the byte length `n % 2^248` before copying and padding. This reduction
+  wraps oversized lengths. Paired responses apply it to both slices.
+- `Lang.lean` defines calls, chain inputs, words and outcomes, and also the
+  language for kernels written with `Build`. `Plain.lean` gives the ordinary
+  function primitives. `Evm.lean` defines instruction behavior and the
+  `Runs` and `Returns` predicates. The model abstracts hashes and precompiles
+  and does not establish gas or physical memory bounds.
+
+`adder audit` pins the sources of `Lang`, `Plain`, `Evm` and `Check` to the
+CLI build. These four hashes cannot establish that the entry, its wrappers
+or its dependencies express the intended specification. Use a trusted
+toolchain and Adder checkout. Run third-party builds in isolation because
+Lake and Lean can execute project code.
+
+- A final theorem quantifies over every `cd : Call`. Satellite and ROM
+  bundles require the stated `cd.chain.codeAt` equalities on each call.
+  Main checks the hashes at deployment only. Do not add restrictions on
+  calldata to make a proof pass. Each byte is read modulo 256 by `bytesAt`.
 
 - The hash is a parameter: `Chain` in `Lang.lean`. Which bytes a hash of
   parts takes is `cutBytes` there, and `keccakOf` in `Plain.lean`. A theorem about a kernel

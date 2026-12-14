@@ -8,17 +8,17 @@ run_cmd do
   let (call, n, kind) ← liftTermElabM <| signature f
   let args := (if call then " cd" else "") ++
     String.join ((List.range n).map fun i => s!" (cd {4 + i * 32})")
-  let value := f.toString ++ args
+  let value := "_root_." ++ f.toString ++ args
   let claim := match kind with
     | .number => s!"Returns [{value}]"
     | .list => s!"Returns ({value})"
     | .outcome => s!"Runs ({value})"
-    | .may => s!"Runs (Adder.Outcome.of ({value}))"
+    | .may => s!"Runs (_root_.Adder.Outcome.of ({value}))"
   let env ← getEnv
   let claim := if Adder.Prelude.pairedReturn env then
-    s!"Pair ({f}.response cd)"
+    s!"Pair (_root_.{f}.response cd)"
   else if (Adder.Prelude.returnSlots env).isSome then
-    s!"Dynamic ({f}.response cd)" else claim
+    s!"Dynamic (_root_.{f}.response cd)" else claim
   IO.FS.writeFile "@MODULE@.spec" claim
 
 #eval do

@@ -984,25 +984,10 @@ partial def head (env : Array Expr) (e : Expr) : ReadM Expr := do
     | .lam .. => enter env fn env args 0
     | .const name us =>
       if name == ``tagged || name == ``stepOf || isOperation name then return e.instantiateRev env
-      -- A pure helper may explicitly map precompile failure to zero.
-      -- This is the value projection of WOp.pre, including on failure.
-      if (← get).arr && name == ``Option.getD && args.size == 3 &&
-          (args[1]!.isAppOf ``precompileWord || args[1]!.isAppOf ``modexpWord) &&
-          ((args[2]!.nat? == some 0) || (args[2]!.rawNatLit? == some 0)) then
-        let result ← head env args[1]!
-        if result.isAppOf ``tagged then return result.appArg!
-      if (← get).arr && (name == ``precompileWord || name == ``modexpWord) then
-        let a := args.map (·.instantiateRev env)
-        unless a.size == (if name == ``modexpWord then 4 else 3) && some a[0]! == (← get).call do
-          refuse e "expected the call passed to this function"
-        let p ← if name == ``modexpWord then pure (Lean.mkConst ``Precompile.modexp) else whnf a[1]!
-        unless p.isConst && known p do refuse p "expected a fixed precompile"
-        let (data, xs) ← preInput a[0]! (if name == ``modexpWord then none else some a[2]!) a
-        let terms := xs.foldr (fun x rest => mkApp2 (mkConst ``E.more) x rest) (mkConst ``E.last)
-        let projection (status : Bool) : ReadM Expr := do
-          newAtom (← wbind (mkApp4 (mkConst ``WOp.pre) p (toExpr status) (toExpr data) terms)) false
-        let flag ← projection true
-        return mkApp3 (mkConst ``tagged) (mkConst ``Nat) flag (← projection false)
+      if name == ``Kernel.preAt || name == ``precompileWord || name == ``modexpWord || name == ``precompileBytes ||
+          (name == ``Option.getD && args.size == 3 &&
+            (args[1]!.isAppOf ``precompileWord || args[1]!.isAppOf ``Kernel.preAt || args[1]!.isAppOf ``modexpWord)) then
+        refuse e "match the precompile directly and revert on none"
       -- What a function that keeps arrays does with one: `nat` and `arrv` read it.
       if (← get).arr && isArrayOp name then return e.instantiateRev env
       -- Nat's own arithmetic on what is not known: `nat` makes it a binding.
@@ -1494,6 +1479,36 @@ partial def call (name : Name) (us : List Level) (args : Array Expr) : ReadM (Op
   for j in [:results] do out := out.push (← newAtom (mkApp (mkConst ``E.var) (mkRawNatLit (d + j))) false)
   return some (tuple out)
 
+/-- Only create symbolic projections under a checked, reverting elimination. -/
+partial def preResult (discr failure : Expr) : ReadM Expr := do
+  unless (← whnf failure).isAppOf ``Except.error do
+    refuse discr "precompile failure (none) must revert"
+  let name := discr.getAppFn.constName?.get!
+  let a := discr.getAppArgs
+  unless a.size == (if name == ``precompileWord then 3 else 4) && some (← whnf a[0]!) == (← get).call do
+    refuse discr "expected the call passed to this function"
+  let p ← if name == ``modexpWord then pure (Lean.mkConst ``Precompile.modexp) else whnf a[1]!
+  unless p.isConst && known p do refuse p "expected a fixed precompile"
+  let lane ← if name == ``Kernel.preAt then number a[3]! else pure 0
+  if lane > 8 then refuse discr "precompile output exceeds eight words"
+  if name != ``modexpWord && a[2]!.isAppOfArity ``arrBytes 4 then
+    let bs := a[2]!
+    unless known bs.appArg! && (← number bs.appArg!) == 32 do refuse bs "expected full array words"
+    let arr ← arrNo #[] (bs.getArg! 0)
+    let start := (← nat #[] (bs.getArg! 1)).1
+    let count := (← nat #[] (bs.getArg! 2)).1
+    let projection (status : Bool) : ReadM Expr := do
+      newAtom (← wbind (mkApp6 (mkConst ``WOp.apre) p (toExpr status) arr start count (mkRawNatLit (if status then 0 else lane)))) false
+    let flag ← projection true
+    return mkApp3 (mkConst ``tagged) (mkConst ``Nat) flag (← projection false)
+  let (data, xs) ← preInput a[0]! (if name == ``modexpWord then none else some a[2]!) a
+  if lane > 0 && !data then refuse discr "wide results require a word array or calldata slice"
+  let terms := xs.foldr (fun x rest => mkApp2 (mkConst ``E.more) x rest) (mkConst ``E.last)
+  let projection (status : Bool) : ReadM Expr := do
+    newAtom (← wbind (mkApp5 (mkConst ``WOp.pre) p (toExpr status) (toExpr data) terms (mkRawNatLit (if status then 0 else lane)))) false
+  let flag ← projection true
+  pure <| mkApp3 (mkConst ``tagged) (mkConst ``Nat) flag (← projection false)
+
 /-- A `match`: Lean finds the arm from what the discriminants are built
     with, and the reader enters that arm with what they hold. -/
 partial def arm (env : Array Expr) (name : Name) (us : List Level) (info : MatcherInfo)
@@ -1504,7 +1519,14 @@ partial def arm (env : Array Expr) (name : Name) (us : List Level) (info : Match
   let mut front := args[:info.numParams + 1].toArray.map (·.instantiateRev env)
   for discr in args[info.numParams + 1:first] do
     let discr := discr.instantiateRev env
-    front := front.push (← if known discr then pure discr else do bind #[] (← inferType discr) discr)
+    if (← get).arr && info.numDiscrs == 1 &&
+        (discr.isAppOf ``Kernel.preAt || discr.isAppOf ``precompileWord || discr.isAppOf ``modexpWord) then
+      let failure := mkAppN (mkConst name us) ((args.map (·.instantiateRev env)).set! (first - 1)
+        (mkApp (mkConst ``Option.none [0]) (mkConst ``Nat)))
+      let result ← preResult discr failure
+      front := front.push result
+    else
+      front := front.push (← if known discr then pure discr else do bind #[] (← inferType discr) discr)
   if info.numDiscrs == 1 && front.back!.isAppOf ``tagged then
     let x := front.back!
     let branch := fun v => mkAppN (mkConst name us)
@@ -2289,7 +2311,7 @@ partial def preInput (cd : Expr) (raw : Option Expr) (a : Array Expr) : ReadM (B
     return (false, [size,size,size,(← nat #[] a[1]!).1,(← nat #[] a[2]!).1,(← nat #[] a[3]!).1])
   if bs.isAppOfArity ``dataBytes 3 || bs.isAppOfArity ``bytesAt 3 then
     let src := if bs.isAppOf ``dataBytes then cd else mkApp (mkConst ``Call.data) cd
-    unless bs.getArg! 0 == src do refuse bs "expected this call's data"
+    unless ← isDefEq (bs.getArg! 0) src do refuse bs "expected this call's data"
     return (true, [(← nat #[] (bs.getArg! 1)).1,(← nat #[] bs.appArg!).1])
   if bs.isAppOfArity ``wordBytes 1 then return (false, [(← nat #[] bs.appArg!).1])
   if bs.isAppOfArity ``List.flatMap 4 && (bs.getArg! 2).isConstOf ``wordBytes then
@@ -2561,7 +2583,7 @@ private def orderClosed (body : Expr) : ReadM Expr := do
     let needs := localOnly
     let hit := e.find? fun x =>
       x.isConstOf ``E.read || x.isConstOf ``E.arg || x.isConstOf ``E.size ||
-      x.isConstOf ``E.value || x.isConstOf ``WOp.dhash || x.isConstOf ``WOp.pre ||
+      x.isConstOf ``E.value || x.isConstOf ``WOp.dhash || x.isConstOf ``WOp.pre || x.isConstOf ``WOp.apre ||
       (x.isAppOfArity ``Ap.call 5 && needs[(x.getArg! 0).rawNatLit?.getD fs.size]?.getD true)
     localOnly := localOnly.push hit.isSome
   let ids := Array.range fs.size
@@ -2823,6 +2845,15 @@ theorem matchCall {α : Type} (x : Option Nat) (f : Option Nat → α) :
     f x = if Kernel.projectCall true x = 0 then f none else f (some (Kernel.projectCall false x)) := by
   cases x <;> rfl
 
+theorem matchLane {α : Type} (cd : Call) (p : Precompile) (input : List Nat) (lane : Nat)
+    (f : Option Nat → α) :
+    f (Kernel.preAt cd p input lane) = if Kernel.projectCall true (precompileWord cd p input) = 0
+      then f none else f (some (Kernel.projectCall false (Kernel.preAt cd p input lane))) := by
+  have eq : Kernel.projectCall true (Kernel.preAt cd p input lane) = Kernel.projectCall true (precompileWord cd p input) := by
+    cases lane <;> simp only [Kernel.preAt, precompileWord] <;> cases precompileBytes cd p input <;> rfl
+  rw [← eq]
+  exact matchCall _ _
+
 theorem inlineStep {α : Sort _} (a b : α) (h : a = b) : a = b := h
 
 theorem negWord (m a : Nat) (h : 0 < m ∧ m < 2 ^ 256) :
@@ -2852,7 +2883,7 @@ def inlineLink (rhs primary : Expr) : MetaM Expr := do
       -- Prelude decoders are ordinary May helpers. Distribute their binds
       -- just like user-defined helpers while keeping Plain operations opaque.
       let mod := env.header.moduleNames[i.toNat]!
-      if mod != `Adder.Prelude && [`Init, `Std, `Lean, `Adder].contains mod.getRoot then continue
+      if mod != `Adder.Prelude && mod != `Adder.Precompiles && [`Init, `Std, `Lean, `Adder].contains mod.getRoot then continue
     let some (.defnInfo info) := env.find? c | continue
     if hasSmartUnfoldingDecl env c then continue
     if adder.scalarFrames.get (← getOptions) && plainFn.hasTag env c &&
@@ -2922,10 +2953,10 @@ def inlineLink (rhs primary : Expr) : MetaM Expr := do
         let i := info.numParams + 1
         if info.numDiscrs == 1 && e.getAppNumArgs ≥ i + 1 + info.altInfos.size then
           let arg := e.getArg! i
-          if arg.isAppOf ``modexpWord || arg.isAppOf ``precompileWord then
+          if arg.isAppOf ``Kernel.preAt || arg.isAppOf ``modexpWord || arg.isAppOf ``precompileWord then
             let f ← withLocalDeclD `result (← inferType arg) fun x =>
               mkLambdaFVars #[x] (mkAppN e.getAppFn (e.getAppArgs.set! i x))
-            let pr ← mkAppM ``matchCall #[arg,f]
+            let pr ← if arg.isAppOf ``Kernel.preAt then mkAppM ``matchLane (arg.getAppArgs.push f) else mkAppM ``matchCall #[arg,f]
             let some (_,_,b) := (← inferType pr).eq? | return .continue
             return .visit {expr := b, proof? := some pr}
       if inline.contains n then
@@ -4059,7 +4090,7 @@ def declare (name : Name) (placed : Bool) (say : Option (Name × Name) := none) 
 partial def keepsArrays (name : Name) : CoreM Bool := do
   let env ← getEnv
   let ours (c : Name) : Bool := match env.getModuleIdxFor? c with
-    | some i => ![`Init, `Std, `Lean, `Adder].contains env.header.moduleNames[i.toNat]!.getRoot
+    | some i => env.header.moduleNames[i.toNat]! == `Adder.Precompiles || ![`Init, `Std, `Lean, `Adder].contains env.header.moduleNames[i.toNat]!.getRoot
     | none => true
   let rec go (c : Name) (met : Array Name) : Bool × Array Name := Id.run do
     let some (.defnInfo info) := env.find? c | return (false, met)
@@ -4078,7 +4109,7 @@ partial def keepsArrays (name : Name) : CoreM Bool := do
         !(lo.nat? == some 0 || lo.rawNatLit? == some 0) || (step.find? fun y => (rangeFor? y).isSome).isSome).isSome then return (true, met)
     for used in info.value.getUsedConstants do
       if used == ``errorPayload || used == ``Array.replicate || used == ``Array.set! || used == ``Array.size || used == ``arrBytes ||
-          used == ``keccakBytes || used == `Adder.Prelude.BytesSlice.keccak || used == `Adder.Prelude.keccakSlice || used == ``precompileWord || used == ``modexpWord ||
+          used == ``keccakBytes || used == `Adder.Prelude.BytesSlice.keccak || used == `Adder.Prelude.keccakSlice || used == ``Kernel.preAt || used == ``precompileWord || used == ``modexpWord ||
           used == ``List.toArray || used == ``Array.mk || used == ``Array.mkEmpty then
         return (true, met)
       if met.contains used || !ours used then continue

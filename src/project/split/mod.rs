@@ -267,10 +267,14 @@ struct Module {
     #[serde(skip)]
     ranges: Vec<(usize, usize, usize)>,
 }
+fn dependencies(satellites: &[Module]) -> Vec<&[u8]> {
+    satellites.iter().rev().map(|m| m.code.as_slice()).collect()
+}
+
 impl Module {
-    fn finish(&mut self) -> Result<()> {
+    fn finish(&mut self, dependencies: &[&[u8]]) -> Result<()> {
         self.bytes = self.code.len();
-        let at = create2_address(PROXY, &[0; 32], &init_code(&self.code)?);
+        let at = create2_address(PROXY, &[0; 32], &deploy::creation(&self.code, dependencies)?);
         self.address = to_hex(at.as_slice());
         self.keccak256 = to_hex(&keccak(&self.code));
         Ok(())

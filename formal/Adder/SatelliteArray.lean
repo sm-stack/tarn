@@ -229,6 +229,7 @@ theorem stubArray (hc : CtxOk g c) {bs f addr code pc j ok t e r lo region a y i
     (start : trace c (invokeArray addr) done = some pc)
     (b : c.instr pc = some (.staticcall,1))
     (jump : trace c [.push ok] (pc+1) = some j) (cond : c.instr j = some (.jumpi,1))
+    (_fail : trace c [.push 0,.push 0,.revert] (j+1) = some ok)
     (hdest : c.dest ok = true) (get : trace c [.jumpdest,.pop,.swap 1,.swap 2] ok = some t)
     (endOp : c.instr t = some (.jump,1)) (hr : c.dest r = true)
     (hm : AState μ cd (loopsBelow μ cd bs f) (withRegs E (callEnv ⟨[],[xs]⟩)) g
