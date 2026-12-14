@@ -146,10 +146,11 @@ impl Graph {
                     format!("linked module {} B exceeds {} B", m.code.len(), self.limit).into(),
                 );
             }
-            m.finish()?;
             if bin == 0 {
+                m.finish(&dependencies(&satellites))?;
                 main = m
             } else {
+                m.finish(&[])?;
                 satellites[bin - 1] = m
             }
         }

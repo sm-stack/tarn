@@ -3442,6 +3442,10 @@ def functionText (μ : Nat) (bodies : List Body) (c : Ctx) (main : Reading) (fn 
     s!"    Reaches cd ctx.code ⟨{fn.entry}, {nats fn.ins}.map (nth (args ++ [ρ])) ++ below, mem⟩ out :=\n" ++
     s!"  (fncode{f} cd).returns (by decide) (by decide) args hk ρ hρ hw below mem out hafter\n\n")
 
+/-- All dense stubs branch over a three-byte empty revert. -/
+def stubPCs (pc : Nat) : String :=
+  s!"(pc := {pc}) (j := {pc+4}) (ok := {pc+8}) (_fail := by decide +kernel)"
+
 /-- The artifact file of a kernel that branches, loops on an input or
     requires, from the optimizer's plan: the lower check follows the plan
     against the kernel of words, and the upper check carries the outcome to

@@ -380,6 +380,7 @@ theorem stub (hc : CtxOk g c) {bs f} {body : List Node} {next : List Nat} {k e o
     (a : trace c (send ⟨addr,code,id,k,next.length⟩ o) e = some pc)
     (b : c.instr pc = some (.staticcall,1))
     (jump : trace c [.push ok] (pc+1) = some j) (cond : c.instr j = some (.jumpi,1))
+    (_fail : trace c [.push 0,.push 0,.revert] (j+1) = some ok)
     (dest : c.dest ok = true) (get : trace c (.jumpdest :: loads o next.length) ok = some t)
     (endOp : c.instr t = some (.jump,1)) :
     FnCode μ cd c.code (loopsBelow μ cd bs f) body next k e (k::List.range k)
@@ -789,6 +790,7 @@ theorem stubArr (hc : CtxOk g c) {next : List Nat} {w bs f addr code pc j ok t e
     (a : trace c (sendArr ⟨addr,code,f,args.length,next.length⟩ w) e = some pc)
     (b : c.instr pc = some (.staticcall,1))
     (jump : trace c [.push ok] (pc+1) = some j) (cond : c.instr j = some (.jumpi,1))
+    (_fail : trace c [.push 0,.push 0,.revert] (j+1) = some ok)
     (dest : c.dest ok = true) (get : trace c ([.jumpdest] ++ readsAt 0 next.length ++ [.pop]) ok = some t)
     (endOp : c.instr t = some (.jump,1)) (hr : c.dest r = true)
     (hm : AState μ cd (loopsBelow μ cd bs f) (withRegs E (wcallEnv args)) g

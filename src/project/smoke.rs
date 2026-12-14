@@ -6,6 +6,7 @@ use std::{fs, path::Path, process::Command};
 
 #[path = "../regression/budget.rs"]
 mod budget;
+mod security;
 
 // Reuse the optimized artifacts built by make check. The fast-build
 // ratchet in make test intentionally runs without any PGO search.
@@ -747,6 +748,7 @@ returns = [11,5,9]
     assert!(adder(dir, &["profile"], true).contains("1 STATICCALL"));
     let proof = adder(dir, &["verify"], true);
     assert!(proof.contains("codeAt") && proof.contains("[propext, Quot.sound]"));
+    assert!(adder(dir, &["audit"], true).contains("kernel replay passed"));
 }
 
 // Force a cut by proof weight. The call reads the second live word and
@@ -2143,7 +2145,7 @@ fn osaka_rom() {
     assert_eq!(rom[0], 0);
     let statement = fs::read_to_string(dir.join(".adder/Statements.lean")).unwrap();
     assert!(statement.contains(&format!(
-        "cd.chain.codeAt 0x{} = Adder.bytesOf 513 0x{}",
+        "cd.chain.codeAt 0x{} = _root_.Adder.bytesOf 513 0x{}",
         evmrun::to_hex(deployed.at.as_slice()),
         evmrun::to_hex(&rom)
     )));

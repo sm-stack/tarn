@@ -4115,7 +4115,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
           let ns := s!"ArtifactSat{link.satellite}"
           let next ← ret innerF [] last nameL s!"remote{i}"
           pure <| s!"Dense.stubArray (bs := lowBodies) (f := {f}) (addr := {link.addr}) (code := {ns}.code) " ++
-            s!"(pc := {link.pc}) (j := {link.pc+4}) (ok := {link.pc+8}) (t := {link.pc+12}) (e := {first.pc}) (r := {r}) (lo := {j.lo}) (region := {liveCursor first.mem}) " ++
+            s!"{Gen.stubPCs link.pc} (t := {link.pc+12}) (e := {first.pc}) (r := {r}) (lo := {j.lo}) (region := {liveCursor first.mem}) " ++
             s!"(done := {first.pc+24}) (i := {k}) (a := {x}) (y := {y}) " ++
             s!"(rest := {list (under.map tag)}) (cursor := {tag cursor}) (view := {nameF}.mem) {inner.ok} {qT}\n  " ++
             s!"(fun _ => Dense.certified {ns}.nonempty (by decide +kernel) (by decide +kernel)) (Pins.pin{link.satellite} (chain := cd.chain)) " ++
@@ -4134,7 +4134,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
           let some (.push width,_) := inner.c.instr (link.pc-27) | throw "missing satellite input length"
           let w := width / 32 - fn.args
           pure <| s!"Dense.stubArr (args := GenArr.frameArgs e{i}) (w := {w}) (bs := lowBodies) (f := {f}) (next := lowB{f}.next) (addr := {link.addr}) (code := {ns}.code) " ++
-            s!"(pc := {link.pc}) (j := {link.pc+4}) (ok := {link.pc+8}) (t := {endPc}) (e := {first.pc}) (r := {r}) (lo := {j.lo}) (region := {liveCursor first.mem}) " ++
+            s!"{Gen.stubPCs link.pc} (t := {endPc}) (e := {first.pc}) (r := {r}) (lo := {j.lo}) (region := {liveCursor first.mem}) " ++
             s!"(ts := {list (ts.map tag)}) (rest := {list (under.map tag)}) (cursor := {tag cursor}) (view := {nameF}.mem) {inner.ok} {qT}\n  " ++
             s!"(Dense.certified {ns}.nonempty (by decide +kernel) (by decide +kernel)) (Pins.pin{link.satellite} (chain := cd.chain)) " ++
             s!"(by rw [List.length_map]; decide +kernel) (by decide +kernel) {link.route}" ++

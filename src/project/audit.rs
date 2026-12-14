@@ -15,7 +15,9 @@ pub(super) fn input(arg: &str) -> Result<Vec<u8>> {
 
 fn literal(statement: &str) -> Result<Vec<u8>> {
     let mut defs = statement.lines().filter_map(|line| {
-        line.strip_prefix("@[irreducible] def code : List Nat := Adder.bytesOf ")
+        line.strip_prefix(
+            "@[irreducible] def code : _root_.List _root_.Nat := _root_.Adder.bytesOf ",
+        )
     });
     let (len, hex) = defs
         .next()
@@ -52,8 +54,8 @@ fn compare(deployed: &[u8], proved: &[u8]) -> Result<()> {
 // axiom check. Ignore ordinary string literals, line and nested block comments.
 fn scan(file: &Path, source: &str) -> Result<()> {
     let mut depth = 0;
-    let mut quoted = false;
     for (line, text) in source.lines().enumerate() {
+        let mut quoted = false;
         let mut chars = text.chars().peekable();
         while let Some(ch) = chars.next() {
             if quoted {
@@ -72,6 +74,8 @@ fn scan(file: &Path, source: &str) -> Result<()> {
                 }
             } else if ch == '-' && chars.next_if_eq(&'-').is_some() {
                 break;
+            } else if ch == '\'' && chars.clone().take(2).eq(['"', '\'']) {
+                chars.nth(1); // the character literal '"'
             } else if ch == '"' {
                 quoted = true;
             } else if ch.is_alphanumeric() || ch == '_' {
@@ -83,7 +87,30 @@ fn scan(file: &Path, source: &str) -> Result<()> {
                 }
                 if matches!(
                     token.as_str(),
-                    "sorry" | "sorryAx" | "admit" | "axiom" | "native_decide" | "unsafe"
+                    "sorry"
+                        | "sorryAx"
+                        | "admit"
+                        | "axiom"
+                        | "native_decide"
+                        | "unsafe"
+                        | "macro_rules"
+                        | "macro"
+                        | "elab"
+                        | "elab_rules"
+                        | "notation"
+                        | "syntax"
+                        | "run_cmd"
+                        | "run_meta"
+                        | "skipKernelTC"
+                        | "ofReduceBool"
+                        | "implemented_by"
+                        | "extern"
+                        | "opaque"
+                        | "csimp"
+                        | "initialize"
+                        | "builtin_initialize"
+                        | "run_tac"
+                        | "command_elab"
                 ) {
                     return Err(format!(
                         "{}:{}: prohibited Lean token {token}",
@@ -94,61 +121,124 @@ fn scan(file: &Path, source: &str) -> Result<()> {
                 }
             }
         }
+        if quoted {
+            return Err(format!(
+                "{}:{}: unterminated or multiline string",
+                file.display(),
+                line + 1
+            )
+            .into());
+        }
+    }
+    if depth != 0 {
+        return Err(format!("{}: unterminated block comment", file.display()).into());
     }
     Ok(())
 }
 
-// Run independent checks in fresh processes. Drain the pool on both sides
-// of a large module so its memory use never overlaps another replay.
-fn replay_targets<'a>(
-    targets: impl IntoIterator<Item = &'a str>,
-    jobs: usize,
-    large: impl Fn(&str) -> Result<bool>,
-    check: impl Fn(&str) -> std::result::Result<(), String> + Sync,
+// Check the compiled theorem with explicit kernel constants and freshly
+// decoded bytes, independently of the generated .spec and statement text.
+pub(super) fn check_type(
+    module: &str,
+    entry: &str,
+    code: &[u8],
+    rom: Option<&Rom>,
+    bundle: Option<&split::Bundle>,
 ) -> Result<()> {
-    let mut small = Vec::new();
-    let drain = |tasks| -> Result<()> {
-        for result in parallel(jobs, tasks, &check) {
-            result?;
-        }
-        Ok(())
-    };
-    for target in targets {
-        if large(target)? {
-            drain(std::mem::take(&mut small))?;
-            check(target)?;
-        } else {
-            small.push(target);
-        }
+    let mut pins = Vec::new();
+    if let Some(r) = rom {
+        pins.push((r.address(), r.code.as_slice()));
     }
-    drain(small)
+    if let Some(b) = bundle {
+        pins.extend(b.runtimes());
+    }
+    let literals = pins
+        .iter()
+        .map(|(addr, bytes)| format!("(0x{addr}, {}, 0x{})", bytes.len(), evmrun::to_hex(bytes)))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let check = include_str!("Audit.lean")
+        .replace("@MODULE@", module)
+        .replace("@ENTRY@", entry)
+        .replace("@LENGTH@", &code.len().to_string())
+        .replace("@HEX@", &evmrun::to_hex(code))
+        .replace("@PINS@", &literals);
+    write_changed("Audit.lean", &check)?;
+    let log = run_command(Command::new("lake").args(["env", "lean", "Audit.lean"]))?;
+    if !String::from_utf8(log)?
+        .lines()
+        .any(|s| s == "Verified.bytecode kernel type checked")
+    {
+        return Err("kernel type check did not run".into());
+    }
+    for (addr, bytes) in pins {
+        println!(
+            "  Checked pin 0x{addr} · {} B · SHA-256 {:x}",
+            bytes.len(),
+            Sha256::digest(bytes)
+        );
+    }
+    Ok(())
 }
 
-// Resolve the same toolchain that 'lake env leanchecker' selects, once.
-pub(super) fn replay(module: &str, artifacts: &[String], jobs: usize) -> Result<()> {
-    let env = String::from_utf8(run_command(Command::new("lake").args([
-        "env",
-        "sh",
-        "-ec",
-        r#"command -v leanchecker; printf '%s' "$LEAN_PATH""#,
-    ]))?)?;
-    let (checker, path) = env.split_once('\n').ok_or("missing Lean environment")?;
-    if !Path::new(checker).is_absolute() || path.is_empty() {
-        return Err("invalid Lean environment".into());
+// Lean 4.33 accepts one --fresh target and replays its entire import
+// closure in an empty environment. Include even unreferenced src modules.
+// Main.lean is embedded in Export, Planned or Refined by export_source.
+pub(super) fn replay(module: &str, artifacts: &[String]) -> Result<()> {
+    let mut imports = format!("import {module}\nimport Statements\n");
+    for name in artifacts {
+        imports += &format!("import {name}\n");
     }
-    let targets = std::iter::once(module)
-        .chain(artifacts.iter().map(String::as_str))
-        .chain(["Statements"]);
-    replay_targets(
-        targets,
-        jobs,
-        |name| Ok(fs::metadata(verify::olean(name))?.len() > 2 * 1024 * 1024),
-        |name| {
-            run_command(Command::new(checker).env("LEAN_PATH", path).arg(name))
-                .map(drop)
-                .map_err(|e| e.to_string())
-        },
-    )
+    for file in sources()? {
+        let path = file.strip_prefix("../src")?.with_extension("");
+        if path == Path::new("Main") {
+            continue;
+        }
+        let name = path
+            .to_str()
+            .ok_or("invalid module path")?
+            .replace('/', ".");
+        if !name.split('.').all(|s| {
+            !s.is_empty()
+                && s.chars()
+                    .all(|c| c.is_alphanumeric() || matches!(c, '_' | '\''))
+        }) {
+            return Err(format!("invalid source module {name}").into());
+        }
+        lake(&["build", &format!("+{name}")])?;
+        imports += &format!("import {name}\n");
+    }
+    write_changed("AuditReplay.lean", &imports)?;
+    lake(&[
+        "env",
+        "lean",
+        "-o",
+        ".lake/build/lib/lean/AuditReplay.olean",
+        "AuditReplay.lean",
+    ])?;
+    lake(&["env", "leanchecker", "--fresh", "AuditReplay"])
+}
+
+fn core_hashes(core: &Path) -> Result<Vec<(&'static str, String)>> {
+    let mut hashes = Vec::new();
+    for (name, expected) in [
+        ("Lang.lean", env!("ADDER_CORE_Lang")),
+        ("Plain.lean", env!("ADDER_CORE_Plain")),
+        ("Evm.lean", env!("ADDER_CORE_Evm")),
+        ("Check.lean", env!("ADDER_CORE_Check")),
+    ] {
+        let source = fs::read(core.join(name))?;
+        let actual = format!("{:x}", Sha256::digest(&source));
+        if actual != expected {
+            return Err(format!(
+                "core hash mismatch for {name}: expected {expected}, got {actual}"
+            )
+            .into());
+        }
+        scan(Path::new(name), std::str::from_utf8(&source)?)?;
+        hashes.push((name, actual));
+    }
+    Ok(hashes)
 }
 
 impl Project {
@@ -162,12 +252,7 @@ impl Project {
         for file in &files {
             scan(file.strip_prefix("..")?, &fs::read_to_string(file)?)?;
         }
-        let mut hashes = vec![];
-        for name in ["Lang.lean", "Plain.lean", "Evm.lean", "Check.lean"] {
-            let source = fs::read_to_string(core.join(name))?;
-            scan(Path::new(name), &source)?;
-            hashes.push((name, Sha256::digest(source.as_bytes())));
-        }
+        let hashes = core_hashes(&core)?;
         let runs = self.optimizer_runs.unwrap_or(200);
         let runtime = format!("out/{}.hex", self.name);
         if !Path::new(&runtime).is_file() {
@@ -201,6 +286,7 @@ impl Project {
             })?;
         }
         let code = self.check_proof(runs, true)?;
+        core_hashes(&core)?;
         if self.rom("out")? != rom {
             return Err("ROM changed during audit".into());
         }
@@ -232,7 +318,8 @@ impl Project {
             "  Supplied & proved runtime SHA-256 {:x}",
             Sha256::digest(&proved)
         );
-        println!("  Verified.bytecode {claim}");
+        println!("  Verified.bytecode {}", claim.replace("_root_.", ""));
+        println!("  Compiled kernel type checked · fresh replay of all modules");
         println!("  Axioms [propext, Quot.sound] · 2 tamper checks passed · kernel replay passed");
         println!(
             "  Statement SHA-256 {:x}",
@@ -243,7 +330,7 @@ impl Project {
             files.len()
         );
         for (name, hash) in hashes {
-            println!("  {name} SHA-256 {hash:x}");
+            println!("  {name} SHA-256 {hash}");
         }
         Ok(())
     }
@@ -252,50 +339,6 @@ impl Project {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn replay_visits_each_target_isolates_large_modules_and_propagates_errors() {
-        use std::sync::{
-            atomic::{AtomicUsize, Ordering::SeqCst},
-            Mutex,
-        };
-        let targets = [
-            "Planned",
-            "ArtifactPart0",
-            "ArtifactPart1",
-            "Artifact",
-            "Statements",
-        ];
-        let seen = Mutex::new(Vec::new());
-        let active = AtomicUsize::new(0);
-        let large = |name: &str| Ok(name == "ArtifactPart1");
-        replay_targets(targets, 2, large, |name| {
-            let previous = active.fetch_add(1, SeqCst);
-            if name == "ArtifactPart1" {
-                assert_eq!(previous, 0);
-            }
-            seen.lock().unwrap().push(name.to_owned());
-            active.fetch_sub(1, SeqCst);
-            Ok(())
-        })
-        .unwrap();
-        let mut seen = seen.into_inner().unwrap();
-        assert_eq!(seen[2], "ArtifactPart1");
-        seen.sort();
-        let mut expected = targets;
-        expected.sort();
-        assert_eq!(seen, expected);
-        for bad in targets {
-            assert!(replay_targets(targets, 2, large, |name| {
-                if name == bad {
-                    Err(name.to_owned())
-                } else {
-                    Ok(())
-                }
-            })
-            .is_err());
-        }
-    }
 
     #[test]
     fn every_byte_and_truncation_is_compared() {
@@ -312,7 +355,32 @@ mod tests {
     fn scan_source_tokens() {
         let check = |s: &str| scan(Path::new("src/X.lean"), s);
         check("-- sorry\n/- axiom /- sorry -/ -/\ndef sorryText := \"native_decide\"").unwrap();
-        for token in ["sorry", "axiom", "native_decide", "admit", "unsafe"] {
+        check(r#"def text := "escaped \" /- sorry -/ \\" -- axiom"#).unwrap();
+        check("/- \" /- a -/\n -- /- b -/ -/\ndef x := '\"'").unwrap();
+        assert!(check("/- unclosed").is_err());
+        assert!(check("def q := '\"'\nexample : False := by sorry").is_err());
+        assert!(check("def q := \"\nsorry\n\"").is_err());
+        for token in [
+            "sorry",
+            "sorryAx",
+            "admit",
+            "axiom",
+            "native_decide",
+            "unsafe",
+            "macro_rules",
+            "elab",
+            "elab_rules",
+            "notation",
+            "syntax",
+            "run_cmd",
+            "run_meta",
+            "debug.skipKernelTC",
+            "ofReduceBool",
+            "implemented_by",
+            "extern",
+            "opaque",
+            "csimp",
+        ] {
             let e = check(&format!("/- note -/\nby {token}")).unwrap_err();
             assert!(e.to_string().contains("src/X.lean:2"));
         }
@@ -320,7 +388,7 @@ mod tests {
 
     #[test]
     fn literal_includes_leading_zeroes_and_exact_size() {
-        let prefix = "@[irreducible] def code : List Nat := Adder.bytesOf ";
+        let prefix = "@[irreducible] def code : _root_.List _root_.Nat := _root_.Adder.bytesOf ";
         assert_eq!(literal(&format!("{prefix}2 0x0001")).unwrap(), [0, 1]);
         assert!(literal(&format!("{prefix}1 0x0001")).is_err());
         assert!(compare(&[0, 1], &[0, 1, 0])

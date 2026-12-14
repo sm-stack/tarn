@@ -29,6 +29,7 @@ impl Bundle {
         }
         clear(dir, &p.name)?;
         let base = Path::new(dir).join(&p.name);
+        let dependencies = dependencies(&self.satellites);
         for (name, m) in self
             .satellites
             .iter()
@@ -40,7 +41,7 @@ impl Bundle {
             fs::write(dst.with_extension("hex"), to_hex(&m.code))?;
             fs::write(
                 dst.with_extension("creation.hex"),
-                to_hex(&init_code(&m.code)?),
+                to_hex(&deploy::creation(&m.code, if name == p.name { &dependencies } else { &[] })?),
             )?;
             fs::write(dst.with_extension("plan"), &m.plan)?;
         }
@@ -50,7 +51,6 @@ impl Bundle {
             if sol.exists() {
                 fs::remove_file(sol)?;
             }
-            let dependencies: Vec<_> = self.satellites.iter().rev().map(|m| m.code.as_slice()).collect();
             p.artifacts(module, &self.main.code, &p.abi(module)?, &dependencies)?;
             self.script(&p.name)?;
         }
@@ -87,18 +87,19 @@ impl Bundle {
         for (i, m) in bundle.satellites.iter_mut().enumerate() {
             m.code = bytes(fs::read_to_string(format!("{dir}/sat_{i}.hex"))?.trim())?;
         }
-        for (i, m) in bundle
-            .satellites
-            .iter_mut()
-            .chain([&mut bundle.main])
-            .enumerate()
-        {
+        let validate = |i: usize, m: &mut Module, pins: &[&[u8]]| -> Result<()> {
             let old = (m.bytes, m.address.clone(), m.keccak256.clone());
-            m.finish()?;
+            m.finish(pins)?;
             if old != (m.bytes, m.address.clone(), m.keccak256.clone()) {
                 return Err(format!("bundle runtime mismatch at module {i}: size, CREATE2 address or satellite code hash changed").into());
             }
+            Ok(())
+        };
+        for (i, m) in bundle.satellites.iter_mut().enumerate() {
+            validate(i, m, &[])?;
         }
+        let pins = dependencies(&bundle.satellites);
+        validate(pins.len(), &mut bundle.main, &pins)?;
         Ok(Some(bundle))
     }
     fn table(&self) {
@@ -142,9 +143,11 @@ impl Bundle {
         }
         let mut world = evmrun::World::new(&[]);
         let mut deploy = 0;
-        for m in self.satellites.iter().rev().chain([&self.main]) {
-            let made = world.create(&[0; 32], &init_code(&m.code)?)?;
-            if made.code != m.code {
+        let pins = dependencies(&self.satellites);
+        for (i, m) in self.satellites.iter().rev().chain([&self.main]).enumerate() {
+            let init = deploy::creation(&m.code, if i == pins.len() { &pins } else { &[] })?;
+            let made = world.create(&[0; 32], &init)?;
+            if made.code != m.code || to_hex(made.at.as_slice()) != m.address {
                 return Err("CREATE2 runtime mismatch".into());
             }
             deploy += made.gas;
@@ -275,12 +278,16 @@ impl Bundle {
         }
         format!("[{}]", modules.join(","))
     }
+    pub fn runtimes(&self) -> impl Iterator<Item = (String, &[u8])> {
+        self.satellites.iter().map(|m| (m.address.clone(), m.code.as_slice()))
+    }
+
     pub fn pins(&self) -> (String, String) {
         let mut binders = String::new();
         let mut fields = vec![];
         for (i, m) in self.satellites.iter().enumerate() {
             binders += &format!(
-                " (pin{i} : cd.chain.codeAt 0x{} = ArtifactSat{i}.code)",
+                " (pin{i} : cd.chain.codeAt 0x{} = _root_.ArtifactSat{i}.code)",
                 m.address
             );
             fields.push(format!("pin{i}"));
@@ -288,7 +295,7 @@ impl Bundle {
         (
             binders,
             format!(
-                "  letI : Artifact.Pins cd.chain := ⟨{}⟩\n",
+                "  letI : _root_.Artifact.Pins cd.chain := ⟨{}⟩\n",
                 fields.join(",")
             ),
         )
@@ -307,8 +314,11 @@ impl Bundle {
 
 fn script<'a>(modules: impl IntoIterator<Item = (String, &'a [u8])>) -> Result<()> {
     let mut body = String::new();
-    for (file, code) in modules {
-        let init = init_code(code)?;
+    let mut modules = modules.into_iter().peekable();
+    let mut pins = Vec::new();
+    while let Some((file, code)) = modules.next() {
+        let init = deploy::creation(code, if modules.peek().is_none() { &pins } else { &[] })?;
+        pins.push(code);
         body += &format!(
             "        deployed = install(\"out/{file}.creation.hex\", hex\"{}\", hex\"{}\");\n",
             to_hex(&keccak(&init)),

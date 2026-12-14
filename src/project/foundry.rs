@@ -1,6 +1,6 @@
 //! Standalone Forge imports generated from the same ABI as the JSON artifact.
 use super::*;
-use adder::pack::init_code;
+use super::deploy::creation;
 use evmrun::{keccak, to_hex};
 use serde_json::Value;
 
@@ -87,7 +87,7 @@ impl Interface {
 fn library(name: &str, main: &[u8], dependencies: &[&[u8]]) -> Result<String> {
     let mut src = format!("{HEADER}import {{I{name}}} from \"./I{name}.sol\";\n\n");
     if dependencies.is_empty() {
-        let init = to_hex(&init_code(main)?);
+        let init = to_hex(&creation(main, dependencies)?);
         src += &format!(
             r#"library {name}Deploy {{
     function deploy() internal returns (I{name}) {{
@@ -131,17 +131,17 @@ library {name}Deploy {{
         require(PROXY.codehash == keccak256(proxy), "unexpected CREATE2 proxy");
 "#
         );
-        let install = |code: &[u8]| -> Result<String> {
+        let install = |code: &[u8], pins: &[&[u8]]| -> Result<String> {
             Ok(format!(
                 "install(hex\"{}\", hex\"{}\")",
-                to_hex(&init_code(code)?),
+                to_hex(&creation(code, pins)?),
                 to_hex(&keccak(code))
             ))
         };
         for code in dependencies {
-            src += &format!("        {};\n", install(code)?);
+            src += &format!("        {};\n", install(code, &[])?);
         }
-        src += &format!("        return I{name}({});\n    }}\n}}\n", install(main)?);
+        src += &format!("        return I{name}({});\n    }}\n}}\n", install(main, dependencies)?);
     }
     Ok(src)
 }
