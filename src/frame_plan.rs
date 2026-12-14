@@ -6,6 +6,55 @@
 use adder::graph::{FNode, Parsed};
 use std::collections::BTreeMap;
 
+/// Repeated arithmetic in local, unannotated definitions can make the
+/// expanded form larger than the deployment budget. Source rows are only
+/// hints. The alternative export checks the type and proves the same entry.
+pub fn outline(source: &str) -> String {
+    let mut uses = BTreeMap::<_, usize>::new();
+    let mut leaves = BTreeMap::<_, usize>::new();
+    for row in source.lines() {
+        let fields: Vec<_> = row.split_whitespace().collect();
+        let [scope, op, line, target] = fields[..] else {
+            continue;
+        };
+        if op == "apply" {
+            *uses.entry(target).or_default() += 1;
+        }
+        match op {
+            "def"
+                if target == "-"
+                    && line.starts_with("src/Main.lean:")
+                    && !scope.contains([',', '@', '+']) =>
+            {
+                leaves.insert(scope, 0);
+            }
+            "wadd" | "wsub" | "wmul" | "wdiv" | "wmod" => {
+                if let Some(count) = leaves.get_mut(scope) {
+                    *count += 1;
+                }
+            }
+            _ => {
+                leaves.remove(scope);
+            }
+        }
+    }
+    let mut ranked = leaves
+        .into_iter()
+        .filter_map(|(name, ops)| {
+            let copies = uses.get(name)?.checked_sub(1)?;
+            (copies > 0 && (4..=128).contains(&ops))
+                .then_some((std::cmp::Reverse(copies * ops), name))
+        })
+        .collect::<Vec<_>>();
+    ranked.sort_unstable();
+    ranked
+        .iter()
+        .take(8)
+        .map(|(_, name)| format!("+{name}"))
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
 /// A supported word operation can save a call even if it reads a
 /// parameter only once (e.g. a shift followed by byte extraction).
 fn reuse(nodes: &[FNode]) -> usize {
@@ -174,6 +223,19 @@ pub fn guided(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sharing_only_tries_repeated_local_arithmetic_leaves() {
+        let mut s = "step def src/Main.lean:3 -\n".to_owned();
+        s += &"step wmul src/Main.lean:4 -\n".repeat(4);
+        s += "entry apply src/Main.lean:8 step\n";
+        assert_eq!(outline(&s), "");
+        s += "entry apply src/Main.lean:9 step\n";
+        assert_eq!(outline(&s), "+step");
+        assert_eq!(outline(&s.replace("Main", "Lib")), "");
+        assert_eq!(outline(&s.replace("3 -", "3 frame")), "");
+        assert_eq!(outline(&(s + "step aset src/Main.lean:4 -\n")), "");
+    }
 
     #[test]
     fn budget_includes_expansion_of_nested_callees() {

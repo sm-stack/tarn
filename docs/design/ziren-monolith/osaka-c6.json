@@ -1,0 +1,150 @@
+{
+  "4732c99": {
+    "node": "anvil/v1.7.1",
+    "hardfork": "Osaka",
+    "contracts": {
+      "sat_0": {
+        "address": "0x8d070f6dc4ee87fda292dfaae585fd6839a03994",
+        "size": 22307,
+        "deploy": 4842511
+      },
+      "ziren": {
+        "address": "0x6f3d9dbafaae3c4b4c8d148b8248090c9b34ab02",
+        "size": 22438,
+        "deploy": 4902385
+      },
+      "ZeroRuns": {
+        "address": "0x9fe46736679d2d9a65f0992f2272de9f3c7fa6e0",
+        "size": 1072,
+        "deploy": 286873
+      }
+    },
+    "bundle_deploy": 9744896,
+    "raw": {
+      "abi": 206852,
+      "calldata": 3174224,
+      "execution": 13304747,
+      "transaction": 16499971,
+      "staticcalls": 8,
+      "satellite_calls_by_function": {
+        "11": 6,
+        "70": 1,
+        "91": 1
+      },
+      "rejected": [
+        "noncanonical_field",
+        "selector",
+        "digest",
+        "header",
+        "mode",
+        "profile",
+        "last_root",
+        "public_output",
+        "fraction",
+        "gkr",
+        "opening",
+        "reduction",
+        "whir",
+        "path",
+        "last_path",
+        "truncated"
+      ]
+    },
+    "zero": {
+      "abi": 181636,
+      "calldata": 2835220,
+      "execution": 13648337,
+      "transaction": 16504557,
+      "staticcalls": 9,
+      "satellite_calls_by_function": {
+        "11": 6,
+        "70": 1,
+        "91": 1
+      },
+      "rejected": [
+        "selector",
+        "digest",
+        "header",
+        "mode",
+        "profile",
+        "last_root",
+        "run",
+        "truncated"
+      ]
+    }
+  },
+  "c-6": {
+    "node": "anvil/v1.7.1",
+    "hardfork": "Osaka",
+    "contracts": {
+      "sat_0": {
+        "address": "0x50f77c35283ff39808f27af1d1fbc392f93362e3",
+        "size": 23810,
+        "deploy": 5163925
+      },
+      "ziren": {
+        "address": "0x28782ce6c11478687a53a9ac1809b0a41c5611e5",
+        "size": 23266,
+        "deploy": 5077267
+      },
+      "ZeroRuns": {
+        "address": "0x9fe46736679d2d9a65f0992f2272de9f3c7fa6e0",
+        "size": 1072,
+        "deploy": 286873
+      }
+    },
+    "bundle_deploy": 10241192,
+    "raw": {
+      "abi": 206852,
+      "calldata": 3174224,
+      "execution": 12279635,
+      "transaction": 15474859,
+      "staticcalls": 8,
+      "satellite_calls_by_function": {
+        "11": 6,
+        "70": 1,
+        "91": 1
+      },
+      "rejected": [
+        "noncanonical_field",
+        "selector",
+        "digest",
+        "header",
+        "mode",
+        "profile",
+        "last_root",
+        "public_output",
+        "fraction",
+        "gkr",
+        "opening",
+        "reduction",
+        "whir",
+        "path",
+        "last_path",
+        "truncated"
+      ]
+    },
+    "zero": {
+      "abi": 181636,
+      "calldata": 2835220,
+      "execution": 12623225,
+      "transaction": 15479445,
+      "staticcalls": 9,
+      "satellite_calls_by_function": {
+        "11": 6,
+        "70": 1,
+        "91": 1
+      },
+      "rejected": [
+        "selector",
+        "digest",
+        "header",
+        "mode",
+        "profile",
+        "last_root",
+        "run",
+        "truncated"
+      ]
+    }
+  }
+}

@@ -1,5 +1,37 @@
 # Ziren CompactShrink as one Lean entry
 
+## Stage c-6
+
+[Automatic placement](auto-inlining-c6.md) reduced raw execution by
+**1,025,112 gas** on the unchanged verifier. Main has 23,266 bytes and
+the satellite has 23,810 bytes. The two contracts cost 10,241,192 gas
+to deploy, up 496,296. The optional 1,072-byte decoder adds 286,873.
+The [fresh Osaka results](ziren-monolith/osaka-c6.json) include the
+same 24 rejected mutations as the baseline.
+
+| Version and transport | Execution | Transaction | STATICCALLs | Gas below cap |
+|---|---:|---:|---:|---:|
+| 4732c99 raw | 13,304,747 | 16,499,971 | 8 | 277,245 |
+| c-6 raw | 12,279,635 | 15,474,859 | 8 | 1,302,357 |
+| 4732c99 mode 3 | 13,648,337 | 16,504,557 | 9 | 272,659 |
+| c-6 mode 3 | 12,623,225 | 15,479,445 | 9 | 1,297,771 |
+
+The reader expands 22 caller/callee pairs, including `E4.mul` in
+`Whir.query` and `Fold.mul` in five callers. The final 46,586-byte
+object splits at the same three routes. The c-6 proof imports `Planned`
+and pins `ArtifactSat0.code` at
+`0x50f77c35283ff39808f27af1d1fbc392f93362e3`. Its 216 generated
+modules comprise 34 for the satellite and 182 for Main.
+`adder verify` and `adder audit` passed, including sequential kernel replay
+and both built-in tamper checks. The compositional `Runs` theorem depends
+only on `[propext, Quot.sound]`. All 11 external tamper tests passed.
+The raw transaction remains above both reference verifiers.
+The sections below record the original z-1 measurements and proof.
+Use the default build for c-6 or add `inline = "never"` to the staged
+`[build]` table for the original placement.
+
+## Stage z-1 baseline
+
 Stage z-1 compiles [one verifier](ziren-monolith/src/Main.lean) into **two EVM contracts**.
 The automatic partition reduces deployment gas and calls substantially. Verification
 costs more than either reference on this fixture. Both transports fit Osaka's
@@ -216,7 +248,7 @@ calldata, Lake outputs and generated proof sources.
 ```sh
 export LEAN_NUM_THREADS=2 CHECK_JOBS=1 CARGO_BUILD_JOBS=2
 export RUST_MIN_STACK=33554432 PYTHONDONTWRITEBYTECODE=1
-export TMPDIR=/tmp/adder-dx/z1
+export TMPDIR=/tmp/adder-dx/c6
 mkdir -p "$TMPDIR"
 D=$PWD/docs/design/ziren-monolith
 A=$PWD/target/release/adder
@@ -235,12 +267,13 @@ git diff db524e5 -- formal/Adder/{Lang,Plain,Evm,Check}.lean
 ```
 
 To repeat the additional module checks, run these loops in the same shell.
-The entry from `Main.lean` is part of `Export`, which the audit replays.
+The audit replays the selected entry module, `Export` for z-1 and
+`Planned` for c-6. The native replay uses the original `Export`.
 
 ```sh
 (set -e
  cd formal
- for m in ArrLoop HeapRegion SatelliteArray Read StepProof GenArr GenBundle SatelliteTest
+ for m in ArrLoop HeapRegion SatelliteArray Read ReadTest StepProof TurnProof GenArr GenBundle SatelliteTest
  do
    lake env leanchecker "Adder.$m"
  done)

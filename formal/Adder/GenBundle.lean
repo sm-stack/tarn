@@ -35,7 +35,7 @@ def dispatch (m : ModulePlan) (fns : List FnPlan) (base : String)
     s!"/-- info: '{m.ns}.runs' depends on axioms: [propext, Quot.sound] -/\n#guard_msgs in\n#print axioms runs\n\n" ++ cases
   return out ++ s!"end\nend {m.ns}\n"
 
-def satText (k : Src) (kernel ir facts code plan : String) (m : ModulePlan) :
+def satText (k : Src) (source kernel ir facts code plan : String) (m : ModulePlan) :
     Except String String := do
   let μ := k.c.modulus
   let l ← lowered μ k (fromHex code) ir facts
@@ -46,7 +46,7 @@ def satText (k : Src) (kernel ir facts code plan : String) (m : ModulePlan) :
     for fn in fns do out := out ++ (← functionText μ l.bodies l.low reading fn)
     return out
   let (sections,_) ← job.whole
-  let mut out := header ⟨kernel,["Export","Adder.Satellite","Adder.Plain"],m.ns⟩ [] ++
+  let mut out := header ⟨kernel,[source,"Adder.Satellite","Adder.Plain"],m.ns⟩ [] ++
     modulusDefs μ kernel ++ lowerDefs l code ++
     "theorem nonempty : code.isEmpty = false := by decide +kernel\n\n" ++ sections
   dispatch m fns out fun fn target => do
@@ -59,7 +59,7 @@ def satText (k : Src) (kernel ir facts code plan : String) (m : ModulePlan) :
     let hit := s!"Dense.frame (pc := {target}) (r := {r}) (j := {j}) (t := {t}) (d := 1) (u := 1) ctx_ok (fncode{f} cd)" ++ String.join (List.replicate 7 " (by decide +kernel)")
     return (res,hit)
 
-def arraySat (given : Kernel.Compiled) (kernel facts low code plan : String) (lo : Nat)
+def arraySat (given : Kernel.Compiled) (source kernel facts low code plan : String) (lo : Nat)
     (m : ModulePlan) : Except String String := do
   let (j,_) ← GenArr.jobOf given code facts (s!"REGIONS {lo}\nEND 0 :\n" ++ plan) low
   -- Discharge postponed obligations at each step, as in the split Main
@@ -106,7 +106,7 @@ def arraySat (given : Kernel.Compiled) (kernel facts low code plan : String) (lo
     return out
   let (hits,w) ← job.run {}
   let imports := if w.checks.contains "PureCall." then ["Adder.Precompile"] else []
-  let out := header ⟨kernel,["Export","Adder.SatelliteArray","Adder.StepProof"],m.ns⟩ imports ++
+  let out := header ⟨kernel,[source,"Adder.SatelliteArray","Adder.StepProof"],m.ns⟩ imports ++
     modulusDefs j.μ kernel ++ (← GenArr.defs j code true) ++
     "theorem nonempty : code.isEmpty = false := by decide +kernel\n\n" ++ w.defs ++ w.checks ++
     hits.replace "(by decide +kernel)" "(adder_step% (by decide +kernel))"
@@ -117,7 +117,7 @@ def arraySat (given : Kernel.Compiled) (kernel facts low code plan : String) (lo
       return (s!"Dense.mapped μ lowBodies {f} lowBody{f} {y}", s!"hit{f} cd")
     return (s!"Dense.result μ lowBodies {f} lowBody{f} lowB{f}.next {fn.args-1}", s!"hit{f} cd")
 
-def bundle (given : Kernel.Compiled) (kernel base : String) (modules : List ModulePlan) (limit : Nat) : IO Unit := do
+def bundle (given : Kernel.Compiled) (kernel base : String) (modules : List ModulePlan) (limit : Nat) (source : String := "Export") : IO Unit := do
   let k := Src.ofRead given
   let ir ← IO.FS.readFile (base ++ ".ir")
   let facts ← IO.FS.readFile (base ++ ".facts")
@@ -136,8 +136,8 @@ def bundle (given : Kernel.Compiled) (kernel base : String) (modules : List Modu
     let file := s!"out/sat_{m.index}"
     let sat ← IO.FS.readFile (file ++ ".hex")
     let satPlan ← IO.FS.readFile (file ++ ".plan")
-    let text ← IO.ofExcept (if low.isEmpty then satText k kernel ir facts sat satPlan m
-      else arraySat given kernel facts low sat satPlan lo m)
+    let text ← IO.ofExcept (if low.isEmpty then satText k source kernel ir facts sat satPlan m
+      else arraySat given source kernel facts low sat satPlan lo m)
     GenArr.writeModules m.ns text limit
     names := names ++ (← IO.FS.readFile (m.ns ++ ".modules"))
     pins := pins ++ s!"  pin{m.index} : chain.codeAt {m.addr} = {m.ns}.code\n"
@@ -159,7 +159,7 @@ def bundle (given : Kernel.Compiled) (kernel base : String) (modules : List Modu
         s!"    (Dense.certified {m.ns}.nonempty (by decide +kernel) (by decide +kernel)) (Pins.pin{m.index} (chain := cd.chain)) (by decide +kernel) (by decide +kernel) {m.ns}.route{f}\n   " ++
         String.join (List.replicate 7 " (by decide +kernel)") ++ "\n\n"
       links := (f,region,link)::links
-  let target : Target := ⟨kernel,"Export"::"Adder.Satellite"::modules.map ModulePlan.ns,"Artifact"⟩
+  let target : Target := ⟨kernel,source::"Adder.Satellite"::modules.map ModulePlan.ns,"Artifact"⟩
   let main ← IO.ofExcept (if low.isEmpty then
     structured k.c.modulus k target code ir facts plan none "" links (pins ++ "\n")
     else GenArr.structured given { target with imports := "Adder.SatelliteArray" :: target.imports } code facts plan low "" true false [] remotes (pins ++ "\n"))

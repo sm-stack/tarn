@@ -1703,3 +1703,29 @@ example : hasFrameCall mixedFrame.kernel.nodes = true ∧
 end
 
 end Adder.ReadTest
+
+-- As in a client project, exposeHelpers unfolds definitions outside Adder.
+namespace PlacementTest
+open Adder Adder.ReadTest
+
+-- The same leaf stays shared in the entry but is concrete inside a
+-- kept array frame. Its equation must still link to the source table.
+@[plain_fn] def readMix (a : Array Nat) (x : Nat) := mixScalar x a[0]!
+
+def placed (x y : Nat) : May (List Nat) := do
+  let a := #[x,y]
+  return [mixScalar y x, readMix a x]
+
+section
+set_option adder.closedFrames true
+set_option adder.scalarFrames true
+set_option adder.inlineFrames "Adder.ReadTest.mixScalar@PlacementTest.readMix"
+plain_kernel placed
+example : placed.fns.length = 2 ∧ hasFrameCall placed.kernel.nodes = true ∧
+    placed.kernel.bodies.any (fun b => hasFrameCall b.nodes) = false := by decide +kernel
+/-- info: 'PlacementTest.placed.outcome' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms placed.outcome
+end
+
+end PlacementTest

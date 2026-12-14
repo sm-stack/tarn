@@ -19,11 +19,16 @@ enum Mode {
 pub(super) struct Settings {
     #[serde(default)]
     split: Mode,
+    #[serde(default)]
+    inline: Mode,
     max_module_bytes: Option<usize>,
     max_proof_weight: Option<usize>,
 }
 
 impl Settings {
+    pub fn auto_inline(&self) -> bool {
+        self.inline == Mode::Auto
+    }
     pub fn can_split(&self) -> bool {
         self.split == Mode::Auto
     }
@@ -566,7 +571,7 @@ impl Graph {
 type Relocations = (usize, Vec<usize>, Vec<(usize, usize)>, Vec<(usize, usize)>);
 // Array frame names enumerate definitions. The graph also numbers
 // counted loop bodies, which have no entry in that list.
-fn array_names<'a>(graph: &adder::graph::Parsed, names: &[&'a str]) -> Vec<&'a str> {
+pub(super) fn array_names<'a>(graph: &adder::graph::Parsed, names: &[&'a str]) -> Vec<&'a str> {
     let calls: BTreeSet<_> = std::iter::once(&graph.graph)
         .chain(graph.bodies.iter().map(|b| &b.graph))
         .flat_map(|g| &g.loops)
@@ -582,7 +587,13 @@ fn array_names<'a>(graph: &adder::graph::Parsed, names: &[&'a str]) -> Vec<&'a s
     aligned
 }
 
-fn frames(path: &Path, code: &[u8], names: &str, settings: &Settings) -> Result<Graph> {
+fn frames(
+    path: &Path,
+    code: &[u8],
+    names: &str,
+    settings: &Settings,
+    graph: &adder::graph::Parsed,
+) -> Result<Graph> {
     let no_cut = || {
         format!("atomic entry or array-state component ({} B) has no eligible FN cut; EIP-170 limit {CODE_LIMIT} B",code.len())
     };
@@ -595,7 +606,6 @@ fn frames(path: &Path, code: &[u8], names: &str, settings: &Settings) -> Result<
         serde_json::from_slice(&fs::read(path.with_extension("reloc"))?)?;
     let plan = fs::read_to_string(path.with_extension("plan"))?;
     let facts = fs::read_to_string(path.with_extension("facts"))?;
-    let graph = crate::read_graph("Export.graph");
     let source: Vec<usize> = if arrays {
         (0..graph.bodies.len()).collect()
     } else {
@@ -605,7 +615,11 @@ fn frames(path: &Path, code: &[u8], names: &str, settings: &Settings) -> Result<
             .collect()
     };
     let names: Vec<_> = names.split_whitespace().collect();
-    let names = if arrays { array_names(&graph, &names) } else { names };
+    let names = if arrays {
+        array_names(graph, &names)
+    } else {
+        names
+    };
     let mut nodes = vec![Frame {
         name: "Main".into(),
         ..Frame::default()
@@ -1135,8 +1149,132 @@ impl Graph {
     }
 }
 
-pub(super) fn partition(path: &Path, code: &[u8], p: &Project, names: &str) -> Result<Bundle> {
-    let mut g = frames(path, code, names, &p.build)?;
+// An object can have many call sites for the same callee, including sites
+// in different turns. Expand a caller/callee pair atomically: the reader
+// can still abstract the callee in every other frame equation.
+impl Graph {
+    fn expansion_plans(
+        &self,
+        source: &adder::graph::Parsed,
+        bundle: &Bundle,
+        settings: &Settings,
+        measured: bool,
+    ) -> Vec<String> {
+        let mut groups = BTreeMap::<_, (usize, u64)>::new();
+        let mut totals = vec![0u64; self.nodes.len()];
+        for e in &self.edges {
+            let hits = if measured { e.calls } else { e.floor };
+            totals[e.to] = totals[e.to].saturating_add(hits);
+            let group = groups.entry((e.from, e.to)).or_default();
+            group.0 += 1;
+            group.1 = group.1.saturating_add(hits);
+        }
+        let mut choices = vec![];
+        for ((from, to), (sites, hits)) in groups {
+            let caller = &self.nodes[from];
+            let f = &self.nodes[to];
+            let b = &source.bodies[f.id];
+            // Leave the entry and large, branching or stateful callees alone.
+            // Array frames pass a scratch cursor in addition to word inputs.
+            if from == 0
+                || f.inputs > 5
+                || f.outputs != 1
+                || b.graph.nodes.len() > 64
+                || b.graph.has_arrays()
+                || !b.graph.loops.is_empty()
+                || !b.anext.is_empty()
+                || !b.requires.is_empty()
+                || !b.ran.is_empty()
+                || b.stop.is_some()
+                || hits < 8 * sites as u64
+            {
+                continue;
+            }
+            // Two jumps, destinations and PUSH2s, plus argument/result moves.
+            // A wide leaf may lose literal sharing in the caller's narrower beam.
+            let saved = 24 + 3 * (f.inputs + f.outputs);
+            let bytes = sites * f.bytes().max(4 * b.graph.nodes.len());
+            let benefit = u128::from(hits) * saved as u128;
+            let score = benefit * 1024 / bytes.max(1) as u128;
+            choices.push((
+                std::cmp::Reverse(score),
+                std::cmp::Reverse(totals[to]),
+                &caller.name,
+                &f.name,
+                hits / sites as u64,
+                bytes,
+                sites * b.graph.nodes.len(),
+            ));
+        }
+        choices.sort_unstable();
+        let Some(peak) = choices.iter().map(|c| c.4).max() else {
+            return vec![];
+        };
+        let mut plans = vec![];
+        // First restrict duplication of large leaves, then allow more
+        // sites and more of the caller budget in a separate competition.
+        for (threshold, pair_limit, caller_limit) in [(peak / 3, 96, 144), (peak / 8, 192, 192)] {
+            let limit = settings.max_module_bytes.unwrap_or(CODE_LIMIT);
+            let mut room = vec![];
+            let mut owner = BTreeMap::new();
+            for m in std::iter::once(&bundle.main).chain(&bundle.satellites) {
+                for name in &m.functions {
+                    owner.insert(name, room.len());
+                }
+                room.push(limit.saturating_sub(m.bytes));
+            }
+            let mut added = BTreeMap::<_, usize>::new();
+            let mut left = 2048;
+            let mut selected = vec![];
+            for &(_, _, caller, callee, rate, bytes, nodes) in &choices {
+                let Some(&bin) = owner.get(caller) else {
+                    continue;
+                };
+                let count = added.entry(caller).or_default();
+                if rate < threshold
+                    || bytes > room[bin]
+                    || nodes > left
+                    || nodes > pair_limit
+                    || *count + nodes > caller_limit
+                {
+                    continue;
+                }
+                room[bin] -= bytes;
+                left -= nodes;
+                *count += nodes;
+                selected.push(format!("{callee}@{caller}"));
+            }
+            selected.sort();
+            let plan = selected.join(",");
+            if !plan.is_empty() && !plans.contains(&plan) {
+                plans.push(plan);
+            }
+        }
+        plans
+    }
+}
+
+pub(super) struct Partition {
+    pub bundle: Bundle,
+    pub price: u128,
+    pub plans: Vec<String>,
+}
+
+pub(super) fn partition(
+    path: &Path,
+    code: &[u8],
+    p: &Project,
+    module: &str,
+    plan_inline: bool,
+    runs: u64,
+) -> Result<Partition> {
+    let graph = crate::read_graph(&format!("{module}.graph"));
+    let names = fs::read_to_string(format!("{module}.frames"))?;
+    let mut g = frames(path, code, &names, &p.build, &graph)?;
+    if module == "Planned" {
+        // Allow expansion into the reserve of an already deployable cut.
+        g.limit = p.build.max_module_bytes.unwrap_or(CODE_LIMIT);
+    }
     let mut search = g.search()?;
     if !p.test.is_empty() {
         let pilot = g.link(code, &search.best[0].1)?;
@@ -1205,7 +1343,20 @@ pub(super) fn partition(path: &Path, code: &[u8], p: &Project, names: &str) -> R
     // pilot passed. Score only cuts that satisfy every manifest case.
     'cuts: for ((estimate, _), plan) in search.best {
         let mut bundle = g.link(code, &plan)?;
-        let mut gas = 0u128;
+        // With no samples, price the remaining frame transitions as well
+        // as the cut. Otherwise every legal expansion would tie at zero.
+        let mut gas = if p.test.is_empty() {
+            estimate
+                + g.edges
+                    .iter()
+                    .map(|e| {
+                        let f = &g.nodes[e.to];
+                        u128::from(e.floor) * (24 + 3 * (f.inputs + f.outputs)) as u128
+                    })
+                    .sum::<u128>()
+        } else {
+            0
+        };
         for case in &p.test {
             match bundle.run(case) {
                 Ok((out, _)) => gas += u128::from(out.gas),
@@ -1233,7 +1384,24 @@ pub(super) fn partition(path: &Path, code: &[u8], p: &Project, names: &str) -> R
             break;
         }
     }
-    Ok(winner.ok_or("no candidate partition")?.1)
+    let (gas, bundle) = winner.ok_or("no candidate partition")?;
+    let price = if p.test.is_empty() {
+        let bytes = bundle.main.bytes + bundle.satellites.iter().map(|m| m.bytes).sum::<usize>();
+        gas.saturating_mul(runs.into())
+            .saturating_add(200 * bytes as u128)
+    } else {
+        gas
+    };
+    let plans = if plan_inline && path.with_extension("low").exists() {
+        g.expansion_plans(&graph, &bundle, &p.build, !p.test.is_empty())
+    } else {
+        vec![]
+    };
+    Ok(Partition {
+        bundle,
+        price,
+        plans,
+    })
 }
 
 pub(super) fn clear(dir: &str, project: &str) -> Result<()> {
@@ -1259,7 +1427,7 @@ pub(super) fn clear(dir: &str, project: &str) -> Result<()> {
 }
 
 impl Bundle {
-    pub fn publish(&self, p: &Project, dir: &str) -> Result<Vec<u8>> {
+    pub fn publish(&self, p: &Project, dir: &str, module: &str) -> Result<Vec<u8>> {
         if (0..self.satellites.len()).any(|i| p.name.eq_ignore_ascii_case(&format!("sat_{i}"))) {
             return Err("project name conflicts with a generated satellite filename".into());
         }
@@ -1280,13 +1448,13 @@ impl Bundle {
             )?;
             fs::write(dst.with_extension("plan"), &m.plan)?;
         }
-        spans::save(&base, "Export", &p.entry, &self.main.code)?;
+        spans::save(&base, module, &p.entry, &self.main.code)?;
         if dir == "out" {
             let sol = base.with_extension("sol");
             if sol.exists() {
                 fs::remove_file(sol)?;
             }
-            p.artifacts(&self.main.code, &p.abi("Export")?)?;
+            p.artifacts(&self.main.code, &p.abi(module)?)?;
             self.script(&p.name)?;
         }
         fs::write(
@@ -1385,6 +1553,79 @@ impl Bundle {
         println!("  CREATE2 deployment execution gas {deploy}");
         Ok(())
     }
+    // A PC is meaningful only in the contract executing it. Attribute the
+    // dispatch prefix, Main's stubs and each shared frame separately.
+    pub fn profile_frames(&self, project: &str, trace: &evmrun::Profile) -> Result<()> {
+        let stubs: BTreeSet<_> = self
+            .satellites
+            .iter()
+            .flat_map(|m| &m.routes)
+            .filter(|r| r.stub.is_some())
+            .map(|r| r.id)
+            .collect();
+        for (i, m) in std::iter::once(&self.main)
+            .chain(&self.satellites)
+            .enumerate()
+        {
+            let (address, file) = if i == 0 {
+                (evmrun::TARGET, project.to_owned())
+            } else {
+                (
+                    create2_address(PROXY, &[0; 32], &init_code(&m.code)?),
+                    format!("sat_{}", i - 1),
+                )
+            };
+            let plan = fs::read_to_string(format!("out/{file}.plan"))?;
+            let mut names = m.functions.iter();
+            let mut rows = vec![(
+                0,
+                if i == 0 {
+                    names.next().ok_or("missing Main")?.clone()
+                } else {
+                    format!("{file} dispatcher")
+                },
+                0u64,
+                0u64,
+            )];
+            for line in plan.lines().filter_map(|l| l.strip_prefix("FN ")) {
+                let mut fields = line.split_whitespace();
+                let id: usize = fields.next().ok_or("missing FN id")?.parse()?;
+                let start: usize = fields.next().ok_or("missing FN entry")?.parse()?;
+                if start < rows.last().unwrap().0 || start >= m.bytes {
+                    return Err("invalid frame offset".into());
+                }
+                let name = if i == 0 && stubs.contains(&id) {
+                    format!("stub {id}")
+                } else {
+                    names.next().ok_or("missing frame name")?.clone()
+                };
+                rows.push((start, name, 0, 0));
+            }
+            if names.next().is_some() {
+                return Err("missing frame plan".into());
+            }
+            for (j, &(start, addr)) in trace.contracts.iter().enumerate() {
+                if addr != address {
+                    continue;
+                }
+                let end = trace
+                    .contracts
+                    .get(j + 1)
+                    .map_or(trace.steps.len(), |r| r.0);
+                for &(pc, _, gas) in &trace.steps[start..end] {
+                    let index = rows.partition_point(|r| r.0 <= pc) - 1;
+                    let row = &mut rows[index];
+                    row.2 += gas;
+                    row.3 += u64::from(pc == row.0);
+                }
+            }
+            for (_, name, gas, entries) in rows {
+                println!("  {file} · {name} · {entries} entries · {gas} exclusive gas");
+            }
+        }
+        Ok(())
+    }
+
     pub fn profile_calls(&self, trace: &evmrun::Profile) {
         for (i, m) in self.satellites.iter().enumerate() {
             let mut calls = 0;
@@ -1566,6 +1807,59 @@ mod tests {
             limit,
             cap,
         }
+    }
+
+    #[test]
+    fn placement_prices_sites_and_respects_module_and_proof_budgets() {
+        use adder::graph::FNode;
+        let mut src = adder::graph::parse("B\nWV 0\nwmul 0 0\nN 1\nW 4\nwcall 0 0 0\nO 1\n");
+        let mut g = star(500, 50);
+        g.nodes[1].id = 0;
+        for (e, (from, hits)) in g.edges.iter_mut().zip([(2, 50), (2, 30), (3, 0)]) {
+            e.to = 1;
+            e.from = from;
+            e.calls = hits;
+            e.floor = if from == 3 { 64 } else { 1 };
+        }
+        let bundle = Bundle {
+            main: Module {
+                functions: vec!["f2".into()],
+                bytes: 300,
+                ..Default::default()
+            },
+            satellites: vec![Module {
+                functions: vec!["f3".into()],
+                bytes: 400,
+                ..Default::default()
+            }],
+            monolithic_bytes: 650,
+            warnings: vec![],
+        };
+        let mut settings = Settings {
+            max_module_bytes: Some(500),
+            ..Default::default()
+        };
+        assert_eq!(g.expansion_plans(&src, &bundle, &settings, true), ["f1@f2"]);
+        assert_eq!(
+            g.expansion_plans(&src, &bundle, &settings, false),
+            ["f1@f3"]
+        );
+        settings.max_module_bytes = Some(499);
+        assert!(g.expansion_plans(&src, &bundle, &settings, true).is_empty());
+        settings.max_module_bytes = None;
+        g.nodes[1].inputs = 6;
+        assert!(g.expansion_plans(&src, &bundle, &settings, true).is_empty());
+        g.nodes[1].inputs = 2;
+        src.bodies[0].graph.nodes.push(FNode::AVar(0));
+        assert!(g.expansion_plans(&src, &bundle, &settings, true).is_empty());
+        g.edges.extend_from_within(0..2);
+        src.bodies[0].graph.nodes = vec![FNode::WVar(0); 49];
+        assert!(g.expansion_plans(&src, &bundle, &settings, true).is_empty());
+        assert!(Settings::default().auto_inline());
+        assert!(!toml::from_str::<Settings>("inline = \"never\"")
+            .unwrap()
+            .auto_inline());
+        assert!(toml::from_str::<Settings>("inline = \"sometimes\"").is_err());
     }
 
     #[test]

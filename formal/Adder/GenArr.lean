@@ -3584,7 +3584,8 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
         pure s!"  first{i} (fun r{i} σ{i} g{i} => {← held inner fs i})\n"
     let start := guardTest.toList.map fun (lt, _, _) => (lt, go, s!"g{i}")
     let turnTerm ← follow j innerT start { turn := some lv, back := some back, out := some out, round := some sideRound } turn taken nameT s!"t{i}"
-    let turnTerm := j.stepProof turnTerm
+    let turnTerm := if j.share && !j.remotes.isEmpty then s!"adder_turn% ({turnTerm})"
+                    else j.stepProof turnTerm
     -- After the loop: what its state ended as is the kernel's `loop`
     -- nodes, and what lay under it is as it was.
     let outNode (o : Out) : Option Nat := v.nodes.findIdx? (· == .loop b count init ainit o)
@@ -4608,6 +4609,10 @@ def structured (k : Kernel.Compiled) (t : Target) (codeHex factsText planText lo
       (term.replace "(by decide +kernel)" "(adder_step% (by decide +kernel))").replace
         "(by rw [List.length_map]; decide +kernel)" "(adder_step% (by rw [List.length_map]; decide +kernel))"
     else term
+  -- Above eight full module budgets a single continuation can dominate
+  -- kernel memory. Factor its loop proofs out while keeping small jobs cheap.
+  let large := term.utf8ByteSize > 8 * 65536 && term.contains "adder_turn% "
+  let term := if large then term else term.replace "adder_turn% " "adder_step% "
   let proofImports := if term.contains "Simplify.forward_to" || term.contains "adder_step%" || term.contains "sharedJoin " then ["Adder.StepProof"] else []
   let mut out := header t (["Adder.ArrLoop", "Adder.RefineArr"] ++ proofImports ++ (if written.checks.contains "WordCopy.startsSmall" then ["Adder.Carried"] else []) ++ (if written.checks.contains "PrefixHash.check" then ["Adder.PrefixHash"] else []) ++ (if written.checks.contains "Select.run" then ["Adder.Select"] else []) ++ (if j.heap || !remotes.isEmpty || written.checks.contains "WordCopy.entryOk" then ["Adder.HeapRegion"] else []) ++ (if written.checks.contains "Snapshot.run" then ["Adder.Snapshot"] else []) ++ (if j.hasCalls then ["Adder.Precompile"] else if j.hasSlices then ["Adder.Slice"] else if written.images.isEmpty then [] else ["Adder.Rom"])) ++ (rw?.map (·.defs)).getD "" ++ modulusDefs j.μ t.kernel ++ (← defs j codeHex splitProof (term.contains "litEntry_ok"))
   out := out ++ pins
@@ -4622,7 +4627,8 @@ def structured (k : Kernel.Compiled) (t : Target) (codeHex factsText planText lo
     out := out ++ s!"theorem run (cd : Call){bind} : Runs cd ctx.code (goal cd) := by\n"
     out := out ++ "  show Reaches cd ctx.code ⟨0, [], fun _ => 0⟩ (goal cd)\n"
     out := out ++ "  have h0 := zero_ok zero (astart_ok μ cd (sem cd) (env cd) lowNodes)\n"
-    out := out ++ s!"  exact (\n  {term})\n\n"
+    let wrapper := if large then "adder_run% " else ""
+    out := out ++ s!"  exact {wrapper}(\n  {term})\n\n"
   out := out ++ (← upperDefs j) ++ (← upper j sides)
   out := out ++ "/-! The nodes the upper check ran against are the kernel's. -/\n\n"
   out := out ++ s!"theorem nodes_same : {t.kernel}.nodes = srcNodes := by decide +kernel\n\n"
@@ -4706,6 +4712,8 @@ def writeModules (ns text : String) (limit : Nat) : IO Unit := do
       count := count + 1
       pieces := 0
       current := header ⟨"", [name],ns⟩ [] ++ options
+    -- Only the module containing the large proof needs the elaborators.
+    if decl.contains "adder_run% " then current := "import Adder.TurnProof\n" ++ current
     if decl.startsWith "theorem table" && decl.contains "pieceOk" then pieces := pieces + 1
     -- Each prefix can reduce the full graph, even in a short declaration.
     if decl.startsWith "theorem asks" && decl.contains "reqsRanOkA passed" then pieces := pieces + 2

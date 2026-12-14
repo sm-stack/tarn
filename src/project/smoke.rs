@@ -1485,3 +1485,85 @@ returns = [7]
         }
     }
 }
+
+#[test]
+#[ignore = "requires Lake and the pinned Lean toolchain"]
+fn automatic_frame_placement() {
+    let _guard = LAKE.lock().unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    fs::create_dir(dir.join("src")).unwrap();
+    let run = |source: &str, settings: &str, answer: u64| {
+        fs::write(dir.join("src/Main.lean"), source).unwrap();
+        fs::write(
+            dir.join("adder.toml"),
+            format!(
+                r#"name = "demo"
+entry = "demo"
+adder_path = "{}"
+[build]
+{settings}
+[[test]]
+name = "sample"
+selector = "01020304"
+args = [3,5,7,9]
+returns = [{answer}]
+"#,
+                env!("CARGO_MANIFEST_DIR")
+            ),
+        )
+        .unwrap();
+        adder(dir, &["build"], true);
+        let log = adder(dir, &["profile"], true);
+        let gas: u64 = log
+            .split_once("Total gas ")
+            .unwrap()
+            .1
+            .split_whitespace()
+            .next()
+            .unwrap()
+            .parse()
+            .unwrap();
+        let plan = fs::read_to_string(dir.join(".adder/out/demo.frames")).unwrap();
+        (gas, plan)
+    };
+    let hot = r#"import Adder.Prelude
+open Adder.Prelude
+
+@[plain_fn] def step (x y : Word) : Word := x * x + y
+
+def demo (cd : Call) : May (List Word) := do
+  let mut a := Array.replicate 9 0
+  a := a.set! 3 (cd 4)
+  for j in [0:(cd 36 &&& 31)] do
+    a := a.set! 3 (step a[3]! j)
+  return [a[3]!]
+"#;
+    let answer = 2046574268768245;
+    let (baseline, plan) = run(hot, "inline = \"never\"", answer);
+    assert!(plan.is_empty());
+    let (plain, _) = run(&hot.replace("@[plain_fn] ", ""), "", answer);
+    let (auto, plan) = run(hot, "", answer);
+    assert_eq!(plan, "step");
+    assert!(auto < baseline && auto <= plain);
+    assert!(adder(dir, &["verify"], true).contains("[propext, Quot.sound]"));
+
+    let repeated = r#"import Adder.Prelude
+open Adder.Prelude
+
+def step (x : Word) : Word :=
+  let y := (x * x + 123456789) % 65537
+  let z := (y * y + 987654321) % 65537
+  (z * z + 135792468) % 65537
+
+def demo (cd : Call) : May (List Word) := do
+  return [step (cd 4) + step (cd 36) + step (cd 68) + step (cd 100)]
+"#;
+    let (expanded, plan) = run(repeated, "", 79300);
+    assert!(plan.is_empty());
+    let (shared, plan) = run(repeated, "max_module_bytes = 120", 79300);
+    assert_eq!(plan, "+step");
+    assert!(expanded < shared);
+    assert!(adder(dir, &["verify"], true).contains("[propext, Quot.sound]"));
+    assert!(adder(dir, &["audit"], true).contains("kernel replay passed"));
+}

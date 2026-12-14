@@ -557,6 +557,14 @@ values at their last use. With no tests, nesting depth guides that choice.
 Set `ADDER_BUILD_TRACE=1` to see profile counts, the proposed inline plan
 and the size, price and elapsed time of each passing candidate.
 
+For projects without explicit frames, the optimizer can also share a
+repeated arithmetic helper defined in `src/Main.lean`. For split array
+projects it can inline a leaf in one caller while keeping it shared
+elsewhere. `adder profile` reports exclusive gas by linked frame, including
+dispatch and call stubs. Set `inline = "never"` under `[build]` to disable
+the alternative source placements. See the
+[placement model and Ziren measurements](design/auto-inlining-c6.md).
+
 Single-contract candidates must be nonempty and fit the EIP-170 limit of
 24,576 bytes. If none fits, Adder tries [partitioning](#build-and-deploy-a-bundle). When `Adder.toml` contains tests, Adder runs each eligible candidate
 in revm. A wrong result, unexpected revert or halt disqualifies that
@@ -655,13 +663,15 @@ These settings are optional. Put them in their own table in `Adder.toml`
 ```toml
 [build]
 split = "auto"
+inline = "auto"
 # max_module_bytes = 10500
 # max_proof_weight = 1200
 ```
 
 An explicit byte cap also triggers partitioning below the protocol limit.
-After a split, each module is limited to 22,500 bytes or your smaller
-cap. The proof budget counts decoded instructions in the
+The initial split targets 22,500 bytes or your smaller cap. Inlining
+trials may use the remaining space up to the explicit cap or the
+24,576-byte protocol limit. The proof budget counts decoded instructions in the
 assigned function bodies, including the entry. It excludes generated call
 stubs and dispatch. Use `split = "never"` to require one contract under
 EIP-170 and ignore the optional caps. The separate top-level

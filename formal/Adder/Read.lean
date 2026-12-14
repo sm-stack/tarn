@@ -185,17 +185,20 @@ register_option adder.scalarFrames : Bool := {
 
 /-- Optional placement plan for scalar frames. A name alone expands every
     call. A suffix @d expands only calls at loop nesting depth d and
-    deeper. The resulting graph still has to link to the original source. -/
+    deeper. A suffix @caller expands inside that array frame only.
+    The resulting graph still has to link to the original source. -/
 register_option adder.inlineFrames : String := {
   defValue := ""
-  descr := "comma-separated scalar frame names, optionally qualified by @minimumLoopDepth"
+  descr := "comma-separated scalar frame names, optionally qualified by @minimumLoopDepth or @caller"
 }
 
-private def expandAt (opts : Options) (c : Name) (depth : Option Nat) : Bool :=
+private def expandAt (opts : Options) (c : Name) (depth : Option Nat) (caller : Name := .anonymous) : Bool :=
   adder.scalarFrames.get opts && ((adder.inlineFrames.get opts).splitOn ",").any fun entry =>
     match entry.splitOn "@" with
     | [n] => n == c.toString
-    | [n,d] => n == c.toString && d.toNat?.any fun minDepth => depth.all (minDepth ≤ ·)
+    | [n,d] => n == c.toString && (match d.toNat? with
+      | some minDepth => depth.all (minDepth ≤ ·)
+      | none => !caller.isAnonymous && d == caller.toString)
     | _ => false
 
 /-- One step of a body. -/
@@ -401,6 +404,8 @@ structure Reading where
   literals : Std.HashMap MVarId (List Nat) := {}
   /-- The turn being read reads its `for`'s `i`. -/
   indexed : Bool := false
+  /-- Enclosing kept array frame, including its nested loop bodies. -/
+  caller : Name := .anonymous
   /-- The functions kept, of a function that keeps arrays, in the order
       their bodies were read: the name, the kinds of its parameters and
       of its results, and its body, an `Ap`. -/
@@ -875,7 +880,7 @@ partial def head (env : Array Expr) (e : Expr) : ReadM Expr := do
       let args := args.map (·.instantiateRev env)
       if args.all (!·.hasExprMVar) then return mkAppN fn args
       -- A function kept as one, of a function that keeps arrays: a call.
-      let shared := plainFn.hasTag (← getEnv) name && !inlineHelper (← getEnv) name && !(expandAt (← getOptions) name (some (← get).level))
+      let shared := plainFn.hasTag (← getEnv) name && !inlineHelper (← getEnv) name && !(expandAt (← getOptions) name (some (← get).level) (← get).caller)
       if (← get).arr && shared then
         if let some v ← acall name us args then return v
       -- A function kept as one: a call, unless every function is written out.
@@ -1819,7 +1824,7 @@ partial def acall (name : Name) (us : List Level) (args : Array Expr) : ReadM (O
     | some f => pure f
     | none =>
       let outer ← get
-      set { outer with inputs := #[], items := #[], depth := pks.size, level := 0, side := false, carried := #[], acarried := #[],
+      set { outer with caller := name, inputs := #[], items := #[], depth := pks.size, level := 0, side := false, carried := #[], acarried := #[],
                        chosen := #[], stops := none, counts := none, exits := false, indexed := false, live := #[], tables := #[] }
       let mut params := #[]
       let mut j := 0
@@ -3829,7 +3834,7 @@ private partial def exposeHelpers (env : Environment) (cs : Array Name) (e : Exp
     _root_.guard (v.getUsedConstants.any cs.contains)
     some v
 
-elab "frame_body " n:ident " : " t:term : command => do
+elab "frame_body " n:ident caller:str " : " t:term : command => do
   let (type, value) ← liftTermElabM do
     let type ← instantiateMVars (← elabType t)
     forallTelescope type fun ys eq => do
@@ -3838,6 +3843,10 @@ elab "frame_body " n:ident " : " t:term : command => do
       let (f,cs) ← expandSources (if top then lhs.getArg! 2 else mkApp lhs.getAppFn (lhs.getArg! 0))
       let l := if top then mkAppN lhs.getAppFn (lhs.getAppArgs.set! 2 f)
                else mkAppN f (lhs.getAppArgs.extract 1 lhs.getAppNumArgs)
+      -- Leave selected leaves concrete on both sides of this equation.
+      -- Their other callers may still use the shared source table entry.
+      let opts ← getOptions
+      let cs := cs.filter fun c => !expandAt opts c none caller.getString.toName
       let r := exposeHelpers (← getEnv) cs rhs
       let params := cs.map fun c => (c,fun _ => return (← getConstInfo c).type)
       withLocalDeclsD params fun xs => do
@@ -4042,7 +4051,7 @@ def declareArr (name : Name) (say : Option (Name × Name) := none) (as : Option 
           let check := part (Name.mkSimple s!"bodyEq{i}")
           let mut packed ← `(([] : List Nat))
           for arg in words.reverse do packed ← `(($arg :: $packed))
-          elabCommand (← `(frame_body $check : ∀ ($cd : Adder.Call) $[($words : Nat)]* ($arrays : List (Array Nat)),
+          elabCommand (← `(frame_body $check $(quote c.toString) : ∀ ($cd : Adder.Call) $[($words : Nat)]* ($arrays : List (Array Nat)),
               $next $index $result $packed $arrays = $acc))
           if (← get).messages.hasErrors then return
           let mut norm ← `(([] : List Nat))
@@ -4104,7 +4113,7 @@ def declareArr (name : Name) (say : Option (Name × Name) := none) (as : Option 
     theorem $checked : Adder.Ap.checked $fns $body = true := by decide +kernel))
   if adder.closedFrames.get (← getOptions) then
     elabCommand (← `(set_option maxRecDepth 1000000 in
-      set_option maxHeartbeats 5000000 in frame_body $link : ∀ $cd : Adder.Call,
+      set_option maxHeartbeats 5000000 in frame_body $link "" : ∀ $cd : Adder.Call,
         Adder.Ap.run $m $cd $impl $raw Adder.Trie.nil Adder.Trie.nil 0 (List Nat)
           (fun vals c _ => Except.ok (Adder.wds $m $cd vals c 0)) = $value))
   else

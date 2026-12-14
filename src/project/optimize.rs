@@ -17,6 +17,8 @@ const SEARCH: &[&str] = &[
 // Relocatable units need a free stack window for their continuation,
 // scratch cursor and deep copies at joins.
 const BOUNDED_OBJECTS: &str = "--beam 2 --moves 3 --swap 6 --simplify 0 --land 0 --again 0 --hot 0 --turn-jumps 1 --bounded-joins 1 --places 13 --deep-operands 1 --shapes 0 --objects 1";
+// Expanded loop bodies expose repeated literals and address arithmetic.
+const INLINE_OBJECTS: &str = "--pin 1 --immediate-offsets 1 --fuse-count 1 --align-turns 1";
 const CASCADE: &str = "--hot 1 --cascade 1";
 // Large structured kernels can spend most of the build trying the same
 // loop order for each individual optimization. Group those trials when
@@ -188,12 +190,68 @@ fn winner(
 }
 
 impl Project {
+    // All candidates share the same source. Each new export may renumber
+    // bodies and loops, so preserve the complete winning object and plan.
+    fn choose_partition(
+        &self,
+        mut best: split::Partition,
+        mut path: PathBuf,
+        tmp: &Path,
+        runs: u64,
+        dir: &str,
+    ) -> Result<Vec<u8>> {
+        let mut placement = String::new();
+        for (index, plan) in std::mem::take(&mut best.plans).into_iter().enumerate() {
+            println!("  Inline trial · {plan}");
+            let trial = || -> Result<_> {
+                let module = self.export(&plan)?;
+                let out = tmp.join(format!("inline-{index}"));
+                let mut cmd = Command::new(env::current_exe()?);
+                cmd.args(["__candidate", &format!("{module}.graph")])
+                    .arg(&out)
+                    .args([
+                        "--runs",
+                        &runs.to_string(),
+                        "--turns",
+                        &MODEL_TURNS.to_string(),
+                    ])
+                    .args(BOUNDED_OBJECTS.split_whitespace())
+                    .args(INLINE_OBJECTS.split_whitespace());
+                run_command(&mut cmd)?;
+                let path = out.join("code");
+                let objects = fs::read(path.with_extension("obj"))?;
+                let candidate = split::partition(&path, &objects, self, module, false, runs)?;
+                Ok((candidate, path))
+            };
+            match trial() {
+                Ok((candidate, file)) if candidate.price < best.price => {
+                    best = candidate;
+                    path = file;
+                    placement = plan;
+                }
+                Ok(_) => {}
+                Err(e) => eprintln!("  Skipping inline trial · {e}"),
+            }
+        }
+        let module = if placement.is_empty() {
+            "Export"
+        } else {
+            self.export(&placement)?
+        };
+        if !placement.is_empty() {
+            println!("  Selected inlining · {placement}");
+        }
+        Candidate::publish_plan(&path, dir, &self.name, &placement)?;
+        best.bundle.publish(self, dir, module)
+    }
+
     pub(super) fn build(&self, fast: bool, runs: u64, dir: &str) -> Result<Vec<u8>> {
         let start = std::time::Instant::now();
         self.export("")?;
         let mut forms = vec![("Export", String::new())];
         let names = fs::read_to_string("Export.frames")?;
         let trace = env::var_os("ADDER_BUILD_TRACE").is_some();
+        let auto_inline = !fast && self.build.auto_inline();
 
         // Low-level compilation may exit on a layout failure. Run each
         // search independently and retain the complete winning proof input.
@@ -217,10 +275,9 @@ impl Project {
             if run_command(&mut cmd).is_ok() && path.with_extension("obj").exists() {
                 let objects = fs::read(path.with_extension("obj"))?;
                 if self.build.exceeds(&path, &objects)? {
-                    match split::partition(&path, &objects, self, &names) {
+                    match split::partition(&path, &objects, self, "Export", auto_inline, runs) {
                         Ok(bundle) => {
-                            Candidate::publish_plan(&path, dir, &self.name, "")?;
-                            return bundle.publish(self, dir);
+                            return self.choose_partition(bundle, path, tmp.path(), runs, dir);
                         }
                         Err(e) => eprintln!("  Bounded partition rejected · {e}"),
                     }
@@ -265,7 +322,10 @@ impl Project {
             let mut sample = None;
             // Reuse the cheapest measured P1 settings for this form. Test
             // edits independently so that a costly layout cannot displace it.
-            let scalar = loops.is_empty() && !graph.graph.has_arrays() && names.is_empty();
+            let scalar = loops.is_empty()
+                && !graph.graph.has_arrays()
+                && names.is_empty()
+                && module == "Export";
             let mut seed = (u128::MAX, usize::MAX, COMBINED[2]);
             let mut group = (u128::MAX, usize::MAX, 0);
             let mut motion = u128::MAX;
@@ -488,23 +548,39 @@ impl Project {
                     failure = String::from_utf8_lossy(&log).into_owned();
                 }
             }
-            if module == "Export" && !fast && !names.is_empty() {
+            if module == "Export" && auto_inline {
+                // The expanded form competes first. With no explicit frames,
+                // try sharing repeated local arithmetic in a second export.
                 let budget = INLINE_LIMIT.saturating_sub(baseline.unwrap_or(INLINE_LIMIT));
-                let plan = crate::frame_plan::guided(
-                    &graph,
-                    &names.split_whitespace().collect::<Vec<_>>(),
-                    budget,
-                    MODEL_TURNS,
-                    sample.as_ref().filter(|_| measured).map(|s| &s.calls),
-                    sample.as_ref().map_or(&[], |s| s.cascade.as_slice()),
-                );
+                let plan = if names.is_empty() {
+                    crate::frame_plan::outline(&fs::read_to_string("Export.source")?)
+                } else {
+                    let mut frames: Vec<_> = names.split_whitespace().collect();
+                    if graph.graph.has_arrays() {
+                        frames = split::array_names(&graph, &frames);
+                    }
+                    crate::frame_plan::guided(
+                        &graph,
+                        &frames,
+                        budget,
+                        MODEL_TURNS,
+                        sample.as_ref().filter(|_| measured).map(|s| &s.calls),
+                        sample.as_ref().map_or(&[], |s| s.cascade.as_slice()),
+                    )
+                };
                 if !plan.is_empty() {
                     if trace {
                         eprintln!("Frame budget {budget} B · {plan}");
                     }
                     match self.export(&plan) {
-                        Ok(module) => forms.push((module, plan)),
-                        Err(e) => eprintln!("Skipping frame expansion: {e}"),
+                        Ok(module) => {
+                            if !plan.starts_with('+')
+                                || !fs::read_to_string("Planned.frames")?.is_empty()
+                            {
+                                forms.push((module, plan));
+                            }
+                        }
+                        Err(e) => eprintln!("Skipping frame placement: {e}"),
                     }
                 }
             }
@@ -543,9 +619,9 @@ impl Project {
                 let Some(mut candidate) = candidate else {
                     let path = emit(true)?;
                     let objects = fs::read(path.with_extension("obj"))?;
-                    let bundle = split::partition(&path, &objects, self, &names)?;
-                    Candidate::publish_plan(&path, dir, &self.name, "")?;
-                    return bundle.publish(self, dir);
+                    let bundle =
+                        split::partition(&path, &objects, self, "Export", auto_inline, runs)?;
+                    return self.choose_partition(bundle, path, tmp.path(), runs, dir);
                 };
                 // Disabling inlining can itself bring the frame layout under budget.
                 if measured {

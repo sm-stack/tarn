@@ -273,6 +273,14 @@ roots = {roots}
             .replace("@OFFSET@", &offset.to_string())
             .replace("@ENTRY@", &self.entry)
             .replace("@MODULE@", module)
+            .replace(
+                "@OUTLINE@",
+                if plan.starts_with('+') {
+                    include_str!("project/Outline.lean")
+                } else {
+                    ""
+                },
+            )
             .replace("@PLAN@", &serde_json::to_string(plan)?)
             .replace("@MAIN@", &main);
         let file = format!("{module}.lean");

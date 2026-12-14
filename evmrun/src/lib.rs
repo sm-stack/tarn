@@ -68,6 +68,8 @@ pub struct Profile {
     pub steps: Vec<(usize, u8, u64)>,
     /// The length of memory after each of them, in bytes.
     pub memory: Vec<usize>,
+    /// Step index and address at each change of executing contract.
+    pub contracts: Vec<(usize, Address)>,
     /// Per-contract branch counts. PCs overlap between nested calls.
     pub jumps: BTreeMap<(Address, usize), JumpProfile>,
     /// Net gas and completed calls per STATICCALL site, excluding child steps.
@@ -89,6 +91,16 @@ impl<CTX> Inspector<CTX, EthInterpreter> for Tracer {
         // At the caller's continuation, exclude separately traced child
         // steps from the balance delta. Precompiles have no child steps.
         let caller = interp.input.target_address;
+        if self
+            .profile
+            .contracts
+            .last()
+            .is_none_or(|&(_, addr)| addr != caller)
+        {
+            self.profile
+                .contracts
+                .push((self.profile.steps.len(), caller));
+        }
         let pc = interp.bytecode.pc();
         if let Some(&(target, resume, index, before)) = self.forwarded.last() {
             if target == caller && pc == resume {
@@ -341,6 +353,14 @@ mod tests {
         let mut world = World::new(&from_hex("5f5f5f5f610b0b5afa00"));
         world.deploy(address!("0x0000000000000000000000000000000000000b0b"), &from_hex(RETURN_42));
         let (out, trace) = world.profile(&[]);
+        assert_eq!(
+            trace.contracts,
+            [
+                (0, TARGET),
+                (7, address!("0x0000000000000000000000000000000000000b0b")),
+                (7 + 6, TARGET)
+            ]
+        );
         assert_eq!(trace.ops["STATICCALL"], (2600, 1));
         assert_eq!(out.gas, trace.steps.iter().map(|s| s.2).sum::<u64>());
     }
