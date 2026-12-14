@@ -1992,7 +1992,7 @@ fn run_with(ops: &[Op], mut beam: Vec<State>, need: &mut Vec<u32>, p: u32, opt: 
         // Only retry a failed beam. Evict non-operands until even the
         // deepest input can be copied after the other operands are pushed.
         // The ordinary slot allocator and segment reloads own these spills.
-        if best.is_empty() && opt.deep_operands && opt.places > 0 && (1..=8).contains(&op.req.len()) {
+        if best.is_empty() && opt.deep_operands && opt.places > 0 && (1..=16).contains(&op.req.len()) {
             let room = Options { places: opt.places.min(17 - op.req.len()), ..*opt };
             let next = |v: u32| reads.get(&v).and_then(|at| at.iter().copied().find(|&at| at > i)).unwrap_or(usize::MAX);
             for from in &beam {
@@ -2389,6 +2389,25 @@ mod tests {
     /// An operation that reads `req`, the deepest first, and leaves nothing.
     fn reads(req: Vec<u32>, imms: Vec<U256>) -> Op {
         Op { req, imms, commutes: false, result: None, tail: Vec::new(), gas: 0, wit: None, places: Vec::new(), more: Vec::new(), call: None }
+    }
+
+    #[test]
+    fn wide_entry_can_evict_non_operands_when_copies_bury_a_live_value() {
+        let mut args: Vec<_> = (0..9).map(|i| IMM | i).collect();
+        args.push(0);
+        let op = reads(args, (1..=9).map(U256::from).collect());
+        let start = State { stack: (0..13).collect(), cost: 0, code: None, mem: vec![], top: 0 };
+        let mut need = vec![1; 13];
+        need[0] += 1;
+        let opt = Options { places: 32, deep_operands: true, max_moves: 1, max_swap: 1, ..Options::default() };
+        let states = run_with(&[op], vec![start.clone()], &mut need, 13, &opt, false).unwrap();
+        for state in states {
+            assert_eq!(state.top, 6);
+            let mut live = state.stack;
+            live.extend(state.mem.iter().map(|&(v, _)| v));
+            live.sort_unstable();
+            assert_eq!(live, start.stack);
+        }
     }
 
     #[test]

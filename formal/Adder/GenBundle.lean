@@ -62,6 +62,9 @@ def satText (k : Src) (kernel ir facts code plan : String) (m : ModulePlan) :
 def arraySat (given : Kernel.Compiled) (kernel facts low code plan : String) (lo : Nat)
     (m : ModulePlan) : Except String String := do
   let (j,_) ← GenArr.jobOf given code facts (s!"REGIONS {lo}\nEND 0 :\n" ++ plan) low
+  -- Discharge postponed obligations at each step, as in the split Main
+  -- proof. Otherwise each enclosing continuation revisits the whole tail.
+  let j := { j with share := true }
   let job : GenM String := do
     let mut out := ""
     for (f,target,_) in m.routes do
@@ -75,7 +78,7 @@ def arraySat (given : Kernel.Compiled) (kernel facts low code plan : String) (lo
         let ret := fun (_ : GenArr.View) (_ : GenArr.Facts) (s : CState) (n h : String) => do
           let .addr i :: .len x :: [] := s.tags | throw s!"bad array output {state s}"
           let some t := Rom.trace v.c Dense.arrayReturn s.pc | throw "invalid array return"
-          pure <| s!"Dense.finishArray (s := {n}) (j := {i}) (a := {x}) (lo := {lo}) (y := {y}) (t := {t}) {v.ok}" ++
+          pure <| s!"Dense.finishArray (E := WordCopy.layoutOf {h}) (s := {n}) (j := {i}) (a := {x}) (lo := {lo}) (y := {y}) (t := {t}) {v.ok}" ++
             String.join (List.replicate 5 " (by decide +kernel)") ++ s!" {h}"
         let term ← GenArr.follow j v [] {ret := some ret} fn.plan first name "h"
         let result := s!"Dense.mapped μ lowBodies {f} lowBody{f} {y} cd"
@@ -102,9 +105,11 @@ def arraySat (given : Kernel.Compiled) (kernel facts low code plan : String) (lo
         String.join (List.replicate 4 " (by decide +kernel)") ++ s!" fun _ (h : AState μ cd _ _ _ {name} _) =>\n  {proof}\n\n"
     return out
   let (hits,w) ← job.run {}
-  let out := header ⟨kernel,["Export","Adder.SatelliteArray","Adder.GenArr"],m.ns⟩ [] ++
+  let imports := if w.checks.contains "PureCall." then ["Adder.Precompile"] else []
+  let out := header ⟨kernel,["Export","Adder.SatelliteArray","Adder.StepProof"],m.ns⟩ imports ++
     modulusDefs j.μ kernel ++ (← GenArr.defs j code true) ++
-    "theorem nonempty : code.isEmpty = false := by decide +kernel\n\n" ++ w.defs ++ w.checks ++ hits
+    "theorem nonempty : code.isEmpty = false := by decide +kernel\n\n" ++ w.defs ++ w.checks ++
+    hits.replace "(by decide +kernel)" "(adder_step% (by decide +kernel))"
   dispatch m j.fns out fun fn _ => do
     let f := fn.number
     let (_,B) ← j.inside f

@@ -19,8 +19,10 @@ theorem readAt (m : Nat → Nat) (base n i : Nat) (h : i < n) :
 
 def count (cd : Call) := cd 32 % 2^32
 def payload (cd : Call) := readWords cd.data 64 (count cd)
+-- Use the same recurrence as the scratch allocator, so adjacency also
+-- holds by reduction under nested function and loop environments.
 def regionEnv (lo n : Nat) : Env :=
-  { word := fun _ => 0, arr := fun _ => [], base := fun i => lo + 32*n*i, cap := fun _ => n }
+  { word := fun _ => 0, arr := fun _ => [], base := layBase lo (fun _ => n), cap := fun _ => n }
 
 def mapped (μ : Nat) (bs : List Body) (f : Nat) (g : List Node) (y : Nat) (cd : Call) :=
   aden μ cd (loopsBelow μ cd bs f) (callEnv ⟨[],[payload cd]⟩) g y
@@ -49,11 +51,9 @@ theorem arrayFrame (hc : CtxOk g c) {bs f y lo a e pc j r}
   have hn : n < 2^32 := Nat.mod_lt _ (by decide)
   have big : 2^64 < W := by decide
   have fit : Fit env 0 lo := by
-    refine ⟨hl.1,by simp [env,withRegs,regionEnv],?_,by decide,hn,?_⟩
-    · intro i
-      simp only [env,withRegs,regionEnv,Nat.mul_succ,Nat.add_assoc]
-    · change lo + 32*n*0 + 32*n < 2^64 * (0+1)
-      omega
+    refine ⟨hl.1,rfl,(fun _ => rfl),by decide,hn,?_⟩
+    change lo + 32*n < 2^64 * (0+1)
+    omega
   have hlen : (payload cd).length = n := (readProps cd.data n 64).1
   have val : aden μ cd L env g a = payload cd := aden_avar _ _ _ _ _ (ctx_node hc var)
   have read : readWords m lo n = payload cd := by
@@ -95,7 +95,7 @@ theorem arrayFrame (hc : CtxOk g c) {bs f y lo a e pc j r}
   apply body
   refine ⟨⟨rfl,⟨rfl,⟨fit.base0.symm,by omega⟩,⟨?_,by omega⟩,⟨?_,by omega⟩,trivial⟩,hw⟩,hr⟩
   · exact (val ▸ hlen : (aden μ cd L env g a).length = n).symm
-  · simp [n,withRegs,regionEnv]
+  · rfl
 
 def arrayReturn : List Instr := [.jumpdest,.swap 1,.push 32,.mul,.swap 1]
 

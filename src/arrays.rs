@@ -942,6 +942,10 @@ pub(crate) fn flatten_with(graph: &FGraph, bodies: &[Body], requires: &[(u32, Ve
         || graph.nodes.iter().any(|node| matches!(*node, FNode::ANew(_, v) if graph.nodes[v as usize] != FNode::Num(U256::ZERO)));
     let remote: std::collections::BTreeSet<_> = std::iter::once(graph).chain(bodies.iter().map(|b| &b.graph))
         .flat_map(|g| &g.loops).filter(|l| options.satellites && l.count.is_none()).map(|l| l.body as usize).collect();
+    // A word function or a transform that updates its input cannot return a
+    // pointer to its private allocations. Reclaim that scratch on return
+    // so its ABI is the same as a transform with no nested allocations.
+    let scoped = |i: usize| remote.contains(&i) && uses[i].roots.iter().all(Option::is_some);
     let mut needs: Vec<bool> = Vec::new();
     for b in bodies {
         needs.push(remote.contains(&needs.len()) || uses[needs.len()].heap || b.graph.nodes.iter().any(|x| matches!(x, FNode::HashData(..) | FNode::Pre(..) | FNode::HashArr(_, _, _, 1..=31)))
@@ -1353,11 +1357,23 @@ pub(crate) fn flatten_with(graph: &FGraph, bodies: &[Body], requires: &[(u32, Ve
                         if needs[spec.body as usize] {
                             let here = u.scratch(&mut scratch)?;
                             tail.push(here);
-                            if inner.heap {
+                            if inner.heap && !scoped(spec.body as usize) {
                                 if spec.count.is_some() { tail.push(here); }
                                 let inside = &bodies[spec.body as usize];
                                 let out = inside.next.len() + 2 * inside.anext.len();
                                 scratch = Some(u.word(FNode::WLoop(u.loops[&l], out as u32)));
+                            }
+                        }
+                        // A non-heap function returns a length per array parameter,
+                        // even for borrowed arrays with no source-level result.
+                        // Name those extra stack slots so lowering can discard them.
+                        if spec.count.is_none() && !inner.heap {
+                            let inside = &bodies[spec.body as usize];
+                            let base = (inside.next.len() + inside.anext.len()) as u32;
+                            for k in 0..spec.ainit.len() as u32 {
+                                if !inner.roots.contains(&Some(k)) {
+                                    u.word(FNode::WLoop(u.loops[&l], base + k));
+                                }
                             }
                         }
                         let fixed = spec.ainit.iter().map(|&a| u.location(a)).collect();
@@ -1448,7 +1464,7 @@ pub(crate) fn flatten_with(graph: &FGraph, bodies: &[Body], requires: &[(u32, Ve
                     end = u.pack(body, words, arrays, dst, end, &mut next)?;
                 }
                 next.extend(body.anext.iter().map(|&a| u.len[a as usize]));
-                next.push(end);
+                if !call || !scoped(unit - 1) { next.push(end); }
                 next.extend(floor);
             } else {
                 let given: Vec<u32> = (0..arrays + extras).map(|k| u.word(FNode::WVar(words as u32 + k))).collect();
@@ -1533,6 +1549,16 @@ mod tests {
     }
 
     #[test]
+    fn scalar_call_borrowing_an_array_names_the_hidden_length() {
+        let f = flat("B\nAV 0\nU 0\naget 0 1\nN 2 1\nU 2\nU 0\nanew 0 1\nxcall 0 w 0 | 2\nxcall 0 w 1 | 2\nO 3\n").unwrap();
+        let low = crate::lower::lower_structured(&f.graph, &[f.to[3]], &f.bodies, &[]);
+        assert_eq!(low.loops[0].body.outputs.len(), 3);
+        for j in 0..3 {
+            assert!(low.ops.contains(&crate::lower::LOp::LoopOut(0, j)));
+        }
+    }
+
+    #[test]
     fn both_projections_of_one_heap_call_use_one_cursor() {
         let f = flat("B\nAV 0\nAV 1\nAN 1 0\nN\nW 4\nU 0\nU 2\nanew 1 1\nanew 2 1\nXL 0 0 a 0 | 3 4\nXL 0 0 a 1 | 3 4\nalen 5\nalen 6\npre 4 1 0 7\npre 4 0 0 7\nO 7 8 9 10\n").unwrap();
         let calls: Vec<_> = f.graph.nodes.iter().filter_map(|op| match op {
@@ -1541,6 +1567,21 @@ mod tests {
         }).collect();
         assert_eq!(calls.len(), 2);
         assert_eq!(calls[0], calls[1]);
+    }
+
+    #[test]
+    fn only_local_array_storage_is_released_on_satellite_return() {
+        let lower = |text| {
+            let p = parse(text);
+            flatten_with(&p.graph, &p.bodies, &p.requires, Options {
+                stops: true, simplify: false, satellites: true, split_reads: true,
+                word_bounds: false, stride_bounds: false, forward: false, hot: false,
+            }).unwrap()
+        };
+        let local = lower("B\nWV 0\nU 0\nanew 0 1\naget 2 1\nN 3\nU 5\nxcall 0 w 0 0 |\nO 1\n");
+        let escaping = lower("B\nWV 0\nU 0\nanew 0 1\nAN 2\nN\nU 5\nxcall 0 a 0 0 |\nalen 1\nO 2\n");
+        assert_eq!(local.bodies[0].next.len(), 1); // word
+        assert_eq!(escaping.bodies[0].next.len(), 3); // base, length, cursor
     }
 
     #[test]

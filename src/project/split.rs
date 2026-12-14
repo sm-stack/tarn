@@ -24,6 +24,9 @@ pub(super) struct Settings {
 }
 
 impl Settings {
+    pub fn can_split(&self) -> bool {
+        self.split == Mode::Auto
+    }
     pub fn validate(&self) -> Result<()> {
         if self
             .max_module_bytes
@@ -561,6 +564,24 @@ impl Graph {
 }
 
 type Relocations = (usize, Vec<usize>, Vec<(usize, usize)>, Vec<(usize, usize)>);
+// Array frame names enumerate definitions. The graph also numbers
+// counted loop bodies, which have no entry in that list.
+fn array_names<'a>(graph: &adder::graph::Parsed, names: &[&'a str]) -> Vec<&'a str> {
+    let calls: BTreeSet<_> = std::iter::once(&graph.graph)
+        .chain(graph.bodies.iter().map(|b| &b.graph))
+        .flat_map(|g| &g.loops)
+        .filter(|lp| lp.count.is_none())
+        .map(|lp| lp.body as usize)
+        .collect();
+    let mut aligned = vec!["-"; graph.bodies.len()];
+    if calls.len() == names.len() {
+        for (i, name) in calls.into_iter().zip(names) {
+            aligned[i] = name;
+        }
+    }
+    aligned
+}
+
 fn frames(path: &Path, code: &[u8], names: &str, settings: &Settings) -> Result<Graph> {
     let no_cut = || {
         format!("atomic entry or array-state component ({} B) has no eligible FN cut; EIP-170 limit {CODE_LIMIT} B",code.len())
@@ -584,6 +605,7 @@ fn frames(path: &Path, code: &[u8], names: &str, settings: &Settings) -> Result<
             .collect()
     };
     let names: Vec<_> = names.split_whitespace().collect();
+    let names = if arrays { array_names(&graph, &names) } else { names };
     let mut nodes = vec![Frame {
         name: "Main".into(),
         ..Frame::default()
@@ -1179,11 +1201,19 @@ pub(super) fn partition(path: &Path, code: &[u8], p: &Project, names: &str) -> R
         );
     }
     let mut winner = None;
-    for ((estimate, _), plan) in search.best {
+    // A more expensive cut can run out of forwarded gas even when the
+    // pilot passed. Score only cuts that satisfy every manifest case.
+    'cuts: for ((estimate, _), plan) in search.best {
         let mut bundle = g.link(code, &plan)?;
         let mut gas = 0u128;
         for case in &p.test {
-            gas += u128::from(bundle.run(case)?.0.gas);
+            match bundle.run(case) {
+                Ok((out, _)) => gas += u128::from(out.gas),
+                Err(e) => {
+                    eprintln!("  Cut estimate {estimate} rejected · {e}");
+                    continue 'cuts;
+                }
+            }
         }
         if !p.test.is_empty() {
             println!("  Cut estimate {estimate} · revm {gas} gas");
@@ -1500,6 +1530,12 @@ impl Project {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn array_frame_names_skip_counted_bodies() {
+        let graph = adder::graph::parse("B\nWV 0\nN 0\nB\nAV 0\nU 0\naget 0 1\nN 2 1\nU 2\nU 0\nanew 0 1\nxcall 1 w 0 | 2\nO 3\n");
+        assert_eq!(array_names(&graph, &["read"]), ["-", "read"]);
+    }
 
     fn star(limit: usize, cap: usize) -> Graph {
         Graph {

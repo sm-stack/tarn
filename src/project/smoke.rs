@@ -589,6 +589,149 @@ def verify (cd : Call) (pk msg sig : BytesSlice) : May Word := do
     }
 }
 
+// A closed function declared after a calldata reader moves before it.
+// Keep both results, then read the caller's array after the nested loop.
+#[test]
+#[ignore = "requires Lake and the pinned Lean toolchain"]
+fn borrowed_array_results() {
+    let _guard = LAKE.lock().unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    fs::create_dir(dir.join("src")).unwrap();
+    fs::write(
+        dir.join("src/Main.lean"),
+        r#"import Adder.Prelude
+open Adder Adder.Prelude
+set_option adder.closedFrames true
+
+@[plain_fn] def localWord (cd : Call) : Word := cd 4 + 1
+
+@[plain_fn] def sumPair (p : Array Nat) (n : Word) : May (Nat × Nat) := do
+  let mut x := 0
+  for i in [0:(n &&& 3)] do
+    x := x + p[i]!
+  return (x,p[1]!)
+
+def check (cd : Call) : May (List Nat) := do
+  let a := localWord cd
+  let n := 4
+  let mut p := zeros n
+  for i in [0:(cd 36 &&& 3)] do
+    p[i] := a + 2*i
+  let (x,y) ← sumPair p (cd 36)
+  let table : Array Nat := #[5,11,21,27,33,42,88,127]
+  return [x,y,p[0]!,table[cd 4]!,table[cd 36]!]
+"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("adder.toml"),
+        format!(
+            r#"name = "check"
+entry = "check"
+adder_path = "{}"
+[[test]]
+name = "borrow"
+selector = "01020304"
+args = [4,2]
+returns = [12,7,5,33,21]
+"#,
+            env!("CARGO_MANIFEST_DIR")
+        ),
+    )
+    .unwrap();
+    adder(dir, &["build", "--fast"], true);
+    adder(dir, &["profile"], true);
+    let frames = fs::read_to_string(dir.join(".adder/Export.frames")).unwrap();
+    assert_eq!(frames, "sumPair.counted\nlocalWord");
+    assert!(adder(dir, &["verify"], true).contains("[propext, Quot.sound]"));
+
+    // Relocation can give two reads of the same graph node distinct ROM
+    // offsets. Duplicate the image and repoint just the first PUSH2.
+    let path = dir.join(".adder/out/check.hex");
+    let hex = fs::read_to_string(&path).unwrap();
+    let table = "050b151b212a587f";
+    let code = hex.trim().strip_suffix(table).unwrap();
+    let old = format!("61{:04x}01", code.len() / 2);
+    let new = format!("61{:04x}01", (code.len() + table.len()) / 2);
+    assert_eq!(code.matches(&old).count(), 2);
+    let relocated = code.replacen(&old, &new, 1);
+    fs::write(path, format!("{relocated}{table}{table}")).unwrap();
+    assert!(adder(dir, &["verify"], true).contains("[propext, Quot.sound]"));
+}
+
+// The caller keeps the payload region, but drops its header from the
+// callee view. The satellite needs the cursor after both slots. Its own
+// scratch array must be dead after it returns the updated input.
+#[test]
+#[ignore = "requires Lake and the pinned Lean toolchain"]
+fn satellite_with_private_scratch() {
+    let _guard = LAKE.lock().unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    fs::create_dir(dir.join("src")).unwrap();
+    fs::write(
+        dir.join("src/Main.lean"),
+        r#"import Adder.Prelude
+open Adder Adder.Prelude
+set_option adder.closedFrames true
+
+@[plain_fn] def pair (x y : Word) : Word := x + y
+
+-- Carry bounds through a loop and a nested call while the scratch
+-- layout is active. Only the word result escapes.
+@[plain_fn] def collect (cd : Call) (n : Word) : May Nat := do
+  let mut t := zeros 8
+  t[0] := cd 4
+  for i in [0:(n &&& 7)] do
+    t[i] := cd 4 + i
+  return pair t[0]! t[1]!
+
+@[plain_fn] def work (p t : Array Nat) : May (Array Nat) := do
+  let mut t := t
+  for i in [0:(p.size &&& 7)] do
+    t[i] := p[i]! + 1
+  return t
+
+@[plain_fn] def transform (p : Array Nat) : May (Array Nat) := do
+  let t ← work p (zeros 8)
+  return p.set! 0 (t[0]! + t[1]!)
+
+def check (cd : Call) : May (List Nat) := do
+  let mut p := zeros 4
+  for i in [0:(cd 36 &&& 7)] do
+    p[i] := cd 4 + i
+  let x ← collect cd (cd 36)
+  p ← transform p
+  return [p[0]!, p[1]!, x]
+"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("adder.toml"),
+        format!(
+            r#"name = "check"
+entry = "check"
+adder_path = "{}"
+[build]
+split = "auto"
+max_proof_weight = 200
+[[test]]
+name = "scratch"
+selector = "01020304"
+args = [4,2]
+returns = [11,5,9]
+"#,
+            env!("CARGO_MANIFEST_DIR")
+        ),
+    )
+    .unwrap();
+    assert!(adder(dir, &["build", "--fast"], true).contains("sat_0"));
+    assert!(adder(dir, &["profile"], true).contains("1 STATICCALL"));
+    let proof = adder(dir, &["verify"], true);
+    assert!(proof.contains("codeAt") && proof.contains("[propext, Quot.sound]"));
+}
+
 // Force a cut by proof weight. The call reads the second live word and
 // Main reads the first after the call, including on the precompile paths.
 #[test]

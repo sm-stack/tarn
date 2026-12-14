@@ -37,6 +37,7 @@ where it is called, asks nothing, and its regions are those of its one
 caller. An array made inside a body. A loop's count kept in memory.
 -/
 import Adder.Facts
+import Adder.RefineArr
 
 namespace Adder.Kernel
 
@@ -1263,12 +1264,27 @@ def fixedSlot (c : Ctx) (init next : List Nat) (a e : Tag) : Bool :=
     | _ => false
   | _, _ => false
 
+/-- A borrowed array is still the same parameter after every successful turn. -/
+def borrowRoots (bs : List Body) (b : Nat) (B : Body) :=
+  B.anext.map (retained bs 12 b B.nodes B.requires)
+
+def fixedArray (c : Ctx) (init roots : List Nat) (a e : Nat) : Bool :=
+  match c.node e with
+  | some (.avar j) => decide (nth? roots j = some e ∧ nth? init j = some a)
+  | _ => false
+
+private theorem nth?_map_inv (f : Nat → Nat) : ∀ (xs : List Nat) (j x : Nat),
+    nth? (xs.map f) j = some x → ∃ o, nth? xs j = some o ∧ f o = x
+  | [], j, x, h => by simp [nth?] at h
+  | y :: ys, 0, x, h => by exact ⟨y,rfl,Option.some.inj h⟩
+  | y :: ys, j+1, x, h => nth?_map_inv f ys j x h
+
 /-- Check only the caller stack slots still valid after relocating a frame.
     Saved memory words keep their original indices. -/
-def aexitUsing (cg c : Ctx) (b count : Nat) (init ainit next : List Nat) (stack : List Tag) (before done after : CState) : Bool :=
+def aexitUsing (cg c : Ctx) (b count : Nat) (init ainit next : List Nat) (stack : List Tag) (before done after : CState) (borrows : List Nat := []) : Bool :=
   decide (after.pc = done.pc) &&
     backTags (aslotExit cg c b count init ainit next.length) stack after.tags done.tags &&
-    viewOk (arrExit cg c b count init ainit) after.mem done.mem .leave
+    viewOk (fun a e => arrExit cg c b count init ainit a e || fixedArray c ainit borrows a e) after.mem done.mem .leave
       (fun off a e => match e with
         | .kept i => decide (i = before.tags.length + off ∧ lookupWord before.mem off = some a)
         | _ => fixedSlot c init next a e || aslotExit cg c b count init ainit next.length a e)
@@ -1278,7 +1294,10 @@ theorem aexitUsing_at {cd : Call} {L : Loops} {env : Env} {g : List Node} {B : B
     (hL : L.turned b (den μ cd L env g count) ⟨init.map (den μ cd L env g), ainit.map (aden μ cd L env g)⟩ = .done σ')
     (hd : turns μ cd Lb B (den μ cd L env g count) ⟨init.map (den μ cd L env g), ainit.map (aden μ cd L env g)⟩ = .done σ')
     {before done after : CState} {m0 m : Machine} {stack : List Tag}
-    (h : aexitUsing cg c b count init ainit B.next stack before done after = true)
+    {borrows : List Nat}
+    (h : aexitUsing cg c b count init ainit B.next stack before done after borrows = true)
+    (hborr : ∀ j x, nth? borrows j = some x → c.node x = some (.avar j) →
+      anth σ'.arrs j = anth (ainit.map (aden μ cd L env g)) j)
     (hs : ∀ i t, nth? stack i = some t → TagOk μ cd L env g t (savedWords before m0 i))
     (hw : ∀ off a, lookupWord before.mem off = some a → TagOk μ cd L env g a (loadWord m0.mem off))
     (hm : AState μ cd Lb (aenv { env with kept := savedWords before m0, saved := capture (aden μ cd L env g) env.saved } B.next.length σ' r') B.nodes done m) :
@@ -1308,7 +1327,16 @@ theorem aexitUsing_at {cd : Call} {L : Loops} {env : Env} {g : List Node} {B : B
   have hr := hm.2
   obtain ⟨⟨mpc, mst, mmem⟩, _⟩ := hm
   obtain ⟨h1, h2⟩ := view_ok (frame := .leave) (env := aenv E B.next.length σ' r') (env' := env)
-    rfl rfl (arrExit_sound hg hc hL) rfl hview (by
+    rfl rfl (fun a e h => by
+      rcases Bool.or_eq_true_iff.mp h with he | he
+      · exact arrExit_sound hg hc hL a e he
+      unfold fixedArray at he
+      split at he
+      · rename_i j hj
+        obtain ⟨ho,hi⟩ := of_decide_eq_true he
+        rw [aden_avar _ _ _ _ _ (ctx_node hc hj)]
+        exact ((hborr j e ho hj).trans (anth_map _ ainit j a hi)).symm
+      · contradiction) rfl hview (by
       intro off a e ht he
       split at ht
       · obtain ⟨rfl, hget⟩ := of_decide_eq_true ht
@@ -1321,8 +1349,8 @@ theorem aexitUsing_at {cd : Call} {L : Loops} {env : Env} {g : List Node} {B : B
   refine backTags_sound (env' := aenv E B.next.length σ' r')
     hs (aslotExit_sound hg hc hL rfl) _ _ _ htags mst
 
-def aexitParkOk (cg c : Ctx) (b count : Nat) (init ainit next : List Nat) (before done after : CState) : Bool :=
-  aexitUsing cg c b count init ainit next before.tags before done after
+def aexitParkOk (cg c : Ctx) (b count : Nat) (init ainit next : List Nat) (before done after : CState) (borrows : List Nat := []) : Bool :=
+  aexitUsing cg c b count init ainit next before.tags before done after borrows
 
 theorem aexitPark_at {cd : Call} {L : Loops} {env : Env} {g : List Node} {B : Body} {cg c : Ctx}
     (hg : CtxOk g cg) (hc : CtxOk B.nodes c) {init ainit : List Nat} {b count r' : Nat} {σ' : St}
@@ -1333,7 +1361,31 @@ theorem aexitPark_at {cd : Call} {L : Loops} {env : Env} {g : List Node} {B : Bo
     (hb : AState μ cd L env g before m0)
     (hm : AState μ cd Lb (aenv { env with kept := savedWords before m0, saved := capture (aden μ cd L env g) env.saved } B.next.length σ' r') B.nodes done m) :
     AState μ cd L env g after m := by
-  refine aexitUsing_at (B:=B) hg hc hL hd h ?_ (fun _ _ ht => mem_lookup _ _ _ _ hb.1.2.2 ht) hm
+  refine aexitUsing_at (B:=B) hg hc hL hd h (by intro j x hx; cases j <;> cases hx) ?_ (fun _ _ ht => mem_lookup _ _ _ _ hb.1.2.2 ht) hm
+  intro i t ht
+  obtain ⟨v, hv, hR⟩ := rel_nth? _ _ i t hb.1.2.1 ht
+  show TagOk μ cd L env g t (savedWords before m0 i)
+  rw [savedStack ht]
+  rw [nth_of_nth? _ i v hv]
+  exact hR
+
+theorem aexitBorrow_at {cd : Call} {bs : List Body} {L : Loops} {env : Env} {g : List Node} {B : Body} {cg c : Ctx}
+    (hg : CtxOk g cg) (hc : CtxOk B.nodes c) {init ainit : List Nat} {b count r' : Nat} {σ' : St}
+    (hL : L.turned b (den μ cd L env g count) ⟨init.map (den μ cd L env g), ainit.map (aden μ cd L env g)⟩ = .done σ')
+    (hd : turns μ cd (loopsBelow μ cd bs b) B (den μ cd L env g count) ⟨init.map (den μ cd L env g), ainit.map (aden μ cd L env g)⟩ = .done σ')
+    {before done after : CState} {m0 m : Machine}
+    (h : aexitParkOk cg c b count init ainit B.next before done after (borrowRoots bs b B) = true)
+    (hb : AState μ cd L env g before m0)
+    (hm : AState μ cd (loopsBelow μ cd bs b) (aenv { env with kept := savedWords before m0, saved := capture (aden μ cd L env g) env.saved } B.next.length σ' r') B.nodes done m) :
+    AState μ cd L env g after m := by
+  refine aexitUsing_at (B:=B) hg hc hL hd h ?_ ?_ (fun _ _ ht => mem_lookup _ _ _ _ hb.1.2.2 ht) hm
+  · intro j x hx hv
+    unfold borrowRoots at hx
+    obtain ⟨o,ho,rfl⟩ := nth?_map_inv _ _ _ _ hx
+    have keep := retain_turns μ cd (loopsBelow μ cd bs b) B ho (fun e hf => by
+      rw [← retained_ok μ cd bs 12 b B.nodes B.requires o e hf, aden_avar _ _ _ _ _ (ctx_node hc hv)]) _ _ (by rw [hd]; rfl)
+    rw [hd] at keep
+    exact keep
   intro i t ht
   obtain ⟨v, hv, hR⟩ := rel_nth? _ _ i t hb.1.2.1 ht
   show TagOk μ cd L env g t (savedWords before m0 i)
@@ -1568,11 +1620,13 @@ theorem aslotBack_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : Li
     · cases h
   · cases h
 
-def abackOk (μ : Nat) (cg c : Ctx) (f : Nat) (args aargs next anext : List Nat) (before last after : CState) :
+def abackOk (μ : Nat) (cg c : Ctx) (f : Nat) (args aargs next anext : List Nat) (before last after : CState) (root : Nat → Nat := id) :
     Bool :=
   decide (after.pc = last.pc) &&
     backTags (aslotBack μ cg c f args aargs next anext) before.tags after.tags last.tags &&
-    viewOk (arrBack cg f args aargs anext) after.mem last.mem .leave
+    -- An unchanged array parameter remains available to its caller, even
+    -- when the function returns only words.
+    viewOk (fun a e => arrBack cg f args aargs anext a e || arrEntry c aargs (root e) a) after.mem last.mem .leave
       (fun off a e => match e with
         | .kept i => decide (i = before.tags.length + off ∧ lookupWord before.mem off = some a)
         | _ => literalView a e)
@@ -1580,12 +1634,14 @@ def abackOk (μ : Nat) (cg c : Ctx) (f : Nat) (args aargs next anext : List Nat)
 /-- BACK. The state a function ends in is its caller's state after the
     call: what it returns are the caller's `call` nodes, and what the
     caller left on the stack is as it was in state `before`. -/
-theorem aback_transfer [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {cg c : Ctx}
+theorem aback_with [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {cg c : Ctx}
     (hg : CtxOk g cg) {B : Body} (hc : CtxOk B.nodes c) {f : Nat} {args aargs : List Nat}
     (hL : ∀ st, L.called f st =
       .done ⟨B.next.map (den μ cd Lb (callEnv st) B.nodes), B.anext.map (aden μ cd Lb (callEnv st) B.nodes)⟩)
     {before last after : CState} {m0 m : Machine}
-    (h : abackOk μ cg c f args aargs B.next B.anext before last after = true)
+    {root : Nat → Nat}
+    (same : ∀ E e, aden μ cd Lb E B.nodes (root e) = aden μ cd Lb E B.nodes e)
+    (h : abackOk μ cg c f args aargs B.next B.anext before last after root = true)
     (hb : AState μ cd L env g before m0)
     (hm : AState μ cd Lb (fenv env ⟨args.map (den μ cd L env g), aargs.map (aden μ cd L env g)⟩ (savedWords before m0, capture (aden μ cd L env g) env.saved))
       B.nodes last m) :
@@ -1595,7 +1651,10 @@ theorem aback_transfer [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : Lis
   have hr := hm.2
   obtain ⟨⟨mpc, mst, mmem⟩, _⟩ := hm
   obtain ⟨h1, h2⟩ := view_ok (frame := .leave) (env := fenv env _ (savedWords before m0, capture (aden μ cd L env g) env.saved)) (env' := env) rfl rfl
-    (arrBack_sound hg rfl (hL _)) rfl hview (by
+    (fun a e h => (Bool.or_eq_true_iff.mp h).elim
+      (arrBack_sound hg rfl (hL _) a e)
+      (fun he => (arrEntry_sound (e := callEnv ⟨args.map (den μ cd L env g), aargs.map (aden μ cd L env g)⟩)
+        hc rfl (root e) a he).symm.trans (same _ _))) rfl hview (by
       intro off a e ht he
       split at ht
       · obtain ⟨rfl, hget⟩ := of_decide_eq_true ht
@@ -1613,6 +1672,30 @@ theorem aback_transfer [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : Lis
   rw [savedStack ht]
   rw [nth_of_nth? _ i v hv]
   exact hR
+
+theorem aback_transfer [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {cg c : Ctx}
+    (hg : CtxOk g cg) {B : Body} (hc : CtxOk B.nodes c) {f : Nat} {args aargs : List Nat}
+    (hL : ∀ st, L.called f st =
+      .done ⟨B.next.map (den μ cd Lb (callEnv st) B.nodes), B.anext.map (aden μ cd Lb (callEnv st) B.nodes)⟩)
+    {before last after : CState} {m0 m : Machine}
+    (h : abackOk μ cg c f args aargs B.next B.anext before last after = true)
+    (hb : AState μ cd L env g before m0)
+    (hm : AState μ cd Lb (fenv env ⟨args.map (den μ cd L env g), aargs.map (aden μ cd L env g)⟩ (savedWords before m0, capture (aden μ cd L env g) env.saved))
+      B.nodes last m) :
+    AState μ cd L env g after m :=
+  aback_with hg hc hL (fun _ _ => rfl) h hb hm
+
+theorem abackBorrow_at [Modulus μ] {cd : Call} {bs : List Body} {L : Loops} {env : Env} {g : List Node} {cg c : Ctx}
+    (hg : CtxOk g cg) {B : Body} (hc : CtxOk B.nodes c) {f : Nat} {args aargs : List Nat}
+    (hL : ∀ st, L.called f st =
+      .done ⟨B.next.map (den μ cd (loopsBelow μ cd bs f) (callEnv st) B.nodes), B.anext.map (aden μ cd (loopsBelow μ cd bs f) (callEnv st) B.nodes)⟩)
+    {before last after : CState} {m0 m : Machine}
+    (h : abackOk μ cg c f args aargs B.next B.anext before last after (retained bs 12 f B.nodes []) = true)
+    (hb : AState μ cd L env g before m0)
+    (hm : AState μ cd (loopsBelow μ cd bs f) (fenv env ⟨args.map (den μ cd L env g), aargs.map (aden μ cd L env g)⟩ (savedWords before m0, capture (aden μ cd L env g) env.saved))
+      B.nodes last m) :
+    AState μ cd L env g after m :=
+  aback_with hg hc hL (fun E x => retained_ok μ cd bs 12 f B.nodes [] x E rfl) h hb hm
 
 /-! ### Where the regions of a kernel lie
 

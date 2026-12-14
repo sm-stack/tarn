@@ -1,0 +1,15 @@
+name = "ziren"
+entry = "verify"
+adder_path = @ROOT@
+optimizer_runs = 200
+proof_split_segments = 32
+max_heartbeats = 32000000
+kernel_seconds = 40
+bounded_layout = true
+
+[build]
+split = "auto"
+[[test]]
+name = "raw"
+selector = "6b406341"
+returns = [1]

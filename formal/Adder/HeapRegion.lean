@@ -543,6 +543,27 @@ def prefixTag (j : Nat) : Tag → Bool
 def prefixOk (j lo : Nat) (s : CState) : Bool :=
   s.tags.all (prefixTag j) && s.mem.all (fun w => Slice.before j lo w && prefixTag j w.tag)
 
+/-- Logical bounds depend only on the values of the registers. Opening
+    or retiring scratch changes the region layout but leaves these fixed. -/
+theorem boundsAt {e : Env} {ρ : Nat → Nat} {bs : List Bound}
+    (h : BoundsHold μ cd L e g ρ bs) (hw : env.word = e.word) (ha : env.arr = e.arr) :
+    BoundsHold μ cd L env g ρ bs := by
+  have same : env = withRegs env e := by simp only [withRegs, ← hw, ← ha]
+  have eq : Qty.val μ cd L env g ρ = Qty.val μ cd L e g ρ := by
+    funext q
+    rw [same]
+    cases q <;> simp only [Qty.val, den_regs, aden_regs]
+  intro b hb
+  have ok := h b hb
+  cases b with
+  | le l r => simp only [Bound.Holds, eq]; exact ok
+  | sign x nz => rw [same]; simp only [Bound.Holds, den_regs]; exact ok
+
+abbrev layoutOf {s m} (_ : AState μ cd L env g s m) : Env := env
+
+abbrev entryLayout {s m} (_ : AState μ cd L env g s m) : Env :=
+  { env with kept := savedWords s m, saved := capture (aden μ cd L env g) env.saved }
+
 /-- The new header is always present, even for an empty payload. -/
 def extend (e : Env) (j lo size : Nat) : Env :=
   let cap := fun i => if i < j then e.cap i else if i = j then 1 else if i = j+1 then size else 0
@@ -1029,7 +1050,7 @@ theorem afterMove {μ : Nat} [Modulus μ] {cd : Call} {L Lb : Loops} {env F : En
   let P := {env with base := F.base, cap := F.cap}
   have d : den μ cd L P g = den μ cd L env g := funext (den_regs μ cd L P env g)
   have a : aden μ cd L P g = aden μ cd L env g := funext (aden_regs μ cd L P env g)
-  refine aexitUsing_at (Lb:=Lb) (env:=P) (B:=B) (σ':=σ') (r':=r') hg hc ?_ ?_ h
+  refine aexitUsing_at (Lb:=Lb) (env:=P) (B:=B) (σ':=σ') (r':=r') hg hc ?_ ?_ h (by intro j x hx; cases j <;> cases hx)
     (fun i _ h => by cases i <;> cases h) (parkedPrefix_ok (F:=F) ok base hb) ?_
   · rw [d,a]; exact hL
   · rw [d,a]; exact hd

@@ -21,7 +21,7 @@ use std::collections::BTreeMap;
 pub const TARGET: Address = address!("0x000000000000000000000000000000000000c0de");
 
 const CALLER: Address = address!("0x00000000000000000000000000000000000ca11e");
-const GAS_LIMIT: u64 = 10_000_000;
+const GAS_LIMIT: u64 = 1 << 24; // Osaka transaction gas limit (EIP-7825)
 
 /// The deterministic deployment proxy: at this address on every chain that
 /// has it. A call's data is a salt of 32 bytes and an init code; it makes the
@@ -303,6 +303,17 @@ mod tests {
         assert_eq!(outcome.output, U256::from(42).to_be_bytes::<32>().to_vec());
         // 3 + 2 + (3 + 3 for the first memory word) + 3 + 2 + 0.
         assert_eq!(outcome.gas, 16);
+    }
+
+    #[test]
+    fn osaka_budget_includes_intrinsic_gas() {
+        // Return GAS at entry, after the opcode's own two gas.
+        let world = World::new(&from_hex("5a5f5260205ff3"));
+        let data = [0x01, 0, 0xff];
+        let expected = U256::from((1 << 24) - intrinsic_gas(&data) - 2);
+        for out in [world.call(&data), world.profile(&data).0] {
+            assert_eq!(out.output, expected.to_be_bytes::<32>());
+        }
     }
 
     #[test]

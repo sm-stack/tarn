@@ -1,4 +1,5 @@
 import Adder.SatelliteArray
+import Adder.HeapRegion
 import Adder.Gen
 
 namespace Adder.Kernel
@@ -74,6 +75,24 @@ end Adder.Kernel
 #print axioms Adder.Kernel.Dense.frame
 
 namespace Adder.Kernel.Dense
+
+-- Scratch behind the satellite input can be opened in a nested loop.
+-- The generator needs adjacency by reduction, even for symbolic slots.
+example (lo n i : Nat) :
+    (regionEnv lo n).base (i+1) = (regionEnv lo n).base i + 32 * (regionEnv lo n).cap i := rfl
+
+example {μ : Nat} {cd : Call} {L : Loops} {g : List Node} {ρ : Nat → Nat}
+    {bs : List Bound} {lo n size : Nat} {st : St} {r : Nat}
+    (h : BoundsHold μ cd L (aenv (regionEnv lo n) 2 st r) g ρ bs) :
+    BoundsHold μ cd L (WordCopy.extend (aenv (regionEnv lo n) 2 st r) 1 lo size) g ρ bs :=
+  WordCopy.boundsAt h rfl rfl
+
+-- An array update is not a borrow. Only the original parameter at its
+-- own index can be restored from a retained root.
+private def input : Ctx := ⟨Gen.ofList [.avar 0, .avar 1], 2, .nil, 0, [], []⟩
+example : fixedArray input [7,8] [0,1] 7 0 = true := by decide +kernel
+example : fixedArray input [7,8] [1,0] 7 0 = false := by decide +kernel
+example : fixedArray input [7,8] [0,1] 8 0 = false := by decide +kernel
 
 -- Hashing and precompiles see the parent's chain. Only the copied
 -- calldata window, if present, may be read from the child call.

@@ -14,6 +14,9 @@ const SEARCH: &[&str] = &[
     "--hot 1 --lanes 1 --lazy-mod 1",
     "--hot 1 --align-turns 1 --fuse-count 1 --deep-operands 1",
 ];
+// Relocatable units need a free stack window for their continuation,
+// scratch cursor and deep copies at joins.
+const BOUNDED_OBJECTS: &str = "--beam 2 --moves 3 --swap 6 --simplify 0 --land 0 --again 0 --hot 0 --turn-jumps 1 --bounded-joins 1 --places 13 --deep-operands 1 --shapes 0 --objects 1";
 const CASCADE: &str = "--hot 1 --cascade 1";
 // Large structured kernels can spend most of the build trying the same
 // loop order for each individual optimization. Group those trials when
@@ -195,6 +198,35 @@ impl Project {
         // Low-level compilation may exit on a layout failure. Run each
         // search independently and retain the complete winning proof input.
         let tmp = tempfile::tempdir_in(".")?;
+        // For large array projects the ordinary layout can exhaust the
+        // stack before it ever reports an oversize runtime. Try relocatable
+        // frames first in bounded mode. Only take this shortcut if the
+        // resulting object actually needs partitioning.
+        if self.bounded_layout
+            && self.build.can_split()
+            && names.lines().count() > 32
+            && crate::read_graph("Export.graph").graph.has_arrays()
+        {
+            let out = tmp.path().join("bounded");
+            let mut cmd = Command::new(env::current_exe()?);
+            cmd.args(["__candidate", "Export.graph"])
+                .arg(&out)
+                .args(["--runs", &runs.to_string(), "--turns", &MODEL_TURNS.to_string()])
+                .args(BOUNDED_OBJECTS.split_whitespace());
+            let path = out.join("code");
+            if run_command(&mut cmd).is_ok() && path.with_extension("obj").exists() {
+                let objects = fs::read(path.with_extension("obj"))?;
+                if self.build.exceeds(&path, &objects)? {
+                    match split::partition(&path, &objects, self, &names) {
+                        Ok(bundle) => {
+                            Candidate::publish_plan(&path, dir, &self.name, "")?;
+                            return bundle.publish(self, dir);
+                        }
+                        Err(e) => eprintln!("  Bounded partition rejected · {e}"),
+                    }
+                }
+            }
+        }
         let mut best = None;
         let mut cascade = None;
         let measured = !fast && !self.test.is_empty();

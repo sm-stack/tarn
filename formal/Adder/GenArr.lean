@@ -35,7 +35,7 @@ function that writes at an address it is given, an access with no test
 in the last stretch of a kernel. Nothing here is trusted: whatever it
 writes, the kernel checks.
 -/
-import Lean.Elab.SyntheticMVars
+import Adder.StepProof
 import Adder.Columns
 import Adder.GenHandoff
 import Adder.PackLow
@@ -490,8 +490,11 @@ structure View where
   bounds : List Bound := []
   bname : String := "([] : List Bound)"
   hb : String := "(bounds_nil (ρ := fun _ => 0))"
+  /-- Bounds fixed by the caller before any local allocation. A satellite
+      entry starts with polymorphic empty bounds instead. -/
+  frameBounds : Bool := false
   ctr : Option Nat := none
-  ctrH : String := "(fun _ h => by cases h)"
+  ctrH : String := "(fun _ h => False.elim (Option.some_ne_none _ (Eq.symm h)))"
   /-- In a turn whose bounds are kept a side of a test at a time: the
       term that the next turn has them, once the path has passed a test
       that settles the side. -/
@@ -598,13 +601,7 @@ structure Job where
   blocks : List ForkBlock := []
   share : Bool := false
   remotes : List Remote := []
-
--- Solve a step's postponed goals before abstracting it over the enclosing
--- continuations. Otherwise every binder can revisit all the later goals.
-syntax (name := adderStep) "adder_step% " term:max : term
-open Lean.Elab.Term in
-@[term_elab adderStep] def elabAdderStep : Lean.Elab.Term.TermElab :=
-  fun stx expected => Lean.Elab.Term.elabTermAndSynthesize stx[1] expected
+  reloads : List Nat := []
 
 def Job.stepProof (j : Job) (term : String) : String :=
   if j.share then s!"adder_step% ({term})" else term
@@ -622,6 +619,7 @@ def Job.poolWords (j : Job) (mem : List Seg) : List Seg :=
     entry and on every incoming edge of the relevant head or join. -/
 def Job.inParkingWindow (j : Job) (depth off : Nat) : Bool :=
   let last := j.pool.foldl max 0
+  (j.heap && !j.fns.isEmpty && j.reloads.contains off) ||
   !j.pool.isEmpty && off > last && off ≤ last + (depth+1) * 128 * 32
 
 /-- Candidate words outside the hash scratch and constant pool. A loop
@@ -1227,13 +1225,25 @@ def copySite? (c : Ctx) (pc : Nat) (w : List Nat) : Option (Nat × Option Nat) :
   guard (Snapshot.check c pc)
   return (r,none)
 
-/-- One image per offset, one link per graph node, one small check per read. -/
+/-- A local allocation changes the layout before an unchecked read or a
+    nested loop. Instantiate the physical environment from the current
+    state, and transport the logical bounds from the frame entry. -/
+private def Job.atLayout (j : Job) (v : View) (h : String) : String × String :=
+  if j.heap && v.body.isSome && v.nodes.any (· matches .anew ..) then
+    (s!" (env := WordCopy.layoutOf {h})", s!"(WordCopy.boundsAt {v.hb} rfl rfl)")
+  else ("", v.hb)
+
+private def Job.withinProof (j : Job) (v : View) (facts : Facts) (i : Nat) (h : String) : String :=
+  let (layout,hb) := j.atLayout v h
+  s!"(within_sound{layout} {v.ok} given{i} {facts.proof} {v.ctrH} {hb})"
+
+/-- One image per offset, one link per (view, node, offset), one small check per read. -/
 def romStep (j : Job) (v : View) (facts : Facts) (s : CState) (name h : String) (z : Site) :
     GenM (CState × String × String × String) := do
   let b := z.t.base
   let a := z.a
   let tab := s!"table{b}"
-  let link := s!"loaded{v.id}_{a}"
+  let link := s!"loaded{v.id}_{a}_{b}"
   unless (← get).images.contains b do
     unless Rom.imageOk j.code z.t z.xs do throw s!"bad packed table at {b}"
     modify fun w => { w with images := b :: w.images, defs := w.defs ++
@@ -1273,7 +1283,7 @@ def romStep (j : Job) (v : View) (facts : Facts) (s : CState) (name h : String) 
         let bad := whys.set q wrong
         addMutant rule "a wrong premise for a packed read" (fun _ => claim bad)
           (fun _ => withinOk v.c facts.pairs v.ctr v.bounds bad F uses)
-    hf := s!"(within_sound {v.ok} given{i} {facts.proof} {v.ctrH} {v.hb})"
+    hf := j.withinProof v facts i h
   let claim := fun g d fs => s!"Rom.lookupOk μ {v.name} {tab} {a} {z.r} {z.x} {d} {boolText g} {pairsText fs} {name} {nn}"
   let ok := fun g d fs => Rom.lookupOk j.μ v.c z.t a z.r z.x d g fs s u
   unless ok z.guarded z.d F do throw s!"bad packed read at {s.pc}"
@@ -1983,7 +1993,7 @@ def walk (j : Job) (v : View) (facts : Facts) : Nat → Nat → List Nat → Lis
         addCheck s!"forward{i}" (claim x)
         addMutant "forwardOk" "a different index" (fun _ => claim (x+1))
           (fun _ => Simplify.forwardOk j.μ v.c r (x+1) a s t)
-        let hf := s!"(within_sound {v.ok} given{i} {facts.proof} {v.ctrH} {v.hb})"
+        let hf := j.withinProof v facts i h
         return ← walk j v facts fuel (n-1) w.tail l.tail t nn s!"h{i}"
           (pre ++ s!"Simplify.forward_to {v.ok} {qT} forward{i} {hf} {h} fun _ h{i} =>\n  ")
       let prefixSite := if v.nodes.any (· matches .hashOf [.arr _ _ _ 32]) then
@@ -2089,8 +2099,8 @@ def walk (j : Job) (v : View) (facts : Facts) : Nat → Nat → List Nat → Lis
           addCheck s!"prefix{i}" (prefixClaim cursor)
           addMutant "liveTail" "discard the preceding region"
             (fun _ => prefixClaim (cursor-1)) (fun _ => WordCopy.prefixOk (cursor-1) j.lo s)
-          pure s!"WordCopy.open_local {v.ok} {qT} open{i} code_short (by decide) rfl (fun _ => rfl) prefix{i} {small} {h} fun _ h{i} =>\n  "
-        else pure s!"WordCopy.open_checked {v.ok} {qT} open{i} code_short (by decide) rfl (fun _ => rfl) rfl (cap{cursor/2} cd) {small} {h} fun _ h{i} =>\n  "
+          pure s!"WordCopy.open_local {v.ok} {qT} open{i} code_short (of_decide_eq_true rfl) rfl (fun _ => rfl) prefix{i} {small} {h} fun _ h{i} =>\n  "
+        else pure s!"WordCopy.open_checked {v.ok} {qT} open{i} code_short (of_decide_eq_true rfl) rfl (fun _ => rfl) rfl (cap{cursor/2} cd) {small} {h} fun _ h{i} =>\n  "
         return ← walk j v facts fuel (n-steps) w l t nn s!"h{i}" (pre ++ term)
       let clone := if v.nodes.any (· matches .aite ..) then
         pluginCut copySite? j.μ v.c ((j.givens v facts.pairs).map (·.1)) (min n 400) 0 s w else none
@@ -2338,7 +2348,7 @@ def walk (j : Job) (v : View) (facts : Facts) : Nat → Nat → List Nat → Lis
         addMutant "withinOk" "an index below a length by a test the path did not pass"
           (fun _ => within [] v.ctr whys F uses) (fun _ => withinOk v.c [] v.ctr v.bounds whys F uses)
         walk j v facts fuel (n - m) wn (l.drop (w.length - wn.length)) sn nn hn
-          (pre ++ s!"fseg_to {v.ok} {qT} seg{i} (within_sound {v.ok} given{i} {facts.proof} {v.ctrH} {v.hb}) {h} fun _ h{i} =>\n  ")
+          (pre ++ s!"fseg_to {v.ok} {qT} seg{i} {j.withinProof v facts i h} {h} fun _ h{i} =>\n  ")
 
 def Job.walk (j : Job) (v : View) (facts : Facts) (n : Nat) (wit : List Nat) (s : CState) (name h : String) :
     GenM (CState × String × String × List Nat × String) := do
@@ -2689,6 +2699,34 @@ def orderedTurn (v : View) (fs : Facts) (fuel : Nat) (qs : List Req)
     | _ => throw "unsupported turn requirement"
   if failure.isSome then throw "failure after all turn requirements passed"
   return before.foldl (fun a p => s!"({p} {a})") "Asked.nil"
+
+/-- Discard scratch from a loop turn or a function call. Check all
+    surviving stack and memory tags against the caller's prefix. -/
+private def retireSuffix (j : Job) (hd initial : CState) (name proof : String) :
+    GenM (CState × String × String) := do
+  let mut stateR := (initial,name,proof)
+  if j.heap then
+    for _ in [0:(liveCursor initial.mem - liveCursor hd.mem)/2] do
+      let (s,nm,h) := stateR
+      let base := liveCursor s.mem - 2
+      let regs := (viewMem j.lo s.mem some).filter fun word =>
+        match word.place with
+        | .region r _ => r < base
+        | _ => true
+      let parked := j.parked s.mem fun off t => do
+        guard (hd.mem.any (·.place == .lit off))
+        return t
+      let t := {s with mem := j.poolWords s.mem ++ parked ++ regs}
+      unless WordCopy.retire base j.lo s t do
+        throw s!"live pointer or missing reserve on return {s.pc}, cursor {base}"
+      let nt ← addState t
+      let q ← fresh
+      let claim := fun b => s!"WordCopy.retire {b} {j.lo} {nm} {nt}"
+      addCheck s!"retire{q}" (claim base)
+      addMutant "retire" "drop a live region" (fun _ => claim (base-1))
+        (fun _ => WordCopy.retire (base-1) j.lo s t)
+      stateR := (t,nt,s!"(WordCopy.retire_ok retire{q} {h} rfl (fun _ => rfl))")
+  return stateR
 
 /-- The proof that the code from state `s`, named `name` and holding by
     the term `h`, does what the kernel says, written a rule at a time. -/
@@ -3184,6 +3222,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
         let loan := loan.orElse fun _ => do
           guard (j.inParkingWindow v.depth off)
           if let .addr _ := a then return a
+          if a == .lit j.lo then return a
           (indexed ainit).findSome? fun (_,k) => do
             let i ← B.nodes.findIdx? (· == .avar k)
             guard (!passive || v.nodes.any (· == .loop b count init ainit (.arr k)))
@@ -3300,7 +3339,9 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
     let innerT : View := match bnds with
       | some (inv, _) =>
         { inner with bounds := inv, bname := s!"inv{b}", hb := s!"i{i}", ctr := some words,
-                     ctrH := s!"(aenv_turns _ _ σ{i} r{i})" }
+                     ctrH := if j.heap && B.nodes.any (· matches .anew ..) then
+                       s!"(aenv_turns (WordCopy.layoutOf t{i}) _ σ{i} r{i})"
+                     else s!"(aenv_turns _ _ σ{i} r{i})" }
       | none => inner
     let carried := if j.heap && v.body.isNone && guardTest.isNone then carriedColumn j inner B b ainit else none
     let (ruleA,extraArg,startArg,innerT) ← match carried with
@@ -3472,30 +3513,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
         let t := { s with tags := s.tags.set q (.len y) }
         let (nt,ht) ← rebindLength vB s t nm h x y
         stateR := (t,nt,ht)
-      -- Discard only turn-local suffix allocations. Recheck all
-      -- surviving stack and memory tags against the caller's prefix.
-      if j.heap then
-        for _ in [0:(liveCursor sR.mem - liveCursor hd.mem)/2] do
-          let (s,nm,h) := stateR
-          let base := liveCursor s.mem - 2
-          let regs := (viewMem j.lo s.mem some).filter fun word =>
-            match word.place with
-            | .region r _ => r < base
-            | _ => true
-          let parked := j.parked s.mem fun off t => do
-            guard (hd.mem.any (·.place == .lit off))
-            return t
-          let t := {s with mem := j.poolWords s.mem ++ parked ++ regs}
-          unless WordCopy.retire base j.lo s t do
-            throw s!"live pointer or missing reserve at back edge {s.pc}, cursor {base}"
-          let nt ← addState t
-          let q ← fresh
-          let claim := fun b => s!"WordCopy.retire {b} {j.lo} {nm} {nt}"
-          addCheck s!"retire{q}" (claim base)
-          addMutant "retire" "drop a live region" (fun _ => claim (base-1))
-            (fun _ => WordCopy.retire (base-1) j.lo s t)
-          stateR := (t,nt,s!"(WordCopy.retire_ok retire{q} {h} rfl (fun _ => rfl))")
-      let (sR,nameR,hR) := stateR
+      let (sR,nameR,hR) ← retireSuffix j hd stateR.1 stateR.2.1 stateR.2.2
       unless astepOk j.μ inner.c B.next B.anext words hd sR do
         throw s!"a turn of body {b} does not end as its head one turn later: {state sR} against {state hd}"
       addCheck s!"step{i}" s!"astepOk μ {inner.name} {nums B.next} {nums B.anext} {words} {nameH} {nameR}"
@@ -3588,6 +3606,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
           | _ => .any)
       | _ => .any
     let parked := j.parked exit.mem fun off t => match t with
+      | .lit n => if n == j.lo then some t else none
       | .kept i => if i == arrive.tags.length + off then lookupWord arrive.mem off else none
       | .addr _ => some t
       | .len i => do
@@ -3598,33 +3617,42 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
         if order.contains k then none else
           if B.next[k]? == some x then init[k]?.map Tag.is else (outNode (.word k)).map Tag.is
       | _ => none
+    let roots := borrowRoots j.k.bodies b B
+    let borrowed := ainit.any fun a => (regions exit.mem).any fun
+      | (_,_,.arr x) => fixedArray inner.c ainit roots a x && !(ainit.idxOf a |> fun n => (outNode (.arr n)).isSome)
+      | _ => false
+    let plain := parked.isEmpty && !borrowed
+    let extra := if borrowed then s!" (borrowRoots lowBodies {b} lowB{b})" else ""
     let after : CState := ⟨exit.pc, afterTags, j.poolWords exit.mem ++ parked ++ viewMemAt j.lo exit.mem (fun _ x =>
       match inner.c.node x with
-      | some (.avar a) => outNode (.arr a)
+      | some (.avar a) => outNode (.arr a) <|> (if borrowed then ainit.find? (fun y => fixedArray inner.c ainit roots y x) else none)
       | _ => none) .leave⟩
     let exits := fun ws as_ =>
-      if parked.isEmpty then aexitOk v.c inner.c b count ws as_ words
-      else aexitParkOk v.c inner.c b count ws as_ B.next
-    let exitRule := (if parked.isEmpty then "aexitOk" else "aexitParkOk") ++ s!" {v.name} {inner.name} {b} {count}"
-    let exitArgs := if parked.isEmpty then toString words else s!"lowB{b}.next"
-    let exitLemma := if parked.isEmpty then "aexit_at" else s!"aexitPark_at (B := lowB{b})"
-    let exitDone := if parked.isEmpty then "" else s!" d{i}"
+      if plain then aexitOk v.c inner.c b count ws as_ words
+      else fun s t u => aexitParkOk v.c inner.c b count ws as_ B.next s t u (if borrowed then roots else [])
+    let exitRule := (if plain then "aexitOk" else "aexitParkOk") ++ s!" {v.name} {inner.name} {b} {count}"
+    let exitArgs := if plain then toString words else s!"lowB{b}.next"
+    let exitLemma := if plain then "aexit_at" else if borrowed then s!"aexitBorrow_at (bs := lowBodies) (B := lowB{b})" else s!"aexitPark_at (B := lowB{b})"
+    let exitDone := if plain then "" else s!" d{i}"
     unless exits init ainit arrive exit after do
       throw s!"the loop on body {b} does not leave the state read as the kernel's nodes: {state exit} as {state after}"
     let nameF ← addState after
     addCheck s!"exit{i}"
-      s!"{exitRule} {nums init} {nums ainit} {exitArgs} {nameA} {nameX} {nameF}"
+      s!"{exitRule} {nums init} {nums ainit} {exitArgs} {nameA} {nameX} {nameF}{extra}"
     mutate "aexitOk" after (fun t => exits init ainit arrive exit t) fun t =>
-      s!"{exitRule} {nums init} {nums ainit} {exitArgs} {nameA} {nameX} {t}"
+      s!"{exitRule} {nums init} {nums ainit} {exitArgs} {nameA} {nameX} {t}{extra}"
     mutateNats "aexitOk" "a loop left as one that took another array" ainit
       (fun l => exits init l arrive exit after) fun l =>
-      s!"{exitRule} {nums init} {l} {exitArgs} {nameA} {nameX} {nameF}"
+      s!"{exitRule} {nums init} {l} {exitArgs} {nameA} {nameX} {nameF}{extra}"
     mutateNats "aexitOk" "a loop left as one that started from another word" init
       (fun l => exits l ainit arrive exit after) fun l =>
-      s!"{exitRule} {l} {nums ainit} {exitArgs} {nameA} {nameX} {nameF}"
+      s!"{exitRule} {l} {nums ainit} {exitArgs} {nameA} {nameX} {nameF}{extra}"
     let turned := match v.body with
       | none => s!"(turnedOf_at μ cd bodyAt{b} _ _)"
-      | some n => s!"(turnedBelow_at μ cd bodyAt{b} {n} (by decide) _ _)"
+      | some n => s!"(turnedBelow_at μ cd bodyAt{b} {n} (of_decide_eq_true rfl) _ _)"
+    -- Loop entry sees the current scratch layout. The surrounding bounds
+    -- stay in the original layout, which is restored at the return edge.
+    let (layout,hb) := j.atLayout v hA
     -- What is known after the loop: its bounds, read where it ends.
     let (v', exitT) ← match bnds with
       | none => pure (v, "")
@@ -3650,8 +3678,10 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
         if outs.isEmpty then pure (v, "")
         else do
           modify fun w => { w with defs := w.defs ++ s!"abbrev bnd{i} : List Bound := {v.bname} ++ {boundsText outs}\n\n" }
+          let proof := s!"(exit_bounds {v.ok} {inner.ok} ({turned}.trans d{i}) exitB{i} xI{i})"
+          let proof := if !layout.isEmpty then s!"(WordCopy.boundsAt {proof} rfl rfl)" else proof
           pure ({ v with bounds := v.bounds ++ outs, bname := s!"bnd{i}", hb := s!"b{i}" },
-            s!"have b{i} := bounds_append {v.hb} (exit_bounds {v.ok} {inner.ok} ({turned}.trans d{i}) exitB{i} xI{i});\n  ")
+            s!"have b{i} := bounds_append {v.hb} {proof};\n  ")
     let (v', X, failName, onFail) ← if B.requires.isEmpty then pure (v', "fun _ => True", "_", "fun _ _ => trivial")
       else do
         let parent ← match v.body with
@@ -3704,7 +3734,8 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
     let restTerm := made ++ (← follow j v' facts e rest after' nf hf)
     -- The body is elaborated before aentry_transfer supplies E. Fix the
     -- enclosing frame now so a direct access can reduce (aenv E ..).base.
-    let frame := if turnTerm.contains "litEntry_ok" then s!" (E := entryFrame {hA})" else ""
+    let frame := if turnTerm.contains "WordCopy.open_local " then s!" (E := WordCopy.entryLayout {hA})"
+      else if turnTerm.contains "litEntry_ok" then s!" (E := entryFrame {hA})" else ""
     if bnds.isNone then
       return pre ++
         s!"{ruleA}{frame} (Lb := loopsBelow μ cd lowBodies {b}) (B := lowB{b}) (X := {X}) {inner.ok} {qT}\n" ++
@@ -3715,12 +3746,12 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
     let (rule, guardProof, args, bz) := match guardTest with
       | none => (if carried.isSome then "floop_preserving" else "floop_leaves", "", "", "")
       | some _ => (if xorHead then "floop_stop_test" else "floop_stop_head", s!"guard{i} ", s!"g{i} gap{i} ",
-          s!"  (gapEntry_sound {v.ok} {inner.ok} bz{i} {facts.proof} {v.ctrH} {v.hb} _)\n  (by simp only [List.length_map]; exact ⟨rfl, rfl⟩)\n")
+          s!"  (gapEntry_sound{layout} {v.ok} {inner.ok} bz{i} {facts.proof} {v.ctrH} {hb} _)\n  (by simp only [List.length_map]; exact ⟨rfl, rfl⟩)\n")
     return pre ++
       s!"{rule}{frame} (Lb := loopsBelow μ cd lowBodies {b}) (B := lowB{b}) (X := {X}) {inner.ok} {qT}\n" ++
       s!"  (reqs := {requirements reqs}) rfl rfl {guardProof}fork{i}\n{first}  {extraArg}(fun r{i} σ{i} _ {extraHyp}{args}t{i} i{i} go{i} stop{i} {failName} =>\n  {turnTerm})\n" ++
       s!"  step{i} _ _ _ (aentry_transfer {v.ok} {inner.ok} entry{i} {hA}){startArg}\n" ++
-      s!"  (entry_bounds {v.ok} {inner.ok} entryB{i} {facts.proof} {v.ctrH} {v.hb} _)\n{bz}  (fun _ _ _ d{i} x{i} xI{i} =>\n" ++
+      s!"  (entry_bounds{layout} {v.ok} {inner.ok} entryB{i} {facts.proof} {v.ctrH} {hb} _)\n{bz}  (fun _ _ _ d{i} x{i} xI{i} =>\n" ++
       s!"  have a{i} := {j.stepProof s!"{exitLemma} {v.ok} {inner.ok} ({turned}.trans d{i}){exitDone} exit{i} {hA} x{i}"};\n  {exitT}{restTerm})\n" ++
       s!"  ({onFail})"
   | .call f steps wit lands rest, s, name, h => do
@@ -3759,7 +3790,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
     let firstOf (args aargs : List Nat) : Except String CState := do
       let wn := args.length
       let an := aargs.length
-      if fn.args != wn + 2 * an && !(j.hasSlices && fn.args == wn + 2 * an + 1) then throw s!"function {f} takes {fn.args} words in the plan"
+      if fn.args != wn + 2 * an && !((j.hasSlices || j.heap) && fn.args == wn + 2 * an + 1) then throw s!"function {f} takes {fn.args} words in the plan"
       let params ← (indexed ((before.tags.drop 1).take fn.args)).mapM fun (t, q) =>
         paramTag B wn an before.mem (q + 1) q t
       let under := (indexed (before.tags.drop (fn.args + 1))).map fun (t, q) => underTag (q + fn.args + 1) t
@@ -3819,13 +3850,19 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
           s!"entryOwes {v.name} {facts.text} {optText v.ctr} {v.bname} {whysText whys} {inner.name} {l} {nums aargs} {args.length} none {qtysText ghosts} inv{f} {usesList uses}"
         pure (some (inv, ghosts))
     let innerF : View := match bnds with
-      | some (inv, _) => { inner with bounds := inv, bname := s!"inv{f}", hb := s!"eI{i}" }
+      | some (inv, _) => { inner with bounds := inv, bname := s!"inv{f}", hb := s!"eI{i}", frameBounds := true }
       | none => inner
+    let (layout,hb) := if v.frameBounds then j.atLayout v hB else ("",v.hb)
     let enterT := if bnds.isSome then
-        s!"have eI{i} := {j.stepProof s!"enter_bounds_at {v.ok} {inner.ok} enterB{i} {facts.proof} {v.ctrH} {v.hb} e{i}"};\n  "
+        s!"have eI{i} := {j.stepProof s!"enter_bounds_at{layout} {v.ok} {inner.ok} enterB{i} {facts.proof} {v.ctrH} {hb} e{i}"};\n  "
       else ""
     let outNode (o : Out) : Option Nat := v.nodes.findIdx? (· == .call f args aargs o)
     let ret : View → Facts → CState → String → String → GenM String := fun vR fs sL nameL hL => do
+      -- A heap function returning a new array also returns its advanced
+      -- cursor. Only a frame without that extra result releases scratch.
+      let (sL,nameL,hL) ← if fn.results == B.next.length + 2 * B.anext.length then
+        retireSuffix j first sL nameL hL
+      else pure (sL,nameL,hL)
       let afterTags := sL.tags.map fun
         | .kept q => before.tags.getD q .any
         | .lit c => .lit c
@@ -3843,24 +3880,27 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
         if j.heap then j.parked sL.mem (fun off t =>
             if t == .kept (before.tags.length + off) then lookupWord before.mem off else none)
         else []
+      let root := retained j.k.bodies 12 f B.nodes []
+      let extra := s!" (retained lowBodies 12 {f} lowB{f}.nodes [])"
       let after : CState := ⟨sL.pc, afterTags, frame ++ viewMemAt j.lo sL.mem (fun _ x =>
-        (B.anext.findIdx? (· == x)).bind fun a => outNode (.arr a)) .leave⟩
-      unless abackOk j.μ v.c inner.c f args aargs B.next B.anext before sL after do
+        ((B.anext.findIdx? (· == x)).bind fun a => outNode (.arr a)) <|>
+          aargs.find? (arrEntry inner.c aargs (root x))) .leave⟩
+      unless abackOk j.μ v.c inner.c f args aargs B.next B.anext before sL after root do
         throw s!"function {f} does not return the state read as the kernel's nodes: {state sL} as {state after}"
       let nameR ← addState after
       addCheck s!"back{i}"
-        s!"abackOk μ {v.name} {inner.name} {f} {nums args} {nums aargs} {nums B.next} {nums B.anext} {nameB} {nameL} {nameR}"
-      mutate "abackOk" after (fun t => abackOk j.μ v.c inner.c f args aargs B.next B.anext before sL t) fun t =>
-        s!"abackOk μ {v.name} {inner.name} {f} {nums args} {nums aargs} {nums B.next} {nums B.anext} {nameB} {nameL} {t}"
+        s!"abackOk μ {v.name} {inner.name} {f} {nums args} {nums aargs} {nums B.next} {nums B.anext} {nameB} {nameL} {nameR}{extra}"
+      mutate "abackOk" after (fun t => abackOk j.μ v.c inner.c f args aargs B.next B.anext before sL t root) fun t =>
+        s!"abackOk μ {v.name} {inner.name} {f} {nums args} {nums aargs} {nums B.next} {nums B.anext} {nameB} {nameL} {t}{extra}"
       mutateNats "abackOk" "a function said to return another word" B.next
-        (fun l => abackOk j.μ v.c inner.c f args aargs l B.anext before sL after) fun l =>
-        s!"abackOk μ {v.name} {inner.name} {f} {nums args} {nums aargs} {l} {nums B.anext} {nameB} {nameL} {nameR}"
+        (fun l => abackOk j.μ v.c inner.c f args aargs l B.anext before sL after root) fun l =>
+        s!"abackOk μ {v.name} {inner.name} {f} {nums args} {nums aargs} {l} {nums B.anext} {nameB} {nameL} {nameR}{extra}"
       mutateNats "abackOk" "a function said to return another array" B.anext
-        (fun l => abackOk j.μ v.c inner.c f args aargs B.next l before sL after) fun l =>
-        s!"abackOk μ {v.name} {inner.name} {f} {nums args} {nums aargs} {nums B.next} {l} {nameB} {nameL} {nameR}"
+        (fun l => abackOk j.μ v.c inner.c f args aargs B.next l before sL after root) fun l =>
+        s!"abackOk μ {v.name} {inner.name} {f} {nums args} {nums aargs} {nums B.next} {l} {nameB} {nameL} {nameR}{extra}"
       let called := match v.body with
         | none => s!"(fun st => (acalledOf_at μ cd bodyAt{f} st).trans (applied_free μ cd _ _ rfl st))"
-        | some n => s!"(fun st => (acalledBelow_at μ cd bodyAt{f} {n} (by decide) st).trans (applied_free μ cd _ _ rfl st))"
+        | some n => s!"(fun st => (acalledBelow_at μ cd bodyAt{f} {n} (of_decide_eq_true rfl) st).trans (applied_free μ cd _ _ rfl st))"
       -- What is known after the call: what the function's end owes.
       let (v', backT) ← match bnds with
         | none => pure (v, "")
@@ -3891,13 +3931,17 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
           if outs.isEmpty then pure (v, "")
           else do
             modify fun w => { w with defs := w.defs ++ s!"abbrev bnd{i} : List Bound := {v.bname} ++ {boundsText outs}\n\n" }
+            let proof := s!"(back_bounds{layout} (B := lowB{f}) {v.ok} {inner.ok} {called} backB{i} {fs.proof} {vR.hb})"
+            let proof := if !layout.isEmpty then s!"(WordCopy.boundsAt {proof} rfl rfl)" else proof
             pure ({ v with bounds := v.bounds ++ outs, bname := s!"bnd{i}", hb := s!"b{i}" },
-              s!"have b{i} := bounds_append {v.hb} (back_bounds (B := lowB{f}) {v.ok} {inner.ok} {called} backB{i} {fs.proof} {vR.hb});\n  ")
+              s!"have b{i} := bounds_append {v.hb} {proof};\n  ")
       let restTerm ← follow j v' facts e rest after nameR s!"a{i}"
-      pure s!"have a{i} := {j.stepProof s!"aback_transfer (B := lowB{f}) {v.ok} {inner.ok} {called} back{i} {hB} {hL}"};\n  {backT}{restTerm}"
+      pure s!"have a{i} := {j.stepProof s!"abackBorrow_at (bs := lowBodies) (B := lowB{f}) {v.ok} {inner.ok} {called} back{i} {hB} {hL}"};\n  {backT}{restTerm}"
     let fnTerm ← match j.remotes.find? (·.number == f) with
       | none => follow j innerF [] { ret := some ret } fn.plan first nameF s!"e{i}"
       | some link => do
+        -- Header slots may be absent from the view. Scratch starts after
+        -- the last live region, even when the indices have gaps.
         let .lit r :: tail := first.tags | throw "satellite needs a literal return PC"
         if let [y] := B.anext then
           let .addr k :: .len x :: cursor :: under := tail | throw "bad array input"
@@ -3907,7 +3951,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
           let ns := s!"ArtifactSat{link.satellite}"
           let next ← ret innerF [] last nameL s!"remote{i}"
           pure <| s!"Dense.stubArray (bs := lowBodies) (f := {f}) (addr := {link.addr}) (code := {ns}.code) " ++
-            s!"(pc := {link.pc}) (j := {link.pc+4}) (ok := {link.pc+8}) (t := {link.pc+12}) (e := {first.pc}) (r := {r}) (lo := {j.lo}) (region := {(regions first.mem).length}) " ++
+            s!"(pc := {link.pc}) (j := {link.pc+4}) (ok := {link.pc+8}) (t := {link.pc+12}) (e := {first.pc}) (r := {r}) (lo := {j.lo}) (region := {liveCursor first.mem}) " ++
             s!"(branch := {first.pc+18}) (loop := {first.pc+32}) (done := {first.pc+53}) (i := {k}) (a := {x}) (y := {y}) " ++
             s!"(rest := {list (under.map tag)}) (cursor := {tag cursor}) (view := {nameF}.mem) {inner.ok} {qT}\n  " ++
             s!"(fun _ => Dense.certified {ns}.nonempty (by decide +kernel) (by decide +kernel)) (Pins.pin{link.satellite} (chain := cd.chain)) " ++
@@ -3925,8 +3969,8 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
           let next ← ret innerF [] last nameL s!"remote{i}"
           let some (.push width,_) := inner.c.instr (link.pc-27) | throw "missing satellite input length"
           let w := width / 32 - fn.args
-          pure <| s!"Dense.stubArr (w := {w}) (bs := lowBodies) (f := {f}) (next := lowB{f}.next) (addr := {link.addr}) (code := {ns}.code) " ++
-            s!"(pc := {link.pc}) (j := {link.pc+4}) (ok := {link.pc+8}) (t := {endPc}) (e := {first.pc}) (r := {r}) (lo := {j.lo}) (region := {(regions first.mem).length}) " ++
+          pure <| s!"Dense.stubArr (args := GenArr.frameArgs e{i}) (w := {w}) (bs := lowBodies) (f := {f}) (next := lowB{f}.next) (addr := {link.addr}) (code := {ns}.code) " ++
+            s!"(pc := {link.pc}) (j := {link.pc+4}) (ok := {link.pc+8}) (t := {endPc}) (e := {first.pc}) (r := {r}) (lo := {j.lo}) (region := {liveCursor first.mem}) " ++
             s!"(ts := {list (ts.map tag)}) (rest := {list (under.map tag)}) (cursor := {tag cursor}) (view := {nameF}.mem) {inner.ok} {qT}\n  " ++
             s!"(Dense.certified {ns}.nonempty (by decide +kernel) (by decide +kernel)) (Pins.pin{link.satellite} (chain := cd.chain)) " ++
             s!"(by rw [List.length_map]; decide +kernel) (by decide +kernel) {ns}.route{f}" ++
@@ -4097,10 +4141,16 @@ def jobOf (src : Kernel.Compiled) (codeHex factsText planText lowText : String) 
       | .num o => if copyBodyOk (inside B) B o then some o else none
       | _ => none).map fun o => (b, o)
   let keeps : Keeps := ⟨kept, copies, k.bodies.length⟩
+  -- Only retain spill candidates with a literal reload somewhere in
+  -- the code. Packed hash inputs also occupy literal memory offsets.
+  let reloads := if fns.isEmpty then [] else ((List.range stop).filterMap fun pc => do
+    let some (.push off,n) := table.get pc | none
+    guard (off ≥ 32 && off + 32 ≤ lo && off % 32 == 0 && table.get (pc+n) == some (.mload,1))
+    return off).eraseDups
   return (⟨k.modulus, k, src, maps, keeps, fuel, code, table, stop, parseWits factsText, fns, lo,
     ← parseBounds factsText, seeds, pool,
     (List.range stop).any fun pc => table.get pc == some (.dup 1,1) &&
-      (Rom.trace ⟨.nil,0,table,stop,code,[]⟩ WordCopy.reserveCode pc).isSome, [], false, []⟩, plan)
+      (Rom.trace ⟨.nil,0,table,stop,code,[]⟩ WordCopy.reserveCode pc).isSome, [], false, [], reloads⟩, plan)
 
 /-- The start: word 0 of memory is 0, and the regions whose lengths are
     literals are new. -/
@@ -4553,7 +4603,11 @@ def structured (k : Kernel.Compiled) (t : Target) (codeHex factsText planText lo
     let (s, name, h, made) ← start j
     return made ++ (← follow j j.top [] {} plan s name h)
   let (term, written) ← job.run {}
-  let proofImports := if term.contains "Simplify.forward_to" || term.contains "adder_step%" || term.contains "sharedJoin " then ["Adder.GenArr"] else []
+  let term := if j.share then
+      (term.replace "(by decide +kernel)" "(adder_step% (by decide +kernel))").replace
+        "(by rw [List.length_map]; decide +kernel)" "(adder_step% (by rw [List.length_map]; decide +kernel))"
+    else term
+  let proofImports := if term.contains "Simplify.forward_to" || term.contains "adder_step%" || term.contains "sharedJoin " then ["Adder.StepProof"] else []
   let mut out := header t (["Adder.ArrLoop", "Adder.RefineArr"] ++ proofImports ++ (if written.checks.contains "WordCopy.startsSmall" then ["Adder.Carried"] else []) ++ (if written.checks.contains "PrefixHash.check" then ["Adder.PrefixHash"] else []) ++ (if written.checks.contains "Select.run" then ["Adder.Select"] else []) ++ (if j.heap || !remotes.isEmpty || written.checks.contains "WordCopy.entryOk" then ["Adder.HeapRegion"] else []) ++ (if written.checks.contains "Snapshot.run" then ["Adder.Snapshot"] else []) ++ (if j.hasCalls then ["Adder.Precompile"] else if j.hasSlices then ["Adder.Slice"] else if written.images.isEmpty then [] else ["Adder.Rom"])) ++ (rw?.map (·.defs)).getD "" ++ modulusDefs j.μ t.kernel ++ (← defs j codeHex splitProof (term.contains "litEntry_ok"))
   out := out ++ pins
   let bind := if remotes.isEmpty then "" else " [Pins cd.chain]"
@@ -4654,6 +4708,11 @@ def writeModules (ns text : String) (limit : Nat) : IO Unit := do
     if decl.startsWith "theorem table" && decl.contains "pieceOk" then pieces := pieces + 1
     -- Each prefix can reduce the full graph, even in a short declaration.
     if decl.startsWith "theorem asks" && decl.contains "reqsRanOkA passed" then pieces := pieces + 2
+    -- A continuation theorem cannot be split between modules. Give
+    -- oversized declarations a proportionate, still bounded budget.
+    if (decl.startsWith "theorem " || decl.startsWith "/--" && decl.contains "\ntheorem ") && decl.utf8ByteSize > 65536 then
+      let chunks := min 8 ((decl.utf8ByteSize + 65535) / 65536)
+      current := current ++ s!"set_option maxHeartbeats {4000000 * chunks} in\n"
     current := current ++ decl ++ "\n\n"
   IO.FS.writeFile (ns ++ ".lean") current
   IO.FS.writeFile (ns ++ ".modules") (String.join ((modules.push ns).toList.map (· ++ "\n")))

@@ -3918,7 +3918,8 @@ fn emit_whole(low: &Lowered, places: &Places, opt: &Options, base: usize) -> Res
     for (&number, &(body, inside, args)) in &found {
         let lens = into.get(&number).cloned().unwrap_or_default();
         // Shared helpers amortize a deeper search across all call sites.
-        let helper = if opt.hot && body.ops.len() <= 96 {
+        let hot_leaf = opt.objects && opt.bounded_joins && body.loops.is_empty() && body.ops.len() <= 64;
+        let helper = if (hot_leaf || opt.hot) && body.ops.len() <= 96 {
             Options { beam: opt.beam.max(16), max_moves: opt.max_moves.max(5), max_swap: opt.max_swap.max(6), ..*opt }
         } else { *opt };
         // Sibling leaf frames never coexist. Reuse the low scratch window
@@ -3928,7 +3929,7 @@ fn emit_whole(low: &Lowered, places: &Places, opt: &Options, base: usize) -> Res
         let start = if local_feed { 0 } else { memory };
         let layout = |search: &Options| emit_unit(body, inside, search, 0, Some((args, &lens)), &functions, start);
         let mut built = layout(&helper).map_err(|why| format!("function {number}: {why}"))?;
-        if opt.hot && body.loops.is_empty() && body.ops.len() <= 96 {
+        if (hot_leaf || opt.hot) && body.loops.is_empty() && body.ops.len() <= 96 {
             for pressure in [true, false] {
                 for strict in [false, true] {
                     let trial = Options { beam: helper.beam.max(40), pressure, strict, ..helper };
@@ -5365,15 +5366,18 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
     // Check every callee, including transitive calls. A helper that
     // touches memory would need a frame disjoint from caller parking.
     let stack_only = functions.values().all(|f| stack_only_code(&f.built.code));
-    let local = opt.places > 0 && opt.array_base > 0 && function.is_none() && stack_only
+    // A relocatable array frame can spill above the previous frames'
+    // high-water mark. Propagate its end to later frames and array placement.
+    let private_window = opt.objects && opt.bounded_joins && opt.array_base > 0;
+    let local = opt.places > 0 && opt.array_base > 0 && (private_window || (function.is_none() && stack_only))
         && !any_op(low, &|op| matches!(op, LOp::Pick(..))) && !straight && !counted;
     let reserve = local && opt.max_moves < 4 && opt.reduce && n > 150 && !low.loops.is_empty();
     let transient = (32 * (kept_from + spill.len())).max(opt.kept_from);
     // Intern large constants shared by many turns. This window is
     // initialized once, below all local parking and spill slots.
     let mut pool = turn.map_or_else(BTreeMap::new, |t| t.pool.clone());
-    let mut bottom = transient;
-    if reserve && turn.is_none() {
+    let mut bottom = if private_window { transient.max(fed_top) } else { transient };
+    if reserve && turn.is_none() && function.is_none() {
         fn counts(g: &Lowered, seen: &mut BTreeMap<U256,usize>) {
             for op in &g.ops {
                 if let LOp::Num(v) | LOp::Const(v) = op {
@@ -6207,6 +6211,10 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
             mark => (at, mark),
         })
         .collect();
+    if private_window {
+        memory_top = memory_top.max(e.inner_end);
+        if e.mem_top > 0 { memory_top = memory_top.max(opt.kept_from + 32 * e.mem_top as usize); }
+    }
     Ok(Laid::Whole(Structured { objects: false, rom: Vec::new(), notes: Vec::new(), gas_at, code: e.code, gas, plan: e.plan, data: e.data, refs: e.refs, turns: e.turns, places: e.loops.iter().map(|ids| ids.ranges()).collect(), paths: e.paths, jumps, calls: e.calls, memory_end: memory_top, table_end, loops_at: e.loops_at, marks, memory, trace: e.trace.pop().expect("the kernel's steps"), top: highest, grows: false, scores: e.scores }))
 }
 

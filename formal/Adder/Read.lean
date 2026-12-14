@@ -2304,6 +2304,36 @@ private partial def thin (p : Expr) (after : List Expr := []) : MetaM Expr := do
   let cs ← mkListLit (mkConst ``Nat) (keep.map (ca[·]!)).toList
   return mkAppN q.getAppFn ((a.set! 5 cs).set! 6 (renumberFrame to inner))
 
+register_option adder.closedFrames : Bool := {
+  defValue := false
+  descr := "Order closed array frames first for satellites and check each source equation separately"
+}
+
+/-- Keep calldata-independent functions ahead of functions which inspect
+    the transaction. A non-leaf satellite requires a closed prefix. Both
+    groups retain the dependency order established by the reader. -/
+private def orderClosed (body : Expr) : ReadM Expr := do
+  let fs := (← get).afns
+  let mut localOnly : Array Bool := #[]
+  for (_,_,_,e) in fs do
+    let needs := localOnly
+    let hit := e.find? fun x =>
+      x.isConstOf ``E.read || x.isConstOf ``E.arg || x.isConstOf ``E.size ||
+      x.isConstOf ``E.value || x.isConstOf ``WOp.dhash || x.isConstOf ``WOp.pre ||
+      (x.isAppOfArity ``Ap.call 5 && needs[(x.getArg! 0).rawNatLit?.getD fs.size]?.getD true)
+    localOnly := localOnly.push hit.isSome
+  let ids := Array.range fs.size
+  let order := ids.filter (!localOnly[·]!) ++ ids.filter (localOnly[·]!)
+  if order == ids then return body
+  let rename (e : Expr) := e.replace fun x => do
+    _root_.guard (x.isAppOfArity ``Ap.call 1)
+    return mkApp x.getAppFn (mkRawNatLit (order.idxOf (← x.appArg!.rawNatLit?)))
+  let reordered := order.map fun i =>
+    let (c,pk,rk,e) := fs[i]!
+    (c,pk,rk,rename e)
+  modify fun s => {s with afns := reordered}
+  return rename body
+
 /-- The body of a function that returns `May`, read from the call of it:
     its modulus, the functions it calls and its `Dp`. Where `Dp.fits`
     refuses one of Nat's operations, that is said here, with the operation. -/
@@ -2318,6 +2348,7 @@ def readMay (name : Name) (call : Expr) (lower : Bool) : ReadM Expr := do
     let outs := (← items (← head #[] v.appArg!)).toArray.map valW
     let body ← assembleAp (← get).items 0 (← apRet outs)
     let body ← thin body
+    let body ← if adder.closedFrames.get (← getOptions) then orderClosed body else pure body
     let body ← if lower then schedule body else pure body
     let kinds := mkApp (mkConst ``List [0]) (mkConst ``Bool)
     let fnType := mkApp2 (mkConst ``Prod [0, 0]) kinds (mkConst ``Ap)
@@ -3708,6 +3739,115 @@ partial def keepsArrays (name : Name) : CoreM Bool := do
     return (false, met)
   return (go name #[name]).1
 
+/-- Interpret just the next frame against the already checked prefix. -/
+def extendTable (μ : Nat) (cd : Call) (F : AFns) (i : Nat) (entry : List Bool × Ap) : AFns :=
+  afnsOf μ cd [entry] i F
+
+def sourceTable (F : AFns) (i : Nat) (rk : List Bool)
+    (f : List Nat → List (Array Nat) → May (StK rk)) : AFns :=
+  fun j ks ws as_ =>
+    if j = i then
+      if h : rk = ks then h ▸ f ws as_ else F j ks ws as_
+    else F j ks ws as_
+
+theorem sourceTable_eq (F : AFns) (i : Nat) (rk : List Bool)
+    (f : List Nat → List (Array Nat) → May (StK rk))
+    (hf : ∀ ws as_, F i rk ws as_ = f ws as_) : sourceTable F i rk f = F := by
+  funext j ks ws as_
+  unfold sourceTable
+  split
+  · subst j
+    split
+    · subst ks
+      exact (hf ws as_).symm
+    · rfl
+  · rfl
+
+theorem nextFrame (μ : Nat) (cd : Call) (i : Nat) (F G H : AFns)
+    (xs : List (List Bool × Ap)) (x : List Bool × Ap) (ys : List (List Bool × Ap))
+    (he : xs = x :: ys) (hg : G = extendTable μ cd F i x)
+    (hf : afnsOf μ cd xs i F = H) : afnsOf μ cd ys (i+1) G = H := by
+  subst xs G
+  cases x
+  exact hf
+
+def takeArg {α : Type} (ws : List Nat) (k : Nat → List Nat → α) : α :=
+  match ws with
+  | [] => k 0 []
+  | x :: xs => k x xs
+
+theorem takeArg_eq {α : Type} (ws : List Nat) (k : Nat → List Nat → α) :
+    takeArg ws k = k (nth ws 0) ws.tail := by cases ws <;> rfl
+
+def padArgs : List Bool → List Nat → List Nat
+  | [], _ => []
+  | true :: ks, ws => padArgs ks ws
+  | false :: ks, ws => nth ws 0 :: padArgs ks ws.tail
+
+theorem bindL_pad (pk : List Bool) (ws : List Nat) (as_ : List (Array Nat)) (i : Nat) (p : Trie Nat × Trie (Array Nat)) :
+    bindL pk i (padArgs pk ws) as_ p = bindL pk i ws as_ p := by
+  induction pk generalizing ws as_ i p with
+  | nil => rfl
+  | cons k ks ih =>
+    cases k
+    · rw [bindL_word, bindL_word ks i ws, padArgs]
+      exact ih _ _ _ _
+    · simp only [bindL,padArgs,ih]
+
+theorem extend_eq (μ : Nat) (cd : Call) (i : Nat) (F : AFns) (entry : List Bool × Ap)
+    (rk : List Bool) (f : List Nat → List (Array Nat) → May (StK rk))
+    (pack : List Nat → List Nat) (he : pack = padArgs entry.1)
+    (hf : ∀ ws as_, extendTable μ cd F i entry i rk (pack ws) as_ = f ws as_) :
+    sourceTable (extendTable μ cd F i entry) i rk f = extendTable μ cd F i entry := by
+  subst pack
+  apply sourceTable_eq
+  intro ws as_
+  rw [← hf]
+  cases entry
+  simp only [extendTable,afnsOf,Nat.beq_refl,cond_true,bindL_pad]
+
+private partial def expandSources (e : Expr) : MetaM (Expr × Array Name) := do
+  if e.isConstOf ``noAFns then return (e, #[])
+  let some x ← unfoldDefinition? e | return (e, #[])
+  if x.isAppOfArity ``sourceTable 4 then
+    let (prev,names) ← expandSources (x.getArg! 0)
+    let env ← getEnv
+    let helpers := x.appArg!.getUsedConstants.filter fun c => plainFn.hasTag env c
+    return (mkAppN x.getAppFn (x.getAppArgs.set! 0 prev), names ++ helpers)
+  if x.isAppOfArity ``extendTable 5 then
+    let (prev,names) ← expandSources (x.getArg! 2)
+    return (mkAppN x.getAppFn (x.getAppArgs.set! 2 prev), names)
+  return (e,#[])
+
+private partial def exposeHelpers (env : Environment) (cs : Array Name) (e : Expr) : Expr :=
+  e.replace fun x => do
+    let c ← x.constName?
+    _root_.guard (!cs.contains c && !ofLean env c && !(`Adder).isPrefixOf c)
+    let .defnInfo d ← env.find? c | none
+    _root_.guard (d.levelParams.isEmpty && !d.value.getUsedConstants.contains c)
+    let v := exposeHelpers env cs d.value
+    _root_.guard (v.getUsedConstants.any cs.contains)
+    some v
+
+elab "frame_body " n:ident " : " t:term : command => do
+  let (type, value) ← liftTermElabM do
+    let type ← instantiateMVars (← elabType t)
+    forallTelescope type fun ys eq => do
+      let some (_,lhs,rhs) := eq.eq? | throwError "expected frame equation"
+      let top := lhs.isAppOf ``Ap.run
+      let (f,cs) ← expandSources (if top then lhs.getArg! 2 else mkApp lhs.getAppFn (lhs.getArg! 0))
+      let l := if top then mkAppN lhs.getAppFn (lhs.getAppArgs.set! 2 f)
+               else mkAppN f (lhs.getAppArgs.extract 1 lhs.getAppNumArgs)
+      let r := exposeHelpers (← getEnv) cs rhs
+      let params := cs.map fun c => (c,fun _ => return (← getConstInfo c).type)
+      withLocalDeclsD params fun xs => do
+        let sub := fun (e : Expr) => e.replace fun t => do
+          let c ← t.constName?
+          xs[cs.idxOf c]?
+        let h ← cutLink (← mkEq (sub l) (sub r)) (← mkEqRefl (sub r))
+        return (type, ← mkLambdaFVars ys (h.replaceFVars xs (cs.map (mkConst ·))))
+  if let some e ← liftCoreM <| addWithin (.thmDecl { name := (← getCurrNamespace) ++ n.getId, levelParams := [], type, value }) then throw e
+
 theorem frame_eq (F : AFns) (i : Nat) (f : List Nat → May Nat)
     (hf : ∀ ws as_, F i [false] ws as_ = f ws) : frame F i f = F := by
   funext j ks ws as_
@@ -3840,29 +3980,112 @@ def declareArr (name : Name) (say : Option (Name × Name) := none) (as : Option 
   let mut eqImpl ← `(rfl)
   if adder.scalarFrames.get (← getOptions) then
     let (_,frames,_) ← liftTermElabM <| readWithFrames name (arr := true)
-    for i in [:frames.size] do
-      let (c,pk,rk,_) := frames[i]!
-      if pk.contains true || rk != #[false] then continue
-      let ok ← liftTermElabM <| forallTelescope (← getConstInfo c).type fun xs t =>
-        pure (xs.size == pk.size && t.isConstOf ``Nat)
-      unless ok do continue
-      let helper := mkIdent (`_root_ ++ c)
-      let ws := mkIdent `ws
-      let terms := (Array.range pk.size).map fun k => mkIdent (Name.mkSimple s!"arg{k}")
-      let mut acc ← `((Except.ok ($helper $terms*)))
-      for a in terms.reverse do
-        acc ← `((Adder.Read.withArg $ws (fun $a $ws => $acc)))
-      let v ← `((fun $ws : List Nat => $acc))
-      let index := quote i
-      let sym := part (Name.mkSimple s!"frame{i}")
-      let lemma := part (Name.mkSimple s!"frameEq{i}")
-      elabCommand (← `(def $sym ($cd : Adder.Call) : Adder.AFns := Adder.Read.frame $impl $index $v))
-      let arity := Syntax.mkNumLit (toString pk.size)
-      elabCommand (← `(theorem $lemma ($cd : Adder.Call) : $sym $cd = $actual := by
-        exact (Adder.Read.frame_eq $impl $index $v (by frame_refl $arity)).trans $eqImpl))
-      if (← get).messages.hasErrors then return
-      impl ← `(($sym $cd))
-      eqImpl ← `(($lemma $cd))
+    if adder.closedFrames.get (← getOptions) then
+      impl ← `(Adder.noAFns)
+      for i in [:frames.size] do
+        let (c,pk,rk,_) := frames[i]!
+        let index := quote i
+        let base := part (Name.mkSimple s!"prefix{i}")
+        let sym := part (Name.mkSimple s!"source{i}")
+        let lemma := part (Name.mkSimple s!"prefixEq{i}")
+        elabCommand (← `(noncomputable def $base ($cd : Adder.Call) : Adder.AFns :=
+          Adder.Read.extendTable $m $cd $impl $index (List.getD $fns $index ([], .ret []))))
+        let prev := impl
+        let next ← `(($base $cd))
+        let (takes,may) ← liftTermElabM <| forallTelescope (← getConstInfo c).type fun xs t => do
+          let kinds ← xs.mapM fun x => do pure ((← whnf (← inferType x)).isConstOf ``Call)
+          return (kinds, (← whnf t).isAppOf ``Except)
+        let mut eq ← `(rfl)
+        impl := next
+        if (takes.filter (!·)).size == pk.size then
+          let helper := mkIdent (`_root_ ++ c)
+          let ws := mkIdent `ws
+          let arrays := mkIdent `arrays
+          let mut args := #[]
+          let mut j := 0
+          let mut ar ← `(($arrays : List (Array Nat)))
+          let mut words := #[]
+          let mut supplied := #[]
+          let mut reads ← `(($ws : List Nat))
+          let mut applied := #[]
+          for isCall in takes do
+            if isCall then
+              args := args.push (cd : Term)
+              applied := applied.push (cd : Term)
+            else
+              if pk[j]! then
+                args := args.push (← `(Adder.ahd $ar))
+                applied := applied.push (← `(Adder.ahd $ar))
+                ar ← `(List.tail $ar)
+              else
+                let param := mkIdent (Name.mkSimple s!"arg{j}")
+                words := words.push param
+                let w ← `(Adder.nth $reads 0)
+                applied := applied.push w
+                supplied := supplied.push w
+                reads ← `(List.tail $reads)
+                args := args.push (param : Term)
+              j := j+1
+          let mut acc ← `(($helper $args*))
+          unless may do acc ← `(Except.ok $acc)
+          let mut val ← `(($helper $applied*))
+          unless may do val ← `(Except.ok $val)
+          let v ← `((fun $ws $arrays => $val))
+          let mut matchArgs := acc
+          for a in words.reverse do
+            matchArgs ← `((Adder.Read.takeArg $ws (fun $a $ws => $matchArgs)))
+          let matched ← `((fun $ws $arrays => $matchArgs))
+          let result := quote rk.toList
+          let entry ← `((List.getD $fns $index ([], .ret [])))
+          elabCommand (← `(noncomputable def $sym ($cd : Adder.Call) : Adder.AFns :=
+            Adder.Read.sourceTable $next $index $result $matched))
+          let check := part (Name.mkSimple s!"bodyEq{i}")
+          let mut packed ← `(([] : List Nat))
+          for arg in words.reverse do packed ← `(($arg :: $packed))
+          elabCommand (← `(frame_body $check : ∀ ($cd : Adder.Call) $[($words : Nat)]* ($arrays : List (Array Nat)),
+              $next $index $result $packed $arrays = $acc))
+          if (← get).messages.hasErrors then return
+          let mut norm ← `(([] : List Nat))
+          for a in supplied.reverse do norm ← `(($a :: $norm))
+          elabCommand (← `(theorem $lemma ($cd : Adder.Call) : $sym $cd = $next := by
+            unfold $sym
+            try simp only [Adder.StK, Adder.Ty, Adder.Read.takeArg_eq]
+            exact Adder.Read.extend_eq $m $cd $index $prev $entry $result $v (fun $ws => $norm) rfl (fun $ws $arrays => $check $cd $supplied* $arrays)))
+          if (← get).messages.hasErrors then return
+          impl ← `(($sym $cd))
+          eq ← `(($lemma $cd))
+        let step := part (Name.mkSimple s!"step{i}")
+        let tail := quote (i+1)
+        elabCommand (← `(theorem $step ($cd : Adder.Call) :
+            Adder.afnsOf $m $cd (List.drop $tail $fns) $tail $impl = $actual :=
+          Adder.Read.nextFrame $m $cd $index $prev $impl $actual (List.drop $index $fns)
+            (List.getD $fns $index ([], .ret [])) (List.drop $tail $fns) rfl $eq $eqImpl))
+        if (← get).messages.hasErrors then return
+        eqImpl ← `(($step $cd))
+    else
+      for i in [:frames.size] do
+        let (c,pk,rk,_) := frames[i]!
+        if pk.contains true || rk != #[false] then continue
+        let ok ← liftTermElabM <| forallTelescope (← getConstInfo c).type fun xs t =>
+          pure (xs.size == pk.size && t.isConstOf ``Nat)
+        unless ok do continue
+        let helper := mkIdent (`_root_ ++ c)
+        let ws := mkIdent `ws
+        let terms := (Array.range pk.size).map fun k => mkIdent (Name.mkSimple s!"arg{k}")
+        let mut acc ← `((Except.ok ($helper $terms*)))
+        for a in terms.reverse do
+          acc ← `((Adder.Read.withArg $ws (fun $a $ws => $acc)))
+        let v ← `((fun $ws : List Nat => $acc))
+        let index := quote i
+        let sym := part (Name.mkSimple s!"frame{i}")
+        let lemma := part (Name.mkSimple s!"frameEq{i}")
+        elabCommand (← `(def $sym ($cd : Adder.Call) : Adder.AFns := Adder.Read.frame $impl $index $v))
+        let arity := Syntax.mkNumLit (toString pk.size)
+        elabCommand (← `(theorem $lemma ($cd : Adder.Call) : $sym $cd = $actual := by
+          exact (Adder.Read.frame_eq $impl $index $v (by frame_refl $arity)).trans $eqImpl))
+        if (← get).messages.hasErrors then return
+        impl ← `(($sym $cd))
+        eqImpl ← `(($lemma $cd))
   -- What the compiler of `DoArr.lean` refuses, said once.
   let passes ← liftTermElabM do
     unsafe evalExpr Bool (mkConst ``Bool)
@@ -3879,10 +4102,16 @@ def declareArr (name : Name) (say : Option (Name × Name) := none) (as : Option 
   elabCommand (← `(def $kernel : Adder.Kernel.Compiled := Adder.Ap.kernel $m $fns $body))
   elabCommand (← `(set_option maxRecDepth 1000000 in
     theorem $checked : Adder.Ap.checked $fns $body = true := by decide +kernel))
-  elabCommand (← `(set_option maxRecDepth 1000000 in
-    set_option maxHeartbeats 5000000 in kernel_rfl $link : ∀ $cd : Adder.Call,
-      Adder.Ap.run $m $cd $impl $raw Adder.Trie.nil Adder.Trie.nil 0 (List Nat)
-        (fun vals c _ => Except.ok (Adder.wds $m $cd vals c 0)) = $value))
+  if adder.closedFrames.get (← getOptions) then
+    elabCommand (← `(set_option maxRecDepth 1000000 in
+      set_option maxHeartbeats 5000000 in frame_body $link : ∀ $cd : Adder.Call,
+        Adder.Ap.run $m $cd $impl $raw Adder.Trie.nil Adder.Trie.nil 0 (List Nat)
+          (fun vals c _ => Except.ok (Adder.wds $m $cd vals c 0)) = $value))
+  else
+    elabCommand (← `(set_option maxRecDepth 1000000 in
+      set_option maxHeartbeats 5000000 in kernel_rfl $link : ∀ $cd : Adder.Call,
+        Adder.Ap.run $m $cd $impl $raw Adder.Trie.nil Adder.Trie.nil 0 (List Nat)
+          (fun vals c _ => Except.ok (Adder.wds $m $cd vals c 0)) = $value))
   if (← get).messages.hasErrors then return
   let eq := part `scheduled
   if changed then
