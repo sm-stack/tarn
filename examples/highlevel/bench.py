@@ -32,6 +32,17 @@ def compare(old, new, inputs, delta=lambda n: 0):
         assert b[1] - a[1] == delta(n), (old, new, n)
 
 
+def compare_nominal(sums, paths):
+    for before, after, name, inputs in [
+        (HERE, "sum", "sum", sums),
+        (HERE / "merklePath", "merkle", "verify", paths),
+    ]:
+        old, new = before / ".adder", HERE / "f5" / after / ".adder"
+        for file in ["Export.graph", f"out/{name}.hex"]:
+            assert (old / file).read_bytes() == (new / file).read_bytes(), file
+        compare(old / f"out/{name}.hex", new / f"out/{name}.hex", inputs)
+
+
 def benchmark(out):
     run(["lake", "env", "lean", "--run", "Bench.lean", out], cwd=HERE, check=True)
     for name in ["sum", "sum-checked", "pair", "verify", "verify-checked"]:
@@ -56,6 +67,8 @@ def benchmark(out):
     compare(out / "sum-checked.hex", HERE / ".adder/out/sum.hex", sums, lambda n: 63)
     compare(out / "verify-checked.hex", HERE / "merklePath/.adder/out/verify.hex", paths,
             lambda n: 99 + 3 * (n % 4))
+
+    compare_nominal(sums, paths)
 
     # Use the same project search and workload for each imperative baseline.
     seeds = [(n, "00000000" + words(n)) for n in (1, 100)]

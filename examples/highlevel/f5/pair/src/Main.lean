@@ -1,0 +1,14 @@
+import Adder.Prelude
+open Adder
+
+structure Totals where
+  sum : U256
+  product : U256
+
+@[abi "pair(uint256,uint256)(uint256,uint256)"]
+def pair (a b : U256) : May (U256 × U256) := do
+  return (a, b)
+
+@[abi "totals(uint256,uint256)(uint256,uint256)"]
+def totals (a b : U256) : May Totals := do
+  return ⟨a + b, a * b⟩

@@ -1,0 +1,13 @@
+name = "standalone"
+entry = "next"
+adder_path = "../../../.."
+[[test]]
+name = "some"
+selector = "00000000"
+args = [3]
+returns = [1, 4]
+[[test]]
+name = "none"
+selector = "00000000"
+args = [8]
+returns = [0, 0]

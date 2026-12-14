@@ -1,0 +1,38 @@
+name = "typed"
+adder_path = "../../../.."
+
+[[test]]
+name = "wrap"
+selector = "7cf5dab0"
+args = ["0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"]
+returns = [0]
+
+[[test]]
+name = "zero"
+selector = "7cf5dab0"
+args = [0]
+revert = "09bde339"
+
+[[test]]
+name = "true"
+selector = "df6ea8cf"
+args = [7, 7]
+returns = [1]
+
+[[test]]
+name = "false"
+selector = "df6ea8cf"
+args = [7, 8]
+returns = [0]
+
+[[test]]
+name = "mask"
+selector = "b3651eea"
+args = ["0x10000000000000000000000000000000000000007"]
+returns = [7]
+
+[[test]]
+name = "modular"
+selector = "8a50fecb"
+args = [99, 5]
+returns = [7]

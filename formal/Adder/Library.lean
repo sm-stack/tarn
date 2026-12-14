@@ -84,14 +84,15 @@ private partial def discharge : Simp.Discharge := fun p => do
 
 -- The do elaborator shares a continuation between both arms of a guard.
 -- Erase the dead call before zeta reduction to avoid duplicating the tail.
-private def prepare (e : Expr) : CoreM Expr := do
+private def prepare (e : Expr) (wrapped : Option Name) : CoreM Expr := do
   -- Open the generated dispatcher's handlers once, so a rule can see
   -- both the handler's guards and the actual calldata arguments.
   let routes := ABI.routes.getState (← getEnv)
-  let e ← if routes.isEmpty then pure e else
+  let impls := implementations.getState (← getEnv)
+  let e ← if routes.isEmpty && wrapped.isNone then pure e else
     Core.transform e (pre := fun x => do
       if let .const n _ := x.getAppFn then
-        if routes.any (·.1 == n) then
+        if (wrapped == some n || routes.any (·.1 == n)) && !impls.any (·.1 == n) then
           if let .defnInfo info ← getConstInfo n then
             return .done (info.value.beta x.getAppArgs)
       return .continue)
@@ -114,35 +115,39 @@ private def prepare (e : Expr) : CoreM Expr := do
 /-- Produce a second reader input and prove it equal to the original.
     No theorem is emitted if none of the registered rules fires. -/
 def refineEntry (name : Name) : CommandElabM Bool := do
-  let some (.defnInfo info) := (← getEnv).find? name | return false
+  let source ← liftTermElabM <| Read.sourceEntry name
+  if source != name then
+    elabCommand (← `(def $(mkIdent (`_root_ ++ source)) := word_entry% $(mkIdent (`_root_ ++ name))))
+  let some (.defnInfo info) := (← getEnv).find? source | return false
   let fast := name ++ `refined
   let some (value, proof) ← liftTermElabM (do
-    let rs ← (← getSimpExtension? `adder_refine).get!.getTheorems
+    let mut rs ← (← getSimpExtension? `adder_refine).get!.getTheorems
+    let impls := implementations.getState (← getEnv)
+    for (_, lemma) in impls do rs ← rs.addConst lemma
     let ctx ← Simp.mkContext (config := { memoize := false, zeta := false, zetaHave := false })
       (simpTheorems := #[rs]) (congrTheorems := ← getSimpCongrTheorems)
-    let (r, stats) ← Meta.simp (← prepare info.value) ctx #[] (some discharge)
+    let input ← if impls.any (·.1 == source) then
+        forallTelescope info.type fun xs _ => mkLambdaFVars xs (mkAppN (mkConst name) xs)
+      else pure info.value
+    let (r, stats) ← Meta.simp (← prepare input (if name == source then none else some name)) ctx #[] (some discharge)
     unless stats.usedTheorems.toArray.any rs.isLemma do return none
     return some (r.expr, ← mkEqSymm (← r.getProof))) | return false
   liftCoreM <| addDecl (.defnDecl { info with name := fast, value })
-  let type ← liftTermElabM <| mkEq (mkConst fast) (mkConst name)
+  let type ← liftTermElabM <| mkEq (mkConst fast) (mkConst source)
   let same := fast ++ `same
   liftCoreM <| addDecl (.thmDecl { name := same, levelParams := [], type, value := proof })
   for dep in ← collectAxioms same do
     unless dep == ``propext || dep == ``Quot.sound do
       throwError "library refinement depends on {dep}"
-  -- Keep the reader's ordinary range-loop conversion and compose its proof.
-  let (fast, same) ← match ← (Read.counted fast).run' {} with
-    | none => pure (fast, same)
-    | some c => do
-      let link := c ++ `original
-      let proof ← liftTermElabM <| mkEqTrans (mkConst (c ++ `same)) (mkConst same)
-      let type ← liftTermElabM <| inferType proof
-      liftCoreM <| addDecl (.thmDecl { name := link, levelParams := [], type, value := proof })
-      pure (c, link)
-  if ← liftCoreM (Read.keepsArrays fast) then
-    Read.declareArr fast (some (name, same)) (some name)
+  -- Compose the same erasure and loop proofs as the original export.
+  if let some lowered ← Read.lowerEntry fast then
+    let link := lowered ++ `spec
+    let proof ← liftTermElabM <| mkEqTrans (mkConst (lowered ++ `same)) (mkConst same)
+    let type ← liftTermElabM <| mkEq (mkConst lowered) (mkConst source)
+    liftCoreM <| addDecl (.thmDecl {name := link, levelParams := [], type, value := proof})
+    Read.declareLowered source name lowered (some link)
   else
-    discard <| Read.declare fast false (some (name, same)) (some name)
+    Read.declareLowered source name fast
   return true
 
 end Adder.Library

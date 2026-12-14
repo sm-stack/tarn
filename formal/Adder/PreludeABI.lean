@@ -118,3 +118,35 @@ initialize registerBuiltinAttribute {
 }
 
 end Adder.ABI
+
+namespace Adder.Library
+open Lean Elab
+
+-- Register the equation after both functions exist. Record the names so
+-- imported implementations participate in exactly the same portfolio.
+syntax (name := impl) &"impl " ident ident : attr
+
+initialize implementations : SimplePersistentEnvExtension (Name × Name) (Array (Name × Name)) ←
+  registerSimplePersistentEnvExtension {
+    addEntryFn := Array.push
+    addImportedFn := Array.flatten
+  }
+
+initialize registerBuiltinAttribute {
+  name := `impl
+  descr := "Verified implementation equation, spec args = fast args"
+  applicationTime := .afterCompilation
+  add := fun decl stx kind => do
+    unless kind == .global do throwError "impl must be global"
+    let target ← realizeGlobalConstNoOverloadWithInfo stx[1]
+    let fast ← realizeGlobalConstNoOverloadWithInfo stx[2]
+    let info ← getConstInfo decl
+    unless info.isTheorem do throwError "impl belongs on an equality theorem"
+    let some (_, lhs, rhs) := info.type.getForallBody.eq? |
+      throwError "expected a proof of {target} … = {fast} …"
+    unless lhs.isAppOf target && rhs.isAppOf fast && target != fast do
+      throwError "expected {target} on the left and {fast} on the right"
+    modifyEnv fun env => implementations.addEntry env (target,decl)
+}
+
+end Adder.Library

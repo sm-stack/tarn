@@ -98,6 +98,59 @@ fn scan(file: &Path, source: &str) -> Result<()> {
     Ok(())
 }
 
+// Run independent checks in fresh processes. Drain the pool on both sides
+// of a large module so its memory use never overlaps another replay.
+fn replay_targets<'a>(
+    targets: impl IntoIterator<Item = &'a str>,
+    jobs: usize,
+    large: impl Fn(&str) -> Result<bool>,
+    check: impl Fn(&str) -> std::result::Result<(), String> + Sync,
+) -> Result<()> {
+    let mut small = Vec::new();
+    let drain = |tasks| -> Result<()> {
+        for result in parallel(jobs, tasks, &check) {
+            result?;
+        }
+        Ok(())
+    };
+    for target in targets {
+        if large(target)? {
+            drain(std::mem::take(&mut small))?;
+            check(target)?;
+        } else {
+            small.push(target);
+        }
+    }
+    drain(small)
+}
+
+// Resolve the same toolchain that 'lake env leanchecker' selects, once.
+pub(super) fn replay(module: &str, artifacts: &[String], jobs: usize) -> Result<()> {
+    let env = String::from_utf8(run_command(Command::new("lake").args([
+        "env",
+        "sh",
+        "-ec",
+        r#"command -v leanchecker; printf '%s' "$LEAN_PATH""#,
+    ]))?)?;
+    let (checker, path) = env.split_once('\n').ok_or("missing Lean environment")?;
+    if !Path::new(checker).is_absolute() || path.is_empty() {
+        return Err("invalid Lean environment".into());
+    }
+    let targets = std::iter::once(module)
+        .chain(artifacts.iter().map(String::as_str))
+        .chain(["Statements"]);
+    replay_targets(
+        targets,
+        jobs,
+        |name| Ok(fs::metadata(verify::olean(name))?.len() > 2 * 1024 * 1024),
+        |name| {
+            run_command(Command::new(checker).env("LEAN_PATH", path).arg(name))
+                .map(drop)
+                .map_err(|e| e.to_string())
+        },
+    )
+}
+
 impl Project {
     pub(super) fn audit(
         &self,
@@ -199,6 +252,61 @@ impl Project {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn replay_visits_each_target_isolates_large_modules_and_propagates_errors() {
+        use std::sync::{
+            atomic::{AtomicUsize, Ordering::SeqCst},
+            Mutex,
+        };
+        let targets = [
+            "Planned",
+            "ArtifactPart0",
+            "ArtifactPart1",
+            "Artifact",
+            "Statements",
+        ];
+        let seen = Mutex::new(Vec::new());
+        let active = AtomicUsize::new(0);
+        let large = |name: &str| Ok(name == "ArtifactPart1");
+        replay_targets(targets, 2, large, |name| {
+            let previous = active.fetch_add(1, SeqCst);
+            if name == "ArtifactPart1" {
+                assert_eq!(previous, 0);
+            }
+            seen.lock().unwrap().push(name.to_owned());
+            active.fetch_sub(1, SeqCst);
+            Ok(())
+        })
+        .unwrap();
+        let mut seen = seen.into_inner().unwrap();
+        assert_eq!(seen[2], "ArtifactPart1");
+        seen.sort();
+        let mut expected = targets;
+        expected.sort();
+        assert_eq!(seen, expected);
+        for bad in targets {
+            assert!(replay_targets(targets, 2, large, |name| {
+                if name == bad {
+                    Err(name.to_owned())
+                } else {
+                    Ok(())
+                }
+            })
+            .is_err());
+        }
+    }
+
+    #[test]
+    fn every_byte_and_truncation_is_compared() {
+        let proved: Vec<_> = (0..=255).collect();
+        for i in 0..proved.len() {
+            let mut altered = proved.clone();
+            altered[i] ^= 1;
+            assert!(compare(&altered, &proved).is_err());
+            assert!(compare(&proved[..i], &proved).is_err());
+        }
+    }
 
     #[test]
     fn scan_source_tokens() {

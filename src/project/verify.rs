@@ -1,6 +1,108 @@
 use super::*;
 use sha2::{Digest, Sha256};
 
+pub(super) fn olean(name: &str) -> PathBuf {
+    Path::new(".lake/build/lib/lean").join(format!("{name}.olean"))
+}
+
+fn artifact_names(split: bool) -> Result<Vec<String>> {
+    if !split {
+        return Ok(vec!["Artifact".into()]);
+    }
+    let text = fs::read_to_string("Artifact.modules")?;
+    let mut names = vec![];
+    for name in text.lines() {
+        if !name.starts_with("Artifact") || !name.bytes().all(|b| b.is_ascii_alphanumeric()) {
+            return Err("invalid proof module name".into());
+        }
+        names.push(name.to_owned());
+    }
+    if names.last().map(String::as_str) != Some("Artifact") {
+        return Err("incomplete proof manifest".into());
+    }
+    Ok(names)
+}
+
+fn generated(mut key: cache::Key, module: &str, split: bool) -> Result<cache::Key> {
+    key.file(format!("{module}.spec"))?;
+    if split {
+        key.file("Artifact.modules")?;
+    }
+    // The manifest must also cover every artifact import. Never let a
+    // shortened list turn an imported proof into an unreplayed dependency.
+    let mut seen = std::collections::BTreeSet::new();
+    for name in artifact_names(split)? {
+        let text = fs::read_to_string(format!("{name}.lean"))?;
+        for import in text.lines().filter_map(|s| s.strip_prefix("import ")) {
+            if import.starts_with("Artifact") && !seen.contains(import) {
+                return Err(format!("missing proof dependency {import}").into());
+            }
+        }
+        key.add(&name);
+        key.add(text);
+        if !seen.insert(name) {
+            return Err("duplicate proof module".into());
+        }
+    }
+    Ok(key)
+}
+
+// Lake schedules all siblings at once regardless of the thread count in
+// each Lean process. Build wide sibling sets in bounded waves first.
+fn build_shards(names: &[String], jobs: usize) -> Result<()> {
+    let mut groups = Vec::<(String, Vec<String>)>::new();
+    for name in names {
+        let source = fs::read_to_string(format!("{name}.lean"))?;
+        let imports = source
+            .lines()
+            .filter(|s| s.starts_with("import Artifact"))
+            .collect::<Vec<_>>();
+        if let [one] = imports.as_slice() {
+            if groups.last().is_none_or(|(prev, _)| prev != one) {
+                groups.push((one.to_string(), vec![]));
+            }
+            groups.last_mut().unwrap().1.push(format!("+{name}"));
+        }
+    }
+    for (_, group) in groups {
+        if group.len() > jobs {
+            for chunk in group.chunks(jobs) {
+                run_command(Command::new("lake").arg("build").args(chunk))?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn prune_parts(names: &[String]) -> Result<()> {
+    for item in fs::read_dir(".")? {
+        let path = item?.path();
+        let Some(name) = path.file_stem().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        let Some(tail) = name.strip_prefix("Artifact") else {
+            continue;
+        };
+        let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+        let numbered = tail.strip_prefix("Part").is_some_and(digits)
+            || tail.strip_prefix("Sat").is_some_and(|s| {
+                digits(s)
+                    || s.split_once("Part")
+                        .is_some_and(|(sat, part)| digits(sat) && digits(part))
+            });
+        if numbered
+            && matches!(
+                path.extension().and_then(|s| s.to_str()),
+                Some("lean" | "modules")
+            )
+            && !names.iter().any(|n| n == name)
+        {
+            fs::remove_file(path)?;
+        }
+    }
+    Ok(())
+}
+
 impl Project {
     pub(super) fn verify(&self, runs: u64) -> Result<Vec<u8>> {
         self.check_proof(runs, false)
@@ -67,13 +169,15 @@ impl Project {
             .to_string();
         let output = if mode == "modules" {
             &limit
+        } else if split {
+            "Artifact.unsplit"
         } else {
             "Artifact.lean"
         };
         // Scalar generators emit the same header and declaration boundaries.
         // Share GenArr's splitter while retaining Gen's witness/rewrite handling.
         let post = if split && !has("low") {
-            format!("  Adder.Kernel.GenArr.writeModules \"Artifact\" (← IO.FS.readFile \"Artifact.lean\") {limit}")
+            format!("  Adder.Kernel.GenArr.writeModules \"Artifact\" (← IO.FS.readFile \"Artifact.unsplit\") {limit}")
         } else {
             String::new()
         };
@@ -99,13 +203,36 @@ impl Project {
         };
         write_changed("Gen.lean", &gen)?;
         lake(&["build", &format!("+{lib}")])?;
-        lake(&["env", "lean", "Gen.lean"])?;
+        let mut inputs = cache::Key::project(self)?;
+        inputs.file("Gen.lean")?;
+        inputs.directory(Path::new("out"))?;
+        inputs.file(format!("{module}.lean"))?;
+        inputs.file(olean(module))?;
+        inputs.file(
+            self.formal(Path::new(".."))?
+                .join(".lake/build/lib/lean")
+                .join(lib.replace('.', "/"))
+                .with_extension("olean"),
+        )?;
+        let stamp = Path::new("cache/generation");
+        let hit = !self.no_cache
+            && generated(inputs.clone(), module, split).is_ok_and(|key| key.matches(stamp));
+        if hit {
+            println!("Proof generation cache hit");
+        } else {
+            lake(&["env", "lean", "Gen.lean"])?;
+            if split && !has("low") && bundle.is_none() {
+                fs::remove_file("Artifact.unsplit")?;
+            }
+            generated(inputs, module, split)?.save(stamp)?;
+        }
+        let artifacts = artifact_names(split)?;
         if split {
-            let parts = fs::read_to_string("Artifact.modules")?;
-            println!("Checking {} proof modules", parts.lines().count());
+            println!("Checking {} proof modules", artifacts.len());
         } else if Path::new("Artifact.modules").exists() {
             fs::remove_file("Artifact.modules")?;
         }
+        prune_parts(&artifacts)?;
         self.configure()?;
 
         let spec = fs::read_to_string(format!("{module}.spec"))?;
@@ -171,6 +298,9 @@ end Verified
             return Err("Statements.lean differs from the generated proof. Inspect the changes and run adder verify to regenerate it".into());
         }
         write_changed("Statements.lean", &statements)?;
+        if split && (!hit || artifacts.iter().any(|name| !olean(name).is_file())) {
+            build_shards(&artifacts, self.jobs)?;
+        }
         lake(&["build", "+Statements"])?;
         if ExportPlan::load(Path::new(&base))? != plan {
             return Err("export plan changed during verification".into());
@@ -187,19 +317,10 @@ end Verified
         if audit {
             // Re-elaborate all checks even when Statements.olean is cached.
             lake(&["env", "lean", "Statements.lean"])?;
-            // leanchecker schedules one task per argument. Replay sequentially
-            // so a large split proof never accumulates every module in memory.
-            let artifacts = if split {
-                fs::read_to_string("Artifact.modules")?
-            } else {
-                "Artifact".to_owned()
-            };
-            for target in std::iter::once(module)
-                .chain(artifacts.lines())
-                .chain(["Statements"])
-            {
-                lake(&["env", "leanchecker", target])?;
+            if artifacts != artifact_names(split)? {
+                return Err("proof manifest changed during verification".into());
             }
+            audit::replay(module, &artifacts, self.jobs)?;
             if ExportPlan::load(Path::new(&base))? != plan {
                 return Err("export plan changed during audit".into());
             }
