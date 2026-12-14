@@ -8,6 +8,31 @@ import Adder.Rom
 
 namespace Adder.Kernel.WordCopy
 
+/-- MCOPY snapshots its input. No direction, alignment or separation hypothesis. -/
+def bulk (n src dst : Nat) (m : Nat → Nat) := copyMem m dst src (32*n)
+
+theorem bulk_outside (n src dst : Nat) (m : Nat → Nat) {k : Nat}
+    (h : k < dst ∨ dst + 32*n ≤ k) : bulk n src dst m k = m k := by
+  unfold bulk copyMem
+  rw [if_neg (by omega)]
+
+theorem bulk_copied (n src dst : Nat) (m : Nat → Nat) :
+    readWords (bulk n src dst m) dst n = readWords m src n := by
+  suffices ∀ (k i : Nat), i + 32*k ≤ 32*n →
+      readWords (bulk n src dst m) (dst+i) k = readWords m (src+i) k from this n 0 (by omega)
+  intro k
+  induction k with
+  | zero => intros; rfl
+  | succ k ih =>
+    intro i h
+    rw [readWords,readWords,Nat.add_assoc,Nat.add_assoc src,ih _ (by omega)]
+    apply congrArg (fun a => a :: _)
+    unfold loadWord
+    rw [bytesAt_congr (f := bulk n src dst m) (g := m) 32 (dst+i) (src+i) (by
+      intro j hj
+      simp only [bulk,copyMem,if_pos (show dst ≤ dst+i+j ∧ dst+i+j < dst+32*n by constructor <;> omega)]
+      rw [show src + (dst+i+j-dst) = src+i+j by omega])]
+
 def move : Nat → Nat → Nat → (Nat → Nat) → Nat → Nat
   | 0, _, _, m => m
   | n+1, src, dst, m => move n (src+32) (dst+32) (storeWord m dst (loadWord m src))

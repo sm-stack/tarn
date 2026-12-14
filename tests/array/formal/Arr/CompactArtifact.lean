@@ -10,7 +10,7 @@ set_option maxHeartbeats 500000
 set_option adder.kernelSeconds 3
 local instance : Modulus Adder.P := ⟨by decide, by decide⟩
 def count (cd : Call) := Nat.land (cd 4) 15
-def sched : Buffer.Schedule := ⟨210,42,216,54,69,122,236,
+def sched : Buffer.Schedule := ⟨172,42,178,54,69,122,198,
   48,13,17,128,64,15⟩
 def update (x : Nat) := (1+x)%W
 theorem traceOk : Buffer.Trace ctx sched update := by
@@ -20,12 +20,12 @@ theorem traceOk : Buffer.Trace ctx sched update := by
 kernel_rfl source' : ∀ (cd : Call) (L : Kernel.Loops), Kernel.outcomeOf Adder.P cd L Kernel.noEnv top [7, 10] [] =
   answer cd (Kernel.anth (L.turned 0 (count cd) ⟨[count cd],[[]]⟩).arrs 0)
 kernel_rfl start : ∀ (cd : Call), Buffer.walk code cd 34 ⟨0,[],fun _ => 0⟩ =
-    some ⟨210,[Nat.land 15 (cd 4),Nat.land 15 (cd 4),128,0,128,128],reserve code (fun _ => 0) 96 0⟩
+    some ⟨172,[Nat.land 15 (cd 4),Nat.land 15 (cd 4),128,0,128,128],reserve code (fun _ => 0) 96 0⟩
 kernel_rfl firstRow : ∀ (cd : Call) (m : Memory) (r n p l e : Nat),
-    Buffer.walk code cd 4 ⟨210,[r+1,n,p,l,e,128],m⟩ =
+    Buffer.walk code cd 4 ⟨172,[r+1,n,p,l,e,128],m⟩ =
     some ⟨42,[r+1,n,p,l,e,128],m⟩
 kernel_rfl noRows : ∀ (cd : Call) (m : Memory),
-    Buffer.walk code cd 4 (headState m 0 0 128 0) = some ⟨216,[0,0,128,0,128,128],m⟩
+    Buffer.walk code cd 4 (headState m 0 0 128 0) = some ⟨178,[0,0,128,0,128,128],m⟩
 
 theorem spec (cd : Call) : Arr.compact.kernel.outcome cd = answer cd (rows (row (count cd)) (count cd) []) := by
   unfold Kernel.Compiled.outcome

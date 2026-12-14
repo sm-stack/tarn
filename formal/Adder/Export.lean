@@ -18,7 +18,7 @@ def opName : Op → String
   | .add => "wadd" | .mul => "wmul" | .sub => "wsub" | .div => "wdiv" | .sdiv => "sdiv"
   | .mod => "wmod" | .smod => "smod" | .addmod => "waddmod" | .mulmod => "wmulmod" | .exp => "wexp"
   | .lt => "S" | .slt => "slt" | .eq => "E" | .iszero => "Z" | .and => "D" | .or => "or"
-  | .xor => "xor" | .not => "not" | .shl => "shlby" | .shr => "shrby" | .sar => "sar" | .byte => "byte"
+  | .xor => "xor" | .not => "not" | .clz => "clz" | .shl => "shlby" | .shr => "shrby" | .sar => "sar" | .byte => "byte"
 
 def exportNode : Node → String
   | .input off => s!"I {off}"

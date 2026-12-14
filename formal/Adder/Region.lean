@@ -823,6 +823,21 @@ theorem carr_next [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Nod
         simp
       · cases h
     · cases h
+  | gt =>
+    simp only [carr] at h
+    split at h
+    · split at h
+      · rename_i hh
+        cases h
+        obtain ⟨va, vb, sl, rfl, hb, ha, ht⟩ := rel_cons2 hs
+        obtain ⟨hx, _⟩ := exactIs_sound hc ha hh.1
+        have hl := (lenIs_sound hc hb hh.2).1
+        refine ⟨_, rfl, ⟨rfl, ⟨?_, ht⟩, hm⟩, hr⟩
+        simp only [TagOk, passes, Bool.true_and]
+        rw [hx, hl]
+        simp
+      · cases h
+    · cases h
   | and =>
     simp only [carr] at h
     split at h

@@ -146,7 +146,7 @@ def op : Op → String
   | .add => ".add" | .mul => ".mul" | .sub => ".sub" | .div => ".div" | .sdiv => ".sdiv"
   | .mod => ".mod" | .smod => ".smod" | .addmod => ".addmod" | .mulmod => ".mulmod" | .exp => ".exp"
   | .lt => ".lt" | .slt => ".slt" | .eq => ".eq" | .iszero => ".iszero" | .and => ".and" | .or => ".or"
-  | .xor => ".xor" | .not => ".not" | .shl => ".shl" | .shr => ".shr" | .sar => ".sar" | .byte => ".byte"
+  | .xor => ".xor" | .not => ".not" | .clz => ".clz" | .shl => ".shl" | .shr => ".shr" | .sar => ".sar" | .byte => ".byte"
 
 def node : Node → String
   | .input off => s!".input {off}"
@@ -176,7 +176,7 @@ def node : Node → String
 
 def instr : Instr → String
   | .add => ".add" | .sub => ".sub" | .mod => ".mod" | .addmod => ".addmod" | .mulmod => ".mulmod"
-  | .mul => ".mul" | .div => ".div" | .or => ".or" | .xor => ".xor" | .not => ".not"
+  | .mul => ".mul" | .div => ".div" | .or => ".or" | .xor => ".xor" | .not => ".not" | .clz => ".clz"
   | .sdiv => ".sdiv" | .smod => ".smod" | .slt => ".slt" | .sar => ".sar" | .exp => ".exp"
   | .lt => ".lt" | .eq => ".eq" | .iszero => ".iszero" | .and => ".and" | .shl => ".shl" | .shr => ".shr"
   | .cdload => ".cdload"
@@ -185,6 +185,7 @@ def instr : Instr → String
   | .keccak => ".keccak" | .pop => ".pop" | .mload => ".mload" | .mstore => ".mstore"
   | .byte => ".byte" | .mstore8 => ".mstore8" | .cdcopy => ".cdcopy"
   | .staticcall => ".staticcall"
+  | .gt => ".gt" | .sgt => ".sgt" | .mcopy => ".mcopy" | .extcodecopy => ".extcodecopy"
   | .codecopy => ".codecopy" | .jump => ".jump" | .jumpi => ".jumpi" | .jumpdest => ".jumpdest"
   | .ret => ".ret" | .revert => ".revert"
   | .push v => s!".push {hex v}"
@@ -325,7 +326,7 @@ def opNamed : String → Option Op
   | "sdiv" => some .sdiv | "wmod" => some .mod | "smod" => some .smod | "waddmod" => some .addmod
   | "wmulmod" => some .mulmod | "wexp" => some .exp | "S" => some .lt | "slt" => some .slt
   | "E" => some .eq | "Z" => some .iszero | "D" => some .and | "or" => some .or | "xor" => some .xor
-  | "not" => some .not | "shlby" => some .shl | "shrby" => some .shr | "sar" => some .sar
+  | "not" => some .not | "clz" => some .clz | "shlby" => some .shl | "shrby" => some .shr | "sar" => some .sar
   | "byte" => some .byte
   | _ => none
 
@@ -2544,20 +2545,22 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
     match advance μ c steps 0 s wit with
     | .at n atJumpi _ =>
       -- The node the code tests is what the plan's is on this path.
-      let cond := if (cforkVal μ c cond atJumpi).isSome then cond else under c lv.facts lv.fuel cond
-      let some (sT, sE) := cforkVal μ c cond atJumpi
+      let fork := fun x => cforkVal μ c x atJumpi <|> turnJump μ c x atJumpi
+      let cond := if (fork cond).isSome then cond else under c lv.facts lv.fuel cond
+      let rule := if (cforkVal μ c cond atJumpi).isSome then "forkVal" else "turnJump"
+      let some (sT, sE) := fork cond
         | throw s!"no branch on node {cond} at code offset {atJumpi.pc}"
       let i ← fresh
       let nameT ← addState sT
       let nameF ← addState sE
-      addCheck s!"fork{i}" s!"forkValOk μ {r.ctx} {n} {name} {cond} {nameT} {nameF} {← addWitness wit}"
+      addCheck s!"fork{i}" s!"{rule}Ok μ {r.ctx} {n} {name} {cond} {nameT} {nameF} {← addWitness wit}"
       -- Each side knows how the test came out.
       let side (nz : Bool) : Reading := { r with leave := some { lv with known := lv.known ++ [(cond, nz, s!"c{i}")] } }
       let (sOut, nameOut, sOn, nameOn) := if taken then (sT, nameT, sE, nameF) else (sE, nameF, sT, nameT)
       let termOut ← follow μ c (side taken) facts atJoin out sOut nameOut s!"h{i}"
       let termOn ← follow μ c (side !taken) facts atJoin rest sOn nameOn s!"h{i}"
       let (termT, termF) := if taken then (termOut, termOn) else (termOn, termOut)
-      return s!"(forkVal_to {r.ctx}_ok {r.q} fork{i} {h}\n  (fun c{i} _ h{i} => {termT})\n  (fun c{i} _ h{i} => {termF}))"
+      return s!"({rule}_to {r.ctx}_ok {r.q} fork{i} {h}\n  (fun c{i} _ h{i} => {termT})\n  (fun c{i} _ h{i} => {termF}))"
     | .done n => throw s!"the code returns {n} steps into a piece that should branch"
     | .fail n bad => throw s!"the checker refuses step {n} before a way out of a turn, at code offset {bad.pc}"
   | .out steps wit, s, name, h => do
@@ -2922,13 +2925,15 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
     if let some lv := r.leave then
       match advance μ c steps 0 s wit with
       | .at n atJumpi _ =>
-        let cond := if (cforkVal μ c cond atJumpi).isSome then cond else under c lv.facts lv.fuel cond
-        let some (sT, sE) := cforkVal μ c cond atJumpi
+        let fork := fun x => cforkVal μ c x atJumpi <|> turnJump μ c x atJumpi
+        let cond := if (fork cond).isSome then cond else under c lv.facts lv.fuel cond
+        let rule := if (cforkVal μ c cond atJumpi).isSome then "forkVal" else "turnJump"
+        let some (sT, sE) := fork cond
           | throw s!"no branch on node {cond} at code offset {atJumpi.pc}"
         let i ← fresh
         let nameT ← addState sT
         let nameE ← addState sE
-        addCheck s!"fork{i}" s!"forkValOk μ {r.ctx} {n} {name} {cond} {nameT} {nameE} {← addWitness wit}"
+        addCheck s!"fork{i}" s!"{rule}Ok μ {r.ctx} {n} {name} {cond} {nameT} {nameE} {← addWitness wit}"
         let data ← match advance μ c revert 0 sE [] with
           | .at _ atRevert _ =>
             match crevert c atRevert with
@@ -2939,7 +2944,7 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
         let side (nz : Bool) : Leaving := { lv with known := lv.known ++ [(cond, nz, s!"c{i}")] }
         let fails ← (side false).failsAt c r.ctx s!"{i}" data
         let restTerm ← follow μ c { r with leave := some (side true) } facts atJoin rest sT nameT s!"h{i}"
-        return s!"(forkVal_to {r.ctx}_ok {r.q} fork{i} {h}\n  (fun c{i} _ h{i} => {restTerm})\n" ++
+        return s!"({rule}_to {r.ctx}_ok {r.q} fork{i} {h}\n  (fun c{i} _ h{i} => {restTerm})\n" ++
           s!"  (fun c{i} _ h{i} => revert_in (x{lv.i} _ {fails}) (revert_sound {r.ctx}_ok revert{i} h{i})))"
       | .done n => throw s!"the code returns {n} steps into a piece that should test a requirement"
       | .fail n bad => throw s!"the checker refuses step {n} before a requirement of a turn, at code offset {bad.pc}"
@@ -4395,8 +4400,9 @@ partial def turnMet (μ : Nat) (c : Ctx) (fuel : Nat) : Plan → CState → List
   | .leave cond steps wit taken out rest, s, K, met =>
     match advance μ c steps 0 s wit with
     | .at _ atJumpi _ =>
-      let cond := if (cforkVal μ c cond atJumpi).isSome then cond else under c K fuel cond
-      match cforkVal μ c cond atJumpi with
+      let fork := fun x => cforkVal μ c x atJumpi <|> turnJump μ c x atJumpi
+      let cond := if (fork cond).isSome then cond else under c K fuel cond
+      match fork cond with
       | some (sT, sE) =>
         let (sOut, sOn) := if taken then (sT, sE) else (sE, sT)
         let met := if met.leave.isSome then met else { met with leave := some (K, cond, taken, sOut, out, sOn, rest) }
@@ -4406,8 +4412,9 @@ partial def turnMet (μ : Nat) (c : Ctx) (fuel : Nat) : Plan → CState → List
   | .require cond steps wit revert rest, s, K, met =>
     match advance μ c steps 0 s wit with
     | .at _ atJumpi _ =>
-      let cond := if (cforkVal μ c cond atJumpi).isSome then cond else under c K fuel cond
-      match cforkVal μ c cond atJumpi with
+      let fork := fun x => cforkVal μ c x atJumpi <|> turnJump μ c x atJumpi
+      let cond := if (fork cond).isSome then cond else under c K fuel cond
+      match fork cond with
       | some (sT, sE) =>
         let met := if met.require.isSome then met else { met with require := some (K, cond, sE, revert) }
         turnMet μ c fuel rest sT (K ++ [(cond, true)]) met

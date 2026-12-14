@@ -4,6 +4,23 @@ import Adder.Gen
 
 namespace Adder.Kernel
 
+-- Mask high address bits, copy from offset one and pad beyond the code.
+private def external : Call :=
+  ⟨fun _ => 0, 0, 0, { hash := fun _ => 0, codeAt := fun a => if a = 257 then [1,2,3] else [] }⟩
+example : (match step external [0x3c] ⟨0,[2^160+257,1,1,3],fun _ => 7⟩ with
+  | .next m => (List.range 5).map m.mem
+  | _ => []) = [7,2,3,0,7] := by decide +kernel
+
+example : (List.range 5).map (copyMem id 1 0 4) = [0,0,1,2,3] := by decide +kernel
+example : (List.range 5).map (copyMem id 0 1 4) = [1,2,3,4,4] := by decide +kernel
+
+/-- info: 'Adder.Kernel.turnJump_to' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms turnJump_to
+/-- info: 'Adder.Kernel.Snapshot.bulk_to' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms Snapshot.bulk_to
+
 private def route : Satellite := ⟨257, [0x5f,0x5f,0xf3], 42, 2, 1⟩
 example : satelliteOk route route = true := by decide +kernel
 example : satelliteOk route { route with code := [0xfe] } = false := by decide +kernel

@@ -48,6 +48,7 @@ namespace Adder
 
 def un : Op → Nat → Nat
   | .iszero, a => wiszero a
+  | .clz, a => wclz a
   | .not, a => wnot a
   | _, _ => 0
 

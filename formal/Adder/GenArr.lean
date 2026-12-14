@@ -1222,7 +1222,7 @@ def copySite? (c : Ctx) (pc : Nat) (w : List Nat) : Option (Nat × Option Nat) :
   let some (.aite ..) := c.node r | none
   if let some (.push entry,3) := c.instr (pc+3) then
     if WordCopy.sharedCopy c pc entry then return (r,some entry)
-  guard (Snapshot.check c pc)
+  guard (Snapshot.bulkCheck c pc)
   return (r,none)
 
 /-- A local allocation changes the layout before an unchecked read or a
@@ -1454,6 +1454,10 @@ def lengthCut (v : View) (μ : Nat) (c : Ctx) (F : List (Nat × Nat)) :
       if let (.lt, idx :: .len x :: ts, _ :: y :: _) := (op,s.tags,w) then
         if !lenIs μ c (.len x) y && ((rebind? v s x y).isSome || (equalOwners? v s x y).isSome) then
           let t := {s with tags := idx :: .len y :: ts}
+          if (carr μ c op pc t w).isSome then return (i,t)
+      if let (.gt, .len x :: idx :: ts, _ :: y :: _) := (op,s.tags,w) then
+        if !lenIs μ c (.len x) y && ((rebind? v s x y).isSome || (equalOwners? v s x y).isSome) then
+          let t := {s with tags := .len y :: idx :: ts}
           if (carr μ c op pc t w).isSome then return (i,t)
       if let (.mstore, .lit off :: .len a :: ts) := (op,s.tags) then
         if let some x := c.outs[off/32]? then
@@ -2104,8 +2108,7 @@ def walk (j : Job) (v : View) (facts : Facts) : Nat → Nat → List Nat → Lis
         return ← walk j v facts fuel (n-steps) w l t nn s!"h{i}" (pre ++ term)
       let clone := if v.nodes.any (· matches .aite ..) then
         pluginCut copySite? j.μ v.c ((j.givens v facts.pairs).map (·.1)) (min n 400) 0 s w else none
-      if let some (0,r,some entry) := clone then
-        if n < 4 then throw s!"shared transfer straddles boundary at {s.pc}"
+      if let some (0,r,_) := clone then
         if let (.size x :: ts,some (.aite _ a _)) := (s.tags,v.c.node r) then
           if !sameLen v.c x a then
             let t := {s with tags := .size a :: ts}
@@ -2121,6 +2124,8 @@ def walk (j : Job) (v : View) (facts : Facts) : Nat → Nat → List Nat → Lis
                   let u := {s with tags := .size b :: ts}
                   let (nn,hn) ← lengthView j v s u name h
                   return ← walk j v facts fuel n w l u nn hn pre
+      if let some (0,r,some entry) := clone then
+        if n < 4 then throw s!"shared transfer straddles boundary at {s.pc}"
         let some t := WordCopy.linkedSnapshot entry v.c r s
           | throw s!"invalid shared snapshot {r} at {s.pc}: {stateText s}"
         let i ← fresh
@@ -2134,40 +2139,39 @@ def walk (j : Job) (v : View) (facts : Facts) : Nat → Nat → List Nat → Lis
         return ← walk j v facts fuel (n-4) w.tail l.tail t nn s!"h{i}"
           (pre ++ s!"WordCopy.linkedSnapshot_to {v.ok} {qT} (of_decide_eq_true copy{i}) {h} fun _ h{i} =>\n  ")
       if let some (0,r,none) := clone then
-        let some t := Snapshot.run v.c r s | throw s!"invalid snapshot {r} at {s.pc}: {stateText s}"
-        if n < 34 then throw s!"snapshot at {s.pc} needs 34 instructions, only {n} remain"
+        let some t := Snapshot.bulkRun v.c r s | throw s!"invalid snapshot {r} at {s.pc}: {stateText s}"
+        if n < 3 then throw s!"snapshot at {s.pc} needs 3 instructions, only {n} remain"
         let i ← fresh
         let nn ← addState t
-        let claim := fun x y z => s!"decide (Snapshot.run {v.name} {x} {y} = some {z})"
+        let claim := fun x y z => s!"decide (Snapshot.bulkRun {v.name} {x} {y} = some {z})"
         addCheck s!"clone{i}" (claim r name nn)
-        mutate "snapshotSource" s (fun u => Snapshot.run v.c r u == some t)
+        mutate "snapshotSource" s (fun u => Snapshot.bulkRun v.c r u == some t)
           (fun u => claim r u nn)
-        mutate "snapshotResult" t (fun u => Snapshot.run v.c r s == some u)
+        mutate "snapshotResult" t (fun u => Snapshot.bulkRun v.c r s == some u)
           (fun u => claim r name u)
         addMutant "snapshotArray" "an unrelated array version" (fun _ => claim (r+1) name nn)
-          (fun _ => Snapshot.run v.c (r+1) s == some t)
+          (fun _ => Snapshot.bulkRun v.c (r+1) s == some t)
         let some (.aite p a _) := v.c.node r | throw "missing snapshot choice"
         let changed := { v.c with graph := Gen.set 64 v.c.graph p (.num 0) }
         let changedText := "({ " ++ s!"{v.name} with graph := Gen.set 64 {v.name}.graph {p} (.num 0)" ++ " })"
         addMutant "copyChoice" "a false condition selecting the blank destination"
-          (fun _ => s!"(Snapshot.run {changedText} {r} {name}).isSome")
-          (fun _ => (Snapshot.run changed r s).isSome)
+          (fun _ => s!"(Snapshot.bulkRun {changedText} {r} {name}).isSome")
+          (fun _ => (Snapshot.bulkRun changed r s).isSome)
         addMutant "copyRoot" "a different root hidden by a false choice"
           (fun _ => s!"sameLen {changedText} {r} {a}") (fun _ => sameLen changed r a)
-        for (rule,off,bad) in ([("copyEmpty",4,.pop), ("copyDelta",16,.add),
-            ("copyRead",21,.pop), ("copyWrite",25,.pop), ("copyStep",26,.push 31),
-            ("copyBack",33,.push (s.pc+11))] : List (String × Nat × Instr)) do
+        for (rule,off,bad) in ([("copyOrder",0,.swap 2), ("copyDestination",1,.dup 2),
+            ("copyOpcode",2,.cdcopy)] : List (String × Nat × Instr)) do
           let pc := s.pc + off
           let some (_,d) := v.c.instr pc | throw rule
           let ctx := "({ " ++ s!"{v.name} with table := Gen.set 64 {v.name}.table {pc} ({instr bad}, {d})" ++ " })"
-          addMutant rule s!"wrong instruction at {pc}" (fun _ => s!"Snapshot.check {ctx} {s.pc}")
-            (fun _ => Snapshot.check { v.c with table := Gen.set 64 v.c.table pc (bad,d) } s.pc)
+          addMutant rule s!"wrong instruction at {pc}" (fun _ => s!"Snapshot.bulkCheck {ctx} {s.pc}")
+            (fun _ => Snapshot.bulkCheck { v.c with table := Gen.set 64 v.c.table pc (bad,d) } s.pc)
         let overlap := { s with tags := s.tags.set 2 (s.tags.getD 1 .any) }
         addMutant "copyOverlap" "the source region as its own destination"
           (fun _ => claim r (stateText overlap) nn)
-          (fun _ => Snapshot.run v.c r overlap == some t)
-        return ← walk j v facts fuel (n-34) w.tail l.tail t nn s!"h{i}"
-          (pre ++ s!"Snapshot.copy_to {v.ok} {qT} (of_decide_eq_true clone{i}) {h} fun _ h{i} =>\n  ")
+          (fun _ => Snapshot.bulkRun v.c r overlap == some t)
+        return ← walk j v facts fuel (n-3) w.tail l.tail t nn s!"h{i}"
+          (pre ++ s!"Snapshot.bulk_to {v.ok} {qT} (of_decide_eq_true clone{i}) {h} fun _ h{i} =>\n  ")
       let call := if v.nodes.any (· matches .pre ..) then
         pluginCut preSite? j.μ v.c ((j.givens v facts.pairs).map (·.1)) (min n 400) 0 s w else none
       if let some (0,z) := call then
@@ -2938,16 +2942,16 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
         if let (.size r, .is y) := (← lift (j.wit v w₁), ← lift (j.wit v w₂)) then
           if r == y && (v.c.node r matches some (.aite ..)) then
             -- The scheduler can change the number of stack operations
-            -- between a descriptor join and the shared copy. Follow only
+            -- between a descriptor join and the bulk copy. Follow only
             -- decoded instruction boundaries inside this plan segment.
             let mut pc := endT.pc
             let mut count := 0
             for _ in [:steps] do
-              if let some (_,some _) := copySite? v.c pc [r] then break
+              if Snapshot.bulkCheck v.c pc then break
               let some (_,width) := v.c.instr pc | throw "missing copy setup"
               pc := pc + width
               count := count + 1
-            unless count + 4 ≤ steps do throw "shared copy crosses plan boundary"
+            unless count + 3 ≤ steps do throw "bulk copy crosses plan boundary"
             let setup := count
             let side (s : CState) (n h : String) (fs : Facts) (known : String) : GenM (CState × String × String) := do
               let some (Tag.len x) := s.tags[2]? | throw "missing materialization length"
@@ -2959,18 +2963,17 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
                 let .region p _ := seg.place | none
                 guard (holdsLen v.c a.mem p z)
                 return p) | throw "missing size region"
-              let some (.push entry,3) := v.c.instr (a.pc+3) | throw "missing shared copy target"
               let lens := heapLengths v.nodes
               unless [ri,rj,rk].all (fun p => p%2 == 1 && lens[p/2]?.isSome && lens[p/2]? == lens[ri/2]?) do
                 throw s!"different materialization capacities {ri} {rj} {rk}"
-              let some t := WordCopy.materialize v.c fs.pairs entry r ri rj rk a
+              let some t := WordCopy.materialize v.c fs.pairs r ri rj rk a
                 | throw s!"invalid descriptor at {a.pc}, regions {ri} {rj} {rk}"
               let nt ← addState t
               let d ← fresh
-              let claim := fun p => s!"decide (WordCopy.materialize {v.name} {fs.text} {entry} {r} {p} {rj} {rk} {na} = some {nt})"
+              let claim := fun p => s!"decide (WordCopy.materialize {v.name} {fs.text} {r} {p} {rj} {rk} {na} = some {nt})"
               addCheck s!"descriptor{d}" (claim ri)
               addMutant "materialize" "copy from destination instead of chosen source" (fun _ => claim rj)
-                (fun _ => WordCopy.materialize v.c fs.pairs entry r rj rj rk a == some t)
+                (fun _ => WordCopy.materialize v.c fs.pairs r rj rj rk a == some t)
               let eqCap (p q : Nat) := s!"((cap{p/2} cd).trans (cap{q/2} cd).symm)"
               return (t,nt,preCopy ++ s!"WordCopy.materialize_to {v.ok} {qT} (of_decide_eq_true descriptor{d}) {known} {eqCap ri rj} {eqCap rk ri} {ha} fun _ j{i} =>\n  ")
             let (t,nt,pt) ← side endT nT hT fT fT.proof
@@ -2982,7 +2985,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
               | .len a => if a == x then .len r else tag
               | _ => tag}
             let (nb,hb) ← rebindLength v t bound nt s!"j{i}" x r
-            let cont ← follow j v passed e (.turns b cnt sz (steps-setup-4) ws hd ord tr next) bound nb hb
+            let cont ← follow j v passed e (.turns b cnt sz (steps-setup-3) ws hd ord tr next) bound nb hb
             let (bind,cont) := shared nt cont
             let termT := termT.replace s!"@@T{i}@@" (passT ++ pt ++ cont)
             let termE := termE.replace s!"@@E{i}@@" (passE ++ pu ++ cont)
@@ -3062,19 +3065,14 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
     let (atJ, nameJ, hJ, _, pre) ← j.walk v facts steps wit s name h
     let cond0 ← lift (j.node v condP)
     let fuel := v.nodes.length + 1
-    let cond := if (cforkVal j.μ v.c cond0 atJ).isSome then cond0 else under v.c facts.pairs fuel cond0
-    let some (sT, sE) := cforkVal j.μ v.c cond atJ
-      | throw s!"no branch on node {cond} at code offset {atJ.pc}: {state atJ}"
+    let cond := if (cforkVal j.μ v.c cond0 atJ <|> shortJump j.μ v.c cond0 atJ).isSome then cond0 else under v.c facts.pairs fuel cond0
     let i ← fresh
-    let nameT ← addState sT
-    let nameE ← addState sE
-    addCheck s!"fork{i}" s!"aforkValOk μ {v.name} 0 {nameJ} {cond} {nameT} {nameE} []"
-    forkMutants j v atJ nameJ cond sT sE nameT nameE
+    let (sT,sE,nameT,nameE,branch) ← branchProof j v atJ nameJ cond i
     let fT ← learn v facts cond true s!"c{i}"
     let fE ← learn v facts cond false s!"c{i}"
     let termT ← follow j v fT e (if taken then out else rest) sT nameT s!"h{i}"
     let termE ← follow j v fE e (if taken then rest else out) sE nameE s!"h{i}"
-    return pre ++ s!"aforkVal_to {v.ok} {qT} fork{i} {hJ}\n  (fun c{i} _ h{i} =>\n  {termT})\n  (fun c{i} _ h{i} =>\n  {termE})"
+    return pre ++ s!"{branch} {v.ok} {qT} fork{i} {hJ}\n  (fun c{i} _ h{i} =>\n  {termT})\n  (fun c{i} _ h{i} =>\n  {termE})"
   | .turns b countP size steps wit head order turn rest, s, name, h => do
     -- A region the loop may take is made new here, where it was not
     -- when its length was held below 2^32.
@@ -3954,11 +3952,11 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
           let next ← ret innerF [] last nameL s!"remote{i}"
           pure <| s!"Dense.stubArray (bs := lowBodies) (f := {f}) (addr := {link.addr}) (code := {ns}.code) " ++
             s!"(pc := {link.pc}) (j := {link.pc+4}) (ok := {link.pc+8}) (t := {link.pc+12}) (e := {first.pc}) (r := {r}) (lo := {j.lo}) (region := {liveCursor first.mem}) " ++
-            s!"(branch := {first.pc+18}) (loop := {first.pc+32}) (done := {first.pc+53}) (i := {k}) (a := {x}) (y := {y}) " ++
+            s!"(done := {first.pc+24}) (i := {k}) (a := {x}) (y := {y}) " ++
             s!"(rest := {list (under.map tag)}) (cursor := {tag cursor}) (view := {nameF}.mem) {inner.ok} {qT}\n  " ++
             s!"(fun _ => Dense.certified {ns}.nonempty (by decide +kernel) (by decide +kernel)) (Pins.pin{link.satellite} (chain := cd.chain)) " ++
             s!"(by decide +kernel) (by decide +kernel) {ns}.route{f}" ++
-            String.join (List.replicate 18 " (by decide +kernel)") ++ s!" e{i} fun _ remote{i} =>\n  {next}"
+            String.join (List.replicate 13 " (by decide +kernel)") ++ s!" e{i} fun _ remote{i} =>\n  {next}"
         else
           let ts := tail.take args.length
           let cursor :: under := tail.drop args.length | throw "missing satellite scratch"
@@ -4614,7 +4612,7 @@ def structured (k : Kernel.Compiled) (t : Target) (codeHex factsText planText lo
   let large := term.utf8ByteSize > 8 * 65536 && term.contains "adder_turn% "
   let term := if large then term else term.replace "adder_turn% " "adder_step% "
   let proofImports := if term.contains "Simplify.forward_to" || term.contains "adder_step%" || term.contains "sharedJoin " then ["Adder.StepProof"] else []
-  let mut out := header t (["Adder.ArrLoop", "Adder.RefineArr"] ++ proofImports ++ (if written.checks.contains "WordCopy.startsSmall" then ["Adder.Carried"] else []) ++ (if written.checks.contains "PrefixHash.check" then ["Adder.PrefixHash"] else []) ++ (if written.checks.contains "Select.run" then ["Adder.Select"] else []) ++ (if j.heap || !remotes.isEmpty || written.checks.contains "WordCopy.entryOk" then ["Adder.HeapRegion"] else []) ++ (if written.checks.contains "Snapshot.run" then ["Adder.Snapshot"] else []) ++ (if j.hasCalls then ["Adder.Precompile"] else if j.hasSlices then ["Adder.Slice"] else if written.images.isEmpty then [] else ["Adder.Rom"])) ++ (rw?.map (·.defs)).getD "" ++ modulusDefs j.μ t.kernel ++ (← defs j codeHex splitProof (term.contains "litEntry_ok"))
+  let mut out := header t (["Adder.ArrLoop", "Adder.RefineArr"] ++ proofImports ++ (if written.checks.contains "WordCopy.startsSmall" then ["Adder.Carried"] else []) ++ (if written.checks.contains "PrefixHash.check" then ["Adder.PrefixHash"] else []) ++ (if written.checks.contains "Select.run" then ["Adder.Select"] else []) ++ (if j.heap || !remotes.isEmpty || written.checks.contains "WordCopy.entryOk" then ["Adder.HeapRegion"] else []) ++ (if written.checks.contains "Snapshot.bulkRun" then ["Adder.Snapshot"] else []) ++ (if j.hasCalls then ["Adder.Precompile"] else if j.hasSlices then ["Adder.Slice"] else if written.images.isEmpty then [] else ["Adder.Rom"])) ++ (rw?.map (·.defs)).getD "" ++ modulusDefs j.μ t.kernel ++ (← defs j codeHex splitProof (term.contains "litEntry_ok"))
   out := out ++ pins
   let bind := if remotes.isEmpty then "" else " [Pins cd.chain]"
   unless graphOnly do
@@ -4749,9 +4747,9 @@ def relocationBlocks (ns codeHex : String) : Except String String := do
     if c.instr pc == some (.dup 1, 1) then
       if let some endPc := Rom.trace c WordCopy.reserveCode pc then
         out := out ++ s!"theorem reserveAt{pc} : Rom.trace ctx reserveCode {pc} = some {endPc} := by decide +kernel\n"
-      if Snapshot.check c pc then
-        found := true
-        out := out ++ s!"theorem transferAt{pc} : Snapshot.check ctx {pc} = true := by decide +kernel\n"
+    if Snapshot.bulkCheck c pc then
+      found := true
+      out := out ++ s!"theorem transferAt{pc} : Snapshot.bulkCheck ctx {pc} = true := by decide +kernel\n"
   unless found do throw "no transfer in this layout"
   return out ++ s!"\nend {ns}\n"
 
@@ -5160,7 +5158,7 @@ def countdown (k : Kernel.Compiled) (kernel ns codeHex plan : String) : Option S
     guard (pc ≥ turn)
     let endPc ← Rom.trace c WordCopy.reserveCode pc
     return (pc,endPc)
-  let copy ← pcs.find? fun pc => pc ≥ write && Snapshot.check c pc
+  let copy ← pcs.find? fun pc => pc ≥ write && Snapshot.bulkCheck c pc
   let spill ← pcs.findSome? fun pc => do
     guard (write ≤ pc && pc < copy)
     let (.push off,len) ← c.instr pc | none
@@ -5178,7 +5176,7 @@ set_option adder.kernelSeconds 3
 local instance : Modulus {modulus} := ⟨by decide, by decide⟩
 def count (cd : Call) := Nat.land (cd {offset}) {limit}
 def sched : Buffer.Schedule := ⟨{head},{turn},{exit},{alloc},{write},{copy},{ret},
-  {count write copy},{count (copy+41) head},{count exit ret},{floor},{spill},{limit}⟩
+  {count write copy},{count (copy+3) head},{count exit ret},{floor},{spill},{limit}⟩
 def update (x : Nat) := ({delta}{sym}x)%W
 theorem traceOk : Buffer.Trace ctx sched update := by
   refine ⟨checked, by decide +kernel, by decide +kernel, reserveAt{alloc}, transferAt{copy},

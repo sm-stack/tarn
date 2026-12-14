@@ -27,7 +27,7 @@ variable {μ : Nat}
 
 /-- Whether an instruction writes memory. -/
 def _root_.Adder.Instr.writes : Instr → Bool
-  | .mstore | .mstore8 | .cdcopy | .codecopy | .staticcall => true
+  | .mstore | .mstore8 | .cdcopy | .codecopy | .mcopy | .extcodecopy | .staticcall => true
   | _ => false
 
 /-- Where an instruction writes memory, from the stack it finds: an offset
@@ -37,6 +37,8 @@ def wrote (i : Instr) (st : List Nat) : Option (Nat × Nat) :=
   | .mstore, o :: _ => some (o, 32)
   | .mstore8, o :: _ => some (o, 1)
   | .cdcopy, d :: _ :: n :: _ => some (d, n)
+  | .extcodecopy, _ :: d :: _ :: n :: _ => some (d, n)
+  | .mcopy, d :: _ :: n :: _ => some (d, n)
   | .codecopy, d :: _ :: n :: _ => some (d, n)
   | .staticcall, _ :: _ :: _ :: _ :: d :: n :: _ => some (d, n)
   | _, _ => none
@@ -87,12 +89,12 @@ theorem execI_frame {cd : Call} {code : List Nat} {i : Instr} {nxt : Nat} {m m' 
       simp only [copyData]
       rw [if_neg (by omega)]
     · cases h
-  case codecopy =>
+  case mcopy | extcodecopy | codecopy =>
     simp only [execI] at h
     split at h
     · cases h
       have := hk _ _ rfl
-      simp only [copyCode]
+      simp only [copyCode, copyMem]
       rw [if_neg (by omega)]
     · cases h
   all_goals
@@ -270,7 +272,11 @@ theorem cword_adds {c : Ctx} {i : Instr} {nxt : Nat} {s s' : CState} {w w' : Lis
       split at h
       · rename_i hcond
         cases h
-        exact ⟨rfl, by rw [hcond.1]; cases o <;> rfl⟩
+        refine ⟨rfl, ?_⟩
+        rcases hcond.2.2 with ⟨rfl,_⟩ | ⟨⟨_,rfl⟩ | ⟨_,rfl⟩,_⟩
+        · cases o <;> rfl
+        · rfl
+        · rfl
       · cases h
     · cases h
 

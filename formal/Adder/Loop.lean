@@ -1022,4 +1022,74 @@ theorem exit_transfer {cd : Call} {L : Loops} {env : Env} {g body : List Node} {
     StateOk μ cd L env g after m :=
   exit_at hg hc (hL _ _) h hm
 
+/-- A boolean negation, including a word compared to literal zero. -/
+def zeroOf (c : Ctx) (z : Nat) : Option Nat :=
+  match c.node z with
+  | some (.op .iszero [x]) => if x < z then some x else none
+  | some (.op .eq [x,k]) => if x < z ∧ k < z ∧ c.node k = some (.num 0) then some x else none
+  | _ => none
+
+theorem zeroOf_chosen {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
+    {z x : Nat} (h : zeroOf c z = some x) {nz : Bool}
+    (hval : Chosen (den μ cd L env g x) nz) : Chosen (den μ cd L env g z) (!nz) := by
+  suffices den μ cd L env g z = (if den μ cd L env g x = 0 then 1 else 0) by
+    cases nz <;> simp [Chosen] at hval <;> simp [Chosen,this,hval]
+  unfold zeroOf at h
+  split at h
+  · rename_i a hn
+    split at h <;> try contradiction
+    rename_i ha
+    cases h
+    exact den_op μ cd L env g (ctx_node hc hn) (⟨ha,trivial⟩ : allBelow z [x])
+  · rename_i a k hn
+    split at h <;> try contradiction
+    rename_i he
+    cases h
+    simpa only [List.map,Op.eval,den_num μ cd L env g (ctx_node hc he.2.2)] using
+      den_op μ cd L env g (ctx_node hc hn) (⟨he.1,he.2.1,trivial⟩ : allBelow z [x,k])
+  · contradiction
+
+/-- A loop exit tests the source predicate after dropping one or two
+    single-use negations. Keep the successors in source order. -/
+def turnJump (μ : Nat) (c : Ctx) (z : Nat) (s : CState) : Option (CState × CState) :=
+  match zeroOf c z with
+  | some x =>
+    match cforkVal μ c x s with
+    | some (f,t) => some (t,f)
+    | none => (zeroOf c x).bind fun y => cforkVal μ c y s
+  | none => none
+
+def turnJumpOk (μ : Nat) (c : Ctx) (n : Nat) (a : CState) (z : Nat) (t f : CState) (w : List Nat) : Bool :=
+  match crun μ c n a w with
+  | .at s => decide (turnJump μ c z s = some (t,f))
+  | _ => false
+
+theorem turnJump_to [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx}
+    (hc : CtxOk g c) {Q : Machine → Prop} (hQ : Back cd c.code Q)
+    {n z : Nat} {a t f : CState} {w : List Nat}
+    (h : turnJumpOk μ c n a z t f w = true) {m : Machine} (hm : StateOk μ cd L env g a m)
+    (kT : Chosen (den μ cd L env g z) true → ∀ m', StateOk μ cd L env g t m' → Q m')
+    (kF : Chosen (den μ cd L env g z) false → ∀ m', StateOk μ cd L env g f m' → Q m') : Q m := by
+  unfold turnJumpOk at h
+  split at h <;> try contradiction
+  rename_i s hr
+  replace h := of_decide_eq_true h
+  unfold turnJump at h
+  split at h <;> try contradiction
+  rename_i x hx
+  split at h
+  · rename_i u v he
+    cases h
+    exact forkVal_to hc hQ (n := n) (w := w) (x := x) (taken := f) (fall := t)
+      (by simp [forkValOk,hr,he]) hm
+      (fun e => kF (zeroOf_chosen hc hx e)) (fun e => kT (zeroOf_chosen hc hx e))
+  cases hy : zeroOf c x with
+  | none => simp [hy] at h
+  | some y =>
+    simp only [hy,Option.bind_some] at h
+    exact forkVal_to hc hQ (n := n) (w := w) (x := y) (taken := t) (fall := f)
+      (by simp [forkValOk,hr,h]) hm
+      (fun e => kT (zeroOf_chosen hc hx (zeroOf_chosen hc hy e)))
+      (fun e => kF (zeroOf_chosen hc hx (zeroOf_chosen hc hy e)))
+
 end Adder.Kernel

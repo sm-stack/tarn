@@ -87,17 +87,22 @@ def sarW (s x : Nat) : Nat :=
   if 2 ^ 255 ≤ x then (if s < 256 then W - 1 - (W - 1 - x) / 2 ^ s else W - 1)
   else (if s < 256 then x / 2 ^ s else 0)
 
+/-- EIP-7939 counts leading zero bits of the low word. -/
+def clzW (x : Nat) : Nat :=
+  let w := x % W
+  if w = 0 then 256 else 255 - w.log2
+
 /-- The EVM's instructions that take words from the stack and leave one word,
     with nothing else read or changed. -/
 inductive Op where
   | add | mul | sub | div | sdiv | mod | smod | addmod | mulmod | exp
-  | lt | slt | eq | iszero | and | or | xor | not | shl | shr | sar | byte
+  | lt | slt | eq | iszero | and | or | xor | not | shl | shr | sar | byte | clz
   deriving DecidableEq, Repr
 
 /-- How many words the instruction takes. -/
 def Op.arity : Op → Nat
   | .iszero => 1
-  | .not => 1
+  | .not | .clz => 1
   | .addmod => 3
   | .mulmod => 3
   | _ => 2
@@ -126,6 +131,7 @@ def Op.eval : Op → List Nat → Nat
   | .and, [a, b] => Nat.land a b
   | .or, [a, b] => Nat.lor a b
   | .xor, [a, b] => Nat.xor a b
+  | .clz, [a] => clzW a
   | .not, [a] => W - 1 - a
   | .shl, [shift, a] => if shift < 256 then (a * 2 ^ shift) % W else 0
   | .shr, [shift, a] => if shift < 256 then a / 2 ^ shift else 0

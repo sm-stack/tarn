@@ -1035,6 +1035,68 @@ contract BundleTest {{
 }
 
 #[test]
+#[ignore = "requires Lake and the pinned Lean toolchain"]
+fn rejection_scan() {
+    let _guard = LAKE.lock().unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    fs::create_dir(dir.join("src")).unwrap();
+    let source = r#"import Adder.Prelude
+open Adder.Prelude
+
+def scan (cd : Call) : May (List Word) := do
+  let n := arg0 cd
+  require! n < 257
+  let mut sum := 0
+  for i in [0:n] do
+    let x := argWord cd (i + 1)
+    if x = 0 then break
+    if x >= 128 then throw [0x42]
+    sum := sum + x
+  return [sum]
+"#;
+    let manifest = format!(
+        r#"name = "scan"
+entry = "scan"
+adder_path = "{}"
+[[test]]
+name = "all"
+selector = "00000000"
+args = [3, 1, 2, 3]
+returns = [6]
+[[test]]
+name = "break before rejection"
+selector = "00000000"
+args = [3, 1, 0, 255]
+returns = [1]
+[[test]]
+name = "reject before break"
+selector = "00000000"
+args = [3, 1, 255, 0]
+revert = "42"
+"#,
+        env!("CARGO_MANIFEST_DIR")
+    );
+    for guard in [false, true] {
+        let (program, cases) = if guard {
+            (
+                source.replace("if x >= 128 then throw [0x42]", "require! x < 128"),
+                manifest.replace("revert = \"42\"", "revert = \"\""),
+            )
+        } else {
+            (source.to_owned(), manifest.clone())
+        };
+        fs::write(dir.join("src/Main.lean"), program).unwrap();
+        fs::write(dir.join("Adder.toml"), cases).unwrap();
+        adder(dir, &["build"], true);
+        adder(dir, &["verify"], true);
+        let proof = fs::read_to_string(dir.join(".adder/Artifact.lean")).unwrap();
+        assert!(proof.contains("turnJump_to"));
+        adder(dir, &["audit", ".adder/out/scan.hex"], true);
+    }
+}
+
+#[test]
 #[ignore = "requires Lake, the pinned Lean toolchain, and Forge"]
 fn large_project() {
     let _guard = LAKE.lock().unwrap();

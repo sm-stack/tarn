@@ -105,6 +105,10 @@ def storeWord (mem : Nat → Nat) (o v : Nat) : Nat → Nat :=
 def copyCode (code : List Nat) (off dest len : Nat) (mem : Nat → Nat) : Nat → Nat :=
   fun k => if dest ≤ k ∧ k < dest + len then code.getD (off + (k - dest)) 0 % 256 else mem k
 
+/-- EIP-5656 reads from pre-step memory, even on overlap. -/
+def copyMem (mem : Nat → Nat) (dest src len : Nat) : Nat → Nat :=
+  fun k => if dest ≤ k ∧ k < dest + len then mem (src + (k - dest)) else mem k
+
 /-- MSTORE8: memory with the low byte of `v` at offset `o`. -/
 def storeByte (mem : Nat → Nat) (o v : Nat) : Nat → Nat :=
   fun k => if k = o then v % 256 else mem k
@@ -120,6 +124,7 @@ def copyBytes (src : List Nat) (dest len : Nat) (mem : Nat → Nat) : Nat → Na
 
 inductive Instr where
   | staticcall
+  | gt | sgt | clz | mcopy | extcodecopy
   | add | mul | sub | div | mod | addmod | mulmod | lt | eq | iszero | and | or | xor | not | shl | shr
   | sdiv | smod | slt | sar | exp | byte
   | cdload | cdsize | callvalue | keccak | pop | mload | mstore | mstore8 | codecopy | cdcopy
@@ -139,12 +144,14 @@ def opInstr (op : Nat) : Option Instr :=
   else if op = 0x07 then some .smod
   else if op = 0x0a then some .exp
   else if op = 0x12 then some .slt
+  else if op = 0x13 then some .sgt
   else if op = 0x1d then some .sar
   else if op = 0x1a then some .byte
   else if op = 0x06 then some .mod
   else if op = 0x08 then some .addmod
   else if op = 0x09 then some .mulmod
   else if op = 0x10 then some .lt
+  else if op = 0x11 then some .gt
   else if op = 0x14 then some .eq
   else if op = 0x15 then some .iszero
   else if op = 0x16 then some .and
@@ -153,12 +160,14 @@ def opInstr (op : Nat) : Option Instr :=
   else if op = 0x19 then some .not
   else if op = 0x1b then some .shl
   else if op = 0x1c then some .shr
+  else if op = 0x1e then some .clz
   else if op = 0x20 then some .keccak
   else if op = 0x34 then some .callvalue
   else if op = 0x35 then some .cdload
   else if op = 0x36 then some .cdsize
   else if op = 0x37 then some .cdcopy
   else if op = 0x39 then some .codecopy
+  else if op = 0x3c then some .extcodecopy
   else if op = 0x50 then some .pop
   else if op = 0x51 then some .mload
   else if op = 0x52 then some .mstore
@@ -166,6 +175,7 @@ def opInstr (op : Nat) : Option Instr :=
   else if op = 0x56 then some .jump
   else if op = 0x57 then some .jumpi
   else if op = 0x5b then some .jumpdest
+  else if op = 0x5e then some .mcopy
   else if op = 0xf3 then some .ret
   else if op = 0xfa then some .staticcall
   else if op = 0xfd then some .revert
@@ -284,6 +294,18 @@ def execI (cd : Call) (code : List Nat) (i : Instr) (next : Nat) (m : Machine) :
     match m.stack with
     | a :: b :: s => .next ⟨next, smodW a b :: s, m.mem⟩
     | _ => .fail
+  | .gt =>
+    match m.stack with
+    | a :: b :: s => .next ⟨next, (if b < a then 1 else 0) :: s, m.mem⟩
+    | _ => .fail
+  | .sgt =>
+    match m.stack with
+    | a :: b :: s => .next ⟨next, sltW b a :: s, m.mem⟩
+    | _ => .fail
+  | .clz =>
+    match m.stack with
+    | a :: s => .next ⟨next, clzW a :: s, m.mem⟩
+    | _ => .fail
   | .slt =>
     match m.stack with
     | a :: b :: s => .next ⟨next, sltW a b :: s, m.mem⟩
@@ -355,6 +377,15 @@ def execI (cd : Call) (code : List Nat) (i : Instr) (next : Nat) (m : Machine) :
   | .mstore =>
     match m.stack with
     | o :: v :: s => .next ⟨next, s, storeWord m.mem o v⟩
+    | _ => .fail
+  | .mcopy =>
+    match m.stack with
+    | dest :: src :: len :: s => .next ⟨next, s, copyMem m.mem dest src len⟩
+    | _ => .fail
+  | .extcodecopy =>
+    match m.stack with
+    | addr :: dest :: off :: len :: s =>
+      .next ⟨next, s, copyCode (cd.chain.codeAt (addr % 2^160)) off dest len m.mem⟩
     | _ => .fail
   | .codecopy =>
     match m.stack with

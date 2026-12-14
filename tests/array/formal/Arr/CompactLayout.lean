@@ -8,12 +8,12 @@ open Adder Adder.Kernel Adder.Kernel.WordCopy
 namespace Arr.CompactArtifact
 set_option maxRecDepth 8192
 
-def code := bytesOf 237 0x6060600435600f165f60051b915f80825260051b90602001905f1982398092015f90928284936100d2565b80820382038060051b958180825260051b90602001905f198239808701955f105f60051b9360405294830190940251600101815f109285018302920290915285825083509093506020830360208601806100855750506100a2565b810181830390915b8051828201526020018083141561008d575050505b6020017fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff60405101948101925091935b8061002a57508260051b8220925f525050602052505060405ff3
-abbrev ctx : Ctx := ⟨.nil,0,(Gen.tableOf code).1,237,code,[]⟩
+def code := bytesOf 199 0x6060600435600f165f60051b915f80825260051b90602001905f1982398092015f90928284936100ac565b80820382038060051b958180825260051b90602001905f198239808701955f105f60051b9360405294830190940251600101815f10928501830292029091528582508350909350602083036020860190825e6020017fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff60405101948101925091935b8061002a57508260051b8220925f525050602052505060405ff3
+abbrev ctx : Ctx := ⟨.nil,0,(Gen.tableOf code).1,199,code,[]⟩
 theorem checked : CtxOk [] ctx := ⟨by decide +kernel, by decide +kernel⟩
 theorem reserveAt14 : Rom.trace ctx reserveCode 14 = some 29 := by decide +kernel
 theorem reserveAt54 : Rom.trace ctx reserveCode 54 = some 69 := by decide +kernel
-theorem transferAt122 : Snapshot.check ctx 122 = true := by decide +kernel
+theorem transferAt122 : Snapshot.bulkCheck ctx 122 = true := by decide +kernel
 
 def body : Adder.Kernel.Body := ⟨[
   .wvar 0,
@@ -47,11 +47,11 @@ theorem bs : Arr.compact.kernel.bodies = [body] := by decide +kernel
 def bodyCtx : Ctx := {ctx with graph := Gen.ofList body.nodes, nodes := 14}
 theorem bodyOk : CtxOk body.nodes bodyCtx := ⟨by decide +kernel,checked.table⟩
 def view (pc : Nat) (t : Tag) : CState := ⟨pc,[t, .exact 0, .addr 1, .len 1, .addr 2, .lit 0x80],Seg.word 0 (.lit 0) :: segments 128 0 [1]⟩
-def headView := view 210 (.exact 1)
+def headView := view 172 (.exact 1)
 def turnView := view 42 (.pos 1)
-def exitView := view 216 (.lit 0)
+def exitView := view 178 (.lit 0)
 theorem fork : aforkOk Adder.P bodyCtx 3 headView 1 turnView exitView [] = true := by decide +kernel
-def physical := CState.mk 210 (fields [.exact 1, .exact 0, .addr 2, .lit 0x80, .lit 0x0] 0 [1]) (segments 128 0 [1])
+def physical := CState.mk 172 (fields [.exact 1, .exact 0, .addr 2, .lit 0x80, .lit 0x0] 0 [1]) (segments 128 0 [1])
 theorem schedule : columnsOk 128 [2, 3, 0, 1, 4, 5] [6] [(0,.lit 0)] physical headView = true := by decide +kernel
 theorem binding : bindArrays bodyCtx body.anext [1] [12] = true := by decide +kernel
 def layoutFor (σ : St) (_ : Nat) := laid 128 (nth (caps [anth σ.arrs 0]))
@@ -69,7 +69,7 @@ theorem valid_iff (cd : Call) (E : Kernel.Env) (r : Nat) (σ : St) :
 set_option linter.defProp false in
 def reopen (cd : Call) (r : Nat) (σ next : St) (ps stack vs : List Nat) (m u : Memory) :=
   placed_head (μ := Adder.P) (cd := cd) (L := noLoops) (B := body)
-    (pc := 210) (n := 1) (r := r) (σ := σ) (next := next)
+    (pc := 172) (n := 1) (r := r) (σ := σ) (next := next)
     (ps := ps) (m := m) (u := u) (tags := [.exact 1, .exact 0, .addr 2, .lit 0x80, .lit 0x0]) (stack := stack) (vs := vs)
     (lo := 128) (ids := [1]) bodyOk binding (by decide) (by decide) (by decide) schedule
 
@@ -136,7 +136,7 @@ theorem nextAny (cd : Call) (r : Nat) (σ : St) :
   exact Kernel.Step.go.inj step
 
 def headState (m : Memory) (n r p l : Nat) : Machine :=
-  ⟨210,[r, n, p, l, p+32*l, 128],m⟩
+  ⟨172,[r, n, p, l, p+32*l, 128],m⟩
 def Clean (m : Memory) := ∀ k, 2*W ≤ k → m k = 0
 def Ready (cd : Call) (n r : Nat) (a : List Nat) (m : Memory) :=
   AState Adder.P cd noLoops (aenv (layoutFor ⟨[n],[a]⟩ r) 1 ⟨[n],[a]⟩ r)
@@ -237,7 +237,7 @@ theorem runBuffer [Modulus Adder.P] (cd : Call) (n r : Nat) (a : List Nat) (m : 
       Reaches cd code ⟨42,[(i+1), x, 160, b.length, 160+32*b.length, 128],m⟩ out)
     (finish : ∀ (m : Memory) (x : Nat) (b : List Nat),
       readWords m 160 b.length = b → b.length ≤ 15 →
-      Reaches cd code ⟨216,[0, x, 160, b.length, 160+32*b.length, 128],m⟩ (answer b)) :
+      Reaches cd code ⟨178,[0, x, 160, b.length, 160+32*b.length, 128],m⟩ (answer b)) :
     Reaches cd code (headState m n r 160 a.length) (answer (rows (row n) r a)) := by
   let out := answer (rows (row n) r a)
   have eq := meaning cd n r a
@@ -256,7 +256,7 @@ theorem runBuffer [Modulus Adder.P] (cd : Call) (n r : Nat) (a : List Nat) (m : 
     rw [eq] at done'
     cases Ended.done.inj done'
     have ha := ((valid_iff cd _ _ _).mp hi).2.2
-    obtain ⟨e,read,_,_⟩ := readView cd _ j 0 216 u (.lit 0) (fun _ h => h) ha hx
+    obtain ⟨e,read,_,_⟩ := readView cd _ j 0 178 u (.lit 0) (fun _ h => h) ha hx
     rw [e]
     exact finish u.mem n _ read ha
 

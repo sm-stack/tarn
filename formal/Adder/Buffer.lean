@@ -48,7 +48,7 @@ structure Trace (c : Ctx) (q : Schedule) (f : Nat → Nat) : Prop where
   short : c.code.length < W
   fits : 32 ≤ q.spill ∧ q.spill+32 ≤ q.floor ∧ q.floor < 2^32 ∧ q.limit < 2^32
   reserveOk : Rom.trace c reserveCode q.alloc = some q.write
-  moveOk : Snapshot.check c q.copy = true
+  moveOk : Snapshot.bulkCheck c q.copy = true
   lastSteps : ∀ (cd : Call) (m : Memory) (n p l : Nat),
       walk c.code cd q.finish ⟨q.exit,[0,n,p,l,p+32*l,q.floor],m⟩ =
       some ⟨q.ret,[0,64],storeWord (storeWord m 0 l) 32 (cd.chain.hash (bytesAt m p (l*32%W)) % W)⟩
@@ -72,7 +72,7 @@ structure Trace (c : Ctx) (q : Schedule) (f : Nat → Nat) : Prop where
       walk c.code cd 5 ⟨q.turn+6,[r,r,n,p,l,h,q.floor],m⟩ = some ⟨q.alloc,[r,h,r,r,n,p,l,(r*32)%W,q.floor],m⟩
 
   endRow : ∀ (cd : Call) (m : Memory) (n r h : Nat),
-      walk c.code cd q.shuffle ⟨q.copy+41,[q.floor,n,h+32,r,32*r,q.floor],m⟩ =
+      walk c.code cd q.shuffle ⟨q.copy+3,[q.floor,n,h+32,r,32*r,q.floor],m⟩ =
       some ⟨q.head,[(loadWord m q.spill+(W-1))%W,n,(q.floor+32),r,((q.floor+32)+32*r)%W,q.floor],m⟩
   bounded : ∀ x, f x < W
 
@@ -157,8 +157,8 @@ theorem stepRow (t : Trace c q f) (cd : Call) (m : Memory) (n r p l : Nat) (a : 
   refine back q.writes _ write ?_
   let v := f (nth a 0)
   let dst := storeWord u (h+32) v
-  refine transferInline t.checked hq (pc := q.copy) (floor := 0) t.moveOk
-    (r+1) h q.floor [n,h+32,r+1,32*(r+1),q.floor] dst room (by omega) (.inl low) ?_
+  refine transferBulk t.checked hq (pc := q.copy) (floor := 0) t.moveOk
+    (r+1) h q.floor [n,h+32,r+1,32*(r+1),q.floor] dst ?_
   intro u2 move
   have before : ∀ k, k+32 ≤ q.floor → loadWord u2 k = loadWord u k := by
     intro k hk

@@ -300,7 +300,7 @@ impl Graph {
         let per_call = 100
             + 60
             + 15 * words
-            + (if f.transform { 53 } else { 6 }) * copied
+            + 6 * copied
             + memory((f.outputs as u128).max(copied));
         u128::from(e.calls.max(e.floor)) * per_call
     }
@@ -862,27 +862,19 @@ const SCRATCH: usize = 4096;
 // Child clamps untrusted lengths to 32 bits and copies the payload to
 // region zero. It returns the transformed region without an ABI header.
 const ARRAY_ENTER: usize = 37;
-const ARRAY_STUB: usize = 100;
+const ARRAY_STUB: usize = 66;
 
 fn array_stub(code: &mut Vec<u8>, id: usize, addr: &[u8]) -> usize {
     let start = code.len();
     code.extend([0x5b, 0x92]);
     push(code, id);
-    code.extend([0x81, 0x52, 0x82, 0x60, 32, 0x82, 0x01, 0x52, 0x82, 0x15]);
-    push(code, start + 53);
-    code.push(0x57);
+    code.extend([0x81, 0x52, 0x82, 0x60, 32, 0x82, 0x01, 0x52]);
+    // d :: base :: count :: return. Pack the payload after the header.
+    // Retain the byte length for the call's return buffer.
+    code.extend([0x82, 0x60, 32, 0x02, 0x80, 0x83, 0x60, 64, 0x84, 0x01, 0x5e]);
+    assert_eq!(code.len(), start + 24);
     code.extend([
-        0x82, 0x60, 32, 0x02, 0x82, 0x01, 0x82, 0x60, 64, 0x83, 0x01, 0x03, 0x83,
-    ]);
-    let copy = code.len();
-    code.extend([
-        0x5b, 0x80, 0x51, 0x82, 0x82, 0x01, 0x52, 0x60, 32, 0x01, 0x80, 0x83, 0x14, 0x15,
-    ]);
-    push(code, copy);
-    code.extend([0x57, 0x50, 0x50, 0x50]);
-    assert_eq!(code.len(), start + 53);
-    code.extend([
-        0x5b, 0x82, 0x60, 32, 0x02, 0x82, 0x81, 0x60, 64, 0x01, 0x83, 0x73,
+        0x82, 0x81, 0x60, 64, 0x01, 0x83, 0x73,
     ]);
     code.extend(addr);
     code.extend([0x5f, 0x19]);
@@ -1773,6 +1765,33 @@ mod tests {
     use super::*;
 
     #[test]
+    fn array_stub_round_trips_payload() {
+        for n in [0, 1, 8, 64] {
+            let data: Vec<u8> = (0..32*n).map(|i| i as u8).collect();
+            // Install the source at zero. Pass scratch, count, base and return PC.
+            let mut code = evmrun::from_hex("365f5f37");
+            push(&mut code, 2048);
+            push(&mut code, n);
+            code.push(0x5f);
+            let ret = code.len() + 7;
+            push(&mut code, ret);
+            push(&mut code, ret + 4);
+            code.extend([0x56, 0x5b, 0x36, 0x5f, 0xf3]);
+            assert_eq!(code.len(), ret + 4);
+            array_stub(&mut code, 1, PROXY.as_slice());
+            let mut world = evmrun::World::new(&code);
+            // Echo the payload following the two header words.
+            world.deploy(PROXY, &evmrun::from_hex("6020356020028060405f375ff3"));
+            let (out, trace) = world.profile(&data);
+            assert!(out.error.is_none(), "{:?}", out.error);
+            assert_eq!(out.output, data);
+            // The destination may also incur memory expansion.
+            assert!(trace.ops["MCOPY"].0 >= 3 + 3 * n as u64);
+            assert_eq!(trace.ops["MCOPY"].1, 1);
+        }
+    }
+
+    #[test]
     fn array_frame_names_skip_counted_bodies() {
         let graph = adder::graph::parse("B\nWV 0\nN 0\nB\nAV 0\nU 0\naget 0 1\nN 2 1\nU 2\nU 0\nanew 0 1\nxcall 1 w 0 | 2\nO 3\n");
         assert_eq!(array_names(&graph, &["read"]), ["-", "read"]);
@@ -1953,7 +1972,7 @@ mod tests {
         f.array_words = 512;
         assert_eq!(
             g.score(&[0, 1, 0, 0]).0,
-            2600 + 60 + 30 + 53 * 512 + memory(512) + memory(516)
+            2600 + 60 + 30 + 6 * 512 + memory(512) + memory(516)
         );
         assert_eq!(memory(512), 2048);
     }

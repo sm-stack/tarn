@@ -122,6 +122,13 @@ theorem stagePair (code : List Nat) (m : Memory) (p q dst : Nat) (a b : List Nat
         stageWords _ _ _ _ _ (by omega)]
     exact (unchanged b.length q (m := m) (m' := u) (fun k _ hi => stageBelow (Nat.lt_of_lt_of_le hi hq))).trans hb
 
+theorem transferBulk (hc : CtxOk g c) (hq : Back cd c.code Q) {pc floor : Nat}
+    (ok : Snapshot.bulkCheck c pc = true) (n src dst : Nat) (s : List Nat) (m : Memory)
+    (k : ∀ u, Transfer floor m u src dst n → Q ⟨pc+3,dst::s,u⟩) :
+    Q ⟨pc,32*(n+1)::src::dst::s,m⟩ :=
+  Snapshot.bulkBack hc hq ok (n+1) src dst s m
+    (k _ ⟨bulk_copied .., fun _ _ h => bulk_outside _ _ _ _ h⟩)
+
 /-- An inline forward copy provides exactly the same transfer as a
     shared routine. No caller scratch words are clobbered. -/
 theorem transferInline (hc : CtxOk g c) (hq : Back cd c.code Q) {pc floor : Nat}
@@ -200,7 +207,7 @@ def linkedSnapshot (entry : Nat) := Snapshot.runWith (fun c pc => sharedCopy c p
 theorem linkedSnapshot_to {μ : Nat} {L : Loops} {env : Env} {s t : CState} {m : Machine} {r entry : Nat}
     (hc : CtxOk g c) (hq : Back cd c.code Q) (ok : linkedSnapshot entry c r s = some t)
     (st : AState μ cd L env g s m) (k : ∀ m', AState μ cd L env g t m' → Q m') : Q m :=
-  Snapshot.copyWith (trace := fun c pc => sharedCopy c pc entry) (width := 8)
+  Snapshot.copyWith outside (fun _ _ _ _ h => copied _ _ _ _ (.inr h)) (trace := fun c pc => sharedCopy c pc entry) (width := 8)
     (fun h => sharedBack hc hq h) hc ok st k
 
 end Adder.Kernel.WordCopy

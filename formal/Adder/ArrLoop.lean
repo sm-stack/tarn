@@ -3012,33 +3012,6 @@ theorem xorJump_to [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List No
   · exact hQ _ ⟨d,tl,m.mem⟩ (by simp [step,instr_decode hc hq,execI,hzero,dest_sound hc hd])
       (kT (by simp [Chosen,neg,mt (xor_zero u v).mpr hzero]) _ ⟨⟨rfl,rest,mem⟩,reg⟩)
 
-/-- A boolean negation, including a word compared to literal zero. -/
-def zeroOf (c : Ctx) (z : Nat) : Option Nat :=
-  match c.node z with
-  | some (.op .iszero [x]) => if x < z then some x else none
-  | some (.op .eq [x,k]) => if x < z ∧ k < z ∧ c.node k = some (.num 0) then some x else none
-  | _ => none
-
-theorem zeroOf_chosen {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
-    {z x : Nat} (h : zeroOf c z = some x) {nz : Bool}
-    (hval : Chosen (den μ cd L env g x) nz) : Chosen (den μ cd L env g z) (!nz) := by
-  suffices den μ cd L env g z = (if den μ cd L env g x = 0 then 1 else 0) by
-    cases nz <;> simp [Chosen] at hval <;> simp [Chosen,this,hval]
-  unfold zeroOf at h
-  split at h
-  · rename_i a hn
-    split at h <;> try contradiction
-    rename_i ha
-    cases h
-    exact den_op μ cd L env g (ctx_node hc hn) (⟨ha,trivial⟩ : allBelow z [x])
-  · rename_i a k hn
-    split at h <;> try contradiction
-    rename_i he
-    cases h
-    simpa only [List.map,Op.eval,den_num μ cd L env g (ctx_node hc he.2.2)] using
-      den_op μ cd L env g (ctx_node hc hn) (⟨he.1,he.2.1,trivial⟩ : allBelow z [x,k])
-  · contradiction
-
 /-- Recover the source arms after reversing the jump or cancelling
     two negations. This only relates zero tests, never word values. -/
 def shortJump (μ : Nat) (c : Ctx) (z : Nat) (s : CState) : Option (CState × CState) :=

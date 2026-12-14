@@ -14,6 +14,15 @@ theorem sizedBack {cd : Call} {c : Ctx} {g : List Node} {Q : Machine → Prop}
     Q ⟨p,bytes::src::dst::s,m⟩ := by
   subst bytes
   exact sharedBack hc hq ok n src dst s m hs hd k
+
+theorem sizedBulk {cd : Call} {c : Ctx} {g : List Node} {Q : Machine → Prop}
+    (hc : CtxOk g c) (hq : Back cd c.code Q) {p : Nat}
+    (ok : Snapshot.bulkCheck c p = true) (bytes n src dst : Nat) (s : List Nat) (m : Memory)
+    (aligned : bytes = 32*n)
+    (k : Q ⟨p+3,dst::s,bulk n src dst m⟩) :
+    Q ⟨p,bytes::src::dst::s,m⟩ := by
+  subst bytes
+  exact Snapshot.bulkBack hc hq ok n src dst s m k
 end Adder.Kernel.WordCopy
 
 namespace Adder.Kernel.GenArr
@@ -53,7 +62,8 @@ def edgeProof (ns codeHex : String) (start stop depth : Nat) : Except String Str
       guard (WordCopy.sharedCopy c pc entry)
       pure entry
     let reserveEnd := Rom.trace c WordCopy.reserveCode pc
-    if call.isSome || reserveEnd.isSome || pc == stop then
+    let atomic := Snapshot.bulkCheck c pc
+    if atomic || call.isSome || reserveEnd.isSome || pc == stop then
       unless ops.isEmpty do
         let instructions := list ops.toList
         checks := checks ++ s!"def ops{first} : List Instr := {instructions}\n" ++
@@ -81,21 +91,29 @@ def edgeProof (ns codeHex : String) (start stop depth : Nat) : Except String Str
         ops := #[]
         block := ""
         continue
-      let some entry := call | throw "missing routine"
       let len :: src :: dst :: rest := stack | throw "short transfer stack"
       let n := s!"n{pc}"
       sizes := sizes.push n
       let new := s!"m{pc}"
-      defs := defs ++ s!"    let {new} := move {n} {src} {dst} {mem}\n"
       intros := intros.push new
-      needs := needs ++ s!"    {len} = 32*{n} → {src} + {len} < W → {dst} + {len} < W →\n"
-      checks := checks ++ s!"theorem copy{pc} : sharedCopy ctx {pc} {entry} = true := by decide +kernel\n"
-      hypotheses := hypotheses ++ s!"  intro align{pc} hs{pc} hd{pc}\n"
-      proof := proof ++
-        s!"  refine sizedBack checked hq copy{pc} {len} {n} {src} {dst} {stackText rest} {mem} align{pc} hs{pc} hd{pc} ?_\n"
+      if atomic then
+        defs := defs ++ s!"    let {new} := bulk {n} {src} {dst} {mem}\n"
+        needs := needs ++ s!"    {len} = 32*{n} →\n"
+        checks := checks ++ s!"theorem copy{pc} : Snapshot.bulkCheck ctx {pc} = true := by decide +kernel\n"
+        hypotheses := hypotheses ++ s!"  intro align{pc}\n"
+        proof := proof ++ s!"  refine sizedBulk checked hq copy{pc} {len} {n} {src} {dst} {stackText rest} {mem} align{pc} ?_\n"
+        mutants := mutants ++ s!"example : Snapshot.bulkCheck (bad {pc+2}) {pc} = false := by decide +kernel\n"
+      else
+        let some entry := call | throw "missing routine"
+        defs := defs ++ s!"    let {new} := move {n} {src} {dst} {mem}\n"
+        needs := needs ++ s!"    {len} = 32*{n} → {src} + {len} < W → {dst} + {len} < W →\n"
+        checks := checks ++ s!"theorem copy{pc} : sharedCopy ctx {pc} {entry} = true := by decide +kernel\n"
+        hypotheses := hypotheses ++ s!"  intro align{pc} hs{pc} hd{pc}\n"
+        proof := proof ++
+          s!"  refine sizedBack checked hq copy{pc} {len} {n} {src} {dst} {stackText rest} {mem} align{pc} hs{pc} hd{pc} ?_\n"
       mem := new
       stack := dst::rest
-      pc := pc+8
+      pc := pc + (if atomic then 3 else 8)
       before := stack
       old := mem
       first := pc
@@ -114,6 +132,7 @@ def edgeProof (ns codeHex : String) (start stop depth : Nat) : Except String Str
       let some y := stack[j]? | throw s!"short SWAP at {pc}"
       stack := (stack.set j x).set 0 y
     | .pop, _ :: xs => stack := xs
+    | .gt, a :: b :: xs => rhs := s!"if {b} < {a} then 1 else 0"; stack := v::xs
     | .lt, a :: b :: xs => rhs := s!"if {a} < {b} then 1 else 0"; stack := v::xs
     | .add, a :: b :: xs => rhs := s!"({a}+{b})%W"; stack := v::xs
     | .sub, a :: b :: xs => rhs := s!"({a}+W-{b})%W"; stack := v::xs

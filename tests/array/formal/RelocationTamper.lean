@@ -16,20 +16,21 @@ private def accepts (bs : List Nat) : Bool :=
   let c : Ctx := ⟨.nil,0,(Gen.tableOf bs).1,bs.length,bs,[]⟩
   decide (Rom.trace c reserveCode 54 = some 69) &&
   decide (Rom.trace c [.push 32,.dup 4,.sub,.push 32,.dup 7,.add] 114 = some 122) &&
-  Snapshot.check c 122 &&
+  Snapshot.bulkCheck c 122 &&
   decide (Rom.trace c [.push 32,.add,.push (W-1),.push 64,.mload,.add,.swap 5,
-    .dup 2,.add,.swap 3,.pop,.swap 2,.swap 4] 163 = some 210)
+    .dup 2,.add,.swap 3,.pop,.swap 2,.swap 4] 125 = some 172)
 
 example : accepts code = true := by decide +kernel
--- Dirty tail, header offset, transfer length, overlapping copy delta,
--- write destination, next cursor and final order of the handoff.
+-- Dirty tail, header offset, transfer length, operand order,
+-- write destination, opcode, next cursor and final order of the handoff.
 example : accepts (setN code 68 0x50) = false := by decide +kernel
 example : accepts (setN code 115 31) = false := by decide +kernel
 example : accepts (setN code 119 0) = false := by decide +kernel
-example : accepts (setN code 137 0x82) = false := by decide +kernel
-example : accepts (setN code 145 0x81) = false := by decide +kernel
-example : accepts (setN code 164 64) = false := by decide +kernel
-example : accepts (setN code 209 0x92) = false := by decide +kernel
+example : accepts (setN code 122 0x91) = false := by decide +kernel
+example : accepts (setN code 123 0x81) = false := by decide +kernel
+example : accepts (setN code 124 0x37) = false := by decide +kernel
+example : accepts (setN code 126 64) = false := by decide +kernel
+example : accepts (setN code 171 0x92) = false := by decide +kernel
 
 -- An unequal-length swap uses the out-of-line transfer routine.
 private def swapCode := bytesOf 351 0x60a0600435600f166040600983528260208101908261001c610130565b9283506002905282016060600782528160208101908261003a610130565b918250600390528101600391600291948594610101565b85835082509095508480825260051b90602001905f1982398460051b9283610077610130565b8083018480825260051b90602001905f1982398460051b9283610098610130565b8083018890506020909203602085019560805290946100b5610130565b60200180920160208403602083016100cb610130565b602001947fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff019250840160805190949093929091905b806100515750825f105f60051b8092010251845f10955091019093025193505f5260205260405260605260805ff35b9291908061013f57505061015c565b810181830390915b80518282015260200180831415610147575050505b9056
@@ -301,16 +302,17 @@ example : shiftedOk zeroCtx 4 1 0 1 = false := by decide +kernel
 
 -- Both sources are live. A different arm, pointer, destination or
 -- length owner must not pass the descriptor-copy rule.
-private def chooseCtx := {sourceCtx with graph := Gen.ofList [.avar 0,.alen 0,.num 0,.word 4,.anew 1 2,.aite 3 0 4]}
+private def bulkState := {toCopy with pc := 122}
+private def chooseCtx := {sourceCtx with table := ctx.table, code := code, graph := Gen.ofList [.avar 0,.alen 0,.num 0,.word 4,.anew 1 2,.aite 3 0 4]}
 private def arm (nz : Bool) (src dst len : Nat) :=
-  (materialize chooseCtx [(3,nz)] 304 5 src dst len toCopy).isSome
+  (materialize chooseCtx [(3,nz)] 5 src dst len bulkState).isSome
 example : arm true 1 3 1 = true := by decide +kernel
 example : arm false 1 3 1 = false := by decide +kernel
 example : arm true 3 3 1 = false := by decide +kernel
 example : arm true 1 1 1 = false := by decide +kernel
 example : arm true 1 3 3 = false := by decide +kernel
-example : (materialize chooseCtx [] 304 5 1 3 1 toCopy).isSome = false := by decide +kernel
-example : (materialize chooseCtx [(3,true)] 305 5 1 3 1 toCopy).isSome = false := by decide +kernel
+example : (materialize chooseCtx [] 5 1 3 1 bulkState).isSome = false := by decide +kernel
+example : (materialize chooseCtx [(3,true)] 5 1 3 1 {bulkState with pc := 123}).isSome = false := by decide +kernel
 #print axioms materialize_to
 
 -- An empty allocation advances exactly one descriptor. The semantic
