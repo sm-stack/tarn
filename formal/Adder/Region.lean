@@ -1508,6 +1508,69 @@ theorem arevert_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List
     exact arun_at hc (b := s) (fun m' hs' => reaches_done (crevert_sound hc hs'.1 hdata)) n a w m hm hrun
   · cases h
 
+/-- A right-aligned selector in slot zero followed by full ABI words. -/
+def crevertArgs (μ : Nat) (c : Ctx) (s : CState) (data args : List Nat) : Bool :=
+  match c.instr s.pc with
+  | some (.revert, _) =>
+    match s.tags with
+    | .lit o :: .lit len :: _ =>
+      match lookupWord s.mem 0 with
+      | some (.lit sel) =>
+        decide (o = 28 ∧ len = 4 + 32 * args.length ∧ (bytesOf 32 sel).drop 28 = data) &&
+          checkOuts μ c s.mem 32 args
+      | _ => false
+    | _ => false
+  | _ => false
+
+theorem crevertArgs_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node}
+    {c : Ctx} (hc : CtxOk g c) {s : CState} {m : Machine} {data args : List Nat}
+    (hs : StateOk μ cd L env g s m) (h : crevertArgs μ c s data args = true) :
+    step cd c.code m = .done (.reverts (data ++ args.flatMap fun a => wordBytes (den μ cd L env g a))) := by
+  obtain ⟨spc, tags, mt⟩ := s
+  obtain ⟨mpc, st, mem⟩ := m
+  obtain ⟨hpc, hst, hmem⟩ := hs
+  simp only at hpc hst hmem
+  subst hpc
+  unfold crevertArgs at h
+  simp only at h
+  split at h <;> try contradiction
+  rename_i _ hi
+  split at h <;> try contradiction
+  rename_i o len t
+  obtain ⟨sl, rfl, hs1⟩ := rel_lit hst
+  obtain ⟨sl1, rfl, _⟩ := rel_lit hs1
+  split at h <;> try contradiction
+  rename_i sel hl
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+  obtain ⟨⟨rfl, rfl, rfl⟩, ho⟩ := h
+  have hv : loadWord mem 0 = sel := mem_lookup mt mem 0 _ hmem hl
+  have head : (bytesOf 32 sel).drop 28 = bytesAt mem 28 4 := by
+    rw [← hv, ← bytesAt_word, show 32 = 28 + 4 from rfl, bytesAt_add]
+    simp [bytesAt_length]
+  simp only [step, instr_decode hc hi, execI, bytesAt_add mem 4, head]
+  rw [show 28 + 4 = 32 from rfl, bytesAt_words, checkOuts_sound hc hmem args 32 ho,
+    ← flatMap_wordBytes, List.flatMap_map]
+
+def arevertArgsOk (μ : Nat) (c : Ctx) (n : Nat) (a : CState) (data args : List Nat) : Bool :=
+  match arun μ c n a [] with
+  | .at s => crevertArgs μ c s data args
+  | _ => false
+
+theorem arevertArgs_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node}
+    {c : Ctx} (hc : CtxOk g c) {n : Nat} {a : CState} {data args : List Nat}
+    (h : arevertArgsOk μ c n a data args = true) {m : Machine} (hm : AState μ cd L env g a m) :
+    Reaches cd c.code m (.reverts (data ++ args.flatMap fun i => wordBytes (den μ cd L env g i))) := by
+  unfold arevertArgsOk at h
+  split at h
+  · rename_i s hrun
+    exact arun_at hc (b := s) (fun _ hs => reaches_done (crevertArgs_sound hc hs.1 h)) n a [] m hm hrun
+  · cases h
+
+theorem Refused.hereArgs {cd : Call} {L : Loops} {env : Env} {g : List Node} {r : Nat}
+    {data args : List Nat} {reqs : List Req} (hr : Chosen (den μ cd L env g r) false) :
+    Refused μ cd L env g (.nonzero r data args :: reqs)
+      (data ++ args.flatMap fun a => wordBytes (den μ cd L env g a)) := Or.inl ⟨hr, rfl⟩
+
 /-! ### Word 0 and a new region -/
 
 /-- Reinterpret a folded literal at a segment boundary. The instruction

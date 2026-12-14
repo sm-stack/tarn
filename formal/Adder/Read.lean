@@ -141,6 +141,9 @@ import Adder.PlainProps
 import Adder.ArrPlain
 import Adder.Lower
 
+def Adder.errorPayload (code : Nat) (args : List Nat) :=
+  Adder.selectorBytes code ++ args.flatMap Adder.wordBytes
+
 namespace Adder.Read
 
 open Lean Meta Elab Term Command
@@ -241,7 +244,7 @@ inductive Item where
   | nat (op : Name) (exact : Bool) (a b : Expr)
   /-- `if c then throw data` of a `do` function, `c` a `Cnd`; with
       `orElse`, `if c then ... else throw data`, which `unless` makes. -/
-  | throwIf (cnd : Expr) (data : List Nat) (orElse : Bool := false)
+  | throwIf (cnd : Expr) (data : List Nat × List Expr) (orElse : Bool := false)
   /-- An `if` of a `do` function whose sides go on with the same rest: the
       `Cnd`, each side a `Dp`, and how many numbers each gives. It binds
       its test, what the sides bind, and those numbers. -/
@@ -648,7 +651,7 @@ def assembleDp (items : Array Item) (outs : List Expr) : MetaM Expr := do
       | .bind value => pure (mkApp2 (mkConst ``Dp.let_) value body)
       | .nat op exact a b => pure (mkApp5 (mkConst ``Dp.nat) (mkConst op) (bool exact) a b body)
       | .throwIf cnd data orElse =>
-        pure (mkApp3 (mkConst (if orElse then ``Dp.need else ``Dp.req)) cnd (← nats data) body)
+        pure (mkApp3 (mkConst (if orElse then ``Dp.need else ``Dp.req)) cnd (← nats data.1) body)
       | .join cnd a b results => pure (mkApp5 (mkConst ``Dp.join) cnd a b (mkRawNatLit results) body)
       | .loop count init words cw cr step =>
         pure (mkAppN (mkConst ``Dp.loop) #[count, ← mkListLit (mkConst ``E) init.toList,
@@ -676,6 +679,8 @@ private def recordType (env : Environment) (c : Name) : Bool :=
       ![`Lean, `Std, `Init, `Adder].contains env.header.moduleNames[i.toNat]!.getRoot
 
 private def recordFields? (t : Expr) : MetaM (Option (Name × Array Expr)) := do
+  if t.isAppOf ``CallArray || t.isConstOf `Adder.Prelude.BytesSlice || t.isConstOf `Adder.Surface.BytesSlice then
+    return some (t.getAppFn.constName! ++ `mk, #[mkConst ``Nat, mkConst ``Nat])
   let .const c [] := t | return none
   unless recordType (← getEnv) c do return none
   let ctor := (← getConstInfoInduct c).ctors.head!
@@ -698,7 +703,7 @@ private def inlineHelper (env : Environment) (c : Name) : Bool := Id.run do
     an array of numbers, or a tuple of them. -/
 partial def kindsOf (type : Expr) : MetaM (Array Bool) := do
   let type ← whnf type
-  if type.isConstOf ``Nat || type.isConstOf ``Bool then return #[false]
+  if type.isConstOf ``Nat || type.isConstOf ``Bool || nominal type then return #[false]
   if isArr type then return #[true]
   if type.isConstOf ``PUnit then return #[]
   if let .app (.app (.const ``Prod _) first) rest := type then
@@ -719,6 +724,11 @@ def tagged {α : Type} (flag : Nat) (value : α) : Option α :=
 /-- Reconstruct the source product shape from consecutive slots. -/
 partial def stateValue (type : Expr) (xs : Array Expr) : MetaM Expr := do
   let t ← whnf type
+  if nominal t then
+    -- As with the value atoms, this is symbolic input to the reader only.
+    -- The source link is proved for the actual bounded state by loopExc_link.
+    let ctor := mkApp (mkAppN (mkConst (t.getAppFn.constName! ++ `mk)) t.getAppArgs) xs[0]!
+    return mkApp ctor (← mkFreshExprMVar (← inferType ctor).bindingDomain!)
   if t.isConstOf ``PUnit then return mkConst ``PUnit.unit [1]
   if t.isAppOf ``Prod then
     let (a,b) := (t.getArg! 0, t.appArg!)
@@ -733,7 +743,7 @@ partial def stateValue (type : Expr) (xs : Array Expr) : MetaM Expr := do
       let j := i + (← kindsOf field).size
       args := args.push (← stateValue field xs[i:j].toArray)
       i := j
-    return mkAppN (mkConst ctor) args
+    return mkAppN (mkConst ctor) (t.getAppArgs ++ args)
   return xs[0]!
 
 /-- Numbers and arrays as the tuple of them. -/
@@ -774,7 +784,7 @@ def assembleAp (items : Array Item) (start : Nat) (last : Expr) : MetaM Expr := 
       | .wop value => pure (mkApp3 (mkConst ``Ap.word) at_ value body)
       | .aop value => pure (mkApp3 (mkConst ``Ap.arr) at_ value body)
       | .throwIf cnd data orElse =>
-        pure (mkApp4 (mkConst ``Ap.req) (bool orElse) cnd (← mkListLit (mkConst ``Nat) (data.map mkRawNatLit)) body)
+        pure (mkApp5 (mkConst ``Ap.req) (bool orElse) cnd (← mkListLit (mkConst ``Nat) (data.1.map mkRawNatLit)) (← mkListLit (mkConst ``E) data.2) body)
       | .ajoin cnd a b ks a_ => pure (mkAppN (mkConst ``Ap.join) #[cnd, a, b, ← kindsLit ks, varNo a_, body])
       | .afor count ks init cw wc ca step a_ =>
         pure (mkAppN (mkConst ``Ap.loop) #[count, ← kindsLit ks, ← mkListLit (mkConst ``Val) init.toList,
@@ -1169,11 +1179,16 @@ partial def test (p : Expr) : ReadM Expr := do
   refuse p how
 
 /-- The bytes a `throw` raises, where a side of an `if` is nothing else. -/
-partial def thrown (v : Expr) : ReadM (Option (List Nat)) := do
+partial def thrown (v : Expr) : ReadM (Option (List Nat × List Expr)) := do
   unless v.isAppOfArity ``Except.error 3 do return none
   let bytes := v.appArg!
+  if bytes.isAppOfArity ``errorPayload 2 then
+    let code ← closed Nat bytes.appFn!.appArg!
+    let args ← items (← head #[] bytes.appArg!)
+    let vars ← args.mapM fun x => if x.isAppOf ``E.var then pure x else wbind (mkApp (mkConst ``WOp.of) x)
+    return some (selectorBytes code, vars)
   unless known bytes do refuse bytes "the bytes of a revert are fixed"
-  try return some (← closed (List Nat) bytes)
+  try return some (← closed (List Nat) bytes, [])
   catch _ => refuse bytes
 
 /-- A side of an `if` of a `do` function, read as a body of its own after
@@ -1181,7 +1196,7 @@ partial def thrown (v : Expr) : ReadM (Option (List Nat)) := do
     raised; or at the rest of the function, with the call of it; or in
     the numbers the function returns. Each number given is an atom. -/
 partial def sideOf (env : Array Expr) (e : Expr) (through : Bool := false) :
-    ReadM (Array Item × Option (List Nat) × Option Expr × Array Expr × Option (Expr × Expr)) := do
+    ReadM (Array Item × Option (List Nat × List Expr) × Option Expr × Array Expr × Option (Expr × Expr)) := do
   let outer ← get
   -- A terminal arm must join with a terminal arm, even inside another join.
   let stops := if through then #[] else outer.later.toArray.map fun kept => kept.1
@@ -1258,7 +1273,7 @@ partial def mayIf (env : Array Expr) (args : Array Expr) : ReadM Expr := do
   let learn (c : Expr) : ReadM Unit := do
     if let some (s, g) := failed c then
       if top && isAtom s && isAtom g then modify fun st => { st with facts := st.facts.push (s, g) }
-  let require (orElse : Bool) (data : List Nat) (other : Expr) : ReadM Expr := do
+  let require (orElse : Bool) (data : List Nat × List Expr) (other : Expr) : ReadM Expr := do
     modify fun s => { s with items := s.items.push (.throwIf cnd data orElse) }
     learn (if orElse then mkApp (mkConst ``Cnd.not) cnd else cnd)
     head env other
@@ -1298,7 +1313,7 @@ partial def mayIf (env : Array Expr) (args : Array Expr) : ReadM Expr := do
   let never := mkApp2 (mkConst ``Cnd.eq) (mkApp (mkConst ``E.num) (mkRawNatLit 0)) (mkApp (mkConst ``E.num) (mkRawNatLit 0))
   let m := if ra.isSome then ob.size else oa.size
   let zeros := (Array.replicate m (mkApp (mkConst ``E.num) (mkRawNatLit 0))).toList
-  let body (items : Array Item) (raised : Option (List Nat)) (outs : Array Expr) : ReadM Expr :=
+  let body (items : Array Item) (raised : Option (List Nat × List Expr)) (outs : Array Expr) : ReadM Expr :=
     match raised with
     | some data => assembleDp (items.push (.throwIf never data)) zeros
     | none => assembleDp items outs.toList
@@ -1450,7 +1465,7 @@ partial def bind (env : Array Expr) (type : Expr) (e : Expr) : ReadM Expr := do
   -- here would expand the division in wordBytes or project Call.data.
   if (← get).arr && type.isAppOf ``List then
     let bytes := e.instantiateRev env
-    if bytes.isAppOf ``lowBytes || bytes.isAppOf ``dataBytes || bytes.isAppOf ``bytesAt then return bytes
+    if bytes.isAppOf ``errorPayload || bytes.isAppOf ``lowBytes || bytes.isAppOf ``dataBytes || bytes.isAppOf ``bytesAt then return bytes
   if known e then return e
   if type.isForall || type.isConstOf ``Outcome then return ← keep env type e
   if type.isConstOf ``Bool then return e.instantiateRev env
@@ -1547,7 +1562,7 @@ partial def natHead (v : Expr) : ReadM (Expr × Bool) := do
     if v.isAppOfArity ``Array.size 2 then
       return (← wbind (mkApp (mkConst ``WOp.alen) (← arrNo #[] v.appArg!)), false)
     if v.isAppOfArity ``keccakBytes 2 then
-      unless some v.appFn!.appArg! == (← get).call do refuse v "it is not the call the function is given"
+      unless some (← whnf v.appFn!.appArg!) == (← get).call do refuse v "it is not the call the function is given"
       let raw := v.appArg!
       let pref := raw.isAppOfArity ``HAppend.hAppend 6 && (raw.getArg! 4).isAppOfArity ``wordBytes 1
       let slice := if pref then raw.appArg! else raw
@@ -1600,22 +1615,22 @@ partial def natHead (v : Expr) : ReadM (Expr × Bool) := do
     return (← wbind (mkApp2 (mkConst ``WOp.least) a b), false)
   -- What is read of the call the function is given.
   if v.isAppOfArity ``Call.word 2 then
-    unless some v.appFn!.appArg! == (← get).call do refuse v "it is not the call the function is given"
+    unless some (← whnf v.appFn!.appArg!) == (← get).call do refuse v "it is not the call the function is given"
     let (o, _) ← nat #[] v.appArg!
     -- At an offset that is known, a calldata word like an argument.
     if let some c := num? o then return (mkApp (mkConst ``E.arg) (mkRawNatLit c), false)
     return (mkApp (mkConst ``E.read) o, false)
   if v.isAppOfArity ``dataSize 1 || v.isAppOfArity ``callValue 1 then
-    unless some v.appArg! == (← get).call do refuse v "it is not the call the function is given"
+    unless some (← whnf v.appArg!) == (← get).call do refuse v "it is not the call the function is given"
     return (mkConst (if v.isAppOfArity ``dataSize 1 then ``E.size else ``E.value), false)
   if v.isAppOfArity ``keccak 2 then
-    unless some v.appFn!.appArg! == (← get).call do refuse v "it is not the call the function is given"
+    unless some (← whnf v.appFn!.appArg!) == (← get).call do refuse v "it is not the call the function is given"
     match ← items (← head #[] v.appArg!) with
     | [a] => return (mkApp (mkConst ``E.hash1) a, false)
     | [a, b] => return (mkApp2 (mkConst ``E.hash2) a b, false)
     | _ => refuse v "a hash is of one word or of two"
   if v.isAppOfArity ``keccakOf 2 then
-    unless some v.appFn!.appArg! == (← get).call do refuse v "it is not the call the function is given"
+    unless some (← whnf v.appFn!.appArg!) == (← get).call do refuse v "it is not the call the function is given"
     let given ← hashParts (← head #[] v.appArg!)
     let pair := mkApp2 (mkConst ``Prod [0, 0]) (mkConst ``Nat) (mkConst ``Nat)
     let cuts := given.foldr (fun (_, start, len) rest =>
@@ -1773,6 +1788,9 @@ partial def arrNo (env : Array Expr) (e : Expr) : ReadM Expr := do
 /-- Flatten products in projection order. Absent payloads are all zero. -/
 partial def vals (type : Expr) (env : Array Expr) (e : Expr) : ReadM (Array Expr) := do
   let t ← whnf type
+  if nominal t then
+    let val := mkAppN (mkConst (t.getAppFn.constName! ++ `val)) t.getAppArgs
+    return #[valW (← nat #[] (mkApp val (e.instantiateRev env))).1]
   if t.isConstOf ``PUnit then return #[]
   if isArr t then return #[valA (← arrNo env e)]
   if t.isAppOf ``Prod then
@@ -1790,7 +1808,7 @@ partial def vals (type : Expr) (env : Array Expr) (e : Expr) : ReadM (Array Expr
     let (info, v) ← constructed (← head env e)
     unless info.name == ctor do refuse v "expected a record"
     let mut out := #[]
-    for field in fields, arg in v.getAppArgs do
+    for field in fields, arg in v.getAppArgs[info.numParams:] do
       out := out ++ (← vals field #[] arg)
     return out
   return #[valW (← nat env e).1]
@@ -1870,8 +1888,8 @@ partial def aloop (env : Array Expr) (args : Array Expr) (raised : Expr) : ReadM
 /-- The sides of an `if` of a function that keeps arrays, joined: each an
     `Ap` from the variable it starts at, what they give chosen by the
     test, and the rest read once with what is chosen. -/
-partial def ajoin (result cnd : Expr) (sa sb : Nat) (ia : Array Item) (ra : Option (List Nat)) (ka : Option Expr)
-    (oa : Array Expr) (ta : Option (Expr × Expr)) (ib : Array Item) (rb : Option (List Nat)) (kb : Option Expr)
+partial def ajoin (result cnd : Expr) (sa sb : Nat) (ia : Array Item) (ra : Option (List Nat × List Expr)) (ka : Option Expr)
+    (oa : Array Expr) (ta : Option (Expr × Expr)) (ib : Array Item) (rb : Option (List Nat × List Expr)) (kb : Option Expr)
     (ob : Array Expr) (tb : Option (Expr × Expr)) : ReadM Expr := do
   let fail {α : Type} (why : String) : ReadM α :=
     throwError "the reader cannot read an `if` of a function that keeps arrays: {why}"
@@ -1881,7 +1899,7 @@ partial def ajoin (result cnd : Expr) (sa sb : Nat) (ia : Array Item) (ra : Opti
   let db := (← get).depth
   -- Ap.req ends the selected arm after any earlier requirements. The
   -- unreachable return must still typecheck, without using sibling slots.
-  let body (items : Array Item) (start stop : Nat) (raised : Option (List Nat)) (outs : Array Expr) :
+  let body (items : Array Item) (start stop : Nat) (raised : Option (List Nat × List Expr)) (outs : Array Expr) :
       ReadM Expr := do
     let some data := raised | assembleAp items start (← apRet outs)
     let zero := mkApp (mkConst ``E.num) (mkRawNatLit 0)
@@ -1905,7 +1923,7 @@ partial def ajoin (result cnd : Expr) (sa sb : Nat) (ia : Array Item) (ra : Opti
     -- Both paths have already failed. Tell the enclosing side that no
     -- result shape is available here.
     return mkApp3 (mkConst ``Except.error [0,0]) (mkApp (mkConst ``List [0]) (mkConst ``Nat)) result
-      (← mkListLit (mkConst ``Nat) (data.map mkRawNatLit))
+      (← mkListLit (mkConst ``Nat) (data.1.map mkRawNatLit))
   match ka.orElse fun _ => kb with
   | some call =>
     let mut j := 0
@@ -2097,7 +2115,7 @@ partial def loop (env : Array Expr) (args : Array Expr) (raises : Option Expr :=
       | .call _ args _ => args.foldl (fun acc a => wordUses a acc) acc
       | .join cnd a b _ => wordUses b (wordUses a (wordUses cnd acc))
       | .nat _ _ a b => wordUses b (wordUses a acc)
-      | .throwIf cnd .. => wordUses cnd acc
+      | .throwIf cnd data _ => data.2.foldl (fun a x => wordUses x a) (wordUses cnd acc)
       | _ => acc) #[])
   let read := nexts.foldl (fun acc v => if (var? v.1).isSome then acc else wordUses v.1 acc) read
   -- A state the kernel chooses between, turn by turn, is words.
@@ -2128,7 +2146,7 @@ partial def loop (env : Array Expr) (args : Array Expr) (raises : Option Expr :=
     | .call _ args _ => args
     | .join cnd a b _ => #[cnd, a, b]
     | .nat _ _ a b => #[a, b]
-    | .throwIf cnd .. => #[cnd]
+    | .throwIf cnd data _ => #[cnd] ++ data.2.toArray
     | _ => #[]
   let uses := values.foldl (fun acc e => wordUses e acc) #[]
   let asWord (i : Nat) : Bool := uses.contains (carriedFrom + i)
@@ -2502,6 +2520,15 @@ private def orderClosed (body : Expr) : ReadM Expr := do
 def readMay (name : Name) (call : Expr) (lower : Bool) : ReadM Expr := do
   let v ← head #[] call
   let v ← if v.hasExprMVar then pure v else whnf v
+  let v ← if (← get).arr && v.isAppOfArity ``Except.error 3 then do
+    let some data ← thrown v | refuse v "expected a revert payload"
+    let zero := mkApp (mkConst ``E.num) (mkRawNatLit 0)
+    let always := mkApp2 (mkConst ``Cnd.eq) zero zero
+    modify fun s => { s with items := s.items.push (.throwIf always data) }
+    -- The unconditional requirement makes this return unreachable.
+    pure (mkApp3 (mkConst ``Except.ok [0,0]) (v.getArg! 0) (v.getArg! 1)
+      (← mkListLit (mkConst ``Nat) []))
+  else pure v
   unless v.isAppOfArity ``Except.ok 3 do
     refuse v "a function that returns `May` ends in the numbers it returns"
   if (← get).arr then
@@ -2892,7 +2919,7 @@ partial def encodeFields (s : Expr) : MetaM (Array Expr) := do
     let zero ← mkAppOptM ``default #[some t.appArg!, none]
     return #[flag] ++ (← encodeFields (← mkAppM ``Option.getD #[s, zero]))
   if let some (_, fields) ← recordFields? t then
-    return (← (Array.range fields.size).mapM fun i => encodeFields (mkProj t.constName! i s)).flatten
+    return (← (Array.range fields.size).mapM fun i => encodeFields (mkProj t.getAppFn.constName! i s)).flatten
   return #[s]
 
 def encoder (t : Expr) : MetaM Expr := withLocalDeclD `s t fun s => do
@@ -3580,8 +3607,9 @@ def linkId (lhs rhs : Expr) : MetaM Expr := do
   let proof ← inlineLink rhs (mkRawNatLit 0)
   let proof ← cutLink (← inferType proof) proof
   let some (_, src, _) := (← inferType proof).eq? | return proof
+  let env ← getEnv
   unless src.getUsedConstants.contains ``loopId || src.getUsedConstants.contains ``Option ||
-      (src.getUsedConstants.contains ``loopExc && src.getUsedConstants.any (recordType (← getEnv))) do return proof
+      (src.getUsedConstants.contains ``loopExc && src.getUsedConstants.any (fun n => recordType env n || [``Word256,``U256,``Bytes32,``Address,``Fp].contains n)) do return proof
   let x := mkAppN lhs.getAppFn (lhs.getAppArgs.set! 3 (← whnf (lhs.getArg! 3)))
   let pr ← abstractFrames x src
 
@@ -3905,11 +3933,13 @@ partial def keepsArrays (name : Name) : CoreM Bool := do
   let rec go (c : Name) (met : Array Name) : Bool × Array Name := Id.run do
     let some (.defnInfo info) := env.find? c | return (false, met)
     let mut met := met
-    if (info.value.find? fun x => (rangeFor? x).any fun (m, state, lo, _, _, step) =>
+    if (info.value.find? fun x => (rangeFor? x).any fun (m, state, lo, hi, _, step) =>
+        -- Keep long literal ranges symbolic, including the proof of one turn.
+        ((hi.nat? <|> hi.rawNatLit?).any (· ≥ 64) && !raises env step true) ||
         m.isConstOf ``Id || state.getUsedConstants.contains ``Option || state.getUsedConstants.any (recordType env) ||
         !(lo.nat? == some 0 || lo.rawNatLit? == some 0) || (step.find? fun y => (rangeFor? y).isSome).isSome).isSome then return (true, met)
     for used in info.value.getUsedConstants do
-      if used == ``Array.replicate || used == ``Array.set! || used == ``Array.size || used == ``arrBytes ||
+      if used == ``errorPayload || used == ``Array.replicate || used == ``Array.set! || used == ``Array.size || used == ``arrBytes ||
           used == ``keccakBytes || used == `Adder.Prelude.BytesSlice.keccak || used == `Adder.Prelude.keccakSlice || used == ``precompileWord || used == ``modexpWord ||
           used == ``List.toArray || used == ``Array.mk || used == ``Array.mkEmpty then
         return (true, met)
@@ -4088,7 +4118,7 @@ private def explainBody (scope : String) (masks : Array (List Bool)) (p : Ap) (t
       unless hiBelow B len do
         throw s!"[adder-site {scope} anew {i}] anew length ({boundName len}) is not known below 2^256. How to fix: bind the length as n and write `require! n < 4096` before `let mut a := zeros n` outside branches."
     explainBody scope masks rest top B tp
-  | .req alt c _ rest =>
+  | .req alt c _ _ rest =>
     let B := if top then learnB (if alt then .not c else c) B tp else B
     let (m, _) ← explainBody scope masks rest top B tp
     return (m, true)
@@ -4594,7 +4624,7 @@ partial def encodeStatic (s : Expr) : MetaM (Array Expr) := do
   if t.isAppOf ``Prod then
     return (← encodeStatic (mkProj ``Prod 0 s)) ++ (← encodeStatic (mkProj ``Prod 1 s))
   if let some (_,fields) ← recordFields? t then
-    return (← (Array.range fields.size).mapM fun i => encodeStatic (mkProj t.constName! i s)).flatten
+    return (← (Array.range fields.size).mapM fun i => encodeStatic (mkProj t.getAppFn.constName! i s)).flatten
   let some n := t.getAppFn.constName? | throwError "expected a static ABI type, got {t}"
   if n == `Adder.Prelude.BytesSlice || n == `Adder.Prelude.ArraySlice then
     return #[mkProj n 0 s, mkProj n 1 s]
@@ -4710,7 +4740,7 @@ def declareLowered (source name base : Name) (link : Option Name := none) : Comm
     same := n ++ `original
     liftCoreM <| addDecl (.thmDecl {name := same, levelParams := [], type, value := proof})
   let f := next.getD base
-  if ← liftCoreM (keepsArrays f) then declareArr f (some (source,same)) (some name)
+  if ← liftCoreM (keepsArrays base) then declareArr f (some (source,same)) (some name)
   else discard <| declare f false (some (source,same)) (some name)
 
 /-- Declares what the module's header lists, for the function `f`; and

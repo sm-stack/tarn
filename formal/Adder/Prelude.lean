@@ -59,7 +59,7 @@ scoped elab:max (name := arrayRead) (priority := high) a:term noWs "[" i:term "]
 scoped macro (name := errorDecl) "error! " id:ident "(" ")" : command => do
   let sig := id.getId.getString! ++ "()"
   let code := ABI.keccak256 (sig.toUTF8.data.toList.map UInt8.toNat) >>> 224
-  `(def $id : Nat := $(Lean.quote code))
+  `(@[abi_error $(Lean.quote sig)] def $id : Nat := $(Lean.quote code))
 
 structure BytesSlice where
   off : Word
@@ -97,6 +97,104 @@ def abiBytes (cd : Call) (slot : Nat) : May (Nat × Nat) := abiTail cd slot (fun
 def abiUintArray (cd : Call) (slot : Nat) : May (Nat × Nat) := abiTail cd slot (fun n => n)
 
 def abiBytes32Array := abiUintArray
+
+-- Validate the parent head before accepting a relative pointer. The
+-- subtraction bounds the addition even for a malicious 256-bit offset.
+def abiPointer (cd : Call) (base slot width : Nat) : May Nat := do
+  let size := dataSize cd
+  let rel := cd (wadd base (wmul slot 32))
+  let room := wsub size base
+  let head := wand (wiszero (wlt size base)) (wlt slot width)
+  let aligned := wand (wiszero (wmod rel 32)) (wiszero (wlt (wdiv rel 32) width))
+  let valid := wand (wand head aligned) (wiszero (wlt room rel))
+  require! valid
+  -- An unselected branch may still compute a hash. At the end of the
+  -- input there is no length word, so the tail check masks its length.
+  return choose valid (wadd base rel) size
+
+def abiTailAt (cd : Call) (base slot : Nat) (capacity : Nat → Nat)
+    (width : Nat := wadd slot 1) : May (Nat × Nat) := do
+  let ptr ← abiPointer cd base slot width
+  let size := dataSize cd
+  let start := wadd ptr 32
+  let len := cd ptr
+  let fits := wand (wiszero (wlt (wsub size ptr) 32))
+    (wiszero (wlt (capacity (wdiv (wsub size start) 32)) len))
+  require! fits
+  return (start, wmul len fits)
+
+end Adder.Prelude
+
+namespace Adder.Surface
+export Adder (CallCtx May U256 Bytes32 Address CallArray)
+
+structure BytesSlice where
+  off : Nat
+  len : Nat
+
+abbrev BytesArray := CallArray BytesSlice
+
+def wordAt [CallCtx] (pos : Nat) : U256 := Word256.read currentCall pos
+def byteAt [CallCtx] (pos : Nat) : U256 :=
+  ⟨wbyte 0 (currentCall pos), by simp [wbyte]; exact Nat.lt_trans (Nat.mod_lt _ (by decide : 0 < 256)) (by decide)⟩
+def calldataSize [CallCtx] : U256 := ⟨dataSize currentCall, Nat.mod_lt _ (by decide)⟩
+def callValue [CallCtx] : U256 := ⟨Adder.callValue currentCall, Nat.mod_lt _ (by decide)⟩
+def keccakBytes [CallCtx] (off len : Nat) : Bytes32 :=
+  ⟨Adder.keccakBytes currentCall (dataBytes currentCall off len), Nat.mod_lt _ (by decide)⟩
+def keccakWords [CallCtx] (xs : List U256) : Bytes32 :=
+  ⟨Adder.keccakOf currentCall (xs.map fun x => (x.val, 0, 32)), Nat.mod_lt _ (by decide)⟩
+def keccakWord [CallCtx] (x : U256) : Bytes32 :=
+  ⟨Adder.keccak currentCall [x.val], Nat.mod_lt _ (by decide)⟩
+def BytesSlice.wordAt [CallCtx] (s : BytesSlice) (i : Nat) := Surface.wordAt (wadd s.off i)
+def BytesSlice.byteAt [CallCtx] (s : BytesSlice) (i : Nat) := Surface.byteAt (wadd s.off i)
+def BytesSlice.keccak [CallCtx] (s : BytesSlice) := keccakBytes s.off s.len
+def BytesSlice.slice [CallCtx] (s : BytesSlice) (i n : Nat) : May BytesSlice := do
+  if i > s.len then throw []
+  if n > wsub s.len i then throw []
+  return ⟨wadd s.off i,n⟩
+
+instance : CallArray.Reader BytesSlice (May BytesSlice) where
+  read ctx xs i := do
+    let p ← Prelude.abiTailAt ctx.cd xs.off i (fun n => wmul n 32) xs.len
+    return ⟨p.1,p.2⟩
+
+instance {d : Domain} : CallArray.Reader (CallArray (Word256 d)) (May (CallArray (Word256 d))) where
+  read ctx xs i := do
+    let p ← Prelude.abiTailAt ctx.cd xs.off i (fun n => n) xs.len
+    return ⟨p.1,p.2⟩
+
+scoped macro "require! " flag:term : doElem => `(doElem| if !($flag : Bool) then throw [])
+
+open Lean in
+scoped macro "error! " id:ident "(" fields:(ident ident),* ")" : command => do
+  let mut params := #[]
+  let mut names := #[]
+  let mut types := #[]
+  let mut values := #[]
+  for field in fields.getElems do
+    let ty := field.raw[0].getId.toString
+    let arg : Ident := ⟨field.raw[1]⟩
+    let t ← match ty with
+      | "uint256" => `(Adder.U256)
+      | "bytes32" => `(Adder.Bytes32)
+      | "address" => `(Adder.Address)
+      | _ => Macro.throwErrorAt field "expected uint256, bytes32 or address"
+    params := params.push (ty ++ " " ++ arg.getId.toString)
+    names := names.push arg
+    types := types.push t
+    values := values.push (← `(($arg).val))
+  if params.size > 8 then Macro.throwError "at most eight error arguments"
+  let sig := id.getId.getString! ++ "(" ++ String.intercalate "," params.toList ++ ")"
+  let .ok (code,_,_) := ABI.route sig | Macro.throwError "invalid error signature"
+  `(@[abi_error $(quote sig)] def $id $[($names : $types)]* : List Nat :=
+    Adder.errorPayload $(quote code) [$values,*])
+
+scoped macro "require! " flag:term ", " err:term : doElem =>
+  `(doElem| if !($flag : Bool) then throw $err)
+scoped macro "revert! " err:term : doElem => `(doElem| throw $err)
+
+end Adder.Surface
+namespace Adder.Prelude
 
 -- Expand to the exact calls recognized by the precompile reader.
 scoped macro "sha256 " cd:term:arg input:term:arg : term =>
@@ -180,7 +278,8 @@ elab "abi_words% " signature:str x:term:arg : term => do
     if outs == #["bytes"] || outs == #["uint256[]"] then
       let bytes := outs == #["bytes"]
       let typed ← isDefEq result (mkApp (mkConst ``CallArray) (mkConst ``Adder.U256))
-      let slice := if bytes then ``BytesSlice else if typed then ``CallArray else ``ArraySlice
+      let slice := if bytes && result.isConstOf ``Surface.BytesSlice then ``Surface.BytesSlice
+        else if bytes then ``BytesSlice else if typed then ``CallArray else ``ArraySlice
       unless result.isAppOf slice do throwErrorAt x "expected {if bytes then "BytesSlice" else "CallArray U256 or ArraySlice"}"
       let off := mkProj slice 0 r
       let n := mkProj slice 1 r
@@ -198,6 +297,48 @@ elab "abi_words% " signature:str x:term:arg : term => do
   else
     withLetDecl `result result v fun r => do mkLetFVars #[r] (← pack r)
 
+private partial def decodeInput (cd : Ident) (base slot width : Term) (ty : String) (t : Expr) :
+    StateT (Array (Ident × Term)) TermElabM Term := do
+  let t ← whnf t
+  let bindDecoder (v : Term) := do
+    let id := mkIdent (Name.mkSimple s!"decoded{(← get).size}")
+    modify (·.push (id,v))
+    return id
+  if ty.startsWith "(" && ty.endsWith ")" then
+    let .ok fs := ABI.fields ((ty.drop 1).dropEnd 1).toString | throwError "invalid tuple"
+    unless t.isConst && isStructure (← getEnv) t.constName! do throwError "expected structure for {ty}"
+    let ctor := (← getConstInfoInduct t.constName!).ctors.head!
+    let mut fields := (← getConstInfo ctor).type
+    let mut result : Term := mkIdent (`_root_ ++ ctor)
+    let .ok (_,true) := ABI.layout ty | throwError "expected a dynamic tuple"
+    let ptr ← bindDecoder (← `(abiPointer $cd $base $slot $width))
+    for f in fs, i in [:fs.size] do
+      unless fields.isForall do throwError "too few fields for {ty}"
+      let v ← decodeInput cd ptr (quote i) (quote fs.size) f fields.bindingDomain!
+      result ← `($result $v)
+      fields := fields.bindingBody!
+    if fields.isForall then throwError "too many fields for {ty}"
+    return result
+  if ty == "bytes" || ty.endsWith "[]" then
+    let expected ← elabTerm (← match ty with
+      | "bytes" => `(Adder.Surface.BytesSlice)
+      | "bytes[]" => `(Adder.Surface.BytesArray)
+      | "uint256[][]" => `(Adder.CallArray (Adder.CallArray Adder.U256))
+      | "uint256[]" => `(Adder.CallArray Adder.U256)
+      | "bytes32[]" => `(Adder.CallArray Adder.Bytes32)
+      | _ => throwError "unsupported array {ty}") none
+    unless ← isDefEq t expected do throwError "expected {expected} for {ty}"
+    let cap ← if ty == "bytes" then `(fun n => Adder.wmul n 32) else `(fun n => n)
+    let p ← bindDecoder (← `(abiTailAt $cd $base $slot $cap $width))
+    if ty == "bytes" then return ← `(Adder.Surface.BytesSlice.mk $p.1 $p.2)
+    return ← `(Adder.CallArray.mk $p.1 $p.2)
+  let off ← `(Adder.wadd $base (Adder.wmul $slot 32))
+  if ty == "address" && t.isConstOf ``Address then return ← `(Adder.Address.ofWord ($cd $off))
+  if ty == "uint256" && t.isConstOf ``Nat then return ← `($cd $off)
+  unless (ty == "uint256" || ty == "bytes32") && (← isDefEq t (mkConst (if ty == "uint256" then ``Adder.U256 else ``Bytes32))) do
+    throwError "unsupported tuple field {ty} for {t}"
+  return ← `(Adder.Word256.read $cd $off)
+
 private def handler (cd : Ident) (name : Name) (sig : String) : TermElabM Term := do
   let .ok (inputs, outputs) := ABI.types sig | throwError "invalid ABI signature {sig}"
   if outputs != #["bytes"] && outputs != #["uint256[]"] && outputs.any (fun t => t.contains '[' || t == "bytes" || t == "string") then
@@ -214,7 +355,11 @@ private def handler (cd : Ident) (name : Name) (sig : String) : TermElabM Term :
     let t := params[i + call.toNat]!
     let ty := inputs[i]!
     let slot := quote i
-    let arg ← if ty == "bytes" || ty == "uint256[]" || ty == "bytes32[]" then do
+    let arg ← if ty.startsWith "(" || ty == "bytes[]" || ty == "uint256[][]" || t.isConstOf ``Surface.BytesSlice then do
+      let (arg,ds) ← (decodeInput cd (quote 4) slot (quote inputs.size) ty t).run decoders
+      decoders := ds
+      pure arg
+    else if ty == "bytes" || ty == "uint256[]" || ty == "bytes32[]" then do
       let bytes := ty == "bytes"
       let slice := if bytes then ``BytesSlice else ``ArraySlice
       let typed := !bytes && t.isAppOf ``CallArray

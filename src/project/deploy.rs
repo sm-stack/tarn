@@ -18,7 +18,18 @@ pub(super) fn selector(sig: &Signature) -> [u8; 4] {
 
 fn params(ps: &[Param]) -> Vec<serde_json::Value> {
     ps.iter()
-        .map(|p| json!({"name":p.name, "type":p.ty.text()}))
+        .map(|p| {
+            use adder::pack::Type;
+            let mut base = &p.ty;
+            while let Type::Array(inner, _) = base { base = inner; }
+            let ty = p.ty.text();
+            if let Type::Tuple(fields) = base {
+                let suffix = &ty[base.text().len()..];
+                json!({"name":p.name, "type":format!("tuple{suffix}"), "components":params(fields)})
+            } else {
+                json!({"name":p.name, "type":ty})
+            }
+        })
         .collect()
 }
 
@@ -81,12 +92,25 @@ impl Project {
 
     pub(super) fn artifacts(
         &self,
+        module: &str,
         code: &[u8],
         signatures: &[Signature],
         dependencies: &[&[u8]],
     ) -> Result<()> {
         let base = Path::new("out").join(&self.name);
-        let abi = abi_json(signatures);
+        let mut abi = abi_json(signatures);
+        for row in fs::read_to_string(format!("{module}.source"))?.lines() {
+            let mut parts = row.splitn(4, ' ');
+            if parts.nth(1) != Some("abiError") {
+                continue;
+            }
+            let id: u32 = parts.next().ok_or("missing error selector")?.parse()?;
+            let sig = Signature::parse(parts.next().ok_or("missing error declaration")?)?;
+            if selector(&sig) != id.to_be_bytes() {
+                return Err(format!("wrong selector for {}", sig.name).into());
+            }
+            abi.push(json!({"type":"error", "name":sig.name, "inputs":params(&sig.inputs)}));
+        }
         foundry::emit(&self.name, &abi, code, dependencies)?;
         fs::write(
             base.with_extension("abi.json"),
@@ -107,7 +131,7 @@ impl Project {
         let base = Path::new("out").join(&self.name);
         let module = ExportPlan::load(&base)?.module();
         let signatures = self.abi(module)?;
-        self.artifacts(&code, &signatures, &[])?;
+        self.artifacts(module, &code, &signatures, &[])?;
         if signatures.is_empty() {
             return Err("set signatures in Adder.toml or annotate dispatch! routes to generate a Solidity interface".into());
         }

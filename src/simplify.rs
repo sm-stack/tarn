@@ -156,7 +156,10 @@ fn step(g: &mut FGraph, seen: &[U256], node: FNode, index: bool, unpack: bool, a
     let is = |x, n: u32| literal(g, x) == Some(U256::from(n));
     // Substitution exposes e.g. a[0] + 0. An arbitrary source array
     // contains naturals, so removing the wrapping add needs Simplify.small.
-    let small = |x: u32| !(algebra.reduce || algebra.objects) || matches!(g.nodes[x as usize],
+    // A conditional can select an arbitrary natural. Simplify.small cannot
+    // certify deleting the wrap on a selected parent calldata offset.
+    let small = |x: u32| (!(algebra.reduce || algebra.objects)
+        && !matches!(g.nodes[x as usize], Ite(..))) || matches!(g.nodes[x as usize],
         Num(_) | Word(_) | Read(_) | ALen(_) | WAdd(..) | WSub(..) | WMul(..) | ShlBy(..));
     match node {
         Eq(a, b) if is(a, 0) || is(b, 0) => Some(g.node(IsZero(if is(a, 0) { b } else { a }))),
@@ -596,9 +599,9 @@ pub fn rewrite_inner(source: &mut Parsed, forward: bool, detach: bool, algebra: 
         witness += &format!("MAP {id} {ids}\n{}\n", g.to_text(&[]).trim_end());
         to
     };
-    let roots = source.outputs.iter().copied().chain(source.requires.iter().map(|r| r.0)).collect();
+    let roots = source.outputs.iter().copied().chain(source.requires.iter().flat_map(|r| std::iter::once(r.0).chain(r.2.iter().copied()))).collect();
     let to = run(0, &mut source.graph, roots);
-    for x in source.outputs.iter_mut().chain(source.requires.iter_mut().map(|r| &mut r.0)) {
+    for x in source.outputs.iter_mut().chain(source.requires.iter_mut().flat_map(|r| std::iter::once(&mut r.0).chain(&mut r.2))) {
         *x = to[*x as usize];
     }
     for (_, x, guard) in &mut source.ran {
@@ -607,9 +610,9 @@ pub fn rewrite_inner(source: &mut Parsed, forward: bool, detach: bool, algebra: 
     }
     source.position = (0..source.graph.nodes.len() as u32).map(|i| (i, i)).collect();
     for (b, body) in source.bodies.iter_mut().enumerate() {
-        let roots = body.next.iter().chain(&body.anext).copied().chain(body.stop).chain(body.requires.iter().map(|r| r.0)).collect();
+        let roots = body.next.iter().chain(&body.anext).copied().chain(body.stop).chain(body.requires.iter().flat_map(|r| std::iter::once(r.0).chain(r.2.iter().copied()))).collect();
         let to = run(b + 1, &mut body.graph, roots);
-        for x in body.next.iter_mut().chain(&mut body.anext).chain(&mut body.stop).chain(body.ran.iter_mut().map(|r| &mut r.1)).chain(body.requires.iter_mut().map(|r| &mut r.0)) {
+        for x in body.next.iter_mut().chain(&mut body.anext).chain(&mut body.stop).chain(body.ran.iter_mut().map(|r| &mut r.1)).chain(body.requires.iter_mut().flat_map(|r| std::iter::once(&mut r.0).chain(&mut r.2))) {
             *x = to[*x as usize];
         }
     }
@@ -865,11 +868,11 @@ mod tests {
         assert_eq!(p.graph.loops[0].init, [0]);
         assert_eq!(p.graph.loops[0].count, Some(0));
         assert_eq!(p.outputs, [2]);
-        assert_eq!(p.requires, [(0, vec![0xaa])]);
+        assert_eq!(p.requires, [(0, vec![0xaa], vec![])]);
         assert_eq!(p.ran, [(1, 2, Some(0))]);
         let b = &p.bodies[0];
         assert_eq!(b.next, [0]);
-        assert_eq!(b.requires, [(0, vec![0xff])]);
+        assert_eq!(b.requires, [(0, vec![0xff], vec![])]);
         assert_eq!(b.stop, Some(2));
     }
 

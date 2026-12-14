@@ -295,7 +295,7 @@ impl Kernel {
         if cfg!(test) || adder::verify_ir::enabled() {
             adder::verify_ir::parsed(&source).expect("invalid IR before sharing");
         }
-        let arrays = source.graph.has_arrays() || source.bodies.iter().any(|body| body.graph.has_arrays());
+        let arrays = adder::graph::has_payloads(&source.requires, &source.bodies) || source.graph.has_arrays() || source.bodies.iter().any(|body| body.graph.has_arrays());
         let (share, fold) = (share || arrays, fold && !arrays);
         let copy_with = |share: bool, fold: AtOnce, split_reads: bool| {
             let build = |roots: &[u32]| Shared::with_options(&source.graph, roots, &source.bodies, &source.requires, share, fold, adder::arrays::Options { stops, simplify, satellites, specialize, split_reads, hot, word_bounds, stride_bounds, forward });
@@ -475,12 +475,12 @@ impl Kernel {
                 let p = shared.to[r as usize];
                 if under.is_none() && low.at(p).is_none() {
                     sites.push(place);
-                    asks.push((p, Vec::new()));
+                    asks.push((p, Vec::new(), Vec::new()));
                 }
             }
             if !sites.is_empty() {
                 low = lower::lower_structured(&shared.graph, &shared.outputs, &shared.bodies, &asks);
-                for (place, (op, _)) in sites.into_iter().zip(low.requires.drain(shared.requires.len()..)) {
+                for (place, (op, _, _)) in sites.into_iter().zip(low.requires.drain(shared.requires.len()..)) {
                     if let lower::LOp::LoopOut(l, _) = low.ops[op as usize] {
                         low.ran.push((place, l));
                     }
@@ -881,7 +881,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
     }
     let mut alternative = None;
     if share.simplify && adder::simplify::eligible(&source) {
-        let arrays = source.graph.has_arrays() || source.bodies.iter().any(|b| b.graph.has_arrays());
+        let arrays = adder::graph::has_payloads(&source.requires, &source.bodies) || source.graph.has_arrays() || source.bodies.iter().any(|b| b.graph.has_arrays());
         let mut candidate = read_graph(path);
         let mut witness = adder::simplify::expand(&mut candidate, share.expand, &opt.hot_bodies, share.budget).unwrap_or_default();
         if !witness.is_empty() { unrolled = None; }

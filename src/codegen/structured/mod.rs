@@ -1048,7 +1048,7 @@ fn reach(low: &Lowered, skip: &[(usize, bool)]) -> Vec<bool> {
     if let Some(stop) = low.stop_at.filter(|_| low.stop_branch) {
         live[stop as usize] = true;
     }
-    for &o in low.outputs.iter().chain(low.requires.iter().map(|(node, _)| node)) {
+    for &o in low.outputs.iter().chain(low.requires.iter().flat_map(|q| std::iter::once(&q.0).chain(&q.2))) {
         live[o as usize] = true;
     }
     for &(_, l) in &low.ran {
@@ -1344,7 +1344,7 @@ fn emit_shaped(low: &Lowered, places: &Places, opt: &Options, base: usize, funct
     // The stack cannot hold it all: the most read of the computed values go
     // to memory, as few as make a build.
     let uses = Builder::new(low, opt).uses;
-    let required: HashSet<u32> = low.requires.iter().map(|(node, _)| *node).collect();
+    let required: HashSet<u32> = low.requires.iter().map(|(node, _, _)| *node).collect();
     let mut wanted: Vec<u32> = (0..low.ops.len() as u32)
         .filter(|&id| {
             let leaf = matches!(low.ops[id as usize], LOp::Const(_) | LOp::Num(_) | LOp::Input(_) | LOp::Word(_) | LOp::OfWord(_));

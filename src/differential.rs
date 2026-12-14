@@ -139,9 +139,9 @@ fn interpret(p: &Parsed, data: &[u8]) -> (bool, Vec<u8>) {
         scalar.eval(data)
     }
     let v = eval(&p.graph, p, data, &[]);
-    for (id, reason) in &p.requires {
+    for (id, reason, args) in &p.requires {
         if v[*id as usize].is_zero() {
-            return (true, reason.clone());
+            return (true, reason.iter().copied().chain(args.iter().flat_map(|&a| v[a as usize].to_be_bytes::<32>())).collect());
         }
     }
     (

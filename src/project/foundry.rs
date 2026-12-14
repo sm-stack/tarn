@@ -55,6 +55,13 @@ impl Interface {
 
     fn render(mut self, name: &str, abi: &[Value]) -> Result<String> {
         let mut methods = String::new();
+        for error in abi.iter().filter(|f| f["type"] == "error") {
+            let name = error["name"].as_str().ok_or("missing error name")?;
+            let args = error["inputs"].as_array().ok_or("missing error arguments")?
+                .iter().map(|p| format!("{} {}", p["type"].as_str().unwrap_or_default(),
+                    p["name"].as_str().unwrap_or_default())).collect::<Vec<_>>().join(", ");
+            methods += &format!("    error {name}({args});\n");
+        }
         for f in abi.iter().filter(|f| f["type"] == "function") {
             let method = f["name"].as_str().ok_or("missing ABI name")?;
             let inputs = self.params(&f["inputs"], " calldata")?;

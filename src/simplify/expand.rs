@@ -345,8 +345,9 @@ fn pass(p: &mut Parsed, mode: u32, hot: &[usize], budget: usize, left: &mut usiz
                 f(x);
                 c.iter_mut().for_each(f);
             }
-            for (x, _) in &mut p.requires {
+            for (x, _, args) in &mut p.requires {
                 f(x);
+                args.iter_mut().for_each(f);
             }
         } else {
             let b = &mut p.bodies[u - 1];
@@ -359,8 +360,9 @@ fn pass(p: &mut Parsed, mode: u32, hot: &[usize], budget: usize, left: &mut usiz
             for (_, x) in &mut b.ran {
                 f(x);
             }
-            for (x, _) in &mut b.requires {
+            for (x, _, args) in &mut b.requires {
                 f(x);
+                args.iter_mut().for_each(f);
             }
         }
     }
@@ -431,7 +433,7 @@ mod tests {
             p.bodies[0].stop = Some(0);
             assert!(expand(&mut p, k, &[0], 4096).is_none());
             p.bodies[0].stop = None;
-            p.bodies[0].requires.push((1, vec![]));
+            p.bodies[0].requires.push((1, vec![], vec![]));
             assert!(expand(&mut p, k, &[0], 4096).is_none());
         }
     }

@@ -6,6 +6,9 @@ impl<'a> Emitter<'a> {
         // Each requirement tested here reads its value.
         for ask in self.asks.get(&region).into_iter().flatten().filter(|ask| matches!(ask.2, Ask::Here(_))) {
             into[ask.1 as usize] += 1;
+            for &arg in &self.low.requires[ask.0].2 {
+                if !self.number(arg) { into[arg as usize] += 1; }
+            }
         }
         for id in 0..self.low.ops.len() {
             if self.region[id] != region {
@@ -210,20 +213,41 @@ impl<'a> Emitter<'a> {
         // PUSH2 and the JUMPI not taken; what the revert itself costs is the data's.
         self.paths.push(at.cost + 13);
         let before = self.code.len();
-        // The data into memory from 0, a word at a time: each word's bytes
-        // up to its last that is not zero, pushed as a number and shifted to
-        // the top. Then the length and the offset.
-        for (i, word) in data.chunks(32).enumerate() {
-            let kept = word.iter().rposition(|&byte| byte != 0).map_or(0, |last| last + 1);
-            self.code.extend(push_bytes(U256::from_be_slice(&word[..kept])));
-            if kept > 0 && kept < 32 {
-                self.code.extend([0x60, 8 * (32 - kept) as u8, 0x1b]);
+        let args = &self.low.requires[asked].2;
+        if !args.is_empty() {
+            self.code.extend(push_bytes(U256::from_be_slice(data)));
+            self.code.extend([0x5f, 0x52]);
+            for (i, &arg) in args.iter().enumerate() {
+                match self.low.ops[arg as usize] {
+                    LOp::Num(x) | LOp::Const(x) => self.code.extend(push_bytes(x)),
+                    _ => {
+                        let depth = at.stack.iter().rev().position(|&x| x == arg)
+                            .filter(|&d| d < 16).ok_or("revert operand beyond DUP16")?;
+                        self.code.push(0x80 + depth as u8);
+                        need[arg as usize] -= 1;
+                    }
+                }
+                self.code.extend(push_bytes(U256::from(32 * (i + 1))));
+                self.code.push(0x52);
             }
-            self.code.extend(push_bytes(U256::from(MemoryMap::words(i))));
-            self.code.push(0x52);
+            self.code.extend(push_bytes(U256::from(4 + 32 * args.len())));
+            self.code.extend([0x60, 28]);
+        } else {
+            // The data into memory from 0, a word at a time: each word's bytes
+            // up to its last that is not zero, pushed as a number and shifted to
+            // the top. Then the length and the offset.
+            for (i, word) in data.chunks(32).enumerate() {
+                let kept = word.iter().rposition(|&byte| byte != 0).map_or(0, |last| last + 1);
+                self.code.extend(push_bytes(U256::from_be_slice(&word[..kept])));
+                if kept > 0 && kept < 32 {
+                    self.code.extend([0x60, 8 * (32 - kept) as u8, 0x1b]);
+                }
+                self.code.extend(push_bytes(U256::from(MemoryMap::words(i))));
+                self.code.push(0x52);
+            }
+            self.code.extend(push_bytes(U256::from(data.len())));
+            self.code.push(0x5f);
         }
-        self.code.extend(push_bytes(U256::from(data.len())));
-        self.code.push(0x5f);
         self.plan.push(format!("REVERT {}", instructions(&self.code[before..])));
         self.code.push(0xfd);
         self.marks.push((jumpi, Mark::Revert(at.cost as i64 + 13, revert_gas(&self.code[before..]))));

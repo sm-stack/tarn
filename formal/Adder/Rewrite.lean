@@ -673,8 +673,8 @@ theorem agree (hl : Rel ls L L') (hg : CtxOk g t.src) (hi : CtxOk ir t.dst) (hb 
 
 def asks (f : Nat → Nat) (n : Nat) : List Req → List Req → Bool
   | [], [] => true
-  | .nonzero i a [] :: rs, .nonzero j b [] :: ss =>
-    decide (i < n ∧ j = f i ∧ a = b) && asks f n rs ss
+  | .nonzero i a xs :: rs, .nonzero j b ys :: ss =>
+    decide (i < n ∧ j = f i ∧ a = b ∧ ys = xs.map f) && xs.all (· < n) && asks f n rs ss
   | .ran i :: rs, .ran j :: ss => decide (i < n ∧ j = f i) && asks f n rs ss
   | .ranIf x i :: rs, .ranIf y j :: ss =>
     decide (i < n ∧ j = f i ∧ x < n ∧ y = f x) && asks f n rs ss
@@ -695,10 +695,16 @@ theorem Agree.asksEq (h : Agree μ cd L L' env g ir t n) : ∀ a b, asks t.atN n
     firstFailure L' ir (eval μ cd L' env ir).1 (eval μ cd L' env ir).2 b =
     firstFailure L g (eval μ cd L env g).1 (eval μ cd L env g).2 a
   | [], [], _ => rfl
-  | .nonzero i a [] :: rs, .nonzero j b [] :: ss, e => by
+  | .nonzero i a xs :: rs, .nonzero j b ys :: ss, e => by
     simp only [asks, Bool.and_eq_true, decide_eq_true_eq] at e
-    obtain ⟨⟨l,rfl,rfl⟩,e⟩ := e
-    simp only [firstFailure, List.flatMap_nil, h.word l, h.asksEq rs ss e]
+    obtain ⟨⟨⟨l,rfl,rfl,rfl⟩,hx⟩,e⟩ := e
+    have he : (xs.map t.atN).map (nth (eval μ cd L' env ir).1) =
+        xs.map (nth (eval μ cd L env g).1) := by
+      rw [List.map_map]
+      exact List.map_congr_left fun i hi => h.word (of_decide_eq_true (List.all_eq_true.mp hx i hi))
+    have payload := congrArg (List.flatMap wordBytes) he
+    simp only [List.flatMap_map] at payload
+    simp only [firstFailure, List.flatMap_map, payload, h.word l, h.asksEq rs ss e]
   | .ran i :: rs, .ran j :: ss, e => by
     simp only [asks, Bool.and_eq_true, decide_eq_true_eq] at e
     obtain ⟨⟨l,rfl⟩,e⟩ := e
@@ -708,8 +714,6 @@ theorem Agree.asksEq (h : Agree μ cd L L' env g ir t n) : ∀ a b, asks t.atN n
     obtain ⟨⟨l,rfl,k,rfl⟩,e⟩ := e
     simp only [firstFailure, h.failed l, h.word k, h.asksEq rs ss e]
   | [], _ :: _, e | _ :: _, [], e => by simp [asks] at e
-  | .nonzero _ _ (_::_) :: _, _ :: _, e => by simp [asks] at e
-  | .nonzero _ _ [] :: _, .nonzero _ _ (_::_) :: _, e => by simp [asks] at e
   | .nonzero .. :: _, .ran .. :: _, e | .nonzero .. :: _, .ranIf .. :: _, e
   | .ran .. :: _, .nonzero .. :: _, e | .ran .. :: _, .ranIf .. :: _, e
   | .ranIf .. :: _, .nonzero .. :: _, e | .ranIf .. :: _, .ran .. :: _, e => by simp [asks] at e

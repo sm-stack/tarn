@@ -47,7 +47,7 @@ pub(super) fn cause(out: &evmrun::Outcome, spans: &str) -> String {
         return String::new();
     }
     let code = evmrun::to_hex(&out.output);
-    let prefix = format!("error {code} ");
+    let prefix = format!("error {} ", &code[..code.len().min(8)]);
     let sites = spans
         .lines()
         .filter_map(|s| s.strip_prefix(&prefix))

@@ -51,7 +51,7 @@ example : viaJoin W 0 = false := by decide +kernel
 -- A loop with a requirement is legal at the top, but not under a join.
 private def checkingLoop : Ap :=
   .loop (.num 2) [false] [.w (.num 0)] [] false []
-    (.req false (.eq (.var 0) (.num 1)) [] (.ret [.w (.num 0), .w (.var 0)]))
+    (.req false (.eq (.var 0) (.num 1)) [] [] (.ret [.w (.num 0), .w (.var 0)]))
     0 (.ret [.w (.var 0)])
 private def branchedLoop : Ap :=
   .join (.lt (.arg 0) (.num 1)) checkingLoop (.ret [.w (.num 0)])
@@ -367,3 +367,55 @@ example : Fp.madd 7 3 5 2 = 3 := rfl
 end
 
 end Adder.PreludeTest
+
+namespace SurfaceTest
+open Adder.Surface
+def flags (x y : U256) : May Bool := do
+  let valid : Bool := x < y && y >= 1 && x != 0
+  if !valid || x == y then throw []
+  return valid && (x <= y || x > 3)
+plain_kernel flags
+def shifts (x : U256) : May U256 := do
+  return ((x + 1) <<< 3) >>> (2 : Nat)
+plain_kernel shifts
+def literal [CallCtx] (seed : U256) : May U256 := do
+  let mut n := seed
+  for i in [0:821] do
+    n := n + byteAt i
+  return n
+plain_kernel literal
+def hashes [CallCtx] (x : U256) : May Bytes32 := do
+  return keccakWords [wordAt 4, x, calldataSize]
+plain_kernel hashes
+#guard literal.kernel.bodies.length == 1
+def addresses (a b : Address) : May Bool := do
+  let c := ((a + 1) * 2 - b) / 3 % 4
+  return c <= b && (a != 0 || !(b >= c))
+plain_kernel addresses
+error! Denied(uint256 index, bytes32 got)
+def denial (x : U256) (h : Bytes32) : May U256 := do
+  if x == 1 then revert! Denied x h
+  return x
+plain_kernel denial
+error! EmptyInput()
+def emptyGuard (x : U256) : May U256 := do
+  require! x > 0, EmptyInput
+  return x
+plain_kernel emptyGuard
+def literal512 [CallCtx] (seed : U256) : May U256 := do
+  let mut n := seed
+  for i in [0:512] do
+    n := n + byteAt i
+  return n
+plain_kernel literal512
+#guard literal512.kernel.bodies.length == 1
+
+def unconditional (x : U256) (h : Bytes32) : May U256 := do
+  revert! Denied x h
+plain_kernel unconditional
+def slices [CallCtx] (i : Nat) : May Bytes32 := do
+  let x : BytesSlice := ⟨i, 32⟩
+  let y ← x.slice 1 2
+  return keccakWord (y.wordAt 0 + y.byteAt 0 + callValue)
+plain_kernel slices
+end SurfaceTest

@@ -221,7 +221,7 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
             op => op.reads(low.word[id]).into_iter().for_each(|(x, _)| read(x, Some(region[id]), &mut early)),
         }
     }
-    let roots = low.outputs.iter().chain(low.requires.iter().map(|(node, _)| node));
+    let roots = low.outputs.iter().chain(low.requires.iter().flat_map(|q| std::iter::once(&q.0).chain(&q.2)));
     for &x in roots.chain(low.loops.iter().filter(|l| l.count.is_some()).flat_map(|l| &l.init)) {
         early[x as usize] = true;
     }
@@ -251,7 +251,7 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
     // Where each requirement is tested: after the operation that makes its
     // node, or inside the sides of the branch that chooses it.
     let mut asking = Asking { low, region: &region, arms: &arms, members: &members, led: &led, order: &order, inside: variant.together, asks: HashMap::new() };
-    asking.lay(0, low.requires.iter().enumerate().map(|(k, &(node, _))| (k, node)).collect())?;
+    asking.lay(0, low.requires.iter().enumerate().map(|(k, &(node, _, _))| (k, node)).collect())?;
     let asks = asking.asks;
     if variant.together && groups.iter().all(|group| group.len() == 1) && asks.values().flatten().all(|ask| matches!(ask.2, Ask::Here(_))) {
         return Err("no two choices of one test, and no requirement a side of a branch asks".into());
@@ -315,7 +315,7 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
     let regions: BTreeSet<usize> = region.iter().copied().collect();
     for which in regions {
         let mine: Vec<usize> = order.iter().copied().filter(|&id| region[id] == which).collect();
-        let stays = |id: usize| matches!(low.ops[id], LOp::Ite(..)) || low.requires.iter().any(|&(node, _)| node as usize == id) || asks.values().flatten().any(|ask| ask.1 as usize == id);
+        let stays = |id: usize| matches!(low.ops[id], LOp::Ite(..)) || low.requires.iter().any(|&(node, _, _)| node as usize == id) || asks.values().flatten().any(|ask| ask.1 as usize == id);
         stores_early(opt.cascade, &b, &mine, &stays, &mut ops);
     }
     if opt.cascade && variant.together && !variant.shared && !variant.ways && low.requires.is_empty() && low.stop_at.is_none() && low.loops.is_empty() {
@@ -459,7 +459,7 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
         b.outputs(&mut tail);
     }
 
-    for &(r, _) in &low.requires {
+    for &(r, _, _) in &low.requires {
         if matches!(low.ops[r as usize], LOp::Const(_) | LOp::Num(_)) {
             return Err("a requirement on a constant".into());
         }
@@ -744,7 +744,7 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
         refs: Vec::new(),
         arms,
         pins,
-        required: low.requires.iter().map(|(node, data)| (*node as usize, data.clone())).collect(),
+        required: low.requires.iter().map(|(node, data, _)| (*node as usize, data.clone())).collect(),
         asks,
         asked: HashMap::new(),
         members,

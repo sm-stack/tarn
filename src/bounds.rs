@@ -30,7 +30,7 @@
 //! written, with the shape of a word and the turns left, only where
 //! they pay for an access that is tested without them (`find`).
 
-use crate::graph::{Body, FGraph, FNode, LoopSpec};
+use crate::graph::{Requirement, Body, FGraph, FNode, LoopSpec};
 use ruint::aliases::U256;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -1479,7 +1479,7 @@ impl<'a> Finder<'a> {
             self.changed |= self.inv[b].as_ref().is_some_and(|old| inv.len() < old.len());
             self.inv[b] = Some(inv.clone());
         }
-        let roots: Vec<u32> = body.next.iter().chain(&body.anext).chain(&body.stop).chain(body.requires.iter().map(|(r, _)| r)).copied().collect();
+        let roots: Vec<u32> = body.next.iter().chain(&body.anext).chain(&body.stop).chain(body.requires.iter().map(|(r, _, _)| r)).copied().collect();
         let entry: Vec<Uses> = inv.iter().map(|c| owed(ctx, c).expect("a bound owed")).collect();
         let mut lines = vec![
             format!("BI {b} ; {}", join(&inv, bound_text)),
@@ -1762,15 +1762,15 @@ impl<'a> Finder<'a> {
 }
 
 /// The bounds of a kernel and its bodies, common to all callers.
-pub fn find(graph: &FGraph, bodies: &[Body], requires: &[(u32, Vec<u8>)]) -> Found {
+pub fn find(graph: &FGraph, bodies: &[Body], requires: &[Requirement]) -> Found {
     find_with_stops(graph, bodies, requires, true)
 }
 
-pub(crate) fn find_with_stops(graph: &FGraph, bodies: &[Body], requires: &[(u32, Vec<u8>)], stops: bool) -> Found {
+pub(crate) fn find_with_stops(graph: &FGraph, bodies: &[Body], requires: &[Requirement], stops: bool) -> Found {
     find_options(graph, bodies, requires, crate::arrays::Options { specialize: false, stops, simplify: false, satellites: false, split_reads: true, word_bounds: false, stride_bounds: false, forward: false, hot: false })
 }
 
-pub(crate) fn find_options(graph: &FGraph, bodies: &[Body], requires: &[(u32, Vec<u8>)], options: crate::arrays::Options) -> Found {
+pub(crate) fn find_options(graph: &FGraph, bodies: &[Body], requires: &[Requirement], options: crate::arrays::Options) -> Found {
     let mut sites = vec![0; bodies.len()];
     for spec in std::iter::once(graph).chain(bodies.iter().map(|b| &b.graph)).flat_map(|g| &g.loops) {
         sites[spec.body as usize] += 1;
@@ -1784,7 +1784,7 @@ pub(crate) fn find_options(graph: &FGraph, bodies: &[Body], requires: &[(u32, Ve
     if (paid(&more), more.guards.len()) > (paid(&plain), plain.guards.len()) { more } else { plain }
 }
 
-fn find_with(graph: &FGraph, bodies: &[Body], requires: &[(u32, Vec<u8>)], more: bool, sites: Vec<usize>, options: crate::arrays::Options) -> Found {
+fn find_with(graph: &FGraph, bodies: &[Body], requires: &[Requirement], more: bool, sites: Vec<usize>, options: crate::arrays::Options) -> Found {
     let units = bodies.len() + 1;
     let mut maxima = HashMap::new();
     for g in std::iter::once(graph).chain(bodies.iter().map(|b| &b.graph)) {
@@ -1815,7 +1815,7 @@ fn find_with(graph: &FGraph, bodies: &[Body], requires: &[(u32, Vec<u8>)], more:
         split_reads: options.split_reads,
         graph,
         bodies,
-        requires: requires.iter().map(|(r, _)| *r).collect(),
+        requires: requires.iter().map(|(r, _, _)| *r).collect(),
         inv: vec![None; bodies.len()],
         more,
         free: vec![HashSet::new(); units],

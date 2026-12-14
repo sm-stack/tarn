@@ -126,7 +126,7 @@ impl<'a> Emitter<'a> {
         let equal = c == lt && matches!(self.low.ops[c as usize], LOp::Eq(..));
         if (!equal && self.low.ops[c as usize] != LOp::IsZero(lt))
             || values.iter().enumerate().any(|(j, &v)| self.low.ops[v as usize] != LOp::Var(j as u32))
-            || self.low.requires.iter().any(|&(r, _)| self.sign(&leaving, r) != Some(true))
+            || self.low.requires.iter().any(|&(r, _, _)| self.sign(&leaving, r) != Some(true))
         {
             return Err("first stop is not an identity exit".into());
         }

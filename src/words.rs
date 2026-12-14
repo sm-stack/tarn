@@ -28,7 +28,7 @@
 //! Nothing here is checked: the Lean checker reads what this writes.
 
 use crate::arrays;
-use crate::graph::{hashed, Body, FGraph, FNode};
+use crate::graph::{Requirement, hashed, Body, FGraph, FNode};
 use crate::hint;
 use crate::lower::{LOp, Lowered, Numbering, Numbers};
 use ruint::aliases::U256;
@@ -50,7 +50,7 @@ pub struct Shared {
     pub graph: FGraph,
     pub to: Vec<u32>,
     pub outputs: Vec<u32>,
-    pub requires: Vec<(u32, Vec<u8>)>,
+    pub requires: Vec<Requirement>,
     /// The loop bodies, and for each where its source nodes went.
     pub bodies: Vec<Body>,
     pub body_to: Vec<Vec<u32>>,
@@ -77,7 +77,7 @@ pub struct Shared {
 pub struct Low {
     pub graph: FGraph,
     pub outputs: Vec<u32>,
-    pub requires: Vec<(u32, Vec<u8>)>,
+    pub requires: Vec<Requirement>,
     pub bodies: Vec<Body>,
     pub to: Vec<u32>,
     pub body_to: Vec<Vec<u32>>,
@@ -91,17 +91,17 @@ impl Shared {
     /// word one after another are added at once in either. A copy that
     /// keeps arrays is made ready for them (`arrays::tidy`) and then has
     /// them as memory; an error where that is not laid out.
-    pub fn of(source: &FGraph, outputs: &[u32], bodies: &[Body], requires: &[(u32, Vec<u8>)], share: bool, fold: AtOnce) -> Result<Shared, String> {
+    pub fn of(source: &FGraph, outputs: &[u32], bodies: &[Body], requires: &[Requirement], share: bool, fold: AtOnce) -> Result<Shared, String> {
         Self::with_stops(source, outputs, bodies, requires, share, fold, true)
     }
 
     /// Try the stop-only layout when enabled.
-    pub fn with_stops(source: &FGraph, outputs: &[u32], bodies: &[Body], requires: &[(u32, Vec<u8>)], share: bool, fold: AtOnce, stops: bool) -> Result<Shared, String> {
+    pub fn with_stops(source: &FGraph, outputs: &[u32], bodies: &[Body], requires: &[Requirement], share: bool, fold: AtOnce, stops: bool) -> Result<Shared, String> {
         Self::with_options(source, outputs, bodies, requires, share, fold, arrays::Options { specialize: false, stops, simplify: false, satellites: false, split_reads: true, word_bounds: false, stride_bounds: false, forward: false, hot: false })
     }
 
-    pub fn with_options(source: &FGraph, outputs: &[u32], bodies: &[Body], requires: &[(u32, Vec<u8>)], share: bool, fold: AtOnce, options: arrays::Options) -> Result<Shared, String> {
-        let arrays = source.has_arrays() || bodies.iter().any(|body| body.graph.has_arrays());
+    pub fn with_options(source: &FGraph, outputs: &[u32], bodies: &[Body], requires: &[Requirement], share: bool, fold: AtOnce, options: arrays::Options) -> Result<Shared, String> {
+        let arrays = crate::graph::has_payloads(requires, bodies) || source.has_arrays() || bodies.iter().any(|body| body.graph.has_arrays());
         // Reject writes before tidy can eliminate an unused version.
         for g in std::iter::once(source).chain(bodies.iter().map(|b| &b.graph)) {
             for node in &g.nodes {
@@ -142,13 +142,13 @@ impl Shared {
         let (mut copies, mut body_to) = (Vec::new(), Vec::new());
         for body in bodies {
             // What a turn asks and its stop are kept as what it leaves is.
-            let roots: Vec<u32> = body.requires.iter().map(|(r, _)| *r).chain(body.stop).chain(body.next.iter().copied()).chain(body.anext.iter().copied()).chain(body.ran.iter().map(|r| r.1)).collect();
+            let roots: Vec<u32> = body.requires.iter().map(|(r, _, _)| *r).chain(body.stop).chain(body.next.iter().copied()).chain(body.anext.iter().copied()).chain(body.ran.iter().map(|r| r.1)).chain(body.requires.iter().flat_map(|r| r.2.iter().copied())).collect();
             // A turn that keeps arrays asks on a side of a test, where the
             // source asks: its nodes stay in the source's order.
             let asked = if body.anext.is_empty() && body.ran.is_empty() { body.requires.len() } else { 0 };
             let (graph, to, went) = copy(&body.graph, &roots, asked, fold != AtOnce::Nowhere, &below);
             let mut went = went.into_iter();
-            let requires = body.requires.iter().map(|(_, data)| (went.next().expect("a root"), data.clone())).collect();
+            let requires = body.requires.iter().map(|(_, data, args)| (went.next().expect("a root"), data.clone(), args.iter().map(|&i| to[i as usize]).collect())).collect();
             let stop = body.stop.map(|_| went.next().expect("a root"));
             let next = body.next.iter().map(|_| went.next().expect("a root")).collect();
             let ran: Vec<_> = body.ran.iter().map(|&(i, r)| (i, to[r as usize])).collect();
@@ -161,7 +161,7 @@ impl Shared {
             copies.push(copied);
             body_to.push(to);
         }
-        let roots: Vec<u32> = requires.iter().map(|(r, _)| *r).chain(outputs.iter().copied()).collect();
+        let roots: Vec<u32> = requires.iter().map(|(r, _, _)| *r).chain(outputs.iter().copied()).chain(requires.iter().flat_map(|r| r.2.iter().copied())).collect();
         let (mut graph, mut to, mut went) = copy(source, &roots, 0, fold == AtOnce::Everywhere, &below);
         // A loop that fills a new array from the call's data is one node.
         if let Some((copied, moved)) = (arrays && share).then(|| arrays::copies_with(&graph, &copies, options.simplify)).flatten() {
@@ -169,8 +169,8 @@ impl Shared {
             (to, went) = (to.iter().map(|&t| through(t)).collect(), went.iter().map(|&r| through(r)).collect());
             graph = copied;
         }
-        let requires: Vec<(u32, Vec<u8>)> = requires.iter().zip(&went).map(|((_, data), &r)| (r, data.clone())).collect();
-        let copy = Shared { outputs: went[requires.len()..].to_vec(), requires, graph, to, hinted: vec![false; copies.len()], bodies: copies, body_to, why: Vec::new(), bounds: Vec::new(), guards: HashMap::new(), low: None };
+        let requires: Vec<Requirement> = requires.iter().zip(&went).map(|((_, data, args), &r)| (r, data.clone(), args.iter().map(|&i| to[i as usize]).collect())).collect();
+        let copy = Shared { outputs: went[requires.len()..requires.len()+outputs.len()].to_vec(), requires, graph, to, hinted: vec![false; copies.len()], bodies: copies, body_to, why: Vec::new(), bounds: Vec::new(), guards: HashMap::new(), low: None };
         if crate::verify_ir::enabled() {
             crate::verify_ir::graph(&copy.graph, &copy.outputs, &copy.bodies, &copy.requires).expect("invalid IR after sharing");
         }
@@ -184,7 +184,7 @@ impl Shared {
     /// The copy with its arrays as memory, where it has any: what is
     /// lowered then.
     fn flat(mut self, options: arrays::Options) -> Result<Shared, String> {
-        if !self.graph.has_arrays() && !self.bodies.iter().any(|body| body.graph.has_arrays()) {
+        if !crate::graph::has_payloads(&self.requires, &self.bodies) && !self.graph.has_arrays() && !self.bodies.iter().any(|body| body.graph.has_arrays()) {
             return Ok(self);
         }
         let flat = arrays::flatten_with(&self.graph, &self.bodies, &self.requires, options)?;
@@ -214,7 +214,7 @@ impl Shared {
         let through = |to: &[u32], flat: &[u32]| -> Vec<u32> { to.iter().map(|&t| if t == u32::MAX { t } else { flat[t as usize] }).collect() };
         Ok(Shared {
             outputs: through(&self.outputs, &flat.to),
-            requires: self.requires.iter().map(|(r, data)| (flat.to[*r as usize], data.clone())).collect(),
+            requires: self.requires.iter().map(|(r, data, args)| (flat.to[*r as usize], data.clone(), args.iter().map(|&i| flat.to[i as usize]).collect())).collect(),
             to: through(&self.to, &flat.to),
             body_to: self.body_to.iter().zip(&flat.body_to).map(|(to, flat)| through(to, flat)).collect(),
             graph: flat.graph,
@@ -284,7 +284,7 @@ fn low_text(low: &Low) -> String {
     let mut text = if low.graph.modulus == crate::field::P { String::new() } else { format!("P {:x}\n", low.graph.modulus) };
     for body in &low.bodies {
         text += &format!("B\n{}", nodes(&body.graph));
-        let mut reqs: Vec<_> = body.requires.iter().map(|(r, data)| asked(*r, data)).collect();
+        let mut reqs: Vec<_> = body.requires.iter().map(|(r, data, args)| asked(*r, data, args, |x| x)).collect();
         for &(place, r) in body.ran.iter().rev() {
             reqs.insert(place, format!("ran:{r}"));
         }
@@ -301,7 +301,7 @@ fn low_text(low: &Low) -> String {
     }
     text += &format!("{}O {}\n", nodes(&low.graph), join(&low.outputs));
     if !low.requires.is_empty() {
-        text += &format!("Q {}\n", low.requires.iter().map(|(r, data)| asked(*r, data)).collect::<Vec<_>>().join(" "));
+        text += &format!("Q {}\n", low.requires.iter().map(|(r, data, args)| asked(*r, data, args, |x| x)).collect::<Vec<_>>().join(" "));
     }
     text
 }
@@ -809,7 +809,7 @@ impl Side<'_> {
 /// with its outputs, bodies and requirements; `shared` the copy `low` was
 /// lowered from. None where a body lowered from a hint has no certificate,
 /// with the reason.
-pub fn words(source: &FGraph, outputs: &[u32], bodies: &[Body], requires: &[(u32, Vec<u8>)], ran: &[(usize, u32, Option<u32>)], shared: &Shared, low: &Lowered) -> Result<Words, String> {
+pub fn words(source: &FGraph, outputs: &[u32], bodies: &[Body], requires: &[Requirement], ran: &[(usize, u32, Option<u32>)], shared: &Shared, low: &Lowered) -> Result<Words, String> {
     let join = |numbers: &mut dyn Iterator<Item = u32>| numbers.map(|n| n.to_string()).collect::<Vec<_>>().join(" ");
     let (mut graph, mut facts, mut notes) = (String::new(), String::new(), Vec::new());
     let numbers = Numbering::default().of(low);
@@ -826,8 +826,8 @@ pub fn words(source: &FGraph, outputs: &[u32], bodies: &[Body], requires: &[(u32
         facts += &array_lines(shared, 0, &kept.flat, low, &node);
     }
     if !low.requires.is_empty() || !ran.is_empty() {
-        let mut reqs: Vec<String> = low.requires.iter().map(|(r, data)| asked(node[*r as usize], data)).collect();
-        let mut known: Vec<String> = requires.iter().zip(&low.requires).map(|((s, _), (r, _))| cert.entry(*s, *r).to_string()).collect();
+        let mut reqs: Vec<String> = low.requires.iter().map(|(r, data, args)| asked(node[*r as usize], data, args, |x| node[x as usize])).collect();
+        let mut known: Vec<String> = requires.iter().zip(&low.requires).map(|((s, _, _), (r, _, _))| cert.entry(*s, *r).to_string()).collect();
         // A loop asked not to have failed, where it stands among them: the
         // first node of the loop's state after it, and the node it is
         // asked under with what that node stands for.
@@ -870,11 +870,11 @@ pub fn words(source: &FGraph, outputs: &[u32], bodies: &[Body], requires: &[(u32
 }
 
 /// A requirement in the graph text: its node, and the bytes it reverts with.
-fn asked(node: u32, data: &[u8]) -> String {
+fn asked(node: u32, data: &[u8], args: &[u32], at: impl Fn(u32) -> u32) -> String {
     if data.is_empty() {
         return node.to_string();
     }
-    format!("{node}:{}", data.iter().map(|byte| format!("{byte:02x}")).collect::<String>())
+    format!("{node}:{}{}", data.iter().map(|byte| format!("{byte:02x}")).collect::<String>(), args.iter().map(|&a| format!(":{}", at(a))).collect::<String>())
 }
 
 /// The bodies of `low`'s loops and functions, each after the bodies it
@@ -892,7 +892,7 @@ fn inner(low: &Lowered, numbers: &Numbers, bodies: &[Body], shared: &Shared, wri
             *written += 1;
             // What a turn requires and its stop, before what it leaves.
             let mut ends = String::new();
-            let mut reqs: Vec<_> = lp.body.requires.iter().map(|(r, data)| asked(node[*r as usize], data)).collect();
+            let mut reqs: Vec<_> = lp.body.requires.iter().map(|(r, data, args)| asked(node[*r as usize], data, args, |x| node[x as usize])).collect();
             for &(place, r) in shared.bodies[number].ran.iter().rev() {
                 // A requirement can name a dead projection (e.g. the
                 // index) while the array of that same loop is live.
@@ -931,7 +931,7 @@ fn inner(low: &Lowered, numbers: &Numbers, bodies: &[Body], shared: &Shared, wri
                 // After what a turn leaves: what each requirement of the
                 // turn stands for, and its stop.
                 if !lp.body.requires.is_empty() {
-                    next += &format!("\nQ {}", join(&mut bodies[number].requires.iter().zip(&lp.body.requires).map(|((s, _), (r, _))| cert.entry(*s, *r))));
+                    next += &format!("\nQ {}", join(&mut bodies[number].requires.iter().zip(&lp.body.requires).map(|((s, _, _), (r, _, _))| cert.entry(*s, *r))));
                 }
                 if let (Some(s), Some(o)) = (bodies[number].stop, lp.body.stop_at) {
                     next += &format!("\nS {}", cert.entry(s, o));
@@ -982,6 +982,6 @@ mod tests {
         // Assert: the read still precedes the comparison, still required.
         let to = &copy.body_to[0];
         assert!(to[4] < to[5]);
-        assert_eq!(copy.bodies[0].requires, [(to[5], vec![1])]);
+        assert_eq!(copy.bodies[0].requires, [(to[5], vec![1], vec![])]);
     }
 }

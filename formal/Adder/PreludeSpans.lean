@@ -23,6 +23,9 @@ partial def writeSpans (entry : Name) (offset : Nat) (file : String) : CommandEl
         | none => s!"src/Main.lean:{line - offset}"
         | some i => "src/" ++ (env.header.moduleNames[i.toNat]!.toString.replace "." "/") ++ s!".lean:{line}"
       rows.modify (·.push s!"{entry} abi {at_} {id} {arity} {sig}\n{entry} apply {at_} {f}\n")
+  for (f,sig) in ABI.errors.getState env do
+    let .ok (id, _, _) := ABI.route sig | continue
+    rows.modify (·.push s!"{f} abiError {id} {sig}\n")
   let mut maps : Std.HashMap String FileMap := {}
   for f in all do
     if f == entry && !routes.isEmpty then continue
@@ -86,7 +89,10 @@ partial def writeSpans (entry : Name) (offset : Nat) (file : String) : CommandEl
         if let `(customError $code) := s then recordError scope line code
         let name := s[0].getId
         if s[0].isIdent then
-          if let some c := resolve name then record scope "apply" line c.toString
+          if let some c := resolve name then
+            record scope "apply" line c.toString
+            if let some (_,sig) := (ABI.errors.getState env).find? (·.1 == c) then
+              if let .ok (id,_,_) := ABI.route sig then record scope "error" line (toString id)
         if name == `Array.replicate then
           site "anew"
           record scope "anew" line

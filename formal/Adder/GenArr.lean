@@ -2747,12 +2747,13 @@ def asked (j : Job) (v : View) (facts : Facts) : Except String String :=
 
 /-- The requirement on node `cond` fails with `data`, those before it passed. -/
 def refused (j : Job) (v : View) (facts : Facts) (cond : Nat) (data : List Nat) (fails : String)
-    (loop := false) : Except String String :=
+    (loop := false) (operands : List Nat := []) : Except String String :=
   let rec go : List Req → Except String String
     | [] => .error s!"the kernel does not require node {cond}"
     | .nonzero r d args :: rest =>
       if !loop && r == cond then
-        if d == data && args.isEmpty then .ok s!"(Refused.here {fails})"
+        if d == data && args == operands then
+          if args.isEmpty then .ok s!"(Refused.here {fails})" else .ok s!"(Refused.hereArgs {fails})"
         else .error s!"the requirement on node {cond} reverts with other bytes than the code's"
       else
         match facts.find? fun (x, nz, _) => x == r && nz with
@@ -2901,14 +2902,28 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
     let i ← fresh
     let (sT,sE,nameT,nameE,branch) ← branchProof j v atJ nameJ cond i
     let (atR, _) ← lift (run j.μ v.c revert sE [])
-    let some data := crevert v.c atR | throw s!"no REVERT the checker can read at code offset {atR.pc}"
-    addCheck s!"revert{i}" s!"arevertOk μ {v.name} {revert} {nameE} [] {bytes data}"
-    let rule := if e.turn.isSome then "arevertOk in a turn" else "arevertOk"
-    addMutant rule "a REVERT said to carry other bytes"
-      (fun _ => s!"arevertOk μ {v.name} {revert} {nameE} [] {bytes (0 :: data)}")
-      (fun _ => arevertOk j.μ v.c revert sE [] (0 :: data))
-    addMutant rule "a REVERT on the path where its requirement holds"
-      (fun _ => s!"arevertOk μ {v.name} {revert} {nameT} [] {bytes data}") (fun _ => arevertOk j.μ v.c revert sT [] data)
+    let (data,operands) ← match crevert v.c atR with
+      | some data => pure (data, [])
+      | none => do
+        let some (d,args) := (j.k.requires.findSome? fun
+          | .nonzero _ d args => if crevertArgs j.μ v.c atR d args then some (d,args) else none
+          | _ => none)
+          | throw s!"no REVERT the checker can read at code offset {atR.pc}"
+        pure (d,args)
+    let proof := if operands.isEmpty then "arevert_sound" else "arevertArgs_sound"
+    if !operands.isEmpty then
+      addCheck s!"revert{i}" s!"arevertArgsOk μ {v.name} {revert} {nameE} {bytes data} {numbers operands}"
+      addMutant "arevertArgsOk" "a REVERT with a missing word"
+        (fun _ => s!"arevertArgsOk μ {v.name} {revert} {nameE} {bytes data} {numbers operands.tail}")
+        (fun _ => arevertArgsOk j.μ v.c revert sE data operands.tail)
+    else
+      addCheck s!"revert{i}" s!"arevertOk μ {v.name} {revert} {nameE} [] {bytes data}"
+      let rule := if e.turn.isSome then "arevertOk in a turn" else "arevertOk"
+      addMutant rule "a REVERT said to carry other bytes"
+        (fun _ => s!"arevertOk μ {v.name} {revert} {nameE} [] {bytes (0 :: data)}")
+        (fun _ => arevertOk j.μ v.c revert sE [] (0 :: data))
+      addMutant rule "a REVERT on the path where its requirement holds"
+        (fun _ => s!"arevertOk μ {v.name} {revert} {nameT} [] {bytes data}") (fun _ => arevertOk j.μ v.c revert sT [] data)
     let facts' ← learn v facts cond true s!"c{i}"
     if let some lv := e.turn then
       let bad ← learn v facts cond false s!"f{i}"
@@ -2930,13 +2945,13 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
     -- A conditional check may test only the selected operand. Recover
     -- the actual source requirement including the surrounding tests.
     let bad ← learn v facts cond false s!"f{i}"
-    let mut rejection := refused j v facts cond data s!"f{i}"
+    let mut rejection := refused j v facts cond data s!"f{i}" false operands
     if !rejection.isOk then
       for q in j.k.requires do
         let .nonzero x _ _ := q | continue
         let fuel := v.nodes.length + 1
         unless knowsOk v.c bad.pairs fuel x false do continue
-        let chk := refused j v facts x data s!"(knows_sound {v.ok} denied{i} {bad.proof})"
+        let chk := refused j v facts x data s!"(knows_sound {v.ok} denied{i} {bad.proof})" false operands
         if chk.isOk then
           rejection := chk
           addCheck s!"denied{i}" s!"knowsOk {v.name} {bad.text} {fuel} {x} false"
@@ -2948,7 +2963,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
     let (s', name', h', made) ← news j facts' none 64 sT nameT s!"h{i}" ""
     let restTerm ← follow j v facts' e rest s' name' h'
     return pre ++ s!"{branch} {v.ok} {qT} fork{i} {hJ}\n  (fun c{i} _ h{i} =>\n  {made}{restTerm})\n" ++
-      s!"  (fun f{i} _ h{i} => revert_in ({refusalRule j.dynamic} {fails}) (arevert_sound {v.ok} revert{i} h{i}))"
+      s!"  (fun f{i} _ h{i} => revert_in ({refusalRule j.dynamic} {fails}) ({proof} {v.ok} revert{i} h{i}))"
   | .fork condP steps wit other taken ites _ rest named, s, name, h => do
     for block in j.blocks do
       unless block.unit == v.id && block.condition == condP && block.before ≤ steps &&
@@ -4395,7 +4410,8 @@ def stages (j : Job) (top : Side) : Except String String := do
     let us := (j.k.requires.take hi).drop lo
     let last := hi == j.src.requires.length && !(rs.getLast? matches some (.ran _))
     let n := if last then j.src.nodes.length else rs.foldl (fun a q => match q with
-      | .ran x | .nonzero x .. => max a (x+1)
+      | .ran x => max a (x+1)
+      | .nonzero x _ args => args.foldl (fun m i => max m (i+1)) (max a (x+1))
       | _ => a) 0
     unless rootsOk j.k.bodies j.k.nodes top.low j.keeps R j.fuel ws do
       throw s!"cannot validate successful projections after requirement {lo}"
@@ -4438,7 +4454,8 @@ def afterEntry (j : Job) (sd : Side) : Option String := do
     let rs := (B.requires.take hi).drop lo
     let us := (C.requires.take hi).drop lo
     let cut := rs.foldl (fun a q => match q with
-      | .ran x | .nonzero x .. => max a (x+1)
+      | .ran x => max a (x+1)
+      | .nonzero x _ args => args.foldl (fun m i => max m (i+1)) (max a (x+1))
       | _ => a) 0
     guard (rootsOk j.k.bodies C.nodes sd.low K A j.fuel ws &&
       nodesOkA A sd.src sd.low sd.map j.fuel 0 cut && reqsRanOkA A sd.src sd.low sd.map j.fuel cut rs us)

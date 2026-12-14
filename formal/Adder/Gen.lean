@@ -368,6 +368,7 @@ def parseAsk (word : String) : Option Req :=
   match word.splitOn ":" with
   | ["ran", x] => x.toNat?.map .ran
   | ["ranif", c, x] => do return .ranIf (← c.toNat?) (← x.toNat?)
+  | r :: data :: args => do return .nonzero (← r.toNat?) (fromHex data) (← args.mapM String.toNat?)
   | _ => (parseRequire word).map fun (r, data) => .nonzero r data []
 
 /-- Whether a list asks only that nodes are not zero. -/

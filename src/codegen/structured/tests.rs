@@ -1023,3 +1023,21 @@ fn a_loop_that_may_fail_and_that_nothing_reads_is_refused() {
     // Assert
     assert!(refused.is_err_and(|why| why.contains("nothing reads")));
 }
+
+#[test]
+fn custom_error_keeps_eight_operands_in_abi_order() {
+    // Only the failure path reads the second word, the sum and the constant.
+    let (_, _, built) = laid("W 4\nW 36\nU 7\nwadd 1 2\nO 0\nQ 0:00112233:1:3:2:1:3:0:2:1\n");
+    let world = evmrun::World::new(&built.linked());
+    let mut input = [0u8; 68];
+    input[67] = 42;
+    let failure = world.call(&input);
+    let mut expected = vec![0, 0x11, 0x22, 0x33];
+    for word in [42u64, 49, 7, 42, 49, 0, 7, 42] {
+        expected.extend(U256::from(word).to_be_bytes::<32>());
+    }
+    assert!(failure.reverted);
+    assert_eq!(failure.output, expected);
+    input[35] = 1;
+    assert_eq!(world.call(&input).output, input[4..36]);
+}

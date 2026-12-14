@@ -279,7 +279,7 @@ pub(super) fn immediate_offsets(low: &Lowered, places: &Places, opt: &Options, o
     let mut keep = HashSet::new();
     keep.extend(low.outputs.iter().copied());
     keep.extend(low.stop_at);
-    keep.extend(low.requires.iter().map(|r| r.0));
+    keep.extend(low.requires.iter().flat_map(|r| std::iter::once(r.0).chain(r.2.iter().copied())));
     for lp in &low.loops {
         keep.extend(lp.init.iter().copied());
         keep.extend(lp.count);
@@ -378,7 +378,7 @@ pub(super) fn reduce_offsets(low: &Lowered, places: &Places, order: &[usize], re
         // needn't run at all. Leave any load bundled with it alone.
         if matches!(ops[index as usize].as_slice(), [add] if add.tail == [0x01] && add.result == Some(index))
             && !low.outputs.contains(&index) && low.stop_at != Some(index)
-            && !low.requires.iter().any(|&(v, _)| v == index)
+            && !low.requires.iter().any(|&(v, _, _)| v == index)
             && !low.loops.iter().any(|lp| lp.init.contains(&index) || lp.count == Some(index))
             && !low.ops.iter().enumerate().any(|(j, op)| j != id && op.reads(false).iter().any(|&(v, _)| v == index)) {
             ops[index as usize].clear();
@@ -582,7 +582,7 @@ pub(super) fn shared_pairs(low: &Lowered, all: &[bool], groups: &[Vec<usize>]) -
             op => op.reads(false).iter().for_each(|&(v, _)| uses[v as usize] += 1),
         }
     }
-    for &v in low.outputs.iter().chain(low.requires.iter().map(|(node, _)| node)).chain(&low.stop_at) {
+    for &v in low.outputs.iter().chain(low.requires.iter().flat_map(|q| std::iter::once(&q.0).chain(&q.2))).chain(&low.stop_at) {
         uses[v as usize] += 1;
     }
     let sides = |id: usize| match low.ops[id] {
@@ -727,7 +727,7 @@ pub(super) fn grouped(low: &Lowered, all: &[bool], alone: Vec<Vec<usize>>, outsi
     let mut asked_only = vec![false; n];
     if !low.requires.is_empty() {
         // From the requirements down: a side is read by the choice above.
-        let mut todo: Vec<usize> = low.requires.iter().map(|&(node, _)| node as usize).collect();
+        let mut todo: Vec<usize> = low.requires.iter().map(|&(node, _, _)| node as usize).collect();
         while let Some(id) = todo.pop() {
             let LOp::Ite(_, x, y) = low.ops[id] else { continue };
             let readers = (0..n).filter(|&by| all[by] && by != id).filter(|&by| match low.ops[by] {
@@ -854,7 +854,9 @@ impl Asking<'_> {
         let ready = |k: usize, upto: Option<usize>| barriers.iter().all(|&(i,p)| k < i || upto.is_some_and(|u| u >= p));
         let (mut out, mut next) = (Vec::new(), 0);
         let here = |next: &mut usize, out: &mut Vec<(usize, u32, Ask)>, upto: Option<usize>| {
-            while *next < queue.len() && ready(queue[*next].0, upto) && made(queue[*next].1).is_none_or(|made| upto.is_some_and(|upto| made <= upto)) {
+            while *next < queue.len() && ready(queue[*next].0, upto) &&
+                std::iter::once(&queue[*next].1).chain(&self.low.requires[queue[*next].0].2)
+                    .all(|&v| made(v).is_none_or(|pos| upto.is_some_and(|p| pos <= p))) {
                 out.push((queue[*next].0, queue[*next].1, Ask::Here(upto)));
                 *next += 1;
             }
@@ -873,7 +875,7 @@ impl Asking<'_> {
                 let (mut in_taken, mut in_other) = (Vec::new(), Vec::new());
                 while next < queue.len() {
                     let (k, v) = queue[next];
-                    if !ready(k, Some(place(id))) { break; }
+                    if !self.low.requires[k].2.is_empty() || !ready(k, Some(place(id))) { break; }
                     let LOp::Ite(_, x, y) = self.low.ops[v as usize] else { break };
                     let (Some(x), Some(y)) = (self.side_asks(x), self.side_asks(y)) else { break };
                     if !group.contains(&(v as usize)) {

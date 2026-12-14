@@ -11,7 +11,7 @@
 //! that is not so. Where its own additions reduce is searched as for the
 //! kernel (`lower_fn`).
 
-use crate::graph::{hashed, Body, FGraph, FNode, Parts};
+use crate::graph::{Requirement, hashed, Body, FGraph, FNode, Parts};
 use crate::period::{self, Period, Shape};
 use ruint::aliases::U256;
 use std::collections::{HashMap, HashSet};
@@ -316,7 +316,7 @@ pub struct Lowered {
     pub loops: Vec<LoopLow>,
     /// The operations whose exact word must be nonzero, each with the data the
     /// kernel reverts with if it is the first that is not.
-    pub requires: Vec<(u32, Vec<u8>)>,
+    pub requires: Vec<Requirement>,
     /// (number of preceding direct tests, required loop). These are
     /// scheduling barriers, never extra nonzero checks on a projection.
     pub ran: Vec<(usize, u32)>,
@@ -488,22 +488,26 @@ fn lower_body(body: &Body, bodies: &[Body], init: &[U256]) -> (Lowered, Vec<U256
     let mut forced = forced;
     let mut head = init.to_vec();
     // What a turn asks and its stop are read as exact words, after what it leaves.
-    let mut asks: Vec<u32> = body.requires.iter().map(|(r, _)| *r).chain(body.stop).collect();
+    let mut asks: Vec<u32> = body.requires.iter().map(|(r, _, _)| *r).chain(body.stop).collect();
     // Keep a projection even if the only observable result is failure.
     asks.extend(body.ran.iter().map(|r| r.1));
+    let direct_count = asks.len();
+    asks.extend(body.requires.iter().flat_map(|q| q.2.iter().copied()));
     forced.extend(asks.iter().copied().filter(|&r| is_sum_or_product(&body.graph, r)));
     loop {
         let mut low = lower_graph(&body.graph, &body.next, &forced, false, &head, false, bodies, &asks, &words, !body.ends());
+        let mut payloads = low.requires.split_off(direct_count).into_iter();
         let direct = body.requires.len() + usize::from(body.stop.is_some());
-        for ((at, _), (projection, _)) in body.ran.iter().zip(low.requires.drain(direct..)) {
+        for ((at, _), (projection, _, _)) in body.ran.iter().zip(low.requires.drain(direct..)) {
             let LOp::LoopOut(l, _) = low.ops[projection as usize] else { panic!("expected loop projection") };
             low.ran.push((*at, l));
         }
         if body.stop.is_some() {
-            low.stop_at = low.requires.pop().map(|(at, _)| at);
+            low.stop_at = low.requires.pop().map(|(at, _, _)| at);
         }
-        for (lowered, (_, data)) in low.requires.iter_mut().zip(&body.requires) {
+        for (lowered, (_, data, args)) in low.requires.iter_mut().zip(&body.requires) {
             lowered.1 = data.clone();
+            lowered.2 = payloads.by_ref().take(args.len()).map(|q| q.0).collect();
         }
         // A product left unreduced and then reduced is one MULMOD instead.
         let again = low.reduced_products();
@@ -1000,7 +1004,7 @@ fn lower_graph(
             ..l
         })
         .collect();
-    let requires = requires.iter().map(|&r| (output_of(r, reduce[r as usize]), Vec::new())).collect();
+    let requires = requires.iter().map(|&r| (output_of(r, reduce[r as usize]), Vec::new(), Vec::new())).collect();
     Lowered {
         ops: dense,
         outputs: outputs.iter().enumerate().map(|(i, &o)| output(i, o)).collect(),
@@ -1137,13 +1141,15 @@ fn flip(forced: &mut HashSet<u32>, group: &[u32], on: bool) {
 
 /// A kernel that branches, loops on an input or requires something: the same
 /// hill-climb over its own additions; a loop body is lowered as it is.
-pub fn lower_structured(g: &FGraph, outputs: &[u32], bodies: &[Body], requires: &[(u32, Vec<u8>)]) -> Lowered {
+pub fn lower_structured(g: &FGraph, outputs: &[u32], bodies: &[Body], requires: &[Requirement]) -> Lowered {
     if crate::verify_ir::enabled() {
         crate::verify_ir::graph(g, outputs, bodies, requires).expect("invalid IR before structured lowering");
     }
     // The functions are this kernel's own.
     FUNCTIONS.with(|known| known.borrow_mut().clear());
-    let nodes: Vec<u32> = requires.iter().map(|(node, _)| *node).collect();
+    let mut nodes: Vec<u32> = requires.iter().map(|(node, _, _)| *node).collect();
+    let direct_count = nodes.len();
+    nodes.extend(requires.iter().flat_map(|q| q.2.iter().copied()));
     let mut forced: HashSet<u32> = outputs.iter().chain(&nodes).copied().filter(|&o| is_sum_or_product(g, o)).collect();
     // A branch tests a reduced word: reduce in the addition rather than after it.
     for node in &g.nodes {
@@ -1178,8 +1184,10 @@ pub fn lower_structured(g: &FGraph, outputs: &[u32], bodies: &[Body], requires: 
             break;
         }
     }
-    for (lowered, (_, data)) in best.requires.iter_mut().zip(requires) {
+    let mut payloads = best.requires.split_off(direct_count).into_iter();
+    for (lowered, (_, data, args)) in best.requires.iter_mut().zip(requires) {
         lowered.1 = data.clone();
+        lowered.2 = payloads.by_ref().take(args.len()).map(|q| q.0).collect();
     }
     if crate::verify_ir::enabled() {
         crate::verify_ir::lowered(&best).expect("invalid IR after structured lowering");

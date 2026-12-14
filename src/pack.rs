@@ -26,6 +26,7 @@ pub fn init_code(runtime: &[u8]) -> Result<Vec<u8>, String> {
 /// length or of any.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Type {
+    Tuple(Vec<Param>),
     Word(String),
     /// `bytes` and `string`.
     Bytes(String),
@@ -42,8 +43,10 @@ impl Type {
             };
             return Ok(Type::Array(Box::new(Type::parse(element)?), length));
         }
-        if text.contains('(') {
-            return Err(format!("`{text}`: a tuple needs a struct, which is not written here"));
+        if let Some(inner) = text.strip_prefix('(').and_then(|s| s.strip_suffix(')')) {
+            let fields = params(inner, "field")?;
+            if fields.is_empty() { return Err("empty tuple".into()); }
+            return Ok(Type::Tuple(fields));
         }
         let sized = |prefix: &str, ok: &dyn Fn(usize) -> bool| {
             text.strip_prefix(prefix).and_then(|n| n.parse::<usize>().ok()).is_some_and(|n| ok(n) && text == format!("{prefix}{n}"))
@@ -63,6 +66,7 @@ impl Type {
     /// Whether the head holds an offset to it and not the value itself.
     pub fn dynamic(&self) -> bool {
         match self {
+            Type::Tuple(ps) => ps.iter().any(|p| p.ty.dynamic()),
             Type::Word(_) => false,
             Type::Bytes(_) => true,
             Type::Array(element, length) => length.is_none() || element.dynamic(),
@@ -72,6 +76,7 @@ impl Type {
     /// The words it takes of the head.
     pub fn head_words(&self) -> usize {
         match self {
+            Type::Tuple(ps) if !self.dynamic() => ps.iter().map(|p| p.ty.head_words()).sum(),
             Type::Array(element, Some(length)) if !self.dynamic() => length * element.head_words(),
             _ => 1,
         }
@@ -79,6 +84,7 @@ impl Type {
 
     pub fn text(&self) -> String {
         match self {
+            Type::Tuple(ps) => format!("({})", ps.iter().map(|p| p.ty.text()).collect::<Vec<_>>().join(",")),
             Type::Word(name) | Type::Bytes(name) => name.clone(),
             Type::Array(element, None) => format!("{}[]", element.text()),
             Type::Array(element, Some(length)) => format!("{}[{length}]", element.text()),
@@ -95,7 +101,7 @@ impl Type {
     }
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Param {
     pub ty: Type,
     pub name: String,
@@ -114,30 +120,49 @@ fn identifier(text: &str) -> bool {
     text.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_') && text.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
+fn boundary(s: &str, delimiter: impl Fn(char) -> bool) -> Result<usize, String> {
+    let mut depth = 0;
+    for (i, c) in s.char_indices() {
+        if depth == 0 && delimiter(c) { return Ok(i); }
+        match c {
+            '(' => depth += 1,
+            ')' if depth == 0 => return Err("unexpected ')'".into()),
+            ')' => depth -= 1,
+            _ => {}
+        }
+    }
+    if depth != 0 { return Err("missing ')'".into()); }
+    Ok(s.len())
+}
+
 fn params(list: &str, unnamed: &str) -> Result<Vec<Param>, String> {
     let list = list.trim();
     if list.is_empty() {
         return Ok(vec![]);
     }
-    list.split(',')
-        .enumerate()
-        .map(|(i, one)| {
-            let mut words = one.split_whitespace();
-            let ty = Type::parse(words.next().ok_or(format!("an empty parameter in `{list}`"))?)?;
-            let name = words.next().map_or(format!("{unnamed}{i}"), str::to_string);
-            if words.next().is_some() || !identifier(&name) {
-                return Err(format!("`{}` is not a type and a name", one.trim()));
-            }
-            Ok(Param { ty, name })
-        })
-        .collect()
+    let mut rest = list;
+    let mut result = Vec::new();
+    loop {
+        let end = boundary(rest, |c| c == ',')?;
+        let one = rest[..end].trim();
+        let split = boundary(one, char::is_whitespace)?;
+        let ty = Type::parse(&one[..split])?;
+        let name = one[split..].trim();
+        let name = if name.is_empty() { format!("{unnamed}{}", result.len()) } else { name.into() };
+        if !identifier(&name) { return Err(format!("`{one}` is not a type and a name")); }
+        result.push(Param { ty, name });
+        if end == rest.len() { return Ok(result); }
+        rest = &rest[end+1..];
+    }
 }
 
 impl Signature {
     pub fn parse(text: &str) -> Result<Signature, String> {
         let shape = || format!("`{text}` is not `name(types)(types)`");
         let (name, rest) = text.split_once('(').ok_or_else(shape)?;
-        let (inputs, rest) = rest.split_once(')').ok_or_else(shape)?;
+        let end = boundary(rest, |c| c == ')')?;
+        let inputs = &rest[..end];
+        let rest = rest.get(end+1..).ok_or_else(shape)?;
         let outputs = match rest.trim() {
             "" => "",
             rest => rest.strip_prefix('(').and_then(|rest| rest.strip_suffix(')')).ok_or_else(shape)?,
@@ -738,8 +763,16 @@ mod tests {
     }
 
     #[test]
+    fn nested_tuple_signature() {
+        let sig = Signature::parse("f((bytes header, bytes[] nodes)[] proofs,uint256[][] rows,(uint256,bytes32) pair)()").unwrap();
+        assert_eq!(sig.head_words(), 4);
+        assert_eq!(sig.inputs[0].ty.text(), "(bytes,bytes[])[]");
+        assert_eq!(sig.inputs[1].ty.text(), "uint256[][]");
+    }
+
+    #[test]
     fn a_type_the_abi_does_not_write_is_refused() {
-        let texts = ["f(uint)", "f(uint7)", "f(bytes33)", "f((uint256,uint256))", "f(uint256[0])", "f(uint256", "f(uint256 a b)"];
+        let texts = ["f(uint)", "f(uint7)", "f(bytes33)", "f((uint256,uint256)", "f(uint256[0])", "f(uint256", "f(uint256 a b)"];
 
         let parsed: Vec<bool> = texts.iter().map(|text| Signature::parse(text).is_ok()).collect();
 

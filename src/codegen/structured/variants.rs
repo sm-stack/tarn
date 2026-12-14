@@ -273,7 +273,7 @@ fn emit_unit(low: &Lowered, places: &Places, opt: &Options, base: usize, functio
     let compact = if opt.array_base != 0 {
         forks && low.ops.iter().any(|op| matches!(op, LOp::HashMem(..)))
     } else {
-        low.requires.iter().any(|&(id, ref data)| data.is_empty() && matches!(low.ops[id as usize], LOp::IsZero(_)))
+        low.requires.iter().any(|&(id, ref data, _)| data.is_empty() && matches!(low.ops[id as usize], LOp::IsZero(_)))
             || low.ops.iter().any(|op| matches!(op, LOp::Ite(c, ..) if matches!(low.ops[*c as usize], LOp::IsZero(_))))
     };
     let countdown = opt.array_base == 0 && !forks && low.loops.iter().any(|lp| lp.count.is_some());

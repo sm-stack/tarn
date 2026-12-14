@@ -53,47 +53,88 @@ def keccak256 (input : List Nat) : Nat := Id.run do
     digest := digest * 256 + (a[i/8]! >>> (8*(i%8)).toUInt64).toNat % 256
   return digest
 
-/-- Strip parameter names and the result list before hashing. The project
-    driver independently checks the ABI types, selector and head width. -/
+-- Split only at the current tuple depth. Keep names in the source metadata.
+private def splitLevel (s : String) (sep : Char) : Except String (Array String) := do
+  let mut depth := 0
+  let mut parts := #[]
+  let mut part := ""
+  for c in s.toList do
+    if c == sep && depth == 0 then
+      parts := parts.push part
+      part := ""
+    else
+      if c == '(' then depth := depth + 1
+      if c == ')' then
+        if depth == 0 then throw "unexpected ')'"
+        depth := depth - 1
+      part := part.push c
+  if depth != 0 then throw "missing ')'"
+  return parts.push part
+
+partial def fields (s : String) : Except String (Array String) := do
+  if s.trimAscii.isEmpty then return #[]
+  (← splitLevel s ',').mapM fun p => do
+    let some t := (← splitLevel (p.trimAscii.toString.map fun c => if c.isWhitespace then ' ' else c) ' ')[0]? | throw "missing type"
+    if t.isEmpty then throw "empty ABI parameter"
+    if t.startsWith "(" then
+      let body := String.ofList (t.toList.reverse.dropWhile (· != ')')).reverse
+      let inner ← fields ((body.drop 1).dropEnd 1).toString
+      if inner.isEmpty then throw "empty tuple"
+      return "(" ++ String.intercalate "," inner.toList ++ ")" ++ (t.drop body.length).toString
+    return t
+
+private def parseSig (s : String) (results := false) : Except String (String × Array String × Array String) := do
+  if s.contains '\n' || s.contains '\r' then throw "write the ABI signature on one line"
+  let name := (s.takeWhile (· != '(')).toString
+  let mut groups := #[]
+  let mut depth := 0
+  let mut part := ""
+  for c in (s.drop name.length).toString.toList do
+    if c == '(' then depth := depth + 1
+    else if c == ')' then
+      if depth == 0 then throw "unexpected ')'"
+      depth := depth - 1
+      if depth == 0 then
+        groups := groups.push (← fields part)
+        part := ""
+        continue
+    else if depth == 0 then
+      if c.isWhitespace then continue
+      throw "expected '('"
+    unless c == '(' && depth == 1 do part := part.push c
+  if depth != 0 || groups.isEmpty || groups.size > 2 || (results && groups.size != 2) then throw "expected name(types)(results)"
+  return (name.trimAscii.toString, groups[0]!, groups[1]?.getD #[])
+
+def types (signature : String) : Except String (Array String × Array String) := do
+  let (_,ins,outs) ← parseSig signature true
+  return (ins,outs)
+
+partial def layout (t : String) : Except String (Nat × Bool) := do
+  if t.endsWith "]" then
+    let base := String.ofList ((t.toList.reverse.dropWhile (· != '[')).drop 1).reverse
+    let dim := ((t.drop base.length).drop 1).dropEnd 1
+    let (w,d) ← layout base
+    if dim.isEmpty then return (1,true)
+    let some n := dim.toString.toNat? | throw "invalid ABI array length"
+    if n == 0 || n*w > 4294967295 then throw "invalid ABI array width"
+    return (if d then 1 else n*w,d)
+  if t.startsWith "(" then
+    let fs ← fields ((t.drop 1).dropEnd 1).toString
+    let ls ← fs.mapM layout
+    if ls.any (·.2) then return (1,true)
+    return (ls.foldl (fun a x => a + x.1) 0,false)
+  return (1,t == "bytes" || t == "string")
+
 def route (signature : String) : Except String (Nat × Nat × Array Nat) := do
-  if signature.contains '\n' || signature.contains '\r' then throw "write the ABI signature on one line"
-  let name :: rest :: _ := signature.splitOn "(" | throw "expected name(types)(results)"
-  let inputs :: _ :: _ := rest.splitOn ")" | throw "expected ')' after input types"
-  let mut types := #[]
+  let (name,ins,_) ← parseSig signature
   let mut words := 0
   let mut offsets := #[]
-  unless inputs.trimAscii.isEmpty do
-    for param in inputs.splitOn "," do
-      let some ty := (param.split Char.isWhitespace).find? (!·.isEmpty)
-        | throw "empty ABI parameter"
-      let ty := ty.toString
-      types := types.push ty
-      let mut width := 1
-      let base :: dims := ty.splitOn "[" | throw "empty ABI type"
-      let mut dynamic := base == "bytes" || base == "string"
-      for dim in dims do
-        if dim == "]" then dynamic := true
-        else
-          let some n := (dim.dropEnd 1).toString.toNat? | throw "invalid ABI array length"
-          width := width * n
-          if n == 0 || width > 4294967295 then throw "invalid ABI array width"
-      if dynamic then offsets := offsets.push words
-      words := words + (if dynamic then 1 else width)
-  let canonical := name.trimAscii.toString ++ "(" ++ String.intercalate "," types.toList ++ ")"
+  for t in ins do
+    let (w,d) ← layout t
+    if d then offsets := offsets.push words
+    words := words + w
+  let canonical := name ++ "(" ++ String.intercalate "," ins.toList ++ ")"
   return (keccak256 (canonical.toUTF8.data.toList.map UInt8.toNat) >>> 224, words, offsets)
-
-/-- Parameter types in source order, without optional argument names. -/
-def types (signature : String) : Except String (Array String × Array String) := do
-  let [_, inputs, results] := signature.splitOn "(" | throw "expected name(types)(results)"
-  let parse (s : String) : Except String (Array String) := do
-    let s := s.trimAscii
-    unless s.endsWith ")" do throw "missing ')' in ABI signature"
-    let s := (s.dropEnd 1).trimAscii
-    if s.isEmpty then return #[]
-    (s.toString.splitOn ",").toArray.mapM fun p => do
-      let some t := (p.split Char.isWhitespace).find? (!·.isEmpty) | throw "empty ABI parameter"
-      return t.toString
-  return (← parse inputs, ← parse results)
 
 open Lean
 
@@ -115,6 +156,22 @@ initialize registerBuiltinAttribute {
     if let .error e := route sig then throwErrorAt stx e
     if let .error e := types sig then throwErrorAt stx e
     modifyEnv fun env => routes.addEntry env (decl, sig)
+}
+
+syntax (name := abiError) &"abi_error " str : attr
+
+initialize errors : SimplePersistentEnvExtension (Name × String) (Array (Name × String)) ←
+  registerSimplePersistentEnvExtension {
+    addEntryFn := Array.push
+    addImportedFn := Array.flatten
+  }
+
+initialize registerBuiltinAttribute {
+  name := `abiError
+  descr := "Solidity error declaration"
+  add := fun decl stx _ => do
+    let sig := stx[1].isStrLit?.getD ""
+    modifyEnv fun env => errors.addEntry env (decl, sig)
 }
 
 end Adder.ABI

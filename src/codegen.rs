@@ -410,7 +410,7 @@ pub(crate) fn fed_hashes(low: &Lowered, into: &dyn Fn(u32) -> Option<Vec<u8>>) -
     for (id, op) in low.ops.iter().enumerate() {
         op.reads(low.word[id]).into_iter().for_each(|(a, _)| uses[a as usize] += 1);
     }
-    let roots = low.outputs.iter().chain(low.requires.iter().map(|(node, _)| node));
+    let roots = low.outputs.iter().chain(low.requires.iter().flat_map(|q| std::iter::once(&q.0).chain(&q.2)));
     for &x in roots.chain(low.loops.iter().flat_map(|l| l.init.iter().chain(&l.count))) {
         uses[x as usize] += 1;
     }

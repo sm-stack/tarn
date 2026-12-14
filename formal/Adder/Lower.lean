@@ -16,9 +16,20 @@ theorem bindIf {α β : Type} {m : Type → Type} [Bind m] (p : Prop) [Decidable
 theorem raiseBind {α β : Type} (e : List Nat) (k : α → May β) :
     ((throw e : May α) >>= k) = throw e := rfl
 
+theorem flagAnd (a b : Bool) : (a && b).toNat = wand a.toNat b.toNat := by cases a <;> cases b <;> rfl
+theorem flagOr (a b : Bool) : (a || b).toNat = wor a.toNat b.toNat := by cases a <;> cases b <;> rfl
+theorem flagNot (a : Bool) : (!a).toNat = wiszero a.toNat := by cases a <;> rfl
+theorem flagNe {α : Type} [BEq α] (a b : α) : (a != b) = !(a == b) := rfl
+theorem flagGuard (a : Bool) : (a = true) = (a.toNat = 1) := by cases a <;> simp
+theorem addrLt (a b : Address) : (a < b) ↔ a.val < b.val := Iff.rfl
+theorem addrLe (a b : Address) : (a ≤ b) ↔ a.val ≤ b.val := Iff.rfl
+theorem addrGt (a b : Address) : (a > b) ↔ b.val < a.val := Iff.rfl
+theorem addrGe (a b : Address) : (a ≥ b) ↔ b.val ≤ a.val := Iff.rfl
+
 theorem boolEq (a b : Nat) : (decide (a = b)).toNat = weq a b := by
   by_cases h : a = b <;> simp [weq, h]
 
+theorem natFlag (a b : Nat) : (a == b).toNat = weq a b := by simp [beq_iff_eq, weq, Bool.toNat]
 theorem boolLt (a b : Nat) : (decide (a < b)).toNat = wlt a b := by
   by_cases h : a < b <;> simp [wlt, h]
 
@@ -80,7 +91,8 @@ private def eraseFold (fold : Expr) (ctx : Simp.Context) (methods : Simp.Methods
 def lowerValue (rhs : Expr) (inline : NameSet) : MetaM (Expr × Expr) := do
   let env ← getEnv
   let mut rules : SimpTheorems := {}
-  for lemma in [``Word256.flag, ``Word256.valIf, ``boolEq, ``boolLt, ``boolIf, ``addrFlag, ``fpFlag,
+  for lemma in [``natFlag, ``flagAnd, ``flagOr, ``flagNot, ``flagNe, ``addrLt, ``addrLe, ``addrGt, ``addrGe,
+      ``Word256.flag, ``Word256.valIf, ``boolEq, ``boolLt, ``boolIf, ``addrFlag, ``fpFlag,
       ``Word256.leVal, ``Word256.geVal, ``Word256.gtVal, ``Word256.eqVal, ``bindIf, ``raiseBind, ``pure_bind, ``bind_assoc] do
     rules ← rules.addConst lemma
   rules ← rules.addConst ``boolDecide (prio := 10)
@@ -89,11 +101,16 @@ def lowerValue (rhs : Expr) (inline : NameSet) : MetaM (Expr × Expr) := do
   let methods := Simp.mkDefaultMethodsCore #[]
   let pre : Simp.Simproc := fun e => do
     if let some n := e.getAppFn.constName? then
-      if inline.contains n || n == ``currentCall || n == ``hashTwo || n == ``Word256.read ||
+      if inline.contains n || n == ``CallArray.get || n == ``CallArray.Reader.read || (`Adder.Surface).isPrefixOf n || n == ``currentCall || n == ``hashTwo || n == ``Word256.read ||
           n == `Adder.Prelude.BytesSlice.hash || n == `Adder.Prelude.BytesSlice.readByte then
         if let some b ← withTransparency .all (unfoldDefinition? e) then return .visit {expr := b}
     methods.pre e
   let post : Simp.Simproc := fun e => do
+    if e.isAppOfArity ``Eq 3 && e.appArg!.isConstOf ``Bool.true then
+      let x := e.getArg! 1
+      if x.isAppOf ``Bool.and || x.isAppOf ``Bool.or || x.isAppOf ``Bool.not || x.isAppOf ``BEq.beq then
+        let pr ← mkAppM ``flagGuard #[x]
+        return .visit {expr := (← inferType pr).appArg!, proof? := some pr}
     if let some i ← discrIndex env e then
       let x := e.getArg! i
       if x.isAppOfArity ``_root_.ite 5 && variant env ((x.getArg! 0).getAppFn.constName?.getD .anonymous) then
@@ -126,7 +143,7 @@ def lowerValue (rhs : Expr) (inline : NameSet) : MetaM (Expr × Expr) := do
 
 def needsLower (env : Environment) (n : Name) : Bool :=
   [``Adder.U256, ``Adder.Bytes32, ``Adder.Word256, ``Adder.Address, ``Adder.Fp,
-   ``Adder.CallCtx, ``Bool.toNat, ``Option.some].contains n ||
+   ``Adder.CallCtx, ``Bool.and, ``Bool.or, ``Bool.toNat, ``Option.some].contains n ||
   (n != ``Option && variant env n)
 
 end Adder.Read

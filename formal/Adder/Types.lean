@@ -56,6 +56,18 @@ instance : ShiftRight (Word256 d) := ⟨fun a b => ⟨wshr b.val a.val, by
   split
   · exact Nat.lt_of_le_of_lt (Nat.div_le_self ..) a.bound
   decide⟩⟩
+def ofNat (x : Nat) : Word256 d := ⟨x % 2^256, Nat.mod_lt _ (by decide)⟩
+instance (priority := low) : HAdd (Word256 d) Nat (Word256 d) := ⟨fun x n => x + ofNat n⟩
+instance (priority := low) : HSub (Word256 d) Nat (Word256 d) := ⟨fun x n => x - ofNat n⟩
+instance (priority := low) : HMul (Word256 d) Nat (Word256 d) := ⟨fun x n => x * ofNat n⟩
+instance (priority := low) : HDiv (Word256 d) Nat (Word256 d) := ⟨fun x n => x / ofNat n⟩
+instance (priority := low) : HMod (Word256 d) Nat (Word256 d) := ⟨fun x n => x % ofNat n⟩
+instance (priority := low) : HShiftLeft (Word256 d) Nat (Word256 d) := ⟨fun x n => x <<< ofNat n⟩
+instance (priority := low) : HShiftRight (Word256 d) Nat (Word256 d) := ⟨fun x n => x >>> ofNat n⟩
+instance (priority := low) : HAnd (Word256 d) Nat (Word256 d) := ⟨fun x n => x &&& ofNat n⟩
+instance (priority := low) : HOr (Word256 d) Nat (Word256 d) := ⟨fun x n => x ||| ofNat n⟩
+instance (priority := low) : HXor (Word256 d) Nat (Word256 d) := ⟨fun x n => x ^^^ ofNat n⟩
+
 instance : LT (Word256 d) := ⟨fun a b => a.val < b.val⟩
 instance : LE (Word256 d) := ⟨fun a b => a.val ≤ b.val⟩
 instance (a b : Word256 d) : Decidable (a < b) := inferInstanceAs (Decidable (a.val < b.val))
@@ -83,6 +95,32 @@ def Address.ofWord (n : Nat) : Address :=
   ⟨wand n (2^160 - 1), Nat.and_lt_two_pow _ (by decide)⟩
 instance (n : Nat) : OfNat Address n := ⟨Address.ofWord n⟩
 instance : BEq Address := ⟨fun a b => decide (a.val = b.val)⟩
+
+instance : LT Address := ⟨fun a b => a.val < b.val⟩
+instance : LE Address := ⟨fun a b => a.val ≤ b.val⟩
+instance (a b : Address) : Decidable (a < b) := inferInstanceAs (Decidable (a.val < b.val))
+instance (a b : Address) : Decidable (a ≤ b) := inferInstanceAs (Decidable (a.val ≤ b.val))
+instance : Add Address := ⟨fun a b => Address.ofWord (wadd a.val b.val)⟩
+instance : Sub Address := ⟨fun a b => Address.ofWord (wsub a.val b.val)⟩
+instance : Mul Address := ⟨fun a b => Address.ofWord (wmul a.val b.val)⟩
+instance : Div Address := ⟨fun a b => Address.ofWord (wdiv a.val b.val)⟩
+instance : Mod Address := ⟨fun a b => Address.ofWord (wmod a.val b.val)⟩
+instance : AndOp Address := ⟨fun a b => Address.ofWord (wand a.val b.val)⟩
+instance : OrOp Address := ⟨fun a b => Address.ofWord (wor a.val b.val)⟩
+instance : XorOp Address := ⟨fun a b => Address.ofWord (wxor a.val b.val)⟩
+instance : ShiftLeft Address := ⟨fun a b => Address.ofWord (wshl b.val a.val)⟩
+instance : ShiftRight Address := ⟨fun a b => Address.ofWord (wshr b.val a.val)⟩
+
+instance (priority := low) : HAdd Address Nat Address := ⟨fun x n => x + Address.ofWord n⟩
+instance (priority := low) : HSub Address Nat Address := ⟨fun x n => x - Address.ofWord n⟩
+instance (priority := low) : HMul Address Nat Address := ⟨fun x n => x * Address.ofWord n⟩
+instance (priority := low) : HDiv Address Nat Address := ⟨fun x n => x / Address.ofWord n⟩
+instance (priority := low) : HMod Address Nat Address := ⟨fun x n => x % Address.ofWord n⟩
+instance (priority := low) : HShiftLeft Address Nat Address := ⟨fun x n => x <<< Address.ofWord n⟩
+instance (priority := low) : HShiftRight Address Nat Address := ⟨fun x n => x >>> Address.ofWord n⟩
+instance (priority := low) : HAnd Address Nat Address := ⟨fun x n => x &&& Address.ofWord n⟩
+instance (priority := low) : HOr Address Nat Address := ⟨fun x n => x ||| Address.ofWord n⟩
+instance (priority := low) : HXor Address Nat Address := ⟨fun x n => x ^^^ Address.ofWord n⟩
 
 namespace Fp
 variable {p : Nat} [NeZero p]
@@ -120,8 +158,14 @@ structure CallArray (α : Type) where
 namespace CallArray
 variable {d : Domain} [CallCtx]
 
-def get (xs : CallArray (Word256 d)) (i : Nat) : Word256 d :=
-  Word256.read currentCall (wadd xs.off (wmul 32 i))
+class Reader (α : Type) (β : outParam Type) where
+  read : CallCtx → CallArray α → Nat → β
+
+instance : Reader (Word256 d) (Word256 d) :=
+  ⟨fun ctx xs i => Word256.read ctx.cd (wadd xs.off (wmul 32 i))⟩
+
+def get {α β : Type} [Reader α β] (xs : CallArray α) (i : Nat) : β :=
+  Reader.read (inferInstance : CallCtx) xs i
 
 def foldl (xs : CallArray (Word256 d)) (init : Word256 d)
     (step : Word256 d → Word256 d → Word256 d) : Word256 d :=

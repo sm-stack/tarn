@@ -1,6 +1,6 @@
 //! Linear structural checks at compiler boundaries. Both IRs are in
 //! dependency order, so a backward-edge check also proves acyclicity.
-use crate::graph::{Body, FGraph, FNode, Parsed, Parts};
+use crate::graph::{Requirement, Body, FGraph, FNode, Parsed, Parts};
 use crate::lower::{LOp, Lowered, Numbering, Numbers};
 use crate::words::Places;
 use std::collections::HashMap;
@@ -74,7 +74,7 @@ pub fn graph(
     root: &FGraph,
     outputs: &[u32],
     bodies: &[Body],
-    requires: &[(u32, Vec<u8>)],
+    requires: &[Requirement],
 ) -> Check {
     use FNode::*;
     let units = || bodies.iter().map(|b| &b.graph).chain([root]).enumerate();
@@ -180,7 +180,7 @@ pub fn graph(
         } else {
             (outputs, requires)
         };
-        for &x in out.iter().chain(asks.iter().map(|a| &a.0)) {
+        for &x in out.iter().chain(asks.iter().flat_map(|a| std::iter::once(&a.0).chain(&a.2))) {
             operand(g, x, n, false)?;
         }
         for (&x, tests) in &g.held {
@@ -259,7 +259,7 @@ pub fn lowered(low: &Lowered) -> Check {
             .outputs
             .iter()
             .chain(&g.stop_at)
-            .chain(g.requires.iter().map(|a| &a.0))
+            .chain(g.requires.iter().flat_map(|a| std::iter::once(&a.0).chain(&a.2)))
         {
             index(x, n, "lowered root")?;
         }

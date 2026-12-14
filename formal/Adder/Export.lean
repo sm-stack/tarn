@@ -90,6 +90,9 @@ def askText : Nat × List Nat → String
     let byte (b : Nat) : String := String.ofList ((Nat.toDigits 16 (b / 16)) ++ (Nat.toDigits 16 (b % 16)))
     s!"{r}:{"".intercalate (data.map byte)}"
 
+def askArgs (r : Nat) (data args : List Nat) : String :=
+  askText (r,data) ++ String.join (args.map fun i => s!":{i}")
+
 def Graph.print (c : Graph) : IO Unit := do
   if c.modulus == 0 then
     throw (IO.userError "the kernel's modulus is 0: `modulo` comes before any node, and names a number above 0")
@@ -218,7 +221,7 @@ def exportArrays (k : Kernel.Compiled) : IO Unit := do
     for n in b.nodes do put n
     unless b.requires.isEmpty do
       let asks ← b.requires.mapM fun
-        | .nonzero r data [] => pure (askText (r, data))
+        | .nonzero r data args => pure (askArgs r data args)
         | .ran r => pure s!"ran:{r}"
         | _ => throw (IO.userError "a turn can ask for a word or an unconditional inner loop")
       IO.println ("Q " ++ " ".intercalate asks)
@@ -230,10 +233,9 @@ def exportArrays (k : Kernel.Compiled) : IO Unit := do
   let mut asks := #[]
   for q in k.requires do
     match q with
-    | .nonzero r data [] => asks := asks.push (askText (r, data))
+    | .nonzero r data args => asks := asks.push (askArgs r data args)
     | .ran r => asks := asks.push s!"ran:{r}"
     | .ranIf g r => asks := asks.push s!"ranif:{g}:{r}"
-    | _ => throw (IO.userError "the graph text has no line for a requirement that reverts with the words of nodes")
   if !asks.isEmpty then IO.println ("Q " ++ " ".intercalate asks.toList)
 
 /-- Print a contract for the optimizer: each function's selector on an `X`

@@ -59,7 +59,7 @@ inductive Ap where
   | ret (vals : List Val)
   | word (d : Nat) (o : WOp) (rest : Ap)
   | arr (d : Nat) (o : AOp) (rest : Ap)
-  | req (orElse : Bool) (c : Cnd) (data : List Nat) (rest : Ap)
+  | req (orElse : Bool) (c : Cnd) (data : List Nat) (args : List E) (rest : Ap)
   | join (c : Cnd) (a b : Ap) (ks : List Bool) (at_ : Nat) (rest : Ap)
   | loop (count : E) (ks : List Bool) (init : List Val) (cw : List E) (wc : Bool) (ca : List Nat)
       (body : Ap) (at_ : Nat) (rest : Ap)
@@ -70,7 +70,7 @@ def Ap.rets : Ap → List Val
   | .ret vals => vals
   | .word _ _ rest => rest.rets
   | .arr _ _ rest => rest.rets
-  | .req _ _ _ rest => rest.rets
+  | .req _ _ _ _ rest => rest.rets
   | .join _ _ _ _ _ rest => rest.rets
   | .loop _ _ _ _ _ _ _ _ rest => rest.rets
   | .call _ _ _ _ rest => rest.rets
@@ -221,10 +221,10 @@ def Ap.run (μ : Nat) (cd : Call) (F : AFns) :
   | .ret vals, c, ac, _, _, K => K vals c ac
   | .word d o rest, c, ac, r, α, K => rest.run μ cd F (c.put (d + 1) d (o.den μ cd c ac r)) ac r α K
   | .arr d o rest, c, ac, r, α, K => rest.run μ cd F c (ac.put (d + 1) d (o.den μ cd c ac r)) r α K
-  | .req true t data rest, c, ac, r, α, K =>
-    @_root_.ite _ (t.holds μ cd c r) (t.dec μ cd c r) (rest.run μ cd F c ac r α K) (.error data)
-  | .req false t data rest, c, ac, r, α, K =>
-    @_root_.ite _ (t.holds μ cd c r) (t.dec μ cd c r) (.error data) (rest.run μ cd F c ac r α K)
+  | .req true t data args rest, c, ac, r, α, K =>
+    @_root_.ite _ (t.holds μ cd c r) (t.dec μ cd c r) (rest.run μ cd F c ac r α K) (.error (data ++ args.flatMap fun x => wordBytes (x.den μ cd c r)))
+  | .req false t data args rest, c, ac, r, α, K =>
+    @_root_.ite _ (t.holds μ cd c r) (t.dec μ cd c r) (.error (data ++ args.flatMap fun x => wordBytes (x.den μ cd c r))) (rest.run μ cd F c ac r α K)
   | .join t a b ks at_ rest, c, ac, r, α, K =>
     let K' := fun (vals : List Val) (c1 : Trie Nat) (a1 : Trie (Array Nat)) =>
       rest.run μ cd F (bindS ks at_ (packV μ cd ks vals c1 a1 r) (c, ac)).1
@@ -454,7 +454,7 @@ def Ap.fits : Ap → List Bool → Trie Nat → Nat → List Bool → Bool
   | .ret vs, ks, B, _, m => decide (kinds vs = ks) && fitVals B vs m
   | .word d o rest, ks, B, tp, m =>
     decide (tp ≤ d) && rest.fits ks (bput B d (match o with | .of e => e.hi B | _ => none)) (d + 1) m
-  | .arr _ _ rest, ks, B, tp, m | .req _ _ _ rest, ks, B, tp, m => rest.fits ks B tp m
+  | .arr _ _ rest, ks, B, tp, m | .req _ _ _ _ rest, ks, B, tp, m => rest.fits ks B tp m
   | .join _ a b js d rest, ks, B, tp, m =>
     let all := List.replicate js.length true
     decide (tp ≤ d) && a.fits js B tp all && b.fits js B tp all && rest.fits ks (fitBind js d B all) (d + js.length) m
@@ -521,11 +521,17 @@ def fnAt : FnTable → Nat → Option (Nat × List Bool × List Bool × List Boo
 structure AReq where
   k : Nat
   data : List Nat
+  args : List Nat
   run : Option (Nat × Nat × List Nat × List Nat)
+
+-- Missing or non-variable operands fail the node bound check.
+def errIndex (ci : Trie Nat) (n : Nat) : E → Nat
+  | .var k => (ci.get k).getD n
+  | _ => n
 
 def AReq.req (q : AReq) : Kernel.Req :=
   match q.run with
-  | none => .nonzero q.k q.data []
+  | none => .nonzero q.k q.data q.args
   | some _ => .ran q.k
 
 /-- Each requirement of a loop names a node of that loop. -/
@@ -598,13 +604,13 @@ def Ap.comp (fm : FnTable) :
     let ro := acomp top B ci ai sz n o
     let f := rest.comp fm gd top cnt B tp nb ci (ai.put (d + 1) d ro.at_) sz (n + ro.nodes.length)
     ⟨ro.ok && f.ok, ro.nodes ++ f.nodes, f.bodies, f.reqs, f.ws, f.as, f.fit⟩
-  | .req orElse t data rest, gd, top, cnt, B, tp, nb, ci, ai, sz, n =>
+  | .req orElse t data args rest, gd, top, cnt, B, tp, nb, ci, ai, sz, n =>
     let rc := ecomp (cond orElse t.word t.nword) ci sz n
     let gc := gcomp gd rc.at_ (n + rc.nodes.length)
     let f := rest.comp fm gd top cnt (cond top (learnB (cond orElse (.not t) t) B tp) B) tp nb ci ai sz
       (n + rc.nodes.length + gc.1.length)
-    ⟨(!top || gd.isEmpty) && rc.ok && f.ok && decide (rc.at_ < n + rc.nodes.length),
-      rc.nodes ++ (gc.1 ++ f.nodes), f.bodies, ⟨gc.2, data, none⟩ :: f.reqs, f.ws, f.as, f.fit⟩
+    ⟨((!top || gd.isEmpty) && (args.map (errIndex ci n)).all (· < n)) && rc.ok && f.ok && decide (rc.at_ < n + rc.nodes.length),
+      rc.nodes ++ (gc.1 ++ f.nodes), f.bodies, ⟨gc.2, data, args.map (errIndex ci n), none⟩ :: f.reqs, f.ws, f.as, f.fit⟩
   | .join t a b ks at_ rest, gd, top, cnt, B, tp, nb, ci, ai, sz, n =>
     let rc := ecomp t.word ci sz n
     let fa := a.comp fm ((rc.at_, true) :: gd) false cnt B tp nb ci ai sz (n + rc.nodes.length)
@@ -642,7 +648,7 @@ def Ap.comp (fm : FnTable) :
     let extra := loopWitness ks (Kernel.Node.loop b rc.at_ (ri.ws ++ rw.ws) (ri.as ++ ra.as))
     let f := rest.comp fm gd top cnt (withFit (fitLoop ks init body B) ks at_ B) (at_ + ks.length) (b + 1) p.1 p.2 sz (n4 + nF ks + nT ks + extra.length)
     let ask : List AReq :=
-      cond fb.reqs.isEmpty [] [⟨n4, [], some (b, rc.at_, ri.ws ++ rw.ws, ri.as ++ ra.as)⟩]
+      cond fb.reqs.isEmpty [] [⟨n4, [], [], some (b, rc.at_, ri.ws ++ rw.ws, ri.as ++ ra.as)⟩]
     ⟨decide (tp ≤ at_) && rc.ok && ri.ok && rw.ok && ra.ok && fb.ok &&
         (ransOk bd.nodes fb.reqs && decide (fb.ws.tail.length = nF ks) && (fb.reqs.isEmpty || (top && gd.isEmpty && decide (0 < nF ks + nT ks + cws.length)))) &&
         decide (kinds init = ks) && decide (kinds body.rets = false :: ks) && (!wc || hiBelow B count) && f.ok,

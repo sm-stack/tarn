@@ -1004,7 +1004,7 @@ import Adder.GenBundle
             }
             let rom = self.rom(dir)?;
             let dependencies: Vec<_> = rom.iter().map(|r| r.code.as_slice()).collect();
-            self.artifacts(&best.code, &signatures, &dependencies)?;
+            self.artifacts(module, &best.code, &signatures, &dependencies)?;
             if let Some(rom) = rom {
                 println!("  ROM {} B at 0x{}", rom.code.len(), rom.address());
                 self.main_script(&best.code, Some(&rom))?;

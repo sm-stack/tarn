@@ -37,7 +37,7 @@ pub(super) fn strip_frames(low: &mut Lowered) -> bool {
             for op in &g.ops {
                 self.roots.extend(op.reads(false).into_iter().filter_map(|(v, _)| slot(v)));
             }
-            self.roots.extend(g.requires.iter().filter_map(|&(v, _)| slot(v)));
+            self.roots.extend(g.requires.iter().filter_map(|&(v, _, _)| slot(v)));
             self.roots.extend(g.stop_at.and_then(slot));
             for (j, &out) in g.outputs.iter().enumerate() {
                 match (parent, slot(out)) {

@@ -51,7 +51,7 @@ impl Bundle {
                 fs::remove_file(sol)?;
             }
             let dependencies: Vec<_> = self.satellites.iter().rev().map(|m| m.code.as_slice()).collect();
-            p.artifacts(&self.main.code, &p.abi(module)?, &dependencies)?;
+            p.artifacts(module, &self.main.code, &p.abi(module)?, &dependencies)?;
             self.script(&p.name)?;
         }
         fs::write(

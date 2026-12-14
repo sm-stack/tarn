@@ -295,6 +295,14 @@ impl FNode {
     }
 }
 
+/// Test node, fixed revert bytes, and ordered word nodes appended on failure.
+pub type Requirement = (u32, Vec<u8>, Vec<u32>);
+
+/// Argument-bearing reverts use the region checker even for scalar code.
+pub fn has_payloads(reqs: &[Requirement], bodies: &[Body]) -> bool {
+    reqs.iter().chain(bodies.iter().flat_map(|b| &b.requires)).any(|q| !q.2.is_empty())
+}
+
 /// A loop of a graph: start from the nodes `init` and run body number `body`
 /// as many times as the word that node `count` is says.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -319,7 +327,7 @@ pub struct Body {
     pub anext: Vec<u32>,
     /// The nodes a turn requires to be nonzero, each with the data the call
     /// reverts with from inside the loop where it is the first that is not.
-    pub requires: Vec<(u32, Vec<u8>)>,
+    pub requires: Vec<Requirement>,
     /// Each required inner loop and how many direct checks precede it.
     pub ran: Vec<(usize, u32)>,
     /// The node that ends the loop where it is not zero: the state the loop
@@ -897,7 +905,7 @@ pub struct Parsed {
     pub bodies: Vec<Body>,
     /// Nodes the kernel requires to be nonzero, each with the data it reverts
     /// with: the call reverts with the data of the first that is zero.
-    pub requires: Vec<(u32, Vec<u8>)>,
+    pub requires: Vec<Requirement>,
     /// Loops asked not to have failed: where in `requires` each stands, a
     /// node that is a component of the loop, and the node it is asked
     /// under, if any. The code has nothing to do for one, since a turn
@@ -934,11 +942,11 @@ pub fn parse(text: &str) -> Parsed {
     let mut outputs: Vec<u32> = Vec::new();
     let mut inputs: Vec<u32> = Vec::new();
     let mut bodies: Vec<Body> = Vec::new();
-    let mut requires: Vec<(u32, Vec<u8>)> = Vec::new();
+    let mut requires: Vec<Requirement> = Vec::new();
     let mut ran: Vec<(usize, u32, Option<u32>)> = Vec::new();
     // What the body being read requires, and its stop.
     let mut body_ran = Vec::new();
-    let mut asked: Vec<(u32, Vec<u8>)> = Vec::new();
+    let mut asked: Vec<Requirement> = Vec::new();
     let mut stop: Option<u32> = None;
     let mut anext: Vec<u32> = Vec::new();
     // The kernel's own graph and positions, set aside while a body is read.
@@ -1101,9 +1109,13 @@ pub fn parse(text: &str) -> Parsed {
                         ran.push((requires.len(), place(node), Some(place(under))));
                         continue;
                     }
-                    let (node, data) = arg.split_once(':').unwrap_or((arg, ""));
+                    let mut fields = arg.split(':');
+                    let node = fields.next().unwrap();
+                    let data = fields.next().unwrap_or("");
+                    let args: Vec<_> = fields.map(place).collect();
+                    assert!(args.is_empty() || (args.len() <= 8 && data.len() == 8));
                     let bytes = (0..data.len() / 2).map(|i| u8::from_str_radix(&data[2 * i..2 * i + 2], 16).expect("hex")).collect();
-                    let asks = (here[node.parse::<usize>().expect("number")], bytes);
+                    let asks = (here[node.parse::<usize>().expect("number")], bytes, args);
                     if outer.is_some() { asked.push(asks) } else { requires.push(asks) }
                 }
                 continue;
@@ -1437,7 +1449,7 @@ mod tests {
 
         // Assert: the requirement and the stop are the body's, not the kernel's.
         let body = &parsed.bodies[0];
-        assert_eq!(body.requires, vec![(7, vec![1u8])]);
+        assert_eq!(body.requires, vec![(7, vec![1u8], vec![])]);
         assert_eq!(body.stop, Some(2));
         assert!(body.ends());
         assert!(parsed.requires.is_empty());
@@ -1454,7 +1466,7 @@ mod tests {
         let parsed = parse(text);
 
         // Assert
-        assert_eq!(parsed.requires, vec![(1, vec![2u8])]);
+        assert_eq!(parsed.requires, vec![(1, vec![2u8], vec![])]);
         assert_eq!(parsed.ran, vec![(1, 3, Some(0))]);
         assert_eq!((parsed.bodies[0].stop, parsed.bodies[0].requires.len()), (Some(2), 0));
     }

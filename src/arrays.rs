@@ -45,7 +45,7 @@
 //! and one CALLDATACOPY of the code (`FNode::CdCopy`).
 
 use crate::bounds::{Cut, Test};
-use crate::graph::{Body, FGraph, FNode, LoopSpec};
+use crate::graph::{Requirement, Body, FGraph, FNode, LoopSpec};
 use ruint::aliases::U256;
 use std::collections::HashMap;
 
@@ -231,13 +231,13 @@ pub(crate) fn writes(bodies: &[Body]) -> Vec<Vec<bool>> {
 
 /// Inclusive upper bounds, for a word or the length of an array. Keep
 /// arithmetic in u32 so a bound that could cross the limit is discarded.
-pub fn allocation_bounds(g: &FGraph, bodies: &[Body], requires: &[(u32, Vec<u8>)]) -> Vec<Option<u32>> {
+pub fn allocation_bounds(g: &FGraph, bodies: &[Body], requires: &[Requirement]) -> Vec<Option<u32>> {
     use FNode::*;
     let small = |n: U256| (n <= U256::from(u32::MAX)).then(|| n.to::<u32>());
     let mut uses = Vec::new();
     for body in bodies { uses.push(used(body, &uses)); }
     let mut bounds = vec![None; g.nodes.len()];
-    for &(r, _) in requires {
+    for &(r, _, _) in requires {
         let (x, y, strict) = match g.nodes[r as usize] {
             Lt(x, y) => (x, y, true),
             IsZero(test) => match g.nodes[test as usize] {
@@ -953,11 +953,11 @@ impl Unit<'_> {
 /// The kernel with every array as memory. `requires` are the nodes the
 /// kernel requires: an array's length must be one a requirement holds
 /// below 2^32, so that no address of an entry wraps.
-pub fn flatten(graph: &FGraph, bodies: &[Body], requires: &[(u32, Vec<u8>)]) -> Result<Flat, String> {
+pub fn flatten(graph: &FGraph, bodies: &[Body], requires: &[Requirement]) -> Result<Flat, String> {
     flatten_with(graph, bodies, requires, Options { specialize: false, stops: true, simplify: false, satellites: false, split_reads: true, word_bounds: false, stride_bounds: false, forward: false, hot: false })
 }
 
-pub(crate) fn flatten_with(graph: &FGraph, bodies: &[Body], requires: &[(u32, Vec<u8>)], options: Options) -> Result<Flat, String> {
+pub(crate) fn flatten_with(graph: &FGraph, bodies: &[Body], requires: &[Requirement], options: Options) -> Result<Flat, String> {
     let mut uses: Vec<Use> = Vec::new();
     for body in bodies {
         uses.push(used(body, &uses));
@@ -1315,7 +1315,7 @@ pub(crate) fn flatten_with(graph: &FGraph, bodies: &[Body], requires: &[(u32, Ve
                         FNode::Shr(k, _) => k > 0,
                         FNode::ShrBy(k, _) => matches!(g.nodes[k as usize], FNode::Num(s) if s != U256::ZERO),
                         _ => false,
-                    } || body.is_none() && requires.iter().any(|&(r, _)| matches!(g.nodes[r as usize], FNode::Lt(x, y) if x == len && fits(y)));
+                    } || body.is_none() && requires.iter().any(|&(r, _, _)| matches!(g.nodes[r as usize], FNode::Lt(x, y) if x == len && fits(y)));
                     if pref.is_some() && !bounded {
                         return Err("a prefixed calldata hash needs a length bounded below word overflow".into());
                     }
@@ -1527,7 +1527,7 @@ pub(crate) fn flatten_with(graph: &FGraph, bodies: &[Body], requires: &[(u32, Ve
                 }));
                 if carries && !call { next.push(scratch.expect("a carried scratch address")); }
             }
-            asked = body.requires.iter().map(|(r, _)| u.to[*r as usize]).collect();
+            asked = body.requires.iter().map(|(r, _, _)| u.to[*r as usize]).collect();
             stop = body.stop.map(|s| u.to[s as usize]);
         }
         flats[unit] = Some((u.flat, u.to, next, asked, stop, u.why));
@@ -1536,7 +1536,7 @@ pub(crate) fn flatten_with(graph: &FGraph, bodies: &[Body], requires: &[(u32, Ve
     let (graph, to, _, _, _, first) = flats.next().expect("the kernel");
     let (mut out, mut body_to, mut why) = (Vec::new(), Vec::new(), vec![first]);
     for (body, (graph, to, next, asked, stop, made)) in bodies.iter().zip(flats) {
-        let requires = asked.into_iter().zip(&body.requires).map(|(r, (_, data))| (r, data.clone())).collect();
+        let requires = asked.into_iter().zip(&body.requires).map(|(r, (_, data, args))| (r, data.clone(), args.iter().map(|&i| to[i as usize]).collect())).collect();
         let ran = body.ran.iter().map(|&(i, r)| (i, to[r as usize])).collect();
         out.push(Body { graph, next, anext: Vec::new(), requires, ran, stop });
         body_to.push(to);
@@ -1826,7 +1826,7 @@ mod tests {
 
         // Act
         let (copied, to) = copies(&parsed.graph, &parsed.bodies).expect("a loop that copies");
-        let requires: Vec<(u32, Vec<u8>)> = parsed.requires.iter().map(|(r, data)| (to[*r as usize], data.clone())).collect();
+        let requires: Vec<Requirement> = parsed.requires.iter().map(|(r, data, args)| (to[*r as usize], data.clone(), args.iter().map(|&i| to[i as usize]).collect())).collect();
         let flat = flatten(&copied, &parsed.bodies, &requires).expect("a kernel that is laid out");
 
         // Assert: no loop, the array a copy from byte 68; in memory one
@@ -1853,7 +1853,7 @@ mod tests {
 
         // Act
         let (copied, to) = copies(&parsed.graph, &parsed.bodies).expect("a loop that copies");
-        let requires: Vec<(u32, Vec<u8>)> = parsed.requires.iter().map(|(r, data)| (to[*r as usize], data.clone())).collect();
+        let requires: Vec<Requirement> = parsed.requires.iter().map(|(r, data, args)| (to[*r as usize], data.clone(), args.iter().map(|&i| to[i as usize]).collect())).collect();
         let flat = flatten(&copied, &parsed.bodies, &requires).expect("a kernel that is laid out");
 
         // Assert: one shift, the copy's length and what the second base
@@ -2055,7 +2055,7 @@ mod tests {
         // and all of that left undone where its third word is not zero.
         let text = "W 0\nU 100000000\nS 0 1\nU 0\nanew 0 3\nW 20\nU 5\nS 5 6\nU 7\naset 4 3 8\naite 7 9 4\nW 40\naite 11 4 10\naget 12 3\nO 13\nQ 2\n";
         let parsed = parse(text);
-        let roots: Vec<u32> = parsed.requires.iter().map(|(r, _)| *r).chain(parsed.outputs.iter().copied()).collect();
+        let roots: Vec<u32> = parsed.requires.iter().map(|(r, _, _)| *r).chain(parsed.outputs.iter().copied()).collect();
 
         // Act
         let (tidied, to, went) = tidy(&parsed.graph, &roots, &[]).expect("a graph that changes");
@@ -2072,7 +2072,7 @@ mod tests {
         assert!(matches!(tidied.nodes[kept as usize], FNode::ANew(..)));
         assert_eq!(to[10], u32::MAX);
         assert_eq!(to[12], chosen);
-        assert!(flatten(&tidied, &[], &[(went[0], Vec::new())]).is_ok());
+        assert!(flatten(&tidied, &[], &[(went[0], Vec::new(), vec![])]).is_ok());
     }
 
     #[test]
@@ -2081,7 +2081,7 @@ mod tests {
         // back, and the array's entry 1 read after it by its old name.
         let text = "B\nWV 0\nWV 1\nWV 2\nAV 0\nwsub 0 2\naget 3 4\nwadd 1 5\nAN 3\nN 0 6\nW 0\nU 100000000\nS 0 1\nU 0\nanew 0 3\nXL 0 0 w 1 0 3 | 4\nU 1\naget 4 6\nO 5 7\nQ 2\n";
         let parsed = parse(text);
-        let roots: Vec<u32> = parsed.requires.iter().map(|(r, _)| *r).chain(parsed.outputs.iter().copied()).collect();
+        let roots: Vec<u32> = parsed.requires.iter().map(|(r, _, _)| *r).chain(parsed.outputs.iter().copied()).collect();
 
         // Act
         let below = vec![carried(&parsed.bodies[0], &[])];
@@ -2098,7 +2098,7 @@ mod tests {
     fn a_graph_that_names_each_array_as_its_loop_left_it_is_left_alone() {
         // Arrange
         let parsed = parse(FILL);
-        let roots: Vec<u32> = parsed.requires.iter().map(|(r, _)| *r).chain(parsed.outputs.iter().copied()).collect();
+        let roots: Vec<u32> = parsed.requires.iter().map(|(r, _, _)| *r).chain(parsed.outputs.iter().copied()).collect();
 
         // Act
         let below = vec![carried(&parsed.bodies[0], &[])];

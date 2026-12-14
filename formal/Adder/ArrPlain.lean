@@ -822,7 +822,7 @@ theorem thenF_right {x y : Option (List Nat)} (h : thenF x y = none) : y = none 
     what its loop failed with. -/
 def failA (L : Kernel.Loops) (V : List Nat) (A : List (List Nat)) (q : AReq) : Option (List Nat) :=
   match q.run with
-  | none => if nth V q.k = 0 then some q.data else none
+  | none => if nth V q.k = 0 then some (q.data ++ q.args.flatMap fun a => wordBytes (nth V a)) else none
   | some (b, c, i, a) => (L.turned b (nth V c) (Kernel.stOf V A i a)).failure
 
 /-- The bytes of the first requirement that fails. -/
@@ -836,14 +836,18 @@ theorem failsA_append (L : Kernel.Loops) (V : List Nat) (A : List (List Nat)) : 
   | q :: xs, ys => by
       simp only [List.cons_append, failsA, failsA_append L V A xs ys, thenF_assoc]
 
-theorem failsA_zero {L : Kernel.Loops} {V : List Nat} {A : List (List Nat)} {k : Nat} (data : List Nat)
-    (reqs : List AReq) (h : nth V k = 0) : failsA L V A (⟨k, data, none⟩ :: reqs) = some data := by
-  show thenF (if nth V k = 0 then some data else none) _ = _
+private theorem payload_congr {xs : List α} {f g : α → List Nat}
+    (h : ∀ i ∈ xs, f i = g i) : xs.flatMap f = xs.flatMap g := by
+  rw [List.flatMap_def, List.flatMap_def, List.map_congr_left h]
+
+theorem failsA_zero {L : Kernel.Loops} {V : List Nat} {A : List (List Nat)} {k : Nat} (data args : List Nat)
+    (reqs : List AReq) (h : nth V k = 0) : failsA L V A (⟨k, data, args, none⟩ :: reqs) = some (data ++ args.flatMap fun a => wordBytes (nth V a)) := by
+  show thenF (if nth V k = 0 then some (data ++ args.flatMap fun a => wordBytes (nth V a)) else none) _ = _
   rw [if_pos h]; rfl
 
-theorem failsA_pos {L : Kernel.Loops} {V : List Nat} {A : List (List Nat)} {k : Nat} (data : List Nat)
-    (reqs : List AReq) (h : nth V k ≠ 0) : failsA L V A (⟨k, data, none⟩ :: reqs) = failsA L V A reqs := by
-  show thenF (if nth V k = 0 then some data else none) _ = _
+theorem failsA_pos {L : Kernel.Loops} {V : List Nat} {A : List (List Nat)} {k : Nat} (data args : List Nat)
+    (reqs : List AReq) (h : nth V k ≠ 0) : failsA L V A (⟨k, data, args, none⟩ :: reqs) = failsA L V A reqs := by
+  show thenF (if nth V k = 0 then some (data ++ args.flatMap fun a => wordBytes (nth V a)) else none) _ = _
   rw [if_neg h]; rfl
 
 theorem failsA_some {L : Kernel.Loops} {V : List Nat} {A : List (List Nat)} {reqs : List AReq} {d : List Nat}
@@ -855,15 +859,14 @@ theorem failsA_some {L : Kernel.Loops} {V : List Nat} {A : List (List Nat)} {req
 /-- Requirements of nodes alone fail as their nodes say, whatever else
     is evaluated. -/
 theorem failsA_same {L L' : Kernel.Loops} {V V' : List Nat} {A A' : List (List Nat)} : ∀ (reqs : List AReq),
-    (∀ q, q ∈ reqs → q.run = none ∧ nth V' q.k = nth V q.k) → failsA L' V' A' reqs = failsA L V A reqs
+    (∀ q, q ∈ reqs → q.run = none ∧ nth V' q.k = nth V q.k ∧ (∀ i ∈ q.args, nth V' i = nth V i)) → failsA L' V' A' reqs = failsA L V A reqs
   | [], _ => rfl
   | q :: reqs, h => by
       have ih := failsA_same (L := L) (L' := L') (A := A) (A' := A') reqs fun q hq => h q (List.mem_cons_of_mem _ hq)
-      obtain ⟨h1, h2⟩ := h q List.mem_cons_self
-      obtain ⟨k, data, run⟩ := q
-      cases h1
-      show thenF (if nth V' k = 0 then some data else none) _ = thenF (if nth V k = 0 then some data else none) _
-      rw [ih, show nth V' k = nth V k from h2]
+      obtain ⟨h1, h2, ha⟩ := h q List.mem_cons_self
+      have he : (q.args.flatMap fun a => wordBytes (nth V' a)) = q.args.flatMap fun a => wordBytes (nth V a) :=
+        payload_congr fun i hi => congrArg wordBytes (ha i hi)
+      simp only [failsA, failA, h1, h2, he, ih]
 
 theorem failsA_none {L : Kernel.Loops} {V : List Nat} {A : List (List Nat)} : ∀ (reqs : List AReq),
     (∀ q, q ∈ reqs → q.run = none ∧ nth V q.k ≠ 0) → failsA L V A reqs = none
@@ -871,23 +874,23 @@ theorem failsA_none {L : Kernel.Loops} {V : List Nat} {A : List (List Nat)} : �
   | q :: reqs, h => by
       have ih := failsA_none (L := L) (A := A) reqs fun q hq => h q (List.mem_cons_of_mem _ hq)
       obtain ⟨h1, h2⟩ := h q List.mem_cons_self
-      obtain ⟨k, data, run⟩ := q
+      obtain ⟨k, data, args, run⟩ := q
       cases h1
-      show thenF (if nth V k = 0 then some data else none) _ = _
+      show thenF (if nth V k = 0 then some (data ++ args.flatMap fun a => wordBytes (nth V a)) else none) _ = _
       rw [ih, if_neg h2]; rfl
 
 theorem firstFailure_rans (L : Kernel.Loops) (g : List Kernel.Node) (V : List Nat) (A : List (List Nat)) :
     ∀ (reqs : List AReq), ransOk g reqs = true → Kernel.firstFailure L g V A (reqs.map AReq.req) = failsA L V A reqs
   | [], _ => rfl
   | q :: reqs, h => by
-      obtain ⟨k, data, run⟩ := q
+      obtain ⟨k, data, args, run⟩ := q
       simp only [ransOk, Bool.and_eq_true] at h
       have ih := firstFailure_rans L g V A reqs h.2
       cases run with
       | none =>
-        show (if nth V k = 0 then some (data ++ ([] : List Nat).flatMap fun a => wordBytes (nth V a))
-          else Kernel.firstFailure L g V A (reqs.map AReq.req)) = thenF (if nth V k = 0 then some data else none) _
-        rw [ih, List.flatMap_nil, List.append_nil]
+        show (if nth V k = 0 then some (data ++ args.flatMap fun a => wordBytes (nth V a))
+          else Kernel.firstFailure L g V A (reqs.map AReq.req)) = thenF (if nth V k = 0 then some (data ++ args.flatMap fun a => wordBytes (nth V a)) else none) _
+        rw [ih]
         by_cases hz : nth V k = 0
         · rw [if_pos hz, if_pos hz]; rfl
         · rw [if_neg hz, if_neg hz]; rfl
@@ -912,7 +915,7 @@ theorem failsA_ask {L : Kernel.Loops} {V V' : List Nat} {A A' : List (List Nat)}
     {E : Kernel.Ended} (e : Bool) (k : Nat) (reqs : List AReq)
     (hT : L.turned b (nth V c) ⟨i.map (nth V), a.map (Kernel.anth A)⟩ = E) (hc : nth V' c = nth V c)
     (hi : ∀ x, x ∈ i → nth V' x = nth V x) (ha : ∀ x, x ∈ a → Kernel.anth A' x = Kernel.anth A x) :
-    failsA L V' A' (cond e [] [⟨k, [], some (b, c, i, a)⟩] ++ reqs) =
+    failsA L V' A' (cond e [] [⟨k, [], [], some (b, c, i, a)⟩] ++ reqs) =
       thenF (cond e none E.failure) (failsA L V' A' reqs) := by
   cases e with
   | true => rfl
@@ -926,14 +929,14 @@ theorem failsA_ask_done {L : Kernel.Loops} {V V' : List Nat} {A A' : List (List 
     {σ : Kernel.St} (e : Bool) (k : Nat) (reqs : List AReq)
     (hT : L.turned b (nth V c) ⟨i.map (nth V), a.map (Kernel.anth A)⟩ = .done σ) (hc : nth V' c = nth V c)
     (hi : ∀ x, x ∈ i → nth V' x = nth V x) (ha : ∀ x, x ∈ a → Kernel.anth A' x = Kernel.anth A x) :
-    failsA L V' A' (cond e [] [⟨k, [], some (b, c, i, a)⟩] ++ reqs) = failsA L V' A' reqs := by
+    failsA L V' A' (cond e [] [⟨k, [], [], some (b, c, i, a)⟩] ++ reqs) = failsA L V' A' reqs := by
   rw [failsA_ask e k reqs hT hc hi ha]; cases e <;> rfl
 
 theorem failsA_ask_failed {L : Kernel.Loops} {V V' : List Nat} {A A' : List (List Nat)} {b c : Nat} {i a : List Nat}
     {d : List Nat} (k : Nat) (reqs : List AReq)
     (hT : L.turned b (nth V c) ⟨i.map (nth V), a.map (Kernel.anth A)⟩ = .failed d) (hc : nth V' c = nth V c)
     (hi : ∀ x, x ∈ i → nth V' x = nth V x) (ha : ∀ x, x ∈ a → Kernel.anth A' x = Kernel.anth A x) :
-    failsA L V' A' (cond false [] [⟨k, [], some (b, c, i, a)⟩] ++ reqs) = some d := by
+    failsA L V' A' (cond false [] [⟨k, [], [], some (b, c, i, a)⟩] ++ reqs) = some d := by
   rw [failsA_ask false k reqs hT hc hi ha]; rfl
 
 /-! ### The tests around a requirement -/
@@ -1053,15 +1056,16 @@ theorem gcomp_ok (gd : List (Nat × Bool)) (q : Nat) (V : List Nat) (A : List (L
 /-- What a side of an `if` asks, under its tests: nodes alone, each there,
     and none zero where a test is not as its side says (`on` false). -/
 def Quiet (on : Bool) (V : List Nat) (reqs : List AReq) : Prop :=
-  ∀ q, q ∈ reqs → q.run = none ∧ q.k < V.length ∧ (on = false → nth V q.k ≠ 0)
+  ∀ q, q ∈ reqs → q.run = none ∧ q.k < V.length ∧ (∀ i ∈ q.args, i < V.length) ∧ (on = false → nth V q.k ≠ 0)
 
 theorem Quiet.nil (on : Bool) (V : List Nat) : Quiet on V [] := fun _ h => absurd h List.not_mem_nil
 
 theorem Quiet.grow {on on' : Bool} {V V' : List Nat} {reqs : List AReq} (h : Quiet on V reqs)
     (hon : on' = false → on = false) (hle : V.length ≤ V'.length) (hp : ∀ i, i < V.length → nth V' i = nth V i) :
     Quiet on' V' reqs := fun q hq =>
-  ⟨(h q hq).1, Nat.lt_of_lt_of_le (h q hq).2.1 hle, fun ho => by
-    rw [hp _ (h q hq).2.1]; exact (h q hq).2.2 (hon ho)⟩
+  ⟨(h q hq).1, Nat.lt_of_lt_of_le (h q hq).2.1 hle,
+    fun i hi => Nat.lt_of_lt_of_le ((h q hq).2.2.1 i hi) hle, fun ho => by
+    rw [hp _ (h q hq).2.1]; exact (h q hq).2.2.2 (hon ho)⟩
 
 theorem Quiet.ev {on : Bool} {V : List Nat} {reqs : List AReq} (h : Quiet on V reqs) (ns : List Kernel.Node)
     (A : List (List Nat)) : Quiet on (ev ns V A).1 reqs :=
@@ -1076,22 +1080,22 @@ theorem Quiet.off {on on' : Bool} {V : List Nat} {reqs : List AReq} (h : Quiet o
 theorem Quiet.append {on : Bool} {V : List Nat} {xs ys : List AReq} (h1 : Quiet on V xs) (h2 : Quiet on V ys) :
     Quiet on V (xs ++ ys) := fun q hq => (List.mem_append.1 hq).elim (h1 q) (h2 q)
 
-theorem Quiet.cons {on : Bool} {V : List Nat} {k : Nat} (data : List Nat) {reqs : List AReq} (hk : k < V.length)
-    (hv : on = false → nth V k ≠ 0) (h : Quiet on V reqs) : Quiet on V (⟨k, data, none⟩ :: reqs) := fun q hq => by
+theorem Quiet.cons {on : Bool} {V : List Nat} {k : Nat} (data args : List Nat) {reqs : List AReq} (ha : ∀ i ∈ args, i < V.length) (hk : k < V.length)
+    (hv : on = false → nth V k ≠ 0) (h : Quiet on V reqs) : Quiet on V (⟨k, data, args, none⟩ :: reqs) := fun q hq => by
   cases List.mem_cons.1 hq with
-  | inl e => rw [e]; exact ⟨rfl, hk, hv⟩
+  | inl e => rw [e]; exact ⟨rfl, hk, ha, hv⟩
   | inr e => exact h q e
 
 /-- They fail as they did, whatever is evaluated after. -/
 theorem Quiet.same {on : Bool} {V V' : List Nat} {reqs : List AReq} (h : Quiet on V reqs) (L L' : Kernel.Loops)
     (A A' : List (List Nat)) (hp : ∀ i, i < V.length → nth V' i = nth V i) :
     failsA L' V' A' reqs = failsA L V A reqs :=
-  failsA_same reqs fun q hq => ⟨(h q hq).1, hp _ (h q hq).2.1⟩
+  failsA_same reqs fun q hq => ⟨(h q hq).1, hp _ (h q hq).2.1, fun i hi => hp i ((h q hq).2.2.1 i hi)⟩
 
 /-- None fails where a test is not as its side says. -/
 theorem Quiet.none {V V' : List Nat} {reqs : List AReq} (h : Quiet false V reqs) (L : Kernel.Loops)
     (A' : List (List Nat)) (hp : ∀ i, i < V.length → nth V' i = nth V i) : failsA L V' A' reqs = none :=
-  failsA_none reqs fun q hq => ⟨(h q hq).1, by rw [hp _ (h q hq).2.1]; exact (h q hq).2.2 rfl⟩
+  failsA_none reqs fun q hq => ⟨(h q hq).1, by rw [hp _ (h q hq).2.1]; exact (h q hq).2.2.2 rfl⟩
 
 theorem nth_ev_app (ns : List Kernel.Node) (V X : List Nat) (A Y : List (List Nat)) (i : Nat) (h : i < V.length) :
     nth (ev ns (V ++ X) (A ++ Y)).1 i = nth V i :=
@@ -1158,7 +1162,7 @@ theorem comp_lens : ∀ (p : Ap) (gd : List (Nat × Bool)) (top : Bool) (cnt : O
   | .arr d o rest, gd, top, cnt, B, tp, nb, ci, ai, sz, n, h => by
       simp only [Ap.comp, Bool.and_eq_true] at h ⊢
       exact comp_lens rest _ _ _ _ _ _ _ _ _ _ h.2
-  | .req orElse t data rest, gd, top, cnt, B, tp, nb, ci, ai, sz, n, h => by
+  | .req orElse t data args rest, gd, top, cnt, B, tp, nb, ci, ai, sz, n, h => by
       simp only [Ap.comp, Bool.and_eq_true] at h ⊢
       exact comp_lens rest _ _ _ _ _ _ _ _ _ _ h.1.2
   | .join t a b ks at_ rest, gd, top, cnt, B, tp, nb, ci, ai, sz, n, h => by
@@ -1198,9 +1202,9 @@ theorem ap_quiet : ∀ (p : Ap) (gd : List (Nat × Bool)) (top : Bool) (cnt : Op
       · rw [evalFrom_len, hn]
       · exact hg.mono (by rw [evalFrom_len]; exact Nat.le_add_right _ _)
       · exact gdOn_ev _ _ hg
-  | .req orElse t data rest, gd, top, cnt, B, tp, nb, ci, ai, sz, n, V, A, h, hn, hne, hg => by
+  | .req orElse t data args rest, gd, top, cnt, B, tp, nb, ci, ai, sz, n, V, A, h, hn, hne, hg => by
       simp only [Ap.comp, Bool.and_eq_true, decide_eq_true_eq] at h ⊢
-      obtain ⟨⟨⟨_, hrc⟩, hf⟩, hlt⟩ := h
+      obtain ⟨⟨⟨⟨_, ha⟩, hrc⟩, hf⟩, hlt⟩ := h
       rw [evalFrom_append, evalFrom_append]
       have hl1 : (Kernel.evalFrom μ cd L env (ecomp (cond orElse t.word t.nword) ci sz n).nodes V A).1.length =
           n + (ecomp (cond orElse t.word t.nword) ci sz n).nodes.length := by rw [evalFrom_len, hn]
@@ -1211,7 +1215,11 @@ theorem ap_quiet : ∀ (p : Ap) (gd : List (Nat × Bool)) (top : Bool) (cnt : Op
         (Kernel.evalFrom μ cd L env (ecomp (cond orElse t.word t.nword) ci sz n).nodes V A).2
         (by rw [hl1]; exact hlt) hg1
       rw [hl1, gdOn_ev _ _ hg] at gc
-      refine Quiet.cons data ?_ ?_ ?_
+      refine Quiet.cons data _ ?_ ?_ ?_ ?_
+      · intro i hi
+        have hlt' := of_decide_eq_true (List.all_eq_true.mp ha i hi)
+        simp only [evalFrom_len]
+        omega
       · exact Nat.lt_of_lt_of_le gc.1 (by simp only [evalFrom_len]; omega)
       · intro ho
         rw [Kernel.evalFrom_prefix μ cd L env _ _ _ _ gc.1, gc.2, if_neg (by rw [ho]; exact Bool.false_ne_true)]
@@ -1499,11 +1507,31 @@ theorem sound_arr (d : Nat) (o : AOp) (rest : Ap) (ih : Sound μ cd Bs F fm rest
   · rw [evalFrom_append]; exact h1 (hG.ev _ _) α K
   · rw [evalFrom_append]; exact h2
 
-theorem sound_req (orElse : Bool) (t : Cnd) (data : List Nat) (rest : Ap) (ih : Sound μ cd Bs F fm rest) :
-    Sound μ cd Bs F fm (.req orElse t data rest) := by
+theorem errArgs_ok {V : List Nat} {ctx ci : Trie Nat} (ht : Tied (WR V) ctx ci)
+    (args : List E) (ha : (args.map (errIndex ci V.length)).all (· < V.length) = true)
+    (r : Nat) {V' : List Nat} (hp : ∀ i, i < V.length → nth V' i = nth V i) :
+    ((args.map (errIndex ci V.length)).flatMap fun a => wordBytes (nth V' a)) =
+      args.flatMap fun x => wordBytes (x.den μ cd ctx r) := by
+  rw [List.flatMap_map]
+  apply payload_congr
+  intro x hx
+  have hlt := of_decide_eq_true (List.all_eq_true.mp ha _ (List.mem_map_of_mem hx))
+  simp only [hp _ hlt]
+  cases x <;> simp only [errIndex, Nat.lt_irrefl] at hlt <;> try contradiction
+  rename_i k
+  have h := ht k
+  cases hi : ci.get k with
+  | none => simp [hi] at hlt
+  | some i =>
+    cases hv : ctx.get k <;> rw [hi,hv] at h
+    · cases h
+    · simp [errIndex, hi, E.den, hv, (show Has V i _ from h).2]
+
+theorem sound_req (orElse : Bool) (t : Cnd) (data : List Nat) (args : List E) (rest : Ap) (ih : Sound μ cd Bs F fm rest) :
+    Sound μ cd Bs F fm (.req orElse t data args rest) := by
   intro gd top cnt B tp nb ci ai sz N env r V A ctx ac hok hK hB hN hsz hl ht hat hb hc
   simp only [Ap.comp, Bool.and_eq_true, decide_eq_true_eq] at hok hB hN ⊢
-  obtain ⟨⟨⟨htop, hrc⟩, hf⟩, hlt⟩ := hok
+  obtain ⟨⟨⟨⟨htop, ha⟩, hrc⟩, hf⟩, hlt⟩ := hok
   have he := ecomp_ok (μ := μ) (cd := cd) (L := (Kernel.loopsBelow μ cd Bs N)) hsz (cond orElse t.word t.nword) V A ctx ci
     hl ht hrc
   have hwd := word_den μ cd ctx r t
@@ -1518,7 +1546,11 @@ theorem sound_req (orElse : Bool) (t : Cnd) (data : List Nat) (rest : Ap) (ih : 
     have hat_ := (he.ev (μ := μ) (cd := cd) (L := (Kernel.loopsBelow μ cd Bs N)) (env := env) (A := (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp (cond orElse t.word t.nword) ci sz V.length).nodes V A).2) (rest.comp fm [] true cnt (learnB (cond orElse (.not t) t) B tp) tp nb ci ai sz
       (V.length + (ecomp (cond orElse t.word t.nword) ci sz V.length).nodes.length)).nodes).2
     by_cases hp : (cond orElse t.word t.nword).den μ cd ctx r = 0
-    · rw [failsA_zero data _ (hat_.trans hp)]
+    · rw [failsA_zero data _ _ (hat_.trans hp), errArgs_ok (μ := μ) (cd := cd) ht args ha r (by
+        intro i hi
+        rw [Kernel.evalFrom_prefix μ cd _ env _ _ _ _ (by simp only [evalFrom_len]; omega)]
+        rw [Kernel.evalFrom_prefix μ cd _ env _ _ _ _ (by exact hi)]
+        )]
       refine ⟨ctx, ac, fun _ α K => ?_, fun h => h.elim (fun h => by cases h) (fun h => by cases h)⟩
       cases orElse with
       | false =>
@@ -1527,7 +1559,7 @@ theorem sound_req (orElse : Bool) (t : Cnd) (data : List Nat) (rest : Ap) (ih : 
       | true =>
         have hh : ¬ t.holds μ cd ctx r := hwd.1.1 hp
         simp only [Ap.run, if_neg hh]
-    · rw [failsA_pos data _ (fun h => hp (hat_.symm.trans h))]
+    · rw [failsA_pos data _ _ (fun h => hp (hat_.symm.trans h))]
       have hn : ¬ (cond orElse (Cnd.not t) t).holds μ cd ctx r := by
         cases orElse with
         | false => exact fun hh => hp (hwd.2.2 hh)
@@ -1574,7 +1606,12 @@ theorem sound_req (orElse : Bool) (t : Cnd) (data : List Nat) (rest : Ap) (ih : 
     have hat_ := (Kernel.evalFrom_prefix μ cd (Kernel.loopsBelow μ cd Bs N) env (rest.comp fm gd false cnt B tp nb ci ai sz
       (V.length + (ecomp (cond orElse t.word t.nword) ci sz V.length).nodes.length + (gcomp gd (ecomp (cond orElse t.word t.nword) ci sz V.length).at_ (V.length + (ecomp (cond orElse t.word t.nword) ci sz V.length).nodes.length)).1.length)).nodes _ (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (gcomp gd (ecomp (cond orElse t.word t.nword) ci sz V.length).at_ (V.length + (ecomp (cond orElse t.word t.nword) ci sz V.length).nodes.length)).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp (cond orElse t.word t.nword) ci sz V.length).nodes V A).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp (cond orElse t.word t.nword) ci sz V.length).nodes V A).2).2 _ gc.1).trans gc.2
     by_cases hp : (cond orElse t.word t.nword).den μ cd ctx r = 0
-    · rw [failsA_zero data _ (hat_.trans hp)]
+    · rw [failsA_zero data _ _ (hat_.trans hp), errArgs_ok (μ := μ) (cd := cd) ht args ha r (by
+        intro i hi
+        rw [Kernel.evalFrom_prefix μ cd _ env _ _ _ _ (by simp only [evalFrom_len]; omega)]
+        rw [Kernel.evalFrom_prefix μ cd _ env _ _ _ _ (by simp only [evalFrom_len]; omega)]
+        rw [Kernel.evalFrom_prefix μ cd _ env _ _ _ _ (by exact hi)]
+        )]
       cases orElse with
       | false =>
         have hh : t.holds μ cd ctx r := hwd.2.1 hp
@@ -1582,7 +1619,7 @@ theorem sound_req (orElse : Bool) (t : Cnd) (data : List Nat) (rest : Ap) (ih : 
       | true =>
         have hh : ¬ t.holds μ cd ctx r := hwd.1.1 hp
         simp only [Ap.run, if_neg hh]
-    · rw [failsA_pos data _ (fun h => hp (hat_.symm.trans h))]
+    · rw [failsA_pos data _ _ (fun h => hp (hat_.symm.trans h))]
       have h1 := h1 ((hG.ev _ _).ev _ _) α K
       cases orElse with
       | false =>
@@ -1673,7 +1710,7 @@ theorem fits_ok (p : Ap) {m : List Bool} {α : Type} {z : α} {r : Nat} {ks : Li
     | of e => exact hi_sound μ cd r hb e
     | _ => intro _ he; cases he
   | arr d o rest ih => rw [Ap.run] at hr; exact ih hb h hr
-  | req b t data rest ih =>
+  | req b t data args rest ih =>
     cases b <;> rw [Ap.run] at hr <;> split at hr <;> first | cases hr | exact ih hb h hr
   | join t a b js d rest ia ib ir =>
     simp only [Ap.fits, Bool.and_eq_true, decide_eq_true_eq] at h
@@ -2514,7 +2551,7 @@ theorem ap_sound : ∀ (p : Ap), Sound μ cd Bs F fm p
   | .ret vals => sound_ret vals
   | .word d o rest => sound_word d o rest (ap_sound rest)
   | .arr d o rest => sound_arr d o rest (ap_sound rest)
-  | .req orElse t data rest => sound_req orElse t data rest (ap_sound rest)
+  | .req orElse t data args rest => sound_req orElse t data args rest (ap_sound rest)
   | .join t a b ks at_ rest => sound_join t a b ks at_ rest (ap_sound a) (ap_sound b) (ap_sound rest)
   | .loop count ks init cw wc ca body at_ rest =>
     sound_loop count ks init cw wc ca body at_ rest (ap_sound body) (ap_sound rest)
