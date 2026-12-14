@@ -12,7 +12,15 @@ ROM := $(ROOT)/.context/tmp/falcon512-rom
 .NOTPARALLEL:
 .PHONY: check verify vectors audit tamper fetch shake rom
 
-check: verify vectors audit tamper
+BUILD_FLAGS ?= --fast
+.PHONY: check-fast check-release
+check: check-fast check-release
+
+check-fast:
+	$(MAKE) BUILD_FLAGS=--fast verify vectors audit tamper
+
+check-release:
+	$(MAKE) BUILD_FLAGS= verify vectors audit tamper
 
 fetch:
 	mkdir -p "$(ETH)/test" "$(ETH)/src"
@@ -23,7 +31,7 @@ fetch:
 
 verify:
 	$(ADDER) check
-	$(ADDER) build --fast
+	$(ADDER) build $(BUILD_FLAGS)
 	$(ADDER) profile
 	$(ADDER) verify
 	cd .adder && lake env lean -R .. -o .lake/build/lib/lean/Parameters.olean ../Parameters.lean

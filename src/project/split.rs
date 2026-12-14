@@ -770,6 +770,26 @@ pub(super) fn array_names<'a>(graph: &adder::graph::Parsed, names: &[&'a str]) -
     aligned
 }
 
+// Mirror Dense.safeBelow. A frame may receive its own checked window,
+// but all projections reached from it must be independent of calldata.
+fn indirect_reads(graph: &adder::graph::Parsed, source: &[usize]) -> Option<Vec<bool>> {
+    use adder::graph::FNode::*;
+    let mut closed = BTreeSet::new();
+    let mut local = Vec::new();
+    for &b in source {
+        let body = &graph.bodies.get(b)?.graph;
+        let indirect = body.loops.iter().any(|lp| !closed.contains(&(lp.body as usize)));
+        local.push(indirect);
+        if !indirect && !body.nodes.iter().any(|n| matches!(n,
+            Word(..) | Input(..) | Read(..) | Size | Value | Pre(_, _, true, ..)
+                | HashData(..) | ACopy(..)
+        )) {
+            closed.insert(b);
+        }
+    }
+    Some(local)
+}
+
 fn frames(
     path: &Path,
     code: &[u8],
@@ -901,29 +921,7 @@ fn frames(
     for (i, pc, buf) in data {
         nodes[i].data.push((pc, buf))
     }
-    // The current body may also carry a checked window of calldata.
-    // Mirror Dense.safeBelow. Leaves ignore the entire earlier environment.
-    // For a nested call or loop, check the environment for indirect reads.
-    let mut closed = true;
-    let mut local = vec![];
-    for &b in &source {
-        use adder::graph::FNode::*;
-        let body = &graph.bodies.get(b).ok_or_else(no_cut)?.graph;
-        local.push(!closed && !body.loops.is_empty());
-        closed &= !body.nodes.iter().any(|n| {
-            matches!(
-                n,
-                Word(..)
-                    | Input(..)
-                    | Read(..)
-                    | Size
-                    | Value
-                    | Pre(_, _, true, ..)
-                    | HashData(..)
-                    | ACopy(..)
-            )
-        });
-    }
+    let local = indirect_reads(graph, &source).ok_or_else(no_cut)?;
     // Use the same inclusive allocation bounds as array lowering.
     // A dynamic length with no tighter static estimate gets a prior.
     let mut lengths = BTreeMap::<usize, usize>::new();
@@ -1361,6 +1359,22 @@ impl Graph {
     }
 }
 
+fn reserve(room: &mut [usize], spare: &mut usize, owners: impl Iterator<Item = usize>, bytes: usize) -> bool {
+    let bins: Vec<_> = owners.collect();
+    if bins.is_empty() || bins.contains(&0) && room[0] < bytes {
+        return false;
+    }
+    let deficit = bins.iter().map(|&i| bytes.saturating_sub(room[i])).sum::<usize>();
+    if deficit > *spare {
+        return false;
+    }
+    *spare -= deficit;
+    for i in bins {
+        room[i] = room[i].saturating_sub(bytes);
+    }
+    true
+}
+
 // An object can have many call sites for the same callee, including sites
 // in different turns. Expand a caller/callee pair atomically: the reader
 // can still abstract the callee in every other frame equation.
@@ -1423,9 +1437,9 @@ impl Graph {
             return vec![];
         };
         let mut plans = vec![];
-        // Retain small frontiers to expose marginal losses. Later
-        // prefixes spend aggregate capacity, irrespective of which bin
-        // happened to contain a caller before re-export.
+        // Charge each copy to its actual linked module, including stubs
+        // and data. Extra contracts may split a satellite, never Main.
+        let bins: Vec<_> = std::iter::once(&bundle.main).chain(&bundle.satellites).collect();
         let limit = settings.max_module_bytes.unwrap_or(CODE_LIMIT);
         let first = bundle.satellites.len() + 1;
         // At the first expanded budget, measure both the high-rate
@@ -1435,17 +1449,19 @@ impl Graph {
             .chain([(first + 1, peak / 8, 192), (first + 1, peak / 16, 384)])
             .chain((first + 2..=first + choices.len() + 2).map(|k| (k, 0, usize::MAX)));
         for (k, threshold, per_caller) in budgets.take_while(|b| b.0 <= settings.contracts()) {
-            let mut room = k
-                .saturating_mul(limit)
-                .saturating_sub(bundle.monolithic_bytes);
+            let mut room: Vec<_> = bins.iter().map(|m| limit.saturating_sub(m.bytes)).collect();
+            let mut spare = (k - first) * limit;
             let mut selected = vec![];
             let mut added = BTreeMap::<_, usize>::new();
             for &(_, _, caller, callee, rate, bytes, nodes) in &choices {
                 let count = added.entry(caller).or_default();
-                if rate < threshold || bytes > room || *count + nodes > per_caller {
+                if rate < threshold || *count + nodes > per_caller {
                     continue;
                 }
-                room -= bytes;
+                let owners = bins.iter().enumerate().filter_map(|(i, m)| m.functions.contains(caller).then_some(i));
+                if !reserve(&mut room, &mut spare, owners, bytes) {
+                    continue;
+                }
                 *count += nodes;
                 selected.push(format!("{callee}@{caller}"));
             }
@@ -1724,9 +1740,9 @@ pub(super) fn partition(
     }
     let ((price, _, _), bundle) = winner.ok_or("no candidate partition")?;
     let gas = g.profile(&bundle, &p.test)?;
-    let mut ranked: Vec<_> = (1..g.nodes.len()).filter(|&i| gas[i] > 0).collect();
+    let mut ranked: Vec<_> = (0..g.nodes.len()).filter(|&i| gas[i] > 0).collect();
     ranked.sort_by_key(|&i| std::cmp::Reverse(gas[i]));
-    let hot = ranked.into_iter().take(16).map(|i| g.nodes[i].id).collect();
+    let hot = ranked.into_iter().take(16).map(|i| if i == 0 { usize::MAX } else { g.nodes[i].id }).collect();
     let exclusive = g
         .nodes
         .iter()
@@ -2178,6 +2194,22 @@ mod tests {
     }
 
     #[test]
+    fn only_reachable_calldata_taints_a_caller() {
+        let graph = adder::graph::parse("B\nW 0\nN 0\nB\nU 1\nN 0\nB\nxcall 1 w 0 |\nN 0\nB\nxcall 0 w 0 |\nN 0\nB\nxcall 3 w 0 |\nN 0\nU 0\nO 0\n");
+        assert_eq!(indirect_reads(&graph, &[0, 1, 2, 3, 4]).unwrap(), [false, false, false, true, true]);
+    }
+
+    #[test]
+    fn a_full_main_preserves_satellite_headroom() {
+        let mut room = [1, 15, 5];
+        let mut spare = 10;
+        assert!(!reserve(&mut room, &mut spare, [0, 1].into_iter(), 3));
+        assert!(reserve(&mut room, &mut spare, [1].into_iter(), 15));
+        assert!(reserve(&mut room, &mut spare, [2].into_iter(), 12));
+        assert_eq!((room, spare), ([1, 0, 0], 3));
+    }
+
+    #[test]
     fn array_frame_names_skip_counted_bodies() {
         let graph = adder::graph::parse("B\nWV 0\nN 0\nB\nAV 0\nU 0\naget 0 1\nN 2 1\nU 2\nU 0\nanew 0 1\nxcall 1 w 0 | 2\nO 3\n");
         assert_eq!(array_names(&graph, &["read"]), ["-", "read"]);
@@ -2227,7 +2259,7 @@ mod tests {
             e.calls = hits;
             e.floor = if from == 3 { 64 } else { 1 };
         }
-        let bundle = Bundle {
+        let mut bundle = Bundle {
             main: Module {
                 functions: vec!["f2".into()],
                 bytes: 300,
@@ -2250,8 +2282,12 @@ mod tests {
             g.expansion_plans(&src, &bundle, &settings, false),
             ["f1@f3"]
         );
-        // The caller has less than 200 bytes left. A third bin is legal.
+        // A third bin can absorb satellite overflow. It does not create
+        // space in Main, and a full Main must not block the other caller.
         settings.max_module_bytes = Some(400);
+        assert!(g.expansion_plans(&src, &bundle, &settings, true).is_empty());
+        assert_eq!(g.expansion_plans(&src, &bundle, &settings, false), ["f1@f3"]);
+        std::mem::swap(&mut bundle.main, &mut bundle.satellites[0]);
         assert_eq!(g.expansion_plans(&src, &bundle, &settings, true), ["f1@f2"]);
         settings.max_contracts = Some(2);
         assert!(g.expansion_plans(&src, &bundle, &settings, true).is_empty());

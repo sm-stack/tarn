@@ -17,7 +17,7 @@ const SEARCH: &[&str] = &[
 ];
 // Relocatable units need a free stack window for their continuation,
 // scratch cursor and deep copies at joins.
-const BOUNDED_OBJECTS: &str = "--beam 2 --moves 3 --swap 6 --again 0 --hot 0 --turn-jumps 1 --bounded-joins 1 --places 13 --deep-operands 1 --shapes 0 --objects 1";
+const BOUNDED_OBJECTS: &str = "--beam 2 --moves 3 --swap 6 --again 0 --hot 0 --turn-jumps 1 --bounded-joins 1 --places 14 --word-bounds 1 --stride-bounds 1 --deep-operands 1 --shapes 0 --objects 1";
 // Expanded loop bodies expose repeated literals and address arithmetic.
 const INLINE_OBJECTS: &str = "--pin 1 --immediate-offsets 1 --fuse-count 1 --align-turns 1";
 const CASCADE: &str = "--hot 1 --cascade 1";
@@ -69,6 +69,16 @@ fn hot_bodies(graph: &adder::graph::Parsed, sample: Option<&profile::Sample>) ->
     }
     ranked.sort_unstable();
     ranked.into_iter().take(3).map(|(_, id)| id).collect()
+}
+
+// Fully unrolling an array builder can expose fixed entries even when
+// the profile preferred dynamic addressing for the original loop.
+fn exposes_stores(before: &adder::graph::Parsed, after: &adder::graph::Parsed) -> bool {
+    let stores = |g: &adder::graph::FGraph| {
+        g.nodes.iter().filter(|n| matches!(n, adder::graph::FNode::ASet(..))).count()
+    };
+    stores(&after.graph) > stores(&before.graph)
+        || before.bodies.iter().zip(&after.bodies).any(|(a,b)| stores(&b.graph) > stores(&a.graph))
 }
 
 fn searches(bounded: bool) -> impl Iterator<Item = &'static str> {
@@ -502,15 +512,19 @@ import Adder.GenBundle
             let mut seed = (u128::MAX, usize::MAX, COMBINED[2]);
             let mut group = (u128::MAX, usize::MAX, 0);
             let mut motion = u128::MAX;
+            let mut static_unroll = None;
             let mut trials = searches(self.bounded_layout)
                 .map(|f| (f, 0))
-                .chain((1..=7).filter(|_| measured).map(|m| ("", m)))
+                .chain((1..=8).filter(|_| measured).map(|m| ("", m)))
                 .enumerate()
                 .peekable();
             let mut pending = None;
             while let Some((i, (base, mode))) = trials.next() {
                 let mut flags = base.to_owned();
-                if mode != 0 {
+                if mode == 8 {
+                    let Some(extra) = static_unroll.take() else { continue };
+                    flags = extra;
+                } else if mode != 0 {
                     if seed.0 == u128::MAX || !adder::simplify::eligible(&graph) {
                         continue;
                     }
@@ -541,12 +555,16 @@ import Adder.GenBundle
                         }
                         1..=4 | 32 | 34 if !loops.is_empty() => {
                             let hot = hot_bodies(&graph, sample.as_ref());
-                            if adder::simplify::expand(&mut graph.clone(), edit, &hot, budget)
+                            let mut expanded = graph.clone();
+                            if adder::simplify::expand(&mut expanded, edit, &hot, budget)
                                 .is_none()
                             {
                                 continue;
                             }
                             flags = format!("{} --expand {edit} --budget {budget}", seed.2);
+                            if edit == 1 && !flags.contains("--static-entries") && exposes_stores(&graph, &expanded) {
+                                static_unroll = Some(format!("{flags} --static-entries 1"));
+                            }
                         }
                         _ => continue,
                     }
@@ -899,6 +917,15 @@ import Adder.GenBundle
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unrolling_an_array_builder_exposes_stores() {
+        let g = adder::graph::parse("B\nAV 0\nU 1\naset 0 1 1\nAN 2\nN\nU 4\nU 0\nanew 0 1\nXL 0 0 a 0 | 2\naget 3 1\nO 4\n");
+        let mut unrolled = g.clone();
+        assert!(!exposes_stores(&g, &unrolled));
+        adder::simplify::expand(&mut unrolled, 1, &[], 1000).unwrap();
+        assert!(exposes_stores(&g, &unrolled));
+    }
 
     #[test]
     fn rollback_keeps_the_profitable_subset_per_caller() {

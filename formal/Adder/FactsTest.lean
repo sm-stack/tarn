@@ -422,6 +422,13 @@ example : masked 6 2 0 = false := by decide +kernel -- OR
 example : masked 3 2 7 = false := by decide +kernel -- one entry short
 example : masked 3 2 2 = false := by decide +kernel -- not a table
 
+private def shiftCtx : Ctx := ⟨Gen.ofList [.num 4, .word 4, .op .shl [0,1],
+  .op .shl [1,0], .num 60, .op .shl [4,1]], 6, .nil, 0, [], []⟩
+example : derive shiftCtx [] none [] (.shlUp 2) =
+    some (.le (.one (.node 2)) ⟨[(.node 1,16)],0⟩) := by decide +kernel
+example : derive shiftCtx [] none [] (.shlUp 3) = none := by decide +kernel
+example : derive shiftCtx [] none [] (.shlUp 5) = none := by decide +kernel
+
 abbrev productCtx : Ctx := ⟨Gen.ofList [.num 4, .word 4, .op .mul [0,1],
   .op .mul [1,0], .op .mul [0,4]], 5, .nil, 0, [], []⟩
 

@@ -314,6 +314,7 @@ def parseWhy (t : String) : Option Why :=
   | ["addUp", x] => x.toNat?.map .addUp
   | ["addDown", x, w] => do return .addDown (← x.toNat?) (← parseUses w)
   | ["mulDown", x, w] => do return .mulDown (← x.toNat?) (← parseUses w)
+  | ["shlUp", x] => x.toNat?.map .shlUp
   | ["mulUp", x] => x.toNat?.map .mulUp
   | ["shrUp", x] => x.toNat?.map .shrUp
   | ["literal", a] => a.toNat?.map .literal
@@ -361,6 +362,7 @@ def whyText : Why → String
   | .addUp x => s!".addUp {x}"
   | .addDown x w => s!".addDown {x} {usesText w}"
   | .mulDown x w => s!".mulDown {x} {usesText w}"
+  | .shlUp x => s!".shlUp {x}"
   | .mulUp x => s!".mulUp {x}"
   | .shrUp x => s!".shrUp {x}"
   | .literal a => s!".literal {a}"
@@ -618,6 +620,9 @@ def Job.poolWords (j : Job) (mem : List Seg) : List Seg :=
     match lookupWord mem off with
     | some (.lit x) => some (Seg.word off (.lit x))
     | _ => none
+
+def usesArray (nodes : List Node) (i : Nat) : Bool :=
+  nodes.any fun n => n.arefs.contains i
 
 /-- The compiler reserves another window for each nested emitter.
     This only nominates slots. Each retained assertion is checked on
@@ -3302,12 +3307,9 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
           let some (.push off,len) := inner.c.instr pos | continue
           if inner.c.instr (pos+len) == some (.mstore,1) then slots := off :: slots
         return slots
-      -- A scalar turn can carry untouched arrays for which no projection
-      -- exists at the exit. Keep their caller's length tags via kept
-      -- slots. Renaming to the inner AV would lose the only witness.
-      let passive := j.heap && B.nodes.all fun
-        | .avar _ | .wvar _ | .op .. | .num _ | .ite .. => true
-        | _ => false
+      -- Keep a passive parameter's caller tag when no array projection
+      -- exists at the exit. Reads from other arrays (including ROM) do
+      -- not need this length, and an inner length would lose its name.
       let parked := j.parked arrive.mem fun off a => do
         guard (!writes.contains off)
         let loan := (indexed B.next).findSome? fun (i,k) => do
@@ -3320,7 +3322,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
           if a == .lit j.lo then return a
           (indexed ainit).findSome? fun (_,k) => do
             let i ← B.nodes.findIdx? (· == .avar k)
-            guard (!passive || v.nodes.any (· == .loop b count init ainit (.arr k)))
+            guard (usesArray B.nodes i || v.nodes.any (· == .loop b count init ainit (.arr k)))
             guard ((lenTurn inner.c B.anext i i || !order.contains (words+arrays+k)) && aslotEntry j.μ v.c inner.c init ainit words none (.len i) a)
             return Tag.len i
         if loan.isSome then loan

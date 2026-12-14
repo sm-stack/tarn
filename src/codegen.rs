@@ -340,8 +340,8 @@ impl Op {
     /// dual comparison without changing the surviving stack. Walk instruction
     /// boundaries because a PUSH immediate can also end in 0x90.
     fn orient(bytes: &mut Vec<u8>) -> u32 {
-        let [.., 0x90, op @ (0x10 | 0x12)] = bytes.as_slice() else { return 0 };
-        let dual = *op + 1;
+        let [.., 0x90, op @ 0x10..=0x13] = bytes.as_slice() else { return 0 };
+        let dual = *op ^ 1;
         let swap = bytes.len() - 2;
         let mut pc = 0;
         while pc < swap {
@@ -1532,18 +1532,10 @@ fn arrangements(start: &[u32], op: &Op, need: &[u32], dup_ok: &[bool], opt: &Opt
 
 /// The search itself.
 fn arrangements_new(start: &[u32], op: &Op, need: &[u32], dup_ok: &[bool], opt: &Options, deep: bool, mem: &[(u32, u16)]) -> Vec<(Vec<u32>, u32, Vec<u8>)> {
-    // A call of many arguments: each in its turn, a number pushed and a
-    // value copied. The search below would look at every layout six moves
-    // and more away; what this leaves of a value read for the last time
-    // is dropped later.
+    // For a wide call, compare copying every operand with moving
+    // last uses into place. Avoid enumerating full stack permutations.
     if (op.call.is_some() || !op.more.is_empty()) && op.req.len() > 4 {
-        if opt.cascade && op.call.is_some() && !op.imms.is_empty() && op.req.iter().all(|v| v & IMM == 0) {
-            if let Some(plan) = swapped_up(start, op, need, opt, mem) {
-                if plan.1 <= 3 * op.req.len() as u32 && legal(&plan.0, op, need, mem) {
-                    return vec![plan];
-                }
-            }
-        }
+        let moved = swapped_up(start, op, need, opt, mem);
         let (mut stack, mut cost, mut bytes) = (start.to_vec(), 0u32, Vec::new());
         let direct = op.req.iter().all(|&r| {
             if r & IMM != 0 {
@@ -1567,8 +1559,11 @@ fn arrangements_new(start: &[u32], op: &Op, need: &[u32], dup_ok: &[bool], opt: 
             true
         });
         if direct && legal(&stack, op, need, mem) {
-            return vec![(stack, cost, bytes)];
+            // Charge the direct plan for copies that have to be popped.
+            let cleanup = op.values().filter(|&v| need[v as usize] == 1).count() as u32;
+            return vec![moved.filter(|p| p.1 <= cost + 2 * cleanup).unwrap_or((stack, cost, bytes))];
         }
+        if let Some(plan) = moved { return vec![plan]; }
     }
     let mut nodes = vec![Search { stack: start.to_vec(), cost: 0, parent: usize::MAX, step: vec![] }];
     let mut seen: HashMap<Vec<u32>, u32> = HashMap::new();
@@ -1683,83 +1678,84 @@ fn arrangements_new(start: &[u32], op: &Op, need: &[u32], dup_ok: &[bool], opt: 
     goals.into_iter().map(|at| (nodes[at].stack.clone(), nodes[at].cost, path(&nodes, at))).collect()
 }
 
-/// The operands brought up without a search. First what is missing is
-/// put on top: an immediate pushed, a value the operation reads more
-/// often than it lies, or reads for the last time but once, copied.
-/// Then each operand, the deepest first, goes to the top and from there
-/// to its place, two swaps at most. For a loop's state of more words
-/// than the search reaches in its moves; not the cheapest way. None
-/// where a value lies past a DUP16 or a SWAP16.
+/// Arrange last uses before pushing the trailing constants and copies.
+/// Keep the original strategy available when a later DUP would be too deep.
 fn swapped_up(start: &[u32], op: &Op, need: &[u32], opt: &Options, mem: &[(u32, u16)]) -> Option<(Vec<u32>, u32, Vec<u8>)> {
-    let k = op.req.len();
-    let (mut stack, mut bytes, mut cost) = (start.to_vec(), Vec::new(), 0u32);
-    for (at, &v) in op.req.iter().enumerate() {
-        if op.req[..at].contains(&v) {
-            continue;
-        }
+    let spare = |v: u32| usize::from(v & IMM == 0 && !mem.iter().any(|&(x, _)| x == v)
+        && need[v as usize] as usize > op.req.iter().filter(|&&x| x == v).count());
+    let split = op.req.iter().enumerate().rfind(|&(i, &v)| {
+        start.iter().filter(|&&x| x == v).count() > spare(v) + op.req[..i].iter().filter(|&&x| x == v).count()
+    }).map_or(0, |(i, _)| i + 1);
+    let push = |stack: &mut Vec<u32>, bytes: &mut Vec<u8>, v: u32| -> Option<u32> {
+        let cost;
         if v & IMM != 0 {
-            if !stack.contains(&v) {
-                let slot = (v & !IMM) as usize;
-                let (push, gas) = match op.places.get(slot).copied().flatten() {
-                    Some(place) => ([push_bytes(U256::from(place)), vec![0x51]].concat(), if place == 0 { 5 } else { 6 }),
-                    None => push_const(op.imms[slot], (!opt.objects).then_some(opt.runs)),
-                };
-                stack.push(v);
-                bytes.extend(push);
-                cost += gas;
-            }
-            continue;
-        }
-        let read = op.req.iter().filter(|&&r| r == v).count();
-        let kept = mem.iter().any(|&(held, _)| held == v);
-        let wanted = read + usize::from(need[v as usize] as usize > read && !kept);
-        while stack.iter().filter(|&&s| s == v).count() < wanted {
-            let Some(pos) = stack.iter().rposition(|&s| s == v) else {
-                let place = mem.iter().find(|e| e.0 == v)?.1;
-                let addr = opt.kept_from + 32 * place as usize;
-                bytes.extend(push_bytes(U256::from(addr)));
-                bytes.push(0x51);
-                stack.push(v);
-                cost += if addr == 0 { 5 } else { 6 };
-                continue;
+            let slot = (v & !IMM) as usize;
+            let (push, gas) = match op.places.get(slot).copied().flatten() {
+                Some(place) => ([push_bytes(U256::from(place)), vec![0x51]].concat(), if place == 0 { 5 } else { 6 }),
+                None => push_const(op.imms[slot], (!opt.objects).then_some(opt.runs)),
             };
+            bytes.extend(push);
+            cost = gas;
+        } else if let Some(pos) = stack.iter().rposition(|&s| s == v) {
             let depth = stack.len() - pos;
-            if depth > 16 {
-                return None;
-            }
-            stack.push(v);
+            if depth > 16 { return None; }
             bytes.push(0x7f + depth as u8);
-            cost += 3;
+            cost = 3;
+        } else {
+            let slot = mem.iter().find(|e| e.0 == v)?.1;
+            let addr = opt.kept_from + 32 * slot as usize;
+            bytes.extend(push_bytes(U256::from(addr)));
+            bytes.push(0x51);
+            cost = if addr == 0 { 5 } else { 6 };
         }
-    }
-    let len = stack.len();
-    // A parked prefix below the accessible suffix needs no swaps.
-    if len < k || k > 17 {
-        return None;
-    }
-    for (at, &v) in (len - k..len).zip(&op.req) {
-        // The top two operands may already be in the other legal
-        // order. For modular arithmetic the modulus stays below both.
-        if op.commutes && at + 2 == len && matches(&stack, op) {
-            break;
+        stack.push(v);
+        Some(cost)
+    };
+    let attempt = |k: usize| {
+        let (mut stack, mut bytes, mut cost) = (start.to_vec(), Vec::new(), 0u32);
+        for (at, &v) in op.req[..k].iter().enumerate() {
+            if op.req[..at].contains(&v) { continue; }
+            let wanted = op.req[..k].iter().filter(|&&r| r == v).count() + spare(v);
+            while stack.iter().filter(|&&s| s == v).count() < wanted {
+                cost += push(&mut stack, &mut bytes, v)?;
+            }
         }
-        if stack[at] == v {
-            continue;
-        }
-        // The copy nearest the top that is in no place already filled.
-        let from = (0..len).rev().find(|&i| stack[i] == v && !(len - k..at).contains(&i))?;
-        if len - from > 17 {
+        let len = stack.len();
+        // A parked prefix below the accessible suffix needs no swaps.
+        if len < k || k > 17 {
             return None;
         }
-        for other in [from, at] {
-            if other != len - 1 {
-                stack.swap(len - 1, other);
-                bytes.push(0x8f + (len - 1 - other) as u8);
-                cost += 3;
+        for (at, &v) in (len - k..len).zip(&op.req) {
+            // The top two operands may already be in the other legal
+            // order. For modular arithmetic the modulus stays below both.
+            if k == op.req.len() && op.commutes && at + 2 == len && matches(&stack, op) {
+                break;
+            }
+            if stack[at] == v {
+                continue;
+            }
+            // The copy nearest the top that is in no place already filled.
+            let from = (0..len).rev().find(|&i| stack[i] == v && !(len - k..at).contains(&i))?;
+            if len - from > 17 {
+                return None;
+            }
+            for other in [from, at] {
+                if other != len - 1 {
+                    stack.swap(len - 1, other);
+                    bytes.push(0x8f + (len - 1 - other) as u8);
+                    cost += 3;
+                }
             }
         }
-    }
-    (matches(&stack, op) && legal(&stack, op, need, mem)).then_some((stack, cost, bytes))
+        for &v in &op.req[k..] {
+            cost += push(&mut stack, &mut bytes, v)?;
+        }
+        (matches(&stack, op) && legal(&stack, op, need, mem)).then_some((stack, cost, bytes))
+    };
+    let full = op.req.len();
+    let plan = attempt(split);
+    if split == full || split == 0 && plan.is_some() { return plan; }
+    plan.into_iter().chain(attempt(full)).min_by_key(|p| p.1)
 }
 
 /// Swaps and pops that bring the stack to a layout accepted by `done`: the
@@ -2481,6 +2477,20 @@ mod tests {
     }
 
     #[test]
+    fn place_last_use_before_push_and_copy() {
+        for (arg, tail) in [(IMM, vec![0x60, 7]), (1, vec![0x81])] {
+            let op = reads(vec![0, arg], vec![U256::from(7)]);
+            let (_, cost, code) = swapped_up(&[0, 1, 2], &op, &[1, 2, 1], &Options::default(), &[]).unwrap();
+            assert_eq!(code, [vec![0x91], tail].concat());
+            assert_eq!(cost, 6);
+        }
+        let mut op = reads((0..6).collect(), vec![]);
+        op.call = Some(0);
+        let plans = arrangements_new(&op.req, &op, &[1; 6], &[true; 6], &Options::default(), false, &[]);
+        assert_eq!(plans, vec![(op.req, 0, vec![])]);
+    }
+
+    #[test]
     fn a_last_argument_at_dup16_can_survive_two_pushes() {
         let op = reads(vec![IMM, IMM | 1, 0], vec![U256::from(7), U256::from(8)]);
         let start = State { stack: (0..16).collect(), cost: 0, code: None, mem: vec![], top: 0 };
@@ -2583,7 +2593,7 @@ mod tests {
     }
 
     #[test]
-    fn a_value_past_the_sixteenth_place_is_not_swapped_up() {
+    fn a_last_use_can_move_from_swap16_before_duplication() {
         // Arrange: value 0 read twice, its one copy seventeen deep.
         let op = reads(vec![0, 0], Vec::new());
         let start: Vec<u32> = (0..17).collect();
@@ -2593,6 +2603,7 @@ mod tests {
         let found = swapped_up(&start, &op, &need, &Options::default(), &[]);
 
         // Assert
-        assert!(found.is_none());
+        assert_eq!(found.unwrap().2, [0x9f, 0x80]);
+        assert!(swapped_up(&(0..18).collect::<Vec<_>>(), &op, &[2; 18], &Options::default(), &[]).is_none());
     }
 }

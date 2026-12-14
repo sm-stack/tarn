@@ -883,8 +883,8 @@ struct Emitter<'a> {
     /// See `Structured::jumps` and `Structured::calls`.
     rets: Vec<usize>,
     calls: Vec<(usize, usize)>,
-    /// The options for a loop's body: a call runs it many times, so there a
-    /// byte of code is never worth a unit of gas.
+    /// A bounded local layout prices literals by the expected executions
+    /// of the turn. Other loops optimize execution gas alone.
     body_opt: Options,
     orient_turns: bool,
     in_body: bool,
@@ -1266,25 +1266,33 @@ fn pinned(ops: &[Op], id: u32) -> Option<(Vec<Op>, u32)> {
     Some((result, uses))
 }
 
-// Move a literal below the preceding expression. Scan instruction
+// Move a literal or copy below the preceding expression. Scan instruction
 // boundaries inside one straight schedule (no labels or relocation
 // sites). At depth d, DUPn reads through the new literal iff n > d.
-// Never exchange the operands of the arithmetic instruction itself.
+// Keep noncommuting operands in their original order.
 fn early_literals(code: &mut Vec<u8>, start: usize) -> u32 {
     let mut pcs: Vec<usize> = Vec::new();
     let mut pc = start;
     let mut saved = 0;
     while pc < code.len() {
         let op = code[pc];
-        if matches!(op, 0x03 | 0x04 | 0x06 | 0x1b | 0x1c)
+        // Rom.program checks CODECOPY/EXTCODECOPY, PUSH dest, MLOAD
+        // as one block. Never hoist a later operand into its reload.
+        if op == 0x51 && pcs.len() >= 2 && matches!(code[pcs[pcs.len() - 2]], 0x39 | 0x3c) {
+            pcs.clear();
+        }
+        // For ADDMOD/MULMOD, SWAP2 also reverses the two summands
+        // or factors. Both operations commute in just those two inputs.
+        let args = if matches!(op, 0x08 | 0x09) { 2 } else { 1 };
+        if matches!(op, 0x03..=0x09 | 0x10..=0x13 | 0x1a..=0x1d)
             && pcs.len() >= 2
-            && code[pcs[pcs.len() - 1]] == 0x90
-            && matches!(code[pcs[pcs.len() - 2]], 0x5f..=0x7f)
+            && code[pcs[pcs.len() - 1]] == 0x8f + args
+            && { let v = code[pcs[pcs.len() - 2]]; matches!(v, 0x5f..=0x7f) || (0x80 + args..=0x8f).contains(&v) }
         {
             let [prefix @ .., push, swap] = pcs.as_slice() else {
                 unreachable!()
             };
-            let mut need = 1usize;
+            let mut need = usize::from(args);
             let mut deeper = Vec::new();
             for &at in prefix.iter().rev() {
                 match code[at] {
@@ -1298,7 +1306,8 @@ fn early_literals(code: &mut Vec<u8>, start: usize) -> u32 {
                             deeper.push(at);
                         }
                     }
-                    0x01..=0x07 | 0x10..=0x14 | 0x16..=0x18 | 0x1b..=0x1d => need += 1,
+                    0x01..=0x07 | 0x0a | 0x0b | 0x10..=0x14 | 0x16..=0x18 | 0x1a..=0x1d => need += 1,
+                    swap @ 0x90..=0x9f if usize::from(swap - 0x8f) < need => (),
                     0x08 | 0x09 => need += 2,
                     0x15 | 0x19 | 0x35 | 0x51 => (),
                     _ => break,
@@ -1307,11 +1316,18 @@ fn early_literals(code: &mut Vec<u8>, start: usize) -> u32 {
                     for idx in deeper {
                         code[idx] += 1;
                     }
-                    code[at..*swap].rotate_right(swap - push);
+                    if code[*push] >= 0x80 { code[*push] -= args; }
+                    let width = swap - push;
+                    code[at..*swap].rotate_right(width);
                     code.remove(*swap);
                     pc -= 1;
                     saved += 3;
-                    pcs.clear();
+                    // Keep instruction boundaries for enclosing expressions.
+                    pcs.pop();
+                    pcs.pop();
+                    let first = pcs.partition_point(|&p| p < at);
+                    for p in &mut pcs[first..] { *p += width; }
+                    pcs.insert(first, at);
                     break;
                 }
             }
@@ -1516,13 +1532,13 @@ impl<'a> Emitter<'a> {
         let mut start = self.code.len();
         for (mut bytes, wit, call) in state.chunks() {
             let Some(site) = call else {
-                if !self.in_body || self.orient_turns { saved += Op::orient(&mut bytes); }
+                if !self.in_body || self.orient_turns || self.opt.array_base != 0 { saved += Op::orient(&mut bytes); }
                 self.steps += instructions(&bytes);
                 self.wit.extend(wit);
                 self.code.extend(bytes);
                 continue;
             };
-            if self.opt.objects && self.opt.hot_frames[0].is_some() {
+            {
                 let gas = early_literals(&mut self.code, start);
                 self.steps -= gas as usize / 3;
                 saved += gas;
@@ -1545,7 +1561,7 @@ impl<'a> Emitter<'a> {
             self.steps = 1;
             start = self.code.len();
         }
-        if self.opt.objects && self.opt.hot_frames[0].is_some() {
+        {
             let gas = early_literals(&mut self.code, start);
             self.steps -= gas as usize / 3;
             saved += gas;
@@ -1671,7 +1687,7 @@ impl<'a> Emitter<'a> {
                 }
             }
         } else {
-            let extra = opt.hot && self.in_body && ops.len() <= 48;
+            let extra = opt.hot && self.in_body && (ops.len() <= 48 || self.focused && ops.len() <= 512);
             let mut candidates = Vec::new();
             // Compete locally with the ordinary beam. A failed or exhausted
             // trial must leave the input stack and remaining reads intact.
@@ -1699,7 +1715,8 @@ impl<'a> Emitter<'a> {
             }
             if extra {
                 for pressure in [false, true] {
-                    let trial = Options { beam: opt.beam.max(16), max_moves: opt.max_moves.max(4), max_swap: opt.max_swap.max(5), pressure, ..*opt };
+                    let limit = if ops.len() > 48 { opt.limit.min(work_done() + 1_000_000) } else { opt.limit };
+                    let trial = Options { limit, beam: opt.beam.max(16), max_moves: opt.max_moves.max(4), max_swap: opt.max_swap.max(5), pressure, ..*opt };
                     if let Ok(states) = run_with(ops, vec![start.clone()], &mut need.clone(), self.p, &trial, tidy) {
                         candidates.extend(states);
                     }
@@ -1708,9 +1725,9 @@ impl<'a> Emitter<'a> {
             // On long straight-line turns compare the original order and
             // the pressure schedule locally. Keep spills within DUP16 as
             // an alternative to waiting for an operand to become unreachable.
-            if opt.bounded_joins && opt.hot && self.in_body && ops.len() > 48 && opt.places > 16 {
-                for (pressure, places) in [(!opt.pressure, opt.places), (false, 16), (true, 16)] {
-                    let trial = Options { pressure, places, ..*opt };
+            if opt.bounded_joins && opt.hot && self.in_body && ops.len() > 48 && (opt.places > 16 || self.focused && opt.places > 0) {
+                for (pressure, places) in [(!opt.pressure, opt.places), (false, 15), (true, 15)] {
+                    let trial = Options { pressure, places, limit: opt.limit.min(work_done() + 1_000_000), ..*opt };
                     if let Ok(states) = run_with(ops, vec![start.clone()], &mut need.clone(), self.p, &trial, tidy) {
                         candidates.extend(states);
                     }
@@ -1893,7 +1910,7 @@ impl<'a> Emitter<'a> {
                     bytes.push(0x51);
                     cost += 6;
                 } else {
-                    let (push, gas) = push_const(*imms.get(j)?, (!self.opt.objects).then_some(self.opt.runs));
+                    let (push, gas) = push_const(*imms.get(j)?, (!self.opt.objects).then_some(if self.in_body { self.body_opt.runs } else { self.opt.runs }));
                     bytes.extend(push);
                     cost += gas;
                 }
@@ -2637,6 +2654,8 @@ impl<'a> Emitter<'a> {
             for &v in prefix.iter().chain(&ids.out).chain([&ids.ctr2]).chain(named.keys()) {
                 reads[v as usize] += 1;
             }
+            let previous = self.body_opt;
+            self.body_opt = self.turn_options(l);
             self.in_body = true;
             let focused = self.focused;
             self.focused = self.opt.hot_bodies.contains(&(lp.number as usize));
@@ -2646,6 +2665,7 @@ impl<'a> Emitter<'a> {
             let toward = before_names.as_deref();
             let turned = self.run_to(&ops, At { stack: slots(&ids.state, ids.ctr), cost: 0 }, &mut reads, |stack| stack.iter().map(|v| named.get(v).unwrap_or(v)).eq(back.iter()), toward);
             self.in_body = false;
+            self.body_opt = previous;
             self.focused = focused;
             let turned = turned.map_err(|e| format!("straight turn {}: {e}", self.numbers[l]))?;
             self.cut("BODY");
@@ -2668,6 +2688,16 @@ impl<'a> Emitter<'a> {
         // The jump to the test, the test twice and a turn: the modelled gas counts one turn.
         let loaded = if on_top && matches!(self.low.ops[count as usize], LOp::Word(_)) { 6 } else { 0 };
         Ok(At { stack: layout(&ids.after, ids.spent), cost: at.cost + loaded + 11 + 2 * head.gas() + 1 + turned.cost + landed })
+    }
+
+    fn turn_options(&self, l: usize) -> Options {
+        let mut opt = self.body_opt;
+        if !opt.objects && opt.runs != u64::MAX {
+            if let Some(LOp::Num(n)) = self.low.loops[l].count.map(|i| self.low.ops[i as usize]) {
+                opt.runs = self.opt.runs.saturating_mul(u64::try_from(n).unwrap_or(u64::MAX));
+            }
+        }
+        opt
     }
 
     /// A turn of loop `l` that branches, as a code of its own over `rest`
@@ -2693,7 +2723,7 @@ impl<'a> Emitter<'a> {
         let shapes = initial_shapes(body, &self.inner[l]);
         let choices = if body.loops.is_empty() || body.ops.iter().any(|op| matches!(op, LOp::Ite(..))) { &[false, true][..] } else { &[false][..] };
         for &together in choices {
-            let lay = |s: &[Shape]| emit_laid(body, &self.inner[l], &self.body_opt, 0, &[], s, None, self.functions, self.memory, Variant { together, ..Variant::default() }, Some(&frame), None);
+            let lay = |s: &[Shape]| emit_laid(body, &self.inner[l], &self.turn_options(l), 0, &[], s, None, self.functions, self.memory, Variant { together, ..Variant::default() }, Some(&frame), None);
             let mut built = lay(&shapes);
             if built.is_err() && self.inner[l].inner.iter().any(|p| p.guard.is_some()) {
                 built = lay(&body.loops.iter().map(|lp| project_frame(Shape::plain(lp.init.len()), lp)).collect::<Vec<_>>());
@@ -2740,7 +2770,7 @@ impl<'a> Emitter<'a> {
         let start = State { stack: layout(&ids.state, ids.ctr), cost: 0, code: None, mem: self.mem.clone(), top: self.mem_top };
         let beam = match ops.is_empty() {
             true => vec![start],
-            false => run_with(&ops, vec![start], &mut reads, self.p, &self.body_opt, false)?,
+            false => run_with(&ops, vec![start], &mut reads, self.p, &self.turn_options(l), false)?,
         };
         let least = beam.iter().filter_map(|state| self.dropping_first(&state.stack, &reads, &done, None).map(|(_, cost, _)| state.cost + cost)).min();
         Ok(least.ok_or("no swaps and pops reach the stack layout a branch or loop needs")? + head.gas() + 1)
@@ -4116,6 +4146,19 @@ fn emit_arrays(low: &Lowered, places: &Places, opt: &Options, base: usize) -> Re
     Ok(built)
 }
 
+// Prefer the deepest counted bodies, leaving called functions to their
+// own frame trials. A repeated body needs only one slot.
+fn focus_loops(body: &Lowered, slots: &mut [usize; 3]) {
+    for lp in body.loops.iter().filter(|lp| lp.count.is_some()) {
+        focus_loops(&lp.body, slots);
+        let id = lp.number as usize;
+        if !slots.contains(&id) {
+            let Some(slot) = slots.iter_mut().find(|s| **s == usize::MAX) else { return };
+            *slot = id;
+        }
+    }
+}
+
 fn emit_whole(low: &Lowered, places: &Places, opt: &Options, base: usize) -> Result<Structured, String> {
     let mut found = BTreeMap::new();
     gather(low, places, &mut found);
@@ -4205,13 +4248,7 @@ fn emit_whole(low: &Lowered, places: &Places, opt: &Options, base: usize) -> Res
                 limit: work_done().saturating_add(6_000_000),
                 ..helper
             };
-            for (slot, lp) in hot
-                .hot_bodies
-                .iter_mut()
-                .zip(body.loops.iter().filter(|lp| lp.count.is_some()))
-            {
-                *slot = lp.number as usize;
-            }
+            focus_loops(body, &mut hot.hot_bodies);
             let tiny = body.loops.is_empty() && built.code.len() <= 256;
             if tiny {
                 hot.beam = 128;
@@ -4246,6 +4283,19 @@ fn emit_whole(low: &Lowered, places: &Places, opt: &Options, base: usize) -> Res
         functions.insert(number, Function { args, results: if lens.is_empty() { body.outputs.len() } else { 0 }, built, into: lens, writes });
     }
     let mut main = emit_unit(low, places, opt, base, None, &functions, memory)?;
+    // Main has no FN number. Its sentinel cannot alias a source u32.
+    if opt.objects && opt.hot_frames.contains(&Some(usize::MAX)) {
+        let mut hot = Options {
+            hot: true, beam: opt.beam.max(4), read_schedule: true,
+            limit: work_done().saturating_add(6_000_000), ..*opt
+        };
+        focus_loops(low, &mut hot.hot_bodies);
+        if let Ok(other) = emit_unit(low, places, &hot, base, None, &functions, memory) {
+            if (other.gas_at, other.gas, other.code.len()) < (main.gas_at, main.gas, main.code.len()) {
+                main = other;
+            }
+        }
+    }
     main.notes.extend(notes);
     // Decide while every FN is still an independent PC-zero unit. Even
     // the last frame of a large project has only local PUSH2 operands.
@@ -6060,7 +6110,7 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
 
     // Each loop body gets its own stretch of value numbers, and so do the
     // names its state takes around a turn.
-    let body_opt = Options { beam: if opt.hot { opt.beam.max(3) } else { opt.beam }, runs: if opt.max_moves < 4 && local { 500 } else { u64::MAX }, ..*opt };
+    let body_opt = Options { beam: if opt.hot { opt.beam.max(3) } else { opt.beam }, runs: if opt.max_moves < 4 && local { opt.runs.saturating_mul(opt.turns.max(1)) } else { u64::MAX }, ..*opt };
     let mut position: Vec<u32> = places.node.clone();
     let mut loops = Vec::new();
     let mut pairs = b.pairs.clone();
@@ -6613,7 +6663,7 @@ mod tests {
 
     #[test]
     fn early_literal_keeps_operand_order_and_dup_sources() {
-        for op in [0x03, 0x04, 0x06, 0x1b, 0x1c] {
+        for op in [0x03, 0x04, 0x05, 0x06, 0x07, 0x10, 0x11, 0x12, 0x13, 0x1a, 0x1b, 0x1c, 0x1d] {
             // PUSH 7, DUP1, PUSH 2, ADD, PUSH 0x9003, SWAP1, op.
             let mut code = vec![
                 0x60, 7, 0x80, 0x60, 2, 1, 0x61, 0x90, 3, 0x90, op, 0x5f, 0x52, 0x60, 32, 0x5f,
@@ -6628,6 +6678,39 @@ mod tests {
         }
         for prefix in [0x8f, 0x5b, 0x91] {
             let mut code = vec![prefix, 0x60, 2, 0x90, 0x06];
+            assert_eq!(early_literals(&mut code, 0), 0);
+        }
+    }
+
+    #[test]
+    fn early_modulus_preserves_the_rom_reload() {
+        for copy in [0x39, 0x3c] {
+            let mut code = vec![copy, 0x61, 0, 32, 0x51, 0x60, 240, 0x1c, 0x60, 36, 0x35, 0x61, 48, 1, 0x91, 9];
+            let before = code.clone();
+            assert_eq!(early_literals(&mut code, 0), 0);
+            assert_eq!(code, before);
+        }
+        // Bytes inside PUSH data must not create a false boundary.
+        let mut code = vec![0x60, 0x39, 0x60, 32, 0x51, 0x60, 7, 0x90, 3];
+        assert_eq!(early_literals(&mut code, 0), 3);
+    }
+
+    #[test]
+    fn early_copies_cross_only_self_contained_expressions() {
+        for (mut code, gas) in [
+            (vec![0x60, 7, 0x60, 2, 0x81, 0x90, 3, 0x81, 0x90, 4], 6),
+            (vec![0x60, 7, 0x60, 2, 0x80, 0x82, 0x91, 8], 3),
+            (vec![0x60, 7, 0x60, 2, 0x81, 0x90, 0x60, 9, 0x91, 9], 3),
+        ] {
+            code.extend([0x5f, 0x52, 0x60, 32, 0x5f, 0xf3]);
+            let before = evmrun::World::new(&code).call(&[]);
+            assert_eq!(early_literals(&mut code, 2), gas);
+            let after = evmrun::World::new(&code).call(&[]);
+            assert_eq!(after.error, None);
+            assert_eq!(before.output, after.output);
+            assert_eq!(before.gas, after.gas + u64::from(gas));
+        }
+        for mut code in [vec![0x5f, 0x80, 0x90, 3], vec![0x5f, 0x5f, 0x81, 0x91, 8]] {
             assert_eq!(early_literals(&mut code, 0), 0);
         }
     }
@@ -6895,6 +6978,43 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn single_contract_schedules_a_literal_before_the_expression() {
+        let (_, _, built) = laid("W 4\nU 7\nwsub 0 1\nO 2\n");
+        assert_eq!(count_of(&built.code, 0x90), 0);
+        let mut data = [0; 36];
+        data[35] = 10;
+        assert_eq!(evmrun::World::new(&built.linked()).call(&data).output[31], 3);
+    }
+
+    #[test]
+    fn bounded_turn_prices_counter_decrements_by_literal_trips() {
+        let source = summing(true).replace("U 1\nwsub 1 8", &format!("U {:x}\nwadd 1 8", U256::MAX));
+        let pushes = |count: &str| {
+            let (low, words, _) = laid(&source.replace("U 20", count));
+            let opt = Options { runs: 200, turns: 1, max_moves: 3, places: 14, array_base: 4096, ..Options::default() };
+            let built = emit_with(&low, &words.places, &opt, 0, &[], &[Shape::plain(2)], None,
+                &BTreeMap::new(), 128, Variant::default(), None).unwrap();
+            count_of(&built.code, 0x7f)
+        };
+        assert_eq!(pushes("U 1"), 0);
+        assert!(pushes("U 20") > 0);
+    }
+
+    #[test]
+    fn nested_focus_prefers_inner_loops_and_skips_function_frames() {
+        let (mut low, _, _) = laid(summing(false));
+        let mut outer = low.loops[0].clone();
+        outer.number = 3;
+        outer.body = low.clone();
+        low.loops = vec![outer.clone(), outer];
+        low.loops[1].count = None;
+        low.loops[1].number = 4;
+        let mut slots = [usize::MAX; 3];
+        focus_loops(&low, &mut slots);
+        assert_eq!(slots, [0, 3, usize::MAX]);
     }
 
     #[test]

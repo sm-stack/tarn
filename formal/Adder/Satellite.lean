@@ -47,67 +47,104 @@ theorem sameEval {a b : Call} (h : a.chain = b.chain) (L : Loops) (e : Env)
         | simp only [evalNode,Call.hashWords,Call.hashParts,h]
     rw [evalFrom, evalFrom, hn, ih ok.2]
 
-def closedBelow (bs : List Body) : Nat → Bool
-  | 0 => true
-  | n+1 => closedBelow bs n && ((bodyAt bs n).map (fun b => b.nodes.all closed)).getD true
-
-theorem sameLoops {a b : Call} (h : a.chain = b.chain) (bs : List Body) (n : Nat)
-    (ok : closedBelow bs n = true) : loopsBelow μ a bs n = loopsBelow μ b bs n := by
-  induction n with
-  | zero => rfl
-  | succ n ih =>
-    simp only [closedBelow,Bool.and_eq_true] at ok
-    rw [loopsBelow,loopsBelow,ih ok.1]
-    cases ht : bodyAt bs n with
-    | none => rfl
-    | some B =>
-      have hc : B.nodes.all closed = true := by simpa [ht] using ok.2
-      let L := loopsBelow μ b bs n
-      have ht : turns μ a L B = turns μ b L B := by
-        funext r σ
-        induction r generalizing σ with
-        | zero => rfl
-        | succ r ih =>
-          have he : turn μ a L B (r+1) σ = turn μ b L B (r+1) σ := by
-            unfold turn
-            rw [sameEval h L _ hc]
-          rw [turns,turns,he]
-          split <;> first | rfl | apply ih
-      have ha : applied μ a L B = applied μ b L B := by
-        funext args
-        unfold applied
-        rw [sameEval h L _ hc]
-      simp only [L] at ht ha
-      simp only [ht,ha]
-
--- A leaf does not inspect the earlier bodies. In particular several
--- unrelated calldata windows can each have their own satellite.
-def leafNode : Node → Bool
-  | .loop .. | .call .. => false
+-- Only projections the body reads must agree. Compute the closure over
+-- earlier bodies, so an unrelated calldata reader cannot taint a sibling.
+def allowed (ok : Nat → Bool) : Node → Bool
+  | .loop j .. | .call j .. => ok j
   | _ => true
 
-def safeBelow (bs : List Body) (n : Nat) (ns : List Node) :=
-  ns.all leafNode || closedBelow bs n
+def flags (bs : List Body) : Nat → Nat → Bool
+  | 0 => fun _ => false
+  | n+1 =>
+    let prev := flags bs n
+    let good := match bodyAt bs n with
+      | none => false
+      | some B => B.nodes.all closed && B.nodes.all (allowed prev)
+    fun j => if j = n then good else prev j
 
-theorem leafEval (a : Call) (L R : Loops) (e : Env) {ns : List Node}
-    (leaf : ns.all leafNode = true) : eval μ a L e ns = eval μ a R e ns := by
+def safeBelow (bs : List Body) (n : Nat) (ns : List Node) :=
+  ns.all (allowed (flags bs n))
+
+def Agree (ok : Nat → Bool) (L R : Loops) : Prop :=
+  ∀ j, ok j = true → L.turned j = R.turned j ∧ L.called j = R.called j
+
+variable {ok : Nat → Bool} {L R : Loops}
+
+theorem agreeEval (a : Call) (h : Agree ok L R) (e : Env) {ns : List Node}
+    (good : ns.all (allowed ok) = true) : eval μ a L e ns = eval μ a R e ns := by
   suffices ∀ xs ys, evalFrom μ a L e ns xs ys = evalFrom μ a R e ns xs ys from this [] []
   induction ns with
   | nil => intros; rfl
   | cons x ns ih =>
     intro xs ys
-    simp only [List.all_cons,Bool.and_eq_true] at leaf
-    have h : evalNode μ a L e xs ys x = evalNode μ a R e xs ys x := by
-      have := leaf.1
-      cases x <;> first | rfl | contradiction
-    rw [evalFrom,evalFrom,h,ih leaf.2]
+    simp only [List.all_cons,Bool.and_eq_true] at good
+    have hn : evalNode μ a L e xs ys x = evalNode μ a R e xs ys x := by
+      cases x <;> first
+        | rfl
+        | simp only [evalNode,(h _ good.1).1,(h _ good.1).2]
+    rw [evalFrom,evalFrom,hn,ih good.2]
+
+theorem agreeFailure (h : Agree ok L R) {ns : List Node} (good : ns.all (allowed ok) = true)
+    (xs : List Nat) (ys : List (List Nat)) (rs : List Req) :
+    firstFailure L ns xs ys rs = firstFailure R ns xs ys rs := by
+  have atEq (i : Nat) : (nodeAt ns i).bind (failureAt L xs ys) =
+      (nodeAt ns i).bind (failureAt R xs ys) := by
+    induction ns generalizing i with
+    | nil => rfl
+    | cons x ns ih =>
+      simp only [List.all_cons,Bool.and_eq_true] at good
+      cases i with
+      | succ i => exact ih good.2 i
+      | zero =>
+        cases x <;> first
+          | rfl
+          | simp only [nodeAt,Option.bind,failureAt,(h _ good.1).1,(h _ good.1).2]
+  induction rs with
+  | nil => rfl
+  | cons r rs ih => cases r <;> simp only [firstFailure,atEq,ih]
+
+private theorem agreeBody {a b : Call} (ch : a.chain = b.chain) (h : Agree ok L R)
+    {B : Body} (good : B.nodes.all closed = true ∧ B.nodes.all (allowed ok) = true) :
+    turns μ a L B = turns μ b R B ∧ applied μ a L B = applied μ b R B := by
+  have he (e : Env) : eval μ a L e B.nodes = eval μ b R e B.nodes := by
+    rw [agreeEval a h e good.2,sameEval ch _ _ good.1]
+  have hf := agreeFailure h good.2
+  constructor
+  · funext r σ
+    induction r generalizing σ with
+    | zero => rfl
+    | succ r recH =>
+      have ht : turn μ a L B (r+1) σ = turn μ b R B (r+1) σ := by
+        unfold turn
+        simp only [he,hf]
+      rw [turns,turns,ht]
+      split <;> first | rfl | apply recH
+  · funext args
+    simp only [applied,he,hf]
+
+theorem agreeBelow {a b : Call} (ch : a.chain = b.chain) (bs : List Body) (n : Nat) :
+    Agree (flags bs n) (loopsBelow μ a bs n) (loopsBelow μ b bs n) := by
+  induction n with
+  | zero => intro j _; exact ⟨rfl,rfl⟩
+  | succ n ih =>
+    intro j good
+    rw [flags] at good
+    rw [loopsBelow, loopsBelow]
+    by_cases hj : j = n
+    · subst j
+      cases hb : bodyAt bs n with
+      | none => simp [hb] at good
+      | some B =>
+        simp only [hb, if_true, Bool.and_eq_true] at good
+        have eq := agreeBody (μ := μ) ch ih (B := B) good
+        simp [eq.1,eq.2]
+    · simp [hj] at good
+      simp [hj,(ih j good).1,(ih j good).2]
 
 theorem sameBelow {a b : Call} (ch : a.chain = b.chain) {bs : List Body} {n : Nat}
     {ns : List Node} (ok : safeBelow bs n ns = true) (e : Env) :
-    eval μ a (loopsBelow μ a bs n) e ns = eval μ a (loopsBelow μ b bs n) e ns := by
-  rcases Bool.or_eq_true_iff.mp ok with leaf | below
-  · exact leafEval a _ _ e leaf
-  · rw [sameLoops ch bs n below]
+    eval μ a (loopsBelow μ a bs n) e ns = eval μ a (loopsBelow μ b bs n) e ns :=
+  agreeEval a (agreeBelow ch bs n) e ok
 
 theorem args_eq (xs tail : List Nat) :
     (List.range xs.length).map (nth (xs ++ tail)) = xs := by

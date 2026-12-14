@@ -576,10 +576,45 @@ theorem modular_ok (h : Values c r v) {w o x y m} (ho : o = .addmod ∨ o = .mul
   · simp only [Op.eval, if_neg hm]
     rw [Nat.mul_mod, raw_ok h m x hm, raw_ok h m y hm, ← Nat.mul_mod]
 
+private def bounded (c : Ctx) (x : Nat) : Bool :=
+  match upper c 12 x with
+  | some n => decide (n < W)
+  | none => false
+
+private theorem bounded_ok (h : Values c r v) {x} (e : bounded c x = true) : v x < W := by
+  unfold bounded at e
+  split at e
+  · exact Nat.lt_of_le_of_lt (upper_ok h _ _ _ (by assumption)) (of_decide_eq_true e)
+  · cases e
+
+-- Local parameters may denote arbitrary naturals. AND needs only one
+-- bounded operand, whereas OR and XOR need both.
 def wraps (c : Ctx) (x : Nat) : Bool :=
   match get c x with
-  | some (.op .add [_,_]) | some (.op .sub [_,_]) | some (.op .mul [_,_]) | some (.op .shl [_,_]) => true
+  | some (.op .add [_,_]) | some (.op .sub [_,_]) | some (.op .mul [_,_]) | some (.op .shl [_,_])
+  | some (.op .lt [_,_]) | some (.op .eq [_,_]) | some (.op .iszero [_]) | some (.op .byte [_,_]) => true
+  | some (.op .and [a,b]) => bounded c b || bounded c a
+  | some (.op .or [a,b]) | some (.op .xor [a,b]) => bounded c a && bounded c b
+  | some (.op .mod [_,m]) | some (.op .addmod [_,_,m]) | some (.op .mulmod [_,_,m]) => bounded c m
+  | some (.op .div [a,_]) | some (.op .shr [_,a]) => bounded c a
   | _ => false
+
+private theorem wraps_ok (h : Values c r v) {x} (e : wraps c x = true) : v x < W := by
+  unfold wraps at e
+  split at e <;> try contradiction
+  all_goals rw [h.op (by assumption)]; simp only [List.map, Op.eval]
+  all_goals try exact Nat.mod_lt _ (by decide : 0 < W)
+  all_goals try (split <;> first
+    | decide
+    | exact Nat.mod_lt _ (by decide : 0 < W)
+    | exact Nat.lt_trans (Nat.mod_lt _ (by omega : 0 < 256)) (by decide : 256 < W)
+    | exact Nat.lt_trans (Nat.mod_lt _ (by omega)) (bounded_ok h e)
+    | exact Nat.lt_of_le_of_lt (Nat.div_le_self ..) (bounded_ok h e))
+  · rcases Bool.or_eq_true_iff.mp e with e | e
+    · exact Nat.lt_of_le_of_lt Nat.and_le_right (bounded_ok h e)
+    · exact Nat.lt_of_le_of_lt Nat.and_le_left (bounded_ok h e)
+  · exact Nat.or_lt_two_pow (bounded_ok h (Bool.and_eq_true_iff.mp e).1) (bounded_ok h (Bool.and_eq_true_iff.mp e).2)
+  · exact Nat.xor_lt_two_pow (bounded_ok h (Bool.and_eq_true_iff.mp e).1) (bounded_ok h (Bool.and_eq_true_iff.mp e).2)
 
 def small (c : Ctx) (r : Option Nat) (x : Nat) : Bool :=
   isWordNode c x || wraps c x || match c.node x with
@@ -590,9 +625,7 @@ theorem small_ok (h : Values c r v) {x} (e : small c r x = true) : v x < W := by
   simp only [small, Bool.or_eq_true] at e
   rcases e with (e | e) | e
   · exact h.word e
-  · unfold wraps at e
-    split at e <;> first | contradiction | (rw [h.op (by assumption)]; exact Nat.mod_lt _ (by decide : 0 < W)) |
-      (rw [h.op (by assumption)]; simp only [List.map, Op.eval]; split <;> first | exact Nat.mod_lt _ (by decide : 0 < W) | decide)
+  · exact wraps_ok h e
   split at e
   · exact h.counter (by assumption) (eq_of_beq e)
   · cases e
@@ -636,6 +669,27 @@ theorem twice_ok (h : Values c r v) {w x} (e : twice c w x = true) : v w = v x *
     simp [h.op hw, h.litEq e.1, e.2, Op.eval]
   · cases e
 
+def fuseAdd (c : Ctx) (w a m : Nat) : Bool :=
+  match get c a with
+  | some (.op .add [x,y]) => isOp c w .addmod [x,y,m] &&
+    match upper c 12 x, upper c 12 y with
+    | some i, some j => decide (i + j < W)
+    | _, _ => false
+  | _ => false
+
+theorem fuseAdd_ok (h : Values c r v) {w a m} (e : fuseAdd c w a m = true) :
+    v w = Op.mod.eval [v a, v m] := by
+  unfold fuseAdd at e
+  split at e
+  · rename_i x y ha
+    obtain ⟨hw,e⟩ := Bool.and_eq_true_iff.mp e
+    split at e
+    · rename_i i j hi hj
+      have lt := Nat.lt_of_le_of_lt (Nat.add_le_add (upper_ok h 12 x i hi) (upper_ok h 12 y j hj)) (of_decide_eq_true e)
+      simp only [h.eqOp hw, h.op ha, List.map, Op.eval, Nat.mod_eq_of_lt lt]
+    · cases e
+  · cases e
+
 def basic (c : Ctx) (r : Option Nat) (w : Nat) : Op → List Nat → Bool
   | .add, [a,b] => (a == b && twice c w a) ||
       (lit c a == some 0 && w == b && small c r b) || (lit c b == some 0 && w == a && small c r a)
@@ -658,7 +712,12 @@ def basic (c : Ctx) (r : Option Nat) (w : Nat) : Op → List Nat → Bool
     match get c t, get c w with
     | some (.op .or [b,d]), some (.op .or [p,q]) => d == q && isOp c p .or [a,b]
     | _, _ => false
-  | .mod, [a,m] => w == a && (reduced c a m || belowMod c a m)
+  | .eq, [a,b] => (lit c b == some 0 && isOp c w .iszero [a]) ||
+      (lit c a == some 0 && isOp c w .iszero [b])
+  | .iszero, [a] => isOp c a .iszero [w] && match get c w with
+    | some (.op .iszero [_]) => true
+    | _ => false
+  | .mod, [a,m] => (w == a && (reduced c a m || belowMod c a m)) || fuseAdd c w a m
   | .mulmod, [x,y,m] => modular c w .mulmod x y m || delayed c w .mulmod x y m
   | .addmod, [x,y,m] => modular c w .addmod x y m || delayed c w .addmod x y m
   | _, _ => false
@@ -705,8 +764,20 @@ theorem basic_ok (h : Values c r v) {w o xs} (e : basic c r w o xs = true) :
       simp only [Bool.and_eq_true, beq_iff_eq] at e
       simp [h.op ht, h.op hw, h.eqOp e.2, e.1, Op.eval, Nat.or_assoc]
     · cases e
-  · simp only [Bool.and_eq_true, beq_iff_eq] at e
-    rw [e.1]; exact ((Bool.or_eq_true_iff.mp e.2).elim (reduced_ok h) (belowMod_ok h)).symm
+  · simp only [Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq] at e
+    rcases e with ⟨a,b⟩ | ⟨a,b⟩
+    · simp [h.eqOp b, h.litEq a, Op.eval]
+    · simp [h.eqOp b, h.litEq a, Op.eval, eq_comm]
+  · obtain ⟨ha,e⟩ := Bool.and_eq_true_iff.mp e
+    split at e
+    · rename_i x hw
+      simp only [List.map, h.eqOp ha, h.op hw, Op.eval]
+      split <;> decide
+    · cases e
+  · rcases Bool.or_eq_true_iff.mp e with e | e
+    · simp only [Bool.and_eq_true, beq_iff_eq] at e
+      rw [e.1]; exact ((Bool.or_eq_true_iff.mp e.2).elim (reduced_ok h) (belowMod_ok h)).symm
+    · exact fuseAdd_ok h e
   · exact (Bool.or_eq_true_iff.mp e).elim (modular_ok h (.inr rfl)) (delayed_ok h (.inr rfl))
   · exact (Bool.or_eq_true_iff.mp e).elim (modular_ok h (.inl rfl)) (delayed_ok h (.inl rfl))
   · cases e

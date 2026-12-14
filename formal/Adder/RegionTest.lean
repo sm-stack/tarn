@@ -392,6 +392,20 @@ theorem missized_refused : crefusedAt (copyOf wide) 9 [1, 3] = true := by decide
 #guard_msgs in
 #print axioms fillRun
 
+-- The second store reuses an entry computed before the first store.
+-- Its witness must still update the current version of the array.
+private def storePair (version region : Nat) (bounds : List (Nat × Nat)) : Bool :=
+  let c := Gen.bare [.num 2,.num 0,.anew 0 1,.num 1,.word 4,.aset 2 1 4,.aset version 3 4]
+  let start : CState := ⟨0,[.entry 0 1,.is 4,.entry region 3,.is 4],[holds 2]⟩
+  match farr μ c bounds .mstore 1 start [5,4,6,4] with
+  | some (s,w) => (farr μ c bounds .mstore 2 s w).isSome
+  | none => false
+
+example : storePair 5 0 [(1,2),(3,2)] = true := by decide +kernel
+example : storePair 2 0 [(1,2),(3,2)] = false := by decide +kernel
+example : storePair 5 1 [(1,2),(3,2)] = false := by decide +kernel
+example : storePair 5 0 [(1,2)] = false := by decide +kernel
+
 def direct (base x : Nat) (tag : Tag) :=
   litEntryOk (Gen.bare [.num 3, .word 4]) 1 base x ⟨4,[.lit 352],[]⟩ ⟨4,[tag],[]⟩
 

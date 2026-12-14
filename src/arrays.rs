@@ -704,6 +704,9 @@ struct Unit<'a> {
     /// Byte displacement and capacity by array root. A parameter has a
     /// fixed location only when all callers agree.
     fixed: HashMap<u32, (usize, usize)>,
+    /// Entry addresses by region and offset. A write has an independent
+    /// ordering edge, so only writes may consume a previous version's hit.
+    entries: HashMap<(u32, u32), u32>,
     gone: Vec<bool>,
     /// The loops of the source, as they are in `flat`.
     loops: HashMap<u32, u32>,
@@ -828,15 +831,27 @@ impl Unit<'_> {
 
     /// The address of a proven in-bounds entry. Record a displacement
     /// only for a literal that fits the fixed payload.
-    fn address(&mut self, a: u32, i: u32) -> u32 {
+    fn address(&mut self, a: u32, i: u32, store: bool) -> u32 {
         let (base, at) = (self.to[a as usize], self.to[i as usize]);
         let offset = self.times32(at, Why::Off(i));
+        let mut root = base;
+        while let FNode::MStore(_, _, prev) = self.flat.nodes[root as usize] {
+            root = prev;
+        }
+        if store {
+            if let Some(&addr) = self.entries.get(&(root, offset)) { return addr; }
+        }
         let direct = self.location(a).and_then(|(start, len)| {
             let FNode::Num(k) = self.g.nodes[i as usize] else { return None };
             let k = usize::try_from(k).ok()?;
             (k < len).then(|| Why::Direct(start + 32 * k))
         });
-        self.made(FNode::WAdd(base, offset), direct.unwrap_or(Why::Plain))
+        // A distinct literal store can use the current base. Keeping the
+        // root live for it would force a redundant copy after unrolling.
+        let from = if store && direct.is_none() { root } else { base };
+        let addr = self.made(FNode::WAdd(from, offset), direct.unwrap_or(Why::Plain));
+        self.entries.entry((root, offset)).or_insert(addr);
+        addr
     }
 
     /// `v` stored at entry `i` of array `a` where `test` is not zero and
@@ -1022,7 +1037,7 @@ pub(crate) fn flatten_with(graph: &FGraph, bodies: &[Body], requires: &[(u32, Ve
                 }
             }
         }
-        let mut u = Unit { g, flat, fixed, to: vec![u32::MAX; n], len: vec![u32::MAX; n], root: vec![None; n], gone: vec![false; n], loops: HashMap::new(), why: HashMap::new(), holds: Vec::new() };
+        let mut u = Unit { g, flat, fixed, entries: HashMap::new(), to: vec![u32::MAX; n], len: vec![u32::MAX; n], root: vec![None; n], gone: vec![false; n], loops: HashMap::new(), why: HashMap::new(), holds: Vec::new() };
         let mut scratch = carries.then(|| u.word(FNode::WVar(words as u32 + 2 * arrays)));
         if heap && body.is_none() { scratch = Some(u.word(FNode::Base(None))); }
         let floor = (heap && body.is_some() && !call).then(|| u.word(FNode::WVar(words as u32 + 2 * arrays + 1)));
@@ -1139,7 +1154,7 @@ pub(crate) fn flatten_with(graph: &FGraph, bodies: &[Body], requires: &[(u32, Ve
                         }
                     } else if found.free[unit].contains(&(id as u32)) {
                         u.gone[a as usize] = true;
-                        let address = u.address(a, i);
+                        let address = u.address(a, i, true);
                         u.made(FNode::MStore(address, u.to[v as usize], u.to[a as usize]), Why::Put(id as u32, v))
                     } else {
                         u.gone[a as usize] = true;
@@ -1171,7 +1186,7 @@ pub(crate) fn flatten_with(graph: &FGraph, bodies: &[Body], requires: &[(u32, Ve
                         let FNode::ASet(a, i, v) = g.nodes[*set as usize] else { unreachable!("a store") };
                         u.live(a, "a store")?;
                         u.gone[a as usize] = true;
-                        let address = u.address(a, i);
+                        let address = u.address(a, i, true);
                         let fresh = u.flat.nodes.len();
                         let put = u.made(FNode::MStore(address, u.to[v as usize], u.to[a as usize]), Why::Put(*set, v));
                         u.hold(put, put as usize >= fresh, tests);
@@ -1229,7 +1244,7 @@ pub(crate) fn flatten_with(graph: &FGraph, bodies: &[Body], requires: &[(u32, Ve
                     if let Some(v) = writer {
                         u.made(FNode::Forward(u.to[v as usize], id as u32), Why::Read(id as u32))
                     } else if free || held.is_some() {
-                        let address = u.address(a, i);
+                        let address = u.address(a, i, false);
                         let fresh = u.flat.nodes.len();
                         let read = u.made(FNode::MLoad(address), Why::Read(id as u32));
                         u.hold(read, read as usize >= fresh, held.map_or(&[], |tests| tests));
@@ -1531,6 +1546,22 @@ mod tests {
     fn flat(text: &str) -> Result<Flat, String> {
         let parsed = parse(text);
         flatten(&parsed.graph, &parsed.bodies, &parsed.requires)
+    }
+
+    #[test]
+    fn stores_share_entry_addresses_but_reads_observe_the_latest_write() {
+        let f = flat("U 2\nU 0\nU 1\nanew 0 1\naget 3 2\naset 3 1 2\naset 5 2 4\naget 6 2\nO 7\n").unwrap();
+        let node = |i: usize| f.graph.nodes[f.to[i] as usize];
+        let FNode::MLoad(addr) = node(4) else { panic!() };
+        assert_eq!(node(6), FNode::MStore(addr, f.to[4], f.to[5]));
+        assert_ne!(node(7), node(4));
+    }
+
+    #[test]
+    fn distinct_fixed_entries_do_not_extend_the_root_lifetime() {
+        let f = flat("U 2\nU 0\nU 1\nanew 0 1\naset 3 1 2\naset 4 2 2\naget 5 2\nO 6\n").unwrap();
+        let FNode::MStore(addr, _, prev) = f.graph.nodes[f.to[5] as usize] else { panic!() };
+        assert!(matches!(f.graph.nodes[addr as usize], FNode::WAdd(base, _) if base == prev));
     }
 
     #[test]

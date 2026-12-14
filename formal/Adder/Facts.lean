@@ -533,6 +533,7 @@ inductive Why where
   /-- The same where the two added are a word: at least them. -/
   | addDown (x : Nat) (word : List (Nat × Nat))
   /-- A number times `b`, at most that. -/
+  | shlUp (x : Nat)
   | mulUp (x : Nat)
   /-- A literal product proved to fit in a word also bounds MUL below. -/
   | mulDown (x : Nat) (word : List (Nat × Nat))
@@ -657,6 +658,14 @@ def derive (c : Ctx) (K : List (Nat × Bool)) (ctr : Option Nat) (known : List B
           some (.le ⟨[(.node a, 1), (.node b, 1)], 0⟩ (.one (.node x)))
         else none
       | _ => none)
+  | .shlUp x =>
+    match c.node x with
+    | some (.op .shl [s, a]) =>
+      match c.node s with
+      | some (.num k) =>
+        if s < x ∧ a < x ∧ k < 60 then some (.le (.one (.node x)) ⟨[(.node a, 2^k)], 0⟩) else none
+      | _ => none
+    | _ => none
   | .mulUp x =>
     (match c.node x with
       | some (.op .mul [a, b]) =>
@@ -1002,6 +1011,25 @@ theorem derive_sound {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ct
         rw [Nat.mod_eq_of_lt (by omega)] at e
         bsimp
         omega
+      · cases h
+    · cases h
+  | shlUp x =>
+    simp only [derive] at h
+    split at h
+    · rename_i s a hn
+      split at h
+      · rename_i k hk
+        split at h
+        · rename_i hh
+          cases h
+          have e := den_op μ cd L env g (ctx_node hc hn) (⟨hh.1, hh.2.1, trivial⟩ : allBelow x [s, a])
+          simp only [List.map, Op.eval, den_num μ cd L env g (ctx_node hc hk),
+            if_pos (show k < 256 by omega)] at e
+          have le := Nat.mod_le (den μ cd L env g a * 2 ^ k) W
+          rw [Nat.mul_comm] at le e
+          bsimp
+          omega
+        · cases h
       · cases h
     · cases h
   | mulUp x =>

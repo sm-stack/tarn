@@ -159,6 +159,11 @@ fn step(g: &mut FGraph, seen: &[U256], node: FNode, index: bool, unpack: bool, a
     let small = |x: u32| !(algebra.reduce || algebra.objects) || matches!(g.nodes[x as usize],
         Num(_) | Word(_) | Read(_) | ALen(_) | WAdd(..) | WSub(..) | WMul(..) | ShlBy(..));
     match node {
+        Eq(a, b) if is(a, 0) || is(b, 0) => Some(g.node(IsZero(if is(a, 0) { b } else { a }))),
+        IsZero(a) => {
+            let IsZero(w) = g.nodes[a as usize] else { return None };
+            matches!(g.nodes[w as usize], IsZero(_)).then_some(w)
+        }
         // Expose a length test before the alternative which needs it.
         // The bounds pass can split only the outermost disjunction.
         Or(a, rest) => {
@@ -225,6 +230,8 @@ fn step(g: &mut FGraph, seen: &[U256], node: FNode, index: bool, unpack: bool, a
         }
         WMod(x, m) if algebra.lazy_mod && upper(g, x, 12).zip(literal(g, m)).is_some_and(|(a,n)| a < n) => Some(x),
         WMod(x, m) => match g.nodes[x as usize] {
+            WAdd(a, b) if upper(g, a, 12)?.checked_add(upper(g, b, 12)?).is_some() =>
+                Some(g.node(WAddMod(a, b, m))),
             WMod(_, n) | WAddMod(_, _, n) | WMulMod(_, _, n) if n == m => Some(x),
             _ => None,
         },
@@ -369,7 +376,11 @@ fn unit(source: &mut FGraph, roots: &[u32], unpack: bool, forward: bool, writes:
     let mut index = vec![false; source.nodes.len()];
     for (id, &node) in source.nodes.iter().enumerate().rev() {
         match node {
-            AGet(_, x) | ASet(_, x, _) | Read(x) => index[x as usize] = true,
+            AGet(_, x) | ASet(_, x, _) => index[x as usize] = true,
+            // Only the calldata-copy recognizer needs an explicit zero base.
+            Read(x) if matches!(source.nodes[x as usize], WAdd(_, b)
+                if matches!(source.nodes[b as usize], WMul(c, _) if literal(source, c) == Some(U256::from(32)))) =>
+                index[x as usize] = true,
             WAdd(a, b) | WSub(a, b) | WMul(a, b) if index[id] => {
                 index[a as usize] = true;
                 index[b as usize] = true;
@@ -754,6 +765,24 @@ mod tests {
             }
         }
         (p.graph, to)
+    }
+
+    #[test]
+    fn zero_tests_and_bounded_addmod_preserve_words() {
+        let (g, t) = checked("W 0\nU 0\nE 0 1\nE 1 0\nZ 2\nZ 4\nW 32\nU 1f\nD 0 7\nD 6 7\nwadd 8 9\nW 64\nwmod 10 11\nwadd 0 6\nwmod 13 11\nO 2 3 4 5 12 14\n");
+        assert_eq!(g.nodes[t[2] as usize], IsZero(t[0]));
+        assert_eq!((t[3], t[5]), (t[2], t[2]));
+        assert_ne!(t[2], t[4]);
+        assert_eq!(g.nodes[t[12] as usize], WAddMod(t[8], t[9], t[11]));
+        assert_eq!(g.nodes[t[14] as usize], WMod(t[13], t[11]));
+    }
+
+    #[test]
+    fn read_offsets_only_protect_the_copy_stride() {
+        let mut p = parse("W 0\nU 2\nwmul 1 0\nread 2\nU 20\nwmul 4 0\nU 0\nwadd 6 5\nread 7\nO 3 8\n");
+        let t = unit(&mut p.graph, &p.outputs, true, false, &[], Algebra::default());
+        assert!(matches!(p.graph.nodes[t[2] as usize], ShlBy(..)));
+        assert_eq!(p.graph.nodes[t[7] as usize], WAdd(t[6], t[5]));
     }
 
     #[test]

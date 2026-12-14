@@ -142,6 +142,13 @@ private def masked : List Node :=
 example : covered masked 64 99 0 masked = true := by decide +kernel
 example : covered masked 64 98 0 masked = false := by decide +kernel
 example : covered masked 64 99 4 [.hashOf [.data 0 1]] = false := by decide +kernel
+private def nested (i : Nat) : List Node := [.call i [] [] (.word 0)]
+private def siblings : List Body :=
+  [.plain window [2], .plain [.num 1] [0], .plain (nested 0) [0], .plain (nested 1) [0]]
+example : safeBelow siblings 4 (nested 2) = false := by decide +kernel
+example : safeBelow siblings 4 (nested 3) = true := by decide +kernel
+example : safeBelow siblings 4 [.loop 3 0 [] [] (.word 0)] = true := by decide +kernel
+example : safeBelow siblings 4 [.loop 2 0 [] [] (.word 0)] = false := by decide +kernel
 example : safeBelow [.plain window [2]] 1 masked = true := by decide +kernel
 example : safeBelow [.plain window [2]] 1 [.call 0 [] [] (.word 0)] = false :=
   by decide +kernel

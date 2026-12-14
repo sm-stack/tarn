@@ -1,12 +1,60 @@
 import Adder.GenArr
 import Adder.Gen
-import Adder.Simplify
+import Adder.Rewrite
 import Adder.PackLow
 
 namespace Adder.Kernel.AlgebraTest
 open Simplify
 def ctx (nodes : List Node) : Ctx :=
   ⟨Gen.ofList nodes, nodes.length, (Gen.tableOf []).1, 0, [], []⟩
+
+-- A turn reads its table and merely carries the other array through.
+private def carried : List Node := [.avar 0,.alit [5,6],.num 0,.aget 1 2]
+example : GenArr.usesArray carried 0 = false := by decide +kernel
+example : GenArr.usesArray carried 1 = true := by decide +kernel
+example : GenArr.usesArray (carried ++ [.alen 0]) 0 = true := by decide +kernel
+
+private def masked := ctx [.wvar 0, .num 31, .op .and [0,1], .num 0,
+  .op .iszero [0], .op .iszero [4], .op .add [2,1], .op .addmod [2,1,3],
+  .word 0, .op .add [8,1], .op .addmod [8,1,3], .op .and [0,0]]
+example : countWord masked 2 = true := by decide +kernel
+example : allowed masked [7] (.loop 7 2 [] [] (.word 0)) = true := by decide +kernel
+example : allowed masked [7] (.loop 7 11 [] [] (.word 0)) = false := by decide +kernel
+
+private def counts := ctx [.wvar 0, .word 0, .num 31,
+  .op .and [2,0], .op .or [1,2], .op .xor [1,2], .op .mod [0,2],
+  .op .div [1,0], .op .shr [0,1], .op .lt [0,2], .op .eq [0,2],
+  .op .iszero [0], .op .addmod [0,0,2], .op .mulmod [0,0,2], .op .byte [0,0],
+  .op .or [0,2], .op .xor [0,2], .op .div [0,2], .op .shr [2,0], .op .mod [0,0]]
+example : [3,4,5,6,7,8,9,10,11,12,13,14].all (wraps counts) = true := by decide +kernel
+example : [15,16,17,18,19].any (wraps counts) = false := by decide +kernel
+
+example : wraps masked 11 = false := by decide +kernel
+example : basic masked none 4 .eq [0,3] = true := by decide +kernel
+example : basic masked none 4 .eq [3,0] = true := by decide +kernel
+example : basic masked none 4 .iszero [5] = true := by decide +kernel
+example : basic masked none 0 .iszero [4] = false := by decide +kernel
+example : basic masked none 7 .mod [6,3] = true := by decide +kernel
+example : basic masked none 10 .mod [9,3] = false := by decide +kernel
+
+-- Exercise the scheduled instructions in the Osaka interpreter, including
+-- the surviving copies beneath the result and the modulus below two inputs.
+private def stackAfter (code : List Nat) (initial : List Nat) : Option (List Nat) :=
+  let cd : Call := ⟨fun _ => 0, 0, 0, { hash := fun _ => 0 }⟩
+  let rec go : Nat → Machine → Option (List Nat)
+    | 0, m => if m.pc == code.length then some m.stack else none
+    | n+1, m => if m.pc == code.length then some m.stack else
+      match Adder.step cd code m with
+      | .next next => go n next
+      | _ => none
+  go code.length ⟨0,initial,fun _ => 0⟩
+
+example : stackAfter [0x60,9,0x81,0x90,3] [7] = some [2,7] := by decide +kernel
+example : stackAfter [0x80,0x60,9,3] [7] = some [2,7] := by decide +kernel
+example : stackAfter [0x60,5,0x80,0x82,0x91,8] [7] = some [3,7] := by decide +kernel
+example : stackAfter [0x80,0x60,5,0x80,8] [7] = some [3,7] := by decide +kernel
+example : stackAfter [0x91,0x60,7] [2,1,0] = some [7,0,1,2] := by decide +kernel
+example : stackAfter [0x91,0x81] [2,1,0] = some [1,0,1,2] := by decide +kernel
 
 -- One and the same pair of inputs, reduced and unreduced. A replacement
 -- in one operand must not change the value at any other use.
@@ -52,4 +100,11 @@ example : count code 2 44 = none := by decide +kernel
 example : count code 1 43 = none := by decide +kernel
 example : count (code.set 35 13) 1 44 = none := by decide +kernel
 example : count (code.set 40 0x92) 1 44 = none := by decide +kernel
+-- The scheduler must leave the scratch reload adjacent to the code copy.
+private def reload (extra : List Nat) : Option Nat :=
+  let bs := [0x60,1,0x01,0x60,2,0x90,0x60,32,0x39] ++ extra ++ [0x60,32,0x51]
+  let c : Ctx := ⟨.nil,0,(Gen.tableOf bs).1,bs.length,bs,[]⟩
+  Rom.trace c (Rom.readCode none 1 32 2) 0
+example : reload [] = some 12 := by decide +kernel
+example : reload [0x61,48,1] = none := by decide +kernel
 end Adder.Kernel.AlgebraTest

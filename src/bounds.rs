@@ -91,6 +91,7 @@ pub enum Why {
     /// that rests on it is tried only where nothing else shows what is
     /// asked.
     AddDown(u32, Uses),
+    ShlUp(u32),
     MulUp(u32),
     MulDown(u32, Uses),
     ShrUp(u32),
@@ -505,6 +506,13 @@ impl<'a> Ctx<'a> {
                         }
                     }
                 }
+                FNode::ShlBy(s, a) => {
+                    if let FNode::Num(k) = self.g.nodes[s as usize] {
+                        if let (Some(k), true) = (small(k).filter(|&k| k < 60), once(&mut self.tried, 15)) {
+                            self.add(Bound::Le(Side::one(q), Side::of(&[(Qty::Node(a), 1 << k)], 0)), Why::ShlUp(x), vec![]);
+                        }
+                    }
+                }
                 FNode::ShrBy(s, a) => {
                     if let FNode::Num(k) = self.g.nodes[s as usize] {
                         if let (Some(k), true) = (small(k).filter(|&k| k < 60), once(&mut self.tried, 6)) {
@@ -692,6 +700,12 @@ impl<'a> Ctx<'a> {
                     add(&mut need, i, 1)?;
                     add(&mut need, j, 1)?;
                     fact(here, Side::of(&[(Qty::Node(i), 1), (Qty::Node(j), 1)], 0))?
+                }
+                FNode::ShlBy(c, i) => {
+                    let FNode::Num(k) = self.g.nodes[c as usize] else { return None };
+                    let scale = 1u64.checked_shl(u32::try_from(k).ok()?)?;
+                    add(&mut need, i, scale)?;
+                    fact(here, Side::of(&[(Qty::Node(i), scale)], 0))?
                 }
                 FNode::WMul(c, i) => {
                     let FNode::Num(k) = self.g.nodes[c as usize] else { return None };
@@ -983,6 +997,7 @@ fn why_text(why: &Why) -> String {
         Why::AddUp(x) => format!("addUp:{x}"),
         Why::AddDown(x, word) => format!("addDown:{x}:{}", uses_text(word)),
         Why::MulDown(x, word) => format!("mulDown:{x}:{}", uses_text(word)),
+        Why::ShlUp(x) => format!("shlUp:{x}"),
         Why::MulUp(x) => format!("mulUp:{x}"),
         Why::ShrUp(x) => format!("shrUp:{x}"),
         Why::Literal(a) => format!("literal:{a}"),
@@ -1336,7 +1351,11 @@ impl<'a> Finder<'a> {
                     }
                 }
             }
-            for (&array, &arg) in p.arrays.iter().zip(&spec.ainit) {
+            // A remote transform must accept every payload length. Internal
+            // counted loops and local allocations retain their own bounds.
+            let remote = self.satellites && spec.count.is_none() && arrays == 1
+                && spec.init.is_empty() && body.next.is_empty() && body.anext.len() == 1;
+            for (&array, &arg) in p.arrays.iter().zip(&spec.ainit).filter(|_| !remote) {
                 if let (Some(a), Some(k)) = (array, ctx.length_floor(arg)) {
                     guess(Bound::Le(Side::num(k), Side::one(Qty::Len(a))));
                 }
@@ -1776,12 +1795,10 @@ fn find_with(graph: &FGraph, bodies: &[Body], requires: &[(u32, Vec<u8>)], more:
         changed: false,
         hot: options.hot,
         word_bounds: options.word_bounds,
-        stride_bounds: options.hot && options.stride_bounds,
+        stride_bounds: (options.hot || options.satellites) && options.stride_bounds,
         guards: HashMap::new(),
         sites,
-        // A remote transform is proved on every payload. Its caller's
-        // literal length cannot justify an unchecked access in the child.
-        fixed: options.simplify && !options.satellites,
+        fixed: options.simplify,
         split_reads: options.split_reads,
         graph,
         bodies,
@@ -1824,6 +1841,19 @@ mod tests {
 
     fn inside(f: &crate::arrays::Flat, unit: usize) -> usize {
         f.why[unit].values().filter(|w| matches!(w, crate::arrays::Why::Inside(..))).count()
+    }
+
+    #[test]
+    fn satellite_entry_cannot_import_a_callers_length() {
+        let free = |call: &str| {
+            let p = parse(&format!("B\nAV 0\nU 1\naset 0 1 1\nAN 2\nN\nU 4\nU 0\nanew 0 1\n{call}\naget 3 1\nO 4\n"));
+            find_options(&p.graph, &p.bodies, &[], crate::arrays::Options {
+                stops: true, simplify: true, satellites: true, split_reads: true,
+                word_bounds: true, stride_bounds: true, forward: false, hot: true,
+            }).free[1].contains(&2)
+        };
+        assert!(free("XL 0 0 a 0 | 2"));
+        assert!(!free("xcall 0 a 0 | 2"));
     }
 
     #[test]
@@ -1941,6 +1971,17 @@ mod tests {
     /// the entry is not above a key: an array of n entries, n above 0,
     /// and n turns from j = n - 1.
     const SHIFT: &str = "B\nWV 0\nWV 1\nU 0\nU 1\nAV 0\nwsub 0 3\naget 4 5\nS 2 0\nZ 7\nS 1 6\nZ 9\nor 8 10\naset 4 0 6\nZ 11\naite 13 12 4\nT 11 3 2\nT 11 0 5\nstop 15\nAN 14\nN 16 1\nW 0\nU 100000000\nS 0 1\nU 0\nU 1\nS 3 0\nwsub 0 4\nanew 0 3\nW 20\nXL 0 0 a 0 6 8 | 7\naget 9 3\nO 10\nQ 2 5\n";
+
+    #[test]
+    fn shifted_indices_need_a_bounded_literal_shift() {
+        let p = parse("B\nWV 0\nWV 1\nAV 0\nwsub 0 1\nU 2\nshlby 4 3\naget 2 5\nAN 2\nN 0\nU 4\nU d\nU 0\nanew 1 2\nXL 0 0 w 0 0 | 3\nO 4\n");
+        let got = find_options(&p.graph, &p.bodies, &[], crate::arrays::Options {
+            stops: true, simplify: true, satellites: true, split_reads: true, word_bounds: true,
+            stride_bounds: true, hot: true, forward: false,
+        });
+        assert!(got.free[1].contains(&6));
+        assert!(got.lines.iter().any(|l| l.contains("shlUp:5")));
+    }
 
     #[test]
     fn a_scaled_index_must_fit_even_on_the_last_turn() {
