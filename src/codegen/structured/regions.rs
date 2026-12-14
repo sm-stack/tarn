@@ -781,6 +781,13 @@ pub(super) fn grouped(low: &Lowered, all: &[bool], alone: Vec<Vec<usize>>, outsi
             let waits = found.iter().copied().find(|&g| asked_only[next[g][0]]);
             match waits.map(Err).or_else(|| found.iter().copied().find(|&g| latest.is_none_or(|latest| latest < next[g][0])).map(Ok)) {
                 Some(Err(g)) => {
+                    // A subsequent array starts at the proven end of the
+                    // previous region. Its allocation can need the earlier
+                    // guard. Splitting a single dispatch around it also loses
+                    // the order of side requirements, so keep source order.
+                    if low.ops[next[g][0]..id].iter().any(|op| matches!(op, LOp::Base(Some(_)))) {
+                        return None;
+                    }
                     next[g].push(id);
                     let last = next[g].len() - 1;
                     next[g].swap(0, last);

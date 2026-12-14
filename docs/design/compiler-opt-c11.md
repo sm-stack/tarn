@@ -31,6 +31,8 @@ The exported graph distributes the continuation of a checked multiply over its r
 
 A group used only for requirements can move forward until a value consumer anchors it. The layout now advances its leader, keeps the requirement queue in source order and lets `Asking::lay` enforce failure and loop barriers. For a common test across results and multiple static requirements the compiler tries the grouped layout first. It also emits early input loads in their dominating region in grouped source order. This removes the repeated selector decisions without matching ABI names or constants. The existing fallback remains for layouts that cannot group, including incompatible ordering constraints. This does not bound the size of the exported continuation tree itself.
 
+A later array allocation can depend on a length check for the preceding array. Moving that check past the next array base broke proof generation for the c10 dynamic return fixture even though its four Foundry tests passed. The compiler now rejects a grouped layout that would move the requirement across that boundary. A unit test exercises the boundary directly.
+
 The regression in `src/regression.rs` builds both fixtures from source with IR checks, caps runtime size and gas, and checks the trace at zero and at four. It also checks a successful quote. The 25-case manifests cover failure priority and overflow boundaries. A second test builds 24 distinct guarded products and checks a single dispatch jump on the sibling path, then checks the first and third failures and a success on the guarded path.
 
 ## Block optimizations
@@ -97,9 +99,11 @@ make -C examples/highlevel bench
 
 ## Verification record
 
-The formal Lake build passed (91 jobs). The release suites passed 226 library tests, 54 binary tests, the 100-seed differential run, the selector regression, the gas ratchet with Foundry, PGO selection and the Osaka CLZ integration. The two math projects passed 25 revm tests each, f7 passed ten and BLS passed two.
+The formal Lake build passed (91 jobs). The release suites passed 227 library tests, 54 binary tests, the 100-seed differential run, the selector regression, the gas ratchet with Foundry, PGO selection and the Osaka CLZ integration. The two math projects passed 25 revm tests each, f7 passed ten and BLS passed two.
 
-All four requested projects passed both `adder verify -j 2` and `adder audit -j 2`. Each reported `[propext, Quot.sound]`, both tamper checks and a successful `leanchecker --fresh AuditReplay` during audit. I matched the deployed bytes to both logs by SHA-256. Clean rebuilds of f7 and Broadcaster reproduced all output files.
+All four requested projects passed both `adder verify -j 2` and `adder audit -j 2`. Each reported `[propext, Quot.sound]`, both tamper checks and a successful `leanchecker --fresh AuditReplay` during audit. I matched the deployed bytes to both logs by SHA-256. Clean rebuilds of both panels, f7, Broadcaster and BLS reproduced all output files.
+
+The additional c10 regression run passed the first 12 fixtures before failing on `tails`. After fixing the allocation boundary I reran `tails` separately. Its IR check, four revm cases, four Foundry tests, verification and fresh audit passed at 10,960 bytes. I compared clean builds of `multi` and `consumer`, the other two fixtures with multiple array allocations. Their outputs were identical before and after the fix. I did not repeat the full 13-fixture run.
 
 | Runtime | SHA-256 |
 |---|---|

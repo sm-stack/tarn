@@ -1156,3 +1156,17 @@ fn repeated_guarded_requirements_share_one_dispatch_and_keep_failure_order() {
     data[63] = 1;
     assert_eq!(world.call(&data).output, U256::from(25).to_be_bytes::<32>());
 }
+
+#[test]
+fn grouping_cannot_delay_a_requirement_past_the_next_array_base() {
+    // Keep the two allocations live across choices on the same test.
+    // The real dynamic-length case is covered by c10/tails.
+    let text = "W 0\nW 4\nU 9\nS 1 2\nU 1\nT 0 3 4\nU 0\nanew 2 6\nU a\nanew 8 6\naget 9 6\naget 7 6\nwadd 10 11\nT 0 12 6\nO 13\nQ 5\n";
+    let (low, _, _) = laid(text);
+    let all = reach(&low, &[]);
+    let choices: Vec<_> = low.ops.iter().enumerate()
+        .filter_map(|(i, op)| matches!(op, LOp::Ite(..)).then_some(vec![i])).collect();
+    assert_eq!(choices.len(), 2);
+    assert!(low.ops[choices[0][0]..choices[1][0]].iter().any(|op| matches!(op, LOp::Base(Some(_)))));
+    assert!(grouped(&low, &all, choices, false).is_none());
+}
