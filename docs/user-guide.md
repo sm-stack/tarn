@@ -232,6 +232,14 @@ With `open Adder.Prelude`, indexing a word array uses `a[i]!` semantics
 and assignment uses `a := a.set! i v`. Other collections, including
 `List` and `ByteArray`, retain normal proof obligations.
 
+### Work with packed coefficients
+
+Import `Adder.Swar` and open `Adder.Swar` alongside `Adder.Prelude`.
+Use `require! inRange8 Falcon x` to validate eight coefficients in a
+single word. The [SWAR library guide](design/swar-library.md) covers
+packed arrays, scalar multiply-adds, byte swaps, bitsliced binary fields
+and the audited revm benchmarks.
+
 ### Decode dynamic inputs and declare errors
 
 ```lean
