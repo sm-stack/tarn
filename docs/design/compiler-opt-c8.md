@@ -412,3 +412,16 @@ lemmas and tests. No new trusted declarations are required.
 | c7 Main | `ff589eb3d2d25b3b5432f9686eeece74f73d7c4827cbaeee7ccddcf134bcae85` |
 | c7 sat_0 | `63bc6801eed1c5741c8adebdf853a5a74ef7195961b6a9b68327248c8f3069dd` |
 | c7 sat_1 | `1fb19c34089340b3893e457fdce27ba0678839a3751311a097cfc26adb566dec` |
+
+## Post-merge Ziren verification
+
+Merge `d6c9039` closed the outstanding z-2 checks above. The merged
+release binary verified the preserved c-8 bundle in 990.050 s and audited
+it in 310.140 s, both with `-j 4`. Independent kernel replay and both
+kernel tamper checks passed with dependencies `[propext, Quot.sound]`.
+The isolated bundle test rejected all 12 mutations and substitutions.
+All 19 output files retained their SHA-256 hashes, including the three
+runtimes measured at 11,420,977 gas. This run skipped build and gas
+measurement. The c-7 comparison remains outstanding.
+
+See [proof sizes and memory measurements](build-speed-s1.md#post-merge-ziren-verification).

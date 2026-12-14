@@ -70,3 +70,22 @@ Runtime and creation bytes, complete gas profiles and `Statements.lean` matched 
 - `lake build` completed 85 jobs in `formal`. The pinned `leanchecker` replayed `Adder.Gen`, `Adder.GenArr` and `Adder.GenBundle` individually.
 - `make check` passed all six test suites and seven example directories, including verification and audit of 14 high-level projects. `make -C examples/highlevel bench` passed all 209 gas comparisons against the repository’s expected deltas.
 - The diff against `318f68c` was empty for `Lang.lean`, `Plain.lean`, `Evm.lean` and `Check.lean`.
+
+## Post-merge Ziren verification
+
+Merge `d6c9039` reused the [c-8 z-2 bundle](compiler-opt-c8.md#measured-runtime-sha-256)
+and existing Lake directory. Verify regenerated proofs. Audit reused
+generation and passed independent kernel replay, both tamper checks and
+the dependency check for `[propext, Quot.sound]`.
+
+| Command | Wall time (s) | Peak process-group RSS (KiB) | Earlier z-2 time (s) |
+|---|---:|---:|---:|
+| `adder verify -j 4` | 990.050 | 5,142,224 | 1,209 |
+| `adder audit -j 4` | 310.140 | 6,462,928 | 810 |
+
+The [earlier z-2 run](ziren-parity-z2.md) used different runtimes.
+Sequential c-8 verification stopped early, so there is no paired timing.
+The manifest shrank from 257 c-8 modules to 66 (earlier z-2 had 219).
+Their C files totaled 112,468 bytes and Lean objects 93,662,480 bytes,
+excluding 12 stale pairs. The 26-import join peaked at 5,084,064 KiB
+in one-second samples of its Lean process. Neither command needed a retry.
