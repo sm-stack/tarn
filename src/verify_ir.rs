@@ -1,0 +1,382 @@
+//! Linear structural checks at compiler boundaries. Both IRs are in
+//! dependency order, so a backward-edge check also proves acyclicity.
+use crate::graph::{Body, FGraph, FNode, Parsed, Parts};
+use crate::lower::{LOp, Lowered, Numbering, Numbers};
+use crate::words::Places;
+use std::collections::HashMap;
+
+type Check = Result<(), String>;
+
+pub fn enabled() -> bool {
+    cfg!(any(test, debug_assertions)) || std::env::var_os("ADDER_VERIFY_IR").is_some()
+}
+
+fn index(id: u32, size: usize, role: &str) -> Check {
+    if id as usize >= size {
+        return Err(format!("invalid {role} {id}, expected index below {size}"));
+    }
+    Ok(())
+}
+
+fn parts(p: Parts) -> Check {
+    if p.cuts()
+        .iter()
+        .any(|&(a, n)| u16::from(a) + u16::from(n) > 32)
+    {
+        return Err("hash slice exceeds one word".into());
+    }
+    Ok(())
+}
+
+fn is_array(node: FNode) -> bool {
+    use FNode::*;
+    matches!(
+        node,
+        ANew(..) | ASet(..) | AIte(..) | AVar(_) | ALit(_) | ALoop(..) | ACopy(..)
+    )
+}
+
+fn operand(g: &FGraph, id: u32, limit: usize, array: bool) -> Check {
+    index(id, limit, "node (forward edge or cycle)")?;
+    if is_array(g.nodes[id as usize]) != array {
+        return Err(format!(
+            "wrong operand kind at node {id}, expected {}",
+            if array { "array" } else { "scalar" }
+        ));
+    }
+    Ok(())
+}
+
+fn barrier(g: &FGraph, count: usize, at: usize, id: u32) -> Check {
+    if at > count
+        || !matches!(
+            g.nodes.get(id as usize),
+            Some(FNode::Loop(..) | FNode::WLoop(..) | FNode::ALoop(..))
+        )
+    {
+        return Err(format!("invalid required loop {id} at check {at}"));
+    }
+    Ok(())
+}
+
+pub fn parsed(p: &Parsed) -> Check {
+    graph(&p.graph, &p.outputs, &p.bodies, &p.requires)?;
+    for &(at, id, guard) in &p.ran {
+        barrier(&p.graph, p.requires.len(), at, id)?;
+        if let Some(x) = guard {
+            operand(&p.graph, x, p.graph.nodes.len(), false)?;
+        }
+    }
+    Ok(())
+}
+
+pub fn graph(
+    root: &FGraph,
+    outputs: &[u32],
+    bodies: &[Body],
+    requires: &[(u32, Vec<u8>)],
+) -> Check {
+    use FNode::*;
+    let units = || bodies.iter().map(|b| &b.graph).chain([root]).enumerate();
+    // A function may ignore arguments. Infer arity from its call sites.
+    let mut arities = vec![None; bodies.len()];
+    for (unit, g) in units() {
+        if g.modulus.is_zero() || g.modulus != root.modulus {
+            return Err(format!("unit {unit}: invalid modulus"));
+        }
+        for spec in &g.loops {
+            index(spec.body, unit, "body target (forward call or recursion)")?;
+            let body = &bodies[spec.body as usize];
+            let sig = (spec.init.len(), spec.ainit.len(), spec.count.is_some());
+            if sig.2 && (sig.0 != body.next.len() || sig.1 != body.anext.len())
+                || arities[spec.body as usize]
+                    .replace(sig)
+                    .is_some_and(|other| other != sig)
+            {
+                return Err(format!("body {}: inconsistent loop/frame arity", spec.body));
+            }
+            for &x in spec.init.iter().chain(&spec.count) {
+                operand(g, x, g.nodes.len(), false)?;
+            }
+            for &x in &spec.ainit {
+                operand(g, x, g.nodes.len(), true)?;
+            }
+        }
+    }
+    for (unit, g) in units() {
+        let n = g.nodes.len();
+        let args = if unit == bodies.len() {
+            Some((0, 0, false))
+        } else {
+            arities[unit]
+        };
+        let mut seen = vec![false; g.loops.len()];
+        for (i, &node) in g.nodes.iter().enumerate() {
+            let mut check = || -> Check {
+                match node {
+                    Hash(k, _) if k > 4 => return Err("hash arity exceeds four".into()),
+                    HashOf(p) | Pre(_, _, _, p, _) => parts(p)?,
+                    ALit(t) | Rom(t, ..) | Pick(t, ..) => index(t, g.tables.len(), "table")?,
+                    HashArr(_, _, _, w) if !(1..=32).contains(&w) => {
+                        return Err("invalid hash width".into())
+                    }
+                    PackLow(_, _, _, w) if !(1..=32).contains(&w) => {
+                        return Err("invalid packed width".into())
+                    }
+                    Var(j) | WVar(j) | AVar(j) => {
+                        if let Some((words, arrays, counted)) = args {
+                            let limit = match node {
+                                AVar(_) => arrays,
+                                WVar(_) => words + usize::from(counted),
+                                _ => words,
+                            };
+                            index(j, limit, "frame parameter")?;
+                        }
+                    }
+                    Loop(l, j) | WLoop(l, j) | ALoop(l, j) => {
+                        index(l, g.loops.len(), "loop")?;
+                        let spec = &g.loops[l as usize];
+                        let body = &bodies[spec.body as usize];
+                        index(
+                            j,
+                            if is_array(node) {
+                                body.anext.len()
+                            } else {
+                                body.next.len()
+                            },
+                            "result",
+                        )?;
+                        if !std::mem::replace(&mut seen[l as usize], true) {
+                            for &x in spec.init.iter().chain(&spec.ainit).chain(&spec.count) {
+                                index(x, i, "loop input (forward edge or cycle)")?;
+                            }
+                        }
+                    }
+                    _ => (),
+                }
+                for (k, x) in node.reads().into_iter().enumerate() {
+                    let array = matches!(
+                        (node, k),
+                        (ASet(..) | AGet(..) | ALen(..) | ACopy(..) | HashArr(..), 0)
+                            | (AIte(..), 1 | 2)
+                    );
+                    operand(g, x, i, array)?;
+                }
+                Ok(())
+            };
+            check().map_err(|e| format!("unit {unit} node {i}: {e}"))?;
+        }
+        let (out, asks) = if let Some(b) = bodies.get(unit) {
+            for &x in &b.anext {
+                operand(g, x, n, true)?;
+            }
+            if let Some(x) = b.stop {
+                operand(g, x, n, false)?;
+            }
+            for &(at, id) in &b.ran {
+                barrier(g, b.requires.len(), at, id)?;
+            }
+            (b.next.as_slice(), b.requires.as_slice())
+        } else {
+            (outputs, requires)
+        };
+        for &x in out.iter().chain(asks.iter().map(|a| &a.0)) {
+            operand(g, x, n, false)?;
+        }
+        for (&x, tests) in &g.held {
+            index(x, n, "held operation")?;
+            for &(t, _) in tests {
+                index(t, n, "region guard")?;
+            }
+        }
+    }
+    Ok(())
+}
+
+// JoinLen's owner is in the unflattened graph, unlike its three operands.
+pub(crate) fn regions(source: &FGraph, flat: &FGraph) -> Check {
+    for (i, node) in flat.nodes.iter().enumerate() {
+        if let FNode::JoinLen(_, _, _, owner) = *node {
+            if !matches!(source.nodes.get(owner as usize), Some(FNode::AIte(..))) {
+                return Err(format!("node {i}: invalid array join region {owner}"));
+            }
+        }
+    }
+    Ok(())
+}
+
+pub fn lowered(low: &Lowered) -> Check {
+    fn unit(
+        g: &Lowered,
+        args: usize,
+        counted: bool,
+        frames: &mut HashMap<u32, (usize, usize)>,
+    ) -> Check {
+        use LOp::*;
+        let n = g.ops.len();
+        if g.modulus.is_zero()
+            || [g.word.len(), g.origin.len(), g.bound.len()]
+                .iter()
+                .any(|&k| k != n)
+        {
+            return Err("invalid lowered modulus or metadata length".into());
+        }
+        let mut seen = vec![false; g.loops.len()];
+        for (i, &op) in g.ops.iter().enumerate() {
+            if g.origin[i] != u32::MAX {
+                index(g.origin[i], g.source_len(), "operation origin")?;
+            }
+            match op {
+                Hash(k, _) if k > 4 => return Err(format!("op {i}: invalid hash arity")),
+                HashPair(p, j, _) if j as usize + 1 >= p.words().len() => {
+                    return Err(format!("op {i}: invalid hash pair"))
+                }
+                HashOf(p) | HashPair(p, ..) | Pre(_, _, _, p, _) => parts(p)?,
+                Pick(t, _) | Rom(t, ..) => index(t, g.tables.len(), "lowered table")?,
+                Var(j) => index(j, args, "lowered parameter")?,
+                Turns if !counted => return Err(format!("op {i}: counter outside loop")),
+                PackLow(_, _, _, w) if !(1..=32).contains(&w) => {
+                    return Err(format!("op {i}: invalid packed width"))
+                }
+                LoopOut(l, j) => {
+                    index(l, g.loops.len(), "lowered loop")?;
+                    let lp = &g.loops[l as usize];
+                    index(j, lp.body.outputs.len(), "lowered result")?;
+                    if !std::mem::replace(&mut seen[l as usize], true) {
+                        for &x in lp.init.iter().chain(&lp.count) {
+                            index(x, i, "lowered loop input")?;
+                        }
+                    }
+                }
+                _ => (),
+            }
+            for (x, _) in op.reads(g.word[i]) {
+                index(x, i, "operand (forward edge or cycle)")
+                    .map_err(|e| format!("op {i}: {e}"))?;
+            }
+        }
+        for &x in g
+            .outputs
+            .iter()
+            .chain(&g.stop_at)
+            .chain(g.requires.iter().map(|a| &a.0))
+        {
+            index(x, n, "lowered root")?;
+        }
+        for (&x, tests) in &g.held {
+            index(x, n, "held operation")?;
+            for &(t, _) in tests {
+                index(t, n, "lowered region guard")?;
+            }
+        }
+        for &(at, l) in &g.ran {
+            index(l, g.loops.len(), "required loop")?;
+            if at > g.requires.len() {
+                return Err("required loop past final check".into());
+            }
+        }
+        for (l, lp) in g.loops.iter().enumerate() {
+            let a = lp.init.len();
+            let b = lp.body.outputs.len();
+            // A discarded projection may still await the failure check in words().
+            for &input in lp.init.iter().chain(&lp.count) {
+                // Dead inputs of an unobserved loop have no dense ID.
+                if seen[l] || input != u32::MAX {
+                    index(input, n, "loop input")?;
+                }
+            }
+            if lp.body.modulus != g.modulus
+                || lp.head.len() != a
+                || lp.words.len() != a
+                || lp.omitted.iter().any(|&slot| slot >= a)
+                || if lp.count.is_some() {
+                    a != b || !lp.exact.is_empty()
+                } else {
+                    lp.exact.len() != b
+                        || frames
+                            .insert(lp.number, (a, b))
+                            .is_some_and(|old| old != (a, b))
+                }
+            {
+                return Err(format!("invalid loop/frame {l} metadata or arity"));
+            }
+            unit(&lp.body, a, lp.count.is_some(), frames).map_err(|e| format!("frame {l}: {e}"))?;
+        }
+        Ok(())
+    }
+    unit(low, 0, false, &mut HashMap::new())
+}
+
+pub fn placement(g: &Lowered, p: &Places) -> Check {
+    placed(g, p, &Numbering::default().of(g))
+}
+
+fn placed(g: &Lowered, p: &Places, numbers: &Numbers) -> Check {
+    if p.number != numbers.of {
+        return Err("invalid placement frame target".into());
+    }
+    if p.node.len() != g.ops.len()
+        || p.inner.len() != g.loops.len()
+        || p.number.len() != g.loops.len()
+    {
+        return Err("placement map arity mismatch".into());
+    }
+    for &x in p.offsets.keys().chain(p.entries.keys()).chain(&p.guard) {
+        index(x, g.ops.len(), "placement region")?;
+    }
+    if p.offsets
+        .keys()
+        .any(|&x| !matches!(g.ops[x as usize], LOp::ShlBy(..)))
+        || p.entries.values().any(|d| d % 32 != 0)
+    {
+        return Err("invalid array region displacement or shift".into());
+    }
+    for ((lp, inner), expected) in g.loops.iter().zip(&p.inner).zip(&numbers.inner) {
+        placed(&lp.body, inner, expected)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn malformed_pass_results() {
+        let mut p = crate::graph::parse("B\nWV 0\nN 0\nW 0\nWL 0 0 0 0\nO 1\n");
+        parsed(&p).unwrap();
+        let mut low = crate::lower::lower_structured(&p.graph, &p.outputs, &p.bodies, &[]);
+        lowered(&low).unwrap();
+        low.origin[0] = 999;
+        assert!(lowered(&low).unwrap_err().contains("origin"));
+        low.origin[0] = 0;
+        low.loops[0].init[0] = 1;
+        assert!(lowered(&low).unwrap_err().contains("loop input"));
+        low.loops[0].init[0] = 0;
+        low.ops[1] = LOp::LoopOut(0, 1);
+        assert!(lowered(&low).unwrap_err().contains("result"));
+        low.ops[1] = LOp::WAdd(0, 1);
+        assert!(lowered(&low).unwrap_err().contains("cycle"));
+        p.graph.loops[0].body = 2;
+        assert!(parsed(&p).unwrap_err().contains("target"));
+        p.graph.loops[0].body = 0;
+        p.bodies[0].next.clear();
+        assert!(parsed(&p).unwrap_err().contains("arity"));
+    }
+    #[test]
+    fn array_and_edges() {
+        let mut p = crate::graph::parse("U 1\nanew 0 0\naget 1 0\nO 2\n");
+        parsed(&p).unwrap();
+        let mut flat = FGraph::over(p.graph.modulus);
+        flat.nodes.push(FNode::JoinLen(0, 0, 0, 99));
+        assert!(regions(&p.graph, &flat).unwrap_err().contains("region"));
+        for (node, why) in [
+            (FNode::AGet(0, 0), "array"),
+            (FNode::ALit(7), "table"),
+            (FNode::WAdd(0, 2), "cycle"),
+            (FNode::Hash(9, [0; 4]), "arity"),
+        ] {
+            p.graph.nodes[2] = node;
+            assert!(parsed(&p).unwrap_err().contains(why));
+        }
+    }
+}

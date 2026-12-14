@@ -1116,6 +1116,9 @@ pub fn lower(g: &FGraph, outputs: &[u32], looped: Option<&Period>, shifts: bool)
             }
         }
         if !improved {
+            if crate::verify_ir::enabled() {
+                crate::verify_ir::lowered(&best).expect("invalid IR after lowering");
+            }
             return best;
         }
     }
@@ -1135,6 +1138,9 @@ fn flip(forced: &mut HashSet<u32>, group: &[u32], on: bool) {
 /// A kernel that branches, loops on an input or requires something: the same
 /// hill-climb over its own additions; a loop body is lowered as it is.
 pub fn lower_structured(g: &FGraph, outputs: &[u32], bodies: &[Body], requires: &[(u32, Vec<u8>)]) -> Lowered {
+    if crate::verify_ir::enabled() {
+        crate::verify_ir::graph(g, outputs, bodies, requires).expect("invalid IR before structured lowering");
+    }
     // The functions are this kernel's own.
     FUNCTIONS.with(|known| known.borrow_mut().clear());
     let nodes: Vec<u32> = requires.iter().map(|(node, _)| *node).collect();
@@ -1174,6 +1180,9 @@ pub fn lower_structured(g: &FGraph, outputs: &[u32], bodies: &[Body], requires: 
     }
     for (lowered, (_, data)) in best.requires.iter_mut().zip(requires) {
         lowered.1 = data.clone();
+    }
+    if crate::verify_ir::enabled() {
+        crate::verify_ir::lowered(&best).expect("invalid IR after structured lowering");
     }
     best
 }
@@ -1244,6 +1253,10 @@ impl Numbering {
 }
 
 impl Lowered {
+    pub(crate) fn source_len(&self) -> usize {
+        self.index_of.len()
+    }
+
     /// The operation a node of the graph it was lowered from became, where
     /// it is live.
     pub fn at(&self, node: u32) -> Option<u32> {

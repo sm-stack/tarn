@@ -146,7 +146,7 @@ impl Candidate {
             let out = case
                 .measure(&self.code, "", rom.as_ref())
                 .map_err(|e| format!("test '{}' failed in revm: {e}", case.name))?;
-            total += u128::from(out.gas);
+            total = total.checked_add(case.cost(out.gas)).ok_or("weighted gas overflow")?;
         }
         self.price = total;
         Ok(())
@@ -297,6 +297,7 @@ impl Project {
         dir: &str,
     ) -> Result<Vec<u8>> {
         let mut placement = String::new();
+        let weight = self.workload("Export")?.iter().map(Case::weight).sum::<u64>() as usize;
         let project = cache::Key::project(self)?;
         let prior = best.hits.clone();
         let trial = |plan: &str, hot: &[usize], simplify: bool, deep: bool| -> Result<_> {
@@ -402,7 +403,7 @@ import Adder.GenBundle
                             accepted = plan.clone();
                         }
                         rollback.record(plan, &candidate.exclusive);
-                        if candidate.beats(&best, runs, self.test.len()) {
+                        if candidate.beats(&best, runs, weight) {
                             best = candidate;
                             path = file;
                             placement = plan.clone();
@@ -421,7 +422,7 @@ import Adder.GenBundle
             match trial(&plan, &[], false, false) {
                 Ok((candidate, file)) => {
                     finalists.push((plan.clone(), candidate.hot.clone()));
-                    if candidate.beats(&best, runs, self.test.len()) {
+                    if candidate.beats(&best, runs, weight) {
                         best = candidate;
                         path = file;
                         placement = plan;
@@ -451,7 +452,7 @@ import Adder.GenBundle
                 for ((simplify, deep), result) in results {
                     println!("  Hot frames {hot:?} · simplify {simplify} · deep {deep}");
                     match result {
-                        Ok((candidate, file)) if candidate.beats(&best, runs, self.test.len()) => {
+                        Ok((candidate, file)) if candidate.beats(&best, runs, weight) => {
                             best = candidate;
                             path = file;
                             placement = plan.clone();
@@ -561,7 +562,8 @@ import Adder.GenBundle
         }
         let mut best = None;
         let mut cascade = None;
-        let measured = !fast && !self.test.is_empty();
+        let workload = if fast { Vec::new() } else { self.workload("Export")? };
+        let measured = !workload.is_empty();
         let mut measured_count = 0;
         let mut rejected = None;
         let mut oversized = None;
@@ -805,7 +807,7 @@ import Adder.GenBundle
                                 continue;
                             }
                             if measured {
-                                if let Err(e) = candidate.measure(&self.test) {
+                                if let Err(e) = candidate.measure(&workload) {
                                     rejected = Some(e);
                                     continue;
                                 }
@@ -854,7 +856,7 @@ import Adder.GenBundle
                                 match profile::sample(
                                     &candidate.path,
                                     &candidate.code,
-                                    &self.test,
+                                    &workload,
                                     INLINE_LIMIT,
                                 ) {
                                     Ok(s) => {
@@ -962,7 +964,7 @@ import Adder.GenBundle
                 };
                 // Disabling inlining can itself bring the frame layout under budget.
                 if measured {
-                    candidate.measure(&self.test)?;
+                    candidate.measure(&workload)?;
                     measured_count += 1;
                 }
                 best = Some(candidate);
@@ -1000,8 +1002,10 @@ import Adder.GenBundle
             if sol.exists() {
                 fs::remove_file(sol)?;
             }
-            self.artifacts(&best.code, &signatures)?;
-            if let Some(rom) = self.rom(dir)? {
+            let rom = self.rom(dir)?;
+            let dependencies: Vec<_> = rom.iter().map(|r| r.code.as_slice()).collect();
+            self.artifacts(&best.code, &signatures, &dependencies)?;
+            if let Some(rom) = rom {
                 println!("  ROM {} B at 0x{}", rom.code.len(), rom.address());
                 self.main_script(&best.code, Some(&rom))?;
             }
@@ -1038,10 +1042,11 @@ import Adder.GenBundle
             }
         );
         if measured {
+            let kind = if self.bench.is_empty() { "tests" } else { "weighted benchmarks" };
             println!(
-                "  Measured revm gas {} total · {} tests · {measured_count} passing candidates",
+                "  Measured revm gas {} total · {} {kind} · {measured_count} passing candidates",
                 best.price,
-                self.test.len()
+                workload.len()
             );
         }
         println!("  .adder/{dir}/{}.hex", self.name);

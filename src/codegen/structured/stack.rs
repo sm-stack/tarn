@@ -1,0 +1,627 @@
+use super::*;
+
+impl<'a> Emitter<'a> {
+    pub(super) fn label(&mut self) -> usize {
+        self.labels.push(usize::MAX);
+        self.labels.len() - 1
+    }
+
+    pub(super) fn place(&mut self, label: usize) {
+        self.labels[label] = self.base + self.code.len();
+        self.placed.push((label, self.code.len()));
+        self.code.push(0x5b);
+        self.steps += 1;
+    }
+
+    /// What is laid out from here on goes after the rest of the code.
+    pub(super) fn set_apart(&mut self) {
+        self.aside.push((std::mem::take(&mut self.code), self.placed.len(), self.fixups.len(), self.calls.len(), self.ways.len(), self.marks.len(), self.loops_at.len()));
+    }
+
+    /// Back to where the code was left.
+    pub(super) fn rejoin(&mut self) {
+        let (code, placed, fixups, calls, ways, marks, loops) = self.aside.pop().expect("code was set aside");
+        let apart = Apart {
+            loops_at: self.loops_at.split_off(loops),
+            code: std::mem::replace(&mut self.code, code),
+            placed: self.placed.split_off(placed),
+            fixups: self.fixups.split_off(fixups),
+            calls: self.calls.split_off(calls),
+            ways: self.ways.split_off(ways),
+            marks: self.marks.split_off(marks),
+        };
+        self.apart.push(apart);
+    }
+
+    /// The code laid out apart, after the rest.
+    pub(super) fn gather_apart(&mut self) {
+        for apart in std::mem::take(&mut self.apart) {
+            let from = self.code.len();
+            self.code.extend(apart.code);
+            self.loops_at.extend(apart.loops_at.into_iter().map(|(at, gas)| (from + at, gas)));
+            for (label, at) in apart.placed {
+                self.labels[label] = self.base + from + at;
+            }
+            self.fixups.extend(apart.fixups.into_iter().map(|(at, label)| (from + at, label)));
+            self.calls.extend(apart.calls.into_iter().map(|(at, function)| (from + at, function)));
+            self.ways.extend(apart.ways.into_iter().map(|(at, base, to)| (from + at, base, to)));
+            self.marks.extend(apart.marks.into_iter().map(|(at, mark)| (from + at, mark)));
+        }
+    }
+
+    /// Take in a turn laid out as a code of its own: its code here, its
+    /// labels among this code's, what it laid apart with this code's.
+    pub(super) fn take(&mut self, piece: Piece, exit: usize) {
+        let from = self.code.len();
+        let labels: Vec<usize> = (0..piece.labels).map(|label| if piece.exit == Some(label) { exit } else { self.label() }).collect();
+        self.inner_end = self.inner_end.max(piece.scratch_end);
+        self.code.extend(piece.code);
+        self.loops_at.extend(piece.loops_at.into_iter().map(|(at, gas)| (from + at, gas)));
+        for (label, at) in piece.placed {
+            self.labels[labels[label]] = self.base + from + at;
+            self.placed.push((labels[label], from + at));
+        }
+        self.fixups.extend(piece.fixups.into_iter().map(|(at, label)| (from + at, labels[label])));
+        self.calls.extend(piece.calls.into_iter().map(|(at, function)| (from + at, function)));
+        self.marks.extend(piece.marks.into_iter().map(|(at, mark)| (from + at, mark)));
+        for apart in piece.apart {
+            let placed = apart.placed.into_iter().map(|(label, at)| (labels[label], at)).collect();
+            let fixups = apart.fixups.into_iter().map(|(at, label)| (at, labels[label])).collect();
+            self.apart.push(Apart { loops_at: apart.loops_at, code: apart.code, placed, fixups, calls: apart.calls, ways: apart.ways, marks: apart.marks });
+        }
+        self.plan.extend(piece.plan);
+    }
+
+    /// What the operations of `region` and of the sides of its branches
+    /// cost, taking the costlier side of each.
+    pub(super) fn weight(&self, region: usize) -> u32 {
+        let tests = self.asks.get(&region).map_or(0, |asks| asks.iter().filter(|ask| matches!(ask.2, Ask::Here(_))).count() as u32);
+        (0..self.low.ops.len())
+            .filter(|&id| self.region[id] == region)
+            .map(|id| {
+                let own: u32 = self.ops[id].iter().map(|op| op.gas).sum();
+                own + self.arms.get(&id).map_or(0, |&(taken, other)| 13 + self.weight(taken).max(self.weight(other)))
+            })
+            .sum::<u32>()
+            + if region == 0 { 0 } else { 14 * tests }
+    }
+
+    pub(super) fn push_label(&mut self, label: usize) {
+        self.code.push(0x61);
+        self.fixups.push((self.code.len(), label));
+        self.code.extend([0, 0]);
+        self.steps += 1;
+    }
+
+    /// The shortened proof starts before XOR, the usual one at JUMPI.
+    pub(super) fn jump_target(&mut self, label: usize, xor: bool, at: &mut At) {
+        if xor {
+            self.code.push(0x18);
+            at.cost += 3;
+        }
+        self.push_label(label);
+        self.steps -= xor as usize;
+    }
+
+    /// Append the code of a schedule. A call ends the piece being laid out
+    /// at its JUMP, which the checker follows by the function's own check:
+    /// the return address is the JUMPDEST after it, and the entry is filled
+    /// in where the function is placed.
+    pub(super) fn append(&mut self, state: &State) -> u32 {
+        let mut saved = 0;
+        let mut start = self.code.len();
+        for (mut bytes, wit, call) in state.chunks() {
+            let Some(site) = call else {
+                if !self.in_body || self.orient_turns || self.opt.array_base != 0 { saved += Op::orient(&mut bytes); }
+                self.steps += instructions(&bytes);
+                self.wit.extend(wit);
+                self.code.extend(bytes);
+                continue;
+            };
+            {
+                let gas = early_literals(&mut self.code, start);
+                self.steps -= gas as usize / 3;
+                saved += gas;
+            }
+            // PUSH2 return, PUSH2 entry; then JUMP and JUMPDEST.
+            let cut = bytes.len() - 2;
+            self.steps += instructions(&bytes[..cut]);
+            self.code.extend(&bytes[..cut]);
+            let (ret, entry) = (self.code.len() - 5, self.code.len() - 2);
+            // The return address is the JUMPDEST after the JUMP: a label,
+            // since this code may be laid out apart.
+            let back = self.label();
+            self.fixups.push((ret, back));
+            let (function, results) = self.sites[site as usize].clone();
+            self.calls.push((entry, function));
+            let results: Vec<String> = results.iter().map(|&v| self.position[v as usize].to_string()).collect();
+            self.cut_with(&format!("CALL {function}"), &format!(" ; {}", results.join(" ")));
+            self.code.push(0x56);
+            self.place(back);
+            self.steps = 1;
+            start = self.code.len();
+        }
+        {
+            let gas = early_literals(&mut self.code, start);
+            self.steps -= gas as usize / 3;
+            saved += gas;
+        }
+        saved
+    }
+
+    /// End the piece being laid out, as plan line `head`.
+    pub(super) fn cut(&mut self, head: &str) {
+        self.cut_with(head, "");
+    }
+
+    fn cut_with(&mut self, head: &str, more: &str) {
+        let named: Vec<u32> = self.wit.drain(..).collect();
+        let wit: Vec<String> = named
+            .iter()
+            .flat_map(|id| [self.offsets.get(id), Some(id), self.pairs.get(id)])
+            .flatten()
+            .map(|&id| self.position[id as usize].to_string())
+            .collect();
+        self.plan.push(format!("{head} {} : {}{more}", self.steps, wit.join(" ")));
+        self.steps = 0;
+    }
+
+    /// Save a wide suffix once, before a loop or at a turn's head.
+    /// This is called only on the spine of the region tree, never in an
+    /// arm. Offset reuse is legal after the last read on every path.
+    pub(super) fn park(&mut self, at: &mut At, need: &[u32]) {
+        if self.park_from == 0 || at.stack.len() <= self.park_under + 14 { return; }
+        self.parked.retain(|&v,_| need[v as usize] != 0);
+        while at.stack.len() > self.park_under {
+            let v = *at.stack.last().unwrap();
+            if v == self.p || v & IMM != 0 { break; }
+            if need[v as usize] == 0 || self.parked.contains_key(&v) {
+                self.code.push(0x50);
+                self.steps += 1;
+                at.cost += 2;
+            } else {
+                let Some(slot) = (self.park_from..self.opt.kept_from).step_by(32)
+                    .find(|p| self.parked.values().all(|q| q != p)) else { break };
+                self.parked.insert(v,slot);
+                self.inner_end = self.inner_end.max(MemoryMap::slot(slot, 1));
+                self.code.extend(push_bytes(U256::from(slot)));
+                self.code.push(0x52);
+                self.steps += 2;
+                at.cost += 6;
+            }
+            at.stack.pop();
+        }
+    }
+
+    /// Only dominating segments may use the reserved parking window.
+    /// Arm-local spills and back edges must restore the agreed layout.
+    pub(super) fn segment(&mut self, ops: &[Op], mut stack: Vec<u32>, need: &mut Vec<u32>, tidy: bool, spill_base: usize) -> Result<Vec<State>, String> {
+        let opt = if self.in_body { &self.body_opt } else { self.opt };
+        let mut loaded;
+        let ops = if self.pool.is_empty() && (self.parked.is_empty() || self.in_body) { ops } else {
+            loaded = ops.to_vec();
+            for op in &mut loaded {
+                for (j, c) in op.imms.iter().enumerate() {
+                    if let Some(&addr) = self.pool.get(c).filter(|_| !(self.in_body && opt.literal_turns)) {
+                        op.places.resize(op.imms.len(), None);
+                        op.places[j].get_or_insert(addr);
+                    }
+                }
+                if self.in_body { continue; }
+                for v in &mut op.req {
+                    if let Some(&addr) = self.parked.get(v) {
+                        need[*v as usize] -= 1;
+                        *v = IMM | op.imms.len() as u32;
+                        op.places.resize(op.imms.len(), None);
+                        op.imms.push(U256::ZERO);
+                        op.places.push(Some(addr));
+                    }
+                }
+            }
+            &loaded
+        };
+        // At loop entry the last op renames its operands in place.
+        // They are physically still above the scheduler's visible stack.
+        let opt = &Options { kept_from: spill_base, places: if tidy && !self.low.loops.is_empty() { 0 } else { opt.places }, ..*opt };
+        // The outer frame below p has no operands in this turn. Leave
+        // it in place, even across the entry of an inner loop.
+        let under = if self.in_body && opt.places > 0 && stack.len() > 16 {
+            let n = stack.iter().take_while(|&&v| need[v as usize] == 1 && !ops.iter().any(|o| o.values().any(|x| x == v))).count();
+            stack.drain(..n).collect::<Vec<_>>()
+        } else if self.local && !self.in_body {
+            // The prefix below every operand is already parked. Evicting
+            // and restoring it on every branch would cost two memory
+            // operations per live slot even for a one-word test.
+            let limit = if opt.max_moves < 4 { stack.len() } else { self.under };
+            let n = stack.iter().take(limit).take_while(|&&v|
+                !ops.iter().any(|op| op.values().any(|x| x == v))).count();
+            stack.drain(..n).collect::<Vec<_>>()
+        } else { Vec::new() };
+        let top = if spill_base < self.opt.kept_from { 0 } else { self.mem_top };
+        let start = State { stack, cost: 0, code: None, mem: std::mem::take(&mut self.mem), top };
+        let mut beam = if tidy && self.local && self.opt.places > 0 && !self.in_body {
+            let mut remaining = need.clone();
+            let entry = ops.last().filter(|o| o.tail.is_empty() && o.result.is_none()
+                && o.call.is_none() && o.more.is_empty() && start.mem.is_empty());
+            let attempt = if entry.is_some_and(|o| o.req.len() > 16 || (o.req.len() > 7 && opt.max_moves < 4)) {
+                Err("wide entry requires a spill".to_string())
+            } else {
+                run_with(ops, vec![start.clone()], &mut remaining, self.p, opt, tidy)
+            };
+            match attempt {
+                Ok(beam) => { *need = remaining; beam }
+                Err(e) => {
+                    // Preserve seed stores and any loaded counter. Only the
+                    // final pseudo-op renames its operands into the loop frame.
+                    let op = entry.ok_or_else(|| e.clone())?;
+                    let states = run_with(&ops[..ops.len()-1], vec![start], need, self.p, opt, tidy)?;
+                    for v in op.values() { need[v as usize] -= 1; }
+                    let candidates: Vec<_> = states.into_iter().filter_map(|state| {
+                        let stack: Vec<_> = state.stack.iter().copied().filter(|&v| need[v as usize] > 0).collect();
+                        let (cost, bytes) = self.restack(&state.stack, stack.iter().chain(&op.req).copied(), &op.imms, &op.places)?;
+                        Some(State { stack, cost: state.cost + cost, code: Some(Rc::new(Chunk { prev: state.code, bytes, wit: None, call: None })),
+                            mem: Vec::new(), top: state.top.max(state.stack.len() as u16) })
+                    }).collect();
+                    if candidates.is_empty() { return Err(e); }
+                    candidates
+                }
+            }
+        } else {
+            let extra = opt.hot && self.in_body && (ops.len() <= 48 || self.focused && ops.len() <= 512);
+            let mut candidates = Vec::new();
+            // Compete locally with the ordinary beam. A failed or exhausted
+            // trial must leave the input stack and remaining reads intact.
+            if self.focused && !tidy && !ops.is_empty() && ops.len() <= 512 {
+                let allowance = super::HOT_LEFT.with(|left| left.get().min(3_000_000));
+                if allowance > 0 {
+                    let before = work_done();
+                    let deep = opt.deep_hot && ops.len() <= 48;
+                    let trial = Options { beam: if deep { 32 } else { 12 }, max_moves: if deep { 6 } else { 4 },
+                        max_swap: if deep { 12 } else { opt.max_swap }, strict: true, pressure: false,
+                        limit: opt.limit.min(before + allowance), ..*opt };
+                    if let Ok(states) = run_with(ops, vec![start.clone()], &mut need.clone(), self.p, &trial, tidy) {
+                        candidates.extend(states);
+                    }
+                    super::HOT_LEFT.with(|left| left.set(left.get().saturating_sub(work_done() - before)));
+                }
+            }
+            if opt.read_schedule && self.focused && !tidy && (49..=512).contains(&ops.len()) {
+                // One narrow, budgeted trial for long hot runs. Keep the
+                // original order available even when the trial times out.
+                let before = work_done();
+                let trial = Options { pressure: true, remat: true, places: opt.places.min(16),
+                    limit: opt.limit.min(before + 1_000_000), ..*opt };
+                if let Ok(states) = run_with(ops, vec![start.clone()], &mut need.clone(), self.p, &trial, tidy) {
+                    candidates.extend(states);
+                }
+            }
+            if extra {
+                for pressure in [false, true] {
+                    let limit = if ops.len() > 48 { opt.limit.min(work_done() + 1_000_000) } else { opt.limit };
+                    let trial = Options { limit, beam: opt.beam.max(16), max_moves: opt.max_moves.max(4), max_swap: opt.max_swap.max(5), pressure, ..*opt };
+                    if let Ok(states) = run_with(ops, vec![start.clone()], &mut need.clone(), self.p, &trial, tidy) {
+                        candidates.extend(states);
+                    }
+                }
+            }
+            // On long straight-line turns compare the original order and
+            // the pressure schedule locally. Keep spills within DUP16 as
+            // an alternative to waiting for an operand to become unreachable.
+            if opt.bounded_joins && opt.hot && self.in_body && ops.len() > 48 && (opt.places > 16 || self.focused && opt.places > 0) {
+                for (pressure, places) in [(!opt.pressure, opt.places), (false, 15), (true, 15)] {
+                    let trial = Options { pressure, places, limit: opt.limit.min(work_done() + 1_000_000), ..*opt };
+                    if let Ok(states) = run_with(ops, vec![start.clone()], &mut need.clone(), self.p, &trial, tidy) {
+                        candidates.extend(states);
+                    }
+                }
+            }
+            if opt.cascade && start.mem.is_empty() && ops.iter().any(|o| o.call.is_some()) {
+                let mut counts = need.clone();
+                if let Some(trial) = stage_calls(ops, &mut counts) {
+                    let search = Options { places: 0, pressure: false, ..*opt };
+                    if let Ok(states) = run_with(&trial, vec![start.clone()], &mut counts, self.p, &search, tidy) {
+                        candidates.extend(states.into_iter().filter(|s| s.stack.iter().all(|&v| (v as usize) < need.len()) && s.mem.is_empty()));
+                    }
+                }
+            }
+            if opt.pin && start.mem.is_empty() && ops.len() <= 192 {
+                let id = need.len() as u32;
+                if let Some((trial, uses)) = pinned(ops, id) {
+                    let mut counts = need.clone();
+                    counts.push(uses);
+                    let search = Options { places: 0, pressure: false, ..*opt };
+                    if let Ok(states) = run_with(&trial, vec![start.clone()], &mut counts, self.p, &search, tidy) {
+                        candidates.extend(states.into_iter().filter(|s| s.mem.is_empty() && !s.stack.contains(&id)));
+                    }
+                }
+            }
+            let mut beam = run_with(ops, vec![start], need, self.p, opt, tidy)?;
+            beam.extend(candidates);
+            if opt.pin {
+                beam.sort_by_cached_key(|s| (s.cost, s.chunks().iter().map(|c| c.0.len()).sum::<usize>()));
+            }
+            beam
+        };
+        if opt.places > 0 && (self.local || !self.low.loops.is_empty()) {
+            // A branch's last pseudo-op consumes its test in the model.
+            // JUMPI has yet to consume it on the machine. Keep that word
+            // on top, above every reload.
+            let branch = ops.last().is_some_and(|op| op.result.is_none() && op.tail.is_empty() && (op.req.len() == 1 || (!tidy && !op.req.is_empty())));
+            let depth = if branch { ops.last().unwrap().req.len() } else { 0 };
+            if depth > 16 {
+                beam.retain(|s| s.mem.is_empty());
+                if beam.is_empty() { return Err("reload would separate branch operands".into()); }
+            }
+            for state in &mut beam {
+                let (mut stack, cost, mut bytes) = if branch {
+                    (state.stack.clone(), 0, Vec::new())
+                } else { cleared(&state.stack, need) };
+                state.cost += cost;
+                finish_spills(state, &mut stack, &mut bytes, depth, spill_base, self.opt.kept_from, self.p);
+                state.stack = stack;
+                state.code = Some(Rc::new(Chunk { prev: state.code.take(), bytes, wit: None, call: None }));
+            }
+        }
+        if !under.is_empty() {
+            for state in &mut beam { state.stack.splice(..0, under.iter().copied()); }
+        }
+        Ok(beam)
+    }
+
+    /// Schedule `ops` from `at` and append the cheapest result.
+    pub(super) fn run(&mut self, ops: &[Op], at: At, need: &mut Vec<u32>) -> Result<At, String> {
+        self.run_with(ops, at, need, false, false)
+    }
+
+    /// The same; with `tidy` no dead copy of an operand is left behind.
+    pub(super) fn run_with(&mut self, ops: &[Op], at: At, need: &mut Vec<u32>, tidy: bool, spine: bool) -> Result<At, String> {
+        if ops.is_empty() {
+            return Ok(at);
+        }
+        // Allocate directly in the free suffix. A nested frame and any
+        // transient restack start above the whole reserved window. The
+        // region generator identifies this window relative to the pool.
+        let mut base = self.opt.kept_from;
+        if spine && self.opt.keep_spills && !self.in_body && self.park_from != 0
+            && !self.pool.is_empty() && self.mem.is_empty() {
+            self.parked.retain(|&v,_| need[v as usize] != 0);
+            base = self.parked.values().fold(self.park_from, |p, &q| p.max(MemoryMap::slot(q, 1)));
+        }
+        let beam = self.segment(ops, at.stack, need, tidy, base)?;
+        let best = beam.iter().min_by_key(|s| s.cost).expect("beam is never empty here");
+        if base < self.opt.kept_from {
+            for &(v, slot) in &best.mem {
+                let addr = MemoryMap::slot(base, slot as usize);
+                self.parked.insert(v, addr);
+            }
+            if best.top > 0 {
+                self.inner_end = self.inner_end.max(MemoryMap::slot(base, best.top as usize));
+            }
+        } else {
+            (self.mem, self.mem_top) = (best.mem.clone(), best.top);
+        }
+        let saved = self.append(best);
+        Ok(At { stack: best.stack.clone(), cost: at.cost + best.cost - saved })
+    }
+
+    /// Schedule `ops` from `at`, then swaps and pops to a layout `done` accepts:
+    /// of the schedules the search ends with, the cheapest once it is there,
+    /// which need not be the cheapest before.
+    pub(super) fn run_to(&mut self, ops: &[Op], at: At, need: &mut Vec<u32>, done: impl Fn(&[u32]) -> bool, toward: Option<&[u32]>) -> Result<At, String> {
+        if ops.is_empty() {
+            return self.settle(at, need, done, toward);
+        }
+        let beam = self.segment(ops, at.stack, need, false, self.opt.kept_from)?;
+        // The cheapest before goes first and stays unless another is cheaper there.
+        let first = beam.iter().min_by_key(|s| s.cost).expect("beam is never empty here");
+        let mut best: Option<(u32, &State, Vec<u32>, Vec<u8>)> = None;
+        for state in std::iter::once(first).chain(&beam) {
+            let route = if self.in_body && self.body_opt.places > 0 {
+                toward.and_then(|target| {
+                    if self.opt.bounded_joins {
+                        if let Some(route) = cycle_order(&state.stack, target) { return Some(route); }
+                    }
+                    restore_order(&state.stack, target)
+                }).filter(|(stack, ..)| done(stack))
+            } else {
+                self.dropping_first(&state.stack, need, &done, toward)
+            };
+            let Some((stack, cost, bytes)) = route else { continue };
+            if best.as_ref().is_none_or(|b| state.cost + cost < b.0) {
+                best = Some((state.cost + cost, state, stack, bytes));
+            }
+        }
+        if best.is_none() && (self.local || self.in_body && self.body_opt.places > 0) {
+            if let Some(target) = toward.filter(|t| done(t)) {
+                for state in &beam {
+                    if !state.mem.is_empty() { continue; }
+                    if let Some((cost, bytes)) = self.restack(&state.stack, target.iter().copied(), &[], &[]) {
+                        if best.as_ref().is_none_or(|b| state.cost + cost < b.0) {
+                            best = Some((state.cost + cost, state, target.to_vec(), bytes));
+                        }
+                    }
+                }
+                if let Some((_, state, ..)) = best {
+                    self.mem_top = self.mem_top.max(state.stack.len() as u16);
+                }
+            }
+        }
+        let (cost, state, stack, moves) = best.ok_or("no swaps and pops reach the required stack after a segment")?;
+        (self.mem, self.mem_top) = (state.mem.clone(), self.mem_top.max(state.top));
+        let cost = cost - self.append(state);
+        self.steps += instructions(&moves);
+        self.code.extend(moves);
+        Ok(At { stack, cost: at.cost + cost })
+    }
+
+    // Freeze the common prefix and construct a reachable suffix using
+    // only POP, SWAP, DUP and immediate loads. Each settled slot stays
+    // put, so no search over permutations is necessary.
+    fn permute(&self, start: &[u32], wanted: &[u32], keep: usize, imms: &[U256], places: &[Option<usize>]) -> Option<(u32,Vec<u8>)> {
+        if start.len().max(wanted.len()) - keep > 17 { return None; }
+        let mut stack = start.to_vec();
+        let mut bytes = Vec::new();
+        let mut cost = 0;
+        let swap = |stack: &mut [u32], i: usize, bytes: &mut Vec<u8>, cost: &mut u32| {
+            let top = stack.len()-1;
+            if i != top {
+                stack.swap(i,top);
+                bytes.push(0x8f + (top-i) as u8);
+                *cost += 3;
+            }
+        };
+        let mut i = keep;
+        while i < stack.len() {
+            let v = stack[i];
+            if stack[keep..=i].iter().filter(|&&x| x == v).count() > wanted[keep..].iter().filter(|&&x| x == v).count() {
+                swap(&mut stack,i,&mut bytes,&mut cost);
+                stack.pop();
+                bytes.push(0x50);
+                cost += 2;
+            } else { i += 1; }
+        }
+        for (i,&v) in wanted.iter().enumerate().skip(keep) {
+            if stack[keep..].iter().filter(|&&x| x == v).count() >= wanted[keep..=i].iter().filter(|&&x| x == v).count() { continue; }
+            if let Some(d) = stack.iter().rev().take(16).position(|&x| x == v) {
+                bytes.push(0x80 + d as u8);
+                cost += 3;
+            } else if v & IMM != 0 {
+                let j = (v & !IMM) as usize;
+                if let Some(Some(addr)) = places.get(j) {
+                    bytes.extend(push_bytes(U256::from(*addr)));
+                    bytes.push(0x51);
+                    cost += 6;
+                } else {
+                    let (push, gas) = push_const(*imms.get(j)?, (!self.opt.objects).then_some(if self.in_body { self.body_opt.runs } else { self.opt.runs }));
+                    bytes.extend(push);
+                    cost += gas;
+                }
+            } else { return None; }
+            stack.push(v);
+        }
+        for (i,&v) in wanted.iter().enumerate().skip(keep) {
+            if stack[i] == v { continue; }
+            let j = stack.iter().rposition(|&x| x == v)?;
+            if j <= i { return None; }
+            swap(&mut stack,j,&mut bytes,&mut cost);
+            swap(&mut stack,i,&mut bytes,&mut cost);
+        }
+        (stack == wanted).then_some((cost,bytes))
+    }
+
+    pub(super) fn restack(&self, start: &[u32], wanted: impl Iterator<Item=u32>, imms: &[U256], places: &[Option<usize>]) -> Option<(u32, Vec<u8>)> {
+        if start.len() > u16::MAX as usize || start.iter().any(|v| v & IMM != 0) { return None; }
+        let slot = |i: usize| push_bytes(U256::from(MemoryMap::slot(self.opt.kept_from, i)));
+        let wanted: Vec<_> = wanted.collect();
+        // Leave the common prefix on the stack. Spill just the suffix,
+        // plus prefix values too deep to duplicate after rebuilding.
+        let mut keep = start.iter().zip(&wanted).take_while(|(x,y)| x == y).count();
+        if self.opt.max_moves < 4 {
+            if let Some(path) = self.permute(start, &wanted, keep, imms, places) { return Some(path); }
+        }
+        for (j,&v) in wanted.iter().enumerate().skip(keep) {
+            if v & IMM != 0 { continue; }
+            let i = start.iter().rposition(|&x| x == v)?;
+            if i < keep && j - i > 16 { keep = i; }
+        }
+        let mut bytes = Vec::new();
+        let mut cost = 0;
+        for i in (keep..start.len()).rev() {
+            if wanted[keep..].contains(&start[i]) {
+                bytes.extend(slot(i));
+                bytes.push(0x52);
+                cost += 6;
+            } else {
+                bytes.push(0x50);
+                cost += 2;
+            }
+        }
+        for (j,&v) in wanted.iter().enumerate().skip(keep) {
+            if v & IMM != 0 {
+                if let Some(Some(addr)) = places.get((v & !IMM) as usize) {
+                    bytes.extend(push_bytes(U256::from(*addr)));
+                    bytes.push(0x51);
+                    cost += 6;
+                    continue;
+                }
+                let n = *imms.get((v & !IMM) as usize)?;
+                cost += if n.is_zero() { 2 } else { 3 };
+                bytes.extend(push_bytes(n));
+            } else if let Some(depth) = wanted[..j].iter().rev().take(16).position(|&x| x == v) {
+                bytes.push(0x80 + depth as u8);
+                cost += 3;
+            } else {
+                let i = start.iter().rposition(|&x| x == v)?;
+                if i < keep { return None; }
+                bytes.extend(slot(i));
+                bytes.push(0x51);
+                cost += 6;
+            }
+        }
+        Some((cost, bytes))
+    }
+
+    /// Swaps and pops from `at` to a layout `done` accepts.
+    pub(super) fn settle(&mut self, at: At, need: &[u32], done: impl Fn(&[u32]) -> bool, toward: Option<&[u32]>) -> Result<At, String> {
+        let (stack, cost, bytes) = self.dropping_first(&at.stack, need, &done, toward).or_else(|| {
+            if !self.local || self.in_body || !self.mem.is_empty() { return None; }
+            let target = toward.map(Vec::from).unwrap_or_else(|| at.stack.iter().enumerate()
+                .filter_map(|(i,&v)| (v & IMM == 0 && need[v as usize] > 0 && !at.stack[..i].contains(&v)).then_some(v)).collect());
+            if !done(&target) { return None; }
+            let (cost, bytes) = self.restack(&at.stack, target.iter().copied(), &[], &[])?;
+            self.mem_top = self.mem_top.max(at.stack.len() as u16);
+            Some((target, cost, bytes))
+        }).ok_or_else(|| format!("no swaps and pops reach the required layout from {} slots (local {}, body {}, target {:?})", at.stack.len(), self.local, self.in_body, toward.map(|v| v.len())))?;
+        self.steps += instructions(&bytes);
+        self.code.extend(bytes);
+        Ok(At { stack, cost: at.cost + cost })
+    }
+
+    /// `settle`; but where arrays are kept, the length of one no test
+    /// reads lies dead under a state, in what a loop left and in what a
+    /// function was given, so several copies at once are dead and too
+    /// far apart for the search, which then fails after all its work:
+    /// five or more, or three in a stack of twelve, are dropped first,
+    /// one at a time, and the search starts from what is left. Fewer are
+    /// left to the search, which drops them for less where it ends.
+    /// Where the layout to come to is known whole (`toward`: where the
+    /// sides of a branch meet, where a turn ends), the copies are also
+    /// dropped toward it (`cleared_toward`), and the cheaper of the two
+    /// is kept.
+    pub(super) fn dropping_first(&self, start: &[u32], need: &[u32], done: &impl Fn(&[u32]) -> bool, toward: Option<&[u32]>) -> Option<(Vec<u32>, u32, Vec<u8>)> {
+        let bounded = self.opt.bounded_joins && start.len() > 7;
+        if self.local || bounded {
+            let (clean, spent, mut code) = cleared(start, need);
+            if done(&clean) { return Some((clean, spent, code)); }
+            if let Some((stack, cost, bytes)) = toward.and_then(|t| restore_order(&clean, t)).filter(|(s, ..)| done(s)) {
+                code.extend(bytes);
+                return Some((stack, spent + cost, code));
+            }
+            // A long frame can have factorially many permutations.
+            // Use the caller's deterministic restack in bounded mode.
+            if bounded || self.opt.max_moves < 4 && start.len() > 7 { return None; }
+        }
+        let dead = (0..start.len()).filter(|&at| start[at] & IMM == 0 && (need[start[at] as usize] == 0 || start[..at].contains(&start[at]))).count();
+        if self.arrays && (dead >= 5 || dead >= 3 && start.len() >= 12) {
+            let then = |(stack, cost, mut bytes): (Vec<u32>, u32, Vec<u8>)| {
+                let (stack, more, rest) = settle_search(&stack, need, done)?;
+                bytes.extend(rest);
+                Some((stack, cost + more, bytes))
+            };
+            // No search where its answer is known: the two the same, or
+            // the one already there for no more than the other's drops.
+            let plain = cleared(start, need);
+            let aimed = toward.map(|layout| cleared_toward(start, need, layout)).filter(|aimed| *aimed != plain);
+            if let Some(aimed) = aimed.as_ref().filter(|aimed| aimed.1 <= plain.1 && done(&aimed.0)) {
+                return Some(aimed.clone());
+            }
+            let (plain, aimed) = (then(plain), aimed.and_then(then));
+            match (plain, aimed) {
+                (Some(plain), Some(aimed)) => return Some(if aimed.1 < plain.1 { aimed } else { plain }),
+                (Some(found), None) | (None, Some(found)) => return Some(found),
+                (None, None) => {}
+            }
+        }
+        settle(start, need, done)
+    }
+}

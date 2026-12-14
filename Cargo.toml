@@ -24,3 +24,11 @@ members = ["evmrun", "examples/*/rust", "tests/*/rust"]
 [[test]]
 name = "project"
 path = "src/project/smoke.rs"
+
+[[test]]
+name = "differential"
+path = "src/differential.rs"
+
+[[test]]
+name = "regression"
+path = "src/regression.rs"

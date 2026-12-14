@@ -5,6 +5,7 @@ mod cases;
 mod deploy;
 mod doctor;
 mod fuzz;
+mod foundry;
 mod optimize;
 mod profile;
 mod rom;
@@ -24,7 +25,7 @@ use std::{
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
-const HELP: &str = "Usage: adder init <dir> | check | build [--fast] [--runs N] | test [--fuzz N] | profile | deploy [--rpc-url URL --broadcast] | verify | export --sol | audit [file|0xHEX [rom-file|0xHEX]] | doctor
+const HELP: &str = "Usage: adder init <dir> | check | build [--fast] [--runs N] [--verify-ir] | test [--fuzz N] | profile | deploy [--rpc-url URL --broadcast] | verify | export --sol | audit [file|0xHEX [rom-file|0xHEX]] | doctor
   -j N     Bound concurrent build, verify or audit jobs (default CHECK_JOBS or up to four)
   --no-cache  Bypass Adder caches for build, verify or audit
   deploy   Verify and run the CREATE2 deployment script in Forge (local simulation)
@@ -62,6 +63,8 @@ struct Project {
     proof_split_segments: Option<usize>,
     #[serde(default)]
     test: Vec<Case>,
+    #[serde(default)]
+    bench: Vec<Case>,
     #[serde(default)]
     signatures: Vec<String>,
 }
@@ -269,7 +272,8 @@ impl Project {
         .map_err(|e| {
             format!("cannot read Adder.toml ({e}). Run adder init <dir> to start a project")
         })?;
-        let p: Self = toml::from_str(&config)?;
+        let mut p: Self = toml::from_str(&config)?;
+        p.validate_cases()?;
         if !valid_name(&p.name) {
             return Err("name must contain only letters, digits, - and _".into());
         }
@@ -574,7 +578,7 @@ fn execute(args: &[String]) -> Result<()> {
             .or_else(|| env::var("CHECK_JOBS").ok()?.parse().ok())
             .unwrap_or_else(|| std::thread::available_parallelism().map_or(1, usize::from))
             .clamp(1, 4);
-        p.no_cache = no_cache;
+        p.no_cache = no_cache || adder::verify_ir::enabled();
         Ok(p)
     };
     if cmd == "audit" && rest.len() <= 2 {
@@ -631,7 +635,7 @@ fn execute(args: &[String]) -> Result<()> {
         return Err(HELP.into());
     }
     let started = std::time::Instant::now();
-    let p = open()?;
+    let mut p = open()?;
     let runs = runs.or(p.optimizer_runs).unwrap_or(200);
     match cmd.as_str() {
         "check" => {
@@ -643,6 +647,8 @@ fn execute(args: &[String]) -> Result<()> {
         }
         "test" => {
             let code = p.build(true, runs, "test")?;
+            let abi = deploy::abi_json(&p.abi("Export")?);
+            cases::resolve(&mut p.test, &abi)?;
             let spans = fs::read_to_string(format!("test/{}.spans", p.name))?;
             if p.test.is_empty() && fuzz.is_none() {
                 return Err("add a [[test]] case to Adder.toml".into());

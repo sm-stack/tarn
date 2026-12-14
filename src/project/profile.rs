@@ -123,20 +123,20 @@ fn budget(size: usize, spans: &str, plan: &str, placement: &str) {
 // totals include inner turns and calls. An early revert ends the trace.
 #[derive(Default)]
 struct LoopGas {
-    turns: usize,
-    gas: u64,
+    turns: u128,
+    gas: u128,
 }
 
 impl LoopGas {
-    fn measure(&mut self, pc: usize, steps: &[(usize, u8, u64)]) {
+    fn measure(&mut self, pc: usize, steps: &[(usize, u8, u64)], weight: u64) {
         let mut start = None;
         let mut sum = 0;
         for (i, &(at, op, cost)) in steps.iter().enumerate() {
             sum += cost;
             if at == pc && op == 0x57 {
                 if let Some(before) = start.take() {
-                    self.gas += sum - before;
-                    self.turns += 1;
+                    self.gas += u128::from(sum - before) * u128::from(weight);
+                    self.turns += u128::from(weight);
                 }
                 if steps.get(i + 1).is_some_and(|next| next.0 != pc + 1) {
                     start = Some(sum);
@@ -169,7 +169,7 @@ pub(super) fn sample(path: &Path, code: &[u8], cases: &[Case], limit: usize) -> 
             Some(id)
         }
     };
-    let mut calls = BTreeMap::new();
+    let mut calls = BTreeMap::<usize, u64>::new();
     let mut entries = BTreeMap::new();
     for (id, pc) in metadata(&plan, "FN") {
         if let Some(body) = source(id.parse()?) {
@@ -184,18 +184,20 @@ pub(super) fn sample(path: &Path, code: &[u8], cases: &[Case], limit: usize) -> 
         for &(pc, op, _) in &trace.steps {
             if op == 0x5b {
                 if let Some(&body) = entries.get(&pc) {
-                    *calls.entry(body).or_default() += 1;
+                    let count = calls.entry(body).or_default();
+                    *count = count.saturating_add(case.weight());
                 }
             }
         }
         for (_, pc, measured) in &mut turns {
-            measured.measure(*pc, &trace.steps);
+            measured.measure(*pc, &trace.steps, case.weight());
         }
     }
-    let mut gas = BTreeMap::new();
+    let mut gas = BTreeMap::<usize, u64>::new();
     for (id, _, measured) in turns {
         if let Some(body) = source(id.parse()?) {
-            *gas.entry(body).or_default() += measured.gas;
+            let total = gas.entry(body).or_default();
+            *total = total.saturating_add(measured.gas.try_into().unwrap_or(u64::MAX));
         }
     }
     let cascade = crate::frame_plan::cascade(&plan, code.len(), limit)?
@@ -239,7 +241,7 @@ fn frame_ranges<'a>(
         .collect()
 }
 
-fn hotspot(gas: &BTreeMap<&str, u64>, total: u64) -> Option<String> {
+fn hotspot(gas: &BTreeMap<&str, u128>, total: u128) -> Option<String> {
     let (name, cost) = gas.iter().max_by_key(|(_, cost)| **cost)?;
     if *cost == 0 || total == 0 {
         return None;
@@ -250,7 +252,7 @@ fn hotspot(gas: &BTreeMap<&str, u64>, total: u64) -> Option<String> {
 
 impl Project {
     pub(super) fn profile(&self, runs: u64) -> Result<()> {
-        if self.test.is_empty() && !Path::new("out/bundle.json").exists() {
+        if self.test.is_empty() && self.bench.is_empty() && !Path::new("out/bundle.json").exists() {
             return Err("add a [[test]] case to Adder.toml".into());
         }
         let base = Path::new("out").join(&self.name);
@@ -279,7 +281,7 @@ impl Project {
         if let Some(r) = &rom {
             println!("  ROM {} B at 0x{}", r.code.len(), r.address());
         }
-        let mut total = 0;
+        let mut total = 0u128;
         let model = fs::read_to_string(base.with_extension("gas")).unwrap_or_default();
         let plan = fs::read_to_string(base.with_extension("plan")).unwrap_or_default();
         let placement = fs::read_to_string(base.with_extension("frames"))?;
@@ -297,9 +299,19 @@ impl Project {
         let ranges = frame_ranges(&spans, &plan, scalar.then_some(facts.as_str()));
         let mut by_frame = BTreeMap::new();
         let mut traced = 0;
-        let mut groups = [0u64; 6];
-        let mut ops = BTreeMap::<&str, (u64, u64)>::new();
-        for case in &self.test {
+        let mut groups = [0u128; 6];
+        let mut ops = BTreeMap::<&str, (u128, u128)>::new();
+        let abi = serde_json::from_slice::<Vec<_>>(&fs::read(base.with_extension("abi.json"))?)?;
+        let mut cases = if self.bench.is_empty() {
+            self.test.clone()
+        } else {
+            self.bench.clone()
+        };
+        cases::resolve(&mut cases, &abi)?;
+        if !self.bench.is_empty() {
+            println!("Benchmarks · per-call gas, weighted totals");
+        }
+        for case in &cases {
             let (out, trace) = match &bundle {
                 Some(b) => b.run(case)?,
                 None => case
@@ -307,19 +319,26 @@ impl Project {
                     .map_err(|e| format!("{} — {e}", case.name))?,
             };
             println!(
-                "  {} · {} gas ({}){}",
+                "  {} · {} gas ({}){}{}",
                 case.name,
                 out.gas,
                 if out.reverted { "revert" } else { "return" },
-                cases::cause(&out, &spans)
+                cases::cause(&out, &spans),
+                if self.bench.is_empty() {
+                    String::new()
+                } else {
+                    format!(" × {}", case.weight())
+                }
             );
             if let Some(b) = &bundle {
                 b.profile_calls(&trace);
                 b.profile_frames(&self.name, &trace)?;
             }
-            total += out.gas;
+            let weight = u128::from(case.weight());
+            total += case.cost(out.gas);
             if bundle.is_none() {
                 for &(pc, _, gas) in &trace.steps {
+                    let gas = u128::from(gas) * weight;
                     traced += gas;
                     if let Some((_, Some(name))) = ranges.range(..=pc).next_back() {
                         *by_frame.entry(*name).or_default() += gas;
@@ -327,20 +346,21 @@ impl Project {
                 }
             }
             for (_, pc, measured) in &mut loops {
-                measured.measure(*pc, &trace.steps);
+                measured.measure(*pc, &trace.steps, case.weight());
             }
             for (op, (gas, count)) in trace.ops {
+                let gas = u128::from(gas) * weight;
                 groups[group(op)] += gas;
                 let stats = ops.entry(op).or_default();
-                stats.0 += count;
+                stats.0 += u128::from(count) * weight;
                 stats.1 += gas;
             }
         }
-        println!("Total gas {total} · {} calls in revm", self.test.len());
+        println!("Total gas {total} · {} calls in revm", cases.len());
         for (name, gas) in GROUPS.iter().zip(groups) {
             println!("  {name:<8} {gas:>8} gas");
         }
-        let delta = i128::from(total) - i128::from(groups.iter().sum::<u64>());
+        let delta = i128::try_from(total)? - i128::try_from(groups.iter().sum::<u128>())?;
         if delta != 0 {
             println!("  Transaction adjustment {delta:+} gas");
         }
@@ -446,9 +466,9 @@ mod tests {
             (10, 0, 0),
         ];
         for (_, pc, m) in &mut turns {
-            m.measure(*pc, &steps);
+            m.measure(*pc, &steps, 3);
         }
-        assert_eq!((turns[0].0, turns[0].2.gas, turns[0].2.turns), ("1", 11, 1));
-        assert_eq!((turns[1].0, turns[1].2.gas, turns[1].2.turns), ("2", 33, 1));
+        assert_eq!((turns[0].0, turns[0].2.gas, turns[0].2.turns), ("1", 33, 3));
+        assert_eq!((turns[1].0, turns[1].2.gas, turns[1].2.turns), ("2", 99, 3));
     }
 }

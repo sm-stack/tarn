@@ -171,7 +171,14 @@ impl Shared {
         }
         let requires: Vec<(u32, Vec<u8>)> = requires.iter().zip(&went).map(|((_, data), &r)| (r, data.clone())).collect();
         let copy = Shared { outputs: went[requires.len()..].to_vec(), requires, graph, to, hinted: vec![false; copies.len()], bodies: copies, body_to, why: Vec::new(), bounds: Vec::new(), guards: HashMap::new(), low: None };
-        copy.flat(options)
+        if crate::verify_ir::enabled() {
+            crate::verify_ir::graph(&copy.graph, &copy.outputs, &copy.bodies, &copy.requires).expect("invalid IR after sharing");
+        }
+        let flat = copy.flat(options)?;
+        if crate::verify_ir::enabled() && flat.low.is_some() {
+            crate::verify_ir::graph(&flat.graph, &flat.outputs, &flat.bodies, &flat.requires).expect("invalid IR after array flattening");
+        }
+        Ok(flat)
     }
 
     /// The copy with its arrays as memory, where it has any: what is
@@ -190,6 +197,9 @@ impl Shared {
                 .zip(&flat.bodies)
                 .map(|(a, b)| (&mut a.graph, &b.graph)),
         ) {
+            if crate::verify_ir::enabled() {
+                crate::verify_ir::regions(g, lowered).expect("invalid IR after array placement");
+            }
             for node in &lowered.nodes {
                 if let FNode::JoinLen(_, _, _, r) = *node {
                     let z = g.nodes.len() as u32;

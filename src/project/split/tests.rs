@@ -1,0 +1,458 @@
+use super::*;
+use super::{expansion::reserve, graph::indirect_reads, search::{MAX_VISITS,TOP}, stubs::array_stub};
+
+#[test]
+fn array_stub_round_trips_payload() {
+    for n in [0, 1, 8, 64] {
+        let data: Vec<u8> = (0..32 * n).map(|i| i as u8).collect();
+        // Install the source at zero. Pass scratch, count, base and return PC.
+        let mut code = evmrun::from_hex("365f5f37");
+        push(&mut code, 2048);
+        push(&mut code, n);
+        code.push(0x5f);
+        let ret = code.len() + 7;
+        push(&mut code, ret);
+        push(&mut code, ret + 4);
+        code.extend([0x56, 0x5b, 0x36, 0x5f, 0xf3]);
+        assert_eq!(code.len(), ret + 4);
+        array_stub(&mut code, 1, PROXY.as_slice());
+        let mut world = evmrun::World::new(&code);
+        // Echo the payload following the two header words.
+        world.deploy(PROXY, &evmrun::from_hex("6020356020028060405f375ff3"));
+        let (out, trace) = world.profile(&data);
+        assert!(out.error.is_none(), "{:?}", out.error);
+        assert_eq!(out.output, data);
+        // The destination may also incur memory expansion.
+        assert!(trace.ops["MCOPY"].0 >= 3 + 3 * n as u64);
+        assert_eq!(trace.ops["MCOPY"].1, 1);
+    }
+}
+
+#[test]
+fn only_reachable_calldata_taints_a_caller() {
+    let graph = adder::graph::parse("B\nW 0\nN 0\nB\nU 1\nN 0\nB\nxcall 1 w 0 |\nN 0\nB\nxcall 0 w 0 |\nN 0\nB\nxcall 3 w 0 |\nN 0\nU 0\nO 0\n");
+    assert_eq!(indirect_reads(&graph, &[0, 1, 2, 3, 4]).unwrap(), [false, false, false, true, true]);
+}
+
+#[test]
+fn a_full_main_preserves_satellite_headroom() {
+    let mut room = [1, 15, 5];
+    let mut spare = 10;
+    assert!(!reserve(&mut room, &mut spare, [0, 1].into_iter(), 3));
+    assert!(reserve(&mut room, &mut spare, [1].into_iter(), 15));
+    assert!(reserve(&mut room, &mut spare, [2].into_iter(), 12));
+    assert_eq!((room, spare), ([1, 0, 0], 3));
+}
+
+#[test]
+fn array_frame_names_skip_counted_bodies() {
+    let graph = adder::graph::parse("B\nWV 0\nN 0\nB\nAV 0\nU 0\naget 0 1\nN 2 1\nU 2\nU 0\nanew 0 1\nxcall 1 w 0 | 2\nO 3\n");
+    assert_eq!(array_names(&graph, &["read"]), ["-", "read"]);
+}
+
+fn star(limit: usize, cap: usize) -> Graph {
+    Graph {
+        nodes: (0..4)
+            .map(|i| Frame {
+                name: format!("f{i}"),
+                id: i,
+                inputs: 1,
+                outputs: 1,
+                end: 100,
+                work: 10,
+                ..Default::default()
+            })
+            .collect(),
+        edges: [1, 8, 1]
+            .into_iter()
+            .enumerate()
+            .map(|(i, calls)| Edge {
+                from: 0,
+                to: i + 1,
+                pc: i,
+                calls,
+                floor: 1,
+                cases: vec![],
+            })
+            .collect(),
+        jumps: vec![],
+        limit,
+        cap,
+        contracts: 8,
+    }
+}
+
+#[test]
+fn expanding_a_pinned_hot_caller_moves_a_cold_sibling() {
+    let mut g = star(440, 50);
+    g.nodes[1].end = 240;
+    g.nodes[2].local = true;
+    g.nodes[3].end = 150;
+    g.contracts = 2;
+    assert!(g.feasible(&[0, 1, 0, 0]));
+    // An inlined body grows the pinned caller by 90 bytes. The
+    // siblings together would need 461 bytes including dispatch.
+    g.nodes[2].end += 90;
+    assert!(g.plan().is_err());
+    g.contracts = 3;
+    let p = g.plan().unwrap();
+    assert_eq!(p[0], p[2]);
+    assert_ne!(p[0], p[3]);
+    assert_ne!(p[1], p[3]);
+    assert!(g.feasible(&p));
+}
+
+#[test]
+fn deployment_must_be_recovered_over_the_expected_calls() {
+    let layout = |price, count| Partition {
+        price,
+        bundle: Bundle {
+            main: Module { bytes: 400, ..Default::default() },
+            satellites: (0..count).map(|_| Module { bytes: 200, ..Default::default() }).collect(),
+            monolithic_bytes: 600,
+            warnings: vec![],
+        },
+        plans: vec![],
+        joint: None,
+        hot: vec![],
+        exclusive: BTreeMap::new(),
+        leaf_cost: BTreeMap::new(),
+        hits: BTreeMap::new(),
+    };
+    let compact = layout(10_000, 1);
+    let expanded = layout(9_000, 2);
+    assert!(!expanded.beats(&compact, 1, 1));
+    assert!(expanded.beats(&compact, 100, 1));
+    assert!(!expanded.beats(&compact, 100, 2));
+    assert!(!compact.beats(&expanded, 1, 1));
+}
+
+#[test]
+fn placement_expands_across_bins_up_to_the_contract_budget() {
+    use adder::graph::FNode;
+    let mut src = adder::graph::parse("B\nWV 0\nwmul 0 0\nN 1\nW 4\nwcall 0 0 0\nO 1\n");
+    let mut g = star(500, 50);
+    g.nodes[1].id = 0;
+    for (e, (from, hits)) in g.edges.iter_mut().zip([(2, 50), (2, 30), (3, 0)]) {
+        e.to = 1;
+        e.from = from;
+        e.calls = hits;
+        e.floor = if from == 3 { 64 } else { 1 };
+    }
+    let mut bundle = Bundle {
+        main: Module {
+            functions: vec!["f2".into()],
+            bytes: 300,
+            ..Default::default()
+        },
+        satellites: vec![Module {
+            functions: vec!["f3".into()],
+            bytes: 400,
+            ..Default::default()
+        }],
+        monolithic_bytes: 650,
+        warnings: vec![],
+    };
+    let mut settings = Settings {
+        max_module_bytes: Some(500),
+        ..Default::default()
+    };
+    assert_eq!(g.expansion_plans(&src, &bundle, &settings, true), ["f1@f2"]);
+    assert_eq!(
+        g.expansion_plans(&src, &bundle, &settings, false),
+        ["f1@f3"]
+    );
+    // A third bin can absorb satellite overflow. It does not create
+    // space in Main, and a full Main must not block the other caller.
+    settings.max_module_bytes = Some(400);
+    assert!(g.expansion_plans(&src, &bundle, &settings, true).is_empty());
+    assert_eq!(g.expansion_plans(&src, &bundle, &settings, false), ["f1@f3"]);
+    // Moving a cold frame pays for a paired expansion in Main.
+    bundle.main.functions.push("f3".into());
+    bundle.satellites[0].functions.clear();
+    g.nodes[1].end = 180;
+    g.nodes[3].end = 210;
+    // The paired expansion costs 360 bytes, beyond the net credit.
+    assert!(g.expansion_plans(&src, &bundle, &settings, true).is_empty());
+    g.nodes[1].end = 100;
+    g.nodes[3].end = 200;
+    assert_eq!(g.expansion_plans(&src, &bundle, &settings, true), ["f1@f2"]);
+    settings.max_contracts = Some(2);
+    assert!(g.expansion_plans(&src, &bundle, &settings, true).is_empty());
+    settings.max_contracts = None;
+    bundle.main.functions.truncate(1);
+    bundle.satellites[0].functions.push("f3".into());
+    g.nodes[3].end = 100;
+    std::mem::swap(&mut bundle.main, &mut bundle.satellites[0]);
+    assert_eq!(g.expansion_plans(&src, &bundle, &settings, true), ["f1@f2"]);
+    settings.max_contracts = Some(2);
+    assert!(g.expansion_plans(&src, &bundle, &settings, true).is_empty());
+    settings = Settings::default();
+    g.nodes[1].inputs = 6;
+    assert!(g.expansion_plans(&src, &bundle, &settings, true).is_empty());
+    g.nodes[1].inputs = 2;
+    src.bodies[0].graph.nodes.push(FNode::AVar(0));
+    assert!(g.expansion_plans(&src, &bundle, &settings, true).is_empty());
+    g.edges.extend_from_within(0..2);
+    src.bodies[0].graph.nodes = vec![FNode::WVar(0); 49];
+    assert_eq!(g.expansion_plans(&src, &bundle, &settings, true), ["f1@f2"]);
+    assert_eq!(settings.contracts(), 8);
+    assert!(toml::from_str::<Settings>("max_contracts = 0")
+        .unwrap()
+        .validate()
+        .is_err());
+    assert!(Settings::default().auto_inline());
+    assert!(!toml::from_str::<Settings>("inline = \"never\"")
+        .unwrap()
+        .auto_inline());
+    assert!(toml::from_str::<Settings>("inline = \"sometimes\"").is_err());
+}
+
+#[test]
+fn quotient_order_rejects_cycles_and_counts_replicas_once_per_caller_bin() {
+    let mut g = star(500, 30);
+    g.edges[1].from = 1;
+    g.edges[2].from = 2;
+    assert_eq!(g.ordered(vec![0, 2, 1, 1]), Some(vec![0, 1, 2, 2]));
+    assert_eq!(g.ordered(vec![0, 1, 2, 1]), None);
+    assert_eq!(g.contract_paths(&[0, 1, 2, 3], 1, 3), vec![0, 1, 1, 1]);
+    assert_eq!(g.contract_paths(&[0, 1, 2, 1], 1, 1), vec![0, 1, 1, 1]);
+    assert_eq!(g.ordered(vec![0, 1, 0, 2]), None);
+    g.contracts = 2;
+    assert!(!g.feasible(&[0, 1, 2, 2]));
+    g.edges.push(Edge {
+        from: 0,
+        ..g.edges[2].clone()
+    });
+    g.edges.push(g.edges.last().unwrap().clone());
+    assert!(g.replicate_leaves());
+    let p = [0, 0, 1, 1];
+    assert!(g.feasible(&p));
+    g.cap = 29;
+    assert!(!g.feasible(&p));
+}
+
+#[test]
+fn bounded_search_matches_exhaustive_unlabelled_top_three() {
+    let mut g = star(405, 20);
+    g.nodes.push(Frame {
+        end: 81,
+        work: 6,
+        ..g.nodes[1].clone()
+    });
+    g.edges.push(Edge {
+        to: 4,
+        calls: 2,
+        ..g.edges[0].clone()
+    });
+    let mut all = BTreeSet::new();
+    // Deliberately enumerate labelled placements, including duplicates.
+    for mut code in 0..5usize.pow(4) {
+        let mut p = vec![0];
+        for _ in 1..5 {
+            p.push(code % 5);
+            code /= 5;
+        }
+        let p = normalize(p);
+        if g.feasible(&p) {
+            all.insert((g.score(&p), p));
+        }
+    }
+    let mut exact = Search::default();
+    exact.visit(&g, &[0, 1, 2, 3, 4], &mut [0; 5], 1, 0);
+    assert!(!exact.capped && exact.visits < MAX_VISITS);
+    assert_eq!(exact.best, all.into_iter().take(TOP).collect::<Vec<_>>());
+    assert_eq!(exact.best.len(), TOP);
+    assert_eq!(exact.best, g.search().unwrap().best);
+    exact.visits = MAX_VISITS;
+    exact.visit(&g, &[0, 1, 2, 3, 4], &mut [0; 5], 1, 0);
+    assert!(exact.capped);
+}
+
+#[test]
+fn four_seeds_refine_and_retain_distinct_large_candidates() {
+    let mut g = star(2000, 50);
+    for i in 4..16 {
+        g.nodes.push(Frame {
+            id: i,
+            end: 100 + i,
+            ..g.nodes[1].clone()
+        });
+        g.edges.push(Edge {
+            to: i,
+            calls: i as u64,
+            ..g.edges[0].clone()
+        });
+    }
+    let order: Vec<_> = (0..16).collect();
+    let seeds: Vec<_> = (0..4).map(|s| g.seed(s, &order).unwrap()).collect();
+    let search = g.search().unwrap();
+    assert_eq!(search.visits, 0);
+    assert_eq!(search.best.len(), TOP);
+    assert!(search.best.windows(2).all(|a| a[0] < a[1]));
+    assert!(search.best[0].0 < g.score(&seeds[1]));
+    assert!(g.score(&g.refine(seeds[1].clone())) < g.score(&seeds[1]));
+    assert_eq!(search.best, g.search().unwrap().best);
+}
+
+#[test]
+fn uncovered_nested_edge_keeps_its_static_floor() {
+    let mut g = star(330, 20);
+    g.edges[0].calls = 0;
+    g.edges[0].floor = loop_floor(2);
+    assert_eq!(loop_floor(0), 1);
+    assert_eq!(loop_floor(1), 8);
+    assert_eq!(loop_floor(2), 64);
+    assert_eq!(g.plan().unwrap(), [0, 0, 1, 1]);
+}
+
+#[test]
+fn charge_cold_per_account_per_case_and_copy_per_word() {
+    let mut g = star(2000, 100);
+    g.edges[0].cases = vec![(0, 1)];
+    g.edges[2].cases = vec![(0, 1)];
+    let p = [0, 1, 0, 1];
+    let dense = 60 + 15 * 2 + memory(1);
+    assert_eq!(g.score(&p).0, 2600 + 100 + 2 * dense + memory(130));
+    assert_eq!(g.score(&[0, 1, 0, 2]).0, g.score(&p).0 + 2500);
+    g.edges[2].cases = vec![(1, 1)];
+    assert_eq!(g.score(&p).0, 2 * (2600 + dense + memory(130)));
+    let f = &mut g.nodes[1];
+    f.lo = Some(64);
+    f.transform = true;
+    f.array_words = 512;
+    assert_eq!(
+        g.score(&[0, 1, 0, 0]).0,
+        2600 + 60 + 30 + 6 * 512 + memory(512) + memory(516)
+    );
+    assert_eq!(memory(512), 2048);
+}
+
+#[test]
+fn relocates_last_frame_beyond_64k_only_inside_its_module() {
+    let mut g = star(22500, 100);
+    let mut code = vec![0; 72000];
+    for (i, f) in g.nodes.iter_mut().enumerate() {
+        f.start = 18000 * i;
+        f.end = f.start + 18000;
+        f.relative = true;
+        let at = f.end - 10;
+        g.jumps.push(at);
+        patch(&mut code, at, 17999);
+        code[f.end - 1] = 0x5b;
+    }
+    for (i, e) in g.edges.iter_mut().enumerate() {
+        e.pc = 4 * i + 3;
+    }
+    let b = g.link(&code, &g.plan().unwrap()).unwrap();
+    assert_eq!(b.satellites.len(), 3);
+    for m in &b.satellites {
+        let pc = m.code.len() - 10;
+        assert!(m.code.len() <= 22500);
+        assert_eq!(
+            usize::from(u16::from_be_bytes([m.code[pc], m.code[pc + 1]])),
+            m.code.len() - 1
+        );
+    }
+}
+
+#[test]
+fn hot_loop_stays_local_and_ties_are_stable() {
+    let g = star(330, 20);
+    let p = g.plan().unwrap();
+    assert_eq!(p, [0, 1, 0, 1]);
+    assert_eq!(p, g.plan().unwrap());
+    assert!(!g.feasible(&[0, 0, 0, 1]));
+    assert!(!star(329, 20).feasible(&p));
+    assert!(!star(330, 19).feasible(&p));
+}
+
+#[test]
+fn several_small_helpers_can_make_room_for_the_last_stub() {
+    let mut g = star(205, 30);
+    g.nodes[1].end = 20;
+    g.nodes[2].end = 20;
+    assert_eq!(g.plan().unwrap(), [0, 0, 0, 1]);
+}
+
+#[test]
+fn kl_swaps_full_bins_and_respects_uncuttable_calls() {
+    let mut g = star(330, 20);
+    let before = vec![0, 0, 1, 1];
+    let after = g.refine(before.clone());
+    assert!(g.score(&after) < g.score(&before));
+    assert_eq!(after, [0, 1, 0, 1]);
+    g.nodes[1].local = true;
+    assert_eq!(g.plan().unwrap(), before);
+}
+
+#[test]
+fn never_uses_the_protocol_limit_and_atomic_frames_are_diagnosed() {
+    let never: Settings = toml::from_str("split = 'never'\nmax_module_bytes = 100").unwrap();
+    assert!(!never
+        .exceeds(Path::new("code"), &vec![0; CODE_LIMIT])
+        .unwrap());
+    assert!(never
+        .allow_split(CODE_LIMIT + 1)
+        .unwrap_err()
+        .to_string()
+        .contains("EIP-170"));
+    let mut g = star(CODE_LIMIT, 100);
+    g.nodes[2].end = CODE_LIMIT + 1;
+    assert!(g.plan().unwrap_err().to_string().contains("f2"));
+    assert_eq!(weight(&[0x61, 0xfa, 0x00, 0x5b]), 2);
+}
+
+#[test]
+fn embedded_data_only_counts_towards_bytes() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("code");
+    fs::write(path.with_extension("reloc"), "[3, [], [], []]").unwrap();
+    let mut settings: Settings = toml::from_str("max_proof_weight = 1").unwrap();
+    let code = [0x61, 0, 0, 0xfa, 0x56];
+    assert!(!settings.exceeds(&path, &code).unwrap());
+    settings.max_module_bytes = Some(4);
+    assert!(settings.exceeds(&path, &code).unwrap());
+}
+
+#[test]
+fn dense_dispatch_reads_two_raw_words_and_rejects_an_unknown_id() {
+    // Runtime of the local frame returns both inputs unchanged.
+    let g = Graph {
+        nodes: vec![
+            Frame {
+                end: 3,
+                ..Default::default()
+            },
+            Frame {
+                id: 42,
+                start: 3,
+                end: 5,
+                inputs: 2,
+                outputs: 2,
+                ..Default::default()
+            },
+        ],
+        edges: vec![Edge {
+            from: 0,
+            to: 1,
+            pc: 2,
+            calls: 1,
+            floor: 1,
+            cases: vec![],
+        }],
+        jumps: vec![],
+        limit: 512,
+        cap: 100,
+        contracts: 8,
+    };
+    let b = g.link(&[0x61, 0, 0, 0x5b, 0x56], &[0, 1]).unwrap();
+    let sat = evmrun::World::new(&b.satellites[0].code);
+    let mut data = [0; 96];
+    data[31] = 42;
+    data[63] = 11;
+    data[95] = 7;
+    assert_eq!(sat.call(&data).output, data[32..]);
+    data[31] = 43;
+    assert!(sat.call(&data).reverted);
+}

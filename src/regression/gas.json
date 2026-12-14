@@ -1,0 +1,170 @@
+{
+  "baseline": "d885154",
+  "projects": {
+    "highlevel/f6": {
+      "gas": {
+        "one word": 1044,
+        "two words": 1211,
+        "empty result": 1346,
+        "true": 1515,
+        "false": 1515,
+        "0 elements": 1574,
+        "1 elements": 1580,
+        "2 elements": 1586,
+        "3 elements": 1592,
+        "4 elements": 1598,
+        "5 elements": 1604,
+        "6 elements": 1610,
+        "7 elements": 1616,
+        "8 elements": 1622,
+        "64 elements": 1967,
+        "0 bytes": 1634,
+        "5 bytes": 1640,
+        "32 bytes": 1640,
+        "33 bytes": 1646,
+        "64 bytes": 1646,
+        "truncated bytes": 848,
+        "truncated words": 429,
+        "invalid offset": 429,
+        "unknown selector": 700
+      },
+      "bytes": 1115
+    },
+    "clz": {
+      "gas": {
+        "zero": 30,
+        "one": 30,
+        "full width": 30
+      },
+      "bytes": 14
+    },
+    "rom": {
+      "gas": {
+        "first and last": 2907,
+        "invalid index": 61
+      },
+      "bytes": 144,
+      "rom_bytes": 513
+    },
+    "highlevel": {
+      "gas": {
+        "three elements": 489,
+        "offset inside head": 240
+      },
+      "bytes": 247
+    },
+    "highlevel/merklePath": {
+      "gas": {
+        "empty path": 385,
+        "truncated path": 270,
+        "three siblings": 742,
+        "seven siblings": 1133
+      },
+      "bytes": 345
+    },
+    "highlevel/f5/pair": {
+      "gas": {
+        "two words": 115,
+        "record": 142
+      },
+      "bytes": 72
+    },
+    "highlevel/combinators": {
+      "gas": {
+        "hit": 4210,
+        "miss": 4210
+      },
+      "bytes": 490
+    },
+    "highlevel/baby": {
+      "gas": {
+        "four nonzero lanes and a padded tail": 56935
+      },
+      "bytes": 1344
+    }
+  },
+  "kernels": {
+    "mix": {
+      "bytes": 831,
+      "gas": 957
+    },
+    "sixteen": {
+      "bytes": 791,
+      "gas": 1028
+    },
+    "wide": {
+      "bytes": 787,
+      "gas": 2083
+    },
+    "chain3": {
+      "bytes": 52,
+      "gas": 224
+    }
+  },
+  "optimized": {
+    "highlevel/f6": {
+      "bytes": 1039,
+      "gas": {
+        "one word": 1005,
+        "two words": 1170,
+        "empty result": 1313,
+        "true": 1479,
+        "false": 1479,
+        "0 elements": 1541,
+        "1 elements": 1547,
+        "2 elements": 1553,
+        "3 elements": 1559,
+        "4 elements": 1565,
+        "5 elements": 1571,
+        "6 elements": 1577,
+        "7 elements": 1583,
+        "8 elements": 1589,
+        "64 elements": 1934,
+        "0 bytes": 1596,
+        "5 bytes": 1602,
+        "32 bytes": 1602,
+        "33 bytes": 1608,
+        "64 bytes": 1608,
+        "truncated bytes": 809,
+        "truncated words": 421,
+        "invalid offset": 421,
+        "unknown selector": 669
+      }
+    },
+    "highlevel": {
+      "bytes": 246,
+      "gas": {
+        "three elements": 479,
+        "offset inside head": 225
+      }
+    },
+    "highlevel/merklePath": {
+      "bytes": 343,
+      "gas": {
+        "empty path": 381,
+        "three siblings": 747,
+        "seven siblings": 1141
+      }
+    },
+    "highlevel/f5/pair": {
+      "bytes": 72,
+      "gas": {
+        "two words": 115,
+        "record": 142
+      }
+    },
+    "highlevel/combinators": {
+      "bytes": 470,
+      "gas": {
+        "hit": 3481,
+        "miss": 3481
+      }
+    },
+    "highlevel/baby": {
+      "bytes": 955,
+      "gas": {
+        "four nonzero lanes and a padded tail": 51197
+      }
+    }
+  }
+}

@@ -16,6 +16,7 @@ use std::rc::Rc;
 
 mod schedule;
 mod structured;
+use structured::MemoryMap;
 
 pub use structured::{emit_structured, link, Structured};
 
@@ -498,7 +499,7 @@ pub(crate) fn fed_hashes(low: &Lowered, into: &dyn Fn(u32) -> Option<Vec<u8>>) -
         // As far as the last store runs, in whole words: memory is paid
         // for by that.
         let reach = (0..held.len()).rev().find(|&k| held[k].is_some()).map_or(0, |k| k + 1);
-        fed.size = reach.max(start + total).div_ceil(32) * 32;
+        fed.size = MemoryMap::aligned(reach.max(start + total));
         (fed.start, fed.at) = (start, at);
     }
     feds.sort_by_key(|fed| fed.hash);
@@ -544,7 +545,7 @@ pub(crate) fn apart_hashes(low: &Lowered, taken: &[usize], cascade: bool) -> Vec
             continue;
         }
         let reach = (0..held.len()).rev().find(|&k| held[k].is_some()).map_or(0, |k| k + 1);
-        let size = reach.max(start + total).div_ceil(32) * 32;
+        let size = MemoryMap::aligned(reach.max(start + total));
         let stores = order.iter().map(|&i| (i, cuts[i] == (31, 1))).collect();
         feds.push(Fed { hash, calls: vec![], first: hash, stores, late: vec![], start, at, size });
     }
@@ -689,18 +690,6 @@ impl<'a> Builder<'a> {
         }
     }
 
-    /// Gives each hash that calls write into its memory, one after another
-    /// from `base` on; the offset after the last.
-    pub(crate) fn feed(&mut self, feeds: Vec<Fed>, base: usize) -> usize {
-        let mut next = base;
-        for fed in feeds {
-            let size = fed.size;
-            self.feeds.push((fed, next));
-            next += size;
-        }
-        next
-    }
-
     /// The parts of a hash that no call writes: those stored before the
     /// first of the calls that do, or with `late` those stored after the
     /// last.
@@ -737,7 +726,7 @@ impl<'a> Builder<'a> {
             (0..self.low.ops.len() as u32).filter(|&id| matches!(self.low.ops[id as usize], LOp::Const(_) | LOp::Num(_)) && self.pinned(id)).collect();
         ids.sort_by_key(|&id| std::cmp::Reverse(self.uses[id as usize]));
         for (at, &id) in ids.iter().skip(keep).enumerate() {
-            self.stored.insert(id, from + 32 * at);
+            self.stored.insert(id, MemoryMap::slot(from, at));
         }
     }
 
@@ -808,7 +797,7 @@ impl<'a> Builder<'a> {
                         ops.push(if column == 0 {
                             Op { req: vec![self.ptr], imms: vec![], commutes: false, result: Some(a), tail: vec![0x51], gas: 3, wit: None, places: vec![], more: vec![], call: None }
                         } else {
-                            Op { req: vec![self.ptr, IMM], imms: vec![U256::from(32 * column)], commutes: true, result: Some(a), tail: vec![0x01, 0x51], gas: 6, wit: None, places: vec![], more: vec![], call: None }
+                            Op { req: vec![self.ptr, IMM], imms: vec![U256::from(MemoryMap::words(column))], commutes: true, result: Some(a), tail: vec![0x01, 0x51], gas: 6, wit: None, places: vec![], more: vec![], call: None }
                         });
                     }
                     req.push(a);
@@ -856,7 +845,7 @@ impl<'a> Builder<'a> {
         let (start, at) = window(&cuts);
         // In a kernel that keeps arrays, a word further on: the word at 0
         // stays 0 (`LOp::Hash`).
-        let over = if self.array_base > 0 { 32 } else { 0 };
+        let over = MemoryMap::hash_start(self.array_base);
         let (start, at): (usize, Vec<usize>) = (start + over, at.iter().map(|&a| a + over).collect());
         let total: usize = cuts.iter().map(|&(_, len)| len as usize).sum();
         // Calls wrote into it, and the rest was stored before them, or is
@@ -1052,9 +1041,9 @@ impl<'a> Builder<'a> {
             // is what a read past an array's end finds, and stays 0.
             LOp::Hash(count, words) => {
                 let first = ops.len();
-                let from = if self.array_base > 0 { 32 } else { 0 };
+                let from = MemoryMap::hash_start(self.array_base);
                 for i in 0..count as usize {
-                    let at = from + 32 * i;
+                    let at = MemoryMap::slot(from, i);
                     // Only whole literal seeds are valid for ordinary hashes.
                     // A seed of HashOf may cover just part of a word.
                     if from == 0 || !matches!(self.low.ops[words[i] as usize], LOp::Num(_))
@@ -1063,7 +1052,7 @@ impl<'a> Builder<'a> {
                     }
                 }
                 self.stores.insert(id, (first, ops.len() - first));
-                let mut tail = push_bytes(U256::from(32 * count as usize));
+                let mut tail = push_bytes(U256::from(MemoryMap::words(count as usize)));
                 tail.extend(push_bytes(U256::from(from)));
                 tail.push(0x20);
                 ops.push(Op { req: vec![], imms: vec![], commutes: false, result: r, tail, gas: 35 + 6 * count as u32 + u32::from(from > 0), wit: None, places: vec![], more: vec![], call: None });
@@ -1221,10 +1210,10 @@ impl<'a> Builder<'a> {
                     } else {
                         for i in 1..=words.len() {
                             tail.extend([0x90, 0x81]);
-                            tail.extend(push_bytes(U256::from(32 * i)));
+                            tail.extend(push_bytes(U256::from(MemoryMap::words(i))));
                             tail.extend([0x01, 0x52]);
                         }
-                        tail.extend(push_bytes(U256::from(32 * words.len())));
+                        tail.extend(push_bytes(U256::from(MemoryMap::words(words.len()))));
                         tail.push(0x90);
                     }
                     // A later allocation expects zeros at d. Save d for CODECOPY.
@@ -1236,7 +1225,7 @@ impl<'a> Builder<'a> {
                     let mut gas = crate::lower::pre_cost(data, words.len() as u32, clear);
                     if clear {
                         let count = words.len() as u32 + 1;
-                        tail.extend(push_bytes(U256::from(32 * count)));
+                        tail.extend(push_bytes(U256::from(MemoryMap::words(count as usize))));
                         tail.extend([0x5f, 0x19, 0x84, 0x39, 0x91, 0x50, 0x90]);
                     }
                     if ok.is_none() { tail.push(0x50); gas += 2; }
@@ -1384,7 +1373,7 @@ impl<'a> Builder<'a> {
 
     fn outputs(&mut self, ops: &mut Vec<Op>) {
         for (word, &o) in self.low.outputs.iter().enumerate() {
-            self.emit(ops, &[o], false, false, None, 0x52, 3, Some(U256::from(32 * word)));
+            self.emit(ops, &[o], false, false, None, 0x52, 3, Some(U256::from(MemoryMap::words(word))));
         }
     }
 }
@@ -1619,7 +1608,7 @@ fn arrangements_new(start: &[u32], op: &Op, need: &[u32], dup_ok: &[bool], opt: 
                 if takes > 0 && stack.iter().filter(|&&s| s == v).count() < takes {
                     let mut s = stack.clone();
                     s.push(v);
-                    let at = push_bytes(U256::from(opt.kept_from + 32 * place as usize));
+                    let at = push_bytes(U256::from(MemoryMap::slot(opt.kept_from, place as usize)));
                     let gas = if at[0] == 0x5f { 5 } else { 6 };
                     moves.push((s, gas, [at, vec![0x51]].concat()));
                 }
@@ -1707,7 +1696,7 @@ fn swapped_up(start: &[u32], op: &Op, need: &[u32], opt: &Options, mem: &[(u32, 
             cost = 3;
         } else {
             let slot = mem.iter().find(|e| e.0 == v)?.1;
-            let addr = opt.kept_from + 32 * slot as usize;
+            let addr = MemoryMap::slot(opt.kept_from, slot as usize);
             bytes.extend(push_bytes(U256::from(addr)));
             bytes.push(0x51);
             cost = if addr == 0 { 5 } else { 6 };
@@ -1915,7 +1904,7 @@ fn evict(mut state: State, op: &Op, need: &[u32], next: &dyn Fn(u32) -> usize, o
             continue;
         }
         let place = (0..).find(|place| state.mem.iter().all(|&(_, taken)| taken != *place)).expect("a place is free");
-        let push = push_bytes(U256::from(opt.kept_from + 32 * place as usize));
+        let push = push_bytes(U256::from(MemoryMap::slot(opt.kept_from, place as usize)));
         cost += if push[0] == 0x5f { 5 } else { 6 };
         bytes.extend(push);
         bytes.push(0x52);
@@ -2186,7 +2175,7 @@ const COPY_WORDS: [u8; 41] = [
 
 fn finish(state: &State, outputs: usize, table: &[u8], patch: Option<usize>, memory_words: u64) -> Emitted {
     let mut code = state.bytes();
-    code.extend(push_bytes(U256::from(32 * outputs)));
+    code.extend(push_bytes(U256::from(MemoryMap::words(outputs))));
     code.extend([0x5f, 0xf3]);
     if let Some(at) = patch {
         let offset = code.len();
@@ -2265,7 +2254,7 @@ pub fn emit(low: &Lowered, looped: Option<&Period>, opt: &Options) -> Result<Emi
         let flat = |keep: Option<usize>| -> Result<Emitted, String> {
             let mut b = Builder::new(low, opt);
             if let Some(keep) = keep {
-                b.store_beyond(keep, 32 * low.outputs.len());
+                b.store_beyond(keep, MemoryMap::words(low.outputs.len()));
             }
             let mut ops = b.stores();
             ops.extend(b.pins(0..0));
@@ -2307,8 +2296,8 @@ pub fn emit(low: &Lowered, looped: Option<&Period>, opt: &Options) -> Result<Emi
         }
     }
     // With a table the pointer walks its rows in memory; without one it counts iterations.
-    let dest = 32 * low.outputs.len();
-    let (first, step, limit) = if columns.is_empty() { (0, 1, lp.reps) } else { (dest, 32 * columns.len(), dest + table.len()) };
+    let dest = MemoryMap::words(low.outputs.len());
+    let (first, step, limit) = if columns.is_empty() { (0, 1, lp.reps) } else { (dest, MemoryMap::words(columns.len()), dest + table.len()) };
 
     // The body's operations run once a turn.
     b.forgetful = true;

@@ -1,0 +1,387 @@
+use super::*;
+
+pub(in crate::project) fn clear(dir: &str, project: &str) -> Result<()> {
+    let path = Path::new(dir);
+    for entry in fs::read_dir(path)? {
+        let file = entry?.path();
+        let name = file.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        if name.split('.').next() == Some(project) && name.starts_with("sat_") {
+            continue;
+        }
+        if matches!(name, "bundle.json" | "Deploy.s.sol")
+            || name
+                .strip_prefix("sat_")
+                .and_then(|s| s.split_once('.'))
+                .is_some_and(|(n, ext)| {
+                    n.parse::<usize>().is_ok() && matches!(ext, "hex" | "plan" | "creation.hex")
+                })
+        {
+            fs::remove_file(file)?
+        }
+    }
+    Ok(())
+}
+
+impl Bundle {
+    pub fn publish(&self, p: &Project, dir: &str, module: &str) -> Result<Vec<u8>> {
+        if (0..self.satellites.len()).any(|i| p.name.eq_ignore_ascii_case(&format!("sat_{i}"))) {
+            return Err("project name conflicts with a generated satellite filename".into());
+        }
+        clear(dir, &p.name)?;
+        let base = Path::new(dir).join(&p.name);
+        for (name, m) in self
+            .satellites
+            .iter()
+            .enumerate()
+            .map(|(i, m)| (format!("sat_{i}"), m))
+            .chain([(p.name.clone(), &self.main)])
+        {
+            let dst = Path::new(dir).join(&name);
+            fs::write(dst.with_extension("hex"), to_hex(&m.code))?;
+            fs::write(
+                dst.with_extension("creation.hex"),
+                to_hex(&init_code(&m.code)?),
+            )?;
+            fs::write(dst.with_extension("plan"), &m.plan)?;
+        }
+        spans::save(&base, module, &p.entry, &self.main.code)?;
+        if dir == "out" {
+            let sol = base.with_extension("sol");
+            if sol.exists() {
+                fs::remove_file(sol)?;
+            }
+            let dependencies: Vec<_> = self.satellites.iter().rev().map(|m| m.code.as_slice()).collect();
+            p.artifacts(&self.main.code, &p.abi(module)?, &dependencies)?;
+            self.script(&p.name)?;
+        }
+        fs::write(
+            Path::new(dir).join("bundle.json"),
+            serde_json::to_string_pretty(self)?,
+        )?;
+        if dir == "out" {
+            println!(
+                "Built {} · {} B monolith → Main + {} satellites",
+                p.name,
+                self.monolithic_bytes,
+                self.satellites.len()
+            );
+            self.table();
+        }
+        Ok(self.main.code.clone())
+    }
+    pub fn load(dir: &str, code: &[u8]) -> Result<Option<Self>> {
+        let file = Path::new(dir).join("bundle.json");
+        if !file.exists() {
+            if Path::new(dir).join("sat_0.plan").exists()
+                && !Path::new(dir).join("sat_0.frames").exists()
+            {
+                return Err("missing bundle.json. Run adder build".into());
+            }
+            return Ok(None);
+        }
+        let mut bundle: Self = serde_json::from_slice(&fs::read(file)?)?;
+        if bundle.satellites.is_empty() {
+            return Err("empty satellite manifest".into());
+        }
+        bundle.main.code = code.to_vec();
+        for (i, m) in bundle.satellites.iter_mut().enumerate() {
+            m.code = bytes(fs::read_to_string(format!("{dir}/sat_{i}.hex"))?.trim())?;
+        }
+        for (i, m) in bundle
+            .satellites
+            .iter_mut()
+            .chain([&mut bundle.main])
+            .enumerate()
+        {
+            let old = (m.bytes, m.address.clone(), m.keccak256.clone());
+            m.finish()?;
+            if old != (m.bytes, m.address.clone(), m.keccak256.clone()) {
+                return Err(format!("bundle runtime mismatch at module {i}: size, CREATE2 address or satellite code hash changed").into());
+            }
+        }
+        Ok(Some(bundle))
+    }
+    fn table(&self) {
+        println!("Partition · runtime bytes · proof weight · functions");
+        for (name, m) in self
+            .satellites
+            .iter()
+            .enumerate()
+            .map(|(i, m)| (format!("sat_{i}"), m))
+            .chain([("Main".into(), &self.main)])
+        {
+            println!(
+                "  {name} · {} B · {} · {}",
+                m.bytes,
+                m.weight,
+                m.functions.join(", ")
+            );
+        }
+    }
+    pub fn install(&self, world: &mut evmrun::World) -> Result<()> {
+        for m in self.satellites.iter().rev() {
+            world.deploy(
+                create2_address(PROXY, &[0; 32], &init_code(&m.code)?),
+                &m.code,
+            )
+        }
+        Ok(())
+    }
+    pub fn run(&self, case: &Case) -> Result<(evmrun::Outcome, evmrun::Profile)> {
+        let (mut world, data) = case.input(&self.main.code, None)?;
+        self.install(&mut world)?;
+        let (out, trace) = world.profile(&data);
+        case.expect(&out)
+            .map_err(|e| format!("{}: {e}", case.name))?;
+        Ok((out, trace))
+    }
+    pub fn profile_deployment(&self) -> Result<()> {
+        self.table();
+        for warning in &self.warnings {
+            println!("  warning: {warning}");
+        }
+        let mut world = evmrun::World::new(&[]);
+        let mut deploy = 0;
+        for m in self.satellites.iter().rev().chain([&self.main]) {
+            let made = world.create(&[0; 32], &init_code(&m.code)?)?;
+            if made.code != m.code {
+                return Err("CREATE2 runtime mismatch".into());
+            }
+            deploy += made.gas;
+        }
+        println!("  CREATE2 deployment execution gas {deploy}");
+        Ok(())
+    }
+    // A PC is meaningful only in the contract executing it. Attribute the
+    // dispatch prefix, Main's stubs and each shared frame separately.
+    pub fn profile_frames(&self, project: &str, trace: &evmrun::Profile) -> Result<()> {
+        let stubs: BTreeSet<_> = self
+            .satellites
+            .iter()
+            .flat_map(|m| &m.routes)
+            .flat_map(|r| {
+                r.stub
+                    .map(|_| (0, r.id))
+                    .into_iter()
+                    .chain(r.callers.iter().map(|&(i, _)| (i + 1, r.id)))
+            })
+            .collect();
+        for (i, m) in std::iter::once(&self.main)
+            .chain(&self.satellites)
+            .enumerate()
+        {
+            let (address, file) = if i == 0 {
+                (evmrun::TARGET, project.to_owned())
+            } else {
+                (
+                    create2_address(PROXY, &[0; 32], &init_code(&m.code)?),
+                    format!("sat_{}", i - 1),
+                )
+            };
+            let plan = fs::read_to_string(format!("out/{file}.plan"))?;
+            let mut names = m.functions.iter();
+            let mut rows = vec![(
+                0,
+                if i == 0 {
+                    names.next().ok_or("missing Main")?.clone()
+                } else {
+                    format!("{file} dispatcher")
+                },
+                0u64,
+                0u64,
+            )];
+            for line in plan.lines().filter_map(|l| l.strip_prefix("FN ")) {
+                let mut fields = line.split_whitespace();
+                let id: usize = fields.next().ok_or("missing FN id")?.parse()?;
+                let start: usize = fields.next().ok_or("missing FN entry")?.parse()?;
+                if start < rows.last().unwrap().0 || start >= m.bytes {
+                    return Err("invalid frame offset".into());
+                }
+                let name = if stubs.contains(&(i, id)) {
+                    format!("stub {id}")
+                } else {
+                    names.next().ok_or("missing frame name")?.clone()
+                };
+                rows.push((start, name, 0, 0));
+            }
+            if names.next().is_some() {
+                return Err("missing frame plan".into());
+            }
+            for (j, &(start, addr)) in trace.contracts.iter().enumerate() {
+                if addr != address {
+                    continue;
+                }
+                let end = trace
+                    .contracts
+                    .get(j + 1)
+                    .map_or(trace.steps.len(), |r| r.0);
+                for &(pc, _, gas) in &trace.steps[start..end] {
+                    let index = rows.partition_point(|r| r.0 <= pc) - 1;
+                    let row = &mut rows[index];
+                    row.2 += gas;
+                    row.3 += u64::from(pc == row.0);
+                }
+            }
+            for (_, name, gas, entries) in rows {
+                println!("  {file} · {name} · {entries} entries · {gas} exclusive gas");
+            }
+        }
+        Ok(())
+    }
+
+    pub fn profile_calls(&self, trace: &evmrun::Profile) {
+        for (i, m) in self.satellites.iter().enumerate() {
+            let mut calls = 0;
+            let mut gas = 0;
+            for pc in m.routes.iter().filter_map(|r| r.stub) {
+                if let Some(&(g, n)) = trace.static_calls.get(&(evmrun::TARGET, pc)) {
+                    calls += n;
+                    gas += g;
+                }
+            }
+            for &(from, pc) in m.routes.iter().flat_map(|r| &r.callers) {
+                let source = &self.satellites[from];
+                let addr = create2_address(
+                    PROXY,
+                    &[0; 32],
+                    &init_code(&source.code).expect("linked runtime"),
+                );
+                if let Some(&(g, n)) = trace.static_calls.get(&(addr, pc)) {
+                    calls += n;
+                    gas += g;
+                }
+            }
+            println!("  sat_{i} · {calls} STATICCALLs · {gas} gas (call overhead)");
+        }
+    }
+    pub fn lean(&self) -> String {
+        let mut modules = vec![];
+        for (i, m) in self.satellites.iter().enumerate() {
+            let routes = m
+                .routes
+                .iter()
+                .map(|r| {
+                    format!(
+                        "({},{},{},{:?})",
+                        r.id,
+                        r.target,
+                        r.stub.map_or("none".into(), |n| format!("some {n}")),
+                        r.callers
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(",");
+            modules.push(format!("⟨{i}, 0x{}, [{routes}]⟩", m.address));
+        }
+        format!("[{}]", modules.join(","))
+    }
+    pub fn pins(&self) -> (String, String) {
+        let mut binders = String::new();
+        let mut fields = vec![];
+        for (i, m) in self.satellites.iter().enumerate() {
+            binders += &format!(
+                " (pin{i} : cd.chain.codeAt 0x{} = ArtifactSat{i}.code)",
+                m.address
+            );
+            fields.push(format!("pin{i}"));
+        }
+        (
+            binders,
+            format!(
+                "  letI : Artifact.Pins cd.chain := ⟨{}⟩\n",
+                fields.join(",")
+            ),
+        )
+    }
+    pub fn script(&self, name: &str) -> Result<()> {
+        script(
+            self.satellites
+                .iter()
+                .enumerate()
+                .rev()
+                .map(|(i, m)| (format!("sat_{i}"), m.code.as_slice()))
+                .chain([(name.to_owned(), self.main.code.as_slice())]),
+        )
+    }
+}
+
+fn script<'a>(modules: impl IntoIterator<Item = (String, &'a [u8])>) -> Result<()> {
+    let mut body = String::new();
+    for (file, code) in modules {
+        let init = init_code(code)?;
+        body += &format!(
+            "        deployed = install(\"out/{file}.creation.hex\", hex\"{}\", hex\"{}\");\n",
+            to_hex(&keccak(&init)),
+            to_hex(&keccak(code))
+        );
+    }
+    let source = format!(
+        r#"// SPDX-License-Identifier: UNLICENSED
+pragma solidity ^0.8.20;
+interface Vm {{
+    function readFile(string calldata) external view returns (string memory);
+    function parseBytes(string calldata) external pure returns (bytes memory);
+    function startBroadcast() external;
+    function stopBroadcast() external;
+}}
+contract Deploy {{
+    Vm constant vm = Vm(address(uint160(uint256(keccak256("hevm cheat code")))));
+    address constant proxy = 0x4e59b44847b379578588920cA78FbF26c0B4956C;
+    function install(string memory path, bytes32 initHash, bytes32 runtimeHash) internal returns (address deployedAt) {{
+        bytes memory init = vm.parseBytes(string.concat("0x", vm.readFile(path)));
+        require(keccak256(init) == initHash, "creation bytes changed");
+        deployedAt = address(uint160(uint256(keccak256(abi.encodePacked(hex"ff", proxy, bytes32(0), initHash)))));
+        if (deployedAt.code.length == 0) {{
+            (bool ok,) = proxy.call(abi.encodePacked(bytes32(0), init));
+            require(ok, "CREATE2 failed");
+        }}
+        require(deployedAt.codehash == runtimeHash, "runtime changed");
+    }}
+    function run() public returns (address deployed) {{
+        require(proxy.codehash == keccak256(hex"{}"), "missing CREATE2 proxy");
+        vm.startBroadcast();
+{body}        vm.stopBroadcast();
+    }}
+}}
+"#,
+        evmrun::PROXY_CODE
+    );
+    write_changed("out/Deploy.s.sol", &source)?;
+    write_changed(
+        "foundry.toml",
+        r#"[profile.default]
+src = "out"
+out = "forge-out"
+fs_permissions = [{ access = "read", path = "./out" }]
+"#,
+    )?;
+    Ok(())
+}
+
+impl Project {
+    pub(in crate::project) fn main_script(&self, code: &[u8], rom: Option<&Rom>) -> Result<()> {
+        script(
+            rom.into_iter()
+                .map(|r| (format!("{}.rom", self.name), r.code.as_slice()))
+                .chain([(self.name.clone(), code)]),
+        )
+    }
+
+    pub(in crate::project) fn deploy(&self, runs: u64, rpc: Option<&str>) -> Result<()> {
+        let code = self.verify(runs)?;
+        if let Some(b) = Bundle::load("out", &code)? {
+            b.script(&self.name)?;
+        } else {
+            self.main_script(&code, self.rom("out")?.as_ref())?;
+        }
+        let mut cmd = Command::new("forge");
+        cmd.args(["script", "out/Deploy.s.sol:Deploy", "--root", "."]);
+        if let Some(url) = rpc {
+            cmd.args(["--rpc-url", url, "--broadcast"]);
+        }
+        if !cmd.status()?.success() {
+            return Err("Forge deployment failed".into());
+        }
+        Ok(())
+    }
+}
