@@ -101,7 +101,7 @@ impl Shared {
     }
 
     pub fn with_options(source: &FGraph, outputs: &[u32], bodies: &[Body], requires: &[(u32, Vec<u8>)], share: bool, fold: AtOnce, options: arrays::Options) -> Result<Shared, String> {
-        let arrays = source.has_arrays() || bodies.iter().any(|body| body.graph.has_arrays());
+        let arrays = source.needs_regions(bodies);
         // Reject writes before tidy can eliminate an unused version.
         for g in std::iter::once(source).chain(bodies.iter().map(|b| &b.graph)) {
             for node in &g.nodes {
@@ -184,7 +184,7 @@ impl Shared {
     /// The copy with its arrays as memory, where it has any: what is
     /// lowered then.
     fn flat(mut self, options: arrays::Options) -> Result<Shared, String> {
-        if !self.graph.has_arrays() && !self.bodies.iter().any(|body| body.graph.has_arrays()) {
+        if !self.graph.needs_regions(&self.bodies) {
             return Ok(self);
         }
         let flat = arrays::flatten_with(&self.graph, &self.bodies, &self.requires, options)?;

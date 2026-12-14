@@ -31,10 +31,9 @@ as what both are (`aread_regions`) on what its way knows, the bytes
 below the regions forgotten where the sides wrote them differently. A
 way that tested an ISZERO knows of the node under it (`flip_known`).
 
-Not here: a function reached by a JUMP and left by its return address
-(`Call.lean`) does not carry regions, so a function over arrays is laid
-where it is called, asks nothing, and its regions are those of its one
-caller. An array made inside a body. A loop's count kept in memory.
+A shared frame borrows its caller's regions and returns to a literal
+address on success. On failure its first refused requirement determines
+the revert bytes for the whole invocation.
 -/
 import Adder.Facts
 import Adder.RefineArr
@@ -1415,13 +1414,32 @@ theorem afailed_with {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ct
   rw [Failed, afailure_loop μ cd L env g (ctx_node hc hn), h]
   rfl
 
+theorem afailure_call (μ : Nat) (cd : Call) (L : Loops) (env : Env) (g : List Node) {x b : Nat}
+    {init ainit : List Nat} {out : Out} (h : nodeAt g x = some (.call b init ainit out)) :
+    (nodeAt g x).bind (failureAt L (eval μ cd L env g).1 (eval μ cd L env g).2) =
+      (L.called b ⟨init.map (den μ cd L env g), ainit.map (aden μ cd L env g)⟩).failure := by
+  rw [h]
+  rfl
+
+theorem acall_done {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c) {x b : Nat}
+    {init ainit : List Nat} {out : Out} (hn : c.node x = some (.call b init ainit out)) {σ : St}
+    (h : L.called b ⟨init.map (den μ cd L env g), ainit.map (aden μ cd L env g)⟩ = .done σ) :
+    Ran μ cd L env g x := by
+  rw [Ran, afailure_call μ cd L env g (ctx_node hc hn), h]
+  rfl
+
+theorem acall_failed {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c) {x b : Nat}
+    {init ainit : List Nat} {out : Out} (hn : c.node x = some (.call b init ainit out)) {data : List Nat}
+    (h : L.called b ⟨init.map (den μ cd L env g), ainit.map (aden μ cd L env g)⟩ =
+      .failed data) : Failed μ cd L env g x data := by
+  rw [Failed, afailure_call μ cd L env g (ctx_node hc hn), h]
+  rfl
+
 /-! ### A function laid where it is called
 
-The function's code stands at its one call: no JUMP goes to it and none
-comes back. Its view is its arguments' (`fenv`); the state before it is
-read in that view, and the state its code ends in is read again in the
-caller's, where what it returns are the caller's `call` nodes. Such a
-function asks nothing. -/
+Each call reinterprets the incoming state in the argument environment
+(`fenv`). On success the caller reads the resulting state through its
+`call` nodes. On failure no return state is required. -/
 
 /-- A function's parameters on arguments `args`, with the regions of `E`
     and the words of `stack` kept: its caller's, where it was entered. -/
@@ -1463,6 +1481,32 @@ theorem applied_free (μ : Nat) (cd : Call) (inner : Loops) (B : Body) (hreq : B
       .done ⟨B.next.map (den μ cd inner (callEnv args) B.nodes), B.anext.map (aden μ cd inner (callEnv args) B.nodes)⟩ := by
   simp only [applied, hreq, firstFailure]
   rfl
+
+/-- Frame storage is irrelevant to the value of every callee requirement. -/
+theorem applied_asked {μ : Nat} {cd : Call} {inner : Loops} {B : Body} {args : St} {E : Env}
+    {stack : (Nat → Nat) × (Nat → List Nat)}
+    {first : CState} {m : Machine} (_entry : AState μ cd inner (fenv E args stack) B.nodes first m)
+    (h : Asked μ cd inner (fenv E args stack) B.nodes B.requires) :
+    applied μ cd inner B args =
+      .done ⟨B.next.map (den μ cd inner (callEnv args) B.nodes), B.anext.map (aden μ cd inner (callEnv args) B.nodes)⟩ := by
+  have ho := outcomeOf_asked (outs := []) h
+  simp only [outcomeOf, fenv, eval, evalFrom_regs] at ho
+  simp only [applied, eval]
+  split at ho <;> first | contradiction | rfl
+
+theorem applied_refused {μ : Nat} {cd : Call} {inner : Loops} {B : Body} {args : St} {E : Env}
+    {stack : (Nat → Nat) × (Nat → List Nat)} {data : List Nat}
+    {first : CState} {m : Machine} (_entry : AState μ cd inner (fenv E args stack) B.nodes first m)
+    (h : Refused μ cd inner (fenv E args stack) B.nodes B.requires data) :
+    applied μ cd inner B args = .failed data := by
+  have ho := outcomeOf_refused (outs := []) h
+  simp only [outcomeOf, fenv, eval, evalFrom_regs] at ho
+  simp only [applied, eval]
+  split at ho
+  · rename_i he
+    cases ho
+    rfl
+  · contradiction
 
 theorem acalledBelow_at (μ : Nat) (cd : Call) {bodies : List Body} {f : Nat} {B : Body}
     (h : bodyAt bodies f = some B) :
@@ -1636,8 +1680,8 @@ def abackOk (μ : Nat) (cg c : Ctx) (f : Nat) (args aargs next anext : List Nat)
     caller left on the stack is as it was in state `before`. -/
 theorem aback_with [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {cg c : Ctx}
     (hg : CtxOk g cg) {B : Body} (hc : CtxOk B.nodes c) {f : Nat} {args aargs : List Nat}
-    (hL : ∀ st, L.called f st =
-      .done ⟨B.next.map (den μ cd Lb (callEnv st) B.nodes), B.anext.map (aden μ cd Lb (callEnv st) B.nodes)⟩)
+    (hL : let st : St := ⟨args.map (den μ cd L env g), aargs.map (aden μ cd L env g)⟩
+      L.called f st = .done ⟨B.next.map (den μ cd Lb (callEnv st) B.nodes), B.anext.map (aden μ cd Lb (callEnv st) B.nodes)⟩)
     {before last after : CState} {m0 m : Machine}
     {root : Nat → Nat}
     (same : ∀ E e, aden μ cd Lb E B.nodes (root e) = aden μ cd Lb E B.nodes e)
@@ -1652,7 +1696,7 @@ theorem aback_with [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List No
   obtain ⟨⟨mpc, mst, mmem⟩, _⟩ := hm
   obtain ⟨h1, h2⟩ := view_ok (frame := .leave) (env := fenv env _ (savedWords before m0, capture (aden μ cd L env g) env.saved)) (env' := env) rfl rfl
     (fun a e h => (Bool.or_eq_true_iff.mp h).elim
-      (arrBack_sound hg rfl (hL _) a e)
+      (arrBack_sound hg rfl hL a e)
       (fun he => (arrEntry_sound (e := callEnv ⟨args.map (den μ cd L env g), aargs.map (aden μ cd L env g)⟩)
         hc rfl (root e) a he).symm.trans (same _ _))) rfl hview (by
       intro off a e ht he
@@ -1666,13 +1710,26 @@ theorem aback_with [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List No
   refine ⟨⟨by rw [mpc, hpc], ?_, h1⟩, h2⟩
   refine backTags_sound (env' := fenv env ⟨args.map (den μ cd L env g), aargs.map (aden μ cd L env g)⟩ (savedWords before m0, capture (aden μ cd L env g) env.saved))
     (fun i t ht => ?_)
-    (aslotBack_sound (E' := { env with kept := savedWords before m0, saved := capture (aden μ cd L env g) env.saved }) hg hc rfl (hL _) rfl) _ _ _ htags mst
+    (aslotBack_sound (E' := { env with kept := savedWords before m0, saved := capture (aden μ cd L env g) env.saved }) hg hc rfl hL rfl) _ _ _ htags mst
   obtain ⟨v, hv, hR⟩ := rel_nth? _ _ i t hb.1.2.1 ht
   show TagOk μ cd L env g t (savedWords before m0 i)
   rw [savedStack ht]
   rw [nth_of_nth? _ i v hv]
   exact hR
 
+theorem aback_transfer_done [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {cg c : Ctx}
+    (hg : CtxOk g cg) {B : Body} (hc : CtxOk B.nodes c) {f : Nat} {args aargs : List Nat}
+    (hL : let st : St := ⟨args.map (den μ cd L env g), aargs.map (aden μ cd L env g)⟩
+      L.called f st = .done ⟨B.next.map (den μ cd Lb (callEnv st) B.nodes), B.anext.map (aden μ cd Lb (callEnv st) B.nodes)⟩)
+    {before last after : CState} {m0 m : Machine}
+    (h : abackOk μ cg c f args aargs B.next B.anext before last after = true)
+    (hb : AState μ cd L env g before m0)
+    (hm : AState μ cd Lb (fenv env ⟨args.map (den μ cd L env g), aargs.map (aden μ cd L env g)⟩ (savedWords before m0, capture (aden μ cd L env g) env.saved))
+      B.nodes last m) :
+    AState μ cd L env g after m :=
+  aback_with hg hc hL (fun _ _ => rfl) h hb hm
+
+-- A total helper specializes to the caller's arguments.
 theorem aback_transfer [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {cg c : Ctx}
     (hg : CtxOk g cg) {B : Body} (hc : CtxOk B.nodes c) {f : Nat} {args aargs : List Nat}
     (hL : ∀ st, L.called f st =
@@ -1683,8 +1740,21 @@ theorem aback_transfer [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : Lis
     (hm : AState μ cd Lb (fenv env ⟨args.map (den μ cd L env g), aargs.map (aden μ cd L env g)⟩ (savedWords before m0, capture (aden μ cd L env g) env.saved))
       B.nodes last m) :
     AState μ cd L env g after m :=
-  aback_with hg hc hL (fun _ _ => rfl) h hb hm
+  aback_transfer_done (B := B) hg hc (hL _) h hb hm
 
+theorem abackBorrow_at_done [Modulus μ] {cd : Call} {bs : List Body} {L : Loops} {env : Env} {g : List Node} {cg c : Ctx}
+    (hg : CtxOk g cg) {B : Body} (hc : CtxOk B.nodes c) {f : Nat} {args aargs : List Nat}
+    (hL : let st : St := ⟨args.map (den μ cd L env g), aargs.map (aden μ cd L env g)⟩
+      L.called f st = .done ⟨B.next.map (den μ cd (loopsBelow μ cd bs f) (callEnv st) B.nodes), B.anext.map (aden μ cd (loopsBelow μ cd bs f) (callEnv st) B.nodes)⟩)
+    {before last after : CState} {m0 m : Machine}
+    (h : abackOk μ cg c f args aargs B.next B.anext before last after (retained bs 12 f B.nodes []) = true)
+    (hb : AState μ cd L env g before m0)
+    (hm : AState μ cd (loopsBelow μ cd bs f) (fenv env ⟨args.map (den μ cd L env g), aargs.map (aden μ cd L env g)⟩ (savedWords before m0, capture (aden μ cd L env g) env.saved))
+      B.nodes last m) :
+    AState μ cd L env g after m :=
+  aback_with hg hc hL (fun E x => retained_ok μ cd bs 12 f B.nodes [] x E rfl) h hb hm
+
+-- A total helper specializes to the caller's arguments.
 theorem abackBorrow_at [Modulus μ] {cd : Call} {bs : List Body} {L : Loops} {env : Env} {g : List Node} {cg c : Ctx}
     (hg : CtxOk g cg) {B : Body} (hc : CtxOk B.nodes c) {f : Nat} {args aargs : List Nat}
     (hL : ∀ st, L.called f st =
@@ -1695,7 +1765,7 @@ theorem abackBorrow_at [Modulus μ] {cd : Call} {bs : List Body} {L : Loops} {en
     (hm : AState μ cd (loopsBelow μ cd bs f) (fenv env ⟨args.map (den μ cd L env g), aargs.map (aden μ cd L env g)⟩ (savedWords before m0, capture (aden μ cd L env g) env.saved))
       B.nodes last m) :
     AState μ cd L env g after m :=
-  aback_with hg hc hL (fun E x => retained_ok μ cd bs 12 f B.nodes [] x E rfl) h hb hm
+  abackBorrow_at_done (bs := bs) (B := B) hg hc (hL _) h hb hm
 
 /-! ### Where the regions of a kernel lie
 
@@ -2683,10 +2753,10 @@ def backOwes (cg c : Ctx) (K : List (Nat × Bool)) (f : Nat) (args aargs next an
           uses
       | none => false)
 
-theorem back_bounds {cd : Call} {L : Loops} {env : Env} {g : List Node} {cg c : Ctx} (hg : CtxOk g cg)
+theorem back_bounds_done {cd : Call} {L : Loops} {env : Env} {g : List Node} {cg c : Ctx} (hg : CtxOk g cg)
     {B : Body} (hc : CtxOk B.nodes c) {f : Nat} {args aargs : List Nat}
-    (hL : ∀ st, L.called f st =
-      .done ⟨B.next.map (den μ cd Lb (callEnv st) B.nodes), B.anext.map (aden μ cd Lb (callEnv st) B.nodes)⟩)
+    (hL : let st : St := ⟨args.map (den μ cd L env g), aargs.map (aden μ cd L env g)⟩
+      L.called f st = .done ⟨B.next.map (den μ cd Lb (callEnv st) B.nodes), B.anext.map (aden μ cd Lb (callEnv st) B.nodes)⟩)
     {K : List (Nat × Bool)} {ghosts : List Qty} {inv outs vias : List Bound} {whys : List Why}
     {uses : List (List (Nat × Nat))} {ρ : Nat → Nat} {stack : (Nat → Nat) × (Nat → List Nat)}
     (h : backOwes cg c K f args aargs B.next B.anext ghosts inv whys outs vias uses = true)
@@ -2700,10 +2770,24 @@ theorem back_bounds {cd : Call} {L : Loops} {env : Env} {g : List Node} {cg c : 
   · rename_i known ho
     have hkn := owes_sound hc (ctr := none) hK (fun sz hsz => by cases hsz) whys inv known hI ho
     exact allLe_holds outs hall (outOk_sound
-      (qtyOut_sound (ρ := ρ) (wordBack_sound hg rfl (hL _) (E := { env with kept := stack.1, saved := stack.2 }))
-        (arrBack_sound hg rfl (hL _) (E := { env with kept := stack.1, saved := stack.2 })))
+      (qtyOut_sound (ρ := ρ) (wordBack_sound hg rfl hL (E := { env with kept := stack.1, saved := stack.2 }))
+        (arrBack_sound hg rfl hL (E := { env with kept := stack.1, saved := stack.2 })))
       (BoundsHold.le hkn) outs vias uses h)
   · cases h
+
+-- A total helper specializes to the caller's arguments.
+theorem back_bounds {cd : Call} {L : Loops} {env : Env} {g : List Node} {cg c : Ctx} (hg : CtxOk g cg)
+    {B : Body} (hc : CtxOk B.nodes c) {f : Nat} {args aargs : List Nat}
+    (hL : ∀ st, L.called f st =
+      .done ⟨B.next.map (den μ cd Lb (callEnv st) B.nodes), B.anext.map (aden μ cd Lb (callEnv st) B.nodes)⟩)
+    {K : List (Nat × Bool)} {ghosts : List Qty} {inv outs vias : List Bound} {whys : List Why}
+    {uses : List (List (Nat × Nat))} {ρ : Nat → Nat} {stack : (Nat → Nat) × (Nat → List Nat)}
+    (h : backOwes cg c K f args aargs B.next B.anext ghosts inv whys outs vias uses = true)
+    (hK : Known μ cd Lb (fenv env ⟨args.map (den μ cd L env g), aargs.map (aden μ cd L env g)⟩ stack) B.nodes K)
+    (hI : BoundsHold μ cd Lb (fenv env ⟨args.map (den μ cd L env g), aargs.map (aden μ cd L env g)⟩ stack)
+      B.nodes (ghostVals μ cd L env g ρ ghosts) inv) :
+    BoundsHold μ cd L env g ρ outs :=
+  back_bounds_done (B := B) hg hc (hL _) h hK hI
 
 /-! ### A loop whose first test suffices to bound its turns -/
 

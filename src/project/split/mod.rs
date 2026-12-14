@@ -53,6 +53,10 @@ impl Settings {
     pub fn can_split(&self) -> bool {
         self.split == Mode::Auto && !self.external_rom
     }
+    pub fn project_arrays(&self) -> bool {
+        self.can_split() && self.contracts() > 1
+            && (self.max_module_bytes.is_some() || self.max_proof_weight.is_some())
+    }
     fn contracts(&self) -> usize {
         self.max_contracts.unwrap_or(8)
     }
@@ -288,6 +292,7 @@ pub(super) struct Partition {
     pub plans: Vec<String>,
     pub joint: Option<String>,
     pub hot: Vec<usize>,
+    pub expand: Vec<usize>,
     pub exclusive: BTreeMap<String, u64>,
     pub leaf_cost: BTreeMap<String, u64>,
     pub hits: BTreeMap<String, u64>,
@@ -557,6 +562,34 @@ pub(super) fn partition(
     let gas = g.profile(&bundle, &workload)?;
     let mut ranked: Vec<_> = (0..g.nodes.len()).filter(|&i| gas[i] > 0).collect();
     ranked.sort_by_key(|&i| std::cmp::Reverse(gas[i]));
+    // Array objects use source body numbers. Descend counted loops
+    // within a measured frame, stopping at calls (separately ranked).
+    let mut expand = Vec::new();
+    if !bundle.satellites.is_empty() && path.with_extension("low").exists() && adder::simplify::eligible(&graph) {
+        for &i in &ranked {
+            let frame = &g.nodes[i];
+            let modules = std::iter::once(&bundle.main).chain(&bundle.satellites);
+            let room = modules.filter(|m| if i == 0 { std::ptr::eq(*m, &bundle.main) }
+                else { m.functions.contains(&frame.name) })
+                .map(|m| CODE_LIMIT.saturating_sub(m.bytes)).min().unwrap_or(0);
+            if room < 2048 { continue; }
+            let mut pending = vec![if i == 0 { &graph.graph } else { &graph.bodies[frame.id].graph }];
+            let mut seen = BTreeSet::new();
+            while let Some(unit) = pending.pop() {
+                for lp in unit.loops.iter().filter(|lp| lp.count.is_some()) {
+                    let id = lp.body as usize;
+                    if !seen.insert(id) { continue; }
+                    let b = &graph.bodies[id];
+                    if b.graph.loops.is_empty() && !b.ends() && !expand.contains(&id) {
+                        expand.push(id);
+                        if expand.len() == 3 { break; }
+                    } else { pending.push(&b.graph); }
+                }
+                if expand.len() == 3 { break; }
+            }
+            if expand.len() == 3 { break; }
+        }
+    }
     let hot = ranked.into_iter().take(16).map(|i| if i == 0 { usize::MAX } else { g.nodes[i].id }).collect();
     let exclusive = g
         .nodes
@@ -587,6 +620,7 @@ pub(super) fn partition(
         plans,
         joint,
         hot,
+        expand,
         exclusive,
         leaf_cost,
         hits,

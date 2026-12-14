@@ -1,0 +1,19 @@
+name = "frames"
+adder_path = "../../../.."
+[build]
+inline = "never"
+[[test]]
+name = "record"
+selector = "a7aecfda"
+args = [3, 4]
+returns = [19, 84]
+[[test]]
+name = "require"
+selector = "a7aecfda"
+args = [0, 4]
+revert = ""
+[[test]]
+name = "custom"
+selector = "a7aecfda"
+args = [3, 0]
+revert = "09bde339"

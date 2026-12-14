@@ -11,8 +11,8 @@ its `i` is the count less the turns left; a function takes and gives
 both. Each variable is named by the number the reader gave it.
 
 What it does not do: field arithmetic and a hash of bytes of words are
-not read here (`ecomp` refuses them); a function a body calls asks
-nothing. A loop that can fail must be unconditional in its frame after
+not read here (`ecomp` refuses them). A call or loop that can fail
+must be unconditional in its frame after
 scheduling. Its turn may ask that an inner loop ran. A new array in
 any frame needs a length below 2^256. An indexed loop needs the
 same bound on its count.
@@ -508,9 +508,9 @@ def zeroFlag : List Val → Bool
 
 /-- A function of the kernel: its body's number, the kinds of its
     parameters and of its results. -/
-abbrev FnTable := List (Nat × List Bool × List Bool × List Bool)
+abbrev FnTable := List (Nat × List Bool × List Bool × List Bool × Bool)
 
-def fnAt : FnTable → Nat → Option (Nat × List Bool × List Bool × List Bool)
+def fnAt : FnTable → Nat → Option (Nat × List Bool × List Bool × List Bool × Bool)
   | [], _ => none
   | a :: _, 0 => some a
   | _ :: l, i + 1 => fnAt l i
@@ -521,7 +521,7 @@ def fnAt : FnTable → Nat → Option (Nat × List Bool × List Bool × List Boo
 structure AReq where
   k : Nat
   data : List Nat
-  run : Option (Nat × Nat × List Nat × List Nat)
+  run : Option (Nat × Option Nat × List Nat × List Nat)
 
 def AReq.req (q : AReq) : Kernel.Req :=
   match q.run with
@@ -534,7 +534,11 @@ def ransOk (g : List Kernel.Node) : List AReq → Bool
   | q :: l =>
     (match q.run with
       | none => true
-      | some (b, c, i, a) =>
+      | some (b, none, i, a) =>
+        match Kernel.nodeAt g q.k with
+        | some (.call b' i' a' _) => decide (b' = b) && decide (i' = i) && decide (a' = a)
+        | _ => false
+      | some (b, some c, i, a) =>
         match Kernel.nodeAt g q.k with
         | some (.loop b' c' i' a' _) => decide (b' = b) && decide (c' = c) && decide (i' = i) && decide (a' = a)
         | _ => false) && ransOk g l
@@ -642,7 +646,7 @@ def Ap.comp (fm : FnTable) :
     let extra := loopWitness ks (Kernel.Node.loop b rc.at_ (ri.ws ++ rw.ws) (ri.as ++ ra.as))
     let f := rest.comp fm gd top cnt (withFit (fitLoop ks init body B) ks at_ B) (at_ + ks.length) (b + 1) p.1 p.2 sz (n4 + nF ks + nT ks + extra.length)
     let ask : List AReq :=
-      cond fb.reqs.isEmpty [] [⟨n4, [], some (b, rc.at_, ri.ws ++ rw.ws, ri.as ++ ra.as)⟩]
+      cond fb.reqs.isEmpty [] [⟨n4, [], some (b, some rc.at_, ri.ws ++ rw.ws, ri.as ++ ra.as)⟩]
     ⟨decide (tp ≤ at_) && rc.ok && ri.ok && rw.ok && ra.ok && fb.ok &&
         (ransOk bd.nodes fb.reqs && decide (fb.ws.tail.length = nF ks) && (fb.reqs.isEmpty || (top && gd.isEmpty && decide (0 < nF ks + nT ks + cws.length)))) &&
         decide (kinds init = ks) && decide (kinds body.rets = false :: ks) && (!wc || hiBelow B count) && f.ok,
@@ -656,12 +660,12 @@ def Ap.comp (fm : FnTable) :
     let n1 := n + ra.nodes.length
     let p := bindI ks at_ (List.range' n1 (nF ks)) (List.range' (n1 + nF ks) (nT ks)) (ci, ai)
     match fnAt fm g with
-    | some (b, pk, rk, mask) =>
+    | some (b, pk, rk, mask, free) =>
       let f := rest.comp fm gd top cnt (withFit mask ks at_ B) (at_ + ks.length) nb p.1 p.2 sz (n1 + nF ks + nT ks)
-      ⟨decide (tp ≤ at_) && ra.ok && decide (kinds args = pk) && decide (ks = rk) && f.ok,
+      ⟨decide (tp ≤ at_) && ra.ok && decide (kinds args = pk) && decide (ks = rk) && (free || (top && gd.isEmpty)) && f.ok,
         ra.nodes ++ (((List.range' 0 (nF ks)).map (fun j => Kernel.Node.call b ra.ws ra.as (.word j)) ++
           (List.range' 0 (nT ks)).map (fun j => Kernel.Node.call b ra.ws ra.as (.arr j))) ++ f.nodes),
-        f.bodies, f.reqs, f.ws, f.as, f.fit⟩
+        f.bodies, (cond free [] [⟨n1, [], some (b, none, ra.ws, ra.as)⟩]) ++ f.reqs, f.ws, f.as, f.fit⟩
     | none => ⟨false, [], [], [], [], [], []⟩
 
 /-- The functions as bodies of the kernel, each after those of its own
@@ -670,10 +674,10 @@ def fnsComp : List (List Bool × Ap) → FnTable → List Kernel.Body → Bool �
   | [], fm, Bs, ok => (fm, Bs, ok)
   | (pk, body) :: l, fm, Bs, ok =>
     let p := bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) (.nil, .nil)
-    let fb := body.comp fm [] false none .nil pk.length Bs.length p.1 p.2 (nF pk) (nF pk + nT pk)
-    fnsComp l (fm ++ [(Bs.length + fb.bodies.length, pk, kinds body.rets, fb.fit)])
-      (Bs ++ (fb.bodies ++ [⟨prelude (nF pk) (nT pk) ++ fb.nodes, fb.ws, fb.as, [], none⟩]))
-      (ok && fb.ok && fb.reqs.isEmpty)
+    let fb := body.comp fm [] true none .nil pk.length Bs.length p.1 p.2 (nF pk) (nF pk + nT pk)
+    fnsComp l (fm ++ [(Bs.length + fb.bodies.length, pk, kinds body.rets, fb.fit, fb.reqs.isEmpty)])
+      (Bs ++ (fb.bodies ++ [⟨prelude (nF pk) (nT pk) ++ fb.nodes, fb.ws, fb.as, fb.reqs.map AReq.req, none⟩]))
+      (ok && fb.ok && ransOk (prelude (nF pk) (nT pk) ++ fb.nodes) fb.reqs)
 
 /-- The body after its functions, compiled. -/
 def Ap.flat (fns : List (List Bool × Ap)) (p : Ap) : AFlat :=

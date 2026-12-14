@@ -823,7 +823,8 @@ theorem thenF_right {x y : Option (List Nat)} (h : thenF x y = none) : y = none 
 def failA (L : Kernel.Loops) (V : List Nat) (A : List (List Nat)) (q : AReq) : Option (List Nat) :=
   match q.run with
   | none => if nth V q.k = 0 then some q.data else none
-  | some (b, c, i, a) => (L.turned b (nth V c) (Kernel.stOf V A i a)).failure
+  | some (b, none, i, a) => (L.called b (Kernel.stOf V A i a)).failure
+  | some (b, some c, i, a) => (L.turned b (nth V c) (Kernel.stOf V A i a)).failure
 
 /-- The bytes of the first requirement that fails. -/
 def failsA (L : Kernel.Loops) (V : List Nat) (A : List (List Nat)) : List AReq → Option (List Nat)
@@ -894,17 +895,15 @@ theorem firstFailure_rans (L : Kernel.Loops) (g : List Kernel.Node) (V : List Na
       | some x =>
         obtain ⟨b, c, i, a⟩ := x
         have h1 := h.1
-        cases hn : Kernel.nodeAt g k with
+        cases c <;> cases hn : Kernel.nodeAt g k with
         | none => simp [hn] at h1
         | some nd =>
-          cases nd <;> simp only [hn, Bool.and_eq_true, decide_eq_true_eq] at h1 <;> try (exact absurd h1 Bool.false_ne_true)
-          obtain ⟨⟨⟨rfl, rfl⟩, rfl⟩, rfl⟩ := h1
-          show (match (Kernel.nodeAt g k).bind (Kernel.failureAt L V A) with
-            | some d => some d
-            | none => Kernel.firstFailure L g V A (reqs.map AReq.req)) = thenF (L.turned _ _ _).failure _
-          rw [hn, ih]
-          cases hf : (L.turned _ (nth V _) (Kernel.stOf V A _ _)).failure <;>
-            simp [Kernel.failureAt, hf, thenF]
+          cases nd <;> simp only [hn, Bool.and_eq_true, decide_eq_true_eq] at h1 <;> try contradiction
+          first | obtain ⟨⟨⟨rfl,rfl⟩,rfl⟩,rfl⟩ := h1 | obtain ⟨⟨rfl,rfl⟩,rfl⟩ := h1
+          simp only [List.map_cons, AReq.req, Kernel.firstFailure, hn, Option.bind_some,
+            Kernel.failureAt, failsA, failA, ih]
+          unfold thenF
+          split <;> simp_all only
 
 /-- A loop's requirement where its count and what it starts from are
     nodes evaluated before: it fails as that run did. -/
@@ -912,7 +911,7 @@ theorem failsA_ask {L : Kernel.Loops} {V V' : List Nat} {A A' : List (List Nat)}
     {E : Kernel.Ended} (e : Bool) (k : Nat) (reqs : List AReq)
     (hT : L.turned b (nth V c) ⟨i.map (nth V), a.map (Kernel.anth A)⟩ = E) (hc : nth V' c = nth V c)
     (hi : ∀ x, x ∈ i → nth V' x = nth V x) (ha : ∀ x, x ∈ a → Kernel.anth A' x = Kernel.anth A x) :
-    failsA L V' A' (cond e [] [⟨k, [], some (b, c, i, a)⟩] ++ reqs) =
+    failsA L V' A' (cond e [] [⟨k, [], some (b, some c, i, a)⟩] ++ reqs) =
       thenF (cond e none E.failure) (failsA L V' A' reqs) := by
   cases e with
   | true => rfl
@@ -926,14 +925,14 @@ theorem failsA_ask_done {L : Kernel.Loops} {V V' : List Nat} {A A' : List (List 
     {σ : Kernel.St} (e : Bool) (k : Nat) (reqs : List AReq)
     (hT : L.turned b (nth V c) ⟨i.map (nth V), a.map (Kernel.anth A)⟩ = .done σ) (hc : nth V' c = nth V c)
     (hi : ∀ x, x ∈ i → nth V' x = nth V x) (ha : ∀ x, x ∈ a → Kernel.anth A' x = Kernel.anth A x) :
-    failsA L V' A' (cond e [] [⟨k, [], some (b, c, i, a)⟩] ++ reqs) = failsA L V' A' reqs := by
+    failsA L V' A' (cond e [] [⟨k, [], some (b, some c, i, a)⟩] ++ reqs) = failsA L V' A' reqs := by
   rw [failsA_ask e k reqs hT hc hi ha]; cases e <;> rfl
 
 theorem failsA_ask_failed {L : Kernel.Loops} {V V' : List Nat} {A A' : List (List Nat)} {b c : Nat} {i a : List Nat}
     {d : List Nat} (k : Nat) (reqs : List AReq)
     (hT : L.turned b (nth V c) ⟨i.map (nth V), a.map (Kernel.anth A)⟩ = .failed d) (hc : nth V' c = nth V c)
     (hi : ∀ x, x ∈ i → nth V' x = nth V x) (ha : ∀ x, x ∈ a → Kernel.anth A' x = Kernel.anth A x) :
-    failsA L V' A' (cond false [] [⟨k, [], some (b, c, i, a)⟩] ++ reqs) = some d := by
+    failsA L V' A' (cond false [] [⟨k, [], some (b, some c, i, a)⟩] ++ reqs) = some d := by
   rw [failsA_ask false k reqs hT hc hi ha]; rfl
 
 /-! ### The tests around a requirement -/
@@ -1172,7 +1171,7 @@ theorem comp_lens : ∀ (p : Ap) (gd : List (Nat × Bool)) (top : Bool) (cnt : O
       cases hg : fnAt fm g with
       | none => simp only [hg] at h; exact absurd h Bool.false_ne_true
       | some q =>
-        obtain ⟨b, pk, rk, mask⟩ := q
+        obtain ⟨b, pk, rk, mask, free⟩ := q
         simp only [hg, Bool.and_eq_true] at h ⊢
         exact comp_lens rest _ _ _ _ _ _ _ _ _ _ h.2
 
@@ -1265,9 +1264,11 @@ theorem ap_quiet : ∀ (p : Ap) (gd : List (Nat × Bool)) (top : Bool) (cnt : Op
       cases hfn : fnAt fm g with
       | none => simp only [hfn] at h; exact absurd h Bool.false_ne_true
       | some q =>
-        obtain ⟨b, pk, rk, mask⟩ := q
+        obtain ⟨b, pk, rk, mask, free⟩ := q
         simp only [hfn, Bool.and_eq_true, decide_eq_true_eq] at h ⊢
-        rw [evalFrom_append, evalFrom_append]
+        have hf : free = true := by
+          simpa [hne] using h.1.2
+        rw [hf, cond_true, List.nil_append, evalFrom_append, evalFrom_append]
         refine Quiet.on_eq (ap_quiet rest gd top cnt _ _ _ _ _ sz _ _ _ h.2 ?_ hne ?_) ?_
         · simp only [evalFrom_len, hn, List.length_append, List.length_map, List.length_range']
           omega
@@ -1350,16 +1351,18 @@ end
 /-- What is known of the functions: function `g` is body `b` of `Bs`,
     below `nb`, and applied there it gives what `F g` does. -/
 def KnownAt (μ : Nat) (cd : Call) (Bs : List Kernel.Body) (F : AFns) (fm : FnTable) (nb : Nat) : Prop :=
-  ∀ g b pk rk mask, fnAt fm g = some (b, pk, rk, mask) → b < nb ∧ ∀ N, b < N → ∀ (ws : List Nat) (as : List (Array Nat)),
+  ∀ g b pk rk mask free, fnAt fm g = some (b, pk, rk, mask, free) → b < nb ∧ ∀ N, b < N → ∀ (ws : List Nat) (as : List (Array Nat)),
     ws.length = nF pk → as.length = nT pk → (∀ x, x ∈ as → x.size < W) →
-    ∃ s : StK rk, F g rk ws as = .ok s ∧ WordsFit mask (wordsOf rk s) ∧
+    (∃ s : StK rk, F g rk ws as = .ok s ∧ WordsFit mask (wordsOf rk s) ∧
       (Kernel.loopsBelow μ cd Bs N).called b ⟨ws, as.map Array.toList⟩ =
         .done ⟨wordsOf rk s, (arrsOf rk s).map Array.toList⟩ ∧
-      ∀ x, x ∈ arrsOf rk s → x.size < W
+      ∀ x, x ∈ arrsOf rk s → x.size < W) ∨
+    (∃ d, free = false ∧ F g rk ws as = .error d ∧
+      (Kernel.loopsBelow μ cd Bs N).called b ⟨ws, as.map Array.toList⟩ = .failed d)
 
 theorem KnownAt.mono {μ : Nat} {cd : Call} {Bs : List Kernel.Body} {F : AFns} {fm : FnTable} {nb nb' : Nat}
-    (h : KnownAt μ cd Bs F fm nb) (hle : nb ≤ nb') : KnownAt μ cd Bs F fm nb' := fun g b pk rk mask hg =>
-  ⟨Nat.lt_of_lt_of_le (h g b pk rk mask hg).1 hle, (h g b pk rk mask hg).2⟩
+    (h : KnownAt μ cd Bs F fm nb) (hle : nb ≤ nb') : KnownAt μ cd Bs F fm nb' := fun g b pk rk mask free hg =>
+  ⟨Nat.lt_of_lt_of_le (h g b pk rk mask free hg).1 hle, (h g b pk rk mask free hg).2⟩
 
 theorem CntInv.ext {cnt : Option Nat} {tp tp' : Nat} {ctx ctx' : Trie Nat} {r : Nat} (h : CntInv cnt tp ctx r)
     (hx : Ext tp ctx ctx') (hle : tp ≤ tp') : CntInv cnt tp' ctx' r := fun x hx' => by
@@ -1989,6 +1992,17 @@ theorem out_block {V : List Nat} {A : List (List Nat)} (hl : V.length = A.length
 
 end
 
+theorem failsA_call {L : Kernel.Loops} {V V' : List Nat} {A A' : List (List Nat)} {b : Nat} {i a : List Nat}
+    {E : Kernel.Ended} (e : Bool) (k : Nat) (reqs : List AReq)
+    (hT : L.called b ⟨i.map (nth V), a.map (Kernel.anth A)⟩ = E)
+    (hi : ∀ x, x ∈ i → nth V' x = nth V x) (ha : ∀ x, x ∈ a → Kernel.anth A' x = Kernel.anth A x) :
+    failsA L V' A' (cond e [] [⟨k, [], some (b, none, i, a)⟩] ++ reqs) =
+      thenF (cond e none E.failure) (failsA L V' A' reqs) := by
+  cases e
+  · simp only [cond_false, List.cons_append, List.nil_append, failsA, failA, Kernel.stOf,
+      List.map_congr_left hi, List.map_congr_left ha, hT]
+  · rfl
+
 theorem sound_call (g : Nat) (args : List Val) (ks : List Bool) (at_ : Nat) (rest : Ap)
     (ih : Sound μ cd Bs F fm rest) : Sound μ cd Bs F fm (.call g args ks at_ rest) := by
   intro gd top cnt B tp nb ci ai sz N env r V A ctx ac hok hK hB hN hsz hl ht hat hb hc
@@ -1996,15 +2010,31 @@ theorem sound_call (g : Nat) (args : List Val) (ks : List Bool) (at_ : Nat) (res
   cases hg : fnAt fm g with
   | none => rw [hg] at hok; exact absurd hok Bool.false_ne_true
   | some q =>
-    obtain ⟨b, pk, rk, mask⟩ := q
+    obtain ⟨b, pk, rk, mask, free⟩ := q
     simp only [hg, Bool.and_eq_true, decide_eq_true_eq] at hok hB hN ⊢
-    obtain ⟨⟨⟨⟨hle, hra⟩, hkp⟩, hkr⟩, hf⟩ := hok
+    obtain ⟨⟨⟨⟨⟨hle, hra⟩, hkp⟩, hkr⟩, hreq⟩, hf⟩ := hok
     subst hkr
     have ho := vcomp_ok (μ := μ) (cd := cd) (L := (Kernel.loopsBelow μ cd Bs N)) hsz args V A ctx ci ac ai hl ht hat hra
     have hl1 := Kernel.evalFrom_length μ cd (Kernel.loopsBelow μ cd Bs N) env (vcomp args ci ai sz V.length).nodes V A hl
-    obtain ⟨hb', hk⟩ := hK g b pk ks mask hg
-    obtain ⟨s, hF, hfit, hcall, hss⟩ := hk N (by omega) (wds μ cd args ctx r) (ads args ac)
+    obtain ⟨hb', hk⟩ := hK g b pk ks mask free hg
+    have result := hk N (by omega) (wds μ cd args ctx r) (ads args ac)
       ((wds_len ctx r args).trans (congrArg nF hkp)) ((ads_len ac args).trans (congrArg nT hkp)) ho.2.2.2.2
+    let ra := vcomp args ci ai sz V.length
+    let L := Kernel.loopsBelow μ cd Bs N
+    let ev := Kernel.evalFrom μ cd L env ra.nodes V A
+    have eq : L.called b ⟨ra.ws.map (nth ev.1), ra.as.map (Kernel.anth ev.2)⟩ =
+        L.called b ⟨wds μ cd args ctx r, (ads args ac).map Array.toList⟩ := by
+      unfold ra ev
+      rw [ho.1, ho.2.1]
+    rcases result with ⟨s, hF, hfit, hcall, hss⟩ | ⟨d, hne, hF, hcall⟩
+    case inr =>
+      have ht : top = true := (Bool.and_eq_true_iff.mp ((Bool.or_eq_true_iff.mp hreq).resolve_left (by simp [hne]))).1
+      rw [evalFrom_append, hne, failsA_call _ _ _ (eq.trans hcall)
+        (fun x hx => Kernel.evalFrom_prefix μ cd _ env _ _ _ x (ho.2.2.1 x hx))
+        (fun x hx => Kernel.evalFrom_aprefix μ cd _ env _ _ _ x (ho.2.2.2.1 x hx))]
+      refine ⟨ctx, ac, fun _ α K => ?_, fun h => h.elim (by simp [ht]) (fun h0 => by cases h0)⟩
+      show Except.bind (F g ks (wds μ cd args ctx r) (ads args ac)) _ = _
+      rw [hF]; rfl
     have hblk := out_block (μ := μ) (cd := cd) (L := (Kernel.loopsBelow μ cd Bs N)) (env := env) hl1
       (fun o => Kernel.Node.call b (vcomp args ci ai sz V.length).ws (vcomp args ci ai sz V.length).as o) (.done ⟨wordsOf ks s, (arrsOf ks s).map Array.toList⟩)
       (wordsOf ks s) (arrsOf ks s) (nF ks) (nT ks) (wordsOf_len ks s) (arrsOf_len ks s) (fun _ _ => rfl)
@@ -2022,6 +2052,10 @@ theorem sound_call (g : Nat) (args : List Val) (ks : List Bool) (at_ : Nat) (res
       (evalFrom_len _ _ _) hl1 (wordsOf_len ks s) (arrsOf_len ks s)
       (by rw [List.length_map, List.length_range', wordsOf_len])
       (by rw [List.length_map, List.length_range', arrsOf_len]) hss (ht.ev _) (hat.ev hl _) hb hc hle hsz mask (fun _ => hfit) hf hK hB hN
+    rw [failsA_call _ _ _ (eq.trans hcall)
+      (fun x hx => nth_ev_app _ _ _ _ _ x (ho.2.2.1 x hx))
+      (fun x hx => anth_ev_app _ _ _ _ _ x (ho.2.2.2.1 x hx))]
+    simp only [Kernel.Ended.failure, show cond free none (none : Option (List Nat)) = none by cases free <;> rfl, thenF]
     refine ⟨c', a', fun hG α K => Eq.trans ?_ (g1 ((hG.ev _ _).app _) α K), g2⟩
     show Except.bind (F g ks (wds μ cd args ctx r) (ads args ac)) _ = _
     rw [hF]; rfl
@@ -2524,7 +2558,7 @@ end
 
 /-! ### The functions, and the whole kernel -/
 
-theorem fnAt_snoc : ∀ (fm : FnTable) (x : Nat × List Bool × List Bool × List Bool) (g : Nat) (y : Nat × List Bool × List Bool × List Bool),
+theorem fnAt_snoc : ∀ (fm : FnTable) (x : Nat × List Bool × List Bool × List Bool × Bool) (g : Nat) (y : Nat × List Bool × List Bool × List Bool × Bool),
     fnAt (fm ++ [x]) g = some y → (fnAt fm g = some y ∧ g < fm.length) ∨ (g = fm.length ∧ y = x)
   | [], _, 0, _, h => .inr ⟨rfl, (Option.some.inj h).symm⟩
   | [], _, _ + 1, _, h => by cases h
@@ -2560,48 +2594,56 @@ theorem fns_known {μ : Nat} {cd : Call} (All : List Kernel.Body) : ∀ (l : Lis
   | (pk, body) :: l, fm, Bs, ok, F, hok, hpre, hK => by
       simp only [fnsComp] at hok hpre
       have hflag := fns_flag l _ _ _ hok
-      simp only [Bool.and_eq_true, List.isEmpty_iff] at hflag
-      have hpre' : ∀ j Bd, Kernel.bodyAt (Bs ++ ((body.comp fm [] false none .nil pk.length Bs.length (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).1 (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).2 (nF pk) (nF pk + nT pk)).bodies ++ [(⟨prelude (nF pk) (nT pk) ++ (body.comp fm [] false none .nil pk.length Bs.length (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).1 (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).2 (nF pk) (nF pk + nT pk)).nodes, (body.comp fm [] false none .nil pk.length Bs.length (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).1 (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).2 (nF pk) (nF pk + nT pk)).ws, (body.comp fm [] false none .nil pk.length Bs.length (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).1 (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).2 (nF pk) (nF pk + nT pk)).as, [], none⟩ : Kernel.Body)])) j = some Bd → Kernel.bodyAt All j = some Bd :=
+      simp only [Bool.and_eq_true] at hflag
+      let fb := (body.comp fm [] true none .nil pk.length Bs.length (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).1 (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).2 (nF pk) (nF pk + nT pk))
+      have hpre' : ∀ j Bd, Kernel.bodyAt (Bs ++ (fb.bodies ++ [(⟨prelude (nF pk) (nT pk) ++ fb.nodes, fb.ws, fb.as, fb.reqs.map AReq.req, none⟩ : Kernel.Body)])) j = some Bd → Kernel.bodyAt All j = some Bd :=
         fun j Bd h => hpre j Bd (fns_prefix l _ _ _ j Bd h)
-      have hK' : KnownAt μ cd All ((fun (j : Nat) (ks : List Bool) (ws : List Nat) (as : List (Array Nat)) => cond (Nat.beq j fm.length) (body.run μ cd F (bindL pk 0 ws as (.nil, .nil)).1 (bindL pk 0 ws as (.nil, .nil)).2 0 (StK ks) (fun vals c ac => .ok (packV μ cd ks vals c ac 0))) (F j ks ws as)) : AFns) (fm ++ [(Bs.length + (body.comp fm [] false none .nil pk.length Bs.length (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).1 (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).2 (nF pk) (nF pk + nT pk)).bodies.length, pk, kinds body.rets, (body.comp fm [] false none .nil pk.length Bs.length (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).1 (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).2 (nF pk) (nF pk + nT pk)).fit)]) (Bs ++ ((body.comp fm [] false none .nil pk.length Bs.length (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).1 (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).2 (nF pk) (nF pk + nT pk)).bodies ++ [(⟨prelude (nF pk) (nT pk) ++ (body.comp fm [] false none .nil pk.length Bs.length (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).1 (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).2 (nF pk) (nF pk + nT pk)).nodes, (body.comp fm [] false none .nil pk.length Bs.length (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).1 (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).2 (nF pk) (nF pk + nT pk)).ws, (body.comp fm [] false none .nil pk.length Bs.length (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).1 (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).2 (nF pk) (nF pk + nT pk)).as, [], none⟩ : Kernel.Body)])).length := by
-        intro g b0 pk0 rk0 mask hg
+      have hK' : KnownAt μ cd All ((fun (j : Nat) (ks : List Bool) (ws : List Nat) (as : List (Array Nat)) => cond (Nat.beq j fm.length) (body.run μ cd F (bindL pk 0 ws as (.nil, .nil)).1 (bindL pk 0 ws as (.nil, .nil)).2 0 (StK ks) (fun vals c ac => .ok (packV μ cd ks vals c ac 0))) (F j ks ws as)) : AFns) (fm ++ [(Bs.length + fb.bodies.length, pk, kinds body.rets, fb.fit, fb.reqs.isEmpty)]) (Bs ++ (fb.bodies ++ [(⟨prelude (nF pk) (nT pk) ++ fb.nodes, fb.ws, fb.as, fb.reqs.map AReq.req, none⟩ : Kernel.Body)])).length := by
+        intro g b0 pk0 rk0 mask free hg
         cases fnAt_snoc fm _ g _ hg with
         | inl h =>
-          obtain ⟨h1, h2⟩ := hK g b0 pk0 rk0 mask h.1
+          obtain ⟨h1, h2⟩ := hK g b0 pk0 rk0 mask free h.1
           refine ⟨by rw [List.length_append]; omega, fun N hN ws as hw ha hs => ?_⟩
-          obtain ⟨s, e1, e2, e3⟩ := h2 N hN ws as hw ha hs
           have hne : Nat.beq g fm.length = false := by
             cases hq : Nat.beq g fm.length with
             | false => rfl
             | true => exact absurd (Nat.eq_of_beq_eq_true hq) (Nat.ne_of_lt h.2)
-          refine ⟨s, ?_, e2, e3⟩
-          show cond (Nat.beq g fm.length) _ (F g rk0 ws as) = _
-          rw [hne]; exact e1
+          simp only [hne, cond_false]
+          exact h2 N hN ws as hw ha hs
         | inr h =>
           obtain ⟨hgi, hx⟩ := h
           cases hx
           subst hgi
           refine ⟨by simp only [List.length_append, List.length_singleton]; omega, fun N hN ws as hw ha hs => ?_⟩
-          have hbd : Kernel.bodyAt All (Bs.length + (body.comp fm [] false none .nil pk.length Bs.length (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).1 (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).2 (nF pk) (nF pk + nT pk)).bodies.length) = some (⟨prelude (nF pk) (nT pk) ++ (body.comp fm [] false none .nil pk.length Bs.length (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).1 (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).2 (nF pk) (nF pk + nT pk)).nodes, (body.comp fm [] false none .nil pk.length Bs.length (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).1 (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).2 (nF pk) (nF pk + nT pk)).ws, (body.comp fm [] false none .nil pk.length Bs.length (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).1 (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).2 (nF pk) (nF pk + nT pk)).as, [], none⟩ : Kernel.Body) :=
-            hpre' _ _ ((bodyAt_right Bs _ _).trans (bodyAt_right (body.comp fm [] false none .nil pk.length Bs.length (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).1 (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).2 (nF pk) (nF pk + nT pk)).bodies [(⟨prelude (nF pk) (nT pk) ++ (body.comp fm [] false none .nil pk.length Bs.length (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).1 (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).2 (nF pk) (nF pk + nT pk)).nodes, (body.comp fm [] false none .nil pk.length Bs.length (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).1 (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).2 (nF pk) (nF pk + nT pk)).ws, (body.comp fm [] false none .nil pk.length Bs.length (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).1 (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).2 (nF pk) (nF pk + nT pk)).as, [], none⟩ : Kernel.Body)] 0))
+          have hbd : Kernel.bodyAt All (Bs.length + fb.bodies.length) = some (⟨prelude (nF pk) (nT pk) ++ fb.nodes, fb.ws, fb.as, fb.reqs.map AReq.req, none⟩ : Kernel.Body) :=
+            hpre' _ _ ((bodyAt_right Bs _ _).trans (bodyAt_right fb.bodies [(⟨prelude (nF pk) (nT pk) ++ fb.nodes, fb.ws, fb.as, fb.reqs.map AReq.req, none⟩ : Kernel.Body)] 0))
           obtain ⟨c', a', xs, hxs, h1, houts, _, _⟩ := frame_ok (μ := μ) (cd := cd) (Bs := All) (F := F) (fm := fm) body
-            (ap_sound body) pk 0 0 none false .nil Bs.length (Bs.length + (body.comp fm [] false none .nil pk.length Bs.length (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).1 (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).2 (nF pk) (nF pk + nT pk)).bodies.length)
+            (ap_sound body) pk 0 0 none true .nil Bs.length (Bs.length + fb.bodies.length)
             (Kernel.callEnv ⟨ws, as.map Array.toList⟩) 0 ws as [] [] hw ha rfl rfl hs
             (fun _ h => absurd h List.not_mem_nil) (fun j _ => by rw [List.append_nil]; rfl)
             (Kernel.nth_past ws (nF pk) (by omega)) (fun j => by rw [List.map_nil, List.append_nil]; rfl)
             hflag.1.2 hK (fun j Bd h => hpre' _ Bd (by rw [bodyAt_right]; exact bodyAt_left _ _ j Bd h))
             (Nat.le_refl _) (Inv.nil _ _) (fun x hx => by cases hx)
-          -- a function asks nothing
-          have hxs : xs = none := hxs.trans (congrArg (failsA _ _ _) hflag.2)
-          subst hxs
+          have failure := (firstFailure_rans _ _ _ _ _ hflag.2).trans hxs.symm
+          cases xs
+          case some d =>
+            refine .inr ⟨d, failsA_some hxs.symm, ?_, ?_⟩
+            · simp only [Nat.beq_refl, cond_true]
+              exact h1 _ _
+            · rw [called_at μ cd hbd N hN]
+              simp only [Kernel.applied, Kernel.eval]
+              erw [failure]
+          apply Or.inl
           obtain ⟨fit, houts⟩ := houts rfl
           have hp := packV_parts (μ := μ) (cd := cd) c' a' 0 body.rets
           refine ⟨packV μ cd (kinds body.rets) body.rets c' a' 0, ?_, by rw [hp.1]; exact fit, ?_,
             fun x hx => houts.2.2.2.2 x (by rw [hp.2] at hx; exact hx)⟩
           · show cond (Nat.beq fm.length fm.length) _ _ = _
             rw [Nat.beq_refl]; exact h1 _ _
-          · rw [called_at μ cd hbd N hN, hp.1, hp.2, ← houts.1, ← houts.2.1]; rfl
-      have ih := fns_known All l (fm ++ [(Bs.length + (body.comp fm [] false none .nil pk.length Bs.length (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).1 (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).2 (nF pk) (nF pk + nT pk)).bodies.length, pk, kinds body.rets, (body.comp fm [] false none .nil pk.length Bs.length (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).1 (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).2 (nF pk) (nF pk + nT pk)).fit)]) (Bs ++ ((body.comp fm [] false none .nil pk.length Bs.length (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).1 (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).2 (nF pk) (nF pk + nT pk)).bodies ++ [(⟨prelude (nF pk) (nT pk) ++ (body.comp fm [] false none .nil pk.length Bs.length (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).1 (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).2 (nF pk) (nF pk + nT pk)).nodes, (body.comp fm [] false none .nil pk.length Bs.length (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).1 (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).2 (nF pk) (nF pk + nT pk)).ws, (body.comp fm [] false none .nil pk.length Bs.length (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).1 (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).2 (nF pk) (nF pk + nT pk)).as, [], none⟩ : Kernel.Body)])) (ok && (body.comp fm [] false none .nil pk.length Bs.length (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).1 (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).2 (nF pk) (nF pk + nT pk)).ok && (body.comp fm [] false none .nil pk.length Bs.length (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).1 (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).2 (nF pk) (nF pk + nT pk)).reqs.isEmpty) ((fun (j : Nat) (ks : List Bool) (ws : List Nat) (as : List (Array Nat)) => cond (Nat.beq j fm.length) (body.run μ cd F (bindL pk 0 ws as (.nil, .nil)).1 (bindL pk 0 ws as (.nil, .nil)).2 0 (StK ks) (fun vals c ac => .ok (packV μ cd ks vals c ac 0))) (F j ks ws as)) : AFns) hok hpre hK'
+          · rw [called_at μ cd hbd N hN, hp.1, hp.2, ← houts.1, ← houts.2.1]
+            simp only [Kernel.applied, Kernel.eval]
+            erw [failure]; rfl
+      have ih := fns_known All l (fm ++ [(Bs.length + fb.bodies.length, pk, kinds body.rets, fb.fit, fb.reqs.isEmpty)]) (Bs ++ (fb.bodies ++ [(⟨prelude (nF pk) (nT pk) ++ fb.nodes, fb.ws, fb.as, fb.reqs.map AReq.req, none⟩ : Kernel.Body)])) (ok && fb.ok && ransOk (prelude (nF pk) (nT pk) ++ fb.nodes) fb.reqs) ((fun (j : Nat) (ks : List Bool) (ws : List Nat) (as : List (Array Nat)) => cond (Nat.beq j fm.length) (body.run μ cd F (bindL pk 0 ws as (.nil, .nil)).1 (bindL pk 0 ws as (.nil, .nil)).2 0 (StK ks) (fun vals c ac => .ok (packV μ cd ks vals c ac 0))) (F j ks ws as)) : AFns) hok hpre hK'
       rw [List.length_append, List.length_singleton] at ih
       exact ih
 
@@ -2626,7 +2668,7 @@ theorem arr_plain (μ : Nat) (cd : Call) (fns : List (List Bool × Ap)) (p : Ap)
   simp only [Bool.and_eq_true, List.isEmpty_iff] at h
   obtain ⟨⟨⟨hfns, hok⟩, has⟩, hrans⟩ := h
   have hK := fns_known (μ := μ) (cd := cd) ((fnsComp fns [] [] true).2.1 ++ (p.flat fns).bodies) fns [] [] true noAFns hfns
-    (fun j Bd hj => bodyAt_left _ _ j Bd hj) (fun g b pk rk mask hg => by cases hg)
+    (fun j Bd hj => bodyAt_left _ _ j Bd hj) (fun g b pk rk mask free hg => by cases hg)
   obtain ⟨c', a', h1, h2⟩ := ap_sound (μ := μ) (cd := cd) (Bs := ((fnsComp fns [] [] true).2.1 ++ (p.flat fns).bodies)) (F := afnsOf μ cd fns 0 noAFns)
     (fm := (fnsComp fns [] [] true).1) p [] true none .nil 0 (fnsComp fns [] [] true).2.1.length .nil .nil 0 ((fnsComp fns [] [] true).2.1 ++ (p.flat fns).bodies).length Kernel.noEnv 0 [] [] .nil .nil
     hok hK (fun j Bd hj => by rw [bodyAt_right]; exact hj) (by rw [List.length_append]; exact Nat.le_refl _)

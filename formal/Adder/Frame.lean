@@ -949,4 +949,71 @@ theorem loop_in [Modulus μ] {cd : Call} {Lb : Loops} {body : List Node} {c : Ct
         exact loop_in hc hQ hfork hw hbody hstep r _ m'' (step_transfer hc hstep hm'') k
       · simp [wloopEnv_apply] at hz
 
+/-- A loop may stop before the counter reaches zero. As with loop_in,
+    only writes on paths returning to the caller must be kept in R. -/
+theorem loop_leaves_in [Modulus μ] {cd : Call} {body : List Node} {c : Ctx} (hc : CtxOk body c)
+    {R : Region} {Q : Machine → Prop} (hQ : BackIn cd c.code R Q) {X : List Nat → Prop}
+    {next : List Nat} {reqs : List (Nat × List Nat)} {stop : Option Nat} {size nF : Nat}
+    {head taken exit back : CState} {wF : List Nat}
+    (hsize : next.length = size)
+    (hfork : forkOk μ c nF head size taken exit wF = true) (hw : writesIn R [] head taken = true)
+    (hbody : ∀ (r : Nat) (σ : List Nat) (m : Machine),
+      StateOk μ cd Lb (wloopEnv size σ (r + 1)) body taken m →
+      (∀ m', Held μ cd Lb (wloopEnv size σ (r + 1)) body reqs →
+        Stops μ cd Lb (wloopEnv size σ (r + 1)) body stop false →
+        StateOk μ cd Lb (wloopEnv size σ (r + 1)) body back m' → Q m') →
+      (∀ m', Held μ cd Lb (wloopEnv size σ (r + 1)) body reqs →
+        Stops μ cd Lb (wloopEnv size σ (r + 1)) body stop true →
+        StateOk μ cd Lb (wloopEnv size (wturn μ cd Lb body next size (r + 1) σ) r) body exit m' → Q m') →
+      (∀ data, FailsAt μ cd Lb (wloopEnv size σ (r + 1)) body reqs data → X data) → Q m)
+    (hstep : stepOk c next size head back = true) :
+    ∀ (r : Nat) (σ : List Nat) (m : Machine),
+      StateOk μ cd Lb (wloopEnv size σ r) body head m →
+      (∀ σ' r' m', turns μ cd Lb (.ends body next reqs stop) r ⟨σ, []⟩ = .done ⟨σ', []⟩ →
+        StateOk μ cd Lb (wloopEnv size σ' r') body exit m' → Q m') →
+      (∀ data, turns μ cd Lb (.ends body next reqs stop) r ⟨σ, []⟩ = .failed data → X data) →
+      Q m
+  | 0, σ, m, hm, k, _ => by
+      refine fork_in hc hQ hfork hw hm (fun hne => ?_) (fun _ m' hm' => k σ 0 m' rfl hm')
+      simp [wloopEnv_apply] at hne
+  | r + 1, σ, m, hm, k, kf => by
+      subst hsize
+      refine fork_in hc hQ hfork hw hm (fun _ m' hm' => ?_) (fun hz' => ?_)
+      · refine hbody r σ m' hm' (fun m'' hh hs hm'' => ?_) (fun m'' hh hs hm'' => ?_) (fun data hf => ?_)
+        · have ht := turns_go μ cd Lb _ r _ _ (turn_goes hh hs)
+          exact loop_leaves_in hc hQ rfl hfork hw hbody hstep r _ m'' (step_transfer hc hstep hm'')
+            (fun σ' r' m' hd => k σ' r' m' (by rw [ht]; exact hd)) (fun data hd => kf data (by rw [ht]; exact hd))
+        · exact k _ r m'' (turns_stop μ cd Lb _ r _ _ (turn_stops hh hs)) hm''
+        · exact kf data (turns_fail μ cd Lb _ r _ data (turn_fails hf))
+      · simp [wloopEnv_apply] at hz'
+
+theorem turnJump_in [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx}
+    (hc : CtxOk g c) {R : Region} {Q : Machine → Prop} (hQ : BackIn cd c.code R Q)
+    {n z : Nat} {a t f : CState} {w : List Nat}
+    (h : turnJumpOk μ c n a z t f w = true) (ht : writesIn R [] a t = true) (hf : writesIn R [] a f = true)
+    {m : Machine} (hm : StateOk μ cd L env g a m)
+    (kT : Chosen (den μ cd L env g z) true → ∀ m', StateOk μ cd L env g t m' → Q m')
+    (kF : Chosen (den μ cd L env g z) false → ∀ m', StateOk μ cd L env g f m' → Q m') : Q m := by
+  unfold turnJumpOk at h
+  split at h <;> try contradiction
+  rename_i s hr
+  replace h := of_decide_eq_true h
+  unfold turnJump at h
+  split at h <;> try contradiction
+  rename_i x hx
+  split at h
+  · rename_i u v he
+    cases h
+    exact forkVal_in hc hQ (n := n) (w := w) (x := x) (taken := f) (fall := t)
+      (by simp [forkValOk,hr,he]) hf hm
+      (fun e => kF (zeroOf_chosen hc hx e)) (fun e => kT (zeroOf_chosen hc hx e))
+  cases hy : zeroOf c x with
+  | none => simp [hy] at h
+  | some y =>
+    simp only [hy,Option.bind_some] at h
+    exact forkVal_in hc hQ (n := n) (w := w) (x := y) (taken := t) (fall := f)
+      (by simp [forkValOk,hr,h]) ht hm
+      (fun e => kT (zeroOf_chosen hc hx (zeroOf_chosen hc hy e)))
+      (fun e => kF (zeroOf_chosen hc hx (zeroOf_chosen hc hy e)))
+
 end Adder.Kernel

@@ -8,7 +8,7 @@ use ruint::aliases::U256;
 use FNode::*;
 mod word;
 mod expand;
-pub use expand::expand;
+pub use expand::{expand, expand_selected};
 
 fn literal(g: &FGraph, i: u32) -> Option<U256> {
     if let Num(n) = g.nodes[i as usize] { Some(n) } else { None }
@@ -560,7 +560,7 @@ pub fn unroll_fixed(p: &mut Parsed, cascade: bool) -> Option<(u32, String)> {
 /// Avoid pre-sharing across large trees of choices or across functions:
 /// the as-written alternative is important to their stack layout.
 pub fn eligible(p: &Parsed) -> bool {
-    let arrays = p.graph.has_arrays() || p.bodies.iter().any(|b| b.graph.has_arrays());
+    let arrays = p.graph.needs_regions(&p.bodies);
     std::iter::once(&p.graph).chain(p.bodies.iter().map(|b| &b.graph)).all(|g| {
         !g.nodes.iter().any(|n| matches!(n, Input(_) | Const(_) | Add(..) | Mul(..) | Neg(_) |
             OfWord(_) | Var(_) | Loop(..) | Shr(..) | WShl(..))) &&

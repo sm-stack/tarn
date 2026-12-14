@@ -687,12 +687,10 @@ private def recordFields? (t : Expr) : MetaM (Option (Name × Array Expr)) := do
     ty := ty.bindingBody!
   return some (ctor, fields)
 
--- A shared frame cannot transfer an exception or take a record argument.
--- Keep such calls in the caller, including wrappers around throwing helpers.
+-- A for-step transfers control to its surrounding loop.
 private def inlineHelper (env : Environment) (c : Name) : Bool := Id.run do
   let some (.defnInfo f) := env.find? c | return false
-  return f.type.getUsedConstants.any (recordType env) || f.type.getUsedConstants.contains ``ForInStep ||
-    raises env f.value
+  return f.type.getUsedConstants.contains ``ForInStep
 
 /-- The kinds of what a function that keeps arrays passes on: a number,
     an array of numbers, or a tuple of them. -/
@@ -883,6 +881,70 @@ private def wordChoice? (e : Expr) : Option Expr := do
           return mkApp4 (mkConst ``choosePair) flag (x.getArg! 0) a b
   return mkApp3 (mkConst ``chooseFlag) flag x y
 
+register_option adder.closedFrames : Bool := {
+  defValue := false
+  descr := "Order closed array frames first for satellites and check each source equation separately"
+}
+
+register_option adder.projectArrays : Bool := {
+  defValue := false
+  descr := "Expose a word-only satellite cut for independent reads and length-preserving stores"
+}
+
+/-- Factor a straight-line transform into a gather, a closed word frame
+    and a scatter. All reads must access the incoming versions and their
+    indices must depend only on parameters. Keeping the actual updates in
+    the caller preserves out-of-range and alias semantics. The resulting
+    pair of Ap bodies is checked against the original helper by the same
+    source equation as an unfactored frame. -/
+private def projectArrays (f : Nat) (pk : Array Bool) (items : Array Item) (outs : Array Expr) :
+    MetaM (Option (Array Bool × Array Bool × Expr × Expr)) := do
+  if (pk.filter id).size < 2 then return none
+  let word (j : Nat) := mkApp (mkConst ``E.var) (mkRawNatLit j)
+  let mut reads := #[]
+  let mut inputs := (Array.range pk.size).filter (!pk[·]!)
+  let mut words := #[]
+  let mut stores := #[]
+  let mut data := #[]
+  for h : i in [:items.size] do
+    let d := pk.size+i
+    match items[i] with
+    | .wop op =>
+      unless op.isAppOf ``WOp.aget || op.isAppOf ``WOp.alen do return none
+      if (op.find? fun x => (var? x).any (· ≥ pk.size) || (varNo? x).any (· ≥ pk.size)).isSome then
+        return none
+      reads := reads.push (d,op)
+      inputs := inputs.push d
+    | .bind e => words := words.push (d,e)
+    | .aop op =>
+      unless op.isAppOf ``AOp.aset do return none
+      let some a := varNo? (op.getArg! 0) | return none
+      stores := stores.push (d,a,op.getArg! 1,op.appArg!)
+      data := data ++ #[op.getArg! 1,op.appArg!]
+    | _ => return none
+  for v in outs do
+    if v.isAppOf ``Val.w then data := data.push v.appArg!
+  let payload := data.toList.eraseDups.toArray
+  if payload.isEmpty || payload.size > 16 || inputs.isEmpty || inputs.size > 15 then return none
+  let order := inputs ++ words.map Prod.fst
+  let remap := renumberFrame (order.idxOf ·)
+  let remote ← assembleAp (words.map fun (_,e) => .bind (remap e)) inputs.size
+    (← apRet (payload.map fun e => valW (remap e)))
+  let mut before : Array Item := reads.map fun (_,op) => .wop op
+  let atCall := pk.size + reads.size
+  let results := Array.replicate payload.size false
+  let args := inputs.map fun k => valW (word (if k < pk.size then k else pk.size + (reads.map Prod.fst).idxOf k))
+  before := before.push (.acall f args results atCall)
+  let result (e : Expr) := word (atCall + payload.idxOf e)
+  let dst (k : Nat) := varNo (if k < pk.size then k else atCall + payload.size + (stores.map Prod.fst).idxOf k)
+  for (_,a,i,v) in stores do
+    before := before.push (.aop (mkApp3 (mkConst ``AOp.aset) (dst a) (result i) (result v)))
+  let returns ← outs.mapM fun v => do
+    if v.isAppOf ``Val.w then return valW (result v.appArg!)
+    return valA (dst (varNo? v.appArg!).get!)
+  let wrapper ← assembleAp before pk.size (← apRet returns)
+  return some (Array.replicate inputs.size false, results, remote, wrapper)
+
 mutual
 
 /-- What `e` is, once nothing more can be done at its head: a term that is
@@ -1000,6 +1062,9 @@ partial def head (env : Array Expr) (e : Expr) : ReadM Expr := do
             let c := mkApp2 (mkConst ``weq) a b
             return mkApp3 (mkConst ``choose) c (args[3]!.instantiateRev env) (args[4]!.instantiateRev env)
           let p := args[1]!.instantiateRev env
+          if p.isAppOfArity ``Eq 3 && (p.getArg! 0).isConstOf ``Bool &&
+              p.appArg!.isConstOf ``Bool.true && (p.getArg! 1).isMVar then
+            return mkApp3 (mkConst ``choose) (p.getArg! 1) (args[3]!.instantiateRev env) (args[4]!.instantiateRev env)
           if p.isAppOfArity ``Ne 3 && (← whnf (p.getArg! 0)).isConstOf ``Nat then
             let c := mkApp2 (mkConst ``weq) (p.getArg! 1) p.appArg!
             return mkApp3 (mkConst ``choose) c (args[4]!.instantiateRev env) (args[3]!.instantiateRev env)
@@ -1017,7 +1082,10 @@ partial def head (env : Array Expr) (e : Expr) : ReadM Expr := do
       let args := args.map (·.instantiateRev env)
       if args.all (!·.hasExprMVar) then return mkAppN fn args
       -- A function kept as one, of a function that keeps arrays: a call.
-      let shared := plainFn.hasTag (← getEnv) name && !inlineHelper (← getEnv) name && !(expandAt (← getOptions) name (some (← get).level) (← get).caller)
+      let localEnv ← getEnv
+      let guarded := (← get).side && ((← getEnv).find? name).any fun info =>
+        (info.value?).any (raises localEnv ·)
+      let shared := !guarded && plainFn.hasTag (← getEnv) name && !inlineHelper (← getEnv) name && !(expandAt (← getOptions) name (some (← get).level) (← get).caller)
       inCall name do
         if (← get).arr && shared then
           if let some v ← acall name us args then return v
@@ -1278,7 +1346,7 @@ partial def mayIf (env : Array Expr) (args : Array Expr) : ReadM Expr := do
     return ← require true data args[3]!
   -- One side ends and the other goes on: the rest is read as that side's.
   let (ia, ra, ka, oa, ta, ib, rb, kb, ob, tb, sb) ←
-    if ra.isNone && rb.isNone && ka.map Expr.getAppFn != kb.map Expr.getAppFn then do
+    if ka.map Expr.getAppFn != kb.map Expr.getAppFn then do
       let after ← get
       set { before with atoms := after.atoms, aatoms := after.aatoms, later := after.later, names := after.names,
                         depth := d + 1 }
@@ -1302,8 +1370,6 @@ partial def mayIf (env : Array Expr) (args : Array Expr) : ReadM Expr := do
     match raised with
     | some data => assembleDp (items.push (.throwIf never data)) zeros
     | none => assembleDp items outs.toList
-  if ra.isSome && rb.isSome then
-    refuse (mkAppN (mkConst ``_root_.ite [1]) (args.map (·.instantiateRev env))) "both sides raise after bindings"
   unless ra.isSome || rb.isSome || oa.size == ob.size do
     throwError "the reader cannot read an `if` of a `do` function: one side gives {oa.size} numbers {""
       }to what follows and the other {ob.size}"
@@ -1313,6 +1379,11 @@ partial def mayIf (env : Array Expr) (args : Array Expr) : ReadM Expr := do
   let mut chosen := #[]
   for j in [:m] do chosen := chosen.push (← newAtom (mkApp (mkConst ``E.var) (mkRawNatLit (db + j))) false)
   modify fun s => { s with items := s.items.push (.join cnd a b m), depth := db + m }
+  if let (some data, some _) := (ra, rb) then
+    -- Both paths have already failed. Tell the enclosing side that no
+    -- result shape is available here.
+    return mkApp3 (mkConst ``Except.error [0,0]) (mkApp (mkConst ``List [0]) (mkConst ``Nat)) result
+      (← mkListLit (mkConst ``Nat) (data.map mkRawNatLit))
   match ka.orElse fun _ => kb with
   | some call =>
     -- The rest, once: each number a side gave is the one chosen.
@@ -1426,6 +1497,9 @@ partial def arm (env : Array Expr) (name : Name) (us : List Level) (info : Match
     let no := branch (mkApp (mkConst ``Option.none [0]) (x.getArg! 0))
     let yes := branch (mkApp2 (mkConst ``Option.some [0]) (x.getArg! 0) x.appArg!)
     let p := mkApp3 (mkConst ``Eq [1]) (mkConst ``Nat) (x.getArg! 1) (mkRawNatLit 0)
+    if (← whnf (← inferType no)).isConstOf ``Nat then
+      let c := mkApp2 (mkConst ``weq) (x.getArg! 1) (mkRawNatLit 0)
+      return mkApp3 (mkConst ``choose) c no yes
     return ← mayIf #[] #[← inferType no, p, mkConst ``True.intro, no, yes]
   let matcher ← instantiateValueLevelParams (← getConstInfo name) us
   let partly := mkAppN matcher front
@@ -1923,22 +1997,18 @@ partial def ajoin (result cnd : Expr) (sa sb : Nat) (ia : Array Item) (ra : Opti
     let x ← if result.isAppOf ``List then mkListLit (mkConst ``Nat) chosen.toList else stateValue result chosen
     return mkApp3 (mkConst ``Except.ok [0, 0]) (mkApp (mkConst ``List [0]) (mkConst ``Nat)) result x
 
-/-- A call of the function `name`, kept as a function, in a function that
-    keeps arrays: its parameters are numbers, arrays of numbers and the
-    call, and it returns `May` of a number, an array or a tuple of them.
-    Its body is read once, as a body of its own, and does not raise. -/
+/-- Flatten the parameters and results of a shared helper in the array
+    kernel. Read each body once per frame shape, including its checks. -/
 partial def acall (name : Name) (us : List Level) (args : Array Expr) : ReadM (Option Expr) := do
   let fail {α : Type} (why : String) : ReadM α :=
     throwError "the reader cannot read a call of {name}, a function kept as one (`plain_fn`): {why}"
   let .defnInfo info ← getConstInfo name | fail "it is no definition"
   let (takes, result) ← forallTelescope info.type fun xs result => do
-    let mut takes : Array (Option Bool) := #[]
+    let mut takes : Array (Option Expr) := #[]
     for x in xs do
       let type ← whnf (← inferType x)
       if type.isConstOf ``Call then takes := takes.push none
-      else if type.isConstOf ``Nat then takes := takes.push (some false)
-      else if isArr type then takes := takes.push (some true)
-      else fail "its parameters are numbers, arrays of numbers, or the call"
+      else takes := takes.push (some type)
     return (takes, ← whnf result)
   let may := result.isAppOfArity ``Except 2
   let resultType ← if may then whnf result.appArg! else pure result
@@ -1951,26 +2021,19 @@ partial def acall (name : Name) (us : List Level) (args : Array Expr) : ReadM (O
   for i in [:takes.size] do
     match takes[i]! with
     | none => unless some args[i]! == (← get).call do fail "it is given a call that is not the one the function is given"
-    | some true =>
-      let a ← arrNo #[] args[i]!
-      handed := handed.push ((varNo? a).getD 0)
-      given := given.push (valA a)
-    | some false => given := given.push (valW (← nat #[] args[i]!).1)
+    | some type =>
+      let fields ← vals type #[] args[i]!
+      for v in fields do
+        if v.isAppOf ``Val.a then handed := handed.push ((varNo? v.appArg!).getD 0)
+      given := given ++ fields
   -- An array that stands and is not given goes through the function all
   -- the same, and comes back as it was: the code keeps what it knows of
   -- a region through a call only so.
   let live := (← get).live
-  let scalar := !takes.contains (some true) && !rks.contains true
   let omitArrays := adder.scalarFrames.get (← getOptions) || (← get).side || live.any (· ≥ acarriedFrom)
-  let through := if scalar && omitArrays then #[] else live.filter (!handed.contains ·)
-  unless through.isEmpty do
-    if (← get).side then
-      fail "it is called in a side of an `if` while the function keeps an array it is not given. Call it before the `if`"
-    if through.any (· ≥ acarriedFrom) then
-      fail <| "it is called in a turn of a `for` that takes an array from outside which the function is not given. " ++
-        "Call it outside the loop, or make the array part of what the loop changes"
+  let through := if omitArrays then #[] else live.filter (!handed.contains ·)
   given := given ++ through.map fun j => valA (varNo j)
-  let pks := takes.filterMap id ++ Array.replicate through.size true
+  let pks := (← (takes.filterMap id).mapM (fun t => do kindsOf t)).flatten ++ Array.replicate through.size true
   let own := rks
   let rks := rks ++ Array.replicate through.size true
   let f ← match (← get).afns.findIdx? (fun fn => fn.1 == name && fn.2.1.size == pks.size) with
@@ -1984,12 +2047,12 @@ partial def acall (name : Name) (us : List Level) (args : Array Expr) : ReadM (O
       for i in [:takes.size] do
         match takes[i]! with
         | none => params := params.push args[i]!
-        | some true =>
-          params := params.push (← newArr j)
-          j := j + 1
-        | some false =>
-          params := params.push (← newAtom (mkApp (mkConst ``E.var) (mkRawNatLit j)) false)
-          j := j + 1
+        | some type =>
+          let mut fields := #[]
+          for array in ← kindsOf type do
+            fields := fields.push (← if array then newArr j else newAtom (mkApp (mkConst ``E.var) (mkRawNatLit j)) false)
+            j := j + 1
+          params := params.push (← stateValue type fields)
       let mut more := #[]
       for _ in [:through.size] do
         more := more.push (← newArr j)
@@ -2000,13 +2063,17 @@ partial def acall (name : Name) (us : List Level) (args : Array Expr) : ReadM (O
       let mut outs ← vals resultType #[] (if may then v.appArg! else v)
       for a in more do outs := outs.push (valA (← arrNo #[] a))
       let inner ← get
-      for item in inner.items do
-        if item matches .throwIf .. then fail "it raises: a requirement is the function's that calls it"
-      let body ← assembleAp inner.items pks.size (← apRet outs)
+      let cut ← if adder.projectArrays.get (← getOptions) && !adder.closedFrames.get (← getOptions) then
+          projectArrays inner.afns.size pks inner.items outs
+        else pure none
+      let (fs,body) ← match cut with
+        | some (inputs,results,remote,wrapper) =>
+          pure (inner.afns.push (name ++ `payload, inputs, results, remote), wrapper)
+        | none => pure (inner.afns, ← assembleAp inner.items pks.size (← apRet outs))
       set { outer with atoms := inner.atoms, aatoms := outer.aatoms.fold (fun all m v => all.insert m v) inner.aatoms,
                        later := inner.later, natural := inner.natural,
-                       names := inner.names, afns := inner.afns.push (name, pks, rks, body) }
-      pure inner.afns.size
+                       names := inner.names, afns := fs.push (name, pks, rks, body) }
+      pure fs.size
   let d := (← get).depth
   modify fun s => { s with items := s.items.push (.acall f given rks d), depth := d + rks.size,
                            live := s.live.filter fun j => !handed.contains j && !through.contains j }
@@ -2466,11 +2533,6 @@ private partial def thin (p : Expr) (after : List Expr := []) : MetaM Expr := do
   let cs ← mkListLit (mkConst ``Nat) (keep.map (ca[·]!)).toList
   return mkAppN q.getAppFn ((a.set! 5 cs).set! 6 (renumberFrame to inner))
 
-register_option adder.closedFrames : Bool := {
-  defValue := false
-  descr := "Order closed array frames first for satellites and check each source equation separately"
-}
-
 /-- Keep calldata-independent functions ahead of functions which inspect
     the transaction. A non-leaf satellite requires a closed prefix. Both
     groups retain the dependency order established by the reader. -/
@@ -2785,7 +2847,7 @@ def inlineLink (rhs primary : Expr) : MetaM Expr := do
     let some (.defnInfo info) := env.find? c | continue
     if hasSmartUnfoldingDecl env c then continue
     if adder.scalarFrames.get (← getOptions) && plainFn.hasTag env c &&
-        !inlineHelper env c && !expandAt (← getOptions) c (some 0) then continue
+        !inlineHelper env c && !raises env info.value && !expandAt (← getOptions) c (some 0) then continue
     inline := inline.insert c
     todo := todo ++ info.value.getUsedConstants
   let ctx ← Simp.mkContext (config := {implicitDefEqProofs := false, maxSteps := 500000}) (simpTheorems := #[rules])
@@ -2958,6 +3020,32 @@ private def cutLink (ty pf : Expr) : MetaM Expr := do
   if let some e ← liftM (addWithin (.thmDecl {name,levelParams := [],type := ← mkForallFVars xs ty,value := ← mkLambdaFVars xs pf})) then throw e
   return mkAppN (mkConst name) xs
 
+theorem frameChoice {α β : Type} (p : Prop) [Decidable p] (a b : May α) (k : α → May β) :
+    Except.bind (if p then a else b) k = if p then Except.bind a k else Except.bind b k := by
+  split <;> rfl
+
+-- The source simplifier distributes a bind over a throwing helper's
+-- tests. Mirror that distribution on the interpreter side, preserving
+-- the callee's result encoding in the success continuation.
+private partial def linkTests (lhs src : Expr) : MetaM Expr := do
+  if !src.isAppOfArity ``_root_.ite 5 || (← isDefEq lhs src) then return ← mkEqRefl src
+  let view (x : Expr) := withCanUnfoldPred (fun _ c => pure (![ ``Except.bind, ``_root_.ite, ``loopExc ].contains c.name)) (whnf x)
+  let b ← view lhs
+  if b.isAppOf ``Except.bind then
+    let t ← view b.appFn!.appArg!
+    if t.isAppOfArity ``_root_.ite 5 then
+      let h := mkAppN (mkConst ``frameChoice) #[b.getArg! 1,b.getArg! 2,t.getArg! 1,t.getArg! 2,
+        t.getArg! 3,t.appArg!,b.appArg!]
+      return ← mkEqTrans h (← linkTests (← inferType h).appArg! src)
+    if t.isAppOf ``Except.ok then return ← linkTests (mkApp b.appArg! t.appArg!) src
+  if b.isAppOfArity ``_root_.ite 5 then
+    let yes ← linkTests (b.getArg! 3) (src.getArg! 3)
+    let no ← linkTests b.appArg! src.appArg!
+    return mkAppN (mkConst ``sameChoice) #[b.getArg! 0,b.getArg! 1,src.getArg! 1,
+      b.getArg! 2,src.getArg! 2,b.getArg! 3,b.appArg!,src.getArg! 3,src.appArg!,
+      ← mkEqRefl (src.getArg! 1),yes,no]
+  mkEqRefl src
+
 mutual
 
 /-- Check a single turn, by cases on the Boolean fields of the source
@@ -2997,7 +3085,7 @@ partial def linkTurn (goal : MVarId) (fields : List Expr) (cont : Bool := false)
 partial def linkPure (lhs src : Expr) : MetaM Expr := do
   let view (x : Expr) := withCanUnfoldPred (fun _ c => pure (c.name != ``Except.bind && c.name != ``_root_.ite &&
     c.name != ``loopExc)) (whnf x)
-  if !containsLoop src then return ← mkEqRefl src
+  if !containsLoop src then return ← linkTests lhs src
   unless src.isAppOf ``Bind.bind || src.isAppOf ``_root_.ite || src.isAppOf ``encStep || src.isAppOf ``encTurn do
     let v ← withCanUnfoldPred (fun _ c => pure (![ ``Bind.bind, ``_root_.ite, ``loopExc, ``loopId, ``Pure.pure, ``Except.ok ].contains c.name)) (whnf src)
     if v != src then return ← linkPure lhs v
@@ -3580,7 +3668,11 @@ def linkId (lhs rhs : Expr) : MetaM Expr := do
   let proof ← inlineLink rhs (mkRawNatLit 0)
   let proof ← cutLink (← inferType proof) proof
   let some (_, src, _) := (← inferType proof).eq? | return proof
-  unless src.getUsedConstants.contains ``loopId || src.getUsedConstants.contains ``Option ||
+  let hasTests ← if (lhs.getArg! 2).isAppOfArity ``afnsOf 5 then do
+      let fs ← whnf ((lhs.getArg! 2).getArg! 2)
+      pure (fs.isAppOf ``List.cons && src.isAppOf ``_root_.ite)
+    else pure false
+  unless hasTests || src.getUsedConstants.contains ``loopId || src.getUsedConstants.contains ``Option ||
       (src.getUsedConstants.contains ``loopExc && src.getUsedConstants.any (recordType (← getEnv))) do return proof
   let x := mkAppN lhs.getAppFn (lhs.getAppArgs.set! 3 (← whnf (lhs.getArg! 3)))
   let pr ← abstractFrames x src
@@ -3905,6 +3997,13 @@ partial def keepsArrays (name : Name) : CoreM Bool := do
   let rec go (c : Name) (met : Array Name) : Bool × Array Name := Id.run do
     let some (.defnInfo info) := env.find? c | return (false, met)
     let mut met := met
+    if plainFn.hasTag env c then
+      let mut ty := info.type
+      while ty.isForall do
+        if ty.bindingDomain!.isAppOf ``Prod then return (true, met)
+        ty := ty.bindingBody!
+      if raises env info.value || info.type.getUsedConstants.any (fun t =>
+          recordType env t || t == ``Option || t == ``Bool) then return (true, met)
     if (info.value.find? fun x => (rangeFor? x).any fun (m, state, lo, _, _, step) =>
         m.isConstOf ``Id || state.getUsedConstants.contains ``Option || state.getUsedConstants.any (recordType env) ||
         !(lo.nat? == some 0 || lo.rawNatLit? == some 0) || (step.find? fun y => (rangeFor? y).isSome).isSome).isSome then return (true, met)
@@ -4189,7 +4288,11 @@ def declareArr (name : Name) (say : Option (Name × Name) := none) (as : Option 
           return (kinds, (← whnf t).isAppOf ``Except)
         let mut eq ← `(rfl)
         impl := next
-        if (takes.filter (!·)).size == pk.size then
+        let raw ← liftTermElabM do
+          let ty := (← getConstInfo c).type
+          let env ← getEnv
+          return !ty.getUsedConstants.any (fun t => recordType env t || t == ``Option || t == ``Bool)
+        if raw && (takes.filter (!·)).size == pk.size then
           let helper := mkIdent (`_root_ ++ c)
           let ws := mkIdent `ws
           let arrays := mkIdent `arrays
@@ -4257,7 +4360,7 @@ def declareArr (name : Name) (say : Option (Name × Name) := none) (as : Option 
     else
       for i in [:frames.size] do
         let (c,pk,rk,_) := frames[i]!
-        if pk.contains true || rk != #[false] then continue
+        if pk.contains true || rk != #[false] || !(← getEnv).contains c then continue
         let ok ← liftTermElabM <| forallTelescope (← getConstInfo c).type fun xs t =>
           pure (xs.size == pk.size && t.isConstOf ``Nat)
         unless ok do continue
@@ -4684,9 +4787,13 @@ def lowerEntry (source : Name) : CommandElabM (Option Name) := do
   for n in all.reverse do
     let some (.defnInfo info) := env.find? n | continue
     let used := info.value.getUsedConstants
+    -- An explicit frame encodes Option.some during argument/return
+    -- flattening. Leave other normalization triggers intact.
+    let taggedFrame := plainFn.hasTag env n && adder.scalarFrames.get (← getOptions) &&
+      info.type.getUsedConstants.contains ``Option
     -- Early returns use an internal Option carried by the array reader.
     if used.contains ``ForIn.forIn || (← getMatcherInfo? n).isSome then continue
-    if used.any fun c => inline.contains c || needsLower env c then
+    if used.any fun c => inline.contains c || (needsLower env c && !(taggedFrame && c == ``Option.some)) then
       inline := inline.insert n
   unless inline.contains source do return none
   let .defnInfo info ← getConstInfo source | return none

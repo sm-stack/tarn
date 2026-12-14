@@ -1,0 +1,25 @@
+import Adder.Prelude
+open Adder Adder.Prelude
+
+@[abi "squares(uint256)(uint256[])"]
+def squares (n : Word) : May (Array Word) := do
+  require! (n < 9)
+  let n := wand n 15
+  let mut out := zeros n
+  for i in [0:n] do
+    out[i] := i * i
+  return out
+
+@[abi "tagged(uint256,bytes)(uint256,bytes)"]
+def taggedBytes (tag : Word) (xs : BytesSlice) := (tag, xs)
+
+@[abi "both(bytes,bytes)(bytes,bytes)"]
+def both (a b : BytesSlice) := (a, b)
+
+@[abi "vector(uint256)(uint256,uint256[])"]
+def vector (x : Word) : May (Word × Array U256) := do
+  let mut a := zeros 3
+  a[0] := x
+  a[1] := x + 1
+  a[2] := x + 2
+  return (x, a)

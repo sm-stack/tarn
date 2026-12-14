@@ -441,10 +441,12 @@ fn lower_fn(number: u32, body: &Body, bodies: &[Body], args: &[U256], exact: &[b
         return found;
     }
     let g = &body.graph;
+    let asks = body_checks(body);
     let run = |forced: &HashSet<u32>| {
         let mut forced = forced.clone();
         loop {
-            let low = lower_graph(g, &body.next, &forced, false, args, false, bodies, &[], exact, false);
+            let mut low = lower_graph(g, &body.next, &forced, false, args, false, bodies, &asks, exact, false);
+            attach_checks(body, &mut low);
             // A product left unreduced and then reduced is one MULMOD instead.
             let again = low.reduced_products();
             if again.is_empty() {
@@ -478,6 +480,28 @@ fn lower_fn(number: u32, body: &Body, bodies: &[Body], args: &[U256], exact: &[b
     best
 }
 
+fn body_checks(body: &Body) -> Vec<u32> {
+    // What a turn asks and its stop are read as exact words, after what it leaves.
+    let mut asks: Vec<u32> = body.requires.iter().map(|(r, _)| *r).chain(body.stop).collect();
+    // Keep a projection even if the only observable result is failure.
+    asks.extend(body.ran.iter().map(|r| r.1));
+    asks
+}
+
+fn attach_checks(body: &Body, low: &mut Lowered) {
+    let direct = body.requires.len() + usize::from(body.stop.is_some());
+    for ((at, _), (projection, _)) in body.ran.iter().zip(low.requires.drain(direct..)) {
+        let LOp::LoopOut(l, _) = low.ops[projection as usize] else { panic!("expected loop projection") };
+        low.ran.push((*at, l));
+    }
+    if body.stop.is_some() {
+        low.stop_at = low.requires.pop().map(|(at, _)| at);
+    }
+    for (lowered, (_, data)) in low.requires.iter_mut().zip(&body.requires) {
+        lowered.1 = data.clone();
+    }
+}
+
 /// One turn of a loop whose state starts within `init`: its body lowered, and
 /// the bound each state component keeps at the head of every turn.
 fn lower_body(body: &Body, bodies: &[Body], init: &[U256]) -> (Lowered, Vec<U256>) {
@@ -487,24 +511,11 @@ fn lower_body(body: &Body, bodies: &[Body], init: &[U256]) -> (Lowered, Vec<U256
     let forced: HashSet<u32> = body.next.iter().copied().filter(|&o| is_sum_or_product(&body.graph, o)).collect();
     let mut forced = forced;
     let mut head = init.to_vec();
-    // What a turn asks and its stop are read as exact words, after what it leaves.
-    let mut asks: Vec<u32> = body.requires.iter().map(|(r, _)| *r).chain(body.stop).collect();
-    // Keep a projection even if the only observable result is failure.
-    asks.extend(body.ran.iter().map(|r| r.1));
+    let asks = body_checks(body);
     forced.extend(asks.iter().copied().filter(|&r| is_sum_or_product(&body.graph, r)));
     loop {
         let mut low = lower_graph(&body.graph, &body.next, &forced, false, &head, false, bodies, &asks, &words, !body.ends());
-        let direct = body.requires.len() + usize::from(body.stop.is_some());
-        for ((at, _), (projection, _)) in body.ran.iter().zip(low.requires.drain(direct..)) {
-            let LOp::LoopOut(l, _) = low.ops[projection as usize] else { panic!("expected loop projection") };
-            low.ran.push((*at, l));
-        }
-        if body.stop.is_some() {
-            low.stop_at = low.requires.pop().map(|(at, _)| at);
-        }
-        for (lowered, (_, data)) in low.requires.iter_mut().zip(&body.requires) {
-            lowered.1 = data.clone();
-        }
+        attach_checks(body, &mut low);
         // A product left unreduced and then reduced is one MULMOD instead.
         let again = low.reduced_products();
         if !again.is_empty() {
@@ -875,8 +886,20 @@ fn lower_graph(
             }
         }
     }
-    // A held access needs a path witness. Masking evaluates both arms,
-    // and a completely straight turn skips structured layout's held_here.
+    // Eager evaluation must preserve every guarded access and the
+    // branch that witnesses its predicate. Unrelated pure arithmetic
+    // can still use a mask in the same turn.
+    let mut guarded = vec![false; n];
+    let mut guards = HashSet::new();
+    if !g.held.is_empty() {
+        for (&id, tests) in &g.held {
+            guarded[id as usize] = true;
+            guards.extend(tests.iter().map(|&(c, _)| c));
+        }
+        for id in 0..n {
+            guarded[id] |= takes_reduced(&ops[id], word[id]).into_iter().any(|(v,_)| guarded[v as usize]);
+        }
+    }
     let mask_turn = masks && !TURN_JUMPS.with(|kept| kept.get());
     // A returned min or max already needs both exact words for the
     // comparison. Use the same certified arithmetic as in a straight turn.
@@ -884,7 +907,7 @@ fn lower_graph(
     let masked: HashSet<usize> = (0..n)
         .filter(|&id| {
             let LOp::Ite(c, x, y) = ops[id] else { return false };
-            if !live[id] || !word[id] || !g.held.is_empty() || chosen.contains(&id) {
+            if !live[id] || !word[id] || guarded[id] || guards.contains(&c) || chosen.contains(&id) {
                 return false;
             }
             mask_turn || (canonical && outputs == [id as u32] && word[x as usize] && word[y as usize]
@@ -1391,5 +1414,10 @@ mod tests {
         assert!(!branches(lower(&graph)));
         graph.held.insert(load, vec![(input, true)]);
         assert!(branches(lower(&graph)));
+        let other = graph.node(FNode::WVar(1));
+        let pure = graph.node(FNode::Ite(other, input, zero));
+        let low = lower_graph(&graph, &[answer, pure], &HashSet::new(), false,
+            &[U256::MAX; 2], false, &[], &[], &[true, true], true);
+        assert_eq!(low.ops.iter().filter(|op| matches!(op, LOp::Ite(..))).count(), 1);
     }
 }

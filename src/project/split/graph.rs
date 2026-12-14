@@ -198,6 +198,8 @@ pub(super) fn frames(
     for (i, f) in nodes.iter_mut().enumerate().skip(1) {
         f.local = *local.get(f.id).ok_or_else(no_cut)?;
         let body = &graph.bodies[source[f.id]];
+        // A direct REVERT must unwind this contract with its original bytes.
+        f.local |= !body.requires.is_empty() || !body.ran.is_empty();
         use adder::graph::FNode::*;
         let literal = |x: u32| match body.graph.nodes[x as usize] {
             Num(k) => usize::try_from(k).ok(),

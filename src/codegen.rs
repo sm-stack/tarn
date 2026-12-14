@@ -62,6 +62,8 @@ pub struct Options {
     pub counted_return: bool,
     /// Checked head plus a dynamically sized calldata slice.
     pub dynamic_return: bool,
+    /// Stream two slices with a checked ABI length word between them.
+    pub pair_return: bool,
     pub beam: usize,
     /// Longest operand arrangement tried before one operation.
     pub max_moves: usize,
@@ -147,7 +149,7 @@ pub struct Options {
 
 impl Default for Options {
     fn default() -> Self {
-        Options { deep_hot: false, hot_frames: [None; 16], project: false, objects: false, static_entries: false, read_schedule: false, entry_cost: false, keep_spills: false, immediate_offsets: false, hot_bodies: [usize::MAX; 3], cascade: false, fuse_count: false, align_turns: false, deep_operands: false, bounded_joins: false, pin: false, literal_turns: false, hot: false, counted_return: false, dynamic_return: false, beam: 24, max_moves: 5, max_swap: 6, lookahead: 3, slack: 1, runs: 500, spill: 0, wide: true, again: 20_000_000, strict: false, limit: u64::MAX, land: true, fall_cheap: false, turns: 1, period: 1, deep_entry: false, by_need: false, places: 0, turn_jumps: false, kept_from: 0, reach: 16, shapes: true, array_base: 0, rom_scratch: 0, external_rom: false, reduce: false, pressure: false, remat: false }
+        Options { deep_hot: false, hot_frames: [None; 16], project: false, objects: false, static_entries: false, read_schedule: false, entry_cost: false, keep_spills: false, immediate_offsets: false, hot_bodies: [usize::MAX; 3], cascade: false, fuse_count: false, align_turns: false, deep_operands: false, bounded_joins: false, pin: false, literal_turns: false, hot: false, counted_return: false, dynamic_return: false, pair_return: false, beam: 24, max_moves: 5, max_swap: 6, lookahead: 3, slack: 1, runs: 500, spill: 0, wide: true, again: 20_000_000, strict: false, limit: u64::MAX, land: true, fall_cheap: false, turns: 1, period: 1, deep_entry: false, by_need: false, places: 0, turn_jumps: false, kept_from: 0, reach: 16, shapes: true, array_base: 0, rom_scratch: 0, external_rom: false, reduce: false, pressure: false, remat: false }
     }
 }
 
@@ -1558,6 +1560,9 @@ fn arrangements_new(start: &[u32], op: &Op, need: &[u32], dup_ok: &[bool], opt: 
         }
         if let Some(plan) = moved { return vec![plan]; }
     }
+    // A wide permutation that the direct planners could not construct
+    // cannot be searched exhaustively. Let the frame spiller rebuild it.
+    if op.req.len() > 16 { return vec![]; }
     let mut nodes = vec![Search { stack: start.to_vec(), cost: 0, parent: usize::MAX, step: vec![] }];
     let mut seen: HashMap<Vec<u32>, u32> = HashMap::new();
     seen.insert(start.to_vec(), 0);
@@ -2103,6 +2108,39 @@ fn run_with(ops: &[Op], mut beam: Vec<State>, need: &mut Vec<u32>, p: u32, opt: 
                     stack.extend(&op.more);
                     bytes.extend_from_slice(&op.tail);
                     offer(&mut best, state, stack, state.cost + moves_cost + op.gas, bytes);
+                }
+            }
+        }
+        if best.is_empty() {
+            // Preserve evicted values in their slots. Use the free suffix
+            // for a deterministic permutation when even the operand set
+            // alone exceeds DUP16 (e.g. a wide internal call).
+            if opt.deep_operands && opt.places > 0 {
+                for state in &beam {
+                    let mut imms = op.imms.clone();
+                    let mut places = op.places.clone();
+                    places.resize(imms.len(), None);
+                    let mut stack: Vec<_> = state.stack.iter().copied().enumerate().filter_map(|(i,v)| {
+                        (need[v as usize] as usize > op.req.iter().filter(|&&x| x == v).count()
+                            && !state.stack[..i].contains(&v) && !state.mem.iter().any(|&(x,_)| x == v)).then_some(v)
+                    }).collect();
+                    let mut target = stack.clone();
+                    for &v in &op.req {
+                        if let Some(&(_,slot)) = state.mem.iter().find(|&&(x,_)| x == v) {
+                            target.push(IMM | imms.len() as u32);
+                            imms.push(U256::ZERO);
+                            places.push(Some(MemoryMap::slot(opt.kept_from, slot as usize)));
+                        } else { target.push(v); }
+                    }
+                    let first = state.mem.iter().map(|&(_,i)| i as usize + 1).max().unwrap_or(0);
+                    let base = MemoryMap::slot(opt.kept_from, first);
+                    let Some((cost, mut bytes)) = MemoryMap::restack(base, &state.stack, &target, &imms, &places) else { continue };
+                    let mut from = state.clone();
+                    from.top = from.top.max((first + state.stack.len()) as u16);
+                    stack.extend(op.result);
+                    stack.extend(&op.more);
+                    bytes.extend_from_slice(&op.tail);
+                    offer(&mut best, &from, stack, state.cost + cost + op.gas, bytes);
                 }
             }
         }

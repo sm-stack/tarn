@@ -115,6 +115,7 @@ fn deployment_must_be_recovered_over_the_expected_calls() {
         plans: vec![],
         joint: None,
         hot: vec![],
+        expand: vec![],
         exclusive: BTreeMap::new(),
         leaf_cost: BTreeMap::new(),
         hits: BTreeMap::new(),

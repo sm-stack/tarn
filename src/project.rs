@@ -391,6 +391,11 @@ roots = {roots}
         let offset = template.lines().position(|l| l == "@MAIN@").unwrap();
         let main = fs::read_to_string("../src/Main.lean")?;
         let src = template
+            .replace("@PROJECT_ARRAYS@", if self.build.project_arrays() {
+                "set_option adder.projectArrays true"
+            } else {
+                ""
+            })
             .replace(
                 "@HEARTBEATS@",
                 &self.max_heartbeats.unwrap_or(2_000_000).to_string(),

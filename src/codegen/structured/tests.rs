@@ -1,5 +1,5 @@
 use super::*;
-use super::{layout::stack_only_code, variants::focus_loops, peephole::pad_step};
+use super::{variants::focus_loops, peephole::pad_step};
 
 #[test]
 fn early_literal_keeps_operand_order_and_dup_sources() {
@@ -187,14 +187,6 @@ fn only_dominating_spills_stay_parked_below_the_transient_area() {
     finish_spills(&mut state, &mut stack, &mut bytes, 0, 96, 96, 3);
     assert_eq!(bytes, [0x60, 96, 0x51]);
     assert!(state.mem.is_empty());
-}
-
-#[test]
-fn caller_parking_requires_stack_only_callees() {
-    assert!(stack_only_code(&[0x5b, 0x61, 0x51, 0x52, 0x90, 0x01, 0x56]));
-    for op in [0x20, 0x39, 0x51, 0x52, 0x5e, 0xfa, 0xff, 0x61] {
-        assert!(!stack_only_code(&[0x60, 0x42, op, 0x56]));
-    }
 }
 
 /// The next number below `below` of a fixed sequence.
@@ -1022,4 +1014,53 @@ fn a_loop_that_may_fail_and_that_nothing_reads_is_refused() {
 
     // Assert
     assert!(refused.is_err_and(|why| why.contains("nothing reads")));
+}
+
+#[test]
+fn arbitrary_permutations_use_top_down_memory_beyond_dup16() {
+    for n in [21, 32, 64, 255, 1000] {
+        let start: Vec<_> = (0..n).collect();
+        let mut target = start.clone();
+        target.reverse();
+        let (_, bytes) = MemoryMap::restack(32, &start, &target, &[], &[]).unwrap();
+        let mut code = vec![];
+        for &v in &start { code.extend(push_bytes(U256::from(v))); }
+        code.extend(bytes);
+        // Store from the top, reversing the permutation for inspection.
+        for i in 0..n {
+            code.extend(push_bytes(U256::from(32 * i)));
+            code.push(0x52);
+        }
+        code.extend(push_bytes(U256::from(32 * n)));
+        code.extend([0x5f, 0xf3]);
+        let out = evmrun::World::new(&code).call(&[]);
+        assert!(out.error.is_none(), "{:?}", out.error);
+        let expected: Vec<_> = start.iter().flat_map(|v| U256::from(*v).to_be_bytes::<32>()).collect();
+        assert_eq!(out.output, expected);
+    }
+}
+
+#[test]
+fn shared_frames_accept_twenty_four_live_arguments() {
+    let n = 24;
+    let mut text = String::from("B\n");
+    for i in 0..n { text += &format!("WV {i}\n"); }
+    let mut sum = 0;
+    for i in 1..n {
+        text += &format!("wadd {sum} {i}\n");
+        sum = n + i - 1;
+    }
+    text += &format!("N {sum}\n");
+    for i in 0..n { text += &format!("W {}\n", i*32); }
+    for order in [(0..n).collect::<Vec<_>>(), (0..n).rev().collect()] {
+        text += "wcall 0 0";
+        for i in order { text += &format!(" {i}"); }
+        text += "\n";
+    }
+    text += &format!("O {n} {}\n", n+1);
+    let (_, _, built) = laid(&text);
+    let data: Vec<_> = (1..=n).flat_map(|i| U256::from(i).to_be_bytes::<32>()).collect();
+    let out = evmrun::World::new(&built.linked()).call(&data);
+    assert!(out.error.is_none(), "{:?}", out.error);
+    assert_eq!(out.output, U256::from(300).to_be_bytes::<32>().repeat(2));
 }

@@ -161,13 +161,13 @@ pub fn expand(p: &mut Parsed, mode: u32, hot: &[usize], budget: usize) -> Option
     if !eligible(p) { return None; }
     let mut left = (budget / 6).min(768);
     match mode {
-        1..=4 => pass(p, mode, hot, budget, &mut left),
+        1..=4 => pass(p, mode, hot, budget, &mut left, false),
         // Compose two ordinary witnesses. Share the node allowance
         // and leave the graph untouched if the second edit cannot fit.
         32 | 34 => {
             let mut next = p.clone();
-            let motion = pass(&mut next, 3, hot, budget, &mut left)?;
-            let group = pass(&mut next, mode - 30, hot, budget, &mut left)?;
+            let motion = pass(&mut next, 3, hot, budget, &mut left, false)?;
+            let group = pass(&mut next, mode - 30, hot, budget, &mut left, false)?;
             *p = next;
             Some(format!("{motion}THEN\n{group}"))
         }
@@ -175,7 +175,13 @@ pub fn expand(p: &mut Parsed, mode: u32, hot: &[usize], budget: usize) -> Option
     }
 }
 
-fn pass(p: &mut Parsed, mode: u32, hot: &[usize], budget: usize, left: &mut usize) -> Option<String> {
+/// Bundle trials may expand only profiled sites in modules with room.
+pub fn expand_selected(p: &mut Parsed, mode: u32, hot: &[usize], budget: usize) -> Option<String> {
+    if !eligible(p) || !matches!(mode, 1 | 2 | 4) { return None; }
+    pass(p, mode, hot, budget, &mut (budget / 6).min(768), true)
+}
+
+fn pass(p: &mut Parsed, mode: u32, hot: &[usize], budget: usize, left: &mut usize, selected: bool) -> Option<String> {
     // The backend emits a fresh copy of nested code at every site.
     let mut weights: Vec<usize> = Vec::new();
     for b in &p.bodies {
@@ -247,6 +253,7 @@ fn pass(p: &mut Parsed, mode: u32, hot: &[usize], budget: usize, left: &mut usiz
                     .saturating_mul(6);
                 if valid
                     && mode == 1
+                    && (!selected || leaf && hot.contains(&id))
                     && n <= 8
                     && growth <= bytes
                     && weights[id] <= 128
@@ -403,6 +410,14 @@ mod tests {
         assert_eq!(witness.matches("SITE ").count(), 2);
         assert!(p.graph.loops.is_empty());
         assert_ne!(p.outputs[0], p.outputs[1]);
+    }
+
+    #[test]
+    fn bundle_expansion_always_requires_a_selected_body() {
+        for mode in [1, 2, 4] {
+            assert!(expand_selected(&mut parse(WORD), mode, &[1], 2048).is_none());
+            assert!(expand_selected(&mut parse(WORD), mode, &[0], 2048).is_some());
+        }
     }
 
     #[test]
