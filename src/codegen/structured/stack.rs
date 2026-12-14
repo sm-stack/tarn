@@ -108,6 +108,10 @@ impl<'a> Emitter<'a> {
     /// the return address is the JUMPDEST after it, and the entry is filled
     /// in where the function is placed.
     pub(super) fn append(&mut self, state: &State) -> u32 {
+        self.append_to(state, &[])
+    }
+
+    fn append_to(&mut self, state: &State, moves: &[u8]) -> u32 {
         let mut saved = 0;
         let mut start = self.code.len();
         for (mut bytes, wit, call) in state.chunks() {
@@ -118,15 +122,19 @@ impl<'a> Emitter<'a> {
                 self.code.extend(bytes);
                 continue;
             };
+            // Include argument preparation, keeping both PUSH2 relocations
+            // and the call itself out of the optimizer.
+            let cut = bytes.len() - 8;
+            self.steps += instructions(&bytes[..cut]);
+            self.code.extend(&bytes[..cut]);
             {
-                let gas = early_literals(&mut self.code, start);
+                let gas = self.optimize_moves(start);
                 self.steps -= gas as usize / 3;
                 saved += gas;
             }
             // PUSH2 return, PUSH2 entry; then JUMP and JUMPDEST.
-            let cut = bytes.len() - 2;
-            self.steps += instructions(&bytes[..cut]);
-            self.code.extend(&bytes[..cut]);
+            self.steps += 2;
+            self.code.extend(&bytes[cut..cut + 6]);
             let (ret, entry) = (self.code.len() - 5, self.code.len() - 2);
             // The return address is the JUMPDEST after the JUMP: a label,
             // since this code may be laid out apart.
@@ -141,12 +149,19 @@ impl<'a> Emitter<'a> {
             self.steps = 1;
             start = self.code.len();
         }
+        self.steps += instructions(moves);
+        self.code.extend(moves);
         {
-            let gas = early_literals(&mut self.code, start);
+            let gas = self.optimize_moves(start);
             self.steps -= gas as usize / 3;
             saved += gas;
         }
         saved
+    }
+
+    fn optimize_moves(&mut self, start: usize) -> u32 {
+        let gas = early_literals(&mut self.code, start);
+        gas + compact_moves(&mut self.code, start, self.opt.hot || self.opt.bounded_joins)
     }
 
     /// End the piece being laid out, as plan line `head`.
@@ -449,9 +464,7 @@ impl<'a> Emitter<'a> {
         }
         let (cost, state, stack, moves) = best.ok_or("no swaps and pops reach the required stack after a segment")?;
         (self.mem, self.mem_top) = (state.mem.clone(), self.mem_top.max(state.top));
-        let cost = cost - self.append(state);
-        self.steps += instructions(&moves);
-        self.code.extend(moves);
+        let cost = cost - self.append_to(state, &moves);
         Ok(At { stack, cost: at.cost + cost })
     }
 

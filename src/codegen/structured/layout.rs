@@ -206,8 +206,15 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
         // Only a loop body reduces: it still finds p where the kernel keeps it.
         prologue.insert(0, Op { req: vec![], imms: vec![], commutes: false, result: Some(b.p), tail: push_bytes(low.modulus), gas: 3, wit: None, places: vec![], more: vec![], call: None });
     }
+    // In grouped source order an input's own region dominates all its
+    // readers. A load shared by nested arms need not run in sibling routes.
+    let mut local_loads = Vec::new();
     for id in (0..n as u32).filter(|&id| early[id as usize]) {
-        b.load(id, &mut prologue);
+        if variant.together && !variant.needed && !variant.ahead && region[id as usize] != 0 {
+            b.load(id, &mut local_loads);
+        } else {
+            b.load(id, &mut prologue);
+        }
     }
     let pins: HashSet<u32> = (0..n as u32).filter(|&id| matches!(low.ops[id as usize], LOp::Const(_) | LOp::Num(_)) && b.pinned(id)).collect();
     b.regions = region.clone();
@@ -267,6 +274,10 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
     }
     let empty = HashMap::new();
     build_ops(if opt.cascade && opt.array_base == 0 && low.loops.is_empty() { &switches } else { &empty }, &mut b, low, &order, &region, &arms, 0, &mut ops);
+    for load in local_loads {
+        let id = load.result.expect("input load") as usize;
+        ops[id].push(load);
+    }
     if opt.reduce { reduce_offsets(low, places, &order, &region, &mut ops); }
     let mut offsets = if opt.immediate_offsets || opt.static_entries { immediate_offsets(low, places, opt, &mut ops) } else { HashMap::new() };
     tests.iter().for_each(|&test| ops[test].clear());

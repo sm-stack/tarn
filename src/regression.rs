@@ -254,3 +254,46 @@ fn computed_returns_and_shared_records() {
         assert!(audit.contains("[propext, Quot.sound]") && audit.contains("kernel replay passed"), "{audit}");
     }
 }
+
+#[test]
+fn checked_multiply_does_not_leak_into_sibling_selector() {
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    let panel = |name: &str| {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        fixture(dir, &format!("highlevel/c11/{name}"));
+        run(dir, &["build", "--fast", "--verify-ir", "-j", "1"]);
+        let code = evmrun::from_hex(&fs::read_to_string(dir.join(".adder/out/benchmath.hex")).unwrap());
+        let world = evmrun::World::new(&code);
+        let mut root = evmrun::from_hex("56464884");
+        root.extend([0; 32]);
+        let (out, trace) = world.profile(&root);
+        assert_eq!(out.error, None);
+        assert_eq!(out.output, [0; 32]);
+        assert!(out.gas < 200, "{name} root cost {}", out.gas);
+        assert!(trace.ops["JUMPI"].1 <= 3);
+        for op in ["MUL", "DIV", "CLZ"] {
+            assert!(!trace.ops.contains_key(op), "{name} ran {op}");
+        }
+        root[35] = 4;
+        let (square, trace) = world.profile(&root);
+        assert_eq!(square.error, None);
+        assert_eq!(square.output, U256::from(2).to_be_bytes::<32>());
+        assert_eq!(trace.ops["CLZ"].1, 1);
+        assert!(!trace.ops.contains_key("MUL"));
+        assert!(square.gas < 465, "{name} square cost {}", square.gas);
+        let mut swap = evmrun::from_hex("e3e463af");
+        for x in [1, 1000, 2000] {
+            swap.extend(U256::from(x).to_be_bytes::<32>());
+        }
+        let quote = world.call(&swap);
+        assert_eq!(quote.error, None);
+        assert_eq!(quote.output, U256::ONE.to_be_bytes::<32>());
+        assert!(quote.gas < 613, "{name} swap cost {}", quote.gas);
+        (out.gas, code.len())
+    };
+    let (a, guarded) = panel("guarded");
+    let (b, control) = panel("control");
+    assert!(a.abs_diff(b) <= 20, "root costs {a} and {b}");
+    assert!(guarded < 680 && control < 500, "sizes {guarded} and {control}");
+}

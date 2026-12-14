@@ -116,6 +116,11 @@ impl Shared {
         // it: where each node went, and where `roots` went, the first
         // `asked` of them a turn's requirements.
         let copy = |g: &FGraph, roots: &[u32], asked: usize, fold: bool, below: &[Vec<bool>]| -> (FGraph, Vec<u32>, Vec<u32>) {
+            if !share && !fold && options.hot && !arrays && g.nodes.iter().any(|n| matches!(n, FNode::WMul(..) | FNode::Eq(..))) {
+                let (copy, to) = g.local_words();
+                let roots = roots.iter().map(|&r| to[r as usize]).collect();
+                return (copy, to, roots);
+            }
             if !share && !fold {
                 return (g.clone(), (0..g.nodes.len() as u32).collect::<Vec<u32>>(), roots.to_vec());
             }

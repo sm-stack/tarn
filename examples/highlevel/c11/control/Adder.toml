@@ -1,0 +1,153 @@
+name = "benchmath"
+adder_path = "../../../.."
+max_heartbeats = 16000000
+
+[[test]]
+name = "0"
+selector = "56464884"
+args = [0]
+returns = [0]
+
+[[test]]
+name = "1"
+selector = "56464884"
+args = [1]
+returns = [1]
+
+[[test]]
+name = "2"
+selector = "56464884"
+args = [2]
+returns = [1]
+
+[[test]]
+name = "3"
+selector = "56464884"
+args = [3]
+returns = [1]
+
+[[test]]
+name = "4"
+selector = "56464884"
+args = [4]
+returns = [2]
+
+[[test]]
+name = "15"
+selector = "56464884"
+args = [15]
+returns = [3]
+
+[[test]]
+name = "16"
+selector = "56464884"
+args = [16]
+returns = [4]
+
+[[test]]
+name = "10^18"
+selector = "56464884"
+args = [1000000000000000000]
+returns = [1000000000]
+
+[[test]]
+name = "2^128−1"
+selector = "56464884"
+args = ["0x00000000000000000000000000000000ffffffffffffffffffffffffffffffff"]
+returns = ["0x000000000000000000000000000000000000000000000000ffffffffffffffff"]
+
+[[test]]
+name = "2^255"
+selector = "56464884"
+args = ["0x8000000000000000000000000000000000000000000000000000000000000000"]
+returns = ["0x00000000000000000000000000000000b504f333f9de6484597d89b3754abe9f"]
+
+[[test]]
+name = "MAX"
+selector = "56464884"
+args = ["0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"]
+returns = ["0x00000000000000000000000000000000ffffffffffffffffffffffffffffffff"]
+
+[[test]]
+name = "small"
+selector = "e3e463af"
+args = [1, 1000, 2000]
+returns = [1]
+
+[[test]]
+name = "DeFi"
+selector = "e3e463af"
+args = [1000000000000000000, "0x00000000000000000000000000000000000000000000d3c21bcecceda1000000", "0x00000000000000000000000000000000000000000000d3c21bcecceda1000000"]
+returns = [996999005991991025]
+
+[[test]]
+name = "near max"
+selector = "e3e463af"
+args = ["0x0041bbb2f80a4553f6c19ad51e8e40314cc63a07b3fef911341fd6eab024f993", 1, 1]
+returns = [0]
+
+[[test]]
+name = "numerator edge"
+selector = "e3e463af"
+args = [1, 1, "0x0041bbb2f80a4553f6c19ad51e8e40314cc63a07b3fef911341fd6eab024f994"]
+returns = ["0x0020d135b66ae990fc484cea55e38a936bcf497445394d4cc984add428823e4c"]
+
+[[test]]
+name = "round to 0"
+selector = "e3e463af"
+args = [1, 100, 1]
+returns = [0]
+
+[[test]]
+name = "zero amount"
+selector = "e3e463af"
+args = [0, 1, 1]
+revert = "0000000000000000000000000000000000000000000000000000000000000030"
+
+[[test]]
+name = "empty in"
+selector = "e3e463af"
+args = [1, 0, 1]
+revert = "0000000000000000000000000000000000000000000000000000000000000031"
+
+[[test]]
+name = "empty out"
+selector = "e3e463af"
+args = [1, 1, 0]
+revert = "0000000000000000000000000000000000000000000000000000000000000031"
+
+[[test]]
+name = "fee overflow"
+selector = "e3e463af"
+args = ["0x0041bbb2f80a4553f6c19ad51e8e40314cc63a07b3fef911341fd6eab024f995", 1, 1]
+revert = "0000000000000000000000000000000000000000000000000000000000000011"
+
+[[test]]
+name = "num overflow"
+selector = "e3e463af"
+args = [1, 1, "0x0041bbb2f80a4553f6c19ad51e8e40314cc63a07b3fef911341fd6eab024f995"]
+revert = "0000000000000000000000000000000000000000000000000000000000000011"
+
+[[test]]
+name = "scale overflow"
+selector = "e3e463af"
+args = [1, "0x004189374bc6a7ef9db22d0e5604189374bc6a7ef9db22d0e5604189374bc6a8", 1]
+revert = "0000000000000000000000000000000000000000000000000000000000000011"
+
+[[test]]
+name = "sum overflow"
+selector = "e3e463af"
+args = [1, "0x004189374bc6a7ef9db22d0e5604189374bc6a7ef9db22d0e5604189374bc6a7", 1]
+revert = "0000000000000000000000000000000000000000000000000000000000000011"
+
+[[test]]
+name = "zero priority"
+selector = "e3e463af"
+args = [0, 0, 0]
+revert = "0000000000000000000000000000000000000000000000000000000000000030"
+
+[[test]]
+name = "pool priority"
+selector = "e3e463af"
+args = ["0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff", 1, 0]
+revert = "0000000000000000000000000000000000000000000000000000000000000031"

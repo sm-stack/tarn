@@ -125,7 +125,17 @@ def abiTailAt (cd : Call) (base slot : Nat) (capacity : Nat → Nat)
 
 end Adder.Prelude
 
+/-- Number of leading zero bits in a 256-bit word, including 256 for zero. -/
+def Adder.U256.clz (x : Adder.U256) : Adder.U256 :=
+  ⟨Adder.wclz x.val, by
+    have h : Adder.wclz x.val ≤ 256 := by
+      unfold Adder.wclz Adder.clzW
+      dsimp only
+      split <;> omega
+    exact Nat.lt_of_le_of_lt h (by decide)⟩
+
 namespace Adder.Surface
+export Adder.U256 (clz)
 export Adder (CallCtx May U256 Bytes32 Address CallArray)
 
 structure BytesSlice where

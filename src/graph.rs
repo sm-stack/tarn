@@ -538,7 +538,7 @@ impl FGraph {
     /// where each node of this one went. The optimizer lowers the copy; the
     /// certificate says what each of its nodes is in this one.
     pub fn shared(&self) -> (FGraph, Vec<u32>) {
-        self.copied(true, false)
+        self.copied(true, false, false)
     }
 
     /// A copy with numbers added to a word or taken from it one after
@@ -549,7 +549,7 @@ impl FGraph {
     /// no node of this graph. With `share` the copy is the shared one;
     /// without, every other node is kept as it is written.
     pub fn at_once(&self, share: bool) -> (FGraph, Vec<u32>) {
-        self.copied(share, true)
+        self.copied(share, true, false)
     }
 
     /// A node as a node and a number added to it, as words, where it is a
@@ -584,7 +584,13 @@ impl FGraph {
         })
     }
 
-    fn copied(&self, share: bool, fold: bool) -> (FGraph, Vec<u32>) {
+    /// Keep short-lived calldata products and comparisons available to DUP
+    /// without pinning every shared subexpression across branch boundaries.
+    pub fn local_words(&self) -> (FGraph, Vec<u32>) {
+        self.copied(false, false, true)
+    }
+
+    fn copied(&self, share: bool, fold: bool, local: bool) -> (FGraph, Vec<u32>) {
         // Keep snapshot lengths at their own observation point until tidy
         // has followed each source through intervening pass-through loops.
         let lengths: std::collections::HashSet<_> = self.nodes.iter().filter_map(|node| {
@@ -599,6 +605,13 @@ impl FGraph {
         };
         let mut to: Vec<u32> = Vec::with_capacity(self.nodes.len());
         for node in &self.nodes {
+            if local {
+                use FNode::*;
+                if matches!(node, Ite(..) | WLoop(..) | Loop(..)) || out.index.len() >= 16 {
+                    out.index.clear();
+                }
+                out.faithful = !matches!(node, Word(_) | Num(_) | WMul(..) | Eq(..) | IsZero(_) | Lt(..));
+            }
             let t = |x: u32| to[x as usize];
             let id = match *node {
                 FNode::Input(offset) => out.input(offset),
@@ -655,6 +668,7 @@ impl FGraph {
             };
             to.push(id);
         }
+        out.faithful = !share;
         (out, to)
     }
 

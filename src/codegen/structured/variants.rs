@@ -320,6 +320,22 @@ fn emit_unit_as(low: &Lowered, places: &Places, opt: &Options, base: usize, func
         let together = low.ops.iter().any(|op| matches!(op, LOp::Ite(c, ..) if !tests.insert(*c)));
         return emit_shaped(low, places, opt, base, function, functions, memory, Variant { together, ..Variant::default() });
     }
+    // When dispatch guards every requirement and result, separate
+    // diamonds speculate sibling work and enumerate impossible paths.
+    // Lay out the common fork first. Fall back if dependencies or failure
+    // barriers prevent grouping.
+    if let Some(&out) = low.outputs.first() {
+        if let LOp::Ite(test, ..) = low.ops[out as usize] {
+            let same = |&id: &u32| matches!(low.ops[id as usize], LOp::Ite(c, ..) if c == test);
+            if low.requires.len() > 1 && low.outputs.iter().all(same)
+                && low.requires.iter().all(|(id, _, args)| args.is_empty() && same(id)) {
+                let grouped = Variant { together: true, ..Variant::default() };
+                if let Ok(built) = emit_shaped(low, places, opt, base, function, functions, memory, grouped) {
+                    return Ok(built);
+                }
+            }
+        }
+    }
     let as_written = emit_shaped(low, places, opt, base, function, functions, memory, Variant::default());
     // With a small explicit move budget, avoid enumerating combinations
     // of speculative layouts over a large, deeply nested region graph.

@@ -87,7 +87,7 @@ mod peephole;
 use peephole::{stage_calls, stride_layout, cascade_arms};
 mod moves;
 pub(super) use moves::restore_order;
-use moves::{finish_spills, cycle_order, pinned, early_literals, instructions, revert_gas, stop_alone};
+use moves::{finish_spills, cycle_order, pinned, early_literals, compact_moves, instructions, revert_gas, stop_alone};
 mod stack;
 mod guards;
 mod loops;
