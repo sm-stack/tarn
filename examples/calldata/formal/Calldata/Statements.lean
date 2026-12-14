@@ -5,9 +5,11 @@ data's length, and the value sent.
 What to read. `sum_bytecode`, `sumChecked_bytecode`, `horner_bytecode`,
 `hornerChecked_bytecode` and `peek_bytecode` state ordinary Lean functions:
 the functions (`Calldata/Sum.lean`, `Calldata/Horner.lean`,
-`Calldata/Peek.lean`), what they are written with (`formal/Adder/Plain.lean`:
-the arithmetic, `iterate`, `dataSize`, `callValue` and `Outcome.require`;
-`Call`, `P` and `Outcome` in `Lang.lean`), and `Evm.lean` with `W`. Nothing
+`Calldata/Peek.lean`), the scoped operators and guards in `Adder.Prelude`,
+`Cursor.afterSelector` in `Adder.Cursor`, and their meanings (the arithmetic,
+`iterate`, `dataSize`, `callValue`, `Outcome.require` and `Outcome.of` in
+`formal/Adder/Plain.lean`, plus `Call`, `P` and `Outcome` in `Lang.lean`),
+and `Evm.lean` with `W`. Nothing
 of the kernel language, and no loop of it. `sumBuild_bytecode` is about a
 kernel written with `Build` (`Calldata/Build.lean`): for that one `Lang.lean`
 says what a kernel means.
@@ -81,7 +83,7 @@ def sumCheckedCode : List Nat := SumCheckedArtifact.code
     data where one of the function's requirements fails, and returns the
     sum where none does. -/
 theorem sumChecked_bytecode (cd : Call) :
-    Runs cd sumCheckedCode (sumChecked cd (cd 4)) :=
+    Runs cd sumCheckedCode (Outcome.of (sumChecked cd (cd 4))) :=
   SumCheckedArtifact.function cd
 
 /-- info: 'Calldata.sumChecked_bytecode' depends on axioms: [propext, Quot.sound] -/

@@ -877,9 +877,19 @@ fn lower_graph(
     }
     // A held access needs a path witness. Masking evaluates both arms,
     // and a completely straight turn skips structured layout's held_here.
-    let masks = masks && g.held.is_empty();
+    let mask_turn = masks && !TURN_JUMPS.with(|kept| kept.get());
+    // A returned min or max already needs both exact words for the
+    // comparison. Use the same certified arithmetic as in a straight turn.
+    // No other branch is made eager, including a held memory access.
     let masked: HashSet<usize> = (0..n)
-        .filter(|&id| masks && !TURN_JUMPS.with(|kept| kept.get()) && live[id] && word[id] && matches!(ops[id], LOp::Ite(..)) && !chosen.contains(&id))
+        .filter(|&id| {
+            let LOp::Ite(c, x, y) = ops[id] else { return false };
+            if !live[id] || !word[id] || !g.held.is_empty() || chosen.contains(&id) {
+                return false;
+            }
+            mask_turn || (canonical && outputs == [id as u32] && word[x as usize] && word[y as usize]
+                && matches!(ops[c as usize], LOp::Lt(a, b) | LOp::SLt(a, b) if (a, b) == (x, y) || (a, b) == (y, x)))
+        })
         .collect();
     let mut renumber = vec![u32::MAX; n];
     let mut renumber_reduced = vec![u32::MAX; n];
@@ -1341,6 +1351,20 @@ impl Lowered {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn min_and_max_reuse_the_compared_words() {
+        let mut graph = FGraph::over(U256::from(17));
+        let a = graph.node(FNode::Word(4));
+        let b = graph.node(FNode::Word(36));
+        let c = graph.node(FNode::Lt(a, b));
+        let other = graph.node(FNode::Word(68));
+        for (x, y, branch) in [(a, b, false), (b, a, false), (a, other, true)] {
+            let answer = graph.node(FNode::Ite(c, x, y));
+            let low = lower_with(&graph, &[answer], &HashSet::new(), false);
+            assert_eq!(low.ops.iter().any(|op| matches!(op, LOp::Ite(..))), branch);
+        }
+    }
 
     #[test]
     fn a_held_load_keeps_its_turn_branch() {

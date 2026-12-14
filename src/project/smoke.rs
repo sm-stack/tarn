@@ -2552,3 +2552,29 @@ returns = [53]
     .unwrap();
     check_nested(dir, false, true);
 }
+
+#[test]
+#[ignore = "requires Lake and the pinned Lean toolchain"]
+fn highlevel_frontend() {
+    let _guard = LAKE.lock().unwrap();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/highlevel");
+    for subdir in ["", "merklePath", "combinators", "baby", "refinement"] {
+        let dir = root.join(subdir);
+        adder(&dir, &["check"], true);
+        adder(&dir, &["test"], true);
+        let build = adder(&dir, &["build"], true);
+        if subdir == "baby" {
+            // Arbitrary calldata has no field or scalar range guarantees.
+            assert!(build.contains("no applicable library equations"), "{build}");
+            assert!(!dir.join(".adder/out/baby.refinement").exists());
+        }
+        if subdir == "refinement" {
+            assert!(dir.join(".adder/out/binary.refinement").exists(), "{build}");
+        }
+        // Refresh the proof when a previous run built different bytes.
+        adder(&dir, &["verify"], true);
+        let audit = adder(&dir, &["audit"], true);
+        assert!(audit.contains("Axioms [propext, Quot.sound]"), "{audit}");
+        assert!(audit.contains("kernel replay passed"), "{audit}");
+    }
+}

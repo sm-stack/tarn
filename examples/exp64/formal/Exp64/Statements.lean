@@ -2,8 +2,9 @@
 STATEMENTS for `Exp64x64.pow`.
 
 What to read: the function (`Exp64/Pow.lean`: `log2`, `pow2`, `pow`,
-`powChecked` and their three tables), the arithmetic it is written with
-(`formal/Adder/Plain.lean`), `List.foldl`, and `Evm.lean` for the opcodes
+`powChecked` and their three tables), the scoped notation in `Adder.Prelude`,
+the arithmetic and `Outcome.of` in `formal/Adder/Plain.lean`,
+`List.foldl`, and `Evm.lean` for the opcodes
 and `Runs`, with `Call`, `W` and `Outcome` from `Lang.lean`: nothing of
 the kernel language, the kernel being read from an ordinary function. The
 checker, its soundness proof and the generated artifact file need no
@@ -16,23 +17,18 @@ external function (`baseline/src/Pow.sol`): the example's check runs both
 on words of every size and at the edges of a `uint128`. Nor that `pow`
 is x^(y/z) scaled as its library says. The model has no gas.
 
-Where the function leaves the library's shape. It was written from the
-library once, by an agent given the repository, and is as it was first
-written; it was read against the Solidity statement by statement
-afterwards, and no line of it was changed for gas. The three tables hold
-the library's constants in the library's order (compared by a script: 7
-steps, 57 bits, 57 factors).
+The three tables retain the library's constants in order (7 steps, 57
+bits, 57 factors). The Lean function differs in the following ways.
 
 - `log_2` requires its argument not to be zero, and `log2` here does
   not: `pow` calls it only on the side where `x` is not zero, the one
   place the library calls it from for this function.
-- An `if` that assigns is a `choose` of the value assigned and the value
-  before, and `pow`'s last `if`, which returns 0 or `pow_2`, is a
-  `choose` of the two. `if (x == 0)`, whose sides end the call
-  differently, stays an `if`.
+- An `if` that assigns becomes a `choose` between the new and old values.
+  In `pow`, zero input and an oversized exponent return early. Zero input
+  still requires a nonzero `y` after the check on `z`.
 - A `uint128` is a word here: where the library narrows a value
   (`uint128(l)`, `uint128(r)`, the difference it gives `pow_2`) the
-  function takes the low 128 bits (`wand` with 2^128 - 1).
+  function takes the low 128 bits (`&&& mask128`).
 - The steps are folds over the tables, not lines written out.
 
 Where the code leaves the baseline: it does not look at the selector,
@@ -57,7 +53,7 @@ def powCode : List Nat := PowArtifact.code
     `pow` of the three argument words returns or reverts with no data as
     `pow` does, after the requirements of solc's decoder. -/
 theorem pow_bytecode (cd : Call) :
-    Runs cd powCode (powChecked cd) := by
+    Runs cd powCode (Outcome.of (powChecked cd (cd 4) (cd 36) (cd 68))) := by
   have h : Runs cd powCode (powChecked.kernel.outcome cd) := PowArtifact.runs cd
   rwa [powChecked.outcome] at h
 

@@ -173,6 +173,13 @@ def isOperation (name : Name) : Bool :=
 initialize plainFn : TagAttribute ←
   registerTagAttribute `plain_fn "a function the reader keeps as a function of the kernel"
 
+/-- Project exports select one kernel. Allow the same verified loop
+    grouping as `plain_kernel f unrolled 4` for a scalar entry. -/
+register_option adder.unroll : Nat := {
+  defValue := 1
+  descr := "group independent iterate turns in scalar plain_kernel entries (power of two)"
+}
+
 register_option adder.checkOnly : Bool := {
   defValue := false
   descr := "stop plain_kernel after reading and checking the program"
@@ -850,6 +857,31 @@ def turnResult (v : Expr) : Expr :=
       (mkApp (mkConst ``ForInStep [0]) (v.getArg! 0)) v
   else v
 
+theorem chooseFlag (flag a b : Nat) :
+    (if flag ≠ 0 then a else b) = choose flag a b := by
+  by_cases h : flag = 0 <;> simp [choose, h]
+
+theorem choosePair (flag : Nat) (cd : Call) (a b : Nat) :
+    (if flag ≠ 0 then keccak cd [a,b] else keccak cd [b,a]) =
+      keccak cd [choose flag a b, choose flag b a] := by
+  by_cases h : flag = 0 <;> simp [choose, h]
+
+-- Prelude comparisons already produce a word flag. In the swapped-pair
+-- idiom share both the flag and the hash. Keep other hashes in their arms.
+private def wordChoice? (e : Expr) : Option Expr := do
+  _root_.guard (e.isAppOfArity ``_root_.ite 5 && (e.getArg! 0).isConstOf ``Nat)
+  let p := (e.getArg! 1).consumeMData
+  _root_.guard (p.isAppOfArity ``Ne 3 && (p.getArg! 0).isConstOf ``Nat && p.appArg!.nat? == some 0)
+  let flag := p.getArg! 1
+  let x := (e.getArg! 3).consumeMData
+  let y := e.appArg!.consumeMData
+  if x.isAppOfArity ``keccak 2 && y.isAppOfArity ``keccak 2 && x.getArg! 0 == y.getArg! 0 then
+    if let some (_, [a,b]) := x.appArg!.listLit? then
+      if let some (_, [c,d]) := y.appArg!.listLit? then
+        if a == d && b == c then
+          return mkApp4 (mkConst ``choosePair) flag (x.getArg! 0) a b
+  return mkApp3 (mkConst ``chooseFlag) flag x y
+
 mutual
 
 /-- What `e` is, once nothing more can be done at its head: a term that is
@@ -955,6 +987,14 @@ partial def head (env : Array Expr) (e : Expr) : ReadM Expr := do
           return (← mayIf env #[ty,args[1]!,args[2]!,mkApp ok args[3]!,mkApp ok args[4]!]).appArg!
         -- Keep comparisons intact before Nat.decLt unfolds to a successor.
         if type.isConstOf ``Nat then
+          if let some proof := wordChoice? (e.instantiateRev env) then
+            let flag := proof.getArg! 0
+            if proof.isAppOf ``choosePair then
+              let select := mkApp (mkConst ``choose) (← bind #[] (mkConst ``Nat) flag)
+              let (a,b) := (proof.getArg! 2, proof.appArg!)
+              let pair ← mkListLit (mkConst ``Nat) [mkApp2 select a b, mkApp2 select b a]
+              return mkApp2 (mkConst ``keccak) (proof.getArg! 1) pair
+            return mkApp3 (mkConst ``choose) flag (proof.getArg! 1) proof.appArg!
           if let some (a, b) ← natEq? (args[1]!.instantiateRev env) then
             let c := mkApp2 (mkConst ``weq) a b
             return mkApp3 (mkConst ``choose) c (args[3]!.instantiateRev env) (args[4]!.instantiateRev env)
@@ -2799,6 +2839,9 @@ def inlineLink (rhs primary : Expr) : MetaM Expr := do
       let ty ← inferType e
       let pf := mkApp4 (mkConst ``inlineStep [← getLevel ty]) ty e b (← mkEqRefl b)
       return .visit {expr := b, proof? := some pf}
+    if let some pr := wordChoice? e then
+      let some (_,_,rhs) := (← inferType pr).eq? | return .continue
+      return .visit {expr := rhs, proof? := some pr}
     if let .letE n ty val body _ := e then
       let val := val.consumeMData
       if val.isAppOfArity ``_root_.ite 5 && isArr (← whnf ty) then
@@ -3872,7 +3915,7 @@ partial def keepsArrays (name : Name) : CoreM Bool := do
         !(lo.nat? == some 0 || lo.rawNatLit? == some 0) || (step.find? fun y => (rangeFor? y).isSome).isSome).isSome then return (true, met)
     for used in info.value.getUsedConstants do
       if used == ``Array.replicate || used == ``Array.set! || used == ``Array.size || used == ``arrBytes ||
-          used == ``keccakBytes || used == `Adder.Prelude.keccakSlice || used == ``precompileWord || used == ``modexpWord ||
+          used == ``keccakBytes || used == `Adder.Prelude.BytesSlice.keccak || used == `Adder.Prelude.keccakSlice || used == ``precompileWord || used == ``modexpWord ||
           used == ``List.toArray || used == ``Array.mk || used == ``Array.mkEmpty then
         return (true, met)
       if met.contains used || !ours used then continue
@@ -4600,6 +4643,15 @@ elab "plain_kernel " f:ident : command => do
       return
     -- A function that keeps arrays has the one kernel.
     if ← liftCoreM (keepsArrays name) then return ← declareArrFor name
+    let k := adder.unroll.get (← getOptions)
+    if k != 1 then
+      let e := k.log2
+      unless 2 ≤ k && 2 ^ e == k && e < 256 do
+        throwError "adder.unroll expects a power of two below 2^256"
+      let some c ← (unroll e name).run' {}
+        | throwError "adder.unroll needs an iterate step independent of the turns left"
+      discard <| declare c false (some (name, c ++ `same)) (some name)
+      return
     if ← declareFor name false then
       -- Where the body cannot be read with its functions written out, a loop
       -- then lying inside a loop, there is the one kernel.

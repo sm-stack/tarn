@@ -14,11 +14,11 @@
 #
 # check   Lean proofs, `same`, tamper rejection, the EVM comparison and the
 #         cost model.
-# same    the code of `sumChecked` is the example's byte for byte, and so
-#         is what the cost model says of it; `powChecked`'s is not (its
-#         `if` is laid out from the other side: `docs/design/reader.md`),
-#         and must not grow past the example's. `rounds` is the test's
-#         artifact byte for byte; `verify` and `verifyAt` are the code of
+# same    `sumChecked` and `powChecked` match the examples byte for byte
+#         in both runtime and gas model. `powChecked` uses explicit throws
+#         and a two-sided branch on the same entry arguments as exp64.
+#         `rounds` matches the control test byte for byte.
+#         `verify` and `verifyAt` are the code of
 #         the examples' kernels as written, built here each time: the
 #         examples' artifacts are those kernels unrolled, which a `for`
 #         is not.
@@ -83,7 +83,8 @@ lean:
 same:
 	cmp artifacts/sum-checked.hex $(CALLDATA)/artifacts/sum-checked.hex
 	cmp artifacts/sum-checked.gas $(CALLDATA)/artifacts/sum-checked.gas
-	test $$(wc -c < artifacts/pow.hex) -le $$(wc -c < $(EXP64)/artifacts/pow.hex)
+	cmp artifacts/pow.hex $(EXP64)/artifacts/pow.hex
+	cmp artifacts/pow.gas $(EXP64)/artifacts/pow.gas
 	cmp artifacts/rounds.hex $(CONTROL)/artifacts/rounds-plain.hex
 	cmp artifacts/rounds.gas $(CONTROL)/artifacts/rounds-plain.gas
 	mkdir -p out/same

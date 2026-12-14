@@ -9,9 +9,10 @@ order. Where it leaves the library's shape: `Statements.lean`.
 `pow(uint128,uint128,uint128)`: no value, 96 bytes of arguments, each
 below 2^128. That the result is x^(y/z) times anything is not proved here.
 -/
-import Adder.Read
+import Adder.Prelude
 
 open Adder
+open scoped Adder.Prelude
 
 namespace Exp64
 
@@ -145,43 +146,41 @@ def pow2Table : List (Nat × Nat) := [
   (0x20000000000000000, 0x8000000000000058b90bfbe8e7bcf4a4),
   (0x10000000000000000, 0x800000000000002c5c85fdf473de72a2)]
 
+def mask128 : Nat := 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF
+
 /-- `log_2(x)` for `x` not zero (`pow` calls it only so). -/
 def log2 (x : Nat) : Nat :=
   let (b, l) := logSteps.foldl (fun ((b, l) : Nat × Nat) (t, s, k) =>
-    let lt := wlt b t
-    (choose lt (wshl k b) b, choose lt (wsub l s) l)) (x, 0xFE000000000000000000000000000000)
+    let lt : Nat := b < t
+    (choose lt (b <<< k) b, choose lt (l - s) l)) (x, 0xFE000000000000000000000000000000)
   let (_, l) := logBits.foldl (fun ((b, l) : Nat × Nat) bit =>
-    let b := wshr 127 (wmul b b)
-    let big := wiszero (wlt b 0x100000000000000000000000000000000)
-    (choose big (wshr 1 b) b, choose big (wor l bit) l)) (b, l)
-  wand l (2 ^ 128 - 1)
+    let b := (b * b) >>> 127
+    let big : Nat := b >= 2 ^ 128
+    (choose big (b >>> 1) b, choose big (l ||| bit) l)) (b, l)
+  l &&& mask128
 
 /-- `pow_2(x)`. -/
 def pow2 (x : Nat) : Nat :=
   let r := pow2Table.foldl (fun r (bit, k) =>
-    choose (wand x bit) (wshr 127 (wmul r k)) r) 0x80000000000000000000000000000000
-  let r := wshr (wsub 127 (wshr 121 x)) r
-  wand r (2 ^ 128 - 1)
-
-def mask128 : Nat := 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF
+    choose (x &&& bit) ((r * k) >>> 127) r) 0x80000000000000000000000000000000
+  let r := r >>> (127 - (x >>> 121))
+  r &&& mask128
 
 /-- `pow(x, y, z)`. -/
-def pow (x y z : Nat) : Outcome :=
-  .require z [] <|
+def pow (x y z : Nat) : May (List Nat) := do
+  require! z
   if x = 0 then
-    .require y [] <| .returns [0]
-  else
-    let l := wdiv (wmul (wand (wsub mask128 (log2 x)) mask128) y) z
-    .returns [choose (wlt mask128 l) 0 (pow2 (wand (wsub mask128 l) mask128))]
+    require! y
+    return [0]
+  let l := (((mask128 - log2 x) &&& mask128) * y) / z
+  if l > mask128 then return [0]
+  return [pow2 ((mask128 - l) &&& mask128)]
 
-/-- `pow` behind solc's decoder of an external `pow(uint128,uint128,uint128)`. -/
-def powChecked (cd : Call) : Outcome :=
-  .require (wiszero (callValue cd)) [] <|
-  .require (wiszero (wlt (dataSize cd) 100)) [] <|
-  .require (wlt (cd 4) (2 ^ 128)) [] <|
-  .require (wlt (cd 36) (2 ^ 128)) [] <|
-  .require (wlt (cd 68) (2 ^ 128)) [] <|
-  pow (cd 4) (cd 36) (cd 68)
+/-- The decoder accepts trailing bytes and checks each full ABI word before narrowing. -/
+def powChecked (cd : Call) (x y z : Nat) : May (List Nat) := do
+  require! !(callValue cd) && dataSize cd >= 100
+  require! x < 2 ^ 128 && y < 2 ^ 128 && z < 2 ^ 128
+  pow x y z
 
 plain_kernel powChecked
 

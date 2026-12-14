@@ -121,7 +121,7 @@ theorem returns (cd : Call) :
   have h := runs cd
   unfold Adder.Kernel.Compiled.outcome at h
   unfold Adder.Kernel.Compiled.denote
-  rw [show Merkle.stepAt.kernel.requires = [] from by decide +kernel] at h
+  rw [show Merkle.stepAt.kernel.requires = upReqs [] from by decide +kernel, outcomeOf_nil] at h
   exact h
 
 end

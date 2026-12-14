@@ -64,7 +64,8 @@ def powCode : List Nat := PowArtifact.code
 
 /-- On every call the code does what `powChecked` does: it returns the
     words the function returns, or reverts with the bytes it raises. -/
-theorem pow_bytecode (cd : Call) : Runs cd powCode (.of (powChecked cd)) :=
+theorem pow_bytecode (cd : Call) :
+    Runs cd powCode (.of (powChecked cd (cd 4) (cd 36) (cd 68))) :=
   PowArtifact.function cd
 
 /-- info: 'Do.pow_bytecode' depends on axioms: [propext, Quot.sound] -/

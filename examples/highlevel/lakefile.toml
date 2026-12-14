@@ -1,0 +1,23 @@
+name = "highlevel"
+defaultTargets = ["Showcase"]
+
+[[require]]
+name = "adder"
+path = "../../formal"
+
+[[require]]
+name = "calldata"
+path = "../calldata/formal"
+
+[[require]]
+name = "merkle"
+path = "../merkle/formal"
+
+[[lean_lib]]
+name = "ScalarBaseline"
+srcDir = "../../benchmarks/swar"
+roots = ["BabyScalar"]
+
+[[lean_lib]]
+name = "Showcase"
+roots = ["src.Main", "merklePath.src.Main", "baby.src.Main", "combinators.src.Main", "refinement.src.Main", "Showcase", "ArraySpec", "Imperative", "Bench", "TypedSum", "TypedVerify", "Canonical"]

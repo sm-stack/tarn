@@ -540,14 +540,18 @@ To read that takes the function, `Plain.lean` and `Evm.lean`; the kernel
 language is not in it. `both` is 69 B and 113 gas against 251 B and 285 for
 the Solidity.
 
-A function that may revert returns an `Outcome`, asks with `.require` and
-ends in `.returns`; its theorem is stated with `Runs`:
+A function that may revert can use `May` and `require!`. The scoped
+operators below work on EVM words. The theorem uses `Runs` with
+`Outcome.of` to describe both returns and reverts.
 
-    def mulDivPlain (a b d : Nat) : Outcome :=
+    open scoped Adder.Prelude
+
+    def mulDivPlain (a b d : Nat) : May (List Nat) := do
       ...
-      .require (wlt prod1 d) [] <|
+      require! prod1 < d
+      if !prod1 then return [prod0 / d]
       ...
-      .returns [choose (wiszero prod1) short long]
+      return [dividend * inv]
 
 A function may use whatever Lean can work out as it is read: other
 functions, pairs and structures of numbers, and a fold over a list of
@@ -561,12 +565,12 @@ numbers, a function for each round, and
       rcFullLast.foldl fullRound s
 
 `mulDivPlain` (`examples/math`) compiles to the bytes of the kernel written
-with `Build`, 152 of them, and `sixteen` of `tests/straight` to those of
+with `Build`, 147 of them, and `sixteen` of `tests/straight` to those of
 `sixteenBuild`; each check compares the files. Reading `hashUpTo5` of
 `examples/poseidon2` with its permutation, called and in place, and
-proving each is its kernel takes 9 s. What depends on a number not known as
-the function is read is refused: a `match` or a recursion on an argument,
-Lean's own `+` or `if` on one. So is a number of 2^256 or more.
+proving each is its kernel takes 9 s. Inside a `do` block the reader
+recognizes guards and one-sided returns such as the one above. A word
+literal must be smaller than 2^256.
 
 A loop is `iterate` on an argument:
 
@@ -584,11 +588,16 @@ a field element, and else as a word. The count is any word.
 A function that takes the call first reads its data where it computes:
 
     def sumFrom (cd : Call) (first n : Nat) : Nat :=
-      (iterate n (0, first) fun _ (acc, at_) => (wadd acc (cd at_), wadd at_ 32)).1
+      (iterate n (0, first) fun _ ((acc, at_) : Nat × Nat) => (acc + cd at_, at_ + 32)).1
 
     def sum (cd : Call) (off : Nat) : Nat :=
-      let start := wadd off 4
-      sumFrom cd (wadd start 32) (cd start)
+      let start := off + Cursor.afterSelector
+      sumFrom cd (start + 32) (cd start)
+
+The [modern examples report](docs/design/modern-examples-r2.md) covers
+the checked decoders, how to run `adder check` on an individual entry and
+the current runtime sizes and Osaka gas measurements. The tables below
+record earlier layouts.
 
 `examples/calldata` has that sum of a `uint256[]` and a polynomial by
 Horner's rule over one, each as it is and with what Solidity requires of
@@ -610,11 +619,12 @@ holds for every hash function; on the EVM it is Keccak-256.
 calldata, two words hashed the smaller first:
 
     def hashPair (cd : Call) (a b : Nat) : Nat :=
-      let first := wlt b a
+      let first : Nat := b < a
       keccak cd [choose first b a, choose first a b]
 
     def rootFrom (cd : Call) (leaf first n : Nat) : Nat :=
-      (iterate n (leaf, first) fun _ (node, at_) => (hashPair cd node (cd at_), wadd at_ 32)).1
+      (iterate n (leaf, first) fun _ ((node, at_) : Nat × Nat) =>
+        (hashPair cd node (cd at_), at_ + 32)).1
 
 `verify(bytes32[] proof, bytes32 root, bytes32 leaf)` beside Solady's
 `MerkleProofLib.verifyCalldata` and OpenZeppelin's

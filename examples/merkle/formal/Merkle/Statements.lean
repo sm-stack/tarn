@@ -2,9 +2,10 @@
 STATEMENTS for the check of a Merkle path.
 
 What to read. The five theorems state ordinary Lean functions: the
-functions (`Merkle/Verify.lean`), what they are written with
-(`formal/Adder/Plain.lean`: the arithmetic on words, `choose`, `iterate`,
-`keccak`, `dataSize`, `callValue` and `Outcome.require`; `Call`, `Chain` and `Outcome`
+functions (`Merkle/Verify.lean`), the scoped operators and guards in
+`Adder.Prelude`, `Cursor.afterSelector` in `Adder.Cursor`, and their meanings
+(word arithmetic, `choose`, `iterate`, `keccak`, `dataSize`, `callValue` and
+`Outcome.of` in `formal/Adder/Plain.lean`, plus `Call`, `Chain` and `Outcome`
 in `Lang.lean`), and `Evm.lean` with `W`. Nothing of the kernel language.
 The checker, its soundness proof and the generated artifact files need no
 review: Lean's kernel checks them.
@@ -66,7 +67,7 @@ def verifyCheckedCode : List Nat := VerifyCheckedArtifact.code
     data where one of the function's requirements fails, and returns the
     answer where none does. -/
 theorem verifyChecked_bytecode (cd : Call) :
-    Runs cd verifyCheckedCode (verifyChecked cd (cd 4) (cd 36) (cd 68)) :=
+    Runs cd verifyCheckedCode (Outcome.of (verifyChecked cd (cd 4) (cd 36) (cd 68))) :=
   VerifyCheckedArtifact.function cd
 
 /-- info: 'Merkle.verifyChecked_bytecode' depends on axioms: [propext, Quot.sound] -/

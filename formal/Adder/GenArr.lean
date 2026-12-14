@@ -2658,7 +2658,7 @@ def news (j : Job) (facts : Facts) (before : Option (CState × String × String)
               | _ => none)
           | _ => none
     -- A live view of an array whose original capacity was checked.
-    let bound := bound.orElse fun _ => do
+    let liveBound (n : Nat) (i : String) (s : CState) (name h : String) : Option (GenM String) := do
       let some (.alen a) := j.top.c.node n | none
       guard (a < n)
       for ((_,p),k) in indexed (anews.take made) do
@@ -2683,6 +2683,22 @@ def news (j : Job) (facts : Facts) (before : Option (CState × String × String)
               (fun _ => claim n) (fun _ => decide (j.top.c.node n = some (.alen n) ∧ n < n) && holdsLen j.top.c s.mem k n)
             return s!"(liveSize_ok ctx_ok inherit{i} {h})"
       none
+    -- zipWith selects one of two live lengths. Both fit independently
+    -- of which arm is taken, so no additional runtime guard is needed.
+    let bound := bound.orElse fun _ => do
+      if let some (.ite t x y) := j.top.c.node n then
+        guard (t < n && x < n && y < n)
+        -- A loop can rename a still live input. Its earlier state
+        -- remains a valid witness for the original length expression.
+        let size := fun a label => liveBound a label s name h <|> do
+          let (old,oname,oh) ← before
+          liveBound a label old oname oh
+        let left ← size x s!"{i}l"
+        let right ← size y s!"{i}r"
+        return do
+          addClaim s!"new{i}ite" s!"nodeAt lowNodes {n} = some (.ite {t} {x} {y})"
+          return s!"(by rw [den_ite μ cd (sem cd) (env cd) lowNodes new{i}ite (by decide) (by decide) (by decide)]; split; exact {← right}; exact {← left})"
+      liveBound n (toString i) s name h
     let bound := bound.orElse fun _ => do
       let (atSize,sn,sh) ← match j.top.c.node n with
         | some (.loop ..) => if s.tags.contains (.is n) then before else none
@@ -3788,7 +3804,8 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
         pure ({ v' with ran := (x, ran) :: v'.ran }, "fun data => goal cd = .reverts data", s!"fail{i}",
           s!"fun _ f{i} => {propagate}")
     let (after',nf,hf,made) ← if v.body.isNone && j.k.nodes.any (fun
-        | .anew n _ => (after.tags.contains (.is n) && (v.c.node n matches some (.loop ..))) || (v.c.node n matches some (.alen _))
+        | .anew n _ => (after.tags.contains (.is n) && (v.c.node n matches some (.loop ..))) ||
+            (v.c.node n matches some (.alen _) | some (.ite ..))
         | _ => false) then
         news j facts (some (arrive,nameA,hA)) 64 after nameF s!"a{i}" ""
       else pure (after,nameF,s!"a{i}","")
