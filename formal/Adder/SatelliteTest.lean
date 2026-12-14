@@ -121,6 +121,16 @@ example : closed (.hashOf [.data 0 1]) = false := by decide +kernel
 example : closed (.pre .sha256 true [.data 0 1]) = false := by decide +kernel
 example : closed .value = false := by decide +kernel
 
+-- Length after stores into a loop's borrowed input. Changing the
+-- loop to return a different array must invalidate the stub premise.
+private def throughLoop : List Node :=
+  [.avar 0, .num 1, .loop 0 1 [] [0] (.arr 0), .aset 2 1 1]
+private def loopCtx : Ctx := ⟨Gen.ofList throughLoop, 4, .nil, 0, [], []⟩
+private def borrow (i : Nat) : Body := ⟨[.avar i], [], [0], [], none⟩
+example : sameLen loopCtx 3 0 = false := by decide +kernel
+example : transformLen [borrow 0] 1 throughLoop loopCtx 3 0 = true := by decide +kernel
+example : transformLen [borrow 1] 1 throughLoop loopCtx 3 0 = false := by decide +kernel
+
 private def window : List Node := [.num 68, .num 32, .hashOf [.data 0 1]]
 example : covered window 64 100 0 window = true := by decide +kernel
 example : covered window 64 99 0 window = false := by decide +kernel

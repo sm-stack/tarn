@@ -185,6 +185,11 @@ impl World {
         self.db.insert_account_info(at, AccountInfo::default().with_code(bytecode));
     }
 
+    /// Restore a deployed contract's initial storage for a profile.
+    pub fn set_storage(&mut self, at: Address, slot: U256, value: U256) {
+        self.db.insert_account_storage(at, slot, value).expect("empty backing database");
+    }
+
     /// Send `init` to the deployment proxy with `salt`, and keep what it
     /// makes: the contract is in this world afterwards. An error where the
     /// proxy reverts, which is what it does when the creation fails.

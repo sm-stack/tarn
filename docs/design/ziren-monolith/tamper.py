@@ -44,11 +44,11 @@ def check(project, adder):
         check_command("missing bundle.json")
         print("rejected missing manifest")
         manifest.write_bytes(original)
-        for name in ["sat_0", "ziren"]:
+        for name in [*(f"sat_{i}" for i in range(len(json.loads(original)["satellites"]))), "ziren"]:
             path = out / f"{name}.hex"
             code = path.read_text()
             path.write_text(("ff" if code[:2] != "ff" else "00") + code[2:])
-            check_command("bundle runtime mismatch" if name == "sat_0" else "source or runtime changed")
+            check_command("bundle runtime mismatch" if name != "ziren" else "source or runtime changed")
             print("rejected mutated runtime", name)
             path.write_text(code)
         check_command()

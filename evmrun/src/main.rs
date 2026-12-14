@@ -1,6 +1,8 @@
 //! Gas profiles and differential runs of contract bytecode (revm, Osaka).
 //!
 //!   evmrun prof <code> <nwords>                               gas by opcode on one random input
+//!   evmrun prof <code> file:<hex file> [<address>=<code> ...]  profile long calldata with other deployed runtimes
+//!                                                             slot:<address>:<key>:<value> restores a storage word
 //!   evmrun prof <code> cd:<calldata hex>                      the same on this call; one that reverts
 //!                                                             is profiled too, with `err=` after its gas
 //!   evmrun diff <codeA> <codeB> <nwords> <count> [<selector hex>] [<address>=<code> ...] [cap:<word>:<n> ...] [bits:<word> ...] [in:<file>] [value:<n>] [each]
@@ -151,7 +153,11 @@ fn group(name: &str) -> &'static str {
 }
 
 fn world(code: &str, others: &[String]) -> World {
-    let mut world = World::new(&load_code(code));
+    with_deployments(&load_code(code), others)
+}
+
+fn with_deployments(code: &[u8], others: &[String]) -> World {
+    let mut world = World::new(code);
     for other in others {
         let (address, path) = other.split_once('=').expect("expected <address>=<code>");
         world.deploy(address.parse::<Address>().expect("address"), &load_code(path));
@@ -163,14 +169,24 @@ fn describe(outcome: &Outcome) -> String {
     format!("ret={} gas={} err={}", to_hex(&outcome.output), outcome.gas, outcome.error.as_deref().unwrap_or("none"))
 }
 
-fn prof(code: &str, input: &str) {
+fn prof(code: &str, input: &str, others: &[String]) {
     let bytes = load_code(code);
     // The call's data as given, or that many random words.
     let calldata = match input.strip_prefix("cd:") {
+        None if input.starts_with("file:") => load_code(&input[5..]),
         Some(hex) => from_hex(hex),
         None => inputs(&mut Rng(0x9e3779b97f4a7c15), input.parse().expect("number of words, or cd:<calldata hex>"), 100),
     };
-    let (outcome, profile) = World::new(&bytes).profile(&calldata);
+    let (slots, deployed): (Vec<_>, Vec<_>) = others.iter().cloned().partition(|s| s.starts_with("slot:"));
+    let mut at = with_deployments(&bytes, &deployed);
+    for slot in slots {
+        let mut parts = slot[5..].split(':');
+        let address = parts.next().unwrap().parse::<Address>().expect("address");
+        let key = parts.next().unwrap().parse::<U256>().expect("slot");
+        let value = parts.next().unwrap().parse::<U256>().expect("value");
+        at.set_storage(address, key, value);
+    }
+    let (outcome, profile) = at.profile(&calldata);
     // A call that reverts is profiled like any other, and said to revert.
     let failed = outcome.error.as_ref().map_or(String::new(), |why| format!(" err={why}"));
     println!("runtime={}B gas={} ret={}B{failed}", bytes.len(), outcome.gas, outcome.output.len());
@@ -764,7 +780,7 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     let number = |i: usize| args[i].parse::<usize>().expect("number");
     match args.get(1).map(String::as_str) {
-        Some("prof") => prof(&args[2], &args[3]),
+        Some("prof") => prof(&args[2], &args[3], &args[4..]),
         Some("diff") => diff(&args[2], &args[3], number(4), number(5), &args[6..]),
         Some("split") => split_runs(&args[2], number(3), number(4), &args[5..]),
         Some("cost") => cost_model(&args[2], &args[3], number(4), number(5), &args[6..]),
@@ -817,6 +833,6 @@ fn main() {
         }
         Some("deploy") => deploy(&args[2], &args[3..]),
         Some("call") => println!("{}", describe(&world(&args[2], &args[4..]).call(&from_hex(&args[3])))),
-        _ => eprintln!("usage: evmrun prof <code> <nwords>|cd:<calldata hex> | diff <codeA> <codeB> <nwords> <count> [<selector>] [<address>=<code> ...] [cap:<word>:<n> ...] [bits:<word> ...] [in:<file>] | gas|call <code> <calldata hex> [<address>=<code> ...] | split <code> <nwords> <count> [...] | cost <code> <gas file> <nwords> <count> [...] | trace <code> <calldata hex> | stretches <code> <calldata hex> <opcode> <n> ... | deploy <code> [init:<file>] [at:<address>]"),
+        _ => eprintln!("usage: evmrun prof <code> <nwords>|cd:<calldata hex>|file:<hex file> [<address>=<code> ...] | diff <codeA> <codeB> <nwords> <count> [<selector>] [<address>=<code> ...] [cap:<word>:<n> ...] [bits:<word> ...] [in:<file>] | gas|call <code> <calldata hex> [<address>=<code> ...] | split <code> <nwords> <count> [...] | cost <code> <gas file> <nwords> <count> [...] | trace <code> <calldata hex> | stretches <code> <calldata hex> <opcode> <n> ... | deploy <code> [init:<file>] [at:<address>]"),
     }
 }

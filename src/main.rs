@@ -265,9 +265,17 @@ struct Copy {
     shared: Shared,
 }
 
+fn layout_price(built: &codegen::Structured, opt: &codegen::Options) -> u128 {
+    if opt.objects {
+        u128::from(built.gas)
+    } else {
+        cost(built.gas, built.linked().len(), opt.runs)
+    }
+}
+
 /// Cheaper over the expected calls and no return path dearer.
-fn nowhere_dearer(new: &codegen::Structured, kept: &codegen::Structured, runs: u64) -> bool {
-    let price = |b: &codegen::Structured| cost(b.gas, b.linked().len(), runs);
+fn nowhere_dearer(new: &codegen::Structured, kept: &codegen::Structured, opt: &codegen::Options) -> bool {
+    let price = |b: &codegen::Structured| layout_price(b, opt);
     let no_dearer = |a: &[u32], b: &[u32]| a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x <= y);
     price(new) < price(kept) && new.gas <= kept.gas && no_dearer(&new.paths, &kept.paths) && no_dearer(&new.turns, &kept.turns)
 }
@@ -437,11 +445,11 @@ impl Kernel {
 
     /// The same, or nothing where no copy can be laid out.
     fn laid_out(&self, opt: &codegen::Options, base: usize, label: &str) -> Option<(codegen::Structured, adder::words::Words)> {
-        let price = |built: &codegen::Structured| cost(built.gas, built.linked().len(), opt.runs);
+        let price = |built: &codegen::Structured| layout_price(built, opt);
         let mut lowered = Vec::new();
         let mut best: Option<(codegen::Structured, usize)> = None;
         let nowhere_dearer = |new: &codegen::Structured, kept: &_| {
-            if opt.hot { new.prefer(kept, opt) } else { nowhere_dearer(new, kept, opt.runs) }
+            if opt.hot { new.prefer(kept, opt) } else { nowhere_dearer(new, kept, opt) }
         };
         // Each copy, and where a turn of a loop has a choice between words
         // the copy again with the choice a branch of the turn and not a
@@ -581,6 +589,10 @@ impl Kernel {
         }
         let (mut built, at) = best?;
         let (low, words, _) = lowered.swap_remove(at)?;
+        // Hot objects already compete under pressure per frame. Repeating
+        // the whole search for each global pressure setting also rebuilds
+        // all cold frames and can discard the selected hot schedules.
+        if opt.objects && opt.hot_frames[0].is_some() { return Some((built, words)); }
         // Compare complete layouts after choosing the original copy.
         // Local savings can make a join or a later loop more expensive.
         if low.ops.len() >= 24 || low.loops.iter().any(|l| l.body.ops.len() >= 12 || l.body.ops.iter().any(|op| matches!(op, LOp::Hash(..)))) {
@@ -872,7 +884,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
         witness += &adder::simplify::rewrite_inner(&mut candidate, false, false, adder::simplify::Algebra {
             reduce: expanded || share.algebra.reduce, ..share.algebra
         });
-        if arrays && !expanded && std::iter::once(&source.graph).chain(source.bodies.iter().map(|b| &b.graph))
+        if arrays && !opt.objects && !expanded && std::iter::once(&source.graph).chain(source.bodies.iter().map(|b| &b.graph))
             .any(|g| g.nodes.iter().any(|n| matches!(n, adder::graph::FNode::ANew(..)))) {
             let mut other = read_graph(path);
             let proof = adder::simplify::rewrite_inner(&mut other, true, false, share.algebra);
@@ -960,7 +972,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
                     // With an exact trip count there is no reason to use
                     // the hot mode's estimated number of turns. Charge
                     // deployment for every byte of the linked candidate.
-                    let spend = opt.cascade && opt.hot && built.loops_at.len() == 1
+                    let spend = !opt.objects && opt.cascade && opt.hot && built.loops_at.len() == 1
                         && new.loops_at.is_empty() && new.trace.is_empty() && built.trace.is_empty()
                         && new.linked().len() <= pack::CODE_LIMIT
                         && cost(new.gas, new.linked().len(), opt.runs)
@@ -978,7 +990,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
         if let Some((candidate, witness)) = alternative {
             let other = Kernel::of(candidate, share);
             if let Some((new, words)) = other.try_structured(opt, 0, "simplified") {
-                let take = if opt.hot { new.prefer(&built, opt) } else { nowhere_dearer(&new, &built, opt.runs) };
+                let take = if opt.hot { new.prefer(&built, opt) } else { nowhere_dearer(&new, &built, opt) };
                 if take {
                     (built, lowered) = (new, words);
                     std::fs::write(&sidecar, witness).expect("write");
@@ -1218,10 +1230,10 @@ fn sharing(args: &[String]) -> Copies {
         expand: flag(args, "--expand").and_then(|x| x.parse().ok()).unwrap_or(0),
         budget: flag(args, "--budget").and_then(|x| x.parse().ok()).unwrap_or(pack::CODE_LIMIT),
         forward: on("--forward"),
-        algebra: adder::simplify::Algebra { lanes: on("--lanes"), lazy_mod: on("--lazy-mod"), reduce: on("--reduce-words") },
+        algebra: adder::simplify::Algebra { objects: on("--objects"), lanes: on("--lanes"), lazy_mod: on("--lazy-mod"), reduce: on("--reduce-words") },
         word_bounds: on("--word-bounds"),
         stride_bounds: on("--stride-bounds"),
-        hot: on("--hot"),
+        hot: on("--hot") || args.chunks(2).any(|pair| pair[0]=="--hot-frame"),
         simplify: !off("--simplify"),
         stops: !off("--stop-only"),
         share: !off("--share"),
@@ -1277,6 +1289,11 @@ fn options(args: &[String]) -> codegen::Options {
             "--entry-cost" => opt.entry_cost = value != 0,
             "--keep-spills" => opt.keep_spills = value != 0,
             "--immediate-offsets" => opt.immediate_offsets = value != 0,
+            "--hot-frame" => {
+                if let Some(slot) = opt.hot_frames.iter_mut().find(|id| id.is_none()) {
+                    *slot = Some(value);
+                }
+            }
             "--hot-body" => {
                 if let Some(slot) = opt.hot_bodies.iter_mut().find(|id| **id == usize::MAX) {
                     *slot = value;

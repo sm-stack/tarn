@@ -1,5 +1,27 @@
 # Ziren CompactShrink as one Lean entry
 
+## Stage c-7
+
+[Hot scheduling and placement](multi-contract-c7.md) saved **680,743
+execution gas** against c-6 on both transports. The winner expands 27
+caller/callee pairs, schedules 16 hot frames and uses three runtimes.
+Main is 23,367 bytes and its satellites are 9,004 and 18,812 bytes.
+The [fresh Osaka measurements](ziren-monolith/osaka-c7.json) include
+opcode totals for all five builds and 24 rejected mutations per Adder build.
+
+| Transport | Execution | Transaction | STATICCALLs | Gas below cap |
+|---|---:|---:|---:|---:|
+| Raw | 11,598,892 | 14,794,116 | 9 | 1,983,100 |
+| Mode 3 | 11,942,482 | 14,798,702 | 10 | 1,978,514 |
+
+Both paths still cost more than OPSuccinct and f-2c. Copies alone cost
+6,328,443 raw gas. Mode 3 adds a separate decoder outside the theorem.
+
+`adder verify` and `adder audit` passed with both satellite code pins
+and only `[propext, Quot.sound]`. Kernel replay covered `Planned`, 230
+generated modules and `Statements`. All 12 external tamper checks passed.
+See the [proof results and hashes](multi-contract-c7.md#proof-generation).
+
 ## Stage c-6
 
 [Automatic placement](auto-inlining-c6.md) reduced raw execution by
@@ -27,8 +49,8 @@ and both built-in tamper checks. The compositional `Runs` theorem depends
 only on `[propext, Quot.sound]`. All 11 external tamper tests passed.
 The raw transaction remains above both reference verifiers.
 The sections below record the original z-1 measurements and proof.
-Use the default build for c-6 or add `inline = "never"` to the staged
-`[build]` table for the original placement.
+Use commit `a828861` for c-6 and `4732c99` for z-1. Disabling inlining
+on c-7 still permits hot scheduling and replication.
 
 ## Stage z-1 baseline
 
@@ -248,12 +270,12 @@ calldata, Lake outputs and generated proof sources.
 ```sh
 export LEAN_NUM_THREADS=2 CHECK_JOBS=1 CARGO_BUILD_JOBS=2
 export RUST_MIN_STACK=33554432 PYTHONDONTWRITEBYTECODE=1
-export TMPDIR=/tmp/adder-dx/c6
+export TMPDIR="$PWD/.context/tmp"
 mkdir -p "$TMPDIR"
 D=$PWD/docs/design/ziren-monolith
 A=$PWD/target/release/adder
 P=$(mktemp -d "$TMPDIR/replay.XXXXXXXX")
-cargo build --release
+cargo build --release --workspace
 python3 "$D/project.py" "$P"
 (cd "$P" && "$A" build && "$A" profile)
 (cd "$P/.adder" && lake env lean "$D/Replay.lean")
@@ -263,12 +285,12 @@ python3 "$D/measure.py" "$P" --solc solc
 (cd formal && lake build +Adder.SatelliteTest +Adder.GenBundle)
 cargo test --release --test project -- --ignored borrowed_array_results satellite_with_private_scratch cold_boundaries
 make test
-git diff db524e5 -- formal/Adder/{Lang,Plain,Evm,Check}.lean
+git diff 318f68c -- formal/Adder/{Lang,Plain,Evm,Check}.lean
 ```
 
 To repeat the additional module checks, run these loops in the same shell.
 The audit replays the selected entry module, `Export` for z-1 and
-`Planned` for c-6. The native replay uses the original `Export`.
+`Planned` for c-6 and c-7. The native replay uses the original `Export`.
 
 ```sh
 (set -e

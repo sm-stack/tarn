@@ -1,4 +1,5 @@
 use super::*;
+use std::collections::{BTreeMap, BTreeSet};
 
 const FAST: &str = "--beam 1 --moves 1 --swap 1 --again 0 --hot 0";
 // A single move sometimes cannot even bring both operands to the top.
@@ -16,7 +17,7 @@ const SEARCH: &[&str] = &[
 ];
 // Relocatable units need a free stack window for their continuation,
 // scratch cursor and deep copies at joins.
-const BOUNDED_OBJECTS: &str = "--beam 2 --moves 3 --swap 6 --simplify 0 --land 0 --again 0 --hot 0 --turn-jumps 1 --bounded-joins 1 --places 13 --deep-operands 1 --shapes 0 --objects 1";
+const BOUNDED_OBJECTS: &str = "--beam 2 --moves 3 --swap 6 --again 0 --hot 0 --turn-jumps 1 --bounded-joins 1 --places 13 --deep-operands 1 --shapes 0 --objects 1";
 // Expanded loop bodies expose repeated literals and address arithmetic.
 const INLINE_OBJECTS: &str = "--pin 1 --immediate-offsets 1 --fuse-count 1 --align-turns 1";
 const CASCADE: &str = "--hot 1 --cascade 1";
@@ -189,50 +190,200 @@ fn winner(
     }
 }
 
+// Compare each caller's exclusive gas after crediting the removed
+// calls at their measured per-entry leaf cost. The combined plan still
+// has to beat every complete bundle under revm.
+#[derive(Default)]
+struct Rollback {
+    baseline: BTreeMap<String, u64>,
+    costs: BTreeMap<String, u64>,
+    winners: BTreeMap<String, (i128, Vec<String>)>,
+}
+
+impl Rollback {
+    fn groups(plan: &str) -> BTreeMap<&str, Vec<&str>> {
+        let mut groups = BTreeMap::<_, Vec<_>>::new();
+        for pair in plan.split(',') {
+            if let Some((_, caller)) = pair.split_once('@') {
+                groups.entry(caller).or_default().push(pair);
+            }
+        }
+        groups
+    }
+
+    fn record(&mut self, plan: &str, exclusive: &BTreeMap<String, u64>) {
+        for (caller, pairs) in Self::groups(plan) {
+            let (Some(old), Some(new)) = (self.baseline.get(caller), exclusive.get(caller)) else {
+                continue;
+            };
+            let removed: i128 = pairs
+                .iter()
+                .map(|p| i128::from(self.costs.get(*p).copied().unwrap_or(0)))
+                .sum();
+            let delta = i128::from(*new) - i128::from(*old) - removed;
+            if delta < 0
+                && self
+                    .winners
+                    .get(caller)
+                    .is_none_or(|(best, _)| delta < *best)
+            {
+                self.winners.insert(
+                    caller.into(),
+                    (delta, pairs.into_iter().map(String::from).collect()),
+                );
+            }
+        }
+    }
+
+    fn probe(&self, plan: &str) -> String {
+        let mut pairs = vec![];
+        for mut group in Self::groups(plan).into_values().filter(|g| g.len() > 1) {
+            group.sort_by_key(|p| self.costs.get(*p).copied().unwrap_or(0));
+            group.pop();
+            pairs.extend(group);
+        }
+        pairs.sort_unstable();
+        pairs.join(",")
+    }
+
+    fn plan(&self) -> String {
+        let mut pairs: Vec<_> = self
+            .winners
+            .values()
+            .flat_map(|(_, v)| v)
+            .map(String::as_str)
+            .collect();
+        pairs.sort_unstable();
+        pairs.join(",")
+    }
+}
+
 impl Project {
     // All candidates share the same source. Each new export may renumber
     // bodies and loops, so preserve the complete winning object and plan.
     fn choose_partition(
         &self,
         mut best: split::Partition,
+        fast: bool,
         mut path: PathBuf,
         tmp: &Path,
         runs: u64,
         dir: &str,
     ) -> Result<Vec<u8>> {
         let mut placement = String::new();
-        for (index, plan) in std::mem::take(&mut best.plans).into_iter().enumerate() {
-            println!("  Inline trial · {plan}");
-            let trial = || -> Result<_> {
-                let module = self.export(&plan)?;
-                let out = tmp.join(format!("inline-{index}"));
-                let mut cmd = Command::new(env::current_exe()?);
-                cmd.args(["__candidate", &format!("{module}.graph")])
-                    .arg(&out)
-                    .args([
-                        "--runs",
-                        &runs.to_string(),
-                        "--turns",
-                        &MODEL_TURNS.to_string(),
-                    ])
-                    .args(BOUNDED_OBJECTS.split_whitespace())
-                    .args(INLINE_OBJECTS.split_whitespace());
-                run_command(&mut cmd)?;
-                let path = out.join("code");
-                let objects = fs::read(path.with_extension("obj"))?;
-                let candidate = split::partition(&path, &objects, self, module, false, runs)?;
-                Ok((candidate, path))
-            };
-            match trial() {
-                Ok((candidate, file)) if candidate.price < best.price => {
-                    best = candidate;
-                    path = file;
-                    placement = plan;
+        let mut index = 0;
+        let prior = best.hits.clone();
+        let mut trial = |plan: &str, hot: &[usize], simplify: bool| -> Result<_> {
+            index += 1;
+            let module = self.export(plan)?;
+            let out = tmp.join(format!("inline-{index}"));
+            let mut cmd = Command::new(env::current_exe()?);
+            cmd.args(["__candidate", &format!("{module}.graph")])
+                .arg(&out)
+                .args([
+                    "--runs",
+                    &runs.to_string(),
+                    "--turns",
+                    &MODEL_TURNS.to_string(),
+                ])
+                .args(BOUNDED_OBJECTS.split_whitespace())
+                .args(if simplify {
+                    ["--simplify", "1", "--land", "1"]
+                } else {
+                    ["--simplify", "0", "--land", "0"]
+                })
+                .args(INLINE_OBJECTS.split_whitespace());
+            for f in hot {
+                cmd.args(["--hot-frame", &f.to_string()]);
+            }
+            if simplify {
+                // Rewrites act on the entire graph. Compete separately and
+                // keep the matching certificate for satellite and Main.
+                cmd.args(["--lanes", "1"]);
+            }
+            run_command(&mut cmd)?;
+            let path = out.join("code");
+            let objects = fs::read(path.with_extension("obj"))?;
+            let candidate = split::partition(&path, &objects, self, module, false, Some(&prior))?;
+            if !hot.is_empty() {
+                // Check the rewrite and every linked instruction trace
+                // before replacing the bounded fallback. This only runs
+                // the generator. Full kernel checking remains in verify.
+                let staging = out.join("linked");
+                let dir = staging.to_str().ok_or("invalid trial directory")?;
+                Candidate::publish_plan(&path, dir, &self.name, plan)?;
+                candidate.bundle.publish(self, dir, module)?;
+                let base = serde_json::to_string(&staging.join(&self.name))?;
+                let check = out.join("CheckLayout.lean");
+                let entry = self.lean_entry(module)?;
+                let links = candidate.bundle.lean();
+                fs::write(&check, format!(r#"import {module}
+import Adder.GenBundle
+#eval Adder.Kernel.Gen.bundle {entry}.kernel "{entry}.kernel" {base} {links} 65536 "{module}" true
+"#))?;
+                lake(&["build", "+Adder.GenBundle"])?;
+                lake(&["env", "lean", check.to_str().ok_or("invalid check path")?])?;
+            }
+            Ok((candidate, path))
+        };
+        let mut plans = std::mem::take(&mut best.plans);
+        let mut rollback = Rollback {
+            baseline: best.exclusive.clone(),
+            costs: best.leaf_cost.clone(),
+            ..Default::default()
+        };
+        let mut tried = BTreeSet::new();
+        let mut accepted = String::new();
+        // Simultaneously remove one expensive expansion in each multi-
+        // leaf caller, so the marginal effect in each exclusive frame
+        // can be measured with a single extra export. Combine the best
+        // subset observed for each caller and measure the result again.
+        for stage in 0..3 {
+            if stage == 1 {
+                plans = vec![rollback.probe(&accepted)];
+            }
+            if stage == 2 {
+                plans = vec![rollback.plan()];
+            }
+            for plan in &plans {
+                if plan.is_empty() || !tried.insert(plan.clone()) {
+                    continue;
                 }
-                Ok(_) => {}
-                Err(e) => eprintln!("  Skipping inline trial · {e}"),
+                if stage > 0 {
+                    println!("  Per-caller rollback · {plan}");
+                }
+                println!("  Inline trial · {plan}");
+                match trial(plan, &[], false) {
+                    Ok((candidate, file)) => {
+                        if plan.split(',').count() > accepted.split_terminator(',').count() {
+                            accepted = plan.clone();
+                        }
+                        rollback.record(plan, &candidate.exclusive);
+                        if candidate.rank() < best.rank() {
+                            best = candidate;
+                            path = file;
+                            placement = plan.clone();
+                        }
+                    }
+                    Err(e) => eprintln!("  Skipping inline trial · {e}"),
+                }
             }
         }
+        if !fast && !best.hot.is_empty() && path.with_extension("low").exists() {
+            let hot = best.hot.clone();
+            for simplify in [false, true] {
+                println!("  Hot frames {hot:?} · simplify {simplify}");
+                match trial(&placement, &hot, simplify) {
+                    Ok((candidate, file)) if candidate.rank() < best.rank() => {
+                        best = candidate;
+                        path = file;
+                    }
+                    Ok(_) => (),
+                    Err(e) => eprintln!("  Skipping hot trial · {e}"),
+                }
+            }
+        }
+        println!("  Selected bundle · {} gas", best.price);
         let module = if placement.is_empty() {
             "Export"
         } else {
@@ -270,14 +421,14 @@ impl Project {
             cmd.args(["__candidate", "Export.graph"])
                 .arg(&out)
                 .args(["--runs", &runs.to_string(), "--turns", &MODEL_TURNS.to_string()])
-                .args(BOUNDED_OBJECTS.split_whitespace());
+                .args(BOUNDED_OBJECTS.split_whitespace()).args(["--simplify", "0", "--land", "0"]);
             let path = out.join("code");
             if run_command(&mut cmd).is_ok() && path.with_extension("obj").exists() {
                 let objects = fs::read(path.with_extension("obj"))?;
                 if self.build.exceeds(&path, &objects)? {
-                    match split::partition(&path, &objects, self, "Export", auto_inline, runs) {
+                    match split::partition(&path, &objects, self, "Export", auto_inline, None) {
                         Ok(bundle) => {
-                            return self.choose_partition(bundle, path, tmp.path(), runs, dir);
+                            return self.choose_partition(bundle, fast, path, tmp.path(), runs, dir);
                         }
                         Err(e) => eprintln!("  Bounded partition rejected · {e}"),
                     }
@@ -620,8 +771,8 @@ impl Project {
                     let path = emit(true)?;
                     let objects = fs::read(path.with_extension("obj"))?;
                     let bundle =
-                        split::partition(&path, &objects, self, "Export", auto_inline, runs)?;
-                    return self.choose_partition(bundle, path, tmp.path(), runs, dir);
+                        split::partition(&path, &objects, self, "Export", auto_inline, None)?;
+                    return self.choose_partition(bundle, fast, path, tmp.path(), runs, dir);
                 };
                 // Disabling inlining can itself bring the frame layout under budget.
                 if measured {
@@ -697,6 +848,20 @@ impl Project {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rollback_keeps_the_profitable_subset_per_caller() {
+        let mut r = Rollback::default();
+        r.baseline.extend([("x".into(), 100), ("y".into(), 100)]);
+        r.costs.extend([("a@x".into(), 30), ("b@x".into(), 50), ("b@y".into(), 40)]);
+        let plan = "a@x,b@x,b@y";
+        r.record(plan, &BTreeMap::from([("x".into(), 183), ("y".into(), 110)]));
+        assert_eq!(r.plan(), "b@y");
+        let probe = r.probe(plan);
+        assert_eq!(probe, "a@x");
+        r.record(&probe, &BTreeMap::from([("x".into(), 116)]));
+        assert_eq!(r.plan(), "a@x,b@y");
+    }
 
     #[test]
     fn bounded_layout_is_opt_in_and_keeps_the_development_candidates() {

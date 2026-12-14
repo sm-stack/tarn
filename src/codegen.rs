@@ -42,6 +42,8 @@ pub struct Options {
     pub keep_spills: bool,
     /// Source body numbers selected for a bounded last-read search.
     pub hot_bodies: [usize; 3],
+    /// Ranked source function IDs for relocatable object scheduling.
+    pub hot_frames: [Option<usize>; 16],
     /// Try keeping a repeated wide literal on the stack within a segment.
     pub pin: bool,
     /// Reuse the next count as a descending index in straight turns.
@@ -138,7 +140,7 @@ pub struct Options {
 
 impl Default for Options {
     fn default() -> Self {
-        Options { project: false, objects: false, static_entries: false, read_schedule: false, entry_cost: false, keep_spills: false, immediate_offsets: false, hot_bodies: [usize::MAX; 3], cascade: false, fuse_count: false, align_turns: false, deep_operands: false, bounded_joins: false, pin: false, literal_turns: false, hot: false, counted_return: false, beam: 24, max_moves: 5, max_swap: 6, lookahead: 3, slack: 1, runs: 500, spill: 0, wide: true, again: 20_000_000, strict: false, limit: u64::MAX, land: true, fall_cheap: false, turns: 1, period: 1, deep_entry: false, by_need: false, places: 0, turn_jumps: false, kept_from: 0, reach: 16, shapes: true, array_base: 0, rom_scratch: 0, reduce: false, pressure: false, remat: false }
+        Options { hot_frames: [None; 16], project: false, objects: false, static_entries: false, read_schedule: false, entry_cost: false, keep_spills: false, immediate_offsets: false, hot_bodies: [usize::MAX; 3], cascade: false, fuse_count: false, align_turns: false, deep_operands: false, bounded_joins: false, pin: false, literal_turns: false, hot: false, counted_return: false, beam: 24, max_moves: 5, max_swap: 6, lookahead: 3, slack: 1, runs: 500, spill: 0, wide: true, again: 20_000_000, strict: false, limit: u64::MAX, land: true, fall_cheap: false, turns: 1, period: 1, deep_entry: false, by_need: false, places: 0, turn_jumps: false, kept_from: 0, reach: 16, shapes: true, array_base: 0, rom_scratch: 0, reduce: false, pressure: false, remat: false }
     }
 }
 
@@ -271,8 +273,11 @@ const DEPOSIT: u64 = 200;
 /// it, the NOT of a PUSH, or a PUSH shifted left, whichever costs least once
 /// each byte is charged its deposit over `runs` calls. A value of many ones
 /// or many trailing zeros takes few bytes the second or the third way.
-fn push_const(value: U256, runs: u64) -> (Vec<u8>, u32) {
+fn push_const(value: U256, runs: Option<u64>) -> (Vec<u8>, u32) {
     let plain = |v: U256| (push_bytes(v), if v.is_zero() { 2 } else { 3 });
+    // Relocatable objects minimize execution gas. Even a much shorter
+    // synthesized constant needs at least one additional instruction.
+    let Some(runs) = runs else { return plain(value) };
     let mut forms = vec![plain(value)];
     let (mut inverted, gas) = plain(!value);
     inverted.push(0x19);
@@ -618,7 +623,7 @@ struct Builder<'a> {
     /// into, nor one of two words a bit puts in order (`HashAt`), whose
     /// stores have their place already (`ahead`).
     pub(crate) stores: HashMap<usize, (usize, usize)>,
-    runs: u64,
+    runs: Option<u64>,
     /// See `Options::array_base`.
     array_base: usize,
     rom_scratch: usize,
@@ -670,7 +675,7 @@ impl<'a> Builder<'a> {
             landed: HashMap::new(),
             fn_writes: HashMap::new(),
             stores: HashMap::new(),
-            runs: opt.runs,
+            runs: (!opt.objects).then_some(opt.runs),
             array_base: opt.array_base,
             rom_scratch: opt.rom_scratch,
         }
@@ -1489,7 +1494,7 @@ fn arrangements(start: &[u32], op: &Op, need: &[u32], dup_ok: &[bool], opt: &Opt
     if !deep || op.call.is_some() {
         return arrangements_new(start, op, need, dup_ok, opt, deep, mem);
     }
-    let numbers = [opt.max_moves as u64, opt.slack as u64, opt.runs, opt.kept_from as u64, opt.places as u64, opt.reach as u64, opt.max_swap as u64];
+    let numbers = [opt.max_moves as u64, opt.slack as u64, if opt.objects { u64::MAX } else { opt.runs }, opt.kept_from as u64, opt.places as u64, opt.reach as u64, opt.max_swap as u64];
     let asked: Asked = (op.commutes, start.to_vec(), op.req.clone(), op.imms.clone(), op.places.clone(), need.to_vec(), dup_ok.to_vec(), mem.to_vec(), numbers);
     if let Some(found) = DEEP.with(|deep| deep.borrow().get(&asked).cloned()) {
         return found;
@@ -1519,7 +1524,7 @@ fn arrangements_new(start: &[u32], op: &Op, need: &[u32], dup_ok: &[bool], opt: 
                 let k = (r & !IMM) as usize;
                 let (push, gas) = match op.places.get(k).copied().flatten() {
                     Some(at) => ([push_bytes(U256::from(at)), vec![0x51]].concat(), if at == 0 { 5 } else { 6 }),
-                    None => push_const(op.imms[k], opt.runs),
+                    None => push_const(op.imms[k], (!opt.objects).then_some(opt.runs)),
                 };
                 bytes.extend(push);
                 cost += gas;
@@ -1577,7 +1582,7 @@ fn arrangements_new(start: &[u32], op: &Op, need: &[u32], dup_ok: &[bool], opt: 
                     // A constant kept in memory is loaded from there.
                     let (bytes, gas) = match op.places.get(k).copied().flatten() {
                         Some(at) => ([push_bytes(U256::from(at)), vec![0x51]].concat(), if at == 0 { 5 } else { 6 }),
-                        None => push_const(*imm, opt.runs),
+                        None => push_const(*imm, (!opt.objects).then_some(opt.runs)),
                     };
                     moves.push((s, gas, bytes));
                 }
@@ -1671,7 +1676,7 @@ fn swapped_up(start: &[u32], op: &Op, need: &[u32], opt: &Options, mem: &[(u32, 
                 let slot = (v & !IMM) as usize;
                 let (push, gas) = match op.places.get(slot).copied().flatten() {
                     Some(place) => ([push_bytes(U256::from(place)), vec![0x51]].concat(), if place == 0 { 5 } else { 6 }),
-                    None => push_const(op.imms[slot], opt.runs),
+                    None => push_const(op.imms[slot], (!opt.objects).then_some(opt.runs)),
                 };
                 stack.push(v);
                 bytes.extend(push);

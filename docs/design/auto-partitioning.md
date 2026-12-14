@@ -9,8 +9,10 @@ stateless satellites through `STATICCALL`. Clients need only Main's address.
 `[build].split` defaults to `"auto"`. The normal single-contract competition
 runs first. A layout up to 24,576 bytes stays eligible unless an explicit
 `max_module_bytes` or `max_proof_weight` excludes it. A split uses the smaller
-of 22,500 bytes and the configured cap for **each** runtime, including Main.
-The proof budget defaults to unlimited. `"never"` ignores both tuning limits
+of 24,576 bytes and the configured cap for **each** runtime, including Main.
+The default `max_contracts = 8` includes Main. See the [c-7 search](multi-contract-c7.md)
+for the inline and replication trials.
+The proof budget defaults to unlimited. `"never"` ignores the tuning limits
 and requires a deployable single runtime.
 
 ### Stage s-2 frame layout
@@ -32,10 +34,10 @@ source-level boundary.
 
 Each candidate gets a separate layout per module. The linker resolves local
 branches, continuations, calls and table references using backend relocation
-records. Only module-local offsets need to fit `PUSH2`. It links satellites
-first, then patches the resulting addresses into Main. It checks the final
-runtime sizes again. A satellite can call its own local functions. Cross-module
-edges must go from Main to a satellite.
+records. Only module-local offsets need to fit `PUSH2`. The planner orders
+the contracted graph topologically and rejects cycles.
+The linker works backwards from the last satellite, so each cross-module
+call has a known CREATE2 destination. It rechecks the final runtime sizes.
 
 ### Search and measurement
 
@@ -59,17 +61,16 @@ edges must go from Main to a satellite.
    under the new costs. `adder profile` warns about selected cuts that no
    manifest case exercised.
 5. Rank by estimated overhead, then satellite count and stable placement
-   order. Link and execute up to three distinct feasible finalists on every
-   case. Check the declared results and select the lowest total measured
-   execution gas, breaking ties in ranking order. With no cases, use the
-   best static placement. This competition measures only the supplied inputs
+   order. For each layout and sharing policy, execute up to three finalists
+   on every case. Check the declared results and select the lowest total
+   measured execution gas, breaking ties by contract count, then bytes.
+   With no cases, use the best static placement. This competition measures only the supplied inputs
    and finalists. Deployment gas is reported separately.
 
 The surrogate charges 100 gas for each warm access and another 2,500 for
 the first access to a satellite per transaction. It estimates dispatch
 and dense marshaling at 60 gas plus 15 per input or output word, adds
-53 per array word for the packing loop and child copy, or 6 per slice
-word for two copies. It estimates memory expansion with
+6 per copied array or slice word. It estimates memory expansion with
 `C(w) = 3w + floor(w² / 512)`, once to the caller's estimated high-water
 mark and separately for each child. Before profiling, array sizes use
 allocation bounds where available and 256 words otherwise. Scratch locations,
@@ -87,17 +88,17 @@ still uses the normal Solidity selector.
   shares `cd.chain`, so memory hashes and Osaka precompiles see the same
   chain functions. Raw calldata reads, size and value stay local.
 * **Array transforms** accept one fixed or bounded `Array Word` and return
-  the same length through updates of that argument. Main packs
+  the same length through updates of that argument. The caller packs
   `[id, length, elements…]` above live arrays, bypassing the copy loop at
   length zero. The satellite reads a 32-bit length and uses `CALLDATACOPY`
-  into its own first region. It returns exactly the element bytes. Main
+  into its own first region. It returns exactly the element bytes. The caller
   writes them directly into the destination region. Additional parameters,
   multiple arrays and resizing are outside this convention.
 * **Calldata slices** used by a hash or precompile need a literal offset.
   The length can be a literal or a word masked with a literal, for example
   `calldataSlice cd 68 (x &&& 31)`. The offset must follow the dense prefix
   (32 bytes per word, including the ID), and the maximum end must be at
-  most 65,504 bytes. Main uses `CALLDATACOPY` to preserve the entire bounded
+  most 65,504 bytes. The caller uses `CALLDATACOPY` to preserve the entire bounded
   window at its original byte offsets, rounding its end up to a whole word.
   Dynamic offsets and slices that overlap the prefix remain local.
 
@@ -105,7 +106,7 @@ Main is `.adder/out/<name>.hex`. Satellite files use `sat_N.hex`; each runtime
 has a matching creation file and plan. `bundle.json` records frame membership,
 routes, sizes, weights, Keccak-256 digests and addresses. Adder derives each
 satellite address from the standard CREATE2 proxy, a zero salt and the hash
-of the exact creation code. It then links those addresses into Main.
+of the exact creation code. It then links those addresses into their callers.
 
 `Deploy.s.sol` reads the creation files through Forge, checks the proxy and
 init-code hashes, deploys satellites before Main and checks each runtime's
@@ -136,8 +137,9 @@ packing, dispatch, exact result width, preservation outside scratch and the
 local frame convention over arbitrary hidden stack tails. The compiler,
 partition choices, reported hashes and generated proof text are untrusted.
 
-Each independent satellite proof chain can build in parallel through Lake.
-Its endpoint statement has the following form.
+Each satellite imports the endpoints that follow it in the manifest.
+An intermediate endpoint takes `[Pins cd.chain]` for their runtime bytes.
+The final satellite needs no further pins and has this statement.
 
 ```lean
 theorem runs (cd : Call) : Runs cd code (Outcome.of (entry cd))
@@ -154,7 +156,7 @@ unpacking, exact length, and preservation of every neighboring region
 when `copyBytes` updates the destination.
 
 The satellite entry dispatches to the corresponding lowered functions.
-Main uses a proved route lemma per remote frame. It imports the satellite's
+Each caller uses a proved route lemma per remote frame. It imports the satellite's
 `runs` and result bounds through that lemma, with a separate nonempty-code
 certificate. This is a constant number of lemma applications per boundary
 regardless of callee runtime size. There is no evaluation of the satellite
