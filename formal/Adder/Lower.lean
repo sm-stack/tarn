@@ -21,6 +21,7 @@ theorem flagOr (a b : Bool) : (a || b).toNat = wor a.toNat b.toNat := by cases a
 theorem flagNot (a : Bool) : (!a).toNat = wiszero a.toNat := by cases a <;> rfl
 theorem flagNe {α : Type} [BEq α] (a b : α) : (a != b) = !(a == b) := rfl
 theorem flagGuard (a : Bool) : (a = true) = (a.toNat = 1) := by cases a <;> simp
+theorem flagFalse (a : Bool) : ((!a) = true) = (a.toNat = 0) := by cases a <;> simp
 theorem addrLt (a b : Address) : (a < b) ↔ a.val < b.val := Iff.rfl
 theorem addrLe (a b : Address) : (a ≤ b) ↔ a.val ≤ b.val := Iff.rfl
 theorem addrGt (a b : Address) : (a > b) ↔ b.val < a.val := Iff.rfl
@@ -32,6 +33,11 @@ theorem boolEq (a b : Nat) : (decide (a = b)).toNat = weq a b := by
 theorem natFlag (a b : Nat) : (a == b).toNat = weq a b := by simp [beq_iff_eq, weq, Bool.toNat]
 theorem boolLt (a b : Nat) : (decide (a < b)).toNat = wlt a b := by
   by_cases h : a < b <;> simp [wlt, h]
+
+theorem boolLe (a b : Nat) : (decide (a ≤ b)).toNat = wiszero (wlt b a) := by
+  by_cases h : a ≤ b
+  · simp [h, wlt, wiszero, Nat.not_lt.mpr h]
+  · simp [h, wlt, wiszero, Nat.lt_of_not_ge h]
 
 theorem boolDecide (p : Prop) [Decidable p] : (decide p).toNat = if p then 1 else 0 := by
   split <;> simp_all
@@ -86,30 +92,84 @@ private def eraseFold (fold : Expr) (ctx : Simp.Context) (methods : Simp.Methods
     let h ← mkLambdaFVars #[a,b] (← r.getProof)
     return mkAppN (mkConst ``CallArray.erase) #[d,inst,xs,init,step,raw,h]
 
+theorem chooseEq (x y a b : Nat) :
+    (if x = y then a else b) = choose (weq x y) a b := by
+  by_cases h : x = y <;> simp [choose, weq, h]
+
+theorem chooseNe (x y a b : Nat) :
+    (if x ≠ y then a else b) = choose (weq x y) b a := by
+  by_cases h : x = y <;> simp [choose, weq, h]
+
+theorem chooseLt (x y a b : Nat) :
+    (if x < y then a else b) = choose (wlt x y) a b := by
+  by_cases h : x < y <;> simp [choose, wlt, h]
+
+theorem chooseLe (x y a b : Nat) :
+    (if x ≤ y then a else b) = choose (wlt y x) b a := by
+  by_cases h : x ≤ y
+  · simp [choose, wlt, h, Nat.not_lt.mpr h]
+  · simp [choose, wlt, h, Nat.lt_of_not_ge h]
+
+-- Keep word bindings shared in large loop bodies and hash chains. Expose
+-- Boolean expressions so their consumers can apply the flag lemmas.
+private def exposeFlags (e : Expr) : CoreM Expr :=
+  Core.transform e (post := fun x => do
+    if let .letE _ ty val body _ := x then
+      if ty.isConstOf ``Bool then return .done (body.instantiate1 val)
+    return .continue)
+
 /-- Normalize only the user definitions on paths to typed operations or
     eliminators. Leave the decoder, word operations and loops opaque. -/
-def lowerValue (rhs : Expr) (inline : NameSet) : MetaM (Expr × Expr) := do
+def lowerValue (rhs : Expr) (inline : NameSet) (links : Array Name := #[]) (share : Bool := false) : MetaM (Expr × Expr) := do
   let env ← getEnv
   let mut rules : SimpTheorems := {}
   for lemma in [``natFlag, ``flagAnd, ``flagOr, ``flagNot, ``flagNe, ``addrLt, ``addrLe, ``addrGt, ``addrGe,
       ``Word256.flag, ``Word256.valIf, ``boolEq, ``boolLt, ``boolIf, ``addrFlag, ``fpFlag,
       ``Word256.leVal, ``Word256.geVal, ``Word256.gtVal, ``Word256.eqVal, ``bindIf, ``raiseBind, ``pure_bind, ``bind_assoc] do
     rules ← rules.addConst lemma
+  for link in links do rules ← rules.addConst link
   rules ← rules.addConst ``boolDecide (prio := 10)
-  let ctx ← Simp.mkContext (config := {implicitDefEqProofs := false, maxSteps := 500000})
+  let ctx ← Simp.mkContext (config := {zeta := !share, implicitDefEqProofs := false, maxSteps := 500000})
     (simpTheorems := #[rules])
   let methods := Simp.mkDefaultMethodsCore #[]
   let pre : Simp.Simproc := fun e => do
     if let some n := e.getAppFn.constName? then
       if inline.contains n || n == ``CallArray.get || n == ``CallArray.Reader.read || (`Adder.Surface).isPrefixOf n || n == ``currentCall || n == ``hashTwo || n == ``Word256.read ||
           n == `Adder.Prelude.BytesSlice.hash || n == `Adder.Prelude.BytesSlice.readByte then
-        if let some b ← withTransparency .all (unfoldDefinition? e) then return .visit {expr := b}
+        if let some b ← withTransparency .all (unfoldDefinition? e) then
+          return .visit {expr := ← if share then exposeFlags b else pure b}
     methods.pre e
   let post : Simp.Simproc := fun e => do
+    -- The comparison can carry a reducible type alias or an elaborated
+    -- decision instance that the discrimination tree does not match.
+    if !links.isEmpty && e.isAppOfArity ``_root_.ite 5 && (e.getArg! 0).isConstOf ``Nat then
+      let p := (e.getArg! 1).consumeMData
+      let op := p.getAppFn.constName?.getD .anonymous
+      if [``Eq, ``Ne, ``LT.lt, ``GT.gt, ``LE.le, ``GE.ge].contains op && (p.getArg! 0).isConstOf ``Nat then
+        let a := p.appFn!.appArg!
+        let b := p.appArg!
+        let rev := op == ``GT.gt || op == ``GE.ge
+        let lemma := if op == ``Eq then ``chooseEq else if op == ``Ne then ``chooseNe
+          else if op == ``LT.lt || op == ``GT.gt then ``chooseLt else ``chooseLe
+        let pr := mkApp4 (mkConst lemma) (if rev then b else a) (if rev then a else b) (e.getArg! 3) e.appArg!
+        return .visit {expr := (← inferType pr).appArg!, proof? := some pr}
+    if e.isAppOfArity ``Bool.toNat 1 && e.appArg!.isAppOfArity ``Decidable.decide 2 then
+      let d := e.appArg!
+      let p := (d.getArg! 0).consumeMData
+      let mut pr := mkApp2 (mkConst ``boolDecide) p d.appArg!
+      if p.getAppNumArgs == 4 && (p.getArg! 0).isConstOf ``Nat then
+        let a := p.getArg! 2
+        let b := p.appArg!
+        if p.isAppOf ``LT.lt then pr := mkApp2 (mkConst ``boolLt) a b
+        if p.isAppOf ``GT.gt then pr := mkApp2 (mkConst ``boolLt) b a
+        if p.isAppOf ``LE.le then pr := mkApp2 (mkConst ``boolLe) a b
+        if p.isAppOf ``GE.ge then pr := mkApp2 (mkConst ``boolLe) b a
+      return .visit {expr := (← inferType pr).appArg!, proof? := some pr}
     if e.isAppOfArity ``Eq 3 && e.appArg!.isConstOf ``Bool.true then
       let x := e.getArg! 1
       if x.isAppOf ``Bool.and || x.isAppOf ``Bool.or || x.isAppOf ``Bool.not || x.isAppOf ``BEq.beq then
-        let pr ← mkAppM ``flagGuard #[x]
+        let pr ← if x.isAppOfArity ``Bool.not 1 then mkAppM ``flagFalse #[x.appArg!]
+          else mkAppM ``flagGuard #[x]
         return .visit {expr := (← inferType pr).appArg!, proof? := some pr}
     if let some i ← discrIndex env e then
       let x := e.getArg! i
@@ -138,6 +198,7 @@ def lowerValue (rhs : Expr) (inline : NameSet) : MetaM (Expr × Expr) := do
       let pr ← eraseFold e.appArg! ctx inner
       return .visit {expr := (← inferType pr).appArg!, proof? := some pr}
     post e
+  let rhs ← if share then exposeFlags rhs else pure rhs
   let (r, _) ← Simp.main rhs ctx {} { inner with post := outer }
   return (r.expr, ← mkEqSymm (← r.getProof))
 

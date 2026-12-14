@@ -135,6 +135,12 @@ structure BytesSlice where
 abbrev BytesArray := CallArray BytesSlice
 
 def wordAt [CallCtx] (pos : Nat) : U256 := Word256.read currentCall pos
+/-- Read a big-endian scalar of up to 32 bytes, right-aligned and zero
+    padded. The caller validates the width and the enclosing slice. -/
+def readScalar [CallCtx] (start size : Nat) : Bytes32 :=
+  let shift : Bytes32 := ⟨wsub 256 (wmul 8 size), Nat.mod_lt _ (by decide)⟩
+  Word256.read currentCall start >>> shift
+
 def byteAt [CallCtx] (pos : Nat) : U256 :=
   ⟨wbyte 0 (currentCall pos), by simp [wbyte]; exact Nat.lt_trans (Nat.mod_lt _ (by decide : 0 < 256)) (by decide)⟩
 def calldataSize [CallCtx] : U256 := ⟨dataSize currentCall, Nat.mod_lt _ (by decide)⟩
@@ -498,6 +504,23 @@ def exportContract (name : Name) : CommandElabM Name := do
 
 end
 
+-- Array indices and packed lanes use wrapping arithmetic on Nat.
+-- Opt in separately from the legacy word-valued predicates.
+end Adder.Prelude
+namespace Adder.Surface.WordOps
+scoped infixl:65 (priority := high) " + " => Adder.wadd
+scoped infixl:65 (priority := high) " - " => Adder.wsub
+scoped infixl:70 (priority := high) " * " => Adder.wmul
+scoped infixl:70 (priority := high) " / " => Adder.wdiv
+scoped infixl:70 (priority := high) " % " => Adder.wmod
+scoped infixl:60 (priority := high) " &&& " => Adder.wand
+scoped infixl:55 (priority := high) " ||| " => Adder.wor
+scoped infixl:58 (priority := high) " ^^^ " => Adder.wxor
+scoped notation:75 (priority := high) x:75 " <<< " s:76 => Adder.wshl s x
+scoped notation:75 (priority := high) x:75 " >>> " s:76 => Adder.wshr s x
+
+end Adder.Surface.WordOps
+namespace Adder.Prelude
 scoped infixl:65 (priority := high) " + " => Adder.wadd
 scoped infixl:65 (priority := high) " - " => Adder.wsub
 scoped infixl:70 (priority := high) " * " => Adder.wmul

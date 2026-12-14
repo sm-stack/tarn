@@ -419,3 +419,29 @@ def slices [CallCtx] (i : Nat) : May Bytes32 := do
   return keccakWord (y.wordAt 0 + y.byteAt 0 + callValue)
 plain_kernel slices
 end SurfaceTest
+
+namespace ContextFrames
+open Adder.Surface
+open scoped Adder.Surface.WordOps
+set_option adder.scalarFrames true
+
+structure Span where
+  start : Nat
+  stop : Nat
+
+@[plain_fn] def checkedSpan [CallCtx] (pos : Nat) : May Span := do
+  let stop := pos + (byteAt pos).val
+  require! pos < stop && stop <= calldataSize.val
+  return ⟨pos, stop⟩
+
+def sum [CallCtx] : May (List Nat) := do
+  let span ← checkedSpan 0
+  let mut total := 0
+  for i in [0:64] do
+    let pos := span.start + i
+    total := total + (if pos < span.stop then (byteAt pos).val else 0)
+  return [total]
+
+plain_kernel sum
+#guard sum.fns.length == 1
+end ContextFrames

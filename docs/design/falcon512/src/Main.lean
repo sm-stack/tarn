@@ -1,11 +1,13 @@
 /- Falcon-512 verification with ZKNOX Keccak-CTR and a prepared public key.
    The caller must authenticate the key and bind the message. -/
 import Adder.Swar
-open Adder Adder.Prelude Adder.Swar
+open Adder.Surface Adder.Swar
+open Adder (currentCall wclz wmulmod keccakOf)
+open scoped Adder.Surface.WordOps
 
 -- For each pair of stages store the parent and its two children
 -- together. The last stage only needs one factor per butterfly.
-def pairs : Array Word := #[
+def pairs : Array Nat := #[
   0x2a3a00010001, 0xfcb1be72a3a, 0x2d22ae81be7, 0x1fdb16680fcb,
   0x22510dd62ae8, 0xe25261002d2, 0x4bc29931668, 0x16e40c7b1fdb,
   0xa4f1d2c0dd6, 0x2c4c25c02251, 0x24622dce2610, 0x254924430e25,
@@ -39,7 +41,7 @@ def pairs : Array Word := #[
   0x22b926a20f6d, 0x23c11bba2321, 0x29f24491164, 0xf30bc8095c,
   0x1a41a4a1eff, 0x608277f0082, 0x13290f910b15, 0x1dc0dcb1b03]
 
-def lastStage : Array Word := #[
+def lastStage : Array Nat := #[
   0x2b1b0031, 0x3cd04ef, 0x1ac6171b, 0x2ab205cb,
   0x782263d, 0xf272a30, 0x206329d2, 0x281018cb,
   0x2e8305e8, 0x13c015e, 0x206d28ea, 0x1d41507,
@@ -107,34 +109,37 @@ def lastStage : Array Word := #[
 
 /-- u32 message length, 512 big-endian NTT residues, 40 bytes of salt,
     raw message, then the minimal Falcon compressed coefficient stream. -/
-def verify (cd : Call) : May (List Word) := do
-  let len := cd 0 >>> 224
+def verify [CallCtx] : May (List Nat) := do
+  let len := (wordAt 0).val >>> 224
   let key := 4
-  require! !callValue cd && len < 65536
+  require! callValue.val == 0
+  require! len < 65536
   let salt := key + 1024
   let payload := salt + 40 + len
-  require! payload < dataSize cd
-  let mut valid := 1
+  require! payload < calldataSize.val
+  -- Check each packed group before decoding.
+  let mut validGroups := 0
   for i in [0:32] do
-    valid := valid &&& inRange16 Falcon (cd (key + 32*i))
-  require! valid
+    if inRange16 Falcon (currentCall (key + 32*i)) != 0 then
+      validGroups := validGroups + 1
+  require! validGroups == 32
 
   -- One sign bit, seven low bits, then unary high bits, MSB first.
-  let mut a := zeros 512
+  let mut a := Array.replicate 512 0
   let mut bit := payload * 8
   let mut norm := 0
   for i in [0:512] do
-    let x := cd (bit >>> 3) <<< (bit &&& 7)
+    let x := currentCall (bit >>> 3) <<< (bit &&& 7)
     let hi := wclz (x <<< 8)
     require! hi < 16
     let mag := (hi <<< 7) + ((x >>> 248) &&& 127)
-    let sign := x >>> 255
-    require! !(sign && !mag)
+    let negative := (x >>> 255) != 0
+    require! !(negative && mag == 0)
     bit := bit + 9 + hi
     norm := norm + mag * mag
-    a[i] := choose sign (Falcon - mag) mag
-  Cursor.requireEnd cd ((bit + 7) >>> 3)
-  require! !(cd (bit >>> 3) <<< (bit &&& 7))
+    a := a.set! (i) (if negative then Falcon - mag else mag)
+  require! ((bit + 7) >>> 3) == calldataSize.val
+  require! (currentCall (bit >>> 3) <<< (bit &&& 7)) == 0
   require! norm <= 34034726
 
   -- Two Cooley-Tukey stages per pass. Insert two zero bits at
@@ -159,10 +164,10 @@ def verify (cd : Call) : May (List Word) := do
       let x := wmulmod a[e]! z Falcon
       let p := wmulmod (v+x) l Falcon
       let q := wmulmod (v+Falcon-x) r Falcon
-      a[i] := (u+w+p) % Falcon
-      a[b] := (u+w+Falcon-p) % Falcon
-      a[c] := (u+Falcon-w+q) % Falcon
-      a[e] := (u+2*Falcon-w-q) % Falcon
+      a := a.set! (i) ((u+w+p) % Falcon)
+      a := a.set! (b) ((u+w+Falcon-p) % Falcon)
+      a := a.set! (c) ((u+Falcon-w+q) % Falcon)
+      a := a.set! (e) ((u+2*Falcon-w-q) % Falcon)
 
   -- Fuse the ninth stage with h multiplication and the first inverse
   -- stage. The high halfword is the negated inverse twiddle.
@@ -171,10 +176,10 @@ def verify (cd : Call) : May (List Word) := do
     let t := lastStage[j]!
     let u := a[i]!
     let v := wmulmod a[i+1]! (t &&& 65535) Falcon
-    let p := wmulmod (u+v) (cd (key+2*i) >>> 240) Falcon
-    let q := wmulmod (u+Falcon-v) (cd (key+2*i+2) >>> 240) Falcon
-    a[i] := (p+q) % Falcon
-    a[i+1] := wmulmod (q+Falcon-p) (t >>> 16) Falcon
+    let p := wmulmod (u+v) (currentCall (key+2*i) >>> 240) Falcon
+    let q := wmulmod (u+Falcon-v) (currentCall (key+2*i+2) >>> 240) Falcon
+    a := a.set! (i) ((p+q) % Falcon)
+    a := a.set! (i+1) (wmulmod (q+Falcon-p) (t >>> 16) Falcon)
 
   -- Paired Gentleman-Sande stages in reverse order. Mirror each
   -- stage (exponents sum to 512), swap children and reverse each
@@ -198,23 +203,23 @@ def verify (cd : Call) : May (List Word) := do
       let x := a[e]!
       let p := wmulmod (v+Falcon-u) l Falcon
       let q := wmulmod (x+Falcon-w) r Falcon
-      a[i] := (u+v+w+x) % Falcon
-      a[b] := (p+q) % Falcon
-      a[c] := wmulmod (w+x+2*Falcon-u-v) z Falcon
-      a[e] := wmulmod (q+Falcon-p) z Falcon
+      a := a.set! (i) ((u+v+w+x) % Falcon)
+      a := a.set! (b) ((p+q) % Falcon)
+      a := a.set! (c) (wmulmod (w+x+2*Falcon-u-v) z Falcon)
+      a := a.set! (e) (wmulmod (q+Falcon-p) z Falcon)
 
   -- Consume accepted samples in order, folding inverse scaling into s1.
-  let seed := keccakBytes cd (dataBytes cd salt (40 + len))
+  let seed := (keccakBytes salt (40 + len)).val
   let mut used := 0
   for counter in [0:64] do
-    let digest := keccakOf cd [(seed,0,32), (counter,24,8)]
+    let digest := keccakOf currentCall [(seed,0,32), (counter,24,8)]
     for j in [0:16] do
       if used == 512 then break
       let x := (digest >>> (240 - 16*j)) &&& 65535
       if x < 61445 then
         let prod := wmulmod a[used &&& 511]! 12265 Falcon
         let r := (x + Falcon - prod) % Falcon
-        let s := choose (r > 6144) (Falcon-r) r
+        let s := if r > 6144 then Falcon-r else r
         norm := norm + s*s
         used := used + 1
     if used == 512 then break

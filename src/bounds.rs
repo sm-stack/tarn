@@ -1467,7 +1467,9 @@ impl<'a> Finder<'a> {
                     rounds.push(format!("BR {b} {way} ; {}", cert_text(&at.cert(&uses))));
                     continue;
                 }
-                if !self.more {
+                // Only continuing turns carry a side proof across a join.
+                // At a stop the generator needs a single certificate there.
+                if !self.more || stops {
                     uses.iter().enumerate().for_each(|(i, u)| kept[i] &= u.is_some());
                     continue;
                 }

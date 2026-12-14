@@ -4,6 +4,6 @@ kernel_seconds = 240
 max_heartbeats = 32000000
 bounded_layout = true
 
-# The auto-inlined layout fails proof generation on requirement order.
+# Retain shared frames for the compact deployment. Remove this section to compete with inlining.
 [build]
 inline = "never"

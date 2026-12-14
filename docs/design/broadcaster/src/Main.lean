@@ -1,171 +1,164 @@
 import Adder.Prelude
-open Adder
-open Adder.Prelude (BytesSlice)
+open Adder.Surface
+open scoped Adder.Surface.WordOps
+open Adder (currentCall keccakOf)
 
 namespace Broadcaster
 
-def readScalar (cd : Call) (start size : Nat) : Bytes32 :=
-  let shift : Bytes32 := ⟨wsub 256 (wmul 8 size), Nat.mod_lt _ (by decide)⟩
-  Word256.read cd start >>> shift
+error! InvalidRlp()
+error! InvalidRoot()
+error! WrongHeader()
+error! InvalidProof()
+error! WrongNode()
+error! InvalidPath()
+error! MissingAccount()
+error! InvalidValue()
 
-open Adder.Prelude
+structure Frame where
+  start : Nat
+  stop : Nat
+  deriving Inhabited
 
--- Absolute payload and exclusive end. Zero end signals invalid framing.
-@[plain_fn] def item (cd : Call) (pos limit : Word) : Word × Word :=
-  let tag := cd.byteAt pos
-  let base := choose (tag < 192) 128 192
+-- All positions are absolute. Reject nonminimal lengths and single-byte
+-- strings that should have been encoded as their payload.
+def decodeItem [CallCtx] (pos limit : Nat) : May Frame := do
+  let tag := (byteAt pos).val
+  let base := if tag < 192 then 128 else 192
   let short := tag - base
   let width := short - 55
   let next := pos + 1
-  let longLen := cd next >>> (256 - 8 * width)
-  let start := choose (tag < 128) pos (choose (short < 56) next (next + width))
-  let size := choose (tag < 128) 1 (choose (short < 56) short longLen)
-  let canonical := choose (tag < 128) 1 (choose (short < 56)
-    ((tag != 129) ||| (cd.byteAt next >= 128))
-    ((cd.byteAt next != 0) &&& (longLen >= 56)))
+  let longLen := currentCall next >>> (256 - 8 * width)
+  let start := if tag < 128 then pos else if short < 56 then next else next + width
+  let size := if tag < 128 then 1 else if short < 56 then short else longLen
+  let first := (byteAt next).val
+  let canonical := tag < 128 || (if short < 56 then tag != 129 || first >= 128
+    else first != 0 && longLen >= 56)
   let stop := start + size
-  (start, choose ((pos < limit) &&& (stop <= limit) &&& canonical) stop 0)
+  require! pos < limit && stop <= limit && canonical, InvalidRlp
+  return ⟨start, stop⟩
 
--- Validate the list and locate one field. A failed cursor stays failed.
-@[plain_fn] def fields (cd : Call) (start limit index capacity : Word) : May (Word × Word) := do
+@[plain_fn] def item [CallCtx] (pos limit : Nat) := decodeItem pos limit
+
+structure Scan where
+  count : Nat
+  selected : Nat
+
+-- Branches contain sixteen references and an empty value. Accounts
+-- contain two canonical scalars followed by two hashes.
+@[plain_fn] def fields [CallCtx] (start limit index capacity : Nat) : May Scan := do
   let mut pos := start
   let mut count := 0
-  let mut selected := 0
-  let mut valid := 1
+  let mut selected := start
   for _ in [0:capacity] do
-    let active := (pos != 0) &&& (pos < limit)
-    let frame := item cd pos limit
-    let stop := frame.2
-    let tag := cd.byteAt pos
-    -- Branch values are empty for fixed-width keys. Each other field
-    -- is empty, a hash, or a short inline list.
-    let reference := (tag == 128) ||| ((count < 16) &&&
-      ((tag == 160) ||| ((tag >= 192) &&& (stop - pos < 32))))
-    let scalar := (tag < 192) &&& (stop - frame.1 <= 32) &&&
-      ((frame.1 == stop) ||| (cd.byteAt frame.1 != 0))
-    let account := choose (count < 2) scalar (tag == 160)
-    let shape := choose (capacity == 17) reference
-      (choose (capacity == 4) account ((capacity == 2) ||| (tag < 192)))
-    valid := valid &&& (wiszero active ||| shape)
-    selected := choose ((count == index) &&& active) pos selected
-    count := count + active
-    pos := choose active stop pos
-  return (choose ((pos == limit) &&& valid) count 0, selected)
+    if pos == limit then break
+    let frame ← decodeItem pos limit
+    let tag := (byteAt pos).val
+    let reference := tag == 128 || (count < 16 &&
+      (tag == 160 || (tag >= 192 && frame.stop - pos < 32)))
+    let scalar := tag < 192 && frame.stop - frame.start <= 32 &&
+      (frame.start == frame.stop || byteAt frame.start != 0)
+    let account := if count < 2 then scalar else tag == 160
+    let shape := if capacity == 17 then reference else
+      if capacity == 4 then account else capacity == 2 || tag < 192
+    require! shape, InvalidRlp
+    selected := if count == index then pos else selected
+    count := count + 1
+    pos := frame.stop
+  require! pos == limit, InvalidRlp
+  return ⟨count, selected⟩
 
-inductive RootKind where
-  | state
-  | storage
+def rootAt [CallCtx] (pos limit index capacity : Nat) : May Nat := do
+  let frame ← decodeItem pos limit
+  require! frame.stop == limit && byteAt pos >= 192, InvalidRoot
+  let scan ← fields frame.start limit index capacity
+  require! scan.count >= 4 && byteAt scan.selected == 160, InvalidRoot
+  return currentCall (scan.selected + 1)
 
-def rootAt (cd : Call) (pos limit : Word) (kind : RootKind) : May Word := do
-  let index := match kind with | .state => 3 | .storage => 2
-  let capacity := match kind with | .state => 32 | .storage => 4
-  let frame := item cd pos limit
-  if frame.2 != limit then revert! 1
-  if cd.byteAt pos < 192 then revert! 1
-  let scan ← fields cd frame.1 limit index capacity
-  if scan.1 < 4 then revert! 2
-  if cd.byteAt scan.2 != 160 then revert! 2
-  return cd (scan.2 + 1)
+structure Path where
+  length : Nat
+  bits : Nat
+  wanted : Nat
 
--- Compact hex paths have one flag nibble and, for even lengths, zero padding.
--- Align both prefixes to the high end of a word, including 33-byte paths.
-@[plain_fn] def compact (cd : Call) (pos limit key depth : Word) : Word × Word × Word :=
-  let path := item cd pos limit
-  let head := cd.byteAt path.1
+-- Compact paths have a flag nibble and, for even lengths, zero padding.
+-- Only two-field nodes carry paths. Branches consume one nibble directly.
+@[plain_fn] def compact [CallCtx] (pos start stop key depth count : Nat) : May Path := do
+  let head := (byteAt start).val
   let flag := head >>> 4
   let odd := flag &&& 1
-  let n := 2 * (path.2 - path.1) + odd - 2
+  let n := 2 * (stop - start) + odd - 2
   let shift := 256 - 4 * n
-  let bits := cd (path.2 - 32) <<< shift
+  let bits := currentCall (stop - 32) <<< shift
   let wanted := ((key <<< (4 * depth)) >>> shift) <<< shift
-  let leaf := flag >= 2
-  let valid := (cd.byteAt pos < 192) &&& (path.2 > path.1) &&& (flag < 4) &&&
-    (odd ||| ((head &&& 15) == 0)) &&& (n <= (64 - depth)) &&&
-    (choose leaf (depth + n == 64) (n != 0))
-  (choose valid path.2 0, n, bits == wanted)
+  let valid := byteAt pos < 192 && stop > start && flag < 4 &&
+    (odd == 1 || (head &&& 15) == 0) && n <= 64 - depth &&
+    (if flag >= 2 then depth + n == 64 else n != 0)
+  require! count == 17 || valid, InvalidPath
+  return ⟨n, bits, wanted⟩
 
--- The proof wraps each encoded node in a string. Inline children may also
--- be followed in place once the supplied node list is exhausted.
-def walk (cd : Call) (proof : BytesSlice) (key root : Word) : May (Word × Word) := do
+-- Proof strings wrap encoded nodes. Once the list ends, follow any
+-- remaining embedded children in place.
+def walk [CallCtx] (proof : BytesSlice) (key root : Nat) : May (Option Frame) := do
   let limit := proof.off + proof.len
-  let outer := item cd proof.off limit
-  if outer.2 != limit then revert! 4
-  if cd.byteAt proof.off < 192 then revert! 4
-  let mut cursor := outer.1
+  let outer ← item proof.off limit
+  require! outer.stop == limit && byteAt proof.off >= 192, InvalidProof
+  let mut cursor := outer.start
   let mut depth := 0
   let mut expected := root
   let mut embedded := 0
-  let mut found := 0
-  let mut finish := 0
+  let mut result : Option Frame := none
   for _ in [0:65] do
-    let direct := (embedded != 0) &&& (cursor == limit)
-    let wrapper := item cd cursor limit
-    let pos := choose direct embedded wrapper.1
-    let last := choose direct (item cd embedded limit).2 wrapper.2
-    if last == 0 then revert! 5
-    if (wiszero direct &&& (cd.byteAt cursor >= 192)) != 0 then revert! 5
-    let size := choose (last > pos) (last - pos) 0
-    if ((depth != 0) &&& ((size < 32) != (embedded != 0))) != 0 then revert! 6
-    if keccakBytes cd (dataBytes cd pos size) != expected then revert! 6
-    cursor := choose direct cursor last
-    let node := item cd pos last
-    if node.2 != last then revert! 7
-    if cd.byteAt pos < 192 then revert! 7
+    let direct := embedded != 0 && cursor == limit
+    let wrapper ← item (if direct then embedded else cursor) limit
+    let pos := if direct then embedded else wrapper.start
+    let last := wrapper.stop
+    require! direct || byteAt cursor < 192, InvalidProof
+    let size := last - pos
+    require! depth == 0 || (if size < 32 then embedded != 0 else embedded == 0), WrongNode
+    require! (keccakBytes pos size).val == expected, WrongNode
+    cursor := if direct then cursor else last
+    let node ← item pos last
+    require! node.stop == last && byteAt pos >= 192, InvalidProof
     let nibble := (key <<< (depth * 4)) >>> 252
-    let first := item cd node.1 last
-    let pair := (item cd first.2 last).2 == last
-    let scan ← fields cd node.1 last nibble (choose pair 2 17)
-    let branch := scan.1 == 17
-    if (branch ||| (scan.1 == 2)) == 0 then revert! 8
-    let path := compact cd node.1 last key depth
-    let child := choose branch scan.2 path.1
-    if child == 0 then revert! 9
-    let target := item cd child last
-    let tag := cd.byteAt child
-    let leaf := (cd.byteAt first.1 >= 32) &&& (wiszero branch)
-    if (branch &&& (depth >= 64)) != 0 then revert! 9
-    let absent := choose branch (tag == 128) (wiszero path.2.2)
-    let inlineSize := choose (target.2 > child) (target.2 - child) 0
-    let small := (tag >= 192) &&& (inlineSize < 32)
-    let reference := small ||| (tag == 160)
-    if (reference ||| leaf ||| (branch &&& absent)) == 0 then revert! 11
-    if (leaf ||| absent) != 0 then
-      if cursor != limit then revert! 10
-      if (leaf &&& (tag >= 192)) != 0 then revert! 10
-      found := choose absent 0 target.1
-      finish := choose absent 0 last
+    let first ← item node.start last
+    let second ← item first.stop last
+    let scan ← fields node.start last nibble (if second.stop == last then 2 else 17)
+    let branch := scan.count == 17
+    require! branch || scan.count == 2, InvalidProof
+    let path ← compact node.start first.start first.stop key depth scan.count
+    let child := if branch then scan.selected else first.stop
+    let target ← item child last
+    let tag := (byteAt child).val
+    let leaf := byteAt first.start >= 32 && !branch
+    require! !branch || depth < 64, InvalidPath
+    let absent := (branch && tag == 128) || (!branch && path.bits != path.wanted)
+    let inlineSize := target.stop - child
+    let small := tag >= 192 && inlineSize < 32
+    require! small || tag == 160 || leaf || (branch && absent), InvalidProof
+    if leaf || absent then
+      require! cursor == limit && (!leaf || tag < 192), InvalidProof
+      if !absent then result := some target
       break
-    embedded := choose small child 0
-    let digest := keccakBytes cd (dataBytes cd child inlineSize)
-    expected := choose small digest (cd target.1)
-    depth := depth + choose branch 1 path.2.1
-  return (found, finish)
+    embedded := if small then child else 0
+    let digest := (keccakBytes child inlineSize).val
+    expected := if small then digest else currentCall target.start
+    depth := depth + (if branch then 1 else path.length)
+  return result
 
-def presence (range : Word × Word) : Option (Word × Word) :=
-  if range.1 = 0 then none else some range
-
-def verify (cd : Call) (header accounts storage : BytesSlice) (account slot : Word) : May Bytes32 := do
-  let state ← rootAt cd header.off (header.off + header.len) .state
-  let a ← walk cd accounts (keccakOf cd [(account,12,20)]) state
-  if a.1 == 0 then revert! 12
-  let trie ← rootAt cd a.1 a.2 .storage
-  let s ← walk cd storage (keccak cd [slot]) trie
-  match presence s with
-  | none => return 0
-  | some range =>
-    let start := range.1
-    let stop := range.2
-    let value := item cd start stop
-    if value.2 != stop then revert! 13
-    if cd.byteAt start >= 192 then revert! 13
-    let size := stop - value.1
-    if size > 32 then revert! 13
-    if ((size != 0) &&& (cd.byteAt value.1 == 0)) != 0 then revert! 13
-    return readScalar cd value.1 size
 end Broadcaster
+
+open Broadcaster
 
 @[abi "getSlotFromBlockHeader(bytes32,bytes,address,uint256,bytes,bytes)(bytes32)"]
 def getSlotFromBlockHeader [CallCtx] (expected : Bytes32) (header : BytesSlice)
     (account : Address) (slot : U256) (accounts storage : BytesSlice) : May Bytes32 := do
-  if header.keccak currentCall ≠ expected.val then revert! 3
-  Broadcaster.verify currentCall header accounts storage account.val slot.val
+  require! header.keccak == expected, WrongHeader
+  let state ← rootAt header.off (header.off + header.len) 3 32
+  let accountKey := keccakOf currentCall [(account.val,12,20)]
+  let some found ← walk accounts accountKey state | revert! MissingAccount
+  let trie ← rootAt found.start found.stop 2 4
+  let some range ← walk storage (keccakWord slot).val trie | return 0
+  let value ← decodeItem range.start range.stop
+  require! value.stop == range.stop && byteAt range.start < 192, InvalidValue
+  let size := range.stop - value.start
+  require! size <= 32 && (size == 0 || byteAt value.start != 0), InvalidValue
+  return readScalar value.start size
