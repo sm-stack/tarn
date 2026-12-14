@@ -2747,3 +2747,135 @@ open Adder.Kernel
         assert!(!read(name).contains("import ProbePart1\n"));
     }
 }
+
+#[test]
+#[ignore]
+fn scalar_chain_kernel_replay() {
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    fs::create_dir(root.join("src")).unwrap();
+    fs::write(
+        root.join("Adder.toml"),
+        format!(
+            r#"name = "chain"
+adder_path = "{}"
+entry = "demo"
+[build]
+inline = "never"
+"#,
+            env!("CARGO_MANIFEST_DIR")
+        ),
+    )
+    .unwrap();
+    fs::write(
+        root.join("src/Main.lean"),
+        r#"import Adder.Prelude
+open Adder.Prelude
+@[plain_fn] def square (x : Word) : Word := x * x
+@[plain_fn] def incSquare (x : Word) : Word := square x + 1
+def demo (cd : Call) : May (List Word) := do
+  let mut a := Array.replicate 5 0
+  a := a.set! 0 (cd 4)
+  return [incSquare a[0]!]
+"#,
+    )
+    .unwrap();
+    adder(root, &["build", "--fast"], true);
+    let dir = root.join(".adder");
+    let build = |mode| {
+        adder(
+            &dir,
+            &[
+                "lean",
+                "Export.graph",
+                ".",
+                "chain",
+                "--objects",
+                "1",
+                "--deep-hot",
+                mode,
+                "--hot",
+                "0",
+                "--hot-frame",
+                "0",
+                "--bounded-joins",
+                "1",
+                "--beam",
+                "2",
+                "--moves",
+                "3",
+                "--shapes",
+                "0",
+                "--places",
+                "14",
+                "--simplify",
+                "0",
+                "--turn-jumps",
+                "1",
+            ],
+            true,
+        );
+        let bytes = evmrun::from_hex(&fs::read_to_string(dir.join("chain.hex")).unwrap());
+        let result =
+            evmrun::World::new(&bytes).call(&evmrun::from_hex(&format!("00000000{:064x}", 3)));
+        assert_eq!(result.error, None);
+        assert_eq!(result.output, U256::from(10).to_be_bytes::<32>());
+        result.gas
+    };
+    let old = build("0");
+    assert!(build("1") < old);
+    fs::write(
+        dir.join("Trial.lean"),
+        r#"import Adder.GenArr
+import Export
+def main (args : List String) : IO UInt32 :=
+  Adder.Kernel.GenArr.main demo.kernel "demo.kernel" ["Export"] args
+"#,
+    )
+    .unwrap();
+    let lake = |args: &[&str], success| {
+        let out = Command::new("lake")
+            .args(args)
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        let log = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(out.status.success(), success, "{log}");
+        log
+    };
+    let generate = |file, success| {
+        lake(
+            &[
+                "env",
+                "lean",
+                "--run",
+                "Trial.lean",
+                "structured",
+                "Artifact",
+                "chain.hex",
+                "chain.facts",
+                file,
+                "chain.low",
+                "Artifact.lean",
+            ],
+            success,
+        )
+    };
+    generate("chain.plan", true);
+    lake(&["build", "+Artifact"], true);
+    lake(&["env", "leanchecker", "Artifact"], true);
+    let plan = fs::read_to_string(dir.join("chain.plan")).unwrap();
+    let caller = plan.lines().find(|l| l.starts_with("FN 1 ")).unwrap();
+    let prefix = caller.strip_suffix(" 1 1").unwrap();
+    fs::write(
+        dir.join("bad.plan"),
+        plan.replace(caller, &format!("{prefix} 2 1")),
+    )
+    .unwrap();
+    assert!(generate("bad.plan", false).contains("no call of function 1"));
+}

@@ -316,6 +316,7 @@ def parseWhy (t : String) : Option Why :=
   | ["mulDown", x, w] => do return .mulDown (← x.toNat?) (← parseUses w)
   | ["shlUp", x] => x.toNat?.map .shlUp
   | ["mulUp", x] => x.toNat?.map .mulUp
+  | ["mulRight", x] => x.toNat?.map .mulRight
   | ["shrUp", x] => x.toNat?.map .shrUp
   | ["literal", a] => a.toNat?.map .literal
   | ["maskVar", x, m] => do return .maskVar (← x.toNat?) (← m.toNat?)
@@ -364,6 +365,7 @@ def whyText : Why → String
   | .mulDown x w => s!".mulDown {x} {usesText w}"
   | .shlUp x => s!".shlUp {x}"
   | .mulUp x => s!".mulUp {x}"
+  | .mulRight x => s!".mulRight {x}"
   | .shrUp x => s!".shrUp {x}"
   | .literal a => s!".literal {a}"
   | .maskVar x m => s!".maskVar {x} {m}"

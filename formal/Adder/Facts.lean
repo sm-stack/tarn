@@ -535,6 +535,8 @@ inductive Why where
   /-- A number times `b`, at most that. -/
   | shlUp (x : Nat)
   | mulUp (x : Nat)
+  /-- A right-hand literal bounds MUL above even when the product wraps. -/
+  | mulRight (x : Nat)
   /-- A literal product proved to fit in a word also bounds MUL below. -/
   | mulDown (x : Nat) (word : List (Nat × Nat))
   /-- `a` shifted right by a number `k`: times `2^k`, at most `a`. -/
@@ -671,6 +673,13 @@ def derive (c : Ctx) (K : List (Nat × Bool)) (ctr : Option Nat) (known : List B
       | some (.op .mul [a, b]) =>
         (match c.node a with
           | some (.num k) => if a < x ∧ b < x then some (.le (.one (.node x)) ⟨[(.node b, k)], 0⟩) else none
+          | _ => none)
+      | _ => none)
+  | .mulRight x =>
+    (match c.node x with
+      | some (.op .mul [a, b]) =>
+        (match c.node b with
+          | some (.num k) => if a < x ∧ b < x then some (.le (.one (.node x)) ⟨[(.node a, k)], 0⟩) else none
           | _ => none)
       | _ => none)
   | .mulDown x word =>
@@ -1045,6 +1054,25 @@ theorem derive_sound {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ct
           simp only [List.map, Op.eval] at e
           rw [den_num μ cd L env g (ctx_node hc hk)] at e
           have := Nat.mod_le (k * den μ cd L env g b') W
+          bsimp
+          omega
+        · cases h
+      · cases h
+    · cases h
+  | mulRight x =>
+    simp only [derive] at h
+    split at h
+    · rename_i a b' hnode
+      split at h
+      · rename_i k hk
+        split at h
+        · rename_i hh
+          cases h
+          have e := den_op μ cd L env g (ctx_node hc hnode) (⟨hh.1, hh.2, trivial⟩ : allBelow x [a, b'])
+          simp only [List.map, Op.eval] at e
+          rw [den_num μ cd L env g (ctx_node hc hk)] at e
+          rw [Nat.mul_comm (den μ cd L env g a) k] at e
+          have := Nat.mod_le (k * den μ cd L env g a) W
           bsimp
           omega
         · cases h

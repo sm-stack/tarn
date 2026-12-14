@@ -299,7 +299,7 @@ impl Project {
         let mut placement = String::new();
         let project = cache::Key::project(self)?;
         let prior = best.hits.clone();
-        let trial = |plan: &str, hot: &[usize], simplify: bool| -> Result<_> {
+        let trial = |plan: &str, hot: &[usize], simplify: bool, deep: bool| -> Result<_> {
             let plan = ExportPlan::from_frames(plan.to_owned());
             let module = if hot.is_empty() {
                 self.trial_export(&plan, &project)?
@@ -324,6 +324,9 @@ impl Project {
                     ["--simplify", "0", "--land", "0"]
                 })
                 .args(INLINE_OBJECTS.split_whitespace());
+            if deep {
+                cmd.args(["--deep-hot", "1"]);
+            }
             for f in hot {
                 cmd.args(["--hot-frame", &f.to_string()]);
             }
@@ -361,6 +364,7 @@ import Adder.GenBundle
             }
             Ok((candidate, path))
         };
+        let joint = best.joint.take();
         let mut plans = std::mem::take(&mut best.plans);
         let mut rollback = Rollback {
             baseline: best.exclusive.clone(),
@@ -385,7 +389,7 @@ import Adder.GenBundle
                 .filter(|plan| !plan.is_empty() && tried.insert((*plan).clone()))
                 .collect();
             let results = parallel(self.jobs.min(2), pending, |plan| {
-                (plan, trial(plan, &[], false).map_err(|e| e.to_string()))
+                (plan, trial(plan, &[], false, false).map_err(|e| e.to_string()))
             });
             for (plan, result) in results {
                 if stage > 0 {
@@ -398,7 +402,7 @@ import Adder.GenBundle
                             accepted = plan.clone();
                         }
                         rollback.record(plan, &candidate.exclusive);
-                        if candidate.rank() < best.rank() {
+                        if candidate.beats(&best, runs, self.test.len()) {
                             best = candidate;
                             path = file;
                             placement = plan.clone();
@@ -408,31 +412,60 @@ import Adder.GenBundle
                 }
             }
         }
-        let chosen = ExportPlan::from_frames(placement.clone());
+        // Preserve the compact rollback and its hot trials. A new cut may
+        // win before scheduling and lose afterwards. Hot IDs are relative
+        // to their own export, so never carry them across placements.
+        let mut finalists = vec![(placement.clone(), best.hot.clone())];
+        if let Some(plan) = joint.filter(|p| !tried.contains(p)) {
+            println!("  Cold split inline trial · {plan}");
+            match trial(&plan, &[], false, false) {
+                Ok((candidate, file)) => {
+                    finalists.push((plan.clone(), candidate.hot.clone()));
+                    if candidate.beats(&best, runs, self.test.len()) {
+                        best = candidate;
+                        path = file;
+                        placement = plan;
+                    }
+                }
+                Err(e) => eprintln!("  Skipping cold split · {e}"),
+            }
+        }
+        if !fast && path.with_extension("low").exists() {
+            lake(&["build", "+Adder.GenBundle"])?;
+            for (plan, hot) in finalists {
+                if hot.is_empty() {
+                    continue;
+                }
+                let export = ExportPlan::from_frames(plan.clone());
+                if let ExportPlan::Inline(_) = &export {
+                    if let Err(e) = self.export(&export) {
+                        eprintln!("  Skipping hot export · {e}");
+                        continue;
+                    }
+                }
+                let variants = vec![(false, false), (true, false), (true, true)];
+                let results = parallel(self.jobs.min(2), variants, |(simplify, deep)| {
+                    let result = trial(&plan, &hot, simplify, deep).map_err(|e| e.to_string());
+                    ((simplify, deep), result)
+                });
+                for ((simplify, deep), result) in results {
+                    println!("  Hot frames {hot:?} · simplify {simplify} · deep {deep}");
+                    match result {
+                        Ok((candidate, file)) if candidate.beats(&best, runs, self.test.len()) => {
+                            best = candidate;
+                            path = file;
+                            placement = plan.clone();
+                        }
+                        Ok(_) => (),
+                        Err(e) => eprintln!("  Skipping hot trial · {e}"),
+                    }
+                }
+            }
+        }
+        let chosen = ExportPlan::from_frames(placement);
         if let ExportPlan::Inline(frames) = &chosen {
             self.export(&chosen)?;
             println!("  Selected inlining · {frames}");
-        }
-        if !fast && !best.hot.is_empty() && path.with_extension("low").exists() {
-            let hot = best.hot.clone();
-            lake(&["build", "+Adder.GenBundle"])?;
-            let results = parallel(self.jobs.min(2), vec![false, true], |simplify| {
-                (
-                    simplify,
-                    trial(&placement, &hot, simplify).map_err(|e| e.to_string()),
-                )
-            });
-            for (simplify, result) in results {
-                println!("  Hot frames {hot:?} · simplify {simplify}");
-                match result {
-                    Ok((candidate, file)) if candidate.rank() < best.rank() => {
-                        best = candidate;
-                        path = file;
-                    }
-                    Ok(_) => (),
-                    Err(e) => eprintln!("  Skipping hot trial · {e}"),
-                }
-            }
         }
         println!("  Selected bundle · {} gas", best.price);
         Candidate::publish_plan(&path, dir, &self.name, &chosen)?;

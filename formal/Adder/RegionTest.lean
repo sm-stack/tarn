@@ -429,6 +429,33 @@ example : (carr μ fixed .cdcopy 1 (fixedAt 96) [4]).isSome = false := by decide
 
 end
 
+-- A local scalar call leaves the caller's hidden word below its argument.
+private def scalarEntry (args : List Nat) (tags : List Tag) :=
+  aenterOk μ (Gen.bare [.word 0, .word 32]) (Gen.bare [.wvar 0]) args []
+    ⟨7, [.lit 9, .is 0, .lit 128], []⟩ ⟨7, tags, []⟩
+
+example : scalarEntry [0] [.lit 9, .is 0, .kept 2] = true := by decide +kernel
+example : scalarEntry [1] [.lit 9, .is 0, .kept 2] = false := by decide +kernel
+example : scalarEntry [0] [.lit 9, .is 0] = false := by decide +kernel
+example : scalarEntry [0] [.lit 9, .is 0, .kept 1] = false := by decide +kernel
+
+private def modOperands (args : List Nat) :=
+  let c := Gen.bare [.word 0, .word 32, .word 64, .op .mulmod [0,1,2]]
+  (cword μ c .mulmod 1 ⟨0, args.map Tag.is, []⟩ [3]).isSome
+
+example : modOperands [1,0,2] = true := by decide +kernel
+example : modOperands [2,1,0] = false := by decide +kernel
+example : modOperands [0,0,2] = false := by decide +kernel
+
+private def deepSwap (depth : Nat) : Bool :=
+  match cexec μ fixed (.swap depth) 1 ⟨0, (List.range 12).reverse.map Tag.lit, []⟩ [] with
+  | .next t _ => t.tags == ([0,10,9,8,7,6,5,4,3,2,1,11].map Tag.lit)
+  | _ => false
+
+example : deepSwap 11 = true := by decide +kernel
+example : deepSwap 10 = false := by decide +kernel
+example : deepSwap 12 = false := by decide +kernel
+
 end Adder.Kernel.RegionTest
 
 /-- info: 'Adder.Kernel.floop_layout' depends on axioms: [propext, Quot.sound] -/

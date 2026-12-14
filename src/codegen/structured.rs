@@ -1695,7 +1695,9 @@ impl<'a> Emitter<'a> {
                 let allowance = super::HOT_LEFT.with(|left| left.get().min(3_000_000));
                 if allowance > 0 {
                     let before = work_done();
-                    let trial = Options { beam: 12, max_moves: 4, strict: true, pressure: false,
+                    let deep = opt.deep_hot && ops.len() <= 48;
+                    let trial = Options { beam: if deep { 32 } else { 12 }, max_moves: if deep { 6 } else { 4 },
+                        max_swap: if deep { 12 } else { opt.max_swap }, strict: true, pressure: false,
                         limit: opt.limit.min(before + allowance), ..*opt };
                     if let Ok(states) = run_with(ops, vec![start.clone()], &mut need.clone(), self.p, &trial, tidy) {
                         candidates.extend(states);
@@ -4251,8 +4253,13 @@ fn emit_whole(low: &Lowered, places: &Places, opt: &Options, base: usize) -> Res
             focus_loops(body, &mut hot.hot_bodies);
             let tiny = body.loops.is_empty() && built.code.len() <= 256;
             if tiny {
-                hot.beam = 128;
-                hot.max_moves = 6;
+                hot.beam = if opt.deep_hot { 192 } else { 128 };
+                hot.max_moves = if opt.deep_hot { 7 } else { 6 };
+                if opt.deep_hot {
+                    hot.max_swap = 12;
+                    hot.lookahead = 6;
+                    hot.slack = 1;
+                }
             }
             let start_work = work_done();
             let price = |b: &Structured| (b.gas_at, b.gas, b.code.len());

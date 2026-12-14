@@ -616,6 +616,8 @@ fn copier(body: &Body) -> Option<U256> {
 pub struct Options {
     /// Pass the tail scratch cursor through potential satellite calls.
     pub satellites: bool,
+    /// Also omit the frontier across scalar-only call chains.
+    pub specialize: bool,
     /// Propagate upper bounds through unsigned division and variable masks.
     pub word_bounds: bool,
     /// Reuse the stored word for a read with a proven index bound.
@@ -952,7 +954,7 @@ impl Unit<'_> {
 /// kernel requires: an array's length must be one a requirement holds
 /// below 2^32, so that no address of an entry wraps.
 pub fn flatten(graph: &FGraph, bodies: &[Body], requires: &[(u32, Vec<u8>)]) -> Result<Flat, String> {
-    flatten_with(graph, bodies, requires, Options { stops: true, simplify: false, satellites: false, split_reads: true, word_bounds: false, stride_bounds: false, forward: false, hot: false })
+    flatten_with(graph, bodies, requires, Options { specialize: false, stops: true, simplify: false, satellites: false, split_reads: true, word_bounds: false, stride_bounds: false, forward: false, hot: false })
 }
 
 pub(crate) fn flatten_with(graph: &FGraph, bodies: &[Body], requires: &[(u32, Vec<u8>)], options: Options) -> Result<Flat, String> {
@@ -972,13 +974,20 @@ pub(crate) fn flatten_with(graph: &FGraph, bodies: &[Body], requires: &[(u32, Ve
     // so its ABI is the same as a transform with no nested allocations.
     let scoped = |i: usize| remote.contains(&i) && uses[i].roots.iter().all(Option::is_some);
     let mut needs: Vec<bool> = Vec::new();
+    let mut scalar = Vec::with_capacity(bodies.len());
     for b in bodies {
+        // Body references are topologically ordered. A counted turn is
+        // internal too, but a remote descendant would need payload space.
+        let pure = !b.graph.has_arrays() && b.anext.is_empty()
+            && !b.graph.nodes.iter().any(|n| matches!(n, FNode::Hash(..) | FNode::HashOf(..) | FNode::Rom(..)))
+            && b.graph.loops.iter().all(|lp| lp.ainit.is_empty() && scalar[lp.body as usize]);
+        scalar.push(pure);
         // A local word leaf can borrow the caller's frame without
         // touching its allocation frontier. Keep the cursor for any
         // potential remote payload, nested calls or scratch operations.
         let word_leaf = options.hot && !b.graph.has_arrays() && b.graph.loops.is_empty()
             && b.anext.is_empty() && !b.graph.nodes.iter().any(|x| matches!(x, FNode::HashData(..) | FNode::Pre(..)));
-        needs.push((remote.contains(&needs.len()) && !word_leaf) || uses[needs.len()].heap || b.graph.nodes.iter().any(|x| matches!(x, FNode::HashData(..) | FNode::Pre(..) | FNode::HashArr(_, _, _, 1..=31)))
+        needs.push((remote.contains(&needs.len()) && !word_leaf && !(options.specialize && pure)) || uses[needs.len()].heap || b.graph.nodes.iter().any(|x| matches!(x, FNode::HashData(..) | FNode::Pre(..) | FNode::HashArr(_, _, _, 1..=31)))
             || b.graph.loops.iter().any(|lp| needs[lp.body as usize]));
     }
     let sizes = allocation_bounds(graph, bodies, requires);
@@ -1614,7 +1623,7 @@ mod tests {
         let text = "B\nWV 0\nAV 0\nU 0\naget 1 2\nAN 1\nN 3\nU 4\nU 0\nanew 0 1\nanew 0 1\nXL 0 0 w 0 1 | 2\n";
         let lower = |tail: &str| {
             let p = parse(&format!("{text}{tail}"));
-            flatten_with(&p.graph, &p.bodies, &[], Options {
+            flatten_with(&p.graph, &p.bodies, &[], Options { specialize: false,
                 stops: true, simplify: true, satellites: false, split_reads: true, word_bounds: true, stride_bounds: true, hot: true, forward: false,
             }).unwrap()
         };
@@ -1657,10 +1666,24 @@ mod tests {
     }
 
     #[test]
+    fn scalar_chain_borrows_no_frontier_but_allocating_descendants_do() {
+        for (leaf, arity) in [("WV 0\nwmul 0 0\nN 1", 1),
+                               ("WV 0\nU 0\nanew 0 1\naget 2 1\nN 3", 2)] {
+            let p = parse(&format!("B\n{leaf}\nB\nWV 0\nwcall 0 0 0\nN 1\nU 5\nU 0\nanew 0 1\naget 2 1\nwcall 1 0 3\nO 4\n"));
+            let f = flatten_with(&p.graph, &p.bodies, &[], Options {
+                specialize: true, stops: true, simplify: false, satellites: true, split_reads: true,
+                word_bounds: false, stride_bounds: false, forward: false, hot: true,
+            }).unwrap();
+            assert_eq!(f.graph.loops[0].init.len(), arity);
+            assert_eq!(f.bodies[1].graph.loops[0].init.len(), arity);
+        }
+    }
+
+    #[test]
     fn only_local_array_storage_is_released_on_satellite_return() {
         let lower = |text| {
             let p = parse(text);
-            flatten_with(&p.graph, &p.bodies, &p.requires, Options {
+            flatten_with(&p.graph, &p.bodies, &p.requires, Options { specialize: false,
                 stops: true, simplify: false, satellites: true, split_reads: true,
                 word_bounds: false, stride_bounds: false, forward: false, hot: false,
             }).unwrap()
@@ -1783,7 +1806,7 @@ mod tests {
 
         // Act
         let (g, _) = copies_with(&p.graph, &p.bodies, true).expect("fixed copy");
-        let flat = flatten_with(&g, &p.bodies, &[], Options { stops: true, simplify: true, satellites: false, split_reads: true, word_bounds: false, stride_bounds: false, forward: false, hot: false }).unwrap();
+        let flat = flatten_with(&g, &p.bodies, &[], Options { specialize: false, stops: true, simplify: true, satellites: false, split_reads: true, word_bounds: false, stride_bounds: false, forward: false, hot: false }).unwrap();
 
         // Assert
         assert!(copies(&p.graph, &p.bodies).is_none());

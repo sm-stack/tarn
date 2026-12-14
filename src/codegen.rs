@@ -26,6 +26,8 @@ pub struct Options {
     pub objects: bool,
     /// Compare loop-weighted execution and deployment cost in structured code.
     pub hot: bool,
+    /// Wider operand search in the additional profiled layout.
+    pub deep_hot: bool,
     /// Hoist overlapping hash prefixes and share straight switch tails.
     pub cascade: bool,
     /// Materialize pooled constants with PUSH in loop bodies.
@@ -142,7 +144,7 @@ pub struct Options {
 
 impl Default for Options {
     fn default() -> Self {
-        Options { hot_frames: [None; 16], project: false, objects: false, static_entries: false, read_schedule: false, entry_cost: false, keep_spills: false, immediate_offsets: false, hot_bodies: [usize::MAX; 3], cascade: false, fuse_count: false, align_turns: false, deep_operands: false, bounded_joins: false, pin: false, literal_turns: false, hot: false, counted_return: false, beam: 24, max_moves: 5, max_swap: 6, lookahead: 3, slack: 1, runs: 500, spill: 0, wide: true, again: 20_000_000, strict: false, limit: u64::MAX, land: true, fall_cheap: false, turns: 1, period: 1, deep_entry: false, by_need: false, places: 0, turn_jumps: false, kept_from: 0, reach: 16, shapes: true, array_base: 0, rom_scratch: 0, external_rom: false, reduce: false, pressure: false, remat: false }
+        Options { deep_hot: false, hot_frames: [None; 16], project: false, objects: false, static_entries: false, read_schedule: false, entry_cost: false, keep_spills: false, immediate_offsets: false, hot_bodies: [usize::MAX; 3], cascade: false, fuse_count: false, align_turns: false, deep_operands: false, bounded_joins: false, pin: false, literal_turns: false, hot: false, counted_return: false, beam: 24, max_moves: 5, max_swap: 6, lookahead: 3, slack: 1, runs: 500, spill: 0, wide: true, again: 20_000_000, strict: false, limit: u64::MAX, land: true, fall_cheap: false, turns: 1, period: 1, deep_entry: false, by_need: false, places: 0, turn_jumps: false, kept_from: 0, reach: 16, shapes: true, array_base: 0, rom_scratch: 0, external_rom: false, reduce: false, pressure: false, remat: false }
     }
 }
 
@@ -1946,6 +1948,22 @@ fn debt(stack: &[u32], need: &[u32], soon: &[u32]) -> u32 {
     debt
 }
 
+/// Estimate one move at the next instruction. A ready operand pair
+/// costs nothing in either legal orientation, but a last copy still
+/// needed afterwards must be duplicated. A top dead slot can be popped.
+fn next_move(stack: &[u32], op: &Op, need: &[u32], mem: &[(u32, u16)]) -> u32 {
+    if matches(stack, op) && legal(stack, op, need, mem) {
+        0
+    } else if droppable(stack, need) {
+        // The POP is already charged in debt.
+        0
+    } else if op.imms.contains(&U256::ZERO) {
+        2
+    } else {
+        3
+    }
+}
+
 /// Schedule `ops` from every state in `beam`. `need` counts the reads still ahead
 /// of each value and is advanced past `ops`.
 fn run(ops: &[Op], beam: Vec<State>, need: &mut Vec<u32>, p: u32, opt: &Options) -> Result<Vec<State>, String> {
@@ -2111,7 +2129,11 @@ fn run_with(ops: &[Op], mut beam: Vec<State>, need: &mut Vec<u32>, p: u32, opt: 
         for v in op.values() {
             need[v as usize] -= 1;
         }
-        let mut ranked: Vec<(u32, State)> = best.into_values().map(|s| (s.cost + debt(&s.stack, need, &soon), s)).collect();
+        let next = ops.get(i + 1).filter(|_| opt.deep_hot && opt.hot);
+        let mut ranked: Vec<(u32, State)> = best.into_values().map(|s| {
+            let moves = next.map_or(0, |op| next_move(&s.stack, op, need, &s.mem));
+            (s.cost + debt(&s.stack, need, &soon) + moves, s)
+        }).collect();
         ranked.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.stack.cmp(&b.1.stack)).then_with(|| a.1.mem.cmp(&b.1.mem)));
         // A place is free once its value was read for the last time.
         ranked.iter_mut().for_each(|(_, s)| s.mem.retain(|&(v, _)| need[v as usize] > 0));
@@ -2439,6 +2461,27 @@ mod tests {
     /// An operation that reads `req`, the deepest first, and leaves nothing.
     fn reads(req: Vec<u32>, imms: Vec<U256>) -> Op {
         Op { req, imms, commutes: false, result: None, tail: Vec::new(), gas: 0, wit: None, places: Vec::new(), more: Vec::new(), call: None }
+    }
+
+    #[test]
+    fn hot_priority_keeps_the_modulus_and_prices_a_needed_copy() {
+        let mut op = reads(vec![0, 1, 2], vec![]);
+        op.commutes = true;
+        assert_eq!(next_move(&[0, 2, 1], &op, &[1, 1, 1], &[]), 0);
+        assert_eq!(next_move(&[2, 0, 1], &op, &[1, 1, 1], &[]), 3);
+        assert_eq!(next_move(&[0, 2, 1], &op, &[1, 2, 1], &[]), 3);
+        assert_eq!(next_move(&[1, 0, 2, 1], &op, &[1, 2, 1], &[]), 0);
+        assert_eq!(next_move(&[0, 2, 1, 3], &op, &[1, 1, 1, 0], &[]), 0);
+    }
+
+    #[test]
+    fn deep_swap_exposes_a_last_use_below_the_default_window() {
+        let mut op = reads(vec![10, 0], vec![]);
+        op.commutes = true;
+        let stack: Vec<_> = (0..12).collect();
+        let opt = Options { max_moves: 1, max_swap: 12, ..Options::default() };
+        let routes = arrangements_new(&stack, &op, &[1; 12], &[true; 12], &opt, true, &[]);
+        assert!(routes.iter().any(|(s, gas, bytes)| matches(s, &op) && *gas == 3 && bytes == &[0x9a]));
     }
 
     #[test]

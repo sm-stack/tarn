@@ -97,7 +97,7 @@ impl Shared {
 
     /// Try the stop-only layout when enabled.
     pub fn with_stops(source: &FGraph, outputs: &[u32], bodies: &[Body], requires: &[(u32, Vec<u8>)], share: bool, fold: AtOnce, stops: bool) -> Result<Shared, String> {
-        Self::with_options(source, outputs, bodies, requires, share, fold, arrays::Options { stops, simplify: false, satellites: false, split_reads: true, word_bounds: false, stride_bounds: false, forward: false, hot: false })
+        Self::with_options(source, outputs, bodies, requires, share, fold, arrays::Options { specialize: false, stops, simplify: false, satellites: false, split_reads: true, word_bounds: false, stride_bounds: false, forward: false, hot: false })
     }
 
     pub fn with_options(source: &FGraph, outputs: &[u32], bodies: &[Body], requires: &[(u32, Vec<u8>)], share: bool, fold: AtOnce, options: arrays::Options) -> Result<Shared, String> {

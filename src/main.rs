@@ -291,11 +291,11 @@ impl Kernel {
         })
     }
 
-    fn try_of(source: Parsed, Copies { share, fold, stops, simplify, satellites, hot, word_bounds, stride_bounds, forward, .. }: Copies) -> Result<Kernel, String> {
+    fn try_of(source: Parsed, Copies { share, fold, stops, simplify, satellites, specialize, hot, word_bounds, stride_bounds, forward, .. }: Copies) -> Result<Kernel, String> {
         let arrays = source.graph.has_arrays() || source.bodies.iter().any(|body| body.graph.has_arrays());
         let (share, fold) = (share || arrays, fold && !arrays);
         let copy_with = |share: bool, fold: AtOnce, split_reads: bool| {
-            let build = |roots: &[u32]| Shared::with_options(&source.graph, roots, &source.bodies, &source.requires, share, fold, adder::arrays::Options { stops, simplify, satellites, split_reads, hot, word_bounds, stride_bounds, forward });
+            let build = |roots: &[u32]| Shared::with_options(&source.graph, roots, &source.bodies, &source.requires, share, fold, adder::arrays::Options { stops, simplify, satellites, specialize, split_reads, hot, word_bounds, stride_bounds, forward });
             let mut shared = build(&source.outputs)?;
             // Failure is observable even when no return value is used.
             if source.ran.iter().any(|&(_, id, _)| id as usize >= shared.to.len()) {
@@ -1171,6 +1171,7 @@ fn compile_yul(input: &str, out: &str) {
 struct Copies {
     save_cost: bool,
     satellites: bool,
+    specialize: bool,
     expand: u32,
     budget: usize,
     forward: bool,
@@ -1230,6 +1231,7 @@ fn sharing(args: &[String]) -> Copies {
     Copies {
         save_cost: false,
         satellites: on("--objects"),
+        specialize: on("--deep-hot"),
         expand: flag(args, "--expand").and_then(|x| x.parse().ok()).unwrap_or(0),
         budget: flag(args, "--budget").and_then(|x| x.parse().ok()).unwrap_or(pack::CODE_LIMIT),
         forward: on("--forward"),
@@ -1292,6 +1294,7 @@ fn options(args: &[String]) -> codegen::Options {
             "--entry-cost" => opt.entry_cost = value != 0,
             "--keep-spills" => opt.keep_spills = value != 0,
             "--immediate-offsets" => opt.immediate_offsets = value != 0,
+            "--deep-hot" => opt.deep_hot = value != 0,
             "--hot-frame" => {
                 if let Some(slot) = opt.hot_frames.iter_mut().find(|id| id.is_none()) {
                     *slot = Some(value);

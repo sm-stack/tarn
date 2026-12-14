@@ -1379,6 +1379,7 @@ fn reserve(room: &mut [usize], spare: &mut usize, owners: impl Iterator<Item = u
 // in different turns. Expand a caller/callee pair atomically: the reader
 // can still abstract the callee in every other frame equation.
 impl Graph {
+    #[cfg(test)]
     fn expansion_plans(
         &self,
         source: &adder::graph::Parsed,
@@ -1386,6 +1387,18 @@ impl Graph {
         settings: &Settings,
         measured: bool,
     ) -> Vec<String> {
+        let (mut plans, extra) = self.expansions(source, bundle, settings, measured);
+        plans.extend(extra);
+        plans
+    }
+
+    fn expansions(
+        &self,
+        source: &adder::graph::Parsed,
+        bundle: &Bundle,
+        settings: &Settings,
+        measured: bool,
+    ) -> (Vec<String>, Option<String>) {
         let mut groups = BTreeMap::<_, (usize, u64)>::new();
         let mut totals = vec![0u64; self.nodes.len()];
         for e in &self.edges {
@@ -1434,7 +1447,7 @@ impl Graph {
         }
         choices.sort_unstable();
         let Some(peak) = choices.iter().map(|c| c.4).max() else {
-            return vec![];
+            return (vec![], None);
         };
         let mut plans = vec![];
         // Charge each copy to its actual linked module, including stubs
@@ -1474,7 +1487,41 @@ impl Graph {
                 break;
             }
         }
-        plans
+        // Keep the compact prefixes intact. In a separate measured trial,
+        // debit a new bin for cold Main frames and credit only their net
+        // space after a stub. The linker re-solves the DAG after expansion.
+        if measured && first < settings.contracts() {
+            let mut credit = 0;
+            let mut spare = limit;
+            for (i, f) in self.nodes.iter().enumerate().skip(1) {
+                if !f.local && totals[i] < (peak / 8).max(1) && bundle.main.functions.contains(&f.name)
+                    && f.bytes() > f.stub() && f.bytes() + f.wrapper() <= spare {
+                    spare -= f.bytes() + f.wrapper();
+                    credit += f.bytes() - f.stub();
+                }
+            }
+            if credit > 0 {
+                let mut room: Vec<_> = bins.iter().map(|m| limit.saturating_sub(m.bytes)).collect();
+                room[0] += credit;
+                let mut selected = vec![];
+                let mut added = BTreeMap::<_, usize>::new();
+                for &(_, _, caller, callee, rate, bytes, nodes) in &choices {
+                    let count = added.entry(caller).or_default();
+                    if rate < peak / 16 || *count + nodes > 384 { continue; }
+                    let owners = bins.iter().enumerate().filter_map(|(i, m)| m.functions.contains(caller).then_some(i));
+                    if reserve(&mut room, &mut spare, owners, bytes) {
+                        *count += nodes;
+                        selected.push(format!("{callee}@{caller}"));
+                    }
+                }
+                selected.sort();
+                let plan = selected.join(",");
+                if room[0] < credit && !plans.contains(&plan) {
+                    return (plans, Some(plan));
+                }
+            }
+        }
+        (plans, None)
     }
 }
 
@@ -1482,6 +1529,7 @@ pub(super) struct Partition {
     pub bundle: Bundle,
     pub price: u128,
     pub plans: Vec<String>,
+    pub joint: Option<String>,
     pub hot: Vec<usize>,
     pub exclusive: BTreeMap<String, u64>,
     pub leaf_cost: BTreeMap<String, u64>,
@@ -1489,7 +1537,16 @@ pub(super) struct Partition {
 }
 
 impl Partition {
-    pub fn rank(&self) -> (u128, usize, usize) {
+    pub fn beats(&self, other: &Self, runs: u64, cases: usize) -> bool {
+        let rank = |p: &Self| {
+            let (gas, satellites, bytes) = p.rank();
+            let deploy = 200 * bytes as u128 + 32_000 * satellites as u128;
+            (gas.saturating_mul(runs.into()).saturating_add(deploy * cases as u128), gas, satellites, bytes)
+        };
+        self.price <= other.price && rank(self) < rank(other)
+    }
+
+    fn rank(&self) -> (u128, usize, usize) {
         (
             self.price,
             self.bundle.satellites.len(),
@@ -1761,15 +1818,16 @@ pub(super) fn partition(
         *leaf_cost.entry(key).or_default() +=
             ((gas[e.to] as u128 * e.calls as u128) / entries[e.to].max(1) as u128) as u64;
     }
-    let plans = if plan_inline && path.with_extension("low").exists() {
-        g.expansion_plans(&graph, &bundle, &p.build, !p.test.is_empty())
+    let (plans, joint) = if plan_inline && path.with_extension("low").exists() {
+        g.expansions(&graph, &bundle, &p.build, !p.test.is_empty())
     } else {
-        vec![]
+        (vec![], None)
     };
     Ok(Partition {
         bundle,
         price,
         plans,
+        joint,
         hot,
         exclusive,
         leaf_cost,
@@ -2248,6 +2306,51 @@ mod tests {
     }
 
     #[test]
+    fn expanding_a_pinned_hot_caller_moves_a_cold_sibling() {
+        let mut g = star(440, 50);
+        g.nodes[1].end = 240;
+        g.nodes[2].local = true;
+        g.nodes[3].end = 150;
+        g.contracts = 2;
+        assert!(g.feasible(&[0, 1, 0, 0]));
+        // An inlined body grows the pinned caller by 90 bytes. The
+        // siblings together would need 461 bytes including dispatch.
+        g.nodes[2].end += 90;
+        assert!(g.plan().is_err());
+        g.contracts = 3;
+        let p = g.plan().unwrap();
+        assert_eq!(p[0], p[2]);
+        assert_ne!(p[0], p[3]);
+        assert_ne!(p[1], p[3]);
+        assert!(g.feasible(&p));
+    }
+
+    #[test]
+    fn deployment_must_be_recovered_over_the_expected_calls() {
+        let layout = |price, count| Partition {
+            price,
+            bundle: Bundle {
+                main: Module { bytes: 400, ..Default::default() },
+                satellites: (0..count).map(|_| Module { bytes: 200, ..Default::default() }).collect(),
+                monolithic_bytes: 600,
+                warnings: vec![],
+            },
+            plans: vec![],
+            joint: None,
+            hot: vec![],
+            exclusive: BTreeMap::new(),
+            leaf_cost: BTreeMap::new(),
+            hits: BTreeMap::new(),
+        };
+        let compact = layout(10_000, 1);
+        let expanded = layout(9_000, 2);
+        assert!(!expanded.beats(&compact, 1, 1));
+        assert!(expanded.beats(&compact, 100, 1));
+        assert!(!expanded.beats(&compact, 100, 2));
+        assert!(!compact.beats(&expanded, 1, 1));
+    }
+
+    #[test]
     fn placement_expands_across_bins_up_to_the_contract_budget() {
         use adder::graph::FNode;
         let mut src = adder::graph::parse("B\nWV 0\nwmul 0 0\nN 1\nW 4\nwcall 0 0 0\nO 1\n");
@@ -2287,6 +2390,22 @@ mod tests {
         settings.max_module_bytes = Some(400);
         assert!(g.expansion_plans(&src, &bundle, &settings, true).is_empty());
         assert_eq!(g.expansion_plans(&src, &bundle, &settings, false), ["f1@f3"]);
+        // Moving a cold frame pays for a paired expansion in Main.
+        bundle.main.functions.push("f3".into());
+        bundle.satellites[0].functions.clear();
+        g.nodes[1].end = 180;
+        g.nodes[3].end = 210;
+        // The paired expansion costs 360 bytes, beyond the net credit.
+        assert!(g.expansion_plans(&src, &bundle, &settings, true).is_empty());
+        g.nodes[1].end = 100;
+        g.nodes[3].end = 200;
+        assert_eq!(g.expansion_plans(&src, &bundle, &settings, true), ["f1@f2"]);
+        settings.max_contracts = Some(2);
+        assert!(g.expansion_plans(&src, &bundle, &settings, true).is_empty());
+        settings.max_contracts = None;
+        bundle.main.functions.truncate(1);
+        bundle.satellites[0].functions.push("f3".into());
+        g.nodes[3].end = 100;
         std::mem::swap(&mut bundle.main, &mut bundle.satellites[0]);
         assert_eq!(g.expansion_plans(&src, &bundle, &settings, true), ["f1@f2"]);
         settings.max_contracts = Some(2);

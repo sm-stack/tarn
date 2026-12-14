@@ -93,6 +93,7 @@ pub enum Why {
     AddDown(u32, Uses),
     ShlUp(u32),
     MulUp(u32),
+    MulRight(u32),
     MulDown(u32, Uses),
     ShrUp(u32),
     Made(u32, bool),
@@ -492,6 +493,16 @@ impl<'a> Ctx<'a> {
                     }
                 }
                 FNode::WMul(a, b) => {
+                    // Preserve source operand order in the certificate.
+                    if self.word_bounds && !matches!(self.g.nodes[a as usize], FNode::Num(_)) {
+                        if let FNode::Num(k) = self.g.nodes[b as usize] {
+                            if let Some(k) = small(k).and_then(|v| u64::try_from(v).ok()) {
+                                if once(&mut self.tried, 5) {
+                                    self.add(Bound::Le(Side::one(q), Side::of(&[(Qty::Node(a), k)], 0)), Why::MulRight(x), vec![]);
+                                }
+                            }
+                        }
+                    }
                     if let FNode::Num(k) = self.g.nodes[a as usize] {
                         if let (Some(k), true) = (small(k).and_then(|k| u64::try_from(k).ok()), once(&mut self.tried, 5)) {
                             let product = Side::of(&[(Qty::Node(b), k)], 0);
@@ -708,6 +719,7 @@ impl<'a> Ctx<'a> {
                     fact(here, Side::of(&[(Qty::Node(i), scale)], 0))?
                 }
                 FNode::WMul(c, i) => {
+                    let (c, i) = if matches!(self.g.nodes[c as usize], FNode::Num(_)) { (c, i) } else { (i, c) };
                     let FNode::Num(k) = self.g.nodes[c as usize] else { return None };
                     let k = u64::try_from(k).ok()?;
                     if k != 0 { add(&mut need, i, k)?; }
@@ -999,6 +1011,7 @@ fn why_text(why: &Why) -> String {
         Why::MulDown(x, word) => format!("mulDown:{x}:{}", uses_text(word)),
         Why::ShlUp(x) => format!("shlUp:{x}"),
         Why::MulUp(x) => format!("mulUp:{x}"),
+        Why::MulRight(x) => format!("mulRight:{x}"),
         Why::ShrUp(x) => format!("shrUp:{x}"),
         Why::Literal(a) => format!("literal:{a}"),
         Why::MaskVar(x, m) => format!("maskVar:{x}:{m}"),
@@ -1754,7 +1767,7 @@ pub fn find(graph: &FGraph, bodies: &[Body], requires: &[(u32, Vec<u8>)]) -> Fou
 }
 
 pub(crate) fn find_with_stops(graph: &FGraph, bodies: &[Body], requires: &[(u32, Vec<u8>)], stops: bool) -> Found {
-    find_options(graph, bodies, requires, crate::arrays::Options { stops, simplify: false, satellites: false, split_reads: true, word_bounds: false, stride_bounds: false, forward: false, hot: false })
+    find_options(graph, bodies, requires, crate::arrays::Options { specialize: false, stops, simplify: false, satellites: false, split_reads: true, word_bounds: false, stride_bounds: false, forward: false, hot: false })
 }
 
 pub(crate) fn find_options(graph: &FGraph, bodies: &[Body], requires: &[(u32, Vec<u8>)], options: crate::arrays::Options) -> Found {
@@ -1833,7 +1846,7 @@ mod tests {
     }
 
     fn optimized(p: &crate::graph::Parsed) -> crate::arrays::Flat {
-        crate::arrays::flatten_with(&p.graph, &p.bodies, &p.requires, crate::arrays::Options {
+        crate::arrays::flatten_with(&p.graph, &p.bodies, &p.requires, crate::arrays::Options { specialize: false,
             stops: true, simplify: true, satellites: false, split_reads: true, word_bounds: true,
             stride_bounds: true, hot: true, forward: false,
         }).unwrap()
@@ -1847,7 +1860,7 @@ mod tests {
     fn satellite_entry_cannot_import_a_callers_length() {
         let free = |call: &str| {
             let p = parse(&format!("B\nAV 0\nU 1\naset 0 1 1\nAN 2\nN\nU 4\nU 0\nanew 0 1\n{call}\naget 3 1\nO 4\n"));
-            find_options(&p.graph, &p.bodies, &[], crate::arrays::Options {
+            find_options(&p.graph, &p.bodies, &[], crate::arrays::Options { specialize: false,
                 stops: true, simplify: true, satellites: true, split_reads: true,
                 word_bounds: true, stride_bounds: true, forward: false, hot: true,
             }).free[1].contains(&2)
@@ -1861,7 +1874,7 @@ mod tests {
         let p = parse("B\nAV 0\nAN 0\nN\nB\nAV 0\nU 1\nXL 0 1 a 0 | 0\nAN 2\nN\nU 4\nU 0\nanew 0 1\nxcall 1 a 0 | 2\nalen 3\nO 4\n");
         let back = |satellites| {
             let f = find_options(&p.graph, &p.bodies, &p.requires, crate::arrays::Options {
-                stops: true, simplify: false, satellites, split_reads: true,
+                specialize: false, stops: true, simplify: false, satellites, split_reads: true,
                 word_bounds: false, stride_bounds: false, forward: false, hot: true,
             });
             f.lines.into_iter().find(|l| l.starts_with("BK 0 1 ")).unwrap()
@@ -1942,7 +1955,7 @@ mod tests {
             let check = |limit| {
                 let text = format!("alit 0 0 0 0 0 0 0\nW 4\nW 24\nU {limit}\nS 1 3\n{op}\nwadd 1 5\naget 0 6\nO 7\nQ 4\n");
                 let p = parse(&text);
-                find_options(&p.graph, &p.bodies, &p.requires, crate::arrays::Options {
+                find_options(&p.graph, &p.bodies, &p.requires, crate::arrays::Options { specialize: false,
                     stops: true, simplify: true, satellites: false, split_reads: true, hot: true, forward: false, stride_bounds: true, word_bounds: true,
                 })
             };
@@ -1973,9 +1986,24 @@ mod tests {
     const SHIFT: &str = "B\nWV 0\nWV 1\nU 0\nU 1\nAV 0\nwsub 0 3\naget 4 5\nS 2 0\nZ 7\nS 1 6\nZ 9\nor 8 10\naset 4 0 6\nZ 11\naite 13 12 4\nT 11 3 2\nT 11 0 5\nstop 15\nAN 14\nN 16 1\nW 0\nU 100000000\nS 0 1\nU 0\nU 1\nS 3 0\nwsub 0 4\nanew 0 3\nW 20\nXL 0 0 a 0 6 8 | 7\naget 9 3\nO 10\nQ 2 5\n";
 
     #[test]
+    fn right_literal_product_needs_room_for_the_last_lane() {
+        let check = |n| {
+            let p = parse(&format!("U {n}\nU 0\nanew 0 1\nW 4\nU 3\nD 3 4\nU 4\nwmul 5 6\naget 2 7\nO 8\n"));
+            find_options(&p.graph, &[], &[], crate::arrays::Options {
+                specialize: false, stops: true, simplify: true, satellites: true, split_reads: true,
+                word_bounds: true, stride_bounds: true, hot: true, forward: false,
+            })
+        };
+        let ok = check("d");
+        assert!(ok.free[0].contains(&8));
+        assert!(ok.lines.iter().any(|s| s.contains("mulRight:7")));
+        assert!(!check("c").free[0].contains(&8));
+    }
+
+    #[test]
     fn shifted_indices_need_a_bounded_literal_shift() {
         let p = parse("B\nWV 0\nWV 1\nAV 0\nwsub 0 1\nU 2\nshlby 4 3\naget 2 5\nAN 2\nN 0\nU 4\nU d\nU 0\nanew 1 2\nXL 0 0 w 0 0 | 3\nO 4\n");
-        let got = find_options(&p.graph, &p.bodies, &[], crate::arrays::Options {
+        let got = find_options(&p.graph, &p.bodies, &[], crate::arrays::Options { specialize: false,
             stops: true, simplify: true, satellites: true, split_reads: true, word_bounds: true,
             stride_bounds: true, hot: true, forward: false,
         });
@@ -1989,7 +2017,7 @@ mod tests {
         let text = "B\nWV 0\nWV 1\nAV 0\nwsub 0 1\nU d\nwmul 4 3\nU 5\nwadd 6 5\naget 2 7\nAN 2\nN 0\nU 4\nU 2d\nU 0\nanew 1 2\nXL 0 0 w 0 0 | 3\nO 4\n";
         let bounds = |s: &str| {
             let p = parse(s);
-            find_options(&p.graph, &p.bodies, &p.requires, crate::arrays::Options { stops: true, simplify: true, satellites: false, split_reads: true, word_bounds: false, stride_bounds: false, forward: false, hot: false })
+            find_options(&p.graph, &p.bodies, &p.requires, crate::arrays::Options { specialize: false, stops: true, simplify: true, satellites: false, split_reads: true, word_bounds: false, stride_bounds: false, forward: false, hot: false })
         };
 
         // Act
@@ -2016,7 +2044,7 @@ mod tests {
         let p = parse(&text);
 
         // Act
-        let got = find_options(&p.graph, &p.bodies, &[], crate::arrays::Options { stops: false, simplify: true, satellites: false, split_reads: true, word_bounds: false, stride_bounds: false, forward: false, hot: false });
+        let got = find_options(&p.graph, &p.bodies, &[], crate::arrays::Options { specialize: false, stops: false, simplify: true, satellites: false, split_reads: true, word_bounds: false, stride_bounds: false, forward: false, hot: false });
 
         // Assert
         for unit in [1, 2] {
@@ -2219,7 +2247,7 @@ mod tests {
         let find = |off, shrink| {
             let text = format!("B\nWV 0\nWV 1\nAV 0\nwsub 0 1\nU 2\nwmul 4 3\nU {off}\nwadd 5 6\naget 2 7\naset 2 3 8\nAN 9\nN 0\nW 0\nU 0\nanew 0 1\nU {shrink}\nshrby 3 0\nXL 0 4 a 0 4 | 2\naget 5 1\nO 6\n");
             let p = parse(&text);
-            find_options(&p.graph, &p.bodies, &[], crate::arrays::Options {
+            find_options(&p.graph, &p.bodies, &[], crate::arrays::Options { specialize: false,
                 stops: true, simplify: true, satellites: false, split_reads: true, hot: true, forward: false, word_bounds: true, stride_bounds: true,
             })
         };
@@ -2235,7 +2263,7 @@ mod tests {
         let find = |n: &str| {
             let text = format!("U {n}\nU 0\nanew 0 1\nalen 2\nU 1\nwsub 3 4\naget 2 5\nO 6\n");
             let p = parse(&text);
-            find_options(&p.graph, &[], &[], crate::arrays::Options {
+            find_options(&p.graph, &[], &[], crate::arrays::Options { specialize: false,
                 stops: true, simplify: false, satellites: false, split_reads: false, word_bounds: false, stride_bounds: false, hot: true, forward: false,
             })
         };

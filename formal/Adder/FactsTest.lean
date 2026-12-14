@@ -440,6 +440,14 @@ example : derive productCtx [] none [.le (.one (.node 1)) (.num (2^254))]
 example : derive productCtx [] none [] (.mulDown 3 []) = none := by decide +kernel
 example : derive productCtx [] none [] (.mulDown 4 []) = none := by decide +kernel
 
+abbrev rightProductCtx : Ctx := ⟨Gen.ofList [.word 4, .num 3, .op .mul [0,1],
+  .op .mul [1,0], .op .mul [4,1]], 5, .nil, 0, [], []⟩
+
+example : derive rightProductCtx [] none [] (.mulRight 2) =
+    some (.le (.one (.node 2)) ⟨[(.node 0, 3)], 0⟩) := by decide +kernel
+example : derive rightProductCtx [] none [] (.mulRight 3) = none := by decide +kernel
+example : derive rightProductCtx [] none [] (.mulRight 4) = none := by decide +kernel
+
 abbrev variableCtx : Ctx := ⟨Gen.ofList [.word 4, .word 36, .op .and [0,1],
   .op .div [0,1], .op .sdiv [0,1], .op .and [0,6], .op .div [6,1]], 7, .nil, 0, [], []⟩
 
