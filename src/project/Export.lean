@@ -1,6 +1,6 @@
 import Adder.PreludeSpans
 import Adder.Export
-import Adder.Prelude
+@LIBRARY@
 @MAIN@
 
 set_option maxHeartbeats @HEARTBEATS@
@@ -15,6 +15,10 @@ run_cmd do
   let f ← exportContract `@ENTRY@
   if (← get).messages.hasErrors then return
   Adder.Project.writeSpans f @OFFSET@ "@MODULE@.source"
+  unless ← @PREPARE@ do
+    IO.FS.writeFile "@MODULE@.frames" ""
+    IO.FS.writeFile "@MODULE@.graph" ""
+    return
   unless (← getEnv).contains (f ++ `kernel) do
     elabCommand (← `(plain_kernel $(mkIdent f)))
   if (← get).messages.hasErrors then return

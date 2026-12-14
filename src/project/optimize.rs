@@ -92,11 +92,11 @@ struct Candidate {
     code: Vec<u8>,
     gas: u64,
     price: u128,
-    plan: String,
+    plan: ExportPlan,
 }
 
 impl Candidate {
-    fn read(path: PathBuf, runs: u64, plan: &str) -> Result<Self> {
+    fn read(path: PathBuf, runs: u64, plan: &ExportPlan) -> Result<Self> {
         let code = bytes(fs::read_to_string(path.with_extension("hex"))?.trim())?;
         let model = fs::read_to_string(path.with_extension("gas"))?;
         let gas = model
@@ -117,7 +117,7 @@ impl Candidate {
             code,
             gas,
             price,
-            plan: plan.into(),
+            plan: plan.clone(),
         })
     }
 
@@ -135,13 +135,18 @@ impl Candidate {
         Ok(())
     }
 
+    // On an exact tie retain an ordinary export, including across cascades.
+    fn rank(&self) -> (u128, usize, bool) {
+        (self.price, self.code.len(), self.plan == ExportPlan::Refined)
+    }
+
     fn publish(&self, dir: &str, name: &str) -> Result<()> {
         Self::publish_plan(&self.path, dir, name, &self.plan)?;
         fs::write(Path::new(dir).join(name).with_extension("hex"), evmrun::to_hex(&self.code))?;
         Ok(())
     }
 
-    fn publish_plan(path: &Path, dir: &str, name: &str, plan: &str) -> Result<()> {
+    fn publish_plan(path: &Path, dir: &str, name: &str, plan: &ExportPlan) -> Result<()> {
         fs::create_dir_all(dir)?;
         let dst = Path::new(dir).join(name);
         for ext in ["ir", "facts", "gas", "low", "rewrite", "plan", "wit"] {
@@ -153,8 +158,7 @@ impl Candidate {
                 fs::remove_file(to)?;
             }
         }
-        fs::write(dst.with_extension("frames"), plan)?;
-        Ok(())
+        plan.save(&dst)
     }
 }
 
@@ -163,7 +167,7 @@ fn consider(best: &mut Option<Candidate>, c: Candidate) {
     if (1..=CODE_LIMIT).contains(&size)
         && best
             .as_ref()
-            .is_none_or(|b| (c.price, size) < (b.price, b.code.len()))
+            .is_none_or(|b| c.rank() < b.rank())
     {
         *best = Some(c);
     }
@@ -179,7 +183,7 @@ fn winner(
     match (base, cascade) {
         (Some(b), Some(c))
             if c.price < b.price
-                || (measured && c.price == b.price && c.code.len() < b.code.len()) =>
+                || (measured && c.rank() < b.rank()) =>
         {
             Some(c)
         }
@@ -190,8 +194,8 @@ fn winner(
 impl Project {
     pub(super) fn build(&self, fast: bool, runs: u64, dir: &str) -> Result<Vec<u8>> {
         let start = std::time::Instant::now();
-        self.export("")?;
-        let mut forms = vec![("Export", String::new())];
+        self.export(&ExportPlan::Spec)?;
+        let mut forms = vec![ExportPlan::Spec];
         let names = fs::read_to_string("Export.frames")?;
         let trace = env::var_os("ADDER_BUILD_TRACE").is_some();
 
@@ -219,7 +223,7 @@ impl Project {
                 if self.build.exceeds(&path, &objects)? {
                     match split::partition(&path, &objects, self, &names) {
                         Ok(bundle) => {
-                            Candidate::publish_plan(&path, dir, &self.name, "")?;
+                            Candidate::publish_plan(&path, dir, &self.name, &ExportPlan::Spec)?;
                             return bundle.publish(self, dir);
                         }
                         Err(e) => eprintln!("  Bounded partition rejected · {e}"),
@@ -235,7 +239,17 @@ impl Project {
         let mut oversized = None;
         let mut failure = String::new();
         let mut failed_module = "Export";
-        while let Some((module, plan)) = forms.pop() {
+        // Run the original forms first, retaining them on exact ties.
+        let compete = self.build.refine && measured;
+        if compete {
+            match self.export(&ExportPlan::Refined) {
+                Ok(_) => forms.insert(0, ExportPlan::Refined),
+                Err(e) => eprintln!("Skipping library refinement · {e}"),
+            }
+        }
+        let mut scores = [None, None];
+        while let Some(plan) = forms.pop() {
+            let module = plan.module();
             // Permuting multiple wide loop states can dominate every
             // search. Use the backend's fixed source ordering in that case.
             let graph = crate::read_graph(&format!("{module}.graph"));
@@ -438,6 +452,9 @@ impl Project {
                             } else if mode == 3 {
                                 motion = motion.min(candidate.price);
                             }
+                            let score = &mut scores[usize::from(plan == ExportPlan::Refined)];
+                            let key = (candidate.price, candidate.code.len());
+                            *score = Some(score.map_or(key, |prev| key.min(prev)));
                             measured_count += 1;
                         }
                         if trace {
@@ -502,8 +519,9 @@ impl Project {
                     if trace {
                         eprintln!("Frame budget {budget} B · {plan}");
                     }
+                    let plan = ExportPlan::Inline(plan);
                     match self.export(&plan) {
-                        Ok(module) => forms.push((module, plan)),
+                        Ok(_) => forms.push(plan),
                         Err(e) => eprintln!("Skipping frame expansion: {e}"),
                     }
                 }
@@ -537,14 +555,14 @@ impl Project {
                 let candidate = if path.with_extension("obj").exists() {
                     None
                 } else {
-                    let c = Candidate::read(path, runs, "")?;
+                    let c = Candidate::read(path, runs, &ExportPlan::Spec)?;
                     (!self.build.exceeds(&c.path, &c.code)?).then_some(c)
                 };
                 let Some(mut candidate) = candidate else {
                     let path = emit(true)?;
                     let objects = fs::read(path.with_extension("obj"))?;
                     let bundle = split::partition(&path, &objects, self, &names)?;
-                    Candidate::publish_plan(&path, dir, &self.name, "")?;
+                    Candidate::publish_plan(&path, dir, &self.name, &ExportPlan::Spec)?;
                     return bundle.publish(self, dir);
                 };
                 // Disabling inlining can itself bring the frame layout under budget.
@@ -565,11 +583,20 @@ impl Project {
         if cascade_path.as_ref() == Some(&best.path) {
             println!("  Selected cascade (--cascade 1)");
         }
-        let module = if best.plan.is_empty() {
-            "Export"
-        } else {
-            "Planned"
-        };
+        if compete {
+            for (label, score) in ["spec", "library"].into_iter().zip(scores) {
+                if let Some((gas, bytes)) = score {
+                    println!("  {label} · {gas} revm gas · {bytes} B");
+                }
+            }
+            let selected = if best.plan == ExportPlan::Refined {
+                "library"
+            } else {
+                "spec"
+            };
+            println!("  Selected {selected}");
+        }
+        let module = best.plan.module();
         let signatures = self.abi(module)?;
         best.publish(dir, &self.name)?;
         split::clear(dir, &self.name)?;
@@ -643,6 +670,22 @@ mod tests {
     }
 
     #[test]
+    fn refinement_is_opt_in_and_cannot_conflict_with_inlining() {
+        use ExportPlan::*;
+        let default: Project = toml::from_str("name = 'example'").unwrap();
+        assert!(!default.build.refine);
+        let temp = tempfile::tempdir().unwrap();
+        let base = temp.path().join("example");
+        for plan in [Spec, Refined, Inline("foo".into()), Refined, Spec] {
+            plan.save(&base).unwrap();
+            assert_eq!(ExportPlan::load(&base).unwrap(), plan);
+        }
+        Refined.save(&base).unwrap();
+        fs::write(base.with_extension("frames"), "foo").unwrap();
+        assert!(ExportPlan::load(&base).is_err());
+    }
+
+    #[test]
     fn inner_turns_do_not_compete_with_inclusive_parent_totals() {
         let graph = adder::graph::parse("B\nWV 0\nN 0\nB\nWV 0\nWL 0 0 0 0\nN 1\nB\nWV 0\nN 0\nW 4\nWL 1 0 0 0\nWL 2 0 0 1\nO 2\n");
         assert_eq!(hot_bodies(&graph, None), [0, 2]);
@@ -663,7 +706,7 @@ mod tests {
                 gas: 0,
                 price,
                 path: PathBuf::new(),
-                plan: String::new(),
+                plan: ExportPlan::Spec,
             };
             c.measure(&cases)?;
             Ok::<_, Box<dyn std::error::Error>>(c)
@@ -677,6 +720,10 @@ mod tests {
         assert_eq!(best.as_ref().unwrap().price, 0);
         let cascade = measured(&[0], 9999).unwrap();
         assert_eq!(winner(best, Some(cascade), true).unwrap().code, [0]);
+        let mut library = measured(&[0], 1).unwrap();
+        library.plan = ExportPlan::Refined;
+        let spec = measured(&[0], 9999).unwrap();
+        assert_eq!(winner(Some(library), Some(spec), true).unwrap().plan, ExportPlan::Spec);
         assert!(measured(&[0x5f, 0x5f, 0xfd], 0).is_err());
     }
 
@@ -687,7 +734,7 @@ mod tests {
             gas,
             price: crate::cost(gas, size, runs),
             path: PathBuf::new(),
-            plan: String::new(),
+            plan: ExportPlan::Spec,
         };
         let mut best = None;
         consider(&mut best, make(CODE_LIMIT + 1, 1, 200));

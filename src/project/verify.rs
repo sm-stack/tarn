@@ -19,7 +19,8 @@ impl Project {
                 format!("invalid runtime size {len} B (EIP-170 limit {CODE_LIMIT} B)").into(),
             );
         }
-        let module = self.export(&fs::read_to_string(format!("{base}.frames"))?)?;
+        let plan = ExportPlan::load(Path::new(&base))?;
+        let module = self.export(&plan)?;
         let threshold = self.proof_split_segments.unwrap_or(24);
         let segments = if has("plan") {
             fs::read_to_string(format!("{base}.plan"))?
@@ -150,6 +151,9 @@ end Verified
         }
         write_changed("Statements.lean", &statements)?;
         lake(&["build", "+Statements"])?;
+        if ExportPlan::load(Path::new(&base))? != plan {
+            return Err("export plan changed during verification".into());
+        }
         if split::Bundle::load("out", &code)? != bundle {
             return Err("bundle changed during verification".into());
         }
@@ -171,6 +175,9 @@ end Verified
                 .chain(["Statements"])
             {
                 lake(&["env", "leanchecker", target])?;
+            }
+            if ExportPlan::load(Path::new(&base))? != plan {
+                return Err("export plan changed during audit".into());
             }
             if split::Bundle::load("out", &code)? != bundle {
                 return Err("bundle changed during verification".into());

@@ -19,6 +19,8 @@ enum Mode {
 pub(super) struct Settings {
     #[serde(default)]
     split: Mode,
+    #[serde(default)]
+    pub(super) refine: bool,
     max_module_bytes: Option<usize>,
     max_proof_weight: Option<usize>,
 }

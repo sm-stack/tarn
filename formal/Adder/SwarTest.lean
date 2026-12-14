@@ -210,9 +210,68 @@ end
 open Lean in
 run_cmd do
   for (name, info) in (← getEnv).constants do
-    if (`Adder.Swar).isPrefixOf name && info.isTheorem then
+    if ((`Adder.Swar).isPrefixOf name || (`Adder.Library).isPrefixOf name) && info.isTheorem then
       for ax in ← collectAxioms name do
         unless ax == ``propext || ax == ``Quot.sound do
           throwError "{name} depends on {ax}"
 
 end Adder.SwarTest
+
+namespace Adder.LibraryTest
+open Swar
+set_option maxHeartbeats 2000000
+set_option maxRecDepth 65536
+
+def residue (x : Nat) := wmod x 16
+
+@[local adder_refine ←] theorem residue_eq {x : Nat} (h : x ≤ 15 ∧ x < 2^256) : x = residue x := by
+  exact (Nat.mod_eq_of_lt (show x < 16 by omega)).symm
+
+section
+open Adder.Prelude
+
+def observable (cd : Call) : May (List Word) := do
+  let x := arg0 cd
+  require! x <= 15
+  return [keccak cd [residue x, xorLanes4 (arg1 cd) (Prelude.argWord cd 2 + 1)],
+    residue (wand (cd 100) 15), residue (cd 132)]
+
+-- The same call in a sibling branch must keep the original reduction.
+def scopedGuards (cd : Call) : May (List Word) := do
+  if cd 4 = 0 then
+    require! cd 36 <= 15
+    return [residue (cd 36)]
+  else return [residue (cd 36)]
+
+def counted (cd : Call) : May (List Word) := do
+  let mut x := residue (wmod (cd 4) 16)
+  for _ in [0:cd 36] do
+    x := x + 1
+  return [x]
+
+run_cmd do
+  for n in [`Adder.LibraryTest.observable, `Adder.LibraryTest.scopedGuards, `Adder.LibraryTest.counted] do
+    unless ← Library.refineEntry n do throwError "no library equation applied to {n}"
+
+example (cd : Call) : observable.refined cd = (do
+    require! cd 4 <= 15
+    return [keccak cd [cd 4, addBin (cd 36) (Prelude.argWord cd 2 + 1)],
+      wand (cd 100) 15, residue (cd 132)]) := rfl
+
+example (cd : Call) : scopedGuards.refined cd = (do
+    if cd 4 = 0 then
+      require! cd 36 <= 15
+      return [cd 36]
+    else return [residue (cd 36)]) := rfl
+
+example (cd : Call) : counted.kernel.outcome cd = Outcome.of (counted cd) := counted.outcome cd
+end
+
+open Lean in
+run_cmd do
+  for n in [``observable.outcome, ``scopedGuards.outcome, ``counted.outcome] do
+    for dep in ← collectAxioms n do
+      unless dep == ``propext || dep == ``Quot.sound do
+        throwError "{n} depends on {dep}"
+
+end Adder.LibraryTest

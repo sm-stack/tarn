@@ -95,11 +95,7 @@ impl Project {
             return Err("use .adder/out/Deploy.s.sol to deploy the complete bundle".into());
         }
         let base = Path::new("out").join(&self.name);
-        let module = if fs::read_to_string(base.with_extension("frames"))?.is_empty() {
-            "Export"
-        } else {
-            "Planned"
-        };
+        let module = ExportPlan::load(&base)?.module();
         let signatures = self.abi(module)?;
         self.artifacts(&code, &signatures)?;
         if signatures.is_empty() {

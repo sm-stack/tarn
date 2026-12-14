@@ -56,6 +56,56 @@ struct Project {
     signatures: Vec<String>,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+enum ExportPlan {
+    Spec,
+    Inline(String),
+    Refined,
+}
+
+impl ExportPlan {
+    fn module(&self) -> &'static str {
+        match self {
+            Self::Spec => "Export",
+            Self::Inline(_) => "Planned",
+            Self::Refined => "Refined",
+        }
+    }
+
+    fn frames(&self) -> &str {
+        match self {
+            Self::Inline(names) => names,
+            _ => "",
+        }
+    }
+
+    fn load(base: &Path) -> Result<Self> {
+        let frames = fs::read_to_string(base.with_extension("frames"))?;
+        let marker = base.with_extension("refinement");
+        if marker.try_exists()? {
+            if !frames.is_empty() || fs::read_to_string(marker)? != "library-v1\n" {
+                return Err("invalid refinement plan. Run adder build".into());
+            }
+            Ok(Self::Refined)
+        } else if frames.is_empty() {
+            Ok(Self::Spec)
+        } else {
+            Ok(Self::Inline(frames))
+        }
+    }
+
+    fn save(&self, base: &Path) -> Result<()> {
+        fs::write(base.with_extension("frames"), self.frames())?;
+        let marker = base.with_extension("refinement");
+        if self == &Self::Refined {
+            fs::write(marker, "library-v1\n")?;
+        } else if marker.try_exists()? {
+            fs::remove_file(marker)?;
+        }
+        Ok(())
+    }
+}
+
 fn default_entry() -> String {
     "contract".into()
 }
@@ -239,6 +289,10 @@ name = "Planned"
 {options}
 
 [[lean_lib]]
+name = "Refined"
+{options}
+
+[[lean_lib]]
 name = "Statements"
 roots = {roots}
 {options}
@@ -257,10 +311,15 @@ roots = {roots}
         })
     }
 
-    fn export(&self, plan: &str) -> Result<&'static str> {
-        let module = if plan.is_empty() { "Export" } else { "Planned" };
+    fn export(&self, plan: &ExportPlan) -> Result<&'static str> {
+        let module = plan.module();
         // Keep the cold build to one Lean invocation. Remap diagnostics
         // for the embedded source back to the file the user edits.
+        // Older pinned libraries need no refinement support for a plain export.
+        let (library, prepare) = match plan {
+            ExportPlan::Refined => ("import Adder.Library", "Adder.Library.refineEntry f"),
+            _ => ("", "pure true"),
+        };
         let template = include_str!("project/Export.lean");
         let offset = template.lines().position(|l| l == "@MAIN@").unwrap();
         let main = fs::read_to_string("../src/Main.lean")?;
@@ -273,7 +332,9 @@ roots = {roots}
             .replace("@OFFSET@", &offset.to_string())
             .replace("@ENTRY@", &self.entry)
             .replace("@MODULE@", module)
-            .replace("@PLAN@", &serde_json::to_string(plan)?)
+            .replace("@PLAN@", &serde_json::to_string(plan.frames())?)
+            .replace("@LIBRARY@", library)
+            .replace("@PREPARE@", prepare)
             .replace("@MAIN@", &main);
         let file = format!("{module}.lean");
         write_changed(&file, &src)?;
@@ -298,6 +359,9 @@ roots = {roots}
             .any(|ext| !Path::new(&format!("{module}.{ext}")).is_file())
         {
             lake(&["env", "lean", &file])?;
+        }
+        if plan == &ExportPlan::Refined && fs::metadata("Refined.graph")?.len() == 0 {
+            return Err("no applicable library equations".into());
         }
         Ok(module)
     }

@@ -1547,3 +1547,143 @@ returns = [7]
         }
     }
 }
+
+#[test]
+#[ignore = "requires Lake and the pinned Lean toolchain"]
+fn library_refinement() {
+    let _guard = LAKE.lock().unwrap();
+    let bear = r#"def contract (cd : Call) : May (List Word) := do
+  let x := cd 4
+  let y := cd 36
+  require! inRange4 KoalaBear x
+  require! inRange4 KoalaBear y
+  return [addLanes4 KoalaBear x y]
+"#;
+    let bits = r#"def contract (cd : Call) : May (List Word) := do
+  return [xorLanes4 (cd 4) (cd 36)]
+"#;
+    let rounds = r#"def contract (cd : Call) : May (List Word) := do
+  let a := cd 4
+  let b := cd 36
+  let c := cd 68
+  let d := cd 100
+  let s := cd 132
+  let n := cd 164
+  require! n < 9
+  require! s < 16
+  require! a < 4294967296
+  require! b < 4294967296
+  require! c < 4294967296
+  require! d < 4294967296
+  let v := scaleRounds4 n s (a,b,c,d)
+  return [v.1, v.2.1, v.2.2.1, v.2.2.2]
+"#;
+    let missing = bear.replace("  require! inRange4 KoalaBear y\n", "");
+    let valid = r#"[[test]]
+name = "four sums"
+selector = "00000000"
+args = ["0x7effffff0000000000000021000000007f0000000000000000000001", "0x7efffffe000000000000000c00000000000000020000000000000005"]
+returns = ["0x7efffffc000000000000002d00000000000000010000000000000006"]
+"#;
+    let guarded = format!(
+        "{valid}\n{}",
+        r#"[[test]]
+name = "invalid lane"
+selector = "00000000"
+args = ["0x7effffff0000000000000021000000007f0000000000000000000001", "0x7f00000100000000000000000000000000000000"]
+revert = ""
+"#
+    );
+    let unguarded = format!(
+        "{valid}\n{}",
+        r#"[[test]]
+name = "noncanonical lane"
+selector = "00000000"
+args = [1, 4261412867]
+returns = [2]
+"#
+    );
+    let binary = r#"[[test]]
+name = "binary sum"
+selector = "00000000"
+args = ["0x7effffff0000000000000021000000007f0000000000000000000001", "0x7efffffe000000000000000c00000000000000020000000000000005"]
+returns = ["0x1000000000000002d000000007f0000020000000000000004"]
+
+[[test]]
+name = "high bit"
+selector = "00000000"
+args = ["0x8000000000000000000000000000000000000000000000000000000000000000", 1]
+returns = ["0x8000000000000000000000000000000000000000000000000000000000000001"]
+"#;
+    let one = r#"[[test]]
+name = "scale"
+selector = "00000000"
+args = [2, 3, 5, 7, 11, 1]
+returns = [22, 33, 55, 77]
+"#;
+    let eight = r#"[[test]]
+name = "scale"
+selector = "00000000"
+args = [2, 3, 5, 7, 11, 8]
+returns = [428717762, 643076643, 1071794405, 1500512167]
+"#;
+    for (name, entry, cases, spec, library, refined) in [
+        (
+            "bear",
+            bear,
+            guarded.as_str(),
+            (528, 215),
+            Some((326, 138)),
+            true,
+        ),
+        ("missing", &missing, &unguarded, (622, 189), None, false),
+        ("bits", bits, binary, (332, 76), Some((56, 13)), true),
+        ("small", rounds, one, (333, 187), Some((369, 215)), false),
+        ("large", rounds, eight, (893, 187), Some((635, 215)), true),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        fs::create_dir(dir.join("src")).unwrap();
+        let source = format!("import Adder.Swar\nopen Adder.Prelude Adder.Swar\n{entry}");
+        fs::write(dir.join("src/Main.lean"), &source).unwrap();
+        let manifest = format!(
+            "name = \"{name}\"\nadder_path = \"{}\"\n[build]\nrefine = true\n{cases}",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        fs::write(dir.join("Adder.toml"), manifest).unwrap();
+        let build = adder(dir, &["build"], true);
+        let score = |label, (gas, bytes)| format!("{label} · {gas} revm gas · {bytes} B");
+        assert!(build.contains(&score("spec", spec)), "{build}");
+        if let Some(expected) = library {
+            assert!(build.contains(&score("library", expected)), "{build}");
+        } else {
+            assert!(build.contains("no applicable library equations"), "{build}");
+        }
+        if entry == rounds {
+            let graph = fs::read_to_string(dir.join(".adder/Refined.graph")).unwrap();
+            assert_eq!(graph.lines().filter(|s| *s == "B").count(), 1);
+            assert!(graph.starts_with("B\nWV 0\nWV 1\nwmul 0 1\nN 2 1\n"));
+        }
+        let marker = dir.join(format!(".adder/out/{name}.refinement"));
+        assert_eq!(marker.exists(), refined);
+        let verify = adder(dir, &["verify"], true);
+        assert!(
+            verify.contains("∀ cd, Adder.Runs cd Verified.code (Adder.Outcome.of (contract cd))")
+        );
+        let audit = adder(dir, &["audit"], true);
+        assert!(audit.contains(
+            "Axioms [propext, Quot.sound] · 2 tamper checks passed · kernel replay passed"
+        ));
+        assert_eq!(
+            fs::read_to_string(dir.join("src/Main.lean")).unwrap(),
+            source
+        );
+        if name == "bits" {
+            assert!(adder(dir, &["audit", "0xfe"], false).contains("runtime mismatch"));
+            fs::write(&marker, "unexpected").unwrap();
+            assert!(adder(dir, &["verify"], false).contains("invalid refinement plan"));
+            let fast = adder(dir, &["build", "--fast"], true);
+            assert!(!marker.exists() && !fast.contains("Selected library"));
+        }
+    }
+}

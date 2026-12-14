@@ -83,7 +83,7 @@ fn scan(file: &Path, source: &str) -> Result<()> {
                 }
                 if matches!(
                     token.as_str(),
-                    "sorry" | "sorryAx" | "admit" | "axiom" | "native_decide"
+                    "sorry" | "sorryAx" | "admit" | "axiom" | "native_decide" | "unsafe"
                 ) {
                     return Err(format!(
                         "{}:{}: prohibited Lean token {token}",
@@ -178,7 +178,7 @@ mod tests {
     fn scan_source_tokens() {
         let check = |s: &str| scan(Path::new("src/X.lean"), s);
         check("-- sorry\n/- axiom /- sorry -/ -/\ndef sorryText := \"native_decide\"").unwrap();
-        for token in ["sorry", "axiom", "native_decide", "admit"] {
+        for token in ["sorry", "axiom", "native_decide", "admit", "unsafe"] {
             let e = check(&format!("/- note -/\nby {token}")).unwrap_err();
             assert!(e.to_string().contains("src/X.lean:2"));
         }

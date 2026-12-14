@@ -458,13 +458,20 @@ private def raises (env : Environment) (step : Expr) : Bool := Id.run do
 def mayLeave (env : Environment) (step : Expr) : Bool :=
   step.getUsedConstants.contains ``ForInStep.done || raises env step
 
+-- Reduce closed data with the kernel, then read constructors using Lean's
+-- typed decoders. In particular a failed check cannot be read as success.
+private def closed (α : Type) [ConfigEval.EvalExpr α] (e : Expr) : MetaM α := do
+  let .ok v := Lean.Kernel.whnf (← getEnv) (← getLCtx) (← instantiateMVars e)
+    | throwError "could not reduce closed expression"
+  withTransparency .all <| ConfigEval.EvalExpr.evalExpr v
+
 /-- The value of a number that is known. It must be a word. -/
 def number (e : Expr) : ReadM Nat := do
   let n ← match e, e.nat? with
     | .lit (.natVal n), _ => pure n
     | _, some n => pure n
     | _, none =>
-      try unsafe evalExpr Nat (mkConst ``Nat) e
+      try closed Nat e
       catch _ =>
         let v ← withTransparency .all <| whnf e
         match v.rawNatLit? with
@@ -832,7 +839,7 @@ partial def head (env : Array Expr) (e : Expr) : ReadM Expr := do
         let bytes := args[1]!.instantiateRev env
         unless known bytes do refuse bytes "the bytes of a revert are fixed"
         let data ←
-          try unsafe evalExpr (List Nat) (mkApp (mkConst ``List [Level.zero]) (mkConst ``Nat)) bytes
+          try closed (List Nat) bytes
           catch _ => refuse bytes
         if (← get).side then
           return mkApp3 (mkConst ``Prog.req) cond (← mkListLit (mkConst ``Nat) (data.map mkRawNatLit))
@@ -845,7 +852,7 @@ partial def head (env : Array Expr) (e : Expr) : ReadM Expr := do
         -- Unfolding ite as an ordinary function would bind both arms,
         -- including loops that the constant test discards.
         let dec := mkApp2 (mkConst ``Decidable.decide) (args[1]!.instantiateRev env) (args[2]!.instantiateRev env)
-        let yes ← unsafe evalExpr Bool (mkConst ``Bool) dec
+        let yes ← closed Bool dec
         return ← head env (if yes then args[3]! else args[4]!)
       if name == ``_root_.ite && args.size == 5 && !known (args[1]!.instantiateRev env) then
         let type ← whnf (args[0]!.instantiateRev env)
@@ -1030,7 +1037,7 @@ partial def thrown (v : Expr) : ReadM (Option (List Nat)) := do
   unless v.isAppOfArity ``Except.error 3 do return none
   let bytes := v.appArg!
   unless known bytes do refuse bytes "the bytes of a revert are fixed"
-  try return some (← unsafe evalExpr (List Nat) (mkApp (mkConst ``List [Level.zero]) (mkConst ``Nat)) bytes)
+  try return some (← closed (List Nat) bytes)
   catch _ => refuse bytes
 
 /-- A side of an `if` of a `do` function, read as a body of its own after
@@ -1528,7 +1535,7 @@ partial def nat (env : Array Expr) (e : Expr) : ReadM (Expr × Bool) := do
     let #[table, turn] := operands | refuse v
     unless known table do refuse table "a table is constants"
     let entries ←
-      try unsafe evalExpr (List Nat) (mkApp (mkConst ``List [Level.zero]) (mkConst ``Nat)) table
+      try closed (List Nat) table
       catch _ => refuse table
     for entry in entries do
       unless entry < 2 ^ 256 do throwError "the reader cannot read the number {entry}: a word is below 2^256"
@@ -1605,7 +1612,7 @@ partial def arrv (env : Array Expr) (e : Expr) : ReadM Expr := do
     return ← bound (mkApp3 (mkConst ``AOp.aset) a i x)
   if known v then
     let xs ←
-      try unsafe evalExpr (Array Nat) (mkApp (mkConst ``Array [0]) (mkConst ``Nat)) v
+      try closed (Array Nat) v
       catch _ => refuse v "it is not a constant array of words"
     return ← literal xs.toList
   if v.isAppOfArity ``Array.mk 2 then
@@ -2374,7 +2381,7 @@ def readMay (name : Name) (call : Expr) (lower : Bool) : ReadM Expr := do
   -- The first of Nat's operations no bound holds to a word.
   let unfit := mkAppN (mkConst ``Dp.unfit) #[mkConst ``Bool.true, body, mkApp (Lean.mkConst ``Trie.nil) nat,
     mkApp (mkConst ``List.nil [0]) (mkApp2 (mkConst ``Prod [0, 0]) (mkConst ``E) (mkConst ``E)), mkRawNatLit 0]
-  let found ← try unsafe evalExpr (Option Nat) (mkApp (mkConst ``Option [0]) nat) unfit
+  let found ← try closed (Option Nat) unfit
     catch e => throwError "the reader could not run `Dp.unfit` on the body of {name}: {e.toMessageData}"
   if let some d := found then
     let shown := ((← get).natural.find? (·.1 == d)).map (·.2) |>.getD s!"binding {d}"
@@ -3661,11 +3668,11 @@ def declare (name : Name) (placed : Bool) (say : Option (Name × Name) := none) 
     elabCommand (← `(def $expr : Adder.Prog := ($read).2))
   -- The modulus the reader found, written out from here on.
   let modulus ← liftTermElabM do
-    unsafe evalExpr Nat (mkConst ``Nat) (mkProj ``Prod 0 (mkConst (under ++ `read)))
+    closed Nat (mkProj ``Prod 0 (mkConst (under ++ `read)))
   let m := Syntax.mkNumLit (toString modulus)
   -- The reader refuses what the check would; this says so if it did not.
   let passes ← liftTermElabM do
-    unsafe evalExpr Bool (mkConst ``Bool)
+    closed Bool
       (mkApp2 (mkConst ``Adder.Prog.checked) (mkRawNatLit modulus) (mkConst (under ++ `expr)))
   unless passes do
     throwError "the reader read {name} as a body that does not pass `Prog.checked` (Expr.lean)"
@@ -3963,7 +3970,7 @@ def declareArr (name : Name) (say : Option (Name × Name) := none) (as : Option 
     while !x.isAppOf ``Ap.ret do
       if guardedJoin x || (localBuffer x).isSome then
         if (← getConstInfo (shown ++ `read)).value!.approxDepth > 150 then
-          return !(← unsafe evalExpr Bool (mkConst ``Bool)
+          return !(← closed Bool
             (mkApp2 (mkConst ``Adder.Ap.checked) (mkConst (shown ++ `fns)) (mkConst (shown ++ `raw))))
         return true
       x := x.appArg!
@@ -3973,7 +3980,7 @@ def declareArr (name : Name) (say : Option (Name × Name) := none) (as : Option 
   else elabCommand (← `(def $body : Adder.Ap := $raw))
   if (← get).messages.hasErrors then return
   let modulus ← liftTermElabM do
-    unsafe evalExpr Nat (mkConst ``Nat) (mkProj ``Prod 0 (mkConst (shown ++ `read)))
+    closed Nat (mkProj ``Prod 0 (mkConst (shown ++ `read)))
   let m := Syntax.mkNumLit (toString modulus)
   let actual ← `((Adder.afnsOf $m $cd $fns 0 Adder.noAFns))
   let mut impl := actual
@@ -4088,12 +4095,15 @@ def declareArr (name : Name) (say : Option (Name × Name) := none) (as : Option 
         eqImpl ← `(($lemma $cd))
   -- What the compiler of `DoArr.lean` refuses, said once.
   let passes ← liftTermElabM do
-    unsafe evalExpr Bool (mkConst ``Bool)
+    closed Bool
       (mkApp2 (mkConst ``Adder.Ap.checked) (mkConst (shown ++ `fns)) (mkConst (shown ++ `body)))
   unless passes do
     let why ← liftTermElabM do
-      unsafe evalExpr String (mkConst ``String)
-        (mkApp2 (mkConst ``explainApFailure) (mkConst (shown ++ `fns)) (mkConst (shown ++ `body)))
+      let msg := mkApp2 (mkConst ``explainApFailure) (mkConst (shown ++ `fns)) (mkConst (shown ++ `body))
+      let chars ← mkAppM ``List.map #[mkConst ``Char.toNat, mkApp (mkConst ``String.toList) msg]
+      -- A computed diagnostic can exceed the default depth while reducing UTF-8.
+      let codes ← withAtLeastMaxRecDepth 65536 (closed (List Nat) chars)
+      return String.ofList (codes.map Char.ofNat)
     -- Use the same frame order as reify_arr%. Only re-read on refusal.
     let (_, frames, _) ← liftTermElabM <| readWithFrames name (arr := true)
     let names := String.intercalate " " (frames.toList.map fun f => f.1.toString)
