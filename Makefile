@@ -62,7 +62,7 @@ $(addprefix check@,$(ALL)): check@%:
 # A directory whose Lake package requires another's by a path is checked
 # after that one, where both are of the tests or both of the examples:
 # two builds of one package at once may each write its files.
-requires = $(patsubst $(CURDIR)/%/formal,%,$(abspath $(addprefix $(1)/formal/,$(shell sed -n 's/^path *= *"\(.*\)"/\1/p' $(1)/formal/lakefile.toml))))
+requires = $(patsubst $(CURDIR)/%/formal,%,$(abspath $(addprefix $(1)/formal/,$(if $(wildcard $(1)/formal/lakefile.toml),$(shell sed -n 's/^path *= *"\(.*\)"/\1/p' $(1)/formal/lakefile.toml)))))
 beside   = $(if $(filter $(1),$(TESTS)),$(TESTS),$(EXAMPLES))
 $(foreach d,$(ALL),$(eval check@$(d): $(addprefix check@,$(filter $(call beside,$(d)),$(call requires,$(d))))))
 

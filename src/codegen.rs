@@ -128,6 +128,8 @@ pub struct Options {
     pub array_base: usize,
     /// Dedicated word above hash scratch for a single packed read.
     pub rom_scratch: usize,
+    /// Place packed literal arrays in a single CREATE2 data contract.
+    pub external_rom: bool,
     /// Try the reduced array layout against the unmodified schedule.
     pub reduce: bool,
     /// Competing layout using demand-driven DAG scheduling.
@@ -138,7 +140,7 @@ pub struct Options {
 
 impl Default for Options {
     fn default() -> Self {
-        Options { project: false, objects: false, static_entries: false, read_schedule: false, entry_cost: false, keep_spills: false, immediate_offsets: false, hot_bodies: [usize::MAX; 3], cascade: false, fuse_count: false, align_turns: false, deep_operands: false, bounded_joins: false, pin: false, literal_turns: false, hot: false, counted_return: false, beam: 24, max_moves: 5, max_swap: 6, lookahead: 3, slack: 1, runs: 500, spill: 0, wide: true, again: 20_000_000, strict: false, limit: u64::MAX, land: true, fall_cheap: false, turns: 1, period: 1, deep_entry: false, by_need: false, places: 0, turn_jumps: false, kept_from: 0, reach: 16, shapes: true, array_base: 0, rom_scratch: 0, reduce: false, pressure: false, remat: false }
+        Options { project: false, objects: false, static_entries: false, read_schedule: false, entry_cost: false, keep_spills: false, immediate_offsets: false, hot_bodies: [usize::MAX; 3], cascade: false, fuse_count: false, align_turns: false, deep_operands: false, bounded_joins: false, pin: false, literal_turns: false, hot: false, counted_return: false, beam: 24, max_moves: 5, max_swap: 6, lookahead: 3, slack: 1, runs: 500, spill: 0, wide: true, again: 20_000_000, strict: false, limit: u64::MAX, land: true, fall_cheap: false, turns: 1, period: 1, deep_entry: false, by_need: false, places: 0, turn_jumps: false, kept_from: 0, reach: 16, shapes: true, array_base: 0, rom_scratch: 0, external_rom: false, reduce: false, pressure: false, remat: false }
     }
 }
 
@@ -622,6 +624,7 @@ struct Builder<'a> {
     /// See `Options::array_base`.
     array_base: usize,
     rom_scratch: usize,
+    external_rom: bool,
 }
 
 impl<'a> Builder<'a> {
@@ -673,6 +676,7 @@ impl<'a> Builder<'a> {
             runs: opt.runs,
             array_base: opt.array_base,
             rom_scratch: opt.rom_scratch,
+            external_rom: opt.external_rom,
         }
     }
 
@@ -1154,7 +1158,17 @@ impl<'a> Builder<'a> {
                 tail.extend(push2(off));
                 tail.extend([0x01, 0x60, width as u8, 0x90]);
                 tail.extend(push2(self.rom_scratch));
-                tail.push(0x39);
+                if self.external_rom {
+                    // Reserve PUSH20 before scheduling so all PCs include it.
+                    tail.push(0x73);
+                    tail.extend([0; 20]);
+                    tail.push(0x3c);
+                    // PUSH20 + warm access replaces CODECOPY's base cost.
+                    // revm accounts for the first cold access per transaction.
+                    gas += 100;
+                } else {
+                    tail.push(0x39);
+                }
                 tail.extend(push2(self.rom_scratch));
                 tail.push(0x51);
                 if width < 32 {

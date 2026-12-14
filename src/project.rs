@@ -6,12 +6,14 @@ mod doctor;
 mod fuzz;
 mod optimize;
 mod profile;
+mod rom;
 mod spans;
 mod split;
 mod verify;
 
 use adder::pack::CODE_LIMIT;
 use cases::Case;
+use rom::Rom;
 use serde::Deserialize;
 use std::{
     env, fs,
@@ -21,7 +23,7 @@ use std::{
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
-const HELP: &str = "Usage: adder init <dir> | check | build [--fast] [--runs N] | test [--fuzz N] | profile | deploy [--rpc-url URL --broadcast] | verify | export --sol | audit [file|0xHEX] | doctor
+const HELP: &str = "Usage: adder init <dir> | check | build [--fast] [--runs N] | test [--fuzz N] | profile | deploy [--rpc-url URL --broadcast] | verify | export --sol | audit [file|0xHEX [rom-file|0xHEX]] | doctor
   deploy   Verify and run the CREATE2 deployment script in Forge (local simulation)
   doctor   Check tools, pinned Lean version and Adder library
   check    Elaborate the entry and check the supported subset without generating bytecode or proofs
@@ -410,9 +412,10 @@ fn execute(args: &[String]) -> Result<()> {
     if cmd == "doctor" && rest.is_empty() {
         return doctor::run();
     }
-    if cmd == "audit" && rest.len() <= 1 {
+    if cmd == "audit" && rest.len() <= 2 {
         let supplied = rest.first().map(|arg| audit::input(arg)).transpose()?;
-        return Project::open()?.audit(supplied);
+        let rom = rest.get(1).map(|arg| audit::input(arg)).transpose()?;
+        return Project::open()?.audit(supplied, rom);
     }
     let (mut fast, mut runs) = (false, None);
     while cmd == "build" && !rest.is_empty() {
@@ -481,11 +484,12 @@ fn execute(args: &[String]) -> Result<()> {
             }
             println!("Running {} tests in revm (execution gas)", p.test.len());
             let bundle = split::Bundle::load("test", &code)?;
+            let rom = p.rom("test")?;
             let mut failed = 0;
             for case in &p.test {
                 let result = match &bundle {
                     Some(b) => b.run(case).map(drop),
-                    None => case.check(&code, &spans),
+                    None => case.check(&code, &spans, rom.as_ref()),
                 };
                 if let Err(e) = result {
                     failed += 1;

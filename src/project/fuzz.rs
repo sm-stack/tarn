@@ -149,6 +149,9 @@ impl Project {
         )?;
         let mut seed = SEED;
         let mut world = evmrun::World::new(code);
+        if let Some(rom) = self.rom("test")? {
+            rom.install(&mut world);
+        }
         if let Some(bundle) = split::Bundle::load("test", code)? {
             bundle.install(&mut world)?;
         }

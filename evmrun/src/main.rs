@@ -142,7 +142,7 @@ fn group(name: &str) -> &'static str {
     match name {
         "MULMOD" | "ADDMOD" | "ADD" | "MOD" | "SHL" | "MUL" => "arithmetic",
         "POP" => "stack shuffling",
-        "MLOAD" | "MSTORE" | "CODECOPY" | "MCOPY" => "memory",
+        "MLOAD" | "MSTORE" | "CODECOPY" | "EXTCODECOPY" | "MCOPY" => "memory",
         "JUMP" | "JUMPI" | "JUMPDEST" => "control",
         _ if name.starts_with("DUP") || name.starts_with("SWAP") => "stack shuffling",
         _ if name.starts_with("PUSH") => "push",
@@ -519,6 +519,9 @@ impl Model {
                 // Count the warm access only. Differential gas still uses the
                 // full transaction result, including actual precompile work.
                 0xfa => 100,
+                // A packed ROM read is priced warm. Remove only the
+                // EIP-2929 cold surcharge, preserving its word-copy cost.
+                0x3c if gas as i64 - (memory - paid) == 2603 => 103,
                 0x0a => 60,
                 0x20 if self.hashes.contains(&pc) => 30,
                 0x37 | 0x39 | 0x5e if self.copies.contains(&pc) => 3,

@@ -1,0 +1,21 @@
+name = "length"
+entry = "bitLength"
+adder_path = "../.."
+
+[[test]]
+name = "zero"
+selector = "00000000"
+args = [0]
+returns = [0]
+
+[[test]]
+name = "one"
+selector = "00000000"
+args = [1]
+returns = [1]
+
+[[test]]
+name = "full width"
+selector = "00000000"
+args = ["0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"]
+returns = [256]

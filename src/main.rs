@@ -985,6 +985,9 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
                 }
             }
         }
+        if !built.external_rom.is_empty() {
+            std::fs::write(format!("{outdir}/{name}.rom.hex"), to_hex(&built.external_rom)).expect("write");
+        }
         let code = built.linked();
         if share.save_cost && (!built.calls.is_empty() || built.code.len() < code.len()) {
             let reloc = serde_json::to_vec(&(built.code.len(), &built.jumps, &built.calls, &built.refs)).unwrap();
@@ -1289,6 +1292,7 @@ fn options(args: &[String]) -> codegen::Options {
             "--turn-jumps" => opt.turn_jumps = value != 0,
             "--reach" => opt.reach = value,
             "--shapes" => opt.shapes = value != 0,
+            "--external-rom" => opt.external_rom = value != 0,
             "--objects" => opt.objects = value != 0,
             "--land" => opt.land = value != 0,
             "--fall-cheap" => opt.fall_cheap = value != 0,

@@ -110,22 +110,42 @@ theorem guardBlock (code : List Nat) (len x : Nat) (s : List Nat) (mem : Nat →
     .cons (t := x::b::b::s) (n := mem) (fun _ _ => rfl) <|
     .cons (t := (x*b)%W :: b :: s) (n := mem) (fun _ _ => rfl) .nil
 
-def readCode (base dest w : Nat) : List Instr :=
-  [.push base, .add, .push w, .swap 1, .push dest, .codecopy, .push dest, .mload]
+def copyInstr : Option Nat → List Instr
+  | none => [.codecopy]
+  | some addr => [.push addr, .extcodecopy]
 
-theorem readBlock (code : List Nat) (base dest w x : Nat) (s : List Nat) (mem : Nat → Nat) :
-    let m := copyCode code ((base+x)%W) dest w mem
-    Block cd code (readCode base dest w) (x::s) mem (loadWord m dest :: s) m := by
+def source (cd : Call) (code : List Nat) : Option Nat → List Nat
+  | none => code
+  | some addr => cd.chain.codeAt (addr % 2^160)
+
+theorem copyBlock (code : List Nat) (addr : Option Nat) (dest off w : Nat)
+    (s : List Nat) (mem : Nat → Nat) :
+    Block cd code (copyInstr addr) (dest::off::w::s) mem s
+      (copyCode (source cd code addr) off dest w mem) := by
+  cases addr with
+  | none => exact .cons (t := s) (n := copyCode code off dest w mem) (fun _ _ => rfl) .nil
+  | some a =>
+    exact .cons (t := a::dest::off::w::s) (n := mem) (fun _ _ => rfl)
+      (.cons (fun pc d => extcodecopy_step cd code pc (pc+d) a dest off w s mem) .nil)
+
+def readCode (addr : Option Nat) (base dest w : Nat) : List Instr :=
+  ([.push base, .add, .push w, .swap 1, .push dest] ++ copyInstr addr) ++ [.push dest, .mload]
+
+theorem readBlock (code : List Nat) (addr : Option Nat) (base dest w x : Nat) (s : List Nat) (mem : Nat → Nat) :
+    let m := copyCode (source cd code addr) ((base+x)%W) dest w mem
+    Block cd code (readCode addr base dest w) (x::s) mem (loadWord m dest :: s) m := by
   unfold readCode
   dsimp only
   let a := (base+x)%W
-  let m := copyCode code a dest w mem
-  exact .cons (t := base::x::s) (n := mem) (fun _ _ => rfl) <|
-    .cons (t := a::s) (n := mem) (fun _ _ => rfl) <|
-    .cons (t := w::a::s) (n := mem) (fun _ _ => rfl) <|
-    .cons (t := a::w::s) (n := mem) (fun _ _ => rfl) <|
-    .cons (t := dest::a::w::s) (n := mem) (fun _ _ => rfl) <|
-    .cons (t := s) (n := m) (fun _ _ => rfl) <|
+  let m := copyCode (source cd code addr) a dest w mem
+  have prep : Block cd code [.push base, .add, .push w, .swap 1, .push dest]
+      (x::s) mem (dest::a::w::s) mem := by
+    exact .cons (t := base::x::s) (n := mem) (fun _ _ => rfl) <|
+      .cons (t := a::s) (n := mem) (fun _ _ => rfl) <|
+      .cons (t := w::a::s) (n := mem) (fun _ _ => rfl) <|
+      .cons (t := a::w::s) (n := mem) (fun _ _ => rfl) <|
+      .cons (t := dest::a::w::s) (n := mem) (fun _ _ => rfl) .nil
+  exact (prep.append (copyBlock code addr dest a w s mem)).append <|
     .cons (t := dest::s) (n := m) (fun _ _ => rfl) <|
     .cons (t := loadWord m dest::s) (n := m) (fun _ _ => rfl) .nil
 
@@ -200,19 +220,19 @@ def imageOk (code : List Nat) (t : Table) (xs : List Nat) : Bool :=
     entries t.width (drop t.base code) xs
 
 /-- A node of a particular graph is the table certified at this offset. -/
-def Loaded (c : Ctx) (a : Nat) (t : Table) : Prop :=
-  ∃ xs, c.node a = some (.alit xs) ∧ imageOk c.code t xs = true
+def Loaded (c : Ctx) (a : Nat) (t : Table) (image : List Nat := c.code) : Prop :=
+  ∃ xs, c.node a = some (.alit xs) ∧ imageOk image t xs = true
 
-theorem loaded {a t xs} (h : imageOk c.code t xs = true) (ha : c.node a = some (.alit xs)) :
-    Loaded c a t := ⟨xs,ha,h⟩
+theorem loaded {a t xs image} (h : imageOk image t xs = true) (ha : c.node a = some (.alit xs)) :
+    Loaded c a t image := ⟨xs,ha,h⟩
 
-def core (t : Table) (d : Nat) :=
-  (scale t.shift ++ readCode t.base d t.width) ++ trim t.width
+def core (addr : Option Nat) (t : Table) (d : Nat) :=
+  (scale t.shift ++ readCode addr t.base d t.width) ++ trim t.width
 
-theorem coreBlock {code t xs} (h : imageOk code t xs = true) (d x : Nat) (s : List Nat)
+theorem coreBlock {code t xs} {addr : Option Nat} (h : imageOk (source cd code addr) t xs = true) (d x : Nat) (s : List Nat)
     (mem : Nat → Nat) (hx : x < t.len) :
-    Block cd code (core t d) (x::s) mem (nth xs x::s)
-      (copyCode code (t.base+x*t.width) d t.width mem) ∧ nth xs x < W := by
+    Block cd code (core addr t d) (x::s) mem (nth xs x::s)
+      (copyCode (source cd code addr) (t.base+x*t.width) d t.width mem) ∧ nth xs x < W := by
   simp only [imageOk, Bool.and_eq_true, decide_eq_true_eq] at h
   obtain ⟨⟨hk,hb,hl⟩,he⟩ := h
   have hw : t.width ≤ 32 := Nat.pow_le_pow_right (by decide : 0 < 2) hk
@@ -221,23 +241,23 @@ theorem coreBlock {code t xs} (h : imageOk code t xs = true) (d x : Nat) (s : Li
   have hm : t.base+x*t.width < W := by omega
   have hs : x*t.width < W := by omega
   have hs' := scaleBlock (cd := cd) code x t.shift s mem hk hs
-  have hr := readBlock (cd := cd) code t.base d t.width (x*t.width) s mem
+  have hr := readBlock (cd := cd) code addr t.base d t.width (x*t.width) s mem
   dsimp only at hr
   rw [Nat.mod_eq_of_lt hm] at hr
-  let m := copyCode code (t.base+x*t.width) d t.width mem
+  let m := copyCode (source cd code addr) (t.base+x*t.width) d t.width mem
   have ht := trimBlock (cd := cd) code (loadWord m d) t.width s m hp
-  have e := copied code t.base x t.width d mem he (hl ▸ hx) hw
+  have e := copied (source cd code addr) t.base x t.width d mem he (hl ▸ hx) hw
   rw [← e]
   exact ⟨(hs'.append hr).append ht, Nat.lt_of_le_of_lt (Nat.div_le_self _ _) (loadWord_lt _ _)⟩
 
-def program (t : Table) (d : Nat) (guarded : Bool) : List Instr :=
-  if guarded then (guardCode t.len ++ core t d) ++ [.mul] else core t d
+def program (addr : Option Nat) (t : Table) (d : Nat) (guarded : Bool) : List Instr :=
+  if guarded then (guardCode t.len ++ core addr t d) ++ [.mul] else core addr t d
 
-theorem lookupBlock {code t xs} (h : imageOk code t xs = true) (d x : Nat) (s : List Nat)
+theorem lookupBlock {code t xs} {addr : Option Nat} (h : imageOk (source cd code addr) t xs = true) (d x : Nat) (s : List Nat)
     (mem : Nat → Nat) (hx : x < W) (guarded : Bool) (hn : 0 < t.len)
     (inside : guarded = false → x < t.len) :
-    ∃ off, Block cd code (program t d guarded) (x::s) mem (nth xs x::s)
-      (copyCode code off d t.width mem) ∧ nth xs x < W := by
+    ∃ off, Block cd code (program addr t d guarded) (x::s) mem (nth xs x::s)
+      (copyCode (source cd code addr) off d t.width mem) ∧ nth xs x < W := by
   cases guarded with
   | false => exact ⟨_, coreBlock h d x s mem (inside rfl)⟩
   | true =>
@@ -265,18 +285,18 @@ theorem lookupBlock {code t xs} (h : imageOk code t xs = true) (d x : Nat) (s : 
 /-- Check a lookup against previously certified data. This check has no
     traversal of the table or of the code list. -/
 def lookupOk (μ : Nat) (c : Ctx) (t : Table) (a r x d : Nat) (guarded : Bool)
-    (F : List (Nat × Nat)) (s u : CState) : Bool :=
+    (F : List (Nat × Nat)) (s u : CState) (addr : Option Nat := none) : Bool :=
   match s.tags with
   | [] => false
   | v :: vs =>
     decide (c.node r = some (.aget a x) ∧ a < r ∧ x < r ∧ 0 < t.len ∧ 32 ≤ d ∧
       exactIs μ c v x = true ∧ (guarded = false → (x,a) ∈ F) ∧
-      trace c (program t d guarded) s.pc = some u.pc ∧
+      trace c (program addr t d guarded) s.pc = some u.pc ∧
       u.tags = .is r :: vs ∧ u.mem = lost d t.width :: s.mem)
 
-theorem lookup_to [Modulus μ] (hc : CtxOk g c) {Q : Machine → Prop} (hq : Back cd c.code Q)
-    {a r x d t guarded F s u} (ht : Loaded c a t)
-    (h : lookupOk μ c t a r x d guarded F s u = true)
+theorem lookupFrom_to [Modulus μ] (hc : CtxOk g c) {Q : Machine → Prop} (hq : Back cd c.code Q)
+    {a r x d t guarded F s u} {addr : Option Nat} (ht : Loaded c a t (source cd c.code addr))
+    (h : lookupOk μ c t a r x d guarded F s u addr = true)
     (hf : Within μ cd L env g F) {m : Machine} (hm : AState μ cd L env g s m)
     (k : ∀ m', AState μ cd L env g u m' → Q m') : Q m := by
   obtain ⟨xs,ha,he⟩ := ht
@@ -305,9 +325,28 @@ theorem lookup_to [Modulus μ] (hc : CtxOk g c) {Q : Machine → Prop} (hq : Bac
       obtain ⟨off,hb,hlt⟩ := lookupBlock (cd := cd) he d y ys mem hyw guarded hlen inside
       apply hb.back hc hq htrace
       apply k
-      obtain ⟨hm',hr'⟩ := memory c.code off d t.width hmem hr
+      obtain ⟨hm',hr'⟩ := memory (source cd c.code addr) off d t.width hmem hr
       rw [AState,StateOk,hu,hw]
       exact ⟨⟨rfl,⟨⟨er.symm,hlt⟩,hs.2⟩,hm'⟩,hr'⟩
+
+theorem lookup_to [Modulus μ] (hc : CtxOk g c) {Q : Machine → Prop} (hq : Back cd c.code Q)
+    {a r x d t guarded F s u} (ht : Loaded c a t)
+    (h : lookupOk μ c t a r x d guarded F s u = true)
+    (hf : Within μ cd L env g F) {m : Machine} (hm : AState μ cd L env g s m)
+    (k : ∀ m', AState μ cd L env g u m' → Q m') : Q m := by
+  exact lookupFrom_to (addr := none) hc hq ht h hf hm k
+
+theorem external_to [Modulus μ] (hc : CtxOk g c) {Q : Machine → Prop} (hq : Back cd c.code Q)
+    {a r x d t guarded F s u addr image} (pin : cd.chain.codeAt (addr % 2^160) = image)
+    (ht : Loaded c a t image) (h : lookupOk μ c t a r x d guarded F s u (some addr) = true)
+    (hf : Within μ cd L env g F) {m : Machine} (hm : AState μ cd L env g s m)
+    (k : ∀ m', AState μ cd L env g u m' → Q m') : Q m := by
+  subst image
+  exact lookupFrom_to hc hq ht h hf hm k
+
+/-- info: 'Adder.Kernel.Rom.external_to' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms external_to
 
 /-- info: 'Adder.Kernel.Rom.lookup_to' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in

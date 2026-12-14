@@ -110,6 +110,8 @@ pub struct Structured {
     /// Packed literals and the PUSH2 sites referring to each. Deduplicate
     /// once more across the entry points of a contract at link time.
     rom: Vec<(Vec<u8>, Vec<usize>)>,
+    /// STOP followed by packed table bytes, empty for inline layouts.
+    pub external_rom: Vec<u8>,
     /// Modelled gas of one turn of each loop, its test included; and for each
     /// operation of a turn that may be moved, the first and the last place
     /// it may take.
@@ -3839,12 +3841,15 @@ pub fn emit_structured(low: &Lowered, places: &Places, opt: &Options, base: usiz
         let mut built = build(&placed, opt)?;
         // The ROM is external to the emitted units. If its offsets would
         // overflow, collect relocations again with local frame PCs.
-        let payload = built.data.len() + data.iter().map(Vec::len).sum::<usize>();
+        let payload = built.data.len() + if opt.external_rom { 0 } else { data.iter().map(Vec::len).sum::<usize>() };
         let transfer = super::COPY_WORDS.len() + 6;
         if opt.project && !built.objects && built.code.len() + payload + transfer > 65536 {
             built = build(&placed, &Options { objects: true, ..*opt })?;
         }
-        link_rom(&mut built, data, base)?;
+        if opt.external_rom && built.objects {
+            return Err("external ROM requires a single main runtime".into());
+        }
+        link_rom(&mut built, data, base, opt.external_rom)?;
         return Ok(built);
     }
     build(low, opt)
@@ -3881,7 +3886,7 @@ fn place_rom(low: &mut Lowered, offsets: &mut HashMap<Vec<U256>, usize>, data: &
 
 /// Recover relocation sites after scheduling, at instruction boundaries
 /// only. The other CODECOPY (Pick) takes three consecutive PUSH2s.
-fn link_rom(built: &mut Structured, data: Vec<Vec<u8>>, base: usize) -> Result<(), String> {
+fn link_rom(built: &mut Structured, data: Vec<Vec<u8>>, base: usize, external: bool) -> Result<(), String> {
     let code = &mut built.code;
     let mut pc = 0;
     let mut copies = Vec::new();
@@ -3910,7 +3915,7 @@ fn link_rom(built: &mut Structured, data: Vec<Vec<u8>>, base: usize) -> Result<(
         }
         built.plan.push(format!("TRANSFER {} {}", base + entry, copies.len()));
     }
-    let data_len = built.data.len() + data.iter().map(Vec::len).sum::<usize>();
+    let data_len = built.data.len() + if external { 0 } else { data.iter().map(Vec::len).sum::<usize>() };
     if !built.objects && base + code.len() + data_len > 65536 {
         return Err(format!("layout beyond PUSH2 at {base} ({} code bytes, {data_len} data bytes)", code.len()));
     }
@@ -3918,7 +3923,20 @@ fn link_rom(built: &mut Structured, data: Vec<Vec<u8>>, base: usize) -> Result<(
     if built.objects {
         starts.extend(built.plan.iter().filter_map(|l| l.strip_prefix("FN ")?.split_whitespace().nth(1)?.parse::<usize>().ok()));
     }
-    built.rom = data.into_iter().map(|bytes| (bytes, Vec::new())).collect();
+    // place_rom already deduplicated the tables across every body.
+    // Keep the complete last entry, including any low zero bytes.
+    let mut offsets = Vec::new();
+    let mut address = [0; 20];
+    if external && !data.is_empty() {
+        built.external_rom.push(0x00);
+        for table in &data {
+            offsets.push(built.external_rom.len());
+            built.external_rom.extend(table);
+        }
+        let init = crate::pack::init_code(&built.external_rom)?;
+        address.copy_from_slice(evmrun::create2_address(evmrun::PROXY, &[0; 32], &init).as_slice());
+    }
+    if !external { built.rom = data.into_iter().map(|bytes| (bytes, Vec::new())).collect(); }
     let mut at = 0;
     while at < code.len() {
         let frame = starts[starts.partition_point(|&s| s <= at) - 1];
@@ -3944,10 +3962,16 @@ fn link_rom(built: &mut Structured, data: Vec<Vec<u8>>, base: usize) -> Result<(
                 code[at+site..at+site+2].copy_from_slice(&pc.to_be_bytes());
             }
         }
-        if let [0x61, hi, lo, 0x01, 0x60, _, 0x90, 0x61, _, _, 0x39, ..] = code[at..] {
+        if let [0x61, hi, lo, 0x01, 0x60, _, 0x90, 0x61, _, _, op, ..] = code[at..] {
             let off = u16::from_be_bytes([hi, lo]) as usize;
-            let (_, sites) = built.rom.get_mut(off).ok_or("invalid literal array relocation")?;
-            sites.push(at + 1);
+            if external && op == 0x73 && code.get(at + 31) == Some(&0x3c) {
+                let target = *offsets.get(off).ok_or("invalid external table relocation")?;
+                code[at+1..at+3].copy_from_slice(&(target as u16).to_be_bytes());
+                code[at+11..at+31].copy_from_slice(&address);
+            } else if !external && op == 0x39 {
+                let (_, sites) = built.rom.get_mut(off).ok_or("invalid literal array relocation")?;
+                sites.push(at + 1);
+            }
         }
         at += if (0x60..=0x7f).contains(&code[at]) { code[at] as usize - 0x5e } else { 1 };
     }
@@ -6444,7 +6468,7 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
         memory_top = memory_top.max(e.inner_end);
         if e.mem_top > 0 { memory_top = memory_top.max(opt.kept_from + 32 * e.mem_top as usize); }
     }
-    Ok(Laid::Whole(Structured { variant, shapes: shapes.to_vec(), objects: false, rom: Vec::new(), notes: Vec::new(), gas_at, code: e.code, gas, plan: e.plan, data: e.data, refs: e.refs, turns: e.turns, places: e.loops.iter().map(|ids| ids.ranges()).collect(), paths: e.paths, jumps, calls: e.calls, memory_end: memory_top, table_end, loops_at: e.loops_at, marks, memory, trace: e.trace.pop().expect("the kernel's steps"), top: highest, grows: false, scores: e.scores }))
+    Ok(Laid::Whole(Structured { variant, shapes: shapes.to_vec(), objects: false, rom: Vec::new(), external_rom: Vec::new(), notes: Vec::new(), gas_at, code: e.code, gas, plan: e.plan, data: e.data, refs: e.refs, turns: e.turns, places: e.loops.iter().map(|ids| ids.ranges()).collect(), paths: e.paths, jumps, calls: e.calls, memory_end: memory_top, table_end, loops_at: e.loops_at, marks, memory, trace: e.trace.pop().expect("the kernel's steps"), top: highest, grows: false, scores: e.scores }))
 }
 
 #[cfg(test)]
@@ -6902,6 +6926,27 @@ mod tests {
             assert_eq!(count_of(&built.code, 0x39), 1);
             assert_eq!(count_of(&built.code, 0x10), 1);
             assert_eq!(count_of(&built.code, 0x1c), usize::from(width != 32));
+        }
+    }
+
+    #[test]
+    fn external_tables_share_one_pinned_image_and_preserve_zero_suffixes() {
+        let (low, words, _) = laid("W 4\nW 36\nalit 1 2\nalit 102 300\naget 2 0\naget 3 1\naget 2 1\nO 4 5 6\n");
+        let opt = Options { external_rom: true, ..Options::default() };
+        let built = emit_structured(&low, &words.places, &opt, 0).unwrap();
+        let code = built.linked();
+        assert_eq!(count_of(&code, 0x3c), 3);
+        assert_eq!(count_of(&code, 0x39), 0);
+        assert_eq!(built.external_rom, [0, 1, 2, 1, 2, 3, 0]);
+        let mut world = evmrun::World::new(&code);
+        let init = crate::pack::init_code(&built.external_rom).unwrap();
+        assert_eq!(world.create(&[0; 32], &init).unwrap().code, built.external_rom);
+        for (i, j, expected) in [(0, 1, [1, 0x300, 2]), (2, 0, [0, 0x102, 1]), (255, 2, [0; 3])] {
+            let mut input = [0; 68];
+            input[35] = i;
+            input[67] = j;
+            let out = world.call(&input);
+            assert_eq!(out.output, expected.map(|x| U256::from(x).to_be_bytes::<32>()).concat());
         }
     }
 

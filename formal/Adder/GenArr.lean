@@ -602,6 +602,7 @@ structure Job where
   blocks : List ForkBlock := []
   share : Bool := false
   remotes : List Remote := []
+  rom : Option (Nat × List Nat) := none
   reloads : List Nat := []
 
 def Job.stepProof (j : Job) (term : String) : String :=
@@ -1056,7 +1057,7 @@ structure Site where
   guarded : Bool
   finish : Nat
 
-def site? (c : Ctx) (pc : Nat) (w : List Nat) : Option Site := do
+def site? (addr : Option Nat) (c : Ctx) (pc : Nat) (w : List Nat) : Option Site := do
   let r ← w.head?
   let .aget a x ← c.node r | none
   let .alit xs ← c.node a | none
@@ -1069,7 +1070,7 @@ def site? (c : Ctx) (pc : Nat) (w : List Nat) : Option Site := do
     let t : Rom.Table := ⟨base,shift,xs.length⟩
     let q ← Rom.trace c [.push base,.add,.push t.width,.swap 1] p
     let (.push d, _) ← c.instr q | none
-    let finish ← Rom.trace c (Rom.program t d guarded) pc
+    let finish ← Rom.trace c (Rom.program addr t d guarded) pc
     return ⟨t,xs,a,r,x,d,guarded,finish⟩
 
 def isSlice : Node → Bool
@@ -1250,29 +1251,37 @@ private def Job.withinProof (j : Job) (v : View) (facts : Facts) (i : Nat) (h : 
 /-- One image per offset, one link per (view, node, offset), one small check per read. -/
 def romStep (j : Job) (v : View) (facts : Facts) (s : CState) (name h : String) (z : Site) :
     GenM (CState × String × String × String) := do
+  let (src,image) := match j.rom with
+    | none => ("code", j.code)
+    | some (_,bs) => ("romBytes", bs)
+  let img := if j.rom.isSome then " romBytes" else ""
+  let addr := j.rom.map Prod.fst
+  let arg := (addr.map fun a => s!" (some {hex a})").getD ""
+  let rule := if j.rom.isSome then "external_to" else "lookup_to"
+  let pin := if j.rom.isSome then " (Pins.rom (chain := cd.chain))" else ""
   let b := z.t.base
   let a := z.a
   let tab := s!"table{b}"
   let link := s!"loaded{v.id}_{a}_{b}"
   unless (← get).images.contains b do
-    unless Rom.imageOk j.code z.t z.xs do throw s!"bad packed table at {b}"
+    unless Rom.imageOk image z.t z.xs do throw s!"bad packed table at {b}"
     modify fun w => { w with images := b :: w.images, defs := w.defs ++
       s!"def {tab} : Rom.Table := ⟨{b}, {z.t.shift}, {z.t.len}⟩\n\ndef entries{b} : List Nat := {list (z.xs.map hex)}\n\n" }
-    addCheck s!"image{b}" s!"Rom.imageOk code {tab} entries{b}"
-    let byte := (j.code.getD b 0 + 1) % 256
+    addCheck s!"image{b}" s!"Rom.imageOk {src} {tab} entries{b}"
+    let byte := (image.getD b 0 + 1) % 256
     addMutant "imageOk" "a changed byte in packed code"
-      (fun _ => s!"Rom.imageOk (code.set {b} {byte}) {tab} entries{b}")
-      (fun _ => Rom.imageOk (j.code.set b byte) z.t z.xs)
-    if b + z.t.len * z.t.width > j.code.length then
+      (fun _ => s!"Rom.imageOk ({src}.set {b} {byte}) {tab} entries{b}")
+      (fun _ => Rom.imageOk (image.set b byte) z.t z.xs)
+    if b + z.t.len * z.t.width > image.length then
       addMutant "imageOk" "a nonzero byte in the omitted suffix"
-        (fun _ => s!"Rom.imageOk (code ++ [1]) {tab} entries{b}")
-        (fun _ => Rom.imageOk (j.code ++ [1]) z.t z.xs)
+        (fun _ => s!"Rom.imageOk ({src} ++ [1]) {tab} entries{b}")
+        (fun _ => Rom.imageOk (image ++ [1]) z.t z.xs)
     addMutant "imageOk" "the wrong width"
-      (fun _ => s!"Rom.imageOk code ⟨{b}, 6, {z.t.len}⟩ entries{b}")
-      (fun _ => Rom.imageOk j.code { z.t with shift := 6 } z.xs)
+      (fun _ => s!"Rom.imageOk {src} ⟨{b}, 6, {z.t.len}⟩ entries{b}")
+      (fun _ => Rom.imageOk image { z.t with shift := 6 } z.xs)
   unless (← get).links.contains link do
     modify fun w => { w with links := link :: w.links, checks := w.checks ++
-      s!"theorem {link} : Rom.Loaded {v.name} {a} {tab} := Rom.loaded (c := {v.name}) image{b} (by decide +kernel)\n\n" }
+      s!"theorem {link} : Rom.Loaded {v.name} {a} {tab}{img} := Rom.loaded (c := {v.name}) image{b} (by decide +kernel)\n\n" }
   let i ← fresh
   let u : CState := ⟨z.finish,.is z.r :: s.tags.tail,Rom.lost z.d z.t.width :: s.mem⟩
   let nn ← addState u
@@ -1294,20 +1303,24 @@ def romStep (j : Job) (v : View) (facts : Facts) (s : CState) (name h : String) 
         addMutant rule "a wrong premise for a packed read" (fun _ => claim bad)
           (fun _ => withinOk v.c facts.pairs v.ctr v.bounds bad F uses)
     hf := j.withinProof v facts i h
-  let claim := fun g d fs => s!"Rom.lookupOk μ {v.name} {tab} {a} {z.r} {z.x} {d} {boolText g} {pairsText fs} {name} {nn}"
-  let ok := fun g d fs => Rom.lookupOk j.μ v.c z.t a z.r z.x d g fs s u
+  let claim := fun g d fs => s!"Rom.lookupOk μ {v.name} {tab} {a} {z.r} {z.x} {d} {boolText g} {pairsText fs} {name} {nn}{arg}"
+  let ok := fun g d fs => Rom.lookupOk j.μ v.c z.t a z.r z.x d g fs s u addr
   unless ok z.guarded z.d F do throw s!"bad packed read at {s.pc}"
   addCheck s!"lookup{i}" (claim z.guarded z.d F)
+  if let some p := addr then
+    addMutant "external_to" "a different ROM address"
+      (fun _ => s!"Rom.lookupOk μ {v.name} {tab} {a} {z.r} {z.x} {z.d} {boolText z.guarded} {pairsText F} {name} {nn} (some {hex (p+1)})")
+      (fun _ => Rom.lookupOk j.μ v.c z.t a z.r z.x z.d z.guarded F s u (some (p+1)))
   addMutant (if z.guarded then "guarded" else "unchecked") "the opposite guard"
     (fun _ => claim (!z.guarded) z.d [(z.x,a)]) (fun _ => ok (!z.guarded) z.d [(z.x,a)])
   addMutant "lookupOk" "a different scratch address"
     (fun _ => claim z.guarded 0 F) (fun _ => ok z.guarded 0 F)
   addMutant "lookupOk" "scratch said to be unchanged"
-    (fun _ => s!"Rom.lookupOk μ {v.name} {tab} {a} {z.r} {z.x} {z.d} {boolText z.guarded} {pairsText F} {name} {state { u with mem := s.mem }}")
-    (fun _ => Rom.lookupOk j.μ v.c z.t a z.r z.x z.d z.guarded F s { u with mem := s.mem })
+    (fun _ => s!"Rom.lookupOk μ {v.name} {tab} {a} {z.r} {z.x} {z.d} {boolText z.guarded} {pairsText F} {name} {state { u with mem := s.mem }}{arg}")
+    (fun _ => Rom.lookupOk j.μ v.c z.t a z.r z.x z.d z.guarded F s { u with mem := s.mem } addr)
   addMutant "lookupOk" "no proof of the index"
     (fun _ => claim false z.d []) (fun _ => ok false z.d [])
-  return (u,nn,s!"h{i}",s!"Rom.lookup_to {v.ok} {qT} {link} lookup{i} {hf} {h} fun _ h{i} =>\n  ")
+  return (u,nn,s!"h{i}",s!"Rom.{rule} {v.ok} {qT}{pin} {link} lookup{i} {hf} {h} fun _ h{i} =>\n  ")
 
 def sharedGuard? (c : Ctx) (s t : CState) : Option (Nat × Nat × Nat × Nat × Nat) := do
   let .inside x a none :: _ := s.tags | none
@@ -2226,10 +2239,10 @@ def walk (j : Job) (v : View) (facts : Facts) : Nat → Nat → List Nat → Lis
         let steps := if z.pref.isSome then Slice.tagged.length else Slice.bare.length
         if steps > n then throw "a calldata hash straddles a plan boundary"
         return ← walk j v facts fuel (n - steps) w.tail l.tail u nn hn (pre ++ term)
-      let site := if v.hasTables then pluginCut site? j.μ v.c ((j.givens v facts.pairs).map (·.1)) (min n 400) 0 s w else none
+      let site := if v.hasTables then pluginCut (site? (j.rom.map Prod.fst)) j.μ v.c ((j.givens v facts.pairs).map (·.1)) (min n 400) 0 s w else none
       if let some (0,z) := site then
         let (u,nn,hn,term) ← romStep j v facts s name h z
-        return ← walk j v facts fuel (n - (Rom.program z.t z.d z.guarded).length) w.tail l.tail u nn hn (pre ++ term)
+        return ← walk j v facts fuel (n - (Rom.program (j.rom.map Prod.fst) z.t z.d z.guarded).length) w.tail l.tail u nn hn (pre ++ term)
       let limit := min ((site.map (·.1)).getD (min n 400)) ((win.map (·.1)).getD 400)
       let limit := min limit ((call.map (·.1)).getD limit)
       let limit := min limit ((clone.map (·.1)).getD limit)
@@ -4190,7 +4203,7 @@ def jobOf (src : Kernel.Compiled) (codeHex factsText planText lowText : String) 
   return (⟨k.modulus, k, src, maps, keeps, fuel, code, table, stop, parseWits factsText, fns, lo,
     ← parseBounds factsText, seeds, pool,
     (List.range stop).any fun pc => table.get pc == some (.dup 1,1) &&
-      (Rom.trace ⟨.nil,0,table,stop,code,[]⟩ WordCopy.reserveCode pc).isSome, [], false, [], reloads⟩, plan)
+      (Rom.trace ⟨.nil,0,table,stop,code,[]⟩ WordCopy.reserveCode pc).isSome, [], false, [], none, reloads⟩, plan)
 
 /-- The start: word 0 of memory is 0, and the regions whose lengths are
     literals are new. -/
@@ -4630,13 +4643,14 @@ def arrayRewrite (k : Kernel.Compiled) (term text : String) : Except String (Opt
     semantics without asserting anything about execution of the code. -/
 def structured (k : Kernel.Compiled) (t : Target) (codeHex factsText planText lowText : String)
     (witness : String := "") (splitProof : Bool := false) (graphOnly : Bool := false)
-    (blocks : List ForkBlock := []) (remotes : List Remote := []) (pins : String := "") : Except String String := do
+    (blocks : List ForkBlock := []) (remotes : List Remote := []) (pins : String := "")
+    (rom : Option (Nat × List Nat) := none) : Except String String := do
   let rw? ← arrayRewrite k t.kernel witness
   let original := t.kernel
   let k := (rw?.map (·.kernel)).getD k
   let t := if rw?.isSome then { t with kernel := "intermediate", imports := t.imports ++ ["Adder.Rewrite"] ++ (if witness.startsWith "UNROLL\n" || witness.startsWith "EDIT " then ["Adder.Read"] else []) } else t
   let (j, plan) ← jobOf k codeHex factsText planText lowText
-  let j := { j with blocks, share := splitProof, remotes }
+  let j := { j with blocks, share := splitProof, remotes, rom }
   let sides ← j.sides
   let job : GenM String := do
     if graphOnly then return ""
@@ -4650,7 +4664,11 @@ def structured (k : Kernel.Compiled) (t : Target) (codeHex factsText planText lo
   let proofImports := if term.contains "Simplify.forward_to" || term.contains "adder_step%" || term.contains "sharedJoin " then ["Adder.StepProof"] else []
   let mut out := header t (["Adder.ArrLoop", "Adder.RefineArr"] ++ proofImports ++ (if written.checks.contains "ArrayJoin." then ["Adder.ArrayJoin"] else []) ++ (if written.checks.contains "WordCopy.startsSmall" then ["Adder.Carried"] else []) ++ (if written.checks.contains "PrefixHash.check" then ["Adder.PrefixHash"] else []) ++ (if written.checks.contains "Select.run" then ["Adder.Select"] else []) ++ (if j.heap || !remotes.isEmpty || written.checks.contains "WordCopy.entryOk" then ["Adder.HeapRegion"] else []) ++ (if written.checks.contains "Snapshot.bulkRun" then ["Adder.Snapshot"] else []) ++ (if j.hasCalls then ["Adder.Precompile"] else if j.hasSlices then ["Adder.Slice"] else if written.images.isEmpty then [] else ["Adder.Rom"])) ++ (rw?.map (·.defs)).getD "" ++ modulusDefs j.μ t.kernel ++ (← defs j codeHex splitProof (term.contains "litEntry_ok"))
   out := out ++ pins
-  let bind := if remotes.isEmpty then "" else " [Pins cd.chain]"
+  if let some (addr,bs) := rom then
+    unless remotes.isEmpty && !written.images.isEmpty do throw "expected a standalone external table lookup"
+    out := out ++ s!"def romBytes : List Nat := bytesOf {bs.length} 0x{toHex bs}\n\n" ++
+      s!"class Pins (chain : Chain) : Prop where\n  rom : chain.codeAt ({hex addr} % 2^160) = romBytes\n\n"
+  let bind := if remotes.isEmpty && rom.isNone then "" else " [Pins cd.chain]"
   unless graphOnly do
     out := out ++ "def s : CState := ⟨0, [], []⟩\n\n" ++ written.defs ++ written.checks
     if term.contains "entryFrame " then
@@ -4697,11 +4715,12 @@ def structured (k : Kernel.Compiled) (t : Target) (codeHex factsText planText lo
     the plan was followed, each stated refused. `rules` are those a
     mutant must have been kept of. -/
 def tamper (k : Kernel.Compiled) (t : Target) (artifact : String) (codeHex factsText planText lowText : String)
-    (rules : List String) (witness : String := "") (blocks : List ForkBlock := []) : Except String String := do
+    (rules : List String) (witness : String := "") (blocks : List ForkBlock := [])
+    (rom : Option (Nat × List Nat) := none) : Except String String := do
   let rw? ← arrayRewrite k t.kernel witness
   let k := (rw?.map (·.kernel)).getD k
   let (j, plan) ← jobOf k codeHex factsText planText lowText
-  let j := { j with blocks }
+  let j := { j with blocks, rom }
   let sides ← j.sides
   let job : GenM String := do
     let (s, name, h, made) ← start j
@@ -5369,7 +5388,8 @@ theorem runs (cd : Call) : Runs cd runtime ({t.kernel}.outcome cd) := by
     <out.lean>`, or `tamper <namespace> <artifact module> <code.hex>
     <code.facts> <code.plan> <code.low> <out.lean> [<rule> ...]`. -/
 def main (k : Kernel.Compiled) (kernel : String) (imports : List String) (args : List String)
-    (blocks : List ForkBlock := []) (moving : Option MovingModules := none) : IO UInt32 := do
+    (blocks : List ForkBlock := []) (moving : Option MovingModules := none)
+    (rom : Option (Nat × List Nat) := none) : IO UInt32 := do
   if let .error why := modulusOk k.modulus kernel then
     IO.eprintln why
     return 1
@@ -5400,7 +5420,7 @@ def main (k : Kernel.Compiled) (kernel : String) (imports : List String) (args :
     finish outFile (relocationBlocks ns (← IO.FS.readFile hexFile))
   | ["structured", namespace_, hexFile, factsFile, planFile, lowFile, outFile] =>
     finish outFile (structured k ⟨kernel, imports, namespace_⟩ (← IO.FS.readFile hexFile) (← IO.FS.readFile factsFile)
-      (← IO.FS.readFile planFile) (← IO.FS.readFile lowFile) (← rewriteFile hexFile) false false blocks)
+      (← IO.FS.readFile planFile) (← IO.FS.readFile lowFile) (← rewriteFile hexFile) false false blocks (rom := rom))
   | [mode, ns, hexFile, factsFile, planFile, lowFile, size] => do
     unless mode == "modules" || mode == "refinement" do
       IO.eprintln "expected modules or refinement"
@@ -5411,7 +5431,7 @@ def main (k : Kernel.Compiled) (kernel : String) (imports : List String) (args :
       return 1
     let hex ← IO.FS.readFile hexFile
     let plan ← IO.FS.readFile planFile
-    if mode == "modules" then
+    if mode == "modules" && rom.isNone then
       if let some split := moving then
         let result := movingModules k ⟨kernel,imports,ns⟩ split hex (← IO.FS.readFile factsFile)
           plan (← IO.FS.readFile lowFile) (← rewriteFile hexFile)
@@ -5431,12 +5451,12 @@ def main (k : Kernel.Compiled) (kernel : String) (imports : List String) (args :
         IO.FS.writeFile (ns ++ ".modules") s!"{layout}\n{ns}\n"
         return 0
     match structured k ⟨kernel, imports, ns⟩ hex (← IO.FS.readFile factsFile)
-        plan (← IO.FS.readFile lowFile) (← rewriteFile hexFile) true (mode == "refinement") blocks with
+        plan (← IO.FS.readFile lowFile) (← rewriteFile hexFile) true (mode == "refinement") blocks (rom := rom) with
     | .ok text => writeModules ns text limit; return 0
     | .error why => IO.eprintln why; return 1
   | "tamper" :: namespace_ :: module :: hexFile :: factsFile :: planFile :: lowFile :: outFile :: rules =>
     finish outFile (tamper k ⟨kernel, imports, namespace_⟩ module (← IO.FS.readFile hexFile) (← IO.FS.readFile factsFile)
-      (← IO.FS.readFile planFile) (← IO.FS.readFile lowFile) rules (← rewriteFile hexFile) blocks)
+      (← IO.FS.readFile planFile) (← IO.FS.readFile lowFile) rules (← rewriteFile hexFile) blocks rom)
   | _ =>
     IO.eprintln "usage: buffer <namespace> <layout module> <hex> <plan> <layout.lean> <out.lean> | refinement <namespace> <hex> <facts> <plan> <low> <size> | edge <table module> <code.hex> <start> <stop> <depth> <out.lean> | frame <namespace> <code.hex> <plan> <out.lean> | relocation <namespace> <code.hex> <out.lean> | modules <name> <code.hex> <code.facts> <code.plan> <code.low> <bytes> | structured <namespace> <code.hex> <code.facts> <code.plan> <code.low> <out.lean> | tamper <namespace> <artifact module> <code.hex> <code.facts> <code.plan> <code.low> <out.lean> [<rule> ...]"
     return 1

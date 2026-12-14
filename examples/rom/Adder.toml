@@ -1,0 +1,20 @@
+name = "twiddle"
+entry = "products"
+adder_path = "../.."
+kernel_seconds = 120
+max_heartbeats = 8000000
+
+[build]
+external_rom = true
+
+[[test]]
+name = "first and last"
+selector = "00000000"
+args = [0, 7, 255, 13]
+returns = [7, 11989]
+
+[[test]]
+name = "invalid index"
+selector = "00000000"
+args = [0, 7, 256, 13]
+revert = ""

@@ -99,7 +99,11 @@ fn scan(file: &Path, source: &str) -> Result<()> {
 }
 
 impl Project {
-    pub(super) fn audit(&self, supplied: Option<Vec<u8>>) -> Result<()> {
+    pub(super) fn audit(
+        &self,
+        supplied: Option<Vec<u8>>,
+        supplied_rom: Option<Vec<u8>>,
+    ) -> Result<()> {
         let core = self.formal(Path::new(".."))?.join("Adder");
         let files = sources()?;
         for file in &files {
@@ -115,6 +119,17 @@ impl Project {
         let runtime = format!("out/{}.hex", self.name);
         if !Path::new(&runtime).is_file() {
             self.build(false, runs, "out")?;
+        }
+        let rom = self.rom("out")?;
+        match (&rom, supplied_rom) {
+            (Some(r), Some(data)) => {
+                compare(&data, &r.code).map_err(|e| format!("ROM mismatch: {e}"))?
+            }
+            (Some(_), None) if supplied.is_some() => {
+                return Err("supply the pinned ROM runtime after the main runtime".into())
+            }
+            (None, Some(_)) => return Err("unexpected ROM runtime".into()),
+            _ => {}
         }
         let deployed = match supplied {
             Some(bytes) => bytes,
@@ -133,6 +148,17 @@ impl Project {
             })?;
         }
         let code = self.check_proof(runs, true)?;
+        if self.rom("out")? != rom {
+            return Err("ROM changed during audit".into());
+        }
+        if let Some(r) = rom {
+            println!(
+                "  Pinned ROM 0x{} · {} B · SHA-256 {:x}",
+                r.address(),
+                r.code.len(),
+                Sha256::digest(&r.code)
+            );
+        }
         let statements = fs::read_to_string("Statements.lean")?;
         let proved = literal(&statements)?;
         compare(&code, &proved)?;

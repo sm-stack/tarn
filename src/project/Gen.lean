@@ -18,6 +18,6 @@ run_cmd do
 
 #eval do
   let status ← @GEN@.main @ENTRY@.kernel "@ENTRY@.kernel" ["@MODULE@"]
-    ["@MODE@", "Artifact", @INPUTS@, "@OUTPUT@"]
+    ["@MODE@", "Artifact", @INPUTS@, "@OUTPUT@"]@ROM@
   unless status == 0 do throw (IO.userError "proof generation failed")
 @SPLIT@

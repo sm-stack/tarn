@@ -124,10 +124,11 @@ impl Candidate {
     // Keep a single objective throughout a competition. The model price
     // survives only for builds without a workload.
     fn measure(&mut self, cases: &[Case]) -> Result<()> {
+        let rom = Rom::load(&self.path)?;
         let mut total = 0u128;
         for case in cases {
             let out = case
-                .measure(&self.code, "")
+                .measure(&self.code, "", rom.as_ref())
                 .map_err(|e| format!("test '{}' failed in revm: {e}", case.name))?;
             total += u128::from(out.gas);
         }
@@ -149,7 +150,9 @@ impl Candidate {
     fn publish_plan(path: &Path, dir: &str, name: &str, plan: &ExportPlan) -> Result<()> {
         fs::create_dir_all(dir)?;
         let dst = Path::new(dir).join(name);
-        for ext in ["ir", "facts", "gas", "low", "rewrite", "plan", "wit"] {
+        for ext in [
+            "ir", "facts", "gas", "low", "rewrite", "plan", "wit", "rom.hex",
+        ] {
             let from = path.with_extension(ext);
             let to = dst.with_extension(ext);
             if from.exists() {
@@ -157,6 +160,12 @@ impl Candidate {
             } else if to.exists() {
                 fs::remove_file(to)?;
             }
+        }
+        let creation = dst.with_extension("rom.creation.hex");
+        if let Some(rom) = Rom::load(&dst)? {
+            fs::write(creation, evmrun::to_hex(&rom.init))?;
+        } else if creation.exists() {
+            fs::remove_file(creation)?;
         }
         plan.save(&dst)
     }
@@ -356,6 +365,9 @@ impl Project {
                             &MODEL_TURNS.to_string(),
                         ])
                         .args(flags.split_whitespace());
+                    if self.build.external_rom {
+                        cmd.args(["--external-rom", "1"]);
+                    }
                     if combined {
                         for body in hot_bodies(&graph, sample.as_ref().filter(|_| measured)) {
                             cmd.arg("--hot-body").arg(body.to_string());
@@ -426,6 +438,10 @@ impl Project {
                     }
                     if path.with_extension("hex").exists() {
                         emitted = true;
+                        if self.build.external_rom && !path.with_extension("rom.hex").exists() {
+                            failure = "external_rom requires a live literal array lookup".into();
+                            continue;
+                        }
                         let mut candidate = Candidate::read(path, runs, &plan)?;
                         let limit = if mode == 0 { CODE_LIMIT } else { INLINE_LIMIT };
                         if self.build.exceeds(&candidate.path, &candidate.code)? {
@@ -606,6 +622,10 @@ impl Project {
                 fs::remove_file(sol)?;
             }
             self.artifacts(&best.code, &signatures)?;
+            if let Some(rom) = self.rom(dir)? {
+                println!("  ROM {} B at 0x{}", rom.code.len(), rom.address());
+                self.main_script(&best.code, Some(&rom))?;
+            }
             println!(
                 "  .adder/out/{}.abi.json · .adder/out/{}.creation.hex",
                 self.name, self.name
@@ -628,10 +648,15 @@ impl Project {
             start.elapsed()
         );
         println!(
-            "  Runtime {} B · EIP-170 headroom {} B · modelled gas {} (one turn per loop)",
+            "  Runtime {} B · EIP-170 headroom {} B · modelled gas {} (one turn per loop{})",
             best.code.len(),
             CODE_LIMIT - best.code.len(),
-            best.gas
+            best.gas,
+            if self.build.external_rom {
+                ", warm ROM"
+            } else {
+                ""
+            }
         );
         if measured {
             println!(

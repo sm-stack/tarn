@@ -31,6 +31,10 @@ impl Project {
             0
         };
         let bundle = split::Bundle::load("out", &code)?;
+        let rom = self.rom("out")?;
+        if rom.is_some() && (bundle.is_some() || !has("low")) {
+            return Err("external ROM requires a single structured array program".into());
+        }
         let split = bundle.is_some() || segments >= threshold || len >= 4096;
         let (generator, mode, files) = match (has("wit"), has("plan"), has("low")) {
             (true, false, false) => ("Adder.Gen", "artifact", "hex ir facts wit"),
@@ -73,10 +77,15 @@ impl Project {
         } else {
             String::new()
         };
+        let rom_arg = rom.as_ref().map(|r| format!(
+            r#" (rom := some (0x{}, Adder.Kernel.Gen.fromHex (← IO.FS.readFile "{base}.rom.hex")))"#,
+            r.address()
+        )).unwrap_or_default();
         let gen = include_str!("Gen.lean")
             .replace("@MODULE@", module)
             .replace("@ENTRY@", entry)
             .replace("@LIB@", lib)
+            .replace("@ROM@", &rom_arg)
             .replace("@GEN@", generator)
             .replace("@MODE@", mode)
             .replace("@OUTPUT@", output)
@@ -108,7 +117,19 @@ impl Project {
         };
         let lemma = if has("wit") { "returns" } else { link };
         let hex = evmrun::to_hex(&code);
-        let (pins, instance) = bundle.as_ref().map(split::Bundle::pins).unwrap_or_default();
+        let (pins, instance) = if let Some(r) = &rom {
+            (
+                format!(
+                    " (pinRom : cd.chain.codeAt 0x{} = Adder.bytesOf {} 0x{})",
+                    r.address(),
+                    r.code.len(),
+                    evmrun::to_hex(&r.code)
+                ),
+                "  letI : Artifact.Pins cd.chain := ⟨pinRom⟩\n".to_owned(),
+            )
+        } else {
+            bundle.as_ref().map(split::Bundle::pins).unwrap_or_default()
+        };
         let statements = format!(
             r#"import Artifact
 
@@ -154,6 +175,9 @@ end Verified
         if ExportPlan::load(Path::new(&base))? != plan {
             return Err("export plan changed during verification".into());
         }
+        if self.rom("out")? != rom {
+            return Err("ROM changed during verification".into());
+        }
         if split::Bundle::load("out", &code)? != bundle {
             return Err("bundle changed during verification".into());
         }
@@ -178,6 +202,9 @@ end Verified
             }
             if ExportPlan::load(Path::new(&base))? != plan {
                 return Err("export plan changed during audit".into());
+            }
+            if self.rom("out")? != rom {
+                return Err("ROM changed during verification".into());
             }
             if split::Bundle::load("out", &code)? != bundle {
                 return Err("bundle changed during verification".into());

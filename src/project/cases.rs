@@ -61,13 +61,16 @@ impl Case {
             self.args.len(),
         ))
     }
-    pub(super) fn input(&self, code: &[u8]) -> Result<(evmrun::World, Vec<u8>)> {
+    pub(super) fn input(&self, code: &[u8], rom: Option<&Rom>) -> Result<(evmrun::World, Vec<u8>)> {
         let mut data = bytes(self.selector.as_deref().unwrap_or_default())?;
         if self.selector.is_some() && data.len() != 4 {
             return Err("expected a four-byte selector".into());
         }
         data.extend(words(&self.args)?);
         let mut world = evmrun::World::new(code);
+        if let Some(r) = rom {
+            r.install(&mut world);
+        }
         if let Some(value) = &self.value {
             let value = value.value()?;
             if value > U256::MAX >> 1 {
@@ -101,16 +104,21 @@ impl Case {
         Ok(())
     }
 
-    pub(super) fn measure(&self, code: &[u8], spans: &str) -> Result<evmrun::Outcome> {
-        let (world, data) = self.input(code)?;
+    pub(super) fn measure(
+        &self,
+        code: &[u8],
+        spans: &str,
+        rom: Option<&Rom>,
+    ) -> Result<evmrun::Outcome> {
+        let (world, data) = self.input(code, rom)?;
         let out = world.call(&data);
         self.expect(&out)
             .map_err(|e| format!("{e}{}", cause(&out, spans)))?;
         Ok(out)
     }
 
-    pub(super) fn check(&self, code: &[u8], spans: &str) -> Result<()> {
-        let out = self.measure(code, spans)?;
+    pub(super) fn check(&self, code: &[u8], spans: &str, rom: Option<&Rom>) -> Result<()> {
+        let out = self.measure(code, spans, rom)?;
         println!(
             "  PASS  {} ({} gas){}",
             self.name,
@@ -124,8 +132,9 @@ impl Case {
         &self,
         code: &[u8],
         spans: &str,
+        rom: Option<&Rom>,
     ) -> Result<(evmrun::Outcome, evmrun::Profile)> {
-        let (world, data) = self.input(code)?;
+        let (world, data) = self.input(code, rom)?;
         let (out, profile) = world.profile(&data);
         self.expect(&out)
             .map_err(|e| format!("{e}{}", cause(&out, spans)))?;

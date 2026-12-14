@@ -23,7 +23,9 @@ loop's body may read a constant for its turn from a table. Several functions
 go into one contract behind a dispatcher on the selector.
 
 The current [regression gate](#run) covers all six suites in `tests/` and
-four examples in `examples/` — `calldata`, `exp64`, `math` and `merkle`.
+six examples in `examples/` — `calldata`, `clz`, `exp64`, `math`, `merkle` and `rom`.
+See [Osaka examples](docs/design/osaka-examples-e2.md) for measured CLZ
+and external constant-table comparisons.
 The benchmark notes below also cover retired examples. Their source,
 artifacts and Makefile targets are available at commit `69bbc44`.
 
@@ -1081,7 +1083,7 @@ the same shape.
 
     make test                             # Rust workspace tests
     make rules                            # Rust tests, Lean library and kernels under tests/
-    make check                            # rules plus all four examples
+    make check                            # rules plus all six examples
     make rerun                            # compare rebuilt artifacts using graphs left by regen
     make -C examples/exp64 check          # Lean proofs, tamper rejection, EVM comparison and packaging
     make -C examples/exp64 regen          # rebuild the proved artifact from Lean

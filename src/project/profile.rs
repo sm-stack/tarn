@@ -178,8 +178,9 @@ pub(super) fn sample(path: &Path, code: &[u8], cases: &[Case], limit: usize) -> 
         }
     }
     let mut turns = loops(&plan, &model);
+    let rom = Rom::load(path)?;
     for case in cases {
-        let (_, trace) = case.profile(code, "")?;
+        let (_, trace) = case.profile(code, "", rom.as_ref())?;
         for &(pc, op, _) in &trace.steps {
             if op == 0x5b {
                 if let Some(&body) = entries.get(&pc) {
@@ -235,6 +236,10 @@ impl Project {
             CODE_LIMIT - code.len()
         );
         let bundle = split::Bundle::load("out", &code)?;
+        let rom = self.rom("out")?;
+        if let Some(r) = &rom {
+            println!("  ROM {} B at 0x{}", r.code.len(), r.address());
+        }
         let mut total = 0;
         let model = fs::read_to_string(base.with_extension("gas")).unwrap_or_default();
         let plan = fs::read_to_string(base.with_extension("plan")).unwrap_or_default();
@@ -253,7 +258,8 @@ impl Project {
         for case in &self.test {
             let (out, trace) = match &bundle {
                 Some(b) => b.run(case)?,
-                None => case.profile(&code, &spans)
+                None => case
+                    .profile(&code, &spans, rom.as_ref())
                     .map_err(|e| format!("{} — {e}", case.name))?,
             };
             println!(

@@ -642,6 +642,20 @@ send the decoded `sum.creation.hex` as transaction data without a recipient.
 The ten-byte creation prefix uses PUSH0. Select a chain supporting Shanghai
 and every opcode used by the runtime.
 
+## Move constant tables out of the main runtime
+
+Set `external_rom = true` under `[build]` in `Adder.toml` to move packed literal
+array lookups from inline CODECOPY to EXTCODECOPY. This saves main runtime
+space at the cost of a cold account access on the first lookup. It requires
+a live lookup and one main runtime without satellites. Use `adder deploy`
+to install the data contract and main runtime together.
+
+The bytecode theorem assumes the exact ROM bytes at the address printed
+by `adder build`. To audit a deployment, fetch both runtimes at the same
+block and run `adder audit deployed.hex deployed.rom.hex`. See the
+[twiddle example](design/osaka-examples-e2.md) for measurements and the
+scope of the proof.
+
 ## Build and deploy a bundle
 
 With the default settings, a contract that fits in 24,576 bytes stays in one

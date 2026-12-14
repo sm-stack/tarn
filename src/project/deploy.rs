@@ -91,7 +91,7 @@ impl Project {
 
     pub(super) fn solidity(&self, runs: u64) -> Result<()> {
         let code = self.verify(runs)?;
-        if split::Bundle::load("out", &code)?.is_some() {
+        if self.build.external_rom || split::Bundle::load("out", &code)?.is_some() {
             return Err("use .adder/out/Deploy.s.sol to deploy the complete bundle".into());
         }
         let base = Path::new("out").join(&self.name);

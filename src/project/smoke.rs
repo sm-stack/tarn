@@ -1,5 +1,6 @@
 //! Run with cargo test --release --test project -- --ignored --nocapture.
 //! Serialize Lake writes to the shared Adder package.
+use ruint::aliases::U256;
 use sha2::{Digest, Sha256};
 use std::{fs, path::Path, process::Command};
 
@@ -2001,4 +2002,277 @@ def contract (cd : Call) : May (List Word) := do
     assert!(adder(dir, &["audit"], true)
         .contains("Axioms [propext, Quot.sound] · 2 tamper checks passed · kernel replay passed"));
     assert!(adder(dir, &["audit", "0xfe"], false).contains("mismatch"));
+}
+
+// Run each comparison against the bytes checked by Statements and leanchecker.
+fn osaka_build(dir: &Path, example: &str, configure: impl FnOnce(&mut toml::Table)) -> Vec<u8> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let src = root.join("examples").join(example);
+    fs::create_dir_all(dir.join("src")).unwrap();
+    fs::copy(src.join("src/Main.lean"), dir.join("src/Main.lean")).unwrap();
+    let mut config = fs::read_to_string(src.join("Adder.toml"))
+        .unwrap()
+        .parse::<toml::Table>()
+        .unwrap();
+    config["adder_path"] = root.to_str().unwrap().into();
+    configure(&mut config);
+    fs::write(dir.join("Adder.toml"), toml::to_string(&config).unwrap()).unwrap();
+    let name = config["name"].as_str().unwrap();
+    adder(dir, &["build"], true);
+    adder(dir, &["verify"], true);
+    let main = format!(".adder/out/{name}.hex");
+    let rom = format!(".adder/out/{name}.rom.hex");
+    let mut args = vec!["audit", main.as_str()];
+    if dir.join(&rom).exists() {
+        args.push(&rom);
+    }
+    assert!(adder(dir, &args, true).contains("kernel replay passed"));
+    evmrun::from_hex(&fs::read_to_string(dir.join(main)).unwrap())
+}
+
+// Exercise both deployments through the same Solidity STATICCALL boundary.
+fn solidity_caller(dir: &Path, a: &[u8], b: &[u8]) -> [evmrun::World; 2] {
+    let root = dir.join("caller");
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(
+        root.join("foundry.toml"),
+        r#"[profile.default]
+solc_version = "0.8.34"
+evm_version = "osaka"
+via_ir = true
+optimizer = true
+optimizer_runs = 500
+"#,
+    )
+    .unwrap();
+    fs::write(root.join("src/Caller.sol"), r#"// SPDX-License-Identifier: UNLICENSED
+pragma solidity ^0.8.34;
+contract Caller {
+    fallback(bytes calldata data) external returns (bytes memory) {
+        (bool ok, bytes memory result) = address(0x1111111111111111111111111111111111111111).staticcall(data);
+        require(ok);
+        return result;
+    }
+}
+"#).unwrap();
+    let out = Command::new("forge")
+        .current_dir(root)
+        .args(["inspect", "Caller", "deployedBytecode"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let caller = evmrun::from_hex(
+        String::from_utf8(out.stdout)
+            .unwrap()
+            .trim()
+            .trim_start_matches("0x"),
+    );
+    [a, b].map(|code| {
+        let mut w = evmrun::World::new(&caller);
+        w.deploy([0x11; 20].into(), code);
+        w
+    })
+}
+
+fn random_word(i: u64) -> U256 {
+    U256::from_be_bytes(evmrun::keccak(&i.to_be_bytes()))
+}
+
+fn calldata(words: &[U256]) -> Vec<u8> {
+    let mut data = vec![0; 4];
+    for word in words {
+        data.extend(word.to_be_bytes::<32>());
+    }
+    data
+}
+
+#[test]
+#[ignore = "requires Lake, the pinned Lean toolchain, and Forge"]
+fn osaka_rom() {
+    let _guard = LAKE.lock().unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let external = osaka_build(dir, "rom", |_| {});
+    adder(dir, &["test"], true);
+    adder(dir, &["profile"], true);
+    let read = |ext: &str| {
+        evmrun::from_hex(
+            &fs::read_to_string(dir.join(format!(".adder/out/twiddle.{ext}"))).unwrap(),
+        )
+    };
+    let mut rom = read("rom.hex");
+    let init = read("rom.creation.hex");
+    let mut world = evmrun::World::new(&external);
+    let deployed = world.create(&[0; 32], &init).unwrap();
+    assert_eq!(deployed.code, rom);
+    assert_eq!(rom.len(), 513);
+    assert_eq!(rom[0], 0);
+    let statement = fs::read_to_string(dir.join(".adder/Statements.lean")).unwrap();
+    assert!(statement.contains(&format!(
+        "cd.chain.codeAt 0x{} = Adder.bytesOf 513 0x{}",
+        evmrun::to_hex(deployed.at.as_slice()),
+        evmrun::to_hex(&rom)
+    )));
+
+    // A different runtime at the pinned address violates the hypothesis.
+    rom[2] ^= 1;
+    let mut tampered = evmrun::World::new(&external);
+    tampered.deploy(deployed.at, &rom);
+    let first = calldata(&[U256::ZERO, U256::ONE, U256::ZERO, U256::ONE]);
+    assert_ne!(tampered.call(&first).output, world.call(&first).output);
+    let bad = evmrun::to_hex(&rom);
+    fs::write(dir.join("bad.hex"), &bad).unwrap();
+    let msg = adder(dir, &["audit", ".adder/out/twiddle.hex", "bad.hex"], false);
+    assert!(msg.contains("ROM mismatch"), "{msg}");
+    fs::write(dir.join(".adder/out/twiddle.rom.hex"), bad).unwrap();
+    let msg = adder(dir, &["verify"], false);
+    assert!(msg.contains("proof generation failed"), "{msg}");
+
+    // Even a consistent new CREATE2 address must still match the Lean literal.
+    let init = adder::pack::init_code(&rom).unwrap();
+    let addr = evmrun::create2_address(evmrun::PROXY, &[0; 32], &init);
+    let relinked = evmrun::to_hex(&external).replace(
+        &evmrun::to_hex(deployed.at.as_slice()),
+        &evmrun::to_hex(addr.as_slice()),
+    );
+    fs::write(dir.join(".adder/out/twiddle.hex"), relinked).unwrap();
+    let msg = adder(dir, &["verify"], false);
+    assert!(msg.contains("bad packed table"), "{msg}");
+
+    let inline = osaka_build(dir, "rom", |c| c["build"]["external_rom"] = false.into());
+    assert!(!dir.join(".adder/out/twiddle.rom.creation.hex").exists());
+    assert!(external.len() < inline.len());
+    let local = evmrun::World::new(&inline);
+    println!(
+        "twiddle: inline {} B, external {} B + {} B ROM",
+        inline.len(),
+        external.len(),
+        rom.len()
+    );
+    let [via_local, mut via_rom] = solidity_caller(dir, &inline, &external);
+    via_rom.deploy(deployed.at, &deployed.code);
+    for n in 0..5000 {
+        let x = random_word(2 * n);
+        let y = random_word(2 * n + 1);
+        let data = calldata(&[x & U256::from(255), x, y & U256::from(255), y]);
+        let expected = local.call(&data);
+        assert!(expected.error.is_none());
+        for w in [&world, &via_local, &via_rom] {
+            let out = w.call(&data);
+            assert!(out.error.is_none());
+            assert_eq!(out.output, expected.output);
+        }
+    }
+    let mut factor = 1u64;
+    for i in 0..256 {
+        let x = U256::MAX - U256::from(i);
+        let y = U256::from(i + 1);
+        let data = calldata(&[U256::from(i), x, U256::from((i + 1) % 256), y]);
+        let next = factor * 3400 % 12289;
+        let product = |x: U256, w: u64| {
+            let q = U256::from(12289);
+            (x % q * U256::from(w) % q).to_be_bytes::<32>()
+        };
+        let expected = [
+            product(x, factor),
+            product(y, if i == 255 { 1 } else { next }),
+        ]
+        .concat();
+        factor = next;
+        for (w, op) in [(&local, 0x39), (&world, 0x3c)] {
+            let (out, trace) = w.profile(&data);
+            assert!(out.error.is_none());
+            assert_eq!(out.output, expected);
+            let costs: Vec<_> = trace
+                .steps
+                .iter()
+                .filter(|s| s.1 == op)
+                .map(|s| s.2)
+                .collect();
+            assert_eq!(costs, if op == 0x39 { [12, 6] } else { [2609, 103] });
+            assert_eq!(out.gas, trace.steps.iter().map(|s| s.2).sum::<u64>());
+            if i == 0 {
+                println!("opcode {op:#x}: {} gas, copies {costs:?}", out.gas);
+            }
+        }
+    }
+    assert_eq!(factor, 12288);
+    for bad in [U256::from(256), U256::MAX] {
+        for pair in [[bad, U256::ZERO], [U256::ONE, bad]] {
+            let data = calldata(&[pair[0], U256::ONE, pair[1], U256::MAX]);
+            for w in [&local, &world] {
+                let (out, trace) = w.profile(&data);
+                assert!(out.reverted && out.output.is_empty());
+                assert!(!trace.steps.iter().any(|s| matches!(s.1, 0x39 | 0x3c)));
+                println!("revert indices {pair:?}: {} gas", out.gas);
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires Lake, the pinned Lean toolchain, and Forge"]
+fn osaka_clz() {
+    let _guard = LAKE.lock().unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let fast = osaka_build(tmp.path(), "clz", |_| {});
+    let scan = osaka_build(tmp.path(), "clz", |c| c["entry"] = "scan256".into());
+    println!(
+        "bit length: CLZ {} B, binary search {} B",
+        fast.len(),
+        scan.len()
+    );
+    let via = solidity_caller(tmp.path(), &fast, &scan);
+    let fast = evmrun::World::new(&fast);
+    let scan = evmrun::World::new(&scan);
+    for i in 0..5000 {
+        let x = random_word(i);
+        let data = calldata(&[x]);
+        for w in [&fast, &scan, &via[0], &via[1]] {
+            let out = w.call(&data);
+            assert!(out.error.is_none());
+            assert_eq!(out.output, U256::from(x.bit_len()).to_be_bytes::<32>());
+        }
+    }
+    let measure = |x: U256| {
+        let data = calldata(&[x]);
+        let (a, t) = fast.profile(&data);
+        let (b, u) = scan.profile(&data);
+        for out in [&a, &b] {
+            assert!(out.error.is_none());
+            assert_eq!(out.output, U256::from(x.bit_len()).to_be_bytes::<32>());
+        }
+        assert_eq!(a.gas, 30);
+        assert_eq!(t.ops.get("CLZ"), Some(&(5, 1)));
+        assert!(!u.ops.contains_key("CLZ"));
+        assert_eq!(u.ops["SHR"].1, 8);
+        (a.gas, b.gas)
+    };
+    for x in [
+        U256::ZERO,
+        U256::ONE,
+        U256::ONE << 128,
+        U256::ONE << 255,
+        U256::MAX,
+    ] {
+        println!("length {x:#x}: {:?}", measure(x));
+    }
+    let powers = (0..256)
+        .map(|i| measure(U256::ONE << i))
+        .collect::<Vec<_>>();
+    let random = (0u64..256)
+        .map(|i| measure(random_word(i)))
+        .collect::<Vec<_>>();
+    for (name, results) in [("powers", powers), ("random", random)] {
+        println!(
+            "{name}: min {:?}, max {:?}, total {:?}",
+            results.iter().min().unwrap(),
+            results.iter().max().unwrap(),
+            results.iter().fold((0, 0), |(a, b), (c, d)| (a + c, b + d))
+        );
+    }
 }

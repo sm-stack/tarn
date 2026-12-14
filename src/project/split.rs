@@ -21,13 +21,15 @@ pub(super) struct Settings {
     split: Mode,
     #[serde(default)]
     pub(super) refine: bool,
+    #[serde(default)]
+    pub(super) external_rom: bool,
     max_module_bytes: Option<usize>,
     max_proof_weight: Option<usize>,
 }
 
 impl Settings {
     pub fn can_split(&self) -> bool {
-        self.split == Mode::Auto
+        self.split == Mode::Auto && !self.external_rom
     }
     pub fn validate(&self) -> Result<()> {
         if self
@@ -63,6 +65,11 @@ impl Settings {
         Ok(weight(&code[..end]) > cap)
     }
     pub fn allow_split(&self, size: usize) -> Result<()> {
+        if self.external_rom {
+            return Err(
+                "external ROM requires a single main runtime within the build limits".into(),
+            );
+        }
         if self.split == Mode::Never {
             return Err(format!(
                 "split = never: runtime {size} B exceeds EIP-170 ({CODE_LIMIT} B)"
@@ -1355,7 +1362,7 @@ impl Bundle {
         Ok(())
     }
     pub fn run(&self, case: &Case) -> Result<(evmrun::Outcome, evmrun::Profile)> {
-        let (mut world, data) = case.input(&self.main.code)?;
+        let (mut world, data) = case.input(&self.main.code, None)?;
         self.install(&mut world)?;
         let (out, trace) = world.profile(&data);
         case.expect(&out)
@@ -1432,25 +1439,18 @@ impl Bundle {
     }
     pub fn script(&self, name: &str) -> Result<()> {
         script(
-            name,
             self.satellites
                 .iter()
-                .chain([&self.main])
-                .map(|m| m.code.as_slice()),
+                .enumerate()
+                .map(|(i, m)| (format!("sat_{i}"), m.code.as_slice()))
+                .chain([(name.to_owned(), self.main.code.as_slice())]),
         )
     }
 }
 
-fn script<'a>(name: &str, modules: impl Iterator<Item = &'a [u8]>) -> Result<()> {
+fn script<'a>(modules: impl IntoIterator<Item = (String, &'a [u8])>) -> Result<()> {
     let mut body = String::new();
-    let modules: Vec<_> = modules.collect();
-    let last = modules.len() - 1;
-    for (i, code) in modules.into_iter().enumerate() {
-        let file = if i == last {
-            name.to_owned()
-        } else {
-            format!("sat_{i}")
-        };
+    for (file, code) in modules {
         let init = init_code(code)?;
         body += &format!(
             "        deployed = install(\"out/{file}.creation.hex\", hex\"{}\", hex\"{}\");\n",
@@ -1502,12 +1502,20 @@ fs_permissions = [{ access = "read", path = "./out" }]
 }
 
 impl Project {
+    pub(super) fn main_script(&self, code: &[u8], rom: Option<&Rom>) -> Result<()> {
+        script(
+            rom.into_iter()
+                .map(|r| (format!("{}.rom", self.name), r.code.as_slice()))
+                .chain([(self.name.clone(), code)]),
+        )
+    }
+
     pub(super) fn deploy(&self, runs: u64, rpc: Option<&str>) -> Result<()> {
         let code = self.verify(runs)?;
         if let Some(b) = Bundle::load("out", &code)? {
             b.script(&self.name)?;
         } else {
-            script(&self.name, std::iter::once(code.as_slice()))?;
+            self.main_script(&code, self.rom("out")?.as_ref())?;
         }
         let mut cmd = Command::new("forge");
         cmd.args(["script", "out/Deploy.s.sol:Deploy", "--root", "."]);
