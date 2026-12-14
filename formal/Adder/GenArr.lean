@@ -1188,6 +1188,24 @@ def fitsTerm (v : View) (facts : Facts) (n : Nat) : GenM String := do
   | _ => pure ()
   throw s!"no proof that length {n} leaves room for a word"
 
+/-- A folded base plus capacity is also the next region's address.
+    At a slice only the scratch slot needs the new view. -/
+def capacityCursor (j : Job) (v : View) (before : CState) (nameB hB : String)
+    (slot : Option Nat := none) : GenM (CState × String × String) := do
+  let mut step := (before,nameB,hB)
+  for (n,r) in indexed (v.nodes.filterMap fun | .anew n _ => some n | _ => none) do
+    let (a,na,ha) := step
+    let some (_, .arr arr) := regionAt r a.mem 0 | continue
+    let tags := (indexed a.tags).map fun (t,q) =>
+      if (slot.isNone || slot == some q) && t == .entry r n then .addr (r+1) else t
+    let u := {a with tags}
+    if a == u || !WordCopy.capacityOk j.μ v.c r n arr a u then continue
+    let nu ← addState u
+    let i ← fresh
+    addCheck s!"cursor{i}" s!"WordCopy.capacityOk μ {v.name} {r} {n} {arr} {na} {nu}"
+    step := (u,nu,s!"(WordCopy.capacity_ok {v.ok} cursor{i} (cap{r} cd) {ha})")
+  pure step
+
 def sliceStep (j : Job) (v : View) (facts : Facts) (s : CState) (name h : String) (z : Window) :
     GenM (CState × String × String × String) := do
   let i ← fresh
@@ -2235,6 +2253,10 @@ def walk (j : Job) (v : View) (facts : Facts) : Nat → Nat → List Nat → Lis
         return ← walk j v facts fuel (n - steps) (w.drop 2) (l.drop 2) u nn hn (pre ++ term)
       let win := if v.nodes.any isSlice then pluginCut window? j.μ v.c ((j.givens v facts.pairs).map (·.1)) (min n 400) 0 s w else none
       if let some (0,z) := win then
+        let q := if z.pref.isSome then 2 else 1
+        let (s,name,h) ← if !j.heap && v.body.isNone && (s.tags[q]? matches some (Tag.entry _ _))
+          then capacityCursor j v s name h (some q)
+          else pure (s,name,h)
         let (u,nn,hn,term) ← sliceStep j v facts s name h z
         let steps := if z.pref.isSome then Slice.tagged.length else Slice.bare.length
         if steps > n then throw "a calldata hash straddles a plan boundary"
@@ -3823,18 +3845,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
         | (.entry r _,q) => some (q,Tag.addr (r+1))
         | _ => none
       if j.heap then payloadView j v before nameB hB targets else do
-        let mut step := (before,nameB,hB)
-        for (n,r) in indexed (v.nodes.filterMap fun | .anew n _ => some n | _ => none) do
-          let (a,na,ha) := step
-          let some (_, .arr arr) := regionAt r a.mem 0 | continue
-          let tags := a.tags.map fun t => if t == .entry r n then .addr (r+1) else t
-          let u := {a with tags}
-          if a == u || !WordCopy.capacityOk j.μ v.c r n arr a u then continue
-          let nu ← addState u
-          let i ← fresh
-          addCheck s!"cursor{i}" s!"WordCopy.capacityOk μ {v.name} {r} {n} {arr} {na} {nu}"
-          step := (u,nu,s!"(WordCopy.capacity_ok {v.ok} cursor{i} (cap{r} cd) {ha})")
-        pure step
+        capacityCursor j v before nameB hB
     let (inner, B) ← lift (j.inside f)
     let invOf := (j.bnd.inv.find? (·.1 == f)).map (·.2)
     unless B.requires.isEmpty do throw s!"called function {f} has requirements"
