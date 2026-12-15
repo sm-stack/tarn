@@ -22,7 +22,8 @@ The [typed entry example](../examples/highlevel/s3/src/Main.lean) derives its So
 
 ## Projects and earlier work
 
-The [Broadcaster](design/broadcaster/), [Falcon-512](design/falcon512/) and
-[leanSPHINCS](design/lean-sphincs/) projects live alongside the
+The [Broadcaster](../benchmarks/broadcaster/), [Falcon-512](../benchmarks/falcon512/) and
+[leanSPHINCS](../benchmarks/lean-sphincs/) projects live in `benchmarks/`.
+See the [surface migration](design/surface-polish-f9.md) and the
 [leanSPHINCS report](design/lean-sphincs.md). The [archive](archive/)
 contains older stage reports, experiments and historical measurements.

@@ -281,11 +281,15 @@ impl Project {
         if !valid_name(&p.name) {
             return Err("name must contain only letters, digits, - and _".into());
         }
-        if !p.entry.split('.').all(|s| {
+        let lean_name = |name: &str| name.split('.').all(|s| {
             s.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
                 && s.chars()
                     .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '\'')
-        }) {
+        });
+        if p.build.frames.iter().any(|f| !lean_name(f)) {
+            return Err("build.frames must contain Lean names, e.g. Contract.add".into());
+        }
+        if !lean_name(&p.entry) {
             return Err("entry must be a Lean name, e.g. Contract.add".into());
         }
         if !Path::new("src/Main.lean").is_file() {
@@ -419,6 +423,7 @@ roots = {roots}
             .replace("@PLAN@", &serde_json::to_string(plan.frames())?)
             .replace("@LIBRARY@", library)
             .replace("@PREPARE@", prepare)
+            .replace("@FRAMES@", &serde_json::to_string(&self.build.frames)?)
             .replace("@MAIN@", &main);
         Ok((src, offset, main))
     }

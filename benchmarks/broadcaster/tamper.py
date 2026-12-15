@@ -16,7 +16,7 @@ for op in (0x20, 0x35, 0x57):
     modified[pos] ^= 1
     path = Path('.adder') / f'changed-{op:02x}.hex'
     path.write_text(modified.hex())
-    check = run(['../../../target/release/adder', 'audit', '-j', '4', str(path)],
+    check = run(['../../target/release/adder', 'audit', '-j', '4', str(path)],
                 capture_output=True, text=True)
     log = check.stdout + check.stderr
     if not check.returncode or f'runtime mismatch at byte {pos} ' not in log:

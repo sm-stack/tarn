@@ -3230,3 +3230,50 @@ def add (cd : Call) : May (List Word) := do
         assert!(log.contains(part), "{log}");
     }
 }
+
+#[test]
+fn migrated_benchmarks() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    for name in ["broadcaster", "falcon512", "lean-sphincs"] {
+        let dir = root.join("benchmarks").join(name);
+        let manifest = fs::read_to_string(dir.join("Adder.toml")).unwrap();
+        let config = manifest.parse::<toml::Table>().unwrap();
+        assert_eq!(dir.join(config["adder_path"].as_str().unwrap()).canonicalize().unwrap(), root);
+        let main = fs::read_to_string(dir.join("src/Main.lean")).unwrap();
+        for pattern in ["[CallCtx]", ".val", "open scoped", "@[plain_fn]", "Id.run do"] {
+            assert!(!main.contains(pattern), "{name} contains {pattern}");
+        }
+        if name == "falcon512" {
+            assert!(main.contains("import Tables"));
+            assert!(dir.join("src/Tables.lean").is_file());
+        }
+    }
+}
+
+#[test]
+#[ignore]
+fn view_frames() {
+    let _lock = LAKE.lock().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    fs::create_dir(dir.join("src")).unwrap();
+    fs::write(dir.join("src/Main.lean"), r#"import Adder.Prelude
+open Adder.Surface
+namespace Example
+def read (i : Nat) : View Nat := View.byteAt i
+@[plain_fn] def legacy (x : Nat) := Adder.wadd x 1
+end Example
+def contract : View (List Nat) := do
+  return [Example.legacy (← Example.read 0)]
+"#).unwrap();
+    let check = |frame: &str, success| {
+        fs::write(dir.join("Adder.toml"), format!(
+            "name = 'views'\nadder_path = '{}'\n[build]\nframes = ['{frame}', 'Example.legacy']\n",
+            env!("CARGO_MANIFEST_DIR")
+        )).unwrap();
+        adder(dir, &["check"], success)
+    };
+    assert!(check("bad..name", false).contains("build.frames"));
+    assert!(check("Example.unknown", false).contains("unknown definition"));
+    check("Example.read", true);
+}

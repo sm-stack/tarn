@@ -1,7 +1,7 @@
 /- Infer the same canonical routes consumed by the dispatcher, metadata
    writer and audit. Keep nominal word domains until after inference. -/
 import Adder.PreludeABI
-import Adder.Types
+import Adder.View
 
 namespace Adder.ABI
 open Lean Meta
@@ -51,7 +51,7 @@ def inferSignature (decl : Name) : MetaM String := do
       let ty ← whnf t
       if i == 0 && (ty.isConstOf ``Call || ty.isConstOf ``CallCtx) then continue
       ins := ins.push (← canonical t)
-    let mut t ← whnf result
+    let mut t ← whnf (if result.isAppOf ``Surface.View then mkApp (mkConst ``May [0]) result.appArg! else result)
     if t.isAppOfArity ``Except 2 then
       unless ← isDefEq (t.getArg! 0) (mkApp (mkConst ``List [0]) (mkConst ``Nat)) do unsupported result
       t ← whnf t.appArg!

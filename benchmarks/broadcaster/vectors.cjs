@@ -1,5 +1,5 @@
 const fs = require('node:fs')
-const upstream = '../../../.context/tmp/broadcaster-upstream'
+const upstream = '../../.context/tmp/broadcaster-upstream'
 const { utils: u } = require(upstream + '/node_modules/ethers')
 const { encode, decode } = u.RLP
 const hash = u.keccak256

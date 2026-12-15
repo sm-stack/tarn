@@ -44,7 +44,7 @@ The regression in `src/regression.rs` builds both fixtures from source with IR c
 
 ## Other projects
 
-I called both builds with the same calldata via `evmrun call` and checked results and reverts. Broadcaster uses the two storage proofs in [mainnet.json](broadcaster/mainnet.json) with the header and RLP-encoded proof lists. The other rows use the project manifests.
+I called both builds with the same calldata via `evmrun call` and checked results and reverts. Broadcaster uses the two storage proofs in [mainnet.json](../../benchmarks/broadcaster/mainnet.json) with the header and RLP-encoded proof lists. The other rows use the project manifests.
 
 | Project | Bytes before → after | Execution before → after |
 |---|---:|---:|
@@ -76,7 +76,7 @@ cargo test --release --bin adder --test differential
 cargo test --release --test regression checked_multiply_does_not_leak_into_sibling_selector
 cargo test --release --test project osaka_clz -- --ignored --exact
 adder="$PWD/target/release/adder"
-for p in examples/highlevel/c11/{guarded,control} examples/highlevel/f7 docs/design/broadcaster examples/highlevel/p2/bls
+for p in examples/highlevel/c11/{guarded,control} examples/highlevel/f7 benchmarks/broadcaster examples/highlevel/p2/bls
 do
   (
     set -e

@@ -1,6 +1,6 @@
 const { execFileSync } = require('node:child_process')
 const fs = require('node:fs')
-const upstream = '../../../.context/tmp/broadcaster-upstream'
+const upstream = '../../.context/tmp/broadcaster-upstream'
 const { utils: u } = require(upstream + '/node_modules/ethers')
 const reference = require(upstream + '/out/Reference.sol/Reference.json')
 const osaka = require(upstream + '/out-osaka/Reference.sol/Reference.json')
@@ -63,7 +63,7 @@ async function main() {
       if (actual !== want)
         throw Error(v.name + ' ' + name + ' returned ' + actual + ' expected ' + want)
       const result = execFileSync(
-        '../../../target/release/evmrun',
+        '../../target/release/evmrun',
         ['call', path, v.data.slice(2)],
         { encoding: 'utf8' },
       )
@@ -97,7 +97,7 @@ async function main() {
   fs.writeFileSync('.adder/receipts.json', JSON.stringify(rows, null, 2))
 }
 // Stage a self-contained Forge replay of the same already-compiled runtimes.
-const dir = '../../../.context/tmp/broadcaster-forge'
+const dir = '../../.context/tmp/broadcaster-forge'
 fs.mkdirSync(dir + '/test', { recursive: true })
 fs.copyFileSync('Compare.t.sol', dir + '/test/Compare.t.sol')
 fs.writeFileSync(

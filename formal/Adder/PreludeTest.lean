@@ -502,3 +502,55 @@ def validation [CallCtx] : May (List Nat) := do
 plain_kernel validation
 #guard validation.kernel.bodies.length == 2
 end PackedTest
+
+
+namespace SurfaceExamples
+open Adder.Surface
+
+def arithmetic (x y : U256) : View U256 := do
+  require! x < y && x <= 255 && x != 0
+  let z := ((x + 1 - y) * 3 / 2) % 11
+  return (((z <<< 1) >>> 1) &&& 15) ||| (y ^^^ 42)
+
+plain_kernel arithmetic
+
+def mixed (x : Bytes32) (a : Address) : View Bytes32 := do
+  require! a != 0 && x == 0
+  let parts := mapRange 2 fun _ => x.high18
+  keccak (a, x, Bytes8.zero, Bytes7.ofU32 3, parts)
+
+plain_kernel mixed
+
+def count : View (List Nat) := do
+  let xs ← View.mapRange 4 fun i => View.byteAt i
+  let n ← View.foldRange 0 4 0 fun i acc => do
+    require! xs[i]! < 128
+    return Adder.wadd acc xs[i]!
+  return [n]
+
+plain_kernel count
+
+#guard foldRange 2 5 1 (fun i n => n+i) == 10
+#guard mapRange 3 (fun i => i*i) == #[0,1,4]
+
+def lookup : View (List Nat) := do
+  let x ← View.byteAt 1
+  let a := mapRange 4 fun i => Adder.wadd i x
+  return [a[2]!, foldRange 0 4 0 fun i s => Adder.wadd s i]
+plain_kernel lookup
+
+def hashSlice : View Bytes32 := do
+  let s : BytesSlice := ⟨4,22⟩
+  let a ← s.readBytes18 0
+  let b ← s.readBytes4 18
+  keccak (a,b,(7 : _root_.UInt8))
+plain_kernel hashSlice
+example (cd : Call) : (View.fail [42] : View Nat) cd = .error [42] := rfl
+
+example (a : Address) (x : Bytes32) (step : Nat) :
+    KeccakPart.parts (a, x, x.high18, Bytes8.zero, Bytes7.ofU32 2,
+      Adder.Surface.UInt8.ofNat step, #[x.high18, x.high18]) =
+    [(a.val,12,20), (x.val,0,32), (x.val,0,18), (0,0,8), (Adder.wshl 224 2,0,7),
+      (step,31,1), (x.val,0,18), (x.val,0,18)] := rfl
+
+end SurfaceExamples

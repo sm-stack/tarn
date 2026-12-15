@@ -8,7 +8,7 @@ Release binaries from `da4e4d6` and s-1 ran on a shared 12-CPU, 24 GiB Mac with 
 
 The environment set `LEAN_NUM_THREADS=2 CHECK_JOBS=1 CARGO_BUILD_JOBS=2`. The s-1 commands passed `-j 1` or `-j 4`. Peak RSS is the largest sum of process-group RSS sampled about every 100 ms with `ps`. Shared mappings can count more than once and brief peaks can be missed. Other builds and checks overlapped these runs, so the timings are observations under load. The single-worker Falcon run was slower on cold build and verification. Parallel replay exceeded the single-worker aggregate RSS. Use `-j 1` when memory is tight.
 
-Inputs were [Falcon-512](falcon512/) with its ETHFALCON KAT 16 and the three-contract `nested_array_satellites` fixture from [the project tests](../../src/project/smoke.rs) with a 640-byte module limit and inlining disabled. The Ziren proof inputs and a prebuilt bundle were unavailable in this workspace.
+Inputs were [Falcon-512](../../benchmarks/falcon512/) with its ETHFALCON KAT 16 and the three-contract `nested_array_satellites` fixture from [the project tests](../../src/project/smoke.rs) with a 640-byte module limit and inlining disabled. The Ziren proof inputs and a prebuilt bundle were unavailable in this workspace.
 
 ## Falcon-512
 

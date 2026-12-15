@@ -119,7 +119,7 @@ for that winner cost 971,845. Comparing the two release builds gives a
 5.73% saving. Comparing the two fast builds gives 16.66%. The new release
 saves 86,914 gas relative to the new fast build.
 
-`docs/design/falcon512/Makefile:15–22,34` now runs the complete sequence
+`benchmarks/falcon512/Makefile:15–22,34` now runs the complete sequence
 separately for `check-fast` and `check-release`. The combined `check` runs
 both serially. Release evaluated 14 passing candidates, including a
 3,651-byte alternative at 869,846 gas. The selected layout combines

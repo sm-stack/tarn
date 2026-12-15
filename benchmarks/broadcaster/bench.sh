@@ -12,4 +12,4 @@ for i in {1..50}; do
 done
 kill -0 "$pid"
 node measure.cjs
-(cd ../../../.context/tmp/broadcaster-forge && forge test --use 0.8.30)
+(cd ../../.context/tmp/broadcaster-forge && forge test --use 0.8.30)

@@ -169,6 +169,19 @@ The Lean evaluator computes Ethereum Keccak-256 locally. Use explicit
 Bound user-controlled loops and allocations before executing them. A revm
 halt fails the run.
 
+## Share helpers across call sites
+
+Keep layout hints in `Adder.toml` by listing qualified Lean names.
+
+```toml
+[build]
+frames = ["Sphincs.wots", "Sphincs.forest"]
+```
+
+This has the same effect as marking each helper with `@[plain_fn]`.
+The optimizer may still inline a frame. Set `inline = "never"` in the
+same section to keep the shared layout.
+
 ## Infer a Solidity interface
 
 Use `@[external]` with the nominal types exported by `Adder.Surface`.
@@ -183,9 +196,40 @@ def total (a b : U256) : U256 := a + b
 
 This exports `total(uint256,uint256)` with one `uint256` result. The selector
 uses the unqualified Lean name. An optional leading `Call` or `[CallCtx]`
-supplies the call context. `May R` has the same return types as `R`.
+supplies the call context. `May R` and `View R` have the same ABI return types as `R`.
 `Unit` returns no words. A product returns multiple results and a static
 record returns one tuple in field order.
+
+A `View` reads the current call and can revert. The dispatcher supplies the
+call to the entire computation, including nested helpers and loop bodies.
+
+```lean
+import Adder.Prelude
+open Adder.Surface
+
+@[external]
+def commitment (owner : Address) (data : BytesSlice) : View Bytes32 := do
+  require! (← View.callValue) == 0
+  require! data.len >= 18
+  let tag ← data.readBytes18 0
+  keccak (owner, tag)
+```
+
+The hash input here contains 20 address bytes followed by the first 18
+payload bytes. Slice reads use a relative offset and calldata zero padding.
+Check the length first to keep reads inside the slice. A `U256` or `Bytes32`
+contributes 32 bytes. A `BytesN n` contributes the leading `n` bytes of
+a word by default. Fixed arrays of up to 64 such parts pack in index order.
+Use `digest cd parts` for the same hash as a raw word in a pure helper.
+
+`foldRange lo hi init step` visits indices from `lo` through `hi - 1`,
+passing the index and accumulator to `step`. `mapRange n f` collects
+`f 0` through `f (n - 1)`. Use `View.foldRange` or `View.mapRange` when
+each iteration can read calldata or revert. The first failure ends the loop.
+
+`U256` arithmetic and bitwise operators work directly. For packed `Nat`
+lanes, `open Adder.Surface.View` also enables wrapping word arithmetic
+on `Nat`. Keep that scope local to code which needs EVM semantics.
 
 Use `Bytes32`, `Address`, `Bool` and `BytesSlice` for `bytes32`, `address`,
 `bool` and `bytes`. An immutable `Array Bytes32` or `Array U256` parameter

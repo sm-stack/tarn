@@ -1,7 +1,7 @@
 # Wave 5 p-1 · Falcon-512 verification on Osaka
 
-[Verifier source](../design/falcon512/src/Main.lean) · [Reproduction](../design/falcon512/Makefile) ·
-[Scalar proof](../design/falcon512/Parameters.lean) · [Differential tests](../design/falcon512/vectors.rs)
+[Verifier source](../../benchmarks/falcon512/src/Main.lean) · [Reproduction](../../benchmarks/falcon512/Makefile) ·
+[Scalar proof](../../benchmarks/falcon512/Parameters.lean) · [Differential tests](../../benchmarks/falcon512/vectors.rs)
 
 One **3,691-byte** contract verifies the full Falcon-512 equation with
 [ZKNOX ETHFALCON Keccak-CTR](https://github.com/ZKNoxHQ/ETHFALCON/blob/70ba38a006fd1d4b7cb916cdc6cc13b898fe02a3/src/ZKNOX_HashToPoint.sol).
@@ -27,7 +27,7 @@ check against a key chosen by the submitter cannot establish identity.
 Key entry i is the ordinary residue `h(49^(2*rev9(i)+1)) mod 12289`,
 where rev9 reverses nine bits. From the 897-byte Falcon public key, drop
 the checked 0x09 header, unpack 512 MSB-first 14-bit values and transform
-once. The [KAT adapter](../design/falcon512/vectors.rs) also checks the signed-message
+once. The [KAT adapter](../../benchmarks/falcon512/vectors.rs) also checks the signed-message
 length and 0x29 tag before extracting the body.
 
 Each MSB-first Golomb-Rice code has one sign bit, seven low magnitude bits,
@@ -99,7 +99,7 @@ reported experimental 340,168-gas SHAKE variant uses a partial NTT key,
 a permutation helper and different compiler settings. These comparisons
 give context only.
 
-[Measure.sol](../design/falcon512/Measure.sol) timed upstream code separately with
+[Measure.sol](../../benchmarks/falcon512/Measure.sol) timed upstream code separately with
 solc 0.8.34, via IR, 500 optimizer runs, Osaka. The gasleft deltas were
 153,217 for f1600 on zero state and 2,592,627 for SHAKE-256 hash-to-point
 on KAT 0 (nine squeeze blocks). These include work inside the probes.
@@ -143,7 +143,7 @@ empirically. There is no end-to-end proof against a Falcon standard.
 
 * The pinned C generator reproduced all 100 ETHFALCON signatures byte for
   byte. Only public fields enter the tests. KAT 16 in Adder.toml derives
-  from [ZKNOX](../design/falcon512/ZKNOX-LICENSE.txt). Squared norms for KATs 0 and
+  from [ZKNOX](../../benchmarks/falcon512/ZKNOX-LICENSE.txt). Squared norms for KATs 0 and
   16 were 28,187,637 and 28,470,583.
 * The independent radix-2 reference matched direct evaluation and inversion
   on all 512 basis vectors. revm also accepted all 512 monomial cases and
@@ -172,10 +172,10 @@ export LEAN_NUM_THREADS=2 CHECK_JOBS=1 CARGO_BUILD_JOBS=2
 make build
 make test
 make check
-make -C docs/design/falcon512 fetch
-make -C docs/design/falcon512 check
-make -C docs/design/falcon512 rom
-SOLC=solc make -C docs/design/falcon512 shake  # solc 0.8.34
+make -C benchmarks/falcon512 fetch
+make -C benchmarks/falcon512 check
+make -C benchmarks/falcon512 rom
+SOLC=solc make -C benchmarks/falcon512 shake  # solc 0.8.34
 ```
 
 To regenerate the signed fixtures independently, use the upstream

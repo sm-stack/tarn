@@ -4,9 +4,9 @@ The baseline is `df6ec75`. Line counts include imports, comments, blank lines an
 
 | Source | Before | After | Change |
 | --- | ---: | ---: | ---: |
-| [Falcon-512](falcon512/src/Main.lean) | 228 | 223 | −5 |
-| [Broadcaster](broadcaster/src/Main.lean) | 164 | 163 | −1 |
-| [leanSPHINCS](lean-sphincs/src/Main.lean) | 201 | 112 | −89 (44.3%) |
+| [Falcon-512](../../benchmarks/falcon512/src/Main.lean) | 228 | 223 | −5 |
+| [Broadcaster](../../benchmarks/broadcaster/src/Main.lean) | 164 | 163 | −1 |
+| [leanSPHINCS](../../benchmarks/lean-sphincs/src/Main.lean) | 201 | 112 | −89 (44.3%) |
 
 ## Changes in the contracts
 
@@ -120,14 +120,14 @@ export LEAN_NUM_THREADS=2 CHECK_JOBS=1 CARGO_BUILD_JOBS=2
 export PATH="$PWD/target/release:$PATH"
 (cd formal && lake build && lake build Adder.PreludeTest Adder.FactsTest)
 make build && make test
-(cd docs/design/falcon512 && adder build -j 2 && adder profile &&
+(cd benchmarks/falcon512 && adder build -j 2 && adder profile &&
   adder verify -j 2 && adder audit -j 2)
-(cd docs/design/lean-sphincs && adder build -j 2 && adder profile)
-make -C docs/design/falcon512 vectors tamper
-(cd docs/design/broadcaster && adder build -j 2 && adder verify -j 2 &&
+(cd benchmarks/lean-sphincs && adder build -j 2 && adder profile)
+make -C benchmarks/falcon512 vectors tamper
+(cd benchmarks/broadcaster && adder build -j 2 && adder verify -j 2 &&
   make vectors profile && adder audit -j 2)
 corpus=.context/tmp/c8-sphincs
-runtime=docs/design/lean-sphincs/.adder/out/sphincs.hex
+runtime=benchmarks/lean-sphincs/.adder/out/sphincs.hex
 evmrun diff "$corpus/meter/inputs/up.hex" "$runtime" 0 0 "in:$corpus/cases.txt"
 for input in key kat; do
   for code in "$corpus/meter/inputs/up.hex" "$corpus/meter/inputs/hr.hex" "$runtime"; do

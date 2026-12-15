@@ -41,6 +41,8 @@ pub(super) struct Settings {
     pub(super) external_rom: bool,
     #[serde(default)]
     inline: Mode,
+    #[serde(default)]
+    pub(super) frames: Vec<String>,
     max_module_bytes: Option<usize>,
     max_proof_weight: Option<usize>,
     max_contracts: Option<usize>,

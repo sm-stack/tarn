@@ -340,7 +340,7 @@ private def outputWidth (payloadSlots : Nat) : MetaM (Option Nat) := do
     let .ok (_,outs) := ABI.types sig | continue
     unless outs.any (·.endsWith "[]") do continue
     let heap ← forallTelescope (← getConstInfo f).type fun _ result => do
-      let t ← whnf result
+      let t ← whnf (if result.isAppOf ``Surface.View then mkApp (mkConst ``May [0]) result.appArg! else result)
       let mut t ← if t.isAppOfArity ``Except 2 then whnf t.appArg! else pure t
       for i in [:outs.size] do
         let last := i+1 == outs.size
@@ -559,6 +559,7 @@ private def handler (cd : Ident) (name : Name) (sig : String) : TermElabM Term :
       `(argWord $cd $slot)
     index := index + headWords #[ty]
     app ← `($app $arg)
+  if (← getConstInfo name).type.getForallBody.isAppOf ``Surface.View then app ← `($app $cd)
   let mut body ← `(abi_words% $(quote sig) ($app))
   for (pair, decoder) in decoders.reverse do
     body ← `(Bind.bind $decoder (fun $pair => $body))
@@ -863,3 +864,125 @@ def hash [CallCtx] (bs : BytesSlice) : Bytes32 :=
 def readByte [CallCtx] (bs : BytesSlice) (i : Nat) := bs.byteAt currentCall i
 
 end Adder.Prelude.BytesSlice
+
+namespace Adder.Surface
+export Adder (Call)
+
+/-- A fixed-width slice of a big-endian word. The offset defaults to
+    zero. A low counter byte can be packed directly at offset 31. -/
+structure BytesN (n : Nat) (offset : Nat := 0) where
+  word : Nat
+  deriving Inhabited
+
+abbrev Bytes18 := BytesN 18
+abbrev Bytes8 := BytesN 8
+abbrev Bytes7 := BytesN 7
+abbrev Bytes4 := BytesN 4
+abbrev UInt8 := BytesN 1 31
+
+def Bytes8.zero : Bytes8 := ⟨0⟩
+def Bytes8.ofU32 (x : Nat) : Bytes8 := ⟨wshl 192 x⟩
+def Bytes8.tree (level index : Nat) : Bytes8 :=
+  ⟨wor (wshl 224 level) (wshl (wsub 192 level) index)⟩
+def Bytes7.ofU32 (x : Nat) : Bytes7 := ⟨wshl 224 x⟩
+def Bytes4.toNat (x : Bytes4) := wshr 224 x.word
+def Bytes18.padded (x : Bytes18) := wshl 112 (wshr 112 x.word)
+def nibbleAt (x i : Nat) := wand (wshr (wsub 252 (wmul 4 i)) x) 15
+
+def UInt8.ofNat (x : Nat) : UInt8 := ⟨x⟩
+def Bytes8.counter (x : Nat) : BytesN 8 24 := ⟨x⟩
+
+/-- Each component contributes big-endian (word, offset, width) cuts. -/
+class KeccakPart (α : Type) where
+  parts : α → List (Nat × Nat × Nat)
+
+open KeccakPart in
+instance [KeccakPart α] [KeccakPart β] : KeccakPart (α × β) :=
+  ⟨fun p => parts p.1 ++ parts p.2⟩
+instance : KeccakPart Nat := ⟨fun x => [(x,0,32)]⟩
+instance : KeccakPart (Word256 d) := ⟨fun x => [(x.val,0,32)]⟩
+instance : KeccakPart Address := ⟨fun x => [(x.val,12,20)]⟩
+instance : KeccakPart (BytesN n off) := ⟨fun x => [(x.word,off,n)]⟩
+instance : KeccakPart _root_.UInt8 := ⟨fun x => [(x.toNat,31,1)]⟩
+instance : KeccakPart (Array (BytesN n off)) :=
+  ⟨fun xs => Read.packedPartsOf xs BytesN.word off n⟩
+
+def digest [KeccakPart α] (cd : Call) (x : α) := keccakOf cd (KeccakPart.parts x)
+
+def keccak [KeccakPart α] (x : α) : View Bytes32 :=
+  fun cd => pure ⟨digest cd x, Nat.mod_lt _ (by decide)⟩
+
+def foldRange (lo hi : Nat) (init : α) (step : Nat → α → α) : α :=
+  forIn (m := Id) [lo:hi] init fun i a => ForInStep.yield (step i a)
+
+def mapRange (n : Nat) (f : Nat → α) : Array α :=
+  (Read.tabulate f 0 n).toArray
+
+namespace View
+def context : View Call := fun cd => pure cd
+def fail {α : Type} (data : List Nat := []) : View α := throw data
+def loadWord (pos : Nat) : View Nat := fun cd => pure (cd pos)
+def wordAt (pos : Nat) : View U256 := fun cd => pure (Word256.read cd pos)
+def byteAt (pos : Nat) : View Nat := fun cd => pure (cd.byteAt pos)
+def callValue : View U256 := fun cd => pure (@Surface.callValue ⟨cd⟩)
+def calldataLength : View Nat := fun cd => pure (dataSize cd)
+def readScalar (start size : Nat) : View Bytes32 :=
+  fun cd => pure (@Surface.readScalar ⟨cd⟩ start size)
+def keccakBytes (off len : Nat) : View Bytes32 :=
+  fun cd => pure (@Surface.keccakBytes ⟨cd⟩ off len)
+def keccakWord (x : U256) := keccak x
+def keccakWords (xs : List U256) : View Bytes32 := fun cd => pure (@Surface.keccakWords ⟨cd⟩ xs)
+def keccakPacked (parts : List (Nat × Nat × Nat)) : View Nat :=
+  fun cd => pure (keccakOf cd parts)
+def keccakPrefixArray (header : List (Nat × Nat × Nat)) (xs : Array Nat) (off width : Nat) : View Nat :=
+  fun cd => pure (@Surface.keccakPrefixArray ⟨cd⟩ header xs off width)
+def keccakPrefixRange (header : List (Nat × Nat × Nat)) (xs : Array Nat) (start count off width : Nat) : View Nat :=
+  fun cd => pure (@Surface.keccakPrefixRange ⟨cd⟩ header xs start count off width)
+def keccakPrefixSlice (word : Nat) (s : BytesSlice) : View Nat :=
+  fun cd => pure (@Surface.keccakPrefixSlice ⟨cd⟩ word s)
+
+def foldRange (lo hi : Nat) (init : α) (step : Nat → α → View α) : View α :=
+  forIn [lo:hi] init fun i a => do return .yield (← step i a)
+
+def mapRange [Inhabited α] (n : Nat) (f : Nat → View α) : View (Array α) :=
+  foldRange 0 n (Array.replicate n default) fun i xs => do return xs.set! i (← f i)
+
+end View
+
+def BytesSlice.readBytes18 (s : BytesSlice) (i : Nat) : View Bytes18 := do
+  return ⟨← View.loadWord (wadd s.off i)⟩
+def BytesSlice.readBytes4 (s : BytesSlice) (i : Nat) : View Bytes4 := do
+  return ⟨← View.loadWord (wadd s.off i)⟩
+def readU32 (pos : Nat) : View Nat := do return wshr 224 (← View.loadWord pos)
+def readU16 (pos : Nat) : View Nat := do return wshr 240 (← View.loadWord pos)
+
+end Adder.Surface
+
+def Adder.Bytes32.high18 (x : Adder.Bytes32) : Adder.Surface.Bytes18 := ⟨x.val⟩
+
+-- When writing View algorithms on packed Nat lanes and array indices,
+-- use word semantics. U256 and other types keep their own instances.
+namespace Adder.Surface.View
+scoped instance (priority := high) : Add Nat := ⟨wadd⟩
+scoped instance (priority := high) : Sub Nat := ⟨wsub⟩
+scoped instance (priority := high) : Mul Nat := ⟨wmul⟩
+scoped instance (priority := high) : Div Nat := ⟨wdiv⟩
+scoped instance (priority := high) : Mod Nat := ⟨wmod⟩
+scoped instance (priority := high) : AndOp Nat := ⟨wand⟩
+scoped instance (priority := high) : OrOp Nat := ⟨wor⟩
+scoped instance (priority := high) : XorOp Nat := ⟨wxor⟩
+scoped instance (priority := high) : ShiftLeft Nat := ⟨fun x i => wshl i x⟩
+scoped instance (priority := high) : ShiftRight Nat := ⟨fun x i => wshr i x⟩
+end Adder.Surface.View
+
+namespace Adder.Surface
+def bytes32At (pos : Nat) : View Bytes32 := fun cd => pure (Word256.read cd pos)
+def lane16 (x : Bytes32) (i : Nat) := wand (wshr (wsub 240 (wmul 16 i)) x.val) 65535
+def keyNibble (x : Bytes32) (i : Nat) := wshr 252 (wshl (wmul i 4) x.val)
+def pathBits (x : Bytes32) (depth shift : Nat) := wshl shift (wshr shift (wshl (wmul 4 depth) x.val))
+end Adder.Surface
+
+namespace Adder.Surface
+def high18 (x : Nat) : Bytes18 := ⟨x⟩
+def high4 (x : Nat) : Bytes4 := ⟨x⟩
+end Adder.Surface

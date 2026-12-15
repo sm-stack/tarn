@@ -6,6 +6,8 @@ that the bytecode computes the Lean source.
 Start with the [five-minute guide](docs/user-guide.md) to create a two-file
 project, test calls in revm and verify your runtime with Lean. The
 [documentation index](docs/README.md) lists reference material and stage reports.
+For larger contracts, see [Broadcaster](benchmarks/broadcaster/),
+[Falcon-512](benchmarks/falcon512/) and [leanSPHINCS](benchmarks/lean-sphincs/).
 
 The target is whatever a Solidity `pure` function may do, plus precompile
 calls. Today the language covers part of that: arithmetic modulo one number

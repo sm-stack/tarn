@@ -1,6 +1,6 @@
 name = "falcon512"
 entry = "verify"
-adder_path = "../../.."
+adder_path = "../.."
 kernel_seconds = 120
 max_heartbeats = 16000000
 bounded_layout = true

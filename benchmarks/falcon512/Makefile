@@ -3,7 +3,7 @@
 export LEAN_NUM_THREADS := 2
 export CHECK_JOBS := 1
 export CARGO_BUILD_JOBS := 2
-ROOT := ../../..
+ROOT := ../..
 BIN := $(ROOT)/target/release
 ADDER := $(BIN)/adder
 ETH ?= $(ROOT)/.context/tmp/ethfalcon-p1
@@ -61,7 +61,7 @@ shake:
 
 rom:
 	mkdir -p "$(ROM)/src"
-	cp src/Main.lean "$(ROM)/src/"
-	cp Adder.toml "$(ROM)/Adder.toml"
+	cp src/Main.lean src/Tables.lean "$(ROM)/src/"
+	sed 's|adder_path = "../.."|adder_path = "../../.."|' Adder.toml > "$(ROM)/Adder.toml"
 	printf '\n[build]\nexternal_rom = true\n' >> "$(ROM)/Adder.toml"
 	cd "$(ROM)" && $(abspath $(ADDER)) build --fast && $(abspath $(ADDER)) profile

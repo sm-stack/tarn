@@ -1,0 +1,103 @@
+import Adder.Prelude
+open Adder.Surface
+open Adder.Surface.View hiding foldRange mapRange
+
+namespace Sphincs
+variable (cd : Call)
+
+-- Nodes are the high 18 bytes of each digest. Hash the children in
+-- tree order, authenticating the level and parent index in the address.
+def parent (base index pos level node : Nat) : Nat :=
+  let right := (index &&& (1 <<< (level - 1))) != 0
+  let sibling := cd pos
+  let addr := Bytes8.tree level index
+  let leftChild := if right then sibling else node
+  let rightChild := if right then node else sibling
+  digest cd (base, addr, high18 leftChild, high18 rightChild)
+
+def path (height base ix pos leaf : Nat) : Nat :=
+  foldRange 0 height leaf fun i node =>
+    parent cd base ix (pos + 18*i) (i+1) node
+
+def path5 (base ix pos leaf : Nat) := path cd 5 base ix pos leaf
+def path18 (base ix pos leaf : Nat) := path cd 18 base ix pos leaf
+
+-- FORS authenticates one secret per tree. The low ten bits select
+-- the leaf, and the tree number occupies the next four bits.
+def fors (base index pos : Nat) : Nat :=
+  let leaf := digest cd (base, Bytes8.ofU32 index, high18 (cd pos))
+  path cd 10 base index (pos + 18) leaf
+
+def treeIndex (digest tree : Nat) : Nat :=
+  (tree <<< 10) ||| ((digest >>> (246 - 10 * tree)) &&& 1023)
+
+def forest (base message pos : Nat) : Nat :=
+  let nodes := base ||| (3 <<< 32)
+  let keyAddr := base ||| (4 <<< 32)
+  let roots := mapRange 16 fun i =>
+    high18 (fors cd nodes (treeIndex message i) (pos + (18 + 198*i)))
+  digest cd (keyAddr, Bytes8.zero, roots)
+
+-- Sum the 36 nibbles in parallel. Pair adjacent digits, then bytes,
+-- then use a horizontal sum across nine 16-bit lanes.
+def checksum (digits : Nat) : Nat :=
+  let d := digits >>> 112
+  let m := 0x0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f
+  let b := (d &&& m) + ((d >>> 4) &&& m)
+  let u := 0x00ff00ff00ff00ff00ff00ff00ff00ff00ff
+  let c := (b &&& u) + ((b >>> 8) &&& u)
+  let total := (c * 0x000100010001000100010001000100010001) >>> 128
+  total &&& 65535
+
+-- Advance each WOTS+ element from its digit through step 14.
+def endpoint (base pos digits i : Nat) : Nat :=
+  let start := cd (pos + (4 + 18*i))
+  let addr := Bytes7.ofU32 i
+  foldRange (nibbleAt digits i) 15 start fun step value =>
+    digest cd (base, addr, Adder.Surface.UInt8.ofNat step, high18 value)
+
+def wots (base msg pos : Nat) : Nat × Nat :=
+  let d := digest cd (base ||| (7 <<< 32), Bytes8.zero, high18 msg, high4 (cd pos))
+  let sum := checksum d
+  let leafAddr := base ||| (1 <<< 32)
+  let ends := mapRange 36 fun i => high18 (endpoint cd base pos d i)
+  (digest cd (leafAddr, Bytes8.zero, ends), sum)
+
+-- The hypertree has layers of heights 5, 5 and 18. Each layer
+-- authenticates the preceding root with a 652-byte WOTS+ signature.
+def accepts (seed root m0 m1 pos : Nat) : Nat :=
+  let domain : BytesN 10 := ⟨0x00286c65616e5350484900000000000000000000000000000000000000000000⟩
+  let params := 0x4e43533a6e31383a68352e352e31383a6b313661313077313676333654333430
+  let d := digest cd (high18 (cd pos), high18 seed, high18 root, domain, params, m0, high4 m1)
+  let tree := (d >>> 72) &&& 0x7fffff
+  let index := (d >>> 64) &&& 31
+  let bottom := seed ||| (tree <<< 40)
+  let message := forest cd (bottom ||| index) d pos
+  let (first, firstSum) := wots cd (bottom ||| index) message (pos + 3186)
+  let h := path5 cd (bottom ||| (2 <<< 32)) index (pos + 3838) first
+  let middleIndex := tree &&& 31
+  let topIndex := tree >>> 5
+  let middle := seed ||| (1 <<< 104) ||| (topIndex <<< 40)
+  let (second, secondSum) := wots cd (middle ||| middleIndex) h (pos + 3928)
+  let g := path5 cd (middle ||| (2 <<< 32)) middleIndex (pos + 4580) second
+  let top := seed ||| (2 <<< 104)
+  let (third, thirdSum) := wots cd (top ||| topIndex) g (pos + 4670)
+  let z := path18 cd (top ||| (2 <<< 32)) topIndex (pos + 5322) third
+  (firstSum == 340 && secondSum == 340 && thirdSum == 340 && (high18 z).padded == root).toNat
+
+end Sphincs
+
+-- Preserve the reference decoder's bounds and padding checks.
+def verify (seed root m0 m1 offset : Nat) : View (List Nat) := do
+  let size ← calldataLength
+  require! (← callValue) == 0
+  require! (← readU32 0) == 0xf2fd7e98
+  require! size >= 164
+  require! offset < 2^64
+  require! offset + 35 < size
+  let len ← loadWord (offset + 4)
+  require! len < 2^64
+  require! offset + len + 36 <= size
+  let valid := len == 5646 && (seed <<< 144) == 0 && (m1 <<< 32) == 0
+  let cd ← context
+  return [if valid then Sphincs.accepts cd seed root m0 m1 (offset + 36) else 0]

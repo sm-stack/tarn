@@ -10,6 +10,10 @@ def submit [CallCtx] (_ : Surface.BytesSlice) (_ : Array Bytes32) (n : U256)
     (pair : Address × Bool) : May (Receipt × U256) :=
   pure (⟨pair.1, pair.2⟩, n)
 
+def commitment (owner : Address) (data : Surface.BytesSlice) : Surface.View Bytes32 := do
+  let tag ← data.readBytes18 0
+  Surface.keccak (owner, tag)
+
 def echo (_ : Call) (r : Receipt) : Receipt := r
 def ping : Unit := ()
 def reset : May Unit := pure ()
@@ -19,6 +23,7 @@ open Lean in
 run_cmd do
   for (decl, expected) in [
       (``submit, "submit(bytes,bytes32[],uint256,(address,bool))((address,bool),uint256)"),
+      (``commitment, "commitment(address,bytes)(bytes32)"),
       (``echo, "echo((address,bool))((address,bool))"),
       (``ping, "ping()()"), (``reset, "reset()()"), (``hashes, "hashes(bytes32[])(bytes32[])")] do
     let sig ← Lean.Elab.Command.liftTermElabM <| ABI.inferSignature decl

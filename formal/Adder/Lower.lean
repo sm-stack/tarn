@@ -1,5 +1,5 @@
 import Lean
-import Adder.Types
+import Adder.SurfaceAbi
 import Adder.For
 
 namespace Adder.Read
@@ -116,7 +116,7 @@ theorem chooseLe (x y a b : Nat) :
 private def exposeFlags (e : Expr) : CoreM Expr :=
   Core.transform e (post := fun x => do
     if let .letE _ ty val body _ := x then
-      if ty.isConstOf ``Bool || (ty.isAppOf ``Array && val.getUsedConstants.contains ``Array.push) then
+      if ty.isConstOf ``Bool || (ty.isAppOf ``Array && (val.getUsedConstants.contains ``Array.push || val.isAppOf `Adder.Surface.mapRange)) then
         return .done (body.instantiate1 val)
       -- The bound proof needs the value of a named range endpoint.
       if ty.isConstOf ``Nat && [``wand, ``wmod, ``wsub].any val.isAppOf &&
@@ -143,12 +143,15 @@ theorem limbLiteral (xs : List U256) :
   List.map_toArray
 
 /-- Select the same big-endian byte slice from each packed word. -/
+def packedPartsOf {α : Type} (xs : Array α) (word : α → Nat) (off width : Nat) :=
+  xs.toList.map fun x => (word x, off, width)
+
 def packedParts (xs : Array Nat) (off width : Nat) :=
-  xs.toList.map fun x => (x, off, width)
+  packedPartsOf xs id off width
 
 /-- Generate a buffer in index order. Reducing the list spine avoids
     repeated reduction of a growing array in the kernel. -/
-def tabulate (f : Nat → Nat) (i : Nat) : Nat → List Nat
+def tabulate {α : Type} (f : Nat → α) (i : Nat) : Nat → List α
   | 0 => []
   | n+1 => f i :: tabulate f (i+1) n
 
@@ -273,12 +276,32 @@ private def hashFold? (e : Expr) : MetaM (Option Expr) := do
   let rule := if (lit lo).isSome then ``rangeFold else ``rangeCascade
   return some (mkApp6 (mkConst rule) lo hi start f hl hh)
 
+-- Do notation introduces join points. Push the final call argument
+-- through leading lets before beta reduction can duplicate their values.
+private partial def applyInside (e cd : Expr) : Expr :=
+  match e.consumeMData with
+  | .letE n ty v body nd =>
+    if ty.isForall then applyInside (body.instantiate1 v) cd
+    else .letE n ty v (applyInside body (cd.liftLooseBVars 0 1)) nd
+  | fn => fn.beta #[cd]
+
+private def preserveLets (rhs : Expr) : MetaM Expr :=
+  Meta.transform rhs (post := fun e => do
+    let .letE n ty v body nd := e | return .continue
+    if ty.isForall then return .done (body.instantiate1 v)
+    let t ← whnf (← inferType e)
+    unless t.isForall && t.bindingDomain!.isConstOf ``Adder.Call do return .continue
+    return .done (.lam `cd (mkConst ``Adder.Call)
+      (.letE n (ty.liftLooseBVars 0 1) (v.liftLooseBVars 0 1)
+        (applyInside (body.liftLooseBVars 1 1) (.bvar 1)) nd) .default))
+
 /-- Normalize only the user definitions on paths to typed operations or
     eliminators. Leave the decoder, word operations and loops opaque. -/
 def lowerValue (rhs : Expr) (inline : NameSet) (links : Array Name := #[]) (share : Bool := false) : MetaM (Expr × Expr) := do
   let env ← getEnv
   let mut rules : SimpTheorems := {}
-  for lemma in [``List.cons_append, ``List.nil_append, ``limbSet, ``limbReplicate, ``limbLiteral, ``List.map_cons, ``List.map_nil, ``natFlag, ``flagAnd, ``flagOr, ``flagNot, ``flagNe, ``addrLt, ``addrLe, ``addrGt, ``addrGe,
+  for lemma in [``ABI.selectWord, ``Surface.View.runBind, ``Surface.View.runPure, ``Surface.View.runThrow,
+      ``Surface.View.runRange, ``Surface.View.runIf, ``List.cons_append, ``List.nil_append, ``limbSet, ``limbReplicate, ``limbLiteral, ``List.map_cons, ``List.map_nil, ``natFlag, ``flagAnd, ``flagOr, ``flagNot, ``flagNe, ``addrLt, ``addrLe, ``addrGt, ``addrGe,
       ``Word256.flag, ``Word256.valIf, ``boolEq, ``boolLt, ``boolIf, ``addrFlag, ``fpFlag,
       ``Word256.leVal, ``Word256.geVal, ``Word256.gtVal, ``Word256.eqVal, ``bindIf, ``raiseBind, ``pure_bind, ``bind_assoc] do
     rules ← rules.addConst lemma
@@ -289,17 +312,61 @@ def lowerValue (rhs : Expr) (inline : NameSet) (links : Array Name := #[]) (shar
   let methods := Simp.mkDefaultMethodsCore #[]
   let pre : Simp.Simproc := fun e => do
     if let some n := e.getAppFn.constName? then
-      if inline.contains n || n == ``CallArray.get || n == ``CallArray.Reader.read || (`Adder.Surface).isPrefixOf n || n == ``currentCall || n == ``hashTwo || n == ``Word256.read ||
+      if e.isAppOfArity ``Inhabited.default 2 && (e.getArg! 0).isConstOf ``Nat then
+        if ← withTransparency .all (isDefEq e (mkNatLit 0)) then
+          return .done {expr := mkNatLit 0}
+      if n == ``Surface.View || n.getPrefix == ``Surface.View.runOption || ((`Adder.Surface).isPrefixOf n && n.getString!.startsWith "inst") then
+        return ← methods.pre e
+      if n == `Adder.Surface.KeccakPart.parts && e.getAppNumArgs == 3 then
+        let v ← withCanUnfoldPred (fun _ c => pure ((`Adder.Surface).isPrefixOf c.name)) (whnf e)
+        if v != e then return .visit {expr := v}
+      -- A pattern bind may leave the call outside both arms. Push it
+      -- inside before lowering their ranges and failure continuations.
+      if let some info ← getMatcherInfo? n then
+        if info.numDiscrs == 1 && e.getAppNumArgs == info.numParams + info.altInfos.size + 3 &&
+            (e.getArg! info.numParams).isLambda && (e.getArg! info.numParams).bindingBody!.isAppOf ``Surface.View then
+          let i := info.numParams + 1
+          let x := e.getArg! i
+          let t ← inferType x
+          if t.isAppOf ``Option && !x.isAppOf ``Option.some && !x.isAppOf ``Option.none then
+            let f ← withLocalDeclD `v t fun v =>
+              mkLambdaFVars #[v] (mkAppN e.getAppFn (e.appFn!.getAppArgs.set! i v))
+            let pr ← mkAppM ``Surface.View.runOption #[x,f,e.appArg!]
+            return .visit {expr := (← inferType pr).appArg!, proof? := some pr}
+      -- Unfold only the packed-lane instances selected by the source.
+      -- Ordinary Nat expressions retain Lean's arithmetic and its bounds checks.
+      if e.getAppNumArgs == 6 && (e.getArg! 0).isConstOf ``Nat &&
+          (e.getArg! 3).getUsedConstants.any (·.getPrefix == ``Surface.View) then
+        let v ← withCanUnfoldPred (fun _ c => pure (c.name.getPrefix != `Adder)) (whnf e)
+        if v != e then return .visit {expr := v}
+      if share && inline.contains n then
+        if let some (.defnInfo d) := env.find? n then
+          if d.type.getForallBody.isAppOf ``Surface.View && d.levelParams.isEmpty then
+            return .visit {expr := (← preserveLets (← exposeFlags d.value)).beta e.getAppArgs}
+      if inline.contains n || n == ``CallArray.get || n == ``CallArray.Reader.read || (`Adder.Surface).isPrefixOf n || n == ``currentCall || n == ``hashTwo || n == ``Word256.read || n == `Adder.Bytes32.high18 ||
           n == `Adder.Prelude.BytesSlice.hash || n == `Adder.Prelude.BytesSlice.readByte then
         if let some b ← withTransparency .all (unfoldDefinition? e) then
           return .visit {expr := ← if share then exposeFlags b else pure b}
     methods.pre e
   let post : Simp.Simproc := fun e => do
+    -- Keep a digest outside the inner loop when a View bind becomes pure.
+    if share && e.isAppOfArity ``Bind.bind 6 && (e.getArg! 4).isAppOfArity ``Pure.pure 4 &&
+        e.appArg!.isLambda then
+      let v := (e.getArg! 4).appArg!
+      if v.isAppOf ``Word256.mk then
+        let x := v.appFn!.appArg!
+        if x.isAppOf ``keccakOf || x.isAppOf ``keccakBytes then
+          let body ← withLocalDeclD `hash (mkConst ``Nat) fun h => do
+            let k := e.appArg!.bindingBody!.instantiate1 v
+            return (k.replace fun a => if a.isAppOf ``Word256.val && a.appArg! == v
+              then some h else none).abstract #[h]
+          return .visit {expr := .letE e.appArg!.bindingName! (mkConst ``Nat) x body true}
     if let some pr ← hashFold? e then
       return .done {expr := (← inferType pr).appArg!, proof? := some pr}
-    if e.isAppOfArity ``packedParts 3 then
-      let mut xs ← mkAppM ``Array.toList #[e.getArg! 0]
-      let cut ← mkAppM ``Prod.mk #[e.getArg! 1, e.appArg!]
+    if e.isAppOfArity ``packedParts 3 || e.isAppOfArity ``packedPartsOf 5 then
+      let typed := e.isAppOf ``packedPartsOf
+      let mut xs ← mkAppM ``Array.toList #[e.getArg! (if typed then 1 else 0)]
+      let cut ← mkAppM ``Prod.mk #[e.appFn!.appArg!, e.appArg!]
       let mut parts := #[]
       for _ in [:65] do
         xs ← withTransparency .all (whnf xs)
@@ -307,7 +374,10 @@ def lowerValue (rhs : Expr) (inline : NameSet) (links : Array Name := #[]) (shar
           let ty := mkApp2 (mkConst ``Prod [0,0]) (mkConst ``Nat) (← inferType cut)
           return .done {expr := ← mkListLit ty parts.toList}
         unless xs.isAppOfArity ``List.cons 3 do break
-        parts := parts.push (← mkAppM ``Prod.mk #[xs.getArg! 1,cut])
+        let mut word := xs.getArg! 1
+        if typed then
+          word := (mkApp (e.getArg! 2) word).headBeta
+        parts := parts.push (← mkAppM ``Prod.mk #[word,cut])
         xs := xs.appArg!
       throwError "packed hash expects a fixed buffer of up to 64 words: {xs}"
     -- The comparison can carry a reducible type alias or an elaborated
@@ -374,7 +444,7 @@ def lowerValue (rhs : Expr) (inline : NameSet) (links : Array Name := #[]) (shar
 
 def needsLower (env : Environment) (n : Name) : Bool :=
   [``Adder.U256, ``Adder.Bytes32, ``Adder.Word256, ``Adder.Address, ``Adder.Fp,
-   ``Adder.CallCtx, ``Bool.and, ``Bool.or, ``Bool.toNat, ``Option.some].contains n ||
-  (n != ``Option && variant env n)
+   ``Adder.Surface.View, ``Adder.CallCtx, ``Bool.and, ``Bool.or, ``Bool.toNat, ``Option.some].contains n ||
+  (`Adder.Surface).isPrefixOf n || (n != ``Option && variant env n)
 
 end Adder.Read

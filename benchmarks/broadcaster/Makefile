@@ -2,7 +2,7 @@
 export LEAN_NUM_THREADS := 2
 export CHECK_JOBS := 1
 export CARGO_BUILD_JOBS := 2
-ROOT := ../../..
+ROOT := ../..
 ADDER := $(ROOT)/target/release/adder
 UP := $(ROOT)/.context/tmp/broadcaster-upstream
 REV := 5963b463446797461491b3262172f91e4214c11c
@@ -27,10 +27,10 @@ build:
 	$(ADDER) build -j 2
 
 verify:
-	$(ADDER) verify -j 4
+	$(ADDER) verify -j 2
 
 audit:
-	$(ADDER) audit -j 4
+	$(ADDER) audit -j 2
 	python3 tamper.py
 
 vectors:

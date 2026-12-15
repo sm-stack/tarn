@@ -4100,7 +4100,9 @@ partial def keepsArrays (name : Name) : CoreM Bool := do
       while ty.isForall do
         if ty.bindingDomain!.isAppOf ``Prod then return (true, met)
         ty := ty.bindingBody!
-      if raises env info.value || info.type.getUsedConstants.any (fun t =>
+      -- Even a non-throwing View frame returns May. The scalar reader
+      -- only accepts pure word results from kept helpers.
+      if ty.isAppOf ``May || ty.isAppOf ``Except || raises env info.value || info.type.getUsedConstants.any (fun t =>
           recordType env t || t == ``Option || t == ``Bool) then return (true, met)
     if (info.value.find? fun x => (rangeFor? x).any fun (m, state, lo, hi, _, step) =>
         -- Keep long literal ranges symbolic, including the proof of one turn.
@@ -4746,7 +4748,7 @@ def uptoForm (name : Name) (less : Nat := 0) (limit : Nat := uptoMost) : Command
 def sourceEntry (name : Name) : MetaM Name := do
   let env ← getEnv
   let t := (← getConstInfo name).type
-  if t.getUsedConstants.any (recordType env) then return name ++ `asWords
+  if t.getForallBody.isAppOf ``Surface.View || t.getUsedConstants.any (recordType env) then return name ++ `asWords
   if ← forallTelescope t fun xs r => do
       for x in xs do
         let a ← whnf (← inferType x)
@@ -4828,6 +4830,9 @@ private def wordEntry (name : Name) : TermElabM Expr :=
       unless t.isConstOf ``Call || t.isConstOf ``CallCtx do offset := offset + 32 * (← staticWords t)
       app := mkApp app arg
       ty := ty.bindingBody!.instantiate1 arg
+    if ty.isAppOf ``Surface.View then
+      app := mkApp app cd
+      ty ← inferType app
     let t ← whnf ty
     let may := t.isAppOfArity ``Except 2
     let result ← if may then whnf t.appArg! else pure t
@@ -4858,9 +4863,13 @@ def lowerEntry (source : Name) : CommandElabM (Option Name) := do
   let env ← getEnv
   let all ← liftCoreM <| reached source
   let mut inline : NameSet := {}
+  let isView (t : Expr) := t.getForallBody.isAppOf ``Surface.View
   for n in all.reverse do
     let some (.defnInfo info) := env.find? n | continue
     let used := info.value.getUsedConstants
+    if isView info.type then
+      inline := inline.insert n
+      continue
     -- An explicit frame encodes Option.some during argument/return
     -- flattening. Leave other normalization triggers intact.
     let taggedFrame := plainFn.hasTag env n && adder.scalarFrames.get (← getOptions) &&
@@ -4869,12 +4878,25 @@ def lowerEntry (source : Name) : CommandElabM (Option Name) := do
     if (used.contains ``ForIn.forIn && !info.type.getUsedConstants.contains ``CallCtx) || (← getMatcherInfo? n).isSome then continue
     if used.any fun c => inline.contains c || (needsLower env c && !(taggedFrame && c == ``Option.some)) then
       inline := inline.insert n
+  -- A shared dependency can be visited before a second caller in the
+  -- traversal. Propagate normalization to those callers as well.
+  let mut changed := true
+  while changed do
+    changed := false
+    for n in all.reverse do
+      if inline.contains n then continue
+      let some (.defnInfo info) := env.find? n | continue
+      let used := info.value.getUsedConstants
+      if used.any inline.contains && !used.contains ``ForIn.forIn && (← getMatcherInfo? n).isNone then
+        inline := inline.insert n
+        changed := true
   unless inline.contains source do return none
   -- Specialize implicit contexts to the single runtime call before frame
   -- discovery. Prove each replacement once, in dependency order.
   let mut links : Array Name := #[]
   let mut pending := all.filter fun n => plainFn.hasTag env n &&
-    (env.find? n).any fun info => info.type.isForall && info.type.bindingDomain!.isConstOf ``CallCtx
+    (env.find? n).any fun info => isView info.type || (info.type.isForall &&
+      (info.type.bindingDomain!.isConstOf ``CallCtx || (info.type.bindingDomain!.isConstOf ``Call && inline.contains n)))
   if !pending.isEmpty then
     links := #[``selectNonzero]
   let mut reachedNames : NameMap (Array Name) := {}
@@ -4888,14 +4910,24 @@ def lowerEntry (source : Name) : CommandElabM (Option Name) := do
     let link := name ++ `same
     if !(← getEnv).contains name then
       let .defnInfo helper ← getConstInfo n | unreachable!
+      let ctx := helper.type.isForall && helper.type.bindingDomain!.isConstOf ``CallCtx
+      let view := isView helper.type
       let (value,proof) ← liftTermElabM do
-        withLocalDeclD `cd (mkConst ``Call) fun cd => do
-          let rhs ← mkLambdaFVars #[cd] (helper.value.beta #[mkApp (mkConst ``CallCtx.mk) cd])
-          lowerValue rhs inline links (!helper.type.getUsedConstants.contains ``May)
+        let rhs ← if view then
+            forallTelescope helper.type fun xs _ => withLocalDeclD `cd (mkConst ``Call) fun cd =>
+              mkLambdaFVars (xs.push cd) (helper.value.beta (xs.push cd))
+          else if ctx then
+            withLocalDeclD `cd (mkConst ``Call) fun cd =>
+              mkLambdaFVars #[cd] (helper.value.beta #[mkApp (mkConst ``CallCtx.mk) cd])
+          else pure helper.value
+        lowerValue rhs inline links (!view && !helper.type.getUsedConstants.contains ``May)
       let type ← liftTermElabM <| inferType value
       liftCoreM <| addDecl (.defnDecl {helper with name, type, value})
       elabCommand (← `(attribute [plain_fn] $(mkIdent (`_root_ ++ name))))
       let (type,pr) ← liftTermElabM do
+        unless ctx do
+          let type ← mkEq (mkConst n) (mkConst name)
+          return (type, ← mkEqSymm proof)
         withLocalDeclD `cd (mkConst ``Call) fun cd => do
           let lhs := mkApp (mkConst n) (mkApp (mkConst ``CallCtx.mk) cd)
           let type ← mkForallFVars #[cd] (← mkEq lhs (mkApp (mkConst name) cd))
@@ -4905,7 +4937,7 @@ def lowerEntry (source : Name) : CommandElabM (Option Name) := do
     links := links.push link
   let .defnInfo info ← getConstInfo source | return none
   let share := links.isEmpty && all.any fun n => (env.find? n).any fun
-    | .defnInfo d => d.type.getUsedConstants.contains ``CallCtx && d.value.getUsedConstants.contains ``ForIn.forIn
+    | .defnInfo d => (isView d.type || d.type.getUsedConstants.contains ``CallCtx) && d.value.getUsedConstants.contains ``ForIn.forIn
     | _ => false
   let (value,proof) ← liftTermElabM <| lowerValue info.value inline links share
   if value == info.value then return none
