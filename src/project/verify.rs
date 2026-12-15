@@ -163,7 +163,9 @@ impl Project {
         if rom.is_some() && (bundle.is_some() || !has("low")) {
             return Err("external ROM requires a single structured array program".into());
         }
-        let split = bundle.is_some() || segments >= threshold || len >= 4096;
+        // Keep the existing proof text and module schedule for ordinary projects.
+        let tree = bundle.is_none() && !has("low") && (segments > 200 || len > 8192);
+        let split = tree || bundle.is_some() || segments >= threshold || len >= 4096;
         let (generator, mode, files) = match (has("wit"), has("plan"), has("low")) {
             (true, false, false) => ("Adder.Gen", "artifact", "hex ir facts wit"),
             (false, true, false) => ("Adder.Gen", "structured", "hex ir facts plan"),
@@ -182,6 +184,8 @@ impl Project {
             .join(", ");
         let lib = if bundle.is_some() {
             "Adder.GenBundle"
+        } else if tree {
+            "Adder.GenTree"
         } else if has("low") || split {
             "Adder.GenArr"
         } else {
@@ -202,7 +206,9 @@ impl Project {
         };
         // Scalar generators emit the same header and declaration boundaries.
         // Share GenArr's splitter while retaining Gen's witness/rewrite handling.
-        let post = if split && !has("low") {
+        let post = if tree {
+            format!("  Adder.Kernel.Gen.writeTreeModules \"Artifact\" (← IO.FS.readFile \"Artifact.unsplit\") {limit}")
+        } else if split && !has("low") {
             format!("  Adder.Kernel.GenArr.writeModules \"Artifact\" (← IO.FS.readFile \"Artifact.unsplit\") {limit}")
         } else {
             String::new()
@@ -215,7 +221,7 @@ impl Project {
             .replace("@MODULE@", module)
             .replace("@ENTRY@", entry)
             .replace("@LIB@", lib)
-            .replace("@ROM@", &rom_arg)
+            .replace("@ROM@", if tree { " (tree := true)" } else { &rom_arg })
             .replace("@GEN@", generator)
             .replace("@MODE@", mode)
             .replace("@OUTPUT@", output)

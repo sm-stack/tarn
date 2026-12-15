@@ -335,7 +335,7 @@ memory a kernel writes (`memory.md`), which waits on the same.
 
 ## A loop the code leaves: built, 2026-12-09
 
-Stage 1c-3 of `stark-verifier.md`. The two shapes above were proposals
+Stage 1c-3 of `../archive/stark-verifier.md`. The two shapes above were proposals
 for the kernel language; this is neither. The kernel's loop takes every
 turn and keeps a word that says done (`reader.md`: `fore`), so its
 meaning is what it was, and the trusted files and `Check.lean` do not
@@ -472,7 +472,7 @@ the held-out artifacts 1.7 s and 1,758 MB (`rpow`), 2.1 s and 1,865 MB
 
 ## Control flow in a turn: probed and designed, 2026-12-09
 
-Stage 2 of `stark-verifier.md`'s order. Nothing of this section was
+Stage 2 of `../archive/stark-verifier.md`'s order. Nothing of this section was
 built when it was written; what was is recorded after it.
 
 ### Three probes
@@ -911,7 +911,7 @@ from the estimate was the layout, not the choice.
 ## The order toward the Tornado verifier, proposed 2026-12-09
 
 A proposal; nothing here is built. The lines are those of the tables
-above and of `stark-verifier.md`'s stages, estimates all; the second
+above and of `../archive/stark-verifier.md`'s stages, estimates all; the second
 figure doubles the first, as the estimates so far have asked.
 
 **Before each step, one thing measured by hand**, in a scratch copy,
@@ -921,7 +921,7 @@ with no rule and no proof, as row 1 of the plain `sphincs` was:
 |---|---|---|---|---|
 | a | `Prog.comp` writes `Kernel.Node`s, words only | one proof file of `tests/do` (`pow`) written by hand over `Kernel.lean`, without `upBody` and `outcome_src`: its build time and peak beside today's. The step changes no code, so what can go wrong is the check | 1,100 to 1,400 touched in `Expr.lean` and `Do.lean`, 60 to 100 in `Gen.lean`; 2,300 to 3,000 doubled | every artifact of a kernel read from a function is the same bytes (`make rerun` names none), `make check` passes within a tenth of its time before, and no generated file of such a kernel names `Bridge` |
 | b | A stop and a failure: the flag and `loop_stops` go | held-out `rpow`'s code with the flag taken out by hand: no slot of the state, no mask on a turn's outputs, the REVERT where the test is. Run beside the 7,447 built and Solady's 3,274 (`evmrun call`, `evmrun split`) | 900 lines of `Do.lean` go, 250 to 400 new; `KernelProps` 150 to 250; `Refine` 300 to 500 and 100 to 200 of Rust; `loop_leaves` 320 to about 200; a rule for a REVERT in a turn 150 to 250 with its mutant; 1,900 to 3,200 doubled | `tests/do`'s four loops that stop and held-out `rpow` are rebuilt with their theorems, none dearer on any path; every other artifact the same bytes; the mutant is refused; `rpow`'s figure is within a tenth of the hand measure |
-| c | Arrays: an array in a loop's state, with a count | `sortUnique` of `tests/meaning` as code written by hand, the array in memory in place, beside the baseline's `_sampleQueryPositions` (24,320 to 51,209): what the bound on an index costs where it is tested and where a fact removes the test | 900 to 1,400, 1,800 to 2,800 doubled (`stark-verifier.md`, stage 4); what an ordinary function writes an array with is added to `Plain.lean`, a change to what is trusted, of about 8 lines: **asked for and approved before the file is edited**. The array's place is designed as a region of memory with row 5 of `layout.md` in the same machine: calldata copied once (`CALLDATACOPY`) and the bytes of a hash fixed before a loop written once are regions the checker knows by the same facts, not a second mechanism beside the array's | the queries (sampled, sorted, duplicates dropped) and `batchInv` are built and proved and compared with the baseline's functions, losing rows beside winning ones; a kernel under `tests/` has an array in a loop's state; the new place in the checker has a mutant and two users |
+| c | Arrays: an array in a loop's state, with a count | `sortUnique` of `tests/meaning` as code written by hand, the array in memory in place, beside the baseline's `_sampleQueryPositions` (24,320 to 51,209): what the bound on an index costs where it is tested and where a fact removes the test | 900 to 1,400, 1,800 to 2,800 doubled (`../archive/stark-verifier.md`, stage 4); what an ordinary function writes an array with is added to `Plain.lean`, a change to what is trusted, of about 8 lines: **asked for and approved before the file is edited**. The array's place is designed as a region of memory with row 5 of `layout.md` in the same machine: calldata copied once (`CALLDATACOPY`) and the bytes of a hash fixed before a loop written once are regions the checker knows by the same facts, not a second mechanism beside the array's | the queries (sampled, sorted, duplicates dropped) and `batchInv` are built and proved and compared with the baseline's functions, losing rows beside winning ones; a kernel under `tests/` has an array in a loop's state; the new place in the checker has a mutant and two users |
 
 What each hand measure decides. Before a: if the proof file over
 `Kernel.lean` is slower to check than today's, the shape of the
@@ -1029,7 +1029,7 @@ trace's Merkle paths 278,780):
 
 1. An array through a call, and the Merkle paths: the smallest of
    the four, and the first piece whose baseline is a function as it
-   is (`stark-verifier.md`, stage 5).
+   is (`../archive/stark-verifier.md`, stage 5).
 2. The quotients: `computeMultiPointFriAnswers`, with a search that
    appends, and `indexToPointFast`. Two fifths of the call.
 3. FRI: `friLayer` with `rebuild`, `fold`, `evalLine`.
@@ -1720,7 +1720,7 @@ what the proof does not need to be right.
 
 | | What | Closes | Ends when |
 |---|---|---|---|
-| c-1 | `src/` alone, and a probe. The graph text and the kernel of words take array nodes; the optimizer lays out `sortUniqueKernel` (exported from `tests/meaning`, with a test of `n`) with a region for each array and every access `guarded`; no fact, no proof, `formal/` untouched. In scratch, `Check.lean` copied with `Place.region` and `cat`, and one `decide +kernel` of the sort's inner turn timed | the gas (does the optimizer reach the hand code) and the check's time (assumption 1 of `stark-verifier.md`: a stretch at a loop's cost, not a write's) | the code agrees with `SortOnly` on the calls above, within a tenth of `checked` by hand: 31,232 or less at 19 words, 68,312 at 31, 183 a shift; every artifact the same bytes; the scratch turn checks in the time of a turn of `tests/do` or the list of writes is designed again before c-2 |
+| c-1 | `src/` alone, and a probe. The graph text and the kernel of words take array nodes; the optimizer lays out `sortUniqueKernel` (exported from `tests/meaning`, with a test of `n`) with a region for each array and every access `guarded`; no fact, no proof, `formal/` untouched. In scratch, `Check.lean` copied with `Place.region` and `cat`, and one `decide +kernel` of the sort's inner turn timed | the gas (does the optimizer reach the hand code) and the check's time (assumption 1 of `../archive/stark-verifier.md`: a stretch at a loop's cost, not a write's) | the code agrees with `SortOnly` on the calls above, within a tenth of `checked` by hand: 31,232 or less at 19 words, 68,312 at 31, 183 a shift; every artifact the same bytes; the scratch turn checks in the time of a turn of `tests/do` or the list of writes is designed again before c-2 |
 | c-2 | The machine: `cnew`, `cidx`, `cguard`, `cat`, `cput`, `chash`, the three loop rules, `Refine`, `Gen`, the mutants. Guarded accesses only. `tests/array`: S, B and L, each a kernel of `Kernel.lean` written by hand, its theorem stated of that kernel (the test's `Statements.lean` says that `Kernel.lean` is read there) | the proof of an array round a loop, the hardest part and the one the rest stands on | the three are built and proved (`propext`, `Quot.sound`), their mutants refused, `make check` passes, every other artifact the same bytes; no line of a trusted file |
 | c-3 | Facts, and the accesses with no test; the reader takes Lean's `Array Nat` in a `for`'s state, so `Plain.lean`'s lines go in here, **if approved**; a loop until enough are drawn. Held out: the queries (drawn, sorted, duplicates dropped) and the two `batchInv`, with their theorems of the functions | the quarter the tests cost; the theorem's right-hand side a function | the queries within a tenth of `unchecked` by hand on the sort's stretch (21,546 at 19, 47,966 at 31) and compared with `sampleQ` whole, `batchInv` with the baseline's two, losing rows beside winning ones; `factsOk`'s mutants refused; `tests/array`'s three read from functions |
 | c-4 | Calldata copied once and a hash's fixed bytes: `ccopy`, the copy read as a loop, `memKept` wider | row 5 of `layout.md`, in the same machine | `examples/sphincs`' siblings and the held-out trace's paths use it, none dearer on any path; S's first loop is one CALLDATACOPY |
@@ -1731,7 +1731,7 @@ the loop's.
 
 Lines, estimated; the second figure doubles the first, and step b
 came to the doubled figure (2,608 added under `formal/` for 1,500
-to 2,500). The 900 to 1,400 of `stark-verifier.md`'s stage 4 was
+to 2,500). The 900 to 1,400 of `../archive/stark-verifier.md`'s stage 4 was
 counted before the reader and the facts were in it and is too low.
 
 | File | What | Lines | Doubled | In |

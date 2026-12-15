@@ -10,14 +10,14 @@ stateless satellites through `STATICCALL`. Clients need only Main's address.
 runs first. A layout up to 24,576 bytes stays eligible unless an explicit
 `max_module_bytes` or `max_proof_weight` excludes it. A split uses the smaller
 of 24,576 bytes and the configured cap for **each** runtime, including Main.
-The default `max_contracts = 8` includes Main. See the [c-7 search](multi-contract-c7.md)
+The default `max_contracts = 8` includes Main. See the [c-7 search](../archive/multi-contract-c7.md)
 for the inline and replication trials.
 The proof budget defaults to unlimited. `"never"` ignores the tuning limits
 and requires a deployable single runtime.
 
 ### Stage s-2 frame layout
 
-The [structured backend](../../src/codegen/structured.rs) emits the entry
+The [structured backend](../../src/codegen/structured/mod.rs) emits the entry
 and each lowered `FN` as an independent unit at PC zero. It knows their sizes
 before rebasing jumps or resolving calls. For an oversized project it keeps
 a relocatable object archive and a plan. The archive has no executable hex
@@ -25,7 +25,7 @@ file. Its offsets are host integers, so a frame can start beyond 65,535.
 The `monolithic_bytes` field reports the aggregate object size before adding
 stubs and dispatchers. It does not imply that this buffer was executable.
 
-The [planner](../../src/project/split.rs) uses one vertex per frame and a
+The [planner](../../src/project/split/mod.rs) uses one vertex per frame and a
 directed edge per call site. The byte estimate includes literal data, stubs,
 dispatch and return wrappers. Proof weight counts decoded body instructions,
 excluding data and generated glue. It predicts neither elapsed proof time

@@ -14,7 +14,7 @@ are historical measurements.
 
 | Target | Today | Limit |
 |---|---:|---:|
-| [leanSPHINCS at 164608f](lean-sphincs.md), `verify` on `key0_0` | 71,322 warm, 70,637 direct, 22,658 B (passed, full Runs proved) | ≤ 71,366 warm |
+| [leanSPHINCS at 164608f](../design/lean-sphincs.md), `verify` on `key0_0` | 71,322 warm, 70,637 direct, 22,658 B (passed, full Runs proved) | ≤ 71,366 warm |
 | `hash2` | 19,217 (passed) | ≤ 19,898 |
 | Held-out Merkle layer, gas per turn | 333.2 (passed) | ≤ 338 |
 | `Fr255TornadoVerifier.verify` (`p27_b12_q17`) | 926,389 gas, 21,172 B (passed, full Runs proved) | ≤ 1,076,939 |
@@ -24,7 +24,7 @@ are historical measurements.
 The first three have source proofs. The older plain `sphincs` below
 used a different scheme and bar. For `hash2`, see
 `adder lean out/hash2.graph artifacts hash2` and the `evmrun diff`
-on `hash2-canon.txt` and `hash2-edge.txt` in [layout.md](layout.md).
+on `hash2-canon.txt` and `hash2-edge.txt` in [layout.md](../design/layout.md).
 For Merkle, see `make -C .context/heldout/stwo/merkle turn`, the
 `layer` row on `mix.txt` in d-6b.
 
@@ -4176,7 +4176,7 @@ run accounted for all nine nonzero exits. The corrected checks passed.
 
 ## Nested range loops in bytecode (e-4b, 2026-12-12)
 
-The array reader in [e-4a](reader.md#pure-ranges-and-nested-turns-e-4a-2026-12-12)
+The array reader in [e-4a](../design/reader.md#pure-ranges-and-nested-turns-e-4a-2026-12-12)
 already gave each range its own body. A turn that contains another
 range now gets its own layout, as a branching turn does. The parent
 keeps its live stack under the child's state. The same entry, back
@@ -4297,7 +4297,7 @@ The first row gives column maxima over the first 20 runs.
 
 ## First 128-bit Reader comparison (e-5a, 2026-12-12)
 
-The [Reader changes](reader.md#early-returns-intervals-and-array-construction-e-5a-2026-12-12)
+The [Reader changes](../design/reader.md#early-returns-intervals-and-array-construction-e-5a-2026-12-12)
 are independent of the verifier. The following local comparison uses
 the v2 Fr255 and Goldilocks3 ports without editing them. From
 `.context/heldout/stark128/e5a`, under the watcher, run the same

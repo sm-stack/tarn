@@ -185,7 +185,7 @@ and measured follows it.
 - When it is taken. As the other ways are, by gas on the costlier
   path over `--runs` calls and 200 a byte. `no_way_dearer` compares
   paths by their tests (`Step`), since layouts can have different joins.
-  Returning paths have zero allowance. Since [c-5](codegen-c5.md),
+  Returning paths have zero allowance. Since [c-5](../archive/codegen-c5.md),
   a matching failure can cost up to 16 gas more per comparison if the
   maximum modeled return cost or code size strictly falls. This pays
   for checking two predicates before the first failure and landing on
@@ -1284,7 +1284,7 @@ function: written out, the verifier's reverts are dearer without this
 
 ### A side of a branch that holds no code
 
-[Stage c-5](codegen-c5.md) handles a single-use `ISZERO` immediately
+[Stage c-5](../archive/codegen-c5.md) handles a single-use `ISZERO` immediately
 before the branch when the entire fall-through is a jump to the join.
 Removing that `ISZERO` lets the other arm fall through, saving 14 gas
 on the empty side, 4 on the active side and 6 bytes. The original
@@ -1979,7 +1979,7 @@ All three, estimated: 10,000 from the chains (a and b) and 5,000 to
 in a level and constants pinned on the stack.
 
 **The held-out STARK verifier's hot loops, estimated** from the
-figures of `stark-verifier.md` (second fixture):
+figures of `../archive/stark-verifier.md` (second fixture):
 
 | | Now | By the three | What moves it |
 |---|---|---|---|
@@ -1988,7 +1988,7 @@ figures of `stark-verifier.md` (second fixture):
 | `hash2` | 36,000, of which 24,668 stores, loads and their addresses | next to nothing: its reads are at constant addresses already | the stack: 919 stores to 73 with 16 places, 18,000 to 20,000 |
 
 So the three are worth 40,000 to 50,000 there, and the jump and the
-stack come first: the order in `stark-verifier.md`.
+stack come first: the order in `../archive/stark-verifier.md`.
 
 **The source.** No transformation here rewrites a source. But
 `examples/sphincs` is already shaped for gas (`testing.md`, the open
@@ -2042,7 +2042,7 @@ in this stage.
 
 ## A value sent to memory while the stack is laid out: the design, 2026-12-09
 
-The first of the bar's rows. `stark-verifier.md` ("A wide state") has
+The first of the bar's rows. `../archive/stark-verifier.md` ("A wide state") has
 why `hash2` stores 919 values and what a layout written by a fixed
 rule costs (19,898 for 36,000). `tools/lay.pl` was that probe; its
 rule is written again here in `src/`, and the script is not called.
@@ -2326,7 +2326,7 @@ each under `/usr/bin/time -l`:
 |---|---|---|---|---|
 | `examples/starknet`'s `column` (a contract of functions, its code mostly wide constants) | 19,122 B | 1,914 lines, 46 `decide +kernel` | 37.9 s | 2.49 GB |
 | `hash2` as the optimizer now lays it out (a straight line, every byte an instruction or a short push) | 7,191 B | 2,588 lines | 46.7 s, one check 9.4 s | 3.36 GB |
-| `hash2` before, recorded in `stark-verifier.md` | 17,524 B | 2,915 lines | 27 s | |
+| `hash2` before, recorded in `../archive/stark-verifier.md` | 17,524 B | 2,915 lines | 27 s | |
 
 So a code of 20 kB is checked in under a minute and inside 4 GB, and
 the time follows the instructions and the stores followed, not the
@@ -2452,7 +2452,7 @@ with none; it is the way if a choice per call is ever worth it.
   16)`, `for (k < 14)`): read from a Lean function over
   `List.range 16`, they are written out today, always, and that is the
   evaluator's trouble and not its gain: 20,120 bindings, about
-  175,000 B (`stark-verifier.md`). What it needs is the other way, a
+  175,000 B (`../archive/stark-verifier.md`). What it needs is the other way, a
   loop kept as a loop over a state in memory, and then a cost model
   that writes out only where the bytes pay: at 200 gas a byte over
   500 calls a turn of 300 B written 16 times instead of once is 1,800
@@ -2461,7 +2461,7 @@ with none; it is the way if a choice per call is ever worth it.
   Nothing of this stage changes that; row 3 as designed would not
   have either.
 - **QM31 arithmetic called inside a loop's turn.** A call is about 30
-  gas (`stark-verifier.md`) beside 170 to 220 for a product: written
+  gas (`../archive/stark-verifier.md`) beside 170 to 220 for a product: written
   out, a product in a turn costs 14% to 18% less. In bytes a product
   is about 150 B a site: a turn with six products, 16 turns a call,
   saves 16 x 6 x 30 = 2,880 gas a call for 900 B, 360 gas a call:

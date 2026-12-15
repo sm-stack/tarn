@@ -479,7 +479,7 @@ constant first", has what was changed and checked).
 
 Built on 2026-12-09 (`Do.lean`, `Read.lean`; no trusted file changes:
 `May` and `Outcome.of` were added to `Plain.lean` before it). The reason
-is a verifier moved whole (`stark-verifier.md`, stage 1c-1): its source
+is a verifier moved whole (`../archive/stark-verifier.md`, stage 1c-1): its source
 raises with `throw`, assigns under `if`, and counts with Nat's `+`.
 
 - What is read: a function that returns `May (List Nat)`. `if c then
@@ -569,7 +569,7 @@ raises with `throw`, assigns under `if`, and counts with Nat's `+`.
 
 Built on 2026-12-09 (`Do.lean`, `For.lean`, `Read.lean`; no trusted
 file and no rule of the checker changes). Stage 1c-2 of
-`stark-verifier.md`: a loop of a set number of turns, no `break`, an
+`../archive/stark-verifier.md`: a loop of a set number of turns, no `break`, an
 `if` in its body.
 
 - What is read: in a function that returns `May`, `for i in [0:n] do`
@@ -642,7 +642,7 @@ file and no rule of the checker changes). Stage 1c-2 of
 ## A `for` a turn may leave: `break` and `throw`
 
 Built on 2026-12-09 (`Do.lean`, `Read.lean`; no trusted file changes).
-Stage 1c-3 of `stark-verifier.md`. What the checker and the optimizer
+Stage 1c-3 of `../archive/stark-verifier.md`. What the checker and the optimizer
 do with it is in `control-flow.md` (a loop the code leaves).
 
 - What is read: in a `for i in [0:n] do` of a function that returns
@@ -687,7 +687,7 @@ do with it is in `control-flow.md` (a loop the code leaves).
 and the gaps: `control-flow.md`, step c-3a, and "c-3a, completed" for
 what `f.link` must not make the kernel unfold. `Read.lean`'s header has
 the forms. A `throw` on a side of an `if` and in a turn of a `for`
-of such a function (d-4, 2026-12-11): `stark-verifier.md`, "The layer
+of such a function (d-4, 2026-12-11): `../archive/stark-verifier.md`, "The layer
 as written, built".
 
 ## Helper results and check-only array loops (e-1, 2026-12-12)

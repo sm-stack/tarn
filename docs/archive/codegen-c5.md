@@ -54,7 +54,7 @@ swaps sides.
 
 The six bytes removed at each of 57 sites in `pow` account for 342
 bytes. The paired entry check removes another nine. The older
-[empty-side experiment](layout.md#a-side-of-a-branch-that-holds-no-code)
+[empty-side experiment](../design/layout.md#a-side-of-a-branch-that-holds-no-code)
 needed to insert an inversion. Here the inversion is already available.
 
 ### 3. Delay an exclusive memory hash

@@ -18,7 +18,7 @@ Decisions already made; do not reopen them without being asked:
   is not involved.
 - Inlining into a Solidity contract through Yul `verbatim` is the opt-in
   form, for functions too small to pay for a call.
-- The STARK verifier results are in `docs/design/stark-verifier.md`.
+- The STARK verifier results are in `docs/archive/stark-verifier.md`.
   Keep the private verifier sources under `.context/heldout/stark128/`.
 - The EVM model is our own, in Lean core.
 - Control flow in the checker is segments between checker states, joined by

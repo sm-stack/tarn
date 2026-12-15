@@ -116,7 +116,7 @@ The SHA-256 of the 206,726-byte raw packet is
 The raw ABI costs 3,174,224 calldata gas for 206,852 bytes. Mode 3 costs
 2,835,220 for 181,636 bytes. Execution subtracts calldata and 21,000 gas
 from the transaction receipt. Both builds rejected all 16 raw and eight
-compressed mutations. [Recorded results](ziren-monolith/osaka-c6.json)
+compressed mutations. [Recorded results](../design/ziren-monolith/osaka-c6.json)
 include addresses, per-contract receipts, route counts and mutation names.
 
 | Metric | 4732c99 | c-6 | Change |

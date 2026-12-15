@@ -201,6 +201,32 @@ def trie {α : Type} (item : α → String) : Trie α → String
       | none => "none"
     s!"(.node {value} {trie item l} {trie item r})"
 
+-- A subtree is named only when keeping both children inline would
+-- exceed the budget. References cost no constructor applications.
+private def trieDef {α : Type} (split : Bool) (name ty : String) (item : α → String)
+    (t : Trie α) : String :=
+  let root := s!"noncomputable def {name} : Trie {ty} :=\n  "
+  if !split then root ++ trie item t ++ "\n\n" else
+  let (defs, _, body) := render t 1
+  defs ++ root ++ body ++ "\n\n"
+where
+  render : Trie α → Nat → String × Nat × String
+    | .nil, _ => ("", 0, ".nil")
+    | .node v l r, i =>
+      let (ld, ln, left) := render l (2*i)
+      let (rd, rn, right) := render r (2*i+1)
+      let value := (v.map fun a => s!"(some ({item a}))").getD "none"
+      if ln + rn < 512 then
+        (ld ++ rd, ln + rn + 1, s!"(.node {value} {left} {right})")
+      else
+        let child (j : Nat) (n : Nat) (body : String) :=
+          if n == 0 then ("", body) else
+          let ref := s!"{name}_sub{j}"
+          (s!"private noncomputable def {ref} : Trie {ty} :=\n  {body}\n", ref)
+        let (a,x) := child (2*i) ln left
+        let (b,y) := child (2*i+1) rn right
+        (ld ++ rd ++ a ++ b, 1, s!"(.node {value} {x} {y})")
+
 /-- The test of an access, if it has one. -/
 def test : Option Nat → String
   | none => "none"
@@ -1013,11 +1039,18 @@ def coveredText (name frame src low T : String) (n : Nat) : String := Id.run do
   let all := if all.isEmpty then "fun _ _ h => absurd h (Nat.not_lt_zero _)" else all
   return out ++ s!"theorem {name}_ok : Covered μ {frame} {src} {low} {T} 0 {n} :=\n  {all}\n\n"
 
+-- Bound the reduction needed for a single graph decision. In particular
+-- the source graph can be much larger than the lowered graph.
+private def graphProof (tree : Bool) (n : Nat) : String :=
+  if tree && n > 8192 then
+    s!"graphSplit _ _ _ {(n+1)/2} (by decide +kernel) (by decide +kernel) (by decide +kernel)"
+  else "by decide +kernel"
+
 /-- The text of the upper check: the source's context, the facts in pieces,
     and the pairing of outputs and of requirements; before them, each loop
     body with its own facts and the check of its next state. The generator
     first checks what the file will ask Lean to check. -/
-def upper (μ : Nat) (k : Src) (l : Lowered) (source : Names) : Except String String := do
+def upper (μ : Nat) (k : Src) (l : Lowered) (source : Names) (tree := false) : Except String String := do
   let c := l.low
   let n := l.facts.length
   let factT := ofList l.facts
@@ -1065,20 +1098,24 @@ def upper (μ : Nat) (k : Src) (l : Lowered) (source : Names) : Except String St
     out := out ++ s!"/-! {if cert.out.isSome then "Function" else "Loop"} body {b} of the kernel of words, and body {cert.src} of the source. -/\n\n"
     out := out ++ s!"noncomputable def srcBody{b} : List Node := {list (srcBody.nodes.map node)}\n\n"
     out := out ++ s!"noncomputable def srcNext{b} : List Nat := {list (srcBody.next.map toString)}\n\n"
-    out := out ++ s!"theorem srcAt{b} : bodyAt {source.bodies} {cert.src} = some ({bodyText s!"srcBody{b}" s!"srcNext{b}" srcBody}) := by decide +kernel\n\n"
-    out := out ++ s!"noncomputable def srcBodyT{b} : Trie Node :=\n  {trie node sc.graph}\n\n"
+    let eq := s!"srcAt{b} : bodyAt {source.bodies} {cert.src} = some ({bodyText s!"srcBody{b}" s!"srcNext{b}" srcBody})"
+    -- Compare long source lists by conversion, without constructing
+    -- a structural equality decision for every node.
+    out := out ++ if tree && srcBody.nodes.length > 512 then s!"kernel_rfl {eq}\n\n"
+      else s!"theorem {eq} := by decide +kernel\n\n"
+    out := out ++ trieDef tree s!"srcBodyT{b}" "Node" node sc.graph
     out := out ++ s!"abbrev srcB{b} : Ctx := ⟨srcBodyT{b}, {sc.nodes}, .nil, 0, [], []⟩\n\n"
-    out := out ++ s!"theorem srcB{b}_ok : CtxOk srcBody{b} srcB{b} := ⟨by decide +kernel, by decide⟩\n\n"
-    out := out ++ s!"noncomputable def lowBodyT{b} : Trie Node :=\n  {trie node lc.graph}\n\n"
+    out := out ++ s!"theorem srcB{b}_ok : CtxOk srcBody{b} srcB{b} := ⟨{graphProof tree sc.nodes}, by decide⟩\n\n"
+    out := out ++ trieDef tree s!"lowBodyT{b}" "Node" node lc.graph
     out := out ++ s!"abbrev lowB{b} : Ctx := ⟨lowBodyT{b}, {lc.nodes}, .nil, 0, [], []⟩\n\n"
-    out := out ++ s!"theorem lowB{b}_ok : CtxOk lowBody{b} lowB{b} := ⟨by decide +kernel, by decide⟩\n\n"
+    out := out ++ s!"theorem lowB{b}_ok : CtxOk lowBody{b} lowB{b} := ⟨{graphProof tree lc.nodes}, by decide⟩\n\n"
     if !nested then out := out ++ invDef b cert
     if namesBodies low.nodes then
       out := out ++ "/-- Its own bounds, and those of the bodies it may name. -/\n"
       out := out ++ s!"noncomputable abbrev frame{b} : Frame :=\n  ⟨inv{b}, invsSeen {cert.src} (frame.invs.take {b}), fnsSeen {cert.src} (fnsBelow {b} frame.fns)⟩\n\n"
     else
       out := out ++ s!"noncomputable abbrev frame{b} : Frame := ⟨inv{b}, [], []⟩\n\n"
-    out := out ++ s!"noncomputable def bfactT{b} : Trie Entry :=\n  {trie entry T}\n\n"
+    out := out ++ trieDef tree s!"bfactT{b}" "Entry" entry T
     out := out ++ coveredText s!"bfacts{b}_" s!"frame{b}" s!"srcB{b}" s!"lowB{b}" s!"bfactT{b}" m
     if cert.out.isSome then
       out := out ++ "/-- The results stand for the source's, within their bounds. -/\n"
@@ -1137,11 +1174,11 @@ def upper (μ : Nat) (k : Src) (l : Lowered) (source : Names) : Except String St
     out := out ++ "theorem loops (cd : Call) :\n"
     out := out ++ s!"    LoopsRel μ frame.invs frame.fns (loopsOf μ cd lowBodies) (loopsOf μ cd {source.bodies}) :=\n"
     out := out ++ s!"  loops_rel (rels{numbers.length} cd) rfl rfl (by decide +kernel)\n\n"
-  out := out ++ s!"noncomputable def srcT : Trie Node :=\n  {trie node l.src.graph}\n\n"
+  out := out ++ trieDef tree "srcT" "Node" node l.src.graph
   out := out ++ s!"abbrev src : Ctx := ⟨srcT, {l.src.nodes}, .nil, 0, [], []⟩\n\n"
-  out := out ++ s!"theorem src_ok : CtxOk {source.nodes} src := ⟨by decide +kernel, by decide⟩\n\n"
+  out := out ++ s!"theorem src_ok : CtxOk {source.nodes} src := ⟨{graphProof tree l.src.nodes}, by decide⟩\n\n"
   out := out ++ "/-- What each node of the kernel of words stands for in the source. -/\n"
-  out := out ++ s!"noncomputable def factT : Trie Entry :=\n  {trie entry factT}\n\n"
+  out := out ++ trieDef tree "factT" "Entry" entry factT
   out := out ++ coveredText "facts" "frame" "src" "ctx" "factT" n
   out := out ++ s!"theorem outs_ok : outsOk μ src factT {n} {source.term}.outs ctx.outs {list (l.outFacts.map toString)} = true := by\n"
   out := out ++ "  decide +kernel\n\n"
@@ -1157,7 +1194,7 @@ def Lowered.loops (l : Lowered) : String :=
 
 /-- The kernel of words as definitions: its nodes, its loop bodies and the
     trie of its nodes. -/
-def wordDefs (l : Lowered) : String :=
+def wordDefs (l : Lowered) (tree := false) : String :=
   "/-- The kernel of words the code was laid out from. -/\n" ++
   s!"noncomputable def lowNodes : List Node := [\n  {",\n  ".intercalate (l.nodes.map node)}]\n\n" ++
   "".intercalate ((l.bodies.zip (List.range l.bodies.length)).map fun (body, b) =>
@@ -1166,7 +1203,7 @@ def wordDefs (l : Lowered) : String :=
   (if l.bodies.isEmpty then "" else
     "/-- Its loop bodies. -/\n" ++
     s!"noncomputable def lowBodies : List Body := {list ((l.bodies.zip (List.range l.bodies.length)).map fun (body, b) => bodyText s!"lowBody{b}" s!"lowNext{b}" body)}\n\n") ++
-  s!"noncomputable def graphT : Trie Node :=\n  {trie node l.low.graph}\n\n"
+  trieDef tree "graphT" "Node" node l.low.graph
 
 /-- How many bytes of code one evaluation of the instruction table's check
     covers, at least. Lean's kernel keeps what it computes within one
@@ -1236,7 +1273,7 @@ def tableProof (code : List Nat) (stop : Nat) (table claim : String) (num : Stri
 
 /-- The definitions of the lower check through a kernel of words: the bytes,
     that kernel, the tries and the context. -/
-def lowerDefs (l : Lowered) (codeHex : String) : String :=
+def lowerDefs (l : Lowered) (codeHex : String) (tree := false) : String :=
   let c := l.low
   let codeText := String.ofList (codeHex.toList.filter Char.isAlphanum)
   s!"/-- Bytecode length in bytes. -/\nnoncomputable def codeLen : Nat := {c.code.length}\n\n" ++
@@ -1244,29 +1281,51 @@ def lowerDefs (l : Lowered) (codeHex : String) : String :=
   "/-- The deployed bytes. Irreducible so that only the kernel ever expands them. -/\n" ++
   "@[irreducible] noncomputable def code : List Nat := bytesOf codeLen codeNat\n\n" ++
   "/-! The lower check: the code computes the kernel of words. -/\n\n" ++
-  wordDefs l ++
-  s!"noncomputable def tableT : Trie (Instr × Nat) :=\n  {trie (fun (i, len) => s!"{instr i}, {len}") c.table}\n\n" ++
+  wordDefs l tree ++
+  trieDef tree "tableT" "(Instr × Nat)" (fun (i, len) => s!"{instr i}, {len}") c.table ++
   s!"abbrev ctx : Ctx := ⟨graphT, {c.nodes}, tableT, {c.stop}, code, {list (c.outs.map toString)}⟩\n\n" ++
-  "theorem graph_ok : graphOk lowNodes ctx.graph ctx.nodes = true := by decide +kernel\n\n" ++
+  s!"theorem graph_ok : graphOk lowNodes ctx.graph ctx.nodes = true := {graphProof tree c.nodes}\n\n" ++
   tableProof c.code c.stop "tableT" "tableOk ctx.table ctx.stop ctx.code 0 0" ++
   "theorem code_ok : ctx.code = code := rfl\n\n" ++
   "theorem ctx_ok : CtxOk lowNodes ctx := ⟨graph_ok, table_ok⟩\n\n"
 
+-- Each proof transports a continuation at its exit to one at its
+-- entry. Splitting the array in half bounds the depth of composition.
+private structure Summary where
+  name : String
+  start : String
+  stop : String
+  deriving Inhabited
+
+private partial def joinTree (params args : String) (parts : Array Summary) :
+    String × Summary :=
+  if parts.size ≤ 1 then ("", parts[0]!) else
+  let mid := parts.size / 2
+  let (a,x) := joinTree params args (parts.extract 0 mid)
+  let (b,y) := joinTree params args (parts.extract mid parts.size)
+  let name := s!"combine_{parts[0]!.name}_{parts.size}"
+  let proof := s!"theorem {name} {params} (k : {y.stop}) : {x.start} :=\n" ++
+    s!"  {x.name} {args} ({y.name} {args} k)\n\n"
+  (a ++ b ++ proof, ⟨name, x.start, y.stop⟩)
+
 /-- The artifact file of a kernel in a straight line, through its kernel of
     words: the code returns that kernel's outputs, and those are the source's. -/
-def artifact (μ : Nat) (k : Src) (t : Target) (codeHex irText factsText : String) (witness : List Nat) :
+def artifact (μ : Nat) (k : Src) (t : Target) (codeHex irText factsText : String) (witness : List Nat)
+    (tree := false) :
     Except String String := do
   let code := fromHex codeHex
   let l ← lowered μ k code irText factsText
   let c := l.low
   let segs ← segments μ c 400 witness
   let source := k.names t.kernel
-  let above ← upper μ k l source
-  let mut out := header t ["Adder.Refine"] ++ modulusDefs μ source.term ++ lowerDefs l codeHex
+  let above ← upper μ k l source tree
+  let mut out := header t ["Adder.Refine"] ++ modulusDefs μ source.term ++ lowerDefs l codeHex tree
   let mut defs := ""
   let mut proofs := ""
   let mut chain := ""
   let mut close := ""
+  let mut parts := #[]
+  let point (i : Nat) := s!"∀ (m : Machine), StateOk μ cd noLoops noEnv lowNodes s{i} m → Reaches cd ctx.code m out"
   let mut i := 0
   for seg in segs do
     defs := defs ++ s!"noncomputable def s{i} : CState := {state seg.start}\n\n"
@@ -1274,12 +1333,22 @@ def artifact (μ : Nat) (k : Src) (t : Target) (codeHex irText factsText : Strin
     match seg.stop with
     | some _ =>
       proofs := proofs ++ s!"theorem seg{i} : segOk μ ctx {seg.steps} s{i} s{i + 1} w{i} = true := by decide +kernel\n\n"
-      chain := chain ++ s!"  seg_sound ctx_ok seg{i} h{i} fun _ h{i + 1} =>\n"
+      if tree then
+        let part : Summary := ⟨s!"transport{i}", point i, point (i+1)⟩
+        proofs := proofs ++ s!"theorem {part.name} (cd : Call) (out : Outcome) (k : {part.stop}) : {part.start} :=\n" ++
+          s!"  fun _ h => seg_sound ctx_ok seg{i} h k\n\n"
+        parts := parts.push part
+      else chain := chain ++ s!"  seg_sound ctx_ok seg{i} h{i} fun _ h{i + 1} =>\n"
     | none =>
       proofs := proofs ++ s!"theorem seg{i} : lastOk μ ctx {seg.steps} s{i} w{i} = true := by decide +kernel\n\n"
       close := s!"  last_sound ctx_ok seg{i} h{i}\n"
     i := i + 1
   out := out ++ defs ++ proofs
+  if !parts.isEmpty then
+    let (joins, root) := joinTree "(cd : Call) (out : Outcome)" "cd out" parts
+    out := out ++ joins
+    chain := s!"  {root.name} cd _ (fun _ h{i-1} =>\n  "
+    close := close.trimAsciiEnd.toString ++ ") _ h0\n"
   out := out ++ "/-- The code returns the outputs of the kernel of words. -/\n"
   out := out ++ "theorem run (cd : Call) :\n"
   out := out ++ "    Returns cd ctx.code (ctx.outs.map (den μ cd noLoops noEnv lowNodes)) :=\n"
@@ -1913,8 +1982,26 @@ partial def parseFns (μ : Nat) : List String → Except String (List FnPlan)
       return ⟨head.getD 0 0, head.getD 1 0, head.getD 2 0, head.getD 3 0, at_, plan⟩ :: (← parseFns μ after)
     else .error s!"not the start of a function's plan: {line}"
 
+/-- What a path knows: the branch it took on a node, under a name. -/
+structure Fact where
+  name : String
+  node : Nat
+  nz : Bool
+  /-- Of a loop the kernel asks about, by the node that names it: that it
+      did not fail; or, with `under`, that node `node` is zero or it did
+      not. `nz` is then false. -/
+  ran : Option Nat := none
+  under : Bool := false
+
+structure Resume where
+  plan : Plan
+  state : CState
+  name : String
+  facts : List Fact
+
 /-- What the generator has written so far. -/
 structure Written where
+  resume : Option Resume := none
   images : List Nat := []
   links : List String := []
   next : Nat := 0
@@ -1997,17 +2084,6 @@ def addCheck (name claim : String) : GenM Unit :=
 /-- The slot both sides of a branch hold: the same tag, or the `ite` node. -/
 def joinTag (ite : Nat) (a b : Tag) : Tag :=
   if a = b then a else .is ite
-
-/-- What a path knows: the branch it took on a node, under a name. -/
-structure Fact where
-  name : String
-  node : Nat
-  nz : Bool
-  /-- Of a loop the kernel asks about, by the node that names it: that it
-      did not fail; or, with `under`, that node `node` is zero or it did
-      not. `nz` is then false. -/
-  ran : Option Nat := none
-  under : Bool := false
 
 /-- A proof that node `c` is zero or the loop of node `x` did not fail,
     from the facts of a path. -/
@@ -2095,6 +2171,10 @@ def ReturnMode.check : ReturnMode → Nat → Ctx → CState → Bool
 
 /-- How the states are read and what is to be reached, as Lean text. -/
 structure Reading where
+  tree : Bool := false
+  budget : Nat := 0
+  -- Bound width too. Every branch emits fresh states and witnesses.
+  cutoff : Nat := 0
   mode : ReturnMode := .fixed
   /-- The loops, parameters and nodes the states are about. -/
   sem : String
@@ -2519,12 +2599,71 @@ partial def readAs (μ : Nat) (c : Ctx) (facts : List Fact) (top : Tag) (target 
     | none => none
   | _ => none
 
+private def factArgs (fs : List Fact) := String.join (fs.map fun f => " " ++ f.name)
+
+-- Abstract the facts as well as the machine. A prefix can discharge
+-- guards, so the next continuation can require more than the first.
+private def Reading.point (r : Reading) (fs : List Fact) (state : String) : String :=
+  let binders := String.join (fs.map fun f => r.binder { f with name := "_" } ++ " ")
+  let goal := if r.back.isSome then "Q m" else s!"Reaches cd ctx.code m {r.goal}"
+  s!"∀ {binders}(m : Machine), StateOk μ cd {r.sem} {state} m → {goal}"
+
+private def Reading.params (r : Reading) : String × String :=
+  match r.region with
+  | none => ("(cd : Call)", "cd")
+  | some region =>
+    let held := match r.span with
+      | some p => s!"(spanAt (wcallEnv (args ++ [ρ, δ])) {p} ++ {region})"
+      | none => region
+    (s!"(cd : Call) (args : List Nat) (ρ δ : Nat) \{Q : Machine → Prop} (hQ : BackIn cd ctx.code {held} Q)",
+     "cd args ρ δ hQ")
+
+private abbrev Join := List Fact → CState → String → String → GenM String
+
+mutual
+
+-- Follow a spine in bounded slices. A branch arm starts its own spine.
+-- Its final callback belongs to the enclosing branch, so it remains in
+-- that scope, as do the return address and final return of a function.
+private partial def followTree (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
+    (atJoin : Join) (plan : Plan) (s : CState) (name h : String) : GenM String := do
+  unless r.tree do return ← follow μ c r facts atJoin plan s name h
+  let (params, args) := r.params
+  let mut parts := #[]
+  let mut current : Resume := ⟨plan, s, name, facts⟩
+  let mut tail := ""
+  repeat
+    let here := current
+    let first := parts.isEmpty
+    let start := if first then h else "atStart"
+    let save ← fresh
+    let body ← follow μ c { r with budget := 16, cutoff := save + 72 } here.facts atJoin here.plan here.state here.name start
+    let some next := (← get).resume | do
+      if first then return body
+      tail := s!"(fun{factArgs here.facts} _ atStart => {body})"
+      break
+    modify fun w => { w with resume := none }
+    let part : Summary := ⟨s!"transport{save}", r.point here.facts here.name, r.point next.facts next.name⟩
+    let text := s!"theorem {part.name} {params} (k : {part.stop}) : {part.start} :=\n" ++
+      s!"  fun{factArgs here.facts} _ {start} => {body}\n\n"
+    modify fun w => { w with checks := w.checks ++ text }
+    parts := parts.push part
+    current := next
+  let (joins, root) := joinTree params args parts
+  modify fun w => { w with checks := w.checks ++ joins }
+  return s!"({root.name} {args} {tail}{factArgs facts} _ {h})"
+
 /-- A term proving the goal from `h`, a proof that state `name` (which is `s`)
     describes the machine. `facts` are the branch outcomes known on this path,
     as binder names and types; `atJoin` finishes a side of a branch, given
     the facts of the side. -/
 partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
-    (atJoin : List Fact → CState → String → String → GenM String) : Plan → CState → String → String → GenM String
+    (atJoin : Join) (plan : Plan) (state : CState) (start proof : String) : GenM String := do
+  if r.tree && (r.budget == 0 || (← get).next ≥ r.cutoff) then
+    modify fun w => { w with resume := some ⟨plan, state, start, facts⟩ }
+    return s!"(k{factArgs facts} _ {proof})"
+  let r := if r.tree then { r with budget := r.budget - 1 } else r
+  match plan, state, start, proof with
   -- In a turn that may leave, what a side knows is what its path knows.
   | .join, s, name, h =>
     match r.leave with
@@ -2758,7 +2897,7 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
       let wroteBefore := (← get).wrote.length
       addDef s!"noncomputable def nodes{i} : List Node := {list (body.nodes.map node)}"
       addDef s!"noncomputable def next{i} : List Nat := {list (body.next.map toString)}"
-      addDef s!"noncomputable def bodyT{i} : Trie Node :=\n  {trie node cb.graph}"
+      addDef (trieDef r.tree s!"bodyT{i}" "Node" node cb.graph).trimAsciiEnd.toString
       addDef s!"abbrev inside{i} : Ctx := ⟨bodyT{i}, {cb.nodes}, ctx.table, ctx.stop, ctx.code, []⟩"
       let (nameP, nameH, nameT, nameE, nameN) :=
         (← addState top, ← addState atHead, ← addState taken, ← addState exit, ← addState afterTop)
@@ -2771,7 +2910,7 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
         | none => "none"
       modify fun w => { w with checks := w.checks ++
         s!"theorem bodies{i} : bodyAt {r.bodies} {b} = some ({bodyTerm}) := by decide +kernel\n\n" ++
-        s!"theorem inside{i}_ok : CtxOk nodes{i} inside{i} := ⟨by decide +kernel, table_ok⟩\n\n" ++
+        s!"theorem inside{i}_ok : CtxOk nodes{i} inside{i} := ⟨{graphProof r.tree cb.nodes}, table_ok⟩\n\n" ++
         (if ends then
           s!"theorem loop{i} (cd : Call) (r : Nat) (σ : St) :\n" ++
           s!"    {r.loops}.turned {b} r σ = turns μ cd ({below}) ({bodyTerm}) r σ :=\n" ++
@@ -2815,7 +2954,7 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
           | .fail n bad => throw s!"the checker refuses step {n} of a loop body, at code offset {bad.pc}"
         | plan =>
           let inner : Reading := { r with
-            sem := s!"({below}) (wloopEnv {size} σ (r + 1)) nodes{i}", kernel := ⟨body.nodes, body.next, r.kernel.bodies, [], μ⟩,
+            tree := false, sem := s!"({below}) (wloopEnv {size} σ (r + 1)) nodes{i}", kernel := ⟨body.nodes, body.next, r.kernel.bodies, [], μ⟩,
             ctx := s!"inside{i}", back := some q, below := some b, kont := kB, leave := leaving, asks := [] }
           let term ← follow μ cb inner [] (fun _ _ _ _ => throw "JOIN in a turn of a loop") plan start nameS hS
           match (← get).ends with
@@ -3099,14 +3238,14 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
       addCheck s!"seg{i}" s!"segOk μ ctx {n} {name} {nameA} {← addWitness wit}"
       addDef s!"noncomputable def nodes{i} : List Node := {list (body.nodes.map node)}"
       addDef s!"noncomputable def next{i} : List Nat := {list (body.next.map toString)}"
-      addDef s!"noncomputable def bodyT{i} : Trie Node :=\n  {trie node cb.graph}"
+      addDef (trieDef r.tree s!"bodyT{i}" "Node" node cb.graph).trimAsciiEnd.toString
       addDef s!"abbrev inside{i} : Ctx := ⟨bodyT{i}, {cb.nodes}, ctx.table, ctx.stop, ctx.code, []⟩"
       let (nameH, nameT, nameE, nameB, nameN) :=
         (← addState atHead, ← addState taken, ← addState exit, ← addState back, ← addState after)
       let initText := list (init.map toString)
       modify fun w => { w with checks := w.checks ++
         s!"theorem bodies{i} : bodyAt {r.bodies} {b} = some (.plain nodes{i} next{i}) := by decide +kernel\n\n" ++
-        s!"theorem inside{i}_ok : CtxOk nodes{i} inside{i} := ⟨by decide +kernel, table_ok⟩\n\n" ++
+        s!"theorem inside{i}_ok : CtxOk nodes{i} inside{i} := ⟨{graphProof r.tree cb.nodes}, table_ok⟩\n\n" ++
         s!"theorem loop{i} (cd : Call) (r : Nat) (σ : List Nat) :\n" ++
         s!"    loopsOf μ cd {r.bodies} {b} r σ = wturns μ cd (loopsBelow μ cd {r.bodies} {b}) nodes{i} next{i} {size} r σ :=\n" ++
         s!"  loopsOf_at μ cd bodies{i} r σ\n\n" }
@@ -3184,7 +3323,7 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
             | some p => held := held ++ s!" {p}"
             | none => throw s!"a side of the branch on node {cond} neither runs the loop of node {x} nor finds node {u} zero"
         -- In a function the join is a step of the same proof, with what the function was given in reach.
-        let join := if r.back.isSome then s!"join{i}" else s!"join{i} cd {known}{held}"
+        let join := if r.back.isSome then s!"join{i}" else if r.tree then s!"join{i}{held}" else s!"join{i} cd {known}{held}"
         return s!"({join} _ (choose_sound {r.ctx}_ok c{i} choose{i}{if nz then "t" else "f"} {hEnd}))"
       let fact (nz : Bool) : Fact := ⟨s!"c{i}", cond, nz, none, false⟩
       -- In a turn that may leave, a side's path knows how the test came out.
@@ -3193,9 +3332,9 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
         | none => r
       let before := (← get).joins.length
       let (givenT, haveT) ← r.given μ c (facts ++ [fact true]) s!"{i}t"
-      let termT ← follow μ c (inSide true) (facts ++ [fact true] ++ givenT) (side true) taken sT nameT s!"h{i}"
+      let termT ← followTree μ c (inSide true) (facts ++ [fact true] ++ givenT) (side true) taken sT nameT s!"h{i}"
       let (givenE, haveE) ← r.given μ c (facts ++ [fact false]) s!"{i}f"
-      let termE ← follow μ c (inSide false) (facts ++ [fact false] ++ givenE) (side false) other sE nameE s!"h{i}"
+      let termE ← followTree μ c (inSide false) (facts ++ [fact false] ++ givenE) (side false) other sE nameE s!"h{i}"
       let (nameEendE, endE, nameEndT, endT) ← match (← get).ends with
         | (ne, e) :: (nt, t) :: older => do
           modify fun w => { w with ends := older }
@@ -3231,7 +3370,7 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
       let gained := gained ++ ran.zipIdx.map fun ((x, under), k) => ⟨s!"a{i}r{k}", under.getD 0, false, some x, under.isSome⟩
       -- In a turn that may leave, as what its path knows from there.
       let outer := r
-      let binders : String := if r.leave.isSome then "".intercalate (gained.map fun (f : Fact) => outer.binder f ++ " ") else ""
+      let binders : String := if r.leave.isSome || r.tree then "".intercalate (gained.map fun (f : Fact) => outer.binder f ++ " ") else ""
       let r : Reading := match r.leave with
         | some lv => { outer with leave := some { lv with known := lv.known ++ gained.map fun (f : Fact) => (f.node, true, f.name) } }
         | none => outer
@@ -3244,6 +3383,9 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
         let wr ← inRegionCheck r i s sT name nameT
         return s!"(have join{i} := fun {binders}(m : Machine) (h : StateOk μ cd {r.sem} {nameJ} m) =>\n    {restTerm}\n" ++
           s!"  {if r.region.isNone then "forkVal_to" else if r.span.isSome then "forkVal_at" else "forkVal_in"} {r.ctx}_ok {q} fork{i}{wr} {h}\n  (fun c{i} _ h{i} => {haveT}{termT})\n  (fun c{i} _ h{i} => {haveE}{termE}))"
+      if r.tree then
+        return s!"(have join{i} := fun {binders}(m : Machine) (h : StateOk μ cd {r.sem} {nameJ} m) =>\n    {restTerm}\n" ++
+          s!"  {rule}_sound ctx_ok fork{i} {h}\n  (fun c{i} _ h{i} => {haveT}{termT})\n  (fun c{i} _ h{i} => {haveE}{termE}))"
       let binders := "".intercalate (facts.map fun f => " " ++ r.binder f)
       -- After what follows the join, which it uses, and before the joins
       -- inside its sides, which use it.
@@ -3299,7 +3441,7 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
       -- time from its own outwards, and going on from the join.
       let side (j : Nat) : List Fact → CState → String → String → GenM String := fun _ e nameEnd hEnd => do
         modify fun w => { w with ends := (nameEnd, e) :: w.ends }
-        let join := if r.back.isSome then s!"join{i}" else s!"join{i} cd {known}"
+        let join := if r.back.isSome || r.tree then s!"join{i}" else s!"join{i} cd {known}"
         let top := if j < depth then j else depth - 1
         let own := if j < depth then s!"(choose_sound {r.ctx}_ok c{i}x{j} choose{i}t{j} {hEnd})"
           else s!"(choose_sound {r.ctx}_ok c{i}x{depth - 1} choose{i}d {hEnd})"
@@ -3313,7 +3455,7 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
           | throw s!"no value of node {sel} leads to side {j} of the jump at code offset {atJump.pc}"
         let own : List Fact := (List.range (min (j + 1) depth)).map fun k =>
           ⟨s!"c{i}x{k}", (links[k]?.map (·.2.1)).getD 0, k == j, none, false⟩
-        terms := terms.push (← follow μ c r (facts ++ own) (side j) plan (states.getD v atJump) (names.getD v "") s!"h{i}")
+        terms := terms.push (← followTree μ c r (facts ++ own) (side j) plan (states.getD v atJump) (names.getD v "") s!"h{i}")
       let ends ← do
         let all := (← get).ends
         if all.length < sides.length then throw "a side of a jump by a node does not reach the join"
@@ -3364,6 +3506,9 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
         let rule := if r.region.isNone then "ways_to" else if r.span.isSome then "ways_at" else "ways_in"
         return s!"(have join{i} := fun (m : Machine) (h : StateOk μ cd {r.sem} {nameJ} m) =>\n    {restTerm}\n" ++
           s!"  {rule} {r.ctx}_ok {q} ways{i}{wr} {h}\n  {ways})"
+      if r.tree then
+        return s!"(have join{i} := fun (m : Machine) (h : StateOk μ cd {r.sem} {nameJ} m) =>\n    {restTerm}\n" ++
+          s!"  ways_sound ctx_ok ways{i} {h}\n  {ways})"
       let binders := "".intercalate (facts.map fun f => " " ++ r.binder f)
       let text := s!"theorem join{i} (cd : Call){binders} (m : Machine)\n" ++
         s!"    (h : StateOk μ cd {r.sem} {nameJ} m) : Reaches cd ctx.code m {r.goal} :=\n  {restTerm}\n\n"
@@ -3373,6 +3518,8 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
       return s!"(ways_sound ctx_ok ways{i} {h}\n  {ways})"
     | .done n => throw s!"the code returns {n} steps into a piece that should jump by a node"
     | .fail n bad => throw s!"the checker refuses step {n} before a jump by a node, at code offset {bad.pc}"
+
+end
 
 /-- The check of one function of the kernel: its body's context, the states
     from its entry to its return, and what its code does, as a statement of
@@ -3393,7 +3540,7 @@ def functionText (μ : Nat) (bodies : List Body) (c : Ctx) (main : Reading) (fn 
   let (lo, hi) := fn.bounds
   let before : Written ← get
   modify fun w => { w with defs := "", checks := "", wrote := [], exit := none, lastMem := none }
-  let term ← follow μ cf reading [] (fun _ _ _ _ => throw "JOIN in a function") fn.plan start s!"enter{f}" "h"
+  let term ← followTree μ cf reading [] (fun _ _ _ _ => throw "JOIN in a function") fn.plan start s!"enter{f}" "h"
   let written : Written ← get
   let some (exitName, exit) := written.exit | throw s!"function {f} comes to no JUMP back"
   -- What the function may write: where the writes of its pieces lie, those
@@ -3411,9 +3558,9 @@ def functionText (μ : Nat) (bodies : List Body) (c : Ctx) (main : Reading) (fn 
   let regionOnly := if fn.at_.isSome then "" else
     s!"  have hQ : BackIn cd ctx.code region{f} _ := hQ\n"
   return s!"/-! Function {f}: body {f} of the kernel of words, entered at code offset {fn.entry}. -/\n\n" ++
-    s!"noncomputable def fnT{f} : Trie Node :=\n  {trie node cf.graph}\n\n" ++
+    trieDef main.tree s!"fnT{f}" "Node" node cf.graph ++
     s!"abbrev fn{f} : Ctx := ⟨fnT{f}, {cf.nodes}, ctx.table, ctx.stop, ctx.code, []⟩\n\n" ++
-    s!"theorem fn{f}_ok : CtxOk lowBody{f} fn{f} := ⟨by decide +kernel, table_ok⟩\n\n" ++
+    s!"theorem fn{f}_ok : CtxOk lowBody{f} fn{f} := ⟨{graphProof main.tree cf.nodes}, table_ok⟩\n\n" ++
     s!"theorem fnAt{f} : bodyAt lowBodies {f} = some (.plain lowBody{f} lowNext{f}) := rfl\n\n" ++
     s!"noncomputable def enter{f} : CState := {state start}\n\n" ++
     "/-- The stretches of memory the function may write, each an offset and a\n" ++
@@ -3462,7 +3609,7 @@ def stubPCs (pc : Nat) : String :=
     the source. -/
 def structured (μ : Nat) (k : Src) (t : Target) (codeHex irText factsText plan : String)
     (stated : Option String := none) (witness : String := "")
-    (links : List (Nat × Region × String) := []) (pins : String := "") : Except String String := do
+    (links : List (Nat × Region × String) := []) (pins : String := "") (tree := false) : Except String String := do
   let original := if k.read then t.kernel else s!"(up (compile {t.kernel}))"
   let rw? ← readRewrite k.full original parseNode node witness
   let k := (rw?.map fun w => Src.ofRead w.kernel).getD k
@@ -3481,7 +3628,7 @@ def structured (μ : Nat) (k : Src) (t : Target) (codeHex irText factsText plan 
   let dynamic := mode.dynamic
   if dynamic && (!k.read || stated.isSome) then throw "dynamic return needs a project entry"
   let t := if dynamic then { t with imports := "Adder.DynamicReturn" :: t.imports } else t
-  let reading : Reading := { mode, sem := low, goal := returnGoal mode goal, kernel := ⟨l.nodes, l.outs, l.bodies, l.reqs, μ⟩, bodies := "lowBodies", fns := fns, asks := l.asks }
+  let reading : Reading := { tree, mode, sem := low, goal := returnGoal mode goal, kernel := ⟨l.nodes, l.outs, l.bodies, l.reqs, μ⟩, bodies := "lowBodies", fns := fns, asks := l.asks }
   let noJoin : List Fact → CState → String → String → GenM String := fun _ _ _ _ => throw "JOIN outside a branch"
   -- Each function first, in the order of their numbers: one that calls
   -- another comes after it. Then the kernel's own code.
@@ -3495,9 +3642,9 @@ def structured (μ : Nat) (k : Src) (t : Target) (codeHex irText factsText plan 
       | some (region, text) =>
         modify fun w => { w with regions := (fn.number, region, []) :: w.regions }
         sections := sections ++ text
-    return (sections, ← follow μ l.low reading [] noJoin parsed ⟨0, [], []⟩ "s" "h")
+    return (sections, ← followTree μ l.low reading [] noJoin parsed ⟨0, [], []⟩ "s" "h")
   let ((sections, term), written) ← job.whole
-  let above ← upper μ k l source
+  let above ← upper μ k l source tree
   -- The rules for a call and for what a loop does not see are in `Call.lean`:
   -- a file that uses neither imports what it did before there were any.
   let proof := written.checks ++ term ++ String.join written.joins
@@ -3505,7 +3652,7 @@ def structured (μ : Nat) (k : Src) (t : Target) (codeHex irText factsText plan 
   -- The rule for memory put aside over a loop is a module of its own.
   let aside := if written.put.isEmpty then [] else ["Adder.Aside"]
   let mut out := header t ((if calls then ["Adder.Refine", "Adder.Call"] else ["Adder.Refine"]) ++ aside) ++
-    (rw?.map (·.defs)).getD "" ++ modulusDefs μ source.term ++ lowerDefs l codeHex
+    (rw?.map (·.defs)).getD "" ++ modulusDefs μ source.term ++ lowerDefs l codeHex tree
   if asking then
     out := out ++ "/-- What the kernel of words asks: a node required, with the data to revert\n"
     out := out ++ "    with, or of a loop that it did not fail. -/\n"
@@ -5313,7 +5460,7 @@ def corrupted (μ : Nat) (irText : String) (target : Target) (module code text :
     one that reaches a requirement or a loop that reads a table in straight
     pieces. -/
 def main {α : Type} [Source α] (given : α) (kernel : String) (imports : List String) (args : List String)
-    (stated : Option String := none) : IO UInt32 := do
+    (stated : Option String := none) (tree := false) : IO UInt32 := do
   let k := Source.src given
   let μ := k.c.modulus
   if let .error why := modulusOk μ kernel then
@@ -5338,10 +5485,10 @@ def main {α : Type} [Source α] (given : α) (kernel : String) (imports : List 
   match args with
   | ["artifact", namespace_, hexFile, irFile, factsFile, witFile, outFile] =>
     finish outFile (artifact μ k ⟨kernel, imports, namespace_⟩ (← IO.FS.readFile hexFile) (← IO.FS.readFile irFile)
-      (← IO.FS.readFile factsFile) (← numbers witFile))
+      (← IO.FS.readFile factsFile) (← numbers witFile) tree)
   | ["structured", namespace_, hexFile, irFile, factsFile, planFile, outFile] =>
     finish outFile (structured μ k ⟨kernel, imports, namespace_⟩ (← IO.FS.readFile hexFile)
-      (← IO.FS.readFile irFile) (← IO.FS.readFile factsFile) (← IO.FS.readFile planFile) stated (← rewriteFile hexFile))
+      (← IO.FS.readFile irFile) (← IO.FS.readFile factsFile) (← IO.FS.readFile planFile) stated (← rewriteFile hexFile) (tree := tree))
   | ["tamper-facts", namespace_, module, hexFile, irFile, factsFile, outFile] =>
     let rw? ← IO.ofExcept (readRewrite k.full kernel parseNode node (← rewriteFile hexFile))
     let k := (rw?.map fun w => Src.ofRead w.kernel).getD k
@@ -5446,8 +5593,8 @@ end Adder.Kernel.Gen
 namespace Adder.Gen
 
 def main {α : Type} [Kernel.Gen.Source α] (k : α) (kernel : String) (imports : List String) (args : List String)
-    (stated : Option String := none) : IO UInt32 :=
-  Adder.Kernel.Gen.main k kernel imports args stated
+    (stated : Option String := none) (tree := false) : IO UInt32 :=
+  Adder.Kernel.Gen.main k kernel imports args stated tree
 
 def contractMain (fs : List Kernel.Gen.Fn) (imports : List String) (args : List String) : IO UInt32 :=
   Adder.Kernel.Gen.contractMain fs imports args

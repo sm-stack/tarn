@@ -6,6 +6,7 @@ import Adder.Sound
 import Adder.Build
 import Adder.Export
 import Adder.Gen
+import Adder.GenTreeTest
 import Adder.Loop
 import Adder.Frame
 import Adder.Dispatch
@@ -43,4 +44,5 @@ import Adder.SatelliteTest
 import Adder.GenBundle
 import Adder.SwarTest
 import Adder.TypesTest
+import Adder.SurfaceAbiTest
 import Adder.Precompiles

@@ -73,7 +73,7 @@ Runtime and creation bytes, complete gas profiles and `Statements.lean` matched 
 
 ## Post-merge Ziren verification
 
-Merge `d6c9039` reused the [c-8 z-2 bundle](compiler-opt-c8.md#measured-runtime-sha-256)
+Merge `d6c9039` reused the [c-8 z-2 bundle](../archive/compiler-opt-c8.md#measured-runtime-sha-256)
 and existing Lake directory. Verify regenerated proofs. Audit reused
 generation and passed independent kernel replay, both tamper checks and
 the dependency check for `[propext, Quot.sound]`.
@@ -83,7 +83,7 @@ the dependency check for `[propext, Quot.sound]`.
 | `adder verify -j 4` | 990.050 | 5,142,224 | 1,209 |
 | `adder audit -j 4` | 310.140 | 6,462,928 | 810 |
 
-The [earlier z-2 run](ziren-parity-z2.md) used different runtimes.
+The [earlier z-2 run](../archive/ziren-parity-z2.md) used different runtimes.
 Sequential c-8 verification stopped early, so there is no paired timing.
 The manifest shrank from 257 c-8 modules to 66 (earlier z-2 had 219).
 Their C files totaled 112,468 bytes and Lean objects 93,662,480 bytes,
