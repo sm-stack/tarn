@@ -45,6 +45,7 @@ variable {μ : Nat}
 def Part.sent (fw fa : Nat → Nat) : Part → Part
   | .word x start len => .word (fw x) start len
   | .data off len => .data (fw off) (fw len)
+  | .bytePrefix a n => .bytePrefix (fa a) (fw n)
   | .arr a start count width => .arr (fa a) (fw start) (fw count) width
 
 /-- A node with each word it names sent by `fw`, each array by `fa`. -/
@@ -85,12 +86,13 @@ def Node.sent (fw fa : Nat → Nat) : Node → Node
 def Part.wrefs : Part → List Nat
   | .word x _ _ => [x]
   | .data off len => [off, len]
+  | .bytePrefix _ n => [n]
   | .arr _ start count _ => [start, count]
 
 def Part.arefs : Part → List Nat
   | .word _ _ _ => []
   | .data _ _ => []
-  | .arr a _ _ _ => [a]
+  | .bytePrefix a _ | .arr a _ _ _ => [a]
 
 /-- The nodes a node reads as words. -/
 def Node.wrefs : Node → List Nat
@@ -184,6 +186,9 @@ theorem part_sent (cd : Call) {v v' : List Nat} {a a' : List (List Nat)} {fw fa 
   | data o l =>
     simp only [Part.sent, partBytes]
     rw [hw o (by simp [Part.wrefs]), hw l (by simp [Part.wrefs])]
+  | bytePrefix x n =>
+    simp only [Part.sent, partBytes]
+    rw [ha x (by simp [Part.arefs]), hw n (by simp [Part.wrefs])]
   | arr a0 s c w =>
     simp only [Part.sent, partBytes]
     rw [ha a0 (by simp [Part.arefs]), hw s (by simp [Part.wrefs]), hw c (by simp [Part.wrefs])]
@@ -305,6 +310,8 @@ theorem partsBelow_of {k : Nat} : ∀ (parts : List Part), allBelowB k (parts.fl
       refine ⟨?_, partsBelow_of ps hw.2 ha.2⟩
       cases p with
       | word x s l => simpa [Part.wrefs, allBelowB, PartBelow] using hw.1
+      | bytePrefix a n =>
+        exact ⟨by simpa [Part.arefs, allBelowB] using ha.1, by simpa [Part.wrefs, allBelowB] using hw.1⟩
       | data o l => simpa [Part.wrefs, allBelowB, PartBelow] using hw.1
       | arr a s c w =>
         have h1 : a < k := by simpa [Part.arefs, allBelowB] using ha.1

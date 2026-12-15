@@ -33,6 +33,19 @@ def limb (cd : Call) (p : Precompile) (xs : Array Nat) (i : Nat) : May Nat := do
   | none => throw []
   | some w => return w
 
+/-- Read output word i (1 through 8) after sending the first byteLen bytes
+    of big-endian words. As with List.take, a longer request stops at the
+    end of the buffer. Short output is zero-padded on the right. -/
+def limbBytes (cd : Call) (p : Precompile) (xs : Array Nat) (byteLen i : Nat)
+    (failure : List Nat := []) : May Nat := do
+  match Kernel.preAt cd p (prefixBytes xs byteLen) i with
+  | none => throw failure
+  | some w => return w
+
+def arrayBytes (cd : Call) (p : Precompile) (xs : Array Nat) (byteLen : Nat)
+    (failure : List Nat := []) : May Nat :=
+  limbBytes cd p xs byteLen 1 failure
+
 def sliceLimb (cd : Call) (p : Precompile) (off len i : Nat) : May Nat := do
   match Kernel.preAt cd p (dataBytes cd off len) i with
   | none => throw []
@@ -107,6 +120,61 @@ private def pointG2 [CallCtx] (p : Precompile) (xs : Array Nat) : May BlsG2 := d
   let d ← Precompiles.limb currentCall p xs 7
   let e ← Precompiles.limb currentCall p xs 8
   return (a, (word b, word c), word d, word e)
+
+namespace View
+
+/-- Raw word buffers for WordOps code with protocol-specific revert data. -/
+def sha256Bytes (xs : Array Nat) (byteLen : Nat) (failure : List Nat := []) : View Nat :=
+  fun cd => Precompiles.arrayBytes cd .sha256 xs byteLen failure
+
+def bls12PairingWords (xs : Array Nat) (failure : List Nat := []) : View Nat := fun cd => do
+  match precompileWord cd .bls12Pairing (arrBytes xs 0 xs.size 32) with
+  | none => throw failure
+  | some w => return w
+
+end View
+
+def sha256Bytes [CallCtx] (xs : Array U256) (byteLen : Nat) : May Bytes32 := do
+  let w ← View.sha256Bytes (xs.map Word256.val) byteLen [] currentCall
+  return ⟨wadd w 0, Nat.mod_lt _ (by decide)⟩
+
+def ripemd160Bytes [CallCtx] (xs : Array U256) (byteLen : Nat) : May U256 := do
+  return word (← Precompiles.arrayBytes currentCall .ripemd160 (xs.map Word256.val) byteLen)
+
+private def pairBytes [CallCtx] (p : Precompile) (xs : Array Nat) (byteLen : Nat) : May G1 := do
+  let x ← Precompiles.limbBytes currentCall p xs byteLen 1
+  let y ← Precompiles.limbBytes currentCall p xs byteLen 2
+  return (word x, word y)
+
+/-- EIP-152 ignores the last eleven padding bytes of the seventh word. -/
+def blake2fBytes [CallCtx] (xs : Array U256) : May G1 := do
+  let words := xs.map Word256.val
+  if words.size < 7 then throw []
+  pairBytes .blake2f words 213
+
+/-- EIP-198 wire format. Return the first two output words as in modexpLimbs. -/
+def modexpBytes [CallCtx] (xs : Array U256) (byteLen : Nat) : May G1 :=
+  pairBytes .modexp (xs.map Word256.val) byteLen
+
+def bls12PairingWords [CallCtx] (xs : Array U256) : May Bool := do
+  let w ← View.bls12PairingWords (xs.map Word256.val) [] currentCall
+  return w == 1
+
+def kzgPointEvalWords [CallCtx] (xs : Array U256) : May G1 := do
+  let words := xs.map Word256.val
+  if words.size ≠ 6 then throw []
+  point .kzgPointEval words
+
+namespace View
+def ripemd160Bytes (xs : Array U256) (byteLen : Nat) : View U256 :=
+  fun cd => @Surface.ripemd160Bytes ⟨cd⟩ xs byteLen
+def blake2fBytes (xs : Array U256) : View G1 :=
+  fun cd => @Surface.blake2fBytes ⟨cd⟩ xs
+def modexpBytes (xs : Array U256) (byteLen : Nat) : View G1 :=
+  fun cd => @Surface.modexpBytes ⟨cd⟩ xs byteLen
+def kzgPointEvalWords (xs : Array U256) : View G1 :=
+  fun cd => @Surface.kzgPointEvalWords ⟨cd⟩ xs
+end View
 
 def sha256Words [CallCtx] (xs : Array U256) : May Bytes32 := do
   let w ← Precompiles.array currentCall .sha256 (xs.map Word256.val)

@@ -135,6 +135,7 @@ def outText : Out → String
 def partText : Part → String
   | .word x start len => s!".word {x} {start} {len}"
   | .data off len => s!".data {off} {len}"
+  | .bytePrefix a n => s!".bytePrefix {a} {n}"
   | .arr a start count width => s!".arr {a} {start} {count} {width}"
 
 /-- A node of `Kernel.lean` as Lean text. -/
@@ -189,6 +190,11 @@ def parseArrNode (line : String) : Option Node :=
   | ["acopy", a, off] => do return .acopy (← a.toNat?) (← off.toNat?)
   | ["aget", a, i] => do return .aget (← a.toNat?) (← i.toNat?)
   | ["alen", a] => a.toNat?.map .alen
+  | ["pre", addr, status, "3", a, n] => do
+    let p ← Precompile.ofAddr (← addr.toNat?)
+    let i ← status.toNat?
+    guard (1 ≤ i && i ≤ 9)
+    return .pre p (i == 1) [.bytePrefix (← a.toNat?) (← n.toNat?)] (i-1)
   | ["pre", addr, status, "2", a, start, count] => do
     let p ← Precompile.ofAddr (← addr.toNat?)
     let i ← status.toNat?
@@ -1162,7 +1168,7 @@ def callStep (j : Job) (v : View) (s : CState) (name h : String) (z : CallSite) 
     GenM (CState × String × String × String) := do
   let i ← fresh
   if let some (len,outs,_) := z.wide then
-    let u := { s with pc := z.finish, tags := .is z.flag :: (outs.map (fun x => Tag.is x.1) ++ s.tags.drop 3) }
+    let u := { s with pc := z.finish, tags := .is z.flag :: (outs.map (fun x => Tag.is x.1) ++ s.tags.drop (if v.c.node z.flag matches some (.pre _ _ [.bytePrefix ..] _) then 4 else 3)) }
     let nn ← addState u
     let count := liveCursor s.mem
     unless PureCall.wideOk j.μ v.c count j.lo z.flag z.addr len outs s u do

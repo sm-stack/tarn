@@ -13,6 +13,7 @@ pub enum CallInput {
     Words = 0,
     Calldata = 1,
     Memory = 2,
+    BytePrefix = 3,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -1086,9 +1087,9 @@ pub fn parse(text: &str) -> Parsed {
             "acopy" => graph.node(FNode::ACopy(at(0), at(1))),
             "pre" => {
                 let (addr, status, data) = (number(0), number(1), number(2));
-                assert!(matches!(addr, 1..=17 | 256) && status <= 9 && ((data == 0 && status <= 1) || (data == 1 && args.len() == 5) || (data == 2 && args.len() == 6)), "invalid precompile");
+                assert!(matches!(addr, 1..=17 | 256) && status <= 9 && ((data == 0 && status <= 1) || (data == 1 && args.len() == 5) || (data == 2 && args.len() == 6) || (data == 3 && status > 0 && args.len() == 5)), "invalid precompile");
                 let xs: Vec<_> = (3..args.len()).map(at).collect();
-                let input = match data { 0 => CallInput::Words, 1 => CallInput::Calldata, _ => CallInput::Memory };
+                let input = match data { 0 => CallInput::Words, 1 => CallInput::Calldata, 2 => CallInput::Memory, _ => CallInput::BytePrefix };
                 graph.node(FNode::Pre(addr, status as u8, input, Parts::new(&xs, &vec![(0, 32); xs.len()]), None))
             }
             "hdata" if matches!(args.len(), 2 | 3) => graph.node(FNode::HashData(at(0), at(1), (args.len() == 3).then(|| at(2)))),

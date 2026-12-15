@@ -1096,6 +1096,14 @@ fn compact_moves_respects_immediates_and_dup_reach() {
 }
 
 #[test]
+fn shuffle_preserves_byte_prefix_call_boundary() {
+    let mut code = vec![0x8d, 0x91];
+    code.extend(super::super::CLAMP_BYTES);
+    compact_moves(&mut code, 0, true);
+    assert!(code.ends_with(&super::super::CLAMP_BYTES));
+}
+
+#[test]
 fn mixed_shuffle_preserves_every_slot() {
     let mut code = vec![0x80, 0x5f, 0x5f, 0x5f, 0x5f, 0x60, 0x41,
         0x94, 0x99, 0x95, 0x98, 0x95, 0x97, 0x96, 0x93, 0x95, 0x92, 0x94, 0x91, 0x93, 0x92, 0x90, 0x91];

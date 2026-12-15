@@ -32,6 +32,8 @@ inductive Part where
   /-- Of array `a`, as many entries as node `count` says from entry node
       `start` on, each as its last `width` bytes. -/
   | arr (a start count width : Nat)
+  /-- First len bytes of a big-endian word array, clipped at its end. -/
+  | bytePrefix (a len : Nat)
   deriving DecidableEq, Repr
 
 /-- What of a loop's end, or of a function's results, a node is. -/
@@ -167,6 +169,7 @@ def nodeAt : List Node → Nat → Option Node
 def partBytes (cd : Call) (vals : List Nat) (avals : List (List Nat)) : Part → List Nat
   | .word x start len => ((wordBytes (nth vals x)).drop start).take len
   | .data off len => bytesAt cd.data (nth vals off) (nth vals len)
+  | .bytePrefix a len => ((anth avals a).flatMap wordBytes).take (nth vals len)
   | .arr a start count width =>
     (((anth avals a).drop (nth vals start)).take (nth vals count)).flatMap fun e => (wordBytes e).drop (32 - width)
 

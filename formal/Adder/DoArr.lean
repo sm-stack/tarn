@@ -27,6 +27,9 @@ inductive Val where
   | w (e : E)
   | a (j : Nat)
 
+def prefixBytes (xs : Array Nat) (byteLen : Nat) : List Nat :=
+  (xs.toList.flatMap wordBytes).take byteLen
+
 /-- What a word is bound to. `idx x` is the `i` of a `for` whose count is
     variable `x`: the count less the turns left. -/
 inductive WOp where
@@ -34,6 +37,7 @@ inductive WOp where
   | aget (a : Nat) (i : E)
   | alen (a : Nat)
   | least (a b : E)
+  | bpre (p : Precompile) (status : Bool) (a : Nat) (len : E) (lane : Nat)
   | apre (p : Precompile) (status : Bool) (a : Nat) (start count : E) (lane : Nat)
   | pre (p : Precompile) (status data : Bool) (args : E) (lane : Nat)
   | dhash (off len : E) (pref : Option E)
@@ -93,6 +97,8 @@ def WOp.den (μ : Nat) (cd : Call) : WOp → Trie Nat → Trie (Array Nat) → N
   | .aget a i, c, ac, r => (aval ac a)[i.den μ cd c r]!
   | .alen a, _, ac, _ => (aval ac a).size
   | .least a b, c, _, r => min (a.den μ cd c r) (b.den μ cd c r)
+  | .bpre p status a n lane, c, ac, r =>
+    Kernel.projectCall status (Kernel.preAt cd p (prefixBytes (aval ac a) (n.den μ cd c r)) lane)
   | .apre p status a s n lane, c, ac, r =>
     Kernel.projectCall status (Kernel.preAt cd p (arrBytes (aval ac a) (s.den μ cd c r) (n.den μ cd c r) 32) lane)
   | .pre p status data args lane, c, _, r =>
@@ -367,6 +373,11 @@ def wcomp (B : Trie Nat) (cnt : Option Nat) (ci ai : Trie Nat) (sz n : Nat) : WO
     | some x => ⟨true, n, [.alen x]⟩
     | none => ⟨false, n, []⟩
   | .least a b => ecomp (.ite (.op2 .lt a b) a b) ci sz n
+  | .bpre p status a len lane =>
+    let rl := ecomp len ci sz n
+    match ai.get a with
+    | some x => ⟨rl.ok, n + rl.nodes.length, rl.nodes ++ [.pre p status [.bytePrefix x rl.at_] lane]⟩
+    | none => ⟨false, n, []⟩
   | .pre p status data args lane =>
     let rp := ecomps args ci sz n
     ⟨rp.1, n + rp.2.2.length, rp.2.2 ++ [.pre p status (Kernel.callParts data rp.2.1) lane]⟩
@@ -431,7 +442,7 @@ def WOp.hi (B : Trie Nat) : WOp → Option Nat
   | .of e => e.hi B
   | .least a b => hiMin (a.hi B) (b.hi B)
   | .nat o a b => some (natHi o a b B)
-  | .alen _ | .idx _ | .dhash .. | .ahash .. | .apre .. | .pre .. => some (W - 1)
+  | .alen _ | .idx _ | .dhash .. | .ahash .. | .apre .. | .bpre .. | .pre .. => some (W - 1)
   | .aget .. => none
 
 /-- One bit per *word*. Unknown siblings need not invalidate a length. -/

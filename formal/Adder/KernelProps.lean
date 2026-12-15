@@ -66,6 +66,7 @@ theorem input_parts (cd : Call) (V : List Nat) (A : List (List Nat)) (data : Boo
 def PartBelow (k : Nat) : Part → Prop
   | .word x _ _ => x < k
   | .data off len => off < k ∧ len < k
+  | .bytePrefix a len => a < k ∧ len < k
   | .arr a start count _ => a < k ∧ start < k ∧ count < k
 
 def partsBelow (k : Nat) : List Part → Prop
@@ -151,6 +152,7 @@ theorem partBytes_congr (cd : Call) {l l' : List Nat} {a a' : List (List Nat)} {
     ∀ p : Part, PartBelow k p → partBytes cd l a p = partBytes cd l' a' p
   | .word x _ _, hx => by simp [partBytes, h x hx]
   | .data off len, ⟨ho, hl⟩ => by simp [partBytes, h off ho, h len hl]
+  | .bytePrefix x n, ⟨hx, hn⟩ => by simp [partBytes, ha x hx, h n hn]
   | .arr x start count _, ⟨hx, hs, hc⟩ => by simp [partBytes, ha x hx, h start hs, h count hc]
 
 theorem parts_congr (cd : Call) {l l' : List Nat} {a a' : List (List Nat)} {k : Nat}

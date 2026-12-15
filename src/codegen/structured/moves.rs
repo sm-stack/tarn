@@ -334,6 +334,11 @@ pub(super) fn compact_moves(code: &mut Vec<u8>, start: usize, mixed: bool) -> u3
             if mixed && (1..=8).contains(&count) && (0x90..=0x9f).contains(&op) {
                 let mut end = pc + 1;
                 while matches!(code.get(end), Some(0x90..=0x9f)) { end += 1; }
+                // Keep the first three swaps of the checked precompile
+                // block out of the preceding operand shuffle.
+                if end - pc > 3 && code[end - 3..].starts_with(&super::super::CLAMP_BYTES) {
+                    end -= 3;
+                }
                 if (4..=24).contains(&(end - pc)) {
                     if let Some(best) = shuffle(&code[run..end], pc - run) {
                         let old = end;

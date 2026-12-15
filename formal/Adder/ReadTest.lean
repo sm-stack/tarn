@@ -1915,4 +1915,14 @@ example : placed.fns.length = 2 ∧ hasFrameCall placed.kernel.nodes = true ∧
 #print axioms placed.outcome
 end
 
+-- A closed frame used to try reflexivity on the Option match.
+def power (cd : Call) : May (List Nat) := do
+  match modexpWord cd (cd 0) 1 37 with
+  | none => throw [42]
+  | some w => return [w]
+
+set_option adder.closedFrames true in
+set_option adder.scalarFrames true in
+plain_kernel power
+
 end PlacementTest

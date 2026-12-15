@@ -84,3 +84,22 @@ def falseOnFailure (cd : Call) (x : Nat) : May Bool := do
 #guard_msgs in
 plain_kernel falseOnFailure
 end Adder
+
+namespace Adder
+def prefixHash (cd : Call) (x n : Nat) : May (List Nat) := do
+  return [← Precompiles.arrayBytes cd .sha256 #[x] n]
+
+plain_kernel prefixHash
+
+private def echoBytes : Call :=
+  ⟨fun _ => 0, 0, 0, { hash := fun _ => 0, precompile := fun
+    | .sha256, bs | .identity, bs => some bs
+    | _, _ => none }⟩
+
+example : prefixHash echoBytes (0x616263ff * 2^224) 3 = .ok [0x616263 * 2^232] := by rfl
+example : prefixHash echoBytes 42 33 = .ok [42] := by rfl
+example : prefixHash echoBytes 42 0 = .ok [0] := by rfl
+example : Precompiles.limbBytes echoBytes .identity #[42, 0xabcd * 2^240] 33 2 =
+    .ok (0xab * 2^248) := by rfl
+example : Precompiles.arrayBytes echoBytes .modexp #[42] 3 [7] = .error [7] := by rfl
+end Adder

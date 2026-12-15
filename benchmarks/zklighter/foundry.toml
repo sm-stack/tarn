@@ -1,0 +1,7 @@
+[profile.default]
+solc_version = "0.8.34"
+evm_version = "osaka"
+optimizer = true
+out = ".adder/forge-out"
+cache_path = ".adder/forge-cache"
+fs_permissions = [{ access = "read", path = "./Adder.toml" }, { access = "read", path = "./.adder" }]

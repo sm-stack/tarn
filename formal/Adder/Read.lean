@@ -533,21 +533,25 @@ def keep (env : Array Expr) (type e : Expr) : ReadM Expr := do
 /-- A term with nothing in it that is not known as the function is read. -/
 def known (e : Expr) : Bool := !e.hasLooseBVars && !e.hasExprMVar
 
-/-- Follow inlined helpers when choosing the loop's state layout. -/
-private def raises (env : Environment) (step : Expr) (breaks := false) : Bool := Id.run do
+/-- Follow inlined helpers, stopping at library operations. -/
+private def usesOp (env : Environment) (step : Expr) (test : Name → Bool) : Bool := Id.run do
   let mut todo := step.getUsedConstants
   let mut seen : NameSet := {}
   while !todo.isEmpty do
     let n := todo.back!
     todo := todo.pop
-    if [``Except.error, ``MonadExcept.throw, ``throwThe, ``throw].contains n then return true
-    if breaks && (n == ``ForInStep.done || n == ``stepOf) then return true
+    if test n then return true
     if seen.contains n then continue
     seen := seen.insert n
     if let some i := env.getModuleIdxFor? n then
-      if [`Lean, `Std, `Init, `Adder].contains env.header.moduleNames[i.toNat]!.getRoot then continue
+      let mod := env.header.moduleNames[i.toNat]!
+      if mod != `Adder.Precompiles && [`Lean, `Std, `Init, `Adder].contains mod.getRoot then continue
     if let some (.defnInfo f) := env.find? n then todo := todo ++ f.value.getUsedConstants
   return false
+
+private def raises (env : Environment) (step : Expr) (breaks := false) : Bool :=
+  usesOp env step fun n => [``Except.error, ``MonadExcept.throw, ``throwThe, ``throw].contains n ||
+    (breaks && (n == ``ForInStep.done || n == ``stepOf))
 
 private partial def mayLeave (step : Expr) : ReadM Bool := do
   if raises (← getEnv) step true then return true
@@ -1499,6 +1503,14 @@ partial def preResult (discr failure : Expr) : ReadM Expr := do
     let count := (← nat #[] (bs.getArg! 2)).1
     let projection (status : Bool) : ReadM Expr := do
       newAtom (← wbind (mkApp6 (mkConst ``WOp.apre) p (toExpr status) arr start count (mkRawNatLit (if status then 0 else lane)))) false
+    let flag ← projection true
+    return mkApp3 (mkConst ``tagged) (mkConst ``Nat) flag (← projection false)
+  if name == ``Kernel.preAt && a[2]!.isAppOfArity ``prefixBytes 2 then
+    if lane == 0 then refuse discr "byte prefixes use result lanes 1 to 8"
+    let arr ← arrNo #[] (a[2]!.getArg! 0)
+    let len := (← nat #[] a[2]!.appArg!).1
+    let projection (status : Bool) : ReadM Expr := do
+      newAtom (← wbind (mkApp5 (mkConst ``WOp.bpre) p (toExpr status) arr len (mkRawNatLit (if status then 0 else lane)))) false
     let flag ← projection true
     return mkApp3 (mkConst ``tagged) (mkConst ``Nat) flag (← projection false)
   let (data, xs) ← preInput a[0]! (if name == ``modexpWord then none else some a[2]!) a
@@ -2583,7 +2595,7 @@ private def orderClosed (body : Expr) : ReadM Expr := do
     let needs := localOnly
     let hit := e.find? fun x =>
       x.isConstOf ``E.read || x.isConstOf ``E.arg || x.isConstOf ``E.size ||
-      x.isConstOf ``E.value || x.isConstOf ``WOp.dhash || x.isConstOf ``WOp.pre || x.isConstOf ``WOp.apre ||
+      x.isConstOf ``E.value || x.isConstOf ``WOp.dhash || x.isConstOf ``WOp.bpre || x.isConstOf ``WOp.pre || x.isConstOf ``WOp.apre ||
       (x.isAppOfArity ``Ap.call 5 && needs[(x.getArg! 0).rawNatLit?.getD fs.size]?.getD true)
     localOnly := localOnly.push hit.isSome
   let ids := Array.range fs.size
@@ -4231,7 +4243,13 @@ elab "frame_body " n:ident caller:str " : " t:term : command => do
         let sub := fun (e : Expr) => e.replace fun t => do
           let c ← t.constName?
           xs[cs.idxOf c]?
-        let h ← cutLink (← mkEq (sub l) (sub r)) (← mkEqRefl (sub r))
+        -- Precompile matches and binds around failures need the same
+        -- conversion as kernel_rfl, after abstracting earlier frames.
+        let src := sub r
+        let hasCall := usesOp (← getEnv) src fun c =>
+          [``Kernel.preAt, ``modexpWord, ``precompileWord].contains c
+        let pr ← if hasCall then inlineLink src (mkRawNatLit 0) else mkEqRefl src
+        let h ← cutLink (← mkEq (sub l) src) pr
         return (type, ← mkLambdaFVars ys (h.replaceFVars xs (cs.map (mkConst ·))))
   if let some e ← liftCoreM <| addWithin (.thmDecl { name := (← getCurrNamespace) ++ n.getId, levelParams := [], type, value }) then throw e
 

@@ -320,6 +320,9 @@ pub(crate) fn work_done() -> u64 {
 /// Slot tag for the k-th immediate of the operation being prepared.
 const IMM: u32 = 1 << 31;
 
+/// PureCall.clampBytes is checked as one block, including its leading swaps.
+const CLAMP_BYTES: [u8; 14] = [0x91, 0x90, 0x92, 0x81, 0x81, 0x10, 0x90, 0x82, 0x03, 0x02, 0x90, 0x03, 0x91, 0x90];
+
 #[derive(Clone)]
 struct Op {
     /// Required stack top, deepest first: value ids, or IMM|k for `imms[k]`.
@@ -988,6 +991,11 @@ impl<'a> Builder<'a> {
         let size = (u32::from(last) + 1).next_power_of_two();
         let len = push_bytes(U256::from(size * 32));
         let mut gas = 142 + size * 3;
+        if data == crate::graph::CallInput::BytePrefix {
+            // d, offset, capacity, n -> d, offset, min(n, capacity).
+            tail.extend(CLAMP_BYTES);
+            gas += 44;
+        }
         if data == crate::graph::CallInput::Calldata {
             // Preserve the length. Copy the input once above the output.
             tail.extend([0x82, 0x82, 0x82, 0x61, 1, 0, 1, 0x37, 0x90, 0x50, 0x80, 0x61, 1, 0, 1, 0x90]);

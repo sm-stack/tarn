@@ -190,7 +190,7 @@ fn used(body: &Body, below: &[Use]) -> Use {
                     writes[j as usize] = true;
                 }
             }
-            FNode::Pre(_, _, crate::graph::CallInput::Memory, xs, _) => {
+            FNode::Pre(_, _, crate::graph::CallInput::Memory | crate::graph::CallInput::BytePrefix, xs, _) => {
                 if let Some(j) = root[xs.words()[0] as usize] { reads[j as usize] = true; }
             }
             FNode::AGet(a, _) | FNode::HashArr(a, ..) => {
@@ -522,10 +522,11 @@ pub fn tidy(g: &FGraph, roots: &[u32], below: &[Vec<bool>]) -> Option<(FGraph, V
                 let a = now(&mut out, &mut later, &passed, &mut changed, t(a));
                 out.node(FNode::ACopy(a, t(off)))
             }
-            FNode::Pre(p, ok, crate::graph::CallInput::Memory, xs, None) => {
+            FNode::Pre(p, ok, kind @ (crate::graph::CallInput::Memory | crate::graph::CallInput::BytePrefix), xs, None) => {
                 let args = xs.words();
                 let a = now(&mut out, &mut later, &passed, &mut changed, t(args[0]));
-                out.node(FNode::Pre(p, ok, crate::graph::CallInput::Memory, xs.of(&[a, t(args[1]), t(args[2])]), None))
+                let words: Vec<_> = std::iter::once(a).chain(args[1..].iter().copied().map(t)).collect();
+                out.node(FNode::Pre(p, ok, kind, xs.of(&words), None))
             }
             FNode::HashArr(a, start, count, width) => {
                 let a = now(&mut out, &mut later, &passed, &mut changed, t(a));
@@ -994,7 +995,12 @@ pub(crate) fn flatten_with(graph: &FGraph, bodies: &[Body], requires: &[Requirem
     // Only bodies that use the tail of memory (directly or through a
     // callee) need another invariant argument after the array lengths.
     let readers = array_readers(graph);
-    let dynamic = graph.nodes.iter().any(|node| matches!(*node, FNode::AIte(c, x, y) if materializes(graph, &readers, None, c, x, y)))
+    // A byte-prefix call writes its result at the cursor. Fence the next
+    // reservation until that scratch is dead, even in a leaf contract.
+    let prefix_before_alloc = graph.nodes.iter().rposition(|n| matches!(n, FNode::ANew(..)))
+        .is_some_and(|last| graph.nodes[..last].iter().any(|n| matches!(n,
+            FNode::Pre(_, _, crate::graph::CallInput::BytePrefix, ..))));
+    let dynamic = prefix_before_alloc || graph.nodes.iter().any(|node| matches!(*node, FNode::AIte(c, x, y) if materializes(graph, &readers, None, c, x, y)))
         || graph.loops.iter().any(|l| uses[l.body as usize].heap)
         || graph.nodes.iter().any(|node| matches!(*node, FNode::ANew(_, v) if graph.nodes[v as usize] != FNode::Num(U256::ZERO)));
     let remote: std::collections::BTreeSet<_> = std::iter::once(graph).chain(bodies.iter().map(|b| &b.graph))
@@ -1090,6 +1096,7 @@ pub(crate) fn flatten_with(graph: &FGraph, bodies: &[Body], requires: &[Requirem
         let mut stored = vec![false; n];
         // The array made last, and the node each array of the kernel is now.
         let mut next_base = None;
+        let mut call_bases = HashMap::new();
         let (mut last, mut now): (Option<u32>, HashMap<u32, u32>) = (None, HashMap::new());
         for (id, node) in g.nodes.iter().enumerate() {
             // Node numbers change during sharing. Include the access's
@@ -1318,19 +1325,19 @@ pub(crate) fn flatten_with(graph: &FGraph, bodies: &[Body], requires: &[Requirem
                         u.live(held, "precompile scratch")?;
                         let size = u.sized(held);
                         u.made(FNode::WAdd(u.to[held as usize], size), Why::Plain)
-                    } else if heap && id > 0 && matches!(g.nodes[id-1], FNode::Pre(p, _, d, x, None) if (p,d,x) == (a,data,xs)) {
-                        // The preceding projection fenced the cursor. Both results
-                        // belong to one call, so use its original base. The fence
-                        // after this node still depends on both projections.
-                        match u.flat.nodes[u.to[id-1] as usize] {
-                            FNode::Pre(_, _, _, _, Some((p, _))) => p,
-                            _ => return Err("missing precompile projection".into()),
-                        }
+                    } else if heap {
+                        // Projections of one call share its original cursor,
+                        // even when a guard separates two result lanes.
+                        *call_bases.entry((a, data, xs)).or_insert(scratch.unwrap())
                     } else {
                         scratch.unwrap_or_else(|| u.word(FNode::Base(None)))
                     };
                     let args = xs.words();
-                    let lowered = if data == crate::graph::CallInput::Memory {
+                    let lowered = if data == crate::graph::CallInput::BytePrefix {
+                        let array = args[0];
+                        u.live(array, "precompile input")?;
+                        crate::graph::Parts::new(&[u.to[array as usize], u.sized(array), u.to[args[1] as usize]], &[(0, 32); 3])
+                    } else if data == crate::graph::CallInput::Memory {
                         let (array, start, count) = (args[0], args[1], args[2]);
                         u.live(array, "precompile input")?;
                         if g.nodes[start as usize] != FNode::Num(U256::ZERO) || u.to[count as usize] != u.len[array as usize] {
@@ -1749,6 +1756,22 @@ mod tests {
         assert_eq!(bases.len(), 2);
         assert_eq!(bases[0], bases[1]);
         assert!(matches!(g[bases[0] as usize], FNode::WAdd(..)));
+    }
+
+    #[test]
+    fn sha256_byte_prefix_fences_scratch_before_next_allocation() {
+        let f = flat("U 0\nU 1\nanew 1 0\nW 4\npre 2 1 3 2 3\npre 2 2 3 2 3\nT 3 4 1\npre 2 3 3 2 3\nanew 1 0\naget 8 0\nO 4 5 6 7 9\n").unwrap();
+        let nodes = &f.graph.nodes;
+        let mut base = None;
+        for id in [4, 5, 7] {
+            let FNode::Pre(2, _, crate::graph::CallInput::BytePrefix, args, Some((slot, _))) =
+                nodes[f.to[id] as usize] else { panic!() };
+            assert_eq!(*base.get_or_insert(slot), slot);
+            assert_eq!(args.words()[0], f.to[2]);
+            assert_eq!(args.words()[2], f.to[3]);
+        }
+        let FNode::Reserve(cursor, _) = nodes[f.to[8] as usize] else { panic!() };
+        assert!(matches!(nodes[cursor as usize], FNode::After(_, result) if result == f.to[7]));
     }
 
     #[test]

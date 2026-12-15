@@ -425,6 +425,17 @@ theorem wcomp_ok {sz r : Nat} (hsz : env.word sz = r) (o : WOp) (cnt : Option Na
       · simp [choose, wlt, h, Nat.min_eq_right (Nat.le_of_not_lt h)]
     rw [WOp.den, he]
     exact ecomp_ok hsz (.ite (.op2 .lt a b) a b) V A ctx ci hl ht hok
+  | bpre p status a len lane =>
+    simp only [wcomp] at hok ⊢
+    cases ha : ai.get a with
+    | none => simp [ha] at hok
+    | some x =>
+      simp only [ha] at hok ⊢
+      have hi := ecomp_ok (μ := μ) (cd := cd) (L := L) hsz len V A ctx ci hl ht hok
+      obtain ⟨_, g2, _⟩ := (hat.ev (μ := μ) (cd := cd) (L := L) (env := env) hl (ecomp len ci sz V.length).nodes) a x ha
+      refine last_ok _ _ V A rfl ?_
+      simp only [Kernel.evalNode, WOp.den, hi.2, g2, Kernel.partBytes, List.flatMap_cons,
+        List.flatMap_nil, List.append_nil, prefixBytes]
   | pre p status data args lane =>
     simp only [wcomp] at hok ⊢
     have hp := ecomps_ok (μ := μ) (cd := cd) (L := L) hsz args V A ctx ci hl ht hok
@@ -1454,7 +1465,7 @@ theorem sound_word (d : Nat) (o : WOp) (rest : Ap) (ih : Sound μ cd Bs F fm res
       · subst h; exact Nat.le_trans (Nat.min_le_left _ _) (hi_sound μ cd r hb a _ ha)
       · subst h; exact Nat.le_min.mpr ⟨Nat.le_trans (Nat.min_le_left _ _) (hi_sound μ cd r hb a _ ha),
           Nat.le_trans (Nat.min_le_right _ _) (hi_sound μ cd r hb b _ hb')⟩
-    | pre p status data args lane | apre p status _ _ _ lane =>
+    | bpre p status _ _ lane | pre p status data args lane | apre p status _ _ _ lane =>
       simp only [WOp.hi, Option.some.injEq] at hh
       subst h
       exact le_pred_W (preAt_lt cd p status _ lane)
