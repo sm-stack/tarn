@@ -171,7 +171,9 @@ halt fails the run.
 
 ## Share helpers across call sites
 
-Keep layout hints in `Adder.toml` by listing qualified Lean names.
+Set `frames = "auto"` under `[build]` in `Adder.toml` to discover reusable
+and larger helpers reachable from the entry, including imported helpers.
+You can also list qualified Lean names explicitly.
 
 ```toml
 [build]
@@ -180,7 +182,8 @@ frames = ["Sphincs.wots", "Sphincs.forest"]
 
 This has the same effect as marking each helper with `@[plain_fn]`.
 The optimizer may still inline a frame. Set `inline = "never"` in the
-same section to keep the shared layout.
+same section to keep the shared layout. An explicit list replaces discovery.
+Use `frames = []` to rely on source annotations alone.
 
 ## Infer a Solidity interface
 
@@ -780,19 +783,24 @@ These settings are optional. Put them in their own table in `Adder.toml`
 ```toml
 [build]
 split = "auto"
-inline = "auto"
-# max_contracts = 8
+# max_contracts = 5
 # max_module_bytes = 10500
 # max_proof_weight = 1200
 ```
 
+Writing `split = "auto"` enables `frames = "auto"` when you omit `frames`.
+Projects that omit both settings retain their existing frame selection.
+With no `max_contracts`, the planner tries increasing contract counts,
+starting at two, and stops when another contract no longer improves the
+score. The search allows up to eight contracts, or twelve when
+`optimizer_runs` is at least 1,000. An explicit limit includes Main.
+
 An explicit byte cap also triggers partitioning below the protocol limit.
 Each module can use up to 24,576 bytes or the smaller configured cap.
-The default limit of eight contracts includes Main. Inlining can change
-the partition and increase the contract count. The proof budget counts
-decoded instructions in the assigned function bodies, including the entry
-and each local replica. It excludes generated call
-stubs and dispatch. Use `split = "never"` to require one contract under
+Inlining can change the partition and increase the contract count.
+The proof budget counts decoded instructions in the assigned function
+bodies, including the entry and each local replica. It excludes generated
+call stubs and dispatch. Use `split = "never"` to require one contract under
 EIP-170 and ignore the optional caps. The separate top-level
 `proof_split_segments` setting controls Lean file size only.
 
@@ -818,8 +826,9 @@ Include representative `[[test]]` cases. Adder uses their call counts,
 then runs the best cuts for each layout in revm. It may duplicate a
 small shared leaf to turn external calls into local jumps. Satellites can
 call later satellites in the manifest. Deployment starts at the end of
-that list and finishes with Main. Adder minimizes total execution gas
-across the cases, breaking ties by contract count and total runtime bytes.
+that list and finishes with Main. Adder ranks passing bundles by CREATE2
+deployment gas plus `optimizer_runs` times the weighted mean execution gas.
+Without a workload it estimates execution from the call graph.
 Run `adder profile` to see module sizes, calls and gas. An **unexecuted cut** warning means the tests missed that call site.
 Add a case that reaches it to measure its cost.
 

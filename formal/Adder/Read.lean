@@ -4633,6 +4633,90 @@ partial def reached (name : Name) : CoreM (Array Name) := do
     return met
   return go name #[name]
 
+-- Count distinct applications without counting each curried argument
+-- as another call. Large literals are expensive even in a short body.
+private structure FrameStats where
+  size : Nat := 0
+  calls : NameMap Nat := {}
+  wide : Bool := false
+  deriving Inhabited
+
+private def frameStats (body : Expr) : CoreM FrameStats := do
+  let stats ← IO.mkRef ({} : FrameStats)
+  body.forEach fun e => do
+    if let .lit (.natVal v) := e then
+      if v ≥ 2^128 then stats.modify fun s => { s with wide := true }
+    if e.isApp then
+      if let .const c _ := e.appFn! then
+        stats.modify fun s =>
+          { s with size := s.size + 1
+                   calls := s.calls.insert c ((s.calls.find? c).getD 0 + 1) }
+  return ← stats.get
+
+private def frameSignature (type : Expr) : MetaM Bool := do
+  unless type.isForall || type.isAppOf ``Surface.View do return false
+  forallTelescope type fun xs result => do
+    try
+      for x in xs do
+        let t ← whnf (← inferType x)
+        unless t.isConstOf ``Call || t.isConstOf ``CallCtx do discard <| kindsOf t
+      let result := if result.isAppOf ``Surface.View then result.appArg! else result
+      let t ← whnf result
+      let fields ← kindsOf (if t.isAppOfArity ``Except 2 then t.appArg! else t)
+      return !fields.isEmpty
+    catch _ => return false
+
+/-- Select project helpers before lowering, so generated context and counted
+    definitions inherit the same labels as explicitly marked functions. -/
+def discoverFrames (entry : Name) : CommandElabM Unit := do
+  let env ← getEnv
+  let all ← liftCoreM <| reached entry
+  let mut callers : NameMap (Array Name) := {}
+  let mut stats : NameMap FrameStats := {}
+  for n in all do
+    let some (.defnInfo d) := env.find? n | continue
+    let info ← liftCoreM <| frameStats d.value
+    stats := stats.insert n info
+    for c in d.value.getUsedConstants do
+      callers := callers.insert c (((callers.find? c).getD #[]).push n)
+  for n in all do
+    if n == entry || n.isInternal || isPrivateName n || plainFn.hasTag env n ||
+        inlineHelper env n || hasSmartUnfoldingDecl env n then continue
+    let some (.defnInfo d) := env.find? n | continue
+    if !d.levelParams.isEmpty || (← getMatcherInfo? n).isSome then continue
+    let some parents := callers.find? n | continue
+    let some info := stats.find? n | continue
+    let parentSize := fun c => ((stats.find? c).getD {}).size
+    let shared := parents.size > 1 || parents.any fun c =>
+      (((stats.find? c).getD {}).calls.find? n).getD 0 > 1
+    let used := d.value.getUsedConstants
+    let table := used.any fun c =>
+      stats.contains c && (env.find? c).any (·.type.isAppOf ``Array)
+    let helpers := used.filter fun c =>
+      stats.contains c && (env.find? c).any (·.type.isForall)
+    -- A wrapper that groups calls inside a large caller can reduce
+    -- stack pressure even if it is only reached once.
+    let indirect := helpers.size ≥ 2 && parents.any fun c => parentSize c ≥ 32
+    let array := d.type.getUsedConstants.contains ``Array
+    let tuple := d.type.getForallBody.isAppOf ``Prod
+    let view := d.type.getForallBody.isAppOf ``Surface.View
+    let projection := array && tuple
+    -- Leave single-use, argument-free entry steps in Main. A table
+    -- lookup or an array projection can move much more than its own
+    -- expression size suggests. Tuple calls need extra return slots.
+    if parents == #[entry] && !d.type.isForall && !table then continue
+    if info.size < 17 && !view && !projection && !table then
+      if array && !shared then continue
+      if tuple && !indirect && info.size < 16 then continue
+      if helpers.isEmpty && !(info.wide && info.size ≤ 8) then continue
+      if info.size < 13 && !indirect && !shared && !info.wide then continue
+      if !indirect && d.type.getUsedConstants.contains ``Call then continue
+    -- Avoid outlining both a forwarding wrapper and its implementation.
+    if !(info.wide && info.size < 6) && !table &&
+        parents.all (fun c => c != entry && parentSize c < 6) then continue
+    unless ← liftTermElabM <| frameSignature d.type do continue
+    elabCommand (← `(attribute [plain_fn] $(mkIdent (`_root_ ++ n))))
+
 /-- Which argument of `c` is the count of a loop in its body, where `c`
     returns a number: a function that may be taken by cases of it. -/
 def countOf (c : Name) : MetaM (Option Nat) := do

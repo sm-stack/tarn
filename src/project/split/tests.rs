@@ -104,8 +104,9 @@ fn expanding_a_pinned_hot_caller_moves_a_cold_sibling() {
 
 #[test]
 fn deployment_must_be_recovered_over_the_expected_calls() {
-    let layout = |price, count| Partition {
+    let layout = |price, count: u64| Partition {
         price,
+        deploy: 100_000 + count * 75_000,
         bundle: Bundle {
             main: Module { bytes: 400, ..Default::default() },
             satellites: (0..count).map(|_| Module { bytes: 200, ..Default::default() }).collect(),
@@ -125,7 +126,7 @@ fn deployment_must_be_recovered_over_the_expected_calls() {
     assert!(!expanded.beats(&compact, 1, 1));
     assert!(expanded.beats(&compact, 100, 1));
     assert!(!expanded.beats(&compact, 100, 2));
-    assert!(!compact.beats(&expanded, 1, 1));
+    assert!(compact.beats(&expanded, 1, 1));
 }
 
 #[test]
@@ -197,7 +198,7 @@ fn placement_expands_across_bins_up_to_the_contract_budget() {
     g.edges.extend_from_within(0..2);
     src.bodies[0].graph.nodes = vec![FNode::WVar(0); 49];
     assert_eq!(g.expansion_plans(&src, &bundle, &settings, true), ["f1@f2"]);
-    assert_eq!(settings.contracts(), 8);
+    assert_eq!(settings.contracts(200), 8);
     assert!(toml::from_str::<Settings>("max_contracts = 0")
         .unwrap()
         .validate()
@@ -259,6 +260,15 @@ fn bounded_search_matches_exhaustive_unlabelled_top_three() {
             all.insert((g.score(&p), p));
         }
     }
+    let mut by_count = g.search_counts(true).unwrap();
+    for count in 2..=5 {
+        let expected = all.iter()
+            .filter(|((_, satellites), _)| *satellites + 1 == count)
+            .take(TOP)
+            .cloned()
+            .collect::<Vec<_>>();
+        assert_eq!(by_count.take(count), expected);
+    }
     let mut exact = Search::default();
     exact.visit(&g, &[0, 1, 2, 3, 4], &mut [0; 5], 1, 0);
     assert!(!exact.capped && exact.visits < MAX_VISITS);
@@ -294,6 +304,23 @@ fn four_seeds_refine_and_retain_distinct_large_candidates() {
     assert!(search.best[0].0 < g.score(&seeds[1]));
     assert!(g.score(&g.refine(seeds[1].clone())) < g.score(&seeds[1]));
     assert_eq!(search.best, g.search().unwrap().best);
+
+    // With five frames per module, counts below four cannot fit.
+    // Even when all seeds pack tightly, a larger budget must get a trial.
+    g.contracts = 12;
+    let mut automatic = g.search_counts(true).unwrap();
+    assert!(automatic.take(2).is_empty());
+    assert!(automatic.take(3).is_empty());
+    for count in 4..=12 {
+        let cuts = automatic.take(count);
+        assert!(!cuts.is_empty() && cuts.len() <= TOP);
+        for (_, plan) in cuts {
+            assert_eq!(plan.iter().max().unwrap() + 1, count);
+            assert!(g.feasible(&plan));
+            automatic.grow(&g, &plan, count);
+        }
+    }
+    assert!(automatic.take(13).is_empty());
 }
 
 #[test]
@@ -598,4 +625,62 @@ fn scalar_boundary_cost_matches_revm_for_repeated_calls() {
     let remote = world.call(&[]);
     assert!(direct.error.is_none() && remote.error.is_none());
     assert_eq!(g.score(&[0, 1]).0, u128::from(remote.gas - direct.gas));
+}
+
+#[test]
+fn automatic_frames_require_opt_in_and_respect_explicit_lists() {
+    let policy = |text| {
+        let s = toml::from_str::<Settings>(text).unwrap();
+        serde_json::to_string(&s.frames).unwrap()
+    };
+    assert_eq!(policy(""), "[]");
+    assert_eq!(policy("split = 'never'"), "[]");
+    assert_eq!(policy("frames = 'auto'"), "null");
+    assert_eq!(policy("split = 'auto'"), "null");
+    assert_eq!(policy("split = 'auto'\nframes = []"), "[]");
+    assert_eq!(policy("split = 'auto'\nframes = ['A.f']"), r#"["A.f"]"#);
+    assert!(toml::from_str::<Settings>("frames = 'other'").is_err());
+    assert!(toml::from_str::<Settings>("frame = 'auto'").is_err());
+}
+
+#[test]
+fn automatic_search_keeps_shortlists_for_each_contract_count() {
+    let settings = Settings::default();
+    assert_eq!(settings.contracts(999), 8);
+    assert_eq!(settings.contracts(1_000), 12);
+    let fixed = toml::from_str::<Settings>("max_contracts = 2").unwrap();
+    assert_eq!(fixed.contracts(100_000), 2);
+    let g = star(400, 30);
+    let mut search = g.search_counts(true).unwrap();
+    for count in 2..=4 {
+        let cuts = search.take(count);
+        assert!(!cuts.is_empty() && cuts.len() <= TOP);
+        for (_, plan) in cuts {
+            assert_eq!(plan.iter().max().unwrap() + 1, count);
+            assert!(g.feasible(&plan));
+        }
+    }
+    assert!(search.take(5).is_empty());
+}
+
+#[test]
+fn deployment_is_amortized_over_weighted_invocations() {
+    assert_eq!(objective(700, 40, 100, 3), 6_100);
+    assert_eq!(objective(700, 40, 0, 0), 700);
+    assert_eq!(objective(700, u128::MAX, 2, 1), u128::MAX);
+}
+
+#[test]
+fn hot_frames_use_the_full_backend_capacity_in_profile_order() {
+    let mut g = star(400, 30);
+    g.nodes.resize(20, Frame::default());
+    for (i, frame) in g.nodes.iter_mut().enumerate() {
+        frame.id = 2 * i;
+    }
+    let mut gas = (0..20).collect::<Vec<_>>();
+    gas[0] = 100;
+    let hot = g.hot_frames(&g.ranked(&gas));
+    assert_eq!(hot.len(), 16);
+    assert_eq!(hot[0], usize::MAX);
+    assert_eq!(hot[1..], (5..20).rev().map(|i| 2 * i).collect::<Vec<_>>());
 }

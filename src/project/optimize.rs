@@ -479,6 +479,11 @@ fn split_layouts(graph: &adder::graph::Parsed, p: &split::Partition, runs: u64) 
     add("--simplify 0 --land 0", hot);
     add("--lanes 1", hot);
     add("--lanes 1 --deep-hot 1", hot);
+    // Hot scheduling can remove a cursor needed by a remote call.
+    // Try one narrower prefix as well as the full backend capacity.
+    if hot.len() > 6 {
+        add("--lanes 1 --deep-hot 1", &hot[..6]);
+    }
     // On long-lived bundles also compete a deeper stack. Keep the
     // conservative trial above in case a join needs its free window.
     if runs >= 10_000 {
@@ -580,7 +585,13 @@ import Adder.GenBundle
     ) -> Result<Vec<u8>> {
         let cases = self.workload("Export")?;
         let weight = cases.iter().map(|case| u128::from(case.weight())).sum();
-        let project = cache::Key::project(self)?;
+        // A split plan's Lean export depends on sources and reader
+        // settings (included by trial_export), not gas weights or caps.
+        let mut project = cache::Key::library(self)?;
+        project.file(env::current_exe()?)?;
+        for path in sources()? {
+            project.file(path)?;
+        }
         let prior = best.hits.clone();
         let lean = LeanSlots(Mutex::new(self.jobs.min(2)), Condvar::new());
         let trial = |placement: &str, module: &str, flags: &str| -> Result<SplitCandidate> {
@@ -589,12 +600,9 @@ import Adder.GenBundle
             cmd.env("ADDER_VERIFY_IR", "1")
                 .args(["__candidate", &format!("{module}.graph")])
                 .arg(&out)
-                .args([
-                    "--runs",
-                    &runs.to_string(),
-                    "--turns",
-                    &MODEL_TURNS.to_string(),
-                ])
+                // Relocatable objects are scheduled by gas alone. Price
+                // deployment after linking, sharing codegen across runs.
+                .args(["--turns", &MODEL_TURNS.to_string()])
                 .args(flags.split_whitespace());
             cache::layout(&mut cmd, !self.no_cache)?;
             let path = out.join("code");
@@ -715,20 +723,6 @@ import Adder.GenBundle
                             {
                                 continue;
                             }
-                            let incumbent = &trials[split_winner(&trials, runs, weight)].partition;
-                            if flags.contains("--expand ")
-                                && !cases.iter().all(|case| {
-                                    match (
-                                        candidate.partition.bundle.run(case),
-                                        incumbent.bundle.run(case),
-                                    ) {
-                                        (Ok((new, _)), Ok((old, _))) => new.gas <= old.gas,
-                                        _ => false,
-                                    }
-                                })
-                            {
-                                continue;
-                            }
                             trials.push(candidate);
                         }
                         Err(e) => eprintln!("  Skipping split layout · {e}"),
@@ -757,7 +751,10 @@ import Adder.GenBundle
                     chosen.partition.price
                 );
             }
-            println!("  Selected bundle · {} gas", chosen.partition.price);
+            println!(
+                "  Selected bundle · {} gas · {} deployment gas",
+                chosen.partition.price, chosen.partition.deploy
+            );
             let plan = ExportPlan::from_frames(chosen.placement);
             Candidate::publish_plan(&chosen.path, dir, &self.name, &plan)?;
             return chosen.partition.bundle.publish(self, dir, plan.module());
@@ -817,36 +814,46 @@ import Adder.GenBundle
             && names.lines().count() > 32
             && crate::read_graph("Export.graph").graph.has_arrays()
         {
-            let out = tmp.path().join("bounded");
-            let mut cmd = Command::new(env::current_exe()?);
-            cmd.env("ADDER_VERIFY_IR", "1").args(["__candidate", "Export.graph"])
-                .arg(&out)
-                .args([
-                    "--runs",
-                    &runs.to_string(),
-                    "--turns",
-                    &MODEL_TURNS.to_string(),
-                ])
-                .args(BOUNDED_OBJECTS.split_whitespace())
-                .args(["--simplify", "0", "--land", "0"]);
-            let path = out.join("code");
-            if cache::layout(&mut cmd, !self.no_cache).is_ok()
-                && path.with_extension("obj").exists()
-            {
+            let mut seeds = vec![("bounded", "--simplify 0 --land 0".to_owned())];
+            while let Some((label, extra)) = seeds.pop() {
+                let out = tmp.path().join(label);
+                let mut cmd = Command::new(env::current_exe()?);
+                cmd.env("ADDER_VERIFY_IR", "1")
+                    .args(["__candidate", "Export.graph"])
+                    .arg(&out)
+                    .args(["--turns", &MODEL_TURNS.to_string()])
+                    .args(BOUNDED_OBJECTS.split_whitespace())
+                    .args(extra.split_whitespace());
+                let path = out.join("code");
+                if cache::layout(&mut cmd, !self.no_cache).is_err()
+                    || !path.with_extension("obj").exists()
+                {
+                    // Some loops need the non-branching turn layout.
+                    if label == "bounded" {
+                        seeds.push(("linear", format!("{FAST} --turn-jumps 0 --places 32")));
+                    }
+                    continue;
+                }
                 let objects = fs::read(path.with_extension("obj"))?;
-                if self.build.exceeds(&path, &objects)? {
-                    match split::partition(&path, &objects, self, "Export", runs, auto_inline, None) {
-                        Ok(bundle) => {
-                            return self.choose_partition(
-                                bundle,
-                                fast,
-                                path,
-                                tmp.path(),
-                                runs,
-                                dir,
-                            );
+                if !self.build.exceeds(&path, &objects)? {
+                    break;
+                }
+                match split::partition(&path, &objects, self, "Export", runs, auto_inline, None) {
+                    Ok(bundle) => {
+                        return self.choose_partition(bundle, fast, path, tmp.path(), runs, dir);
+                    }
+                    Err(e) => eprintln!("  Bounded partition rejected ({label}) · {e}"),
+                }
+                if label == "bounded" || label == "linear" {
+                    if let Ok(hot) = split::pilot_hot(&path, &objects, self, runs) {
+                        if !hot.is_empty() {
+                            println!("  Profiling only · hot frames {hot:?}");
+                            let mut flags = format!("{INLINE_OBJECTS} --lanes 1 --deep-hot 1");
+                            for id in hot {
+                                flags.push_str(&format!(" --hot-frame {id}"));
+                            }
+                            seeds.push(("hot", flags));
                         }
-                        Err(e) => eprintln!("  Bounded partition rejected · {e}"),
                     }
                 }
             }
@@ -1397,12 +1404,18 @@ mod tests {
 
     #[test]
     fn wide_object_trial_preserves_split_and_hot_options() {
-        let flags = format!("{BOUNDED_OBJECTS} {INLINE_OBJECTS} {WIDE_OBJECTS} --hot-frame 3");
+        let mut flags = format!("{BOUNDED_OBJECTS} {INLINE_OBJECTS} {WIDE_OBJECTS}");
+        for i in 0..16 {
+            flags.push_str(&format!(" --hot-frame {i}"));
+        }
         let args: Vec<_> = flags.split_whitespace().map(str::to_owned).collect();
         let opt = crate::options(&args);
         assert_eq!((opt.beam, opt.max_moves, opt.places), (6, 4, 32));
         assert!(opt.objects && opt.bounded_joins && opt.deep_hot);
-        assert_eq!(opt.hot_frames[0], Some(3));
+        assert_eq!(opt.hot_frames, std::array::from_fn(Some));
+        let graph = adder::graph::parse("W 4\nU 1\nwadd 0 1\nO 2\n");
+        let mut inputs = LayoutInputs::new(&graph, false);
+        assert!(inputs.key(&args) != inputs.key(&args[..args.len() - 2]));
     }
 
     #[test]
