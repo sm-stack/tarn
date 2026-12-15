@@ -1,0 +1,32 @@
+# Use the generated sources verbatim. A Statements root would also claim
+# upstream's Statements.Security, so list only exact module names.
+name = "contract"
+defaultTargets = ["VerifiedContract"]
+
+[[require]]
+name = "adder"
+path = "../../../../formal"
+
+[[lean_lib]]
+name = "Sources"
+srcDir = "../../src"
+roots = ["Params"]
+leanOptions = { maxHeartbeats = 64000000, maxRecDepth = 65536, weak.adder.kernelSeconds = 300, weak.adder.projectSites = true }
+
+[[lean_lib]]
+name = "VerifiedContract"
+srcDir = "../../.adder"
+roots = []
+globs = [
+  "Export", "Artifact", "Statements",
+  "ArtifactPart0", "ArtifactPart1", "ArtifactPart2", "ArtifactPart3", "ArtifactPart4",
+  "ArtifactPart5", "ArtifactPart6", "ArtifactPart7", "ArtifactPart8", "ArtifactPart9",
+  "ArtifactPart10", "ArtifactPart11", "ArtifactPart12", "ArtifactPart13", "ArtifactPart14",
+  "ArtifactPart15", "ArtifactPart16", "ArtifactPart17", "ArtifactPart18", "ArtifactPart19",
+  "ArtifactPart20", "ArtifactPart21", "ArtifactPart22", "ArtifactPart23", "ArtifactPart24",
+  "ArtifactPart25", "ArtifactPart26", "ArtifactPart27", "ArtifactPart28", "ArtifactPart29",
+  "ArtifactPart30", "ArtifactPart31", "ArtifactPart32", "ArtifactPart33", "ArtifactPart34",
+  "ArtifactPart35", "ArtifactPart36", "ArtifactPart37", "ArtifactPart38", "ArtifactPart39",
+  "ArtifactPart40", "ArtifactPart41", "ArtifactPart42", "ArtifactPart43", "ArtifactPart44",
+]
+leanOptions = { maxHeartbeats = 64000000, maxRecDepth = 65536, weak.adder.kernelSeconds = 300, weak.adder.projectSites = true }
