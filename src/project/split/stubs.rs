@@ -7,6 +7,7 @@ pub(super) fn push(code: &mut Vec<u8>, v: usize) {
 pub(super) fn patch(code: &mut [u8], site: usize, v: usize) {
     code[site..site + 2].copy_from_slice(&u16::try_from(v).expect("PUSH2 offset").to_be_bytes());
 }
+// Fixed by GenBundle.moduleLinks. Check at every scalar stub site.
 pub(super) const SCRATCH: usize = 4096;
 // Child clamps untrusted lengths to 32 bits and copies the payload to
 // region zero. It returns the transformed region without an ABI header.
@@ -33,9 +34,13 @@ pub(super) fn array_stub(code: &mut Vec<u8>, id: usize, addr: &[u8]) -> usize {
     pc
 }
 
-pub(super) fn stub(code: &mut Vec<u8>, f: &Frame, addr: &[u8]) -> usize {
+pub(super) fn stub(code: &mut Vec<u8>, f: &Frame, addr: &[u8]) -> Result<usize> {
+    if f.landing.is_some() { return Err("hash landing requires a local frame".into()); }
+    if f.lo.is_none() {
+        adder::verify_ir::split_scratch(f.caller_end, SCRATCH)?;
+    }
     if f.transform {
-        return array_stub(code, f.id, addr);
+        return Ok(array_stub(code, f.id, addr));
     }
     code.push(0x5b);
     if f.lo.is_some() {
@@ -71,7 +76,7 @@ pub(super) fn stub(code: &mut Vec<u8>, f: &Frame, addr: &[u8]) -> usize {
             code.extend([0x01, 0x51, 0x91, 0x90]);
         }
         code.extend([0x50, 0x56]);
-        return pc;
+        return Ok(pc);
     }
     push(code, f.id);
     code.push(0x90);
@@ -95,5 +100,5 @@ pub(super) fn stub(code: &mut Vec<u8>, f: &Frame, addr: &[u8]) -> usize {
         code.extend([0x51, 0x90])
     }
     code.push(0x56);
-    pc
+    Ok(pc)
 }

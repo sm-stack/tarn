@@ -684,3 +684,37 @@ fn hot_frames_use_the_full_backend_capacity_in_profile_order() {
     assert_eq!(hot[0], usize::MAX);
     assert_eq!(hot[1..], (5..20).rev().map(|i| 2 * i).collect::<Vec<_>>());
 }
+
+#[test]
+fn scalar_stubs_check_the_entire_caller_before_emitting() {
+    let mut code = vec![0x5b];
+    let mut f = Frame { inputs: 1, outputs: 1, caller_end: SCRATCH + 1, ..Frame::default() };
+    assert!(stub(&mut code, &f, PROXY.as_slice()).unwrap_err().to_string().contains("overlaps"));
+    assert_eq!(code, [0x5b]);
+    f.caller_end = SCRATCH;
+    let pc = stub(&mut code, &f, PROXY.as_slice()).unwrap();
+    assert_eq!(code[pc], 0xfa);
+}
+
+#[test]
+fn scalar_frame_headers_preserve_hash_landing_and_caller_bound() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("code");
+    let graph = adder::graph::parse("B\nWV 0\nN 0\nW 0\nwcall 0 0 0\nO 1\n");
+    let read = || frames(&path, &[0x5b; 8], "mix", &Settings::default(), &graph, 200);
+    fs::write(path.with_extension("reloc"), "[8,[],[[1,0]],[]]").unwrap();
+    fs::write(path.with_extension("facts"), "B 0\n").unwrap();
+    fs::write(path.with_extension("plan"), "FN 0 4 1 0 64 65536 32\nRET 0 :\n").unwrap();
+    fs::write(path.with_extension("gas"), "gas 100\n").unwrap();
+    assert!(read().is_err());
+    fs::write(path.with_extension("gas"), "gas 100\ncaller_end 128\n").unwrap();
+    let g = read().unwrap();
+    let frame = &g.nodes[1];
+    assert_eq!(frame.caller_end, 128);
+    assert_eq!(frame.landing, Some([64, 65536, 32]));
+    assert!(frame.local);
+    assert!(!g.feasible(&[0, 1]));
+    assert!(stub(&mut vec![], frame, PROXY.as_slice()).is_err());
+    fs::write(path.with_extension("plan"), "FN 0 4 1 0 64 65536\n").unwrap();
+    assert!(read().is_err());
+}

@@ -202,6 +202,7 @@ pub(super) fn emit_whole(low: &Lowered, places: &Places, opt: &Options, base: us
     if !main.objects && base + size > 65536 { return Err("layout beyond PUSH2".into()); }
     let mut entries: HashMap<usize, usize> = HashMap::new();
     for (&number, function) in &functions {
+        main.caller_end = main.caller_end.max(function.built.caller_end);
         let start = main.code.len();
         entries.insert(number, base + start);
         // For a function that writes at an address: the bounds it asks of

@@ -173,11 +173,11 @@ impl<'a> Emitter<'a> {
                 LOp::Const(k) | LOp::Num(k) => (vec![IMM], vec![k]),
                 _ => (vec![v], vec![]),
             };
-            Op { req, imms, commutes: false, result: Some(name), tail: vec![], gas: 0, wit: None, places: vec![], more: vec![], call: None }
+            Op { req, imms, commutes: false, result: Some(name), tail: vec![], gas: 0, wit: None, places: vec![], more: vec![], traits: None, call: None }
         };
         let mut ends: Vec<Op> = values.iter().zip(&exit.names).filter(|(_, to)| exit.layout.contains(to)).map(|(&v, &to)| name(v, to)).collect();
         if let Some(zero) = exit.zero {
-            ends.push(Op { req: vec![IMM], imms: vec![U256::ZERO], commutes: false, result: Some(zero), tail: vec![], gas: 0, wit: None, places: vec![], more: vec![], call: None });
+            ends.push(Op { req: vec![IMM], imms: vec![U256::ZERO], commutes: false, result: Some(zero), tail: vec![], gas: 0, wit: None, places: vec![], more: vec![], traits: None, call: None });
         }
         let mut need_gone = vec![0u32; need.len()];
         self.reads(gone, &mut need_gone);

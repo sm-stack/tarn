@@ -73,6 +73,11 @@ pub(super) fn frames(
     } else {
         names
     };
+    let caller_end = if arrays { 0 } else {
+        fs::read_to_string(path.with_extension("gas"))?.lines()
+            .find_map(|line| line.strip_prefix("caller_end "))
+            .ok_or("missing scalar caller memory bound")?.parse()?
+    };
     let mut nodes = vec![Frame {
         name: "Main".into(),
         ..Frame::default()
@@ -83,8 +88,10 @@ pub(super) fn frames(
                 .split_whitespace()
                 .map(str::parse::<usize>)
                 .collect::<std::result::Result<Vec<_>, _>>()?;
-            let [id, start, inputs, outputs] = fields[..] else {
-                return Err(no_cut().into());
+            let (id, start, inputs, outputs, landing) = match fields[..] {
+                [id, start, inputs, outputs] => (id, start, inputs, outputs, None),
+                [id, start, inputs, 0, lo, hi, bytes] => (id, start, inputs, 0, Some([lo, hi, bytes])),
+                _ => return Err(format!("invalid FN header: {header}").into()),
             };
             let name = source
                 .get(id)
@@ -97,6 +104,8 @@ pub(super) fn frames(
                 start,
                 inputs,
                 outputs,
+                landing,
+                caller_end,
                 ..Frame::default()
             });
         } else {
@@ -197,7 +206,9 @@ pub(super) fn frames(
         }
     }
     for (i, f) in nodes.iter_mut().enumerate().skip(1) {
-        f.local = *local.get(f.id).ok_or_else(no_cut)?;
+        // A landed call receives a caller address. It cannot cross
+        // a contract boundary using the ordinary word stub ABI.
+        f.local = f.landing.is_some() || *local.get(f.id).ok_or_else(no_cut)?;
         let body = &graph.bodies[source[f.id]];
         // A direct REVERT must unwind this contract with its original bytes.
         f.local |= !body.requires.is_empty() || !body.ran.is_empty();

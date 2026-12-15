@@ -114,14 +114,15 @@ impl Graph {
                         data.push((start + (*at - f.start), buf));
                     }
                     if i > 0 {
-                        m.plan += &format!("FN {} {start} {} {}\n", f.id, f.inputs, f.outputs);
+                        let suffix = f.landing.map_or_else(String::new, |[lo, hi, n]| format!(" {lo} {hi} {n}"));
+                        m.plan += &format!("FN {} {start} {} {}{suffix}\n", f.id, f.inputs, f.outputs);
                     }
                     m.plan += &f.plan;
                 } else if called.contains(&i) {
                     let sat = &mut satellites[p[i] - 1];
                     if let Some(route) = sat.routes.iter_mut().find(|r| r.id == f.id) {
                         entries.insert(i, start);
-                        let pc = stub(&mut m.code, f, &bytes(&sat.address)?);
+                        let pc = stub(&mut m.code, f, &bytes(&sat.address)?)?;
                         if bin == 0 {
                             route.stub = Some(pc)
                         } else {

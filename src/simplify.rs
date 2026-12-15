@@ -108,20 +108,71 @@ fn unreduced(g: &FGraph, x: u32, m: u32) -> u32 {
     }
 }
 
+// Mirror RefineArr.isWordNode, including the predecessor checks.
+fn is_word_node(g: &FGraph, x: u32) -> bool {
+    match g.nodes[x as usize] {
+        Num(_) | Word(_) => true,
+        Read(y) | ALen(y) => y < x,
+        Pre(_, _, _, parts, _) => parts.words().into_iter().all(|y| y < x),
+        _ => false,
+    }
+}
+
+// Simplify.upper falls back to Simplify.bits with fuel two. Unlike
+// the optimizer's bit analysis, an unknown is not a full-width proof.
+fn checked_bits(g: &FGraph, x: u32, fuel: usize) -> Option<U256> {
+    let next = fuel.checked_sub(1)?;
+    let at = |a| checked_bits(g, a, next);
+    match g.nodes[x as usize] {
+        Num(n) => Some(n),
+        Hash(..) | HashOf(..) => Some(U256::MAX),
+        _ if is_word_node(g, x) => Some(U256::MAX),
+        And(a, b) => literal(g, b).or_else(|| literal(g, a)),
+        Or(a, b) => Some(at(a)? | at(b)?),
+        ShlBy(s, a) => Some(at(a).unwrap_or(U256::MAX) << shift(g, s)?),
+        ShrBy(s, a) => Some(at(a)? >> shift(g, s)?),
+        WMod(_, m) | WAddMod(_, _, m) | WMulMod(_, _, m) => {
+            let n = literal(g, m)?.saturating_sub(U256::ONE);
+            Some(U256::MAX >> n.leading_zeros().min(255))
+        }
+        _ => None,
+    }
+}
+
+/// Simplify.small, including RefineArr.isWordNode and Simplify.wraps.
+/// The only bounded parameter is the counter of a checked counted loop.
+fn small(g: &FGraph, x: u32, counter: Option<u32>) -> bool {
+    let bounded = |i| upper(g, i, 12).is_some();
+    match g.nodes[x as usize] {
+        WAdd(..) | WSub(..) | WMul(..) | ShlBy(..) | Lt(..) | Eq(..) | IsZero(_) | Byte(..) => true,
+        And(a, b) => bounded(b) || bounded(a),
+        Or(a, b) | Xor(a, b) => bounded(a) && bounded(b),
+        WMod(_, m) | WAddMod(_, _, m) | WMulMod(_, _, m) => bounded(m),
+        WDiv(a, _) | ShrBy(_, a) => bounded(a),
+        WVar(j) => counter == Some(j),
+        _ => is_word_node(g, x),
+    }
+}
+
+fn count_word(g: &FGraph, x: u32) -> bool {
+    let known = |a| small(g, a, None);
+    match g.nodes[x as usize] {
+        Ite(t, a, b) => known(a) && known(b) || g.nodes[t as usize] == Lt(a, b) && (known(a) || known(b)),
+        _ => known(x),
+    }
+}
+
 /// Numeric upper endpoint, inclusive. Unknown graph parameters need not
 /// even be words in the local refinement theorem. Match its finite fuel.
 fn upper(g: &FGraph, x: u32, fuel: usize) -> Option<U256> {
     let next = fuel.checked_sub(1)?;
     let at = |a| upper(g, a, next);
     match g.nodes[x as usize] {
-        Num(n) => Some(n),
-        Word(_) | Read(_) | ALen(_) => Some(U256::MAX),
-        And(a, b) => literal(g, b).or_else(|| literal(g, a)),
         ShrBy(s, a) => Some(at(a)? >> shift(g, s)?),
         WMod(_, m) | WAddMod(_, _, m) | WMulMod(_, _, m) => Some(literal(g, m)?.saturating_sub(U256::ONE)),
         WAdd(a, b) => at(a)?.checked_add(at(b)?),
         WMul(a, b) => at(a)?.checked_mul(at(b)?),
-        _ => None,
+        _ => checked_bits(g, x, 2),
     }
 }
 
@@ -150,18 +201,12 @@ pub struct Algebra {
     pub objects: bool,
 }
 
-fn step(g: &mut FGraph, seen: &[U256], node: FNode, index: bool, unpack: bool, algebra: Algebra) -> Option<u32> {
+fn step(g: &mut FGraph, counter: Option<u32>, seen: &[U256], node: FNode, index: bool, unpack: bool, algebra: Algebra) -> Option<u32> {
     if algebra.reduce {
         if let Some(x) = word::reduce(g, node, index) { return Some(x); }
     }
     let is = |x, n: u32| literal(g, x) == Some(U256::from(n));
-    // Substitution exposes e.g. a[0] + 0. An arbitrary source array
-    // contains naturals, so removing the wrapping add needs Simplify.small.
-    // A conditional or loop can return an arbitrary natural. Simplify.small
-    // cannot certify deleting the wrap on those results.
-    let small = |x: u32| (!(algebra.reduce || algebra.objects)
-        && !matches!(g.nodes[x as usize], Ite(..) | WLoop(..) | Loop(..))) || matches!(g.nodes[x as usize],
-        Num(_) | Word(_) | Read(_) | ALen(_) | WAdd(..) | WSub(..) | WMul(..) | ShlBy(..));
+    let small = |x| small(g, x, counter);
     let flag = |i: u32| matches!(g.nodes[i as usize], Eq(..) | Lt(..) | IsZero(_));
     match node {
         Eq(a, b) if is(a, 1) && flag(b) => Some(b),
@@ -546,7 +591,12 @@ fn factor_unit(source: &mut FGraph, roots: &[u32]) -> Vec<u32> {
     to
 }
 
+#[cfg(test)]
 fn unit(source: &mut FGraph, roots: &[u32], unpack: bool, forward: bool, writes: &[Vec<bool>], algebra: Algebra) -> Vec<u32> {
+    rewrite_unit(source, roots, unpack, forward, writes, algebra, None)
+}
+
+fn rewrite_unit(source: &mut FGraph, roots: &[u32], unpack: bool, forward: bool, writes: &[Vec<bool>], algebra: Algebra, counter: Option<u32>) -> Vec<u32> {
     let mut index = vec![false; source.nodes.len()];
     for (id, &node) in source.nodes.iter().enumerate().rev() {
         match node {
@@ -627,7 +677,7 @@ fn unit(source: &mut FGraph, roots: &[u32], unpack: bool, forward: bool, writes:
             },
             _ => None,
         };
-        let next = version.or(forwarded).or_else(|| step(&mut g, &seen, mapped, index, unpack, algebra));
+        let next = version.or(forwarded).or_else(|| step(&mut g, counter, &seen, mapped, index, unpack, algebra));
         // A loop or call projection can carry a failure. Replacing a
         // total word operation by that projection changes the certificate's
         // failure component. A shift of an unconstrained function argument
@@ -652,7 +702,7 @@ fn unit(source: &mut FGraph, roots: &[u32], unpack: bool, forward: bool, writes:
     }
     for (l, k, copy) in detached { g.loops[l].ainit[k] = copy; }
     if unpack && !algebra.lanes && source.has_arrays() && crowded(&g, roots.iter().map(|&r| to[r as usize])) {
-        return unit(source, roots, false, forward, writes, algebra);
+        return rewrite_unit(source, roots, false, forward, writes, algebra, counter);
     }
     *source = g;
     to
@@ -773,9 +823,19 @@ fn rewrite_units(source: &mut Parsed, forward: bool, detach: bool, algebra: Alge
     let mut changed = false;
     let mut witness = String::new();
     let writes = if detach { crate::arrays::writes(&source.bodies) } else { Vec::new() };
-    let mut run = |id, g: &mut FGraph, roots: Vec<u32>| {
+    // Rewrite.allowed must hold at every use of a bounded body.
+    let mut counters = vec![None];
+    counters.extend(source.bodies.iter().map(|b| Some(b.next.len() as u32)));
+    for g in std::iter::once(&source.graph).chain(source.bodies.iter().map(|b| &b.graph)) {
+        for lp in &g.loops {
+            if !lp.count.is_some_and(|x| count_word(g, x)) {
+                counters[lp.body as usize + 1] = None;
+            }
+        }
+    }
+    let mut run = |id: usize, g: &mut FGraph, roots: Vec<u32>| {
         let old = g.nodes.clone();
-        let mut to = if factor { factor_unit(g, &roots) } else { unit(g, &roots, true, forward, &writes, algebra) };
+        let mut to = if factor { factor_unit(g, &roots) } else { rewrite_unit(g, &roots, true, forward, &writes, algebra, counters[id]) };
         if id == 0 && !factor {
             let ends: Vec<_> = roots.iter().map(|&x| to[x as usize]).collect();
             crate::arrays::reuse_prefixes(g, &ends, &mut to);
@@ -1128,6 +1188,35 @@ mod tests {
     }
 
     #[test]
+    fn only_lean_small_operands_lose_word_wraps() {
+        use crate::graph::{CallInput, Parts};
+        let mut g = FGraph::default();
+        let x = g.node(WVar(0));
+        let one = g.node(Num(U256::ONE));
+        let a = g.node(ANew(one, x));
+        let parts = Parts::new(&[x], &[(0, 32)]);
+        for (node, expected) in [
+            (WVar(0), false), (AGet(a, x), false), (HashOf(parts), false),
+            (WDiv(x, one), false), (WDiv(one, x), true),
+            (Pre(2, 0, CallInput::Words, parts, None), true),
+            (And(x, one), true), (Or(x, one), false),
+        ] {
+            let value = g.node(node);
+            assert_eq!(small(&g, value, None), expected, "{node:?}");
+            let wrapped = g.node(WMul(value, one));
+            for algebra in [Algebra::default(), Algebra { objects: true, reduce: true, ..Algebra::default() }] {
+                let to = unit(&mut g.clone(), &[wrapped], false, false, &[], algebra);
+                // Reduction may spell the wrap as a zero-bit left shift.
+                if !expected || !algebra.reduce {
+                    assert_eq!(to[wrapped as usize] == to[value as usize], expected, "{node:?}");
+                }
+            }
+        }
+        assert!(small(&g, x, Some(0)));
+        assert!(!small(&g, x, Some(1)));
+    }
+
+    #[test]
     fn loop_arguments_requirements_and_stops_follow_their_units() {
         // Arrange
         let mut p = parse("B\nWV 0\nU 0\nwadd 1 0\nZ 2\nQ 2:ff\nstop 3\nN 2\nW 4\nU 0\nshrby 1 0\nWL 0 2 0 2\nO 3\nQ 2:aa ranif:2:3\n");
@@ -1135,16 +1224,17 @@ mod tests {
         let map = rewrite(&mut p);
         // Assert
         assert!(map.starts_with("MAP 0 0 1 0 2\n"));
-        assert!(map.contains("\nMAP 1 0 1 0 2\n"));
+        // State slot zero is an arbitrary natural. Only the counter is bounded.
+        assert!(map.contains("\nMAP 1 0 1 2 3\n"));
         assert_eq!(p.graph.loops[0].init, [0]);
         assert_eq!(p.graph.loops[0].count, Some(0));
         assert_eq!(p.outputs, [2]);
         assert_eq!(p.requires, [(0, vec![0xaa], vec![])]);
         assert_eq!(p.ran, [(1, 2, Some(0))]);
         let b = &p.bodies[0];
-        assert_eq!(b.next, [0]);
-        assert_eq!(b.requires, [(0, vec![0xff], vec![])]);
-        assert_eq!(b.stop, Some(2));
+        assert_eq!(b.next, [2]);
+        assert_eq!(b.requires, [(2, vec![0xff], vec![])]);
+        assert_eq!(b.stop, Some(3));
     }
 
     #[test]

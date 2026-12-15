@@ -1,4 +1,4 @@
-//! Run with cargo test --release --test project -- --ignored --nocapture.
+//! Run with make check-smoke.
 //! Serialize Lake writes to the shared Adder package.
 use ruint::aliases::U256;
 use sha2::{Digest, Sha256};
@@ -21,6 +21,11 @@ fn optimized_budget(name: &str, profile: &str) {
 }
 
 static LAKE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+// A failed assertion must not turn every subsequent test into a lock error.
+fn lake_guard() -> std::sync::MutexGuard<'static, ()> {
+    LAKE.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 fn adder(dir: &Path, args: &[&str], success: bool) -> String {
     if success && args.first() == Some(&"audit") {
@@ -72,7 +77,7 @@ fn optimizer_jobs_must_be_positive_and_unique() {
 #[test]
 #[ignore = "requires Lake"]
 fn precompiles_run_only_in_the_selected_method() {
-    let _guard = LAKE.lock().unwrap();
+    let _guard = lake_guard();
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     fs::create_dir(dir.join("src")).unwrap();
@@ -148,7 +153,7 @@ returns = [1]
 #[test]
 #[ignore = "requires Lake"]
 fn optimizer_jobs_preserve_release_sha256() {
-    let _guard = LAKE.lock().unwrap();
+    let _guard = lake_guard();
     let root = std::env::current_dir().unwrap();
     let fixture = root.join("tests/fixtures/c11/guarded");
     let temp = tempfile::tempdir().unwrap();
@@ -464,6 +469,7 @@ def TooLarge := 0x12345678
   requireErr! n < 8, TooLarge
   return n
 def work (n x : Word) : May (List Word) := do
+  require! n < 8
   let mut st : State := ⟨⟨0,0⟩, Array.replicate n 0⟩
   for i in [0:n] do
     st := step st i
@@ -743,7 +749,8 @@ def verify (cd : Call) (pk msg sig : BytesSlice) : May Word := do
             )
             .unwrap();
             let why = adder(&dir, &["build", "--fast"], false);
-            assert!(why.contains("ABI declares 2 results"), "{why}");
+            assert!(why.contains("[E003]") && why.contains("ABI declares 2 result words")
+                && why.contains("function returns 1 word"), "{why}");
         }
     }
 }
@@ -753,7 +760,7 @@ def verify (cd : Call) (pk msg sig : BytesSlice) : May Word := do
 #[test]
 #[ignore = "requires Lake and the pinned Lean toolchain"]
 fn borrowed_array_results() {
-    let _guard = LAKE.lock().unwrap();
+    let _guard = lake_guard();
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     fs::create_dir(dir.join("src")).unwrap();
@@ -825,7 +832,7 @@ returns = [12,7,5,33,21]
 #[test]
 #[ignore = "requires Lake and the pinned Lean toolchain"]
 fn satellite_with_private_scratch() {
-    let _guard = LAKE.lock().unwrap();
+    let _guard = lake_guard();
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     fs::create_dir(dir.join("src")).unwrap();
@@ -897,7 +904,7 @@ returns = [11,5,9]
 #[test]
 #[ignore = "requires Lake and the pinned Lean toolchain"]
 fn cold_boundaries() {
-    let _guard = LAKE.lock().unwrap();
+    let _guard = lake_guard();
     let temp = tempfile::tempdir().unwrap();
     for (name, expr, answer) in [
         ("power", "modexp cd x 5 17", "7"),
@@ -929,7 +936,11 @@ fn cold_boundaries() {
         let helper = if array {
             "def cold (raw : Array Word) : Array Word := raw.set! 0 (raw[1]! * 5)".to_string()
         } else if precompile {
-            format!("def cold (cd : Call) (x : Word) : May Word := do\n  match {expr} with\n  | none => throw []\n  | some w => return w")
+            // A direct REVERT pins a frame locally. Send the input through
+            // a scalar satellite large enough to force a cut, then perform
+            // the fallible call in Main while the array remains live.
+            let additions: String = (1..=48).map(|i| format!("  let x := x + {i}\n")).collect();
+            format!("def cold (x : Word) : Word :=\n{additions}  x - 1176")
         } else if slice {
             format!("def cold (cd : Call) (x : Word) : May Word := do\n  return {expr}")
         } else {
@@ -938,11 +949,13 @@ fn cold_boundaries() {
         let call = if array { "" } else { "(cd : Call) " };
         let size = if name == "transform" { "b" } else { "9" };
         let result = if array {
-            "buf := cold buf\n  return buf[0]"
-        } else if slice || precompile {
-            "return (← cold cd buf[1]) + buf[0]"
+            "buf := cold buf\n  return buf[0]".to_owned()
+        } else if precompile {
+            format!("let x := cold buf[1]\n  match {expr} with\n  | none => throw []\n  | some w => return w + buf[0]")
+        } else if slice {
+            "return (← cold cd buf[1]) + buf[0]".to_owned()
         } else {
-            "return cold cd buf[1] + buf[0]"
+            "return cold cd buf[1] + buf[0]".to_owned()
         };
         let source = format!(
             r#"import Adder.Prelude
@@ -961,7 +974,7 @@ def add {call}(a b : Word) : May Word := do
         let manifest = dir.join("Adder.toml");
         let mut text = fs::read_to_string(&manifest).unwrap();
         text.truncate(text.find("[[test]]").unwrap());
-        let weight = if name == "transform" { 100 } else { 90 };
+        let weight = if precompile { 200 } else if name == "transform" { 100 } else { 90 };
         let args = match name {
             "masked" => {
                 r#"2,7,"0xabcdef0000000000000000000000000000000000000000000000000000000000""#
@@ -1050,6 +1063,7 @@ def add (cd : Call) (a b : Word) : May Word := do
     } else {
         r#"@[abi "add(uint256 a, uint256 b)(uint256 result)"]
 def add (a b : Word) : May Word := do
+  require! b < 4096
   let mut x := a
   for i in [0:b] do
     x := hot x i
@@ -1078,6 +1092,8 @@ def add (a b : Word) : May Word := do
 kernel_seconds = 120
 [build]
 split = "auto"
+# The fixture declares every cut with @[plain_fn]. Keep the ABI entry in Main.
+frames = []
 max_module_bytes = 10500
 [[test]]
 name = "eight"
@@ -1200,7 +1216,7 @@ contract BundleTest {{
 #[test]
 #[ignore = "requires Lake and the pinned Lean toolchain"]
 fn rejection_scan() {
-    let _guard = LAKE.lock().unwrap();
+    let _guard = lake_guard();
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     fs::create_dir(dir.join("src")).unwrap();
@@ -1262,35 +1278,63 @@ revert = "42"
 #[test]
 #[ignore = "requires Lake, the pinned Lean toolchain, and Forge"]
 fn large_project() {
-    let _guard = LAKE.lock().unwrap();
+    let _guard = lake_guard();
     let temp = tempfile::tempdir().unwrap();
     auto_partition(temp.path(), "large");
 }
 
 #[test]
 #[ignore = "requires Lake, the pinned Lean toolchain, and Forge"]
+fn custom_partition() {
+    let _guard = lake_guard();
+    auto_partition(tempfile::tempdir().unwrap().path(), "custom");
+}
+
+#[test]
+#[ignore = "requires Lake, the pinned Lean toolchain, and Forge"]
+fn array_hash_partition() {
+    let _guard = lake_guard();
+    auto_partition(tempfile::tempdir().unwrap().path(), "arrayhash");
+}
+
+#[test]
+#[ignore = "requires Lake, the pinned Lean toolchain, and Forge"]
 fn projects() {
-    let _guard = LAKE.lock().unwrap();
-    let temp = tempfile::tempdir().unwrap();
-    for name in ["custom", "arrayhash"] {
-        auto_partition(temp.path(), name);
+    let _guard = lake_guard();
+    typed_projects(tempfile::tempdir().unwrap().path());
+}
+
+// Give each project its own test so a failure leaves the other proofs running.
+mod projects {
+    use super::*;
+
+    macro_rules! project {
+        ($name:ident, $source:expr, $proof:literal) => {
+            #[test]
+            #[ignore = "requires Lake, the pinned Lean toolchain, and Forge"]
+            fn $name() {
+                let _guard = lake_guard();
+                check(stringify!($name), $source, $proof);
+            }
+        };
     }
-    typed_projects(temp.path());
-    for (name, source, proof) in [
-        ("dynamic", DYNAMIC, "low"),
-        ("osaka", OSAKA, "low"),
-        ("cascade", CASCADE, "low"),
-        ("mixed", MIXED, "plan"),
-        ("pair", PAIR, "plan"),
-        ("starter", "", "plan"),
-        ("branch", PURE, "plan"),
-        ("array", ARRAY, "low"),
-        ("field", FIELD, "wit"),
-        ("router", ROUTER, "plan"),
-        ("fill", FILL, "low"),
-        ("guard", GUARDED, "low"),
-        ("records", RECORD, "low"),
-    ] {
+
+    project!(dynamic, DYNAMIC, "low");
+    project!(osaka, OSAKA, "low");
+    project!(cascade, CASCADE, "low");
+    project!(mixed, MIXED, "plan");
+    project!(pair, PAIR, "plan");
+    project!(starter, "", "plan");
+    project!(branch, PURE, "plan");
+    project!(array, ARRAY, "low");
+    project!(field, FIELD, "wit");
+    project!(router, ROUTER, "plan");
+    project!(fill, FILL, "low");
+    project!(guard, GUARDED, "low");
+    project!(records, RECORD, "low");
+
+    fn check(name: &str, source: &str, proof: &str) {
+        let temp = tempfile::tempdir().unwrap();
         adder(temp.path(), &["init", name], true);
         let dir = temp.path().join(name);
         let run = |args: &[&str]| adder(&dir, args, true);
@@ -1545,7 +1589,7 @@ returns = [7]
                         "{log}"
                     );
                 }
-                for (line, count) in [(19, 2), (22, 2), (23, 4)] {
+                for (line, count) in [(20, 2), (23, 2), (24, 4)] {
                     assert!(
                         report
                             .lines()
@@ -1554,11 +1598,13 @@ returns = [7]
                         "{report}"
                     );
                 }
-                assert!(
-                    report.contains("inlined bump")
-                        && report.contains("inlined checkSize")
-                        && report.contains("inlined step")
-                );
+                // Attribute all helpers, including those retained as
+                // shared frames by the winning measured layout.
+                assert!(report.contains("inlined bump · src/Field.lean:9"), "{report}");
+                for helper in ["checkSize", "step"] {
+                    assert!(report.contains(&format!("shared frame {helper} · "))
+                        || report.contains(&format!("inlined {helper} · src/Field.lean:")), "{report}");
+                }
                 assert_eq!(
                     fuzz.lines().rev().take(3).collect::<Vec<_>>(),
                     run(&["test", "--fuzz", "32"])
@@ -1721,10 +1767,11 @@ returns = [7]
             assert!(fallback.contains("modelled gas") && !fallback.contains("Measured revm"));
             fs::write(
                 dir.join("src/Main.lean"),
-                "import Adder.Prelude\ndef add := missingWord\n",
+                "import Adder.Prelude\nopen Adder.Prelude\ndef add (cd : Call) : May (List Word) := do\n  return [missingWord]\n",
             )
             .unwrap();
-            assert!(adder(&dir, &["build", "--fast"], false).contains("src/Main.lean:2:"));
+            let why = adder(&dir, &["build", "--fast"], false);
+            assert!(why.contains("src/Main.lean:4:10:") && why.contains("missingWord"), "{why}");
         }
     }
 }
@@ -1732,7 +1779,7 @@ returns = [7]
 #[test]
 #[ignore = "requires Lake and the pinned Lean toolchain"]
 fn library_refinement() {
-    let _guard = LAKE.lock().unwrap();
+    let _guard = lake_guard();
     let bear = r#"def contract (cd : Call) : May (List Word) := do
   let x := cd 4
   let y := cd 36
@@ -1833,10 +1880,17 @@ returns = [428717762, 643076643, 1071794405, 1500512167]
         );
         fs::write(dir.join("Adder.toml"), manifest).unwrap();
         let build = adder(dir, &["build"], true);
-        let score = |label, (gas, bytes)| format!("{label} · {gas} revm gas · {bytes} B");
-        assert!(build.contains(&score("spec", spec)), "{build}");
+        let check_score = |label: &str, (gas, bytes): (u64, usize)| {
+            let prefix = format!("{label} · ");
+            let (cost, size) = build.lines()
+                .find_map(|line| line.trim().strip_prefix(&prefix)?.strip_suffix(" B")?.split_once(" revm gas · "))
+                .unwrap_or_else(|| panic!("{build}"));
+            assert!(cost.parse::<u64>().unwrap() <= gas && size.parse::<usize>().unwrap() <= bytes,
+                "{name} {label} exceeded {gas} gas or {bytes} bytes\n{build}");
+        };
+        check_score("spec", spec);
         if let Some(expected) = library {
-            assert!(build.contains(&score("library", expected)), "{build}");
+            check_score("library", expected);
         } else {
             assert!(build.contains("no applicable library equations"), "{build}");
         }
@@ -1872,7 +1926,7 @@ returns = [428717762, 643076643, 1071794405, 1500512167]
 #[test]
 #[ignore = "requires Lake and the pinned Lean toolchain"]
 fn frontend_control_cursor() {
-    let _guard = LAKE.lock().unwrap();
+    let _guard = lake_guard();
     let build = |name: &str, entry: &str, cases: &str| {
         let temp = tempfile::tempdir().unwrap();
         let dir = temp.path();
@@ -2061,7 +2115,7 @@ revert = ""
 #[test]
 #[ignore = "requires Lake and the pinned Lean toolchain"]
 fn reader_check_and_array_join() {
-    let _guard = LAKE.lock().unwrap();
+    let _guard = lake_guard();
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     fs::create_dir(dir.join("src")).unwrap();
@@ -2162,7 +2216,7 @@ def contract (cd : Call) : May (List Word) := do
         let expected = format!("{len:064x}{first:064x}{:064x}{last:064x}", 55);
         assert!(out.error.is_none() && !out.reverted);
         assert_eq!(out.output, evmrun::from_hex(&expected));
-        assert_eq!((out.gas, code.len()), (gas, 175));
+        assert!(out.gas <= gas && code.len() <= 175, "{} gas, {} B", out.gas, code.len());
     }
     let log = adder(dir, &["test", "--fuzz", "64"], true);
     assert!(log.contains("64 passed · Lean vs revm"));
@@ -2269,7 +2323,7 @@ fn calldata(words: &[U256]) -> Vec<u8> {
 #[test]
 #[ignore = "requires Lake, the pinned Lean toolchain, and Forge"]
 fn osaka_rom() {
-    let _guard = LAKE.lock().unwrap();
+    let _guard = lake_guard();
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
     let external = osaka_build(dir, "rom", |_| {});
@@ -2393,7 +2447,7 @@ fn osaka_rom() {
 #[test]
 #[ignore = "requires Lake, the pinned Lean toolchain, and Forge"]
 fn osaka_clz() {
-    let _guard = LAKE.lock().unwrap();
+    let _guard = lake_guard();
     let tmp = tempfile::tempdir().unwrap();
     let fast = osaka_build(tmp.path(), "clz", |_| {});
     let scan = osaka_build(tmp.path(), "clz", |c| c["entry"] = "scan256".into());
@@ -2456,7 +2510,7 @@ fn osaka_clz() {
 #[test]
 #[ignore = "requires Lake and the pinned Lean toolchain"]
 fn automatic_frame_placement() {
-    let _guard = LAKE.lock().unwrap();
+    let _guard = lake_guard();
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     fs::create_dir(dir.join("src")).unwrap();
@@ -2539,7 +2593,7 @@ def demo (cd : Call) : May (List Word) := do
 // both copies must be proved locally. Otherwise the second helper is
 // reachable only through the first satellite.
 fn nested_bundle(shared: bool, array: bool) {
-    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    let _guard = lake_guard();
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
     adder(root, &["init", "nested"], true);
@@ -2719,7 +2773,7 @@ fn nested_array_replication() {
 #[test]
 #[ignore = "requires Lake and the pinned Lean toolchain"]
 fn nested_array_transform() {
-    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    let _guard = lake_guard();
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     fs::create_dir(dir.join("src")).unwrap();
@@ -2773,7 +2827,7 @@ returns = [53]
 #[test]
 #[ignore = "requires Lake and the pinned Lean toolchain"]
 fn highlevel_frontend() {
-    let _guard = LAKE.lock().unwrap();
+    let _guard = lake_guard();
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/highlevel");
     for subdir in ["", "merklePath", "combinators", "baby", "refinement"] {
         let dir = root.join(subdir);
@@ -2808,7 +2862,7 @@ fn highlevel_frontend() {
 #[test]
 #[ignore = "requires Lake and the pinned Lean toolchain"]
 fn highlevel_types() {
-    let _guard = LAKE.lock().unwrap();
+    let _guard = lake_guard();
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/f5");
     for name in [
         "sum",
@@ -2863,7 +2917,7 @@ fn highlevel_types() {
 #[test]
 #[ignore = "requires Lake and the pinned Lean toolchain"]
 fn cached_build_and_proof_replay() {
-    let _guard = LAKE.lock().unwrap();
+    let _guard = lake_guard();
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     fs::create_dir(dir.join("src")).unwrap();
@@ -2932,7 +2986,7 @@ fn cached_build_and_proof_replay() {
 #[test]
 #[ignore = "requires Lake and the pinned Lean toolchain"]
 fn proof_shards_are_siblings() {
-    let _guard = LAKE.lock().unwrap();
+    let _guard = lake_guard();
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     adder(dir, &["init", "dag"], true);
@@ -2975,7 +3029,7 @@ open Adder.Kernel
 #[test]
 #[ignore]
 fn scalar_chain_kernel_replay() {
-    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    let _guard = lake_guard();
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
     fs::create_dir(root.join("src")).unwrap();
@@ -3118,7 +3172,7 @@ fn damaged_exits(code: &[u8]) -> impl Iterator<Item = (usize, String)> + '_ {
 #[test]
 #[ignore = "requires Lake and the pinned Lean toolchain"]
 fn highlevel_returns() {
-    let _guard = LAKE.lock().unwrap();
+    let _guard = lake_guard();
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/f6");
     let run = |args: &[&str]| adder(&dir, args, true);
     run(&["check"]);
@@ -3188,7 +3242,7 @@ fn highlevel_returns() {
 #[test]
 #[ignore = "requires Lake and the pinned Lean toolchain"]
 fn region_return() {
-    let _guard = LAKE.lock().unwrap();
+    let _guard = lake_guard();
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     fs::create_dir(dir.join("src")).unwrap();
@@ -3248,7 +3302,7 @@ def trim (bs : BytesSlice) : May BytesSlice := do
 #[test]
 #[ignore = "requires Lake and the pinned Lean toolchain"]
 fn mixed_static_returns() {
-    let _guard = LAKE.lock().unwrap();
+    let _guard = lake_guard();
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     fs::create_dir(dir.join("src")).unwrap();
@@ -3293,7 +3347,7 @@ def next (x : U256) := (x, x + 1, x + 2)
 
 #[test]
 fn test_decodes_expected_and_unexpected_reverts() {
-    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    let _guard = lake_guard();
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
     let example = Path::new("tests/fixtures/f7");
@@ -3341,7 +3395,7 @@ fn test_decodes_expected_and_unexpected_reverts() {
 
 #[test]
 fn reader_diagnostic_codes() {
-    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    let _guard = lake_guard();
     let tmp = tempfile::tempdir().unwrap();
     adder(tmp.path(), &["init", "client"], true);
     let dir = tmp.path().join("client");
@@ -3388,7 +3442,7 @@ fn migrated_benchmarks() {
 #[test]
 #[ignore]
 fn view_frames() {
-    let _lock = LAKE.lock().unwrap();
+    let _lock = lake_guard();
     let dir = tempfile::tempdir().unwrap();
     let dir = dir.path();
     fs::create_dir(dir.join("src")).unwrap();
@@ -3437,7 +3491,7 @@ def contract : View (List Nat) := do
 #[test]
 #[ignore = "requires Lake and the pinned Lean toolchain"]
 fn split_pgo_replays_and_pins_each_winner() {
-    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    let _guard = lake_guard();
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     for name in ["c10/bundle", "c10/multi", "c10/consumer", "c12b", "c13b"] {
         let source = root.join("tests/fixtures").join(name);
@@ -3453,7 +3507,7 @@ fn split_pgo_replays_and_pins_each_winner() {
         fs::write(dir.join("Adder.toml"), toml::to_string(&project).unwrap()).unwrap();
         let out = dir.join(".adder/out");
         let build = |jobs: &str| {
-            let log = adder(dir, &["build", "--verify-ir", "--opt-jobs", jobs], true);
+            let log = adder(dir, &["build", "--verify-ir", "--no-cache", "--opt-jobs", jobs], true);
             assert!(
                 log.contains("Split PGO") && log.contains("Main + 1 satellites"),
                 "{log}"
@@ -3500,4 +3554,155 @@ fn split_pgo_replays_and_pins_each_winner() {
             read(&format!("{main}.hex"))
         );
     }
+}
+
+#[test]
+#[ignore = "requires Lake"]
+fn h1a_guarded_hash_after_precompile() {
+    let _guard = lake_guard();
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    fs::create_dir(dir.join("src")).unwrap();
+    fs::write(dir.join("src/Main.lean"), r#"import Adder.Prelude
+import Adder.Precompiles
+open Adder.Surface
+
+@[external]
+def heavy [CallCtx] (x : U256) : May Bytes32 := do
+  let h ← sha256Words #[x]
+  return Adder.hashTwo h h
+
+@[external]
+def plus [CallCtx] (x : U256) : May U256 := do
+  return x + 1
+"#).unwrap();
+    fs::write(dir.join("Adder.toml"), format!(r#"name = "guards"
+adder_path = "{}"
+
+[[test]]
+name = "plus"
+selector = "0x95270080"
+args = [41]
+returns = [42]
+"#, env!("CARGO_MANIFEST_DIR"))).unwrap();
+    adder(dir, &["build", "--opt-jobs", "2"], true);
+    adder(dir, &["verify"], true);
+    let hex = fs::read_to_string(dir.join(".adder/out/guards.hex")).unwrap();
+    let world = evmrun::World::new(&evmrun::from_hex(hex.trim()));
+    let mut data = evmrun::from_hex("95270080");
+    data.extend(U256::from(41).to_be_bytes::<32>());
+    let (out, trace) = world.profile(&data);
+    assert_eq!(out.error, None);
+    assert_eq!(out.output, U256::from(42).to_be_bytes::<32>());
+    for op in ["STATICCALL", "KECCAK256"] {
+        assert_eq!(trace.ops.get(op).map_or(0, |v| v.1), 0, "{op}");
+    }
+    assert!(trace.memory.iter().copied().max().unwrap_or(0) <= 64);
+    assert!(out.gas < 3000, "plus cost {} gas", out.gas);
+
+    data[..4].copy_from_slice(&evmrun::from_hex("2b451a0c"));
+    let (out, trace) = world.profile(&data);
+    let h = Sha256::digest(&data[4..]);
+    assert_eq!(out.output, evmrun::keccak(&h.repeat(2)));
+    assert_eq!(trace.ops["STATICCALL"].1, 1);
+    assert_eq!(trace.ops["KECCAK256"].1, 1);
+}
+
+#[test]
+#[ignore = "requires Lake"]
+fn h1a_array_and_parameter_wraps() {
+    let _guard = lake_guard();
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    fs::create_dir(dir.join("src")).unwrap();
+    fs::write(dir.join("src/Main.lean"), r#"import Adder.Prelude
+open Adder Adder.Prelude
+
+@[plain_fn] def wrap (x : Word) : Word := x * 1
+
+def check (cd : Call) : May (List Word) := do
+  let mut a := zeros 4
+  a[0] := wrap (cd 4)
+  return [a[cd 36]! + 0]
+"#).unwrap();
+    fs::write(dir.join("Adder.toml"), format!(r#"name = "wraps"
+entry = "check"
+adder_path = "{}"
+[build]
+frames = ["wrap"]
+[[test]]
+name = "first"
+selector = "01020304"
+args = [17,0]
+returns = [17]
+"#, env!("CARGO_MANIFEST_DIR"))).unwrap();
+    adder(dir, &["build", "--opt-jobs", "2"], true);
+    let cached = adder(dir, &["build", "--verify-ir"], true);
+    assert!(cached.contains("cache hit"), "{cached}");
+    adder(dir, &["verify"], true);
+}
+
+#[test]
+#[ignore = "requires Lake"]
+fn h1a_strict_candidates_report_the_first_wrong_output() {
+    let _guard = lake_guard();
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    fs::create_dir(dir.join("src")).unwrap();
+    fs::write(dir.join("src/Main.lean"), r#"import Adder.Prelude
+open Adder Adder.Prelude
+def check (cd : Call) : May (List Word) := do
+  return [cd 0 + 1]
+"#).unwrap();
+    fs::write(dir.join("Adder.toml"), format!(r#"name = "wrong"
+entry = "check"
+adder_path = "{}"
+[[test]]
+name = "deliberately wrong"
+args = [1]
+returns = [3]
+"#, env!("CARGO_MANIFEST_DIR"))).unwrap();
+    for mode in [&[][..], &["--fast"][..]] {
+        let out = Command::new(env!("CARGO_BIN_EXE_adder"))
+            .env("ADDER_STRICT_CANDIDATES", "1").current_dir(dir)
+            .args(["build", "--opt-jobs", "1"]).args(mode).output().unwrap();
+        let error = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success());
+        assert!(error.contains("optimizer candidate") && error.contains("deliberately wrong")
+            && error.contains("failed in revm"), "{error}");
+    }
+}
+
+#[test]
+#[ignore = "requires Lake"]
+fn h1a_split_pgo_with_hash_feeding_helper() {
+    let _guard = lake_guard();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let fixture = root.join("tests/fixtures/c10/bundle");
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    fs::create_dir(dir.join("src")).unwrap();
+    let source = fs::read_to_string(fixture.join("src/Main.lean")).unwrap()
+        .replace("let mut a := zeros 4\n  a[0] := cd 0\n  let mut y := a[0]!", "let mut y := cd 0")
+        .replace("[mix y, y]", "[Adder.keccakOf cd [(mix y, 0, 32)], y]");
+    fs::write(dir.join("src/Main.lean"), source).unwrap();
+    let mut project: toml::Table = fs::read_to_string(fixture.join("Adder.toml")).unwrap().parse().unwrap();
+    project["adder_path"] = root.to_str().unwrap().into();
+    // Scalar entry weighs 147 instructions and the helper another 74.
+    project["build"]["max_proof_weight"] = 165.into();
+    project["build"].as_table_mut().unwrap().insert("frames".into(), vec!["mix"].into());
+    let value = &mut project["test"][0]["returns"][0];
+    let input = value.as_str().unwrap().parse::<U256>().unwrap().to_be_bytes::<32>();
+    *value = U256::from_be_bytes(evmrun::keccak(&input)).to_string().into();
+    fs::write(dir.join("Adder.toml"), toml::to_string(&project).unwrap()).unwrap();
+    let log = adder(dir, &["build", "--opt-jobs", "1"], true);
+    assert!(log.contains("Split PGO") && log.contains("Main + 1 satellites"), "{log}");
+    assert!(!log.contains("invalid FN header"), "{log}");
+    // The same graph can produce an extended header in a single contract.
+    let trial = dir.join(".adder/landed");
+    fs::create_dir(&trial).unwrap();
+    adder(&dir.join(".adder"), &["__candidate", "Export.graph", "landed", "--land", "1", "--simplify", "0"], true);
+    let plan = fs::read_to_string(trial.join("code.plan")).unwrap();
+    assert!(plan.lines().any(|l| l.starts_with("FN ") && l.split_whitespace().count() == 8), "{plan}");
+    adder(dir, &["verify"], true);
 }

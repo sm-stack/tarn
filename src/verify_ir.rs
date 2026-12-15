@@ -1,4 +1,4 @@
-//! Linear structural checks at compiler boundaries. Both IRs are in
+//! Structural and semantic checks at compiler boundaries. Both IRs are in
 //! dependency order, so a backward-edge check also proves acyclicity.
 use crate::graph::{Requirement, Body, FGraph, FNode, Parsed, Parts};
 use crate::lower::{LOp, Lowered, Numbering, Numbers};
@@ -8,7 +8,20 @@ use std::collections::HashMap;
 type Check = Result<(), String>;
 
 pub fn enabled() -> bool {
-    cfg!(any(test, debug_assertions)) || std::env::var_os("ADDER_VERIFY_IR").is_some()
+    cfg!(any(test, debug_assertions)) || std::env::var_os("ADDER_VERIFY_IR").is_some() || strict_candidates()
+}
+
+pub fn strict_candidates() -> bool {
+    std::env::var_os("ADDER_STRICT_CANDIDATES").as_deref() == Some("1".as_ref())
+}
+
+/// A proposed layout may be impossible for this stack or ABI. Once
+/// placed, a violated IR invariant is a compiler error in strict mode.
+pub(crate) fn candidate(check: Check) -> Check {
+    if let Err(why) = &check {
+        assert!(!strict_candidates(), "invalid IR after layout: {why}");
+    }
+    check
 }
 
 fn index(id: u32, size: usize, role: &str) -> Check {
@@ -306,6 +319,63 @@ pub fn lowered(low: &Lowered) -> Check {
         Ok(())
     }
     unit(low, 0, false, &mut HashMap::new())
+}
+
+/// A physical call is guarded by the union of its live projections.
+/// Require a projection at its execution site. In particular, projections
+/// of separate choices on the same test must first be grouped. Checking
+/// every pinned node (including branch owners) also preserves ancestors.
+pub(crate) fn guarded(low: &Lowered, live: &[bool], origin: &[usize], placed: &[usize]) -> Check {
+    let mut sites = HashMap::new();
+    for (i, op) in low.ops.iter().enumerate() {
+        let home = placed[i];
+        if let Some(key) = op.invocation() {
+            let (site, witnessed, _) = sites.entry(key).or_insert((home, false, i));
+            if *site != home {
+                return Err(format!("projection {i} in region {home} separated from invocation in {site}"));
+            }
+            *witnessed |= live[i] && origin[i] == home;
+        } else if live[i] && !op.traits().speculatable && home != origin[i] {
+            return Err(format!("operation {i} would escape guard {} into region {home}", origin[i]));
+        }
+    }
+    if let Some(&(home, _, i)) = sites.values().filter(|v| !v.1).min_by_key(|v| v.2) {
+        return Err(format!("invocation at {i} would escape all live projection guards into region {home}"));
+    }
+    Ok(())
+}
+
+/// Only simultaneously live windows belong in this list.
+pub(crate) fn memory_map(outputs: usize, regions: &[(&str, std::ops::Range<usize>)]) -> Check {
+    for (i, (name, a)) in regions.iter().enumerate() {
+        if a.start > a.end || a.start % 32 != 0 || a.end % 32 != 0 {
+            return Err(format!("invalid memory region {name} {a:?}"));
+        }
+        // Terminal outputs may overwrite hash/ROM scratch, but writing
+        // them must never destroy a value still waiting to be returned.
+        if !matches!(*name, "zero" | "hash" | "ROM") && !a.is_empty() && a.start < outputs
+        {
+            return Err(format!("memory overlap: outputs and {name} {a:?}"));
+        }
+        if a.is_empty() {
+            continue;
+        }
+        for (other, b) in &regions[..i] {
+            if !b.is_empty() && a.start < b.end && b.start < a.end {
+                return Err(format!("memory overlap: {other} {b:?} and {name} {a:?}"));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// GenBundle's scalar stub proof fixes its base. Fail closed if any
+/// live caller byte can reach the request or result buffer.
+pub fn split_scratch(caller_end: usize, base: usize) -> Check {
+    if caller_end > base || !base.is_multiple_of(32) {
+        return Err(format!("split scratch at {base} overlaps caller memory ending at {caller_end}"));
+    }
+    Ok(())
 }
 
 pub fn placement(g: &Lowered, p: &Places) -> Check {

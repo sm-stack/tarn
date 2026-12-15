@@ -142,6 +142,122 @@ pub enum LOp {
     Forward(u32, u32),
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CostClass { O1, Dynamic, Call }
+
+/// Logical memory windows, not absolute byte offsets. ZERO is the
+/// out-of-bounds sentinel. NONE is the empty set.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct MemDomain(u8);
+
+impl MemDomain {
+    pub const NONE: Self = Self(0);
+    pub const ZERO: Self = Self(1);
+    pub const HASH_SCRATCH: Self = Self(2);
+    pub const ROM_SCRATCH: Self = Self(4);
+    pub const ARRAYS: Self = Self(8);
+    pub const PRECOMPILE_SCRATCH: Self = Self(16);
+    pub const CALLDATA: Self = Self(32);
+    pub const TABLES: Self = Self(64);
+
+    pub fn intersects(self, other: Self) -> bool { self.0 & other.0 != 0 }
+}
+
+impl std::ops::BitOr for MemDomain {
+    type Output = Self;
+    fn bitor(self, rhs: Self) -> Self { Self(self.0 | rhs.0) }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct OpTraits {
+    pub pure: bool,
+    pub may_trap: bool,
+    pub cost: CostClass,
+    pub reads: MemDomain,
+    pub writes: MemDomain,
+    pub speculatable: bool,
+}
+
+impl OpTraits {
+    pub fn touches(self, domains: MemDomain) -> bool {
+        (self.reads | self.writes).intersects(domains)
+    }
+
+    pub fn conflicts(self, other: Self) -> bool {
+        self.touches(other.writes) || other.touches(self.writes)
+    }
+}
+
+/// All projections of a physical operation share a single execution site.
+#[derive(Clone, Copy, Eq, PartialEq, Hash)]
+pub(crate) enum Invocation {
+    Pre(u32, crate::graph::CallInput, Parts, (u32, bool)),
+    Frame(u32),
+}
+
+impl LOp {
+    pub(crate) fn invocation(&self) -> Option<Invocation> {
+        match *self {
+            Self::Pre(addr, _, kind, args, slot) => Some(Invocation::Pre(addr, kind, args, slot)),
+            Self::LoopOut(l, _) => Some(Invocation::Frame(l)),
+            _ => None,
+        }
+    }
+
+    /// Exhaustive so every new lowering must declare its effects. Reads
+    /// of immutable calldata are pure. Control and witness-only nodes
+    /// are pinned even if they have no memory footprint.
+    pub fn traits(&self) -> OpTraits {
+        use CostClass::*;
+        use LOp::*;
+        use MemDomain as M;
+        let pure = OpTraits { pure: true, may_trap: false, cost: O1,
+            reads: M::NONE, writes: M::NONE, speculatable: true };
+        let pinned = OpTraits { speculatable: false, ..pure };
+        let memory = |reads, writes, cost| OpTraits {
+            pure: false, may_trap: true, reads, writes, cost, speculatable: false,
+        };
+        let arrays = M::ARRAYS;
+        let hash = M::HASH_SCRATCH;
+        match *self {
+            Const(_) | Num(_) | Var(_) | Value | Add(..) | AddMod(..) | Mul(..) | MulMod(..)
+            | Mod(_) | Neg(_) | Shl(..) | OfWord(_) | Shr(..) | Eq(..) | Lt(..) | IsZero(_)
+            | And(..) | WAdd(..) | WSub(..) | WMul(..) | WDiv(..) | WMod(..) | Or(..)
+            | Xor(..) | Not(_) | Clz(_) | WShl(..) | WAddMod(..) | WMulMod(..) | ShlBy(..)
+            | ShrBy(..) | Sar(..) | SDiv(..) | SMod(..) | SLt(..) | Byte(..) | JoinLen(..) => pure,
+            Input(_) | Word(_) | Read(_) | Size => OpTraits { reads: M::CALLDATA, ..pure },
+            WExp(..) => OpTraits { cost: Dynamic, ..pinned },
+            Ite(..) | Sel(..) | Turns => pinned,
+            Data(_) => OpTraits { reads: M::CALLDATA, ..pinned },
+            Base(_) | After(..) | Forward(..) => OpTraits { reads: arrays, ..pinned },
+            Pick(..) => memory(M::TABLES, M::NONE, O1),
+            Rom(..) => memory(M::ROM_SCRATCH, M::ROM_SCRATCH, O1),
+            MLoad(_) => memory(arrays | M::ZERO, M::NONE, O1),
+            MStore(..) => memory(M::NONE, arrays | M::ZERO, O1),
+            Hash(..) | HashOf(_) | HashAt(_) => memory(hash, hash, O1),
+            HashPair(..) => memory(hash | M::CALLDATA, hash, O1),
+            HashMem(..) | HashPrefix(..) => memory(arrays, M::NONE, Dynamic),
+            Slice(..) => memory(arrays | M::CALLDATA, arrays, Dynamic),
+            CdCopy(..) => memory(M::CALLDATA, arrays, Dynamic),
+            Reserve(..) => memory(M::NONE, arrays, Dynamic),
+            MemCopy(..) | JoinCopy(..) | PackLow(..) | Fill(..) => memory(arrays, arrays, Dynamic),
+            Pre(_, _, kind, ..) => {
+                use crate::graph::CallInput::*;
+                let input = match kind {
+                    Words => M::NONE,
+                    Calldata => M::CALLDATA,
+                    Memory | BytePrefix => arrays,
+                };
+                memory(input | M::PRECOMPILE_SCRATCH, M::PRECOMPILE_SCRATCH, Call)
+            }
+            LoopOut(..) => {
+                let frame = arrays | hash | M::ROM_SCRATCH | M::PRECOMPILE_SCRATCH | M::TABLES | M::ZERO;
+                memory(frame | M::CALLDATA, frame, Call)
+            }
+        }
+    }
+}
+
 /// Where in memory the bytes a hash of parts takes begin, so that every
 /// word can be stored with its bytes in place, and where each part's lie.
 pub fn window(cuts: &[(u8, u8)]) -> (usize, Vec<usize>) {
@@ -847,12 +963,21 @@ fn lower_graph(
             readers[i as usize] += 1;
         }
     }
+    // Masking and HashAt erase branches before region building. Include
+    // effects reached through pure consumers, even in a straight turn.
+    let mut effect = vec![false; n];
+    for (id, op) in ops.iter().enumerate() {
+        effect[id] = (!op.traits().speculatable && !matches!(op, LOp::Ite(..) | LOp::Turns))
+            || op.reads(word[id]).iter().any(|&(x, _)| effect[x as usize]);
+    }
     let mut placed: HashMap<usize, [u32; 4]> = HashMap::new();
     let mut chosen: HashSet<usize> = HashSet::new();
     for id in (0..n).filter(|&id| live[id]) {
         let LOp::Hash(2, [m0, m1, ..]) = ops[id] else { continue };
         let (LOp::Ite(b, o0, x), LOp::Ite(b1, x1, o1)) = (ops[m0 as usize], ops[m1 as usize]) else { continue };
         let alone = m0 != m1 && readers[m0 as usize] == 1 && readers[m1 as usize] == 1;
+        // x runs on either path. Distinct outer words become eager.
+        if o0 != o1 && (effect[o0 as usize] || effect[o1 as usize]) { continue; }
         if alone && b == b1 && x == x1 && bit(b) && word[m0 as usize] && word[m1 as usize] {
             placed.insert(id, [b, x, o0, o1]);
             chosen.extend([m0 as usize, m1 as usize]);
@@ -906,6 +1031,13 @@ fn lower_graph(
         }
         for id in 0..n {
             guarded[id] |= takes_reduced(&ops[id], word[id]).into_iter().any(|(v,_)| guarded[v as usize]);
+        }
+    }
+    if masks {
+        for (id, op) in ops.iter().enumerate() {
+            if let LOp::Ite(_, x, y) = *op {
+                guarded[id] |= effect[x as usize] || effect[y as usize];
+            }
         }
     }
     let mask_turn = masks && !TURN_JUMPS.with(|kept| kept.get());
@@ -1423,7 +1555,7 @@ mod tests {
         let answer = graph.node(FNode::Ite(input, load, zero));
         let lower = |g: &FGraph| lower_graph(g, &[answer], &HashSet::new(), false, &[U256::MAX], false, &[], &[], &[true], true);
         let branches = |low: Lowered| low.ops.iter().any(|op| matches!(op, LOp::Ite(..)));
-        assert!(!branches(lower(&graph)));
+        assert!(branches(lower(&graph)));
         graph.held.insert(load, vec![(input, true)]);
         assert!(branches(lower(&graph)));
         let other = graph.node(FNode::WVar(1));

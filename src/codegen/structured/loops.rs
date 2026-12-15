@@ -21,7 +21,7 @@ impl<'a> Emitter<'a> {
                 _ => req.push(v),
             }
         }
-        Op { req, imms, commutes: false, result: None, tail: vec![], gas: 0, wit: None, places: vec![], more: vec![], call: None }
+        Op { req, imms, commutes: false, result: None, tail: vec![], gas: 0, wit: None, places: vec![], more: vec![], traits: None, call: None }
     }
 
     // Estimate the one-time shuffle from the actual enclosing stack.
@@ -61,7 +61,7 @@ impl<'a> Emitter<'a> {
             tail.push(0x52);
             // Offset 0 is a PUSH0.
             let gas = if offset == 0 { 5 } else { 6 };
-            Op { req, imms, commutes: false, result: None, tail, gas, wit: None, places: vec![], more: vec![], call: None }
+            Op { req, imms, commutes: false, result: None, tail, gas, wit: None, places: vec![], more: vec![], traits: None, call: None }
         };
         self.loops[l].pre.iter().map(store).collect()
     }
@@ -179,7 +179,7 @@ impl<'a> Emitter<'a> {
         if let (LOp::Word(offset), false, None) = (self.low.ops[count as usize], on_top, head.guard) {
             let loaded = self.loops[l].loaded;
             need[loaded as usize] += 1;
-            entering.push(Op { req: vec![IMM], imms: vec![U256::from(offset)], commutes: false, result: Some(loaded), tail: vec![0x35], gas: 3, wit: None, places: vec![], more: vec![], call: None });
+            entering.push(Op { req: vec![IMM], imms: vec![U256::from(offset)], commutes: false, result: Some(loaded), tail: vec![0x35], gas: 3, wit: None, places: vec![], more: vec![], traits: None, call: None });
         }
         entering.extend(self.stored_before(l));
         entering.extend(self.delayed.remove(&l).unwrap_or_default());
@@ -187,7 +187,7 @@ impl<'a> Emitter<'a> {
             let mut tail = push_bytes(U256::from(offset));
             tail.push(0x52);
             entering.push(Op { req: vec![IMM], imms: vec![value], commutes: false, result: None,
-                tail, gas: 6, wit: None, places: vec![], more: vec![], call: None });
+                tail, gas: 6, wit: None, places: vec![], more: vec![], traits: None, call: None });
             self.plan.push(format!("SEED {} {offset}", self.numbers[l]));
         }
         entering.push(self.enter(l, &shape));

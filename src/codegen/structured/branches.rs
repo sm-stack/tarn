@@ -17,7 +17,7 @@ impl<'a> Emitter<'a> {
                     if let Some(&slot) = self.parked.get(&v) {
                         let mut bytes = push_bytes(U256::from(slot));
                         bytes.push(0x51);
-                        pending.push(Op { req: vec![], imms: vec![], commutes: false, result: Some(v), tail: bytes, gas: 6, wit: None, places: vec![], more: vec![], call: None });
+                        pending.push(Op { req: vec![], imms: vec![], commutes: false, result: Some(v), tail: bytes, gas: 6, wit: None, places: vec![], more: vec![], traits: None, call: None });
                     }
                 }
                 self.run_to(&pending, at, need, |stack| stack == layout, Some(layout))
@@ -530,7 +530,7 @@ impl<'a> Emitter<'a> {
         let fold = if first.is_some() { 0x01 } else { 0x03 };
         let mark = [0xa5u8; 32];
         let table_push: Vec<u8> = std::iter::once(0x7f).chain(mark).collect();
-        let op = |req: Vec<u32>, result: Option<u32>, tail: Vec<u8>, gas: u32, wit: Option<u32>| Op { req, imms: vec![], commutes: false, result, tail, gas, wit, places: vec![], more: vec![], call: None };
+        let op = |req: Vec<u32>, result: Option<u32>, tail: Vec<u8>, gas: u32, wit: Option<u32>| Op { req, imms: vec![], commutes: false, result, tail, gas, wit, places: vec![], more: vec![], traits: None, call: None };
         let mut swapped = pending.clone();
         swapped.push(op(vec![switch.sel], None, table_push.iter().copied().chain([0x90, 0x1a, 0x61, 0, 0, fold]).collect(), 15, Some(switch.sel)));
         // The operation that makes the node, with those just before it

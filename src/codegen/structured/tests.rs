@@ -226,7 +226,7 @@ fn cascade_swaps_two_live_words_without_a_second_jump() {
 fn cascade_stages_only_registers_and_respects_dependencies() {
     let call = Op { req: vec![IMM, 0, 1, 3, 2], imms: vec![U256::from(32u32)],
         commutes: false, result: None, tail: vec![0x56], gas: 8, wit: None,
-        places: vec![], more: vec![], call: Some(0) };
+        places: vec![], more: vec![], traits: None, call: Some(0) };
     let read = |v, result| Op { req: vec![v], imms: vec![], tail: vec![0x35],
         result: Some(result), call: None, ..call.clone() };
     let mut ops = [call.clone(), read(0, 2), read(1, 3), call.clone(), call.clone()];
@@ -246,7 +246,7 @@ fn pin_reuses_only_immediate_operands_and_preserves_witnesses() {
     let op = Op {
         req: vec![IMM, 0, IMM | 1], imms: vec![wide, wide], commutes: false,
         result: Some(1), tail: vec![0x08], gas: 8, wit: Some(5),
-        places: vec![None, Some(32)], more: vec![], call: None,
+        places: vec![None, Some(32)], more: vec![], traits: None, call: None,
     };
     assert!(pinned(std::slice::from_ref(&op), 3).is_none());
     let (trial, count) = pinned(&[op.clone(), op], 3).unwrap();
@@ -998,11 +998,13 @@ fn an_exclusive_hash_can_pass_a_read_but_not_a_write() {
     let side = |low: &Lowered| {
         let all = reach(low, &[]);
         let (regions, arms) = sides(low, &all, &[vec![low.outputs[0] as usize]], &[]);
-        settled(low, &all, regions, &arms, false, true)[low.at(hash).unwrap() as usize]
+        let placed = settled(low, &all, regions, &arms);
+        assert_eq!(placed[low.at(hash).unwrap() as usize], 1);
+        regions::check_order(low, &all, &placed, &arms)
     };
-    assert_eq!(side(&low), 1);
+    side(&low).unwrap();
     low.ops[low.outputs[1] as usize] = LOp::MStore(base, len, base);
-    assert_eq!(side(&low), 0);
+    assert!(side(&low).is_err());
 }
 
 #[test]
@@ -1025,15 +1027,17 @@ fn precompile_lanes_move_together_and_stop_at_memory_barriers() {
         let (a, b) = (low.outputs[0] as usize, low.outputs[1] as usize);
         let groups = if grouped { vec![vec![a, b]] } else { vec![vec![a], vec![b]] };
         let (regions, arms) = sides(low, &all, &groups, &[]);
-        let placed = settled(low, &all, regions, &arms, false, false);
-        [ok, result].map(|v| placed[low.at(v).unwrap() as usize])
+        let placed = settled(low, &all, regions.clone(), &arms);
+        crate::verify_ir::guarded(low, &all, &regions, &placed)?;
+        regions::check_order(low, &all, &placed, &arms)?;
+        Ok::<_, String>([ok, result].map(|v| placed[low.at(v).unwrap() as usize]))
     };
-    assert_eq!(sides_of_call(&low, true), [1, 1]);
-    assert_eq!(sides_of_call(&low, false), [0, 0]);
+    assert_eq!(sides_of_call(&low, true).unwrap(), [1, 1]);
+    assert!(sides_of_call(&low, false).is_err());
     let (base, len) = (low.at(base).unwrap(), low.at(len).unwrap());
     for barrier in [LOp::MStore(base, len, base), LOp::CdCopy(base, len, base), LOp::Reserve(base, len)] {
         low.ops[low.outputs[2] as usize] = barrier;
-        assert_eq!(sides_of_call(&low, true), [0, 0], "{barrier:?}");
+        assert!(sides_of_call(&low, true).is_err(), "{barrier:?}");
     }
 }
 
@@ -1065,7 +1069,9 @@ fn a_held_read_stays_on_its_side_past_a_read_but_not_a_store() {
     let side = |low: &Lowered| {
         let all = reach(low, &[]);
         let (regions, arms) = sides(low, &all, &[vec![low.outputs[0] as usize]], &[]);
-        settled(low, &all, regions, &arms, false, false)[low.at(first).unwrap() as usize]
+        let placed = settled(low, &all, regions, &arms);
+        assert_eq!(placed[low.at(first).unwrap() as usize], 1);
+        regions::check_order(low, &all, &placed, &arms)
     };
 
     // Act
@@ -1074,8 +1080,8 @@ fn a_held_read_stays_on_its_side_past_a_read_but_not_a_store() {
     let across_store = side(&low);
 
     // Assert
-    assert_eq!(across_read, 1);
-    assert_eq!(across_store, 0);
+    across_read.unwrap();
+    assert!(across_store.is_err());
 }
 
 #[test]
@@ -1328,7 +1334,7 @@ fn grouping_cannot_delay_a_requirement_past_the_next_array_base() {
         .filter_map(|(i, op)| matches!(op, LOp::Ite(..)).then_some(vec![i])).collect();
     assert_eq!(choices.len(), 2);
     assert!(low.ops[choices[0][0]..choices[1][0]].iter().any(|op| matches!(op, LOp::Base(Some(_)))));
-    assert!(grouped(&low, &all, choices, false).is_none());
+    assert!(grouped(&low, &all, choices).is_none());
 }
 
 #[test]
@@ -1444,4 +1450,136 @@ fn wide_turn_competes_with_lazy_spills() {
     assert_eq!(auto.linked(), lazy.linked());
     let out = evmrun::World::new(&auto.linked()).call(&U256::ONE.to_be_bytes::<32>());
     assert_eq!(out.output, U256::from(377 * 377).to_be_bytes::<32>());
+}
+
+#[test]
+fn guarded_counted_loops_refuse_outside_layout() {
+    for (count, require) in [("W 32", ""), ("U 1", "Q 0:ab\n")] {
+        let text = format!("B\nWV 0\nU 1\nwadd 0 1\n{require}N 2\nW 0\n{count}\nU 0\nWL 0 1 0 2\nT 0 3 2\nO 4\n");
+        let (low, words) = lowered_with_stops(&text, true);
+        let build = |outside| emit_with(&low, &words.places, &Options::default(), 0, &[],
+            &[Shape::plain(1)], None, &BTreeMap::new(), 128, Variant { outside, ..Variant::default() }, None);
+        assert!(build(true).err().unwrap().contains("speculate guarded loop"));
+        let world = evmrun::World::new(&build(false).unwrap().linked());
+        let mut data = [0; 64];
+        data[62] = 255;
+        let out = world.call(&data);
+        assert!(out.error.is_none() && !out.reverted && out.gas < 3000);
+        assert_eq!(out.output, [0; 32]);
+        data[31] = 1;
+        data[62] = 0;
+        data[63] = 3;
+        let out = world.call(&data);
+        if require.is_empty() {
+            assert_eq!(out.output, U256::from(3).to_be_bytes::<32>());
+        } else {
+            assert!(out.reverted);
+            assert_eq!(out.output, [0xab]);
+        }
+    }
+}
+
+#[test]
+fn switches_only_duplicate_constant_cost_computations() {
+    let (mut low, _) = lowered_with_stops("W 0\nO 0\n", true);
+    low.ops = vec![LOp::Word(0), LOp::Num(U256::ZERO), LOp::Num(U256::ONE),
+        LOp::Eq(0, 1), LOp::WAdd(0, 2), LOp::Eq(0, 2), LOp::Ite(5, 4, 1), LOp::Ite(3, 2, 6)];
+    let arms = HashMap::from([(7, (1, 2)), (6, (3, 4))]);
+    let switches = |low: &Lowered| find_switches(low, &[0, 0, 0, 0, 2, 2, 2, 0], &arms, &[1; 8]).0;
+    assert_eq!(switches(&low)[&7].before, [(4, 0)]);
+    for op in [LOp::WExp(0, 2), LOp::MLoad(0), LOp::Reserve(0, 2),
+        LOp::Slice(0, 2, 0, None), LOp::HashMem(0, 2), LOp::Rom(0, 2, false, 0)] {
+        low.ops[4] = op;
+        assert!(switches(&low).is_empty(), "{op:?}");
+    }
+}
+
+#[test]
+fn guarded_effects_ignore_barriers_in_their_own_or_sibling_arms() {
+    use crate::graph::{CallInput, Parts};
+    let (mut low, _) = lowered_with_stops("W 0\nO 0\n", true);
+    let parts = Parts::new(&[0], &[(0, 32)]);
+    let arms = HashMap::from([(4, (1, 2)), (5, (3, 4))]);
+    for first in [LOp::HashMem(0, 0), LOp::Pre(2, 0, CallInput::Words, parts, (0, false))] {
+        for second in [LOp::Hash(1, [0; 4]), LOp::Reserve(0, 0), LOp::Slice(0, 0, 0, None), LOp::LoopOut(0, 0)] {
+            low.ops = vec![LOp::Word(0), first, second, LOp::Num(U256::ZERO), LOp::Ite(0, 1, 3), LOp::Ite(0, 4, 3)];
+            for side in [1, 2, 4] {
+                let origin = [0, 1, side, 0, 3, 0];
+                regions::check_order(&low, &[true; 6], &origin, &arms).unwrap();
+                let mut bad = origin;
+                bad[1] = 0;
+                assert!(crate::verify_ir::guarded(&low, &[true; 6], &origin, &bad).is_err());
+            }
+        }
+    }
+}
+
+#[test]
+fn hash_exchange_does_not_eagerly_evaluate_a_dynamic_arm() {
+    let (_, _, built) = laid("W 0\nW 32\nZ 0\nwexp 1 1\nU 0\nT 2 3 1\nT 2 1 4\nkeccak 5 6\nO 7\n");
+    let world = evmrun::World::new(&built.linked());
+    for flag in [0, 1] {
+        let mut data = [0; 64];
+        data[31] = flag;
+        data[63] = 3;
+        let (out, trace) = world.profile(&data);
+        assert_eq!(trace.ops.get("EXP").map_or(0, |v| v.1), u64::from(flag == 0));
+        let mut bytes = [0; 64];
+        (bytes[31], bytes[63]) = if flag == 0 { (27, 3) } else { (3, 0) };
+        assert_eq!(out.output, evmrun::keccak(&bytes));
+    }
+}
+
+#[test]
+fn repeated_choices_cannot_hide_a_common_guard() {
+    let (low, _) = lowered_with_stops("W 0\nW 32\nwexp 1 1\nU 0\nU 1\nT 0 2 3\nT 0 2 4\nO 5 6\n", true);
+    let all = reach(&low, &[]);
+    let ids: Vec<_> = low.outputs.iter().map(|&id| id as usize).collect();
+    let check = |groups: Vec<Vec<usize>>| {
+        let (region, arms) = sides(&low, &all, &groups, &[]);
+        regions::check_shared_guards(&low, &all, &groups, &region, &arms)
+    };
+    assert!(check(vec![vec![ids[0]], vec![ids[1]]]).is_err());
+    check(vec![ids]).unwrap();
+    let (_, _, built) = laid("W 0\nW 32\nwexp 1 1\nU 0\nU 1\nT 0 2 3\nT 0 2 4\nO 5 6\n");
+    let (out, trace) = evmrun::World::new(&built.linked()).profile(&[]);
+    assert_eq!(out.output, [U256::ZERO.to_be_bytes::<32>(), U256::ONE.to_be_bytes::<32>()].concat());
+    assert!(!trace.ops.contains_key("EXP"));
+}
+
+#[test]
+fn array_join_operand_shuffle_is_part_of_the_proof() {
+    let mut code = vec![0x60, 3, 0x81, 0x60, 2];
+    code.extend(super::super::ARRAY_SELECT);
+    let original = code.clone();
+    assert_eq!(early_literals(&mut code, 0), 0);
+    assert_eq!(code, original);
+}
+
+#[test]
+fn hash_prologue_requires_all_arms_to_use_the_store() {
+    use crate::graph::Parts;
+    let (mut low, _) = lowered_with_stops("W 0\nO 0\n", true);
+    let hash = LOp::HashOf(Parts::new(&[0], &[(0, 32)]));
+    low.ops = vec![LOp::Word(0), hash, hash, hash, LOp::Ite(0, 1, 2), LOp::Ite(0, 4, 3)];
+    let arms = HashMap::from([(4, (1, 2)), (5, (3, 4))]);
+    let staged = |low: &Lowered| parts_ahead(low, &[0, 1, 2, 4, 3, 0], &arms, &[], false);
+    assert_eq!(staged(&low), [(0, 0)]);
+    low.ops[3] = LOp::WAdd(0, 0);
+    assert!(staged(&low).is_empty());
+}
+
+#[test]
+fn a_physical_invocation_has_one_site_even_with_an_unused_first_lane() {
+    let (mut low, _) = lowered_with_stops("W 0\nO 0\n", true);
+    low.ops = vec![LOp::Word(0), LOp::LoopOut(0, 0), LOp::LoopOut(0, 1), LOp::Ite(0, 2, 0)];
+    let origin = [0, 0, 1, 0];
+    let live = [true, false, true, true];
+    let check = |placed: &[usize]| crate::verify_ir::guarded(&low, &live, &origin, placed);
+    assert!(check(&origin).is_err());
+    assert!(check(&[0; 4]).is_err());
+    check(&[0, 1, 1, 0]).unwrap();
+    // With both lanes live, two individually valid guards still cannot
+    // split the invocation into two different execution sites.
+    assert!(crate::verify_ir::guarded(&low, &[true; 4], &origin, &origin).is_err());
 }

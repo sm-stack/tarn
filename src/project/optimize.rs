@@ -18,7 +18,7 @@ const SEARCH: &[&str] = &[
 ];
 // Relocatable units need a free stack window for their continuation,
 // scratch cursor and deep copies at joins.
-const BOUNDED_OBJECTS: &str = "--beam 2 --moves 3 --swap 6 --again 0 --turn-jumps 1 --bounded-joins 1 --places 14 --word-bounds 1 --stride-bounds 1 --deep-operands 1 --shapes 0 --objects 1";
+const BOUNDED_OBJECTS: &str = "--beam 2 --moves 3 --swap 6 --again 0 --turn-jumps 1 --bounded-joins 1 --places 14 --word-bounds 1 --stride-bounds 1 --deep-operands 1 --shapes 0 --objects 1 --land 0";
 // Expanded loop bodies expose repeated literals and address arithmetic.
 const INLINE_OBJECTS: &str = "--pin 1 --immediate-offsets 1 --fuse-count 1 --align-turns 1";
 const CASCADE: &str = "--hot 1 --cascade 1";
@@ -264,6 +264,18 @@ impl Candidate {
         Ok(())
     }
 
+    fn check_unpriced(&self, checks: &[Case]) -> Result<()> {
+        if !checks.is_empty() {
+            let rom = Rom::load(&self.path)?;
+            for case in checks {
+                case.measure(&self.code, "", rom.as_ref())
+                    .map_err(|e| format!("optimizer candidate {} test '{}' failed in revm: {e}",
+                        self.path.display(), case.name))?;
+            }
+        }
+        Ok(())
+    }
+
     fn execution_price(&self, cases: &[Case], rom: Option<&Rom>) -> Result<u128> {
         let mut total = 0u128;
         for case in cases {
@@ -476,7 +488,7 @@ fn split_layouts(graph: &adder::graph::Parsed, p: &split::Partition, runs: u64) 
         }
     };
     let hot = &p.hot;
-    add("--simplify 0 --land 0", hot);
+    add("--simplify 0", hot);
     add("--lanes 1", hot);
     add("--lanes 1 --deep-hot 1", hot);
     // Hot scheduling can remove a cursor needed by a remote call.
@@ -624,7 +636,7 @@ import Adder.GenBundle
             trial(
                 placement,
                 &module,
-                &format!("{BOUNDED_OBJECTS} {INLINE_OBJECTS} --simplify 0 --land 0"),
+                &format!("{BOUNDED_OBJECTS} {INLINE_OBJECTS} --simplify 0"),
             )
         };
         let joint = best.joint.take();
@@ -766,7 +778,8 @@ import Adder.GenBundle
             return self.compete(fast, runs, dir);
         }
         let mut key = cache::Key::project(self)?;
-        key.add([fast as u8]);
+        // A non-strict winner may have skipped a failing candidate.
+        key.add([fast as u8, strict_candidates() as u8]);
         key.add(runs.to_le_bytes());
         let stamp = Path::new("cache/build").join(key.digest());
         let base = Path::new(dir).join(&self.name);
@@ -814,7 +827,7 @@ import Adder.GenBundle
             && names.lines().count() > 32
             && crate::read_graph("Export.graph").graph.has_arrays()
         {
-            let mut seeds = vec![("bounded", "--simplify 0 --land 0".to_owned())];
+            let mut seeds = vec![("bounded", "--simplify 0".to_owned())];
             while let Some((label, extra)) = seeds.pop() {
                 let out = tmp.path().join(label);
                 let mut cmd = Command::new(env::current_exe()?);
@@ -861,6 +874,7 @@ import Adder.GenBundle
         let mut best = None;
         let mut cascade = None;
         let workload = if fast { Vec::new() } else { self.workload("Export")? };
+        let checks = self.strict_checks("Export", workload.len())?;
         let measured = !workload.is_empty();
         let mut measured_count = 0;
         let mut rejected = None;
@@ -1030,7 +1044,7 @@ import Adder.GenBundle
                     }
                     let out = tmp.path().join(format!("{module}-{i}"));
                     let mut cmd = Command::new(env::current_exe()?);
-                    cmd.arg("__candidate")
+                    cmd.env("ADDER_VERIFY_IR", "1").arg("__candidate")
                         .arg(format!("{module}.graph"))
                         .arg(&out)
                         .args([
@@ -1129,8 +1143,12 @@ import Adder.GenBundle
                                 );
                                 continue;
                             }
+                            candidate.check_unpriced(&checks)?;
                             if measured {
                                 if let Err(e) = candidate.measure_once(&workload, &mut prices) {
+                                    if strict_candidates() {
+                                        return Err(format!("optimizer candidate {module} [{flags}] failed: {e}").into());
+                                    }
                                     rejected = Some(e);
                                     continue;
                                 }
@@ -1307,6 +1325,7 @@ import Adder.GenBundle
                     return self.choose_partition(bundle, fast, path, tmp.path(), runs, dir);
                 };
                 // Disabling inlining can itself bring the frame layout under budget.
+                candidate.check_unpriced(&checks)?;
                 if measured {
                     candidate.measure(&workload)?;
                     measured_count += 1;
@@ -1411,7 +1430,7 @@ mod tests {
         let args: Vec<_> = flags.split_whitespace().map(str::to_owned).collect();
         let opt = crate::options(&args);
         assert_eq!((opt.beam, opt.max_moves, opt.places), (6, 4, 32));
-        assert!(opt.objects && opt.bounded_joins && opt.deep_hot);
+        assert!(opt.objects && opt.bounded_joins && opt.deep_hot && !opt.land);
         assert_eq!(opt.hot_frames, std::array::from_fn(Some));
         let graph = adder::graph::parse("W 4\nU 1\nwadd 0 1\nO 2\n");
         let mut inputs = LayoutInputs::new(&graph, false);

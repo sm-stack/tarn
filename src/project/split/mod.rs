@@ -179,6 +179,8 @@ struct Frame {
     work: usize,
     data: Vec<(usize, Vec<u8>)>,
     plan: String,
+    landing: Option<[usize; 3]>,
+    caller_end: usize,
     local: bool,
     replicate: bool,
     transform: bool,
@@ -409,7 +411,9 @@ impl Graph {
     fn profile(&self, bundle: &Bundle, cases: &[Case]) -> Result<Vec<u64>> {
         let mut gas = vec![0u64; self.nodes.len()];
         for case in cases {
-            let trace = bundle.run(case)?.1;
+            let trace = bundle.run(case).inspect_err(|e| {
+                if strict_candidates() { panic!("split profile failed in revm: {e}"); }
+            })?.1;
             for (i, m) in std::iter::once(&bundle.main)
                 .chain(&bundle.satellites)
                 .enumerate()
@@ -488,6 +492,7 @@ pub(super) fn partition(
     prior: Option<&BTreeMap<String, u64>>,
 ) -> Result<Partition> {
     let workload = p.workload(module)?;
+    let checks = p.strict_checks(module, workload.len())?;
     let graph = crate::read_graph(&format!("{module}.graph"));
     let names = fs::read_to_string(format!("{module}.frames"))?;
     let mut g = frames(path, code, &names, &p.build, &graph, runs)?;
@@ -521,9 +526,10 @@ pub(super) fn partition(
         let mut pilot = |g: &Graph, search: &Search| {
             search.best.iter().find_map(|(_, cut)| {
                 let b = g.link(code, cut).ok()?;
-                for case in &workload {
+                for case in workload.iter().chain(&checks) {
                     let entry = failure.is_none().then_some(p.entry.as_str());
                     if let Err(e) = b.run_with_entry(case, entry) {
+                        if strict_candidates() { panic!("split pilot {cut:?} failed in revm: {e}"); }
                         failure
                             .get_or_insert_with(|| format!("no pilot passed the workload — {e}"));
                         return None;
@@ -629,6 +635,9 @@ pub(super) fn partition(
                     continue;
                 }
                 let mut bundle = g.link(code, &plan)?;
+                for case in &checks {
+                    bundle.measure(case).unwrap_or_else(|e| panic!("split candidate {plan:?} failed in revm: {e}"));
+                }
                 // With no samples, price the remaining frame transitions as well
                 // as the cut. Otherwise every legal expansion would tie at zero.
                 let mut gas = if workload.is_empty() {
@@ -647,6 +656,7 @@ pub(super) fn partition(
                     match bundle.measure(case) {
                         Ok(used) => gas = gas.checked_add(case.cost(used)).ok_or("weighted gas overflow")?,
                         Err(e) => {
+                            if strict_candidates() { panic!("split candidate {plan:?} failed in revm: {e}"); }
                             eprintln!("  Cut estimate {estimate} rejected · {e}");
                             continue 'cuts;
                         }

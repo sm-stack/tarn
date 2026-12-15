@@ -1,19 +1,13 @@
 use super::*;
+use crate::verify_ir;
 
 /// The same, with the values `spill` kept in memory.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn emit_with(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: &[u32], shapes: &[Shape], function: Option<(usize, &[u8])>, functions: &BTreeMap<usize, Function>, memory: usize, variant: Variant, scout: Option<(usize, &[Shape])>) -> Result<Structured, String> {
-    let lay = |variant: Variant| match emit_laid(low, places, opt, base, spill, shapes, function, functions, memory, variant, None, scout) {
+    match emit_laid(low, places, opt, base, spill, shapes, function, functions, memory, variant, None, scout) {
         Ok(Laid::Whole(built)) => Ok(built),
         Ok(Laid::Turn(_)) => unreachable!("no turn was asked for"),
         Err(why) => Err(why),
-    };
-    let inside = lay(variant);
-    // A loop its side of a branch would not take: before the branch.
-    let on_a_side = low.loops.iter().any(|lp| lp.count.is_some()) && low.ops.iter().any(|op| matches!(op, LOp::Ite(..)));
-    match inside {
-        Err(_) if on_a_side && !variant.outside => lay(Variant { outside: true, ..variant }).or(inside),
-        inside => inside,
     }
 }
 
@@ -149,7 +143,7 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
         return Err("a branch on a constant".into());
     }
     let groups = match variant.together {
-        true => grouped(low, &all, alone, variant.outside).ok_or("the choices of one test do not settle into branches")?,
+        true => grouped(low, &all, alone).ok_or("the choices of one test do not settle into branches")?,
         false => alone,
     };
     let blocks = if variant.shared { shared_pairs(low, &all, &groups) } else { Vec::new() };
@@ -159,8 +153,20 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
     if variant.shared && (variant.late || variant.needed || variant.ways) {
         return Err("a block two tests lead to is laid out in the order as written, with no jump by a table".into());
     }
-    let (region, arms) = sides(low, &all, &groups, &blocks);
-    let region = settled(low, &all, region, &arms, variant.outside, variant.compact && !variant.shared);
+    let (origin, arms) = sides(low, &all, &groups, &blocks);
+    regions::check_shared_guards(low, &all, &groups, &origin, &arms)?;
+    let region = settled(low, &all, origin.clone(), &arms);
+    if variant.outside {
+        for (i, op) in low.ops.iter().enumerate() {
+            if let LOp::LoopOut(l, _) = *op {
+                if all[i] && region[i] != 0 && low.loops[l as usize].count.is_some() {
+                    return Err(format!("outside layout would speculate guarded loop {l}"));
+                }
+            }
+        }
+    }
+    verify_ir::candidate(verify_ir::guarded(low, &all, &origin, &region))?;
+    regions::check_order(low, &all, &region, &arms)?;
 
     if groups.iter().any(|group| group.iter().any(|&id| region[id] != region[group[0]])) {
         return Err("the choices of one branch do not lie in one region".into());
@@ -204,7 +210,7 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
     prologue.retain(|op| turn.is_none() || op.result != Some(b.p));
     if turn.is_none() && !reduces(&low.ops) && low.loops.iter().any(|l| reduces(&l.body.ops)) {
         // Only a loop body reduces: it still finds p where the kernel keeps it.
-        prologue.insert(0, Op { req: vec![], imms: vec![], commutes: false, result: Some(b.p), tail: push_bytes(low.modulus), gas: 3, wit: None, places: vec![], more: vec![], call: None });
+        prologue.insert(0, Op { req: vec![], imms: vec![], commutes: false, result: Some(b.p), tail: push_bytes(low.modulus), gas: 3, wit: None, places: vec![], more: vec![], traits: None, call: None });
     }
     // In grouped source order an input's own region dominates all its
     // readers. A load shared by nested arms need not run in sibling routes.
@@ -228,10 +234,9 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
     };
     // Where each requirement is tested: after the operation that makes its
     // node, or inside the sides of the branch that chooses it.
-    // The array proof tests the guarded status (the choice) itself.
-    // Join it alongside the return lanes before checking it in source order.
+    // A guarded precompile must join the status and return lanes.
     let inside = variant.together && !low.ops.iter().any(|op| matches!(op, LOp::Pre(..)));
-    let mut asking = Asking { low, region: &region, arms: &arms, members: &members, led: &led, order: &order, inside, asks: HashMap::new() };
+    let mut asking = Asking { low, region: &region, arms: &arms, members: &members, led: &led, order: &order, inside, array_proof: opt.array_base != 0, asks: HashMap::new() };
     asking.lay(0, low.requires.iter().enumerate().map(|(k, &(node, _, _))| (k, node)).collect())?;
     let asks = asking.asks;
     if variant.together && groups.iter().all(|group| group.len() == 1) && asks.values().flatten().all(|ask| matches!(ask.2, Ask::Here(_))) {
@@ -254,7 +259,7 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
         }
     }
     if variant.ahead {
-        let ahead = parts_ahead(low, &region, &fed, opt.cascade);
+        let ahead = parts_ahead(low, &region, &arms, &fed, opt.cascade);
         if ahead.is_empty() {
             return Err("no part is stored ahead of the branches".into());
         }
@@ -337,7 +342,7 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
         let id = values;
         values += 1;
         prologue.insert(0, Op { req: vec![], imms: vec![], commutes: false, result: Some(id),
-            tail: vec![0x5f, 0x19], gas: 5, wit: None, places: vec![], more: vec![], call: None });
+            tail: vec![0x5f, 0x19], gas: 5, wit: None, places: vec![], more: vec![], traits: None, call: None });
         id
     });
     let mut switches = switches;
@@ -372,7 +377,7 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
                 address
             } else {
                 let to = fresh();
-                tail.push(Op { req: vec![address, IMM], imms: vec![U256::from(past)], commutes: true, result: Some(to), tail: vec![0x01], gas: 3, wit: None, places: vec![], more: vec![], call: None });
+                tail.push(Op { req: vec![address, IMM], imms: vec![U256::from(past)], commutes: true, result: Some(to), tail: vec![0x01], gas: 3, wit: None, places: vec![], more: vec![], traits: None, call: None });
                 to
             };
             let (mut req, imms) = match low.ops[o as usize] {
@@ -380,7 +385,7 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
                 _ => (vec![o], vec![]),
             };
             req.push(to);
-            tail.push(Op { req, imms, commutes: false, result: None, tail: vec![0x52], gas: 3, wit: None, places: vec![], more: vec![], call: None });
+            tail.push(Op { req, imms, commutes: false, result: None, tail: vec![0x52], gas: 3, wit: None, places: vec![], more: vec![], traits: None, call: None });
             past += len as usize;
         }
         let start: Vec<u32> = std::iter::once(address).chain(given.iter().rev().copied()).chain([back]).collect();
@@ -401,7 +406,7 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
                     LOp::Const(c) | LOp::Num(c) if !b.pinned(o) => (vec![IMM], vec![c]),
                     _ => (vec![o], vec![]),
                 };
-                tail.push(Op { req, imms, commutes: false, result: Some(name), tail: vec![], gas: 0, wit: None, places: vec![], more: vec![], call: None });
+                tail.push(Op { req, imms, commutes: false, result: Some(name), tail: vec![], gas: 0, wit: None, places: vec![], more: vec![], traits: None, call: None });
             }
         }
         let mut given = given;
@@ -428,7 +433,7 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
         let state: Vec<u32> = (0..size as u32).map(|j| low.ops.iter().position(|op| *op == LOp::Var(j)).map_or_else(&mut fresh, |i| i as u32)).collect();
         let less = fresh();
         if turn.guard.is_none() {
-            tail.push(Op { req: vec![b.ptr, IMM], imms: vec![U256::MAX], commutes: true, result: Some(less), tail: vec![0x01], gas: 3, wit: None, places: vec![], more: vec![], call: None });
+            tail.push(Op { req: vec![b.ptr, IMM], imms: vec![U256::MAX], commutes: true, result: Some(less), tail: vec![0x01], gas: 3, wit: None, places: vec![], more: vec![], traits: None, call: None });
         }
 
         let mut next: Vec<u32> = Vec::new();
@@ -447,7 +452,7 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
                 _ => (vec![o], vec![]),
             };
             let name = fresh();
-            tail.push(Op { req, imms, commutes: false, result: Some(name), tail: vec![], gas: 0, wit: None, places: vec![], more: vec![], call: None });
+            tail.push(Op { req, imms, commutes: false, result: Some(name), tail: vec![], gas: 0, wit: None, places: vec![], more: vec![], traits: None, call: None });
             next.push(name);
         }
         let lay = |state: &[u32], counter: u32| -> Vec<u32> { under.iter().copied().chain(turn.order.iter().map(|&slot| if slot == size { counter } else { state[slot] })).collect() };
@@ -672,7 +677,7 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
         } else { None };
         let ctr2 = descending.map_or(ctr2, |(_, _, index)| index);
         let decrement = Op { req: vec![ctr, minus.unwrap_or(IMM)], imms: if minus.is_some() { vec![] } else { vec![U256::MAX] }, commutes: true, result: Some(ctr2),
-            tail: vec![0x01], gas: 3, wit: None, places: vec![], more: vec![], call: None };
+            tail: vec![0x01], gas: 3, wit: None, places: vec![], more: vec![], traits: None, call: None };
         let dec = if let Some((i, alias, _)) = descending {
             ops[i] = decrement;
             // Erase the zero-instruction Turns rename if the index
@@ -691,7 +696,7 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
                 LOp::Const(c) | LOp::Num(c) => (vec![IMM], vec![c]),
                 _ => (vec![base + next], vec![]),
             };
-            ops.push(Op { req, imms, commutes: false, result: Some(out[j]), tail: vec![], gas: 0, wit: None, places: vec![], more: vec![], call: None });
+            ops.push(Op { req, imms, commutes: false, result: Some(out[j]), tail: vec![], gas: 0, wit: None, places: vec![], more: vec![], traits: None, call: None });
         }
         position.resize(values as usize, 0);
         for (i, &node) in places.inner[l].node.iter().enumerate() {
@@ -909,7 +914,7 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
             e.marks[mark].1 = if taken { Mark::Side(less, 0) } else { Mark::Side(0, less) };
         }
         let wit = e.wit.iter().flat_map(|id| e.offsets.get(id).into_iter().chain([id]).chain(e.pairs.get(id).into_iter().flatten())).map(|&id| e.position[id as usize].to_string()).collect();
-        map.verify(e.mem_top as usize, memory_top)?;
+        verify_ir::candidate(map.verify(e.mem_top as usize, memory_top))?;
         let scratch_end = e.inner_end.max(if e.mem_top > 0 { MemoryMap::slot(opt.kept_from, e.mem_top as usize) } else { 0 });
         return Ok(Laid::Turn(Piece { scratch_end, loops_at: e.loops_at, code: e.code, placed: e.placed, fixups: e.fixups, calls: e.calls, marks: e.marks, apart: e.apart, labels: e.labels.len(), plan: e.plan, steps: e.steps, wit, cost: at.cost, exit: e.exit.map(|exit| exit.label) }));
     }
@@ -1044,11 +1049,16 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
             mark => (at, mark),
         })
         .collect();
-    map.verify(e.mem_top as usize, memory_top)?;
+    verify_ir::candidate(map.verify(e.mem_top as usize, memory_top))?;
     if opt.places > 0 {
         memory_top = memory_top.max(e.inner_end);
         if e.mem_top > 0 { memory_top = memory_top.max(MemoryMap::slot(opt.kept_from, e.mem_top as usize)); }
     }
     let table_end = if opt.places > 0 && (e.mem_top > 0 || e.inner_end > 0) { table_end.max(memory_top) } else { table_end };
-    Ok(Laid::Whole(Structured { variant, shapes: shapes.to_vec(), objects: false, rom: Vec::new(), external_rom: Vec::new(), notes: Vec::new(), gas_at, code: e.code, gas, plan: e.plan, data: e.data, refs: e.refs, turns: e.turns, places: e.loops.iter().map(|ids| ids.ranges()).collect(), paths: e.paths, jumps, calls: e.calls, memory_end: memory_top, table_end, loops_at: e.loops_at, marks, memory, trace: e.trace.pop().expect("the kernel's steps"), top: highest, grows: false, scores: e.scores }))
+    // Include the pool even if there were no transient spills. park()
+    // records the actual occupied prefix of the reserved window.
+    let caller_end = if opt.project {
+        highest.max(map.caller_end(e.mem_top as usize, e.inner_end, memory_top))
+    } else { 0 };
+    Ok(Laid::Whole(Structured { caller_end, variant, shapes: shapes.to_vec(), objects: false, rom: Vec::new(), external_rom: Vec::new(), notes: Vec::new(), gas_at, code: e.code, gas, plan: e.plan, data: e.data, refs: e.refs, turns: e.turns, places: e.loops.iter().map(|ids| ids.ranges()).collect(), paths: e.paths, jumps, calls: e.calls, memory_end: memory_top, table_end, loops_at: e.loops_at, marks, memory, trace: e.trace.pop().expect("the kernel's steps"), top: highest, grows: false, scores: e.scores }))
 }

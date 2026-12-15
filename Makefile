@@ -27,13 +27,17 @@ RERUN_JOBS ?= 4
 # the threads of each are held to this.
 export LEAN_NUM_THREADS ?= 3
 
-.PHONY: build test lean rules check rerun $(addprefix check@,$(ALL)) $(addprefix rerun@,$(ALL))
+.PHONY: build test check-smoke lean rules check rerun $(addprefix check@,$(ALL)) $(addprefix rerun@,$(ALL))
 
 build:
 	cargo build --release --workspace
 
 test:
 	cargo test --release --workspace
+
+# These projects share the local Adder Lake package.
+check-smoke:
+	LEAN_NUM_THREADS=2 CHECK_JOBS=1 CARGO_BUILD_JOBS=2 cargo test --release --test project -- --ignored --test-threads=1
 
 lean:
 	cd formal && lake build

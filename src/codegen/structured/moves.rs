@@ -107,7 +107,7 @@ pub(super) fn pinned(ops: &[Op], id: u32) -> Option<(Vec<Op>, u32)> {
             if op.places.get(i).copied().flatten().is_some() || op.imms[i] != value { continue; }
             if first {
                 result.push(Op { req: vec![], imms: vec![], commutes: false, result: Some(id),
-                    tail: push_bytes(value), gas: 3, wit: None, places: vec![], more: vec![], call: None });
+                    tail: push_bytes(value), gas: 3, wit: None, places: vec![], more: vec![], traits: None, call: None });
                 first = false;
             }
             *v = id;
@@ -164,6 +164,13 @@ pub(super) fn early_literals(code: &mut Vec<u8>, start: usize) -> u32 {
     let mut saved = 0;
     while pc < code.len() {
         let op = code[pc];
+        // ArrayJoin.count and ArrayJoin.copy recognize this exact
+        // sequence. Its DUP3 SWAP1 SUB is not operand preparation.
+        if code[pc..].starts_with(&super::super::ARRAY_SELECT) {
+            pc += super::super::ARRAY_SELECT.len();
+            pcs.clear();
+            continue;
+        }
         // Rom.program checks CODECOPY/EXTCODECOPY, PUSH dest, MLOAD
         // as one block. Never hoist a later operand into its reload.
         if op == 0x51 && pcs.len() >= 2 && matches!(code[pcs[pcs.len() - 2]], 0x39 | 0x3c) {

@@ -15,13 +15,27 @@ fn read(op: &Op) -> bool {
     }
 }
 
-fn movable(op: &Op, reads: bool) -> bool {
-    op.result.is_some()
-        && op.call.is_none()
-        && op.more.is_empty()
-        && op.places.iter().all(Option::is_none)
-        && (matches!(&op.tail[..], [0x01..=0x0b | 0x10..=0x1e | 0x34..=0x36])
-            || reads && (read(op) || matches!(&op.tail[..], [0x5f] | [0x60, _] | [0x61, _, _])))
+pub(super) fn movable(op: &Op, reads: bool) -> bool {
+    if op.result.is_none() || op.call.is_some() || !op.more.is_empty()
+        || op.places.iter().any(Option::is_some) {
+        return false;
+    }
+    // An optional load can move within a straight read-only run, never
+    // across a branch or store. Only accept the exact instruction shapes.
+    if read(op) {
+        return reads && op.traits.is_none_or(|t| t.writes == super::MemDomain::NONE
+            && t.cost == super::CostClass::O1);
+    }
+    if let Some(t) = op.traits {
+        // Only a single instruction. A fused tail may have extra effects.
+        return t.speculatable && t.cost == super::CostClass::O1 && op.tail.len() == 1;
+    }
+    // Synthetic counter increments, calldata loads and short literals.
+    match &op.tail[..] {
+        [0x01 | 0x35] => true,
+        [0x5f] | [0x60, _] | [0x61, _, _] => reads,
+        _ => false,
+    }
 }
 
 // Sethi-Ullman counts on the DAG. Only charge a shared predecessor
@@ -197,6 +211,7 @@ mod tests {
             wit: Some(id),
             places: vec![],
             more: vec![],
+            traits: None,
             call: None,
         }
     }
@@ -220,6 +235,18 @@ mod tests {
         assert!(movable(&load, true));
         load.places.push(Some(0));
         assert!(!movable(&load, true));
+    }
+
+    #[test]
+    fn source_effects_survive_a_simple_encoded_tail() {
+        use crate::lower::LOp;
+        let mut instruction = op(2, &[0, 1]);
+        for source in [LOp::WExp(0, 1), LOp::Reserve(0, 1), LOp::HashMem(0, 1)] {
+            instruction.traits = Some(source.traits());
+            assert!(!movable(&instruction, true));
+        }
+        instruction.traits = Some(LOp::WAdd(0, 1).traits());
+        assert!(movable(&instruction, false));
     }
 
     #[test]

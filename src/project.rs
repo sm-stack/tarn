@@ -16,6 +16,7 @@ mod split;
 mod verify;
 
 use adder::pack::CODE_LIMIT;
+use adder::verify_ir::strict_candidates;
 use cases::Case;
 use rom::Rom;
 use serde::Deserialize;
@@ -219,11 +220,34 @@ fn write_changed(path: &str, data: &str) -> Result<bool> {
     Ok(true)
 }
 
+// Exit 1 is an ordinary layout refusal. Panic exits 101, and an
+// abort or signal has no exit code. Preserve verifier diagnostics even
+// when the candidate reports one through the ordinary error path.
+fn fatal_candidate(code: Option<i32>, stderr: &str, strict: bool, verify: bool) -> bool {
+    (strict || verify) && stderr.contains("invalid IR ") || strict && code != Some(1)
+}
+
+#[test]
+fn strict_candidate_failure_classification() {
+    assert!(!fatal_candidate(Some(1), "stack too deep", true, true));
+    assert!(fatal_candidate(Some(1), "invalid IR after placement", true, false));
+    assert!(fatal_candidate(Some(1), "invalid IR after placement", false, true));
+    assert!(fatal_candidate(Some(101), "panicked", true, false));
+    assert!(fatal_candidate(None, "", true, false));
+    assert!(!fatal_candidate(Some(101), "panicked", false, false));
+}
+
 fn run_command(cmd: &mut Command) -> Result<Vec<u8>> {
     let out = cmd
         .output()
         .map_err(|e| format!("cannot run {cmd:?}: {e}"))?;
     if !out.status.success() {
+        if cmd.get_args().next() == Some("__candidate".as_ref()) {
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            if fatal_candidate(out.status.code(), &stderr, strict_candidates(), adder::verify_ir::enabled()) {
+                panic!("optimizer candidate failed ({}) {cmd:?}\n{stderr}", out.status);
+            }
+        }
         return Err(format!(
             "{cmd:?} failed\n{}{}",
             String::from_utf8_lossy(&out.stdout),
@@ -270,6 +294,21 @@ fn lake(args: &[&str]) -> Result<()> {
 }
 
 impl Project {
+    // Pricing may omit reverts, use only benchmarks, or be disabled
+    // altogether for --fast. Strict mode still checks the manifest tests
+    // without changing the workload used to rank candidates.
+    fn strict_checks(&self, module: &str, priced: usize) -> Result<Vec<Case>> {
+        if !strict_candidates() || (self.bench.is_empty() && priced == self.test.len()) {
+            return Ok(Vec::new());
+        }
+        let mut checks = self.test.clone();
+        if priced == 0 {
+            checks.extend_from_slice(&self.bench);
+        }
+        cases::resolve(&mut checks, &deploy::abi_json(&self.abi(module)?))?;
+        Ok(checks)
+    }
+
     fn open() -> Result<Self> {
         let config = fs::read_to_string(if Path::new("Adder.toml").exists() {
             "Adder.toml"
@@ -614,7 +653,7 @@ fn execute(args: &[String]) -> Result<()> {
             std::thread::available_parallelism().map_or(1, usize::from).min(8)
         });
         p.reuse_lib = reuse_lib;
-        p.no_cache = no_cache || adder::verify_ir::enabled();
+        p.no_cache = no_cache;
         Ok(p)
     };
     if cmd == "audit" && rest.len() <= 2 {

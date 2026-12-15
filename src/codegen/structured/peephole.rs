@@ -25,9 +25,7 @@ pub(super) fn stage_calls(ops: &[Op], counts: &mut Vec<u32>) -> Option<Vec<Op>> 
                 // order can trade places, avoiding the final SWAP1.
                 if let [a, b] = call.req[prefix..] {
                     if let Some(k) = earliest(b) {
-                        let pure = |op: &Op| op.result.is_some() && op.more.is_empty()
-                            && op.places.iter().all(Option::is_none)
-                            && matches!(op.tail.as_slice(), [0x01..=0x0b | 0x10..=0x1e | 0x35 | 0x36]);
+                        let pure = |op: &Op| super::super::schedule::movable(op, false);
                         if earliest(a) == chunk.len().checked_sub(1) && chunk.iter().all(pure)
                             && chunk[k + 1..].iter().flat_map(Op::values).all(|v| earliest(v).is_none_or(|j| j > k))
                         {
@@ -44,7 +42,7 @@ pub(super) fn stage_calls(ops: &[Op], counts: &mut Vec<u32>) -> Option<Vec<Op>> 
                         (vec![*r], Vec::new())
                     };
                     trial.push(Op { req, imms, commutes: false, result: Some(id), tail: vec![], gas: 0,
-                        wit: None, places: vec![], more: vec![], call: None });
+                        wit: None, places: vec![], more: vec![], traits: None, call: None });
                     *r = id;
                 }
             }

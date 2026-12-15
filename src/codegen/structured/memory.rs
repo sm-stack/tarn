@@ -170,6 +170,14 @@ impl MemoryMap {
         (if park { start } else { 0 }, self.parking.end)
     }
 
+    /// Exclusive bound across every live caller window. Parking uses
+    /// only the prefix actually touched, tracked by the emitter in inner.
+    pub(super) fn caller_end(&self, top: usize, inner: usize, tables: usize) -> usize {
+        let transient = if top == 0 { 0 } else { Self::slot(self.parking.end, top) };
+        self.pool.end.max(self.spills.end).max(self.feeds.end)
+            .max(transient).max(inner).max(tables)
+    }
+
     pub(super) fn fed_top(&self) -> usize {
         self.feeds.end
     }
@@ -189,26 +197,7 @@ impl MemoryMap {
                 self.parking.end..Self::slot(self.parking.end, top),
             ),
         ];
-        for (i, (name, a)) in regions.iter().enumerate() {
-            if a.start > a.end || a.start % 32 != 0 || a.end % 32 != 0 {
-                return Err(format!("invalid memory region {name} {a:?}"));
-            }
-            // Terminal outputs may overwrite hash/ROM scratch, but writing
-            // them must never destroy a value still waiting to be returned.
-            if !matches!(*name, "zero" | "hash" | "ROM") && !a.is_empty() && a.start < self.outputs
-            {
-                return Err(format!("memory overlap: outputs and {name} {a:?}"));
-            }
-            if a.is_empty() {
-                continue;
-            }
-            for (other, b) in &regions[..i] {
-                if !b.is_empty() && a.start < b.end && b.start < a.end {
-                    return Err(format!("memory overlap: {other} {b:?} and {name} {a:?}"));
-                }
-            }
-        }
-        Ok(())
+        crate::verify_ir::memory_map(self.outputs, &regions)
     }
 
     // Preserve the exact gas model: reserved but untouched bytes cost nothing.
@@ -254,6 +243,9 @@ mod tests {
             parking: 256..320,
         };
         map.verify(3, 224).unwrap();
+        assert_eq!(map.caller_end(0, 0, 224), 256);
+        assert_eq!(map.caller_end(0, 288, 224), 288);
+        assert_eq!(map.caller_end(3, 288, 224), 416);
         map.rom = 64..96;
         assert!(map.verify(3, 224).unwrap_err().contains("hash"));
         map.rom = 96..128;

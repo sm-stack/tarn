@@ -71,9 +71,8 @@
 //! bytes it may write from it.
 //!
 //! Not done: an input read on both sides of a branch is loaded before it,
-//! even if one side could do without. A loop that only one side of a branch
-//! reads is laid out on that side, and before the branch where the side
-//! would not take it (`Variant::outside`).
+//! even if one side could do without. A guarded loop must fit on its side of the
+//! branch or the layout is refused.
 //!
 //! A loop tests its counter below its body and is entered at the test, one
 //! jump a turn. Where each slot of its state lies at the test, and whether a
@@ -155,6 +154,8 @@ pub struct Structured {
     pub calls: Vec<(usize, usize)>,
     /// Where the memory it keeps its tables in ends.
     pub memory_end: usize,
+    /// Exclusive end of memory used by this project and every local frame.
+    caller_end: usize,
     /// Where its tables end in memory, or 0 where it has none.
     pub table_end: usize,
     /// Each loop whose count is an input, the functions' among them: where
@@ -186,7 +187,9 @@ fn any_op(low: &Lowered, which: &dyn Fn(&LOp) -> bool) -> bool {
 
 /// An operation on an array's memory (`arrays::flatten`).
 fn on_array(op: &LOp) -> bool {
-    matches!(op, LOp::Rom(..) | LOp::MLoad(_) | LOp::MStore(..) | LOp::Base(_) | LOp::Pre(..) | LOp::Slice(..) | LOp::HashPrefix(..) | LOp::HashMem(..) | LOp::Reserve(..) | LOp::Fill(..) | LOp::After(..) | LOp::JoinCopy(..) | LOp::MemCopy(..) | LOp::PackLow(..) | LOp::CdCopy(..))
+    // A frame has its own recursive test in any_op.
+    !matches!(op, LOp::LoopOut(..)) && op.traits().touches(
+        MemDomain::ARRAYS | MemDomain::ROM_SCRATCH | MemDomain::PRECOMPILE_SCRATCH)
 }
 
 /// The places in `code` of each KECCAK256 whose length and offset are not
@@ -514,7 +517,11 @@ impl Structured {
                 .collect(),
             false => String::new(),
         };
-        format!("gas {}\nmemory {}\n{arrays}{turns}{marks}", self.gas, self.memory)
+        let mut model = format!("gas {}\nmemory {}\n{arrays}{turns}{marks}", self.gas, self.memory);
+        if !self.grows && !self.calls.is_empty() && self.caller_end != 0 {
+            model.push_str(&format!("caller_end {}\n", self.caller_end));
+        }
+        model
     }
 }
 
@@ -1220,8 +1227,7 @@ struct Variant {
     needed: bool,
     /// A part that hashes on more than one side of the branches take, the
     /// same word at the same place, is stored once before the first
-    /// branch: each side that hashes finds it, and a side that does not
-    /// pays for the store.
+    /// branch only if every path needs the store.
     ahead: bool,
     /// A chain of tests of one node against numbers is one JUMP to a place
     /// read from a table (`Switch`).
@@ -1231,8 +1237,7 @@ struct Variant {
     /// tested inside the side that has something to test (`grouped`,
     /// `Asking`).
     together: bool,
-    /// A loop that only one side of a branch reads is laid out before the
-    /// branch and not on that side: tried where the side would not take it.
+    /// An explicit outside layout is refused for guarded counted loops.
     outside: bool,
     /// Two tests whose taken sides are one value each lead to one block
     /// that computes it (`shared_pairs`); and whether that is settled,

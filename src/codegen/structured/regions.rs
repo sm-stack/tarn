@@ -51,7 +51,10 @@ pub(super) fn find_switches(low: &Lowered, region: &[usize], arms: &HashMap<usiz
         _ => None,
     };
     let (mut switches, mut inside, mut tests) = (HashMap::new(), HashSet::new(), Vec::new());
-    let computes = |op: &LOp| !matches!(op, LOp::Ite(..) | LOp::LoopOut(..) | LOp::Hash(..) | LOp::HashOf(_) | LOp::HashAt(_) | LOp::HashPair(..) | LOp::Sel(..) | LOp::Data(_) | LOp::Pick(..) | LOp::Turns);
+    let computes = |op: &LOp| {
+        let t = op.traits();
+        t.speculatable && t.cost == CostClass::O1
+    };
     // From the outermost: a branch has a higher number than those inside it.
     for id in (0..n).rev() {
         let LOp::Ite(c, _, y) = low.ops[id] else { continue };
@@ -101,7 +104,7 @@ pub(super) fn find_switches(low: &Lowered, region: &[usize], arms: &HashMap<usiz
 /// requirement, a loop, a hash a bit places.
 pub(super) fn late_order(low: &Lowered, region: &[usize], arms: &HashMap<usize, (usize, usize)>) -> Option<Vec<usize>> {
     let n = low.ops.len();
-    if !low.requires.is_empty() || low.loops.iter().any(|l| l.count.is_some()) || low.ops.iter().any(|op| matches!(op, LOp::HashAt(_) | LOp::HashPair(..) | LOp::Sel(..)) || on_array(op)) {
+    if !low.requires.is_empty() || low.loops.iter().any(|l| l.count.is_some()) || low.ops.iter().any(|op| on_array(op) || matches!(op, LOp::Sel(..))) {
         return None;
     }
     // The branch each side belongs to.
@@ -134,13 +137,8 @@ pub(super) fn late_order(low: &Lowered, region: &[usize], arms: &HashMap<usize, 
         }
     }
     low.outputs.iter().for_each(|&o| readers[o as usize].push(usize::MAX));
-    let moves = |op: &LOp| {
-        !matches!(
-            op,
-            LOp::Ite(..) | LOp::LoopOut(..) | LOp::Hash(..) | LOp::HashOf(_) | LOp::HashAt(_) | LOp::HashPair(..) | LOp::Sel(..) | LOp::Data(_)
-                | LOp::Input(_) | LOp::Const(_) | LOp::Var(_) | LOp::Word(_) | LOp::Num(_) | LOp::Pick(..) | LOp::Turns
-        )
-    };
+    let moves = |op: &LOp| op.traits().speculatable
+        && !matches!(op, LOp::Input(_) | LOp::Const(_) | LOp::Var(_) | LOp::Word(_) | LOp::Num(_));
     let mut anchor: Vec<usize> = (0..n).collect();
     for id in (0..n).rev() {
         if !moves(&low.ops[id]) || readers[id].is_empty() {
@@ -148,7 +146,7 @@ pub(super) fn late_order(low: &Lowered, region: &[usize], arms: &HashMap<usize, 
         }
         anchor[id] = readers[id]
             .iter()
-            .map(|&reader| if reader == usize::MAX { usize::MAX } else { anchor[seen_from(reader, region[id])] })
+            .map(|&reader| if reader == usize::MAX { usize::MAX } else { anchor.get(seen_from(reader, region[id])).copied().unwrap_or(usize::MAX) })
             .min()
             .expect("it has a reader");
     }
@@ -168,10 +166,13 @@ pub(super) fn late_order(low: &Lowered, region: &[usize], arms: &HashMap<usize, 
 /// an operation: a branch, a requirement, a loop, a hash.
 pub(super) fn needed_order(low: &Lowered) -> Option<Vec<usize>> {
     let n = low.ops.len();
-    let placed_by_order = |op: &LOp| {
-        matches!(op, LOp::Ite(..) | LOp::Hash(..) | LOp::HashOf(_) | LOp::HashAt(_) | LOp::HashPair(..) | LOp::Sel(..) | LOp::Data(_) | LOp::Pick(..) | LOp::Turns) || on_array(op)
-    };
-    if !low.requires.is_empty() || low.loops.iter().any(|l| l.count.is_some()) || low.ops.iter().any(placed_by_order) {
+    // Move a function as one unit only if its entire body may move.
+    fn reorderable(low: &Lowered) -> bool {
+        low.requires.is_empty() && low.ran.is_empty()
+            && low.loops.iter().all(|l| l.count.is_none() && reorderable(&l.body))
+            && low.ops.iter().all(|op| op.traits().speculatable || matches!(op, LOp::LoopOut(..)))
+    }
+    if !reorderable(low) {
         return None;
     }
     let reads = |id: usize| -> Vec<usize> {
@@ -220,7 +221,7 @@ pub(super) fn needed_order(low: &Lowered) -> Option<Vec<usize>> {
 /// branch: the same word at the same place in hashes on more than one side
 /// of its branches, a word that is there from the start, and bytes no
 /// other part's store runs over. Each with the offset its word is stored at.
-pub(super) fn parts_ahead(low: &Lowered, region: &[usize], skip: &[usize], cascade: bool) -> Vec<(u32, usize)> {
+pub(super) fn parts_ahead(low: &Lowered, region: &[usize], arms: &HashMap<usize, (usize, usize)>, skip: &[usize], cascade: bool) -> Vec<(u32, usize)> {
     let mut found: BTreeMap<(usize, u32, (u8, u8)), HashSet<usize>> = BTreeMap::new();
     for (id, op) in low.ops.iter().enumerate() {
         let LOp::HashOf(parts) = *op else { continue };
@@ -240,9 +241,28 @@ pub(super) fn parts_ahead(low: &Lowered, region: &[usize], skip: &[usize], casca
     };
     let meet = |a: (usize, usize), b: (usize, usize)| a.0 < b.1 && b.0 < a.1;
     let leaf = |w: u32| matches!(low.ops[w as usize], LOp::Const(_) | LOp::Num(_) | LOp::Input(_) | LOp::Word(_) | LOp::Var(_));
+    // A store shared by some methods must not expand memory in the
+    // others. Two covered siblings cover their parent, recursively.
+    let mut parent = vec![(0, 0); 1 + arms.len() * 2];
+    for (&id, &(left, right)) in arms {
+        parent[left] = (region[id], right);
+        parent[right] = (region[id], left);
+    }
+    let covers = |sides: &HashSet<usize>| {
+        let mut covered = sides.clone();
+        for &side in sides {
+            let mut at = side;
+            while at != 0 {
+                let (up, sibling) = parent[at];
+                if !covered.contains(&sibling) || !covered.insert(up) { break; }
+                at = up;
+            }
+        }
+        covered.contains(&0)
+    };
     let mut kept: Vec<(usize, u32, (u8, u8))> = Vec::new();
     for (key, sides) in &found {
-        if sides.len() < 2 || !leaf(key.1) || key.2 == (31, 1) {
+        if sides.len() < 2 || !leaf(key.1) || key.2 == (31, 1) || !covers(sides) {
             continue;
         }
         let holds = (span(key).2, span(key).3);
@@ -396,10 +416,9 @@ pub(super) fn reduce_offsets(low: &Lowered, places: &Places, order: &[usize], re
 fn switch_prefix(b: &mut Builder, switch: &Switch, order: &[usize], region: &[usize], ops: &mut Vec<Op>) {
     let mut rows = Vec::new();
     for side in switch.links.iter().map(|l| l.2).chain([switch.default]) {
-        if let Some(&id) = order.iter().find(|&&id| region[id] == side && b.writes(id)) {
-            let LOp::HashOf(parts) = b.low.ops[id] else { return };
-            rows.push(parts);
-        }
+        let Some(&id) = order.iter().find(|&&id| region[id] == side && b.writes(id)) else { return };
+        let LOp::HashOf(parts) = b.low.ops[id] else { return };
+        rows.push(parts);
     }
     if rows.len() < 2 { return; }
     let (words, cuts) = (rows[0].words(), rows[0].cuts());
@@ -575,6 +594,39 @@ pub(super) fn sides(low: &Lowered, all: &[bool], groups: &[Vec<usize>], pairs: &
     (region, arms)
 }
 
+/// An effect used by several choices on the same condition may look
+/// unconditional when the choices are laid out separately. Remove all
+/// corresponding edges together to recover the original guard.
+pub(super) fn check_shared_guards(low: &Lowered, all: &[bool], groups: &[Vec<usize>], region: &[usize], arms: &HashMap<usize, (usize, usize)>) -> Result<(), String> {
+    let mut choices = BTreeMap::<u32, Vec<usize>>::new();
+    let mut owner = vec![0; 1 + arms.len() * 2];
+    for group in groups {
+        let LOp::Ite(test, ..) = low.ops[group[0]] else { unreachable!() };
+        choices.entry(test).or_default().push(group[0]);
+        let (a, b) = arms[&group[0]];
+        owner[a] = group[0];
+        owner[b] = group[0];
+    }
+    for (test, leaders) in choices.into_iter().filter(|(_, v)| v.len() > 1) {
+        for taken in [true, false] {
+            let skip: Vec<_> = groups.iter().filter(|g| leaders.contains(&g[0]))
+                .flatten().map(|&id| (id, taken)).collect();
+            let without = reach(low, &skip);
+            for (i, op) in low.ops.iter().enumerate() {
+                if !all[i] || without[i] || op.traits().speculatable { continue; }
+                let mut side = region[i];
+                loop {
+                    if side == 0 { return Err(format!("operation {i} requires grouped test {test}")); }
+                    let branch = owner[side];
+                    if leaders.contains(&branch) && (arms[&branch].0 == side) == taken { break; }
+                    side = region[branch];
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 /// The branches, two and two by their places in `groups`, whose taken
 /// sides are one block: each choice of the first has on its other side
 /// a choice of the second, read by nothing else, and the two have the
@@ -619,37 +671,30 @@ pub(super) fn shared_pairs(low: &Lowered, all: &[bool], groups: &[Vec<usize>]) -
     pairs
 }
 
-// A precompile consumes its input and loads all results in one operation.
-// Its scratch may be reused by another such call at the same cursor. For
-// array inputs, a store is independent only on a different allocation.
-fn pre_crosses(low: &Lowered, id: usize, other: usize) -> bool {
-    use crate::graph::CallInput;
-    let LOp::Pre(_, _, kind, args, slot) = low.ops[id] else { unreachable!() };
-    let root = |mut base: u32| {
-        while let LOp::MStore(_, _, parent) = low.ops[base as usize] { base = parent; }
-        matches!(low.ops[base as usize], LOp::Reserve(..) | LOp::Base(_)).then_some(base)
-    };
-    match low.ops[other] {
-        LOp::Pre(_, _, _, _, next) => slot == next,
-        LOp::MLoad(_) | LOp::HashMem(..) => true,
-        LOp::MStore(_, _, base) => match kind {
-            CallInput::Memory | CallInput::BytePrefix =>
-                matches!((root(args.words()[0]), root(base)), (Some(a), Some(b)) if a != b),
-            CallInput::Words | CallInput::Calldata => true,
-        },
-        LOp::LoopOut(..) | LOp::Hash(..) | LOp::HashOf(_) | LOp::HashAt(_) | LOp::HashPair(..) => false,
-        ref op => !on_array(op),
+// The scratch cursor may be reused by a later allocation. A memory
+// argument may pass a store only when their allocation roots differ.
+fn crosses(low: &Lowered, id: usize, other: usize) -> bool {
+    let (a, b) = (low.ops[id], low.ops[other]);
+    let (t, u) = (a.traits(), b.traits());
+    if let LOp::Pre(_, _, _, args, slot) = a {
+        if let LOp::Pre(_, _, _, _, next) = b { return slot == next; }
+        if let LOp::MStore(_, _, base) = b {
+            if !t.reads.intersects(MemDomain::ARRAYS) { return true; }
+            let root = |mut x: u32| {
+                while let LOp::MStore(_, _, parent) = low.ops[x as usize] { x = parent; }
+                matches!(low.ops[x as usize], LOp::Reserve(..) | LOp::Base(_)).then_some(x)
+            };
+            return matches!((root(args.words()[0]), root(base)), (Some(a), Some(b)) if a != b);
+        }
+        if u.writes.intersects(MemDomain::ARRAYS) { return false; }
     }
+    !t.conflicts(u)
 }
 
-/// The regions once each call is where it can be made. A call is one
-/// operation that leaves every result, made where the first of them is.
-/// Where another result lies on a side that place is not on the way to,
-/// as with a value and a condition one test chooses, no side can make the
-/// call: it is made in the innermost region that holds every result,
-/// whichever side is then taken, and what it reads with it. A loop is
-/// outside every side.
-pub(super) fn settled(low: &Lowered, all: &[bool], mut region: Vec<usize>, arms: &HashMap<usize, (usize, usize)>, outside: bool, sink: bool) -> Vec<usize> {
+/// Projections execute together, even if the first projection is dead.
+/// Grouping may be provisional. Validate placement only after grouping
+/// has converged, when all choices of a common test share their arms.
+pub(super) fn settled(low: &Lowered, all: &[bool], mut region: Vec<usize>, arms: &HashMap<usize, (usize, usize)>) -> Vec<usize> {
     if arms.is_empty() { return region; }
     let n = low.ops.len();
     let owner: HashMap<usize, usize> = arms.iter().flat_map(|(&ite, &(taken, other))| [(taken, ite), (other, ite)]).collect();
@@ -664,16 +709,12 @@ pub(super) fn settled(low: &Lowered, all: &[bool], mut region: Vec<usize>, arms:
         let above = up(b, region);
         up(a, region).into_iter().find(|r| above.contains(r)).expect("region 0 holds every other")
     };
-    let mut moved = false;
-    // Builder emits one STATICCALL at the first projection. Its status
-    // and every returned lane must dominate their users together.
-    let call = |id: usize| match low.ops[id] {
-        LOp::Pre(addr, _, kind, args, slot) => Some((addr, kind, args, slot)),
-        _ => None,
-    };
+    // A loop or STATICCALL executes at the first projection, even
+    // when only a later lane has readers. Revisit both kinds when
+    // moving dependencies changes a lane's enclosing region.
     let mut calls = HashMap::new();
-    for id in 0..n {
-        if let Some(key) = call(id) {
+    for (id, op) in low.ops.iter().enumerate() {
+        if let Some(key) = op.invocation() {
             calls.entry(key).or_insert_with(Vec::new).push(id);
         }
     }
@@ -686,72 +727,7 @@ pub(super) fn settled(low: &Lowered, all: &[bool], mut region: Vec<usize>, arms:
         }
         changed
     };
-    moved |= place_calls(&mut region);
-    // What reads or writes an array's memory runs where the source has
-    // it, on every way: a side would run it later, past a store. But an
-    // entry read or written with no test of its index is an entry only
-    // where its side is taken, and stays on it, where that moves it past
-    // nothing else on memory: all between it and the branch of each side
-    // it is in is on that side too. A read held to tests passes other
-    // reads: the two leave memory as it was, in either order.
-    let plain = |at: u32| !matches!(low.ops[at as usize], LOp::WMul(..));
-    let free = |id: usize| matches!(low.ops[id], LOp::MLoad(at) | LOp::MStore(at, ..) if plain(at));
-    let effect = |id: usize| all[id] && (on_array(&low.ops[id]) || matches!(low.ops[id], LOp::LoopOut(..)));
-    // HashMem consumes a region without writing scratch. Leave it on its
-    // exclusive side only across other reads. Calls and loop projections
-    // are barriers even if their result is dead.
-    let hash = |id: usize| sink && matches!(low.ops[id], LOp::HashMem(..));
-    let mut stays: Vec<bool> = (0..n).map(|id| {
-        all[id] && region[id] != 0 && (free(id) || hash(id) || call(id).is_some())
-    }).collect();
-    loop {
-        let now: Vec<usize> = (0..n).map(|id| if on_array(&low.ops[id]) && !stays[id] { 0 } else { region[id] }).collect();
-        let passes = |id: usize| {
-            up(now[id], &now).into_iter().filter(|&side| side != 0).any(|side| {
-                let branch = owner[&side];
-                if let Some(key) = call(id) {
-                    // Even an unused first projection emits the call.
-                    let first = calls[&key][0];
-                    return (first + 1..branch).any(|y| !pre_crosses(low, first, y));
-                }
-                if hash(id) {
-                    return (id + 1..branch).any(|y| {
-                        let op = &low.ops[y];
-                        matches!(op, LOp::LoopOut(..) | LOp::Hash(..) | LOp::HashOf(_) | LOp::HashAt(_) | LOp::HashPair(..))
-                            || on_array(op) && !matches!(op, LOp::MLoad(_) | LOp::HashMem(..))
-                    });
-                }
-                let reads = matches!(low.ops[id], LOp::MLoad(_)) && low.held.contains_key(&(id as u32));
-                (id + 1..branch).any(|y| effect(y) && !(reads && matches!(low.ops[y], LOp::MLoad(_))) && !up(now[y], &now).contains(&side))
-            })
-        };
-        let Some(id) = (0..n).find(|&id| stays[id] && passes(id)) else { break };
-        stays[id] = false;
-    }
-    for id in (0..n).filter(|&id| all[id] && on_array(&low.ops[id]) && !stays[id]) {
-        moved |= std::mem::replace(&mut region[id], 0) != 0;
-    }
-    for l in (0..low.loops.len() as u32).filter(|&l| !outside || low.loops[l as usize].count.is_none()) {
-        let results: Vec<usize> = (0..n).filter(|&i| all[i] && matches!(low.ops[i], LOp::LoopOut(of, _) if of == l)).collect();
-        let Some(made) = (0..n).find(|&i| matches!(low.ops[i], LOp::LoopOut(of, _) if of == l)) else { continue };
-        if results.iter().all(|&i| up(region[i], &region).contains(&region[made])) {
-            continue;
-        }
-        let home = results.iter().fold(region[made], |home, &i| within(home, region[i], &region));
-        region[made] = home;
-        results.iter().for_each(|&i| region[i] = home);
-        moved = true;
-    }
-    // With `outside` a loop is laid out in no side: one that only a side
-    // reads runs before the branch, whichever side is then taken, with
-    // what it starts from. Else it is where a call would be.
-    for id in (0..n).filter(|&id| outside && all[id]) {
-        if matches!(low.ops[id], LOp::LoopOut(l, _) if low.loops[l as usize].count.is_some()) && region[id] != 0 {
-            region[id] = 0;
-            moved = true;
-        }
-    }
-    moved |= place_calls(&mut region);
+    let mut moved = place_calls(&mut region);
     while moved {
         moved = false;
         for id in (0..n).rev().filter(|&id| all[id]) {
@@ -773,6 +749,47 @@ pub(super) fn settled(low: &Lowered, all: &[bool], mut region: Vec<usize>, arms:
     region
 }
 
+/// Reject a schedule that would delay a memory effect past a conflicting
+/// one. Operations in the same subtree retain their order, and the
+/// opposite side of any enclosing branch cannot execute on this path.
+pub(super) fn check_order(low: &Lowered, all: &[bool], region: &[usize], arms: &HashMap<usize, (usize, usize)>) -> Result<(), String> {
+    if arms.is_empty() { return Ok(()); }
+    let mut owner = vec![(0, 0); 1 + arms.len() * 2];
+    for (&branch, &(a, b)) in arms {
+        owner[a] = (branch, b);
+        owner[b] = (branch, a);
+    }
+    let above = |mut side: usize, ancestor| {
+        while side != 0 {
+            if side == ancestor { return true; }
+            side = region[owner[side].0];
+        }
+        false
+    };
+    for (id, op) in low.ops.iter().enumerate() {
+        if !on_array(op) || op.traits().pure { continue; }
+        let mut side = region[id];
+        let mut siblings = Vec::new();
+        while side != 0 {
+            let (branch, sibling) = owner[side];
+            siblings.push(sibling);
+            side = region[branch];
+        }
+        side = region[id];
+        while side != 0 {
+            let branch = owner[side].0;
+            for y in id + 1..branch {
+                if (!all[y] && low.ops[y].invocation().is_none()) || above(region[y], side) || siblings.iter().any(|&s| above(region[y], s)) { continue; }
+                if !crosses(low, id, y) {
+                    return Err(format!("arm would reorder memory operations {id} and {y}"));
+                }
+            }
+            side = region[branch];
+        }
+    }
+    Ok(())
+}
+
 /// The choices of one test in one region as one branch, laid where the
 /// first of them is: a choice joins the first group of its test and region
 /// whose leader comes after everything its sides read of that region. The
@@ -785,7 +802,7 @@ pub(super) fn settled(low: &Lowered, all: &[bool], mut region: Vec<usize>, arms:
 /// that cannot join it: the later one leads, and the branch is laid where
 /// it is. This also joins an adjacent requirement with the values of
 /// the same test when neither arm has a path-dependent access.
-pub(super) fn grouped(low: &Lowered, all: &[bool], alone: Vec<Vec<usize>>, outside: bool) -> Option<Vec<Vec<usize>>> {
+pub(super) fn grouped(low: &Lowered, all: &[bool], alone: Vec<Vec<usize>>) -> Option<Vec<Vec<usize>>> {
     let n = low.ops.len();
     // A choice nothing reads but requirements: itself required, or the
     // side of such a choice.
@@ -809,7 +826,7 @@ pub(super) fn grouped(low: &Lowered, all: &[bool], alone: Vec<Vec<usize>>, outsi
     let mut groups = alone;
     for _ in 0..8 {
         let (region, arms) = sides(low, all, &groups, &[]);
-        let region = settled(low, all, region, &arms, outside, false);
+        let region = settled(low, all, region, &arms);
         let owner: HashMap<usize, usize> = arms.iter().flat_map(|(&ite, &(taken, other))| [(taken, ite), (other, ite)]).collect();
         let mut next: Vec<Vec<usize>> = Vec::new();
         let mut open: HashMap<(usize, u32), Vec<usize>> = HashMap::new();
@@ -896,6 +913,7 @@ pub(super) struct Asking<'a> {
     pub(super) order: &'a [usize],
     /// Whether a side of a branch may test a requirement.
     pub(super) inside: bool,
+    pub(super) array_proof: bool,
     pub(super) asks: Asks,
 }
 
@@ -953,6 +971,7 @@ impl Asking<'_> {
             if let (true, Some(group)) = (self.inside, members.get(&id)) {
                 let (taken, other) = self.arms[&id];
                 let (mut in_taken, mut in_other) = (Vec::new(), Vec::new());
+                let (mut skipped_taken, mut skipped_other) = (false, false);
                 while next < queue.len() {
                     let (k, v) = queue[next];
                     if !self.low.requires[k].2.is_empty() || !ready(k, Some(place(id))) { break; }
@@ -961,6 +980,14 @@ impl Asking<'_> {
                     if !group.contains(&(v as usize)) {
                         break;
                     }
+                    // GenArr needs an explicit fact for every previous
+                    // requirement to prove the first failing test. A
+                    // constant-true side gains that fact only at the join.
+                    if self.array_proof && (skipped_taken && x.is_some() || skipped_other && y.is_some()) {
+                        break;
+                    }
+                    skipped_taken |= x.is_none();
+                    skipped_other |= y.is_none();
                     in_taken.extend(x.map(|x| (k, x)));
                     in_other.extend(y.map(|y| (k, y)));
                     out.push((k, v, Ask::Inside(id)));

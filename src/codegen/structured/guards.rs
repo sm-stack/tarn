@@ -263,7 +263,7 @@ impl<'a> Emitter<'a> {
             LOp::Const(c) | LOp::Num(c) if !self.pinned(value) => (vec![IMM], vec![c]),
             _ => (vec![value], vec![]),
         };
-        vec![Op { req, imms, commutes: false, result: Some(ite as u32), tail: vec![], gas: 0, wit: None, places: vec![], more: vec![], call: None }]
+        vec![Op { req, imms, commutes: false, result: Some(ite as u32), tail: vec![], gas: 0, wit: None, places: vec![], more: vec![], traits: None, call: None }]
     }
 
     pub(super) fn pinned(&self, id: u32) -> bool {
