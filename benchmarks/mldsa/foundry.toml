@@ -1,0 +1,15 @@
+[profile.default]
+solc_version = "0.8.30"
+evm_version = "osaka"
+via_ir = true
+optimizer = true
+optimizer_runs = 10000
+out = ".adder/forge-out"
+cache_path = ".adder/forge-cache"
+gas_reports = ["MLDSA44Verifier", "AdderVerifier"]
+fs_permissions = [
+  { access = "read", path = "./Adder.toml" },
+  { access = "read", path = "./fireblocks/f1600_170.hex" },
+  { access = "read", path = "./test/vectors" },
+  { access = "read", path = "./.adder/out" }
+]
