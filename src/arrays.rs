@@ -262,6 +262,31 @@ fn read_back(g: &FGraph, readers: &[Vec<usize>], body: Option<&Body>, id: usize)
     guard.filter(|_| read)
 }
 
+// A counted update in a turn can return its input in place on the
+// continuing side of a break. Keep the old descriptor on the exit and
+// require the update itself to run only on the other side.
+fn loop_update(body: &Body, below: &[Use], readers: &[Vec<usize>], id: usize) -> Option<(u32, Test)> {
+    let g = &body.graph;
+    let FNode::AIte(c, x, y) = g.nodes[id] else { return None };
+    if body.stop.is_none() || !body.anext.contains(&(id as u32)) { return None; }
+    for (new, old, taken) in [(x, y, true), (y, x, false)] {
+        let FNode::ALoop(l, j) = g.nodes[new as usize] else { continue };
+        let spec = &g.loops[l as usize];
+        let inner = &below[spec.body as usize];
+        // The result may feed reads before the join, but cannot also
+        // escape as a second writable alias of the same buffer.
+        if spec.count.is_some() && !inner.heap && spec.ainit.get(j as usize) == Some(&old)
+            && inner.writes.get(j as usize) == Some(&true)
+            && inner.roots.get(j as usize) == Some(&Some(j))
+            && !body.anext.contains(&new)
+            && readers[new as usize].iter().all(|&r| r == id || matches!(g.nodes[r], FNode::AGet(..))) {
+            let (test, flip) = crate::bounds::base(g, c);
+            return Some((new, (test, taken != flip)));
+        }
+    }
+    None
+}
+
 fn conditional_store(g: &FGraph, readers: &[Vec<usize>], body: Option<&Body>, id: usize) -> bool {
     let left = |id: usize| body.is_some_and(|body| body.anext.contains(&(id as u32)));
     match g.nodes[id] {
@@ -307,7 +332,8 @@ fn used(body: &Body, below: &[Use]) -> Use {
                 if let Some(j) = root[a as usize] { reads[j as usize] = true; }
             }
             FNode::AIte(c, x, y) => {
-                if !materializes(g, &readers, Some(body), c, x, y) && root[x as usize] == root[y as usize] {
+                if root[x as usize] == root[y as usize] && (!materializes(g, &readers, Some(body), c, x, y)
+                    || loop_update(body, below, &readers, id).is_some()) {
                     root[id] = root[x as usize];
                 } else {
                     choice_allocates = true;
@@ -914,7 +940,7 @@ impl Unit<'_> {
                 let count = match self.g.nodes[n as usize] {
                     FNode::Num(x) => self.word(FNode::Num(x)),
                     _ if self.to[n as usize] != u32::MAX => self.to[n as usize],
-                    _ => return Err("a calldata hash precedes a dynamic array length it needs for scratch".into()),
+                    _ => return Err("a scratch operation precedes a dynamic array length it needs".into()),
                 };
                 let bytes = self.times32(count, Why::Size(a as u32));
                 // A previous bulk copy may already have used this shift as an offset.
@@ -1111,21 +1137,33 @@ pub(crate) fn flatten_with(graph: &FGraph, bodies: &[Body], requires: &[Requirem
     let before_alloc = &graph.nodes[..last_alloc];
     let prefix_before_alloc = before_alloc.iter().any(|n| matches!(n,
         FNode::Pre(_, _, crate::graph::CallInput::BytePrefix, ..)));
-    // In a leaf dispatcher a cursor fence between methods would force
-    // the preceding call on every path. Fixed zeroed buffers can all be
-    // reserved up front, leaving a common scratch beyond every input.
-    let dispatch_buffers = graph.loops.is_empty() && !requires.is_empty()
+    let filled = graph.nodes.iter().any(|node| matches!(*node, FNode::ANew(_, v)
+        if graph.nodes[v as usize] != FNode::Num(U256::ZERO)));
+    let nested_heap = graph.loops.iter().any(|l| uses[l.body as usize].heap);
+    // A cursor fence between methods would force the preceding call on
+    // every path. Literal heap buffers can be initialized independently
+    // of their users. Nonempty tables live in code and need no cursor.
+    let dispatch_buffers = (graph.loops.is_empty() || filled) && !nested_heap && !requires.is_empty()
         && requires.iter().all(|&(r, ..)| matches!(graph.nodes[r as usize], FNode::Ite(..)))
         && before_alloc.iter().any(|n| matches!(n, FNode::Pre(..)))
         && graph.nodes.iter().all(|op| match *op {
             FNode::ANew(n, v) => matches!(graph.nodes[n as usize], FNode::Num(_))
-                && graph.nodes[v as usize] == FNode::Num(U256::ZERO),
-            FNode::AIte(..) | FNode::ALit(..) | FNode::HashData(..) | FNode::HashArr(..) => false,
+                && matches!(graph.nodes[v as usize], FNode::Num(_)),
+            FNode::ALit(t) => !graph.tables[t as usize].is_empty(),
+            FNode::AIte(..) | FNode::HashData(..) | FNode::HashArr(..) => false,
             _ => true,
         });
     let dynamic = dispatch_buffers || prefix_before_alloc || graph.nodes.iter().any(|node| matches!(*node, FNode::AIte(c, x, y) if materializes(graph, &readers, None, c, x, y)))
-        || graph.loops.iter().any(|l| uses[l.body as usize].heap)
-        || graph.nodes.iter().any(|node| matches!(*node, FNode::ANew(_, v) if graph.nodes[v as usize] != FNode::Num(U256::ZERO)));
+        || nested_heap || filled;
+    // After the final reservation, atomic scratch users can reuse the
+    // same address. Chaining them through After would merge their guards.
+    let last_reservation = graph.nodes.iter().rposition(|node| match *node {
+        FNode::ANew(..) | FNode::AIte(..) => true,
+        FNode::ALit(t) => graph.tables[t as usize].is_empty(),
+        FNode::Loop(l, _) | FNode::WLoop(l, _) | FNode::ALoop(l, _) =>
+            uses[graph.loops[l as usize].body as usize].heap,
+        _ => false,
+    });
     let remote: std::collections::BTreeSet<_> = std::iter::once(graph).chain(bodies.iter().map(|b| &b.graph))
         .flat_map(|g| &g.loops).filter(|l| options.satellites && l.count.is_none()).map(|l| l.body as usize).collect();
     // A word function or a transform that updates its input cannot return a
@@ -1221,7 +1259,7 @@ pub(crate) fn flatten_with(graph: &FGraph, bodies: &[Body], requires: &[Requirem
         let mut next_base = None;
         let mut call_bases = HashMap::new();
         let (mut last, mut now): (Option<u32>, HashMap<u32, u32>) = (None, HashMap::new());
-        // Literal lengths and zeros have no dependencies. Reserve the
+        // Literal lengths and fills have no dependencies. Reserve the
         // buffers in source order before filling any of them.
         let buffers_first = unit == 0 && dispatch_buffers;
         let order = buffers_first.then(|| {
@@ -1370,6 +1408,11 @@ pub(crate) fn flatten_with(graph: &FGraph, bodies: &[Body], requires: &[Requirem
                         u.root[id] = u.root[y as usize];
                         let bytes = u.sized(x);
                         u.made(FNode::MemCopy(u.to[x as usize], bytes, u.to[y as usize]), Why::Copy(id as u32))
+                    } else if let Some((new, guard)) = body.and_then(|b| loop_update(b, &uses, &readers, id)) {
+                        u.live(new, "a guarded loop result")?;
+                        u.hold(u.to[new as usize], true, &[guard]);
+                        u.len[id] = u.choice(cuts, c, u.len[x as usize], u.len[y as usize]);
+                        u.choice(cuts, c, u.to[x as usize], u.to[y as usize])
                     } else if read_back(g, &readers, body, x as usize).is_some() || read_back(g, &readers, body, y as usize).is_some() {
                         u.choice(cuts, c, u.to[x as usize], u.to[y as usize])
                     } else if let Some((set, tests)) = found.stores[unit].get(&(id as u32)) {
@@ -1472,13 +1515,16 @@ pub(crate) fn flatten_with(graph: &FGraph, bodies: &[Body], requires: &[Requirem
                     if ok > 1 && g.nodes.contains(&FNode::Pre(a, 0, data, xs, None)) {
                         return Err("use one output convention for identical precompile inputs".into());
                     }
-                    // Use the current array name, including its loop result. Rebuilding
-                    // all earlier capacities loses the link to their live regions.
-                    let clear = !heap && g.nodes[id+1..].iter().any(|n| matches!(n, FNode::ANew(..)));
-                    if clear && data != crate::graph::CallInput::Words {
-                        return Err("dynamic precompile scratch before a future allocation".into());
-                    }
-                    let base = if let Some(before) = last {
+                    let later = !heap && body.is_none() && id < last_alloc;
+                    // Static regions are already live in the proof. Use
+                    // their common tail for both word and calldata calls.
+                    // Only a fixed input can clear a not-yet-sized tail.
+                    let clear = later && data == crate::graph::CallInput::Words
+                        && g.nodes[id+1..].iter().any(|n| matches!(*n, FNode::ANew(k, _)
+                            if !matches!(g.nodes[k as usize], FNode::Num(_))));
+                    let base = if later && !clear {
+                        u.scratch(&mut scratch)?
+                    } else if let Some(before) = last {
                         // A fixed region keeps its capacity across an in-place
                         // loop. Taking the end from its returned descriptor
                         // makes an unrelated selector execute the loop.
@@ -1693,7 +1739,8 @@ pub(crate) fn flatten_with(graph: &FGraph, bodies: &[Body], requires: &[Requirem
                 }
             };
             u.to[id] = at;
-            if heap && !buffers_first && matches!(node, FNode::HashData(..) | FNode::Pre(..) | FNode::HashArr(_, _, _, 1..=31)) {
+            if heap && !buffers_first && (body.is_some() || last_reservation.is_some_and(|end| id < end))
+                && matches!(node, FNode::HashData(..) | FNode::Pre(..) | FNode::HashArr(_, _, _, 1..=31)) {
                 scratch = Some(u.word(FNode::After(scratch.ok_or("missing scratch address")?, at)));
             }
             if let Some(root) = u.root[id].filter(|_| body.is_none() && !u.gone[id]) {
@@ -1910,6 +1957,52 @@ mod tests {
         assert_eq!(f.graph.loops[0].init.len(), 2);
         assert_eq!(f.bodies[0].next.len(), 3);
         assert_eq!(f.graph.nodes[f.to[2] as usize], FNode::WLoop(0, 1));
+    }
+
+    #[test]
+    fn break_keeps_the_incoming_array_and_guards_the_nested_writer() {
+        let text = "B\nAV 0\nU 0\nU 1\naset 0 1 2\nAN 3\nN\n\
+                    B\nWV 0\nAV 0\nU 0\nU 1\nE 0 2\nT 4 2 3\nXL 0 5 a 0 | 1\n\
+                    aget 6 2\nT 4 0 7\naite 4 1 6\nstop 4\nAN 9\nN 8\n\
+                    U 2\nW 4\nU 0\nanew 0 2\nXL 1 0 w 0 1 | 3\nO 4\n";
+        for fill in [0, 7] {
+            let f = flat(&text.replace("W 4\nU 0", &format!("W 4\nU {fill}"))).unwrap();
+            let b = &f.bodies[1];
+            let ids = &f.body_to[1];
+            assert_eq!(b.next.len(), 3); // word, base, length, no heap cursor
+            assert_eq!(b.graph.nodes[b.next[1] as usize], FNode::Ite(ids[4], ids[1], ids[6]));
+            assert_eq!(b.graph.held[&ids[6]], [(ids[4], false)]);
+            assert!(!b.graph.nodes.iter().any(|n| matches!(n, FNode::JoinCopy(..) | FNode::MemCopy(..))));
+        }
+    }
+
+    #[test]
+    fn mixed_precompiles_use_the_tail_beyond_a_future_zero_buffer() {
+        let f = flat("U 0\nW 4\npre 4 1 0 1\npre 4 0 0 1\npre 2 1 1 0 1\npre 2 0 1 0 1\n\
+                      U 3\nanew 6 0\naget 7 0\nO 2 3 4 5 8\n").unwrap();
+        let nodes = &f.graph.nodes;
+        let mut tail = None;
+        for id in 2..=5 {
+            let FNode::Pre(_, _, _, _, Some((base, false))) = nodes[f.to[id] as usize] else { panic!() };
+            assert_eq!(*tail.get_or_insert(base), base);
+            let FNode::WAdd(start, size) = nodes[base as usize] else { panic!() };
+            assert_eq!(start, f.to[7]);
+            assert!(matches!(nodes[size as usize], FNode::ShlBy(_, n) if n == f.to[6]));
+        }
+        let cycle = "U 0\nW 4\npre 2 0 1 0 1\nU ff\nD 2 3\nanew 4 0\naget 5 0\nO 6\n";
+        assert!(matches!(flat(cycle), Err(s) if s.contains("precedes")));
+    }
+
+    #[test]
+    fn sibling_calls_after_a_fill_do_not_depend_on_each_other() {
+        let f = flat("U 0\nU 2\nanew 1 1\nW 4\npre 4 1 0 3\npre 2 1 1 0 3\n\
+                      T 3 4 5\naget 2 0\nO 6 7\n").unwrap();
+        let slot = |id: usize| match f.graph.nodes[f.to[id] as usize] {
+            FNode::Pre(_, _, _, _, Some((base, false))) => base,
+            _ => panic!(),
+        };
+        assert_eq!(slot(4), slot(5));
+        assert!(matches!(f.graph.nodes[slot(4) as usize], FNode::WAdd(base, _) if base == f.to[2]));
     }
 
     #[test]

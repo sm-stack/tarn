@@ -1,0 +1,41 @@
+name = "guarded"
+adder_path = "../../../.."
+bounded_layout = true
+max_heartbeats = 24000000
+kernel_seconds = 120
+
+[[test]]
+name = "break before first write"
+fn = "walk"
+args = [0]
+returns = [0]
+
+[[test]]
+name = "break after two writes"
+fn = "walk"
+args = [2]
+returns = [6]
+
+[[test]]
+name = "read two untouched slots"
+fn = "walk"
+args = [5]
+returns = [26]
+
+[[test]]
+name = "repeated true test"
+fn = "gate"
+args = [7, 3]
+returns = [3]
+
+[[test]]
+name = "threshold"
+fn = "gate"
+args = [24, 4]
+returns = [20]
+
+[[test]]
+name = "repeated false test"
+fn = "gate"
+args = [4, 4]
+revert = "6e"

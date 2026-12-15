@@ -2893,7 +2893,9 @@ def refused (j : Job) (v : View) (facts : Facts) (cond : Nat) (data : List Nat) 
     is the ISZERO of, the other way (`flip_known`): the optimizer's
     bounds name the node under it. -/
 partial def learn (v : View) (facts : Facts) (x : Nat) (nz : Bool) (proof : String) : GenM Facts := do
-  let facts := facts ++ [(x, nz, proof)]
+  -- A repeated test can contradict an earlier branch on an unreachable path.
+  -- Keep its latest proof last for turned, with no stale match for knownOf.
+  let facts := facts.filter (fun (y, _, _) => y != x) ++ [(x, nz, proof)]
   match v.c.node x with
   | some (.op .iszero [m]) =>
     if flipOk v.c x m && !(facts.any fun (y, _, _) => y == m) then do
@@ -3082,6 +3084,9 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
     -- A conditional check may test only the selected operand. Recover
     -- the actual source requirement including the surrounding tests.
     let bad ← learn v facts cond false s!"f{i}"
+    -- A repeated requirement may already have a proof for the whole
+    -- choice. Recompute it from the selected operand on the failing edge.
+    let bad := if test == cond then bad else bad.filter fun (x, _, _) => x != test
     -- Earlier siblings with a literal passing arm need no bytecode test.
     -- Recover those requirements from the path before proving this failure.
     let priorFacts := facts
@@ -3742,6 +3747,22 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
     let held (view : View) (fs : Facts) (n : Nat) : GenM String := do
       if let some qs := nested then return ← orderedTurn view fs fuel qs
       ({ lv with known := fs } : Leaving).held inner.c inner.name s!"{n}"
+    let turnLengths (view : View) (target s : CState) (name h : String) : GenM (CState × String × String) := do
+      -- An inner loop may have returned a fresh graph name for the
+      -- same region. Re-establish its length on both back and exit edges.
+      let mut stateR := (s,name,h)
+      for (tag,q) in indexed target.tags do
+        let .len a := tag | continue
+        let (s,nm,h) := stateR
+        let some (.len x) := s.tags[q]? | continue
+        if lenTurn inner.c B.anext a x then continue
+        let some (.avar k) := inner.c.node a | continue
+        let some y := B.anext[k]? | continue
+        if (rebind? view s x y).isNone then continue
+        let t := { s with tags := s.tags.set q (.len y) }
+        let (nt,ht) ← rebindLength view s t nm h x y
+        stateR := (t,nt,ht)
+      return stateR
     let back : View → Facts → CState → String → String → GenM String := fun vB fs sB nameB hB => do
       let n ← fresh
       -- The end of the turn read as what the body's `next` names, on the
@@ -3775,20 +3796,8 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
         addMutant "readOk" "the end of a turn read as what the turn leaves without how the test came out"
           (fun _ => s!"readOk μ {inner.name} [] {fuel} {nameB} {nameR}") (fun _ => readOk j.μ inner.c [] fuel sB sR)
         pure (nameR, s!"(aread_under {inner.ok} read{n} {fs.proof} {hB})")
-      -- An inner loop may have returned a fresh graph name for the
-      -- same physical region. Re-establish its length at the back edge.
-      let mut stateR := (sR,nameR,hR)
-      for (tag,q) in indexed hd.tags do
-        let .len a := tag | continue
-        let (s,nm,h) := stateR
-        let some (.len x) := s.tags[q]? | continue
-        if lenTurn inner.c B.anext a x then continue
-        let some (.avar k) := inner.c.node a | continue
-        let some y := B.anext[k]? | continue
-        if (rebind? vB s x y).isNone then continue
-        let t := { s with tags := s.tags.set q (.len y) }
-        let (nt,ht) ← rebindLength vB s t nm h x y
-        stateR := (t,nt,ht)
+      let view := { vB with prior := (sB,nameB,hB) :: vB.prior }
+      let stateR ← turnLengths view hd sR nameR hR
       let (sR,nameR,hR) ← retireSuffix j hd stateR.1 stateR.2.1 stateR.2.2
       unless astepOk j.μ inner.c B.next B.anext words hd sR do
         throw s!"a turn of body {b} does not end as its head one turn later: {state sR} against {state hd}"
@@ -3816,6 +3825,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
       let n ← fresh
       -- A region the way out left as it was, read as what the turn
       -- leaves of it on this path.
+      let view := { vL with prior := (sL,nameL,hL) :: vL.prior }
       let (sL, nameL, hL) ← match turnMem j inner.c B.anext fs.pairs fuel exit.mem sL.mem with
         | none => pure (sL, nameL, hL)
         | some mem => do
@@ -3827,6 +3837,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
           addMutant "areadOk" "a region on a way out read as what the turn leaves without how the test came out"
             (fun _ => s!"areadOk μ {inner.name} [] {fuel} {nameL} {nameR}") (fun _ => areadOk j.μ inner.c [] fuel sL sR)
           pure (sR, nameR, s!"(aread_regions {inner.ok} lread{n} {fs.proof} {hL})")
+      let (sL, nameL, hL) ← turnLengths view exit sL nameL hL
       unless aleaveOk j.μ inner.c B.next B.anext words B.stop fs.pairs fuel exit sL do
         throw s!"a way out of a turn of body {b} does not reach the loop's exit as the turn leaves it: {state sL} against {state exit}"
       addCheck s!"leave{n}"

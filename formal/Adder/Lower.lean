@@ -421,6 +421,11 @@ def lowerValue (rhs : Expr) (inline : NameSet) (links : Array Name := #[]) (shar
       if [``Eq, ``Ne, ``LT.lt, ``GT.gt, ``LE.le, ``GE.ge].contains op && (p.getArg! 0).isConstOf ``Nat then
         let a := p.appFn!.appArg!
         let b := p.appArg!
+        -- Leave the word flag intact for wordChoice? to share a single
+        -- hash when the arms differ only in the order of their inputs.
+        if op == ``Ne && b.nat? == some 0 && (e.getArg! 3).consumeMData.isAppOf ``keccak &&
+            e.appArg!.consumeMData.isAppOf ``keccak then
+          return .done {expr := e}
         let rev := op == ``GT.gt || op == ``GE.ge
         let lemma := if op == ``Eq then ``chooseEq else if op == ``Ne then ``chooseNe
           else if op == ``LT.lt || op == ``GT.gt then ``chooseLt else ``chooseLe
