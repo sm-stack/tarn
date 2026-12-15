@@ -61,11 +61,16 @@ computation even when the final answer is false.
 | Both batches, either key | Runtime bytes | Execution gas |
 |---|---:|---:|
 | Lighter Solidity | 8,073 | 357,074 |
-| Adder | 10,676 | 355,865 |
+| Adder before c-12c | 10,676 | 355,865 |
+| **Adder after c-12c** | **10,604** | **355,673** |
 
-Adder saves 1,209 gas (0.34%) and adds 2,603 bytes. The runtime has
-13,900 bytes of EIP-170 headroom. Switching from the earlier software
-SHA-256 build (1,895,344 gas) saved 1,539,479 gas.
+Adder saves 1,401 gas (0.39%) and adds 2,531 bytes. The runtime has
+13,972 bytes of EIP-170 headroom. Switching from the earlier software
+SHA-256 build (1,895,344 gas) saved 1,539,671 gas.
+On batch 293213 Adder spends 337,604 inside precompiles and 18,069 on EVM
+logic, versus 342,168 and 14,906 for Solidity. Shorter return sequences
+and earlier POPs removed 192 EVM gas. See the [measured breakdown](evmopt-xray-mldsa-zklighter.md#stage-c-12c-results).
+
 Foundry runs the four CREATE deployments on Osaka. The meter reads
 `vm.lastCallGas().gasTotalUsed` immediately after each static call,
 excluding the caller and transaction intrinsic costs. The harness uses
@@ -131,25 +136,29 @@ with `lake env leanchecker --fresh AuditReplay`, and passed both tamper
 checks. Both reported only `[propext, Quot.sound]`. Each project passed
 all four `adder test` cases.
 
-| Key | Optimized build | Verify | Fresh audit |
+| Key and compiler | Optimized build | Verify | Fresh audit |
 |---|---:|---:|---:|
-| GitHub | 20.483 s | 83.84 s (warm) | 209.59 s |
-| Ethereum | 20.842 s | 238.81 s | 203.28 s |
+| GitHub before c-12c | 20.483 s | 83.84 s (warm) | 209.59 s |
+| Ethereum before c-12c | 20.842 s | 238.81 s | 203.28 s |
+| GitHub c-12c | 13.445 s | 257.39 s | 201.01 s |
+| Ethereum c-12c | 20.237 s | 250.56 s | 287.54 s |
 
-These are wall times with two Lean threads and one checker job. The
-initial GitHub verification took 238.39 s before cleanup of unused
-frame wrappers. The final run reused compiled proof modules. Both runs
-proved the same runtime.
+These are wall times with two Lean threads and one checker job per run.
+The c-12c jobs overlapped other benchmark work. The earlier warm GitHub
+run reused compiled proof modules after cleanup of unused frame wrappers.
+Its initial verification took 238.39 s.
 
 The audits matched the SHA-256 of the supplied runtime bytes to the
 proved code for each key. After the final stack optimizer change,
 independent release builds reproduced both creation and runtime bytecode
 byte for byte.
 
-| Key | Runtime SHA-256 |
+| Key and compiler | Runtime SHA-256 |
 |---|---|
-| GitHub | `20068902f8dfb1a146f2c00e59464bba2bf518060404bb91011f31b9c19cbc4d` |
-| Ethereum | `5160501dbc1195954428fc61da717242b58f51e33972da88f6a4cbff82317700` |
+| GitHub before c-12c | `20068902f8dfb1a146f2c00e59464bba2bf518060404bb91011f31b9c19cbc4d` |
+| Ethereum before c-12c | `5160501dbc1195954428fc61da717242b58f51e33972da88f6a4cbff82317700` |
+| GitHub c-12c | `e4232729cb9bcbc9af1cb778eafe6da61e24f9903d14ae18f936c68a37437fe4` |
+| Ethereum c-12c | `e6483fd64ca34e22fae4f58c4a728a4342001cd34c30d3f5e3817b876bce9de8` |
 
 ## Reproduction
 

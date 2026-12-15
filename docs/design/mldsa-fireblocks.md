@@ -1,10 +1,10 @@
 # ML-DSA-44 on Osaka
 
-Including the ABI adapter, Adder saved **81,923 gas (6.70%) on the seed** and **12,340,226 gas (7.15%) across 100 Fireblocks KATs**. It used less gas on all 100 individually. The verified kernel fits in one EIP-170 runtime with 5,082 bytes free and zero satellites. ABI parity still requires a separate 483-byte Solidity adapter outside the proof.
+Including the ABI adapter, Adder saved **82,022 gas (6.71%) on the seed** and **12,350,126 gas (7.16%) across 100 Fireblocks KATs**. It used less gas on all 100 individually. The verified kernel fits in one EIP-170 runtime with 5,176 bytes free and zero satellites. ABI parity still requires a separate 483-byte Solidity adapter outside the proof.
 
 ## Measurements
 
-[Fireblocks revision cca262b5](https://github.com/fireblocks-labs/evm-ml-dsa-verifier/tree/cca262b537a5ac2ee55efb427e5c61de0308e566) supplies the six unchanged Solidity files, MIT license and raw Keccak-f[1600] helper under `benchmarks/mldsa/fireblocks/`. Both sides ran in the same Forge 1.7.1 test on Osaka. Solidity used the upstream settings of solc 0.8.30, via IR and 10,000 optimizer runs. Adder used the release compiler at `f98de30`.
+[Fireblocks revision cca262b5](https://github.com/fireblocks-labs/evm-ml-dsa-verifier/tree/cca262b537a5ac2ee55efb427e5c61de0308e566) supplies the six unchanged Solidity files, MIT license and raw Keccak-f[1600] helper under `benchmarks/mldsa/fireblocks/`. Both sides ran in the same Forge 1.7.1 test on Osaka. Solidity used the upstream settings of solc 0.8.30, via IR and 10,000 optimizer runs. The original tuned build used the release compiler at `f98de30`. The last row uses the [c-12c compiler](evmopt-xray-mldsa-zklighter.md#stage-c-12c-results) with the same manifest.
 
 | Path | Seed gas | 100 KATs gas | Deployed bytes, excluding key |
 | --- | ---: | ---: | --- |
@@ -14,24 +14,25 @@ Including the ABI adapter, Adder saved **81,923 gas (6.70%) on the seed** and **
 | Bounded, NTT index masks and scratch adapter | 1,178,510 | 164,475,000 | 16,473 kernel + 483 adapter |
 | Plus paired z decoding | 1,159,438 | 162,567,800 | 16,680 kernel + 483 adapter |
 | Plus paired w1 encoding, proof timeout | 1,147,430 | 161,367,000 | 17,087 kernel + 483 adapter |
-| **Final, plus explicit Keccak round pairs** | **1,141,022** | **160,241,496** | 19,494 kernel + 483 adapter |
+| Plus explicit Keccak round pairs | 1,141,022 | 160,241,496 | 19,494 kernel + 483 adapter |
+| **Plus c-12c compiler peepholes** | **1,140,923** | **160,231,596** | 19,400 kernel + 483 adapter |
 
-`testSeedGas` uses the upstream E2E seed (`cafe` repeated 16 times) and message (`1111222233334444` repeated four times). Each `vm.lastCallGas().gasTotalUsed` includes nested calls and excludes caller encoding, transaction overhead, deployment and key preparation. All rows use identical ABI arguments. With the prepared key payload passed directly, kernel gas fell from 1,252,148 to 1,129,508. The adapter overhead fell from 14,325 to 11,514.
+`testSeedGas` uses the upstream E2E seed (`cafe` repeated 16 times) and message (`1111222233334444` repeated four times). Each `vm.lastCallGas().gasTotalUsed` includes nested calls and excludes caller encoding, transaction overhead, deployment and key preparation. All rows use identical ABI arguments. With the prepared key payload passed directly, kernel gas fell from 1,252,148 to 1,129,409. The adapter overhead fell from 14,325 to 11,514.
 
-The table uses `forge test -vv --gas-report`. Without gas reporting, touching the accounts before the calls gave 1,217,945 for Fireblocks and 1,136,022 for tuned Adder, both 5,000 lower. Fireblocks' published **1,226,311** uses an external `gasleft()` bracket and a different Forge build. Forge's contract summary mixes successful calls with early exits.
+The table uses `forge test -vv --gas-report`. Without gas reporting, touching the accounts before the calls gave 1,217,945 for Fireblocks and 1,135,923 for tuned Adder, both 5,000 lower. Fireblocks' published **1,226,311** uses an external `gasleft()` bracket and a different Forge build. Forge's contract summary mixes successful calls with early exits.
 
 | KAT records | Fireblocks | Adder at `03885f8` | Tuned Adder | Gas saved vs Fireblocks |
 | --- | ---: | ---: | ---: | ---: |
-| 0–24 | 33,696,923 | 34,564,310 | 31,374,691 | 2,322,232 |
-| 25–49 | 39,997,393 | 40,463,073 | 37,169,370 | 2,828,023 |
-| 50–74 | 46,294,257 | 46,354,649 | 42,956,862 | 3,337,395 |
-| 75–99 | 52,593,149 | 52,242,461 | 48,740,573 | 3,852,576 |
+| 0–24 | 33,696,923 | 34,564,310 | 31,372,216 | 2,324,707 |
+| 25–49 | 39,997,393 | 40,463,073 | 37,166,895 | 2,830,498 |
+| 50–74 | 46,294,257 | 46,354,649 | 42,954,387 | 3,339,870 |
+| 75–99 | 52,593,149 | 52,242,461 | 48,738,098 | 3,855,051 |
 
-Each group runs 25 calls per implementation with a new key per record and shared verifier accounts. Relative to `03885f8`, the tuned path saves 125,451 gas on the seed and 13,382,997 across the corpus. Messages grow from 33 to 3,300 bytes. To isolate the cost of one extra SHAKE256 block, `testShakePadding` uses the same key and signature with two incorrect zero-filled messages. Moving from 69 to 70 bytes takes the 66-byte prefix plus message to the 136-byte rate boundary. The extra block costs **38,040 gas for Adder vs 41,368 for Fireblocks**. This includes absorption, padding and call overhead. The measurement cannot isolate Keccak-f alone or establish a general gas bound.
+Each group runs 25 calls per implementation with a new key per record and shared verifier accounts. Relative to `03885f8`, the tuned path saves 125,550 gas on the seed and 13,392,897 across the corpus. Messages grow from 33 to 3,300 bytes. To isolate the cost of one extra SHAKE256 block, `testShakePadding` uses the same key and signature with two incorrect zero-filled messages. Moving from 69 to 70 bytes takes the 66-byte prefix plus message to the 136-byte rate boundary. The extra block costs **38,040 gas for Adder vs 41,368 for Fireblocks**. This includes absorption, padding and call overhead. The measurement cannot isolate Keccak-f alone or establish a general gas bound.
 
 ## What changed
 
-Removing `bounded_layout` gave 15 passing candidates and a slower winner. The flag also enables bounded joins, 32 places and deep operands in the layout search. We kept it enabled with 10,000 runs and KATs 11 and 43 as the two measured workloads. The selected layout inlines the scalar `commitment` frame. The 22,996-byte seed input cannot be represented as whole manifest words without changing the message.
+Before the [automatic spill retry fix](evmopt-xray-mldsa-zklighter.md#automatic-spill-retry), removing `bounded_layout` gave 15 passing candidates and a slower winner. The flag also enables bounded joins, 32 places and deep operands in the layout search. We kept it enabled with 10,000 runs and KATs 11 and 43 as the two measured workloads. The selected layout inlines the scalar `commitment` frame. The 22,996-byte seed input cannot be represented as whole manifest words without changing the message.
 
 The two NTT inner loops saved 80,384 gas per call together. Each butterfly inserts two zero bits in its first index. Adding one, two or three strides only fills those bits, so masking the offsets with `N-1` preserves their values and exposes the bounds to the compiler. This removes array guards. Specializing the stages with nested loops instead added 3,843 kernel gas and was discarded.
 
@@ -70,18 +71,20 @@ The Surface entry decodes canonical hints, samples the signed challenge with SHA
 
 This proves compilation preserves the Surface program on every call, including reverts. It leaves FIPS correctness, the Solidity adapter, key preparation, registration, gas and physical memory outside the theorem. The message padding relies on real EVM calldata being zero past its end. The abstract call model allows arbitrary backing bytes there.
 
-Runtime SHA-256 over decoded bytes is `4d298834cf6348d18fb7c514899a4091f885df88533427a62b018dd5af6ad268`.
+The original tuned kernel had SHA-256 `4d298834cf6348d18fb7c514899a4091f885df88533427a62b018dd5af6ad268`. The c-12c kernel has SHA-256 `2b7ddf62a1cb4db328ea87b5f6bb7c5b8e44daa33c531b05f7695160c3f8e9e6` over decoded runtime bytes.
 
-| Command | Wall time | Result |
-| --- | ---: | --- |
-| `adder build -j 2 --opt-jobs 2 --no-cache` | 27.78 s | Prebuilt Adder library, 10 passing candidates |
-| `adder test` | 7.58 s | Both manifest vectors passed on the fast build |
-| `adder verify -j 2` | 179.19 s | 16 proof modules, both tamper checks passed |
-| `adder audit -j 2` | 201.55 s | Compiled kernel type checked, fresh replay and both tamper checks passed |
+Wall times are local measurements with two Lean threads and one checker job. Other benchmark jobs overlapped the c-12c run.
 
-The audit reused generated proofs and ran `leanchecker --fresh AuditReplay` over the complete import closure. The only axioms were `[propext, Quot.sound]`. The instruction table rejected both an empty runtime and a first opcode replaced with INVALID. No satellite pins apply.
+| Command | Original | c-12c | Result |
+| --- | ---: | ---: | --- |
+| `adder build -j 2 --opt-jobs 2 --no-cache` | 27.78 s | 29.72 s | Prebuilt Adder library, 10 passing candidates |
+| `adder test` | 7.58 s | 9.23 s | Both manifest vectors passed on the fast build |
+| `adder verify -j 2` | 179.19 s | 192.35 s | 16 proof modules, both tamper checks passed |
+| `adder audit -j 2` | 201.55 s | 220.27 s | Compiled kernel type checked, fresh replay and both tamper checks passed |
 
-TCB checks gave zero diff against `55f6ba9` for `formal/Adder/{Lang,Plain,Evm}.lean` and against `df6ec75` for `formal/Adder/Check.lean` and `build.rs`. No compiler or formal library files changed.
+The audit ran `leanchecker --fresh AuditReplay` over the complete import closure. The only axioms were `[propext, Quot.sound]`. The instruction table rejected both an empty runtime and a first opcode replaced with INVALID. No satellite pins apply.
+
+TCB checks gave zero diff against `55f6ba9` for `formal/Adder/{Lang,Plain,Evm}.lean` and against `df6ec75` for `formal/Adder/Check.lean` and `build.rs`. The c-12c compiler and its proof changes stay outside those files.
 
 ## Reproduction and coverage
 

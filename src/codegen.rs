@@ -990,7 +990,7 @@ impl<'a> Builder<'a> {
         let mut tail = Vec::new();
         let size = (u32::from(last) + 1).next_power_of_two();
         let len = push_bytes(U256::from(size * 32));
-        let mut gas = 142 + size * 3;
+        let mut gas = 137 + size * 3;
         if data == crate::graph::CallInput::BytePrefix {
             // d, offset, capacity, n -> d, offset, min(n, capacity).
             tail.extend(CLAMP_BYTES);
@@ -1007,13 +1007,33 @@ impl<'a> Builder<'a> {
         tail.extend([0x81, 0x93, 0x90, 0x92]);
         tail.extend(push_bytes(U256::from(addr)));
         tail.extend([0x5f, 0x19, 0xfa]);
-        for &(_, index) in lanes.iter().rev() {
+        // PureCall.results leaves the scratch pointer on top for the last
+        // load. Only swap back to [status, pointer] between higher lanes.
+        let (zero, higher) = match lanes {
+            [(_, 0), rest @ ..] => (true, rest),
+            _ => (false, lanes),
+        };
+        if higher.is_empty() {
+            tail.push(0x90);
+            gas += 3;
+        }
+        for (i, &(_, index)) in higher.iter().rev().enumerate() {
+            if i != 0 {
+                tail.push(0x90);
+                gas += 3;
+            }
             tail.push(0x81);
             tail.extend(push_bytes(U256::from(index * 32)));
-            tail.extend([1, 0x51, 0x91, 0x90]);
-            gas += if index == 0 { 17 } else { 18 };
+            tail.extend([1, 0x51, 0x91]);
+            gas += 15;
         }
-        tail.extend([0x90, 0x50]);
+        if zero {
+            tail.extend([0x51, 0x90]);
+            gas += 6;
+        } else {
+            tail.push(0x50);
+            gas += 2;
+        }
         (tail, gas)
     }
 

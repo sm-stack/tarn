@@ -812,6 +812,7 @@ def basic (c : Ctx) (r : Option Nat) (w : Nat) : Op → List Nat → Bool
     | some m, _ => slice c w 16 a 0 m || narrow c w a m
     | _, some m => slice c w 16 b 0 m || narrow c w b m
     | _, _ => false
+  | .xor, [a,b] => (lit c a == some 0 && w == b) || (lit c b == some 0 && w == a)
   | .or, [a,t] =>
     (lit c a == some 0 && w == t) || (lit c t == some 0 && w == a) ||
     match get c t, get c w with
@@ -865,6 +866,8 @@ theorem basic_ok (h : Values c r v) {w o xs} (e : basic c r w o xs = true) :
     · rename_i m hm _
       rw [Nat.and_comm, h.litEq hm]; exact (Bool.or_eq_true_iff.mp e).elim (slice_ok h w _ _ _ _) (narrow_ok h)
     · cases e
+  · simp only [Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq] at e
+    rcases e with ⟨a,rfl⟩ | ⟨a,rfl⟩ <;> simp [h.litEq a, Op.eval]
   · rcases Bool.or_eq_true_iff.mp e with e | e
     · simp only [Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq] at e
       rcases e with ⟨a,rfl⟩ | ⟨a,rfl⟩ <;> simp [h.litEq a, Op.eval]

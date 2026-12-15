@@ -128,7 +128,6 @@ impl<'a> Emitter<'a> {
             }
             let Some(site) = call else {
                 if !self.in_body || self.orient_turns || self.opt.array_base != 0 { saved += Op::orient(&mut bytes); }
-                self.steps += instructions(&bytes);
                 self.wit.extend(wit);
                 self.code.extend(bytes);
                 continue;
@@ -136,13 +135,8 @@ impl<'a> Emitter<'a> {
             // Include argument preparation, keeping both PUSH2 relocations
             // and the call itself out of the optimizer.
             let cut = bytes.len() - 8;
-            self.steps += instructions(&bytes[..cut]);
             self.code.extend(&bytes[..cut]);
-            {
-                let gas = self.optimize_moves(start);
-                self.steps -= gas as usize / 3;
-                saved += gas;
-            }
+            saved += self.optimize_moves(start);
             // PUSH2 return, PUSH2 entry; then JUMP and JUMPDEST.
             self.steps += 2;
             self.code.extend(&bytes[cut..cut + 6]);
@@ -160,19 +154,18 @@ impl<'a> Emitter<'a> {
             self.steps = 1;
             start = self.code.len();
         }
-        self.steps += instructions(moves);
         self.code.extend(moves);
-        {
-            let gas = self.optimize_moves(start);
-            self.steps -= gas as usize / 3;
-            saved += gas;
-        }
+        saved += self.optimize_moves(start);
         saved
     }
 
     fn optimize_moves(&mut self, start: usize) -> u32 {
+        // A synthesized literal can change the step count independently
+        // of the gas saving. Count this schedule after rewriting it.
         let gas = early_literals(&mut self.code, start);
-        gas + compact_moves(&mut self.code, start, self.opt.hot || self.opt.bounded_joins)
+        let saved = gas + compact_moves(&mut self.code, start, self.opt.hot || self.opt.bounded_joins);
+        self.steps += instructions(&self.code[start..]);
+        saved
     }
 
     /// End the piece being laid out, as plan line `head`.

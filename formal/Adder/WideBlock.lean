@@ -4,34 +4,58 @@ import Adder.PrecompileBound
 namespace Adder.Kernel.PureCall
 open Rom
 
-/-- Output word offsets, in final stack order. Keep the flag and scratch
-    pointer above the accumulated results until the last load. -/
+/-- Load higher lanes in reverse order, leaving the pointer above the flag.
+    Only restore the flag between loads, when the next DUP2 needs it. -/
 def loads : List Nat → List Instr
-  | [] => []
-  | k::ks => loads ks ++ [.dup 2,.push (32*k),.add,.mload,.swap 2,.swap 1]
+  | [] => [.swap 1]
+  | k::ks => (if ks.isEmpty then [] else loads ks ++ [.swap 1]) ++
+      [.dup 2,.push (32*k),.add,.mload,.swap 2]
 
 theorem loads_block (cd : Call) (code : List Nat) (d ok : Nat) (s : List Nat)
     (m : Nat → Nat) (ks : List Nat) (hd : d+256 < W) (hk : ∀ k ∈ ks, k < 8) :
     Block cd code (loads ks) (ok::d::s) m
-      (ok::d::(ks.map (fun k => loadWord m (d+32*k)) ++ s)) m := by
+      (d::ok::(ks.map (fun k => loadWord m (d+32*k)) ++ s)) m := by
   induction ks with
-  | nil => exact .nil
+  | nil => exact .cons (fun _ _ => rfl) .nil
   | cons k ks ih =>
     have room : d + 32*k < W := by have := hk k (by simp); omega
     let t := ks.map (fun j => loadWord m (d+32*j)) ++ s
-    refine (ih (fun j hj => hk j (by simp [hj]))).append ?_
+    have prev : Block cd code (if ks.isEmpty then [] else loads ks ++ [.swap 1])
+        (ok::d::s) m (ok::d::t) m := by
+      have read := ih (fun j hj => hk j (by simp [hj]))
+      cases ks with
+      | nil => exact .nil
+      | cons _ _ => exact read.append (.cons (fun _ _ => rfl) .nil)
+    refine prev.append ?_
     exact .cons (t := d::ok::d::t) (n := m) (fun _ _ => rfl) <|
       .cons (t := (32*k)::d::ok::d::t) (n := m) (fun _ _ => rfl) <|
       .cons (t := (d+32*k)::ok::d::t) (n := m) (fun _ _ => by
         simp only [execI,Nat.add_comm (32*k) d,Nat.mod_eq_of_lt room]) <|
       .cons (t := loadWord m (d+32*k)::ok::d::t) (n := m) (fun _ _ => rfl) <|
-      .cons (t := d::ok::loadWord m (d+32*k)::t) (n := m) (fun _ _ => rfl) <|
       .cons (fun _ _ => rfl) .nil
+
+/-- Consume the pointer directly for lane zero, or discard it for sparse outputs. -/
+def results : List Nat → List Instr
+  | 0::ks => loads ks ++ [.mload,.swap 1]
+  | ks => loads ks ++ [.pop]
+
+theorem results_block (cd : Call) (code : List Nat) (d ok : Nat) (s : List Nat)
+    (m : Nat → Nat) (ks : List Nat) (hd : d+256 < W) (hk : ∀ k ∈ ks, k < 8) :
+    Block cd code (results ks) (ok::d::s) m
+      (ok::(ks.map (fun k => loadWord m (d+32*k)) ++ s)) m := by
+  unfold results
+  split
+  · rename_i rest
+    let t := rest.map (fun j => loadWord m (d+32*j)) ++ s
+    refine (loads_block cd code d ok s m rest hd (fun j hj => hk j (by simp [hj]))).append ?_
+    exact .cons (t := loadWord m d::ok::t) (n := m) (fun _ _ => rfl) <|
+      .cons (fun _ _ => rfl) .nil
+  · exact (loads_block cd code d ok s m ks hd hk).append (.cons (fun _ _ => rfl) .nil)
 
 def wide (addr n : Nat) (ks : List Nat) : List Instr :=
   [.push n,.push 0,.not,.dup 3,.codecopy,
    .push n,.dup 2,.swap 4,.swap 1,.swap 3,
-   .push addr,.push 0,.not,.staticcall] ++ (loads ks ++ [.swap 1,.pop])
+   .push addr,.push 0,.not,.staticcall] ++ results ks
 
 def zeros (code : List Nat) (d n : Nat) (m : Nat → Nat) := copyCode code (W-1) d n m
 
@@ -92,8 +116,7 @@ theorem wide_block (cd : Call) (code : List Nat) (p : Precompile) (addr d o n le
     | some bs => simp only [copyBytes,if_neg (by omega : ¬(d ≤ i ∧ i < d + min (min len bs.length) bs.length)),hz]
   let ok := projectCall true (precompileWord cd p input)
   rw [← List.map_congr_left value]
-  have read := loads_block cd code d ok s m ks hd (fun k h => by have := hk k h; omega)
-  let t := ks.map (fun k => loadWord m (d+32*k)) ++ s
+  have read := results_block cd code d ok s m ks hd (fun k h => by have := hk k h; omega)
   exact .cons (t := len::d::o::n::s) (n := mem) (fun _ _ => rfl) <|
     .cons (t := 0::len::d::o::n::s) (n := mem) (fun _ _ => rfl) <|
     .cons (t := (W-1)::len::d::o::n::s) (n := mem) (fun _ _ => rfl) <|
@@ -110,6 +133,6 @@ theorem wide_block (cd : Call) (code : List Nat) (p : Precompile) (addr d o n le
     .cons (t := ok::d::s) (n := m) (fun _ _ => by
       simp only [execI,ne_eq,not_true_eq_false,if_false,hp,call,ok,m,out,precompileWord]
       cases precompileBytes cd p input <;> rfl) <|
-    read.append (.cons (t := d::ok::t) (n := m) (fun _ _ => rfl) (.cons (fun _ _ => rfl) .nil))
+    read
 
 end Adder.Kernel.PureCall

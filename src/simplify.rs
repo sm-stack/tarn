@@ -173,8 +173,8 @@ fn step(g: &mut FGraph, seen: &[U256], node: FNode, index: bool, unpack: bool, a
         }
         // Expose a length test before the alternative which needs it.
         // The bounds pass can split only the outermost disjunction.
-        Or(a, b) if is(a, 0) => Some(b),
-        Or(a, b) if is(b, 0) => Some(a),
+        Or(a, b) | Xor(a, b) if is(a, 0) => Some(b),
+        Or(a, b) | Xor(a, b) if is(b, 0) => Some(a),
         Or(a, rest) => {
             let Or(b, c) = g.nodes[rest as usize] else { return None };
             let IsZero(test) = g.nodes[b as usize] else { return None };
@@ -523,6 +523,8 @@ fn factor_unit(source: &mut FGraph, roots: &[u32]) -> Vec<u32> {
                 if matches!(g.nodes[x as usize], And(..)) { g.node(mapped) }
                 else { g.node(IsZero(x)) }
             }
+            Xor(a, b) if zero(a) => b,
+            Xor(a, b) if zero(b) => a,
             Or(a, b) | WAdd(a, b) if zero(a) || zero(b) => {
                 let x = if zero(a) { b } else { a };
                 match g.nodes[x as usize] {
@@ -841,6 +843,13 @@ mod tests {
         let (g, t) = checked("W 0\nU 0\nwadd 0 1\nor 1 0\nE 0 1\nwadd 1 0\nor 0 1\nE 1 0\nO 2 3 4 5 6 7\n");
         for i in [2, 3, 5, 6] { assert_eq!(t[i], t[0]); }
         for i in [4, 7] { assert_eq!(g.nodes[t[i] as usize], IsZero(t[0])); }
+    }
+
+    #[test]
+    fn xor_drops_only_zero_on_either_side() {
+        let (g, t) = checked("W 0\nU 0\nxor 0 1\nxor 1 0\nW 32\nxor 2 4\nO 2 3 5\n");
+        assert_eq!((t[2], t[3]), (t[0], t[0]));
+        assert_eq!(g.nodes[t[5] as usize], Xor(t[0], t[4]));
     }
 
     #[test]

@@ -2,6 +2,81 @@ use super::*;
 use super::{variants::focus_loops, peephole::pad_step};
 
 #[test]
+fn wide_results_consume_the_pointer_once() {
+    use crate::graph::CallInput;
+    for (lanes, tail, gas) in [
+        (vec![(7, 0)], vec![0x90, 0x51, 0x90], 149),
+        (vec![(8, 1)], vec![0x81, 0x60, 32, 1, 0x51, 0x91, 0x50], 160),
+        (vec![(7, 0), (8, 1), (9, 3)], vec![
+            0x81, 0x60, 96, 1, 0x51, 0x91, 0x90, 0x81, 0x60, 32, 1, 0x51, 0x91, 0x51, 0x90,
+        ], 188),
+    ] {
+        let last = lanes.last().unwrap().1;
+        let (code, cost) = Builder::wide_call(5, CallInput::BytePrefix, last, &lanes);
+        assert!(code.starts_with(&super::super::CLAMP_BYTES));
+        let call = code.iter().position(|&b| b == 0xfa).unwrap();
+        assert_eq!(&code[call + 1..], tail);
+        assert_eq!(cost, gas + 44);
+    }
+}
+
+#[test]
+fn early_pops_rebase_external_copies_only() {
+    // Nine dead inputs beneath a computed address, as in the ML-DSA loop.
+    let mut code: Vec<_> = (1..=15).flat_map(|x| [0x60, x]).collect();
+    let start = code.len();
+    code.extend([0x8e, 0x60, 5, 0x1b, 0x8d, 1, 0x80, 1]);
+    code.extend([0x90, 0x50].repeat(9));
+    code.extend([0x5f, 0x52, 0x60, 32, 0x52, 0x60, 64, 0x5f, 0xf3]);
+    let before = evmrun::World::new(&code).call(&[]);
+    assert_eq!(early_literals(&mut code, start), 27);
+    assert_eq!(code[start..start + 9], [0x50; 9]);
+    assert_eq!(code[start + 9..start + 17], [0x85, 0x60, 5, 0x1b, 0x84, 1, 0x80, 1]);
+    let after = evmrun::World::new(&code).call(&[]);
+    assert_eq!(after.error, None);
+    assert_eq!(before.output, after.output);
+    assert_eq!(before.gas, after.gas + 27);
+
+    for mut bytes in [vec![0x81], vec![0x83, 0x82, 1], vec![0x80, 0x84, 1], vec![0x5f, 0x51], vec![0xfa]] {
+        bytes.extend([0x90, 0x50].repeat(2));
+        let original = bytes.clone();
+        assert_eq!(early_literals(&mut bytes, 0), 0);
+        assert_eq!(bytes, original);
+    }
+}
+
+#[test]
+fn compact_decrement_pays_for_not_with_saved_swaps() {
+    assert_eq!(push_const(U256::MAX, Some(500)), (vec![0x5f, 0x19], 5));
+    assert_eq!(push_const(U256::MAX, Some(10_000)), (push_bytes(U256::MAX), 3));
+    let mut other = push_bytes(U256::MAX - U256::ONE);
+    other.extend([1, 0x90, 0x50, 0x90, 0x50]);
+    assert_eq!(early_literals(&mut other, 0), 0);
+    for n in [1, 2, 3, 16, 17] {
+        let mut code: Vec<_> = (1..=n).flat_map(|x| [0x60, x as u8]).collect();
+        code.push(0x5f);
+        let start = code.len();
+        code.extend(push_bytes(U256::MAX));
+        code.push(1);
+        code.extend([0x90, 0x50].repeat(n));
+        code.extend([0x5f, 0x52, 0x60, 32, 0x5f, 0xf3]);
+        let before = evmrun::World::new(&code).call(&[]);
+        let saved = early_literals(&mut code, start);
+        if (2..=16).contains(&n) {
+            assert_eq!(code[start], 0x8f + n as u8);
+            assert_eq!(code[start + 1 + n..start + 4 + n], [0x5f, 0x19, 1]);
+            assert_eq!(saved, 3 * (n as u32 - 1) - 2);
+        } else {
+            assert_eq!(saved, 0);
+        }
+        let after = evmrun::World::new(&code).call(&[]);
+        assert_eq!(after.error, None);
+        assert_eq!(after.output, [0xff; 32]);
+        assert_eq!(before.gas, after.gas + u64::from(saved));
+    }
+}
+
+#[test]
 fn early_literal_keeps_operand_order_and_dup_sources() {
     for op in [0x03, 0x04, 0x05, 0x06, 0x07, 0x10, 0x11, 0x12, 0x13, 0x1a, 0x1b, 0x1c, 0x1d] {
         // PUSH 7, DUP1, PUSH 2, ADD, PUSH 0x9003, SWAP1, op.

@@ -117,6 +117,43 @@ pub(super) fn pinned(ops: &[Op], id: u32) -> Option<(Vec<Op>, u32)> {
     Some((result, uses))
 }
 
+fn binary(op: u8) -> bool {
+    matches!(op, 0x01..=0x07 | 0x0a | 0x0b | 0x10..=0x14 | 0x16..=0x18 | 0x1a..=0x1d)
+}
+
+// Find a suffix producing exactly 'need' values without consuming the
+// incoming stack. Moving a push or pops to its front shifts external DUP
+// sources by delta. A copy of a temporary stays put. Fail without edits
+// if a source would be popped or fall beyond DUP16.
+fn rebase(code: &mut [u8], pcs: &[usize], mut need: usize, delta: isize) -> Option<usize> {
+    let mut copies = Vec::new();
+    for &at in pcs.iter().rev() {
+        match code[at] {
+            0x5f..=0x7f => need -= 1,
+            dup @ 0x80..=0x8f => {
+                need -= 1;
+                let depth = usize::from(dup - 0x7f);
+                if depth > need {
+                    let next = depth.checked_add_signed(delta)?;
+                    if next <= need || next > 16 { return None; }
+                    copies.push((at, 0x7f + next as u8));
+                }
+            }
+            op if binary(op) => need += 1,
+            0x08 | 0x09 => need += 2,
+            0x15 | 0x19 => (),
+            0x35 | 0x51 if delta > 0 => (),
+            swap @ 0x90..=0x9f if usize::from(swap - 0x8f) < need => (),
+            _ => return None,
+        }
+        if need == 0 {
+            for (i, dup) in copies { code[i] = dup; }
+            return Some(at);
+        }
+    }
+    None
+}
+
 // Move a literal or copy below the preceding expression. Scan instruction
 // boundaries inside one straight schedule (no labels or relocation
 // sites). At depth d, DUPn reads through the new literal iff n > d.
@@ -132,6 +169,40 @@ pub(super) fn early_literals(code: &mut Vec<u8>, start: usize) -> u32 {
         if op == 0x51 && pcs.len() >= 2 && matches!(code[pcs[pcs.len() - 2]], 0x39 | 0x3c) {
             pcs.clear();
         }
+        if code[pc..].starts_with(&[0x90, 0x50]) {
+            let mut end = pc + 2;
+            while code[end..].starts_with(&[0x90, 0x50]) { end += 2; }
+            let dead = (end - pc) / 2;
+            if let Some(at) = rebase(code, &pcs, 1, -(dead as isize)) {
+                code[pc..pc + dead].fill(0x50);
+                code.drain(pc + dead..end);
+                code[at..pc + dead].rotate_right(dead);
+                saved += 3 * dead as u32;
+                pc += dead;
+                pcs.clear();
+                continue;
+            }
+            // A binary operation with MAX (e.g. a decrement) consumes
+            // the incoming top. Park it below the dead slots with SWAPn.
+            // Saving at least one swap pays for PUSH0 NOT even in hot code.
+            if let [.., push, bin] = *pcs.as_slice() {
+                let op = code[bin];
+                if (2..=16).contains(&dead) && binary(op)
+                    && code[push] == 0x7f && code[push + 1..bin] == [0xff; 32]
+                {
+                    code[push] = 0x8f + dead as u8;
+                    code[push + 1..=push + dead].fill(0x50);
+                    let after = push + dead + 1;
+                    code.splice(after..end, [0x5f, 0x19, op]);
+                    saved += 3 * (dead as u32 - 1) - 2;
+                    end = after + 3;
+                }
+            }
+            // A POP is a barrier for the backwards scan.
+            pc = end;
+            pcs.clear();
+            continue;
+        }
         // For ADDMOD/MULMOD, SWAP2 also reverses the two summands
         // or factors. Both operations commute in just those two inputs.
         let args = if matches!(op, 0x08 | 0x09) { 2 } else { 1 };
@@ -143,44 +214,19 @@ pub(super) fn early_literals(code: &mut Vec<u8>, start: usize) -> u32 {
             let [prefix @ .., push, swap] = pcs.as_slice() else {
                 unreachable!()
             };
-            let mut need = usize::from(args);
-            let mut deeper = Vec::new();
-            for &at in prefix.iter().rev() {
-                match code[at] {
-                    0x5f..=0x7f => need -= 1,
-                    dup @ 0x80..=0x8f => {
-                        need -= 1;
-                        if usize::from(dup - 0x7f) > need {
-                            if dup == 0x8f {
-                                break;
-                            }
-                            deeper.push(at);
-                        }
-                    }
-                    0x01..=0x07 | 0x0a | 0x0b | 0x10..=0x14 | 0x16..=0x18 | 0x1a..=0x1d => need += 1,
-                    swap @ 0x90..=0x9f if usize::from(swap - 0x8f) < need => (),
-                    0x08 | 0x09 => need += 2,
-                    0x15 | 0x19 | 0x35 | 0x51 => (),
-                    _ => break,
-                }
-                if need == 0 {
-                    for idx in deeper {
-                        code[idx] += 1;
-                    }
-                    if code[*push] >= 0x80 { code[*push] -= args; }
-                    let width = swap - push;
-                    code[at..*swap].rotate_right(width);
-                    code.remove(*swap);
-                    pc -= 1;
-                    saved += 3;
-                    // Keep instruction boundaries for enclosing expressions.
-                    pcs.pop();
-                    pcs.pop();
-                    let first = pcs.partition_point(|&p| p < at);
-                    for p in &mut pcs[first..] { *p += width; }
-                    pcs.insert(first, at);
-                    break;
-                }
+            if let Some(at) = rebase(code, prefix, usize::from(args), 1) {
+                if code[*push] >= 0x80 { code[*push] -= args; }
+                let width = swap - push;
+                code[at..*swap].rotate_right(width);
+                code.remove(*swap);
+                pc -= 1;
+                saved += 3;
+                // Keep instruction boundaries for enclosing expressions.
+                pcs.pop();
+                pcs.pop();
+                let first = pcs.partition_point(|&p| p < at);
+                for p in &mut pcs[first..] { *p += width; }
+                pcs.insert(first, at);
             }
         }
         pcs.push(pc);

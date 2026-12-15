@@ -86,7 +86,7 @@ As a separate diagnostic I split only timed-out interiors into consecutive windo
 | PLONK | 105 | 7 | 21 | 75 | 214 |
 
 * ML-DSA's best lead is the shuffle at `1b03` inside `1a24`. Replacing `DUP1 SWAP2 ADD SWAP1 SWAP6 SWAP1 SUB` with `DUP1 SWAP7 SWAP2 ADD SUB` saves 6 × 256 = 1,536 gas in the probe. Five `PUSH1 02 MUL` → `PUSH1 01 SHL` sites account for 728 more. Check the loop scheduler and available proof rules before investing in a general rewrite. The one-shot SWAR cleanup and spill counts alone look much less persuasive.
-* PLONK's repeatable target is the checked precompile return sequence (180 gas across SHA and MSM). Six smaller windows also save 14 each around zero-offset MSTOREs. Preserve the recognized clamp and call witnesses. The unused revert path is noise. No oracle rewrite was installed.
+* PLONK's repeatable target is the checked precompile return sequence (180 gas across SHA and MSM). Six smaller windows also save 14 each around zero-offset MSTOREs. Preserve the recognized clamp and call witnesses. The unused revert path is noise. The audit itself installed no rewrites. See the [follow-up measurements](#stage-c-12c-results).
 
 ## Automatic spill retry
 
@@ -120,6 +120,46 @@ The permanent `@[external]` fixture exposes SHA-256, Modexp and BLS pairing. Wit
 
 With IR checks enabled, `adder build`, `adder test` and `adder verify` passed on the three-method fixture (3/3), the two-method equal-width variant (2/2) and the original six-method dispatcher (9/9, including SHA lengths 0, 3, 32 and 33). Across all 28 fast and optimized replays, each trace had exactly one child at the expected address and the expected return bytes. Each verification passed both tamper checks. Reproduce the permanent regression with `ADDER_VERIFY_IR=1 cargo test --release --test project precompiles_run_only_in_the_selected_method -- --ignored --exact`.
 
-## Checks
+## Checks before c-12c
 
 `cargo test --lib --quiet` passed 242 tests. `make -C examples/highlevel bench` passed its byte, output and gas assertions. A fresh mainnet PLONK build matched the verified 10,676 bytes. The protected diff is zero for `formal/Adder/{Lang,Plain,Evm}.lean` against `55f6ba9` and for `formal/Adder/Check.lean` and `build.rs` against `df6ec75`. No proof or checker changes.
+
+## Stage c-12c results
+
+The X-ray above describes the original runtimes. I used the same inputs and Forge Osaka harnesses before and after the four compiler changes, keeping the ML-DSA manifest bounded. The starting point was `a656997`, which reproduced both X-ray runtimes. These are deployed measurements from `forge test -vv --gas-report`. The EVM split uses the revm child traces for batch 293213.
+
+| Workload | Before | After | Saved |
+| --- | ---: | ---: | ---: |
+| ML-DSA kernel bytes | 19,494 | 19,400 | 94 |
+| Seed, kernel gas | 1,129,508 | 1,129,409 | 99 |
+| Seed with adapter | 1,141,022 | 1,140,923 | 99 |
+| 100 KATs with adapter | 160,241,496 | 160,231,596 | 9,900 |
+| PLONK bytes, either key | 10,676 | 10,604 | 72 |
+| PLONK gas, either key and batch | 355,865 | 355,673 | 192 |
+
+| Batch 293213 | Child gas | Warm calls | Expansion | Other opcodes | EVM subtotal | Total |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Lighter Solidity | 342,168 | 2,000 | 269 | 12,637 | 14,906 | 357,074 |
+| Adder before | 337,604 | 1,800 | 1,422 | 15,039 | 18,261 | 355,865 |
+| Adder after | 337,604 | 1,800 | 1,422 | 14,847 | 18,069 | 355,673 |
+
+PLONK cuts 1.05% of its EVM gas. It still spends **3,163 more** on EVM logic than Solidity. Two fewer Modexp calls save 4,564 gas, leaving **1,401 gas** in Adder's favor overall. The 18 child calls, gas by address and memory high-water mark stayed fixed. The trace comparison matched both keys on both batches.
+
+### Which changes paid off
+
+* **All ones.** `PUSH0 NOT` costs 5 gas and 2 bytes versus 3 gas and 33 bytes for `PUSH32 MAX`. Ordinary literals already compete on deposit and runs. In a hot schedule, `PUSH32 MAX op (SWAP1 POP)×n` can now become `SWAPn POP×n PUSH0 NOT op` for a binary operation and 2–16 dead words. This preserves operand order. At ML-DSA PCs `1639` and `1bba` it saves (1 + 4) × 4 = **20 gas** and 65 bytes. The other 16 full-width literals execute 1,153 times on the seed. Shortening them alone would cost 2,306 gas. The existing literal rule in `Check.lean` suffices.
+* **Zero XOR.** `Simplify.basic_ok` proves both operand orders. The graph rewrite removes all eight `PUSH0 XOR` pairs and the new schedule drops four swaps, saving **52 gas** and 20 bytes.
+* **Return pointers.** The new `PureCall.results_block` consumes the scratch pointer with MLOAD for lane zero and discards it when that lane is absent. Higher lanes are loaded in reverse with the status restored between loads. The flag remains on top. The byte clamp and scratch clearing are unchanged. Eight SHA returns save 13 each and four MSM returns save 19 each, or **180 gas** and 68 bytes. Narrow calls retain their original sequence.
+* **Early POP.** The scheduler walks back over a self-contained expression and adjusts only DUPs that read incoming stack slots. Reads of a removed slot, memory operations and call boundaries stop the move. At ML-DSA `111d`, nine POPs move before the address calculation, DUP15 and DUP14 become DUP6 and DUP5, and nine swaps disappear for **27 gas**. Four single swaps save the remaining **12 gas** on PLONK. Proof plans count instructions after rewriting, since gas and step savings can now differ.
+
+All 15 ML-DSA and 12 PLONK Forge tests passed. The seed saving is **0.0087%**. Each 25-record shard saved 2,475 gas. The extra SHAKE block still costs 38,040 gas. The main loops and spill traffic remain the larger open questions.
+
+### Regression checks
+
+All 246 Rust library tests and `make -C examples/highlevel bench` passed. The new tests cover both XOR orders and a nonzero operand, compact decrements through SWAP16, internal and external DUPs, rejected dead reads, memory barriers and dense and sparse result lanes. An isolated broadcaster build produced 3,762 bytes and passed all three Forge tests.
+
+With `ADDER_VERIFY_IR=1`, the two-, three- and six-method fixtures again built, tested and verified. All 28 replays returned the expected bytes with exactly the selected child. The three-method SHA call dropped another 13 gas to 1,593 fast and 1,499 optimized. The ML-DSA measurements use the normal release pipeline, with the earlier optional IR diagnostic still outside this change.
+
+Independent release builds reproduced each runtime, creation code, plan, facts, lower IR and rewrite file byte for byte. `adder verify -j 2` and `adder audit -j 2` passed on [ML-DSA](mldsa-fireblocks.md#interface-and-proof-boundary) (16 modules) and [both PLONK keys](zklighter-bls12381-plonk.md#what-the-proof-covers) (17 each). Each audit matched the decoded runtime to the proved code, checked the compiled theorem, replayed all modules fresh and passed both tamper checks. All reported only `[propext, Quot.sound]`. Fast builds passed 2/2 and 4/4 per key respectively.
+
+The new proofs are in `Simplify.lean` and `WideBlock.lean`. The protected files remain byte-identical to the revisions above, and the added lines pass the forbidden-token scan.
