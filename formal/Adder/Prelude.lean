@@ -4,7 +4,7 @@ of Plain directly, including inside Array Nat and for loops.
 -/
 import Adder.Read
 import Adder.Cursor
-import Adder.PreludeABI
+import Adder.SurfaceAbi
 import Adder.DynamicReturn
 
 def Adder.Call.byteAt (cd : Adder.Call) (o : Nat) := Adder.wbyte 0 (cd o)
@@ -300,7 +300,10 @@ scoped macro "dispatchMay! " cd:term:arg " [" routes:term,+ "]" : term =>
 section
 open Lean Meta Elab Term Command
 
-private def dynamicField (t : String) := t == "bytes" || t == "uint256[]"
+private def dynamicField (t : String) := t == "bytes" || ["uint256[]", "bytes32[]", "address[]", "bool[]"].contains t
+
+private def headWords (fields : Array String) : Nat :=
+  fields.foldl (fun n t => n + ((ABI.layout t).toOption.getD (1, false)).1) 0
 
 def pairedReturn (env : Environment) : Bool :=
   (ABI.routes.getState env).any fun (_,sig) =>
@@ -323,7 +326,7 @@ def returnSlots (env : Environment) : Option Nat := Id.run do
     let .ok (_,outs) := ABI.types sig | continue
     let tails := (outs.filter dynamicField).size
     dynamic := dynamic || tails > 0
-    widths := widths.push (outs.size + min 1 tails)
+    widths := widths.push (headWords outs + min 1 tails)
   if dynamic || widths.any (· != widths[0]!) then return some (widths.foldl max 0)
   return none
 
@@ -335,17 +338,17 @@ private def outputWidth (payloadSlots : Nat) : MetaM (Option Nat) := do
   let mut width := width
   for (f,sig) in ABI.routes.getState env do
     let .ok (_,outs) := ABI.types sig | continue
-    unless outs.contains "uint256[]" do continue
+    unless outs.any (·.endsWith "[]") do continue
     let heap ← forallTelescope (← getConstInfo f).type fun _ result => do
       let t ← whnf result
       let mut t ← if t.isAppOfArity ``Except 2 then whnf t.appArg! else pure t
       for i in [:outs.size] do
         let last := i+1 == outs.size
         unless last || t.isAppOf ``Prod do return false
-        if Read.isArr (← whnf (if last then t else t.getArg! 0)) then return true
+        if (← whnf (if last then t else t.getArg! 0)).isAppOf ``Array then return true
         unless last do t ← whnf t.appArg!
       return false
-    if heap then width := max width (outs.size + 1 + payloadSlots)
+    if heap then width := max width (headWords outs + 1 + payloadSlots)
   return some width
 
 private def checkedSlice (n bound : Nat) (ws : List Nat) : May (List Nat) := do
@@ -377,8 +380,8 @@ elab "abi_words% " signature:str x:term:arg : term => do
       let mut value := r
       let mut head := #[]
       let mut tails := #[]
-      let width := outs.size + 1
-      let mut offset := lit (32*outs.size)
+      let width := headWords outs + 1
+      let mut offset := lit (32*headWords outs)
       let mut heap := none
       for i in [:outs.size] do
         let last := i+1 == outs.size
@@ -388,11 +391,12 @@ elab "abi_words% " signature:str x:term:arg : term => do
         if dynamicField outs[i]! then
           head := head.push offset
           let bytes := outs[i]! == "bytes"
-          if !bytes && Read.isArr ty then
+          if !bytes && ty.isAppOf ``Array then
             if (outs.filter dynamicField).size != 1 then throwErrorAt x "expected a single computed array"
             heap := some field
           else
-            let typed ← isDefEq ty (mkApp (mkConst ``CallArray) (mkConst ``Adder.U256))
+            let elem := if outs[i]! == "bytes32[]" then ``Bytes32 else ``Adder.U256
+            let typed ← isDefEq ty (mkApp (mkConst ``CallArray) (mkConst elem))
             let slice := if bytes && ty.isConstOf ``Surface.BytesSlice then ``Surface.BytesSlice
               else if bytes then ``BytesSlice else if typed then ``CallArray else ``ArraySlice
             unless ty.isAppOf slice do throwErrorAt x "expected {if bytes then "BytesSlice" else "Array Word, CallArray U256 or ArraySlice"}"
@@ -404,7 +408,7 @@ elab "abi_words% " signature:str x:term:arg : term => do
             offset := mkApp2 (mkConst ``wadd) (lit (32*width)) (mkApp2 (mkConst ``wmul) k (lit 32))
         else
           let fields ← Read.encodeStatic field
-          unless fields.size == 1 do throwErrorAt x "expected a single static word"
+          unless fields.size == headWords #[outs[i]!] do throwErrorAt x "inconsistent ABI result width"
           head := head ++ fields
         unless last do
           value := mkProj ``Prod 1 value
@@ -412,8 +416,10 @@ elab "abi_words% " signature:str x:term:arg : term => do
       if let some field := heap then
         let n ← mkAppM ``Array.size #[field]
         let h := mkApp2 (mkConst ``wadd) (lit width) n
-        let words ← (List.range payloadSlots).mapM fun i =>
-          mkAppM ``GetElem?.getElem! #[field,lit i]
+        let words ← (List.range payloadSlots).mapM fun i => do
+          let item ← mkAppM ``GetElem?.getElem! #[field,lit i]
+          let #[word] ← Read.encodeStatic item | throwErrorAt x "expected a one-word array element"
+          return word
         let ws ← list (header h (lit 0) (lit 0) ++ head.toList ++ [n] ++ words ++ pad (width + payloadSlots))
         return mkApp3 (mkConst ``checkedSlice) n (lit (payloadSlots+1)) ws
       let rest := head.toList ++ [tails[0]!.2.1] ++ pad width
@@ -427,7 +433,7 @@ elab "abi_words% " signature:str x:term:arg : term => do
       | _ => throwErrorAt x "expected one or two dynamic slices"
     let values := (← Read.encodeStatic r).toList
     let n := values.length
-    unless n == outs.size do throwErrorAt x "ABI declares {outs.size} results but the function returns {n} words"
+    unless n == headWords outs do throwErrorAt x "ABI declares {headWords outs} result words but the function returns {n} words"
     let ws ← list (if slots.isSome then header (lit n) (lit 0) (lit 0) ++ values ++ pad n else values)
     mkAppOptM ``Pure.pure #[some m, none, none, some ws]
   if may then
@@ -435,6 +441,10 @@ elab "abi_words% " signature:str x:term:arg : term => do
     mkAppOptM ``Bind.bind #[some m, none, none, none, some v, some k]
   else
     withLetDecl `result result v fun r => do mkLetFVars #[r] (← pack r)
+
+private def checkedBool (x : Nat) : May Nat := do
+  require! wlt x 2
+  return x
 
 private partial def decodeInput (cd : Ident) (base slot width : Term) (ty : String) (t : Expr) :
     StateT (Array (Ident × Term)) TermElabM Term := do
@@ -445,19 +455,38 @@ private partial def decodeInput (cd : Ident) (base slot width : Term) (ty : Stri
     return id
   if ty.startsWith "(" && ty.endsWith ")" then
     let .ok fs := ABI.fields ((ty.drop 1).dropEnd 1).toString | throwError "invalid tuple"
-    unless t.isConst && isStructure (← getEnv) t.constName! do throwError "expected structure for {ty}"
-    let ctor := (← getConstInfoInduct t.constName!).ctors.head!
+    let prod := t.isAppOf ``Prod
+    unless prod || (t.isConst && isStructure (← getEnv) t.constName!) do throwError "expected structure for {ty}"
+    let ctor := (← getConstInfoInduct t.getAppFn.constName!).ctors.head!
     let mut fields := (← getConstInfo ctor).type
+    if prod then
+      for arg in t.getAppArgs do fields := fields.bindingBody!.instantiate1 arg
     let mut result : Term := mkIdent (`_root_ ++ ctor)
-    let .ok (_,true) := ABI.layout ty | throwError "expected a dynamic tuple"
-    let ptr ← bindDecoder (← `(abiPointer $cd $base $slot $width))
-    for f in fs, i in [:fs.size] do
+    let .ok (_,dynamic) := ABI.layout ty | throwError "invalid ABI type {ty}"
+    let ptr ← if dynamic then bindDecoder (← `(abiPointer $cd $base $slot $width))
+      else pure (← `(Adder.wadd $base (Adder.wmul $slot 32)))
+    let mut offset := 0
+    for f in fs do
       unless fields.isForall do throwError "too few fields for {ty}"
-      let v ← decodeInput cd ptr (quote i) (quote fs.size) f fields.bindingDomain!
+      let v ← decodeInput cd ptr (quote offset) (quote (headWords fs)) f fields.bindingDomain!
       result ← `($result $v)
       fields := fields.bindingBody!
+      offset := offset + headWords #[f]
     if fields.isForall then throwError "too many fields for {ty}"
     return result
+  if t.isAppOf ``Array && ty.endsWith "[]" then
+    let .ok (stride,false) := ABI.layout (ty.dropEnd 2).toString | throwError "unsupported nested ABI array {ty}"
+    unless stride == 1 do throwError "expected one word per ABI array element"
+    let p ← bindDecoder (← `(abiTailAt $cd $base $slot (fun n => n) $width))
+    let i := mkIdent `index
+    let off ← `(Adder.wadd $p.1 (Adder.wmul $i 32))
+    let value ← match ty with
+      | "bytes32[]" => `((Adder.Word256.read $cd $off : Adder.Bytes32))
+      | "uint256[]" => `((Adder.Word256.read $cd $off : Adder.U256))
+      | "address[]" => `(Adder.Address.ofWord ($cd $off))
+      | "bool[]" => `(decide ($cd $off = 1))
+      | _ => throwError "unsupported ABI type {ty}"
+    return ← `(Adder.ABI.tabulate $p.2 (fun $i => $value))
   if ty == "bytes" || ty.endsWith "[]" then
     let expected ← elabTerm (← match ty with
       | "bytes" => `(Adder.Surface.BytesSlice)
@@ -472,6 +501,9 @@ private partial def decodeInput (cd : Ident) (base slot width : Term) (ty : Stri
     if ty == "bytes" then return ← `(Adder.Surface.BytesSlice.mk $p.1 $p.2)
     return ← `(Adder.CallArray.mk $p.1 $p.2)
   let off ← `(Adder.wadd $base (Adder.wmul $slot 32))
+  if ty == "bool" && t.isConstOf ``Bool then
+    let checked ← bindDecoder (← `(checkedBool ($cd $off)))
+    return ← `(decide ($checked = 1))
   if ty == "address" && t.isConstOf ``Address then return ← `(Adder.Address.ofWord ($cd $off))
   if ty == "uint256" && t.isConstOf ``Nat then return ← `($cd $off)
   unless (ty == "uint256" || ty == "bytes32") && (← isDefEq t (mkConst (if ty == "uint256" then ``Adder.U256 else ``Bytes32))) do
@@ -490,12 +522,13 @@ private def handler (cd : Ident) (name : Name) (sig : String) : TermElabM Term :
   if implicitCall then app ← `(@$(mkIdent (`_root_ ++ name)) (Adder.CallCtx.mk $cd))
   else if call then app ← `($app $cd)
   let mut decoders : Array (Ident × Term) := #[]
+  let mut index := 0
   for i in [:inputs.size] do
     let t := params[i + call.toNat]!
     let ty := inputs[i]!
-    let slot := quote i
-    let arg ← if ty.startsWith "(" || ty == "bytes[]" || ty == "uint256[][]" || t.isConstOf ``Surface.BytesSlice then do
-      let (arg,ds) ← (decodeInput cd (quote 4) slot (quote inputs.size) ty t).run decoders
+    let slot := quote index
+    let arg ← if t.isConstOf ``Bool || t.isAppOf ``Array || ty.startsWith "(" || ty == "bytes[]" || ty == "uint256[][]" || t.isConstOf ``Surface.BytesSlice then do
+      let (arg,ds) ← (decodeInput cd (quote 4) slot (quote (headWords inputs)) ty t).run decoders
       decoders := ds
       pure arg
     else if ty == "bytes" || ty == "uint256[]" || ty == "bytes32[]" then do
@@ -515,7 +548,7 @@ private def handler (cd : Ident) (name : Name) (sig : String) : TermElabM Term :
       let expected := if ty == "uint256" then ``Adder.U256 else ``Bytes32
       unless (ty == "uint256" || ty == "bytes32") && (← isDefEq t (mkConst expected)) do
         throwError "{name}: {ty} does not match {t}"
-      `(Adder.Word256.read $cd $(quote (4 + i * 32)))
+      `(Adder.Word256.read $cd $(quote (4 + index * 32)))
     else if t.isConstOf ``Address && ty == "address" then
       `(Adder.Address.ofWord (argWord $cd $slot))
     else if t.isAppOf ``Adder.Fp && ty == "uint256" then
@@ -524,11 +557,61 @@ private def handler (cd : Ident) (name : Name) (sig : String) : TermElabM Term :
       unless t.isConstOf ``Nat && !ty.contains '[' && ty != "string" do
         throwError "{name}: input {i+1} ({ty}) expects a single Word, bytes or uint256[]"
       `(argWord $cd $slot)
+    index := index + headWords #[ty]
     app ← `($app $arg)
   let mut body ← `(abi_words% $(quote sig) ($app))
   for (pair, decoder) in decoders.reverse do
     body ← `(Bind.bind $decoder (fun $pair => $body))
   return body
+
+-- Reduce projections of ABI tuples and immutable arrays before the ordinary
+-- reader pass. The composed equality keeps the original dispatcher
+-- as the statement checked by the auditor.
+def lowerInputs (entry : Name) : CommandElabM Bool := do
+  let routes := ABI.routes.getState (← getEnv)
+  if routes.isEmpty then return false
+  let .defnInfo info ← getConstInfo entry | return false
+  let tuples := routes.filterMap fun (n, sig) => do
+    let (ins, _) ← (ABI.types sig).toOption
+    if ins.any (fun t => t.startsWith "(" && (ABI.layout t).toOption.any fun v => !v.2) then some n else none
+  if tuples.isEmpty && !info.value.getUsedConstants.contains ``ABI.tabulate then return false
+  let (value, proof) ← liftTermElabM do
+    let mut rules : SimpTheorems := {}
+    for lemma in [``ABI.size_tabulate, ``ABI.read_tabulate, ``ABI.default_tabulate, ``ABI.bang_tabulate, ``ABI.selectWord] do
+      rules ← rules.addConst lemma
+    let e ← Core.transform info.value (pre := fun x => do
+      if let .const n _ := x.getAppFn then
+        if tuples.contains n || (routes.any (·.1 == n) && x.getUsedConstants.contains ``ABI.tabulate) then
+          if let .defnInfo d ← getConstInfo n then return .done (d.value.beta x.getAppArgs)
+      return .continue)
+    -- Reduce projections also in implicit decision instances. Their
+    -- arguments must match the condition visible to the reader.
+    let env ← getEnv
+    let e ← Core.transform e (post := fun x => do
+      let some n := x.getAppFn.constName? | return .continue
+      let some p := env.getProjectionFnInfo? n | return .continue
+      unless x.getAppNumArgs == p.numParams + 1 && x.appArg!.isAppOf p.ctorName do return .continue
+      return .done (x.appArg!.getArg! (p.numParams + p.i)))
+    rules ← rules.addConst ``decide_eq_true_eq
+    let ctx ← Simp.mkContext (simpTheorems := #[rules])
+    let (r, _) ← Meta.simp e ctx
+    if r.expr.getUsedConstants.contains ``ABI.tabulate then
+      throwError "unsupported ABI array operation. Use size, indexing or CallArray"
+    return (r.expr, ← mkEqSymm (← r.getProof))
+  let name := entry ++ `abiReads
+  liftCoreM <| addDecl (.defnDecl { info with name, value })
+  let type ← liftTermElabM <| mkEq (mkConst name) (mkConst entry)
+  let same := name ++ `same
+  liftCoreM <| addDecl (.thmDecl {name := same, levelParams := [], type, value := proof})
+  if let some base ← Read.lowerEntry name then
+    let link := base ++ `spec
+    let proof ← liftTermElabM <| mkEqTrans (mkConst (base ++ `same)) (mkConst same)
+    let type ← liftTermElabM <| mkEq (mkConst base) (mkConst entry)
+    liftCoreM <| addDecl (.thmDecl {name := link, levelParams := [], type, value := proof})
+    Read.declareLowered entry entry base (some link)
+  else
+    Read.declareLowered entry entry name
+  return true
 
 /-- Synthesize a transparent entry in the generated project module. -/
 def exportContract (name : Name) : CommandElabM Name := do

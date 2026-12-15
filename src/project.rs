@@ -496,6 +496,11 @@ roots = {roots}
                     &format!("src/Main.lean:{line}:"),
                 );
             }
+            // A rejected attribute leaves no dispatcher. Keep the primary
+            // type error and its source span ahead of the missing entry.
+            if let Some(line) = log.lines().find(|l| l.contains("cannot infer ABI type")) {
+                return Err(line.to_owned().into());
+            }
             if log.contains(&format!("Unknown constant `{}`", self.entry)) {
                 return Err(
                     format!("missing project entry `{}` in src/Main.lean", self.entry).into(),

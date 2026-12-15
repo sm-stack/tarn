@@ -169,6 +169,34 @@ The Lean evaluator computes Ethereum Keccak-256 locally. Use explicit
 Bound user-controlled loops and allocations before executing them. A revm
 halt fails the run.
 
+## Infer a Solidity interface
+
+Use `@[external]` with the nominal types exported by `Adder.Surface`.
+
+```lean
+import Adder.Prelude
+open Adder.Surface
+
+@[external]
+def total (a b : U256) : U256 := a + b
+```
+
+This exports `total(uint256,uint256)` with one `uint256` result. The selector
+uses the unqualified Lean name. An optional leading `Call` or `[CallCtx]`
+supplies the call context. `May R` has the same return types as `R`.
+`Unit` returns no words. A product returns multiple results and a static
+record returns one tuple in field order.
+
+Use `Bytes32`, `Address`, `Bool` and `BytesSlice` for `bytes32`, `address`,
+`bool` and `bytes`. An immutable `Array Bytes32` or `Array U256` parameter
+exposes a dynamic array. Direct size and index observations become calldata
+reads. Guard the index when an invalid index should revert. See the
+[typed example](../examples/highlevel/s3/src/Main.lean) and its
+[Solidity calls](../examples/highlevel/s3/test/Inbox.t.sol).
+For more complex calldata access, use the existing `CallArray` interface.
+Bare `Nat` and the legacy word notation in `Adder.Prelude` need an explicit
+`@[abi "..."]` signature.
+
 ## Expose two Solidity functions
 
 Append a second annotated function to the four-line starter. Both routes
@@ -240,7 +268,7 @@ input when computing a subrange. Heap arrays and tuples containing
 dynamic fields are outside this interface.
 
 See the [six-route project](../examples/highlevel/f6/src/Main.lean) and
-[return proofs and measurements](design/dynamic-return-f6.md).
+[return proofs and measurements](archive/dynamic-return-f6.md).
 
 ### Guard a loop and update an array
 
@@ -596,7 +624,7 @@ projects it can inline a leaf in one caller while keeping it shared
 elsewhere. `adder profile` reports exclusive gas by linked frame, including
 dispatch and call stubs. Set `inline = "never"` under `[build]` to disable
 the alternative source placements. See the
-[placement model and Ziren measurements](design/auto-inlining-c6.md).
+[placement model and Ziren measurements](archive/auto-inlining-c6.md).
 
 Single-contract candidates must be nonempty and fit the EIP-170 limit of
 24,576 bytes. If none fits, Adder tries [partitioning](#build-and-deploy-a-bundle). When `Adder.toml` contains tests, Adder runs each eligible candidate
@@ -694,7 +722,7 @@ to install the data contract and main runtime together.
 The bytecode theorem assumes the exact ROM bytes at the address printed
 by `adder build`. To audit a deployment, fetch both runtimes at the same
 block and run `adder audit deployed.hex deployed.rom.hex`. See the
-[twiddle example](design/osaka-examples-e2.md) for measurements and the
+[twiddle example](archive/osaka-examples-e2.md) for measurements and the
 scope of the proof.
 
 ## Build and deploy a bundle

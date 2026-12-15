@@ -1462,7 +1462,7 @@ negations, 2,128 word operations, 125 reads of the call's data, and 11
 requirements. `hash2` is 2,006 bindings by the same count.
 
 Corrected the same day, from runs at 8 GB and once at 12 GB
-(`stark-verifier.md`, the reader): the compiler is not what takes the
+(`../archive/stark-verifier.md`, the reader): the compiler is not what takes the
 memory. `f.read` compiles in 31 s and 2.39 GB once the heartbeats are
 lifted; run 2 above died later, in the link, which takes 11.22 GB and
 65 s; and `f.checked` was not done after 690 s. What follows was
@@ -1667,7 +1667,7 @@ defect. Open ones:
   source with the loops, and no `chainBlock`, costs no more than this
   one: the condition on which transformations a and b of `layout.md`
   ("Against code assembled by hand") go in. The plain source is held
-  out and measured beside this one (`stark-verifier.md`).
+  out and measured beside this one (`../archive/stark-verifier.md`).
 - **A kernel's requirement is tested where its nodes are written**
   (2026-12-10, `control-flow.md`: step b-1, "Found", and b-2). The
   requirements are tested in the order they are asked, each after

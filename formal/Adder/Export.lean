@@ -8,6 +8,7 @@ functions one after another, each under a line with its selector.
 -/
 import Adder.Build
 import Adder.Kernel
+import Adder.SurfaceAbi
 
 namespace Adder
 

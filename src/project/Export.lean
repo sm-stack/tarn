@@ -22,7 +22,8 @@ run_cmd do
     IO.FS.writeFile "@MODULE@.graph" ""
     return
   unless (← getEnv).contains (f ++ `kernel) do
-    elabCommand (← `(plain_kernel $(mkIdent f)))
+    unless ← lowerInputs f do
+      elabCommand (← `(plain_kernel $(mkIdent f)))
   if (← get).messages.hasErrors then return
 -- @OUTPUT@
   if !(← liftCoreM <| keptBelow f).isEmpty then

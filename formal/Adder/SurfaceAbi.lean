@@ -1,0 +1,113 @@
+/- Infer the same canonical routes consumed by the dispatcher, metadata
+   writer and audit. Keep nominal word domains until after inference. -/
+import Adder.PreludeABI
+import Adder.Types
+
+namespace Adder.ABI
+open Lean Meta
+
+private def unsupported {α} (t : Expr) : MetaM α :=
+  throwError "cannot infer ABI type for {t}. Use U256 for an unsigned word or give an explicit @[abi \"...\"]"
+
+private partial def canonical (type : Expr) (seen : NameSet := {}) : MetaM String := do
+  let t ← whnf type
+  if t.isConstOf ``Nat then unsupported type
+  else if t.isAppOf ``Word256 then
+    if ← isDefEq t (mkConst ``U256) then return "uint256"
+    if ← isDefEq t (mkConst ``Bytes32) then return "bytes32"
+    unsupported type
+  else if t.isConstOf ``Address then return "address"
+  else if t.isConstOf ``Bool then return "bool"
+  else if t.isConstOf `Adder.Surface.BytesSlice || t.isConstOf `Adder.Prelude.BytesSlice then return "bytes"
+  else if t.isAppOf ``Array || t.isAppOf ``CallArray then
+    return (← canonical t.appArg! seen) ++ "[]"
+  else if t.isAppOf ``Prod then
+    return "(" ++ (← canonical (t.getArg! 0) seen) ++ "," ++ (← canonical t.appArg! seen) ++ ")"
+  else
+    let .const n [] := t | unsupported type
+    let env ← getEnv
+    unless isStructure env n && !seen.contains n &&
+        (env.getModuleIdxFor? n).all (fun i =>
+          ![`Lean, `Std, `Init, `Adder].contains env.header.moduleNames[i.toNat]!.getRoot) do
+      unsupported type
+    let ctor := (← getConstInfoInduct n).ctors.head!
+    let mut fields := #[]
+    let mut ty := (← getConstInfo ctor).type
+    while ty.isForall do
+      if ty.bindingDomain!.hasLooseBVars then unsupported type
+      fields := fields.push (← canonical ty.bindingDomain! (seen.insert n))
+      ty := ty.bindingBody!
+    if fields.isEmpty then unsupported type
+    return "(" ++ String.intercalate "," fields.toList ++ ")"
+
+/-- A product in result position is a list of Solidity results. A
+    structure is one tuple result, with fields in constructor order. -/
+def inferSignature (decl : Name) : MetaM String := do
+  let info ← getConstInfo decl
+  forallTelescope info.type fun xs result => do
+    let mut ins := #[]
+    for x in xs, i in [:xs.size] do
+      let t ← inferType x
+      let ty ← whnf t
+      if i == 0 && (ty.isConstOf ``Call || ty.isConstOf ``CallCtx) then continue
+      ins := ins.push (← canonical t)
+    let mut t ← whnf result
+    if t.isAppOfArity ``Except 2 then
+      unless ← isDefEq (t.getArg! 0) (mkApp (mkConst ``List [0]) (mkConst ``Nat)) do unsupported result
+      t ← whnf t.appArg!
+    let mut outs := #[]
+    while t.isAppOf ``Prod do
+      outs := outs.push (← canonical (t.getArg! 0))
+      t ← whnf t.appArg!
+    unless outs.isEmpty && (t.isConstOf ``Unit || t.isConstOf ``PUnit) do
+      outs := outs.push (← canonical t)
+    return decl.getString! ++ "(" ++ String.intercalate "," ins.toList ++ ")(" ++
+      String.intercalate "," outs.toList ++ ")"
+
+syntax (name := external) &"external" : attr
+
+initialize registerBuiltinAttribute {
+  name := `external
+  descr := "Expose an Adder function using its inferred Solidity ABI signature"
+  add := fun decl stx kind => do
+    unless kind == .global do throwErrorAt stx "external must be global"
+    let sig ← MetaM.run' (inferSignature decl)
+    if let .error e := types sig then throwErrorAt stx "invalid ABI signature {sig}: {e}"
+    modifyEnv fun env => routes.addEntry env (decl, sig)
+}
+
+-- The source sees a genuine Lean array. Reduce its observations to
+-- calldata loads by equality, without allocating a heap on chain.
+def tabulate {α : Type} (n : Nat) (f : Nat → α) : Array α :=
+  (List.ofFn fun i : Fin n => f i).toArray
+
+variable {α : Type} (n : Nat) (f : Nat → α) (i : Nat)
+
+theorem size_tabulate : (tabulate n f).size = n := by simp only [tabulate, List.size_toArray, List.length_ofFn]
+
+theorem read_tabulate (h : i < (tabulate n f).size) :
+    (tabulate n f)[i] = f i := by simp only [tabulate, List.getElem_toArray, List.getElem_ofFn]
+
+theorem default_tabulate (x : α) :
+    (tabulate n f)[i]?.getD x = if wlt i n ≠ 0 then f i else x := by
+  simp only [show (wlt i n ≠ 0) ↔ i < n by simp [wlt]]
+  by_cases h : i < n
+  · rw [getElem?_pos _ _ (by simpa [size_tabulate] using h), read_tabulate, if_pos h]
+    rfl
+  · rw [getElem?_neg _ _ (by simpa [size_tabulate] using h), if_neg h]
+    rfl
+
+theorem bang_tabulate [Inhabited α] :
+    (tabulate n f)[i]! = if wlt i n ≠ 0 then f i else default := by
+  simp only [show (wlt i n ≠ 0) ↔ i < n by simp [wlt]]
+  by_cases h : i < n
+  · rw [getElem!_pos _ _ (by simpa [size_tabulate] using h), read_tabulate, if_pos h]
+  · rw [getElem!_neg _ _ (by simpa [size_tabulate] using h), if_neg h]
+
+-- Project a selected word before the reader encounters the bounds proof.
+theorem selectWord {d : Domain} (p : Prop) [Decidable p] (x y : Word256 d) :
+    (if p then x else y) =
+      Word256.mk (if p then x.val else y.val) (by split <;> first | exact x.bound | exact y.bound) := by
+  split <;> rfl
+
+end Adder.ABI

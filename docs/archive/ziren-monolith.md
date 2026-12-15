@@ -12,10 +12,10 @@ rose by 77,380. The compiler and trusted core are unchanged from `2729dee`.
 | Raw | 11,644,858 | 14,840,082 | 9 | 3 | 51,891 | 11,330,684 | 1,937,134 |
 | Mode 3 | 11,988,448 | 14,844,668 | 10 | 4 | 52,963 | 11,617,557 | 1,932,548 |
 
-The [six-build Osaka comparison](ziren-monolith/osaka-z2.json) includes
+The [six-build Osaka comparison](../design/ziren-monolith/osaka-z2.json) includes
 both valid calls and all 24 rejected mutations for each monolith. Native
 Lean returned `[1]` on the raw input. Mode 3 forwarded the identical
-bytes through the separate decoder. The [differential checks](ziren-monolith/Parity.lean)
+bytes through the separate decoder. The [differential checks](../design/ziren-monolith/Parity.lean)
 cover every real folding row, maximum values and seeded random inputs.
 
 `adder verify` and `adder audit` passed with both satellite pins and
@@ -29,7 +29,7 @@ tamper checks passed. See [proof and replay](ziren-parity-z2.md#proof-and-replay
 execution gas** against c-6 on both transports. The winner expands 27
 caller/callee pairs, schedules 16 hot frames and uses three runtimes.
 Main is 23,367 bytes and its satellites are 9,004 and 18,812 bytes.
-The [fresh Osaka measurements](ziren-monolith/osaka-c7.json) include
+The [fresh Osaka measurements](../design/ziren-monolith/osaka-c7.json) include
 opcode totals for all five builds and 24 rejected mutations per Adder build.
 
 | Transport | Execution | Transaction | STATICCALLs | Gas below cap |
@@ -51,7 +51,7 @@ See the [proof results and hashes](multi-contract-c7.md#proof-generation).
 **1,025,112 gas** on the unchanged verifier. Main has 23,266 bytes and
 the satellite has 23,810 bytes. The two contracts cost 10,241,192 gas
 to deploy, up 496,296. The optional 1,072-byte decoder adds 286,873.
-The [fresh Osaka results](ziren-monolith/osaka-c6.json) include the
+The [fresh Osaka results](../design/ziren-monolith/osaka-c6.json) include the
 same 24 rejected mutations as the baseline.
 
 | Version and transport | Execution | Transaction | STATICCALLs | Gas below cap |
@@ -77,7 +77,7 @@ on c-7 still permits hot scheduling and replication.
 
 ## Stage z-1 baseline
 
-Stage z-1 compiles [one verifier](ziren-monolith/src/Main.lean) into **two EVM contracts**.
+Stage z-1 compiles [one verifier](../design/ziren-monolith/src/Main.lean) into **two EVM contracts**.
 The automatic partition reduces deployment gas and calls substantially. Verification
 costs more than either reference on this fixture. Both transports fit Osaka's
 16,777,216 gas transaction limit, with 277,245 gas left for raw and 272,659 for
@@ -130,7 +130,7 @@ comparison. Stock deployment measured 144,547,894 gas, 905 less than the
 supplied 144,548,799. Constructor addresses affect calldata costs. The
 available artifacts do not establish the cause of the full discrepancy.
 
-[Osaka measurements](ziren-monolith/osaka.json) list every address,
+[Osaka measurements](../design/ziren-monolith/osaka.json) list every address,
 runtime size and deployment receipt cost, with call counts by reference
 contract and by satellite function. A child created inside a
 constructor is charged to its parent. Stock deployed 46 top-level contracts
@@ -177,7 +177,7 @@ memory expansion and the work inside the satellite.
 
 ## Source and partition
 
-The [staging script](ziren-monolith/project.py) checks the 206,726-byte raw
+The [staging script](../design/ziren-monolith/project.py) checks the 206,726-byte raw
 packet and constructs `verify(bytes,bytes32)` with selector `6b406341`, offset
 64 and the caller's expected digest. The fixture hashes are staging checks.
 The contract takes its proof bytes from calldata and checks the fixed profile,
@@ -187,10 +187,10 @@ loop bounds keeps the loops symbolic while Lean checks the source equations.
 
 | Phase | Source and state |
 |---|---|
-| Binding and transcript | [Main](ziren-monolith/src/Main.lean), [Wire](ziren-monolith/src/Wire.lean), [Initial](ziren-monolith/src/Initial.lean) and [Transcript](ziren-monolith/src/Transcript.lean) check canonical fields, public values, Poseidon, Keccak, 256 fractions and both initial MLEs. |
-| GKR and chips | [Rounds](ziren-monolith/src/Rounds.lean) advances the same point, digest and claims through 21 layers. [Chips](ziren-monolith/src/Chips.lean) checks the link, bus, both endpoints, chip transcript and combination. |
-| AIR and PCS | [Air](ziren-monolith/src/Air.lean), [Quartic](ziren-monolith/src/Quartic.lean), [Jagged](ziren-monolith/src/Jagged.lean) and [Reduction](ziren-monolith/src/Reduction.lean) evaluate the AIR, quartic, Jagged tensor, walk, reductions, terminal and closing checks. Only ancestors of the 567 needed tensor weights are expanded. |
-| WHIR | [Whir](ziren-monolith/src/Whir.lean) and [Paths](ziren-monolith/src/Paths.lean) check five rounds with 45, 29, 21, 17 and 14 queries. The initial 45 use two paths each, giving 171 paths. The last claim combines nine affine values and four monomial sums. |
+| Binding and transcript | [Main](../design/ziren-monolith/src/Main.lean), [Wire](../design/ziren-monolith/src/Wire.lean), [Initial](../design/ziren-monolith/src/Initial.lean) and [Transcript](../design/ziren-monolith/src/Transcript.lean) check canonical fields, public values, Poseidon, Keccak, 256 fractions and both initial MLEs. |
+| GKR and chips | [Rounds](../design/ziren-monolith/src/Rounds.lean) advances the same point, digest and claims through 21 layers. [Chips](../design/ziren-monolith/src/Chips.lean) checks the link, bus, both endpoints, chip transcript and combination. |
+| AIR and PCS | [Air](../design/ziren-monolith/src/Air.lean), [Quartic](../design/ziren-monolith/src/Quartic.lean), [Jagged](../design/ziren-monolith/src/Jagged.lean) and [Reduction](../design/ziren-monolith/src/Reduction.lean) evaluate the AIR, quartic, Jagged tensor, walk, reductions, terminal and closing checks. Only ancestors of the 567 needed tensor weights are expanded. |
+| WHIR | [Whir](../design/ziren-monolith/src/Whir.lean) and [Paths](../design/ziren-monolith/src/Paths.lean) check five rounds with 45, 29, 21, 17 and 14 queries. The initial 45 use two paths each, giving 171 paths. The last claim combines nine affine values and four monomial sums. |
 
 `split = "auto"` and `bounded_layout = true` preserve the 83 source functions
 as relocatable frames. The 44,255-byte object would exceed EIP-170 by 19,679 B.
@@ -202,7 +202,7 @@ calldata. The satellite receives only frame arguments, including one mutable
 array for each transform. No hand-authored dispatcher or per-stage addresses
 are part of the Lean source.
 
-[ZeroRuns.sol](ziren-monolith/ZeroRuns.sol) uses the pinned upstream
+[ZeroRuns.sol](../design/ziren-monolith/ZeroRuns.sol) uses the pinned upstream
 `HashDictionaryWire` decoder and solc 0.8.30 with IR optimization at 200 runs.
 It reconstructs the full raw call in a single buffer. Mode 3 uses runs of at
 least eight zero fields and a full-hash dictionary. This input reaches the
@@ -249,7 +249,7 @@ a compiler certificate. The fixture is the derived proof and key described in th
 [provenance notes](ziren-compact-verifier.md#statement-and-provenance).
 Native Lean evaluation returned `[1]`. Each successful receipt was followed
 by an `eth_call` returning one 32-byte word equal to 1. The
-[measurement script](ziren-monolith/measure.py) checks the submitted bytes
+[measurement script](../design/ziren-monolith/measure.py) checks the submitted bytes
 and deployed bundle runtimes, counts calls recursively with the call tracer,
 and requires an explicit revert on all 16 raw and 8 mode 3 mutations.
 Both paths cover selector, digest, header, mode, profile, final packet byte
@@ -257,7 +257,7 @@ and truncation. Raw also covers a noncanonical field equal to the modulus,
 public output, fractions, GKR, an opening, reduction, WHIR and both an
 early and the final Merkle path. Mode 3 also covers a malformed run.
 
-[Bundle tests](ziren-monolith/tamper.py) exercise the production bundle loader
+[Bundle tests](../design/ziren-monolith/tamper.py) exercise the production bundle loader
 in an isolated copy. They check both
 contracts for a changed size, hash, address or runtime. They also require
 rejection of an empty satellite list and a missing manifest. The original

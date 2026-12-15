@@ -1,6 +1,6 @@
 # Stage c-7 on the Ziren monolith
 
-The unchanged [Lean entry](ziren-monolith/src/Main.lean) used
+The unchanged [Lean entry](../design/ziren-monolith/src/Main.lean) used
 **11,598,892 execution gas** on the pinned raw proof, down 680,743
 (5.54%) from c-6 and 1,705,855 from z-1. Mode 3 saved the same 680,743
 against c-6. Raw still costs 1,018,837 more than OPSuccinct and
@@ -15,7 +15,7 @@ decoder. The planner used only the raw proof for PGO.
 
 ## Fresh Osaka runs
 
-The [measurement record](ziren-monolith/osaka-c7.json) includes contract
+The [measurement record](../design/ziren-monolith/osaka-c7.json) includes contract
 addresses, sizes, deployment receipts, route counts and rejected mutations.
 
 | Build | Mode | Execution | Transaction | STATICCALLs | Contracts | Bytes |
@@ -116,7 +116,7 @@ uses static costs and has no measured gas claim.
 
 The planner measures a shortlist of cuts for each layout. It makes no
 global optimality claim. For the search bounds and proof interfaces see
-[automatic partitioning](auto-partitioning.md).
+[automatic partitioning](../design/auto-partitioning.md).
 
 ## Proof generation
 

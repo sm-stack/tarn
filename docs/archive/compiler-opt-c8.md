@@ -34,9 +34,9 @@ Raw deployment costs 1,201,660 more gas than the previous z-2 bundle.
 Six identical valid calls recover that difference on execution alone.
 
 I staged the 21 z-2 source files from this checkout and the c-7 files
-from `42242e0` with the same manifest and [pinned input](ziren-monolith/project.py).
-Both used the default release search. The [old measurements](ziren-monolith/osaka-z2.json)
-are historical. In the [fresh Anvil v1.7.1 Osaka run](ziren-monolith/osaka-c8.json),
+from `42242e0` with the same manifest and [pinned input](../design/ziren-monolith/project.py).
+Both used the default release search. The [old measurements](../design/ziren-monolith/osaka-z2.json)
+are historical. In the [fresh Anvil v1.7.1 Osaka run](../design/ziren-monolith/osaka-c8.json),
 the top level is z-2 and the key `c-7` means the **c-7 source compiled by c-8**.
 The other two builds use cached upstream and hand-partitioned artifacts,
 redeployed and remeasured. Both exactly reproduced the historical numbers.
@@ -424,4 +424,4 @@ All 19 output files retained their SHA-256 hashes, including the three
 runtimes measured at 11,420,977 gas. This run skipped build and gas
 measurement. The c-7 comparison remains outstanding.
 
-See [proof sizes and memory measurements](build-speed-s1.md#post-merge-ziren-verification).
+See [proof sizes and memory measurements](../design/build-speed-s1.md#post-merge-ziren-verification).

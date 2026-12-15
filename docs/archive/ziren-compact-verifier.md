@@ -67,7 +67,7 @@ key and program still require independent approval before production use.
 
 ## What Lean checks
 
-Each [source](ziren-compact/) builds as an independent Adder project.
+Each [source](../design/ziren-compact/) builds as an independent Adder project.
 The generated `Statements.lean` pins the exact byte list and checks the
 axioms of the corresponding theorem, with `entry` replaced by the
 indicated function.
@@ -81,64 +81,64 @@ are half-open. The remaining entries are called by the dispatchers.
 
 | Lean entry | KVE2 range | Runtime B | Refusals | Scope |
 |---|---|---:|---:|---|
-| [`verifyBinding`](ziren-compact/Binding.lean) | [0,319) | 5,151 | 59 | Decoded header, 20,992 canonical fields, fixed bindings, output bytes and Poseidon2 digest |
-| [`verifyAbsorb`](ziren-compact/Absorb.lean) | [319,892) | 1,345 | 55 | Initial Keccak transcript, public inputs, chip metadata and grinding witness |
-| [`verifyStart`](ziren-compact/Start.lean) | [892,909) | 1,166 | 72 | 22-bit grinding check, extension challenges and LogUp weights |
-| [`verifyFractions`](ziren-compact/Fractions.lean) | [909,1933) | 1,308 | 18 | 256 fraction identities, zero sum and nonzero denominator product |
-| [`verifySeed`](ziren-compact/Seed.lean) | [1933,2453) | 841 | 76 | Observe the fraction planes and draw eight coordinates |
-| [`verifyMle`](ziren-compact/Mle.lean) | [2453,3983) | 1,040 | 53 | Evaluate each 256-element plane |
-| [`verifyRounds`](ziren-compact/Rounds.lean) | [3983,13517) | 2,301 | 81 | 21 layers of GKR and 378 cubic sumcheck steps |
-| [`verifyLink`](ziren-compact/Link.lean) | [13517,13540) | 359 | 11 | Bind the line challenge and 21 trace coordinates to the chip point |
-| [`verifyBus`](ziren-compact/Bus.lean) | [13540,14763) | 1,397 | 43 | Recover 107 LogUp interactions using fixed selectors |
-| [`verifyEndpoints`](ziren-compact/Endpoints.lean) | [14763,15131) | 1,033 | 60 | Check both final LogUp planes |
-| [`verifyChipset`](ziren-compact/Chipset.lean) | [15131,15714) | 725 | 80 | Check chip headers, absorb observations and draw three challenges |
-| [`verifyCombine`](ziren-compact/Combine.lean) | [15714,17233) | 1,701 | 65 | Combine seven chip opening vectors and check the claimed sum |
-| [`verifyGates`](ziren-compact/Gates.lean) | [17233,18607) | 2,240 | 62 | Equality polynomial and first four chip constraints |
-| [`verifyConstraints`](ziren-compact/Constraints.lean) | [18607,22173) | 1,440 | 61 | Evaluate the 311 Poseidon2 residuals and the constant polynomial |
-| [`verifyResidual`](ziren-compact/Residual.lean) | [22173,22956) | 1,921 | 64 | Mix AIR residuals and the 376-term opening |
-| [`verifySelect`](ziren-compact/Select.lean) | [22956,23127) | 1,055 | 60 | Public value and selection constraints |
-| [`verifyQuartic`](ziren-compact/Quartic.lean) | [23127,23612) | 1,486 | 75 | 22 degree-four sumcheck rounds |
-| [`verifyJagged`](ziren-compact/Jagged.lean) | [23612,24203) | 873 | 73 | Bind the zerocheck result and draw ten PCS coordinates |
-| [`verifyInner`](ziren-compact/Inner.lean) | [24203,27380) | 1,477 | 63 | Two partial sums for the jagged opening |
-| [`verifyReduction`](ziren-compact/Reduction.lean) | [27380,28679) | 1,936 | 72 | 24 and 50 quadratic sumcheck rounds |
-| [`verifyWalk`](ziren-compact/Walk.lean) | [28679,33026) | 3,942 | 58 | Evaluate 567 weighted monomials in 49 buckets |
-| [`verifyTerminal`](ziren-compact/Terminal.lean) | [33026,35032) | 1,252 | 50 | 24 steps of the four-state jagged recurrence |
-| [`verifyClosing`](ziren-compact/Closing.lean) | [35032,35058) | 814 | 28 | Three final PCS identities before WHIR |
-| [`verifyComplements`](ziren-compact/Complements.lean) | — | 431 | 11 | Seven coordinate complements per call |
-| [`verifyEnable`](ziren-compact/Enable.lean) | — | 615 | 30 | 21 transitions per chip enable mask |
-| [`verifySeries`](ziren-compact/Series.lean) | — | 305 | 7 | Eight consecutive powers for chip and WHIR batching |
-| [`verifyArithmetic`](ziren-compact/Arithmetic.lean) | — | 1,039 | 25 | Five residuals per base ALU row |
-| [`verifyConvolution`](ziren-compact/Convolution.lean) | — | 1,417 | 31 | Project the extension ALU using T⁴ = 3 |
-| [`verifyMix`](ziren-compact/Mix.lean) | — | 393 | 7 | Poseidon2 external M4 blocks |
-| [`verifyDiffuse`](ziren-compact/Diffuse.lean) | — | 505 | 22 | External cross-block diffusion and residuals |
-| [`verifyCubes`](ziren-compact/Cubes.lean) | — | 705 | 28 | Four external S-box residuals |
-| [`verifyPartial`](ziren-compact/Partial.lean) | — | 1,094 | 26 | Internal S-box and linear layer inputs |
-| [`verifyDiagonal`](ziren-compact/Diagonal.lean) | — | 618 | 22 | Internal diagonal scaling |
-| [`verifyUnpack`](ziren-compact/Unpack.lean) | — | 309 | 7 | Decode eight LE128 extension values |
-| [`verifyTensor`](ziren-compact/Tensor.lean) | — | 321 | 7 | Scale eight low tensor weights |
-| [`verifyBasis`](ziren-compact/Basis.lean) | — | 423 | 15 | Eight weights for a three-dimensional cube with an optional scale |
-| [`verifyJoin`](ziren-compact/Join.lean) | — | 355 | 13 | Products of two five-dimensional basis entries |
-| [`verifyGrind`](ziren-compact/Grind.lean) | — | 174 | 6 | Absorb the batch or a quadratic and check the 27-bit witness |
-| [`verifyBatch`](ziren-compact/Batch.lean) | — | 471 | 25 | Initial seven-term WHIR claim |
-| [`verifyStep`](ziren-compact/Step.lean) | — | 482 | 15 | Check p(0) + p(1) and evaluate at the sampled point |
-| [`verifyChallenge`](ziren-compact/Challenge.lean) | — | 417 | 18 | One extension challenge with rejection sampling |
-| [`verifyWitness`](ziren-compact/Witness.lean) | — | 146 | 6 | Root or out-of-domain observation and optional grinding |
-| [`verifyFast`](ziren-compact/Fast.lean) | — | 398 | 10 | Four extension draws on an all-canonical window |
-| [`verifySample`](ziren-compact/Sample.lean) | — | 649 | 74 | Four extension draws with rejection sampling |
-| [`verifyIndices`](ziren-compact/Indices.lean) | — | 277 | 9 | Eight masked LE32 indices and next digest |
-| [`verifyPaths`](ziren-compact/Paths.lean) | — | 604 | 57 | 171 Keccak paths in six batches |
-| [`verifyPowers`](ziren-compact/Powers.lean) | — | 668 | 7 | Seven domain powers per call |
-| [`verifyLambdas`](ziren-compact/Lambdas.lean) | — | 440 | 15 | Initial interpolation weights for two lambda powers |
-| [`verifyMatrix`](ziren-compact/Matrix.lean) | — | 209 | 7 | Two extension multiplication matrices |
-| [`verifyFolds`](ziren-compact/Folds.lean) | — | 787 | 53 | Fold five initial or extension rows per call |
-| [`verifyClaim`](ziren-compact/Claim.lean) | — | 522 | 17 | Add weighted observations and query folds to the claim |
-| [`verifyFinal`](ziren-compact/Final.lean) | — | 214 | 5 | Absorb 32 coefficients and check the last witness |
-| [`verifyExpand`](ziren-compact/Expand.lean) | — | 381 | 13 | Spread eight coefficients into 64-bit lanes |
-| [`verifyOpenings`](ziren-compact/Openings.lean) | — | 475 | 52 | Check 14 final folds against the final polynomial |
-| [`verifyPairs`](ziren-compact/Pairs.lean) | — | 472 | 15 | Transpose two-coordinate factors for monomial queries |
-| [`verifyMono`](ziren-compact/Mono.lean) | — | 1,167 | 60 | Evaluate and sum one group of monomial requests |
-| [`verifyAffine`](ziren-compact/Affine.lean) | — | 1,985 | 61 | Equality on the randomness suffix and a five-variable MLE |
-| [`verifyAggregate`](ziren-compact/Aggregate.lean) | — | 151 | 17 | Check the last claim against nine affine values and four group sums |
+| [`verifyBinding`](../design/ziren-compact/Binding.lean) | [0,319) | 5,151 | 59 | Decoded header, 20,992 canonical fields, fixed bindings, output bytes and Poseidon2 digest |
+| [`verifyAbsorb`](../design/ziren-compact/Absorb.lean) | [319,892) | 1,345 | 55 | Initial Keccak transcript, public inputs, chip metadata and grinding witness |
+| [`verifyStart`](../design/ziren-compact/Start.lean) | [892,909) | 1,166 | 72 | 22-bit grinding check, extension challenges and LogUp weights |
+| [`verifyFractions`](../design/ziren-compact/Fractions.lean) | [909,1933) | 1,308 | 18 | 256 fraction identities, zero sum and nonzero denominator product |
+| [`verifySeed`](../design/ziren-compact/Seed.lean) | [1933,2453) | 841 | 76 | Observe the fraction planes and draw eight coordinates |
+| [`verifyMle`](../design/ziren-compact/Mle.lean) | [2453,3983) | 1,040 | 53 | Evaluate each 256-element plane |
+| [`verifyRounds`](../design/ziren-compact/Rounds.lean) | [3983,13517) | 2,301 | 81 | 21 layers of GKR and 378 cubic sumcheck steps |
+| [`verifyLink`](../design/ziren-compact/Link.lean) | [13517,13540) | 359 | 11 | Bind the line challenge and 21 trace coordinates to the chip point |
+| [`verifyBus`](../design/ziren-compact/Bus.lean) | [13540,14763) | 1,397 | 43 | Recover 107 LogUp interactions using fixed selectors |
+| [`verifyEndpoints`](../design/ziren-compact/Endpoints.lean) | [14763,15131) | 1,033 | 60 | Check both final LogUp planes |
+| [`verifyChipset`](../design/ziren-compact/Chipset.lean) | [15131,15714) | 725 | 80 | Check chip headers, absorb observations and draw three challenges |
+| [`verifyCombine`](../design/ziren-compact/Combine.lean) | [15714,17233) | 1,701 | 65 | Combine seven chip opening vectors and check the claimed sum |
+| [`verifyGates`](../design/ziren-compact/Gates.lean) | [17233,18607) | 2,240 | 62 | Equality polynomial and first four chip constraints |
+| [`verifyConstraints`](../design/ziren-compact/Constraints.lean) | [18607,22173) | 1,440 | 61 | Evaluate the 311 Poseidon2 residuals and the constant polynomial |
+| [`verifyResidual`](../design/ziren-compact/Residual.lean) | [22173,22956) | 1,921 | 64 | Mix AIR residuals and the 376-term opening |
+| [`verifySelect`](../design/ziren-compact/Select.lean) | [22956,23127) | 1,055 | 60 | Public value and selection constraints |
+| [`verifyQuartic`](../design/ziren-compact/Quartic.lean) | [23127,23612) | 1,486 | 75 | 22 degree-four sumcheck rounds |
+| [`verifyJagged`](../design/ziren-compact/Jagged.lean) | [23612,24203) | 873 | 73 | Bind the zerocheck result and draw ten PCS coordinates |
+| [`verifyInner`](../design/ziren-compact/Inner.lean) | [24203,27380) | 1,477 | 63 | Two partial sums for the jagged opening |
+| [`verifyReduction`](../design/ziren-compact/Reduction.lean) | [27380,28679) | 1,936 | 72 | 24 and 50 quadratic sumcheck rounds |
+| [`verifyWalk`](../design/ziren-compact/Walk.lean) | [28679,33026) | 3,942 | 58 | Evaluate 567 weighted monomials in 49 buckets |
+| [`verifyTerminal`](../design/ziren-compact/Terminal.lean) | [33026,35032) | 1,252 | 50 | 24 steps of the four-state jagged recurrence |
+| [`verifyClosing`](../design/ziren-compact/Closing.lean) | [35032,35058) | 814 | 28 | Three final PCS identities before WHIR |
+| [`verifyComplements`](../design/ziren-compact/Complements.lean) | — | 431 | 11 | Seven coordinate complements per call |
+| [`verifyEnable`](../design/ziren-compact/Enable.lean) | — | 615 | 30 | 21 transitions per chip enable mask |
+| [`verifySeries`](../design/ziren-compact/Series.lean) | — | 305 | 7 | Eight consecutive powers for chip and WHIR batching |
+| [`verifyArithmetic`](../design/ziren-compact/Arithmetic.lean) | — | 1,039 | 25 | Five residuals per base ALU row |
+| [`verifyConvolution`](../design/ziren-compact/Convolution.lean) | — | 1,417 | 31 | Project the extension ALU using T⁴ = 3 |
+| [`verifyMix`](../design/ziren-compact/Mix.lean) | — | 393 | 7 | Poseidon2 external M4 blocks |
+| [`verifyDiffuse`](../design/ziren-compact/Diffuse.lean) | — | 505 | 22 | External cross-block diffusion and residuals |
+| [`verifyCubes`](../design/ziren-compact/Cubes.lean) | — | 705 | 28 | Four external S-box residuals |
+| [`verifyPartial`](../design/ziren-compact/Partial.lean) | — | 1,094 | 26 | Internal S-box and linear layer inputs |
+| [`verifyDiagonal`](../design/ziren-compact/Diagonal.lean) | — | 618 | 22 | Internal diagonal scaling |
+| [`verifyUnpack`](../design/ziren-compact/Unpack.lean) | — | 309 | 7 | Decode eight LE128 extension values |
+| [`verifyTensor`](../design/ziren-compact/Tensor.lean) | — | 321 | 7 | Scale eight low tensor weights |
+| [`verifyBasis`](../design/ziren-compact/Basis.lean) | — | 423 | 15 | Eight weights for a three-dimensional cube with an optional scale |
+| [`verifyJoin`](../design/ziren-compact/Join.lean) | — | 355 | 13 | Products of two five-dimensional basis entries |
+| [`verifyGrind`](../design/ziren-compact/Grind.lean) | — | 174 | 6 | Absorb the batch or a quadratic and check the 27-bit witness |
+| [`verifyBatch`](../design/ziren-compact/Batch.lean) | — | 471 | 25 | Initial seven-term WHIR claim |
+| [`verifyStep`](../design/ziren-compact/Step.lean) | — | 482 | 15 | Check p(0) + p(1) and evaluate at the sampled point |
+| [`verifyChallenge`](../design/ziren-compact/Challenge.lean) | — | 417 | 18 | One extension challenge with rejection sampling |
+| [`verifyWitness`](../design/ziren-compact/Witness.lean) | — | 146 | 6 | Root or out-of-domain observation and optional grinding |
+| [`verifyFast`](../design/ziren-compact/Fast.lean) | — | 398 | 10 | Four extension draws on an all-canonical window |
+| [`verifySample`](../design/ziren-compact/Sample.lean) | — | 649 | 74 | Four extension draws with rejection sampling |
+| [`verifyIndices`](../design/ziren-compact/Indices.lean) | — | 277 | 9 | Eight masked LE32 indices and next digest |
+| [`verifyPaths`](../design/ziren-compact/Paths.lean) | — | 604 | 57 | 171 Keccak paths in six batches |
+| [`verifyPowers`](../design/ziren-compact/Powers.lean) | — | 668 | 7 | Seven domain powers per call |
+| [`verifyLambdas`](../design/ziren-compact/Lambdas.lean) | — | 440 | 15 | Initial interpolation weights for two lambda powers |
+| [`verifyMatrix`](../design/ziren-compact/Matrix.lean) | — | 209 | 7 | Two extension multiplication matrices |
+| [`verifyFolds`](../design/ziren-compact/Folds.lean) | — | 787 | 53 | Fold five initial or extension rows per call |
+| [`verifyClaim`](../design/ziren-compact/Claim.lean) | — | 522 | 17 | Add weighted observations and query folds to the claim |
+| [`verifyFinal`](../design/ziren-compact/Final.lean) | — | 214 | 5 | Absorb 32 coefficients and check the last witness |
+| [`verifyExpand`](../design/ziren-compact/Expand.lean) | — | 381 | 13 | Spread eight coefficients into 64-bit lanes |
+| [`verifyOpenings`](../design/ziren-compact/Openings.lean) | — | 475 | 52 | Check 14 final folds against the final polynomial |
+| [`verifyPairs`](../design/ziren-compact/Pairs.lean) | — | 472 | 15 | Transpose two-coordinate factors for monomial queries |
+| [`verifyMono`](../design/ziren-compact/Mono.lean) | — | 1,167 | 60 | Evaluate and sum one group of monomial requests |
+| [`verifyAffine`](../design/ziren-compact/Affine.lean) | — | 1,985 | 61 | Equality on the randomness suffix and a five-variable MLE |
+| [`verifyAggregate`](../design/ziren-compact/Aggregate.lean) | — | 151 | 17 | Check the last claim against nine affine values and four group sums |
 
 The 58 runtimes total 56,422 B. The largest is 5,151 B. Each theorem
 uses only `propext` and `Quot.sound`. The 2,132 generated certificate
@@ -149,7 +149,7 @@ byte-for-byte comparison with the final deployment. In particular, an
 older Gates deployment failed the hash check after a rebuild. The updated
 Gates runtime passed its own replay.
 
-Foundry fork tests checked the [SHA-256 list](ziren-compact/modules.txt)
+Foundry fork tests checked the [SHA-256 list](../design/ziren-compact/modules.txt)
 over decoded runtime bytes, EIP-170 and the immutable code hashes on
 both entries. The on-chain code hash uses Keccak-256.
 
@@ -162,8 +162,8 @@ Equivalence to unbounded rejection sampling is unproved.
 
 ## Implementation and integration review
 
-The [compiler patch](ziren-compact/opsuccinct.patch) applies to a separate
-archive of the pinned revision. The [profile](ziren-compact/adder_profile.py)
+The [compiler patch](../design/ziren-compact/opsuccinct.patch) applies to a separate
+archive of the pinned revision. The [profile](../design/ziren-compact/adder_profile.py)
 checks the KVE2 program hash, the contiguous schedule and register writes.
 It derives the bus and monomial selectors from the program and compares
 them with the Lean tables. No stock KVE2 kernel, proof cache, query
@@ -177,7 +177,7 @@ The chip check evaluates 311 Poseidon2 residuals in program order. The
 jagged reduction factors ten shared complements out of 567 monomials.
 Grouping these terms by the first pair of basis indices gives 49 sums.
 
-The [WHIR dispatcher](ziren-compact/adder_whir.py) takes fixed offsets
+The [WHIR dispatcher](../design/ziren-compact/adder_whir.py) takes fixed offsets
 from the approved wire layout. Each observation resets the unread word
 count. A grinding witness consumes the first word, leaving seven for
 sampling. Fast handles four extension draws when every lane is canonical.
@@ -243,8 +243,8 @@ and refused 26 incorrect frames for the final schedule. Earlier direct
 tests checked both MLE planes, a dense synthetic plane, all 21 GKR layers
 together and 20 domain-power cases.
 
-The [comparison](ziren-compact/compare_adder.py) distinguishes reverts
-from RPC failures. The [attestation](ziren-compact/attest.py) checks both
+The [comparison](../design/ziren-compact/compare_adder.py) distinguishes reverts
+from RPC failures. The [attestation](../design/ziren-compact/attest.py) checks both
 receipts and compares chip, AIR and PCS checkpoints with the original
 KVE2 interpreter, including the input vector of 311 residuals. For each
 transport it compares 126 powers and 126 folds with the stock trace.
@@ -267,7 +267,7 @@ From the Adder root, with the release CLI and Lean library built, run
 `bash docs/design/ziren-compact/replay.sh`. It reconstructs projects
 under `.context/ziren-compact-replay/`, checks each SHA-256, verifies
 each theorem and tests certificate refusal. The
-[source staging helper](ziren-compact/project.py) checks the Lean imports
+[source staging helper](../design/ziren-compact/project.py) checks the Lean imports
 before measurement and audit. For binding, absorption, openings and
 monomial evaluation the default word rewrite certificates failed to
 replay. The script selects the lower-level `--simplify 0` path and

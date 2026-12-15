@@ -4,7 +4,8 @@ Write a pure function in Lean, get optimized EVM bytecode, and a Lean theorem
 that the bytecode computes the Lean source.
 
 Start with the [five-minute guide](docs/user-guide.md) to create a two-file
-project, test calls in revm and verify your runtime with Lean.
+project, test calls in revm and verify your runtime with Lean. The
+[documentation index](docs/README.md) lists reference material and stage reports.
 
 The target is whatever a Solidity `pure` function may do, plus precompile
 calls. Today the language covers part of that: arithmetic modulo one number
@@ -24,7 +25,7 @@ go into one contract behind a dispatcher on the selector.
 
 The current [regression gate](#run) covers all six suites in `tests/` and
 six examples in `examples/` — `calldata`, `clz`, `exp64`, `math`, `merkle` and `rom`.
-See [Osaka examples](docs/design/osaka-examples-e2.md) for measured CLZ
+See [Osaka examples](docs/archive/osaka-examples-e2.md) for measured CLZ
 and external constant-table comparisons.
 The benchmark notes below also cover retired examples. Their source,
 artifacts and Makefile targets are available at commit `69bbc44`.
@@ -594,7 +595,7 @@ A function that takes the call first reads its data where it computes:
       let start := off + Cursor.afterSelector
       sumFrom cd (start + 32) (cd start)
 
-The [modern examples report](docs/design/modern-examples-r2.md) covers
+The [modern examples report](docs/archive/modern-examples-r2.md) covers
 the checked decoders, how to run `adder check` on an individual entry and
 the current runtime sizes and Osaka gas measurements. The tables below
 record earlier layouts.

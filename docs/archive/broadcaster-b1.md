@@ -1,6 +1,6 @@
 # Stage b-1 · Ethereum storage proofs on Osaka
 
-[Lean verifier](broadcaster/src/Main.lean) · [Solidity wrapper](broadcaster/Reference.sol) · [Reproduction](broadcaster/Makefile)
+[Lean verifier](../design/broadcaster/src/Main.lean) · [Solidity wrapper](../design/broadcaster/Reference.sol) · [Reproduction](../design/broadcaster/Makefile)
 
 ## Scope and provenance
 
@@ -12,7 +12,7 @@ Forge 1.7.1 compiled the original sources with solc 0.8.30, via IR and 200 optim
 
 ## Osaka measurements
 
-[Harness](broadcaster/measure.cjs) uses a fresh Osaka Anvil and the deterministic deployment proxy at `0x4e59b44847b379578588920ca78fbf26c0b4956c` with zero salt. It checks deployed bytes against each build. The CREATE2 figures include the factory transaction, init code and code deposit. Execution gas comes from Osaka revm. The harness checks every Anvil receipt against `21000 + max(exec + 4t, 10t)`, where t counts zero bytes once and nonzero bytes four times. The EIP-7623 floor binds on some early reverts. Both Solidity builds gave the same numbers. Each row uses one ABI encoding shared by all implementations. Depth counts supplied account/storage nodes.
+[Harness](../design/broadcaster/measure.cjs) uses a fresh Osaka Anvil and the deterministic deployment proxy at `0x4e59b44847b379578588920ca78fbf26c0b4956c` with zero salt. It checks deployed bytes against each build. The CREATE2 figures include the factory transaction, init code and code deposit. Execution gas comes from Osaka revm. The harness checks every Anvil receipt against `21000 + max(exec + 4t, 10t)`, where t counts zero bytes once and nonzero bytes four times. The EIP-7623 floor binds on some early reverts. Both Solidity builds gave the same numbers. Each row uses one ABI encoding shared by all implementations. Depth counts supplied account/storage nodes.
 
 | Metric | Solidity | Adder |
 |---|---:|---:|
@@ -96,7 +96,7 @@ The 200-run release uses bounded layout search as in Falcon512. With automatic i
 
 ## Corpus and disagreements
 
-[Mainnet fixture](broadcaster/mainnet.json) contains independent public chain data from ethereum-rpc.publicnode.com, queried with eth_getBlockByNumber and eth_getProof for WETH at block 26,630,159. Re-encoding the header yielded `0x55012ef1873b688d1cff188d41b0d38d9978f713e48f76e78d9cb002aec5b275`, also returned by eth.drpc.org at that height. Slot 2 contains 18 and slot 5 is absent. The [generator](broadcaster/vectors.cjs) also loads seven Ethereum, two Arbitrum and two Taiko fixture files from upstream test/payloads. These labels follow upstream directory names. They do not imply mainnet provenance. Synthetic cases rebuild the commitments around a controlled trie using ethers 5.8.0 and a fixture header template.
+[Mainnet fixture](../design/broadcaster/mainnet.json) contains independent public chain data from ethereum-rpc.publicnode.com, queried with eth_getBlockByNumber and eth_getProof for WETH at block 26,630,159. Re-encoding the header yielded `0x55012ef1873b688d1cff188d41b0d38d9978f713e48f76e78d9cb002aec5b275`, also returned by eth.drpc.org at that height. Slot 2 contains 18 and slot 5 is absent. The [generator](../design/broadcaster/vectors.cjs) also loads seven Ethereum, two Arbitrum and two Taiko fixture files from upstream test/payloads. These labels follow upstream directory names. They do not imply mainnet provenance. Synthetic cases rebuild the commitments around a controlled trie using ethers 5.8.0 and a fixture header template.
 
 **40 of 45 outcomes agree across Solidity, Adder EVM and Lean.** All 13 public and upstream cases agree. Native Lean agrees with Adder bytecode on all 45. The suite asserts both expected results for each of the five differences below.
 
@@ -128,7 +128,7 @@ The committed configuration passed `adder build -j 2`, `adder verify -j 4` and `
 
 The dependency check returned only `[propext, Quot.sound]`. This theorem connects the bytecode to the Lean dispatcher for all calls under Adder’s machine model, with chain-supplied hashing and no physical gas or memory limit. Protocol behavior is tested against Solidity. The theorem does not establish Solidity equivalence or independently prove Ethereum consensus rules.
 
-The built-in checks rejected a truncated runtime and replacement of its first opcode with INVALID. [Targeted checks](broadcaster/tamper.py) changed one bit at instruction offsets 1 (CALLDATALOAD), 48 (JUMPI) and 269 (KECCAK256). Audit reported each exact mismatch. Forge replay passed all 45 inputs. Repository `make test` passed 282 tests with 25 ignored and no failures. The four trusted files and all of formal/Adder are unchanged from `d885154`.
+The built-in checks rejected a truncated runtime and replacement of its first opcode with INVALID. [Targeted checks](../design/broadcaster/tamper.py) changed one bit at instruction offsets 1 (CALLDATALOAD), 48 (JUMPI) and 269 (KECCAK256). Audit reported each exact mismatch. Forge replay passed all 45 inputs. Repository `make test` passed 282 tests with 25 ignored and no failures. The four trusted files and all of formal/Adder are unchanged from `d885154`.
 
 ## Reproduce
 
