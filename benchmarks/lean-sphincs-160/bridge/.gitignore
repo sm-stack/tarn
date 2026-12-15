@@ -1,0 +1,4 @@
+# Export writes these relative to Lake's working directory.
+/Export.source
+/Export.graph
+/Export.frames

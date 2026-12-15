@@ -1,0 +1,20 @@
+name = "sphincsBridge"
+defaultTargets = ["Bridge"]
+
+[[require]]
+name = "adder"
+path = "../../../formal"
+
+[[require]]
+name = "leansphincs"
+git = "https://github.com/ethereum/lean-sphincs.git"
+rev = "27c690a43fef4df2077002ab50bbbd0fd5c79f49"
+subDir = "formal"
+
+[[require]]
+name = "contract"
+path = "contract"
+
+[[lean_lib]]
+name = "Bridge"
+roots = ["Oracle", "Encoding", "Layout", "Predicates", "Recovery", "VerifySpec", "Concrete", "Sum", "Packing", "Address", "Paths", "RecoverEvm", "LayerEvm", "Entry", "Bridge"]
