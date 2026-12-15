@@ -228,7 +228,10 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
     };
     // Where each requirement is tested: after the operation that makes its
     // node, or inside the sides of the branch that chooses it.
-    let mut asking = Asking { low, region: &region, arms: &arms, members: &members, led: &led, order: &order, inside: variant.together, asks: HashMap::new() };
+    // The array proof tests the guarded status (the choice) itself.
+    // Join it alongside the return lanes before checking it in source order.
+    let inside = variant.together && !low.ops.iter().any(|op| matches!(op, LOp::Pre(..)));
+    let mut asking = Asking { low, region: &region, arms: &arms, members: &members, led: &led, order: &order, inside, asks: HashMap::new() };
     asking.lay(0, low.requires.iter().enumerate().map(|(k, &(node, _, _))| (k, node)).collect())?;
     let asks = asking.asks;
     if variant.together && groups.iter().all(|group| group.len() == 1) && asks.values().flatten().all(|ask| matches!(ask.2, Ask::Here(_))) {

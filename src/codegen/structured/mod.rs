@@ -1136,12 +1136,16 @@ pub fn emit_structured(low: &Lowered, places: &Places, opt: &Options, base: usiz
                 places: n, beam: opt.beam.min(3), shapes: false,
                 deep_operands: true, bounded_joins: true, ..*opt
             });
-            let mut built = retry(15).or_else(|_| retry(12))?;
+            let mut best = retry(15).or_else(|_| retry(12));
             // A final consumer can use SWAP16, keeping one extra word
-            // resident when it need not duplicate that word.
-            if let Ok(full) = retry(if low.loops.is_empty() { 17 } else { 16 }) {
-                if full.prefer(&built, opt) { built = full; }
+            // resident when it need not duplicate that word. At 32 we
+            // can defer spills and compare schedules inside hot turns.
+            for n in [if low.loops.is_empty() { 17 } else { 16 }, 32] {
+                if let Ok(full) = retry(n) {
+                    if best.as_ref().ok().is_none_or(|built| full.prefer(built, opt)) { best = Ok(full); }
+                }
             }
+            let mut built = best?;
             built.notes.push(format!("local memory after {why}"));
             Ok(built)
         })

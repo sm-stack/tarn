@@ -259,13 +259,18 @@ fn laid(text: &str) -> (Lowered, crate::words::Words, Structured) {
 }
 
 fn laid_with_stops(text: &str, stops: bool) -> (Lowered, crate::words::Words, Structured) {
+    let (low, words) = lowered_with_stops(text, stops);
+    let built = emit_structured(&low, &words.places, &Options::default(), 0).unwrap();
+    (low, words, built)
+}
+
+fn lowered_with_stops(text: &str, stops: bool) -> (Lowered, crate::words::Words) {
     use crate::words::{words, AtOnce, Shared};
     let source = crate::graph::parse(text);
     let shared = Shared::with_stops(&source.graph, &source.outputs, &source.bodies, &source.requires, true, AtOnce::Nowhere, stops).expect("a copy that is laid out");
     let low = crate::lower::lower_structured(&shared.graph, &shared.outputs, &shared.bodies, &shared.requires);
     let words = words(&source.graph, &source.outputs, &source.bodies, &source.requires, &source.ran, &shared, &low).unwrap();
-    let built = emit_structured(&low, &words.places, &Options::default(), 0).unwrap();
-    (low, words, built)
+    (low, words)
 }
 
 /// A turn adds n to a sum and takes one from n. With `ends` it stops
@@ -886,6 +891,38 @@ fn an_exclusive_hash_can_pass_a_read_but_not_a_write() {
 }
 
 #[test]
+fn precompile_lanes_move_together_and_stop_at_memory_barriers() {
+    use crate::graph::{CallInput, FGraph, FNode, Parts};
+    let mut graph = FGraph::default();
+    let base = graph.node(FNode::Base(None));
+    let len = graph.node(FNode::Word(32));
+    let scratch = graph.node(FNode::WAdd(base, len));
+    let input = Parts::new(&[base, len], &[(0, 32); 2]);
+    let call = |lane| FNode::Pre(2, lane, CallInput::Memory, input, Some((scratch, false)));
+    let ok = graph.node(call(1));
+    let result = graph.node(call(0));
+    let read = graph.node(FNode::MLoad(base));
+    let guard = graph.node(FNode::Ite(len, ok, read));
+    let value = graph.node(FNode::Ite(len, result, read));
+    let mut low = crate::lower::lower_structured(&graph, &[guard, value, read], &[], &[]);
+    let sides_of_call = |low: &Lowered, grouped: bool| {
+        let all = reach(low, &[]);
+        let (a, b) = (low.outputs[0] as usize, low.outputs[1] as usize);
+        let groups = if grouped { vec![vec![a, b]] } else { vec![vec![a], vec![b]] };
+        let (regions, arms) = sides(low, &all, &groups, &[]);
+        let placed = settled(low, &all, regions, &arms, false, false);
+        [ok, result].map(|v| placed[low.at(v).unwrap() as usize])
+    };
+    assert_eq!(sides_of_call(&low, true), [1, 1]);
+    assert_eq!(sides_of_call(&low, false), [0, 0]);
+    let (base, len) = (low.at(base).unwrap(), low.at(len).unwrap());
+    for barrier in [LOp::MStore(base, len, base), LOp::CdCopy(base, len, base), LOp::Reserve(base, len)] {
+        low.ops[low.outputs[2] as usize] = barrier;
+        assert_eq!(sides_of_call(&low, true), [0, 0], "{barrier:?}");
+    }
+}
+
+#[test]
 fn adjacent_zero_requirements_share_only_empty_failures() {
     let checks = "value\nZ 0\nsize\nU 24\nS 2 3\nZ 4\nW 4\nZ 6\nU 1\nO 8\nQ 1 5 7\n";
     let (_, _, built) = laid(checks);
@@ -1263,4 +1300,33 @@ fn scratch_residency_ends_at_aliasing_writes() {
         b.hash_of(2, parts, None, &mut ops);
         assert_eq!(ops[0].tail, [0x52], "{write:?}");
     }
+}
+
+#[test]
+fn wide_turn_competes_with_lazy_spills() {
+    // Hold all products until the first is out of DUP reach.
+    let n = 26;
+    let mut text = String::from("B\nWV 0\n");
+    for i in 0..n {
+        text += &format!("U {:x}\nwmul 0 {}\n", i + 2, 2*i + 1);
+    }
+    let mut sum = 2;
+    for i in (2..=n).rev() {
+        text += &format!("wadd {sum} {}\n", 2*i);
+        sum = 3*n - i + 1;
+    }
+    text += &format!("N {sum}\nW 0\nU 2\nWL 0 1 0 0\nO 2\n");
+    let (low, words) = lowered_with_stops(&text, true);
+    let opt = Options { hot: true, turns: 2, beam: 3, max_moves: 3, shapes: false, ..Options::default() };
+    let build = |places| {
+        let trial = Options { places, deep_operands: places > 0, bounded_joins: places > 0, ..opt };
+        emit_structured(&low, &words.places, &trial, 0).unwrap()
+    };
+    let auto = build(0);
+    let lazy = build(32);
+    assert!(auto.notes.iter().any(|note| note.contains("local memory after")));
+    assert!(lazy.prefer(&build(15), &opt) && lazy.prefer(&build(16), &opt));
+    assert_eq!(auto.linked(), lazy.linked());
+    let out = evmrun::World::new(&auto.linked()).call(&U256::ONE.to_be_bytes::<32>());
+    assert_eq!(out.output, U256::from(377 * 377).to_be_bytes::<32>());
 }

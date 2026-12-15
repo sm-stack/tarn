@@ -71,6 +71,82 @@ fn optimizer_jobs_must_be_positive_and_unique() {
 
 #[test]
 #[ignore = "requires Lake"]
+fn precompiles_run_only_in_the_selected_method() {
+    let _guard = LAKE.lock().unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    fs::create_dir(dir.join("src")).unwrap();
+    fs::write(
+        dir.join("src/Main.lean"),
+        r#"import Adder.Prelude
+import Adder.Precompiles
+open Adder.Surface
+
+@[external]
+def power [CallCtx] (x y m : U256) : May G1 :=
+  modexpBytes #[32, 32, 32, x, y, m] 192
+
+@[external]
+def pairCheck [CallCtx] (x : U256) : May Bool :=
+  bls12PairingWords #[x, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+
+@[external]
+def digest [CallCtx] (x n : U256) : May Bytes32 :=
+  sha256Bytes #[x] n.val
+"#,
+    )
+    .unwrap();
+    let root = std::env::current_dir().unwrap();
+    fs::write(
+        dir.join("Adder.toml"),
+        format!(
+            r#"name = "methods"
+adder_path = "{}"
+
+[[test]]
+name = "sha abc"
+selector = "0x2d17d96c"
+args = ["0x6162630000000000000000000000000000000000000000000000000000000000", 3]
+returns = ["0xba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"]
+
+[[test]]
+name = "modexp"
+selector = "0x38caf90b"
+args = [2, 5, 7]
+returns = [4, 0]
+
+[[test]]
+name = "infinity"
+selector = "0xb8f86574"
+args = [0]
+returns = [1]
+"#,
+            root.display()
+        ),
+    )
+    .unwrap();
+    adder(dir, &["build", "-j", "1", "--opt-jobs", "2"], true);
+    adder(dir, &["test"], true);
+    adder(dir, &["verify", "-j", "1", "--opt-jobs", "2"], true);
+
+    // "abc" is an invalid pairing coordinate. A speculative call can
+    // consume nearly all forwarded gas even if digest still returns.
+    let mut data = evmrun::from_hex("2d17d96c616263");
+    data.resize(68, 0);
+    data[67] = 3;
+    for mode in ["test", "out"] {
+        let hex = fs::read_to_string(dir.join(format!(".adder/{mode}/methods.hex"))).unwrap();
+        let world = evmrun::World::new(&evmrun::from_hex(hex.trim()));
+        let (out, trace) = world.profile(&data);
+        assert_eq!(out.error, None);
+        assert_eq!(out.output, Sha256::digest(b"abc").to_vec());
+        assert_eq!(trace.ops["STATICCALL"].1, 1, "{mode}");
+        assert!(out.gas < 3000, "{mode} digest cost {} gas", out.gas);
+    }
+}
+
+#[test]
+#[ignore = "requires Lake"]
 fn optimizer_jobs_preserve_release_sha256() {
     let _guard = LAKE.lock().unwrap();
     let root = std::env::current_dir().unwrap();

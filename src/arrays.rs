@@ -997,10 +997,23 @@ pub(crate) fn flatten_with(graph: &FGraph, bodies: &[Body], requires: &[Requirem
     let readers = array_readers(graph);
     // A byte-prefix call writes its result at the cursor. Fence the next
     // reservation until that scratch is dead, even in a leaf contract.
-    let prefix_before_alloc = graph.nodes.iter().rposition(|n| matches!(n, FNode::ANew(..)))
-        .is_some_and(|last| graph.nodes[..last].iter().any(|n| matches!(n,
-            FNode::Pre(_, _, crate::graph::CallInput::BytePrefix, ..))));
-    let dynamic = prefix_before_alloc || graph.nodes.iter().any(|node| matches!(*node, FNode::AIte(c, x, y) if materializes(graph, &readers, None, c, x, y)))
+    let last_alloc = graph.nodes.iter().rposition(|n| matches!(n, FNode::ANew(..))).unwrap_or(0);
+    let before_alloc = &graph.nodes[..last_alloc];
+    let prefix_before_alloc = before_alloc.iter().any(|n| matches!(n,
+        FNode::Pre(_, _, crate::graph::CallInput::BytePrefix, ..)));
+    // In a leaf dispatcher a cursor fence between methods would force
+    // the preceding call on every path. Fixed zeroed buffers can all be
+    // reserved up front, leaving a common scratch beyond every input.
+    let dispatch_buffers = graph.loops.is_empty() && !requires.is_empty()
+        && requires.iter().all(|&(r, ..)| matches!(graph.nodes[r as usize], FNode::Ite(..)))
+        && before_alloc.iter().any(|n| matches!(n, FNode::Pre(..)))
+        && graph.nodes.iter().all(|op| match *op {
+            FNode::ANew(n, v) => matches!(graph.nodes[n as usize], FNode::Num(_))
+                && graph.nodes[v as usize] == FNode::Num(U256::ZERO),
+            FNode::AIte(..) | FNode::ALit(..) | FNode::HashData(..) | FNode::HashArr(..) => false,
+            _ => true,
+        });
+    let dynamic = dispatch_buffers || prefix_before_alloc || graph.nodes.iter().any(|node| matches!(*node, FNode::AIte(c, x, y) if materializes(graph, &readers, None, c, x, y)))
         || graph.loops.iter().any(|l| uses[l.body as usize].heap)
         || graph.nodes.iter().any(|node| matches!(*node, FNode::ANew(_, v) if graph.nodes[v as usize] != FNode::Num(U256::ZERO)));
     let remote: std::collections::BTreeSet<_> = std::iter::once(graph).chain(bodies.iter().map(|b| &b.graph))
@@ -1098,7 +1111,20 @@ pub(crate) fn flatten_with(graph: &FGraph, bodies: &[Body], requires: &[Requirem
         let mut next_base = None;
         let mut call_bases = HashMap::new();
         let (mut last, mut now): (Option<u32>, HashMap<u32, u32>) = (None, HashMap::new());
-        for (id, node) in g.nodes.iter().enumerate() {
+        // Literal lengths and zeros have no dependencies. Reserve the
+        // buffers in source order before filling any of them.
+        let buffers_first = unit == 0 && dispatch_buffers;
+        let order = buffers_first.then(|| {
+            let mut order: Vec<_> = (0..n).collect();
+            order.sort_by_key(|&id| match g.nodes[id] {
+                FNode::Num(_) => 0,
+                FNode::ANew(..) => 1,
+                _ => 2,
+            });
+            order
+        });
+        for id in (0..n).map(|i| order.as_ref().map_or(i, |ids| ids[i])) {
+            let node = &g.nodes[id];
             // Node numbers change during sharing. Include the access's
             // ordinal within its body for diagnostics in the project driver.
             let location = |op: &str, why: &str| {
@@ -1527,7 +1553,7 @@ pub(crate) fn flatten_with(graph: &FGraph, bodies: &[Body], requires: &[Requirem
                 }
             };
             u.to[id] = at;
-            if heap && matches!(node, FNode::HashData(..) | FNode::Pre(..) | FNode::HashArr(_, _, _, 1..=31)) {
+            if heap && !buffers_first && matches!(node, FNode::HashData(..) | FNode::Pre(..) | FNode::HashArr(_, _, _, 1..=31)) {
                 scratch = Some(u.word(FNode::After(scratch.unwrap(), at)));
             }
             if let Some(root) = u.root[id].filter(|_| body.is_none() && !u.gone[id]) {

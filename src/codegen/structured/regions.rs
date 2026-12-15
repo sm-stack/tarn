@@ -615,6 +615,29 @@ pub(super) fn shared_pairs(low: &Lowered, all: &[bool], groups: &[Vec<usize>]) -
     pairs
 }
 
+// A precompile consumes its input and loads all results in one operation.
+// Its scratch may be reused by another such call at the same cursor. For
+// array inputs, a store is independent only on a different allocation.
+fn pre_crosses(low: &Lowered, id: usize, other: usize) -> bool {
+    use crate::graph::CallInput;
+    let LOp::Pre(_, _, kind, args, slot) = low.ops[id] else { unreachable!() };
+    let root = |mut base: u32| {
+        while let LOp::MStore(_, _, parent) = low.ops[base as usize] { base = parent; }
+        matches!(low.ops[base as usize], LOp::Reserve(..) | LOp::Base(_)).then_some(base)
+    };
+    match low.ops[other] {
+        LOp::Pre(_, _, _, _, next) => slot == next,
+        LOp::MLoad(_) | LOp::HashMem(..) => true,
+        LOp::MStore(_, _, base) => match kind {
+            CallInput::Memory | CallInput::BytePrefix =>
+                matches!((root(args.words()[0]), root(base)), (Some(a), Some(b)) if a != b),
+            CallInput::Words | CallInput::Calldata => true,
+        },
+        LOp::LoopOut(..) | LOp::Hash(..) | LOp::HashOf(_) | LOp::HashAt(_) | LOp::HashPair(..) => false,
+        ref op => !on_array(op),
+    }
+}
+
 /// The regions once each call is where it can be made. A call is one
 /// operation that leaves every result, made where the first of them is.
 /// Where another result lies on a side that place is not on the way to,
@@ -623,6 +646,7 @@ pub(super) fn shared_pairs(low: &Lowered, all: &[bool], groups: &[Vec<usize>]) -
 /// whichever side is then taken, and what it reads with it. A loop is
 /// outside every side.
 pub(super) fn settled(low: &Lowered, all: &[bool], mut region: Vec<usize>, arms: &HashMap<usize, (usize, usize)>, outside: bool, sink: bool) -> Vec<usize> {
+    if arms.is_empty() { return region; }
     let n = low.ops.len();
     let owner: HashMap<usize, usize> = arms.iter().flat_map(|(&ite, &(taken, other))| [(taken, ite), (other, ite)]).collect();
     let up = |from: usize, region: &[usize]| -> Vec<usize> {
@@ -637,6 +661,28 @@ pub(super) fn settled(low: &Lowered, all: &[bool], mut region: Vec<usize>, arms:
         up(a, region).into_iter().find(|r| above.contains(r)).expect("region 0 holds every other")
     };
     let mut moved = false;
+    // Builder emits one STATICCALL at the first projection. Its status
+    // and every returned lane must dominate their users together.
+    let call = |id: usize| match low.ops[id] {
+        LOp::Pre(addr, _, kind, args, slot) => Some((addr, kind, args, slot)),
+        _ => None,
+    };
+    let mut calls = HashMap::new();
+    for id in 0..n {
+        if let Some(key) = call(id) {
+            calls.entry(key).or_insert_with(Vec::new).push(id);
+        }
+    }
+    let place_calls = |region: &mut [usize]| {
+        let mut changed = false;
+        for lanes in calls.values() {
+            let home = lanes.iter().filter(|&&i| all[i]).map(|&i| region[i])
+                .reduce(|a, b| within(a, b, region)).unwrap_or(0);
+            for &i in lanes { changed |= std::mem::replace(&mut region[i], home) != home; }
+        }
+        changed
+    };
+    moved |= place_calls(&mut region);
     // What reads or writes an array's memory runs where the source has
     // it, on every way: a side would run it later, past a store. But an
     // entry read or written with no test of its index is an entry only
@@ -651,12 +697,19 @@ pub(super) fn settled(low: &Lowered, all: &[bool], mut region: Vec<usize>, arms:
     // exclusive side only across other reads. Calls and loop projections
     // are barriers even if their result is dead.
     let hash = |id: usize| sink && matches!(low.ops[id], LOp::HashMem(..));
-    let mut stays: Vec<bool> = (0..n).map(|id| all[id] && (free(id) || hash(id)) && region[id] != 0).collect();
+    let mut stays: Vec<bool> = (0..n).map(|id| {
+        all[id] && region[id] != 0 && (free(id) || hash(id) || call(id).is_some())
+    }).collect();
     loop {
         let now: Vec<usize> = (0..n).map(|id| if on_array(&low.ops[id]) && !stays[id] { 0 } else { region[id] }).collect();
         let passes = |id: usize| {
             up(now[id], &now).into_iter().filter(|&side| side != 0).any(|side| {
                 let branch = owner[&side];
+                if let Some(key) = call(id) {
+                    // Even an unused first projection emits the call.
+                    let first = calls[&key][0];
+                    return (first + 1..branch).any(|y| !pre_crosses(low, first, y));
+                }
                 if hash(id) {
                     return (id + 1..branch).any(|y| {
                         let op = &low.ops[y];
@@ -694,6 +747,7 @@ pub(super) fn settled(low: &Lowered, all: &[bool], mut region: Vec<usize>, arms:
             moved = true;
         }
     }
+    moved |= place_calls(&mut region);
     while moved {
         moved = false;
         for id in (0..n).rev().filter(|&id| all[id]) {
@@ -710,6 +764,7 @@ pub(super) fn settled(low: &Lowered, all: &[bool], mut region: Vec<usize>, arms:
                 }
             }
         }
+        moved |= place_calls(&mut region);
     }
     region
 }

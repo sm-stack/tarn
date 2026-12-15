@@ -327,11 +327,19 @@ fn emit_unit_as(low: &Lowered, places: &Places, opt: &Options, base: usize, func
     if let Some(&out) = low.outputs.first() {
         if let LOp::Ite(test, ..) = low.ops[out as usize] {
             let same = |&id: &u32| matches!(low.ops[id as usize], LOp::Ite(c, ..) if c == test);
-            if low.requires.len() > 1 && low.outputs.iter().all(same)
-                && low.requires.iter().all(|(id, _, args)| args.is_empty() && same(id)) {
+            if low.requires.len() > 1 && low.requires.iter().all(|(id, _, args)| args.is_empty() && same(id)) {
                 let grouped = Variant { together: true, ..Variant::default() };
-                if let Ok(built) = emit_shaped(low, places, opt, base, function, functions, memory, grouped) {
-                    return Ok(built);
+                // Dynamic ABI returns include constant padding. Keep the
+                // guarded status and return lanes on the same fork even
+                // when that fork needs the bounded stack retry.
+                if low.outputs.iter().all(|&id| same(&id) || matches!(low.ops[id as usize], LOp::Num(_) | LOp::Const(_)))
+                    && low.ops.iter().any(|op| matches!(op, LOp::Pre(..))) {
+                    return emit_shaped(low, places, opt, base, function, functions, memory, grouped);
+                }
+                if low.outputs.iter().all(same) {
+                    if let Ok(built) = emit_shaped(low, places, opt, base, function, functions, memory, grouped) {
+                        return Ok(built);
+                    }
                 }
             }
         }

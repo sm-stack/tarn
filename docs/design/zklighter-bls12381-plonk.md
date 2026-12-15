@@ -107,8 +107,8 @@ View helpers also passed a combined single-entry revm test and
 `adder verify`. Exposing all six as separate ABI methods in one
 experimental contract ran out of gas on seven vectors. Its plan executed
 precompiles before selecting their results, so unrelated calldata could
-reach expensive calls. This limitation remains in the multi-method
-layout. The benchmark has one entry. The 19 existing p2 projects passed
+reach expensive calls. The [pre-Wave-5b fix](evmopt-xray-mldsa-zklighter.md#selector-local-precompiles)
+subsequently verified this dispatcher. The benchmark has one entry. The 19 existing p2 projects passed
 `adder test` and optimized builds, and p2 Forge passed 22/22.
 
 ## What the proof covers
