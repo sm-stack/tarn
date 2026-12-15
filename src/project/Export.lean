@@ -14,13 +14,20 @@ set_option adder.inlineFrames @PLAN@
 
 open Lean Elab Command Adder.Read Adder.Prelude in
 run_cmd do
-  for frame in (@FRAMES@ : List String) do
+  let policy := json% @FRAMES@
+  let .ok names := (fromJson? policy : Except String (Option (List String)))
+    | throwError "invalid frame selection"
+  for frame in names.getD [] do
     let n := frame.toName
     let some (.defnInfo _) := (← getEnv).find? n
       | throwError "build.frames: unknown definition {n}"
     unless plainFn.hasTag (← getEnv) n do
       elabCommand (← `(attribute [plain_fn] $(mkIdent (`_root_ ++ n))))
   let f ← exportContract `@ENTRY@
+  if names.isNone then
+    -- Resolve only on demand so explicit lists still work with older libraries.
+    let discover := mkIdent `Adder.Read.discoverFrames
+    elabCommand (← `(run_cmd ($discover:ident $(quote f))))
   if (← get).messages.hasErrors then return
   Adder.Project.writeSpans f @OFFSET@ "@MODULE@.source"
   unless ← @PREPARE@ do

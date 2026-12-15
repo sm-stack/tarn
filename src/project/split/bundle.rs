@@ -150,13 +150,30 @@ impl Bundle {
         })?;
         Ok((out, trace))
     }
+    pub(super) fn measure(&self, case: &Case) -> Result<u64> {
+        let (mut world, data) = case.input(&self.main.code, None)?;
+        self.install(&mut world)?;
+        let out = world.call(&data);
+        case.expect(&out).map_err(|e| format!("{}: {e}", case.name))?;
+        Ok(out.gas)
+    }
+
     pub fn profile_deployment(&self) -> Result<()> {
         self.table();
         for warning in &self.warnings {
             println!("  warning: {warning}");
         }
+        let (deploy, _) = self.deployment_gas()?;
+        println!("  CREATE2 deployment execution gas {deploy}");
+        Ok(())
+    }
+
+    // One transaction per CREATE2 through the deterministic proxy. The
+    // proxy calldata includes the zero salt and Main's dependency pins.
+    pub(super) fn deployment_gas(&self) -> Result<(u64, u64)> {
         let mut world = evmrun::World::new(&[]);
         let mut deploy = 0;
+        let mut intrinsic = 0;
         let pins = dependencies(&self.satellites);
         for (i, m) in self.satellites.iter().rev().chain([&self.main]).enumerate() {
             let init = deploy::creation(&m.code, if i == pins.len() { &pins } else { &[] })?;
@@ -165,9 +182,10 @@ impl Bundle {
                 return Err("CREATE2 runtime mismatch".into());
             }
             deploy += made.gas;
+            intrinsic += 21_000 + 32 * 4
+                + init.iter().map(|&b| if b == 0 { 4 } else { 16 }).sum::<u64>();
         }
-        println!("  CREATE2 deployment execution gas {deploy}");
-        Ok(())
+        Ok((deploy, deploy + intrinsic))
     }
     // A PC is meaningful only in the contract executing it. Attribute the
     // dispatch prefix, Main's stubs and each shared frame separately.

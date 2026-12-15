@@ -159,7 +159,8 @@ impl Graph {
         let budgets = std::iter::once((first, peak / 8, 192))
             .chain([(first + 1, peak / 8, 192), (first + 1, peak / 16, 384)])
             .chain((first + 2..=first + choices.len() + 2).map(|k| (k, 0, usize::MAX)));
-        for (k, threshold, per_caller) in budgets.take_while(|b| b.0 <= settings.contracts()) {
+        let contracts = settings.max_contracts.unwrap_or(self.contracts);
+        for (k, threshold, per_caller) in budgets.take_while(|b| b.0 <= contracts) {
             let mut room: Vec<_> = bins.iter().map(|m| limit.saturating_sub(m.bytes)).collect();
             let mut spare = (k - first) * limit;
             let mut selected = vec![];
@@ -188,7 +189,7 @@ impl Graph {
         // Keep the compact prefixes intact. In a separate measured trial,
         // debit a new bin for cold Main frames and credit only their net
         // space after a stub. The linker re-solves the DAG after expansion.
-        if measured && first < settings.contracts() {
+        if measured && first < contracts {
             let mut credit = 0;
             let mut spare = limit;
             for (i, f) in self.nodes.iter().enumerate().skip(1) {
@@ -223,8 +224,8 @@ impl Graph {
     }
 }
 
-// The backend stores three hot IDs in Options. Compete disjoint batches
-// rather than silently dropping later IDs at argument parsing time.
+// The backend stores three loop-body IDs separately from hot frames.
+// Compete disjoint batches so argument parsing keeps every ID.
 #[derive(Clone, Debug)]
 pub(in crate::project) struct Batch {
     pub bodies: Vec<usize>,

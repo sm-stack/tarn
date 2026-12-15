@@ -3,9 +3,14 @@ use super::*;
 pub(super) const MAX_VISITS: usize = 200_000;
 pub(super) const TOP: usize = 3;
 
+type Cuts = Vec<((u128, usize), Vec<usize>)>;
+
 #[derive(Default)]
 pub(super) struct Search {
-    pub(super) best: Vec<((u128, usize), Vec<usize>)>,
+    pub(super) best: Cuts,
+    // A single global shortlist can discard every compact placement
+    // before deployment is priced. Share the traversal across budgets.
+    counts: Option<BTreeMap<usize, Cuts>>,
     pub(super) visits: usize,
     pub(super) capped: bool,
 }
@@ -15,11 +20,40 @@ impl Search {
         if !g.feasible(&p) {
             return;
         }
-        let item = (g.score(&p), p);
-        if let Err(i) = self.best.binary_search(&item) {
-            if i < TOP {
-                self.best.insert(i, item);
-                self.best.truncate(TOP);
+        let score = g.score(&p);
+        let insert = |cuts: &mut Cuts, plan| {
+            let item = (score, plan);
+            if let Err(i) = cuts.binary_search(&item) {
+                if i < TOP {
+                    cuts.insert(i, item);
+                    cuts.truncate(TOP);
+                }
+            }
+        };
+        if let Some(counts) = &mut self.counts {
+            insert(counts.entry(score.1 + 1).or_default(), p.clone());
+        }
+        insert(&mut self.best, p);
+    }
+
+    pub(super) fn take(&mut self, count: usize) -> Cuts {
+        match &mut self.counts {
+            Some(counts) => counts.remove(&count).unwrap_or_default(),
+            None => std::mem::take(&mut self.best),
+        }
+    }
+
+    // Large DAG seeds favor packing. Give the next budget a chance
+    // to separate a dispatcher route even if every seed packed it.
+    pub(super) fn grow(&mut self, g: &Graph, p: &[usize], count: usize) {
+        for i in 1..p.len() {
+            if !g.nodes[i].local && !g.nodes[i].replicate {
+                let mut q = p.to_vec();
+                q[i] = count;
+                let q = normalize(q);
+                if q.contains(&count) {
+                    self.offer(g, q);
+                }
             }
         }
     }
@@ -69,7 +103,18 @@ impl Search {
         if sizes.iter().any(|&(b, w)| b > g.limit || w > g.cap) {
             return;
         }
-        if self.best.len() == TOP && (lower.gas, last) > self.best[TOP - 1].0 {
+        // A completion can only add bins. Prune only when the bound
+        // loses in every reachable shortlist, including the current one.
+        let dominated = |cuts: &Cuts| cuts.len() == TOP && (lower.gas, last) > cuts[TOP - 1].0;
+        let prune = match &self.counts {
+            Some(counts) => {
+                let remaining = groups.iter().max().unwrap() + 1 - at;
+                (last + 1..=g.contracts.min(last + 1 + remaining))
+                    .all(|n| counts.get(&n).is_some_and(dominated))
+            }
+            None => dominated(&self.best),
+        };
+        if prune {
             return;
         }
         if !groups.contains(&at) {
@@ -378,12 +423,19 @@ impl Graph {
     }
 
     pub(super) fn search(&self) -> Result<Search> {
+        self.search_counts(false)
+    }
+
+    pub(super) fn search_counts(&self, automatic: bool) -> Result<Search> {
         for f in &self.nodes {
             if f.bytes() > CODE_LIMIT || f.bytes() > self.limit || f.work > self.cap {
                 return Err(format!("atomic frame {} ({} B, proof weight {}) exceeds module budget ({} B, weight {}, EIP-170 {CODE_LIMIT} B)",f.name,f.bytes(),f.work,self.limit,self.cap).into());
             }
         }
-        let mut search = Search::default();
+        let mut search = Search {
+            counts: automatic.then(BTreeMap::new),
+            ..Search::default()
+        };
         let mut groups: Vec<_> = (0..self.nodes.len()).collect();
         for e in &self.edges {
             if self.nodes[e.to].local && !self.nodes[e.to].replicate {
@@ -407,8 +459,9 @@ impl Graph {
                 }
             }
         }
+        let mut refined = BTreeSet::new();
         for seed in 0..4 {
-            if let Some(p) = self.seed(seed, &order) {
+            if let Some(p) = self.seed(seed, &order).filter(|p| refined.insert(p.clone())) {
                 search.offer(self, self.refine(p.clone()));
                 search.offer(self, p);
             }
@@ -426,7 +479,7 @@ impl Graph {
             groups = merge(&groups, groups[e.from], groups[i]);
         }
         for hot_first in [false, true] {
-            if let Some(q) = self.dag_seed(groups.clone(), hot_first) {
+            if let Some(q) = self.dag_seed(groups.clone(), hot_first).filter(|p| refined.insert(p.clone())) {
                 search.offer(self, self.refine(q.clone()));
                 search.offer(self, q);
             }

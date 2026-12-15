@@ -3421,6 +3421,17 @@ def contract : View (List Nat) := do
     for name in ["Example.read", "Example.legacy", "Example.twice"] {
         assert!(frames.contains(name), "{frames}");
     }
+    // Discovery crosses the import, preserves the source annotation
+    // and leaves the tiny single-use arithmetic helper inline.
+    fs::write(dir.join("Adder.toml"), format!(
+        "name = 'views'\nadder_path = '{}'\n[build]\nframes = 'auto'\n",
+        env!("CARGO_MANIFEST_DIR")
+    )).unwrap();
+    adder(dir, &["build", "--fast"], true);
+    let frames = fs::read_to_string(dir.join(".adder/Export.frames")).unwrap();
+    assert!(frames.contains("Example.read"), "{frames}");
+    assert!(frames.contains("Example.legacy"), "{frames}");
+    assert!(!frames.contains("Example.twice"), "{frames}");
 }
 
 #[test]
@@ -3428,7 +3439,7 @@ def contract : View (List Nat) := do
 fn split_pgo_replays_and_pins_each_winner() {
     let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    for name in ["c10/bundle", "c10/multi", "c10/consumer", "c12b"] {
+    for name in ["c10/bundle", "c10/multi", "c10/consumer", "c12b", "c13b"] {
         let source = root.join("tests/fixtures").join(name);
         let temp = tempfile::tempdir().unwrap();
         let dir = temp.path();
@@ -3454,6 +3465,16 @@ fn split_pgo_replays_and_pins_each_winner() {
             fs::read(out.join("bundle.json")).unwrap()
         };
         let manifest = build("1");
+        if name == "c13b" {
+            let names = fs::read_to_string(dir.join(".adder/Export.frames")).unwrap();
+            assert_eq!(names.lines().collect::<Vec<_>>(), ["squareAt", "cubeAt"]);
+            project["build"]
+                .as_table_mut()
+                .unwrap()
+                .insert("frames".into(), "auto".into());
+            fs::write(dir.join("Adder.toml"), toml::to_string(&project).unwrap()).unwrap();
+            assert_eq!(manifest, build("2"));
+        }
         if name == "c12b" {
             assert_eq!(manifest, build("4"));
             let log = adder(dir, &["profile"], true);

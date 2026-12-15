@@ -30,19 +30,61 @@ enum Mode {
     Never,
 }
 
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Frames {
+    Names(Vec<String>),
+    Auto(Auto),
+}
+
+#[derive(Deserialize)]
+enum Auto {
+    #[serde(rename = "auto")]
+    Enabled,
+}
+
+// Keep omitted frames distinct from an explicit empty list. Projects
+// that never opted into splitting keep their original reader behavior.
+#[derive(Default, Deserialize)]
+pub(super) struct FramePolicy {
+    split: Option<Mode>,
+    frames: Option<Frames>,
+}
+
+impl FramePolicy {
+    fn names(&self) -> Option<&[String]> {
+        match &self.frames {
+            Some(Frames::Names(names)) => Some(names),
+            Some(Frames::Auto(_)) => None,
+            None if self.split == Some(Mode::Auto) => None,
+            None => Some(&[]),
+        }
+    }
+
+    pub(super) fn iter(&self) -> std::slice::Iter<'_, String> {
+        self.names().unwrap_or_default().iter()
+    }
+}
+
+// Export.lean receives either a list of checked names or JSON null
+// for discovery. Never splice unchecked manifest text into Lean.
+impl Serialize for FramePolicy {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+        self.names().serialize(serializer)
+    }
+}
+
 #[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Settings {
-    #[serde(default)]
-    split: Mode,
+    #[serde(flatten)]
+    pub(super) frames: FramePolicy,
     #[serde(default)]
     pub(super) refine: bool,
     #[serde(default)]
     pub(super) external_rom: bool,
     #[serde(default)]
     inline: Mode,
-    #[serde(default)]
-    pub(super) frames: Vec<String>,
     max_module_bytes: Option<usize>,
     max_proof_weight: Option<usize>,
     max_contracts: Option<usize>,
@@ -53,21 +95,21 @@ impl Settings {
         self.inline == Mode::Auto
     }
     pub fn can_split(&self) -> bool {
-        self.split == Mode::Auto && !self.external_rom
+        self.frames.split != Some(Mode::Never) && !self.external_rom
     }
     pub fn project_arrays(&self) -> bool {
-        self.can_split() && self.contracts() > 1
+        self.can_split() && self.contracts(0) > 1
             && (self.max_module_bytes.is_some() || self.max_proof_weight.is_some())
     }
-    fn contracts(&self) -> usize {
-        self.max_contracts.unwrap_or(8)
+    fn contracts(&self, runs: u64) -> usize {
+        self.max_contracts.unwrap_or(if runs >= 1_000 { 12 } else { 8 })
     }
     pub fn validate(&self) -> Result<()> {
         if self
             .max_module_bytes
             .is_some_and(|b| !(1..=CODE_LIMIT).contains(&b))
             || self.max_proof_weight == Some(0)
-            || self.contracts() == 0
+            || self.contracts(0) == 0
         {
             return Err(
                 "max_module_bytes must be 1..24576, max_contracts and max_proof_weight must be positive".into(),
@@ -76,7 +118,7 @@ impl Settings {
         Ok(())
     }
     pub fn exceeds(&self, path: &Path, code: &[u8]) -> Result<bool> {
-        if self.split == Mode::Never {
+        if self.frames.split == Some(Mode::Never) {
             return Ok(code.len() > CODE_LIMIT);
         }
         if code.len() > self.max_module_bytes.unwrap_or(CODE_LIMIT) {
@@ -101,7 +143,7 @@ impl Settings {
                 "external ROM requires a single main runtime within the build limits".into(),
             );
         }
-        if self.split == Mode::Never {
+        if self.frames.split == Some(Mode::Never) {
             return Err(format!(
                 "split = never: runtime {size} B exceeds EIP-170 ({CODE_LIMIT} B)"
             )
@@ -188,6 +230,7 @@ impl Edge {
     }
 }
 
+#[derive(Clone)]
 struct Graph {
     nodes: Vec<Frame>,
     edges: Vec<Edge>,
@@ -305,6 +348,7 @@ pub(super) struct Bundle {
 pub(super) struct Partition {
     pub bundle: Bundle,
     pub price: u128,
+    pub deploy: u64,
     pub plans: Vec<String>,
     pub joint: Option<String>,
     pub hot: Vec<usize>,
@@ -314,24 +358,23 @@ pub(super) struct Partition {
     pub hits: BTreeMap<String, u64>,
 }
 
-// Account for code deposit, each additional CREATE2 and Main's cold
-// EXTCODEHASH (plus 23 gas of pushes, comparison and branch). The same
-// tradeoff applies when comparing replication to sharing within a layout.
-fn rank(bundle: &Bundle, gas: u128, runs: u64, weight: u128) -> (u128, u128, usize, usize) {
-    let satellites = bundle.satellites.len();
-    let bytes = bundle.main.bytes + bundle.satellites.iter().map(|m| m.bytes).sum::<usize>();
-    let deploy = 200 * bytes as u128 + (32_000 + 2_623) * satellites as u128;
-    let total = gas
-        .saturating_mul(runs.into())
-        .saturating_add(deploy.saturating_mul(weight));
-    (total, gas, satellites, bytes)
+// Compare weighted totals without rounding the mean execution cost.
+// With no samples the graph estimate represents a single invocation.
+fn objective(deploy: u64, gas: u128, runs: u64, weight: u128) -> u128 {
+    gas.saturating_mul(runs.into())
+        .saturating_add(u128::from(deploy).saturating_mul(weight.max(1)))
 }
 
 impl Partition {
     pub fn beats(&self, other: &Self, runs: u64, weight: u128) -> bool {
-        self.price <= other.price
-            && rank(&self.bundle, self.price, runs, weight)
-                < rank(&other.bundle, other.price, runs, weight)
+        let rank = |p: &Self| {
+            (
+                objective(p.deploy, p.price, runs, weight),
+                p.price,
+                p.bundle.satellites.len(),
+            )
+        };
+        rank(self) < rank(other)
     }
 }
 
@@ -398,6 +441,41 @@ impl Graph {
         }
         Ok(gas)
     }
+
+    fn ranked(&self, gas: &[u64]) -> Vec<usize> {
+        let mut ranked: Vec<_> = (0..self.nodes.len()).filter(|&i| gas[i] > 0).collect();
+        ranked.sort_by_key(|&i| std::cmp::Reverse(gas[i]));
+        ranked
+    }
+
+    fn hot_frames(&self, ranked: &[usize]) -> Vec<usize> {
+        ranked
+            .iter()
+            .take(adder::codegen::Options::default().hot_frames.len())
+            .map(|&i| if i == 0 { usize::MAX } else { self.nodes[i].id })
+            .collect()
+    }
+}
+
+// A cold layout may be too large to profile under a tight cap. Only
+// return scheduling hints from this temporary in-memory pilot. Every
+// candidate still goes through partition() with the manifest's cap.
+pub(super) fn pilot_hot(path: &Path, code: &[u8], p: &Project, runs: u64) -> Result<Vec<usize>> {
+    let cases = p.workload("Export")?;
+    if cases.is_empty() || p.build.contracts(runs) >= 12 {
+        return Ok(vec![]);
+    }
+    let graph = crate::read_graph("Export.graph");
+    let names = fs::read_to_string("Export.frames")?;
+    let mut g = frames(path, code, &names, &p.build, &graph, runs)?;
+    g.contracts = 12;
+    for (_, plan) in g.search()?.best {
+        let bundle = g.link(code, &plan)?;
+        if let Ok(gas) = g.profile(&bundle, &cases) {
+            return Ok(g.hot_frames(&g.ranked(&gas)));
+        }
+    }
+    Ok(vec![])
 }
 
 pub(super) fn partition(
@@ -412,7 +490,8 @@ pub(super) fn partition(
     let workload = p.workload(module)?;
     let graph = crate::read_graph(&format!("{module}.graph"));
     let names = fs::read_to_string(format!("{module}.frames"))?;
-    let mut g = frames(path, code, &names, &p.build, &graph)?;
+    let mut g = frames(path, code, &names, &p.build, &graph, runs)?;
+    let automatic = p.build.max_contracts.is_none();
     // Carry call rates across exports by source pair. Expanded graphs
     // renumber objects and change PCs. A blind pilot can exhaust Osaka's
     // gas cap on a hot boundary before producing any useful samples.
@@ -429,9 +508,10 @@ pub(super) fn partition(
             }
         }
     }
-    let mut search = match g.search() {
+    let pilot_counts = automatic && workload.is_empty();
+    let mut search = match g.search_counts(pilot_counts) {
         Ok(s) => s,
-        Err(_) if g.replicate_leaves() => g.search()?,
+        Err(_) if g.replicate_leaves() => g.search_counts(pilot_counts)?,
         Err(e) => return Err(e),
     };
     if !workload.is_empty() {
@@ -498,7 +578,7 @@ pub(super) fn partition(
             g.nodes[i].array_words = n;
         }
         let initial = search;
-        search = g.search().unwrap_or_default();
+        search = g.search_counts(automatic).unwrap_or_default();
         for (_, plan) in initial.best {
             search.offer(&g, plan);
         }
@@ -521,79 +601,96 @@ pub(super) fn partition(
     }
     let mut winner = None;
     let weight = workload.iter().map(|case| u128::from(case.weight())).sum();
-    // A more expensive cut can run out of forwarded gas even when the
-    // pilot passed. Score only cuts that satisfy every manifest case.
-    for replicate in [false, true] {
-        if replicate {
-            if workload.is_empty() || !g.replicate_leaves() {
-                break;
+    // Try sharing and replication at the same budget before deciding
+    // whether the next contract recovered its deployment cost.
+    let mut variants = vec![(g, search)];
+    if !workload.is_empty() {
+        let mut replica = variants[0].0.clone();
+        if replica.replicate_leaves() {
+            if let Ok(cuts) = replica.search_counts(automatic) {
+                variants.push((replica, cuts));
             }
-            search = g.search().unwrap_or_default();
         }
-        'cuts: for ((estimate, _), plan) in std::mem::take(&mut search.best) {
-            // An improved layout may also fit as one module. A local
-            // placement has no satellite proof and is not a bundle.
-            if plan.iter().all(|&bin| bin == 0) {
-                continue;
-            }
-            let mut bundle = g.link(code, &plan)?;
-            // With no samples, price the remaining frame transitions as well
-            // as the cut. Otherwise every legal expansion would tie at zero.
-            let mut gas = if workload.is_empty() {
-                estimate
-                    + g.edges
-                        .iter()
-                        .map(|e| {
-                            let f = &g.nodes[e.to];
-                            u128::from(e.floor) * (24 + 3 * (f.inputs + f.outputs)) as u128
-                        })
-                        .sum::<u128>()
-            } else {
-                0
-            };
-            for case in &workload {
-                match bundle.run(case) {
-                    Ok((out, _)) => gas = gas.checked_add(case.cost(out.gas)).ok_or("weighted gas overflow")?,
-                    Err(e) => {
-                        eprintln!("  Cut estimate {estimate} rejected · {e}");
-                        continue 'cuts;
-                    }
+    }
+    let limit = variants[0].0.contracts.min(variants[0].0.nodes.len());
+    let budgets = if automatic { 2..=limit } else { limit..=limit };
+    for count in budgets {
+        let previous = winner.as_ref().map(|(rank, _)| *rank);
+        for (kind, (g, search)) in variants.iter_mut().enumerate() {
+            let replicate = kind != 0;
+            let cuts = search.take(count);
+            if automatic && count < limit && g.nodes.len() > 14 {
+                for (_, plan) in &cuts {
+                    search.grow(g, plan, count);
                 }
             }
-            if !workload.is_empty() {
-                println!(
-                    "  Cut estimate {estimate} · revm {gas} gas · {} contracts{}",
-                    1 + bundle.satellites.len(),
-                    if replicate { " · leaf replication" } else { "" }
-                );
-                for e in &g.edges {
-                    if e.calls == 0 && plan[e.from] != plan[e.to] && !g.nodes[e.to].replicate {
-                        bundle.warnings.push(format!(
-                            "unexecuted cut {} → {} (site {}, static floor {})",
-                            g.nodes[e.from].name, g.nodes[e.to].name, e.pc, e.floor
-                        ));
+            'cuts: for ((estimate, _), plan) in cuts {
+                if plan.iter().all(|&bin| bin == 0) {
+                    continue;
+                }
+                let mut bundle = g.link(code, &plan)?;
+                // With no samples, price the remaining frame transitions as well
+                // as the cut. Otherwise every legal expansion would tie at zero.
+                let mut gas = if workload.is_empty() {
+                    estimate
+                        + g.edges
+                            .iter()
+                            .map(|e| {
+                                let f = &g.nodes[e.to];
+                                u128::from(e.floor) * (24 + 3 * (f.inputs + f.outputs)) as u128
+                            })
+                            .sum::<u128>()
+                } else {
+                    0
+                };
+                for case in &workload {
+                    match bundle.measure(case) {
+                        Ok(used) => gas = gas.checked_add(case.cost(used)).ok_or("weighted gas overflow")?,
+                        Err(e) => {
+                            eprintln!("  Cut estimate {estimate} rejected · {e}");
+                            continue 'cuts;
+                        }
                     }
                 }
+                if !workload.is_empty() {
+                    println!(
+                        "  Cut estimate {estimate} · revm {gas} gas · {} contracts{}",
+                        1 + bundle.satellites.len(),
+                        if replicate { " · leaf replication" } else { "" }
+                    );
+                    for e in &g.edges {
+                        if e.calls == 0 && plan[e.from] != plan[e.to] && !g.nodes[e.to].replicate {
+                            bundle.warnings.push(format!(
+                                "unexecuted cut {} → {} (site {}, static floor {})",
+                                g.nodes[e.from].name, g.nodes[e.to].name, e.pc, e.floor
+                            ));
+                        }
+                    }
+                }
+                let (_, deploy) = bundle.deployment_gas()?;
+                let rank = (objective(deploy, gas, runs, weight), gas, bundle.satellites.len());
+                if winner.as_ref().is_none_or(|(best, _)| rank < *best) {
+                    winner = Some((rank, (bundle, deploy, kind)));
+                }
             }
-            let rank = rank(&bundle, gas, runs, weight);
-            if winner.as_ref().is_none_or(|(best, _)| rank < *best) {
-                winner = Some((rank, bundle));
-            }
-            if workload.is_empty() {
+        }
+        // Infeasible budgets before the first successful cut are not a plateau.
+        if let (Some((old, ..)), Some(((new, ..), _))) = (previous, &winner) {
+            if *new >= old {
                 break;
             }
         }
     }
-    let ((_, price, _, _), bundle) = winner.ok_or("no candidate partition")?;
+    let ((_, price, _), (bundle, deploy, kind)) = winner.ok_or("no candidate partition")?;
+    let (g, _) = variants.swap_remove(kind);
     let gas = g.profile(&bundle, &workload)?;
-    let mut ranked: Vec<_> = (0..g.nodes.len()).filter(|&i| gas[i] > 0).collect();
-    ranked.sort_by_key(|&i| std::cmp::Reverse(gas[i]));
+    let ranked = g.ranked(&gas);
+    let hot = g.hot_frames(&ranked);
     let expand = if path.with_extension("low").exists() && adder::simplify::eligible(&graph) {
         g.loop_batches(&graph, &bundle, &ranked)
     } else {
         vec![]
     };
-    let hot = ranked.into_iter().take(16).map(|i| if i == 0 { usize::MAX } else { g.nodes[i].id }).collect();
     let exclusive = g
         .nodes
         .iter()
@@ -620,6 +717,7 @@ pub(super) fn partition(
     Ok(Partition {
         bundle,
         price,
+        deploy,
         plans,
         joint,
         hot,

@@ -45,6 +45,7 @@ pub(super) fn frames(
     names: &str,
     settings: &Settings,
     graph: &adder::graph::Parsed,
+    runs: u64,
 ) -> Result<Graph> {
     let no_cut = || {
         format!("atomic entry or array-state component ({} B) has no eligible FN cut; EIP-170 limit {CODE_LIMIT} B",code.len())
@@ -298,7 +299,7 @@ pub(super) fn frames(
         edges,
         jumps,
         limit: settings.max_module_bytes.unwrap_or(CODE_LIMIT),
-        contracts: settings.contracts(),
+        contracts: settings.contracts(runs),
         cap: settings.max_proof_weight.unwrap_or(usize::MAX),
     })
 }
