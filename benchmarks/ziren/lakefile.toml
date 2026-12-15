@@ -1,0 +1,21 @@
+# Standalone native replay of the unmodified Surface source.
+name = "ziren"
+defaultTargets = ["replay"]
+
+[[require]]
+name = "adder"
+path = "../../formal"
+
+[[lean_lib]]
+name = "Verifier"
+srcDir = "src"
+roots = ["Air", "Chips", "Constants", "Draw", "Extension", "Initial", "Jagged", "Lanes",
+  "Main", "Monomials", "Params", "Paths", "Poseidon", "Powers", "Quartic", "Reduction",
+  "Rounds", "Selectors", "Sponge", "Transcript", "Whir", "Wire"]
+
+[[lean_lib]]
+name = "Parity"
+
+[[lean_exe]]
+name = "replay"
+root = "Replay"

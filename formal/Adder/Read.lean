@@ -174,8 +174,13 @@ def isOperation (name : Name) : Bool :=
     function of the kernel, read once and called, and does not write it out
     where it is called. Nothing else changes: what the kernel's theorem
     says is the function that calls it, as written. -/
-initialize plainFn : TagAttribute ←
-  registerTagAttribute `plain_fn "a function the reader keeps as a function of the kernel"
+initialize plainFnLabels : LabelExtension ←
+  registerLabelAttr `plain_fn "a function the reader keeps as a function of the kernel"
+
+-- Project manifests can name helpers in imported modules. A TagAttribute
+-- only accepts declarations from the module currently being elaborated.
+def plainFn.hasTag (env : Environment) (name : Name) : Bool :=
+  (plainFnLabels.getState env).contains name
 
 /-- Project exports select one kernel. Allow the same verified loop
     grouping as `plain_kernel f unrolled 4` for a scalar entry. -/
@@ -4494,7 +4499,7 @@ def declareArr (name : Name) (say : Option (Name × Name) := none) (as : Option 
         let index := quote i
         let sym := part (Name.mkSimple s!"frame{i}")
         let lemma := part (Name.mkSimple s!"frameEq{i}")
-        elabCommand (← `(def $sym ($cd : Adder.Call) : Adder.AFns := Adder.Read.frame $impl $index $v))
+        elabCommand (← `(noncomputable def $sym ($cd : Adder.Call) : Adder.AFns := Adder.Read.frame $impl $index $v))
         let arity := Syntax.mkNumLit (toString pk.size)
         elabCommand (← `(theorem $lemma ($cd : Adder.Call) : $sym $cd = $actual := by
           exact (Adder.Read.frame_eq $impl $index $v (by frame_refl $arity)).trans $eqImpl))
@@ -4910,11 +4915,13 @@ def lowerEntry (source : Name) : CommandElabM (Option Name) := do
         changed := true
   unless inline.contains source do return none
   -- Specialize implicit contexts to the single runtime call before frame
-  -- discovery. Prove each replacement once, in dependency order.
+  -- discovery. Pure frames using Surface operators also need their own
+  -- proof, or normalization inlines them into every caller.
+  -- Prove each replacement once, in dependency order.
   let mut links : Array Name := #[]
   let mut pending := all.filter fun n => plainFn.hasTag env n &&
     (env.find? n).any fun info => isView info.type || (info.type.isForall &&
-      (info.type.bindingDomain!.isConstOf ``CallCtx || (info.type.bindingDomain!.isConstOf ``Call && inline.contains n)))
+      (info.type.bindingDomain!.isConstOf ``CallCtx || inline.contains n))
   if !pending.isEmpty then
     links := #[``selectNonzero]
   let mut reachedNames : NameMap (Array Name) := {}

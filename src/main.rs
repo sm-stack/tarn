@@ -299,21 +299,7 @@ impl Kernel {
         let (share, fold) = (share || arrays, fold && !arrays);
         let local_words = share && hot && !arrays;
         let copy_with = |share: bool, fold: AtOnce, split_reads: bool| {
-            let build = |roots: &[u32]| Shared::with_options(&source.graph, roots, &source.bodies, &source.requires, share, fold, adder::arrays::Options { stops, simplify, satellites, specialize, split_reads, hot: hot && (share || local_words), word_bounds, stride_bounds, forward });
-            // A discarded projection is still observable through failure.
-            // Mark it live *before* ordering: ordered() maps even dead nodes,
-            // but places them after all live nodes (including later loops).
-            let mut roots = source.outputs.clone();
-            for &(_, id, _) in &source.ran {
-                if id as usize >= source.graph.nodes.len() {
-                    return Err("failure requirement has no node".to_string());
-                }
-                roots.push(id);
-            }
-            let mut shared = build(&roots)?;
-            shared.outputs.truncate(source.outputs.len());
-            if let Some(low) = &mut shared.low { low.outputs.truncate(source.outputs.len()); }
-            Ok::<_, String>(shared)
+            Shared::with_required(&source.graph, &source.outputs, &source.bodies, &source.requires, share, fold, adder::arrays::Options { stops, simplify, satellites, specialize, split_reads, hot: hot && (share || local_words), word_bounds, stride_bounds, forward }, &source.ran)
         };
         let copy = |share, fold| copy_with(share, fold, false);
         let mut copies = vec![Copy { how: if share { "shared" } else { "as written" }, share, at_once: false, hinted: false, shared: copy(share, AtOnce::Nowhere)? }];

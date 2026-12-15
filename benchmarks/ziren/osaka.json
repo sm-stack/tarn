@@ -1,0 +1,799 @@
+{
+  "node": "anvil/v1.7.1",
+  "hardfork": "Osaka",
+  "contracts": {
+    "sat_0": {
+      "address": "0x0c01dc72d770da07dbbd29bee86e1ef47c9b36f5",
+      "size": 23866,
+      "deploy": 5179086,
+      "sha256": "0a8fca039a3a8ce79c85f9e170c7123cb3dbeb67dfc468b602f634949692081d"
+    },
+    "ziren": {
+      "address": "0x8fab2d51c9f496ee12e50c0fa2c90068b0d0c31f",
+      "size": 23543,
+      "deploy": 5140682,
+      "sha256": "7534873380445ea6caa7de61fa24aa62278096b60fdb61468e9b615b5687231e"
+    },
+    "ZeroRuns": {
+      "address": "0x9fe46736679d2d9a65f0992f2272de9f3c7fa6e0",
+      "size": 1072,
+      "deploy": 286861,
+      "sha256": "4d10f4384b9878c41288c8e6837c1cd8b6174b566fb60ec98b8055c44404448f"
+    }
+  },
+  "bundle_deploy": 10319768,
+  "raw": {
+    "abi": 206852,
+    "calldata": 3174224,
+    "execution": 12249773,
+    "categories": {
+      "Copies": 6711345,
+      "Compute": 4204393,
+      "Control": 817504,
+      "Hash": 219720,
+      "Memory": 293411,
+      "Calls": 3400
+    },
+    "opcodes": {
+      "PUSH1": {
+        "count": 422326,
+        "gas": 1266978
+      },
+      "SWAP1": {
+        "count": 259997,
+        "gas": 779991
+      },
+      "ADD": {
+        "count": 251288,
+        "gas": 753864
+      },
+      "MUL": {
+        "count": 122102,
+        "gas": 610510
+      },
+      "AND": {
+        "count": 202656,
+        "gas": 607968
+      },
+      "PUSH2": {
+        "count": 169002,
+        "gas": 507006
+      },
+      "SHR": {
+        "count": 158654,
+        "gas": 475962
+      },
+      "JUMP": {
+        "count": 58333,
+        "gas": 466664
+      },
+      "SHL": {
+        "count": 148684,
+        "gas": 446052
+      },
+      "DUP1": {
+        "count": 146200,
+        "gas": 438600
+      },
+      "DUP2": {
+        "count": 138424,
+        "gas": 415272
+      },
+      "SWAP2": {
+        "count": 136721,
+        "gas": 410163
+      },
+      "MULMOD": {
+        "count": 42473,
+        "gas": 339784
+      },
+      "MOD": {
+        "count": 63981,
+        "gas": 319905
+      },
+      "PUSH4": {
+        "count": 85305,
+        "gas": 255915
+      },
+      "JUMPI": {
+        "count": 25436,
+        "gas": 254360
+      },
+      "SWAP3": {
+        "count": 74059,
+        "gas": 222177
+      },
+      "SUB": {
+        "count": 73756,
+        "gas": 221268
+      },
+      "KECCAK256": {
+        "count": 5004,
+        "gas": 219720
+      },
+      "DUP5": {
+        "count": 71979,
+        "gas": 215937
+      },
+      "DUP7": {
+        "count": 66055,
+        "gas": 198165
+      },
+      "OR": {
+        "count": 65274,
+        "gas": 195822
+      },
+      "DUP4": {
+        "count": 63501,
+        "gas": 190503
+      },
+      "SWAP4": {
+        "count": 59993,
+        "gas": 179979
+      },
+      "MLOAD": {
+        "count": 57505,
+        "gas": 172515
+      },
+      "SWAP6": {
+        "count": 46643,
+        "gas": 139929
+      },
+      "DUP3": {
+        "count": 45513,
+        "gas": 136539
+      },
+      "DUP6": {
+        "count": 42743,
+        "gas": 128229
+      },
+      "LT": {
+        "count": 41246,
+        "gas": 123738
+      },
+      "MSTORE": {
+        "count": 40275,
+        "gas": 120896
+      },
+      "CODECOPY": {
+        "count": 8047,
+        "gas": 108362
+      },
+      "POP": {
+        "count": 52647,
+        "gas": 105294
+      },
+      "JUMPDEST": {
+        "count": 96480,
+        "gas": 96480
+      },
+      "SWAP5": {
+        "count": 30229,
+        "gas": 90687
+      },
+      "PUSH16": {
+        "count": 30009,
+        "gas": 90027
+      },
+      "PUSH32": {
+        "count": 29839,
+        "gas": 89517
+      },
+      "DUP9": {
+        "count": 28263,
+        "gas": 84789
+      },
+      "DUP8": {
+        "count": 26681,
+        "gas": 80043
+      },
+      "DUP10": {
+        "count": 23370,
+        "gas": 70110
+      },
+      "SWAP9": {
+        "count": 18621,
+        "gas": 55863
+      },
+      "PUSH15": {
+        "count": 16918,
+        "gas": 50754
+      },
+      "PUSH20": {
+        "count": 16661,
+        "gas": 49983
+      },
+      "PUSH8": {
+        "count": 15245,
+        "gas": 45735
+      },
+      "CALLDATALOAD": {
+        "count": 13482,
+        "gas": 40446
+      },
+      "DUP12": {
+        "count": 12128,
+        "gas": 36384
+      },
+      "XOR": {
+        "count": 11743,
+        "gas": 35229
+      },
+      "DUP11": {
+        "count": 9419,
+        "gas": 28257
+      },
+      "SWAP7": {
+        "count": 8851,
+        "gas": 26553
+      },
+      "CALLDATACOPY": {
+        "count": 270,
+        "gas": 26325
+      },
+      "MCOPY": {
+        "count": 3,
+        "gas": 23641
+      },
+      "DUP13": {
+        "count": 6637,
+        "gas": 19911
+      },
+      "PUSH12": {
+        "count": 6552,
+        "gas": 19656
+      },
+      "PUSH14": {
+        "count": 6551,
+        "gas": 19653
+      },
+      "PUSH0": {
+        "count": 9342,
+        "gas": 18684
+      },
+      "PUSH31": {
+        "count": 5780,
+        "gas": 17340
+      },
+      "SWAP10": {
+        "count": 4821,
+        "gas": 14463
+      },
+      "EQ": {
+        "count": 3822,
+        "gas": 11466
+      },
+      "DIV": {
+        "count": 2236,
+        "gas": 11180
+      },
+      "SWAP11": {
+        "count": 2862,
+        "gas": 8586
+      },
+      "SWAP8": {
+        "count": 2757,
+        "gas": 8271
+      },
+      "PUSH29": {
+        "count": 2625,
+        "gas": 7875
+      },
+      "ISZERO": {
+        "count": 2550,
+        "gas": 7650
+      },
+      "DUP14": {
+        "count": 2515,
+        "gas": 7545
+      },
+      "PUSH24": {
+        "count": 1947,
+        "gas": 5841
+      },
+      "SWAP12": {
+        "count": 1801,
+        "gas": 5403
+      },
+      "STATICCALL": {
+        "count": 9,
+        "gas": 3400
+      },
+      "SWAP13": {
+        "count": 1090,
+        "gas": 3270
+      },
+      "GT": {
+        "count": 887,
+        "gas": 2661
+      },
+      "PUSH3": {
+        "count": 882,
+        "gas": 2646
+      },
+      "PUSH30": {
+        "count": 532,
+        "gas": 1596
+      },
+      "PUSH25": {
+        "count": 360,
+        "gas": 1080
+      },
+      "NOT": {
+        "count": 210,
+        "gas": 630
+      },
+      "SWAP14": {
+        "count": 186,
+        "gas": 558
+      },
+      "DUP16": {
+        "count": 140,
+        "gas": 420
+      },
+      "DUP15": {
+        "count": 125,
+        "gas": 375
+      },
+      "CALLDATASIZE": {
+        "count": 128,
+        "gas": 256
+      },
+      "SWAP15": {
+        "count": 74,
+        "gas": 222
+      },
+      "SWAP16": {
+        "count": 65,
+        "gas": 195
+      },
+      "PUSH13": {
+        "count": 7,
+        "gas": 21
+      },
+      "PUSH28": {
+        "count": 5,
+        "gas": 15
+      },
+      "PUSH5": {
+        "count": 3,
+        "gas": 9
+      },
+      "PUSH6": {
+        "count": 1,
+        "gas": 3
+      },
+      "CALLVALUE": {
+        "count": 1,
+        "gas": 2
+      },
+      "RETURN": {
+        "count": 10,
+        "gas": 0
+      }
+    },
+    "transaction": 15444997,
+    "staticcalls": 9,
+    "satellite_calls_by_function": {
+      "6": 6,
+      "64": 1,
+      "85": 1,
+      "103": 1
+    },
+    "rejected": [
+      "noncanonical_field",
+      "selector",
+      "digest",
+      "header",
+      "mode",
+      "profile",
+      "last_root",
+      "public_output",
+      "fraction",
+      "gkr",
+      "opening",
+      "reduction",
+      "whir",
+      "path",
+      "last_path",
+      "truncated"
+    ],
+    "contract_count": 2,
+    "runtime_bytes": 47409,
+    "deploy": 10319768,
+    "reverts": 16
+  },
+  "zero": {
+    "abi": 181636,
+    "calldata": 2835220,
+    "execution": 12593363,
+    "categories": {
+      "Copies": 6951177,
+      "Compute": 4256448,
+      "Control": 862462,
+      "Hash": 219720,
+      "Memory": 297556,
+      "Calls": 6000
+    },
+    "opcodes": {
+      "PUSH1": {
+        "count": 427021,
+        "gas": 1281063
+      },
+      "SWAP1": {
+        "count": 261325,
+        "gas": 783975
+      },
+      "ADD": {
+        "count": 256754,
+        "gas": 770262
+      },
+      "AND": {
+        "count": 204645,
+        "gas": 613935
+      },
+      "MUL": {
+        "count": 122102,
+        "gas": 610510
+      },
+      "PUSH2": {
+        "count": 175716,
+        "gas": 527148
+      },
+      "SHR": {
+        "count": 160423,
+        "gas": 481269
+      },
+      "JUMP": {
+        "count": 59253,
+        "gas": 474024
+      },
+      "SHL": {
+        "count": 149573,
+        "gas": 448719
+      },
+      "DUP1": {
+        "count": 147094,
+        "gas": 441282
+      },
+      "DUP2": {
+        "count": 139538,
+        "gas": 418614
+      },
+      "SWAP2": {
+        "count": 138448,
+        "gas": 415344
+      },
+      "MULMOD": {
+        "count": 42473,
+        "gas": 339784
+      },
+      "MOD": {
+        "count": 63981,
+        "gas": 319905
+      },
+      "JUMPI": {
+        "count": 29030,
+        "gas": 290300
+      },
+      "PUSH4": {
+        "count": 85307,
+        "gas": 255921
+      },
+      "SWAP3": {
+        "count": 74948,
+        "gas": 224844
+      },
+      "SUB": {
+        "count": 74163,
+        "gas": 222489
+      },
+      "KECCAK256": {
+        "count": 5004,
+        "gas": 219720
+      },
+      "DUP5": {
+        "count": 71990,
+        "gas": 215970
+      },
+      "DUP7": {
+        "count": 67056,
+        "gas": 201168
+      },
+      "OR": {
+        "count": 65651,
+        "gas": 196953
+      },
+      "DUP4": {
+        "count": 63882,
+        "gas": 191646
+      },
+      "SWAP4": {
+        "count": 61766,
+        "gas": 185298
+      },
+      "MLOAD": {
+        "count": 58183,
+        "gas": 174549
+      },
+      "CALLDATACOPY": {
+        "count": 487,
+        "gas": 164973
+      },
+      "DUP3": {
+        "count": 50530,
+        "gas": 151590
+      },
+      "SWAP6": {
+        "count": 46644,
+        "gas": 139932
+      },
+      "DUP6": {
+        "count": 43789,
+        "gas": 131367
+      },
+      "LT": {
+        "count": 42808,
+        "gas": 128424
+      },
+      "MSTORE": {
+        "count": 40954,
+        "gas": 123004
+      },
+      "POP": {
+        "count": 54235,
+        "gas": 108470
+      },
+      "CODECOPY": {
+        "count": 8047,
+        "gas": 108362
+      },
+      "JUMPDEST": {
+        "count": 98138,
+        "gas": 98138
+      },
+      "SWAP5": {
+        "count": 30473,
+        "gas": 91419
+      },
+      "PUSH16": {
+        "count": 30009,
+        "gas": 90027
+      },
+      "PUSH32": {
+        "count": 29840,
+        "gas": 89520
+      },
+      "DUP9": {
+        "count": 29148,
+        "gas": 87444
+      },
+      "DUP8": {
+        "count": 26682,
+        "gas": 80046
+      },
+      "DUP10": {
+        "count": 24254,
+        "gas": 72762
+      },
+      "SWAP9": {
+        "count": 18648,
+        "gas": 55944
+      },
+      "PUSH15": {
+        "count": 16918,
+        "gas": 50754
+      },
+      "PUSH20": {
+        "count": 16661,
+        "gas": 49983
+      },
+      "PUSH8": {
+        "count": 15251,
+        "gas": 45753
+      },
+      "CALLDATALOAD": {
+        "count": 14372,
+        "gas": 43116
+      },
+      "DUP12": {
+        "count": 12156,
+        "gas": 36468
+      },
+      "XOR": {
+        "count": 11743,
+        "gas": 35229
+      },
+      "DUP11": {
+        "count": 9634,
+        "gas": 28902
+      },
+      "SWAP7": {
+        "count": 8851,
+        "gas": 26553
+      },
+      "MCOPY": {
+        "count": 3,
+        "gas": 23641
+      },
+      "DUP13": {
+        "count": 6797,
+        "gas": 20391
+      },
+      "PUSH0": {
+        "count": 10177,
+        "gas": 20354
+      },
+      "PUSH12": {
+        "count": 6552,
+        "gas": 19656
+      },
+      "PUSH14": {
+        "count": 6551,
+        "gas": 19653
+      },
+      "PUSH31": {
+        "count": 5780,
+        "gas": 17340
+      },
+      "SWAP10": {
+        "count": 4821,
+        "gas": 14463
+      },
+      "EQ": {
+        "count": 4655,
+        "gas": 13965
+      },
+      "ISZERO": {
+        "count": 4387,
+        "gas": 13161
+      },
+      "DIV": {
+        "count": 2236,
+        "gas": 11180
+      },
+      "SWAP8": {
+        "count": 3426,
+        "gas": 10278
+      },
+      "PUSH3": {
+        "count": 3270,
+        "gas": 9810
+      },
+      "SWAP11": {
+        "count": 2862,
+        "gas": 8586
+      },
+      "PUSH29": {
+        "count": 2625,
+        "gas": 7875
+      },
+      "DUP14": {
+        "count": 2515,
+        "gas": 7545
+      },
+      "GT": {
+        "count": 2184,
+        "gas": 6552
+      },
+      "STATICCALL": {
+        "count": 10,
+        "gas": 6000
+      },
+      "PUSH24": {
+        "count": 1947,
+        "gas": 5841
+      },
+      "SWAP12": {
+        "count": 1801,
+        "gas": 5403
+      },
+      "SWAP13": {
+        "count": 1090,
+        "gas": 3270
+      },
+      "PUSH30": {
+        "count": 532,
+        "gas": 1596
+      },
+      "PUSH25": {
+        "count": 360,
+        "gas": 1080
+      },
+      "NOT": {
+        "count": 218,
+        "gas": 654
+      },
+      "SWAP14": {
+        "count": 186,
+        "gas": 558
+      },
+      "DUP16": {
+        "count": 140,
+        "gas": 420
+      },
+      "DUP15": {
+        "count": 125,
+        "gas": 375
+      },
+      "CALLDATASIZE": {
+        "count": 160,
+        "gas": 320
+      },
+      "SWAP15": {
+        "count": 74,
+        "gas": 222
+      },
+      "SWAP16": {
+        "count": 65,
+        "gas": 195
+      },
+      "RETURNDATACOPY": {
+        "count": 1,
+        "gas": 35
+      },
+      "PUSH13": {
+        "count": 7,
+        "gas": 21
+      },
+      "PUSH28": {
+        "count": 5,
+        "gas": 15
+      },
+      "PUSH5": {
+        "count": 3,
+        "gas": 9
+      },
+      "SLT": {
+        "count": 3,
+        "gas": 9
+      },
+      "RETURNDATASIZE": {
+        "count": 3,
+        "gas": 6
+      },
+      "CALLVALUE": {
+        "count": 2,
+        "gas": 4
+      },
+      "MSTORE8": {
+        "count": 1,
+        "gas": 3
+      },
+      "PUSH6": {
+        "count": 1,
+        "gas": 3
+      },
+      "GAS": {
+        "count": 1,
+        "gas": 2
+      },
+      "RETURN": {
+        "count": 11,
+        "gas": 0
+      }
+    },
+    "transaction": 15449583,
+    "staticcalls": 10,
+    "satellite_calls_by_function": {
+      "6": 6,
+      "64": 1,
+      "85": 1,
+      "103": 1
+    },
+    "rejected": [
+      "selector",
+      "digest",
+      "header",
+      "mode",
+      "profile",
+      "last_root",
+      "run",
+      "truncated"
+    ],
+    "contract_count": 3,
+    "runtime_bytes": 48481,
+    "deploy": 10606629,
+    "reverts": 8
+  }
+}

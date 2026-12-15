@@ -101,6 +101,13 @@ impl Shared {
     }
 
     pub fn with_options(source: &FGraph, outputs: &[u32], bodies: &[Body], requires: &[Requirement], share: bool, fold: AtOnce, options: arrays::Options) -> Result<Shared, String> {
+        Self::with_required(source, outputs, bodies, requires, share, fold, options, &[])
+    }
+
+    /// Required loop projections must stay live for failure ordering. They
+    /// can be arrays, so keep them separate from the scalar return values.
+    #[allow(clippy::too_many_arguments)]
+    pub fn with_required(source: &FGraph, outputs: &[u32], bodies: &[Body], requires: &[Requirement], share: bool, fold: AtOnce, options: arrays::Options, ran: &[(usize, u32, Option<u32>)]) -> Result<Shared, String> {
         let arrays = crate::graph::has_payloads(requires, bodies) || source.needs_regions(bodies);
         // Reject writes before tidy can eliminate an unused version.
         for g in std::iter::once(source).chain(bodies.iter().map(|b| &b.graph)) {
@@ -166,7 +173,10 @@ impl Shared {
             copies.push(copied);
             body_to.push(to);
         }
-        let roots: Vec<u32> = requires.iter().map(|(r, _, _)| *r).chain(outputs.iter().copied()).chain(requires.iter().flat_map(|r| r.2.iter().copied())).collect();
+        if ran.iter().any(|&(_, id, _)| id as usize >= source.nodes.len()) {
+            return Err("failure requirement has no node".into());
+        }
+        let roots: Vec<u32> = requires.iter().map(|(r, _, _)| *r).chain(outputs.iter().copied()).chain(ran.iter().map(|r| r.1)).chain(requires.iter().flat_map(|r| r.2.iter().copied())).collect();
         let (mut graph, mut to, mut went) = copy(source, &roots, 0, fold == AtOnce::Everywhere, &below);
         // A loop that fills a new array from the call's data is one node.
         if let Some((copied, moved)) = (arrays && share).then(|| arrays::copies_with(&graph, &copies, options.simplify)).flatten() {

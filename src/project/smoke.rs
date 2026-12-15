@@ -3389,18 +3389,23 @@ fn view_frames() {
     let dir = tempfile::tempdir().unwrap();
     let dir = dir.path();
     fs::create_dir(dir.join("src")).unwrap();
-    fs::write(dir.join("src/Main.lean"), r#"import Adder.Prelude
+    fs::write(dir.join("src/Helpers.lean"), r#"import Adder.Prelude
 open Adder.Surface
 namespace Example
+open Adder.Surface.View in
+def twice (x : Nat) := x + x
 def read (i : Nat) : View Nat := View.byteAt i
 @[plain_fn] def legacy (x : Nat) := Adder.wadd x 1
 end Example
+"#).unwrap();
+    fs::write(dir.join("src/Main.lean"), r#"import Helpers
+open Adder.Surface
 def contract : View (List Nat) := do
-  return [Example.legacy (← Example.read 0)]
+  return [Example.legacy (Example.twice (← Example.read 0))]
 "#).unwrap();
     let check = |frame: &str, success| {
         fs::write(dir.join("Adder.toml"), format!(
-            "name = 'views'\nadder_path = '{}'\n[build]\nframes = ['{frame}', 'Example.legacy']\n",
+            "name = 'views'\nadder_path = '{}'\n[build]\nframes = ['{frame}', 'Example.legacy', 'Example.twice']\n",
             env!("CARGO_MANIFEST_DIR")
         )).unwrap();
         adder(dir, &["check"], success)
@@ -3408,6 +3413,11 @@ def contract : View (List Nat) := do
     assert!(check("bad..name", false).contains("build.frames"));
     assert!(check("Example.unknown", false).contains("unknown definition"));
     check("Example.read", true);
+    adder(dir, &["build", "--fast"], true);
+    let frames = fs::read_to_string(dir.join(".adder/Export.frames")).unwrap();
+    for name in ["Example.read", "Example.legacy", "Example.twice"] {
+        assert!(frames.contains(name), "{frames}");
+    }
 }
 
 #[test]
