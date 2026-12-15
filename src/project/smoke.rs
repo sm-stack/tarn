@@ -23,6 +23,15 @@ fn optimized_budget(name: &str, profile: &str) {
 static LAKE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn adder(dir: &Path, args: &[&str], success: bool) -> String {
+    if success && args.first() == Some(&"audit") {
+        let mut args = args.to_vec();
+        args.push("--test-reuse-lib");
+        return adder_command(dir, &args, success);
+    }
+    adder_command(dir, args, success)
+}
+
+fn adder_command(dir: &Path, args: &[&str], success: bool) -> String {
     let output = Command::new(env!("CARGO_BIN_EXE_adder"))
         .current_dir(dir)
         .args(args)
@@ -3148,4 +3157,76 @@ def next (x : U256) := (x, x + 1, x + 2)
     adder(dir, &["build", "--fast"], true);
     adder(dir, &["verify"], true);
     assert!(adder(dir, &["audit"], true).contains("kernel replay passed"));
+}
+
+#[test]
+fn test_decodes_expected_and_unexpected_reverts() {
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let example = Path::new("examples/highlevel/f7");
+    fs::create_dir(dir.join("src")).unwrap();
+    fs::copy(example.join("src/Main.lean"), dir.join("src/Main.lean")).unwrap();
+    let path = dir.join("Adder.toml");
+    let manifest = fs::read_to_string(example.join("Adder.toml"))
+        .unwrap()
+        .replace("../../..", env!("CARGO_MANIFEST_DIR"))
+        .replace("selector = \"d15fcc5e\"", "fn = \"inspect\"");
+    fs::write(&path, &manifest).unwrap();
+    let pass = adder(dir, &["test"], true);
+    assert!(pass.contains("require! at src/Main.lean:25"), "{pass}");
+    let runtime = dir.join(".adder/test/proof.hex");
+    let before = fs::read(&runtime).unwrap();
+    let changed = manifest
+        .lines()
+        .map(|line| {
+            if line.starts_with("revert = \"6dc30f14") {
+                "returns = [0]"
+            } else {
+                line
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    fs::write(path, changed).unwrap();
+    let fail = adder(dir, &["test"], false);
+    assert!(fail.contains("FAIL  invalid header"), "{fail}");
+    assert_eq!(before, fs::read(runtime).unwrap());
+    for log in [pass, fail] {
+        for part in [
+            "InvalidNode(index=0, got=0x5657",
+            "inspect at src/Main.lean:14",
+            "REVERT pc=0x",
+            "1685 gas",
+        ] {
+            assert!(log.contains(part), "{log}");
+        }
+    }
+}
+
+#[test]
+fn reader_diagnostic_codes() {
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    let tmp = tempfile::tempdir().unwrap();
+    adder(tmp.path(), &["init", "client"], true);
+    let dir = tmp.path().join("client");
+    let source = dir.join("src/Main.lean");
+    fs::write(&source, "import Adder.Prelude\ndef helper (x : Nat) := x\n").unwrap();
+    let log = adder(&dir, &["check"], false);
+    assert!(log.contains("[E002]") && log.contains("@[abi"), "{log}");
+    fs::write(
+        &source,
+        r#"import Adder.Prelude
+open Adder.Prelude
+def add (cd : Call) : May (List Word) := do
+  match sha256 cd (calldataSlice cd 4 32) with
+  | none => return [0]
+  | some v => return [v]
+"#,
+    )
+    .unwrap();
+    let log = adder(&dir, &["check"], false);
+    for part in ["[E004]", "src/Main.lean:3:4", "none", "throw []"] {
+        assert!(log.contains(part), "{log}");
+    }
 }

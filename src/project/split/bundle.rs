@@ -129,11 +129,25 @@ impl Bundle {
         Ok(())
     }
     pub fn run(&self, case: &Case) -> Result<(evmrun::Outcome, evmrun::Profile)> {
+        self.run_with_entry(case, None)
+    }
+
+    pub(super) fn run_with_entry(
+        &self,
+        case: &Case,
+        entry: Option<&str>,
+    ) -> Result<(evmrun::Outcome, evmrun::Profile)> {
         let (mut world, data) = case.input(&self.main.code, None)?;
         self.install(&mut world)?;
         let (out, trace) = world.profile(&data);
-        case.expect(&out)
-            .map_err(|e| format!("{}: {e}", case.name))?;
+        case.expect(&out).map_err(|e| {
+            let detail = entry
+                .filter(|_| out.reverted)
+                .and_then(|name| revert::Trace::load(name).ok())
+                .map(|meta| meta.render(&data, &out, &trace))
+                .unwrap_or_default();
+            format!("{}: {e}{detail}", case.name)
+        })?;
         Ok((out, trace))
     }
     pub fn profile_deployment(&self) -> Result<()> {

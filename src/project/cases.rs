@@ -129,14 +129,27 @@ impl Case {
         Ok(out)
     }
 
-    pub(super) fn check(&self, code: &[u8], spans: &str, rom: Option<&Rom>) -> Result<()> {
-        let out = self.measure(code, spans, rom)?;
-        println!(
-            "  PASS  {} ({} gas){}",
-            self.name,
-            out.gas,
-            cause(&out, spans)
-        );
+    pub(super) fn check(
+        &self,
+        code: &[u8],
+        spans: &str,
+        rom: Option<&Rom>,
+        bundle: Option<&split::Bundle>,
+        trace: &revert::Trace,
+    ) -> Result<()> {
+        let (mut world, data) = self.input(code, rom)?;
+        if let Some(b) = bundle {
+            b.install(&mut world)?;
+        }
+        let out = world.call(&data);
+        let mut detail = cause(&out, spans);
+        if out.reverted {
+            // Only collect the instruction trace on a revert. The world
+            // starts both executions from the same state.
+            detail += &trace.render(&data, &out, &world.profile(&data).1);
+        }
+        self.expect(&out).map_err(|e| format!("{e}{detail}"))?;
+        println!("  PASS  {} ({} gas){detail}", self.name, out.gas);
         Ok(())
     }
 
@@ -152,6 +165,22 @@ impl Case {
             .map_err(|e| format!("{e}{}", cause(&out, spans)))?;
         Ok((out, profile))
     }
+}
+
+// ABI JSON names tuple fields separately. Selectors use canonical
+// parenthesized component types, including for arrays of tuples.
+fn abi_type(p: &serde_json::Value) -> Result<String> {
+    let ty = p["type"].as_str().ok_or("missing ABI type")?;
+    let Some(suffix) = ty.strip_prefix("tuple") else {
+        return Ok(ty.into());
+    };
+    let fields = p["components"]
+        .as_array()
+        .ok_or("missing ABI tuple components")?
+        .iter()
+        .map(abi_type)
+        .collect::<Result<Vec<_>>>()?;
+    Ok(format!("({}){suffix}", fields.join(",")))
 }
 
 // Resolve against the exact JSON shape we publish. A fresh build must never
@@ -179,8 +208,8 @@ pub(super) fn resolve(cases: &mut [Case], abi: &[serde_json::Value]) -> Result<(
             .as_array()
             .ok_or("invalid ABI inputs")?
             .iter()
-            .map(|p| p["type"].as_str().ok_or("missing ABI type"))
-            .collect::<std::result::Result<Vec<_>, _>>()?
+            .map(abi_type)
+            .collect::<Result<Vec<_>>>()?
             .join(",");
         case.selector = Some(evmrun::to_hex(
             &evmrun::keccak(format!("{name}({args})").as_bytes())[..4],

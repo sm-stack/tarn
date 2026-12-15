@@ -555,14 +555,35 @@ def armOf (c : Ctx) (asm : Option Given) (x : Nat) : Nat :=
   | some (.bit b v), some (.ite b' y z) => if b' = b ∧ b < x ∧ y < x ∧ z < x then (if v = 0 then z else y) else x
   | _, _ => x
 
-/-- The `n` bytes of memory from `o` on are bytes `f` and on of a word that
-    is exactly node `x`. -/
-def checkBytes (μ : Nat) (c : Ctx) (asm : Option Given) (mem : List Seg) (x : Nat) : Nat → Nat → Nat → Bool
-  | _, _, 0 => true
-  | o, f, n + 1 =>
-    (match byteTag asm mem o with
-      | some (t, i) => i == f && exactIs μ c t x
-      | none => false) && checkBytes μ c asm mem x (o + 1) (f + 1) n
+/-- Find a contiguous run starting at o. A newer write to the right
+    clips the exclusive end, even if that write is only possible. -/
+def spanTag (asm : Option Given) (o : Nat) : List Seg → Nat → Option (Tag × Nat × Nat)
+  | [], _ => none
+  | w :: ws, stop =>
+    match w.place.reach asm with
+    | .here a =>
+      if a ≤ o ∧ o < a + w.len then some (w.tag, w.start + (o - a), min stop (a + w.len) - o)
+      else spanTag asm o ws (if o < a then min stop a else stop)
+    | .maybe a =>
+      if a ≤ o ∧ o < a + w.len then none
+      else spanTag asm o ws (if o < a then min stop a else stop)
+    | .absent => spanTag asm o ws stop
+    | .above a => if o < a then spanTag asm o ws (min stop a) else none
+
+/-- Each successful lookup consumes at least one byte. Fuel keeps the
+    recursion structural even for a cut assembled from individual bytes. -/
+def checkSpans (μ : Nat) (c : Ctx) (asm : Option Given) (mem : List Seg) (x : Nat) :
+    Nat → Nat → Nat → Nat → Bool
+  | _, _, _, 0 => true
+  | 0, _, _, _ + 1 => false
+  | fuel + 1, o, f, n + 1 =>
+    match spanTag asm o mem (o + (n + 1)) with
+    | some (t, i, k) => i == f && exactIs μ c t x &&
+        checkSpans μ c asm mem x fuel (o + k) (f + k) (n + 1 - k)
+    | none => false
+
+def checkBytes (μ : Nat) (c : Ctx) (asm : Option Given) (mem : List Seg) (x o f n : Nat) : Bool :=
+  checkSpans μ c asm mem x n o f n
 
 /-- Memory from `o` on holds the bytes the cuts name of the nodes `xs`, one
     node's after another's. -/
@@ -816,7 +837,7 @@ def cexec (μ : Nat) (c : Ctx) (i : Instr) (next : Nat) (s : CState) (w : List N
       if o % 32 = 0 ∧ len = 32 * c.outs.length ∧ checkOuts μ c s.mem o c.outs = true then .done else .fail
     | _ => .fail
 
-def cstep (μ : Nat) (c : Ctx) (s : CState) (w : List Nat) : CStep :=
+def rawStep (μ : Nat) (c : Ctx) (s : CState) (w : List Nat) : CStep :=
   match c.instr s.pc with
   | some (i, len) =>
     match cslot μ c i (s.pc + len) s w with
@@ -835,6 +856,38 @@ def cstep (μ : Nat) (c : Ctx) (s : CState) (w : List Nat) : CStep :=
             | some (s', w') => .next s' w'
             | none => cexec μ c i (s.pc + len) s w
   | none => .fail
+
+/-- Only a definite write can erase an older one. Keep partial
+    overlaps and every conditional, unknown or region write. -/
+def shadowed (a stop : Nat) (w : Seg) : Bool :=
+  match w.place with
+  | .lit b => decide (a ≤ b) && decide (b + w.len ≤ stop)
+  | _ => false
+
+/-- Compact the new prefix of writes before passing memory to the next
+    instruction. The correctness argument works for any prefix length. -/
+def compact : Nat → List Seg → List Seg
+  | 0, ws => ws
+  | _ + 1, [] => []
+  | n + 1, w :: ws =>
+    let rest := compact n ws
+    match w.place with
+    | .lit a => w :: rest.filter (fun v => !shadowed a (a + w.len) v)
+    | _ => w :: rest
+
+def writeCount (s : CState) : Option (Instr × Nat) → Nat
+  | some (.mstore, _) => match s.tags with | .is _ :: _ => 2 | _ => 1
+  | some (.mstore8, _) | some (.cdcopy, _) => 1
+  | some (.codecopy, _) => match s.tags with | _ :: _ :: .lit n :: _ => n / 32 | _ => 0
+  | _ => 0
+
+def cstep (μ : Nat) (c : Ctx) (s : CState) (w : List Nat) : CStep :=
+  match rawStep μ c s w with
+  | .next t u =>
+    match writeCount s (c.instr s.pc) with
+    | 0 => .next t u
+    | n + 1 => .next { t with mem := compact (n + 1) t.mem } u
+  | other => other
 
 inductive CRun where
   | at (s : CState)

@@ -426,21 +426,30 @@ pub(super) fn partition(
         Err(e) => return Err(e),
     };
     if !workload.is_empty() {
-        let pilot = |g: &Graph, search: &Search| {
+        // A failing test may reject every layout before the test loop can
+        // run. Keep the first case failure and its trace for that path.
+        let mut failure = None;
+        let mut pilot = |g: &Graph, search: &Search| {
             search.best.iter().find_map(|(_, cut)| {
                 let b = g.link(code, cut).ok()?;
-                workload.iter().all(|case| b.run(case).is_ok()).then_some(b)
+                for case in &workload {
+                    let entry = failure.is_none().then_some(p.entry.as_str());
+                    if let Err(e) = b.run_with_entry(case, entry) {
+                        failure
+                            .get_or_insert_with(|| format!("no pilot passed the workload — {e}"));
+                        return None;
+                    }
+                }
+                Some(b)
             })
         };
-        let pilot = if let Some(b) = pilot(&g, &search) {
-            b
-        } else {
-            if !g.replicate_leaves() {
-                return Err("no pilot passed the workload".into());
-            }
+        let mut picked = pilot(&g, &search);
+        if picked.is_none() && g.replicate_leaves() {
             search = g.search()?;
-            pilot(&g, &search).ok_or("no pilot passed the workload")?
-        };
+            picked = pilot(&g, &search);
+        }
+        let pilot = picked
+            .ok_or_else(|| failure.unwrap_or_else(|| "no pilot passed the workload".into()))?;
         let mut counts = BTreeMap::<usize, (u64, Vec<(usize, u64)>)>::new();
         let mut lengths = BTreeMap::new();
         let transforms: BTreeMap<_, _> = g

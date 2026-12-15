@@ -1,5 +1,5 @@
 //! End-to-end negative tests run by make test.
-use super::{adder, LAKE};
+use super::{adder_command as adder, LAKE};
 use evmrun::{create2_address, from_hex, keccak, to_hex, World, PROXY};
 use std::{fs, path::Path};
 
@@ -45,8 +45,6 @@ fn audit_rejects_a_modified_core_in_another_checkout() {
     ] {
         fs::copy(Path::new("formal").join(path), formal.join(path)).unwrap();
     }
-    let evm = formal.join("Adder/Evm.lean");
-    fs::write(&evm, fs::read_to_string(&evm).unwrap() + "\n-- altered\n").unwrap();
     adder(root, &["init", "client"], true);
     let dir = root.join("client");
     fs::write(
@@ -54,8 +52,17 @@ fn audit_rejects_a_modified_core_in_another_checkout() {
         "name = 'client'\nadder_path = '..'\n",
     )
     .unwrap();
-    let log = adder(&dir, &["audit"], false);
-    assert!(log.contains("core hash mismatch for Evm.lean"), "{log}");
+    for name in ["Evm", "Check"] {
+        let file = formal.join(format!("Adder/{name}.lean"));
+        let original = fs::read_to_string(&file).unwrap();
+        fs::write(&file, format!("{original}\n-- altered\n")).unwrap();
+        let log = adder(&dir, &["audit"], false);
+        assert!(
+            log.contains("[E015]") && log.contains(&format!("core hash mismatch for {name}.lean")),
+            "{log}"
+        );
+        fs::write(file, original).unwrap();
+    }
 }
 
 fn build_example(dir: &Path, example: &str) {

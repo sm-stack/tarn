@@ -250,7 +250,67 @@ fn computed_returns_and_shared_records() {
         }
         let proof = run(dir, &["verify", "-j", "1"]);
         assert!(proof.contains("2 tamper checks passed"), "{proof}");
-        let audit = run(dir, &["audit", "-j", "1"]);
-        assert!(audit.contains("[propext, Quot.sound]") && audit.contains("kernel replay passed"), "{audit}");
+        let audit = run(dir, &["audit", "--test-reuse-lib", "-j", "1"]);
+        assert!(
+            audit.contains("test replay of project modules only"),
+            "{audit}"
+        );
+        assert!(
+            audit.contains("[propext, Quot.sound]") && audit.contains("kernel replay passed"),
+            "{audit}"
+        );
     }
+}
+
+#[test]
+fn entry_edit_reuses_satellite_proofs() {
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    fixture(dir, "highlevel/c10/bundle");
+    // The two mutations deliberately change the result. Keep the pricing
+    // input but allow the result to vary as the entry changes.
+    let path = dir.join("Adder.toml");
+    let mut config = fs::read_to_string(&path)
+        .unwrap()
+        .parse::<toml::Table>()
+        .unwrap();
+    let mut bench = config.remove("test").unwrap();
+    bench[0].as_table_mut().unwrap().remove("returns");
+    config.insert("bench".into(), bench);
+    config.insert("proof_split_segments".into(), 1.into());
+    fs::write(path, toml::to_string(&config).unwrap()).unwrap();
+    let main = dir.join("src/Main.lean");
+    let original = fs::read_to_string(&main).unwrap();
+    let verify = |body: &str| {
+        fs::write(&main, body).unwrap();
+        run(dir, &["build", "--fast", "-j", "1"]);
+        let log = run(dir, &["verify", "-j", "1"]);
+        assert!(log.contains("2 tamper checks passed"), "{log}");
+        let object = |name: &str| {
+            let file = dir.join(format!(".adder/.lake/build/lib/lean/{name}.olean"));
+            (
+                file.metadata().unwrap().modified().unwrap(),
+                fs::read(file).unwrap(),
+            )
+        };
+        let manifest = fs::read_to_string(dir.join(".adder/Artifact.modules")).unwrap();
+        let satellites = manifest
+            .lines()
+            .filter(|s| s.starts_with("ArtifactSat"))
+            .map(object)
+            .collect::<Vec<_>>();
+        assert!(!satellites.is_empty());
+        (satellites, object("Artifact"), object("Statements"))
+    };
+    let (sat, entry, claim) = verify(&original);
+    let changed = original.replace("y * 3", "y * 7");
+    let (same, updated, new_claim) = verify(&changed);
+    assert!(sat == same, "unrelated edit rebuilt satellite proofs");
+    // A continuation can elaborate to identical bytes under changed imports.
+    assert_ne!(entry.0, updated.0, "entry was not rebuilt");
+    assert!(claim.1 != new_claim.1, "runtime literal did not change");
+    let (rebuilt, _, _) = verify(&changed.replace("x + 3", "x + 7"));
+    assert_ne!(same.last().unwrap().0, rebuilt.last().unwrap().0);
+    assert!(same.iter().zip(rebuilt).any(|(a, b)| a.1 != b.1));
 }

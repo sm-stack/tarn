@@ -2,8 +2,8 @@
 What a stretch of checked code leaves of memory.
 
 The checker follows memory as the writes made, the latest first, and an
-instruction it passes only adds to them. Here that is said of the machine
-too: memory changes only where the writes added reach (`cstep_grew`). So a
+instruction adds writes before removing those fully shadowed. Machine
+memory changes only where the writes added reach (`rawStep_grew`). So a
 stretch of code whose added writes all lie in some region of memory leaves
 every byte outside that region as it was (`Kept`).
 
@@ -493,11 +493,11 @@ theorem cexec_adds {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx}
 
 /-- One accepted instruction: the writes remembered grow, and memory
     changes only where the writes added reach. -/
-theorem cstep_grew [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
+theorem rawStep_grew [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
     {s s' : CState} {w w' : List Nat} {m m' : Machine}
-    (hs : StateOk μ cd L env g s m) (h : cstep μ c s w = .next s' w') (hm' : step cd c.code m = .next m') :
+    (hs : StateOk μ cd L env g s m) (h : rawStep μ c s w = .next s' w') (hm' : step cd c.code m = .next m') :
     Grew env s.mem s'.mem m.mem m'.mem := by
-  unfold cstep at h
+  unfold rawStep at h
   split at h
   · rename_i i len hi
     obtain ⟨hpc, hst, _⟩ := hs
@@ -572,14 +572,9 @@ def segIn (R : Region) (P : Span) (w : Seg) : Bool :=
   | .past j off _ => withinPast P j off w.len
   | .region _ _ => false
 
-/-- The first `n` writes of a list lie in the region. -/
-def addedIn (R : Region) (P : Span) : Nat → List Seg → Bool
-  | 0, _ => true
-  | n + 1, w :: ws => segIn R P w && addedIn R P n ws
-  | _ + 1, [] => false
-
-/-- What state `b` remembers beyond what state `a` does lies in the region. -/
-def writesIn (R : Region) (P : Span) (a b : CState) : Bool := addedIn R P (b.mem.length - a.mem.length) b.mem
+/-- Check every surviving write. Length differences would miss writes
+    after shadow pruning. Functions enter with empty memory. -/
+def writesIn (R : Region) (P : Span) (_a b : CState) : Bool := b.mem.all (segIn R P)
 
 /-- Memory is as it was outside the region. -/
 def Kept (R : Region) (mem mem' : Nat → Nat) : Prop := ∀ k, ¬ inRegion R k → mem' k = mem k
@@ -640,33 +635,39 @@ theorem segIn_covers {env : Env} {R : Region} {P : Span} {w : Seg} {k : Nat} (h 
     exact inRegion_left (withinPast_in env P h hc.1 hc.2)
   · cases h
 
-theorem addedIn_all {R : Region} {P : Span} : ∀ (add rest : List Seg), addedIn R P add.length (add ++ rest) = true →
-    ∀ w, w ∈ add → segIn R P w = true
-  | [], _, _, _, hw => by simp at hw
-  | a :: add, rest, h, w, hw => by
-      simp only [List.length_cons, List.cons_append, addedIn, Bool.and_eq_true] at h
-      rcases List.mem_cons.mp hw with rfl | hw'
-      · exact h.1
-      · exact addedIn_all add rest h.2 w hw'
+/-- A property inherited by smaller literal ranges holds before pruning
+    if it holds afterwards. Used for both frame bounds and fresh memory. -/
+theorem compact_all {Q : Seg → Prop}
+    (sub : ∀ w v a b, w.place = .lit a → v.place = .lit b → a ≤ b → b + v.len ≤ a + w.len → Q w → Q v) :
+    ∀ n ws, (∀ w, w ∈ compact n ws → Q w) → ∀ w, w ∈ ws → Q w
+  | 0, _, h => h
+  | _ + 1, [], h => h
+  | n + 1, w :: ws, h => by
+    have tail : ∀ v, v ∈ compact n ws → Q v := by
+      intro v hv
+      simp only [compact] at h
+      split at h
+      · rename_i a hp
+        cases hs : shadowed a (a+w.len) v
+        · exact h v (List.mem_cons_of_mem _ (List.mem_filter.mpr ⟨hv, by simp [hs]⟩))
+        · obtain ⟨b,hb,h1,h2⟩ := shadowed_lit hs
+          exact sub w v a b hp hb h1 h2 (h w List.mem_cons_self)
+      · exact h v (List.mem_cons_of_mem _ hv)
+    intro v hv
+    rcases List.mem_cons.mp hv with rfl | ht
+    · simp only [compact] at h
+      split at h <;> exact h _ List.mem_cons_self
+    · exact compact_all sub n ws tail v ht
 
-theorem all_addedIn {R : Region} {P : Span} : ∀ (add rest : List Seg), (∀ w, w ∈ add → segIn R P w = true) →
-    addedIn R P add.length (add ++ rest) = true
-  | [], _, _ => rfl
-  | a :: add, rest, h => by
-      simp only [List.length_cons, List.cons_append, addedIn, Bool.and_eq_true]
-      exact ⟨h a (by simp), all_addedIn add rest (fun w hw => h w (by simp [hw]))⟩
-
-theorem added_len (add old : List Seg) : (add ++ old).length - old.length = add.length := by
-  rw [List.length_append]
-  omega
-
-/-- Writes that grew within the region left memory outside it as it was. -/
-theorem grew_kept {env : Env} {R : Region} {P : Span} {old new : List Seg} {mem mem' : Nat → Nat}
-    (hg : Grew env old new mem mem') (hw : addedIn R P (new.length - old.length) new = true) :
-    Kept (spanAt env P ++ R) mem mem' := by
-  obtain ⟨add, rfl, _, hk⟩ := hg
-  rw [added_len] at hw
-  exact fun k hout => hk k (fun w hw' hc => hout (segIn_covers (addedIn_all add old hw w hw') hc))
+theorem raw_writes {R : Region} {P : Span} {c : Ctx} {s t : CState} {w u : List Nat}
+    (h : cstep μ c s w = .next t u) (hw : t.mem.all (segIn R P) = true) :
+    ∃ r, rawStep μ c s w = .next r u ∧ ∀ v, v ∈ r.mem → segIn R P v = true := by
+  obtain ⟨r,n,hr,rfl⟩ := cstep_raw h
+  refine ⟨r,hr,compact_all ?_ n r.mem (List.all_eq_true.mp hw)⟩
+  intro x y a b hx hy h1 h2 ok
+  simp only [segIn, hx, hy, within, List.any_eq_true, Bool.and_eq_true, decide_eq_true_eq] at ok ⊢
+  obtain ⟨p,hp,lo,hi⟩ := ok
+  exact ⟨p,hp,by omega,by omega⟩
 
 /-- A set of machines that holds of a machine where it holds of the next
     one, if that step left memory outside the region as it was: what a
@@ -718,55 +719,39 @@ theorem BackIn.kept {cd : Call} {code : List Nat} {R : Region} {Q : Machine → 
 
 /-! ### The rules, for a region -/
 
-theorem crun_grew [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
-    {b : CState} : ∀ (n : Nat) (s : CState) (w : List Nat) (m : Machine),
-      StateOk μ cd L env g s m → crun μ c n s w = .at b → ∃ add, b.mem = add ++ s.mem
-  | 0, s, _, _, _, h => by
-      simp only [crun] at h
-      cases h
-      exact ⟨[], rfl⟩
-  | n + 1, s, w, m, hs, h => by
-      simp only [crun] at h
-      split at h
-      · rename_i s' w' hstep
-        obtain ⟨m', hm', hs'⟩ := cstep_next hc hs hstep
-        obtain ⟨add1, h1, _⟩ := cstep_grew hc hs hstep hm'
-        obtain ⟨add2, h2⟩ := crun_grew hc n s' w' m' hs' h
-        exact ⟨add2 ++ add1, by rw [h2, h1, List.append_assoc]⟩
-      · cases h
-      · cases h
-
-theorem crun_in [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
+/-- Propagate the region check backwards. Every erased write was
+    contained in a surviving one, so each individual step stays in bounds. -/
+theorem crun_in_aux [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
     {R : Region} {P : Span} {Q : Machine → Prop} (hQ : BackIn cd c.code (spanAt env P ++ R) Q) {b : CState}
     (k : ∀ m', StateOk μ cd L env g b m' → Q m') :
     ∀ (n : Nat) (s : CState) (w : List Nat) (m : Machine),
       StateOk μ cd L env g s m → crun μ c n s w = .at b →
-      addedIn R P (b.mem.length - s.mem.length) b.mem = true → Q m
-  | 0, s, _, m, hs, h, _ => by
+      b.mem.all (segIn R P) = true → Q m ∧ s.mem.all (segIn R P) = true
+  | 0, s, _, m, hs, h, hw => by
       simp only [crun] at h
       cases h
-      exact k m hs
+      exact ⟨k m hs, hw⟩
   | n + 1, s, w, m, hs, h, hw => by
       simp only [crun] at h
       split at h
       · rename_i s' w' hstep
         obtain ⟨m', hm', hs'⟩ := cstep_next hc hs hstep
-        have hg := cstep_grew hc hs hstep hm'
-        obtain ⟨add1, h1, _⟩ := hg
-        obtain ⟨add2, h2⟩ := crun_grew hc n s' w' m' hs' h
-        have hall : ∀ x, x ∈ add2 ++ add1 → segIn R P x = true := by
-          have e : b.mem = (add2 ++ add1) ++ s.mem := by rw [h2, h1, List.append_assoc]
-          rw [e, added_len] at hw
-          exact addedIn_all _ _ hw
-        have hkept : Kept (spanAt env P ++ R) m.mem m'.mem := by
-          refine grew_kept (cstep_grew hc hs hstep hm') ?_
-          rw [h1, added_len]
-          exact all_addedIn _ _ (fun x hx => hall x (by simp [hx]))
-        refine hQ m m' hm' hkept (crun_in hc hQ k n s' w' m' hs' h ?_)
-        rw [h2, added_len]
-        exact all_addedIn _ _ (fun x hx => hall x (by simp [hx]))
+        obtain ⟨q, hall⟩ := crun_in_aux hc hQ k n s' w' m' hs' h hw
+        obtain ⟨r,hr,hin⟩ := raw_writes hstep hall
+        obtain ⟨add, he, _, hk⟩ := rawStep_grew hc hs hr hm'
+        rw [he] at hin
+        refine ⟨hQ m m' hm' (fun j hout => hk j (fun x hx cov => ?_)) q,
+          List.all_eq_true.mpr (fun x hx => hin x (List.mem_append.mpr (.inr hx)))⟩
+        exact hout (segIn_covers (hin x (List.mem_append.mpr (.inl hx))) cov)
       · cases h
       · cases h
+
+theorem crun_in [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
+    {R : Region} {P : Span} {Q : Machine → Prop} (hQ : BackIn cd c.code (spanAt env P ++ R) Q) {b : CState}
+    (k : ∀ m', StateOk μ cd L env g b m' → Q m') (n : Nat) (s : CState) (w : List Nat) (m : Machine)
+    (hs : StateOk μ cd L env g s m) (h : crun μ c n s w = .at b)
+    (hw : b.mem.all (segIn R P) = true) : Q m :=
+  (crun_in_aux hc hQ k n s w m hs h hw).1
 
 /-- A step of an instruction that writes nothing leaves memory as it was. -/
 theorem step_same {cd : Call} {g : List Node} {c : Ctx} (hc : CtxOk g c) {pc : Nat} {i : Instr} {len : Nat}

@@ -83,6 +83,7 @@ partial def writeSpans (entry : Name) (offset : Nat) (file : String) : CommandEl
             if let `(($sig:num, $arity:num, $_, $abi:str)) := route then
               let routeLine := (map.toPosition (route.getPos?.getD p)).line
               record scope "abi" routeLine s!"{sig.getNat} {arity.getNat} {abi.getString}"
+      if s.getNumArgs == 2 && s[0].getAtomVal == "require!" then site "require"
       if s.getNumArgs > 0 && ["requireErr!", "revert!"].contains s[0].getAtomVal then
         recordError scope line s.getArgs.back!
       if s.isOfKind ``Parser.Term.app then

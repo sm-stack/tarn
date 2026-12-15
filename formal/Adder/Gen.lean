@@ -1918,6 +1918,9 @@ structure Written where
   images : List Nat := []
   links : List String := []
   next : Nat := 0
+  /-- Reuse the last explicit memory list across branch and join states.
+      Point directly at its definition to avoid chains of projections. -/
+  lastMem : Option (Nat × List Seg) := none
   /-- States and witnesses. -/
   defs : String := ""
   /-- One `decide` each. -/
@@ -1973,7 +1976,14 @@ def fresh : GenM Nat := modifyGet fun w => (w.next, { w with next := w.next + 1 
 
 def addState (s : CState) : GenM String := do
   let i ← fresh
-  modify fun w => { w with defs := w.defs ++ s!"noncomputable def s{i} : CState := {state s}\n\n" }
+  let previous := (← get).lastMem
+  let (text, mem) := match previous with
+    | some (j, ws) =>
+      if !ws.isEmpty && ws == s.mem then
+        (s!"⟨{s.pc}, {list (s.tags.map tag)}, s{j}.mem⟩", previous)
+      else (state s, some (i, s.mem))
+    | none => (state s, some (i, s.mem))
+  modify fun w => { w with lastMem := mem, defs := w.defs ++ s!"noncomputable def s{i} : CState := {text}\n\n" }
   return s!"s{i}"
 
 def addWitness (w : List Nat) : GenM String := do
@@ -2357,12 +2367,12 @@ def seenBy (size : Nat) (tags : List Tag) : Nat :=
     | _ => false
   size + 1 + lits.length
 
-/-- In a function, the check that what state `b` remembers beyond state `a`
+/-- In a function, the check that all memory state `b` remembers
     lies in the function's region, as an argument of the rule for the
     piece; and what was added is noted for the region. Nothing elsewhere. -/
-def inRegionCheck (r : Reading) (i : Nat) (a b : CState) (nameA nameB : String) (tag : String := "") : GenM String := do
+def inRegionCheck (r : Reading) (i : Nat) (_a b : CState) (nameA nameB : String) (tag : String := "") : GenM String := do
   let some region := r.region | return ""
-  modify fun w => { w with wrote := w.wrote ++ b.mem.take (b.mem.length - a.mem.length) }
+  modify fun w => { w with wrote := w.wrote ++ b.mem }
   addCheck s!"wr{tag}{i}" s!"writesIn {region} {r.span.getD "[]"} {nameA} {nameB}"
   return s!" wr{tag}{i}"
 
@@ -3382,7 +3392,7 @@ def functionText (μ : Nat) (bodies : List Body) (c : Ctx) (main : Reading) (fn 
     throw s!"function {f} reads a parameter after its arguments"
   let (lo, hi) := fn.bounds
   let before : Written ← get
-  modify fun w => { w with defs := "", checks := "", wrote := [], exit := none }
+  modify fun w => { w with defs := "", checks := "", wrote := [], exit := none, lastMem := none }
   let term ← follow μ cf reading [] (fun _ _ _ _ => throw "JOIN in a function") fn.plan start s!"enter{f}" "h"
   let written : Written ← get
   let some (exitName, exit) := written.exit | throw s!"function {f} comes to no JUMP back"
@@ -3391,7 +3401,7 @@ def functionText (μ : Nat) (bodies : List Body) (c : Ctx) (main : Reading) (fn 
   let region ← match regionOf written.wrote [] with
     | .ok region => pure region
     | .error why => throw why
-  modify fun w => { w with defs := before.defs, checks := before.checks, wrote := before.wrote, exit := before.exit,
+  modify fun w => { w with lastMem := before.lastMem, defs := before.defs, checks := before.checks, wrote := before.wrote, exit := before.exit,
                            regions := (f, region, exit) :: w.regions }
   let spanText := list (fn.span.map fun (j, off, len) => s!"({j}, {off}, {len})")
   let code := s!"FnCode μ cd ctx.code {below} lowBody{f} lowNext{f} {fn.args} {fn.entry} {nats fn.ins} {nats fn.outs} region{f} span{f} {lo} {hi} exit{f}"

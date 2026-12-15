@@ -456,6 +456,21 @@ example : deepSwap 11 = true := by decide +kernel
 example : deepSwap 10 = false := by decide +kernel
 example : deepSwap 12 = false := by decide +kernel
 
+-- A newer write clips the run even when it starts strictly inside a cut.
+private def firstWord := Seg.word 0 (.is 0)
+private def cutOk (w : Seg) (n : Nat := 32) :=
+  checkBytes μ fixed none [w, firstWord] 0 0 0 n
+
+example : cutOk ⟨.lit 10, 7, .is 0, 10⟩ = true := by decide +kernel
+example : cutOk ⟨.lit 10, 7, .is 0, 9⟩ = false := by decide +kernel
+example : cutOk ⟨.when 1 1 16, 1, .is 0, 16⟩ = false := by decide +kernel
+example : cutOk ⟨.past 0 0 16, 1, .is 0, 16⟩ = false := by decide +kernel
+example : cutOk ⟨.gone 16, 1, .is 0, 16⟩ 16 = true := by decide +kernel
+example : cutOk ⟨.gone 16, 1, .is 0, 16⟩ 17 = false := by decide +kernel
+example : compact 1 [firstWord, Seg.word 1 (.is 1), ⟨.lit 4, 28, .is 2, 0⟩, firstWord] =
+    [firstWord, Seg.word 1 (.is 1)] := by decide +kernel
+example : writesIn [(32,32)] [] ⟨0,[],[firstWord]⟩ ⟨1,[],[Seg.word 0 (.is 2)]⟩ = false := by decide +kernel
+
 end Adder.Kernel.RegionTest
 
 /-- info: 'Adder.Kernel.floop_layout' depends on axioms: [propext, Quot.sound] -/

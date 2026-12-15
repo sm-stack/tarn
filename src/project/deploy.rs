@@ -137,16 +137,7 @@ impl Project {
     ) -> Result<()> {
         let base = Path::new("out").join(&self.name);
         let mut abi = abi_json(signatures);
-        for row in fs::read_to_string(format!("{module}.source"))?.lines() {
-            let mut parts = row.splitn(4, ' ');
-            if parts.nth(1) != Some("abiError") {
-                continue;
-            }
-            let id: u32 = parts.next().ok_or("missing error selector")?.parse()?;
-            let sig = Signature::parse(parts.next().ok_or("missing error declaration")?)?;
-            if selector(&sig) != id.to_be_bytes() {
-                return Err(format!("wrong selector for {}", sig.name).into());
-            }
+        for sig in revert::errors(&fs::read_to_string(format!("{module}.source"))?)? {
             abi.push(json!({"type":"error", "name":sig.name, "inputs":params(&sig.inputs)}));
         }
         foundry::emit(&self.name, &abi, code, dependencies)?;

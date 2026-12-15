@@ -22,6 +22,17 @@ structure Links where
 def Links.bind (links : Links) : String :=
   if links.pins.isEmpty then "" else " [Pins cd.chain]"
 
+-- Routes are ordered from callers to callees. Follow only the sites
+-- reachable from this satellite, including the pins its callees require.
+private def downstream (modules : List ModulePlan) (caller : Nat) : List ModulePlan := Id.run do
+  let mut reachable := [caller]
+  let mut result := []
+  for m in modules do
+    if m.index > caller && m.routes.any (fun r => r.2.2.2.any (fun site => reachable.contains site.1)) then
+      reachable := m.index :: reachable
+      result := m :: result
+  return result.reverse
+
 def moduleLinks (down : List ModulePlan) (caller : Option Nat) (fns : List FnPlan)
     (arrays : Bool) : Except String Links := do
   let mut links := []
@@ -29,7 +40,7 @@ def moduleLinks (down : List ModulePlan) (caller : Option Nat) (fns : List FnPla
   let mut pins := if down.isEmpty then "" else "class Pins (chain : Chain) : Prop where\n"
   for m in down do
     pins := pins ++ s!"  pin{m.index} : chain.codeAt {m.addr} = {m.ns}.code\n"
-    let later := down.filter (·.index > m.index)
+    let later := downstream down m.index
     for (f,_,main,sites) in m.routes do
       let some pc := (match caller with | none => main | some i => sites.lookup i) | continue
       let some fn := fns.find? (·.number == f) | throw "missing remote frame"
@@ -76,7 +87,15 @@ def dispatch (m : ModulePlan) (links : Links) (fns : List FnPlan) (base : String
     s!"/-- info: '{m.ns}.runs' depends on axioms: [propext, Quot.sound] -/\n#guard_msgs in\n#print axioms runs\n\n" ++ cases
   return out ++ s!"end\nend {m.ns}\n"
 
-def satText (k : Src) (source kernel ir facts code plan : String) (m : ModulePlan) (links : Links) :
+-- Endpoint semantics use loopsBelow, hence only the body prefix through
+-- the last local frame. Main checks the link to the actual source kernel.
+private def bodyPrefix (fns : List FnPlan) : Nat :=
+  fns.foldl (fun n fn => max n (fn.number + 1)) 0
+
+private def satModulus (μ : Nat) :=
+  modulusDef μ ++ "instance : Modulus μ := ⟨by decide, by decide⟩\n\n"
+
+def satText (k : Src) (kernel ir facts code plan : String) (m : ModulePlan) (links : Links) :
     Except String String := do
   let μ := k.c.modulus
   let l ← lowered μ k (fromHex code) ir facts
@@ -92,8 +111,9 @@ def satText (k : Src) (source kernel ir facts code plan : String) (m : ModulePla
         out := out ++ text
     return out
   let (sections,_) ← job.whole
-  let mut out := header ⟨kernel,[source,"Adder.Satellite","Adder.Plain"] ++ links.imports,m.ns⟩ [] ++
-    modulusDefs μ kernel ++ lowerDefs l code ++
+  let localGraph := { l with nodes := [], bodies := l.bodies.take (bodyPrefix fns), low := { l.low with graph := .nil, nodes := 0, outs := [] } }
+  let out := header ⟨kernel,["Adder.Satellite","Adder.Plain"] ++ links.imports,m.ns⟩ [] ++
+    satModulus μ ++ lowerDefs localGraph code ++
     "theorem nonempty : code.isEmpty = false := by decide +kernel\n\n" ++ links.pins ++
     sections.replace "(cd : Call)" ("(cd : Call)" ++ links.bind)
   dispatch m links fns out fun fn target => do
@@ -113,8 +133,8 @@ private def endpointProof (term result : String) : String :=
   if proof.utf8ByteSize > 8 * 65536 then s!"adder_run% ({proof})"
   else proof.replace "adder_turn% " "adder_step% "
 
-def arraySat (given : Kernel.Compiled) (source kernel facts low code plan : String) (lo : Nat)
-    (m : ModulePlan) (links : Links) (shared : Option String) : Except String String := do
+def arraySat (given : Kernel.Compiled) (kernel facts low code plan : String) (lo : Nat)
+    (m : ModulePlan) (links : Links) : Except String String := do
   let (j,_) ← GenArr.jobOf given code facts (s!"REGIONS {lo}\nEND 0 :\n" ++ plan) low
   -- Discharge postponed obligations at each step, as in the split Main
   -- proof. Otherwise each enclosing continuation revisits the whole tail.
@@ -160,8 +180,9 @@ def arraySat (given : Kernel.Compiled) (source kernel facts low code plan : Stri
     return out
   let (hits,w) ← job.run {}
   let imports := if w.checks.contains "PureCall." then ["Adder.Precompile"] else []
-  let out := header ⟨kernel,[source,"Adder.SatelliteArray","Adder.StepProof"] ++ links.imports,m.ns⟩ imports ++
-    modulusDefs j.μ kernel ++ (← GenArr.defs j code true (shared := shared)) ++
+  let localGraph := { j.k with nodes := [], outs := [], requires := [], bodies := j.k.bodies.take (bodyPrefix j.fns) }
+  let out := header ⟨kernel,["Adder.SatelliteArray","Adder.StepProof"] ++ links.imports,m.ns⟩ imports ++
+    satModulus j.μ ++ (← GenArr.defs { j with k := localGraph } code true) ++
     "theorem nonempty : code.isEmpty = false := by decide +kernel\n\n" ++ links.pins ++ w.defs ++ w.checks ++
     (hits.replace "(by decide +kernel)" "(adder_step% (by decide +kernel))")
   dispatch m links j.fns out fun fn _ => do
@@ -188,16 +209,14 @@ def bundle (given : Kernel.Compiled) (kernel base : String) (modules : List Modu
   let rw? ← IO.ofExcept (GenArr.arrayRewrite given kernel witness)
   let loweredSource := (rw?.map (·.kernel)).getD given
   let mut names := ""
-  let mut shared := none
   for m in modules.reverse do
     let file := ((System.FilePath.mk base).parent.getD "." / s!"sat_{m.index}").toString
     let sat ← IO.FS.readFile (file ++ ".hex")
     let satPlan ← IO.FS.readFile (file ++ ".plan")
     let localFns ← IO.ofExcept (parseFns k.c.modulus (satPlan.splitOn "\n"))
-    let links ← IO.ofExcept (moduleLinks (modules.filter (·.index > m.index)) (some m.index) localFns !low.isEmpty)
-    let text ← IO.ofExcept (if low.isEmpty then satText k source kernel ir facts sat satPlan m links
-      else arraySat loweredSource source kernel facts low sat satPlan lo m links shared)
-    if shared.isNone then shared := some m.ns
+    let links ← IO.ofExcept (moduleLinks (downstream modules m.index) (some m.index) localFns !low.isEmpty)
+    let text ← IO.ofExcept (if low.isEmpty then satText k kernel ir facts sat satPlan m links
+      else arraySat loweredSource kernel facts low sat satPlan lo m links)
     unless checkOnly do
       GenArr.writeModules m.ns text limit
       names := names ++ (← IO.FS.readFile (m.ns ++ ".modules"))
@@ -205,7 +224,7 @@ def bundle (given : Kernel.Compiled) (kernel base : String) (modules : List Modu
   let target : Target := ⟨kernel,source::"Adder.Satellite"::modules.map ModulePlan.ns,"Artifact"⟩
   let main ← IO.ofExcept (if low.isEmpty then
     structured k.c.modulus k target code ir facts plan none "" links.scalar links.pins
-    else GenArr.structured given { target with imports := "Adder.SatelliteArray" :: target.imports } code facts plan low witness true false [] links.arrays links.pins (shared := shared))
+    else GenArr.structured given { target with imports := "Adder.SatelliteArray" :: target.imports } code facts plan low witness true false [] links.arrays links.pins)
   if checkOnly then return
   GenArr.writeModules "Artifact" main limit names
 

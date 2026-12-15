@@ -63,11 +63,17 @@ impl Key {
         } else {
             "../adder.toml"
         })?;
-        key.file("lean-toolchain")?;
-        key.file("lake-manifest.json")?;
         for path in sources()? {
             key.file(path)?;
         }
+        key.add(Self::library(p)?.digest());
+        Ok(key)
+    }
+
+    pub fn library(p: &Project) -> Result<Self> {
+        let mut key = Self::default();
+        key.file("lean-toolchain")?;
+        key.file("lake-manifest.json")?;
         let formal = p.formal(Path::new(".."))?;
         key.file(formal.join("lakefile.toml"))?;
         for file in lean_sources(&formal.join("Adder"))? {

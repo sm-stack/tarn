@@ -12,7 +12,7 @@ as many as the region has (`RegsOk`).
 
 A state with regions is `AState`: what `StateOk` says, and that. The
 rules of `Sound.lean` keep it, since none of them adds a region's write
-and memory changes only where the writes they add reach (`cstep_grew`).
+and memory changes only where the writes they add reach (`rawStep_grew`).
 
 Not here: an access with no test of its index, an array that grows, a
 region given back.
@@ -295,12 +295,54 @@ theorem regsOk_grew {cd : Call} {L : Loops} {env : Env} {g : List Node} {old new
       omega)]
     exact h.fresh F (fun w hw => hF w (List.mem_append.mpr (Or.inr hw))) k hle
 
+/-- A removed literal cannot raise the high-water mark, since its
+    covering write was visited first. -/
+theorem regionAt_filter (j a b : Nat) (ws : List Seg) : ∀ hi, b ≤ hi →
+    regionAt j (ws.filter fun v => !shadowed a b v) hi = regionAt j ws hi := by
+  induction ws with
+  | nil => exact fun _ _ => rfl
+  | cons w ws ih =>
+    intro hi h
+    cases hs : shadowed a b w
+    · simp only [List.filter_cons, hs, Bool.not_false, ↓reduceIte]
+      cases hp : w.place <;> simp only [regionAt, hp, ih hi h, ih _ (Nat.le_trans h (Nat.le_max_left hi _))]
+    · obtain ⟨d,hp,_,hd⟩ := shadowed_lit hs
+      simp only [List.filter_cons, hs, Bool.not_true, Bool.false_eq_true, ↓reduceIte, regionAt, hp,
+        Nat.max_eq_left (Nat.le_trans hd h), ih hi h]
+
+theorem regionAt_compact (j : Nat) : ∀ n ws hi, regionAt j (compact n ws) hi = regionAt j ws hi
+  | 0, _, _ | _ + 1, [], _ => rfl
+  | n + 1, w :: ws, hi => by
+    cases hp : w.place
+    case lit a =>
+      simp only [compact, hp, regionAt]
+      rw [regionAt_filter _ _ _ _ _ (Nat.le_max_right _ _), regionAt_compact j n]
+    all_goals simp only [compact, hp, regionAt, regionAt_compact j n ws]
+
+theorem compact_subset : ∀ n ws, compact n ws ⊆ ws
+  | 0, _ | _ + 1, [] => List.Subset.refl _
+  | n + 1, w :: ws => by
+    simp only [compact]
+    split
+    · exact List.cons_subset_cons _ (fun _ hv => compact_subset n ws (List.mem_filter.mp hv).1)
+    · exact List.cons_subset_cons _ (compact_subset n ws)
+
+theorem RegsOk.compacted {cd : Call} {L : Loops} {env : Env} {g : List Node} {ws : List Seg}
+    {mem : Nat → Nat} (h : RegsOk μ cd L env g ws mem) (n : Nat) : RegsOk μ cd L env g (compact n ws) mem := by
+  refine ⟨fun j lo t hr => h.content j lo t (by rwa [regionAt_compact] at hr),
+    fun w j lo hw => h.fit w j lo (compact_subset n ws hw), fun F hf => h.fresh F (compact_all ?_ n ws hf)⟩
+  intro w v a b hw hv h1 h2 bound k cov
+  apply bound k
+  simp only [Seg.covers, hw, hv] at cov ⊢
+  exact ⟨by omega, by omega⟩
+
 /-- A step by the rules of `Sound.lean` keeps a state with regions. -/
 theorem astate_old [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
     {s s' : CState} {w w' : List Nat} {m : Machine} (hs : AState μ cd L env g s m)
     (h : cstep μ c s w = .next s' w') : ∃ m', step cd c.code m = .next m' ∧ AState μ cd L env g s' m' := by
   obtain ⟨m', hm', hs'⟩ := cstep_next hc hs.1 h
-  exact ⟨m', hm', hs', regsOk_grew (cstep_grew hc hs.1 h hm') hs.2⟩
+  obtain ⟨r,n,hr,rfl⟩ := cstep_raw h
+  exact ⟨m', hm', hs', (regsOk_grew (rawStep_grew hc hs.1 hr hm') hs.2).compacted n⟩
 
 /-! ### Lengths, starts and tests -/
 

@@ -3,11 +3,13 @@ mod audit;
 mod cache;
 mod cases;
 mod deploy;
+mod diag;
 mod doctor;
 mod fuzz;
 mod foundry;
 mod optimize;
 mod profile;
+mod revert;
 mod rom;
 mod spans;
 mod split;
@@ -47,6 +49,8 @@ struct Project {
     jobs: usize,
     #[serde(skip)]
     no_cache: bool,
+    #[serde(skip)]
+    reuse_lib: bool,
     name: String,
     #[serde(default = "default_entry")]
     entry: String,
@@ -492,6 +496,11 @@ roots = {roots}
                     &format!("src/Main.lean:{line}:"),
                 );
             }
+            if log.contains(&format!("Unknown constant `{}`", self.entry)) {
+                return Err(
+                    format!("missing project entry `{}` in src/Main.lean", self.entry).into(),
+                );
+            }
             if let Ok(source) = fs::read_to_string(format!("{module}.source")) {
                 if let Some(detail) = spans::reader_diagnostic(&source, &self.entry, &log) {
                     log = detail;
@@ -556,6 +565,7 @@ fn execute(args: &[String]) -> Result<()> {
     }
     let mut jobs = None;
     let mut no_cache = false;
+    let mut reuse_lib = false;
     let mut positional = vec![];
     if matches!(cmd.as_str(), "build" | "verify" | "audit") {
         while let Some((arg, more)) = rest.split_first() {
@@ -572,6 +582,9 @@ fn execute(args: &[String]) -> Result<()> {
                     rest = more;
                 }
                 "--no-cache" if !no_cache => no_cache = true,
+                // Internal regression harness only. No ambient configuration
+                // (environment, manifest or cache) can select this mode.
+                "--test-reuse-lib" if cmd == "audit" && !reuse_lib => reuse_lib = true,
                 _ => positional.push(arg.clone()),
             }
         }
@@ -583,6 +596,7 @@ fn execute(args: &[String]) -> Result<()> {
             .or_else(|| env::var("CHECK_JOBS").ok()?.parse().ok())
             .unwrap_or_else(|| std::thread::available_parallelism().map_or(1, usize::from))
             .clamp(1, 4);
+        p.reuse_lib = reuse_lib;
         p.no_cache = no_cache || adder::verify_ir::enabled();
         Ok(p)
     };
@@ -661,15 +675,13 @@ fn execute(args: &[String]) -> Result<()> {
             println!("Running {} tests in revm (execution gas)", p.test.len());
             let bundle = split::Bundle::load("test", &code)?;
             let rom = p.rom("test")?;
+            let trace = revert::Trace::load(&p.entry)?;
             let mut failed = 0;
             for case in &p.test {
-                let result = match &bundle {
-                    Some(b) => b.run(case).map(drop),
-                    None => case.check(&code, &spans, rom.as_ref()),
-                };
+                let result = case.check(&code, &spans, rom.as_ref(), bundle.as_ref(), &trace);
                 if let Err(e) = result {
                     failed += 1;
-                    eprintln!("  FAIL  {} — {e}", case.name);
+                    eprintln!("  FAIL  {} — {}", case.name, diag::render(&e.to_string()));
                 }
             }
             if failed > 0 {
@@ -693,7 +705,7 @@ fn execute(args: &[String]) -> Result<()> {
 
 pub fn run(args: &[String]) {
     if let Err(e) = execute(args) {
-        eprintln!("adder: {e}");
+        eprintln!("adder: {}", diag::render(&e.to_string()));
         std::process::exit(1);
     }
 }

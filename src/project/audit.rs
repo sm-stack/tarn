@@ -186,7 +186,7 @@ pub(super) fn check_type(
 // Lean 4.33 accepts one --fresh target and replays its entire import
 // closure in an empty environment. Include even unreferenced src modules.
 // Main.lean is embedded in Export, Planned or Refined by export_source.
-pub(super) fn replay(module: &str, artifacts: &[String]) -> Result<()> {
+pub(super) fn replay(module: &str, artifacts: &[String], reuse_lib: bool) -> Result<()> {
     let mut imports = format!("import {module}\nimport Statements\n");
     for name in artifacts {
         imports += &format!("import {name}\n");
@@ -209,6 +209,17 @@ pub(super) fn replay(module: &str, artifacts: &[String]) -> Result<()> {
         }
         lake(&["build", &format!("+{name}")])?;
         imports += &format!("import {name}\n");
+    }
+    if reuse_lib {
+        // Without --fresh, leanchecker replays only named modules. Give
+        // it the complete project list, including unused source modules.
+        let mut args = vec!["env", "leanchecker"];
+        args.extend(
+            imports
+                .lines()
+                .map(|line| line.strip_prefix("import ").unwrap()),
+        );
+        return lake(&args);
     }
     write_changed("AuditReplay.lean", &imports)?;
     lake(&[
@@ -321,7 +332,11 @@ impl Project {
             Sha256::digest(&proved)
         );
         println!("  Verified.bytecode {}", claim.replace("_root_.", ""));
-        println!("  Compiled kernel type checked · fresh replay of all modules");
+        if self.reuse_lib {
+            println!("  Compiled kernel type checked · test replay of project modules only (library reused)");
+        } else {
+            println!("  Compiled kernel type checked · fresh replay of all modules");
+        }
         println!("  Axioms [propext, Quot.sound] · 2 tamper checks passed · kernel replay passed");
         println!(
             "  Statement SHA-256 {:x}",

@@ -47,17 +47,43 @@ fn generated(mut key: cache::Key, module: &str, split: bool) -> Result<cache::Ke
     Ok(key)
 }
 
-// Lake schedules all siblings at once regardless of the thread count in
-// each Lean process. Build wide sibling sets in bounded waves first.
-fn build_shards(names: &[String], jobs: usize) -> Result<()> {
+// Lake owns the compiled proofs and validates the full import graph on
+// every +Statements build. These keys only avoid launching redundant
+// pre-build waves for unchanged siblings. Never restore an olean by hand.
+fn build_shards(
+    names: &[String],
+    project: &Project,
+    module: &str,
+) -> Result<Vec<(PathBuf, cache::Key)>> {
+    let jobs = project.jobs;
+    let common = cache::Key::library(project)?;
+    let mut entry = cache::Key::default();
+    entry.file(olean(module))?;
+    let entry = entry.digest();
+    let mut keys = std::collections::BTreeMap::<String, String>::new();
+    let mut pending = vec![];
     let mut groups = Vec::<(String, Vec<String>)>::new();
     for name in names {
         let source = fs::read_to_string(format!("{name}.lean"))?;
-        let imports = source
-            .lines()
-            .filter(|s| s.starts_with("import Artifact"))
-            .collect::<Vec<_>>();
-        if let [one] = imports.as_slice() {
+        let mut key = common.clone();
+        key.add(name);
+        key.add(&source);
+        let mut parents = vec![];
+        for import in source.lines().filter_map(|s| s.strip_prefix("import ")) {
+            if let Some(digest) = keys.get(import) {
+                key.add(digest);
+                parents.push(import);
+            } else if import == module {
+                key.add(&entry);
+            }
+        }
+        keys.insert(name.clone(), key.digest());
+        let stamp = Path::new("cache/shards").join(name);
+        if !project.no_cache && olean(name).is_file() && key.matches(&stamp) {
+            continue;
+        }
+        pending.push((stamp, key));
+        if let [one] = parents.as_slice() {
             if groups.last().is_none_or(|(prev, _)| prev != one) {
                 groups.push((one.to_string(), vec![]));
             }
@@ -71,7 +97,7 @@ fn build_shards(names: &[String], jobs: usize) -> Result<()> {
             }
         }
     }
-    Ok(())
+    Ok(pending)
 }
 
 fn prune_parts(names: &[String]) -> Result<()> {
@@ -311,10 +337,15 @@ end Verified
             return Err("Statements.lean differs from the generated proof. Inspect the changes and run adder verify to regenerate it".into());
         }
         write_changed("Statements.lean", &statements)?;
-        if split && (!hit || artifacts.iter().any(|name| !olean(name).is_file())) {
-            build_shards(&artifacts, self.jobs)?;
-        }
+        let pending = if split && (!hit || artifacts.iter().any(|name| !olean(name).is_file())) {
+            build_shards(&artifacts, self, module)?
+        } else {
+            vec![]
+        };
         lake(&["build", "+Statements"])?;
+        for (stamp, key) in pending {
+            key.save(&stamp)?;
+        }
         if ExportPlan::load(Path::new(&base))? != plan {
             return Err("export plan changed during verification".into());
         }
@@ -334,7 +365,7 @@ end Verified
                 return Err("proof manifest changed during verification".into());
             }
             audit::check_type(module, &self.entry, &code, rom.as_ref(), bundle.as_ref())?;
-            audit::replay(module, &artifacts)?;
+            audit::replay(module, &artifacts, self.reuse_lib)?;
             if ExportPlan::load(Path::new(&base))? != plan {
                 return Err("export plan changed during audit".into());
             }

@@ -2333,28 +2333,65 @@ theorem armOf_sound {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx
     · rfl
   · rfl
 
+theorem spanTag_bytes (asm : Option Given) (o : Nat) {t : Tag} {i k : Nat} :
+    ∀ (ws : List Seg) (stop : Nat), spanTag asm o ws stop = some (t, i, k) →
+      ∀ j, j < k → o + j < stop ∧ byteTag asm ws (o + j) = some (t, i + j)
+  | [], _, h, _, _ => by cases h
+  | w :: ws, stop, h, j, hj => by
+    simp only [spanTag] at h
+    simp only [byteTag]
+    cases hr : w.place.reach asm <;> rw [hr] at h <;> simp only at h ⊢
+    case here a =>
+      split at h
+      · rename_i hit
+        cases h
+        rw [if_pos ⟨by omega, by omega⟩]
+        exact ⟨by omega, by rw [show w.start + (o + j - a) = w.start + (o - a) + j by omega]⟩
+      · obtain ⟨lt, eq⟩ := spanTag_bytes asm o ws _ h j hj
+        rename_i miss
+        have out := outside miss
+        clear miss
+        split at lt <;> exact ⟨by omega, by rw [if_neg (by omega)]; exact eq⟩
+    case maybe a =>
+      split at h
+      · cases h
+      · obtain ⟨lt, eq⟩ := spanTag_bytes asm o ws _ h j hj
+        rename_i miss
+        have out := outside miss
+        clear miss
+        split at lt <;> exact ⟨by omega, by rw [if_neg (by omega)]; exact eq⟩
+    case absent => exact spanTag_bytes asm o ws _ h j hj
+    case above a =>
+      split at h
+      · obtain ⟨lt, eq⟩ := spanTag_bytes asm o ws _ h j hj
+        exact ⟨by omega, by rw [if_pos (by omega)]; exact eq⟩
+      · cases h
+
+theorem checkSpans_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
+    {asm : Option Given} {ws : List Seg} {mem : Nat → Nat} (hh : Holds μ cd L env g asm ws mem) {x : Nat} :
+    ∀ (fuel n o f : Nat), checkSpans μ c asm ws x fuel o f n = true →
+      ∀ j, j < n → mem (o + j) % 256 = (bytesOf 32 (den μ cd L env g x)).getD (f + j) 0
+  | _, 0, _, _, _, _, hj => by omega
+  | 0, _ + 1, _, _, h, _, _ => by cases h
+  | fuel + 1, n + 1, o, f, h, j, hj => by
+    simp only [checkSpans] at h
+    split at h
+    · rename_i t i k hit
+      simp only [Bool.and_eq_true, beq_iff_eq] at h
+      obtain ⟨⟨rfl, hex⟩, rest⟩ := h
+      rcases Nat.lt_or_ge j k with lt | ge
+      · obtain ⟨v, hv, hb⟩ := hh.2 _ _ _ (spanTag_bytes asm o ws _ hit j lt).2
+        rw [← (exactIs_sound hc hv hex).1]
+        exact hb
+      · have eq := checkSpans_sound hc hh fuel _ _ _ rest (j-k) (by omega)
+        rwa [show o + k + (j-k) = o+j by omega, show i + k + (j-k) = i+j by omega] at eq
+    · cases h
+
 theorem checkBytes_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
     {asm : Option Given} {ws : List Seg} {mem : Nat → Nat} (hh : Holds μ cd L env g asm ws mem) {x : Nat} :
     ∀ (n o f : Nat), checkBytes μ c asm ws x o f n = true →
-      ∀ j, j < n → mem (o + j) % 256 = (bytesOf 32 (den μ cd L env g x)).getD (f + j) 0
-  | 0, _, _, _, _, hj => by omega
-  | n + 1, o, f, h, j, hj => by
-      simp only [checkBytes, Bool.and_eq_true] at h
-      obtain ⟨h0, hrest⟩ := h
-      cases j with
-      | zero =>
-        split at h0
-        · rename_i t i hbt
-          simp only [Bool.and_eq_true, beq_iff_eq] at h0
-          obtain ⟨hi, hex⟩ := h0
-          subst hi
-          obtain ⟨v, hv, hb⟩ := hh.2 o t i hbt
-          rw [← (exactIs_sound hc hv hex).1]
-          simpa using hb
-        · cases h0
-      | succ j =>
-        have := checkBytes_sound hc hh n (o + 1) (f + 1) hrest j (by omega)
-        rwa [show o + 1 + j = o + (j + 1) by omega, show f + 1 + j = f + (j + 1) by omega] at this
+      ∀ j, j < n → mem (o + j) % 256 = (bytesOf 32 (den μ cd L env g x)).getD (f + j) 0 :=
+  fun n => checkSpans_sound hc hh n n
 
 theorem checkParts_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
     {asm : Option Given} (ha : AsmOk μ cd L env g asm) {ws : List Seg} {mem : Nat → Nat}
@@ -2690,12 +2727,12 @@ theorem cbytes_next [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List N
     · cases h
   · exact cway_next hc hs hm h
 
-theorem cstep_next [Modulus μ]
+theorem rawStep_next [Modulus μ]
  {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
     {s s' : CState} {w w' : List Nat} {m : Machine}
-    (hs : StateOk μ cd L env g s m) (h : cstep μ c s w = .next s' w') :
+    (hs : StateOk μ cd L env g s m) (h : rawStep μ c s w = .next s' w') :
     ∃ m', step cd c.code m = .next m' ∧ StateOk μ cd L env g s' m' := by
-  unfold cstep at h
+  unfold rawStep at h
   split at h
   · rename_i i len hi
     obtain ⟨hpc, hst, hmem⟩ := hs
@@ -2728,11 +2765,11 @@ theorem cstep_next [Modulus μ]
     exact hm'
   · cases h
 
-theorem cstep_done [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
+theorem rawStep_done [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
     {s : CState} {w : List Nat} {m : Machine}
-    (hs : StateOk μ cd L env g s m) (h : cstep μ c s w = .done) :
+    (hs : StateOk μ cd L env g s m) (h : rawStep μ c s w = .done) :
     step cd c.code m = .done (.returns (c.outs.map (den μ cd L env g))) := by
-  unfold cstep at h
+  unfold rawStep at h
   split at h
   · rename_i i len hi
     obtain ⟨hpc, hst, hmem⟩ := hs
@@ -2750,6 +2787,97 @@ theorem cstep_done [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List No
             · cases h
             · exact cexec_done hc hst hmem h
   · cases h
+
+theorem shadowed_lit {a b : Nat} {w : Seg} (h : shadowed a b w = true) :
+    ∃ d, w.place = .lit d ∧ a ≤ d ∧ d + w.len ≤ b := by
+  unfold shadowed at h
+  split at h
+  · simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+    exact ⟨_, by assumption, h⟩
+  · cases h
+
+theorem filter_tags (asm : Option Given) (a b : Nat) (ws : List Seg) :
+    (∀ o, o + 32 ≤ a ∨ b ≤ o →
+      wordTag asm (ws.filter fun v => !shadowed a b v) o = wordTag asm ws o) ∧
+    (∀ k, k < a ∨ b ≤ k →
+      byteTag asm (ws.filter fun v => !shadowed a b v) k = byteTag asm ws k) := by
+  induction ws with
+  | nil => exact ⟨fun _ _ => rfl, fun _ _ => rfl⟩
+  | cons w ws ih =>
+    cases hs : shadowed a b w
+    · constructor
+      · intro o ho
+        simp only [List.filter_cons, hs, Bool.not_false, ↓reduceIte, wordTag, ih.1 o ho]
+      · intro k hk
+        simp only [List.filter_cons, hs, Bool.not_false, ↓reduceIte, byteTag, ih.2 k hk]
+    · obtain ⟨d, hp, ha, hb⟩ := shadowed_lit hs
+      constructor
+      · intro o ho
+        simp only [List.filter_cons, hs, Bool.not_true, Bool.false_eq_true, ↓reduceIte, wordTag, hp, Place.reach,
+          ih.1 o ho]
+        rw [if_neg (by omega), if_pos (by omega)]
+      · intro k hk
+        simp only [List.filter_cons, hs, Bool.not_true, Bool.false_eq_true, ↓reduceIte, byteTag, hp, Place.reach,
+          ih.2 k hk]
+        rw [if_neg (by omega)]
+
+theorem compact_tags (asm : Option Given) : ∀ (n : Nat) (ws : List Seg),
+    (∀ o, wordTag asm (compact n ws) o = wordTag asm ws o) ∧
+    (∀ k, byteTag asm (compact n ws) k = byteTag asm ws k)
+  | 0, _ | _ + 1, [] => ⟨fun _ => rfl, fun _ => rfl⟩
+  | n + 1, w :: ws => by
+    obtain ⟨hw,hb⟩ := compact_tags asm n ws
+    cases hp : w.place
+    case lit a =>
+      obtain ⟨fw,fb⟩ := filter_tags asm a (a + w.len) (compact n ws)
+      constructor
+      · intro o
+        simp only [compact, hp, wordTag, Place.reach]
+        split
+        · rfl
+        split
+        · rename_i h
+          exact (fw o h).trans (hw o)
+        · rfl
+      · intro k
+        simp only [compact, hp, byteTag, Place.reach]
+        split
+        · rfl
+        · exact (fb k (outside (by assumption))).trans (hb k)
+    all_goals constructor <;> intro k <;> simp only [compact, hp, wordTag, byteTag, hw, hb]
+
+theorem cstep_raw {c : Ctx} {s s' : CState} {w w' : List Nat} (h : cstep μ c s w = .next s' w') :
+    ∃ t n, rawStep μ c s w = .next t w' ∧ s' = { t with mem := compact n t.mem } := by
+  unfold cstep at h
+  cases hr : rawStep μ c s w <;> rw [hr] at h
+  case next t u =>
+    simp only at h
+    split at h
+    · cases h
+      exact ⟨_, 0, rfl, rfl⟩
+    · cases h
+      exact ⟨t, _, rfl, rfl⟩
+  all_goals cases h
+
+theorem cstep_next [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
+    {s s' : CState} {w w' : List Nat} {m : Machine}
+    (hs : StateOk μ cd L env g s m) (h : cstep μ c s w = .next s' w') :
+    ∃ m', step cd c.code m = .next m' ∧ StateOk μ cd L env g s' m' := by
+  obtain ⟨t,n,hr,rfl⟩ := cstep_raw h
+  obtain ⟨m',hm,hpc,hst,hmem⟩ := rawStep_next hc hs hr
+  refine ⟨m',hm,hpc,hst,fun asm ha => ?_⟩
+  simp only [Holds, (compact_tags asm n t.mem).1, (compact_tags asm n t.mem).2]
+  exact hmem asm ha
+
+theorem cstep_done [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
+    {s : CState} {w : List Nat} {m : Machine}
+    (hs : StateOk μ cd L env g s m) (h : cstep μ c s w = .done) :
+    step cd c.code m = .done (.returns (c.outs.map (den μ cd L env g))) := by
+  apply rawStep_done hc hs
+  unfold cstep at h
+  cases hr : rawStep μ c s w <;> rw [hr] at h
+  case next => simp only at h; split at h <;> cases h
+  all_goals first | rfl | cases h
 
 theorem reaches_next {cd : Call} {code : List Nat} {m m' : Machine} {out : Outcome}
     (h : step cd code m = .next m') : Reaches cd code m' out → Reaches cd code m out

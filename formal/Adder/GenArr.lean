@@ -4188,8 +4188,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
 
 /-- The definitions of the check: the bytes, the kernel's nodes and
     bodies written out, the tries and the contexts. -/
-def defs (j : Job) (codeHex : String) (splitProof direct : Bool := false)
-    (shared : Option String := none) : Except String String := do
+def defs (j : Job) (codeHex : String) (splitProof direct : Bool := false) : Except String String := do
   let k := j.k
   let codeText := String.ofList (codeHex.toList.filter Char.isAlphanum)
   let mut out := s!"/-- Bytecode length in bytes. -/\nnoncomputable def codeLen : Nat := {j.code.length}\n\n" ++
@@ -4197,28 +4196,17 @@ def defs (j : Job) (codeHex : String) (splitProof direct : Bool := false)
     "/-- The deployed bytes. Irreducible so that only the kernel ever expands them. -/\n" ++
     "@[irreducible] noncomputable def code : List Nat := bytesOf codeLen codeNat\n\n" ++
     "/-! The kernel's nodes and bodies, written out: the checks run against these. -/\n\n"
-  -- A bundle uses a single lowered graph. Its last satellite is already
-  -- imported by every caller. Only instruction tables are contract-local.
-  if let some base := shared then
-    out := out ++ s!"noncomputable abbrev lowNodes := {base}.lowNodes\n\n" ++
-      s!"noncomputable abbrev graphT := {base}.graphT\n\n" ++
-      s!"noncomputable abbrev lowBodies := {base}.lowBodies\n\n"
-    for (_, b) in indexed k.bodies do
-      out := out ++ s!"noncomputable abbrev lowBody{b} := {base}.lowBody{b}\n\n" ++
-        s!"noncomputable abbrev lowB{b} := {base}.lowB{b}\n\n" ++
-        s!"noncomputable abbrev bodyT{b} := {base}.bodyT{b}\n\n"
-  else
-    out := out ++ s!"noncomputable def lowNodes : List Node := {nodesText k.nodes}\n\n"
-    for (B, b) in indexed k.bodies do
-      let stop := match B.stop with
-        | some st => s!"(some {st})"
-        | none => "none"
-      out := out ++ s!"noncomputable def lowBody{b} : List Node := {nodesText B.nodes}\n\n" ++
-        s!"noncomputable def lowB{b} : Body := ⟨lowBody{b}, {nums B.next}, {nums B.anext}, {asksText B.requires}, {stop}⟩\n\n"
-    out := out ++ s!"noncomputable def lowBodies : List Body := {list ((List.range k.bodies.length).map fun b => s!"lowB{b}")}\n\n"
-    out := out ++ s!"noncomputable def graphT : Trie Node :=\n  {trie anode (ofList k.nodes)}\n\n"
-    for (B, b) in indexed k.bodies do
-      out := out ++ s!"noncomputable def bodyT{b} : Trie Node :=\n  {trie anode (ofList B.nodes)}\n\n"
+  out := out ++ s!"noncomputable def lowNodes : List Node := {nodesText k.nodes}\n\n"
+  for (B, b) in indexed k.bodies do
+    let stop := match B.stop with
+      | some st => s!"(some {st})"
+      | none => "none"
+    out := out ++ s!"noncomputable def lowBody{b} : List Node := {nodesText B.nodes}\n\n" ++
+      s!"noncomputable def lowB{b} : Body := ⟨lowBody{b}, {nums B.next}, {nums B.anext}, {asksText B.requires}, {stop}⟩\n\n"
+  out := out ++ s!"noncomputable def lowBodies : List Body := {list ((List.range k.bodies.length).map fun b => s!"lowB{b}")}\n\n"
+  out := out ++ s!"noncomputable def graphT : Trie Node :=\n  {trie anode (ofList k.nodes)}\n\n"
+  for (B, b) in indexed k.bodies do
+    out := out ++ s!"noncomputable def bodyT{b} : Trie Node :=\n  {trie anode (ofList B.nodes)}\n\n"
   out := out ++ s!"noncomputable def tableT : Trie (Instr × Nat) :=\n  {trie (fun (i, len) => s!"{instr i}, {len}") j.table}\n\n" ++
     s!"abbrev ctx : Ctx := ⟨graphT, {k.nodes.length}, tableT, {j.stop}, code, {nums k.outs}⟩\n\n"
   for (B, b) in indexed k.bodies do
@@ -4808,7 +4796,7 @@ def arrayRewrite (k : Kernel.Compiled) (term text : String) : Except String (Opt
 def structured (k : Kernel.Compiled) (t : Target) (codeHex factsText planText lowText : String)
     (witness : String := "") (splitProof : Bool := false) (graphOnly : Bool := false)
     (blocks : List ForkBlock := []) (remotes : List Remote := []) (pins : String := "")
-    (rom : Option (Nat × List Nat) := none) (shared : Option String := none) : Except String String := do
+    (rom : Option (Nat × List Nat) := none) : Except String String := do
   let rw? ← arrayRewrite k t.kernel witness
   let original := t.kernel
   let k := (rw?.map (·.kernel)).getD k
@@ -4831,7 +4819,7 @@ def structured (k : Kernel.Compiled) (t : Target) (codeHex factsText planText lo
   let large := term.utf8ByteSize > 8 * 65536 && term.contains "adder_turn% "
   let term := if large then term else term.replace "adder_turn% " "adder_step% "
   let proofImports := if term.contains "Simplify.forward_to" || term.contains "adder_step%" || term.contains "sharedJoin " then ["Adder.StepProof"] else []
-  let mut out := header t (["Adder.ArrLoop", "Adder.RefineArr"] ++ proofImports ++ (if written.checks.contains "ArrayJoin." then ["Adder.ArrayJoin"] else []) ++ (if written.checks.contains "WordCopy.startsSmall" then ["Adder.Carried"] else []) ++ (if written.checks.contains "PrefixHash.check" then ["Adder.PrefixHash"] else []) ++ (if written.checks.contains "Select.run" then ["Adder.Select"] else []) ++ (if j.heap || !remotes.isEmpty || written.checks.contains "WordCopy.entryOk" then ["Adder.HeapRegion"] else []) ++ (if written.checks.contains "Snapshot.bulkRun" then ["Adder.Snapshot"] else []) ++ (if j.hasCalls then ["Adder.WideProof"] else if j.hasSlices then ["Adder.Slice"] else if written.images.isEmpty then [] else ["Adder.Rom"])) ++ (rw?.map (·.defs)).getD "" ++ modulusDefs j.μ t.kernel ++ (← defs j codeHex splitProof (term.contains "litEntry_ok") shared)
+  let mut out := header t (["Adder.ArrLoop", "Adder.RefineArr"] ++ proofImports ++ (if written.checks.contains "ArrayJoin." then ["Adder.ArrayJoin"] else []) ++ (if written.checks.contains "WordCopy.startsSmall" then ["Adder.Carried"] else []) ++ (if written.checks.contains "PrefixHash.check" then ["Adder.PrefixHash"] else []) ++ (if written.checks.contains "Select.run" then ["Adder.Select"] else []) ++ (if j.heap || !remotes.isEmpty || written.checks.contains "WordCopy.entryOk" then ["Adder.HeapRegion"] else []) ++ (if written.checks.contains "Snapshot.bulkRun" then ["Adder.Snapshot"] else []) ++ (if j.hasCalls then ["Adder.WideProof"] else if j.hasSlices then ["Adder.Slice"] else if written.images.isEmpty then [] else ["Adder.Rom"])) ++ (rw?.map (·.defs)).getD "" ++ modulusDefs j.μ t.kernel ++ (← defs j codeHex splitProof (term.contains "litEntry_ok"))
   out := out ++ pins
   if let some (addr,bs) := rom then
     unless remotes.isEmpty && !written.images.isEmpty do throw "expected a standalone external table lookup"
@@ -4938,6 +4926,13 @@ def writeModules (ns text : String) (limit : Nat) (prior : String := "") : IO Un
   let mut groups : Array (Array String) := #[#[], #[], #[]]
   for decl in body.splitOn "\n\n" do
     groups := groups.modify (if compact then 2 else classifyDecl decl) (·.push decl)
+  -- Project source enters through the named kernel. Keep the literal
+  -- data and closed decisions independent of unrelated source edits.
+  let project := ["Export", "Planned", "Refined"].find? fun m =>
+    ns == "Artifact" && intro.contains s!"import {m}\n"
+  let intro := match project with
+    | some m => intro.replace s!"import {m}\n" "import Adder.PreludeSpans\nimport Adder.Export\n"
+    | none => intro
   let mut modules : Array String := #[]
   let mut imports := []
   for stage in [:3] do
@@ -4968,6 +4963,9 @@ def writeModules (ns text : String) (limit : Nat) (prior : String := "") : IO Un
       let name := if last then ns else s!"{ns}Part{modules.size}"
       let start := if imports.isEmpty then intro ++ marker else header ⟨"",imports,ns⟩ []
       let extra := if chunk.contains "adder_run% " then "import Adder.TurnProof\n" else ""
+      let extra := match project with
+        | some m => if stage == 2 || chunk.contains ".kernel" then extra ++ s!"import {m}\n" else extra
+        | none => extra
       let trailer := if last then "" else s!"end\nend {ns}\n"
       writeChanged (name ++ ".lean") (extra ++ start ++ options ++ chunk ++ trailer)
       modules := modules.push name
