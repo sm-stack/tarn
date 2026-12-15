@@ -18,7 +18,7 @@ const SEARCH: &[&str] = &[
 ];
 // Relocatable units need a free stack window for their continuation,
 // scratch cursor and deep copies at joins.
-const BOUNDED_OBJECTS: &str = "--beam 2 --moves 3 --swap 6 --again 0 --hot 0 --turn-jumps 1 --bounded-joins 1 --places 14 --word-bounds 1 --stride-bounds 1 --deep-operands 1 --shapes 0 --objects 1";
+const BOUNDED_OBJECTS: &str = "--beam 2 --moves 3 --swap 6 --again 0 --turn-jumps 1 --bounded-joins 1 --places 14 --word-bounds 1 --stride-bounds 1 --deep-operands 1 --shapes 0 --objects 1";
 // Expanded loop bodies expose repeated literals and address arithmetic.
 const INLINE_OBJECTS: &str = "--pin 1 --immediate-offsets 1 --fuse-count 1 --align-turns 1";
 const CASCADE: &str = "--hot 1 --cascade 1";
@@ -397,35 +397,159 @@ impl Drop for LeanJob<'_> {
     }
 }
 
+struct SplitCandidate {
+    partition: split::Partition,
+    path: PathBuf,
+    placement: String,
+    module: String,
+}
+
+// Always retain the bounded object as the first entry. Replaying the
+// competition in submission order also gives a deterministic runner-up
+// if the generator rejects a layout.
+fn split_winner(trials: &[SplitCandidate], runs: u64, weight: u128) -> usize {
+    (1..trials.len()).fold(0, |best, i| {
+        if trials[i]
+            .partition
+            .beats(&trials[best].partition, runs, weight)
+        {
+            i
+        } else {
+            best
+        }
+    })
+}
+
+// Preserve the three existing frame searches. Also compete whole-bundle
+// schedules, including one without hot-frame specialization: removing the
+// scratch cursor of a leaf can prevent a profitable cut.
+fn split_layouts(graph: &adder::graph::Parsed, p: &split::Partition) -> Vec<String> {
+    let units = || std::iter::once(&graph.graph).chain(graph.bodies.iter().map(|b| &b.graph));
+    let counted = units().any(|g| g.loops.iter().any(|l| l.count.is_some()));
+    let mut inputs = LayoutInputs::new(graph, counted);
+    let mut unique = std::collections::HashSet::new();
+    let mut trials = vec![];
+    let mut add = |options: &str, hot: &[usize]| {
+        let mut flags = format!("{BOUNDED_OBJECTS} {INLINE_OBJECTS} {options}");
+        for id in hot {
+            flags.push_str(&format!(" --hot-frame {id}"));
+        }
+        let args = flags
+            .split_whitespace()
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        if unique.insert(inputs.key(&args)) {
+            trials.push(flags);
+        }
+    };
+    let hot = &p.hot;
+    add("--simplify 0 --land 0", hot);
+    add("--lanes 1", hot);
+    add("--lanes 1 --deep-hot 1", hot);
+    add(
+        "--hot 1 --beam 4 --moves 5 --cascade 1 --lanes 1 --lazy-mod 1",
+        hot,
+    );
+    add("--beam 6 --moves 5 --read-schedule 1 --entry-cost 1 --keep-spills 1 --static-entries 1 --lanes 1 --lazy-mod 1", &[]);
+    if units().any(|g| {
+        g.nodes
+            .iter()
+            .any(|n| matches!(n, adder::graph::FNode::ASet(..)))
+    }) {
+        add(
+            "--beam 4 --moves 4 --lanes 1 --lazy-mod 1 --forward 1 --static-entries 1",
+            &[],
+        );
+    }
+    // One combined schedule for the highest-ranked feasible edit.
+    // Expansion keeps the scratch cursor even with hot scheduling.
+    let mut combined = true;
+    for batch in &p.expand {
+        for edit in [1, 4, 2] {
+            if adder::simplify::expand_selected(
+                &mut graph.clone(),
+                edit,
+                &batch.bodies,
+                batch.budget,
+            )
+            .is_none()
+            {
+                continue;
+            }
+            let mut flags = format!(
+                "--lanes 1 --deep-hot 1 --expand {edit} --budget {}",
+                batch.budget
+            );
+            for id in &batch.bodies {
+                flags.push_str(&format!(" --hot-body {id}"));
+            }
+            add(&flags, hot);
+            if combined {
+                add(&format!("{flags} --hot 1 --beam 6 --moves 5 --cascade 1 --lazy-mod 1 --read-schedule 1 --static-entries 1"), hot);
+                combined = false;
+            }
+        }
+    }
+    trials
+}
+
 impl Project {
-    // All candidates share the same source. Each new export may renumber
-    // bodies and loops, so preserve the complete winning object and plan.
+    // Run the complete generator only for a potential winner. Its output
+    // names are fixed, so change directory inside the child process after
+    // imports. Never overwrite the user's proof modules during search.
+    fn generate_partition(&self, trial: &SplitCandidate, tmp: &Path) -> Result<()> {
+        let plan = ExportPlan::from_frames(trial.placement.clone());
+        let module = plan.module();
+        if !trial.placement.is_empty() {
+            self.export(&plan)?;
+        }
+        let staging = tempfile::tempdir_in(tmp)?;
+        let dir = staging.path().to_str().ok_or("invalid trial directory")?;
+        Candidate::publish_plan(&trial.path, dir, &self.name, &plan)?;
+        trial.partition.bundle.publish(self, dir, module)?;
+        let check = staging.path().join("CheckLayout.lean");
+        let entry = self.lean_entry(module)?;
+        let links = trial.partition.bundle.lean();
+        let cwd = serde_json::to_string(dir)?;
+        let base = &self.name;
+        let limit = self
+            .proof_split_segments
+            .unwrap_or(24)
+            .saturating_mul(2048)
+            .clamp(8192, 65536);
+        fs::write(
+            &check,
+            format!(
+                r#"import {module}
+import Adder.GenBundle
+#eval do
+  IO.Process.setCurrentDir {cwd}
+  Adder.Kernel.Gen.bundle {entry}.kernel "{entry}.kernel" "{base}" {links} {limit} "{module}"
+"#
+            ),
+        )?;
+        lake(&["env", "lean", check.to_str().ok_or("invalid check path")?])
+    }
+
     fn choose_partition(
         &self,
         mut best: split::Partition,
         fast: bool,
-        mut path: PathBuf,
+        path: PathBuf,
         tmp: &Path,
         runs: u64,
         dir: &str,
     ) -> Result<Vec<u8>> {
-        let mut placement = String::new();
-        let weight = self.workload("Export")?.iter().map(Case::weight).sum::<u64>() as usize;
+        let cases = self.workload("Export")?;
+        let weight = cases.iter().map(|case| u128::from(case.weight())).sum();
         let project = cache::Key::project(self)?;
         let prior = best.hits.clone();
         let lean = LeanSlots(Mutex::new(self.jobs.min(2)), Condvar::new());
-        let trial = |plan: &str, hot: &[usize], simplify: bool, deep: bool, edit: u32, bodies: &[usize]| -> Result<_> {
-            let plan = ExportPlan::from_frames(plan.to_owned());
-            let module = if hot.is_empty() {
-                let _job = lean.acquire();
-                self.trial_export(&plan, &project)?
-            } else {
-                plan.module().to_owned()
-            };
-            let module = module.as_str();
+        let trial = |placement: &str, module: &str, flags: &str| -> Result<SplitCandidate> {
             let out = tempfile::tempdir_in(tmp)?.keep();
             let mut cmd = Command::new(env::current_exe()?);
-            cmd.args(["__candidate", &format!("{module}.graph")])
+            cmd.env("ADDER_VERIFY_IR", "1")
+                .args(["__candidate", &format!("{module}.graph")])
                 .arg(&out)
                 .args([
                     "--runs",
@@ -433,57 +557,29 @@ impl Project {
                     "--turns",
                     &MODEL_TURNS.to_string(),
                 ])
-                .args(BOUNDED_OBJECTS.split_whitespace())
-                .args(if simplify {
-                    ["--simplify", "1", "--land", "1"]
-                } else {
-                    ["--simplify", "0", "--land", "0"]
-                })
-                .args(INLINE_OBJECTS.split_whitespace());
-            if edit != 0 {
-                cmd.args(["--expand", &edit.to_string(), "--budget", "2048"]);
-                for body in bodies { cmd.args(["--hot-body", &body.to_string()]); }
-            }
-            if deep {
-                cmd.args(["--deep-hot", "1"]);
-            }
-            for f in hot {
-                cmd.args(["--hot-frame", &f.to_string()]);
-            }
-            if simplify {
-                // Rewrites act on the entire graph. Compete separately and
-                // keep the matching certificate for satellite and Main.
-                cmd.args(["--lanes", "1"]);
-            }
+                .args(flags.split_whitespace());
             cache::layout(&mut cmd, !self.no_cache)?;
             let path = out.join("code");
             let objects = fs::read(path.with_extension("obj"))?;
-            let candidate = split::partition(&path, &objects, self, module, false, Some(&prior))?;
-            if !hot.is_empty() {
-                // Check the rewrite and every linked instruction trace
-                // before replacing the bounded fallback. This only runs
-                // the generator. Full kernel checking remains in verify.
-                let staging = out.join("linked");
-                let dir = staging.to_str().ok_or("invalid trial directory")?;
-                Candidate::publish_plan(&path, dir, &self.name, &plan)?;
-                candidate.bundle.publish(self, dir, module)?;
-                let base = serde_json::to_string(&staging.join(&self.name))?;
-                let check = out.join("CheckLayout.lean");
-                let entry = self.lean_entry(module)?;
-                let links = candidate.bundle.lean();
-                fs::write(
-                    &check,
-                    format!(
-                        r#"import {module}
-import Adder.GenBundle
-#eval Adder.Kernel.Gen.bundle {entry}.kernel "{entry}.kernel" {base} {links} 65536 "{module}" true
-"#
-                    ),
-                )?;
+            let partition =
+                split::partition(&path, &objects, self, module, runs, false, Some(&prior))?;
+            Ok(SplitCandidate {
+                partition,
+                path,
+                placement: placement.to_owned(),
+                module: module.to_owned(),
+            })
+        };
+        let inline = |placement: &str| -> Result<SplitCandidate> {
+            let module = {
                 let _job = lean.acquire();
-                lake(&["env", "lean", check.to_str().ok_or("invalid check path")?])?;
-            }
-            Ok((candidate, path))
+                self.trial_export(&ExportPlan::Inline(placement.to_owned()), &project)?
+            };
+            trial(
+                placement,
+                &module,
+                &format!("{BOUNDED_OBJECTS} {INLINE_OBJECTS} --simplify 0 --land 0"),
+            )
         };
         let joint = best.joint.take();
         let mut plans = std::mem::take(&mut best.plans);
@@ -492,12 +588,15 @@ import Adder.GenBundle
             costs: best.leaf_cost.clone(),
             ..Default::default()
         };
+        let mut trials = vec![SplitCandidate {
+            partition: best,
+            path,
+            placement: String::new(),
+            module: "Export".into(),
+        }];
         let mut tried = BTreeSet::new();
         let mut accepted = String::new();
-        // Simultaneously remove one expensive expansion in each multi-
-        // leaf caller, so the marginal effect in each exclusive frame
-        // can be measured with a single extra export. Combine the best
-        // subset observed for each caller and measure the result again.
+        // Probe each multi-leaf caller and recombine the measured subsets.
         for stage in 0..3 {
             if stage == 1 {
                 plans = vec![rollback.probe(&accepted)];
@@ -510,7 +609,7 @@ import Adder.GenBundle
                 .filter(|plan| !plan.is_empty() && tried.insert((*plan).clone()))
                 .collect();
             let results = parallel(self.opt_jobs, pending, |plan| {
-                (plan, trial(plan, &[], false, false, 0, &[]).map_err(|e| e.to_string()))
+                (plan, inline(plan).map_err(|e| e.to_string()))
             });
             for (plan, result) in results {
                 if stage > 0 {
@@ -518,102 +617,113 @@ import Adder.GenBundle
                 }
                 println!("  Inline trial · {plan}");
                 match result {
-                    Ok((candidate, file)) => {
+                    Ok(candidate) => {
                         if plan.split(',').count() > accepted.split_terminator(',').count() {
                             accepted = plan.clone();
                         }
-                        rollback.record(plan, &candidate.exclusive);
-                        if candidate.beats(&best, runs, weight) {
-                            best = candidate;
-                            path = file;
-                            placement = plan.clone();
-                        }
+                        rollback.record(plan, &candidate.partition.exclusive);
+                        trials.push(candidate);
                     }
                     Err(e) => eprintln!("  Skipping inline trial · {e}"),
                 }
             }
         }
-        // Preserve the compact rollback and its hot trials. A new cut may
-        // win before scheduling and lose afterwards. Hot IDs are relative
-        // to their own export, so never carry them across placements.
-        let mut finalists = vec![(placement.clone(), best.hot.clone())];
+        // Always compete the original export too. A frame which wins
+        // before unrolling can lose after it. Never mix frame IDs, graph
+        // side files or rewrite certificates between placements.
+        let winner = split_winner(&trials, runs, weight);
+        let mut finalists = vec![0];
+        if winner != 0 {
+            finalists.push(winner);
+        }
         if let Some(plan) = joint.filter(|p| !tried.contains(p)) {
             println!("  Cold split inline trial · {plan}");
-            match trial(&plan, &[], false, false, 0, &[]) {
-                Ok((candidate, file)) => {
-                    finalists.push((plan.clone(), candidate.hot.clone()));
-                    if candidate.beats(&best, runs, weight) {
-                        best = candidate;
-                        path = file;
-                        placement = plan;
-                    }
+            match inline(&plan) {
+                Ok(candidate) => {
+                    finalists.push(trials.len());
+                    trials.push(candidate);
                 }
                 Err(e) => eprintln!("  Skipping cold split · {e}"),
             }
         }
-        if !fast && path.with_extension("low").exists() {
-            lake(&["build", "+Adder.GenBundle"])?;
-            for (plan, hot) in finalists {
-                if hot.is_empty() {
+        if !fast {
+            for index in finalists {
+                let seed = &trials[index];
+                if seed.partition.hot.is_empty() {
                     continue;
                 }
-                let export = ExportPlan::from_frames(plan.clone());
-                if let ExportPlan::Inline(_) = &export {
-                    if let Err(e) = self.export(&export) {
-                        eprintln!("  Skipping hot export · {e}");
-                        continue;
-                    }
-                }
-                let variants = vec![(false, false), (true, false), (true, true)];
-                let results = parallel(self.opt_jobs, variants, |(simplify, deep)| {
-                    let result = trial(&plan, &hot, simplify, deep, 0, &[]).map_err(|e| e.to_string());
-                    ((simplify, deep), result)
+                let placement = &seed.placement;
+                let module = &seed.module;
+                let graph = crate::read_graph(&format!("{module}.graph"));
+                let layouts = split_layouts(&graph, &seed.partition);
+                println!(
+                    "  Split PGO · {} distinct layouts · hot frames {:?}",
+                    layouts.len(),
+                    seed.partition.hot
+                );
+                let results = parallel(self.opt_jobs, layouts, |flags| {
+                    let result = trial(placement, module, &flags).map_err(|e| e.to_string());
+                    (flags, result)
                 });
-                for ((simplify, deep), result) in results {
-                    println!("  Hot frames {hot:?} · simplify {simplify} · deep {deep}");
+                for (flags, result) in results {
+                    if let Some((_, edit)) = flags.split_once("--expand ") {
+                        println!("  Bundle --expand {edit}");
+                    }
                     match result {
-                        Ok((candidate, file)) if candidate.beats(&best, runs, weight) => {
-                            best = candidate;
-                            path = file;
-                            placement = plan.clone();
+                        Ok(candidate) => {
+                            if !candidate
+                                .partition
+                                .beats(&trials[0].partition, runs, weight)
+                            {
+                                continue;
+                            }
+                            let incumbent = &trials[split_winner(&trials, runs, weight)].partition;
+                            if flags.contains("--expand ")
+                                && !cases.iter().all(|case| {
+                                    match (
+                                        candidate.partition.bundle.run(case),
+                                        incumbent.bundle.run(case),
+                                    ) {
+                                        (Ok((new, _)), Ok((old, _))) => new.gas <= old.gas,
+                                        _ => false,
+                                    }
+                                })
+                            {
+                                continue;
+                            }
+                            trials.push(candidate);
                         }
-                        Ok(_) => (),
-                        Err(e) => eprintln!("  Skipping hot trial · {e}"),
+                        Err(e) => eprintln!("  Skipping split layout · {e}"),
                     }
                 }
             }
         }
-        let chosen = ExportPlan::from_frames(placement.clone());
-        if let ExportPlan::Inline(frames) = &chosen {
-            self.export(&chosen)?;
-            println!("  Selected inlining · {frames}");
-        }
-        if !fast && !best.expand.is_empty() && !best.hot.is_empty() {
-            let bodies = best.expand.clone();
-            let hot = best.hot.clone();
-            let cases = self.workload(chosen.module())?;
-            let graph = crate::read_graph(&format!("{}.graph", chosen.module()));
-            for edit in [1, 2, 4] {
-                if adder::simplify::expand_selected(&mut graph.clone(), edit, &bodies, 2048).is_none() { continue; }
-                println!("  Bundle --expand {edit} · bodies {bodies:?}");
-                match trial(&placement, &hot, true, true, edit, &bodies) {
-                    Ok((candidate, file)) if candidate.beats(&best, runs, weight)
-                        && cases.iter().all(|case| match (candidate.bundle.run(case), best.bundle.run(case)) {
-                            (Ok((new, _)), Ok((old, _))) => new.gas <= old.gas,
-                            _ => false,
-                        }) => {
-                            println!("  Improved bundle · {} → {} gas", best.price, candidate.price);
-                            best = candidate;
-                            path = file;
-                        }
-                    Ok(_) => (),
-                    Err(e) => eprintln!("  Skipping expansion · {e}"),
+        lake(&["build", "+Adder.GenBundle"])?;
+        let initial_price = trials[0].partition.price;
+        loop {
+            let index = split_winner(&trials, runs, weight);
+            let chosen = trials.remove(index);
+            if let Err(e) = self.generate_partition(&chosen, tmp) {
+                if index == 0 {
+                    return Err(e);
                 }
+                eprintln!("  Rejected bundle proof · {e}");
+                continue;
             }
+            if !chosen.placement.is_empty() {
+                println!("  Selected inlining · {}", chosen.placement);
+            }
+            if chosen.partition.price < initial_price {
+                println!(
+                    "  Improved bundle · {initial_price} → {} gas",
+                    chosen.partition.price
+                );
+            }
+            println!("  Selected bundle · {} gas", chosen.partition.price);
+            let plan = ExportPlan::from_frames(chosen.placement);
+            Candidate::publish_plan(&chosen.path, dir, &self.name, &plan)?;
+            return chosen.partition.bundle.publish(self, dir, plan.module());
         }
-        println!("  Selected bundle · {} gas", best.price);
-        Candidate::publish_plan(&path, dir, &self.name, &chosen)?;
-        best.bundle.publish(self, dir, chosen.module())
     }
 
     pub(super) fn build(&self, fast: bool, runs: u64, dir: &str) -> Result<Vec<u8>> {
@@ -671,7 +781,7 @@ import Adder.GenBundle
         {
             let out = tmp.path().join("bounded");
             let mut cmd = Command::new(env::current_exe()?);
-            cmd.args(["__candidate", "Export.graph"])
+            cmd.env("ADDER_VERIFY_IR", "1").args(["__candidate", "Export.graph"])
                 .arg(&out)
                 .args([
                     "--runs",
@@ -687,7 +797,7 @@ import Adder.GenBundle
             {
                 let objects = fs::read(path.with_extension("obj"))?;
                 if self.build.exceeds(&path, &objects)? {
-                    match split::partition(&path, &objects, self, "Export", auto_inline, None) {
+                    match split::partition(&path, &objects, self, "Export", runs, auto_inline, None) {
                         Ok(bundle) => {
                             return self.choose_partition(
                                 bundle,
@@ -1098,7 +1208,7 @@ import Adder.GenBundle
                 let emit = |objects: bool| -> Result<PathBuf> {
                     let out = tmp.path().join(if objects { "objects" } else { "frames" });
                     let mut cmd = Command::new(env::current_exe()?);
-                    cmd.args(["__candidate", "Export.graph"])
+                    cmd.env("ADDER_VERIFY_IR", "1").args(["__candidate", "Export.graph"])
                         .arg(&out)
                         .args(DEV[1].split_whitespace())
                         .args(["--simplify", "0", "--land", "0"]);
@@ -1118,7 +1228,7 @@ import Adder.GenBundle
                     let path = emit(true)?;
                     let objects = fs::read(path.with_extension("obj"))?;
                     let bundle =
-                        split::partition(&path, &objects, self, "Export", auto_inline, None)?;
+                        split::partition(&path, &objects, self, "Export", runs, auto_inline, None)?;
                     return self.choose_partition(bundle, fast, path, tmp.path(), runs, dir);
                 };
                 // Disabling inlining can itself bring the frame layout under budget.

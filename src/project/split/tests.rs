@@ -313,18 +313,18 @@ fn charge_cold_per_account_per_case_and_copy_per_word() {
     g.edges[0].cases = vec![(0, 1)];
     g.edges[2].cases = vec![(0, 1)];
     let p = [0, 1, 0, 1];
-    let dense = 60 + 15 * 2 + memory(1);
-    assert_eq!(g.score(&p).0, 2600 + 100 + 2 * dense + memory(130));
-    assert_eq!(g.score(&[0, 1, 0, 2]).0, g.score(&p).0 + 2500);
+    let dense = 105 + 15 + 18 + memory(1);
+    assert_eq!(g.score(&p).0, 2600 + 100 + 2 * dense + 24 + memory(130));
+    assert_eq!(g.score(&[0, 1, 0, 2]).0, g.score(&p).0 + 2500 - 24);
     g.edges[2].cases = vec![(1, 1)];
-    assert_eq!(g.score(&p).0, 2 * (2600 + dense + memory(130)));
+    assert_eq!(g.score(&p).0, 2 * (2600 + dense + memory(130)) + 24);
     let f = &mut g.nodes[1];
     f.lo = Some(64);
     f.transform = true;
     f.array_words = 512;
     assert_eq!(
         g.score(&[0, 1, 0, 0]).0,
-        2600 + 60 + 30 + 6 * 512 + memory(512) + memory(516)
+        2600 + 213 + 6 * 512 + memory(514) + memory(516)
     );
     assert_eq!(memory(512), 2048);
 }
@@ -456,4 +456,146 @@ fn dense_dispatch_reads_two_raw_words_and_rejects_an_unknown_id() {
     assert_eq!(sat.call(&data).output, data[32..]);
     data[31] = 43;
     assert!(sat.call(&data).reverted);
+}
+
+#[test]
+fn profiled_turns_use_all_batches_and_tightest_owner() {
+    // Repeated names must not confuse ownership. The middle body lives
+    // in two frames and is constrained by the smaller satellite slack.
+    let mut source =
+        adder::graph::parse("B\nWV 0\nU 1\nwadd 0 1\nN 2\nW 4\nU 4\nWL 0 1 0 0\nO 2\n");
+    let body = source.bodies[0].clone();
+    let mut g = star(CODE_LIMIT, 100);
+    g.nodes.truncate(2);
+    g.nodes[1].id = 9;
+    for i in 1..9 {
+        source.bodies.push(body.clone());
+        let mut turn = source.graph.loops[0].clone();
+        turn.body = i;
+        source.graph.loops.push(turn);
+    }
+    let mut shared = body;
+    shared.graph.loops.push(source.graph.loops[4].clone());
+    source.bodies.push(shared);
+    let mut bundle = Bundle {
+        main: Module {
+            bytes: 100,
+            ranges: vec![(0, 100, 0)],
+            ..Default::default()
+        },
+        satellites: vec![Module {
+            bytes: CODE_LIMIT - 120,
+            ranges: vec![(0, 100, 1)],
+            ..Default::default()
+        }],
+        monolithic_bytes: CODE_LIMIT + 1,
+        warnings: vec![],
+    };
+    let batches = g.loop_batches(&source, &bundle, &[0]);
+    assert_eq!(
+        batches
+            .iter()
+            .flat_map(|b| b.bodies.clone())
+            .collect::<Vec<_>>(),
+        (0..8).collect::<Vec<_>>()
+    );
+    assert_eq!(batches[0].budget, 4608);
+    assert_eq!(
+        batches
+            .iter()
+            .find(|b| b.bodies.contains(&4))
+            .unwrap()
+            .budget,
+        120
+    );
+    bundle.satellites[0].bytes = CODE_LIMIT;
+    source.bodies[2].requires.push((0, vec![], vec![]));
+    let selected: Vec<_> = g
+        .loop_batches(&source, &bundle, &[0])
+        .into_iter()
+        .flat_map(|b| b.bodies)
+        .collect();
+    assert_eq!(selected, [0, 1, 3, 5, 6, 7, 8]);
+}
+
+#[test]
+fn small_guard_and_counted_helper_require_a_bounded_source_trial() {
+    let mut source = adder::graph::parse(
+        "B\nWV 0\nU 1\nwadd 0 1\nN 2\nB\nWV 0\nU 4\nWL 0 1 0 0\nN 2\nW 4\nwcall 1 0 0\nO 1\n",
+    );
+    let mut g = star(400, 40);
+    g.edges.truncate(1);
+    g.edges[0].from = 2;
+    g.edges[0].calls = 8;
+    let mut bundle = Bundle {
+        main: Module {
+            functions: vec!["f2".into()],
+            bytes: 300,
+            ..Default::default()
+        },
+        satellites: vec![Module {
+            functions: vec!["f1".into()],
+            ..Default::default()
+        }],
+        monolithic_bytes: 500,
+        warnings: vec![],
+    };
+    let plans = |g: &Graph, source: &adder::graph::Parsed, bundle: &Bundle| {
+        g.expansion_plans(source, bundle, &Settings::default(), true)
+    };
+    assert_eq!(plans(&g, &source, &bundle), ["f1@f2"]);
+    bundle.main.bytes += 1;
+    assert!(plans(&g, &source, &bundle).is_empty());
+    bundle.main.bytes -= 1;
+    source.bodies[0].stop = Some(0);
+    assert!(plans(&g, &source, &bundle).is_empty());
+    source.bodies[0].stop = None;
+    source.bodies[0].requires.push((0, vec![], vec![]));
+    assert!(plans(&g, &source, &bundle).is_empty());
+    g.nodes[1].id = 0;
+    assert!(plans(&g, &source, &bundle).is_empty());
+    g.nodes[1].local = true;
+    bundle.main.functions.push("f1".into());
+    bundle.satellites[0].functions.clear();
+    assert_eq!(plans(&g, &source, &bundle), ["f1@f2"]);
+    source.bodies[0].requires[0].1.push(1);
+    assert!(plans(&g, &source, &bundle).is_empty());
+}
+
+#[test]
+fn scalar_boundary_cost_matches_revm_for_repeated_calls() {
+    // Call an identity FN twice with fresh caller memory. The trailing
+    // STOP leaves both results on the stack in the two layouts.
+    let mut code = vec![];
+    let mut g = star(CODE_LIMIT, 100);
+    g.nodes.truncate(2);
+    g.edges.truncate(2);
+    for e in &mut g.edges {
+        push(&mut code, 42);
+        let resume = code.len() + 7;
+        push(&mut code, resume);
+        push(&mut code, 0);
+        e.pc = code.len();
+        e.to = 1;
+        e.calls = 1;
+        e.floor = 8;
+        e.cases = vec![(0, 1)];
+        code.extend([0x56, 0x5b]);
+    }
+    code.push(0);
+    let start = code.len();
+    for e in &g.edges {
+        patch(&mut code, e.pc - 2, start);
+    }
+    g.nodes[0].end = start;
+    g.nodes[1].start = start;
+    code.extend([0x5b, 0x56]);
+    g.nodes[1].end = code.len();
+    let bundle = g.link(&code, &[0, 1]).unwrap();
+    let mut world = evmrun::World::new(&bundle.main.code);
+    bundle.install(&mut world).unwrap();
+    let direct = evmrun::World::new(&code).call(&[]);
+    let remote = world.call(&[]);
+    assert!(direct.error.is_none() && remote.error.is_none());
+    assert_eq!(g.score(&[0, 1]).0, u128::from(remote.gas - direct.gas));
 }

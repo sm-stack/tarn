@@ -130,21 +130,55 @@ impl Graph {
         Some(p.into_iter().map(|b| rank[b]).collect())
     }
 
+    // Increment over a local FN jump. Count the success path in stubs.rs
+    // and link.rs, including the first dispatcher comparison. A cursor
+    // replaces the first input word with the route ID. A slice is copied
+    // only on send, a transform copies in both VMs.
     pub(super) fn cost(&self, e: &Edge) -> u128 {
         let f = &self.nodes[e.to];
-        let words = (f.inputs + f.outputs) as u128;
-        let copied = f.array_words as u128;
-        // SWAP/PUSH/MSTORE in one VM, PUSH/load in the other. Include
-        // dispatch, success branch, warm account and fresh child memory.
-        let per_call = 100 + 60 + 15 * words + 6 * copied + memory((f.outputs as u128).max(copied));
-        u128::from(e.calls.max(e.floor)) * per_call
+        let (args, results) = (f.inputs as u128, f.outputs as u128);
+        let (stub_and_wrapper, child_words) = if f.transform {
+            let n = f.array_words as u128;
+            (
+                213 + 6 * n,
+                if n == 0 {
+                    0
+                } else {
+                    f.lo.unwrap_or(0).div_ceil(32) as u128 + n
+                },
+            )
+        } else if f.lo.is_some() {
+            let copy = if f.slice_words == 0 {
+                0
+            } else {
+                18 + 3 * f.slice_words as u128
+            };
+            (98 + 21 * args + 27 * results + copy, results)
+        } else {
+            (105 + 15 * args + 18 * results, results)
+        };
+        e.frequency() * (100 + stub_and_wrapper + memory(child_words))
     }
     pub(super) fn score(&self, p: &[usize]) -> (u128, usize) {
         let mut gas = Overhead::default();
+        let mut routes = BTreeMap::<_, u128>::new();
         for e in &self.edges {
             if p[e.from] != p[e.to] && !self.nodes[e.to].replicate {
                 gas.add(self, e, p[e.from], p[e.to]);
+                *routes.entry((p[e.to], e.to)).or_default() += e.frequency();
             }
+        }
+        // link() orders distinct targets by frame index within each bin.
+        // Extra rows are nonnegative, so visit() can omit them in its bound.
+        let mut previous = None;
+        let mut row = 0;
+        for ((bin, _), calls) in routes {
+            if previous != Some(bin) {
+                previous = Some(bin);
+                row = 0;
+            }
+            gas.gas += 24 * row * calls;
+            row += 1;
         }
         (gas.gas, *p.iter().max().unwrap())
     }

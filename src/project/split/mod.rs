@@ -178,6 +178,16 @@ struct Edge {
     // Distinct manifest transactions which executed this jump.
     cases: Vec<(usize, u64)>,
 }
+impl Edge {
+    fn frequency(&self) -> u128 {
+        u128::from(if self.calls == 0 {
+            self.floor
+        } else {
+            self.calls
+        })
+    }
+}
+
 struct Graph {
     nodes: Vec<Frame>,
     edges: Vec<Edge>,
@@ -227,7 +237,7 @@ impl Overhead {
         let end = base + (header + f.array_words).max(f.outputs);
         // Unobserved calls share a single static transaction.
         for &(case, weight) in if e.cases.is_empty() {
-            &[(0, 1)][..]
+            &[(usize::MAX, 1)][..]
         } else {
             &e.cases
         } {
@@ -298,34 +308,30 @@ pub(super) struct Partition {
     pub plans: Vec<String>,
     pub joint: Option<String>,
     pub hot: Vec<usize>,
-    pub expand: Vec<usize>,
+    pub expand: Vec<expansion::Batch>,
     pub exclusive: BTreeMap<String, u64>,
     pub leaf_cost: BTreeMap<String, u64>,
     pub hits: BTreeMap<String, u64>,
 }
 
-impl Partition {
-    pub fn beats(&self, other: &Self, runs: u64, cases: usize) -> bool {
-        let rank = |p: &Self| {
-            let (gas, satellites, bytes) = p.rank();
-            let deploy = 200 * bytes as u128 + 32_000 * satellites as u128;
-            (gas.saturating_mul(runs.into()).saturating_add(deploy * cases as u128), gas, satellites, bytes)
-        };
-        self.price <= other.price && rank(self) < rank(other)
-    }
+// Account for code deposit, each additional CREATE2 and Main's cold
+// EXTCODEHASH (plus 23 gas of pushes, comparison and branch). The same
+// tradeoff applies when comparing replication to sharing within a layout.
+fn rank(bundle: &Bundle, gas: u128, runs: u64, weight: u128) -> (u128, u128, usize, usize) {
+    let satellites = bundle.satellites.len();
+    let bytes = bundle.main.bytes + bundle.satellites.iter().map(|m| m.bytes).sum::<usize>();
+    let deploy = 200 * bytes as u128 + (32_000 + 2_623) * satellites as u128;
+    let total = gas
+        .saturating_mul(runs.into())
+        .saturating_add(deploy.saturating_mul(weight));
+    (total, gas, satellites, bytes)
+}
 
-    fn rank(&self) -> (u128, usize, usize) {
-        (
-            self.price,
-            self.bundle.satellites.len(),
-            self.bundle.main.bytes
-                + self
-                    .bundle
-                    .satellites
-                    .iter()
-                    .map(|m| m.bytes)
-                    .sum::<usize>(),
-        )
+impl Partition {
+    pub fn beats(&self, other: &Self, runs: u64, weight: u128) -> bool {
+        self.price <= other.price
+            && rank(&self.bundle, self.price, runs, weight)
+                < rank(&other.bundle, other.price, runs, weight)
     }
 }
 
@@ -338,7 +344,7 @@ impl Graph {
                 || f.local
                 || f.transform
                 || f.slice_words != 0
-                || f.bytes() >= 2048
+                || f.bytes() >= self.limit / 2
                 || self.edges.iter().any(|e| e.from == i)
             {
                 continue;
@@ -399,6 +405,7 @@ pub(super) fn partition(
     code: &[u8],
     p: &Project,
     module: &str,
+    runs: u64,
     plan_inline: bool,
     prior: Option<&BTreeMap<String, u64>>,
 ) -> Result<Partition> {
@@ -513,6 +520,7 @@ pub(super) fn partition(
         );
     }
     let mut winner = None;
+    let weight = workload.iter().map(|case| u128::from(case.weight())).sum();
     // A more expensive cut can run out of forwarded gas even when the
     // pilot passed. Score only cuts that satisfy every manifest case.
     for replicate in [false, true] {
@@ -523,6 +531,11 @@ pub(super) fn partition(
             search = g.search().unwrap_or_default();
         }
         'cuts: for ((estimate, _), plan) in std::mem::take(&mut search.best) {
+            // An improved layout may also fit as one module. A local
+            // placement has no satellite proof and is not a bundle.
+            if plan.iter().all(|&bin| bin == 0) {
+                continue;
+            }
             let mut bundle = g.link(code, &plan)?;
             // With no samples, price the remaining frame transitions as well
             // as the cut. Otherwise every legal expansion would tie at zero.
@@ -551,7 +564,7 @@ pub(super) fn partition(
                 println!(
                     "  Cut estimate {estimate} · revm {gas} gas · {} contracts{}",
                     1 + bundle.satellites.len(),
-                    if replicate { " · leaf sharing" } else { "" }
+                    if replicate { " · leaf replication" } else { "" }
                 );
                 for e in &g.edges {
                     if e.calls == 0 && plan[e.from] != plan[e.to] && !g.nodes[e.to].replicate {
@@ -562,9 +575,7 @@ pub(super) fn partition(
                     }
                 }
             }
-            let bytes =
-                bundle.main.bytes + bundle.satellites.iter().map(|m| m.bytes).sum::<usize>();
-            let rank = (gas, bundle.satellites.len(), bytes);
+            let rank = rank(&bundle, gas, runs, weight);
             if winner.as_ref().is_none_or(|(best, _)| rank < *best) {
                 winner = Some((rank, bundle));
             }
@@ -573,38 +584,15 @@ pub(super) fn partition(
             }
         }
     }
-    let ((price, _, _), bundle) = winner.ok_or("no candidate partition")?;
+    let ((_, price, _, _), bundle) = winner.ok_or("no candidate partition")?;
     let gas = g.profile(&bundle, &workload)?;
     let mut ranked: Vec<_> = (0..g.nodes.len()).filter(|&i| gas[i] > 0).collect();
     ranked.sort_by_key(|&i| std::cmp::Reverse(gas[i]));
-    // Array objects use source body numbers. Descend counted loops
-    // within a measured frame, stopping at calls (separately ranked).
-    let mut expand = Vec::new();
-    if !bundle.satellites.is_empty() && path.with_extension("low").exists() && adder::simplify::eligible(&graph) {
-        for &i in &ranked {
-            let frame = &g.nodes[i];
-            let modules = std::iter::once(&bundle.main).chain(&bundle.satellites);
-            let room = modules.filter(|m| if i == 0 { std::ptr::eq(*m, &bundle.main) }
-                else { m.functions.contains(&frame.name) })
-                .map(|m| CODE_LIMIT.saturating_sub(m.bytes)).min().unwrap_or(0);
-            if room < 2048 { continue; }
-            let mut pending = vec![if i == 0 { &graph.graph } else { &graph.bodies[frame.id].graph }];
-            let mut seen = BTreeSet::new();
-            while let Some(unit) = pending.pop() {
-                for lp in unit.loops.iter().filter(|lp| lp.count.is_some()) {
-                    let id = lp.body as usize;
-                    if !seen.insert(id) { continue; }
-                    let b = &graph.bodies[id];
-                    if b.graph.loops.is_empty() && !b.ends() && !expand.contains(&id) {
-                        expand.push(id);
-                        if expand.len() == 3 { break; }
-                    } else { pending.push(&b.graph); }
-                }
-                if expand.len() == 3 { break; }
-            }
-            if expand.len() == 3 { break; }
-        }
-    }
+    let expand = if path.with_extension("low").exists() && adder::simplify::eligible(&graph) {
+        g.loop_batches(&graph, &bundle, &ranked)
+    } else {
+        vec![]
+    };
     let hot = ranked.into_iter().take(16).map(|i| if i == 0 { usize::MAX } else { g.nodes[i].id }).collect();
     let exclusive = g
         .nodes
