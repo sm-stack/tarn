@@ -297,8 +297,9 @@ impl Kernel {
         }
         let arrays = adder::graph::has_payloads(&source.requires, &source.bodies) || source.graph.needs_regions(&source.bodies);
         let (share, fold) = (share || arrays, fold && !arrays);
+        let local_words = share && hot && !arrays;
         let copy_with = |share: bool, fold: AtOnce, split_reads: bool| {
-            let build = |roots: &[u32]| Shared::with_options(&source.graph, roots, &source.bodies, &source.requires, share, fold, adder::arrays::Options { stops, simplify, satellites, specialize, split_reads, hot, word_bounds, stride_bounds, forward });
+            let build = |roots: &[u32]| Shared::with_options(&source.graph, roots, &source.bodies, &source.requires, share, fold, adder::arrays::Options { stops, simplify, satellites, specialize, split_reads, hot: hot && (share || local_words), word_bounds, stride_bounds, forward });
             let mut shared = build(&source.outputs)?;
             // Failure is observable even when no return value is used.
             if source.ran.iter().any(|&(_, id, _)| id as usize >= shared.to.len()) {
@@ -320,7 +321,7 @@ impl Kernel {
         };
         let changed = differs(&copies[0].shared, &source.graph.nodes, &source.bodies);
         if share && changed && !arrays {
-            copies.push(Copy { how: "as written", share: false, at_once: false, hinted: false, shared: copy(false, AtOnce::Nowhere)? });
+            copies.push(Copy { how: if local_words { "local words" } else { "as written" }, share: false, at_once: false, hinted: false, shared: copy(false, AtOnce::Nowhere)? });
         }
         for at in 0..if fold { copies.len() } else { 0 } {
             let share = copies[at].share;

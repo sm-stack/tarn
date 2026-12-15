@@ -324,15 +324,17 @@ fn single_contract_schedules_a_literal_before_the_expression() {
 #[test]
 fn bounded_turn_prices_counter_decrements_by_literal_trips() {
     let source = summing(true).replace("U 1\nwsub 1 8", &format!("U {:x}\nwadd 1 8", U256::MAX));
-    let pushes = |count: &str| {
+    let pushes = |count: &str, project, turns| {
         let (low, words, _) = laid(&source.replace("U 20", count));
-        let opt = Options { runs: 200, turns: 1, max_moves: 3, places: 14, array_base: 4096, ..Options::default() };
+        let opt = Options { runs: 200, turns, project, max_moves: 3, places: 14, array_base: 4096, ..Options::default() };
         let built = emit_with(&low, &words.places, &opt, 0, &[], &[Shape::plain(2)], None,
             &BTreeMap::new(), 128, Variant::default(), None).unwrap();
         count_of(&built.code, 0x7f)
     };
-    assert_eq!(pushes("U 1"), 0);
-    assert!(pushes("U 20") > 0);
+    assert_eq!(pushes("U 1", false, 1), 0);
+    assert!(pushes("U 20", false, 1) > 0);
+    assert_eq!(pushes("U 20", true, 1), 0);
+    assert!(pushes("U 20", true, 32) > 0);
 }
 
 #[test]
@@ -1081,4 +1083,90 @@ fn shared_frames_accept_twenty_four_live_arguments() {
     let out = evmrun::World::new(&built.linked()).call(&data);
     assert!(out.error.is_none(), "{:?}", out.error);
     assert_eq!(out.output, U256::from(300).to_be_bytes::<32>().repeat(2));
+}
+
+#[test]
+fn compact_moves_respects_immediates_and_dup_reach() {
+    let mut code = vec![0x62, 0x5f, 0x90, 0x50, 0x60, 7, 0x90, 0x50, 0x90, 0x50];
+    assert_eq!(compact_moves(&mut code, 0, true), 6);
+    assert_eq!(code, [0x62, 0x5f, 0x90, 0x50, 0x50, 0x50, 0x60, 7]);
+    let mut code = vec![0x8d, 0x60, 32, 0x51, 0x90, 0x5f, 0x51, 0x90, 0x5f, 0x51, 0x90];
+    assert_eq!(compact_moves(&mut code, 0, true), 6);
+    assert_eq!(code, [0x60, 32, 0x51, 0x5f, 0x51, 0x8f, 0x5f, 0x51, 0x90]);
+}
+
+#[test]
+fn mixed_shuffle_preserves_every_slot() {
+    let mut code = vec![0x80, 0x5f, 0x5f, 0x5f, 0x5f, 0x60, 0x41,
+        0x94, 0x99, 0x95, 0x98, 0x95, 0x97, 0x96, 0x93, 0x95, 0x92, 0x94, 0x91, 0x93, 0x92, 0x90, 0x91];
+    let run = |bytes: &[u8]| {
+        let mut program: Vec<u8> = (1..=5).flat_map(|v| [0x60, v]).collect();
+        program.extend(bytes);
+        for i in 0..11 {
+            program.extend(push_bytes(U256::from(i * 32)));
+            program.push(0x52);
+        }
+        program.extend([0x61, 1, 96, 0x5f, 0xf3]);
+        evmrun::World::new(&program).call(&[])
+    };
+    let before = run(&code);
+    let saved = compact_moves(&mut code, 0, true);
+    let after = run(&code);
+    assert!(saved > 0);
+    assert_eq!(after.error, None);
+    assert_eq!(after.output.len(), 352);
+    assert_eq!(before.output, after.output);
+    assert_eq!(before.gas, after.gas + u64::from(saved));
+}
+
+#[test]
+fn local_product_and_flag_reuse_ends_at_a_choice() {
+    let p = crate::graph::parse("W 4\nU 3e5\nwmul 0 1\nE 0 2\nW 4\nU 3e5\nwmul 4 5\nE 4 6\nT 3 2 7\nW 4\nU 3e5\nwmul 9 10\nO 8 11\n");
+    let (_, map) = p.graph.local_words();
+    assert_eq!(map[2], map[6]);
+    assert_eq!(map[3], map[7]);
+    assert_ne!(map[2], map[11]);
+}
+
+#[test]
+fn repeated_guarded_requirements_share_one_dispatch_and_keep_failure_order() {
+    // More guards than reachable stack slots, all distinct products.
+    let mut text = String::from("W 0\nZ 0\nU 1\nU 0\nW 32\n");
+    let mut asks = String::from("Q");
+    for i in 0..24 {
+        let n = 5 + 4 * i;
+        text += &format!("U {:x}\nwmul 4 {n}\nS 3 {}\nT 1 2 {}\n", i + 2, n + 1, n + 2);
+        asks += &format!(" {}:{:02x}", n + 3, i + 1);
+    }
+    text += &format!("T 1 2 98\nO 101\n{asks}\n");
+    let (_, _, built) = laid(&text);
+    let world = evmrun::World::new(&built.linked());
+    let (out, trace) = world.profile(&[]);
+    assert_eq!(out.output, U256::ONE.to_be_bytes::<32>());
+    assert_eq!(trace.ops["JUMPI"].1, 1);
+    assert!(!trace.ops.contains_key("MUL"));
+    let mut data = [0; 64];
+    data[31] = 1;
+    let fail = world.call(&data);
+    assert!(fail.reverted);
+    assert_eq!(fail.output, [1]);
+    data[32] = 0x40; // The first zero product is 4 * 2^254.
+    assert_eq!(world.call(&data).output, [3]);
+    data[32] = 0;
+    data[63] = 1;
+    assert_eq!(world.call(&data).output, U256::from(25).to_be_bytes::<32>());
+}
+
+#[test]
+fn grouping_cannot_delay_a_requirement_past_the_next_array_base() {
+    // Keep the two allocations live across choices on the same test.
+    // The real dynamic-length case is covered by c10/tails.
+    let text = "W 0\nW 4\nU 9\nS 1 2\nU 1\nT 0 3 4\nU 0\nanew 2 6\nU a\nanew 8 6\naget 9 6\naget 7 6\nwadd 10 11\nT 0 12 6\nO 13\nQ 5\n";
+    let (low, _, _) = laid(text);
+    let all = reach(&low, &[]);
+    let choices: Vec<_> = low.ops.iter().enumerate()
+        .filter_map(|(i, op)| matches!(op, LOp::Ite(..)).then_some(vec![i])).collect();
+    assert_eq!(choices.len(), 2);
+    assert!(low.ops[choices[0][0]..choices[1][0]].iter().any(|op| matches!(op, LOp::Base(Some(_)))));
+    assert!(grouped(&low, &all, choices, false).is_none());
 }

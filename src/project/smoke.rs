@@ -3197,7 +3197,7 @@ fn test_decodes_expected_and_unexpected_reverts() {
             "InvalidNode(index=0, got=0x5657",
             "inspect at src/Main.lean:14",
             "REVERT pc=0x",
-            "1685 gas",
+            "1670 gas",
         ] {
             assert!(log.contains(part), "{log}");
         }

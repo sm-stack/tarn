@@ -189,6 +189,131 @@ pub(super) fn early_literals(code: &mut Vec<u8>, start: usize) -> u32 {
     saved
 }
 
+// Rebuild a suffix of fresh pushes and copies followed by a permutation.
+// Symbolic slots stand for the incoming stack, equal literals share a
+// name. Try each rotation in both directions (at most 16 schedules).
+// Branch and call destinations stay pinned outside the window.
+fn shuffle(bytes: &[u8], pushes: usize) -> Option<Vec<u8>> {
+    let mut stack: Vec<u32> = (0..17).collect();
+    let mut literals: Vec<&[u8]> = Vec::new();
+    let mut pc = 0;
+    while pc < pushes {
+        let op = bytes[pc];
+        if op >= 0x80 {
+            let value = stack[stack.len() - (op - 0x7f) as usize];
+            // Keep copies of fresh literals as copies. Replaying them as
+            // pushes could change both the gas and instruction widths.
+            if value >= 17 { return None; }
+            stack.push(value);
+            pc += 1;
+        } else {
+            let end = pc + (op - 0x5e) as usize;
+            let literal = &bytes[pc..end];
+            let index = literals.iter().position(|&x| x == literal).unwrap_or_else(|| {
+                literals.push(literal);
+                literals.len() - 1
+            });
+            stack.push(17 + index as u32);
+            pc = end;
+        }
+    }
+    let mut fresh = stack.split_off(17);
+    let mut target = stack.clone();
+    target.extend(&fresh);
+    let top = target.len() - 1;
+    for op in &bytes[pushes..] {
+        target.swap(top, top - (op - 0x8f) as usize);
+    }
+    let mut best = None;
+    let mut limit = bytes.len();
+    for _ in 0..2 {
+        fresh.reverse();
+        for _ in 0..fresh.len() {
+            fresh.rotate_left(1);
+            stack.truncate(17);
+            let mut trial = Vec::new();
+            for &v in &fresh {
+                if v >= 17 {
+                    trial.extend(literals[(v - 17) as usize]);
+                } else {
+                    let d = stack.iter().rev().position(|&x| x == v)?;
+                    if d >= 16 { break; }
+                    trial.push(0x80 + d as u8);
+                }
+                stack.push(v);
+            }
+            if let Some((_, _, swaps)) = cycle_order(&stack, &target) {
+                if trial.len() + swaps.len() < limit {
+                    trial.extend(swaps);
+                    limit = trial.len();
+                    best = Some(trial);
+                }
+            }
+        }
+    }
+    best
+}
+
+// Every rewrite deletes only SWAPs, so the number of saved steps is
+// also the byte saving. Walk instruction boundaries even in spill code.
+pub(super) fn compact_moves(code: &mut Vec<u8>, start: usize, mixed: bool) -> u32 {
+    let before = code.len();
+    let mut pc = start;
+    let mut run = start;
+    let mut count = 0;
+    while pc < code.len() {
+        let op = code[pc];
+        if (0x5f..=0x7f).contains(&op) {
+            let end = pc + (op - 0x5e) as usize;
+            let mut after = end;
+            while code[after..].starts_with(&[0x90, 0x50]) { after += 2; }
+            if after > end {
+                let dead = (after - end) / 2;
+                code.copy_within(pc..end, pc + dead);
+                code[pc..pc + dead].fill(0x50);
+                code.drain(end + dead..after);
+                pc += dead;
+                run = pc;
+                count = 0;
+            }
+            pc += (op - 0x5e) as usize;
+            count += 1;
+        } else if (0x80..=0x8f).contains(&op) {
+            // DUPk PUSH addr MLOAD SWAP1 = PUSH addr MLOAD DUP(k+1).
+            // The new copy must still be reachable after every reload.
+            while code[pc] < 0x8f && matches!(code.get(pc + 1), Some(0x5f..=0x7f)) {
+                let load = pc + 1 + (code[pc + 1] - 0x5e) as usize;
+                if !code[load..].starts_with(&[0x51, 0x90]) { break; }
+                code[load + 1] = code[pc] + 1;
+                code.remove(pc);
+                pc = load;
+                run = pc;
+                count = 0;
+            }
+            pc += 1;
+            count += 1;
+        } else {
+            if mixed && (1..=8).contains(&count) && (0x90..=0x9f).contains(&op) {
+                let mut end = pc + 1;
+                while matches!(code.get(end), Some(0x90..=0x9f)) { end += 1; }
+                if (4..=24).contains(&(end - pc)) {
+                    if let Some(best) = shuffle(&code[run..end], pc - run) {
+                        let old = end;
+                        end = run + best.len();
+                        code.splice(run..old, best);
+                    }
+                }
+                pc = end;
+            } else {
+                pc += 1;
+            }
+            run = pc;
+            count = 0;
+        }
+    }
+    3 * (before - code.len()) as u32
+}
+
 pub(super) fn instructions(bytes: &[u8]) -> usize {
     let (mut at, mut count) = (0, 0);
     while at < bytes.len() {

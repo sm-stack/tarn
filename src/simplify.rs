@@ -156,16 +156,19 @@ fn step(g: &mut FGraph, seen: &[U256], node: FNode, index: bool, unpack: bool, a
     let is = |x, n: u32| literal(g, x) == Some(U256::from(n));
     // Substitution exposes e.g. a[0] + 0. An arbitrary source array
     // contains naturals, so removing the wrapping add needs Simplify.small.
-    // A conditional can select an arbitrary natural. Simplify.small cannot
-    // certify deleting the wrap on a selected parent calldata offset.
+    // A conditional or loop can return an arbitrary natural. Simplify.small
+    // cannot certify deleting the wrap on those results.
     let small = |x: u32| (!(algebra.reduce || algebra.objects)
-        && !matches!(g.nodes[x as usize], Ite(..))) || matches!(g.nodes[x as usize],
+        && !matches!(g.nodes[x as usize], Ite(..) | WLoop(..) | Loop(..))) || matches!(g.nodes[x as usize],
         Num(_) | Word(_) | Read(_) | ALen(_) | WAdd(..) | WSub(..) | WMul(..) | ShlBy(..));
+    let flag = |i: u32| matches!(g.nodes[i as usize], Eq(..) | Lt(..) | IsZero(_));
     match node {
+        Eq(a, b) if is(a, 1) && flag(b) => Some(b),
+        Eq(a, b) if is(b, 1) && flag(a) => Some(a),
         Eq(a, b) if is(a, 0) || is(b, 0) => Some(g.node(IsZero(if is(a, 0) { b } else { a }))),
         IsZero(a) => {
             let IsZero(w) = g.nodes[a as usize] else { return None };
-            matches!(g.nodes[w as usize], IsZero(_)).then_some(w)
+            flag(w).then_some(w)
         }
         // Expose a length test before the alternative which needs it.
         // The bounds pass can split only the outermost disjunction.
@@ -565,10 +568,14 @@ pub fn unroll_fixed(p: &mut Parsed, cascade: bool) -> Option<(u32, String)> {
 pub fn eligible(p: &Parsed) -> bool {
     let arrays = p.graph.needs_regions(&p.bodies);
     std::iter::once(&p.graph).chain(p.bodies.iter().map(|b| &b.graph)).all(|g| {
+        // A bounded tree of guarded results can still benefit from
+        // removing repeated normalization before region formation.
+        let flags = g.nodes.len() <= 512 && g.nodes.iter().any(|n| matches!(n, Eq(a, b)
+            if literal(g, *a) == Some(U256::ONE) || literal(g, *b) == Some(U256::ONE)));
+        let small = flags || g.nodes.iter().filter(|n| matches!(n, Ite(..))).count() <= 16;
         !g.nodes.iter().any(|n| matches!(n, Input(_) | Const(_) | Add(..) | Mul(..) | Neg(_) |
             OfWord(_) | Var(_) | Loop(..) | Shr(..) | WShl(..))) &&
-        (arrays || (g.nodes.iter().filter(|n| matches!(n, Ite(..))).count() <= 16 &&
-            !g.loops.iter().any(|l| l.count.is_none())))
+        (arrays || (small && !g.loops.iter().any(|l| l.count.is_none())))
     })
 }
 
@@ -768,6 +775,21 @@ mod tests {
             }
         }
         (p.graph, to)
+    }
+
+    #[test]
+    fn loop_projection_keeps_its_word_wrap() {
+        let mut p = parse("B\nWV 0\nN 0\nW 4\nU 2\nWL 0 1 0 0\nU 0\nwadd 2 3\nO 4\n");
+        let to = unit(&mut p.graph, &p.outputs, true, false, &[], Algebra::default());
+        assert_ne!(to[2], to[4]);
+    }
+
+    #[test]
+    fn boolean_normalization_requires_a_flag() {
+        let (_, t) = checked("W 0\nW 32\nU 1\nE 0 1\nZ 3\nE 4 2\nZ 5\nS 1 0\nE 2 7\nE 0 2\nZ 0\nZ 10\nO 6 8 9 11\n");
+        assert_eq!((t[5], t[6], t[8]), (t[4], t[3], t[7]));
+        assert_ne!(t[9], t[0]);
+        assert_ne!(t[11], t[0]);
     }
 
     #[test]

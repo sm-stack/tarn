@@ -381,7 +381,13 @@ impl<'a> Emitter<'a> {
 
     fn turn_options(&self, l: usize) -> Options {
         let mut opt = self.body_opt;
-        if !opt.objects && opt.runs != u64::MAX {
+        // For a loop with a break the literal count is only a ceiling.
+        // In project search also price literals at the expected trip count.
+        // push_const can then use PUSH0 NOT for W-1. The checker recognizes
+        // pred via ADD with that literal, never via SUB with one.
+        if opt.project && !opt.objects && self.low.loops[l].body.stop_at.is_some() {
+            opt.runs = self.opt.runs.saturating_mul(opt.turns.max(1));
+        } else if !opt.objects && opt.runs != u64::MAX {
             if let Some(LOp::Num(n)) = self.low.loops[l].count.map(|i| self.low.ops[i as usize]) {
                 opt.runs = self.opt.runs.saturating_mul(u64::try_from(n).unwrap_or(u64::MAX));
             }

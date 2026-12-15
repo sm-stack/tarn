@@ -690,6 +690,16 @@ theorem fuseAdd_ok (h : Values c r v) {w a m} (e : fuseAdd c w a m = true) :
     · cases e
   · cases e
 
+def flag (c : Ctx) (w : Nat) : Bool :=
+  match get c w with
+  | some (.op .iszero [_]) | some (.op .eq [_,_]) | some (.op .lt [_,_]) => true
+  | _ => false
+
+theorem flag_ok (h : Values c r v) {w} (e : flag c w = true) : v w = 0 ∨ v w = 1 := by
+  unfold flag at e
+  split at e
+  all_goals first | contradiction | (rename_i hw; simp only [h.op hw, List.map, Op.eval]; split <;> decide)
+
 def basic (c : Ctx) (r : Option Nat) (w : Nat) : Op → List Nat → Bool
   | .add, [a,b] => (a == b && twice c w a) ||
       (lit c a == some 0 && w == b && small c r b) || (lit c b == some 0 && w == a && small c r a)
@@ -713,10 +723,10 @@ def basic (c : Ctx) (r : Option Nat) (w : Nat) : Op → List Nat → Bool
     | some (.op .or [b,d]), some (.op .or [p,q]) => d == q && isOp c p .or [a,b]
     | _, _ => false
   | .eq, [a,b] => (lit c b == some 0 && isOp c w .iszero [a]) ||
-      (lit c a == some 0 && isOp c w .iszero [b])
-  | .iszero, [a] => isOp c a .iszero [w] && match get c w with
-    | some (.op .iszero [_]) => true
-    | _ => false
+      (lit c a == some 0 && isOp c w .iszero [b]) ||
+      (lit c b == some 1 && w == a && flag c w) ||
+      (lit c a == some 1 && w == b && flag c w)
+  | .iszero, [a] => isOp c a .iszero [w] && flag c w
   | .mod, [a,m] => (w == a && (reduced c a m || belowMod c a m)) || fuseAdd c w a m
   | .mulmod, [x,y,m] => modular c w .mulmod x y m || delayed c w .mulmod x y m
   | .addmod, [x,y,m] => modular c w .addmod x y m || delayed c w .addmod x y m
@@ -765,15 +775,12 @@ theorem basic_ok (h : Values c r v) {w o xs} (e : basic c r w o xs = true) :
       simp [h.op ht, h.op hw, h.eqOp e.2, e.1, Op.eval, Nat.or_assoc]
     · cases e
   · simp only [Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq] at e
-    rcases e with ⟨a,b⟩ | ⟨a,b⟩
+    rcases e with ((⟨a,b⟩ | ⟨a,b⟩) | ⟨⟨a,rfl⟩,f⟩) | ⟨⟨a,rfl⟩,f⟩
     · simp [h.eqOp b, h.litEq a, Op.eval]
     · simp [h.eqOp b, h.litEq a, Op.eval, eq_comm]
-  · obtain ⟨ha,e⟩ := Bool.and_eq_true_iff.mp e
-    split at e
-    · rename_i x hw
-      simp only [List.map, h.eqOp ha, h.op hw, Op.eval]
-      split <;> decide
-    · cases e
+    all_goals rcases flag_ok h f with t | t <;> simp [h.litEq a, Op.eval, t]
+  · obtain ⟨ha,f⟩ := Bool.and_eq_true_iff.mp e
+    rcases flag_ok h f with t | t <;> simp [h.eqOp ha, Op.eval, t]
   · rcases Bool.or_eq_true_iff.mp e with e | e
     · simp only [Bool.and_eq_true, beq_iff_eq] at e
       rw [e.1]; exact ((Bool.or_eq_true_iff.mp e.2).elim (reduced_ok h) (belowMod_ok h)).symm

@@ -773,10 +773,25 @@ pub(super) fn grouped(low: &Lowered, all: &[bool], alone: Vec<Vec<usize>>, outsi
                 }
             }
             let found = open.entry((home, c)).or_default();
-            // The first choice that gives a value leads those only asked.
-            let waits = found.iter().copied().find(|&g| asked_only[next[g][0]] && !asked_only[id]);
+            // A requirement-only group has no value consumer to keep it
+            // early. Move its leader forward as dependencies arrive, until
+            // the first value choice anchors it. Splitting here strands
+            // previous guards outside the branch and repeats dispatch.
+            // Asking::lay still enforces failure order and loop barriers.
+            let waits = found.iter().copied().find(|&g| asked_only[next[g][0]]);
             match waits.map(Err).or_else(|| found.iter().copied().find(|&g| latest.is_none_or(|latest| latest < next[g][0])).map(Ok)) {
-                Some(Err(g)) => next[g].insert(0, id),
+                Some(Err(g)) => {
+                    // A subsequent array starts at the proven end of the
+                    // previous region. Its allocation can need the earlier
+                    // guard. Splitting a single dispatch around it also loses
+                    // the order of side requirements, so keep source order.
+                    if low.ops[next[g][0]..id].iter().any(|op| matches!(op, LOp::Base(Some(_)))) {
+                        return None;
+                    }
+                    next[g].push(id);
+                    let last = next[g].len() - 1;
+                    next[g].swap(0, last);
+                }
                 Some(Ok(g)) => next[g].push(id),
                 None => {
                     found.push(next.len());

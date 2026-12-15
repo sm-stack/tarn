@@ -65,8 +65,9 @@ def benchmark(out):
         base = "calldata" if name == "sum" else "merkle"
         compare(HERE.parent / base / "artifacts" / f"{name}.hex", out / f"{name}.hex", inputs)
     compare(out / "sum-checked.hex", HERE / ".adder/out/sum.hex", sums, lambda n: 63)
+    # The project layout saves one more swap per complete group of four.
     compare(out / "verify-checked.hex", HERE / "merklePath/.adder/out/verify.hex", paths,
-            lambda n: 99 + 3 * (n % 4))
+            lambda n: 93 + 3 * (n % 4) - 3 * (n // 4))
 
     compare_nominal(sums, paths)
 
