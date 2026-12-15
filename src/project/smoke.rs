@@ -3333,3 +3333,61 @@ def contract : View (List Nat) := do
     assert!(check("Example.unknown", false).contains("unknown definition"));
     check("Example.read", true);
 }
+
+#[test]
+#[ignore = "requires Lake and the pinned Lean toolchain"]
+fn split_pgo_replays_and_pins_each_winner() {
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    for name in ["c10/bundle", "c10/multi", "c10/consumer", "c12b"] {
+        let source = root.join("examples/highlevel").join(name);
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        fs::create_dir(dir.join("src")).unwrap();
+        fs::copy(source.join("src/Main.lean"), dir.join("src/Main.lean")).unwrap();
+        let mut project: toml::Table = fs::read_to_string(source.join("Adder.toml"))
+            .unwrap()
+            .parse()
+            .unwrap();
+        project["adder_path"] = root.to_str().unwrap().into();
+        fs::write(dir.join("Adder.toml"), toml::to_string(&project).unwrap()).unwrap();
+        let out = dir.join(".adder/out");
+        let build = |jobs: &str| {
+            let log = adder(dir, &["build", "--verify-ir", "--opt-jobs", jobs], true);
+            assert!(
+                log.contains("Split PGO") && log.contains("Main + 1 satellites"),
+                "{log}"
+            );
+            if name == "c12b" {
+                assert!(log.contains("Selected inlining · rounds@advance"), "{log}");
+                assert!(log.contains("Bundle --expand 1"), "{log}");
+            }
+            fs::read(out.join("bundle.json")).unwrap()
+        };
+        let manifest = build("1");
+        if name == "c12b" {
+            assert_eq!(manifest, build("4"));
+            let log = adder(dir, &["profile"], true);
+            assert!(
+                log.contains("gas (revert)") && log.contains("advance · 16 entries"),
+                "{log}"
+            );
+        }
+
+        let read =
+            |file: &str| evmrun::from_hex(fs::read_to_string(out.join(file)).unwrap().trim());
+        let init = read("sat_0.creation.hex");
+        let satellite = evmrun::create2_address(evmrun::PROXY, &[0; 32], &init);
+        let main = project["name"].as_str().unwrap();
+        let creation = read(&format!("{main}.creation.hex"));
+        let mut world = evmrun::World::new(&[]);
+        assert!(world.create(&[0; 32], &creation).is_err());
+        world.deploy(satellite, &[0xfe]);
+        assert!(world.create(&[0; 32], &creation).is_err());
+        world.deploy(satellite, &read("sat_0.hex"));
+        assert_eq!(
+            world.create(&[0; 32], &creation).unwrap().code,
+            read(&format!("{main}.hex"))
+        );
+    }
+}

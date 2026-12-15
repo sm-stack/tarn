@@ -50,31 +50,87 @@ impl Graph {
             group.1 = group.1.saturating_add(hits);
         }
         let mut choices = vec![];
+        let mut isolated = vec![];
         for ((from, to), (sites, hits)) in groups {
             let caller = &self.nodes[from];
             let f = &self.nodes[to];
             let b = &source.bodies[f.id];
-            // Leave the entry and large, branching or stateful callees alone.
-            // Array frames pass a scratch cursor in addition to word inputs.
+            // The reader understands caller-qualified plans for named frames.
+            // Never duplicate array state, early exits or nested calls.
             if from == 0
                 || f.inputs > 5
                 || f.outputs != 1
                 || b.graph.nodes.len() > 64
                 || b.graph.has_arrays()
-                || !b.graph.loops.is_empty()
                 || !b.anext.is_empty()
-                || !b.requires.is_empty()
                 || !b.ran.is_empty()
                 || b.stop.is_some()
                 || hits < 8 * sites as u64
             {
                 continue;
             }
-            // Two jumps, destinations and PUSH2s, plus argument/result moves.
-            // A wide leaf may lose literal sharing in the caller's narrower beam.
+            let mut nodes = b.graph.nodes.len();
+            if !b.graph.loops.is_empty() || !b.requires.is_empty() {
+                // Re-elaborate one small helper at a time. The loop rewrite
+                // itself cannot copy a terminating turn. A direct guard
+                // stays in its caller's VM, with its source equation intact.
+                match b.graph.loops.as_slice() {
+                    [] if f.local && b.requires.len() == 1 && b.requires[0].1.is_empty() => {}
+                    [lp] if b.requires.is_empty() && lp.ainit.is_empty() && lp.init.len() <= 4 => {
+                        let Some(adder::graph::FNode::Num(n)) =
+                            lp.count.map(|x| b.graph.nodes[x as usize])
+                        else {
+                            continue;
+                        };
+                        let turn = &source.bodies[lp.body as usize];
+                        if !matches!(u32::try_from(n), Ok(2..=32))
+                            || turn.ends()
+                            || turn.graph.has_arrays()
+                            || !turn.graph.loops.is_empty()
+                        {
+                            continue;
+                        }
+                        nodes += turn.graph.nodes.len();
+                    }
+                    _ => continue,
+                }
+                if sites * nodes > 96 || sites * f.bytes() > 512 {
+                    continue;
+                }
+                let unique = self.edges.iter().all(|e| e.to != to || e.from == from);
+                let fits = std::iter::once(&bundle.main)
+                    .chain(&bundle.satellites)
+                    .filter(|m| m.functions.contains(&caller.name))
+                    .all(|m| {
+                        let replaced = unique && m.functions.contains(&f.name);
+                        let copies = sites - usize::from(replaced);
+                        m.bytes + copies * f.bytes() <= self.limit
+                            && m.weight + copies * f.work <= self.cap
+                    });
+                if fits {
+                    isolated.push((
+                        std::cmp::Reverse(hits),
+                        format!("{}@{}", f.name, caller.name),
+                    ));
+                }
+                continue;
+            }
             let saved = 24 + 3 * (f.inputs + f.outputs);
-            let bytes = sites * f.bytes().max(4 * b.graph.nodes.len());
-            let benefit = u128::from(hits) * saved as u128;
+            let bytes = sites * f.bytes().max(4 * nodes);
+            let mut benefit = u128::from(hits) * saved as u128;
+            // A remote pair also removes serialization and warm call
+            // charges. The cold surcharge may be shared with other routes.
+            if std::iter::once(&bundle.main)
+                .chain(&bundle.satellites)
+                .any(|m| m.functions.contains(&caller.name) && !m.functions.contains(&f.name))
+            {
+                benefit += self
+                    .edges
+                    .iter()
+                    .filter(|e| e.from == from && e.to == to)
+                    .map(|e| self.cost(e))
+                    .sum::<u128>();
+            }
             let score = benefit * 1024 / bytes.max(1) as u128;
             choices.push((
                 std::cmp::Reverse(score),
@@ -83,14 +139,15 @@ impl Graph {
                 &f.name,
                 hits / sites as u64,
                 bytes,
-                sites * b.graph.nodes.len(),
+                sites * nodes,
             ));
         }
         choices.sort_unstable();
+        isolated.sort_unstable();
+        let mut plans: Vec<_> = isolated.into_iter().take(2).map(|(_, plan)| plan).collect();
         let Some(peak) = choices.iter().map(|c| c.4).max() else {
-            return (vec![], None);
+            return (plans, None);
         };
-        let mut plans = vec![];
         // Charge each copy to its actual linked module, including stubs
         // and data. Extra contracts may split a satellite, never Main.
         let bins: Vec<_> = std::iter::once(&bundle.main).chain(&bundle.satellites).collect();
@@ -163,5 +220,75 @@ impl Graph {
             }
         }
         (plans, None)
+    }
+}
+
+// The backend stores three hot IDs in Options. Compete disjoint batches
+// rather than silently dropping later IDs at argument parsing time.
+#[derive(Clone, Debug)]
+pub(in crate::project) struct Batch {
+    pub bodies: Vec<usize>,
+    pub budget: usize,
+}
+
+impl Graph {
+    pub(super) fn loop_batches(
+        &self,
+        source: &adder::graph::Parsed,
+        bundle: &Bundle,
+        ranked: &[usize],
+    ) -> Vec<Batch> {
+        // expand_selected spends six bytes per node, at most 768 nodes
+        // per certificate. The linked size and proof limits still apply.
+        let mut room = BTreeMap::new();
+        let mut leaves = vec![vec![]; self.nodes.len()];
+        for (i, frame) in self.nodes.iter().enumerate() {
+            // Ranges identify owners even for replicas and repeated names.
+            let slack = std::iter::once(&bundle.main)
+                .chain(&bundle.satellites)
+                .filter(|m| m.ranges.iter().any(|&(_, _, id)| id == i))
+                .map(|m| self.limit.saturating_sub(m.bytes))
+                .min()
+                .unwrap_or(0)
+                .min(6 * 768);
+            let root = if i == 0 {
+                &source.graph
+            } else {
+                &source.bodies[frame.id].graph
+            };
+            let mut pending = vec![root];
+            let mut seen = BTreeSet::new();
+            while let Some(unit) = pending.pop() {
+                for lp in unit.loops.iter().filter(|lp| lp.count.is_some()) {
+                    let id = lp.body as usize;
+                    if !seen.insert(id) {
+                        continue;
+                    }
+                    let body = &source.bodies[id];
+                    if body.graph.loops.is_empty() && !body.ends() {
+                        leaves[i].push(id);
+                        let available = room.entry(id).or_insert(slack);
+                        *available = slack.min(*available);
+                    } else {
+                        pending.push(&body.graph);
+                    }
+                }
+            }
+        }
+        let mut seen = BTreeSet::new();
+        let ids: Vec<_> = ranked
+            .iter()
+            .flat_map(|&i| &leaves[i])
+            .copied()
+            .filter(|&id| room[&id] >= 6 * source.bodies[id].graph.nodes.len() && seen.insert(id))
+            .take(8)
+            .collect();
+        let slots = adder::codegen::Options::default().hot_bodies.len();
+        ids.chunks(slots)
+            .map(|chunk| Batch {
+                bodies: chunk.to_vec(),
+                budget: chunk.iter().map(|id| room[id]).min().unwrap(),
+            })
+            .collect()
     }
 }

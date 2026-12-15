@@ -5,7 +5,7 @@ max_heartbeats = 32000000
 kernel_seconds = 180
 [build]
 inline = "never"
-max_proof_weight = 200
+max_proof_weight = 170
 max_contracts = 2
 [[test]]
 name = "read"
