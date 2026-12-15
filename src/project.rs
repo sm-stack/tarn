@@ -28,7 +28,8 @@ use std::{
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 const HELP: &str = "Usage: adder init <dir> | check | build [--fast] [--runs N] [--verify-ir] | test [--fuzz N] | profile | deploy [--rpc-url URL --broadcast] | verify | export --sol | audit [file|0xHEX [rom-file|0xHEX]] | doctor
-  -j N     Bound concurrent build, verify or audit jobs (default CHECK_JOBS or up to four)
+  -j N     Bound concurrent Lean jobs (default CHECK_JOBS or up to four)
+  --opt-jobs N  Bound Rust candidate workers (default available CPUs, up to eight)
   --no-cache  Bypass Adder caches for build, verify or audit
   deploy   Verify and run the CREATE2 deployment script in Forge (local simulation)
   doctor   Check tools, pinned Lean version and Adder library
@@ -47,6 +48,8 @@ Low-level commands: lean evm fragment frame-plan mutants inject inline yul pack 
 struct Project {
     #[serde(skip)]
     jobs: usize,
+    #[serde(skip)]
+    opt_jobs: usize,
     #[serde(skip)]
     no_cache: bool,
     #[serde(skip)]
@@ -569,6 +572,7 @@ fn execute(args: &[String]) -> Result<()> {
         return doctor::run();
     }
     let mut jobs = None;
+    let mut opt_jobs = None;
     let mut no_cache = false;
     let mut reuse_lib = false;
     let mut positional = vec![];
@@ -576,14 +580,14 @@ fn execute(args: &[String]) -> Result<()> {
         while let Some((arg, more)) = rest.split_first() {
             rest = more;
             match arg.as_str() {
-                "-j" if jobs.is_none() => {
-                    let (n, more) = rest.split_first().ok_or("-j expects a positive integer")?;
-                    jobs = Some(
-                        n.parse::<usize>()
-                            .ok()
-                            .filter(|&n| n > 0)
-                            .ok_or("-j expects a positive integer")?,
-                    );
+                "-j" | "--opt-jobs" => {
+                    let slot = if arg == "-j" { &mut jobs } else { &mut opt_jobs };
+                    if slot.is_some() {
+                        return Err(format!("duplicate {arg}").into());
+                    }
+                    let error = || format!("{arg} expects a positive integer");
+                    let (n, more) = rest.split_first().ok_or_else(error)?;
+                    *slot = Some(n.parse::<usize>().ok().filter(|&n| n > 0).ok_or_else(error)?);
                     rest = more;
                 }
                 "--no-cache" if !no_cache => no_cache = true,
@@ -601,6 +605,9 @@ fn execute(args: &[String]) -> Result<()> {
             .or_else(|| env::var("CHECK_JOBS").ok()?.parse().ok())
             .unwrap_or_else(|| std::thread::available_parallelism().map_or(1, usize::from))
             .clamp(1, 4);
+        p.opt_jobs = opt_jobs.unwrap_or_else(|| {
+            std::thread::available_parallelism().map_or(1, usize::from).min(8)
+        });
         p.reuse_lib = reuse_lib;
         p.no_cache = no_cache || adder::verify_ir::enabled();
         Ok(p)

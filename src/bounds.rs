@@ -643,14 +643,15 @@ impl<'a> Ctx<'a> {
         lin_add(&mut net, r, -1)?;
         // First with the reasons the checker has, then with all.
         let budget = self.budget;
-        let (mut seen, mut left, mut used) = (HashSet::new(), budget, Vec::new());
+        let (mut seen, mut left, mut used) = (rustc_hash::FxHashSet::default(), budget, Vec::new());
         let mut attempt = |late: bool| {
             seen.clear();
             used.clear();
             left = budget;
             if !late && self.hot && include_hyps && guided(self, &net, &mut used) { return true; }
             used.clear();
-            search(self, (include_hyps, late), net.clone(), if self.hot { 14 } else { 9 }, &mut seen, &mut left, &mut used)
+            let mut terms = net.iter().filter(|(_, v)| **v != 0).map(|(&k, &v)| (k, v)).collect();
+            search(self, (include_hyps, late), &mut terms, if self.hot { 14 } else { 9 }, &mut seen, &mut left, &mut used)
         };
         let found = attempt(false) || self.late && attempt(true);
         found.then(|| {
@@ -1015,13 +1016,32 @@ fn guided(ctx: &Ctx, net: &Lin, used: &mut Vec<usize>) -> bool {
     false
 }
 
-fn search(ctx: &Ctx<'_>, mode: (bool, bool), net: Lin, depth: u32, seen: &mut HashSet<Vec<(Key, i128)>>, left: &mut u32, used: &mut Vec<usize>) -> bool {
-    let pos = if ctx.hot { net.iter().rev().find(|(_, v)| **v > 0) } else { net.iter().find(|(_, v)| **v > 0) };
-    let Some((&key, _)) = pos else { return true };
-    if ctx.hot && key == Key::One && net.values().all(|&x| x >= 0) { return false; }
-    if depth == 0 || *left == 0 || !seen.insert(net.iter().filter(|(_, v)| **v != 0).map(|(k, v)| (*k, *v)).collect()) {
+// Keep only nonzero terms, in the same key order as Lin. The search
+// touches just a handful at a time. Undo each premise on backtracking
+// instead of copying a tree and collecting its nonzero entries per edge.
+type Terms = Vec<(Key, i128)>;
+
+fn adjust(terms: &mut Terms, key: Key, by: i128, undo: bool) -> Option<()> {
+    let pos = terms.binary_search_by_key(&key, |&(k, _)| k);
+    let old = pos.map_or(0, |i| terms[i].1);
+    let new = if undo { old.checked_sub(by)? } else { old.checked_add(by)? };
+    match pos {
+        Ok(i) if new == 0 => { terms.remove(i); }
+        Ok(i) => terms[i].1 = new,
+        Err(i) if new != 0 => terms.insert(i, (key, new)),
+        _ => (),
+    }
+    Some(())
+}
+
+fn search(ctx: &Ctx<'_>, mode: (bool, bool), net: &mut Terms, depth: u32, seen: &mut rustc_hash::FxHashSet<Box<[(Key, i128)]>>, left: &mut u32, used: &mut Vec<usize>) -> bool {
+    let pos = if ctx.hot { net.iter().rev().find(|(_, v)| *v > 0) } else { net.iter().find(|(_, v)| *v > 0) };
+    let Some(&(key, _)) = pos else { return true };
+    if ctx.hot && key == Key::One && net.iter().all(|&(_, x)| x >= 0) { return false; }
+    if depth == 0 || *left == 0 || seen.contains(net.as_slice()) {
         return false;
     }
+    seen.insert(net.as_slice().into());
     *left -= 1;
     let candidates = ctx.reducers.get(&key).map_or(&[][..], |v| v.as_slice());
     let reverse = ctx.hot.then(|| net.iter().rev().find_map(|(k, v)| {
@@ -1030,7 +1050,7 @@ fn search(ctx: &Ctx<'_>, mode: (bool, bool), net: Lin, depth: u32, seen: &mut Ha
         (mode.1 || !matches!(ctx.from[at], Some((Why::AddDown(..), _)))).then_some(at)
     })).flatten();
     // Prefer a premise reaching a requested term in one or two steps.
-    let meets = |delta: &Lin| delta.iter().any(|(q,v)| *v > 0 && net.get(q).is_some_and(|&x| x < 0));
+    let meets = |delta: &Lin| delta.iter().any(|(q,v)| *v > 0 && net.iter().any(|(k, x)| k == q && *x < 0));
     let mut sorted;
     let candidates = if ctx.hot && candidates.len() > 1 {
         sorted = candidates.to_vec();
@@ -1054,19 +1074,22 @@ fn search(ctx: &Ctx<'_>, mode: (bool, bool), net: Lin, depth: u32, seen: &mut Ha
         if *left == 0 && ctx.budget < 20_000 { break; }
         if (mode.0 || ctx.from[*at].is_some()) && (mode.1 || !matches!(ctx.from[*at], Some((Why::AddDown(..), _)))) {
             let d = &ctx.deltas[*at];
-            let mut next = net.clone();
-            let fits = d.iter().all(|(k, v)| {
-                let e = next.entry(*k).or_insert(0);
-                e.checked_add(*v).map(|sum| *e = sum).is_some()
-            });
-            if !fits {
-                continue;
+            let mut applied = 0;
+            for (&k, &v) in d {
+                if adjust(net, k, v, false).is_none() { break; }
+                applied += 1;
             }
-            used.push(*at);
-            if search(ctx, mode, next, depth - 1, seen, left, used) {
-                return true;
+            if applied == d.len() {
+                used.push(*at);
+                if search(ctx, mode, net, depth - 1, seen, left, used) {
+                    return true;
+                }
+                used.pop();
             }
-            used.pop();
+            // An overflowing sum may leave a proper prefix to undo.
+            for (&k, &v) in d.iter().take(applied) {
+                adjust(net, k, v, true).expect("restore previous coefficient");
+            }
         }
     }
     false
@@ -1989,6 +2012,21 @@ mod tests {
 
     fn inside(f: &crate::arrays::Flat, unit: usize) -> usize {
         f.why[unit].values().filter(|w| matches!(w, crate::arrays::Why::Inside(..))).count()
+    }
+
+    #[test]
+    fn backtracking_restores_sorted_terms_at_arithmetic_limits() {
+        let x = Key::Q(Qty::Node(2));
+        let y = Key::Q(Qty::Node(1));
+        let mut net = vec![(Key::One, i128::MAX), (x, 2)];
+        let before = net.clone();
+        adjust(&mut net, y, i128::MIN, false).unwrap();
+        adjust(&mut net, x, -2, false).unwrap();
+        assert_eq!(net, [(Key::One, i128::MAX), (y, i128::MIN)]);
+        assert!(adjust(&mut net, Key::One, 1, false).is_none());
+        adjust(&mut net, y, i128::MIN, true).unwrap();
+        adjust(&mut net, x, -2, true).unwrap();
+        assert_eq!(net, before);
     }
 
     #[test]

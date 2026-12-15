@@ -1,5 +1,6 @@
 use super::*;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::{Arc, Condvar, Mutex};
 
 const FAST: &str = "--beam 1 --moves 1 --swap 1 --again 0 --hot 0";
 // A single move sometimes cannot even bring both operands to the top.
@@ -94,6 +95,80 @@ fn searches(bounded: bool) -> impl Iterator<Item = &'static str> {
         .chain(COMBINED.iter().copied())
 }
 
+// Each table belongs to a single immutable export. Its source graph is
+// common to all keys. A rewrite certificate contains the complete rewritten
+// graphs and old-to-new node maps, including all bodies. Hash it by value
+// with the remaining options, retaining equality checks on hash collisions.
+#[derive(PartialEq, Eq, Hash)]
+struct LayoutKey {
+    options: adder::codegen::Options,
+    copies: crate::Copies,
+    rewrite: Arc<[String]>,
+}
+
+struct LayoutInputs<'a> {
+    graph: &'a adder::graph::Parsed,
+    regions: bool,
+    counted: bool,
+    eligible: bool,
+    rewrites: HashMap<adder::simplify::Algebra, Arc<[String]>>,
+}
+
+impl<'a> LayoutInputs<'a> {
+    fn new(graph: &'a adder::graph::Parsed, counted: bool) -> Self {
+        Self {
+            graph,
+            regions: adder::graph::has_payloads(&graph.requires, &graph.bodies)
+                || graph.graph.needs_regions(&graph.bodies),
+            counted,
+            eligible: adder::simplify::eligible(graph),
+            rewrites: HashMap::new(),
+        }
+    }
+
+    fn key(&mut self, args: &[String]) -> LayoutKey {
+        let mut options = crate::options(args);
+        let mut copies = crate::sharing(args);
+        let mut rewrite = Arc::default();
+        if !self.eligible || !copies.simplify {
+            copies.algebra = Default::default();
+        } else if copies.expand == 0 {
+            // As in lean(), include every possible alternative and retry.
+            // Expanded trials retain the full edit, budget and algebra.
+            rewrite = self.rewrites.entry(copies.algebra).or_insert_with(|| {
+                let run = |forward, detach| adder::simplify::rewrite_inner(
+                    &mut self.graph.clone(), forward, detach, copies.algebra,
+                );
+                let mut proofs = vec![run(false, false)];
+                if self.regions && std::iter::once(&self.graph.graph)
+                    .chain(self.graph.bodies.iter().map(|b| &b.graph))
+                    .any(|g| g.nodes.iter().any(|n| matches!(n, adder::graph::FNode::ANew(..))))
+                {
+                    proofs.push(run(true, false));
+                }
+                if self.graph.graph.has_arrays() && !self.graph.graph.loops.is_empty() {
+                    proofs.push(run(false, true));
+                }
+                proofs.into()
+            }).clone();
+            copies.algebra = Default::default();
+        }
+        if !self.regions {
+            copies.stride_bounds = false;
+            copies.word_bounds = false;
+            options.immediate_offsets = false;
+            options.static_entries = false;
+        }
+        if !self.counted {
+            options.align_turns = false;
+            options.entry_cost = false;
+            options.fuse_count = false;
+            options.literal_turns = false;
+        }
+        LayoutKey { options, copies, rewrite }
+    }
+}
+
 fn run_layout(
     mut cmd: Command,
     cache: bool,
@@ -102,6 +177,10 @@ fn run_layout(
     let result = cache::layout(&mut cmd, cache).map_err(|e| e.to_string());
     (clock.elapsed(), result)
 }
+
+// Workload is fixed within a form. Runtime and optional ROM bytes
+// identify everything that can affect its execution and result.
+type Prices = HashMap<(Vec<u8>, Option<Vec<u8>>), std::result::Result<u128, String>>;
 
 struct Candidate {
     path: PathBuf,
@@ -140,16 +219,29 @@ impl Candidate {
     // Keep a single objective throughout a competition. The model price
     // survives only for builds without a workload.
     fn measure(&mut self, cases: &[Case]) -> Result<()> {
+        self.price = self.execution_price(cases, Rom::load(&self.path)?.as_ref())?;
+        Ok(())
+    }
+
+    fn measure_once(&mut self, cases: &[Case], prices: &mut Prices) -> Result<()> {
         let rom = Rom::load(&self.path)?;
+        let key = (self.code.clone(), rom.as_ref().map(|r| r.code.clone()));
+        let price = prices.entry(key).or_insert_with(|| {
+            self.execution_price(cases, rom.as_ref()).map_err(|e| e.to_string())
+        });
+        self.price = price.as_ref().copied().map_err(Clone::clone)?;
+        Ok(())
+    }
+
+    fn execution_price(&self, cases: &[Case], rom: Option<&Rom>) -> Result<u128> {
         let mut total = 0u128;
         for case in cases {
             let out = case
-                .measure(&self.code, "", rom.as_ref())
+                .measure(&self.code, "", rom)
                 .map_err(|e| format!("test '{}' failed in revm: {e}", case.name))?;
             total = total.checked_add(case.cost(out.gas)).ok_or("weighted gas overflow")?;
         }
-        self.price = total;
-        Ok(())
+        Ok(total)
     }
 
     // On an exact tie retain an ordinary export, including across cascades.
@@ -284,6 +376,27 @@ impl Rollback {
     }
 }
 
+// Partition trials interleave Rust work with Lean exports and checks.
+// Limit only the Lean sections, even if many Rust workers are active.
+struct LeanSlots(Mutex<usize>, Condvar);
+struct LeanJob<'a>(&'a LeanSlots);
+
+impl LeanSlots {
+    fn acquire(&self) -> LeanJob<'_> {
+        let mut free = self.1.wait_while(self.0.lock().unwrap(), |n| *n == 0).unwrap();
+        *free -= 1;
+        LeanJob(self)
+    }
+}
+
+impl Drop for LeanJob<'_> {
+    fn drop(&mut self) {
+        let slots = self.0;
+        *slots.0.lock().unwrap() += 1;
+        slots.1.notify_one();
+    }
+}
+
 impl Project {
     // All candidates share the same source. Each new export may renumber
     // bodies and loops, so preserve the complete winning object and plan.
@@ -300,9 +413,11 @@ impl Project {
         let weight = self.workload("Export")?.iter().map(Case::weight).sum::<u64>() as usize;
         let project = cache::Key::project(self)?;
         let prior = best.hits.clone();
+        let lean = LeanSlots(Mutex::new(self.jobs.min(2)), Condvar::new());
         let trial = |plan: &str, hot: &[usize], simplify: bool, deep: bool, edit: u32, bodies: &[usize]| -> Result<_> {
             let plan = ExportPlan::from_frames(plan.to_owned());
             let module = if hot.is_empty() {
+                let _job = lean.acquire();
                 self.trial_export(&plan, &project)?
             } else {
                 plan.module().to_owned()
@@ -365,6 +480,7 @@ import Adder.GenBundle
 "#
                     ),
                 )?;
+                let _job = lean.acquire();
                 lake(&["env", "lean", check.to_str().ok_or("invalid check path")?])?;
             }
             Ok((candidate, path))
@@ -393,7 +509,7 @@ import Adder.GenBundle
                 .iter()
                 .filter(|plan| !plan.is_empty() && tried.insert((*plan).clone()))
                 .collect();
-            let results = parallel(self.jobs.min(2), pending, |plan| {
+            let results = parallel(self.opt_jobs, pending, |plan| {
                 (plan, trial(plan, &[], false, false, 0, &[]).map_err(|e| e.to_string()))
             });
             for (plan, result) in results {
@@ -449,7 +565,7 @@ import Adder.GenBundle
                     }
                 }
                 let variants = vec![(false, false), (true, false), (true, true)];
-                let results = parallel(self.jobs.min(2), variants, |(simplify, deep)| {
+                let results = parallel(self.opt_jobs, variants, |(simplify, deep)| {
                     let result = trial(&plan, &hot, simplify, deep, 0, &[]).map_err(|e| e.to_string());
                     ((simplify, deep), result)
                 });
@@ -635,6 +751,11 @@ import Adder.GenBundle
                         .count()
                         > 2
                 });
+            let mut inputs = LayoutInputs::new(&graph, !loops.is_empty());
+            let mut representatives = HashMap::new();
+            let mut layouts = HashMap::new();
+            let mut prices = HashMap::new();
+            let mut skipped = 0;
             let mut dev_built = false;
             let mut baseline = None;
             let mut sample = None;
@@ -659,10 +780,15 @@ import Adder.GenBundle
             // Edit 7 needs the measured results of edits 2, 3 and 4.
             while let Some(&(first, (_, phase))) = trials.peek() {
                 let mut batch = vec![];
+                let mut pending = vec![];
                 while let Some(&(i, (base, mode))) = trials.peek() {
                     if i != first
                         && (first < DEV.len()
-                            || (phase == 0 && (baseline.is_none() || mode != 0))
+                            || (phase == 0 && mode != 0)
+                            // Only combined seeds with counted loops read
+                            // the baseline profile. Wait at that boundary.
+                            || (phase == 0 && baseline.is_none() && !loops.is_empty()
+                                && COMBINED.contains(&base))
                             || mode == 7)
                     {
                         break;
@@ -777,19 +903,22 @@ import Adder.GenBundle
                     } else if !dev && flags != "--hot 0" {
                         cmd.args(["--beam", "6", "--moves", "4", "--swap", "6", "--again", "0"]);
                     }
-                    batch.push((i, base, mode, flags.to_owned(), out, cmd));
+                    let args: Vec<_> = cmd.get_args().skip(3)
+                        .map(|arg| arg.to_str().unwrap().to_owned()).collect();
+                    let id = *representatives.entry(inputs.key(&args)).or_insert_with(|| {
+                        pending.push((i, out, cmd));
+                        i
+                    });
+                    skipped += usize::from(id != i);
+                    batch.push((i, base, mode, flags.to_owned(), id));
                 }
-                let results = parallel(self.jobs, batch, |(i, base, mode, flags, out, command)| {
-                    (
-                        i,
-                        base,
-                        mode,
-                        flags,
-                        out,
-                        run_layout(command, !self.no_cache),
-                    )
-                });
-                for (i, base, mode, flags, out, (elapsed, result)) in results {
+                // Replay every logical trial, including refusals, in input
+                // order. Its own flags still decide seed and cascade ties.
+                layouts.extend(parallel(self.opt_jobs, pending, |(i, out, command)| {
+                    (i, (out, run_layout(command, !self.no_cache)))
+                }));
+                for (i, base, mode, flags, id) in batch {
+                    let (out, (elapsed, result)) = &layouts[&id];
                     let dev = i < DEV.len();
                     let combined = mode != 0 || COMBINED.contains(&flags.as_str());
                     // Straight-line searches may print all refusals to stdout
@@ -798,7 +927,7 @@ import Adder.GenBundle
                         Ok(log) => log,
                         Err(e) => {
                             failed_module = module;
-                            failure = e;
+                            failure = e.clone();
                             continue;
                         }
                     };
@@ -834,7 +963,7 @@ import Adder.GenBundle
                                 continue;
                             }
                             if measured {
-                                if let Err(e) = candidate.measure(&workload) {
+                                if let Err(e) = candidate.measure_once(&workload, &mut prices) {
                                     rejected = Some(e);
                                     continue;
                                 }
@@ -909,9 +1038,12 @@ import Adder.GenBundle
                     }
                     if !emitted {
                         failed_module = module;
-                        failure = String::from_utf8_lossy(&log).into_owned();
+                        failure = String::from_utf8_lossy(log).into_owned();
                     }
                 }
+            }
+            if trace {
+                eprintln!("{module} · {} distinct layouts · {skipped} duplicate codegens skipped · {} distinct measurements", layouts.len(), prices.len());
             }
             if module == "Export" && auto_inline {
                 // The expanded form competes first. With no explicit frames,
@@ -1084,6 +1216,51 @@ import Adder.GenBundle
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn duplicate_layouts_compare_ir_and_effective_options() {
+        let graph = adder::graph::parse("W 4\nU 1\nwadd 0 1\nO 2\n");
+        let mut inputs = LayoutInputs::new(&graph, false);
+        let mut key = |s: &str| inputs.key(&s.split_whitespace().map(str::to_owned).collect::<Vec<_>>());
+        let hot = key("--hot 1");
+        assert!(hot == key("--hot 1 --stride-bounds 1 --lanes 1 --lazy-mod 1"));
+        assert!(hot == key("--hot 1 --align-turns 1 --fuse-count 1"));
+        for extra in ["--pin", "--cascade", "--beam", "--read-schedule", "--external-rom", "--expand"] {
+            assert!(hot != key(&format!("--hot 1 {extra} 1")), "{extra}");
+        }
+        let graph = adder::graph::parse("B\nAV 0\nU 1\naset 0 1 1\nAN 2\nN\nU 4\nU 0\nanew 0 1\nXL 0 0 a 0 | 2\naget 3 1\nO 4\n");
+        let mut inputs = LayoutInputs::new(&graph, true);
+        let plain = inputs.key(&[]);
+        for flag in ["--stride-bounds", "--word-bounds", "--align-turns", "--keep-spills", "--static-entries"] {
+            assert!(plain != inputs.key(&[flag.into(), "1".into()]), "{flag}");
+        }
+    }
+
+    #[test]
+    fn different_rewrite_certificates_are_distinct() {
+        let graph = adder::graph::parse("W 0\nW 32\nU ff\nD 0 2\nD 1 2\nU 61\nwmulmod 3 4 5\nwmulmod 4 4 5\nwaddmod 6 7 5\nO 8\n");
+        let mut inputs = LayoutInputs::new(&graph, false);
+        let plain = inputs.key(&[]);
+        let delayed = inputs.key(&["--lazy-mod".into(), "1".into()]);
+        assert!(plain != delayed);
+    }
+
+    #[test]
+    fn lean_slots_limit_only_the_export_and_check_sections() {
+        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+        let lean = LeanSlots(Mutex::new(1), Condvar::new());
+        let active = AtomicUsize::new(0);
+        let together = std::sync::Barrier::new(4);
+        let results = parallel(4, (0..4).collect(), |i| {
+            together.wait();
+            let _job = lean.acquire();
+            assert_eq!(active.fetch_add(1, SeqCst), 0);
+            std::thread::yield_now();
+            active.fetch_sub(1, SeqCst);
+            i
+        });
+        assert_eq!(results, [0, 1, 2, 3]);
+    }
 
     #[test]
     fn unrolling_an_array_builder_exposes_stores() {

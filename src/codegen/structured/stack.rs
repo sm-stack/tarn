@@ -358,7 +358,7 @@ impl<'a> Emitter<'a> {
             let mut beam = run_with(ops, vec![start], need, self.p, opt, tidy)?;
             beam.extend(candidates);
             if opt.pin {
-                beam.sort_by_cached_key(|s| (s.cost, s.chunks().iter().map(|c| c.0.len()).sum::<usize>()));
+                beam.sort_by_cached_key(|s| (s.cost, s.byte_len()));
             }
             beam
         };

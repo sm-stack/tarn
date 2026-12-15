@@ -16,11 +16,12 @@ use std::rc::Rc;
 
 mod schedule;
 mod structured;
+mod search;
 use structured::MemoryMap;
 
 pub use structured::{emit_structured, link, Structured};
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Options {
     /// Project candidates keep oversized frame sets relocatable.
     pub project: bool,
@@ -1450,6 +1451,16 @@ struct State {
 }
 
 impl State {
+    fn byte_len(&self) -> usize {
+        let mut len = 0;
+        let mut cursor = self.code.as_deref();
+        while let Some(chunk) = cursor {
+            len += chunk.bytes.len();
+            cursor = chunk.prev.as_deref();
+        }
+        len
+    }
+
     fn bytes(&self) -> Vec<u8> {
         let mut chunks = Vec::new();
         let mut cursor = self.code.clone();
@@ -1506,20 +1517,8 @@ fn droppable(stack: &[u32], need: &[u32]) -> bool {
     stack.last().is_some_and(|&top| top & IMM == 0 && (need[top as usize] == 0 || stack.iter().filter(|&&s| s == top).count() >= 2))
 }
 
-struct Search<T> {
-    stack: Vec<u32>,
-    cost: u32,
-    parent: usize,
-    step: T,
-}
-
-fn path(nodes: &[Search<Vec<u8>>], mut at: usize) -> Vec<u8> {
-    let mut chunks = Vec::new();
-    while nodes[at].parent != usize::MAX {
-        chunks.push(nodes[at].step.clone());
-        at = nodes[at].parent;
-    }
-    chunks.into_iter().rev().flatten().collect()
+thread_local! {
+    static SEARCH: RefCell<search::Search> = RefCell::default();
 }
 
 /// The layouts a search for a call's arguments looks at before it gives up.
@@ -1612,11 +1611,32 @@ fn arrangements_new(start: &[u32], op: &Op, need: &[u32], dup_ok: &[bool], opt: 
     // A wide permutation that the direct planners could not construct
     // cannot be searched exhaustively. Let the frame spiller rebuild it.
     if op.req.len() > 16 { return vec![]; }
-    let mut nodes = vec![Search { stack: start.to_vec(), cost: 0, parent: usize::MAX, step: vec![] }];
-    let mut seen: HashMap<Vec<u32>, u32> = HashMap::new();
-    seen.insert(start.to_vec(), 0);
-    let mut frontier = vec![0usize];
+    SEARCH.with_borrow_mut(|nodes| search_moves(nodes, start, op, need, dup_ok, opt, deep, mem))
+}
+
+fn search_moves(nodes: &mut search::Search, start: &[u32], op: &Op, need: &[u32], dup_ok: &[bool], opt: &Options, deep: bool, mem: &[(u32, u16)]) -> Vec<(Vec<u32>, u32, Vec<u8>)> {
+    nodes.reset(start);
+    let mut stack = Vec::new();
+    let mut frontier = 0..1;
     let mut goals = Vec::new();
+    // Encode each possible load once, in the same order as its moves.
+    let mut loads = Vec::new();
+    for (k, imm) in op.imms.iter().enumerate() {
+        let (bytes, gas) = match op.places.get(k).copied().flatten() {
+            Some(at) => ([push_bytes(U256::from(at)), vec![0x51]].concat(), if at == 0 { 5 } else { 6 }),
+            None => push_const(*imm, (!opt.objects).then_some(opt.runs)),
+        };
+        loads.push((IMM | k as u32, 1, gas, bytes));
+    }
+    for &(v, place) in mem {
+        let takes = op.req.iter().filter(|&&r| r == v).count();
+        if takes > 0 {
+            let mut bytes = push_bytes(U256::from(MemoryMap::slot(opt.kept_from, place as usize)));
+            let gas = if bytes[0] == 0x5f { 5 } else { 6 };
+            bytes.push(0x51);
+            loads.push((v, takes, gas, bytes));
+        }
+    }
     // A call takes all its arguments at once, in the function's order: the
     // search goes as deep as that may take, where nothing is found sooner.
     let deepest = if op.call.is_some() || deep { opt.max_moves.max(2 * op.req.len() + 2).min(10) } else { opt.max_moves };
@@ -1625,13 +1645,11 @@ fn arrangements_new(start: &[u32], op: &Op, need: &[u32], dup_ok: &[bool], opt: 
         if depth > last {
             break;
         }
-        let mut next = Vec::new();
-        for &at in &frontier {
-            if seen[&nodes[at].stack] < nodes[at].cost {
-                continue;
-            }
-            let stack = nodes[at].stack.clone();
-            let cost = nodes[at].cost;
+        let next = nodes.len();
+        for at in frontier {
+            let Some((current, cost)) = nodes.get(at) else { continue };
+            stack.clear();
+            stack.extend_from_slice(current);
             if matches(&stack, op) && legal(&stack, op, need, mem) {
                 goals.push(at);
                 last = last.min(depth + opt.slack);
@@ -1641,38 +1659,19 @@ fn arrangements_new(start: &[u32], op: &Op, need: &[u32], dup_ok: &[bool], opt: 
                 continue;
             }
             let len = stack.len();
-            let mut moves: Vec<(Vec<u32>, u32, Vec<u8>)> = Vec::new();
-            for (k, imm) in op.imms.iter().enumerate() {
-                let slot = IMM | k as u32;
-                if !stack.contains(&slot) {
-                    let mut s = stack.clone();
-                    s.push(slot);
-                    // A constant kept in memory is loaded from there.
-                    let (bytes, gas) = match op.places.get(k).copied().flatten() {
-                        Some(at) => ([push_bytes(U256::from(at)), vec![0x51]].concat(), if at == 0 { 5 } else { 6 }),
-                        None => push_const(*imm, (!opt.objects).then_some(opt.runs)),
-                    };
-                    moves.push((s, gas, bytes));
-                }
-            }
-            // An operand kept in memory is loaded from its place, as often
-            // as the operation takes it.
-            for &(v, place) in mem {
-                let takes = op.req.iter().filter(|&&r| r == v).count();
-                if takes > 0 && stack.iter().filter(|&&s| s == v).count() < takes {
-                    let mut s = stack.clone();
-                    s.push(v);
-                    let at = push_bytes(U256::from(MemoryMap::slot(opt.kept_from, place as usize)));
-                    let gas = if at[0] == 0x5f { 5 } else { 6 };
-                    moves.push((s, gas, [at, vec![0x51]].concat()));
+            for (k, &(slot, takes, gas, _)) in loads.iter().enumerate() {
+                if stack.iter().filter(|&&s| s == slot).take(takes).count() < takes {
+                    stack.push(slot);
+                    nodes.visit(&stack, at, cost + gas, 256 + k, true);
+                    stack.pop();
                 }
             }
             for j in 1..=len.min(16) {
                 let slot = stack[len - j];
                 if slot & IMM == 0 && dup_ok[slot as usize] {
-                    let mut s = stack.clone();
-                    s.push(slot);
-                    moves.push((s, 3, vec![0x7f + j as u8]));
+                    stack.push(slot);
+                    nodes.visit(&stack, at, cost + 3, 0x7f + j, true);
+                    stack.pop();
                 }
             }
             // Where values go to memory the stack is kept as long as a
@@ -1687,27 +1686,16 @@ fn arrangements_new(start: &[u32], op: &Op, need: &[u32], dup_ok: &[bool], opt: 
                     continue;
                 }
                 if stack[len - 1] != stack[len - 1 - j] {
-                    let mut s = stack.clone();
-                    s.swap(len - 1, len - 1 - j);
-                    moves.push((s, 3, vec![0x8f + j as u8]));
+                    stack.swap(len - 1, len - 1 - j);
+                    nodes.visit(&stack, at, cost + 3, 0x8f + j, true);
+                    stack.swap(len - 1, len - 1 - j);
                 }
             }
             if droppable(&stack, need) {
-                let mut s = stack.clone();
-                s.pop();
-                moves.push((s, 2, vec![0x50]));
-            }
-            for (s, c, bytes) in moves {
-                let total = cost + c;
-                if seen.get(&s).is_some_and(|&best| best <= total) {
-                    continue;
-                }
-                seen.insert(s.clone(), total);
-                next.push(nodes.len());
-                nodes.push(Search { stack: s, cost: total, parent: at, step: bytes });
+                nodes.visit(&stack[..len - 1], at, cost + 2, 0x50, true);
             }
         }
-        frontier = next;
+        frontier = next..nodes.len();
         // A call's search goes deep: one that has looked at this many
         // layouts and found none is of arguments out of a DUP's reach.
         if (op.call.is_some() || deep) && goals.is_empty() && nodes.len() > CALL_LAYOUTS {
@@ -1722,7 +1710,7 @@ fn arrangements_new(start: &[u32], op: &Op, need: &[u32], dup_ok: &[bool], opt: 
     if (deep || opt.array_base > 0 && opt.max_moves < 4) && goals.is_empty() {
         return swapped_up(start, op, need, opt, mem).into_iter().collect();
     }
-    goals.into_iter().map(|at| (nodes[at].stack.clone(), nodes[at].cost, path(&nodes, at))).collect()
+    goals.into_iter().map(|at| nodes.result(at, &loads)).collect()
 }
 
 /// Arrange last uses before pushing the trailing constants and copies.
@@ -1894,33 +1882,26 @@ fn cleared_toward(start: &[u32], need: &[u32], layout: &[u32]) -> (Vec<u32>, u32
 }
 
 fn settle_search(start: &[u32], need: &[u32], done: &impl Fn(&[u32]) -> bool) -> Option<(Vec<u32>, u32, Vec<u8>)> {
-    let mut nodes = vec![Search { stack: start.to_vec(), cost: 0, parent: usize::MAX, step: vec![] }];
-    let mut seen: HashSet<Vec<u32>> = HashSet::new();
-    seen.insert(start.to_vec());
+    let mut nodes = search::Search::default();
+    nodes.reset(start);
+    let mut stack = Vec::new();
     let mut at = 0;
     while at < nodes.len() && nodes.len() < 400_000 {
-        let stack = nodes[at].stack.clone();
-        if done(&stack) {
-            return Some((stack, nodes[at].cost, path(&nodes, at)));
+        let (current, cost) = nodes.get(at).unwrap();
+        if done(current) {
+            return Some(nodes.result(at, &[]));
         }
+        stack.clear();
+        stack.extend_from_slice(current);
         let len = stack.len();
-        let mut moves: Vec<(Vec<u32>, u32, Vec<u8>)> = Vec::new();
         if droppable(&stack, need) {
-            let mut s = stack.clone();
-            s.pop();
-            moves.push((s, 2, vec![0x50]));
+            nodes.visit(&stack[..len - 1], at, cost + 2, 0x50, false);
         }
         for j in 1..=16.min(len.saturating_sub(1)) {
             if stack[len - 1] != stack[len - 1 - j] {
-                let mut s = stack.clone();
-                s.swap(len - 1, len - 1 - j);
-                moves.push((s, 3, vec![0x8f + j as u8]));
-            }
-        }
-        for (s, c, bytes) in moves {
-            if seen.insert(s.clone()) {
-                let cost = nodes[at].cost + c;
-                nodes.push(Search { stack: s, cost, parent: at, step: bytes });
+                stack.swap(len - 1, len - 1 - j);
+                nodes.visit(&stack, at, cost + 3, 0x8f + j, false);
+                stack.swap(len - 1, len - 1 - j);
             }
         }
         at += 1;
