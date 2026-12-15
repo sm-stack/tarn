@@ -473,7 +473,7 @@ fn kind(what: &str) -> String {
 /// One seed through every stage, and each failure met.
 fn run(bin: &Path, root: &Path, seed: u64, options: &Options, verified: &mut u64) -> Result<Vec<Failure>> {
     let (source, methods) = generate(seed);
-    let dir = tempfile::Builder::new().prefix("surface-").tempdir_in(root.join(".context/tmp"))?;
+    let dir = tempfile::Builder::new().prefix("surface-").tempdir()?;
     let dir = dir.path();
     fs::create_dir(dir.join("src"))?;
     fs::write(dir.join("src/Main.lean"), &source)?;
@@ -600,7 +600,6 @@ fn main() -> Result<()> {
         }
     }
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    fs::create_dir_all(root.join(".context/tmp"))?;
     let bin = env::current_exe()?.with_file_name("adder");
     if !bin.exists() {
         let mut cmd = Command::new("cargo");

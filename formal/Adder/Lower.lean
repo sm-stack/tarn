@@ -146,19 +146,6 @@ theorem limbLiteral (xs : List U256) :
     (Array.mk xs).map Word256.val = Array.mk (xs.map Word256.val) :=
   List.map_toArray
 
-/-- Select the same big-endian byte slice from each packed word. -/
-def packedPartsOf {α : Type} (xs : Array α) (word : α → Nat) (off width : Nat) :=
-  xs.toList.map fun x => (word x, off, width)
-
-def packedParts (xs : Array Nat) (off width : Nat) :=
-  packedPartsOf xs id off width
-
-/-- Generate a buffer in index order. Reducing the list spine avoids
-    repeated reduction of a growing array in the kernel. -/
-def tabulate {α : Type} (f : Nat → α) (i : Nat) : Nat → List α
-  | 0 => []
-  | n+1 => f i :: tabulate f (i+1) n
-
 theorem pushRange (n : Nat) (a : Array Nat) (f : Nat → Nat) :
     forIn (m := Id) [0:n] a (fun i xs => ForInStep.yield (xs.push (f i))) =
       (a.toList ++ tabulate f 0 n).toArray := by

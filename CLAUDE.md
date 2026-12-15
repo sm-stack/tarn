@@ -119,10 +119,12 @@ all of the following where used.
 
 - `src/Main.lean`, its imports, the configured entry and any generated
   `entry`, `asWords` or `response` wrapper determine the function being proved.
-- `Prelude.lean` (including `Adder.Surface`), `Types.lean` and `Cursor.lean`
-  define word operations, type conversions, slices and calldata reads.
-  Review ABI routing in `PreludeABI.lean` and `Prelude.lean`, including
-  selectors, argument decoding, value checks and revert behavior.
+- `PreludeSpec.lean`, `Types.lean`, `View.lean` and `Cursor.lean` cover word
+  operations, type conversions, slices and calldata reads. Review the ABI
+  layout in `PreludeABI.lean` and the expanded entry for selectors, argument
+  decoding, value checks and reverts. `Prelude.lean` contains the frontend.
+- Review `Precompiles.lean` and every use of `Precompiles.tryWord`. EIP-150
+  can leave gas for the failure arm even when the subcall runs out of gas.
 - `DynamicReturn.lean` encodes the response. Each dynamic calldata slice
   uses the byte length `n % 2^248` before copying and padding. This reduction
   wraps oversized lengths. Paired responses apply it to both slices.

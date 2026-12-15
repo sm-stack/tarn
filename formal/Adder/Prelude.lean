@@ -3,43 +3,100 @@ Open Adder.Prelude locally around a contract. The reader sees the operations
 of Plain directly, including inside Array Nat and for loops.
 -/
 import Adder.Read
+import Adder.PreludeSpec
 import Adder.Cursor
 import Adder.SurfaceAbi
 import Adder.DynamicReturn
 
-def Adder.Call.byteAt (cd : Adder.Call) (o : Nat) := Adder.wbyte 0 (cd o)
+namespace Adder.ABI
+open Lean Meta
+
+syntax (name := external) &"external" : attr
+
+initialize registerBuiltinAttribute {
+  name := `external
+  descr := "Expose an Adder function using its inferred Solidity ABI signature"
+  add := fun decl stx kind => do
+    unless kind == .global do throwErrorAt stx "external must be global"
+    let sig ← MetaM.run' (inferSignature decl)
+    if let .error e := types sig then throwErrorAt stx "invalid ABI signature {sig}: {e}"
+    modifyEnv fun env => routes.addEntry env (decl, sig)
+}
+
+syntax (name := abi) &"abi " str : attr
+
+initialize registerBuiltinAttribute {
+  name := `abi
+  descr := "Expose a typed Adder function through a Solidity ABI route"
+  add := fun decl stx kind => do
+    unless kind == .global do throwError "abi must be global"
+    let sig := stx[1].isStrLit?.getD ""
+    if let .error e := route sig then throwErrorAt stx e
+    if let .error e := types sig then throwErrorAt stx e
+    modifyEnv fun env => routes.addEntry env (decl, sig)
+}
+
+syntax (name := abiError) &"abi_error " str : attr
+
+initialize errors : SimplePersistentEnvExtension (Name × String) (Array (Name × String)) ←
+  registerSimplePersistentEnvExtension {
+    addEntryFn := Array.push
+    addImportedFn := Array.flatten
+  }
+
+initialize registerBuiltinAttribute {
+  name := `abiError
+  descr := "Solidity error declaration"
+  add := fun decl stx _ => do
+    let sig := stx[1].isStrLit?.getD ""
+    modifyEnv fun env => errors.addEntry env (decl, sig)
+}
+
+end Adder.ABI
+
+namespace Adder.Library
+open Lean Elab
+
+-- Register the equation after both functions exist. Record the names so
+-- imported implementations participate in exactly the same portfolio.
+syntax (name := impl) &"impl " ident ident : attr
+
+initialize implementations : SimplePersistentEnvExtension (Name × Name) (Array (Name × Name)) ←
+  registerSimplePersistentEnvExtension {
+    addEntryFn := Array.push
+    addImportedFn := Array.flatten
+  }
+
+initialize registerBuiltinAttribute {
+  name := `impl
+  descr := "Verified implementation equation, spec args = fast args"
+  applicationTime := .afterCompilation
+  add := fun decl stx kind => do
+    unless kind == .global do throwError "impl must be global"
+    let target ← realizeGlobalConstNoOverloadWithInfo stx[1]
+    let fast ← realizeGlobalConstNoOverloadWithInfo stx[2]
+    let info ← getConstInfo decl
+    unless info.isTheorem do throwError "impl belongs on an equality theorem"
+    let some (_, lhs, rhs) := info.type.getForallBody.eq? |
+      throwError "expected a proof of {target} … = {fast} …"
+    unless lhs.isAppOf target && rhs.isAppOf fast && target != fast do
+      throwError "expected {target} on the left and {fast} on the right"
+    modifyEnv fun env => implementations.addEntry env (target,decl)
+}
+
+end Adder.Library
 
 namespace Adder.Prelude
-
-export Adder (Call May Outcome wclz)
 
 -- Keep the element type syntactically Nat, even under Array.
 scoped notation "Word" => Nat
 scoped notation "U256" => Nat
 
-/-- ABI argument i after the four-byte selector, zero padded like CALLDATALOAD. -/
-def argWord (cd : Call) (i : Nat) := cd (wadd 4 (wmul 32 i))
-def arg0 (cd : Call) := cd 4
-def arg1 (cd : Call) := cd 36
-
 -- Preserve the slice constructor for the reader of keccakBytes.
 scoped notation "calldataSlice" => Adder.dataBytes
 
-def selector (cd : Call) := wshr 224 (cd 0)
-
-/-- A word flag for a nonpayable call with at least n static argument words. -/
-def matchSelector (cd : Call) (sig n : Nat) :=
-  wand (weq (selector cd) sig)
-    (wand (wiszero (callValue cd)) (wiszero (wlt (dataSize cd) (4 + 32 * n))))
-
-/-- Require a nonzero word in a pure Outcome. -/
-def ensure (flag : Nat) (rest : Outcome) := Outcome.require flag [] rest
-
 /-- Require a nonzero word in a May block. -/
 scoped macro "require! " flag:term : doElem => `(doElem| if ($flag : Nat) = 0 then throw [])
-
-/-- Revert payload of a Solidity custom error without arguments. -/
-def customError (code : Nat) := Adder.selectorBytes code
 
 scoped macro "requireErr! " flag:term ", " code:term : doElem =>
   `(doElem| if ($flag : Nat) = 0 then throw (customError $code))
@@ -61,163 +118,9 @@ scoped macro (name := errorDecl) "error! " id:ident "(" ")" : command => do
   let code := ABI.keccak256 (sig.toUTF8.data.toList.map UInt8.toNat) >>> 224
   `(@[abi_error $(Lean.quote sig)] def $id : Nat := $(Lean.quote code))
 
-structure BytesSlice where
-  off : Word
-  len : Word
-
-structure ArraySlice where
-  off : Word
-  len : Word
-
-def keccakSlice (cd : Call) (s : BytesSlice) := Adder.keccakBytes cd (Adder.dataBytes cd s.off s.len)
-
--- Check head and tail independently of any wrapped address. The head
--- must contain the slot, and the aligned offset must point past that slot
--- with a full length word remaining. Only a valid offset can reach success.
-private def abiTail (cd : Call) (slot : Nat) (capacity : Nat → Nat) : May (Nat × Nat) := do
-  let size := dataSize cd
-  let rel := argWord cd slot
-  let head := wand (wiszero (wlt size 36)) (wlt slot (wdiv (wsub size 4) 32))
-  let aligned := wand (wiszero (wmod rel 32)) (wlt slot (wdiv rel 32))
-  let valid := wand (wand head aligned) (wiszero (wlt (wsub size 36) rel))
-  let start := wadd rel 36
-  let len := cd (wadd rel 4)
-  -- Count complete words of room. Never multiply an untrusted count.
-  let room := capacity (wdiv (wsub size start) 32)
-  let fits := wand valid (wiszero (wlt room len))
-  require! fits
-  -- Branchless layouts can execute an unselected route's hash too.
-  -- Mask invalid lengths even on paths that skip the requirement.
-  return (start, wmul len fits)
-
-/-- Absolute byte offset and length. Require the entire padded tail. -/
-def abiBytes (cd : Call) (slot : Nat) : May (Nat × Nat) := abiTail cd slot (fun n => wmul n 32)
-
-/-- Absolute byte offset and number of complete elements. -/
-def abiUintArray (cd : Call) (slot : Nat) : May (Nat × Nat) := abiTail cd slot (fun n => n)
-
-def abiBytes32Array := abiUintArray
-
--- Validate the parent head before accepting a relative pointer. The
--- subtraction bounds the addition even for a malicious 256-bit offset.
-def abiPointer (cd : Call) (base slot width : Nat) : May Nat := do
-  let size := dataSize cd
-  let rel := cd (wadd base (wmul slot 32))
-  let room := wsub size base
-  let head := wand (wiszero (wlt size base)) (wlt slot width)
-  let aligned := wand (wiszero (wmod rel 32)) (wiszero (wlt (wdiv rel 32) width))
-  let valid := wand (wand head aligned) (wiszero (wlt room rel))
-  require! valid
-  -- An unselected branch may still compute a hash. At the end of the
-  -- input there is no length word, so the tail check masks its length.
-  return choose valid (wadd base rel) size
-
-def abiTailAt (cd : Call) (base slot : Nat) (capacity : Nat → Nat)
-    (width : Nat := wadd slot 1) : May (Nat × Nat) := do
-  let ptr ← abiPointer cd base slot width
-  let size := dataSize cd
-  let start := wadd ptr 32
-  let len := cd ptr
-  let fits := wand (wiszero (wlt (wsub size ptr) 32))
-    (wiszero (wlt (capacity (wdiv (wsub size start) 32)) len))
-  require! fits
-  return (start, wmul len fits)
-
 end Adder.Prelude
 
-/-- Number of leading zero bits in a 256-bit word, including 256 for zero. -/
-def Adder.U256.clz (x : Adder.U256) : Adder.U256 :=
-  ⟨Adder.wclz x.val, by
-    have h : Adder.wclz x.val ≤ 256 := by
-      unfold Adder.wclz Adder.clzW
-      dsimp only
-      split <;> omega
-    exact Nat.lt_of_le_of_lt h (by decide)⟩
-
-def Adder.U256.mulmod (a b m : Adder.U256) : Adder.U256 :=
-  ⟨Adder.wmulmod a.val b.val m.val, by
-    unfold Adder.wmulmod
-    split
-    · decide
-    · exact Nat.lt_trans (Nat.mod_lt _ (by omega)) m.bound⟩
-
-def Adder.Word256.bitNot {d} (x : Adder.Word256 d) : Adder.Word256 d := ~~~x
-
 namespace Adder.Surface
-export Adder.U256 (clz)
-export Adder (CallCtx May U256 Bytes32 Address CallArray)
-
-structure BytesSlice where
-  off : Nat
-  len : Nat
-
-abbrev BytesArray := CallArray BytesSlice
-
-def wordAt [CallCtx] (pos : Nat) : U256 := Word256.read currentCall pos
-/-- Word operations for packed lanes and array indices in the WordOps scope. -/
-def loadWord [CallCtx] (pos : Nat) : Nat := currentCall pos
-def calldataLength [CallCtx] : Nat := dataSize currentCall
-class MulMod (α : Type) where
-  mulmod : α → α → α → α
-
-instance : MulMod Nat := ⟨wmulmod⟩
-instance : MulMod U256 := ⟨U256.mulmod⟩
-export MulMod (mulmod)
-export Adder.Word256 (bitNot)
-def leadingZeros (x : Nat) := wclz x
-
-/-- Hash big-endian (word, byte offset, byte count) slices in order. -/
-def keccakPacked [CallCtx] (parts : List (Nat × Nat × Nat)) : Nat :=
-  keccakOf currentCall parts
-
-/-- Follow the header with the same slice of every word in a fixed buffer. -/
-def keccakPrefixArray [CallCtx] (header : List (Nat × Nat × Nat))
-    (xs : Array Nat) (offset width : Nat) : Nat :=
-  keccakPacked (header ++ Read.packedParts xs offset width)
-
-/-- Hash a header and a fixed number of lanes starting at a word index.
-    Like an ordinary array read, a missing lane contributes a zero word. -/
-def keccakPrefixRange [CallCtx] (header : List (Nat × Nat × Nat))
-    (xs : Array Nat) (start count offset width : Nat) : Nat :=
-  keccakPrefixArray header (Read.tabulate (fun i => xs[wadd start i]!) 0 count).toArray offset width
-
-/-- Hash a full word and a variable-length, zero-padded calldata slice. -/
-def keccakPrefixSlice [CallCtx] (word : Nat) (s : BytesSlice) : Nat :=
-  Adder.keccakBytes currentCall (wordBytes word ++ dataBytes currentCall s.off s.len)
-
-/-- Read a big-endian scalar of up to 32 bytes, right-aligned and zero
-    padded. The caller validates the width and the enclosing slice. -/
-def readScalar [CallCtx] (start size : Nat) : Bytes32 :=
-  let shift : Bytes32 := ⟨wsub 256 (wmul 8 size), Nat.mod_lt _ (by decide)⟩
-  Word256.read currentCall start >>> shift
-
-def byteAt [CallCtx] (pos : Nat) : U256 :=
-  ⟨wbyte 0 (currentCall pos), by simp [wbyte]; exact Nat.lt_trans (Nat.mod_lt _ (by decide : 0 < 256)) (by decide)⟩
-def calldataSize [CallCtx] : U256 := ⟨dataSize currentCall, Nat.mod_lt _ (by decide)⟩
-def callValue [CallCtx] : U256 := ⟨Adder.callValue currentCall, Nat.mod_lt _ (by decide)⟩
-def keccakBytes [CallCtx] (off len : Nat) : Bytes32 :=
-  ⟨Adder.keccakBytes currentCall (dataBytes currentCall off len), Nat.mod_lt _ (by decide)⟩
-def keccakWords [CallCtx] (xs : List U256) : Bytes32 :=
-  ⟨Adder.keccakOf currentCall (xs.map fun x => (x.val, 0, 32)), Nat.mod_lt _ (by decide)⟩
-def keccakWord [CallCtx] (x : U256) : Bytes32 :=
-  ⟨Adder.keccak currentCall [x.val], Nat.mod_lt _ (by decide)⟩
-def BytesSlice.wordAt [CallCtx] (s : BytesSlice) (i : Nat) := Surface.wordAt (wadd s.off i)
-def BytesSlice.byteAt [CallCtx] (s : BytesSlice) (i : Nat) := Surface.byteAt (wadd s.off i)
-def BytesSlice.keccak [CallCtx] (s : BytesSlice) := keccakBytes s.off s.len
-def BytesSlice.slice [CallCtx] (s : BytesSlice) (i n : Nat) : May BytesSlice := do
-  if i > s.len then throw []
-  if n > wsub s.len i then throw []
-  return ⟨wadd s.off i,n⟩
-
-instance : CallArray.Reader BytesSlice (May BytesSlice) where
-  read ctx xs i := do
-    let p ← Prelude.abiTailAt ctx.cd xs.off i (fun n => wmul n 32) xs.len
-    return ⟨p.1,p.2⟩
-
-instance {d : Domain} : CallArray.Reader (CallArray (Word256 d)) (May (CallArray (Word256 d))) where
-  read ctx xs i := do
-    let p ← Prelude.abiTailAt ctx.cd xs.off i (fun n => n) xs.len
-    return ⟨p.1,p.2⟩
 
 scoped macro "require! " flag:term : doElem => `(doElem| if !($flag : Bool) then throw [])
 
@@ -351,14 +254,6 @@ private def outputWidth (payloadSlots : Nat) : MetaM (Option Nat) := do
     if heap then width := max width (headWords outs + 1 + payloadSlots)
   return some width
 
-private def checkedSlice (n bound : Nat) (ws : List Nat) : May (List Nat) := do
-  require! wlt n bound
-  return ws
-
-private def checkedPair (a boundA b boundB : Nat) (ws : List Nat) : May (List Nat) := do
-  require! wlt a boundA
-  checkedSlice b boundB ws
-
 -- Elaborate the result once, then project the fields of a local.
 elab "abi_words% " signature:str x:term:arg : term => do
   let .ok (_,outs) := ABI.types signature.getString | throwError "invalid ABI signature"
@@ -443,23 +338,6 @@ elab "abi_words% " signature:str x:term:arg : term => do
     mkAppOptM ``Bind.bind #[some m, none, none, none, some v, some k]
   else
     withLetDecl `result result v fun r => do mkLetFVars #[r] (← pack r)
-
-private def checkedBool (x : Nat) : May Nat := do
-  require! wlt x 2
-  return x
-
-private def checkedAddress (x : Nat) : May Nat := do
-  require! wlt x (1 <<< 160)
-  return x
-
--- Check the entire tail before exposing the immutable array, even when
--- the handler observes only its length or a single element.
-def checkedElements (cd : Call) (start n bound : Nat) : May Nat := do
-  let mut valid := 1
-  for i in [0:n] do
-    valid := wand valid (wlt (cd (wadd start (wmul i 32))) bound)
-  require! valid
-  return n
 
 private partial def decodeInput (cd : Ident) (base slot width : Term) (ty : String) (t : Expr) :
     StateT (Array (Ident × Term)) TermElabM Term := do
@@ -789,31 +667,6 @@ scoped macro "Array.fill " n:term:arg v:term:arg : term =>
       buf := buf.set! i value
     return buf)
 
-/-- Unchecked word access. The caller supplies an index below the slice
-    length. Like CALLDATALOAD, the offset is absolute after adding the base. -/
-def ArraySlice.get (xs : ArraySlice) (cd : Call) (i : Word) :=
-  cd (xs.off + 32 * i)
-
-/-- Carry the next address, so there is no index multiplication per turn. -/
-def ArraySlice.foldl (xs : ArraySlice) (cd : Call) (init : Word)
-    (step : Word → Word → Word) : Word :=
-  (iterate xs.len (init, xs.off) fun _ ((acc, pos) : Word × Word) =>
-    (step acc (cd pos), pos + 32)).1
-
-/-- Predicates return word flags. Any nonzero word counts as true. -/
-def ArraySlice.all (xs : ArraySlice) (cd : Call) (p : Word → Word) :=
-  xs.foldl cd 1 fun acc x => wand acc (wiszero (wiszero (p x)))
-
-def ArraySlice.any (xs : ArraySlice) (cd : Call) (p : Word → Word) :=
-  xs.foldl cd 0 fun acc x => wor acc (wiszero (wiszero (p x)))
-
-def BytesSlice.keccak (bs : BytesSlice) (cd : Call) := keccakSlice cd bs
-
-/-- Unchecked byte offset, including for word reads. A partial final word
-    may include adjacent calldata. -/
-def BytesSlice.wordAt (bs : BytesSlice) (cd : Call) (i : Word) := cd (bs.off + i)
-def BytesSlice.byteAt (bs : BytesSlice) (cd : Call) (i : Word) := wbyte 0 (bs.wordAt cd i)
-
 /- The same static list as spelling out the reads. Bind the array once. -/
 open Lean in
 scoped macro "returnWords! " n:num a:term:arg : term => do
@@ -864,28 +717,6 @@ scoped macro "Array.all " a:term:arg p:term:arg : term =>
 scoped macro "Array.any " a:term:arg p:term:arg : term =>
   `(Array.foldl (fun acc x => Adder.wor acc (predicateFlag% (($p : Nat → Nat) x))) 0 $a)
 
-inductive Lane where
-  | u64 | u32 | u16
-
-def Lane.bits : Lane → Nat
-  | .u64 => 64
-  | .u32 => 32
-  | .u16 => 16
-
-def Lane.count (w : Lane) := 256 / w.bits
-def Lane.shift (w : Lane) (j : Word) := (j % w.count) * w.bits
-
-/-- Unchecked packed calldata, starting at a word index. Within each word
-    the first lane occupies the least significant bits. -/
-structure PackedSlice where
-  width : Lane
-  start : Word
-
-def PackedSlice.get (xs : PackedSlice) (cd : Call) (j : Word) :=
-  let w := xs.width
-  let x := cd (32 * xs.start + 32 * (j / w.count))
-  (x >>> w.shift j) &&& (2 ^ w.bits - 1)
-
 /-- Build n words in increasing lane order. The callback must produce a
     value fitting one lane. Larger results spill into the next lane. -/
 scoped macro "PackedBuf.init " width:term:arg n:term:arg f:term:arg : term =>
@@ -901,148 +732,9 @@ scoped macro "PackedBuf.init " width:term:arg n:term:arg f:term:arg : term =>
       buf[i] := buf[i] ||| (y <<< shift)
     return buf)
 
-def Fp.add (p a b : Word) := waddmod a b p
-def Fp.mul (p a b : Word) := wmulmod a b p
-
-/-- BabyScalar semantics: multiply and add as wrapping words, then reduce.
-    For field arithmetic with wider intermediates use add and mul separately. -/
-def Fp.madd (p a s b : Word) := (a * s + b) % p
-
 end Adder.Prelude
 
 namespace Adder
 scoped macro "revert! " code:term : doElem =>
   `(doElem| throw (Adder.Prelude.customError $code))
 end Adder
-
-namespace Adder.Prelude.BytesSlice
-
-/-- Typed digest using the dispatcher's instance. -/
-def hash [CallCtx] (bs : BytesSlice) : Bytes32 :=
-  ⟨bs.keccak currentCall, Nat.mod_lt _ (by decide)⟩
-
-def readByte [CallCtx] (bs : BytesSlice) (i : Nat) := bs.byteAt currentCall i
-
-end Adder.Prelude.BytesSlice
-
-namespace Adder.Surface
-export Adder (Call)
-
-/-- A fixed-width slice of a big-endian word. The offset defaults to
-    zero. A low counter byte can be packed directly at offset 31. -/
-structure BytesN (n : Nat) (offset : Nat := 0) where
-  word : Nat
-  deriving Inhabited
-
-abbrev Bytes18 := BytesN 18
-abbrev Bytes8 := BytesN 8
-abbrev Bytes7 := BytesN 7
-abbrev Bytes4 := BytesN 4
-abbrev UInt8 := BytesN 1 31
-
-def Bytes8.zero : Bytes8 := ⟨0⟩
-def Bytes8.ofU32 (x : Nat) : Bytes8 := ⟨wshl 192 x⟩
-def Bytes8.tree (level index : Nat) : Bytes8 :=
-  ⟨wor (wshl 224 level) (wshl (wsub 192 level) index)⟩
-def Bytes7.ofU32 (x : Nat) : Bytes7 := ⟨wshl 224 x⟩
-def Bytes4.toNat (x : Bytes4) := wshr 224 x.word
-def Bytes18.padded (x : Bytes18) := wshl 112 (wshr 112 x.word)
-def nibbleAt (x i : Nat) := wand (wshr (wsub 252 (wmul 4 i)) x) 15
-
-def UInt8.ofNat (x : Nat) : UInt8 := ⟨x⟩
-def Bytes8.counter (x : Nat) : BytesN 8 24 := ⟨x⟩
-
-/-- Each component contributes big-endian (word, offset, width) cuts. -/
-class KeccakPart (α : Type) where
-  parts : α → List (Nat × Nat × Nat)
-
-open KeccakPart in
-instance [KeccakPart α] [KeccakPart β] : KeccakPart (α × β) :=
-  ⟨fun p => parts p.1 ++ parts p.2⟩
-instance : KeccakPart Nat := ⟨fun x => [(x,0,32)]⟩
-instance : KeccakPart (Word256 d) := ⟨fun x => [(x.val,0,32)]⟩
-instance : KeccakPart Address := ⟨fun x => [(x.val,12,20)]⟩
-instance : KeccakPart (BytesN n off) := ⟨fun x => [(x.word,off,n)]⟩
-instance : KeccakPart _root_.UInt8 := ⟨fun x => [(x.toNat,31,1)]⟩
-instance : KeccakPart (Array (BytesN n off)) :=
-  ⟨fun xs => Read.packedPartsOf xs BytesN.word off n⟩
-
-def digest [KeccakPart α] (cd : Call) (x : α) := keccakOf cd (KeccakPart.parts x)
-
-def keccak [KeccakPart α] (x : α) : View Bytes32 :=
-  fun cd => pure ⟨digest cd x, Nat.mod_lt _ (by decide)⟩
-
-def foldRange (lo hi : Nat) (init : α) (step : Nat → α → α) : α :=
-  forIn (m := Id) [lo:hi] init fun i a => ForInStep.yield (step i a)
-
-def mapRange (n : Nat) (f : Nat → α) : Array α :=
-  (Read.tabulate f 0 n).toArray
-
-namespace View
-def context : View Call := fun cd => pure cd
-def fail {α : Type} (data : List Nat := []) : View α := throw data
-def loadWord (pos : Nat) : View Nat := fun cd => pure (cd pos)
-def wordAt (pos : Nat) : View U256 := fun cd => pure (Word256.read cd pos)
-def byteAt (pos : Nat) : View Nat := fun cd => pure (cd.byteAt pos)
-def callValue : View U256 := fun cd => pure (@Surface.callValue ⟨cd⟩)
-def calldataLength : View Nat := fun cd => pure (dataSize cd)
-def readScalar (start size : Nat) : View Bytes32 :=
-  fun cd => pure (@Surface.readScalar ⟨cd⟩ start size)
-def keccakBytes (off len : Nat) : View Bytes32 :=
-  fun cd => pure (@Surface.keccakBytes ⟨cd⟩ off len)
-def keccakWord (x : U256) := keccak x
-def keccakWords (xs : List U256) : View Bytes32 := fun cd => pure (@Surface.keccakWords ⟨cd⟩ xs)
-def keccakPacked (parts : List (Nat × Nat × Nat)) : View Nat :=
-  fun cd => pure (keccakOf cd parts)
-def keccakPrefixArray (header : List (Nat × Nat × Nat)) (xs : Array Nat) (off width : Nat) : View Nat :=
-  fun cd => pure (@Surface.keccakPrefixArray ⟨cd⟩ header xs off width)
-def keccakPrefixRange (header : List (Nat × Nat × Nat)) (xs : Array Nat) (start count off width : Nat) : View Nat :=
-  fun cd => pure (@Surface.keccakPrefixRange ⟨cd⟩ header xs start count off width)
-def keccakPrefixSlice (word : Nat) (s : BytesSlice) : View Nat :=
-  fun cd => pure (@Surface.keccakPrefixSlice ⟨cd⟩ word s)
-
-def foldRange (lo hi : Nat) (init : α) (step : Nat → α → View α) : View α :=
-  forIn [lo:hi] init fun i a => do return .yield (← step i a)
-
-def mapRange [Inhabited α] (n : Nat) (f : Nat → View α) : View (Array α) :=
-  foldRange 0 n (Array.replicate n default) fun i xs => do return xs.set! i (← f i)
-
-end View
-
-def BytesSlice.readBytes18 (s : BytesSlice) (i : Nat) : View Bytes18 := do
-  return ⟨← View.loadWord (wadd s.off i)⟩
-def BytesSlice.readBytes4 (s : BytesSlice) (i : Nat) : View Bytes4 := do
-  return ⟨← View.loadWord (wadd s.off i)⟩
-def readU32 (pos : Nat) : View Nat := do return wshr 224 (← View.loadWord pos)
-def readU16 (pos : Nat) : View Nat := do return wshr 240 (← View.loadWord pos)
-
-end Adder.Surface
-
-def Adder.Bytes32.high18 (x : Adder.Bytes32) : Adder.Surface.Bytes18 := ⟨x.val⟩
-
--- When writing View algorithms on packed Nat lanes and array indices,
--- use word semantics. U256 and other types keep their own instances.
-namespace Adder.Surface.View
-scoped instance (priority := high) : Add Nat := ⟨wadd⟩
-scoped instance (priority := high) : Sub Nat := ⟨wsub⟩
-scoped instance (priority := high) : Mul Nat := ⟨wmul⟩
-scoped instance (priority := high) : Div Nat := ⟨wdiv⟩
-scoped instance (priority := high) : Mod Nat := ⟨wmod⟩
-scoped instance (priority := high) : AndOp Nat := ⟨wand⟩
-scoped instance (priority := high) : OrOp Nat := ⟨wor⟩
-scoped instance (priority := high) : XorOp Nat := ⟨wxor⟩
-scoped instance (priority := high) : ShiftLeft Nat := ⟨fun x i => wshl i x⟩
-scoped instance (priority := high) : ShiftRight Nat := ⟨fun x i => wshr i x⟩
-end Adder.Surface.View
-
-namespace Adder.Surface
-def bytes32At (pos : Nat) : View Bytes32 := fun cd => pure (Word256.read cd pos)
-def lane16 (x : Bytes32) (i : Nat) := wand (wshr (wsub 240 (wmul 16 i)) x.val) 65535
-def keyNibble (x : Bytes32) (i : Nat) := wshr 252 (wshl (wmul i 4) x.val)
-def pathBits (x : Bytes32) (depth shift : Nat) := wshl shift (wshr shift (wshl (wmul 4 depth) x.val))
-end Adder.Surface
-
-namespace Adder.Surface
-def high18 (x : Nat) : Bytes18 := ⟨x⟩
-def high4 (x : Nat) : Bytes4 := ⟨x⟩
-end Adder.Surface

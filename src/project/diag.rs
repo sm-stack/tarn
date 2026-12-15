@@ -55,7 +55,7 @@ impl<'a> Diag<'a> {
             (
                 "E004",
                 "src/Main.lean",
-                "Revert in the none arm of the precompile match with throw [].",
+                "Use throw [] on none. EIP-150 lets a caller force subcall OOG. Match Precompiles.tryWord only if that failure is acceptable.",
             )
         } else if has(&[
             "unknown constant 'contract'",

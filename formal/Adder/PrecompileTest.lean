@@ -45,15 +45,48 @@ def failOpen (cd : Call) (x : Nat) : May (List Nat) := do
   | none => return [0]
   | some v => return [v]
 
-/-- error: the reader cannot read precompileWord _ Precompile.bn254Pairing (wordBytes _): precompile failure (none) must revert -/
-#guard_msgs in
+/-- error: the reader cannot read precompileWord _ Precompile.bn254Pairing (wordBytes _):
+precompile failure (none) must revert with throw [].
+EIP-150 forwards at most 63/64 of available gas, so a caller can force subcall OOG.
+To accept this risk, match Precompiles.tryWord explicitly. -/
+#guard_msgs (whitespace := lax) in
 plain_kernel failOpen
+
+-- An opt-in for one result cannot authorize a later, unmarked lane read.
+def mixedCalls (cd : Call) (x : Nat) : May (List Nat) := do
+  match Precompiles.tryWord cd .sha256 (wordBytes x) with
+  | none => return [0]
+  | some _ =>
+    match Kernel.preAt cd .bn254Add (dataBytes cd 0 128) 1 with
+    | none => return [0]
+    | some w => return [w]
+
+/-- error: the reader cannot read Kernel.preAt _ Precompile.bn254Add (dataBytes _ 0 128) 1:
+precompile failure (none) must revert with throw [].
+EIP-150 forwards at most 63/64 of available gas, so a caller can force subcall OOG.
+To accept this risk, match Precompiles.tryWord explicitly. -/
+#guard_msgs (whitespace := lax) in
+plain_kernel mixedCalls
+
+def catchWrapper (cd : Call) : May (List Nat) := do
+  match Precompiles.slice cd .bn254Pairing 4 32 with
+  | .error _ => return [0]
+  | .ok w => return [w]
+
+/-- error: the reader cannot read Precompiles.slice _ Precompile.bn254Pairing 4 32:
+precompile failure (none) must revert with throw [].
+EIP-150 forwards at most 63/64 of available gas, so a caller can force subcall OOG.
+To accept this risk, match Precompiles.tryWord explicitly. -/
+#guard_msgs (whitespace := lax) in
+plain_kernel catchWrapper
 
 def fallbackZero (cd : Call) (x : Nat) : May (List Nat) := do
   return [(modexpWord cd x x x).getD 0]
 
-/-- error: the reader cannot read Option.getD (modexpWord _ _ _ _) 0: match the precompile directly and revert on none -/
-#guard_msgs in
+/-- error: the reader cannot read Option.getD (modexpWord _ _ _ _) 0: match the precompile directly. precompile failure (none) must revert with throw [].
+EIP-150 forwards at most 63/64 of available gas, so a caller can force subcall OOG.
+To accept this risk, match Precompiles.tryWord explicitly. -/
+#guard_msgs (whitespace := lax) in
 plain_kernel fallbackZero
 end Adder
 
@@ -80,8 +113,11 @@ def falseOnFailure (cd : Call) (x : Nat) : May Bool := do
   | none => return false
   | some w => return w == 1
 
-/-- error: the reader cannot read precompileWord _ Precompile.bn254Pairing (wordBytes _): precompile failure (none) must revert -/
-#guard_msgs in
+/-- error: the reader cannot read precompileWord _ Precompile.bn254Pairing (wordBytes _):
+precompile failure (none) must revert with throw [].
+EIP-150 forwards at most 63/64 of available gas, so a caller can force subcall OOG.
+To accept this risk, match Precompiles.tryWord explicitly. -/
+#guard_msgs (whitespace := lax) in
 plain_kernel falseOnFailure
 end Adder
 
@@ -96,6 +132,14 @@ private def echoBytes : Call :=
     | .sha256, bs | .identity, bs => some bs
     | _, _ => none }⟩
 
+def tryPair (cd : Call) (x : Nat) : May (List Nat) := do
+  match Precompiles.tryWord cd .bn254Pairing (wordBytes x) with
+  | none => return [0]
+  | some w => return [w]
+
+plain_kernel tryPair
+
+example : tryPair echoBytes 42 = .ok [0] := by rfl
 example : prefixHash echoBytes (0x616263ff * 2^224) 3 = .ok [0x616263 * 2^232] := by rfl
 example : prefixHash echoBytes 42 33 = .ok [42] := by rfl
 example : prefixHash echoBytes 42 0 = .ok [0] := by rfl

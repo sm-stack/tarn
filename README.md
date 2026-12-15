@@ -142,13 +142,20 @@ for the chosen bytes using a [proved checker](formal/Adder/Check.lean).
 A compiler bug can prevent a proof from succeeding. The optimizer has no
 authority to certify its own output.
 
-The **1,415-line semantic trusted computing base** spans three Lean files.
+For an `@[external]` contract, the theorem compares the runtime with the
+generated `contract.entry`. Review two layers to understand what it proves.
 
-| File | Lines | Meaning |
-| --- | ---: | --- |
-| [Lang.lean](formal/Adder/Lang.lean) | 714 | Calls, kernel operations and outcomes |
-| [Plain.lean](formal/Adder/Plain.lean) | 245 | Source arithmetic and ordinary Lean functions |
-| [Evm.lean](formal/Adder/Evm.lean) | 456 | Machine instructions, memory, returns and reverts |
+| Layer | Files and physical line counts | What to review |
+| --- | --- | --- |
+| **Core Semantic TCB** (1,415 lines) | [Lang.lean](formal/Adder/Lang.lean) 714, [Plain.lean](formal/Adder/Plain.lean) 245, [Evm.lean](formal/Adder/Evm.lean) 456 | Calls, outcomes, source operations and EVM execution |
+| **Surface / ABI Specification Layer** (1,511 lines) | [PreludeSpec.lean](formal/Adder/PreludeSpec.lean) 427, [Types.lean](formal/Adder/Types.lean) 192, [Cursor.lean](formal/Adder/Cursor.lean) 104, [PreludeABI.lean](formal/Adder/PreludeABI.lean) 148, [DynamicReturn.lean](formal/Adder/DynamicReturn.lean) 400, [Precompiles.lean](formal/Adder/Precompiles.lean) 240 | Selector dispatch, input checks, typed values, return encoding and precompile behavior |
+
+These are whole-file counts (`wc -l`), including comments, proofs and syntax.
+Review the definitions your entry uses, including [View.lean](formal/Adder/View.lean)
+(45 additional lines) for `View` handlers. The macros and elaborators in
+[Prelude.lean](formal/Adder/Prelude.lean) sit outside the specification TCB.
+Inspect the expanded entry and its handlers to check that the generated
+selectors, argument order and results match the intended ABI.
 
 Lean's kernel, the selected toolchain and the reviewed definitions matter.
 The verified path uses no `native_decide`. The allowed dependencies are
@@ -172,8 +179,18 @@ You still need to establish that the source implements the intended protocol.
 Hashes and precompiles come from the modeled chain. External code dependencies
 require the specified bytes at the specified addresses.
 
-Gas sufficiency, physical memory bounds and the EVM stack limit sit outside
-the theorem. Benchmark gas depends on the inputs and optimizer workload.
+Adder proves **gasless functional equivalence**. `Evm.lean` omits gas
+accounting to keep the core small. Gas sufficiency, physical memory bounds
+and the EVM stack limit sit outside the theorem.
+
+EIP-150's 63/64 rule can leave the caller enough gas to continue after a
+precompile runs out of gas. By default the reader enforces **status 0 ⇒
+REVERT** on a selected precompile call, so a caller cannot force a successful
+fallback by limiting gas. [`Precompiles.tryWord`](docs/user-guide.md#call-an-osaka-precompile)
+explicitly opts one call into handling that failure. Its `none` arm can run
+on valid input if the caller supplies too little gas.
+
+Benchmark gas depends on the inputs and optimizer workload.
 Review projects before building them. Lake and Lean elaboration can run code.
 
 ## Repository layout

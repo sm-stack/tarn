@@ -1,7 +1,7 @@
 /- Infer the same canonical routes consumed by the dispatcher, metadata
    writer and audit. Keep nominal word domains until after inference. -/
 import Adder.PreludeABI
-import Adder.View
+import Adder.PreludeSpec
 
 namespace Adder.ABI
 open Lean Meta
@@ -63,23 +63,6 @@ def inferSignature (decl : Name) : MetaM String := do
       outs := outs.push (← canonical t)
     return decl.getString! ++ "(" ++ String.intercalate "," ins.toList ++ ")(" ++
       String.intercalate "," outs.toList ++ ")"
-
-syntax (name := external) &"external" : attr
-
-initialize registerBuiltinAttribute {
-  name := `external
-  descr := "Expose an Adder function using its inferred Solidity ABI signature"
-  add := fun decl stx kind => do
-    unless kind == .global do throwErrorAt stx "external must be global"
-    let sig ← MetaM.run' (inferSignature decl)
-    if let .error e := types sig then throwErrorAt stx "invalid ABI signature {sig}: {e}"
-    modifyEnv fun env => routes.addEntry env (decl, sig)
-}
-
--- The source sees a genuine Lean array. Reduce its observations to
--- calldata loads by equality, without allocating a heap on chain.
-def tabulate {α : Type} (n : Nat) (f : Nat → α) : Array α :=
-  (List.ofFn fun i : Fin n => f i).toArray
 
 variable {α : Type} (n : Nat) (f : Nat → α) (i : Nat)
 

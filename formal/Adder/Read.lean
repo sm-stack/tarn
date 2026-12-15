@@ -141,9 +141,6 @@ import Adder.PlainProps
 import Adder.ArrPlain
 import Adder.Lower
 
-def Adder.errorPayload (code : Nat) (args : List Nat) :=
-  Adder.selectorBytes code ++ args.flatMap Adder.wordBytes
-
 namespace Adder.Read
 
 open Lean Meta Elab Term Command
@@ -971,6 +968,22 @@ private def projectArrays (f : Nat) (pk : Array Bool) (items : Array Item) (outs
   let wrapper ← assembleAp before pk.size (← apRet returns)
   return some (Array.replicate inputs.size false, results, remote, wrapper)
 
+-- Precompiles imports the frontend, so its opt-in is named here by qualified name.
+private def tryWordName := `Adder.Precompiles.tryWord
+
+private def isPrecompileCall (n : Name) : Bool :=
+  n == ``Kernel.preAt || n == ``precompileWord || n == ``modexpWord || n == tryWordName
+
+private def precompileFailure :=
+  "precompile failure (none) must revert with throw []. EIP-150 forwards at most 63/64 " ++
+  "of available gas, so a caller can force subcall OOG. To accept this risk, match Precompiles.tryWord explicitly."
+
+-- A wrapper has already turned status zero into a May error. Catching it
+-- would discard that guard. Report it here before the proof link fails.
+private def checkPrecompileCatch (action : Expr) : ReadM Unit := do
+  if usesOp (← getEnv) action isPrecompileCall then
+    refuse action precompileFailure
+
 mutual
 
 /-- What `e` is, once nothing more can be done at its head: a term that is
@@ -1000,10 +1013,14 @@ partial def head (env : Array Expr) (e : Expr) : ReadM Expr := do
     | .lam .. => enter env fn env args 0
     | .const name us =>
       if name == ``tagged || name == ``stepOf || isOperation name then return e.instantiateRev env
-      if name == ``Kernel.preAt || name == ``precompileWord || name == ``modexpWord || name == ``precompileBytes ||
+      if isPrecompileCall name || name == ``precompileBytes ||
           (name == ``Option.getD && args.size == 3 &&
-            (args[1]!.isAppOf ``precompileWord || args[1]!.isAppOf ``Kernel.preAt || args[1]!.isAppOf ``modexpWord)) then
-        refuse e "match the precompile directly and revert on none"
+            args[1]!.getAppFn.constName?.any isPrecompileCall) then
+        refuse e ("match the precompile directly. " ++ precompileFailure)
+      if (name == ``MonadExcept.tryCatch || name == ``MonadExceptOf.tryCatch) && args.size ≥ 6 then
+        checkPrecompileCatch (args[4]!.instantiateRev env)
+      if (name == ``Except.tryCatch || name == ``Except.toOption) && args.size ≥ 3 then
+        checkPrecompileCatch (args[2]!.instantiateRev env)
       -- What a function that keeps arrays does with one: `nat` and `arrv` read it.
       if (← get).arr && isArrayOp name then return e.instantiateRev env
       -- Nat's own arithmetic on what is not known: `nat` makes it a binding.
@@ -1512,13 +1529,13 @@ partial def call (name : Name) (us : List Level) (args : Array Expr) : ReadM (Op
   for j in [:results] do out := out.push (← newAtom (mkApp (mkConst ``E.var) (mkRawNatLit (d + j))) false)
   return some (tuple out)
 
-/-- Only create symbolic projections under a checked, reverting elimination. -/
+/-- Check the failure arm before exposing status and data to the kernel program. -/
 partial def preResult (discr failure : Expr) : ReadM Expr := do
-  unless (← whnf failure).isAppOf ``Except.error do
-    refuse discr "precompile failure (none) must revert"
   let name := discr.getAppFn.constName?.get!
+  unless name == tryWordName || (← whnf failure).isAppOf ``Except.error do
+    refuse discr precompileFailure
   let a := discr.getAppArgs
-  unless a.size == (if name == ``precompileWord then 3 else 4) && some (← whnf a[0]!) == (← get).call do
+  unless a.size == (if name == ``precompileWord || name == tryWordName then 3 else 4) && some (← whnf a[0]!) == (← get).call do
     refuse discr "expected the call passed to this function"
   let p ← if name == ``modexpWord then pure (Lean.mkConst ``Precompile.modexp) else whnf a[1]!
   unless p.isConst && known p do refuse p "expected a fixed precompile"
@@ -1560,13 +1577,14 @@ partial def arm (env : Array Expr) (name : Name) (us : List Level) (info : Match
   let mut front := args[:info.numParams + 1].toArray.map (·.instantiateRev env)
   for discr in args[info.numParams + 1:first] do
     let discr := discr.instantiateRev env
-    if (← get).arr && info.numDiscrs == 1 &&
-        (discr.isAppOf ``Kernel.preAt || discr.isAppOf ``precompileWord || discr.isAppOf ``modexpWord) then
+    if (← get).arr && info.numDiscrs == 1 && discr.getAppFn.constName?.any isPrecompileCall then
       let failure := mkAppN (mkConst name us) ((args.map (·.instantiateRev env)).set! (first - 1)
         (mkApp (mkConst ``Option.none [0]) (mkConst ``Nat)))
       let result ← preResult discr failure
       front := front.push result
     else
+      if !known discr && (← whnf (← inferType discr)).isAppOf ``Except then
+        checkPrecompileCatch discr
       front := front.push (← if known discr then pure discr else do bind #[] (← inferType discr) discr)
   if info.numDiscrs == 1 && front.back!.isAppOf ``tagged then
     let x := front.back!
@@ -2940,7 +2958,8 @@ def inlineLink (rhs primary : Expr) : MetaM Expr := do
       -- Prelude decoders are ordinary May helpers. Distribute their binds
       -- just like user-defined helpers while keeping Plain operations opaque.
       let mod := env.header.moduleNames[i.toNat]!
-      if mod != `Adder.Prelude && mod != `Adder.Precompiles && [`Init, `Std, `Lean, `Adder].contains mod.getRoot then continue
+      if ![`Adder.PreludeSpec, `Adder.Prelude, `Adder.Precompiles].contains mod &&
+          [`Init, `Std, `Lean, `Adder].contains mod.getRoot then continue
     let some (.defnInfo info) := env.find? c | continue
     if hasSmartUnfoldingDecl env c then continue
     if adder.scalarFrames.get (← getOptions) && plainFn.hasTag env c &&
@@ -3010,7 +3029,7 @@ def inlineLink (rhs primary : Expr) : MetaM Expr := do
         let i := info.numParams + 1
         if info.numDiscrs == 1 && e.getAppNumArgs ≥ i + 1 + info.altInfos.size then
           let arg := e.getArg! i
-          if arg.isAppOf ``Kernel.preAt || arg.isAppOf ``modexpWord || arg.isAppOf ``precompileWord then
+          if arg.getAppFn.constName?.any isPrecompileCall then
             let f ← withLocalDeclD `result (← inferType arg) fun x =>
               mkLambdaFVars #[x] (mkAppN e.getAppFn (e.getAppArgs.set! i x))
             let pr ← if arg.isAppOf ``Kernel.preAt then mkAppM ``matchLane (arg.getAppArgs.push f) else mkAppM ``matchCall #[arg,f]
@@ -4200,7 +4219,7 @@ partial def keepsArrays (name : Name) : CoreM Bool := do
         !(lo.nat? == some 0 || lo.rawNatLit? == some 0) || (step.find? fun y => (rangeFor? y).isSome).isSome).isSome then return (true, met)
     for used in info.value.getUsedConstants do
       if used == `Adder.Prelude.checkedElements || used == ``errorPayload || used == ``Array.replicate || used == ``Array.set! || used == ``Array.size || used == ``arrBytes ||
-          used == ``keccakBytes || used == `Adder.Prelude.BytesSlice.keccak || used == `Adder.Prelude.keccakSlice || used == ``Kernel.preAt || used == ``precompileWord || used == ``modexpWord ||
+          used == ``keccakBytes || used == `Adder.Prelude.BytesSlice.keccak || used == `Adder.Prelude.keccakSlice || isPrecompileCall used ||
           used == ``List.toArray || used == ``Array.mk || used == ``Array.mkEmpty then
         return (true, met)
       if met.contains used || !ours used then continue
@@ -4323,8 +4342,7 @@ elab "frame_body " n:ident caller:str " : " t:term : command => do
         -- Precompile matches and binds around failures need the same
         -- conversion as kernel_rfl, after abstracting earlier frames.
         let src := sub r
-        let hasCall := usesOp (← getEnv) src fun c =>
-          [``Kernel.preAt, ``modexpWord, ``precompileWord].contains c
+        let hasCall := usesOp (← getEnv) src isPrecompileCall
         let pr ← if hasCall then inlineLink src (mkRawNatLit 0) else mkEqRefl src
         let h ← cutLink (← mkEq (sub l) src) pr
         return (type, ← mkLambdaFVars ys (h.replaceFVars xs (cs.map (mkConst ·))))

@@ -92,7 +92,12 @@ impl Project {
 }
 
 fn library(dir: &Path) -> Result<String> {
-    for file in ["lakefile.toml", "Adder/Prelude.lean", "lean-toolchain"] {
+    for file in [
+        "lakefile.toml",
+        "Adder/Prelude.lean",
+        "Adder/PreludeSpec.lean",
+        "lean-toolchain",
+    ] {
         if !dir.join(file).is_file() {
             return Err(format!(
                 "missing {}. Check adder_path or run adder build to fetch adder_git",

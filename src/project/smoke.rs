@@ -76,6 +76,65 @@ fn optimizer_jobs_must_be_positive_and_unique() {
 
 #[test]
 #[ignore = "requires Lake"]
+fn precompile_failure_policy_is_local_to_each_call() {
+    let _guard = lake_guard();
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    fs::create_dir(dir.join("src")).unwrap();
+    let source = dir.join("src/Main.lean");
+    let selector = evmrun::to_hex(&evmrun::keccak(b"pair(bytes)")[..4]);
+    let manifest = format!(
+        r#"name = "pairing"
+adder_path = "{}"
+
+[[test]]
+name = "empty pairing succeeds"
+selector = "{selector}"
+args = [32, 0]
+returns = [1]
+
+[[test]]
+name = "invalid pairing length"
+selector = "{selector}"
+args = [32, 1, 0]
+revert = ""
+"#,
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let config = dir.join("Adder.toml");
+    fs::write(&config, &manifest).unwrap();
+    let header = r#"import Adder.Precompiles
+open Adder
+@[abi "pair(bytes)(uint256)"]
+def pair (cd : Call) (s : Prelude.BytesSlice) : May Nat := do
+"#;
+    let standard = "  Precompiles.slice cd .bn254Pairing s.off s.len\n";
+    let raw = r#"  match precompileWord cd .bn254Pairing (dataBytes cd s.off s.len) with
+  | none => return 0
+  | some w => return w
+"#;
+    let opted_in = raw.replace("precompileWord", "Precompiles.tryWord");
+    let verify = || {
+        adder(dir, &["build"], true);
+        adder(dir, &["test"], true);
+        adder(dir, &["verify"], true);
+    };
+    fs::write(&source, format!("{header}{standard}")).unwrap();
+    verify();
+
+    fs::write(&source, format!("{header}{raw}")).unwrap();
+    let log = adder(dir, &["build"], false);
+    for part in ["[E004]", "63/64", "OOG", "throw []", "Precompiles.tryWord"] {
+        assert!(log.contains(part), "{log}");
+    }
+
+    fs::write(&source, format!("{header}{opted_in}")).unwrap();
+    fs::write(&config, manifest.replace("revert = \"\"", "returns = [0]")).unwrap();
+    verify();
+}
+
+#[test]
+#[ignore = "requires Lake"]
 fn precompiles_run_only_in_the_selected_method() {
     let _guard = lake_guard();
     let temp = tempfile::tempdir().unwrap();

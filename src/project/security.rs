@@ -38,6 +38,7 @@ fn audit_rejects_a_modified_core_in_another_checkout() {
         "lean-toolchain",
         "lakefile.toml",
         "Adder/Prelude.lean",
+        "Adder/PreludeSpec.lean",
         "Adder/Lang.lean",
         "Adder/Plain.lean",
         "Adder/Evm.lean",

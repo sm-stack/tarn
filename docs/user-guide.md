@@ -435,7 +435,9 @@ trailing bytes. Use explicit application limits for hashing and loops.
 
 ### Call an Osaka precompile
 
-The wrappers return `Option Word`. Match the result in a `May` handler.
+The raw calls below return `Option Word`. Match the result directly in
+a `May` handler and throw on `none`. The standard `Precompiles` wrappers
+already propagate failure as a revert.
 
 ```lean
 def power (cd : Call) : May (List Word) := do
@@ -456,6 +458,32 @@ A failed call gives `none`. A successful call with empty output gives
 produced a nonzero address or that P-256 returned 1 before accepting a
 signature. A branchless layout can execute precompiles even on other
 routes. Measure the whole workload with `adder profile`.
+
+**Why failure reverts by default.** EIP-150 caps the gas forwarded by
+`STATICCALL` at roughly 63/64 of the available gas. A caller can leave the
+precompile short of gas while the calling contract retains enough gas to
+continue. The reader requires `status = 0` (`none`) to lead to `REVERT`
+for raw `precompileWord`, `Kernel.preAt` and `modexpWord` calls. You can
+throw custom error data. Propagate errors from the standard wrappers.
+
+Use `Precompiles.tryWord` at a specific call only when the fallback is
+acceptable even for valid input. For example, this handler returns zero
+both for a rejected pairing input and for a caller-induced out-of-gas
+failure. Never treat that zero as proof that the input was invalid.
+
+```lean
+import Adder.Precompiles
+open Adder
+
+@[abi "pair(bytes)(uint256)"]
+def pair (cd : Call) (s : Prelude.BytesSlice) : May Nat := do
+  match Precompiles.tryWord cd .bn254Pairing (dataBytes cd s.off s.len) with
+  | none => return 0
+  | some w => return w
+```
+
+The opt-in applies only to this match. Look for `Precompiles.tryWord`
+in the definitions reached from `contract.entry` when reviewing a contract.
 
 ## Write a branch or a loop
 
@@ -721,9 +749,18 @@ bytes. To split sooner, set
 The generator splits at declaration boundaries. The final theorem, axiom
 check and tamper checks stay the same.
 
-The theorem relates the code to your Lean function under Adder's EVM model.
-It does not prove the intended business rules, gas sufficiency or physical
-memory bounds. The model takes hashes and precompiles from the chain.
+The theorem proves functional equivalence under a gasless EVM model.
+`Evm.lean` omits gas accounting to keep the semantic core small. The model
+takes hashes and precompiles from the chain. Check gas sufficiency, physical
+memory bounds and the intended business rules separately.
+
+For `@[external]`, inspect the generated `contract.entry` and the handlers
+it calls. Compare selectors, decoding checks and return encoding with the
+intended ABI. The [two layers of the specification](../README.md#how-it-is-trusted)
+include the core semantics and the surface definitions used by the entry.
+The macros and elaborators in `Prelude.lean` sit outside the specification
+TCB. Review the terms they generate. The audit pins the three core files
+and `Check.lean`. Review the surface library revision separately.
 
 ## Deploy from Foundry
 

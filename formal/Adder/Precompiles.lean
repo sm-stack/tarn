@@ -2,6 +2,13 @@ import Adder.Prelude
 
 namespace Adder.Precompiles
 
+/-- Explicitly allow a non-reverting failure arm at this call site.
+    EIP-150 caps forwarded gas at 63/64. A caller can cause subcall OOG
+    and still leave gas to run the `none` arm. Use only when that arm
+    is acceptable for both invalid input and insufficient gas. -/
+def tryWord (cd : Call) (p : Precompile) (input : List Nat) : Option Nat :=
+  precompileWord cd p input
+
 def slice (cd : Call) (p : Precompile) (off len : Nat) : May Nat := do
   match precompileWord cd p (dataBytes cd off len) with
   | none => throw []

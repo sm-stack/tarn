@@ -138,8 +138,6 @@ def route (signature : String) : Except String (Nat × Nat × Array Nat) := do
 
 open Lean
 
-syntax (name := abi) &"abi " str : attr
-
 /-- Keep declared order within each module, including imported project sources. -/
 initialize routes : SimplePersistentEnvExtension (Name × String) (Array (Name × String)) ←
   registerSimplePersistentEnvExtension {
@@ -147,63 +145,4 @@ initialize routes : SimplePersistentEnvExtension (Name × String) (Array (Name �
     addImportedFn := Array.flatten
   }
 
-initialize registerBuiltinAttribute {
-  name := `abi
-  descr := "Expose a typed Adder function through a Solidity ABI route"
-  add := fun decl stx kind => do
-    unless kind == .global do throwError "abi must be global"
-    let sig := stx[1].isStrLit?.getD ""
-    if let .error e := route sig then throwErrorAt stx e
-    if let .error e := types sig then throwErrorAt stx e
-    modifyEnv fun env => routes.addEntry env (decl, sig)
-}
-
-syntax (name := abiError) &"abi_error " str : attr
-
-initialize errors : SimplePersistentEnvExtension (Name × String) (Array (Name × String)) ←
-  registerSimplePersistentEnvExtension {
-    addEntryFn := Array.push
-    addImportedFn := Array.flatten
-  }
-
-initialize registerBuiltinAttribute {
-  name := `abiError
-  descr := "Solidity error declaration"
-  add := fun decl stx _ => do
-    let sig := stx[1].isStrLit?.getD ""
-    modifyEnv fun env => errors.addEntry env (decl, sig)
-}
-
 end Adder.ABI
-
-namespace Adder.Library
-open Lean Elab
-
--- Register the equation after both functions exist. Record the names so
--- imported implementations participate in exactly the same portfolio.
-syntax (name := impl) &"impl " ident ident : attr
-
-initialize implementations : SimplePersistentEnvExtension (Name × Name) (Array (Name × Name)) ←
-  registerSimplePersistentEnvExtension {
-    addEntryFn := Array.push
-    addImportedFn := Array.flatten
-  }
-
-initialize registerBuiltinAttribute {
-  name := `impl
-  descr := "Verified implementation equation, spec args = fast args"
-  applicationTime := .afterCompilation
-  add := fun decl stx kind => do
-    unless kind == .global do throwError "impl must be global"
-    let target ← realizeGlobalConstNoOverloadWithInfo stx[1]
-    let fast ← realizeGlobalConstNoOverloadWithInfo stx[2]
-    let info ← getConstInfo decl
-    unless info.isTheorem do throwError "impl belongs on an equality theorem"
-    let some (_, lhs, rhs) := info.type.getForallBody.eq? |
-      throwError "expected a proof of {target} … = {fast} …"
-    unless lhs.isAppOf target && rhs.isAppOf fast && target != fast do
-      throwError "expected {target} on the left and {fast} on the right"
-    modifyEnv fun env => implementations.addEntry env (target,decl)
-}
-
-end Adder.Library
