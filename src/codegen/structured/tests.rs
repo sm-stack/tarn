@@ -166,15 +166,15 @@ fn stride_needs_a_matching_shift_and_ordered_cases() {
     let mut sw = Switch { sel: 4, links: vec![(0,0,0), (0,1,0), (0,2,0)],
         default: 0, table: 0, before: vec![] };
     let arms = [vec![], vec![0x60, 2], vec![0x60, 1, 1], vec![0x60, 3]];
-    let extract = [0x81, 0x60, 8, 0x1c, 0x60, 3, 0x16];
-    let (steps, witness, shift, mask) = stride_layout(&low, &sw, &arms, &extract).unwrap();
+    let extract = [0x60, 8, 0x1c, 0x60, 3, 0x16];
+    let (steps, witness, shift, mask) = peephole::stride_steps(&low, &sw, &arms, &extract).unwrap();
     assert_eq!((witness, shift, mask), (6, 6, 12));
     assert!(steps[1..].iter().all(|s| s.len() == 3));
     sw.links.swap(0, 1);
-    assert!(stride_layout(&low, &sw, &arms, &extract).is_none());
+    assert!(peephole::stride_steps(&low, &sw, &arms, &extract).is_none());
     sw.links.swap(0, 1);
     low.ops.pop();
-    assert!(stride_layout(&low, &sw, &arms, &extract).is_none());
+    assert!(peephole::stride_steps(&low, &sw, &arms, &extract).is_none());
 }
 
 #[test]
@@ -1360,10 +1360,18 @@ fn discard_dead_slots_before_pushing_a_literal() {
 #[test]
 fn calldata_size_tracks_the_original_slot_across_moves() {
     let mut code = [0x60, 0xa4, 0x81, 0x10];
-    assert_eq!(super::moves::repeat_size(&mut code), 1);
+    assert_eq!(super::moves::repeat_size(&mut code, 1), (1, Some(2)));
     assert_eq!(code, [0x60, 0xa4, 0x36, 0x10]);
+    assert_eq!(moves::repeat_size(&mut [0x15], 1), (0, None));
+    assert_eq!(moves::repeat_size(&mut [0x15], 2), (0, Some(2)));
+    let mut quotient = vec![0x60, 4, 0x36, 0x03, 0x60, 32, 0x90, 0x04];
+    assert_eq!(early_literals(&mut quotient, 0), 3);
+    assert_eq!(quotient, [0x60, 32, 0x60, 4, 0x36, 0x03, 0x04]);
+    let mut sub = [0x81, 0x03];
+    assert_eq!(moves::repeat_size(&mut sub, 2), (1, None));
+    assert_eq!(sub, [0x36, 0x03]);
     let mut code = [0x60, 0x80, 0x90, 0x80, 0x81, 0x5b, 0x82];
-    assert_eq!(super::moves::repeat_size(&mut code), 2);
+    assert_eq!(super::moves::repeat_size(&mut code, 1), (2, None));
     assert_eq!(code, [0x60, 0x80, 0x90, 0x36, 0x36, 0x5b, 0x82]);
 }
 
@@ -1717,4 +1725,168 @@ fn malformed_layout_inputs_return_errors() {
     assert!(emit_structured(&low, &words.places, &opt, 0).is_err());
     let mut state = State { stack: vec![], mem: vec![(1, 0)], top: 1, cost: 0, code: None };
     assert!(finish_spills(&mut state, &mut vec![], &mut vec![], usize::MAX, 32, 32, 0).is_err());
+}
+
+#[test]
+fn fifteen_tests_dispatch_on_sixteen_byte_boundaries() {
+    let graph = crate::graph::FGraph::over(U256::from(17));
+    let mut low = crate::lower::lower(&graph, &[], None, false);
+    low.ops = vec![LOp::Var(0), LOp::Num(U256::from(252)), LOp::ShrBy(1, 0),
+        LOp::Num(U256::from(15)), LOp::And(2, 3), LOp::Num(U256::from(248)), LOp::ShrBy(5, 0)];
+    let mut sw = Switch { sel: 4, links: (0..15).map(|i| (0,i,0)).collect(),
+        default: 0, table: 0, before: vec![] };
+    let mut arms = vec![vec![]];
+    arms.extend(vec![[0x60, 1, 1].repeat(4); 15]);
+    let extract = [0x60, 252, 0x1c, 0x60, 15, 0x16];
+    let mut table = vec![0x7f];
+    table.extend([0; 32]);
+    for (mut code, at, saved) in [
+        ([&extract[..], &table, &[0x90]].concat(), 6, 3),
+        ([&table[..], &[0x90], &extract].concat(), 0, 3),
+        ([&table[..], &[0x85], &extract].concat(), 0, 2),
+    ] {
+        let byte = code.len();
+        code.push(0x1a);
+        let peephole::Stride { blocks: steps, from, dispatch, steps_saved, gas_saved, witness } =
+            stride_layout(&low, &sw, &arms, &code, 0..at, byte, &[2, 4, 4]).unwrap();
+        assert_eq!((from, steps_saved, gas_saved), (0, saved, 3 * saved as u32));
+        assert_eq!(witness, [6, 4]);
+        assert_eq!(instructions(&code), instructions(&dispatch) + saved);
+        let mut run = vec![0x5f, 0x35];
+        if saved == 2 {
+            run.extend([0x5f; 4]); // selector input five deep
+            assert_eq!(dispatch[0], 0x84);
+        } else {
+            run.splice(0..0, [0x5f]);
+        }
+        run.extend(dispatch);
+        let base = run.len() + 5 + 15 * 16;
+        run.extend([0x61, (base >> 8) as u8, base as u8, 3, 0x56]);
+        for step in steps.iter().rev() {
+            run.push(0x5b);
+            run.extend(step);
+        }
+        run.extend([0x5f, 0x52, 0x60, 32, 0x5f, 0xf3]);
+        let world = evmrun::World::new(&run);
+        for k in 0..16 {
+            let result = world.call(&[k * 16 + 13]);
+            assert_eq!(result.error, None);
+            assert_eq!(result.output[31], 4 * k);
+        }
+    }
+    let code = [&table[..], &[0x81], &extract, &[0x91, 0x60, 248, 0x1c, 0x91, 0x1a]].concat();
+    let shared = stride_layout(&low, &sw, &arms, &code, 0..0, code.len()-1, &[2, 4, 6, 4]).unwrap();
+    assert_eq!(shared.dispatch, [0x60, 248, 0x1c, 0x80, 0x60, 240, 0x16]);
+    assert_eq!(instructions(&code), instructions(&shared.dispatch) + shared.steps_saved);
+    assert!(stride_layout(&low, &sw, &arms, &code, 0..0, code.len()-1, &[2, 4, 4]).is_none());
+    // A split-out 15 would require distinct PCs for the same default proof.
+    sw.links.pop();
+    assert!(peephole::stride_steps(&low, &sw, &arms[..15], &extract).is_none());
+}
+
+#[test]
+fn setup_rewrites_preserve_stack_memory_and_exact_gas() {
+    for (mut setup, gas) in [
+        (vec![0x80, 0x90, 0x90, 0x90], 9),
+        (vec![0x81, 0x50, 0x5f, 0x50, 0x60, 0x90, 0x50], 14),
+        (vec![0x61, 0x90, 0x50, 0x5f, 0x90], 3),
+        (vec![0x5f, 0x52, 0x5f, 0x51], 2),
+        (vec![0x81, 0x60, 32, 0x52, 0x60, 7, 0x60, 32, 0x51], 3),
+        (vec![0x60, 32, 0x52, 0x60, 7, 0x60, 32, 0x52], 4),
+        (vec![0x5f, 0x52, 0x5f, 0x52], 3),
+    ] {
+        let execute = |moves: &[u8]| {
+            let mut code = vec![0x60, 13, 0x60, 19, 0x60, 21];
+            code.extend(moves);
+            code.extend([0x60, 64, 0x52, 0x60, 96, 0x5f, 0xf3]);
+            evmrun::World::new(&code).call(&[])
+        };
+        let before = execute(&setup);
+        assert_eq!(moves::simplify_setup(&mut setup), gas);
+        let after = execute(&setup);
+        assert_eq!(after.error, None);
+        assert_eq!(before.output, after.output);
+        assert_eq!(before.gas, after.gas + u64::from(gas));
+    }
+    for mut bytes in [
+        vec![0x60, 1, 0x52, 0x60, 1, 0x51],
+        vec![0x5f, 0x52, 0x60, 1, 0x53, 0x5f, 0x51],
+        vec![0x5f, 0x52, 0x20, 0x5f, 0x52],
+        vec![0x5f, 0x52, 0xfa, 0x5f, 0x51],
+        vec![0x5f, 0x52, 0x60, 32, 0x51],
+        vec![0x64, 0x90, 0x90, 0x80, 0x50, 0x52],
+    ] {
+        let old = bytes.clone();
+        assert_eq!(moves::simplify_setup(&mut bytes), 0);
+        assert_eq!(bytes, old);
+    }
+}
+
+#[test]
+fn map_scales_both_operand_orders_and_keeps_variable_products() {
+    use crate::graph::{parse, FNode::*};
+    let mut p = parse("W 0\nU 20\nwmul 1 0\nwmul 0 1\nwmul 0 0\nU 21\nwmul 0 5\nO 2 3 4 6\n");
+    let old = p.clone();
+    let proof = crate::simplify::rewrite(&mut p);
+    assert!(proof.contains("MAP 0 "));
+    assert_eq!(p.outputs[0], p.outputs[1]);
+    let ShlBy(k, _) = p.graph.nodes[p.outputs[0] as usize] else { panic!("expected a shift") };
+    assert_eq!(p.graph.nodes[k as usize], Num(U256::from(5)));
+    assert!(p.outputs[2..].iter().all(|&v| matches!(p.graph.nodes[v as usize], WMul(..))));
+    for word in [U256::ZERO, U256::ONE, U256::MAX, U256::ONE << 251] {
+        let data = word.to_be_bytes::<32>();
+        let output = |p: &crate::graph::Parsed| {
+            let values = p.graph.eval(&data);
+            p.outputs.iter().map(|&x| values[x as usize]).collect::<Vec<_>>()
+        };
+        assert_eq!(output(&old), output(&p));
+    }
+}
+
+#[test]
+fn adjacent_store_forwards_only_a_proven_read() {
+    use crate::words::{words, AtOnce, Shared};
+    for (index, in_bounds) in [(2, true), (4, false)] {
+        let source = crate::graph::parse(&format!("U 4\nU 0\nanew 0 1\nU {index}\nW 4\naset 2 3 4\naget 5 3\nO 6\n"));
+        let opts = crate::arrays::Options { specialize: false, stops: true, simplify: true,
+            satellites: false, split_reads: true, word_bounds: false, stride_bounds: false, forward: false, hot: false };
+        let shared = Shared::with_options(&source.graph, &source.outputs, &[], &[], true, AtOnce::Nowhere, opts).unwrap();
+        let low = crate::lower::lower_structured(&shared.graph, &shared.outputs, &shared.bodies, &shared.requires);
+        let words = words(&source.graph, &source.outputs, &[], &[], &[], &shared, &low).unwrap();
+        assert_eq!(low.ops.iter().any(|op| matches!(op, LOp::Forward(..))), in_bounds);
+        let built = emit_structured(&low, &words.places, &Options::default(), 0).unwrap();
+        if in_bounds {
+            assert_eq!(count_of(&built.code, 0x51), 0);
+            assert!(built.plan.iter().any(|line| line.starts_with("SEG ")));
+            assert!(built.plan.last().unwrap().starts_with("END 3 :"));
+        }
+        let mut data = [0; 36];
+        data[35] = 42;
+        let result = evmrun::World::new(&built.linked()).call(&data);
+        assert_eq!(result.error, None);
+        assert_eq!(result.output[31], if in_bounds { 42 } else { 0 });
+    }
+}
+
+#[test]
+fn immediate_loop_reuses_scaled_counter_for_the_next_read() {
+    let text = "B\nWV 0\nWV 1\nAV 0\naget 2 1\nU 1\nwadd 1 4\naget 2 5\nwadd 3 6\nwadd 0 7\nAN 2\nN 8\nU 8\nU 0\nanew 0 1\nU 3\nU 2\nW 4\naset 2 4 5\nXL 0 3 w 0 1 | 6\nO 7\n";
+    let (low, words) = lowered_with_stops(text, true);
+    let opts = Options { immediate_offsets: true, beam: 2, max_moves: 3, again: 0, ..Options::default() };
+    let built = emit_structured(&low, &words.places, &opts, 0).unwrap();
+    assert_eq!(count_of(&built.code, 0x1b), 1, "{:x?}", built.code);
+    assert!(built.code.windows(3).any(|w| w == [0x60, 32, 1]));
+    let mut data = [0; 36];
+    data[35] = 17;
+    let result = evmrun::World::new(&built.linked()).call(&data);
+    assert_eq!(result.error, None);
+    // Slot two contributes to both (2, 3) and (1, 2).
+    assert_eq!(result.output, U256::from(34).to_be_bytes::<32>());
+}
+
+#[test]
+fn scalar_products_do_not_take_array_offset_tags() {
+    let mut p = crate::graph::parse("U 4\nU 0\nanew 0 1\nW 4\nU 20\nwmul 3 4\naget 2 3\nO 5 6\n");
+    crate::simplify::rewrite(&mut p);
+    assert!(matches!(p.graph.nodes[p.outputs[0] as usize], crate::graph::FNode::WMul(..)));
 }

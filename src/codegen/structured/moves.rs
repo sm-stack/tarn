@@ -132,6 +132,10 @@ fn rebase(code: &mut [u8], pcs: &[usize], mut need: usize, delta: isize) -> Opti
     let mut copies = Vec::new();
     for &at in pcs.iter().rev() {
         match code[at] {
+            // Rematerializing a DUP as CALLDATASIZE must still allow
+            // a later literal below the expression. Only the literal
+            // moves, so the size witness stays in its original order.
+            0x36 if delta > 0 => need -= 1,
             0x5f..=0x7f => need -= 1,
             dup @ 0x80..=0x8f => {
                 need -= 1;
@@ -343,10 +347,10 @@ fn shuffle(bytes: &[u8], pushes: usize) -> Option<Vec<u8>> {
     best
 }
 
-// The preceding instruction pushed CALLDATASIZE. Track that stack slot
-// only through moves for which we know the exact effect on its depth.
-pub(super) fn repeat_size(code: &mut [u8]) -> usize {
-    let (mut pc, mut depth, mut saved) = (0, 1, 0);
+// Track a CALLDATASIZE through moves and simple guard chains. Stop at
+// the first consumer of the tracked slot or any unrecognized tail.
+pub(super) fn repeat_size(code: &mut [u8], mut depth: usize) -> (usize, Option<usize>) {
+    let (mut pc, mut saved) = (0, 0);
     while let Some(&op) = code.get(pc) {
         match op {
             0x5f..=0x7f => { pc += (op - 0x5f) as usize; depth += 1; }
@@ -361,11 +365,13 @@ pub(super) fn repeat_size(code: &mut [u8]) -> usize {
                 let other = (op - 0x8e) as usize;
                 if depth == 1 { depth = other; } else if depth == other { depth = 1; }
             }
-            _ => break,
+            0x15 if depth > 1 && pc + 1 == code.len() => {}
+            0x10..=0x14 | 0x16..=0x18 if depth > 2 && pc + 1 == code.len() => depth -= 1,
+            _ => return (saved, None),
         }
         pc += 1;
     }
-    saved
+    (saved, Some(depth))
 }
 
 // Every rewrite deletes only SWAPs, so the number of saved steps is
@@ -481,4 +487,42 @@ pub(super) fn stop_alone(low: &Lowered) -> Option<()> {
     let number = |v: u32| matches!(low.ops[v as usize], LOp::Num(_));
     let tested = (0..low.ops.len()).any(|id| all[id] && matches!(low.ops[id], LOp::Ite(of, ..) if of == c));
     (!tested && all[c as usize] && number(x) && number(y)).then_some(())
+}
+
+/// Only scheduler setup reaches this pass. Keeping whole instructions
+/// in the window prevents a literal's payload from matching a rule.
+pub(super) fn simplify_setup(code: &mut Vec<u8>) -> u32 {
+    if code.len() < 2 { return 0; }
+    let mut ops: Vec<&[u8]> = Vec::new();
+    let mut rest = code.as_slice();
+    let mut saved = 0;
+    while let Some(&op) = rest.first() {
+        let width = if (0x60..=0x7f).contains(&op) { usize::from(op - 0x5e) } else { 1 };
+        let Some((instr, next)) = rest.split_at_checked(width) else { return 0 };
+        rest = next;
+        let n = ops.len();
+        let last = ops.last().map(|x| x[0]);
+        match (op, last) {
+            (0x50, Some(x @ 0x5f..=0x8f)) => {
+                ops.pop();
+                saved += if x == 0x5f { 4 } else { 5 };
+            }
+            (0x90..=0x9f, Some(x)) if x == op => {
+                ops.pop();
+                saved += 6;
+            }
+            (0x90, Some(0x80)) => saved += 3,
+            (0x90, Some(0x5f..=0x7f)) if n >= 2 && (0x5f..=0x7f).contains(&ops[n-2][0]) => {
+                ops.swap(n-2, n-1);
+                saved += 3;
+            }
+            (0x51 | 0x52, Some(0x5f..=0x7f)) => {
+                ops.push(instr);
+                saved += super::memory::scratch_window(&mut ops);
+            }
+            _ => ops.push(instr),
+        }
+    }
+    if saved != 0 { *code = ops.concat(); }
+    saved
 }

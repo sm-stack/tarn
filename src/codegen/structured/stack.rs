@@ -117,10 +117,18 @@ impl<'a> Emitter<'a> {
     fn append_to(&mut self, state: &State, moves: &[u8]) -> u32 {
         let mut saved = 0;
         let mut start = self.code.len();
-        // A repeated CALLDATASIZE needs the same node witness. Restrict
-        // rematerialization to the next move sequence, before its reader.
+        // A repeated CALLDATASIZE needs the same node witness. Track its
+        // original slot through setup moves and straight-line guards.
         let mut size = None;
-        for (mut bytes, wit, call) in state.chunks() {
+        let mut pending = Vec::new();
+        for chunk in state.chunks() {
+            let (wit, call) = (chunk.wit, chunk.call);
+            let (setup, tail) = chunk.bytes.split_at(chunk.moves);
+            pending.extend_from_slice(setup);
+            if tail.is_empty() && wit.is_none() && call.is_none() { continue; }
+            saved += super::moves::simplify_setup(&mut pending);
+            pending.extend_from_slice(tail);
+            let mut bytes = std::mem::take(&mut pending);
             // Flush before the span. Its PC is known only after the
             // preceding moves shrink. No subsequent pass sees these bytes.
             if let Some(TailSite::Reloc { kind, len, trailing }) = call {
@@ -148,16 +156,17 @@ impl<'a> Emitter<'a> {
                 start = self.code.len();
                 continue;
             }
-            if let Some(id) = size.take() {
-                let n = super::moves::repeat_size(&mut bytes);
+            if let Some((id, depth)) = size.take() {
+                let (n, next) = super::moves::repeat_size(&mut bytes, depth);
+                size = next.map(|d| (id, d));
                 self.wit.extend(std::iter::repeat_n(id, n));
                 saved += n as u32;
             }
             if bytes.last() == Some(&0x36) && wit.is_some_and(|v| matches!(self.low.ops.get(v as usize), Some(LOp::Size))) {
-                size = wit;
+                size = wit.map(|id| (id, 1));
             }
             let Some(TailSite::Call(site)) = call else {
-                if !self.in_body || self.orient_turns || self.opt.array_base != 0 { saved += Op::orient(&mut bytes); }
+                if !self.in_body || self.orient_turns || self.opt.array_base != 0 { saved += Op::orient(&mut bytes, false); }
                 self.wit.extend(wit);
                 self.code.extend(bytes);
                 continue;
@@ -184,7 +193,9 @@ impl<'a> Emitter<'a> {
             self.steps = 1;
             start = self.code.len();
         }
-        self.code.extend(moves);
+        pending.extend_from_slice(moves);
+        saved += super::moves::simplify_setup(&mut pending);
+        self.code.extend(pending);
         saved += self.optimize_moves(start);
         saved
     }
@@ -323,7 +334,7 @@ impl<'a> Emitter<'a> {
                             (need[v as usize] > 0 && !full[..i].contains(&v)).then_some(v)).collect();
                         let (cost, bytes) = self.restack(&full, stack.iter().chain(&op.req).copied(), &op.imms, &op.places)?;
                         loads.extend(bytes);
-                        Some(State { stack, cost: state.cost + cost, code: Some(Rc::new(Chunk { prev: state.code, bytes: loads, wit: None, call: None })),
+                        Some(State { stack, cost: state.cost + cost, code: Some(Rc::new(Chunk { moves: loads.len(), prev: state.code, bytes: loads, wit: None, call: None })),
                             mem: Vec::new(), top: state.top.max(u16::try_from(full.len()).ok()?) })
                     }).collect();
                     if candidates.is_empty() { return Err(e); }
@@ -419,7 +430,7 @@ impl<'a> Emitter<'a> {
                 state.cost += cost;
                 finish_spills(state, &mut stack, &mut bytes, depth, spill_base, self.opt.kept_from, self.p)?;
                 state.stack = stack;
-                state.code = Some(Rc::new(Chunk { prev: state.code.take(), bytes, wit: None, call: None }));
+                state.code = Some(Rc::new(Chunk { moves: bytes.len(), prev: state.code.take(), bytes, wit: None, call: None }));
             }
         }
         if !under.is_empty() {

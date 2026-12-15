@@ -179,9 +179,65 @@ fn scratch_input(g: &FGraph, readers: &[Vec<usize>], roots: &[u32], id: usize, a
     Some((base as usize, stores))
 }
 
+/// Finish the top-level MAP while source references can still be renamed.
+/// Body products are intentionally left to the body simplifier: copyBodyOk
+/// and the descending-counter bounds witness recognize explicit products.
+pub(crate) fn reuse_prefixes(g: &mut FGraph, roots: &[u32], map: &mut [u32]) {
+    reuse_buffers(g, roots, map);
+    reduce_products(g, map);
+}
+
+/// Simplify.strength checks either operand order. In particular we can
+/// lower the 32-byte stride here, after preserving copy recognition in
+/// loop bodies. Never change a raw product introduced by lazy_arg: its
+/// consumer's certificate depends on seeing that exact multiplication.
+fn reduce_products(g: &mut FGraph, map: &mut [u32]) {
+    use FNode::*;
+    let power = |node| match node {
+        WMul(a, b) => [(a, b), (b, a)].into_iter().find_map(|(p, x)| match g.nodes[p as usize] {
+            Num(n) if n > U256::ONE && n.is_power_of_two() => Some((n.trailing_zeros(), x)),
+            _ => None,
+        }),
+        _ => None,
+    };
+    if !g.nodes.iter().any(|&n| power(n).is_some()) { return; }
+    let mut eligible = vec![false; g.nodes.len()];
+    for &id in map.iter() { eligible[id as usize] = true; }
+    // Arrays intern SHL 5 as a size or an offset. The resulting .off
+    // tag cannot also witness a scalar output, even at the same value.
+    let mut scaled = vec![false; g.nodes.len()];
+    for &node in &g.nodes {
+        if let ANew(x, _) | AGet(_, x) | ASet(_, x, _) = node {
+            scaled[x as usize] = true;
+        }
+        if let WMulMod(a, b, _) | WAddMod(a, b, _) = node {
+            eligible[a as usize] = false;
+            eligible[b as usize] = false;
+        }
+    }
+    let mut out = FGraph::over(g.modulus);
+    let mut to = Vec::with_capacity(g.nodes.len());
+    for (id, &node) in g.nodes.iter().enumerate() {
+        let next = match power(node) {
+            Some((k, x)) if eligible[id] && !(k == 5 && scaled[x as usize]) => ShlBy(out.node(Num(U256::from(k))), to[x as usize]),
+            _ => node.reading(|v| to[v as usize]),
+        };
+        to.push(out.node(next));
+    }
+    out.tables = std::mem::take(&mut g.tables);
+    out.loops = std::mem::take(&mut g.loops);
+    for lp in &mut out.loops {
+        for x in lp.init.iter_mut().chain(&mut lp.ainit).chain(&mut lp.count) {
+            *x = to[*x as usize];
+        }
+    }
+    for x in map { *x = to[*x as usize]; }
+    *g = out;
+}
+
 /// Keep the original initializer in the rewrite certificate so Lean can
 /// compare both store chains. Tidy removes it before laying out memory.
-pub(crate) fn reuse_prefixes(g: &mut FGraph, roots: &[u32], map: &mut [u32]) {
+fn reuse_buffers(g: &mut FGraph, roots: &[u32], map: &mut [u32]) {
     use crate::graph::CallInput::{BytePrefix, Memory};
     use FNode::*;
     // In straight-line code each input dies at its last projection.
@@ -1477,7 +1533,13 @@ pub(crate) fn flatten_with(graph: &FGraph, bodies: &[Body], requires: &[Requirem
                     u.live(a, "a read").map_err(|e| location("aget", &e))?;
                     let held = found.held[unit].get(&(id as u32));
                     let free = found.free[unit].contains(&(id as u32));
-                    let writer = (options.forward && free).then(|| crate::simplify::writer(g, a, i)).flatten();
+                    // A just-stored word is already live here. Even the
+                    // ordinary simplifying layout can use forwardOk without
+                    // extending its lifetime across unrelated computations.
+                    let adjacent = options.simplify && a + 1 == id as u32
+                        && matches!(g.nodes[a as usize], FNode::ASet(_, j, _) if i == j);
+                    let writer = (free && (options.forward || adjacent))
+                        .then(|| crate::simplify::writer(g, a, i)).flatten();
                     if let Some(v) = writer {
                         u.made(FNode::Forward(u.to[v as usize], id as u32), Why::Read(id as u32))
                     } else if free || held.is_some() {

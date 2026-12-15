@@ -228,6 +228,45 @@ impl MemoryMap {
     }
 }
 
+/// Look back through at most fifteen pushes/copies to a store to
+/// exactly this aligned scratch word. Any other instruction (including
+/// any memory effect) ends the search. Array operations have witnesses
+/// and are excluded by the caller.
+pub(super) fn scratch_window(ops: &mut Vec<&[u8]>) -> u32 {
+    const DUPS: [u8; 16] = [0x80,0x81,0x82,0x83,0x84,0x85,0x86,0x87,
+        0x88,0x89,0x8a,0x8b,0x8c,0x8d,0x8e,0x8f];
+    let n = ops.len();
+    let addr = ops[n-2];
+    if addr[0] != 0x5f && addr.last().unwrap() % 32 != 0 { return 0; }
+    let mut store = n-2;
+    while store > 0 && n-2-store < 16 && matches!(ops[store-1][0], 0x5f..=0x8f) {
+        store -= 1;
+    }
+    if store < 2 || ops[store-1] != [0x52] || ops[store-2] != addr { return 0; }
+    let gap = n-2-store;
+    let cost = if addr[0] == 0x5f { 5 } else { 6 };
+    if ops[n-1] == [0x52] {
+        // Preserve the first store's consumption of its value.
+        ops.splice(store-2..store, [&[0x50][..]]);
+        return cost - 2;
+    }
+    if store >= 3 && matches!(ops[store-3][0], 0x80..=0x8f) {
+        // The original copy survives the store, below the intervening pushes.
+        let d = usize::from(ops[store-3][0] - 0x80) + gap;
+        if d < 16 {
+            ops.truncate(n-2);
+            ops.push(&DUPS[d..=d]);
+            return cost - 3;
+        }
+    }
+    if gap == 0 {
+        ops.truncate(n-2);
+        ops.insert(store-2, &[0x80]);
+        return cost - 3;
+    }
+    0
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

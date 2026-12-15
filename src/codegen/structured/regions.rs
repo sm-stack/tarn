@@ -283,7 +283,7 @@ pub(super) fn parts_ahead(low: &Lowered, region: &[usize], arms: &HashMap<usize,
 /// Replace the SSA edge with an indivisible PUSH/ADD. Even a pressure
 /// schedule cannot separate the PUSH from its consumer, pool it or spill it.
 /// Keep the original definition for mixed uses (e.g. a calldata copy).
-pub(super) fn immediate_offsets(low: &Lowered, places: &Places, opt: &Options, ops: &mut [Vec<Op>]) -> HashMap<u32, u32> {
+pub(super) fn immediate_offsets(low: &Lowered, places: &Places, opt: &Options, in_loop: bool, ops: &mut [Vec<Op>]) -> HashMap<u32, u32> {
     let mut literals = HashMap::new();
     for (&id, &offset) in &places.offsets {
         if !offset { continue; }
@@ -308,6 +308,9 @@ pub(super) fn immediate_offsets(low: &Lowered, places: &Places, opt: &Options, o
     // Fuse the literal with the memory instruction. Only the store's
     // value remains an input. The array rename still orders later uses.
     let mut direct = HashMap::new();
+    // In a loop the reduced candidate can fold the complete invariant
+    // address. entries only contains bases agreed on by every caller.
+    let fixed = opt.static_entries || in_loop && opt.reduce;
     // At offset zero, even the immediate-only schedule can replace a
     // local base copy and PUSH0 ADD with a checked literal store. Keep
     // the carried base available to the loop scheduler. Heap addresses
@@ -316,7 +319,7 @@ pub(super) fn immediate_offsets(low: &Lowered, places: &Places, opt: &Options, o
         let LOp::WAdd(base, off) = low.ops[addr as usize] else { continue };
         let Some(address) = opt.array_base.checked_add(d) else { continue };
         let Some(&bytes) = literals.get(&off) else { continue };
-        if opt.static_entries || (bytes == U256::ZERO && matches!(low.ops[base as usize], LOp::Base(_))) {
+        if fixed || (bytes == U256::ZERO && matches!(low.ops[base as usize], LOp::Base(_))) {
             direct.insert(addr, (off, address));
         }
     }
@@ -326,7 +329,7 @@ pub(super) fn immediate_offsets(low: &Lowered, places: &Places, opt: &Options, o
         for op in group {
             if let LOp::MLoad(addr) | LOp::MStore(addr, ..) = low.ops[i] {
                 if let Some(&(off, address)) = direct.get(&addr) {
-                    if (op.tail == [0x52] || opt.static_entries && op.tail == [0x51])
+                    if (op.tail == [0x52] || fixed && op.tail == [0x51])
                         && op.req.last() == Some(&addr) && op.wit == Some(i as u32) {
                         op.req.pop();
                         let opcode = op.tail[0];
@@ -391,18 +394,26 @@ pub(super) fn reduce_offsets(low: &Lowered, places: &Places, order: &[usize], re
         let LOp::WAdd(i, k) = low.ops[index as usize] else { continue };
         let LOp::Num(d) = low.ops[k as usize] else { continue };
         let Some(&prev) = scaled.get(&(region[id], i)).or_else(|| before.get(&i)) else { continue };
-        if d > U256::from(u32::MAX) { continue; }
+        // nextOff checks the displacement modulo 2^256. Keep
+        // even a wrapped displacement if it fits an ordinary short
+        // literal (no synthesized arithmetic or pool load).
+        let bytes: U256 = d << 5;
+        if bytes.byte_len() > 5 { continue; }
         let [op] = ops[id].as_mut_slice() else { continue };
         if op.tail != [0x1b] || op.req != [index, IMM] || op.wit.is_none() { continue; }
-        op.req[0] = prev;
-        op.imms[0] = d << 5;
-        op.places = vec![None];
-        op.tail[0] = 0x01;
+        // nextOff needs a literal on top of the offset. Keep the
+        // pair together even when a scheduler would pool the constant.
+        op.req = vec![prev];
+        op.imms.clear();
+        op.places.clear();
+        op.tail = push_bytes(bytes);
+        op.tail.push(0x01);
+        op.gas += if bytes.is_zero() { 2 } else { 3 };
         // If the unscaled increment served only this address, it
         // needn't run at all. Leave any load bundled with it alone.
         if matches!(ops[index as usize].as_slice(), [add] if add.tail == [0x01] && add.result == Some(index))
             && !low.outputs.contains(&index) && low.stop_at != Some(index)
-            && !low.requires.iter().any(|&(v, _, _)| v == index)
+            && !low.requires.iter().any(|(v, _, data)| *v == index || data.contains(&index))
             && !low.loops.iter().any(|lp| lp.init.contains(&index) || lp.count == Some(index))
             && !low.ops.iter().enumerate().any(|(j, op)| j != id && op.reads(false).iter().any(|&(v, _)| v == index)) {
             ops[index as usize].clear();

@@ -80,29 +80,90 @@ pub(super) fn pad_step(bytes: &[u8], width: usize) -> Option<Vec<u8>> {
     None
 }
 
-/// Replace a table look-up by an already witnessed right shift followed
-/// by a scaled mask. The only code between the extraction and BYTE may
-/// be a literal store, which leaves both the stack and witness alone.
-pub(super) fn stride_layout(low: &Lowered, sw: &Switch, arms: &[Vec<u8>], extract: &[u8]) -> Option<(Vec<Vec<u8>>, u32, u8, u8)> {
+/// A full domain has one destination per value. Gen.followTree shares
+/// one proof (including the starting PC) among *all* default values.
+/// A partial switch therefore still needs BYTE to alias those entries.
+pub(super) fn stride_steps(low: &Lowered, sw: &Switch, arms: &[Vec<u8>], extract: &[u8]) -> Option<(Vec<Vec<u8>>, u32, u8, usize)> {
     let depth = sw.links.len();
     if mask_of(low, sw.sel)? != depth || !sw.links.iter().enumerate().all(|(i,l)| l.1 == i) { return None; }
-    let stride = (arms.iter().map(Vec::len).max()? + 1).next_power_of_two();
-    let d = stride.trailing_zeros() as usize;
-    let [0x81..=0x8f, 0x60, shift, 0x1c, 0x60, mask, 0x16, after @ ..] = extract else { return None };
+    // The shortest suffix is last, so its length doesn't affect spacing.
+    let stride = (arms.get(1..)?.iter().map(Vec::len).max()? + 1).next_power_of_two();
+    let d = stride.trailing_zeros() as u8;
+    let [0x60, shift, 0x1c, 0x60, mask, 0x16, after @ ..] = extract else { return None };
     if !after.is_empty() {
         let push = |op: u8| (0x5f..=0x7f).contains(&op).then(|| (op-0x5e) as usize);
         let n = push(after[0])?;
         if n + push(*after.get(n)?)? + 1 != after.len() || !matches!(after.last(), Some(0x52 | 0x53)) { return None; }
     }
-    if depth != *mask as usize || depth * stride > 255 || d >= *shift as usize { return None; }
+    let scaled = depth.checked_mul(stride)?;
+    if depth != *mask as usize || scaled > u16::MAX as usize { return None; }
     let LOp::And(s,k) = low.ops[sw.sel as usize] else { return None };
     let LOp::ShrBy(b,x) = low.ops[s as usize] else { return None };
     if low.ops[b as usize] != LOp::Num(U256::from(*shift)) || low.ops[k as usize] != LOp::Num(U256::from(depth)) { return None; }
-    let a = *shift - d as u8;
+    let a = shift.checked_sub(d)?;
     let r = low.ops.iter().position(|op| matches!(*op, LOp::ShrBy(j,y) if y == x && low.ops[j as usize] == LOp::Num(U256::from(a))))?;
     let mut blocks = vec![arms[0].clone()];
     for step in &arms[1..] { blocks.push(pad_step(step, stride - 1)?); }
-    Some((blocks, r as u32, a, (depth * stride) as u8))
+    Some((blocks, r as u32, a, scaled))
+}
+
+pub(super) struct Stride {
+    pub blocks: Vec<Vec<u8>>,
+    pub from: usize,
+    pub dispatch: Vec<u8>,
+    pub witness: Vec<u32>,
+    pub steps_saved: usize,
+    pub gas_saved: u32,
+}
+
+/// Replace the complete lookup, including its witness suffix. Either
+/// the table precedes extraction or SWAP1 puts it below the selector.
+/// In the latter case leave any packed frame permutation in place.
+pub(super) fn stride_layout(low: &Lowered, sw: &Switch, arms: &[Vec<u8>], code: &[u8],
+    setup: std::ops::Range<usize>, byte: usize, wit: &[u32]) -> Option<Stride>
+{
+    let table = setup.end;
+    let tail = code.get(table+33..byte)?;
+    let mut shared = None;
+    let (from, prefix, extract, steps_saved) = match tail {
+        // x -> table x -> sel table x -> r table sel -> sel table r.
+        // Shift x only once and leave a copy below the scaled selector.
+        [0x81, _, _, _, _, _, _, 0x91, 0x60, k, 0x1c, 0x91] => {
+            shared = Some(*k);
+            (table, None, &tail[1..7], 6)
+        }
+        [dup @ 0x81..=0x8f, rest @ ..] => (table, Some(dup-1), rest, 2),
+        [0x90, rest @ ..] if !rest.is_empty() => (table, None, rest, 3),
+        [0x90] => {
+            let at = table.checked_sub(6)?;
+            // Do not mistake the end of a PUSH for the extraction.
+            let mut pc = setup.start;
+            while pc < at {
+                pc += match code[pc] { op @ 0x60..=0x7f => (op - 0x5e) as usize, _ => 1 };
+            }
+            if pc != at { return None; }
+            (at, None, &code[at..table], 3)
+        }
+        _ => return None,
+    };
+    let (blocks, r, a, mask) = stride_steps(low, sw, arms, extract)?;
+    let LOp::And(s, _) = low.ops[sw.sel as usize] else { return None };
+    let before = match shared {
+        Some(k) if k == a => wit.strip_suffix(&[s, sw.sel, r, sw.sel])?,
+        Some(_) => return None,
+        None => wit.strip_suffix(&[s, sw.sel, sw.sel])?,
+    };
+    let mut witness = before.to_vec();
+    witness.extend([r, sw.sel]);
+    let mut dispatch: Vec<u8> = prefix.into_iter().collect();
+    dispatch.extend(push_bytes(U256::from(a)));
+    dispatch.push(0x1c);
+    if shared.is_some() { dispatch.push(0x80); }
+    dispatch.extend(push_bytes(U256::from(mask)));
+    dispatch.push(0x16);
+    dispatch.extend_from_slice(&extract[6..]);
+    let gas_saved = 3 * steps_saved as u32 + u32::from(a == 0);
+    Some(Stride { blocks, from, dispatch, witness, steps_saved, gas_saved })
 }
 
 /// Merge straight switch arms when each smaller arm is an instruction-aligned
