@@ -543,6 +543,12 @@ inductive Why where
   | mulDown (x : Nat) (word : List (Nat × Nat))
   /-- `a` shifted right by a number `k`: times `2^k`, at most `a`. -/
   | shrUp (x : Nat)
+  /-- Clearing the low bits only decreases a word. -/
+  | shrShlLe (x s y a : Nat)
+  /-- The next aligned boundary can equal the exclusive upper bound. -/
+  | alignedStepUp (x s y a d one k : Nat) (shift input : List (Nat × Nat))
+  /-- A positive right shift removes at least one bit. -/
+  | shrBound (x s a k : Nat) (shift input : List (Nat × Nat))
   /-- The number of entries present in a literal array. -/
   | literal (a : Nat)
   /-- Either constant operand bounds the result of AND. -/
@@ -701,6 +707,25 @@ def derive (c : Ctx) (K : List (Nat × Bool)) (ctr : Option Nat) (known : List B
         else none
       | _ => none
     | _ => none
+  | .shrShlLe x s y a =>
+    if c.node x = some (.op .shl [s,y]) ∧ c.node y = some (.op .shr [s,a]) ∧
+        y < x ∧ s < y ∧ a < y then
+      some (.le (.one (.node x)) (.one (.node a)))
+    else none
+  | .alignedStepUp x s y a d one k shift input =>
+    if c.node x = some (.op .shl [s,y]) ∧ c.node y = some (.op .shr [s,a]) ∧
+        c.node d = some (.op .shl [s,one]) ∧ c.node one = some (.num 1) ∧
+        y < x ∧ s < y ∧ a < y ∧ s < d ∧ one < d ∧ k < 60 ∧
+        follows known shift (.one (.node s)) (.num k) = true ∧
+        follows known input ⟨[(.node a,1)],1⟩ (.num (2^k)) = true then
+      some (.le ⟨[(.node x,1),(.node d,1)],0⟩ (.num (2^k)))
+    else none
+  | .shrBound x s a k shift input =>
+    if c.node x = some (.op .shr [s,a]) ∧ s < x ∧ a < x ∧ k < 60 ∧
+        follows known shift (.num 1) (.one (.node s)) = true ∧
+        follows known input ⟨[(.node a,1)],1⟩ (.num (2^(k+1))) = true then
+      some (.le (.one (.node x)) (.num (2^k - 1)))
+    else none
   | .shrUp x =>
     (match c.node x with
       | some (.op .shr [s, a]) =>
@@ -758,6 +783,14 @@ local macro "bsimp" : tactic =>
 
 local macro "bsimp_at" h:ident : tactic =>
   `(tactic| simp only [Side.val, sumVal, Qty.val, Nat.one_mul, Nat.add_zero, Nat.zero_add] at $h:ident)
+
+theorem alignedStepUp {a s k : Nat} (hs : s ≤ k) (ha : a < 2^k) :
+    (a / 2^s * 2^s) % W + (2^s) % W ≤ 2^k := by
+  have eq : 2^(k-s) * 2^s = 2^k := by rw [← Nat.pow_add, Nat.sub_add_cancel hs]
+  have lt : a / 2^s < 2^(k-s) := (Nat.div_lt_iff_lt_mul (Nat.pow_pos (by decide))).2 (by rw [eq]; exact ha)
+  have h := Nat.mul_le_mul_right (2^s) (Nat.succ_le_of_lt lt)
+  rw [Nat.succ_mul, eq] at h
+  exact Nat.le_trans (Nat.add_le_add (Nat.mod_le _ _) (Nat.mod_le _ _)) h
 
 /-- A bound `derive` gives holds where those it is given hold, the path's
     tests are as it says and the counter, if there is one, is not 0. -/
@@ -1126,6 +1159,59 @@ theorem derive_sound {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ct
           omega
         · cases h
       · cases h
+    · cases h
+  | shrShlLe x s y a =>
+    simp only [derive] at h
+    split at h
+    · rename_i ok
+      cases h
+      obtain ⟨hx,hy,hyx,hs,ha⟩ := ok
+      have ex := den_op μ cd L env g (ctx_node hc hx) (⟨by omega,hyx,trivial⟩ : allBelow x [s,y])
+      have ey := den_op μ cd L env g (ctx_node hc hy) (⟨hs,ha,trivial⟩ : allBelow y [s,a])
+      bsimp
+      simp only [ex, ey, List.map, Op.eval]
+      split
+      · exact Nat.le_trans (Nat.mod_le _ _) (Nat.div_mul_le_self _ _)
+      · exact Nat.zero_le _
+    · cases h
+  | alignedStepUp x s y a d one k shift input =>
+    simp only [derive] at h
+    split at h
+    · rename_i ok
+      cases h
+      obtain ⟨hx,hy,hd,ho,hyx,hs,ha,hsd,hod,hk,u,v⟩ := ok
+      have ub := follows_le _ known hle u
+      have ab := follows_le _ known hle v
+      bsimp_at ub
+      bsimp_at ab
+      have ex := den_op μ cd L env g (ctx_node hc hx) (⟨by omega,hyx,trivial⟩ : allBelow x [s,y])
+      have ey := den_op μ cd L env g (ctx_node hc hy) (⟨hs,ha,trivial⟩ : allBelow y [s,a])
+      have ed := den_op μ cd L env g (ctx_node hc hd) (⟨hsd,hod,trivial⟩ : allBelow d [s,one])
+      bsimp
+      simp only [ex, ey, ed, den_num μ cd L env g (ctx_node hc ho), List.map, Op.eval,
+        if_pos (show den μ cd L env g s < 256 by omega), Nat.one_mul]
+      exact alignedStepUp ub ab
+    · cases h
+  | shrBound x s a k shift input =>
+    simp only [derive] at h
+    split at h
+    · rename_i ok
+      cases h
+      obtain ⟨hx,hs,ha,_,u,v⟩ := ok
+      have lb := follows_le _ known hle u
+      have ab := follows_le _ known hle v
+      bsimp_at lb
+      bsimp_at ab
+      have ex := den_op μ cd L env g (ctx_node hc hx) (⟨hs,ha,trivial⟩ : allBelow x [s,a])
+      bsimp
+      simp only [ex, List.map, Op.eval]
+      split
+      · have lt : den μ cd L env g a / 2^den μ cd L env g s < 2^k := by
+          apply (Nat.div_lt_iff_lt_mul (Nat.pow_pos (by decide))).2
+          rw [← Nat.pow_add]
+          exact Nat.lt_of_lt_of_le ab (Nat.pow_le_pow_right (by decide) (Nat.add_le_add_left lb _))
+        omega
+      · exact Nat.zero_le _
     · cases h
   | shrUp x =>
     simp only [derive] at h

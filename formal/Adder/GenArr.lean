@@ -324,6 +324,9 @@ def parseWhy (t : String) : Option Why :=
   | ["shlUp", x] => x.toNat?.map .shlUp
   | ["mulUp", x] => x.toNat?.map .mulUp
   | ["mulRight", x] => x.toNat?.map .mulRight
+  | ["shrShlLe", x, s, y, a] => do return .shrShlLe (← x.toNat?) (← s.toNat?) (← y.toNat?) (← a.toNat?)
+  | ["alignedStepUp", x, s, y, a, d, one, k, u, v] => do return .alignedStepUp (← x.toNat?) (← s.toNat?) (← y.toNat?) (← a.toNat?) (← d.toNat?) (← one.toNat?) (← k.toNat?) (← parseUses u) (← parseUses v)
+  | ["shrBound", x, s, a, k, u, v] => do return .shrBound (← x.toNat?) (← s.toNat?) (← a.toNat?) (← k.toNat?) (← parseUses u) (← parseUses v)
   | ["shrUp", x] => x.toNat?.map .shrUp
   | ["literal", a] => a.toNat?.map .literal
   | ["maskVar", x, m] => do return .maskVar (← x.toNat?) (← m.toNat?)
@@ -374,6 +377,9 @@ def whyText : Why → String
   | .shlUp x => s!".shlUp {x}"
   | .mulUp x => s!".mulUp {x}"
   | .mulRight x => s!".mulRight {x}"
+  | .shrShlLe x s y a => s!".shrShlLe {x} {s} {y} {a}"
+  | .alignedStepUp x s y a d one k u v => s!".alignedStepUp {x} {s} {y} {a} {d} {one} {k} {usesText u} {usesText v}"
+  | .shrBound x s a k u v => s!".shrBound {x} {s} {a} {k} {usesText u} {usesText v}"
   | .shrUp x => s!".shrUp {x}"
   | .literal a => s!".literal {a}"
   | .maskVar x m => s!".maskVar {x} {m}"
@@ -417,6 +423,8 @@ def Cert.over (c : Cert) (fuel : Nat) (P : List Bound) (shift : Nat) :
     | .below i => .below (at_ i)
     | .sizeDown x u => .sizeDown x (us u)
     | .subUp x u => .subUp x (us u)
+    | .alignedStepUp x s y a d one k u v => .alignedStepUp x s y a d one k (us u) (us v)
+    | .shrBound x s a k u v => .shrBound x s a k (us u) (us v)
     | .shlBound x k u => .shlBound x k (us u)
     | .subDown x u w => .subDown x (us u) (us w)
     | .addDown x w => .addDown x (us w)
@@ -2806,7 +2814,7 @@ def refused (j : Job) (v : View) (facts : Facts) (cond : Nat) (data : List Nat) 
       if loop && r == cond then .ok s!"(Refused.failed {fails})"
       else match v.ran.lookup r with
         | some proof => do return s!"(Refused.ran {proof} {← go rest})"
-        | none => .error s!"a failure before loop {r} ran"
+        | none => .error s!"failure at {if loop then "loop" else "node"} {cond} before required loop {r} ran"
     | .ranIf .. :: _ => .error "a conditional loop requirement"
   go j.k.requires
 

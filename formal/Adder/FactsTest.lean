@@ -435,6 +435,24 @@ example : derive shiftCtx [] none [.le (.one (.node 1)) (.num 3)] (.shlBound 3 2
     none := by decide +kernel
 example : derive shiftCtx [] none [] (.shlBound 3 2 []) = none := by decide +kernel
 
+private def alignCtx : Ctx := ⟨Gen.ofList [.word 0, .word 4, .num 1, .op .shl [1,2],
+  .op .shr [1,0], .op .shl [1,4], .op .shl [2,4]], 7, .nil, 0, [], []⟩
+private def limits (x s : Nat) : List Bound :=
+  [.le (.one (.node 0)) (.num x), .le (.one (.node 1)) (.num s), .le (.num 1) (.one (.node 1))]
+
+example : derive alignCtx [] none [] (.shrShlLe 5 1 4 0) =
+    some (.le (.one (.node 5)) (.one (.node 0))) := by decide +kernel
+example : derive alignCtx [] none [] (.shrShlLe 6 1 4 0) = none := by decide +kernel
+private def aligned (x s : Nat) :=
+  derive alignCtx [] none (limits x s) (.alignedStepUp 5 1 4 0 3 2 7 [(1,1)] [(0,1)])
+example : aligned 127 7 = some (.le ⟨[(.node 5,1),(.node 3,1)],0⟩ (.num 128)) := by decide +kernel
+example : aligned 128 7 = none := by decide +kernel
+example : aligned 127 8 = none := by decide +kernel
+example : derive alignCtx [] none (limits 255 7) (.shrBound 4 1 0 7 [(2,1)] [(0,1)]) =
+    some (.le (.one (.node 4)) (.num 127)) := by decide +kernel
+example : derive alignCtx [] none (limits 255 7) (.shrBound 4 1 0 7 [] [(0,1)]) =
+    none := by decide +kernel
+
 abbrev productCtx : Ctx := ⟨Gen.ofList [.num 4, .word 4, .op .mul [0,1],
   .op .mul [1,0], .op .mul [0,4]], 5, .nil, 0, [], []⟩
 

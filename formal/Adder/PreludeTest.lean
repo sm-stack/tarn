@@ -445,3 +445,60 @@ def sum [CallCtx] : May (List Nat) := do
 plain_kernel sum
 #guard sum.fns.length == 1
 end ContextFrames
+
+namespace PackedTest
+open Adder.Surface
+
+def arithmetic (x y z : U256) : May U256 := do
+  return bitNot (mulmod x y z) + clz x
+plain_kernel arithmetic
+example : mulmod (5 : U256) 4 0 = 0 := by decide +kernel
+example : (bitNot (0 : U256)).val = 2^256 - 1 := by decide +kernel
+
+open scoped Adder.Surface.WordOps
+
+def packed [CallCtx] (x : Nat) : May (List Nat) := do
+  let words := Id.run do
+    let mut xs : Array Nat := #[]
+    for i in [0:3] do
+      xs := xs.push (x + i)
+    return xs
+  return [keccakPrefixArray [(x,1,5),(7,31,1)] words 0 18]
+plain_kernel packed
+example [CallCtx] (x : Nat) : packed x =
+    .ok [keccakPacked [(x,1,5),(7,31,1),(x+0,0,18),(x+1,0,18),(x+2,0,18)]] := by
+  unfold packed Id.run
+  simp only [Adder.forIn_id_turns, Adder.Read.idBind, Adder.Read.pureId]
+  rfl
+
+def slices [CallCtx] (x : Nat) : May (List Nat) := do
+  let mut a := Array.replicate 4 0
+  for i in [0:4] do
+    a := a.set! i (x+i)
+  return [keccakPrefixRange [(x,0,32)] a 1 2 14 18, keccakPrefixSlice x ⟨4,x &&& 63⟩]
+plain_kernel slices
+
+def chain [CallCtx] (x : Nat) : Nat := Id.run do
+  let steps := 15 - (x &&& 15)
+  let mut h := x
+  for i in [0:steps] do
+    h := keccakPacked [(i,31,1),(h,0,18)]
+  return h
+
+def endpoint [CallCtx] (x : Nat) : May (List Nat) := do
+  return [chain x]
+plain_kernel endpoint
+#guard endpoint.kernel.bodies.length == 0
+
+def validation [CallCtx] : May (List Nat) := do
+  for i in [0:4] do
+    require! loadWord (i*32) != 0
+  let mut a := Array.replicate 4 0
+  for i in [0:4] do
+    let n := loadWord (i*32)
+    require! n < 16
+    a := a.set! i n
+  return [a[0]!]
+plain_kernel validation
+#guard validation.kernel.bodies.length == 2
+end PackedTest

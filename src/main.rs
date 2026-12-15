@@ -300,18 +300,19 @@ impl Kernel {
         let local_words = share && hot && !arrays;
         let copy_with = |share: bool, fold: AtOnce, split_reads: bool| {
             let build = |roots: &[u32]| Shared::with_options(&source.graph, roots, &source.bodies, &source.requires, share, fold, adder::arrays::Options { stops, simplify, satellites, specialize, split_reads, hot: hot && (share || local_words), word_bounds, stride_bounds, forward });
-            let mut shared = build(&source.outputs)?;
-            // Failure is observable even when no return value is used.
-            if source.ran.iter().any(|&(_, id, _)| id as usize >= shared.to.len()) {
-                return Err("failure requirement has no node".to_string());
+            // A discarded projection is still observable through failure.
+            // Mark it live *before* ordering: ordered() maps even dead nodes,
+            // but places them after all live nodes (including later loops).
+            let mut roots = source.outputs.clone();
+            for &(_, id, _) in &source.ran {
+                if id as usize >= source.graph.nodes.len() {
+                    return Err("failure requirement has no node".to_string());
+                }
+                roots.push(id);
             }
-            if source.ran.iter().any(|&(_, id, _)| shared.to[id as usize] == u32::MAX) {
-                let mut roots = source.outputs.clone();
-                roots.extend(source.ran.iter().map(|&(_, id, _)| id));
-                shared = build(&roots)?;
-                shared.outputs.truncate(source.outputs.len());
-                if let Some(low) = &mut shared.low { low.outputs.truncate(source.outputs.len()); }
-            }
+            let mut shared = build(&roots)?;
+            shared.outputs.truncate(source.outputs.len());
+            if let Some(low) = &mut shared.low { low.outputs.truncate(source.outputs.len()); }
             Ok::<_, String>(shared)
         };
         let copy = |share, fold| copy_with(share, fold, false);
@@ -474,7 +475,7 @@ impl Kernel {
             let mut sites = Vec::new();
             for &(place, r, under) in &self.source.ran {
                 let p = shared.to[r as usize];
-                if under.is_none() && low.at(p).is_none() {
+                if under.is_none() && (low.at(p).is_none() || self.source.ran.len() > 1) {
                     sites.push(place);
                     asks.push((p, Vec::new(), Vec::new()));
                 }
@@ -1398,6 +1399,18 @@ fn a_required_loop_with_discarded_results_still_executes() {
     let (built, _) = k.try_structured(&codegen::Options { shapes: false, ..Default::default() }, 0, "test").unwrap();
     assert!(built.plan.iter().any(|s| s.starts_with("LOOP ")));
     assert!(built.code.contains(&0xfd));
+}
+
+#[test]
+fn discarded_validation_precedes_a_failing_array_loop() {
+    let src = adder::graph::parse(
+        "B\nWV 0\nQ 0:01\nN 0\nB\nWV 0\nAV 0\nU 0\naset 1 2 0\nQ 0:02\nAN 3\nN 0\n\
+         W 4\nW 36\nU 2\nWL 0 2 0 0\nU 0\nanew 2 4\nXL 1 2 a 0 1 | 5\naget 6 4\nO 7\nQ ran:3 ran:6\n"
+    );
+    let k = Kernel::try_of(src, sharing(&[])).unwrap();
+    let (built, _) = k.try_structured(&codegen::Options { shapes: false, ..Default::default() }, 0, "test").unwrap();
+    let loops: Vec<_> = built.plan.iter().filter_map(|s| s.strip_prefix("LOOP ")).collect();
+    assert_eq!(loops.iter().map(|s| s.split_whitespace().next().unwrap()).collect::<Vec<_>>(), ["0", "1"]);
 }
 
 #[test]

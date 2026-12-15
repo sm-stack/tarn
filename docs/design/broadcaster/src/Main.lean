@@ -1,7 +1,6 @@
 import Adder.Prelude
 open Adder.Surface
 open scoped Adder.Surface.WordOps
-open Adder (currentCall keccakOf)
 
 namespace Broadcaster
 
@@ -27,7 +26,7 @@ def decodeItem [CallCtx] (pos limit : Nat) : May Frame := do
   let short := tag - base
   let width := short - 55
   let next := pos + 1
-  let longLen := currentCall next >>> (256 - 8 * width)
+  let longLen := loadWord next >>> (256 - 8 * width)
   let start := if tag < 128 then pos else if short < 56 then next else next + width
   let size := if tag < 128 then 1 else if short < 56 then short else longLen
   let first := (byteAt next).val
@@ -72,7 +71,7 @@ def rootAt [CallCtx] (pos limit index capacity : Nat) : May Nat := do
   require! frame.stop == limit && byteAt pos >= 192, InvalidRoot
   let scan ← fields frame.start limit index capacity
   require! scan.count >= 4 && byteAt scan.selected == 160, InvalidRoot
-  return currentCall (scan.selected + 1)
+  return loadWord (scan.selected + 1)
 
 structure Path where
   length : Nat
@@ -87,7 +86,7 @@ structure Path where
   let odd := flag &&& 1
   let n := 2 * (stop - start) + odd - 2
   let shift := 256 - 4 * n
-  let bits := currentCall (stop - 32) <<< shift
+  let bits := loadWord (stop - 32) <<< shift
   let wanted := ((key <<< (4 * depth)) >>> shift) <<< shift
   let valid := byteAt pos < 192 && stop > start && flag < 4 &&
     (odd == 1 || (head &&& 15) == 0) && n <= 64 - depth &&
@@ -140,7 +139,7 @@ def walk [CallCtx] (proof : BytesSlice) (key root : Nat) : May (Option Frame) :=
       break
     embedded := if small then child else 0
     let digest := (keccakBytes child inlineSize).val
-    expected := if small then digest else currentCall target.start
+    expected := if small then digest else loadWord target.start
     depth := depth + (if branch then 1 else path.length)
   return result
 
@@ -153,7 +152,7 @@ def getSlotFromBlockHeader [CallCtx] (expected : Bytes32) (header : BytesSlice)
     (account : Address) (slot : U256) (accounts storage : BytesSlice) : May Bytes32 := do
   require! header.keccak == expected, WrongHeader
   let state ← rootAt header.off (header.off + header.len) 3 32
-  let accountKey := keccakOf currentCall [(account.val,12,20)]
+  let accountKey := keccakPacked [(account.val,12,20)]
   let some found ← walk accounts accountKey state | revert! MissingAccount
   let trie ← rootAt found.start found.stop 2 4
   let some range ← walk storage (keccakWord slot).val trie | return 0

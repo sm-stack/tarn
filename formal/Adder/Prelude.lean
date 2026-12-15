@@ -134,6 +134,15 @@ def Adder.U256.clz (x : Adder.U256) : Adder.U256 :=
       split <;> omega
     exact Nat.lt_of_le_of_lt h (by decide)⟩
 
+def Adder.U256.mulmod (a b m : Adder.U256) : Adder.U256 :=
+  ⟨Adder.wmulmod a.val b.val m.val, by
+    unfold Adder.wmulmod
+    split
+    · decide
+    · exact Nat.lt_trans (Nat.mod_lt _ (by omega)) m.bound⟩
+
+def Adder.Word256.bitNot {d} (x : Adder.Word256 d) : Adder.Word256 d := ~~~x
+
 namespace Adder.Surface
 export Adder.U256 (clz)
 export Adder (CallCtx May U256 Bytes32 Address CallArray)
@@ -145,6 +154,37 @@ structure BytesSlice where
 abbrev BytesArray := CallArray BytesSlice
 
 def wordAt [CallCtx] (pos : Nat) : U256 := Word256.read currentCall pos
+/-- Word operations for packed lanes and array indices in the WordOps scope. -/
+def loadWord [CallCtx] (pos : Nat) : Nat := currentCall pos
+def calldataLength [CallCtx] : Nat := dataSize currentCall
+class MulMod (α : Type) where
+  mulmod : α → α → α → α
+
+instance : MulMod Nat := ⟨wmulmod⟩
+instance : MulMod U256 := ⟨U256.mulmod⟩
+export MulMod (mulmod)
+export Adder.Word256 (bitNot)
+def leadingZeros (x : Nat) := wclz x
+
+/-- Hash big-endian (word, byte offset, byte count) slices in order. -/
+def keccakPacked [CallCtx] (parts : List (Nat × Nat × Nat)) : Nat :=
+  keccakOf currentCall parts
+
+/-- Follow the header with the same slice of every word in a fixed buffer. -/
+def keccakPrefixArray [CallCtx] (header : List (Nat × Nat × Nat))
+    (xs : Array Nat) (offset width : Nat) : Nat :=
+  keccakPacked (header ++ Read.packedParts xs offset width)
+
+/-- Hash a header and a fixed number of lanes starting at a word index.
+    Like an ordinary array read, a missing lane contributes a zero word. -/
+def keccakPrefixRange [CallCtx] (header : List (Nat × Nat × Nat))
+    (xs : Array Nat) (start count offset width : Nat) : Nat :=
+  keccakPrefixArray header (Read.tabulate (fun i => xs[wadd start i]!) 0 count).toArray offset width
+
+/-- Hash a full word and a variable-length, zero-padded calldata slice. -/
+def keccakPrefixSlice [CallCtx] (word : Nat) (s : BytesSlice) : Nat :=
+  Adder.keccakBytes currentCall (wordBytes word ++ dataBytes currentCall s.off s.len)
+
 /-- Read a big-endian scalar of up to 32 bytes, right-aligned and zero
     padded. The caller validates the width and the enclosing slice. -/
 def readScalar [CallCtx] (start size : Nat) : Bytes32 :=

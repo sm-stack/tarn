@@ -4579,36 +4579,6 @@ def uptoCasesName (g : Name) (n : Nat) : Name := g ++ Name.mkSimple s!"upto{n}"
 /-- A count of more than this is not taken by cases. -/
 def uptoMost : Nat := 8
 
-/-- What a number is at most, where that is plain: the number, what bounds
-    it as a term, and the proof. Of a number written, a mask or a
-    remainder by one, a number written less one no greater, and what a
-    `let` names. -/
-partial def bound (e : Expr) : MetaM (Option (Nat × Expr × Expr)) := do
-  let e ← instantiateMVars e
-  let lit (x : Expr) : Option Nat := x.nat? <|> x.rawNatLit?
-  if let some v := lit e then return some (v, e, mkApp (mkConst ``Nat.le_refl) e)
-  if let .fvar x := e then
-    let some v ← x.getValue? | return none
-    return ← bound v
-  if e.isAppOfArity ``wand 2 || e.isAppOfArity ``wmod 2 then
-    let (a, b) := (e.appFn!.appArg!, e.appArg!)
-    let mod := e.isAppOf ``wmod
-    if let (some m, true) := (lit b, mod) then
-      return some (m - 1, ← mkAppM ``HSub.hSub #[b, mkNatLit 1], mkApp2 (mkConst ``wmod_le) a b)
-    if let some m := lit b then return some (m, b, mkApp2 (mkConst ``wand_le_right) a b)
-    if let (some m, false) := (lit a, mod) then
-      return some (m, a, mkApp2 (mkConst ``wand_le_left) a b)
-    return none
-  if e.isAppOfArity ``wsub 2 then
-    let (a, b) := (e.appFn!.appArg!, e.appArg!)
-    let some m := lit a | return none
-    let some (v, c, hb) ← bound b | return none
-    unless v ≤ m && m < 2 ^ 256 do return none
-    let hc ← mkDecideProof (← mkAppM ``LE.le #[c, a])
-    let ha ← mkDecideProof (← mkAppM ``LT.lt #[a, ← mkAppM ``HPow.hPow #[mkNatLit 2, mkNatLit 256]])
-    return some (m, a, mkApp6 (mkConst ``wsub_le) a b c hb hc ha)
-  return none
-
 /-- Closes `e ≤ N` where `bound` shows it: what discharges the condition
     of a function taken by cases, at each place it is called. -/
 elab "plain_bound" : tactic => Lean.Elab.Tactic.withMainContext do

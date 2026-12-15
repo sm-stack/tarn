@@ -1,5 +1,6 @@
 import Lean
 import Adder.Types
+import Adder.For
 
 namespace Adder.Read
 open Lean Meta
@@ -115,7 +116,16 @@ theorem chooseLe (x y a b : Nat) :
 private def exposeFlags (e : Expr) : CoreM Expr :=
   Core.transform e (post := fun x => do
     if let .letE _ ty val body _ := x then
-      if ty.isConstOf ``Bool then return .done (body.instantiate1 val)
+      if ty.isConstOf ``Bool || (ty.isAppOf ``Array && val.getUsedConstants.contains ``Array.push) then
+        return .done (body.instantiate1 val)
+      -- The bound proof needs the value of a named range endpoint.
+      if ty.isConstOf ``Nat && [``wand, ``wmod, ``wsub].any val.isAppOf &&
+          body.getUsedConstants.contains ``ForIn.forIn then
+        let id ← mkFreshFVarId
+        let named := body.instantiate1 (.fvar id)
+        if (named.find? fun r => r.isAppOfArity ``Std.Legacy.Range.mk 4 &&
+            ((r.getArg! 0).containsFVar id || (r.getArg! 1).containsFVar id)).isSome then
+          return .done (body.instantiate1 val)
     return .continue)
 
 /-- Erase the type of each limb at its producer, leaving one array for the
@@ -132,12 +142,143 @@ theorem limbLiteral (xs : List U256) :
     (Array.mk xs).map Word256.val = Array.mk (xs.map Word256.val) :=
   List.map_toArray
 
+/-- Select the same big-endian byte slice from each packed word. -/
+def packedParts (xs : Array Nat) (off width : Nat) :=
+  xs.toList.map fun x => (x, off, width)
+
+/-- Generate a buffer in index order. Reducing the list spine avoids
+    repeated reduction of a growing array in the kernel. -/
+def tabulate (f : Nat → Nat) (i : Nat) : Nat → List Nat
+  | 0 => []
+  | n+1 => f i :: tabulate f (i+1) n
+
+theorem pushRange (n : Nat) (a : Array Nat) (f : Nat → Nat) :
+    forIn (m := Id) [0:n] a (fun i xs => ForInStep.yield (xs.push (f i))) =
+      (a.toList ++ tabulate f 0 n).toArray := by
+  rw [forIn_id_turns]
+  suffices ∀ k (xs : Array Nat), k ≤ n →
+      loopId (fun r ys => ForInStep.yield (ys.push (f (n - min r n)))) k xs =
+        (xs.toList ++ tabulate f (n-k) k).toArray by simpa using this n a (Nat.le_refl _)
+  intro k
+  induction k with
+  | zero => intros; simp [loopId, tabulate]
+  | succ k ih =>
+    intro xs hk
+    simp only [loopId, Nat.min_eq_left hk]
+    rw [ih _ (by omega), tabulate,
+      show n - (k+1) + 1 = n-k by omega]
+    simp
+
+/-- Convert a pure, non-breaking range to a countdown. The word
+    subtraction is exact on every turn that actually runs. -/
+theorem rangeFold (lo hi init : Nat) (f : Nat → Nat → Nat)
+    (hl : lo ≤ hi) (hh : hi < 2^256) :
+    forIn (m := Id) [lo:hi] init (fun i x => ForInStep.yield (f i x)) =
+      iterate (wsub hi lo) init (fun r x => f (wsub hi r) x) := by
+  have sub (r : Nat) (hr : r ≤ hi) : wsub hi r = hi - r := by
+    unfold wsub
+    rw [Nat.add_sub_assoc hr, Nat.add_mod_left, Nat.mod_eq_of_lt (by omega)]
+  rw [forIn_id_from, sub lo hl]
+  generalize hn : hi - lo = n
+  suffices ∀ k x, k ≤ n → loopId (fun r s => ForInStep.yield (f (hi - min r n) s)) k x =
+      iterate k x (fun r s => f (wsub hi r) s) from this n init (Nat.le_refl _)
+  intro k
+  induction k with
+  | zero => intros; rfl
+  | succ k ih =>
+    intro x hk
+    rw [loopId, iterate, Nat.min_eq_left hk, sub (k+1) (by omega)]
+    exact ih _ (by omega)
+
+theorem rangeCascade (lo hi init : Nat) (f : Nat → Nat → Nat)
+    (hl : lo ≤ hi) (hh : hi < 2^256) :
+    forIn (m := Id) [lo:hi] init (fun i x => ForInStep.yield (f i x)) =
+      uptoFrom hi 0 (wsub hi lo) (fun n => iterate n init (fun r x => f (wsub hi r) x)) := by
+  rw [rangeFold lo hi init f hl hh, upto_eq _ _ _ (wsub_le hi lo hi hl (Nat.le_refl _) hh)]
+
+theorem countCascade (n limit init : Nat) (f : Nat → Nat → Nat)
+    (hn : n ≤ limit) (hh : limit < 2^256) :
+    forIn (m := Id) [0:n] init (fun i x => ForInStep.yield (f i x)) =
+      uptoFrom limit 0 n (fun k => iterate k init (fun r x => f (wsub k r) x)) := by
+  have lt : n < 2^256 := by omega
+  rw [rangeFold 0 n init f (Nat.zero_le _) lt, upto_eq _ _ _ hn]
+  simp [wsub, Nat.add_mod_left, Nat.mod_eq_of_lt lt]
+
+/-- What a number is at most, where that is plain: the number, what bounds
+    it as a term, and the proof. Of a number written, a mask or a
+    remainder by one, a number written less one no greater, and what a
+    `let` names. -/
+partial def bound (e : Expr) : MetaM (Option (Nat × Expr × Expr)) := do
+  let e ← instantiateMVars e
+  let lit (x : Expr) : Option Nat := x.nat? <|> x.rawNatLit?
+  if let some v := lit e then return some (v, e, mkApp (mkConst ``Nat.le_refl) e)
+  if let .fvar x := e then
+    let some v ← x.getValue? | return none
+    return ← bound v
+  if e.isAppOfArity ``wand 2 || e.isAppOfArity ``wmod 2 then
+    let (a, b) := (e.appFn!.appArg!, e.appArg!)
+    let mod := e.isAppOf ``wmod
+    if let (some m, true) := (lit b, mod) then
+      return some (m - 1, ← mkAppM ``HSub.hSub #[b, mkNatLit 1], mkApp2 (mkConst ``wmod_le) a b)
+    if let some m := lit b then return some (m, b, mkApp2 (mkConst ``wand_le_right) a b)
+    if let (some m, false) := (lit a, mod) then
+      return some (m, a, mkApp2 (mkConst ``wand_le_left) a b)
+    return none
+  if e.isAppOfArity ``wsub 2 then
+    let (a, b) := (e.appFn!.appArg!, e.appArg!)
+    let some m := lit a | return none
+    let some (v, c, hb) ← bound b | return none
+    unless v ≤ m && m < 2 ^ 256 do return none
+    let hc ← mkDecideProof (← mkAppM ``LE.le #[c, a])
+    let ha ← mkDecideProof (← mkAppM ``LT.lt #[a, ← mkAppM ``HPow.hPow #[mkNatLit 2, mkNatLit 256]])
+    return some (m, a, mkApp6 (mkConst ``wsub_le) a b c hb hc ha)
+  return none
+
+/-- Short hash folds benefit from constant offsets and shared switch tails.
+    Only specialize a single, unconditional yield. Leave large/dynamic
+    counts and early exits to the normal loop reader. -/
+private def hashFold? (e : Expr) : MetaM (Option Expr) := do
+  unless e.isAppOfArity ``ForIn.forIn 8 && (e.getArg! 0).isConstOf ``Id do return none
+  let range := e.getArg! 5
+  unless range.isAppOfArity ``Std.Legacy.Range.mk 4 do return none
+  let lit (x : Expr) := x.nat? <|> x.rawNatLit?
+  unless lit (range.getArg! 2) == some 1 do return none
+  let (lo,hi,start,step) := (range.getArg! 0, range.getArg! 1, e.getArg! 6, e.appArg!)
+  let nat := mkConst ``Nat
+  if (e.getArg! 4).isAppOf ``Array && (e.getArg! 4).appArg!.isConstOf ``Nat && step.getUsedConstants.contains ``Array.push &&
+      lit lo == some 0 && (lit hi).any (· ≤ 64) then
+    return ← withLocalDeclD `i nat fun i => withLocalDeclD `xs (e.getArg! 4) fun xs => do
+      let out ← withTransparency .all (whnf (mkApp2 step i xs))
+      unless out.isAppOfArity ``ForInStep.yield 2 do return none
+      let push ← withCanUnfoldPred (fun _ c => pure (c.name != ``Array.push)) (whnf out.appArg!)
+      unless push.isAppOfArity ``Array.push 3 && push.appFn!.appArg! == xs &&
+          !push.appArg!.containsFVar xs.fvarId! do return none
+      let f ← mkLambdaFVars #[i] push.appArg!
+      return some (← mkAppM ``pushRange #[hi,start,f])
+  unless (e.getArg! 4).isConstOf ``Nat && step.getUsedConstants.contains ``keccakOf do return none
+  let some f ← withLocalDeclD `i nat fun i => withLocalDeclD `s nat fun s => do
+    let out ← withTransparency .all (whnf (mkApp2 step i s))
+    unless out.isAppOfArity ``ForInStep.yield 2 do return none
+    return some (← mkLambdaFVars #[i,s] out.appArg!)
+    | return none
+  let some (n,limit,hn) ← bound hi | return none
+  if n > 32 then return none
+  let hh ← mkDecideProof (← mkAppM ``LT.lt #[limit, mkNatLit (2^256)])
+  if (lit hi).isNone then
+    unless lit lo == some 0 && n ≤ 15 do return none
+    return some (mkApp6 (mkConst ``countCascade) hi limit start f hn hh)
+  let some (m,b,h) ← bound lo | return none
+  unless m ≤ n && ((lit lo).isSome || n ≤ 15) do return none
+  let hl ← mkAppM ``Nat.le_trans #[h, ← mkDecideProof (← mkAppM ``LE.le #[b,hi])]
+  let rule := if (lit lo).isSome then ``rangeFold else ``rangeCascade
+  return some (mkApp6 (mkConst rule) lo hi start f hl hh)
+
 /-- Normalize only the user definitions on paths to typed operations or
     eliminators. Leave the decoder, word operations and loops opaque. -/
 def lowerValue (rhs : Expr) (inline : NameSet) (links : Array Name := #[]) (share : Bool := false) : MetaM (Expr × Expr) := do
   let env ← getEnv
   let mut rules : SimpTheorems := {}
-  for lemma in [``limbSet, ``limbReplicate, ``limbLiteral, ``List.map_cons, ``List.map_nil, ``natFlag, ``flagAnd, ``flagOr, ``flagNot, ``flagNe, ``addrLt, ``addrLe, ``addrGt, ``addrGe,
+  for lemma in [``List.cons_append, ``List.nil_append, ``limbSet, ``limbReplicate, ``limbLiteral, ``List.map_cons, ``List.map_nil, ``natFlag, ``flagAnd, ``flagOr, ``flagNot, ``flagNe, ``addrLt, ``addrLe, ``addrGt, ``addrGe,
       ``Word256.flag, ``Word256.valIf, ``boolEq, ``boolLt, ``boolIf, ``addrFlag, ``fpFlag,
       ``Word256.leVal, ``Word256.geVal, ``Word256.gtVal, ``Word256.eqVal, ``bindIf, ``raiseBind, ``pure_bind, ``bind_assoc] do
     rules ← rules.addConst lemma
@@ -154,6 +295,21 @@ def lowerValue (rhs : Expr) (inline : NameSet) (links : Array Name := #[]) (shar
           return .visit {expr := ← if share then exposeFlags b else pure b}
     methods.pre e
   let post : Simp.Simproc := fun e => do
+    if let some pr ← hashFold? e then
+      return .done {expr := (← inferType pr).appArg!, proof? := some pr}
+    if e.isAppOfArity ``packedParts 3 then
+      let mut xs ← mkAppM ``Array.toList #[e.getArg! 0]
+      let cut ← mkAppM ``Prod.mk #[e.getArg! 1, e.appArg!]
+      let mut parts := #[]
+      for _ in [:65] do
+        xs ← withTransparency .all (whnf xs)
+        if xs.isAppOf ``List.nil then
+          let ty := mkApp2 (mkConst ``Prod [0,0]) (mkConst ``Nat) (← inferType cut)
+          return .done {expr := ← mkListLit ty parts.toList}
+        unless xs.isAppOfArity ``List.cons 3 do break
+        parts := parts.push (← mkAppM ``Prod.mk #[xs.getArg! 1,cut])
+        xs := xs.appArg!
+      throwError "packed hash expects a fixed buffer of up to 64 words: {xs}"
     -- The comparison can carry a reducible type alias or an elaborated
     -- decision instance that the discrimination tree does not match.
     if !links.isEmpty && e.isAppOfArity ``_root_.ite 5 && (e.getArg! 0).isConstOf ``Nat then
@@ -196,7 +352,7 @@ def lowerValue (rhs : Expr) (inline : NameSet) (links : Array Name := #[]) (shar
       let x := e.appArg!
       if !x.isFVar && !x.isAppOf ``CallArray.foldl && !x.isAppOf ``_root_.ite then
         let v ← withCanUnfoldPred (fun _ c => pure (c.name.getRoot != `Adder || c.name.getPrefix == ``Word256 ||
-          c.name.getPrefix == ``Fp || c.name.getPrefix == ``Address)) (whnf x)
+          c.name.getPrefix == ``Fp || c.name.getPrefix == ``U256 || c.name.getPrefix == ``Address)) (whnf x)
         if v.isAppOf ``Word256.mk || v.isAppOf ``Fp.mk || v.isAppOf ``Address.mk then
           return .visit { expr := v.appFn!.appArg! }
     if e.isAppOfArity ``LT.lt 4 then

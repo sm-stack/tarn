@@ -97,6 +97,9 @@ pub enum Why {
     MulRight(u32),
     MulDown(u32, Uses),
     ShrUp(u32),
+    ShrShlLe(u32, u32, u32, u32),
+    AlignedStepUp(u32, u32, u32, u32, u32, u32, u32, Uses, Uses),
+    ShrBound(u32, u32, u32, u32, Uses, Uses),
     Made(u32, bool),
     Literal(u32),
     Mask(u32, u32),
@@ -417,6 +420,23 @@ impl<'a> Ctx<'a> {
         Some(uses)
     }
 
+    fn aligned_step(&mut self, x: u32, s: u32, y: u32, a: u32) {
+        let Some((shift, at)) = self.ceiling(s) else { return };
+        let Some((end, input)) = self.exclusive(a) else { return };
+        let Some(limit) = end.checked_next_power_of_two() else { return };
+        let k = limit.ilog2();
+        if k >= 60 || shift > k.into() { return; }
+        for (d, op) in self.g.nodes.iter().enumerate() {
+            let FNode::ShlBy(t, one) = *op else { continue };
+            if s != t || self.g.nodes[one as usize] != FNode::Num(U256::ONE) { continue; }
+            let d = d as u32;
+            let needs = std::iter::once(at).chain(input.iter().map(|u| u.0)).collect();
+            self.add(Bound::Le(Side::of(&[(Qty::Node(x),1),(Qty::Node(d),1)], 0), Side::num(limit)),
+                Why::AlignedStepUp(x,s,y,a,d,one,k,vec![(at,1)],input), needs);
+            break;
+        }
+    }
+
     /// The bounds each node gives, where what one needs is known by now.
     fn refresh(&mut self) {
         for x in 0..self.g.nodes.len() as u32 {
@@ -519,6 +539,13 @@ impl<'a> Ctx<'a> {
                     }
                 }
                 FNode::ShlBy(s, a) => {
+                    if let FNode::ShrBy(t, input) = self.g.nodes[a as usize] {
+                        if t == s && self.word_bounds && once(&mut self.tried, 16) {
+                            self.add(Bound::Le(Side::one(q), Side::one(Qty::Node(input))),
+                                Why::ShrShlLe(x, s, a, input), vec![]);
+                            self.aligned_step(x, s, a, input);
+                        }
+                    }
                     if let FNode::Num(k) = self.g.nodes[s as usize] {
                         if let (Some(k), true) = (small(k).filter(|&k| k < 60), once(&mut self.tried, 15)) {
                             self.add(Bound::Le(Side::one(q), Side::of(&[(Qty::Node(a), 1 << k)], 0)), Why::ShlUp(x), vec![]);
@@ -543,6 +570,19 @@ impl<'a> Ctx<'a> {
                     }
                 }
                 FNode::ShrBy(s, a) => {
+                    if self.word_bounds && once(&mut self.tried, 17) &&
+                        !matches!(self.g.nodes[s as usize], FNode::Num(_)) {
+                        if let Some(&at) = self.index.get(&Bound::Le(Side::num(1), Side::one(Qty::Node(s)))) {
+                            if let Some((end, input)) = self.exclusive(a) {
+                                if let Some(limit) = end.checked_next_power_of_two().filter(|&v| (2..=1<<60).contains(&v)) {
+                                    let k = limit.ilog2() - 1;
+                                    let needs = std::iter::once(at).chain(input.iter().map(|u| u.0)).collect();
+                                    self.add(Bound::Le(Side::one(q), Side::num(limit / 2 - 1)),
+                                        Why::ShrBound(x, s, a, k, vec![(at, 1)], input), needs);
+                                }
+                            }
+                        }
+                    }
                     if let FNode::Num(k) = self.g.nodes[s as usize] {
                         if let (Some(k), true) = (small(k).filter(|&k| k < 60), once(&mut self.tried, 6)) {
                             self.add(Bound::Le(Side::of(&[(q, 1 << k)], 0), Side::one(Qty::Node(a))), Why::ShrUp(x), vec![]);
@@ -701,6 +741,15 @@ impl<'a> Ctx<'a> {
     fn fixed_index(&self, x: u32, a: u32) -> Option<Uses> {
         let limit = self.length_floor(a)?;
         let mut uses = self.prove_shape(&Side::num(limit), &Side::one(Qty::Len(a)), true)?;
+        let (end, proof) = self.exclusive(x)?;
+        uses.extend(proof);
+        (end <= limit).then_some(uses)
+    }
+
+    // An exclusive ceiling for a linear expression. This is also the
+    // premise for rounding up to the next power-of-two boundary.
+    fn exclusive(&self, x: u32) -> Option<(u128, Uses)> {
+        let mut uses = Vec::new();
         let mut need = BTreeMap::from([(x, 1u64)]);
         let mut total = 1u128;
         let mut saved = 0u128;
@@ -731,6 +780,27 @@ impl<'a> Ctx<'a> {
                     fact(here, Side::of(&[(Qty::Node(i), 1), (Qty::Node(j), 1)], 0))?
                 }
                 FNode::ShlBy(c, i) => {
+                    if let FNode::ShrBy(s, input) = self.g.nodes[i as usize] {
+                        if s == c {
+                            // One copy of aligned(input) pays for at most
+                            // one stride. Extra strides stay in the sum.
+                            if let Some((d, limit, at)) = self.known.iter().enumerate().find_map(|(at, b)| {
+                                let Bound::Le(l, r) = b else { return None };
+                                let &[(Qty::Node(v), 1), (Qty::Node(d), 1)] = l.ts.as_slice() else { return None };
+                                (v == id && need.contains_key(&d) && r.ts.is_empty()).then_some((d, r.k, at))
+                            }) {
+                                let n = need.get_mut(&d)?;
+                                *n = n.saturating_sub(times);
+                                if *n == 0 { need.remove(&d); }
+                                total = total.checked_add(limit.checked_mul(times.into())?)?;
+                                uses.push((at, times));
+                                continue;
+                            }
+                            add(&mut need, input, 1)?;
+                            uses.push((fact(here, Side::one(Qty::Node(input)))?, times));
+                            continue;
+                        }
+                    }
                     let scale = self.shift_scale(c)?;
                     add(&mut need, i, scale)?;
                     fact(here, Side::of(&[(Qty::Node(i), scale)], 0))?
@@ -761,7 +831,7 @@ impl<'a> Ctx<'a> {
             };
             uses.push((at, times));
         }
-        (total <= limit.checked_add(saved)?).then_some(uses)
+        Some((total.checked_sub(saved)?, uses))
     }
 
     // k*(n-r)+j is in bounds when j<k, the turn is live (r >= 1),
@@ -866,6 +936,9 @@ impl<'a> Ctx<'a> {
                 Why::SizeDown(x, uses) => Why::SizeDown(*x, renamed(uses)),
                 Why::SubUp(x, uses) => Why::SubUp(*x, renamed(uses)),
                 Why::SubDown(x, uses, word) => Why::SubDown(*x, renamed(uses), renamed(word)),
+                Why::AlignedStepUp(x,s,y,a,d,one,k,u,v) =>
+                    Why::AlignedStepUp(*x,*s,*y,*a,*d,*one,*k,renamed(u),renamed(v)),
+                Why::ShrBound(x,s,a,k,u,v) => Why::ShrBound(*x,*s,*a,*k,renamed(u),renamed(v)),
                 Why::ShlBound(x, k, u) => Why::ShlBound(*x, *k, renamed(u)),
                 Why::MulDown(x, word) => Why::MulDown(*x, renamed(word)),
                 Why::AddDown(x, word) => Why::AddDown(*x, renamed(word)),
@@ -1054,6 +1127,10 @@ fn why_text(why: &Why) -> String {
         Why::ShlUp(x) => format!("shlUp:{x}"),
         Why::MulUp(x) => format!("mulUp:{x}"),
         Why::MulRight(x) => format!("mulRight:{x}"),
+        Why::ShrShlLe(x,s,y,a) => format!("shrShlLe:{x}:{s}:{y}:{a}"),
+        Why::AlignedStepUp(x,s,y,a,d,one,k,u,v) =>
+            format!("alignedStepUp:{x}:{s}:{y}:{a}:{d}:{one}:{k}:{}:{}", uses_text(u), uses_text(v)),
+        Why::ShrBound(x,s,a,k,u,v) => format!("shrBound:{x}:{s}:{a}:{k}:{}:{}", uses_text(u), uses_text(v)),
         Why::ShrUp(x) => format!("shrUp:{x}"),
         Why::Literal(a) => format!("literal:{a}"),
         Why::MaskVar(x, m) => format!("maskVar:{x}:{m}"),
@@ -1386,6 +1463,20 @@ impl<'a> Finder<'a> {
             }
             for (j, ((&word, &arg), &out)) in p.words.iter().zip(&spec.init).zip(&body.next).enumerate() {
                 if word != Some(out) { continue; }
+                // Keep both ends of a variable shift across the back edge.
+                // Only carry candidates whose entry and preservation check.
+                if let Some(x) = word.filter(|&x| self.word_bounds && body.graph.nodes.iter()
+                    .any(|op| matches!(*op, FNode::ShrBy(s, _) if s == x))) {
+                    let v = Side::one(Qty::Node(x));
+                    guess(Bound::Le(Side::num(1), v.clone()));
+                    for k in [1, 3, 7, 15, 31, 59] {
+                        let bound = Bound::Le(v.clone(), Side::num(k));
+                        if owed(ctx, &bound).is_some() {
+                            guess(bound);
+                            break;
+                        }
+                    }
+                }
                 if let (Some(x), Some(&k)) = (word, self.maxima.get(&(b, j))) {
                     guess(Bound::Le(Side::one(Qty::Node(x)), Side::num(k)));
                     continue;
@@ -2053,6 +2144,21 @@ mod tests {
         });
         assert!(got.free[1].contains(&6));
         assert!(got.lines.iter().any(|l| l.contains("shlUp:5")));
+    }
+
+    #[test]
+    fn aligned_butterfly_charges_each_stride_once() {
+        // j < 128, s <= 7. At (127, 7) the fourth lane is exactly 511.
+        for (len, shift, free) in [("200", "7", true), ("1ff", "7", false), ("200", "8", false)] {
+            let p = parse(&format!(
+                "B\nWV 0\nWV 1\nWV 2\nAV 0\nU 1\nshlby 1 4\nwsub 0 2\nshrby 1 6\nshlby 1 7\n\
+                 U 3\nwmul 9 8\nwadd 6 10\nwadd 11 5\nwadd 12 5\nwadd 13 5\naget 3 14\nAN 3\nN 0 1\n\
+                 U 80\nU {shift}\nU {len}\nU 0\nanew 2 3\nXL 0 0 w 0 0 1 | 4\nO 5\n"
+            ));
+            let got = optimized(&p);
+            assert_eq!(inside(&got, 1) == 0, free);
+            assert_eq!(got.bounds.iter().any(|line| line.contains("alignedStepUp:")), free);
+        }
     }
 
     #[test]
