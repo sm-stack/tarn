@@ -114,40 +114,54 @@ def endpoints (s : Array Nat) (plane : Nat) : View Nat := do
   let hi := plus plane (mul (plus u v) s[168]!)
   return weq (plus lo (mul (E4.read cd 33430) (minus hi lo))) s[9+plane]!
 
--- The 14 length-prefixed vectors and chip count occupy exactly 91
--- blocks of 25 LE32 words. Only boundaries require re-packing.
+-- Hash consecutive 100-byte blocks wholly inside a single chip vector.
+def chipBlocks (seed start count : Nat) : View Nat := do
+  let cd ← context
+  let mut h := seed
+  for i in [0:(count &&& 63)] do
+    let p := start+100*i
+    h ← View.keccakPacked [(h,0,32),(cd p,0,32),(cd (p+32),0,32),(cd (p+64),0,32),(cd (p+96),0,4)]
+  return h
+
+-- Both streams contain seven chips, each with two LE32 length prefixes.
+-- Only the twelve blocks containing a header need to join byte ranges.
 def observeChips (initial jagged : Nat) : View Nat := do
   let cd ← context
-  let first : Array Nat := #[35670,chipStart,37078,36310,37734,37718,38054,37926,43350,38118,44150,44134,44390,44310]
-  let second : Array Nat := #[46298,46938,47570,48210,49418,49610,50066,50130,50698,51482,57154,57314,57770,57898]
-  let sizes : Array Nat := #[40,12,40,48,12,1,4,8,49,327,10,1,8,5]
+  let v0 := choose jagged 46298 35670
+  let v1 := choose jagged 46938 35478
+  let v2 := choose jagged 47570 37078
+  let v3 := choose jagged 48210 36310
+  let v4 := choose jagged 49418 37734
+  let v5 := choose jagged 49610 37718
+  let v6 := choose jagged 50066 38054
+  let v7 := choose jagged 50130 37926
+  let v8 := choose jagged 50698 43350
+  let v9 := choose jagged 51482 38118
+  let v10 := choose jagged 57154 44150
+  let v11 := choose jagged 57314 44134
+  let v12 := choose jagged 57770 44390
+  let v13 := choose jagged 57898 44310
   let mut h := initial
-  let mut block := Array.replicate 4 (0 : Nat)
-  block := block.set! 0 0x07000000
-  let mut atWord := 1
-  for i in [0:(← fixedCount 14)] do
-    let n := sizes[i]!
-    let src := choose jagged second[i]! first[i]!
-    let header := ((n &&& 255) <<< 24) + ((n >>> 8) <<< 16)
-    let words := 1+4*n
-    let head := choose (wlt words (25-atWord)) words (25-atWord)
-    let full := wdiv (words-head) 25
-    let tail := words-head-25*full
-    for side in [0:(← fixedCount 2)] do
-      let off := side*(words-tail)
-      let len := choose side tail head
-      for j in [0:(len &&& 31)] do
-        let w := choose (wiszero (off+j)) header ((← View.loadWord (src+4*(off+j)-4)) >>> 224)
-        let k := atWord >>> 3
-        block := block.set! k ((block[k]! <<< 32) ||| w)
-        atWord := atWord+1
-      let complete := weq atWord 25
-      let digest := Adder.keccakOf cd [(h,0,32),(block[0]!,0,32),(block[1]!,0,32),(block[2]!,0,32),(block[3]!,28,4)]
-      h := choose complete digest h
-      atWord := choose complete 0 atWord
-      for j in [0:((full*(1-side)) &&& 63)] do
-        let pos := src+4*head-4+100*j
-        h ← View.keccakPacked [(h,0,32),((← View.loadWord pos),0,32),((← View.loadWord (pos+32)),0,32),((← View.loadWord (pos+64)),0,32),((← View.loadWord (pos+96)),0,4)]
+  h ← View.keccakPacked [(h,0,32), (0x07000000 <<< 224,0,4), (0x28000000 <<< 224,0,4), (cd v0,0,32), (cd (v0+32),0,32), (cd (v0+64),0,28)]
+  h ← chipBlocks h (v0+92) 5
+  h ← View.keccakPacked [(h,0,32), (cd (v0+592),0,32), (cd (v0+624),0,16), (0x0c000000 <<< 224,0,4), (cd v1,0,32), (cd (v1+32),0,16)]
+  h ← chipBlocks h (v1+48) 1
+  h ← View.keccakPacked [(h,0,32), (cd (v1+148),0,32), (cd (v1+180),0,12), (0x28000000 <<< 224,0,4), (cd v2,0,32), (cd (v2+32),0,20)]
+  h ← chipBlocks h (v2+52) 5
+  h ← View.keccakPacked [(h,0,32), (cd (v2+552),0,32), (cd (v2+584),0,32), (cd (v2+616),0,24), (0x30000000 <<< 224,0,4), (cd v3,0,8)]
+  h ← chipBlocks h (v3+8) 7
+  h ← View.keccakPacked [(h,0,32), (cd (v3+708),0,32), (cd (v3+740),0,28), (0x0c000000 <<< 224,0,4), (cd v4,0,32), (cd (v4+32),0,4)]
+  h ← chipBlocks h (v4+36) 1
+  h ← View.keccakPacked [(h,0,32), (cd (v4+136),0,32), (cd (v4+168),0,24), (0x01000000 <<< 224,0,4), (cd v5,0,16), (0x04000000 <<< 224,0,4), (cd v6,0,20)]
+  h ← View.keccakPacked [(h,0,32), (cd (v6+20),0,32), (cd (v6+52),0,12), (0x08000000 <<< 224,0,4), (cd v7,0,32), (cd (v7+32),0,20)]
+  h ← View.keccakPacked [(h,0,32), (cd (v7+52),0,32), (cd (v7+84),0,32), (cd (v7+116),0,12), (0x31000000 <<< 224,0,4), (cd v8,0,20)]
+  h ← chipBlocks h (v8+20) 7
+  h ← View.keccakPacked [(h,0,32), (cd (v8+720),0,32), (cd (v8+752),0,32), (0x47010000 <<< 224,0,4), (cd v9,0,32)]
+  h ← chipBlocks h (v9+32) 52
+  h ← View.keccakPacked [(h,0,32), (0x0a000000 <<< 224,0,4), (cd v10,0,32), (cd (v10+32),0,32), (cd (v10+64),0,32)]
+  h ← View.keccakPacked [(h,0,32), (cd (v10+96),0,32), (cd (v10+128),0,32), (0x01000000 <<< 224,0,4), (cd v11,0,16), (0x08000000 <<< 224,0,4), (cd v12,0,12)]
+  h ← chipBlocks h (v12+12) 1
+  h ← View.keccakPacked [(h,0,32), (cd (v12+112),0,16), (0x05000000 <<< 224,0,4), (cd v13,0,32), (cd (v13+32),0,32), (cd (v13+64),0,16)]
   return h
 
 def combine (x y : Nat) : View Nat := do
@@ -158,8 +172,12 @@ def combine (x y : Nat) : View Nat := do
   for i in [0:(← fixedCount 7)] do
     let n := sizes[i]!
     let mut acc := 0
-    for j in [0:(n &&& 511)] do
-      acc := mul x (plus acc (E4.read cd (start+16*(n-1-j))))
+    for j in [0:((n >>> 1) &&& 255)] do
+      let (a,b) := reversePair (cd (start+16*(n-2)-32*j))
+      acc := mul x (plus acc b)
+      acc := mul x (plus acc a)
+    for _ in [0:(n &&& 1)] do
+      acc := mul x (plus acc (E4.read cd start))
     value := plus (mul value y) acc
     start := start+16*n
   return weq value (E4.read cd combinedClaim)

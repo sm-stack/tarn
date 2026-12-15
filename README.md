@@ -48,7 +48,7 @@ transaction base charge and calldata. Bytes count deployed Adder runtimes.
 | [leanSPHINCS](benchmarks/lean-sphincs/README.md) · key0_0 | 71,160 | 22,675 | 13.0% below official Solidity at 81,822. All 696/696 outcomes matched. |
 | [ML-DSA-44](benchmarks/mldsa/README.md) · seed | 1,140,923 | 19,400 | 160,231,596 gas over 100 KATs vs Fireblocks at 172,581,722. Lower on every call. |
 | [Lighter BLS12-381 PLONK](benchmarks/zklighter/README.md) · two batches, both keys | 355,673 | 10,604 | Lighter used 357,074 gas and 8,073 bytes. Adder saves 0.39% gas. |
-| [Ziren STARK](benchmarks/ziren/README.md) · raw CompactShrink | 12,249,773 | 47,409 | 10,319,768 deploy gas for 2 contracts vs OPSuccinct at 144,547,894 for 49 (14.0×). |
+| [Ziren STARK](benchmarks/ziren/README.md) · raw CompactShrink | 9,994,005 | 46,872 | 5.54% below OPSuccinct. Deployment costs 10,248,344 gas for 3 contracts vs 144,547,894 for 49. |
 
 ### What changes the comparison
 
@@ -65,10 +65,11 @@ to precompiles. Two fewer Modexp calls save 4,564 gas while EVM logic
 costs 3,163 more. Both real proofs pass with the Ethereum mainnet key
 and fail with the GitHub key, matching each Solidity build.
 
-**Deployment versus execution.** OPSuccinct deploys much more code but
-executes the same raw Ziren proof in 10,580,055 gas. Adder spends
-1,669,718 more per call (+15.78%). The compressed transport has a
-separate decoder and different costs.
+**Ziren CompactShrink.** Adder saves 586,050 gas on the raw proof and
+493,474 gas on [Mode 3](docs/reports/ziren-wave5b.md#osaka-comparison)
+compared with OPSuccinct. Mode 3 uses 10,297,136 gas including a separate
+Solidity decoder outside the Lean theorem. The raw bundle uses Main and
+two automatically selected satellites.
 
 See the [comparison and reproduction guide](benchmarks/README.md) for
 the baselines, input provenance, audit hashes and per-project commands.

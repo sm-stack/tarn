@@ -33,9 +33,11 @@ def product (x y : Nat) :=
   -- folded low and high coefficients are below 2^66 and 2^65.
   -- Subtracting ac and bd leaves nonnegative coefficients in both lanes.
   let cross := mulmod (a+b) (c+d) modulus - ac - bd
-  let z0 := wmod ((ac &&& wide) + 3 * (bd >>> 128)) prime
+  -- Multiplication by B rotates the two lanes, folding the high one by 3.
+  let even := ac + mulmod bd (1 <<< 128) modulus
+  let z0 := wmod (even &&& wide) prime
   let z1 := wmod (cross &&& wide) prime
-  let z2 := wmod ((ac >>> 128) + (bd &&& wide)) prime
+  let z2 := wmod (even >>> 128) prime
   let z3 := wmod (cross >>> 128) prime
   z0 + (z1 <<< 32) + (z2 <<< 64) + (z3 <<< 96)
 
@@ -47,6 +49,14 @@ def reverse128 (x : Nat) :=
   let b := swap a 0x0000ffff0000ffff0000ffff0000ffff 16
   let c := swap b 0x00000000ffffffff00000000ffffffff 32
   swap c 0xffffffffffffffff 64
+
+-- Reverse two adjacent extension values with one network of byte swaps.
+def reversePair (x : Nat) :=
+  let a := swap x 0x00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff 8
+  let b := swap a 0x0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff 16
+  let c := swap b 0x00000000ffffffff00000000ffffffff00000000ffffffff00000000ffffffff 32
+  let d := swap c 0x0000000000000000ffffffffffffffff0000000000000000ffffffffffffffff 64
+  (d >>> 128, d &&& wide)
 
 def read (cd : Call) (atByte : Nat) := reverse128 (cd atByte >>> 128)
 end E4

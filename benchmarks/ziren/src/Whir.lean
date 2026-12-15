@@ -63,7 +63,9 @@ def initialRow (pos x lam : Nat) : View Nat := do
   let cd ← context
   let mut value := 0
   for j in [0:(← fixedCount 7)] do
-    let pair := E4.read cd (pos+8*(6-j))
+    let word := cd (pos+8*(6-j)) >>> 192
+    let bytes := swap word 0x00ff00ff00ff00ff 8
+    let pair := swap (swap bytes 0x0000ffff0000ffff 16) 0xffffffff 32
     let a := pair &&& 0xffffffff
     let b := (pair >>> 32) &&& 0xffffffff
     value := plus (mul value lam) (plus a (mul x (minus b a)))
@@ -183,20 +185,84 @@ def query (input : Array Nat) (r h n dst lam : Nat) : View (Array Nat) := do
 -- Independent arithmetic entry points keep this array pass self-contained.
 def monoMul (x y : Nat) := E4.product x y
 def monoPlus (x y : Nat) := E4.reduce (x+y)
+def monoMinus (x y : Nat) := E4.reduce (bias+x-y)
 
-def mono (s : Array Nat) (dst q k : Nat) : View Nat := do
+-- Pair consecutive factors (1-a+a*x)(1-b+b*x²). Each coefficient
+-- is canonical. Four products of base-field elements fit a 64-bit lane.
+-- All rounds use suffixes of the same seven pairs, starting at slot 2.
+def pairWeights (input : Array Nat) : View (Array Nat) := do
+  let mut s := Array.replicate 28 (0 : Nat)
+  for i in [0:(localCount 7 input.size)] do
+    let a := input[2+2*i]!
+    let b := input[3+2*i]!
+    let ab := monoMul a b
+    let u := monoMinus a ab
+    let v := monoMinus b ab
+    let pos := 4*i
+    s := s.set! pos (Lanes.spread (monoMinus (monoMinus 1 a) v))
+    s := s.set! (pos+1) (Lanes.spread u)
+    s := s.set! (pos+2) (Lanes.spread v)
+    s := s.set! (pos+3) (Lanes.spread ab)
+  return s
+
+def mono (s weights : Array Nat) (dst q k : Nat) : View Nat := do
   let mut total := 0
   for j in [0:(q &&& 63)] do
     let mut x := s[dst+j]!
     let mut factor := s[dst+q+2+j]!
-    for i in [0:(k &&& 15)] do
-      let r := s[16-k+i]!
-      let shifted := Lanes.spread r * (x + (prime-1))
+    -- Keep one continuation for the shared pair loop and Horner pass.
+    for _ in [0:(k &&& 1)] do
+      let shifted := Lanes.spread s[1]! * (x + (prime-1))
       factor := monoMul factor (Lanes.compact (shifted + 1))
       x := mulmod x x prime
+    for i in [0:((k >>> 1) &&& 7)] do
+      let pos := 28-4*(k >>> 1)+4*i
+      let x2 := mulmod x x prime
+      let x3 := mulmod x2 x prime
+      let weight := weights[pos]! + x*weights[pos+1]! + x2*weights[pos+2]! + x3*weights[pos+3]!
+      factor := monoMul factor (Lanes.compact weight)
+      x := mulmod x2 x2 prime
     let value ← horner s x
     total := monoPlus total (monoMul factor value)
   return total
+
+def affine (s coeffs : Array Nat) (pos scale k : Nat) : View Nat := do
+  let mut factor := scale
+  for i in [0:(k &&& 31)] do
+    let x := s[pos+i]!
+    let y := s[16-k+i]!
+    factor := monoMul factor (monoPlus (monoMinus 1 y) (monoMul x (monoMinus (monoPlus y y) 1)))
+  let mut v := Array.replicate 16 (0 : Nat)
+  let first := s[pos+k]!
+  for j in [0:(localCount 16 s.size)] do
+    let a := coeffs[2*j]!
+    v := v.set! j (monoPlus a (monoMul first (monoMinus coeffs[1+2*j]! a)))
+  for i in [0:(localCount 4 s.size)] do
+    let t := s[pos+k+1+i]!
+    for j in [0:((8 >>> i) &&& 15)] do
+      let a := v[2*j]!
+      v := v.set! j (monoPlus a (monoMul t (monoMinus v[2*j+1]! a)))
+  return monoMul factor v[0]!
+
+def aggregate (s : Array Nat) : View Nat := do
+  -- All nine affine folds use the same compact coefficients.
+  let mut coeffs := Array.replicate 32 (0 : Nat)
+  for i in [0:(localCount 32 s.size)] do
+    coeffs := coeffs.set! i (Lanes.compact s[522+i]!)
+  let initial ← affine s coeffs 16 1 16
+  let mut total := initial
+  let queries : Array Nat := #[45,29,21,17]
+  let ks : Array Nat := #[15,12,8,4]
+  let mut dst := 210
+  for r in [0:(localCount 4 s.size)] do
+    let q := queries[r]!
+    let k := ks[r]!
+    let a ← affine s coeffs (40+42*r) s[dst+q]! k
+    let b ← affine s coeffs (61+42*r) s[dst+q+1]! k
+    let c := s[456+r]!
+    total := monoPlus total (monoPlus (monoPlus a b) c)
+    dst := dst+2*q+2
+  return weq total s[521]!
 
 -- All 126 Horner evaluations use just the query state. Check the last
 -- 14 folds and reuse the expired matrices for the four monomial sums.
@@ -207,15 +273,17 @@ def finishQueries (input : Array Nat) : View (Array Nat) := do
     let pair := s[442+j]!
     let expected ← horner s (pair &&& 0xffffffff)
     valid := valid &&& weq (pair >>> 32) expected
-  let c0 ← mono s 210 45 15
-  let c1 ← mono s 302 29 12
-  let c2 ← mono s 362 21 8
-  let c3 ← mono s 406 17 4
+  let weights ← pairWeights s
+  let c0 ← mono s weights 210 45 15
+  let c1 ← mono s weights 302 29 12
+  let c2 ← mono s weights 362 21 8
+  let c3 ← mono s weights 406 17 4
   s := s.set! 456 c0
   s := s.set! 457 c1
   s := s.set! 458 c2
   s := s.set! 459 c3
-  s := s.set! 520 valid
+  let ok ← aggregate s
+  s := s.set! 520 (valid &&& ok)
   return s
 
 -- Absorb the two out-of-domain evaluations for a nonterminal round.
@@ -296,42 +364,10 @@ def rounds (input : Array Nat) (h initial lam : Nat) : View (Array Nat) := do
         coeff := weight
         s := s.set! (dst+q+k) weight
       dst := dst+2*q+2
+  s := s.set! 521 claim
   let result ← finishQueries s
   s := result
   s := s.set! 520 (valid &&& s[520]!)
-  s := s.set! 521 claim
   return s
 
-def affine (s : Array Nat) (pos scale k : Nat) : View Nat := do
-  let cd ← context
-  let mut factor := scale
-  for i in [0:(k &&& 31)] do
-    let x := s[pos+i]!
-    let y := s[16-k+i]!
-    factor := mul factor (plus (minus 1 y) (mul x (minus (plus y y) 1)))
-  let mut v := Array.replicate 32 (0 : Nat)
-  for i in [0:(← fixedCount 32)] do
-    v := v.set! i (E4.read cd (finalCoeffs+16*i))
-  for i in [0:(← fixedCount 5)] do
-    let t := s[pos+k+i]!
-    for j in [0:((16 >>> i) &&& 31)] do
-      let a := v[2*j]!
-      v := v.set! j (plus a (mul t (minus v[2*j+1]! a)))
-  return mul factor v[0]!
-
-def aggregate (s : Array Nat) : View Nat := do
-  let initial ← affine s 16 1 16
-  let mut total := initial
-  let queries : Array Nat := #[45,29,21,17]
-  let ks : Array Nat := #[15,12,8,4]
-  let mut dst := 210
-  for r in [0:(← fixedCount 4)] do
-    let q := queries[r]!
-    let k := ks[r]!
-    let a ← affine s (40+42*r) s[dst+q]! k
-    let b ← affine s (61+42*r) s[dst+q+1]! k
-    let c := s[456+r]!
-    total := plus total (plus (plus a b) c)
-    dst := dst+2*q+2
-  return weq total s[521]!
 end Whir

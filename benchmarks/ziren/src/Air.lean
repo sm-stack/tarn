@@ -119,21 +119,21 @@ def permutation (p : Array Nat) (x : Nat) : View Nat := do
   let mut firstLane := read p 53530
   let mut state := Array.replicate 15 (0 : Nat)
   for j in [0:(localCount 15 x)] do
-    state := state.set! j (read p (53546+16*j))
+    state := state.set! j (spread (read p (53546+16*j)))
   for i in [0:(localCount 20 x)] do
     let z := read p (56394+16*i)
     let mut total := spread z
     for j in [0:(localCount 15 x)] do
-      total := total + spread state[j]!
+      total := total + state[j]!
     let first := packed (total + spread z * (prime-2))
     let next := read p (choose (weq i 19) 52506 (53786+16*i))
     acc := plus (mul x acc) (minus z (cube firstLane KB.inner[i]!))
     acc := plus (mul x acc) (minus next first)
     firstLane := next
     for j in [0:(localCount 15 x)] do
-      state := state.set! j (packed (total + spread state[j]!*diag[j]!))
+      state := state.set! j (normalize (total + state[j]!*diag[j]!))
   for j in [0:(localCount 15 x)] do
-    acc := plus (mul x acc) (minus (read p (52522+16*j)) state[j]!)
+    acc := plus (mul x acc) (minus (read p (52522+16*j)) (packed state[j]!))
   return acc
 
 -- The fixed polynomial has eight blocks of sixteen nonzero coefficients

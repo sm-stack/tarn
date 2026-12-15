@@ -8,6 +8,34 @@ open Simplify
 def ctx (nodes : List Node) : Ctx :=
   ⟨Gen.ofList nodes, nodes.length, (Gen.tableOf []).1, 0, [], []⟩
 
+-- The squeeze turn extracts the top half of a digest through SHL 0.
+-- Dropping that truncation needs a word bound on the original input.
+private def squeeze (src : Node) (d : Nat := 128) := ctx [
+  .wvar 0, .wvar 1, .wvar 2, .wvar 3, .num 128, .op .eq [3,4],
+  .num 1, .op .iszero [1], src, .num 0, .op .shl [9,8], .op .shr [4,8], .num d]
+example : basic (squeeze (.keccak [0])) none 11 .shr [4,10] = true := by decide +kernel
+example : basic (squeeze (.hash [0] [(0,16)])) none 11 .shr [4,10] = true := by decide +kernel
+example : basic (squeeze (.wvar 4)) none 11 .shr [4,10] = false := by decide +kernel
+example : basic (squeeze (.keccak [0]) 127) none 11 .shr [12,10] = false := by decide +kernel
+
+-- The first array was forwarded by a loop. Its old length is still
+-- live under the second base. A different call site or a hidden region
+-- must not supply a replacement length.
+private def forwarded : CState :=
+  ⟨57, [.lit 1, .is 0, .addr 0, .addr 2, .len 1, .len 3],
+   [⟨.region 0 32, 0, .arr 2, 0⟩, ⟨.region 2 32, 0, .kept 6, 0⟩]⟩
+example : GenArr.callLengths 17 (ctx []) forwarded [([0],[1,3]), ([0],[2,4])] =
+    [(4,2)] := by decide +kernel
+example : GenArr.callLengths 17 (ctx []) forwarded [([0],[1,2])] = [] := by decide +kernel
+
+-- Returning a new header and payload preserves all caller regions.
+-- Even a parked address into the new payload invalidates this prefix.
+example : WordCopy.prefixOk 3 32 forwarded = true := by decide +kernel
+example : WordCopy.prefixOk 2 32 forwarded = false := by decide +kernel
+example : WordCopy.prefixOk 3 32
+    { forwarded with mem := Seg.word 0 (.addr 4) :: forwarded.mem } = false := by decide +kernel
+#print axioms WordCopy.afterAllocCall
+
 private def extracted (m s : Nat) := ctx [
   .word 0, .num m, .num s, .op .shr [2,0], .op .and [3,1],
   .op .not [0], .op .shr [2,5], .op .and [6,1]]

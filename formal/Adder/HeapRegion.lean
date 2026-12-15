@@ -662,6 +662,29 @@ theorem extend_ok {j lo size s m} (base : env.base 0 = lo)
   have hc : ∀ i, i < j → e.cap i = env.cap i := fun i hi => by simp only [e,extend,if_pos hi]
   exact resize e hb hc (fun _ => rfl) ok hm
 
+/-- A function returning a fresh array keeps its header and payload
+    live. Transport the entire caller state to that extended layout,
+    then use the ordinary return rule with the same logical arguments. -/
+theorem afterAllocCall {μ : Nat} [Modulus μ] {cd : Call} {bs : List Body} {L : Loops} {env : Env} {g : List Node} {cg c : Ctx}
+    (hg : CtxOk g cg) {B : Body} (hc : CtxOk B.nodes c) {f : Nat} {args aargs : List Nat}
+    (hL : let st : St := ⟨args.map (den μ cd L env g), aargs.map (aden μ cd L env g)⟩
+      L.called f st = .done ⟨B.next.map (den μ cd (loopsBelow μ cd bs f) (callEnv st) B.nodes), B.anext.map (aden μ cd (loopsBelow μ cd bs f) (callEnv st) B.nodes)⟩)
+    {before last after : CState} {m0 m : Machine}
+    (h : abackOk μ cg c f args aargs B.next B.anext before last after (Adder.Kernel.retained bs 12 f B.nodes []) = true)
+    {j lo size : Nat} (pre : prefixOk j lo before = true)
+    (base : env.base 0 = lo) (adj : ∀ i, env.base (i+1) = env.base i + 32*env.cap i)
+    (hb : AState μ cd L env g before m0)
+    (hm : AState μ cd (loopsBelow μ cd bs f) (extend (fenv env ⟨args.map (den μ cd L env g), aargs.map (aden μ cd L env g)⟩ (savedWords before m0, capture (aden μ cd L env g) env.saved)) j lo size)
+      B.nodes last m) :
+    AState μ cd L (extend env j lo size) g after m := by
+  let P := extend env j lo size
+  have d : den μ cd L P g = den μ cd L env g := funext (den_regs μ cd L P env g)
+  have a : aden μ cd L P g = aden μ cd L env g := funext (aden_regs μ cd L P env g)
+  refine abackBorrow_at_done (bs := bs) (env := P) (B := B) hg hc ?_ h
+    (extend_ok base adj pre hb) ?_
+  · rw [d,a]; exact hL
+  · rw [d,a]; exact hm
+
 /-- After a dirty reservation absorbs the dead region, the caller can
     recover its exact layout. No live pointer may refer into the tail. -/
 theorem close_local {j lo size s m} (base : env.base 0 = lo)

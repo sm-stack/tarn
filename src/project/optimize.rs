@@ -454,7 +454,9 @@ fn split_winner(trials: &[SplitCandidate], runs: u64, weight: u128) -> usize {
 // Preserve the three existing frame searches. Also compete whole-bundle
 // schedules, including one without hot-frame specialization: removing the
 // scratch cursor of a leaf can prevent a profitable cut.
-fn split_layouts(graph: &adder::graph::Parsed, p: &split::Partition) -> Vec<String> {
+const WIDE_OBJECTS: &str = "--beam 6 --moves 4 --places 32 --lanes 1 --deep-hot 1";
+
+fn split_layouts(graph: &adder::graph::Parsed, p: &split::Partition, runs: u64) -> Vec<String> {
     let units = || std::iter::once(&graph.graph).chain(graph.bodies.iter().map(|b| &b.graph));
     let counted = units().any(|g| g.loops.iter().any(|l| l.count.is_some()));
     let mut inputs = LayoutInputs::new(graph, counted);
@@ -477,6 +479,11 @@ fn split_layouts(graph: &adder::graph::Parsed, p: &split::Partition) -> Vec<Stri
     add("--simplify 0 --land 0", hot);
     add("--lanes 1", hot);
     add("--lanes 1 --deep-hot 1", hot);
+    // On long-lived bundles also compete a deeper stack. Keep the
+    // conservative trial above in case a join needs its free window.
+    if runs >= 10_000 {
+        add(WIDE_OBJECTS, hot);
+    }
     add(
         "--hot 1 --beam 4 --moves 5 --cascade 1 --lanes 1 --lazy-mod 1",
         hot,
@@ -686,7 +693,7 @@ import Adder.GenBundle
                 let placement = &seed.placement;
                 let module = &seed.module;
                 let graph = crate::read_graph(&format!("{module}.graph"));
-                let layouts = split_layouts(&graph, &seed.partition);
+                let layouts = split_layouts(&graph, &seed.partition, runs);
                 println!(
                     "  Split PGO · {} distinct layouts · hot frames {:?}",
                     layouts.len(),
@@ -1387,6 +1394,16 @@ import Adder.GenBundle
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wide_object_trial_preserves_split_and_hot_options() {
+        let flags = format!("{BOUNDED_OBJECTS} {INLINE_OBJECTS} {WIDE_OBJECTS} --hot-frame 3");
+        let args: Vec<_> = flags.split_whitespace().map(str::to_owned).collect();
+        let opt = crate::options(&args);
+        assert_eq!((opt.beam, opt.max_moves, opt.places), (6, 4, 32));
+        assert!(opt.objects && opt.bounded_joins && opt.deep_hot);
+        assert_eq!(opt.hot_frames[0], Some(3));
+    }
 
     #[test]
     fn duplicate_layouts_compare_ir_and_effective_options() {

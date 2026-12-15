@@ -14,8 +14,14 @@ contract ZeroRuns {
 
     function verify(bytes calldata packet, bytes32 output) external view returns (uint256) {
         require(packet.length >= 38 && packet[5] == 0x03);
-        bytes memory data = new bytes(206852);
+        // decodeInto writes every packet byte, including all zero runs.
+        // Reserve the length plus 206852 bytes rounded up to whole words.
+        bytes memory data;
         assembly ("memory-safe") {
+            data := mload(0x40)
+            mstore(0x40, add(data, 206912))
+            mstore(data, 206852)
+            mstore(add(data, 206858), 0) // ABI padding after the raw packet
             mstore(add(data, 32), shl(224, 0x6b406341))
             mstore(add(data, 36), 64)
             mstore(add(data, 68), output)

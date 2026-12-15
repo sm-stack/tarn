@@ -52,26 +52,26 @@ library HashDictionaryWire {
                 }
             }
             mstore8(add(dst, 5), 0) // Restore the original raw-mode header.
-            for { let i := 0 } lt(i, hashes) {} {
-                if gt(add(at, 2), end) {mstore(0, dictionaryError) revert(0, 4)}
+            // Walk the output by address. Back-references must precede
+            // the cursor. Every command advances at by at least two bytes,
+            // so the final equality also checks input truncation. Input
+            // offsets and command lengths are bounded by the ABI and BE16.
+            let limit := add(start, shl(5, hashes))
+            for { let cursor := start } lt(cursor, limit) {} {
                 let command := shr(240, calldataload(at))
                 at := add(at, 2)
-                switch and(command, 0x8000)
-                case 0 {
-                    if iszero(lt(command, i)) {mstore(0, dictionaryError) revert(0, 4)}
-                    mstore(add(start, mul(i, 32)), mload(add(start, mul(command, 32))))
-                    i := add(i, 1)
+                if lt(command, 0x8000) {
+                    let source := add(start, shl(5, command))
+                    if iszero(lt(source, cursor)) {mstore(0, dictionaryError) revert(0, 4)}
+                    mstore(cursor, mload(source))
+                    cursor := add(cursor, 32)
+                    continue
                 }
-                default {
-                    let count := and(command, 0x7fff)
-                    let size := mul(count, 32)
-                    if or(or(iszero(count), gt(count, sub(hashes, i))), gt(size, sub(end, at))) {
-                        mstore(0, dictionaryError) revert(0, 4)
-                    }
-                    calldatacopy(add(start, mul(i, 32)), at, size)
-                    at := add(at, size)
-                    i := add(i, count)
-                }
+                let size := shl(5, sub(command, 0x8000))
+                if or(iszero(size), gt(add(cursor, size), limit)) {mstore(0, dictionaryError) revert(0, 4)}
+                calldatacopy(cursor, at, size)
+                at := add(at, size)
+                cursor := add(cursor, size)
             }
             if iszero(eq(at, end)) {mstore(0, dictionaryError) revert(0, 4)}
         }

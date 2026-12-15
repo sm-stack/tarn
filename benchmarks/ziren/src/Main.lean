@@ -112,8 +112,6 @@ def checkLayers : View (Nat × Nat) := do
   let (d2,n2,c,d,ok2) ← draw d1 n1
   require! (ok1 &&& ok2) != 0
   let mut layer := Array.replicate layerWords (0 : Nat)
-  for i in [0:(← fixedCount layerWords)] do
-    layer := layer.set! i (← View.loadWord (layerStart+32*i))
   layer := layer.set! 2 (a &&& wide)
   layer := layer.set! 3 d2
   layer := layer.set! 4 n2
@@ -232,6 +230,4 @@ def verify : View (List Nat) := do
     points := points.set! (16+i) (E4.read cd (reductionPoint+16*i))
   let finalState ← Whir.rounds points wh initialClaim lambda
   require! (finalState[520]!) != 0
-  let accepted ← Whir.aggregate finalState
-  require! accepted != 0
   return [1]

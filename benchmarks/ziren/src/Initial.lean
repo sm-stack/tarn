@@ -50,7 +50,8 @@ def weights (first second : Nat) :=
 def interpolate (a b x : Nat) := plus a (mul x (minus b a))
 
 def foldPair (v x : Nat) :=
-  interpolate (reverse128 (v >>> 128)) (reverse128 (v &&& wide)) x
+  let (a,b) := reversePair v
+  interpolate a b x
 
 def block4 (cd : Call) (p : Array Nat) (pos : Nat) :=
   interpolate (foldPair (cd pos) p[2]!) (foldPair (cd (pos+32)) p[2]!) p[5]!

@@ -2641,6 +2641,23 @@ def paramTag (B : Body) (words arrays : Nat) (mem : List Seg) (q f : Nat) (t : T
       | some i => .len i
       | none => .kept q)
 
+/-- A loop can forward an array while its length stays on the stack
+    under an earlier name. Match each argument base to its live region.
+    The return address precedes the words, bases, and length slots.
+    payloadView proves each change before aenterOk checks the call. -/
+def callLengths (μ : Nat) (c : Ctx) (s : CState) (calls : List (List Nat × List Nat)) :
+    List (Nat × Nat) :=
+  match calls.head? with
+  | none => []
+  | some (args,aargs) => (List.range aargs.length).filterMap fun i => do
+    let base := 1 + args.length + i
+    let r ← baseOf s.mem (← s.tags[base]?)
+    let (_, .arr y) ← regionAt r s.mem 0 | none
+    let q := base + aargs.length
+    let .len x ← s.tags[q]? | none
+    guard (!lenIs μ c (.len x) y && calls.any (fun site => site.2[i]? == some y))
+    return (q,y)
+
 /-- The array node of a body that starts as array node `b` around it. -/
 def arrIn (B : Body) (ainit : List Nat) (b : Nat) : Option Nat :=
   (ainit.findIdx? (· == b)).bind fun i => B.nodes.findIdx? (· == .avar i)
@@ -3974,6 +3991,9 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
     let cands := (v.nodes.filterMap fun
       | .call f' args aargs _ => if f' == f then some (args, aargs) else none
       | _ => none).eraseDups
+    let targets := callLengths j.μ v.c before cands
+    let (before,nameB,hB) ← if targets.isEmpty then pure (before,nameB,hB)
+      else payloadView j v before nameB hB (targets.map fun (q,y) => (q,Tag.len y))
     let firstOf (args aargs : List Nat) : Except String CState := do
       let wn := args.length
       let an := aargs.length
@@ -4150,8 +4170,26 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
             let proof := if !layout.isEmpty then s!"(WordCopy.boundsAt {proof} rfl rfl)" else proof
             pure ({ v with bounds := v.bounds ++ outs, bname := s!"bnd{i}", hb := s!"b{i}" },
               s!"have b{i} := bounds_append {v.hb} {proof};\n  ")
+      -- A returned allocation adds a header and a payload to the heap.
+      -- Check the preserved prefix before switching to the larger layout.
+      let cursor := liveCursor before.mem
+      let grew := j.heap && liveCursor sL.mem == cursor + 2
+      let (rule,keep) ← if grew then do
+        unless WordCopy.prefixOk cursor j.lo before do
+          throw s!"live pointer beyond the caller's heap at PC {before.pc}"
+        let claim := fun d => s!"WordCopy.prefixOk {d} {j.lo} {nameB}"
+        addCheck s!"callPrefix{i}" (claim cursor)
+        addMutant "callPrefix" "drop a caller region" (fun _ => claim (cursor-1))
+          (fun _ => WordCopy.prefixOk (cursor-1) j.lo before)
+        pure (s!"WordCopy.afterAllocCall (size := (WordCopy.layoutOf {hL}).cap {cursor+1})",
+              s!" callPrefix{i} rfl (fun _ => rfl)")
+      else pure ("abackBorrow_at_done","")
+      -- Subsequent calls consume bounds in the caller's new layout.
+      let v' := if grew && !v'.bounds.isEmpty then
+          { v' with hb := s!"(WordCopy.boundsAt (env := WordCopy.layoutOf a{i}) {v'.hb} rfl rfl)" }
+        else v'
       let restTerm ← follow j v' facts e rest after nameR s!"a{i}"
-      pure s!"have a{i} := {j.stepProof s!"abackBorrow_at_done (bs := lowBodies) (B := lowB{f}) {v.ok} {inner.ok} {called} back{i} {hB} {hL}"};\n  {backT}{restTerm}"
+      pure s!"have a{i} := {j.stepProof s!"{rule} (bs := lowBodies) (B := lowB{f}) {v.ok} {inner.ok} {called} back{i}{keep} {hB} {hL}"};\n  {backT}{restTerm}"
     let fnTerm ← match j.remotes.find? (·.number == f) with
       | none => follow j innerF [] { ret := some ret, refuse := some reject } fn.plan first nameF s!"e{i}"
       | some link => do

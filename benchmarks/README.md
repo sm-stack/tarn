@@ -13,7 +13,7 @@ deployment and the external adapters below to separate review.
 | [leanSPHINCS](lean-sphincs/README.md) · key0_0 | 71,160 | 22,675 B | 13.0% below official Solidity at 81,822. Matched 696/696 outcomes. |
 | [ML-DSA-44](mldsa/README.md) · seed | 1,140,923 | 19,400 B | 160,231,596 gas over 100 KATs vs Fireblocks at 172,581,722. Lower on 100/100 calls. |
 | [Lighter BLS12-381 PLONK](zklighter/README.md) · either batch and key | 355,673 | 10,604 B | Lighter used 357,074 gas and 8,073 B. GitHub and Ethereum mainnet keys tested separately. |
-| [Ziren STARK](ziren/README.md) · raw CompactShrink | 12,249,773 | 47,409 B across 2 contracts | 10,319,768 deploy gas vs OPSuccinct at 144,547,894 across 49 contracts (14.0×). Raw execution costs 15.78% more. |
+| [Ziren STARK](ziren/README.md) · raw CompactShrink | 9,994,005 | 46,872 B across 3 contracts | 10,248,344 deploy gas vs OPSuccinct at 144,547,894 across 49 contracts. Raw execution costs 5.54% less. |
 
 Execution excludes transaction base and calldata charges. Runtime sizes
 exclude creation code. Each benchmark uses its own call format and meter.
@@ -40,10 +40,12 @@ The optimizer can select a layout using the same inputs later measured.
   [Two fewer Modexp calls](../docs/reports/evmopt-xray-mldsa-zklighter.md#stage-c-12c-results)
   save 4,564 gas, while EVM logic costs 3,163 more. Net savings are 1,401
   gas (0.39%). Only the mainnet key accepts the two real proofs.
-- **Ziren** saves 134,228,126 gas on raw deployment. OPSuccinct executes
-  the same proof in 10,580,055 gas, saving 1,669,718 per call. The
-  [Mode 3 comparison](../docs/reports/ziren-wave5b.md#osaka-comparison)
-  includes a separate decoding wrapper outside the raw proof.
+- **Ziren** saves 134,299,550 gas on raw deployment. The same proof uses
+  9,994,005 gas raw and 10,297,136 in Mode 3, compared with 10,580,055
+  and 10,790,610 for OPSuccinct. The [Mode 3 comparison](../docs/reports/ziren-wave5b.md#osaka-comparison)
+  includes the separate Solidity decoder outside the raw proof. The
+  [runtime hashes and pins](../docs/reports/ziren-wave5b.md#deployed-code)
+  cover Main and its two satellites.
 
 ## Reproduction
 

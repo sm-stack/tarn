@@ -89,6 +89,7 @@ def bits (c : Ctx) : Nat → Nat → Option Nat
       | _, _ => none
     | some (.op .mod [_,m]) | some (.op .addmod [_,_,m]) | some (.op .mulmod [_,_,m]) =>
       (lit c m).map fun n => mask ((n-1).log2 + 1)
+    | some (.keccak ..) | some (.hash ..) => some (mask 256)
     | _ => if isWordNode c x then some (mask 256) else none
 
 def Covers (x m : Nat) := ∀ i, x.testBit i = true → m.testBit i = true
@@ -164,6 +165,8 @@ theorem bits_ok (h : Values c r v) : ∀ f x n, bits c f x = some n → Covers (
     · rename_i _ _ hx; rw [h.op hx]; exact residue (x := _) e h
     · rename_i _ _ _ hx; rw [h.op hx]; exact residue (x := _ + _) e h
     · rename_i _ _ _ hx; rw [h.op hx]; exact residue (x := _ * _) e h
+    · cases e; exact low (h.keccak (by assumption))
+    · cases e; exact low (h.hash (by assumption))
     · split at e
       · cases e; exact low (h.word (by assumption))
       · cases e

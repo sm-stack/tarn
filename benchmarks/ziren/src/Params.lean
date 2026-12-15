@@ -30,7 +30,7 @@ abbrev traceRoot : Nat := 206762
 abbrev fixedRoot : Nat := 206794
 
 -- Word counts of the arrays passed between verification stages.
-abbrev layerWords : Nat := 821
+abbrev layerWords : Nat := 12
 abbrev busWords : Nat := 272
 abbrev openingWords : Nat := 904
 abbrev queryWords : Nat := 554

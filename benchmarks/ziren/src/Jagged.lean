@@ -21,15 +21,27 @@ def makeBasis (input : Array Nat) (dst point n : Nat) : View (Array Nat) := do
       s := s.set! (dst+j+step) b
   return s
 
+-- Accumulate products before the four reductions. Each 128-bit lane
+-- sums at most 565 terms below 2^66, so no carry crosses the midpoint.
+def finishDot (ac bd both : Nat) :=
+  let cross := both-ac-bd
+  let z0 := wmod ((ac &&& wide) + 3 * (bd >>> 128)) prime
+  let z1 := wmod (cross &&& wide) prime
+  let z2 := wmod ((ac >>> 128) + (bd &&& wide)) prime
+  let z3 := wmod (cross >>> 128) prime
+  z0 + (z1 <<< 32) + (z2 <<< 64) + (z3 <<< 96)
+
 -- The two halves of the tensor use 163 and 402 openings. Skip slot 163.
 def tensor (p scratch : Array Nat) : View (Array Nat) := do
+  -- Slots 0..9 hold challenges, 10..577 hold tensor weights.
+  -- The join tables end at 1113, followed by the 51 point values.
   let mut initial := scratch
   for j in [0:(localCount 10 p.size)] do
     initial := initial.set! j (p[891+j]!)
   for j in [0:(localCount 51 p.size)] do
-    initial := initial.set! (2048+j) (p[840+j]!)
+    initial := initial.set! (1114+j) (p[840+j]!)
   let mut s := initial
-  s := s.set! 1024 1
+  s := s.set! 10 1
   for i in [0:(localCount 10 p.size)] do
     -- Traverse from the highest bit down. Only prefixes of the
     -- 567 requested weights need children. Descend in place.
@@ -37,24 +49,29 @@ def tensor (p scratch : Array Nat) : View (Array Nat) := do
     for j in [0:(count &&& 511)] do
       let x := s[9-i]!
       let idx := count-1-j
-      let a := s[1024+idx]!
+      let a := s[10+idx]!
       let b := Fold.mul x a
-      s := s.set! (1024+2*idx) (Fold.minus a b)
-      s := s.set! (1025+2*idx) b
-  for i in [0:(localCount 567 p.size)] do
-    let dst := (tensorSlots[i / 25]! >>> (10*(i % 25))) &&& 1023
-    s := s.set! dst (s[1024+i]!)
+      s := s.set! (10+2*idx) (Fold.minus a b)
+      s := s.set! (11+2*idx) b
   let starts : Array Nat := #[46298,47570,49418,50066,50698,57154,57770,
     46938,48210,49610,50130,51482,57314,57898]
   let sizes : Array Nat := #[40,40,12,4,49,10,8,12,48,1,8,327,1,5]
-  let mut total := 0
-  let mut pos := 1024
+  let mut ac := 0
+  let mut bd := 0
+  let mut both := 0
+  let mut pos := 10
   for i in [0:(localCount 14 p.size)] do
     pos := pos+weq i 7
+    let offset := (starts[i]!-openingBase) >>> 4
     for j in [0:(sizes[i]! &&& 511)] do
-      total := Fold.plus total (Fold.mul s[pos+j]! (p[((starts[i]!-openingBase) >>> 4)+j]!))
+      let (a,b) := splitPair s[pos+j]!
+      let (c,d) := splitPair p[offset+j]!
+      let modulus := 0xfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffd
+      ac := ac + mulmod a c modulus
+      bd := bd + mulmod b d modulus
+      both := both + mulmod (a+b) (c+d) modulus
     pos := pos+sizes[i]!
-  s := s.set! 9 total
+  s := s.set! 9 (finishDot ac bd both)
   return s
 
 def tables (input : Array Nat) : View (Array Nat) := do
@@ -63,8 +80,8 @@ def tables (input : Array Nat) : View (Array Nat) := do
   let mut pos := 0
   for i in [0:(localCount 4 s.size)] do
     for j in [0:(localCount 5 s.size)] do
-      s := s.set! (1040+j) (s[2049+5*i+j]!)
-      s := s.set! (1045+j) (s[2074+5*i+j]!)
+      s := s.set! (1040+j) (s[1115+5*i+j]!)
+      s := s.set! (1045+j) (s[1140+5*i+j]!)
     let a ← makeBasis s 1050 1040 5
     let b ← makeBasis a 1082 1045 5
     s := b
@@ -95,12 +112,7 @@ def bucket (s : Array Nat) (start count : Nat) : View Nat := do
     ac := ac + mulmod a c modulus
     bd := bd + mulmod b d modulus
     both := both + mulmod (a+b) (c+d) modulus
-  let cross := both-ac-bd
-  let z0 := wmod ((ac &&& wide) + 3 * (bd >>> 128)) prime
-  let z1 := wmod (cross &&& wide) prime
-  let z2 := wmod ((ac >>> 128) + (bd &&& wide)) prime
-  let z3 := wmod (cross >>> 128) prime
-  return z0 + (z1 <<< 32) + (z2 <<< 64) + (z3 <<< 96)
+  return finishDot ac bd both
 
 def walk (input : Array Nat) : View (Nat × Nat) := do
   let s ← tables input
@@ -111,15 +123,15 @@ def walk (input : Array Nat) : View (Nat × Nat) := do
     let term ← bucket s pos n
     acc := Fold.plus acc (Fold.mul term s[590+i]!)
     pos := pos+n
-  acc := Fold.mul acc (Fold.minus 1 (s[2048]!))
+  acc := Fold.mul acc (Fold.minus 1 (s[1114]!))
   for i in [0:(localCount 9 s.size)] do
-    let selectAt := choose (wlt i 5) 2069 2089
+    let selectAt := choose (wlt i 5) 1135 1155
     acc := Fold.mul acc (Fold.minus 1 (s[selectAt+i]!))
   -- tables preserves the tensor sum in slot 9.
   return (s[9]!, acc)
 
 def evaluate (p : Array Nat) : View (Array Nat) := do
-  let t ← tensor p (Array.replicate 2100 (0 : Nat))
+  let t ← tensor p (Array.replicate 1166 (0 : Nat))
   let (v,w) ← walk t
   return (p.set! 0 v).set! 1 w
 
