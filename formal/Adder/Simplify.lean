@@ -27,6 +27,7 @@ theorem lookup {c : Ctx} {i : Nat} {n : Node} (h : get c i = some n) :
 structure Values (c : Ctx) (r : Option Nat) (v : Nat → Nat) : Prop where
   num : ∀ {i k}, c.node i = some (.num k) → v i = k
   op : ∀ {i o xs}, get c i = some (.op o xs) → v i = o.eval (xs.map v)
+  branch : ∀ {i t x y}, get c i = some (.ite t x y) → v i = if v t = 0 then v y else v x
   word : ∀ {i}, isWordNode c i = true → v i < W
   hash : ∀ {i xs cuts}, get c i = some (.hash xs cuts) → v i < W
   keccak : ∀ {i xs}, get c i = some (.keccak xs) → v i < W
@@ -72,10 +73,11 @@ def bits (c : Ctx) : Nat → Nat → Option Nat
     match get c x with
     | some (.num k) => some k
     | some (.op .and [a,b]) =>
-      match lit c b with
-      | some m => some m
-      | none => lit c a
-    | some (.op .or [a,b]) =>
+      match bits c f a, bits c f b with
+      | some m, some n => some (m &&& n)
+      | some m, none | none, some m => some m
+      | none, none => lit c b <|> lit c a
+    | some (.op .or [a,b]) | some (.op .xor [a,b]) | some (.ite _ a b) =>
       match bits c f a, bits c f b with
       | some m, some n => some (m ||| n)
       | _, _ => none
@@ -119,12 +121,17 @@ theorem bits_ok (h : Values c r v) : ∀ f x n, bits c f x = some n → Covers (
       cases e; rw [h.num (lookup hk).1]; exact fun _ a => a
     · rename_i a b hx
       rw [h.op hx]; change Covers (v a &&& v b) n
+      intro i hi
+      rw [Nat.testBit_and, Bool.and_eq_true] at hi
       split at e
-      · rename_i m hm
-        cases e; rw [← h.litEq hm]
-        intro i hi; rw [Nat.testBit_and, Bool.and_eq_true] at hi; exact hi.2
-      · rw [← h.litEq e]
-        intro i hi; rw [Nat.testBit_and, Bool.and_eq_true] at hi; exact hi.1
+      · rename_i m l hm hl
+        cases e; rw [Nat.testBit_and, Bool.and_eq_true]
+        exact ⟨bits_ok h f a m hm i hi.1, bits_ok h f b l hl i hi.2⟩
+      · cases e; exact bits_ok h f a _ (by assumption) i hi.1
+      · cases e; exact bits_ok h f b _ (by assumption) i hi.2
+      · cases hb : lit c b with
+        | some l => simp [hb] at e; subst n; rw [← h.litEq hb]; exact hi.2
+        | none => simp [hb] at e; rw [← h.litEq e]; exact hi.1
     · rename_i a b hx
       rw [h.op hx]; change Covers (v a ||| v b) n
       split at e
@@ -133,6 +140,28 @@ theorem bits_ok (h : Values c r v) : ∀ f x n, bits c f x = some n → Covers (
         intro i hi
         simp only [Nat.testBit_or, Bool.or_eq_true] at *
         exact hi.imp (bits_ok h f a m hm i) (bits_ok h f b l hl i)
+      · cases e
+    · rename_i a b hx
+      rw [h.op hx]; change Covers (v a ^^^ v b) n
+      split at e
+      · rename_i m l hm hl
+        cases e
+        intro i hi
+        rw [Nat.testBit_or, Bool.or_eq_true]
+        rw [Nat.testBit_xor] at hi
+        apply Or.imp (bits_ok h f a m hm i) (bits_ok h f b l hl i)
+        revert hi; cases (v a).testBit i <;> cases (v b).testBit i <;> decide
+      · cases e
+    · rename_i t a b hx
+      rw [h.branch hx]
+      split at e
+      · rename_i m l hm hl
+        cases e
+        intro i hi
+        rw [Nat.testBit_or, Bool.or_eq_true]
+        split at hi
+        · exact .inr (bits_ok h f b l hl i hi)
+        · exact .inl (bits_ok h f a m hm i hi)
       · cases e
     · rename_i s a hx
       split at e

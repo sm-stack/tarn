@@ -370,6 +370,9 @@ theorem values (hi : CtxOk ir t.dst) (hb : Bound r env) :
     Values t.dst r (den μ cd L' env ir) where
   num e := den_num _ _ _ _ _ (ctx_node hi e)
   op e := den_op _ _ _ _ _ (ctx_node hi (lookup e).1) (readsB_sound _ (lookup e).2)
+  branch e := by
+    have l := readsB_sound _ (lookup e).2
+    exact den_ite _ _ _ _ _ (ctx_node hi (lookup e).1) l.1 l.2.1 l.2.2
   word e := isWordNode_sound hi e
   hash e := by
     rw [den_hash _ _ _ _ _ (ctx_node hi (lookup e).1) (readsB_sound _ (lookup e).2)]

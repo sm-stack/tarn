@@ -312,7 +312,14 @@ def varNo? : Expr → Option Nat
   | _ => none
 
 /-- Whether a type is that of an array of numbers. -/
-def isArr (type : Expr) : Bool := type.isAppOfArity ``Array 1 && type.appArg!.isConstOf ``Nat
+def uintLimb (type : Expr) : Bool :=
+  type.isConstOf ``U256 || type.isAppOfArity ``Word256 1 && type.appArg!.isConstOf ``Domain.uint
+
+def limbArray (type : Expr) : Bool :=
+  type.isAppOfArity ``Array 1 && uintLimb type.appArg!
+
+def isArr (type : Expr) : Bool :=
+  type.isAppOfArity ``Array 1 && type.appArg!.isConstOf ``Nat || limbArray type
 
 /-- What a function does with an array it keeps: read as it stands. -/
 def isArrayOp (name : Name) : Bool :=
@@ -1042,6 +1049,9 @@ partial def head (env : Array Expr) (e : Expr) : ReadM Expr := do
         let dec := mkApp2 (mkConst ``Decidable.decide) (args[1]!.instantiateRev env) (args[2]!.instantiateRev env)
         let yes ← closed Bool dec
         return ← head env (if yes then args[3]! else args[4]!)
+      if name == ``Array.map && args.size == 4 && uintLimb args[0]! &&
+          args[2]!.eta.isAppOf ``Word256.val && (← get).arr then
+        return ← arrv env args[3]!
       if name == ``_root_.ite && args.size == 5 && !known (args[1]!.instantiateRev env) then
         let type ← whnf (args[0]!.instantiateRev env)
         if type.isConstOf ``Outcome then return ← choice env args
@@ -1275,7 +1285,7 @@ partial def sideOf (env : Array Expr) (e : Expr) (through : Bool := false) :
   let outer ← get
   -- A terminal arm must join with a terminal arm, even inside another join.
   let stops := if through then #[] else outer.later.toArray.map fun kept => kept.1
-  set { outer with items := #[], stops := some stops }
+  set { outer with items := #[], side := true, stops := some stops }
   let v ← head env e
   -- A side with nothing not known in it is Lean's to work out.
   let v ← if v.hasExprMVar then pure v else whnf v
@@ -1877,9 +1887,12 @@ partial def arrvHead (v : Expr) : ReadM Expr := do
     let d := (← get).depth
     modify fun s => { s with items := s.items.push (.aop o), depth := d + 1 }
     newArr d
+  let element (x : Expr) : ReadM Expr := do
+    let x ← if uintLimb (v.getArg! 0) then mkAppM ``Word256.val #[x] else pure x
+    return (← nat #[] x).1
   if v.isAppOfArity ``Array.replicate 3 then
     let n := (← nat #[] (v.getArg! 1)).1
-    let x := (← nat #[] (v.getArg! 2)).1
+    let x ← element (v.getArg! 2)
     return ← bound (mkApp2 (mkConst ``AOp.anew) n x)
   if v.isAppOfArity ``Array.set! 4 then
     let base ← arrv #[] (v.getArg! 1)
@@ -1887,7 +1900,7 @@ partial def arrvHead (v : Expr) : ReadM Expr := do
       refuse v "a literal array is read-only"
     let a ← arrNo #[] base
     let i := (← nat #[] (v.getArg! 2)).1
-    let x := (← nat #[] (v.getArg! 3)).1
+    let x ← element (v.getArg! 3)
     modify fun s => { s with live := s.live.filter fun j => some j != varNo? a }
     return ← bound (mkApp3 (mkConst ``AOp.aset) a i x)
   if known v then
@@ -2447,13 +2460,23 @@ partial def gateSide (test : Expr) (p : Expr) (endAt : Nat) (rest : Expr) (early
 def wordJoin (p : Expr) : Bool :=
   ((p.getArg! 3).listLit?).any fun (_,ks) => ks.all (·.isConstOf ``Bool.false)
 
+-- A reverting straight-line alternative stays inside the final join.
+-- Its requirements are still guarded, including inlined helper checks.
+def straightArm (p : Expr) : Bool := Id.run do
+  let mut q := p
+  while q.isAppOf ``Ap.word || q.isAppOf ``Ap.req do q := q.appArg!
+  return q.isAppOf ``Ap.ret
+
 def guardedJoin (p : Expr) : Bool := Id.run do
   unless p.isAppOfArity ``Ap.join 6 do return false
   let a := p.getArg! 1
   let b := p.getArg! 2
   if wordJoin p then
-    let fails := fun (x : Expr) => x.getUsedConstants.contains ``Ap.loop && x.getUsedConstants.contains ``Ap.req
-    return (passive a && fails b) || (passive b && fails a)
+    -- Only a requirement in a turn needs a guarded loop. A selector
+    -- check beside a non-reverting loop can stay in its original join.
+    let fails := fun (x : Expr) => (x.find? fun e =>
+      e.isAppOfArity ``Ap.loop 9 && (e.getArg! 6).getUsedConstants.contains ``Ap.req).isSome
+    return (straightArm a && fails b) || (straightArm b && fails a)
   -- Only a loop needs a zero-turn schedule. Two live arrays can
   -- now cross the join directly, even when one arm allocates and
   -- the continuation writes to the selected result.
@@ -2467,7 +2490,7 @@ def guardedJoin (p : Expr) : Bool := Id.run do
         p.appArg!.getUsedConstants.contains ``WOp.ahash))
 
 def skipLeft (p : Expr) : Bool :=
-  if wordJoin p then passive (p.getArg! 1) else (p.getArg! 1).isAppOf ``Ap.ret
+  if wordJoin p then straightArm (p.getArg! 1) else (p.getArg! 1).isAppOf ``Ap.ret
 
 def skipTest (p : Expr) : Expr :=
   if skipLeft p then p.getArg! 0 else mkApp (mkConst ``Cnd.not) (p.getArg! 0)
@@ -2858,7 +2881,7 @@ theorem hashSuffix (cd : Call) (x n y : Nat) :
     · exact wordBytes_mod x b h
     · exact wordBytes_mod y b (List.mem_of_mem_drop h)
 
-theorem arrayIf {α : Type} (p : Prop) [Decidable p] (a b : Array Nat) (k : Array Nat → α) :
+theorem arrayIf {α β : Type} (p : Prop) [Decidable p] (a b : Array β) (k : Array β → α) :
     k (if p then a else b) = (if p then k a else k b) := by
   split <;> rfl
 
@@ -2976,7 +2999,7 @@ def inlineLink (rhs primary : Expr) : MetaM Expr := do
       let val := val.consumeMData
       if val.isAppOfArity ``_root_.ite 5 && isArr (← whnf ty) then
         let k := mkLambda n .default ty body
-        let pr := mkApp6 (mkConst ``arrayIf) (← inferType e) (val.getArg! 1) (val.getArg! 2)
+        let pr := mkApp7 (mkConst ``arrayIf) (← inferType e) (← whnf ty).appArg! (val.getArg! 1) (val.getArg! 2)
           (val.getArg! 3) val.appArg! k
         let some (_,_,rhs) := (← inferType pr).eq? | return .continue
         return .visit {expr := rhs, proof? := some pr}
@@ -3019,6 +3042,10 @@ theorem encTurnIf {σ τ : Type} (enc : σ → τ) (p : Prop) [Decidable p] (a b
 partial def encodeFields (s : Expr) : MetaM (Array Expr) := do
   let t ← whnf (← inferType s)
   if t.isConstOf ``PUnit then return #[]
+  if limbArray t then
+    let val ← withLocalDeclD `x (mkConst ``U256) fun x => do
+      mkLambdaFVars #[x] (← mkAppM ``Word256.val #[x])
+    return #[← mkAppM ``Array.map #[val.eta, s]]
   if nominal t then return #[mkApp (mkAppN (mkConst (t.getAppFn.constName! ++ `val)) t.getAppArgs) s]
   if t.isConstOf ``Bool then return #[← mkAppM ``Bool.toNat #[s]]
   if t.isAppOf ``Prod then
@@ -3148,6 +3175,18 @@ private partial def linkTests (lhs src : Expr) : MetaM Expr := do
       ← mkEqRefl (src.getArg! 1),yes,no]
   mkEqRefl src
 
+theorem encYield {σ τ : Type} (enc : σ → τ) (s : σ) :
+    encTurn enc (pure (.yield s)) = .ok (.yield (enc s)) := rfl
+
+theorem encDone {σ τ : Type} (enc : σ → τ) (s : σ) :
+    encTurn enc (pure (.done s)) = .ok (.done (enc s)) := rfl
+
+private def limbRules : MetaM SimpTheorems := do
+  let mut rules : SimpTheorems := {}
+  for lemma in [``limbSet, ``limbReplicate, ``limbIf, ``limbLiteral, ``encYield, ``encDone] do
+    rules ← rules.addConst lemma
+  return rules
+
 mutual
 
 /-- Check a single turn, by cases on the Boolean fields of the source
@@ -3166,6 +3205,12 @@ partial def linkTurn (goal : MVarId) (fields : List Expr) (cont : Bool := false)
       goal.assign (← cutLink (← goal.getType) pr)
       return
     let post : Simp.Simproc := fun e => do
+      if e.isAppOfArity ``encTurn 4 && e.appArg!.isAppOfArity ``Pure.pure 4 then
+        let x := e.appArg!.appArg!
+        if x.isAppOf ``ForInStep.yield || x.isAppOf ``ForInStep.done then
+          let lemma := if x.isAppOf ``ForInStep.yield then ``encYield else ``encDone
+          let pr := mkAppN (mkConst lemma) #[e.getArg! 0,e.getArg! 1,e.getArg! 2,x.appArg!]
+          return .visit {expr := (← inferType pr).appArg!, proof? := some pr}
       if e.isAppOfArity ``encTurn 4 && e.appArg!.isAppOfArity ``Bind.bind 6 then
         let x := e.appArg!
         let pr := mkAppN (mkConst ``encTurnBind) #[x.getArg! 2,e.getArg! 0,e.getArg! 1,e.getArg! 2,x.getArg! 4,x.appArg!]
@@ -3177,7 +3222,13 @@ partial def linkTurn (goal : MVarId) (fields : List Expr) (cont : Bool := false)
           x.getArg! 1, x.getArg! 2, x.getArg! 3, x.appArg!]
         return .visit {expr := (← inferType pr).appArg!, proof? := some pr}
       return .done {expr := e}
-    let (r, _) ← Simp.main rhs (← Simp.mkContext (config := {implicitDefEqProofs := false, maxSteps := 500000})) {} { post }
+    let rules ← limbRules
+    let ctx ← Simp.mkContext (config := {implicitDefEqProofs := false, maxSteps := 500000}) (simpTheorems := #[rules])
+    let methods := Simp.mkDefaultMethodsCore #[]
+    let (r, _) ← Simp.main rhs ctx {} { methods with post := fun e => do
+      let step ← post e
+      if let .visit _ := step then return step
+      methods.post e }
     let pr ← mkEqTrans (← linkPure lhs r.expr) (← mkEqSymm (← r.getProof))
     goal.assign (← if cont then cutLink (← goal.getType) pr else pure pr)
 
@@ -3304,8 +3355,12 @@ partial def linkPure (lhs src : Expr) : MetaM Expr := do
         return ← mkEqTrans bind (← linkPure (mkApp b.appArg! res.appArg!).headBeta src)
   unless run.isAppOfArity ``loopExc 5 do return ← mkEqRefl src
   let matchArgs (n s : Expr) := do
+    let init ← if s.getUsedConstants.contains ``Array.map then do
+        let (r,_) ← Meta.simp s (← Simp.mkContext (simpTheorems := #[← limbRules]))
+        mkEqSymm (← r.getProof)
+      else mkEqRefl s
     pure <| mkAppN (mkConst ``loopParams) #[run.getArg! 1,b.getArg! 2,run.getArg! 2,b.appArg!,
-      run.getArg! 3,n,run.appArg!,s,← mkEqRefl n,← mkEqRefl s]
+      run.getArg! 3,n,run.appArg!,s,← mkEqRefl n,init]
   if src.isAppOfArity ``Bind.bind 6 && (src.getArg! 4).isAppOfArity ``loopExc 5 then
     let loop := src.getArg! 4
     let t := loop.getArg! 1
@@ -4136,7 +4191,7 @@ partial def keepsArrays (name : Name) : CoreM Bool := do
         ty := ty.bindingBody!
       -- Even a non-throwing View frame returns May. The scalar reader
       -- only accepts pure word results from kept helpers.
-      if ty.isAppOf ``May || ty.isAppOf ``Except || raises env info.value || info.type.getUsedConstants.any (fun t =>
+      if (!(raises env info.value) && (ty.isAppOf ``May || ty.isAppOf ``Except)) || info.type.getUsedConstants.any (fun t =>
           recordType env t || t == ``Option || t == ``Bool) then return (true, met)
     if (info.value.find? fun x => (rangeFor? x).any fun (m, state, lo, hi, _, step) =>
         -- Keep long literal ranges symbolic, including the proof of one turn.
@@ -4358,7 +4413,7 @@ private def explainBody (scope : String) (masks : Array (List Bool)) (p : Ap) (t
 def explainApFailure (fns : List (List Bool × Ap)) (p : Ap) : String := Id.run do
   let mut masks := #[]
   for (pk, body) in fns do
-    match (explainBody s!"frame{masks.size}" masks body false .nil pk.length).run' (0,0) with
+    match (explainBody s!"frame{masks.size}" masks body true (fitBind pk 0 .nil (List.replicate (nF pk) true)) pk.length).run' (0,0) with
     | .error msg => return msg
     | .ok (_,true) => return s!"[adder-site frame{masks.size} def 0] frame{masks.size} can revert. How to fix: inline the helper or move its requirement to the caller."
     | .ok (m,false) => masks := masks.push m
@@ -4697,7 +4752,7 @@ def discoverFrames (entry : Name) : CommandElabM Unit := do
     for c in d.value.getUsedConstants do
       callers := callers.insert c (((callers.find? c).getD #[]).push n)
   for n in all do
-    if n == entry || n.isInternal || isPrivateName n || plainFn.hasTag env n ||
+    if n == entry || (ABI.routes.getState env).any (·.1 == n) || n.isInternal || isPrivateName n || plainFn.hasTag env n ||
         inlineHelper env n || hasSmartUnfoldingDecl env n then continue
     let some (.defnInfo d) := env.find? n | continue
     if !d.levelParams.isEmpty || (← getMatcherInfo? n).isSome then continue

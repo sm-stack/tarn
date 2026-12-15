@@ -1,0 +1,23 @@
+name = "compare"
+adder_path = "../../../.."
+bounded_layout = true
+max_heartbeats = 24000000
+kernel_seconds = 120
+
+[[test]]
+name = "ordered"
+selector = "fe67ba36"
+args = [2, 3]
+returns = [2]
+
+[[test]]
+name = "equal"
+selector = "fe67ba36"
+args = [2, 2]
+revert = ""
+
+[[test]]
+name = "descending"
+selector = "fe67ba36"
+args = [3, 2]
+revert = ""

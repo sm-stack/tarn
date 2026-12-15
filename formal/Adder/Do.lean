@@ -426,7 +426,7 @@ def hi2 (o : Op) (hx hy : Option Nat) : Option Nat :=
 def E.hi (B : Trie Nat) : E → Option Nat
   | .var n => B.get n
   | .num c => some c
-  | .arg _ | .read _ | .size | .value => some (W - 1)
+  | .arg _ | .read _ | .size | .value | .hash1 _ | .hash2 _ _ | .hashOf _ _ => some (W - 1)
   | .op1 o _ => hi1 o
   | .op2 o a b => hi2 o (a.hi B) (b.hi B)
   | .op3 _ _ _ m => m.hi B
@@ -831,6 +831,8 @@ theorem hi_sound (μ : Nat) (cd : Call) (r : Nat) {B : Trie Nat} {d : Nat} {ctx 
   | read a _ =>
     intro h hh; have := Option.some.inj hh; subst this; simp only [E.den]; exact le_pred_W (Call.word_lt cd _)
   | size => intro h hh; have := Option.some.inj hh; subst this; simp only [E.den]; exact mod_W_le _
+  | hash1 _ _ | hash2 _ _ _ _ | hashOf _ _ _ =>
+    intro h hh; have := Option.some.inj hh; subst this; simp only [E.den]; exact mod_W_le _
   | value => intro h hh; have := Option.some.inj hh; subst this; simp only [E.den]; exact mod_W_le _
   | op1 o a _ => intro h hh; simp only [E.den]; exact hi1_sound o _ h hh
   | op3 o a b m _ _ ihm =>

@@ -242,7 +242,7 @@ pub(super) fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: 
     // Where each requirement is tested: after the operation that makes its
     // node, or inside the sides of the branch that chooses it.
     // A guarded precompile must join the status and return lanes.
-    let inside = variant.together && !low.ops.iter().any(|op| matches!(op, LOp::Pre(..)));
+    let inside = variant.together;
     let mut asking = Asking { low, region: &region, arms: &arms, members: &members, led: &led, order: &order, inside, array_proof: opt.array_base != 0, asks: HashMap::new() };
     asking.lay(0, low.requires.iter().enumerate().map(|(k, &(node, _, _))| (k, node)).collect())?;
     let asks = asking.asks;

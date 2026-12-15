@@ -136,6 +136,18 @@ impl<'a> Emitter<'a> {
                 self.wit.extend(wit);
                 continue;
             }
+            // PureCall traces the entire sequence, including its first
+            // SWAP. A permutation spanning the argument setup and that
+            // SWAP is equivalent on the EVM but loses the proof boundary.
+            if wit.is_some_and(|v| matches!(self.low.ops.get(v as usize), Some(LOp::Pre(..)))) {
+                saved += self.optimize_moves(start);
+                self.steps += instructions(&bytes);
+                self.code.extend(bytes);
+                self.wit.extend(wit);
+                size = None;
+                start = self.code.len();
+                continue;
+            }
             if let Some(id) = size.take() {
                 let n = super::moves::repeat_size(&mut bytes);
                 self.wit.extend(std::iter::repeat_n(id, n));
@@ -608,7 +620,7 @@ impl<'a> Emitter<'a> {
         let dead = (0..start.len()).filter(|&at| start[at] & IMM == 0 && (need[start[at] as usize] == 0 || start[..at].contains(&start[at]))).count();
         if self.arrays && (dead >= 5 || dead >= 3 && start.len() >= 12) {
             let then = |(stack, cost, mut bytes): (Vec<u32>, u32, Vec<u8>)| {
-                let (stack, more, rest) = settle_search(&stack, need, done)?;
+                let (stack, more, rest) = settle_search(&stack, need, done, 400_000)?;
                 bytes.extend(rest);
                 Some((stack, cost + more, bytes))
             };

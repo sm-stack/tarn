@@ -1,0 +1,29 @@
+name = "sizes"
+adder_path = "../../../.."
+bounded_layout = true
+max_heartbeats = 24000000
+kernel_seconds = 120
+
+[[test]]
+name = "last slot"
+selector = "edd004e5"
+args = [999]
+returns = [42]
+
+[[test]]
+name = "skip allocation"
+selector = "edd004e5"
+args = [1000]
+returns = [1000]
+
+[[test]]
+name = "inclusive bound"
+selector = "243bcfcb"
+args = [64]
+returns = [7]
+
+[[test]]
+name = "above bound"
+selector = "243bcfcb"
+args = [65]
+returns = [65]

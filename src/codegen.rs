@@ -1622,8 +1622,8 @@ thread_local! {
     static SEARCH: RefCell<search::Search> = RefCell::default();
 }
 
-/// The layouts a search for a call's arguments looks at before it gives up.
-const CALL_LAYOUTS: usize = 300_000;
+/// Maximum breadth-first arena before trying direct operand placement.
+const MOVE_LAYOUTS: usize = 100_000;
 
 /// What a deep search is asked: all of what it reads.
 type Asked = (bool, Vec<u32>, Vec<u32>, Vec<U256>, Vec<Option<usize>>, Vec<u32>, Vec<bool>, Vec<(u32, u16)>, [u64; 7]);
@@ -1756,7 +1756,10 @@ fn search_moves(nodes: &mut search::Search, start: &[u32], op: &Op, need: &[u32]
                 last = last.min(depth + opt.slack);
                 continue;
             }
-            if depth >= last {
+            // A single breadth-first layer can multiply the arena several
+            // times over. Finish checking queued layouts at the budget,
+            // but stop adding successors even after finding a first goal.
+            if depth >= last || nodes.len() >= MOVE_LAYOUTS {
                 continue;
             }
             let len = stack.len();
@@ -1797,9 +1800,7 @@ fn search_moves(nodes: &mut search::Search, start: &[u32], op: &Op, need: &[u32]
             }
         }
         frontier = next..nodes.len();
-        // A call's search goes deep: one that has looked at this many
-        // layouts and found none is of arguments out of a DUP's reach.
-        if (op.is_call() || deep) && goals.is_empty() && nodes.len() > CALL_LAYOUTS {
+        if frontier.is_empty() {
             break;
         }
     }
@@ -1808,7 +1809,7 @@ fn search_moves(nodes: &mut search::Search, start: &[u32], op: &Op, need: &[u32]
     if !deep {
         WORK.with(|work| work.set(work.get() + nodes.len() as u64));
     }
-    if (deep || opt.array_base > 0 && opt.max_moves < 4) && goals.is_empty() {
+    if (deep || nodes.len() >= MOVE_LAYOUTS || opt.array_base > 0 && opt.max_moves < 4) && goals.is_empty() {
         return swapped_up(start, op, need, opt, mem).into_iter().collect();
     }
     goals.into_iter().map(|at| nodes.result(at, &loads)).collect()
@@ -1898,15 +1899,18 @@ fn swapped_up(start: &[u32], op: &Op, need: &[u32], opt: &Options, mem: &[(u32, 
 /// cheapest, or where that search is too wide, first every copy nothing reads
 /// dropped one at a time and then the cheapest from there.
 fn settle(start: &[u32], need: &[u32], done: impl Fn(&[u32]) -> bool) -> Option<(Vec<u32>, u32, Vec<u8>)> {
-    if let Some(found) = settle_search(start, need, &done) {
+    // A wide frontier of interchangeable dead slots is expensive. Try a
+    // short joint search before clearing those slots and searching again.
+    let (stack, cost, mut bytes) = cleared(start, need);
+    let budget = if cost == 0 { 400_000 } else { 24_000 };
+    if let Some(found) = settle_search(start, need, &done, budget) {
         return Some(found);
     }
-    let (stack, cost, mut bytes) = cleared(start, need);
     // Nothing to drop: the same search again, which found nothing.
     if cost == 0 {
         return None;
     }
-    let (stack, more, rest) = settle_search(&stack, need, &done)?;
+    let (stack, more, rest) = settle_search(&stack, need, &done, 400_000)?;
     bytes.extend(rest);
     Some((stack, cost + more, bytes))
 }
@@ -1982,12 +1986,12 @@ fn cleared_toward(start: &[u32], need: &[u32], layout: &[u32]) -> (Vec<u32>, u32
     (stack, cost, bytes)
 }
 
-fn settle_search(start: &[u32], need: &[u32], done: &impl Fn(&[u32]) -> bool) -> Option<(Vec<u32>, u32, Vec<u8>)> {
+fn settle_search(start: &[u32], need: &[u32], done: &impl Fn(&[u32]) -> bool, budget: usize) -> Option<(Vec<u32>, u32, Vec<u8>)> {
     let mut nodes = search::Search::default();
     nodes.reset(start);
     let mut stack = Vec::new();
     let mut at = 0;
-    while at < nodes.len() && nodes.len() < 400_000 {
+    while at < nodes.len() && nodes.len() < budget {
         let (current, cost) = nodes.get(at).unwrap();
         if done(current) {
             return Some(nodes.result(at, &[]));

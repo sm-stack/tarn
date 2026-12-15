@@ -461,7 +461,9 @@ impl Kernel {
             let mut sites = Vec::new();
             for &(place, r, under) in &self.source.ran {
                 let p = shared.to[r as usize];
-                if under.is_none() && (low.at(p).is_none() || self.source.ran.len() > 1) {
+                // Even a live, single loop is a barrier if a later test can
+                // fail. Keep the zero-turn path in requirement order too.
+                if under.is_none() && (low.at(p).is_none() || self.source.ran.len() > 1 || place < shared.requires.len()) {
                     sites.push(place);
                     asks.push((p, Vec::new(), Vec::new()));
                 }

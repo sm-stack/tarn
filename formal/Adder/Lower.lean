@@ -130,6 +130,10 @@ private def exposeFlags (e : Expr) : CoreM Expr :=
 
 /-- Erase the type of each limb at its producer, leaving one array for the
     memory reader. No map loop or second buffer is generated. -/
+theorem limbIf (p : Prop) [Decidable p] (a b : Array U256) :
+    (if p then a else b).map Word256.val = if p then a.map Word256.val else b.map Word256.val := by
+  split <;> rfl
+
 theorem limbSet (xs : Array U256) (i : Nat) (x : U256) :
     (xs.set! i x).map Word256.val = (xs.map Word256.val).set! i x.val :=
   Array.map_setIfInBounds
@@ -295,13 +299,33 @@ private def preserveLets (rhs : Expr) : MetaM Expr :=
       (.letE n (ty.liftLooseBVars 0 1) (v.liftLooseBVars 0 1)
         (applyInside (body.liftLooseBVars 1 1) (.bvar 1)) nd) .default))
 
+private theorem sumWord (a b : Nat) : wadd a b < 2^256 := Nat.mod_lt _ (by decide)
+
+/-- Within the selected arm the guarded sum agrees with word addition. -/
+theorem guardedSum {α : Type} (n cap d : Nat) (k : Nat → α) (other : α)
+    (h : cap + d ≤ 2^256) :
+    (if n < cap then k (n + d) else other) =
+    (if n < cap then k (wadd (wmod n cap) d) else other) := by
+  split
+  · rw [wmod, if_neg (by omega), Nat.mod_eq_of_lt (by omega), wadd, Nat.mod_eq_of_lt (by omega)]
+  · rfl
+
+-- Scratch reservations can precede the branch. Bound their extent even
+-- on the unselected path, where the source never observes the buffer.
+theorem guardedLength {α : Type} (n cap : Nat) (k : Nat → α) (other : α) :
+    (if n ≤ cap then k n else other) =
+    (if n ≤ cap then k (wmod n (cap + 1)) else other) := by
+  split
+  · rw [wmod, if_neg (by omega), Nat.mod_eq_of_lt (by omega)]
+  · rfl
+
 /-- Normalize only the user definitions on paths to typed operations or
     eliminators. Leave the decoder, word operations and loops opaque. -/
 def lowerValue (rhs : Expr) (inline : NameSet) (links : Array Name := #[]) (share : Bool := false) : MetaM (Expr × Expr) := do
   let env ← getEnv
   let mut rules : SimpTheorems := {}
   for lemma in [``ABI.selectWord, ``Surface.View.runBind, ``Surface.View.runPure, ``Surface.View.runThrow,
-      ``Surface.View.runRange, ``Surface.View.runIf, ``List.cons_append, ``List.nil_append, ``limbSet, ``limbReplicate, ``limbLiteral, ``List.map_cons, ``List.map_nil, ``natFlag, ``flagAnd, ``flagOr, ``flagNot, ``flagNe, ``addrLt, ``addrLe, ``addrGt, ``addrGe,
+      ``Surface.View.runRange, ``Surface.View.runIf, ``List.cons_append, ``List.nil_append, ``limbIf, ``limbSet, ``limbReplicate, ``limbLiteral, ``List.map_cons, ``List.map_nil, ``natFlag, ``flagAnd, ``flagOr, ``flagNot, ``flagNe, ``addrLt, ``addrLe, ``addrGt, ``addrGe,
       ``Word256.flag, ``Word256.valIf, ``boolEq, ``boolLt, ``boolIf, ``addrFlag, ``fpFlag,
       ``Word256.leVal, ``Word256.geVal, ``Word256.gtVal, ``Word256.eqVal, ``bindIf, ``raiseBind, ``pure_bind, ``bind_assoc] do
     rules ← rules.addConst lemma
@@ -312,6 +336,15 @@ def lowerValue (rhs : Expr) (inline : NameSet) (links : Array Name := #[]) (shar
   let methods := Simp.mkDefaultMethodsCore #[]
   let pre : Simp.Simproc := fun e => do
     if let some n := e.getAppFn.constName? then
+      -- Distribute the consumer before erasing typed limbs. The size
+      -- and payload then refer to the very same producer in each arm.
+      if (`Adder.Surface).isPrefixOf n && e.isApp then
+        for x in e.getAppArgs do
+          if x.isAppOfArity ``_root_.ite 5 && (x.getArg! 0).isAppOf ``Array then
+            let k ← withLocalDeclD `xs (x.getArg! 0) fun a =>
+              mkLambdaFVars #[a] (e.replace fun y => if y == x then some a else none)
+            let pr ← mkAppM ``caseChoice #[x.getArg! 1,x.getArg! 3,x.appArg!,k]
+            return .visit {expr := (← inferType pr).appArg!, proof? := some pr}
       if e.isAppOfArity ``Inhabited.default 2 && (e.getArg! 0).isConstOf ``Nat then
         if ← withTransparency .all (isDefEq e (mkNatLit 0)) then
           return .done {expr := mkNatLit 0}
@@ -382,7 +415,7 @@ def lowerValue (rhs : Expr) (inline : NameSet) (links : Array Name := #[]) (shar
       throwError "packed hash expects a fixed buffer of up to 64 words: {xs}"
     -- The comparison can carry a reducible type alias or an elaborated
     -- decision instance that the discrimination tree does not match.
-    if !links.isEmpty && e.isAppOfArity ``_root_.ite 5 && (e.getArg! 0).isConstOf ``Nat then
+    if e.isAppOfArity ``_root_.ite 5 && (e.getArg! 0).isConstOf ``Nat then
       let p := (e.getArg! 1).consumeMData
       let op := p.getAppFn.constName?.getD .anonymous
       if [``Eq, ``Ne, ``LT.lt, ``GT.gt, ``LE.le, ``GE.ge].contains op && (p.getArg! 0).isConstOf ``Nat then
@@ -440,7 +473,42 @@ def lowerValue (rhs : Expr) (inline : NameSet) (links : Array Name := #[]) (shar
     post e
   let rhs ← if share then exposeFlags rhs else pure rhs
   let (r, _) ← Simp.main rhs ctx {} { inner with post := outer }
-  return (r.expr, ← mkEqSymm (← r.getProof))
+  let guardPost : Simp.Simproc := fun e => do
+    if e.isAppOfArity ``_root_.ite 5 then
+      let p := (e.getArg! 1).consumeMData
+      let strict := p.isAppOfArity ``LT.lt 4
+      if (strict || p.isAppOfArity ``LE.le 4) && (p.getArg! 0).isConstOf ``Nat then
+        let n := p.getArg! 2
+        let arm := e.getArg! 3
+        if let some cap := p.appArg!.nat? then
+          let matchesLength := fun (x : Expr) =>
+            if strict then x.isAppOfArity ``HAdd.hAdd 6 && (x.getArg! 4) == n &&
+              x.appArg!.nat?.any (· + cap ≤ 2^32)
+            else x == n && cap < 2^32
+          if let some alloc := arm.find? fun x => x.isAppOfArity ``Array.replicate 3 &&
+              matchesLength (x.getArg! 1) then
+            let size := alloc.getArg! 1
+            -- A generated bound proof can refer to the enclosing definition
+            -- by name. Rebuild it from the operands before abstracting a length.
+            let arm := arm.replace fun x => do
+              _root_.guard (x.isAppOfArity ``Word256.mk 3)
+              let v := x.getArg! 1
+              _root_.guard (v.isAppOfArity ``wadd 2)
+              return mkApp x.appFn! (mkApp2 (mkConst ``sumWord) (v.getArg! 0) v.appArg!)
+            let k ← withLocalDeclD `len (mkConst ``Nat) fun len =>
+              mkLambdaFVars #[len] (arm.replace fun x => do
+                _root_.guard (x.isAppOfArity ``Array.replicate 3 && x.getArg! 1 == size)
+                return mkApp2 x.appFn!.appFn! len x.appArg!)
+            let pr ← if strict then do
+                let partialProof := mkAppN (mkConst ``guardedSum) #[e.getArg! 0,n,p.appArg!,size.appArg!,k,e.appArg!]
+                pure <| mkApp partialProof (← mkDecideProof (← whnf (← inferType partialProof)).bindingDomain!)
+              else pure (mkAppN (mkConst ``guardedLength) #[e.getArg! 0,n,p.appArg!,k,e.appArg!])
+            return .visit {expr := (← inferType pr).appArg!, proof? := some pr}
+    return .done {expr := e}
+  let proof ← mkEqSymm (← r.getProof)
+  unless r.expr.getUsedConstants.contains ``Array.replicate do return (r.expr,proof)
+  let (g,_) ← Simp.main r.expr (← Simp.mkContext (config := {zeta := false, implicitDefEqProofs := false})) {} {post := guardPost}
+  return (g.expr, ← mkEqTrans (← mkEqSymm (← g.getProof)) proof)
 
 def needsLower (env : Environment) (n : Name) : Bool :=
   [``Adder.U256, ``Adder.Bytes32, ``Adder.Word256, ``Adder.Address, ``Adder.Fp,

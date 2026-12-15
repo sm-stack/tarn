@@ -1,0 +1,11 @@
+name = "digest"
+adder_path = "../../../.."
+bounded_layout = true
+max_heartbeats = 24000000
+kernel_seconds = 120
+
+[[test]]
+name = "hash overwritten words"
+selector = "2d17d96c"
+args = [1, 7]
+returns = ["0xab0c7300962c5bc50c9dc1f9e4bd2f48d7e70eba7b72c9445944d492d4a1fdba"]

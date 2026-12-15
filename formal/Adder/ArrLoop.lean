@@ -997,6 +997,49 @@ theorem maskedSize_ok {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : C
   · rw [isNum_sound hc e]; exact Nat.and_le_left
   · rw [isNum_sound hc e]; exact Nat.and_le_right
 
+theorem sumBound {cd : Call} {L : Loops} {env : Env} {g : List Node} {n x y k d : Nat}
+    (hn : nodeAt g n = some (.op .add [x,y])) (hb : allBelowB n [x,y] = true)
+    (hx : den μ cd L env g x ≤ k) (hy : den μ cd L env g y ≤ d) :
+    den μ cd L env g n ≤ k + d := by
+  rw [den_op μ cd L env g hn (allBelowB_sound _ hb)]
+  exact Nat.le_trans (Nat.mod_le _ _) (Nat.add_le_add hx hy)
+
+theorem quotientBound {cd : Call} {L : Loops} {env : Env} {g : List Node} {n x y k d : Nat}
+    (hn : nodeAt g n = some (.op .div [x,y])) (hb : allBelowB n [x,y] = true)
+    (hy : nodeAt g y = some (.num d)) (hx : den μ cd L env g x ≤ k) :
+    den μ cd L env g n ≤ k / d := by
+  rw [den_op μ cd L env g hn (allBelowB_sound _ hb)]
+  simp only [List.map, Op.eval, den_num μ cd L env g hy]
+  split
+  · exact Nat.zero_le _
+  · exact Nat.div_le_div_right hx
+
+theorem remainderBound {cd : Call} {L : Loops} {env : Env} {g : List Node} {n x y d : Nat}
+    (hn : nodeAt g n = some (.op .mod [x,y])) (hb : allBelowB n [x,y] = true)
+    (hy : nodeAt g y = some (.num d)) : den μ cd L env g n ≤ d - 1 := by
+  rw [den_op μ cd L env g hn (allBelowB_sound _ hb)]
+  simp only [List.map, Op.eval, den_num μ cd L env g hy]
+  split
+  · exact Nat.zero_le _
+  · rename_i h
+    have := Nat.mod_lt (den μ cd L env g x) (Nat.pos_of_ne_zero h)
+    omega
+
+theorem differenceBound {cd : Call} {L : Loops} {env : Env} {g : List Node} {n x y k t : Nat}
+    (hn : nodeAt g n = some (.op .sub [x,y])) (hb : allBelowB n [x,y] = true)
+    (ht : nodeAt g t = some (.op .lt [x,y])) (htb : allBelowB t [x,y] = true)
+    (h : Chosen (den μ cd L env g t) false) (hx : den μ cd L env g x ≤ k) :
+    den μ cd L env g n ≤ k := by
+  change den μ cd L env g t = 0 at h
+  rw [den_op μ cd L env g ht (allBelowB_sound _ htb)] at h
+  rw [den_op μ cd L env g hn (allBelowB_sound _ hb)]
+  simp only [List.map, Op.eval] at h ⊢
+  split at h
+  · contradiction
+  · rw [show den μ cd L env g x + W - den μ cd L env g y =
+        den μ cd L env g x - den μ cd L env g y + W by omega, Nat.add_mod_right]
+    exact Nat.le_trans (Nat.mod_le _ _) (Nat.le_trans (Nat.sub_le _ _) hx)
+
 def scaledOk (c : Ctx) (n x y d : Nat) : Bool :=
   decide (c.node n = some (.op .mul [x,y]) ∧ x < n ∧ y < n) && isNum c y d
 
@@ -1784,6 +1827,18 @@ theorem laid_regs (lo : Nat) (caps : Nat → Nat) : laid lo caps = withRegs (lai
 
 /-- A node required that is `n < C` holds `n` below `2^32`, where `C` is
     no more: what a new region asks of its length. -/
+theorem lt_cap {cd : Call} {L : Loops} {env : Env} {g : List Node} {x n c C : Nat}
+    (hx : nodeAt g x = some (.op .lt [n, c])) (hb : allBelowB x [n, c] = true) (hc : nodeAt g c = some (.num C))
+    (h : Chosen (den μ cd L env g x) true) : den μ cd L env g n ≤ C - 1 := by
+  have e := den_op μ cd L env g hx (allBelowB_sound _ hb)
+  simp only [List.map, Op.eval] at e
+  rw [den_num μ cd L env g hc] at e
+  have h' : den μ cd L env g x ≠ 0 := h
+  by_cases hlt : den μ cd L env g n < C
+  · omega
+  · rw [e, if_neg hlt] at h'
+    exact absurd rfl h'
+
 theorem lt_bound {cd : Call} {L : Loops} {env : Env} {g : List Node} {x n c C : Nat}
     (hx : nodeAt g x = some (.op .lt [n, c])) (hb : allBelowB x [n, c] = true) (hc : nodeAt g c = some (.num C))
     (hC : C ≤ 2 ^ 32) (h : Chosen (den μ cd L env g x) true) : den μ cd L env g n < 2 ^ 32 := by
@@ -1797,6 +1852,18 @@ theorem lt_bound {cd : Call} {L : Loops} {env : Env} {g : List Node} {x n c C : 
     exact absurd rfl h'
 
 /-- The false arm of C < n certifies the inclusive allocation guard n <= C. -/
+theorem le_cap {cd : Call} {L : Loops} {env : Env} {g : List Node} {x n c C : Nat}
+    (hx : nodeAt g x = some (.op .lt [c, n])) (hb : allBelowB x [c, n] = true) (hc : nodeAt g c = some (.num C))
+    (h : Chosen (den μ cd L env g x) false) : den μ cd L env g n ≤ C := by
+  have e := den_op μ cd L env g hx (allBelowB_sound _ hb)
+  simp only [List.map, Op.eval] at e
+  rw [den_num μ cd L env g hc] at e
+  have h' : den μ cd L env g x = 0 := h
+  by_cases hlt : C < den μ cd L env g n
+  · rw [e, if_pos hlt] at h'
+    contradiction
+  · omega
+
 theorem le_bound {cd : Call} {L : Loops} {env : Env} {g : List Node} {x n c C : Nat}
     (hx : nodeAt g x = some (.op .lt [c, n])) (hb : allBelowB x [c, n] = true) (hc : nodeAt g c = some (.num C))
     (hC : C < 2 ^ 32) (h : Chosen (den μ cd L env g x) false) : den μ cd L env g n < 2 ^ 32 := by

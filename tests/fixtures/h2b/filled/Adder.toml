@@ -1,0 +1,11 @@
+name = "filled"
+adder_path = "../../../.."
+bounded_layout = true
+max_heartbeats = 24000000
+kernel_seconds = 120
+
+[[test]]
+name = "fill and update"
+selector = "0581f59d"
+args = [4]
+returns = [32]

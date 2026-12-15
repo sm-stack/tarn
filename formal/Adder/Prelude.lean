@@ -610,6 +610,16 @@ def lowerInputs (entry : Name) : CommandElabM Bool := do
         if tuples.contains n || replicated.contains n || (routes.any (·.1 == n) && x.getUsedConstants.contains ``ABI.tabulate) then
           if let .defnInfo d ← getConstInfo n then return .done (d.value.beta x.getAppArgs)
       return .continue)
+    -- Expose reads performed by local helpers on immutable ABI arrays.
+    let e ← Core.transform e (pre := fun x => do
+      if let .letE _ _ val body _ := x then
+        if val.getUsedConstants.contains ``ABI.tabulate then return .visit (body.instantiate1 val)
+      if let .const n _ := x.getAppFn then
+        if (env.getModuleIdxFor? n).isNone && x.isApp && x.getUsedConstants.contains ``ABI.tabulate then
+          if let some (.defnInfo d) := env.find? n then
+            if d.type.getUsedConstants.contains ``Array && !hasSmartUnfoldingDecl env n then
+              return .visit (d.value.beta x.getAppArgs)
+      return .continue)
     -- Reduce projections also in implicit decision instances. Their
     -- arguments must match the condition visible to the reader.
     let env ← getEnv

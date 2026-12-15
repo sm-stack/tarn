@@ -1,0 +1,17 @@
+name = "inputs"
+adder_path = "../../../.."
+bounded_layout = true
+max_heartbeats = 24000000
+kernel_seconds = 120
+
+[[test]]
+name = "first of two"
+selector = "5297a3b0"
+args = [32, 2, 13, 42]
+returns = [13]
+
+[[test]]
+name = "empty"
+selector = "5297a3b0"
+args = [32, 0]
+returns = [0]

@@ -1,0 +1,11 @@
+name = "nested"
+adder_path = "../../../.."
+bounded_layout = true
+max_heartbeats = 24000000
+kernel_seconds = 120
+
+[[test]]
+name = "two frames"
+selector = "53fe38e2"
+args = [13, 5]
+returns = [455]

@@ -241,6 +241,27 @@ pub(crate) fn reuse_prefixes(g: &mut FGraph, roots: &[u32], map: &mut [u32]) {
     }
 }
 
+// Keep a store with its dependent reads on the continuing side of a
+// break. The layout must establish this guard before the physical write.
+fn read_back(g: &FGraph, readers: &[Vec<usize>], body: Option<&Body>, id: usize) -> Option<Test> {
+    let FNode::ASet(base, ..) = g.nodes[id] else { return None };
+    let body = body?;
+    if body.stop.is_none() || body.anext.contains(&(id as u32)) { return None; }
+    let mut guard = None;
+    let mut read = false;
+    for &by in &readers[id] {
+        match g.nodes[by] {
+            FNode::AGet(..) => read = true,
+            FNode::AIte(c, x, y) if guard.is_none() && (x == base || y == base) => {
+                let (test, flip) = crate::bounds::base(g, c);
+                guard = Some((test, (y == base) != flip));
+            }
+            _ => return None,
+        }
+    }
+    guard.filter(|_| read)
+}
+
 fn conditional_store(g: &FGraph, readers: &[Vec<usize>], body: Option<&Body>, id: usize) -> bool {
     let left = |id: usize| body.is_some_and(|body| body.anext.contains(&(id as u32)));
     match g.nodes[id] {
@@ -252,7 +273,9 @@ fn conditional_store(g: &FGraph, readers: &[Vec<usize>], body: Option<&Body>, id
 /// A conditional in-place store and a copy-on-write snapshot already
 /// have a destination. Other choices need a fresh header and payload.
 fn materializes(g: &FGraph, readers: &[Vec<usize>], body: Option<&Body>, c: u32, x: u32, y: u32) -> bool {
-    x != y && !matches!(g.nodes[x as usize], FNode::ASet(a, ..) if a == y && conditional_store(g, readers, body, x as usize))
+    x != y && read_back(g, readers, body, x as usize).is_none()
+        && read_back(g, readers, body, y as usize).is_none()
+        && !matches!(g.nodes[x as usize], FNode::ASet(a, ..) if a == y && conditional_store(g, readers, body, x as usize))
         && !matches!(g.nodes[y as usize], FNode::ASet(a, ..) if a == x && conditional_store(g, readers, body, y as usize))
         && !(g.nodes[c as usize] == FNode::Num(U256::ONE)
             && matches!(g.nodes[y as usize], FNode::ANew(n, _) if g.nodes[n as usize] == FNode::ALen(x)))
@@ -1291,7 +1314,18 @@ pub(crate) fn flatten_with(graph: &FGraph, bodies: &[Body], requires: &[Requirem
                         r < id && matches!(g.nodes[r], FNode::Pre(..))) {
                         u.to[a as usize] = u.word(FNode::After(original, u.to[read]));
                     }
-                    let put = if by_choice.contains(&(id as u32)) {
+                    let put = if let Some(test) = read_back(g, &readers, body, id) {
+                        u.gone[a as usize] = true;
+                        let fresh = u.flat.nodes.len();
+                        let put = if found.free[unit].contains(&(id as u32)) {
+                            let address = u.address(a, i, true);
+                            u.made(FNode::MStore(address, u.to[v as usize], original), Why::Put(id as u32, v))
+                        } else {
+                            u.store(a, i, v, None, id as u32)
+                        };
+                        u.hold(put, put as usize >= fresh, &[test]);
+                        put
+                    } else if by_choice.contains(&(id as u32)) {
                         // Stored by its choice, on the side that sets it.
                         u.to[a as usize]
                     } else if chosen(id) {
@@ -1336,6 +1370,8 @@ pub(crate) fn flatten_with(graph: &FGraph, bodies: &[Body], requires: &[Requirem
                         u.root[id] = u.root[y as usize];
                         let bytes = u.sized(x);
                         u.made(FNode::MemCopy(u.to[x as usize], bytes, u.to[y as usize]), Why::Copy(id as u32))
+                    } else if read_back(g, &readers, body, x as usize).is_some() || read_back(g, &readers, body, y as usize).is_some() {
+                        u.choice(cuts, c, u.to[x as usize], u.to[y as usize])
                     } else if let Some((set, tests)) = found.stores[unit].get(&(id as u32)) {
                         // The store its side alone makes, with no test:
                         // of a turn that goes on, made past its stop, or
@@ -1443,8 +1479,16 @@ pub(crate) fn flatten_with(graph: &FGraph, bodies: &[Body], requires: &[Requirem
                         return Err("dynamic precompile scratch before a future allocation".into());
                     }
                     let base = if let Some(before) = last {
-                        let held = now[&before];
-                        u.live(held, "precompile scratch")?;
+                        // A fixed region keeps its capacity across an in-place
+                        // loop. Taking the end from its returned descriptor
+                        // makes an unrelated selector execute the loop.
+                        let held = if u.fixed.contains_key(&before) {
+                            before
+                        } else {
+                            let current = now[&before];
+                            u.live(current, "precompile scratch")?;
+                            current
+                        };
                         let size = u.sized(held);
                         u.made(FNode::WAdd(u.to[held as usize], size), Why::Plain)
                     } else if heap {

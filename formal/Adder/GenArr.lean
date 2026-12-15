@@ -1782,12 +1782,57 @@ def heapOpening (j : Job) (v : View) (s : CState) (finish : Nat) (seed : Option 
 
 /-- Search for an inclusive bound and the proof that establishes it.
     Delay emitting declarations until the entire chain fits. -/
-def derivedSize (prior : List (CState × String × String)) (j : Job) (s : CState) (name h : String) (caps : List Nat) :
+def derivedSize (facts : Facts) (prior : List (CState × String × String)) (j : Job) (s : CState) (name h : String) (caps : List Nat) :
     Nat → Nat → Option (Nat × GenM String)
   | 0, _ => none
   | fuel+1, n => do
     let c := j.top.c
+    for (t,nz,f) in facts do
+      let some (.op .lt [x,y]) := c.node t | continue
+      let (a,b) := if nz then (x,y) else (y,x)
+      let some (.num k) := c.node b | continue
+      if a == n && x < t && y < t then
+        return (if nz then k-1 else k, do
+          let i ← fresh
+          addClaim s!"guard{i}" s!"nodeAt lowNodes {t} = some (.op .lt [{x},{y}])"
+          addClaim s!"capLit{i}" s!"nodeAt lowNodes {b} = some (.num {k})"
+          let lemma := if nz then "lt_cap" else "le_cap"
+          return s!"({lemma} guard{i} (by decide) capLit{i} {f})")
     match c.node n with
+    | some (.op .add [x,y]) =>
+      guard (x < n && y < n)
+      let (k,hx) ← derivedSize facts prior j s name h caps fuel x
+      let (d,hy) ← derivedSize facts prior j s name h caps fuel y
+      return (k+d, do
+        let i ← fresh
+        addClaim s!"sum{i}" s!"nodeAt lowNodes {n} = some (.op .add [{x},{y}])"
+        return s!"(sumBound sum{i} (by decide) {← hx} {← hy})")
+    | some (.op .sub [x,y]) =>
+      guard (x < n && y < n)
+      let (t,_,f) ← facts.find? fun (t,nz,_) => !nz && x < t && y < t && c.node t == some (.op .lt [x,y])
+      let (k,hx) ← derivedSize facts prior j s name h caps fuel x
+      return (k, do
+        let i ← fresh
+        addClaim s!"sub{i}" s!"nodeAt lowNodes {n} = some (.op .sub [{x},{y}])"
+        addClaim s!"underflow{i}" s!"nodeAt lowNodes {t} = some (.op .lt [{x},{y}])"
+        return s!"(differenceBound sub{i} (by decide) underflow{i} (by decide) {f} {← hx})")
+    | some (.op .div [x,y]) =>
+      guard (x < n && y < n)
+      let some (.num d) := c.node y | none
+      let (k,hx) ← derivedSize facts prior j s name h caps fuel x
+      return (k/d, do
+        let i ← fresh
+        addClaim s!"quot{i}" s!"nodeAt lowNodes {n} = some (.op .div [{x},{y}])"
+        addClaim s!"divisor{i}" s!"nodeAt lowNodes {y} = some (.num {d})"
+        return s!"(quotientBound quot{i} (by decide) divisor{i} {← hx})")
+    | some (.op .mod [x,y]) =>
+      guard (x < n && y < n)
+      let some (.num d) := c.node y | none
+      return (d-1, do
+        let i ← fresh
+        addClaim s!"rem{i}" s!"nodeAt lowNodes {n} = some (.op .mod [{x},{y}])"
+        addClaim s!"divisor{i}" s!"nodeAt lowNodes {y} = some (.num {d})"
+        return s!"(remainderBound (μ := μ) (cd := cd) (L := sem cd) (env := env cd) rem{i} (by decide) divisor{i})")
     | some (.num k) =>
       guard (k < 2^32)
       return (k,pure s!"(by rw [den_num μ cd (sem cd) (env cd) lowNodes (r := {n}) (c := {k}) (by decide +kernel)]; decide : den μ cd (sem cd) (env cd) lowNodes {n} ≤ {k})")
@@ -1803,7 +1848,7 @@ def derivedSize (prior : List (CState × String × String)) (j : Job) (s : CStat
               guard (r % 2 == 1)
               let p ← lengths[r/2]?
               guard (p < n)
-              derivedSize prior j s name h caps fuel p
+              derivedSize facts prior j s name h caps fuel p
             return ((tighter.map Prod.fst).getD (2^32-1), do
               let i ← fresh
               let claim := fun y => s!"(decide (ctx.node {n} = some (.alen {y}) ∧ {y} < {n}) && holdsLen ctx {sn}.mem {r} {y})"
@@ -1847,7 +1892,7 @@ def derivedSize (prior : List (CState × String × String)) (j : Job) (s : CStat
     | some (.op .shl [y,x]) =>
       let some (.num d) := c.node y | none
       guard (shiftedOk c n x y d)
-      let (k,proof) ← derivedSize prior j s name h caps fuel x
+      let (k,proof) ← derivedSize facts prior j s name h caps fuel x
       return (k*2^d,do
         let hp ← proof
         let i ← fresh
@@ -1859,7 +1904,7 @@ def derivedSize (prior : List (CState × String × String)) (j : Job) (s : CStat
     | some (.op .mul [x,y]) =>
       let some (.num d) := c.node y | none
       guard (scaledOk c n x y d)
-      let (k,proof) ← derivedSize prior j s name h caps fuel x
+      let (k,proof) ← derivedSize facts prior j s name h caps fuel x
       return (k*d,do
         let hp ← proof
         let i ← fresh
@@ -1871,7 +1916,7 @@ def derivedSize (prior : List (CState × String × String)) (j : Job) (s : CStat
     | some (.ite t z u) =>
       let some (.op .lt [x,y]) := c.node t | none
       guard (rangeSizeOk c n x y t z u)
-      let (k,proof) ← derivedSize prior j s name h caps fuel x
+      let (k,proof) ← derivedSize facts prior j s name h caps fuel x
       return (k,do
         let hp ← proof
         let i ← fresh
@@ -1887,7 +1932,7 @@ def derivedSize (prior : List (CState × String × String)) (j : Job) (s : CStat
       let some (.ite t inc x) := nodeAt B.nodes o | none
       let some (.op .add [_,y]) := nodeAt B.nodes inc | none
       guard (countedSizeOk c n b count q z init ainit && tallyOk B q o t inc x y)
-      let (k,proof) ← derivedSize prior j s name h caps fuel count
+      let (k,proof) ← derivedSize facts prior j s name h caps fuel count
       return (k,do
         let hp ← proof
         let i ← fresh
@@ -2064,13 +2109,15 @@ def heapSmall (j : Job) (v : View) (facts : Facts) (s : CState) (name h : String
         (fun _ => claim n) (fun _ => WordCopy.extentPow v.c n n)
       return s!"(WordCopy.extentPow_ok {v.ok} shiftBound{i} {f})"
     if let some (.op .lt [a,b]) := v.c.node x then
-      if let some (.num k) := v.c.node b then
-        if nz && n == a && k ≤ 2^32 && n < x && b < x then
+      let (target,lit) := if nz then (a,b) else (b,a)
+      if let some (.num k) := v.c.node lit then
+        if n == target && (if nz then k ≤ 2^32 else k < 2^32) && a < x && b < x then
           let i ← fresh
           let nodes := v.body.elim "lowNodes" fun b => s!"lowBody{b}"
-          addClaim s!"limit{i}" s!"nodeAt {nodes} {x} = some (.op .lt [{n}, {b}])"
-          addClaim s!"bound{i}" s!"nodeAt {nodes} {b} = some (.num {hex k})"
-          return s!"(lt_bound limit{i} (by decide) bound{i} (by decide) {f})"
+          addClaim s!"limit{i}" s!"nodeAt {nodes} {x} = some (.op .lt [{a}, {b}])"
+          addClaim s!"bound{i}" s!"nodeAt {nodes} {lit} = some (.num {hex k})"
+          let lemma := if nz then "lt_bound" else "le_bound"
+          return s!"({lemma} limit{i} (by decide) bound{i} (by decide) {f})"
   if Simplify.fits v.c n 0 (2^32-1) then
     let i ← fresh
     addCheck s!"extent{i}" s!"Simplify.fits {v.name} {n} 0 (2^32-1)"
@@ -2078,7 +2125,7 @@ def heapSmall (j : Job) (v : View) (facts : Facts) (s : CState) (name h : String
       (fun _ => s!"Simplify.fits {v.name} {n} 0 0") (fun _ => Simplify.fits v.c n 0 0)
     return s!"(WordCopy.fits32 {v.ok} extent{i})"
   if v.body.isNone then
-    if let some (k,pr) := derivedSize v.prior j s name h [] (n+1) n then
+    if let some (k,pr) := derivedSize facts v.prior j s name h [] (n+1) n then
       if k < 2^32 then return s!"(Nat.lt_of_le_of_lt {← pr} (by decide +kernel))"
   throw s!"missing heap size proof for node {n} unit {v.id} at {s.pc} with {v.prior.length} previous frames"
 
@@ -2786,7 +2833,7 @@ def news (j : Job) (facts : Facts) (before : Option (CState × String × String)
       let (atSize,sn,sh) ← match j.top.c.node n with
         | some (.loop ..) => if s.tags.contains (.is n) then before else none
         | _ => some (s,name,h)
-      let (k,proof) ← derivedSize [] j atSize sn sh (anews.take made |>.map Prod.snd) (n+1) n
+      let (k,proof) ← derivedSize facts [] j atSize sn sh (anews.take made |>.map Prod.snd) (n+1) n
       guard (k < 2^32)
       return do
         let hp ← proof
@@ -3035,6 +3082,17 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
     -- A conditional check may test only the selected operand. Recover
     -- the actual source requirement including the surrounding tests.
     let bad ← learn v facts cond false s!"f{i}"
+    -- Earlier siblings with a literal passing arm need no bytecode test.
+    -- Recover those requirements from the path before proving this failure.
+    let priorFacts := facts
+    let mut facts := facts
+    for q in j.k.requires do
+      let .nonzero x _ _ := q | continue
+      if facts.any (fun (r,nz,_) => r == x && nz) then continue
+      unless knowsOk v.c priorFacts.pairs (v.nodes.length+1) x true do break
+      let d ← fresh
+      addCheck s!"earlier{d}" s!"knowsOk {v.name} {priorFacts.text} {v.nodes.length+1} {x} true"
+      facts := facts ++ [(x,true,s!"(knows_sound {v.ok} earlier{d} {priorFacts.proof})")]
     let mut rejection := refused j v facts cond data s!"f{i}" false operands
     if !rejection.isOk then
       for q in j.k.requires do
@@ -3241,6 +3299,11 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
               if aunder v.c KT fuel o == aunder v.c KT fuel a && aunder v.c KE fuel o == aunder v.c KE fuel b then some o else none
             | _ => none
         | none => none
+      -- A branch-local allocation has no descriptor on the other edge.
+      -- Forget it only when both memory views still prove full coverage.
+      let mem := mem.filter fun w => match w.place with
+        | .region r _ => (regionAt r endE.mem 0).isSome
+        | _ => true
       let joined : CState := ⟨endT.pc, nameSlots tags, mem⟩
       unless areadOk j.μ v.c KT fuel endT joined && areadOk j.μ v.c KE fuel endE joined do
         throw s!"the sides of the branch on node {cond} do not meet: {state endT} and {state endE}, read as {state joined}"
@@ -4405,8 +4468,10 @@ def jobOf (src : Kernel.Compiled) (codeHex factsText planText lowText : String) 
     return off).eraseDups
   return (⟨k.modulus, k, src, maps, keeps, fuel, code, table, stop, parseWits factsText, fns, lo,
     ← parseBounds factsText, seeds, pool,
-    (List.range stop).any fun pc => table.get pc == some (.dup 1,1) &&
-      (Rom.trace ⟨.nil,0,table,stop,code,[]⟩ WordCopy.reserveCode pc).isSome, [], false, false, [], none, reloads, returnMode planText⟩, plan)
+    (List.range stop).any fun pc => match table.get pc with
+      | some (.dup 1,1) => (Rom.trace ⟨.nil,0,table,stop,code,[]⟩ WordCopy.reserveCode pc).isSome
+      | some (.dup 3,1) => (Rom.trace ⟨.nil,0,table,stop,code,[]⟩ WordCopy.seedCode pc).isSome
+      | _ => false, [], false, false, [], none, reloads, returnMode planText⟩, plan)
 
 /-- The start: word 0 of memory is 0, and the regions whose lengths are
     literals are new. -/

@@ -1,0 +1,23 @@
+name = "stopped"
+adder_path = "../../../.."
+bounded_layout = true
+max_heartbeats = 24000000
+kernel_seconds = 120
+
+[[test]]
+name = "break immediately"
+selector = "0581f59d"
+args = [0]
+returns = [0]
+
+[[test]]
+name = "stop after two stores"
+selector = "0581f59d"
+args = [2]
+returns = [18]
+
+[[test]]
+name = "no break"
+selector = "0581f59d"
+args = [5]
+returns = [48]

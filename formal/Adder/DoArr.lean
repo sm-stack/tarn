@@ -429,13 +429,13 @@ def acomp (_top : Bool) (B : Trie Nat) (ci ai : Trie Nat) (sz n : Nat) : AOp →
   | .anew m v =>
     let rm := ecomp m ci sz n
     let rv := ecomp v ci sz (n + rm.nodes.length)
-    ⟨hiBelow B m && rm.ok && rv.ok, n + rm.nodes.length + rv.nodes.length,
+    ⟨hiBelow B m && rm.ok && rv.ok && hiBelow B v, n + rm.nodes.length + rv.nodes.length,
       rm.nodes ++ (rv.nodes ++ [.anew rm.at_ rv.at_])⟩
   | .aset a i v =>
     let ri := ecomp i ci sz n
     let rv := ecomp v ci sz (n + ri.nodes.length)
     match ai.get a with
-    | some x => ⟨ri.ok && rv.ok, n + ri.nodes.length + rv.nodes.length,
+    | some x => ⟨ri.ok && rv.ok && hiBelow B v, n + ri.nodes.length + rv.nodes.length,
         ri.nodes ++ (rv.nodes ++ [.aset x ri.at_ rv.at_])⟩
     | none => ⟨false, n, []⟩
 
@@ -444,7 +444,7 @@ def WOp.hi (B : Trie Nat) : WOp → Option Nat
   | .least a b => hiMin (a.hi B) (b.hi B)
   | .nat o a b => some (natHi o a b B)
   | .alen _ | .idx _ | .dhash .. | .ahash .. | .apre .. | .bpre .. | .pre .. => some (W - 1)
-  | .aget .. => none
+  | .aget .. => some (W - 1)
 
 /-- One bit per *word*. Unknown siblings need not invalidate a length. -/
 def fitMask (B : Trie Nat) : List Val → List Bool
@@ -469,19 +469,22 @@ def captureB (B : Trie Nat) : List E → Nat → Trie Nat → Trie Nat
   | [], _, C => C
   | e :: es, d, C => captureB B es (d+1) (bput C d (e.hi B))
 
-/-- A conservative transfer independent of compilation. At joins check
-    both exits. Ignore the results of calls and nested loops, retaining
-    older bindings. Check freshness even on paths compilation may reject. -/
+/-- Propose a loop invariant. Compilation checks the proposal against
+    the actual output bounds, including nested frames and captures. -/
 def Ap.fits : Ap → List Bool → Trie Nat → Nat → List Bool → Bool
   | .ret vs, ks, B, _, m => decide (kinds vs = ks) && fitVals B vs m
   | .word d o rest, ks, B, tp, m =>
-    decide (tp ≤ d) && rest.fits ks (bput B d (match o with | .of e => e.hi B | _ => none)) (d + 1) m
+    decide (tp ≤ d) && rest.fits ks (bput B d (o.hi B)) (d + 1) m
   | .arr _ _ rest, ks, B, tp, m | .req _ _ _ _ rest, ks, B, tp, m => rest.fits ks B tp m
   | .join _ a b js d rest, ks, B, tp, m =>
     let all := List.replicate js.length true
     decide (tp ≤ d) && a.fits js B tp all && b.fits js B tp all && rest.fits ks (fitBind js d B all) (d + js.length) m
   | .loop _ js _ _ _ _ _ d rest, ks, B, tp, m | .call _ _ js d rest, ks, B, tp, m =>
-    decide (tp ≤ d) && rest.fits ks B (d + js.length) m
+    decide (tp ≤ d) && rest.fits ks (fitBind js d B (List.replicate js.length true)) (d + js.length) m
+
+def coversFit : List Bool → List Bool → Bool
+  | [], _ => true
+  | b :: bs, m => (!b || m.headD false) && coversFit bs m.tail
 
 def preservesFit (ks : List Bool) (body : Ap) (m : List Bool) : Bool :=
   body.fits (false :: ks) (fitBind ks 0 .nil m) ks.length (false :: m)
@@ -675,7 +678,7 @@ def Ap.comp (fm : FnTable) :
     let f := rest.comp fm gd top cnt (withFit (fitLoop ks init body B) ks at_ B) (at_ + ks.length) (b + 1) p.1 p.2 sz (n4 + nF ks + nT ks + extra.length)
     let ask : List AReq :=
       cond fb.reqs.isEmpty [] [⟨n4, [], [], some (b, some rc.at_, ri.ws ++ rw.ws, ri.as ++ ra.as)⟩]
-    ⟨decide (tp ≤ at_) && rc.ok && ri.ok && rw.ok && ra.ok && fb.ok &&
+    ⟨decide (tp ≤ at_) && rc.ok && ri.ok && rw.ok && ra.ok && fb.ok && coversFit (fitLoop ks init body B) fb.fit.tail &&
         (ransOk bd.nodes fb.reqs && decide (fb.ws.tail.length = nF ks) && (fb.reqs.isEmpty || (top && gd.isEmpty && decide (0 < nF ks + nT ks + cws.length)))) &&
         decide (kinds init = ks) && decide (kinds body.rets = false :: ks) && (!wc || hiBelow B count) && f.ok,
       rc.nodes ++ (ri.nodes ++ (rw.nodes ++
@@ -690,7 +693,7 @@ def Ap.comp (fm : FnTable) :
     match fnAt fm g with
     | some (b, pk, rk, mask, free) =>
       let f := rest.comp fm gd top cnt (withFit mask ks at_ B) (at_ + ks.length) nb p.1 p.2 sz (n1 + nF ks + nT ks)
-      ⟨decide (tp ≤ at_) && ra.ok && decide (kinds args = pk) && decide (ks = rk) && (free || (top && gd.isEmpty)) && f.ok,
+      ⟨decide (tp ≤ at_) && ra.ok && decide (kinds args = pk) && decide (ks = rk) && (free || (top && gd.isEmpty)) && fitVals B args (List.replicate (nF pk) true) && f.ok,
         ra.nodes ++ (((List.range' 0 (nF ks)).map (fun j => Kernel.Node.call b ra.ws ra.as (.word j)) ++
           (List.range' 0 (nT ks)).map (fun j => Kernel.Node.call b ra.ws ra.as (.arr j))) ++ f.nodes),
         f.bodies, (cond free [] [⟨n1, [], [], some (b, none, ra.ws, ra.as)⟩]) ++ f.reqs, f.ws, f.as, f.fit⟩
@@ -702,7 +705,7 @@ def fnsComp : List (List Bool × Ap) → FnTable → List Kernel.Body → Bool �
   | [], fm, Bs, ok => (fm, Bs, ok)
   | (pk, body) :: l, fm, Bs, ok =>
     let p := bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) (.nil, .nil)
-    let fb := body.comp fm [] true none .nil pk.length Bs.length p.1 p.2 (nF pk) (nF pk + nT pk)
+    let fb := body.comp fm [] true none (fitBind pk 0 .nil (List.replicate (nF pk) true)) pk.length Bs.length p.1 p.2 (nF pk) (nF pk + nT pk)
     fnsComp l (fm ++ [(Bs.length + fb.bodies.length, pk, kinds body.rets, fb.fit, fb.reqs.isEmpty)])
       (Bs ++ (fb.bodies ++ [⟨prelude (nF pk) (nT pk) ++ fb.nodes, fb.ws, fb.as, fb.reqs.map AReq.req, none⟩]))
       (ok && fb.ok && ransOk (prelude (nF pk) (nT pk) ++ fb.nodes) fb.reqs)

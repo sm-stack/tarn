@@ -614,7 +614,9 @@ pub(super) fn check_shared_guards(low: &Lowered, all: &[bool], groups: &[Vec<usi
                 .flatten().map(|&id| (id, taken)).collect();
             let without = reach(low, &skip);
             for (i, op) in low.ops.iter().enumerate() {
-                if !all[i] || without[i] || op.traits().speculatable { continue; }
+                // The first scratch address is a literal PUSH. Sibling
+                // precompiles can share it without sharing either call.
+                if !all[i] || without[i] || op.traits().speculatable || matches!(op, LOp::Base(None)) { continue; }
                 let mut side = region[i];
                 loop {
                     if side == 0 { return Err(format!("operation {i} requires grouped test {test}")); }
@@ -985,7 +987,7 @@ impl Asking<'_> {
                     // GenArr needs an explicit fact for every previous
                     // requirement to prove the first failing test. A
                     // constant-true side gains that fact only at the join.
-                    if self.array_proof && (skipped_taken && x.is_some() || skipped_other && y.is_some()) {
+                    if self.array_proof && !self.low.ops.iter().any(|op| matches!(op, LOp::Pre(..))) && (skipped_taken && x.is_some() || skipped_other && y.is_some()) {
                         break;
                     }
                     skipped_taken |= x.is_none();
