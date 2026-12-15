@@ -937,6 +937,12 @@ theorem power_ok (h : Values c r v) {s p} (e : power c s p = true) :
       exact ⟨lt, by simp [h.op hp,e.1.1,h.litEq e.1.2,Op.eval,lt,Nat.mod_eq_of_lt fits]⟩
     · cases e
 
+/-- MUL and SHL both truncate the product. Even a scaled index whose
+    input is an arbitrary natural only needs a bound on the shift. -/
+theorem mul_power (x k : Nat) (lt : k < 256) :
+    Op.eval .shl [k,x] = Op.eval .mul [x,2^k] := by
+  simp [Op.eval,lt]
+
 def strength (c : Ctx) (w : Nat) (o : Op) (xs : List Nat) : Bool :=
   match o, xs, get c w with
   | .div, [x,p], some (.op .shr [s,y]) => x == y && power c s p
@@ -955,7 +961,8 @@ theorem strength_ok (h : Values c r v) {w o xs} (e : strength c w o xs = true) :
   · rename_i x p s y hw
     simp only [Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq] at e
     rcases e with ⟨rfl,hp⟩ | ⟨rfl,hp⟩ <;> obtain ⟨lt,eq⟩ := power_ok h hp <;>
-      simp [h.op hw,eq,Op.eval,lt,Nat.mul_comm]
+      rw [h.op hw, List.map_cons, List.map_cons, List.map_nil, mul_power _ _ lt] <;>
+      simp [eq,Op.eval,Nat.mul_comm]
   · cases e
 
 def step (c : Ctx) (r : Option Nat) (w : Nat) (o : Op) (xs : List Nat) :=

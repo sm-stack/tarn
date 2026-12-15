@@ -235,6 +235,39 @@ pub(super) fn early_literals(code: &mut Vec<u8>, start: usize) -> u32 {
     saved
 }
 
+// A binary op consumes two words and leaves one. SWAP2 hides the
+// original top just below that result, where a conjugated swap exchanges
+// it with depth n. Do the exchange at depth n+1 on the incoming stack.
+// Likewise, stage a store value before copying a base and adding its
+// literal displacement. Keep the ADD that produces the entry witness.
+pub(super) fn hoist_swaps(code: &mut Vec<u8>, start: usize) -> u32 {
+    let mut pc = start;
+    let before = code.len();
+    while pc < code.len() {
+        match code[pc..] {
+            [0x91, op, 0x90, n @ 0x91..=0x9e, 0x90, ..] if binary(op) => {
+                code.splice(pc..pc + 5, [n + 1, 0x91, op]);
+                pc += 3;
+            }
+            [0x81, push @ 0x5f..=0x7f, ..] => {
+                let add = pc + 2 + usize::from(push - 0x5f);
+                if let Some([0x01, 0x90, n @ 0x92..=0x9f, 0x90, 0x52]) = code.get(add..add + 5) {
+                    let swap = n - 1;
+                    code.copy_within(pc..=add, pc + 1);
+                    code[pc] = swap;
+                    code.drain(add + 2..add + 4);
+                    pc = add + 3;
+                } else {
+                    pc = add;
+                }
+            }
+            [push @ 0x60..=0x7f, ..] => pc += usize::from(push - 0x5e),
+            _ => pc += 1,
+        }
+    }
+    3 * (before - code.len()) as u32
+}
+
 // Rebuild a suffix of fresh pushes and copies followed by a permutation.
 // Symbolic slots stand for the incoming stack, equal literals share a
 // name. Try each rotation in both directions (at most 16 schedules).

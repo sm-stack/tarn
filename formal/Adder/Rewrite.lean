@@ -283,8 +283,36 @@ theorem recut_ok {c : Ctx} {r v} (h : Values c r v) (xs as_ ys bs)
       rw [bytes]
       simp only [List.append_assoc]
 
+-- Both buffers must have room, and every observed word must have
+-- matching stores. The old contents beyond the prefix are irrelevant.
+def roomFor (c : Ctx) (a k : Nat) : Bool :=
+  match get c (aroot c (a+1) a) with
+  | some (.anew n _) => match lit c n with
+    | some len => decide (k ≤ len)
+    | _ => false
+  | _ => false
+
+def overwritten (c : Ctx) : Nat → Nat → Nat → Bool
+  | 0, _, _ => true
+  | k+1, a, b =>
+    match get c a, get c b with
+    | some (.aset x i v), some (.aset y j w) =>
+      decide (i = j ∧ v = w) && isNum c i k && overwritten c k x y
+    | _, _ => false
+
+def samePrefix (c : Ctx) (a b n : Nat) : Bool :=
+  match lit c n with
+  | some bytes =>
+    let k := (bytes+31)/32
+    decide (k ≤ 64) && overwritten c k a b && roomFor c a k && roomFor c b k
+  | _ => false
+
 def matchesNode (c : Ctx) (r : Option Nat) (w : Nat) (n n' : Node) : Bool :=
   decide (n = n') || version c n n' || packed c w n || match n with
+  | .pre p status [.bytePrefix a n] lane => match n' with
+    | .pre q flag [.bytePrefix b m] out =>
+      decide (p = q ∧ status = flag ∧ n = m ∧ lane = out) && samePrefix c a b n
+    | _ => false
   | .hash xs cs => match n' with
     | .hash ys ds => recut c xs cs ys ds
     | _ => false
@@ -616,6 +644,79 @@ theorem packed_ok (hi : CtxOk ir t.dst) {w n} (h : packed t.dst w n = true) :
     exact Prod.ext (Prod.ext (hv.op hd).symm rfl) rfl
   · cases h
 
+private theorem roomFor_ok {c : Ctx} (hc : CtxOk ir c) {a k} (h : roomFor c a k = true) :
+    k ≤ (aden μ cd L env ir a).length := by
+  unfold roomFor at h
+  split at h <;> try contradiction
+  rename_i n z ha
+  split at h <;> try contradiction
+  rename_i l hl
+  have lt := readsB_sound _ (lookup ha).2
+  unfold lit at hl
+  split at hl <;> try contradiction
+  cases hl
+  rw [← aroot_len hc (a+1) a, aden_anew μ cd L env ir (ctx_node hc (lookup ha).1) lt.1 lt.2,
+    List.length_replicate, den_num μ cd L env ir (ctx_node hc (by assumption))]
+  exact of_decide_eq_true h
+
+private theorem take_set (xs : List Nat) (v k : Nat) (h : k < xs.length) :
+    (setAt xs k v).take (k+1) = xs.take k ++ [v] := by
+  induction k generalizing xs with
+  | zero => cases xs <;> simp_all [setAt]
+  | succ k ih =>
+    cases xs with
+    | nil => contradiction
+    | cons x xs => simp [setAt, ih xs (by simpa using h)]
+
+private theorem overwritten_ok {c : Ctx} (hc : CtxOk ir c) :
+    ∀ k a b, overwritten c k a b = true →
+      k ≤ (aden μ cd L env ir a).length → k ≤ (aden μ cd L env ir b).length →
+      (aden μ cd L env ir a).take k = (aden μ cd L env ir b).take k
+  | 0, _, _, _, _, _ => by simp
+  | k+1, a, b, h, la, lb => by
+    simp only [overwritten] at h
+    split at h <;> try contradiction
+    rename_i x i v y j w ha hb
+    simp only [Bool.and_eq_true,decide_eq_true_eq] at h
+    obtain ⟨⟨⟨rfl,rfl⟩,hi⟩,h⟩ := h
+    have l := readsB_sound _ (lookup ha).2
+    have r := readsB_sound _ (lookup hb).2
+    rw [aden_aset μ cd L env ir (ctx_node hc (lookup ha).1) l.1 l.2.1 l.2.2,
+        isNum_sound hc hi] at la ⊢
+    rw [aden_aset μ cd L env ir (ctx_node hc (lookup hb).1) r.1 r.2.1 r.2.2,
+        isNum_sound hc hi] at lb ⊢
+    rw [setAt_length] at la lb
+    rw [take_set _ _ _ la, take_set _ _ _ lb, overwritten_ok hc k x y h (by omega) (by omega)]
+
+private theorem byte_take (xs : List Nat) (n k : Nat) (h : n ≤ 32*k) :
+    (xs.flatMap wordBytes).take n = ((xs.take k).flatMap wordBytes).take n := by
+  by_cases e : xs.length ≤ k
+  · rw [List.take_of_length_le e]
+  have len : ∀ ys : List Nat, (ys.flatMap wordBytes).length = 32 * ys.length := by
+    intro ys
+    induction ys with
+    | nil => rfl
+    | cons x ys ih =>
+      simp only [List.flatMap_cons,List.length_append,ih,List.length_cons]
+      simp [wordBytes, Nat.mul_add, Nat.add_comm]
+  have bound : n ≤ ((xs.take k).flatMap wordBytes).length := by
+    rw [len,List.length_take,Nat.min_eq_left (by omega)]
+    exact h
+  conv => lhs; rw [← List.take_append_drop k xs, List.flatMap_append, List.take_append_of_le_length bound]
+
+private theorem samePrefix_ok (hc : CtxOk ir t.dst) (hb : Bound r env)
+    {a b n} (h : samePrefix t.dst a b n = true) :
+    ((aden μ cd L' env ir a).flatMap wordBytes).take (den μ cd L' env ir n) =
+    ((aden μ cd L' env ir b).flatMap wordBytes).take (den μ cd L' env ir n) := by
+  unfold samePrefix at h
+  split at h <;> try contradiction
+  rename_i bytes hl
+  simp only [Bool.and_eq_true] at h
+  have eq := overwritten_ok (μ := μ) (cd := cd) (L := L') (env := env) hc _ _ _
+    h.1.1.2 (roomFor_ok hc h.1.2) (roomFor_ok hc h.2)
+  have le : bytes ≤ 32*((bytes+31)/32) := by omega
+  rw [(values hc hb).litEq hl, byte_take _ _ _ le, eq, ← byte_take _ _ _ le]
+
 theorem match_ok (hi : CtxOk ir t.dst) (hb : Bound r env) {w n n'}
     (hd : get t.dst w = some n') (e : matchesNode t.dst r w n n' = true) :
     atNode μ cd L' env ir w = result μ cd L' env (eval μ cd L' env ir).1 (eval μ cd L' env ir).2 n := by
@@ -625,6 +726,14 @@ theorem match_ok (hi : CtxOk ir t.dst) (hb : Bound r env) {w n n'}
   · exact (expose hi hd).trans (version_ok hi hv)
   · exact packed_ok hi hp
   split at e
+  · rename_i p status a n lane
+    split at e <;> try contradiction
+    simp only [Bool.and_eq_true,decide_eq_true_eq] at e
+    obtain ⟨⟨rfl,rfl,rfl,rfl⟩,h⟩ := e
+    have eq := samePrefix_ok (μ := μ) (cd := cd) (L' := L') hi hb h
+    unfold aden den at eq
+    rw [expose hi hd]
+    simp only [result,evalNode,failureAt,List.flatMap_cons,List.flatMap_nil,List.append_nil,partBytes,eq]
   · rename_i xs cs
     split at e <;> try contradiction
     rename_i ys ds

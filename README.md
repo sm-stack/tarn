@@ -46,8 +46,8 @@ transaction base charge and calldata. Bytes count deployed Adder runtimes.
 | [Broadcaster](benchmarks/broadcaster/README.md) · mainnet slot 2 | 209,839 | 3,762 | Solidity used 796,502 gas (3.80×). Five expected differences in 45 vectors. |
 | [Falcon-512](benchmarks/falcon512/README.md) · KAT 16 | 831,082 | 4,678 | 100 known-answer tests and 5,000 differential cases with the ETHFALCON Keccak-CTR variant. |
 | [leanSPHINCS](benchmarks/lean-sphincs/README.md) · key0_0 | 71,160 | 22,675 | 13.0% below official Solidity at 81,822. All 696/696 outcomes matched. |
-| [ML-DSA-44](benchmarks/mldsa/README.md) · seed | 1,140,923 | 19,400 | 160,231,596 gas over 100 KATs vs Fireblocks at 172,581,722. Lower on every call. |
-| [Lighter BLS12-381 PLONK](benchmarks/zklighter/README.md) · two batches, both keys | 355,673 | 10,604 | Lighter used 357,074 gas and 8,073 bytes. Adder saves 0.39% gas. |
+| [ML-DSA-44](benchmarks/mldsa/README.md) · seed | 1,138,659 | 19,398 | 159,975,820 gas over 100 KATs vs Fireblocks at 172,581,722. Lower on every call. |
+| [Lighter BLS12-381 PLONK](benchmarks/zklighter/README.md) · two batches, both keys | 354,699 | 10,424 | Lighter used 357,074 gas and 8,073 bytes. Adder saves 0.67% gas. |
 | [Ziren STARK](benchmarks/ziren/README.md) · raw CompactShrink | 9,994,005 | 46,872 | 5.54% below OPSuccinct. Deployment costs 10,248,344 gas for 3 contracts vs 144,547,894 for 49. |
 
 ### What changes the comparison
@@ -62,7 +62,7 @@ Both systems require prepared keys.
 
 **Precompiles.** On Lighter batch 293213, about 95% of Adder gas goes
 to precompiles. Two fewer Modexp calls save 4,564 gas while EVM logic
-costs 3,163 more. Both real proofs pass with the Ethereum mainnet key
+costs 2,189 more. Both real proofs pass with the Ethereum mainnet key
 and fail with the GitHub key, matching each Solidity build.
 
 **Ziren CompactShrink.** Adder saves 586,050 gas on the raw proof and

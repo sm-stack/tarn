@@ -154,6 +154,93 @@ fn array_readers(g: &FGraph) -> Vec<Vec<usize>> {
     readers
 }
 
+/// A private store chain with a literal capacity. No earlier version
+/// escapes. All reads of the final version are lanes of the same call.
+fn scratch_input(g: &FGraph, readers: &[Vec<usize>], roots: &[u32], id: usize, a: u32)
+    -> Option<(usize, Vec<(u32, u32)>)>
+{
+    use FNode::*;
+    let Pre(p, _, kind, args, None) = g.nodes[id] else { return None };
+    let uses = &readers[a as usize];
+    if uses.first() != Some(&id) || roots.contains(&a) || !uses.iter().all(|&r|
+        matches!(g.nodes[r], Pre(q, _, k, xs, None) if q == p && k == kind && xs == args)) {
+        return None;
+    }
+    let mut base = a;
+    let mut stores = Vec::new();
+    while let ASet(b, i, v) = g.nodes[base as usize] {
+        if readers[b as usize].len() != 1 || roots.contains(&b) { return None; }
+        stores.push((i, v));
+        base = b;
+    }
+    let ANew(n, _) = g.nodes[base as usize] else { return None };
+    if stores.is_empty() || g.nodes[n as usize] != Num(U256::from(stores.len())) { return None; }
+    stores.reverse();
+    Some((base as usize, stores))
+}
+
+/// Keep the original initializer in the rewrite certificate so Lean can
+/// compare both store chains. Tidy removes it before laying out memory.
+pub(crate) fn reuse_prefixes(g: &mut FGraph, roots: &[u32], map: &mut [u32]) {
+    use crate::graph::CallInput::{BytePrefix, Memory};
+    use FNode::*;
+    // In straight-line code each input dies at its last projection.
+    if !g.loops.is_empty() || !g.nodes.iter().any(|n| matches!(n, Pre(_, _, BytePrefix, ..)))
+        || g.nodes.iter().any(|n| matches!(n, AIte(..) | AVar(_) | Ite(..))) {
+        return;
+    }
+    struct Buffer { last: usize, capacity: usize, array: u32 }
+    let readers = array_readers(g);
+    let mut out = FGraph::over(g.modulus);
+    out.tables = g.tables.clone();
+    let mut to = Vec::with_capacity(g.nodes.len());
+    let mut buffers: Vec<Buffer> = Vec::new();
+    let mut inputs = HashMap::new();
+    for (id, node) in g.nodes.iter().enumerate() {
+        let sent = |x: u32| to[x as usize];
+        let mut next = node.reading(sent);
+        if let Pre(p, lane, kind @ (BytePrefix | Memory), args, None) = *node {
+            let mut words = args.words();
+            let a = words[0];
+            if let Some((base, stores)) = scratch_input(g, &readers, roots, id, a) {
+                let size = stores.len();
+                let last = *readers[a as usize].last().unwrap();
+                let mut buf = Buffer { last, capacity: size, array: sent(a) };
+                // Only a byte prefix can read a larger allocation. The
+                // final partial word must also be completely overwritten.
+                if kind == BytePrefix && size <= 64
+                    && matches!(g.nodes[words[1] as usize], Num(bytes)
+                        if bytes <= U256::from(size * 32) && bytes > U256::from((size - 1) * 32))
+                    && stores.iter().enumerate().all(|(k, &(i, _))| g.nodes[i as usize] == Num(U256::from(k)))
+                {
+                    let best = buffers.iter().enumerate()
+                        .filter(|(_, b)| b.last < base && b.capacity >= size)
+                        .min_by_key(|(_, b)| b.capacity);
+                    if let Some((pos, _)) = best {
+                        buf = buffers.swap_remove(pos);
+                        buf.last = last;
+                        for (i, v) in stores {
+                            buf.array = out.node(ASet(buf.array, sent(i), sent(v)));
+                        }
+                        inputs.insert(a, buf.array);
+                    }
+                }
+                buffers.push(buf);
+            }
+            if let Some(&buf) = inputs.get(&a) {
+                words[0] = buf;
+                words[1] = sent(words[1]);
+                next = Pre(p, lane, kind, args.of(&words), None);
+            }
+        }
+        to.push(out.node(next));
+    }
+    if !inputs.is_empty() {
+        for x in map { *x = to[*x as usize]; }
+        *g = out;
+    }
+}
+
 fn conditional_store(g: &FGraph, readers: &[Vec<usize>], body: Option<&Body>, id: usize) -> bool {
     let left = |id: usize| body.is_some_and(|body| body.anext.contains(&(id as u32)));
     match g.nodes[id] {
@@ -562,7 +649,7 @@ pub fn tidy(g: &FGraph, roots: &[u32], below: &[Vec<bool>]) -> Option<(FGraph, V
     }
     // What a body leaves is read the same way.
     let roots: Vec<u32> = roots.iter().map(|&r| now(&mut out, &mut later, &passed, &mut changed, to[r as usize])).collect();
-    if !changed && !g.nodes.iter().any(|op| matches!(op, FNode::AIte(..))) {
+    if !changed && !g.nodes.iter().any(|op| matches!(op, FNode::AIte(..) | FNode::Pre(..))) {
         return None;
     }
     let reads = |id: u32| match out.nodes[id as usize] {
@@ -594,10 +681,9 @@ pub fn tidy(g: &FGraph, roots: &[u32], below: &[Vec<bool>]) -> Option<(FGraph, V
             }
         }
     }
-    // Projecting a choice into scalar reads can leave its original array
-    // node unreachable. Avoid changing certificates just because a *live*
-    // choice happens to share a graph with unrelated dead scalars.
-    if !changed && !out.nodes.iter().enumerate().any(|(i, n)| !live[i] && matches!(n, FNode::AIte(..))) {
+    // Projecting a choice or reusing a payload can leave the original
+    // array unreachable. Avoid changing certificates for dead scalars alone.
+    if !changed && !out.nodes.iter().enumerate().any(|(i, n)| !live[i] && matches!(n, FNode::AIte(..) | FNode::ANew(..))) {
         return None;
     }
     let mut kept = FGraph::over(g.modulus);
@@ -1197,7 +1283,14 @@ pub(crate) fn flatten_with(graph: &FGraph, bodies: &[Body], requires: &[Requirem
                 FNode::ASet(a, i, v) => {
                     u.live(a, "a store").map_err(|e| location("aset", &e))?;
                     (u.len[id], u.root[id]) = (u.len[a as usize], u.root[a as usize]);
-                    if by_choice.contains(&(id as u32)) {
+                    let original = u.to[a as usize];
+                    // A recycled base must follow the final observation of
+                    // the previous payload, even under late scheduling.
+                    if let Some(&read) = readers[a as usize].iter().rev().find(|&&r|
+                        r < id && matches!(g.nodes[r], FNode::Pre(..))) {
+                        u.to[a as usize] = u.word(FNode::After(original, u.to[read]));
+                    }
+                    let put = if by_choice.contains(&(id as u32)) {
                         // Stored by its choice, on the side that sets it.
                         u.to[a as usize]
                     } else if chosen(id) {
@@ -1221,7 +1314,9 @@ pub(crate) fn flatten_with(graph: &FGraph, bodies: &[Body], requires: &[Requirem
                     } else {
                         u.gone[a as usize] = true;
                         u.store(a, i, v, None, id as u32)
-                    }
+                    };
+                    u.to[a as usize] = original;
+                    put
                 }
                 FNode::AIte(c, x, y) => {
                     (u.len[id], u.root[id]) = (u.len[x as usize], u.root[x as usize]);
@@ -1782,6 +1877,34 @@ mod tests {
         assert_eq!(bases.len(), 2);
         assert_eq!(bases[0], bases[1]);
         assert!(matches!(g[bases[0] as usize], FNode::WAdd(..)));
+    }
+
+    #[test]
+    fn prefix_reuse_needs_complete_writes_and_a_dead_owner() {
+        // The second SHA reads only one byte of its last word. Both
+        // projections see the new version and reuse a single reservation.
+        let graph = "U 0\nU 1\nU 2\nU 21\nW 4\nW 36\nanew 2 0\naset 6 0 4\naset 7 1 5\npre 2 1 3 8 3\npre 2 2 3 8 3\nanew 2 0\naset 11 0 5\naset 12 1 4\npre 2 1 3 13 3\npre 2 2 3 13 3\nO 9 10 14 15\n";
+        for (text, count) in [
+            (graph.to_string(), 1),
+            (graph.replace("O 9", "aget 8 0\nO 16 9"), 2),
+            (graph.replace("aset 12 1", "aset 12 0"), 2),
+            (graph.replace("U 21", "U 41"), 2),
+        ] {
+            let mut p = parse(&text);
+            crate::simplify::rewrite(&mut p);
+            let (g, _, _) = tidy(&p.graph, &p.outputs, &[]).unwrap_or((p.graph, vec![], vec![]));
+            assert_eq!(g.nodes.iter().filter(|n| matches!(n, FNode::ANew(..))).count(), count);
+            let f = flatten(&g, &[], &[]).unwrap();
+            if count == 1 {
+                let inputs: Vec<_> = f.graph.nodes.iter().filter_map(|op| match op {
+                    FNode::Pre(_, _, _, xs, _) => Some(xs.words()[0]),
+                    _ => None,
+                }).collect();
+                assert_eq!(inputs[0], inputs[1]);
+                assert_eq!(inputs[2], inputs[3]);
+                assert_ne!(inputs[0], inputs[2]);
+            }
+        }
     }
 
     #[test]

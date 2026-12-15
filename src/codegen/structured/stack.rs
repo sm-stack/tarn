@@ -164,6 +164,7 @@ impl<'a> Emitter<'a> {
         // of the gas saving. Count this schedule after rewriting it.
         let gas = early_literals(&mut self.code, start);
         let saved = gas + compact_moves(&mut self.code, start, self.opt.hot || self.opt.bounded_joins);
+        let saved = saved + super::moves::hoist_swaps(&mut self.code, start);
         self.steps += instructions(&self.code[start..]);
         saved
     }

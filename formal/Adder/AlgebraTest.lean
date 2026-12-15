@@ -149,4 +149,21 @@ private def reload (extra : List Nat) : Option Nat :=
   Rom.trace c (Rom.readCode none 1 32 2) 0
 example : reload [] = some 12 := by decide +kernel
 example : reload [0x61,48,1] = none := by decide +kernel
+private def scaled (k p : Nat) := ctx [.word 0,.num k,.num p,.op .shl [1,0]]
+example : strength (scaled 255 (2^255)) 3 .mul [0,2] = true := by decide +kernel
+example : strength (scaled 3 8) 3 .mul [2,0] = true := by decide +kernel
+example : strength (scaled 3 9) 3 .mul [0,2] = false := by decide +kernel
+example : strength (scaled 256 (2^256)) 3 .mul [0,2] = false := by decide +kernel
+
+private def reuse (size index value bytes : Nat) := ctx [
+  .num 0,.num 1,.num 2,.word 0,.word 32,.anew 2 0,.aset 5 0 3,.aset 6 1 4,
+  .num size,.anew 8 0,.aset 9 1 3,.aset 10 0 3,.aset 11 index value,.num bytes]
+example : samePrefix (reuse 4 1 4 33) 7 12 13 = true := by decide +kernel
+example : samePrefix (reuse 1 1 4 33) 7 12 13 = false := by decide +kernel
+example : samePrefix (reuse 4 0 4 33) 7 12 13 = false := by decide +kernel
+example : samePrefix (reuse 4 1 3 33) 7 12 13 = false := by decide +kernel
+example : samePrefix (reuse 4 1 4 65) 7 12 13 = false := by decide +kernel
+
+example : stackAfter [0x91,3,0x90,0x95,0x90] [1,2,3,4,5,6,7,8] =
+    stackAfter [0x96,0x91,3] [1,2,3,4,5,6,7,8] := by decide +kernel
 end Adder.Kernel.AlgebraTest

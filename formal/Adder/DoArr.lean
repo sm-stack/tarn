@@ -17,6 +17,7 @@ scheduling. Its turn may ask that an inner loop ran. A new array in
 any frame needs a length below 2^256. An indexed loop needs the
 same bound on its count.
 -/
+import Lean.Elab.Do.Basic
 import Adder.Do
 import Adder.KernelProps
 
@@ -722,3 +723,26 @@ def Ap.checked (fns : List (List Bool × Ap)) (p : Ap) : Bool :=
     ransOk (p.flat fns).nodes (p.flat fns).reqs
 
 end Adder
+
+namespace Adder.Surface
+
+-- Lean expands an omitted else to an internal skip. Its ordinary do
+-- elaborator can introduce a join whose two calls the reader inlines.
+-- Finish the conditional write in a single counted loop instead. Inspect
+-- the assigned variables so helpers and multiple writes work as well as
+-- set!. Never capture a break, continue or return from the enclosing block.
+open Lean Elab Do Lean.Parser.Term.InternalSyntax in
+@[scoped doElem_elab Lean.Parser.Term.doIf]
+def joinWrite : DoElab := fun stx cont => do
+  let .nonDuplicable := cont.kind | throwUnsupportedSyntax
+  let `(doElem| if $c then $body:doSeq else skip) := stx | throwUnsupportedSyntax
+  let info ← inferControlInfoSeq body
+  if info.breaks || info.continues || info.returnsEarly then throwUnsupportedSyntax
+  let ctx ← getLCtx
+  let writesArray ← info.reassigns.toList.anyM fun a => do
+    let some decl := ctx.findFromUserName? a | return false
+    return (← instantiateMVars decl.type).isAppOf ``Array
+  unless writesArray do throwUnsupportedSyntax
+  elabDoElem (← `(doElem| for _ in [0:(if $c then 1 else 0)] do $body:doSeq)) cont
+
+end Adder.Surface

@@ -288,13 +288,16 @@ pub(super) fn immediate_offsets(low: &Lowered, places: &Places, opt: &Options, o
     // Fuse the literal with the memory instruction. Only the store's
     // value remains an input. The array rename still orders later uses.
     let mut direct = HashMap::new();
-    if opt.static_entries {
-        for (&addr, &d) in &places.entries {
-            let LOp::WAdd(_, off) = low.ops[addr as usize] else { continue };
-            let Some(address) = opt.array_base.checked_add(d) else { continue };
-            if literals.contains_key(&off) {
-                direct.insert(addr, (off, address));
-            }
+    // At offset zero, even the immediate-only schedule can replace a
+    // local base copy and PUSH0 ADD with a checked literal store. Keep
+    // the carried base available to the loop scheduler. Heap addresses
+    // have no fixed entry witness and must retain the address addition.
+    for (&addr, &d) in &places.entries {
+        let LOp::WAdd(base, off) = low.ops[addr as usize] else { continue };
+        let Some(address) = opt.array_base.checked_add(d) else { continue };
+        let Some(&bytes) = literals.get(&off) else { continue };
+        if opt.static_entries || (bytes == U256::ZERO && matches!(low.ops[base as usize], LOp::Base(_))) {
+            direct.insert(addr, (off, address));
         }
     }
     for (i, group) in ops.iter_mut().enumerate() {
@@ -303,7 +306,8 @@ pub(super) fn immediate_offsets(low: &Lowered, places: &Places, opt: &Options, o
         for op in group {
             if let LOp::MLoad(addr) | LOp::MStore(addr, ..) = low.ops[i] {
                 if let Some(&(off, address)) = direct.get(&addr) {
-                    if matches!(op.tail.as_slice(), [0x51 | 0x52]) && op.req.last() == Some(&addr) && op.wit == Some(i as u32) {
+                    if (op.tail == [0x52] || opt.static_entries && op.tail == [0x51])
+                        && op.req.last() == Some(&addr) && op.wit == Some(i as u32) {
                         op.req.pop();
                         let opcode = op.tail[0];
                         op.tail = push_bytes(U256::from(address));

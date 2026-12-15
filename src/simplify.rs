@@ -218,12 +218,13 @@ fn step(g: &mut FGraph, seen: &[U256], node: FNode, index: bool, unpack: bool, a
         },
         WMul(a, b) if is(a, 1) && small(b) => Some(b),
         WMul(a, b) if is(b, 1) && small(a) => Some(a),
-        // Keep literal products in indices for the mulUp certificate.
-        WMul(a, b) if !index && (is(a, 2) || is(b, 2)) => {
-            let x = if is(a, 2) { b } else { a };
-            let one = g.node(Num(U256::ONE));
-            Some(g.node(ShlBy(one, x)))
-        }
+        // shlUp covers scaled differences. Leave raw counters for mulDown
+        // and keep the 32-byte stride visible to the copy recognizer.
+        WMul(a, b) if [(a, b), (b, a)].into_iter().any(|(p, x)| {
+            literal(g, p).is_some_and(|n| n > U256::ONE && n.is_power_of_two()
+                && n != U256::from(32) && (!index || (algebra.reduce
+                    && n.trailing_zeros() < 60 && matches!(g.nodes[x as usize], WSub(..)))))
+        }) => word::reduce(g, node, false),
         WMul(a, b) if index && literal(g, a).is_none() && literal(g, b).is_some() => Some(g.node(WMul(b, a))),
         WMul(a, b) if !index && a > b && literal(g, a).is_none() && literal(g, b).is_none() => Some(g.node(WMul(b, a))),
         Shr(0, x) | WShl(0, x) => Some(x),
@@ -774,7 +775,11 @@ fn rewrite_units(source: &mut Parsed, forward: bool, detach: bool, algebra: Alge
     let writes = if detach { crate::arrays::writes(&source.bodies) } else { Vec::new() };
     let mut run = |id, g: &mut FGraph, roots: Vec<u32>| {
         let old = g.nodes.clone();
-        let to = if factor { factor_unit(g, &roots) } else { unit(g, &roots, true, forward, &writes, algebra) };
+        let mut to = if factor { factor_unit(g, &roots) } else { unit(g, &roots, true, forward, &writes, algebra) };
+        if id == 0 && !factor {
+            let ends: Vec<_> = roots.iter().map(|&x| to[x as usize]).collect();
+            crate::arrays::reuse_prefixes(g, &ends, &mut to);
+        }
         changed |= g.nodes != old || to.iter().enumerate().any(|(i, &x)| x as usize != i);
         let ids = to.iter().map(u32::to_string).collect::<Vec<_>>().join(" ");
         witness += &format!("MAP {id} {ids}\n{}\n", g.to_text(&[]).trim_end());
@@ -804,6 +809,15 @@ fn rewrite_units(source: &mut Parsed, forward: bool, detach: bool, algebra: Alge
 mod tests {
     use super::*;
     use crate::graph::parse;
+
+    #[test]
+    fn scaled_differences_can_use_shift_bounds() {
+        let mut p = parse("W 0\nW 32\nwsub 0 1\nU 8\nwmul 3 2\nU 0\nanew 3 5\naget 6 4\nO 7\n");
+        let to = unit(&mut p.graph, &p.outputs, true, false, &[], Algebra { reduce: true, ..Algebra::default() });
+        let ShlBy(k, x) = p.graph.nodes[to[4] as usize] else { panic!("expected a shift") };
+        assert_eq!(literal(&p.graph, k), Some(U256::from(3)));
+        assert_eq!(x, to[2]);
+    }
 
     #[test]
     fn complement_requires_two_distinct_in_range_extractions() {

@@ -21,6 +21,33 @@ fn wide_results_consume_the_pointer_once() {
 }
 
 #[test]
+fn deep_swaps_preserve_operand_order_and_store_bases() {
+    use super::moves::hoist_swaps;
+    for n in 0x91..=0x9e {
+        for op in [0x01, 0x03, 0x10, 0x1b] {
+            let mut code = vec![0x91, op, 0x90, n, 0x90];
+            assert_eq!(hoist_swaps(&mut code, 0), 6);
+            assert_eq!(code, [n + 1, 0x91, op]);
+        }
+    }
+    for push in [vec![0x5f], vec![0x60, 32]] {
+        let mut code = [vec![0x81], push.clone(), vec![1, 0x90, 0x9e, 0x90, 0x52]].concat();
+        assert_eq!(hoist_swaps(&mut code, 0), 6);
+        assert_eq!(code, [vec![0x9d, 0x81], push, vec![1, 0x52]].concat());
+    }
+    for mut code in [
+        vec![0x91, 1, 0x90, 0x9f, 0x90], // SWAP17
+        vec![0x91, 8, 0x90, 0x95, 0x90], // ternary
+        vec![0x64, 0x91, 1, 0x90, 0x95, 0x90], // immediate
+        vec![0x81, 0x5f, 1, 0x90, 0x91, 0x90, 0x52], // moves the base
+    ] {
+        let old = code.clone();
+        assert_eq!(hoist_swaps(&mut code, 0), 0);
+        assert_eq!(code, old);
+    }
+}
+
+#[test]
 fn early_pops_rebase_external_copies_only() {
     // Nine dead inputs beneath a computed address, as in the ML-DSA loop.
     let mut code: Vec<_> = (1..=15).flat_map(|x| [0x60, x]).collect();
@@ -720,6 +747,19 @@ fn literal_entries_fold_the_prefix_and_index_into_the_memory_instruction() {
         bytes.push(opcode);
         assert!(code.windows(bytes.len()).any(|w| w == bytes), "{code:02x?}");
     }
+}
+
+#[test]
+fn zero_offset_store_uses_a_checked_fixed_entry() {
+    let (low, words, _) = laid("U 2\nU 0\nanew 0 1\nW 4\naset 2 1 3\nU 1\naget 4 5\nO 6\n");
+    let opt = Options { immediate_offsets: true, places: 16, ..Options::default() };
+    let built = emit_structured(&low, &words.places, &opt, 0).unwrap();
+    let base: usize = built.plan[0].strip_prefix("REGIONS ").unwrap().parse().unwrap();
+    let mut store = push_bytes(U256::from(base));
+    store.push(0x52);
+    let code = built.linked();
+    assert!(code.windows(store.len()).any(|w| w == store));
+    assert!(!code.windows(2).any(|w| w == [0x5f, 1]));
 }
 
 #[test]

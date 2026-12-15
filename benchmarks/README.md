@@ -11,8 +11,8 @@ deployment and the external adapters below to separate review.
 | [Broadcaster](broadcaster/README.md) · mainnet slot 2 | 209,839 | 3,762 B | Solidity used 796,502 gas (3.80×). Five expected differences in 45 vectors. |
 | [Falcon-512](falcon512/README.md) · KAT 16 | 831,082 | 4,678 B | 100 known-answer tests (KATs) and 5,000 differential cases. ETHFALCON Keccak-CTR variant. |
 | [leanSPHINCS](lean-sphincs/README.md) · key0_0 | 71,160 | 22,675 B | 13.0% below official Solidity at 81,822. Matched 696/696 outcomes. |
-| [ML-DSA-44](mldsa/README.md) · seed | 1,140,923 | 19,400 B | 160,231,596 gas over 100 KATs vs Fireblocks at 172,581,722. Lower on 100/100 calls. |
-| [Lighter BLS12-381 PLONK](zklighter/README.md) · either batch and key | 355,673 | 10,604 B | Lighter used 357,074 gas and 8,073 B. GitHub and Ethereum mainnet keys tested separately. |
+| [ML-DSA-44](mldsa/README.md) · seed | 1,138,659 | 19,398 B | 159,975,820 gas over 100 KATs vs Fireblocks at 172,581,722. Lower on 100/100 calls. |
+| [Lighter BLS12-381 PLONK](zklighter/README.md) · either batch and key | 354,699 | 10,424 B | Lighter used 357,074 gas and 8,073 B. GitHub and Ethereum mainnet keys tested separately. |
 | [Ziren STARK](ziren/README.md) · raw CompactShrink | 9,994,005 | 46,872 B across 3 contracts | 10,248,344 deploy gas vs OPSuccinct at 144,547,894 across 49 contracts. Raw execution costs 5.54% less. |
 
 Execution excludes transaction base and calldata charges. Runtime sizes
@@ -32,10 +32,10 @@ The optimizer can select a layout using the same inputs later measured.
 - **ML-DSA-44** fits in one kernel. Gas includes a separate 483-byte
   Solidity adapter outside the proof. Both implementations use a prepared
   key contract. The comparison excludes key preparation and deployment.
-- **Lighter** spends 337,604 gas (94.9%) inside precompiles on batch 293213.
+- **Lighter** spends 337,604 gas (95.2%) inside precompiles on batch 293213.
   That leaves about 5% for EVM optimization at a fixed precompile workload.
-  Two fewer Modexp calls save 4,564 gas, while EVM logic costs 3,163 more.
-  Net savings are 1,401 gas (0.39%). Only the mainnet key accepts the two
+  Two fewer Modexp calls save 4,564 gas, while EVM logic costs 2,189 more.
+  Net savings are 2,375 gas (0.67%). Only the mainnet key accepts the two
   real proofs.
 - **Ziren** saves 134,299,550 gas on raw deployment. The same proof uses
   9,994,005 gas raw and 10,297,136 in Mode 3, compared with 10,580,055
