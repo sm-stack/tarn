@@ -1,0 +1,22 @@
+name = "loop"
+adder_path = "../../../.."
+max_heartbeats = 24000000
+kernel_seconds = 120
+
+[[test]]
+name = "3 turns size 3"
+selector = "de8a3f31"
+args = [3, 3]
+returns = [6]
+
+[[test]]
+name = "3 turns size 64"
+selector = "de8a3f31"
+args = [3, 64]
+revert = "07"
+
+[[test]]
+name = "0 turns size 1"
+selector = "de8a3f31"
+args = [0, 1]
+returns = [0]

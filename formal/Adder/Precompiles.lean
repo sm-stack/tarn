@@ -85,11 +85,11 @@ def bls12Pairing [CallCtx] (input : BytesSlice) : May Bool := do
   let w ← Precompiles.slice currentCall .bls12Pairing input.off input.len
   return w == 1
 
-/-- Copy the full byte string, including any partial final word. -/
-def datacopy [CallCtx] (input : BytesSlice) : May (List Nat) :=
-  match precompileBytes currentCall .identity (dataBytes currentCall input.off input.len) with
-  | none => throw []
-  | some bs => .ok bs
+/-- Check identity precompile success, then expose the complete input as
+    a calldata slice. The ABI exit copies even a partial final word. -/
+def datacopy [CallCtx] (input : BytesSlice) : May BytesSlice := do
+  let _ ← Precompiles.slice currentCall .identity input.off input.len
+  return input
 
 abbrev G1 := U256 × U256
 abbrev BlsG1 := G1 × G1

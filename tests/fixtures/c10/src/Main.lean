@@ -1,6 +1,9 @@
 import Adder.Prelude
 open Adder Adder.Prelude
 
+-- The widest computed array below: results longer than this revert.
+set_option adder.returnWords 8
+
 @[abi "squares(uint256)(uint256[])"]
 def squares (n : Word) : May (Array Word) := do
   require! (n < 9)

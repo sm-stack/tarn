@@ -2067,8 +2067,9 @@ def heapSmall (j : Job) (v : View) (facts : Facts) (s : CState) (name h : String
       if let some (.num k) := v.c.node b then
         if nz && n == a && k ≤ 2^32 && n < x && b < x then
           let i ← fresh
-          addClaim s!"limit{i}" s!"nodeAt lowNodes {x} = some (.op .lt [{n}, {b}])"
-          addClaim s!"bound{i}" s!"nodeAt lowNodes {b} = some (.num {hex k})"
+          let nodes := v.body.elim "lowNodes" fun b => s!"lowBody{b}"
+          addClaim s!"limit{i}" s!"nodeAt {nodes} {x} = some (.op .lt [{n}, {b}])"
+          addClaim s!"bound{i}" s!"nodeAt {nodes} {b} = some (.num {hex k})"
           return s!"(lt_bound limit{i} (by decide) bound{i} (by decide) {f})"
   if Simplify.fits v.c n 0 (2^32-1) then
     let i ← fresh

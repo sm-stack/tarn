@@ -1064,6 +1064,19 @@ partial def head (env : Array Expr) (e : Expr) : ReadM Expr := do
             return mkApp3 (mkConst ``choose) flag (proof.getArg! 1) proof.appArg!
           if let some (a, b) ← natEq? (args[1]!.instantiateRev env) then
             let c := mkApp2 (mkConst ``weq) a b
+            -- `chooseEq` turns the source's side into this choice where the
+            -- test is decided by Nat's instance on the two numbers as they
+            -- stand. A typed word's `.val` leaves an instance that only
+            -- unfolds to it: the source then stays as written, and the flag
+            -- of an equality is `weq` by unfolding, which a choice of 1 and
+            -- 0 by `weq` is not, for the kernel.
+            let p := args[1]!.instantiateRev env
+            let inst := args[2]!.instantiateRev env
+            let rewritten := (inst.isAppOfArity ``instDecidableEqNat 2 || inst.isAppOfArity ``Nat.decEq 2) &&
+              inst.appFn!.appArg! == a && inst.appArg! == b
+            if !rewritten && p.isAppOfArity ``Eq 3 && (p.getArg! 0).isConstOf ``Nat &&
+                (args[3]!.instantiateRev env).nat? == some 1 && (args[4]!.instantiateRev env).nat? == some 0 then
+              return c
             return mkApp3 (mkConst ``choose) c (args[3]!.instantiateRev env) (args[4]!.instantiateRev env)
           let p := args[1]!.instantiateRev env
           if p.isAppOfArity ``Eq 3 && (p.getArg! 0).isConstOf ``Bool &&
@@ -1413,7 +1426,8 @@ partial def mayIf (env : Array Expr) (args : Array Expr) : ReadM Expr := do
         return mkApp ok (mkApp3 (mkConst ``stepOf) σ chosen[0]! (tuple (chosen.extract 1 chosen.size)))
       return mkApp ok (mkApp2 (mkConst ``ForInStep.yield [0]) σ (tuple chosen))
     -- Both sides return: the function returns what is chosen.
-    let x ← if result.isAppOf ``List then mkListLit (mkConst ``Nat) chosen.toList else pure (tuple chosen)
+    let x ← if result.isAppOf ``List then mkListLit (mkConst ``Nat) chosen.toList
+      else if nominal result then stateValue result chosen else pure (tuple chosen)
     return mkApp3 (mkConst ``Except.ok [0, 0]) (mkApp (mkConst ``List [0]) (mkConst ``Nat)) result x
 
 /-- The body of the function `f` (bound in `fenv`), its parameters bound to
@@ -2152,6 +2166,9 @@ partial def leaves (e : Expr) : ReadM (List Expr) := do
   let t ← whnf (← inferType e)
   if t.isConstOf ``PUnit then return []
   if t.isConstOf ``Nat then return [(← nat #[] e).1]
+  -- A typed word is the number it holds, as `vals` has it.
+  if nominal t then
+    return [(← nat #[] (mkApp (mkAppN (mkConst (t.getAppFn.constName! ++ `val)) t.getAppArgs) e)).1]
   let (info, v) ← constructed (← head #[] e)
   unless info.name == ``Prod.mk do refuse v "it is not a tuple of numbers"
   return (← nat #[] v.appFn!.appArg!).1 :: (← leaves v.appArg!)
@@ -4127,7 +4144,7 @@ partial def keepsArrays (name : Name) : CoreM Bool := do
         m.isConstOf ``Id || state.getUsedConstants.contains ``Option || state.getUsedConstants.any (recordType env) ||
         !(lo.nat? == some 0 || lo.rawNatLit? == some 0) || (step.find? fun y => (rangeFor? y).isSome).isSome).isSome then return (true, met)
     for used in info.value.getUsedConstants do
-      if used == ``errorPayload || used == ``Array.replicate || used == ``Array.set! || used == ``Array.size || used == ``arrBytes ||
+      if used == `Adder.Prelude.checkedElements || used == ``errorPayload || used == ``Array.replicate || used == ``Array.set! || used == ``Array.size || used == ``arrBytes ||
           used == ``keccakBytes || used == `Adder.Prelude.BytesSlice.keccak || used == `Adder.Prelude.keccakSlice || used == ``Kernel.preAt || used == ``precompileWord || used == ``modexpWord ||
           used == ``List.toArray || used == ``Array.mk || used == ``Array.mkEmpty then
         return (true, met)
