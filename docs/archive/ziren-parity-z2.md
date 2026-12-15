@@ -27,11 +27,11 @@ includes the new layout and does not isolate either algorithm.
 | Mode 3 | 4,092,228 | 6,619,901 | 718,607 | 329,492 | 8,500 | 219,720 |
 | Change from c-7, either mode | −31,414 | +51,626 | +6,362 | +19,392 | 0 | 0 |
 
-Each build ran on a separate Anvil 1.7.1 node. The [JSON record](../design/ziren-monolith/osaka-z2.json)
+Each build ran on a separate Anvil 1.7.1 node. The [JSON record](../../benchmarks/ziren/baselines/osaka-z2.json)
 uses the top level for z-2, `zero` for mode 3, `stock` for OPSuccinct and
 `manual` for f-2c. Osaka revm reproduced all twelve execution totals after
 subtracting 21,000 and calldata from receipt gas. All five comparison
-builds matched the [c-7 record](../design/ziren-monolith/osaka-c7.json). Rebuilding
+builds matched the [c-7 record](../../benchmarks/ziren/baselines/osaka-c7.json). Rebuilding
 c-7 from `42242e0` reproduced all three published runtime hashes.
 
 The planner inlined 24 caller/callee pairs and rescheduled 16 hot frames.
@@ -50,7 +50,7 @@ saving did not reduce the overall cost.
 
 ## Why the arithmetic agrees
 
-[Extension.lean](../design/ziren-monolith/src/Extension.lean) shares the three-`MULMOD`
+[Extension.lean (`src/Extension.lean`)](ziren-sources.md#monolith) shares the three-`MULMOD`
 product across the verifier. Write each packed operand as two coefficients
 in base `B = 2^128`. Even after adding the even and odd parts, each
 coefficient is below `2p < 2^32` for `p = 0x7f000001`. The full product
@@ -65,7 +65,7 @@ The low coefficient is below 2⁶⁶ and the high one below 2⁶⁵, so this
 representative is already in range. Subtracting the folded products
 `ac` and `bd` leaves the old `ad + bc` in each lane without a borrow.
 
-[Whir.lean](../design/ziren-monolith/src/Whir.lean) expands each weight once per
+[Whir.lean (`src/Whir.lean`)](ziren-sources.md#monolith) expands each weight once per
 round into four words. For a weight `(a,b,c,d)` the rows, low lane first,
 are `(a,3d,3c,3b)`, `(b,a,3d,3c)`, `(c,b,a,3d)` and `(d,c,b,a)`,
 with tripled terms reduced modulo p. Each 32-byte load supplies two
@@ -85,7 +85,7 @@ version had no passing initial partition.
 
 ## Differential checks
 
-[Parity.lean](../design/ziren-monolith/Parity.lean) compares the exact cross term
+[Parity.lean](ziren-sources.md#monolith) compares the exact cross term
 and packed product with the four-`MULMOD` formula on 49 edge pairs and
 10,000 random pairs. It checks all 29, 21, 17 and 14 real rows at widths
 8, 16, 16 and 16 using the fixture's folding challenges, then 81 rows at

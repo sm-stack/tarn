@@ -103,10 +103,10 @@ individual limits in each group.
 | --- | ---: | ---: | ---: | ---: |
 | highlevel | 247 | 729 | 246 | 704 |
 | highlevel/merklePath | 345 | 2,530 | 343 | 2,269 |
-| highlevel/f5/pair | 72 | 257 | 72 | 257 |
+| tests/fixtures/f5/pair | 72 | 257 | 72 | 257 |
 | highlevel/combinators | 490 | 8,420 | 470 | 6,962 |
 | highlevel/baby | 1,344 | 56,935 | 955 | 51,197 |
-| highlevel/f6 | 1,115 | 33,592 | 1,039 | 32,801 |
+| tests/fixtures/f6 | 1,115 | 33,592 | 1,039 | 32,801 |
 | clz | 14 | 90 | — | — |
 | rom | 144 + 513 ROM | 2,968 | — | — |
 
@@ -190,7 +190,7 @@ tuple components.
 
 ```sh
 cargo build --release
-cd examples/highlevel/f6
+cd tests/fixtures/f6
 ../../../target/release/adder build --verify-ir -j 1
 forge test --root . -vv
 ```

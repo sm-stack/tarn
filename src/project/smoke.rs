@@ -150,7 +150,7 @@ returns = [1]
 fn optimizer_jobs_preserve_release_sha256() {
     let _guard = LAKE.lock().unwrap();
     let root = std::env::current_dir().unwrap();
-    let fixture = root.join("examples/highlevel/c11/guarded");
+    let fixture = root.join("tests/fixtures/c11/guarded");
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     fs::create_dir(dir.join("src")).unwrap();
@@ -2608,7 +2608,7 @@ returns = ["{answer}"]
     if !shared && !array {
         fs::write(
             dir.join("foundry.toml"),
-            include_str!("../../examples/highlevel/f6/foundry.toml"),
+            include_str!("../../tests/fixtures/f6/foundry.toml"),
         )
         .unwrap();
         fs::create_dir(dir.join("test")).unwrap();
@@ -2794,7 +2794,7 @@ fn highlevel_frontend() {
             assert!(dir.join(".adder/out/binary.refinement").exists(), "{build}");
         }
         if subdir != "refinement" {
-            let name = format!("highlevel/{subdir}");
+            let name = format!("examples/highlevel/{subdir}");
             optimized_budget(name.trim_end_matches('/'), &adder(&dir, &["profile"], true));
         }
         // Refresh the proof when a previous run built different bytes.
@@ -2809,7 +2809,7 @@ fn highlevel_frontend() {
 #[ignore = "requires Lake and the pinned Lean toolchain"]
 fn highlevel_types() {
     let _guard = LAKE.lock().unwrap();
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/highlevel/f5");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/f5");
     for name in [
         "sum",
         "merkle",
@@ -2836,7 +2836,7 @@ fn highlevel_types() {
         assert!(audit.contains("Axioms [propext, Quot.sound]"), "{audit}");
         assert!(audit.contains("kernel replay passed"), "{audit}");
         if name == "pair" {
-            optimized_budget("highlevel/f5/pair", &profile);
+            optimized_budget("tests/fixtures/f5/pair", &profile);
         }
         match name {
             "standalone" => assert!(audit.contains("(next.asWords cd)"), "{audit}"),
@@ -3119,12 +3119,12 @@ fn damaged_exits(code: &[u8]) -> impl Iterator<Item = (usize, String)> + '_ {
 #[ignore = "requires Lake and the pinned Lean toolchain"]
 fn highlevel_returns() {
     let _guard = LAKE.lock().unwrap();
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/highlevel/f6");
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/f6");
     let run = |args: &[&str]| adder(&dir, args, true);
     run(&["check"]);
     run(&["test", "--fuzz", "60"]);
     run(&["build", "-j", "1"]);
-    optimized_budget("highlevel/f6", &run(&["profile"]));
+    optimized_budget("tests/fixtures/f6", &run(&["profile"]));
     run(&["verify"]);
     let audit = run(&["audit"]);
     assert!(audit.contains("contract.entry.response cd"), "{audit}");
@@ -3296,7 +3296,7 @@ fn test_decodes_expected_and_unexpected_reverts() {
     let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
-    let example = Path::new("examples/highlevel/f7");
+    let example = Path::new("tests/fixtures/f7");
     fs::create_dir(dir.join("src")).unwrap();
     fs::copy(example.join("src/Main.lean"), dir.join("src/Main.lean")).unwrap();
     let path = dir.join("Adder.toml");
@@ -3325,11 +3325,14 @@ fn test_decodes_expected_and_unexpected_reverts() {
     assert!(fail.contains("FAIL  invalid header"), "{fail}");
     assert_eq!(before, fs::read(runtime).unwrap());
     for log in [pass, fail] {
+        assert!(
+            log.lines().any(|line| line.contains("invalid header") && line.contains("(1571 gas)")),
+            "{log}"
+        );
         for part in [
             "InvalidNode(index=0, got=0x5657",
             "inspect at src/Main.lean:14",
             "REVERT pc=0x",
-            "1670 gas",
         ] {
             assert!(log.contains(part), "{log}");
         }
@@ -3426,7 +3429,7 @@ fn split_pgo_replays_and_pins_each_winner() {
     let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     for name in ["c10/bundle", "c10/multi", "c10/consumer", "c12b"] {
-        let source = root.join("examples/highlevel").join(name);
+        let source = root.join("tests/fixtures").join(name);
         let temp = tempfile::tempdir().unwrap();
         let dir = temp.path();
         fs::create_dir(dir.join("src")).unwrap();

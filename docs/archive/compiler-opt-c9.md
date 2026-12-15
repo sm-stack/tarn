@@ -2,7 +2,7 @@
 
 ## Measurement protocol
 
-The baseline is unified trunk `1fed009`. The comparison uses the same project sources and inputs. For z-2 I redeployed the verified trunk artifacts and built c-9 with `adder build -j 4` and the manifest's 200 runs. The other comparisons used both compiler binaries. The [Ziren harness](../design/ziren-monolith/measure.py) runs Anvil v1.7.1 with Osaka. Execution excludes intrinsic and calldata gas. Transaction and deployment columns are gas used on chain. Bytes include data and all deployed dependencies, including the 1,072-byte ZeroRuns decoder for mode 3.
+The baseline is unified trunk `1fed009`. The comparison uses the same project sources and inputs. For z-2 I redeployed the verified trunk artifacts and built c-9 with `adder build -j 4` and the manifest's 200 runs. The other comparisons used both compiler binaries. The [Ziren harness (`measure.py`)](ziren-sources.md#monolith) runs Anvil v1.7.1 with Osaka. Execution excludes intrinsic and calldata gas. Transaction and deployment columns are gas used on chain. Bytes include data and all deployed dependencies, including the 1,072-byte ZeroRuns decoder for mode 3.
 
 | Input | Execution | Transaction | Bytes | Deployment |
 |---|---:|---:|---:|---:|
@@ -76,15 +76,15 @@ All 16 project manifests produced identical hex files, including creation code. 
 | highlevel | 704 | 44,390 | 246 | 106,292 |
 | highlevel/baby | 51,197 | 72,513 | 955 | 259,375 |
 | highlevel/combinators | 6,962 | 49,274 | 470 | 154,720 |
-| highlevel/f5/fast | 280 | 43,450 | 44 | 62,636 |
-| highlevel/f5/guarded | 74 | 42,780 | 21 | 57,696 |
-| highlevel/f5/merkle | 2,522 | 94,550 | 343 | 127,306 |
-| highlevel/f5/missing | 54 | 42,780 | 12 | 55,764 |
-| highlevel/f5/pair | 257 | 43,720 | 72 | 68,704 |
-| highlevel/f5/rlp | 4,783 | 222,250 | 321 | 122,456 |
-| highlevel/f5/standalone | 132 | 42,780 | 35 | 60,716 |
-| highlevel/f5/sum | 704 | 44,390 | 246 | 106,292 |
-| highlevel/f5/typed | 1,711 | 131,040 | 260 | 109,240 |
+| tests/fixtures/f5/fast | 280 | 43,450 | 44 | 62,636 |
+| tests/fixtures/f5/guarded | 74 | 42,780 | 21 | 57,696 |
+| tests/fixtures/f5/merkle | 2,522 | 94,550 | 343 | 127,306 |
+| tests/fixtures/f5/missing | 54 | 42,780 | 12 | 55,764 |
+| tests/fixtures/f5/pair | 257 | 43,720 | 72 | 68,704 |
+| tests/fixtures/f5/rlp | 4,783 | 222,250 | 321 | 122,456 |
+| tests/fixtures/f5/standalone | 132 | 42,780 | 35 | 60,716 |
+| tests/fixtures/f5/sum | 704 | 44,390 | 246 | 106,292 |
+| tests/fixtures/f5/typed | 1,711 | 131,040 | 260 | 109,240 |
 | highlevel/merklePath | 2,522 | 94,550 | 343 | 127,306 |
 | highlevel/refinement | 169 | 23,840 | 71 | 68,524 |
 | rom | 2,968 | 46,881 | 657 | 248,882 |
@@ -119,5 +119,5 @@ For the standard examples, I reran each directory's layout commands with both bi
 - `make test` passed 281 tests with 22 ignored. I ran the new integration test separately with `cargo test --release --test project scalar_chain_kernel_replay -- --ignored`. The full `make check` passed all six test and seven example directories with CHECK_JOBS=1.
 - In formal, `lake build` passed and `lake env leanchecker` replayed Adder.Facts, Adder.FactsTest, Adder.GenArr and Adder.RegionTest individually. Both `derive_sound` and `aenter_transfer` report only `[propext, Quot.sound]`. The forbidden-word scan in formal found zero matches. The diff against `318f68c` for Lang, Plain, Evm and Check is empty.
 - Falcon-512 `make check-fast` and `make check-release` passed verification, kernel audit, 100 KATs and 5,000 differential cases each (1,250 accepted and 3,750 rejected). Both rejected truncated and bit-flipped runtimes. ML-DSA verification and audit passed for 17 proof modules with two tamper checks and deployed-byte equality.
-- Ziren `adder verify -j 4` checked 62 proof modules and two tamper cases. The compositional theorem assumes the two specified satellite addresses contain their proved code. The raw and mode 3 calls returned one and rejected 16 and eight malformed inputs respectively. The [separate tamper suite](../design/ziren-monolith/tamper.py) rejected all 12 changes to the manifest, runtime bytes or supplied Main. The mode 3 adapter is measured separately and lies outside the Main theorem.
+- Ziren `adder verify -j 4` checked 62 proof modules and two tamper cases. The compositional theorem assumes the two specified satellite addresses contain their proved code. The raw and mode 3 calls returned one and rejected 16 and eight malformed inputs respectively. The [separate tamper suite (`tamper.py`)](ziren-sources.md#monolith) rejected all 12 changes to the manifest, runtime bytes or supplied Main. The mode 3 adapter is measured separately and lies outside the Main theorem.
 - The final Ziren `adder audit -j 4` log records `12:27:55 zaudit passed`. All 62 proof modules passed replay. Main matched all 23,081 bytes of `Verified.code` (SHA-256 `ea137c052011f6bc59b8a57f06e4eeb3c37cbc290e0e9a6d28bdcf1a436d931f`). Both tamper checks passed, with only `[propext, Quot.sound]` reported.

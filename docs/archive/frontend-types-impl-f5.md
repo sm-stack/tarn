@@ -52,14 +52,14 @@ Input masks and reductions cost the same operations as explicit normalization.
 The reader derives an equation for the unwrapped fold step and applies
 `CallArray.erase` by induction before loop unrolling. The current typed fold
 uses the same word domain for elements and accumulator. The three theorems in
-[`f5/Equivalence.lean`](../../examples/highlevel/f5/Equivalence.lean) relate
+[`f5/Equivalence.lean`](../../tests/fixtures/f5/Equivalence.lean) relate
 Sum, sorted pair hashing and Boolean verification to the actual f-4 definitions
 for arbitrary call contexts, slices and bounded arguments.
 
 ## Osaka measurements
 
 Both revisions used the same ABI, workload, 200-run build policy and unroll
-factor 4. `examples/highlevel/bench.py` checks graph and hex identity and calls
+factor 4. `tests/fixtures/bench.py` checks graph and hex identity and calls
 `evmrun` for every length from 0 through 32. The samples use elements 0 through
 n − 1, root 7 and leaf 9. Gas includes dispatch and decoding and excludes
 transaction intrinsic gas. All 66 pairs returned identical data with zero gas
@@ -150,7 +150,7 @@ needs a verified variable-length `RETURN(ptr, len)` path to support them.
 Export `LEAN_NUM_THREADS=2 CHECK_JOBS=1 CARGO_BUILD_JOBS=2` and run
 `make check` at the repository root, then `make -C examples/highlevel bench`.
 The high-level integration suite runs check, test, build, profile, verify and
-audit on the nine [projects](../../examples/highlevel/f5). The audit replays
+audit on the nine [projects](../../tests/fixtures/f5). The audit replays
 the selected export, artifact and statement modules with `leanchecker` and
 checks the bytecode theorem dependencies against `[propext, Quot.sound]`.
 Gas comes from execution measurements. The bytecode theorem proves behavior

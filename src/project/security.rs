@@ -66,7 +66,7 @@ fn audit_rejects_a_modified_core_in_another_checkout() {
 }
 
 fn build_example(dir: &Path, example: &str) {
-    let src = Path::new("examples").join(example);
+    let src = Path::new(example);
     fs::create_dir(dir.join("src")).unwrap();
     fs::copy(src.join("src/Main.lean"), dir.join("src/Main.lean")).unwrap();
     let mut config = fs::read_to_string(src.join("Adder.toml"))
@@ -82,7 +82,7 @@ fn build_example(dir: &Path, example: &str) {
 fn main_requires_the_pinned_rom_at_creation() {
     let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
     let tmp = tempfile::tempdir().unwrap();
-    build_example(tmp.path(), "rom");
+    build_example(tmp.path(), "examples/rom");
     let out = tmp.path().join(".adder/out");
     let read = |file: &str| from_hex(fs::read_to_string(out.join(file)).unwrap().trim());
     let main = read("twiddle.creation.hex");
@@ -103,7 +103,7 @@ fn satellite_deployment_and_failure_trace() {
     let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
-    build_example(dir, "highlevel/c10/bundle");
+    build_example(dir, "tests/fixtures/c10/bundle");
     adder(dir, &["verify"], true);
     let out = dir.join(".adder/out");
     let read = |file: &str| from_hex(fs::read_to_string(out.join(file)).unwrap().trim());

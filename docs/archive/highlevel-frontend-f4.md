@@ -17,7 +17,7 @@ and `verifyChecked`. The excerpts show the operations that changed.
 | [Sum](../../examples/highlevel/src/Main.lean) | `iterate n (0, first) fun _ (acc, pos) => (acc + cd pos, pos + 32)` | `xs.foldl cd 0 (fun acc x => acc + x)` | 12 → 4 |
 | [Merkle](../../examples/highlevel/merklePath/src/Main.lean) | `keccak cd [choose first b a, choose first a b]` inside a cursor loop | `if b < a then keccak cd [b,a] else keccak cd [a,b]` inside `proof.foldl` | 15 → 6 |
 | [BabyScalar](../../examples/highlevel/baby/src/Main.lean) | `(cd (2080 + 32 * i) >>> shift) &&& 18446744073709551615` and 64 explicit reads | `b.get cd j` and `returnWords! 64 buf` | 18 → 6 |
-| [Combinators](../../examples/highlevel/combinators/src/Main.lean) | [Six mutable loops](../../examples/highlevel/Imperative.lean), including `ys[i] := xs[i] * 2` | `Array.map (fun x => x * 2) xs` and five other combinators | 21 → 8 |
+| [Combinators](../../examples/highlevel/combinators/src/Main.lean) | [Six mutable loops](../../tests/fixtures/Imperative.lean), including `ys[i] := xs[i] * 2` | `Array.map (fun x => x * 2) xs` and five other combinators | 21 → 8 |
 
 ```lean
 def babyScalar (cd : Call) : May (List Word) := do
@@ -108,15 +108,15 @@ random 256-bit pairs. All 164 returned the expected word at 54 gas.
   Nominal `U256`, `Bytes32` and modulus-indexed `Fp` types with range
   evidence remain work for f-5.
 
-[Showcase.lean](../../examples/highlevel/Showcase.lean) proves the source
+[Showcase.lean](../../tests/fixtures/Showcase.lean) proves the source
 equalities for all calls, reusing the original checks for policy comparisons.
 It also checks five kernel identities by reflexivity. The typed routes check
 selectors, alignment, the full head and available tail space. For example,
 Sum rejects an offset of zero that the old decoder can accept.
-[Canonical.lean](../../examples/highlevel/Canonical.lean) proves agreement
+[Canonical.lean](../../tests/fixtures/Canonical.lean) proves agreement
 of the generated single-route entries with the originals for correct selectors,
 zero value, canonical offsets, lengths below 2^64 and complete data.
-[ArraySpec.lean](../../examples/highlevel/ArraySpec.lean) proves all six
+[ArraySpec.lean](../../tests/fixtures/ArraySpec.lean) proves all six
 laws against Lean arrays and lists and connects them to the entire pipeline.
 The dependency guards allow only `propext` and `Quot.sound`.
 

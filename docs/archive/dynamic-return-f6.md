@@ -1,6 +1,6 @@
 # Dynamic returns and mixed-width ABI routes
 
-Stage f-6 starts at `d6c9039`. The [six-route project](../../examples/highlevel/f6/src/Main.lean)
+Stage f-6 starts at `d6c9039`. The [six-route project](../../tests/fixtures/f6/src/Main.lean)
 combines a scalar, a pair, `Unit`, a boolean, a word array and a byte string.
 The verified dispatcher chooses the output length at runtime. Existing contracts
 whose routes all have one static width keep their original exit.
@@ -86,7 +86,7 @@ checker validates the names against both predecessor states.
 The project statement is
 `∀ cd, Adder.Runs cd Verified.code (contract.entry.response cd)`.
 The transparent response applies the encoder to the original dispatcher.
-[ReturnSpec.lean](../../examples/highlevel/ReturnSpec.lean) additionally proves
+[ReturnSpec.lean](../../tests/fixtures/ReturnSpec.lean) additionally proves
 the exact output of each dynamic route for a matching nonpayable call with
 a complete head, a successful slice decode and a length within the guard.
 Its dependency check includes the raw byte theorem and the exit proofs.
@@ -137,15 +137,15 @@ including proofs, comments and blank lines. Gas totals include expected reverts.
 | highlevel/combinators | 2 | 470 | 6962 → 6962 | 11 → 11 |
 | highlevel/merklePath | 4 | 343 | 2522 → 2522 | 10 → 11 |
 | highlevel/refinement | 1 | 71 | 169 → 169 | 6 → 7 |
-| highlevel/f5/fast | 2 | 44 | 280 → 280 | 15 → 15 |
-| highlevel/f5/guarded | 2 | 21 | 74 → 74 | 14 → 13 |
-| highlevel/f5/merkle | 4 | 343 | 2522 → 2522 | 14 → 14 |
-| highlevel/f5/missing | 2 | 12 | 54 → 54 | 13 → 12 |
-| highlevel/f5/pair | 2 | 72 | 257 → 257 | 14 → 14 |
-| highlevel/f5/rlp | 10 | 321 | 4783 → 4783 | 35 → 35 |
-| highlevel/f5/standalone | 2 | 35 | 132 → 132 | 7 → 7 |
-| highlevel/f5/sum | 2 | 246 | 704 → 704 | 10 → 10 |
-| highlevel/f5/typed | 6 | 260 | 1711 → 1711 | 22 → 22 |
+| tests/fixtures/f5/fast | 2 | 44 | 280 → 280 | 15 → 15 |
+| tests/fixtures/f5/guarded | 2 | 21 | 74 → 74 | 14 → 13 |
+| tests/fixtures/f5/merkle | 4 | 343 | 2522 → 2522 | 14 → 14 |
+| tests/fixtures/f5/missing | 2 | 12 | 54 → 54 | 13 → 12 |
+| tests/fixtures/f5/pair | 2 | 72 | 257 → 257 | 14 → 14 |
+| tests/fixtures/f5/rlp | 10 | 321 | 4783 → 4783 | 35 → 35 |
+| tests/fixtures/f5/standalone | 2 | 35 | 132 → 132 | 7 → 7 |
+| tests/fixtures/f5/sum | 2 | 246 | 704 → 704 | 10 → 10 |
+| tests/fixtures/f5/typed | 6 | 260 | 1711 → 1711 | 22 → 22 |
 
 All 47 calls total 75,129 → 75,129 gas. The CLI runs manifest tests on the
 fast build, so the comparison uses the optimized profile on each side.
@@ -201,7 +201,7 @@ make test
 make check
 make -C examples/highlevel bench
 export PATH="$PWD/target/release:$PATH"
-cd examples/highlevel/f6
+cd tests/fixtures/f6
 adder test --fuzz 60
 adder build -j 1
 adder profile

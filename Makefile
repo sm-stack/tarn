@@ -19,8 +19,8 @@
 # `target/rerun/<directory>.out`. One that fails ends the run, after
 # those already started, with the end of its log.
 
-EXAMPLES := $(wildcard examples/*)
-TESTS    := $(wildcard tests/*)
+EXAMPLES := $(patsubst %/Makefile,%,$(wildcard examples/*/Makefile))
+TESTS    := $(filter-out tests/fixtures,$(patsubst %/Makefile,%,$(wildcard tests/*/Makefile)))
 HELDOUT  := $(patsubst %/Makefile,%,$(wildcard .context/heldout/*/Makefile))
 ALL      := $(TESTS) $(EXAMPLES)
 
@@ -66,7 +66,8 @@ requires = $(patsubst $(CURDIR)/%/formal,%,$(abspath $(addprefix $(1)/formal/,$(
 beside   = $(if $(filter $(1),$(TESTS)),$(TESTS),$(EXAMPLES))
 $(foreach d,$(ALL),$(eval check@$(d): $(addprefix check@,$(filter $(call beside,$(d)),$(call requires,$(d))))))
 
-# This project has its Lake package at the project root, alongside Adder.toml.
+# The fixture harness imports the calldata and Merkle example packages.
+# Run it once, after both examples, through examples/highlevel.
 check@examples/highlevel: check@examples/calldata check@examples/merkle
 
 heldout: build

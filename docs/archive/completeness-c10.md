@@ -1,7 +1,7 @@
 # Stage c-10 implementation and verification
 
 The reference revision is `55f6ba9`. Measurements below use the projects in
-`examples/highlevel/c10` and their manifest inputs. Gas is measured by revm.
+`tests/fixtures/c10` and their manifest inputs. Gas is measured by revm.
 The tests use `--fast --verify-ir -j 1` except for the two optimization
 experiments, `bundle` and `affine`, which run the candidate competition.
 

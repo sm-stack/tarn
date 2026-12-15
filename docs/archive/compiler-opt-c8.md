@@ -1,5 +1,7 @@
 # Stage c-8 compiler fixes and Osaka measurements
 
+> Commands using the old Ziren source directories require the [historical checkout](ziren-sources.md).
+
 **Verification status.** Falcon-512 fast and release and ML-DSA v32
 passed full verification and deployed-byte audits. Ziren results below
 are execution measurements. Full z-2 verification and audit are deferred
@@ -34,9 +36,9 @@ Raw deployment costs 1,201,660 more gas than the previous z-2 bundle.
 Six identical valid calls recover that difference on execution alone.
 
 I staged the 21 z-2 source files from this checkout and the c-7 files
-from `42242e0` with the same manifest and [pinned input](../design/ziren-monolith/project.py).
-Both used the default release search. The [old measurements](../design/ziren-monolith/osaka-z2.json)
-are historical. In the [fresh Anvil v1.7.1 Osaka run](../design/ziren-monolith/osaka-c8.json),
+from `42242e0` with the same manifest and [pinned input (`project.py`)](ziren-sources.md#monolith).
+Both used the default release search. The [old measurements](../../benchmarks/ziren/baselines/osaka-z2.json)
+are historical. In the [fresh Anvil v1.7.1 Osaka run](../../benchmarks/ziren/baselines/osaka-c8.json),
 the top level is z-2 and the key `c-7` means the **c-7 source compiled by c-8**.
 The other two builds use cached upstream and hand-partitioned artifacts,
 redeployed and remeasured. Both exactly reproduced the historical numbers.
@@ -142,8 +144,8 @@ The release build and the fast build prove the same statement (SHA-256
 
 ### ML-DSA and leanSPHINCS
 
-The [v32 record](core-isa-e1.md#L192) pairs 1,138,190 with 1,138,515.
-The requested [2,276,747](auto-optimization.md#L314) is an earlier total
+The [v32 record](core-isa-e1.md#ml-dsa) pairs 1,138,190 with 1,138,515.
+The requested [2,276,747](auto-optimization.md#measured-builds) is an earlier total
 of 1,138,211 and 1,138,536 at 17,680 bytes. Against that total c-8 saves
 50,150 gas. Against the later build the trade is 635 extra bytes for 50,108
 gas over two calls. Anvil returned 1 and 0 respectively, with receipts of
@@ -424,4 +426,4 @@ All 19 output files retained their SHA-256 hashes, including the three
 runtimes measured at 11,420,977 gas. This run skipped build and gas
 measurement. The c-7 comparison remains outstanding.
 
-See [proof sizes and memory measurements](../design/build-speed-s1.md#post-merge-ziren-verification).
+See [proof sizes and memory measurements](../reports/build-speed-s1.md#post-merge-ziren-verification).

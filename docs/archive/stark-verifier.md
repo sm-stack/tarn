@@ -14,7 +14,7 @@ are historical measurements.
 
 | Target | Today | Limit |
 |---|---:|---:|
-| [leanSPHINCS at 164608f](../design/lean-sphincs.md), `verify` on `key0_0` | 71,322 warm, 70,637 direct, 22,658 B (passed, full Runs proved) | ≤ 71,366 warm |
+| [leanSPHINCS at 164608f](../reports/lean-sphincs.md), `verify` on `key0_0` | 71,322 warm, 70,637 direct, 22,658 B (passed, full Runs proved) | ≤ 71,366 warm |
 | `hash2` | 19,217 (passed) | ≤ 19,898 |
 | Held-out Merkle layer, gas per turn | 333.2 (passed) | ≤ 338 |
 | `Fr255TornadoVerifier.verify` (`p27_b12_q17`) | 926,389 gas, 21,172 B (passed, full Runs proved) | ≤ 1,076,939 |

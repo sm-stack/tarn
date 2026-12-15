@@ -1,7 +1,7 @@
 {
   "baseline": "d885154",
   "projects": {
-    "highlevel/f6": {
+    "tests/fixtures/f6": {
       "gas": {
         "one word": 1044,
         "two words": 1211,
@@ -30,7 +30,7 @@
       },
       "bytes": 1115
     },
-    "clz": {
+    "examples/clz": {
       "gas": {
         "zero": 30,
         "one": 30,
@@ -38,7 +38,7 @@
       },
       "bytes": 14
     },
-    "rom": {
+    "examples/rom": {
       "gas": {
         "first and last": 2907,
         "invalid index": 61
@@ -46,14 +46,14 @@
       "bytes": 144,
       "rom_bytes": 513
     },
-    "highlevel": {
+    "examples/highlevel": {
       "gas": {
         "three elements": 489,
         "offset inside head": 240
       },
       "bytes": 247
     },
-    "highlevel/merklePath": {
+    "examples/highlevel/merklePath": {
       "gas": {
         "empty path": 385,
         "truncated path": 270,
@@ -62,21 +62,21 @@
       },
       "bytes": 345
     },
-    "highlevel/f5/pair": {
+    "tests/fixtures/f5/pair": {
       "gas": {
         "two words": 115,
         "record": 142
       },
       "bytes": 72
     },
-    "highlevel/combinators": {
+    "examples/highlevel/combinators": {
       "gas": {
         "hit": 4210,
         "miss": 4210
       },
       "bytes": 490
     },
-    "highlevel/baby": {
+    "examples/highlevel/baby": {
       "gas": {
         "four nonzero lanes and a padded tail": 56935
       },
@@ -102,7 +102,7 @@
     }
   },
   "optimized": {
-    "highlevel/f6": {
+    "tests/fixtures/f6": {
       "bytes": 1039,
       "gas": {
         "one word": 1005,
@@ -131,14 +131,14 @@
         "unknown selector": 669
       }
     },
-    "highlevel": {
+    "examples/highlevel": {
       "bytes": 246,
       "gas": {
         "three elements": 479,
         "offset inside head": 225
       }
     },
-    "highlevel/merklePath": {
+    "examples/highlevel/merklePath": {
       "bytes": 343,
       "gas": {
         "empty path": 381,
@@ -146,21 +146,21 @@
         "seven siblings": 1141
       }
     },
-    "highlevel/f5/pair": {
+    "tests/fixtures/f5/pair": {
       "bytes": 72,
       "gas": {
         "two words": 115,
         "record": 142
       }
     },
-    "highlevel/combinators": {
+    "examples/highlevel/combinators": {
       "bytes": 470,
       "gas": {
         "hit": 3481,
         "miss": 3481
       }
     },
-    "highlevel/baby": {
+    "examples/highlevel/baby": {
       "bytes": 955,
       "gas": {
         "four nonzero lanes and a padded tail": 51197

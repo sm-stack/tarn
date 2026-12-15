@@ -231,9 +231,9 @@ the same word as Lean's `add 2 8`.
 
 ### WHIR helper workload
 
-[The benchmark](whir-partition.sh) uses `power` from
-[Ziren Powers](ziren-compact/Powers.lean) inside a loop, then calls the
-lane-spreading helper from [Folds](ziren-compact/Folds.lean) on the sum.
+[The benchmark](../archive/ziren-sources.md#whir-workload) uses `power` from
+[Ziren Powers (`Powers.lean`)](../archive/ziren-sources.md#compact-modules) inside a loop, then calls the
+lane-spreading helper from [Folds (`Folds.lean`)](../archive/ziren-sources.md#compact-modules) on the sum.
 This measures the two scalar helpers in isolation from the rest of the
 verifier. The same 641-byte source layout was forced into two placements
 by changing the proof cap. The inputs were `(count, shift) = (7, 7)` and
@@ -267,13 +267,14 @@ with the library already built and other checks running. Both audits passed.
 Run from the checkout with the pinned Lean toolchain, Rust and Foundry.
 
 ```sh
-export LEAN_NUM_THREADS=3 CHECK_JOBS=2 CARGO_BUILD_JOBS=2
+export LEAN_NUM_THREADS=2 CHECK_JOBS=1 CARGO_BUILD_JOBS=2
 cargo build --release
 make test
 make check
 cargo test --release --test project -- --ignored --nocapture
-sh docs/design/whir-partition.sh
 ```
+
+For the historical helper measurement, follow the [WHIR workload instructions](../archive/ziren-sources.md#whir-workload).
 
 The project test deploys through Forge and compares the ABI result with
 an independently evaluated Lean result. For an RPC test on a retained build,

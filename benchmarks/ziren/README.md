@@ -1,6 +1,8 @@
 # Ziren CompactShrink
 
-[Main.lean](src/Main.lean) implements `verify(bytes,bytes32)` for the fixed
+[Lean source](src/Main.lean) · [Manifest](Adder.toml) · [All benchmarks](../README.md)
+
+The verifier implements `verify(bytes,bytes32)` for the fixed
 [ZKET profile](src/Params.lean). It returns one word equal to 1 on success
 and reverts on failure. The first argument is a raw packet. The second is
 the public output digest. The verifier checks the wire format and field
@@ -8,10 +10,12 @@ elements, binds the digest with Poseidon2, checks the GKR layers, evaluates
 the AIR and jagged PCS claims, and verifies the WHIR openings. The field is
 KoalaBear with quartic extension X⁴ − 3.
 
-The [Wave 5b report](../../docs/design/ziren-wave5b.md) compares execution
+The [Wave 5b report](../../docs/reports/ziren-wave5b.md) compares execution
 and deployment with c-7, c-8 and OPSuccinct. [osaka.json](osaka.json)
 contains per-opcode counts and gas, runtime hashes, route counts and mutation
-names.
+names. Historical records include [c-7](baselines/osaka-c7.json),
+[the original c-7 comparison](baselines/osaka-z2.json) and
+[c-8 with OPSuccinct](baselines/osaka-c8.json).
 
 ## Osaka results
 
@@ -25,15 +29,17 @@ satellite column counts only the Adder satellites or OPSuccinct auxiliaries.
 | OPSuccinct | 10,580,055 / 10,790,610 | 144,547,894 / 144,547,894 | 658,679 / 658,679 | 48 |
 | Wave 5b | 12,249,773 / 12,593,363 | 10,319,768 / 10,606,629 | 47,409 / 48,481 | 1 |
 
+Raw deployment costs 14.0× less than OPSuccinct (2 contracts versus 49).
+Raw execution costs 1,669,718 more gas per proof (+15.78%).
 Wave 5b saves 2,212,576 raw deploy gas over c-8 and costs 828,796 more
 per proof. Both calls fit the Osaka transaction cap including calldata.
-See the [runtime hashes](../../docs/design/ziren-wave5b.md#deployed-code)
-and [opcode breakdown](../../docs/design/ziren-wave5b.md#where-the-gas-went).
+See the [runtime hashes](../../docs/reports/ziren-wave5b.md#deployed-code)
+and [opcode breakdown](../../docs/reports/ziren-wave5b.md#where-the-gas-went).
 
 The warm release build took 598.79 s, verification 647.03 s and audit
-474.43 s. The [fresh kernel replay](../../docs/design/ziren-wave5b.md#verification-and-timing)
+474.43 s. The [fresh kernel replay](../../docs/reports/ziren-wave5b.md#verification-and-timing)
 passed with only `[propext, Quot.sound]`. All five protected files are
-unchanged. The port required two [compiler fixes](../../docs/design/ziren-wave5b.md#source-and-compiler)
+unchanged. The port required two [compiler fixes](../../docs/reports/ziren-wave5b.md#source-and-compiler)
 for imported frames and array loop failure ordering.
 
 ## Reproduce

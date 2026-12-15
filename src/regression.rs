@@ -33,7 +33,7 @@ fn run(dir: &Path, args: &[&str]) -> String {
 
 fn fixture(dir: &Path, name: &str) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let example = root.join("examples").join(name);
+    let example = root.join(name);
     fs::create_dir_all(dir.join("src")).unwrap();
     fs::copy(example.join("src/Main.lean"), dir.join("src/Main.lean")).unwrap();
     let mut config = fs::read_to_string(example.join("Adder.toml"))
@@ -73,14 +73,10 @@ fn gas_ratchet_and_foundry() {
         run(dir, &["build", "--fast", "--verify-ir", "-j", "1"]);
         let profile = run(dir, &["profile"]);
         budget::check(&name, &profile, expected);
-        if name == "highlevel/f6" {
+        if name == "tests/fixtures/f6" {
             fs::create_dir(dir.join("test")).unwrap();
             for file in ["test/Mixed.t.sol", "foundry.toml"] {
-                fs::copy(
-                    Path::new("examples/highlevel/f6").join(file),
-                    dir.join(file),
-                )
-                .unwrap();
+                fs::copy(Path::new(&name).join(file), dir.join(file)).unwrap();
             }
             forge(dir);
         }
@@ -130,7 +126,7 @@ fn pgo_selection() {
     let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
-    fixture(dir, "highlevel/f5/pair");
+    fixture(dir, "tests/fixtures/f5/pair");
     let path = dir.join("Adder.toml");
     let mut text = fs::read_to_string(&path)
         .unwrap()
@@ -170,19 +166,19 @@ fn pgo_selection() {
 fn computed_returns_and_shared_records() {
     let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
     for name in [
-        "highlevel/c10/flags",
-        "highlevel/c10/branchless",
-        "highlevel/c10/frames",
-        "highlevel/c10/stress",
-        "highlevel/c10/heapstress",
-        "highlevel/c10/heap10",
-        "highlevel/c10/live",
-        "highlevel/c10/heaplive",
-        "highlevel/c10/bundle",
-        "highlevel/c10/multi",
-        "highlevel/c10/consumer",
-        "highlevel/c10/affine",
-        "highlevel/c10",
+        "tests/fixtures/c10/flags",
+        "tests/fixtures/c10/branchless",
+        "tests/fixtures/c10/frames",
+        "tests/fixtures/c10/stress",
+        "tests/fixtures/c10/heapstress",
+        "tests/fixtures/c10/heap10",
+        "tests/fixtures/c10/live",
+        "tests/fixtures/c10/heaplive",
+        "tests/fixtures/c10/bundle",
+        "tests/fixtures/c10/multi",
+        "tests/fixtures/c10/consumer",
+        "tests/fixtures/c10/affine",
+        "tests/fixtures/c10",
     ] {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path();
@@ -241,10 +237,10 @@ fn computed_returns_and_shared_records() {
             assert_eq!(plan.matches("FN ").count(), 2);
             assert_eq!(plan.matches("CALL ").count(), 4);
             assert!(plan.contains("FORK ") && plan.contains("JOIN "));
-        } else if name == "highlevel/c10" {
+        } else if name == "tests/fixtures/c10" {
             fs::create_dir(dir.join("test")).unwrap();
             for file in ["test/Tails.t.sol", "foundry.toml"] {
-                fs::copy(Path::new("examples/highlevel/c10").join(file), dir.join(file)).unwrap();
+                fs::copy(Path::new(name).join(file), dir.join(file)).unwrap();
             }
             forge(dir);
         }
@@ -267,7 +263,7 @@ fn entry_edit_reuses_satellite_proofs() {
     let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
-    fixture(dir, "highlevel/c10/bundle");
+    fixture(dir, "tests/fixtures/c10/bundle");
     // The two mutations deliberately change the result. Keep the pricing
     // input but allow the result to vary as the entry changes.
     let path = dir.join("Adder.toml");
@@ -321,7 +317,7 @@ fn checked_multiply_does_not_leak_into_sibling_selector() {
     let panel = |name: &str| {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path();
-        fixture(dir, &format!("highlevel/c11/{name}"));
+        fixture(dir, &format!("tests/fixtures/c11/{name}"));
         run(dir, &["build", "--fast", "--verify-ir", "-j", "1"]);
         let code = evmrun::from_hex(&fs::read_to_string(dir.join(".adder/out/benchmath.hex")).unwrap());
         let world = evmrun::World::new(&code);
