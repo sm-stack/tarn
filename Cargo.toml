@@ -8,6 +8,8 @@ autotests = false
 
 [dependencies]
 evmrun = { path = "evmrun" }
+hashbrown = { version = "0.17", default-features = false }
+rustc-hash = "2"
 ruint = "1.12"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

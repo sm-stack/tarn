@@ -139,7 +139,7 @@ fn lazy_arg(g: &mut FGraph, x: u32, m: u32) -> u32 {
     if fits.is_some() { g.node(raw) } else { x }
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct Algebra {
     pub lanes: bool,
     pub lazy_mod: bool,

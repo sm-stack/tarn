@@ -49,6 +49,62 @@ fn adder_command(dir: &Path, args: &[&str], success: bool) -> String {
     log
 }
 
+#[test]
+fn optimizer_jobs_must_be_positive_and_unique() {
+    let temp = tempfile::tempdir().unwrap();
+    for command in ["build", "verify", "audit"] {
+        for value in ["0", "-1", "invalid"] {
+            let log = adder(temp.path(), &[command, "--opt-jobs", value], false);
+            assert!(
+                log.contains("--opt-jobs expects a positive integer"),
+                "{log}"
+            );
+        }
+        let log = adder(
+            temp.path(),
+            &[command, "--opt-jobs", "1", "--opt-jobs", "2"],
+            false,
+        );
+        assert!(log.contains("duplicate --opt-jobs"), "{log}");
+    }
+}
+
+#[test]
+#[ignore = "requires Lake"]
+fn optimizer_jobs_preserve_release_sha256() {
+    let _guard = LAKE.lock().unwrap();
+    let root = std::env::current_dir().unwrap();
+    let fixture = root.join("examples/highlevel/c11/guarded");
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    fs::create_dir(dir.join("src")).unwrap();
+    fs::copy(fixture.join("src/Main.lean"), dir.join("src/Main.lean")).unwrap();
+    let mut manifest: toml::Table = fs::read_to_string(fixture.join("Adder.toml"))
+        .unwrap()
+        .parse()
+        .unwrap();
+    manifest.insert(
+        "adder_path".into(),
+        toml::Value::String(root.to_str().unwrap().into()),
+    );
+    fs::write(dir.join("Adder.toml"), toml::to_string(&manifest).unwrap()).unwrap();
+    let build = |jobs: &str| {
+        let log = adder(
+            dir,
+            &["build", "-j", "1", "--opt-jobs", jobs, "--no-cache"],
+            true,
+        );
+        assert!(log.contains("passing candidates") && !log.contains("cache hit"));
+        ["benchmath.hex", "benchmath.creation.hex"].map(|name| {
+            let hex = fs::read_to_string(dir.join(".adder/out").join(name)).unwrap();
+            let bytes = evmrun::from_hex(hex.trim());
+            assert!(!bytes.is_empty());
+            Sha256::digest(bytes)
+        })
+    };
+    assert_eq!(build("1"), build("4"));
+}
+
 const DYNAMIC: &str = r#"import Adder.Prelude
 open Adder.Prelude
 

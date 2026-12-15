@@ -1180,7 +1180,7 @@ fn compile_yul(input: &str, out: &str) {
 }
 
 /// Which copies of a kernel are lowered.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct Copies {
     save_cost: bool,
     satellites: bool,
