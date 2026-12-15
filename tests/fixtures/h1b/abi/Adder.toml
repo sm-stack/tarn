@@ -1,0 +1,65 @@
+name = "abi"
+bounded_layout = true
+adder_path = "../../../.."
+max_heartbeats = 24000000
+kernel_seconds = 120
+
+[[test]]
+name = "address"
+selector = "b3651eea"
+args = [7]
+returns = [7]
+
+[[test]]
+name = "dirty address"
+selector = "b3651eea"
+args = ["0x100000000000000000000000000000000000000000000000000"]
+revert = ""
+
+[[test]]
+name = "field"
+selector = "2d2d6091"
+args = [42, 3]
+returns = [42]
+
+[[test]]
+name = "dirty field"
+selector = "2d2d6091"
+args = ["0x100000000000000000000000000000000000000000000000000", 3]
+revert = ""
+
+[[test]]
+name = "addresses"
+selector = "6ecb1bab"
+args = [32, 2, 7, 9]
+returns = [7]
+
+[[test]]
+name = "dirty addresses"
+selector = "6ecb1bab"
+args = [32, 2, 7, "0x100000000000000000000000000000000000000000000000000"]
+revert = ""
+
+[[test]]
+name = "flags"
+selector = "6eca170b"
+args = [32, 2, 1, 0]
+returns = [1]
+
+[[test]]
+name = "dirty flags"
+selector = "6eca170b"
+args = [32, 2, 1, 2]
+revert = ""
+
+[[test]]
+name = "dirty first bool"
+selector = "6eca170b"
+args = [32, 1, 2]
+revert = ""
+
+[[test]]
+name = "dirty first address"
+selector = "6ecb1bab"
+args = [32, 1, "0x100000000000000000000000000000000000000000000000000"]
+revert = ""

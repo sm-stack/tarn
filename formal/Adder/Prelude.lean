@@ -313,8 +313,8 @@ def pairedReturn (env : Environment) : Bool :=
 
 -- Computed arrays occupy checked output slots, just like a static result.
 register_option adder.returnWords : Nat := {
-  defValue := 8
-  descr := "maximum number of computed heap words in a dynamic ABI result"
+  defValue := 0
+  descr := "explicit computed array limit in words (longer results revert)"
 }
 
 /-- A uniform width for the dispatcher's output. Single calldata
@@ -414,6 +414,8 @@ elab "abi_words% " signature:str x:term:arg : term => do
           value := mkProj ``Prod 1 value
           t ← whnf t.appArg!
       if let some field := heap then
+        unless (← getOptions).contains `adder.returnWords do
+          throwErrorAt x "computed ABI arrays require an explicit bound. Use 'set_option adder.returnWords N' before export. Results longer than N revert. Calldata slices need no bound."
         let n ← mkAppM ``Array.size #[field]
         let h := mkApp2 (mkConst ``wadd) (lit width) n
         let words ← (List.range payloadSlots).mapM fun i => do
@@ -445,6 +447,19 @@ elab "abi_words% " signature:str x:term:arg : term => do
 private def checkedBool (x : Nat) : May Nat := do
   require! wlt x 2
   return x
+
+private def checkedAddress (x : Nat) : May Nat := do
+  require! wlt x (1 <<< 160)
+  return x
+
+-- Check the entire tail before exposing the immutable array, even when
+-- the handler observes only its length or a single element.
+def checkedElements (cd : Call) (start n bound : Nat) : May Nat := do
+  let mut valid := 1
+  for i in [0:n] do
+    valid := wand valid (wlt (cd (wadd start (wmul i 32))) bound)
+  require! valid
+  return n
 
 private partial def decodeInput (cd : Ident) (base slot width : Term) (ty : String) (t : Expr) :
     StateT (Array (Ident × Term)) TermElabM Term := do
@@ -478,6 +493,11 @@ private partial def decodeInput (cd : Ident) (base slot width : Term) (ty : Stri
     let .ok (stride,false) := ABI.layout (ty.dropEnd 2).toString | throwError "unsupported nested ABI array {ty}"
     unless stride == 1 do throwError "expected one word per ABI array element"
     let p ← bindDecoder (← `(abiTailAt $cd $base $slot (fun n => n) $width))
+    let len ← if ty == "bool[]" || ty == "address[]" then do
+      let bound := if ty == "bool[]" then 2 else (1 <<< 160 : Nat)
+      let checked ← bindDecoder (← `(checkedElements $cd $p.1 $p.2 $(quote bound)))
+      pure (checked : Term)
+    else `($p.2)
     let i := mkIdent `index
     let off ← `(Adder.wadd $p.1 (Adder.wmul $i 32))
     let value ← match ty with
@@ -486,7 +506,7 @@ private partial def decodeInput (cd : Ident) (base slot width : Term) (ty : Stri
       | "address[]" => `(Adder.Address.ofWord ($cd $off))
       | "bool[]" => `(decide ($cd $off = 1))
       | _ => throwError "unsupported ABI type {ty}"
-    return ← `(Adder.ABI.tabulate $p.2 (fun $i => $value))
+    return ← `(Adder.ABI.tabulate $len (fun $i => $value))
   if ty == "bytes" || ty.endsWith "[]" then
     let expected ← elabTerm (← match ty with
       | "bytes" => `(Adder.Surface.BytesSlice)
@@ -504,7 +524,9 @@ private partial def decodeInput (cd : Ident) (base slot width : Term) (ty : Stri
   if ty == "bool" && t.isConstOf ``Bool then
     let checked ← bindDecoder (← `(checkedBool ($cd $off)))
     return ← `(decide ($checked = 1))
-  if ty == "address" && t.isConstOf ``Address then return ← `(Adder.Address.ofWord ($cd $off))
+  if ty == "address" && t.isConstOf ``Address then
+    let checked ← bindDecoder (← `(checkedAddress ($cd $off)))
+    return ← `(Adder.Address.ofWord $checked)
   if ty == "uint256" && t.isConstOf ``Nat then return ← `($cd $off)
   unless (ty == "uint256" || ty == "bytes32") && (← isDefEq t (mkConst (if ty == "uint256" then ``Adder.U256 else ``Bytes32))) do
     throwError "unsupported tuple field {ty} for {t}"
@@ -527,7 +549,7 @@ private def handler (cd : Ident) (name : Name) (sig : String) : TermElabM Term :
     let t := params[i + call.toNat]!
     let ty := inputs[i]!
     let slot := quote index
-    let arg ← if t.isConstOf ``Bool || t.isAppOf ``Array || ty.startsWith "(" || ty == "bytes[]" || ty == "uint256[][]" || t.isConstOf ``Surface.BytesSlice then do
+    let arg ← if t.isConstOf ``Bool || t.isConstOf ``Address || t.isAppOf ``Array || ty.startsWith "(" || ty == "bytes[]" || ty == "uint256[][]" || t.isConstOf ``Surface.BytesSlice then do
       let (arg,ds) ← (decodeInput cd (quote 4) slot (quote (headWords inputs)) ty t).run decoders
       decoders := ds
       pure arg
@@ -549,8 +571,6 @@ private def handler (cd : Ident) (name : Name) (sig : String) : TermElabM Term :
       unless (ty == "uint256" || ty == "bytes32") && (← isDefEq t (mkConst expected)) do
         throwError "{name}: {ty} does not match {t}"
       `(Adder.Word256.read $cd $(quote (4 + index * 32)))
-    else if t.isConstOf ``Address && ty == "address" then
-      `(Adder.Address.ofWord (argWord $cd $slot))
     else if t.isAppOf ``Adder.Fp && ty == "uint256" then
       `(Adder.Fp.ofWord (argWord $cd $slot))
     else do
@@ -574,15 +594,20 @@ def lowerInputs (entry : Name) : CommandElabM Bool := do
   let .defnInfo info ← getConstInfo entry | return false
   let tuples := routes.filterMap fun (n, sig) => do
     let (ins, _) ← (ABI.types sig).toOption
-    if ins.any (fun t => t.startsWith "(" && (ABI.layout t).toOption.any fun v => !v.2) then some n else none
-  if tuples.isEmpty && !info.value.getUsedConstants.contains ``ABI.tabulate then return false
+    if ins.contains "bool" || ins.any (fun t => t.startsWith "(" && (ABI.layout t).toOption.any fun v => !v.2) then some n else none
+  let env ← getEnv
+  let replicated := routes.filterMap fun (n, _) => do
+    let some (.defnInfo d) := env.find? n | none
+    if d.type.getForallBody.isAppOf ``Array && d.value.getUsedConstants.contains ``Array.replicate then some n else none
+  if tuples.isEmpty && replicated.isEmpty && !info.value.getUsedConstants.contains ``ABI.tabulate then return false
   let (value, proof) ← liftTermElabM do
     let mut rules : SimpTheorems := {}
-    for lemma in [``ABI.size_tabulate, ``ABI.read_tabulate, ``ABI.default_tabulate, ``ABI.bang_tabulate, ``ABI.selectWord] do
+    for lemma in [``ABI.size_tabulate, ``ABI.read_tabulate, ``ABI.default_tabulate, ``ABI.bang_tabulate, ``ABI.selectWord, ``ABI.selectAddress,
+        ``Array.size_replicate, ``ABI.bang_replicate, ``Read.chooseEq] do
       rules ← rules.addConst lemma
     let e ← Core.transform info.value (pre := fun x => do
       if let .const n _ := x.getAppFn then
-        if tuples.contains n || (routes.any (·.1 == n) && x.getUsedConstants.contains ``ABI.tabulate) then
+        if tuples.contains n || replicated.contains n || (routes.any (·.1 == n) && x.getUsedConstants.contains ``ABI.tabulate) then
           if let .defnInfo d ← getConstInfo n then return .done (d.value.beta x.getAppArgs)
       return .continue)
     -- Reduce projections also in implicit decision instances. Their
@@ -604,7 +629,8 @@ def lowerInputs (entry : Name) : CommandElabM Bool := do
   let type ← liftTermElabM <| mkEq (mkConst name) (mkConst entry)
   let same := name ++ `same
   liftCoreM <| addDecl (.thmDecl {name := same, levelParams := [], type, value := proof})
-  if let some base ← Read.lowerEntry name then
+  let lowered ← Read.lowerEntry name
+  if let some base := lowered then
     let link := base ++ `spec
     let proof ← liftTermElabM <| mkEqTrans (mkConst (base ++ `same)) (mkConst same)
     let type ← liftTermElabM <| mkEq (mkConst base) (mkConst entry)
@@ -612,12 +638,36 @@ def lowerInputs (entry : Name) : CommandElabM Bool := do
     Read.declareLowered entry entry base (some link)
   else
     Read.declareLowered entry entry name
+  -- A project names its frames from `entry.lowered` and its counted form,
+  -- as `plain_kernel` leaves them: the same definitions under those names.
+  let final := lowered.getD name
+  for (src, dst) in [(final, entry ++ `lowered), (Read.countedName final, Read.countedName (entry ++ `lowered))] do
+    if let some (.defnInfo d) := (← getEnv).find? src then
+      unless (← getEnv).contains dst do liftCoreM <| addDecl (.defnDecl { d with name := dst })
   return true
+
+/-- A definition of this file, among those `todo` reaches, that Lean closed
+    with its error term after an error of its own. -/
+private partial def unfinished (env : Environment) (todo : List Name) (seen : NameSet := {}) : Option Name :=
+  match todo with
+  | [] => none
+  | n :: rest =>
+    if seen.contains n || (env.getModuleIdxFor? n).isSome then unfinished env rest seen else
+    match env.find? n with
+    | none => unfinished env rest (seen.insert n)
+    | some info =>
+      let used := info.type.getUsedConstants ++ (info.value?.map (·.getUsedConstants)).getD #[]
+      if info.type.hasSorry || info.value?.any (·.hasSorry) then some n
+      else unfinished env (used.toList ++ rest) (seen.insert n)
 
 /-- Synthesize a transparent entry in the generated project module. -/
 def exportContract (name : Name) : CommandElabM Name := do
   let routes := ABI.routes.getState (← getEnv)
   if routes.isEmpty then return name
+  -- A method that did not elaborate holds Lean's error term: its error is
+  -- above, and reading on from it need not end.
+  if let some bad := unfinished (← getEnv) (routes.map (·.1)).toList then
+    throwError "{bad} has an error of its own above: the contract is not read until it elaborates"
   let entry := name ++ `entry
   let cd := mkIdent `cd
   let mut items := #[]

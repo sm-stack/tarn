@@ -110,4 +110,16 @@ theorem selectWord {d : Domain} (p : Prop) [Decidable p] (x y : Word256 d) :
       Word256.mk (if p then x.val else y.val) (by split <;> first | exact x.bound | exact y.bound) := by
   split <;> rfl
 
+theorem selectAddress (p : Prop) [Decidable p] (x y : Address) :
+    (if p then x else y) =
+      Address.mk (if p then x.val else y.val) (by split <;> first | exact x.bound | exact y.bound) := by
+  split <;> rfl
+
+theorem bang_replicate [Inhabited α] (x : α) :
+    (Array.replicate n x)[i]! = if wlt i n ≠ 0 then x else default := by
+  simp only [show (wlt i n ≠ 0) ↔ i < n by simp [wlt]]
+  by_cases h : i < n
+  · rw [getElem!_pos _ _ (by simpa using h), Array.getElem_replicate, if_pos h]
+  · rw [getElem!_neg _ _ (by simpa using h), if_neg h]
+
 end Adder.ABI

@@ -1,5 +1,12 @@
+//! `adder test --fuzz N`: generated calls, the Lean source as the oracle,
+//! and revm on the fast runtime and on the one `adder build` left in
+//! `out/`, where it is of the sources as they are. A call sends value on some cases. A precompile has no
+//! meaning in the local oracle: a call whose source asks for none is held
+//! to the oracle and to making no STATICCALL to one, and a call that asks
+//! for one is held to the two runtimes agreeing. It proves nothing.
 use super::*;
-use adder::pack::Signature;
+use adder::pack::{Signature, Type};
+use ruint::aliases::U256;
 use std::fmt::Write;
 
 const SEED: u64 = 0xadd3_2026_1234_5678;
@@ -7,29 +14,80 @@ const SEED: u64 = 0xadd3_2026_1234_5678;
 struct Route {
     selector: Vec<u8>,
     words: usize,
-    // Head slot and bytes per element of each dynamic parameter.
-    tails: Vec<(usize, usize)>,
+    // Head slot, bytes per element and bits of an element of each
+    // dynamic parameter.
+    tails: Vec<(usize, usize, u16)>,
+    // The bits a canonical value of each head word has.
+    bits: Vec<u16>,
 }
+
+fn word_bits(name: &str) -> u16 {
+    match name {
+        "bool" => 1,
+        "address" => 160,
+        _ => 256,
+    }
+}
+
+fn head_bits(ty: &Type, bits: &mut Vec<u16>) {
+    match ty {
+        _ if ty.dynamic() => bits.push(256),
+        Type::Word(name) => bits.push(word_bits(name)),
+        Type::Tuple(ps) => ps.iter().for_each(|p| head_bits(&p.ty, bits)),
+        Type::Array(element, Some(n)) => (0..*n).for_each(|_| head_bits(element, bits)),
+        _ => bits.push(256),
+    }
+}
+
+/// The low `bits` of a word: what Solidity 0.8 takes for a narrow type.
+fn narrow(word: &mut [u8], bits: u16) {
+    for (i, byte) in word.iter_mut().enumerate() {
+        let above = 8 * (31 - i) as u16;
+        if above >= bits {
+            *byte = 0;
+        } else if bits - above < 8 {
+            *byte &= (1u8 << (bits - above)) - 1;
+        }
+    }
+}
+
+/// What case `i` of a route sends: mostly nothing, a wei on one case in
+/// eight, an ether on one in sixteen.
+fn value(i: usize) -> usize {
+    match i % 16 {
+        3 | 11 => 1,
+        7 => 2,
+        _ => 0,
+    }
+}
+
+const VALUES: [u64; 3] = [0, 1, 1_000_000_000_000_000_000];
 
 impl Route {
     fn from_abi(sig: &Signature) -> Result<Self> {
         let mut words = 0;
         let mut tails = vec![];
+        let mut bits = vec![];
         for p in &sig.inputs {
             if p.ty.dynamic() {
-                let width = match p.ty.text().as_str() {
-                    "bytes" => 1,
-                    "uint256[]" | "bytes32[]" => 32,
+                let (width, element) = match p.ty.text().as_str() {
+                    "bytes" => (1, 256),
+                    "uint256[]" | "bytes32[]" => (32, 256),
+                    "address[]" => (32, 160),
+                    "bool[]" => (32, 1),
                     t => return Err(format!("fuzzing {t} needs explicit [[test]] cases").into()),
                 };
-                tails.push((words, width));
+                tails.push((words, width, element));
             }
+            head_bits(&p.ty, &mut bits);
             words += p.ty.head_words();
         }
+        debug_assert_eq!(bits.len(), words);
         Ok(Self {
             selector: deploy::selector(sig).to_vec(),
             words,
             tails,
+            bits,
         })
     }
 }
@@ -69,9 +127,14 @@ fn input(i: usize, route: &Route, seed: &mut u64) -> Vec<u8> {
             }
             _ => (),
         }
+        // A narrow type is canonical but on the all-ones case and one
+        // in eight after it, which a Solidity 0.8 decoder refuses.
+        if i != 2 && i % 8 != 5 {
+            narrow(&mut word, route.bits.get(j).copied().unwrap_or(256));
+        }
         data.extend(word);
     }
-    for (index, &(slot, width)) in route.tails.iter().enumerate() {
+    for (index, &(slot, width, element)) in route.tails.iter().enumerate() {
         let offset = data.len() - base;
         let start = base + slot * 32;
         data[start..start + 32].copy_from_slice(&encoded(offset));
@@ -91,6 +154,10 @@ fn input(i: usize, route: &Route, seed: &mut u64) -> Vec<u8> {
             data.extend(random_word(seed));
         }
         data[end..].fill(0);
+        if element < 256 && i % 8 != 6 {
+            let from = end - size;
+            data[from..end].chunks_exact_mut(32).for_each(|word| narrow(word, element));
+        }
         // Mutate one field at a time, after calculating its true position.
         if index == 0 {
             match i {
@@ -115,12 +182,62 @@ fn input(i: usize, route: &Route, seed: &mut u64) -> Vec<u8> {
     data
 }
 
+/// A runtime under test: a world for each value a call may send.
+struct Runtime {
+    label: &'static str,
+    worlds: Vec<evmrun::World>,
+    spans: String,
+    gas: [Vec<u64>; 2],
+}
+
+/// STATICCALLs that entered no other contract: those to a precompile.
+fn precompile_calls(profile: &evmrun::Profile) -> u64 {
+    let all = profile.ops.get("STATICCALL").map_or(0, |x| x.1);
+    let own = profile.contracts.first().map(|c| c.1);
+    let entered = profile.contracts.iter().filter(|c| Some(c.1) != own).count() as u64;
+    all.saturating_sub(entered)
+}
+
 impl Project {
+    fn runtime(&self, label: &'static str, dir: &str, code: &[u8], spans: &str) -> Result<Runtime> {
+        let rom = self.rom(dir)?;
+        let bundle = split::Bundle::load(dir, code)?;
+        let mut worlds = vec![];
+        for value in VALUES {
+            let mut world = evmrun::World::new(code);
+            if value != 0 {
+                world = world.sending(U256::from(value));
+            }
+            if let Some(rom) = &rom {
+                rom.install(&mut world);
+            }
+            if let Some(bundle) = &bundle {
+                bundle.install(&mut world)?;
+            }
+            worlds.push(world);
+        }
+        Ok(Runtime { label, worlds, spans: spans.into(), gas: [vec![], vec![]] })
+    }
+
+    /// The runtime of `adder build`, where `out/` holds one built from
+    /// the sources as they are.
+    fn built(&self) -> Result<Option<Runtime>> {
+        let base = Path::new("out").join(&self.name);
+        let Ok(hex) = fs::read_to_string(base.with_extension("hex")) else {
+            return Ok(None);
+        };
+        let code = bytes(hex.trim())?;
+        let spans = fs::read_to_string(base.with_extension("spans")).unwrap_or_default();
+        if spans.lines().next().is_some_and(|key| spans::fingerprint(&self.entry, &code).map_or(true, |now| now != key)) {
+            println!("  out · skipped, the source changed since adder build");
+            return Ok(None);
+        }
+        Ok(Some(self.runtime("out", "out", &code, &spans)?))
+    }
+
     pub(super) fn fuzz(&self, code: &[u8], n: usize, spans: &str) -> Result<()> {
         let graph = fs::read_to_string("Export.graph")?;
-        if graph.lines().any(|line| line.starts_with("pre ")) {
-            return Err("use explicit [[test]] cases for precompiles. The local Lean oracle supports Keccak only".into());
-        }
+        let pre = graph.lines().any(|line| line.starts_with("pre "));
         let mut routes = self
             .abi("Export")?
             .iter()
@@ -136,6 +253,7 @@ impl Project {
                         selector: id,
                         words,
                         tails: vec![],
+                        bits: vec![],
                     })
                 }
             }
@@ -148,14 +266,14 @@ impl Project {
             &include_str!("Fuzz.lean").replace("@ENTRY@", &self.lean_entry("Export")?),
         )?;
         let mut seed = SEED;
-        let mut world = evmrun::World::new(code);
-        if let Some(rom) = self.rom("test")? {
-            rom.install(&mut world);
-        }
-        if let Some(bundle) = split::Bundle::load("test", code)? {
-            bundle.install(&mut world)?;
-        }
-        let mut gas = [vec![], vec![]];
+        let mut runtimes = vec![self.runtime("fast", "test", code, spans)?];
+        runtimes.extend(self.built()?);
+        // A satellite is called as a precompile is: its calls are not told apart here.
+        let alone = split::Bundle::load("test", code)?.is_none() && !Path::new("out/bundle.json").exists();
+        let (mut asked, mut paid) = (0, 0);
+        // Calls that reach a precompile the source asks for none on: the
+        // answers are still compared, and the run fails at its end.
+        let mut early: Vec<String> = vec![];
         let mut start = 0;
         while start < n {
             let mut batch = String::new();
@@ -166,6 +284,7 @@ impl Project {
                     return Err("fuzz inputs support up to 4096 ABI head words".into());
                 }
                 let data = input(i / routes.len(), route, &mut seed);
+                let sent = value(i / routes.len());
                 // Dynamic tails can exceed the head limit many times over.
                 // Osaka charges at least 10 gas per zero byte and 40 per
                 // nonzero byte. evmrun accepts only valid 10M-gas transactions.
@@ -173,67 +292,135 @@ impl Project {
                 if 21_000 + 10 * tokens > 10_000_000 {
                     return Err(format!("fuzz case {i} exceeds the revm calldata gas limit").into());
                 }
-                let out = world.call(&data);
-                if !out.reverted && out.error.is_some() {
-                    return Err(format!(
-                        "fuzz case {i} halted on 0x{}: {:?}",
-                        evmrun::to_hex(&data),
-                        out.error
-                    )
-                    .into());
-                }
+                write!(batch, "{}", VALUES[sent])?;
                 for b in &data {
-                    write!(batch, "{b} ")?;
+                    write!(batch, " {b}")?;
                 }
                 batch.push('\n');
-                calls.push((i, data, out));
+                calls.push((i, data, sent));
                 if batch.len() >= 4 * 1024 * 1024 {
                     break;
                 }
             }
             start += calls.len();
             fs::write("fuzz.inputs", batch)?;
-            let log = String::from_utf8(run_command(Command::new("lake").args([
-                "env",
-                "lean",
-                "Fuzz.lean",
-            ]))?)?;
-            let mut rows = log.lines().filter_map(|line| line.strip_prefix("oracle "));
-            for (i, data, out) in calls {
-                let mut row = rows
-                    .next()
-                    .ok_or("Lean oracle returned too few results")?
-                    .split_whitespace();
+            let mut lean = Command::new("lake");
+            let lean = lean.args(["env", "lean", "Fuzz.lean"]);
+            let out = lean.output().map_err(|e| format!("cannot run {lean:?}: {e}"))?;
+            let log = String::from_utf8(out.stdout)?;
+            if !out.status.success() {
+                return Err(format!("{lean:?} failed\n{log}{}", String::from_utf8_lossy(&out.stderr)).into());
+            }
+            // Before each result the oracle says a line for each
+            // precompile the source asked for on that call.
+            let (mut results, mut need) = (vec![], 0);
+            for line in log.lines() {
+                if line == "adder-pre" {
+                    need += 1;
+                } else if let Some(row) = line.strip_prefix("oracle ") {
+                    results.push((row, std::mem::take(&mut need)));
+                }
+            }
+            let mut rows = results.into_iter();
+            for (i, data, sent) in calls {
+                let (row, need) = rows.next().ok_or("Lean oracle returned too few results")?;
+                let mut row = row.split_whitespace();
                 let status = row.next().ok_or("missing Lean status")?;
                 let expected = row
                     .map(str::parse::<u8>)
                     .collect::<std::result::Result<Vec<_>, _>>()?;
-                let actual = if out.reverted { "revert" } else { "return" };
-                if status != actual || expected != out.output {
-                    return Err(format!(
-                        "fuzz case {i} calldata 0x{}: Lean {status} 0x{}, revm {actual} 0x{}{}",
-                        evmrun::to_hex(&data),
-                        evmrun::to_hex(&expected),
-                        evmrun::to_hex(&out.output),
-                        cases::cause(&out, spans)
-                    )
-                    .into());
+                let call = format!("fuzz case {i} calldata 0x{}{}", evmrun::to_hex(&data), match VALUES[sent] {
+                    0 => String::new(),
+                    wei => format!(" value {wei}"),
+                });
+                let mut ran: Vec<(evmrun::Outcome, u64)> = vec![];
+                for runtime in &mut runtimes {
+                    let world = &runtime.worlds[sent];
+                    let (out, made) = if pre {
+                        let (out, profile) = world.profile(&data);
+                        let made = precompile_calls(&profile);
+                        (out, made)
+                    } else {
+                        (world.call(&data), 0)
+                    };
+                    let which = if runtime.label == "fast" { String::new() } else { format!(" (the runtime in {}/)", runtime.label) };
+                    if !out.reverted && out.error.is_some() {
+                        return Err(format!("{call} halted{which}: {:?}", out.error).into());
+                    }
+                    let actual = if out.reverted { "revert" } else { "return" };
+                    if need == 0 && (status != actual || expected != out.output) {
+                        return Err(format!(
+                            "{call}: Lean {status} 0x{}, revm {actual} 0x{}{which}{}",
+                            evmrun::to_hex(&expected),
+                            evmrun::to_hex(&out.output),
+                            cases::cause(&out, &runtime.spans)
+                        )
+                        .into());
+                    }
+                    // A call is counted once, whichever runtime shows it.
+                    let new = !early.last().is_some_and(|said: &String| said.starts_with(&call));
+                    if need == 0 && alone && made != 0 && new {
+                        early.push(format!("{call}: {made} STATICCALL to a precompile{which}"));
+                    }
+                    runtime.gas[out.reverted as usize].push(out.gas);
+                    ran.push((out, made));
                 }
-                gas[out.reverted as usize].push(out.gas);
+                if let [(fast, made), (built, again)] = &ran[..] {
+                    if (fast.reverted, &fast.output) != (built.reverted, &built.output) {
+                        return Err(format!(
+                            "{call}: the fast runtime {} 0x{}, the one in out/ {} 0x{}",
+                            if fast.reverted { "reverts" } else { "returns" },
+                            evmrun::to_hex(&fast.output),
+                            if built.reverted { "reverts" } else { "returns" },
+                            evmrun::to_hex(&built.output),
+                        )
+                        .into());
+                    }
+                    let new = !early.last().is_some_and(|said: &String| said.starts_with(&call));
+                    if alone && need != 0 && again > made && new {
+                        early.push(format!("{call}: the runtime in out/ makes {again} STATICCALLs to precompiles, the fast one {made}"));
+                    }
+                }
+                asked += (need != 0) as usize;
+                paid += (sent != 0) as usize;
             }
             if rows.next().is_some() {
                 return Err("extra Lean oracle results".into());
             }
         }
+        if let Some(first) = early.first() {
+            return Err(format!(
+                "every answer agrees, but {} of {n} calls reach a precompile the source asks for none on; the first: {first}",
+                early.len()
+            )
+            .into());
+        }
         println!("Fuzz · {n} passed · Lean vs revm · seed 0x{SEED:x}");
-        for (label, values) in ["success", "revert"].into_iter().zip(gas) {
-            match (values.iter().min(), values.iter().max()) {
-                (Some(lo), Some(hi)) => println!(
-                    "  {label} {} · gas min / avg / max  {lo} / {} / {hi}",
-                    values.len(),
-                    values.iter().sum::<u64>() / values.len() as u64
-                ),
-                _ => println!("  {label} 0 · no samples"),
+        let both = runtimes.len() == 2;
+        if asked > 0 {
+            println!(
+                "  precompiles · {asked} calls ask for one: {} · {} ask for none: held to Lean, no STATICCALL made",
+                if both { "the fast runtime and out/ agree" } else { "run for halts only, adder build adds the comparison" },
+                n - asked
+            );
+        }
+        println!("  value · {paid} calls sent some{}", if both { " · out · every call agrees with the fast runtime" } else { "" });
+        for runtime in &runtimes {
+            for (label, values) in ["success", "revert"].into_iter().zip(&runtime.gas) {
+                // The fast runtime's two lines are as they have been.
+                let (name, bar) = if runtime.label == "fast" {
+                    (String::new(), "gas min / avg / max  ")
+                } else {
+                    (format!("{} ", runtime.label), "gas ")
+                };
+                match (values.iter().min(), values.iter().max()) {
+                    (Some(lo), Some(hi)) => println!(
+                        "  {name}{label} {} · {bar}{lo} / {} / {hi}",
+                        values.len(),
+                        values.iter().sum::<u64>() / values.len() as u64
+                    ),
+                    _ => println!("  {name}{label} 0 · no samples"),
+                }
             }
         }
         Ok(())
@@ -269,5 +456,55 @@ mod tests {
         assert_eq!(input(9, &route, &mut seed)[slot..slot + 32], [255; 32]);
         assert_eq!(input(10, &route, &mut seed)[164..196], [255; 32]);
         assert_eq!(input(14, &route, &mut seed).len() % 32, 3);
+    }
+
+    #[test]
+    fn narrow_types_are_canonical_but_on_the_dirty_cases() {
+        // Arrange
+        let route = Route::from_abi(&Signature::parse("f(uint256,address,bool,address[],bool[])").unwrap()).unwrap();
+        let mut seed = SEED;
+        // A case may be cut short: a word not there is as zero.
+        let word = |call: &[u8], slot: usize| call.get(4 + 32 * slot..36 + 32 * slot).map_or(U256::ZERO, U256::from_be_slice);
+        // Act
+        let calls: Vec<Vec<u8>> = (0..64).map(|i| input(i, &route, &mut seed)).collect();
+        // Assert
+        assert_eq!(route.bits, [256, 160, 1, 256, 256]);
+        assert_eq!(route.tails, [(3, 32, 160), (4, 32, 1)]);
+        for (i, call) in calls.iter().enumerate() {
+            if i != 2 && i % 8 != 5 {
+                assert!(word(call, 1) < U256::from(1) << 160, "case {i} has a dirty address");
+                assert!(word(call, 2) < U256::from(2), "case {i} has a dirty flag");
+            }
+        }
+        assert!(calls.iter().any(|call| word(call, 2) > U256::from(1)), "no case has a dirty flag");
+        assert!(calls.iter().any(|call| word(call, 1) >> 160 != U256::ZERO), "no case has a dirty address");
+    }
+
+    #[test]
+    fn some_cases_send_value() {
+        // Arrange
+        let sent = |i| VALUES[value(i)];
+        // Act
+        let all: Vec<u64> = (0..16).map(sent).collect();
+        // Assert
+        assert_eq!(all.iter().filter(|wei| **wei == 1).count(), 2);
+        assert_eq!(all.iter().filter(|wei| **wei > 1).count(), 1);
+        assert_eq!(sent(0), 0);
+    }
+
+    #[test]
+    fn a_word_is_cut_to_its_bits() {
+        // Arrange
+        let mut flag = [0xff; 32];
+        let mut address = [0xff; 32];
+        let mut whole = [0xff; 32];
+        // Act
+        narrow(&mut flag, 1);
+        narrow(&mut address, 160);
+        narrow(&mut whole, 256);
+        // Assert
+        assert_eq!(U256::from_be_bytes(flag), U256::from(1));
+        assert_eq!(U256::from_be_bytes(address), (U256::from(1) << 160) - U256::from(1));
+        assert_eq!(whole, [0xff; 32]);
     }
 }

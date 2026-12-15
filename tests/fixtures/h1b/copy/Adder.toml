@@ -1,0 +1,22 @@
+name = "copy"
+adder_path = "../../../.."
+max_heartbeats = 24000000
+kernel_seconds = 120
+
+[[test]]
+name = "0 bytes"
+selector = "443e429c"
+args = [32, 0]
+returns = [32, 0]
+
+[[test]]
+name = "3 bytes"
+selector = "443e429c"
+args = [32, 3, "0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"]
+returns = [32, 3, "0xffffff0000000000000000000000000000000000000000000000000000000000"]
+
+[[test]]
+name = "33 bytes"
+selector = "443e429c"
+args = [32, 33, 123, "0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"]
+returns = [32, 33, 123, "0xff00000000000000000000000000000000000000000000000000000000000000"]

@@ -1,0 +1,40 @@
+name = "equal"
+adder_path = "../../../.."
+max_heartbeats = 24000000
+kernel_seconds = 120
+
+[[test]]
+name = "same"
+selector = "c32c70b1"
+args = [7, 7]
+returns = [14]
+
+[[test]]
+name = "not the same"
+selector = "c32c70b1"
+args = [7, 8]
+revert = ""
+
+[[test]]
+name = "small with the flag"
+selector = "21e42c84"
+args = [3, 5, 1]
+returns = [10]
+
+[[test]]
+name = "small without the flag"
+selector = "21e42c84"
+args = [3, 5, 0]
+revert = ""
+
+[[test]]
+name = "large and equal"
+selector = "21e42c84"
+args = [9, 9, 0]
+returns = [531]
+
+[[test]]
+name = "large and not equal"
+selector = "21e42c84"
+args = [9, 10, 1]
+revert = ""

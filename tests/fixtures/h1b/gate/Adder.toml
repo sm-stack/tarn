@@ -1,0 +1,34 @@
+name = "gate"
+adder_path = "../../../.."
+max_heartbeats = 24000000
+kernel_seconds = 120
+
+[[test]]
+name = "both true"
+selector = "f21fed59"
+args = [1, 2, 0, 1]
+returns = [3]
+
+[[test]]
+name = "nonzero address"
+selector = "f21fed59"
+args = [1, 2, 5, 1]
+returns = [8]
+
+[[test]]
+name = "false"
+selector = "f21fed59"
+args = [1, 2, 0, 0]
+returns = [2]
+
+[[test]]
+name = "dirty bool"
+selector = "f21fed59"
+args = [1, 2, 0, 2]
+revert = ""
+
+[[test]]
+name = "framed"
+selector = "53fe38e2"
+args = [1, 2]
+returns = [24]
