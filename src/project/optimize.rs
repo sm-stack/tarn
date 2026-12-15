@@ -22,6 +22,8 @@ const BOUNDED_OBJECTS: &str = "--beam 2 --moves 3 --swap 6 --again 0 --hot 0 --t
 // Expanded loop bodies expose repeated literals and address arithmetic.
 const INLINE_OBJECTS: &str = "--pin 1 --immediate-offsets 1 --fuse-count 1 --align-turns 1";
 const CASCADE: &str = "--hot 1 --cascade 1";
+const FACTORED: &str = "--hot 1 --cascade 1 --factor 1";
+const PACKED: &str = "--hot 1 --cascade 1 --factor 1 --table-only 1";
 // Large structured kernels can spend most of the build trying the same
 // loop order for each individual optimization. Group those trials when
 // the project asks for a bounded search. Keep the plain layout in DEV.
@@ -188,6 +190,35 @@ struct Candidate {
     gas: u64,
     price: u128,
     plan: ExportPlan,
+}
+
+// Count executed swaps across the whole linked program, including
+// argument preparation, entry, return and continuation at every call.
+struct FrameCost {
+    swaps: u128,
+    gas: Vec<u64>,
+}
+
+impl FrameCost {
+    fn no_slower_than(&self, prior: &Self) -> bool {
+        self.gas.len() == prior.gas.len() && self.gas.iter().zip(&prior.gas).all(|(a, b)| a <= b)
+    }
+
+    fn improves_order(&self, prior: &Self) -> bool {
+        self.swaps < prior.swaps && self.no_slower_than(prior)
+    }
+}
+
+fn frame_cost(code: &[u8], cases: &[Case]) -> Result<FrameCost> {
+    let mut swaps = 0u128;
+    let mut gas = Vec::new();
+    for case in cases {
+        let (out, trace) = case.profile(code, "", None)?;
+        gas.push(out.gas);
+        let n = trace.steps.iter().filter(|(_, op, _)| (0x90..=0x9f).contains(op)).count();
+        swaps += 3 * n as u128 * u128::from(case.weight());
+    }
+    Ok(FrameCost { swaps, gas })
 }
 
 impl Candidate {
@@ -769,7 +800,18 @@ import Adder.GenBundle
             let mut group = (u128::MAX, usize::MAX, 0);
             let mut motion = u128::MAX;
             let mut static_unroll = None;
+            let scalar_frames = measured && !self.build.external_rom && !self.bounded_layout
+                && loops.is_empty() && !graph.graph.needs_regions(&graph.bodies);
+            let factor = scalar_frames && adder::simplify::can_factor(&graph);
+            let orders = scalar_frames && graph.bodies.len() >= 2;
+            let mut normal = None;
+            let mut packed = None;
             let mut trials = searches(self.bounded_layout)
+                .chain([PACKED, FACTORED].into_iter().filter(|_| factor))
+                .chain(["--hot 1 --cascade 1 --frame-order 1",
+                        "--hot 1 --cascade 1 --frame-order 2",
+                        "--hot 1 --cascade 1 --frame-order 3",
+                        "--hot 1 --cascade 1 --frame-order 4"].into_iter().filter(|_| orders))
                 .map(|f| (f, 0))
                 .chain((1..=8).filter(|_| measured).map(|m| ("", m)))
                 .enumerate()
@@ -795,6 +837,7 @@ import Adder.GenBundle
                     }
                     trials.next();
                     let mut flags = base.to_owned();
+                    if factor && flags.contains("--frame-order") { flags.push_str(" --factor 1"); }
                     if mode == 8 {
                         let Some(extra) = static_unroll.take() else {
                             continue;
@@ -966,6 +1009,24 @@ import Adder.GenBundle
                                 if let Err(e) = candidate.measure_once(&workload, &mut prices) {
                                     rejected = Some(e);
                                     continue;
+                                }
+                                // Compare like-for-like on the same export. If the
+                                // reference failed, never guess a SWAP improvement.
+                                if flags == PACKED {
+                                    packed = Some(frame_cost(&candidate.code, &workload)?);
+                                } else if flags == FACTORED || (orders && !factor && flags == CASCADE) {
+                                    let cost = frame_cost(&candidate.code, &workload)?;
+                                    if packed.as_ref().is_some_and(|p| !cost.no_slower_than(p)) {
+                                        continue;
+                                    }
+                                    normal = Some(cost);
+                                } else if flags.contains("--frame-order") {
+                                    let Some(prior) = &normal else { continue };
+                                    let cost = frame_cost(&candidate.code, &workload)?;
+                                    if trace {
+                                        eprintln!("{flags} · weighted SWAP gas {} → {}", prior.swaps, cost.swaps);
+                                    }
+                                    if !cost.improves_order(prior) { continue; }
                                 }
                                 if mode == 0
                                     && (combined || (scalar && flags.starts_with("--hot 1")))
@@ -1331,6 +1392,20 @@ mod tests {
             cascade: vec![],
         };
         assert_eq!(hot_bodies(&graph, Some(&sample)), [2, 0]);
+    }
+
+    #[test]
+    fn conventions_require_fewer_weighted_swaps_and_no_slower_case() {
+        let cases = [1, 4].map(|w| {
+            toml::from_str::<Case>(&format!("name = 'stop'\nreturns = []\nweight = {w}")).unwrap()
+        });
+        // Count the executed SWAP, ignoring PUSH data and dead code.
+        let prior = frame_cost(&[0x60, 0x90, 0x5f, 0x90, 0, 0x90], &cases).unwrap();
+        assert_eq!(prior.swaps, 15);
+        assert_eq!(prior.gas, [8, 8]);
+        assert!(!prior.improves_order(&prior));
+        assert!(!FrameCost { swaps: 12, gas: vec![9, 5] }.improves_order(&prior));
+        assert!(FrameCost { swaps: 12, gas: vec![8, 7] }.improves_order(&prior));
     }
 
     #[test]

@@ -186,7 +186,11 @@ pub fn guided(
         // Two jumps, two destinations and two PUSH2s, plus a possible
         // stack move for each result and repeated parameter.
         let saved = 24 + 3 * (body.next.len() + fanout.saturating_sub(1)) as u64;
-        let cost = count.saturating_mul(bytes);
+        // A measured all-sites expansion also removes the shared leaf.
+        // Still charge every copy against the proof budget below.
+        let removed = usize::from(calls.is_some() && body.graph.loops.is_empty());
+        // Reserve up to one instruction for layout changes at the site.
+        let cost = (count - removed).saturating_mul(bytes).max(bytes.min(4));
         let score = u128::from(hits) * u128::from(saved) * 1024 / cost as u128;
         choices.push((
             std::cmp::Reverse(score),
@@ -282,6 +286,14 @@ mod tests {
             .nodes
             .resize(MAX_EXTRA_NODES + 1, FNode::WVar(0));
         assert_eq!(plan(&g, &["square"], usize::MAX, 1), "");
+        assert_eq!(guided(&g, &["square"], usize::MAX, 1, Some(&BTreeMap::from([(0, 9)])), &[]), "");
+    }
+
+    #[test]
+    fn measured_leaf_recovers_the_removed_copy() {
+        let g = adder::graph::parse("B\nWV 0\nwmul 0 0\nwadd 1 0\nN 2\nW 4\nwcall 0 0 0\nO 1\n");
+        assert_eq!(plan(&g, &["poly"], 4, 1), "");
+        assert_eq!(guided(&g, &["poly"], 4, 1, Some(&BTreeMap::from([(0, 2)])), &[]), "poly");
     }
 
     #[test]

@@ -887,7 +887,10 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
         }
     }
     let mut alternative = None;
-    if share.simplify && adder::simplify::eligible(&source) {
+    if share.simplify && share.factor {
+        let proof = adder::simplify::factor(&mut source);
+        if !proof.is_empty() { std::fs::write(&sidecar, proof).expect("write"); }
+    } else if share.simplify && adder::simplify::eligible(&source) {
         let arrays = adder::graph::has_payloads(&source.requires, &source.bodies) || source.graph.needs_regions(&source.bodies);
         let mut candidate = read_graph(path);
         let expand = if opt.objects { adder::simplify::expand_selected } else { adder::simplify::expand };
@@ -1183,6 +1186,7 @@ fn compile_yul(input: &str, out: &str) {
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct Copies {
     save_cost: bool,
+    factor: bool,
     satellites: bool,
     specialize: bool,
     expand: u32,
@@ -1246,6 +1250,7 @@ fn sharing(args: &[String]) -> Copies {
     let expanding_bundle = on("--objects") && on("--expand");
     Copies {
         save_cost: false,
+        factor: on("--factor"),
         satellites: on("--objects"),
         specialize: !expanding_bundle && on("--deep-hot"),
         expand: flag(args, "--expand").and_then(|x| x.parse().ok()).unwrap_or(0),
@@ -1288,7 +1293,7 @@ fn options(args: &[String]) -> codegen::Options {
     for pair in args.chunks(2).filter(|pair| !["--placed", "--form", "--as", "--hint"].contains(&pair[0].as_str())) {
         let value: usize = pair[1].parse().expect("option value");
         match pair[0].as_str() {
-            "--share" | "--fold" | "--stop-only" | "--simplify" | "--stride-bounds" | "--word-bounds" | "--lanes" | "--lazy-mod" | "--reduce-words" | "--forward" | "--expand" | "--budget" => {}
+            "--factor" | "--share" | "--fold" | "--stop-only" | "--simplify" | "--stride-bounds" | "--word-bounds" | "--lanes" | "--lazy-mod" | "--reduce-words" | "--forward" | "--expand" | "--budget" => {}
             "--beam" => opt.beam = value,
             "--moves" => opt.max_moves = value,
             // A depth that is asked for is the only one tried.
@@ -1300,6 +1305,8 @@ fn options(args: &[String]) -> codegen::Options {
             "--runs" => opt.runs = value as u64,
             "--hot" => opt.hot = value != 0,
             "--fuse-count" => opt.fuse_count = value != 0,
+            "--table-only" => opt.table_only = value != 0,
+            "--frame-order" => opt.frame_order = value as usize,
             "--cascade" => opt.cascade = value != 0,
             "--pin" => opt.pin = value != 0,
             "--align-turns" => opt.align_turns = value != 0,

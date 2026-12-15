@@ -1170,3 +1170,89 @@ fn grouping_cannot_delay_a_requirement_past_the_next_array_base() {
     assert!(low.ops[choices[0][0]..choices[1][0]].iter().any(|op| matches!(op, LOp::Base(Some(_)))));
     assert!(grouped(&low, &all, choices, false).is_none());
 }
+
+#[test]
+fn discard_dead_slots_before_pushing_a_literal() {
+    for n in 1..=16 {
+        for push in [vec![0x5f], vec![0x61, 0x92, 0x50]] {
+            let mut code = push.clone();
+            code.push(0x8f + n as u8);
+            code.extend(vec![0x50; n]);
+            assert_eq!(compact_moves(&mut code, 0, true), 3);
+            assert_eq!(code, [vec![0x50; n], push].concat());
+        }
+    }
+    for mut code in [vec![0x5f, 0x92, 0x50, 0x50], vec![0x60, 0x92, 0x50, 0x50, 0x50]] {
+        let original = code.clone();
+        assert_eq!(compact_moves(&mut code, 0, true), 0);
+        assert_eq!(code, original);
+    }
+}
+
+#[test]
+fn calldata_size_tracks_the_original_slot_across_moves() {
+    let mut code = [0x60, 0xa4, 0x81, 0x10];
+    assert_eq!(super::moves::repeat_size(&mut code), 1);
+    assert_eq!(code, [0x60, 0xa4, 0x36, 0x10]);
+    let mut code = [0x60, 0x80, 0x90, 0x80, 0x81, 0x5b, 0x82];
+    assert_eq!(super::moves::repeat_size(&mut code), 2);
+    assert_eq!(code, [0x60, 0x80, 0x90, 0x36, 0x36, 0x5b, 0x82]);
+}
+
+#[test]
+fn stack_conventions_preserve_argument_and_result_order_at_each_call() {
+    let text = "B\nWV 0\nWV 1\nWV 2\nwsub 0 1\nwadd 1 2\nN 3 4\nW 0\nU 3\nU 2\nwcall 0 0 0 1 2\nwcall 0 1 0 1 2\nwcall 0 0 3 2 4\nwcall 0 1 3 2 4\nO 3 4 5 6\n";
+    let (low, words, _) = laid(text);
+    for frame_order in [1, 2, 3, 4] {
+        let opt = Options { frame_order, ..Options::default() };
+        let built = emit_structured(&low, &words.places, &opt, 0).unwrap();
+        assert!(built.plan.iter().any(|l| l.ends_with(&format!(" ORDER {frame_order}"))));
+        let out = evmrun::World::new(&built.linked()).call(&U256::from(12).to_be_bytes::<32>());
+        assert_eq!(out.error, None);
+        let expected = [9, 5, 7, 7].map(|x| U256::from(x).to_be_bytes::<32>()).concat();
+        assert_eq!(out.output, expected);
+    }
+}
+
+#[test]
+fn resident_word_needs_just_one_byte_store_at_any_offset() {
+    let (low, _, _) = laid("U 0\nU ab\nhash 0:0:32\nhash 1:0:32\nO 2 3\n");
+    let parts = |words: &[u32], cuts: &[(u8,u8)]| crate::graph::Parts::new(words, cuts);
+    for i in 0..32 {
+        let mut b = Builder::new(&low, &Options::default());
+        let mut ops = vec![];
+        b.hash_of(2, parts(&[0], &[(0, 32)]), None, &mut ops);
+        ops.clear();
+        let changed = parts(&[0,1,0], &[(0,i), (31,1), (i+1,31-i)]);
+        b.hash_of(3, changed, None, &mut ops);
+        assert_eq!(ops.len(), 2, "byte {i}");
+        assert_eq!(ops[0].tail, [0x53]);
+        assert_eq!(ops[0].imms.last(), Some(&U256::from(i)));
+        ops.clear();
+        b.hash_of(3, changed, None, &mut ops);
+        assert_eq!(ops.len(), 1);
+        assert_eq!(ops[0].tail.last(), Some(&0x20));
+    }
+}
+
+#[test]
+fn scratch_residency_ends_at_aliasing_writes() {
+    use crate::graph::{CallInput, Parts};
+    let (mut low, _, _) = laid("W 0\nW 32\nhash 0:0:32\nhash 1:0:32\nO 2 3\n");
+    let parts = Parts::new(&[0], &[(0, 32)]);
+    for write in [
+        LOp::MStore(0, 1, 0),
+        LOp::CdCopy(0, 1, 0),
+        LOp::MemCopy(0, 1, 0),
+        LOp::Pre(2, 1, CallInput::Words, parts, (0, false)),
+    ] {
+        low.ops[3] = write;
+        let mut b = Builder::new(&low, &Options::default());
+        let mut ops = vec![];
+        b.hash_of(2, parts, None, &mut ops);
+        b.node(3, &mut ops);
+        ops.clear();
+        b.hash_of(2, parts, None, &mut ops);
+        assert_eq!(ops[0].tail, [0x52], "{write:?}");
+    }
+}

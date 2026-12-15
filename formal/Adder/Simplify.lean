@@ -28,6 +28,8 @@ structure Values (c : Ctx) (r : Option Nat) (v : Nat → Nat) : Prop where
   num : ∀ {i k}, c.node i = some (.num k) → v i = k
   op : ∀ {i o xs}, get c i = some (.op o xs) → v i = o.eval (xs.map v)
   word : ∀ {i}, isWordNode c i = true → v i < W
+  hash : ∀ {i xs cuts}, get c i = some (.hash xs cuts) → v i < W
+  keccak : ∀ {i xs}, get c i = some (.keccak xs) → v i < W
   counter : ∀ {i j}, c.node i = some (.wvar j) → r = some j → v i < W
 
 def lit (c : Ctx) (i : Nat) : Option Nat :=
@@ -700,10 +702,102 @@ theorem flag_ok (h : Values c r v) {w} (e : flag c w = true) : v w = 0 ∨ v w =
   split at e
   all_goals first | contradiction | (rename_i hw; simp only [h.op hw, List.map, Op.eval]; split <;> decide)
 
+-- A local proof keeps the arithmetic certificate constructive.
+private theorem complementBit {x n : Nat} (hx : x < 2^n) (i : Nat) :
+    (mask n - x).testBit i = (decide (i < n) && !x.testBit i) := by
+  induction i generalizing x n with
+  | zero =>
+    cases n with
+    | zero => simp only [mask, Nat.pow_zero, Nat.sub_self, Nat.zero_sub, Nat.zero_testBit, Nat.not_lt_zero, decide_false, Bool.false_and]
+    | succ n =>
+      rw [Nat.testBit_eq_decide_div_mod_eq, Nat.testBit_eq_decide_div_mod_eq]
+      simp only [mask, Nat.pow_succ, Nat.pow_zero, Nat.div_one, Nat.zero_lt_succ,
+        decide_true, Bool.true_and]
+      rw [Nat.pow_succ] at hx
+      by_cases h : x % 2 = 1
+      · rw [decide_eq_true h, decide_eq_false (by omega : (2^n * 2 - 1 - x) % 2 ≠ 1)]
+        rfl
+      · rw [decide_eq_false h, decide_eq_true (by omega : (2^n * 2 - 1 - x) % 2 = 1)]
+        rfl
+  | succ i ih =>
+    cases n with
+    | zero => simp only [mask, Nat.pow_zero, Nat.sub_self, Nat.zero_sub, Nat.zero_testBit, Nat.not_lt_zero, decide_false, Bool.false_and]
+    | succ n =>
+      rw [Nat.testBit_succ, Nat.testBit_succ]
+      rw [Nat.pow_succ] at hx
+      rw [show (mask (n+1) - x) / 2 = mask n - x / 2 by
+        unfold mask; rw [Nat.pow_succ]; omega, ih (by omega)]
+      simp only [Nat.succ_lt_succ_iff]
+
+theorem complement_extract {d k s : Nat} (hd : d < W) (hs : s + k ≤ 256) :
+    mask k - clip d s (mask k) = clip (W - 1 - d) s (mask k) := by
+  have hx : clip d s (mask k) < 2^k :=
+    Nat.lt_of_le_of_lt Nat.and_le_right (by unfold mask; have := Nat.two_pow_pos k; omega)
+  apply Nat.eq_of_testBit_eq
+  intro i
+  rw [complementBit hx]
+  change _ = (clip (mask 256 - d) s (mask k)).testBit i
+  simp only [clip, Nat.testBit_and, Nat.testBit_shiftRight, complementBit hd]
+  by_cases hi : i < k
+  · simp only [mask, bit_mask, decide_eq_true hi, decide_eq_true (show s+i < 256 by omega),
+      Bool.and_true, Bool.true_and]
+  · simp only [mask, bit_mask, decide_eq_false hi, Bool.and_false, Bool.false_and]
+
+private def digestWord (c : Ctx) (r : Option Nat) (x : Nat) :=
+  match get c x with
+  | some (.hash ..) | some (.keccak ..) => true
+  | _ => small c r x
+
+private theorem digestWord_ok (h : Values c r v) {x} (e : digestWord c r x = true) : v x < W := by
+  unfold digestWord at e
+  split at e
+  · exact h.hash (by assumption)
+  · exact h.keccak (by assumption)
+  · exact small_ok h e
+
+private def complement (c : Ctx) (r : Option Nat) (w a b : Nat) : Bool :=
+  match lit c a, get c b, get c w with
+  | some m, some (.op .and [u,p]), some (.op .and [z,q]) =>
+    match get c u, get c z with
+    | some (.op .shr [s,x]), some (.op .shr [t,y]) =>
+      match lit c s with
+      | some j =>
+        let k := m.log2 + 1
+        decide (k ≤ 256 ∧ j + k ≤ 256) && m == mask k && p == a && q == a &&
+          t == s && isOp c y .not [x] && digestWord c r x
+      | none => false
+    | _, _ => false
+  | _, _, _ => false
+
+private theorem complement_ok (h : Values c r v) {w a b} (e : complement c r w a b = true) :
+    v w = (v a + W - v b) % W := by
+  unfold complement at e
+  split at e <;> try contradiction
+  rename_i m u p z q ha hb hw
+  split at e <;> try contradiction
+  rename_i s x t y hu hz
+  split at e <;> try contradiction
+  rename_i j hj
+  simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at e
+  obtain ⟨⟨⟨⟨⟨⟨⟨hk,hs⟩,hm⟩,rfl⟩,rfl⟩,rfl⟩,hy⟩,hx⟩ := e
+  have lt : j < 256 := by omega
+  simp only [h.op hw, h.op hb, h.op hu, h.op hz, h.eqOp hy, h.litEq hj, h.litEq ha,
+    List.map, Op.eval, if_pos lt, ← Nat.shiftRight_eq_div_pow]
+  have bound : m < W := by
+    have he := Nat.pow_le_pow_right (by decide : 0 < 2) hk
+    unfold mask at hm; unfold W; omega
+  have key := complement_extract (digestWord_ok h hx) hs
+  rw [← hm] at key
+  unfold clip at key
+  have le : (v x >>> j &&& m) ≤ m := Nat.and_le_right
+  change ((W - 1 - v x) >>> j &&& m) = (m + W - (v x >>> j &&& m)) % W
+  rw [← key, show m + W - (v x >>> j &&& m) = m - (v x >>> j &&& m) + W by omega]
+  rw [Nat.add_mod_right, Nat.mod_eq_of_lt (by omega)]
+
 def basic (c : Ctx) (r : Option Nat) (w : Nat) : Op → List Nat → Bool
   | .add, [a,b] => (a == b && twice c w a) ||
       (lit c a == some 0 && w == b && small c r b) || (lit c b == some 0 && w == a && small c r a)
-  | .sub, [a,b] => cancel c r w a b || (lit c b == some 0 && w == a && small c r a)
+  | .sub, [a,b] => complement c r w a b || cancel c r w a b || (lit c b == some 0 && w == a && small c r a)
   | .mul, [a,b] => isOp c w .mul [b,a] ||
       (lit c a == some 2 && twice c w b) || (lit c b == some 2 && twice c w a) ||
       (lit c a == some 1 && w == b && small c r b) || (lit c b == some 1 && w == a && small c r a)
@@ -719,6 +813,7 @@ def basic (c : Ctx) (r : Option Nat) (w : Nat) : Op → List Nat → Bool
     | _, some m => slice c w 16 b 0 m || narrow c w b m
     | _, _ => false
   | .or, [a,t] =>
+    (lit c a == some 0 && w == t) || (lit c t == some 0 && w == a) ||
     match get c t, get c w with
     | some (.op .or [b,d]), some (.op .or [p,q]) => d == q && isOp c p .or [a,b]
     | _, _ => false
@@ -741,7 +836,8 @@ theorem basic_ok (h : Values c r v) {w o xs} (e : basic c r w o xs = true) :
     · simp [twice_ok h t, Op.eval, Nat.mul_two]
     all_goals simp [h.litEq a, Op.eval, Nat.mod_eq_of_lt (small_ok h s)]
   · simp only [Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq] at e
-    rcases e with t | ⟨⟨a,rfl⟩,s⟩
+    rcases e with (t | t) | ⟨⟨a,rfl⟩,s⟩
+    · exact complement_ok h t
     · exact cancel_ok h t
     · simp [h.litEq a, Op.eval, Nat.mod_eq_of_lt (small_ok h s)]
   · simp only [Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq] at e
@@ -769,7 +865,10 @@ theorem basic_ok (h : Values c r v) {w o xs} (e : basic c r w o xs = true) :
     · rename_i m hm _
       rw [Nat.and_comm, h.litEq hm]; exact (Bool.or_eq_true_iff.mp e).elim (slice_ok h w _ _ _ _) (narrow_ok h)
     · cases e
-  · split at e
+  · rcases Bool.or_eq_true_iff.mp e with e | e
+    · simp only [Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq] at e
+      rcases e with ⟨a,rfl⟩ | ⟨a,rfl⟩ <;> simp [h.litEq a, Op.eval]
+    split at e
     · rename_i b d p q ht hw
       simp only [Bool.and_eq_true, beq_iff_eq] at e
       simp [h.op ht, h.op hw, h.eqOp e.2, e.1, Op.eval, Nat.or_assoc]

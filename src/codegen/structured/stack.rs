@@ -114,7 +114,18 @@ impl<'a> Emitter<'a> {
     fn append_to(&mut self, state: &State, moves: &[u8]) -> u32 {
         let mut saved = 0;
         let mut start = self.code.len();
+        // A repeated CALLDATASIZE needs the same node witness. Restrict
+        // rematerialization to the next move sequence, before its reader.
+        let mut size = None;
         for (mut bytes, wit, call) in state.chunks() {
+            if let Some(id) = size.take() {
+                let n = super::moves::repeat_size(&mut bytes);
+                self.wit.extend(std::iter::repeat_n(id, n));
+                saved += n as u32;
+            }
+            if bytes.last() == Some(&0x36) && wit.is_some_and(|v| matches!(self.low.ops.get(v as usize), Some(LOp::Size))) {
+                size = wit;
+            }
             let Some(site) = call else {
                 if !self.in_body || self.orient_turns || self.opt.array_base != 0 { saved += Op::orient(&mut bytes); }
                 self.steps += instructions(&bytes);

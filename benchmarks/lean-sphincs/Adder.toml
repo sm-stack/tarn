@@ -386,4 +386,4 @@ args = [
 ]
 
 [build]
-frames = ["Sphincs.path5", "Sphincs.path18", "Sphincs.forest", "Sphincs.wots", "Sphincs.accepts"]
+frames = ["path5", "path18", "forest", "wots", "accepts"]

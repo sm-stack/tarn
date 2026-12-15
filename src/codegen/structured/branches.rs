@@ -677,7 +677,7 @@ impl<'a> Emitter<'a> {
                 self.code.truncate(targets[0]);
                 self.placed.truncate(placed);
                 let mut arms = arms;
-                if found + 33 <= base_at - 2 && self.code[base_at - 2] == 0x1a && shift_wit.len() >= 3 {
+                if !self.opt.table_only && found + 33 <= base_at - 2 && self.code[base_at - 2] == 0x1a && shift_wit.len() >= 3 {
                     let extract = &self.code[found + 33..base_at - 2];
                     if let Some((padded, r, a, m)) = stride_layout(self.low, &switch, &arms, extract) {
                         let n = shift_wit.len();

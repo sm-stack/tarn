@@ -208,7 +208,7 @@ pub(super) fn emit_whole(low: &Lowered, places: &Places, opt: &Options, base: us
         // it, above all it writes and reads at literal offsets, and how
         // many bytes from it on it may write.
         let at = if function.into.is_empty() {
-            String::new()
+            if opt.frame_order == 0 { String::new() } else { format!(" ORDER {}", opt.frame_order) }
         } else {
             let reach = function.into.iter().map(|&len| len as usize).sum::<usize>() - *function.into.last().expect("a result") as usize + 32;
             format!(" {} {ADDRESS_BELOW} {reach}", function.built.memory_end)

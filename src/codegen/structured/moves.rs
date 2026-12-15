@@ -254,6 +254,31 @@ fn shuffle(bytes: &[u8], pushes: usize) -> Option<Vec<u8>> {
     best
 }
 
+// The preceding instruction pushed CALLDATASIZE. Track that stack slot
+// only through moves for which we know the exact effect on its depth.
+pub(super) fn repeat_size(code: &mut [u8]) -> usize {
+    let (mut pc, mut depth, mut saved) = (0, 1, 0);
+    while let Some(&op) = code.get(pc) {
+        match op {
+            0x5f..=0x7f => { pc += (op - 0x5f) as usize; depth += 1; }
+            0x80..=0x8f => {
+                if depth == (op - 0x7f) as usize {
+                    code[pc] = 0x36;
+                    saved += 1;
+                }
+                depth += 1;
+            }
+            0x90..=0x9f => {
+                let other = (op - 0x8e) as usize;
+                if depth == 1 { depth = other; } else if depth == other { depth = 1; }
+            }
+            _ => break,
+        }
+        pc += 1;
+    }
+    saved
+}
+
 // Every rewrite deletes only SWAPs, so the number of saved steps is
 // also the byte saving. Walk instruction boundaries even in spill code.
 pub(super) fn compact_moves(code: &mut Vec<u8>, start: usize, mixed: bool) -> u32 {
@@ -265,6 +290,19 @@ pub(super) fn compact_moves(code: &mut Vec<u8>, start: usize, mixed: bool) -> u3
         let op = code[pc];
         if (0x5f..=0x7f).contains(&op) {
             let end = pc + (op - 0x5e) as usize;
+            // The swap puts the literal below exactly n dead slots.
+            if let Some(&swap @ 0x91..=0x9f) = code.get(end) {
+                let n = (swap - 0x8f) as usize;
+                if code.get(end + 1..end + 1 + n).is_some_and(|xs| xs.iter().all(|&x| x == 0x50)) {
+                    code.copy_within(pc..end, pc + n);
+                    code[pc..pc+n].fill(0x50);
+                    code.remove(end+n);
+                    pc += n;
+                    run = pc;
+                    count = 0;
+                    continue;
+                }
+            }
             let mut after = end;
             while code[after..].starts_with(&[0x90, 0x50]) { after += 2; }
             if after > end {

@@ -32,6 +32,8 @@ pub struct Options {
     pub deep_hot: bool,
     /// Hoist overlapping hash prefixes and share straight switch tails.
     pub cascade: bool,
+    pub table_only: bool,
+    pub frame_order: usize,
     /// Materialize pooled constants with PUSH in loop bodies.
     pub literal_turns: bool,
     /// Fold certified literal offsets into the address instruction.
@@ -150,7 +152,7 @@ pub struct Options {
 
 impl Default for Options {
     fn default() -> Self {
-        Options { deep_hot: false, hot_frames: [None; 16], project: false, objects: false, static_entries: false, read_schedule: false, entry_cost: false, keep_spills: false, immediate_offsets: false, hot_bodies: [usize::MAX; 3], cascade: false, fuse_count: false, align_turns: false, deep_operands: false, bounded_joins: false, pin: false, literal_turns: false, hot: false, counted_return: false, dynamic_return: false, pair_return: false, beam: 24, max_moves: 5, max_swap: 6, lookahead: 3, slack: 1, runs: 500, spill: 0, wide: true, again: 20_000_000, strict: false, limit: u64::MAX, land: true, fall_cheap: false, turns: 1, period: 1, deep_entry: false, by_need: false, places: 0, turn_jumps: false, kept_from: 0, reach: 16, shapes: true, array_base: 0, rom_scratch: 0, external_rom: false, reduce: false, pressure: false, remat: false }
+        Options { deep_hot: false, hot_frames: [None; 16], project: false, objects: false, static_entries: false, read_schedule: false, entry_cost: false, keep_spills: false, immediate_offsets: false, hot_bodies: [usize::MAX; 3], cascade: false, table_only: false, frame_order: 0, fuse_count: false, align_turns: false, deep_operands: false, bounded_joins: false, pin: false, literal_turns: false, hot: false, counted_return: false, dynamic_return: false, pair_return: false, beam: 24, max_moves: 5, max_swap: 6, lookahead: 3, slack: 1, runs: 500, spill: 0, wide: true, again: 20_000_000, strict: false, limit: u64::MAX, land: true, fall_cheap: false, turns: 1, period: 1, deep_entry: false, by_need: false, places: 0, turn_jumps: false, kept_from: 0, reach: 16, shapes: true, array_base: 0, rom_scratch: 0, external_rom: false, reduce: false, pressure: false, remat: false }
     }
 }
 
@@ -922,17 +924,22 @@ impl<'a> Builder<'a> {
                 }
             }
         }
+        // Two cuts around an overlay can require the same full store.
+        // Such stores agree on every byte and impose no mutual dependency.
+        let identical = |a, b| matches!((a, b), (Write::Word(i), Write::Word(j))
+            if words[i] == words[j] && span(a).0 == span(b).0);
         // Each after every other that runs over what it is to hold.
         let mut order: Vec<Write> = Vec::new();
         while order.len() < due.len() {
             let next = due.iter().copied().filter(|w| !order.contains(w)).find(|&w| {
-                due.iter().all(|&d| d == w || order.contains(&d) || !meet((span(d).0, span(d).1), (span(w).2, span(w).3)))
+                due.iter().all(|&d| d == w || identical(w, d) || order.contains(&d) || !meet((span(d).0, span(d).1), (span(w).2, span(w).3)))
             });
             let Some(next) = next else { panic!("the parts of the hash at operation {id} run over each other whatever the order they are stored in") };
             order.push(next);
         }
         let first = ops.len();
         for w in order {
+            if there(w, &held) { continue; }
             match w {
                 Write::Word(i) => {
                     let to = span(w).0;
@@ -1007,7 +1014,9 @@ impl<'a> Builder<'a> {
         // A loop, a call or a hash of whole words may write where the
         // hashes of parts keep theirs. A branch keeps what neither of its
         // sides changed (`build_ops`).
-        if matches!(self.low.ops[id], LOp::LoopOut(..) | LOp::Hash(..) | LOp::HashAt(_)) {
+        if matches!(self.low.ops[id], LOp::LoopOut(..) | LOp::Hash(..) | LOp::HashAt(_)
+            | LOp::Pre(..) | LOp::CdCopy(..) | LOp::JoinCopy(..) | LOp::MemCopy(..) | LOp::HashPrefix(..)
+            | LOp::Slice(..) | LOp::PackLow(..) | LOp::Fill(..) | LOp::MStore(..)) {
             self.held.remove(&self.regions.get(id).copied().unwrap_or(0));
         }
         if let Some(&hash) = self.ahead.get(&(id as u32)) {

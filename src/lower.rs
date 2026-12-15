@@ -151,7 +151,10 @@ pub fn window(cuts: &[(u8, u8)]) -> (usize, Vec<usize>) {
         at.push(total);
         total += len as usize;
     }
-    let start = (0..cuts.len()).map(|i| (cuts[i].0 as usize).saturating_sub(at[i])).max().unwrap_or(0);
+    // A low byte is written by MSTORE8 at its destination. It needs
+    // no leading space, even when it patches the first byte of a word.
+    let start = (0..cuts.len()).filter(|&i| cuts[i] != (31, 1))
+        .map(|i| (cuts[i].0 as usize).saturating_sub(at[i])).max().unwrap_or(0);
     (start, at.iter().map(|&a| start + a).collect())
 }
 

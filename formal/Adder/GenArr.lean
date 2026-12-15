@@ -4916,7 +4916,8 @@ def writeChanged (path : System.FilePath) (text : String) : IO Unit := do
 -- Closed decisions need the definitions, never a previous decision.
 private def classifyDecl (decl : String) : Nat :=
   let cmd := if decl.startsWith "/--" then (decl.splitOn "-/\n").getLast?.getD decl else decl
-  if cmd.startsWith "noncomputable def " || cmd.startsWith "@[irreducible] noncomputable def " ||
+  if cmd.startsWith "noncomputable def " || cmd.startsWith "private noncomputable def " ||
+      cmd.startsWith "@[irreducible] noncomputable def " ||
       cmd.startsWith "abbrev " || cmd.startsWith "noncomputable abbrev " || cmd.startsWith "instance " || cmd.startsWith "class Pins " then 0
   else if cmd.startsWith "kernel_rfl " || cmd.startsWith "theorem " && (cmd.endsWith ":= by decide +kernel" ||
       cmd.endsWith ":= by\n  decide +kernel") then 1

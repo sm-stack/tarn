@@ -7,4 +7,4 @@ bounded_layout = true
 # Retain shared frames for the compact deployment. Remove this section to compete with inlining.
 [build]
 inline = "never"
-frames = ["Broadcaster.item", "Broadcaster.fields", "Broadcaster.compact"]
+frames = ["item", "fields", "compact"]

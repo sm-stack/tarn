@@ -978,8 +978,13 @@ private def readMap (k : Kernel.Compiled) (term : String) (parse : String → Op
     for (body,side) in [(a,"rwOld"),(b,"rwNew")] do
       let stop := match body.stop with | none => "none" | some j => s!"some {j}"
       defs := defs ++ s!"noncomputable def {side}{u} : Body :=\n  ⟨{list (body.nodes.map print)},\n   {list (body.next.map toString)}, {list (body.anext.map toString)}, {asksText body.requires}, {stop}⟩\n\n"
-    let ctx (c : Ctx) := s!"⟨{trie print c.graph}, {c.nodes}, .nil, 0, [], []⟩"
-    defs := defs ++ s!"noncomputable def rwCert{u} : Simplify.Cert :=\n  ⟨{ctx t.src},\n   {ctx t.dst},\n   {trie toString t.map}⟩\n\n"
+    let ctx (name : String) (c : Ctx) := s!"⟨{name}{u}, {c.nodes}, .nil, 0, [], []⟩"
+    defs := defs ++ trieDef true s!"rwSrc{u}" "Node" print t.src.graph
+      ++ trieDef true s!"rwDst{u}" "Node" print t.dst.graph
+      ++ trieDef true s!"rwMap{u}" "Nat" toString t.map
+    let src := ctx "rwSrc" t.src
+    let dst := ctx "rwDst" t.dst
+    defs := defs ++ s!"noncomputable def rwCert{u} : Simplify.Cert :=\n  ⟨{src}, {dst}, rwMap{u}⟩\n\n"
     let mut proof := ""
     let n := a.nodes.length
     for lo in [0:n+1:100] do
@@ -1941,16 +1946,25 @@ structure FnPlan where
       it asks of the address, and how many bytes from it on it may write. -/
   at_ : Option (Nat × Nat × Nat) := none
   plan : Plan
+  order : Nat := 0
+
+def FnPlan.permute (order n : Nat) : List Nat :=
+  let xs := List.range n
+  match order % 4 with
+  | 1 => xs.reverse
+  | 2 => xs.rotateLeft 1
+  | 3 => xs.rotateRight 1
+  | _ => xs
 
 /-- The slots of a function at its entry, from the top: the return address,
     which is the parameter after the arguments, then the arguments, then
     the address to write at, if it takes one: the parameter after the
     return address. -/
 def FnPlan.ins (f : FnPlan) : List Nat :=
-  f.args :: List.range f.args ++ (if f.at_.isSome then [f.args + 1] else [])
+  f.args :: permute f.order f.args ++ (if f.at_.isSome then [f.args + 1] else [])
 
 /-- The slots of its results at its return, from the top. -/
-def FnPlan.outs (f : FnPlan) : List Nat := List.range f.results
+def FnPlan.outs (f : FnPlan) : List Nat := permute (f.order / 4) f.results
 
 /-- The bounds it asks of the address: any, where it takes none. -/
 def FnPlan.bounds (f : FnPlan) : Nat × Nat :=
@@ -1974,12 +1988,14 @@ partial def parseFns (μ : Nat) : List String → Except String (List FnPlan)
   | line :: lines =>
     if line.isEmpty then parseFns μ lines
     else if line.startsWith "FN" then do
-      let head := nats line
+      let fields := line.splitOn " ORDER "
+      let head := nats (fields.headD "")
+      let order := ((fields.getD 1 "0").toNat?).getD 0
       let (plan, after) ← parsePlan μ lines
       -- After the four numbers, for a function that writes at an address:
       -- the bounds it asks and the bytes it may write.
       let at_ := if head.length ≥ 7 then some (head.getD 4 0, head.getD 5 0, head.getD 6 0) else none
-      return ⟨head.getD 0 0, head.getD 1 0, head.getD 2 0, head.getD 3 0, at_, plan⟩ :: (← parseFns μ after)
+      return ⟨head.getD 0 0, head.getD 1 0, head.getD 2 0, head.getD 3 0, at_, plan, order⟩ :: (← parseFns μ after)
     else .error s!"not the start of a function's plan: {line}"
 
 /-- What a path knows: the branch it took on a node, under a name. -/
@@ -2768,7 +2784,9 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
       return ← firstSteps μ c r s name h wit fun s' name' h' wit' =>
         follow μ c r facts atJoin (.ret (steps - 400) wit') s' name' h'
     -- A function that writes at an address leaves no result on the stack.
-    let outs := if r.span.isSome then [] else List.range r.kernel.outs.length
+    let some fn := r.fns.find? (fun f => some f.number == r.below)
+      | throw "missing return convention"
+    let outs := fn.outs
     if !retOk μ c r.kernel.outs r.args outs steps s wit then
       throw s!"the checker refuses the end of a function: {steps} steps from code offset {s.pc} do not come to a JUMP to its return address over its results alone"
     let i ← fresh

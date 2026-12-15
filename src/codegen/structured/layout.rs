@@ -304,11 +304,25 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
         before_exchange(low, &order, &groups, &arms, &region, &mut ops);
     }
     // Each call by its place among the calls, with the function's number.
+    // Stack vectors are bottom first. The plan describes the top first.
+    let permute = |slots: &mut [u32], kind: usize| {
+        if slots.len() < 2 { return; }
+        match kind % 4 {
+            1 => slots.reverse(),
+            2 => slots.rotate_right(1),
+            3 => slots.rotate_left(1),
+            _ => {}
+        }
+    };
     let mut sites: Vec<(usize, Vec<u32>)> = Vec::new();
     let landed = b.landed.clone();
     let mut site = |op: &mut Op, numbers: &[usize], landed: Option<&HashMap<u32, Vec<u32>>>| {
         if let Some(l) = op.call {
             op.call = Some(sites.len() as u32);
+            if !op.more.is_empty() {
+                permute(&mut op.req, opt.frame_order);
+                permute(&mut op.more, opt.frame_order / 4);
+            }
             // The results: left on the stack, or in memory.
             let results = landed.and_then(|landed| landed.get(&l)).cloned().unwrap_or_else(|| op.more.iter().rev().copied().collect());
             sites.push((numbers[l as usize], results));
@@ -387,8 +401,14 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
                 tail.push(Op { req, imms, commutes: false, result: Some(name), tail: vec![], gas: 0, wit: None, places: vec![], more: vec![], call: None });
             }
         }
-        let start: Vec<u32> = given.iter().rev().copied().chain([back]).collect();
-        let end: Vec<u32> = results.iter().rev().copied().chain([back]).collect();
+        let mut given = given;
+        let mut results = results;
+        given.reverse();
+        results.reverse();
+        permute(&mut given, opt.frame_order);
+        permute(&mut results, opt.frame_order / 4);
+        let start: Vec<u32> = given.into_iter().chain([back]).collect();
+        let end: Vec<u32> = results.into_iter().chain([back]).collect();
         frame = Some((start, end));
     } else if let Some(turn) = turn {
         // A turn starts with what lies under the state, then the state in
@@ -520,7 +540,8 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
             for i in 0..cuts.len() {
                 if let LOp::Var(j) = lp.body.ops[words[i] as usize] {
                     let j = j as usize;
-                    if cuts[i].1 > 0 && lp.words.get(j) == Some(&true) && lp.body.outputs.get(j) == Some(&words[i]) {
+                    // A seed is a full MSTORE, including for a one-byte cut.
+                    if at[i] >= cuts[i].0 as usize && cuts[i].1 > 0 && lp.words.get(j) == Some(&true) && lp.body.outputs.get(j) == Some(&words[i]) {
                         seeds.push((words[i], at[i], cuts[i], lp.init[j]));
                     }
                 }

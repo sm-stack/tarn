@@ -56,6 +56,7 @@ private def chunks (stage : Stage) (decls : Array String) (limit : Nat) : Array 
     -- of small segment decisions. Give each its own allocation arena.
     let cost := if decl.startsWith "kernel_rfl " || decl.contains "graphSplit " ||
         decl.contains ":= ⟨by decide +kernel, by decide⟩" then 8
+      else if decl.startsWith "theorem rwPart" then 1
       else if decl.contains "pieceOk " then 4
       else if decl.contains "covered_of " then 2 else 0
     if !current.isEmpty && (stage != .data || current.utf8ByteSize ≥ 8192) &&

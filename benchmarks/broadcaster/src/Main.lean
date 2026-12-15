@@ -2,7 +2,17 @@ import Adder.Prelude
 open Adder.Surface
 open Adder.Surface.View
 
-namespace Broadcaster
+private abbrev rlpString : Nat := 0x80
+private abbrev rlpSingle : Nat := 0x81
+private abbrev rlpHash : Nat := 0xa0
+private abbrev rlpList : Nat := 0xc0
+private abbrev shortLimit : Nat := 55
+private abbrev longStart : Nat := 56
+private abbrev branchArity : Nat := 17
+private abbrev keyNibbles : Nat := 64
+private abbrev accountFields : Nat := 4
+private abbrev stateRootIdx : Nat := 3
+private abbrev storageRootIdx : Nat := 2
 
 error! InvalidRlp()
 error! InvalidRoot()
@@ -21,17 +31,20 @@ structure Frame where
 -- All positions are absolute. Reject nonminimal lengths and single-byte
 -- strings that should have been encoded as their payload.
 def decodeItem (pos limit : Nat) : View Frame := do
+  -- The tag distinguishes a raw byte, string or list.
   let tag ← byteAt pos
-  let base := if tag < 192 then 128 else 192
+  let base := if tag < rlpList then rlpString else rlpList
   let short := tag - base
-  let width := short - 55
+  let width := short - shortLimit
   let next := pos + 1
+  -- Long forms store the payload length in the next width bytes.
   let longLen := (← loadWord next) >>> (256 - 8 * width)
-  let start := if tag < 128 then pos else if short < 56 then next else next + width
-  let size := if tag < 128 then 1 else if short < 56 then short else longLen
+  let start := if tag < rlpString then pos else if short < longStart then next else next + width
+  let size := if tag < rlpString then 1 else if short < longStart then short else longLen
   let first ← byteAt next
-  let canonical := tag < 128 || (if short < 56 then tag != 129 || first >= 128
-    else first != 0 && longLen >= 56)
+  -- Reject a redundant wrapper, a leading zero or an unnecessary long form.
+  let canonical := tag < rlpString || (if short < longStart then tag != rlpSingle || first >= rlpString
+    else first != 0 && longLen >= longStart)
   let stop := start + size
   require! pos < limit && stop <= limit && canonical, InvalidRlp
   return ⟨start, stop⟩
@@ -52,14 +65,17 @@ def fields (start limit index capacity : Nat) : View Scan := do
     if pos == limit then break
     let frame ← decodeItem pos limit
     let tag ← byteAt pos
-    let reference := tag == 128 || (count < 16 &&
-      (tag == 160 || (tag >= 192 && frame.stop - pos < 32)))
-    let scalar := tag < 192 && frame.stop - frame.start <= 32 &&
+    -- A child is empty, a hash or an embedded node shorter than a hash.
+    let reference := tag == rlpString || (count < 16 &&
+      (tag == rlpHash || (tag >= rlpList && frame.stop - pos < 32)))
+    -- Nonce and balance use minimal big-endian integers. Zero is empty.
+    let scalar := tag < rlpList && frame.stop - frame.start <= 32 &&
       (frame.start == frame.stop || (← byteAt frame.start) != 0)
-    let account := if count < 2 then scalar else tag == 160
-    let shape := if capacity == 17 then reference else
-      if capacity == 4 then account else capacity == 2 || tag < 192
+    let account := if count < 2 then scalar else tag == rlpHash
+    let shape := if capacity == branchArity then reference else
+      if capacity == accountFields then account else capacity == 2 || tag < rlpList
     require! shape, InvalidRlp
+    -- Keep the requested field’s tag offset and validate the rest of the list.
     selected := if count == index then pos else selected
     count := count + 1
     pos := frame.stop
@@ -68,9 +84,9 @@ def fields (start limit index capacity : Nat) : View Scan := do
 
 def rootAt (pos limit index capacity : Nat) : View Bytes32 := do
   let frame ← decodeItem pos limit
-  require! frame.stop == limit && (← byteAt pos) >= 192, InvalidRoot
+  require! frame.stop == limit && (← byteAt pos) >= rlpList, InvalidRoot
   let scan ← fields frame.start limit index capacity
-  require! scan.count >= 4 && (← byteAt scan.selected) == 160, InvalidRoot
+  require! scan.count >= accountFields && (← byteAt scan.selected) == rlpHash, InvalidRoot
   return ← bytes32At (scan.selected + 1)
 
 structure Path where
@@ -88,10 +104,10 @@ def compact (pos start stop : Nat) (key : Bytes32) (depth count : Nat) : View Pa
   let shift := 256 - 4 * n
   let bits := (← loadWord (stop - 32)) <<< shift
   let wanted := pathBits key depth shift
-  let valid := (← byteAt pos) < 192 && stop > start && flag < 4 &&
-    (odd == 1 || (head &&& 15) == 0) && n <= 64 - depth &&
-    (if flag >= 2 then depth + n == 64 else n != 0)
-  require! count == 17 || valid, InvalidPath
+  let valid := (← byteAt pos) < rlpList && stop > start && flag < 4 &&
+    (odd == 1 || (head &&& 15) == 0) && n <= keyNibbles - depth &&
+    (if flag >= 2 then depth + n == keyNibbles else n != 0)
+  require! count == branchArity || valid, InvalidPath
   return ⟨n, bits, wanted⟩
 
 -- Proof strings wrap encoded nodes. Once the list ends, follow any
@@ -99,44 +115,49 @@ def compact (pos start stop : Nat) (key : Bytes32) (depth count : Nat) : View Pa
 def walk (proof : BytesSlice) (key root : Bytes32) : View (Option Frame) := do
   let limit := proof.off + proof.len
   let outer ← item proof.off limit
-  require! outer.stop == limit && (← byteAt proof.off) >= 192, InvalidProof
+  require! outer.stop == limit && (← byteAt proof.off) >= rlpList, InvalidProof
   let mut cursor := outer.start
   let mut depth := 0
   let mut expected := root
   let mut embedded := 0
   let mut result : Option Frame := none
   for _ in [0:65] do
+    -- After the last wrapper, read embedded children from their parent.
     let direct := embedded != 0 && cursor == limit
     let wrapper ← item (if direct then embedded else cursor) limit
     let pos := if direct then embedded else wrapper.start
     let last := wrapper.stop
-    require! direct || (← byteAt cursor) < 192, InvalidProof
+    require! direct || (← byteAt cursor) < rlpList, InvalidProof
+    -- Authenticate the encoded node before interpreting its fields.
     let size := last - pos
     require! depth == 0 || (if size < 32 then embedded != 0 else embedded == 0), WrongNode
     require! (← keccakBytes pos size) == expected, WrongNode
     cursor := if direct then cursor else last
     let node ← item pos last
-    require! node.stop == last && (← byteAt pos) >= 192, InvalidProof
+    require! node.stop == last && (← byteAt pos) >= rlpList, InvalidProof
+    -- A branch selects by key nibble. Extensions and leaves have two fields.
     let nibble := keyNibble key depth
     let first ← item node.start last
     let second ← item first.stop last
-    let scan ← fields node.start last nibble (if second.stop == last then 2 else 17)
-    let branch := scan.count == 17
+    let scan ← fields node.start last nibble (if second.stop == last then 2 else branchArity)
+    let branch := scan.count == branchArity
     require! branch || scan.count == 2, InvalidProof
     let path ← compact node.start first.start first.stop key depth scan.count
     let child := if branch then scan.selected else first.stop
     let target ← item child last
     let tag ← byteAt child
     let leaf := (← byteAt first.start) >= 32 && !branch
-    require! !branch || depth < 64, InvalidPath
-    let absent := (branch && tag == 128) || (!branch && path.bits != path.wanted)
+    require! !branch || depth < keyNibbles, InvalidPath
+    -- An empty edge or a mismatched compact path proves absence.
+    let absent := (branch && tag == rlpString) || (!branch && path.bits != path.wanted)
     let inlineSize := target.stop - child
-    let small := tag >= 192 && inlineSize < 32
-    require! small || tag == 160 || leaf || (branch && absent), InvalidProof
+    let small := tag >= rlpList && inlineSize < 32
+    require! small || tag == rlpHash || leaf || (branch && absent), InvalidProof
     if leaf || absent then
-      require! cursor == limit && (!leaf || tag < 192), InvalidProof
+      require! cursor == limit && (!leaf || tag < rlpList), InvalidProof
       if !absent then result := some target
       break
+    -- Carry the child commitment forward and consume the matched nibbles.
     embedded := if small then child else 0
     let digest ← keccakBytes child inlineSize
     let stored ← bytes32At target.start
@@ -144,21 +165,17 @@ def walk (proof : BytesSlice) (key root : Bytes32) : View (Option Frame) := do
     depth := depth + (if branch then 1 else path.length)
   return result
 
-end Broadcaster
-
-open Broadcaster
-
 @[external]
 def getSlotFromBlockHeader (expected : Bytes32) (header : BytesSlice)
     (account : Address) (slot : U256) (accounts storage : BytesSlice) : View Bytes32 := do
   require! (← keccakBytes header.off header.len) == expected, WrongHeader
-  let state ← rootAt header.off (header.off + header.len) 3 32
+  let state ← rootAt header.off (header.off + header.len) stateRootIdx 32
   let accountKey ← keccak account
   let some found ← walk accounts accountKey state | revert! MissingAccount
-  let trie ← rootAt found.start found.stop 2 4
+  let trie ← rootAt found.start found.stop storageRootIdx accountFields
   let some range ← walk storage (← keccak slot) trie | return 0
   let value ← decodeItem range.start range.stop
-  require! value.stop == range.stop && (← byteAt range.start) < 192, InvalidValue
+  require! value.stop == range.stop && (← byteAt range.start) < rlpList, InvalidValue
   let size := range.stop - value.start
   require! size <= 32 && (size == 0 || (← byteAt value.start) != 0), InvalidValue
   readScalar value.start size

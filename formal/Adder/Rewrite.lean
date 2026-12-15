@@ -240,8 +240,54 @@ def packed (c : Ctx) (w : Nat) (n : Node) : Bool :=
     | _ => false
   | _,_ => false
 
+-- A literal span can be staged as a stable word with a one-byte overlay.
+-- Compare the actual bytes, leaving the ordinary memory checker to validate
+-- the placement and lifetime of each piece.
+def overlay (c : Ctx) (x y : Nat) (a b : Nat × Nat) (xs : List Nat) (as_ : List (Nat × Nat))
+    (ys : List Nat) (bs : List (Nat × Nat)) : Bool :=
+  match ys, bs with
+      | z :: u :: zs, d :: e :: ds =>
+        match lit c x, lit c y, lit c z, lit c u with
+        | some X, some Y, some Z, some U =>
+          decide (xs = zs ∧ as_ = ds ∧ cutBytes [X] [a] = cutBytes [Y,Z,U] [b,d,e])
+        | _, _, _, _ => false
+      | _, _ => false
+
+def recut (c : Ctx) : List Nat → List (Nat × Nat) → List Nat → List (Nat × Nat) → Bool
+  | x :: xs, a :: as_, y :: ys, b :: bs =>
+    if x = y ∧ a = b then recut c xs as_ ys bs
+    else overlay c x y a b xs as_ ys bs
+  | _, _, _, _ => false
+
+theorem recut_ok {c : Ctx} {r v} (h : Values c r v) (xs as_ ys bs)
+    (ok : recut c xs as_ ys bs = true) :
+    cutBytes (xs.map v) as_ = cutBytes (ys.map v) bs := by
+  induction xs generalizing as_ ys bs with
+  | nil => cases ok
+  | cons x xs ih =>
+    cases as_ with | nil => cases ok | cons a as_ =>
+    cases ys with | nil => cases ok | cons y ys =>
+    cases bs with | nil => cases ok | cons b bs =>
+    rw [recut] at ok
+    split at ok
+    · rename_i eq
+      obtain ⟨rfl,rfl⟩ := eq
+      simp only [List.map,cutBytes,ih _ _ _ ok]
+    · unfold overlay at ok
+      split at ok <;> try contradiction
+      split at ok <;> try contradiction
+      rename_i X Y Z U hx hy hz hu
+      obtain ⟨rfl,rfl,bytes⟩ := of_decide_eq_true ok
+      simp only [List.map,h.litEq hx,h.litEq hy,h.litEq hz,h.litEq hu,cutBytes,
+        List.append_nil] at bytes ⊢
+      rw [bytes]
+      simp only [List.append_assoc]
+
 def matchesNode (c : Ctx) (r : Option Nat) (w : Nat) (n n' : Node) : Bool :=
   decide (n = n') || version c n n' || packed c w n || match n with
+  | .hash xs cs => match n' with
+    | .hash ys ds => recut c xs cs ys ds
+    | _ => false
   | .op o xs => scalar n' && step c r w o xs
   | .aget a i =>
     match c.node a, c.node i with
@@ -297,6 +343,12 @@ theorem values (hi : CtxOk ir t.dst) (hb : Bound r env) :
   num e := den_num _ _ _ _ _ (ctx_node hi e)
   op e := den_op _ _ _ _ _ (ctx_node hi (lookup e).1) (readsB_sound _ (lookup e).2)
   word e := isWordNode_sound hi e
+  hash e := by
+    rw [den_hash _ _ _ _ _ (ctx_node hi (lookup e).1) (readsB_sound _ (lookup e).2)]
+    exact Nat.mod_lt _ (by decide)
+  keccak e := by
+    rw [den_keccak _ _ _ _ _ (ctx_node hi (lookup e).1) (readsB_sound _ (lookup e).2)]
+    exact Nat.mod_lt _ (by decide)
   counter e h := by rw [den_wvar _ _ _ _ _ (ctx_node hi e)]; exact hb _ h
 
 /-- Unlike slot, the range proof is a separate obligation at the
@@ -573,6 +625,14 @@ theorem match_ok (hi : CtxOk ir t.dst) (hb : Bound r env) {w n n'}
   · exact (expose hi hd).trans (version_ok hi hv)
   · exact packed_ok hi hp
   split at e
+  · rename_i xs cs
+    split at e <;> try contradiction
+    rename_i ys ds
+    rw [expose hi hd]
+    have eq := recut_ok (values (μ := μ) (cd := cd) (L' := L') hi hb) xs cs ys ds e
+    change ((cd.chain.hash (cutBytes (ys.map (den μ cd L' env ir)) ds) % W, []), none) =
+      ((cd.chain.hash (cutBytes (xs.map (den μ cd L' env ir)) cs) % W, []), none)
+    rw [eq]
   · rename_i o xs
     simp only [Bool.and_eq_true] at e
     have hv := step_ok (values (μ := μ) (cd := cd) (L' := L') hi hb) e.2

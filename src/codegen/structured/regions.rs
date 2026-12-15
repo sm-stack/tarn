@@ -405,11 +405,17 @@ fn switch_prefix(b: &mut Builder, switch: &Switch, order: &[usize], region: &[us
     let mut held = b.held.remove(&here).unwrap_or_default();
     for (i, &(from, len)) in cuts.iter().enumerate() {
         let word = words[i];
-        if from != 0 || len == 0 || !matches!(b.low.ops[word as usize], LOp::Num(_) | LOp::Var(_))
+        if len == 0 { continue; }
+        if (from != 0 && (from,len) != (31,1)) || !matches!(b.low.ops[word as usize], LOp::Num(_) | LOp::Var(_))
             || rows.iter().any(|row| row.words()[i] != word) { break; }
         let to = at[i];
         held.resize(held.len().max(to + 32), None);
-        if (0..len).all(|j| held[to + j as usize] == Some((word, j))) { continue; }
+        if (0..len).all(|j| held[to + j as usize] == Some((word, from + j))) { continue; }
+        if (from,len) == (31,1) {
+            b.emit(ops, &[word], false, false, None, 0x53, 3, Some(U256::from(to)));
+            held[to] = Some((word, 31));
+            continue;
+        }
         b.emit(ops, &[word], false, false, None, 0x52, 3, Some(U256::from(to)));
         for j in 0..32 { held[to + j] = Some((word, j as u8)); }
     }

@@ -3,7 +3,8 @@
 //! nodes and map are retained for a separate refinement check. The existing
 //! facts describe lowering from that intermediate graph only.
 
-use crate::graph::{FGraph, FNode, Parsed};
+use crate::graph::{FGraph, FNode, Parsed, Parts};
+use std::collections::{HashMap, HashSet};
 use ruint::aliases::U256;
 use FNode::*;
 mod word;
@@ -172,6 +173,8 @@ fn step(g: &mut FGraph, seen: &[U256], node: FNode, index: bool, unpack: bool, a
         }
         // Expose a length test before the alternative which needs it.
         // The bounds pass can split only the outermost disjunction.
+        Or(a, b) if is(a, 0) => Some(b),
+        Or(a, b) if is(b, 0) => Some(a),
         Or(a, rest) => {
             let Or(b, c) = g.nodes[rest as usize] else { return None };
             let IsZero(test) = g.nodes[b as usize] else { return None };
@@ -378,6 +381,168 @@ fn select_store(g: &mut FGraph, c: u32, x: u32, y: u32) -> Option<u32> {
     Some(g.node(ASet(base, i, value)))
 }
 
+// Recognize the explicit shift even at zero. The source graph is faithful,
+// so compare literals by value and count distinct slices, not duplicate uses.
+fn complement(g: &FGraph, node: FNode) -> Option<(u32, usize, U256)> {
+    let WSub(a, b) = node else { return None };
+    let And(u, p) = g.nodes[b as usize] else { return None };
+    let ShrBy(s, x) = g.nodes[u as usize] else { return None };
+    let m = literal(g, a)?;
+    let j = shift(g, s)?;
+    if m.is_zero() || m.trailing_ones() != m.bit_len() || literal(g, p)? != m
+        || j + m.bit_len() > 256 { return None; }
+    // Simplify.Values gives a bound on these nodes even inside a callee.
+    matches!(g.nodes[x as usize], Word(_) | Read(_) | Hash(..) | HashOf(..)
+        | WAdd(..) | WSub(..) | WMul(..) | ShlBy(..)).then_some((x, j, m))
+}
+
+fn shared_complements(g: &FGraph, roots: Option<&[u32]>) -> HashSet<u32> {
+    // The cheap eligibility scan may overestimate sharing. When emitting
+    // the rewrite, count only extractions that reach an observable result.
+    let mut live = vec![roots.is_none(); g.nodes.len()];
+    for &x in roots.unwrap_or_default() { live[x as usize] = true; }
+    let mut first = HashMap::new();
+    let mut shared = HashSet::new();
+    for (i, &node) in g.nodes.iter().enumerate().rev() {
+        if !live[i] { continue; }
+        if roots.is_some() {
+            for x in g.reads(i as u32) { live[x as usize] = true; }
+        }
+        if let Some((x, s, m)) = complement(g, node) {
+            if first.insert(x, (s, m)).is_some_and(|old| old != (s, m)) {
+                shared.insert(x);
+            }
+        }
+    }
+    shared
+}
+
+fn word_unit(g: &FGraph) -> bool {
+    !g.nodes.iter().any(|n| matches!(n, Input(_) | Const(_) | Add(..) | Mul(..) | Neg(_) |
+        OfWord(_) | Var(_) | Loop(..) | Shr(..) | WShl(..)))
+}
+
+pub fn can_factor(p: &Parsed) -> bool {
+    let mut units = std::iter::once(&p.graph).chain(p.bodies.iter().map(|b| &b.graph));
+    !p.graph.needs_regions(&p.bodies) && units.clone().all(word_unit)
+        && units.any(|g| !shared_complements(g, None).is_empty() || has_overlay(g))
+}
+
+// Finish each independent switch before opening the next. A map of
+// endpoints may first construct all the arms, then all the selectors.
+// Order each input's dependency cone stably, retaining every source node.
+fn stream_order(g: &FGraph) -> Vec<usize> {
+    let mut ids: Vec<_> = (0..g.nodes.len()).collect();
+    if !g.loops.is_empty() { return ids; }
+    let Some(parts) = g.nodes.iter().rev().find_map(|n| match n {
+        HashOf(p) if p.words().iter().filter(|&&w| matches!(g.nodes[w as usize], Ite(..))).count() >= 2 => Some(*p),
+        _ => None,
+    }) else { return ids };
+    let mut group = vec![usize::MAX; ids.len()];
+    for (i, w) in parts.words().into_iter().enumerate() {
+        let mut stack = vec![w];
+        while let Some(x) = stack.pop() {
+            if group[x as usize] == usize::MAX {
+                group[x as usize] = i;
+                stack.extend(g.reads(x));
+            }
+        }
+    }
+    ids.sort_by_key(|&i| group[i]);
+    ids
+}
+
+// Find literal spans that differ in one byte. Keep the first word as
+// the common base. The first and last cuts identify its original bytes,
+// so reuse still needs a matching SSA value at every scratch offset.
+#[derive(Default)]
+struct Overlays(HashMap<(usize, u8), (U256, u32)>);
+
+impl Overlays {
+    fn delta(&mut self, g: &FGraph, p: Parts) -> Option<(usize, u32, u8, u8)> {
+        let (words, cuts) = (p.words(), p.cuts());
+        let mut offset = 0;
+        for i in 0..words.len() {
+            let (from, len) = cuts[i];
+            let at = offset;
+            offset += len as usize;
+            if from != 0 || !(2..=32).contains(&len) { continue; }
+            let Some(n) = literal(g, words[i]) else { continue };
+            let &(base, word) = &*self.0.entry((at, len)).or_insert((n, words[i]));
+            let diff = n ^ base;
+            if diff.is_zero() { continue; }
+            let k = (diff.leading_zeros() / 8) as u8;
+            if k >= len || diff.trailing_zeros() / 8 + k as usize != 31 { continue; }
+            return Some((i, word, k, n.byte(31 - k as usize)));
+        }
+        None
+    }
+
+    fn split(&mut self, g: &mut FGraph, p: Parts) -> Option<FNode> {
+        let (i, word, k, value) = self.delta(g, p)?;
+        let (mut words, mut cuts) = (p.words(), p.cuts());
+        let len = cuts[i].1;
+        let byte = g.node(Num(U256::from(value)));
+        words.splice(i..=i, [word, byte, word]);
+        cuts.splice(i..=i, [(0, k), (31, 1), (k + 1, len - k - 1)]);
+        Some(HashOf(Parts::new(&words, &cuts)))
+    }
+}
+
+fn has_overlay(source: &FGraph) -> bool {
+    let mut overlays = Overlays::default();
+    source.nodes.iter().any(|n| matches!(n, HashOf(p) if overlays.delta(source, *p).is_some()))
+}
+
+// Keep equality tests in a switch intact. Ordinary zero tests and neutral
+// operands can be removed without the array or loop transformations.
+fn factor_unit(source: &mut FGraph, roots: &[u32]) -> Vec<u32> {
+    let shared = shared_complements(source, Some(roots));
+    let mut overlays = Overlays::default();
+    let mut g = FGraph::over(source.modulus);
+    g.tables = source.tables.clone();
+    let mut to = vec![u32::MAX; source.nodes.len()];
+    let ids = if shared.is_empty() { (0..source.nodes.len()).collect() } else { stream_order(source) };
+    for id in ids {
+        let n = source.nodes[id];
+        let mapped = n.reading(|x| to[x as usize]);
+        let zero = |x| literal(&g, x) == Some(U256::ZERO);
+        let next = match mapped {
+            HashOf(p) => {
+                let hash = overlays.split(&mut g, p).unwrap_or(mapped);
+                g.node(hash)
+            }
+            WSub(a, _) if let Some((x, s, _)) = complement(source, n).filter(|(x, ..)| shared.contains(x)) => {
+                let inv = g.node(Not(to[x as usize]));
+                let amount = g.node(Num(U256::from(s)));
+                let shifted = g.node(ShrBy(amount, inv));
+                g.node(And(shifted, a))
+            }
+            Eq(a, b) if zero(a) || zero(b) => {
+                let x = if zero(a) { b } else { a };
+                if matches!(g.nodes[x as usize], And(..)) { g.node(mapped) }
+                else { g.node(IsZero(x)) }
+            }
+            Or(a, b) | WAdd(a, b) if zero(a) || zero(b) => {
+                let x = if zero(a) { b } else { a };
+                match g.nodes[x as usize] {
+                    Word(_) | Read(_) | Num(_) | WAdd(..) | WSub(..) | WMul(..) | ShlBy(..) => x,
+                    And(..) | Or(..) | Xor(..) | ShrBy(..) | WVar(_) if matches!(mapped, Or(..)) => x,
+                    _ => g.node(mapped),
+                }
+            }
+            _ => g.node(mapped),
+        };
+        to[id] = next;
+    }
+    g.loops = source.loops.clone();
+    for spec in &mut g.loops {
+        for x in spec.init.iter_mut().chain(&mut spec.count) { *x = to[*x as usize]; }
+    }
+    *source = g;
+    to
+}
+
 fn unit(source: &mut FGraph, roots: &[u32], unpack: bool, forward: bool, writes: &[Vec<bool>], algebra: Algebra) -> Vec<u32> {
     let mut index = vec![false; source.nodes.len()];
     for (id, &node) in source.nodes.iter().enumerate().rev() {
@@ -573,9 +738,7 @@ pub fn eligible(p: &Parsed) -> bool {
         let flags = g.nodes.len() <= 512 && g.nodes.iter().any(|n| matches!(n, Eq(a, b)
             if literal(g, *a) == Some(U256::ONE) || literal(g, *b) == Some(U256::ONE)));
         let small = flags || g.nodes.iter().filter(|n| matches!(n, Ite(..))).count() <= 16;
-        !g.nodes.iter().any(|n| matches!(n, Input(_) | Const(_) | Add(..) | Mul(..) | Neg(_) |
-            OfWord(_) | Var(_) | Loop(..) | Shr(..) | WShl(..))) &&
-        (arrays || (small && !g.loops.iter().any(|l| l.count.is_none())))
+        word_unit(g) && (arrays || (small && !g.loops.iter().any(|l| l.count.is_none())))
     })
 }
 
@@ -595,12 +758,21 @@ pub fn detach(source: &mut Parsed) -> String {
 }
 
 pub fn rewrite_inner(source: &mut Parsed, forward: bool, detach: bool, algebra: Algebra) -> String {
+    rewrite_units(source, forward, detach, algebra, false)
+}
+
+pub fn factor(source: &mut Parsed) -> String {
+    if !can_factor(source) { return String::new(); }
+    rewrite_units(source, false, false, Algebra::default(), true)
+}
+
+fn rewrite_units(source: &mut Parsed, forward: bool, detach: bool, algebra: Algebra, factor: bool) -> String {
     let mut changed = false;
     let mut witness = String::new();
     let writes = if detach { crate::arrays::writes(&source.bodies) } else { Vec::new() };
     let mut run = |id, g: &mut FGraph, roots: Vec<u32>| {
         let old = g.nodes.clone();
-        let to = unit(g, &roots, true, forward, &writes, algebra);
+        let to = if factor { factor_unit(g, &roots) } else { unit(g, &roots, true, forward, &writes, algebra) };
         changed |= g.nodes != old || to.iter().enumerate().any(|(i, &x)| x as usize != i);
         let ids = to.iter().map(u32::to_string).collect::<Vec<_>>().join(" ");
         witness += &format!("MAP {id} {ids}\n{}\n", g.to_text(&[]).trim_end());
@@ -630,6 +802,60 @@ pub fn rewrite_inner(source: &mut Parsed, forward: bool, detach: bool, algebra: 
 mod tests {
     use super::*;
     use crate::graph::parse;
+
+    #[test]
+    fn complement_requires_two_distinct_in_range_extractions() {
+        let first = "W 0\nU f\nU fc\nshrby 2 0\nD 3 1\nwsub 1 4\n";
+        let graph = format!("{first}U f8\nshrby 6 0\nD 7 1\nwsub 1 8\nO 5 9\n");
+        for text in [
+            format!("{first}O 5 5\n"),
+            graph.replace("U f8", "U fc"),
+            graph.replace("U f8", "U fd"),
+            graph.replace("U f\n", "U e\n"),
+        ] {
+            assert!(factor(&mut parse(&text)).is_empty());
+        }
+        let mut dead = parse(&graph.replace("O 5 9", "O 5"));
+        factor(&mut dead);
+        assert!(!dead.graph.nodes.iter().any(|n| matches!(n, Not(_))));
+        for shift in ["0", "f8"] {
+            let mut p = parse(&graph.replace("U f8", &format!("U {shift}")));
+            let before = p.clone();
+            assert!(!factor(&mut p).is_empty());
+            assert_eq!(p.graph.nodes.iter().filter(|n| matches!(n, Not(_))).count(), 1);
+            for &id in &p.outputs {
+                assert!(matches!(p.graph.nodes[id as usize], And(..)));
+            }
+            for x in [U256::ZERO, U256::MAX, U256::from(0x1234), U256::ONE << 255] {
+                let eval = |p: &Parsed| {
+                    let values = p.graph.eval(&x.to_be_bytes::<32>());
+                    p.outputs.iter().map(|&i| values[i as usize]).collect::<Vec<_>>()
+                };
+                assert_eq!(eval(&before), eval(&p));
+            }
+        }
+    }
+
+    #[test]
+    fn zero_add_or_and_equality() {
+        let (g, t) = checked("W 0\nU 0\nwadd 0 1\nor 1 0\nE 0 1\nwadd 1 0\nor 0 1\nE 1 0\nO 2 3 4 5 6 7\n");
+        for i in [2, 3, 5, 6] { assert_eq!(t[i], t[0]); }
+        for i in [4, 7] { assert_eq!(g.nodes[t[i] as usize], IsZero(t[0])); }
+    }
+
+    #[test]
+    fn hash_overlay_requires_a_single_changed_byte_in_the_span() {
+        let graph = "U 0\nU 100\nhash 0:0:32\nhash 1:0:32\nO 2 3\n";
+        let mut p = parse(graph);
+        assert!(!factor(&mut p).is_empty());
+        let HashOf(parts) = p.graph.nodes[p.outputs[1] as usize] else { panic!() };
+        assert_eq!(parts.cuts(), [(0, 30), (31, 1), (31, 1)]);
+        assert_eq!(literal(&p.graph, parts.words()[1]), Some(U256::ONE));
+        assert_eq!(parts.words()[0], parts.words()[2]);
+        for text in [graph.replace("100", "101"), graph.replace(":32", ":30")] {
+            assert!(factor(&mut parse(&text)).is_empty());
+        }
+    }
 
     #[test]
     fn object_rewrites_preserve_call_failure_and_unbounded_shift_masks() {

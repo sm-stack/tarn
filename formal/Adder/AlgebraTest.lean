@@ -8,6 +8,20 @@ open Simplify
 def ctx (nodes : List Node) : Ctx :=
   ⟨Gen.ofList nodes, nodes.length, (Gen.tableOf []).1, 0, [], []⟩
 
+private def extracted (m s : Nat) := ctx [
+  .word 0, .num m, .num s, .op .shr [2,0], .op .and [3,1],
+  .op .not [0], .op .shr [2,5], .op .and [6,1]]
+example : basic (extracted 15 0) none 7 .sub [1,4] = true := by decide +kernel
+example : basic (extracted 15 252) none 7 .sub [1,4] = true := by decide +kernel
+example : basic (extracted 15 253) none 7 .sub [1,4] = false := by decide +kernel
+example : basic (extracted 14 252) none 7 .sub [1,4] = false := by decide +kernel
+example : basic (extracted 15 252) none 4 .sub [1,4] = false := by decide +kernel
+
+private def patched (byte : Nat) := recut (ctx [.num 0x123456,.num 0x120056,.num byte])
+  [0] [(29,3)] [1,2,1] [(29,1),(31,1),(31,1)]
+example : patched 0x34 = true := by decide +kernel
+example : patched 0x35 = false := by decide +kernel
+
 -- A turn reads its table and merely carries the other array through.
 private def carried : List Node := [.avar 0,.alit [5,6],.num 0,.aget 1 2]
 example : GenArr.usesArray carried 0 = false := by decide +kernel
