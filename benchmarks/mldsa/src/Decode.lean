@@ -28,25 +28,37 @@ def hints : View (Array Nat) := do
 private abbrev lanes : Nat := 1 + (1 <<< 51) + (1 <<< 102) + (1 <<< 153)
 private abbrev guardBit : Nat := 1 <<< 19
 
--- Algorithm 27. Reverse four 24-bit windows in parallel, then select
--- the current 18 bits. Store the signed challenge as the fifth lane.
+-- A five-byte window covers two consecutive 18-bit fields at either
+-- bit offset (0 or 4). Reverse four such windows in parallel.
+private def reverse5 (x : Nat) :=
+  let outer := ((x &&& (lanes*255)) <<< 32) ||| ((x >>> 32) &&& (lanes*255))
+  let inner := ((x &&& (lanes*0xff00)) <<< 16) ||| ((x >>> 16) &&& (lanes*0xff00))
+  outer ||| inner ||| (x &&& (lanes*0xff0000))
+
+-- Guard bits at both strict norm boundaries in all four lanes.
+private def bounds (v : Nat) :=
+  (v + lanes*(guardBit-BETA-1)) &&& (lanes*(guardBit+2*GAMMA1-BETA-1) - v)
+
+private def coefficient (v pos neg i : Nat) :=
+  let x := lanes*(Q+GAMMA1) - v
+  let y := ((pos >>> i) &&& 1) + (Q-1) * ((neg >>> i) &&& 1)
+  x ||| (y <<< 204)
+
+-- Algorithm 27. Decode two coefficients per polynomial per iteration.
 def unpack (pos neg : Nat) : View (Array Nat) := do
   let mut z := Array.replicate N 0
-  for i in [0:N] do
-    let ptr := keyBytes + challengeBytes + ((zBits*i) >>> 3)
-    let a := ((← loadWord ptr) >>> 232) ||| (((← loadWord (ptr+zBytes)) >>> 232) <<< 51)
-    let b := ((← loadWord (ptr+2*zBytes)) >>> 232) ||| (((← loadWord (ptr+3*zBytes)) >>> 232) <<< 51)
-    let big := a ||| (b <<< 102)
-    let raw := ((big &&& (lanes*255)) <<< 16) ||| (big &&& (lanes*65280)) |||
-      ((big >>> 16) &&& (lanes*255))
-    let v := (raw >>> ((zBits*i) &&& 7)) &&& (lanes*(2*GAMMA1-1))
-    -- Strict norm bound for z = GAMMA1 - v in every lane.
-    let lo := v + lanes*(guardBit-BETA-1)
-    let hi := lanes*(guardBit+2*GAMMA1-BETA-1) - v
-    require! (lo &&& hi &&& (lanes*guardBit)) == lanes*guardBit
-    let x := lanes*(Q+GAMMA1) - v
-    let y := ((pos >>> i) &&& 1) + (Q-1) * ((neg >>> i) &&& 1)
-    z := z.set! i (x ||| (y <<< 204))
+  for j in [0:N/2] do
+    let i := 2*j
+    let offset := zBits*i
+    let ptr := keyBytes + challengeBytes + (offset >>> 3)
+    let a := ((← loadWord ptr) >>> 216) ||| (((← loadWord (ptr+zBytes)) >>> 216) <<< 51)
+    let b := ((← loadWord (ptr+2*zBytes)) >>> 216) ||| (((← loadWord (ptr+3*zBytes)) >>> 216) <<< 51)
+    let raw := reverse5 (a ||| (b <<< 102)) >>> (offset &&& 7)
+    let u := raw &&& (lanes*(2*GAMMA1-1))
+    let v := (raw >>> zBits) &&& (lanes*(2*GAMMA1-1))
+    require! (bounds u &&& bounds v &&& (lanes*guardBit)) == lanes*guardBit
+    z := z.set! i (coefficient u pos neg i)
+    z := z.set! (i+1) (coefficient v pos neg (i+1))
   return z
 
 -- Shoup field for N⁻¹. The scaled product is below 2Q.
@@ -88,11 +100,17 @@ def encode (mu : Lanes) (masks p scratch : Array Nat) : View (Array Nat) := do
     let mut b := 0
     let mut c := 0
     let mut d := 0
-    for k in [0:32] do
-      let w := digits p[j+k]! ((m >>> k) &&& rep4)
-      a := a ||| ((w &&& 63) <<< (wBits*k))
-      b := b ||| (((w >>> 64) &&& 63) <<< (wBits*k))
-      c := c ||| (((w >>> 128) &&& 63) <<< (wBits*k))
+    -- Keep two adjacent digits in each 64-bit lane before transposing.
+    for pair in [0:16] do
+      let k := 2*pair
+      let h := m >>> k
+      let lo := digits p[j+k]! (h &&& rep4)
+      let hi := digits p[j+k+1]! ((h >>> 1) &&& rep4)
+      let w := lo ||| (hi <<< wBits)
+      let mask := (1 <<< (2*wBits))-1
+      a := a ||| ((w &&& mask) <<< (wBits*k))
+      b := b ||| (((w >>> 64) &&& mask) <<< (wBits*k))
+      c := c ||| (((w >>> 128) &&& mask) <<< (wBits*k))
       d := d ||| ((w >>> 192) <<< (wBits*k))
     let base := muLanes + block*3
     buf := buf.set! base (a &&& laneMask)

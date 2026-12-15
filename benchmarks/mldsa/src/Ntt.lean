@@ -27,6 +27,8 @@ def mul4 (x root : Nat) :=
 
 -- FIPS 204 Algorithm 41, two Cooley-Tukey layers per pass. Insert
 -- two zero bits at shift to find the first of four butterfly indices.
+-- Thus i+3*d ≤ 255 in both transforms. Making the eight-bit range
+-- explicit lets the layout pass prove the read and write bounds.
 def forward (input : Array Nat) : View (Array Nat) := do
   let mut p := input
   for stage in [0:4] do
@@ -37,16 +39,19 @@ def forward (input : Array Nat) : View (Array Nat) := do
       let r := roots[start+group]!
       let d := 1 <<< shift
       let i := j + 3*(group <<< shift)
+      let i1 := (i+d) &&& (N-1)
+      let i2 := (i+2*d) &&& (N-1)
+      let i3 := (i+3*d) &&& (N-1)
       let a := fold5 p[i]!
-      let b := fold5 p[i+d]!
-      let c := mul5 p[i+2*d]! r
-      let e := mul5 p[i+3*d]! r
+      let b := fold5 p[i1]!
+      let c := mul5 p[i2]! r
+      let e := mul5 p[i3]! r
       let l := mul5 (b+e) (r >>> fieldBits)
       let h := mul5 (b+bias-e) (r >>> (2*fieldBits))
       p := p.set! i (a+c+l)
-      p := p.set! (i+d) (a+c+bias-l)
-      p := p.set! (i+2*d) (a+bias-c+h)
-      p := p.set! (i+3*d) (a+bias-c+bias-h)
+      p := p.set! i1 (a+c+bias-l)
+      p := p.set! i2 (a+bias-c+h)
+      p := p.set! i3 (a+bias-c+bias-h)
   return p
 
 -- Each row uses four ExpandA polynomials and NTT(2^D * t1) from the
@@ -90,14 +95,17 @@ def inverse (input : Array Nat) : View (Array Nat) := do
       let r := roots[last-group]!
       let d := 1 <<< shift
       let i := j + 3*(group <<< shift)
+      let i1 := (i+d) &&& (N-1)
+      let i2 := (i+2*d) &&& (N-1)
+      let i3 := (i+3*d) &&& (N-1)
       let a := p[i]!
-      let b := p[i+d]!
-      let c := p[i+2*d]!
-      let e := p[i+3*d]!
+      let b := p[i1]!
+      let c := p[i2]!
+      let e := p[i3]!
       let l := mul4 (b+delta-a) (r >>> (2*fieldBits))
       let h := mul4 (e+delta-c) (r >>> fieldBits)
       p := p.set! i (a+b+c+e)
-      p := p.set! (i+d) (l+h)
-      p := p.set! (i+2*d) (mul4 (c+e+2*delta-a-b) r)
-      p := p.set! (i+3*d) (mul4 (h+2*delta-l) r)
+      p := p.set! i1 (l+h)
+      p := p.set! i2 (mul4 (c+e+2*delta-a-b) r)
+      p := p.set! i3 (mul4 (h+2*delta-l) r)
   return p

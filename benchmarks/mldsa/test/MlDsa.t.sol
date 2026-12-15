@@ -14,6 +14,7 @@ interface Vm {
     }
 
     function lastCallGas() external view returns (Gas memory);
+    function etch(address target, bytes calldata code) external;
     function readFile(string calldata) external view returns (string memory);
     function readFileBinary(string calldata) external view returns (bytes memory);
     function parseBytes(string calldata) external pure returns (bytes memory);
@@ -112,7 +113,18 @@ contract MlDsaTest {
         }
     }
 
-    function testShakePadding() public view {
+    // The same well-formed signature reaches the final comparison for
+    // both wrong messages. The second length needs one extra SHAKE block.
+    function messageGas(uint256 n) internal view returns (uint256 baseline, uint256 candidate) {
+        bytes memory m = new bytes(n);
+        bytes memory sig = signature;
+        require(!fireblocks.verify(seedKey, m, sig));
+        baseline = vm.lastCallGas().gasTotalUsed;
+        require(!adder.verify(seedKey, m, sig));
+        candidate = vm.lastCallGas().gasTotalUsed;
+    }
+
+    function testShakePadding() public {
         uint256[4] memory lengths = [uint256(0), 69, 70, 71];
         for (uint256 i; i < lengths.length; ++i) {
             uint256 n = lengths[i];
@@ -120,6 +132,10 @@ contract MlDsaTest {
             parity(seedKey, new bytes(n), sig, true);
             parity(seedKey, new bytes(n + 1), sig, false);
         }
+        (uint256 f1, uint256 a1) = messageGas(69);
+        (uint256 f2, uint256 a2) = messageGas(70);
+        emit log_named_uint("Fireblocks extra message block", f2 - f1);
+        emit log_named_uint("Adder extra message block", a2 - a1);
     }
 
     // Confirm a decode guard fired. A final digest mismatch also rejects
@@ -158,18 +174,28 @@ contract MlDsaTest {
         malformed(sig);
     }
 
-    function testStrictNorm() public view {
+    // Replace just one 18-bit little-endian coefficient in the seed.
+    function normBoundary(uint256 index, uint256 v) internal view {
         bytes memory sig = signature;
-        // Little-endian v = beta places z exactly at gamma1 - beta.
-        sig[32] = 0x4e;
-        sig[33] = 0;
-        sig[34] &= 0xfc;
+        uint256 offset = 32 + (18 * index) / 8;
+        uint256 shift = (18 * index) % 8;
+        uint256 mask = 0x3ffff << shift;
+        for (uint256 i; i < 3; ++i) {
+            sig[offset + i] =
+                (sig[offset + i] & ~bytes1(uint8(mask >> (8 * i)))) | bytes1(uint8((v << shift) >> (8 * i)));
+        }
         malformed(sig);
-        // v = 2 * gamma1 - beta reaches the opposite boundary.
-        sig[32] = 0xb2;
-        sig[33] = 0xff;
-        sig[34] |= 0x03;
-        malformed(sig);
+    }
+
+    function testStrictNorm() public view {
+        // Exercise both halves of both window alignments in every row.
+        // v = beta and 2 * gamma1 - beta give z = ±(gamma1 - beta).
+        for (uint256 row; row < 4; ++row) {
+            for (uint256 i; i < 4; ++i) {
+                normBoundary(row * 256 + i, 78);
+                normBoundary(row * 256 + i, 262144 - 78);
+            }
+        }
     }
 
     function testChangedMessage() public view {
@@ -183,10 +209,15 @@ contract MlDsaTest {
         parity(other, message, signature, false);
     }
 
-    function testLengths() public view {
+    function testLengthsAndKernelPin() public {
         parity(address(0), message, signature, false);
         parity(seedKey, message, new bytes(SIG - 1), false);
         parity(seedKey, message, bytes.concat(signature, hex"00"), false);
+
+        // A replacement kernel returning true must fail the adapter's pin.
+        vm.etch(kernel, hex"60015f5260205ff3");
+        (bool ok,) = address(adder).staticcall(abi.encodeCall(adder.verify, (seedKey, message, signature)));
+        require(!ok, "missed kernel substitution");
     }
 
     // Shard the large corpus to keep key deployment and memory expansion
@@ -194,6 +225,7 @@ contract MlDsaTest {
     function runCorpus(bytes calldata data, uint256 count, bool expected) external {
         uint256 baseline;
         uint256 candidate;
+        uint256 wins;
         uint256 offset;
         for (uint256 i; i < count; ++i) {
             uint256 length = uint16(bytes2(data[offset:offset + 2]));
@@ -201,14 +233,18 @@ contract MlDsaTest {
             (address pk, bytes memory msg_, bytes memory sig) = this.split(data[offset:offset + length]);
             offset += length;
             require(fireblocks.verify(pk, msg_, sig) == expected, "Fireblocks corpus");
-            baseline += vm.lastCallGas().gasTotalUsed;
+            uint256 f = vm.lastCallGas().gasTotalUsed;
             require(adder.verify(pk, msg_, sig) == expected, "Adder corpus");
-            candidate += vm.lastCallGas().gasTotalUsed;
+            uint256 a = vm.lastCallGas().gasTotalUsed;
+            baseline += f;
+            candidate += a;
+            if (a < f) ++wins;
         }
         require(offset == data.length, "trailing data");
         if (expected) {
             emit log_named_uint("Fireblocks 25 KATs", baseline);
             emit log_named_uint("Adder 25 KATs including adapter", candidate);
+            emit log_named_uint("KATs cheaper with Adder", wins);
         }
     }
 

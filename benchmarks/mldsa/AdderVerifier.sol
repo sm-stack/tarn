@@ -15,17 +15,23 @@ contract AdderVerifier is IMLDSAVerifier {
         kernelHash = verifiedRuntime.codehash;
     }
 
-    function verify(address pkBlob, bytes calldata message, bytes calldata signature) external view returns (bool) {
-        require(kernel.codehash == kernelHash);
+    function verify(address pkBlob, bytes calldata message, bytes calldata signature)
+        external
+        view
+        returns (bool accepted)
+    {
+        address target = kernel;
+        require(target.codehash == kernelHash);
         if (pkBlob.code.length != 20545 || signature.length != 2420) return false;
-        bytes memory input = new bytes(20544 + 2420 + message.length);
+        // All input bytes are overwritten. Use temporary memory above the
+        // free pointer and the scratch word for the only accepted result.
         assembly ("memory-safe") {
-            let p := add(input, 32)
+            let p := mload(0x40)
             extcodecopy(pkBlob, p, 1, 20544)
             calldatacopy(add(p, 20544), signature.offset, 2420)
             calldatacopy(add(p, 22964), message.offset, message.length)
+            let ok := staticcall(gas(), target, p, add(22964, message.length), 0, 32)
+            accepted := and(ok, and(eq(returndatasize(), 32), eq(mload(0), 1)))
         }
-        (bool ok, bytes memory result) = kernel.staticcall(input);
-        return ok && result.length == 32 && abi.decode(result, (bool));
     }
 }
