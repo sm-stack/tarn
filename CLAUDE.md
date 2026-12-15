@@ -57,7 +57,7 @@ make -C examples/exp64 pack            # Run the Solidity integration test in Fo
 ./target/release/evmrun cost <code> <gas file> <nwords> <count> [...]   # The optimizer's cost model beside the runs: any difference fails
 ```
 
-Needs `cargo`, `lake` (Lean 4.33.0) and `forge`; `verbatim` also needs solc
+Needs `cargo`, `lake` (Lean 4.36.0) and `forge`; `verbatim` also needs solc
 0.8.34 (`SOLC=<path>`). There is no Go and no Python here: write tooling as a
 subcommand of `adder`, or of the example's crate when it serves one example.
 The exception is anything that must run the checker itself, which is Lean

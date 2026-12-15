@@ -183,7 +183,7 @@ pub(super) fn check_type(
     Ok(())
 }
 
-// Lean 4.33 accepts one --fresh target and replays its entire import
+// Lean 4.36 accepts one --fresh target and replays its entire import
 // closure in an empty environment. Include even unreferenced src modules.
 // Main.lean is embedded in Export, Planned or Refined by export_source.
 pub(super) fn replay(module: &str, artifacts: &[String], reuse_lib: bool) -> Result<()> {

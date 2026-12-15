@@ -126,6 +126,7 @@ private theorem index_den (h : atIndex env i = some p) :
   split at h <;> try contradiction
   rename_i c x m hb
   cases h
+  simp only [Index.word, Bool.false_eq_true, ↓reduceIte, E.den, bin]
   have b := Nat.or_lt_two_pow hb.1 (Nat.and_lt_two_pow (x.den μ cd ctx r) hb.2)
   constructor
   · exact b

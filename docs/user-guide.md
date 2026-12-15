@@ -36,7 +36,7 @@ Run `adder doctor` from the checkout or a project directory. It reports
 elan, Lean, Lake, Cargo, optional Forge and the resolved Adder library.
 A missing required tool, mismatched Lean version or unresolved library
 causes a nonzero exit. If Lean differs from the project's pin, run
-`elan toolchain install leanprover/lean4:v4.33.0` for this release, put
+`elan toolchain install leanprover/lean4:v4.36.0` for this release, put
 `~/.elan/bin` first on PATH and check for an `ELAN_TOOLCHAIN` override.
 Forge is only needed to run Foundry tests.
 

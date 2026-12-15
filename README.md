@@ -77,7 +77,7 @@ the baselines, input provenance and per-project commands.
 ## Quickstart
 
 Install Rust with Cargo and [elan](https://github.com/leanprover/elan).
-Lake uses the [pinned Lean 4.33.0 toolchain](formal/lean-toolchain).
+Lake uses the [pinned Lean 4.36.0 toolchain](formal/lean-toolchain).
 The first build downloads the toolchain if needed and compiles the library.
 
 From the repository root, build the CLI and create a project named `sum`.

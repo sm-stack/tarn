@@ -6,6 +6,12 @@ import Adder.Check
 
 namespace Adder
 
+-- Lean 4.36 derives this through Nat ordering, which uses Classical.choice.
+-- Keep equality proofs in Adder constructive by using Nat.beq directly.
+scoped instance (priority := high) : LawfulBEq Nat where
+  rfl := Nat.beq_refl _
+  eq_of_beq := Nat.eq_of_beq_eq_true
+
 /-- What the soundness of the checks asks of a kernel's modulus: that it is
     above zero and that it is a word. Nothing asks that it be prime. -/
 class Modulus (μ : Nat) : Prop where

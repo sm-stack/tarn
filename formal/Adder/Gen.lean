@@ -3296,7 +3296,7 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
       addCheck s!"fork{i}" s!"{rule}Ok μ {r.ctx} {n} {name} {cond} {nameT} {nameE} {← addWitness wit}"
       -- A requirement asked twice, or known before the branch, is one fact.
       let asked := asked.eraseDups.filter fun req => !facts.any fun f => f.node == req && f.nz
-      let asked := match r.leave with
+      let asked : List Nat := match r.leave with
         | some lv => asked.filter fun req => !lv.known.any fun (x, b, _) => x == req && b
         | none => asked
       -- A loop the kernel asks about that a side runs: what the kernel
@@ -5477,9 +5477,9 @@ def corrupted (μ : Nat) (irText : String) (target : Target) (module code text :
     where `tamper` takes, for `<code.wit>`, a plan as well: of one piece, or
     one that reaches a requirement or a loop that reads a table in straight
     pieces. -/
-def main {α : Type} [Source α] (given : α) (kernel : String) (imports : List String) (args : List String)
+def main {α : Type} [Source α] (source : α) (kernel : String) (imports : List String) (args : List String)
     (stated : Option String := none) (tree := false) : IO UInt32 := do
-  let k := Source.src given
+  let k := Source.src source
   let μ := k.c.modulus
   if let .error why := modulusOk μ kernel then
     IO.eprintln why

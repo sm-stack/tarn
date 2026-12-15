@@ -133,9 +133,9 @@ private def endpointProof (term result : String) : String :=
   if proof.utf8ByteSize > 8 * 65536 then s!"adder_run% ({proof})"
   else proof.replace "adder_turn% " "adder_step% "
 
-def arraySat (given : Kernel.Compiled) (kernel facts low code plan : String) (lo : Nat)
+def arraySat (compiled : Kernel.Compiled) (kernel facts low code plan : String) (lo : Nat)
     (m : ModulePlan) (links : Links) : Except String String := do
-  let (j,_) ← GenArr.jobOf given code facts (s!"REGIONS {lo}\nEND 0 :\n" ++ plan) low
+  let (j,_) ← GenArr.jobOf compiled code facts (s!"REGIONS {lo}\nEND 0 :\n" ++ plan) low
   -- Discharge postponed obligations at each step, as in the split Main
   -- proof. Otherwise each enclosing continuation revisits the whole tail.
   let j := { j with share := true, satellite := true, remotes := links.arrays }
@@ -192,9 +192,9 @@ def arraySat (given : Kernel.Compiled) (kernel facts low code plan : String) (lo
       return (s!"Dense.mapped μ lowBodies {f} lowBody{f} {y}", s!"hit{f} cd")
     return (s!"Dense.result μ lowBodies {f} lowBody{f} lowB{f}.next {fn.args-1}", s!"hit{f} cd")
 
-def bundle (given : Kernel.Compiled) (kernel base : String) (modules : List ModulePlan) (limit : Nat) (source : String := "Export")
+def bundle (compiled : Kernel.Compiled) (kernel base : String) (modules : List ModulePlan) (limit : Nat) (source : String := "Export")
     (checkOnly : Bool := false) : IO Unit := do
-  let k := Src.ofRead given
+  let k := Src.ofRead compiled
   let ir ← IO.FS.readFile (base ++ ".ir")
   let facts ← IO.FS.readFile (base ++ ".facts")
   let code ← IO.FS.readFile (base ++ ".hex")
@@ -206,8 +206,8 @@ def bundle (given : Kernel.Compiled) (kernel base : String) (modules : List Modu
   let fns ← IO.ofExcept (parseFns k.c.modulus after)
   let witness ← if !low.isEmpty && (← System.FilePath.pathExists (base ++ ".rewrite")) then
     IO.FS.readFile (base ++ ".rewrite") else pure ""
-  let rw? ← IO.ofExcept (GenArr.arrayRewrite given kernel witness)
-  let loweredSource := (rw?.map (·.kernel)).getD given
+  let rw? ← IO.ofExcept (GenArr.arrayRewrite compiled kernel witness)
+  let loweredSource := (rw?.map (·.kernel)).getD compiled
   let mut names := ""
   for m in modules.reverse do
     let file := ((System.FilePath.mk base).parent.getD "." / s!"sat_{m.index}").toString
@@ -224,7 +224,7 @@ def bundle (given : Kernel.Compiled) (kernel base : String) (modules : List Modu
   let target : Target := ⟨kernel,source::"Adder.Satellite"::modules.map ModulePlan.ns,"Artifact"⟩
   let main ← IO.ofExcept (if low.isEmpty then
     structured k.c.modulus k target code ir facts plan none "" links.scalar links.pins
-    else GenArr.structured given { target with imports := "Adder.SatelliteArray" :: target.imports } code facts plan low witness true false [] links.arrays links.pins)
+    else GenArr.structured compiled { target with imports := "Adder.SatelliteArray" :: target.imports } code facts plan low witness true false [] links.arrays links.pins)
   if checkOnly then return
   GenArr.writeModules "Artifact" main limit names
 
