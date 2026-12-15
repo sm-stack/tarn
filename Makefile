@@ -4,8 +4,6 @@
 # rules   test, lean, then the check of every kernel under tests/: those
 #         written to take a rule of the checker or a path of the optimizer.
 # check   rules, then every example's own check.
-# heldout check in each directory held out that has a Makefile; not part
-#         of check.
 # rerun   every graph laid out again by the optimizer as it is, each by
 #         the lines of its directory's `regen` that run `adder lean`, and
 #         any artifact that differs said. Needs the graphs a `regen` left
@@ -21,7 +19,6 @@
 
 EXAMPLES := $(patsubst %/Makefile,%,$(wildcard examples/*/Makefile))
 TESTS    := $(filter-out tests/fixtures,$(patsubst %/Makefile,%,$(wildcard tests/*/Makefile)))
-HELDOUT  := $(patsubst %/Makefile,%,$(wildcard .context/heldout/*/Makefile))
 ALL      := $(TESTS) $(EXAMPLES)
 
 CHECK_JOBS ?= 2
@@ -30,7 +27,7 @@ RERUN_JOBS ?= 4
 # the threads of each are held to this.
 export LEAN_NUM_THREADS ?= 3
 
-.PHONY: build test lean rules check heldout rerun $(addprefix check@,$(ALL)) $(addprefix rerun@,$(ALL) $(HELDOUT))
+.PHONY: build test lean rules check rerun $(addprefix check@,$(ALL)) $(addprefix rerun@,$(ALL))
 
 build:
 	cargo build --release --workspace
@@ -52,12 +49,19 @@ check: rules
 
 # One directory's check, into its log. The directory's own make is given
 # one job, so that what its `check` lists runs in the order written.
+# Recursive make still runs under -n, while mkdir does not. Print the
+# subcommands directly in that case and leave existing logs untouched.
+dry_run := $(findstring n,$(filter-out --%,$(firstword $(MAKEFLAGS))))
 $(addprefix check@,$(ALL)): check@%:
+ifneq ($(dry_run),)
+	@$(MAKE) -j1 -C $* check
+else
 	@mkdir -p target/check
 	@echo "$*: check started"
 	@$(MAKE) -j1 -C $* check > target/check/$(subst /,-,$*).log 2>&1 \
 	  || { echo "failed in $*, the end of target/check/$(subst /,-,$*).log:"; tail -30 target/check/$(subst /,-,$*).log; exit 1; }
 	@echo "$*: check passed"
+endif
 
 # A directory whose Lake package requires another's by a path is checked
 # after that one, where both are of the tests or both of the examples:
@@ -70,9 +74,6 @@ $(foreach d,$(ALL),$(eval check@$(d): $(addprefix check@,$(filter $(call beside,
 # Run it once, after both examples, through examples/highlevel.
 check@examples/highlevel: check@examples/calldata check@examples/merkle
 
-heldout: build
-	for dir in $(HELDOUT); do $(MAKE) -C $$dir check || exit 1; done
-
 rerun: build
 	@$(MAKE) -j$(RERUN_JOBS) $(addprefix rerun@,$(or $(DIRS),$(ALL)))
 	@if git status --short -- $(or $(DIRS),$(ALL)) | grep -E '^.[MD] .*artifacts/'; \
@@ -81,10 +82,14 @@ rerun: build
 # The lines are read from each Makefile, so a kernel added to a `regen`
 # is rerun here with the options it is built with. An artifact that is
 # new, not yet committed, is none that differs.
-$(addprefix rerun@,$(ALL) $(HELDOUT)): rerun@%:
+$(addprefix rerun@,$(ALL)): rerun@%:
+ifneq ($(dry_run),)
+	@$(MAKE) -j1 -n -C $* regen 2>/dev/null | grep -E 'adder lean|^rm -f artifacts/' || true
+else
 	@mkdir -p target/rerun
 	@$(MAKE) -j1 -n -C $* regen 2>/dev/null | sed -e ':a' -e '/\$$/N; s/\\n//; ta' \
 	  | grep -E 'adder lean|^rm -f artifacts/' > target/rerun/$(subst /,-,$*).sh; true
 	@echo "$*: $$(grep -c 'adder lean' target/rerun/$(subst /,-,$*).sh) lines of the optimizer"
 	@(cd $* && sh -e $(CURDIR)/target/rerun/$(subst /,-,$*).sh) > target/rerun/$(subst /,-,$*).out 2>&1 \
 	  || { echo "failed in $*, the end of target/rerun/$(subst /,-,$*).out:"; tail -10 target/rerun/$(subst /,-,$*).out; exit 1; }
+endif

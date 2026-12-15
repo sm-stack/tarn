@@ -35,6 +35,3 @@ Both mainnet proofs (batches 293213 and 293211) pass with the Ethereum
 key and fail with the GitHub key in both implementations. No positive
 fixture is available for the GitHub key. The [trace check](traces.mjs)
 compares SHA-256, G1 MSM and pairing inputs for both keys.
-
-[Benchmark and audit hashes](../../docs/reports/zklighter-bls12381-plonk.md) ·
-[Opcode breakdown](../../docs/reports/evmopt-xray-mldsa-zklighter.md#stage-c-12c-results)

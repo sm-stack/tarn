@@ -10,8 +10,7 @@ stateless satellites through `STATICCALL`. Clients need only Main's address.
 runs first. A layout up to 24,576 bytes stays eligible unless an explicit
 `max_module_bytes` or `max_proof_weight` excludes it. A split uses the smaller
 of 24,576 bytes and the configured cap for **each** runtime, including Main.
-The default `max_contracts = 8` includes Main. See the [c-7 search](../archive/multi-contract-c7.md)
-for the inline and replication trials.
+The default `max_contracts = 8` includes Main.
 The proof budget defaults to unlimited. `"never"` ignores the tuning limits
 and requires a deployable single runtime.
 
@@ -231,9 +230,10 @@ the same word as Lean's `add 2 8`.
 
 ### WHIR helper workload
 
-[The benchmark](../archive/ziren-sources.md#whir-workload) uses `power` from
-[Ziren Powers (`Powers.lean`)](../archive/ziren-sources.md#compact-modules) inside a loop, then calls the
-lane-spreading helper from [Folds (`Folds.lean`)](../archive/ziren-sources.md#compact-modules) on the sum.
+The historical WHIR benchmark computed powers in a loop and spread
+the sum into lanes. The current verifier implements these operations
+in [Powers.lean](../../benchmarks/ziren/src/Powers.lean) and
+[Lanes.lean](../../benchmarks/ziren/src/Lanes.lean).
 This measures the two scalar helpers in isolation from the rest of the
 verifier. The same 641-byte source layout was forced into two placements
 by changing the proof cap. The inputs were `(count, shift) = (7, 7)` and
@@ -273,8 +273,6 @@ make test
 make check
 cargo test --release --test project -- --ignored --nocapture
 ```
-
-For the historical helper measurement, follow the [WHIR workload instructions](../archive/ziren-sources.md#whir-workload).
 
 The project test deploys through Forge and compares the ABI result with
 an independently evaluated Lean result. For an RPC test on a retained build,

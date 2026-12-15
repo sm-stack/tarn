@@ -311,8 +311,8 @@ the five bytes left-aligned in the third. Use a slice within the decoded
 input when computing a subrange. Heap arrays and tuples containing
 dynamic fields are outside this interface.
 
-See the [six-route project](../tests/fixtures/f6/src/Main.lean) and
-[return proofs and measurements](archive/dynamic-return-f6.md).
+See the [six-route project](../tests/fixtures/f6/src/Main.lean) and its
+[round-trip tests](../tests/fixtures/f6/roundtrip.py).
 
 ### Guard a loop and update an array
 
@@ -667,8 +667,7 @@ repeated arithmetic helper defined in `src/Main.lean`. For split array
 projects it can inline a leaf in one caller while keeping it shared
 elsewhere. `adder profile` reports exclusive gas by linked frame, including
 dispatch and call stubs. Set `inline = "never"` under `[build]` to disable
-the alternative source placements. See the
-[placement model and Ziren measurements](archive/auto-inlining-c6.md).
+the alternative source placements.
 
 Single-contract candidates must be nonempty and fit the EIP-170 limit of
 24,576 bytes. If none fits, Adder tries [partitioning](#build-and-deploy-a-bundle). When `Adder.toml` contains tests, Adder runs each eligible candidate
@@ -766,8 +765,7 @@ to install the data contract and main runtime together.
 The bytecode theorem assumes the exact ROM bytes at the address printed
 by `adder build`. To audit a deployment, fetch both runtimes at the same
 block and run `adder audit deployed.hex deployed.rom.hex`. See the
-[twiddle example](archive/osaka-examples-e2.md) for measurements and the
-scope of the proof.
+[ROM example](../examples/rom/src/Main.lean) for a table lookup.
 
 ## Build and deploy a bundle
 

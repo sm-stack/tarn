@@ -31,6 +31,3 @@ noncanonical key. The last two commands require curl, Node and network
 access to retrieve the [pinned inputs](upstream.sha256). The [Rust driver](vectors.rs)
 checks 100 known answers and 5,000 differential cases. Of the latter,
 1,250 were accepted and 3,750 rejected. Four cases also ran in Lean.
-
-[Release measurements and audit](../../docs/reports/compiler-opt-c12.md) ·
-[Wire format and provenance](../../docs/archive/falcon512-p1.md#wire-contract)

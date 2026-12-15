@@ -27,9 +27,7 @@ forge test -vv --gas-report
 message and short input. Read the named execution logs. Verification and
 fresh replay of the 140 proof modules can each take many minutes.
 
-The [recorded comparison](../../docs/reports/compiler-opt-c12.md) matched
+The recorded comparison matched
 696/696 outcomes including 12 reverts. Across that mixed corpus, Adder
 averaged 72,577 gas versus 59,409 for official Solidity. The full corpus
-requires [external inputs](../../docs/reports/readability-gaps-f8.md#reproduction)
-and is separate from the checked-in tests. See the [baseline methodology](../../docs/reports/lean-sphincs.md#what-was-compared)
-for the distinction between direct and warm calls.
+requires external inputs beyond the checked-in tests.

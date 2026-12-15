@@ -62,7 +62,5 @@ def check(tmp):
 
 
 if __name__ == "__main__":
-    scratch = ROOT / ".context/tmp"
-    scratch.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=scratch) as folder:
+    with tempfile.TemporaryDirectory() as folder:
         check(Path(folder))

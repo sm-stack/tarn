@@ -43,3 +43,15 @@ Each subdirectory has its own `Adder.toml`. Run the same Adder commands there.
 - [Refinement](highlevel/refinement/src/Main.lean) gives the optimizer a proved alternative.
 
 For larger programs, see the [six verifier benchmarks](../benchmarks/README.md).
+
+## Third-party source credits
+
+- The [Merkle baselines](merkle/baseline/src/) include Solady’s
+  `MerkleProofLib.sol` and OpenZeppelin Contracts’ `MerkleProof.sol` and
+  `Hashes.sol`, all under MIT.
+- The [fixed-point contracts](exp64/baseline/src/) include yieldspace-tv’s
+  `Exp64x64.sol` and `Math64x64.sol` at `850faa47` (GPL-3.0-or-later).
+- The [GF(2¹²⁸) products](math/baseline/gf128-vectors.txt) come from
+  leanVM’s tests at `93a082ff` (MIT or Apache-2.0).
+- The [hash suite](../tests/hash/baseline/src/Pieces.sol) includes statements
+  from Nicolas Consigny’s leanSPHINCS verifier ([MIT](../tests/hash/baseline/LICENSE-leanSPHINCS)).

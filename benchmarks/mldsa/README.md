@@ -31,5 +31,3 @@ Gas includes the [483-byte Solidity adapter](AdderVerifier.sol). Only the
 kernel has a compilation proof. Both implementations require an authenticated
 20,545-byte prepared key contract. Measurements exclude registration, key
 preparation and deployment.
-
-[Measurements, proof statement and vector provenance](../../docs/reports/mldsa-fireblocks.md)

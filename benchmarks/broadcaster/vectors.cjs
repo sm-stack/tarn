@@ -1,5 +1,7 @@
 const fs = require('node:fs')
-const upstream = '../../.context/tmp/broadcaster-upstream'
+const paths = require('node:path')
+const bench = paths.resolve(process.env.TMPDIR || '/tmp', 'adder-bench')
+const upstream = paths.join(bench, 'broadcaster-upstream')
 const { utils: u } = require(upstream + '/node_modules/ethers')
 const { encode, decode } = u.RLP
 const hash = u.keccak256

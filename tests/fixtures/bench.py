@@ -97,7 +97,5 @@ def benchmark(out):
 
 
 if __name__ == "__main__":
-    scratch = ROOT / ".context/tmp"
-    scratch.mkdir(parents=True, exist_ok=True)
-    with TemporaryDirectory(dir=scratch) as directory:
+    with TemporaryDirectory() as directory:
         benchmark(Path(directory))

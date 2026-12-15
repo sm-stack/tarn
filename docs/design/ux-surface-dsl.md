@@ -27,7 +27,7 @@ two-route example, slices, errors and an array loop.
 4. The wrapper binds a successful result once and flattens words, products
    and static word records in declaration order. A `May` failure preserves
    the exact payload. Mixed widths and single `bytes` or `uint256[]` results
-   use a [checked dynamic exit](../archive/dynamic-return-f6.md). The generated
+   use a [checked dynamic exit](../user-guide.md#mix-static-and-dynamic-results). The generated
    `<entry>.entry.response` describes the observable outcome, including
    padding. A typed `Bool` becomes 0 or 1. Contracts returning plain words
    remain responsible for narrower ABI ranges.

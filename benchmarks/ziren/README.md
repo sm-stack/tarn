@@ -10,10 +10,8 @@ elements, binds the digest with Poseidon2, checks the GKR layers, evaluates
 the AIR and jagged PCS claims, and verifies the WHIR openings. The field is
 KoalaBear with quartic extension X⁴ − 3.
 
-The [Wave 5b-opt report](../../docs/reports/ziren-wave5b.md) compares execution
-and deployment with Wave 5b, c-8, the manual f-2c verifier and OPSuccinct. [osaka.json](osaka.json)
-contains per-opcode counts and gas, runtime hashes, route counts and mutation
-names. Historical records include [c-7](baselines/osaka-c7.json),
+[osaka.json](osaka.json) contains per-opcode counts and gas, runtime hashes,
+route counts and mutation names. Historical records include [c-7](baselines/osaka-c7.json),
 [the original c-7 comparison](baselines/osaka-z2.json) and
 [c-8 with OPSuccinct](baselines/osaka-c8.json).
 
@@ -30,16 +28,13 @@ satellite column counts only the Adder satellites or OPSuccinct auxiliaries.
 | Wave 5b | 12,249,773 / 12,593,363 | 10,319,768 / 10,606,629 | 47,409 / 48,481 | 1 |
 | **Wave 5b-opt** | **9,994,005 / 10,297,136** | **10,248,344 / 10,516,484** | **46,872 / 47,857** | **2** |
 
-The [automatically split bundle](../../docs/reports/ziren-wave5b.md#deployed-code)
-uses Main and two satellites. OPSuccinct costs 14.10× as much to deploy
-for raw calls. Adder saves **586,050 gas (5.54%) raw** and **493,474 gas
+The automatically split bundle uses Main and two satellites. OPSuccinct
+costs 14.10× as much to deploy for raw calls. Adder saves
+**586,050 gas (5.54%) raw** and **493,474 gas
 (4.57%) in Mode 3** per proof. Raw execution fell 2,255,768 gas from
 Wave 5b. At 13,189,229 and 13,153,356 gas including base and calldata,
 both transactions fit under the Osaka cap.
 
-The [report](../../docs/reports/ziren-wave5b.md#where-the-gas-went)
-breaks down the profile, [proof generation fixes](../../docs/reports/ziren-wave5b.md#proof-generation)
-and [fresh kernel replay](../../docs/reports/ziren-wave5b.md#verification-and-timing).
 The manifest uses 10,000 optimizer runs. The winning layout uses a beam
 of six, four moves and 32 spill places. The same valid fixture drives
 selection and measurement.
@@ -47,8 +42,9 @@ selection and measurement.
 Fresh kernel replay passed for 55 proof modules with only
 `[propext, Quot.sound]`. Main’s runtime SHA-256 is
 `9a64afed9154ba7ea9c28fb13d211001a950961fa9942cc323e1c256e4f73cd5`.
-The [runtime table](../../docs/reports/ziren-wave5b.md#deployed-code)
-lists both satellite hashes, constructor pins and the wrapper hash.
+The constructor checks both satellite code hashes with `EXTCODEHASH`.
+The [Forge test](test/Ziren.t.sol) substitutes each satellite in turn
+and checks that deployment fails.
 
 ## Reproduce
 

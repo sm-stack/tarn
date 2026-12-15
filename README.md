@@ -66,13 +66,13 @@ costs 3,163 more. Both real proofs pass with the Ethereum mainnet key
 and fail with the GitHub key, matching each Solidity build.
 
 **Ziren CompactShrink.** Adder saves 586,050 gas on the raw proof and
-493,474 gas on [Mode 3](docs/reports/ziren-wave5b.md#osaka-comparison)
+493,474 gas on [Mode 3](benchmarks/ziren/README.md#osaka-results)
 compared with OPSuccinct. Mode 3 uses 10,297,136 gas including a separate
 Solidity decoder outside the Lean theorem. The raw bundle uses Main and
 two automatically selected satellites.
 
 See the [comparison and reproduction guide](benchmarks/README.md) for
-the baselines, input provenance, audit hashes and per-project commands.
+the baselines, input provenance and per-project commands.
 
 ## Quickstart
 
@@ -186,17 +186,7 @@ Review projects before building them. Lake and Lean elaboration can run code.
 | [benchmarks/](benchmarks/README.md) | Six verifiers and packed arithmetic microbenchmarks |
 | [examples/](examples/README.md) | Small contracts and worked kernels |
 | [tests/](tests/) | Six kernel suites and [compiler fixtures](tests/fixtures/README.md) |
-| [docs/](docs/README.md) | User guide, design reference, reports and archive |
-
-## Kernel reference
-
-The former front page now lives in the [archive](docs/archive/kernel-reference.md).
-These sections explain the lower-level API and the optimizer.
-
-- <a name="a-kernel-as-an-ordinary-function"></a>[Write a kernel as an ordinary function](docs/archive/kernel-reference.md#a-kernel-as-an-ordinary-function)
-- <a name="a-loop-several-turns-at-a-time"></a>[Run several loop iterations at a time](docs/archive/kernel-reference.md#a-loop-several-turns-at-a-time)
-- <a name="functions"></a>[Share a function across call sites](docs/archive/kernel-reference.md#functions)
-- <a name="layout"></a>[Choose a stack layout](docs/archive/kernel-reference.md#layout)
+| [docs/](docs/README.md) | User guide and compiler design |
 
 ## Run
 
@@ -214,4 +204,4 @@ examples after the checks have built them. The six application benchmarks
 have separate reproduction instructions.
 
 See [how to add an example](docs/starting-an-example.md) and the
-[third-party source credits](docs/archive/kernel-reference.md#third-party-source-credits).
+[third-party source credits](examples/README.md#third-party-source-credits).

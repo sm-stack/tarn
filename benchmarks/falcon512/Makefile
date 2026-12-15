@@ -6,9 +6,10 @@ export CARGO_BUILD_JOBS := 2
 ROOT := ../..
 BIN := $(ROOT)/target/release
 ADDER := $(BIN)/adder
-ETH ?= $(ROOT)/.context/tmp/ethfalcon-p1
+BENCH := $(or $(TMPDIR),/tmp)/adder-bench
+ETH ?= $(BENCH)/ethfalcon-p1
 UPSTREAM := https://raw.githubusercontent.com/ZKNoxHQ/ETHFALCON/70ba38a006fd1d4b7cb916cdc6cc13b898fe02a3
-ROM := $(ROOT)/.context/tmp/falcon512-rom
+ROM := $(BENCH)/falcon512-rom
 .NOTPARALLEL:
 .PHONY: check verify vectors audit tamper fetch shake rom
 
@@ -62,6 +63,6 @@ shake:
 rom:
 	mkdir -p "$(ROM)/src"
 	cp src/Main.lean src/Tables.lean "$(ROM)/src/"
-	sed 's|adder_path = "../.."|adder_path = "../../.."|' Adder.toml > "$(ROM)/Adder.toml"
+	sed "s|^adder_path = .*|adder_path = \"$(abspath $(ROOT))\"|" Adder.toml > "$(ROM)/Adder.toml"
 	printf '\n[build]\nexternal_rom = true\n' >> "$(ROM)/Adder.toml"
-	cd "$(ROM)" && $(abspath $(ADDER)) build --fast && $(abspath $(ADDER)) profile
+	cd "$(ROM)" && "$(abspath $(ADDER))" build --fast && "$(abspath $(ADDER))" profile

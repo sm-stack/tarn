@@ -37,11 +37,9 @@ use a separate project after the commands above. This tests the fast
 layout. Read the release gas from Forge or `make profile`.
 
 ```sh
-sample=$(mktemp -d ../../.context/tmp/broadcaster-test.XXXXXX)
+root=$(cd ../.. && pwd)
+sample=$(mktemp -d "${TMPDIR:-/tmp}/broadcaster-test.XXXXXX")
 cp -R src "$sample/"
-sed 's|adder_path = "../.."|adder_path = "../../.."|' Adder.toml .adder/profile.toml > "$sample/Adder.toml"
+sed "s|^adder_path = .*|adder_path = \"$root\"|" Adder.toml .adder/profile.toml > "$sample/Adder.toml"
 (cd "$sample" && adder test)
 ```
-
-[Release measurements and audit](../../docs/reports/compiler-opt-c12.md) ·
-[Solidity baseline and proof format](../../docs/archive/broadcaster-b1.md)

@@ -280,8 +280,7 @@ kernel called once a level).
   that fails, a requirement in a body and a hash of parts placed at run
   time. It is not trusted: `Lang.lean` did not change, a kernel written
   with `Build` or read by the reader is still an `Adder.Compiled`, and
-  every final theorem is still stated in `Lang.lean`'s words. The reason
-  and the alternatives are in `../archive/stark-verifier.md`.
+  every final theorem is still stated in `Lang.lean`'s words.
 - The checker's files (`Check`, `Sound`, `Loop`, `Frame`, `Call`,
   `Dispatch`, `Refine`) are in `namespace Adder.Kernel`, so `Node`, `den`,
   `Loops` and the rest are that file's; `Modulus` and what the reader's

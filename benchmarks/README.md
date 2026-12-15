@@ -21,39 +21,36 @@ The optimizer can select a layout using the same inputs later measured.
 
 ## How to read the results
 
-- **Broadcaster** checks a supplied block hash. The [Solidity measurement](../docs/archive/broadcaster-b1.md#osaka-measurements)
-  and [release result](../docs/reports/compiler-opt-c12.md#release-measurements)
-  use the same slot. The implementations disagree on one inline proof and
-  four malformed encodings.
-- **Falcon-512** uses a prepared key. The [100 valid calls](../docs/reports/compiler-opt-c12.md#source-vectors-and-foundry)
-  averaged 832,670.15 gas. The single KAT is neither a mean nor a comparison
-  with standard SHAKE-256 Falcon.
+- **Broadcaster** checks a supplied block hash. Both implementations use
+  the same slot. They disagree on one inline proof and four malformed
+  encodings.
+- **Falcon-512** uses a prepared key. The 100 valid calls averaged
+  832,670.15 gas. KAT 16 measures a single Keccak-CTR signature.
 - **leanSPHINCS** saves gas on a valid signature but spends 479 more than
-  [ZeroDev](../docs/reports/lean-sphincs.md) on that call. The [mixed corpus](../docs/reports/compiler-opt-c12.md#source-vectors-and-foundry)
-  reverses the result against official Solidity, averaging 72,577 vs 59,409.
+  ZeroDev on that call. Across the mixed corpus, Adder averaged 72,577 gas
+  and official Solidity averaged 59,409.
 - **ML-DSA-44** fits in one kernel. Gas includes a separate 483-byte
   Solidity adapter outside the proof. Both implementations use a prepared
-  key contract. [The comparison](../docs/reports/mldsa-fireblocks.md#measurements)
-  excludes key preparation and deployment.
+  key contract. The comparison excludes key preparation and deployment.
 - **Lighter** spends 337,604 gas (94.9%) inside precompiles on batch 293213.
   That leaves about 5% for EVM optimization at a fixed precompile workload.
-  [Two fewer Modexp calls](../docs/reports/evmopt-xray-mldsa-zklighter.md#stage-c-12c-results)
-  save 4,564 gas, while EVM logic costs 3,163 more. Net savings are 1,401
-  gas (0.39%). Only the mainnet key accepts the two real proofs.
+  Two fewer Modexp calls save 4,564 gas, while EVM logic costs 3,163 more.
+  Net savings are 1,401 gas (0.39%). Only the mainnet key accepts the two
+  real proofs.
 - **Ziren** saves 134,299,550 gas on raw deployment. The same proof uses
   9,994,005 gas raw and 10,297,136 in Mode 3, compared with 10,580,055
-  and 10,790,610 for OPSuccinct. The [Mode 3 comparison](../docs/reports/ziren-wave5b.md#osaka-comparison)
+  and 10,790,610 for OPSuccinct. The Mode 3 comparison
   includes the separate Solidity decoder outside the raw proof. The
-  [runtime hashes and pins](../docs/reports/ziren-wave5b.md#deployed-code)
-  cover Main and its two satellites.
+  [Osaka results](ziren/osaka.json) include runtime hashes for Main,
+  both satellites and the wrapper.
 
 ## Reproduction
 
 Each project links its source, fixture requirements and commands. Start in a
 checkout with Rust, Cargo, [elan](https://github.com/leanprover/elan) and
-[Foundry](https://getfoundry.sh/). The reports used Lean 4.33.0 and Foundry
-1.7.1. Check the SHA-256 of the decoded runtime against the linked report
-before attributing its numbers to a new build.
+[Foundry](https://getfoundry.sh/). The benchmarks used Lean 4.33.0 and Foundry
+1.7.1. Compare runtime hashes before attributing these numbers to a new
+build.
 
 The [SWAR microbenchmarks](swar/README.md) compare scalar and packed
 operations separately from these six applications.
