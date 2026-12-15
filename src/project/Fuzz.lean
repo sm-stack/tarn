@@ -19,11 +19,20 @@ run_cmd do
     `($(mkIdent (name ++ `response)) $cd) else pure body
   elabCommand (← `(def $(mkIdent `adderOracle) ($cd : Adder.Call) : Adder.Outcome := $body))
 
+-- A line is the value sent, then the bytes of the call's data. A
+-- precompile has no meaning here: one the source asks for fails, and
+-- `dbgTrace` says so on a line before the result of its call (`#eval`
+-- keeps a trace in order with what `IO` prints). The runner takes the
+-- result of such a call for no oracle.
 #eval do
   for line in (← IO.FS.lines "fuzz.inputs") do
-    let data := ((line.splitOn " ").filterMap String.toNat?).toArray
-    let cd : Adder.Call := {data := fun i => data[i]?.getD 0, size := data.size, value := 0,
-                            chain := {hash := Adder.ABI.keccak256}}
+    let numbers := (line.splitOn " ").filterMap String.toNat?
+    let data := (numbers.drop 1).toArray
+    -- The answer hangs on the input, or the trace would be said once.
+    let cd : Adder.Call := {data := fun i => data[i]?.getD 0, size := data.size, value := numbers.headD 0,
+                            chain := {hash := Adder.ABI.keccak256,
+                                      precompile := fun _ input => dbgTrace "adder-pre" fun _ =>
+                                        if input.length > 1000000000 then some [] else none}}
     let (status, bytes) := match adderOracle cd with
       | .returns ws => ("return", ws.flatMap Adder.wordBytes)
       | .raw bs => ("return", bs)
