@@ -2,7 +2,7 @@ use super::*;
 
 impl<'a> Emitter<'a> {
     /// Lay out `region`, then `tail`.
-    pub(super) fn region(&mut self, region: usize, at: At, need: &mut Vec<u32>, tail: Vec<Op>, target: Option<&[u32]>) -> Result<At, String> {
+    pub(super) fn region(&mut self, region: usize, at: At, need: &mut Vec<u32>, tail: Vec<Op>, target: Option<&[u32]>) -> Result<At, LayoutError> {
         let lead = if region == 0 { std::mem::take(&mut self.lead) } else { Vec::new() };
         let mut at = at;
         if region == 0 { self.park(&mut at, need); }
@@ -29,7 +29,7 @@ impl<'a> Emitter<'a> {
     /// The operations of `region` in their order, its loops and branches
     /// laid out, up to the branch `last` if one is named: where the code
     /// then stands, and the operations not yet scheduled.
-    pub(super) fn steps_of(&mut self, region: usize, mut at: At, need: &mut Vec<u32>, last: Option<usize>, mut pending: Vec<Op>) -> Result<(At, Vec<Op>), String> {
+    pub(super) fn steps_of(&mut self, region: usize, mut at: At, need: &mut Vec<u32>, last: Option<usize>, mut pending: Vec<Op>) -> Result<(At, Vec<Op>), LayoutError> {
         at = self.due(region, None, &mut pending, at, need)?;
         for (place, id) in self.order.clone().into_iter().enumerate() {
             // A choice another leads is made where that one is; and one
@@ -59,9 +59,9 @@ impl<'a> Emitter<'a> {
                 if let Some(&nonzero) = self.known.get(&c) {
                     let (taken, other) = self.arms[&id];
                     let (lives, dead) = if nonzero { (taken, other) } else { (other, taken) };
-                    let chosen = self.chosen(id);
+                    let chosen = self.chosen(id)?;
                     let mut gone = vec![0u32; need.len()];
-                    self.reads(dead, &mut gone);
+                    self.reads(dead, &mut gone)?;
                     gone[c as usize] += !self.chained.contains(&id) as u32;
                     for &(choice, x, y) in &chosen {
                         self.arm_end(choice, if nonzero { y } else { x }).iter().flat_map(|op| op.values()).for_each(|v| gone[v as usize] += 1);
@@ -90,8 +90,8 @@ impl<'a> Emitter<'a> {
             self.place(join.label);
             // Each way through, with the JUMPDEST they meet at.
             self.paths.extend(join.costs.iter().map(|cost| cost + 1));
-            let cost = join.costs.iter().max().expect("a branch has sides") + 1;
-            at = At { stack: join.meet.expect("the sides of a branch meet"), cost };
+            let cost = join.costs.iter().max().ok_or("branch has no sides")? + 1;
+            at = At { stack: join.meet.ok_or_else(|| LayoutError::JoinDivergence("branch has no common layout".into()))?, cost };
             *need = join.after;
             at = self.due(region, Some(place), &mut pending, at, need)?;
         }
@@ -122,7 +122,7 @@ impl<'a> Emitter<'a> {
         (pair(no, y)? == (b,a)).then_some((a,b))
     }
 
-    fn hash_choice(&mut self, id: usize, a: u32, b: u32, mut pending: Vec<Op>, at: At, need: &mut Vec<u32>) -> Result<At, String> {
+    fn hash_choice(&mut self, id: usize, a: u32, b: u32, mut pending: Vec<Op>, at: At, need: &mut Vec<u32>) -> Result<At, LayoutError> {
         let LOp::Ite(c, x, y) = self.low.ops[id] else { unreachable!() };
         // One read of each input replaces two. Neither arm computes a
         // separate stack result. Nothing may be reloaded above the triple.
@@ -141,15 +141,15 @@ impl<'a> Emitter<'a> {
         self.place(label);
         self.code.extend([0x60,32,0x52,0x60,64,0x52,0x60,64,0x60,32,0x20]);
         // Each proof follows the same suffix with its own hash witness.
-        self.plan.push("ELSE".into());
+        self.plan.push(PlanLine::Else);
         self.steps = if flip { 8 } else { 9 };
         self.wit.push(y);
         self.cut("SEG");
-        self.plan.push("THEN".into());
+        self.plan.push(PlanLine::Then);
         self.steps = if flip { 9 } else { 8 };
         self.wit.push(x);
         self.cut("SEG");
-        self.plan.push(format!("JOIN {}", self.position[id]));
+        self.plan.push(PlanLine::Raw(format!("JOIN {}", self.position[id])));
         self.trace.last_mut().unwrap().push(Step::Fork { test: c, less: if flip { (0,3) } else { (3,0) }, taken: vec![], other: vec![] });
         let cost = at.cost + 13 + 3 + 1 + 60;
         self.paths.extend([cost, cost-3]);
@@ -181,12 +181,12 @@ impl<'a> Emitter<'a> {
     /// before it: the costlier one. Where that is the side not taken, the
     /// side taken is laid out apart, after the rest of the code.
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn fork(&mut self, id: usize, mut pending: Vec<Op>, at: At, need: &mut Vec<u32>, tail: &[Op], join: &mut Join, falls: bool) -> Result<(), String> {
+    pub(super) fn fork(&mut self, id: usize, mut pending: Vec<Op>, at: At, need: &mut Vec<u32>, tail: &[Op], join: &mut Join, falls: bool) -> Result<(), LayoutError> {
         if let Some(switch) = self.switches.get(&id).cloned() {
             if self.opt.cascade { pending.extend(self.ops[id].iter().cloned()); }
             return self.switch(switch, pending, at, need, tail, join, falls);
         }
-        let LOp::Ite(c, ..) = self.low.ops[id] else { panic!("operation {id} is no branch") };
+        let LOp::Ite(c, ..) = self.low.ops[id] else { return Err(format!("operation {id} is no branch").into()) };
         pending.extend(self.ops[id].iter().cloned());
         let (taken, other) = self.arms[&id];
         // Sink an independent bit test to its consumer. The condition
@@ -206,7 +206,7 @@ impl<'a> Emitter<'a> {
         let (test, flip, xor) = self.predicate(&mut pending, need, c, can_flip, false);
         if !xor { pending.extend(self.branch_ops(test, need)); }
         let mut at = self.run_with(&pending, at, need, false, self.region[id] == 0)?;
-        let chosen = self.chosen(id);
+        let chosen = self.chosen(id)?;
         // The requirements next in turn that its sides test.
         let home = self.region[id];
         let done = self.asked.get(&home).copied().unwrap_or(0);
@@ -221,6 +221,7 @@ impl<'a> Emitter<'a> {
         let entered = join.into.clone().filter(|into| into.inner == id && into.came.is_none());
         let to_taken = self.label();
         let reverse = reverse && !xor && !flip && inside.is_empty()
+            && self.relocs.last().is_none_or(|r| r.at + r.len < self.code.len())
             && self.wit.last() == Some(&c) && self.code.last() == Some(&0x15);
         let fork = self.plan.len();
         let saved = reverse.then(|| (self.code.len() - 1, self.fixups.len(), self.steps - 1, self.wit.clone()));
@@ -232,8 +233,8 @@ impl<'a> Emitter<'a> {
 
         // What each side still reads: everything ahead but the other side.
         let (mut in_taken, mut in_other) = (vec![0u32; need.len()], vec![0u32; need.len()]);
-        self.reads(taken, &mut in_taken);
-        self.reads(other, &mut in_other);
+        self.reads(taken, &mut in_taken)?;
+        self.reads(other, &mut in_other)?;
         for &(choice, x, y) in &chosen {
             for op in self.arm_end(choice, x) {
                 op.values().for_each(|v| in_taken[v as usize] += 1);
@@ -282,8 +283,8 @@ impl<'a> Emitter<'a> {
                 self.code.push(0x8f + i.abs_diff(j) as u8);
                 // Both labels name the JUMPDEST placed by steps_of.
                 self.fixups.last_mut().unwrap().1 = join.label;
-                self.plan.extend(["ELSE".into(), "SEG 1 : ".into(), "THEN".into(), "SEG 0 : ".into(),
-                    format!("JOIN {} {}", self.position[p], self.position[q])]);
+                self.plan.extend([PlanLine::Else, PlanLine::empty(1), PlanLine::Then, PlanLine::empty(0),
+                    PlanLine::Raw(format!("JOIN {} {}", self.position[p], self.position[q]))]);
                 return Ok(());
             }
         }
@@ -291,7 +292,7 @@ impl<'a> Emitter<'a> {
         let waits = second.map(|inner| join.into.replace(Into { inner, reads: in_taken.clone(), came: None }));
 
         // PUSH2 and JUMPI; on the side taken, the JUMPDEST it starts at.
-        self.plan.push("ELSE".into());
+        self.plan.push(PlanLine::Else);
         let (marks_other, apart_other) = (self.marks.len(), self.apart.len());
         self.trace.push(Vec::new());
         if flip {
@@ -322,7 +323,7 @@ impl<'a> Emitter<'a> {
             self.cut(&format!("FORK {}", self.position[c as usize]));
             self.marks[mark].0 = self.code.len();
             self.code.push(0x57);
-            self.plan.extend(["ELSE".into(), "SEG 0 : ".into()]);
+            self.plan.extend([PlanLine::Else, PlanLine::empty(0)]);
             join.costs[from] -= 14;
             entry -= 4;
             true
@@ -336,13 +337,13 @@ impl<'a> Emitter<'a> {
             None => None,
         };
 
-        self.plan.push("THEN".into());
+        self.plan.push(PlanLine::Then);
         let (marks_taken, apart_taken) = (self.marks.len(), self.apart.len());
         if entered.is_some() {
             // The side taken of the second test goes on into the first
             // test's block: the first lays it out, just before the
             // block, and its segment's line is written then.
-            self.plan.extend(["SEG".to_string(), "INTO".to_string()]);
+            self.plan.extend([PlanLine::empty(0), PlanLine::Into]);
             let came = Came { mark, test: c, label: to_taken, stack: at.stack, cost: at.cost + 14, line: self.plan.len() - 2, costs: (from, between), steps: steps_other, marks: (marks_other, marks_taken), apart: (apart_other, apart_taken) };
             join.into.as_mut().expect("what the first test said").came = Some(came);
         } else {
@@ -376,11 +377,11 @@ impl<'a> Emitter<'a> {
                 }
                 self.place(came.label);
                 let there = self.settle(At { stack: came.stack.clone(), cost: came.cost }, &need_taken, |stack| stack == &layout[..], Some(&layout))?;
-                self.plan[came.line] = format!("SEG {} : ", self.steps);
+                self.plan[came.line] = PlanLine::empty(self.steps);
                 self.steps = 0;
                 enters = there.cost + 1;
                 self.place(block.unwrap_or(to_taken));
-                self.plan.push("BLOCK".into());
+                self.plan.push(PlanLine::Raw("BLOCK".into()));
             } else if !flip && !direct {
                 self.place(to_taken);
             }
@@ -460,7 +461,7 @@ impl<'a> Emitter<'a> {
             })
             .collect();
         let alike = if alike.is_empty() { String::new() } else { format!(" @ {}", alike.join(" ")) };
-        self.plan.push(format!("JOIN {}{asked}{alike}", nodes(&mut chosen.iter().map(|choice| choice.0))));
+        self.plan.push(PlanLine::Raw(format!("JOIN {}{asked}{alike}", nodes(&mut chosen.iter().map(|choice| choice.0)))));
         Ok(())
     }
 
@@ -501,17 +502,18 @@ impl<'a> Emitter<'a> {
     /// byte 0 must stay the side of no test, so that side has to lie first
     /// and have a block.
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn switch(&mut self, switch: Switch, pending: Vec<Op>, at: At, need: &mut Vec<u32>, tail: &[Op], join: &mut Join, falls: bool) -> Result<(), String> {
+    pub(super) fn switch(&mut self, switch: Switch, pending: Vec<Op>, at: At, need: &mut Vec<u32>, tail: &[Op], join: &mut Join, falls: bool) -> Result<(), LayoutError> {
         let depth = switch.links.len();
+        if depth == 0 { return Err("empty switch".into()); }
         // Each side: its region, what gives its value the names of the
         // branches it lies in, and how deep in the chain it is.
         let link = |e: &Self, t: usize| e.arm_end(switch.links[t].0, switch.links[t + 1].0 as u32);
         let mut sides: Vec<(usize, Vec<Op>, usize)> = Vec::new();
         for (i, &(ite, _, taken)) in switch.links.iter().enumerate() {
-            let LOp::Ite(_, x, _) = self.low.ops[ite] else { panic!("operation {ite} is no branch") };
+            let LOp::Ite(_, x, _) = self.low.ops[ite] else { return Err(format!("operation {ite} is no branch").into()) };
             sides.push((taken, self.arm_end(ite, x), i));
         }
-        let LOp::Ite(_, _, y) = self.low.ops[switch.links[depth - 1].0] else { panic!("the chain ends in no branch") };
+        let LOp::Ite(_, _, y) = self.low.ops[switch.links[depth - 1].0] else { return Err("the chain ends in no branch".into()) };
         sides.push((switch.default, self.arm_end(switch.links[depth - 1].0, y), depth - 1));
         // The costlier side last, where it falls into the place they meet.
         let weights: Vec<u32> = sides.iter().map(|side| self.weight(side.0)).collect();
@@ -525,14 +527,14 @@ impl<'a> Emitter<'a> {
         // compute the node for this jump alone, so that the node comes to
         // lie over it and nothing is swapped; or that with those
         // operations run last, where nothing after them reads what they
-        // make. Whichever costs least, the earlier on a tie. The table is
-        // found again by its bytes, which are filled in below.
+        // make. Whichever costs least, the earlier on a tie. The table travels with its scheduled operation.
         let fold = if first.is_some() { 0x01 } else { 0x03 };
-        let mark = [0xa5u8; 32];
+        let mark = [0u8; 32];
         let table_push: Vec<u8> = std::iter::once(0x7f).chain(mark).collect();
         let op = |req: Vec<u32>, result: Option<u32>, tail: Vec<u8>, gas: u32, wit: Option<u32>| Op { req, imms: vec![], commutes: false, result, tail, gas, wit, places: vec![], more: vec![], traits: None, call: None };
         let mut swapped = pending.clone();
         swapped.push(op(vec![switch.sel], None, table_push.iter().copied().chain([0x90, 0x1a, 0x61, 0, 0, fold]).collect(), 15, Some(switch.sel)));
+        swapped.last_mut().ok_or("missing switch")?.relocate(RelocKind::SwitchTable, 0, 33);
         // The operation that makes the node, with those just before it
         // that make what this jump alone reads: the table goes before them.
         let mut wanted = vec![switch.sel];
@@ -542,7 +544,8 @@ impl<'a> Emitter<'a> {
             from -= 1;
             wanted.extend(pending[from].values().filter(|&v| need[v as usize] == 1));
         }
-        let push = op(vec![], Some(switch.table), table_push.clone(), 3, None);
+        let mut push = op(vec![], Some(switch.table), table_push, 3, None);
+        push.relocate(RelocKind::SwitchTable, 0, 33);
         let read = op(vec![switch.table, switch.sel], None, vec![0x1a, 0x61, 0, 0, fold], 9, Some(switch.sel));
         let mut orders: Vec<Vec<Op>> = vec![swapped];
         if let Some(made) = made.filter(|&at| from <= at) {
@@ -554,14 +557,14 @@ impl<'a> Emitter<'a> {
                 orders.push(before.iter().chain(after).chain([&push]).chain(own).chain([&read]).cloned().collect());
             }
         }
-        let start = self.code.len();
+        let first_site = self.relocs.len();
         let opt = if self.in_body { &self.body_opt } else { self.opt };
         // The switch consumes an implicit destination above the
         // visible stack. Its jump sequence must not leave any spills.
         let opt = &Options { places: 0, ..*opt };
-        let cheapest = |ops: &[Op], need: &mut Vec<u32>| -> Result<State, String> {
-            let beam = run_with(ops, vec![State { stack: at.stack.clone(), cost: 0, code: None, mem: vec![], top: 0 }], need, self.p, opt, false)?;
-            Ok(beam.into_iter().min_by_key(|s| s.cost).expect("beam is never empty here"))
+        let cheapest = |ops: &[Op], need: &mut Vec<u32>| -> Result<State, LayoutError> {
+            let beam = schedule_segment(ops, vec![State { stack: at.stack.clone(), cost: 0, code: None, mem: vec![], top: 0 }], need, self.p, opt, false)?;
+            beam.into_iter().min_by_key(|s| s.cost).ok_or_else(|| LayoutError::StackDepth("empty switch schedule".into()))
         };
         let mut found: Option<(State, Vec<u32>)> = None;
         let mut failed = None;
@@ -578,8 +581,9 @@ impl<'a> Emitter<'a> {
         *need = left;
         let saved = self.append(&best);
         let mut at = At { stack: best.stack.clone(), cost: at.cost + best.cost - saved };
-        let found = (start..self.code.len().saturating_sub(32)).rev().find(|&i| self.code[i] == 0x7f && self.code[i + 1..i + 33] == mark).expect("the table's PUSH32");
-        self.code[found + 1..found + 33].fill(0);
+        let table = first_site + self.relocs[first_site..].iter()
+            .position(|site| site.kind == RelocKind::SwitchTable).ok_or("missing switch relocation")?;
+        let found = self.relocs[table].at;
         let (table_at, mut base_at) = (found + 1, self.code.len() - 3);
         if opt.cascade {
             let LOp::Ite(_, value, _) = self.low.ops[switch.links[0].0] else { unreachable!() };
@@ -607,20 +611,20 @@ impl<'a> Emitter<'a> {
             .iter()
             .map(|(region, value, _)| {
                 let mut reads = vec![0u32; need.len()];
-                self.reads(*region, &mut reads);
+                self.reads(*region, &mut reads)?;
                 value.iter().flat_map(|op| op.values()).for_each(|v| reads[v as usize] += 1);
-                reads
+                Ok(reads)
             })
-            .collect();
+            .collect::<Result<_, LayoutError>>()?;
         let mut targets = vec![0usize; sides.len()];
         // What each side costs at most, to where the sides meet.
         let mut most = vec![0u32; sides.len()];
         let (fix, plan, placed, costs) = (self.fixups.len(), self.plan.len(), self.placed.len(), join.costs.len());
-        let metadata = |e: &Self| (e.marks.len(), e.calls.len(), e.ways.len(), e.loops_at.len(), e.apart.len());
+        let metadata = |e: &Self| (e.marks.len(), e.calls.len(), e.ways.len(), e.loops_at.len(), e.apart.len(), e.relocs.len());
         let before = metadata(self);
         for (nth, &j) in order.iter().enumerate() {
             let from = join.costs.len();
-            self.plan.push(format!("CASE {j}"));
+            self.plan.push(PlanLine::Case(j));
             let label = self.label();
             labels[j] = label;
             targets[j] = self.code.len();
@@ -677,7 +681,7 @@ impl<'a> Emitter<'a> {
                 self.code.truncate(targets[0]);
                 self.placed.truncate(placed);
                 let mut arms = arms;
-                if !self.opt.table_only && found + 33 <= base_at - 2 && self.code[base_at - 2] == 0x1a && shift_wit.len() >= 3 {
+                if !self.opt.table_only && self.relocs.len() == table + 1 && found + 33 <= base_at - 2 && self.code[base_at - 2] == 0x1a && shift_wit.len() >= 3 {
                     let extract = &self.code[found + 33..base_at - 2];
                     if let Some((padded, r, a, m)) = stride_layout(self.low, &switch, &arms, extract) {
                         let n = shift_wit.len();
@@ -685,6 +689,7 @@ impl<'a> Emitter<'a> {
                             let mut dispatch = vec![extract[0] - 1, 0x60, a, 0x1c, 0x60, m, 0x16];
                             dispatch.extend_from_slice(&extract[7..]);
                             dispatch.extend_from_slice(&self.code[base_at - 1..]);
+                            self.relocs.pop();
                             self.code.truncate(found);
                             self.code.extend(dispatch);
                             jump_at -= 34;
@@ -707,8 +712,8 @@ impl<'a> Emitter<'a> {
                     self.placed.push((labels[j], targets[j]));
                     if shared {
                         let seg = &mut self.plan[plan + 2*j + 1];
-                        let (n, wit) = seg[4..].split_once(" : ").unwrap();
-                        *seg = format!("SEG {} : {wit}", n.parse::<usize>().unwrap() - 1);
+                        let PlanLine::Seg { steps, .. } = seg else { return Err("missing case segment".into()) };
+                        *steps = steps.checked_sub(1).ok_or("empty shared segment")?;
                     }
                     if !shared || j > 0 { self.code.push(0x5b); }
                     self.code.extend(&arms[j]);
@@ -741,12 +746,12 @@ impl<'a> Emitter<'a> {
                 }
             };
             self.fixups.push((base_at, base));
-            self.plan.push(format!("JOIN {}", self.position[switch.links[0].0]));
+            self.plan.push(PlanLine::Raw(format!("JOIN {}", self.position[switch.links[0].0])));
             return Ok(());
         }
         if strided {
             self.fixups.push((base_at, labels[0]));
-            self.plan.push(format!("JOIN {}", self.position[switch.links[0].0]));
+            self.plan.push(PlanLine::Raw(format!("JOIN {}", self.position[switch.links[0].0])));
             return Ok(());
         }
         self.fixups.push((base_at, labels[depth]));
@@ -758,7 +763,7 @@ impl<'a> Emitter<'a> {
             };
             self.code[table_at + value] = offset;
         }
-        self.plan.push(format!("JOIN {}", self.position[switch.links[0].0]));
+        self.plan.push(PlanLine::Raw(format!("JOIN {}", self.position[switch.links[0].0])));
         Ok(())
     }
 
@@ -768,7 +773,7 @@ impl<'a> Emitter<'a> {
     /// the layout: one copy of each value still read, nothing else. A
     /// side that ends in a branch whose value is its own does not come back
     /// from it: that branch's sides go where this one would.
-    pub(super) fn side(&mut self, region: usize, at: At, need: &mut Vec<u32>, first: Vec<Op>, tail: Vec<Op>, join: &mut Join, falls: bool) -> Result<(), String> {
+    pub(super) fn side(&mut self, region: usize, at: At, need: &mut Vec<u32>, first: Vec<Op>, tail: Vec<Op>, join: &mut Join, falls: bool) -> Result<(), LayoutError> {
         let last = self.order.iter().rev().copied().find(|&id| self.region[id] == region);
         let inner = match self.together {
             false => last.filter(|&id| self.arms.contains_key(&id) && tail.first().is_some_and(|op| op.req == [id as u32])),
@@ -801,7 +806,9 @@ impl<'a> Emitter<'a> {
                 at
             }
             Some(meet) => {
-                assert_eq!(*need, join.after, "the sides of a branch leave different reads ahead");
+                if *need != join.after {
+                    return Err(LayoutError::JoinDivergence("the sides of a branch leave different reads ahead".into()));
+                }
                 self.settle(at, need, |stack| stack == &meet[..], Some(&meet))?
             }
         };

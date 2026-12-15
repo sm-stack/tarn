@@ -10,7 +10,7 @@ impl<'a> Emitter<'a> {
     /// stands inside, and the ways out it has passed, say they did: an
     /// entry read or written with no test of its index is not reached
     /// on a way where nothing shows the index to be an entry's.
-    pub(super) fn held_here(&self, id: usize) -> Result<(), String> {
+    pub(super) fn held_here(&self, id: usize) -> Result<(), LayoutError> {
         let Some(tests) = self.low.held.get(&(id as u32)) else { return Ok(()) };
         let mut known: HashMap<u32, bool> = HashMap::new();
         let mut todo: Vec<(u32, bool)> = self.known.iter().map(|(&c, &nz)| (c, nz)).chain(self.path.iter().copied()).collect();
@@ -28,7 +28,7 @@ impl<'a> Emitter<'a> {
         }
         match tests.iter().all(|&(t, nz)| t != u32::MAX && self.sign(&known, t) == Some(nz)) {
             true => Ok(()),
-            false => Err(format!("operation {id} reads or writes an entry with no test of its index, where the way to it does not show the index to be an entry's")),
+            false => Err(format!("operation {id} reads or writes an entry with no test of its index, where the way to it does not show the index to be an entry's").into()),
         }
     }
 
@@ -76,12 +76,12 @@ impl<'a> Emitter<'a> {
     /// is surely not zero. With them the stop is zero wherever the turn
     /// comes to its end, or this is no layout. A side that goes on may
     /// leave in its turn: a stop tested a part at a time.
-    pub(super) fn leaving(&self, done: u32) -> Result<HashMap<usize, (bool, Vec<u32>)>, String> {
+    pub(super) fn leaving(&self, done: u32) -> Result<HashMap<usize, (bool, Vec<u32>)>, LayoutError> {
         let (mut known, mut made): (HashMap<u32, bool>, HashSet<usize>) = (HashMap::new(), HashSet::new());
         let mut leaves = HashMap::new();
         self.leaving_in(0, done, &mut known, &mut made, &mut leaves);
         if leaves.is_empty() || self.sign(&known, done) != Some(false) {
-            return Err(format!("a turn does not leave on each way where its stop is not zero (stop {done}, {:?}, {} exits)", self.low.ops[done as usize], leaves.len()));
+            return Err(format!("a turn does not leave on each way where its stop is not zero (stop {done}, {:?}, {} exits)", self.low.ops[done as usize], leaves.len()).into());
         }
         Ok(leaves)
     }
@@ -117,7 +117,7 @@ impl<'a> Emitter<'a> {
     /// leave the state unchanged and cannot fail a requirement, even
     /// on a call that still has turns left. The body is reached with
     /// the opposite test known, just as it was after the first LEAVE.
-    pub(super) fn take_guard(&mut self, lt: u32, need: &mut [u32]) -> Result<(), String> {
+    pub(super) fn take_guard(&mut self, lt: u32, need: &mut [u32]) -> Result<(), LayoutError> {
         let first = |&id: &usize| self.region[id] == 0 && self.arms.contains_key(&id) && !self.led.contains(&id);
         let id = self.order.iter().copied().find(first).ok_or("no first stop")?;
         let LOp::Ite(c, ..) = self.low.ops[id] else { return Err("no stop branch".into()) };
@@ -146,10 +146,10 @@ impl<'a> Emitter<'a> {
     /// at the loop's exit with what the turn leaves there, and the other
     /// goes on as the code after the branch, its choices named. Where the
     /// side taken leaves, it is laid out apart.
-    pub(super) fn leave(&mut self, id: usize, mut pending: Vec<Op>, at: At, need: &mut Vec<u32>) -> Result<(At, Vec<Op>), String> {
+    pub(super) fn leave(&mut self, id: usize, mut pending: Vec<Op>, at: At, need: &mut Vec<u32>) -> Result<(At, Vec<Op>), LayoutError> {
         let (out, values) = self.leaves[&id].clone();
         let exit = self.exit.clone().expect("a turn that leaves has an exit");
-        let LOp::Ite(c, ..) = self.low.ops[id] else { panic!("operation {id} is no branch") };
+        let LOp::Ite(c, ..) = self.low.ops[id] else { return Err(format!("operation {id} is no branch").into()) };
         pending.extend(self.ops[id].iter().cloned());
         // Keep the source side in LEAVE. Only the physical JUMPI and its
         // cost annotation change when we peel the last zero test.
@@ -159,7 +159,7 @@ impl<'a> Emitter<'a> {
         let at = self.run(&pending, at, need)?;
         let (taken, other) = self.arms[&id];
         let (gone, stays) = if out { (taken, other) } else { (other, taken) };
-        let chosen = self.chosen(id);
+        let chosen = self.chosen(id)?;
         let to_taken = self.label();
         self.push_label(to_taken);
         self.cut(&format!("LEAVE {} {}", self.position[c as usize], out as u8));
@@ -180,12 +180,12 @@ impl<'a> Emitter<'a> {
             ends.push(Op { req: vec![IMM], imms: vec![U256::ZERO], commutes: false, result: Some(zero), tail: vec![], gas: 0, wit: None, places: vec![], more: vec![], traits: None, call: None });
         }
         let mut need_gone = vec![0u32; need.len()];
-        self.reads(gone, &mut need_gone);
+        self.reads(gone, &mut need_gone)?;
         ends.iter().flat_map(|op| op.values()).chain(exit.layout.iter().copied()).for_each(|v| need_gone[v as usize] += 1);
         // What the side that goes on reads: everything ahead but the
         // other side, and what that side was kept for.
         let mut read = vec![0u32; need.len()];
-        self.reads(gone, &mut read);
+        self.reads(gone, &mut read)?;
         for &(choice, x, y) in &chosen {
             self.arm_end(choice, if out { x } else { y }).iter().flat_map(|op| op.values()).for_each(|v| read[v as usize] += 1);
         }

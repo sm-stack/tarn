@@ -80,6 +80,9 @@
 
 use super::*;
 
+pub(super) mod depth;
+mod plan;
+use plan::{Plan, PlanLine};
 mod memory;
 pub(super) use memory::MemoryMap;
 mod peephole;
@@ -108,7 +111,66 @@ mod tests;
 use crate::words::Places;
 use std::collections::{BTreeMap, BTreeSet};
 
+#[derive(Clone, Debug)]
+pub(super) enum LayoutError {
+    StackDepth(String),
+    ScratchOverlap { needed: usize },
+    JoinDivergence(String),
+    BudgetExceeded(String),
+    Other(String),
+}
+
+impl From<String> for LayoutError {
+    fn from(s: String) -> Self { Self::Other(s) }
+}
+
+impl From<&str> for LayoutError {
+    fn from(s: &str) -> Self { Self::Other(s.into()) }
+}
+
+impl std::fmt::Display for LayoutError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::ScratchOverlap { needed } => write!(f, "scratch requires an array base of at least {needed}"),
+            Self::StackDepth(s) | Self::JoinDivergence(s) | Self::BudgetExceeded(s) | Self::Other(s) => f.write_str(s),
+        }
+    }
+}
+
+impl LayoutError {
+    fn context(self, name: String) -> Self {
+        let message = format!("{name}: {self}");
+        match self {
+            Self::ScratchOverlap { .. } => self,
+            Self::StackDepth(_) => Self::StackDepth(message),
+            Self::JoinDivergence(_) => Self::JoinDivergence(message),
+            Self::BudgetExceeded(_) => Self::BudgetExceeded(message),
+            Self::Other(_) => Self::Other(message),
+        }
+    }
+}
+
+impl From<LayoutError> for String {
+    fn from(e: LayoutError) -> Self { e.to_string() }
+}
+
+use super::run_with as schedule_segment;
+
+#[derive(Clone, Copy, Debug)]
+struct RelocSite {
+    at: usize,
+    len: usize,
+    kind: RelocKind,
+    // Relative branch targets in a split object start at this frame.
+    frame: usize,
+}
+
+impl RelocSite {
+    fn moved(self, by: usize) -> Self { Self { at: self.at + by, ..self } }
+}
+
 pub struct Structured {
+    relocs: Vec<RelocSite>,
     /// Replay the winning layout without repeating the shape search.
     variant: Variant,
     shapes: Vec<Shape>,
@@ -126,7 +188,7 @@ pub struct Structured {
     pub code: Vec<u8>,
     /// Modelled gas of the costlier path.
     pub gas: u64,
-    pub plan: Vec<String>,
+    pub plan: Plan,
     /// The tables, to place after all the code of the contract.
     pub data: Vec<u8>,
     /// Places in `code` holding a two-byte code offset of a table, and the
@@ -440,10 +502,10 @@ impl Structured {
         let mut gas = u128::from(self.gas);
         let mut depth = 0u32;
         let mut turns = self.loops_at.iter();
-        for line in &self.plan {
-            if line.starts_with("LOOP ") {
+        for line in self.plan.lines() {
+            if matches!(line, PlanLine::Numbered { head: "LOOP", .. }) {
                 depth += 1;
-            } else if line.starts_with("BODY ") {
+            } else if matches!(line, PlanLine::Body(_)) {
                 depth = depth.saturating_sub(1);
                 if let Some(&(_, cost)) = turns.next() {
                     let extra = (trips - 1).saturating_mul(trips.saturating_pow(depth));
@@ -564,37 +626,45 @@ impl Structured {
 /// `code` with the tables of each part after it; a part is the offset its
 /// code starts at, and what was emitted there. The zeros the code ends in are
 /// left out: a CODECOPY past the end reads zeros.
-pub fn link(mut code: Vec<u8>, parts: &[(usize, &Structured)]) -> Vec<u8> {
-    let mut data_at = code.len();
+pub fn try_link(mut code: Vec<u8>, parts: &[(usize, &Structured)]) -> Result<Vec<u8>, String> {
     let mut data: Vec<u8> = Vec::new();
+    let mut patch = |start: usize, at: usize, offset: usize| -> Result<(), String> {
+        let at = start.checked_add(at).ok_or("relocation site overflow")?;
+        let target = u16::try_from(code.len().saturating_add(offset)).map_err(|_| "table offset exceeds PUSH2")?;
+        code.get_mut(at..at.saturating_add(2)).ok_or("invalid data relocation")?.copy_from_slice(&target.to_be_bytes());
+        Ok(())
+    };
     for &(start, part) in parts {
         for &(at, offset) in &part.refs {
-            let target = data_at + offset;
-            code[start + at] = (target >> 8) as u8;
-            code[start + at + 1] = target as u8;
+            patch(start, at, data.len().saturating_add(offset))?;
         }
-        data_at += part.data.len();
         data.extend(&part.data);
     }
     let mut packed = HashMap::new();
     for &(start, part) in parts {
         for (bytes, sites) in &part.rom {
             if sites.is_empty() { continue; }
-            let target = packed.entry(bytes).or_insert_with(|| {
-                let target = u16::try_from(code.len() + data.len()).expect("literal array offset exceeds PUSH2");
+            let offset = packed.entry(bytes).or_insert_with(|| {
+                let offset = data.len();
                 data.extend(bytes);
-                target.to_be_bytes()
+                offset
             });
-            for &at in sites {
-                code[start + at..start + at + 2].copy_from_slice(target);
-            }
+            for &at in sites { patch(start, at, *offset)?; }
         }
     }
-    while data.last() == Some(&0) {
-        data.pop();
-    }
+    while data.last() == Some(&0) { data.pop(); }
     code.extend(data);
-    code
+    Ok(code)
+}
+
+/// Compatibility boundary for the CLI dispatcher, which writes the bytes
+/// immediately. Never write a partial artifact when combining valid parts
+/// would overflow a shared data offset.
+pub fn link(code: Vec<u8>, parts: &[(usize, &Structured)]) -> Vec<u8> {
+    try_link(code, parts).unwrap_or_else(|why| {
+        eprintln!("adder: linking failed: {why}");
+        std::process::exit(1)
+    })
 }
 
 /// A loop's values in the one numbering the scheduler uses.
@@ -826,12 +896,13 @@ struct Emitter<'a> {
     /// The operation at which each loop is laid out: its first result.
     first: HashMap<usize, usize>,
     code: Vec<u8>,
+    relocs: Vec<RelocSite>,
     /// Places holding a two-byte jump target, and the label each names.
     fixups: Vec<(usize, usize)>,
     labels: Vec<usize>,
     /// Where this code starts in the contract: jump targets count from there.
     base: usize,
-    plan: Vec<String>,
+    plan: Vec<PlanLine>,
     /// The straight piece being laid out: its steps and witness so far.
     steps: usize,
     wit: Vec<u32>,
@@ -849,7 +920,7 @@ struct Emitter<'a> {
     apart: Vec<Apart>,
     /// The code set aside while a piece is laid out apart, with how long
     /// `placed`, `fixups`, `calls`, `ways`, `marks` and `loops_at` were.
-    aside: Vec<(Vec<u8>, usize, usize, usize, usize, usize, usize)>,
+    aside: Vec<(Vec<u8>, Vec<RelocSite>, usize, usize, usize, usize, usize, usize)>,
     /// Places holding a byte of a jump's table: how far the second label
     /// lies past the first.
     ways: Vec<(usize, usize, usize)>,
@@ -891,6 +962,7 @@ struct Emitter<'a> {
     pool: BTreeMap<U256, usize>,
     parked: HashMap<u32, usize>,
     park_from: usize,
+    park_slots: usize,
     park_under: usize,
     /// Spill within each segment and reload at its outgoing edge.
     local: bool,
@@ -900,6 +972,7 @@ struct Emitter<'a> {
 
 /// A stretch of code with the places in it that hold or are an address.
 struct Apart {
+    relocs: Vec<RelocSite>,
     loops_at: Vec<(usize, u32)>,
     code: Vec<u8>,
     placed: Vec<(usize, usize)>,
@@ -918,9 +991,10 @@ struct Head {
 }
 
 impl Head {
-    fn of(body: &Lowered, places: &Places, order: &[usize], reduce: bool) -> Result<Self, String> {
+    fn of(body: &Lowered, places: &Places, order: &[usize], reduce: bool) -> Result<Self, LayoutError> {
         let depth = |slot| order.iter().rev().position(|&s| s == slot);
         if let Some(d) = depth(body.outputs.len()) {
+            if d >= 16 { return Err(LayoutError::StackDepth("loop counter beyond DUP16".into())); }
             return Ok(Self { test: vec![0x80 + d as u8], guard: None });
         }
         let lt = places.guard.ok_or("missing stop evidence")?;
@@ -932,8 +1006,8 @@ impl Head {
         let copy = |id: u32, above| match body.ops[id as usize] {
             LOp::Num(k) if k.is_zero() => Ok(0x5f),
             LOp::Var(slot) => depth(slot as usize).map(|d| d + above).filter(|&d| d < 16)
-                .map(|d| 0x80 + d as u8).ok_or("stop operand out of reach"),
-            _ => Err("stop operand is not an input"),
+                .map(|d| 0x80 + d as u8).ok_or_else(|| LayoutError::StackDepth("stop operand out of reach".into())),
+            _ => Err(LayoutError::Other("stop operand is not an input".into())),
         };
         let mut test = vec![copy(y, 0)?, copy(x, 1)?, opcode];
         if opcode == 0x14 {
@@ -972,6 +1046,7 @@ struct TurnFrame {
 /// still its own, the plan's lines of all but its last piece, that piece's
 /// steps and witness, and the gas of its costlier way.
 struct Piece {
+    relocs: Vec<RelocSite>,
     scratch_end: usize,
     /// Nested tests, relative to the first byte of this turn.
     loops_at: Vec<(usize, u32)>,
@@ -982,7 +1057,7 @@ struct Piece {
     marks: Vec<(usize, Mark)>,
     apart: Vec<Apart>,
     labels: usize,
-    plan: Vec<String>,
+    plan: Vec<PlanLine>,
     steps: usize,
     wit: Vec<String>,
     cost: u32,
@@ -1111,10 +1186,13 @@ fn reach(low: &Lowered, skip: &[(usize, bool)]) -> Vec<bool> {
 /// hashes, whole or by parts, are stored from offset 32 on (`LOp::Hash`,
 /// `hash_of`); the hashes at a computed place are not laid out for one.
 pub fn emit_structured(low: &Lowered, places: &Places, opt: &Options, base: usize) -> Result<Structured, String> {
-    if crate::verify_ir::enabled() {
-        crate::verify_ir::lowered(low).expect("invalid IR before structured emission");
-        crate::verify_ir::placement(low, places).expect("invalid IR after placement");
+    if base > u16::MAX as usize { return Err("entry exceeds PUSH2".into()); }
+    if opt.beam == 0 { return Err("empty scheduling beam".into()); }
+    if [opt.kept_from, opt.rom_scratch, opt.array_base].into_iter().any(|addr| addr > u32::MAX as usize) {
+        return Err("scratch address exceeds 32 bits".into());
     }
+    crate::verify_ir::lowered(low)?;
+    crate::verify_ir::placement(low, places)?;
     let arrays = opt.array_base != 0 || places.regions || any_op(low, &on_array);
     if arrays && any_op(low, &|op| matches!(op, LOp::HashAt(_) | LOp::HashPair(..))) {
         return Err("a kernel that keeps arrays and hashes two words a bit puts in order is not laid out: they would be stored where a read past an array's end finds zero".into());
@@ -1123,11 +1201,7 @@ pub fn emit_structured(low: &Lowered, places: &Places, opt: &Options, base: usiz
         let emit = |options: &Options| if arrays { emit_arrays(low, places, options, base) }
             else { emit_whole(low, places, options, base) };
         emit(opt).or_else(|why| {
-            // Scalar pressure trials already have a working layout. Retrying
-            // them with bounded joins can move work ahead of early reverts
-            // that the hot-path score does not measure.
-            if !arrays && opt.pressure { return Err(why); }
-            if opt.places != 0 || !(why.contains("no stack arrangement") || why.contains("no swaps and pops")) {
+            if !matches!(why, LayoutError::StackDepth(_) | LayoutError::JoinDivergence(_)) {
                 return Err(why);
             }
             // Exhaust the normal development search before accepting a
@@ -1143,21 +1217,23 @@ pub fn emit_structured(low: &Lowered, places: &Places, opt: &Options, base: usiz
                 places: n, beam: opt.beam.min(3), shapes: false,
                 deep_operands: true, bounded_joins: true, ..*opt
             });
-            let mut best = retry(15).or_else(|_| retry(12));
-            // A final consumer can use SWAP16, keeping one extra word
-            // resident when it need not duplicate that word. At 32 we
-            // can defer spills and compare schedules inside hot turns.
-            for n in [if low.loops.is_empty() { 17 } else { 16 }, 32] {
-                if let Ok(full) = retry(n) {
-                    if best.as_ref().ok().is_none_or(|built| full.prefer(built, opt)) { best = Ok(full); }
+            // An explicit initial limit is just another candidate. The
+            // recovery trials also enable deep operands and bounded joins.
+            let mut best = None;
+            for n in [15, 16, 32, 12] {
+                if n == opt.places && opt.deep_operands && opt.bounded_joins && !opt.shapes && opt.beam <= 3 { continue; }
+                match retry(n) {
+                    Ok(full) if best.as_ref().is_none_or(|built| full.prefer(built, opt)) => best = Some(full),
+                    Err(LayoutError::BudgetExceeded(_)) => break,
+                    _ => {}
                 }
             }
-            let mut built = best?;
+            let mut built = best.ok_or_else(|| why.clone())?;
             built.notes.push(format!("local memory after {why}"));
             Ok(built)
         })
     };
-    if !arrays { return build_one(low, opt); }
+    if !arrays { return build_one(low, opt).map_err(|e| e.to_string()); }
     let build = |low: &Lowered, opt: &Options| {
         if opt.pressure {
             let mut projected = low.clone();
@@ -1192,13 +1268,13 @@ pub fn emit_structured(low: &Lowered, places: &Places, opt: &Options, base: usiz
             return Err("literal array scratch is beyond PUSH2".into());
         }
         let opt = &Options { rom_scratch: scratch, ..*opt };
-        let mut built = build(&placed, opt)?;
+        let mut built = build(&placed, opt).map_err(|e| e.to_string())?;
         // The ROM is external to the emitted units. If its offsets would
         // overflow, collect relocations again with local frame PCs.
         let payload = built.data.len() + if opt.external_rom { 0 } else { data.iter().map(Vec::len).sum::<usize>() };
         let transfer = super::COPY_WORDS.len() + 6;
-        if opt.project && !built.objects && built.code.len() + payload + transfer > 65536 {
-            built = build(&placed, &Options { objects: true, ..*opt })?;
+        if opt.project && !opt.objects && (built.objects || built.code.len() + payload + transfer > 65536) {
+            built = build(&placed, &Options { objects: true, ..*opt }).map_err(|e| e.to_string())?;
         }
         if opt.external_rom && built.objects {
             return Err("external ROM requires a single main runtime".into());
@@ -1206,7 +1282,7 @@ pub fn emit_structured(low: &Lowered, places: &Places, opt: &Options, base: usiz
         link_rom(&mut built, data, base, opt.external_rom)?;
         return Ok(built);
     }
-    build(low, opt)
+    build(low, opt).map_err(|e| e.to_string())
 }
 
 /// How a kernel that branches is laid out, other than as it is written.
@@ -1264,7 +1340,7 @@ fn initial_shapes(low: &Lowered, places: &Places) -> Vec<Shape> {
 /// The kernel laid out one way, each of its loops in the shape that is
 /// cheapest.
 #[allow(clippy::too_many_arguments)]
-fn emit_shaped(low: &Lowered, places: &Places, opt: &Options, base: usize, function: Option<(usize, &[u8])>, functions: &BTreeMap<usize, Function>, memory: usize, variant: Variant) -> Result<Structured, String> {
+fn emit_shaped(low: &Lowered, places: &Places, opt: &Options, base: usize, function: Option<(usize, &[u8])>, functions: &BTreeMap<usize, Function>, memory: usize, variant: Variant) -> Result<Structured, LayoutError> {
     let scouted = |shapes: &[Shape], l: usize, tried: &[Shape]| -> Option<Vec<Option<u32>>> {
         let built = emit_with(low, places, opt, base, &[], shapes, function, functions, memory, variant, Some((l, tried))).ok()?;
         (built.scores.len() == tried.len()).then_some(built.scores)
@@ -1371,7 +1447,7 @@ fn emit_shaped(low: &Lowered, places: &Places, opt: &Options, base: usize, funct
     // The stack cannot hold it all: the most read of the computed values go
     // to memory, as few as make a build.
     let uses = Builder::new(low, opt).uses;
-    let required: HashSet<u32> = low.requires.iter().map(|(node, _, _)| *node).collect();
+    let required: HashSet<u32> = low.requires.iter().flat_map(|(node, _, args)| std::iter::once(*node).chain(args.iter().copied())).collect();
     let mut wanted: Vec<u32> = (0..low.ops.len() as u32)
         .filter(|&id| {
             let leaf = matches!(low.ops[id as usize], LOp::Const(_) | LOp::Num(_) | LOp::Input(_) | LOp::Word(_) | LOp::OfWord(_));

@@ -3,25 +3,27 @@ use super::*;
 /// Leave surviving words in the reserved window. Restore transient
 /// words below the branch operands that are still on the machine.
 pub(super) fn finish_spills(state: &mut State, stack: &mut Vec<u32>, bytes: &mut Vec<u8>, depth: usize,
-    base: usize, transient: usize, p: u32) {
+    base: usize, transient: usize, p: u32) -> Result<(), LayoutError> {
     // The terminator operands are still on the machine stack. If a
     // reload cannot rotate past them, park them above every live slot.
     if depth > 16 && !state.mem.is_empty() {
         let first = state.mem.iter().map(|&(_, s)| s as usize + 1).max().unwrap_or(0);
-        let slots = first..first + depth;
-        state.top = state.top.max(slots.end as u16);
+        let end = first.checked_add(depth).and_then(|n| u16::try_from(n).ok())
+            .ok_or_else(|| LayoutError::StackDepth("temporary spills exceed slot limit".into()))?;
+        let slots = first..end as usize;
+        state.top = state.top.max(end);
         for i in slots.clone() {
             bytes.extend(push_bytes(U256::from(MemoryMap::slot(base, i))));
             bytes.push(0x52);
             state.cost += 6;
         }
-        finish_spills(state, stack, bytes, 0, base, transient, p);
+        finish_spills(state, stack, bytes, 0, base, transient, p)?;
         for i in slots.rev() {
             bytes.extend(push_bytes(U256::from(MemoryMap::slot(base, i))));
             bytes.push(0x51);
             state.cost += 6;
         }
-        return;
+        return Ok(());
     }
     state.mem.retain(|&(v, slot)| {
         if stack.contains(&v) { return false; }
@@ -37,6 +39,7 @@ pub(super) fn finish_spills(state: &mut State, stack: &mut Vec<u32>, bytes: &mut
         stack.push(v);
         false
     });
+    Ok(())
 }
 
 /// After reloading live slots in a turn, its permutation can exceed
@@ -459,7 +462,7 @@ pub(super) fn revert_gas(bytes: &[u8]) -> u32 {
     let (mut at, mut gas) = (0, 0);
     while at < bytes.len() {
         gas += match bytes[at] {
-            0x5f => 2,
+            0x50 | 0x5f => 2,
             0xfd => 0,
             _ => 3,
         };

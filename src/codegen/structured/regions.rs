@@ -450,7 +450,7 @@ fn switch_prefix(b: &mut Builder, switch: &Switch, order: &[usize], region: &[us
 /// take held before the branch, and after it they hold what neither side
 /// changed.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn build_ops(switches: &HashMap<usize, Switch>, b: &mut Builder, low: &Lowered, order: &[usize], region: &[usize], arms: &HashMap<usize, (usize, usize)>, which: usize, ops: &mut Vec<Vec<Op>>) {
+pub(super) fn build_ops(switches: &HashMap<usize, Switch>, b: &mut Builder, low: &Lowered, order: &[usize], region: &[usize], arms: &HashMap<usize, (usize, usize)>, which: usize, ops: &mut Vec<Vec<Op>>) -> Result<(), String> {
     for &id in order.iter().filter(|&&id| region[id] == which) {
         let mut made = Vec::new();
         if let Some(sw) = switches.get(&id) { switch_prefix(b, sw, order, region, &mut made); }
@@ -461,7 +461,7 @@ pub(super) fn build_ops(switches: &HashMap<usize, Switch>, b: &mut Builder, low:
                     Some(held) => b.held.insert(side, held.clone()),
                     None => b.held.remove(&side),
                 };
-                build_ops(switches, b, low, order, region, arms, side, ops);
+                build_ops(switches, b, low, order, region, arms, side, ops)?;
             }
             if let Some(before) = before {
                 let same = |side: usize, k: usize| b.held.get(&side).and_then(|held| held.get(k)) == Some(&before[k]);
@@ -474,9 +474,10 @@ pub(super) fn build_ops(switches: &HashMap<usize, Switch>, b: &mut Builder, low:
         if let LOp::Ite(c, ..) = low.ops[id] {
             b.load(c, &mut made);
         }
-        b.node(id, &mut made);
+        b.node(id, &mut made)?;
         ops[id] = made;
     }
+    Ok(())
 }
 
 /// A register-only exchange does not touch memory. When a hash immediately
@@ -860,16 +861,13 @@ pub(super) fn grouped(low: &Lowered, all: &[bool], alone: Vec<Vec<usize>>) -> Op
             // the first value choice anchors it. Splitting here strands
             // previous guards outside the branch and repeats dispatch.
             // Asking::lay still enforces failure order and loop barriers.
-            let waits = found.iter().copied().find(|&g| asked_only[next[g][0]]);
-            match waits.map(Err).or_else(|| found.iter().copied().find(|&g| latest.is_none_or(|latest| latest < next[g][0])).map(Ok)) {
+            // A later array can depend on the previous guard. Close
+            // groups at its base, keeping independent groups on either
+            // side available for the remaining dispatch lanes.
+            let eligible = |g: usize| !low.ops[next[g][0]..id].iter().any(|op| matches!(op, LOp::Base(Some(_))));
+            let waits = found.iter().copied().find(|&g| asked_only[next[g][0]] && eligible(g));
+            match waits.map(Err).or_else(|| found.iter().copied().find(|&g| eligible(g) && latest.is_none_or(|latest| latest < next[g][0])).map(Ok)) {
                 Some(Err(g)) => {
-                    // A subsequent array starts at the proven end of the
-                    // previous region. Its allocation can need the earlier
-                    // guard. Splitting a single dispatch around it also loses
-                    // the order of side requirements, so keep source order.
-                    if low.ops[next[g][0]..id].iter().any(|op| matches!(op, LOp::Base(Some(_)))) {
-                        return None;
-                    }
                     next[g].push(id);
                     let last = next[g].len() - 1;
                     next[g].swap(0, last);
@@ -968,7 +966,11 @@ impl Asking<'_> {
             if self.led.contains(&id) {
                 continue;
             }
-            if let (true, Some(group)) = (self.inside, members.get(&id)) {
+            // A successful requirement can open the next array region.
+            // Both arms must reach the join with the same allocations, so
+            // test the joined value when another base is still pending.
+            let allocates = self.array_proof && self.low.ops[id..].iter().any(|op| matches!(op, LOp::Base(Some(_))));
+            if let (true, Some(group)) = (self.inside && !allocates, members.get(&id)) {
                 let (taken, other) = self.arms[&id];
                 let (mut in_taken, mut in_other) = (Vec::new(), Vec::new());
                 let (mut skipped_taken, mut skipped_other) = (false, false);

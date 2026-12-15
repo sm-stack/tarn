@@ -3,7 +3,7 @@ use crate::verify_ir;
 
 /// The same, with the values `spill` kept in memory.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn emit_with(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: &[u32], shapes: &[Shape], function: Option<(usize, &[u8])>, functions: &BTreeMap<usize, Function>, memory: usize, variant: Variant, scout: Option<(usize, &[Shape])>) -> Result<Structured, String> {
+pub(super) fn emit_with(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: &[u32], shapes: &[Shape], function: Option<(usize, &[u8])>, functions: &BTreeMap<usize, Function>, memory: usize, variant: Variant, scout: Option<(usize, &[Shape])>) -> Result<Structured, LayoutError> {
     match emit_laid(low, places, opt, base, spill, shapes, function, functions, memory, variant, None, scout) {
         Ok(Laid::Whole(built)) => Ok(built),
         Ok(Laid::Turn(_)) => unreachable!("no turn was asked for"),
@@ -17,8 +17,8 @@ pub(super) fn emit_with(low: &Lowered, places: &Places, opt: &Options, base: usi
 /// Where two tests lead to one block it is laid out so and as before,
 /// and the dearer on its costlier path is left.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn emit_laid(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: &[u32], shapes: &[Shape], function: Option<(usize, &[u8])>, functions: &BTreeMap<usize, Function>, memory: usize, variant: Variant, turn: Option<&TurnFrame>, scout: Option<(usize, &[Shape])>) -> Result<Laid, String> {
-    let lay = |shared: bool| emit_laid_as(low, places, opt, base, spill, shapes, function, functions, memory, Variant { shared, settled: true, ..variant }, turn, scout);
+pub(super) fn emit_laid(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: &[u32], shapes: &[Shape], function: Option<(usize, &[u8])>, functions: &BTreeMap<usize, Function>, memory: usize, variant: Variant, turn: Option<&TurnFrame>, scout: Option<(usize, &[Shape])>) -> Result<Laid, LayoutError> {
+    let lay = |shared: bool| emit_laid_as(low, places, opt, base, spill, shapes, function, functions, memory, Variant { shared, settled: true, ..variant }, turn, scout, None);
     if !opt.shapes && opt.array_base > 0 && opt.max_moves < 4 { return lay(false); }
     if variant.settled {
         return lay(variant.shared);
@@ -37,7 +37,7 @@ pub(super) fn emit_laid(low: &Lowered, places: &Places, opt: &Options, base: usi
 /// `emit_laid`, with or without a block two tests lead to, as `variant`
 /// says.
 #[allow(clippy::too_many_arguments)]
-fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: &[u32], shapes: &[Shape], function: Option<(usize, &[u8])>, functions: &BTreeMap<usize, Function>, memory: usize, variant: Variant, turn: Option<&TurnFrame>, scout: Option<(usize, &[Shape])>) -> Result<Laid, String> {
+pub(super) fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: &[u32], shapes: &[Shape], function: Option<(usize, &[u8])>, functions: &BTreeMap<usize, Function>, memory: usize, variant: Variant, turn: Option<&TurnFrame>, scout: Option<(usize, &[Shape])>, parking: Option<usize>) -> Result<Laid, LayoutError> {
     let original = (opt, memory);
     let n = low.ops.len();
     let several = low.loops.iter().filter(|lp| lp.count.is_some()).count() > 1;
@@ -106,13 +106,14 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
     // carry only dominating spills in a separate parking window.
     let straight = low.loops.is_empty() && !low.ops.iter().any(|op| matches!(op, LOp::Ite(..))) && function.is_none() && turn.is_none();
     let local = opt.places > 0 && !straight;
-    let reserve = local && (opt.keep_spills || low.ops.iter().any(|o| matches!(o, LOp::Ite(..)))) && opt.max_moves < 4 && opt.reduce && n > 150 && !low.loops.is_empty();
+    let reserve = local && !low.loops.is_empty()
+        && (opt.keep_spills || opt.reduce && low.ops.iter().any(|o| matches!(o, LOp::Ite(..))));
     map.allocate(&mut b, feeds, memory, spill, opt.kept_from, low);
     let fed_top = map.fed_top();
     // Intern large constants shared by many turns. This window is
     // initialized once, below all local parking and spill slots.
     let mut pool = turn.map_or_else(BTreeMap::new, |t| t.pool.clone());
-    if reserve && turn.is_none() && function.is_none() {
+    if reserve && opt.max_moves < 4 && opt.reduce && n > 150 && turn.is_none() && function.is_none() {
         fn counts(g: &Lowered, seen: &mut BTreeMap<U256,usize>) {
             for op in &g.ops {
                 if let LOp::Num(v) | LOp::Const(v) = op {
@@ -131,7 +132,13 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
             }
         }
     }
-    let (park_from, kept_from) = map.reserve(reserve);
+    // First measure the highest live parking slot. Replay this frame
+    // with exactly that prefix so transient and nested slots follow it.
+    // GenArr.inParkingWindow recognizes at most 128 new words per frame.
+    // This is a ceiling for measurement, never a fixed memory charge.
+    const MAX_PARKED: usize = 128;
+    let capacity = if reserve { parking.unwrap_or(n.min(MAX_PARKED)) } else { 0 };
+    let (park_from, kept_from) = map.reserve(capacity);
     let opt = &Options { kept_from, ..*opt };
 
     // An arm is what the outputs reach only through one edge of an `Ite`,
@@ -160,7 +167,7 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
         for (i, op) in low.ops.iter().enumerate() {
             if let LOp::LoopOut(l, _) = *op {
                 if all[i] && region[i] != 0 && low.loops[l as usize].count.is_some() {
-                    return Err(format!("outside layout would speculate guarded loop {l}"));
+                    return Err(format!("outside layout would speculate guarded loop {l}").into());
                 }
             }
         }
@@ -281,7 +288,7 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
         return Err("no chain of tests of one node of few values".into());
     }
     let empty = HashMap::new();
-    build_ops(if opt.cascade && opt.array_base == 0 && low.loops.is_empty() { &switches } else { &empty }, &mut b, low, &order, &region, &arms, 0, &mut ops);
+    build_ops(if opt.cascade && opt.array_base == 0 && low.loops.is_empty() { &switches } else { &empty }, &mut b, low, &order, &region, &arms, 0, &mut ops)?;
     for load in local_loads {
         let id = load.result.expect("input load") as usize;
         ops[id].push(load);
@@ -325,8 +332,8 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
     let mut sites: Vec<(usize, Vec<u32>)> = Vec::new();
     let landed = b.landed.clone();
     let mut site = |op: &mut Op, numbers: &[usize], landed: Option<&HashMap<u32, Vec<u32>>>| {
-        if let Some(l) = op.call {
-            op.call = Some(sites.len() as u32);
+        if let Some(TailSite::Call(l)) = op.call {
+            op.call = Some(TailSite::Call(sites.len() as u32));
             if !op.more.is_empty() {
                 permute(&mut op.req, opt.frame_order);
                 permute(&mut op.more, opt.frame_order / 4);
@@ -627,7 +634,7 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
             tried.seeded.extend_from_slice(&slots);
             let mut made: Vec<Vec<Op>> = vec![Vec::new(); nb as usize];
             for id in 0..nb as usize {
-                tried.node(id, &mut made[id]);
+                tried.node(id, &mut made[id])?;
             }
             let turn: Vec<usize> = (0..nb as usize).collect();
             if opt.reduce { reduce_offsets(&lp.body, &places.inner[l], &turn, &vec![0; turn.len()], &mut made); }
@@ -771,6 +778,7 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
         loops,
         first,
         code: Vec::new(),
+        relocs: Vec::new(),
         fixups: Vec::new(),
         labels: Vec::new(),
         base,
@@ -801,16 +809,19 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
         pool,
         parked: turn.map_or_else(HashMap::new, |t| t.inherited.clone()),
         park_from,
+        park_slots: 0,
         park_under: turn.map_or(0, |t| t.rest),
         local,
         under: turn.map_or(0, |t| t.p.unwrap_or(t.rest)),
     };
+    let replay = |slots| emit_laid_as(low, places, original.0, base, spill, shapes, function, functions,
+        original.1, variant, turn, scout, Some(slots));
     let mut prologue = if e.switches.is_empty() { prologue } else { e.lead = prologue; Vec::new() };
     let mut need = vec![0u32; values as usize];
     for op in prologue.iter().chain(&e.lead).chain(&tail) {
         op.values().for_each(|v| need[v as usize] += 1);
     }
-    e.reads(0, &mut need);
+    e.reads(0, &mut need)?;
     if let Some(id) = minus {
         need[id as usize] += 1;
         // Move single-use calldata loads next to the loop using them.
@@ -848,7 +859,7 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
             e.leaves = match e.leaving(done) {
                 Err(_) if turn.guard.is_none() && !e.number(done) => {
                     return emit_laid_as(low, places, original.0, base, spill, shapes, function, functions, original.1,
-                        Variant { late_stop: true, ..variant }, Some(turn), scout);
+                        Variant { late_stop: true, ..variant }, Some(turn), scout, parking);
                 }
                 result => result?,
             };
@@ -868,7 +879,7 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
             let stop = low.stop_at.expect("late stop");
             let size = low.outputs.len();
             let depth = turn.order.iter().rev().position(|&j| j == size)
-                .filter(|&i| i <= 16).ok_or("counter out of reach at late exit")?;
+                .filter(|&i| i <= 16).ok_or_else(|| LayoutError::StackDepth("counter out of reach at late exit".into()))?;
             let mut finish = end.clone();
             finish.push(stop);
             need[stop as usize] += 1;
@@ -907,16 +918,17 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
             let Some(less) = (2 * (at.cost + turn.head_gas) + 1).checked_sub(upto) else {
                 if turn.guard.is_none() && low.stop_at.is_some_and(|s| !e.number(s)) && !variant.late_stop {
                     return emit_laid_as(low, places, original.0, base, spill, shapes, function, functions, original.1,
-                        Variant { late_stop: true, ..variant }, Some(turn), scout);
+                        Variant { late_stop: true, ..variant }, Some(turn), scout, parking);
                 }
                 return Err("a way out of a turn is dearer than two turns".into());
             };
             e.marks[mark].1 = if taken { Mark::Side(less, 0) } else { Mark::Side(0, less) };
         }
         let wit = e.wit.iter().flat_map(|id| e.offsets.get(id).into_iter().chain([id]).chain(e.pairs.get(id).into_iter().flatten())).map(|&id| e.position[id as usize].to_string()).collect();
+        if parking.is_none() && capacity > e.park_slots && (e.mem_top != 0 || e.inner_end != 0) { return replay(e.park_slots); }
         verify_ir::candidate(map.verify(e.mem_top as usize, memory_top))?;
         let scratch_end = e.inner_end.max(if e.mem_top > 0 { MemoryMap::slot(opt.kept_from, e.mem_top as usize) } else { 0 });
-        return Ok(Laid::Turn(Piece { scratch_end, loops_at: e.loops_at, code: e.code, placed: e.placed, fixups: e.fixups, calls: e.calls, marks: e.marks, apart: e.apart, labels: e.labels.len(), plan: e.plan, steps: e.steps, wit, cost: at.cost, exit: e.exit.map(|exit| exit.label) }));
+        return Ok(Laid::Turn(Piece { scratch_end, loops_at: e.loops_at, code: e.code, relocs: e.relocs, placed: e.placed, fixups: e.fixups, calls: e.calls, marks: e.marks, apart: e.apart, labels: e.labels.len(), plan: e.plan, steps: e.steps, wit, cost: at.cost, exit: e.exit.map(|exit| exit.label) }));
     }
     let gas = match &frame {
         None => {
@@ -1000,6 +1012,7 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
         }
     };
 
+    if parking.is_none() && capacity > e.park_slots && (e.mem_top != 0 || e.inner_end != 0) { return replay(e.park_slots); }
     if let Some(label) = e.failure {
         e.place(label);
         e.code.extend([0x5f, 0x5f, 0xfd]);
@@ -1010,7 +1023,7 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
     // its loop several turns at a time is priced on as many steps as one
     // that does not. A loop whose count is the number shifted right takes
     // that many turns, one whose count is the number under a mask those.
-    let turns_of = |count: u32, n: u64| -> i64 {
+    let turns_of = |count: u32, n: u64| -> i128 {
         let number = |id: u32| match low.ops[id as usize] {
             LOp::Num(c) | LOp::Const(c) => Some(c.saturating_to::<u64>()),
             _ => None,
@@ -1021,17 +1034,20 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
             LOp::ShrBy(by, _) => number(by).map_or(n, shifted),
             LOp::And(a, b) => number(a).or(number(b)).map_or(n, |mask| n & mask),
             _ => n,
-        }) as i64
+        }) as i128
     };
     let half = opt.turns.min(8);
-    let counts: Vec<u64> = if half == 0 { vec![opt.turns] } else { (opt.turns - half..opt.turns + half).collect() };
-    let at = |n: u64| gas as i64 + low.loops.iter().enumerate().filter_map(|(l, lp)| lp.count.map(|count| (turns_of(count, n) - 1) * e.turns[l] as i64)).sum::<i64>();
-    let gas_at = (counts.iter().map(|&n| at(n)).sum::<i64>() / counts.len() as i64).max(0) as u64;
+    let end = opt.turns.checked_add(half).ok_or("turn estimate exceeds u64")?;
+    let counts = if half == 0 { 0..1 } else { opt.turns - half..end };
+    let at = |n: u64| i128::from(gas) + low.loops.iter().enumerate().filter_map(|(l, lp)|
+        lp.count.map(|count| (turns_of(count, n) - 1) * i128::from(e.turns[l]))).sum::<i128>();
+    let samples = i128::from(counts.end - counts.start);
+    let gas_at = u64::try_from((counts.map(at).sum::<i128>() / samples).max(0))
+        .map_err(|_| "gas estimate exceeds u64")?;
     let mut jumps = e.rets;
     for (at, label) in e.fixups {
         let target = e.labels[label];
-        e.code[at] = (target >> 8) as u8;
-        e.code[at + 1] = target as u8;
+        e.code[at..at+2].copy_from_slice(&u16::try_from(target).map_err(|_| "jump exceeds PUSH2")?.to_be_bytes());
         jumps.push(at);
     }
     for (at, base, to) in e.ways {
@@ -1060,5 +1076,5 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
     let caller_end = if opt.project {
         highest.max(map.caller_end(e.mem_top as usize, e.inner_end, memory_top))
     } else { 0 };
-    Ok(Laid::Whole(Structured { caller_end, variant, shapes: shapes.to_vec(), objects: false, rom: Vec::new(), external_rom: Vec::new(), notes: Vec::new(), gas_at, code: e.code, gas, plan: e.plan, data: e.data, refs: e.refs, turns: e.turns, places: e.loops.iter().map(|ids| ids.ranges()).collect(), paths: e.paths, jumps, calls: e.calls, memory_end: memory_top, table_end, loops_at: e.loops_at, marks, memory, trace: e.trace.pop().expect("the kernel's steps"), top: highest, grows: false, scores: e.scores }))
+    Ok(Laid::Whole(Structured { caller_end, variant, shapes: shapes.to_vec(), objects: false, rom: Vec::new(), external_rom: Vec::new(), notes: Vec::new(), gas_at, code: e.code, relocs: e.relocs, gas, plan: e.plan.into(), data: e.data, refs: e.refs, turns: e.turns, places: e.loops.iter().map(|ids| ids.ranges()).collect(), paths: e.paths, jumps, calls: e.calls, memory_end: memory_top, table_end, loops_at: e.loops_at, marks, memory, trace: e.trace.pop().expect("the kernel's steps"), top: highest, grows: false, scores: e.scores }))
 }

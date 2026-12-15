@@ -67,7 +67,7 @@ impl<'a> Emitter<'a> {
     }
 
     /// Lay out loop `l`: its head, its body, and the way out.
-    pub(super) fn lay_loop(&mut self, l: usize, spine: bool, at: At, need: &mut Vec<u32>) -> Result<At, String> {
+    pub(super) fn lay_loop(&mut self, l: usize, spine: bool, at: At, need: &mut Vec<u32>) -> Result<At, LayoutError> {
         let (count, size) = (self.low.loops[l].count.expect("a loop has a count"), self.low.loops[l].init.len());
         let ids = self.loops[l].clone();
 
@@ -81,11 +81,11 @@ impl<'a> Emitter<'a> {
         for (t, &(place, words)) in self.tables[l].clone().iter().enumerate() {
             if words == 0 { continue; }
             let table = &self.low.loops[l].body.tables[t];
-            self.code.extend(push2(MemoryMap::words(words)));
+            self.code.extend(push2(MemoryMap::words(words))?);
             self.code.push(0x61);
             self.refs.push((self.code.len(), self.data.len()));
             self.code.extend([0, 0]);
-            self.code.extend(push2(place));
+            self.code.extend(push2(place)?);
             self.code.push(0x39);
             self.steps += 4;
             for i in 0..words {
@@ -188,7 +188,7 @@ impl<'a> Emitter<'a> {
             tail.push(0x52);
             entering.push(Op { req: vec![IMM], imms: vec![value], commutes: false, result: None,
                 tail, gas: 6, wit: None, places: vec![], more: vec![], traits: None, call: None });
-            self.plan.push(format!("SEED {} {offset}", self.numbers[l]));
+            self.plan.push(PlanLine::Numbered { head: "SEED", id: self.numbers[l], rest: offset.to_string() });
         }
         entering.push(self.enter(l, &shape));
         let at = self.run_with(&entering, at, need, true, false)?;
@@ -248,7 +248,7 @@ impl<'a> Emitter<'a> {
         self.code.push(0x56);
         self.steps += 1;
         // The body is this loop's own in the kernel of words.
-        self.cut(&format!("LOOP {} {} {size}", self.numbers[l], self.position[count as usize]));
+        self.cut_with("LOOP", Some(self.numbers[l]), &format!("{} {size}", self.position[count as usize]));
 
         let rest = at.stack.clone();
         if let Some((_, tried)) = self.scout.clone().filter(|(which, _)| *which == l) {
@@ -278,9 +278,9 @@ impl<'a> Emitter<'a> {
         let slots: Vec<String> = shape.order.iter().rev().map(|slot| slot.to_string()).collect();
         // XOR, PUSH and JUMPI form a single truthiness proof.
         let before = if head.test.last() == Some(&0x18) { head.test.len() } else { head.test.len() + 2 };
-        self.plan.push(format!("HEAD {} : {}", before, slots.join(" ")));
+        self.plan.push(PlanLine::Raw(format!("HEAD {} : {}", before, slots.join(" "))));
         if let Some(lt) = head.guard {
-            self.plan.push(format!("GUARD {}", self.inner[l].node[lt as usize]));
+            self.plan.push(PlanLine::Raw(format!("GUARD {}", self.inner[l].node[lt as usize])));
         }
         let done = self.label();
         // A turn with a branch: laid out as a code of its own, in its own
@@ -295,7 +295,7 @@ impl<'a> Emitter<'a> {
         self.place(body);
         let turned = if let Some(piece) = piece {
             if leaves {
-                self.plan.push("LEAVES stop".to_string());
+                self.plan.push(PlanLine::Raw("LEAVES stop".into()));
             }
             let (steps, wit, cost) = (piece.steps, piece.wit.join(" "), piece.cost);
             let (marks, apart) = (self.marks.len(), self.apart.len());
@@ -314,7 +314,7 @@ impl<'a> Emitter<'a> {
                     *upto += shift;
                 }
             }
-            self.plan.push(format!("BODY {steps} : {wit}"));
+            self.plan.push(PlanLine::Body(format!("{steps} : {wit}")));
             self.steps = 0;
             At { stack: Vec::new(), cost }
         } else {
@@ -356,7 +356,7 @@ impl<'a> Emitter<'a> {
             self.in_body = false;
             self.body_opt = previous;
             self.focused = focused;
-            let turned = turned.map_err(|e| format!("straight turn {}: {e}", self.numbers[l]))?;
+            let turned = turned.map_err(|e| e.context(format!("straight turn {}", self.numbers[l])))?;
             self.cut("BODY");
             turned
         };
@@ -397,7 +397,7 @@ impl<'a> Emitter<'a> {
 
     /// A turn of loop `l` that branches, as a code of its own over `rest`
     /// with its state in `order`; none for a turn in a straight line.
-    fn turn_piece(&self, l: usize, order: &[usize], rest: &[u32], head: &Head) -> Result<Option<Piece>, String> {
+    fn turn_piece(&self, l: usize, order: &[usize], rest: &[u32], head: &Head) -> Result<Option<Piece>, LayoutError> {
         let Some((body, table_base)) = &self.nested[l] else {
             if head.guard.is_some() {
                 return Err("a stop needs a branching turn".into());
@@ -435,7 +435,7 @@ impl<'a> Emitter<'a> {
         }
         match best {
             Some((_, piece)) => Ok(Some(piece)),
-            None => Err(format!("loop body {}: {}", self.numbers[l], refused.expect("no turn was laid out"))),
+            None => Err(refused.ok_or("no turn was laid out")?.context(format!("loop body {}", self.numbers[l]))),
         }
     }
 
@@ -443,7 +443,7 @@ impl<'a> Emitter<'a> {
     /// included, as `lay_loop` would lay it there, with nothing laid out:
     /// what a layout is worth is known before the kernel is built with
     /// it. `need` is as it stands where the loop starts.
-    pub(super) fn turn_of(&self, l: usize, shape: &Shape, rest: &[u32], need: &[u32]) -> Result<u32, String> {
+    pub(super) fn turn_of(&self, l: usize, shape: &Shape, rest: &[u32], need: &[u32]) -> Result<u32, LayoutError> {
         let head = Head::of(&self.low.loops[l].body, &self.inner[l], &shape.order, self.opt.reduce)?;
         if let Some(piece) = self.turn_piece(l, &shape.order, rest, &head)? {
             return Ok(piece.cost + head.gas() + 1);
@@ -465,9 +465,9 @@ impl<'a> Emitter<'a> {
         let start = State { stack: layout(&ids.state, ids.ctr), cost: 0, code: None, mem: self.mem.clone(), top: self.mem_top };
         let beam = match ops.is_empty() {
             true => vec![start],
-            false => run_with(&ops, vec![start], &mut reads, self.p, &self.turn_options(l), false)?,
+            false => schedule_segment(&ops, vec![start], &mut reads, self.p, &self.turn_options(l), false)?,
         };
         let least = beam.iter().filter_map(|state| self.dropping_first(&state.stack, &reads, &done, None).map(|(_, cost, _)| state.cost + cost)).min();
-        Ok(least.ok_or("no swaps and pops reach the stack layout a branch or loop needs")? + head.gas() + 1)
+        Ok(least.ok_or_else(|| LayoutError::StackDepth("no swaps and pops reach the stack layout a branch or loop needs".into()))? + head.gas() + 1)
     }
 }

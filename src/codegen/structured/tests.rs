@@ -190,17 +190,17 @@ fn stride_padding_changes_only_the_width_of_a_push() {
 fn cascading_preserves_each_witness_and_counts_fallthrough_destinations() {
     // Three paths that compute x, x + 2, and (x * 3) + 2.
     let code = [0x5b,0x61,0,0,0x56, 0x5b,0x60,2,1,0x61,0,0,0x56, 0x5b,0x60,3,2,0x60,2,1];
-    let mut plan = ["CASE 0","SEG 3 : ","CASE 1","SEG 5 : 1","CASE 2","SEG 5 : 2 3"].map(str::to_owned);
+    let mut plan = [PlanLine::Case(0), PlanLine::empty(3), PlanLine::Case(1), PlanLine::Seg { steps: 5, witness: "1".into() }, PlanLine::Case(2), PlanLine::Seg { steps: 5, witness: "2 3".into() }];
     let arms = cascade_arms(&code, &[0,5,13], &[(2,7),(10,7)], 7, &mut plan).unwrap();
     assert_eq!(arms, [vec![], vec![0x60,2,1], vec![0x60,3,2]]);
-    assert_eq!(plan[1], "SEG 1 : ");
-    assert_eq!(plan[3], "SEG 4 : 1");
-    assert_eq!(plan[5], "SEG 7 : 2 3");
+    assert_eq!(plan[1].wire(), "SEG 1 : ");
+    assert_eq!(plan[3].wire(), "SEG 4 : 1");
+    assert_eq!(plan[5].wire(), "SEG 7 : 2 3");
 }
 
 #[test]
 fn cascade_rejects_push_data_control_flow_and_other_exits_atomically() {
-    let original = ["CASE 0","SEG 4 : 1","CASE 1","SEG 3 : 2"].map(str::to_owned);
+    let original = [PlanLine::Case(0), PlanLine::Seg { steps: 4, witness: "1".into() }, PlanLine::Case(1), PlanLine::Seg { steps: 3, witness: "2".into() }];
     let mut plan = original.clone();
     for prefix in [0x60, 0x56, 0x58, 0x5b] {
         let code = [0x5b,1,0x61,0,0,0x56,0x5b,prefix,1];
@@ -226,7 +226,7 @@ fn cascade_swaps_two_live_words_without_a_second_jump() {
 fn cascade_stages_only_registers_and_respects_dependencies() {
     let call = Op { req: vec![IMM, 0, 1, 3, 2], imms: vec![U256::from(32u32)],
         commutes: false, result: None, tail: vec![0x56], gas: 8, wit: None,
-        places: vec![], more: vec![], traits: None, call: Some(0) };
+        places: vec![], more: vec![], traits: None, call: Some(TailSite::Call(0)) };
     let read = |v, result| Op { req: vec![v], imms: vec![], tail: vec![0x35],
         result: Some(result), call: None, ..call.clone() };
     let mut ops = [call.clone(), read(0, 2), read(1, 3), call.clone(), call.clone()];
@@ -265,7 +265,9 @@ fn pin_reuses_only_immediate_operands_and_preserves_witnesses() {
 fn hot_prices_extra_nested_trips_and_respects_the_runtime_limit() {
     let (_, _, mut code) = laid(summing(false));
     let opt = Options { hot: true, turns: 4, runs: 10, ..Options::default() };
-    code.plan = ["LOOP 1", "LOOP 2", "BODY 3", "BODY 4"].map(str::to_owned).to_vec();
+    code.plan = vec![PlanLine::Numbered { head: "LOOP", id: 1, rest: String::new() },
+        PlanLine::Numbered { head: "LOOP", id: 2, rest: String::new() },
+        PlanLine::Body("3".into()), PlanLine::Body("4".into())].into();
     code.loops_at = vec![(2, 10), (8, 50)];
     let bytes = code.linked().len();
     assert_eq!(code.hot_cost(&opt), (false, 200 * bytes as u128 + 10 * (code.gas as u128 + 270), bytes));
@@ -279,14 +281,14 @@ fn only_dominating_spills_stay_parked_below_the_transient_area() {
     let mut bytes = vec![];
     let mut stack = vec![];
     // Slot 1 holds p, and slot 2 overflows into the transient area.
-    finish_spills(&mut state, &mut stack, &mut bytes, 1, 32, 96, 3);
+    finish_spills(&mut state, &mut stack, &mut bytes, 1, 32, 96, 3).unwrap();
     assert_eq!(state.mem, [(2, 0)]);
     assert_eq!(stack, [3, 4]);
     assert_eq!(bytes, [0x60, 64, 0x51, 0x90, 0x60, 96, 0x51, 0x90]);
     assert_eq!(state.cost, 18);
     // No reservation on an arm. Slot zero must return to the stack.
     bytes.clear();
-    finish_spills(&mut state, &mut stack, &mut bytes, 0, 96, 96, 3);
+    finish_spills(&mut state, &mut stack, &mut bytes, 0, 96, 96, 3).unwrap();
     assert_eq!(bytes, [0x60, 96, 0x51]);
     assert!(state.mem.is_empty());
 }
@@ -1334,7 +1336,7 @@ fn grouping_cannot_delay_a_requirement_past_the_next_array_base() {
         .filter_map(|(i, op)| matches!(op, LOp::Ite(..)).then_some(vec![i])).collect();
     assert_eq!(choices.len(), 2);
     assert!(low.ops[choices[0][0]..choices[1][0]].iter().any(|op| matches!(op, LOp::Base(Some(_)))));
-    assert!(grouped(&low, &all, choices).is_none());
+    assert_eq!(grouped(&low, &all, choices.clone()), Some(choices));
 }
 
 #[test]
@@ -1387,15 +1389,15 @@ fn resident_word_needs_just_one_byte_store_at_any_offset() {
     for i in 0..32 {
         let mut b = Builder::new(&low, &Options::default());
         let mut ops = vec![];
-        b.hash_of(2, parts(&[0], &[(0, 32)]), None, &mut ops);
+        b.hash_of(2, parts(&[0], &[(0, 32)]), None, &mut ops).unwrap();
         ops.clear();
         let changed = parts(&[0,1,0], &[(0,i), (31,1), (i+1,31-i)]);
-        b.hash_of(3, changed, None, &mut ops);
+        b.hash_of(3, changed, None, &mut ops).unwrap();
         assert_eq!(ops.len(), 2, "byte {i}");
         assert_eq!(ops[0].tail, [0x53]);
         assert_eq!(ops[0].imms.last(), Some(&U256::from(i)));
         ops.clear();
-        b.hash_of(3, changed, None, &mut ops);
+        b.hash_of(3, changed, None, &mut ops).unwrap();
         assert_eq!(ops.len(), 1);
         assert_eq!(ops[0].tail.last(), Some(&0x20));
     }
@@ -1415,10 +1417,10 @@ fn scratch_residency_ends_at_aliasing_writes() {
         low.ops[3] = write;
         let mut b = Builder::new(&low, &Options::default());
         let mut ops = vec![];
-        b.hash_of(2, parts, None, &mut ops);
-        b.node(3, &mut ops);
+        b.hash_of(2, parts, None, &mut ops).unwrap();
+        b.node(3, &mut ops).unwrap();
         ops.clear();
-        b.hash_of(2, parts, None, &mut ops);
+        b.hash_of(2, parts, None, &mut ops).unwrap();
         assert_eq!(ops[0].tail, [0x52], "{write:?}");
     }
 }
@@ -1459,7 +1461,7 @@ fn guarded_counted_loops_refuse_outside_layout() {
         let (low, words) = lowered_with_stops(&text, true);
         let build = |outside| emit_with(&low, &words.places, &Options::default(), 0, &[],
             &[Shape::plain(1)], None, &BTreeMap::new(), 128, Variant { outside, ..Variant::default() }, None);
-        assert!(build(true).err().unwrap().contains("speculate guarded loop"));
+        assert!(build(true).err().unwrap().to_string().contains("speculate guarded loop"));
         let world = evmrun::World::new(&build(false).unwrap().linked());
         let mut data = [0; 64];
         data[62] = 255;
@@ -1582,4 +1584,137 @@ fn a_physical_invocation_has_one_site_even_with_an_unused_first_lane() {
     // With both lanes live, two individually valid guards still cannot
     // split the invocation into two different execution sites.
     assert!(crate::verify_ir::guarded(&low, &[true; 4], &origin, &origin).is_err());
+}
+
+#[test]
+fn deep_custom_error_stages_spills_before_overwriting_abi_slots() {
+    let mut text = (0..24).map(|i| format!("W {}\n", 32*i)).collect::<String>();
+    for i in 1..24 { text.push_str(&format!("wadd {} {i}\n", if i == 1 { 0 } else { 22+i })); }
+    text.push_str("U 114\nE 46 47\nO");
+    for i in 0..24 { text.push_str(&format!(" {i}")); }
+    text.push_str("\nQ 48:11223344");
+    let args = [1, 22, 5, 2, 17, 0, 1, 9];
+    for i in &args { text.push_str(&format!(":{i}")); }
+    let (low, words) = lowered_with_stops(&text, false);
+    for places in [0, 14, 32] {
+        let opt = Options { places, beam: 2, max_moves: 2, ..Options::default() };
+        let built = emit_structured(&low, &words.places, &opt, 0).unwrap();
+        let world = evmrun::World::new(&built.linked());
+        let input = (0..24).flat_map(|i| U256::from(i).to_be_bytes::<32>()).collect::<Vec<_>>();
+        let mut input = input;
+        input[31] = 1;
+        let out = world.call(&input);
+        assert!(out.reverted);
+        let mut expected = vec![0x11, 0x22, 0x33, 0x44];
+        for &i in &args { expected.extend(&input[32*i..32*i+32]); }
+        assert_eq!(out.output, expected);
+        input[31] = 0;
+        assert_eq!(world.call(&input).output, input);
+    }
+}
+
+#[test]
+fn switch_preserves_a_user_push32_even_when_it_matches_the_old_marker() {
+    let mut graph = String::from("W 0\n");
+    for i in 0..7 {
+        graph += &format!("U {i}\nE 0 {}\nU {:x}\n", 3*i + 1, i + 10);
+    }
+    graph += "U 63\n";
+    for i in (0..7).rev() {
+        graph += &format!("T {} {} {}\n", 3*i + 2, 3*i + 3, 28-i);
+    }
+    graph += &format!("U {}\nO 30 29\n", "a5".repeat(32));
+    let (_, _, built) = laid(&graph);
+    assert!(built.relocs.iter().any(|r| r.kind == RelocKind::SwitchTable));
+    assert!(built.plan.iter().any(|s| s.starts_with("WAYS ")));
+    let world = evmrun::World::new(&built.linked());
+    for i in [0, 3, 6, 35] {
+        let out = world.call(&U256::from(i).to_be_bytes::<32>());
+        assert_eq!(&out.output[..32], &[0xa5; 32]);
+        assert_eq!(out.output[63], if i < 7 { i + 10 } else { 99 });
+    }
+}
+
+#[test]
+fn relocations_link_copy_pack_and_table_without_scanning_literals() {
+    let text = "U 3\nU 7\nanew 0 1\nW 0\nharr 2 3 0 1\nalit 1 2\naget 5 3\nO 4 6\n";
+    let (_, _, built) = laid(text);
+    let code = built.linked();
+    for kind in [RelocKind::CallCopy, RelocKind::CopyWords, RelocKind::PackLow, RelocKind::RomTable(0)] {
+        let r = built.relocs.iter().find(|r| r.kind == kind).unwrap_or_else(|| panic!("missing {kind:?}"));
+        for &(site, target) in rom::jumps(kind) {
+            let at = r.at + site;
+            assert_eq!(u16::from_be_bytes([code[at], code[at+1]]) as usize, r.at + target);
+            assert_eq!(code[r.at + target], 0x5b);
+        }
+    }
+    let world = evmrun::World::new(&code);
+    for i in 0..=3 {
+        let out = world.call(&U256::from(i).to_be_bytes::<32>());
+        assert!(out.error.is_none(), "{:?}", out.error);
+        assert_eq!(&out.output[..32], evmrun::keccak(&vec![7; 3-i]).as_slice());
+        assert_eq!(out.output[63] as usize, if i < 2 { i + 1 } else { 0 });
+    }
+    assert!(try_link(vec![0; 65536], &[(0, &built)]).is_err());
+}
+
+#[test]
+fn overflowing_copy_entry_and_hash_cycles_are_errors() {
+    let (low, _, mut part) = laid("W 0\nW 32\nO 0 1\n");
+    part.code = CALL_COPY.to_vec();
+    part.relocs = vec![RelocSite { at: 0, len: CALL_COPY.len(), frame: 0, kind: RelocKind::CallCopy }];
+    assert!(link_rom(&mut part, vec![], 65528, false).unwrap_err().contains("entry"));
+    assert_eq!(part.code, CALL_COPY);
+    assert!(push2(65536).is_err());
+    let opt = Options::default();
+    let mut b = Builder::new(&low, &opt);
+    let cuts = Parts::new(&[0,1], &[(0,16), (16,16)]);
+    assert!(b.hash_of(2, cuts, None, &mut vec![]).unwrap_err().contains("run over"));
+}
+
+#[test]
+fn transient_spills_follow_the_live_parking_prefix() {
+    // The input words survive the loop. Reload them to compute the
+    // return vector, leaving transient storage immediately above them.
+    let mut text = String::from("B\nWV 0\nU 1\nwadd 0 1\nN 2\n");
+    for i in 0..24 { text += &format!("W {}\n", 32*i); }
+    text += "U 2\nWL 0 24 0 0\nO 25";
+    for i in 0..24 { text += &format!(" {i}"); }
+    let (low, words) = lowered_with_stops(&text, true);
+    let opt = Options { keep_spills: true, places: 15, deep_operands: true, bounded_joins: true,
+        beam: 1, max_moves: 1, shapes: false, ..Options::default() };
+    let shapes = initial_shapes(&low, &words.places);
+    let build = |slots| {
+        let built = layout::emit_laid_as(&low, &words.places, &opt, 0, &[], &shapes, None,
+            &BTreeMap::new(), 0, Variant::default(), None, None, slots).unwrap();
+        let Laid::Whole(built) = built else { unreachable!() };
+        built
+    };
+    let fixed = build(Some(128));
+    let sized = build(None);
+    let data: Vec<_> = (1..=24).flat_map(|i| U256::from(i).to_be_bytes::<32>()).collect();
+    let run = |b: &Structured| evmrun::World::new(&b.linked()).call(&data);
+    let (before, after) = (run(&fixed), run(&sized));
+    assert_eq!(before.output, after.output);
+    assert_eq!(after.output, [U256::from(3).to_be_bytes::<32>().to_vec(), data].concat());
+    eprintln!("parking top {} -> {}, memory gas {} -> {}, revm {} -> {}", fixed.top, sized.top, fixed.memory, sized.memory, before.gas, after.gas);
+    assert!(sized.memory < fixed.memory && after.gas < before.gas);
+    assert_eq!(before.gas - after.gas, fixed.memory - sized.memory);
+    assert_eq!(sized.linked(), build(Some(24)).linked());
+}
+
+#[test]
+fn malformed_layout_inputs_return_errors() {
+    let (mut low, words) = lowered_with_stops("W 0\nW 32\nO 0 1\n", false);
+    let opt = Options::default();
+    let extreme = Options { turns: u64::MAX, ..opt };
+    assert!(emit_structured(&low, &words.places, &extreme, 0).is_err());
+    let bad = Period { start: 0, len: 1, reps: 2, carried: vec![(0, usize::MAX)] };
+    assert!(emit(&low, Some(&bad), &opt).is_err());
+    low.outputs.push(u32::MAX);
+    assert!(emit(&low, None, &opt).is_err());
+    assert!(emit_fragment(&low, &[], &opt).is_err());
+    assert!(emit_structured(&low, &words.places, &opt, 0).is_err());
+    let mut state = State { stack: vec![], mem: vec![(1, 0)], top: 1, cost: 0, code: None };
+    assert!(finish_spills(&mut state, &mut vec![], &mut vec![], usize::MAX, 32, 32, 0).is_err());
 }

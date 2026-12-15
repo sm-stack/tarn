@@ -15,13 +15,14 @@ impl<'a> Emitter<'a> {
 
     /// What is laid out from here on goes after the rest of the code.
     pub(super) fn set_apart(&mut self) {
-        self.aside.push((std::mem::take(&mut self.code), self.placed.len(), self.fixups.len(), self.calls.len(), self.ways.len(), self.marks.len(), self.loops_at.len()));
+        self.aside.push((std::mem::take(&mut self.code), std::mem::take(&mut self.relocs), self.placed.len(), self.fixups.len(), self.calls.len(), self.ways.len(), self.marks.len(), self.loops_at.len()));
     }
 
     /// Back to where the code was left.
     pub(super) fn rejoin(&mut self) {
-        let (code, placed, fixups, calls, ways, marks, loops) = self.aside.pop().expect("code was set aside");
+        let (code, relocs, placed, fixups, calls, ways, marks, loops) = self.aside.pop().expect("code was set aside");
         let apart = Apart {
+            relocs: std::mem::replace(&mut self.relocs, relocs),
             loops_at: self.loops_at.split_off(loops),
             code: std::mem::replace(&mut self.code, code),
             placed: self.placed.split_off(placed),
@@ -37,6 +38,7 @@ impl<'a> Emitter<'a> {
     pub(super) fn gather_apart(&mut self) {
         for apart in std::mem::take(&mut self.apart) {
             let from = self.code.len();
+            self.relocs.extend(apart.relocs.into_iter().map(|r| r.moved(from)));
             self.code.extend(apart.code);
             self.loops_at.extend(apart.loops_at.into_iter().map(|(at, gas)| (from + at, gas)));
             for (label, at) in apart.placed {
@@ -55,6 +57,7 @@ impl<'a> Emitter<'a> {
         let from = self.code.len();
         let labels: Vec<usize> = (0..piece.labels).map(|label| if piece.exit == Some(label) { exit } else { self.label() }).collect();
         self.inner_end = self.inner_end.max(piece.scratch_end);
+        self.relocs.extend(piece.relocs.into_iter().map(|r| r.moved(from)));
         self.code.extend(piece.code);
         self.loops_at.extend(piece.loops_at.into_iter().map(|(at, gas)| (from + at, gas)));
         for (label, at) in piece.placed {
@@ -67,7 +70,7 @@ impl<'a> Emitter<'a> {
         for apart in piece.apart {
             let placed = apart.placed.into_iter().map(|(label, at)| (labels[label], at)).collect();
             let fixups = apart.fixups.into_iter().map(|(at, label)| (at, labels[label])).collect();
-            self.apart.push(Apart { loops_at: apart.loops_at, code: apart.code, placed, fixups, calls: apart.calls, ways: apart.ways, marks: apart.marks });
+            self.apart.push(Apart { relocs: apart.relocs, loops_at: apart.loops_at, code: apart.code, placed, fixups, calls: apart.calls, ways: apart.ways, marks: apart.marks });
         }
         self.plan.extend(piece.plan);
     }
@@ -118,6 +121,21 @@ impl<'a> Emitter<'a> {
         // rematerialization to the next move sequence, before its reader.
         let mut size = None;
         for (mut bytes, wit, call) in state.chunks() {
+            // Flush before the span. Its PC is known only after the
+            // preceding moves shrink. No subsequent pass sees these bytes.
+            if let Some(TailSite::Reloc { kind, len, trailing }) = call {
+                size = None;
+                let cut = bytes.len() - trailing - len;
+                self.code.extend(&bytes[..cut]);
+                saved += self.optimize_moves(start);
+                self.relocs.push(RelocSite { at: self.code.len(), len, kind, frame: 0 });
+                self.code.extend(&bytes[cut..cut + len]);
+                self.steps += instructions(&bytes[cut..cut + len]);
+                start = self.code.len();
+                self.code.extend(&bytes[cut + len..]);
+                self.wit.extend(wit);
+                continue;
+            }
             if let Some(id) = size.take() {
                 let n = super::moves::repeat_size(&mut bytes);
                 self.wit.extend(std::iter::repeat_n(id, n));
@@ -126,7 +144,7 @@ impl<'a> Emitter<'a> {
             if bytes.last() == Some(&0x36) && wit.is_some_and(|v| matches!(self.low.ops.get(v as usize), Some(LOp::Size))) {
                 size = wit;
             }
-            let Some(site) = call else {
+            let Some(TailSite::Call(site)) = call else {
                 if !self.in_body || self.orient_turns || self.opt.array_base != 0 { saved += Op::orient(&mut bytes); }
                 self.wit.extend(wit);
                 self.code.extend(bytes);
@@ -148,7 +166,7 @@ impl<'a> Emitter<'a> {
             let (function, results) = self.sites[site as usize].clone();
             self.calls.push((entry, function));
             let results: Vec<String> = results.iter().map(|&v| self.position[v as usize].to_string()).collect();
-            self.cut_with(&format!("CALL {function}"), &format!(" ; {}", results.join(" ")));
+            self.cut_with("CALL", Some(function), &format!(" ; {}", results.join(" ")));
             self.code.push(0x56);
             self.place(back);
             self.steps = 1;
@@ -171,17 +189,25 @@ impl<'a> Emitter<'a> {
 
     /// End the piece being laid out, as plan line `head`.
     pub(super) fn cut(&mut self, head: &str) {
-        self.cut_with(head, "");
+        self.cut_with(head, None, "");
     }
 
-    fn cut_with(&mut self, head: &str, more: &str) {
+    pub(super) fn cut_with(&mut self, head: &str, number: Option<usize>, more: &str) {
         let named: Vec<u32> = self.wit.drain(..).collect();
         let wit: Vec<String> = named
             .iter()
             .flat_map(|id| self.offsets.get(id).into_iter().chain([id]).chain(self.pairs.get(id).into_iter().flatten()))
             .map(|&id| self.position[id as usize].to_string())
             .collect();
-        self.plan.push(format!("{head} {} : {}{more}", self.steps, wit.join(" ")));
+        let steps = self.steps;
+        let witness = wit.join(" ");
+        self.plan.push(match (head, number) {
+            ("SEG", _) => PlanLine::Seg { steps, witness },
+            ("BODY", _) => PlanLine::Body(format!("{steps} : {witness}")),
+            ("CALL", Some(id)) => PlanLine::Numbered { head: "CALL", id, rest: format!("{steps} : {witness}{more}") },
+            ("LOOP", Some(id)) => PlanLine::Numbered { head: "LOOP", id, rest: format!("{more} {steps} : {witness}") },
+            _ => PlanLine::Raw(format!("{head} {steps} : {witness}")),
+        });
         self.steps = 0;
     }
 
@@ -202,6 +228,7 @@ impl<'a> Emitter<'a> {
                 let Some(slot) = (self.park_from..self.opt.kept_from).step_by(32)
                     .find(|p| self.parked.values().all(|q| q != p)) else { break };
                 self.parked.insert(v,slot);
+                self.park_slots = self.park_slots.max((slot - self.park_from) / 32 + 1);
                 self.inner_end = self.inner_end.max(MemoryMap::slot(slot, 1));
                 self.code.extend(push_bytes(U256::from(slot)));
                 self.code.push(0x52);
@@ -214,7 +241,7 @@ impl<'a> Emitter<'a> {
 
     /// Only dominating segments may use the reserved parking window.
     /// Arm-local spills and back edges must restore the agreed layout.
-    pub(super) fn segment(&mut self, ops: &[Op], mut stack: Vec<u32>, need: &mut Vec<u32>, tidy: bool, spill_base: usize) -> Result<Vec<State>, String> {
+    pub(super) fn segment(&mut self, ops: &[Op], mut stack: Vec<u32>, need: &mut Vec<u32>, tidy: bool, spill_base: usize) -> Result<Vec<State>, LayoutError> {
         let opt = if self.in_body { &self.body_opt } else { self.opt };
         let mut loaded;
         let ops = if self.pool.is_empty() && (self.parked.is_empty() || self.in_body) { ops } else {
@@ -263,9 +290,9 @@ impl<'a> Emitter<'a> {
             let entry = ops.last().filter(|o| o.tail.is_empty() && o.result.is_none()
                 && o.call.is_none() && o.more.is_empty() && start.mem.is_empty());
             let attempt = if entry.is_some_and(|o| o.req.len() > 16 || (o.req.len() > 7 && opt.max_moves < 4)) {
-                Err("wide entry requires a spill".to_string())
+                Err(LayoutError::StackDepth("wide entry requires a spill".into()))
             } else {
-                run_with(ops, vec![start.clone()], &mut remaining, self.p, opt, tidy)
+                schedule_segment(ops, vec![start.clone()], &mut remaining, self.p, opt, tidy)
             };
             match attempt {
                 Ok(beam) => { *need = remaining; beam }
@@ -274,18 +301,18 @@ impl<'a> Emitter<'a> {
                     // final pseudo-op renames its operands into the loop frame.
                     let op = entry.ok_or_else(|| e.clone())?;
                     let prefix = Options { places: self.opt.places, ..*opt };
-                    let states = run_with(&ops[..ops.len()-1], vec![start], need, self.p, &prefix, tidy)?;
+                    let states = schedule_segment(&ops[..ops.len()-1], vec![start], need, self.p, &prefix, tidy)?;
                     for v in op.values() { need[v as usize] -= 1; }
                     let candidates: Vec<_> = states.into_iter().filter_map(|mut state| {
                         let mut full = state.stack.clone();
                         let mut loads = vec![];
-                        finish_spills(&mut state, &mut full, &mut loads, 0, spill_base, spill_base, self.p);
+                        finish_spills(&mut state, &mut full, &mut loads, 0, spill_base, spill_base, self.p).ok()?;
                         let stack: Vec<_> = full.iter().copied().enumerate().filter_map(|(i,v)|
                             (need[v as usize] > 0 && !full[..i].contains(&v)).then_some(v)).collect();
                         let (cost, bytes) = self.restack(&full, stack.iter().chain(&op.req).copied(), &op.imms, &op.places)?;
                         loads.extend(bytes);
                         Some(State { stack, cost: state.cost + cost, code: Some(Rc::new(Chunk { prev: state.code, bytes: loads, wit: None, call: None })),
-                            mem: Vec::new(), top: state.top.max(full.len() as u16) })
+                            mem: Vec::new(), top: state.top.max(u16::try_from(full.len()).ok()?) })
                     }).collect();
                     if candidates.is_empty() { return Err(e); }
                     candidates
@@ -304,7 +331,7 @@ impl<'a> Emitter<'a> {
                     let trial = Options { beam: if deep { 32 } else { 12 }, max_moves: if deep { 6 } else { 4 },
                         max_swap: if deep { 12 } else { opt.max_swap }, strict: true, pressure: false,
                         limit: opt.limit.min(before + allowance), ..*opt };
-                    if let Ok(states) = run_with(ops, vec![start.clone()], &mut need.clone(), self.p, &trial, tidy) {
+                    if let Ok(states) = schedule_segment(ops, vec![start.clone()], &mut need.clone(), self.p, &trial, tidy) {
                         candidates.extend(states);
                     }
                     super::HOT_LEFT.with(|left| left.set(left.get().saturating_sub(work_done() - before)));
@@ -316,7 +343,7 @@ impl<'a> Emitter<'a> {
                 let before = work_done();
                 let trial = Options { pressure: true, remat: true, places: opt.places.min(16),
                     limit: opt.limit.min(before + 1_000_000), ..*opt };
-                if let Ok(states) = run_with(ops, vec![start.clone()], &mut need.clone(), self.p, &trial, tidy) {
+                if let Ok(states) = schedule_segment(ops, vec![start.clone()], &mut need.clone(), self.p, &trial, tidy) {
                     candidates.extend(states);
                 }
             }
@@ -324,7 +351,7 @@ impl<'a> Emitter<'a> {
                 for pressure in [false, true] {
                     let limit = if ops.len() > 48 { opt.limit.min(work_done() + 1_000_000) } else { opt.limit };
                     let trial = Options { limit, beam: opt.beam.max(16), max_moves: opt.max_moves.max(4), max_swap: opt.max_swap.max(5), pressure, ..*opt };
-                    if let Ok(states) = run_with(ops, vec![start.clone()], &mut need.clone(), self.p, &trial, tidy) {
+                    if let Ok(states) = schedule_segment(ops, vec![start.clone()], &mut need.clone(), self.p, &trial, tidy) {
                         candidates.extend(states);
                     }
                 }
@@ -335,16 +362,16 @@ impl<'a> Emitter<'a> {
             if opt.bounded_joins && opt.hot && self.in_body && ops.len() > 48 && (opt.places > 16 || self.focused && opt.places > 0) {
                 for (pressure, places) in [(!opt.pressure, opt.places), (false, 15), (true, 15)] {
                     let trial = Options { pressure, places, limit: opt.limit.min(work_done() + 1_000_000), ..*opt };
-                    if let Ok(states) = run_with(ops, vec![start.clone()], &mut need.clone(), self.p, &trial, tidy) {
+                    if let Ok(states) = schedule_segment(ops, vec![start.clone()], &mut need.clone(), self.p, &trial, tidy) {
                         candidates.extend(states);
                     }
                 }
             }
-            if opt.cascade && start.mem.is_empty() && ops.iter().any(|o| o.call.is_some()) {
+            if opt.cascade && start.mem.is_empty() && ops.iter().any(|o| o.is_call()) {
                 let mut counts = need.clone();
                 if let Some(trial) = stage_calls(ops, &mut counts) {
                     let search = Options { places: 0, pressure: false, ..*opt };
-                    if let Ok(states) = run_with(&trial, vec![start.clone()], &mut counts, self.p, &search, tidy) {
+                    if let Ok(states) = schedule_segment(&trial, vec![start.clone()], &mut counts, self.p, &search, tidy) {
                         candidates.extend(states.into_iter().filter(|s| s.stack.iter().all(|&v| (v as usize) < need.len()) && s.mem.is_empty()));
                     }
                 }
@@ -355,12 +382,12 @@ impl<'a> Emitter<'a> {
                     let mut counts = need.clone();
                     counts.push(uses);
                     let search = Options { places: 0, pressure: false, ..*opt };
-                    if let Ok(states) = run_with(&trial, vec![start.clone()], &mut counts, self.p, &search, tidy) {
+                    if let Ok(states) = schedule_segment(&trial, vec![start.clone()], &mut counts, self.p, &search, tidy) {
                         candidates.extend(states.into_iter().filter(|s| s.mem.is_empty() && !s.stack.contains(&id)));
                     }
                 }
             }
-            let mut beam = run_with(ops, vec![start], need, self.p, opt, tidy)?;
+            let mut beam = schedule_segment(ops, vec![start], need, self.p, opt, tidy)?;
             beam.extend(candidates);
             if opt.pin {
                 beam.sort_by_cached_key(|s| (s.cost, s.byte_len()));
@@ -378,7 +405,7 @@ impl<'a> Emitter<'a> {
                     (state.stack.clone(), 0, Vec::new())
                 } else { cleared(&state.stack, need) };
                 state.cost += cost;
-                finish_spills(state, &mut stack, &mut bytes, depth, spill_base, self.opt.kept_from, self.p);
+                finish_spills(state, &mut stack, &mut bytes, depth, spill_base, self.opt.kept_from, self.p)?;
                 state.stack = stack;
                 state.code = Some(Rc::new(Chunk { prev: state.code.take(), bytes, wit: None, call: None }));
             }
@@ -390,12 +417,12 @@ impl<'a> Emitter<'a> {
     }
 
     /// Schedule `ops` from `at` and append the cheapest result.
-    pub(super) fn run(&mut self, ops: &[Op], at: At, need: &mut Vec<u32>) -> Result<At, String> {
+    pub(super) fn run(&mut self, ops: &[Op], at: At, need: &mut Vec<u32>) -> Result<At, LayoutError> {
         self.run_with(ops, at, need, false, false)
     }
 
     /// The same; with `tidy` no dead copy of an operand is left behind.
-    pub(super) fn run_with(&mut self, ops: &[Op], at: At, need: &mut Vec<u32>, tidy: bool, spine: bool) -> Result<At, String> {
+    pub(super) fn run_with(&mut self, ops: &[Op], at: At, need: &mut Vec<u32>, tidy: bool, spine: bool) -> Result<At, LayoutError> {
         if ops.is_empty() {
             return Ok(at);
         }
@@ -409,11 +436,12 @@ impl<'a> Emitter<'a> {
             base = self.parked.values().fold(self.park_from, |p, &q| p.max(MemoryMap::slot(q, 1)));
         }
         let beam = self.segment(ops, at.stack, need, tidy, base)?;
-        let best = beam.iter().min_by_key(|s| s.cost).expect("beam is never empty here");
+        let best = beam.iter().min_by_key(|s| s.cost).ok_or_else(|| LayoutError::StackDepth("empty segment schedule".into()))?;
         if base < self.opt.kept_from {
             for &(v, slot) in &best.mem {
                 let addr = MemoryMap::slot(base, slot as usize);
                 self.parked.insert(v, addr);
+                self.park_slots = self.park_slots.max((addr - self.park_from) / 32 + 1);
             }
             if best.top > 0 {
                 self.inner_end = self.inner_end.max(MemoryMap::slot(base, best.top as usize));
@@ -428,13 +456,13 @@ impl<'a> Emitter<'a> {
     /// Schedule `ops` from `at`, then swaps and pops to a layout `done` accepts:
     /// of the schedules the search ends with, the cheapest once it is there,
     /// which need not be the cheapest before.
-    pub(super) fn run_to(&mut self, ops: &[Op], at: At, need: &mut Vec<u32>, done: impl Fn(&[u32]) -> bool, toward: Option<&[u32]>) -> Result<At, String> {
+    pub(super) fn run_to(&mut self, ops: &[Op], at: At, need: &mut Vec<u32>, done: impl Fn(&[u32]) -> bool, toward: Option<&[u32]>) -> Result<At, LayoutError> {
         if ops.is_empty() {
             return self.settle(at, need, done, toward);
         }
         let beam = self.segment(ops, at.stack, need, false, self.opt.kept_from)?;
         // The cheapest before goes first and stays unless another is cheaper there.
-        let first = beam.iter().min_by_key(|s| s.cost).expect("beam is never empty here");
+        let first = beam.iter().min_by_key(|s| s.cost).ok_or_else(|| LayoutError::StackDepth("empty segment schedule".into()))?;
         let mut best: Option<(u32, &State, Vec<u32>, Vec<u8>)> = None;
         for state in std::iter::once(first).chain(&beam) {
             let route = if self.in_body && self.body_opt.places > 0 {
@@ -467,7 +495,7 @@ impl<'a> Emitter<'a> {
                 }
             }
         }
-        let (cost, state, stack, moves) = best.ok_or("no swaps and pops reach the required stack after a segment")?;
+        let (cost, state, stack, moves) = best.ok_or_else(|| LayoutError::StackDepth("no swaps and pops reach the required stack after a segment".into()))?;
         (self.mem, self.mem_top) = (state.mem.clone(), self.mem_top.max(state.top));
         let cost = cost - self.append_to(state, &moves);
         Ok(At { stack, cost: at.cost + cost })
@@ -538,7 +566,7 @@ impl<'a> Emitter<'a> {
     }
 
     /// Swaps and pops from `at` to a layout `done` accepts.
-    pub(super) fn settle(&mut self, at: At, need: &[u32], done: impl Fn(&[u32]) -> bool, toward: Option<&[u32]>) -> Result<At, String> {
+    pub(super) fn settle(&mut self, at: At, need: &[u32], done: impl Fn(&[u32]) -> bool, toward: Option<&[u32]>) -> Result<At, LayoutError> {
         let (stack, cost, bytes) = self.dropping_first(&at.stack, need, &done, toward).or_else(|| {
             if self.opt.places == 0 || !self.mem.is_empty() { return None; }
             let target = toward.map(Vec::from).unwrap_or_else(|| at.stack.iter().enumerate()
@@ -547,7 +575,7 @@ impl<'a> Emitter<'a> {
             let (cost, bytes) = self.restack(&at.stack, target.iter().copied(), &[], &[])?;
             self.mem_top = self.mem_top.max(at.stack.len() as u16);
             Some((target, cost, bytes))
-        }).ok_or_else(|| format!("no swaps and pops reach the required layout from {} slots (local {}, body {}, target {:?})", at.stack.len(), self.local, self.in_body, toward.map(|v| v.len())))?;
+        }).ok_or_else(|| LayoutError::StackDepth(format!("no swaps and pops reach the required layout from {} slots (local {}, body {}, target {:?})", at.stack.len(), self.local, self.in_body, toward.map(|v| v.len()))))?;
         self.steps += instructions(&bytes);
         self.code.extend(bytes);
         Ok(At { stack, cost: at.cost + cost })

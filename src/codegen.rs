@@ -17,9 +17,9 @@ use std::rc::Rc;
 mod schedule;
 mod structured;
 mod search;
-use structured::MemoryMap;
+use structured::{LayoutError, MemoryMap};
 
-pub use structured::{emit_structured, link, Structured};
+pub use structured::{emit_structured, link, try_link, Structured};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Options {
@@ -350,10 +350,36 @@ struct Op {
     /// For a call: the loop, of `Lowered::loops`, that is the function.
     /// Its tail ends in the return address, the entry, JUMP and the
     /// JUMPDEST it comes back to, the two addresses to be filled in.
-    call: Option<u32>,
+    call: Option<TailSite>,
+}
+
+/// A scheduled tail either transfers control to a function or contains
+/// a fixed-width linker operand. The scheduler treats both as barriers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TailSite {
+    Call(u32),
+    Reloc { kind: RelocKind, len: usize, trailing: usize },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RelocKind {
+    PackLow,
+    CopyWords,
+    RomTable(usize),
+    ExternalRom(usize),
+    SwitchTable,
+    CallCopy,
 }
 
 impl Op {
+    fn is_call(&self) -> bool {
+        matches!(self.call, Some(TailSite::Call(_)))
+    }
+
+    fn relocate(&mut self, kind: RelocKind, start: usize, len: usize) {
+        self.call = Some(TailSite::Reloc { kind, len, trailing: self.tail.len() - start - len });
+    }
+
     /// A terminal SWAP1 changes only the two consumed operands. Choose the
     /// dual comparison without changing the surviving stack. Walk instruction
     /// boundaries because a PUSH immediate can also end in 0x90.
@@ -576,8 +602,9 @@ fn rom_width(table: &[U256]) -> usize {
     table.iter().map(|x| x.byte_len()).max().unwrap_or(0).next_power_of_two()
 }
 
-fn push2(value: usize) -> Vec<u8> {
-    vec![0x61, (value >> 8) as u8, value as u8]
+fn push2(value: usize) -> Result<[u8; 3], String> {
+    let [hi, lo] = u16::try_from(value).map_err(|_| "offset exceeds PUSH2")?.to_be_bytes();
+    Ok([0x61, hi, lo])
 }
 
 /// Turns lowered nodes into stack operations. Ids past the lowered nodes name
@@ -706,9 +733,9 @@ impl<'a> Builder<'a> {
     /// The parts of a hash that no call writes: those stored before the
     /// first of the calls that do, or with `late` those stored after the
     /// last.
-    fn feed_stores(&mut self, k: usize, late: bool, ops: &mut Vec<Op>) {
+    fn feed_stores(&mut self, k: usize, late: bool, ops: &mut Vec<Op>) -> Result<(), String> {
         let (fed, base) = self.feeds[k].clone();
-        let LOp::HashOf(parts) = self.low.ops[fed.hash] else { panic!("operation {} is no hash of parts", fed.hash) };
+        let LOp::HashOf(parts) = self.low.ops[fed.hash] else { return Err(format!("operation {} is no hash of parts", fed.hash)) };
         let (words, cuts) = (parts.words(), parts.cuts());
         for (i, byte) in if late { fed.late } else { fed.stores } {
             if byte {
@@ -717,6 +744,7 @@ impl<'a> Builder<'a> {
                 self.emit(ops, &[words[i]], false, false, None, 0x52, 3, Some(U256::from(base + fed.at[i] - cuts[i].0 as usize)));
             }
         }
+        Ok(())
     }
 
     fn values(&self) -> usize {
@@ -853,7 +881,7 @@ impl<'a> Builder<'a> {
     /// the word is stored at the place the bit gives it and the calldata
     /// word's bytes are copied to the other, which the store may have run
     /// over: `pair` is which part, and `[p, q, y, data, bit]`.
-    fn hash_of(&mut self, id: usize, parts: Parts, pair: Option<(u32, [u32; 5])>, ops: &mut Vec<Op>) {
+    fn hash_of(&mut self, id: usize, parts: Parts, pair: Option<(u32, [u32; 5])>, ops: &mut Vec<Op>) -> Result<(), String> {
         let (words, cuts) = (parts.words(), parts.cuts());
         let (start, at) = window(&cuts);
         // In a kernel that keeps arrays, a word further on: the word at 0
@@ -867,10 +895,10 @@ impl<'a> Builder<'a> {
             // One no call writes into stores every part itself (`apart_hashes`).
             if self.feeds[k].0.calls.is_empty() {
                 let first = ops.len();
-                self.feed_stores(k, false, ops);
+                self.feed_stores(k, false, ops)?;
                 self.stores.insert(id, (first, ops.len() - first));
             } else {
-                self.feed_stores(k, true, ops);
+                self.feed_stores(k, true, ops)?;
             }
             let base = self.feeds[k].1;
             let mut tail = push_bytes(U256::from(total));
@@ -879,7 +907,7 @@ impl<'a> Builder<'a> {
             let gas = 36 + 6 * total.div_ceil(32) as u32;
             ops.push(Op { req: vec![], imms: vec![], commutes: false, result: Some(id as u32), tail, gas, wit: Some(id as u32), places: vec![], more: vec![], traits: None, call: None });
             self.pairs.insert(id as u32, vec![id as u32]);
-            return;
+            return Ok(());
         }
         let region = self.regions.get(id).copied().unwrap_or(0);
         let mut held = if self.forgetful { Vec::new() } else { self.held.remove(&region).unwrap_or_default() };
@@ -942,7 +970,7 @@ impl<'a> Builder<'a> {
             let next = due.iter().copied().filter(|w| !order.contains(w)).find(|&w| {
                 due.iter().all(|&d| d == w || identical(w, d) || order.contains(&d) || !meet((span(d).0, span(d).1), (span(w).2, span(w).3)))
             });
-            let Some(next) = next else { panic!("the parts of the hash at operation {id} run over each other whatever the order they are stored in") };
+            let Some(next) = next else { return Err(format!("the parts of the hash at operation {id} run over each other whatever the order they are stored in")) };
             order.push(next);
         }
         let first = ops.len();
@@ -959,8 +987,8 @@ impl<'a> Builder<'a> {
                     held[at[i]] = Some((words[i], 31));
                 }
                 Write::Pair(i) => {
-                    let (_, [p, q, y, data, bit]) = pair.expect("a pair");
-                    let LOp::Data(from) = self.low.ops[data as usize] else { panic!("operation {data} is not copied calldata") };
+                    let (_, [p, q, y, data, bit]) = pair.ok_or("missing hash pair")?;
+                    let LOp::Data(from) = self.low.ops[data as usize] else { return Err(format!("operation {data} is not copied calldata")) };
                     self.emit(ops, &[y, p], false, false, None, 0x52, 3, None);
                     ops.last_mut().expect("just pushed").wit = Some(bit);
                     // The length under the offset under the place.
@@ -986,6 +1014,7 @@ impl<'a> Builder<'a> {
         // The checker takes the hash, then the bit that places a pair, or
         // the hash again where none does.
         self.pairs.insert(id as u32, vec![pair.map_or(id as u32, |(_, place)| place[4])]);
+        Ok(())
     }
 
     // PureCall.wideProgram starts with [scratch, offset, length]. Clear the
@@ -1042,7 +1071,7 @@ impl<'a> Builder<'a> {
         (tail, gas)
     }
 
-    fn node(&mut self, id: usize, ops: &mut Vec<Op>) {
+    fn node(&mut self, id: usize, ops: &mut Vec<Op>) -> Result<(), String> {
         let r = Some(id as u32);
         // A loop, a call or a hash of whole words may write where the
         // hashes of parts keep theirs. A branch keeps what neither of its
@@ -1058,7 +1087,7 @@ impl<'a> Builder<'a> {
         }
         for k in 0..self.feeds.len() {
             if self.feeds[k].0.first == id && !self.feeds[k].0.calls.is_empty() {
-                self.feed_stores(k, false, ops);
+                self.feed_stores(k, false, ops)?;
             }
         }
         let before = ops.len();
@@ -1077,8 +1106,8 @@ impl<'a> Builder<'a> {
                     self.emit(ops, &args, false, false, None, 0x56, 15 + self.fn_gas.get(&l).copied().unwrap_or(0), None);
                     let call = ops.last_mut().expect("just pushed");
                     call.tail = vec![0x61, 0, 0, 0x61, 0, 0, 0x56, 0x5b];
-                    call.more = (0..count).rev().map(|j| result(j).expect("every result of a call is kept")).collect();
-                    call.call = Some(l);
+                    call.more = (0..count).rev().map(|j| result(j)).collect::<Option<Vec<_>>>().ok_or("missing call result")?;
+                    call.call = Some(TailSite::Call(l));
                     // A function that writes its results where a hash takes
                     // them: the address under the arguments, nothing left.
                     let fed = self.feeds.iter().find_map(|(fed, base)| fed.calls.iter().find(|&&(of, _)| of == l).map(|&(_, part)| base + fed.at[part]));
@@ -1134,8 +1163,8 @@ impl<'a> Builder<'a> {
             }
             // No instruction: memory comes to hold it, where its hash stores.
             LOp::Sel(..) | LOp::Data(_) => {}
-            LOp::HashOf(parts) => self.hash_of(id, parts, None, ops),
-            LOp::HashPair(parts, at, place) => self.hash_of(id, parts, Some((at, place)), ops),
+            LOp::HashOf(parts) => self.hash_of(id, parts, None, ops)?,
+            LOp::HashPair(parts, at, place) => self.hash_of(id, parts, Some((at, place)), ops)?,
             // Which byte on top of the word.
             LOp::Byte(i, a) => self.emit(ops, &[a, i], false, false, r, 0x1a, 3, None),
             // The two words that stay where the bit does not say otherwise, at 0
@@ -1169,7 +1198,7 @@ impl<'a> Builder<'a> {
             LOp::Pick(t, mask) => {
                 let mut tail = push_bytes(U256::from(mask));
                 tail.extend([0x16, 0x60, 0x05, 0x1b]);
-                tail.extend(push2(self.table_base[t as usize]));
+                tail.extend(push2(self.table_base[t as usize])?);
                 tail.extend([0x01, 0x51]);
                 ops.push(Op { req: vec![self.ptr], imms: vec![], commutes: false, result: r, tail, gas: 21, wit: None, places: vec![], more: vec![], traits: None, call: None });
             }
@@ -1211,7 +1240,7 @@ impl<'a> Builder<'a> {
             LOp::Mod(a) => self.emit(ops, &[a], true, false, r, 0x06, 5, None),
             // An entry of an array, at its address.
             LOp::Rom(t, i, test, off) => {
-                let table = &self.low.tables[t as usize];
+                let table = self.low.tables.get(t as usize).ok_or("missing ROM table")?;
                 let width = rom_width(table);
                 let mut tail = Vec::new();
                 let mut gas = 27;
@@ -1228,9 +1257,10 @@ impl<'a> Builder<'a> {
                 }
                 // The linker's PUSH2 relocation, then a single entry
                 // into the high bytes of a word. Discard its stale tail.
-                tail.extend(push2(off));
+                let site = tail.len();
+                tail.extend(push2(0)?);
                 tail.extend([0x01, 0x60, width as u8, 0x90]);
-                tail.extend(push2(self.rom_scratch));
+                tail.extend(push2(self.rom_scratch)?);
                 if self.external_rom {
                     // Reserve PUSH20 before scheduling so all PCs include it.
                     tail.push(0x73);
@@ -1242,7 +1272,7 @@ impl<'a> Builder<'a> {
                 } else {
                     tail.push(0x39);
                 }
-                tail.extend(push2(self.rom_scratch));
+                tail.extend(push2(self.rom_scratch)?);
                 tail.push(0x51);
                 if width < 32 {
                     tail.extend([0x60, (256 - width * 8) as u8, 0x1c]);
@@ -1250,7 +1280,13 @@ impl<'a> Builder<'a> {
                 }
                 if test { tail.push(0x02); }
                 self.emit(ops, &[i], false, false, r, 0, gas, None);
-                ops.last_mut().expect("just pushed").tail = tail;
+                let op = ops.last_mut().ok_or("missing ROM read")?;
+                op.tail = tail;
+                if self.external_rom {
+                    op.relocate(RelocKind::ExternalRom(off), site, op.tail.len() - site);
+                } else {
+                    op.relocate(RelocKind::RomTable(off), site, op.tail.len() - site);
+                }
             }
             LOp::MLoad(a) => self.emit(ops, &[a], false, false, r, 0x51, 3, None),
             // The address on top of the word; then the array's base under
@@ -1280,8 +1316,8 @@ impl<'a> Builder<'a> {
                     let words = xs.words();
                     let args = words.iter().copied().rev().chain([base]).collect::<Vec<_>>();
                     if let Some(&(_, last)) = lanes.last() {
-                        let flag = ok.expect("wide precompile needs a status") as u32;
-                        assert!(val.is_none() && !clear);
+                        let flag = ok.ok_or("wide precompile needs a status")? as u32;
+                        if val.is_some() || clear { return Err("invalid wide precompile output layout".into()); }
                         let (bytes, gas) = Self::wide_call(addr, data, last, &lanes);
                         let values: Vec<_> = lanes.iter().map(|x| x.0).collect();
                         let mut stack = values.iter().copied().rev();
@@ -1363,16 +1399,29 @@ impl<'a> Builder<'a> {
             // to the run.
             LOp::PackLow(src, bytes, dst, w) => {
                 self.emit(ops, &[dst, src, bytes], false, false, r, 0, 124, None);
-                ops.last_mut().unwrap().tail = pack_low(w).to_vec();
+                if !(1..32).contains(&w) { return Err("invalid packed word width".into()); }
+                let op = ops.last_mut().ok_or("missing packed hash")?;
+                op.tail = pack_low(w).to_vec();
+                op.relocate(RelocKind::PackLow, 0, op.tail.len());
             }
             LOp::Fill(cursor, count, value) => {
                 // Seed the header, propagate it by copying one word forward,
                 // then install the length. CALL_COPY skips zero-length inputs.
                 self.emit(ops, &[cursor, count, value], false, false, r, 0, 213, None);
-                let tail = &mut ops.last_mut().unwrap().tail;
+                let op = ops.last_mut().ok_or("missing array fill")?;
+                let tail = &mut op.tail;
                 *tail = vec![0x82, 0x52, 0x81, 0x60, 32, 0x01, 0x82, 0x82, 0x60, 5, 0x1b];
-                tail.extend(CALL_COPY);
+                let site = tail.len();
+                // A frame object must be deployable without a shared routine.
+                let (kind, copy): (_, &[u8]) = if self.runs.is_none() {
+                    op.gas -= 36; // call, two JUMPDESTs, four SWAPs and return
+                    (RelocKind::CopyWords, &COPY_WORDS)
+                } else {
+                    (RelocKind::CallCopy, &CALL_COPY)
+                };
+                tail.extend(copy);
                 tail.extend([0x91, 0x52]);
+                op.relocate(kind, site, copy.len());
             }
             LOp::Reserve(cursor, count) => {
                 // n :: header. Write the length, then clear the payload
@@ -1443,6 +1492,7 @@ impl<'a> Builder<'a> {
             tail.push(0x52);
             ops.push(Op { req: vec![id as u32], imms: vec![], commutes: false, result: None, tail, gas: 6, wit: None, places: vec![], more: vec![], traits: None, call: None });
         }
+        Ok(())
     }
 
     /// Whether the operations of node `id` write memory that a hash takes
@@ -1486,7 +1536,7 @@ struct Chunk {
     prev: Option<Rc<Chunk>>,
     bytes: Vec<u8>,
     wit: Option<u32>,
-    call: Option<u32>,
+    call: Option<TailSite>,
 }
 
 #[derive(Clone)]
@@ -1525,7 +1575,7 @@ impl State {
     /// The pieces of code along this path, in order: the bytes of each
     /// operation with the moves before it, the node the checker takes for
     /// it, and the function it calls.
-    fn chunks(&self) -> Vec<(Vec<u8>, Option<u32>, Option<u32>)> {
+    fn chunks(&self) -> Vec<(Vec<u8>, Option<u32>, Option<TailSite>)> {
         let mut out = Vec::new();
         let mut cursor = self.code.clone();
         while let Some(chunk) = cursor {
@@ -1593,7 +1643,7 @@ fn arrangements(start: &[u32], op: &Op, need: &[u32], dup_ok: &[bool], opt: &Opt
     if deep && opt.max_moves < 4 && opt.array_base > 0 {
         return swapped_up(start, op, need, opt, mem).into_iter().collect();
     }
-    if deep && op.call.is_none() && start.len() > 17 && op.req.len() >= 6 {
+    if deep && !op.is_call() && start.len() > 17 && op.req.len() >= 6 {
         // Bring last uses into the accessible suffix before pushing
         // literals and duplicates, which may bury them below SWAP16.
         let mut target = start.to_vec();
@@ -1606,12 +1656,12 @@ fn arrangements(start: &[u32], op: &Op, need: &[u32], dup_ok: &[bool], opt: &Opt
             }
         }
     }
-    if deep && op.call.is_none() && op.req.len() > 10 {
+    if deep && !op.is_call() && op.req.len() > 10 {
         if let Some(plan) = swapped_up(start, op, need, opt, mem) {
             return vec![plan];
         }
     }
-    if !deep || op.call.is_some() {
+    if !deep || op.is_call() {
         return arrangements_new(start, op, need, dup_ok, opt, deep, mem);
     }
     let numbers = [opt.max_moves as u64, opt.slack as u64, if opt.objects { u64::MAX } else { opt.runs }, opt.kept_from as u64, opt.places as u64, opt.reach as u64, opt.max_swap as u64];
@@ -1628,7 +1678,7 @@ fn arrangements(start: &[u32], op: &Op, need: &[u32], dup_ok: &[bool], opt: &Opt
 fn arrangements_new(start: &[u32], op: &Op, need: &[u32], dup_ok: &[bool], opt: &Options, deep: bool, mem: &[(u32, u16)]) -> Vec<(Vec<u32>, u32, Vec<u8>)> {
     // For a wide call, compare copying every operand with moving
     // last uses into place. Avoid enumerating full stack permutations.
-    if (op.call.is_some() || !op.more.is_empty()) && op.req.len() > 4 {
+    if (op.is_call() || !op.more.is_empty()) && op.req.len() > 4 {
         let moved = swapped_up(start, op, need, opt, mem);
         let (mut stack, mut cost, mut bytes) = (start.to_vec(), 0u32, Vec::new());
         let direct = op.req.iter().all(|&r| {
@@ -1690,7 +1740,7 @@ fn search_moves(nodes: &mut search::Search, start: &[u32], op: &Op, need: &[u32]
     }
     // A call takes all its arguments at once, in the function's order: the
     // search goes as deep as that may take, where nothing is found sooner.
-    let deepest = if op.call.is_some() || deep { opt.max_moves.max(2 * op.req.len() + 2).min(10) } else { opt.max_moves };
+    let deepest = if op.is_call() || deep { opt.max_moves.max(2 * op.req.len() + 2).min(10) } else { opt.max_moves };
     let mut last = deepest;
     for depth in 0..=deepest {
         if depth > last {
@@ -1749,7 +1799,7 @@ fn search_moves(nodes: &mut search::Search, start: &[u32], op: &Op, need: &[u32]
         frontier = next..nodes.len();
         // A call's search goes deep: one that has looked at this many
         // layouts and found none is of arguments out of a DUP's reach.
-        if (op.call.is_some() || deep) && goals.is_empty() && nodes.len() > CALL_LAYOUTS {
+        if (op.is_call() || deep) && goals.is_empty() && nodes.len() > CALL_LAYOUTS {
             break;
         }
     }
@@ -1965,7 +2015,7 @@ fn settle_search(start: &[u32], need: &[u32], done: &impl Fn(&[u32]) -> bool) ->
 /// not: a copy nothing reads is dropped, and else the value whose next
 /// read (`next`) is furthest ahead is stored at the lowest place free.
 /// So what the operations soon read stays within a DUP's reach.
-fn evict(mut state: State, op: &Op, need: &[u32], next: &dyn Fn(u32) -> usize, opt: &Options) -> State {
+fn evict(mut state: State, op: &Op, need: &[u32], next: &dyn Fn(u32) -> usize, opt: &Options) -> Result<State, LayoutError> {
     let (mut cost, mut bytes) = (0, Vec::new());
     while state.stack.len() > opt.places {
         let len = state.stack.len();
@@ -1989,7 +2039,8 @@ fn evict(mut state: State, op: &Op, need: &[u32], next: &dyn Fn(u32) -> usize, o
             cost += 2;
             continue;
         }
-        let place = (0..).find(|place| state.mem.iter().all(|&(_, taken)| taken != *place)).expect("a place is free");
+        let place = (0..u16::MAX).find(|place| state.mem.iter().all(|&(_, taken)| taken != *place))
+            .ok_or_else(|| LayoutError::StackDepth("spill slot limit exceeded".into()))?;
         let push = push_bytes(U256::from(MemoryMap::slot(opt.kept_from, place as usize)));
         cost += if push[0] == 0x5f { 5 } else { 6 };
         bytes.extend(push);
@@ -2002,7 +2053,7 @@ fn evict(mut state: State, op: &Op, need: &[u32], next: &dyn Fn(u32) -> usize, o
         state.cost += cost;
         state.code = Some(Rc::new(Chunk { prev: state.code.take(), bytes, wit: None, call: None }));
     }
-    state
+    Ok(state)
 }
 
 /// Estimated future cost of what is on the stack: copies nothing will read.
@@ -2044,15 +2095,21 @@ fn next_move(stack: &[u32], op: &Op, need: &[u32], mem: &[(u32, u16)]) -> u32 {
 /// Schedule `ops` from every state in `beam`. `need` counts the reads still ahead
 /// of each value and is advanced past `ops`.
 fn run(ops: &[Op], beam: Vec<State>, need: &mut Vec<u32>, p: u32, opt: &Options) -> Result<Vec<State>, String> {
-    run_with(ops, beam, need, p, opt, false)
+    run_with(ops, beam, need, p, opt, false).map_err(String::from)
 }
 
 /// With `tidy`, an operand nothing reads afterwards is moved and never
 /// copied, so that no dead copy of it stays on the stack: for where what is
 /// left under the operands cannot be popped later.
-fn run_with(ops: &[Op], mut beam: Vec<State>, need: &mut Vec<u32>, p: u32, opt: &Options, tidy: bool) -> Result<Vec<State>, String> {
+fn run_with(ops: &[Op], mut beam: Vec<State>, need: &mut Vec<u32>, p: u32, opt: &Options, tidy: bool) -> Result<Vec<State>, LayoutError> {
+    if opt.beam == 0 || beam.is_empty() { return Err("empty scheduling beam".into()); }
     if opt.pressure && ops.len() >= 3 {
-        return schedule::schedule(ops, beam, need, p, opt, tidy);
+        // The pressure scheduler has a string API and calls back into this
+        // beam with pressure off. Recover its category at that boundary.
+        return schedule::schedule(ops, beam, need, p, opt, tidy).map_err(|why| {
+            if work_done() > opt.limit { LayoutError::BudgetExceeded(why) }
+            else { LayoutError::StackDepth(why) }
+        });
     }
     // Where each value is read, for what is sent to memory.
     let mut reads: HashMap<u32, Vec<usize>> = HashMap::new();
@@ -2063,7 +2120,7 @@ fn run_with(ops: &[Op], mut beam: Vec<State>, need: &mut Vec<u32>, p: u32, opt: 
     }
     for (i, op) in ops.iter().enumerate() {
         if WORK.with(|work| work.get()) > opt.limit {
-            return Err("past the limit on its work".into());
+            return Err(LayoutError::BudgetExceeded("past the limit on its work".into()));
         }
         // Operands of this operation may be copied; p may also be placed ahead of time.
         let mut dup_ok = vec![false; need.len()];
@@ -2072,7 +2129,7 @@ fn run_with(ops: &[Op], mut beam: Vec<State>, need: &mut Vec<u32>, p: u32, opt: 
             // An operation that takes a value twice needs its copy.
             dup_ok[v as usize] = !tidy || need[v as usize] > used || used > 1;
         }
-        if ops[i..ops.len().min(i + 1 + opt.lookahead)].iter().any(|o| o.req.contains(&p)) {
+        if ops[i..ops.len().min((i + 1).saturating_add(opt.lookahead))].iter().any(|o| o.req.contains(&p)) {
             dup_ok[p as usize] = true;
         }
         let soon: Vec<u32> = ops.get(i + 1).map(|o| o.values().collect()).unwrap_or_default();
@@ -2081,7 +2138,7 @@ fn run_with(ops: &[Op], mut beam: Vec<State>, need: &mut Vec<u32>, p: u32, opt: 
         // last time come first, then those of the search as given. Not for
         // a call of many arguments, whose search without a copy goes as
         // deep as a call's may.
-        let strict = (opt.strict && !tidy && !(op.call.is_some() && op.req.len() > 4)).then(|| {
+        let strict = (opt.strict && !tidy && !(op.is_call() && op.req.len() > 4)).then(|| {
             let mut strict = dup_ok.clone();
             for v in op.values().filter(|&v| v != p) {
                 let used = op.req.iter().filter(|&&r| r == v).count() as u32;
@@ -2093,13 +2150,13 @@ fn run_with(ops: &[Op], mut beam: Vec<State>, need: &mut Vec<u32>, p: u32, opt: 
 
         if opt.places > 0 {
             let next = |v: u32| reads.get(&v).and_then(|at| at.iter().copied().find(|&at| at > i)).unwrap_or(usize::MAX);
-            beam = beam.into_iter().map(|state| evict(state, op, need, &next, opt)).collect();
+            beam = beam.into_iter().map(|state| evict(state, op, need, &next, opt)).collect::<Result<_, _>>()?;
         }
         let mut best: HashMap<(Vec<u32>, Vec<(u32, u16)>), State> = HashMap::new();
         let offer = |best: &mut HashMap<(Vec<u32>, Vec<(u32, u16)>), State>, from: &State, stack: Vec<u32>, cost: u32, mut bytes: Vec<u8>| {
             // In multi-loop shape search an entry shuffle can change the
             // entire next loop. Preserve beam ordering until emission.
-            let cost = if opt.shapes && opt.deep_entry && opt.array_base == 0 {
+            let cost = if op.call.is_some() || opt.shapes && opt.deep_entry && opt.array_base == 0 {
                 cost
             } else {
                 cost - Op::orient(&mut bytes)
@@ -2115,7 +2172,7 @@ fn run_with(ops: &[Op], mut beam: Vec<State>, need: &mut Vec<u32>, p: u32, opt: 
         // operand (the end of a branch's side): where the operand is read
         // for the last time and lies once on the stack, it takes the name
         // where it lies, and is not brought to the top for it.
-        let named = op.req.len() == 1 && op.req[0] != IMM && op.tail.is_empty() && op.more.is_empty() && op.call.is_none() && op.gas == 0;
+        let named = op.req.len() == 1 && op.req[0] != IMM && op.tail.is_empty() && op.more.is_empty() && !op.is_call() && op.gas == 0;
         for state in &beam {
             if let Some(result) = op.result.filter(|_| named && need[op.req[0] as usize] == 1 && state.stack.iter().filter(|&&v| v == op.req[0]).count() == 1) {
                 let stack: Vec<u32> = state.stack.iter().map(|&v| if v == op.req[0] { result } else { v }).collect();
@@ -2141,7 +2198,7 @@ fn run_with(ops: &[Op], mut beam: Vec<State>, need: &mut Vec<u32>, p: u32, opt: 
             let room = Options { places: opt.places.min(17 - op.req.len()), ..*opt };
             let next = |v: u32| reads.get(&v).and_then(|at| at.iter().copied().find(|&at| at > i)).unwrap_or(usize::MAX);
             for from in &beam {
-                let state = evict(from.clone(), op, need, &next, &room);
+                let state = evict(from.clone(), op, need, &next, &room)?;
                 if let Some((mut stack, gas, mut bytes)) = swapped_up(&state.stack, op, need, opt, &state.mem) {
                     stack.truncate(stack.len() - op.req.len());
                     stack.extend(op.result);
@@ -2179,7 +2236,7 @@ fn run_with(ops: &[Op], mut beam: Vec<State>, need: &mut Vec<u32>, p: u32, opt: 
         // lies as the loop before left it: the search goes as deep as a
         // call's does. Not elsewhere: a build that cannot be laid out has
         // to fail soon, and one that could not be must not come to be.
-        if best.is_empty() && op.call.is_none() && tidy && opt.deep_entry {
+        if best.is_empty() && !op.is_call() && tidy && opt.deep_entry {
             for state in &beam {
                 for (mut stack, moves_cost, mut bytes) in arrangements(&state.stack, op, need, &dup_ok, opt, true, &state.mem) {
                     stack.truncate(stack.len() - op.req.len());
@@ -2217,7 +2274,7 @@ fn run_with(ops: &[Op], mut beam: Vec<State>, need: &mut Vec<u32>, p: u32, opt: 
                     let base = MemoryMap::slot(opt.kept_from, first);
                     let Some((cost, mut bytes)) = MemoryMap::restack(base, &state.stack, &target, &imms, &places) else { continue };
                     let mut from = state.clone();
-                    from.top = from.top.max((first + state.stack.len()) as u16);
+                    from.top = from.top.max(u16::try_from(first + state.stack.len()).map_err(|_| "restack exceeds spill slot limit")?);
                     stack.extend(op.result);
                     stack.extend(&op.more);
                     bytes.extend_from_slice(&op.tail);
@@ -2234,7 +2291,7 @@ fn run_with(ops: &[Op], mut beam: Vec<State>, need: &mut Vec<u32>, p: u32, opt: 
                 Some(depths) => format!("what it reads lies up to {} deep among the {} values on the stack", depths.iter().max().unwrap_or(&0), stack.len()),
             };
             let missing: Vec<_> = op.values().filter(|v| !stack.contains(v) && !beam[0].mem.iter().any(|x| x.0 == *v)).collect();
-            return Err(format!("operation {i}: no stack arrangement within reach: {reads} (arity {}, tidy {tidy}, slots {}, missing {missing:?})", op.req.len(), opt.places));
+            return Err(LayoutError::StackDepth(format!("operation {i}: no stack arrangement within reach: {reads} (arity {}, tidy {tidy}, slots {}, missing {missing:?})", op.req.len(), opt.places)));
         }
         for v in op.values() {
             need[v as usize] -= 1;
@@ -2279,9 +2336,8 @@ fn pack_low(w: u8) -> [u8; 38] {
     ]
 }
 
-// The invalid opcode marks an unresolved call. link_rom replaces it
-// with JUMP after the final placement of nested arms and the routine.
-const CALL_COPY: [u8; 8] = [0x61,0,0,0x61,0,0,0xfe,0x5b];
+// The relocation records both PUSH2 sites, including the continuation.
+const CALL_COPY: [u8; 8] = [0x61,0,0,0x61,0,0,0x56,0x5b];
 
 // bytes :: source :: destination. Skip an empty range, otherwise set
 // up source :: displacement :: limit for WordCopy.back. Leave destination.
@@ -2292,17 +2348,17 @@ const COPY_WORDS: [u8; 41] = [
     0x01, 0x80, 0x83, 0x14, 0x15, 0x61, 0, 0, 0x57, 0x50, 0x50, 0x50, 0x5b,
 ];
 
-fn finish(state: &State, outputs: usize, table: &[u8], patch: Option<usize>, memory_words: u64) -> Emitted {
+fn finish(state: &State, outputs: usize, table: &[u8], patch: Option<usize>, memory_words: u64) -> Result<Emitted, String> {
     let mut code = state.bytes();
     code.extend(push_bytes(U256::from(MemoryMap::words(outputs))));
     code.extend([0x5f, 0xf3]);
     if let Some(at) = patch {
-        let offset = code.len();
-        code[at] = (offset >> 8) as u8;
-        code[at + 1] = offset as u8;
+        let offset = u16::try_from(code.len()).map_err(|_| "table offset exceeds PUSH2")?;
+        code.get_mut(at..at+2).ok_or("invalid table patch")?.copy_from_slice(&offset.to_be_bytes());
     }
+    structured::depth::straight(&code, 0)?;
     code.extend_from_slice(table);
-    Emitted { code, gas: state.cost as u64 + 5 + memory_gas(memory_words.max(outputs as u64)) }
+    Ok(Emitted { code, gas: state.cost as u64 + 5 + memory_gas(memory_words.max(outputs as u64)) })
 }
 
 /// A straight-line kernel as a stack fragment, the body of a Yul `verbatim`:
@@ -2310,6 +2366,7 @@ fn finish(state: &State, outputs: usize, table: &[u8], patch: Option<usize>, mem
 /// first on top, and the outputs replace them with the last output on top.
 /// Nothing below the inputs and no memory is touched.
 pub fn emit_fragment(low: &Lowered, inputs: &[u32], opt: &Options) -> Result<Emitted, String> {
+    crate::verify_ir::lowered(low)?;
     let opt = &Options { places: 0, ..*opt };
     let mut b = Builder::new(low, opt);
     let mut stack = Vec::new();
@@ -2320,7 +2377,7 @@ pub fn emit_fragment(low: &Lowered, inputs: &[u32], opt: &Options) -> Result<Emi
     }
     let mut ops = b.pins(0..0);
     for id in 0..low.ops.len() {
-        b.node(id, &mut ops);
+        b.node(id, &mut ops)?;
     }
     // Each output is read once more than the operations do: by whoever follows the fragment.
     let mut need = count_reads(&[&ops], b.values());
@@ -2335,6 +2392,7 @@ pub fn emit_fragment(low: &Lowered, inputs: &[u32], opt: &Options) -> Result<Emi
         .ok_or("no way to leave exactly the outputs on the stack")?;
     let mut code = state.bytes();
     code.extend(bytes);
+    structured::depth::straight(&code, inputs.len())?;
     Ok(Emitted { code, gas: (state.cost + cost) as u64 })
 }
 
@@ -2343,7 +2401,7 @@ pub fn emit_fragment(low: &Lowered, inputs: &[u32], opt: &Options) -> Result<Emi
 /// constants. A short one can dispense with the table and the back edge.
 pub fn compete(mut best: Emitted, low: &Lowered, looped: Option<&Period>, opt: &Options) -> Emitted {
     if let Some(lp) = looped {
-        if !(2..=4).contains(&lp.reps) || lp.len * lp.reps > 96 { return best; }
+        if !(2..=4).contains(&lp.reps) || lp.len.saturating_mul(lp.reps) > 96 { return best; }
     } else if low.ops.len() < 12 {
         return best;
     }
@@ -2364,6 +2422,7 @@ pub fn compete(mut best: Emitted, low: &Lowered, looped: Option<&Period>, opt: &
 
 pub fn emit(low: &Lowered, looped: Option<&Period>, opt: &Options) -> Result<Emitted, String> {
     // This emitter's memory is its own: no value is sent there as it goes.
+    crate::verify_ir::lowered(low)?;
     let opt = &Options { places: 0, ..*opt };
     let mut b = Builder::new(low, opt);
     let n = low.ops.len();
@@ -2378,13 +2437,13 @@ pub fn emit(low: &Lowered, looped: Option<&Period>, opt: &Options) -> Result<Emi
             let mut ops = b.stores();
             ops.extend(b.pins(0..0));
             for id in 0..n {
-                b.node(id, &mut ops);
+                b.node(id, &mut ops)?;
             }
             b.outputs(&mut ops);
             let mut need = count_reads(&[&ops], b.values());
             let beam = run(&ops, vec![State { stack: vec![], cost: 0, code: None, mem: vec![], top: 0 }], &mut need, b.p, opt)?;
-            let winner = beam.iter().min_by_key(|s| s.cost).expect("beam is never empty here");
-            Ok(finish(winner, low.outputs.len(), &[], None, (low.outputs.len() + b.stored.len()) as u64))
+            let winner = beam.iter().min_by_key(|s| s.cost).ok_or("empty schedule")?;
+            finish(winner, low.outputs.len(), &[], None, (low.outputs.len() + b.stored.len()) as u64)
         };
         // Memory only where the stack cannot hold them all: a constant there
         // costs twice a copy from the stack at each read. Then the cheapest
@@ -2395,7 +2454,13 @@ pub fn emit(low: &Lowered, looped: Option<&Period>, opt: &Options) -> Result<Emi
         });
     };
 
-    let (start, end) = (lp.start, lp.start + lp.len * lp.reps);
+    let start = lp.start;
+    let end = lp.len.checked_mul(lp.reps).and_then(|n| start.checked_add(n))
+        .filter(|&end| end <= low.ops.len() && lp.len != 0 && lp.reps != 0)
+        .ok_or("invalid loop extent")?;
+    if lp.carried.iter().any(|&(id, off)| id as usize >= start || off >= lp.len) {
+        return Err("invalid loop carry".into());
+    }
     let last = end - lp.len;
     let carried_out = |off: usize| (start + off) as u32;
     if low.outputs.iter().any(|&o| (start..end).contains(&(o as usize)) && !lp.carried.iter().any(|&(_, off)| o as usize == last + off)) {
@@ -2410,7 +2475,7 @@ pub fn emit(low: &Lowered, looped: Option<&Period>, opt: &Options) -> Result<Emi
     let mut table = Vec::new();
     for k in 0..lp.reps {
         for &j in &columns {
-            let LOp::Const(c) = low.ops[start + k * lp.len + j] else { unreachable!() };
+            let LOp::Const(c) = low.ops[start + k * lp.len + j] else { return Err("invalid loop constant column".into()) };
             table.extend_from_slice(&c.to_be_bytes::<32>());
         }
     }
@@ -2422,7 +2487,7 @@ pub fn emit(low: &Lowered, looped: Option<&Period>, opt: &Options) -> Result<Emi
     b.forgetful = true;
     let mut prefix = b.pins(start..end);
     for id in 0..start {
-        b.node(id, &mut prefix);
+        b.node(id, &mut prefix)?;
     }
     for id in start..start + lp.len {
         if let LOp::Add(x, y) | LOp::AddMod(x, y) | LOp::MulMod(x, y) | LOp::Mul(x, y) = low.ops[id] {
@@ -2432,12 +2497,12 @@ pub fn emit(low: &Lowered, looped: Option<&Period>, opt: &Options) -> Result<Emi
     }
     let mut body = Vec::new();
     for id in start..start + lp.len {
-        b.node(id, &mut body);
+        b.node(id, &mut body)?;
     }
     body.push(Op { req: vec![b.ptr, IMM], imms: vec![U256::from(step)], commutes: true, result: Some(b.ptr_next), tail: vec![0x01], gas: 3, wit: None, places: vec![], more: vec![], traits: None, call: None });
     let mut suffix = Vec::new();
     for id in end..n {
-        b.node(id, &mut suffix);
+        b.node(id, &mut suffix)?;
     }
     b.outputs(&mut suffix);
 
@@ -2525,7 +2590,7 @@ pub fn emit(low: &Lowered, looped: Option<&Period>, opt: &Options) -> Result<Emi
     let mut setup_gas = 0u32;
     let mut patch = None;
     if !columns.is_empty() {
-        code.extend(push2(table.len()));
+        code.extend(push2(table.len())?);
         code.push(0x61);
         patch = Some(code.len());
         code.extend([0, 0]);
@@ -2538,14 +2603,14 @@ pub fn emit(low: &Lowered, looped: Option<&Period>, opt: &Options) -> Result<Emi
     let head = code.len();
     code.push(0x5b);
     code.extend(body_bytes);
-    let depth = target.iter().rev().position(|&v| v == b.ptr_next).expect("pointer is in the layout") + 1;
+    let depth = target.iter().rev().position(|&v| v == b.ptr_next).ok_or("missing loop pointer")? + 1;
     if depth > 15 {
         return Err("loop pointer out of reach".into());
     }
-    code.extend(push2(limit));
+    code.extend(push2(limit)?);
     code.push(0x80 + depth as u8);
     code.push(0x10);
-    code.extend(push2(head));
+    code.extend(push2(head)?);
     code.push(0x57);
 
     // After the last iteration the carried slots hold the last segment's values.
@@ -2560,8 +2625,8 @@ pub fn emit(low: &Lowered, looped: Option<&Period>, opt: &Options) -> Result<Emi
     let state = State { stack, cost, code: Some(Rc::new(Chunk { prev: None, bytes: code, wit: None, call: None })), mem: vec![], top: 0 };
     let mut need = count_reads(&[&suffix], b.values());
     let beam = run(&suffix, vec![state], &mut need, b.p, opt)?;
-    let winner = beam.iter().min_by_key(|s| s.cost).expect("beam is never empty here");
-    Ok(finish(winner, low.outputs.len(), &table, patch, ((dest + table.len()) / 32) as u64))
+    let winner = beam.iter().min_by_key(|s| s.cost).ok_or("empty schedule")?;
+    finish(winner, low.outputs.len(), &table, patch, ((dest + table.len()) / 32) as u64)
 }
 
 #[cfg(test)]
@@ -2638,7 +2703,7 @@ mod tests {
             assert_eq!(cost, 6);
         }
         let mut op = reads((0..6).collect(), vec![]);
-        op.call = Some(0);
+        op.call = Some(TailSite::Call(0));
         let plans = arrangements_new(&op.req, &op, &[1; 6], &[true; 6], &Options::default(), false, &[]);
         assert_eq!(plans, vec![(op.req, 0, vec![])]);
     }

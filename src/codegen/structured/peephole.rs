@@ -10,8 +10,8 @@ pub(super) fn stage_calls(ops: &[Op], counts: &mut Vec<u32>) -> Option<Vec<Op>> 
     let original = counts.len();
     // Only the interior of a series. The first and last calls often
     // share setup and cleanup with the enclosing segment.
-    let last = ops.iter().rposition(|op| op.call.is_some())?;
-    for (i, call) in ops.iter().enumerate().filter(|(_, op)| op.call.is_some()) {
+    let last = ops.iter().rposition(|op| op.is_call())?;
+    for (i, call) in ops.iter().enumerate().filter(|(_, op)| op.is_call()) {
         let mut next = call.clone();
         let chunk = &ops[start..i];
         let mut rotate = 0;
@@ -108,7 +108,7 @@ pub(super) fn stride_layout(low: &Lowered, sw: &Switch, arms: &[Vec<u8>], extrac
 /// Merge straight switch arms when each smaller arm is an instruction-aligned
 /// suffix of the next. Keep a separate path witness for each table entry.
 /// No branches, position reads, or relocations may move with a suffix.
-pub(super) fn cascade_arms(code: &[u8], targets: &[usize], fixups: &[(usize, usize)], join: usize, plan: &mut [String]) -> Option<Vec<Vec<u8>>> {
+pub(super) fn cascade_arms(code: &[u8], targets: &[usize], fixups: &[(usize, usize)], join: usize, plan: &mut [PlanLine]) -> Option<Vec<Vec<u8>>> {
     let depth = targets.len().checked_sub(1)?;
     if fixups.len() != depth || plan.len() != targets.len() * 2 {
         return None;
@@ -134,12 +134,12 @@ pub(super) fn cascade_arms(code: &[u8], targets: &[usize], fixups: &[(usize, usi
                 _ => return None,
             };
         }
-        if pc != prefix.len() || plan[2 * j] != format!("CASE {j}") {
+        if pc != prefix.len() || plan[2 * j] != PlanLine::Case(j) {
             return None;
         }
-        let (count, wit) = plan[2 * j + 1].strip_prefix("SEG ")?.split_once(" : ")?;
-        let steps = count.parse::<usize>().ok()?.checked_sub(if j < depth { 2 } else { 0 })? + j;
-        updated.push(format!("SEG {steps} : {wit}"));
+        let PlanLine::Seg { steps, witness } = &plan[2*j + 1] else { return None };
+        let steps = steps.checked_sub(if j < depth { 2 } else { 0 })?.checked_add(j)?;
+        updated.push(PlanLine::Seg { steps, witness: witness.clone() });
         arms.push(prefix.to_vec());
         previous = body;
     }

@@ -1,22 +1,23 @@
 use super::*;
 
-pub(super) fn emit_arrays(low: &Lowered, places: &Places, opt: &Options, base: usize) -> Result<Structured, String> {
-    // Where its own memory ends is asked of a build with one layout of
-    // each loop: a layout moves the stack and no word of memory. Where
-    // the build with every layout does end elsewhere, it is asked again
-    // of that one.
-    let ends = |built: &Structured| MemoryMap::array_base(built, opt);
-    let whole = |from: usize| emit_whole(low, places, &Options { array_base: from, ..*opt }, base);
-    let mut from = ends(&emit_whole(low, places, &Options { array_base: 1 << 15, shapes: false, hot_frames: [None; 16], ..*opt }, base)?);
-    let mut built = whole(from)?;
-    if (opt.shapes && ends(&built) != from) || (opt.hot_frames[0].is_some() && ends(&built) > from) {
-        from = ends(&whole(1 << 15)?);
-        built = whole(from)?;
-    }
-    MemoryMap::check_array(&built, opt, from)?;
+pub(super) fn emit_arrays(low: &Lowered, places: &Places, opt: &Options, base: usize) -> Result<Structured, LayoutError> {
+    // A new base may change PUSH widths, the winning schedule and thus
+    // scratch demand. Only advance, including when shapes are disabled.
+    let probe = emit_whole(low, places, &Options { array_base: 1 << 15, shapes: false, hot_frames: [None; 16], ..*opt }, base)?;
+    let mut from = MemoryMap::array_base(&probe, opt);
+    let mut attempts = 0;
+    let mut built = loop {
+        attempts += 1;
+        let built = emit_whole(low, places, &Options { array_base: from, ..*opt }, base)?;
+        match MemoryMap::check_array(&built, opt, from) {
+            Ok(()) => break built,
+            Err(LayoutError::ScratchOverlap { needed }) if needed > from && attempts < 4 => from = needed,
+            Err(e) => return Err(e),
+        }
+    };
     built.grows = true;
     // Where the first array lies: the checker lays its regions from there.
-    built.plan.insert(0, format!("REGIONS {from}"));
+    built.plan.lines_mut().insert(0, PlanLine::Raw(format!("REGIONS {from}")));
     // Its plan is followed against the copy with its arrays, whose bodies
     // keep the numbers the source gave them: the plan names them so.
     fn walk(low: &Lowered, places: &Places, source: &mut HashMap<usize, usize>) {
@@ -28,14 +29,11 @@ pub(super) fn emit_arrays(low: &Lowered, places: &Places, opt: &Options, base: u
     let mut source = HashMap::new();
     walk(low, places, &mut source);
     if built.objects {
-        for (_, id) in &mut built.calls { *id = source[id]; }
+        for (_, id) in &mut built.calls { *id = *source.get(id).ok_or("missing source call")?; }
     }
-    for line in built.plan.iter_mut() {
-        let mut parts = line.splitn(3, ' ');
-        if let (Some(head @ ("LOOP" | "CALL" | "FN" | "SEED")), Some(number), Some(rest)) = (parts.next(), parts.next(), parts.next()) {
-            if let Some(to) = number.parse::<usize>().ok().and_then(|number| source.get(&number)) {
-                *line = format!("{head} {to} {rest}");
-            }
+    for line in built.plan.lines_mut() {
+        if let PlanLine::Numbered { id, .. } = line {
+            *id = *source.get(id).ok_or("missing source frame")?;
         }
     }
     Ok(built)
@@ -54,7 +52,7 @@ pub(super) fn focus_loops(body: &Lowered, slots: &mut [usize; 3]) {
     }
 }
 
-pub(super) fn emit_whole(low: &Lowered, places: &Places, opt: &Options, base: usize) -> Result<Structured, String> {
+pub(super) fn emit_whole(low: &Lowered, places: &Places, opt: &Options, base: usize) -> Result<Structured, LayoutError> {
     let mut found = BTreeMap::new();
     gather(low, places, &mut found);
     let mut functions: BTreeMap<usize, Function> = BTreeMap::new();
@@ -108,7 +106,7 @@ pub(super) fn emit_whole(low: &Lowered, places: &Places, opt: &Options, base: us
             && body.loops.is_empty() && lens.is_empty() && !apart_hashes(body, &[], true).is_empty();
         let start = if local_feed { 0 } else { memory };
         let layout = |search: &Options| emit_unit(body, inside, search, 0, Some((args, &lens)), &functions, start);
-        let mut built = layout(&helper).map_err(|why| format!("function {number}: {why}"))?;
+        let mut built = layout(&helper).map_err(|why| why.context(format!("function {number}")))?;
         if (hot_leaf || opt.hot) && body.loops.is_empty() && body.ops.len() <= 96 {
             for pressure in [true, false] {
                 for strict in [false, true] {
@@ -193,13 +191,24 @@ pub(super) fn emit_whole(low: &Lowered, places: &Places, opt: &Options, base: us
             }
         }
     }
+    let mut peaks = HashMap::new();
+    for (&number, f) in &functions {
+        let inputs = f.args + 1 + usize::from(!f.into.is_empty());
+        let mut summary = depth::frame(&f.built, 0, inputs, f.results, &peaks)
+            .map_err(|why| LayoutError::StackDepth(format!("function {number}: {why}")))?;
+        if opt.project && f.into.is_empty() {
+            summary.include_stub(opt.array_base != 0);
+        }
+        peaks.insert(number, summary);
+    }
+    depth::frame(&main, base, 0, 0, &peaks).map_err(LayoutError::StackDepth)?;
     main.notes.extend(notes);
     // Decide while every FN is still an independent PC-zero unit. Even
     // the last frame of a large project has only local PUSH2 operands.
     let size = main.code.len() + functions.values().map(|f| f.built.code.len()).sum::<usize>();
     let data = main.data.len() + functions.values().map(|f| f.built.data.len()).sum::<usize>();
     main.objects = opt.project && (opt.objects || size > crate::pack::CODE_LIMIT || size + data > 65536);
-    if !main.objects && base + size > 65536 { return Err("layout beyond PUSH2".into()); }
+    if !main.objects && base.saturating_add(size).saturating_add(data) > 65536 { return Err("layout beyond PUSH2".into()); }
     let mut entries: HashMap<usize, usize> = HashMap::new();
     for (&number, function) in &functions {
         main.caller_end = main.caller_end.max(function.built.caller_end);
@@ -214,13 +223,14 @@ pub(super) fn emit_whole(low: &Lowered, places: &Places, opt: &Options, base: us
             let reach = function.into.iter().map(|&len| len as usize).sum::<usize>() - *function.into.last().expect("a result") as usize + 32;
             format!(" {} {ADDRESS_BELOW} {reach}", function.built.memory_end)
         };
-        main.plan.push(format!("FN {number} {} {} {}{at}", base + start, function.args, function.results));
-        main.plan.extend(function.built.plan.iter().cloned());
+        main.plan.lines_mut().push(PlanLine::Numbered { head: "FN", id: number, rest: format!("{} {} {}{at}", base + start, function.args, function.results) });
+        main.plan.lines_mut().extend(function.built.plan.lines().iter().cloned());
+        main.relocs.extend(function.built.relocs.iter().map(|r| RelocSite { frame: start, ..r.moved(start) }));
         main.code.extend(&function.built.code);
         for &at in function.built.jumps.iter().filter(|_| !main.objects) {
             let target = ((main.code[start + at] as usize) << 8 | main.code[start + at + 1] as usize) + base + start;
-            main.code[start + at] = (target >> 8) as u8;
-            main.code[start + at + 1] = target as u8;
+            let target = u16::try_from(target).map_err(|_| "frame jump exceeds PUSH2")?;
+            main.code[start+at..start+at+2].copy_from_slice(&target.to_be_bytes());
         }
         // Retain relocation sites when the finished layout is partitioned.
         main.jumps.extend(function.built.jumps.iter().map(|at| start + at));
@@ -232,9 +242,9 @@ pub(super) fn emit_whole(low: &Lowered, places: &Places, opt: &Options, base: us
     }
     if main.objects { return Ok(main); }
     for &(at, number) in &main.calls {
-        let entry = entries[&number];
-        main.code[at] = (entry >> 8) as u8;
-        main.code[at + 1] = entry as u8;
+        let entry = *entries.get(&number).ok_or("missing function entry")?;
+        let entry = u16::try_from(entry).map_err(|_| "call exceeds PUSH2")?;
+        main.code.get_mut(at..at+2).ok_or("invalid call relocation")?.copy_from_slice(&entry.to_be_bytes());
     }
     Ok(main)
 }
@@ -266,7 +276,7 @@ fn part_lengths(low: &Lowered, l: u32) -> Option<Vec<u8>> {
 /// ends by jumping there with its results in their place: on the stack,
 /// or, where the lengths of the parts they are in a hash are given, in
 /// memory at an address it finds under its arguments.
-fn emit_unit(low: &Lowered, places: &Places, opt: &Options, base: usize, function: Option<(usize, &[u8])>, functions: &BTreeMap<usize, Function>, memory: usize) -> Result<Structured, String> {
+fn emit_unit(low: &Lowered, places: &Places, opt: &Options, base: usize, function: Option<(usize, &[u8])>, functions: &BTreeMap<usize, Function>, memory: usize) -> Result<Structured, LayoutError> {
     let mut best = emit_unit_as(low, places, opt, base, function, functions, memory)?;
     if function.is_some() { return Ok(best); }
 
@@ -303,8 +313,8 @@ fn emit_unit(low: &Lowered, places: &Places, opt: &Options, base: usize, functio
             else { new.turns == best.turns };
         if safe && new.improves(&best) {
             // Empty arms and peeled tests often have no witnesses.
-            for line in &mut new.plan {
-                line.truncate(line.trim_end().len());
+            for line in new.plan.lines_mut() {
+                line.trim_end();
             }
             new.notes = best.notes;
             best = new;
@@ -313,7 +323,7 @@ fn emit_unit(low: &Lowered, places: &Places, opt: &Options, base: usize, functio
     Ok(best)
 }
 
-fn emit_unit_as(low: &Lowered, places: &Places, opt: &Options, base: usize, function: Option<(usize, &[u8])>, functions: &BTreeMap<usize, Function>, memory: usize) -> Result<Structured, String> {
+fn emit_unit_as(low: &Lowered, places: &Places, opt: &Options, base: usize, function: Option<(usize, &[u8])>, functions: &BTreeMap<usize, Function>, memory: usize) -> Result<Structured, LayoutError> {
     let price = |built: &Structured| if opt.objects { u128::from(built.gas) }
         else { built.gas as u128 * opt.runs as u128 + 200 * built.code.len() as u128 };
     if opt.pressure {
@@ -411,7 +421,13 @@ fn emit_unit_as(low: &Lowered, places: &Places, opt: &Options, base: usize, func
     // costs more than in what was kept without it.
     let mut one: Option<Structured> = None;
     for ahead in [false, true] {
-        let Ok(mut built) = emit_shaped(low, places, opt, base, function, functions, memory, Variant { ahead, together: true, ..Variant::default() }) else { continue };
+        let mut built = match emit_shaped(low, places, opt, base, function, functions, memory, Variant { ahead, together: true, ..Variant::default() }) {
+            Ok(built) => built,
+            Err(why) => {
+                if best.is_err() && matches!(why, LayoutError::StackDepth(_) | LayoutError::JoinDivergence(_)) { best = Err(why); }
+                continue;
+            }
+        };
         let better = match &best {
             Ok(kept) => price(&built) < price(kept) && no_way_dearer(&built, kept),
             Err(_) => true,

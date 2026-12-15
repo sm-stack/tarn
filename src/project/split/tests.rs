@@ -15,7 +15,7 @@ fn array_stub_round_trips_payload() {
         push(&mut code, ret + 4);
         code.extend([0x56, 0x5b, 0x36, 0x5f, 0xf3]);
         assert_eq!(code.len(), ret + 4);
-        array_stub(&mut code, 1, PROXY.as_slice());
+        array_stub(&mut code, 1, PROXY.as_slice()).unwrap();
         let mut world = evmrun::World::new(&code);
         // Echo the payload following the two header words.
         world.deploy(PROXY, &evmrun::from_hex("6020356020028060405f375ff3"));
@@ -717,4 +717,26 @@ fn scalar_frame_headers_preserve_hash_landing_and_caller_bound() {
     assert!(stub(&mut vec![], frame, PROXY.as_slice()).is_err());
     fs::write(path.with_extension("plan"), "FN 0 4 1 0 64 65536\n").unwrap();
     assert!(read().is_err());
+}
+
+#[test]
+fn invalid_stub_offsets_and_widths_are_rejected() {
+    let addr = PROXY.as_slice();
+    let mut code = vec![0; 65535];
+    assert!(array_stub(&mut code, 0, addr).is_err());
+    assert!(array_stub(&mut vec![], 65536, addr).is_err());
+    assert!(array_stub(&mut vec![], 0, &addr[..19]).is_err());
+    assert!(!patch(&mut code, usize::MAX, 1));
+    assert!(!patch(&mut code, 0, 65536));
+    for frame in [
+        Frame { id: 65536, ..Default::default() },
+        Frame { lo: Some(65536), inputs: 1, ..Default::default() },
+        Frame { lo: Some(32), inputs: 17, ..Default::default() },
+        Frame { inputs: 1022, ..Default::default() },
+        Frame { inputs: usize::MAX, ..Default::default() },
+        Frame { outputs: usize::MAX, ..Default::default() },
+        Frame { slice_words: usize::MAX, ..Default::default() },
+    ] {
+        assert!(stub(&mut vec![], &frame, addr).is_err());
+    }
 }

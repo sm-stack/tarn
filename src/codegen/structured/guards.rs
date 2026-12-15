@@ -2,7 +2,7 @@ use super::*;
 
 impl<'a> Emitter<'a> {
     /// Reads of each value by `region` and the arms inside it.
-    pub(super) fn reads(&self, region: usize, into: &mut Vec<u32>) {
+    pub(super) fn reads(&self, region: usize, into: &mut Vec<u32>) -> Result<(), LayoutError> {
         // Each requirement tested here reads its value.
         for ask in self.asks.get(&region).into_iter().flatten().filter(|ask| matches!(ask.2, Ask::Here(_))) {
             into[ask.1 as usize] += 1;
@@ -25,15 +25,15 @@ impl<'a> Emitter<'a> {
             }
             // A branch, at the first of its choices.
             if let (LOp::Ite(c, ..), Some(&(taken, other))) = (self.low.ops[id], self.arms.get(&id)) {
-                self.reads(taken, into);
-                self.reads(other, into);
+                self.reads(taken, into)?;
+                self.reads(other, into)?;
                 // A chain's first branch reads the node, and the others nothing.
                 match self.switches.get(&id) {
                     Some(switch) => into[switch.sel as usize] += 1,
                     None if self.chained.contains(&id) => {}
                     None => into[c as usize] += 1,
                 }
-                for (choice, x, y) in self.chosen(id) {
+                for (choice, x, y) in self.chosen(id)? {
                     for op in self.arm_end(choice, x).iter().chain(&self.arm_end(choice, y)) {
                         for v in op.values() {
                             into[v as usize] += 1;
@@ -42,6 +42,7 @@ impl<'a> Emitter<'a> {
                 }
             }
         }
+        Ok(())
     }
 
     /// Bring the condition of a branch to the top and take it off.
@@ -95,12 +96,12 @@ impl<'a> Emitter<'a> {
 
     /// The choices of the branch `id` leads that its join gives a value,
     /// each with the value of its side taken and of its other side.
-    pub(super) fn chosen(&self, id: usize) -> Vec<(usize, u32, u32)> {
-        let sides = |choice: usize| match self.low.ops[choice] {
-            LOp::Ite(_, x, y) => (choice, x, y),
-            _ => panic!("operation {choice} is no branch"),
+    pub(super) fn chosen(&self, id: usize) -> Result<Vec<(usize, u32, u32)>, LayoutError> {
+        let sides = |choice: usize| match self.low.ops.get(choice) {
+            Some(&LOp::Ite(_, x, y)) => Ok((choice, x, y)),
+            _ => Err(format!("operation {choice} is no branch").into()),
         };
-        self.members[&id].iter().filter(|choice| !self.loose.contains(choice)).map(|&choice| sides(choice)).collect()
+        self.members.get(&id).ok_or("missing branch group")?.iter().filter(|choice| !self.loose.contains(choice)).map(|&choice| sides(choice)).collect()
     }
 
     /// Jump on failure. Two combined checks still have separate failure
@@ -119,7 +120,7 @@ impl<'a> Emitter<'a> {
             self.steps = 0; // BOTH checks OR, PUSH and JUMPI together.
         } else {
             self.cut(&format!("REQUIRE {id}"));
-            self.plan.push("REVERT 3".into());
+            self.plan.push(PlanLine::Raw("REVERT 3".into()));
         }
         at.cost += 13;
         self.marks.push((self.code.len(), Mark::Fail(at.cost as i64)));
@@ -155,7 +156,7 @@ impl<'a> Emitter<'a> {
     /// Test the requirements of `region` that are due: each in its turn,
     /// once its value is there. `upto` is the place in the order of the
     /// operation just done, or none at the region's start.
-    pub(super) fn due(&mut self, region: usize, upto: Option<usize>, pending: &mut Vec<Op>, mut at: At, need: &mut Vec<u32>) -> Result<At, String> {
+    pub(super) fn due(&mut self, region: usize, upto: Option<usize>, pending: &mut Vec<Op>, mut at: At, need: &mut Vec<u32>) -> Result<At, LayoutError> {
         loop {
             let done = self.asked.get(&region).copied().unwrap_or(0);
             let Some(&(asked, value, Ask::Here(after))) = self.asks.get(&region).and_then(|asks| asks.get(done)) else { break };
@@ -188,7 +189,7 @@ impl<'a> Emitter<'a> {
     /// Test requirement `asked` on `value`, its node or what its node is
     /// on this side of a branch: jump over a REVERT with its data where it
     /// holds.
-    pub(super) fn require(&mut self, asked: usize, value: u32, pending: &mut Vec<Op>, at: At, need: &mut Vec<u32>, spine: bool) -> Result<At, String> {
+    pub(super) fn require(&mut self, asked: usize, value: u32, pending: &mut Vec<Op>, at: At, need: &mut Vec<u32>, spine: bool) -> Result<At, LayoutError> {
         let (id, data) = self.required[asked].clone();
         let data = &data[..];
         if self.compact && spine && data.is_empty() && id == value as usize && need[id] == 1 {
@@ -215,21 +216,56 @@ impl<'a> Emitter<'a> {
         let before = self.code.len();
         let args = &self.low.requires[asked].2;
         if !args.is_empty() {
+            if data.len() != 4 { return Err("custom error needs a four-byte selector".into()); }
+            // The failure edge owns its stack. Stage the whole payload before
+            // writing slot zero or any ABI word that might alias a live spill.
+            let stage = args.iter().any(|&v| !self.number(v) && !at.stack.iter().rev().take(16).any(|&x| x == v));
+            if stage {
+                let mut wanted = Vec::new();
+                let mut imms = Vec::new();
+                let mut places = Vec::new();
+                let mut scratch = MemoryMap::words(args.len() + 1);
+                for &v in args.iter().rev() {
+                    let (literal, address) = match self.low.ops[v as usize] {
+                        LOp::Num(x) | LOp::Const(x) => (x, None),
+                        _ if at.stack.contains(&v) => { wanted.push(v); continue; }
+                        _ => {
+                            let addr = self.parked.get(&v).copied().or_else(|| self.mem.iter()
+                                .find(|&&(id, _)| id == v).map(|&(_, slot)| MemoryMap::slot(self.opt.kept_from, slot as usize)))
+                                .ok_or_else(|| LayoutError::StackDepth(format!("missing revert operand {v}")))?;
+                            scratch = scratch.max(MemoryMap::slot(addr, 1));
+                            (U256::ZERO, Some(addr))
+                        }
+                    };
+                    wanted.push(IMM | imms.len() as u32);
+                    imms.push(literal);
+                    places.push(address);
+                }
+                let (_, bytes) = MemoryMap::restack(scratch, &at.stack, &wanted, &imms, &places)
+                    .ok_or_else(|| LayoutError::StackDepth("cannot stage revert payload".into()))?;
+                self.code.extend(bytes);
+            }
             self.code.extend(push_bytes(U256::from_be_slice(data)));
             self.code.extend([0x5f, 0x52]);
             for (i, &arg) in args.iter().enumerate() {
-                match self.low.ops[arg as usize] {
-                    LOp::Num(x) | LOp::Const(x) => self.code.extend(push_bytes(x)),
-                    _ => {
-                        let depth = at.stack.iter().rev().position(|&x| x == arg)
-                            .filter(|&d| d < 16).ok_or("revert operand beyond DUP16")?;
-                        self.code.push(0x80 + depth as u8);
-                        need[arg as usize] -= 1;
+                if !stage {
+                    match self.low.ops[arg as usize] {
+                        LOp::Num(x) | LOp::Const(x) => self.code.extend(push_bytes(x)),
+                        _ => {
+                            let depth = at.stack.iter().rev().take(16).position(|&x| x == arg)
+                                .ok_or_else(|| LayoutError::StackDepth("missing revert operand".into()))?;
+                            self.code.push(0x80 + depth as u8);
+                        }
                     }
+                }
+                if !self.number(arg) {
+                    let reads = &mut need[arg as usize];
+                    *reads = reads.checked_sub(1).ok_or("untracked revert operand")?;
                 }
                 self.code.extend(push_bytes(U256::from(32 * (i + 1))));
                 self.code.push(0x52);
             }
+            self.mem.retain(|&(v, _)| need[v as usize] != 0);
             self.code.extend(push_bytes(U256::from(4 + 32 * args.len())));
             self.code.extend([0x60, 28]);
         } else {
@@ -248,7 +284,7 @@ impl<'a> Emitter<'a> {
             self.code.extend(push_bytes(U256::from(data.len())));
             self.code.push(0x5f);
         }
-        self.plan.push(format!("REVERT {}", instructions(&self.code[before..])));
+        self.plan.push(PlanLine::Raw(format!("REVERT {}", instructions(&self.code[before..]))));
         self.code.push(0xfd);
         self.marks.push((jumpi, Mark::Revert(at.cost as i64 + 13, revert_gas(&self.code[before..]))));
         self.trace.last_mut().expect("a list of steps").push(Step::Revert { asked, upto: at.cost + 13, tail: revert_gas(&self.code[before..]) });

@@ -108,6 +108,7 @@ impl Shared {
     /// can be arrays, so keep them separate from the scalar return values.
     #[allow(clippy::too_many_arguments)]
     pub fn with_required(source: &FGraph, outputs: &[u32], bodies: &[Body], requires: &[Requirement], share: bool, fold: AtOnce, options: arrays::Options, ran: &[(usize, u32, Option<u32>)]) -> Result<Shared, String> {
+        crate::verify_ir::graph(source, outputs, bodies, requires)?;
         let arrays = crate::graph::has_payloads(requires, bodies) || source.needs_regions(bodies);
         // Reject writes before tidy can eliminate an unused version.
         for g in std::iter::once(source).chain(bodies.iter().map(|b| &b.graph)) {
@@ -160,9 +161,10 @@ impl Shared {
             let asked = if body.anext.is_empty() && body.ran.is_empty() { body.requires.len() } else { 0 };
             let (graph, to, went) = copy(&body.graph, &roots, asked, fold != AtOnce::Nowhere, &below);
             let mut went = went.into_iter();
-            let requires = body.requires.iter().map(|(_, data, args)| (went.next().expect("a root"), data.clone(), args.iter().map(|&i| to[i as usize]).collect())).collect();
-            let stop = body.stop.map(|_| went.next().expect("a root"));
-            let next = body.next.iter().map(|_| went.next().expect("a root")).collect();
+            let mut root = || went.next().ok_or("missing body root");
+            let requires = body.requires.iter().map(|(_, data, args)| Ok((root()?, data.clone(), args.iter().map(|&i| to[i as usize]).collect()))).collect::<Result<_, String>>()?;
+            let stop = body.stop.map(|_| root()).transpose()?;
+            let next = body.next.iter().map(|_| root()).collect::<Result<_, _>>()?;
             let ran: Vec<_> = body.ran.iter().map(|&(i, r)| (i, to[r as usize])).collect();
             if ran.iter().any(|&(_, r)| !matches!(graph.nodes.get(r as usize),
                 Some(FNode::Loop(..) | FNode::WLoop(..) | FNode::ALoop(..)))) {
@@ -187,11 +189,11 @@ impl Shared {
         let requires: Vec<Requirement> = requires.iter().zip(&went).map(|((_, data, args), &r)| (r, data.clone(), args.iter().map(|&i| to[i as usize]).collect())).collect();
         let copy = Shared { outputs: went[requires.len()..requires.len()+outputs.len()].to_vec(), requires, graph, to, hinted: vec![false; copies.len()], bodies: copies, body_to, why: Vec::new(), bounds: Vec::new(), guards: HashMap::new(), low: None };
         if crate::verify_ir::enabled() {
-            crate::verify_ir::graph(&copy.graph, &copy.outputs, &copy.bodies, &copy.requires).expect("invalid IR after sharing");
+            crate::verify_ir::graph(&copy.graph, &copy.outputs, &copy.bodies, &copy.requires)?;
         }
         let flat = copy.flat(options)?;
         if crate::verify_ir::enabled() && flat.low.is_some() {
-            crate::verify_ir::graph(&flat.graph, &flat.outputs, &flat.bodies, &flat.requires).expect("invalid IR after array flattening");
+            crate::verify_ir::graph(&flat.graph, &flat.outputs, &flat.bodies, &flat.requires)?;
         }
         Ok(flat)
     }
@@ -213,7 +215,7 @@ impl Shared {
                 .map(|(a, b)| (&mut a.graph, &b.graph)),
         ) {
             if crate::verify_ir::enabled() {
-                crate::verify_ir::regions(g, lowered).expect("invalid IR after array placement");
+                crate::verify_ir::regions(g, lowered)?;
             }
             for node in &lowered.nodes {
                 if let FNode::JoinLen(_, _, _, r) = *node {
@@ -384,8 +386,8 @@ fn exact_op(op: &LOp) -> Option<(&'static str, Vec<u32>)> {
 }
 
 /// The nodes a source node on exact words takes, in its instruction's order.
-fn exact_args(node: &FNode) -> Vec<u32> {
-    match *node {
+fn exact_args(node: &FNode) -> Result<Vec<u32>, String> {
+    Ok(match *node {
         FNode::IsZero(a) | FNode::Not(a) | FNode::Clz(a) | FNode::Read(a) => vec![a],
         FNode::Size | FNode::Value => vec![],
         FNode::Hash(count, words) => hashed(count, &words).to_vec(),
@@ -409,15 +411,15 @@ fn exact_args(node: &FNode) -> Vec<u32> {
         | FNode::SLt(a, b)
         | FNode::WExp(a, b) => vec![a, b],
         FNode::WAddMod(a, b, m) | FNode::WMulMod(a, b, m) => vec![a, b, m],
-        ref other => panic!("{other:?} is not an instruction on words"),
-    }
+        ref other => return Err(format!("{other:?} is not an instruction on words")),
+    })
 }
 
 /// The nodes of the kernel of words, one for each lowered operation that is
 /// an instruction or a leaf. A loop body, whose state has `size` components,
 /// starts with them as words, then p; a kernel starts with p. Returns the
 /// text and the node of each operation.
-fn nodes(low: &Lowered, size: u32, numbers: &Numbers) -> (String, Vec<u32>) {
+fn nodes(low: &Lowered, size: u32, numbers: &Numbers) -> Result<(String, Vec<u32>), String> {
     let mut graph: String = (0..size).map(|j| format!("WV {j}\n")).collect();
     graph += &format!("U {:x}\n", low.modulus);
     let mut node: Vec<u32> = Vec::with_capacity(low.ops.len());
@@ -488,7 +490,7 @@ fn nodes(low: &Lowered, size: u32, numbers: &Numbers) -> (String, Vec<u32>) {
                 format!("hash {}", parts.join(" "))
             }
             ref other => {
-                let (name, args) = exact_op(other).unwrap_or_else(|| panic!("no word form for {other:?}"));
+                let (name, args) = exact_op(other).ok_or_else(|| format!("no word form for {other:?}"))?;
                 let args: Vec<String> = args.iter().map(|&x| n(x).to_string()).collect();
                 format!("{name} {}", args.join(" "))
             }
@@ -498,7 +500,7 @@ fn nodes(low: &Lowered, size: u32, numbers: &Numbers) -> (String, Vec<u32>) {
         node.push(next);
         next += 1;
     }
-    (graph, node)
+    Ok((graph, node))
 }
 
 fn entries(shared: &Shared, unit: usize, low: &Lowered) -> HashMap<u32, usize> {
@@ -581,31 +583,31 @@ impl Certificate {
         self.lines.len() as u32 - 1
     }
 
-    fn entry(&self, source: u32, op: u32) -> u32 {
+    fn entry(&self, source: u32, op: u32) -> Result<u32, String> {
         if self.absent {
-            return 0;
+            return Ok(0);
         }
-        *self.of.get(&(source, op)).unwrap_or_else(|| panic!("no entry says operation {op} stands for source node {source}"))
+        self.of.get(&(source, op)).copied().ok_or_else(|| format!("no entry says operation {op} stands for source node {source}"))
     }
 }
 
 impl Side<'_> {
     /// The operand the copy folded source node `s` into, and the other: a
     /// sum with zero, or a product with one.
-    fn folded_into(&self, s: u32) -> Option<(u32, u32)> {
+    fn folded_into(&self, s: u32) -> Result<Option<(u32, u32)>, String> {
         let (x, y) = match self.source.nodes[s as usize] {
             FNode::Add(x, y) | FNode::Mul(x, y) => (x, y),
-            _ => return None,
+            _ => return Ok(None),
         };
         let (h, hx, hy) = (self.to[s as usize], self.to[x as usize], self.to[y as usize]);
         let pair = (hx.min(hy), hx.max(hy));
-        match (self.source.nodes[s as usize], self.shared.nodes[h as usize]) {
+        Ok(match (self.source.nodes[s as usize], self.shared.nodes[h as usize]) {
             (_, FNode::Const(_)) => None,
             (FNode::Add(..), FNode::Add(a, b)) | (FNode::Mul(..), FNode::Mul(a, b)) if (a, b) == pair => None,
             _ if h == hy => Some((y, x)),
             _ if h == hx => Some((x, y)),
-            _ => panic!("the shared copy folded source node {s} in a way no entry explains"),
-        }
+            _ => return Err(format!("the shared copy folded source node {s} in a way no entry explains")),
+        })
     }
 
     /// The node source node `s` adds numbers to and takes them from, one
@@ -637,30 +639,32 @@ impl Side<'_> {
     /// Equations of the source that add up to `times` of (node `u` minus the
     /// constant its shared copy is): a constant computed from constants, a
     /// sum of such, or a product with one, down to a factor of zero.
-    fn constant_by(&self, u: u32, times: U256, constant: &[bool], equations: &mut Vec<String>) {
+    fn constant_by(&self, u: u32, times: U256, constant: &[bool], equations: &mut Vec<String>) -> Result<(), String> {
         if constant[u as usize] {
-            return equations.push(format!("{times:x}:c:{u}"));
+            equations.push(format!("{times:x}:c:{u}"));
+            return Ok(());
         }
         match self.source.nodes[u as usize] {
             FNode::Add(x, y) => {
                 equations.push(format!("{times:x}:d:{u}"));
-                self.constant_by(x, times, constant, equations);
-                self.constant_by(y, times, constant, equations);
+                self.constant_by(x, times, constant, equations)?;
+                self.constant_by(y, times, constant, equations)?;
             }
             FNode::Mul(x, y) => {
                 let (factor, other) = match (constant[x as usize], constant[y as usize]) {
                     (true, _) => (x, y),
                     (false, true) => (y, x),
-                    _ => panic!("source node {u} is a constant product of two the source does not compute from constants"),
+                    _ => return Err(format!("source node {u} is a constant product of two the source does not compute from constants")),
                 };
                 equations.push(format!("{times:x}:m:{u}"));
-                let FNode::Const(c) = self.shared.nodes[self.to[factor as usize] as usize] else { panic!("a constant that is not one") };
+                let FNode::Const(c) = self.shared.nodes[self.to[factor as usize] as usize] else { return Err("expected a constant factor".into()) };
                 if !c.is_zero() {
-                    self.constant_by(other, times.mul_mod(c, self.source.modulus), constant, equations);
+                    self.constant_by(other, times.mul_mod(c, self.source.modulus), constant, equations)?;
                 }
             }
-            ref other => panic!("{other:?} is not a constant the source computes"),
+            ref other => return Err(format!("{other:?} is not a constant the source computes")),
         }
+        Ok(())
     }
 
     /// The certificate: for each source node, in order, an entry about each
@@ -668,11 +672,11 @@ impl Side<'_> {
     /// The certificate; `arrays` where the copy keeps arrays, which is
     /// held to the kernel by the lines of its own (`map_lines`) with no
     /// kernel of words between, and has none.
-    fn certify(&self, arrays: bool) -> Certificate {
+    fn certify(&self, arrays: bool) -> Result<Certificate, String> {
         let (low, size) = (self.low, self.head.len() as u32);
         let mut cert = Certificate { lines: Vec::new(), of: HashMap::new(), absent: arrays };
         if arrays {
-            return cert;
+            return Ok(cert);
         }
         // p is the node after the state.
         let p = cert.emit(format!("{size} lit {:x} |", low.modulus));
@@ -687,7 +691,7 @@ impl Side<'_> {
             let s = s as u32;
             // A parameter of the body, whether or not anything reads it.
             let parameter = match *source {
-                FNode::Var(j) => Some(cert.emit(format!("{j} val {s} {:x} |", self.head[j as usize]))),
+                FNode::Var(j) => Some(cert.emit(format!("{j} val {s} {:x} |", self.head.get(j as usize).ok_or("missing body parameter")?))),
                 FNode::WVar(j) if self.words.get(j as usize) == Some(&true) => Some(cert.emit(format!("{j} is {s} |"))),
                 _ => None,
             };
@@ -697,18 +701,18 @@ impl Side<'_> {
                 let array = matches!(source, FNode::ALit(_) | FNode::ANew(..) | FNode::ASet(..) | FNode::AIte(..) | FNode::AVar(_) | FNode::AGet(..) | FNode::ALen(_) | FNode::Pre(..) | FNode::HashData(..) | FNode::HashArr(..) | FNode::ALoop(..) | FNode::ACopy(..));
                 let entry = if array {
                     cert.emit(format!("{w} arr {s} |"))
-                } else if let Some((kept, gone)) = self.folded_into(s) {
+                } else if let Some((kept, gone)) = self.folded_into(s)? {
                     // The operand's word is this node's too: its sum, by the
                     // node's definition and the constant the other operand is.
-                    let from = cert.entry(kept, i);
+                    let from = cert.entry(kept, i)?;
                     let mut equations = Vec::new();
                     match *source {
                         FNode::Add(..) => {
                             equations.push(format!("1:d:{s}"));
-                            self.constant_by(gone, U256::from(1), &constant, &mut equations);
+                            self.constant_by(gone, U256::from(1), &constant, &mut equations)?;
                         }
                         _ => {
-                            assert!(constant[gone as usize], "source node {s} is a product with a one the source does not compute from constants");
+                            if !constant[gone as usize] { return Err(format!("source node {s} is a product with a one the source does not compute from constants")); }
                             equations.push(format!("1:m:{s}"));
                         }
                     }
@@ -717,10 +721,10 @@ impl Side<'_> {
                 } else {
                     match low.ops[i as usize] {
                         LOp::OfWord(a) => {
-                            let FNode::OfWord(x) = *source else { panic!("node {s} is not a word read as a field element") };
-                            cert.entry(x, a)
+                            let FNode::OfWord(x) = *source else { return Err(format!("node {s} is not a word read as a field element")) };
+                            cert.entry(x, a)?
                         }
-                        LOp::Var(_) => parameter.expect("a parameter"),
+                        LOp::Var(_) => parameter.ok_or("missing frame parameter")?,
                         LOp::Turns => cert.emit(format!("{w} is {s} |")),
                         LOp::Input(o) | LOp::Word(o) => *leaf.entry(i).or_insert_with(|| cert.emit(format!("{w} word {o} |"))),
                         LOp::Const(c) | LOp::Num(c) => {
@@ -731,19 +735,19 @@ impl Side<'_> {
                                 // A constant the source computes: the literal, by
                                 // the constants it is computed from.
                                 let mut equations = Vec::new();
-                                self.constant_by(s, U256::from(1), &constant, &mut equations);
+                                self.constant_by(s, U256::from(1), &constant, &mut equations)?;
                                 let sum = cert.emit(format!("{w} lin 1 | {literal}:{s} | {}", equations.join(" ")));
                                 cert.emit(format!("{w} val {s} {c:x} | {sum}"))
                             }
                         }
                         LOp::Mod(a) => {
-                            let from = cert.entry(s, a);
+                            let from = cert.entry(s, a)?;
                             cert.emit(format!("{w} val {s} {bound:x} | {from} {p}"))
                         }
                         LOp::Add(a, b) | LOp::AddMod(a, b) | LOp::MulMod(a, b) | LOp::Mul(a, b) => {
                             let (x, y) = match *source {
                                 FNode::Add(x, y) | FNode::Mul(x, y) => (x, y),
-                                ref other => panic!("{other:?} lowered to a sum or a product"),
+                                ref other => return Err(format!("{other:?} lowered to a sum or a product")),
                             };
                             // Which operand each of the two operations is.
                             let (first, second) = if self.to[x as usize] == low.origin[a as usize] && self.to[y as usize] == low.origin[b as usize] {
@@ -751,36 +755,36 @@ impl Side<'_> {
                             } else {
                                 (y, x)
                             };
-                            let (first, second) = (cert.entry(first, a), cert.entry(second, b));
+                            let (first, second) = (cert.entry(first, a)?, cert.entry(second, b)?);
                             match low.ops[i as usize] {
                                 LOp::Add(..) | LOp::Mul(..) => cert.emit(format!("{w} val {s} {bound:x} | {first} {second}")),
                                 _ => cert.emit(format!("{w} val {s} {bound:x} | {first} {second} {p}")),
                             }
                         }
                         LOp::Shl(1, a) => {
-                            let FNode::Add(x, y) = *source else { panic!("node {s} is not a sum") };
-                            let (first, second) = (cert.entry(x, a), cert.entry(y, a));
+                            let FNode::Add(x, y) = *source else { return Err(format!("node {s} is not a sum")) };
+                            let (first, second) = (cert.entry(x, a)?, cert.entry(y, a)?);
                             cert.emit(format!("{w} val {s} {bound:x} | {first} {second}"))
                         }
                         LOp::Neg(a) => {
-                            let FNode::Neg(x) = *source else { panic!("node {s} is not a negation") };
-                            let from = cert.entry(x, a);
+                            let FNode::Neg(x) = *source else { return Err(format!("node {s} is not a negation")) };
+                            let from = cert.entry(x, a)?;
                             cert.emit(format!("{w} val {s} {bound:x} | {p} {from}"))
                         }
                         LOp::Ite(c, x, y) | LOp::Sel(c, x, y) => {
-                            let FNode::Ite(sc, sx, sy) = *source else { panic!("node {s} is not a branch") };
-                            let reads = format!("{} {} {}", cert.entry(sc, c), cert.entry(sx, x), cert.entry(sy, y));
+                            let FNode::Ite(sc, sx, sy) = *source else { return Err(format!("node {s} is not a branch")) };
+                            let reads = format!("{} {} {}", cert.entry(sc, c)?, cert.entry(sx, x)?, cert.entry(sy, y)?);
                             let tag = if low.word[i as usize] { format!("is {s}") } else { format!("val {s} {bound:x}") };
                             cert.emit(format!("{w} {tag} | {reads}"))
                         }
                         LOp::LoopOut(l, _) => {
-                            let (FNode::Loop(from, _) | FNode::WLoop(from, _)) = *source else { panic!("node {s} is not a loop's result") };
+                            let (FNode::Loop(from, _) | FNode::WLoop(from, _)) = *source else { return Err(format!("node {s} is not a loop's result")) };
                             let (spec, lowered) = (&self.source.loops[from as usize], &low.loops[l as usize]);
                             // The count first, if it is a loop, then where it
                             // starts from: for a function, its arguments.
-                            let count = spec.count.zip(lowered.count).map(|(s, c)| cert.entry(s, c).to_string());
+                            let count = spec.count.zip(lowered.count).map(|(s, c)| cert.entry(s, c));
                             let starts = spec.init.iter().zip(&lowered.init);
-                            let reads: Vec<String> = count.into_iter().chain(starts.map(|(&x, &a)| cert.entry(x, a).to_string())).collect();
+                            let reads: Vec<String> = count.into_iter().chain(starts.map(|(&x, &a)| cert.entry(x, a))).collect::<Result<Vec<_>, _>>()?.into_iter().map(|v| v.to_string()).collect();
                             let tag = if matches!(source, FNode::WLoop(..)) { format!("is {s}") } else { format!("val {s} {bound:x}") };
                             cert.emit(format!("{w} {tag} | {}", reads.join(" ")))
                         }
@@ -788,26 +792,26 @@ impl Side<'_> {
                         // A choice computed with no branch (`maskOk`): the
                         // condition and the two it chooses between.
                         LOp::WAdd(x, m) if matches!(source, FNode::Ite(..)) => {
-                            let FNode::Ite(sc, sx, sy) = *source else { unreachable!() };
-                            let LOp::WMul(d, z) = low.ops[m as usize] else { panic!("node {s} is a choice lowered to no mask") };
-                            let (LOp::WSub(y, _), LOp::IsZero(c)) = (low.ops[d as usize], low.ops[z as usize]) else { panic!("node {s} is a choice lowered to no mask") };
-                            let reads = format!("{} {} {}", cert.entry(sc, c), cert.entry(sx, x), cert.entry(sy, y));
+                            let FNode::Ite(sc, sx, sy) = *source else { return Err("expected a masked choice".into()) };
+                            let LOp::WMul(d, z) = low.ops[m as usize] else { return Err(format!("node {s} is a choice lowered to no mask")) };
+                            let (LOp::WSub(y, _), LOp::IsZero(c)) = (low.ops[d as usize], low.ops[z as usize]) else { return Err(format!("node {s} is a choice lowered to no mask")) };
+                            let reads = format!("{} {} {}", cert.entry(sc, c)?, cert.entry(sx, x)?, cert.entry(sy, y)?);
                             cert.emit(format!("{w} is {s} | {reads}"))
                         }
                         ref other => {
-                            let (_, args) = exact_op(other).unwrap_or_else(|| panic!("no word form for {other:?}"));
-                            let reads = exact_args(source);
+                            let (_, args) = exact_op(other).ok_or_else(|| format!("no word form for {other:?}"))?;
+                            let reads = exact_args(source)?;
                             let same = reads.iter().zip(&args).all(|(&x, &a)| self.to[x as usize] == low.origin[a as usize]);
                             let reads: Vec<String> = match (other, source) {
                                 // A number added or taken at once that the
                                 // source adds in steps: the node they start
                                 // from, and the number, which is no source node.
                                 (&LOp::WAdd(word, number) | &LOp::WSub(word, number), FNode::WAdd(..) | FNode::WSub(..)) if !same => {
-                                    let LOp::Num(c) = low.ops[number as usize] else { panic!("source node {s} is a sum the copy changed in a way no entry explains") };
+                                    let LOp::Num(c) = low.ops[number as usize] else { return Err(format!("source node {s} is a sum the copy changed in a way no entry explains")) };
                                     let literal = *leaf.entry(number).or_insert_with(|| cert.emit(format!("{} lit {c:x} |", self.node[number as usize])));
-                                    vec![cert.entry(self.start_of(s), word).to_string(), literal.to_string()]
+                                    vec![cert.entry(self.start_of(s), word)?.to_string(), literal.to_string()]
                                 }
-                                _ => reads.iter().zip(&args).map(|(&x, &a)| cert.entry(x, a).to_string()).collect(),
+                                _ => reads.iter().zip(&args).map(|(&x, &a)| cert.entry(x, a).map(|v| v.to_string())).collect::<Result<_, _>>()?,
                             };
                             cert.emit(format!("{w} is {s} | {}", reads.join(" ")))
                         }
@@ -816,7 +820,7 @@ impl Side<'_> {
                 cert.of.insert((s, i), entry);
             }
         }
-        cert
+        Ok(cert)
     }
 }
 
@@ -827,47 +831,49 @@ impl Side<'_> {
 pub fn words(source: &FGraph, outputs: &[u32], bodies: &[Body], requires: &[Requirement], ran: &[(usize, u32, Option<u32>)], shared: &Shared, low: &Lowered) -> Result<Words, String> {
     let join = |numbers: &mut dyn Iterator<Item = u32>| numbers.map(|n| n.to_string()).collect::<Vec<_>>().join(" ");
     let (mut graph, mut facts, mut notes) = (String::new(), String::new(), Vec::new());
+    crate::verify_ir::lowered(low)?;
     let numbers = Numbering::default().of(low);
     let mut written = 0;
     let inside = inner(low, &numbers, bodies, shared, &mut written, &mut graph, &mut facts, &mut notes)?;
-    let (text, node) = nodes(low, 0, &numbers);
-    let cert = Side { source, to: &shared.to, shared: &shared.graph, low, node: &node, head: &[], words: &[] }.certify(shared.low.is_some());
+    let (text, node) = nodes(low, 0, &numbers)?;
+    let cert = Side { source, to: &shared.to, shared: &shared.graph, low, node: &node, head: &[], words: &[] }.certify(shared.low.is_some())?;
     graph += &text;
     graph += &format!("O {}\n", join(&mut low.outputs.iter().map(|&o| node[o as usize])));
     if !cert.absent {
-        facts += &format!("{}\nO {}\n", cert.lines.join("\n"), join(&mut outputs.iter().zip(&low.outputs).map(|(&s, &o)| cert.entry(s, o))));
+        facts += &format!("{}\nO {}\n", cert.lines.join("\n"), join(&mut outputs.iter().zip(&low.outputs).map(|(&s, &o)| cert.entry(s, o)).collect::<Result<Vec<_>, _>>()?.into_iter()));
     }
     if let Some(kept) = &shared.low {
         facts += &array_lines(shared, 0, &kept.flat, low, &node);
     }
     if !low.requires.is_empty() || !ran.is_empty() {
         let mut reqs: Vec<String> = low.requires.iter().map(|(r, data, args)| asked(node[*r as usize], data, args, |x| node[x as usize])).collect();
-        let mut known: Vec<String> = requires.iter().zip(&low.requires).map(|((s, _, _), (r, _, _))| cert.entry(*s, *r).to_string()).collect();
+        let mut known: Vec<String> = requires.iter().zip(&low.requires).map(|((s, _, _), (r, _, _))| cert.entry(*s, *r).map(|v| v.to_string())).collect::<Result<_, _>>()?;
         // A loop asked not to have failed, where it stands among them: the
         // first node of the loop's state after it, and the node it is
         // asked under with what that node stands for.
         for &(place, of, under) in ran.iter().rev() {
-            let lowered = |s: u32| low.at(shared.to[s as usize]);
+            let lowered = |s: u32| low.at(*shared.to.get(s as usize)?);
             // A requirement observes the application, independently of
             // which projection survived dead-result elimination.
             let site = |n| match n {
                 FNode::Loop(l, _) | FNode::WLoop(l, _) | FNode::ALoop(l, _) => Some(l),
                 _ => None,
             };
-            let l = site(source.nodes[of as usize]).ok_or("expected a loop for ran")?;
+            let l = site(*source.nodes.get(of as usize).ok_or("missing failure node")?).ok_or("expected a loop for ran")?;
             let first = source.nodes.iter().enumerate().find_map(|(s, &n)| {
                 if site(n) != Some(l) { return None; }
                 let op = lowered(s as u32)? as usize;
                 let LOp::LoopOut(_, j) = low.ops[op] else { return None };
-                Some(node[op] - j)
+                node[op].checked_sub(j)
             }).ok_or_else(|| format!("failure at {of} of body {} has no live projection (nothing reads its result)", source.loops[l as usize].body))?;
             let (line, fact) = match under {
                 None => (format!("ran:{first}"), "ran".to_string()),
                 Some(c) => {
                     let at = lowered(c).ok_or("a loop is asked about under a node nothing reads")?;
-                    (format!("ranif:{}:{first}", node[at as usize]), format!("ranif:{}", cert.entry(c, at)))
+                    (format!("ranif:{}:{first}", node[at as usize]), format!("ranif:{}", cert.entry(c, at)?))
                 }
             };
+            if place > reqs.len() || place > known.len() { return Err("invalid failure order".into()); }
             reqs.insert(place, line);
             known.insert(place, fact);
         }
@@ -902,7 +908,7 @@ fn inner(low: &Lowered, numbers: &Numbers, bodies: &[Body], shared: &Shared, wri
     for (l, lp) in low.loops.iter().enumerate() {
         let deeper = inner(&lp.body, &numbers.inner[l], bodies, shared, written, graph, facts, notes)?;
         let number = lp.number as usize;
-        let (text, node) = nodes(&lp.body, lp.head.len() as u32, &numbers.inner[l]);
+        let (text, node) = nodes(&lp.body, lp.head.len() as u32, &numbers.inner[l])?;
         if numbers.of[l] == *written {
             *written += 1;
             // What a turn requires and its stop, before what it leaves.
@@ -921,8 +927,9 @@ fn inner(low: &Lowered, numbers: &Numbers, bodies: &[Body], shared: &Shared, wri
                     if loop_of(n) != Some(l) { return None; }
                     let op = lp.body.at(x as u32)? as usize;
                     let LOp::LoopOut(_, j) = lp.body.ops[op] else { return None };
-                    Some(node[op] - j)
+                    node[op].checked_sub(j)
                 }).ok_or("a nested failure must name a live loop")?;
+                if place > reqs.len() { return Err("invalid nested failure order".into()); }
                 reqs.insert(place, format!("ran:{first}"));
             }
             if !reqs.is_empty() {
@@ -941,15 +948,15 @@ fn inner(low: &Lowered, numbers: &Numbers, bodies: &[Body], shared: &Shared, wri
                 (lines, join(&mut next.into_iter()))
             } else {
                 let side = Side { source: &bodies[number].graph, to: &shared.body_to[number], shared: &shared.bodies[number].graph, low: &lp.body, node: &node, head: &lp.head, words: &lp.words };
-                let cert = side.certify(shared.low.is_some());
-                let mut next = join(&mut bodies[number].next.iter().zip(&lp.body.outputs).map(|(&s, &o)| cert.entry(s, o)));
+                let cert = side.certify(shared.low.is_some())?;
+                let mut next = join(&mut bodies[number].next.iter().zip(&lp.body.outputs).map(|(&s, &o)| cert.entry(s, o)).collect::<Result<Vec<_>, _>>()?.into_iter());
                 // After what a turn leaves: what each requirement of the
                 // turn stands for, and its stop.
                 if !lp.body.requires.is_empty() {
-                    next += &format!("\nQ {}", join(&mut bodies[number].requires.iter().zip(&lp.body.requires).map(|((s, _, _), (r, _, _))| cert.entry(*s, *r))));
+                    next += &format!("\nQ {}", join(&mut bodies[number].requires.iter().zip(&lp.body.requires).map(|((s, _, _), (r, _, _))| cert.entry(*s, *r)).collect::<Result<Vec<_>, _>>()?.into_iter()));
                 }
                 if let (Some(s), Some(o)) = (bodies[number].stop, lp.body.stop_at) {
-                    next += &format!("\nS {}", cert.entry(s, o));
+                    next += &format!("\nS {}", cert.entry(s, o)?);
                 }
                 (cert.lines, next)
             };
@@ -999,4 +1006,11 @@ mod tests {
         assert!(to[4] < to[5]);
         assert_eq!(copy.bodies[0].requires, [(to[5], vec![1], vec![])]);
     }
+}
+
+#[test]
+fn malformed_certificate_inputs_are_errors() {
+    assert!(exact_args(&FNode::ANew(0, 1)).is_err());
+    let parsed = crate::graph::parse("W 0\nO 0\n");
+    assert!(Shared::of(&parsed.graph, &[u32::MAX], &[], &[], true, AtOnce::Nowhere).is_err());
 }

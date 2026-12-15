@@ -42,9 +42,9 @@ impl MemoryMap {
         )
     }
 
-    pub(super) fn check_array(built: &Structured, opt: &Options, lo: usize) -> Result<(), String> {
+    pub(super) fn check_array(built: &Structured, opt: &Options, lo: usize) -> Result<(), LayoutError> {
         if !lo.is_multiple_of(32) || Self::array_base(built, opt) > lo {
-            return Err("scratch memory overlaps the first array or base is unaligned".into());
+            return Err(LayoutError::ScratchOverlap { needed: Self::array_base(built, opt) });
         }
         Ok(())
     }
@@ -164,10 +164,10 @@ impl MemoryMap {
         slot
     }
 
-    pub(super) fn reserve(&mut self, park: bool) -> (usize, usize) {
+    pub(super) fn reserve(&mut self, slots: usize) -> (usize, usize) {
         let start = self.pool.end;
-        self.parking = start..Self::slot(start, if park { 128 } else { 0 });
-        (if park { start } else { 0 }, self.parking.end)
+        self.parking = start..Self::slot(start, slots);
+        (if slots > 0 { start } else { 0 }, self.parking.end)
     }
 
     /// Exclusive bound across every live caller window. Parking uses
@@ -208,8 +208,8 @@ impl MemoryMap {
         inner: usize,
         tables: usize,
     ) -> usize {
-        let kept = if self.spills.is_empty() && top == 0 {
-            0
+        let kept = if top == 0 {
+            if self.spills.is_empty() { 0 } else { self.spills.end }
         } else {
             Self::slot(self.parking.end, top)
         };

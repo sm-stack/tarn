@@ -5,7 +5,7 @@ use super::*;
 pub(super) fn place_rom(low: &mut Lowered, offsets: &mut HashMap<Vec<U256>, usize>, data: &mut Vec<Vec<u8>>) -> Result<(), String> {
     for op in &mut low.ops {
         if let LOp::Rom(t, _, _, off) = op {
-            let table = &low.tables[*t as usize];
+            let table = low.tables.get(*t as usize).ok_or("missing ROM table")?;
             if let Some(&at) = offsets.get(table) {
                 *off = at;
                 continue;
@@ -29,44 +29,28 @@ pub(super) fn place_rom(low: &mut Lowered, offsets: &mut HashMap<Vec<U256>, usiz
     Ok(())
 }
 
-/// Recover relocation sites after scheduling, at instruction boundaries
-/// only. The other CODECOPY (Pick) takes three consecutive PUSH2s.
+pub(super) const COPY_PROLOGUE: [u8; 4] = [0x5b, 0x92, 0x91, 0x90];
+pub(super) const COPY_EPILOGUE: [u8; 2] = [0x90, 0x56];
+
+/// All sites refer to final instruction positions. Never infer provenance
+/// from bytes: even an entire routine can occur in literal data.
 pub(super) fn link_rom(built: &mut Structured, data: Vec<Vec<u8>>, base: usize, external: bool) -> Result<(), String> {
     let code = &mut built.code;
-    let mut pc = 0;
-    let mut copies = Vec::new();
-    while pc < code.len() {
-        if code[pc..].starts_with(&super::CALL_COPY) { copies.push(pc); }
-        pc += 1 + if (0x60..=0x7f).contains(&code[pc]) { (code[pc] - 0x5f) as usize } else { 0 };
-    }
-    if built.objects && !copies.is_empty() {
-        // This preliminary object set only communicates oversize. The
-        // partition pass emits each transfer inline at its owning frame.
-        return Ok(());
-    }
-    if !copies.is_empty() {
-        let entry = code.len();
-        // Move the return address below the three arguments. The inline
-        // body leaves dst above it, even when the byte count is zero.
-        code.extend([0x5b,0x92,0x91,0x90]);
-        code.extend(super::COPY_WORDS);
-        code.extend([0x90,0x56]);
-        for &site in &copies {
-            if let Ok(to) = u16::try_from(base + entry) {
-                code[site+1..site+3].copy_from_slice(&((base + site + 7) as u16).to_be_bytes());
-                code[site+4..site+6].copy_from_slice(&to.to_be_bytes());
-                code[site+6] = 0x56;
-            }
-        }
-        built.plan.push(format!("TRANSFER {} {}", base + entry, copies.len()));
+    let copies = built.relocs.iter().filter(|site| site.kind == RelocKind::CallCopy).count();
+    let entry = code.len();
+    if copies != 0 {
+        if built.objects { return Err("shared copy requires a single runtime".into()); }
+        let target = base.checked_add(entry).ok_or("copy entry overflow")?;
+        u16::try_from(target).map_err(|_| "copy entry exceeds PUSH2")?;
+        code.extend(COPY_PROLOGUE);
+        built.relocs.push(RelocSite { at: code.len(), len: COPY_WORDS.len(), kind: RelocKind::CopyWords, frame: 0 });
+        code.extend(COPY_WORDS);
+        code.extend(COPY_EPILOGUE);
+        built.plan.lines_mut().push(PlanLine::Raw(format!("TRANSFER {target} {copies}")));
     }
     let data_len = built.data.len() + if external { 0 } else { data.iter().map(Vec::len).sum::<usize>() };
-    if !built.objects && base + code.len() + data_len > 65536 {
+    if !built.objects && base.saturating_add(code.len()).saturating_add(data_len) > 65536 {
         return Err(format!("layout beyond PUSH2 at {base} ({} code bytes, {data_len} data bytes)", code.len()));
-    }
-    let mut starts = vec![0];
-    if built.objects {
-        starts.extend(built.plan.iter().filter_map(|l| l.strip_prefix("FN ")?.split_whitespace().nth(1)?.parse::<usize>().ok()));
     }
     // place_rom already deduplicated the tables across every body.
     // Keep the complete last entry, including any low zero bytes.
@@ -82,43 +66,40 @@ pub(super) fn link_rom(built: &mut Structured, data: Vec<Vec<u8>>, base: usize, 
         address.copy_from_slice(evmrun::create2_address(evmrun::PROXY, &[0; 32], &init).as_slice());
     }
     if !external { built.rom = data.into_iter().map(|bytes| (bytes, Vec::new())).collect(); }
-    let mut at = 0;
-    while at < code.len() {
-        let frame = starts[starts.partition_point(|&s| s <= at) - 1];
-        if let Some(&w) = code.get(at+19).filter(|&&w| (1..32).contains(&w)) {
-            if code[at..].starts_with(&super::pack_low(w)) {
-                for (site, target) in [(7, 26), (32, 10)] {
-                    if built.objects { built.jumps.push(at+site); }
-                    let pc = u16::try_from(base + at - frame + target).map_err(|_| "packed hash exceeds PUSH2")?;
-                    code[at+site..at+site+2].copy_from_slice(&pc.to_be_bytes());
+    for &RelocSite { at, len, kind, frame } in &built.relocs {
+        let bytes = code.get_mut(at..at.saturating_add(len)).ok_or("invalid relocation span")?;
+        let origin = if built.objects { at.checked_sub(frame).ok_or("invalid frame offset")? } else { at };
+        let mut patch = |site: usize, target: usize| -> Result<(), String> {
+            let value = u16::try_from(target).map_err(|_| "relocation exceeds PUSH2")?;
+            bytes.get_mut(site..site+2).ok_or("invalid PUSH2 relocation")?.copy_from_slice(&value.to_be_bytes());
+            Ok(())
+        };
+        match kind {
+            RelocKind::CallCopy => {
+                patch(1, base + at + 7)?;
+                patch(4, base + entry)?;
+            }
+            RelocKind::PackLow | RelocKind::CopyWords => {
+                if kind == RelocKind::PackLow {
+                    built.loops_at.push((at + 34, 63));
+                } else {
+                    built.loops_at.push((at + 36, 50));
+                    built.marks.push((at + 4, Mark::Side(0, 113)));
                 }
-                built.loops_at.push((at+34, 63));
+                for &(site, target) in jumps(kind) {
+                    if built.objects { built.jumps.push(at + site); }
+                    patch(site, base.saturating_add(origin + target))?;
+                }
             }
-        }
-        if code[at..].starts_with(&super::COPY_WORDS) {
-            // A turn marker charges taken backedges and credits the
-            // final fallthrough. This bottom-tested loop therefore has
-            // a model price of two iterations (145), or 32 if empty.
-            built.loops_at.push((at+36, 50));
-            built.marks.push((at+4, Mark::Side(0, 113)));
-            for (site, target) in [(2, 11), (8, 40), (34, 19)] {
-                if built.objects { built.jumps.push(at+site); }
-                let pc = u16::try_from(base + at - frame + target).map_err(|_| "copy exceeds PUSH2")?;
-                code[at+site..at+site+2].copy_from_slice(&pc.to_be_bytes());
+            RelocKind::ExternalRom(id) => {
+                patch(1, *offsets.get(id).ok_or("invalid external table relocation")?)?;
+                bytes.get_mut(11..31).ok_or("invalid address relocation")?.copy_from_slice(&address);
             }
-        }
-        if let [0x61, hi, lo, 0x01, 0x60, _, 0x90, 0x61, _, _, op, ..] = code[at..] {
-            let off = u16::from_be_bytes([hi, lo]) as usize;
-            if external && op == 0x73 && code.get(at + 31) == Some(&0x3c) {
-                let target = *offsets.get(off).ok_or("invalid external table relocation")?;
-                code[at+1..at+3].copy_from_slice(&(target as u16).to_be_bytes());
-                code[at+11..at+31].copy_from_slice(&address);
-            } else if !external && op == 0x39 {
-                let (_, sites) = built.rom.get_mut(off).ok_or("invalid literal array relocation")?;
-                sites.push(at + 1);
+            RelocKind::RomTable(id) => {
+                built.rom.get_mut(id).ok_or("invalid literal array relocation")?.1.push(at + 1);
             }
+            RelocKind::SwitchTable => {} // Resolved with the enclosing frame's labels.
         }
-        at += if (0x60..=0x7f).contains(&code[at]) { code[at] as usize - 0x5e } else { 1 };
     }
     if built.objects {
         // A ROM can be referenced from independently deployed modules.
@@ -131,4 +112,12 @@ pub(super) fn link_rom(built: &mut Structured, data: Vec<Vec<u8>>, base: usize, 
         }
     }
     Ok(())
+}
+
+pub(super) fn jumps(kind: RelocKind) -> &'static [(usize, usize)] {
+    match kind {
+        RelocKind::PackLow => &[(7, 26), (32, 10)],
+        RelocKind::CopyWords => &[(2, 11), (8, 40), (34, 19)],
+        _ => &[],
+    }
 }
