@@ -81,8 +81,16 @@ fn order(run: &[Op]) -> Vec<usize> {
             } else if !seen[i] {
                 seen[i] = true;
                 todo.push((i, true));
-                // At equal demand leave a dying operand on top.
-                children[i].sort_by_key(|&j| (Reverse(demand[j]), last[j] == i));
+                // For small ADDMOD and MULMOD trees, leave surviving
+                // values below the dying modulus and its pair. A final
+                // DUP can then supply a reused operand. Keep the ordinary
+                // demand ordering for binary operations and deeper trees.
+                if run[i].commutes && run[i].req.len() == 3 && children[i].iter().all(|&j| demand[j] <= 2) {
+                    let modulus = Some(run[i].req[0]);
+                    children[i].sort_by_key(|&j| (last[j] == i, last[j] == i && run[j].result != modulus, Reverse(demand[j])));
+                } else {
+                    children[i].sort_by_key(|&j| (Reverse(demand[j]), last[j] == i));
+                }
                 todo.extend(children[i].iter().rev().map(|&j| (j, false)));
             }
         }
@@ -235,6 +243,13 @@ mod tests {
         assert!(movable(&load, true));
         load.places.push(Some(0));
         assert!(!movable(&load, true));
+    }
+
+    #[test]
+    fn a_live_operand_stays_below_the_modulus_and_its_dying_partner() {
+        let ops = [op(3, &[0]), op(4, &[1]), op(5, &[1, 2]), op(6, &[3, 4, 5]), op(7, &[6, 4])];
+        assert_eq!(order(&ops), [1, 0, 2, 3, 4]);
+        assert_eq!(order(&ops[..4]), [0, 2, 1, 3]);
     }
 
     #[test]

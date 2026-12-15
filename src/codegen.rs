@@ -380,12 +380,25 @@ impl Op {
         self.call = Some(TailSite::Reloc { kind, len, trailing: self.tail.len() - start - len });
     }
 
-    /// A terminal SWAP1 changes only the two consumed operands. Choose the
-    /// dual comparison without changing the surviving stack. Walk instruction
+    fn scratch_access(&self) -> bool {
+        if self.wit.is_some() || self.call.is_some() { return false; }
+        match self.tail.as_slice() {
+            [0x51 | 0x52] => true,
+            [op @ 0x5f..=0x7f, data @ .., 0x51 | 0x52] => data.len() == usize::from(op - 0x5f),
+            _ => false,
+        }
+    }
+
+    /// A terminal SWAP1 changes only the two consumed operands. Drop it
+    /// for commutative operations or use the dual comparison. Walk instruction
     /// boundaries because a PUSH immediate can also end in 0x90.
-    fn orient(bytes: &mut Vec<u8>) -> u32 {
-        let [.., 0x90, op @ 0x10..=0x13] = bytes.as_slice() else { return 0 };
-        let dual = *op ^ 1;
+    fn orient(bytes: &mut Vec<u8>, commutes: bool) -> u32 {
+        let [.., 0x90, op] = bytes.as_slice() else { return 0 };
+        let dual = match *op {
+            0x10..=0x13 => *op ^ 1,
+            0x01 | 0x02 | 0x08 | 0x09 | 0x14 | 0x16..=0x18 if commutes => *op,
+            _ => return 0,
+        };
         let swap = bytes.len() - 2;
         let mut pc = 0;
         while pc < swap {
@@ -1533,6 +1546,9 @@ impl<'a> Builder<'a> {
 
 /// Linked list of emitted chunks, shared between search states.
 struct Chunk {
+    /// Leading scheduler moves. Never rewrite a witnessed memory
+    /// operation, a compound tail or a relocation as scratch access.
+    moves: usize,
     prev: Option<Rc<Chunk>>,
     bytes: Vec<u8>,
     wit: Option<u32>,
@@ -1575,12 +1591,12 @@ impl State {
     /// The pieces of code along this path, in order: the bytes of each
     /// operation with the moves before it, the node the checker takes for
     /// it, and the function it calls.
-    fn chunks(&self) -> Vec<(Vec<u8>, Option<u32>, Option<TailSite>)> {
+    fn chunks(&self) -> Vec<&Chunk> {
         let mut out = Vec::new();
-        let mut cursor = self.code.clone();
+        let mut cursor = self.code.as_deref();
         while let Some(chunk) = cursor {
-            out.push((chunk.bytes.clone(), chunk.wit, chunk.call));
-            cursor = chunk.prev.clone();
+            out.push(chunk);
+            cursor = chunk.prev.as_deref();
         }
         out.reverse();
         out
@@ -1818,6 +1834,19 @@ fn search_moves(nodes: &mut search::Search, start: &[u32], op: &Op, need: &[u32]
 /// Arrange last uses before pushing the trailing constants and copies.
 /// Keep the original strategy available when a later DUP would be too deep.
 fn swapped_up(start: &[u32], op: &Op, need: &[u32], opt: &Options, mem: &[(u32, u16)]) -> Option<(Vec<u32>, u32, Vec<u8>)> {
+    let plan = swapped_up_order(start, op, need, opt, mem);
+    let n = op.req.len();
+    if !op.commutes || n < 2 || op.req[n-2] == op.req[n-1] || matches!(plan, Some((_, 0, _))) {
+        return plan;
+    }
+    // The split between dying operands and trailing copies depends on
+    // their order. Reverse only the top pair, never a modulus below it.
+    let mut other = op.clone();
+    other.req.swap(n-2, n-1);
+    plan.into_iter().chain(swapped_up_order(start, &other, need, opt, mem)).min_by_key(|p| p.1)
+}
+
+fn swapped_up_order(start: &[u32], op: &Op, need: &[u32], opt: &Options, mem: &[(u32, u16)]) -> Option<(Vec<u32>, u32, Vec<u8>)> {
     let spare = |v: u32| usize::from(v & IMM == 0 && !mem.iter().any(|&(x, _)| x == v)
         && need[v as usize] as usize > op.req.iter().filter(|&&x| x == v).count());
     let split = op.req.iter().enumerate().rfind(|&(i, &v)| {
@@ -2055,7 +2084,7 @@ fn evict(mut state: State, op: &Op, need: &[u32], next: &dyn Fn(u32) -> usize, o
     }
     if !bytes.is_empty() {
         state.cost += cost;
-        state.code = Some(Rc::new(Chunk { prev: state.code.take(), bytes, wit: None, call: None }));
+        state.code = Some(Rc::new(Chunk { moves: bytes.len(), prev: state.code.take(), bytes, wit: None, call: None }));
     }
     Ok(state)
 }
@@ -2160,16 +2189,17 @@ fn run_with(ops: &[Op], mut beam: Vec<State>, need: &mut Vec<u32>, p: u32, opt: 
         let offer = |best: &mut HashMap<(Vec<u32>, Vec<(u32, u16)>), State>, from: &State, stack: Vec<u32>, cost: u32, mut bytes: Vec<u8>| {
             // In multi-loop shape search an entry shuffle can change the
             // entire next loop. Preserve beam ordering until emission.
-            let cost = if op.call.is_some() || opt.shapes && opt.deep_entry && opt.array_base == 0 {
+            let cost = if op.tail.len() != 1 || op.call.is_some() || opt.shapes && opt.deep_entry && opt.array_base == 0 {
                 cost
             } else {
-                cost - Op::orient(&mut bytes)
+                cost - Op::orient(&mut bytes, op.commutes)
             };
             let key = (stack, from.mem.clone());
             if best.get(&key).is_some_and(|s| s.cost <= cost) {
                 return;
             }
-            let code = Some(Rc::new(Chunk { prev: from.code.clone(), bytes, wit: op.wit, call: op.call }));
+            let moves = if op.scratch_access() { bytes.len() } else { bytes.len() - op.tail.len() };
+            let code = Some(Rc::new(Chunk { moves, prev: from.code.clone(), bytes, wit: op.wit, call: op.call }));
             best.insert(key.clone(), State { stack: key.0, cost, code, mem: key.1, top: from.top });
         };
         // An operation that is no instruction, a new name for its one
@@ -2626,7 +2656,7 @@ pub fn emit(low: &Lowered, looped: Option<&Period>, opt: &Options) -> Result<Emi
         })
         .collect();
     let cost = entry_state.cost + entry_cost + setup_gas + 3 + loop_cost + 23 * lp.reps as u32;
-    let state = State { stack, cost, code: Some(Rc::new(Chunk { prev: None, bytes: code, wit: None, call: None })), mem: vec![], top: 0 };
+    let state = State { stack, cost, code: Some(Rc::new(Chunk { moves: 0, prev: None, bytes: code, wit: None, call: None })), mem: vec![], top: 0 };
     let mut need = count_reads(&[&suffix], b.values());
     let beam = run(&suffix, vec![state], &mut need, b.p, opt)?;
     let winner = beam.iter().min_by_key(|s| s.cost).ok_or("empty schedule")?;
@@ -2664,6 +2694,29 @@ mod tests {
     }
 
     #[test]
+    fn commutative_tails_absorb_only_instruction_aligned_swaps() {
+        for op in [1, 2, 8, 9, 0x14, 0x16, 0x17, 0x18] {
+            let mut bytes = vec![0x60, 0x90, 0x90, op];
+            assert_eq!(Op::orient(&mut bytes, false), 0);
+            assert_eq!(Op::orient(&mut bytes, true), 3);
+            assert_eq!(bytes, [0x60, 0x90, op]);
+            assert_eq!(Op::orient(&mut bytes, true), 0);
+        }
+        assert_eq!(Op::orient(&mut vec![0x90, 3], true), 0);
+    }
+
+    #[test]
+    fn deep_search_can_push_the_live_operand_last() {
+        let mut op = reads(vec![0, 1], vec![]);
+        op.commutes = true;
+        let opts = Options::default();
+        let start = [1, 0, 2];
+        let need = [2, 1, 1];
+        let (_, gas, moves) = swapped_up(&start, &op, &need, &opts, &[]).unwrap();
+        assert_eq!((gas, moves), (6, vec![0x91, 0x81]));
+    }
+
+    #[test]
     fn comparisons_absorb_a_swap_but_never_push_data() {
         for (lt, gt) in [(0x10, 0x11), (0x12, 0x13)] {
             let mut op = reads(vec![1, 0], vec![]);
@@ -2674,7 +2727,7 @@ mod tests {
             assert_eq!(states[0].bytes(), [gt]);
             assert_eq!(states[0].cost, 3);
             let mut data = vec![0x61, 0x80, 0x90, lt];
-            assert_eq!(Op::orient(&mut data), 0);
+            assert_eq!(Op::orient(&mut data, false), 0);
             assert_eq!(data, [0x61, 0x80, 0x90, lt]);
         }
     }

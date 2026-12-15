@@ -557,6 +557,11 @@ impl<'a> Emitter<'a> {
                 orders.push(before.iter().chain(after).chain([&push]).chain(own).chain([&read]).cloned().collect());
             }
         }
+        if made.is_none() && self.opt.cascade {
+            // A surrounding guard may have computed the selector already.
+            // Keep a live selector below the table and DUP it directly.
+            orders.push(pending.iter().chain([&push, &read]).cloned().collect());
+        }
         let first_site = self.relocs.len();
         let opt = if self.in_body { &self.body_opt } else { self.opt };
         // The switch consumes an implicit destination above the
@@ -579,6 +584,7 @@ impl<'a> Emitter<'a> {
         }
         let Some((best, left)) = found else { return Err(failed.expect("an order was tried")) };
         *need = left;
+        let dispatch_start = self.code.len();
         let saved = self.append(&best);
         let mut at = At { stack: best.stack.clone(), cost: at.cost + best.cost - saved };
         let table = first_site + self.relocs[first_site..].iter()
@@ -671,7 +677,7 @@ impl<'a> Emitter<'a> {
         // default. Put that (longest) case first and fall through shorter
         // suffixes. Every path still starts at its own JUMPDEST.
         let mut folded = false;
-        let mut strided = false;
+        let mut stride_gas = 0;
         if self.opt.cascade && falls && first.is_none() && !direct.contains(&true)
             && self.placed.len() == placed + sides.len() && join.costs.len() == costs + sides.len()
             && metadata(self) == before
@@ -682,26 +688,22 @@ impl<'a> Emitter<'a> {
                 self.placed.truncate(placed);
                 let mut arms = arms;
                 if !self.opt.table_only && self.relocs.len() == table + 1 && found + 33 <= base_at - 2 && self.code[base_at - 2] == 0x1a && shift_wit.len() >= 3 {
-                    let extract = &self.code[found + 33..base_at - 2];
-                    if let Some((padded, r, a, m)) = stride_layout(self.low, &switch, &arms, extract) {
-                        let n = shift_wit.len();
-                        if shift_wit[n-2..] == [switch.sel, switch.sel] && matches!(self.low.ops[switch.sel as usize], LOp::And(s,_) if s == shift_wit[n-3]) {
-                            let mut dispatch = vec![extract[0] - 1, 0x60, a, 0x1c, 0x60, m, 0x16];
-                            dispatch.extend_from_slice(&extract[7..]);
-                            dispatch.extend_from_slice(&self.code[base_at - 1..]);
-                            self.relocs.pop();
-                            self.code.truncate(found);
-                            self.code.extend(dispatch);
-                            jump_at -= 34;
-                            base_at -= 34;
-                            self.steps = switch_steps - 2;
-                            self.wit.extend_from_slice(&shift_wit[..n-3]);
-                            self.wit.extend([r, switch.sel]);
-                            self.cut(&format!("WAYS {} {}", self.position[switch.sel as usize], self.position[switch.links[0].0]));
-                            self.plan.swap_remove(plan - 1);
-                            arms = padded;
-                            strided = true;
-                        }
+                    let start = if table == first_site { dispatch_start } else {
+                        let prev = &self.relocs[table - 1];
+                        prev.at + prev.len
+                    };
+                    if let Some(layout) = stride_layout(self.low, &switch, &arms, &self.code, start..found, base_at - 2, &shift_wit) {
+                        let removed = base_at - 1 - layout.from - layout.dispatch.len();
+                        self.relocs.pop();
+                        self.code.splice(layout.from..base_at - 1, layout.dispatch);
+                        jump_at -= removed;
+                        base_at -= removed;
+                        self.steps = switch_steps - layout.steps_saved;
+                        self.wit = layout.witness;
+                        self.cut(&format!("WAYS {} {}", self.position[switch.sel as usize], self.position[switch.links[0].0]));
+                        self.plan.swap_remove(plan - 1);
+                        arms = layout.blocks;
+                        stride_gas = layout.gas_saved;
                     }
                 }
                 // The empty suffix can enter the join itself.
@@ -717,10 +719,10 @@ impl<'a> Emitter<'a> {
                     }
                     if !shared || j > 0 { self.code.push(0x5b); }
                     self.code.extend(&arms[j]);
-                    most[j] = most[j] + j as u32 - if j < depth { 11 } else { 0 } - shared as u32 - 6 * strided as u32;
+                    most[j] = most[j] + j as u32 - if j < depth { 11 } else { 0 } - shared as u32 - stride_gas;
                     join.costs[costs + j] = most[j];
                 }
-                self.code[base_at + 2] = if strided { 0x03 } else { 0x01 };
+                self.code[base_at + 2] = if stride_gas != 0 { 0x03 } else { 0x01 };
                 folded = true;
             }
         }
@@ -749,7 +751,7 @@ impl<'a> Emitter<'a> {
             self.plan.push(PlanLine::Raw(format!("JOIN {}", self.position[switch.links[0].0])));
             return Ok(());
         }
-        if strided {
+        if stride_gas != 0 {
             self.fixups.push((base_at, labels[0]));
             self.plan.push(PlanLine::Raw(format!("JOIN {}", self.position[switch.links[0].0])));
             return Ok(());

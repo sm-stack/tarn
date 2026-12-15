@@ -293,8 +293,8 @@ pub(super) fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: 
         let id = load.result.expect("input load") as usize;
         ops[id].push(load);
     }
-    if opt.reduce { reduce_offsets(low, places, &order, &region, &mut ops); }
-    let mut offsets = if opt.immediate_offsets || opt.static_entries { immediate_offsets(low, places, opt, &mut ops) } else { HashMap::new() };
+    if opt.reduce || turn.is_some() && opt.immediate_offsets { reduce_offsets(low, places, &order, &region, &mut ops); }
+    let mut offsets = if opt.immediate_offsets || opt.static_entries { immediate_offsets(low, places, opt, turn.is_some(), &mut ops) } else { HashMap::new() };
     tests.iter().for_each(|&test| ops[test].clear());
     // A stop that is the ISZERO of a test and that nothing reads is, as a
     // choice of numbers nothing reads, a word the branches that leave
@@ -637,8 +637,8 @@ pub(super) fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: 
                 tried.node(id, &mut made[id])?;
             }
             let turn: Vec<usize> = (0..nb as usize).collect();
-            if opt.reduce { reduce_offsets(&lp.body, &places.inner[l], &turn, &vec![0; turn.len()], &mut made); }
-            if opt.immediate_offsets || opt.static_entries { inner_offsets = immediate_offsets(&lp.body, &places.inner[l], opt, &mut made); }
+            if opt.reduce || opt.immediate_offsets { reduce_offsets(&lp.body, &places.inner[l], &turn, &vec![0; turn.len()], &mut made); }
+            if opt.immediate_offsets || opt.static_entries { inner_offsets = immediate_offsets(&lp.body, &places.inner[l], opt, true, &mut made); }
             stores_early(false, &tried, &turn, &|_| false, &mut made);
             ops = made.into_iter().flatten().collect();
             let found = seeds.iter().filter(|&&(word, at, ..)| tried.seed_used.contains(&(word, at))).count();
@@ -983,6 +983,12 @@ pub(super) fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: 
                 e.cut("COUNTED_RETURN");
                 31
             } else {
+                // GenArr.walk consumes the forwardOk witness at JUMPDEST.
+                // A short END can go straight to alastOk, which treats
+                // JUMPDEST as a no-op and cannot relabel a stored word.
+                if e.wit.iter().any(|&id| matches!(low.ops[id as usize], LOp::Forward(..))) {
+                    e.cut("SEG");
+                }
                 e.code.extend(push_bytes(U256::from(MemoryMap::words(low.outputs.len()))));
                 e.code.extend([0x5f, 0xf3]);
                 e.steps += 3;
