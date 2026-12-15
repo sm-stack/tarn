@@ -163,3 +163,34 @@ With `ADDER_VERIFY_IR=1`, the two-, three- and six-method fixtures again built, 
 Independent release builds reproduced each runtime, creation code, plan, facts, lower IR and rewrite file byte for byte. `adder verify -j 2` and `adder audit -j 2` passed on [ML-DSA](mldsa-fireblocks.md#interface-and-proof-boundary) (16 modules) and [both PLONK keys](zklighter-bls12381-plonk.md#what-the-proof-covers) (17 each). Each audit matched the decoded runtime to the proved code, checked the compiled theorem, replayed all modules fresh and passed both tamper checks. All reported only `[propext, Quot.sound]`. Fast builds passed 2/2 and 4/4 per key respectively.
 
 The new proofs are in `Simplify.lean` and `WideBlock.lean`. The protected files remain byte-identical to the revisions above, and the added lines pass the forbidden-token scan.
+
+## Sliding-window X-ray of large blocks
+
+On `da684e2`, the best repeatable lead is **two fewer swaps per inverse NTT turn**. The figures below are potential savings on fixed traces. No bytecode was changed or reverified for this probe.
+
+I matched the 21 ML-DSA and 16 mainnet PLONK timeouts from the original scan by interior order, checking the complete sequence of split opcodes, audited runtime hashes and uniform visits in fresh Osaka revm traces. Those interiors still cost 1,026,288 and 9,865 gas. ML-DSA ROM starts at `4068`. I used 20 instructions at stride 10, anchoring a final window at each end and keeping short spans between boundaries. I also cut around calldata and call-value reads. Each distinct input got two seconds with the same Osaka oracle. Both byte counts and the input echo had to match. I maximized total gas savings over disjoint **whole windows** per interior, breaking ties by bytes, then weighted each pick by actual visits.
+
+| Metric | ML-DSA seed | PLONK batch 293213 |
+| --- | ---: | ---: |
+| Windows / distinct | 556 / 464 | 294 / 291 |
+| Completed / timed out | 556 / 0 | 284 / 10 |
+| Gas-saving windows / selected | 27 / 21 | 41 / 26 |
+| Net bytes in selected windows | 50 | 88 |
+| **Weighted gas** | **4,429** | **260** |
+| Share of execution | 0.388% of 1,140,923 | 0.073% of 355,673 |
+| Share of kernel or EVM subtotal | 0.392% of 1,129,409 | 1.44% of 18,069 |
+
+The three hot ML-DSA interiors moved from `13e8 / 167d / 1a24` to `13cb / 1640 / 19e7` and yielded **512 / 256 / 2,304** gas. The 84-visit Keccak interiors moved from `34fa / 380f / 3cb9` to `349c / 37b1 / 3c5b` and yielded **168 / 252 / 0**. Both Keccak wins are in table addressing.
+
+| Pattern and example on the new runtime | Weighted gas | Assessment |
+| --- | ---: | --- |
+| ML `1ae6` · `SWAP2 ADD SWAP1 SWAP6 SWAP1` → `SWAP7 SWAP2 ADD` | 6 × 256 = 1,536 | Move the deep swap before the binary op. One static site, high leverage. |
+| ML `13d9` · `PUSH1 01 DUP5 SHL PUSH1 03 DUP2 MUL` → same prefix ending in `DUP6 SHL` | 2 × 256 = 512 | Reuse the exponent for `3 << k` while retaining `1 << k`. The DUP change needs a known stack layout. |
+| ML `1132`, `1641`, `379f` and two other sites · `PUSH1 02 MUL` → `PUSH1 01 SHL` | 2 × 364 = 728 | Straightforward word identity, including the paired Keccak rounds. |
+| ML `3c24` and two copies · move `PUSH1 08` before ROM address arithmetic to drop `SWAP1` | 3 × 108 = 324 | Requires coordination with the checked ROM load sequence. |
+| ML `1a30` and `2e40` · schedule `ADD SUB` ahead of independent shift/mask work or delay `PUSH3 7f6021 MUL` | 768 + 384 | Scheduler examples. Each saves a single swap in a different live stack. Avoid literal-specific rules. |
+| PLONK `0a8e / 1aa6 / 1d07 / 22bd / 2534` · `DUP2 PUSH0 ADD SWAP1 SWAP15 SWAP1 MSTORE` → `SWAP14 DUP2 MSTORE`, then stage the next word earlier | 5 × 14 = 70 | Repeated buffer writes at offsets 0 and 32. The 14 includes the second address shuffle. |
+| PLONK `0b37 / 117b / 21ea` · `SWAP1 SWAP8 SWAP1 POP DUP8 POP` → `POP SWAP7` (also depth 2) | 3 × 11 = 33 | Local dead-copy cleanup. At `1914`, popping before a reload and removing four DUP/POP pairs saves another 23. |
+| PLONK `0ad5 / 0cb2 / 1bfa` · reorder operands around `SWAP2 SWAP1 SWAP3 DUP2 DUP2 LT` | 12 + 9 + 12 | Crosses the checked byte clamp. Low priority without a matching proof change. |
+
+All ten PLONK timeouts were in the constant stores at `0482`. All 20 half-windows completed with zero gains. They are excluded above. I independently priced each completed pair. The oracle omits memory op charges, but every profitable pair retained the same MLOAD and MSTORE counts. Across 128 synthetic stacks per distinct profitable pair, final stacks and ordered memory events matched. The rewrites still need Lean proofs and end-to-end measurement. Prioritize the inverse NTT swap and power-of-two arithmetic before chasing isolated permutations.
