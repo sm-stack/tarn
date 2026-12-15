@@ -114,7 +114,7 @@ def satText (k : Src) (kernel ir facts code plan : String) (m : ModulePlan) (lin
   let localGraph := { l with nodes := [], bodies := l.bodies.take (bodyPrefix fns), low := { l.low with graph := .nil, nodes := 0, outs := [] } }
   let out := header ⟨kernel,["Adder.Satellite","Adder.Plain"] ++ links.imports,m.ns⟩ [] ++
     satModulus μ ++ lowerDefs localGraph code ++
-    "theorem nonempty : code.isEmpty = false := by decide +kernel\n\n" ++ links.pins ++
+    "theorem nonempty : code.isEmpty = false := by\n  rw [List.isEmpty_eq_false_iff, ← List.length_pos_iff, code, bytesOf_length]\n  decide +kernel\n\n" ++ links.pins ++
     sections.replace "(cd : Call)" ("(cd : Call)" ++ links.bind)
   dispatch m links fns out fun fn target => do
     let f := fn.number
@@ -128,10 +128,13 @@ def satText (k : Src) (kernel ir facts code plan : String) (m : ModulePlan) (lin
 
 -- Keep large satellite continuations under the same elaboration
 -- discipline as Main, including calls into downstream satellites.
-private def endpointProof (term result : String) : String :=
-  let proof := term.replace GenArr.qT s!"(Dense.endpointBack cd ctx.code ({result}))"
-  if proof.utf8ByteSize > 8 * 65536 then s!"adder_run% ({proof})"
-  else proof.replace "adder_turn% " "adder_step% "
+private def endpointProof (f : Nat) (bind target term result : String) : String :=
+  let proof := (term.replace GenArr.qT s!"(Dense.endpointBack cd ctx.code ({result}))").replace "adder_turn% " "adder_step% "
+  let decl := s!"theorem hit{f} (cd : Call){bind} : {target} :=\n  "
+  if proof.utf8ByteSize ≤ 32768 then decl ++ proof ++ "\n\n"
+  else
+    let (helpers,call) := GenArr.chunkProof s!"hit{f}" s!"∀ (cd : Call){bind}, {target}" proof
+    helpers ++ decl ++ call ++ " cd\n\n"
 
 def arraySat (compiled : Kernel.Compiled) (kernel facts low code plan : String) (lo : Nat)
     (m : ModulePlan) (links : Links) : Except String String := do
@@ -156,10 +159,10 @@ def arraySat (compiled : Kernel.Compiled) (kernel facts low code plan : String) 
             String.join (List.replicate 5 " (by decide +kernel)") ++ s!" {h}"
         let term ← GenArr.follow j v [] {ret := some ret} fn.plan first name "h"
         let result := s!"Dense.mapped μ lowBodies {f} lowBody{f} {y} cd"
-        let proof := endpointProof term result
-        out := out ++ s!"theorem hit{f} (cd : Call){links.bind} : Dense.At cd code {target} (.returns ({result})) :=\n  " ++
+        let wrapper :=
           s!"Dense.arrayFrame (a := {a}) (lo := {lo}) (r := {r}) (e := {fn.entry}) (j := {r-1}) {v.ok}" ++
-          String.join (List.replicate 5 " (by decide +kernel)") ++ s!" fun _ (h : AState μ cd _ _ _ {name} _) =>\n  {proof}\n\n"
+          String.join (List.replicate 5 " (by decide +kernel)") ++ s!" fun _ (h : AState μ cd _ _ _ {name} _) =>\n  {term}"
+        out := out ++ endpointProof f links.bind s!"Dense.At cd code {target} (.returns ({result}))" wrapper result
         continue
       let k := fn.args-1
       let ts ← (List.range k).mapM fun i => do
@@ -173,17 +176,17 @@ def arraySat (compiled : Kernel.Compiled) (kernel facts low code plan : String) 
         pure s!"Dense.finishArr (E := WordCopy.layoutOf {h}) (s := {n}) (t := {t}) {v.ok} (by decide +kernel) (by decide +kernel) (by decide +kernel) {h}"
       let term ← GenArr.follow j v [] {ret := some ret} fn.plan first name "h"
       let result := s!"Dense.result μ lowBodies {f} lowBody{f} lowB{f}.next {k} cd"
-      let proof := endpointProof term result
-      out := out ++ s!"theorem hit{f} (cd : Call){links.bind} : Dense.At cd code {target} (.returns ({result})) :=\n  " ++
+      let wrapper :=
         s!"Dense.frameArr (ts := {list (ts.map tag)}) (lo := {lo}) (r := {r}) (e := {fn.entry}) (j := {r-1}) {v.ok} " ++
-        String.join (List.replicate 4 " (by decide +kernel)") ++ s!" fun _ (h : AState μ cd _ _ _ {name} _) =>\n  {proof}\n\n"
+        String.join (List.replicate 4 " (by decide +kernel)") ++ s!" fun _ (h : AState μ cd _ _ _ {name} _) =>\n  {term}"
+      out := out ++ endpointProof f links.bind s!"Dense.At cd code {target} (.returns ({result}))" wrapper result
     return out
   let (hits,w) ← job.run {}
   let imports := if w.checks.contains "PureCall." then ["Adder.Precompile"] else []
   let localGraph := { j.k with nodes := [], outs := [], requires := [], bodies := j.k.bodies.take (bodyPrefix j.fns) }
   let out := header ⟨kernel,["Adder.SatelliteArray","Adder.StepProof"] ++ links.imports,m.ns⟩ imports ++
     satModulus j.μ ++ (← GenArr.defs { j with k := localGraph } code true) ++
-    "theorem nonempty : code.isEmpty = false := by decide +kernel\n\n" ++ links.pins ++ w.defs ++ w.checks ++
+    "theorem nonempty : code.isEmpty = false := by\n  rw [List.isEmpty_eq_false_iff, ← List.length_pos_iff, code, bytesOf_length]\n  decide +kernel\n\n" ++ links.pins ++ w.defs ++ w.checks ++
     (hits.replace "(by decide +kernel)" "(adder_step% (by decide +kernel))")
   dispatch m links j.fns out fun fn _ => do
     let f := fn.number

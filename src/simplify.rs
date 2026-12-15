@@ -9,6 +9,8 @@ use ruint::aliases::U256;
 use FNode::*;
 mod word;
 mod expand;
+mod inline;
+pub use inline::{backend_supported, inline_calls, Site};
 pub use expand::{expand, expand_selected};
 
 fn literal(g: &FGraph, i: u32) -> Option<U256> {

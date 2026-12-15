@@ -29,7 +29,7 @@ use std::{
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 const HELP: &str = "Usage: adder init <dir> | check | build [--fast] [--runs N] [--verify-ir] | test [--fuzz N] | profile | deploy [--rpc-url URL --broadcast] | verify | export --sol | audit [file|0xHEX [rom-file|0xHEX]] | doctor
-  -j N     Bound concurrent Lean jobs (default CHECK_JOBS or up to four)
+  -j N     Bound concurrent Lean jobs (default CHECK_JOBS or min(CPUs, max(2, RAM GiB / 3)), fallback up to four)
   --opt-jobs N  Bound Rust candidate workers (default available CPUs, up to eight)
   --no-cache  Bypass Adder caches for build, verify or audit
   deploy   Verify and run the CREATE2 deployment script in Forge (local simulation)
@@ -258,6 +258,54 @@ fn run_command(cmd: &mut Command) -> Result<Vec<u8>> {
     Ok(out.stdout)
 }
 
+fn host_ram_bytes() -> Option<u64> {
+    #[cfg(target_os = "macos")]
+    {
+        let output = Command::new("sysctl")
+            .args(["-n", "hw.memsize"])
+            .output()
+            .ok()?;
+        if output.status.success() {
+            return std::str::from_utf8(&output.stdout)
+                .ok()?
+                .trim()
+                .parse()
+                .ok();
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let mem = fs::read_to_string("/proc/meminfo").ok()?;
+        let total = mem.lines().find_map(|s| s.strip_prefix("MemTotal:"))?;
+        return total
+            .trim()
+            .strip_suffix("kB")?
+            .trim()
+            .parse::<u64>()
+            .ok()?
+            .checked_mul(1024);
+    }
+    #[cfg(not(target_os = "linux"))]
+    None
+}
+
+fn auto_jobs(cpus: usize, bytes: Option<u64>) -> usize {
+    let jobs = bytes
+        .filter(|&n| n > 0)
+        .map_or(4, |n| (n / (3 << 30)).max(2) as usize);
+    cpus.min(jobs).max(1)
+}
+
+#[test]
+fn lean_jobs_respect_memory_and_cpu_limits() {
+    assert_eq!(auto_jobs(16, Some(24 << 30)), 8);
+    assert_eq!(auto_jobs(16, Some(11 << 30)), 3);
+    assert_eq!(auto_jobs(8, Some(2 << 30)), 2);
+    assert_eq!(auto_jobs(1, Some(32 << 30)), 1);
+    assert_eq!(auto_jobs(8, None), 4);
+    assert_eq!(auto_jobs(2, None), 2);
+}
+
 // Keep scheduling independent from selection. Joining by input index also
 // makes failures reproducible when several jobs fail.
 fn parallel<T: Send, U: Send>(jobs: usize, tasks: Vec<T>, run: impl Fn(T) -> U + Sync) -> Vec<U> {
@@ -290,6 +338,18 @@ fn parallel<T: Send, U: Send>(jobs: usize, tasks: Vec<T>, run: impl Fn(T) -> U +
 }
 
 fn lake(args: &[&str]) -> Result<()> {
+    // Lean 4.36 can crash in findOLean when concurrent replay tasks
+    // release shared import regions on macOS. Keep every named check,
+    // but isolate their lifetimes. Full --fresh replay is unchanged.
+    #[cfg(target_os = "macos")]
+    if let ["env", "leanchecker", modules @ ..] = args {
+        if modules.len() > 1 && modules.iter().all(|m| !m.starts_with('-')) {
+            for module in modules {
+                run_command(Command::new("lake").args(["env", "leanchecker", *module]))?;
+            }
+            return Ok(());
+        }
+    }
     run_command(Command::new("lake").args(args)).map(drop)
 }
 
@@ -647,8 +707,11 @@ fn execute(args: &[String]) -> Result<()> {
         let mut p = Project::open()?;
         p.jobs = jobs
             .or_else(|| env::var("CHECK_JOBS").ok()?.parse().ok())
-            .unwrap_or_else(|| std::thread::available_parallelism().map_or(1, usize::from))
-            .clamp(1, 4);
+            .unwrap_or_else(|| {
+                let cpus = std::thread::available_parallelism().map_or(1, usize::from);
+                auto_jobs(cpus, host_ram_bytes())
+            })
+            .max(1);
         p.opt_jobs = opt_jobs.unwrap_or_else(|| {
             std::thread::available_parallelism().map_or(1, usize::from).min(8)
         });

@@ -4,13 +4,13 @@
 use super::*;
 use crate::graph::{Body, LoopSpec};
 
-fn ids(xs: &[u32]) -> String {
+pub(super) fn ids(xs: &[u32]) -> String {
     xs.iter().map(u32::to_string).collect::<Vec<_>>().join(" ")
 }
-fn map(xs: &[u32], to: &[u32]) -> Vec<u32> {
+pub(super) fn map(xs: &[u32], to: &[u32]) -> Vec<u32> {
     xs.iter().map(|&x| to[x as usize]).collect()
 }
-fn spec(s: &LoopSpec, to: &[u32]) -> LoopSpec {
+pub(super) fn spec(s: &LoopSpec, to: &[u32]) -> LoopSpec {
     LoopSpec {
         body: s.body,
         count: s.count.map(|x| to[x as usize]),
@@ -25,7 +25,7 @@ fn project(g: &mut FGraph, s: LoopSpec, op: FNode) -> u32 {
         _ => unreachable!(),
     }
 }
-fn copy(g: &mut FGraph, src: &FGraph, op: FNode, to: &[u32]) -> u32 {
+pub(super) fn copy(g: &mut FGraph, src: &FGraph, op: FNode, to: &[u32]) -> u32 {
     match op {
         ALoop(l, _) | WLoop(l, _) => project(g, spec(&src.loops[l as usize], to), op),
         ALit(t) => {

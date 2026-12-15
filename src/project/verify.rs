@@ -23,6 +23,49 @@ fn artifact_names(split: bool) -> Result<Vec<String>> {
     Ok(names)
 }
 
+// GenTree schedules independent checks and transport proofs separately.
+// Its 256 KiB data parts can include several entire clone maps. Preserve
+// each part's public name as the end of a chain of smaller data modules.
+// A private subtree and its root form one blank-line-delimited group.
+fn split_tree_data() -> Result<()> {
+    const LIMIT: usize = 86_016;
+    const START: &str = "Adder.Kernel.aden\n\n";
+    const END: &str = "end\nend Artifact\n";
+    let names = artifact_names(true)?;
+    let mut next = names.len();
+    let mut manifest = String::new();
+    for name in names {
+        let path = format!("{name}.lean");
+        let source = fs::read_to_string(&path)?;
+        if name.starts_with("ArtifactPart") && source.len() > LIMIT {
+            let (header, body) = source.split_once(START).ok_or("missing tree header")?;
+            let data = body.strip_suffix(END).ok_or("missing tree trailer")?;
+            let mut group = String::new();
+            let mut import = String::new();
+            for decl in data.split_inclusive("\n\n") {
+                if !group.is_empty() && group.len() + decl.len() > LIMIT {
+                    let part = format!("ArtifactPart{next}");
+                    next += 1;
+                    write_changed(
+                        &format!("{part}.lean"),
+                        &format!("{import}{header}{START}{group}{END}"),
+                    )?;
+                    manifest += &format!("{part}\n");
+                    import = format!("import {part}\n");
+                    group.clear();
+                }
+                group += decl;
+            }
+            if !import.is_empty() {
+                write_changed(&path, &format!("{import}{header}{START}{group}{END}"))?;
+            }
+        }
+        manifest += &format!("{name}\n");
+    }
+    write_changed("Artifact.modules", &manifest)?;
+    Ok(())
+}
+
 fn generated(mut key: cache::Key, module: &str, split: bool) -> Result<cache::Key> {
     key.file(format!("{module}.spec"))?;
     if split {
@@ -234,7 +277,11 @@ impl Project {
             gen
         };
         write_changed("Gen.lean", &gen)?;
-        lake(&["build", &format!("+{lib}")])?;
+        if has("rewrite") && fs::read_to_string(format!("{base}.rewrite"))?.starts_with("EDIT ") {
+            lake(&["build", &format!("+{lib}"), "+Adder.PrefixMul"])?;
+        } else {
+            lake(&["build", &format!("+{lib}")])?;
+        }
         let mut inputs = cache::Key::project(self)?;
         inputs.file("Gen.lean")?;
         inputs.directory(Path::new("out"))?;
@@ -253,6 +300,9 @@ impl Project {
             println!("Proof generation cache hit");
         } else {
             lake(&["env", "lean", "Gen.lean"])?;
+            if tree {
+                split_tree_data()?;
+            }
             if split && !has("low") && bundle.is_none() {
                 fs::remove_file("Artifact.unsplit")?;
             }

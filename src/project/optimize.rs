@@ -221,6 +221,63 @@ fn frame_cost(code: &[u8], cases: &[Case]) -> Result<FrameCost> {
     Ok(FrameCost { swaps, gas })
 }
 
+// Count the relocated JUMP for each call rather than the destination,
+// which may be shared by sites on different branches of the caller.
+fn backend_trials(
+    c: &Candidate,
+    graph: &adder::graph::Parsed,
+    sample: &profile::Sample,
+    workload: &[Case],
+    trace: bool,
+) -> Result<Vec<Vec<adder::simplify::Site>>> {
+    let plan = fs::read_to_string(c.path.with_extension("plan"))?;
+    let facts = fs::read_to_string(c.path.with_extension("facts"))?;
+    let reloc = c.path.with_extension("reloc");
+    let mut hits = BTreeMap::new();
+    let mut size = c.code.len();
+    if reloc.exists() {
+        let (end, _, calls, _): (usize, Vec<usize>, Vec<(usize, usize)>, Vec<(usize, usize)>) =
+            serde_json::from_slice(&fs::read(reloc)?)?;
+        // Exclude linked literal data from the last FN's extent while
+        // reserving those bytes in the deployment budget.
+        size = end.min(size);
+        if !workload.is_empty() && !c.path.with_extension("rewrite").exists() {
+            let jumps = crate::frame_plan::site_jumps(graph, &plan, &facts, &calls);
+            for &site in jumps.values() {
+                hits.insert(site, 0u64);
+            }
+            if !jumps.is_empty() {
+                for case in workload {
+                    let (_, execution) = case.profile(&c.code, "", None)?;
+                    for (pc, op, _) in execution.steps {
+                        if op == 0x56 {
+                            if let Some(site) = jumps.get(&pc) {
+                                let count = hits.get_mut(site).unwrap();
+                                *count = count.saturating_add(case.weight());
+                            }
+                        }
+                    }
+                }
+            }
+            if trace {
+                eprintln!("IR site hits {hits:?}");
+            }
+        }
+    }
+    Ok(crate::frame_plan::backend_plans(
+        graph,
+        &plan,
+        &facts,
+        size,
+        INLINE_LIMIT.saturating_sub(c.code.len() - size),
+        &sample.calls,
+        workload
+            .iter()
+            .fold(0u64, |s, c| s.saturating_add(c.weight())),
+        &hits,
+    ))
+}
+
 impl Candidate {
     fn read(path: PathBuf, runs: u64, plan: &ExportPlan) -> Result<Self> {
         let code = bytes(fs::read_to_string(path.with_extension("hex"))?.trim())?;
@@ -1248,7 +1305,139 @@ import Adder.GenBundle
             if trace {
                 eprintln!("{module} · {} distinct layouts · {skipped} duplicate codegens skipped · {} distinct measurements", layouts.len(), prices.len());
             }
-            if module == "Export" && auto_inline {
+            let eligible = module == "Export"
+                && !fast
+                && !self.build.external_rom
+                && !self.bounded_layout
+                && adder::simplify::backend_supported(&graph)
+                && !fs::read_to_string("Export.graph")?
+                    .lines()
+                    .any(|s| s.starts_with("DYNAMIC_RETURN") || s.starts_with("PAIR_RETURN"));
+            let backend = eligible && sample.is_some();
+            if eligible {
+                let mut plans = vec![vec![]];
+                if auto_inline {
+                    if let (Some(c), Some(profile)) =
+                        (cascade.as_ref().or(best.as_ref()), sample.as_ref())
+                    {
+                        if c.path.with_extension("plan").exists() {
+                            plans.extend(backend_trials(c, &graph, profile, &workload, trace)?);
+                        }
+                    }
+                }
+                // Probe a single site before growing the set. A loss larger
+                // than the remaining call overhead indicates a layout change
+                // (e.g. a shared jump table became separate switch trees).
+                let mut declined = Vec::new();
+                let base_price = cascade
+                    .iter()
+                    .chain(best.iter())
+                    .map(|c| c.price)
+                    .min()
+                    .unwrap_or(u128::MAX);
+                for (i, sites) in plans.iter().enumerate() {
+                    if declined
+                        .iter()
+                        .any(|prefix: &Vec<_>| sites.starts_with(prefix))
+                    {
+                        continue;
+                    }
+                    let Some((text, proof)) = adder::simplify::inline_calls(&graph, sites, true)
+                    else {
+                        continue;
+                    };
+                    let input = tmp.path().join(format!("inline-{i}.graph"));
+                    let out = tmp.path().join(format!("inline-{i}"));
+                    fs::write(&input, text)?;
+                    let mut cmd = Command::new(env::current_exe()?);
+                    cmd.env("ADDER_VERIFY_IR", "1")
+                        .arg("__candidate")
+                        .arg(&input)
+                        .arg(&out)
+                        .args([
+                            "--runs",
+                            &runs.to_string(),
+                            "--turns",
+                            &MODEL_TURNS.to_string(),
+                            "--hot",
+                            "1",
+                            "--cascade",
+                            "1",
+                            "--beam",
+                            "3",
+                            "--moves",
+                            "3",
+                            "--swap",
+                            "6",
+                            "--again",
+                            "0",
+                        ]);
+                    if orders {
+                        cmd.args(["--frame-order", "3"]);
+                    }
+                    if let Err(e) = cache::layout(&mut cmd, !self.no_cache) {
+                        if trace {
+                            eprintln!("IR sites {sites:?} declined · {e}");
+                        }
+                        continue;
+                    }
+                    let path = out.join("code");
+                    if !path.with_extension("hex").exists() {
+                        if !sites.is_empty() && path.with_extension("obj").exists() {
+                            declined.push(sites.clone());
+                        }
+                        continue;
+                    }
+                    // Only the structured proof format consumes EDIT records.
+                    if !path.with_extension("plan").exists() {
+                        continue;
+                    }
+                    let mut candidate = Candidate::read(path, runs, &plan)?;
+                    if !(1..=INLINE_LIMIT).contains(&candidate.code.len())
+                        || self.build.exceeds(&candidate.path, &candidate.code)?
+                    {
+                        continue;
+                    }
+                    candidate.check_unpriced(&checks)?;
+                    if measured {
+                        if let Err(e) = candidate.measure_once(&workload, &mut prices) {
+                            if strict_candidates() {
+                                return Err(e.into());
+                            }
+                            rejected = Some(e);
+                            continue;
+                        }
+                        if !sites.is_empty()
+                            && candidate.price > base_price.saturating_add(base_price / 20)
+                        {
+                            declined.push(sites.clone());
+                        }
+                        let score = (candidate.price, candidate.code.len());
+                        scores[0] = Some(scores[0].map_or(score, |prev| score.min(prev)));
+                        measured_count += 1;
+                    }
+                    let file = candidate.path.with_extension("rewrite");
+                    let post = if file.exists() {
+                        fs::read_to_string(&file)?
+                    } else {
+                        String::new()
+                    };
+                    if trace {
+                        eprintln!(
+                            "IR sites {sites:?} · PrefixMul {} · {} B · price {}",
+                            proof
+                                .lines()
+                                .filter(|l| l.starts_with("SITE ") && l.ends_with(" 6 0"))
+                                .count(),
+                            candidate.code.len(),
+                            candidate.price
+                        );
+                    }
+                    fs::write(file, proof + &post)?;
+                    consider(&mut cascade, candidate);
+                }
+            }
+            if module == "Export" && auto_inline && (!backend || names.is_empty()) {
                 // The expanded form competes first. With no explicit frames,
                 // try sharing repeated local arithmetic in a second export.
                 let budget = INLINE_LIMIT.saturating_sub(baseline.unwrap_or(INLINE_LIMIT));

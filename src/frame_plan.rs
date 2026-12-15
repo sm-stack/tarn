@@ -1,8 +1,6 @@
-//! Select source expansion sites before the final graph is exported.
-//! The placement planner considers scalar leaves. The cascade planner
-//! also considers frames returning into a hash. Neither duplicates
-//! a failing operation or an allocation. Lean re-reads the annotated source
-//! with the plan and checks the link independently.
+//! Plan individual word call sites from linked code and a workload.
+//! For unsupported graphs the source planner retains the original
+//! frame-level expansion budget and reader proof.
 use adder::graph::{FNode, Parsed};
 use std::collections::BTreeMap;
 
@@ -98,7 +96,7 @@ fn reuse(nodes: &[FNode]) -> usize {
 
 // Bound the additional source nodes even when most operations disappear
 // during lowering. Account for callees duplicated by an expanded parent.
-const MAX_EXTRA_NODES: usize = 2048;
+const MAX_FRONTEND_EXTRA_NODES: usize = 2048;
 
 pub fn plan(graph: &Parsed, names: &[&str], budget: usize, turns: u64) -> String {
     guided(graph, names, budget, turns, None, &[])
@@ -202,7 +200,7 @@ pub fn guided(
     }
     choices.sort();
     let mut left = budget;
-    let mut remaining = MAX_EXTRA_NODES;
+    let mut remaining = MAX_FRONTEND_EXTRA_NODES;
     let mut selected = BTreeMap::new();
     let mut blocked = std::collections::BTreeSet::new();
     for (_, j, std::cmp::Reverse(d), cost, nodes) in choices {
@@ -284,7 +282,7 @@ mod tests {
         g.bodies[0]
             .graph
             .nodes
-            .resize(MAX_EXTRA_NODES + 1, FNode::WVar(0));
+            .resize(MAX_FRONTEND_EXTRA_NODES + 1, FNode::WVar(0));
         assert_eq!(plan(&g, &["square"], usize::MAX, 1), "");
         assert_eq!(guided(&g, &["square"], usize::MAX, 1, Some(&BTreeMap::from([(0, 9)])), &[]), "");
     }
@@ -375,4 +373,271 @@ pub fn cascade(plan: &str, size: usize, limit: usize) -> Result<Vec<usize>, &'st
         }
     }
     Ok(result)
+}
+
+/// A CALL record lists lowered result ids after the semicolon. Follow
+/// their "is" facts back to an exported projection, then associate it
+/// with the JUMP just after the relocated two-byte entry address.
+/// Refuse ambiguous associations and use caller counts as a fallback.
+pub fn site_jumps(
+    graph: &Parsed,
+    plan: &str,
+    facts: &str,
+    relocations: &[(usize, usize)],
+) -> BTreeMap<usize, adder::simplify::Site> {
+    let mut bodies = Vec::new();
+    let mut results = BTreeMap::new();
+    let mut unit = 0;
+    for line in facts.lines() {
+        let mut fields = line.split_whitespace();
+        match (fields.next(), fields.next(), fields.next()) {
+            (Some("B"), Some(id), _) => {
+                let Ok(body) = id.parse::<usize>() else {
+                    return BTreeMap::new();
+                };
+                bodies.push(body);
+                unit = body + 1;
+            }
+            (Some("N"), _, _) => unit = 0,
+            (Some(low), Some("is"), Some(src)) => {
+                let g = if unit == 0 {
+                    &graph.graph
+                } else {
+                    &graph.bodies[unit - 1].graph
+                };
+                let (Ok(low), Ok(src)) = (low.parse::<usize>(), src.parse::<usize>()) else {
+                    continue;
+                };
+                if let Some(&FNode::WLoop(l, _)) = g.nodes.get(src) {
+                    let site = (l as usize, g.loops[l as usize].body as usize);
+                    results
+                        .entry((unit, low))
+                        .and_modify(|old| {
+                            if *old != Some(site) {
+                                *old = None;
+                            }
+                        })
+                        .or_insert(Some(site));
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut calls = relocations.iter();
+    let mut jumps = BTreeMap::new();
+    unit = 0;
+    for line in plan.lines() {
+        let mut fields = line.split_whitespace();
+        match fields.next() {
+            Some("FN") => {
+                let Some(&body) = fields
+                    .next()
+                    .and_then(|s| s.parse::<usize>().ok())
+                    .and_then(|id| bodies.get(id))
+                else {
+                    return BTreeMap::new();
+                };
+                unit = body + 1;
+            }
+            Some("CALL") => {
+                let Some(&(addr, id)) = calls.next() else {
+                    return BTreeMap::new();
+                };
+                if fields.next().and_then(|s| s.parse().ok()) != Some(id) {
+                    return BTreeMap::new();
+                }
+                let Some((_, projections)) = line.split_once(';') else {
+                    continue;
+                };
+                for result in projections
+                    .split_whitespace()
+                    .filter_map(|s| s.parse().ok())
+                {
+                    if let Some(&Some((l, callee))) = results.get(&(unit, result)) {
+                        if bodies.get(id) == Some(&callee) {
+                            jumps.insert(addr + 2, (unit, l));
+                            break;
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    if calls.next().is_some() {
+        return BTreeMap::new();
+    }
+    jumps
+}
+
+/// Rank sites by weighted hits per linked FN byte, including literal
+/// pushes. B records translate emission order to source ids.
+pub fn backend_plans(
+    graph: &Parsed,
+    plan: &str,
+    facts: &str,
+    size: usize,
+    limit: usize,
+    calls: &BTreeMap<usize, u64>,
+    entries: u64,
+    site_hits: &BTreeMap<adder::simplify::Site, u64>,
+) -> Vec<Vec<adder::simplify::Site>> {
+    let bodies: Vec<usize> = facts
+        .lines()
+        .filter_map(|s| s.strip_prefix("B ")?.parse().ok())
+        .collect();
+    let mut starts: Vec<(usize, usize)> = plan
+        .lines()
+        .filter_map(|s| {
+            let mut fields = s.strip_prefix("FN ")?.split_whitespace();
+            let body = *bodies.get(fields.next()?.parse::<usize>().ok()?)?;
+            Some((fields.next()?.parse().ok()?, body))
+        })
+        .collect();
+    starts.sort_unstable();
+    starts.push((size, usize::MAX));
+    let bytes: BTreeMap<_, _> = starts
+        .windows(2)
+        .map(|w| (w[0].1, w[1].0.saturating_sub(w[0].0).max(1)))
+        .collect();
+    // Without a workload, propagate one entry through the acyclic
+    // call graph. The layout worker will compare model costs in this case.
+    let mut modeled = BTreeMap::new();
+    let (calls, entries) = if entries == 0 {
+        for unit in (0..=graph.bodies.len()).rev() {
+            let (g, hits) = if unit == graph.bodies.len() {
+                (&graph.graph, 1u64)
+            } else {
+                (
+                    &graph.bodies[unit].graph,
+                    modeled.get(&unit).copied().unwrap_or(0),
+                )
+            };
+            for call in &g.loops {
+                let total = modeled.entry(call.body as usize).or_insert(0u64);
+                *total = total.saturating_add(hits);
+            }
+        }
+        (&modeled, 1)
+    } else {
+        (calls, entries)
+    };
+    let mut ranked = Vec::new();
+    for (unit, g) in std::iter::once(&graph.graph)
+        .chain(graph.bodies.iter().map(|b| &b.graph))
+        .enumerate()
+    {
+        let hits = if unit == 0 {
+            entries
+        } else {
+            calls.get(&(unit - 1)).copied().unwrap_or(0)
+        };
+        if hits == 0 {
+            continue;
+        }
+        for (l, call) in g.loops.iter().enumerate() {
+            let j = call.body as usize;
+            let Some(&cost) = bytes.get(&j) else { continue };
+            if call.count.is_some()
+                || !graph.bodies[j].graph.loops.is_empty()
+                || calls.get(&j) == Some(&0)
+            {
+                continue;
+            }
+            let hits = site_hits.get(&(unit, l)).copied().unwrap_or(hits);
+            if hits == 0 {
+                continue;
+            }
+            ranked.push((
+                std::cmp::Reverse(u128::from(hits) * 65536 / cost as u128),
+                j,
+                (unit, l),
+                cost,
+            ));
+        }
+    }
+    ranked.sort_unstable();
+    let mut plans = Vec::new();
+    // Also try each leaf independently. Sharing across clones can change
+    // the ranking, and the last clone may eliminate a whole linked frame.
+    let mut seen = std::collections::BTreeSet::new();
+    let leaves = ranked.iter().map(|r| r.1).filter(|&j| seen.insert(j));
+    for group in std::iter::once(None).chain(leaves.take(4).map(Some)) {
+        let mut left = limit.saturating_sub(size);
+        let mut sites = Vec::new();
+        for &(_, j, site, cost) in &ranked {
+            if group.is_some_and(|k| k != j) || cost > left {
+                continue;
+            }
+            left -= cost;
+            sites.push(site);
+        }
+        for count in [
+            1,
+            sites.len().div_ceil(4),
+            sites.len().div_ceil(2),
+            (3 * sites.len()).div_ceil(4),
+            sites.len(),
+        ] {
+            let subset = sites[..count.min(sites.len())].to_vec();
+            if !subset.is_empty() && !plans.contains(&subset) {
+                plans.push(subset);
+            }
+        }
+    }
+    plans
+}
+
+#[test]
+fn backend_budget_uses_linked_sizes_and_caller_counts() {
+    let p = adder::graph::parse("B\nWV 0\nU 1\nwadd 0 1\nN 2\nB\nWV 0\nwcall 0 0 0\nN 1\nW 4\nW 36\nwcall 0 0 0\nwcall 0 0 1\nwcall 1 0 0\nO 2 3 4\n");
+    let plans = backend_plans(
+        &p,
+        "FN 0 30\nFN 1 60\n",
+        "B 1\nB 0\n",
+        100,
+        180,
+        &BTreeMap::from([(0, 12), (1, 10)]),
+        1,
+        &BTreeMap::new(),
+    );
+    assert_eq!(plans, vec![vec![(2, 0)], vec![(2, 0), (0, 0)]]);
+    let jumps = site_jumps(
+        &p,
+        "CALL 0 4 : 0 ; 6 7\nCALL 0 5 : 1 ; 8\nFN 1 60\nCALL 0 6 : 0 ; 2\n",
+        "B 0\nN 2\nB 1\n2 is 1 | 1\nN 1\n7 is 2 | 1\n8 is 3 | 2\n",
+        &[(9, 0), (19, 0), (65, 0)],
+    );
+    assert_eq!(
+        jumps,
+        BTreeMap::from([(11, (0, 0)), (21, (0, 1)), (67, (2, 0))])
+    );
+    let hits = BTreeMap::from([((0, 0), 0), ((0, 1), 8), ((2, 0), 3)]);
+    let plans = backend_plans(
+        &p,
+        "FN 0 60\n",
+        "B 0\n",
+        100,
+        180,
+        &BTreeMap::from([(0, 11), (1, 10)]),
+        10,
+        &hits,
+    );
+    assert_eq!(plans, vec![vec![(0, 1)], vec![(0, 1), (2, 0)]]);
+    let mut big = p;
+    big.bodies[0]
+        .graph
+        .nodes
+        .resize(MAX_FRONTEND_EXTRA_NODES + 1, FNode::WVar(0));
+    let plans = backend_plans(
+        &big,
+        "FN 0 60\n",
+        "B 0\n",
+        100,
+        140,
+        &BTreeMap::new(),
+        0,
+        &BTreeMap::new(),
+    );
+    assert_eq!(plans, vec![vec![(0, 0)]]);
 }

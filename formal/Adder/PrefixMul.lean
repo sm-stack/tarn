@@ -1,4 +1,5 @@
 import Adder.Expr
+import Adder.Rewrite
 
 /-! Folding a constant tag into a multiplier for high-byte hash inputs.
     The index is shared with its bit tests. A marker at bit 128 vanishes
@@ -174,6 +175,18 @@ private theorem top {x y k : Nat} (h : x / 2^160 = y / 2^160) (hk : k ≤ 12) :
     rw [show 31-j = 20 + (11-j) by omega, Nat.pow_add]
   rw [e, ← Nat.div_div_eq_div_mul, ← Nat.div_div_eq_div_mul, h]
 
+/-- The same identity for a checked graph edge, independent of syntax. -/
+theorem prefixBytes (x b m t s off len : Nat)
+    (h : b < 2^32 ∧ m < 2^32 ∧ 160 ≤ s ∧ s ≤ 192 ∧ t < 2^256 ∧
+      t % 2^224 = 0 ∧ off + len ≤ 12) :
+    ((wordBytes (wmul ((2^128 ||| b) ||| (x &&& m)) (2^s + t / 2^128))).drop off).take len =
+    ((wordBytes (wor t (wshl s (b ||| (x &&& m))))).drop off).take len := by
+  obtain ⟨hb,hm,hs,he,ht,hz,hc⟩ := h
+  have small := Nat.or_lt_two_pow hb (Nat.and_lt_two_pow x hm)
+  have mark := Nat.two_pow_add_eq_or_of_lt (Nat.lt_trans small (by decide : 2^32 < 2^128)) 1
+  rw [Nat.mul_one] at mark
+  rw [List.take_drop, List.take_drop, Nat.or_assoc, ← mark, top (product _ _ _ small hs he ht hz) hc]
+
 private theorem part_den (w : E) (cut : Nat × Nat) :
     ((wordBytes ((part env true w cut).den μ cd ctx r)).drop cut.1).take cut.2 =
     ((wordBytes ((part env false w cut).den μ cd ctx r)).drop cut.1).take cut.2 := by
@@ -232,3 +245,71 @@ theorem frames_out (p : Prog) (f : Fns) :
   exact frames_out _ _
 
 end Adder.PrefixMul
+
+namespace Adder.Kernel.Simplify
+variable {μ i : Nat} {cd : Call} {L L' : Loops} {ir : List Node} {t : Cert}
+
+def prefixOk (d : Ctx) (x y : Nat) (cut : Nat × Nat) : Bool :=
+  if x = y then true else
+  match get d x, get d y with
+  | some (.op .or [tag,sh]), some (.op .mul [arg,k]) =>
+    match get d sh, get d arg with
+    | some (.op .shl [s,idx]), some (.op .or [mark,masked]) =>
+      match get d idx, get d masked with
+      | some (.op .or [base,z]), some (.op .and [_v,mask]) =>
+        match lit d tag, lit d s, lit d base, lit d mask with
+        | some t, some r, some b, some m =>
+          decide (z = masked ∧ lit d mark = some (2^128 ||| b) ∧ lit d k = some (2^r + t / 2^128) ∧
+            b < 2^32 ∧ m < 2^32 ∧ 160 ≤ r ∧ r ≤ 192 ∧ t < 2^256 ∧ t % 2^224 = 0 ∧ cut.1 + cut.2 ≤ 12)
+        | _,_,_,_ => false
+      | _,_ => false
+    | _,_ => false
+  | _,_ => false
+
+theorem prefixOk_sound {d : Ctx} {v : Nat → Nat} (h : Values d none v) {x y off len}
+    (e : prefixOk d x y (off,len) = true) :
+    ((wordBytes (v y)).drop off).take len = ((wordBytes (v x)).drop off).take len := by
+  unfold prefixOk at e
+  split at e
+  · subst y; rfl
+  split at e <;> try contradiction
+  rename_i tag sh arg k hx hy
+  split at e <;> try contradiction
+  rename_i s idx mark masked hsh harg
+  split at e <;> try contradiction
+  rename_i base z w mask hi hm
+  split at e <;> try contradiction
+  rename_i t r b m ht hr hb hmask
+  obtain ⟨rfl,hmark,hk,ok⟩ := of_decide_eq_true e
+  simp only [h.op hx,h.op hy,h.op hsh,h.op harg,h.op hi,h.op hm,List.map,
+    h.litEq ht,h.litEq hr,h.litEq hb,h.litEq hmask,h.litEq hmark,h.litEq hk]
+  exact Adder.PrefixMul.prefixBytes (v w) b m t r off len ok
+
+def prefixes (d : Ctx) : List Nat → List Nat → List (Nat × Nat) → Bool
+  | [], [], [] => true
+  | x::xs, y::ys, cut::cs => prefixOk d x y cut && prefixes d xs ys cs
+  | _,_,_ => false
+
+theorem prefixes_sound {d : Ctx} {v : Nat → Nat} (h : Values d none v) (xs ys cs)
+    (e : prefixes d xs ys cs = true) : cutBytes (ys.map v) cs = cutBytes (xs.map v) cs := by
+  induction xs generalizing ys cs with
+  | nil => cases ys <;> cases cs <;> first | rfl | cases e
+  | cons x xs ih =>
+    cases ys <;> cases cs <;> try cases e
+    rename_i y ys cut cs
+    obtain ⟨off,len⟩ := cut
+    simp only [prefixes,Bool.and_eq_true] at e
+    simp only [List.map,cutBytes,prefixOk_sound h e.1,ih _ _ e.2]
+
+theorem prefixSite {xs ys cs} (hd : CtxOk ir t.dst)
+    (hx : renamed t i = some (.hash xs cs)) (hy : get t.dst (t.atN i) = some (.hash ys cs))
+    (ok : prefixes t.dst xs ys cs = true) :
+    Span μ cd L L' ir t i (i+1) := by
+  apply site hx
+  intro env
+  rw [expose hd hy]
+  have h : Values t.dst none (den μ cd L' env ir) := values hd (by simp [Bound])
+  have he := prefixes_sound h _ _ _ ok
+  unfold den at he
+  simp only [result,evalNode,failureAt,Call.hashParts,he]
+end Adder.Kernel.Simplify

@@ -15,6 +15,111 @@ import Adder.Call
 import Adder.Aside
 import Adder.DynamicReturn
 
+import Adder.ArrLoop
+
+namespace Adder.Kernel.Simplify
+variable {μ i j n p : Nat} {cd : Call} {L L' : Loops} {a : Body} {bs : List Body}
+  {ir : List Node} {t c : Cert} {ws : List Nat}
+
+/-- Substitution for one scalar leaf. No argument may be read from
+    the caller environment by accident. -/
+def independent : Node → Bool
+  | .var .. | .wvar .. | .pick .. | .avar .. => false
+  | _ => true
+
+def cloned (c : Cert) (ws : List Nat) (i : Nat) : Bool :=
+  match get c.src i with
+  | none => false
+  | some (.wvar j) => decide (j < ws.length ∧ c.atN i = nth ws j)
+  | some x => independent x && decide (x.arefs = [] ∧ get c.dst (c.atN i) = some (x.sent c.atN c.atN))
+
+def Cloned (c : Cert) (ws : List Nat) (lo hi : Nat) :=
+  ∀ i, lo ≤ i → i < hi → cloned c ws i = true
+
+theorem Cloned.join {l m r} (x : Cloned c ws l m) (y : Cloned c ws m r) : Cloned c ws l r :=
+  fun i a b => if h : i < m then x i a h else y i (by omega) b
+
+theorem clonedRange {lo len} (ok : (List.range' lo len).all (cloned c ws) = true) :
+    Cloned c ws lo (lo+len) :=
+  fun i a b => List.all_eq_true.mp ok i (List.mem_range'_1.mpr ⟨a,b⟩)
+
+theorem cloneDen {g : List Node} {env : Env}
+    (hg : CtxOk g c.src) (hd : CtxOk ir c.dst) (ok : Cloned c ws 0 n) (hi : i < n) :
+    den μ cd L env ir (c.atN i) =
+      den μ cd L (callEnv (stateAt μ cd L env ir ws [])) g i := by
+  induction i using Nat.strongRecOn with
+  | _ i ih =>
+    have h := ok i (Nat.zero_le _) hi
+    unfold cloned at h
+    split at h
+    · cases h
+    · rename_i k hk
+      obtain ⟨lt,eq⟩ := of_decide_eq_true h
+      rw [eq, den_wvar _ _ _ _ _ (ctx_node hg (lookup hk).1)]
+      exact (nth_map_at _ ws k lt).symm
+    · rename_i x _ hx
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+      have hr := (lookup hx).2
+      simp only [Node.readsB, Bool.and_eq_true] at hr
+      let inner := callEnv (stateAt μ cd L env ir ws [])
+      have hw : ∀ k, k ∈ x.wrefs → den μ cd L env ir (c.atN k) = den μ cd L inner g k := by
+        intro k hk
+        have l := allBelowB_mem _ hr.1 k hk
+        exact ih k l (by omega)
+      have eq := evalNode_sent μ cd L env (fa := c.atN)
+        (a := (eval μ cd L env ir).2) (a' := (eval μ cd L inner g).2)
+        (v := (eval μ cd L env ir).1) (v' := (eval μ cd L inner g).1)
+        (fw := c.atN) x hw (by simp [h.2.1])
+      rw [den_eq _ _ _ _ _ _ _ (ctx_node hd (lookup h.2.2).1) (readsB_sound _ (lookup h.2.2).2),
+          den_eq _ _ _ _ _ _ _ (ctx_node hg (lookup hx).1) (readsB_sound _ (lookup hx).2), eq]
+      have e := h.1
+      cases x <;> first | rfl | cases e
+
+def scalarResult : Node → Bool
+  | .input .. | .const .. | .add .. | .mul .. | .ite .. | .neg .. | .word .. | .read ..
+  | .size | .value | .keccak .. | .hash .. | .num .. | .ofWord .. | .op .. | .wvar .. => true
+  | _ => false
+
+theorem Sync.inlineCall (h : Sync [] (loopsBelow μ cd bs n) L') (hd : CtxOk ir t.dst)
+    (hx : renamed t i = some (.call j ws [] (.word p)))
+    (ha : bodyAt bs j = some a) (lt : j < n) (e : a.nodes.all (earlier j) = true)
+    (req : a.requires = []) (hg : CtxOk a.nodes c.src) (dst : c.dst = t.dst)
+    (ok : Cloned c ws 0 c.src.nodes) (hp : p < a.next.length)
+    (hb : nth a.next p < c.src.nodes) (out : t.atN i = c.atN (nth a.next p))
+    (tail : ((get t.dst (t.atN i)).map scalarResult) = some true) :
+    Span μ cd (loopsBelow μ cd bs n) L' ir t i (i+1) := by
+  apply site hx
+  intro env
+  obtain ⟨x,hx',hs⟩ := Option.map_eq_some_iff.mp tail
+  have rest : (atNode μ cd L' env ir (t.atN i)).1.2 = [] ∧
+      (atNode μ cd L' env ir (t.atN i)).2 = none := by
+    rw [expose hd hx']
+    cases x <;> first | exact ⟨rfl,rfl⟩ | cases hs
+  simp only [result, evalNode, failureAt, acalledBelow_at μ cd ha n lt, applied,
+    req, firstFailure, outOf, Ended.words, Ended.failure, nth_map_at _ _ _ hp]
+  refine Prod.ext (Prod.ext ?_ rest.1) rest.2
+  change den μ cd L' env ir (t.atN i) = _
+  rw [out, cloneDen (c := c) hg (dst.symm ▸ hd) ok hb]
+  unfold den
+  rw [liftEval h (Nat.le_of_lt lt) e]
+  rfl
+
+-- Rebuilding and dropping [0,lo) for every gap is quadratic in the
+-- number of sites. Check exactly the untouched interval instead.
+theorem Sync.copyRange {skip} (h : Sync skip L L') (hd : CtxOk ir t.dst) (lo hi : Nat)
+    (ok : (List.range' lo (hi-lo)).all (copied skip t) = true) :
+    Span μ cd L L' ir t lo hi := by
+  intro env i a b
+  have e := List.all_eq_true.mp ok i (List.mem_range'_1.mpr ⟨a, by omega⟩)
+  unfold copied at e
+  split at e
+  · cases e
+  · rename_i x hx
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at e
+    exact ⟨x,hx,(expose hd e.2).trans (h.one _ _ _ e.1)⟩
+
+end Adder.Kernel.Simplify
+
 namespace Adder.Kernel.Gen
 
 /-! The checker takes a loop and a call over words alone. `Gen` reads and
@@ -203,11 +308,16 @@ def trie {α : Type} (item : α → String) : Trie α → String
 
 -- A subtree is named only when keeping both children inline would
 -- exceed the budget. References cost no constructor applications.
-private def trieDef {α : Type} (split : Bool) (name ty : String) (item : α → String)
+def trieDef {α : Type} (split : Bool) (name ty : String) (item : α → String)
     (t : Trie α) : String :=
   let root := s!"noncomputable def {name} : Trie {ty} :=\n  "
   if !split then root ++ trie item t ++ "\n\n" else
   let (defs, _, body) := render t 1
+  -- Small trees keep private children in the same declaration group.
+  -- Sharded trees need public names across module boundaries.
+  let defs := if defs.utf8ByteSize + body.utf8ByteSize < 56000 then
+      (defs.replace "noncomputable def " "private noncomputable def ").replace "\n\n" "\n"
+    else defs
   defs ++ root ++ body ++ "\n\n"
 where
   render : Trie α → Nat → String × Nat × String
@@ -216,13 +326,13 @@ where
       let (ld, ln, left) := render l (2*i)
       let (rd, rn, right) := render r (2*i+1)
       let value := (v.map fun a => s!"(some ({item a}))").getD "none"
-      if ln + rn < 512 then
+      if ln + rn < 512 && left.utf8ByteSize + right.utf8ByteSize + value.utf8ByteSize < 56000 then
         (ld ++ rd, ln + rn + 1, s!"(.node {value} {left} {right})")
       else
         let child (j : Nat) (n : Nat) (body : String) :=
           if n == 0 then ("", body) else
           let ref := s!"{name}_sub{j}"
-          (s!"private noncomputable def {ref} : Trie {ty} :=\n  {body}\n", ref)
+          (s!"noncomputable def {ref} : Trie {ty} :=\n  {body}\n\n", ref)
         let (a,x) := child (2*i) ln left
         let (b,y) := child (2*i+1) rn right
         (ld ++ rd ++ a ++ b, 1, s!"(.node {value} {x} {y})")
@@ -795,6 +905,31 @@ private def openEquation (name args : String) (expr : Bool → String) : String 
     turns and the transport through surrounding loops use shared lemmas. -/
 private def siteText (pre : String) (u : Nat) (t : Simplify.Cert) (e : LoopEdit) : Except String (String × String) := do
   let i := e.index
+  if e.mode == 5 then
+    let some (.call j ws [] (.word p)) := Simplify.renamed t i | throw "expected scalar call"
+    let key := s!"{pre}clone{u}_{e.count}"
+    let cert := s!"{pre}exCert{u}"
+    let mut defs := ""
+    if e.count == i then
+      let [(ids,[])] := e.states | throw "missing substitution"
+      defs := trieDef true (key ++ "Map") "Nat" toString (ofList ids)
+      defs := defs ++ s!"noncomputable def {key} : Simplify.Cert := ⟨{pre}leaf{j}, {cert}.dst, {key}Map⟩\n\n"
+      let mut proof := ""
+      for lo in [0:ids.length:100] do
+        let len := min 100 (ids.length-lo)
+        let name := s!"{key}Part{lo}"
+        defs := defs ++ s!"theorem {name} : (List.range' {lo} {len}).all (Simplify.cloned {key} {loopNums ws}) = true := by decide +kernel\n\n"
+        let part := s!"(Simplify.clonedRange {name})"
+        proof := if lo == 0 then part else s!"(Simplify.Cloned.join {proof} {part})"
+      defs := defs ++ s!"theorem {key}Ok : Simplify.Cloned {key} {loopNums ws} 0 {ids.length} := {proof}\n\n"
+    let args := s!"(t := {cert}) (i := {i}) (j := {j}) (ws := {loopNums ws}) (p := {p}) (c := {key}) (a := {pre}exOld{j+1})"
+    return (defs, s!"(h.inlineCall {args} hd (by decide +kernel) a{i} (by decide) (by decide +kernel) (by decide +kernel) {pre}leaf{j}Ok rfl {key}Ok (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel))")
+  if e.mode == 6 then
+    let some (.hash xs cuts) := Simplify.renamed t i | throw "expected source hash"
+    let some (.hash ys _) := Simplify.get t.dst (t.atN i) | throw "expected target hash"
+    let cs := list (cuts.map fun (off,len) => s!"({off},{len})")
+    let args := s!"(t := {pre}exCert{u}) (i := {i}) (xs := {loopNums xs}) (ys := {loopNums ys}) (cs := {cs})"
+    return ("", s!"(Simplify.prefixSite {args} hd (by decide +kernel) (by decide +kernel) (by decide +kernel))")
   let some (.loop j c ws ar o) := Simplify.renamed t i | throw "expected loop site"
   let key := s!"{pre}ex{u}_{i}"
   let ir := s!"{pre}exNew{u}.nodes"
@@ -903,6 +1038,18 @@ private def expandText (pre : String) (k : Kernel.Compiled) (term : String) (par
         defs := defs ++ s!"noncomputable def {pre}ex{tag}{u} : Body := ⟨{list (x.nodes.map print)}, {loopNums x.next}, {loopNums x.anext}, {asksText x.requires}, {stop}⟩\n\n"
     if u > 0 then names := names ++ [s!"{pre}exNew{u}"]
   defs := defs ++ s!"noncomputable def {pre}expanded : Adder.Kernel.Compiled := ⟨{pre}exNew0.nodes, {pre}exNew0.next, {list names}, {pre}exNew0.requires, {k.modulus}⟩\nnoncomputable def {pre}skipped : List Nat := {loopNums skip}\n\n"
+  let mut leaves := #[]
+  for (_,t,sites) in edits do
+    for e in sites do
+      if e.mode == 5 then
+        let some (.call j ..) := Simplify.renamed t e.index | throw "bad call"
+        if leaves.contains j then continue
+        leaves := leaves.push j
+        let some b := src[j+1]? | throw "missing callee"
+        let key := s!"{pre}leaf{j}"
+        defs := defs ++ trieDef true (key ++ "Nodes") "Node" print (ofList b.nodes)
+        defs := defs ++ s!"noncomputable def {key} : Ctx := ⟨{key}Nodes, {b.nodes.length}, .nil, 0, [], []⟩\n\n"
+        defs := defs ++ s!"theorem {key}Ok : CtxOk {pre}exOld{j+1}.nodes {key} := ⟨by decide +kernel, by decide⟩\n\n"
   let mut steps := s!"  have h0 := Simplify.syncZero {pre}skipped {term}.modulus cd {term}.bodies {pre}expanded.bodies\n"
   for u in (List.range bodies.length |>.map (·+1)) ++ [0] do
     let level := if u == 0 then bodies.length else u-1
@@ -910,23 +1057,51 @@ private def expandText (pre : String) (k : Kernel.Compiled) (term : String) (par
     if u != 0 && skip.contains (u-1) then
       pr := "by contradiction"
     else if let some (_,t,sites) := edits.find? (·.1 == u) then
-      let ctx (c : Ctx) := s!"⟨{trie print c.graph}, {c.nodes}, .nil, 0, [], []⟩"
-      defs := defs ++ s!"noncomputable def {pre}exCert{u} : Simplify.Cert := ⟨{ctx t.src},{ctx t.dst},{trie toString t.map}⟩\n\n"
+      let ctx (name : String) (c : Ctx) := s!"⟨{pre}{name}{u}, {c.nodes}, .nil, 0, [], []⟩"
+      defs := defs ++ trieDef true s!"{pre}exSrc{u}" "Node" print t.src.graph
+        ++ trieDef true s!"{pre}exDst{u}" "Node" print t.dst.graph
+        ++ trieDef true s!"{pre}exMap{u}" "Nat" toString t.map
+      defs := defs ++ s!"noncomputable def {pre}exCert{u} : Simplify.Cert := ⟨{ctx "exSrc" t.src},{ctx "exDst" t.dst},{pre}exMap{u}⟩\n\n"
       let mut proof := ""
+      let mut part := ""
+      let mut start := 0
       let mut lo : Nat := 0
+      let mut params := ""
+      let mut passed := ""
       let add (s x : String) := if s == "" then x else s!"(Simplify.Span.join {s} {x})"
+      let backend := sites.all (fun e => e.mode == 5 || e.mode == 6)
+      let copy := if backend then "copyRange" else "copies"
+      let old := s!"(loopsBelow m cd bs {level})"
+      let new := s!"(loopsBelow m cd {pre}expanded.bodies {level})"
       for site in sites.map some ++ [none] do
         let hi : Nat := (site.map (·.index)).getD t.src.nodes
-        if lo < hi then proof := add proof s!"(h.copies hd {lo} {hi} (by decide +kernel))"
+        if lo < hi then part := add part s!"(h.{copy} hd {lo} {hi} (by decide +kernel))"
+        lo := hi
         if let some e := site then
           let (more,p) ← siteText pre u t e
           defs := defs ++ more
-          proof := add proof p
-        lo := hi+1
+          part := add part p
+          if e.mode == 5 then
+            let some (.call j ..) := Simplify.renamed t e.index | throw "bad call"
+            params := params ++ s!"(a{hi} : bodyAt bs {j} = some {pre}exOld{j+1}) "
+            passed := passed ++ s!" a{hi}"
+          lo := hi+1
+        if backend && part.utf8ByteSize ≥ 8192 then
+          let name := s!"{pre}span{u}_{start}"
+          defs := defs ++ s!"theorem {name} (m : Nat) (cd : Call) (bs : List Body) {params}(h : Simplify.Sync {pre}skipped {old} {new}) (hd : CtxOk {pre}exNew{u}.nodes {pre}exCert{u}.dst) : Simplify.Span m cd {old} {new} {pre}exNew{u}.nodes {pre}exCert{u} {start} {lo} :=\n  {part}\n\n"
+          proof := add proof s!"({name} m cd bs{passed} h hd)"
+          start := lo
+          part := ""
+          params := ""
+          passed := ""
+      unless part.isEmpty do proof := add proof part
       defs := defs ++ s!"theorem {pre}edit{u} (m : Nat) (cd : Call) (bs : List Body) "
       let mut args := ""
       for e in sites do
-        let some (.loop j ..) := Simplify.renamed t e.index | throw "bad site"
+        if e.mode == 6 then continue
+        let j ← match Simplify.renamed t e.index with
+          | some (.loop j ..) | some (.call j ..) => pure j
+          | _ => throw "bad site"
         defs := defs ++ s!"(a{e.index} : bodyAt bs {j} = some {pre}exOld{j+1}) "
         args := args ++ " (by decide +kernel)"
       defs := defs ++ s!"(h : Simplify.Sync {pre}skipped (loopsBelow m cd bs {level}) (loopsBelow m cd {pre}expanded.bodies {level})) : ∀ env, Simplify.runBody m cd (loopsBelow m cd {pre}expanded.bodies {level}) env {pre}exNew{u} = Simplify.runBody m cd (loopsBelow m cd bs {level}) env {pre}exOld{u} := by\n  let _L := loopsBelow m cd {pre}expanded.bodies {level}\n  have hd : CtxOk {pre}exNew{u}.nodes {pre}exCert{u}.dst := ⟨by decide +kernel, by decide⟩\n  exact Simplify.Span.run {proof} ⟨by decide +kernel, by decide⟩ (by decide +kernel)\n\n"
@@ -1024,7 +1199,8 @@ def readRewrite (k : Kernel.Compiled) (term : String) (parse : String → Option
       pure (mid,"first_expanded",defs,two)
     | _ => throw "too many expansion passes"
   let (expanded,defs,rest) ← expandText "" src name parse print text
-  let some rw ← readMap expanded "expanded" parse print rest | throw "missing post-expansion map"
+  let rw := (← readMap expanded "expanded" parse print rest).getD
+    ⟨expanded, "noncomputable def intermediate := expanded\n\ntheorem rewritten (cd : Call) : intermediate.outcome cd = expanded.outcome cd ∧ intermediate.denote cd = expanded.denote cd := ⟨rfl,rfl⟩\n\n", ""⟩
   let proof (i : Nat) :=
     let e := s!"(mapped cd).{i}.trans (expansion cd).{i}"
     if first.isEmpty then e else s!"({e}).trans (first_expansion cd).{i}"
@@ -1244,6 +1420,9 @@ where
 def tableProof (code : List Nat) (stop : Nat) (table claim : String) (num : String := "codeNat")
     (whole : String := "code") (name : String := "table") : String :=
   let cuts := cutsOf code stop tablePiece
+  -- Literal data beyond the last instruction can dwarf the code. End
+  -- the last piece at stop and discharge the suffix for any byte list.
+  let cuts := if 0 < stop && stop + 4096 < code.length then cuts ++ [stop] else cuts
   -- A code of one stretch that is not short has many checks all the same:
   -- they too are made one after another. The one-time leaf of 965 bytes,
   -- under the length that is cut, took 3.6 GB in the background and 2.4 GB
@@ -1268,7 +1447,8 @@ def tableProof (code : List Nat) (stop : Nat) (table claim : String) (num : Stri
         out := out ++ "  decide +kernel\n\n"
       | none =>
         out := out ++ s!"theorem {name}{i} : tableOk {table} {stop} (bytesOf {n - lo} {num}) {lo} 0 = true := by\n"
-        out := out ++ "  decide +kernel\n\n"
+        out := out ++ (if lo == stop then s!"  generalize bytesOf {n-lo} {num} = tail\n  cases tail <;> simp [tableOk]\n\n"
+          else "  decide +kernel\n\n")
     for (lo, i) in (bounds.zip (List.range bounds.length)).reverse do
       if let some hi := cuts[i]? then
         join := s!"tableOk_split {hi - lo} {n - hi} {name}{i} ({join})"
@@ -3631,7 +3811,7 @@ def structured (μ : Nat) (k : Src) (t : Target) (codeHex irText factsText plan 
   let original := if k.read then t.kernel else s!"(up (compile {t.kernel}))"
   let rw? ← readRewrite k.full original parseNode node witness
   let k := (rw?.map fun w => Src.ofRead w.kernel).getD k
-  let t := if rw?.isSome then { t with kernel := "intermediate", imports := t.imports ++ ["Adder.Rewrite"] ++ (if witness.startsWith "EDIT " then ["Adder.Read"] else []) } else t
+  let t := if rw?.isSome then { t with kernel := "intermediate", imports := t.imports ++ ["Adder.Rewrite"] ++ (if witness.startsWith "EDIT " then ["Adder.Read", "Adder.Gen", "Adder.PrefixMul"] else []) } else t
   let l ← lowered μ k (fromHex codeHex) irText factsText
   let (parsed, after) ← parsePlan μ (plan.splitOn "\n")
   let fns ← parseFns μ after

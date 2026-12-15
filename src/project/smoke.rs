@@ -3439,7 +3439,7 @@ fn test_decodes_expected_and_unexpected_reverts() {
     assert_eq!(before, fs::read(runtime).unwrap());
     for log in [pass, fail] {
         assert!(
-            log.lines().any(|line| line.contains("invalid header") && line.contains("(1571 gas)")),
+            log.lines().any(|line| line.contains("invalid header") && line.contains("(1576 gas)")),
             "{log}"
         );
         for part in [
@@ -3764,4 +3764,151 @@ fn h1a_split_pgo_with_hash_feeding_helper() {
     let plan = fs::read_to_string(trial.join("code.plan")).unwrap();
     assert!(plan.lines().any(|l| l.starts_with("FN ") && l.split_whitespace().count() == 8), "{plan}");
     adder(dir, &["verify"], true);
+}
+
+#[test]
+#[ignore = "requires Lake and the pinned Lean toolchain"]
+fn bounded_continuation_proofs() {
+    let _guard = lake_guard();
+    let tmp = tempfile::tempdir().unwrap();
+    let formal = Path::new(env!("CARGO_MANIFEST_DIR")).join("formal");
+    let run = |args: &[&str]| {
+        let output = Command::new("lake")
+            .current_dir(&formal)
+            .args(args)
+            .output()
+            .unwrap();
+        let log = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(output.status.success(), "{log}");
+        log
+    };
+    run(&["build", "+Adder.GenArr", "+Adder.PrefixMul"]);
+    let writer = tmp.path().join("Writer.lean");
+    let proof = tmp.path().join("ChunkTest.lean");
+    fs::write(&writer, r#"import Adder.GenArr
+import Adder.PrefixMul
+open Adder.Kernel.GenArr Adder.Kernel.Simplify
+#print axioms Sync.inlineCall
+#print axioms clonedRange
+#print axioms Sync.copyRange
+#print axioms prefixSite
+#print axioms imagePacked
+#eval do
+  let steps := String.join ((List.range 1500).map fun i =>
+    s!"have h{i} := adder_step% (Eq.refl f);\n  Eq.trans h{i} <| id <|\n  ")
+  let goal := "∀ (f : Nat → Prop), f = f"
+  let (pr,done) := chunkProof "step" goal (steps ++ "Eq.trans h0 (funext fun _ => propext Iff.rfl)")
+  IO.FS.writeFile "@PATH@" s!"import Adder.GenArr\nnamespace ChunkTest\nset_option maxRecDepth 32768\nset_option maxHeartbeats 4000000\n{pr}theorem done : {goal} := {done}\n#print axioms done\nend ChunkTest\n"
+"#.replace("@PATH@", proof.to_str().unwrap())).unwrap();
+    let deps = run(&["env", "lean", writer.to_str().unwrap()]);
+    assert_eq!(deps.matches("[propext, Quot.sound]").count(), 5, "{deps}");
+    let generated = fs::read_to_string(&proof).unwrap();
+    assert!(generated.matches("adder_chunk ").count() >= 10);
+    assert!(generated.split("\n\n").all(|d| d.len() < 16384));
+    let log = run(&["env", "lean", proof.to_str().unwrap()]);
+    assert!(log.contains("[propext, Quot.sound]"), "{log}");
+}
+
+#[test]
+#[ignore = "requires Lake and the pinned Lean toolchain"]
+fn scalar_inline_certificate_binds_actual_arguments() {
+    let _guard = lake_guard();
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    fs::create_dir(dir.join("src")).unwrap();
+    fs::write(
+        dir.join("src/Main.lean"),
+        r#"import Adder.Prelude
+open Adder.Prelude
+@[plain_fn] def step (x y : Word) : Word := x * x + y
+def demo (cd : Call) : May (List Word) := do
+  return [step (cd 4) (cd 36) + step (cd 36) (cd 68)]
+"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("Adder.toml"),
+        format!(
+            r#"name = "demo"
+entry = "demo"
+adder_path = "{}"
+optimizer_runs = 10000
+[[test]]
+name = "step"
+selector = "01020304"
+args = [3,5,7]
+returns = [46]
+"#,
+            env!("CARGO_MANIFEST_DIR")
+        ),
+    )
+    .unwrap();
+    adder(dir, &["build", "--verify-ir"], true);
+    let path = dir.join(".adder/out/demo.rewrite");
+    let witness = fs::read_to_string(&path).unwrap();
+    assert_eq!(witness.matches("STATE ").count(), 2, "{witness}");
+    assert!(!dir.join(".adder/Planned.lean").exists());
+    assert!(adder(dir, &["verify"], true).contains("[propext, Quot.sound]"));
+    let bad = witness.replacen("STATE 0 1", "STATE 1 1", 1);
+    assert_ne!(witness, bad);
+    fs::write(path, bad).unwrap();
+    let err = adder(dir, &["verify"], false);
+    assert!(err.contains("Simplify.cloned"), "{err}");
+}
+
+#[test]
+#[ignore = "requires Lake and the pinned Lean toolchain"]
+fn prefix_mul_without_frames_or_profile() {
+    let _guard = lake_guard();
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    fs::create_dir(root.join("src")).unwrap();
+    let hashes = (1..=6)
+        .map(|i: usize| {
+            let tag = U256::from(i) << 224;
+            let shift = 192 - i;
+            format!("Adder.keccakOf cd [(({tag} ||| (index <<< {shift})), 0, 8)]")
+        })
+        .collect::<Vec<_>>()
+        .join(",\n    ");
+    fs::write(
+        root.join("src/Main.lean"),
+        format!(
+            r#"import Adder.Prelude
+open Adder.Prelude
+def demo (cd : Call) : May (List Word) := do
+  let index := 1024 ||| (cd 4 &&& 1023)
+  return [{hashes}]
+"#
+        ),
+    )
+    .unwrap();
+    fs::write(
+        root.join("Adder.toml"),
+        format!(
+            r#"name = "demo"
+entry = "demo"
+adder_path = "{}"
+optimizer_runs = 10000
+[build]
+inline = "never"
+"#,
+            env!("CARGO_MANIFEST_DIR")
+        ),
+    )
+    .unwrap();
+    adder(root, &["build", "--verify-ir"], true);
+    let witness = fs::read_to_string(root.join(".adder/out/demo.rewrite")).unwrap();
+    assert_eq!(
+        witness
+            .lines()
+            .filter(|s| s.starts_with("SITE ") && s.ends_with(" 6 0"))
+            .count(),
+        6
+    );
+    assert!(adder(root, &["verify"], true).contains("[propext, Quot.sound]"));
 }
