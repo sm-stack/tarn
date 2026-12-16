@@ -2057,6 +2057,32 @@ def entry (x : Nat) : May (List Nat) := do
 plain_kernel entry
 /-- info: 'ClosedStageTest.entry.outcome' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms entry.outcome
+
+-- A retained call inside a branch has a genuine success continuation.
+@[plain_fn] def branch (a : Array Nat) (x : Nat) : May Nat := do
+  if x = 0 then return x
+  let b ← prepare a x
+  require! b[0]! < 8
+  return b[0]! + x
+
+def viaBranch (x : Nat) : May (List Nat) := do
+  return [← branch #[x] x]
+
+plain_kernel viaBranch
+example : viaBranch.fns.length = 2 := by decide +kernel
+/-- info: 'ClosedStageTest.viaBranch.outcome' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms viaBranch.outcome
+
+-- Exercise the simplified Except.bind form directly. The inner identity
+-- needs bindPure, so reflexivity cannot prove the outer equation.
+open Lean Elab Tactic in
+example (x : Nat) (f g : Nat → May Nat) :
+    (if x = 0 then Except.ok x else Except.bind (f x) (fun y => Except.bind (g y) Except.ok)) =
+    (if x = 0 then Except.ok x else Except.bind (f x) g) := by
+  run_tac
+    let goal ← getMainGoal
+    let some (_, lhs, rhs) := (← goal.getType).eq? | failure
+    goal.assign (← Adder.Read.linkPure lhs rhs)
 end ClosedStageTest
 
 -- After splitting an Option loop state, only the interpreter still tests

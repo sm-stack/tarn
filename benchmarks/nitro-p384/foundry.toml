@@ -1,0 +1,15 @@
+[profile.default]
+src = "test"
+skip = ["test/layout/.adder/**"]
+solc_version = "0.8.34"
+evm_version = "osaka"
+optimizer = true
+optimizer_runs = 10000
+remappings = ["base/=.upstream/"]
+fs_permissions = [
+  { access = "read", path = "./hinted" },
+  { access = "read", path = "./jacobian" }
+]
+
+[fmt]
+ignore = ["test/layout/.adder/**"]
