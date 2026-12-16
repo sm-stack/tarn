@@ -8,7 +8,7 @@ out = ".adder/forge-out"
 cache_path = ".adder/forge-cache"
 gas_reports = ["MLDSA44Verifier", "AdderVerifier"]
 fs_permissions = [
-  { access = "read", path = "./Adder.toml" },
+  { access = "read", path = "./fixtures" },
   { access = "read", path = "./fireblocks/f1600_170.hex" },
   { access = "read", path = "./test/vectors" },
   { access = "read", path = "./.adder/out" }

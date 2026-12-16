@@ -12,7 +12,7 @@ interface Vm {
 
     function lastCallGas() external view returns (Gas memory);
     function readFile(string calldata path) external view returns (string memory);
-    function parseTomlBytes32Array(string calldata toml, string calldata key) external pure returns (bytes32[] memory);
+    function readFileBinary(string calldata path) external view returns (bytes memory);
     function parseBytes(string calldata hexString) external pure returns (bytes memory);
 }
 
@@ -37,13 +37,8 @@ contract ZkLighterTest {
         require(target.code.length > 0, path);
     }
 
-    function fixture(string memory key) private view returns (bytes memory) {
-        bytes32[] memory words = vm.parseTomlBytes32Array(vm.readFile("Adder.toml"), key);
-        return abi.encodePacked(SELECTOR, words);
-    }
-
     function input() private view returns (bytes memory) {
-        return fixture(".test[0].args");
+        return vm.readFileBinary("fixtures/batch-293213.bin");
     }
 
     function overwrite(bytes memory data, uint256 offset, uint256 value) private pure {
@@ -94,7 +89,7 @@ contract ZkLighterTest {
     }
 
     function testBatch293211() public {
-        compare(fixture(".test[1].args"));
+        compare(vm.readFileBinary("fixtures/batch-293211.bin"));
     }
 
     function testInputRangeAndCount() public view {
@@ -164,6 +159,8 @@ contract ZkLighterTest {
 
     function testMalformedAbi() public view {
         all(hex"", false, "");
+        all(abi.encodePacked(SELECTOR, uint256(64)), false, "");
+        all(abi.encodePacked(SELECTOR, abi.encode(64, 96, 1184, 1, 0)), false, "");
         bytes memory data = input();
         data[0] ^= 0x01;
         all(data, false, "");

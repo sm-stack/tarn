@@ -13,7 +13,8 @@ OUT = Path(".adder/out")
 TMP = Path(".adder/measure")
 PROXY = "0x4e59b44847b379578588920ca78fbf26c0b4956c"
 ZERO = "00" * 32
-proof = Path("fixtures/proof.bin").read_bytes()
+case = tomllib.loads(Path("Adder.toml").read_text())["bench"][0]
+proof = Path(case["calldata_file"]).read_bytes()
 mark = Path("fixtures/mark.bin").read_bytes()
 assert hashlib.sha256(mark).hexdigest() == "8813ea09e266746367cc25778790c152c0d093e9a1711944112c0c186843931f"
 assert hashlib.sha256(proof).hexdigest() == "bb57e38a5f282cbb64fba1c035b4a7aef73e98110f1b5a07a9903a41ebb53ce1"
@@ -104,9 +105,6 @@ def check_rom(setup_addr, modules):
 
 
 def run():
-    tests = tomllib.loads(Path("Adder.toml").read_text())["test"]
-    tail_case = next(case for case in tests if case["name"] == "nonempty tail")
-    assert b"".join(bytes.fromhex(arg[2:]) for arg in tail_case["args"]) == proof + bytes(12)
     TMP.mkdir(exist_ok=True, parents=True)
     (TMP / "proof.hex").write_text(proof.hex())
     registry, _ = transact(creation("Registry"))

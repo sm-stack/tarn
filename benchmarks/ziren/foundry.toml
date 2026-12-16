@@ -7,7 +7,7 @@ optimizer_runs = 200
 out = ".adder/forge-out"
 cache_path = ".adder/forge-cache"
 fs_permissions = [
-  { access = "read", path = "./Adder.toml" },
+  { access = "read", path = "./fixtures" },
   { access = "read", path = "./test/mode3.abi" },
   { access = "read", path = "./.adder/out" },
 ]

@@ -14,6 +14,7 @@ def check(tmp):
     config = (HERE / "Adder.toml").read_text().replace('"../.."', json.dumps(str(ROOT)), 1)
     (tmp / "Adder.toml").write_text(config)
     shutil.copytree(HERE / "src", tmp / "src")
+    shutil.copytree(HERE / "fixtures", tmp / "fixtures")
     out = tmp / ".adder/out"
     shutil.copytree(HERE / ".adder/out", out)
     shutil.copy(HERE / ".adder/Statements.lean", out.parent)

@@ -111,7 +111,7 @@ From this directory, use Lean 4.36.0 and Foundry with the repository's
 
 ```sh
 export LEAN_NUM_THREADS=2 CHECK_JOBS=2 CARGO_BUILD_JOBS=2 ADDER_VERIFY_IR=1
-adder test
+adder check
 adder build -j 2
 adder verify -j 2
 adder audit -j 2
@@ -119,7 +119,8 @@ RAYON_NUM_THREADS=1 forge test -vv --gas-report
 evmrun prof .adder/out/sphincs160.hex "cd:$(head -c 6980 test/vectors.bin | xxd -p | tr -d '\n')"
 ```
 
-The fast test layout and the optimized deployment are separate builds.
+The optimizer profiles two [calls](fixtures/) from `test/vectors.bin`,
+the valid `key0_0` signature and the invalid `sum_below_layer0` signature.
 Foundry deploys the generated `.adder/out/Sphincs160Deploy.sol` and the
 unmodified upstream Solidity source side by side. Adder's audit checks the
 compiled statement, two negative proof tests and a fresh kernel replay.
@@ -131,7 +132,8 @@ The contract package has no dependency on the optional bridge.
 `evm/test/LeanSphincs.t.sol` in source order. Ten accept, six have invalid
 digit sums, and 21 have modified roots. To regenerate the file from the
 pinned checkout, run `python3 test/fixtures.py /path/to/lean-sphincs`.
-The script also compares the Solidity source byte for byte.
+The script also regenerates both profiling calls and compares the Solidity
+source byte for byte.
 
 For each valid vector, the suite flips each bit of the four fixed words and
 the complete signature, including the three counters. That makes 55,200

@@ -18,7 +18,6 @@ interface Vm {
     function parseAddress(string calldata) external pure returns (address);
     function parseJsonString(string calldata, string calldata) external pure returns (string memory);
     function keyExistsJson(string calldata, string calldata) external view returns (bool);
-    function parseTomlBytes32Array(string calldata, string calldata) external pure returns (bytes32[] memory);
     function toString(uint256) external pure returns (string memory);
     function lastCallGas() external view returns (Gas memory);
     function etch(address, bytes calldata) external;
@@ -41,8 +40,7 @@ contract ZirenTest {
     }
 
     function rawCall() internal view returns (bytes memory) {
-        bytes32[] memory args = vm.parseTomlBytes32Array(vm.readFile("Adder.toml"), ".test[0].args");
-        bytes memory data = abi.encodePacked(hex"6b406341", args);
+        bytes memory data = vm.readFileBinary("fixtures/compact-shrink.bin");
         require(sha256(data) == 0xb751006a076add2f541de6e265cf2f7e845e11641c385bbc927dba2c53623361);
         return data;
     }
@@ -155,6 +153,7 @@ contract ZirenTest {
     }
 
     function testRawMutations() public view {
+        rejects(main, hex"6b406341");
         bytes memory data = rawCall();
         // Selector, output digest, header, mode, profile, last root, public
         // output, fraction, GKR, opening, reduction, WHIR and two path nodes.

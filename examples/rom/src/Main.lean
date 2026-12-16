@@ -1,8 +1,8 @@
 import Adder.Prelude
-open Adder.Prelude
+open Adder.Surface
 
 /-- The first half of the powers of 11^24 mod 12289, a primitive 512th root. -/
-def twiddles : Array Word := #[
+def twiddles : Array Nat := #[
   1, 3400, 8340, 5277, 12149, 3271, 12144, 10849,
   7311, 9042, 8011, 4976, 8736, 12176, 9048, 3833,
   5860, 3531, 11336, 4096, 2963, 9509, 10530, 4143,
@@ -37,7 +37,7 @@ def twiddles : Array Word := #[
   2639, 1630, 11950, 2566, 11499, 5291, 10593, 9430]
 
 /-- Two independent radix-2 twiddle products, with explicit index checks. -/
-def products (i x j y : Word) : May (Word × Word) := do
+def products (i x j y : Nat) : May (Nat × Nat) := do
   require! i < 256
   require! j < 256
-  return (Adder.wmulmod x twiddles[i]! 12289, Adder.wmulmod y twiddles[j]! 12289)
+  return (mulmod x twiddles[i]! 12289, mulmod y twiddles[j]! 12289)

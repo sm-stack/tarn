@@ -61,7 +61,8 @@ shake:
 	node measure.mjs "$(ETH)"
 
 rom:
-	mkdir -p "$(ROM)/src"
+	mkdir -p "$(ROM)/src" "$(ROM)/fixtures"
+	cp fixtures/kat16.bin "$(ROM)/fixtures/"
 	cp src/Main.lean src/Tables.lean "$(ROM)/src/"
 	sed "s|^adder_path = .*|adder_path = \"$(abspath $(ROOT))\"|" Adder.toml > "$(ROM)/Adder.toml"
 	printf '\n[build]\nexternal_rom = true\n' >> "$(ROM)/Adder.toml"

@@ -206,6 +206,7 @@ contract AirbenderTest {
     function testLengths() public {
         bytes memory data = packet();
         rejectBoth(bytes.concat(data, hex"00"));
+        rejectBoth(bytes.concat(data, bytes12(0)));
         assembly ("memory-safe") { mstore(data, sub(mload(data), 1)) }
         rejectBoth(data);
         assembly ("memory-safe") { mstore(data, 21571) }

@@ -3,7 +3,7 @@
 850faa47, `src/Exp64x64.sol`), with `log_2` and `pow_2` which it calls,
 as ordinary Lean functions of words. Each `if` of the Solidity that
 assigns is a `choose`; the tables of constants are the Solidity's, in its
-order. Where it leaves the library's shape: `Statements.lean`.
+order.
 
 `powChecked` adds what solc's decoder requires of an external call
 `pow(uint128,uint128,uint128)`: no value, 96 bytes of arguments, each

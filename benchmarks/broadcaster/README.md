@@ -13,7 +13,7 @@ From the repository root with Rust, elan and Foundry installed, run
 the following commands.
 
 ```sh
-export LEAN_NUM_THREADS=2 CHECK_JOBS=1 CARGO_BUILD_JOBS=2
+export LEAN_NUM_THREADS=2 CHECK_JOBS=2 CARGO_BUILD_JOBS=2
 make build lean
 export PATH="$PWD/target/release:$PATH"
 cd benchmarks/broadcaster
@@ -31,15 +31,8 @@ Anvil comparison. Five differences are expected. Adder accepts an inline-only
 proof and rejects bad padding, a trailing node, a leading zero and a value
 trailer. [Compare.t.sol](Compare.t.sol) serves the separate upstream harness.
 
-The release manifest intentionally has no test workload. To run `adder test`
-on the three generated profile cases without changing layout selection,
-use a separate project after the commands above. This tests the fast
-layout. Read the release gas from Forge or `make profile`.
-
-```sh
-root=$(cd ../.. && pwd)
-sample=$(mktemp -d "${TMPDIR:-/tmp}/broadcaster-test.XXXXXX")
-cp -R src "$sample/"
-sed "s|^adder_path = .*|adder_path = \"$root\"|" Adder.toml .adder/profile.toml > "$sample/Adder.toml"
-(cd "$sample" && adder test)
-```
+The [slot 2 call](fixtures/mainnet-slot-2.bin) supplies the profile for
+`adder build`. Run `adder profile` after building to measure that call.
+`make vectors` checks its encoding against `mainnet.json` and generates
+the shallow and embedded cases. `make profile` runs all three against the
+same release runtime in a temporary project.

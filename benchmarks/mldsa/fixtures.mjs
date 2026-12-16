@@ -32,15 +32,13 @@ function shard(name, inputs) {
 mkdirSync(dest, { recursive: true });
 const records = read("pythonref/assets/PQCsignKAT_Dilithium2.rsp").split("count = ").slice(1);
 assert.equal(records.length, 100);
-const manifest = readFileSync("Adder.toml", "utf8").split("[[test]]").slice(1);
-const kats = records.map((record, i) => {
-  const test = manifest.find(t => t.includes(`"Fireblocks KAT ${i}"`));
+const kats = records.map(record => {
   const { pk, msg, sm } = Object.fromEntries(record.split("\n").map(line => line.split(" = ")));
   assert(sm.endsWith(msg));
-  const data = input(pk, sm.slice(0, -msg.length), msg);
-  if (test) assert.equal(test.match(/(?<=0x)[0-9a-f]{64}/g).join(""), data.toString("hex"));
-  return data;
+  return input(pk, sm.slice(0, -msg.length), msg);
 });
+mkdirSync("fixtures", { recursive: true });
+for (const i of [11, 43]) writeFileSync(`fixtures/kat${i}.bin`, kats[i]);
 for (let start = 0; start < kats.length; start += 25) {
   shard("kat" + start, kats.slice(start, start + 25));
 }

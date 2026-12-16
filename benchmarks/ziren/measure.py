@@ -21,8 +21,8 @@ CAP = hex(1 << 24)
 
 
 def fixtures():
-    case = tomllib.loads((HERE / "Adder.toml").read_text())["test"][0]
-    raw = bytes.fromhex(case["selector"] + "".join(x[2:] for x in case["args"]))
+    case = tomllib.loads((HERE / "Adder.toml").read_text())["bench"][0]
+    raw = (HERE / case["calldata_file"]).read_bytes()
     compressed = (HERE / "test/mode3.abi").read_bytes()
     assert hashlib.sha256(raw).hexdigest() == "b751006a076add2f541de6e265cf2f7e845e11641c385bbc927dba2c53623361"
     assert hashlib.sha256(compressed).hexdigest() == "f953e380eb33c96d1150cf29bda5145f3765d16a1a002eee77d7958f95ff02af"

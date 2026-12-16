@@ -27,9 +27,8 @@ reference: .adder/reference/mainnet.json
 	cd .adder/reference && "$(SOLC)" $(FLAGS) -o . contracts/ZkLighterVerifier.sol
 	cd .adder/reference && "$(SOLC)" $(FLAGS) -o mainnet contracts/Mainnet.sol
 
-vectors: reference
-	$(ADDER) test
-	cd .adder/mainnet && $(ADDER) test
+vectors: build
+	forge test -vv --gas-report
 build: reference
 	$(ADDER) build -j 2 --opt-jobs 2
 	cd .adder/mainnet && $(ADDER) build -j 2 --opt-jobs 2
@@ -39,6 +38,5 @@ verify: build
 audit: verify
 	$(ADDER) audit -j 2
 	cd .adder/mainnet && $(ADDER) audit -j 2
-bench: build
-	forge test -vv --gas-report
+bench: vectors
 	node traces.mjs

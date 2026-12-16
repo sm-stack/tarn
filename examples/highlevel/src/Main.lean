@@ -1,7 +1,7 @@
 import Adder.Prelude
-open Adder
+open Adder.Surface
 
 set_option adder.unroll 4
-@[abi "sum(uint256[])(uint256)"]
+@[external]
 def sum [CallCtx] (xs : CallArray U256) : U256 :=
   xs.foldl 0 (· + ·)

@@ -12,8 +12,7 @@ const proxy = '0x4e59b44847b379578588920ca78fbf26c0b4956c';
 const word = n => BigInt(n).toString(16).padStart(64, '0');
 
 // The profile and both gas runners must measure the same public fixture.
-const words = Array.from(read('Adder.toml').matchAll(/"0x([0-9a-f]{64})"/g), m => m[1]);
-assert.equal('0x' + words.join(''), hex('kat16'));
+assert.equal('0x' + readFileSync('fixtures/kat16.bin', 'hex'), hex('kat16'));
 
 async function shakeProbe(call, deploy, root) {
   const sources = { 'Measure.sol': { content: read('Measure.sol') } };

@@ -5,4 +5,4 @@ optimizer = true
 out = ".adder/forge-out"
 cache_path = ".adder/forge-cache"
 gas_reports = ["*"]
-fs_permissions = [{ access = "read", path = "./Adder.toml" }]
+fs_permissions = [{ access = "read", path = "./fixtures" }]
