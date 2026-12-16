@@ -1,0 +1,9 @@
+.adder/
+.upstream/
+cache/
+lib/
+out/
+*.py
+*.mjs
+*.cjs
+.adder-test.log
