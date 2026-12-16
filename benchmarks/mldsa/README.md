@@ -2,9 +2,26 @@
 
 [Lean source](src/Main.lean) · [Manifest](Adder.toml) · [All benchmarks](../README.md)
 
-The verified kernel occupies **19,398 bytes** in one contract. The seed
-call costs **1,138,659 gas** vs Fireblocks at 1,222,945. Adder costs less
-on all 100 known-answer calls, totaling 159,975,820 vs 172,581,722 gas.
+The verified kernel occupies **19,510 bytes** in one contract. The seed
+call costs **1,187,227 gas** through the [483-byte adapter](AdderVerifier.sol).
+Adder used less gas on all 100 known-answer calls, saving 7,296,838 gas
+in total (4.23%).
+
+| Forge execution gas | Adder including adapter | Fireblocks |
+| --- | ---: | ---: |
+| Seed | 1,187,227 | 1,217,945 |
+| 100 known-answer calls | 165,284,884 | 172,581,722 |
+
+The raw kernel used 1,180,713 gas on the seed in Forge. The optimizer
+measured 1,295,631 gas on [KAT 11](fixtures/kat11.bin) and 1,598,733 on
+[KAT 43](fixtures/kat43.bin) in revm, also without the adapter.
+
+Verification passed for **39 proof modules**. The audit matched the kernel
+to `Verified.code`, passed both tamper checks and replayed the full proof
+with `leanchecker --fresh AuditReplay`. The expanded `verify` entry and
+the proof use `[propext, Quot.sound]`. Only the kernel has a compilation
+proof. Both implementations require an authenticated 20,545-byte prepared
+key contract. Measurements exclude registration, key preparation and deployment.
 
 ## Reproduce
 
@@ -15,27 +32,30 @@ Run from the repository root with Rust, elan and Foundry installed.
 
 ```sh
 export LEAN_NUM_THREADS=2 CHECK_JOBS=2 CARGO_BUILD_JOBS=2
-make build lean
+(cd formal && lake build Adder)
+cargo build --release --workspace
 export PATH="$PWD/target/release:$PATH"
 cd benchmarks/mldsa
-adder check
-adder build -j 2 --opt-jobs 2
+adder test
+ADDER_OPT_DIAG=1 adder build -j 2
+adder inspect
 adder verify -j 2
 adder audit -j 2
-forge test -vv --gas-report
+forge test -vv
 ```
 
-Keep `--gas-report` for the reported account costs. The [Forge suite](test/MlDsa.t.sol)
-uses [checked-in vectors](test/vectors/) and the [Fireblocks implementation](fireblocks/).
-It covers pure mode with an empty context, including malformed signatures.
-The optimizer profiles [KAT 11](fixtures/kat11.bin) and [KAT 43](fixtures/kat43.bin).
+Read the named execution logs from `forge test -vv` and sum the four
+25-call batches for the corpus totals. Leave off `--gas-report` to
+reproduce the seed measurement because gas reporting can reset account warmth.
+
+All 15 [Forge tests](test/MlDsa.t.sol) passed against the
+[Fireblocks implementation](fireblocks/) in pure mode with an empty context.
+The [checked-in vectors](test/vectors/) include the 100 known answers,
+eight valid ACVP cases and 15 invalid ACVP cases. Tests also cover SHAKE
+padding, malformed hints, norm boundaries, changed inputs and kernel substitution.
+
 To regenerate the calls and test shards, check out [Fireblocks](https://github.com/fireblocks-labs/evm-ml-dsa-verifier/tree/cca262b537a5ac2ee55efb427e5c61de0308e566)
 at `cca262b537a5ac2ee55efb427e5c61de0308e566` and run
 `cargo run --release -p bench -- mldsa-fixtures /path/to/evm-ml-dsa-verifier`.
 The [Rust generator](../../tools/bench/src/mldsa.rs) prepares public keys and
 reproduces the deterministic seed and padding cases.
-
-Gas includes the [483-byte Solidity adapter](AdderVerifier.sol). Only the
-kernel has a compilation proof. Both implementations require an authenticated
-20,545-byte prepared key contract. Measurements exclude registration, key
-preparation and deployment.
