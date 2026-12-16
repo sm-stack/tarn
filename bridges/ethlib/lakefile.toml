@@ -1,0 +1,23 @@
+name = "osakaBridge"
+defaultTargets = ["AxiomsCheck"]
+
+# Use the original sources and keep their build products local.
+[[lean_lib]]
+name = "Adder"
+srcDir = "../../formal"
+roots = ["Adder.Lang", "Adder.Plain", "Adder.Evm"]
+# Lean 4.36 deprecates if_neg, used in two proofs in the unchanged Lang source.
+leanOptions = { linter.deprecated = false }
+
+[[lean_lib]]
+name = "EthLib"
+srcDir = ".upstream"
+requiresModuleSystem = true
+roots = ["EthLib"]
+
+[[lean_lib]]
+name = "Bridge"
+allowNonModules = true
+
+[[lean_lib]]
+name = "AxiomsCheck"
