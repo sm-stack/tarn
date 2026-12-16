@@ -112,6 +112,17 @@ use adder::words::{words, AtOnce, Shared};
 use adder::yul;
 use std::time::Instant;
 
+// Keep standalone CLI messages readable. Only the optimizer's child
+// process speaks the trial diagnostic protocol.
+fn refuse_layout(rule: &str, detail: String) -> ! {
+    if std::env::args().nth(1).as_deref() == Some("__candidate") {
+        eprintln!("{}", project::refusal("layout", rule, detail));
+    } else {
+        eprintln!("{detail}");
+    }
+    std::process::exit(1)
+}
+
 struct Rng(u64);
 
 impl Rng {
@@ -288,8 +299,7 @@ impl Kernel {
     /// against the source knows no sum at once.
     fn of(source: Parsed, copies: Copies) -> Kernel {
         Self::try_of(source, copies).unwrap_or_else(|why| {
-            eprintln!("not laid out: {why}");
-            std::process::exit(1)
+            refuse_layout("regions", format!("not laid out: {why}"))
         })
     }
 
@@ -422,8 +432,7 @@ impl Kernel {
     /// only where a stretch failed that it would try in another order.
     fn structured(&self, opt: &codegen::Options, base: usize, label: &str) -> (codegen::Structured, adder::words::Words) {
         self.try_structured(opt, base, label).unwrap_or_else(|| {
-            eprintln!("{label}: no copy of the kernel could be laid out");
-            std::process::exit(1)
+            refuse_layout("schedule", format!("{label}: no copy of the kernel could be laid out"))
         })
     }
 
@@ -821,8 +830,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
             }
         }
         let Some((_, label, built, lowered)) = best else {
-            eprintln!("{name}: no form of the kernel could be laid out");
-            std::process::exit(1)
+            refuse_layout("schedule", format!("{name}: no form of the kernel could be laid out"))
         };
         println!("  [forms] kept: {label}, over {} calls of {} turns", opt.runs, opt.turns);
         std::fs::write(format!("{outdir}/{name}.form"), format!("{label}\n")).expect("write");
@@ -857,8 +865,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
             (Some(_), None) => true,
             (None, Some(_)) => false,
             (None, None) => {
-                eprintln!("{name}: neither form of the kernel could be laid out");
-                std::process::exit(1)
+                refuse_layout("schedule", format!("{name}: neither form of the kernel could be laid out"))
             }
         };
         println!("  [forms] kept: {}, over {} calls", if keep_called { "called" } else { "in place" }, opt.runs);
@@ -938,8 +945,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
                 scalar = None;
                 other
             } else {
-                eprintln!("not laid out: {why}");
-                std::process::exit(1)
+                refuse_layout("regions", format!("not laid out: {why}"))
             }
         }
     };
@@ -1030,8 +1036,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
             return;
         }
         if opt.hot && code.len() > adder::pack::CODE_LIMIT {
-            eprintln!("hot layout exceeds EIP-170 ({} bytes)", code.len());
-            std::process::exit(1);
+            refuse_layout("EIP-170", format!("hot layout exceeds EIP-170 ({} bytes)", code.len()))
         }
         if share.save_cost {
             std::fs::write(format!("{outdir}/{name}.cost"), built.hot_cost(opt).1.to_string()).expect("write");

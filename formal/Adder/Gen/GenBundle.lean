@@ -197,6 +197,9 @@ def arraySat (compiled : Kernel.Compiled) (kernel facts low code plan : String) 
       return (s!"Dense.mapped μ lowBodies {f} lowBody{f} {y}", s!"hit{f} cd")
     return (s!"Dense.result μ lowBodies {f} lowBody{f} lowB{f}.next {fn.args-1}", s!"hit{f} cd")
 
+private def checkLayout {α : Type} (rule : String) (result : Except String α) : IO α :=
+  IO.ofExcept (result.mapError (trialError "CheckLayout" rule ·))
+
 def bundle (compiled : Kernel.Compiled) (kernel base : String) (modules : List ModulePlan) (limit : Nat) (source : String := "Export")
     (checkOnly : Bool := false) : IO Unit := do
   let k := Src.ofRead compiled
@@ -207,27 +210,27 @@ def bundle (compiled : Kernel.Compiled) (kernel base : String) (modules : List M
   let low ← if ← System.FilePath.pathExists (base ++ ".low") then IO.FS.readFile (base ++ ".low") else pure ""
   let lines := plan.splitOn "\n"
   let lo := (nats (lines.headD "")).headD 0
-  let (_,after) ← IO.ofExcept (parsePlan k.c.modulus (if low.isEmpty then lines else lines.drop 1))
-  let fns ← IO.ofExcept (parseFns k.c.modulus after)
+  let (_,after) ← checkLayout "parsePlan" (parsePlan k.c.modulus (if low.isEmpty then lines else lines.drop 1))
+  let fns ← checkLayout "parseFns" (parseFns k.c.modulus after)
   let witness ← if !low.isEmpty && (← System.FilePath.pathExists (base ++ ".rewrite")) then
     IO.FS.readFile (base ++ ".rewrite") else pure ""
-  let rw? ← IO.ofExcept (GenArr.arrayRewrite compiled kernel witness)
+  let rw? ← checkLayout "arrayRewrite" (GenArr.arrayRewrite compiled kernel witness)
   let loweredSource := (rw?.map (·.kernel)).getD compiled
   let mut names := ""
   for m in modules.reverse do
     let file := ((System.FilePath.mk base).parent.getD "." / s!"sat_{m.index}").toString
     let sat ← IO.FS.readFile (file ++ ".hex")
     let satPlan ← IO.FS.readFile (file ++ ".plan")
-    let localFns ← IO.ofExcept (parseFns k.c.modulus (satPlan.splitOn "\n"))
-    let links ← IO.ofExcept (moduleLinks (downstream modules m.index) (some m.index) localFns !low.isEmpty)
-    let text ← IO.ofExcept (if low.isEmpty then satText k kernel ir facts sat satPlan m links
+    let localFns ← checkLayout "satellite.parseFns" (parseFns k.c.modulus (satPlan.splitOn "\n"))
+    let links ← checkLayout "satellite.links" (moduleLinks (downstream modules m.index) (some m.index) localFns !low.isEmpty)
+    let text ← checkLayout "satellite" (if low.isEmpty then satText k kernel ir facts sat satPlan m links
       else arraySat loweredSource kernel facts low sat satPlan lo m links)
     unless checkOnly do
       GenArr.writeModules m.ns text limit
       names := names ++ (← IO.FS.readFile (m.ns ++ ".modules"))
-  let links ← IO.ofExcept (moduleLinks modules none fns !low.isEmpty)
+  let links ← checkLayout "links" (moduleLinks modules none fns !low.isEmpty)
   let target : Target := ⟨kernel,source::"Adder.Proof.Satellite"::modules.map ModulePlan.ns,"Artifact"⟩
-  let main ← IO.ofExcept (if low.isEmpty then
+  let main ← checkLayout "main" (if low.isEmpty then
     structured k.c.modulus k target code ir facts plan none "" links.scalar links.pins
     else GenArr.structured compiled { target with imports := "Adder.Proof.SatelliteArray" :: target.imports } code facts plan low witness true false [] links.arrays links.pins)
   if checkOnly then return

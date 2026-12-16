@@ -17,7 +17,7 @@ pub(super) fn patch(code: &mut [u8], site: usize, v: usize) -> bool {
 }
 
 fn push2(code: &mut Vec<u8>, v: usize) -> Result<()> {
-    if !push(code, v) { return Err(format!("stub offset {v} exceeds PUSH2").into()); }
+    if !push(code, v) { return Err(refusal("split", "stub", format!("stub offset {v} exceeds PUSH2")).into()); }
     Ok(())
 }
 
@@ -51,7 +51,7 @@ pub(super) fn array_stub(code: &mut Vec<u8>, id: usize, addr: &[u8]) -> Result<u
 pub(super) fn stub(code: &mut Vec<u8>, f: &Frame, addr: &[u8]) -> Result<usize> {
     if addr.len() != 20 { return Err("stub needs a 20-byte address".into()); }
     if f.lo.is_some_and(|lo| lo > u16::MAX as usize) {
-        return Err("split region base exceeds PUSH2".into());
+        return Err(refusal("split", "stub", "split region base exceeds PUSH2").into());
     }
     if f.lo.is_some() && (!(1..=16).contains(&f.inputs) || f.outputs > 16) {
         return Err("invalid split array frame width".into());
@@ -59,9 +59,9 @@ pub(super) fn stub(code: &mut Vec<u8>, f: &Frame, addr: &[u8]) -> Result<usize> 
     // A scalar caller keeps the return PC, route ID and store offset above
     // its inputs. The satellite pushes the target above the return PC.
     if f.inputs > 1021 || f.outputs > 1023 || f.slice_words > (u16::MAX as usize / 32).saturating_sub(f.inputs) {
-        return Err("split frame width exceeds stack or PUSH2 limit".into());
+        return Err(refusal("split", "stub", "split frame width exceeds stack or PUSH2 limit").into());
     }
-    if f.landing.is_some() { return Err("hash landing requires a local frame".into()); }
+    if f.landing.is_some() { return Err(refusal("split", "stub", "hash landing requires a local frame").into()); }
     if f.lo.is_none() {
         adder::verify_ir::split_scratch(f.caller_end, SCRATCH)?;
     }

@@ -6,6 +6,7 @@ Nothing here is trusted. The file it writes is checked by Lean's kernel, so a
 mistake here can only make that file fail to build. It runs the checker itself
 to find the states, so they cannot drift from what the checker computes.
 -/
+import Lean.Data.Json
 import Adder.Proof.Build
 import Adder.Check
 import Adder.Proof.Refine
@@ -121,6 +122,16 @@ theorem Sync.copyRange {skip} (h : Sync skip L L') (hd : CtxOk ir t.dst) (lo hi 
 end Adder.Kernel.Simplify
 
 namespace Adder.Kernel.Gen
+
+/-- Trial failures cross a process boundary. Keep the most specific diagnostic
+    when a driver adds context. A segment is identified by its start PC. -/
+def trialError (stage rule detail : String) (node segment : Option Nat := none)
+    (expected := false) : String :=
+  if detail.startsWith "ADDER_TRIAL_DIAG:" then detail else
+  "ADDER_TRIAL_DIAG:" ++ (Lean.Json.mkObj [
+    ("kind", .str (if expected then "expected" else "internal")),
+    ("stage", .str stage), ("rule", .str rule), ("node", Lean.toJson node),
+    ("segment", Lean.toJson segment), ("detail", .str detail)]).compress
 
 /-! The checker takes a loop and a call over words alone. `Gen` reads and
     writes them under their names in `Lang.lean`. -/
@@ -3875,8 +3886,8 @@ def structured (μ : Nat) (k : Src) (t : Target) (codeHex irText factsText plan 
         modify fun w => { w with regions := (fn.number, region, []) :: w.regions }
         sections := sections ++ text
     return (sections, ← followTree μ l.low reading [] noJoin parsed ⟨0, [], []⟩ "s" "h")
-  let ((sections, term), written) ← job.whole
-  let above ← upper μ k l source tree
+  let ((sections, term), written) ← job.whole.mapError (trialError "Gen" "followTree" ·)
+  let above ← (upper μ k l source tree).mapError (trialError "Gen" "upper" ·)
   -- The rules for a call and for what a loop does not see are in `Call.lean`:
   -- a file that uses neither imports what it did before there were any.
   let proof := written.checks ++ term ++ String.join written.joins
@@ -5696,12 +5707,12 @@ def main {α : Type} [Source α] (source : α) (kernel : String) (imports : List
   let k := Source.src source
   let μ := k.c.modulus
   if let .error why := modulusOk μ kernel then
-    IO.eprintln why
+    IO.eprintln (trialError "Gen" "main" why)
     return 1
   if k.read && !(k.full.requires.all fun
       | .nonzero _ _ [] | .ran _ | .ranIf _ _ => true
       | _ => false) then
-    IO.eprintln s!"{kernel} asks something that is no node required with fixed bytes, and no loop that it did not fail"
+    IO.eprintln (trialError "Gen" "requires" s!"{kernel} asks something that is no node required with fixed bytes, and no loop that it did not fail" (expected := true))
     return 1
   let numbers (file : String) : IO (List Nat) := do
     return ((← IO.FS.readFile file).splitOn " ").filterMap
@@ -5712,7 +5723,7 @@ def main {α : Type} [Source α] (source : α) (kernel : String) (imports : List
       IO.FS.writeFile outFile text
       return 0
     | .error why => do
-      IO.eprintln why
+      IO.eprintln (trialError "Gen" "main" why)
       return 1
   match args with
   | ["artifact", namespace_, hexFile, irFile, factsFile, witFile, outFile] =>
@@ -5798,7 +5809,7 @@ def tamperContract (fs : List Fn) (t : Target) (artifact : String) (codeHex plan
     `lake env lean --run <file> tamper <namespace> <artifact module> <code.hex> <code.plan> <out.lean>` -/
 def contractMain (fs : List Fn) (imports : List String) (args : List String) : IO UInt32 := do
   if let .error why := fs.forM fun f => modulusOk f.k.c.modulus f.kernel then
-    IO.eprintln why
+    IO.eprintln (trialError "Gen" "main" why)
     return 1
   let finish (outFile : String) (result : Except String String) : IO UInt32 :=
     match result with
@@ -5806,7 +5817,7 @@ def contractMain (fs : List Fn) (imports : List String) (args : List String) : I
       IO.FS.writeFile outFile text
       return 0
     | .error why => do
-      IO.eprintln why
+      IO.eprintln (trialError "Gen" "main" why)
       return 1
   match args with
   | ["contract", namespace_, hexFile, irFile, factsFile, planFile, outFile] =>

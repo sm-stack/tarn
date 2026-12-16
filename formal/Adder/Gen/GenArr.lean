@@ -2226,7 +2226,7 @@ def heapSmall (j : Job) (v : View) (facts : Facts) (s : CState) (name h : String
   if v.body.isNone then
     if let some (k,pr) := derivedSize (v.env.term h) facts v.prior j s name h [] (n+1) n then
       if k < 2^32 then return s!"(Nat.lt_of_le_of_lt {← pr} (by decide +kernel))"
-  throw s!"missing heap size proof for node {n} unit {v.id} at {s.pc} with {v.prior.length} previous frames"
+  throw (trialError "GenArr" "heapSmall" s!"missing heap size proof for node {n} unit {v.id} at {s.pc} with {v.prior.length} previous frames" n s.pc)
 
 /-- `n` steps from a state, in pieces of at most 400: the state reached,
     its name, the term that it holds, the witness left, and the rules so
@@ -2316,8 +2316,8 @@ def walk (j : Job) (v : View) (facts : Facts) : Nat → Nat → List Nat → Lis
           let some (.ite ..) := c.node r | none
           return r) j.μ v.c ((j.givens v facts.pairs).map (·.1)) (min n 400) 0 s w else none
       if let some (0,r) := sel then
-        let some (steps,t) := Select.run j.μ v.c s r | throw s!"unsupported selection for node {r} at PC {s.pc}"
-        if steps > n then throw "selection crosses a plan boundary"
+        let some (steps,t) := Select.run j.μ v.c s r | throw (trialError "GenArr" "Select.run" s!"unsupported selection for node {r} at PC {s.pc}" r s.pc)
+        if steps > n then throw (trialError "GenArr" "Select.run" "selection crosses a plan boundary" r s.pc)
         let i ← fresh
         let nn ← addState t
         let claim := fun x d => s!"decide (Select.run μ {v.name} {name} {x} = some ({d}, {nn}))"
@@ -2538,8 +2538,9 @@ def walk (j : Job) (v : View) (facts : Facts) : Nat → Nat → List Nat → Lis
         | .ok r => pure (([] : List ((Nat × Nat) × Cert)), r)
         | .error why => do
           let cands := j.givens v facts.pairs
-          if cands.isEmpty then throw why
-          let r ← lift (runF j.μ v.c (cands.map (·.1)) m s w)
+          if cands.isEmpty then throw (trialError "GenArr" "run" why w.head? s.pc)
+          let r ← lift ((runF j.μ v.c (cands.map (·.1)) m s w).mapError
+            (fun why => trialError "GenArr" "runF" why w.head? s.pc))
           let needed := cands.foldl (fun (F : List ((Nat × Nat) × Cert)) p =>
             let F' := F.filter (·.1 != p.1)
             match runF j.μ v.c (F'.map (·.1)) m s w with
@@ -2605,7 +2606,7 @@ def walk (j : Job) (v : View) (facts : Facts) : Nat → Nat → List Nat → Lis
         let (whys, uses) ← lift (mergeCerts (v.nodes.length + 1) v.bounds (given.map (·.2)))
         let K := facts.pairs
         unless withinOk v.c K v.ctr v.bounds whys F uses do
-          throw s!"the accesses with no test of the piece at code offset {s.pc} are not owed together: {pairsText F}"
+          throw (trialError "GenArr" "withinOk" s!"the accesses with no test of the piece at code offset {s.pc} are not owed together: {pairsText F}" none s.pc)
         addTook (rulesInF j.μ v.c F m s w)
         addCheck s!"seg{i}" s!"fsegOk μ {v.name} {pairsText F} {m} {name} {name'} {← addWitness used}"
         addCheck s!"given{i}"
@@ -2666,7 +2667,7 @@ def branchProof (j : Job) (v : View) (atJ : CState) (nameJ : String) (cond i : N
     GenM (CState × CState × String × String × String) := do
   let full := cforkVal j.μ v.c cond atJ
   let some (sT,sE) := full <|> shortJump j.μ v.c cond atJ
-    | throw s!"no branch on node {cond} at code offset {atJ.pc}: {state atJ}"
+    | throw (trialError "GenArr" "branchProof" s!"no branch on node {cond} at code offset {atJ.pc}: {state atJ}" cond atJ.pc)
   let nameT ← addState sT
   let nameE ← addState sE
   if full.isSome then
@@ -3114,7 +3115,7 @@ def orderedTurn (v : View) (fs : Facts) (fuel : Nat) (qs : List Req)
       let h := s!"(knows_sound{layout} {v.ok} ordered{n} {fs.proof})"
       if !ok then return before.foldl (fun a p => s!"({p} {a})") s!"(Refused.here {h})"
       before := s!"{if pass then "Asked.cons" else "Refused.skip"} {h}" :: before
-    | _ => throw "unsupported turn requirement"
+    | _ => throw (trialError "GenArr" "orderedTurn" "unsupported turn requirement" (expected := true))
   if failure.isSome then throw "failure after all turn requirements passed"
   return before.foldl (fun a p => s!"({p} {a})") "Asked.nil"
 
@@ -3497,7 +3498,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
         | _ => true
       let joined : CState := ⟨endT.pc, nameSlots tags, mem⟩
       unless areadOk j.μ v.c KT fuel endT joined && areadOk j.μ v.c KE fuel endE joined do
-        throw s!"the sides of the branch on node {cond} do not meet: {state endT} and {state endE}, read as {state joined}"
+        throw (trialError "GenArr" "areadOk" s!"the sides of the branch on node {cond} do not meet: {state endT} and {state endE}, read as {state joined}" cond endT.pc)
       let nameJ' ← addState joined
       let text (K : List (Nat × Bool)) (n : String) (t : String) : String :=
         s!"areadOk μ {v.name} {list (K.map fun (x, b) => s!"({x}, {boolText b})")} {fuel} {n} {t}"
@@ -3517,7 +3518,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
       return pre ++ bind ++ s!"{branch}{v.layoutArg hJ} {v.ok} {qT} fork{i} {hJ}\n  (fun c{i} _ h{i} =>\n  {termT})\n  (fun c{i} _ h{i} =>\n  {termE})"
     let joined := plain
     unless achooseOk j.μ v.c cond true endT joined && achooseOk j.μ v.c cond false endE joined do
-      throw s!"the sides of the branch on node {cond} do not join: {state endT} and {state endE}"
+      throw (trialError "GenArr" "achooseOk" s!"the sides of the branch on node {cond} do not join: {state endT} and {state endE}" cond endT.pc)
     let nameJ' ← addState joined
     addCheck s!"chT{i}" s!"achooseOk μ {v.name} {cond} true {nT} {nameJ'}"
     addCheck s!"chE{i}" s!"achooseOk μ {v.name} {cond} false {nE} {nameJ'}"
@@ -4503,7 +4504,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
           let ts := tail.take args.length
           let cursor :: under := tail.drop args.length | throw "missing satellite scratch"
           unless aargs.isEmpty && B.anext.isEmpty && fn.args == args.length+1 do
-            throw "unsupported satellite argument shape"
+            throw (trialError "GenArr" "satellite" "unsupported satellite argument shape" (expected := true))
           let last : CState := ⟨r,B.next.map Tag.is ++ under,first.mem⟩
           let nameL ← addState last
           let ns := s!"ArtifactSat{link.satellite}"
@@ -6046,7 +6047,7 @@ def main (k : Kernel.Compiled) (kernel : String) (imports : List String) (args :
     (blocks : List ForkBlock := []) (moving : Option MovingModules := none)
     (rom : Option (Nat × List Nat) := none) : IO UInt32 := do
   if let .error why := modulusOk k.modulus kernel then
-    IO.eprintln why
+    IO.eprintln (trialError "GenArr" "main" why)
     return 1
   let finish (outFile : String) (result : Except String String) : IO UInt32 :=
     match result with
@@ -6054,7 +6055,7 @@ def main (k : Kernel.Compiled) (kernel : String) (imports : List String) (args :
       IO.FS.writeFile outFile text
       return 0
     | .error why => do
-      IO.eprintln why
+      IO.eprintln (trialError "GenArr" "main" why)
       return 1
   match args with
   | ["edge", ns, hexFile, start, stop, depth, outFile] => do
@@ -6064,7 +6065,7 @@ def main (k : Kernel.Compiled) (kernel : String) (imports : List String) (args :
     finish outFile (edgeProof ns (← IO.FS.readFile hexFile) p q n)
   | ["buffer", ns, layout, hexFile, planFile, frameFile, outFile] => do
     let some (frame,text) := bufferFiles k kernel ns layout imports (← IO.FS.readFile hexFile) (← IO.FS.readFile planFile)
-      | IO.eprintln "unsupported countdown buffer"; return 1
+      | IO.eprintln (trialError "GenArr" "buffer" "unsupported countdown buffer" (expected := true)); return 1
     IO.FS.writeFile frameFile frame
     IO.FS.writeFile outFile text
     return 0
@@ -6091,7 +6092,7 @@ def main (k : Kernel.Compiled) (kernel : String) (imports : List String) (args :
         let result := movingModules k ⟨kernel,imports,ns⟩ split hex (← IO.FS.readFile factsFile)
           plan (← IO.FS.readFile lowFile) (← rewriteFile hexFile)
         match result with
-        | .error why => IO.eprintln why; return 1
+        | .error why => IO.eprintln (trialError "GenArr" "main" why); return 1
         | .ok (frames,proof) =>
           let frame := ns ++ "Invariant"
           IO.FS.writeFile (frame ++ ".lean") frames
@@ -6108,7 +6109,7 @@ def main (k : Kernel.Compiled) (kernel : String) (imports : List String) (args :
     match structured k ⟨kernel, imports, ns⟩ hex (← IO.FS.readFile factsFile)
         plan (← IO.FS.readFile lowFile) (← rewriteFile hexFile) true (mode == "refinement") blocks (rom := rom) with
     | .ok text => writeModules ns text limit; return 0
-    | .error why => IO.eprintln why; return 1
+    | .error why => IO.eprintln (trialError "GenArr" "main" why); return 1
   | "tamper" :: namespace_ :: module :: hexFile :: factsFile :: planFile :: lowFile :: outFile :: rules =>
     finish outFile (tamper k ⟨kernel, imports, namespace_⟩ module (← IO.FS.readFile hexFile) (← IO.FS.readFile factsFile)
       (← IO.FS.readFile planFile) (← IO.FS.readFile lowFile) rules (← rewriteFile hexFile) blocks rom)

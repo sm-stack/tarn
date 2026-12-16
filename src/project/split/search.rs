@@ -429,7 +429,7 @@ impl Graph {
     pub(super) fn search_counts(&self, automatic: bool) -> Result<Search> {
         for f in &self.nodes {
             if f.bytes() > CODE_LIMIT || f.bytes() > self.limit || f.work > self.cap {
-                return Err(format!("atomic frame {} ({} B, proof weight {}) exceeds module budget ({} B, weight {}, EIP-170 {CODE_LIMIT} B)",f.name,f.bytes(),f.work,self.limit,self.cap).into());
+                return Err(refusal("split", "budget", format!("atomic frame {} ({} B, proof weight {}) exceeds module budget ({} B, weight {}, EIP-170 {CODE_LIMIT} B)",f.name,f.bytes(),f.work,self.limit,self.cap)).into());
             }
         }
         let mut search = Search {
@@ -509,7 +509,7 @@ impl Graph {
             }
         }
         if search.best.is_empty() {
-            return Err("no feasible stateless FN cut including dispatcher and call stubs; raise the module budgets or expose smaller frames".into());
+            return Err(refusal("split", "budget", "no feasible stateless FN cut including dispatcher and call stubs; raise the module budgets or expose smaller frames").into());
         }
         Ok(search)
     }
