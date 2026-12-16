@@ -42,10 +42,10 @@ pub(crate) fn flatten_with(
     // of their users. Nonempty tables live in code and need no cursor.
     let dispatch_buffers = (graph.loops.is_empty() || filled)
         && !nested_heap
-        && !requires.is_empty()
+        // Dispatch can also have unconditional call-value and length checks.
         && requires
             .iter()
-            .all(|&(r, ..)| matches!(graph.nodes[r as usize], FNode::Ite(..)))
+            .any(|&(r, ..)| matches!(graph.nodes[r as usize], FNode::Ite(..)))
         && before_alloc.iter().any(|n| matches!(n, FNode::Pre(..)))
         && graph.nodes.iter().all(|op| match *op {
             FNode::ANew(n, v) => {
