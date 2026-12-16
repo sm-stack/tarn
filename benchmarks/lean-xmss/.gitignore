@@ -1,0 +1,9 @@
+.adder/
+.upstream/
+lib/
+out/
+cache/
+*.py
+*.mjs
+*.cjs
+/Adder.toml
