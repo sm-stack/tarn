@@ -1,4 +1,6 @@
-import Adder.Prelude
-open Adder.Prelude
-@[abi "add(uint256 a, uint256 b)(uint256 result)"]
-def add (a b : Word) : Word := a + b
+import Adder.Surface.SurfaceAbi
+open Adder.Surface
+
+@[external]
+def add (a b : U256) : View U256 := do
+  return a + b

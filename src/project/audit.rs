@@ -266,6 +266,7 @@ impl Project {
             scan(file.strip_prefix("..")?, &fs::read_to_string(file)?)?;
         }
         let hashes = core_hashes(&core)?;
+        self.ensure_formal()?;
         let runs = self.optimizer_runs.unwrap_or(200);
         let runtime = format!("out/{}.hex", self.name);
         if !Path::new(&runtime).is_file() {

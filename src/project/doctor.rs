@@ -4,6 +4,16 @@ const PIN: &str = include_str!("../../formal/lean-toolchain");
 const GIT_FORMAL: &str = ".adder/.lake/packages/adder/formal";
 
 impl Project {
+    pub(super) fn ensure_formal(&self) -> Result<()> {
+        let dir = self.formal(Path::new(".."))?;
+        if !dir.join(".lake/build").try_exists()? {
+            println!("Building Adder library in {}", dir.display());
+            // Inherit the caller's LEAN_NUM_THREADS and the library's toolchain.
+            run_command(Command::new("lake").current_dir(dir).arg("build"))?;
+        }
+        Ok(())
+    }
+
     // root is the directory containing Adder.toml, including after chdir.
     pub(super) fn formal(&self, root: &Path) -> Result<PathBuf> {
         match (&self.adder_path, &self.adder_git, &self.adder_rev) {

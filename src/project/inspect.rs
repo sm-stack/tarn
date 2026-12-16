@@ -1,33 +1,32 @@
 //! Print declarations from the same elaborated module used for verification.
 use super::*;
 
+fn safety_notes(sites: &str) -> String {
+    use std::fmt::Write;
+    let mut report = String::from("Safety notes (unchecked & wrapping)\n");
+    if sites.trim().is_empty() {
+        report.push_str("  none\n");
+    }
+    for site in sites.lines() {
+        writeln!(report, "  {site}").unwrap();
+    }
+    report
+}
+
 impl Project {
     pub(super) fn inspect(&self) -> Result<()> {
         let module = self.export(&ExportPlan::Spec)?;
         let entry = self.lean_entry(module)?;
         // Follow the original entry, including user-defined route handlers.
         // Printing only the dispatcher can hide the whole method behind a name.
-        let source = format!(
-            r#"import {module}
-set_option pp.explicit true
-set_option pp.fullNames true
-set_option pp.notation false
-set_option pp.proofs true
-set_option pp.deepTerms true
-set_option pp.maxSteps 10000000
-set_option maxRecDepth 65536
-set_option maxHeartbeats {heartbeats}
-#check {entry}
-#print {entry}
-#print axioms {entry}
-open Lean Elab Command in
-run_cmd do
-  for n in (← liftCoreM <| Adder.Read.reached `{entry}).drop 1 do
-    if let some (.defnInfo _) := (← getEnv).find? n then
-      elabCommand (← `(#print $(mkIdent (`_root_ ++ n))))
-"#,
-            heartbeats = self.max_heartbeats.unwrap_or(2_000_000),
-        );
+        let source = include_str!("Inspect.lean")
+            .replace("@MODULE@", module)
+            .replace("@ENTRY@", &entry)
+            .replace("@OFFSET@", &export_offset().to_string())
+            .replace(
+                "@HEARTBEATS@",
+                &self.max_heartbeats.unwrap_or(2_000_000).to_string(),
+            );
         write_changed("Inspect.lean", &source)?;
         let output = run_command(Command::new("lake").args(["env", "lean", "Inspect.lean"]))?;
         println!("Entry {entry}");
@@ -43,6 +42,7 @@ run_cmd do
                 types(&sig.outputs)
             );
         }
+        println!("{}", safety_notes(&fs::read_to_string("Inspect.safety")?));
         println!("Surface specification boundary");
         println!("  Review the entry and its helpers below against the imported Lean definitions");
         println!("  in PreludeSpec, Types, Cursor, PreludeABI, DynamicReturn and Precompiles.");
@@ -52,4 +52,18 @@ run_cmd do
         print!("{}", String::from_utf8(output)?);
         Ok(())
     }
+}
+
+#[test]
+fn inspect_safety_lists_distinct_sites_and_explicit_none() {
+    let sites = "src/Lib.lean:4:2  unchecked getElem! in f\nsrc/Lib.lean:4:8  wrapping + in f\n";
+    let report = safety_notes(sites);
+    assert!(report.starts_with("Safety notes (unchecked & wrapping)\n"));
+    for site in sites.lines() {
+        assert!(report.contains(site));
+    }
+    assert_eq!(
+        safety_notes(""),
+        "Safety notes (unchecked & wrapping)\n  none\n"
+    );
 }

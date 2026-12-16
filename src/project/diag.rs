@@ -1,6 +1,8 @@
 //! Public diagnostic codes. Keep the original tool output (including
 //! reader call paths and snippets) and prefer its more specific fix.
-use std::fmt;
+use std::{fmt, fs, path::Path};
+
+pub(super) const STACK_HINT: &str = "Optimizer v2 spills segment values automatically. Check for deep live loop state or excessive precompile arity (at most 14 input words).";
 
 #[derive(Debug)]
 struct Diag<'a> {
@@ -10,20 +12,67 @@ struct Diag<'a> {
     hint: &'static str,
 }
 
-fn source_location(message: &str) -> Option<&str> {
-    message.split_whitespace().find_map(|word| {
-        let pos = word.find("src/")?;
-        let token = word[pos..].trim_end_matches([':', ',', ')']);
-        let (_, suffix) = token.split_once(".lean:")?;
-        suffix
-            .split(':')
-            .all(|n| n.parse::<usize>().is_ok())
-            .then_some(token)
-    })
+pub(super) fn source_location(message: &str) -> Option<&str> {
+    // Lake can print warnings before the error, and a reader call path
+    // can precede a more precise expression site.
+    message
+        .lines()
+        .filter_map(|line| {
+            let at = line.split_whitespace().find_map(|word| {
+                let token = &word[word.rfind("src/")?..];
+                let (file, suffix) = token.split_once(".lean:")?;
+                let digits = |s: &str| s.bytes().take_while(u8::is_ascii_digit).count();
+                let n = digits(suffix);
+                if n == 0 || suffix[..n].parse::<usize>().ok()? == 0 {
+                    return None;
+                }
+                let col = suffix[n..].strip_prefix(':').map_or(0, digits);
+                let len = file.len() + ".lean:".len() + n + if col > 0 { col + 1 } else { 0 };
+                Some(&token[..len])
+            })?;
+            let rank = if line.contains(&format!("{at} in ")) {
+                0
+            } else if line.starts_with("error:") {
+                1
+            } else {
+                2
+            };
+            Some((rank, at))
+        })
+        .min_by_key(|(rank, _)| *rank)
+        .map(|(_, at)| at)
+}
+
+pub(super) fn snippet(root: &Path, at: &str) -> Option<String> {
+    let (path, suffix) = at.split_once(':')?;
+    let index = suffix
+        .split(':')
+        .next()?
+        .parse::<usize>()
+        .ok()?
+        .checked_sub(1)?;
+    let src = root.join("src").canonicalize().ok()?;
+    let file = src.join(path.strip_prefix("src/")?).canonicalize().ok()?;
+    if !file.starts_with(src) || !path.ends_with(".lean") || !file.is_file() {
+        return None;
+    }
+    Some(
+        fs::read_to_string(file)
+            .ok()?
+            .lines()
+            .nth(index)?
+            .trim()
+            .to_owned(),
+    )
 }
 
 impl<'a> Diag<'a> {
+    fn wants_source(&self) -> bool {
+        matches!(self.code, "E001" | "E007" | "E008" | "E009")
+    }
+
     fn classify(message: &'a str) -> Option<Self> {
+        let at = source_location(message);
         let has = |keys: &[&str]| keys.iter().any(|key| message.contains(key));
         // Inspect refusal text before generic reader/Lake errors. Usage and
         // unrelated failures retain the CLI's original message.
@@ -114,20 +163,18 @@ impl<'a> Diag<'a> {
             "EVM stack",
             "stack arrangement",
             "stack layout",
+            "stack too deep",
+            "swaps and pops",
             "spill budget",
             "outputs on the stack",
             "too many inputs to a precompile",
             "Too many inputs to a precompile",
         ]) {
-            (
-                "E008",
-                "src/Main.lean",
-                "Reduce live temporaries or move a calculation into a @[plain_fn] helper.",
-            )
+            ("E008", "src/Main.lean", STACK_HINT)
         } else if has(&["EIP-170", "EIP-3860", "contract may have 24576"]) {
             (
                 "E009",
-                "Adder.toml",
+                "src/Main.lean",
                 "Try adder build --runs 0 or split the contract.",
             )
         } else if has(&["cannot read a loop", "inside a loop's body", "nested loop"]) {
@@ -180,9 +227,9 @@ impl<'a> Diag<'a> {
             "unsupported static parameter",
             "cannot lay out",
             "A May function",
-            "src/Main.lean:",
-        ]) {
-            ("E001", "src/Main.lean", "Use a supported Adder.Prelude construct and run adder check to isolate the failing expression.")
+        ]) || at.is_some()
+        {
+            ("E001", "src/Main.lean", "Use a supported Adder.Surface construct and run adder check to isolate the failing expression.")
         } else if has(&[
             "proof files",
             "cannot read runtime",
@@ -199,7 +246,7 @@ impl<'a> Diag<'a> {
         };
         Some(Self {
             code,
-            location: source_location(message).unwrap_or(context),
+            location: at.unwrap_or(context),
             message,
             hint,
         })
@@ -209,7 +256,12 @@ impl<'a> Diag<'a> {
 impl fmt::Display for Diag<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "[{}] ", self.code)?;
-        if !self.message.contains(self.location) {
+        let header = if self.wants_source() {
+            self.message.lines().next().unwrap_or_default()
+        } else {
+            self.message
+        };
+        if !header.contains(self.location) {
             write!(f, "{} — ", self.location)?;
         }
         write!(f, "{}", self.message.trim_end())?;
@@ -221,12 +273,153 @@ impl fmt::Display for Diag<'_> {
 }
 
 pub(super) fn render(message: &str) -> String {
-    Diag::classify(message).map_or_else(|| message.to_owned(), |d| d.to_string())
+    render_at(Path::new(".."), message)
+}
+
+// Most errors already have a more precise site from the reader or graph.
+// For refusals outside layout (including size checks), consult the matching
+// published runtime, then the current export's declaration positions.
+pub(super) fn locate(
+    p: &super::Project,
+    cmd: &str,
+    error: Box<dyn std::error::Error>,
+) -> Box<dyn std::error::Error> {
+    let message = error.to_string();
+    if !Diag::classify(&message).is_some_and(|d| d.wants_source() && !d.location.contains(':')) {
+        return error;
+    }
+    let dir = if cmd == "test" { "test" } else { "out" };
+    if let Some(site) = super::spans::saved(p, dir, &message) {
+        return format!("{site} in {}: {message}", p.entry).into();
+    }
+    let module = if cmd == "check" || message.contains("+DryRun") {
+        "DryRun"
+    } else {
+        "Export"
+    };
+    if let Some(source) = current_source(module) {
+        if let Some((name, at)) = declaration(&source, &p.entry, &message) {
+            return format!("{at} in {name}: {message}").into();
+        }
+    }
+    error
+}
+
+// A failed elaboration can leave a previous run's side file behind.
+fn current_source(module: &str) -> Option<String> {
+    let path = format!("{module}.source");
+    let written = fs::metadata(&path).ok()?.modified().ok()?;
+    for file in super::sources().ok()? {
+        if fs::metadata(file).ok()?.modified().ok()? > written {
+            return None;
+        }
+    }
+    fs::read_to_string(path).ok()
+}
+
+fn declaration<'a>(source: &'a str, entry: &str, message: &str) -> Option<(&'a str, &'a str)> {
+    let root = super::spans::wrapper(source).unwrap_or(entry);
+    let mut target = root;
+    let mut fallback = None;
+    for row in source.lines() {
+        let mut fields = row.split_whitespace();
+        let (Some(name), Some(op), Some(at)) = (fields.next(), fields.next(), fields.next()) else {
+            continue;
+        };
+        if root != entry && name == root && op == "apply" && target == root {
+            target = fields.next()?;
+        }
+        if op == "site.def" {
+            if message
+                .split_whitespace()
+                .any(|s| s.trim_end_matches(':') == name)
+            {
+                return Some((name, at));
+            }
+            if name == target || name == root {
+                fallback = Some((name, at));
+            }
+        }
+    }
+    fallback
+}
+
+fn render_at(root: &Path, message: &str) -> String {
+    let Some(d) = Diag::classify(message) else {
+        return message.to_owned();
+    };
+    let mut rendered = d.to_string();
+    if d.wants_source() {
+        if let Some(code) = snippet(root, d.location) {
+            if !code.is_empty() && !message.contains(&code) {
+                rendered.push_str(&format!("\n  {} | {code}", d.location));
+            }
+        }
+    }
+    rendered
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn located_diagnostics_keep_the_expression_and_prefer_the_error() {
+        let tmp = tempfile::tempdir().unwrap();
+        fs::create_dir_all(tmp.path().join("src/Lib")).unwrap();
+        fs::write(
+            tmp.path().join("src/Lib/Math.lean"),
+            "def f :=\n  xs[i]! + α\n",
+        )
+        .unwrap();
+        for (code, why) in [
+            ("E001", "Unknown identifier `α`"),
+            ("E007", "no test of its index"),
+            ("E008", "no stack arrangement"),
+            ("E009", "exceeds EIP-170"),
+        ] {
+            let msg =
+                format!("warning: src/X.lean:1:0: unused\nerror: ../src/Lib/Math.lean:2:3: {why}");
+            let rendered = render_at(tmp.path(), &msg);
+            assert!(
+                rendered.starts_with(&format!("[{code}] src/Lib/Math.lean:2:3")),
+                "{rendered}"
+            );
+            assert!(rendered.contains("xs[i]! + α") && rendered.contains(why));
+        }
+        assert_eq!(
+            source_location("(src/Lib/Math.lean:2),"),
+            Some("src/Lib/Math.lean:2")
+        );
+        assert_eq!(source_location("src/X.lean:0:1"), None);
+        assert_eq!(
+            source_location("While reading f at src/X.lean:1:4\nsrc/X.lean:4:0 in f: broken"),
+            Some("src/X.lean:4:0")
+        );
+        assert!(render("exceeds EIP-170").starts_with("[E009] src/Main.lean"));
+        let stack = render("stack too deep in f");
+        for part in [
+            "Optimizer v2",
+            "spills",
+            "live loop state",
+            "precompile arity",
+        ] {
+            assert!(stack.contains(part), "{stack}");
+        }
+    }
+
+    #[test]
+    fn declaration_follows_dispatch_and_named_helpers() {
+        let rows = "add.entry wrapper\nadd.entry apply src/Main.lean:2 add\nadd site.def src/Main.lean:3:4 add\nf site.def src/Math.lean:5:4 f";
+        assert_eq!(
+            declaration(rows, "add", "EIP-170"),
+            Some(("add", "src/Main.lean:3:4"))
+        );
+        assert_eq!(
+            declaration(rows, "add", "atomic frame f exceeds EIP-170"),
+            Some(("f", "src/Math.lean:5:4"))
+        );
+    }
 
     #[test]
     fn public_codes_and_hints() {

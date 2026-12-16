@@ -152,10 +152,7 @@ pub(super) fn reader_diagnostic(text: &str, entry: &str, log: &str) -> Option<St
         };
         (line, line.to_owned())
     };
-    let snippet = line.rsplit_once(':').and_then(|(path, n)| {
-        let src = fs::read_to_string(Path::new("..").join(path)).ok()?;
-        Some(src.lines().nth(n.parse::<usize>().ok()?.checked_sub(1)?)?.trim().to_owned())
-    });
+    let snippet = diag::snippet(Path::new(".."), line);
     let at = match snippet {
         Some(code) => format!("{label} (`{code}`)"),
         None => label,
@@ -163,7 +160,7 @@ pub(super) fn reader_diagnostic(text: &str, entry: &str, log: &str) -> Option<St
     Some(clean.replace(&marker, &format!("{at}:")))
 }
 
-fn locations(module: &str, entry: &str) -> Result<Source> {
+fn locations(module: &str, entry: &str, columns: bool) -> Result<Source> {
     let text = fs::read_to_string(format!("{module}.source"))?;
     let names = fs::read_to_string(format!("{module}.frames"))?;
     let p = crate::read_graph(&format!("{module}.graph"));
@@ -176,9 +173,17 @@ fn locations(module: &str, entry: &str) -> Result<Source> {
     for (body, name) in frames.iter().enumerate() {
         writeln!(metadata, "frame {body} {name}")?;
     }
+    let mut site = None;
     for row in text.lines() {
         let fields: Vec<_> = row.split_whitespace().collect();
         if let [scope, op, line, nested] = fields[..] {
+            // PreludeSpans emits a diagnostic site immediately before its
+            // matching profile row. Preserve line-only profile formatting.
+            let line = match site.take() {
+                Some((name, kind, at)) if columns && (scope, op) == (name, kind) => at,
+                _ => line,
+            };
+            site = op.strip_prefix("site.").map(|kind| (scope, kind, line));
             raw.entry(scope).or_default().push((op, line, nested));
             if op == "def" && nested == "frame" {
                 writeln!(metadata, "helper {scope} {line}")?;
@@ -193,9 +198,7 @@ fn locations(module: &str, entry: &str) -> Result<Source> {
     // frame gets its own unit below. Limit recursion to acyclic call paths.
     let rows = |scope, kind| trace_rows(&raw, &frames, scope, kind, false);
     let entry = wrapper(&text).unwrap_or(entry);
-    let start = rows(entry, "def")
-        .first()
-        .map_or("src/Main.lean:1", |r| r.0);
+    let start = rows(entry, "def").first().map_or("src/Main.lean", |r| r.0);
     let result = rows(entry, "return").last().map_or(start, |r| r.0);
     let mut work = vec![(0, entry, start)];
     let mut sites = Vec::new();
@@ -270,7 +273,10 @@ fn locations(module: &str, entry: &str) -> Result<Source> {
 }
 
 pub(super) fn diagnostic(module: &str, entry: &str, error: &str) -> String {
-    let Ok(src) = locations(module, entry) else {
+    if diag::source_location(error).is_some() {
+        return error.to_owned();
+    }
+    let Ok(src) = locations(module, entry, true) else {
         return error.into();
     };
     let mut line = src.entry.as_str();
@@ -295,6 +301,10 @@ pub(super) fn diagnostic(module: &str, entry: &str, error: &str) -> String {
                 .and_then(|s| s.parse::<usize>().ok())
                 .and_then(|body| body_line(body + 1))
                 .unwrap_or(line);
+        } else if op == "node" {
+            if let Some(s) = src.sites.iter().find(|s| s.unit == unit && s.node == nth) {
+                line = &s.line;
+            }
         } else if let Some(s) = src
             .sites
             .iter()
@@ -304,6 +314,14 @@ pub(super) fn diagnostic(module: &str, entry: &str, error: &str) -> String {
             line = &s.line;
         }
     }
+    let detail = error
+        .lines()
+        .find_map(|s| {
+            s.split_once("not laid out: ")
+                .or_else(|| s.split_once("not emitted: "))
+                .map(|(_, reason)| reason)
+        })
+        .unwrap_or(error.trim());
     let (why, hint) = if error.contains("exceeds EIP-170") {
         (
             "The runtime exceeds the EIP-170 size limit.",
@@ -325,13 +343,12 @@ pub(super) fn diagnostic(module: &str, entry: &str, error: &str) -> String {
             "Open Adder.Prelude and use `Array.fill n value` for a nonzero fill.",
         )
     } else if error.contains("stack window") {
-        (
-            "Too many inputs to a precompile.",
-            "Keep the precompile input within 14 words.",
-        )
+        ("Too many inputs to a precompile.", diag::STACK_HINT)
     } else if error.contains("stack arrangement")
         || error.contains("swaps and pops")
         || error.contains("stack layout")
+        || error.contains("spill budget")
+        || error.contains("EVM stack")
         || error.contains("outputs on the stack")
     {
         // A stack search position is a scheduled instruction, not an IR
@@ -343,10 +360,16 @@ pub(super) fn diagnostic(module: &str, entry: &str, error: &str) -> String {
                 let (number, _) = rest.split_once(':')?;
                 body_line(number.parse::<usize>().ok()?.checked_add(1)?)
             })
-            .unwrap_or(&src.result);
+            .unwrap_or_else(|| {
+                if error.contains("unit ") {
+                    line
+                } else {
+                    &src.result
+                }
+            });
         (
             "Cannot arrange the live values on the EVM stack for this result.",
-            "Use fewer simultaneous temporaries or move part of the calculation into an @[plain_fn] helper. If you used --fast, retry with adder build.",
+            diag::STACK_HINT,
         )
     } else if error.contains("no test of its index") {
         (
@@ -354,17 +377,55 @@ pub(super) fn diagnostic(module: &str, entry: &str, error: &str) -> String {
             "Move `require! i < n` before the access or iterate over [0:n].",
         )
     } else {
-        let detail = error
-            .lines()
-            .find_map(|s| {
-                s.split_once("not laid out: ")
-                    .or_else(|| s.split_once("not emitted: "))
-                    .map(|(_, reason)| reason)
-            })
-            .unwrap_or(error.trim());
         return format!("{line}: cannot lay out {entry}\n{detail}");
     };
-    format!("{line}: {why}\n  How to fix: {hint}")
+    format!("{line} in {entry}: {why}\n  {detail}\n  How to fix: {hint}")
+}
+
+// Later stages may have only the published spans. A backend operation
+// number is a schedule position, never a source node ID.
+fn saved_site<'a>(text: &'a str, error: &str) -> Option<&'a str> {
+    if let Some((_, rest)) = error.split_once("unit ") {
+        let mut words = rest.split_whitespace();
+        let unit = words.next()?;
+        let kind = words.next()?;
+        let index = words.next()?.trim_end_matches(':').parse::<usize>().ok()?;
+        let mut rows = text.lines().filter_map(|line| {
+            let mut fields = line.split_whitespace();
+            if fields.next()? != unit {
+                return None;
+            }
+            let node = fields.next()?;
+            let op = fields.next()?;
+            let at = fields.next()?;
+            if kind == "node" {
+                (node.parse::<usize>().ok()? == index).then_some(at)
+            } else {
+                (op == kind).then_some(at)
+            }
+        });
+        if let Some(at) = rows.nth(if kind == "node" { 0 } else { index }) {
+            return Some(at);
+        }
+    }
+    if let Some((_, rest)) = error.rsplit_once("loop body ") {
+        let body = rest.split_once(':')?.0;
+        let prefix = format!("turn {body} ");
+        if let Some(at) = text.lines().find_map(|s| s.strip_prefix(&prefix)) {
+            return Some(at);
+        }
+    }
+    text.lines().find_map(|s| s.strip_prefix("entry "))
+}
+
+pub(super) fn saved(p: &Project, dir: &str, error: &str) -> Option<String> {
+    let base = Path::new(dir).join(&p.name);
+    let text = fs::read_to_string(base.with_extension("spans")).ok()?;
+    let code = bytes(fs::read_to_string(base.with_extension("hex")).ok()?.trim()).ok()?;
+    if text.lines().next()? != fingerprint(&p.entry, &code).ok()? {
+        return None;
+    }
+    diag::source_location(saved_site(&text, error)?).map(str::to_owned)
 }
 
 // Carry source positions through the proof's MAP (rewrite), M (sharing)
@@ -494,7 +555,7 @@ pub(super) fn fingerprint(entry: &str, code: &[u8]) -> Result<String> {
 }
 
 pub(super) fn save(dst: &Path, module: &str, entry: &str, code: &[u8]) -> Result<()> {
-    let src = locations(module, entry)?;
+    let src = locations(module, entry, false)?;
     let facts = fs::read_to_string(dst.with_extension("facts"))?;
     let rewrite = remap(
         &fs::read_to_string(dst.with_extension("rewrite")).unwrap_or_default(),
@@ -544,6 +605,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn saved_sites_resolve_ordinals_and_skip_schedule_positions() {
+        let text = "key\nentry src/Main.lean:3\nturn 0 src/Helper.lean:7\n1 5 aget src/Helper.lean:8 1 guard\n1 9 aget src/Helper.lean:9:2 4 -\n";
+        for msg in [
+            "unit 1 aget 1: no test of its index",
+            "unit 1 node 9: stack layout",
+        ] {
+            assert_eq!(saved_site(text, msg), Some("src/Helper.lean:9:2"));
+        }
+        assert_eq!(
+            saved_site(text, "loop body 0: operation 9"),
+            Some("src/Helper.lean:7")
+        );
+        assert_eq!(saved_site(text, "EIP-170"), Some("src/Main.lean:3"));
+    }
+
+    #[test]
     fn located_refusals_accept_both_lake_footers_and_keep_multiple_errors() {
         for footer in [
             "error: Lean exited with code 1",
@@ -587,8 +664,10 @@ mod tests {
 
     #[test]
     fn ambiguous_arithmetic_keeps_the_declaration_location() {
-        let source = "helper site.wadd src/Lib.lean:4:3 helper\nhelper site.wadd src/Lib.lean:5:3 helper\n";
-        let msg = "While reading f → helper at src/Lib.lean:3:4\n[adder-site helper wadd unique] failed";
+        let source =
+            "helper site.wadd src/Lib.lean:4:3 helper\nhelper site.wadd src/Lib.lean:5:3 helper\n";
+        let msg =
+            "While reading f → helper at src/Lib.lean:3:4\n[adder-site helper wadd unique] failed";
         assert_eq!(
             reader_diagnostic(source, "f", msg).unwrap(),
             "While reading f → helper at src/Lib.lean:3:4\nfailed"
@@ -634,8 +713,8 @@ mod tests {
             explain("not emitted: loop body 0: operation 25: no stack arrangement within reach");
         assert!(
             stack.contains("src/Main.lean:8")
-                && stack.contains("@[plain_fn]")
-                && !stack.contains("operation 25"),
+                && stack.contains("spills segment values automatically")
+                && stack.contains("operation 25"),
             "{stack}"
         );
         let result = explain("operation 25: no stack arrangement within reach");

@@ -29,15 +29,23 @@ use std::{
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
-const HELP: &str = "Usage: adder init <dir> | check | inspect | build [--fast] [--runs N] [--verify-ir] | test [--fuzz N] | profile | deploy [--rpc-url URL --broadcast] | verify | export --sol | audit [file|0xHEX [rom-file|0xHEX]] | doctor
+const HELP: &str = "Usage: adder <command> [options]
+  init <dir> | doctor | check | inspect | profile | verify
+  test [--fuzz N]
+  build [--fast] [--runs N] [--verify-ir]
+  ship [--fast] [--runs N]
+  audit [file|0xHEX [rom-file|0xHEX]]
+  export --sol | deploy [--rpc-url URL --broadcast]
+
   -j N     Bound concurrent Lean jobs (default CHECK_JOBS or min(CPUs, max(2, RAM GiB / 3)), fallback up to four)
   --opt-jobs N  Bound Rust candidate workers (default available CPUs, up to eight)
   --no-cache  Bypass Adder caches for build, verify or audit
   deploy   Verify and run the CREATE2 deployment script in Forge (local simulation)
   doctor   Check tools, pinned Lean version and Adder library
   check    Elaborate the entry and check the supported subset without generating bytecode or proofs
-  inspect  Print the expanded Lean entry, its dependencies, axioms and ABI
+  inspect  Print the expanded Lean entry, its dependencies, axioms, ABI and safety notes
   audit    Recheck the proof and compare deployed runtime bytes with Verified.code
+  ship     Run check, test, build, inspect, verify and audit in order
   init     Create Adder.toml and src/Main.lean
   build    Select the cheapest deployable runtime, or compile quickly with --fast
   test     Build with --fast and run [[test]] cases, or check [[bench]] inputs against Lean
@@ -137,6 +145,10 @@ impl ExportPlan {
     }
 }
 
+fn export_offset() -> usize {
+    include_str!("project/Export.lean").lines().position(|l| l == "@MAIN@").unwrap()
+}
+
 fn default_entry() -> String {
     "contract".into()
 }
@@ -193,13 +205,13 @@ adder_path = {}
 
 [[test]]
 name = "two plus three"
-selector = "771602f7"
+fn = "add"
 args = [2, 3]
 returns = [5]
 
 [[test]]
 name = "short call"
-selector = "771602f7"
+fn = "add"
 revert = ""
 "#,
         toml::Value::String(root.into())
@@ -500,7 +512,7 @@ roots = {roots}
         } else {
             reader.replace("@CHECK@", "") + output
         };
-        let offset = template.lines().position(|l| l == "@MAIN@").unwrap();
+        let offset = export_offset();
         let main = fs::read_to_string("../src/Main.lean")?;
         let src = template
             .replace("@PROJECT_ARRAYS@", if self.build.project_arrays() {
@@ -668,6 +680,65 @@ fn hex_digits(s: &str) -> Result<Vec<u8>> {
     Ok(evmrun::from_hex(s))
 }
 
+impl Project {
+    fn check(&self) -> Result<()> {
+        let started = std::time::Instant::now();
+        self.export(&ExportPlan::Check)?;
+        println!("Checked {} ({:.2?})", self.name, started.elapsed());
+        Ok(())
+    }
+
+    fn ship(&self, fast: bool, runs: u64) -> Result<()> {
+        println!("==> check");
+        self.check()?;
+        println!("==> test");
+        self.run_tests(runs, None)?;
+        println!("==> build");
+        self.build(fast, runs, "out")?;
+        println!("==> inspect");
+        self.inspect()?;
+        println!("==> verify");
+        self.verify(runs)?;
+        println!("==> audit");
+        self.audit(None, None)
+    }
+
+    fn run_tests(&self, runs: u64, fuzz: Option<usize>) -> Result<()> {
+        let code = self.build(true, runs, "test")?;
+        let abi = deploy::abi_json(&self.abi("Export")?);
+        let mut tests = self.test.clone();
+        cases::resolve(&mut tests, &abi)?;
+        let spans = fs::read_to_string(format!("test/{}.spans", self.name))?;
+        if tests.is_empty() && fuzz.is_none() {
+            if self.bench.is_empty() {
+                return Err("add a [[test]] case to Adder.toml".into());
+            }
+            println!("Checking benchmark inputs against declared results or Lean");
+            tests = self.benchmark_tests(&code)?;
+        }
+        println!("Running {} tests in revm (execution gas)", tests.len());
+        let bundle = split::Bundle::load("test", &code)?;
+        let rom = self.rom("test")?;
+        let trace = revert::Trace::load(&self.entry)?;
+        let mut failed = 0;
+        for case in &tests {
+            let result = case.check(&code, &spans, rom.as_ref(), bundle.as_ref(), &trace);
+            if let Err(e) = result {
+                failed += 1;
+                eprintln!("  FAIL  {} — {}", case.name, diag::render(&e.to_string()));
+            }
+        }
+        if failed > 0 {
+            return Err(format!("{failed} failed").into());
+        }
+        println!("{} passed", tests.len());
+        if let Some(n) = fuzz {
+            self.fuzz(&code, n, &spans)?;
+        }
+        Ok(())
+    }
+}
+
 fn execute(args: &[String]) -> Result<()> {
     let (cmd, mut rest) = (&args[0], &args[1..]);
     if matches!(cmd.as_str(), "-h" | "--help") || rest == ["--help"] {
@@ -710,6 +781,10 @@ fn execute(args: &[String]) -> Result<()> {
     }
     let open = || -> Result<Project> {
         let mut p = Project::open()?;
+        // Standalone audit checks the pinned sources before building the library.
+        if cmd != "audit" {
+            p.ensure_formal()?;
+        }
         p.jobs = jobs
             .or_else(|| env::var("CHECK_JOBS").ok()?.parse().ok())
             .unwrap_or_else(|| {
@@ -727,10 +802,11 @@ fn execute(args: &[String]) -> Result<()> {
     if cmd == "audit" && rest.len() <= 2 {
         let supplied = rest.first().map(|arg| audit::input(arg)).transpose()?;
         let rom = rest.get(1).map(|arg| audit::input(arg)).transpose()?;
-        return open()?.audit(supplied, rom);
+        let p = open()?;
+        return p.audit(supplied, rom).map_err(|e| diag::locate(&p, cmd, e));
     }
     let (mut fast, mut runs) = (false, None);
-    while cmd == "build" && !rest.is_empty() {
+    while matches!(cmd.as_str(), "build" | "ship") && !rest.is_empty() {
         match rest {
             [a, more @ ..] if a == "--fast" && !fast => {
                 fast = true;
@@ -777,64 +853,68 @@ fn execute(args: &[String]) -> Result<()> {
     if cmd == "init" || !rest.is_empty() {
         return Err(HELP.into());
     }
-    let started = std::time::Instant::now();
-    let mut p = open()?;
+    let p = open()?;
     let runs = runs.or(p.optimizer_runs).unwrap_or(200);
     match cmd.as_str() {
-        "inspect" => p.inspect()?,
-        "check" => {
-            p.export(&ExportPlan::Check)?;
-            println!("Checked {} ({:.2?})", p.name, started.elapsed());
-        }
-        "build" => {
-            p.build(fast, runs, "out")?;
-        }
-        "test" => {
-            let code = p.build(true, runs, "test")?;
-            let abi = deploy::abi_json(&p.abi("Export")?);
-            cases::resolve(&mut p.test, &abi)?;
-            let spans = fs::read_to_string(format!("test/{}.spans", p.name))?;
-            if p.test.is_empty() && fuzz.is_none() {
-                if p.bench.is_empty() {
-                    return Err("add a [[test]] case to Adder.toml".into());
-                }
-                println!("Checking benchmark inputs against declared results or Lean");
-                p.test = p.benchmark_tests(&code)?;
-            }
-            println!("Running {} tests in revm (execution gas)", p.test.len());
-            let bundle = split::Bundle::load("test", &code)?;
-            let rom = p.rom("test")?;
-            let trace = revert::Trace::load(&p.entry)?;
-            let mut failed = 0;
-            for case in &p.test {
-                let result = case.check(&code, &spans, rom.as_ref(), bundle.as_ref(), &trace);
-                if let Err(e) = result {
-                    failed += 1;
-                    eprintln!("  FAIL  {} — {}", case.name, diag::render(&e.to_string()));
-                }
-            }
-            if failed > 0 {
-                return Err(format!("{failed} failed").into());
-            }
-            println!("{} passed", p.test.len());
-            if let Some(n) = fuzz {
-                p.fuzz(&code, n, &spans)?;
-            }
-        }
-        "profile" => p.profile(runs)?,
-        "deploy" => p.deploy(runs, None)?,
-        "verify" => {
-            p.verify(runs)?;
-        }
-        "export" => p.solidity(runs)?,
+        "inspect" => p.inspect(),
+        "check" => p.check(),
+        "build" => p.build(fast, runs, "out").map(drop),
+        "test" => p.run_tests(runs, fuzz),
+        "ship" => p.ship(fast, runs),
+        "profile" => p.profile(runs),
+        "deploy" => p.deploy(runs, None),
+        "verify" => p.verify(runs).map(drop),
+        "export" => p.solidity(runs),
         _ => return Err(HELP.into()),
     }
-    Ok(())
+    .map_err(|e| diag::locate(&p, cmd, e))
 }
 
 pub fn run(args: &[String]) {
     if let Err(e) = execute(args) {
         eprintln!("adder: {}", diag::render(&e.to_string()));
         std::process::exit(1);
+    }
+}
+
+#[test]
+fn init_surface_named_routes() {
+    let dir = tempfile::tempdir().unwrap();
+    init(dir.path()).unwrap();
+    let main = fs::read_to_string(dir.path().join("src/Main.lean")).unwrap();
+    for expected in [
+        "open Adder.Surface",
+        "@[external]",
+        "(a b : U256) : View U256",
+    ] {
+        assert!(main.contains(expected), "{main}");
+    }
+    assert!(!main.contains("Adder.Prelude") && !main.contains("@[abi"));
+    let manifest = fs::read_to_string(dir.path().join("Adder.toml")).unwrap();
+    assert!(!manifest.contains("selector") && !manifest.contains("771602f7"));
+    let mut p: Project = toml::from_str(&manifest).unwrap();
+    let sig = adder::pack::Signature::parse("add(uint256,uint256)(uint256)").unwrap();
+    cases::resolve(&mut p.test, &deploy::abi_json(&[sig])).unwrap();
+    let routes: Vec<_> = p.test.iter().map(|c| c.route().unwrap()).collect();
+    let add = evmrun::from_hex("771602f7");
+    assert_eq!(routes, [(add.clone(), 2), (add, 0)]);
+}
+
+#[test]
+fn ship_usage_and_invalid_options() {
+    assert!(HELP.contains("ship [--fast] [--runs N]"));
+    for options in [
+        "--fast --fast",
+        "--runs",
+        "--runs -1",
+        "--runs 0 --runs 1",
+        "--fuzz 5",
+    ] {
+        let args = format!("ship {options}")
+            .split_whitespace()
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        let err = execute(&args).unwrap_err().to_string();
+        assert!(err == HELP || err.contains("--runs expects"), "{err}");
     }
 }

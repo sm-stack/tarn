@@ -1380,6 +1380,10 @@ mod projects {
         adder(temp.path(), &["init", name], false);
         let manifest = dir.join("Adder.toml");
         let mut cases = fs::read_to_string(&manifest).unwrap();
+        // These replacements for the starter have no ABI to resolve by name.
+        if matches!(name, "field" | "array" | "guard") {
+            cases = cases.replace("fn = \"add\"", "selector = \"771602f7\"");
+        }
         if name == "router" {
             assert_eq!(
                 fs::read_to_string(dir.join("src/Main.lean")).unwrap(),
@@ -4175,4 +4179,188 @@ def start (n : Nat) : May (List Nat) := do
     adder(dir, &["build", "--fast"], true);
     let log = adder(dir, &["verify"], true);
     assert!(log.contains("Axioms [propext, Quot.sound]"), "{log}");
+}
+
+#[test]
+#[ignore = "requires Lake and fresh kernel replay"]
+fn init_ship_pipeline() {
+    let temp = tempfile::tempdir().unwrap();
+    adder(temp.path(), &["init", "starter"], true);
+    let dir = temp.path().join("starter");
+    let out = adder(&dir, &["ship", "--fast", "--runs", "0"], true);
+    let stages: Vec<_> = out.lines().filter_map(|s| s.strip_prefix("==> ")).collect();
+    assert_eq!(
+        stages,
+        ["check", "test", "build", "inspect", "verify", "audit"]
+    );
+    for expected in [
+        "2 passed",
+        "Built starter (fast",
+        "add(uint256,uint256)",
+        "src/Main.lean:6:11  wrapping + in add",
+        "Verified starter",
+        "Audit passed",
+        "fresh replay of all modules",
+    ] {
+        assert!(out.contains(expected), "{out}");
+    }
+    let file = dir.join("Adder.toml");
+    let bad = fs::read_to_string(&file)
+        .unwrap()
+        .replace("returns = [5]", "returns = [6]");
+    fs::write(file, bad).unwrap();
+    let failed = adder(&dir, &["ship"], false);
+    assert!(
+        failed.contains("FAIL  two plus three") && !failed.contains("==> build"),
+        "{failed}"
+    );
+}
+
+#[test]
+#[ignore = "requires Lake"]
+fn inspect_safety_reached_helpers_and_empty_entry() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    adder(dir, &["init", "."], true);
+    fs::write(
+        dir.join("src/Helper.lean"),
+        r#"import Adder.Prelude
+open Adder.Surface
+open scoped Adder.Surface.View
+def packed (i : Nat) : View Nat := do
+  let x ← View.loadWord 4
+  let y ← readU32 36
+  let z ← readU16 36
+  let a := Array.replicate 4 0
+  let b := a.set! i x
+  return (b[i]! + y) * z
+def unused (x : U256) := x + 99
+"#,
+    )
+    .unwrap();
+    let main = dir.join("src/Main.lean");
+    fs::write(
+        &main,
+        r#"import Helper
+open Adder.Surface
+@[external] def add (a b : U256) : View U256 := do
+  let n ← packed a.val
+  let m := Adder.wmod (Adder.wdiv (Adder.wsub (Adder.wmul (Adder.wadd n 1) 2) 3) 4) 5
+  if m == 3 then throw []
+  return ((a + b - b) * a / b % a) -- readU16, set!, +
+"#,
+    )
+    .unwrap();
+    let out = adder(dir, &["inspect"], true);
+    let notes = out
+        .split_once("Safety notes (unchecked & wrapping)")
+        .unwrap()
+        .1
+        .split_once("Surface specification boundary")
+        .unwrap()
+        .0;
+    for op in [
+        "+", "-", "*", "/", "%", "wadd", "wsub", "wmul", "wdiv", "wmod",
+    ] {
+        assert!(notes.contains(&format!("wrapping {op} in add")), "{notes}");
+    }
+    for (line, op) in [
+        (5, "loadWord"),
+        (6, "readU32"),
+        (7, "readU16"),
+        (9, "set!"),
+        (10, "getElem!"),
+    ] {
+        assert!(
+            notes
+                .lines()
+                .any(|s| s.contains(&format!("src/Helper.lean:{line}:"))
+                    && s.contains(&format!("unchecked {op} in packed"))),
+            "{notes}"
+        );
+    }
+    assert_eq!(notes.trim().lines().count(), 17, "{notes}");
+    fs::write(
+        &main,
+        "import Helper\nopen Adder.Surface\n@[external] def add (a : U256) : View U256 := pure a\n",
+    )
+    .unwrap();
+    let empty = adder(dir, &["inspect"], true);
+    assert!(
+        empty.contains("Safety notes (unchecked & wrapping)\n  none\n"),
+        "{empty}"
+    );
+}
+
+#[test]
+#[ignore = "requires Lake"]
+fn diag_imported_expression_and_main_offset() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    adder(dir, &["init", "."], true);
+    let lib = dir.join("src/Math.lean");
+    fs::write(&lib, "import Adder.Surface.SurfaceAbi\nopen Adder.Surface\ndef helper (x : U256) :=\n  x + missing\n").unwrap();
+    fs::write(dir.join("src/Main.lean"), "import Math\nopen Adder.Surface\n@[external] def add (a : U256) : View U256 := pure (helper a)\n").unwrap();
+    let log = adder(dir, &["check"], false);
+    assert!(
+        log.contains("[E001]") && log.contains("src/Math.lean:4:6 | x + missing"),
+        "{log}"
+    );
+    fs::write(&lib, "import Adder.Surface.SurfaceAbi\n").unwrap();
+    let log = adder(dir, &["check"], false);
+    assert!(
+        log.contains("[E001]")
+            && log.contains("src/Main.lean:3:")
+            && log.contains("pure (helper a)"),
+        "{log}"
+    );
+}
+
+#[test]
+#[ignore = "requires Lake"]
+fn init_bootstraps_missing_library_build_once() {
+    // An isolated minimal package can prove the bootstrap runs without
+    // removing (or rebuilding) the workspace's real library.
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let formal = dir.join("formal");
+    fs::create_dir_all(formal.join("Adder/Surface")).unwrap();
+    fs::write(
+        formal.join("lean-toolchain"),
+        include_str!("../../formal/lean-toolchain"),
+    )
+    .unwrap();
+    fs::write(
+        formal.join("lakefile.toml"),
+        "name = \"adder\"\ndefaultTargets = [\"Adder\"]\n[[lean_lib]]\nname = \"Adder\"\n",
+    )
+    .unwrap();
+    for path in [
+        "Adder.lean",
+        "Adder/Prelude.lean",
+        "Adder/Surface/PreludeSpec.lean",
+    ] {
+        fs::write(formal.join(path), "").unwrap();
+    }
+    adder(dir, &["init", "starter"], true);
+    let project = dir.join("starter");
+    fs::write(
+        project.join("Adder.toml"),
+        "name='starter'\nadder_path='..'\n",
+    )
+    .unwrap();
+    // The real export will fail because this fixture has no reader.
+    let first = adder(&project, &["check"], false);
+    assert!(
+        first.contains("Building Adder library")
+            && formal.join(".lake/build/lib/lean/Adder.olean").exists(),
+        "{first}"
+    );
+    let sentinel = formal.join(".lake/build/sentinel");
+    fs::write(&sentinel, "keep").unwrap();
+    let second = adder(&project, &["check"], false);
+    assert!(
+        !second.contains("Building Adder library") && sentinel.exists(),
+        "{second}"
+    );
 }

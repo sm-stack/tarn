@@ -1,0 +1,79 @@
+import @MODULE@
+set_option pp.explicit true
+set_option pp.fullNames true
+set_option pp.notation false
+set_option pp.proofs true
+set_option pp.deepTerms true
+set_option pp.maxSteps 10000000
+set_option maxRecDepth 65536
+set_option maxHeartbeats @HEARTBEATS@
+#check @ENTRY@
+#print @ENTRY@
+#print axioms @ENTRY@
+
+-- Inspection only. Reuse the elaborated call graph and original syntax,
+-- including sites eliminated by inlining or constant folding.
+open Lean Elab Command in
+run_cmd do
+  activateScoped `Adder.Prelude
+  activateScoped `Adder.Surface
+  let env ← getEnv
+  let mut maps : Std.HashMap String FileMap := {}
+  let notes ← IO.mkRef #[]
+  for n in ← liftCoreM <| Adder.Read.reached `@ENTRY@ do
+    let some (.defnInfo info) := env.find? n | continue
+    if n != `@ENTRY@ then
+      elabCommand (← `(#print $(mkIdent (`_root_ ++ n))))
+    let some i := env.getModuleIdxFor? n | continue
+    let some r ← findDeclarationRanges? n | continue
+    let mod := env.header.moduleNames[i.toNat]!
+    let main := mod == `@MODULE@
+    let path := "src/" ++ (if main then "Main" else mod.toString.replace "." "/") ++ ".lean"
+    let mut start := r.range.pos
+    if main then start := { start with line := start.line - @OFFSET@ }
+    let map ← match maps[path]? with
+      | some map => pure map
+      | none => do
+        let file := System.FilePath.mk ("../" ++ path)
+        unless ← file.pathExists do continue
+        pure (← IO.FS.readFile file).toFileMap
+    maps := maps.insert path map
+    -- Generated dispatcher declarations are outside the user's source.
+    if start.line == 0 || start.line > map.positions.size then continue
+    let ctx := Parser.mkInputContext map.source path (endPos_valid := Nat.le_refl _)
+    let (syntaxTree, _, _) := Parser.parseCommand ctx {env, options := ← getOptions}
+      {pos := map.ofPosition start} {}
+    let used := info.value.getUsedConstants
+    let wrapping (inst : String) := used.contains (`Adder ++ ("w" ++ inst.toLower).toName) ||
+      used.any fun c => match c with
+        | .str ns id => [`Adder.Word256, `Adder.Address, `Adder.Surface.View].contains ns &&
+            (id.startsWith ("inst" ++ inst) || id.startsWith ("instH" ++ inst))
+        | _ => false
+    let rec visit (_stx : Syntax) : IO Unit := do
+      let some pos := _stx.getPos? | return
+      let note (kind op : String) (p : String.Pos.Raw) := do
+        let at_ := map.toPosition p
+        notes.modify (·.push s!"{path}:{at_.line}:{at_.column}  {kind} {op} in {n}\n")
+      if _stx.isOfKind `«term__[_]_!» || _stx.isOfKind ``Adder.Prelude.arrayRead then
+        if used.contains `GetElem?.getElem! then note "unchecked" "getElem!" pos
+      if _stx.isOfKind ``Adder.Prelude.arrayWrite then note "unchecked" "set!" pos
+      if let .str _ id := _stx.getId then
+        if ["wadd","wsub","wmul","wdiv","wmod"].contains id && used.contains (`Adder ++ id.toName) then
+          note "wrapping" id pos
+        if ["getElem!", "set!", "loadWord", "wordAt", "byteAt", "bytes32At", "readByte",
+            "readBytes4", "readBytes18", "readScalar", "get"].contains id || id.startsWith "readU" then
+          if used.any (fun c => c == .str c.getPrefix id &&
+              ([`GetElem?.getElem!, `Array.set!, `Adder.CallArray.get,
+                `Adder.Prelude.ArraySlice.get, `Adder.Prelude.PackedSlice.get].contains c ||
+               (id != "get" && c.getRoot == `Adder))) then
+            note "unchecked" id pos
+      if _stx.getNumArgs == 3 then
+        let op := _stx[1].getAtomVal
+        for (sym, inst) in [("+","Add"), ("-","Sub"), ("*","Mul"), ("/","Div"), ("%","Mod")] do
+          if op != sym then continue
+          -- Exclude ordinary Nat arithmetic and field operations.
+          if wrapping inst then
+            note "wrapping" op (_stx[1].getPos?.getD pos)
+      for child in _stx.getArgs do visit child
+    visit syntaxTree
+  IO.FS.writeFile "Inspect.safety" (String.join (← notes.get).toList)
