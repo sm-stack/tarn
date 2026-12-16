@@ -12,13 +12,20 @@ def stringPayload (msg : String) : List Nat :=
   errorPayload 0x08c379a0 [32, bytes.length] ++ bytes ++
     List.replicate ((32 - bytes.length % 32) % 32) 0
 
+scoped macro "revert! " err:term : doElem => `(doElem| throw $err)
+scoped macro "require! " flag:term ", " err:term : doElem =>
+  `(doElem| if !($flag : Bool) then revert! $err)
+scoped macro "require! " flag:term : doElem => `(doElem| require! $flag, [])
+scoped macro "requireErr! " flag:term ", " err:term : doElem =>
+  `(doElem| require! $flag, $err)
+
 scoped macro "evmPanic! " code:term : doElem =>
-  `(doElem| throw (panicPayload $code))
+  `(doElem| revert! (panicPayload $code))
 
 -- Materialize static strings before the reader visits the contract.
 open Lean in
 scoped macro "revertString! " msg:str : doElem =>
-  `(doElem| throw $(quote (stringPayload msg.getString)))
+  `(doElem| revert! $(quote (stringPayload msg.getString)))
 
 namespace Checked
 

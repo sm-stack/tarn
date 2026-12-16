@@ -3870,7 +3870,17 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
         pure (nameR, s!"(aread_under {inner.ok} read{n} {fs.proof} {hB})")
       let view := { vB with prior := (sB,nameB,hB) :: vB.prior }
       let stateR ← turnLengths view hd sR nameR hR
-      let (sR,nameR,hR) ← retireSuffix j hd stateR.1 stateR.2.1 stateR.2.2
+      -- A guard can return a fresh array's length as a word. CSE can
+      -- leave the allocation count here, just as at loop entry.
+      let (sR,nameR,hR) := stateR
+      let tags := (indexed sR.tags).map fun (t,q) => Id.run do
+        let some (.is x) := hd.tags[q]? | return t
+        let some (.wvar w) := inner.c.node x | return t
+        let some o := B.next[w]? | return t
+        return if lengthSlot j.μ inner.c (.is o) t then .is o else t
+      let t := {sR with tags}
+      let (nt,ht) ← lengthView j view sR t nameR hR
+      let (sR,nameR,hR) ← retireSuffix j hd t nt ht
       unless astepOk j.μ inner.c B.next B.anext words hd sR do
         throw s!"a turn of body {b} does not end as its head one turn later: {state sR} against {state hd}"
       addCheck s!"step{i}" s!"astepOk μ {inner.name} {nums B.next} {nums B.anext} {words} {nameH} {nameR}"

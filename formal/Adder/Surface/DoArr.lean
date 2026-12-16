@@ -17,7 +17,6 @@ scheduling. Its turn may ask that an inner loop ran. A new array in
 any frame needs a length below 2^256. An indexed loop needs the
 same bound on its count.
 -/
-import Lean.Elab.Do.Basic
 import Adder.Surface.Do
 import Adder.KernelProps
 import Adder.Surface.PreludeSpec
@@ -725,56 +724,3 @@ def Ap.checked (fns : List (List Bool × Ap)) (p : Ap) : Bool :=
     ransOk (p.flat fns).nodes (p.flat fns).reqs
 
 end Adder
-
-namespace Adder.Surface
-
--- A frame can allocate a private buffer even when only a word escapes.
-open Lean Elab Do in
-private partial def callsAllocator (stx : Syntax) : DoElabM Bool := do
-  if !stx.isIdent then return ← stx.getArgs.anyM callsAllocator
-  if ((← getLCtx).findFromUserName? stx.getId).isSome then return false
-  let env ← getEnv
-  for (n, _) in ← resolveGlobalName stx.getId (enableLog := false) do
-    unless (Adder.Read.plainFnLabels.getState env).contains n do continue
-    let some (.defnInfo f) := env.find? n | continue
-    if f.value.getUsedConstants.contains ``Array.replicate then return true
-  return false
-
--- Lean expands an omitted else to an internal skip. Its ordinary do
--- elaborator can introduce a join whose two calls the reader inlines.
--- Finish each conditional write in a zero- or one-turn loop. Inspect
--- the assigned variables so helpers and multiple writes work as well as
--- set!. Never capture a break, continue or return from the enclosing block.
-open Lean Elab Do Lean.Parser.Term.InternalSyntax in
-@[scoped doElem_elab Lean.Parser.Term.doIf]
-def joinWrite : DoElab := fun stx cont => do
-  let .nonDuplicable := cont.kind | throwUnsupportedSyntax
-  -- A value-producing if (let x ← if …) must return its branch value.
-  unless (← instantiateMVars cont.resultType).isConstOf ``Unit do throwUnsupportedSyntax
-  let `(doElem| if $c then $body:doSeq else $alt:doSeq) := stx | throwUnsupportedSyntax
-  let info := (← inferControlInfoSeq body).alternative (← inferControlInfoSeq alt)
-  if info.breaks || info.continues || info.returnsEarly then throwUnsupportedSyntax
-  let ctx ← getLCtx
-  let writesArray ← info.reassigns.toList.anyM fun a => do
-    let some decl := ctx.findFromUserName? a | return false
-    return (← instantiateMVars decl.type).isAppOf ``Array
-  unless writesArray || (← callsAllocator body) || (← callsAllocator alt) do throwUnsupportedSyntax
-  if let `(doSeq| skip) := alt then
-    return ← elabDoElem (← `(doElem| for _ in [0:(if $c then 1 else 0)] do $body:doSeq)) cont
-  -- An unconditional throw has no next loop state. Leave the failing
-  -- arm in the ordinary join so the reader can handle it as a check.
-  for arm in [body, alt] do
-    if let some last := (Lean.Parser.Term.getDoElems arm).back? then
-      if let `(doElem| throw $_) := last then throwUnsupportedSyntax
-  -- Snapshot the condition before either arm can change its operands.
-  -- Separate turns let both arms reuse the same region in sequence.
-  elabDoSeq (← `(doSeq|
-    let takeFirst : Nat := if $c then 1 else 0
-    for _ in [0:takeFirst] do $body:doSeq
-    for _ in [0:(if takeFirst = 0 then 1 else 0)] do $alt:doSeq)) cont
-
-end Adder.Surface
-
-namespace Adder.Prelude
-attribute [scoped doElem_elab Lean.Parser.Term.doIf] Adder.Surface.joinWrite
-end Adder.Prelude

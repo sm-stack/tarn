@@ -128,10 +128,6 @@ scoped macro "error! " id:ident "(" fields:(ident ident),* ")" : command => do
   `(@[abi_error $(quote sig)] def $id $[($names : $types)]* : List Nat :=
     Adder.errorPayload $(quote code) [$values,*])
 
-scoped macro "require! " flag:term ", " err:term : doElem =>
-  `(doElem| if !($flag : Bool) then throw $err)
-scoped macro "revert! " err:term : doElem => `(doElem| throw $err)
-
 end Adder.Surface
 namespace Adder.Prelude
 
@@ -798,6 +794,6 @@ scoped macro "PackedBuf.init " width:term:arg n:term:arg f:term:arg : term =>
 end Adder.Prelude
 
 namespace Adder
-scoped macro "revert! " code:term : doElem =>
+scoped macro (priority := low) "revert! " code:term : doElem =>
   `(doElem| throw (Adder.Prelude.customError $code))
 end Adder

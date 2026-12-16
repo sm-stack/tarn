@@ -58,7 +58,7 @@ private def branchedLoop : Ap :=
     [false] 0 (.ret [.w (.var 0)])
 #guard Ap.checked [] checkingLoop
 #guard !(Ap.checked [] branchedLoop)
-#guard (Read.explainApFailure [] branchedLoop).contains "move the loop outside the branch"
+#guard (Read.explainApFailure [] branchedLoop).contains "still has a guarded failure after scheduling"
 
 open Adder.Prelude
 

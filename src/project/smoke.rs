@@ -818,6 +818,218 @@ def verify [CallCtx] (pk msg sig : BytesSlice) : May Bool := do
     }
 }
 
+#[test]
+#[ignore = "requires Lake and the pinned Lean toolchain"]
+fn guarded_throwing_frames_and_loops() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    fs::create_dir(dir.join("src")).unwrap();
+    fs::write(
+        dir.join("src/Main.lean"),
+        r#"import Adder.Prelude
+open Adder Adder.Surface
+set_option adder.closedFrames false
+
+@[plain_fn] def checkedStep (x : Nat) : May Nat := do
+  require! x != 0, panicPayload 0x11
+  return wadd x 1
+
+@[plain_fn] def checkOnly (x : Nat) : May Unit := do
+  require! x != 0, [77]
+
+def contract (mode x : Nat) : May (List Nat) := do
+  if mode == 4 then checkOnly x
+  if mode == 5 then
+    for i in [0:2] do require! x != i
+  let mut y := x
+  for i in [0:2] do
+    for j in [0:2] do
+      require! x != wadd 10 j
+    if mode == 1 then
+      y ← checkedStep y
+    else
+      if mode == 2 then
+        for j in [0:2] do
+          require! x != j, [42]
+          y := wadd y (wadd i j)
+  if mode == 3 then revert! [7]
+  return [y]
+"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("Adder.toml"),
+        format!(
+            r#"name = "guards"
+adder_path = "{}"
+[[test]]
+name = "top-level check-only frame fails"
+selector = "00000000"
+args = [4,0]
+revert = "4d"
+[[test]]
+name = "top-level loop fails"
+selector = "00000000"
+args = [5,1]
+revert = ""
+[[test]]
+name = "all guards skipped"
+selector = "00000000"
+args = [0,0]
+returns = [0]
+[[test]]
+name = "frame fails"
+selector = "00000000"
+args = [1,0]
+revert = "4e487b710000000000000000000000000000000000000000000000000000000000000011"
+[[test]]
+name = "frame succeeds and inner loop skipped"
+selector = "00000000"
+args = [1,1]
+returns = [3]
+[[test]]
+name = "second inner turn fails"
+selector = "00000000"
+args = [2,1]
+revert = "2a"
+[[test]]
+name = "inner loop succeeds"
+selector = "00000000"
+args = [2,2]
+returns = [6]
+[[test]]
+name = "unconditional inner loop fails"
+selector = "00000000"
+args = [0,11]
+revert = ""
+[[test]]
+name = "explicit revert"
+selector = "00000000"
+args = [3,0]
+revert = "07"
+"#,
+            env!("CARGO_MANIFEST_DIR")
+        ),
+    )
+    .unwrap();
+    adder(dir, &["build", "--fast"], true);
+    let frames = fs::read_to_string(dir.join(".adder/Export.frames")).unwrap();
+    assert!(
+        frames.contains("checkedStep") && frames.contains("checkOnly"),
+        "{frames}"
+    );
+    assert!(adder(dir, &["test"], true).contains("9 passed"));
+    assert!(adder_command(dir, &["audit"], true).contains("kernel replay passed"));
+}
+
+#[test]
+#[ignore = "requires Lake and the pinned Lean toolchain"]
+fn conditional_array_turns() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    fs::create_dir(dir.join("src")).unwrap();
+    fs::write(
+        dir.join("src/Main.lean"),
+        r#"import Adder.Prelude
+open Adder Adder.Prelude
+
+@[plain_fn] def update (x : Nat) : May Nat := do
+  let mut a := zeros 3
+  let mut y := x
+  for i in [0:3] do
+    if y == i then
+      a[i] := 9
+      y := y + 2
+    else
+      a[i] := y
+      y := y + 1
+  if x == 0 then a[2] := 7
+  return a[0]! + a[2]! + y
+
+def contract (x : Nat) : May (List Nat) := do
+  let mut b := zeros 2
+  let y ← update x
+  if x == 0 then
+    b[0] := y
+  else
+    b[1] := y
+  for i in [0:2] do b[i] := b[i]! + i
+  return [b[0]!, b[1]!]
+"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("Adder.toml"),
+        format!(
+            r#"name = "turns"
+adder_path = "{}"
+[[test]]
+name = "first arm changes the condition"
+selector = "00000000"
+args = [0]
+returns = [20,1]
+[[test]]
+name = "second arm"
+selector = "00000000"
+args = [1]
+returns = [0,9]
+"#,
+            env!("CARGO_MANIFEST_DIR")
+        ),
+    )
+    .unwrap();
+    adder(dir, &["build", "--fast", "--verify-ir"], true);
+    assert!(adder(dir, &["test"], true).contains("2 passed"));
+    adder(dir, &["audit"], true);
+}
+
+#[test]
+#[ignore = "requires Lake and the pinned Lean toolchain"]
+fn conditional_array_allocations() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    fs::create_dir(dir.join("src")).unwrap();
+    fs::write(
+        dir.join("src/Main.lean"),
+        r#"import Adder.Prelude
+open Adder Adder.Surface
+
+def allocate (x : Nat) : May (List Nat) := do
+  let mut a := Array.replicate 1 0
+  if x == 1 then
+    a := Array.replicate 3 1
+  else
+    a := Array.replicate 2 2
+  return [a[0]!, a.size]
+"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("Adder.toml"),
+        format!(
+            r#"name = "allocation"
+entry = "allocate"
+adder_path = "{}"
+[[test]]
+name = "three ones"
+selector = "00000000"
+args = [1]
+returns = [1, 3]
+[[test]]
+name = "two twos"
+selector = "00000000"
+args = [0]
+returns = [2, 2]
+"#,
+            env!("CARGO_MANIFEST_DIR")
+        ),
+    )
+    .unwrap();
+    adder(dir, &["build", "--fast", "--verify-ir"], true);
+    assert!(adder(dir, &["test"], true).contains("2 passed"));
+    adder(dir, &["audit"], true);
+}
+
 // A closed function declared after a calldata reader moves before it.
 // Keep both results, then read the caller's array after the nested loop.
 #[test]

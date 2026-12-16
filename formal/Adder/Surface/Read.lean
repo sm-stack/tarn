@@ -1117,11 +1117,10 @@ partial def head (env : Array Expr) (e : Expr) : ReadM Expr := do
       -- A function kept as one, of a function that keeps arrays: a call.
       let localEnv ← getEnv
       let st ← get
-      -- Only array frames can propagate exceptions. Keep a throwing call
-      -- inline in a conditional arm, where its checks must stay guarded.
+      -- The array schedule guards an entire throwing call, including nested calls.
       let shared := plainFn.hasTag localEnv name && !inlineHelper localEnv name &&
         !expandAt (← getOptions) name (some st.level) st.caller &&
-        !((st.side || !st.arr) && (localEnv.find? name).any fun info =>
+        !(!st.arr && (localEnv.find? name).any fun info =>
           (info.value?).any (raises localEnv ·))
       inCall name do
         if (← get).arr && shared then
@@ -1277,7 +1276,10 @@ partial def test (p : Expr) : ReadM Expr := do
 partial def thrown (v : Expr) : ReadM (Option (List Nat × List Expr)) := do
   unless v.isAppOfArity ``Except.error 3 do return none
   let bytes := v.appArg!
-  if bytes.isAppOfArity ``errorPayload 2 then
+  -- Turn and call witnesses carry fixed revert bytes. Preserve the compact
+  -- selector/operand encoding at the entry and for runtime operands.
+  let st ← get
+  if bytes.isAppOfArity ``errorPayload 2 && !(known bytes && (st.level > 0 || !st.caller.isAnonymous)) then
     let code ← closed Nat bytes.appFn!.appArg!
     let args ← items (← head #[] bytes.appArg!)
     let vars ← args.mapM fun x => if x.isAppOf ``E.var then pure x else wbind (mkApp (mkConst ``WOp.of) x)
@@ -1617,6 +1619,7 @@ partial def bind (env : Array Expr) (type : Expr) (e : Expr) : ReadM Expr := do
   if (← get).arr && type.isAppOf ``List then
     let bytes := e.instantiateRev env
     if bytes.isAppOf ``errorPayload || bytes.isAppOf ``lowBytes || bytes.isAppOf ``dataBytes || bytes.isAppOf ``bytesAt then return bytes
+  if type.isForall && givesMay type then return ← keep env type e
   if known e then return e
   if type.isForall || type.isConstOf ``Outcome then return ← keep env type e
   if type.isConstOf ``Bool then return e.instantiateRev env
@@ -2416,130 +2419,59 @@ def signature (name : Name) : MetaM (Bool × Nat × Kind) := do
     if result.isAppOfArity ``List 1 && (← whnf result.appArg!).isConstOf ``Nat then return (call, numbers.size, .list)
     throwError "the reader cannot read {name}: it returns neither a number, a list of numbers, an Outcome nor a `May (List Nat)`"
 
--- Skip the extra select when the test already says the count is zero.
-def skipsZero (t n : Expr) : Bool :=
-  t.isAppOf ``Cnd.eq && t.getArg! 0 == n && num? t.appArg! == some 0
+-- A call may hide an allocation or a failing turn several frames deep.
+-- The reader emits callees first, so this table needs just one pass.
+private def guardedCall (effects : Array Bool) (p : Expr) : Bool :=
+  (p.find? fun x => x.isAppOfArity ``Ap.call 5 &&
+    effects[(x.getArg! 0).rawNatLit?.getD effects.size]?.getD true).isSome
 
-def passive (p : Expr) : Bool := Id.run do
-  let mut q := p
-  while q.isAppOf ``Ap.word do q := q.appArg!
-  return q.isAppOf ``Ap.ret
+private def guardedJoin (effects : Array Bool) (p : Expr) : Bool := Id.run do
+  if !p.isAppOf ``Ap.join then return false
+  let arrays := (p.getArg! 3).listLit?.get!.2.any (·.isConstOf ``Bool.true)
+  -- A native break already guards the remaining straight-line stores.
+  -- Keep its exit edge instead of copying the full state into a new loop.
+  let exits (side : Expr) := side.isAppOf ``Ap.ret && side.appArg!.isAppOf ``List.cons &&
+    side.appArg!.appFn!.appArg! == valW (mkApp (mkConst ``E.num) (mkRawNatLit 1))
+  let rest := p.appArg!
+  let early := rest.isAppOf ``Ap.ret && rest.appArg!.isAppOf ``List.cons &&
+    var? rest.appArg!.appFn!.appArg!.appArg! == varNo? (p.getArg! 4) &&
+    (exits (p.getArg! 1) || exits (p.getArg! 2))
+  for side in [p.getArg! 1, p.getArg! 2] do
+    let used := side.getUsedConstants
+    if guardedCall effects side || (arrays && ((!early && used.contains ``Ap.arr) || used.contains ``Ap.loop ||
+        used.contains ``Ap.call)) || (side.find? fun x => x.isAppOfArity ``Ap.loop 9 &&
+          (x.getArg! 6).getUsedConstants.contains ``Ap.req).isSome then return true
+  return false
 
-private def failingLoop (x : Expr) : Bool :=
-  (x.find? fun e => e.isAppOfArity ``Ap.loop 9 &&
-    (e.getArg! 6).getUsedConstants.contains ``Ap.req).isSome
+private def slotWord (i : Nat) := mkApp (mkConst ``E.var) (mkRawNatLit i)
+private def literalWord (n : Nat) := mkApp (mkConst ``E.num) (mkRawNatLit n)
 
--- Keep final reads inside the result join, after the other route's
--- allocations. Its private word bindings need fresh, increasing slots.
-private def delayWords (p endSlot : Expr) : Expr := Id.run do
-  unless p.isAppOf ``Ap.word do return p
-  let slot (e : Expr) := ((varNo? e).orElse fun _ => e.rawNatLit?).get!
-  let first := slot (p.getArg! 0)
-  let move := fun j => if j < first then j else slot endSlot + (j - first)
-  if (varNo? endSlot).isSome then return renumberFrame move p
-  -- scheduleProof also schedules already elaborated (unmarked) slots.
-  return p.replace fun x => do
-    _root_.guard (x.isAppOfArity ``Ap.word 1 || x.isAppOfArity ``E.var 1)
-    some (mkApp x.getAppFn (mkRawNatLit (move (slot x.appArg!))))
-
-/-- A loop nest can be scheduled with an ordinary ran witness:
-    a skipped loop has zero turns. Mask the count also used by the
-    index calculation. Guard a requirement with an empty join and a
-    store with an unchanged alternative. -/
-partial def gateSide (test : Expr) (p : Expr) (endSlot : Expr) (rest : Expr) (early : Option Nat)
-    (wordJoin : Option (Expr × Expr) := none) : MetaM Expr := do
-  let a := p.getAppArgs
-  let go := fun x => gateSide test x endSlot rest early wordJoin
-  if let some (other,ks) := wordJoin then
-    -- The reader gives the arms disjoint slots, left before right.
-    -- Gate the second prefix too, then select only their results.
-    let done := passive p
-    if done || (p.isAppOf ``Ap.join && !failingLoop p) then
-      if !failingLoop other then
-        return mkAppN (mkConst ``Ap.join) #[test,other,p,ks,endSlot,rest]
-      if done then
-        return ← gateSide (mkApp (mkConst ``Cnd.not) test) other endSlot rest none
-          (some (delayWords p endSlot,ks))
-  if p.isAppOf ``Ap.ret then
-    let endAt := (varNo? endSlot).get!
-    let some result := varNo? p.appArg!.appFn!.appArg!.appArg! | throwError "expected an array result"
-    let use := fun v => renumberFrame (fun x => if x == endAt then v else x) rest
-    if let some other := early then
-      -- Push a pure consumer into both arms. Only words cross the join,
-      -- even when the arrays have different lengths and physical bases.
-      let mut q := rest
-      while q.isAppOf ``Ap.word do q := q.appArg!
-      if q.isAppOf ``Ap.ret then
-        if let some (_,vs) := q.appArg!.listLit? then
-          if vs.all (·.isAppOf ``Val.w) then
-            let outs := (Array.range vs.length).map fun i =>
-              valW (mkApp (mkConst ``E.var) (mkRawNatLit (endAt+i)))
-            return mkAppN (mkConst ``Ap.join) #[test,use other,use result,
-              ← kindsLit (Array.replicate vs.length false),varNo endAt,← apRet outs]
-    return use result
-  if p.isAppOf ``Ap.loop then
-    if skipsZero test a[0]! then return mkApp p.appFn! (← go p.appArg!)
-    let n := mkApp3 (mkConst ``E.ite) (mkApp (mkConst ``Cnd.word) test)
-      (mkApp (mkConst ``E.num) (mkRawNatLit 0)) a[0]!
-    return mkAppN p.getAppFn ((a.set! 0 n).set! 8 (← go a[8]!))
-  let tail ← go p.appArg!
-  -- An inner dispatch already guarded its requirements with empty
-  -- joins. The outer selector must skip those checks as well.
-  if p.isAppOf ``Ap.join && a[3]!.isAppOf ``List.nil then
-    let done ← apRet #[]
-    return mkAppN (mkConst ``Ap.join) #[test,done,mkApp p.appFn! done,a[3]!,a[4]!,tail]
-  if p.isAppOf ``Ap.req then
-    let done ← apRet #[]
-    let mut q := p.appArg!
-    while q.isAppOf ``Ap.req do q := q.appArg!
-    let at_ := match q.getAppFn.constName? with
-      | some ``Ap.ret => endSlot
-      | some ``Ap.loop => q.getArg! 7
-      | some ``Ap.join => q.getArg! 4
-      | some ``Ap.call => q.getArg! 3
-      | _ => q.getArg! 0
-    return mkAppN (mkConst ``Ap.join) #[test,done,mkApp p.appFn! done,← kindsLit #[],at_,tail]
-  if p.isAppOf ``Ap.arr && a[1]!.isAppOf ``AOp.aset then
-    let old ← apRet #[valA (a[1]!.getArg! 0)]
-    let put := mkApp p.appFn! (← apRet #[valA a[0]!])
-    return mkAppN (mkConst ``Ap.join) #[test,old,put,← kindsLit #[true],a[0]!,tail]
-  return mkApp p.appFn! tail
-
-def wordJoin (p : Expr) : Bool :=
-  ((p.getArg! 3).listLit?).any fun (_,ks) => ks.all (·.isConstOf ``Bool.false)
-
--- A reverting straight-line alternative stays inside the final join.
--- Its requirements are still guarded, including inlined helper checks.
-def straightArm (p : Expr) : Bool := Id.run do
-  let mut q := p
-  while q.isAppOf ``Ap.word || q.isAppOf ``Ap.req do q := q.appArg!
-  return q.isAppOf ``Ap.ret
-
-def guardedJoin (p : Expr) : Bool := Id.run do
-  unless p.isAppOfArity ``Ap.join 6 do return false
+-- For a read-only hash choice or two fresh allocations consumed only by
+-- final word reads, return those words from each arm. No fresh region
+-- crosses the back edge. Calls and loops stay in the shared continuation.
+private def consumerJoin? (p : Expr) : MetaM (Option Expr) := do
   let a := p.getArg! 1
   let b := p.getArg! 2
-  if wordJoin p then
-    -- Only a requirement in a turn needs a guarded loop. A selector
-    -- check beside a non-reverting loop can stay in its original join.
-    return failingLoop a || failingLoop b
-  -- Only a loop needs a zero-turn schedule. Two live arrays can
-  -- now cross the join directly, even when one arm allocates and
-  -- the continuation writes to the selected result.
-  return (p.getArg! 3).isAppOf ``List.cons && (p.getArg! 3).appFn!.appArg!.isConstOf ``Bool.true &&
-    (p.getArg! 3).appArg!.isAppOf ``List.nil &&
-    ((a.isAppOf ``Ap.ret && b.getUsedConstants.contains ``Ap.loop) ||
-      (b.isAppOf ``Ap.ret && a.getUsedConstants.contains ``Ap.loop) ||
-      -- Keep the existing hash specialization. It can hash each
-      -- input in place and select the digest without copying payloads.
-      (a.isAppOf ``Ap.ret && b.isAppOf ``Ap.ret && a != b && passive p.appArg! &&
-        p.appArg!.getUsedConstants.contains ``WOp.ahash))
-
-def skipLeft (p : Expr) : Bool :=
-  if wordJoin p then straightArm (p.getArg! 1) else (p.getArg! 1).isAppOf ``Ap.ret
-
-def skipTest (p : Expr) : Expr :=
-  if skipLeft p then p.getArg! 0 else mkApp (mkConst ``Cnd.not) (p.getArg! 0)
+  let rest := p.appArg!
+  unless p.getArg! 3 == (← kindsLit #[true]) do return none
+  let hash := a.isAppOf ``Ap.ret && b.isAppOf ``Ap.ret && a != b &&
+    rest.getUsedConstants.contains ``WOp.ahash
+  let fresh (x : Expr) := x.isAppOf ``Ap.arr && (x.getArg! 1).isAppOf ``AOp.anew &&
+    x.appArg!.isAppOf ``Ap.ret && x.appArg!.appArg!.listLit?.map Prod.snd == some [valA (x.getArg! 0)]
+  unless hash || (fresh a && fresh b) do return none
+  let mut q := rest
+  while q.isAppOf ``Ap.word do q := q.appArg!
+  unless q.isAppOf ``Ap.ret do return none
+  let vs := q.appArg!.listLit?.get!.2
+  unless vs.all (·.isAppOf ``Val.w) do return none
+  let d := p.getArg! 4
+  let use := fun x => if !hash then mkApp3 (mkConst ``Ap.arr) d (x.getArg! 1) rest else
+    renumberFrame (fun i =>
+      if some i == varNo? d then (varNo? x.appArg!.appFn!.appArg!.appArg!).get! else i) rest
+  let slot := (varNo? d <|> d.rawNatLit?).get!
+  return some (mkAppN p.getAppFn #[p.getArg! 0, use a, use b,
+    ← kindsLit (Array.replicate vs.length false), d,
+    ← apRet ((Array.range vs.length).map fun i => valW (slotWord (slot+i)))])
 
 /-- Lift a loop-invariant local zero buffer to an additional loop slot. The stores
     at the back edge make the next iteration see a fresh array. We only
@@ -2608,48 +2540,131 @@ def liftBuffer (p alloc len : Expr) : MetaM Expr := do
   let loop := mkAppN p.getAppFn ((((a.set! 1 ks).set! 2 init).set! 6 body).set! 8 rest)
   return mkApp3 (mkConst ``Ap.arr) a[7]! (mkApp2 (mkConst ``AOp.anew) len (num 0)) loop
 
-/-- Follow the zero-turn result through state projections. Only a hint
-    for choosing the schedule. The resulting identity is proved below. -/
-def skippedRoot (p : Expr) : Option Nat := Id.run do
-  let mut b := p
-  let mut path := #[]
-  while !b.isAppOf ``Ap.ret do
-    if b.isAppOf ``Ap.loop || b.isAppOf ``Ap.arr then path := path.push b
-    b := b.appArg!
-  let mut root := varNo? b.appArg!.appFn!.appArg!.appArg!
-  for op in path.reverse do
-    if let some j := root then
-      if op.isAppOf ``Ap.loop then
-        if let some d := varNo? (op.getArg! 7) then
-          if j ≥ d then
-            if let some (_,init) := (op.getArg! 2).listLit? then
-              if let some x := init[j-d]? then root := varNo? x.appArg!
-      else if varNo? (op.getArg! 0) == root && (op.getArg! 1).isAppOf ``AOp.aset then
-        root := varNo? ((op.getArg! 1).getArg! 0)
-  return root
-
-partial def schedule (p : Expr) : MetaM Expr := do
-  if p.isAppOf ``Ap.ret then return p
-  let tail ← schedule p.appArg!
-  if let some (alloc,n) := localBuffer p then return ← liftBuffer (mkApp p.appFn! tail) alloc n
-  if guardedJoin p then
-    let (ret,arm) := if skipLeft p then (p.getArg! 1,p.getArg! 2)
-      else (p.getArg! 2,p.getArg! 1)
-    if wordJoin p then
-      let nested (x : Expr) := if guardedJoin x && wordJoin x then schedule x else pure x
-      return ← gateSide (skipTest p) (← nested arm) (p.getArg! 4) tail none (some (← nested ret,p.getArg! 3))
-    let other := varNo? ret.appArg!.appFn!.appArg!.appArg!
-    let early := if skippedRoot arm == other then none else other
-    return ← gateSide (skipTest p) arm (p.getArg! 4) tail early
-  return mkApp p.appFn! tail
-
 /-- References to slots in this frame. A nested body has its own numbering. -/
-private partial def mentions (j : Nat) (x : Expr) : Bool := Id.run do
-  if varNo? x == some j then return true
+private partial def mentions (j : Nat) (x : Expr) (word := false) : Bool := Id.run do
+  if (if word then var? x else varNo? x) == some j then return true
   if !x.isApp then return false
   if x.isAppOfArity ``Ap.loop 9 then
-    return (x.getAppArgs.set! 6 (mkRawNatLit 0)).any (mentions j)
-  return mentions j x.appArg! || mentions j x.appFn!
+    return (x.getAppArgs.set! 6 (mkRawNatLit 0)).any (mentions j · word)
+  return mentions j x.appArg! word || mentions j x.appFn! word
+
+-- Walk backwards from each result to the incoming array it updates. This
+-- only chooses a layout. The one-turn proofs check the actual slot mapping.
+private def roots (p : Expr) (base : Nat) : Array (Option Nat) := Id.run do
+  let mut path := #[]
+  let mut q := p
+  while !q.isAppOf ``Ap.ret do
+    path := path.push q
+    q := q.appArg!
+  let mut ids := q.appArg!.listLit?.get!.2.toArray.map fun v => varNo? v.appArg!
+  for op in path.reverse do
+    if op.isAppOf ``Ap.arr && (op.getArg! 1).isAppOf ``AOp.aset then
+      ids := ids.map fun j => if j == varNo? (op.getArg! 0) then varNo? ((op.getArg! 1).getArg! 0) else j
+    if op.isAppOf ``Ap.loop || op.isAppOf ``Ap.call then
+      let loop := op.isAppOf ``Ap.loop
+      let d := (varNo? (op.getArg! (if loop then 7 else 3))).get!
+      let args := (op.getArg! (if loop then 2 else 1)).listLit?.get!.2
+      let ks := (op.getArg! (if loop then 1 else 2)).listLit?.get!.2
+      let arrays := args.filterMap fun v => varNo? v.appArg!
+      ids := ids.map fun j => do
+        let i ← j
+        if i < d || i ≥ d + ks.length then return i
+        arrays[((ks.take (i-d)).filter (·.isConstOf ``Bool.true)).length]?
+  return ids.map fun i => i.filter (· < base)
+
+/-- A guarded arm is a fresh frame. Only free variables are captured.
+    Array roots occupy state slots, so an in-place update does not also
+    pass a second, read-only alias of the same region. -/
+private def armLoop (p count ks init : Expr) (slots : Array (Option Nat)) (base d : Nat)
+    (rest : Expr) : MetaM Expr := do
+  let k := slots.size
+  let mut ws := #[]
+  let mut ars := #[]
+  for i in [:base] do
+    if mentions i p && !slots.contains (some i) then ars := ars.push i
+    if mentions i p true then ws := ws.push i
+  let mut cw := ws.map slotWord
+  if k == 0 && cw.isEmpty then cw := #[count]
+  let start := k + cw.size + ars.size
+  let move (i : Nat) :=
+    if i ≥ base then start + (i - base)
+    else if let some j := slots.idxOf? (some i) then j
+    else if let some j := ars.idxOf? i then k + cw.size + j
+    else k + ws.idxOf i
+  let mut q := renumberFrame move p
+  let mut ops := #[]
+  while !q.isAppOf ``Ap.ret do
+    ops := ops.push q.appFn!
+    q := q.appArg!
+  let values := consLit ``Val (valW (literalWord 0)) q.appArg!
+  let body := ops.foldr (fun op t => mkApp op t) (mkApp q.appFn! values)
+  return mkAppN (mkConst ``Ap.loop) #[count,ks,init,← mkListLit (mkConst ``E) cw.toList,
+    bool false,← mkListLit (mkConst ``Nat) (ars.map varNo).toList,body,varNo d,rest]
+
+private def guardArms (p : Expr) (base : Nat) : MetaM Expr := do
+  let a := p.getArg! 1
+  let b := p.getArg! 2
+  let ks := p.getArg! 3
+  let kinds := ks.listLit?.get!.2.toArray
+  let d := (varNo? (p.getArg! 4)).get!
+  let flag := mkApp (mkConst ``Cnd.word) (p.getArg! 0)
+  let zero := literalWord 0
+  let one := literalWord 1
+  let select := mkApp (mkConst ``E.ite) flag
+  if a.isAppOf ``Ap.ret || b.isAppOf ``Ap.ret then
+    let (skip,arm,n) := if a.isAppOf ``Ap.ret then (a,b,mkApp2 select zero one) else (b,a,mkApp2 select one zero)
+    return ← armLoop arm n ks skip.appArg! (roots skip base) base d p.appArg!
+  -- Save the Boolean before either arm. The first result becomes the
+  -- second loop's initial state, passed through unchanged on a zero count.
+  let left := roots a base
+  let right := roots b base
+  let slots := left.zipWith (fun x y => x <|> y) right
+  let mut seed := #[]
+  let mut fresh := #[]
+  for isArray in kinds, j in [:kinds.size] do
+    if isArray.isConstOf ``Bool.true then
+      let i := slots[j]!.getD (d + fresh.size)
+      if slots[j]!.isNone then fresh := fresh.push i
+      seed := seed.push (valA (varNo i))
+    else seed := seed.push (valW zero)
+  let saved := d + fresh.size
+  let mid := saved + 1
+  let last := mid + kinds.size
+  let pass := kinds.mapIdx fun i ty => if ty.isConstOf ``Bool.true then valA (varNo (mid+i)) else valW (slotWord (mid+i))
+  let rest := renumberFrame (fun i => if i < d then i else last + (i-d)) p.appArg!
+  let second ← armLoop b (mkApp3 (mkConst ``E.ite) (slotWord saved) zero one) ks
+    (← mkListLit (mkConst ``Val) pass.toList) slots base last rest
+  let first ← armLoop a (slotWord saved) ks (← mkListLit (mkConst ``Val) seed.toList) slots base mid second
+  let snap := mkApp (mkConst ``WOp.of) (mkApp2 select one zero)
+  let empty := mkApp (mkConst ``AOp.alit) (← mkListLit (mkConst ``Nat) [])
+  return fresh.foldr (fun i q => mkApp3 (mkConst ``Ap.arr) (varNo i) empty q)
+    (mkApp3 (mkConst ``Ap.word) (varNo saved) snap first)
+
+partial def schedule (p : Expr) (base : Nat := 0) (effects : Array Bool := #[]) : MetaM Expr := do
+  if p.isAppOf ``Ap.ret then return p
+  let a := p.getAppArgs
+  let len := fun i => a[i]!.listLit?.get!.2.length
+  let slot := fun i => (varNo? a[i]!).get!
+  let next := if p.isAppOf ``Ap.loop then slot 7 + len 1
+    else if p.isAppOf ``Ap.join then slot 4 + len 3
+    else if p.isAppOf ``Ap.call then slot 3 + len 2
+    else if p.isAppOf ``Ap.req then base else slot 0 + 1
+  let tail ← schedule p.appArg! next effects
+  let q := mkApp p.appFn! tail
+  if p.isAppOf ``Ap.loop then
+    if let some (alloc,n) := localBuffer p then return ← liftBuffer q alloc n
+    let start := len 1 + len 3 + len 5 + (if a[4]!.isConstOf ``Bool.true then 1 else 0)
+    return mkAppN p.getAppFn (q.getAppArgs.set! 6 (← schedule a[6]! start effects))
+  if p.isAppOf ``Ap.join then
+    if let some h ← consumerJoin? q then
+      if (h.getArg! 1).isAppOf ``Ap.arr then return ← guardArms h base
+      return h
+    let x ← schedule a[1]! base effects
+    let y ← schedule a[2]! base effects
+    let j := mkAppN p.getAppFn ((q.getAppArgs.set! 1 x).set! 2 y)
+    if guardedJoin effects j then return ← guardArms j base
+    return j
+  return q
 
 /-- A wide frame need not carry a region that is dead both in the
     turn and in its continuation. Keep enclosing turns conservative. -/
@@ -2669,7 +2684,7 @@ private partial def thin (p : Expr) (after : List Expr := []) : MetaM Expr := do
   if ca.size < 2 || tail.getUsedConstants.contains ``AOp.anew then return q
   let inner ← thin a[6]!
   let keep := (Array.range ca.size).filter fun i =>
-    mentions (base+i) inner || (tail :: after).any (mentions (varNo? ca[i]!).get!)
+    mentions (base+i) inner || (tail :: after).any (mentions (varNo? ca[i]!).get! ·)
   if keep.size == ca.size then return q
   let inner ← thin a[6]! (keep.toList.map fun i => varNo (base+i))
   let to (j : Nat) := if j < base then j else if j < base + ca.size then
@@ -2726,17 +2741,22 @@ def readMay (name : Name) (call : Expr) (lower : Bool) : ReadM Expr := do
     let body ← assembleAp (← get).items 0 (← apRet outs)
     let body ← thin body
     let body ← if adder.closedFrames.get (← getOptions) then orderClosed body else pure body
-    let body ← if lower then schedule body else pure body
+    let mut effects := #[]
     let kinds := mkApp (mkConst ``List [0]) (mkConst ``Bool)
     let fnType := mkApp2 (mkConst ``Prod [0, 0]) kinds (mkConst ``Ap)
-    let fns ← (← get).afns.toList.mapM fun (_, pks, _, fnBody) => do
-      return mkApp4 (mkConst ``Prod.mk [0, 0]) kinds (mkConst ``Ap) (← kindsLit pks) fnBody
-    let fns ← mkListLit fnType fns
+    let mut fns := #[]
+    for (_, pks, _, fnBody) in (← get).afns do
+      let fn ← if lower then schedule fnBody pks.size effects else pure fnBody
+      let used := fn.getUsedConstants
+      effects := effects.push (used.contains ``Ap.req || used.contains ``AOp.anew || guardedCall effects fn)
+      fns := fns.push (mkApp4 (mkConst ``Prod.mk [0, 0]) kinds (mkConst ``Ap) (← kindsLit pks) fn)
+    let body ← if lower then schedule body 0 effects else pure body
+    let fnList ← mkListLit fnType fns.toList
     let listType := mkApp (mkConst ``List [0]) fnType
     let plain (e : Expr) : Expr := e.replace fun x => (varNo? x).map mkRawNatLit
     return mkApp4 (mkConst ``Prod.mk [0, 0]) (Lean.mkConst ``Nat) (mkApp2 (mkConst ``Prod [0, 0]) listType (mkConst ``Ap))
       (mkRawNatLit ((← get).modulus.getD P))
-      (mkApp4 (mkConst ``Prod.mk [0, 0]) listType (mkConst ``Ap) (plain fns) (plain body))
+      (mkApp4 (mkConst ``Prod.mk [0, 0]) listType (mkConst ``Ap) (plain fnList) (plain body))
   let body ← assembleDp (← get).items (← items (← head #[] v.appArg!))
   let m := (← get).modulus.getD P
   for c in (← get).residues do
@@ -2850,7 +2870,7 @@ elab "scalar_frame_names% " f:ident : term => do
 
 elab "scheduled% " f:ident : term => do
   let x ← readFunction (← realizeGlobalConstNoOverloadWithInfo f) (arr := true) (lower := true)
-  return x.appArg!.appArg!
+  return x.appArg!
 
 /-- The same with every function written out where it is called. -/
 elab "reify_placed% " f:ident : term => do
@@ -2990,10 +3010,10 @@ def inlineLink (rhs primary : Expr) (caller : Name := .anonymous) : MetaM Expr :
     let some (.defnInfo info) := env.find? c | continue
     if hasSmartUnfoldingDecl env c then continue
     if adder.scalarFrames.get (← getOptions) && plainFn.hasTag env c &&
-        !inlineHelper env c && !raises env info.value && !expandAt (← getOptions) c (some 0) caller then
+        !inlineHelper env c && !expandAt (← getOptions) c (some 0) caller then
       -- An array choice moves its continuation into each arm. Distribute
       -- it before unfolding the call can substitute the array at each use.
-      unless givesMay info.type && (info.value.find? fun e => e.isLet && e.letType!.isAppOf ``Array &&
+      unless givesMay info.type && !raises env info.value && (info.value.find? fun e => e.isLet && e.letType!.isAppOf ``Array &&
           e.letValue!.consumeMData.isAppOfArity ``_root_.ite 5).isSome do continue
     inline := inline.insert c
     todo := todo ++ info.value.getUsedConstants
@@ -3348,8 +3368,12 @@ partial def linkTurn (goal : MVarId) (fields : List Expr) (cont : Bool := false)
     let rules ← limbRules
     let ctx ← Simp.mkContext (config := {implicitDefEqProofs := false, maxSteps := 500000}) (simpTheorems := #[rules])
     let methods := Simp.mkDefaultMethodsCore #[]
-    let rhs := if rhs.isAppOf ``encTurn || rhs.isAppOf ``encStep then
-      mkApp rhs.appFn! rhs.appArg!.headBeta.consumeMData else rhs
+    let rhs ← if rhs.isAppOf ``encTurn || rhs.isAppOf ``encStep then do
+      -- A kept frame can leave lets around the turn’s final conditional.
+      let step ← withCanUnfoldPred (fun _ c => pure (![ ``Bind.bind, ``_root_.ite, ``Pure.pure,
+        ``Except.ok, ``loopExc, ``ForInStep.yield, ``ForInStep.done ].contains c.name)) (whnf rhs.appArg!)
+      pure (mkApp rhs.appFn! step.consumeMData)
+    else pure rhs
     let (r, _) ← Simp.main rhs ctx {} { methods with post := fun e => do
       let step ← post e
       if let .visit _ := step then return step
@@ -3545,19 +3569,59 @@ theorem replaceCount (μ : Nat) (cd : Call) (F : AFns) (c : Trie Nat) (ac : Trie
   have hl : (cwAll x cw wc).length = (cwAll y cw wc).length := by cases wc <;> simp [cwAll]
   rw [Ap.run.eq_7, Ap.run.eq_7, hw, hl, h]
 
-theorem sameLength (μ : Nat) (cd : Call) (c c' : Trie Nat) (ac ac' : Trie (Array Nat)) (r : Nat)
-    (i j : Nat) (ha : aval ac i = aval ac' j) :
-    WOp.den μ cd (.alen i) c ac r = WOp.den μ cd (.alen j) c' ac' r := by
-  simp only [WOp.den, ha]
+private theorem afterRun (μ : Nat) (cd : Call) (F : AFns) (p : Ap) (c : Trie Nat) (ac : Trie (Array Nat))
+    (r : Nat) (α β : Type) (K : List Val → Trie Nat → Trie (Array Nat) → May α) (k : α → May β) :
+    Except.bind (p.run μ cd F c ac r α K) k =
+      p.run μ cd F c ac r β (fun vs w a => Except.bind (K vs w a) k) := by
+  induction p generalizing c ac K with
+  | ret => rfl
+  | word _ _ _ ih | arr _ _ _ ih => exact ih _ _ _
+  | req alt _ _ _ _ ih => cases alt <;> rw [Ap.run, Ap.run] <;> split <;> first | rfl | exact ih _ _ _
+  | join _ _ _ _ _ _ ia ib ir =>
+    rw [Ap.run, Ap.run]
+    split
+    · rw [ia]; simp only [ir]
+    · rw [ib]; simp only [ir]
+  | loop _ _ _ _ _ _ _ _ _ _ ih | call _ _ _ _ _ ih =>
+    rw [Ap.run, Ap.run, frameBind]
+    simp only [ih]
 
-theorem sameHash (μ : Nat) (cd : Call) (c c' : Trie Nat) (ac ac' : Trie (Array Nat)) (r : Nat)
-    (i j : Nat) (s n : E) (w : Nat) (ha : aval ac i = aval ac' j)
-    (hs : s.den μ cd c r = s.den μ cd c' r) (hn : n.den μ cd c r = n.den μ cd c' r) :
-    WOp.den μ cd (.ahash i s n w) c ac r = WOp.den μ cd (.ahash j s n w) c' ac' r := by
-  simp only [WOp.den, ha, hs, hn]
+theorem runJoined (μ : Nat) (cd : Call) (F : AFns) (c : Trie Nat) (ac : Trie (Array Nat))
+    (r : Nat) (α : Type) (K : List Val → Trie Nat → Trie (Array Nat) → May α)
+    (t : Cnd) (a b : Ap) (ks : List Bool) (d : Nat) (rest : Ap) :
+    Ap.run μ cd F (.join t a b ks d rest) c ac r α K =
+      Except.bind (if t.holds μ cd c r then
+        a.run μ cd F c ac r (StK ks) (fun vs w ar => .ok (packV μ cd ks vs w ar r))
+      else
+        b.run μ cd F c ac r (StK ks) (fun vs w ar => .ok (packV μ cd ks vs w ar r)))
+        fun s => rest.run μ cd F (bindS ks d s (c,ac)).1 (bindS ks d s (c,ac)).2 r α K := by
+  rw [Ap.run]
+  split <;> rw [afterRun] <;> rfl
 
-theorem sameBinding {β : Type} (α : Type) (f g : β → α) (h : ∀ x, f x = g x) (n m : β) (e : n = m) :
-    f n = g m := e ▸ h n
+private theorem onceBind {σ α : Type} (f : Nat → σ → May (ForInStep σ)) (s : σ) (k : σ → May α) :
+    Except.bind (loopExc f 1 s) k =
+    Except.bind (f 1 s) (fun x => match x with | .done y | .yield y => k y) := by
+  rw [loopExc]
+  cases f 1 s with
+  | error => rfl
+  | ok v => cases v <;> rfl
+
+theorem runOnce (μ : Nat) (cd : Call) (F : AFns) (c : Trie Nat) (ac : Trie (Array Nat))
+    (r : Nat) (α : Type) (K : List Val → Trie Nat → Trie (Array Nat) → May α)
+    (ks : List Bool) (init : List Val) (cw : List E) (ca : List Nat) (body : Ap) (d : Nat) (rest : Ap) :
+    Ap.run μ cd F (.loop (.num 1) ks init cw false ca body d rest) c ac r α K =
+      let p := bindS ks 0 (packV μ cd ks init c ac r)
+        (puts .nil ks.length (denOuts μ cd cw c r), aputs .nil (ks.length + cw.length) (ca.map (aval ac)))
+      Except.bind (body.run μ cd F p.1 p.2 1 (StK ks) (fun vs w a => .ok (packV μ cd ks vs.tail w a 1)))
+        fun s => rest.run μ cd F (bindS ks d s (c,ac)).1 (bindS ks d s (c,ac)).2 r α K := by
+  rw [Ap.run]
+  simp only [E.den, cwAll, Bool.cond_false]
+  rw [onceBind, afterRun, afterRun]
+  simp only [endA, Except.bind]
+  congr 1
+  funext vs w a
+  cases (hdV vs).wd μ cd w (min 1 1) <;> rfl
+
 theorem sameLoop (σ α : Type) (f g : Nat → σ → May (ForInStep σ)) (n m : Nat) (a b : σ)
     (k l : σ → May α) (hf : f = g) (hn : n = m) (ha : a = b) (hk : ∀ s, k s = l s) :
     Except.bind (loopExc f n a) k = Except.bind (loopExc g m b) l := by
@@ -3622,7 +3686,7 @@ theorem bufferTurn (σ : Type) (x : σ) (m : Nat) (a : Array Nat) (n : Nat) (is 
   rw [h]
   cases m <;> rfl
 
-private def bufferProof (len b c : Expr) : MetaM Expr := do
+private def bufferProof (len b c : Expr) (go : Expr → Expr → MetaM Expr) : MetaM Expr := do
   let run := b.appFn!.appArg!
   let loop := c.appFn!.appArg!
   let σ := loop.getArg! 1
@@ -3658,7 +3722,7 @@ private def bufferProof (len b c : Expr) : MetaM Expr := do
       let m := mkAppN (mkConst ``Val.wd) #[a[0]!,a[1]!,vs.appFn!.appArg!,a[4]!,a[6]!]
       mkLambdaFVars #[t,s] (mkAppN (mkConst ``bufferTurn) #[σ,x,m,cur,len,writes,clear])
   let cont ← withLocalDeclD `s σ fun s => do
-    mkLambdaFVars #[s] (← mkEqRefl (mkApp c.appArg! s))
+    mkLambdaFVars #[s] (← go (b.appArg!.beta #[pair s]) (c.appArg!.beta #[s]))
   return mkAppN (mkConst ``loopExc_link) #[σ,run.getArg! 1,c.getArg! 2,enc,
     loop.getArg! 2,run.getArg! 2,proof,b.appArg!,c.appArg!,cont,loop.getArg! 3,loop.appArg!]
 
@@ -3676,250 +3740,172 @@ private partial def withFrame (x : Expr) (k : Expr → MetaM Expr) : MetaM Expr 
     let pf ← build (mkApp v.appFn! y)
     return mkApp (← mkLambdaFVars #[y] pf) v.appArg!
 
-/-- Expose only the path changed by insertion. In particular, avoid comparing
-    the entire history of two different chains of `bindS` projections. -/
-private partial def trieView (x : Expr) : MetaM Expr := do
-  if x.isAppOfArity ``Trie.node 4 || x.isAppOf ``Trie.nil then return x
-  let t ← whnf x
-  if !t.isAppOfArity ``Trie.node 4 then return t
-  return mkApp2 t.appFn!.appFn! (← trieView (t.getArg! 2)) (← trieView t.appArg!)
+theorem takeCount (μ : Nat) (cd : Call) (c : Trie Nat) (r : Nat) (t : Cnd) :
+    E.den μ cd (.ite t.word (.num 1) (.num 0)) c r =
+      if t.holds μ cd c r then 1 else 0 := by
+  simp only [E.den, choose, (word_den μ cd c r t).1]
+  split <;> simp [*]
 
-/-- At a later guarded join, the two frames may differ in their private
-    slots. Abstract the common payloads together, including references
-    inside other slots, then specialize the continuation once. -/
-private def shareFrames (l r : Expr) (k : Expr → Expr → MetaM Expr) : MetaM Expr := do
-  let mut vs := #[]
-  let mut todo := #[(l.getArg! 4,r.getArg! 4), (l.getArg! 5,r.getArg! 5)]
-  while !todo.isEmpty do
-    let (t,u) := todo.back!
-    todo := todo.pop
-    if !t.isAppOfArity ``Trie.node 4 || !u.isAppOfArity ``Trie.node 4 then continue
-    todo := todo.push (t.getArg! 2,u.getArg! 2) |>.push (t.appArg!,u.appArg!)
-    let v := t.getArg! 1
-    if v == u.getArg! 1 && v.isAppOfArity ``Option.some 2 && !v.appArg!.isFVar && !vs.contains v.appArg! then
-      vs := vs.push v.appArg!
-  let decls ← vs.mapM fun v => do pure (`slot, ← inferType v)
-  withLocalDeclsDND decls fun xs => do
-    let tab := Std.HashMap.ofList (vs.zip xs).toList
-    let rep (e : Expr) := e.replace (fun v => tab[v]?)
-    let fresh (p : Expr) := mkAppN p.getAppFn ((p.getAppArgs.set! 4 (rep (p.getArg! 4))).set! 5 (rep (p.getArg! 5)))
-    let pf ← k (fresh l) (fresh r)
-    let pf ← cutLink (← mkEq (fresh l) (fresh r)) pf
-    return mkAppN (← mkLambdaFVars xs pf) vs
+theorem flipCount (n : Nat) {b : Nat} (h : n = b) :
+    choose n 0 1 = choose b 0 1 := by rw [h]
 
-/-- Construct a proof for this schedule. The kernel checks the frame
-    renaming and, in particular, that on the skipped path the result
-    actually is the original array, even across all intervening writes. -/
-partial def scheduleProof (l r : Expr) (guard : Option (Expr × Bool × Expr) := none) (framed := false) : MetaM Expr := do
-  let step (x : Expr) : MetaM Expr := do
-    withCanUnfoldPred (fun _ c => pure (![ ``Ap.run, ``Except.bind, ``_root_.ite, ``loopExc ].contains c.name)) (whnf x)
-  let openRun (x : Expr) : MetaM Expr := do
-    let y ← step x
-    if !y.isAppOfArity ``Ap.run 9 then return y
-    let a := y.getAppArgs
-    let mut a := a.set! 3 (← whnf a[3]!)
-    if guard.isSome then
-      for i in [4,5] do
-        a := a.set! i (← trieView a[i]!)
-    return mkAppN y.getAppFn a
-  let l ← openRun l
-  let r ← openRun r
-  let go := fun x y => scheduleProof x y guard
-  let rhs := fun h => do pure (← inferType h).appArg!
-  if r.isAppOf ``Ap.run && guardedJoin (r.getArg! 3) then
-    -- A nested dispatch is scheduled inside out. Prove its own
-    -- schedule first, then the additional mask from the outer route.
-    if guard.isSome && wordJoin (r.getArg! 3) then
-      let inner ← schedule (r.getArg! 3)
-      let mid := mkAppN r.getAppFn (r.getAppArgs.set! 3 inner)
-      return ← mkEqTrans (← go l mid) (← scheduleProof mid r)
-    if !framed && guard.isSome && l.isAppOf ``Ap.run then
-      return ← shareFrames l r fun x y => scheduleProof x y none true
-    if !framed && l.isAppOf ``Ap.run && l.getArg! 4 == r.getArg! 4 && l.getArg! 5 == r.getArg! 5 then
+private def eqRhs (pf : Expr) : MetaM Expr := do
+  let e := (← inferType pf).appArg!
+  if e.isLet then return e.letBody!.instantiate1 e.letValue!
+  return e.headBeta
+
+private def skipRun (x h : Expr) : MetaM Expr := do
+  let e := unfoldRun x ``Ap.run.eq_7
+  let b ← eqRhs e
+  let run := b.appFn!.appArg!
+  return ← mkEqTrans e (mkAppN (mkConst ``skipped)
+    #[run.getArg! 1,b.getArg! 2,run.getArg! 2,b.appArg!,run.getArg! 3,run.appArg!,h])
+
+private def onceRun (x h : Expr) : MetaM Expr := do
+  let e := mkApp2 (unfoldRun x ``replaceCount) (literalWord 1) h
+  let a := x.getAppArgs
+  let op := a[3]!.getAppArgs
+  let u := mkAppN (mkConst ``runOnce) (a[:3].toArray ++ a[4:].toArray ++ op[1:4].toArray ++ op[5:].toArray)
+  mkEqTrans e u
+
+theorem sameBind (σ α : Type) (a b : May σ) (k l : σ → May α)
+    (ha : a = b) (hk : ∀ s, k s = l s) :
+    Except.bind a k = Except.bind b l := by rw [ha, funext hk]
+
+private def sameBindProof (l r h : Expr) (go : Expr → Expr → Expr → MetaM Expr) : MetaM Expr := do
+  let hk ← withLocalDeclD `s (l.getArg! 1) fun s => do
+    let e ← go s (l.appArg!.beta #[s]) (r.appArg!.beta #[s])
+    mkLambdaFVars #[s] e
+  return mkAppN (mkConst ``sameBind) #[l.getArg! 1,l.getArg! 2,l.appFn!.appArg!,r.appFn!.appArg!,
+    l.appArg!,r.appArg!,h,hk]
+
+-- Separate the state-producing part from the common continuation. The
+-- latter is compared once, even for several successive conditionals.
+private def proveGuard (l r : Expr) (go : Expr → Expr → MetaM Expr) : MetaM Expr := do
+  let joined := unfoldRun r ``runJoined
+  let b ← eqRhs joined
+  let choice := b.appFn!.appArg!
+  let test := choice.getArg! 1
+  let op := r.getArg! 3
+  let mut init ← mkEqRefl l
+  let mut first := l
+  while (first.getArg! 3).isAppOf ``Ap.arr || (first.getArg! 3).isAppOf ``Ap.word do
+    let step := unfoldRun first (if (first.getArg! 3).isAppOf ``Ap.arr then ``Ap.run.eq_3 else ``Ap.run.eq_2)
+    init ← mkEqTrans init step
+    first ← eqRhs step
+  let both := first != l
+  let flip := !both && (op.getArg! 1).isAppOf ``Ap.ret
+  let a := r.getAppArgs
+  let count := if flip then mkAppN (mkConst ``maskedCount) #[a[0]!,a[1]!,a[4]!,a[6]!,op.getArg! 0,literalWord 1]
+    else mkAppN (mkConst ``takeCount) #[a[0]!,a[1]!,a[4]!,a[6]!,op.getArg! 0]
+  let step ← eqRhs (unfoldRun first ``Ap.run.eq_7)
+  let skip := fun (bind : Expr) => bind.appArg!.beta #[bind.appFn!.appArg!.appArg!]
+  let finalBind ← if both then eqRhs (unfoldRun (skip step) ``Ap.run.eq_7) else pure step
+  let mid := mkApp b.appFn! finalBind.appArg!
+  let branch (yes : Bool) := withLocalDeclD `test (if yes then test else mkNot test) fun h => do
+    let sel ← selectSide choice yes h
+    let target := mkApp (mkApp b.appFn!.appFn! (← eqRhs sel)) mid.appArg!
+    let n ← mkEqTrans count (← selectSide (← eqRhs count) yes h)
+    let inv := mkApp3 (mkConst ``flipCount) (← inferType n).appFn!.appArg! (← eqRhs n) n
+    let start ← if yes != flip then onceRun first n else skipRun first n
+    let pf ← if !both && yes == flip then pure start else do
+      let start ← if both && !yes then mkEqTrans start (← onceRun (← eqRhs start) inv) else pure start
+      let run ← eqRhs start
+      let arm ← go run.appFn!.appArg! target.appFn!.appArg!
+      let k := fun s x y => do
+        unless both && yes do return ← mkEqRefl x
+        let h ← skipRun x inv
+        -- Prove the repacked state equal before applying the continuation.
+        -- Otherwise conversion can evaluate a whole chain of skipped loops.
+        let b ← eqRhs (unfoldRun x ``Ap.run.eq_7)
+        let init := b.appFn!.appArg!.appArg!
+        let arg := b.appArg!
+        let g ← mkEqRefl init
+        let join := mkAppN (mkConst ``congrArg [1,1]) #[b.getArg! 1, ← inferType y, init, s, arg, g]
+        let c ← go (arg.beta #[s]) y
+        mkEqTrans h (← mkEqTrans join c)
+      let he ← sameBindProof run target arm k
+      mkEqTrans start he
+    let back ← mkCongrFun (← mkCongrArg b.appFn!.appFn! sel) mid.appArg!
+    mkLambdaFVars #[h] (← cutLink (← mkEq first mid) (← mkEqTrans pf (← mkEqSymm back)))
+  let pf := mkAppN (mkConst ``Decidable.byCases [0]) #[test,← mkEq first mid,choice.getArg! 2,← branch true,← branch false]
+  let pf ← mkEqTrans init pf
+  return ← mkEqTrans pf (← mkEqTrans (← sameBindProof mid b (← mkEqRefl choice) (fun _ => go)) (← mkEqSymm joined))
+
+/-- Compare runs in their actual frames. Renaming and packing reduce by
+    conversion. Only changed turns, joins and continuations need proofs. -/
+partial def scheduleProof (l r : Expr) : MetaM Expr := do
+  if l == r then return ← mkEqRefl l
+  let go := scheduleProof
+  let x := l.getArg! 3
+  let y := r.getArg! 3
+  if y.isAppOf ``Ap.join && !x.isAppOf ``Ap.join then
+    if (y.getArg! 1).isAppOf ``Ap.arr then
+      if let some packed ← consumerJoin? y then
+        let mid := mkAppN r.getAppFn (r.getAppArgs.set! 3 packed)
+        return ← mkEqTrans (← proveGuard l mid go) (← go mid r)
+    if l.getArg! 4 == r.getArg! 4 && l.getArg! 5 == r.getArg! 5 then
       return ← withFrame (r.getArg! 4) fun c => withFrame (r.getArg! 5) fun ac => do
-        let frame (x : Expr) := mkAppN x.getAppFn (((x.getAppArgs.set! 4 c).set! 5 ac))
-        scheduleProof (frame l) (frame r) none true
-    let b ← rhs (unfoldRun r ``Ap.run.eq_6)
-    let p := b.getArg! 1
-    let branch (yes : Bool) := withLocalDeclD `test (if yes then p else mkNot p) fun h => do
-      let sel ← selectSide b yes h
-      let op := r.getArg! 3
-      let flip := !skipLeft op
-      let condProof := if flip && yes then mkApp2 (mkConst ``not_not_intro) p h else h
-      let proof ← scheduleProof l (← rhs sel) (some (skipTest op,yes != flip,condProof))
-      mkLambdaFVars #[h] (← mkEqTrans proof (← mkEqSymm sel))
-    let h := mkAppN (mkConst ``Decidable.byCases [0]) #[p,← mkEq l b,b.getArg! 2,← branch true,← branch false]
-    let pf ← mkEqTrans h (← mkEqSymm (unfoldRun r ``Ap.run.eq_6))
-    return pf
-  if l.isAppOf ``Ap.run then
-    let a := l.getAppArgs
-    let op := a[3]!
-    if let some (t,yes,h) := guard then
-      -- Both arms can contain a reverting loop. The second prefix
-      -- skips under the complement of the first prefix's guard.
-      let inv := mkApp (mkConst ``Cnd.not) t
-      if (op.isAppOf ``Ap.join && op.getArg! 0 == inv) ||
-          (op.isAppOf ``Ap.loop && (op.getArg! 0).isAppOf ``E.ite &&
-            (op.getArg! 0).getArg! 0 == mkApp (mkConst ``Cnd.word) inv) then
-        let prop ← inferType h
-        let hn := if yes then mkApp2 (mkConst ``not_not_intro) prop h else h
-        return ← scheduleProof l r (some (inv,!yes,hn))
-      if yes && op.isAppOf ``Ap.loop && skipsZero t (op.getArg! 0) then
-        let b ← rhs (unfoldRun l ``Ap.run.eq_7)
-        let run := b.appFn!.appArg!
-        let n := run.appFn!.appArg!
-        let he := mkAppN (mkConst ``Eq.mp [0]) #[← inferType h, ← mkEq n (mkRawNatLit 0), ← mkEqRefl (← inferType h), h]
-        let e := mkAppN (mkConst ``skipped) #[run.getArg! 1,b.getArg! 2,run.getArg! 2,b.appArg!,n,run.appArg!,he]
-        let e ← mkEqTrans (unfoldRun l ``Ap.run.eq_7) e
-        return ← mkEqTrans e (← go (mkApp b.appArg! run.appArg!) r)
-      if op.isAppOf ``Ap.loop then
-        let e := op.getArg! 0
-        if e.isAppOf ``E.ite && (e.getArg! 0) == mkApp (mkConst ``Cnd.word) t then
-          let he := mkAppN (mkConst ``maskedCount) #[a[0]!,a[1]!,a[4]!,a[6]!,t,e.appArg!]
-          let hn ← mkEqTrans he (← selectSide (← rhs he) yes h)
-          let count := if yes then e.appFn!.appArg! else e.appArg!
-          let eq := mkApp2 (unfoldRun l ``replaceCount) count hn
-          let loop ← rhs eq
-          let bind ← rhs (unfoldRun loop ``Ap.run.eq_7)
-          if yes then
-            let run := bind.appFn!.appArg!
-            let e := mkAppN (mkConst ``skipped) #[run.getArg! 1,bind.getArg! 2,run.getArg! 2,bind.appArg!,run.getArg! 3,run.appArg!,← mkEqRefl (mkRawNatLit 0)]
-            let h ← mkEqTrans (unfoldRun loop ``Ap.run.eq_7) e
-            return ← mkEqTrans eq (← mkEqTrans h (← go (mkApp bind.appArg! run.appArg!) r))
-          return ← mkEqTrans eq (← go loop r)
-      if op.isAppOf ``Ap.join && op.getArg! 0 == t then
-        let b ← rhs (unfoldRun l ``Ap.run.eq_6)
-        let sel ← selectSide b yes h
-        return ← mkEqTrans (unfoldRun l ``Ap.run.eq_6) (← mkEqTrans sel (← go (← rhs sel) r))
-  let view (x : Expr) := withCanUnfoldPred (fun _ c => pure (![ ``Except.bind, ``_root_.ite, ``loopExc ].contains c.name)) (whnf x)
-  let expose (x : Expr) : MetaM Expr := do
-    if x.isAppOf ``Ap.run then
-      let op := x.getArg! 3
-      if op.isAppOf ``Ap.word then return ← rhs (unfoldRun x ``Ap.run.eq_2)
-      if op.isAppOf ``Ap.arr then return ← rhs (unfoldRun x ``Ap.run.eq_3)
-      if op.isAppOf ``Ap.req then
-        let a := x.getAppArgs
-        let name := if (op.getArg! 0).isConstOf ``Bool.true then ``Ap.run.eq_4 else ``Ap.run.eq_5
-        return ← rhs (mkAppN (mkConst name) (a[:3].toArray ++ a[4:].toArray ++ op.getAppArgs[1:].toArray))
-      if op.isAppOf ``Ap.loop then return ← rhs (unfoldRun x ``Ap.run.eq_7)
-      if op.isAppOf ``Ap.ret then return mkApp3 (x.getArg! 8) op.appArg! (x.getArg! 4) (x.getArg! 5)
-    return ← view x
-  let equation (x : Expr) := Id.run do
-    let a := x.getAppArgs
+        let frame (z : Expr) := mkAppN z.getAppFn ((z.getAppArgs.set! 4 c).set! 5 ac)
+        cutLink (← mkEq (frame l) (frame r)) (← proveGuard (frame l) (frame r) go)
+    return ← cutLink (← mkEq l r) (← proveGuard l r go)
+  if x.isAppOf ``Ap.ret then
+    let a := unfoldRun l ``Ap.run.eq_1
+    let b := unfoldRun r ``Ap.run.eq_1
+    return ← mkEqTrans a (← mkEqSymm b)
+  if x.isAppOf ``Ap.arr && y.isAppOf ``Ap.loop then
+    let len := (x.getArg! 1).getArg! 0
+    let n := mkAppN (mkConst ``E.den) #[l.getArg! 0,l.getArg! 1,len,l.getArg! 4,l.getArg! 6]
+    let loop ← eqRhs (unfoldRun l ``Ap.run.eq_3)
+    return ← bufferProof n (← eqRhs (unfoldRun loop ``Ap.run.eq_7)) (← eqRhs (unfoldRun r ``Ap.run.eq_7)) go
+  let equation (z : Expr) := Id.run do
+    let a := z.getAppArgs
     let op := a[3]!
     if op.isAppOf ``Ap.req then
       let name := if (op.getArg! 0).isConstOf ``Bool.true then ``Ap.run.eq_4 else ``Ap.run.eq_5
       return mkAppN (mkConst name) (a[:3].toArray ++ a[4:].toArray ++ op.getAppArgs[1:].toArray)
-    return unfoldRun x (if op.isAppOf ``Ap.arr then ``Ap.run.eq_3 else if op.isAppOf ``Ap.word then ``Ap.run.eq_2 else ``Ap.run.eq_1)
-  if l.isAppOf ``Ap.run && r.isAppOf ``Ap.run then
-    let op := (l.getArg! 3).getAppFn
-    if guard.isSome && op == (r.getArg! 3).getAppFn && [``Ap.word,``Ap.arr].contains op.constName! &&
-        ((l.getArg! 3).getArg! 0 == (r.getArg! 3).getArg! 0 ||
-          (op.isConstOf ``Ap.word && passive (l.getArg! 3) && passive (r.getArg! 3))) then
-      -- Rebase long straight continuations before their operands grow
-      -- into a chain of nested lookups through both frames.
-      if !framed && l.getArg! 8 == r.getArg! 8 &&
-          ((l.getArg! 3).getArg! 0).rawNatLit?.any (· % 48 == 0) then
-        return ← shareFrames l r fun x y => scheduleProof x y guard true
-      let a := equation l
-      let d := equation r
-      let x ← rhs a
-      let y ← rhs d
-      let i := if op.isConstOf ``Ap.word then 4 else 5
-      let put (p v : Expr) := mkAppN p.getAppFn (p.getAppArgs.set! i (mkApp (p.getArg! i).appFn! v))
-      let u := (x.getArg! i).appArg!
-      let v := (y.getArg! i).appArg!
-      let ty ← inferType v
-      let k := mkLambda `slot .default ty (put y (mkBVar 0))
-      let he := mkAppN (mkConst ``congrArg [1,1]) #[ty,← inferType y,u,v,k,← mkEqRefl u]
-      return ← mkEqTrans a (← mkEqTrans (← go x (put y u)) (← mkEqTrans he (← mkEqSymm d)))
-    if op == (r.getArg! 3).getAppFn && [``Ap.arr,``Ap.ret,``Ap.req,``Ap.word].contains op.constName! &&
-        (!op.isConstOf ``Ap.word || guard.isNone) then
-      let a := equation l
-      let b := equation r
-      return ← mkEqTrans a (← mkEqTrans (← go (← rhs a) (← rhs b)) (← mkEqSymm b))
-  let b ← expose l
-  let c ← expose r
-  if r.isAppOf ``Ap.run && l.isAppOf ``Ap.run && (l.getArg! 3).isAppOf ``Ap.arr then
-    if let some (_,n) := localBuffer (r.getArg! 3) then
-      let a := l.getAppArgs
-      let len := mkAppN (mkConst ``E.den) #[a[0]!,a[1]!,n,a[4]!,a[6]!]
-      return ← bufferProof len (← expose b) c
-  if guard.isSome && l.isAppOf ``Ap.run && (l.getArg! 3).isAppOf ``Ap.ret then
-    return ← mkEqTrans (unfoldRun l ``Ap.run.eq_1) (← go b r)
-  if guard.isSome && r.isAppOf ``Ap.run && (r.getArg! 3).isAppOf ``Ap.ret then
-    return ← mkEqTrans (← go l c) (← mkEqSymm (unfoldRun r ``Ap.run.eq_1))
-  if guard.isSome && l.isAppOf ``Ap.run && (l.getArg! 3).isAppOf ``Ap.word &&
-      (guard.get!.2.1 || (r.isAppOf ``Ap.run && (r.getArg! 3).isAppOf ``Ap.word)) then
-    let put (x v : Expr) := mkAppN x.getAppFn (x.getAppArgs.set! 4 (mkApp (x.getArg! 4).appFn! v))
-    let h ← withLocalDeclD `value (mkConst ``Nat) fun v => do
-      let matchWord := r.isAppOf ``Ap.run && (r.getArg! 3).isAppOf ``Ap.word &&
-        (l.getArg! 3).getArg! 0 == (r.getArg! 3).getArg! 0
-      let other := if matchWord then put c v else r
-      let eq ← go (put b v) other
-      let f ← mkLambdaFVars #[v] (put b v)
-      let g ← mkLambdaFVars #[v] other
-      let t ← inferType b
-      let n := (b.getArg! 4).appArg!
-      let m := if matchWord then (c.getArg! 4).appArg! else n
-      let mut hn ← mkEqRefl n
-      if matchWord && (n.getArg! 2).isAppOf ``WOp.alen then
-        let a := n.getAppArgs
-        hn := mkAppN (mkConst ``sameLength) #[a[0]!,a[1]!,a[3]!,m.getArg! 3,a[4]!,m.getArg! 4,a[5]!,
-          a[2]!.appArg!, (m.getArg! 2).appArg!, ← mkEqRefl (mkApp2 (mkConst ``aval) a[4]! a[2]!.appArg!)]
-      if matchWord && (n.getArg! 2).isAppOf ``WOp.ahash then
-        let a := n.getAppArgs
-        let o := a[2]!.getAppArgs
-        let den := fun x => mkAppN (mkConst ``E.den) #[a[0]!,a[1]!,x,a[3]!,a[5]!]
-        hn := mkAppN (mkConst ``sameHash) #[a[0]!,a[1]!,a[3]!,m.getArg! 3,a[4]!,m.getArg! 4,a[5]!,
-          o[0]!, (m.getArg! 2).getArg! 0, o[1]!,o[2]!,o[3]!,
-          ← mkEqRefl (mkApp2 (mkConst ``aval) a[4]! o[0]!),← mkEqRefl (den o[1]!),← mkEqRefl (den o[2]!)]
-      return mkAppN (mkConst ``sameBinding) #[mkConst ``Nat,t,f,g,← mkLambdaFVars #[v] eq,n,m,hn]
-    let h ← mkEqTrans (unfoldRun l ``Ap.run.eq_2) h
-    if r.isAppOf ``Ap.run && (r.getArg! 3).isAppOf ``Ap.word &&
-        (l.getArg! 3).getArg! 0 == (r.getArg! 3).getArg! 0 then
-      return ← mkEqTrans h (← mkEqSymm (unfoldRun r ``Ap.run.eq_2))
-    return h
-  if guard.isSome && l.isAppOf ``Ap.run && r.isAppOf ``Ap.run &&
-      (l.getArg! 3).isAppOf ``Ap.arr && (r.getArg! 3).isAppOf ``Ap.arr then
-    return ← go b c
-  if guard.isNone && r.isAppOf ``Ap.run && ((r.getArg! 3).isAppOf ``Ap.word || (r.getArg! 3).isAppOf ``Ap.arr) then return ← go b c
-  let anchor (x : Expr) (eq : Expr) (left : Bool) : MetaM Expr := do
-    if !x.isAppOf ``Ap.run then return eq
-    let op := x.getArg! 3
-    let lemma := if op.isAppOf ``Ap.word then ``Ap.run.eq_2 else if op.isAppOf ``Ap.arr then ``Ap.run.eq_3 else ``Ap.run.eq_7
-    let h := unfoldRun x lemma
-    if left then mkEqTrans h eq else mkEqTrans eq (← mkEqSymm h)
-  if l.isAppOf ``Ap.run && ((l.getArg! 3).isAppOf ``Ap.word || (l.getArg! 3).isAppOf ``Ap.arr) then
-    return ← anchor l (← go b r) true
-  if r.isAppOf ``Ap.run && ((r.getArg! 3).isAppOf ``Ap.word || (r.getArg! 3).isAppOf ``Ap.arr) then
-    return ← anchor r (← go l c) false
-  if l.isAppOf ``Ap.run && !((l.getArg! 3).isAppOf ``Ap.req || (l.getArg! 3).isAppOf ``Ap.loop ||
-      (l.getArg! 3).isAppOf ``Ap.join) then return ← go b r
-  if r.isAppOf ``Ap.run && !((r.getArg! 3).isAppOf ``Ap.req || (r.getArg! 3).isAppOf ``Ap.loop ||
-      (r.getArg! 3).isAppOf ``Ap.join) then return ← go l c
-  if b.isAppOf ``Except.bind && c.isAppOf ``Except.bind then
-    let h ← withLocalDeclD `s (b.getArg! 1) fun x => do
-      mkLambdaFVars #[x] (← go (mkApp b.appArg! x) (mkApp c.appArg! x))
-    let f := b.appFn!.appArg!
-    let g := c.appFn!.appArg!
-    let eq ← if f.isAppOf ``loopExc && g.isAppOf ``loopExc then do
+    return unfoldRun z (if op.isAppOf ``Ap.arr then ``Ap.run.eq_3 else if op.isAppOf ``Ap.word then ``Ap.run.eq_2
+      else if op.isAppOf ``Ap.join then ``runJoined else if op.isAppOf ``Ap.call then ``Ap.run.eq_8 else ``Ap.run.eq_7)
+  let e := equation l
+  let f := equation r
+  let b ← eqRhs e
+  let c ← eqRhs f
+  let finish := fun pf => do mkEqTrans e (← mkEqTrans pf (← mkEqSymm f))
+  if b.isAppOf ``Ap.run then return ← finish (← go b c)
+  if b.isAppOf ``_root_.ite then
+    let branch := fun (u v : Expr) => if u.isAppOf ``Ap.run then go u v else mkEqRefl u
+    return ← finish (← mkCongr (← mkCongrArg b.appFn!.appFn! (← branch (b.getArg! 3) (c.getArg! 3)))
+      (← branch b.appArg! c.appArg!))
+  let u := b.appFn!.appArg!
+  let v := c.appFn!.appArg!
+  if x.isAppOf ``Ap.loop then
+    let h ← withLocalDeclD `s (b.getArg! 1) fun s => do
+      mkLambdaFVars #[s] (← go (b.appArg!.beta #[s]) (c.appArg!.beta #[s]))
+    let hf ← if x.getArg! 6 == y.getArg! 6 then do
       let cap := fun (x : Expr) => (x.getArg! 2).bindingBody!.bindingBody!.getArg! 4
       let capt := fun x => (cap x).appArg!.appArg!
       let w := fun x => (capt x).appFn!.appArg!.appArg!
-      let a := fun x => (capt x).appArg!.appArg!
-      let frame := (f.getArg! 2).bindingBody!.bindingBody!.getAppArgs
-      let hf := mkAppN (mkConst ``sameTurn) #[frame[0]!,frame[1]!,frame[2]!,frame[3]!, (cap f).appArg!.getArg! 0,
-        f.getArg! 3,g.getArg! 3,w f,w g,a f,a g,(capt f).appArg!.appFn!.appArg!, ← mkEqRefl (f.getArg! 3),
-        ← mkEqRefl (w f),← mkEqRefl (a f)]
-      pure <| mkAppN (mkConst ``sameLoop) #[b.getArg! 1,b.getArg! 2,f.getArg! 2,g.getArg! 2,
-        f.getArg! 3,g.getArg! 3,f.appArg!,g.appArg!,b.appArg!,c.appArg!,hf,
-        ← mkEqRefl (f.getArg! 3),← mkEqRefl f.appArg!,h]
-    else mkCongrArg b.appFn! (← mkAppM ``funext #[h])
-    return ← anchor l (← anchor r eq false) true
-  if b.isAppOf ``_root_.ite && c.isAppOf ``_root_.ite then
-    return ← mkCongr (← mkCongrArg b.appFn!.appFn! (← go (b.getArg! 3) (c.getArg! 3))) (← go b.appArg! c.appArg!)
-  return ← mkEqRefl l
+      let ar := fun x => (capt x).appArg!.appArg!
+      let frame := (u.getArg! 2).bindingBody!.bindingBody!.getAppArgs
+      pure (mkAppN (mkConst ``sameTurn) #[frame[0]!,frame[1]!,frame[2]!,frame[3]!, (cap u).appArg!.getArg! 0,
+        u.getArg! 3,v.getArg! 3,w u,w v,ar u,ar v,(capt u).appArg!.appFn!.appArg!, ← mkEqRefl (u.getArg! 3),
+        ← mkEqRefl (w u),← mkEqRefl (ar u)])
+    else
+      withLocalDeclD `t (mkConst ``Nat) fun t => withLocalDeclD `s (b.getArg! 1) fun s => do
+        let turn ← go ((u.getArg! 2).beta #[t,s]) ((v.getArg! 2).beta #[t,s])
+        mkAppM ``funext #[← mkLambdaFVars #[t] (← mkAppM ``funext #[← mkLambdaFVars #[s] turn])]
+    return ← finish (mkAppN (mkConst ``sameLoop) #[b.getArg! 1,b.getArg! 2,u.getArg! 2,v.getArg! 2,
+      u.getArg! 3,v.getArg! 3,u.appArg!,v.appArg!,b.appArg!,c.appArg!,hf,
+      ← mkEqRefl (u.getArg! 3),← mkEqRefl u.appArg!,h])
+  if x.isAppOf ``Ap.join && x.getArg! 3 != y.getArg! 3 then
+    -- Only a pure word consumer moves into the arms.
+    let a ← eqRhs (unfoldRun l ``Ap.run.eq_6)
+    let d ← eqRhs (unfoldRun r ``Ap.run.eq_6)
+    return ← mkCongr (← mkCongrArg a.appFn!.appFn! (← mkEqRefl (d.getArg! 3))) (← mkEqRefl d.appArg!)
+  let hu ← if x.isAppOf ``Ap.join then
+      mkCongr (← mkCongrArg u.appFn!.appFn! (← go (u.getArg! 3) (v.getArg! 3))) (← go u.appArg! v.appArg!)
+    else mkEqRefl u
+  finish (← sameBindProof b c hu (fun _ => go))
 
 private def expandRun (x : Expr) : MetaM (Expr × Expr) := do
   let y := mkAppN x.getAppFn (x.getAppArgs.set! 3 (← whnf (x.getArg! 3)))
@@ -4227,7 +4213,8 @@ partial def counted (c : Name) : StateT (NameMap (Option Name)) CommandElabM (Op
       -- subtraction would otherwise use the inner turn counter.
       let used := body.getUsedConstants
       let body := if used.contains `Adder.Read.indexHere &&
-          (!zero || used.contains ``loopExc || used.contains ``loopId) then
+          (!zero || (used.contains ``_root_.ite && (used.contains ``Array.set! || raises env body)) ||
+            used.contains ``loopExc || used.contains ``loopId) then
         let idx := if zero then atTurn n least indexHere 0 else
           mkApp2 sub (hi.liftLooseBVars 0 3) (mkApp4 (mkConst ``Min.min [0]) nat least (.bvar 1) (.bvar 2))
         .letE `i nat idx
@@ -4403,11 +4390,14 @@ partial def keepsArrays (name : Name) : CoreM Bool := do
         ty := ty.bindingBody!
       -- Even a non-throwing View frame returns May. The scalar reader
       -- only accepts pure word results from kept helpers.
-      if (!(raises env info.value) && (ty.isAppOf ``May || ty.isAppOf ``Except)) || info.type.getUsedConstants.any (fun t =>
+      if (ty.isAppOf ``May || ty.isAppOf ``Except) || info.type.getUsedConstants.any (fun t =>
           recordType env t || t == ``Option || t == ``Bool) then return (true, met)
+    let guarded := (info.value.find? fun x => x.isAppOfArity ``_root_.ite 5 &&
+      (x.find? fun y => (rangeFor? y).isSome).isSome).isSome
     if (info.value.find? fun x => (rangeFor? x).any fun (m, state, lo, hi, _, step) =>
         -- Keep long literal ranges symbolic, including the proof of one turn.
-        ((hi.nat? <|> hi.rawNatLit?).any (· ≥ 64) && !raises env step true) ||
+        (hi.nat? <|> hi.rawNatLit?).any (· ≥ 64) ||
+        ((guarded || hi.nat?.isSome || hi.rawNatLit?.isSome) && raises env step) ||
         m.isConstOf ``Id || state.getUsedConstants.contains ``Option || state.getUsedConstants.any (recordType env) ||
         !(lo.nat? == some 0 || lo.rawNatLit? == some 0) || (step.find? fun y => (rangeFor? y).isSome).isSome).isSome then return (true, met)
     for used in info.value.getUsedConstants do
@@ -4487,6 +4477,68 @@ theorem bindL_pad (pk : List Bool) (ws : List Nat) (as_ : List (Array Nat)) (i :
     · rw [bindL_word, bindL_word ks i ws, padArgs]
       exact ih _ _ _ _
     · simp only [bindL,padArgs,ih]
+
+-- A caller may request any result mask, even one unrelated to the frame's
+-- signature. Compare both projections before unpacking that symbolic mask.
+private def projectVals (μ : Nat) (cd : Call) (vs : List Val) (w : Trie Nat) (a : Trie (Array Nat)) :=
+  vs.map fun v => (v.wd μ cd w 0, v.ad a)
+
+private def unpackVals : (ks : List Bool) → List (Nat × Array Nat) → StK ks
+  | [], _ => ()
+  | [true], vs => (vs.headD (0,#[])).2
+  | [false], vs => (vs.headD (0,#[])).1
+  | true :: k :: ks, vs => ((vs.headD (0,#[])).2, unpackVals (k :: ks) vs.tail)
+  | false :: k :: ks, vs => ((vs.headD (0,#[])).1, unpackVals (k :: ks) vs.tail)
+
+private theorem unpack_project (μ : Nat) (cd : Call) (vs : List Val) (w : Trie Nat)
+    (a : Trie (Array Nat)) (ks : List Bool) :
+    unpackVals ks (projectVals μ cd vs w a) = packV μ cd ks vs w a 0 := by
+  induction ks generalizing vs with
+  | nil => rfl
+  | cons k ks ih =>
+    cases ks with
+    | nil => cases k <;> cases vs <;> rfl
+    | cons k' ks =>
+      cases k <;> cases vs <;> first | exact congrArg (Prod.mk _) (ih []) | exact congrArg (Prod.mk _) (ih _)
+
+/-- Frame equality is parametric in the preceding functions and the result
+    kinds requested by a caller. Pad missing words so bindL reduces even
+    for a symbolic argument list. -/
+theorem scheduleCons (μ : Nat) (cd : Call) (pk : List Bool) (a b : Ap)
+    (xs ys : List (List Bool × Ap))
+    (head : ∀ (F : AFns) ws ars,
+      a.run μ cd F (bindL pk 0 (padArgs pk ws) ars (.nil,.nil)).1
+        (bindL pk 0 (padArgs pk ws) ars (.nil,.nil)).2 0 (List (Nat × Array Nat))
+        (fun vs w ar => .ok (projectVals μ cd vs w ar)) =
+      b.run μ cd F (bindL pk 0 (padArgs pk ws) ars (.nil,.nil)).1
+        (bindL pk 0 (padArgs pk ws) ars (.nil,.nil)).2 0 (List (Nat × Array Nat))
+        (fun vs w ar => .ok (projectVals μ cd vs w ar)))
+    (tail : afnsOf μ cd xs = afnsOf μ cd ys) :
+    afnsOf μ cd ((pk,a)::xs) = afnsOf μ cd ((pk,b)::ys) := by
+  funext i F
+  simp only [bindL_pad] at head
+  rw [afnsOf, afnsOf, tail]
+  congr 1
+  funext j ks ws ars
+  have h := congrArg (fun x => Except.bind x (fun vs => Except.ok (unpackVals ks vs))) (head F ws ars)
+  rw [afterRun, afterRun] at h
+  simp only [Except.bind, unpack_project] at h
+  rw [h]
+
+private partial def scheduleFrames (m cd xs ys : Expr) : MetaM Expr := do
+  if xs == ys then return ← mkEqRefl (mkApp3 (mkConst ``afnsOf) m cd xs)
+  let a := xs.getArg! 1
+  let b := ys.getArg! 1
+  let rule := mkAppN (mkConst ``scheduleCons) #[m,cd,a.getArg! 2,a.appArg!,b.appArg!,xs.appArg!,ys.appArg!]
+  let head ← forallTelescope (← inferType rule).bindingDomain! fun vs eq => do
+    let some (_,l,r) := eq.eq? | throwError "expected frame equation"
+    mkLambdaFVars vs (← scheduleProof l r)
+  return mkApp2 rule head (← scheduleFrames m cd xs.appArg! ys.appArg!)
+
+elab "schedule_frames% " : term <= expected => do
+  let some (_,l,r) := expected.eq? | throwError "expected function table equality"
+  let h ← scheduleFrames (l.getArg! 0) (l.getArg! 1) (← whnf (l.getArg! 2)) (← whnf (r.getArg! 2))
+  return h
 
 theorem extend_eq (μ : Nat) (cd : Call) (i : Nat) (F : AFns) (entry : List Bool × Ap)
     (rk : List Bool) (f : List Nat → List (Array Nat) → May (StK rk))
@@ -4666,7 +4718,7 @@ private def explainBody (scope : String) (masks : Array (List Bool)) (p : Ap) (t
     let (_, fails) ← explainBody scope masks body true (captureB B cws ks.length (withFit on ks 0 .nil))
       (ks.length + cws.length + ca.length)
     if fails && !top then
-      throw s!"{site} can revert inside a branch or kept function. How to fix: move the loop outside the branch and use `let turns := if enabled != 0 then n else 0` then `for j in [0:turns] do`."
+      throw s!"{site} still has a guarded failure after scheduling."
     let (m, f) ← explainBody scope masks rest top (withFit on ks d B) (d + ks.length)
     return (m, fails || f)
   | .call g _ ks d rest =>
@@ -4678,8 +4730,7 @@ def explainApFailure (fns : List (List Bool × Ap)) (p : Ap) : String := Id.run 
   for (pk, body) in fns do
     match (explainBody s!"frame{masks.size}" masks body true (fitBind pk 0 .nil (List.replicate (nF pk) true)) pk.length).run' (0,0) with
     | .error msg => return msg
-    | .ok (_,true) => return s!"[adder-site frame{masks.size} def 0] frame{masks.size} can revert. How to fix: inline the helper or move its requirement to the caller."
-    | .ok (m,false) => masks := masks.push m
+    | .ok (m,_) => masks := masks.push m
   match (explainBody "entry" masks p true .nil 0).run' (0,0) with
   | .error msg => return msg
   | .ok _ => return "Unsupported array body. How to fix: use word operations in arrays and return only words."
@@ -4706,27 +4757,30 @@ def declareArr (name : Name) (say : Option (Name × Name) := none) (as : Option 
   elabCommand (← `(set_option maxRecDepth 1000000 in
     def $read : Nat × List (List Bool × Adder.Ap) × Adder.Ap := reify_arr% $fn))
   if (← get).messages.hasErrors then return
-  elabCommand (← `(def $fns : List (List Bool × Adder.Ap) := ($read).2.1))
+  let rawFns := part `rawFns
   let raw := part `raw
+  let plan := part `plan
+  elabCommand (← `(def $rawFns : List (List Bool × Adder.Ap) := ($read).2.1))
   elabCommand (← `(def $raw : Adder.Ap := ($read).2.2))
-  let changed ← liftTermElabM do
-    let mut x := (← getConstInfo (shown ++ `read)).value!.appArg!.appArg!
-    while !x.isAppOf ``Ap.ret do
-      if guardedJoin x || (localBuffer x).isSome then
-        if (← getConstInfo (shown ++ `read)).value!.approxDepth > 150 then
-          return !(← closed Bool
-            (mkApp2 (mkConst ``Adder.Ap.checked) (mkConst (shown ++ `fns)) (mkConst (shown ++ `raw))))
-        return true
-      x := x.appArg!
-    return false
-  if changed then elabCommand (← `(set_option maxRecDepth 1000000 in
-    def $body : Adder.Ap := scheduled% $fn))
-  else elabCommand (← `(def $body : Adder.Ap := $raw))
+  let candidate ← liftTermElabM do
+    let x := (← getConstInfo (shown ++ `read)).value!.appArg!
+    return (x.find? fun p => p.isAppOfArity ``Ap.join 6 || (localBuffer p).isSome).isSome
+  if candidate then elabCommand (← `(set_option maxRecDepth 1000000 in
+    def $plan : List (List Bool × Adder.Ap) × Adder.Ap := scheduled% $fn))
   if (← get).messages.hasErrors then return
+  let (framesChanged,changed) ← liftTermElabM do
+    unless candidate do return (false,false)
+    let x := (← getConstInfo (shown ++ `read)).value!.appArg!
+    let y := (← getConstInfo (shown ++ `plan)).value!
+    return (x.getArg! 2 != y.getArg! 2, x.appArg! != y.appArg!)
+  if framesChanged then elabCommand (← `(def $fns := ($plan).1))
+  else elabCommand (← `(def $fns := $rawFns))
+  if changed then elabCommand (← `(def $body := ($plan).2))
+  else elabCommand (← `(def $body := $raw))
   let modulus ← liftTermElabM do
     closed Nat (mkProj ``Prod 0 (mkConst (shown ++ `read)))
   let m := Syntax.mkNumLit (toString modulus)
-  let actual ← `((Adder.afnsOf $m $cd $fns 0 Adder.noAFns))
+  let actual ← `((Adder.afnsOf $m $cd $rawFns 0 Adder.noAFns))
   let mut impl := actual
   let mut eqImpl ← `(rfl)
   if adder.scalarFrames.get (← getOptions) && !adder.checkOnly.get (← getOptions) then
@@ -4740,7 +4794,7 @@ def declareArr (name : Name) (say : Option (Name × Name) := none) (as : Option 
         let sym := part (Name.mkSimple s!"source{i}")
         let lemma := part (Name.mkSimple s!"prefixEq{i}")
         elabCommand (← `(noncomputable def $base ($cd : Adder.Call) : Adder.AFns :=
-          Adder.Read.extendTable $m $cd $impl $index (List.getD $fns $index ([], .ret []))))
+          Adder.Read.extendTable $m $cd $impl $index (List.getD $rawFns $index ([], .ret []))))
         let prev := impl
         let next ← `(($base $cd))
         let (takes,may) ← liftTermElabM <| forallTelescope (← getConstInfo c).type fun xs t => do
@@ -4791,7 +4845,7 @@ def declareArr (name : Name) (say : Option (Name × Name) := none) (as : Option 
             matchArgs ← `((Adder.Read.takeArg $ws (fun $a $ws => $matchArgs)))
           let matched ← `((fun $ws $arrays => $matchArgs))
           let result := quote rk.toList
-          let entry ← `((List.getD $fns $index ([], .ret [])))
+          let entry ← `((List.getD $rawFns $index ([], .ret [])))
           elabCommand (← `(noncomputable def $sym ($cd : Adder.Call) : Adder.AFns :=
             Adder.Read.sourceTable $next $index $result $matched))
           let check := part (Name.mkSimple s!"bodyEq{i}")
@@ -4812,9 +4866,9 @@ def declareArr (name : Name) (say : Option (Name × Name) := none) (as : Option 
         let step := part (Name.mkSimple s!"step{i}")
         let tail := quote (i+1)
         elabCommand (← `(theorem $step ($cd : Adder.Call) :
-            Adder.afnsOf $m $cd (List.drop $tail $fns) $tail $impl = $actual :=
-          Adder.Read.nextFrame $m $cd $index $prev $impl $actual (List.drop $index $fns)
-            (List.getD $fns $index ([], .ret [])) (List.drop $tail $fns) rfl $eq $eqImpl))
+            Adder.afnsOf $m $cd (List.drop $tail $rawFns) $tail $impl = $actual :=
+          Adder.Read.nextFrame $m $cd $index $prev $impl $actual (List.drop $index $rawFns)
+            (List.getD $rawFns $index ([], .ret [])) (List.drop $tail $rawFns) rfl $eq $eqImpl))
         if (← get).messages.hasErrors then return
         eqImpl ← `(($step $cd))
     else
@@ -4878,15 +4932,23 @@ def declareArr (name : Name) (say : Option (Name × Name) := none) (as : Option 
     let scheduleBudget := Syntax.mkNumLit (toString (max budget 20000000))
     elabCommand (← `(set_option maxHeartbeats $scheduleBudget in set_option maxRecDepth 1000000 in
       schedule_eq $eq : ∀ $cd : Adder.Call,
-        Adder.Ap.run $m $cd (Adder.afnsOf $m $cd $fns 0 Adder.noAFns) $body Adder.Trie.nil Adder.Trie.nil 0 (List Nat)
+        Adder.Ap.run $m $cd (Adder.afnsOf $m $cd $rawFns 0 Adder.noAFns) $body Adder.Trie.nil Adder.Trie.nil 0 (List Nat)
           (fun vals c _ => Except.ok (Adder.wds $m $cd vals c 0)) =
-        Adder.Ap.run $m $cd (Adder.afnsOf $m $cd $fns 0 Adder.noAFns) $raw Adder.Trie.nil Adder.Trie.nil 0 (List Nat)
+        Adder.Ap.run $m $cd (Adder.afnsOf $m $cd $rawFns 0 Adder.noAFns) $raw Adder.Trie.nil Adder.Trie.nil 0 (List Nat)
           (fun vals c _ => Except.ok (Adder.wds $m $cd vals c 0))))
   if (← get).messages.hasErrors then return
   let linked ← if impl == actual then `(($link $cd)) else
     `((Eq.trans (congrArg (fun F => Adder.Ap.run $m $cd F $raw Adder.Trie.nil Adder.Trie.nil 0 (List Nat)
         (fun vals c _ => Except.ok (Adder.wds $m $cd vals c 0))) (Eq.symm $eqImpl)) ($link $cd)))
   let same ← if changed then `(($eq $cd).trans $linked) else pure linked
+  let same ← if framesChanged then do
+      let tables := part `scheduledFrames
+      elabCommand (← `(set_option maxHeartbeats 20000000 in set_option maxRecDepth 1000000 in
+        theorem $tables ($cd : Adder.Call) : Adder.afnsOf $m $cd $fns = Adder.afnsOf $m $cd $rawFns :=
+          schedule_frames%))
+      `((congrArg (fun table => Adder.Ap.run $m $cd (table 0 Adder.noAFns) $body Adder.Trie.nil Adder.Trie.nil 0 (List Nat)
+        (fun vals c _ => Except.ok (Adder.wds $m $cd vals c 0))) ($tables $cd)).trans $same)
+    else pure same
   let tied ← `((Adder.arr_plain $m $cd $fns $body $checked).trans (congrArg Adder.Outcome.of $same))
   let what := part `outcome
   match say with
@@ -5337,6 +5399,34 @@ private theorem selectNonzero (x a b : Nat) :
     choose (weq (weq x 0) 0) a b = choose x a b := by
   by_cases h : x = 0 <;> simp [choose, weq, h]
 
+/-- A check-only frame needs one result for the kernel call witness.
+    The caller discards it, preserving the exact exception. -/
+private theorem unitWitness (x : May Unit) :
+    x = (do let _ ← (do let _ ← x; pure (0 : Nat) : May Nat); pure ()) := by
+  cases x <;> rfl
+
+private def witnessFrame (n : Name) : CommandElabM (Option Name) := do
+  let .defnInfo info ← getConstInfo n | return none
+  let name := n ++ `witness
+  let link := name ++ `same
+  if (← getEnv).contains link then return some link
+  let some (type,value,ty,pf) ← liftTermElabM (forallTelescope info.type fun xs result => do
+    let result ← whnf result
+    unless ← isDefEq result (mkApp (mkConst ``May [0]) (mkConst ``Unit)) do return none
+    let lhs := mkAppN (mkConst n) xs
+    let h := mkApp (mkConst ``unitWitness) lhs
+    let rhs ← eqRhs h
+    let call := rhs.getArg! 4
+    let packed := call.replace fun x => if x == lhs then some (info.value.beta xs) else none
+    let value ← mkLambdaFVars xs packed
+    let rhs := mkApp2 rhs.appFn!.appFn! (mkAppN (mkConst name) xs) rhs.appArg!
+    let ty ← mkForallFVars xs (mkApp3 (mkConst ``Eq [1]) result lhs rhs)
+    return some (← inferType value, value, ty, ← mkLambdaFVars xs h)) | return none
+  liftCoreM <| addDecl (.defnDecl {info with name,type,value})
+  elabCommand (← `(attribute [plain_fn] $(mkIdent (`_root_ ++ name))))
+  liftCoreM <| addDecl (.thmDecl {name := link,levelParams := [],type := ty,value := pf})
+  return some link
+
 /-- Proof-producing normalization precedes ordinary counting and unrolling.
     Skip the pass entirely for legacy entries. -/
 def lowerEntry (source : Name) : CommandElabM (Option Name) := do
@@ -5347,7 +5437,10 @@ def lowerEntry (source : Name) : CommandElabM (Option Name) := do
   for n in all.reverse do
     let some (.defnInfo info) := env.find? n | continue
     let used := info.value.getUsedConstants
-    if isView info.type then
+    let checkOnly := plainFn.hasTag env n && info.type.getForallBody.isAppOf ``May &&
+      info.type.getForallBody.appArg!.isConstOf ``Unit
+    if checkOnly || isView info.type || (used.contains ``Bool.not && raises env info.value &&
+        (used.contains ``BEq.beq || used.contains ``bne || used.contains ``ForIn.forIn)) then
       inline := inline.insert n
       continue
     -- An explicit frame encodes Option.some during argument/return
@@ -5367,7 +5460,7 @@ def lowerEntry (source : Name) : CommandElabM (Option Name) := do
       if inline.contains n then continue
       let some (.defnInfo info) := env.find? n | continue
       let used := info.value.getUsedConstants
-      if used.any inline.contains && !used.contains ``ForIn.forIn && (← getMatcherInfo? n).isNone then
+      if used.any inline.contains && (!used.contains ``ForIn.forIn || usesOp env info.value (· == ``Bool.not)) && (← getMatcherInfo? n).isNone then
         inline := inline.insert n
         changed := true
   unless inline.contains source do return none
@@ -5396,13 +5489,14 @@ def lowerEntry (source : Name) : CommandElabM (Option Name) := do
       let view := isView helper.type
       let (value,proof) ← liftTermElabM do
         let rhs ← if view then
-            forallTelescope helper.type fun xs _ => withLocalDeclD `cd (mkConst ``Call) fun cd =>
-              mkLambdaFVars (xs.push cd) (helper.value.beta (xs.push cd))
+            forallTelescope helper.type fun xs _ => withLocalDeclD `cd (mkConst ``Call) fun cd => do
+              let f ← preserveLets helper.value
+              mkLambdaFVars (xs.push cd) (f.beta (xs.push cd))
           else if ctx then
             withLocalDeclD `cd (mkConst ``Call) fun cd =>
               mkLambdaFVars #[cd] (helper.value.beta #[mkApp (mkConst ``CallCtx.mk) cd])
           else pure helper.value
-        lowerValue rhs inline links (!view && !helper.type.getUsedConstants.contains ``May)
+        lowerValue rhs inline links (hasJoin rhs || (!view && !helper.type.getUsedConstants.contains ``May))
       let type ← liftTermElabM <| inferType value
       liftCoreM <| addDecl (.defnDecl {helper with name, type, value})
       elabCommand (← `(attribute [plain_fn] $(mkIdent (`_root_ ++ name))))
@@ -5417,8 +5511,9 @@ def lowerEntry (source : Name) : CommandElabM (Option Name) := do
           return (type,pr)
       liftCoreM <| addDecl (.thmDecl {name := link, levelParams := [], type, value := pr})
     links := links.push link
+    if let some witness ← witnessFrame name then links := links.push witness
   let .defnInfo info ← getConstInfo source | return none
-  let share := links.isEmpty && all.any fun n => (env.find? n).any fun
+  let share := hasJoin info.value || links.isEmpty && all.any fun n => (env.find? n).any fun
     | .defnInfo d => (isView d.type || d.type.getUsedConstants.contains ``CallCtx) && d.value.getUsedConstants.contains ``ForIn.forIn
     | _ => false
   let (value,proof) ← liftTermElabM <| lowerValue info.value inline links share

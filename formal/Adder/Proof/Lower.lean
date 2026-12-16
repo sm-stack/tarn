@@ -272,19 +272,45 @@ private def hashFold? (e : Expr) : MetaM (Option Expr) := do
 
 -- Do notation introduces join points. Push the final call argument
 -- through leading lets before beta reduction can duplicate their values.
+private def isJoin (n : Name) : Bool :=
+  n.eraseMacroScopes == `__do_jp
+
+def hasJoin (e : Expr) : Bool :=
+  (e.find? fun x => x.isLet && isJoin x.letName!).isSome
+
+mutual
 private partial def applyInside (e cd : Expr) : Expr :=
   match e.consumeMData with
   | .letE n ty v body nd =>
-    if ty.isForall then applyInside (body.instantiate1 v) cd
-    else .letE n ty v (applyInside body (cd.liftLooseBVars 0 1)) nd
+    if ty.isForall && !isJoin n then applyInside (body.instantiate1 v) cd
+    else
+      let (ty,v) := specializeJoin n ty v
+      .letE n ty v (applyInside body (cd.liftLooseBVars 0 1)) nd
   | fn => fn.beta #[cd]
 
-private def preserveLets (rhs : Expr) : MetaM Expr :=
+-- Give the join its own Call parameter. Its body simplifies once and both
+-- branches still call the same local function.
+private partial def specializeJoin (n : Name) (ty v : Expr) : Expr × Expr :=
+  if !isJoin n then (ty,v) else
+  match ty, v.consumeMData with
+  | .forallE a t u bi, .lam b t' k bi' =>
+    let (u,k) := specializeJoin n u k
+    (.forallE a t u bi, .lam b t' k bi')
+  | _, _ =>
+    if ty.isAppOf ``Surface.View then
+      let call := mkConst ``Adder.Call
+      (.forallE `cd call (mkApp (mkConst ``May [0]) (ty.appArg!.liftLooseBVars 0 1)) .default,
+       .lam `cd call (applyInside (v.liftLooseBVars 0 1) (.bvar 0)) .default)
+    else (ty,v)
+end
+
+def preserveLets (rhs : Expr) : MetaM Expr :=
   Meta.transform rhs (post := fun e => do
     let .letE n ty v body nd := e | return .continue
-    if ty.isForall then return .done (body.instantiate1 v)
+    if ty.isForall && !isJoin n then return .done (body.instantiate1 v)
+    let (ty,v) := specializeJoin n ty v
     let t ← whnf (← inferType e)
-    unless t.isForall && t.bindingDomain!.isConstOf ``Adder.Call do return .continue
+    unless t.isForall && t.bindingDomain!.isConstOf ``Adder.Call do return .done (.letE n ty v body nd)
     return .done (.lam `cd (mkConst ``Adder.Call)
       (.letE n (ty.liftLooseBVars 0 1) (v.liftLooseBVars 0 1)
         (applyInside (body.liftLooseBVars 1 1) (.bvar 1)) nd) .default))

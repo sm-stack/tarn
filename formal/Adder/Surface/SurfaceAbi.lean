@@ -1,7 +1,7 @@
 /- Infer the same canonical routes consumed by the dispatcher, metadata
    writer and audit. Keep nominal word domains until after inference. -/
 import Adder.Surface.PreludeABI
-import Adder.Surface.PreludeSpec
+import Adder.Surface.Checked
 
 namespace Adder.ABI
 open Lean Meta
@@ -162,10 +162,6 @@ initialize registerBuiltinAttribute {
 }
 
 end Adder.ABI
-
-namespace Adder.Surface
-scoped macro "require! " flag:term : doElem => `(doElem| if !($flag : Bool) then throw [])
-end Adder.Surface
 
 namespace Adder.Read
 open Lean
