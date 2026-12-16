@@ -79,6 +79,8 @@
 //! array address ADD. --hot-body N selects a source loop body for a
 //! bounded strict beam (up to three). Project builds choose these
 //! automatically. --stride-bounds 1 tries scaled induction certificates.
+//! --products 1 isolates checked power-of-two shifts from array rewrites.
+//! --products 2 also tries advancing a private loop base by a fixed stride.
 //! --lanes 1 allows unpacking even under high register pressure and
 //! removes masks implied by numeric bounds. --lazy-mod 1 delays in-range
 //! modular operations. --pin 1 tries stack reuse of wide literals.
@@ -875,7 +877,10 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
         }
     }
     let mut alternative = None;
-    if share.simplify && share.factor {
+    if share.products > 0 && share.simplify && adder::simplify::eligible(&source) {
+        let proof = adder::simplify::products(&mut source, share.products == 2);
+        if !proof.is_empty() { std::fs::write(&sidecar, proof).expect("write"); }
+    } else if share.simplify && share.factor {
         let proof = adder::simplify::factor(&mut source);
         if !proof.is_empty() { std::fs::write(&sidecar, proof).expect("write"); }
     } else if share.simplify && adder::simplify::eligible(&source) {
@@ -1175,6 +1180,7 @@ fn compile_yul(input: &str, out: &str) {
 struct Copies {
     save_cost: bool,
     factor: bool,
+    products: u32,
     satellites: bool,
     specialize: bool,
     expand: u32,
@@ -1239,6 +1245,7 @@ fn sharing(args: &[String]) -> Copies {
     Copies {
         save_cost: false,
         factor: on("--factor"),
+        products: flag(args, "--products").and_then(|x| x.parse().ok()).unwrap_or(0),
         satellites: on("--objects"),
         specialize: !expanding_bundle && on("--deep-hot"),
         expand: flag(args, "--expand").and_then(|x| x.parse().ok()).unwrap_or(0),
@@ -1281,7 +1288,7 @@ fn options(args: &[String]) -> codegen::Options {
     for pair in args.chunks(2).filter(|pair| !["--placed", "--form", "--as", "--hint"].contains(&pair[0].as_str())) {
         let value: usize = pair[1].parse().expect("option value");
         match pair[0].as_str() {
-            "--factor" | "--share" | "--fold" | "--stop-only" | "--simplify" | "--stride-bounds" | "--word-bounds" | "--lanes" | "--lazy-mod" | "--reduce-words" | "--forward" | "--expand" | "--budget" => {}
+            "--products" | "--factor" | "--share" | "--fold" | "--stop-only" | "--simplify" | "--stride-bounds" | "--word-bounds" | "--lanes" | "--lazy-mod" | "--reduce-words" | "--forward" | "--expand" | "--budget" => {}
             "--beam" => opt.beam = value,
             "--moves" => opt.max_moves = value,
             // A depth that is asked for is the only one tried.

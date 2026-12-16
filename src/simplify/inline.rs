@@ -3,6 +3,7 @@
 use super::expand::{copy, ids, map, spec};
 use super::*;
 use std::fmt::Write;
+use crate::graph::Body;
 
 pub type Site = (usize, usize); // top = 0, body = 1 + id, then LoopSpec index
 
@@ -20,6 +21,28 @@ pub fn backend_supported(p: &Parsed) -> bool {
                         .all(|l| l.count.is_none() && l.ainit.is_empty())
                     && !g.nodes.iter().any(|n| matches!(n, Pick(..)))
             })
+}
+
+/// Sites at the end of an output hash, from the last complete producer
+/// backwards. A partial clone leaves the earlier calls landing in order.
+pub fn hash_suffix(g: &FGraph, outputs: &[u32], bodies: &[Body]) -> Vec<usize> {
+    let [out] = outputs else { return vec![] };
+    let HashOf(parts) = g.nodes[*out as usize] else { return vec![] };
+    let mut words = parts.words().into_iter().rev();
+    let mut sites = Vec::new();
+    while let Some(v) = words.next() {
+        let WLoop(l, j) = g.nodes[v as usize] else { break };
+        let call = &g.loops[l as usize];
+        let body = &bodies[call.body as usize];
+        if call.count.is_some() || body.next.len() < 2 || j as usize + 1 != body.next.len()
+            || !body.graph.loops.is_empty() || sites.contains(&(l as usize))
+            || (0..j).rev().any(|k| words.next().map(|x| g.nodes[x as usize]) != Some(WLoop(l, k)))
+        {
+            break;
+        }
+        sites.push(l as usize);
+    }
+    sites
 }
 
 fn prefix(g: &mut FGraph, w: u32, (off, len): (u8, u8)) -> Option<u32> {

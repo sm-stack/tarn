@@ -10,7 +10,7 @@ use FNode::*;
 mod word;
 mod expand;
 mod inline;
-pub use inline::{backend_supported, inline_calls, Site};
+pub use inline::{backend_supported, hash_suffix, inline_calls, Site};
 pub use expand::{expand, expand_selected};
 
 fn literal(g: &FGraph, i: u32) -> Option<U256> {
@@ -813,15 +813,33 @@ pub fn detach(source: &mut Parsed) -> String {
 }
 
 pub fn rewrite_inner(source: &mut Parsed, forward: bool, detach: bool, algebra: Algebra) -> String {
-    rewrite_units(source, forward, detach, algebra, false)
+    rewrite_units(source, forward, detach, algebra, Rewrite::Full)
 }
 
 pub fn factor(source: &mut Parsed) -> String {
     if !can_factor(source) { return String::new(); }
-    rewrite_units(source, false, false, Algebra::default(), true)
+    rewrite_units(source, false, false, Algebra::default(), Rewrite::Factor)
 }
 
-fn rewrite_units(source: &mut Parsed, forward: bool, detach: bool, algebra: Algebra, factor: bool) -> String {
+// Split layouts can benefit from scalar rewrites without changing
+// ownership of arrays or materializing snapshots in the hot path.
+pub fn products(source: &mut Parsed, strides: bool) -> String {
+    // A stride certificate always starts with a MAP, even if every
+    // product in the source has a non-power-of-two coefficient.
+    let algebra = Algebra { reduce: strides, ..Default::default() };
+    let mut proof = rewrite_units(source, false, false, algebra, Rewrite::Products);
+    if strides {
+        if let Some(edit) = expand::strides(source) {
+            proof += "STRIDE\n";
+            proof += &edit;
+        }
+    }
+    proof
+}
+
+enum Rewrite { Full, Factor, Products }
+
+fn rewrite_units(source: &mut Parsed, forward: bool, detach: bool, algebra: Algebra, mode: Rewrite) -> String {
     let mut changed = false;
     let mut witness = String::new();
     let writes = if detach { crate::arrays::writes(&source.bodies) } else { Vec::new() };
@@ -837,8 +855,16 @@ fn rewrite_units(source: &mut Parsed, forward: bool, detach: bool, algebra: Alge
     }
     let mut run = |id: usize, g: &mut FGraph, roots: Vec<u32>| {
         let old = g.nodes.clone();
-        let mut to = if factor { factor_unit(g, &roots) } else { rewrite_unit(g, &roots, true, forward, &writes, algebra, counters[id]) };
-        if id == 0 && !factor {
+        let mut to = match mode {
+            Rewrite::Products => {
+                let mut map: Vec<_> = (0..g.nodes.len() as u32).collect();
+                crate::arrays::reduce_products(g, &mut map);
+                map
+            }
+            Rewrite::Factor => factor_unit(g, &roots),
+            Rewrite::Full => rewrite_unit(g, &roots, true, forward, &writes, algebra, counters[id]),
+        };
+        if id == 0 && matches!(mode, Rewrite::Full) {
             let ends: Vec<_> = roots.iter().map(|&x| to[x as usize]).collect();
             crate::arrays::reuse_prefixes(g, &ends, &mut to);
         }
@@ -871,6 +897,20 @@ fn rewrite_units(source: &mut Parsed, forward: bool, detach: bool, algebra: Alge
 mod tests {
     use super::*;
     use crate::graph::parse;
+
+    #[test]
+    fn scalar_layout_shifts_powers_on_either_side() {
+        for k in 1..256 {
+            let power = U256::ONE << k;
+            for args in ["0 1", "1 0"] {
+                let mut p = parse(&format!("W 0\nU {power:x}\nwmul {args}\nO 2\n"));
+                assert!(products(&mut p, false).starts_with("MAP 0 "));
+                let ShlBy(n, x) = p.graph.nodes[p.outputs[0] as usize] else { panic!("missing shift") };
+                assert_eq!(literal(&p.graph, n), Some(U256::from(k)));
+                assert_eq!(p.graph.nodes[x as usize], Word(0));
+            }
+        }
+    }
 
     #[test]
     fn scaled_differences_can_use_shift_bounds() {

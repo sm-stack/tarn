@@ -394,6 +394,24 @@ pub(super) fn reduce_offsets(low: &Lowered, places: &Places, order: &[usize], re
         let LOp::WAdd(i, k) = low.ops[index as usize] else { continue };
         let LOp::Num(d) = low.ops[k as usize] else { continue };
         let Some(&prev) = scaled.get(&(region[id], i)).or_else(|| before.get(&i)) else { continue };
+        // SHL and ADD cost the same. Extending the scaled value's
+        // lifetime only pays when the unscaled increment goes away.
+        if low.outputs.contains(&index) || low.stop_at == Some(index)
+            || low.requires.iter().any(|(v, _, data)| *v == index || data.contains(&index))
+            || low.loops.iter().any(|lp| lp.init.contains(&index) || lp.count == Some(index)) {
+            continue;
+        }
+        // A direct counter with just a local range check still dies
+        // at that check. Neither displacement crosses a back edge.
+        let mut dead = true;
+        let checked = low.ops.iter().enumerate().all(|(j, op)| {
+            if j == id || !op.reads(false).iter().any(|&(v, _)| v == index) { return true; }
+            dead = false;
+            matches!(low.ops[i as usize], LOp::Turns) && matches!(op, LOp::Lt(x, _) if *x == index)
+        });
+        if !checked || dead && !matches!(ops[index as usize].as_slice(), [add] if add.tail == [0x01] && add.result == Some(index)) {
+            continue;
+        }
         // nextOff checks the displacement modulo 2^256. Keep
         // even a wrapped displacement if it fits an ordinary short
         // literal (no synthesized arithmetic or pool load).
@@ -409,21 +427,13 @@ pub(super) fn reduce_offsets(low: &Lowered, places: &Places, order: &[usize], re
         op.tail = push_bytes(bytes);
         op.tail.push(0x01);
         op.gas += if bytes.is_zero() { 2 } else { 3 };
-        // If the unscaled increment served only this address, it
-        // needn't run at all. Leave any load bundled with it alone.
-        if matches!(ops[index as usize].as_slice(), [add] if add.tail == [0x01] && add.result == Some(index))
-            && !low.outputs.contains(&index) && low.stop_at != Some(index)
-            && !low.requires.iter().any(|(v, _, data)| *v == index || data.contains(&index))
-            && !low.loops.iter().any(|lp| lp.init.contains(&index) || lp.count == Some(index))
-            && !low.ops.iter().enumerate().any(|(j, op)| j != id && op.reads(false).iter().any(|&(v, _)| v == index)) {
-            ops[index as usize].clear();
-        }
+        if dead { ops[index as usize].clear(); }
     }
 }
 
 /// Stage the common leading slices of the first hashes of sibling
-/// cases. Only literal and frame inputs dominate every branch. Other
-/// writes (including overlapping tails) are tracked by Builder::held.
+/// cases. Computed parts must precede the switch in its own region.
+/// Builder::held tracks other writes, including overlapping tails.
 fn switch_prefix(b: &mut Builder, switch: &Switch, order: &[usize], region: &[usize], ops: &mut Vec<Op>) {
     let mut rows = Vec::new();
     for side in switch.links.iter().map(|l| l.2).chain([switch.default]) {
@@ -440,7 +450,8 @@ fn switch_prefix(b: &mut Builder, switch: &Switch, order: &[usize], region: &[us
     for (i, &(from, len)) in cuts.iter().enumerate() {
         let word = words[i];
         if len == 0 { continue; }
-        if (from != 0 && (from,len) != (31,1)) || !matches!(b.low.ops[word as usize], LOp::Num(_) | LOp::Var(_))
+        if (from != 0 && (from,len) != (31,1)) || !(matches!(b.low.ops[word as usize], LOp::Num(_) | LOp::Var(_))
+            || region[word as usize] == here && order.iter().take_while(|&&id| id != switch.links[0].0).any(|&id| id == word as usize))
             || rows.iter().any(|row| row.words()[i] != word) { break; }
         let to = at[i];
         held.resize(held.len().max(to + 32), None);
@@ -529,14 +540,20 @@ pub(super) fn stores_early(cascade: bool, b: &Builder, mine: &[usize], stays: &d
         let Some(&(first, count)) = b.stores.get(&hash) else { continue };
         // A hash with memory of its own: only what may write there holds
         // a store back, and a loop laid out here does not.
-        let own = b.apart(hash);
+        let feed = b.feeds.iter().find(|(fed, _)| fed.hash == hash);
+        let own = feed.map(|(fed, base)| (*base, base + fed.size));
         let holds = |k: usize| match own {
             Some(span) => b.writes_in(mine[k], span),
             None => b.writes(mine[k]),
         };
-        // Only a dedicated stream in a call-free frame may span a branch.
-        let stream = cascade && own.is_some() && b.low.loops.is_empty();
-        let floor = (0..at).rev().find(|&k| (stays(mine[k]) && !stream) || holds(k)).map_or(0, |k| k + 1);
+        // Stream the inlined suffix after the final call. Keep the
+        // overlap order checked by fed_hashes, including the first
+        // store that repairs the tail of the last landed word.
+        let stream = cascade && own.is_some() && b.low.loops.iter().all(|lp| lp.count.is_none())
+            && b.low.ops.iter().enumerate().all(|(i, op)| !matches!(op, LOp::LoopOut(..)) || mine.contains(&i));
+        if !stream && feed.is_some_and(|(fed, _)| !fed.calls.is_empty()) { continue; }
+        let floor = (0..at).rev().find(|&k| (stays(mine[k]) && !stream) || holds(k)
+            || stream && matches!(b.low.ops[mine[k]], LOp::LoopOut(..))).map_or(0, |k| k + 1);
         let made = |v: u32| mine[..at].iter().position(|&id| id == v as usize).map_or(0, |k| k + 1);
         let (mut place, mut go, mut stay) = (floor, Vec::new(), Vec::new());
         for op in ops[hash].drain(first..first + count).collect::<Vec<Op>>() {

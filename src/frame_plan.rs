@@ -2,6 +2,7 @@
 //! For unsupported graphs the source planner retains the original
 //! frame-level expansion budget and reader proof.
 use adder::graph::{FNode, Parsed};
+use adder::simplify::Site;
 use std::collections::BTreeMap;
 
 /// Repeated arithmetic in local, unannotated definitions can make the
@@ -470,6 +471,32 @@ pub fn site_jumps(
     jumps
 }
 
+/// Grow a suffix on top of the best measured plan for other leaves.
+/// Linked size is authoritative. A failed probe narrows the interval
+/// without discarding the smaller candidates or the original export.
+pub struct Stream {
+    sites: Vec<Site>,
+    bytes: usize,
+    low: usize,
+    high: usize,
+    probe: usize,
+}
+
+impl Stream {
+    pub fn next(&mut self, seed: &[Site], room: usize, linked: bool) -> Option<Vec<Site>> {
+        if self.probe != 0 {
+            if linked { self.low = self.probe; } else { self.high = self.probe; }
+        }
+        if self.low + 1 >= self.high { return None; }
+        self.probe = if self.probe == 0 {
+            (room / self.bytes).clamp(1, self.high - 1)
+        } else {
+            (self.low + self.high) / 2
+        };
+        Some(seed.iter().chain(&self.sites[..self.probe]).copied().collect())
+    }
+}
+
 /// Rank sites by weighted hits per linked FN byte, including literal
 /// pushes. B records translate emission order to source ids.
 pub fn backend_plans(
@@ -481,7 +508,7 @@ pub fn backend_plans(
     calls: &BTreeMap<usize, u64>,
     entries: u64,
     site_hits: &BTreeMap<adder::simplify::Site, u64>,
-) -> Vec<Vec<adder::simplify::Site>> {
+) -> (Vec<Vec<Site>>, Option<Stream>) {
     let bodies: Vec<usize> = facts
         .lines()
         .filter_map(|s| s.strip_prefix("B ")?.parse().ok())
@@ -557,6 +584,26 @@ pub fn backend_plans(
         }
     }
     ranked.sort_unstable();
+    // Reserve the hottest multi-result hash stream for a separate
+    // refinement. Its clones compete together with independent leaves.
+    let hot: std::collections::BTreeSet<_> = ranked.iter().map(|r| r.2).collect();
+    let mut visited = std::collections::BTreeSet::new();
+    let stream = ranked.iter().find_map(|&(_, _, (u, _), _)| {
+        if !visited.insert(u) { return None; }
+        let (g, out) = if u == 0 { (&graph.graph, &graph.outputs) }
+            else { let b = &graph.bodies[u-1]; (&b.graph, &b.next) };
+        let sites: Vec<_> = adder::simplify::hash_suffix(g, out, &graph.bodies)
+            .into_iter().map(|i| (u, i))
+            .take_while(|s| hot.contains(s)).collect();
+        if sites.len() < 2 { return None; }
+        let body = g.loops[sites[0].1].body as usize;
+        Some(Stream {
+            high: sites.len() + 1, sites, bytes: bytes[&body], low: 0, probe: 0,
+        })
+    });
+    if let Some(s) = &stream {
+        ranked.retain(|r| !s.sites.contains(&r.2));
+    }
     let mut plans = Vec::new();
     // Also try each leaf independently. Sharing across clones can change
     // the ranking, and the last clone may eliminate a whole linked frame.
@@ -585,13 +632,13 @@ pub fn backend_plans(
             }
         }
     }
-    plans
+    (plans, stream)
 }
 
 #[test]
 fn backend_budget_uses_linked_sizes_and_caller_counts() {
     let p = adder::graph::parse("B\nWV 0\nU 1\nwadd 0 1\nN 2\nB\nWV 0\nwcall 0 0 0\nN 1\nW 4\nW 36\nwcall 0 0 0\nwcall 0 0 1\nwcall 1 0 0\nO 2 3 4\n");
-    let plans = backend_plans(
+    let (plans, _) = backend_plans(
         &p,
         "FN 0 30\nFN 1 60\n",
         "B 1\nB 0\n",
@@ -613,7 +660,7 @@ fn backend_budget_uses_linked_sizes_and_caller_counts() {
         BTreeMap::from([(11, (0, 0)), (21, (0, 1)), (67, (2, 0))])
     );
     let hits = BTreeMap::from([((0, 0), 0), ((0, 1), 8), ((2, 0), 3)]);
-    let plans = backend_plans(
+    let (plans, _) = backend_plans(
         &p,
         "FN 0 60\n",
         "B 0\n",
@@ -629,7 +676,7 @@ fn backend_budget_uses_linked_sizes_and_caller_counts() {
         .graph
         .nodes
         .resize(MAX_FRONTEND_EXTRA_NODES + 1, FNode::WVar(0));
-    let plans = backend_plans(
+    let (plans, _) = backend_plans(
         &big,
         "FN 0 60\n",
         "B 0\n",
@@ -640,4 +687,18 @@ fn backend_budget_uses_linked_sizes_and_caller_counts() {
         &BTreeMap::new(),
     );
     assert_eq!(plans, vec![vec![(0, 0)]]);
+}
+
+#[test]
+fn refine_complete_hash_producers_from_the_end() {
+    let p = adder::graph::parse("B\nWV 0\nWV 1\nN 0 1\nW 0\nW 32\nwcall 0 0 0 1\nwcall 0 1 0 1\nwcall 0 0 1 0\nwcall 0 1 1 0\nhash 2:0:20 3:0:20 4:0:20 5:0:20\nO 6\n");
+    let (plans, stream) = backend_plans(
+        &p, "FN 0 60\n", "B 0\n", 100, 145, &BTreeMap::new(), 1, &BTreeMap::new(),
+    );
+    assert!(plans.is_empty());
+    let mut stream = stream.unwrap();
+    let seed = [(2, 0)];
+    assert_eq!(stream.next(&seed, 45, false), Some(vec![(2, 0), (0, 1)]));
+    assert_eq!(stream.next(&seed, 45, true), Some(vec![(2, 0), (0, 1), (0, 0)]));
+    assert_eq!(stream.next(&seed, 45, false), None);
 }

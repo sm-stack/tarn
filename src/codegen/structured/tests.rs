@@ -1885,8 +1885,39 @@ fn immediate_loop_reuses_scaled_counter_for_the_next_read() {
 }
 
 #[test]
+fn scalar_use_keeps_the_shift_for_the_next_read() {
+    let text = "B\nWV 0\nWV 1\nAV 0\naget 2 1\nU 1\nwadd 1 4\naget 2 5\nwadd 3 6\nwadd 5 7\nAN 2\nN 8\nU 8\nU 0\nanew 0 1\nU 3\nU 2\nW 4\naset 2 4 5\nXL 0 3 w 0 1 | 6\nO 7\n";
+    let (low, words) = lowered_with_stops(text, true);
+    let opts = Options { immediate_offsets: true, beam: 2, max_moves: 3, again: 0, ..Options::default() };
+    let built = emit_structured(&low, &words.places, &opts, 0).unwrap();
+    assert_eq!(count_of(&built.code, 0x1b), 2);
+}
+
+#[test]
 fn scalar_products_do_not_take_array_offset_tags() {
     let mut p = crate::graph::parse("U 4\nU 0\nanew 0 1\nW 4\nU 20\nwmul 3 4\naget 2 3\nO 5 6\n");
     crate::simplify::rewrite(&mut p);
     assert!(matches!(p.graph.nodes[p.outputs[0] as usize], crate::graph::FNode::WMul(..)));
+}
+
+#[test]
+fn streamed_branches_repair_the_last_call_word() {
+    let text = "B\nWV 0\nWV 1\nN 0 1\nW 0\nW 32\nW 64\nwcall 0 0 0 1\nwcall 0 1 0 1\nT 2 0 1\nT 2 1 0\nhash 3:0:20 4:0:20 5:0:20 6:0:20\nO 7\n";
+    let (low, words) = lowered_with_stops(text, true);
+    let feeds = fed_hashes(&low, &|_| Some(vec![20, 20])).unwrap();
+    assert_eq!(feeds[0].late.len(), 2);
+    for cascade in [false, true] {
+        let opts = Options { land: true, cascade, ..Options::default() };
+        let built = emit_structured(&low, &words.places, &opts, 0).unwrap();
+        for flag in [0u8, 1] {
+            let data = [[11; 32], [22; 32], [flag; 32]].concat();
+            let suffix = if flag == 0 { [22, 11] } else { [11, 22] };
+            let bytes = [11, 22, suffix[0], suffix[1]].map(|b| [b; 20]).concat();
+            let result = evmrun::World::new(&built.linked()).call(&data);
+            assert_eq!(result.error, None);
+            assert_eq!(result.output, evmrun::keccak(&bytes));
+        }
+    }
+    let (conditional, _) = lowered_with_stops(&text.replace("O 7", "T 2 7 0\nO 8"), true);
+    assert!(fed_hashes(&conditional, &|_| Some(vec![20, 20])).is_none());
 }

@@ -933,7 +933,8 @@ private def siteText (pre : String) (u : Nat) (t : Simplify.Cert) (e : LoopEdit)
   let some (.loop j c ws ar o) := Simplify.renamed t i | throw "expected loop site"
   let key := s!"{pre}ex{u}_{i}"
   let ir := s!"{pre}exNew{u}.nodes"
-  let args := s!"(t := {pre}exCert{u}) (i := {i}) (j := {j}) (c := {c}) (ws := {loopNums ws}) (ar := {loopNums ar}) (a := {pre}exOld{j+1})"
+  let arrays := if e.mode == 7 then "" else s!" (ar := {loopNums ar})"
+  let args := s!"(t := {pre}exCert{u}) (i := {i}) (j := {j}) (c := {c}) (ws := {loopNums ws}){arrays} (a := {pre}exOld{j+1})"
   let byK := "(by decide +kernel)"
   let binders := "(L : Loops) (env : Env)"
   let state (v : List Nat × List Nat) (sym : Bool) :=
@@ -961,6 +962,31 @@ private def siteText (pre : String) (u : Nat) (t : Simplify.Cert) (e : LoopEdit)
     return (defs, s!"(h.full {args} (o := {out}) (r := {e.count}) hd {byK} {byK} a{i} {byK} {byK} {byK} (fun env => {(last false).replace " cd L " " cd _L "}) ({key}steps m cd _L) ({key}out m cd _L))")
   let some (.loop _ d vs ..) := Simplify.get t.dst (t.atN i) | throw "missing target loop"
   let args := args ++ s!" (b := {pre}exNew{j+1})"
+  if e.mode == 7 then
+    unless ar.isEmpty && ws.length ≥ 3 do throw "expected scalar stride state"
+    let seed := s!"{key}State"
+    let mid := (List.range (ws.length - 3)).map fun d => s!"nth xs {d+2}"
+    defs := defs ++ s!"noncomputable def {seed} (xs : List Nat) (h p z : Nat) : St := ⟨{list (["h","p"] ++ mid ++ ["z"])},[]⟩\n\n"
+    for (tag,v) in [("base",ws),("start",vs)] do
+      defs := defs ++ openEquation (key ++ tag) binders fun sym =>
+        let xs := s!"{state (ws,[]) sym}.words"
+        let z := s!"nth {state ([c],[]) sym}.words 0"
+        let p := s!"nth {xs} 1"
+        let add := if sym then "f.op" else "Op.eval"
+        let ptr := if tag == "base" then p else s!"{add} .add [{p},0]"
+        s!"{state (v,[]) sym} = {seed} {xs} (nth {xs} 0) ({ptr}) ({z})"
+    for tag in ["old","new"] do
+      defs := defs ++ openEquation (key ++ tag) "(A B : Loops) (xs : List Nat) (h p z r : Nat)" fun sym =>
+        let op := if sym then "f.op" else "Op.eval"
+        let ptr := s!"{op} .add [p,{op} .mul [{e.count},{op} .sub [z,r]]]"
+        let old := s!"({seed} xs h p z)"
+        let f := if sym then "Simplify.Fast.next f" else "Simplify.advance"
+        let y := s!"nth ({f} m cd A {pre}exOld{j+1} r {old}).words 0"
+        let (frame,input,next) := if tag == "old" then (s!"A {pre}exOld{j+1}",old,"p")
+          else (s!"B {pre}exNew{j+1}",s!"({seed} xs h ({ptr}) z)",s!"({op} .add [{ptr},{e.count}])")
+        s!"{step sym} m cd {frame} r {input} = .go ({seed} xs ({y}) {next} z)"
+    -- GenArr locally marks den irreducible. Expose its singleton state projection.
+    return (defs,s!"(Simplify.stride {args} (vs := {loopNums vs}) (k := {e.count}) hd {byK} {byK} a{i} {byK} {byK} {seed} (fun _ _ _ _ => rfl) (fun l e => by unfold den; exact ⟨{key}base m cd l e, {key}start m cd l e⟩) (fun a b xs h p z r => ⟨{key}old m cd a b xs h p z r, {key}new m cd a b xs h p z r⟩))")
   if e.mode == 3 then
     let .arr p := o | throw "expected array result"
     for (tag,l,b,words) in [("a","A","Old",ws),("b","B","New",vs)] do
@@ -1188,6 +1214,14 @@ private def readMap (k : Kernel.Compiled) (term : String) (parse : String → Op
 
 def readRewrite (k : Kernel.Compiled) (term : String) (parse : String → Option Node)
     (print : Node → String) (text : String) : Except String (Option Rewritten) := do
+  -- Compact repeated source expressions before comparing the open turns.
+  if let [before,after] := text.splitOn "\nSTRIDE\n" then
+    let some rw ← readMap k term parse print before | throw "missing scalar map"
+    let (expanded,defs,rest) ← expandText "" rw.kernel "mappedKernel" parse print after
+    unless rest.isEmpty do throw "extra stride records"
+    let rename (s : String) := (s.replace "intermediate" "mappedKernel").replace "theorem rewritten " "theorem mapped "
+    let link := s!"noncomputable def intermediate := expanded\n\ntheorem rewritten (cd : Call) : intermediate.outcome cd = {term}.outcome cd ∧ intermediate.denote cd = {term}.denote cd :=\n  ⟨(expansion cd).1.trans (mapped cd).1, (expansion cd).2.trans (mapped cd).2⟩\n\n"
+    return some ⟨expanded,rename rw.defs ++ defs ++ link,rename rw.mutants⟩
   if !text.startsWith "EDIT " then return ← readMap k term parse print text
   -- Each pass is checked against its immediate input. Distinct declaration
   -- names let the module splitter place boundaries within either proof.

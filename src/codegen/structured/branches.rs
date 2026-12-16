@@ -593,6 +593,13 @@ impl<'a> Emitter<'a> {
         let (table_at, mut base_at) = (found + 1, self.code.len() - 3);
         if opt.cascade {
             let LOp::Ite(_, value, _) = self.low.ops[switch.links[0].0] else { unreachable!() };
+            // A cloned chain can start with a hash even in its shortest
+            // case. Put the common input on top before dispatch so that
+            // every arm ends in the very same sequence of instructions.
+            let value = match self.low.ops[value as usize] {
+                LOp::HashOf(parts) => parts.words().last().copied().unwrap_or(value),
+                _ => value,
+            };
             let len = at.stack.len();
             if let Some(k) = at.stack.iter().position(|&v| v == value) {
                 if k + 1 < len && len - k <= 16 {

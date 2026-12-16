@@ -288,7 +288,7 @@ pub(super) fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: 
         return Err("no chain of tests of one node of few values".into());
     }
     let empty = HashMap::new();
-    build_ops(if opt.cascade && opt.array_base == 0 && low.loops.is_empty() { &switches } else { &empty }, &mut b, low, &order, &region, &arms, 0, &mut ops)?;
+    build_ops(if opt.cascade && opt.array_base == 0 && low.loops.iter().all(|lp| lp.count.is_none()) { &switches } else { &empty }, &mut b, low, &order, &region, &arms, 0, &mut ops)?;
     for load in local_loads {
         let id = load.result.expect("input load") as usize;
         ops[id].push(load);

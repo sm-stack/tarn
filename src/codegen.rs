@@ -489,8 +489,10 @@ pub(crate) fn fed_hashes(low: &Lowered, into: &dyn Fn(u32) -> Option<Vec<u8>>) -
             None => feds.push(Fed { hash, calls: vec![(l as u32, part)], first: made, stores: vec![], late: vec![], start: 0, at: vec![], size: 0 }),
         }
     }
-    // A branch may run a call or not: the bytes are then not known to lie there.
-    if !feds.is_empty() && low.ops.iter().any(|op| matches!(op, LOp::Ite(..))) {
+    // A direct output hash forces every call feeding it, even when
+    // other parts are computed by branches inlined into the caller.
+    if feds.iter().any(|fed| !low.outputs.contains(&(fed.hash as u32)))
+        && low.ops.iter().any(|op| matches!(op, LOp::Ite(..))) {
         return None;
     }
     for fed in &mut feds {
@@ -508,11 +510,14 @@ pub(crate) fn fed_hashes(low: &Lowered, into: &dyn Fn(u32) -> Option<Vec<u8>>) -
             (from, len) => (at[i] - from as usize, at[i] - from as usize + 32, at[i], at[i] + len as usize),
         };
         let meet = |a: (usize, usize), b: (usize, usize)| a.0 < b.1 && b.0 < a.1;
-        // What a call does not write is stored before the first call, and
-        // has to be there by then; but a part that a result's store runs
-        // over is stored after the last call.
+        // Calls can overwrite the next part with the tail of a word.
+        // Repair those bytes after the last call and defer any branch
+        // results that are not available before the first call.
         let written = |i: usize| (0..cuts.len()).filter(|&r| by_call(r)).any(|r| meet((at[r], at[r] + 32), (span(i).2, span(i).3)));
-        let (late, own): (Vec<usize>, Vec<usize>) = (0..cuts.len()).filter(|&i| cuts[i].1 > 0 && !by_call(i)).partition(|&i| written(i));
+        let (late, own): (Vec<usize>, Vec<usize>) = (0..cuts.len())
+            .filter(|&i| cuts[i].1 > 0 && !by_call(i))
+            .partition(|&i| written(i) || words[i] as usize >= fed.first
+                && matches!(low.ops[words[i] as usize], LOp::Ite(..)));
         let leaf = |w: u32| matches!(low.ops[w as usize], LOp::Const(_) | LOp::Num(_) | LOp::Input(_) | LOp::Word(_));
         if own.iter().any(|&i| !leaf(words[i]) && words[i] as usize >= fed.first) {
             return None;
@@ -679,9 +684,8 @@ struct Builder<'a> {
     /// For a hash of parts or of whole words, which stores what it takes
     /// at its own node: where among that node's operations the stores
     /// begin, and how many they are. `structured` runs each as soon as
-    /// what it reads is made (`stores_early`). Not a hash that calls write
-    /// into, nor one of two words a bit puts in order (`HashAt`), whose
-    /// stores have their place already (`ahead`).
+    /// what it reads is made (`stores_early`). For a hash fed by calls
+    /// only the late stores may move, after the final call.
     pub(crate) stores: HashMap<usize, (usize, usize)>,
     runs: Option<u64>,
     /// See `Options::array_base`.
@@ -905,13 +909,11 @@ impl<'a> Builder<'a> {
         // Calls wrote into it, and the rest was stored before them, or is
         // now where a result's store ran over it.
         if let Some(k) = self.feeds.iter().position(|(fed, _)| fed.hash == id) {
-            // One no call writes into stores every part itself (`apart_hashes`).
-            if self.feeds[k].0.calls.is_empty() {
-                let first = ops.len();
-                self.feed_stores(k, false, ops)?;
+            let landed = !self.feeds[k].0.calls.is_empty();
+            let first = ops.len();
+            self.feed_stores(k, landed, ops)?;
+            if !landed || self.feeds[k].0.late.len() > 1 {
                 self.stores.insert(id, (first, ops.len() - first));
-            } else {
-                self.feed_stores(k, true, ops)?;
             }
             let base = self.feeds[k].1;
             let mut tail = push_bytes(U256::from(total));
@@ -1517,14 +1519,8 @@ impl<'a> Builder<'a> {
             || self.feeds.iter().any(|(fed, _)| fed.first == id)
     }
 
-    /// Whether node `id` is a hash given memory of its own that no call
-    /// writes into (`apart_hashes`), and whether node `at` may write
-    /// there: a call of a function that may, or of one not known. A loop
-    /// laid out here and another hash write elsewhere.
-    pub(crate) fn apart(&self, id: usize) -> Option<(usize, usize)> {
-        self.feeds.iter().find(|(fed, _)| fed.hash == id && fed.calls.is_empty()).map(|(fed, base)| (*base, base + fed.size))
-    }
-
+    /// A call may clobber the requested range. Locally laid out loops
+    /// and other hashes use separate memory.
     pub(crate) fn writes_in(&self, at: usize, (from, to): (usize, usize)) -> bool {
         if !self.low.ops[at].traits().writes.intersects(MemDomain::HASH_SCRATCH) {
             return false;

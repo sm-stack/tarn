@@ -3439,7 +3439,7 @@ fn test_decodes_expected_and_unexpected_reverts() {
     assert_eq!(before, fs::read(runtime).unwrap());
     for log in [pass, fail] {
         assert!(
-            log.lines().any(|line| line.contains("invalid header") && line.contains("(1576 gas)")),
+            log.lines().any(|line| line.contains("invalid header") && line.contains("(1571 gas)")),
             "{log}"
         );
         for part in [

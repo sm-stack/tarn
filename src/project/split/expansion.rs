@@ -59,8 +59,8 @@ impl Graph {
             // Never duplicate array state, early exits or nested calls.
             if from == 0
                 || f.inputs > 5
-                || f.outputs != 1
-                || b.graph.nodes.len() > 64
+                || !(1..=4).contains(&f.outputs)
+                || b.graph.nodes.len() > 96
                 || b.graph.has_arrays()
                 || !b.anext.is_empty()
                 || !b.ran.is_empty()

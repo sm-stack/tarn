@@ -191,7 +191,7 @@ pub(crate) fn reuse_prefixes(g: &mut FGraph, roots: &[u32], map: &mut [u32]) {
 /// lower the 32-byte stride here, after preserving copy recognition in
 /// loop bodies. Never change a raw product introduced by lazy_arg: its
 /// consumer's certificate depends on seeing that exact multiplication.
-fn reduce_products(g: &mut FGraph, map: &mut [u32]) {
+pub(crate) fn reduce_products(g: &mut FGraph, map: &mut [u32]) {
     use FNode::*;
     let power = |node| match node {
         WMul(a, b) => [(a, b), (b, a)].into_iter().find_map(|(p, x)| match g.nodes[p as usize] {

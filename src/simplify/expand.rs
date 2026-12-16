@@ -154,6 +154,54 @@ fn motion(g: &mut FGraph, b: &Body, s: &mut LoopSpec) -> Option<Body> {
     })
 }
 
+/// Trade an invariant base for a pointer without growing the live state.
+/// The accumulator is the only projection. Other words, including the
+/// original trip count in the final slot, must pass through unchanged.
+fn stride(g: &mut FGraph, b: &Body, s: &mut LoopSpec) -> Option<(Body, u32)> {
+    let len = b.next.len();
+    if !(3..=8).contains(&len) || !s.ainit.is_empty() || s.count != s.init.last().copied()
+        || b.graph.nodes.len() > 128
+        || b.next.iter().enumerate().skip(1).any(|(j, &v)| b.graph.nodes[v as usize] != WVar(j as u32))
+    {
+        return None;
+    }
+    let nodes = &b.graph.nodes;
+    let (addr, base, scale, k) = nodes.iter().enumerate().find_map(|(i, &node)| {
+        let WAdd(base, prod) = node else { return None };
+        let WMul(scale, index) = nodes[prod as usize] else { return None };
+        let WSub(n, r) = nodes[index as usize] else { return None };
+        let k = u32::try_from(literal(&b.graph, scale)?).ok()?;
+        (k > 1 && !k.is_power_of_two() && nodes[base as usize] == WVar(1)
+            && nodes[n as usize] == WVar(len as u32 - 1) && nodes[r as usize] == WVar(len as u32))
+            .then_some((i, base, scale, k))
+    })?;
+    if nodes[b.next[0] as usize] == WVar(1)
+        || nodes.iter().enumerate().any(|(i, op)| i != addr
+            && op.reads().iter().any(|&v| nodes[v as usize] == WVar(1)))
+    {
+        return None;
+    }
+    let mut body = b.clone();
+    let mut inner = FGraph::over(g.modulus);
+    let mut to = Vec::new();
+    for (i, &op) in nodes.iter().enumerate() {
+        let v = if i == addr { to[base as usize] } else { copy(&mut inner, &b.graph, op, &to) };
+        to.push(v);
+    }
+    body.next = map(&b.next, &to);
+    body.next[1] = inner.node(WAdd(body.next[1], to[scale as usize]));
+    body.graph = inner;
+    // Word addition in the original expression normalizes the first
+    // address too, even when the input is an unbounded natural.
+    let zero = g.node(Num(U256::ZERO));
+    s.init[1] = g.node(WAdd(s.init[1], zero));
+    Some((body, k))
+}
+
+pub(super) fn strides(p: &mut Parsed) -> Option<String> {
+    pass(p, 7, &[], 0, &mut 512, false)
+}
+
 /// 1 expands small sites, 2 and 4 group hot turns, 3 moves invariants.
 /// Bound the certificate as well as estimated code growth. The project
 /// planner separately checks the actual linked length.
@@ -230,13 +278,13 @@ fn pass(p: &mut Parsed, mode: u32, hot: &[usize], budget: usize, left: &mut usiz
             let b = &p.bodies[id];
             if sites[l].is_none() {
                 let mut s = spec(old, &to);
-                let n = old
+                let mut n = old
                     .count
                     .and_then(|x| literal(src, x))
                     .and_then(|n| u32::try_from(n).ok())
                     .unwrap_or(0);
                 let leaf = b.graph.loops.is_empty();
-                let valid = n >= 2
+                let valid = (mode == 7 || n >= 2)
                     && !edited[id + 1]
                     && !b.ends()
                     && b.next.len() == s.init.len()
@@ -251,7 +299,17 @@ fn pass(p: &mut Parsed, mode: u32, hot: &[usize], budget: usize, left: &mut usiz
                 let growth = weights[id]
                     .saturating_mul(n.saturating_sub(1) as usize)
                     .saturating_mul(6);
-                if valid
+                if valid && mode == 7 && leaf && refs[id] == 1 && old.count.is_some()
+                    && b.graph.nodes.len() <= *left
+                    && !src.nodes.iter().any(|op| matches!(*op, WLoop(j, k) if j as usize == l && k != 0))
+                {
+                    if let Some((body, k)) = stride(&mut g, b, &mut s) {
+                        *left -= b.graph.nodes.len();
+                        n = k;
+                        busy[id + 1] = true;
+                        changed.push((id, body));
+                    }
+                } else if valid
                     && mode == 1
                     && (!selected || leaf && hot.contains(&id))
                     && n <= 8
@@ -269,7 +327,7 @@ fn pass(p: &mut Parsed, mode: u32, hot: &[usize], budget: usize, left: &mut usiz
                     }
                     s.count = None;
                     busy[id + 1] = true;
-                } else if valid && leaf && refs[id] == 1 && mode != 1 && hot.contains(&id) {
+                } else if valid && leaf && refs[id] == 1 && matches!(mode, 2..=4) && hot.contains(&id) {
                     // Charge the entire invariant slice and four extra parameters
                     // even if hash-consing merges some of them in the caller.
                     let cost = if mode == 3 {
@@ -382,6 +440,25 @@ mod tests {
     use crate::graph::parse;
 
     const WORD: &str = "B\nWV 0\nWV 1\nwadd 0 1\nN 2\nU 8\nU 0\nWL 0 0 0 1\nO 2\nQ 0\n";
+
+    #[test]
+    fn stride_requires_a_private_base_and_matching_countdown() {
+        let text = "B\nWV 0\nWV 1\nWV 2\nWV 3\nwsub 2 3\nU 64\nwmul 5 4\nwadd 1 6\nwadd 0 7\nN 8 1 2\nW 0\nW 32\nW 64\nWL 0 2 0 0 1 2\nO 3\n";
+        let mut p = parse(text);
+        assert!(products(&mut p, true).contains("STRIDE\nEDIT 0 "));
+        let b = &p.bodies[0];
+        assert_eq!(b.next.len(), 3);
+        let WAdd(x, y) = b.graph.nodes[b.next[1] as usize] else { panic!("expected pointer increment") };
+        assert_eq!(b.graph.nodes[x as usize], WVar(1));
+        assert_eq!(literal(&b.graph, y), Some(U256::from(100)));
+        for invalid in [
+            text.replace("wadd 0 7", "wadd 1 7"),
+            text.replace("WL 0 2", "WL 0 1"),
+            text.replace("O 3", "WL 0 2 1 0 1 2\nO 3 4"),
+        ] {
+            assert!(strides(&mut parse(&invalid)).is_none());
+        }
+    }
 
     #[test]
     fn peeling_composes_with_tables_requirements_and_an_unrelated_loop() {

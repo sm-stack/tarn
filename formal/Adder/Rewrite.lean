@@ -1296,6 +1296,73 @@ theorem hoist {p : Nat} (hd : CtxOk ir t.dst)
   simp only [result, evalNode, failureAt, outOf, turnedBelow_at μ cd ha n lt, turnedBelow_at μ cd hb n lt]
   exact Prod.ext (Prod.ext rfl (congrArg (fun xs => anth xs p) eq.1)) eq.2
 
+/-- The countdown runs from n to one. The pointer is a word even if
+    the base and count are arbitrary natural numbers. -/
+def address (base k n r : Nat) :=
+  Op.eval .add [base, Op.eval .mul [k, Op.eval .sub [n,r]]]
+
+theorem address_eq (base k n r : Nat) (h : r ≤ n) :
+    address base k n r = (base + k * (n-r)) % W := by
+  simp only [address, Op.eval, show n+W-r = n-r+W by omega, Nat.add_mod_right,
+    Nat.mul_mod_mod, Nat.add_mod_mod]
+
+/-- Replace an invariant base slot by a pointer. Only the accumulator
+    escapes. The generated equations check both complete open turns. -/
+theorem stride (hd : CtxOk ir t.dst)
+    (hx : renamed t i = some (.loop j c ws [] (.word 0)))
+    (hy : get t.dst (t.atN i) = some (.loop j c vs [] (.word 0)))
+    (ha : bodyAt bs j = some a) (hb : bodyAt ds j = some b) (lt : j < n)
+    (s : List Nat → Nat → Nat → Nat → St)
+    (head : ∀ xs h p z, nth (s xs h p z).words 0 = h)
+    (init : ∀ L env, let xs := (stateAt μ cd L env ir ws []).words
+      let z := den μ cd L env ir c
+      stateAt μ cd L env ir ws [] = s xs (nth xs 0) (nth xs 1) z ∧
+      stateAt μ cd L env ir vs [] = s xs (nth xs 0) (Op.eval .add [nth xs 1,0]) z)
+    (step : ∀ A B xs h p z r,
+      let old := s xs h p z
+      let ptr := address p k z r
+      let y := nth (advance μ cd A a r old).words 0
+      turn μ cd A a r old = .go (s xs y p z) ∧
+      turn μ cd B b r (s xs h ptr z) = .go (s xs y (Op.eval .add [ptr,k]) z)) :
+    Span μ cd (loopsBelow μ cd bs n) (loopsBelow μ cd ds n) ir t i (i+1) := by
+  apply site hx
+  intro env
+  let D := loopsBelow μ cd ds n
+  let A := loopsBelow μ cd bs j
+  let B := loopsBelow μ cd ds j
+  let xs := (stateAt μ cd D env ir ws []).words
+  let p := nth xs 1
+  let z := den μ cd D env ir c
+  have go (r : Nat) (le : r ≤ z) (h : Nat) :
+      let old := turns μ cd A a r (s xs h p z)
+      let new := turns μ cd B b r (s xs h (address p k z r) z)
+      nth new.words 0 = nth old.words 0 ∧ new.failure = old.failure := by
+    induction r generalizing h with
+    | zero => simp only [turns, Ended.words, Ended.failure, head, and_self]
+    | succ r ih =>
+      have inc : Op.eval .add [address p k z (r+1),k] = address p k z r := by
+        rw [address_eq _ _ _ _ le, address_eq _ _ _ _ (by omega)]
+        simp only [Op.eval, Nat.mod_add_mod]
+        rw [show z-r = z-(r+1)+1 by omega, Nat.mul_succ, Nat.add_assoc]
+      dsimp only
+      have eq := step A B xs h p z (r+1)
+      dsimp only at eq
+      rw [turns_go _ _ _ _ _ _ _ eq.2, turns_go _ _ _ _ _ _ _ eq.1, inc]
+      exact ih (by omega) _
+  have start : address p k z z = Op.eval .add [p,0] := by
+    simp only [address_eq _ _ _ _ (Nat.le_refl z), Nat.sub_self, Nat.mul_zero, Op.eval]
+  have eq := go z (Nat.le_refl _) (nth xs 0)
+  dsimp only at eq
+  rw [start] at eq
+  rw [expose hd hy]
+  simp only [result, evalNode, failureAt, outOf, turnedBelow_at μ cd ha n lt, turnedBelow_at μ cd hb n lt]
+  have e := init D env
+  dsimp only [stateAt, D] at e
+  refine (congrArg (fun st => (outOf μ (turns μ cd B b z st) (.word 0), (turns μ cd B b z st).failure)) e.2).trans <|
+    Eq.trans ?_
+      (congrArg (fun st => (outOf μ (turns μ cd A a z st) (.word 0), (turns μ cd A a z st).failure)) e.1.symm)
+  exact Prod.ext (Prod.ext eq.1 rfl) eq.2
+
 /- Abstract the expensive operations while comparing two open turns.
     In particular, conversion need never evaluate a shift, a large modulus
     or a store into a symbolic array. Specialize only after conversion. -/

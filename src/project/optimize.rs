@@ -134,6 +134,9 @@ impl<'a> LayoutInputs<'a> {
         let mut rewrite = Arc::default();
         if !self.eligible || !copies.simplify {
             copies.algebra = Default::default();
+        } else if copies.products > 0 {
+            rewrite = vec![adder::simplify::products(&mut self.graph.clone(), copies.products == 2)].into();
+            copies.products = 0;
         } else if copies.expand == 0 {
             // As in lean(), include every possible alternative and retry.
             // Expanded trials retain the full edit, budget and algebra.
@@ -229,7 +232,7 @@ fn backend_trials(
     sample: &profile::Sample,
     workload: &[Case],
     trace: bool,
-) -> Result<Vec<Vec<adder::simplify::Site>>> {
+) -> Result<(Vec<Vec<adder::simplify::Site>>, Option<crate::frame_plan::Stream>)> {
     let plan = fs::read_to_string(c.path.with_extension("plan"))?;
     let facts = fs::read_to_string(c.path.with_extension("facts"))?;
     let reloc = c.path.with_extension("reloc");
@@ -269,7 +272,7 @@ fn backend_trials(
         &plan,
         &facts,
         size,
-        INLINE_LIMIT.saturating_sub(c.code.len() - size),
+        CODE_LIMIT.saturating_sub(c.code.len() - size),
         &sample.calls,
         workload
             .iter()
@@ -546,6 +549,8 @@ fn split_layouts(graph: &adder::graph::Parsed, p: &split::Partition, runs: u64) 
     };
     let hot = &p.hot;
     add("--simplify 0", hot);
+    add("--products 1", hot);
+    add("--products 2", hot);
     add("--lanes 1", hot);
     add("--lanes 1 --deep-hot 1", hot);
     // Hot scheduling can remove a cursor needed by a remote call.
@@ -1001,7 +1006,13 @@ import Adder.GenBundle
             let orders = scalar_frames && graph.bodies.len() >= 2;
             let mut normal = None;
             let mut packed = None;
+            // Compete the scalar map and the pointer edit independently.
+            // Bounded split builds run these on their relocatable objects.
+            let products = measured && !self.bounded_layout && inputs.eligible
+                && loops.iter().any(|lp| graph.bodies[lp.body as usize].graph.nodes.iter()
+                    .any(|op| matches!(op, adder::graph::FNode::WMul(..))));
             let mut trials = searches(self.bounded_layout)
+                .chain(["--hot 1 --products 1", "--hot 1 --products 2"].into_iter().filter(|_| products))
                 .chain([PACKED, FACTORED].into_iter().filter(|_| factor))
                 .chain(["--hot 1 --cascade 1 --frame-order 1",
                         "--hot 1 --cascade 1 --frame-order 2",
@@ -1316,12 +1327,15 @@ import Adder.GenBundle
             let backend = eligible && sample.is_some();
             if eligible {
                 let mut plans = vec![vec![]];
+                let mut stream = None;
                 if auto_inline {
                     if let (Some(c), Some(profile)) =
                         (cascade.as_ref().or(best.as_ref()), sample.as_ref())
                     {
                         if c.path.with_extension("plan").exists() {
-                            plans.extend(backend_trials(c, &graph, profile, &workload, trace)?);
+                            let (ordinary, suffix) = backend_trials(c, &graph, profile, &workload, trace)?;
+                            plans.extend(ordinary);
+                            stream = suffix;
                         }
                     }
                 }
@@ -1335,8 +1349,23 @@ import Adder.GenBundle
                     .map(|c| c.price)
                     .min()
                     .unwrap_or(u128::MAX);
-                for (i, sites) in plans.iter().enumerate() {
-                    if declined
+                let mut seed = vec![];
+                let mut i = 0;
+                let mut linked = false;
+                loop {
+                    let refining = i >= plans.len();
+                    let suffix;
+                    let sites = if refining {
+                        let size = cascade.as_ref().or(best.as_ref()).map_or(0, |c| c.code.len());
+                        let Some(next) = stream.as_mut().and_then(|s| s.next(&seed, CODE_LIMIT.saturating_sub(size), linked)) else { break };
+                        suffix = next;
+                        &suffix
+                    } else {
+                        &plans[i]
+                    };
+                    i += 1;
+                    linked = false;
+                    if !refining && declined
                         .iter()
                         .any(|prefix: &Vec<_>| sites.starts_with(prefix))
                     {
@@ -1393,11 +1422,12 @@ import Adder.GenBundle
                         continue;
                     }
                     let mut candidate = Candidate::read(path, runs, &plan)?;
-                    if !(1..=INLINE_LIMIT).contains(&candidate.code.len())
+                    if !(1..=CODE_LIMIT).contains(&candidate.code.len())
                         || self.build.exceeds(&candidate.path, &candidate.code)?
                     {
                         continue;
                     }
+                    linked = true;
                     candidate.check_unpriced(&checks)?;
                     if measured {
                         if let Err(e) = candidate.measure_once(&workload, &mut prices) {
@@ -1434,6 +1464,9 @@ import Adder.GenBundle
                         );
                     }
                     fs::write(file, proof + &post)?;
+                    if !refining && cascade.as_ref().is_none_or(|prev| candidate.rank() < prev.rank()) {
+                        seed = sites.clone();
+                    }
                     consider(&mut cascade, candidate);
                 }
             }
