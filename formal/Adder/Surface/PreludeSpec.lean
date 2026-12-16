@@ -136,6 +136,24 @@ def checkedWord (x bound : Nat) : May Nat := do
   if wlt x bound = 0 then throw []
   return x
 
+-- Bias the signed interval across zero into [0, 2^bits) modulo W.
+-- Keep the constant on the left. Nat.add recurses on its right argument,
+-- so reduction on a symbolic word stops before unfolding a huge literal.
+def signedFits (w bits : Nat) : Nat :=
+  wlt (wadd (1 <<< (bits - 1)) w) (1 <<< bits)
+
+def checkedSigned (w bits : Nat) : May Nat := do
+  if bits = 256 then return w
+  if signedFits w bits = 0 then throw []
+  return w
+
+def checkedSignedElements (cd : Call) (start n bits : Nat) : May Nat := do
+  let mut valid := 1
+  for i in [0:n] do
+    valid := wand valid (signedFits (cd (wadd start (wmul i 32))) bits)
+  if valid = 0 then throw []
+  return n
+
 def checkedAddress (x : Nat) : May Nat := checkedWord x (1 <<< 160)
 
 -- Check the entire tail before exposing the immutable array, even when
@@ -223,7 +241,7 @@ def Adder.Word256.bitNot {d} (x : Adder.Word256 d) : Adder.Word256 d := ~~~x
 
 namespace Adder.Surface
 export Adder.U256 (clz)
-export Adder (CallCtx May U256 Bytes32 Address CallArray)
+export Adder (CallCtx May U256 I256 I128 IntN Bytes32 Address CallArray)
 
 structure BytesSlice where
   off : Nat

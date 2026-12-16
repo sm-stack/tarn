@@ -4405,7 +4405,8 @@ partial def keepsArrays (name : Name) : CoreM Bool := do
         m.isConstOf ``Id || state.getUsedConstants.contains ``Option || state.getUsedConstants.any (recordType env) ||
         !(lo.nat? == some 0 || lo.rawNatLit? == some 0) || (step.find? fun y => (rangeFor? y).isSome).isSome).isSome then return (true, met)
     for used in info.value.getUsedConstants do
-      if used == `Adder.Prelude.checkedElements || used == ``errorPayload || used == ``Array.replicate || used == ``Array.set! || used == ``Array.size || used == ``arrBytes ||
+      if used == ``Prelude.checkedElements || used == ``Prelude.checkedSignedElements ||
+          used == ``errorPayload || used == ``Array.replicate || used == ``Array.set! || used == ``Array.size || used == ``arrBytes ||
           used == ``keccakBytes || used == `Adder.Prelude.BytesSlice.keccak || used == `Adder.Prelude.keccakSlice || isPrecompileCall used ||
           used == ``List.toArray || used == ``Array.mk || used == ``Array.mkEmpty then
         return (true, met)
@@ -5252,6 +5253,12 @@ private partial def decodeStatic (cd t : Expr) (offset : Nat) :
     return mkApp4 (mkConst ``Prod.mk [0,0]) a t.appArg! (← decodeStatic cd a offset)
       (← decodeStatic cd t.appArg! (offset + 32 * (← staticWords a)))
   if t.isAppOf ``Word256 then return mkApp3 (mkConst ``Word256.read) t.appArg! cd (mkRawNatLit offset)
+  if t.isAppOf ``IntN then
+    let bits ← ABI.intWidth t
+    if bits < 256 then
+      let biased := mkApp2 (mkConst ``wadd) (mkRawNatLit (1 <<< (bits - 1))) word
+      modify (·.push (biased, mkRawNatLit (1 <<< bits)))
+    return mkApp3 (mkConst ``IntN.read) t.appArg! cd (mkRawNatLit offset)
   if t.isConstOf ``Address then
     modify (·.push (word, mkRawNatLit (2^160)))
     return mkApp (mkConst ``Address.ofWord) word

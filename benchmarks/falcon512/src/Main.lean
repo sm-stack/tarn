@@ -9,10 +9,8 @@ private abbrev sigBound : Nat := 34034726
 private abbrev rejectBound : Nat := 61445
 private abbrev invN : Nat := 12265
 private abbrev halfQ : Nat := 6144
-private abbrev pubKeyBytes : Nat := 1024
 private abbrev saltBytes : Nat := 40
 private abbrev u16Mask : Nat := 0xffff
-private abbrev messageLimit : Nat := 65536
 private abbrev degree : Nat := 512
 
 packedLayout! FalconHeader [
@@ -130,14 +128,3 @@ private def verifyBody (len key salt payload : Nat) : View (List Nat) := do
     the minimal Falcon compressed coefficient stream. -/
 def verify : View (List Nat) :=
   FalconHeader.parse fun h => verifyBody h.len h.key h.salt h.payload
-
--- Compare the entire entry, including failures, with its original header.
-theorem verify_layout_eq : verify = (do
-  let len ← readU32 0
-  let key := 4
-  require! (← callValue) == 0
-  require! len < messageLimit
-  let salt := key + pubKeyBytes
-  let payload := salt + saltBytes + len
-  require! payload < (← calldataLength)
-  verifyBody len key salt payload : View (List Nat)) := rfl

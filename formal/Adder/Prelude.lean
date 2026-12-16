@@ -6,6 +6,9 @@ import Adder.Surface.Read
 import Adder.Surface.PreludeSpec
 import Adder.Surface.Cursor
 import Adder.Surface.Packed
+import Adder.Surface.Checked
+import Adder.Surface.Buffer
+import Adder.Surface.Table
 import Adder.Surface.SurfaceAbi
 import Adder.Surface.DynamicReturn
 
@@ -111,7 +114,10 @@ scoped macro "error! " id:ident "(" fields:(ident ident),* ")" : command => do
       | "uint256" => `(Adder.U256)
       | "bytes32" => `(Adder.Bytes32)
       | "address" => `(Adder.Address)
-      | _ => Macro.throwErrorAt field "expected uint256, bytes32 or address"
+      | _ => do
+        let some bits := ABI.signedBits? ty |
+          Macro.throwErrorAt field "expected uint256, int8 through int256, bytes32 or address"
+        `(Adder.IntN $(quote bits))
     params := params.push (ty ++ " " ++ arg.getId.toString)
     names := names.push arg
     types := types.push t
@@ -138,11 +144,17 @@ scoped macro "ecrecover " cd:term:arg digest:term:arg v:term:arg r:term:arg s:te
 scoped macro "p256Verify " cd:term:arg digest:term:arg r:term:arg s:term:arg x:term:arg y:term:arg : term =>
   `(Adder.precompileWord $cd .p256Verify ([$digest, $r, $s, $x, $y].flatMap Adder.wordBytes))
 
+-- A proof for a longer ABI head also discharges the shared prefix check.
+@[simp↓] theorem headPrefix (cd : Call) (n : Nat) (h : ¬dataSize cd < n + 32) :
+    wlt (dataSize cd) n = 0 := by
+  unfold wlt
+  split <;> omega
+
 open Lean in
 private def dispatchRoutes (cd : Term) (routes : Array Term) (may : Bool) : MacroM Term := do
-  let mut rest : Option Term := none
+  let mut parsed := #[]
   let mut annotations := 0
-  for item in routes.reverse do
+  for item in routes do
     let (sig, arity, result, offsets) ← match item with
       | `(($abi:str, $result)) => do
         match ABI.route abi.getString with
@@ -154,15 +166,29 @@ private def dispatchRoutes (cd : Term) (routes : Array Term) (may : Bool) : Macr
       | _ => Macro.throwErrorAt item "expected (signature, handler) or (selector, argument count, handler) with an optional ABI signature"
     if let `(($_:str, $_)) := item then annotations := annotations + 1
     if let `(($_, $_, $_, $_:str)) := item then annotations := annotations + 1
-    let mut flag ← if routes.size == 1 then `(matchSelector $cd $sig $arity)
-      else `(Adder.wand (Adder.wiszero (Adder.callValue $cd))
-        (Adder.wiszero (Adder.wlt (Adder.dataSize $cd) (4 + 32 * $arity))))
+    parsed := parsed.push (sig, arity, result, offsets)
+  if annotations != 0 && annotations != routes.size then
+    Macro.throwError "include ABI signatures on every route or set signatures in Adder.toml"
+  -- Explicit selector routes may use an expression for the arity. For
+  -- unknown widths only the four selector bytes are common.
+  let minimum := (parsed.map fun (_,a,_,_) => a.raw.isNatLit?.getD 0).min?.getD 0
+  let reject (bad body : Term) : MacroM Term :=
+    if may then `(if $bad ≠ 0 then throw [] else $body) else `(ensure (Adder.wiszero $bad) $body)
+  let mut rest : Option Term := none
+  for (sig, arity, result, offsets) in parsed.reverse do
+    let mut arm ← if may then pure result else `(Adder.Outcome.returns $result)
     -- A decoder knows only its slot. Here we also know the full head.
-    for slot in offsets do
-      flag ← `(Adder.wand $flag (Adder.wiszero (Adder.wlt (argWord $cd $(quote slot)) (32 * $arity))))
-    let yes ← if may then pure result else `(Adder.Outcome.returns $result)
-    let arm ← if may then `(if $flag ≠ 0 then $yes else throw []) else `(ensure $flag $yes)
-    if routes.size == 1 then return arm
+    let overlaps ← offsets.mapM fun slot => `(Adder.wlt (argWord $cd $(quote slot)) (32 * $arity))
+    if routes.size == 1 then
+      let mut flag ← `(matchSelector $cd $sig $arity)
+      for bad in overlaps do flag ← `(Adder.wand $flag (Adder.wiszero $bad))
+      if may then return ← `(if $flag ≠ 0 then $arm else throw [])
+      return ← `(ensure $flag $arm)
+    let mut invalid := overlaps
+    if arity.raw.isNatLit? != some minimum then
+      invalid := invalid.push (← `(Adder.wlt (Adder.dataSize $cd) (4 + 32 * $arity)))
+    if let some first := invalid[0]? then
+      arm ← reject (← invalid[1:].foldlM (fun a b => `(Adder.wor $a $b)) first) arm
     -- Each head includes the selector, even for zero-argument routes.
     rest := some (← match rest with
       | some next => `(if Adder.weq sel $sig ≠ 0 then $arm else $next)
@@ -170,10 +196,18 @@ private def dispatchRoutes (cd : Term) (routes : Array Term) (may : Bool) : Macr
         -- Pure Outcome branches must end in equal-width returns.
         if may then `(if Adder.weq sel $sig ≠ 0 then $arm else throw [])
         else `(ensure (Adder.weq sel $sig) $arm))
-  if annotations != 0 && annotations != routes.size then
-    Macro.throwError "include ABI signatures on every route or set signatures in Adder.toml"
-  `(let sel := Adder.wshr 224 (Adder.Call.word $cd 0)
-    $(rest.get!))
+  let chain ← `(let sel := Adder.wshr 224 (Adder.Call.word $cd 0)
+                $(rest.get!))
+  -- Keep the selector-only guard in the same positive form as
+  -- matchSelector for proofs that unfold a zero-argument dispatcher.
+  if minimum == 0 then
+    let valid ← `(Adder.wand (Adder.wiszero (Adder.callValue $cd))
+      (Adder.wiszero (Adder.wlt (Adder.dataSize $cd) 4)))
+    if may then return ← `(if $valid ≠ 0 then $chain else throw [])
+    return ← `(ensure $valid $chain)
+  let invalid ← `(Adder.wor (Adder.callValue $cd)
+    (Adder.wlt (Adder.dataSize $cd) $(quote (4 + 32 * minimum))))
+  reject invalid chain
 
 /-- Route a nonpayable call to a list of result words. -/
 scoped macro "dispatch! " cd:term:arg " [" routes:term,+ "]" : term =>
@@ -186,7 +220,11 @@ scoped macro "dispatchMay! " cd:term:arg " [" routes:term,+ "]" : term =>
 section
 open Lean Meta Elab Term Command
 
-private def dynamicField (t : String) := t == "bytes" || ["uint256[]", "bytes32[]", "address[]", "bool[]"].contains t
+private def signedArray? (t : String) : Option Nat := do
+  _root_.guard (t.endsWith "[]")
+  ABI.signedBits? (t.dropEnd 2).toString
+
+private def dynamicField (t : String) := (signedArray? t).isSome || t == "bytes" || ["uint256[]", "bytes32[]", "address[]", "bool[]"].contains t
 
 private def headWords (fields : Array String) : Nat :=
   fields.foldl (fun n t => n + ((ABI.layout t).toOption.getD (1, false)).1) 0
@@ -280,14 +318,17 @@ elab "abi_words% " signature:str x:term:arg : term => do
         if dynamicField outs[i]! then
           head := head.push offset
           let bytes := outs[i]! == "bytes"
-          if outs[i]! == "bool[]" && !(ty.isAppOf ``Array && (← whnf ty.appArg!).isConstOf ``Bool) then
-            throwErrorAt x "an ABI bool[] result requires Array Bool"
+          if outs[i]! == "bool[]" then
+            unless ty.isAppOf ``Array do throwErrorAt x "an ABI bool[] result requires Array Bool"
+            unless (← whnf ty.appArg!).isConstOf ``Bool do throwErrorAt x "an ABI bool[] result requires Array Bool"
           if !bytes && ty.isAppOf ``Array then
             if (outs.filter dynamicField).size != 1 then throwErrorAt x "expected a single computed array"
             heap := some field
           else
-            let elem := if outs[i]! == "bytes32[]" then ``Bytes32 else ``Adder.U256
-            let typed ← isDefEq ty (mkApp (mkConst ``CallArray) (mkConst elem))
+            let elem := match signedArray? outs[i]! with
+              | some bits => mkApp (mkConst ``IntN) (lit bits)
+              | none => mkConst (if outs[i]! == "bytes32[]" then ``Bytes32 else ``Adder.U256)
+            let typed ← isDefEq ty (mkApp (mkConst ``CallArray) elem)
             let slice := if bytes && ty.isConstOf ``Surface.BytesSlice then ``Surface.BytesSlice
               else if bytes then ``BytesSlice else if typed then ``CallArray else ``ArraySlice
             unless ty.isAppOf slice do throwErrorAt x "expected {if bytes then "BytesSlice" else "Array Word, CallArray U256 or ArraySlice"}"
@@ -373,6 +414,18 @@ private partial def decodeInput (cd : Ident) (base slot width : Term) (ty : Stri
       offset := offset + headWords #[f]
     if fields.isForall then throwError "too many fields for {ty}"
     return result
+  if let some bits := signedArray? ty then
+    unless t.isAppOf ``Array || t.isAppOf ``CallArray do throwError "{ty} does not match {t}"
+    unless ← isDefEq t.appArg! (mkApp (mkConst ``IntN) (mkRawNatLit bits)) do
+      throwError "{ty} does not match {t}"
+    let p ← bindDecoder (← `(abiTailAt $cd $base $slot (fun n => n) $width))
+    let len ← if bits < 256 then do
+      let checked ← bindDecoder (← `(checkedSignedElements $cd $p.1 $p.2 $(quote bits)))
+      pure (checked : Term)
+    else `($p.2)
+    if t.isAppOf ``CallArray then return ← `(Adder.CallArray.mk $p.1 $len)
+    return ← `(Adder.ABI.tabulate $len (fun i =>
+      (Adder.IntN.read $cd (Adder.wadd $p.1 (Adder.wmul i 32)) : Adder.IntN $(quote bits))))
   if t.isAppOf ``Array && ty.endsWith "[]" then
     let .ok (stride,false) := ABI.layout (ty.dropEnd 2).toString | throwError "unsupported nested ABI array {ty}"
     unless stride == 1 do throwError "expected one word per ABI array element"
@@ -405,6 +458,12 @@ private partial def decodeInput (cd : Ident) (base slot width : Term) (ty : Stri
     if ty == "bytes" then return ← `(Adder.Surface.BytesSlice.mk $p.1 $p.2)
     return ← `(Adder.CallArray.mk $p.1 $p.2)
   let off ← `(Adder.wadd $base (Adder.wmul $slot 32))
+  if t.isAppOf ``IntN then
+    let bits ← ABI.intWidth t
+    unless ABI.signedBits? ty == some bits do throwError "{ty} does not match {t}"
+    if bits < 256 then
+      let _ ← bindDecoder (← `(checkedSigned ($cd $off) $(quote bits)))
+    return ← `(Adder.IntN.read $cd $off)
   if ty == "bool" && t.isConstOf ``Bool then
     let checked ← bindDecoder (← `(checkedBool ($cd $off)))
     return ← `(decide ($checked = 1))
@@ -432,7 +491,7 @@ private def handler (cd : Ident) (name : Name) (sig : String) : TermElabM Term :
     let t := params[i + call.toNat]!
     let ty := inputs[i]!
     let slot := quote index
-    let arg ← if t.isConstOf ``Bool || t.isConstOf ``Address || t.isAppOf ``Adder.Fp || t.isAppOf ``Array || ty.startsWith "(" || ty == "bytes[]" || ty == "uint256[][]" || t.isConstOf ``Surface.BytesSlice then do
+    let arg ← if t.isAppOf ``IntN || (signedArray? ty).isSome || t.isConstOf ``Bool || t.isConstOf ``Address || t.isAppOf ``Adder.Fp || t.isAppOf ``Array || ty.startsWith "(" || ty == "bytes[]" || ty == "uint256[][]" || t.isConstOf ``Surface.BytesSlice then do
       let (arg,ds) ← (decodeInput cd (quote 4) slot (quote (headWords inputs)) ty t).run decoders
       decoders := ds
       pure arg
@@ -484,7 +543,7 @@ def lowerInputs (entry : Name) : CommandElabM Bool := do
   if tuples.isEmpty && replicated.isEmpty && !info.value.getUsedConstants.contains ``ABI.tabulate then return false
   let (value, proof) ← liftTermElabM do
     let mut rules : SimpTheorems := {}
-    for lemma in [``ABI.size_tabulate, ``ABI.read_tabulate, ``ABI.default_tabulate, ``ABI.bang_tabulate, ``ABI.selectWord, ``ABI.selectAddress,
+    for lemma in [``ABI.size_tabulate, ``ABI.read_tabulate, ``ABI.default_tabulate, ``ABI.bang_tabulate, ``ABI.selectWord, ``ABI.selectInt, ``ABI.selectAddress,
         ``Array.size_replicate, ``ABI.bang_replicate, ``Read.chooseEq] do
       rules ← rules.addConst lemma
     let e ← Core.transform info.value (pre := fun x => do

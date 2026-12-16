@@ -1,6 +1,7 @@
 /- Packed big-endian calldata. Only the generated structure and ordinary
    View operations appear in a contract. -/
 import Adder.Surface.SurfaceAbi
+import Adder.Surface.ByteSwap
 
 namespace Adder.Surface
 open Lean
@@ -10,10 +11,15 @@ syntax num : packedBound
 syntax "<" num : packedBound
 syntax "<=" num : packedBound
 
+declare_syntax_cat packedCount
+syntax num : packedCount
+syntax ident &"max" packedBound : packedCount
+
 declare_syntax_cat packedField (behavior := both)
 syntax group(ident ":") ident ("==" term)? : packedField
 syntax group(ident ":" &"bytes") num : packedField
 syntax &"slice" ident ":" ident &"max" packedBound : packedField
+syntax &"group" ident ":" packedCount "*" num : packedField
 syntax &"rest" ident : packedField
 syntax &"nonpayable" : packedField
 
@@ -39,11 +45,11 @@ private def packedWidth (ty : Ident) : MacroM Nat := do
   match ty.getId with
   | `u8 => return 1
   | `u16 => return 2
-  | `u32 => return 4
-  | `u64 => return 8
-  | `u128 => return 16
+  | `u32 | `le32 | `be32 => return 4
+  | `u64 | `le64 => return 8
+  | `u128 | `le128 => return 16
   | `u256 => return 32
-  | _ => Macro.throwErrorAt ty "expected u8, u16, u32, u64, u128, u256 or bytes N"
+  | _ => Macro.throwErrorAt ty "expected u8, u16, u32, u64, u128, u256, be32, le32, le64, le128 or bytes N"
 
 namespace View
 
@@ -53,7 +59,9 @@ namespace View
     packedLayout! Header [len : u16, nonpayable, key : bytes 20,
       slice body : len max 1024, rest trailer] <
 
-    Scalars are big-endian. Bytes, slices and rest store their starting
+    A group such as `group rows : 4 * 16` or `group rows : n max 4 * 16`
+    exposes `h.rows i` for i below the count. Strides are bytes.
+    Scalars are big-endian unless prefixed with le. Bytes, slices and rest store their starting
     offsets. Only earlier scalars can size slices. The final mode compares
     the consumed prefix with calldata length (exact, < or <=). A relative
     layout may start `from 4 + offset max < 65536`. -/
@@ -62,6 +70,7 @@ scoped macro "packedLayout! " layout:ident start:(packedStart)?
   let mut names : Array Ident := #[]
   let mut values : Array Term := #[]
   let mut scalars : Array Name := #[]
+  let mut accessors : Array (TSyntax `command) := #[]
   let mut steps : Array (TSyntax `doElem) := #[]
   let (initial, base, limit) ← if let some s := start then do
     let `(packedStart| from $n:num $[+ $x:ident max $b:packedBound]?) := s | Macro.throwUnsupported
@@ -92,6 +101,32 @@ scoped macro "packedLayout! " layout:ident start:(packedStart)?
       names := names.push id
       values := values.push pos
       ended := true
+    | `(packedField| group $id:ident : $count:packedCount * $stride:num) =>
+      let width := stride.getNat
+      if width == 0 || width >= 2^256 then Macro.throwErrorAt stride "expected a positive word stride"
+      let offset := mkIdentFrom id (id.getId.appendAfter "Offset")
+      let projection := mkIdentFrom id (layout.getId ++ offset.getId)
+      let accessor := mkIdentFrom id (layout.getId ++ id.getId)
+      names := names.push offset
+      values := values.push pos
+      accessors := accessors.push (← `(def $accessor (h : $layout) (i : Nat) : Nat :=
+        Adder.wadd ($projection h) (Adder.wmul i $stride)))
+      match count with
+      | `(packedCount| $n:num) =>
+        let span := Nat.mul n.getNat width
+        fixed := Nat.add fixed span
+        largest := Nat.add largest span
+      | `(packedCount| $len:ident max $bound:packedBound) =>
+        unless scalars.contains len.getId do
+          Macro.throwErrorAt len "group count must name an earlier scalar"
+        let (upper, guard) ← packedLimit len bound
+        largest := Nat.add largest (Nat.mul upper width)
+        steps := steps.push (← `(doElem| require! $guard))
+        let span ← `(Adder.wmul $len $stride)
+        dynamic ← match dynamic with
+          | none => pure (some span)
+          | some d => pure (some (← `(Adder.wadd $d $span)))
+      | _ => Macro.throwUnsupported
     | `(packedField| slice $id:ident : $len:ident max $bound:packedBound) =>
       unless scalars.contains len.getId do
         Macro.throwErrorAt len "slice length must name an earlier scalar"
@@ -110,7 +145,10 @@ scoped macro "packedLayout! " layout:ident start:(packedStart)?
       largest := Nat.add largest n.getNat
     | `(packedField| $id:ident : $ty:ident $[== $expected]?) =>
       let width ← packedWidth ty
-      let read ← if width == 32 then `(View.loadWord $pos)
+      let read ← if ty.getId == `le32 then `(ByteSwap.le32 $pos)
+        else if ty.getId == `le64 then `(ByteSwap.le64 $pos)
+        else if ty.getId == `le128 then `(ByteSwap.le128 $pos)
+        else if width == 32 then `(View.loadWord $pos)
         else `(do return Adder.wshr $(quote (Nat.sub 256 (Nat.mul 8 width))) (← View.loadWord $pos))
       steps := steps.push (← `(doElem| let $id ← ($read:term)))
       if let some x := expected then
@@ -135,10 +173,11 @@ scoped macro "packedLayout! " layout:ident start:(packedStart)?
   let mut body ← `(do $check:doElem; k ⟨$values,*⟩)
   for step in steps.reverse do body ← `(do $step:doElem; ($body:term))
   let bases := base.toArray
-  `(structure $layout where
+  let decls ← `(structure $layout where
       ($names* : Nat)
     def $parse {α : Type} $[($bases : Nat)]* (k : $layout → View α) : View α := $body
     def $read $[($bases : Nat)]* : View $layout := $parse $bases* pure)
+  return ⟨mkNullNode (#[decls.raw] ++ accessors.map TSyntax.raw)⟩
 
 end View
 end Adder.Surface

@@ -2125,7 +2125,7 @@ example : (Fp.ofWord 99 : Fp 97).val = 2 := rfl
 #guard_msgs in
 @[abi "small(uint248)(uint256)"] def small (x : Nat) := x
 
-/-- error: Nat parameters only support uint256 or bytes32. Use Address for address, Bool for bool, or a typed decoder for int256 -/
+/-- error: Use IntN 256 for int256 to preserve signed arithmetic -/
 #guard_msgs in
 @[abi "signed(int256)(uint256)"] def signed (x : Nat) := x
 

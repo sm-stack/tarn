@@ -51,9 +51,19 @@ fn decode(data: &[u8], errors: &[Signature]) -> Option<String> {
     }
     let mut args = vec![];
     for (p, word) in sig.inputs.iter().zip(payload.chunks_exact(32)) {
-        // The three word types accepted by error! in Adder.Surface.
         let value = match p.ty.text().as_str() {
             "uint256" => U256::from_be_slice(word).to_string(),
+            ty if ty.starts_with("int") => {
+                let bits = ty[3..].parse::<usize>().ok()?;
+                let start = 32 - bits / 8;
+                let negative = word[start] & 0x80 != 0;
+                let fill = if negative { 0xff } else { 0 };
+                if word[..start].iter().any(|&b| b != fill) {
+                    return None;
+                }
+                let n = U256::from_be_slice(word);
+                if negative { format!("-{}", n.wrapping_neg()) } else { n.to_string() }
+            }
             "bytes32" => format!("0x{}", evmrun::to_hex(word)),
             "address" if word[..12] == [0; 12] => format!("0x{}", evmrun::to_hex(&word[12..])),
             _ => return None,
@@ -164,6 +174,19 @@ mod tests {
             format!("Denied(sender=0x{})", "ab".repeat(20))
         );
         data[4] = 1;
+        assert!(decode(&data, &errors).is_none());
+    }
+
+    #[test]
+    fn signed_errors_require_canonical_extension() {
+        let sig = Signature::parse("Range(int8 low,int256 high)").unwrap();
+        let mut data = deploy::selector(&sig).to_vec();
+        data.extend([0xff; 31]);
+        data.push(0x80);
+        data.extend(U256::from(42).to_be_bytes::<32>());
+        let errors = [sig];
+        assert_eq!(decode(&data, &errors).unwrap(), "Range(low=-128, high=42)");
+        data[4] = 0;
         assert!(decode(&data, &errors).is_none());
     }
 

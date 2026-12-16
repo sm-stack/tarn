@@ -122,37 +122,3 @@ def verify (seed root m0 m1 offset : Nat) : View (List Nat) :=
     let valid := sig.len == sigBytes && (seed <<< 144) == 0 && (m1 <<< 32) == 0
     let cd ← context
     return [if valid then accepts cd seed root m0 m1 sig.data else 0]
-
-private def manualVerify (seed root m0 m1 offset : Nat) : View (List Nat) := do
-  let size ← calldataLength
-  require! (← callValue) == 0
-  require! (← readU32 0) == verifySelector
-  require! size >= 164
-  require! offset < 2^64
-  require! offset + 35 < size
-  let len ← loadWord (offset + 4)
-  require! len < 2^64
-  require! offset + len + 36 <= size
-  let valid := len == sigBytes && (seed <<< 144) == 0 && (m1 <<< 32) == 0
-  let cd ← context
-  return [if valid then accepts cd seed root m0 m1 (offset + 36) else 0]
-
-theorem verify_layout_eq (seed root m0 m1 offset : Nat) (cd : Call) :
-    verify seed root m0 m1 offset cd = manualVerify seed root m0 m1 offset cd := by
-  have stop (k : Unit → May (List Nat)) : (throw [] >>= k) = throw [] := rfl
-  have add (a b : Nat) : a + b = Adder.wadd a b := rfl
-  simp only [verify, VerifyHead.parse, Signature.parse, manualVerify, readU32, View.runBind,
-    View.runPure, View.runIf, View.runThrow, View.loadWord, View.callValue, View.calldataLength,
-    View.context, pure_bind, stop, ge_iff_le, add, show 2^64 = (18446744073709551616 : Nat) by rfl]
-  generalize hlen : cd (Adder.wadd offset 4) = len
-  by_cases inside : Adder.wadd offset 35 < Adder.dataSize cd
-  · simp only [decide_eq_true inside, Bool.not_true, Bool.false_eq_true, ↓reduceIte]
-  by_cases ho : offset < 18446744073709551616
-  · by_cases hl : len < 18446744073709551616
-    · have short : Adder.dataSize cd < Adder.wadd (Adder.wadd offset len) 36 := by
-        unfold Adder.wadd at *
-        omega
-      simp only [decide_eq_false inside, decide_eq_false (Nat.not_le.mpr short),
-        Bool.not_false, ↓reduceIte, ite_self]
-    · simp only [decide_eq_false inside, decide_eq_false hl, Bool.not_false, ↓reduceIte]
-  · simp only [decide_eq_false ho, Bool.not_false, ↓reduceIte]

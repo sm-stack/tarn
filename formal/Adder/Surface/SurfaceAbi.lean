@@ -9,9 +9,21 @@ open Lean Meta
 private def unsupported {α} (t : Expr) : MetaM α :=
   throwError "cannot infer ABI type for {t}. Use U256 for an unsigned word or give an explicit @[abi \"...\"]"
 
+def signedBits? (ty : String) : Option Nat := do
+  let bits ← (ty.drop 3).toString.toNat?
+  guard (ty == s!"int{bits}" && bits >= 8 && bits <= 256 && bits % 8 == 0)
+  return bits
+
+def intWidth (t : Expr) : MetaM Nat := do
+  let some bits ← getNatValue? (← whnf t.appArg!) | unsupported t
+  unless (signedBits? s!"int{bits}").isSome do
+    throwError "IntN width must be a multiple of 8 from 8 to 256"
+  return bits
+
 private partial def canonical (type : Expr) (seen : NameSet := {}) : MetaM String := do
   let t ← whnf type
   if t.isConstOf ``Nat then unsupported type
+  else if t.isAppOf ``IntN then return s!"int{← intWidth t}"
   else if t.isAppOf ``Word256 then
     if ← isDefEq t (mkConst ``U256) then return "uint256"
     if ← isDefEq t (mkConst ``Bytes32) then return "bytes32"
@@ -93,6 +105,11 @@ theorem selectWord {d : Domain} (p : Prop) [Decidable p] (x y : Word256 d) :
       Word256.mk (if p then x.val else y.val) (by split <;> first | exact x.bound | exact y.bound) := by
   split <;> rfl
 
+theorem selectInt {bits : Nat} (p : Prop) [Decidable p] (x y : IntN bits) :
+    (if p then x else y) =
+      IntN.mk (if p then x.val else y.val) (by split <;> first | exact x.bound | exact y.bound) := by
+  split <;> rfl
+
 theorem selectAddress (p : Prop) [Decidable p] (x y : Address) :
     (if p then x else y) =
       Address.mk (if p then x.val else y.val) (by split <;> first | exact x.bound | exact y.bound) := by
@@ -120,6 +137,8 @@ initialize registerBuiltinAttribute {
 syntax (name := abi) &"abi " str : attr
 
 def checkNatInput (ty : String) : MetaM Unit := do
+  if let some bits := signedBits? ty then
+    throwError "Use IntN {bits} for {ty} to preserve signed arithmetic"
   unless ty == "uint256" || ty == "bytes32" do
     throwError "Nat parameters only support uint256 or bytes32. Use Address for address, Bool for bool, or a typed decoder for {ty}"
 

@@ -1,5 +1,5 @@
 import Adder.Plain
-import Adder.Proof.WordBounds
+import Adder.Proof.Sound
 
 namespace Adder
 
@@ -13,6 +13,58 @@ structure Word256 (domain : Domain) where
 
 abbrev U256 := Word256 .uint
 abbrev Bytes32 := Word256 .digest
+
+/-- A signed lane in a 256-bit EVM word. Arithmetic wraps to the lane
+    width and sign-extends back to a word. ABI widths are multiples of 8. -/
+structure IntN (bits : Nat) where
+  val : Nat
+  bound : val < W
+
+abbrev I256 := IntN 256
+abbrev I128 := IntN 128
+
+namespace IntN
+variable {bits : Nat}
+
+def ofWord (x : Nat) : IntN bits :=
+  let shift := 256 - bits
+  ⟨sarW shift (wshl shift x), Kernel.sarW_lt _ (by
+    unfold wshl
+    split
+    · exact Nat.mod_lt _ (by decide)
+    decide)⟩
+
+/-- Load a word whose extension has already been checked by the ABI decoder. -/
+def read (cd : Call) (off : Nat) : IntN bits := ⟨cd off, cd.word_lt off⟩
+
+instance (n : Nat) : OfNat (IntN bits) n := ⟨ofWord n⟩
+instance : Inhabited (IntN bits) := ⟨0⟩
+instance : Neg (IntN bits) := ⟨fun x => ofWord (wsub 0 x.val)⟩
+instance : Add (IntN bits) := ⟨fun x y => ofWord (wadd x.val y.val)⟩
+instance : Sub (IntN bits) := ⟨fun x y => ofWord (wsub x.val y.val)⟩
+instance : Mul (IntN bits) := ⟨fun x y => ofWord (wmul x.val y.val)⟩
+instance : Div (IntN bits) := ⟨fun x y => ofWord (sdivW x.val y.val)⟩
+instance : Mod (IntN bits) := ⟨fun x y => ⟨smodW x.val y.val, Kernel.smodW_lt ..⟩⟩
+def sar (x : IntN bits) (shift : Nat) : IntN bits :=
+  ⟨sarW shift x.val, Kernel.sarW_lt _ x.bound⟩
+instance : HShiftRight (IntN bits) Nat (IntN bits) := ⟨sar⟩
+instance : LT (IntN bits) := ⟨fun x y => sltW x.val y.val ≠ 0⟩
+instance : LE (IntN bits) := ⟨fun x y => sltW y.val x.val = 0⟩
+instance (x y : IntN bits) : Decidable (x < y) := inferInstanceAs (Decidable (sltW x.val y.val ≠ 0))
+instance (x y : IntN bits) : Decidable (x ≤ y) := inferInstanceAs (Decidable (sltW y.val x.val = 0))
+instance : BEq (IntN bits) := ⟨fun x y => decide (x.val = y.val)⟩
+
+theorem eqVal (x y : IntN bits) : x = y ↔ x.val = y.val := by cases x; cases y; simp
+instance : DecidableEq (IntN bits) := fun x y => decidable_of_iff _ (eqVal x y).symm
+theorem ltVal (x y : IntN bits) : x < y ↔ sltW x.val y.val ≠ 0 := Iff.rfl
+theorem leVal (x y : IntN bits) : x ≤ y ↔ sltW y.val x.val = 0 := Iff.rfl
+theorem gtVal (x y : IntN bits) : x > y ↔ sltW y.val x.val ≠ 0 := Iff.rfl
+theorem geVal (x y : IntN bits) : x ≥ y ↔ sltW x.val y.val = 0 := Iff.rfl
+theorem flag (x y : IntN bits) : (x == y).toNat = weq x.val y.val := by
+  change (decide (x.val = y.val)).toNat = _
+  by_cases h : x.val = y.val <;> simp [weq, h]
+
+end IntN
 
 structure Address where
   val : Nat
@@ -163,6 +215,9 @@ class Reader (α : Type) (β : outParam Type) where
 
 instance : Reader (Word256 d) (Word256 d) :=
   ⟨fun ctx xs i => Word256.read ctx.cd (wadd xs.off (wmul 32 i))⟩
+
+instance {bits : Nat} : Reader (IntN bits) (IntN bits) :=
+  ⟨fun ctx xs i => IntN.read ctx.cd (wadd xs.off (wmul 32 i))⟩
 
 def get {α β : Type} [Reader α β] (xs : CallArray α) (i : Nat) : β :=
   Reader.read (inferInstance : CallCtx) xs i

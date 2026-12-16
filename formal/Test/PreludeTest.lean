@@ -159,8 +159,7 @@ example (cd : Call) (h : callValue cd ≠ 0 ∨ LT.lt (dataSize cd) 4) :
   rcases h with v | s
   · simp [twoRoutes, wiszero, v, wand]
     rfl
-  · have t : LT.lt (dataSize cd) 36 := by omega
-    simp [twoRoutes, wiszero, wlt, wand, s, t]
+  · simp [twoRoutes, wiszero, wlt, wand, s]
     rfl
 
 def testEarly (cd : Call) : May (List Word) := do

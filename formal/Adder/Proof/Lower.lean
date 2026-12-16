@@ -53,7 +53,7 @@ theorem flagLt (a b : Nat) : (a < b) = (wlt a b ≠ 0) := by
   by_cases h : a < b <;> simp [wlt, h]
 
 def nominal (t : Expr) : Bool :=
-  t.isAppOf ``Word256 || t.isConstOf ``Address || t.isAppOf ``Fp
+  t.isAppOf ``Word256 || t.isAppOf ``IntN || t.isConstOf ``Address || t.isAppOf ``Fp
 
 def variant (env : Environment) (n : Name) : Bool := Id.run do
   if n == ``Option then return true
@@ -92,6 +92,9 @@ private def eraseFold (fold : Expr) (ctx : Simp.Context) (methods : Simp.Methods
       throwError "cannot erase this fold step: {r.expr}"
     let h ← mkLambdaFVars #[a,b] (← r.getProof)
     return mkAppN (mkConst ``CallArray.erase) #[d,inst,xs,init,step,raw,h]
+
+-- A negated word flag needs only ISZERO, even inside a selector branch.
+theorem chooseZeroOne (x : Nat) : choose x (0 % 2^256) (1 % 2^256) = wiszero x := rfl
 
 theorem chooseEq (x y a b : Nat) :
     (if x = y then a else b) = choose (weq x y) a b := by
@@ -311,7 +314,10 @@ theorem guardedLength {α : Type} (n cap : Nat) (k : Nat → α) (other : α) :
 def lowerValue (rhs : Expr) (inline : NameSet) (links : Array Name := #[]) (share : Bool := false) : MetaM (Expr × Expr) := do
   let env ← getEnv
   let mut rules : SimpTheorems := {}
-  for lemma in [``ABI.selectWord, ``Surface.View.runBind, ``Surface.View.runPure, ``Surface.View.runThrow,
+  -- Offset the shared guard's extra branch without changing single-route code.
+  if (ABI.routes.getState env).size > 1 then rules ← rules.addConst ``chooseZeroOne
+  for lemma in [``ABI.selectWord, ``ABI.selectInt, ``IntN.flag, ``IntN.eqVal, ``IntN.ltVal,
+      ``IntN.leVal, ``IntN.gtVal, ``IntN.geVal, ``Surface.View.runBind, ``Surface.View.runPure, ``Surface.View.runThrow,
       ``Surface.View.runRange, ``Surface.View.runIf, ``List.cons_append, ``List.nil_append, ``limbIf, ``limbSet, ``limbReplicate, ``limbLiteral, ``List.map_cons, ``List.map_nil, ``natFlag, ``flagAnd, ``flagOr, ``flagNot, ``flagNe, ``addrLt, ``addrLe, ``addrGt, ``addrGe,
       ``Word256.flag, ``Word256.valIf, ``boolEq, ``boolLt, ``boolIf, ``addrFlag, ``fpFlag,
       ``Word256.leVal, ``Word256.geVal, ``Word256.gtVal, ``Word256.eqVal, ``bindIf, ``raiseBind, ``pure_bind, ``bind_assoc] do
@@ -363,7 +369,7 @@ def lowerValue (rhs : Expr) (inline : NameSet) (links : Array Name := #[]) (shar
         if let some (.defnInfo d) := env.find? n then
           if d.type.getForallBody.isAppOf ``Surface.View && d.levelParams.isEmpty then
             return .visit {expr := (← preserveLets (← exposeFlags d.value)).beta e.getAppArgs}
-      if inline.contains n || n == ``CallArray.get || n == ``CallArray.Reader.read || (`Adder.Surface).isPrefixOf n || n == ``currentCall || n == ``hashTwo || n == ``Word256.read || n == `Adder.Bytes32.high18 ||
+      if inline.contains n || n == ``CallArray.get || n == ``CallArray.Reader.read || (`Adder.Surface).isPrefixOf n || n == ``currentCall || n == ``hashTwo || n == ``Word256.read || n == ``IntN.read || n == `Adder.Bytes32.high18 ||
           n == `Adder.Prelude.BytesSlice.hash || n == `Adder.Prelude.BytesSlice.readByte then
         if let some b ← withTransparency .all (unfoldDefinition? e) then
           return .visit {expr := ← if share then exposeFlags b else pure b}
@@ -443,12 +449,12 @@ def lowerValue (rhs : Expr) (inline : NameSet) (links : Array Name := #[]) (shar
           mkLambdaFVars #[v] (mkAppN e.getAppFn (e.getAppArgs.set! i v))
         let pr ← mkAppM ``caseChoice #[x.getArg! 1,x.getArg! 3,x.appArg!,f]
         return .visit {expr := (← inferType pr).appArg!, proof? := some pr}
-    if e.isAppOfArity ``Word256.val 2 || e.isAppOfArity ``Fp.val 2 || e.isAppOfArity ``Address.val 1 then
+    if e.isAppOfArity ``Word256.val 2 || e.isAppOfArity ``IntN.val 2 || e.isAppOfArity ``Fp.val 2 || e.isAppOfArity ``Address.val 1 then
       let x := e.appArg!
       if !x.isFVar && !x.isAppOf ``CallArray.foldl && !x.isAppOf ``_root_.ite then
-        let v ← withCanUnfoldPred (fun _ c => pure (c.name.getRoot != `Adder || c.name.getPrefix == ``Word256 ||
+        let v ← withCanUnfoldPred (fun _ c => pure (c.name.getRoot != `Adder || c.name.getPrefix == ``Word256 || c.name.getPrefix == ``IntN ||
           c.name.getPrefix == ``Fp || c.name.getPrefix == ``U256 || c.name.getPrefix == ``Address)) (whnf x)
-        if v.isAppOf ``Word256.mk || v.isAppOf ``Fp.mk || v.isAppOf ``Address.mk then
+        if v.isAppOf ``Word256.mk || v.isAppOf ``IntN.mk || v.isAppOf ``Fp.mk || v.isAppOf ``Address.mk then
           return .visit { expr := v.appFn!.appArg! }
     if e.isAppOfArity ``LT.lt 4 then
       unless (← whnf (e.getArg! 0)).isAppOf ``Word256 do return ← methods.post e
@@ -503,7 +509,7 @@ def lowerValue (rhs : Expr) (inline : NameSet) (links : Array Name := #[]) (shar
   return (g.expr, ← mkEqTrans (← mkEqSymm (← g.getProof)) proof)
 
 def needsLower (env : Environment) (n : Name) : Bool :=
-  [``Adder.U256, ``Adder.Bytes32, ``Adder.Word256, ``Adder.Address, ``Adder.Fp,
+  [``Adder.U256, ``Adder.IntN, ``Adder.I256, ``Adder.I128, ``Adder.Bytes32, ``Adder.Word256, ``Adder.Address, ``Adder.Fp,
    ``Adder.Surface.View, ``Adder.CallCtx, ``Bool.and, ``Bool.or, ``Bool.toNat, ``Option.some].contains n ||
   (`Adder.Surface).isPrefixOf n || (n != ``Option && variant env n)
 

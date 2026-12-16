@@ -11,36 +11,52 @@ use std::fmt::Write;
 
 const SEED: u64 = 0xadd3_2026_1234_5678;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Extension {
+    Zero(u16),
+    Sign(u16),
+}
+use Extension::{Sign, Zero};
+
 struct Route {
     selector: Vec<u8>,
     words: usize,
     // Head slot, bytes per element and bits of an element of each
     // dynamic parameter.
-    tails: Vec<(usize, usize, u16)>,
+    tails: Vec<(usize, usize, Extension)>,
     // The bits a canonical value of each head word has.
-    bits: Vec<u16>,
+    bits: Vec<Extension>,
 }
 
-fn word_bits(name: &str) -> u16 {
+fn word_bits(name: &str) -> Extension {
     match name {
-        "bool" => 1,
-        "address" => 160,
-        _ => 256,
+        "bool" => Zero(1),
+        "address" => Zero(160),
+        _ => name.strip_prefix("int").and_then(|n| n.parse().ok()).map_or(Zero(256), Sign),
     }
 }
 
-fn head_bits(ty: &Type, bits: &mut Vec<u16>) {
+fn head_bits(ty: &Type, bits: &mut Vec<Extension>) {
     match ty {
-        _ if ty.dynamic() => bits.push(256),
+        _ if ty.dynamic() => bits.push(Zero(256)),
         Type::Word(name) => bits.push(word_bits(name)),
         Type::Tuple(ps) => ps.iter().for_each(|p| head_bits(&p.ty, bits)),
         Type::Array(element, Some(n)) => (0..*n).for_each(|_| head_bits(element, bits)),
-        _ => bits.push(256),
+        _ => bits.push(Zero(256)),
     }
 }
 
-/// The low `bits` of a word: what Solidity 0.8 takes for a narrow type.
-fn narrow(word: &mut [u8], bits: u16) {
+/// Signature parsing validates int widths as multiples of 8 in 8..=256.
+fn narrow(word: &mut [u8], extension: Extension) {
+    let bits = match extension {
+        Sign(bits) => {
+            let first = 32 - usize::from(bits / 8);
+            let fill = if word[first] & 0x80 == 0 { 0 } else { 0xff };
+            word[..first].fill(fill);
+            return;
+        }
+        Zero(bits) => bits,
+    };
     for (i, byte) in word.iter_mut().enumerate() {
         let above = 8 * (31 - i) as u16;
         if above >= bits {
@@ -70,12 +86,14 @@ impl Route {
         let mut bits = vec![];
         for p in &sig.inputs {
             if p.ty.dynamic() {
-                let (width, element) = match p.ty.text().as_str() {
-                    "bytes" => (1, 256),
-                    "uint256[]" | "bytes32[]" => (32, 256),
-                    "address[]" => (32, 160),
-                    "bool[]" => (32, 1),
-                    t => return Err(format!("fuzzing {t} needs explicit [[test]] cases").into()),
+                let ty = p.ty.text();
+                let (width, element) = match ty.strip_suffix("[]") {
+                    None if ty == "bytes" => (1, Zero(256)),
+                    Some("uint256" | "bytes32") => (32, Zero(256)),
+                    Some("address") => (32, Zero(160)),
+                    Some("bool") => (32, Zero(1)),
+                    Some(name) if matches!(word_bits(name), Sign(_)) => (32, word_bits(name)),
+                    _ => return Err(format!("fuzzing {ty} needs explicit [[test]] cases").into()),
                 };
                 tails.push((words, width, element));
             }
@@ -127,10 +145,10 @@ fn input(i: usize, route: &Route, seed: &mut u64) -> Vec<u8> {
             }
             _ => (),
         }
-        // A narrow type is canonical but on the all-ones case and one
-        // in eight after it, which a Solidity 0.8 decoder refuses.
+        // Keep the all-ones case (-1 when signed) and one raw case in
+        // eight to exercise rejection of dirty extension bits.
         if i != 2 && i % 8 != 5 {
-            narrow(&mut word, route.bits.get(j).copied().unwrap_or(256));
+            narrow(&mut word, route.bits.get(j).copied().unwrap_or(Zero(256)));
         }
         data.extend(word);
     }
@@ -154,7 +172,7 @@ fn input(i: usize, route: &Route, seed: &mut u64) -> Vec<u8> {
             data.extend(random_word(seed));
         }
         data[end..].fill(0);
-        if element < 256 && i % 8 != 6 {
+        if element != Zero(256) && i % 8 != 6 {
             let from = end - size;
             data[from..end].chunks_exact_mut(32).for_each(|word| narrow(word, element));
         }
@@ -475,8 +493,8 @@ mod tests {
         // Act
         let calls: Vec<Vec<u8>> = (0..64).map(|i| input(i, &route, &mut seed)).collect();
         // Assert
-        assert_eq!(route.bits, [256, 160, 1, 256, 256]);
-        assert_eq!(route.tails, [(3, 32, 160), (4, 32, 1)]);
+        assert_eq!(route.bits, [Zero(256), Zero(160), Zero(1), Zero(256), Zero(256)]);
+        assert_eq!(route.tails, [(3, 32, Zero(160)), (4, 32, Zero(1))]);
         for (i, call) in calls.iter().enumerate() {
             if i != 2 && i % 8 != 5 {
                 assert!(word(call, 1) < U256::from(1) << 160, "case {i} has a dirty address");
@@ -500,15 +518,32 @@ mod tests {
     }
 
     #[test]
+    fn signed_heads_and_tails_extend_the_top_lane_bit() {
+        let sig = Signature::parse("f(int8,int256,int128[])").unwrap();
+        let route = Route::from_abi(&sig).unwrap();
+        assert_eq!(route.bits, [Sign(8), Sign(256), Zero(256)]);
+        let mut seed = SEED;
+        let data = input(2, &route, &mut seed);
+        assert_eq!(data[4..36], [0xff; 32]);
+        let mut signs = [false; 2];
+        for word in data[132..].chunks_exact(32) {
+            let sign = (word[16] >> 7) as usize;
+            signs[sign] = true;
+            assert_eq!(word[..16], [if sign == 0 { 0 } else { 0xff }; 16]);
+        }
+        assert_eq!(signs, [true, true]);
+    }
+
+    #[test]
     fn a_word_is_cut_to_its_bits() {
         // Arrange
         let mut flag = [0xff; 32];
         let mut address = [0xff; 32];
         let mut whole = [0xff; 32];
         // Act
-        narrow(&mut flag, 1);
-        narrow(&mut address, 160);
-        narrow(&mut whole, 256);
+        narrow(&mut flag, Zero(1));
+        narrow(&mut address, Zero(160));
+        narrow(&mut whole, Zero(256));
         // Assert
         assert_eq!(U256::from_be_bytes(flag), U256::from(1));
         assert_eq!(U256::from_be_bytes(address), (U256::from(1) << 160) - U256::from(1));
