@@ -456,4 +456,4 @@ args = [
 ]
 
 [build]
-frames = ["fors", "forest", "chainPair", "wotsLeaf", "wots", "layer5", "layer20", "accepts"]
+frames = ["fors", "forest", "chainPair", "wotsLeaf", "layer5", "layer20", "accepts"]

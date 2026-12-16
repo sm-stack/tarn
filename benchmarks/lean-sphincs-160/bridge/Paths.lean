@@ -104,7 +104,7 @@ theorem cascade_eq (cd : Call) (seed address : Nat)
     (pos digits i : Nat) (hi : i < 40) :
     endpoint (cd := cd) (seed := seed) (address := address) (pos := pos)
       (digits := digits) (i := i) =
-    foldRange (lo := digit digits i) (hi := 15) (init := cd (wadd pos (wadd 4 (wmul S160.n i))))
+    foldRange (lo := digit digits i) (hi := 15) (init := cd pos)
       (step := fun j h => digest cd (node seed, (⟨address⟩ : BytesN 21),
         Adder.Surface.UInt8.ofNat j, node h)) := by
   have hd : digit digits i < 16 := Nat.mod_lt _ (by decide)
@@ -115,16 +115,13 @@ theorem cascade_eq (cd : Call) (seed address : Nat)
 
 theorem end_eq (cd : Call) (hc : Matches cd)
     (seed : Nat) (a : Loc) (ha : Small a)
-    (pos d k i : Nat) (hp : pos < 2^80) (hi : k+i < 40) :
+    (pos d k i : Nat) (hi : k+i < 40) :
     high 20 (endpoint (cd := cd) (seed := seed)
-      (pos := wadd (wmul S160.n k) pos) (digits := wshl (wmul 4 k) d) (i := i)
-      (address := wor (keyed a) (wshl 112 (wadd k i)))) =
+      (pos := pos+4+20*(k+i)) (digits := wshl (wmul 4 k) d) (i := i)
+      (address := wor (keyed a) (wshl 112 (k+i)))) =
     part (cd := cd) (seed := seed) (a := a) (pos := pos) (d := d) (i := k+i) := by
-  have off : wadd (wadd (wmul S160.n k) pos) (wadd 4 (wmul S160.n i)) = pos+4+20*(k+i) := by
-    unfold wadd wmul S160.n; omega
   rw [cascade_eq (hi := by omega), fold_eq, show wmul 4 k = 4*k by unfold wmul; omega,
     digit_shift (bound := hi), part, endValue, ← read_high _ _ (by decide : 20 ≤ 32)]
-  simp only [off, show wadd k i = k+i by unfold wadd; omega]
   apply fold_high
   intro j hj w
   have hj' : j < 15 := by have := List.mem_range'.mp hj; omega
