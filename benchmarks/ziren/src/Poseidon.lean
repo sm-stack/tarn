@@ -2,7 +2,6 @@ import Params
 
 open Adder.Surface Adder.Surface.View Ziren
 open Adder (wmod wand)
-set_option maxHeartbeats 450000
 set_option maxRecDepth 16000
 
 namespace KB
@@ -73,7 +72,7 @@ def full (a b c d start : Nat) : View (Nat × Nat × Nat × Nat) := do
   let mut y := b
   let mut z := c
   let mut w := d
-  for i in [0:(localCount 4 start)] do
+  for i in [0:4] do
     let k := start + 4 * i
     let (a', b', c', d') := (mix (sbox x outer[k]!) (sbox y outer[k+1]!)
       (sbox z outer[k+2]!) (sbox w outer[k+3]!))
@@ -103,7 +102,7 @@ def permute (a b c d : Nat) : View (Nat × Nat × Nat × Nat) := do
   let mut y := y0
   let mut z := z0
   let mut w := w0
-  for i in [0:(localCount 20 a)] do
+  for i in [0:20] do
     let first := cube (lane x 0 + inner[i]!)
     let x' := x - lane x 0 + first
     let s := sum4 (x' + y + z + w)

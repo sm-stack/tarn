@@ -31,32 +31,35 @@ Mode 3 totals. The satellite count excludes the wrapper.
 | Initial Surface port | 12,249,773 / 12,593,363 | 10,319,768 / 10,606,629 | 47,409 / 48,481 | 1 |
 | Optimized Surface port | 9,994,005 / 10,297,136 | 10,248,344 / 10,516,484 | 46,872 / 47,857 | 2 |
 | Before loop effect analysis | 9,839,824 / 10,142,955 | 10,572,164 / 10,840,304 | 48,392 / 49,377 | 2 |
-| **Current** | **9,838,314 / 10,141,445** | **10,570,640 / 10,838,780** | **48,385 / 49,370** | **2** |
+| Before source simplification | 9,838,314 / 10,141,445 | 10,570,640 / 10,838,780 | 48,385 / 49,370 | 2 |
+| **Current** | **9,734,019 / 10,037,150** | **10,408,426 / 10,676,566** | **47,639 / 48,624** | **2** |
 
-With loop effect analysis, [Chips.lean](src/Chips.lean) reads the first
-opening inside `interaction`. Compared with the build before that change,
-both paths save **1,510 execution gas**, 1,524 deployment gas and seven
-runtime bytes.
+The verifier now uses literal loop bounds and named [workspace layouts](src/Params.lean).
+The [manifest](Adder.toml) selects which functions share a frame. Hot loops
+use small arithmetic operations directly. Compared with the previous
+build, both paths save **104,295 execution gas**, 162,214 deployment gas
+and 746 runtime bytes.
 
-Against OPSuccinct, Adder saves 741,741 gas (7.01%) raw and 649,165 gas
-(6.02%) in Mode 3. Including base and calldata charges, the Anvil receipts show
-**13,033,538 gas raw** and **12,997,665 gas in Mode 3**. Both fit under
+Against OPSuccinct, Adder saves 846,036 gas (8.00%) raw and 753,460 gas (6.98%)
+in Mode 3. Including base and calldata charges, the Anvil receipts show
+**12,929,243 gas raw** and **12,893,370 gas in Mode 3**. Both fit under
 the Osaka cap.
 
 | Contract | Runtime bytes | Deploy gas | Runtime SHA-256 |
 |---|---:|---:|---|
-| Main | 21,477 | 4,692,485 | `eca22f2593c8c2a900e9a70cc09fef10f83a9d516797bb0f2961fb4332bbfa36` |
-| sat_0 | 9,914 | 2,166,694 | `e972c36a13b438d0711d5a12fa2c20a7332ddb1c3c3704c306e60f0eefc09bf2` |
-| sat_1 | 16,994 | 3,711,461 | `7e364464a4e586110d5977b913252b595c199ab576d98f4dafd1a275cbd1a0c7` |
-| ZeroRuns | 985 | 268,140 | `c2bd700d867d4a3b8dba1b3f67390b86fe6018ddf7d712b867365cca771c9a11` |
+| Main | 21,080 | 4,605,750 | `28aa7c19eb7253488cacc0b01aaa1686821b4c13d8a2604ce8e3053566fad115` |
+| sat_0 | 9,835 | 2,149,679 | `c84ac2d8fde03e206b31ba322fe18dcdd10f312c9e8269a78c223d5450b5d34f` |
+| sat_1 | 16,724 | 3,652,997 | `b089c933c7d1f5feb2c875c47e3348cb535266e756435842c2d8d4ad8718fe2c` |
+| ZeroRuns | 985 | 268,140 | `b9856e1d3e4c3528a049e238a0f7052ab7386bb5fea6882248dea0b65ce76f7f` |
 
 All five Forge tests passed. The named gas logs matched the Anvil and
 revm measurements. The Rust harness confirmed 16 raw and eight compressed
-rejections.
+rejections. Native Lean replay also passed the parity and mutation checks.
 
-Verification and `leanchecker --fresh AuditReplay` passed for **273 proof
+Verification and `leanchecker --fresh AuditReplay` passed for **286 proof
 modules** with only `[propext, Quot.sound]`. The audit checked both pins
 and both tamper tests.
+
 The constructor checks both satellite code hashes with `EXTCODEHASH`.
 The [Forge test](test/Ziren.t.sol) substitutes each satellite in turn
 and checks that deployment fails.

@@ -3,7 +3,6 @@ import Transcript
 open Adder.Surface Adder.Surface.View Ziren
 open Adder (choose weq wlt wiszero)
 open E4 FS
-set_option maxHeartbeats 550000
 set_option maxRecDepth 32000
 
 namespace GKR
@@ -17,11 +16,11 @@ def rawAt (cd : Call) (o : Nat) := cd (layerStart+o) >>> 128
 def cubic (h claim pos x raw : Nat) : View (Nat × Nat × Nat) := do
   let cd ← context
   let low := rawAt cd pos
-  let c0 := reverse128 low
+  let c0 := reverseField low
   let high := cd (layerStart+pos+16)
   let (c2,c3) := reversePair high
-  let c1 := minus (minus claim (plus c0 c0)) (plus c2 c3)
-  let joined := (low <<< 128) ||| reverse128 c1
+  let c1 := E4.sub (E4.sub claim (E4.add c0 c0)) (E4.add c2 c3)
+  let joined := (low <<< 128) ||| reverseField c1
   let next ← View.keccakPacked [(h,0,32),(joined,0,32),(high,0,32)]
   -- The caller validated every field before dispatch. When the masked
   -- initial draw equals those canonical LE bytes, no rejection occurred.
@@ -32,12 +31,12 @@ def cubic (h claim pos x raw : Nat) : View (Nat × Nat × Nat) := do
     let (d, _n, r, ok) ← squeeze next 8
     rdigest := d
     valid := ok &&& weq x r
-  let v := plus c0 (mul x (plus c1 (mul x (plus c2 (mul x c3)))))
+  let v := E4.add c0 (mul x (E4.add c1 (mul x (E4.add c2 (mul x c3)))))
   return (rdigest,v,valid)
 
 def factor (x y : Nat) :=
   -- Doubling a canonical element still fits each 32-bit lane.
-  plus (minus (minus 1 x) y) (mul x (y+y))
+  E4.add (E4.sub (E4.sub 1 x) y) (mul x (y+y))
 
 -- The header supplies the first eight coordinates. Each later point
 -- inserts the line challenge before the first trace variable. The previous
@@ -50,13 +49,13 @@ def reduceLayer (p : Array Nat) (h pos n claim line target : Nat) : View (Nat ×
   let mut valid := 1
   let prev := choose (weq n 8) 0 (pos - (80 + 64*(n-1)))
   let mut i := 0
-  for _ in [0:(n &&& 63)] do
+  for _ in [0:n] do
     let j := n-1-i
     let raw := rawAt cd (pos+80+16*j)
-    let x := reverse128 raw
+    let x := reverseField raw
     let old := read cd (layerStart+prev+80+16*(j-wlt (8-1) j))
     let prior := choose (weq j (8-1)) line old
-    let y := choose (weq n 8) (choose (wiszero j) line (p[4+(j &&& 7)]!)) prior
+    let y := choose (weq n 8) (choose (wiszero j) line (p[Layer.left+(j &&& 7)]!)) prior
     let (stepdigest, stepclaim, stepok) ← cubic digest v (pos+80+16*n+48*i) x raw
     weight := mul weight (factor x y)
     digest := stepdigest
@@ -91,14 +90,14 @@ def evaluateLine (cd : Call) (pos x : Nat) :=
 -- and coordinates one through seven. Layer zero consumes that point.
 def verifyRounds (p : Array Nat) : View (Array Nat) := do
   let cd ← context
-  let mut num := p[0]!
-  let mut den := p[1]!
-  let mut line := p[2]!
-  let mut digest := p[3]!
-  let mut left := p[4]!
+  let mut num := p[Layer.numer]!
+  let mut den := p[Layer.denom]!
+  let mut line := p[Layer.line]!
+  let mut digest := p[Layer.digest]!
+  let mut left := p[Layer.left]!
   let mut pos := 384
   let mut ok := 1
-  for i in [0:(localCount 21 p.size)] do
+  for i in [0:21] do
     let n := 8+i
     let (h,valid) ← checkLayer p pos n num den line digest left
     let (rdigest,rleft,rvalue,rok) ← squeeze h 8
@@ -110,13 +109,13 @@ def verifyRounds (p : Array Nat) : View (Array Nat) := do
     left := rleft
     pos := pos+80+64*n
   let mut out := p
-  out := out.set! 0 ok
-  out := out.set! 1 num
-  out := out.set! 2 den
-  out := out.set! 3 line
-  out := out.set! 4 digest
-  out := out.set! 5 left
+  out := out.set! Outcome.valid ok
+  out := out.set! Outcome.numer num
+  out := out.set! Outcome.denom den
+  out := out.set! Outcome.line line
+  out := out.set! Outcome.digest digest
+  out := out.set! Outcome.left left
   return out
 
 def outcome (p : Array Nat) :=
-  (p[0]!,p[1]!,p[2]!,p[3]!,p[4]!)
+  (p[Outcome.valid]!,p[Outcome.numer]!,p[Outcome.denom]!,p[Outcome.line]!,p[Outcome.digest]!)

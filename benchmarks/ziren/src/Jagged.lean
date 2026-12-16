@@ -3,7 +3,6 @@ import Monomials
 open Adder.Surface Adder.Surface.View Ziren
 open Adder (choose weq wlt wmod wdiv)
 open E4 FS
-set_option maxHeartbeats 1400000
 set_option maxRecDepth 32000
 
 namespace PCS
@@ -11,13 +10,13 @@ namespace PCS
 def makeBasis (input : Array Nat) (dst point n : Nat) : View (Array Nat) := do
   let mut s := input
   s := s.set! dst 1
-  for i in [0:(n &&& 15)] do
+  for i in [0:n] do
     let step := 1 <<< i
     for j in [0:(step &&& 1023)] do
       let x := s[point+i]!
       let a := s[dst+j]!
       let b := Fold.mul x a
-      s := s.set! (dst+j) (Fold.minus a b)
+      s := s.set! (dst+j) (E4.sub a b)
       s := s.set! (dst+j+step) b
   return s
 
@@ -36,31 +35,31 @@ def tensor (p scratch : Array Nat) : View (Array Nat) := do
   -- Slots 0..9 hold challenges, 10..577 hold tensor weights.
   -- The join tables end at 1113, followed by the 51 point values.
   let mut initial := scratch
-  for j in [0:(localCount 10 p.size)] do
-    initial := initial.set! j (p[891+j]!)
-  for j in [0:(localCount 51 p.size)] do
-    initial := initial.set! (1114+j) (p[840+j]!)
+  for j in [0:10] do
+    initial := initial.set! (Scratch.challenge j) (p[Tensor.challenge j]!)
+  for j in [0:51] do
+    initial := initial.set! (Scratch.point j) (p[Tensor.point j]!)
   let mut s := initial
-  s := s.set! 10 1
-  for i in [0:(localCount 10 p.size)] do
+  s := s.set! (Scratch.weights 0) 1
+  for i in [0:10] do
     -- Traverse from the highest bit down. Only prefixes of the
     -- 567 requested weights need children. Descend in place.
     let count := 1 + (566 >>> (10-i))
-    for j in [0:(count &&& 511)] do
-      let x := s[9-i]!
+    for j in [0:count] do
+      let x := s[Scratch.challenge 9-i]!
       let idx := count-1-j
-      let a := s[10+idx]!
+      let a := s[Scratch.weights idx]!
       let b := Fold.mul x a
-      s := s.set! (10+2*idx) (Fold.minus a b)
-      s := s.set! (11+2*idx) b
+      s := s.set! (Scratch.weights (2*idx)) (E4.sub a b)
+      s := s.set! (Scratch.weights 1+2*idx) b
   let starts : Array Nat := #[46298,47570,49418,50066,50698,57154,57770,
     46938,48210,49610,50130,51482,57314,57898]
   let sizes : Array Nat := #[40,40,12,4,49,10,8,12,48,1,8,327,1,5]
   let mut ac := 0
   let mut bd := 0
   let mut both := 0
-  let mut pos := 10
-  for i in [0:(localCount 14 p.size)] do
+  let mut pos := Scratch.weights 0
+  for i in [0:14] do
     pos := pos+weq i 7
     let offset := (starts[i]!-openingBase) >>> 4
     for j in [0:(sizes[i]! &&& 511)] do
@@ -71,24 +70,24 @@ def tensor (p scratch : Array Nat) : View (Array Nat) := do
       bd := bd + mulmod b d modulus
       both := both + mulmod (a+b) (c+d) modulus
     pos := pos+sizes[i]!
-  s := s.set! 9 (finishDot ac bd both)
+  s := s.set! Joined.total (finishDot ac bd both)
   return s
 
 def tables (input : Array Nat) : View (Array Nat) := do
   let mut s := input
   let sizes : Array Nat := #[56,176,136,80]
   let mut pos := 0
-  for i in [0:(localCount 4 s.size)] do
-    for j in [0:(localCount 5 s.size)] do
-      s := s.set! (1040+j) (s[1115+5*i+j]!)
-      s := s.set! (1045+j) (s[1140+5*i+j]!)
-    let a ← makeBasis s 1050 1040 5
-    let b ← makeBasis a 1082 1045 5
+  for i in [0:4] do
+    for j in [0:5] do
+      s := s.set! (Scratch.pointA j) (s[Scratch.point 1+5*i+j]!)
+      s := s.set! (Scratch.pointB j) (s[Scratch.point 26+5*i+j]!)
+    let a ← makeBasis s (Scratch.basisA 0) (Scratch.pointA 0) 5
+    let b ← makeBasis a (Scratch.basisB 0) (Scratch.pointB 0) 5
     s := b
     for j in [0:(sizes[i]! &&& 255)] do
       let k := pos+j
       let row := joins[k / 24]! >>> (10*(k % 24))
-      s := s.set! (590+k) (Fold.mul s[1050+(row &&& 31)]! s[1082+((row >>> 5) &&& 31)]!)
+      s := s.set! (Scratch.joins k) (Fold.mul s[Scratch.basisA (row &&& 31)]! s[Scratch.basisB ((row >>> 5) &&& 31)]!)
     pos := pos+sizes[i]!
   return s
 
@@ -99,13 +98,13 @@ def bucket (s : Array Nat) (start count : Nat) : View Nat := do
   let mut ac := 0
   let mut bd := 0
   let mut both := 0
-  for j in [0:(count &&& 127)] do
+  for j in [0:count] do
     let i := start+j
     let row := monomials[wdiv i 7]! >>> (34*wmod i 7)
     let x := s[row &&& 1023]!
-    let u := s[646+((row >>> 10) &&& 255)]!
-    let v := s[822+((row >>> 18) &&& 255)]!
-    let w := s[958+((row >>> 26) &&& 255)]!
+    let u := s[Joined.second ((row >>> 10) &&& 255)]!
+    let v := s[Joined.third ((row >>> 18) &&& 255)]!
+    let w := s[Joined.fourth ((row >>> 26) &&& 255)]!
     let (a,b) := splitPair (Fold.mul x u)
     let (c,d) := splitPair (Fold.mul v w)
     let modulus := 0xfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffd
@@ -118,22 +117,22 @@ def walk (input : Array Nat) : View (Nat × Nat) := do
   let s ← tables input
   let mut acc := 0
   let mut pos := 0
-  for i in [0:(localCount 49 s.size)] do
+  for i in [0:49] do
     let n := bucketSizes[i]!
     let term ← bucket s pos n
-    acc := Fold.plus acc (Fold.mul term s[590+i]!)
+    acc := E4.add acc (Fold.mul term s[Joined.first i]!)
     pos := pos+n
-  acc := Fold.mul acc (Fold.minus 1 (s[1114]!))
-  for i in [0:(localCount 9 s.size)] do
-    let selectAt := choose (wlt i 5) 1135 1155
+  acc := Fold.mul acc (Fold.minus 1 (s[Scratch.point 0]!))
+  for i in [0:9] do
+    let selectAt := choose (wlt i 5) (Scratch.point 21) (Scratch.point 41)
     acc := Fold.mul acc (Fold.minus 1 (s[selectAt+i]!))
   -- tables preserves the tensor sum in slot 9.
-  return (s[9]!, acc)
+  return (s[Joined.total]!, acc)
 
 def evaluate (p : Array Nat) : View (Array Nat) := do
-  let t ← tensor p (Array.replicate 1166 (0 : Nat))
+  let t ← tensor p Scratch.zeros
   let (v,w) ← walk t
-  return (p.set! 0 v).set! 1 w
+  return (p.set! Tensor.total v).set! Tensor.walked w
 
-def answers (s : Array Nat) := (s[0]!,s[1]!)
+def answers (s : Array Nat) := (s[Tensor.total]!,s[Tensor.walked]!)
 end PCS

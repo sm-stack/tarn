@@ -1,13 +1,13 @@
 import Setup
 open Adder.Surface Adder.Surface.View
 open Adder (choose weq wlt wiszero)
-set_option maxHeartbeats 4000000
 set_option maxRecDepth 32000
 
 namespace Airbender
+open State (mem)
 
 def register (cd : Call)
-    (i : Nat) := swap32 (cd (4*i) >>> 224)
+    (i : Nat) := ByteSwap.reverse32 (cd (4*i) >>> 224)
 
 def timestamp (cd : Call)
     (i : Nat) :=
@@ -32,19 +32,19 @@ def hashInitial (image : Array Nat) : View Nat := do
 def initialSeed : View Nat := do
   let cd ← context
   let mut image := Array.replicate 45 (0 : Nat)
-  for i in [0:(← turns 33)] do
+  for i in [0:33] do
     let (lo, hi) := timestamp cd i
     let value := choose (weq i 32) finalPc (register cd i)
-    let triple := (swap32 value <<< 64) ||| (swap32 lo <<< 32) ||| swap32 hi
+    let triple := swapLanes ((value <<< 64) ||| (lo <<< 32) ||| hi)
     let j := 3+3*i
     let k := j >>> 3
     let bits := 32*(j &&& 7)
     image := image.set! k (image[k]! ||| ((triple <<< 160) >>> bits))
     image := image.set! (k+1) (triple <<< (416-bits))
   image := image.set! 12 (image[12]! ||| 0x01000000)
-  for i in [0:(← turns 16)] do
+  for i in [0:16] do
     image := image.set! (13+i) capImage[i]!
-    image := image.set! (29+i) (swap32 (cd (285+25*i) &&& digestMask))
+    image := image.set! (29+i) (swapLanes (cd (285+25*i) &&& digestMask))
   -- Keep the hash in a distinct frame even after do-block simplification.
   let h ← hashInitial image
   return h ||| 0
@@ -54,22 +54,22 @@ def boundaries (s : Array Nat) : View Nat := do
   let cd ← context
   let mut reads := 1
   let mut writes := 1
-  for i in [0:(← turns 33)] do
+  for i in [0:33] do
     let pc := weq i 32
     let v := choose pc finalPc (register cd i)
     let (lo, hi) := timestamp cd i
-    let base := s[mem+6]! + choose pc 2 (s[mem]!*i)
-    reads := mul reads (base + s[mem+2]!*lo + s[mem+3]!*hi +
-      s[mem+4]!*(v &&& 65535) + s[mem+5]!*(v >>> 16))
-    writes := mul writes (base + pc*4*s[mem+2]!)
-  for i in [0:(← turns 4)] do
+    let base := s[mem 6]! + choose pc 2 (s[mem 0]!*i)
+    reads := mul reads (base + s[mem 2]!*lo + s[mem 3]!*hi +
+      s[mem 4]!*(v &&& 65535) + s[mem 5]!*(v >>> 16))
+    writes := mul writes (base + pc*4*s[mem 2]!)
+  for i in [0:4] do
     reads := mul reads (mul s[i]! s[32+i]!)
     writes := mul writes (mul s[4+i]! s[36+i]!)
   let mut ok := weq reads writes
-  for k in [0:(← turns 3)] do
+  for k in [0:3] do
     let mut n := 0
     let mut d := 1
-    for i in [0:(← turns 4)] do
+    for i in [0:4] do
       let j := 8+8*k+i
       n := reduce (n*s[j+4]! + d*s[j]!)
       d := mul d s[j+4]!

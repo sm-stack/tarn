@@ -11,30 +11,29 @@ abbrev finalPc : Nat := 278032
 abbrev proofBytes : Nat := 109268
 abbrev whirStart : Nat := 21571
 
--- Word offsets in the shared buffer. The circuit inputs occupy 0..105.
-abbrev cache : Nat := 112
-abbrev gates : Nat := 132
-abbrev point : Nat := 252
-abbrev mem : Nat := 277
-abbrev beta : Nat := 284
-abbrev delta : Nat := 285
-abbrev valid : Nat := 420
-abbrev seed : Nat := 421
-abbrev cursor : Nat := 422
-abbrev claim : Nat := 423
-abbrev mixing : Nat := 430
-abbrev words : Nat := 432
+-- Circuit columns include six padding words. The point survives the handoff
+-- to WHIR. The last two of the nine memory challenges are beta and delta.
+buffer! State [
+  columns : 112, cache : 20, gates : 120, point : 25, mem : 9,
+  valid : 1 @ 420, seed : 1, cursor : 1, claim : 1,
+  weight : 1, active : 1, coord : 1, delin : 1, lowLane : 1, highLane : 1,
+  mixing : 1, reserved : 1
+]
 
--- Keep fixed iteration bounds symbolic during kernel reduction.
-def count (n witness : Nat) := Adder.wadd n (Adder.wand witness 0)
+-- WHIR overlays expired circuit data on either side of the point.
+buffer! Oracle [
+  coeff : 64, powers : 142, basis : 32,
+  gamma : 14 @ 277, folds : 5, cap : 16, nextCap : 16, draws : 24,
+  leaf : 1, leafX : 1
+]
+
+def beta := State.mem 7
+def delta := State.mem 8
 
 -- Mark a completed update at the boundary of a counted loop.
 def store (s : Array Nat)
     (i value : Nat) : View (Array Nat) := do
   return s.set! i value
-
-def turns (n : Nat) : View Nat := do
-  return count n (← View.calldataLength)
 
 def mul (x y : Nat) := mulmod x y p
 
@@ -69,7 +68,8 @@ def pair (cd : Call)
 def decodePair (pos i : Nat) : View (Nat × Nat × Nat) := do
   return pair (← context) pos i
 
-def swap32 (w : Nat) :=
+-- Reverse bytes within all eight u32 lanes, preserving their order.
+def swapLanes (w : Nat) :=
   let a := 0x00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff
   let b := 0x0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff
   let t := ((w >>> 8) &&& a) ||| ((w &&& a) <<< 8)

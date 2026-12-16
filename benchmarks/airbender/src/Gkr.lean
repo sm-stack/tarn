@@ -1,10 +1,10 @@
 import Circuit
 open Adder.Surface Adder.Surface.View
 open Adder (choose weq wlt wiszero)
-set_option maxHeartbeats 6000000
 set_option maxRecDepth 32000
 
 namespace Airbender
+open State (point mem valid seed cursor claim mixing)
 
 def decode (input : Array Nat)
     (n : Nat) : View (Array Nat) := do
@@ -12,7 +12,7 @@ def decode (input : Array Nat)
   let run : Run := ⟨input[cursor]!, n⟩
   let mut s := input
   let mut ok := s[valid]! &&& padded cd run
-  for i in [0:((n >>> 1) &&& 63)] do
+  for i in [0:(n >>> 1)] do
     let (a, b, v) ← decodePair s[cursor]! i
     ok := ok &&& v
     s := s.set! (2*i) a
@@ -43,7 +43,7 @@ def oddTranscript (s : Array Nat) : View Nat := do
     33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47]
   let mut image := Array.replicate 40 (0 : Nat)
   image := image.set! 0 (pack s[seed]! s[0]!)
-  for i in [0:(← turns 39)] do
+  for i in [0:39] do
     image := image.set! (1+i) (pack s[order[1+2*i]!]! s[order[2+2*i]!]!)
   let h ← View.keccakPrefixRange (header := [(s[seed]!, 0, 16)]) (xs := image)
     (start := 0) (count := 40) (off := 0) (width := 32)
@@ -59,14 +59,18 @@ def evenTranscript (input : Array Nat)
     image := image.set! (i+1) (pack input[column n (2*i)]! input[column n (2*i+1)]!)
   return Adder.keccakBytes cd (Adder.arrBytes (a := image) (start := 0) (count := len+1) (width := 32))
 
+def transcript (input : Array Nat) (n : Nat) : View Nat := do
+  let mut d := 0
+  if n = 74 then
+    d ← oddTranscript input
+  else
+    d ← evenTranscript input n
+  return d
+
 def absorb (input : Array Nat)
     (n : Nat) : View (Array Nat) := do
   let cd ← context
-  let mut d := 0
-  for _ in [0:(weq n 74)] do
-    d ← oddTranscript input
-  for _ in [0:(wiszero (weq n 74))] do
-    d ← evenTranscript input n
+  let d ← transcript input n
   return input.set! seed (Adder.keccak cd [d])
 
 def startGkr (input : Array Nat) : View (Array Nat) := do
@@ -74,9 +78,9 @@ def startGkr (input : Array Nat) : View (Array Nat) := do
   let (start, ok) ← work (← initialSeed) 685 20
   let mut s := input
   let mut h := start
-  for i in [0:(← turns 9)] do
+  for i in [0:9] do
     h := Adder.keccak cd [h]
-    s := s.set! (mem+i) (challenge h)
+    s := s.set! (mem i) (challenge h)
   s := s.set! seed h
   s := s.set! valid ok
   s := s.set! cursor 693
@@ -87,12 +91,12 @@ def startGkr (input : Array Nat) : View (Array Nat) := do
   let x := challenge s[seed]!
   let hy := Adder.keccak cd [s[seed]!]
   let y := challenge hy
-  s := s.set! point x
-  s := s.set! (point+1) y
+  s := s.set! (point 0) x
+  s := s.set! (point 1) y
   s := s.set! seed (Adder.keccak cd [hy])
-  for i in [0:(← turns 10)] do
-    let x := s[point]!
-    let y := s[point+1]!
+  for i in [0:10] do
+    let x := s[point 0]!
+    let y := s[point 1]!
     let lo := interpolate x s[4*i]! s[4*i+1]!
     let hi := interpolate x s[4*i+2]! s[4*i+3]!
     s := s.set! i (interpolate y lo hi)
@@ -107,14 +111,14 @@ def sumcheck (input : Array Nat)
   let mut h := s[seed]!
   let alpha := challenge h
   let mut v := 0
-  for i in [0:(arity &&& 127)] do
+  for i in [0:arity] do
     v := horner alpha v s[arity-1-i]!
   let run : Run := ⟨s[cursor]!, 2*rounds⟩
   let mut ok := s[valid]! &&& padded cd run
-  for i in [0:(rounds &&& 31)] do
+  for i in [0:rounds] do
     let (b, c, canonical) ← decodePair s[cursor]! i
     ok := ok &&& canonical
-    let z := s[point+i]!
+    let z := s[point i]!
     let a := p + v - mul z (b+c)
     let t := p+1-z
     let u := p+2*z-1
@@ -123,7 +127,7 @@ def sumcheck (input : Array Nat)
     h := Adder.keccak cd [Adder.keccakOf cd [(h, 0, 32), (low, 0, 32), (high, 0, 32)]]
     let r := challenge h
     v := reduce (a + mul r (b + mul r c))
-    s := s.set! (point+i) r
+    s := s.set! (point i) r
   s := s.set! mixing (challenge s[seed]!)
   s := s.set! claim v
   s := s.set! valid ok
@@ -134,7 +138,7 @@ def sumcheck (input : Array Nat)
 def linesCheck (s : Array Nat)
     (k a : Nat) : View Nat := do
   let mut v := 0
-  for i in [0:(count 10 k)] do
+  for i in [0:10] do
     let j := 9-i
     -- Only the final reduction exchanges the two leading pairs.
     let col := j ^^^ (2*weq k 21*wlt j 4)
@@ -148,7 +152,7 @@ def linesCheck (s : Array Nat)
 def compress (input : Array Nat) : View (Array Nat) := do
   let cd ← context
   let mut s := input
-  for i in [0:(← turns 20)] do
+  for i in [0:20] do
     let k := i+2
     s ← sumcheck s k 10
     s ← decode s 20
@@ -156,34 +160,35 @@ def compress (input : Array Nat) : View (Array Nat) := do
     s := s.set! valid (s[valid]! &&& ok)
     s ← absorb s 20
 
-    for j in [0:(k &&& 31)] do
-      s := s.set! (point+k-j) s[point+k-j-1]!
-    s ← store s point (challenge s[seed]!)
+    for j in [0:k] do
+      s := s.set! (point k-j) s[point k-j-1]!
+    s ← store s (point 0) (challenge s[seed]!)
     s := s.set! seed (Adder.keccak cd [s[seed]!])
-    for j in [0:(← turns 10)] do
-      s := s.set! j (interpolate s[point]! s[2*j]! s[2*j+1]!)
+    for j in [0:10] do
+      s := s.set! j (interpolate s[point 0]! s[2*j]! s[2*j+1]!)
   return s
 
 -- The last layer needs only the columns, derived values and challenges. Keep the
 -- gate workspace private and transfer just the validity bit.
 def checkBase (input : Array Nat) : View (Array Nat) := do
-  let mut t := Array.replicate words (0 : Nat)
-  for i in [0:(count 132 input[0]!)] do
+  let mut t := State.zeros
+  for i in [0:132] do
     t := t.set! i input[i]!
-  for i in [0:(count 34 input[0]!)] do
-    t := t.set! (point+i) input[point+i]!
-  t ← relations t input[0]!
+  -- Copy the contiguous point and memory challenges.
+  for i in [0:34] do
+    t := t.set! (point 0+i) input[point 0+i]!
+  t ← relations t
   let rhs ← baseGates t input[mixing]!
   return input.set! valid (input[valid]! &&& weq rhs input[claim]!)
 
 def circuit (input : Array Nat) : View (Array Nat) := do
   let mut s := input
   let arities : Array Nat := #[10, 12, 18, 26, 74, 106]
-  for i in [0:(← turns 4)] do
+  for i in [0:4] do
     s ← sumcheck s 22 arities[i]!
     let n := arities[i+1]!
     s ← decode s n
-    for _ in [0:(weq i 3)] do
+    if i = 3 then
       s ← vectors s
     let rhs ← upper s (4-i) s[mixing]!
     s := s.set! valid (s[valid]! &&& weq rhs s[claim]!)

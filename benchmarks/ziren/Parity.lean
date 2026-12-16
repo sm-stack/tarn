@@ -21,7 +21,7 @@ def legacy (x y : Nat) : Nat × Bool :=
    decide (cross = wmulmod (a+b) (c+d) m - ac - bd))
 
 def checkedProduct (x y : Nat) : IO Nat := do
-  unless reversePair (x <<< 128 ||| y) == (reverse128 x,reverse128 y) do
+  unless reversePair (x <<< 128 ||| y) == (reverseField x,reverseField y) do
     throw (IO.userError "paired extension byte reversal mismatch")
   let (v,exact) := legacy x y
   unless exact && product x y == v do
@@ -98,7 +98,7 @@ def compareMono (cd : Call) (s : Array Nat) : IO Unit := do
         x := x*x % prime
       let mut value := 0
       for i in [0:32] do
-        value := plus (mul value x) (Lanes.compact s[553-i]!)
+        value := plus (mul value x) (Lanes.pack s[553-i]!)
       total := plus total (mul factor value)
     let .ok got := Whir.mono s weights dst q k cd | throw (IO.userError "monomial pass failed")
     unless got == total do throw (IO.userError s!"monomial mismatch at {dst}")

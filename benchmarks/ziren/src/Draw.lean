@@ -10,7 +10,7 @@ def draw (digest unread : Nat) : View (Nat × Nat × Nat × Nat × Nat) := do
   let mut b := 0
   let mut ok := 1
   let shifts : Array Nat := #[0,0,128,128]
-  for i in [0:(localCount 4 digest)] do
+  for i in [0:4] do
     let (next,n,x,valid) ← squeeze h left
     h := next
     left := n

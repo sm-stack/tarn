@@ -1,6 +1,5 @@
 import Params
 open Adder.Surface Adder.Surface.View Ziren
-set_option maxHeartbeats 650000
 set_option maxRecDepth 32000
 
 -- The caller hashes the raw leaf. Each bit of the query index orders
@@ -8,7 +7,7 @@ set_option maxRecDepth 32000
 def climb (start depth index node : Nat) : View Nat := do
   let cd ← context
   let mut h := node
-  for i in [0:((depth >>> 2) &&& 7)] do
+  for i in [0:(depth >>> 2)] do
     let pos := start + 128*i
     let bits := index >>> (4*i)
     let s0 ← View.loadWord (pos+0)
