@@ -523,8 +523,13 @@ structure View where
   /-- Bounds fixed by the caller before any local allocation. A satellite
       entry starts with polymorphic empty bounds instead. -/
   frameBounds : Bool := false
+  /-- State before any scratch allocation in this function or loop turn. -/
+  entryState : Option String := none
   /-- A callee has returned fresh storage to this continuation. -/
   extended : Option String := none
+  /-- Project each returned capacity at its original allocation, even
+      when several nested calls forward the same heap cursor. -/
+  sizes : List (Nat × String) := []
   ctr : Option Nat := none
   ctrH : String := "(fun _ h => False.elim (Option.some_ne_none _ (Eq.symm h)))"
   /-- In a turn whose bounds are kept a side of a test at a time: the
@@ -1320,17 +1325,37 @@ def copySite? (c : Ctx) (pc : Nat) (w : List Nat) : Option (Nat × Option Nat) :
   guard (Snapshot.bulkCheck c pc)
   return (r,none)
 
-/-- A local allocation changes the layout before an unchecked read or a
-    nested loop. Instantiate the physical environment from the current
-    state, and transport the logical bounds from the frame entry. -/
-private def Job.atLayout (j : Job) (v : View) (h : String) : String × String :=
-  if j.heap && v.body.isSome && v.nodes.any (· matches .anew ..) then
-    (s!" (env := WordCopy.layoutOf {h})", s!"(WordCopy.boundsAt {v.hb} rfl rfl)")
+-- A local allocation or an allocating callee can change the physical
+-- layout without changing the registers used by the source graph.
+private def View.moves (v : View) : Bool :=
+  v.extended.isSome || (v.entryState.isSome && v.nodes.any (· matches .anew ..))
+
+private def View.layoutArg (v : View) (h : String) : String :=
+  if v.moves then s!" (env := WordCopy.layoutOf {h})" else ""
+
+-- Infer the source environment from the evidence before checking the result.
+-- Otherwise a target fenv (itself a withRegs) can force e := callEnv args.
+private def transport (rule st proof : String) : String :=
+  s!"(have moved := {rule} (WordCopy.layoutOf {st}) {proof}; moved)"
+
+private def Facts.atState (fs : Facts) (h : String) : Facts :=
+  fs.map fun (x,b,p) => (x,b,s!"(GenArr.moveChosen (WordCopy.layoutOf {h}) {p} rfl rfl)")
+
+private def View.knownAt (v : View) (fs : Facts) (h : String) : String :=
+  if !v.moves then fs.proof else
+    -- Comparing two extensions directly can force reduction of their
+    -- unrelated sizes. Both agree with the entry registers.
+    let fs := (v.entryState.map fs.atState).getD fs
+    (fs.atState h).proof
+
+private def View.atLayout (v : View) (h : String) : String × String :=
+  if v.moves then
+    (v.layoutArg h, if v.frameBounds || v.ctr.isSome || !v.bounds.isEmpty then s!"(WordCopy.boundsAt {v.hb} rfl rfl)" else v.hb)
   else ("", v.hb)
 
-private def Job.withinProof (j : Job) (v : View) (facts : Facts) (i : Nat) (h : String) : String :=
-  let (layout,hb) := j.atLayout v h
-  s!"(within_sound{layout} {v.ok} given{i} {facts.proof} {v.ctrH} {hb})"
+private def View.withinProof (v : View) (facts : Facts) (i : Nat) (h : String) : String :=
+  let (layout,hb) := v.atLayout h
+  s!"(within_sound{layout} {v.ok} given{i} {v.knownAt facts h} {v.ctrH} {hb})"
 
 private theorem dropPrefix (xs ys : List Nat) : drop xs.length (xs ++ ys) = ys := by
   induction xs with
@@ -1444,7 +1469,7 @@ def romStep (j : Job) (v : View) (facts : Facts) (s : CState) (name h : String) 
         let bad := whys.set q wrong
         addMutant rule "a wrong premise for a packed read" (fun _ => claim bad)
           (fun _ => withinOk v.c facts.pairs v.ctr v.bounds bad F uses)
-    hf := j.withinProof v facts i h
+    hf := v.withinProof facts i h
   let claim := fun g d fs => s!"Rom.lookupOk μ {v.name} {tab} {a} {z.r} {z.x} {d} {boolText g} {pairsText fs} {name} {nn}{arg}"
   let ok := fun g d fs => Rom.lookupOk j.μ v.c z.t a z.r z.x d g fs s u addr
   unless ok z.guarded z.d F do throw s!"bad packed read at {s.pc}"
@@ -2220,7 +2245,7 @@ def walk (j : Job) (v : View) (facts : Facts) : Nat → Nat → List Nat → Lis
         addCheck s!"forward{i}" (claim x)
         addMutant "forwardOk" "a different index" (fun _ => claim (x+1))
           (fun _ => Simplify.forwardOk j.μ v.c r (x+1) a s t)
-        let hf := j.withinProof v facts i h
+        let hf := v.withinProof facts i h
         return ← walk j v facts fuel (n-1) w.tail l.tail t nn s!"h{i}"
           (pre ++ s!"Simplify.forward_to {v.ok} {qT} forward{i} {hf} {h} fun _ h{i} =>\n  ")
       let joinSite := if j.heap && v.nodes.any (· matches .aite ..) then
@@ -2605,7 +2630,7 @@ def walk (j : Job) (v : View) (facts : Facts) : Nat → Nat → List Nat → Lis
         addMutant "withinOk" "an index below a length by a test the path did not pass"
           (fun _ => within [] v.ctr whys F uses) (fun _ => withinOk v.c [] v.ctr v.bounds whys F uses)
         walk j v facts fuel (n - m) wn (l.drop (w.length - wn.length)) sn nn hn
-          (pre ++ s!"fseg_to {v.ok} {qT} seg{i} {j.withinProof v facts i h} {h} fun _ h{i} =>\n  ")
+          (pre ++ s!"fseg_to {v.ok} {qT} seg{i} {v.withinProof facts i h} {h} fun _ h{i} =>\n  ")
 
 def Job.walk (j : Job) (v : View) (facts : Facts) (n : Nat) (wit : List Nat) (s : CState) (name h : String) :
     GenM (CState × String × String × List Nat × String) := do
@@ -2978,26 +3003,102 @@ partial def learn (v : View) (facts : Facts) (x : Nat) (nz : Bool) (proof : Stri
     else pure facts
   | _ => pure facts
 
+theorem moveChosen {μ : Nat} {cd : Call} {L : Loops} {e : Env} {g : List Node}
+    {r : Nat} {b : Bool} (layout : Env) (h : Chosen (den μ cd L e g r) b)
+    (hw : layout.word = e.word) (ha : layout.arr = e.arr) :
+    Chosen (den μ cd L layout g r) b := by
+  have eq : withRegs layout e = layout := by simp only [withRegs, ← hw, ← ha]
+  have p := WordCopy.chosenAt layout h
+  rw [eq] at p
+  exact p
+
+
+/-- Transport the caller through each allocation in a callee. Keep the
+    extension function so the callee state matches the same sequence of
+    extensions on top of its own entry environment. -/
+structure Growth {μ : Nat} {cd : Call} {L : Loops} {g : List Node} {s : CState}
+    {m : Machine} {e : Env} (_ : AState μ cd L e g s m) (P : Env) (F : Env → Env) : Prop where
+  state : AState μ cd L P g s m
+  word : P.word = e.word
+  arr : P.arr = e.arr
+  frame : ∀ args stack, F (fenv e args stack) = fenv P args stack
+  saved : P.saved = e.saved
+
+theorem startGrowth {μ : Nat} {cd : Call} {L : Loops} {g : List Node} {s m} {e : Env}
+    (h : AState μ cd L e g s m) : Growth h e id :=
+  ⟨h,rfl,rfl,fun _ _ => rfl,rfl⟩
+
+theorem grow {μ : Nat} {cd : Call} {L : Loops} {g : List Node} {s m} {e P : Env}
+    {h : AState μ cd L e g s m} {F : Env → Env} {j lo size : Nat}
+    (pre : WordCopy.prefixOk j lo s = true) (hg : Growth h P F)
+    (base : P.base 0 = lo) (adj : ∀ i, P.base (i+1) = P.base i + 32 * P.cap i) :
+    Growth h (WordCopy.extend P j lo size) (fun E => WordCopy.extend (F E) j lo size) := by
+  refine ⟨WordCopy.extend_ok base adj pre hg.state,hg.word,hg.arr,?_,hg.saved⟩
+  intro args stack
+  rw [hg.frame]
+  rfl
+
+
+theorem backExtended {μ : Nat} [Modulus μ] {cd : Call} {bs : List Body} {L : Loops}
+    {env P : Env} {g : List Node} {cg c : Ctx} (hg : CtxOk g cg) {B : Body}
+    (hc : CtxOk B.nodes c) {f : Nat} {args aargs : List Nat}
+    (hL : let st : St := ⟨args.map (den μ cd L env g), aargs.map (aden μ cd L env g)⟩
+      L.called f st = .done ⟨B.next.map (den μ cd (loopsBelow μ cd bs f) (callEnv st) B.nodes),
+        B.anext.map (aden μ cd (loopsBelow μ cd bs f) (callEnv st) B.nodes)⟩)
+    {before last after : CState} {m0 m : Machine}
+    (h : abackOk μ cg c f args aargs B.next B.anext before last after (retained bs 12 f B.nodes []) = true)
+    {h0 : AState μ cd L env g before m0} {F : Env → Env} (hgrow : Growth h0 P F)
+    (hm : AState μ cd (loopsBelow μ cd bs f)
+      (F (fenv env ⟨args.map (den μ cd L env g), aargs.map (aden μ cd L env g)⟩
+        (savedWords before m0, capture (aden μ cd L env g) env.saved))) B.nodes last m) :
+    AState μ cd L P g after m := by
+  have same : P = withRegs P env := by simp only [withRegs, ← hgrow.word, ← hgrow.arr]
+  have d : den μ cd L P g = den μ cd L env g := by
+    conv => lhs; rw [same]
+    exact funext (den_regs μ cd L P env g)
+  have a : aden μ cd L P g = aden μ cd L env g := by
+    conv => lhs; rw [same]
+    exact funext (aden_regs μ cd L P env g)
+  refine abackBorrow_at_done (bs := bs) (B := B) hg hc ?_ h hgrow.state ?_
+  · rw [d,a]; exact hL
+  · rw [d,a,hgrow.saved,← hgrow.frame]; exact hm
+
+/-- Failure, like success, depends only on the registers. -/
+theorem failedAt {μ : Nat} {cd : Call} {L : Loops} {e : Env} {g : List Node}
+    {r : Nat} {data : List Nat} (layout : Env) (h : Failed μ cd L e g r data) :
+    Failed μ cd L (withRegs layout e) g r data := by
+  unfold Failed eval
+  rw [evalFrom_regs]
+  exact h
+
 /-- Process the source prefix in order, including every completed
     inner loop. A failure must be the next unchecked requirement. -/
 def orderedTurn (v : View) (fs : Facts) (fuel : Nat) (qs : List Req)
     (failure : Option (List Nat ⊕ (Nat × String)) := none) : GenM String := do
+  -- applied_asked and applied_refused describe the entry registers. The
+  -- checks may have happened in several different scratch layouts.
+  let entry := if v.moves then v.entryState else none
+  let atEntry (rule h : String) := match entry with
+    | none => h
+    | some st => transport rule st h
+  let fs := entry.map fs.atState |>.getD fs
+  let layout := (entry.map v.layoutArg).getD ""
   let mut before := []
   for q in qs do
     let pass := failure.isNone
     match q with
     | .ran r =>
       if let some (.inr (x,h)) := failure then
-        if r == x then return before.foldl (fun a p => s!"({p} {a})") s!"(Refused.failed {h})"
+        if r == x then return before.foldl (fun a p => s!"({p} {a})") s!"(Refused.failed {atEntry "GenArr.failedAt" h})"
       let some hr := v.ran.lookup r | throw s!"missing earlier nested loop {r}"
-      before := s!"{if pass then "Asked.ran" else "Refused.ran"} {hr}" :: before
+      before := s!"{if pass then "Asked.ran" else "Refused.ran"} {atEntry "WordCopy.ranAt" hr}" :: before
     | .nonzero r d [] =>
       let n ← fresh
       let ok := knowsOk v.c fs.pairs fuel r true
       unless ok || (failure == some (.inl d) && knowsOk v.c fs.pairs fuel r false) do
         throw s!"missing ordered turn test {r}"
       addCheck s!"ordered{n}" s!"knowsOk {v.name} {fs.text} {fuel} {r} {boolText ok}"
-      let h := s!"(knows_sound {v.ok} ordered{n} {fs.proof})"
+      let h := s!"(knows_sound{layout} {v.ok} ordered{n} {fs.proof})"
       if !ok then return before.foldl (fun a p => s!"({p} {a})") s!"(Refused.here {h})"
       before := s!"{if pass then "Asked.cons" else "Refused.skip"} {h}" :: before
     | _ => throw "unsupported turn requirement"
@@ -3125,7 +3226,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
     -- the original choice for the next requirement on this same side.
     let facts' ← if test != cond && knowsOk v.c facts'.pairs (v.nodes.length + 1) test true then do
         addCheck s!"selected{i}" s!"knowsOk {v.name} {facts'.text} {v.nodes.length + 1} {test} true"
-        pure (facts' ++ [(test, true, s!"(knows_sound {v.ok} selected{i} {facts'.proof})")])
+        pure (facts' ++ [(test, true, s!"(knows_sound{v.layoutArg hJ} {v.ok} selected{i} {v.knownAt facts' hJ})")])
       else pure facts'
     if let some reject := e.refuse then
       let bad ← learn v facts cond false s!"f{i}"
@@ -3133,7 +3234,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
       let refused ← orderedTurn v bad (v.nodes.length + 1) B.requires (some (.inl data))
       let fails ← reject refused
       let restTerm ← follow j v facts' e rest sT nameT s!"h{i}"
-      return pre ++ s!"{branch} {v.ok} {qT} fork{i} {hJ}\n  (fun c{i} _ h{i} =>\n  {restTerm})\n" ++
+      return pre ++ s!"{branch}{v.layoutArg hJ} {v.ok} {qT} fork{i} {hJ}\n  (fun c{i} _ h{i} =>\n  {restTerm})\n" ++
         s!"  (fun f{i} _ h{i} => revert_in ({fails}) (arevert_sound {v.ok} revert{i} h{i}))"
     if let some lv := e.turn then
       let bad ← learn v facts cond false s!"f{i}"
@@ -3150,7 +3251,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
             (fun _ => knowsOk v.c facts'.pairs lv.fuel x false)
           break
       let restTerm ← follow j v facts' e rest sT nameT s!"h{i}"
-      return pre ++ s!"{branch} {v.ok} {qT} fork{i} {hJ}\n  (fun c{i} _ h{i} =>\n  {restTerm})\n" ++
+      return pre ++ s!"{branch}{v.layoutArg hJ} {v.ok} {qT} fork{i} {hJ}\n  (fun c{i} _ h{i} =>\n  {restTerm})\n" ++
         s!"  (fun f{i} _ h{i} => revert_in (fail{lv.i} _ {fails}) (arevert_sound {v.ok} revert{i} h{i}))"
     -- A conditional check may test only the selected operand. Recover
     -- the actual source requirement including the surrounding tests.
@@ -3168,14 +3269,14 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
       unless knowsOk v.c priorFacts.pairs (v.nodes.length+1) x true do break
       let d ← fresh
       addCheck s!"earlier{d}" s!"knowsOk {v.name} {priorFacts.text} {v.nodes.length+1} {x} true"
-      facts := facts ++ [(x,true,s!"(knows_sound {v.ok} earlier{d} {priorFacts.proof})")]
+      facts := facts ++ [(x,true,s!"(knows_sound{v.layoutArg hJ} {v.ok} earlier{d} {v.knownAt priorFacts hJ})")]
     let mut rejection := refused j v facts cond data s!"f{i}" false operands
     if !rejection.isOk then
       for q in j.k.requires do
         let .nonzero x _ _ := q | continue
         let fuel := v.nodes.length + 1
         unless knowsOk v.c bad.pairs fuel x false do continue
-        let chk := refused j v facts x data s!"(knows_sound {v.ok} denied{i} {bad.proof})" false operands
+        let chk := refused j v facts x data s!"(knows_sound{v.layoutArg hJ} {v.ok} denied{i} {v.knownAt bad hJ})" false operands
         if chk.isOk then
           rejection := chk
           addCheck s!"denied{i}" s!"knowsOk {v.name} {bad.text} {fuel} {x} false"
@@ -3187,7 +3288,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
     let reject := atGoal j v s!"{refusalRule j.mode} {fails}"
     let (s', name', h', made) ← news j facts' none 64 sT nameT s!"h{i}" ""
     let restTerm ← follow j v facts' e rest s' name' h'
-    return pre ++ s!"{branch} {v.ok} {qT} fork{i} {hJ}\n  (fun c{i} _ h{i} =>\n  {made}{restTerm})\n" ++
+    return pre ++ s!"{branch}{v.layoutArg hJ} {v.ok} {qT} fork{i} {hJ}\n  (fun c{i} _ h{i} =>\n  {made}{restTerm})\n" ++
       s!"  (fun f{i} _ h{i} => revert_in ({reject}) ({proof} {v.ok} revert{i} h{i}))"
   | .fork condP steps wit other taken ites _ rest named, s, name, h => do
     for block in j.blocks do
@@ -3207,7 +3308,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
     -- Each side to its end; the rest is written once and put after both.
     let mark (side : String) : View → Facts → CState → String → String → GenM String := fun vEnd fs s n h => do
       let known := " ".intercalate (fs.pairs.map fun (x, b) => s!"{x} {if b then 1 else 0}")
-      modify fun w => { w with ends := w.ends ++ [(s!"{side}{i}\n{n}\n{h}\n{fs.proof}\n{known}\n{vEnd.round.getD ""}", s)] }
+      modify fun w => { w with ends := w.ends ++ [(s!"{side}{i}\n{n}\n{h}\n{vEnd.knownAt fs h}\n{known}\n{vEnd.round.getD ""}", s)] }
       pure s!"@@{side}{i}@@"
     -- A side starts with what its test tells, and in a turn with the
     -- next turn's bounds where that settles the side they are shown on.
@@ -3271,7 +3372,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
         let side (tag proof : String) (K : List (Nat × Bool)) : GenM String := do
           let tests := list (K.map fun (y, b) => s!"({y}, {boolText b})")
           addCheck s!"pass{tag}{n}" s!"knowsOk {v.name} {tests} {fuel} {x} true"
-          return s!"have ok{n} := knows_sound {v.ok} pass{tag}{n} {proof};\n  "
+          return s!"have ok{n} := knows_sound{v.layoutArg hJ} {v.ok} pass{tag}{n} {proof};\n  "
         passT := passT ++ (← side "T" pT KT)
         passE := passE ++ (← side "E" pE KE)
         passed := passed ++ [(x, true, s!"ok{n}")]
@@ -3339,7 +3440,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
             let (bind,cont) := shared nt cont
             let termT := termT.replace s!"@@T{i}@@" (passT ++ pt ++ cont)
             let termE := termE.replace s!"@@E{i}@@" (passE ++ pu ++ cont)
-            return pre ++ bind ++ s!"{branch} {v.ok} {qT} fork{i} {hJ}\n  (fun c{i} _ h{i} =>\n  {termT})\n  (fun c{i} _ h{i} =>\n  {termE})"
+            return pre ++ bind ++ s!"{branch}{v.layoutArg hJ} {v.ok} {qT} fork{i} {hJ}\n  (fun c{i} _ h{i} =>\n  {termT})\n  (fun c{i} _ h{i} =>\n  {termE})"
     -- Distinct descriptor fields often have the same literal on both
     -- paths. Resolve their plan positions, then check both paths as usual.
     let nameSlots (tags : List Tag) := named.foldl (fun ts (p,k) =>
@@ -3400,7 +3501,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
         s!"(have j{i} := aread_regions {v.ok} {chk}{i} {proof} {hEnd};\n  {restTerm})"
       let termT := termT.replace s!"@@T{i}@@" (passT ++ after hT "chT" pT)
       let termE := termE.replace s!"@@E{i}@@" (passE ++ after hE "chE" pE)
-      return pre ++ bind ++ s!"{branch} {v.ok} {qT} fork{i} {hJ}\n  (fun c{i} _ h{i} =>\n  {termT})\n  (fun c{i} _ h{i} =>\n  {termE})"
+      return pre ++ bind ++ s!"{branch}{v.layoutArg hJ} {v.ok} {qT} fork{i} {hJ}\n  (fun c{i} _ h{i} =>\n  {termT})\n  (fun c{i} _ h{i} =>\n  {termE})"
     let joined := plain
     unless achooseOk j.μ v.c cond true endT joined && achooseOk j.μ v.c cond false endE joined do
       throw s!"the sides of the branch on node {cond} do not join: {state endT} and {state endE}"
@@ -3414,10 +3515,10 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
     let restTerm ← follow j v passed e rest joined nameJ' s!"j{i}"
     let (bind,restTerm) := shared nameJ' restTerm
     let after (hEnd chk : String) : String :=
-      s!"(have j{i} := achoose_to {v.ok} c{i} {chk}{i} {hEnd};\n  {restTerm})"
+      s!"(have j{i} := achoose_to{v.layoutArg hEnd} {v.ok} c{i} {chk}{i} {hEnd};\n  {restTerm})"
     let termT := termT.replace s!"@@T{i}@@" (passT ++ after hT "chT")
     let termE := termE.replace s!"@@E{i}@@" (passE ++ after hE "chE")
-    return pre ++ bind ++ s!"{branch} {v.ok} {qT} fork{i} {hJ}\n  (fun c{i} _ h{i} =>\n  {termT})\n  (fun c{i} _ h{i} =>\n  {termE})"
+    return pre ++ bind ++ s!"{branch}{v.layoutArg hJ} {v.ok} {qT} fork{i} {hJ}\n  (fun c{i} _ h{i} =>\n  {termT})\n  (fun c{i} _ h{i} =>\n  {termE})"
   | .leave condP steps wit taken out rest, s, name, h => do
     let (atJ, nameJ, hJ, _, pre) ← j.walk v facts steps wit s name h
     let cond0 ← lift (j.node v condP)
@@ -3429,7 +3530,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
     let fE ← learn v facts cond false s!"c{i}"
     let termT ← follow j v fT e (if taken then out else rest) sT nameT s!"h{i}"
     let termE ← follow j v fE e (if taken then rest else out) sE nameE s!"h{i}"
-    return pre ++ s!"{branch} {v.ok} {qT} fork{i} {hJ}\n  (fun c{i} _ h{i} =>\n  {termT})\n  (fun c{i} _ h{i} =>\n  {termE})"
+    return pre ++ s!"{branch}{v.layoutArg hJ} {v.ok} {qT} fork{i} {hJ}\n  (fun c{i} _ h{i} =>\n  {termT})\n  (fun c{i} _ h{i} =>\n  {termE})"
   | .turns b countP size steps wit head order turn rest, s, name, h => do
     -- A region the loop may take is made new here, where it was not
     -- when its length was held below 2^32.
@@ -3688,12 +3789,12 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
     let parents := if j.heap && v.body.isSome then
         (v.c,v.name,(arrive,nameA,hA) :: v.prior) :: v.parents
       else v.parents
-    let inner := {inner with allocation, parents, depth := if B.nodes.length > 150 && B.nodes.any (· matches .loop ..) then v.depth+1 else v.depth}
+    let inner := {inner with allocation, parents, entryState := if j.heap then some s!"t{i}" else none, depth := if B.nodes.length > 150 && B.nodes.any (· matches .loop ..) then v.depth+1 else v.depth}
     let innerT : View := match bnds with
       | some (inv, _) =>
         { inner with bounds := inv, bname := s!"inv{b}", hb := s!"i{i}", ctr := some words,
-                     ctrH := if j.heap && B.nodes.any (· matches .anew ..) then
-                       s!"(aenv_turns (WordCopy.layoutOf t{i}) _ σ{i} r{i})"
+                     ctrH := if j.heap then
+                       s!"(aenv_turns (WordCopy.layoutOf t{i}) {words} σ{i} r{i})"
                      else s!"(aenv_turns _ _ σ{i} r{i})" }
       | none => inner
     let carried := if j.heap && v.body.isNone && guardTest.isNone then carriedColumn j inner B b ainit else none
@@ -4022,7 +4123,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
       | some n => s!"(turnedBelow_at μ cd bodyAt{b} {n} (of_decide_eq_true rfl) _ _)"
     -- Loop entry sees the current scratch layout. The surrounding bounds
     -- stay in the original layout, which is restored at the return edge.
-    let (layout,hb) := j.atLayout v hA
+    let (layout,hb) := v.atLayout hA
     -- What is known after the loop: its bounds, read where it ends.
     let (v', exitT) ← match bnds with
       | none => pure (v, "")
@@ -4048,7 +4149,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
         if outs.isEmpty then pure (v, "")
         else do
           modify fun w => { w with defs := w.defs ++ s!"noncomputable abbrev bnd{i} : List Bound := {v.bname} ++ {boundsText outs}\n\n" }
-          let proof := s!"(exit_bounds {v.ok} {inner.ok} ({turned}.trans d{i}) exitB{i} xI{i})"
+          let proof := s!"(exit_bounds{layout} {v.ok} {inner.ok} ({turned}.trans d{i}) exitB{i} xI{i})"
           let proof := if !layout.isEmpty then s!"(WordCopy.boundsAt {proof} rfl rfl)" else proof
           pure ({ v with bounds := v.bounds ++ outs, bname := s!"bnd{i}", hb := s!"b{i}" },
             s!"have b{i} := bounds_append {v.hb} {proof};\n  ")
@@ -4066,8 +4167,8 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
           | _ => none) | throw s!"no requirement for the loop on body {b}"
         let some node := v.c.node x | throw "missing loop node"
         addClaim s!"asked{i}" s!"{v.name}.node {x} = some ({anode node})"
-        let ran := s!"(aran_done {v.ok} asked{i} ({turned}.trans d{i}))"
-        let failed := s!"(afailed_with {v.ok} asked{i} ({turned}.trans f{i}))"
+        let ran := s!"(aran_done{v.layoutArg hA} {v.ok} asked{i} ({turned}.trans d{i}))"
+        let failed := s!"(afailed_with{v.layoutArg hA} {v.ok} asked{i} ({turned}.trans f{i}))"
         let propagate ← match e.turn, e.refuse with
           | _, some reject => do
             reject (← orderedTurn v facts (v.nodes.length + 1) parent (some (.inr (x,failed))))
@@ -4107,7 +4208,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
     let restTerm := made ++ (← follow j v' facts e rest after' nf hf)
     -- The body is elaborated before aentry_transfer supplies E. Fix the
     -- enclosing frame now so a direct access can reduce (aenv E ..).base.
-    let frame := if turnTerm.contains "WordCopy.open_local " then s!" (E := WordCopy.entryLayout {hA})"
+    let frame := if v.moves || turnTerm.contains "WordCopy.open_local " then s!" (E := WordCopy.entryLayout {hA})"
       else if turnTerm.contains "litEntry_ok" then s!" (E := entryFrame {hA})" else ""
     if bnds.isNone then
       return pre ++
@@ -4119,12 +4220,12 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
     let (rule, guardProof, args, bz) := match guardTest with
       | none => (if carried.isSome then "floop_preserving" else "floop_leaves", "", "", "")
       | some _ => (if xorHead then "floop_stop_test" else "floop_stop_head", s!"guard{i} ", s!"g{i} gap{i} ",
-          s!"  (gapEntry_sound{layout} {v.ok} {inner.ok} bz{i} {facts.proof} {v.ctrH} {hb} _)\n  (by simp only [List.length_map]; exact ⟨rfl, rfl⟩)\n")
+          s!"  (gapEntry_sound{layout} {v.ok} {inner.ok} bz{i} {v.knownAt facts hA} {v.ctrH} {hb} _)\n  (by simp only [List.length_map]; exact ⟨rfl, rfl⟩)\n")
     return pre ++
       s!"{rule}{frame} (Lb := loopsBelow μ cd lowBodies {b}) (B := lowB{b}) (X := {X}) {inner.ok} {qT}\n" ++
       s!"  (reqs := {requirements reqs}) rfl rfl {guardProof}fork{i}\n{first}  {extraArg}(fun r{i} σ{i} _ {extraHyp}{args}t{i} i{i} go{i} stop{i} {failName} =>\n  {turnTerm})\n" ++
       s!"  step{i} _ _ _ (aentry_transfer {v.ok} {inner.ok} entry{i} {hA}){startArg}\n" ++
-      s!"  (entry_bounds{layout} {v.ok} {inner.ok} entryB{i} {facts.proof} {v.ctrH} {hb} _)\n{bz}  (fun _ _ _ d{i} x{i} xI{i} =>\n" ++
+      s!"  (entry_bounds{layout} {v.ok} {inner.ok} entryB{i} {v.knownAt facts hA} {v.ctrH} {hb} _)\n{bz}  (fun _ _ _ d{i} x{i} xI{i} =>\n" ++
       s!"  have a{i} := {j.stepProof s!"{exitLemma} {v.ok} {inner.ok} ({turned}.trans d{i}){exitDone} exit{i} {hA} x{i}"};\n  {exitT}{restTerm})\n" ++
       s!"  ({onFail})"
   | .call f steps wit lands rest, s, name, h => do
@@ -4213,12 +4314,13 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
           (fun l => entryOwes v.c K v.ctr v.bounds whys inner.c l aargs l.length none ghosts inv uses) fun l =>
           s!"entryOwes {v.name} {facts.text} {optText v.ctr} {v.bname} {whysText whys} {inner.name} {l} {nums aargs} {args.length} none {qtysText ghosts} inv{f} {usesList uses}"
         pure (some (inv, ghosts))
+    let inner := {inner with entryState := if j.heap then some s!"e{i}" else none}
     let innerF : View := match bnds with
       | some (inv, _) => { inner with bounds := inv, bname := s!"inv{f}", hb := s!"eI{i}", frameBounds := true }
       | none => inner
-    let (layout,hb) := if v.frameBounds then j.atLayout v hB else ("",v.hb)
+    let (layout,hb) := v.atLayout hB
     let enterT := if bnds.isSome then
-        s!"have eI{i} := {j.stepProof s!"enter_bounds_at{layout} {v.ok} {inner.ok} enterB{i} {facts.proof} {v.ctrH} {hb} e{i}"};\n  "
+        s!"have eI{i} := {j.stepProof s!"enter_bounds_at{layout} {v.ok} {inner.ok} enterB{i} {v.knownAt facts hB} {v.ctrH} {hb} e{i}"};\n  "
       else ""
     let outNode (o : Out) : Option Nat := v.nodes.findIdx? (· == .call f args aargs o)
     let applied := match v.body with
@@ -4236,7 +4338,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
       pure (some x)
     let reject (hf : String) : GenM String := do
       let some x := witness | throw "unexpected failure in a total function"
-      let failed := s!"(acall_failed {v.ok} asked{i} (({applied}).trans (applied_refused (B := lowB{f}) e{i} {hf})))"
+      let failed := s!"(acall_failed{v.layoutArg hB} {v.ok} asked{i} (({applied}).trans (applied_refused (B := lowB{f}) e{i} {hf})))"
       let h ← orderedTurn v facts (v.nodes.length + 1) parent (some (.inr (x,failed)))
       if let some outer := e.refuse then return ← outer h
       if let some outer := e.turn then return s!"fail{outer.i} _ {h}"
@@ -4292,7 +4394,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
       let called := s!"(({applied}).trans (applied_asked (B := lowB{f}) e{i} {success}))"
       let v := match witness with
         | none => v
-        | some x => { v with ran := (x, s!"(acall_done {v.ok} asked{i} {called})") :: v.ran }
+        | some x => { v with ran := (x, s!"(acall_done{v.layoutArg hB} {v.ok} asked{i} {called})") :: v.ran }
       -- What is known after the call: what the function's end owes.
       let (v', backT) ← match bnds with
         | none => pure (v, "")
@@ -4323,41 +4425,46 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
           if outs.isEmpty then pure (v, "")
           else do
             modify fun w => { w with defs := w.defs ++ s!"noncomputable abbrev bnd{i} : List Bound := {v.bname} ++ {boundsText outs}\n\n" }
-            let proof := s!"(back_bounds_done{layout} (B := lowB{f}) {v.ok} {inner.ok} {called} backB{i} {fs.proof} {vR.hb})"
+            let proof := s!"(back_bounds_done{layout} (B := lowB{f}) {v.ok} {inner.ok} {called} backB{i} {vR.knownAt fs s!"e{i}"} {vR.hb})"
             let proof := if !layout.isEmpty then s!"(WordCopy.boundsAt {proof} rfl rfl)" else proof
             pure ({ v with bounds := v.bounds ++ outs, bname := s!"bnd{i}", hb := s!"b{i}" },
               s!"have b{i} := bounds_append {v.hb} {proof};\n  ")
-      -- A returned allocation adds a header and a payload to the heap.
-      -- Check the preserved prefix before switching to the larger layout.
+      -- A function can return the advanced cursor even for scratch buffers.
+      -- Check each extension against the suspended caller, in allocation order.
       let cursor := liveCursor before.mem
-      let grew := j.heap && liveCursor sL.mem == cursor + 2
-      let (rule,keep) ← if grew then do
-        unless WordCopy.prefixOk cursor j.lo before do
-          throw s!"live pointer beyond the caller's heap at PC {before.pc}"
-        let claim := fun d => s!"WordCopy.prefixOk {d} {j.lo} {nameB}"
-        addCheck s!"callPrefix{i}" (claim cursor)
-        addMutant "callPrefix" "drop a caller region" (fun _ => claim (cursor-1))
-          (fun _ => WordCopy.prefixOk (cursor-1) j.lo before)
-        pure (s!"WordCopy.afterAllocCall (size := (WordCopy.layoutOf {hL}).cap {cursor+1})",
-              s!" callPrefix{i} rfl (fun _ => rfl)")
-      else pure ("abackBorrow_at_done","")
+      let limit := liveCursor sL.mem
+      let grew := j.heap && cursor < limit
+      let (rule,caller,sizes) ← if grew then do
+        let mut sizes := v.sizes
+        unless (limit - cursor) % 2 == 0 do throw s!"partial heap allocation at PC {before.pc}"
+        let mut lifted := s!"(GenArr.startGrowth {hB})"
+        for d in [cursor:limit:2] do
+          unless WordCopy.prefixOk d j.lo before do
+            throw s!"live pointer beyond the caller's heap at PC {before.pc}"
+          let claim := fun k => s!"WordCopy.prefixOk {k} {j.lo} {nameB}"
+          addCheck s!"callPrefix{i}_{d}" (claim d)
+          addMutant "callPrefix" "drop a caller region" (fun _ => claim (d-1))
+            (fun _ => WordCopy.prefixOk (d-1) j.lo before)
+          let origin := (vR.sizes.lookup d).getD hL
+          sizes := (d,origin) :: sizes
+          let size := s!"(WordCopy.layoutOf {origin}).cap {d+1}"
+          lifted := s!"(GenArr.grow (size := {size}) callPrefix{i}_{d} {lifted} rfl (fun _ => rfl))"
+        pure ("GenArr.backExtended", lifted, sizes)
+      else pure ("abackBorrow_at_done",hB,v.sizes)
       -- Subsequent calls consume bounds in the caller's new layout.
-      let v' := if grew && !v'.bounds.isEmpty then
+      let v' := if grew && v.body.isNone && !v'.bounds.isEmpty then
           { v' with hb := s!"(WordCopy.boundsAt (env := WordCopy.layoutOf a{i}) {v'.hb} rfl rfl)" }
         else v'
       -- Transport earlier tests as well as bounds. Later guards and
       -- returns can depend on facts from both sides of the call.
-      let layout := s!"(WordCopy.layoutOf a{i})"
-      let facts := if grew then facts.map fun (x,b,h) =>
-          (x,b,s!"(WordCopy.chosenAt {layout} {h})")
-        else facts
+      let facts := if grew && v.body.isNone then facts.atState s!"a{i}" else facts
       let v' := if grew then
           { v' with
-            extended := some s!"a{i}"
-            ran := v'.ran.map fun (x,h) => (x,s!"(WordCopy.ranAt {layout} {h})") }
+            sizes, extended := some s!"a{i}"
+            ran := if v.body.isSome then v'.ran else v'.ran.map fun (x,h) => (x,transport "WordCopy.ranAt" s!"a{i}" h) }
         else v'
       let restTerm ← follow j v' facts e rest after nameR s!"a{i}"
-      pure s!"have a{i} := {j.stepProof s!"{rule} (bs := lowBodies) (B := lowB{f}) {v.ok} {inner.ok} {called} back{i}{keep} {hB} {hL}"};\n  {backT}{restTerm}"
+      pure s!"have a{i} := {j.stepProof s!"{rule} (bs := lowBodies) (B := lowB{f}) {v.ok} {inner.ok} {called} back{i} {caller} {hL}"};\n  {backT}{restTerm}"
     let fnTerm ← match j.remotes.find? (·.number == f) with
       | none => follow j innerF [] { ret := some ret, refuse := some reject } fn.plan first nameF s!"e{i}"
       | some link => do
@@ -5137,6 +5244,7 @@ def structured (k : Kernel.Compiled) (t : Target) (codeHex factsText planText lo
     else term
   let term := term.replace "adder_turn% " "adder_step% "
   let proofImports := if term.contains "Simplify.forward_to" || term.contains "adder_step%" || term.contains "sharedJoin " then ["Adder.Proof.StepProof"] else []
+  let proofImports := if term.contains "GenArr.failedAt" || term.contains "GenArr.backExtended" || term.contains "GenArr.moveChosen" then "Adder.Gen.GenArr" :: proofImports else proofImports
   let mut out := header t (["Adder.Proof.ArrLoop", "Adder.Proof.RefineArr"] ++ proofImports ++ (if written.checks.contains "ArrayJoin." then ["Adder.Surface.ArrayJoin"] else []) ++ (if written.checks.contains "WordCopy.startsSmall" then ["Adder.Proof.Carried"] else []) ++ (if written.checks.contains "PrefixHash.check" then ["Adder.Proof.PrefixHash"] else []) ++ (if written.checks.contains "Select.run" then ["Adder.Proof.Select"] else []) ++ (if j.heap || !remotes.isEmpty || written.checks.contains "WordCopy.entryOk" then ["Adder.Proof.HeapRegion"] else []) ++ (if written.checks.contains "Snapshot.bulkRun" then ["Adder.Proof.Snapshot"] else []) ++ (if j.hasCalls then ["Adder.Proof.WideProof"] else if j.hasSlices then ["Adder.Proof.Slice"] else if written.images.isEmpty then [] else ["Adder.Proof.Rom"])) ++ (rw?.map (·.defs)).getD "" ++ modulusDefs j.μ t.kernel ++ (← defs j codeHex splitProof (term.contains "litEntry_ok"))
   out := out ++ pins
   if let some (addr,bs) := rom then
