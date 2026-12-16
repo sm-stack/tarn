@@ -1,4 +1,4 @@
-import Adder.Library
+import Adder.Surface.Library
 open Adder Adder.Prelude
 
 def reduce97 (x : Word) := wmod x 97

@@ -14,7 +14,12 @@ packages for equivalence proofs.
 | [c11](c11/) | Guarded arithmetic and selector isolation |
 | [c12b](c12b/) | Profile-guided split placement |
 | [p2](p2/) | Osaka precompiles |
-| [s3](s3/) | Inferred ABI and Foundry calls |
+| [legacy](legacy/) | Reference kernels, input generators and expected outputs |
+
+The [do-notation tests](../do/) compare against the calldata, Merkle and exp64
+reference packages in [legacy](legacy/). The constants in
+[Exp64.Pow](legacy/exp64/formal/Exp64/Pow.lean) come from yieldspace-tv at
+`850faa47` (GPL-3.0-or-later).
 
 The scalar [live loop](c10/live/src/Main.lean) checks for a break before
 the revert. With the reverse order the optimizer can emit a break before

@@ -95,7 +95,7 @@ fn library(dir: &Path) -> Result<String> {
     for file in [
         "lakefile.toml",
         "Adder/Prelude.lean",
-        "Adder/PreludeSpec.lean",
+        "Adder/Surface/PreludeSpec.lean",
         "lean-toolchain",
     ] {
         if !dir.join(file).is_file() {

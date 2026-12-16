@@ -65,7 +65,7 @@ For example, place the candidate words at offsets 0 and 32.
 A store at `32 * b` overwrites one candidate.
 The two resulting pairs follow by considering `b = 0` and `b = 1`.
 Changing the shift or weakening the mask can affect unrelated memory.
-See [the Merkle example](../../examples/merkle).
+See [the Merkle example](../../tests/fixtures/legacy/merkle).
 
 For a copy from calldata, check both the source offset and byte count.
 For an overlapping memory copy, account for the original source bytes.
@@ -89,7 +89,7 @@ A region is stretches at literal offsets and stretches past a parameter
 (`Span`): where a function writes what it was given an address for. The
 second are offsets only once the parameters are (`spanAt`).
 
-[Aside](../../formal/Adder/Aside.lean) keeps facts over a stretch
+[Aside](../../formal/Adder/Proof/Aside.lean) keeps facts over a stretch
 that cannot write their bytes. A caller can set aside a hash prefix
 while a loop computes later inputs. A changing value used by the next
 turn belongs in loop state.
@@ -108,7 +108,7 @@ A state with regions is `AState`: what `StateOk` says, and that. The
 rules of `Sound.lean` keep it, since none of them adds a region's write
 and memory changes only where the writes they add reach (`rawStep_grew`).
 
-[ArrLoop](../../formal/Adder/ArrLoop.lean) changes the interpretation of
+[ArrLoop](../../formal/Adder/Proof/ArrLoop.lean) changes the interpretation of
 live regions at control boundaries.
 
 A body's view has its own parameters and the regions of the view around
@@ -157,24 +157,24 @@ inequality can be reused.
 
 ## Returned storage
 
-[HeapCall](../../formal/Adder/HeapCall.lean) stages length-prefixed arrays.
+[HeapCall](../../formal/Adder/Proof/HeapCall.lean) stages length-prefixed arrays.
 A caller can need an old value after a helper returns a new one.
 Track the incoming cursor, the saved ranges, the returned length and
 which values remain live before deciding that storage can be reused.
 
-[ArrayJoin](../../formal/Adder/ArrayJoin.lean) selects the payload count
+[ArrayJoin](../../formal/Adder/Surface/ArrayJoin.lean) selects the payload count
 before reserving space. The selected source must use the same test.
 Exercise unequal lengths and a zero-length side.
 
 ## Response buffers
 
 A response can copy a dynamic slice after writing a fixed ABI head.
-[DynamicReturn](../../formal/Adder/DynamicReturn.lean) uses byte length
+[DynamicReturn](../../formal/Adder/Surface/DynamicReturn.lean) uses byte length
 `n % 2^248` before copying and padding each calldata slice.
 An oversized input wraps. Bound the length separately when wraparound
 would violate the intended contract.
 
-[CountedReturn](../../formal/Adder/CountedReturn.lean) uses a count in
+[CountedReturn](../../formal/Adder/Proof/CountedReturn.lean) uses a count in
 a fixed set of slots. Check the invalid-count behavior as well as the
 largest permitted result. Output bytes, padding and error data all
 matter to the caller.

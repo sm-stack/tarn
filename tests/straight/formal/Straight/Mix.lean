@@ -4,7 +4,7 @@ constant is read twice, and the sixteen do not all fit on the stack beside
 the modulus and the values, so the code keeps the less read of them in
 memory after the words it returns.
 -/
-import Adder.Read
+import Adder.Surface.Read
 
 open Adder
 

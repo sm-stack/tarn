@@ -272,8 +272,8 @@ Use `Bytes32`, `Address`, `Bool` and `BytesSlice` for `bytes32`, `address`,
 `bool` and `bytes`. An immutable `Array Bytes32` or `Array U256` parameter
 exposes a dynamic array. Direct size and index observations become calldata
 reads. Guard the index when an invalid index should revert. See the
-[typed example](../tests/fixtures/s3/src/Main.lean) and its
-[Solidity calls](../tests/fixtures/s3/test/Inbox.t.sol).
+[typed example](../tests/fixtures/f7/src/Main.lean) and its
+[Solidity calls](../tests/fixtures/f7/test/Proof.t.sol).
 For more complex calldata access, use the existing `CallArray` interface.
 Bare `Nat` and the legacy word notation in `Adder.Prelude` need an explicit
 `@[abi "..."]` signature.
@@ -969,8 +969,8 @@ the examples. Smoke audits reuse the prebuilt library.
 ## Starting an example
 
 For a dedicated Lake example with an independent Solidity comparison,
-start from an existing package. Copy `examples/math` for the frame (one directory, several kernels, no
-constants and no crate), and `examples/exp64` for `make pack`.
+start from an existing package. Copy `tests/control` for the frame (one directory, several kernels, no
+constants and no crate), and `tests/fixtures/legacy/exp64` for `make pack`.
 
 ### The files
 
@@ -1038,7 +1038,7 @@ from `Artifact.returns cd` and `rwa [f.denote]`. A function of the call
 itself (`def f (cd : Call) : Outcome`) is stated as `Runs cd code (f
 cd)`. List the imported definitions and any pinned modulus in the statement
 file. A raw kernel must implement selector, call value, length and narrow
-argument checks explicitly where required. See `examples/calldata` for
+argument checks explicitly where required. See `tests/fixtures/legacy/calldata` for
 dynamic offset and length checks. Annotated projects generate their own
 wrapper, which you can review with `adder inspect`.
 

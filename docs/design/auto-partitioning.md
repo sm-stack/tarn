@@ -130,9 +130,9 @@ failure. The model remains stateless and does not bound gas, physical memory
 or EVM call depth.
 
 [Check](../../formal/Adder/Check.lean) compares endpoint code, address, ID
-and both word widths. [Sound](../../formal/Adder/Sound.lean) proves
+and both word widths. [Sound](../../formal/Adder/Proof/Sound.lean) proves
 `satellite_sound` by increasing the callee and continuation fuel witnesses
-to their sum. [Satellite](../../formal/Adder/Satellite.lean) proves dense
+to their sum. [Satellite](../../formal/Adder/Proof/Satellite.lean) proves dense
 packing, dispatch, exact result width, preservation outside scratch and the
 local frame convention over arbitrary hidden stack tails. The compiler,
 partition choices, reported hashes and generated proof text are untrusted.
@@ -151,7 +151,7 @@ prefix and proves equality over the copied window. Leaf functions ignore
 unrelated earlier bodies. A function containing calls or loops conservatively
 requires all earlier bodies to be calldata-independent.
 `Dense.stubArr` restores the full memory view outside scratch.
-[SatelliteArray](../../formal/Adder/SatelliteArray.lean) proves packing,
+[SatelliteArray](../../formal/Adder/Proof/SatelliteArray.lean) proves packing,
 unpacking, exact length, and preservation of every neighboring region
 when `copyBytes` updates the destination.
 
@@ -176,7 +176,7 @@ nor a correct deployer. A deployment must satisfy the premises. Every
 satellite endpoint and `Verified.bytecode` guard the exact axiom list
 `[propext, Quot.sound]`. Audit recomputes code hashes and CREATE2 addresses,
 checks the generated statement, and replays the source, satellite modules,
-Main and statement with `leanchecker`. [Negative tests](../../formal/Adder/SatelliteTest.lean)
+Main and statement with `leanchecker`. [Negative tests](../../formal/Test/SatelliteTest.lean)
 cover changes to each descriptor field. The integration test also replaces
 the first satellite opcode and requires audit to fail.
 

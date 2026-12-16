@@ -1,4 +1,4 @@
-import Adder.Gen
+import Adder.Gen.Gen
 import Straight.Mix
 import Straight.Sixteen
 import Straight.Wide

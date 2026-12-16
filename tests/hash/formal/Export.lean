@@ -1,4 +1,4 @@
-import Adder.Export
+import Adder.Surface.Export
 import Hashes.Pieces
 
 /-- `lake env lean --run Export.lean <kernel>` prints that kernel's graph. -/

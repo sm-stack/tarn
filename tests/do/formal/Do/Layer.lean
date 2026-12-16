@@ -9,7 +9,7 @@ The body has four `if`s. Read with what follows an `if` once for each side
 it would be ten ways to its end; here it is one join, three requirements
 and one end (`ends`, `joins` below).
 -/
-import Adder.Read
+import Adder.Surface.Read
 
 open Adder
 

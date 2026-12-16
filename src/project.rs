@@ -489,7 +489,7 @@ roots = {roots}
         // for the embedded source back to the file the user edits.
         // Older pinned libraries need no refinement support for a plain export.
         let (library, prepare) = match plan {
-            ExportPlan::Refined => ("import Adder.Library", "Adder.Library.refineEntry f"),
+            ExportPlan::Refined => ("import Adder.Surface.Library", "Adder.Library.refineEntry f"),
             _ => ("", "pure true"),
         };
         let template = include_str!("project/Export.lean");

@@ -39,11 +39,3 @@ Each of these projects has its own manifest. For example, run
 - [Refinement](highlevel/refinement/src/Main.lean) gives the optimizer a proved alternative.
 
 For complete applications, see the [verifier benchmarks](../benchmarks/README.md).
-
-## Test dependencies
-
-`calldata/`, `merkle/` and `exp64/` contain reference definitions, input
-generators or expected outputs used by [the do-notation tests](../tests/do/)
-and [the cross-project comparisons](../tests/fixtures/). The constants in
-[Exp64.Pow](exp64/formal/Exp64/Pow.lean) come from yieldspace-tv at
-`850faa47` (GPL-3.0-or-later).

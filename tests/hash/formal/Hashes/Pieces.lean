@@ -30,7 +30,7 @@ loop is in a function that may write at an address; with `walk` written
 out where it is called (`leaf4.placing.walk`) the kernel's own code has
 four loops, and an end stored before a loop is read after it.
 -/
-import Adder.Read
+import Adder.Surface.Read
 
 open Adder
 

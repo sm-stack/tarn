@@ -1,4 +1,4 @@
-import Adder.Gen
+import Adder.Gen.Gen
 import Do.Pow
 import Do.Sum
 import Do.For

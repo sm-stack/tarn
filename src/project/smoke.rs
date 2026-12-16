@@ -3071,7 +3071,7 @@ fn proof_shards_are_siblings() {
     let work = root.join(".adder");
     fs::write(
         work.join("Split.lean"),
-        r#"import Adder.GenArr
+        r#"import Adder.Gen.GenArr
 open Adder.Kernel
 #eval do
   let header := Gen.header ⟨"", [], "Probe"⟩ []
@@ -3083,7 +3083,7 @@ open Adder.Kernel
     )
     .unwrap();
     for args in [
-        vec!["build", "+Adder.GenArr"],
+        vec!["build", "+Adder.Gen.GenArr"],
         vec!["env", "lean", "Split.lean"],
     ] {
         assert!(Command::new("lake")
@@ -3180,7 +3180,7 @@ def demo (cd : Call) : May (List Word) := do
     assert!(build("1") < old);
     fs::write(
         dir.join("Trial.lean"),
-        r#"import Adder.GenArr
+        r#"import Adder.Gen.GenArr
 import Export
 def main (args : List String) : IO UInt32 :=
   Adder.Kernel.GenArr.main demo.kernel "demo.kernel" ["Export"] args
@@ -3496,7 +3496,7 @@ def add (cd : Call) : May (List Word) := do
 #[test]
 fn migrated_benchmarks() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    for name in ["broadcaster", "falcon512", "lean-sphincs"] {
+    for name in ["broadcaster", "falcon512", "lean-sphincs-144"] {
         let dir = root.join("benchmarks").join(name);
         let manifest = fs::read_to_string(dir.join("Adder.toml")).unwrap();
         let config = manifest.parse::<toml::Table>().unwrap();
@@ -3796,8 +3796,8 @@ fn bounded_continuation_proofs() {
     // make lean builds both imports before any smoke worker starts.
     let writer = tmp.path().join("Writer.lean");
     let proof = tmp.path().join("ChunkTest.lean");
-    fs::write(&writer, r#"import Adder.GenArr
-import Adder.PrefixMul
+    fs::write(&writer, r#"import Adder.Gen.GenArr
+import Adder.Proof.PrefixMul
 open Adder.Kernel.GenArr Adder.Kernel.Simplify
 #print axioms Sync.inlineCall
 #print axioms clonedRange
@@ -3809,7 +3809,7 @@ open Adder.Kernel.GenArr Adder.Kernel.Simplify
     s!"have h{i} := adder_step% (Eq.refl f);\n  Eq.trans h{i} <| id <|\n  ")
   let goal := "∀ (f : Nat → Prop), f = f"
   let (pr,done) := chunkProof "step" goal (steps ++ "Eq.trans h0 (funext fun _ => propext Iff.rfl)")
-  IO.FS.writeFile "@PATH@" s!"import Adder.GenArr\nnamespace ChunkTest\nset_option maxRecDepth 32768\nset_option maxHeartbeats 4000000\n{pr}theorem done : {goal} := {done}\n#print axioms done\nend ChunkTest\n"
+  IO.FS.writeFile "@PATH@" s!"import Adder.Gen.GenArr\nnamespace ChunkTest\nset_option maxRecDepth 32768\nset_option maxHeartbeats 4000000\n{pr}theorem done : {goal} := {done}\n#print axioms done\nend ChunkTest\n"
 "#.replace("@PATH@", proof.to_str().unwrap())).unwrap();
     let deps = run(&["env", "lean", writer.to_str().unwrap()]);
     assert_eq!(deps.matches("[propext, Quot.sound]").count(), 5, "{deps}");

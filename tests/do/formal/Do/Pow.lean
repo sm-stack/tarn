@@ -1,10 +1,10 @@
 /-
-`examples/exp64`'s `powChecked` written with `do` and `throw`: the same
+`tests/fixtures/legacy/exp64`'s `powChecked` written with `do` and `throw`: the same
 requirements in the same order, and `pow`'s own `if` with a `return` on
 each side. `log2`, `pow2` and `mask128` are the example's. The code
 compiled from it is held to the example's (`Makefile`: `same`).
 -/
-import Adder.Read
+import Adder.Surface.Read
 import Exp64.Pow
 
 open Adder

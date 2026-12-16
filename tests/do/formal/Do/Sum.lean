@@ -1,10 +1,10 @@
 /-
-`examples/calldata`'s `sumChecked` written with `do` and `throw`, and its
+`tests/fixtures/legacy/calldata`'s `sumChecked` written with `do` and `throw`, and its
 offsets with Nat's own `+` and `*`: each is the word's operation by what
 the requirements before it bound. `sumFrom` is the example's loop. The
 code compiled from it is held to the example's (`Makefile`: `same`).
 -/
-import Adder.Read
+import Adder.Surface.Read
 import Calldata.Sum
 
 open Adder

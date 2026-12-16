@@ -45,7 +45,7 @@ lean:
 # The opcodes `adder pack` reads a code by are the model's.
 rules: build test lean
 	./target/release/adder opcodes > target/opcodes.txt
-	cd formal && lake env lean --run Opcodes.lean | diff ../target/opcodes.txt -
+	cd formal && lake env lean --run scripts/Opcodes.lean | diff ../target/opcodes.txt -
 	@$(MAKE) -j$(CHECK_JOBS) $(addprefix check@,$(TESTS))
 
 check: rules
@@ -73,10 +73,6 @@ endif
 requires = $(patsubst $(CURDIR)/%/formal,%,$(abspath $(addprefix $(1)/formal/,$(if $(wildcard $(1)/formal/lakefile.toml),$(shell sed -n 's/^path *= *"\(.*\)"/\1/p' $(1)/formal/lakefile.toml)))))
 beside   = $(if $(filter $(1),$(TESTS)),$(TESTS),$(EXAMPLES))
 $(foreach d,$(ALL),$(eval check@$(d): $(addprefix check@,$(filter $(call beside,$(d)),$(call requires,$(d))))))
-
-# The fixture harness imports the calldata and Merkle example packages.
-# Run it once, after both examples, through examples/highlevel.
-check@examples/highlevel: check@examples/calldata check@examples/merkle
 
 rerun: build
 	@$(MAKE) -j$(RERUN_JOBS) $(addprefix rerun@,$(or $(DIRS),$(ALL)))

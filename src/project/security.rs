@@ -33,12 +33,12 @@ fn audit_rejects_a_modified_core_in_another_checkout() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
     let formal = root.join("formal");
-    fs::create_dir_all(formal.join("Adder")).unwrap();
+    fs::create_dir_all(formal.join("Adder/Surface")).unwrap();
     for path in [
         "lean-toolchain",
         "lakefile.toml",
         "Adder/Prelude.lean",
-        "Adder/PreludeSpec.lean",
+        "Adder/Surface/PreludeSpec.lean",
         "Adder/Lang.lean",
         "Adder/Plain.lean",
         "Adder/Evm.lean",

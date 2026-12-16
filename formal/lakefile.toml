@@ -3,3 +3,6 @@ defaultTargets = ["Adder"]
 
 [[lean_lib]]
 name = "Adder"
+
+[[lean_lib]]
+name = "Test"

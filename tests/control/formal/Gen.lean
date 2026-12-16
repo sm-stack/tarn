@@ -1,4 +1,4 @@
-import Adder.Gen
+import Adder.Gen.Gen
 import Control.Rounds
 import Control.GoldRounds
 import Control.Plain

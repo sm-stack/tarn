@@ -32,7 +32,7 @@ precompiles. The proofs assume no properties of their implementations. The model
 gas, and its memory is as large as an address: that the code's regions
 fit a real call's memory is not said.
 -/
-import Adder.Sound
+import Adder.Proof.Sound
 import Arr.Functions
 import Arr.Rom
 import Arr.SortArtifact

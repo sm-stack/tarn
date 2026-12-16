@@ -1,4 +1,4 @@
-import Adder.GenArr
+import Adder.Gen.GenArr
 import Arr.Functions
 import Arr.Rom
 import Arr.Nested

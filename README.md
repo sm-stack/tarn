@@ -45,7 +45,7 @@ transaction base charge and calldata. Bytes count deployed Adder runtimes.
 | --- | ---: | ---: | --- |
 | [Broadcaster](benchmarks/broadcaster/README.md) · mainnet slot 2 | 209,839 | 3,762 | Solidity used 796,502 gas (3.80×). Five expected differences in 45 vectors. |
 | [Falcon-512](benchmarks/falcon512/README.md) · KAT 16 | 831,082 | 4,678 | 100 known-answer tests and 5,000 differential cases with the ETHFALCON Keccak-CTR variant. |
-| [leanSPHINCS](benchmarks/lean-sphincs/README.md) · key0_0 | 71,160 | 22,675 | 13.0% below official Solidity at 81,822. All 696/696 outcomes matched. |
+| [leanSPHINCS](benchmarks/lean-sphincs-144/README.md) · key0_0 | 71,160 | 22,675 | 13.0% below official Solidity at 81,822. All 696/696 outcomes matched. |
 | [ML-DSA-44](benchmarks/mldsa/README.md) · seed | 1,138,659 | 19,398 | 159,975,820 gas over 100 KATs vs Fireblocks at 172,581,722. Lower on every call. |
 | [Lighter BLS12-381 PLONK](benchmarks/zklighter/README.md) · two batches, both keys | 354,699 | 10,424 | Lighter used 357,074 gas and 8,073 bytes. Adder saves 0.67% gas. |
 | [Ziren STARK](benchmarks/ziren/README.md) · raw CompactShrink | 9,994,005 | 46,872 | 5.54% below OPSuccinct. Deployment costs 10,248,344 gas for 3 contracts vs 144,547,894 for 49. |
@@ -148,10 +148,10 @@ generated `contract.entry`. Review two layers to understand what it proves.
 | Layer | Files and physical line counts | What to review |
 | --- | --- | --- |
 | **Core Semantic TCB** (1,415 lines) | [Lang.lean](formal/Adder/Lang.lean) 714, [Plain.lean](formal/Adder/Plain.lean) 245, [Evm.lean](formal/Adder/Evm.lean) 456 | Calls, outcomes, source operations and EVM execution |
-| **Surface / ABI Specification Layer** (1,511 lines) | [PreludeSpec.lean](formal/Adder/PreludeSpec.lean) 427, [Types.lean](formal/Adder/Types.lean) 192, [Cursor.lean](formal/Adder/Cursor.lean) 104, [PreludeABI.lean](formal/Adder/PreludeABI.lean) 148, [DynamicReturn.lean](formal/Adder/DynamicReturn.lean) 400, [Precompiles.lean](formal/Adder/Precompiles.lean) 240 | Selector dispatch, input checks, typed values, return encoding and precompile behavior |
+| **Surface / ABI Specification Layer** (1,511 lines) | [PreludeSpec.lean](formal/Adder/Surface/PreludeSpec.lean) 427, [Types.lean](formal/Adder/Surface/Types.lean) 192, [Cursor.lean](formal/Adder/Surface/Cursor.lean) 104, [PreludeABI.lean](formal/Adder/Surface/PreludeABI.lean) 148, [DynamicReturn.lean](formal/Adder/Surface/DynamicReturn.lean) 400, [Precompiles.lean](formal/Adder/Precompiles.lean) 240 | Selector dispatch, input checks, typed values, return encoding and precompile behavior |
 
 These are whole-file counts (`wc -l`), including comments, proofs and syntax.
-Review the definitions your entry uses, including [View.lean](formal/Adder/View.lean)
+Review the definitions your entry uses, including [View.lean](formal/Adder/Surface/View.lean)
 (45 additional lines) for `View` handlers. The macros and elaborators in
 [Prelude.lean](formal/Adder/Prelude.lean) sit outside the specification TCB.
 Inspect the expanded entry and its handlers to check that the generated

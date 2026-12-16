@@ -1,4 +1,4 @@
-import Adder.PlainProps
+import Adder.Surface.PlainProps
 
 namespace Adder.Swar
 

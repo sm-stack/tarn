@@ -49,7 +49,7 @@ def benchmark(out):
     run(["lake", "env", "lean", "--run", "Bench.lean", out], cwd=HERE, check=True)
     for name in ["sum", "sum-checked", "pair", "verify", "verify-checked"]:
         base = "calldata" if name.startswith("sum") else "merkle"
-        original = EXAMPLES / base / "artifacts" / f"{name}.hex"
+        original = HERE / "legacy" / base / "artifacts" / f"{name}.hex"
         run([ADDER, "lean", out / f"{name}.graph", out, name, "--turns", "16"], check=True)
         assert original.read_bytes() == (out / f"{name}.hex").read_bytes(), name
 
@@ -65,7 +65,7 @@ def benchmark(out):
     compare(out / "manual.hex", out / "min.hex", pairs)
     for name, inputs in [("sum", sums), ("verify", paths), ("pair", pairs)]:
         base = "calldata" if name == "sum" else "merkle"
-        compare(EXAMPLES / base / "artifacts" / f"{name}.hex", out / f"{name}.hex", inputs)
+        compare(HERE / "legacy" / base / "artifacts" / f"{name}.hex", out / f"{name}.hex", inputs)
     # Both project decoders reuse CALLDATASIZE for one gas less than DUP.
     compare(out / "sum-checked.hex", SHOWCASE / ".adder/out/sum.hex", sums, lambda n: 62)
     # The project layout saves one more swap per complete group of four.
@@ -79,7 +79,7 @@ def benchmark(out):
     packed = [(0, "00000000"), (1, words(11, *range(128))), (2, words(*([2**256 - 1] * 129)))]
     for subdir, entry, baseline, source, name, inputs in [
         ("combinators", "imperative", "imperative", HERE / "Imperative.lean", "combine", seeds),
-        ("baby", "compute", "scalar", ROOT / "benchmarks/swar/BabyScalar.lean", "baby", packed),
+        ("baby", "compute", "scalar", EXAMPLES / "swar/src/BabyScalar.lean", "baby", packed),
     ]:
         project = out / baseline
         (project / "src").mkdir(parents=True)

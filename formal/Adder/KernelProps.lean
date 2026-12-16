@@ -16,7 +16,7 @@ can be concluded about a node the checker would have to refuse.
 
 Not trusted, and no final theorem is stated with a definition of it.
 -/
-import Adder.Bridge
+import Adder.Proof.Bridge
 import Adder.Trie
 
 namespace Adder.Kernel

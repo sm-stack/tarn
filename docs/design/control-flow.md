@@ -25,7 +25,7 @@ A PUSH immediate occupies bytes without introducing extra steps.
 | Failure | The correct payload reaches REVERT | `revert_sound` |
 
 The executable tests are in [Check](../../formal/Adder/Check.lean)
-and supporting modules. [Sound](../../formal/Adder/Sound.lean) relates
+and supporting modules. [Sound](../../formal/Adder/Proof/Sound.lean) relates
 the results of these tests to concrete steps.
 
 ## Segment boundaries
@@ -104,7 +104,7 @@ can change behavior or exhaust gas. See [language](language.md).
 There are two useful places to look for a selector comparison.
 
 - A graph contract can list kernels introduced by `X` records.
-  [Dispatch](../../formal/Adder/Dispatch.lean) relates a hit or miss
+  [Dispatch](../../formal/Adder/Proof/Dispatch.lean) relates a hit or miss
   to the corresponding entry. `empty_transfer` changes node environments
   where the state has no stack or memory requirements.
 - A high-level project can use a generated Lean wrapper. Its selector,
@@ -117,7 +117,7 @@ A theorem about the body alone would omit both boundaries.
 
 ## A counted loop
 
-[Loop](../../formal/Adder/Loop.lean) uses a separate node environment for
+[Loop](../../formal/Adder/Proof/Loop.lean) uses a separate node environment for
 the turn. For state width `k` the first `k` parameters are components.
 Parameter `k` is the exact remaining count. The count can be a computed
 word, such as a length loaded from a dynamic calldata offset.
@@ -175,9 +175,9 @@ calculation and the memory read, including the copied table contents.
 The entry proof establishes the table before a turn can use it.
 
 Array loops carry a relation between live regions and logical arrays.
-[ArrLoop](../../formal/Adder/ArrLoop.lean) supplies the corresponding
+[ArrLoop](../../formal/Adder/Proof/ArrLoop.lean) supplies the corresponding
 loop rules. A read after a branch must see the selected array and its
-length. [ArrayJoin](../../formal/Adder/ArrayJoin.lean) handles a choice
+length. [ArrayJoin](../../formal/Adder/Surface/ArrayJoin.lean) handles a choice
 that also changes payload length.
 
 When a turn calls a helper, review the hidden stack, scratch cursor

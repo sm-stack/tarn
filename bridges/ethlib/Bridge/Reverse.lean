@@ -13,7 +13,7 @@ def Covered (ch : Chain) (root result : Frame) : Prop :=
       (Precompile.ofAddr a.addr.toNat = none → (ch.codeAt a.addr.toNat).isEmpty = false))
 
 -- The fuel argument is a height bound for the Adder evaluation tree.
--- As in Adder/Sound.lean, raise two independent witnesses to their sum.
+-- As in Adder/Proof/Sound.lean, raise two independent witnesses to their sum.
 theorem exec_more (cd : Call) (code : List Nat) : ∀ (fuel k : Nat) (m : Machine) (out : Outcome),
     exec cd code fuel m = some out → exec cd code (fuel + k) m = some out
   | 0, _, _, _, h => by simp [exec] at h

@@ -1,6 +1,6 @@
 # Reading a Lean function
 
-[Read.lean](../../formal/Adder/Read.lean) translates a supported Lean
+[Read.lean](../../formal/Adder/Surface/Read.lean) translates a supported Lean
 definition into a kernel and constructs an equation relating the two.
 The reader runs during elaboration. The kernel checks its output.
 A successful translation still needs a [bytecode proof](layers.md).
@@ -21,7 +21,7 @@ Review all of the following before comparing a generated graph.
 5. What does each handler do on a failed precompile?
 6. How does a successful result become return bytes?
 
-[PreludeSpec](../../formal/Adder/PreludeSpec.lean) defines runtime
+[PreludeSpec](../../formal/Adder/Surface/PreludeSpec.lean) defines runtime
 operations. [Prelude](../../formal/Adder/Prelude.lean) supplies syntax and
 entry generation. Read the generated code against `Types`, `View`,
 `Cursor`, `PreludeABI` and `DynamicReturn` where applicable.
@@ -53,7 +53,7 @@ projected and a fold over a list of constants can be expanded.
 An input word remains symbolic. The reader represents its consumers
 as operations on earlier bindings.
 
-A variable in [Expr](../../formal/Adder/Expr.lean) names its binding
+A variable in [Expr](../../formal/Adder/Surface/Expr.lean) names its binding
 by number. A trie provides lookup without traversing the prefix of a
 large program. `denote_plain` and `outcome_plain` connect this
 representation to the corresponding kernel semantics.
@@ -107,7 +107,7 @@ for facts inferred from guards.
   else (`cw`). The remaining count is an exact word.
 
 For `entryAt table r` the in-range index is `r - 1`.
-Use `entryAt_of_le` in [PlainProps](../../formal/Adder/PlainProps.lean)
+Use `entryAt_of_le` in [PlainProps](../../formal/Adder/Surface/PlainProps.lean)
 when deriving the indexed form. Preserve the distinction between
 a countdown and an increasing source index.
 
@@ -151,7 +151,7 @@ See [calls](calls.md) for argument and result conventions.
 ## Statements in do notation
 
 A `May` function can return a result or throw bytes.
-[Do](../../formal/Adder/Do.lean) represents scalar control flow in `Dp`.
+[Do](../../formal/Adder/Surface/Do.lean) represents scalar control flow in `Dp`.
 Its interpretation follows the source, including the continuation
 after each choice. A successful fit check justifies the lower program.
 
@@ -168,7 +168,7 @@ original sequence of statements.
 
 ## Range loops
 
-[For](../../formal/Adder/For.lean) relates Lean range iteration to
+[For](../../formal/Adder/Surface/For.lean) relates Lean range iteration to
 counted turns. Its proof depends on the implementation of the range
 loop in the pinned Lean v4.36.0 toolchain.
 
@@ -184,8 +184,8 @@ See [control flow](control-flow.md) for the corresponding continuations.
 
 ## Arrays
 
-[DoArr](../../formal/Adder/DoArr.lean) gives an array program `Ap` its
-meaning. [ArrPlain](../../formal/Adder/ArrPlain.lean) connects its result
+[DoArr](../../formal/Adder/Surface/DoArr.lean) gives an array program `Ap` its
+meaning. [ArrPlain](../../formal/Adder/Surface/ArrPlain.lean) connects its result
 to the kernel. A logical array remains an ordinary Lean array.
 Physical addresses enter later in [memory layout](memory.md).
 
@@ -207,7 +207,7 @@ A potentially failing loop requires special care under a choice.
 
 ## Library refinements
 
-[Library](../../formal/Adder/Library.lean) uses a dedicated set of
+[Library](../../formal/Adder/Surface/Library.lean) uses a dedicated set of
 equations and discharge facts. It submits the proposed replacement
 and equality together. An implementation that requires reduced inputs
 must obtain those bounds before the equation can apply.
@@ -233,7 +233,7 @@ original file before changing a guard.
 | Unrecognized helper | Argument shapes and retained frame settings |
 | Large term | Expansion, repeated helper bodies and loop form |
 
-Use [ReadTest](../../formal/Adder/ReadTest.lean) for a reader regression.
+Use [ReadTest](../../formal/Test/ReadTest.lean) for a reader regression.
 For a project failure include a minimal manifest and the entry.
 Preserve both the accepted variant and the expected diagnostic.
 Changing a resource limit can help distinguish elaboration cost

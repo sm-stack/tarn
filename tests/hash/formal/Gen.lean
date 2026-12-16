@@ -1,4 +1,4 @@
-import Adder.Gen
+import Adder.Gen.Gen
 import Hashes.Pieces
 
 /-- `lake env lean --run Gen.lean <kernel> <generator arguments>`. -/

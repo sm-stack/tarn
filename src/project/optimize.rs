@@ -638,7 +638,7 @@ impl Project {
             &check,
             format!(
                 r#"import {module}
-import Adder.GenBundle
+import Adder.Gen.GenBundle
 #eval do
   IO.Process.setCurrentDir {cwd}
   Adder.Kernel.Gen.bundle {entry}.kernel "{entry}.kernel" "{base}" {links} {limit} "{module}"
@@ -805,7 +805,7 @@ import Adder.GenBundle
                 }
             }
         }
-        lake(&["build", "+Adder.GenBundle"])?;
+        lake(&["build", "+Adder.Gen.GenBundle"])?;
         let initial_price = trials[0].partition.price;
         loop {
             let index = split_winner(&trials, runs, weight);

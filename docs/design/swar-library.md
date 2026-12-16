@@ -29,7 +29,7 @@ def scaleAndAdd (cd : Call) : May (List Word) := do
 This manual entry takes five raw calldata words. Adder zero pads short
 reads. Add a length check if the wire format requires all five words.
 An ABI entry can use the same helpers on decoded arguments.
-[The reader tests](../../formal/Adder/SwarTest.lean) exercise `plain_kernel`,
+[The reader tests](../../formal/Test/SwarTest.lean) exercise `plain_kernel`,
 including a checked array loop and an eight-plane product.
 
 ## Layout and API
@@ -156,7 +156,7 @@ the first example.
 
 ## Reproduce the comparison
 
-See [benchmarks/swar](../../benchmarks/swar) for paired workloads.
+See [examples/swar](../../examples/swar) for paired workloads.
 Check the lane count, operation and input bounds before comparing gas.
 The [BabyBear example](../../examples/highlevel/baby/src/Main.lean)
 shows the wire format. Run `adder inspect` in the project to review which

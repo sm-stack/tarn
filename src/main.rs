@@ -4,7 +4,7 @@
 //! (default 500) and --turns trips per loop (default 8), plus 200 gas per
 //! deployed byte. It permits individual paths to get more expensive.
 //!
-//! A graph is the text `formal/Adder/Export.lean` prints.
+//! A graph is the text `formal/Adder/Surface/Export.lean` prints.
 //!
 //!   adder lean <graph> <outdir> <name> [search]       bytecode inside the subset Lean models, straight-line
 //!                                                     and looped, each with its witness; for a kernel

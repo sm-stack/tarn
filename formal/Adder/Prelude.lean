@@ -2,11 +2,11 @@
 Open Adder.Prelude locally around a contract. The reader sees the operations
 of Plain directly, including inside Array Nat and for loops.
 -/
-import Adder.Read
-import Adder.PreludeSpec
-import Adder.Cursor
-import Adder.SurfaceAbi
-import Adder.DynamicReturn
+import Adder.Surface.Read
+import Adder.Surface.PreludeSpec
+import Adder.Surface.Cursor
+import Adder.Surface.SurfaceAbi
+import Adder.Surface.DynamicReturn
 
 namespace Adder.ABI
 open Lean Meta

@@ -40,10 +40,10 @@ make lean                              # Checker and its soundness proof
 make rules                             # Tests, the library, then the check of each kernel under tests/
 make check-smoke                       # Prebuild Lean, run isolated project tests on four workers
 make check                             # Rules and examples, separate from check-smoke
-make -C examples/exp64 check           # Lean proofs, tamper rejection, EVM comparison and packaging
-make -C examples/exp64 regen           # Rebuild the proved artifact
-make -C examples/exp64 proofs          # Rewrite only its Lean proof
-make -C examples/exp64 pack            # Run the Solidity integration test in Forge
+make -C tests/do check                 # Lean proofs, tamper rejection, EVM comparison and packaging
+make -C tests/do regen                 # Rebuild the proved artifact
+make -C tests/do proofs                # Rewrite only its Lean proof
+make -C tests/fixtures/legacy/exp64 pack            # Run the Solidity integration test in Forge
 ./target/release/evmrun prof <code> <nwords>   # Gas by opcode
 ./target/release/evmrun split <code> <nwords> <count> [...]   # Where the gas goes: computing, copies needed, SWAP and POP, jumps, calls
 ./target/release/evmrun stretches <code> <calldata> <opcode> <n> ...   # One call's gas cut after the n-th run of an opcode, for each n
@@ -74,9 +74,9 @@ the Rust check (`lift.rs`) runs first.
 - `evmrun/`: a workspace crate over revm (Osaka), library and binary.
 - `examples/` includes calldata, exp64, math, merkle, clz, rom and
   highlevel. Find the SWAR example in `examples/highlevel/baby` and
-  measurements in `benchmarks/swar`.
+  measurements in `examples/swar`.
 - `benchmarks/` has eight verifiers including lean-sphincs-144
-  (directory `lean-sphincs`), lean-sphincs-160, airbender, broadcaster,
+  (directory `lean-sphincs-144`), lean-sphincs-160, airbender, broadcaster,
   falcon512, mldsa, ziren and zklighter.
 - `tests/` contains straight, control, hash, do, array and meaning rule
   suites plus project fixtures.

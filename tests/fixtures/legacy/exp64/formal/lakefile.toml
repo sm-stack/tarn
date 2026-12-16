@@ -1,0 +1,10 @@
+name = "exp64"
+defaultTargets = ["Exp64"]
+
+[[require]]
+name = "adder"
+path = "../../../../../formal"
+
+[[lean_lib]]
+name = "Exp64"
+roots = ["Exp64.Pow"]

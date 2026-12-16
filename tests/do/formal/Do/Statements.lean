@@ -28,7 +28,7 @@ bytes and by runs, and no theorem here states it. That `sumUntil`,
 laid out is not compared. The hash is a parameter
 (`Chain`): nothing here is about Keccak-256. The model has no gas.
 -/
-import Adder.Sound
+import Adder.Proof.Sound
 import Do.Pow
 import Do.PowArtifact
 import Do.Sum

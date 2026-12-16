@@ -1,6 +1,6 @@
-import Adder.Export
-import Adder.GenArr
-import Adder.Rewrite
+import Adder.Surface.Export
+import Adder.Gen.GenArr
+import Adder.Proof.Rewrite
 import Arr.Optimizations
 
 open Adder Adder.Kernel Adder.Kernel.Simplify

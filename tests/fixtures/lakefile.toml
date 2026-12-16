@@ -7,15 +7,15 @@ path = "../../formal"
 
 [[require]]
 name = "calldata"
-path = "../../examples/calldata/formal"
+path = "legacy/calldata/formal"
 
 [[require]]
 name = "merkle"
-path = "../../examples/merkle/formal"
+path = "legacy/merkle/formal"
 
 [[lean_lib]]
 name = "ScalarBaseline"
-srcDir = "../../benchmarks/swar"
+srcDir = "../../examples/swar/src"
 roots = ["BabyScalar"]
 
 [[lean_lib]]

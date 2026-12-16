@@ -6,8 +6,8 @@ builds the kernel as a loop of a fixed number of turns too.
 Written twice: `sixteen`, an ordinary function, and `sixteenBuild`, with
 `Build`. The two are laid out to the same bytes.
 -/
-import Adder.Read
-import Adder.Build
+import Adder.Surface.Read
+import Adder.Proof.Build
 
 open Adder
 

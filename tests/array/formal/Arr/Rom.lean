@@ -1,5 +1,5 @@
 /- Read-only tables. The two outcome theorems cover the reader. -/
-import Adder.Read
+import Adder.Surface.Read
 
 namespace Arr
 open Adder

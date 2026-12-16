@@ -366,7 +366,7 @@ fn instruction(op: u8) -> Option<(String, usize, usize)> {
 }
 
 /// Each opcode `instruction` knows, with the bytes its instruction takes, a
-/// line each: what `formal/Opcodes.lean` prints of the model. `make rules`
+/// line each: what `formal/scripts/Opcodes.lean` prints of the model. `make rules`
 /// requires the two to be equal, so that a code is read here as there.
 pub fn opcodes() -> String {
     (0..=255u8).filter_map(|op| instruction(op).map(|(_, pushed, _)| format!("{op} {}\n", 1 + pushed))).collect()

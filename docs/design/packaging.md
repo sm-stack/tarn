@@ -125,7 +125,7 @@ The local satellite files still need comparison to the chain.
 
 The graph-oriented `adder pack` command accepts a runtime, signatures,
 name, output directory, code hash and address. It can include theorem
-and statement information. See [exp64](../../examples/exp64) for the
+and statement information. See [exp64](../../tests/fixtures/legacy/exp64) for the
 Forge integration and [the guide](../user-guide.md#starting-an-example)
 for regeneration.
 

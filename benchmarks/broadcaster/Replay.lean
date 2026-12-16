@@ -1,5 +1,5 @@
 import Statements
-import Adder.Gen
+import Adder.Gen.Gen
 
 open Adder.Kernel.Gen
 

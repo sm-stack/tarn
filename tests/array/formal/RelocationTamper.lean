@@ -1,11 +1,11 @@
-import Adder.PackLow
-import Adder.Carried
-import Adder.GenHandoff
-import Adder.PrefixHash
-import Adder.Rewrite
-import Adder.Select
-import Adder.HeapRegion
-import Adder.CountedReturn
+import Adder.Proof.PackLow
+import Adder.Proof.Carried
+import Adder.Gen.GenHandoff
+import Adder.Proof.PrefixHash
+import Adder.Proof.Rewrite
+import Adder.Proof.Select
+import Adder.Proof.HeapRegion
+import Adder.Proof.CountedReturn
 import Arr.CompactArtifact
 
 open Adder Adder.Kernel Adder.Kernel.WordCopy Arr.CompactArtifact

@@ -5,20 +5,20 @@ defaultTargets = ["Do"]
 name = "adder"
 path = "../../../formal"
 
-# The two functions rewritten here call what the examples define (`pow`'s
+# The two functions rewritten here call what the fixtures define (`pow`'s
 # `log2` and `pow2`, `sumFrom`), as it is there: no copy is kept.
 [[require]]
 name = "exp64"
-path = "../../../examples/exp64/formal"
+path = "../../fixtures/legacy/exp64/formal"
 
 [[require]]
 name = "calldata"
-path = "../../../examples/calldata/formal"
+path = "../../fixtures/legacy/calldata/formal"
 
-# The loops written with `for` are the examples' and the tests' too.
+# The loops written with `for` are also in the reference packages.
 [[require]]
 name = "merkle"
-path = "../../../examples/merkle/formal"
+path = "../../fixtures/legacy/merkle/formal"
 
 [[require]]
 name = "control"

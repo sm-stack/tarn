@@ -1,0 +1,13 @@
+import Test.AlgebraTest
+import Test.FactsTest
+import Test.GenTreeTest
+import Test.PrecompileTest
+import Test.PreludeTest
+import Test.ReadTest
+import Test.RefineArrTest
+import Test.RegionTest
+import Test.SatelliteTest
+import Test.SurfaceAbiTest
+import Test.SwarTest
+import Test.TypesTest
+import Test.WordCopyTest

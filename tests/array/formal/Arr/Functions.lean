@@ -21,7 +21,7 @@ nothing. The arithmetic is on words (`wadd`, `wsub`, `wmul`), but for the
 What this file does not do: say what the code is. That is
 `Statements.lean`.
 -/
-import Adder.Read
+import Adder.Surface.Read
 
 namespace Arr
 open Adder

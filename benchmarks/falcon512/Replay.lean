@@ -1,7 +1,7 @@
 /- Execute the source on the same bytes as revm with a concrete chain
    hash. Exercise rejection exhaustion independently of Keccak. -/
 import Statements
-import Adder.Gen
+import Adder.Gen.Gen
 
 #eval do
   for (name, expected) in [("kat0",1), ("kat16",1),

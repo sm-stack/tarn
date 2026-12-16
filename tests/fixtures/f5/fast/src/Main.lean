@@ -1,4 +1,4 @@
-import Adder.Library
+import Adder.Surface.Library
 open Adder
 
 @[plain_fn] def mix (x : Nat) :=

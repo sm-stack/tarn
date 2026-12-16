@@ -17,7 +17,7 @@
 # a choice of arrays over a choice, and an array read by its old name
 # after a loop that only reads it.
 # A test of the reader of such functions (`DoArr.lean`, `ArrPlain.lean`),
-# of the rules for regions (`formal/Adder/Region.lean`, `ArrLoop.lean`,
+# of the rules for regions (`formal/Adder/Proof/Region.lean`, `ArrLoop.lean`,
 # `carr` in `Check.lean`), of the bounds an entry is read or written
 # under with no test of its index (`Facts.lean`, found by `src/bounds.rs`),
 # of the upper check of a kernel that keeps arrays (`RefineArr.lean`) and

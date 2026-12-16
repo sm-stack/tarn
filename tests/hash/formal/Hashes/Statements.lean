@@ -26,7 +26,7 @@ on prefix words whose last byte is 1, as a chain's at step 0 is. A path is
 read from calldata as the EVM reads it, with nothing checked of the call.
 The model has no gas.
 -/
-import Adder.Sound
+import Adder.Proof.Sound
 import Hashes.Pieces
 import Hashes.ClimbArtifact
 import Hashes.Climb8Artifact

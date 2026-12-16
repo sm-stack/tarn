@@ -3,7 +3,7 @@ import Bridge.Memory
 namespace Osaka
 open EthLib.Base EthLib.Execution.Evm Adder
 
--- These elementary round-trip lemmas follow Adder/Sound.lean so the bridge
+-- These elementary round-trip lemmas follow Adder/Proof/Sound.lean so the bridge
 -- can depend on the three source modules alone.
 theorem beNat_append (l : List Nat) (b : Nat) : ∀ acc, beNat (l ++ [b]) acc = beNat l acc * 256 + b := by
   induction l with

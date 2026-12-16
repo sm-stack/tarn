@@ -23,7 +23,7 @@ ordinary Lean functions. To read them takes the functions (`Control/Plain.lean`,
 `Evm.lean` with `Call` and `W`: nothing of the kernel language, and no
 loop of it.
 -/
-import Adder.Sound
+import Adder.Proof.Sound
 import Control.Rounds
 import Control.GoldRounds
 import Control.GoldRoundsArtifact

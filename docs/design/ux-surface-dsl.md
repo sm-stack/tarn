@@ -4,7 +4,7 @@ The [starter](../../src/project/Main.lean) is a complete
 nonpayable contract. The [user guide](../user-guide.md) includes a
 two-route example, slices, errors and an array loop.
 
-[PreludeSpec](../../formal/Adder/PreludeSpec.lean) contains the ordinary
+[PreludeSpec](../../formal/Adder/Surface/PreludeSpec.lean) contains the ordinary
 definitions used by generated code. [Prelude](../../formal/Adder/Prelude.lean)
 provides syntax and elaboration. Inspect the result with `adder inspect`.
 See [reader](reader.md) for the source equation and [language](language.md)

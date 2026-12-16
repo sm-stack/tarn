@@ -1,4 +1,4 @@
-import Adder.Simplify
+import Adder.Proof.Simplify
 import Address
 
 open leanSphincs.Spec Adder Adder.Surface

@@ -1,4 +1,4 @@
-# Functions written with `do`: two of the examples', `exp64`'s `powChecked`
+# Functions written with `do`: two reference functions, `exp64`'s `powChecked`
 # and `calldata`'s `sumChecked`, rewritten with `throw`, `if` and Nat's own
 # arithmetic; and three loops written with `for`, `merkle`'s `verify` and
 # `verifyAt` and `tests/control`'s `roundsPlain`. Each is held to the code
@@ -9,18 +9,18 @@
 # its two ways out; and `largest`, whose choice the cost model keeps
 # computed with no branch, the kernel that takes the upper checker's rule
 # for that (`maskOk`).
-# A test of the reader of `do` functions (`formal/Adder/Do.lean`), not an
+# A test of the reader of `do` functions (`formal/Adder/Surface/Do.lean`), not an
 # example.
 #
 # check   Lean proofs, `same`, tamper rejection, the EVM comparison and the
 #         cost model.
-# same    `sumChecked` and `powChecked` match the examples byte for byte
+# same    `sumChecked` and `powChecked` match the fixtures byte for byte
 #         in both runtime and gas model. `powChecked` uses explicit throws
 #         and a two-sided branch on the same entry arguments as exp64.
 #         `rounds` matches the control test byte for byte.
 #         `verify` and `verifyAt` are the code of
-#         the examples' kernels as written, built here each time: the
-#         examples' artifacts are those kernels unrolled, which a `for`
+#         the reference kernels as written, built here each time: the
+#         reference artifacts are those kernels unrolled, which a `for`
 #         is not.
 # regen   rebuild the artifacts from the Lean sources.
 # proofs  rewrite only the Lean files that prove them.
@@ -29,9 +29,9 @@ ROOT    := ../..
 ADDER   := $(ROOT)/target/release/adder
 EVMRUN  := $(ROOT)/target/release/evmrun
 INPUTS  := $(ROOT)/target/release/calldata-rs
-EXP64   := $(ROOT)/examples/exp64
-CALLDATA := $(ROOT)/examples/calldata
-MERKLE  := $(ROOT)/examples/merkle
+EXP64   := $(ROOT)/tests/fixtures/legacy/exp64
+CALLDATA := $(ROOT)/tests/fixtures/legacy/calldata
+MERKLE  := $(ROOT)/tests/fixtures/legacy/merkle
 CONTROL := $(ROOT)/tests/control
 PATHS   := $(ROOT)/target/release/merkle-rs
 GEN     := lake env lean --run Gen.lean

@@ -1,8 +1,0 @@
-[package]
-name = "calldata-rs"
-version = "0.0.0"
-edition = "2021"
-
-[dependencies]
-adder = { path = "../../.." }
-ruint = "1.12"

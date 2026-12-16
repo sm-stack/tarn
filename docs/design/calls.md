@@ -29,7 +29,7 @@ turn. A project can also compare placements with the helper expanded.
 
 ## The local convention
 
-[Call](../../formal/Adder/Call.lean) establishes the following contract.
+[Call](../../formal/Adder/Proof/Call.lean) establishes the following contract.
 
 A function is a body of the kernel, and its code is laid out once. A call
 puts the arguments and a return address on the stack and jumps to its
@@ -120,8 +120,8 @@ output. Reusing the same buffer requires a liveness argument.
 
 For a staged transfer, check the length prefix, word alignment,
 source and destination bounds and the restoring permutation.
-[GenHandoff](../../formal/Adder/GenHandoff.lean) handles operations
-between transfers. [ArrLoop](../../formal/Adder/ArrLoop.lean) handles
+[GenHandoff](../../formal/Adder/Gen/GenHandoff.lean) handles operations
+between transfers. [ArrLoop](../../formal/Adder/Proof/ArrLoop.lean) handles
 the transition between array views and the accompanying bounds.
 
 ## Satellite endpoints

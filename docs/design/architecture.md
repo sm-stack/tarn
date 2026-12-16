@@ -117,10 +117,10 @@ The project examples exercise CLZ, ROM and high-level entry generation.
 The dedicated Lake examples cover calldata, math, Merkle and exp64.
 The [packed input example](../../examples/highlevel/baby) uses the
 [SWAR library](swar-library.md). Paired measurements live under
-[benchmarks/swar](../../benchmarks/swar).
+[examples/swar](../../examples/swar).
 
 The eight verifier directories are `airbender`, `broadcaster`, `falcon512`,
-`lean-sphincs` (144-bit), `lean-sphincs-160`, `mldsa`, `ziren` and
+`lean-sphincs-144` (144-bit), `lean-sphincs-160`, `mldsa`, `ziren` and
 `zklighter`. Read each project for its input format, assumptions,
 fixture origin and benchmark scope.
 

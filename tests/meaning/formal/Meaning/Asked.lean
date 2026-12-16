@@ -9,7 +9,7 @@ each run. So the refusal is held here to kernels written in that language:
 it takes the four as they are, and refuses each one whose loop can fail
 once its questions are taken out, with the sentence `Gen` would print.
 -/
-import Adder.Gen
+import Adder.Gen.Gen
 import Meaning.Four
 
 namespace Meaning

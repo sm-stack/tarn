@@ -226,13 +226,13 @@ impl Project {
             .collect::<Vec<_>>()
             .join(", ");
         let lib = if bundle.is_some() {
-            "Adder.GenBundle"
+            "Adder.Gen.GenBundle"
         } else if tree {
-            "Adder.GenTree"
+            "Adder.Gen.GenTree"
         } else if has("low") || split {
-            "Adder.GenArr"
+            "Adder.Gen.GenArr"
         } else {
-            "Adder.Gen"
+            "Adder.Gen.Gen"
         };
         // GenArr takes a soft source-byte limit instead of an output path
         // in modules mode. It splits only at declaration boundaries.
@@ -278,7 +278,7 @@ impl Project {
         };
         write_changed("Gen.lean", &gen)?;
         if has("rewrite") && fs::read_to_string(format!("{base}.rewrite"))?.starts_with("EDIT ") {
-            lake(&["build", &format!("+{lib}"), "+Adder.PrefixMul"])?;
+            lake(&["build", &format!("+{lib}"), "+Adder.Proof.PrefixMul"])?;
         } else {
             lake(&["build", &format!("+{lib}")])?;
         }
@@ -440,7 +440,7 @@ end Verified
             return Ok(code);
         }
         if bundle.is_some() {
-            println!("Verified {} · Adder.GenBundle (compositional)", self.name);
+            println!("Verified {} · Adder.Gen.GenBundle (compositional)", self.name);
         } else {
             println!("Verified {} · {generator} ({mode})", self.name);
         }

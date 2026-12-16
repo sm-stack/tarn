@@ -1,5 +1,5 @@
-import Adder.PreludeSpans
-import Adder.Export
+import Adder.Surface.PreludeSpans
+import Adder.Surface.Export
 @LIBRARY@
 @MAIN@
 @OUTLINE@

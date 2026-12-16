@@ -18,7 +18,7 @@ language.
 The checker, its soundness proof and the generated artifact files need no
 review: Lean's kernel checks them.
 -/
-import Adder.Sound
+import Adder.Proof.Sound
 import Straight.Mix
 import Straight.MixArtifact
 import Straight.Sixteen

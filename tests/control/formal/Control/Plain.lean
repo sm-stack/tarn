@@ -11,7 +11,7 @@ The others are functions that call functions (`@[plain_fn]`), chains of
 tests of one word, functions that write their results where a hash
 takes them, and a value and a condition chosen by one test.
 -/
-import Adder.Read
+import Adder.Surface.Read
 import Control.Rounds
 
 open Adder

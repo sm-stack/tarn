@@ -1,0 +1,10 @@
+name = "calldata"
+defaultTargets = ["Calldata"]
+
+[[require]]
+name = "adder"
+path = "../../../../../formal"
+
+[[lean_lib]]
+name = "Calldata"
+roots = ["Calldata.Sum"]

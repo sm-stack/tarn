@@ -1,7 +1,7 @@
 /-
 Loops written with `for`: three functions of the examples and tests, each
 with its `iterate` written as `for ... in [0:n]`, read by the reader of `do`
-functions (`formal/Adder/Do.lean`, `For.lean`).
+functions (`formal/Adder/Surface/Do.lean`, `For.lean`).
 
 - `verify` is `Merkle.verify`: a body with no `if`, the index not read.
 - `verifyAt` is `Merkle.verifyAt`, with the order of a pair chosen by an
@@ -14,7 +14,7 @@ What it does not do: a `for` is not unrolled, so the first two are held to
 the examples' kernels as written, not to the unrolled ones their artifacts
 are; nothing here breaks or raises inside a loop.
 -/
-import Adder.Read
+import Adder.Surface.Read
 import Merkle.Verify
 import Control.Rounds
 
