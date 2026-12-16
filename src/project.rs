@@ -7,6 +7,7 @@ mod diag;
 mod doctor;
 mod fuzz;
 mod foundry;
+mod inspect;
 mod optimize;
 mod profile;
 mod revert;
@@ -28,13 +29,14 @@ use std::{
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
-const HELP: &str = "Usage: adder init <dir> | check | build [--fast] [--runs N] [--verify-ir] | test [--fuzz N] | profile | deploy [--rpc-url URL --broadcast] | verify | export --sol | audit [file|0xHEX [rom-file|0xHEX]] | doctor
+const HELP: &str = "Usage: adder init <dir> | check | inspect | build [--fast] [--runs N] [--verify-ir] | test [--fuzz N] | profile | deploy [--rpc-url URL --broadcast] | verify | export --sol | audit [file|0xHEX [rom-file|0xHEX]] | doctor
   -j N     Bound concurrent Lean jobs (default CHECK_JOBS or min(CPUs, max(2, RAM GiB / 3)), fallback up to four)
   --opt-jobs N  Bound Rust candidate workers (default available CPUs, up to eight)
   --no-cache  Bypass Adder caches for build, verify or audit
   deploy   Verify and run the CREATE2 deployment script in Forge (local simulation)
   doctor   Check tools, pinned Lean version and Adder library
   check    Elaborate the entry and check the supported subset without generating bytecode or proofs
+  inspect  Print the expanded Lean entry, its dependencies, axioms and ABI
   audit    Recheck the proof and compare deployed runtime bytes with Verified.code
   init     Create Adder.toml and src/Main.lean
   build    Select the cheapest deployable runtime, or compile quickly with --fast
@@ -656,7 +658,10 @@ roots = {roots}
 }
 
 fn bytes(s: &str) -> Result<Vec<u8>> {
-    let s = s.strip_prefix("0x").unwrap_or(s);
+    hex_digits(s.strip_prefix("0x").unwrap_or(s))
+}
+
+fn hex_digits(s: &str) -> Result<Vec<u8>> {
     if s.len() % 2 != 0 || !s.bytes().all(|c| c.is_ascii_hexdigit()) {
         return Err("expected an even number of hexadecimal digits".into());
     }
@@ -776,6 +781,7 @@ fn execute(args: &[String]) -> Result<()> {
     let mut p = open()?;
     let runs = runs.or(p.optimizer_runs).unwrap_or(200);
     match cmd.as_str() {
+        "inspect" => p.inspect()?,
         "check" => {
             p.export(&ExportPlan::Check)?;
             println!("Checked {} ({:.2?})", p.name, started.elapsed());

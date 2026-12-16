@@ -769,7 +769,7 @@ import Adder.GenBundle
         if !fast {
             for index in finalists {
                 let seed = &trials[index];
-                if seed.partition.hot.is_empty() {
+                if !cases.is_empty() && seed.partition.hot.is_empty() {
                     continue;
                 }
                 let placement = &seed.placement;
@@ -777,7 +777,8 @@ import Adder.GenBundle
                 let graph = crate::read_graph(&format!("{module}.graph"));
                 let layouts = split_layouts(&graph, &seed.partition, runs);
                 println!(
-                    "  Split PGO · {} distinct layouts · hot frames {:?}",
+                    "  Split {} · {} distinct layouts · hot frames {:?}",
+                    if cases.is_empty() { "static" } else { "PGO" },
                     layouts.len(),
                     seed.partition.hot
                 );

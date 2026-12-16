@@ -9,6 +9,8 @@
 //! a quarter more. A failure names its stage, its seed and the shape of
 //! each method, and a stage past its time is stopped with all it started
 //! and counted as a timeout; nothing here repairs or proves anything.
+//! --frontend pairs nested fallible frames with five-way array choices
+//! and wide arithmetic in every seed. Both suites use the same checks.
 //! Replay one with
 //! cargo run --release --bin surface_fuzz -- --start 17 --seeds 1 --verify
 use ruint::aliases::U256;
@@ -337,8 +339,56 @@ fn power(r: &mut Rng) -> Method {
     }
 }
 
-fn generate(seed: u64) -> (String, Vec<Method>) {
-    let mut rng = Rng(seed ^ 0xadd31234);
+fn stages(r: &mut Rng) -> Method {
+    let limit = 6 + r.pick(20) as u64;
+    let rejected = 1 + r.pick(4) as u64;
+    Method {
+        shape: format!("nested require(x < {limit}, x != {rejected})"),
+        source: format!(r#"@[plain_fn] def innerStage (a : Array Nat) (x : Nat) : May Nat := do
+  require! x < {limit}
+  return Adder.wadd a[0]! x
+@[plain_fn] def outerStage (a : Array Nat) (x : Nat) : May Nat := do
+  let y ← innerStage a x
+  require! decide (x ≠ {rejected})
+  return Adder.wadd y x
+@[external] def staged (x : U256) : May U256 := do
+  let a := #[x.val, x.val]
+  let z ← outerStage a x.val
+  return ⟨Adder.wadd z 1, Nat.mod_lt _ (by decide)⟩
+"#),
+        signature: "staged(uint256)",
+        calls: [0, rejected, limit - 1, limit].into_iter().map(word).chain([U256::MAX])
+            .map(|x| Call { args: vec![x], value: 0, pre: 0 }).collect(),
+    }
+}
+
+fn branches(r: &mut Rng) -> Method {
+    let wide = (1u128 << 127) | ((r.pick(1 << 30) as u128) << 64) | r.pick(1 << 30) as u128;
+    let k = 2 + r.pick(29);
+    let op = r.of(&["wadd", "wmul", "wxor"]);
+    Method {
+        shape: format!("five arrays({op} callback, rhs {wide})"),
+        source: format!(r#"section
+open scoped Adder.Surface.WordOps
+def chooseArray (f : Nat → Nat → Nat) (x : Nat) : May Nat := do
+  let a := if x = 0 then #[x, Adder.wadd x {k}]
+           else if x = 1 then #[Adder.wadd x 1, x]
+           else if x = 2 then #[x, Adder.wmul x {k}]
+           else if x = 3 then #[Adder.wadd x {k}, x]
+           else #[x + {wide}, x]
+  return f a[0]! a[1]!
+end
+@[external] def choose (x : U256) : May U256 := do
+  let z ← chooseArray Adder.{op} x.val
+  return ⟨Adder.wadd z 0, Nat.mod_lt _ (by decide)⟩
+"#),
+        signature: "choose(uint256)",
+        calls: (0..5).map(word).chain([U256::MAX])
+            .map(|x| Call { args: vec![x], value: 0, pre: 0 }).collect(),
+    }
+}
+
+fn mixed(seed: u64, mut rng: Rng) -> Vec<Method> {
     let mut pool: Vec<usize> = (0..8).collect();
     let mut kinds = vec![];
     // One seed in three has two precompiles behind sibling selectors.
@@ -353,7 +403,7 @@ fn generate(seed: u64) -> (String, Vec<Method>) {
     }
     let shift = rng.pick(kinds.len());
     kinds.rotate_left(shift);
-    let methods: Vec<Method> = kinds
+    kinds
         .into_iter()
         .map(|kind| match kind {
             0 => gate(&mut rng),
@@ -365,7 +415,18 @@ fn generate(seed: u64) -> (String, Vec<Method>) {
             6 => slice(&mut rng, true),
             _ => power(&mut rng),
         })
-        .collect();
+        .collect()
+}
+
+fn generate(seed: u64, frontend: bool) -> (String, Vec<Method>) {
+    let mut rng = Rng(seed ^ 0xadd31234);
+    let methods = if frontend {
+        // Group the fallible frame calls before the array joins. Reversing
+        // these selectors currently needs unsupported grouped tests.
+        vec![stages(&mut rng), branches(&mut rng)]
+    } else {
+        mixed(seed, rng)
+    };
     let mut src = String::from("import Adder.Precompiles\nopen Adder.Surface\n\n");
     for m in &methods {
         src += &m.source;
@@ -443,6 +504,7 @@ fn precompile_calls(profile: &evmrun::Profile) -> u64 {
 }
 
 struct Options {
+    frontend: bool,
     /// How many contracts that build are also verified.
     verify: u64,
     fuzz: u64,
@@ -472,15 +534,18 @@ fn kind(what: &str) -> String {
 
 /// One seed through every stage, and each failure met.
 fn run(bin: &Path, root: &Path, seed: u64, options: &Options, verified: &mut u64) -> Result<Vec<Failure>> {
-    let (source, methods) = generate(seed);
+    let (source, methods) = generate(seed, options.frontend);
     let dir = tempfile::Builder::new().prefix("surface-").tempdir()?;
     let dir = dir.path();
     fs::create_dir(dir.join("src"))?;
     fs::write(dir.join("src/Main.lean"), &source)?;
+    // The five-way helper qualifies for automatic outlining by size.
+    // Discovery must leave its higher-order signature inline.
+    let frames = if options.frontend { "[build]\nframes = \"auto\"\n" } else { "" };
     fs::write(
         dir.join("Adder.toml"),
         format!(
-            "name = \"sample\"\nadder_path = {}\nbounded_layout = true\nmax_heartbeats = 24000000\nkernel_seconds = 120\n",
+            "name = \"sample\"\nadder_path = {}\nbounded_layout = true\nmax_heartbeats = 24000000\nkernel_seconds = 120\n{frames}",
             toml::Value::String(root.display().to_string())
         ),
     )?;
@@ -573,11 +638,12 @@ fn run(bin: &Path, root: &Path, seed: u64, options: &Options, verified: &mut u64
 fn main() -> Result<()> {
     let mut args = env::args().skip(1);
     let (mut start, mut seeds) = (0u64, 60u64);
-    let mut options = Options { verify: 0, fuzz: 48, keep: None, stage: 60, proof: 120 };
+    let mut options = Options { frontend: false, verify: 0, fuzz: 48, keep: None, stage: 60, proof: 120 };
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--seeds" => seeds = args.next().ok_or("missing count")?.parse()?,
             "--start" => start = args.next().ok_or("missing seed")?.parse()?,
+            "--frontend" => options.frontend = true,
             "--verify" => options.verify = u64::MAX,
             "--verify-first" => options.verify = args.next().ok_or("missing count")?.parse()?,
             "--fuzz" => options.fuzz = args.next().ok_or("missing count")?.parse()?,
@@ -586,14 +652,14 @@ fn main() -> Result<()> {
             "--verify-seconds" => options.proof = args.next().ok_or("missing seconds")?.parse()?,
             "--print" => {
                 for seed in start..start + seeds {
-                    let (source, methods) = generate(seed);
+                    let (source, methods) = generate(seed, options.frontend);
                     println!("-- seed {seed}: {}\n{source}", shapes(&methods));
                 }
                 return Ok(());
             }
             _ => {
                 return Err(
-                    "usage: surface_fuzz [--start N] [--seeds N] [--verify | --verify-first N] [--fuzz N] [--keep DIR] [--stage-seconds N] [--verify-seconds N] [--print]"
+                    "usage: surface_fuzz [--frontend] [--start N] [--seeds N] [--verify | --verify-first N] [--fuzz N] [--keep DIR] [--stage-seconds N] [--verify-seconds N] [--print]"
                         .into()
                 )
             }
@@ -617,7 +683,7 @@ fn main() -> Result<()> {
     for seed in start..start.checked_add(seeds).ok_or("seed overflow")? {
         let began = Instant::now();
         let failures = run(&bin, root, seed, &options, &mut verified)?;
-        let shape = shapes(&generate(seed).1);
+        let shape = shapes(&generate(seed, options.frontend).1);
         if failures.is_empty() {
             println!("seed {seed} passed ({} s) {shape}", began.elapsed().as_secs());
             continue;

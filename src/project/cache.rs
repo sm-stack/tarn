@@ -63,6 +63,11 @@ impl Key {
         } else {
             "../adder.toml"
         })?;
+        for case in p.test.iter().chain(&p.bench) {
+            if let Some(data) = &case.calldata {
+                key.add(data);
+            }
+        }
         for path in sources()? {
             key.file(path)?;
         }

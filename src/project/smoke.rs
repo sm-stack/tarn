@@ -738,13 +738,15 @@ def contract (cd : Call) : May (List Word) := do
   return [b[0]]
 "#;
             fs::write(&main, negative).unwrap();
+            // An array load fits a word, but allocation needs the tighter layout bound.
+            run(&["check"]);
             let why = adder(&dir, &["build", "--fast"], false);
             for msg in [
+                "[E006]",
                 "src/Main.lean:6",
-                "zeros n",
-                "anew length",
+                "array length is below 2^32",
                 "How to fix:",
-                "require! n < 4096",
+                "require! n < 4294967296",
             ] {
                 assert!(why.contains(msg), "{why}");
             }
@@ -757,15 +759,34 @@ def contract (cd : Call) : May (List Word) := do
                 run(&["build", "--fast"]);
                 run(&["verify"]);
             }
-            let bad_loop = mix.replace("  require! n < 8", "  let n := (zeros 3)[x]");
-            fs::write(&main, bad_loop).unwrap();
+            let load_loop = mix.replace("  require! n < 8", "  let n := (zeros 3)[x]");
+            fs::write(&main, load_loop).unwrap();
+            run(&["build", "--fast"]);
+            run(&["verify"]);
+            // Ordinary Nat addition can overflow even when the load itself fits.
+            fs::write(
+                &main,
+                r#"import Adder.Prelude
+open Adder
+
+def contract (x : Nat) : May (List Nat) := do
+  let n := (Array.replicate 3 0)[x]!
+  let mut a := Array.replicate 9 0
+  for j in [0:n + 1] do
+    a := a.set! j x
+  return [a[0]!, a[1]!]
+"#,
+            )
+            .unwrap();
             let why = adder(&dir, &["build", "--fast"], false);
-            assert!(
-                why.contains("src/Main.lean:7")
-                    && why.contains("for loop")
-                    && why.contains("How to fix:"),
-                "{why}"
-            );
+            for msg in [
+                "src/Main.lean:7",
+                "for j in [0:n + 1]",
+                "unbounded Nat arithmetic",
+                "How to fix:",
+            ] {
+                assert!(why.contains(msg), "{why}");
+            }
             fs::write(
                 &main,
                 r#"import Adder.Prelude
@@ -2225,15 +2246,29 @@ def contract (cd : Call) : May (List Word) := do
 "#,
     )
     .unwrap();
+    assert!(adder(dir, &["check"], true).contains("Checked join"));
+    fs::write(
+        &main,
+        r#"import Adder.Prelude
+open Adder
+def contract (cd : Call) : May (List Nat) := do
+  let a := Array.replicate 3 0
+  let n := a[cd 4]! + 1
+  let b := Array.replicate n 0
+  return [b[0]!]
+"#,
+    )
+    .unwrap();
     let error = adder(dir, &["check"], false);
     assert!(
         !error.contains(".adder/src/") && !error.contains("LEAN_PATH="),
         "{error}"
     );
     for part in [
-        "src/Main.lean:6:11 in contract",
-        "zeros n",
-        "require! n < 4096",
+        "src/Main.lean:5:20 in contract",
+        "a[cd 4]! + 1",
+        "unbounded Nat arithmetic",
+        "How to fix:",
     ] {
         assert!(error.contains(part), "{error}");
     }
@@ -3911,4 +3946,168 @@ inline = "never"
         6
     );
     assert!(adder(root, &["verify"], true).contains("[propext, Quot.sound]"));
+}
+
+#[test]
+#[ignore = "requires Lake"]
+fn h3_inspect_expanded_entry() {
+    let _guard = lake_guard();
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    fs::create_dir(dir.join("src")).unwrap();
+    fs::write(
+        dir.join("Adder.toml"),
+        format!(
+            "name='sample'\nadder_path='{}'\n",
+            env!("CARGO_MANIFEST_DIR")
+        ),
+    )
+    .unwrap();
+    fs::write(
+        dir.join("src/Main.lean"),
+        r#"import Adder.Precompiles
+open Adder.Surface
+@[external] def bump (x : U256) : May U256 := do
+  require! x.val < 7
+  return x + 1
+"#,
+    )
+    .unwrap();
+    let out = adder(dir, &["inspect"], true);
+    for detail in [
+        "bump(uint256) → (uint256)",
+        "def contract.entry : Adder.Call → Adder.May (List Nat)",
+        "'contract.entry' depends on axioms: [propext, Quot.sound]",
+        "def bump",
+        "@Adder.Word256.read",
+        "Adder.Prelude.matchSelector",
+        "PreludeSpec",
+    ] {
+        assert!(out.contains(detail), "{out}");
+    }
+    for syntax in ["require!", "dispatchMay!", "@[external]"] {
+        assert!(!out.contains(syntax), "{out}");
+    }
+}
+
+#[test]
+#[ignore = "requires Lake"]
+fn h3_calldata_files_for_tests_and_benchmarks() {
+    let _guard = lake_guard();
+    let temp = tempfile::tempdir().unwrap();
+    adder(temp.path(), &["init", "starter"], true);
+    let dir = temp.path().join("starter");
+    fs::create_dir(dir.join("fixtures")).unwrap();
+    let manifest = dir.join("Adder.toml");
+    let mut config = fs::read_to_string(&manifest).unwrap();
+    config.truncate(config.find("[[test]]").unwrap());
+    for (ext, x) in [("hex", 2), ("bin", 4)] {
+        let input = format!("771602f7{x:064x}{:064x}", 3);
+        let path = format!("fixtures/add.{ext}");
+        let data = if ext == "bin" {
+            evmrun::from_hex(&input)
+        } else {
+            format!("0x{input}\n").into_bytes()
+        };
+        fs::write(dir.join(&path), data).unwrap();
+        for table in ["test", "bench"] {
+            config += &format!(
+                "[[{table}]]\nname='{table}-{ext}'\ncalldata_file='{path}'\nreturns=[{}]\n",
+                x + 3
+            );
+        }
+    }
+    fs::write(&manifest, &config).unwrap();
+    let tests = adder(&dir, &["test"], true);
+    assert!(
+        tests.contains("PASS  test-hex") && tests.contains("PASS  test-bin"),
+        "{tests}"
+    );
+    let build = adder(&dir, &["build"], true);
+    assert!(build.contains("2 weighted benchmarks"), "{build}");
+    fs::write(dir.join("fixtures/add.bin"), [0; 4]).unwrap();
+    let log = adder(&dir, &["build"], false);
+    assert!(log.contains("expected return"), "{log}");
+    fs::write(&manifest, config + "args=[]\n").unwrap();
+    let log = adder(&dir, &["test"], false);
+    assert!(
+        log.contains("E012") && log.contains("calldata_file"),
+        "{log}"
+    );
+}
+
+#[test]
+#[ignore = "requires Lake"]
+fn h3_static_split_without_workload() {
+    let _guard = lake_guard();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    fs::create_dir(dir.join("src")).unwrap();
+    fs::copy(
+        root.join("tests/fixtures/c13b/src/Main.lean"),
+        dir.join("src/Main.lean"),
+    )
+    .unwrap();
+    fs::write(dir.join("Adder.toml"), format!(
+        "name='pair'\nentry='tablePair'\nadder_path='{}'\nmax_heartbeats=32000000\n[build]\nsplit='auto'\n",
+        root.display()
+    )).unwrap();
+    let log = adder(dir, &["build", "--opt-jobs", "2"], true);
+    assert!(
+        log.contains("Split static") && log.contains("Main + 1 satellites"),
+        "{log}"
+    );
+    assert!(
+        !log.contains("0 distinct layouts") && !log.contains("Skipping split layout"),
+        "{log}"
+    );
+    adder(dir, &["verify"], true);
+}
+
+#[test]
+#[ignore = "requires Lake"]
+fn h3_returned_allocation_from_callee() {
+    let _guard = lake_guard();
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    fs::create_dir(dir.join("src")).unwrap();
+    fs::write(
+        dir.join("Adder.toml"),
+        format!(
+            r#"name = "alloc"
+entry = "start"
+adder_path = "{}"
+proof_split_segments = 2
+[[test]]
+name = "first"
+selector = "11223344"
+args = [3]
+returns = [5]
+"#,
+            env!("CARGO_MANIFEST_DIR")
+        ),
+    )
+    .unwrap();
+    fs::write(
+        dir.join("src/Main.lean"),
+        r#"import Adder.Prelude
+open Adder Adder.Prelude
+@[plain_fn] def addTwo (a : Array Nat) (n : Nat) := a.set! 0 (a[0]! + n)
+@[plain_fn] def fresh (n : Nat) : May (Array Nat) := do
+  let mut a := Array.replicate 16 (0 : Nat)
+  for i in [0:(n &&& 7)] do
+    a := a.set! i (n + i)
+  return addTwo a 2
+def start (n : Nat) : May (List Nat) := do
+  require! n < 8
+  let a ← fresh n
+  return [a[0]!]
+"#,
+    )
+    .unwrap();
+    adder(dir, &["test"], true);
+    adder(dir, &["build", "--fast"], true);
+    let log = adder(dir, &["verify"], true);
+    assert!(log.contains("Axioms [propext, Quot.sound]"), "{log}");
 }

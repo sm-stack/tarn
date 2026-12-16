@@ -44,7 +44,7 @@ def signedKnown (x : Nat) : Nat := wadd x (sdivW (2 ^ 256 - 7) 2)
 
 plain_kernel signedKnown
 
-example : signedKnown.expr = .ret [.op2 .add (.arg 4) (.num (2 ^ 256 - 3))] := rfl
+example : signedKnown.expr = .ret [.op2 .add (.num (2 ^ 256 - 3)) (.arg 4)] := rfl
 
 /-- A helper that requires, then goes on with what it computed. -/
 def checkedDiv (a b : Nat) (rest : Nat → Outcome) : Outcome :=
@@ -674,17 +674,11 @@ error: the reader cannot read Call.word { data := Call.data _, size := 0, value 
 #guard_msgs in
 plain_kernel otherCall
 
-/-! ### A check Lean's kernel does not finish -/
+/-! ### Large literal operands -/
 
-/-- A fold whose step adds a large constant second: the kernel, checking that
-    the body read is the function, unfolds the sum and counts the constant
-    down. The reader gives up and says what to write. -/
+/-- Reorient the constants exposed by the literal fold before linking. -/
 def constantSecond (x : Nat) : Nat := [2 ^ 200, 2 ^ 201].foldl (fun acc c => fadd (fmul acc x) c) 5
 
-/--
-error: Lean's kernel did not finish an equation in 2 s (`set_option adder.kernelSeconds`). Where a function is a fold or a recursion the kernel has to unfold, or takes a choice around a requirement, a sum whose second operand is a large constant makes it count the constant down one at a time: write the constant first, as in `Mod.add m c x`, `fadd c x` or `wadd c x`.
--/
-#guard_msgs in
 set_option adder.kernelSeconds 2 in
 plain_kernel constantSecond
 
@@ -707,17 +701,12 @@ plain_kernel subFlag
 /-- info: 'Adder.ReadTest.subFlag.outcome' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms subFlag.outcome
 
-/-- The same shape with a sum of the function's own: the order of a sum
-    is the function's, and a large literal second is not finished. -/
+/-- A large right operand under a requirement in a helper. -/
 def addFlagged (up : Bool) (a : Nat) (rest : Nat → Outcome) : Outcome :=
   if up then .require (wadd a (2 ^ 255)) [] <| rest (wadd a 1) else rest a
 
 def addFlag (a : Nat) : Outcome := addFlagged true a fun r => .returns [r]
 
-/--
-error: Lean's kernel did not finish an equation in 1 s (`set_option adder.kernelSeconds`). Where a function is a fold or a recursion the kernel has to unfold, or takes a choice around a requirement, a sum whose second operand is a large constant makes it count the constant down one at a time: write the constant first, as in `Mod.add m c x`, `fadd c x` or `wadd c x`.
--/
-#guard_msgs in
 set_option adder.kernelSeconds 1 in
 plain_kernel addFlag
 
@@ -1926,3 +1915,102 @@ set_option adder.scalarFrames true in
 plain_kernel power
 
 end PlacementTest
+
+namespace LinkScalingTest
+open Adder Adder.Prelude
+set_option adder.scalarFrames true
+set_option adder.kernelSeconds 3
+
+@[plain_fn] def innerStage (a : Array Nat) (x : Nat) : May Nat := do
+  require! x < 7
+  return a[0]! + x
+
+@[plain_fn] def outerStage (a : Array Nat) (x : Nat) : May Nat := do
+  let y ← innerStage a x
+  require! y < 9
+  return y + x
+
+def staged (x : Nat) : May (List Nat) := do
+  let a := #[x, x]
+  let z ← outerStage a x
+  return [z + 1]
+
+plain_kernel staged
+/-- info: 'LinkScalingTest.staged.outcome' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms staged.outcome
+
+def bigP : Nat := 7 * 2^120 + 1
+def wide (x : Nat) : May (List Nat) := do
+  let a := if x = 0 then #[x + bigP, x]
+           else if x = 1 then #[x, x + 2]
+           else if x = 2 then #[x + 3, x]
+           else if x = 3 then #[x + 4, x]
+           else #[x + 5, x]
+  return [a[0]!, a[1]!]
+
+plain_kernel wide
+/-- info: 'LinkScalingTest.wide.outcome' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms wide.outcome
+
+-- A retained callee changes the interpreter's continuation. Each
+-- nested array choice must link beneath the caller's bind.
+@[plain_fn] def pickWide (x : Nat) : May Nat := do
+  let a := if x = 0 then #[x, x + 28]
+           else if x = 1 then #[x + 1, x]
+           else if x = 2 then #[x, x * 28]
+           else if x = 3 then #[x + 28, x]
+           else #[x + bigP, x]
+  return wxor a[0]! a[1]!
+
+def viaFrame (x : Nat) : May (List Nat) := do
+  require! x < 10
+  let y ← pickWide x
+  return [y + 1]
+
+plain_kernel viaFrame
+/-- info: 'LinkScalingTest.viaFrame.outcome' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms viaFrame.outcome
+
+-- Array loads now have a word bound. Check the diagnostics separately
+-- on bodies that actually lack a bound for the length or count.
+#guard (Adder.Read.explainApFailure [] (.arr 1 (.anew (.var 0) (.num 0)) (.ret []))).contains
+  "[adder-site entry anew 0] anew length (variable #0) is not known below 2^256"
+#guard (Adder.Read.explainApFailure [] (.loop (.var 0) [] [] [] true [] (.ret []) 1 (.ret []))).contains
+  "[adder-site entry loop 0] for loop (variable #0) needs a count below 2^256"
+
+-- This callback is big enough to qualify for outlining by size.
+def endpoint (f : Nat → Nat) (x : Nat) : Nat :=
+  f (x + 1 + 2 + 3 + 4 + 5 + 6 + 7 + 8 + 9 + 10 + 11 + 12 + 13 + 14 + 15 + 16 + 17)
+def dispatch (x : Nat) := endpoint (fun y => y + x) x
+
+/-- info: auto frames: leaving LinkScalingTest.endpoint inline (unsupported frame signature) -/
+#guard_msgs in
+run_cmd Adder.Read.discoverFrames ``dispatch
+plain_kernel dispatch
+end LinkScalingTest
+
+-- With closed frames the first bind in a fallible stage can refer to a
+-- retained helper. Its body stays abstract while the entry is checked.
+namespace ClosedStageTest
+open Adder Adder.Prelude
+set_option adder.scalarFrames true
+set_option adder.closedFrames true
+set_option adder.kernelSeconds 3
+
+@[plain_fn] def prepare (a : Array Nat) (x : Nat) : May (Array Nat) := do
+  return a.set! 0 (x + 1)
+
+@[plain_fn] def checkedStage (a : Array Nat) (x : Nat) : May (Array Nat) := do
+  let b ← prepare a x
+  require! b[0]! < 8
+  return b
+
+def entry (x : Nat) : May (List Nat) := do
+  require! x < 10
+  let b ← checkedStage #[x, x] x
+  return [b[0]!]
+
+plain_kernel entry
+/-- info: 'ClosedStageTest.entry.outcome' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms entry.outcome
+end ClosedStageTest

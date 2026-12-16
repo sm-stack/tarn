@@ -161,6 +161,7 @@ impl<'a> Diag<'a> {
             "name must contain",
             "proof_split_segments",
             "weight belongs",
+            "calldata_file",
             "either fn or selector",
             "expected a four-byte selector",
             "value exceeds the revm test sender",

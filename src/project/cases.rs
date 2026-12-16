@@ -27,8 +27,10 @@ pub(super) struct Case {
     weight: Option<u64>,
     #[serde(skip)]
     benchmark: bool,
-    #[serde(default)]
-    args: Vec<Word>,
+    args: Option<Vec<Word>>,
+    calldata_file: Option<PathBuf>,
+    #[serde(skip)]
+    pub(super) calldata: Option<std::sync::Arc<[u8]>>,
     value: Option<Word>,
     returns: Option<Vec<Word>>,
     revert: Option<String>,
@@ -59,7 +61,51 @@ pub(super) fn cause(out: &evmrun::Outcome, spans: &str) -> String {
     }
 }
 
+// Read once, before entering .adder. Trials and cache keys use the same snapshot.
+fn read_calldata(root: &Path, path: &Path) -> Result<Vec<u8>> {
+    if path.is_absolute() {
+        return Err("expected a project-relative path inside the project".into());
+    }
+    let file = root.join(path).canonicalize()?;
+    if !file.starts_with(root) {
+        return Err("expected a project-relative path inside the project".into());
+    }
+    let raw = fs::read(file)?;
+    let ext = path
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or_default();
+    if ext.eq_ignore_ascii_case("bin") {
+        return Ok(raw);
+    }
+    let text = raw.trim_ascii();
+    let prefixed = text.starts_with(b"0x") || text.starts_with(b"0X");
+    if ext.eq_ignore_ascii_case("hex") || prefixed || text.iter().all(u8::is_ascii_hexdigit) {
+        let digits = if prefixed { &text[2..] } else { text };
+        return hex_digits(std::str::from_utf8(digits)?);
+    }
+    Ok(raw)
+}
+
 impl Case {
+    fn load(&mut self, root: &Path) -> Result<()> {
+        let Some(path) = &self.calldata_file else {
+            return Ok(());
+        };
+        if self.args.is_some() || self.selector.is_some() || self.function.is_some() {
+            return Err(format!(
+                "{}: calldata_file supplies the complete input and cannot be combined with args, selector, fn or call",
+                self.name
+            ).into());
+        }
+        self.calldata = Some(
+            read_calldata(root, path)
+                .map_err(|e| format!("{}: calldata_file {}: {e}", self.name, path.display()))?
+                .into(),
+        );
+        Ok(())
+    }
+
     pub(super) fn weight(&self) -> u64 {
         self.weight.unwrap_or(1)
     }
@@ -67,17 +113,26 @@ impl Case {
         u128::from(gas) * u128::from(self.weight())
     }
     pub(super) fn route(&self) -> Result<(Vec<u8>, usize)> {
+        if let Some(data) = &self.calldata {
+            let prefix = if data.len() % 32 == 4 { 4 } else { 0 };
+            return Ok((data[..prefix].to_vec(), data.len() / 32));
+        }
         Ok((
             bytes(self.selector.as_deref().unwrap_or_default())?,
-            self.args.len(),
+            self.args.as_deref().unwrap_or_default().len(),
         ))
     }
     pub(super) fn input(&self, code: &[u8], rom: Option<&Rom>) -> Result<(evmrun::World, Vec<u8>)> {
-        let mut data = bytes(self.selector.as_deref().unwrap_or_default())?;
-        if self.selector.is_some() && data.len() != 4 {
-            return Err("expected a four-byte selector".into());
-        }
-        data.extend(words(&self.args)?);
+        let data = if let Some(raw) = &self.calldata {
+            raw.to_vec()
+        } else {
+            let mut data = bytes(self.selector.as_deref().unwrap_or_default())?;
+            if self.selector.is_some() && data.len() != 4 {
+                return Err("expected a four-byte selector".into());
+            }
+            data.extend(words(self.args.as_deref().unwrap_or_default())?);
+            data
+        };
         let mut world = evmrun::World::new(code);
         if let Some(r) = rom {
             r.install(&mut world);
@@ -223,6 +278,10 @@ impl Project {
         if self.test.iter().any(|c| c.weight.is_some()) {
             return Err("weight belongs on [[bench]]".into());
         }
+        let root = env::current_dir()?.canonicalize()?;
+        for case in self.test.iter_mut().chain(&mut self.bench) {
+            case.load(&root)?;
+        }
         let mut total = 0u64;
         for case in &mut self.bench {
             case.benchmark = true;
@@ -257,6 +316,49 @@ impl Project {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn calldata_formats_and_conflicts() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        for (ext, raw, expected) in [
+            ("bin", b"abcd".as_slice(), b"abcd".as_slice()),
+            ("hex", b" 0x00ff\n", &[0, 255]),
+            ("HEX", b"abcd", &[0xab, 0xcd]),
+            ("raw", b"0Xabcd", &[0xab, 0xcd]),
+            ("data", b"0123", &[1, 35]),
+            ("bytes", &[255, 0, 32], &[255, 0, 32]),
+        ] {
+            let path = format!("proof.{ext}");
+            fs::write(root.join(&path), raw).unwrap();
+            for table in ["test", "bench"] {
+                let mut p: Project = toml::from_str(&format!(
+                    "name='p'\n[[{table}]]\nname='case'\ncalldata_file='{path}'"
+                ))
+                .unwrap();
+                let case = p.test.iter_mut().chain(&mut p.bench).next().unwrap();
+                case.load(&root).unwrap();
+                assert_eq!(case.input(&[], None).unwrap().1, expected);
+            }
+        }
+        for field in ["args=[]", "selector='11223344'", "fn='f'", "call='f'"] {
+            let mut case: Case =
+                toml::from_str(&format!("name='case'\ncalldata_file='proof.bin'\n{field}"))
+                    .unwrap();
+            assert!(
+                case.load(&root)
+                    .unwrap_err()
+                    .to_string()
+                    .contains("cannot be combined")
+            );
+        }
+        for invalid in ["0x123", "zz", "0x0x01", "0X0x01"] {
+            fs::write(root.join("bad.hex"), invalid).unwrap();
+            assert!(read_calldata(&root, Path::new("bad.hex")).is_err());
+        }
+        assert!(read_calldata(&root, &root.join("bad.hex")).is_err());
+        assert!(read_calldata(&root, Path::new("..")).is_err());
+    }
+
     #[test]
     fn selection_and_abi() {
         let mut p: Project = toml::from_str("name='p'\n[[test]]\nname='bad'\nrevert=''").unwrap();

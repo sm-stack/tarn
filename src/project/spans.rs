@@ -86,7 +86,9 @@ fn trace_rows<'a>(
 pub(super) fn located_refusal(log: &str) -> Option<String> {
     let (before, message) = log.split_once(": While reading ")?;
     let (_, header) = before.split_once("\nerror: ")?;
-    let (message, _) = message.split_once("\nerror: Lean exited")?;
+    let (message, _) = message
+        .split_once("\nerror: Lean exited")
+        .or_else(|| message.split_once("\nSome required targets logged failures:"))?;
     if header.contains('\n') || message.contains("\nerror: ") {
         return None;
     }
@@ -540,6 +542,30 @@ pub(super) fn save(dst: &Path, module: &str, entry: &str, code: &[u8]) -> Result
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn located_refusals_accept_both_lake_footers_and_keep_multiple_errors() {
+        for footer in [
+            "error: Lean exited with code 1",
+            "Some required targets logged failures:\n- DryRun\nerror: build failed",
+        ] {
+            let msg = "While reading contract at src/Main.lean:3:4\nAp.checked refused contract";
+            let log = format!("trace: LEAN_PATH=...\nerror: DryRun.lean:20:0: {msg}\n{footer}");
+            assert_eq!(located_refusal(&log).as_deref(), Some(msg));
+            assert!(located_refusal(&log.replace(msg, &format!("{msg}\nerror: other"))).is_none());
+        }
+    }
+
+    #[test]
+    fn array_length_and_loop_refusals_keep_the_source_site() {
+        let source = "contract site.anew src/Main.lean:6:11 contract\ncontract site.loop src/Main.lean:7:3 contract\n";
+        for (kind, pos) in [("anew", "6:11"), ("loop", "7:3")] {
+            let msg = format!("[adder-site entry {kind} 0] missing bound");
+            let detail = reader_diagnostic(source, "contract", &msg).unwrap();
+            assert!(detail.starts_with(&format!("src/Main.lean:{pos} in contract")));
+            assert!(detail.ends_with("missing bound"));
+        }
+    }
 
     #[test]
     fn reader_sites_follow_wrappers_and_skip_kept_helpers() {

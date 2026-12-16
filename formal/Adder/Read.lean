@@ -2850,16 +2850,8 @@ register_option adder.kernelSeconds : Nat := {
   descr := "how long Lean's kernel may take over one equation of `kernel_rfl` before it is given up"
 }
 
-/-- Adds a declaration for Lean's kernel to check, and gives up after
-    `adder.kernelSeconds`. The kernel, comparing two terms whose heads
-    differ, unfolds the taller definition first, and arithmetic is tall: a
-    sum `a + c` with a literal `c` second, under a `%`, it takes apart one
-    successor of `c` at a time. So the check that a function is the body
-    read from it does not end where the function is a fold whose step adds a
-    large constant second, or where a choice Lean has taken stands around a
-    requirement on such a sum (`docs/design/language.md`: `wadd`). That
-    cannot be told from the function: what can be done is to stop and say
-    so. -/
+/-- Bound the time for checking a single source equation, including user
+    definitions whose reduction cost is unknown to the reader. -/
 def addWithin (decl : Declaration) : CoreM (Option Exception) := do
   let seconds := adder.kernelSeconds.get (← getOptions)
   let late ← IO.CancelToken.new
@@ -2877,9 +2869,7 @@ def addWithin (decl : Declaration) : CoreM (Option Exception) := do
     if let some e ← caught then
         unless ← late.isSet do return some e
         throwError "Lean's kernel did not finish an equation in {seconds} s {""
-          }(`set_option adder.kernelSeconds`). Where a function is a fold or a recursion the kernel has {""
-          }to unfold, or takes a choice around a requirement, a sum whose second operand is a large {""
-          }constant makes it count the constant down one at a time: write the constant first, as in `Mod.add m c x`, `fadd c x` or `wadd c x`."
+          }(`set_option adder.kernelSeconds`). Try splitting the function into smaller `plain_fn` helpers."
     return none
   finally
     IO.cancel watch
@@ -2963,7 +2953,11 @@ def inlineLink (rhs primary : Expr) : MetaM Expr := do
     let some (.defnInfo info) := env.find? c | continue
     if hasSmartUnfoldingDecl env c then continue
     if adder.scalarFrames.get (← getOptions) && plainFn.hasTag env c &&
-        !inlineHelper env c && !raises env info.value && !expandAt (← getOptions) c (some 0) then continue
+        !inlineHelper env c && !raises env info.value && !expandAt (← getOptions) c (some 0) then
+      -- An array choice moves its continuation into each arm. Distribute
+      -- it before unfolding the call can substitute the array at each use.
+      unless givesMay info.type && (info.value.find? fun e => e.isLet && e.letType!.isAppOf ``Array &&
+          e.letValue!.consumeMData.isAppOfArity ``_root_.ite 5).isSome do continue
     inline := inline.insert c
     todo := todo ++ info.value.getUsedConstants
   let ctx ← Simp.mkContext (config := {implicitDefEqProofs := false, maxSteps := 500000}) (simpTheorems := #[rules])
@@ -3020,7 +3014,11 @@ def inlineLink (rhs primary : Expr) : MetaM Expr := do
         let k := mkLambda n .default ty body
         let pr := mkApp7 (mkConst ``arrayIf) (← inferType e) (← whnf ty).appArg! (val.getArg! 1) (val.getArg! 2)
           (val.getArg! 3) val.appArg! k
-        let some (_,_,rhs) := (← inferType pr).eq? | return .continue
+        -- Keep a let in each arm. Beta reduction of k would copy an
+        -- entire nested choice into every use of the selected array.
+        let arm (a : Expr) := Expr.letE n ty a body true
+        let rhs := mkAppN val.getAppFn #[← inferType e, val.getArg! 1, val.getArg! 2,
+          arm (val.getArg! 3), arm val.appArg!]
         return .visit {expr := rhs, proof? := some pr}
     if e.isLet then return ← byDef (e.letBody!.instantiate1 e.letValue!)
     if e.isHeadBetaTarget then return ← byDef e.headBeta
@@ -3170,11 +3168,45 @@ private def resolveFrame (run : Expr) : MetaM Expr := do
 -- tests. Mirror that distribution on the interpreter side, preserving
 -- the callee's result encoding in the success continuation.
 private partial def linkTests (lhs src : Expr) : MetaM Expr := do
-  if !src.isAppOfArity ``_root_.ite 5 || Lean.Kernel.isDefEqGuarded (← getEnv) (← getLCtx) lhs src then return ← mkEqRefl src
+  unless src.isAppOfArity ``_root_.ite 5 do return ← mkEqRefl src
+  -- Use the interpreter equations before exposing a choice. Conversion
+  -- across a join can otherwise unfold both copies of its continuation.
+  let a := lhs.headBeta
+  if a.isAppOfArity ``Ap.run 9 then
+    let args := a.getAppArgs
+    let op ← whnf args[3]!
+    if op.isAppOf ``Ap.req then
+      let name := if (op.getArg! 0).isConstOf ``Bool.true then ``Ap.run.eq_4 else ``Ap.run.eq_5
+      let h := mkAppN (mkConst name) (args[:3].toArray ++ args[4:].toArray ++ op.getAppArgs[1:].toArray)
+      return ← mkEqTrans h (← linkTests (← inferType h).appArg! src)
+    let eqn := match op.getAppFn.constName? with
+      | some ``Ap.word => some ``Ap.run.eq_2
+      | some ``Ap.arr => some ``Ap.run.eq_3
+      | some ``Ap.join => some ``Ap.run.eq_6
+      | _ => none
+    if let some name := eqn then
+      let h := mkAppN (mkConst name) (args[:3].toArray ++ args[4:].toArray ++ op.getAppArgs)
+      return ← mkEqTrans h (← linkTests (← inferType h).appArg! src)
   let view (x : Expr) := withCanUnfoldPred (fun _ c => pure (![ ``Except.bind, ``_root_.ite, ``loopExc ].contains c.name)) (whnf x)
   let b ← view lhs
   if b.isAppOf ``Except.bind then
+    -- Expose a retained callee's join under its bind by congruence.
+    -- Conversion here can repeatedly reduce the callee's continuation.
+    let run := b.getArg! 3
+    if run.isAppOfArity ``Ap.run 9 then
+      let args := run.getAppArgs
+      let op ← whnf args[3]!
+      if op.isAppOf ``Ap.join then
+        let step := mkAppN (mkConst ``Ap.run.eq_6) (args[:3].toArray ++ args[4:].toArray ++ op.getAppArgs)
+        let h ← mkCongrFun (← mkCongrArg b.appFn!.appFn! step) b.appArg!
+        return ← mkEqTrans h (← linkTests (← inferType h).appArg! src)
     let t ← view (← resolveFrame b.appFn!.appArg!)
+    -- An intermediate stage can itself start by calling a fallible
+    -- frame. Expose its first test before distributing the outer bind.
+    if t.isAppOfArity ``Except.bind 5 then
+      let h := mkAppN (mkConst ``frameBind) #[t.getArg! 1,t.getArg! 2,b.getArg! 2,
+        t.getArg! 3,t.appArg!,b.appArg!]
+      return ← mkEqTrans h (← linkTests (← inferType h).appArg! src)
     if t.isAppOfArity ``_root_.ite 5 then
       let h := mkAppN (mkConst ``frameChoice) #[b.getArg! 1,b.getArg! 2,t.getArg! 1,t.getArg! 2,
         t.getArg! 3,t.appArg!,b.appArg!]
@@ -3187,11 +3219,14 @@ private partial def linkTests (lhs src : Expr) : MetaM Expr := do
         let sel := mkAppN (mkConst (if yes then ``if_pos else ``if_neg) [1])
           #[b.getArg! 1,b.getArg! 2,d.appArg!,b.getArg! 0,b.getArg! 3,b.appArg!]
         return ← mkEqTrans sel (← linkTests (if yes then b.getArg! 3 else b.appArg!) src)
+    unless Lean.Kernel.isDefEqGuarded (← getEnv) (← getLCtx) (b.getArg! 1) (src.getArg! 1) do
+      return ← mkEqRefl src
     let yes ← linkTests (b.getArg! 3) (src.getArg! 3)
     let no ← linkTests b.appArg! src.appArg!
-    return mkAppN (mkConst ``sameChoice) #[b.getArg! 0,b.getArg! 1,src.getArg! 1,
+    let choice := mkAppN (mkConst ``sameChoice) #[b.getArg! 0,b.getArg! 1,src.getArg! 1,
       b.getArg! 2,src.getArg! 2,b.getArg! 3,b.appArg!,src.getArg! 3,src.appArg!,
       ← mkEqRefl (src.getArg! 1),yes,no]
+    return ← cutLink (← mkEq lhs src) choice
   mkEqRefl src
 
 theorem encYield {σ τ : Type} (enc : σ → τ) (s : σ) :
@@ -3873,10 +3908,7 @@ def linkId (lhs rhs : Expr) : MetaM Expr := do
   let proof ← inlineLink rhs (mkRawNatLit 0)
   let proof ← cutLink (← inferType proof) proof
   let some (_, src, _) := (← inferType proof).eq? | return proof
-  let hasTests ← if (lhs.getArg! 2).isAppOfArity ``afnsOf 5 then do
-      let fs ← whnf ((lhs.getArg! 2).getArg! 2)
-      pure (fs.isAppOf ``List.cons && src.isAppOf ``_root_.ite)
-    else pure false
+  let hasTests := src.isAppOfArity ``_root_.ite 5
   let env ← getEnv
   unless hasTests || src.getUsedConstants.contains ``loopId || src.getUsedConstants.contains ``Option ||
       (src.getUsedConstants.contains ``loopExc && src.getUsedConstants.any (fun n => recordType env n || [``Word256,``U256,``Bytes32,``Address,``Fp].contains n)) do return proof
@@ -4014,6 +4046,81 @@ partial def atTurn (n least : Expr) (e : Expr) (depth : Nat) : Expr :=
     | .proj s i b => .proj s i (atTurn n least b depth)
     | _ => e
 
+private theorem wordAddComm (x y : Nat) : wadd x y = wadd y x := by
+  unfold wadd
+  rw [Nat.add_comm]
+
+private theorem fieldAddComm (x y : Nat) : fadd x y = fadd y x := by
+  unfold fadd
+  rw [Nat.add_comm]
+
+private theorem modAddComm (m x y : Nat) : Mod.add m x y = Mod.add m y x := by
+  unfold Mod.add
+  rw [Nat.add_comm]
+
+private theorem wordModAddComm (x y m : Nat) : waddmod x y m = waddmod y x m := by
+  unfold waddmod
+  rw [Nat.add_comm]
+
+-- Conversion can unfold Nat.add one successor at a time when comparing
+-- different heads under a modulus. Orient the source before reification,
+-- including inside loop closures. Keep the user's lets and small offsets.
+private def addSwap? (e : Expr) (element : Option Expr := none) : Option Expr := do
+  let (lemma, i) ←
+    if e.isAppOfArity ``wadd 2 then some (``wordAddComm, 0)
+    else if e.isAppOfArity ``fadd 2 then some (``fieldAddComm, 0)
+    else if e.isAppOfArity ``Mod.add 3 then some (``modAddComm, 1)
+    else if e.isAppOfArity ``waddmod 3 then some (``wordModAddComm, 0)
+    else if naturalOp e == some ``NOp.add then some (``Nat.add_comm, 4)
+    else none
+  let x := e.getArg! i
+  let y := e.getArg! (i+1)
+  _root_.guard (x.hasFVar || x.hasLooseBVars)
+  _root_.guard (element == some y || (!y.hasFVar && !y.hasLooseBVars))
+  if i == 4 then return mkApp2 (mkConst lemma) x y
+  return mkAppN (mkConst lemma) e.getAppArgs
+
+private theorem foldStep {α β : Type} (f g : β → α → β) (init : β) (xs : List α)
+    (same : ∀ a x, f a x = g a x) : xs.foldl f init = xs.foldl g init := by
+  rw [show f = g from funext fun a => funext (same a)]
+
+private def orientAdds (value : Expr) : MetaM (Expr × Option Expr) := do
+  -- Commute the step once, without unrolling a literal fold or comparing
+  -- its expanded accumulator against the original fold by conversion.
+  let fold (e : Expr) := e.isAppOfArity ``List.foldl 5 && e.appArg!.isAppOf ``List.cons &&
+    (e.getArg! 2).isLambda && (e.getArg! 2).bindingBody!.isLambda
+  unless (value.find? fun e => (addSwap? e).isSome || fold e).isSome do return (value, none)
+  let pre : Simp.Simproc := fun e => do
+    unless fold e do return .continue
+    let mut xs := e.appArg!
+    let mut wide := false
+    while xs.isAppOfArity ``List.cons 3 do
+      let x := xs.getArg! 1
+      if x.hasFVar then return .continue
+      let .ok v := Lean.Kernel.whnf (← getEnv) (← getLCtx) x | return .continue
+      let some n := v.rawNatLit? | return .continue
+      wide := wide || n ≥ 65536
+      xs := xs.appArg!
+    unless wide && xs.isAppOf ``List.nil do return .continue
+    let step := e.getArg! 2
+    let proof? ← lambdaTelescope step fun ys body => do
+      unless ys.size == 2 do return none
+      let some pr := addSwap? body (some ys[1]!) | return none
+      let g ← mkLambdaFVars ys (← inferType pr).appArg!
+      return some (← mkAppM ``foldStep #[step, g, e.getArg! 3, e.appArg!, ← mkLambdaFVars ys pr])
+    let some proof := proof? | return .continue
+    return .done {expr := (← inferType proof).appArg!, proof? := some proof}
+  let post : Simp.Simproc := fun e => do
+    let some pr := addSwap? e | return .continue
+    let y := e.getArg! (if e.isAppOf ``waddmod then 1 else e.getAppNumArgs - 1)
+    let .ok v := Lean.Kernel.whnf (← getEnv) (← getLCtx) y | return .continue
+    unless v.rawNatLit?.any (· ≥ 65536) do return .continue
+    return .done {expr := (← inferType pr).appArg!, proof? := some pr}
+  let ctx ← Simp.mkContext (config := { zeta := false, beta := false, iota := false, proj := false, implicitDefEqProofs := false, maxSteps := 500000 })
+  let (r, _) ← Simp.main value ctx {} { pre, post }
+  if r.expr == value then return (value, none)
+  return (r.expr, some (← mkEqSymm (← r.getProof)))
+
 /-- `c` with each `for` over a range `[0:n]` written as `loopExc` of its
     body (`forIn_range`), the body's `i` being `n` less the turns left:
     the definition `c.counted`, with each definition `c` names in the
@@ -4060,19 +4167,30 @@ partial def counted (c : Name) : StateT (NameMap (Option Name)) CommandElabM (Op
       return .done (.letE `n nat n
         (mkApp4 loop (state.liftLooseBVars 0 1) turn (.bvar 0) (start.liftLooseBVars 0 1)) true)
     return .continue)
-  if value == info.value then return none
+  let (oriented, swap) ← liftTermElabM <| orientAdds value
+  if oriented == info.value then return none
   let name := countedName c
   unless env.contains name do
-    liftCoreM <| addDecl (.defnDecl { info with name, value })
+    liftCoreM <| addDecl (.defnDecl { info with name, value := oriented })
     if plainFn.hasTag env c then
       elabCommand (← `(attribute [plain_fn] $(mkIdent (`_root_ ++ name))))
-    let lemmas ← subs.toList.toArray.mapM fun (_, by_) =>
-      `(Lean.Parser.Tactic.simpLemma| $(mkIdent (`_root_ ++ by_ ++ `same)):term)
-    let (new, old) := (mkIdent (`_root_ ++ name), mkIdent (`_root_ ++ c))
-    elabCommand (← `(set_option linter.unusedSimpArgs false in
-      theorem $(mkIdent (`_root_ ++ name ++ `same)) : @$new = @$old := by
-        delta $new $old
-        simp only [Adder.forIn_turns, Adder.forIn_id_turns, Adder.forIn_from, Adder.forIn_id_from, Nat.sub_zero, Adder.sub_turn, $lemmas,*]))
+    -- Check the two transformations separately so the counting proof
+    -- never has to compare a reversed sum by conversion.
+    let base := if swap.isSome && value != info.value then name ++ `beforeSwap else name
+    if value != info.value then
+      if base != name then liftCoreM <| addDecl (.defnDecl { info with name := base, value })
+      let lemmas ← subs.toList.toArray.mapM fun (_, by_) =>
+        `(Lean.Parser.Tactic.simpLemma| $(mkIdent (`_root_ ++ by_ ++ `same)):term)
+      let (new, old) := (mkIdent (`_root_ ++ base), mkIdent (`_root_ ++ c))
+      elabCommand (← `(set_option linter.unusedSimpArgs false in
+        theorem $(mkIdent (`_root_ ++ base ++ `same)) : @$new = @$old := by
+          delta $new $old
+          simp only [Adder.forIn_turns, Adder.forIn_id_turns, Adder.forIn_from, Adder.forIn_id_from, Nat.sub_zero, Adder.sub_turn, $lemmas,*]))
+    if let some pr := swap then
+      let us := info.levelParams.map mkLevelParam
+      let ty ← liftTermElabM <| mkEq (mkConst name us) (mkConst c us)
+      let proof ← if base == name then pure pr else liftTermElabM <| mkEqTrans pr (mkConst (base ++ `same) us)
+      liftCoreM <| addDecl (.thmDecl { name := name ++ `same, levelParams := info.levelParams, type := ty, value := proof })
   modify (·.insert c (some name))
   return some name
 
@@ -4343,7 +4461,8 @@ elab "frame_body " n:ident caller:str " : " t:term : command => do
         -- conversion as kernel_rfl, after abstracting earlier frames.
         let src := sub r
         let hasCall := usesOp (← getEnv) src isPrecompileCall
-        let pr ← if hasCall then inlineLink src (mkRawNatLit 0) else mkEqRefl src
+        let pr ← if top then linkId (sub l) src
+          else if hasCall then inlineLink src (mkRawNatLit 0) else mkEqRefl src
         let h ← cutLink (← mkEq (sub l) src) pr
         return (type, ← mkLambdaFVars ys (h.replaceFVars xs (cs.map (mkConst ·))))
   if let some e ← liftCoreM <| addWithin (.thmDecl { name := (← getCurrNamespace) ++ n.getId, levelParams := [], type, value }) then throw e
@@ -4749,9 +4868,13 @@ private def frameSignature (type : Expr) : MetaM Bool := do
     try
       for x in xs do
         let t ← whnf (← inferType x)
+        if t.isForall || t.hasFVar then return false
         unless t.isConstOf ``Call || t.isConstOf ``CallCtx do discard <| kindsOf t
       let result := if result.isAppOf ``Surface.View then result.appArg! else result
       let t ← whnf result
+      if t.isForall || t.hasFVar then return false
+      if t.isAppOfArity ``Except 2 then
+        unless ← isDefEq (t.getArg! 0) (mkApp (mkConst ``List [0]) (mkConst ``Nat)) do return false
       let fields ← kindsOf (if t.isAppOfArity ``Except 2 then t.appArg! else t)
       return !fields.isEmpty
     catch _ => return false
@@ -4804,7 +4927,9 @@ def discoverFrames (entry : Name) : CommandElabM Unit := do
     -- Avoid outlining both a forwarding wrapper and its implementation.
     if !(info.wide && info.size < 6) && !table &&
         parents.all (fun c => c != entry && parentSize c < 6) then continue
-    unless ← liftTermElabM <| frameSignature d.type do continue
+    unless ← liftTermElabM <| frameSignature d.type do
+      logInfo m!"auto frames: leaving {n} inline (unsupported frame signature)"
+      continue
     elabCommand (← `(attribute [plain_fn] $(mkIdent (`_root_ ++ n))))
 
 /-- Which argument of `c` is the count of a loop in its body, where `c`

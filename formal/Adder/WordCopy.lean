@@ -5,8 +5,26 @@ This checks the loop itself. Its callers must still prove the bounds,
 copy direction, stack arguments and return address.
 -/
 import Adder.Rom
+import Adder.ArrLoop
 
 namespace Adder.Kernel.WordCopy
+
+section
+variable {μ : Nat} {cd : Call} {L : Loops} {g : List Node} {e : Env} {r : Nat}
+
+/-- A returned allocation changes the physical layout. Tests and completed
+    calls still describe the same nodes in the caller's registers. -/
+theorem chosenAt (layout : Env) {b : Bool} (h : Chosen (den μ cd L e g r) b) :
+    Chosen (den μ cd L (withRegs layout e) g r) b := by
+  rw [den_regs]
+  exact h
+
+theorem ranAt (layout : Env) (h : Ran μ cd L e g r) :
+    Ran μ cd L (withRegs layout e) g r := by
+  unfold Ran eval
+  rw [evalFrom_regs]
+  exact h
+end
 
 /-- MCOPY snapshots its input. No direction, alignment or separation hypothesis. -/
 def bulk (n src dst : Nat) (m : Nat → Nat) := copyMem m dst src (32*n)

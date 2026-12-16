@@ -523,6 +523,8 @@ structure View where
   /-- Bounds fixed by the caller before any local allocation. A satellite
       entry starts with polymorphic empty bounds instead. -/
   frameBounds : Bool := false
+  /-- A callee has returned fresh storage to this continuation. -/
+  extended : Option String := none
   ctr : Option Nat := none
   ctrH : String := "(fun _ h => False.elim (Option.some_ne_none _ (Eq.symm h)))"
   /-- In a turn whose bounds are kept a side of a test at a time: the
@@ -2912,6 +2914,14 @@ def news (j : Job) (facts : Facts) (before : Option (CState × String × String)
     news j facts before fuel s' name' s!"n{i}"
       (pre ++ s!"have n{i} := new_ok ctx_ok new{i} rfl (fun _ => rfl) (cap{made} cd) {hn} {h};\n  ")
 
+/-- A returned allocation changes the capacity map, but leaves the
+    top-level registers unchanged. Relate both layouts to noEnv. -/
+def atGoal (j : Job) (v : View) (term : String) : String :=
+  match v.extended with
+  | none => term
+  | some state =>
+    s!"(by unfold goal; rw [outcomeOf_laid μ cd (sem cd) {j.lo} (caps cd), ← outcomeOf_laid μ cd (sem cd) {j.lo} (WordCopy.layoutOf {state}).cap]; exact {term})"
+
 /-- The requirements passed, for the last piece. -/
 def asked (j : Job) (v : View) (facts : Facts) : Except String String :=
   j.k.requires.foldrM (fun req rest =>
@@ -2932,14 +2942,16 @@ def refused (j : Job) (v : View) (facts : Facts) (cond : Nat) (data : List Nat) 
   let rec go : List Req → Except String String
     | [] => .error s!"the kernel does not require node {cond}"
     | .nonzero r d args :: rest =>
-      if !loop && r == cond then
-        if d == data && args == operands then
-          if args.isEmpty then .ok s!"(Refused.here {fails})" else .ok s!"(Refused.hereArgs {fails})"
-        else .error s!"the requirement on node {cond} reverts with other bytes than the code's"
+      if !loop && r == cond && d == data && args == operands then
+        if args.isEmpty then .ok s!"(Refused.here {fails})" else .ok s!"(Refused.hereArgs {fails})"
       else
+        -- Two guards can share a node but carry different errors. Pass
+        -- the earlier occurrence only with evidence that it succeeded.
         match facts.find? fun (x, nz, _) => x == r && nz with
         | some (_, _, fact) => do return s!"(Refused.skip {fact} {← go rest})"
-        | none => .error s!"the requirement on node {cond} is tested before the one on node {r}"
+        | none =>
+          if !loop && r == cond then .error s!"the requirement on node {cond} reverts with other bytes than the code's"
+          else .error s!"the requirement on node {cond} is tested before the one on node {r}"
     | .ran r :: rest =>
       if loop && r == cond then .ok s!"(Refused.failed {fails})"
       else match v.ran.lookup r with
@@ -3054,7 +3066,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
       unless j.mode.check j.μ v.c st do throw "invalid dynamic return descriptor or instructions"
       let i ← fresh
       addCheck s!"last{i}" s!"{j.mode.prefixName}check μ {v.name} {finalName}"
-      return pre ++ s!"{j.mode.prefixName}last_asked {v.ok} last{i} ({proof}).1 {← lift (asked j v facts)}"
+      return pre ++ atGoal j v s!"{j.mode.prefixName}last_asked {v.ok} last{i} ({proof}).1 {← lift (asked j v facts)}"
     let w ← lift (j.witness v wit)
     let labels ← lift (j.labels v wit)
     -- A final piece can itself contain reads needing bounds or literal offsets.
@@ -3077,7 +3089,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
     mutate "alastOk" s' (fun t => alastOk j.μ v.c n t w') fun t => s!"alastOk μ {v.name} {n} {t} {numbers w'}"
     addMutant "alastOk" "a RETURN said to be a step sooner"
       (fun _ => s!"alastOk μ {v.name} {n - 1} {name'} {numbers w'}") (fun _ => alastOk j.μ v.c (n - 1) s' w')
-    return pre ++ s!"alast_asked {v.ok} last{i} {h'} {← lift (asked j v facts)}"
+    return pre ++ atGoal j v s!"alast_asked {v.ok} last{i} {h'} {← lift (asked j v facts)}"
   | .both .., _, _, _ => throw "BOTH needs the word checker"
   | .require condP steps wit revert rest, s, name, h => do
     let (atJ, nameJ, hJ, _, pre) ← j.walk v facts steps wit s name h
@@ -3172,10 +3184,11 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
             (fun _ => knowsOk v.c facts'.pairs fuel x false)
           break
     let fails ← lift rejection
+    let reject := atGoal j v s!"{refusalRule j.mode} {fails}"
     let (s', name', h', made) ← news j facts' none 64 sT nameT s!"h{i}" ""
     let restTerm ← follow j v facts' e rest s' name' h'
     return pre ++ s!"{branch} {v.ok} {qT} fork{i} {hJ}\n  (fun c{i} _ h{i} =>\n  {made}{restTerm})\n" ++
-      s!"  (fun f{i} _ h{i} => revert_in ({refusalRule j.mode} {fails}) ({proof} {v.ok} revert{i} h{i}))"
+      s!"  (fun f{i} _ h{i} => revert_in ({reject}) ({proof} {v.ok} revert{i} h{i}))"
   | .fork condP steps wit other taken ites _ rest named, s, name, h => do
     for block in j.blocks do
       unless block.unit == v.id && block.condition == condP && block.before ≤ steps &&
@@ -4050,7 +4063,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
             reject (← orderedTurn v facts (v.nodes.length + 1) parent (some (.inr (x,failed))))
           | none, none => do
             let proof ← lift (refused j v facts x [] failed true)
-            pure s!"{refusalRule j.mode} {proof}"
+            pure (atGoal j v s!"{refusalRule j.mode} {proof}")
           | some outer, none => do
             let h ← orderedTurn v facts outer.fuel parent (some (.inr (x,failed)))
             pure s!"fail{outer.i} _ {h}"
@@ -4217,7 +4230,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
       let h ← orderedTurn v facts (v.nodes.length + 1) parent (some (.inr (x,failed)))
       if let some outer := e.refuse then return ← outer h
       if let some outer := e.turn then return s!"fail{outer.i} _ {h}"
-      return s!"{refusalRule j.mode} {h}"
+      return atGoal j v s!"{refusalRule j.mode} {h}"
     let ret : View → Facts → CState → String → String → GenM String := fun vR fs sL nameL hL => do
       -- A heap function returning a new array also returns its advanced
       -- cursor. Only a frame without that extra result releases scratch.
@@ -4321,6 +4334,17 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
       -- Subsequent calls consume bounds in the caller's new layout.
       let v' := if grew && !v'.bounds.isEmpty then
           { v' with hb := s!"(WordCopy.boundsAt (env := WordCopy.layoutOf a{i}) {v'.hb} rfl rfl)" }
+        else v'
+      -- Transport earlier tests as well as bounds. Later guards and
+      -- returns can depend on facts from both sides of the call.
+      let layout := s!"(WordCopy.layoutOf a{i})"
+      let facts := if grew then facts.map fun (x,b,h) =>
+          (x,b,s!"(WordCopy.chosenAt {layout} {h})")
+        else facts
+      let v' := if grew then
+          { v' with
+            extended := some s!"a{i}"
+            ran := v'.ran.map fun (x,h) => (x,s!"(WordCopy.ranAt {layout} {h})") }
         else v'
       let restTerm ← follow j v' facts e rest after nameR s!"a{i}"
       pure s!"have a{i} := {j.stepProof s!"{rule} (bs := lowBodies) (B := lowB{f}) {v.ok} {inner.ok} {called} back{i}{keep} {hB} {hL}"};\n  {backT}{restTerm}"
