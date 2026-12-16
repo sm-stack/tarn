@@ -109,7 +109,7 @@ theorem reopenPayloads {ids : List Nat} {xs : List (List Nat)}
           rw [eq] at found
           exact regs.content _ _ _ found
         | true =>
-          simp only [eq,cond,Nat.zero_le,if_true] at found
+          simp only [eq,cond,Nat.zero_le,ite_true] at found
           cases found
           rw [← Nat.eq_of_beq_eq_true eq]
           intro cell hc

@@ -12,7 +12,7 @@ def splatNibble (v : Nat) := broadcast 4 64 v
 
 theorem getNibble_ok (x : Nat) {i : Nat} (hi : i < 64) :
     getNibble x i = lane 4 x i := by
-  rw [getNibble, wmul, Nat.mod_eq_of_lt (by omega), wshr, if_pos (by omega)]
+  rw [getNibble, wmul, Nat.mod_eq_of_lt (by omega), wshr, ite_eq_left (by omega)]
   exact and_low 4 _
 
 theorem splatNibble_ok {v i : Nat} (hv : v < 16) (hi : i < 64) :

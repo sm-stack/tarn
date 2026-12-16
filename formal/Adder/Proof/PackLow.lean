@@ -80,7 +80,7 @@ private theorem body (w p d : Nat) (s : List Nat) (m : Mem) (lo : 0 < w)
     .cons (t := p::d::p::s) (n := m) (fun _ _ => rfl) <|
     .cons (t := x::d::p::s) (n := m) (fun _ _ => rfl) <|
     .cons (t := shift w::x::d::p::s) (n := m) (fun _ _ => rfl) <|
-    .cons (t := v::d::p::s) (n := m) (fun _ _ => by simp only [execI,if_pos ok,v]) <|
+    .cons (t := v::d::p::s) (n := m) (fun _ _ => by simp only [execI,ite_eq_left ok,v]) <|
     .cons (t := d::v::d::p::s) (n := m) (fun _ _ => rfl) <|
     .cons (t := d::p::s) (n := t) (fun _ _ => rfl) <|
     .cons (t := w::d::p::s) (n := t) (fun _ _ => rfl) <|
@@ -120,14 +120,14 @@ theorem back (hc : CtxOk g c) (hq : Back cd c.code Q) {pc w : Nat} (ok : check c
       .cons (fun _ _ => rfl) .nil
   refine setupOk.back hc hq start ?_
   apply hq _ ⟨pc+26,d::p::(d+w*n)::d::s,m⟩
-  · simp only [step,instr_decode hc jump,execI,dest_sound hc entry,if_true]
+  · simp only [step,instr_decode hc jump,execI,dest_sound hc entry,ite_true]
   generalize d::s = tail at *
   clear setupOk
   induction n generalizing p d m with
   | zero =>
     simp only [Nat.mul_zero,Nat.add_zero,pack] at k ⊢
     refine (guardBlock pc p d d tail m).back hc hq guardOk ?_
-    simp only [if_true,if_neg (show 1 ≠ (0:Nat) by decide)]
+    simp only [ite_true,ite_eq_right (show 1 ≠ (0:Nat) by decide)]
     have pop : Rom.Block cd c.code [.pop,.pop,.pop] (d::p::d::tail) m tail m :=
       .cons (t := p::d::tail) (n := m) (fun _ _ => rfl) <|
       .cons (t := d::tail) (n := m) (fun _ _ => rfl) <|
@@ -136,10 +136,10 @@ theorem back (hc : CtxOk g c) (hq : Back cd c.code Q) {pc w : Nat} (ok : check c
   | succ n ih =>
     refine (guardBlock pc p d _ tail m).back hc hq guardOk ?_
     rw [Nat.mul_succ] at hd ⊢
-    rw [if_neg (show d ≠ d+(w*n+w) by omega),if_pos rfl]
+    rw [ite_eq_right (show d ≠ d+(w*n+w) by omega),ite_eq_left rfl]
     have guardJump := (body (cd:=cd) (c:=c) w p d ((d+(w*n+w))::tail) m hw (by omega) (by omega))
     apply hq _ ⟨pc+10,d::p::(d+(w*n+w))::tail,m⟩
-    · simp only [step,instr_decode hc branch,execI,dest_sound hc dest,if_true,if_neg (show 1 ≠ (0:Nat) by decide)]
+    · simp only [step,instr_decode hc branch,execI,dest_sound hc dest,ite_true,ite_eq_right (show 1 ≠ (0:Nat) by decide)]
     apply guardJump.back hc hq writeOk
     rw [show d+(w*n+w)=d+w+w*n by omega]
     exact ih _ _ _ (by omega) (by omega) k

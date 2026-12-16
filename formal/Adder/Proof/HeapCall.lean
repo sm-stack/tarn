@@ -33,7 +33,7 @@ private theorem goto_dest (hc : CtxOk g c) (hq : Back cd c.code Q) {pc d : Nat} 
     (i : c.instr pc = some (.jump,1)) (ok : c.dest d = true) (k : Q ⟨d,s,m⟩) :
     Q ⟨pc,d::s,m⟩ := by
   apply hq _ _ _ k
-  simp only [step, instr_decode hc i, execI, dest_sound hc ok, if_true]
+  simp only [step, instr_decode hc i, execI, dest_sound hc ok, ite_true]
 
 def stash (m : Memory) (ret arg : Nat) := storeWord (storeWord m 64 ret) 96 arg
 

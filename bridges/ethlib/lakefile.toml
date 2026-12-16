@@ -6,8 +6,6 @@ defaultTargets = ["AxiomsCheck"]
 name = "Adder"
 srcDir = "../../formal"
 roots = ["Adder.Lang", "Adder.Plain", "Adder.Evm"]
-# Lean 4.36 deprecates if_neg, used in two proofs in the unchanged Lang source.
-leanOptions = { linter.deprecated = false }
 
 [[lean_lib]]
 name = "EthLib"

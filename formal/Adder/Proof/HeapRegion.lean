@@ -31,11 +31,11 @@ theorem extentPow_ok (hc : CtxOk g c) {n test : Nat}
   have pos : den μ cd L env g test ≠ 0 := pass
   have lt : den μ cd L env g a < k := by
     if h : den μ cd L env g a < k then exact h else
-      rw [testEq,if_neg h] at pos
+      rw [testEq,ite_eq_right h] at pos
       exact (pos rfl).elim
   rw [den_op μ cd L env g (ctx_node hc hn) ⟨he,ho,trivial⟩]
   simp only [List.map,Op.eval,den_num μ cd L env g (ctx_node hc h1),
-    if_pos (show den μ cd L env g a < 256 by omega),Nat.one_mul]
+    ite_eq_left (show den μ cd L env g a < 256 by omega),Nat.one_mul]
   have bound : 2 ^ den μ cd L env g a ≤ 2^31 := Nat.pow_le_pow_right (by decide) (by omega)
   exact Nat.lt_of_le_of_lt (Nat.le_trans (Nat.mod_le _ _) bound) (by decide)
 
@@ -97,7 +97,7 @@ private theorem fillBack (hc : CtxOk g c) {Q : Machine → Prop} (hq : Back cd c
     .cons (t := n::p::(p+32)::n::p::st) (n := a) (fun _ _ => rfl) <|
     .cons (t := 5::n::p::(p+32)::n::p::st) (n := a) (fun _ _ => rfl) <|
     .cons (fun _ _ => by
-      simp only [execI,if_pos (by decide : 5 < 256),show 2^5 = 32 by decide,Nat.mul_comm n 32,
+      simp only [execI,ite_eq_left (by decide : 5 < 256),show 2^5 = 32 by decide,Nat.mul_comm n 32,
         Nat.mod_eq_of_lt (show 32*n < W by omega)]) .nil
   let b := move n p (p+32) a
   have stop : Rom.Block cd c.code [.swap 2,.mstore] ((p+32)::n::p::st) b
@@ -144,13 +144,13 @@ private theorem initBack [Modulus μ] (hc : CtxOk g c) {Q : Machine → Prop} (h
     rw [isNum_sound hc ok.1]
     apply loadWord_zero
     intro q hq
-    simp only [reserve,copyCode,if_pos (show p+32 ≤ p+32+32*i+q ∧
+    simp only [reserve,copyCode,ite_eq_left (show p+32 ≤ p+32+32*i+q ∧
       p+32+32*i+q < p+32+32*l by constructor <;> omega),getD_of_ge c.code (i := W-1+(p+32+32*i+q-(p+32))) (by omega),Nat.zero_mod]
   | some entry =>
     cases h : s.tags with
     | nil => simp [args,h] at et
     | cons x xs =>
-      simp only [args,h,Option.isSome_some,if_true,List.drop_succ_cons,List.drop_zero] at et
+      simp only [args,h,Option.isSome_some,ite_true,List.drop_succ_cons,List.drop_zero] at et
       subst xs
       rw [h] at hs
       simp only [initOk,h,List.headD_cons,Bool.and_eq_true] at ok
@@ -239,7 +239,7 @@ theorem open_to [Modulus μ] (hc : CtxOk g c) {Q : Machine → Prop} (hq : Back 
       cases e : Nat.beq (j+1) i with
       | false => rw [e] at found; exact hr'.content _ _ _ found
       | true =>
-        simp only [e,cond,Nat.zero_le,if_true] at found
+        simp only [e,cond,Nat.zero_le,ite_true] at found
         cases found
         rw [← Nat.eq_of_beq_eq_true e]
         intro cell hh
@@ -576,7 +576,7 @@ private theorem retained {j lo size : Nat} (base : env.base 0 = lo)
   | i+1, hi => by
     change (extend env j lo size).base i + 32 * (extend env j lo size).cap i = _
     rw [adj, retained base adj i (by omega)]
-    simp only [extend, if_pos (show i < j by omega)]
+    simp only [extend, ite_eq_left (show i < j by omega)]
 
 private theorem prefix_tag {j : Nat} {E : Env}
     (base : ∀ i, i ≤ j → E.base i = env.base i)
@@ -659,7 +659,7 @@ theorem extend_ok {j lo size s m} (base : env.base 0 = lo)
     AState μ cd L (extend env j lo size) g s m := by
   let e := extend env j lo size
   have hb : ∀ i, i ≤ j → e.base i = env.base i := retained base adj
-  have hc : ∀ i, i < j → e.cap i = env.cap i := fun i hi => by simp only [e,extend,if_pos hi]
+  have hc : ∀ i, i < j → e.cap i = env.cap i := fun i hi => by simp only [e,extend,ite_eq_left hi]
   exact resize e hb hc (fun _ => rfl) ok hm
 
 /-- A function returning a fresh array keeps its header and payload
@@ -692,7 +692,7 @@ theorem close_local {j lo size s m} (base : env.base 0 = lo)
     (ok : prefixOk j lo s = true) (hm : AState μ cd L (extend env j lo size) g s m) :
     AState μ cd L env g s m := by
   exact resize (env := extend env j lo size) env (fun i hi => (retained (j := j) (size := size) base adj i hi).symm)
-    (fun i hi => by simp only [extend,if_pos hi]) adj ok hm
+    (fun i hi => by simp only [extend,ite_eq_left hi]) adj ok hm
 
 def retire (j lo : Nat) (s t : CState) :=
   prefixOk j lo t && stateView (fun a b => decide (a = b)) Nat.beq t s
@@ -720,8 +720,8 @@ theorem open_local [Modulus μ] (hc : CtxOk g c) {Q : Machine → Prop} (hq : Ba
   have eq : den μ cd L e g n = den μ cd L env g n := den_regs μ cd L e env g n
   refine open_checked (env := e) hc hq h short few rfl (fun _ => rfl) ?_ ?_ ?_
     (extend_ok base adj pre hm) k
-  · simp only [e,extend,if_neg (Nat.lt_irrefl j),if_true]
-  · rw [eq]; simp only [e,extend,if_neg (Nat.not_lt.mpr (Nat.le_succ j)),if_neg (Nat.succ_ne_self j),if_true]
+  · simp only [e,extend,ite_eq_right (Nat.lt_irrefl j),ite_true]
+  · rw [eq]; simp only [e,extend,ite_eq_right (Nat.not_lt.mpr (Nat.le_succ j)),ite_eq_right (Nat.succ_ne_self j),ite_true]
   · rwa [eq]
 
 theorem literalSize_ok (hc : CtxOk g c) {n k : Nat}
@@ -879,7 +879,7 @@ theorem cappedPow_le (hc : CtxOk g c) {n e t x y one k : Nat}
   have cap : den μ cd L env g e ≤ k := min_le_literal hc he ht te xt yt literal
   rw [den_op μ cd L env g (ctx_node hc hn) ⟨en,on,trivial⟩]
   simp only [List.map,Op.eval,den_num μ cd L env g (ctx_node hc h1),
-    if_pos (show den μ cd L env g e < 256 by omega),Nat.one_mul]
+    ite_eq_left (show den μ cd L env g e < 256 by omega),Nat.one_mul]
   exact Nat.le_trans (Nat.mod_le _ _) (Nat.pow_le_pow_right (by decide) cap)
 
 theorem cappedPow_ok (hc : CtxOk g c) {n e t x y one k : Nat}
@@ -1015,7 +1015,7 @@ theorem planFrame {μ : Nat} {cd : Call} {L : Loops} {E : Env} {g : List Node}
   let cap := fun i => if i < j then E.cap i else if (i-j)%2 = 0 then 1
     else den μ cd L (loopEnv n σ r) g (nth sizes ((i-j)/2))
   let F := {E with cap := cap, base := layBase lo cap}
-  have hc : ∀ i, i < j → F.cap i = E.cap i := fun i hi => if_pos hi
+  have hc : ∀ i, i < j → F.cap i = E.cap i := fun i hi => ite_eq_left hi
   have hb : ∀ i, i ≤ j → F.base i = E.base i := by
     intro i h
     induction i with
@@ -1026,8 +1026,8 @@ theorem planFrame {μ : Nat} {cd : Call} {L : Loops} {E : Env} {g : List Node}
   refine ⟨F,rfl,fun _ => rfl,hb,hc,rfl,rfl,?_,resize (env := aenv E n σ r) F hb hc (fun _ => rfl) pre st⟩
   intro i x eq
   rw [show den μ cd L (aenv F n σ r) g x = _ from den_regs μ cd L F (loopEnv n σ r) g x]
-  simp only [F,cap,if_neg (show ¬ j+2*i < j by omega),if_neg (show ¬ j+2*i+1 < j by omega),
-    if_pos (show (j+2*i-j)%2 = 0 by omega),if_neg (show ¬ (j+2*i+1-j)%2 = 0 by omega),
+  simp only [F,cap,ite_eq_right (show ¬ j+2*i < j by omega),ite_eq_right (show ¬ j+2*i+1 < j by omega),
+    ite_eq_left (show (j+2*i-j)%2 = 0 by omega),ite_eq_right (show ¬ (j+2*i+1-j)%2 = 0 by omega),
     show (j+2*i+1-j)/2 = i by omega,eq,and_self]
 
 end Adder.Kernel.WordCopy
@@ -1093,7 +1093,7 @@ theorem future {μ : Nat} {cd : Call} {L : Loops} {E : Env} {g : List Node}
   let cap := fun i => if i < j then E.cap i else if (i-j)%2 = 0 then 1
     else den μ cd L E g (nth sizes ((i-j)/2))
   let F := {E with cap := cap, base := layBase lo cap}
-  have hc : ∀ i, i < j → F.cap i = E.cap i := fun i hi => if_pos hi
+  have hc : ∀ i, i < j → F.cap i = E.cap i := fun i hi => ite_eq_left hi
   have hb : ∀ i, i ≤ j → F.base i = E.base i := by
     intro i h
     induction i with
@@ -1105,8 +1105,8 @@ theorem future {μ : Nat} {cd : Call} {L : Loops} {E : Env} {g : List Node}
   intro i x eq
   let P := {E with base := F.base, cap := F.cap}
   rw [show den μ cd L P g x = _ from den_regs μ cd L P E g x]
-  simp only [F,cap,if_neg (show ¬ j+2*i < j by omega),if_neg (show ¬ j+2*i+1 < j by omega),
-    if_pos (show (j+2*i-j)%2 = 0 by omega),if_neg (show ¬ (j+2*i+1-j)%2 = 0 by omega),
+  simp only [F,cap,ite_eq_right (show ¬ j+2*i < j by omega),ite_eq_right (show ¬ j+2*i+1 < j by omega),
+    ite_eq_left (show (j+2*i-j)%2 = 0 by omega),ite_eq_right (show ¬ (j+2*i+1-j)%2 = 0 by omega),
     show (j+2*i+1-j)/2 = i by omega,eq,and_self]
 
 end Adder.Kernel.WordCopy

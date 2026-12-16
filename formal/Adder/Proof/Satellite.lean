@@ -139,7 +139,7 @@ theorem agreeBelow {a b : Call} (ch : a.chain = b.chain) (bs : List Body) (n : N
       cases hb : bodyAt bs n with
       | none => simp [hb] at good
       | some B =>
-        simp only [hb, if_true, Bool.and_eq_true] at good
+        simp only [hb, ite_true, Bool.and_eq_true] at good
         have eq := agreeBody (μ := μ) ch ih (B := B) good
         simp [eq.1,eq.2]
     · simp [hj] at good
@@ -243,7 +243,7 @@ theorem copied (cd : Call) (ws : List Nat) (m : Nat → Nat) (o : Nat) (hw : ∀
   rw [hr] at hb
   refine Eq.trans (read_congr _ _ _ ?_) hr
   intro i hi
-  rw [← hb,copyBytes,bytesAt_length, Nat.min_self, if_pos (And.intro (Nat.le_add_right o i) (Nat.add_lt_add_left hi o)),Nat.add_sub_cancel_left,
+  rw [← hb,copyBytes,bytesAt_length, Nat.min_self, ite_eq_left (And.intro (Nat.le_add_right o i) (Nat.add_lt_add_left hi o)),Nat.add_sub_cancel_left,
     bytesAt_getD _ _ _ _ hi,Nat.mod_mod,Nat.mod_mod]
 
 theorem bounded_nth (xs : List Nat) (hw : ∀ x ∈ xs, x < W) (i : Nat) (hi : i < xs.length) :
@@ -431,7 +431,7 @@ theorem stub (hc : CtxOk g c) {bs f} {body : List Node} {next : List Nat} {k e o
       apply Nat.le_of_not_lt
       intro lt
       exact h ⟨(o,32*max (args.length+1) next.length),List.mem_singleton_self _,Nat.le_of_not_lt lo,lt⟩
-    simp only [p,copyBytes,if_neg (by omega : ¬(o ≤ i ∧ i < o + min (32*next.length) (wordsBytes ws).length))]
+    simp only [p,copyBytes,ite_eq_right (by omega : ¬(o ≤ i ∧ i < o + min (32*next.length) (wordsBytes ws).length))]
     exact away i (by omega)
   refine back.through _ ⟨r,ws ++ below,p⟩ ?_ kept ?_
   · intro extra out tail
@@ -831,13 +831,13 @@ theorem stubArr (hc : CtxOk g c) {next : List Nat} {w bs f addr code pc j ok t e
       have window : ∀ k, o ≤ k → k < 32*(args.length+w+1) → input.data k % 256 = cd.data k % 256 := by
         intro k hk h
         have add : o+(d+k-(d+o)) = k := by omega
-        simp only [input,satelliteInput,if_pos h,m,copyData,
-          if_pos (show d+o ≤ d+k ∧ d+k < d+o+32*w by constructor <;> omega), add,Nat.mod_mod]
+        simp only [input,satelliteInput,ite_eq_left h,m,copyData,
+          ite_eq_left (show d+o ≤ d+k ∧ d+k < d+o+32*w by constructor <;> omega), add,Nat.mod_mod]
       have same : readWords input.data 0 (args.length+1) = f::args := by
         refine Eq.trans (read_congr _ _ _ ?_) read
         intro i h
-        simp only [input,satelliteInput,Nat.zero_add,Nat.add_zero,if_pos (show i < 32*(args.length+w+1) by omega),
-          m,copyData,if_neg (show ¬(d+o ≤ d+i ∧ d+i < d+o+32*w) by omega),Nat.mod_mod]
+        simp only [input,satelliteInput,Nat.zero_add,Nat.add_zero,ite_eq_left (show i < 32*(args.length+w+1) by omega),
+          m,copyData,ite_eq_right (show ¬(d+o ≤ d+i ∧ d+i < d+o+32*w) by omega),Nat.mod_mod]
       rw [readWords,List.cons.injEq] at same
       let ws := next.map (den μ cd (loopsBelow μ cd bs f) (withRegs E (wcallEnv args)) g)
       have hl : ws.length = next.length := List.length_map _
@@ -854,10 +854,10 @@ theorem stubArr (hc : CtxOk g c) {next : List Nat} {w bs f addr code pc j ok t e
       let p := copyBytes (wordsBytes ws) d (32*next.length) m
       obtain ⟨memOk,regs⟩ := Slice.memory (m := p) hm.2 hm.1.2.2 hrest.1 safe (by
         intro i hi
-        simp only [p,copyBytes,if_neg (by omega : ¬(d ≤ i ∧ i < d + min (32*next.length) (wordsBytes ws).length))]
+        simp only [p,copyBytes,ite_eq_right (by omega : ¬(d ≤ i ∧ i < d + min (32*next.length) (wordsBytes ws).length))]
         have big : 2^32 < W := by decide
         unfold m
-        rw [copyData,if_neg (show ¬(d+o ≤ i ∧ i < d+o+32*w) by omega)]
+        rw [copyData,ite_eq_right (show ¬(d+o ≤ i ∧ i < d+o+32*w) by omega)]
         exact away i (by omega))
       apply back.through _ ⟨r,ws++below,p⟩ _ (kont _ ⟨⟨rfl,rel_append _ _ (tagOutputs next good) hrest.2,memOk⟩,regs⟩)
       intro extra out tail

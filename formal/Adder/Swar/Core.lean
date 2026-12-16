@@ -136,7 +136,7 @@ theorem upper {s d : Nat} (layout : b*n = 256) (split : s+d = b) (hs : s < 256)
     (Nat.pow_le_pow_right (by decide) (by omega))
   have hu : Bounded n (2^b) (fun j => lane b x j / 2^s) :=
     fun j hj => Nat.lt_of_le_of_lt (Nat.div_le_self ..) (digits b n x j hj)
-  rw [high, splat layout hm, wand, wshr, if_pos hs]
+  rw [high, splat layout hm, wand, wshr, ite_eq_left hs]
   apply ext layout (Nat.lt_of_le_of_lt Nat.and_le_left (Nat.lt_of_le_of_lt (Nat.div_le_self ..) hx))
     (word layout hu)
   intro j hj
@@ -236,7 +236,7 @@ namespace Proof
 
 theorem leftBit {s j : Nat} (hs : s < 256) (hj : j < 256) (x : Nat) :
     (wshl s x).testBit j = (decide (s ≤ j) && x.testBit (j-s)) := by
-  simp only [wshl, if_pos hs, Nat.testBit_mod_two_pow, decide_eq_true hj,
+  simp only [wshl, ite_eq_left hs, Nat.testBit_mod_two_pow, decide_eq_true hj,
     Bool.true_and, Nat.testBit_mul_two_pow]
 
 theorem laneBit {b j : Nat} (hj : j < b) (x i : Nat) :
@@ -258,7 +258,7 @@ theorem swapBit (s : Nat) (hs : s = 8 ∨ s = 16 ∨ s = 32) (x j : Nat) (hj : j
   have lt : s < 256 := by omega
   change (wshr s x &&& halfMask s ||| wshl s (x &&& halfMask s)).testBit j = _
   simp only [Nat.testBit_or, Nat.testBit_and, leftBit lt hj,
-    wshr, if_pos lt, Nat.testBit_div_two_pow, route]
+    wshr, ite_eq_left lt, Nat.testBit_div_two_pow, route]
   cases e : (halfMask s).testBit j <;> simp [e] at h ⊢
   · simp [h.1.1, h.1.2]
   · by_cases he : s ≤ j

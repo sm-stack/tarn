@@ -87,17 +87,17 @@ theorem default_tabulate (x : α) :
     (tabulate n f)[i]?.getD x = if wlt i n ≠ 0 then f i else x := by
   simp only [show (wlt i n ≠ 0) ↔ i < n by simp [wlt]]
   by_cases h : i < n
-  · rw [getElem?_pos _ _ (by simpa [size_tabulate] using h), read_tabulate, if_pos h]
+  · rw [getElem?_pos _ _ (by simpa [size_tabulate] using h), read_tabulate, ite_eq_left h]
     rfl
-  · rw [getElem?_neg _ _ (by simpa [size_tabulate] using h), if_neg h]
+  · rw [getElem?_neg _ _ (by simpa [size_tabulate] using h), ite_eq_right h]
     rfl
 
 theorem bang_tabulate [Inhabited α] :
     (tabulate n f)[i]! = if wlt i n ≠ 0 then f i else default := by
   simp only [show (wlt i n ≠ 0) ↔ i < n by simp [wlt]]
   by_cases h : i < n
-  · rw [getElem!_pos _ _ (by simpa [size_tabulate] using h), read_tabulate, if_pos h]
-  · rw [getElem!_neg _ _ (by simpa [size_tabulate] using h), if_neg h]
+  · rw [getElem!_pos _ _ (by simpa [size_tabulate] using h), read_tabulate, ite_eq_left h]
+  · rw [getElem!_neg _ _ (by simpa [size_tabulate] using h), ite_eq_right h]
 
 -- Project a selected word before the reader encounters the bounds proof.
 theorem selectWord {d : Domain} (p : Prop) [Decidable p] (x y : Word256 d) :
@@ -119,8 +119,8 @@ theorem bang_replicate [Inhabited α] (x : α) :
     (Array.replicate n x)[i]! = if wlt i n ≠ 0 then x else default := by
   simp only [show (wlt i n ≠ 0) ↔ i < n by simp [wlt]]
   by_cases h : i < n
-  · rw [getElem!_pos _ _ (by simpa using h), Array.getElem_replicate, if_pos h]
-  · rw [getElem!_neg _ _ (by simpa using h), if_neg h]
+  · rw [getElem!_pos _ _ (by simpa using h), Array.getElem_replicate, ite_eq_left h]
+  · rw [getElem!_neg _ _ (by simpa using h), ite_eq_right h]
 
 syntax (name := external) &"external" : attr
 

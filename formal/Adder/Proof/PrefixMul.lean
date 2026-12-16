@@ -105,7 +105,7 @@ private theorem product (x t s : Nat) (hx : x < 2^32) (hs : 160 ≤ s) (he : s �
     Nat.dvd_add (Nat.dvd_of_mod_eq_zero (by omega))
       (Nat.dvd_mul_left_of_dvd (Nat.pow_dvd_pow _ hs) _)
   unfold wmul wor wshl
-  rw [if_pos (by omega), Nat.mod_eq_of_lt (by omega : x * 2^s < 2^256), ← htag,
+  rw [ite_eq_left (by omega), Nat.mod_eq_of_lt (by omega : x * 2^s < 2^256), ← htag,
       Nat.mul_add, Nat.add_mod, discard x s (by omega), ← Nat.add_mod,
       Nat.add_mul, et, show x*2^s + (t+x*(t/2^128)) = x*(t/2^128)+(t+x*2^s) by omega,
       Nat.mod_eq_of_lt (by omega)]
@@ -200,7 +200,7 @@ private theorem part_den (w : E) (cut : Nat × Nat) :
     rename_i h
     obtain ⟨hs, he, ht, hz, hc⟩ := h
     rw [top _ hc]
-    simp only [tagged, if_true, Bool.false_eq_true, if_false, E.den, bin,
+    simp only [tagged, ite_true, Bool.false_eq_true, ite_false, E.den, bin,
       (index_den μ cd ctx r hp).2]
     exact product _ _ _ (index_den μ cd ctx r hp).1 hs he ht hz
   · rw [field_den]

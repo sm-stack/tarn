@@ -112,7 +112,7 @@ theorem packedLayout_base {j lo : Nat} (fit : Fit env j lo) (xs : List (List Nat
   | i+1, h => by
     change (packedLayout env lo j xs).base i + 32 * (packedLayout env lo j xs).cap i = _
     rw [fit.adj i, packedLayout_base fit xs i (by omega)]
-    simp only [packedLayout, if_pos (show i < j by omega)]
+    simp only [packedLayout, ite_eq_left (show i < j by omega)]
 
 theorem packedLayout_shape (j lo : Nat) (xs : List (List Nat)) :
     Shape (packedLayout env lo j xs) j xs := by
@@ -151,7 +151,7 @@ theorem moving_pack {A F : Env} {j lo : Nat} {logical : Prop} (x : List Nat) (xs
   · exact fun i hi => (packedLayout_base hf _ i hi).trans (base i hi)
   · intro i hi
     change (if i < j then F.cap i else _) = _
-    rw [if_pos hi,cap i hi]
+    rw [ite_eq_left hi,cap i hi]
 
 theorem packedLayout_end {j lo : Nat} (fit : Fit env j lo) (xs : List (List Nat)) :
     (packedLayout env lo j xs).base (j + 2*xs.length) = env.base j + size xs := by
@@ -296,7 +296,7 @@ theorem fixedPrefix [Modulus μ] {B : Body} {c : Ctx} {xs : List (List Nat)} {lo
         obtain ⟨w,hw,hp,_⟩ := regionAt_mem _ _ 0 _ _ eq
         have fi := st.2.fit _ _ _ hw hp
         have ei : E.base i = env.base i := packedLayout_base fit xs _ (by omega)
-        have ci : E.cap i = env.cap i := if_pos hi
+        have ci : E.cap i = env.cap i := ite_eq_left hi
         have ok : Fit E i lo := ⟨fi.lo32,rfl,fun _ => rfl,fi.few,by rw [ci]; exact fi.small,
           by rw [ei,ci]; exact fi.fits⟩
         refine ⟨memOk_region mem (fun _ _ => rfl),⟨?_,?_,?_⟩⟩
@@ -306,7 +306,7 @@ theorem fixedPrefix [Modulus μ] {B : Body} {c : Ctx} {xs : List (List Nat)} {lo
           cases e : Nat.beq i k with
           | false => rw [e] at found; exact regs.content _ _ _ found
           | true =>
-            simp only [e,cond,Nat.zero_le,if_true] at found
+            simp only [e,cond,Nat.zero_le,ite_true] at found
             cases found
             rw [← Nat.eq_of_beq_eq_true e]
             intro cell hc'

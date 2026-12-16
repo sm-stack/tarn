@@ -142,7 +142,7 @@ theorem copied (cd : Call) (o d n : Nat) (mem : Nat → Nat) :
     bytesAt (copyData cd.data o d n mem) d n = bytesAt cd.data o n := by
   apply bytesAt_congr
   intro i hi
-  simp only [copyData, if_pos (show d ≤ d+i ∧ d+i < d+n from ⟨Nat.le_add_right _ _,Nat.add_lt_add_left hi _⟩), Nat.add_sub_cancel_left, Nat.mod_mod]
+  simp only [copyData, ite_eq_left (show d ≤ d+i ∧ d+i < d+n from ⟨Nat.le_add_right _ _,Nat.add_lt_add_left hi _⟩), Nat.add_sub_cancel_left, Nat.mod_mod]
 
 theorem bareBlock (cd : Call) (code : List Nat) (o d n : Nat) (s : List Nat) (mem : Nat → Nat) :
     Block cd code bare (o::d::n::s) mem (cd.chain.hash (bytesAt cd.data o n) % W :: s)
@@ -162,7 +162,7 @@ theorem taggedBlock (cd : Call) (code : List Nat) (p o d n : Nat) (s : List Nat)
   let m' := copyData cd.data o (d+32) n m
   have first := bytesAt_list m' (bytesOf 32 p) d (fun i hi => by
     rw [bytesOf_length] at hi
-    simp only [m',m,copyData,if_neg (show ¬(d+32 ≤ d+i ∧ d+i < d+32+n) by omega)]
+    simp only [m',m,copyData,ite_eq_right (show ¬(d+32 ≤ d+i ∧ d+i < d+32+n) by omega)]
     rw [storeWord_in _ _ _ (by omega) (by omega),Nat.add_sub_cancel_left])
   rw [bytesOf_length] at first
   have hid : (bytesOf 32 p).map (· % 256) = bytesOf 32 p := by
@@ -266,7 +266,7 @@ theorem bare_to [Modulus μ] (hc : CtxOk g c) {Q : Machine → Prop} (hq : Back 
     have he := den_eq μ cd L env g r _ (ctx_node hc hn) ⟨⟨ho,hn'⟩,trivial⟩
     simp [evalNode,partBytes] at he
     obtain ⟨hm',hr'⟩ := memory hr hw hb hd (m := copyData cd.data off d len mem)
-      (fun x hx => if_neg (by omega))
+      (fun x hx => ite_eq_right (by omega))
     rw [AState,StateOk,ut,um]
     exact ⟨⟨rfl,⟨⟨by rw [he,eo,en]; rfl,Nat.mod_lt _ (by decide)⟩,hs⟩,hm'⟩,hr'⟩
   · cases h
@@ -297,7 +297,7 @@ theorem tagged_to [Modulus μ] (hc : CtxOk g c) {Q : Machine → Prop} (hq : Bac
       rw [wordBytes_eq,List.take_of_length_le (by simp [bytesOf_length])]
     simp [evalNode,partBytes,full] at he
     obtain ⟨hm',hr'⟩ := memory hr hw hb hd (m := copyData cd.data off (d+32) len (storeWord mem d pref))
-      (fun x hx => by rw [copyData, if_neg (by omega), storeWord_out _ _ _ (by omega)])
+      (fun x hx => by rw [copyData, ite_eq_right (by omega), storeWord_out _ _ _ (by omega)])
     rw [AState,StateOk,ut,um]
     exact ⟨⟨rfl,⟨⟨by rw [he,ep,eo,en]; rfl,Nat.mod_lt _ (by decide)⟩,hs⟩,hm'⟩,hr'⟩
   · cases h

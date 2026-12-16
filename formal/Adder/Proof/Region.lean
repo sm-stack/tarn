@@ -94,8 +94,8 @@ def capture (values saved : Nat → List Nat) (n : Nat) :=
 theorem capture_slot (v s : Nat → List Nat) (x : Cell) :
     capture v s x.slot = x.read v s := by
   cases x with
-  | localArr i => simp only [capture, Cell.slot, Cell.read, if_pos (show 2*i % 2 = 0 by omega), show 2*i/2 = i by omega]
-  | saved i => simp only [capture, Cell.slot, Cell.read, if_neg (show (2*i+1) % 2 ≠ 0 by omega), show (2*i+1)/2 = i by omega]
+  | localArr i => simp only [capture, Cell.slot, Cell.read, ite_eq_left (show 2*i % 2 = 0 by omega), show 2*i/2 = i by omega]
+  | saved i => simp only [capture, Cell.slot, Cell.read, ite_eq_right (show (2*i+1) % 2 ≠ 0 by omega), show (2*i+1)/2 = i by omega]
 
 inductive RegionFrame where
   | same | enter | leave
@@ -166,7 +166,7 @@ theorem regionAt_mono (j : Nat) : ∀ (ws : List Seg) (hi hi' : Nat) (r : Nat ×
         · simp only [hb, cond] at h ⊢
           split at h
           · rename_i hlo
-            rw [if_pos (Nat.le_trans hle hlo)]
+            rw [ite_eq_left (Nat.le_trans hle hlo)]
             exact h
           · cases h
       | lit off =>
@@ -506,8 +506,8 @@ theorem setIs_sound {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx
     subst e1 e2 e3
     rw [aden_aset μ cd L env g (ctx_node hc hn) h4.1 h4.2.1 h4.2.2]
     by_cases hlt : den μ cd L env g x' < (aden μ cd L env g a').length
-    · rw [if_pos (by simp [passes, hlt])]
-    · rw [if_neg (by simp [passes, hlt]), setAt_past _ _ _ (by omega)]
+    · rw [ite_eq_left (by simp [passes, hlt])]
+    · rw [ite_eq_right (by simp [passes, hlt]), setAt_past _ _ _ (by omega)]
   · rename_i tt t' s e hn
     simp only [Bool.and_eq_true, decide_eq_true_eq] at h
     obtain ⟨⟨⟨hs, h5⟩, h6⟩, h7⟩ := h
@@ -525,11 +525,11 @@ theorem setIs_sound {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx
       rw [aden_aite μ cd L env g (ctx_node hc hn) h7.1 h7.2.1 h7.2.2,
         aden_aset μ cd L env g (ctx_node hc hns) h4.1 h4.2.1 h4.2.2]
       by_cases hz : den μ cd L env g t' = 0
-      · rw [if_pos hz, if_neg (by simp [passes, hz])]
-      · rw [if_neg hz]
+      · rw [ite_eq_left hz, ite_eq_right (by simp [passes, hz])]
+      · rw [ite_eq_right hz]
         by_cases hlt : den μ cd L env g x' < (aden μ cd L env g a').length
-        · rw [if_pos (by simp [passes, hz, hlt])]
-        · rw [if_neg (by simp [passes, hlt]), setAt_past _ _ _ (by omega)]
+        · rw [ite_eq_left (by simp [passes, hz, hlt])]
+        · rw [ite_eq_right (by simp [passes, hlt]), setAt_past _ _ _ (by omega)]
     · cases hs
   · cases h
 
@@ -578,7 +578,7 @@ theorem memOk_region {cd : Call} {L : Loops} {env : Env} {g : List Node} {ws : L
 /-! ### The rules for regions -/
 
 theorem shl5 (v : Nat) : (if 5 < 256 then (v * 2 ^ 5) % W else 0) = 32 * v % W := by
-  rw [if_pos (by decide), Nat.mul_comm]
+  rw [ite_eq_left (by decide), Nat.mul_comm]
 
 theorem ctest_ok {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
     {nxt : Nat} {s s' : CState} {w w' : List Nat} {x a tt : Nat} {t : List Tag} {vt vi : Nat} {sl : List Nat}
@@ -656,8 +656,8 @@ theorem cguard_ok {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} 
     refine ⟨?_, Nat.mod_lt _ (by decide)⟩
     by_cases hp : passes μ cd L env g x' a tt = true
     · have hlt := passes_lt hp
-      rw [hi', he', if_pos hp, if_pos hp, Nat.one_mul, Nat.mod_mod, Nat.mod_eq_of_lt (by omega)]
-    · rw [hi', if_neg hp, if_neg hp, Nat.zero_mul]
+      rw [hi', he', ite_eq_left hp, ite_eq_left hp, Nat.one_mul, Nat.mod_mod, Nat.mod_eq_of_lt (by omega)]
+    · rw [hi', ite_eq_right hp, ite_eq_right hp, Nat.zero_mul]
       rfl
   · cases h
 
@@ -680,8 +680,8 @@ theorem cmask_ok [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node
       show (vi * vy) % W = (if passes μ cd L env g x a tt = true then den μ cd L env g y else 0) ∧ (vi * vy) % W < W
       refine ⟨?_, Nat.mod_lt _ (by decide)⟩
       by_cases hp : passes μ cd L env g x a tt = true
-      · rw [hi', if_pos hp, if_pos hp, Nat.one_mul, Nat.mod_eq_of_lt hyW, hvy]
-      · rw [hi', if_neg hp, if_neg hp, Nat.zero_mul]
+      · rw [hi', ite_eq_left hp, ite_eq_left hp, Nat.one_mul, Nat.mod_eq_of_lt hyW, hvy]
+      · rw [hi', ite_eq_right hp, ite_eq_right hp, Nat.zero_mul]
         rfl
     · cases h
   · cases h
@@ -703,7 +703,7 @@ theorem region_stored {cd : Call} {L : Loops} {env : Env} {g : List Node} {ws : 
   · simp only [regionAt] at hrk
     by_cases hjk : j = k
     · subst hjk
-      simp only [Nat.beq_refl, cond, Nat.zero_le, if_true] at hrk
+      simp only [Nat.beq_refl, cond, Nat.zero_le, ite_true] at hrk
       cases hrk
       intro b hb
       cases hb
@@ -769,7 +769,7 @@ theorem store_ok {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (
       (aden μ cd L env g r).length = env.cap j ∧
       ∀ i, i < env.cap j → loadWord (storeWord mem vo vv) (env.base j + 32 * i) = nth (aden μ cd L env g r) i := by
     by_cases hp : passes μ cd L env g x a tt = true
-    · rw [if_pos hp] at hov hvv hset'
+    · rw [ite_eq_left hp] at hov hvv hset'
       have hx := passes_lt hp
       subst hov hvv
       refine ⟨fun k hk => by rw [storeWord_out _ _ _ (Or.inl (by omega))],
@@ -782,7 +782,7 @@ theorem store_ok {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (
           rw [loadWord_store_same, Nat.mod_eq_of_lt hvW, nth_setAt_same _ _ _ (by omega)]
         · rw [nth_setAt_other _ _ _ _ hix, ← hent i hi]
           exact loadWord_congr (fun b hb => storeWord_out _ _ _ (by omega))
-    · rw [if_neg hp] at hov hvv hset'
+    · rw [ite_eq_right hp] at hov hvv hset'
       subst hov hvv
       refine ⟨fun k hk => ?_, fun k hk _ => storeWord_out _ _ _ (by omega), ?_, fun i hi => ?_⟩
       · by_cases hk32 : k < 32
@@ -826,9 +826,9 @@ theorem ccopy_ok {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (
     rw [aden_acopy μ cd L env g (ctx_node hc hn) ha hon, List.length_map, List.length_range, hcap]
   refine region_stored hm hr hfit (fun k hk => ?_) (fun k _ hk => ?_) hC1 (fun i hi => ?_)
   · show (if _ ∧ _ then _ else mem k) % 256 = mem k % 256
-    rw [if_neg (fun h => by omega)]
+    rw [ite_eq_right (fun h => by omega)]
   · show (if _ ∧ _ then _ else mem k) = mem k
-    rw [if_neg (fun h => by omega)]
+    rw [ite_eq_right (fun h => by omega)]
   · rw [aden_acopy μ cd L env g (ctx_node hc hn) ha hon, hcap, nth_map_range _ _ _ hi, isNum_sound hc hnum,
       Nat.mod_eq_of_lt (a := 32 * i) (by omega), Nat.mod_eq_of_lt (by omega)]
     show loadWord _ _ = loadWord cd.data (o + 32 * i)
@@ -837,7 +837,7 @@ theorem ccopy_ok {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (
       show (if env.base j ≤ env.base j + 32 * i + q ∧ env.base j + 32 * i + q < env.base j + 32 * env.cap j then
         cd.data (o + (env.base j + 32 * i + q - env.base j)) % 256 else mem (env.base j + 32 * i + q)) % 256 = _
       have e : o + (env.base j + 32 * i + q - env.base j) = o + 32 * i + q := by omega
-      rw [if_pos ⟨by omega, by omega⟩, Nat.mod_mod, e])]
+      rw [ite_eq_left ⟨by omega, by omega⟩, Nat.mod_mod, e])]
 
 /-- One instruction on a region: the machine takes the same step, and the
     state with regions still describes it. -/
@@ -973,9 +973,9 @@ theorem carr_next [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Nod
           refine ⟨_, rfl, ⟨rfl, ⟨⟨?_, loadWord_lt _ _⟩, ht⟩, hm⟩, hr⟩
           rw [den_aget μ cd L env g (ctx_node hc hn) hlt1 hlt2, ho.1]
           by_cases hp : passes μ cd L env g x2 a none = true
-          · rw [if_pos hp]
+          · rw [ite_eq_left hp]
             exact hent _ (by have := passes_lt hp; omega)
-          · rw [if_neg hp, hz, nth_past _ _ (by simp [passes] at hp; omega)]
+          · rw [ite_eq_right hp, hz, nth_past _ _ (by simp [passes] at hp; omega)]
         · cases h
       · cases h
     · cases h
@@ -1831,7 +1831,7 @@ theorem new_ok {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc
   · simp only [regionAt] at hrk
     by_cases hjk : j = k
     · subst hjk
-      simp only [Nat.beq_refl, cond, Nat.zero_le, if_true] at hrk
+      simp only [Nat.beq_refl, cond, Nat.zero_le, ite_true] at hrk
       cases hrk
       intro x hx
       cases hx

@@ -44,7 +44,7 @@ theorem mask16_ok (a : Nat) (hi : i < 8) :
 theorem widen_ok (x : Nat) (hi : i < 8) :
     unpack8 (widen x).1 i = unpack16 x (2*i) ∧
     unpack8 (widen x).2 i = unpack16 x (2*i+1) := by
-  simp only [widen, mask16_ok _ hi, unpack16, lane, wshr, if_pos (by decide : 16 < 256),
+  simp only [widen, mask16_ok _ hi, unpack16, lane, wshr, ite_eq_left (by decide : 16 < 256),
     Nat.div_div_eq_div_mul, ← Nat.pow_add, show 16*(2*i) = 32*i by omega,
     show 16*(2*i+1) = 16+32*i by omega, and_self]
 

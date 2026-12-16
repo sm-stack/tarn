@@ -71,7 +71,7 @@ theorem store_at {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (
   have hfits := hfit.fitsW
   obtain ⟨hcap, hent⟩ := hr.holds j lo _ hra a' rfl
   have hset' := setIs_sound (μ := μ) (cd := cd) (L := L) (env := env) hc hset
-  rw [if_pos (by simp [passes, hx])] at hset'
+  rw [ite_eq_left (by simp [passes, hx])] at hset'
   have hov : vo = env.base j + 32 * den μ cd L env g x := by
     have h1 : vo = (env.base j + 32 * den μ cd L env g x) % W := ho
     rw [h1, Nat.mod_eq_of_lt (by omega)]
@@ -825,13 +825,13 @@ theorem derive_sound {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ct
             show den μ cd L env g m = 0
             by_cases hz : den μ cd L env g m = 0
             · exact hz
-            · rw [e, if_neg hz] at h1
+            · rw [e, ite_eq_right hz] at h1
               exact absurd rfl h1
           | false =>
             have h1 : den μ cd L env g n = 0 := hs
             show den μ cd L env g m ≠ 0
             intro hz
-            rw [e, if_pos hz] at h1
+            rw [e, ite_eq_left hz] at h1
             cases h1
         · cases h
       · cases h
@@ -875,14 +875,14 @@ theorem derive_sound {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ct
             bsimp
             by_cases hab : den μ cd L env g a < den μ cd L env g b'
             · omega
-            · rw [e, if_neg hab] at h1
+            · rw [e, ite_eq_right hab] at h1
               exact absurd rfl h1
           | false =>
             have h1 : den μ cd L env g n = 0 := hs
             simp only [cond]
             bsimp
             by_cases hab : den μ cd L env g a < den μ cd L env g b'
-            · rw [e, if_pos hab] at h1
+            · rw [e, ite_eq_left hab] at h1
               cases h1
             · omega
         · cases h
@@ -1075,7 +1075,7 @@ theorem derive_sound {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ct
         have ub := follows_le _ known hle hu
         bsimp_at ub
         have e := den_op μ cd L env g (ctx_node hc hn) (⟨hs, ha, trivial⟩ : allBelow x [s, a])
-        simp only [List.map, Op.eval, if_pos (show den μ cd L env g s < 256 by omega)] at e
+        simp only [List.map, Op.eval, ite_eq_left (show den μ cd L env g s < 256 by omega)] at e
         have step := Nat.mul_le_mul_left (den μ cd L env g a)
           (Nat.pow_le_pow_right (by decide : 0 < 2) (show den μ cd L env g s ≤ k by omega))
         have le := Nat.le_trans (Nat.mod_le _ W) step
@@ -1095,7 +1095,7 @@ theorem derive_sound {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ct
           cases h
           have e := den_op μ cd L env g (ctx_node hc hn) (⟨hh.1, hh.2.1, trivial⟩ : allBelow x [s, a])
           simp only [List.map, Op.eval, den_num μ cd L env g (ctx_node hc hk),
-            if_pos (show k < 256 by omega)] at e
+            ite_eq_left (show k < 256 by omega)] at e
           have le := Nat.mod_le (den μ cd L env g a * 2 ^ k) W
           rw [Nat.mul_comm] at le e
           bsimp
@@ -1189,7 +1189,7 @@ theorem derive_sound {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ct
       have ed := den_op μ cd L env g (ctx_node hc hd) (⟨hsd,hod,trivial⟩ : allBelow d [s,one])
       bsimp
       simp only [ex, ey, ed, den_num μ cd L env g (ctx_node hc ho), List.map, Op.eval,
-        if_pos (show den μ cd L env g s < 256 by omega), Nat.one_mul]
+        ite_eq_left (show den μ cd L env g s < 256 by omega), Nat.one_mul]
       exact alignedStepUp ub ab
     · cases h
   | shrBound x s a k shift input =>
@@ -1225,7 +1225,7 @@ theorem derive_sound {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ct
           obtain ⟨hs, ha, hk256⟩ := hh
           have e := den_op μ cd L env g (ctx_node hc hnode) (⟨hs, ha, trivial⟩ : allBelow x [s, a])
           simp only [List.map, Op.eval] at e
-          rw [den_num μ cd L env g (ctx_node hc hk), if_pos hk256] at e
+          rw [den_num μ cd L env g (ctx_node hc hk), ite_eq_left hk256] at e
           have := Nat.mul_div_le (den μ cd L env g a) (2 ^ k)
           bsimp
           rw [e]
@@ -1324,11 +1324,11 @@ theorem derive_sound {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ct
         cases nz with
         | true =>
           have hnz : den μ cd L env g t' ≠ 0 := hs
-          rw [if_neg hnz] at e
+          rw [ite_eq_right hnz] at e
           cases up <;> simp only [cond] <;> bsimp <;> omega
         | false =>
           have hz : den μ cd L env g t' = 0 := hs
-          rw [if_pos hz] at e
+          rw [ite_eq_left hz] at e
           cases up <;> simp only [cond] <;> bsimp <;> omega
       · cases h
     · cases h
@@ -1431,5 +1431,5 @@ theorem guard_closed {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ct
     obtain ⟨rfl, rfl, ha, hb⟩ := of_decide_eq_true h
     have e := den_op μ cd L env g (ctx_node hc hn) (⟨ha, hb, trivial⟩ : allBelow lt [a, b])
     simp only [List.map, Op.eval] at e
-    exact ht (e.trans (if_neg (Nat.not_lt.mpr hle)))
+    exact ht (e.trans (ite_eq_right (Nat.not_lt.mpr hle)))
   · cases h

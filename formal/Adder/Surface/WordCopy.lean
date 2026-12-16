@@ -32,7 +32,7 @@ def bulk (n src dst : Nat) (m : Nat → Nat) := copyMem m dst src (32*n)
 theorem bulk_outside (n src dst : Nat) (m : Nat → Nat) {k : Nat}
     (h : k < dst ∨ dst + 32*n ≤ k) : bulk n src dst m k = m k := by
   unfold bulk copyMem
-  rw [if_neg (by omega)]
+  rw [ite_eq_right (by omega)]
 
 theorem bulk_copied (n src dst : Nat) (m : Nat → Nat) :
     readWords (bulk n src dst m) dst n = readWords m src n := by
@@ -48,7 +48,7 @@ theorem bulk_copied (n src dst : Nat) (m : Nat → Nat) :
     unfold loadWord
     rw [bytesAt_congr (f := bulk n src dst m) (g := m) 32 (dst+i) (src+i) (by
       intro j hj
-      simp only [bulk,copyMem,if_pos (show dst ≤ dst+i+j ∧ dst+i+j < dst+32*n by constructor <;> omega)]
+      simp only [bulk,copyMem,ite_eq_left (show dst ≤ dst+i+j ∧ dst+i+j < dst+32*n by constructor <;> omega)]
       rw [show src + (dst+i+j-dst) = src+i+j by omega])]
 
 def move : Nat → Nat → Nat → (Nat → Nat) → Nat → Nat
@@ -135,7 +135,7 @@ theorem back (hc : CtxOk g c) (hq : Back cd c.code Q) {pc : Nat} (ok : check c p
   | zero =>
     refine (block pc src delta _ s m).back hc hq steps ?_
     rw [shift, Nat.mod_eq_of_lt (show 32+src < W by omega), Nat.add_comm 32 src]
-    simp only [Nat.zero_add, Nat.mul_one, if_true, if_neg (show 1 ≠ (0:Nat) by decide)]
+    simp only [Nat.zero_add, Nat.mul_one, ite_true, ite_eq_right (show 1 ≠ (0:Nat) by decide)]
     refine hq _ _ (by rw [step, instr_decode hc jump]; rfl) ?_
     have tail : Rom.Block cd c.code [.pop,.pop,.pop] ((src+32)::delta::(src+32)::s)
         (storeWord m dst (loadWord m src)) s (storeWord m dst (loadWord m src)) := by
@@ -148,12 +148,12 @@ theorem back (hc : CtxOk g c) (hq : Back cd c.code Q) {pc : Nat} (ok : check c p
       rw [← Nat.add_assoc, ← Nat.mod_add_mod, shift, Nat.mod_eq_of_lt (show dst+32 < W by omega)]
     refine (block pc src delta _ s m).back hc hq steps ?_
     rw [shift, Nat.mod_eq_of_lt (show 32+src < W by omega), Nat.add_comm 32 src,
-      if_neg (show src + 32*(n+1+1) ≠ src + 32 by omega), if_pos rfl]
+      ite_eq_right (show src + 32*(n+1+1) ≠ src + 32 by omega), ite_eq_left rfl]
     rw [show src + 32*(n+1+1) = src+32 + 32*(n+1) by omega]
     apply hq _ _ _ (ih (src+32) (dst+32) (storeWord m dst (loadWord m src))
       (by omega) (by omega) shift' k)
-    simp only [step, instr_decode hc jump, execI, dest_sound hc dest, if_true,
-      if_neg (show 1 ≠ (0:Nat) by decide)]
+    simp only [step, instr_decode hc jump, execI, dest_sound hc dest, ite_true,
+      ite_eq_right (show 1 ≠ (0:Nat) by decide)]
 
 /-- The private scratch slots of this calling convention. -/
 def saved (m : Nat → Nat) (src dst len : Nat) :=
@@ -232,6 +232,6 @@ theorem call (hc : CtxOk g c) (hq : Back cd c.code Q) {pc ret : Nat}
     rw [copied _ _ _ _ direction, unchanged _ _ (m := m) (fun i hi _ => keep i (by omega))])
     (fun i hi ho => (outside _ _ _ _ ho).trans (keep i hi)))
   change step cd c.code ⟨pc+57,ret::s,move (n+1) src dst a⟩ = _
-  simp only [step, instr_decode hc jump, execI, dest_sound hc hr, if_true]
+  simp only [step, instr_decode hc jump, execI, dest_sound hc hr, ite_true]
 
 end Adder.Kernel.WordCopy

@@ -61,7 +61,7 @@ def zeros (code : List Nat) (d n : Nat) (m : Nat → Nat) := copyCode code (W-1)
 
 theorem zeros_out (code d n m) : Same d (d+n) m (zeros code d n m) := by
   intro i hi
-  exact if_neg (by omega)
+  exact ite_eq_right (by omega)
 
 theorem wide_block (cd : Call) (code : List Nat) (p : Precompile) (addr d o n len : Nat)
     (ks s : List Nat) (mem : Nat → Nat) (input : List Nat)
@@ -74,7 +74,7 @@ theorem wide_block (cd : Call) (code : List Nat) (p : Precompile) (addr d o n le
   let z := zeros code d len mem
   have clean : ∀ i, i < len → z (d+i) = 0 := by
     intro i h
-    simp only [z,zeros,copyCode,if_pos (by constructor <;> omega : d ≤ d+i ∧ d+i < d+len)]
+    simp only [z,zeros,copyCode,ite_eq_left (by constructor <;> omega : d ≤ d+i ∧ d+i < d+len)]
     rw [getD_of_ge code (by omega)]
   have norm : input.map (· % 256) = input := by
     rw [← hi]
@@ -105,15 +105,15 @@ theorem wide_block (cd : Call) (code : List Nat) (p : Precompile) (addr d o n le
       rw [Nat.add_assoc]
       simp only [copyBytes,Nat.add_sub_cancel_left]
       cases Nat.lt_or_ge (32*k+i) bs.length with
-      | inl lt => rw [if_pos (by constructor <;> omega)]; simp
-      | inr ge => rw [if_neg (by omega),clean _ (by omega),getD_of_ge bs ge]
+      | inl lt => rw [ite_eq_left (by constructor <;> omega)]; simp
+      | inr ge => rw [ite_eq_right (by omega),clean _ (by omega),getD_of_ge bs ge]
   refine ⟨m, ?_, ?_⟩
   · intro i hi'
     have hz : z i = mem i := zeros_out _ _ _ _ _ hi'
     unfold m
     cases out with
     | none => exact hz
-    | some bs => simp only [copyBytes,if_neg (by omega : ¬(d ≤ i ∧ i < d + min (min len bs.length) bs.length)),hz]
+    | some bs => simp only [copyBytes,ite_eq_right (by omega : ¬(d ≤ i ∧ i < d + min (min len bs.length) bs.length)),hz]
   let ok := projectCall true (precompileWord cd p input)
   rw [← List.map_congr_left value]
   have read := results_block cd code d ok s m ks hd (fun k h => by have := hk k h; omega)

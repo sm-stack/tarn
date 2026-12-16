@@ -25,7 +25,7 @@ theorem reserveBlock (code : List Nat) (m : Memory) (s : List Nat) (p n : Nat)
     .cons (t := n::p::s) (n := h) (fun _ _ => rfl) <|
     .cons (t := 5::n::p::s) (n := h) (fun _ _ => rfl) <|
     .cons (t := (32*n)::p::s) (n := h) (fun pc d => by
-      simp only [execI, if_pos (by decide : 5 < 256), show 2^5 = 32 by decide, Nat.mul_comm n 32,
+      simp only [execI, ite_eq_left (by decide : 5 < 256), show 2^5 = 32 by decide, Nat.mul_comm n 32,
         Nat.mod_eq_of_lt (show 32*n < W by omega)]) <|
     .cons (t := p::(32*n)::s) (n := h) (fun _ _ => rfl) <|
     .cons (t := 32::p::(32*n)::s) (n := h) (fun _ _ => rfl) <|
@@ -40,7 +40,7 @@ theorem reserveBlock (code : List Nat) (m : Memory) (s : List Nat) (p n : Nat)
 theorem reserveOutside (code : List Nat) (m : Memory) (p n i : Nat)
     (outside : i < p ∨ p + 32*(n+1) ≤ i) :
     reserve code m p n i = m i := by
-  simp only [reserve, copyCode, if_neg (show ¬(p+32 ≤ i ∧ i < p+32+32*n) by omega)]
+  simp only [reserve, copyCode, ite_eq_right (show ¬(p+32 ≤ i ∧ i < p+32+32*n) by omega)]
   exact storeWord_out _ _ _ (by omega)
 
 theorem reserveHolds (code : List Nat) (m : Memory) (p n : Nat)
@@ -49,7 +49,7 @@ theorem reserveHolds (code : List Nat) (m : Memory) (p n : Nat)
   let u := reserve code m p n
   have clear : ∀ k, p+32 ≤ k → k < p+32+32*n → u k = 0 := by
     intro k lo hi
-    simp only [u,reserve,copyCode,if_pos (And.intro lo hi),getD_of_ge code (i := W-1+(k-(p+32))) (by omega),Nat.zero_mod]
+    simp only [u,reserve,copyCode,ite_eq_left (And.intro lo hi),getD_of_ge code (i := W-1+(k-(p+32))) (by omega),Nat.zero_mod]
   have zs : ∀ l q, p+32 ≤ q → q + 32*l ≤ p+32+32*n →
       readWords u q l = List.replicate l 0 := by
     intro l
@@ -62,7 +62,7 @@ theorem reserveHolds (code : List Nat) (m : Memory) (p n : Nat)
   have hdr : loadWord u p = loadWord (storeWord m p n) p := by
     apply loadWord_congr
     intro i hi
-    simp only [u,reserve,copyCode,if_neg (show ¬(p+32 ≤ p+i ∧ p+i < p+32+32*n) by omega)]
+    simp only [u,reserve,copyCode,ite_eq_right (show ¬(p+32 ≤ p+i ∧ p+i < p+32+32*n) by omega)]
   simp only [Holds, List.length_replicate,readWords, and_true]
   rw [hdr,loadWord_store_same,Nat.mod_eq_of_lt (show n < W by omega),zs n _ (by omega) (by omega)]
 
@@ -184,11 +184,11 @@ theorem sharedBack (hc : CtxOk g c) (hq : Back cd c.code Q) {p entry : Nat}
     .cons (t := src::32*n::dst::(p+7)::s) (n := m) (fun _ _ => rfl) <|
     .cons (fun _ _ => rfl) .nil
   refine push.back hc hq args (hq _ _ ?_ (start.back hc hq setup ?_))
-  · simp only [step,instr_decode hc jump,execI,dest_sound hc to,if_true]
+  · simp only [step,instr_decode hc jump,execI,dest_sound hc to,ite_true]
   refine Snapshot.back hc hq copy n src dst _ m hs hd ?_
   have finish := hq ⟨p+7,dst::s,move n src dst m⟩ _ (by rw [step,instr_decode hc last]; rfl) k
   have back := hq ⟨entry+46,(p+7)::dst::s,move n src dst m⟩ _
-    (by simp only [step,instr_decode hc leave,execI,dest_sound hc ret,if_true]) finish
+    (by simp only [step,instr_decode hc leave,execI,dest_sound hc ret,ite_true]) finish
   exact hq _ _ (by rw [step,instr_decode hc swap]; rfl) back
 
 /-- Shared and inline sites supply the same premise to Moves.cons,

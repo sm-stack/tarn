@@ -169,7 +169,7 @@ theorem bits_ok (h : Values c r v) : ∀ f x n, bits c f x = some n → Covers (
         split at e
         · rename_i lt
           cases e
-          rw [h.op hx]; simp only [List.map, Op.eval, h.litEq hk, if_pos lt, ← Nat.shiftLeft_eq, W]
+          rw [h.op hx]; simp only [List.map, Op.eval, h.litEq hk, ite_eq_left lt, ← Nat.shiftLeft_eq, W]
           intro i hi
           simp only [Nat.testBit_mod_two_pow, Nat.testBit_and, Nat.testBit_shiftLeft, mask,
             bit_mask, Bool.and_eq_true, decide_eq_true_eq] at hi ⊢
@@ -185,7 +185,7 @@ theorem bits_ok (h : Values c r v) : ∀ f x n, bits c f x = some n → Covers (
         split at e
         · rename_i lt
           cases e
-          rw [h.op hx]; simp only [List.map, Op.eval, h.litEq hk, if_pos lt, ← Nat.shiftRight_eq_div_pow]
+          rw [h.op hx]; simp only [List.map, Op.eval, h.litEq hk, ite_eq_left lt, ← Nat.shiftRight_eq_div_pow]
           intro i hi
           rw [Nat.testBit_shiftRight] at hi ⊢
           exact bits_ok h f a m hm _ hi
@@ -273,7 +273,7 @@ theorem shifted_ok (h : Values c r v) {x d w} (e : shifted c x d w = true) : v w
   split at e
   · rename_i s a hw
     simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at e
-    simp only [h.op hw, List.map, Op.eval, h.litEq e.1.1, e.2, if_pos e.1.2, Nat.shiftRight_eq_div_pow]
+    simp only [h.op hw, List.map, Op.eval, h.litEq e.1.1, e.2, ite_eq_left e.1.2, Nat.shiftRight_eq_div_pow]
   · cases e
 
 def leaf (c : Ctx) (x d m w : Nat) : Bool :=
@@ -333,14 +333,14 @@ theorem slice_ok (h : Values c r v) (w : Nat) : ∀ f x d m, slice c w f x d m =
       split at e
       · rename_i k hk
         simp only [Bool.and_eq_true, decide_eq_true_eq] at e
-        simp only [h.op hx, List.map, Op.eval, h.litEq hk, if_pos e.1.2, ← Nat.shiftLeft_eq, clip_left _ _ _ _ e.1.1]
+        simp only [h.op hx, List.map, Op.eval, h.litEq hk, ite_eq_left e.1.2, ← Nat.shiftLeft_eq, clip_left _ _ _ _ e.1.1]
         exact slice_ok h w f _ _ _ e.2
       · cases e
     · rename_i s a hx
       split at e
       · rename_i k hk
         simp only [Bool.and_eq_true, decide_eq_true_eq] at e
-        simp only [h.op hx, List.map, Op.eval, h.litEq hk, if_pos e.1, ← Nat.shiftRight_eq_div_pow, clip_right]
+        simp only [h.op hx, List.map, Op.eval, h.litEq hk, ite_eq_left e.1, ← Nat.shiftRight_eq_div_pow, clip_right]
         exact slice_ok h w f _ _ _ e.2
       · cases e
     · rename_i a b hx
@@ -471,7 +471,7 @@ theorem upper_ok (h : Values c r v) : ∀ f i n, upper c f i = some n → v i �
       · obtain ⟨x,hx,he⟩ := Option.bind_eq_some_iff.mp he
         cases he
         rw [h.op hi]
-        simp only [List.map, Op.eval, h.litEq hk, if_pos (by assumption : k < 256)]
+        simp only [List.map, Op.eval, h.litEq hk, ite_eq_left (by assumption : k < 256)]
         exact Nat.div_le_div_right (upper_ok h f a x hx)
       · cases he
     · rename_i a m hi
@@ -580,9 +580,9 @@ theorem delayed_ok (h : Values c r v) {w o x y m} (ho : o = .addmod ∨ o = .mul
     by_cases hm : v n = 0
     · rcases ho with rfl | rfl <;> simp [Op.eval, hm]
     rcases ho with rfl | rfl
-    · simp only [List.map, Op.eval, if_neg hm]
+    · simp only [List.map, Op.eval, ite_eq_right hm]
       rw [Nat.add_mod, congruent_ok h hm ha, congruent_ok h hm hb, ← Nat.add_mod]
-    · simp only [List.map, Op.eval, if_neg hm]
+    · simp only [List.map, Op.eval, ite_eq_right hm]
       rw [Nat.mul_mod, congruent_ok h hm ha, congruent_ok h hm hb, ← Nat.mul_mod]
   · cases e
 
@@ -605,9 +605,9 @@ theorem modular_ok (h : Values c r v) {w o x y m} (ho : o = .addmod ∨ o = .mul
   by_cases hm : v m = 0
   · rcases ho with rfl | rfl <;> simp [Op.eval, hm]
   rcases ho with rfl | rfl
-  · simp only [Op.eval, if_neg hm]
+  · simp only [Op.eval, ite_eq_right hm]
     rw [Nat.add_mod, raw_ok h m x hm, raw_ok h m y hm, ← Nat.add_mod]
-  · simp only [Op.eval, if_neg hm]
+  · simp only [Op.eval, ite_eq_right hm]
     rw [Nat.mul_mod, raw_ok h m x hm, raw_ok h m y hm, ← Nat.mul_mod]
 
 private def bounded (c : Ctx) (x : Nat) : Bool :=
@@ -814,7 +814,7 @@ private theorem complement_ok (h : Values c r v) {w a b} (e : complement c r w a
   obtain ⟨⟨⟨⟨⟨⟨⟨hk,hs⟩,hm⟩,rfl⟩,rfl⟩,rfl⟩,hy⟩,hx⟩ := e
   have lt : j < 256 := by omega
   simp only [h.op hw, h.op hb, h.op hu, h.op hz, h.eqOp hy, h.litEq hj, h.litEq ha,
-    List.map, Op.eval, if_pos lt, ← Nat.shiftRight_eq_div_pow]
+    List.map, Op.eval, ite_eq_left lt, ← Nat.shiftRight_eq_div_pow]
   have bound : m < W := by
     have he := Nat.pow_le_pow_right (by decide : 0 < 2) hk
     unfold mask at hm; unfold W; omega
@@ -887,7 +887,7 @@ theorem basic_ok (h : Values c r v) {w o xs} (e : basic c r w o xs = true) :
       simp only [Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at e
       rcases e with ⟨rfl,rfl⟩ | ⟨⟨lt,hf⟩,hs⟩
       · simp [h.litEq hd, Op.eval]
-      · simp only [List.map, Op.eval, h.litEq hd, if_pos lt, slice_ok h w _ _ _ _ hs, fits_ok h hf,
+      · simp only [List.map, Op.eval, h.litEq hd, ite_eq_left lt, slice_ok h w _ _ _ _ hs, fits_ok h hf,
           Nat.shiftRight_eq_div_pow]
     · cases e
   · rename_i a b
@@ -986,7 +986,7 @@ theorem strength_ok (h : Values c r v) {w o xs} (e : strength c w o xs = true) :
   · rename_i x p s y hw
     simp only [Bool.and_eq_true, beq_iff_eq] at e
     obtain ⟨lt,eq⟩ := power_ok h e.2
-    simp only [h.op hw,← e.1,eq,List.map,Op.eval,if_pos lt,if_neg (Nat.ne_of_gt (Nat.two_pow_pos (v s)))]
+    simp only [h.op hw,← e.1,eq,List.map,Op.eval,ite_eq_left lt,ite_eq_right (Nat.ne_of_gt (Nat.two_pow_pos (v s)))]
   · rename_i x p s y hw
     simp only [Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq] at e
     rcases e with ⟨rfl,hp⟩ | ⟨rfl,hp⟩ <;> obtain ⟨lt,eq⟩ := power_ok h hp <;>

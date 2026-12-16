@@ -235,22 +235,22 @@ def puts (t : Trie Nat) : Nat → List Nat → Trie Nat
 
 theorem get_puts : ∀ (vs : List Nat) (t : Trie Nat) (d j : Nat),
     (puts t d vs).get j = if d ≤ j ∧ j < d + vs.length then some (nth vs (j - d)) else t.get j
-  | [], t, d, j => by rw [if_neg fun h => by simp only [List.length_nil] at h; omega]; rfl
+  | [], t, d, j => by rw [ite_eq_right fun h => by simp only [List.length_nil] at h; omega]; rfl
   | v :: vs, t, d, j => by
       rw [puts, get_puts vs _ (d + 1) j, List.length_cons]
       by_cases hj : j = d
       · subst hj
-        rw [if_neg fun h => by omega, Trie.get_put_same v _ _ _ (Nat.lt_succ_self _),
-          if_pos ⟨Nat.le_refl _, by omega⟩, Nat.sub_self]
+        rw [ite_eq_right fun h => by omega, Trie.get_put_same v _ _ _ (Nat.lt_succ_self _),
+          ite_eq_left ⟨Nat.le_refl _, by omega⟩, Nat.sub_self]
         rfl
       · rw [Trie.get_put_other v _ _ _ _ hj]
         -- `omega` is kept away from a conjunction denied: that takes choice.
         by_cases h1 : d + 1 ≤ j
         · by_cases h2 : j < d + 1 + vs.length
-          · rw [if_pos ⟨h1, h2⟩, if_pos ⟨by omega, by omega⟩, show j - d = j - (d + 1) + 1 by omega]
+          · rw [ite_eq_left ⟨h1, h2⟩, ite_eq_left ⟨by omega, by omega⟩, show j - d = j - (d + 1) + 1 by omega]
             rfl
-          · rw [if_neg fun h => h2 h.2, if_neg fun h => by omega]
-        · rw [if_neg fun h => h1 h.1, if_neg fun h => by omega]
+          · rw [ite_eq_right fun h => h2 h.2, ite_eq_right fun h => by omega]
+        · rw [ite_eq_right fun h => h1 h.1, ite_eq_right fun h => by omega]
 
 /-! ### Expressions and bodies -/
 
@@ -1022,10 +1022,10 @@ theorem Tied.puts {R : Nat → Nat → Nat → Prop} {cv ci : Trie Nat} (h : Tie
   intro k
   rw [get_puts, get_puts, hl]
   by_cases hk : d ≤ k ∧ k < d + vs.length
-  · rw [if_pos hk, if_pos hk]
+  · rw [ite_eq_left hk, ite_eq_left hk]
     have := hr (k - d) (by omega)
     rwa [show d + (k - d) = k by omega] at this
-  · rw [if_neg hk, if_neg hk]
+  · rw [ite_eq_right hk, ite_eq_right hk]
     exact h k
 
 /-- A variable's node: there, and its value's residue; its value where the
@@ -1417,8 +1417,8 @@ theorem loopMay_nil (κ : List Nat) (step : Trie Nat → Nat → List Nat) :
   | n + 1, σ => by
       simp only [loopMay, firstZero_nil]
       by_cases h0 : nth (step (puts .nil 0 (σ ++ κ)) (n + 1)) 0 = 0
-      · rw [if_pos h0]; exact loopMay_nil κ step n _
-      · rw [if_neg h0]; exact ⟨_, rfl⟩
+      · rw [ite_eq_left h0]; exact loopMay_nil κ step n _
+      · rw [ite_eq_right h0]; exact ⟨_, rfl⟩
 
 /-- MAYS. Where one turn of a body fails, goes on or stops as a step on
     the state says, what it carries kept, the body's turns end as the
@@ -1453,12 +1453,12 @@ theorem mays_ok {cd : Call} {Lb : Kernel.Loops} {B : Kernel.Body} {k : Nat} {κ'
       | none =>
         rw [hz] at ht
         by_cases h0 : nth o 0 = 0
-        · rw [if_pos h0] at ht
-          simp only [if_pos h0]
+        · rw [ite_eq_left h0] at ht
+          simp only [ite_eq_left h0]
           rw [Kernel.turns_go μ cd Lb B n _ _ ht]
           exact ih
-        · rw [if_neg h0] at ht
-          simp only [if_neg h0]
+        · rw [ite_eq_right h0] at ht
+          simp only [ite_eq_right h0]
           exact ⟨Kernel.turns_stop μ cd Lb B n _ _ ht, fun _ h => by cases h; exact hk⟩
 
 /-- A residue: a field node's value. -/
@@ -1554,11 +1554,11 @@ theorem params_tied [Modulus μ] {cd : Call} {Lb : Kernel.Loops} (ws : List Bool
     rw [nth_append_left _ _ _ h]
     cases hk : ws.getD j false
     · rw [hk] at hd
-      simp only [cond_false] at hd
+      simp only [Bool.cond_false] at hd
       rw [Nat.mod_eq_of_lt (hσ j h hk)] at hd
       exact ⟨hl, by rw [hd], fun _ => hd⟩
     · rw [hk] at hd
-      simp only [cond_true] at hd
+      simp only [Bool.cond_true] at hd
       exact ⟨hl, by rw [hd], fun _ => hd⟩
   · obtain ⟨i, rfl⟩ : ∃ i, j = σ.length + i := ⟨j - σ.length, by omega⟩
     have a : ¬ σ.length + i < σ.length := by omega
@@ -1569,7 +1569,7 @@ theorem params_tied [Modulus μ] {cd : Call} {Lb : Kernel.Loops} (ws : List Bool
       have b : σ.length + i < σ.length + ω.length := by omega
       have hw : isWord ws σ.length ω.length (σ.length + i) = true := by simp [isWord, a, b]
       rw [hw] at hd
-      simp only [cond_true] at hd
+      simp only [Bool.cond_true] at hd
       rw [nth_append_left _ _ _ h2] at hd
       rw [nth_append_left _ _ _ h2]
       exact ⟨hl, by rw [hd], fun _ => hd⟩
@@ -1578,7 +1578,7 @@ theorem params_tied [Modulus μ] {cd : Call} {Lb : Kernel.Loops} (ws : List Bool
       have b : ¬ σ.length + (ω.length + i') < σ.length + ω.length := by omega
       have hw : isWord ws σ.length ω.length (σ.length + (ω.length + i')) = false := by simp [isWord, a, b]
       rw [hw] at hd
-      simp only [cond_false] at hd
+      simp only [Bool.cond_false] at hd
       rw [nth_append_right, nth_mod] at hd
       rw [nth_append_right]
       have h1 : σ.length + ω.length ≤ σ.length + (ω.length + i') := by omega
@@ -1965,7 +1965,7 @@ theorem Prog.comp_ok [Modulus μ] (cd : Call) :
         have hb := inOrder_at G 0 _ _ hs (hnode i (by omega))
         have hiw : isWord ws init.length cw.length i = false := by
           unfold isWord; rw [decide_eq_true hi]; exact hw
-        simp only [Nat.zero_add, result, hiw, cond_false, readsB, Bool.and_eq_true] at hb
+        simp only [Nat.zero_add, result, hiw, Bool.cond_false, readsB, Bool.and_eq_true] at hb
         rw [nth?_nth _ _ _ (by rw [hri]; exact hi)] at hb
         have := res_lt (μ := μ) (cd := cd) (L := L) (env := env) hs hb.2
         rw [← hσ, nth_map_at _ _ _ (by rw [hri]; exact hi)]
@@ -2034,7 +2034,7 @@ theorem Prog.comp_ok [Modulus μ] (cd : Call) :
             · have b : ¬ init.length + j < init.length + cw.length := by omega
               have hw : isWord ws init.length cw.length (init.length + j) = false := by simp [isWord, a, b]
               rw [hw] at hd
-              simp only [cond_false] at hd
+              simp only [Bool.cond_false] at hd
               obtain ⟨j', rfl⟩ : ∃ j', j = ω.length + j' := ⟨j - ω.length, by omega⟩
               rw [nth_append_right, nth_mod, Nat.mod_mod, ← nth_mod] at hd
               rw [nth_append_right]
@@ -2056,8 +2056,8 @@ theorem Prog.comp_ok [Modulus μ] (cd : Call) :
         cases hw : ws.getD j false
         · have hiw : isWord ws init.length cw.length j = false := by
             unfold isWord; rw [decide_eq_true hj]; exact hw
-          simp only [result, hiw, cond_false] at hat
-          simp only [Nat.zero_add, result, hiw, cond_false, readsB, Bool.and_eq_true, decide_eq_true_eq] at hb
+          simp only [result, hiw, Bool.cond_false] at hat
+          simp only [Nat.zero_add, result, hiw, Bool.cond_false, readsB, Bool.and_eq_true, decide_eq_true_eq] at hb
           rw [Kernel.den_loop μ cd L env G hat hb.1.1 (belowB_sound _ hb.1.2), vn, List.map_append, List.map_append, hσ, hω, hκ,
             hLb]
           simp only [List.length_append, List.length_range', hlen, ← Nat.add_assoc]
@@ -2065,8 +2065,8 @@ theorem Prog.comp_ok [Modulus μ] (cd : Call) :
           exact Nat.mod_eq_of_lt (hend j (by rw [untup_length]; exact hj) hw)
         · have hiw : isWord ws init.length cw.length j = true := by
             unfold isWord; rw [decide_eq_true hj]; exact hw
-          simp only [result, hiw, cond_true] at hat
-          simp only [Nat.zero_add, result, hiw, cond_true, readsB, Bool.and_eq_true, decide_eq_true_eq] at hb
+          simp only [result, hiw, Bool.cond_true] at hat
+          simp only [Nat.zero_add, result, hiw, Bool.cond_true, readsB, Bool.and_eq_true, decide_eq_true_eq] at hb
           rw [Kernel.den_wloop μ cd L env G hat hb.1 (belowB_sound _ hb.2), vn, List.map_append, List.map_append, hσ, hω, hκ,
             hLb]
           simp only [List.length_append, List.length_range', hlen, ← Nat.add_assoc]
@@ -2185,7 +2185,7 @@ theorem Prog.comp_ok [Modulus μ] (cd : Call) :
         have hiw : isWord (List.replicate init.length true) init.length cw.length j = true := by
           unfold isWord; rw [decide_eq_true hj]; exact replicate_getD _ _ hj
         rw [this]
-        simp only [result, hiw, cond_true]
+        simp only [result, hiw, Bool.cond_true]
       -- One turn of the body's nodes is the body, once.
       obtain ⟨fb, hfb⟩ : ∃ fb, fb = Prog.comp μ body (puts .nil 0 (List.range' 0 (init.length + cw.length + cr.length)))
           (init.length + cw.length + cr.length) (init.length + cw.length + cr.length)
@@ -2258,7 +2258,7 @@ theorem Prog.comp_ok [Modulus μ] (cd : Call) :
               have hw : isWord (List.replicate init.length true) init.length cw.length (init.length + j) = false := by
                 simp [isWord, a, b]
               rw [hw] at hd
-              simp only [cond_false] at hd
+              simp only [Bool.cond_false] at hd
               obtain ⟨j', rfl⟩ : ∃ j', j = ω.length + j' := ⟨j - ω.length, by omega⟩
               rw [nth_append_right, nth_mod, Nat.mod_mod, ← nth_mod] at hd
               rw [nth_append_right]

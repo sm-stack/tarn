@@ -148,8 +148,8 @@ theorem copy_to [Modulus μ] {Q : Machine → Prop} (hc : CtxOk g c) (hq : Back 
       aden μ cd L env g size = aden μ cd L env g arr ∧
       (if den μ cd L env g p = 0 then env.base j else env.base i) = env.base idx := by
     split
-    · exact ⟨j,l',v,hv,res.trans (if_pos (by assumption)),rfl⟩
-    · exact ⟨i,l,u,hu,res.trans (if_neg (by assumption)),rfl⟩
+    · exact ⟨j,l',v,hv,res.trans (ite_eq_left (by assumption)),rfl⟩
+    · exact ⟨i,l,u,hu,res.trans (ite_eq_right (by assumption)),rfl⟩
   obtain ⟨result,base⟩ := addr
   rw [base] at blk
   obtain ⟨len,read⟩ := hr.holds _ _ _ eq _ rfl

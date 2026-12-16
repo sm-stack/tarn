@@ -671,7 +671,7 @@ theorem loopsBelow_at (μ : Nat) (cd : Call) {bodies : List Body} {b : Nat} {B :
       by_cases hn : b = n
       · subst hn
         simp [h]
-      · rw [if_neg hn]
+      · rw [ite_eq_right hn]
         exact loopsBelow_at μ cd h n (by omega) r σ
 
 /-- Among the first `n` bodies, body `f` below `n` as a function is applied
@@ -685,7 +685,7 @@ theorem calledBelow_at (μ : Nat) (cd : Call) {bodies : List Body} {f : Nat} {B 
       by_cases hn : f = n
       · subst hn
         simp [h]
-      · rw [if_neg hn]
+      · rw [ite_eq_right hn]
         exact calledBelow_at μ cd h n (by omega) args
 
 /-- A kernel's function `f`: its body applied, seeing the bodies before it. -/

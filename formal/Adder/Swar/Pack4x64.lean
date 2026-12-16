@@ -48,7 +48,7 @@ def set4 (x : Pack4x64) (i v : Nat) : Pack4x64 :=
   wxor x (wshl (wmul 64 i) (wxor (get4 x i) v))
 
 theorem get4_ok (x : Nat) (hi : i < 4) : get4 x i = unpack4 x i := by
-  rw [get4, wmul, Nat.mod_eq_of_lt (by omega), wshr, if_pos (by omega)]
+  rw [get4, wmul, Nat.mod_eq_of_lt (by omega), wshr, ite_eq_left (by omega)]
   exact and_low _ _
 
 theorem set4_ok {j v : Nat} (hi : i < 4) (hj : j < 4) (hv : v < 2^64) :
@@ -62,9 +62,9 @@ theorem set4_ok {j v : Nat} (hi : i < 4) (hj : j < 4) (hv : v < 2^64) :
     rw [Nat.testBit_xor, Proof.leftBit (by omega) (by omega), Nat.testBit_xor]
     by_cases e : j = i
     · subst j
-      rw [if_pos rfl, Nat.add_sub_cancel, Proof.laneBit ht, decide_eq_true (by omega)]
+      rw [ite_eq_left rfl, Nat.add_sub_cancel, Proof.laneBit ht, decide_eq_true (by omega)]
       cases x.testBit (t+64*i) <;> cases v.testBit t <;> rfl
-    · rw [if_neg e, Proof.laneBit ht]
+    · rw [ite_eq_right e, Proof.laneBit ht]
       by_cases h : 64*i ≤ t+64*j
       · have hl : 64 ≤ t+64*j-64*i := by omega
         have low : lane 64 x i < 2^(t+64*j-64*i) :=

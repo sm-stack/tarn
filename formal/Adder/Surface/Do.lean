@@ -615,7 +615,7 @@ theorem Ext.put (d : Nat) (ctx : Trie Nat) {d' : Nat} (v : Nat) (hd : d ≤ d') 
 
 theorem Ext.puts (d : Nat) (ctx : Trie Nat) {d' : Nat} (vs : List Nat) (hd : d ≤ d') :
     Ext d ctx (puts ctx d' vs) := fun _ hn => by
-  rw [get_puts, if_neg fun h => Nat.lt_irrefl _ (Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le hn hd) h.1)]
+  rw [get_puts, ite_eq_right fun h => Nat.lt_irrefl _ (Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le hn hd) h.1)]
 
 theorem Ext.val {d : Nat} {ctx ctx' : Trie Nat} (h : Ext d ctx ctx') {n : Nat} (hn : n < d) :
     val ctx' n = val ctx n := by
@@ -931,8 +931,8 @@ theorem binds_zipIte (μ : Nat) (cd : Call) (r t : Nat) : ∀ (xs ys : List E) (
         simp only [E.den, choose]; rfl
       rw [hv]
       by_cases h0 : val ctx t = 0
-      · rw [if_pos h0, if_pos h0, if_pos h0]; rfl
-      · rw [if_neg h0, if_neg h0, if_neg h0]; rfl
+      · rw [ite_eq_left h0, ite_eq_left h0, ite_eq_left h0]; rfl
+      · rw [ite_eq_right h0, ite_eq_right h0, ite_eq_right h0]; rfl
 
 theorem isZero_den (μ : Nat) (cd : Call) (ctx : Trie Nat) (r : Nat) : ∀ (b : E), b.isZero = true → b.den μ cd ctx r = 0
   | .num c, h => by simp only [E.den]; exact Nat.eq_of_beq_eq_true h
@@ -958,11 +958,11 @@ theorem word_den (μ : Nat) (cd : Call) (ctx : Trie Nat) (r : Nat) : ∀ (c : Cn
   | .eq a b => by
       cases hz : b.isZero with
       | true =>
-        simp only [Cnd.word, Cnd.nword, Cnd.holds, hz, cond_true, E.den, un, wiszero, isZero_den μ cd ctx r b hz]
+        simp only [Cnd.word, Cnd.nword, Cnd.holds, hz, Bool.cond_true, E.den, un, wiszero, isZero_den μ cd ctx r b hz]
         constructor <;> try split <;> simp [*]
         all_goals trivial
       | false =>
-        simp only [Cnd.word, Cnd.nword, Cnd.holds, hz, cond_false, E.den, bin, un, weq, wiszero]
+        simp only [Cnd.word, Cnd.nword, Cnd.holds, hz, Bool.cond_false, E.den, bin, un, weq, wiszero]
         constructor <;> split <;> simp [*]
   | .not c => by
       have ih := word_den μ cd ctx r c
@@ -1038,7 +1038,7 @@ theorem lower_inv (μ : Nat) (cd : Call) (r : Nat) {B : Trie Nat} {d : Nat} {ctx
   | .var k, some new, hs => by
       simp only [lower]
       by_cases hk : k < d
-      · simp only [hk, decide_true, cond_true]
+      · simp only [hk, decide_true, Bool.cond_true]
         intro n h hn
         by_cases hnk : n = k
         · subst hnk
@@ -1052,7 +1052,7 @@ theorem lower_inv (μ : Nat) (cd : Call) (r : Nat) {B : Trie Nat} {d : Nat} {ctx
           | some o => exact Nat.le_min.mpr ⟨(hi n o hb).2, hle⟩
         · rw [Trie.get_put_other _ _ _ _ _ hnk] at hn
           exact hi n h hn
-      · simp only [hk, decide_false, cond_false]
+      · simp only [hk, decide_false, Bool.cond_false]
         exact hi
   | .var _, none, _ => hi
   | .arg _, _, _ => hi
@@ -1109,7 +1109,7 @@ theorem learnF_ok (μ : Nat) (cd : Call) (r : Nat) {fs : List (E × E)} {d : Nat
     | true =>
       simp only [Bool.and_eq_true] at ha
       intro s' g' hm
-      simp only [cond_true, List.mem_cons, Prod.mk.injEq] at hm
+      simp only [Bool.cond_true, List.mem_cons, Prod.mk.injEq] at hm
       cases hm with
       | inl h => obtain ⟨h1, h2⟩ := h; subst h1 h2; exact ⟨ha.1, ha.2, hs.2⟩
       | inr h => exact hf s' g' h
@@ -1193,10 +1193,10 @@ theorem natE_den (μ : Nat) (cd : Call) (r : Nat) {B : Trie Nat} {fs : List (E �
       | false =>
         simp only [natE, E.den, bin, NOp.den, choose, wlt]
         by_cases hlt : a.den μ cd ctx r < b.den μ cd ctx r
-        · simp only [hlt, if_true]
-          rw [if_neg (by decide)]
+        · simp only [hlt, ite_true]
+          rw [ite_eq_right (by decide)]
           exact (Nat.sub_eq_zero_of_le (Nat.le_of_lt hlt)).symm
-        · simp only [hlt, if_false, if_true]
+        · simp only [hlt, ite_false, ite_true]
           exact wsub_exact haW (Nat.le_of_not_lt hlt)
 
 theorem guard_den (μ : Nat) (cd : Call) (ctx : Trie Nat) (r d : Nat) (yes : Bool) (q : E) :
@@ -1208,10 +1208,10 @@ theorem guard_den (μ : Nat) (cd : Call) (ctx : Trie Nat) (r d : Nat) (yes : Boo
   cases yes with
   | true =>
     show (E.ite (.var d) q (.num 1)).den μ cd ctx r = _
-    rw [hv]; simp only [E.den, cond_true]
+    rw [hv]; simp only [E.den, Bool.cond_true]
   | false =>
     show (E.ite (.var d) (.num 1) q).den μ cd ctx r = _
-    rw [hv]; simp only [E.den, cond_false]
+    rw [hv]; simp only [E.den, Bool.cond_false]
 
 theorem flat_ext (μ : Nat) (cd : Call) (F : Fns) (r : Nat) (p : Dp) : ∀ (ctx : Trie Nat) (d : Nat),
     Ext d ctx (p.flat μ cd F ctx d r) := by
@@ -1268,11 +1268,11 @@ theorem flat_good (μ : Nat) (cd : Call) (F : Fns) (r : Nat) (p : Dp) :
       (hf.ext (Ext.put d ctx _ (Nat.le_refl _)) (Nat.le_succ _))
   | req c data b ih =>
     intro B fs d ctx hfit hi hf
-    simp only [Dp.fits, cond_false] at hfit
+    simp only [Dp.fits, Bool.cond_false] at hfit
     exact ih B fs d ctx hfit hi hf
   | need c data b ih =>
     intro B fs d ctx hfit hi hf
-    simp only [Dp.fits, cond_false] at hfit
+    simp only [Dp.fits, Bool.cond_false] at hfit
     exact ih B fs d ctx hfit hi hf
   | join c a b m rest iha ihb ihr =>
     intro B fs d ctx hfit hi hf
@@ -1399,8 +1399,8 @@ theorem sideOn_true (μ : Nat) (cd : Call) (ctx : Trie Nat) (r : Nat) (u : Optio
       simp only [E.den, choose]; rfl
     rw [hv]
     by_cases h : val ctx d = 0
-    · rw [if_pos h]; exact ⟨fun _ => Or.inr h, fun _ => rfl⟩
-    · rw [if_neg h]; exact ⟨Or.inl, fun h' => h'.elim id (fun h' => absurd h' h)⟩
+    · rw [ite_eq_left h]; exact ⟨fun _ => Or.inr h, fun _ => rfl⟩
+    · rw [ite_eq_right h]; exact ⟨Or.inl, fun h' => h'.elim id (fun h' => absurd h' h)⟩
 
 theorem sideOn_false (μ : Nat) (cd : Call) (ctx : Trie Nat) (r : Nat) (u : Option E) (d : Nat) :
     onOf μ cd (sideOn u (.var d) false) ctx r = 0 ↔ onOf μ cd u ctx r = 0 ∨ val ctx d ≠ 0 := by
@@ -1417,8 +1417,8 @@ theorem sideOn_false (μ : Nat) (cd : Call) (ctx : Trie Nat) (r : Nat) (u : Opti
       simp only [E.den, choose]; rfl
     rw [hv]
     by_cases h : val ctx d = 0
-    · rw [if_pos h]; exact ⟨Or.inl, fun h' => h'.elim id (fun h' => absurd h h')⟩
-    · rw [if_neg h]; exact ⟨fun _ => Or.inr h, fun _ => rfl⟩
+    · rw [ite_eq_left h]; exact ⟨Or.inl, fun h' => h'.elim id (fun h' => absurd h h')⟩
+    · rw [ite_eq_right h]; exact ⟨fun _ => Or.inr h, fun _ => rfl⟩
 
 /-- A loop that may fail does what follows it where it does not revert,
     and reverts with what it raises. -/
@@ -1472,19 +1472,19 @@ theorem items_off (μ : Nat) (cd : Call) (F : Fns) (r : Nat) (p : Dp) :
       show d + (1 + rest.width) = d + 1 + rest.width by omega]
   | req c data b ih =>
     intro B fs d ctx g u tail hfit hi hf hoff
-    simp only [Dp.fits, cond_false] at hfit
+    simp only [Dp.fits, Bool.cond_false] at hfit
     simp only [Dp.items, Prog.out, Dp.flat, Dp.width]
     rw [(hoff ctx _ (Ext.refl d ctx)).1]
     show (if (1 : Nat) = 0 then _ else _) = _
-    rw [if_neg (by decide)]
+    rw [ite_eq_right (by decide)]
     exact ih B fs d ctx g u tail hfit hi hf hoff
   | need c data b ih =>
     intro B fs d ctx g u tail hfit hi hf hoff
-    simp only [Dp.fits, cond_false] at hfit
+    simp only [Dp.fits, Bool.cond_false] at hfit
     simp only [Dp.items, Prog.out, Dp.flat, Dp.width]
     rw [(hoff ctx _ (Ext.refl d ctx)).1]
     show (if (1 : Nat) = 0 then _ else _) = _
-    rw [if_neg (by decide)]
+    rw [ite_eq_right (by decide)]
     exact ih B fs d ctx g u tail hfit hi hf hoff
   | join c a b m rest iha ihb ihr =>
     intro B fs d ctx g u tail hfit hi hf hoff
@@ -1647,15 +1647,15 @@ theorem plain_run (μ : Nat) (cd : Call) (F : Fns) (r : Nat) (p : Dp) :
     simp only [Dp.run, Dp.outs, Dp.flat]
     by_cases hc : c.holds μ cd ctx r
     · have hw : c.word.den μ cd ctx r ≠ 0 := fun h => (word_den μ cd ctx r c).1.mp h hc
-      rw [if_neg hw] at hz
-      rw [if_pos hc, iha _ fs (d + 1) (jc0 μ cd c ctx d r) α _ hp.1.1 fa]
+      rw [ite_eq_right hw] at hz
+      rw [ite_eq_left hc, iha _ fs (d + 1) (jc0 μ cd c ctx d r) α _ hp.1.1 fa]
       show rest.run μ cd F (puts (jeb μ cd F c a b ctx d r) (d + 1 + a.width + b.width)
         (denOuts μ cd a.outs (jea μ cd F c a ctx d r) r)) (d + 1 + a.width + b.width + m) r α K = _
       rw [← hz]
       exact hrest
     · have hw : c.word.den μ cd ctx r = 0 := (word_den μ cd ctx r c).1.mpr hc
-      rw [if_pos hw] at hz
-      rw [if_neg hc, ihb _ fs (d + 1 + a.width) (jea μ cd F c a ctx d r) α _ hp.1.2 fb]
+      rw [ite_eq_left hw] at hz
+      rw [ite_eq_right hc, ihb _ fs (d + 1 + a.width) (jea μ cd F c a ctx d r) α _ hp.1.2 fb]
       show rest.run μ cd F (puts (jeb μ cd F c a b ctx d r) (d + 1 + a.width + b.width)
         (denOuts μ cd b.outs (jeb μ cd F c a b ctx d r) r)) (d + 1 + a.width + b.width + m) r α K = _
       rw [← hz]
@@ -1679,7 +1679,7 @@ def Dp.turn (μ : Nat) (cd : Call) (F : Fns) (body : Dp) (k D : Nat) (κ : List 
 
 theorem val_puts_nil (vs : List Nat) (i : Nat) (h : i < vs.length) : val (puts .nil 0 vs) i = nth vs i := by
   unfold val
-  rw [get_puts, if_pos ⟨Nat.zero_le _, by omega⟩, Nat.sub_zero]
+  rw [get_puts, ite_eq_left ⟨Nat.zero_le _, by omega⟩, Nat.sub_zero]
 
 theorem findAtom_den (μ : Nat) (cd : Call) (ctx : Trie Nat) (r : Nat) (c : E) (tl : List Nat) :
     ∀ (cw : List E) (j0 j : Nat), findAtom c cw j0 = some j →
@@ -1688,14 +1688,14 @@ theorem findAtom_den (μ : Nat) (cd : Call) (ctx : Trie Nat) (r : Nat) (c : E) (
   | e :: es, j0, j, h => by
       cases hs : e.same c with
       | true =>
-        simp only [findAtom, hs, cond_true] at h
+        simp only [findAtom, hs, Bool.cond_true] at h
         have := Option.some.inj h; subst this
         refine ⟨Nat.le_refl _, by simp only [Nat.sub_self, List.length_cons]; omega, ?_⟩
         rw [Nat.sub_self]
         show e.den μ cd ctx r = _
         exact same_den μ cd ctx r e c hs
       | false =>
-        simp only [findAtom, hs, cond_false] at h
+        simp only [findAtom, hs, Bool.cond_false] at h
         have ⟨h1, h2, h3⟩ := findAtom_den μ cd ctx r c tl es (j0 + 1) j h
         refine ⟨by omega, by simp only [List.length_cons]; omega, ?_⟩
         rw [show j - j0 = (j - (j0 + 1)) + 1 by omega]
@@ -1886,20 +1886,20 @@ theorem scoped_run (μ : Nat) (cd : Call) (F : Fns) (r : Nat) (p : Dp) :
     exact ih _ fs _ _ α K hs hfit.2
   | req c data b ih =>
     intro B fs d ctx α K hs hfit
-    simp only [Dp.fits, cond_false] at hfit
+    simp only [Dp.fits, Bool.cond_false] at hfit
     simp only [Dp.scoped, Bool.and_eq_true] at hs
     simp only [Dp.run, Dp.outs, Dp.flat, Dp.err]
     by_cases hc : c.holds μ cd ctx r
-    · simp only [if_pos hc]
-    · simp only [if_neg hc]; exact ih B fs d ctx α K hs.2 hfit
+    · simp only [ite_eq_left hc]
+    · simp only [ite_eq_right hc]; exact ih B fs d ctx α K hs.2 hfit
   | need c data b ih =>
     intro B fs d ctx α K hs hfit
-    simp only [Dp.fits, cond_false] at hfit
+    simp only [Dp.fits, Bool.cond_false] at hfit
     simp only [Dp.scoped, Bool.and_eq_true] at hs
     simp only [Dp.run, Dp.outs, Dp.flat, Dp.err]
     by_cases hc : c.holds μ cd ctx r
-    · simp only [if_pos hc]; exact ih B fs d ctx α K hs.2 hfit
-    · simp only [if_neg hc]
+    · simp only [ite_eq_left hc]; exact ih B fs d ctx α K hs.2 hfit
+    · simp only [ite_eq_right hc]
   | join c a b m rest iha ihb ihr =>
     intro B fs d ctx α K hs hfit
     simp only [Dp.scoped, Bool.and_eq_true] at hs
@@ -1912,8 +1912,8 @@ theorem scoped_run (μ : Nat) (cd : Call) (F : Fns) (r : Nat) (p : Dp) :
     simp only [Dp.run, Dp.outs, Dp.flat, Dp.err]
     by_cases hc : c.holds μ cd ctx r
     · have hw : c.word.den μ cd ctx r ≠ 0 := fun h => (word_den μ cd ctx r c).1.mp h hc
-      rw [if_neg hw] at hz
-      simp only [if_pos hc]
+      rw [ite_eq_right hw] at hz
+      simp only [ite_eq_left hc]
       rw [iha _ fs (d + 1) (jc0 μ cd c ctx d r) α _ hs.1.1 fa]
       cases a.err μ cd F (jc0 μ cd c ctx d r) (d + 1) r with
       | some e => rfl
@@ -1923,8 +1923,8 @@ theorem scoped_run (μ : Nat) (cd : Call) (F : Fns) (r : Nat) (p : Dp) :
         rw [← hz]
         exact hrest
     · have hw : c.word.den μ cd ctx r = 0 := (word_den μ cd ctx r c).1.mpr hc
-      rw [if_pos hw] at hz
-      simp only [if_neg hc]
+      rw [ite_eq_left hw] at hz
+      simp only [ite_eq_right hc]
       rw [ihb _ fs (d + 1 + a.width) (jea μ cd F c a ctx d r) α _ hs.1.2 fb]
       cases b.err μ cd F (jea μ cd F c a ctx d r) (d + 1 + a.width) r with
       | some e => rfl
@@ -1958,8 +1958,8 @@ theorem firstBad_append : ∀ (l l' : List (Nat × List Nat)),
   | (v, data) :: l, l' => by
       simp only [List.cons_append, firstBad]
       by_cases h : v = 0
-      · rw [if_pos h, if_pos h]
-      · rw [if_neg h, if_neg h]; exact firstBad_append l l'
+      · rw [ite_eq_left h, ite_eq_left h]
+      · rw [ite_eq_right h, ite_eq_right h]; exact firstBad_append l l'
 
 /-- The words of some requirements, where every binding of the turn is made. -/
 def evAsks (μ : Nat) (cd : Call) (fin : Trie Nat) (r : Nat) (l : List (E × List Nat)) : List (Nat × List Nat) :=
@@ -1983,11 +1983,11 @@ theorem asks_off (μ : Nat) (cd : Call) (r : Nat) (fin : Trie Nat) (p : Dp) :
   | req c data b ih =>
     intro g d h
     simp only [Dp.asks, evAsks_cons, firstBad, h]
-    rw [if_neg (by decide)]; exact ih g d h
+    rw [ite_eq_right (by decide)]; exact ih g d h
   | need c data b ih =>
     intro g d h
     simp only [Dp.asks, evAsks_cons, firstBad, h]
-    rw [if_neg (by decide)]; exact ih g d h
+    rw [ite_eq_right (by decide)]; exact ih g d h
   | join c a b m rest iha ihb ihr =>
     intro g d h
     simp only [Dp.asks, evAsks_append, firstBad_append, iha _ _ (fun q => h _), ihb _ _ (fun q => h _), ihr g _ h]
@@ -2026,9 +2026,9 @@ theorem asks_den (μ : Nat) (cd : Call) (F : Fns) (r : Nat) (fin : Trie Nat) (p 
     simp only [Dp.asks, evAsks_cons, firstBad, Dp.err]
     rw [hden]
     by_cases hc : c.holds μ cd ctx r
-    · rw [if_pos hc, if_pos ((word_den μ cd ctx r c).2.mpr hc)]
+    · rw [ite_eq_left hc, ite_eq_left ((word_den μ cd ctx r c).2.mpr hc)]
     · have hnz : c.nword.den μ cd ctx r ≠ 0 := fun h => hc ((word_den μ cd ctx r c).2.mp h)
-      rw [if_neg hc, if_neg hnz]
+      rw [ite_eq_right hc, ite_eq_right hnz]
       exact ih g d ctx hs.2 hx hg
   | need c data b ih =>
     intro g d ctx hs hx hg
@@ -2041,9 +2041,9 @@ theorem asks_den (μ : Nat) (cd : Call) (F : Fns) (r : Nat) (fin : Trie Nat) (p 
     rw [hden]
     by_cases hc : c.holds μ cd ctx r
     · have hnz : c.word.den μ cd ctx r ≠ 0 := fun h => (word_den μ cd ctx r c).1.mp h hc
-      rw [if_pos hc, if_neg hnz]
+      rw [ite_eq_left hc, ite_eq_right hnz]
       exact ih g d ctx hs.2 hx hg
-    · rw [if_neg hc, if_pos ((word_den μ cd ctx r c).1.mpr hc)]
+    · rw [ite_eq_right hc, ite_eq_left ((word_den μ cd ctx r c).1.mpr hc)]
   | join c a b m rest iha ihb ihr =>
     intro g d ctx hs hx hg
     simp only [Dp.scoped, Bool.and_eq_true] at hs
@@ -2070,16 +2070,16 @@ theorem asks_den (μ : Nat) (cd : Call) (F : Fns) (r : Nat) (fin : Trie Nat) (p 
     by_cases hc : c.holds μ cd ctx r
     · have hw : val fin d ≠ 0 := by rw [hv]; exact fun h => (word_den μ cd ctx r c).1.mp h hc
       rw [iha (fun q => g (guard (.var d) true q)) (d + 1) (jc0 μ cd c ctx d r) hs.1.1 xaf
-          (fun q => by rw [hg, guard_den, if_neg hw]; rfl),
+          (fun q => by rw [hg, guard_den, ite_eq_right hw]; rfl),
         asks_off μ cd r fin b (fun q => g (guard (.var d) false q)) (d + 1 + a.width)
-          (fun q => by rw [hg, guard_den, if_neg hw]; rfl), hr]
-      simp only [if_pos hc]
+          (fun q => by rw [hg, guard_den, ite_eq_right hw]; rfl), hr]
+      simp only [ite_eq_left hc]
     · have hw : val fin d = 0 := by rw [hv]; exact (word_den μ cd ctx r c).1.mpr hc
       rw [asks_off μ cd r fin a (fun q => g (guard (.var d) true q)) (d + 1)
-          (fun q => by rw [hg, guard_den, if_pos hw]; rfl),
+          (fun q => by rw [hg, guard_den, ite_eq_left hw]; rfl),
         ihb (fun q => g (guard (.var d) false q)) (d + 1 + a.width) (jea μ cd F c a ctx d r) hs.1.2 xbf
-          (fun q => by rw [hg, guard_den, if_pos hw]; rfl), hr]
-      simp only [if_neg hc]
+          (fun q => by rw [hg, guard_den, ite_eq_left hw]; rfl), hr]
+      simp only [ite_eq_right hc]
   | loop count init ws cw cr body rest _ => intro _ _ _ hs; simp only [Dp.scoped, Bool.false_eq_true] at hs
   | forl count init ws cw cr body rest _ _ => intro _ _ _ hs; simp only [Dp.scoped, Bool.false_eq_true] at hs
   | fore count init cw cr body rest _ _ => intro _ _ _ hs; simp only [Dp.scoped, Bool.false_eq_true] at hs
@@ -2136,13 +2136,13 @@ theorem pure_den (μ : Nat) (cd : Call) (F : Fns) (r : Nat) (p : Dp) :
       show d + (1 + rest.width) = d + 1 + rest.width by omega]
   | req c data b ih =>
     intro B fs d ctx tail hs hfit hi hf
-    simp only [Dp.fits, cond_false] at hfit
+    simp only [Dp.fits, Bool.cond_false] at hfit
     simp only [Dp.scoped, Bool.and_eq_true] at hs
     simp only [Dp.pure, Dp.flat, Dp.width]
     exact ih B fs d ctx tail hs.2 hfit hi hf
   | need c data b ih =>
     intro B fs d ctx tail hs hfit hi hf
-    simp only [Dp.fits, cond_false] at hfit
+    simp only [Dp.fits, Bool.cond_false] at hfit
     simp only [Dp.scoped, Bool.and_eq_true] at hs
     simp only [Dp.pure, Dp.flat, Dp.width]
     exact ih B fs d ctx tail hs.2 hfit hi hf
@@ -2217,13 +2217,13 @@ theorem loopExc_may {k : Nat} (f : Nat → Tup k → Except (List Nat) (ForInSte
       · rcases loopExc_may f datas κ step n h j (Nat.le_of_succ_le hj) s' with ⟨s'', h1, h2⟩ | ⟨e, h1, h2⟩
         · refine Or.inl ⟨s'', by simp only [loopExc, hf]; exact h1, ?_⟩
           simp only [loopMay, hz]
-          rw [if_pos h0, hd]; exact h2
+          rw [ite_eq_left h0, hd]; exact h2
         · refine Or.inr ⟨e, by simp only [loopExc, hf]; exact h1, ?_⟩
           simp only [loopMay, hz]
-          rw [if_pos h0, hd]; exact h2
+          rw [ite_eq_left h0, hd]; exact h2
       · refine Or.inl ⟨s', by simp only [loopExc, hf], ?_⟩
         simp only [loopMay, hz]
-        rw [if_neg h0, hd]
+        rw [ite_eq_right h0, hd]
 
 /-- FORE. The turns of a `for` that may break or raise, and the kernel
     loop's: where the function's end, the loop ends in their state, and
@@ -2354,18 +2354,18 @@ theorem run_items (μ : Nat) (cd : Call) (F : Fns) (r : Nat) (p : Dp) :
     simp only [Dp.items, Prog.out, Dp.run]
     rw [(hon ctx _ (Ext.refl d ctx)).1]
     by_cases hc : c.holds μ cd ctx r
-    · rw [if_pos hc, (word_den μ cd ctx r c).2.mpr hc]
+    · rw [ite_eq_left hc, (word_den μ cd ctx r c).2.mpr hc]
       rfl
     · have hnz : c.nword.den μ cd ctx r ≠ 0 := fun h => hc ((word_den μ cd ctx r c).2.mp h)
-      rw [if_neg hc]
+      rw [ite_eq_right hc]
       show _ = if _ = 0 then _ else _
-      rw [if_neg hnz]
+      rw [ite_eq_right hnz]
       cases top with
       | true =>
-        simp only [cond_true] at hfit
+        simp only [Bool.cond_true] at hfit
         exact ih true _ _ d ctx g u K tail hfit (learnB_inv μ cd r hi c hc) (learnF_ok μ cd r hf c hc) hon hK
       | false =>
-        simp only [cond_false] at hfit
+        simp only [Bool.cond_false] at hfit
         exact ih false B fs d ctx g u K tail hfit hi hf hon hK
   | need c data b ih =>
     intro top B fs d ctx g u K tail hfit hi hf hon hK
@@ -2376,17 +2376,17 @@ theorem run_items (μ : Nat) (cd : Call) (F : Fns) (r : Nat) (p : Dp) :
     by_cases hc : c.holds μ cd ctx r
     · have hnz : c.word.den μ cd ctx r ≠ 0 := fun h => (word_den μ cd ctx r c).1.mp h hc
       have hn : ¬ (Cnd.not c).holds μ cd ctx r := fun h => h hc
-      rw [if_pos hc]
+      rw [ite_eq_left hc]
       show _ = if _ = 0 then _ else _
-      rw [if_neg hnz]
+      rw [ite_eq_right hnz]
       cases top with
       | true =>
-        simp only [cond_true] at hfit
+        simp only [Bool.cond_true] at hfit
         exact ih true _ _ d ctx g u K tail hfit (learnB_inv μ cd r hi _ hn) (learnF_ok μ cd r hf _ hn) hon hK
       | false =>
-        simp only [cond_false] at hfit
+        simp only [Bool.cond_false] at hfit
         exact ih false B fs d ctx g u K tail hfit hi hf hon hK
-    · rw [if_neg hc, (word_den μ cd ctx r c).1.mpr hc]
+    · rw [ite_eq_right hc, (word_den μ cd ctx r c).1.mpr hc]
       rfl
   | join c a b m rest iha ihb ihr =>
     intro top B fs d ctx g u K tail hfit hi hf hon hK
@@ -2416,10 +2416,10 @@ theorem run_items (μ : Nat) (cd : Call) (F : Fns) (r : Nat) (p : Dp) :
     simp only [Dp.items, Prog.out, Dp.run]
     by_cases hc : c.holds μ cd ctx r
     · have hw : c.word.den μ cd ctx r ≠ 0 := fun h => (word_den μ cd ctx r c).1.mp h hc
-      rw [if_neg hw] at hz
-      rw [if_pos hc]
+      rw [ite_eq_right hw] at hz
+      rw [ite_eq_left hc]
       refine iha false _ fs (d + 1) (jc0 μ cd c ctx d r) _ _ _ _ fa i0 f0 (fun ctx' q hx => ⟨?_, ?_⟩) ?_
-      · rw [(hon ctx' _ (x0.trans hx (Nat.le_succ _))).1, guard_den, hx.val (Nat.lt_succ_self d), hv0, if_neg hw]
+      · rw [(hon ctx' _ (x0.trans hx (Nat.le_succ _))).1, guard_den, hx.val (Nat.lt_succ_self d), hv0, ite_eq_right hw]
         rfl
       · intro h
         rcases (sideOn_true μ cd ctx' r u d).mp h with h | h
@@ -2427,7 +2427,7 @@ theorem run_items (μ : Nat) (cd : Call) (F : Fns) (r : Nat) (p : Dp) :
         · rw [hx.val (Nat.lt_succ_self d), hv0] at h; exact hw h
       · rw [items_off μ cd F r b _ fs _ (jea μ cd F c a ctx d r) _ _ _ fb ia fa' (fun ctx' q hx => ⟨by
             rw [(hon ctx' _ (xa.trans hx (by omega))).1, guard_den,
-              (x0a.trans hx (by omega)).val (Nat.lt_succ_self d), hv0, if_neg hw]
+              (x0a.trans hx (by omega)).val (Nat.lt_succ_self d), hv0, ite_eq_right hw]
             rfl,
             (sideOn_false μ cd ctx' r u d).mpr (Or.inr (by
               rw [(x0a.trans hx (by omega)).val (Nat.lt_succ_self d), hv0]; exact hw))⟩),
@@ -2437,15 +2437,15 @@ theorem run_items (μ : Nat) (cd : Call) (F : Fns) (r : Nat) (p : Dp) :
         rw [← hz]
         exact hrest
     · have hw : c.word.den μ cd ctx r = 0 := (word_den μ cd ctx r c).1.mpr hc
-      rw [if_pos hw] at hz
-      rw [if_neg hc]
+      rw [ite_eq_left hw] at hz
+      rw [ite_eq_right hc]
       rw [items_off μ cd F r a _ fs (d + 1) (jc0 μ cd c ctx d r) _ _ _ fa i0 f0 (fun ctx' q hx => ⟨by
-          rw [(hon ctx' _ (x0.trans hx (Nat.le_succ _))).1, guard_den, hx.val (Nat.lt_succ_self d), hv0, if_pos hw]
+          rw [(hon ctx' _ (x0.trans hx (Nat.le_succ _))).1, guard_den, hx.val (Nat.lt_succ_self d), hv0, ite_eq_left hw]
           rfl,
           (sideOn_true μ cd ctx' r u d).mpr (Or.inr (by rw [hx.val (Nat.lt_succ_self d), hv0]; exact hw))⟩)]
       refine ihb false _ fs _ (jea μ cd F c a ctx d r) _ _ _ _ fb ia fa' (fun ctx' q hx => ⟨?_, ?_⟩) ?_
       · rw [(hon ctx' _ (xa.trans hx (by omega))).1, guard_den,
-          (x0a.trans hx (by omega)).val (Nat.lt_succ_self d), hv0, if_pos hw]
+          (x0a.trans hx (by omega)).val (Nat.lt_succ_self d), hv0, ite_eq_left hw]
         rfl
       · intro h
         rcases (sideOn_false μ cd ctx' r u d).mp h with h | h
@@ -2512,7 +2512,7 @@ theorem run_items (μ : Nat) (cd : Call) (F : Fns) (r : Nat) (p : Dp) :
         show raised (foreMay μ cd F count init cw cr body ctx r) _ = some e
         rw [hm]
         show (if onOf μ cd u ctx r = 0 then none else some e) = some e
-        rw [if_neg hnz]
+        rw [ite_eq_right hnz]
       rw [he, loopE_some hr]
       rfl
   | call idx args m rest ih =>

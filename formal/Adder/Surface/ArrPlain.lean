@@ -910,12 +910,12 @@ private theorem payload_congr {xs : List α} {f g : α → List Nat}
 theorem failsA_zero {L : Kernel.Loops} {V : List Nat} {A : List (List Nat)} {k : Nat} (data args : List Nat)
     (reqs : List AReq) (h : nth V k = 0) : failsA L V A (⟨k, data, args, none⟩ :: reqs) = some (data ++ args.flatMap fun a => wordBytes (nth V a)) := by
   show thenF (if nth V k = 0 then some (data ++ args.flatMap fun a => wordBytes (nth V a)) else none) _ = _
-  rw [if_pos h]; rfl
+  rw [ite_eq_left h]; rfl
 
 theorem failsA_pos {L : Kernel.Loops} {V : List Nat} {A : List (List Nat)} {k : Nat} (data args : List Nat)
     (reqs : List AReq) (h : nth V k ≠ 0) : failsA L V A (⟨k, data, args, none⟩ :: reqs) = failsA L V A reqs := by
   show thenF (if nth V k = 0 then some (data ++ args.flatMap fun a => wordBytes (nth V a)) else none) _ = _
-  rw [if_neg h]; rfl
+  rw [ite_eq_right h]; rfl
 
 theorem failsA_some {L : Kernel.Loops} {V : List Nat} {A : List (List Nat)} {reqs : List AReq} {d : List Nat}
     (h : failsA L V A reqs = some d) : reqs.isEmpty = false := by
@@ -944,7 +944,7 @@ theorem failsA_none {L : Kernel.Loops} {V : List Nat} {A : List (List Nat)} : �
       obtain ⟨k, data, args, run⟩ := q
       cases h1
       show thenF (if nth V k = 0 then some (data ++ args.flatMap fun a => wordBytes (nth V a)) else none) _ = _
-      rw [ih, if_neg h2]; rfl
+      rw [ih, ite_eq_right h2]; rfl
 
 theorem firstFailure_rans (L : Kernel.Loops) (g : List Kernel.Node) (V : List Nat) (A : List (List Nat)) :
     ∀ (reqs : List AReq), ransOk g reqs = true → Kernel.firstFailure L g V A (reqs.map AReq.req) = failsA L V A reqs
@@ -959,8 +959,8 @@ theorem firstFailure_rans (L : Kernel.Loops) (g : List Kernel.Node) (V : List Na
           else Kernel.firstFailure L g V A (reqs.map AReq.req)) = thenF (if nth V k = 0 then some (data ++ args.flatMap fun a => wordBytes (nth V a)) else none) _
         rw [ih]
         by_cases hz : nth V k = 0
-        · rw [if_pos hz, if_pos hz]; rfl
-        · rw [if_neg hz, if_neg hz]; rfl
+        · rw [ite_eq_left hz, ite_eq_left hz]; rfl
+        · rw [ite_eq_right hz, ite_eq_right hz]; rfl
       | some x =>
         obtain ⟨b, c, i, a⟩ := x
         have h1 := h.1
@@ -1080,7 +1080,7 @@ theorem gchain_ok (one : Nat) : ∀ (gd : List (Nat × Bool)) (cur : Nat) (V : L
     (gchain one gd cur V.length).2 < (ev (gchain one gd cur V.length).1 V A).1.length ∧
       nth (ev (gchain one gd cur V.length).1 V A).1 (gchain one gd cur V.length).2 =
         if gdOn V gd = true then nth V cur else 1
-  | [], cur, V, A, _, _, hc, _ => ⟨hc, (if_pos (show gdOn V ([] : List (Nat × Bool)) = true from rfl)).symm⟩
+  | [], cur, V, A, _, _, hc, _ => ⟨hc, (ite_eq_left (show gdOn V ([] : List (Nat × Bool)) = true from rfl)).symm⟩
   | (c, y) :: g, cur, V, A, h1, h1v, hc, hg => by
       have hv : (Kernel.evalNode μ cd L env V A (cond y (Kernel.Node.ite c cur one) (Kernel.Node.ite c one cur))).1 =
           if ((nth V c != 0) == y) = true then nth V cur else 1 := by
@@ -1109,7 +1109,7 @@ theorem gcomp_ok (gd : List (Nat × Bool)) (q : Nat) (V : List Nat) (A : List (L
     (gcomp gd q V.length).2 < (ev (gcomp gd q V.length).1 V A).1.length ∧
       nth (ev (gcomp gd q V.length).1 V A).1 (gcomp gd q V.length).2 = if gdOn V gd = true then nth V q else 1 := by
   cases gd with
-  | nil => exact ⟨hq, (if_pos (show gdOn V ([] : List (Nat × Bool)) = true from rfl)).symm⟩
+  | nil => exact ⟨hq, (ite_eq_left (show gdOn V ([] : List (Nat × Bool)) = true from rfl)).symm⟩
   | cons p g =>
     have hlen : (V ++ [1]).length = V.length + 1 := by rw [List.length_append, List.length_singleton]
     have ih := gchain_ok (μ := μ) (cd := cd) (L := L) (env := env) V.length (p :: g) q (V ++ [1]) (A ++ [[]])
@@ -1287,7 +1287,7 @@ theorem ap_quiet : ∀ (p : Ap) (gd : List (Nat × Bool)) (top : Bool) (cnt : Op
         omega
       · exact Nat.lt_of_lt_of_le gc.1 (by simp only [evalFrom_len]; omega)
       · intro ho
-        rw [Kernel.evalFrom_prefix μ cd L env _ _ _ _ gc.1, gc.2, if_neg (by rw [ho]; exact Bool.false_ne_true)]
+        rw [Kernel.evalFrom_prefix μ cd L env _ _ _ _ gc.1, gc.2, ite_eq_right (by rw [ho]; exact Bool.false_ne_true)]
         exact Nat.succ_ne_zero 0
       · refine Quiet.on_eq (ap_quiet rest gd top cnt _ _ _ _ _ sz _ _ _ hf ?_ hne ?_) ?_
         · rw [evalFrom_len, hl1]
@@ -1326,7 +1326,7 @@ theorem ap_quiet : ∀ (p : Ap) (gd : List (Nat × Bool)) (top : Bool) (cnt : Op
       simp only [Ap.comp, Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq, List.isEmpty_iff] at h ⊢
       obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hle, hrc⟩, hri⟩, hrw⟩, hra⟩, hfb⟩, hnz, hreq⟩, hki⟩, hkb⟩, hwc⟩, hf⟩ := h
       have he := hreq.elim id fun h' => absurd h'.1.2 hne
-      simp only [he, List.isEmpty_nil, cond_true, List.nil_append]
+      simp only [he, List.isEmpty_nil, Bool.cond_true, List.nil_append]
       rw [evalFrom_append, evalFrom_append, evalFrom_append, evalFrom_append, evalFrom_append]
       refine Quiet.on_eq (ap_quiet rest gd top cnt _ _ _ _ _ sz _ _ _ hf ?_ hne ?_) ?_
       · simp only [evalFrom_len, hn, List.length_append, List.length_map, List.length_range']
@@ -1342,7 +1342,7 @@ theorem ap_quiet : ∀ (p : Ap) (gd : List (Nat × Bool)) (top : Bool) (cnt : Op
         simp only [hfn, Bool.and_eq_true, decide_eq_true_eq] at h ⊢
         have hf : free = true := by
           simpa [hne] using h.1.1.2
-        rw [hf, cond_true, List.nil_append, evalFrom_append, evalFrom_append]
+        rw [hf, Bool.cond_true, List.nil_append, evalFrom_append, evalFrom_append]
         refine Quiet.on_eq (ap_quiet rest gd top cnt _ _ _ _ _ sz _ _ _ h.2 ?_ hne ?_) ?_
         · simp only [evalFrom_len, hn, List.length_append, List.length_map, List.length_range']
           omega
@@ -1592,7 +1592,7 @@ theorem sound_req (orElse : Bool) (t : Cnd) (data : List Nat) (args : List E) (r
     -- at the top no test is around: the node asked is the requirement's
     have hgd : gd = [] := by simpa using htop
     subst hgd
-    simp only [gcomp, List.nil_append, List.length_nil, Nat.add_zero, cond_true] at hf hB hN ⊢
+    simp only [gcomp, List.nil_append, List.length_nil, Nat.add_zero, Bool.cond_true] at hf hB hN ⊢
     rw [evalFrom_append]
     have hat_ := (he.ev (μ := μ) (cd := cd) (L := (Kernel.loopsBelow μ cd Bs N)) (env := env) (A := (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp (cond orElse t.word t.nword) ci sz V.length).nodes V A).2) (rest.comp fm [] true cnt (learnB (cond orElse (.not t) t) B tp) tp nb ci ai sz
       (V.length + (ecomp (cond orElse t.word t.nword) ci sz V.length).nodes.length)).nodes).2
@@ -1606,10 +1606,10 @@ theorem sound_req (orElse : Bool) (t : Cnd) (data : List Nat) (args : List E) (r
       cases orElse with
       | false =>
         have hh : t.holds μ cd ctx r := hwd.2.1 hp
-        simp only [Ap.run, if_pos hh]
+        simp only [Ap.run, ite_eq_left hh]
       | true =>
         have hh : ¬ t.holds μ cd ctx r := hwd.1.1 hp
-        simp only [Ap.run, if_neg hh]
+        simp only [Ap.run, ite_eq_right hh]
     · rw [failsA_pos data _ _ (fun h => hp (hat_.symm.trans h))]
       have hn : ¬ (cond orElse (Cnd.not t) t).holds μ cd ctx r := by
         cases orElse with
@@ -1628,17 +1628,17 @@ theorem sound_req (orElse : Bool) (t : Cnd) (data : List Nat) (args : List E) (r
       cases orElse with
       | false =>
         have hh : ¬ t.holds μ cd ctx r := fun hh => hp (hwd.2.2 hh)
-        simp only [Ap.run, if_neg hh]
+        simp only [Ap.run, ite_eq_right hh]
         exact h1
       | true =>
         have hh : t.holds μ cd ctx r :=
           @Decidable.byContradiction _ (t.dec μ cd ctx r) fun hnn => hp (hwd.1.2 hnn)
-        simp only [Ap.run, if_pos hh]
+        simp only [Ap.run, ite_eq_left hh]
         exact h1
   | false =>
     -- on a side no bound is learned: what follows is as it was, and the
     -- node asked is the last of the chain of the tests around
-    simp only [cond_false] at hf hB hN ⊢
+    simp only [Bool.cond_false] at hf hB hN ⊢
     rw [evalFrom_append, evalFrom_append]
     have hn2 : (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (gcomp gd (ecomp (cond orElse t.word t.nword) ci sz V.length).at_ (V.length + (ecomp (cond orElse t.word t.nword) ci sz V.length).nodes.length)).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp (cond orElse t.word t.nword) ci sz V.length).nodes V A).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp (cond orElse t.word t.nword) ci sz V.length).nodes V A).2).1.length = V.length + (ecomp (cond orElse t.word t.nword) ci sz V.length).nodes.length + (gcomp gd (ecomp (cond orElse t.word t.nword) ci sz V.length).at_ (V.length + (ecomp (cond orElse t.word t.nword) ci sz V.length).nodes.length)).1.length := by
       rw [evalFrom_len, evalFrom_len]
@@ -1653,7 +1653,7 @@ theorem sound_req (orElse : Bool) (t : Cnd) (data : List Nat) (args : List E) (r
     refine ⟨c', a', fun hG α K => ?_, fun _ => h2 (Or.inl rfl)⟩
     have hg1 : GdOn gd (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp (cond orElse t.word t.nword) ci sz V.length).nodes V A).1 := hG.ev _ _
     have gc := gcomp_ok (μ := μ) (cd := cd) (L := (Kernel.loopsBelow μ cd Bs N)) (env := env) gd (ecomp (cond orElse t.word t.nword) ci sz V.length).at_ (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp (cond orElse t.word t.nword) ci sz V.length).nodes V A).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp (cond orElse t.word t.nword) ci sz V.length).nodes V A).2 he.1 hg1.1
-    rw [evalFrom_len, if_pos hg1.2, he.2] at gc
+    rw [evalFrom_len, ite_eq_left hg1.2, he.2] at gc
     have hat_ := (Kernel.evalFrom_prefix μ cd (Kernel.loopsBelow μ cd Bs N) env (rest.comp fm gd false cnt B tp nb ci ai sz
       (V.length + (ecomp (cond orElse t.word t.nword) ci sz V.length).nodes.length + (gcomp gd (ecomp (cond orElse t.word t.nword) ci sz V.length).at_ (V.length + (ecomp (cond orElse t.word t.nword) ci sz V.length).nodes.length)).1.length)).nodes _ (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (gcomp gd (ecomp (cond orElse t.word t.nword) ci sz V.length).at_ (V.length + (ecomp (cond orElse t.word t.nword) ci sz V.length).nodes.length)).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp (cond orElse t.word t.nword) ci sz V.length).nodes V A).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp (cond orElse t.word t.nword) ci sz V.length).nodes V A).2).2 _ gc.1).trans gc.2
     by_cases hp : (cond orElse t.word t.nword).den μ cd ctx r = 0
@@ -1666,21 +1666,21 @@ theorem sound_req (orElse : Bool) (t : Cnd) (data : List Nat) (args : List E) (r
       cases orElse with
       | false =>
         have hh : t.holds μ cd ctx r := hwd.2.1 hp
-        simp only [Ap.run, if_pos hh]
+        simp only [Ap.run, ite_eq_left hh]
       | true =>
         have hh : ¬ t.holds μ cd ctx r := hwd.1.1 hp
-        simp only [Ap.run, if_neg hh]
+        simp only [Ap.run, ite_eq_right hh]
     · rw [failsA_pos data _ _ (fun h => hp (hat_.symm.trans h))]
       have h1 := h1 ((hG.ev _ _).ev _ _) α K
       cases orElse with
       | false =>
         have hh : ¬ t.holds μ cd ctx r := fun hh => hp (hwd.2.2 hh)
-        simp only [Ap.run, if_neg hh]
+        simp only [Ap.run, ite_eq_right hh]
         exact h1
       | true =>
         have hh : t.holds μ cd ctx r :=
           @Decidable.byContradiction _ (t.dec μ cd ctx r) fun hnn => hp (hwd.1.2 hnn)
-        simp only [Ap.run, if_pos hh]
+        simp only [Ap.run, ite_eq_left hh]
         exact h1
 
 theorem packV_parts' {ks : List Bool} {vs : List Val} (h : kinds vs = ks) (c : Trie Nat) (ac : Trie (Array Nat)) (r : Nat) :
@@ -1717,7 +1717,7 @@ theorem fitLoop_ok {ks : List Bool} {body : Ap} {B : Trie Nat} {vs : List Val}
   simp only [fitLoop] at *
   split at * <;> try contradiction
   rename_i h1
-  simp only [if_pos h1]
+  simp only [ite_eq_left h1]
   refine ⟨(Bool.and_eq_true_iff.mp h1).2, ?_⟩
   exact fitMask_ok _ _
 
@@ -1914,12 +1914,12 @@ theorem sound_join (t : Cnd) (a b : Ap) (ks : List Bool) (at_ : Nat) (rest : Ap)
     by_cases hh : t.holds μ cd ctx r
     · have hnz : nth (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (b.comp fm (((ecomp t.word ci sz V.length).at_, false) :: gd) false cnt B tp (nb + (a.comp fm (((ecomp t.word ci sz V.length).at_, true) :: gd) false cnt B tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).bodies.length) ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length + (a.comp fm (((ecomp t.word ci sz V.length).at_, true) :: gd) false cnt B tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (a.comp fm (((ecomp t.word ci sz V.length).at_, true) :: gd) false cnt B tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).2).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (a.comp fm (((ecomp t.word ci sz V.length).at_, true) :: gd) false cnt B tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).2).2).1 (ecomp t.word ci sz V.length).at_ ≠ 0 := fun h0 => hwd.1 (hc3.2.symm.trans h0) hh
       refine ⟨wds μ cd a.rets ca r, ads a.rets aa, failsA (Kernel.loopsBelow μ cd Bs N) (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (a.comp fm (((ecomp t.word ci sz V.length).at_, true) :: gd) false cnt B tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).2).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (a.comp fm (((ecomp t.word ci sz V.length).at_, true) :: gd) false cnt B tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).2).2 (a.comp fm (((ecomp t.word ci sz V.length).at_, true) :: gd) false cnt B tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).reqs,
-        hiv.trans (if_neg hnz), hav.trans (if_neg hnz),
+        hiv.trans (ite_eq_right hnz), hav.trans (ite_eq_right hnz),
         (wds_len ca r a.rets).trans (congrArg nF hka), (ads_len aa a.rets).trans (congrArg nT hka), ha3.2.2.2.2, WordsFit.both (.inl fitA),
         fun hG => ⟨fun α K => ?_, fun Vf Af hp y => ?_⟩⟩
       · have hGa : GdOn (((ecomp t.word ci sz V.length).at_, true) :: gd) (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).1 :=
           GdOn.cons true (hG.ev _ _) he.1 (bne_pos fun h0 => hwd.1 (he.2.symm.trans h0) hh)
-        simp only [Ap.run, if_pos hh]
+        simp only [Ap.run, ite_eq_left hh]
         rw [ha1 hGa]
         simp only [bindS, (packV_parts' hka ca aa r).1, (packV_parts' hka ca aa r).2]
       · have qb := hqb hG.1
@@ -1931,12 +1931,12 @@ theorem sound_join (t : Cnd) (a b : Ap) (ks : List Bool) (at_ : Nat) (rest : Ap)
         rfl
     · have hz : nth (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (b.comp fm (((ecomp t.word ci sz V.length).at_, false) :: gd) false cnt B tp (nb + (a.comp fm (((ecomp t.word ci sz V.length).at_, true) :: gd) false cnt B tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).bodies.length) ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length + (a.comp fm (((ecomp t.word ci sz V.length).at_, true) :: gd) false cnt B tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (a.comp fm (((ecomp t.word ci sz V.length).at_, true) :: gd) false cnt B tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).2).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (a.comp fm (((ecomp t.word ci sz V.length).at_, true) :: gd) false cnt B tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).2).2).1 (ecomp t.word ci sz V.length).at_ = 0 := hc3.2.trans (hwd.2 hh)
       refine ⟨wds μ cd b.rets cb r, ads b.rets ab, failsA (Kernel.loopsBelow μ cd Bs N) (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (b.comp fm (((ecomp t.word ci sz V.length).at_, false) :: gd) false cnt B tp (nb + (a.comp fm (((ecomp t.word ci sz V.length).at_, true) :: gd) false cnt B tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).bodies.length) ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length + (a.comp fm (((ecomp t.word ci sz V.length).at_, true) :: gd) false cnt B tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (a.comp fm (((ecomp t.word ci sz V.length).at_, true) :: gd) false cnt B tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).2).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (a.comp fm (((ecomp t.word ci sz V.length).at_, true) :: gd) false cnt B tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).2).2).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (b.comp fm (((ecomp t.word ci sz V.length).at_, false) :: gd) false cnt B tp (nb + (a.comp fm (((ecomp t.word ci sz V.length).at_, true) :: gd) false cnt B tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).bodies.length) ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length + (a.comp fm (((ecomp t.word ci sz V.length).at_, true) :: gd) false cnt B tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (a.comp fm (((ecomp t.word ci sz V.length).at_, true) :: gd) false cnt B tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).2).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (a.comp fm (((ecomp t.word ci sz V.length).at_, true) :: gd) false cnt B tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).2).2).2 (b.comp fm (((ecomp t.word ci sz V.length).at_, false) :: gd) false cnt B tp (nb + (a.comp fm (((ecomp t.word ci sz V.length).at_, true) :: gd) false cnt B tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).bodies.length) ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length + (a.comp fm (((ecomp t.word ci sz V.length).at_, true) :: gd) false cnt B tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes.length)).reqs,
-        hiv.trans (if_pos hz), hav.trans (if_pos hz),
+        hiv.trans (ite_eq_left hz), hav.trans (ite_eq_left hz),
         (wds_len cb r b.rets).trans (congrArg nF hkb), (ads_len ab b.rets).trans (congrArg nT hkb), hb2.2.2.2.2, WordsFit.both (.inr fitB),
         fun hG => ⟨fun α K => ?_, fun Vf Af hp y => ?_⟩⟩
       · have hGb : GdOn (((ecomp t.word ci sz V.length).at_, false) :: gd) (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (a.comp fm (((ecomp t.word ci sz V.length).at_, true) :: gd) false cnt B tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).2).1 :=
           GdOn.cons false ((hG.ev _ _).ev _ _) hcA.1 (bne_zero (hcA.2.trans (hwd.2 hh)))
-        simp only [Ap.run, if_neg hh]
+        simp only [Ap.run, ite_eq_right hh]
         rw [hb1 hGb]
         simp only [bindS, (packV_parts' hkb cb ab r).1, (packV_parts' hkb cb ab r).2]
       · have qa := hqa hG.1
@@ -2032,7 +2032,7 @@ theorem failsA_call {L : Kernel.Loops} {V V' : List Nat} {A A' : List (List Nat)
     failsA L V' A' (cond e [] [⟨k, [], [], some (b, none, i, a)⟩] ++ reqs) =
       thenF (cond e none E.failure) (failsA L V' A' reqs) := by
   cases e
-  · simp only [cond_false, List.cons_append, List.nil_append, failsA, failA, Kernel.stOf,
+  · simp only [Bool.cond_false, List.cons_append, List.nil_append, failsA, failA, Kernel.stOf,
       List.map_congr_left hi, List.map_congr_left ha, hT]
   · rfl
 
@@ -2258,7 +2258,7 @@ theorem turn_step (inner : Kernel.Loops) (B : Kernel.Body) (t : Nat) (σ : Kerne
   unfold Kernel.turn
   simp only [hr]
   cases hst : B.stop with
-  | none => rw [if_pos (hs0 hst)]
+  | none => rw [ite_eq_left (hs0 hst)]
   | some s => rw [← hs1 s hst]
 
 /-- A turn one of whose requirements fails. -/
@@ -2292,13 +2292,13 @@ theorem turn_cnt (count : E) (cw : List E) (wc : Bool) (ks : List Bool) (na : Na
         (ks.length + cw.length) = count.den μ cd ctx r := by
       unfold val
       rw [bindL_above ks 0 _ _ _ _ (by omega), get_puts,
-        if_pos ⟨Nat.le_add_right _ _, by
-          simp only [cwAll, cond_true, denOuts_length, List.length_append, List.length_singleton]; omega⟩]
+        ite_eq_left ⟨Nat.le_add_right _ _, by
+          simp only [cwAll, Bool.cond_true, denOuts_length, List.length_append, List.length_singleton]; omega⟩]
       show nth (denOuts μ cd (cw ++ [count]) ctx r) (ks.length + cw.length - ks.length) = _
       rw [Nat.add_sub_cancel_left, denOuts_append, ← denOuts_length μ cd cw ctx r]
       exact nth_snoc _ _
     rw [hv]
-    exact ⟨by simp only [cwAll, cond_true, List.length_append, List.length_singleton]; omega, ht, hwc rfl⟩
+    exact ⟨by simp only [cwAll, Bool.cond_true, List.length_append, List.length_singleton]; omega, ht, hwc rfl⟩
 
 theorem captureB_ok {B : Trie Nat} {tp : Nat} {c x : Trie Nat} (hb : Inv B tp c) (r : Nat) :
     ∀ (es : List E) (d : Nat) (C : Trie Nat), Inv C d x →
@@ -2354,7 +2354,7 @@ theorem loop_turn (body : Ap) (ihb : Sound μ cd Bs F fm body) (ks : List Bool) 
       (body.comp fm [] true cnt' (add (withFit on ks 0 .nil)) (ks.length + nc + na) nb (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).1 (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).2 (nF ks + nc) (nF ks + nc + (nT ks + na))).reqs.isEmpty = false := by
   obtain ⟨c', a', xs, hxs, hrun, houts, hcwv, hcav⟩ := frame_ok body ihb ks nc na cnt' true (add (withFit on ks 0 .nil)) nb (nb + (body.comp fm [] true cnt' (add (withFit on ks 0 .nil)) (ks.length + nc + na) nb (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).1 (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).2 (nF ks + nc) (nF ks + nc + (nT ks + na))).bodies.length)
     (Kernel.loopEnv (nF ks + nc) (stA ks cwv cav s) t) t (wordsOf ks s) (arrsOf ks s) cwv cav (wordsOf_len ks s) (arrsOf_len ks s) hcw hca hss hcs
-    (fun j hj => if_neg (Nat.ne_of_lt hj)) (if_pos rfl) (fun j => rfl) hok hK hB (Nat.le_refl _)
+    (fun j hj => ite_eq_right (Nat.ne_of_lt hj)) (ite_eq_left rfl) (fun j => rfl) hok hK hB (Nat.le_refl _)
     (by
       apply Inv.ext _ (Ext.refl (ks.length + cwv.length) _) (by omega)
       apply ha
@@ -2362,7 +2362,7 @@ theorem loop_turn (body : Ap) (ihb : Sound μ cd Bs F fm body) (ks : List Bool) 
           (c := puts .nil ks.length cwv) (ac := aputs .nil (ks.length + nc) cav)
           (Inv.nil 0 _) (Nat.le_refl 0) hw)
       · intro j hj
-        rw [bindL_above _ _ _ _ _ _ (by omega), get_puts, if_pos ⟨by omega, by omega⟩, Nat.add_sub_cancel_left]) hc
+        rw [bindL_above _ _ _ _ _ _ (by omega), get_puts, ite_eq_left ⟨by omega, by omega⟩, Nat.add_sub_cancel_left]) hc
   cases hrets : body.rets with
   | nil => rw [hrets] at hkb; cases hkb
   | cons v vs =>
@@ -2459,15 +2459,15 @@ theorem loop_runs (body : Ap) (ihb : Sound μ cd Bs F fm body) (ks : List Bool) 
           | inl g =>
             obtain ⟨s'', g1, g2, g3⟩ := g
             exact Or.inl ⟨s'', (loopExc_go _ t s s' hf).trans g1,
-              (Kernel.turns_go μ cd _ _ t _ _ (h2.trans (if_pos rfl))).trans g2, g3⟩
+              (Kernel.turns_go μ cd _ _ t _ _ (h2.trans (ite_eq_left rfl))).trans g2, g3⟩
           | inr g =>
             obtain ⟨d, g1, g2, g3⟩ := g
             exact Or.inr ⟨d, (loopExc_go _ t s s' hf).trans g1,
-              (Kernel.turns_go μ cd _ _ t _ _ (h2.trans (if_pos rfl))).trans g2, g3⟩
+              (Kernel.turns_go μ cd _ _ t _ _ (h2.trans (ite_eq_left rfl))).trans g2, g3⟩
         | succ k =>
           have hf : (fun (t : Nat) (s : StK ks) => body.run μ cd F (bindL ks 0 (wordsOf ks s) (arrsOf ks s) (puts .nil ks.length cwv, aputs .nil (ks.length + nc) cav)).1 (bindL ks 0 (wordsOf ks s) (arrsOf ks s) (puts .nil ks.length cwv, aputs .nil (ks.length + nc) cav)).2 (min t C) (ForInStep (StK ks)) (fun vals c1 a1 => endA μ cd ks vals c1 a1 (min t C))) (t + 1) s = .ok (.done s') := by simp only [hmin]; exact h1
           exact Or.inl ⟨s', loopExc_end _ t s s' hf,
-            Kernel.turns_stop μ cd _ _ t _ _ (h2.trans (if_neg (Nat.succ_ne_zero k))), h3, hw'⟩
+            Kernel.turns_stop μ cd _ _ t _ _ (h2.trans (ite_eq_right (Nat.succ_ne_zero k))), h3, hw'⟩
 
 theorem sound_loop (count : E) (ks : List Bool) (init : List Val) (cw : List E) (wc : Bool) (ca : List Nat)
     (body : Ap) (at_ : Nat) (rest : Ap) (ihb : Sound μ cd Bs F fm body) (ih : Sound μ cd Bs F fm rest) :
@@ -2643,7 +2643,7 @@ theorem fns_known {μ : Nat} {cd : Call} (All : List Kernel.Body) : ∀ (l : Lis
             cases hq : Nat.beq g fm.length with
             | false => rfl
             | true => exact absurd (Nat.eq_of_beq_eq_true hq) (Nat.ne_of_lt h.2)
-          simp only [hne, cond_false]
+          simp only [hne, Bool.cond_false]
           exact h2 N hN ws as hwf hw ha hs
         | inr h =>
           obtain ⟨hgi, hx⟩ := h
@@ -2664,7 +2664,7 @@ theorem fns_known {μ : Nat} {cd : Call} (All : List Kernel.Body) : ∀ (l : Lis
           cases xs
           case some d =>
             refine .inr ⟨d, failsA_some hxs.symm, ?_, ?_⟩
-            · simp only [Nat.beq_refl, cond_true]
+            · simp only [Nat.beq_refl, Bool.cond_true]
               exact h1 _ _
             · rw [called_at μ cd hbd N hN]
               simp only [Kernel.applied, Kernel.eval]

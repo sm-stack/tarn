@@ -237,12 +237,12 @@ theorem getD_bytesOf_last (v : Nat) : (bytesOf 32 v).getD 31 0 = v % 256 := by
 theorem storeWord_in (mem : Nat → Nat) (o v : Nat) {k : Nat} (h1 : o ≤ k) (h2 : k < o + 32) :
     storeWord mem o v k = (bytesOf 32 v).getD (k - o) 0 := by
   simp only [storeWord]
-  rw [if_pos ⟨h1, h2⟩]
+  rw [ite_eq_left ⟨h1, h2⟩]
 
 theorem storeWord_out (mem : Nat → Nat) (o v : Nat) {k : Nat} (h : k < o ∨ o + 32 ≤ k) :
     storeWord mem o v k = mem k := by
   simp only [storeWord]
-  rw [if_neg (by omega)]
+  rw [ite_eq_right (by omega)]
 
 /-- Words read are the same where the bytes read are. -/
 theorem loadWord_congr {f g : Nat → Nat} {o : Nat} (h : ∀ j, j < 32 → f (o + j) = g (o + j)) :
@@ -256,7 +256,7 @@ theorem loadWord_store_same (mem : Nat → Nat) (o v : Nat) : loadWord (storeWor
   have hb := bytesAt_list (storeWord mem o v) (bytesOf 32 v) o (fun i hi => by
     rw [bytesOf_length] at hi
     simp only [storeWord]
-    rw [if_pos ⟨by omega, by omega⟩, show o + i - o = i by omega])
+    rw [ite_eq_left ⟨by omega, by omega⟩, show o + i - o = i by omega])
   rw [bytesOf_length] at hb
   have hid : (bytesOf 32 v).map (· % 256) = bytesOf 32 v := by
     have := List.map_congr_left (l := bytesOf 32 v) (f := (· % 256)) (g := id)
@@ -272,7 +272,7 @@ theorem loadWord_store_other (mem : Nat → Nat) {o k : Nat} (v : Nat) (ho : o %
   rw [bytesAt_congr 32 k k]
   intro i hi
   simp only [storeWord]
-  rw [if_neg (by omega)]
+  rw [ite_eq_right (by omega)]
 
 /-- Code copied leaves the words outside where it lands. -/
 theorem loadWord_copy_other (code : List Nat) (off : Nat) {dest len k : Nat} (mem : Nat → Nat)
@@ -281,7 +281,7 @@ theorem loadWord_copy_other (code : List Nat) (off : Nat) {dest len k : Nat} (me
   rw [bytesAt_congr 32 k k]
   intro i hi
   simp only [copyCode]
-  rw [if_neg (by omega)]
+  rw [ite_eq_right (by omega)]
 
 theorem getD_drop : ∀ (n : Nat) (l : List Nat) (i : Nat), (drop n l).getD i 0 = l.getD (n + i) 0
   | 0, l, i => by simp [drop]
@@ -306,7 +306,7 @@ theorem loadWord_copy_same (code : List Nat) (off dest : Nat) (mem : Nat → Nat
   rw [bytesAt_congr 32 dest 0]
   intro i hi
   simp only [copyCode]
-  rw [if_pos ⟨by omega, by omega⟩, getD_drop, Nat.mod_mod]
+  rw [ite_eq_left ⟨by omega, by omega⟩, getD_drop, Nat.mod_mod]
   congr 2
   omega
 
@@ -318,14 +318,14 @@ theorem copyCode_split (code : List Nat) (off dest m : Nat) (mem : Nat → Nat) 
   -- By where `k` lies, and not by the conditions: `omega` on the negation
   -- of a conjunction rests on `Classical.choice`.
   rcases Nat.lt_or_ge k dest with h | h
-  · rw [if_neg (by omega), if_neg (by omega), if_neg (by omega)]
+  · rw [ite_eq_right (by omega), ite_eq_right (by omega), ite_eq_right (by omega)]
   · rcases Nat.lt_or_ge k (dest + 32) with h' | h'
-    · rw [if_pos ⟨by omega, by omega⟩, if_neg (by omega), if_pos ⟨by omega, by omega⟩]
+    · rw [ite_eq_left ⟨by omega, by omega⟩, ite_eq_right (by omega), ite_eq_left ⟨by omega, by omega⟩]
     · rcases Nat.lt_or_ge k (dest + 32 + m) with h'' | h''
-      · rw [if_pos ⟨by omega, by omega⟩, if_pos ⟨by omega, by omega⟩]
+      · rw [ite_eq_left ⟨by omega, by omega⟩, ite_eq_left ⟨by omega, by omega⟩]
         congr 2
         omega
-      · rw [if_neg (by omega), if_neg (by omega), if_neg (by omega)]
+      · rw [ite_eq_right (by omega), ite_eq_right (by omega), ite_eq_right (by omega)]
 
 
 /-- The test of an access: node `x` is below the number of entries of
@@ -852,10 +852,10 @@ theorem memOk_copy {cd : Call} {L : Loops} {env : Env} {g : List Node} {mt : Lis
   · have h2' : k < dest + 32 := h2
     rw [Nat.zero_add, getD_loadWord _ 0 (by omega : k - dest < 32)]
     simp only [copyCode]
-    rw [if_pos ⟨h1, h2'⟩, getD_drop, Nat.mod_mod, Nat.zero_add]
+    rw [ite_eq_left ⟨h1, h2'⟩, getD_drop, Nat.mod_mod, Nat.zero_add]
   · have hk' : k < dest ∨ dest + 32 ≤ k := hk
     simp only [copyCode]
-    rw [if_neg (by omega)]
+    rw [ite_eq_right (by omega)]
 
 theorem copy_ok {cd : Call} {L : Loops} {env : Env} {g : List Node} (code : List Nat) :
     ∀ (n off dest : Nat) (mt : List Seg) (mem : Nat → Nat),
@@ -865,7 +865,7 @@ theorem copy_ok {cd : Call} {L : Loops} {env : Env} {g : List Node} (code : List
       have e : copyCode code off dest (32 * 0) mem = mem := by
         funext k
         simp only [copyCode]
-        rw [if_neg (by omega)]
+        rw [ite_eq_right (by omega)]
       rw [e]
       exact h
   | n + 1, off, dest, mt, mem, h => by
@@ -880,12 +880,12 @@ theorem decode_len {op : Nat} {rest : List Nat} {i : Instr} {len : Nat} (h : dec
     len - 1 = (if 0x5f ≤ op ∧ op ≤ 0x7f then op - 0x5f else 0) := by
   unfold decode at h
   by_cases hp : 0x5f ≤ op ∧ op ≤ 0x7f
-  · simp only [hp, and_self, if_true] at h ⊢
+  · simp only [hp, and_self, ite_true] at h ⊢
     split at h
     · split at h <;> cases h
       omega
     · cases h
-  · simp only [hp, if_false] at h ⊢
+  · simp only [hp, ite_false] at h ⊢
     split at h
     · cases h
       rfl
@@ -974,14 +974,14 @@ theorem decode_append (l b : List Nat) (x : Instr × Nat) (h : decode l = some x
     simp only [decode, List.cons_append] at h ⊢
     split at h
     · rename_i hp
-      rw [if_pos hp]
+      rw [ite_eq_left hp]
       split at h
       · rename_i bytes t e
         rw [splitN_append _ rest b bytes t e]
         exact h
       · cases h
     · rename_i hp
-      rw [if_neg hp]
+      rw [ite_eq_right hp]
       exact h
 
 /-- A stretch of the code that is checked, then the rest of the code
@@ -1643,8 +1643,8 @@ theorem _root_.Adder.Op.eval_comm (o : Op) (hc : o.comm = true) {vals : List Nat
     obtain ⟨a, b, rfl⟩ := len2 h
     show (if b = a then 1 else 0) = (if a = b then 1 else 0)
     by_cases hab : a = b
-    · rw [if_pos hab, if_pos hab.symm]
-    · rw [if_neg hab, if_neg (fun e => hab e.symm)]
+    · rw [ite_eq_left hab, ite_eq_left hab.symm]
+    · rw [ite_eq_right hab, ite_eq_right (fun e => hab e.symm)]
   case and => obtain ⟨a, b, rfl⟩ := len2 h; exact Nat.and_comm _ _
   case or => obtain ⟨a, b, rfl⟩ := len2 h; exact Nat.or_comm _ _
   case xor => obtain ⟨a, b, rfl⟩ := len2 h; exact Nat.xor_comm _ _
@@ -2006,23 +2006,23 @@ theorem wordTag_bytes (asm : Option Given) : ∀ (ws : List Seg) (o : Nat) (t : 
         · rename_i hc
           obtain ⟨rfl, hl, hs⟩ := hc
           cases h
-          rw [if_pos ⟨by omega, by omega⟩, hs, Nat.zero_add, show off + j - off = j by omega]
+          rw [ite_eq_left ⟨by omega, by omega⟩, hs, Nat.zero_add, show off + j - off = j by omega]
         · split at h
           · rename_i hd
-            rw [if_neg (by omega)]
+            rw [ite_eq_right (by omega)]
             exact wordTag_bytes asm ws o t h j hj
           · cases h
       · rename_i off hr
         split at h
         · rename_i hd
-          rw [if_neg (by omega)]
+          rw [ite_eq_right (by omega)]
           exact wordTag_bytes asm ws o t h j hj
         · cases h
       · exact wordTag_bytes asm ws o t h j hj
       · rename_i off hr
         split at h
         · rename_i hd
-          rw [if_pos (by omega)]
+          rw [ite_eq_left (by omega)]
           exact wordTag_bytes asm ws o t h j hj
         · cases h
 
@@ -2293,13 +2293,13 @@ theorem spanTag_bytes (asm : Option Given) (o : Nat) {t : Tag} {i k : Nat} :
       split at h
       · rename_i hit
         cases h
-        rw [if_pos ⟨by omega, by omega⟩]
+        rw [ite_eq_left ⟨by omega, by omega⟩]
         exact ⟨by omega, by rw [show w.start + (o + j - a) = w.start + (o - a) + j by omega]⟩
       · obtain ⟨lt, eq⟩ := spanTag_bytes asm o ws _ h j hj
         rename_i miss
         have out := outside miss
         clear miss
-        split at lt <;> exact ⟨by omega, by rw [if_neg (by omega)]; exact eq⟩
+        split at lt <;> exact ⟨by omega, by rw [ite_eq_right (by omega)]; exact eq⟩
     case maybe a =>
       split at h
       · cases h
@@ -2307,12 +2307,12 @@ theorem spanTag_bytes (asm : Option Given) (o : Nat) {t : Tag} {i k : Nat} :
         rename_i miss
         have out := outside miss
         clear miss
-        split at lt <;> exact ⟨by omega, by rw [if_neg (by omega)]; exact eq⟩
+        split at lt <;> exact ⟨by omega, by rw [ite_eq_right (by omega)]; exact eq⟩
     case absent => exact spanTag_bytes asm o ws _ h j hj
     case above a =>
       split at h
       · obtain ⟨lt, eq⟩ := spanTag_bytes asm o ws _ h j hj
-        exact ⟨by omega, by rw [if_pos (by omega)]; exact eq⟩
+        exact ⟨by omega, by rw [ite_eq_left (by omega)]; exact eq⟩
       · cases h
 
 theorem checkSpans_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
@@ -2620,7 +2620,7 @@ theorem cbytes_next [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List N
           simp [storeByte])
         (fun k hk => by
           simp only [storeByte]
-          rw [if_neg (by omega)])
+          rw [ite_eq_right (by omega)])
         (fun h _ => by omega) hm
     · cases h
   · rename_i d o n ts htags
@@ -2641,11 +2641,11 @@ theorem cbytes_next [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List N
           exact memOk_places hc ha hp (dataTag_sound hc ho hdt)
             (fun k h1 h2 => by
               simp only [copyData]
-              rw [if_pos ⟨h1, h2⟩, Nat.zero_add, Nat.mod_mod]
+              rw [ite_eq_left ⟨h1, h2⟩, Nat.zero_add, Nat.mod_mod]
               exact (getD_loadWord cd.data ov (by omega)).symm)
             (fun k hk => by
               simp only [copyData]
-              rw [if_neg (by omega)])
+              rw [ite_eq_right (by omega)])
             (fun _ _ => Call.word_lt cd ov) hm
         · cases h
       · cases h
@@ -2763,11 +2763,11 @@ theorem filter_tags (asm : Option Given) (a b : Nat) (ws : List Seg) :
       · intro o ho
         simp only [List.filter_cons, hs, Bool.not_true, Bool.false_eq_true, ↓reduceIte, wordTag, hp, Place.reach,
           ih.1 o ho]
-        rw [if_neg (by omega), if_pos (by omega)]
+        rw [ite_eq_right (by omega), ite_eq_left (by omega)]
       · intro k hk
         simp only [List.filter_cons, hs, Bool.not_true, Bool.false_eq_true, ↓reduceIte, byteTag, hp, Place.reach,
           ih.2 k hk]
-        rw [if_neg (by omega)]
+        rw [ite_eq_right (by omega)]
 
 theorem compact_tags (asm : Option Given) : ∀ (n : Nat) (ws : List Seg),
     (∀ o, wordTag asm (compact n ws) o = wordTag asm ws o) ∧
@@ -3171,13 +3171,13 @@ theorem slotChoose_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : L
         cases nz with
         | true =>
           have hne : den μ cd L env g x' ≠ 0 := hfact
-          simp only [if_true] at hval
-          rw [if_neg hne]
+          simp only [ite_true] at hval
+          rw [ite_eq_right hne]
           exact hval
         | false =>
           have he : den μ cd L env g x' = 0 := hfact
           have hval' : v = den μ cd L env g e := by simpa using hval
-          rw [if_pos he]
+          rw [ite_eq_left he]
           exact hval'
       · cases h
     · cases h
@@ -3425,29 +3425,29 @@ theorem eqNum_den {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} 
     · rw [hd, isNum_sound hc hb]
     · rw [hd, isNum_sound hc ha]
       by_cases hk : den μ cd L env g b = k
-      · rw [if_pos hk, if_pos hk.symm]
-      · rw [if_neg hk, if_neg (fun h' => hk h'.symm)]
+      · rw [ite_eq_left hk, ite_eq_left hk.symm]
+      · rw [ite_eq_right hk, ite_eq_right (fun h' => hk h'.symm)]
   · cases h
 
 /-- On the way where the node is the number, the test took its branch. -/
 theorem eqNum_hit {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c) {e sel k v : Nat}
     (h : eqNum c e sel k = true) (hv : den μ cd L env g sel = v) (hk : v = k) :
     Chosen (den μ cd L env g e) true := by
-  rw [eqNum_den hc h, if_pos (hv.trans hk)]
+  rw [eqNum_den hc h, ite_eq_left (hv.trans hk)]
   exact Nat.one_ne_zero
 
 /-- And on a way where it is another, the other. -/
 theorem eqNum_miss {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c) {e sel k v : Nat}
     (h : eqNum c e sel k = true) (hv : den μ cd L env g sel = v) (hk : v ≠ k) :
     Chosen (den μ cd L env g e) false := by
-  rw [eqNum_den hc h, if_neg (fun h' => hk (hv.symm.trans h'))]
+  rw [eqNum_den hc h, ite_eq_right (fun h' => hk (hv.symm.trans h'))]
   rfl
 
 /-- And where the node is past every number tested. -/
 theorem eqNum_past {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c) {e sel k n : Nat}
     (h : eqNum c e sel k = true) (hv : n ≤ den μ cd L env g sel) (hk : k < n) :
     Chosen (den μ cd L env g e) false := by
-  rw [eqNum_den hc h, if_neg (by omega)]
+  rw [eqNum_den hc h, ite_eq_right (by omega)]
   rfl
 
 /-- LAST SEGMENT. An accepted final segment returns the kernel's output values. -/
@@ -3481,7 +3481,7 @@ theorem outcomeOf_held {cd : Call} {L : Loops} {env : Env} {g : List Node} {outs
       outcomeOf μ cd L env g outs (upReqs reqs) = .returns (outs.map (den μ cd L env g))
   | [], _ => outcomeOf_nil ..
   | (r, _) :: reqs, ⟨hr, hrest⟩ => by
-      rw [outcomeOf_cons, if_neg hr]
+      rw [outcomeOf_cons, ite_eq_right hr]
       exact outcomeOf_held hrest
 
 /-- The first requirement that fails is one whose data is `data`: those before
@@ -3505,8 +3505,8 @@ theorem outcomeOf_failsAt {cd : Call} {L : Loops} {env : Env} {g : List Node} {o
   | [], h => nomatch h
   | (r, d) :: reqs, h => by
       rcases h with ⟨hz, rfl⟩ | ⟨hnz, hrest⟩
-      · rw [outcomeOf_cons, if_pos hz]
-      · rw [outcomeOf_cons, if_neg hnz]
+      · rw [outcomeOf_cons, ite_eq_left hz]
+      · rw [outcomeOf_cons, ite_eq_right hnz]
         exact outcomeOf_failsAt hrest
 
 /-- LAST SEGMENT of a kernel with requirements, each known to hold on this
@@ -3647,7 +3647,7 @@ theorem outcomeOf_asked {cd : Call} {L : Loops} {env : Env} {g : List Node} {out
   | .nonzero r _ _ :: reqs, ⟨hr, hrest⟩ => by
       have ih := outcomeOf_asked (outs := outs) hrest
       have hr' : ¬ nth (eval μ cd L env g).1 r = 0 := hr
-      simp only [outcomeOf, firstFailure, hr', if_false] at ih ⊢
+      simp only [outcomeOf, firstFailure, hr', ite_false] at ih ⊢
       exact ih
   | .ran r :: reqs, ⟨hr, hrest⟩ => by
       have ih := outcomeOf_asked (outs := outs) hrest
@@ -3659,12 +3659,12 @@ theorem outcomeOf_asked {cd : Call} {L : Loops} {env : Env} {g : List Node} {out
       simp only [outcomeOf, firstFailure, Ran] at ih hr ⊢
       rcases hr with hc | hr
       · have hc' : nth (eval μ cd L env g).1 c = 0 := hc
-        rw [if_pos hc']
+        rw [ite_eq_left hc']
         exact ih
       · by_cases hc' : nth (eval μ cd L env g).1 c = 0
-        · rw [if_pos hc']
+        · rw [ite_eq_left hc']
           exact ih
-        · rw [if_neg hc', hr]
+        · rw [ite_eq_right hc', hr]
           exact ih
 
 /-- The first thing asked that does not hold fails with `data`: what is
@@ -3716,10 +3716,10 @@ theorem outcomeOf_refused {cd : Call} {L : Loops} {env : Env} {g : List Node} {o
   | .nonzero r d args :: reqs, h => by
       rcases h with ⟨hz, rfl⟩ | ⟨hnz, hrest⟩
       · have hz' : nth (eval μ cd L env g).1 r = 0 := hz
-        simp only [outcomeOf, firstFailure, hz', if_true, den]
+        simp only [outcomeOf, firstFailure, hz', ite_true, den]
       · have ih := outcomeOf_refused (outs := outs) hrest
         have hnz' : ¬ nth (eval μ cd L env g).1 r = 0 := hnz
-        simp only [outcomeOf, firstFailure, hnz', if_false] at ih ⊢
+        simp only [outcomeOf, firstFailure, hnz', ite_false] at ih ⊢
         exact ih
   | .ran r :: reqs, h => by
       rcases h with hf | ⟨hr, hrest⟩
@@ -3732,18 +3732,18 @@ theorem outcomeOf_refused {cd : Call} {L : Loops} {env : Env} {g : List Node} {o
   | .ranIf c r :: reqs, h => by
       rcases h with ⟨hc, hf⟩ | ⟨hr, hrest⟩
       · have hc' : ¬ nth (eval μ cd L env g).1 c = 0 := hc
-        simp only [outcomeOf, firstFailure, Failed, hc', if_false] at hf ⊢
+        simp only [outcomeOf, firstFailure, Failed, hc', ite_false] at hf ⊢
         rw [hf]
       · have ih := outcomeOf_refused (outs := outs) hrest
         simp only [outcomeOf, firstFailure, Ran] at ih hr ⊢
         rcases hr with hc | hr
         · have hc' : nth (eval μ cd L env g).1 c = 0 := hc
-          rw [if_pos hc']
+          rw [ite_eq_left hc']
           exact ih
         · by_cases hc' : nth (eval μ cd L env g).1 c = 0
-          · rw [if_pos hc']
+          · rw [ite_eq_left hc']
             exact ih
-          · rw [if_neg hc', hr]
+          · rw [ite_eq_right hc', hr]
             exact ih
 
 /-- LAST SEGMENT of a kernel that asks, everything asked known to hold on

@@ -69,7 +69,7 @@ theorem arrayFrame (hc : CtxOk g c) {bs f y lo a e pc j r}
       intro k _ hk
       rw [fit.base0] at hk
       change k < lo ∨ lo + 32*n ≤ k at hk
-      exact if_neg (by omega))
+      exact ite_eq_right (by omega))
     (by rw [val,hlen]; rfl)
     (by intro i hi; rw [fit.base0,val,← read]; exact readAt _ _ _ _ hi)
   have blk : Block cd c.code (unpackArray lo r e) [] z (e::r::lo::n::[lo+32*n]) m := by
@@ -310,7 +310,7 @@ theorem stubArray (hc : CtxOk g c) {bs f addr code pc j ok t e r lo region a y i
   rw [res] at run
   let z := copyBytes (wordsBytes ws) base (32*n) u
   have outside (q : Nat) (hq : q < base ∨ base+32*n ≤ q) : z q = u q :=
-    if_neg (by omega)
+    ite_eq_right (by omega)
   obtain ⟨hm',hr'⟩ := Slice.memory (m := u) hm.2 hm.1.2.2 ht safe (by
     intro q hq
     unfold u packet

@@ -84,7 +84,7 @@ theorem blockFor (base sizeAt ptr : Nat) (bounded : base ≤ 224) (cd : Call) (c
     .cons (t := 5::(n+31)::a::s) (n := q) (fun _ _ => rfl) <|
     .cons (t := k::a::s) (n := q) (fun _ _ => rfl) <|
     .cons (t := 5::k::a::s) (n := q) (fun _ _ => rfl) <|
-    .cons (t := 32*k::a::s) (n := q) (fun _ _ => by simp only [execI,if_pos (by decide : 5 < 256),show 2^5 = 32 by decide,hk]) <|
+    .cons (t := 32*k::a::s) (n := q) (fun _ _ => by simp only [execI,ite_eq_left (by decide : 5 < 256),show 2^5 = 32 by decide,hk]) <|
     .cons (t := 32*(h+k)::s) (n := q) (fun _ _ => by simp only [execI,ht]) <|
     .cons (fun _ _ => rfl) .nil
 
@@ -118,7 +118,7 @@ theorem contentsFor (base : Nat) (cd : Call) (m : Nat → Nat) (h off n : Nat) :
   congr 1
   · apply words_eq
     intro i hi
-    rw [buffer, copyData, if_neg (by omega), storeWord, if_neg (by omega)]
+    rw [buffer, copyData, ite_eq_right (by omega), storeWord, ite_eq_right (by omega)]
   · apply words_eq
     intro i hi
     let b := base+32*h
@@ -127,7 +127,7 @@ theorem contentsFor (base : Nat) (cd : Call) (m : Nat → Nat) (h off n : Nat) :
     have z : (bytesOf 32 0).getD (b+i-(b+n)) 0 = 0 :=
       getD_loadWord (fun _ => 0) 0 (by omega)
     change buffer cd m b off n (b+i) % 256 = _
-    rw [buffer,copyData,if_neg (by omega),storeWord,if_pos ⟨by omega,by omega⟩,z]
+    rw [buffer,copyData,ite_eq_right (by omega),storeWord,ite_eq_left ⟨by omega,by omega⟩,z]
     simp [lt]
 
 def check (μ : Nat) (c : Ctx) (s : CState) : Bool :=
@@ -169,7 +169,7 @@ theorem sound [Modulus μ] (hc : CtxOk g c) (ok : check μ c s = true)
       ((setup cd _ m.stack m.mem _ (Nat.lt_trans fit big)).append
         (blockFor 96 64 32 (by decide) cd _ _ _ h (by omega))) ht
     apply reaches_done
-    simp only [step, instr_decode hc ret, execI, Nat.mul_mod_right, if_true,
+    simp only [step, instr_decode hc ret, execI, Nat.mul_mod_right, ite_true,
       Nat.mul_div_cancel_left _ (by decide : 0 < 32), contentsFor]
   · cases trace
 
@@ -235,13 +235,13 @@ theorem bytes_abi (cd : Call) (off n : Nat) (unused : List Nat) (fit : n < limit
     wordsBytes (encode cd (2::off::n::32::n::unused)) =
       bytesOf 32 32 ++ (bytesOf 32 n ++
         (bytesAt cd.data off n ++ List.replicate (32*((n+31)/32)-n) 0)) := by
-  rw [encode, CountedReturn.count, if_pos (by simp), Nat.mod_eq_of_lt fit]
+  rw [encode, CountedReturn.count, ite_eq_left (by simp), Nat.mod_eq_of_lt fit]
   change wordsBytes (32::n::payload cd off n) = _
   rw [wordsBytes, wordsBytes, payload_bytes]
 
 theorem words_abi (cd : Call) (off n : Nat) (unused : List Nat) (fit : 32*n < limit) :
     encode cd (2::off::32*n::32::n::unused) = 32::n::readWords cd.data off n := by
-  rw [encode, CountedReturn.count, if_pos (by simp), Nat.mod_eq_of_lt fit]
+  rw [encode, CountedReturn.count, ite_eq_left (by simp), Nat.mod_eq_of_lt fit]
   change 32::n::payload cd off (32*n) = _
   unfold payload
   rw [show (32*n+31)/32 = n by omega]
@@ -252,7 +252,7 @@ theorem words_abi (cd : Call) (off n : Nat) (unused : List Nat) (fit : 32*n < li
 
 theorem static_abi (cd : Call) (xs unused : List Nat) :
     encode cd (xs.length::0::0::(xs ++ unused)) = xs := by
-  rw [encode, CountedReturn.count, if_pos (by simp; omega), List.take_left]
+  rw [encode, CountedReturn.count, ite_eq_left (by simp; omega), List.take_left]
   change xs ++ [] = xs
   exact List.append_nil _
 
@@ -351,7 +351,7 @@ theorem sound [Modulus μ] (hc : CtxOk g c) (ok : check μ c s = true)
       apply loadWord_congr
       intro j hj
       unfold y
-      rw [buffer, copyData, if_neg (by omega), storeWord_out _ _ _ (Or.inl (by omega))]
+      rw [buffer, copyData, ite_eq_right (by omega), storeWord_out _ _ _ (Or.inl (by omega))]
     have hz (i : Nat) (hi : i ≤ 192) : loadWord z i = loadWord m.mem i :=
       Eq.trans (loadWord_congr fun _ hj => storeWord_out _ _ _ (Or.inl (by omega))) (hy i hi)
     have hn : n < limit := Nat.mod_lt _ (by decide)
@@ -364,7 +364,7 @@ theorem sound [Modulus μ] (hc : CtxOk g c) (ok : check μ c s = true)
           (blockFor 224 64 32 (by decide) cd _ _ _ h (by omega))).append
           (insert cd _ _ y u hu)).append final) ht
     apply reaches_done
-    simp only [step, instr_decode hc ret, execI, Nat.mul_mod_right, if_true,
+    simp only [step, instr_decode hc ret, execI, Nat.mul_mod_right, ite_true,
       Nat.mul_div_cancel_left _ (by decide : 0 < 32), contentsFor, z,
       inserted _ _ _ _ (loadWord_lt _ _), hy 192 (by decide), hy 160 (by decide)]
     simp only [y, u, contentsFor, n, h]

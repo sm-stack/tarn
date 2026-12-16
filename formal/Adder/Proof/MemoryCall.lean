@@ -37,7 +37,7 @@ theorem direct_block (cd : Call) (code : List Nat) (p : Precompile) (addr d o n 
     unfold m
     cases out with
     | none => exact hz
-    | some bs => simp only [copyBytes,if_neg (by omega : ¬(d ≤ i ∧ i < d + min (min 32 bs.length) bs.length)),hz]
+    | some bs => simp only [copyBytes,ite_eq_right (by omega : ¬(d ≤ i ∧ i < d + min (min 32 bs.length) bs.length)),hz]
   rw [← value]
   let ok := projectCall true (precompileWord cd p input)
   exact .cons (t := 0::d::o::n::s) (n := mem) (fun _ _ => rfl) <|

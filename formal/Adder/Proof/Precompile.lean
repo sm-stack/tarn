@@ -26,7 +26,7 @@ theorem padded (mem : Nat → Nat) (d : Nat) (out : List Nat) :
     intro i hi
     unfold k at hi
     simp only [m,copyBytes,Nat.min_eq_left (Nat.min_le_right 32 out.length),
-      if_pos (And.intro (Nat.le_add_right d i) (Nat.add_lt_add_left hi d)),Nat.mod_mod]
+      ite_eq_left (And.intro (Nat.le_add_right d i) (Nat.add_lt_add_left hi d)),Nat.mod_mod]
   have tail : bytesAt m (d+k) (32-out.length) = List.replicate (32-out.length) 0 := by
     have zero : bytesOf 32 0 = List.replicate 32 0 := by decide
     have h : ∀ n o, bytesAt (fun _ => 0) o n = List.replicate n 0 := by
@@ -38,7 +38,7 @@ theorem padded (mem : Nat → Nat) (d : Nat) (out : List Nat) :
     apply bytesAt_congr
     intro i hi
     unfold k
-    simp only [m,copyBytes,if_neg (by omega : ¬(d ≤ d+min 32 out.length+i ∧
+    simp only [m,copyBytes,ite_eq_right (by omega : ¬(d ≤ d+min 32 out.length+i ∧
       d+min 32 out.length+i < d+min (min 32 out.length) out.length))]
     rw [storeWord_in _ _ _ (by omega) (by omega),zero]
     rw [getD_of_lt _ (by rw [List.length_replicate]; omega),List.getElem_replicate]
@@ -85,7 +85,7 @@ theorem finish_block (cd : Call) (code : List Nat) (p : Precompile) (addr d n : 
     unfold m
     cases out with
     | none => exact hz
-    | some bs => simp only [copyBytes,if_neg (by omega : ¬(d ≤ i ∧ i < d + min (min 32 bs.length) bs.length)),hz]
+    | some bs => simp only [copyBytes,ite_eq_right (by omega : ¬(d ≤ i ∧ i < d + min (min 32 bs.length) bs.length)),hz]
   rw [← value]
   let ok := projectCall true (precompileWord cd p input)
   exact .cons (t := 0::d::n::s) (n := mem) (fun _ _ => rfl) <|
@@ -167,7 +167,7 @@ theorem prepare_block (cd : Call) (code : List Nat) (d : Nat) (s xs : List Nat)
     | [o,n] =>
       let m := copyData cd.data o (d+32) n mem
       have hn := hw n (by simp)
-      refine ⟨m,n,fun i hi => if_neg (by simp at hi; omega), Slice.copied .., ?_⟩
+      refine ⟨m,n,fun i hi => ite_eq_right (by simp at hi; omega), Slice.copied .., ?_⟩
       exact .cons (t := o::d::n::s) (n := mem) (fun _ _ => rfl) <|
         .cons (t := n::o::d::n::s) (n := mem) (fun _ _ => rfl) <|
         .cons (t := o::n::d::n::s) (n := mem) (fun _ _ => rfl) <|
@@ -220,8 +220,8 @@ theorem wipe_block (cd : Call) (code : List Nat) (ok v d n : Nat) (s : List Nat)
     funext i
     simp only [copyCode]
     refine Decidable.byCases (p := d ≤ i ∧ i < d + len) (fun h => ?_) (fun h => ?_)
-    · rw [if_pos h, getD_of_ge _ (by omega),hz i h.1]
-    · rw [if_neg h]
+    · rw [ite_eq_left h, getD_of_ge _ (by omega),hz i h.1]
+    · rw [ite_eq_right h]
       apply hs i
       cases Nat.lt_or_ge i d with
       | inl a => exact .inl a
@@ -312,7 +312,7 @@ theorem call_to [Modulus μ] (hc : CtxOk g c) {Q : Machine → Prop} (hq : Back 
         obtain ⟨hm',hr'⟩ := Slice.memory hr hw ht hd (m := m) (fun i hi =>
           (sm i (by omega)).trans (sa i (by split <;> omega)))
         refine ⟨m,hm',hr',bound,?_⟩
-        simpa only [program,save,Bool.false_eq_true,if_false,List.nil_append,List.append_nil] using
+        simpa only [program,save,Bool.false_eq_true,ite_false,List.nil_append,List.append_nil] using
           (show Block cd c.code (prepare data xs.length ++ finish addr) _ _ _ _ from put.append run)
       · obtain ⟨rfl,code,can⟩ := hclear rfl
         have hz := (untouched hr ht hd can).2
@@ -320,7 +320,7 @@ theorem call_to [Modulus μ] (hc : CtxOk g c) {Q : Machine → Prop} (hq : Back 
         have saved : Block cd c.code (save true) (d::n::rest) a (d::n::d::rest) a :=
           .cons (t := n::d::rest) (n := a) (fun _ _ => rfl) (.cons (fun _ _ => rfl) .nil)
         have wipe' := wipe_block cd c.code bit val' d xs.length rest m mem code hz
-          (fun i hi => (sm i (by omega)).trans (sa i (by simp only [Bool.false_eq_true,if_false,len]; exact hi)))
+          (fun i hi => (sm i (by omega)).trans (sa i (by simp only [Bool.false_eq_true,ite_false,len]; exact hi)))
         exact ⟨mem,hw,hr,bound,put.append (saved.append (run.append wipe'))⟩
     apply run.back hc hq tr
     apply k

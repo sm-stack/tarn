@@ -53,7 +53,7 @@ theorem copied (code : List Nat) (base i w dest : Nat) (mem : Nat → Nat)
   apply congrArg (fun bs => beNat bs 0)
   apply bytesAt_congr
   intro j hj
-  simp only [copyCode, if_pos (show dest ≤ dest+j ∧ dest+j < dest+w from ⟨Nat.le_add_right _ _, Nat.add_lt_add_left hj _⟩),
+  simp only [copyCode, ite_eq_left (show dest ≤ dest+j ∧ dest+j < dest+w from ⟨Nat.le_add_right _ _, Nat.add_lt_add_left hj _⟩),
     Nat.add_sub_cancel_left, Nat.mod_mod, Nat.zero_add, getD_drop]
 
 def trace (c : Ctx) : List Instr → Nat → Option Nat
@@ -157,7 +157,7 @@ theorem scaleBlock (code : List Nat) (x k : Nat) (s : List Nat) (mem : Nat → N
   unfold scale
   split
   · subst k; simp; exact .nil
-  · have h : (if k < 256 then (x*2^k)%W else 0) = x*2^k := by rw [if_pos (by omega), Nat.mod_eq_of_lt hx]
+  · have h : (if k < 256 then (x*2^k)%W else 0) = x*2^k := by rw [ite_eq_left (by omega), Nat.mod_eq_of_lt hx]
     exact .cons (n := mem) (t := k::x::s) (fun _ _ => rfl)
       (.cons (n := mem) (t := x*2^k::s) (fun _ _ => by simp only [execI, h]) .nil)
 
@@ -168,7 +168,7 @@ theorem trimBlock (code : List Nat) (x w : Nat) (s : List Nat) (mem : Nat → Na
   · subst w; simp; exact .nil
   · exact .cons (n := mem) (t := (256-8*w)::x::s) (fun _ _ => rfl)
       (.cons (n := mem) (t := x / 2^(256-8*w)::s)
-        (fun _ _ => by simp only [execI, if_pos (show 256-8*w < 256 by omega)]) .nil)
+        (fun _ _ => by simp only [execI, ite_eq_left (show 256-8*w < 256 by omega)]) .nil)
 
 def lost (dest w : Nat) : Seg := ⟨.gone dest,w,.any,0⟩
 
@@ -183,17 +183,17 @@ theorem memory {ws : List Seg} {mem : Nat → Nat} (code : List Nat) (o d w : Na
     · intro k t ht
       change (if k + 32 ≤ d ∨ d + w ≤ k then wordTag asm ws k else none) = some t at ht
       by_cases hk : k + 32 ≤ d ∨ d + w ≤ k
-      · rw [if_pos hk] at ht
+      · rw [ite_eq_left hk] at ht
         rw [loadWord_congr (g := mem) (fun j hj => by
-          simp only [copyCode, if_neg (show ¬(d ≤ k+j ∧ k+j < d+w) by omega)])]
+          simp only [copyCode, ite_eq_right (show ¬(d ≤ k+j ∧ k+j < d+w) by omega)])]
         exact h1 k t ht
-      · rw [if_neg hk] at ht; cases ht
+      · rw [ite_eq_right hk] at ht; cases ht
     · intro k t i ht
       change (if d ≤ k ∧ k < d+w then none else byteTag asm ws k) = some (t,i) at ht
       by_cases hk : d ≤ k ∧ k < d+w
-      · rw [if_pos hk] at ht; cases ht
-      · rw [if_neg hk] at ht
-        simp only [copyCode, if_neg hk]
+      · rw [ite_eq_left hk] at ht; cases ht
+      · rw [ite_eq_right hk] at ht
+        simp only [copyCode, ite_eq_right hk]
         exact h2 k t i ht
   · apply regsOk_grew _ hr
     refine ⟨[lost d w],rfl,?_,?_⟩
@@ -203,7 +203,7 @@ theorem memory {ws : List Seg} {mem : Nat → Nat} (code : List Nat) (o d w : Na
       intro j lo e
       cases e
     · intro k hk
-      exact if_neg (hk _ List.mem_cons_self)
+      exact ite_eq_right (hk _ List.mem_cons_self)
 
 
 /-- Code metadata, separate from the proof that the code contains the bytes. -/
@@ -264,13 +264,13 @@ theorem lookupBlock {code t xs} {addr : Option Nat} (h : imageOk (source cd code
     have g := guardBlock (cd := cd) code t.len x s mem
     dsimp only at g
     by_cases hi : x < t.len
-    · rw [if_pos hi, Nat.mul_one, Nat.mod_eq_of_lt hx] at g
+    · rw [ite_eq_left hi, Nat.mul_one, Nat.mod_eq_of_lt hx] at g
       obtain ⟨b,hb⟩ := coreBlock (cd := cd) h d x (1::s) mem hi
       refine ⟨t.base+x*t.width, (g.append b).append ?_, hb⟩
       refine .cons (n := _) (t := nth xs x :: s) ?_ .nil
       intro pc len
       simp only [execI,Nat.mul_one,Nat.mod_eq_of_lt hb]
-    · rw [if_neg hi, Nat.mul_zero, Nat.zero_mod] at g
+    · rw [ite_eq_right hi, Nat.mul_zero, Nat.zero_mod] at g
       obtain ⟨b,_⟩ := coreBlock (cd := cd) h d 0 (0::s) mem hn
       have hl : t.len = xs.length := by
         simp only [imageOk, Bool.and_eq_true, decide_eq_true_eq] at h

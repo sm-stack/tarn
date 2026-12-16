@@ -350,7 +350,7 @@ theorem aturn_goes {cd : Call} {B : Body} {reqs : List (Nat × List Nat)} (hreq 
     have hz : den μ cd Lb (loopEnv B.next.length σ r) B.nodes s = 0 := by
       rw [← den_regs μ cd Lb E]
       exact hs
-    simp only [hz, if_true]
+    simp only [hz, ite_true]
 
 theorem aturn_stops {cd : Call} {B : Body} {reqs : List (Nat × List Nat)} (hreq : B.requires = turnReqs reqs (nestedReq B.requires))
     {E : Env} {r : Nat} {σ : St} (hh : TurnResult μ cd Lb (aenv E B.next.length σ r) B reqs none)
@@ -367,7 +367,7 @@ theorem aturn_stops {cd : Call} {B : Body} {reqs : List (Nat × List Nat)} (hreq
     have hnz : ¬ den μ cd Lb (loopEnv B.next.length σ r) B.nodes s = 0 := by
       rw [← den_regs μ cd Lb E]
       exact hs
-    simp only [hnz, if_false]
+    simp only [hnz, ite_false]
 
 theorem aturn_fails {cd : Call} {B : Body} {reqs : List (Nat × List Nat)} (hreq : B.requires = turnReqs reqs (nestedReq B.requires))
     {E : Env} {r : Nat} {σ : St} {data : List Nat}
@@ -466,9 +466,9 @@ theorem aslotTurn_sound [Modulus μ] {cd : Call} {B : Body} {c : Ctx} (hc : CtxO
     simp only [Bool.and_eq_true, beq_iff_eq] at h
     obtain ⟨rfl, rfl⟩ := h
     obtain ⟨h1, h2⟩ := hb
-    simp only [aenv_apply, if_true] at h1 h2
+    simp only [aenv_apply, ite_true] at h1 h2
     refine ⟨?_, by omega⟩
-    simp only [aenv_apply, if_true]
+    simp only [aenv_apply, ite_true]
     omega
   · rename_i j j'
     have : j = j' := by simpa using h
@@ -485,7 +485,7 @@ theorem aslotTurn_sound [Modulus μ] {cd : Call} {B : Body} {c : Ctx} (hc : CtxO
       · rename_i o hnext
         obtain ⟨hval, hlt⟩ := isUnder_sound hc hK h hb
         refine ⟨?_, hlt⟩
-        rw [den_wvar μ cd Lb _ B.nodes (ctx_node hc hn), aenv_apply, if_neg (by omega)]
+        rw [den_wvar μ cd Lb _ B.nodes (ctx_node hc hn), aenv_apply, ite_eq_right (by omega)]
         show v = nth (B.next.map (den μ cd Lb (loopEnv size σ (r + 1)) B.nodes)) j
         rw [nth_map _ B.next j o hnext]
         exact hval.trans (den_regs μ cd Lb E _ B.nodes o)
@@ -837,7 +837,7 @@ theorem savedStack {before : CState} {m : Machine} {i : Nat} {t : Tag}
       cases k with
       | zero => simp
       | succ k => exact fun e => Nat.succ_lt_succ (ih k e)
-  exact if_pos (bound _ _ h)
+  exact ite_eq_left (bound _ _ h)
 
 def borrow (before : CState) (rel : Tag → Tag → Bool) (off : Nat) (f a : Tag) : Bool :=
   match f with
@@ -886,12 +886,12 @@ theorem aentry_transfer [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g body
       (E' := { env with kept := savedWords before m, saved := capture (aden μ cd L env g) env.saved }) (count := some count) hg hc
       (fun j hj => by
         show (if j = size then _ else _) = _
-        rw [if_neg (by omega)])
+        rw [ite_eq_right (by omega)])
       rfl
       (fun cn hcn => by
         cases hcn
         show (if size = size then _ else _) = _
-        rw [if_pos rfl])
+        rw [ite_eq_left rfl])
       rfl)) mmem hr
   refine ⟨⟨by rw [mpc, hpc], ?_, h1⟩, h2⟩
   exact enterTags_sound (ks := savedWords before m)
@@ -905,14 +905,14 @@ theorem aentry_transfer [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g body
       (E' := { env with kept := savedWords before m, saved := capture (aden μ cd L env g) env.saved }) (count := some count) hg hc
       (fun j hj => by
         show (if j = size then _ else _) = _
-        rw [if_neg (by omega)])
+        rw [ite_eq_right (by omega)])
       rfl
       (fun cn hcn => by
         cases hcn
         show (if size = size then _ else _) = _
-        rw [if_pos rfl])
+        rw [ite_eq_left rfl])
       rfl))
-    0 _ _ _ htags mst (fun i hi => by rw [Nat.zero_add]; exact if_pos hi)
+    0 _ _ _ htags mst (fun i hi => by rw [Nat.zero_add]; exact ite_eq_left hi)
 
 /-! ### Out of a loop -/
 
@@ -1060,7 +1060,7 @@ theorem shifted_ok {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx}
   simp only [shiftedOk, Bool.and_eq_true, decide_eq_true_eq] at h
   obtain ⟨⟨hn,hx',hy,hd⟩,num⟩ := h
   rw [den_op μ cd L env g (ctx_node hc hn) ⟨hy,hx',trivial⟩]
-  simp only [List.map, Op.eval, isNum_sound hc num, if_pos hd]
+  simp only [List.map, Op.eval, isNum_sound hc num, ite_eq_left hd]
   exact Nat.le_trans (Nat.mod_le _ _) (Nat.mul_le_mul_right _ hx)
 
 def rangeSizeOk (c : Ctx) (n x y t z u : Nat) : Bool :=
@@ -1104,7 +1104,7 @@ theorem tally_turns (μ : Nat) (cd : Call) (L : Loops) {B : Body} {j o t inc x y
       rw [nth_map _ _ j o ho, den_ite μ cd L e B.nodes hi ht hinc hx,
         den_op μ cd L e B.nodes ha ⟨hx',hy,trivial⟩]
       simp only [List.map, Op.eval, den_num μ cd L e B.nodes h1, den_wvar μ cd L e B.nodes hv]
-      have eq : e j = nth σ.words j := if_neg (Nat.ne_of_lt hj)
+      have eq : e j = nth σ.words j := ite_eq_right (Nat.ne_of_lt hj)
       rw [eq]
       split
       · omega
@@ -1221,7 +1221,7 @@ theorem aslotExit_sound {cd : Call} {L : Loops} {env : Env} {g body : List Node}
       obtain ⟨⟨⟨rfl, rfl, rfl, rfl, rfl, hlt, hco⟩, hbi⟩, hba⟩ := h
       obtain ⟨hval, hw⟩ := he
       refine ⟨?_, hw⟩
-      rw [den_wvar μ cd Lb _ body (ctx_node hc hvj), aenv_apply, if_neg (by omega)] at hval
+      rw [den_wvar μ cd Lb _ body (ctx_node hc hvj), aenv_apply, ite_eq_right (by omega)] at hval
       rw [den_aloop μ cd L env g (ctx_node hg ho) hco (allBelowB_sound _ hbi) (allBelowB_sound _ hba), hL]
       exact hval
     · cases h
@@ -1278,7 +1278,7 @@ theorem fixed_turns (μ : Nat) (cd : Call) (L : Loops) {B : Body} {j x : Nat}
     let e := loopEnv B.next.length σ (r+1)
     have step : nth (B.next.map (den μ cd L e B.nodes)) j = nth σ.words j := by
       rw [nth_map _ _ j x ho, den_wvar μ cd L e B.nodes hv]
-      exact if_neg (Nat.ne_of_lt hj)
+      exact ite_eq_right (Nat.ne_of_lt hj)
     let v := eval μ cd L e B.nodes
     let next : St := ⟨B.next.map (nth v.1), B.anext.map (anth v.2)⟩
     have hs : nth next.words j = nth σ.words j := step
@@ -1359,7 +1359,7 @@ theorem aexitUsing_at {cd : Call} {L : Loops} {env : Env} {g : List Node} {B : B
           have ht := he.1
           rw [den_wvar μ cd Lb _ B.nodes (ctx_node hc hx)] at ht
           change v = (if j = B.next.length then r' else nth σ'.words j) at ht
-          rw [if_neg (Nat.ne_of_lt hj), eq] at ht
+          rw [ite_eq_right (Nat.ne_of_lt hj), eq] at ht
           exact ⟨ht.trans (nth_map _ init j o hi), he.2⟩
         · contradiction
       · contradiction
@@ -1515,7 +1515,7 @@ theorem aenter_transfer [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g body
       (e := callEnv ⟨args.map (den μ cd L env g), aargs.map (aden μ cd L env g)⟩)
       (E' := { env with kept := savedWords before m, saved := capture (aden μ cd L env g) env.saved }) (count := none) hg hc (fun j _ => rfl) rfl
       (fun cn hcn => by cases hcn) rfl))
-    0 _ _ _ htags mst (fun i hi => by rw [Nat.zero_add]; exact if_pos hi)
+    0 _ _ _ htags mst (fun i hi => by rw [Nat.zero_add]; exact ite_eq_left hi)
 
 /-- A call of a body that asks nothing returns what its `next` and
     `anext` name. -/
@@ -1560,10 +1560,10 @@ theorem acalledBelow_at (μ : Nat) (cd : Call) {bodies : List Body} {f : Nat} {B
       by_cases hn : f = n
       · subst hn
         show (if f = f then _ else _) = _
-        rw [if_pos rfl, h]
+        rw [ite_eq_left rfl, h]
       · have := acalledBelow_at μ cd h n (Nat.lt_of_le_of_ne (Nat.le_of_lt_succ hf) hn) args
         show (if f = n then _ else _) = _
-        rw [if_neg hn]
+        rw [ite_eq_right hn]
         exact this
 
 theorem acalledOf_at (μ : Nat) (cd : Call) {bodies : List Body} {f : Nat} {B : Body} (h : bodyAt bodies f = some B)
@@ -1836,7 +1836,7 @@ theorem lt_cap {cd : Call} {L : Loops} {env : Env} {g : List Node} {x n c C : Na
   have h' : den μ cd L env g x ≠ 0 := h
   by_cases hlt : den μ cd L env g n < C
   · omega
-  · rw [e, if_neg hlt] at h'
+  · rw [e, ite_eq_right hlt] at h'
     exact absurd rfl h'
 
 theorem lt_bound {cd : Call} {L : Loops} {env : Env} {g : List Node} {x n c C : Nat}
@@ -1848,7 +1848,7 @@ theorem lt_bound {cd : Call} {L : Loops} {env : Env} {g : List Node} {x n c C : 
   have h' : den μ cd L env g x ≠ 0 := h
   by_cases hlt : den μ cd L env g n < C
   · omega
-  · rw [e, if_neg hlt] at h'
+  · rw [e, ite_eq_right hlt] at h'
     exact absurd rfl h'
 
 /-- The false arm of C < n certifies the inclusive allocation guard n <= C. -/
@@ -1860,7 +1860,7 @@ theorem le_cap {cd : Call} {L : Loops} {env : Env} {g : List Node} {x n c C : Na
   rw [den_num μ cd L env g hc] at e
   have h' : den μ cd L env g x = 0 := h
   by_cases hlt : C < den μ cd L env g n
-  · rw [e, if_pos hlt] at h'
+  · rw [e, ite_eq_left hlt] at h'
     contradiction
   · omega
 
@@ -1872,7 +1872,7 @@ theorem le_bound {cd : Call} {L : Loops} {env : Env} {g : List Node} {x n c C : 
   rw [den_num μ cd L env g hc] at e
   have h' : den μ cd L env g x = 0 := h
   by_cases hlt : C < den μ cd L env g n
-  · rw [e, if_pos hlt] at h'
+  · rw [e, ite_eq_left hlt] at h'
     contradiction
   · omega
 
@@ -1934,13 +1934,13 @@ theorem flip_known {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx}
       show den μ cd L env g m' = 0
       by_cases hz : den μ cd L env g m' = 0
       · exact hz
-      · rw [e, if_neg hz] at h1
+      · rw [e, ite_eq_right hz] at h1
         exact absurd rfl h1
     | false =>
       have h1 : den μ cd L env g x = 0 := hx
       show den μ cd L env g m' ≠ 0
       intro hz
-      rw [e, if_pos hz] at h1
+      rw [e, ite_eq_left hz] at h1
       cases h1
   · cases h
 
@@ -1985,11 +1985,11 @@ theorem aunder_sound {cd : Call} {body : List Node} {c : Ctx} (hc : CtxOk body c
           split
           · rename_i ht
             have h1 : den μ cd Lb env body t ≠ 0 := signOf_sound hc hK fuel t ht
-            rw [e, if_neg h1]
+            rw [e, ite_eq_right h1]
             exact aunder_sound hc hK fuel a
           · rename_i ht
             have h0 : den μ cd Lb env body t = 0 := signOf_sound hc hK fuel t ht
-            rw [e, if_pos h0]
+            rw [e, ite_eq_left h0]
             exact aunder_sound hc hK fuel b
           · split
             · subst b
@@ -2099,7 +2099,7 @@ theorem qtyTurn_val {cd : Call} {B : Body} {c : Ctx} (hc : CtxOk B.nodes c) {E :
         · rename_i o hnext
           cases h
           show den μ cd Lb _ B.nodes v = den μ cd Lb _ B.nodes o
-          rw [den_wvar μ cd Lb _ B.nodes (ctx_node hc hn), aenv_apply, if_neg (by omega)]
+          rw [den_wvar μ cd Lb _ B.nodes (ctx_node hc hn), aenv_apply, ite_eq_right (by omega)]
           show nth (B.next.map (den μ cd Lb (loopEnv size σ (r + 1)) B.nodes)) j = _
           rw [nth_map _ B.next j o hnext]
           exact (den_regs μ cd Lb E _ B.nodes o).symm
@@ -2129,7 +2129,7 @@ theorem isCtr_val {cd : Call} {body : List Node} {c : Ctx} (hc : CtxOk body c) {
     · rename_i j hn
       have e : j = size := Nat.eq_of_beq_eq_true h
       show den μ cd Lb _ body v = r
-      rw [den_wvar μ cd Lb _ body (ctx_node hc hn), aenv_apply, if_pos e]
+      rw [den_wvar μ cd Lb _ body (ctx_node hc hn), aenv_apply, ite_eq_left e]
     · cases h
   | lit k => cases h
   | ghost i => cases h
@@ -2225,7 +2225,7 @@ theorem aenv_turns (E : Env) (size : Nat) (σ : St) (r : Nat) :
     ∀ sz, some size = some sz → 1 ≤ aenv E size σ (r + 1) sz := by
   intro sz h
   cases h
-  rw [aenv_apply, if_pos rfl]
+  rw [aenv_apply, ite_eq_left rfl]
   omega
 
 theorem round_sound {cd : Call} {B : Body} {c : Ctx} (hc : CtxOk B.nodes c) {E : Env} {size r : Nat} {σ : St}
@@ -2558,12 +2558,12 @@ theorem entry_bounds {cd : Call} {L : Loops} {env : Env} {g body : List Node} {c
   entry_sound hg hc h hK hctr hH
     (fun j hj => by
       show (if j = size then _ else _) = _
-      rw [if_neg (by omega)])
+      rw [ite_eq_right (by omega)])
     rfl
     (fun cn hcn => by
       cases hcn
       show (if size = size then _ else _) = _
-      rw [if_pos rfl])
+      rw [ite_eq_left rfl])
 
 /-- A function's bounds where it is entered, in the view
     `aenter_transfer` gives its first state. -/
@@ -2708,7 +2708,7 @@ theorem wordExit_sound {cd : Call} {L : Loops} {env : Env} {g body : List Node} 
   · rename_i b' count' init' ainit' j' j ho hvj
     simp only [Bool.and_eq_true, decide_eq_true_eq] at h
     obtain ⟨⟨⟨rfl, rfl, rfl, rfl, rfl, hlt, hco⟩, hbi⟩, hba⟩ := h
-    rw [den_wvar μ cd Lb _ body (ctx_node hc hvj), aenv_apply, if_neg (by omega),
+    rw [den_wvar μ cd Lb _ body (ctx_node hc hvj), aenv_apply, ite_eq_right (by omega),
       den_aloop μ cd L env g (ctx_node hg ho) hco (allBelowB_sound _ hbi) (allBelowB_sound _ hba), hL]
     rfl
   · cases h
@@ -2909,8 +2909,8 @@ theorem gapEntry_sound {cd : Call} {L : Loops} {env : Env} {g body : List Node} 
     rw [Side.one_val, gapSide_val] at hle
     have val := qtyEntry_val (μ := μ) (Lb := Lb) (ρ := ρ) (e := e) (init := init) (ainit := ainit)
       (count := some count) (ghosts := []) (size := size) (cd := cd) (L := L) (env := env) (g := g)
-      hc (fun j hj => by unfold e; rw [aenv_apply, if_neg (by omega)]) rfl
-      (fun cn he => by cases he; unfold e; rw [aenv_apply, if_pos rfl])
+      hc (fun j hj => by unfold e; rw [aenv_apply, ite_eq_right (by omega)]) rfl
+      (fun cn he => by cases he; unfold e; rw [aenv_apply, ite_eq_left rfl])
     rw [← val _ _ ha, ← val _ _ hb, guardQty_val hc] at hle
     simp only [Qty.val] at hle
     omega
@@ -2987,7 +2987,7 @@ theorem firstExit_sound {cd : Call} {B : Body} {c : Ctx} (hc : CtxOk B.nodes c)
     rw [List.getElem_map, ← den_regs μ cd Lb E]
     change den μ cd Lb (aenv E B.next.length σ r) B.nodes B.next[j] = _
     rw [← under_sound hc hK fuel,
-      den_wvar μ cd Lb _ _ (ctx_node hc hn), aenv_apply, if_neg (Nat.ne_of_lt hjn), nth_word _ _ hj']
+      den_wvar μ cd Lb _ _ (ctx_node hc hn), aenv_apply, ite_eq_right (Nat.ne_of_lt hjn), nth_word _ _ hj']
   have arrays : B.anext.map (aden μ cd Lb (loopEnv B.next.length σ r) B.nodes) = σ.arrs := by
     apply List.ext_getElem (by rw [List.length_map, hlen.2])
     intro j hj hj'
@@ -3029,7 +3029,7 @@ theorem headGuard_closed {cd : Call} {L : Loops} {env : Env} {g : List Node} {c 
     have hxy := hi.le _ _ hm
     simp only [Side.one_val, Qty.val] at hxy
     have e := den_op μ cd L env g (ctx_node hc hn) (⟨hx, hy, trivial⟩ : allBelow t [x,y])
-    simp only [List.map, Op.eval, if_pos (Nat.le_antisymm hxy gap)] at e
+    simp only [List.map, Op.eval, ite_eq_left (Nat.le_antisymm hxy gap)] at e
     exact Nat.one_ne_zero (e.symm.trans ht)
   · exact guard_closed hc h.1 gap ht
 

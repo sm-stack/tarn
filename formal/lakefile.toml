@@ -1,7 +1,5 @@
 name = "adder"
 defaultTargets = ["Adder"]
-# Lean 4.36 deprecates legacy if lemmas, including in the frozen Lang proofs.
-leanOptions = { linter.deprecated = false }
 
 [[lean_lib]]
 name = "Adder"

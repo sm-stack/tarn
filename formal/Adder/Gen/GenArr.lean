@@ -4446,7 +4446,7 @@ def defs (j : Job) (codeHex : String) (splitProof direct : Bool := false) : Exce
     out := out ++ "theorem heapLookup (cd : Call) (i : Nat) :\n" ++
       "    (env cd).cap (2*i+1) = nth (lengths.map (den μ cd (sem cd) noEnv lowNodes)) i := by\n" ++
       "  change (if (2*i+1)%2 = 0 then 1 else nth _ ((2*i+1)/2)) = _\n" ++
-      "  rw [if_neg (by omega),show (2*i+1)/2 = i by omega]\n\n"
+      "  rw [ite_eq_right (by omega),show (2*i+1)/2 = i by omega]\n\n"
     for (n, r) in indexed lens do
       let proof := s!"payloadCap cd {r} {n} rfl"
       let rhs := s!"(heapLookup cd {r}).trans ({proof})"

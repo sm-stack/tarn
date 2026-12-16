@@ -231,7 +231,7 @@ theorem den_hidden (μ : Nat) (cd : Call) (L : Loops) {env env' : Env} {k : Nat}
       show (if j = k then env' j else env j) = env' j
       by_cases hk : j = k
       · simp [hk]
-      · simp only [hk, if_false]
+      · simp only [hk, ite_false]
         exact he j hk hj) ha h' i
   exact h1.trans h2
 

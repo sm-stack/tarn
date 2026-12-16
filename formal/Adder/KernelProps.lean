@@ -614,10 +614,10 @@ theorem turnedBelow_at (μ : Nat) (cd : Call) {bodies : List Body} {b : Nat} {B 
       by_cases hn : b = n
       · subst hn
         show (if b = b then _ else _) = _
-        rw [if_pos rfl, h]
+        rw [ite_eq_left rfl, h]
       · have := turnedBelow_at μ cd h n (Nat.lt_of_le_of_ne (Nat.le_of_lt_succ hb) hn) r σ
         show (if b = n then _ else _) = _
-        rw [if_neg hn]
+        rw [ite_eq_right hn]
         exact this
 
 theorem turnedOf_at (μ : Nat) (cd : Call) {bodies : List Body} {b : Nat} {B : Body} (h : bodyAt bodies b = some B)
@@ -691,9 +691,9 @@ theorem outcomeOf_ranIf (μ : Nat) (cd : Call) (L : Loops) (env : Env) (g : List
   have hf := failure_loop μ cd L env g h
   by_cases hz : den μ cd L env g c = 0
   · have hz' : nth (eval μ cd L env g).1 c = 0 := hz
-    simp only [outcomeOf, firstFailure, hz, hz', if_true]
+    simp only [outcomeOf, firstFailure, hz, hz', ite_true]
   · have hz' : ¬ nth (eval μ cd L env g).1 c = 0 := hz
-    simp only [outcomeOf, firstFailure, hf, hz, hz', if_false]
+    simp only [outcomeOf, firstFailure, hf, hz, hz', ite_false]
     cases (L.turned b (den μ cd L env g count) ⟨init.map (den μ cd L env g), []⟩).failure <;> rfl
 
 /-! ### A trie that stands for a list of these nodes (`Trie.lean` has the same for `Lang.lean`'s) -/

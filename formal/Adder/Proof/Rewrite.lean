@@ -128,7 +128,7 @@ theorem replay_ok {μ : Nat} {cd : Call} {L : Loops} {env : Env} {ir : List Node
       simp only [Bool.and_eq_true, decide_eq_true_eq] at h
       have e := readsB_sound _ (lookup hb).2
       rw [aden_aite _ _ _ _ _ (ctx_node hc (lookup hb).1) e.1 e.2.1 e.2.2,
-          isNum_sound hc h.2, h.1, if_neg (by decide)]
+          isNum_sound hc h.2, h.1, ite_eq_right (by decide)]
     · cases h
 
 /-- A destructive call may receive copies of just the shared arguments. -/
@@ -606,7 +606,7 @@ theorem probe_ok {c : Ctx} (hc : CtxOk ir c) (x : Nat) :
       obtain ⟨m,hm,e⟩ := Option.bind_eq_some_iff.mp e
       have lt := readsB_sound _ (lookup hn).2
       rw [den_ite μ cd L env ir (ctx_node hc (lookup hn).1) lt.1 lt.2.1 lt.2.2,probe_ok hc x f t m hm]
-      split <;> simp only [*, if_pos] at e <;> exact probe_ok hc x f _ k e
+      split <;> simp only [*, ite_eq_left] at e <;> exact probe_ok hc x f _ k e
     · cases e
 
 theorem packed_ok (hi : CtxOk ir t.dst) {w n} (h : packed t.dst w n = true) :
@@ -1151,10 +1151,10 @@ theorem liftEval {i : Nat} (h : Sync [] (loopsBelow μ cd bs n) L') (le : i ≤ 
       constructor
       · intro j hj k s
         have hn : j ≠ n := by simpa using hj
-        simp only [loopsBelow, if_neg hn]
+        simp only [loopsBelow, ite_eq_right hn]
       · intro j hj s
         have hn : j ≠ n := by simpa using hj
-        simp only [loopsBelow, if_neg hn]
+        simp only [loopsBelow, ite_eq_right hn]
     refine Eq.trans ?_ (ih le)
     apply hs.evalEq
     apply List.all_eq_true.mpr

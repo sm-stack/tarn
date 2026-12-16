@@ -145,13 +145,13 @@ theorem retag_word {rel : Tag → Tag → Bool} : ∀ (hs ms : List Seg), retagO
         split at hf
         · rename_i hc
           cases hf
-          rw [if_pos hc]
+          rw [ite_eq_left hc]
           exact ⟨m.tag, rfl, hrel⟩
         · rename_i hc
-          rw [if_neg hc]
+          rw [ite_eq_right hc]
           split at hf
           · rename_i hd
-            rw [if_pos hd]
+            rw [ite_eq_left hd]
             exact retag_word hs ms hrest o f hf
           · cases hf
       · cases hp
@@ -171,10 +171,10 @@ theorem retag_byte {rel : Tag → Tag → Bool} : ∀ (hs ms : List Seg), retagO
         split at hf
         · rename_i hc
           cases hf
-          rw [if_pos hc]
+          rw [ite_eq_left hc]
           exact ⟨m.tag, rfl, hrel⟩
         · rename_i hc
-          rw [if_neg hc]
+          rw [ite_eq_right hc]
           exact retag_byte hs ms hrest k f i hf
       · cases hp
 
@@ -253,16 +253,16 @@ theorem slotStep_sound {cd : Call} {body : List Node} {c : Ctx} (hc : CtxOk body
       refine ⟨?_, hlt⟩
       rw [den_wvar μ cd Lb _ body (ctx_node hc hn)]
       have hne : j ≠ size := by omega
-      simp only [wloopEnv_apply, hne, if_false, wturn]
+      simp only [wloopEnv_apply, hne, ite_false, wturn]
       rw [nth_map _ next j o hnext, ← hval]
     · cases h
   · rename_i k k'
     simp only [Bool.and_eq_true, beq_iff_eq] at h
     obtain ⟨rfl, rfl⟩ := h
     obtain ⟨h1, h2⟩ := hb
-    simp only [wloopEnv_apply, if_true] at h1 h2
+    simp only [wloopEnv_apply, ite_true] at h1 h2
     refine ⟨?_, by omega⟩
-    simp only [wloopEnv_apply, if_true]
+    simp only [wloopEnv_apply, ite_true]
     omega
   · cases h
 
@@ -437,11 +437,11 @@ theorem signOf_sound {cd : Call} {body : List Node} {c : Ctx} (hc : CtxOk body c
             split at h
             · rename_i ht
               have h1 : den μ cd Lb env body t ≠ 0 := signOf_sound hc hK fuel t ht
-              rw [if_neg h1]
+              rw [ite_eq_right h1]
               exact signOf_sound hc hK fuel a h
             · rename_i ht
               have h0 : den μ cd Lb env body t = 0 := signOf_sound hc hK fuel t ht
-              rw [if_pos h0]
+              rw [ite_eq_left h0]
               exact signOf_sound hc hK fuel e h
             · cases h
           · cases h
@@ -455,10 +455,10 @@ theorem signOf_sound {cd : Call} {body : List Node} {c : Ctx} (hc : CtxOk body c
               cases h
               cases b'
               · have h0 : den μ cd Lb env body t = 0 := signOf_sound hc hK fuel t ht
-                rw [if_pos h0]
+                rw [ite_eq_left h0]
                 exact Nat.one_ne_zero
               · have h1 : den μ cd Lb env body t ≠ 0 := signOf_sound hc hK fuel t ht
-                rw [if_neg h1]
+                rw [ite_eq_right h1]
                 rfl
             · cases h
           · cases h
@@ -506,10 +506,10 @@ theorem under_sound {cd : Call} {body : List Node} {c : Ctx} (hc : CtxOk body c)
           split
           · rename_i ht
             have h1 : den μ cd Lb env body t ≠ 0 := signOf_sound hc hK fuel t ht
-            rw [under_sound hc hK fuel a, den_ite μ cd Lb env body (ctx_node hc hn) hlt.1 hlt.2.1 hlt.2.2, if_neg h1]
+            rw [under_sound hc hK fuel a, den_ite μ cd Lb env body (ctx_node hc hn) hlt.1 hlt.2.1 hlt.2.2, ite_eq_right h1]
           · rename_i ht
             have h0 : den μ cd Lb env body t = 0 := signOf_sound hc hK fuel t ht
-            rw [under_sound hc hK fuel e, den_ite μ cd Lb env body (ctx_node hc hn) hlt.1 hlt.2.1 hlt.2.2, if_pos h0]
+            rw [under_sound hc hK fuel e, den_ite μ cd Lb env body (ctx_node hc hn) hlt.1 hlt.2.1 hlt.2.2, ite_eq_left h0]
           · rfl
         · rfl
       · rfl
@@ -657,7 +657,7 @@ theorem slotLeave_sound [Modulus μ] {cd : Call} {body : List Node} {c : Ctx} (h
         refine ⟨?_, hlt⟩
         rw [den_wvar μ cd Lb _ body (ctx_node hc hn)]
         have hne : j ≠ size := by omega
-        simp only [wloopEnv_apply, hne, if_false, wturn]
+        simp only [wloopEnv_apply, hne, ite_false, wturn]
         rw [nth_map _ next j o hnext, hval]
       · cases h
     · cases h
@@ -699,7 +699,7 @@ theorem wfails_held {cd : Call} {env : Env} {body : List Node} :
     ∀ {reqs : List (Nat × List Nat)}, Held μ cd Lb env body reqs → wfails μ cd Lb env body reqs = none
   | [], _ => rfl
   | (x, _) :: reqs, ⟨hx, hrest⟩ => by
-      simp only [wfails, if_neg hx]
+      simp only [wfails, ite_eq_right hx]
       exact wfails_held hrest
 
 theorem wfails_failsAt {cd : Call} {env : Env} {body : List Node} {data : List Nat} :
@@ -707,8 +707,8 @@ theorem wfails_failsAt {cd : Call} {env : Env} {body : List Node} {data : List N
   | [], h => nomatch h
   | (x, d) :: reqs, h => by
       rcases h with ⟨hz, rfl⟩ | ⟨hnz, hrest⟩
-      · simp only [wfails, if_pos hz]
-      · simp only [wfails, if_neg hnz]
+      · simp only [wfails, ite_eq_left hz]
+      · simp only [wfails, ite_eq_right hnz]
         exact wfails_failsAt hrest
 
 /-- A path that knows `K` knows whether node `x` is not zero: `b`. -/
@@ -730,7 +730,7 @@ theorem turn_goes {cd : Call} {body : List Node} {next : List Nat} {reqs : List 
   | none => rfl
   | some s =>
     have hz : den μ cd Lb (wloopEnv next.length σ r) body s = 0 := hs
-    simp only [hz, if_true]
+    simp only [hz, ite_true]
 
 /-- One whose requirements hold and that is the last stops. -/
 theorem turn_stops {cd : Call} {body : List Node} {next : List Nat} {reqs : List (Nat × List Nat)} {stop : Option Nat}
@@ -742,7 +742,7 @@ theorem turn_stops {cd : Call} {body : List Node} {next : List Nat} {reqs : List
   | none => cases hs
   | some s =>
     have hnz : ¬ den μ cd Lb (wloopEnv next.length σ r) body s = 0 := hs
-    simp only [hnz, if_false]
+    simp only [hnz, ite_false]
 
 /-- One with a requirement that fails fails with its bytes. -/
 theorem turn_fails {cd : Call} {body : List Node} {next : List Nat} {reqs : List (Nat × List Nat)} {stop : Option Nat}
@@ -893,7 +893,7 @@ theorem slotEntry_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g body
         refine ⟨?_, hlt⟩
         rw [den_wvar μ cd Lb _ body (ctx_node hc hn)]
         have hne : j ≠ size := by omega
-        simp only [wloopEnv_apply, hne, if_false]
+        simp only [wloopEnv_apply, hne, ite_false]
         rw [nth_map _ init j x hx, ← hval]
       · cases h
     · cases h
@@ -902,7 +902,7 @@ theorem slotEntry_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g body
     obtain ⟨rfl, hx⟩ := h
     obtain ⟨hval, hlt⟩ := exactIs_sound hg ha hx
     show v = wloopEnv k _ (den μ cd L env g count) k ∧ v < W
-    simp only [wloopEnv_apply, if_true]
+    simp only [wloopEnv_apply, ite_true]
     exact ⟨hval, hlt⟩
   · cases h
 
@@ -989,7 +989,7 @@ theorem slotExit_at {cd : Call} {L : Loops} {env : Env} {g body : List Node} {cg
       refine ⟨?_, hw⟩
       rw [den_wvar μ cd Lb _ body (ctx_node hc hvj)] at hval
       have hne : j' ≠ size := by omega
-      simp only [wloopEnv_apply, hne, if_false] at hval
+      simp only [wloopEnv_apply, hne, ite_false] at hval
       rw [den_wloop μ cd L env g (ctx_node hg ho) hco (allBelowB_sound _ hbelow)]
       show v = nth (L b' (den μ cd L env g count') (init'.map (den μ cd L env g))) j'
       rw [hL]

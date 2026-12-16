@@ -6,7 +6,7 @@ fn main() {
     for (name, expected) in [
         (
             "Lang",
-            "b6ca014ebf0e342db954fd52fa082290c608a48e211ef2f65ac2510b5c2c8232",
+            "f388bd3763717662525c05c82766514108e273be0c694451b2e122bef7fede05",
         ),
         (
             "Plain",

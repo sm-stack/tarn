@@ -24,9 +24,7 @@ the remote, verifies HEAD against `ethlib.pin` and compares toolchains. Lake bui
 import closure of the executable spec from that checkout. It reads just
 `Adder.Lang`, `Adder.Plain` and `Adder.Evm` from `../../formal` as a local source
 library. All build products live under the bridge's `.lake/`. The manifest has
-no package dependencies. Neither Mathlib nor VCVio is needed. Only the Adder
-library disables the deprecation linter for two uses of `if_neg` in the original
-`Lang.lean`. The bridge and EthLib retain their linters.
+no package dependencies. Neither Mathlib nor VCVio is needed.
 
 `make check-bridge` fails if `.upstream/` is missing. Otherwise it runs
 `lake build` in `bridges/ethlib/`, including [regression tests](Bridge/Examples.lean)

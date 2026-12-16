@@ -28,7 +28,7 @@ private theorem wordAt (cd : Call) (base o : Nat) (h : o ≤ 32) :
   apply congrArg (fun bs => beNat bs 0)
   apply bytesAt_congr
   intro i hi
-  simp only [copyData, if_pos (show base ≤ base+o+i ∧ base+o+i < base+64 from ⟨by omega,by omega⟩),
+  simp only [copyData, ite_eq_left (show base ≤ base+o+i ∧ base+o+i < base+64 from ⟨by omega,by omega⟩),
     show base+o+i-base = o+i by omega, Nat.zero_add, Nat.mod_mod]
 
 theorem relocate (cd : Call) : Runs cd code (.returns [cd 0,cd 32]) := by
@@ -117,7 +117,7 @@ theorem pack (cd : Call) : Runs cd packCode (.returns [2,cd 0,cd 32]) := by
   refine first.back valid hq (pc := 0) (pc' := 27) (by decide +kernel) ?_
   refine hq _ ⟨60,[28,640],m⟩ (by
     simp only [step, show decode (drop 27 packCode) = some (.jump,1) by decide +kernel,
-      execI, show isDest packCode 60 = true by decide +kernel, if_true]) ?_
+      execI, show isDest packCode 60 = true by decide +kernel, ite_true]) ?_
   refine save_call valid hq (floor := 608) (ret := 28) stageOk routineOk
     (by decide +kernel) (by decide) 2 640 736 [] m (by decide) (by decide) (by decide)
     (by decide) header (by unfold m; rw [loadWord_store_same]; rfl) ?_
@@ -144,7 +144,7 @@ theorem pack (cd : Call) : Runs cd packCode (.returns [2,cd 0,cd 32]) := by
   refine middle.back valid hq (pc := 28) (pc' := 52) (by decide +kernel) ?_
   refine hq _ ⟨100,[53,544],y⟩ (by
     simp only [step, show decode (drop 52 packCode) = some (.jump,1) by decide +kernel,
-      execI, show isDest packCode 100 = true by decide +kernel, if_true]) ?_
+      execI, show isDest packCode 100 = true by decide +kernel, ite_true]) ?_
   refine restore_call valid hq (floor := 608) (ret := 53) packOk routineOk
     (by decide +kernel) (by decide) 2 736 608 544 [] y (by decide) (by decide) (by decide)
     (by decide) (by decide) (List.cons.inj data).1 ?_ ?_ ?_

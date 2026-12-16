@@ -135,7 +135,7 @@ theorem wide_to [Modulus μ] (hc : CtxOk g c) {Q : Machine → Prop} (hq : Back 
       obtain ⟨rfl',_⟩ := exactIs_sound hc ho xo
       obtain ⟨rn,small⟩ := exactIs_sound hc hl yn
       let buf := copyData cd.data o (d+256) n mem
-      refine ⟨buf,d+256,n,rest,fun i hi => if_neg (by omega),tail,staged _ _ _ _ _ _ _ (by omega),?_⟩
+      refine ⟨buf,d+256,n,rest,fun i hi => ite_eq_right (by omega),tail,staged _ _ _ _ _ _ _ (by omega),?_⟩
       rw [show bytesAt (zeros c.code d len buf) (d+256) n = bytesAt buf (d+256) n from
         bytesAt_congr _ _ _ (fun i _ => by rw [zeros_out _ _ _ _ _ (by omega)])]
       unfold buf

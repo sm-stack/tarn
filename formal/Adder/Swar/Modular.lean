@@ -144,7 +144,7 @@ theorem product (layout : (k+1)*n = 256) (split : d+d = k+1) (hk : k < 256)
   constructor
   · rw [mx, lane_pack hf hi]
   · have er : wdiv (wmul s (2^d)) p = r := by
-      rw [wmul, Nat.mod_eq_of_lt hsB, wdiv, if_neg (Nat.ne_of_gt pp)]
+      rw [wmul, Nat.mod_eq_of_lt hsB, wdiv, ite_eq_right (Nat.ne_of_gt pp)]
     dsimp only [mulScalarMod]
     rw [er, mr, mx, highPack layout split hd hr, mul layout p hqp, sub layout hf hq,
       correct_pack layout hk hp hrem, lane_pack (fun _ _ => Nat.lt_of_lt_of_le (Nat.mod_lt _ pp)

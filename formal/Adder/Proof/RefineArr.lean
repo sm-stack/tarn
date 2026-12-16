@@ -974,7 +974,7 @@ theorem bitFor_sound {cd : Call} {L : Loops} {env : Env} {ir : List Node} {ic : 
             rw [den_op μ cd L env ir (ctx_node hi hzn) ⟨hu, trivial⟩]; rfl
           by_cases h0 : den μ cd L env ir u = 0
           · rw [eq, ez, h0]; simp
-          · rw [eq, ez, if_neg h0]; simp [h0]
+          · rw [eq, ez, ite_eq_right h0]; simp [h0]
         · cases h
       · cases h
   · cases h
@@ -1716,7 +1716,7 @@ theorem copy_turns {cd : Call} {L : Loops} {ic : Ctx} {B : Body} (hi : CtxOk B.n
     ∀ (r : Nat) (A : List Nat), r ≤ m → A.length = m →
       ∃ R, turns μ cd L B r ⟨[m], [A]⟩ = .done ⟨[m], [R]⟩ ∧ R.length = m ∧
         ∀ i, i < m → nth R i = if i + r < m then nth A i else cd ((o + 32 * i % W) % W)
-  | 0, A, _, hA => ⟨A, rfl, hA, fun i hi => by rw [if_pos (by omega)]⟩
+  | 0, A, _, hA => ⟨A, rfl, hA, fun i hi => by rw [ite_eq_left (by omega)]⟩
   | r + 1, A, hr, hA => by
       have e : (m + W - (r + 1)) % W = m - (r + 1) := by
         have : m + W - (r + 1) = W + (m - (r + 1)) := by omega
@@ -1728,12 +1728,12 @@ theorem copy_turns {cd : Call} {L : Loops} {ic : Ctx} {B : Body} (hi : CtxOk B.n
         exact hR
       · rw [hent i hi']
         by_cases h1 : i + (r + 1) < m
-        · rw [if_pos (by omega), if_pos h1, nth_setAt_other _ _ _ _ (by omega)]
-        · rw [if_neg h1]
+        · rw [ite_eq_left (by omega), ite_eq_left h1, nth_setAt_other _ _ _ _ (by omega)]
+        · rw [ite_eq_right h1]
           by_cases h2 : i + r < m
           · have e2 : i = m - (r + 1) := by omega
-            rw [if_pos h2, e2, nth_setAt_same _ _ _ (by omega)]
-          · rw [if_neg h2]
+            rw [ite_eq_left h2, e2, nth_setAt_same _ _ _ (by omega)]
+          · rw [ite_eq_right h2]
 
 /-- Run once for each entry of its array, a body that copies leaves the
     words of the call's data. -/
@@ -1747,7 +1747,7 @@ theorem copy_all {cd : Call} {L : Loops} {ic : Ctx} {B : Body} (hi : CtxOk B.nod
     · rw [hlen, copied, List.length_map, List.length_range]
     · intro i hi'
       rw [hlen] at hi'
-      rw [hent i hi', if_neg (by omega), copied, nth_map_range _ _ _ hi']
+      rw [hent i hi', ite_eq_right (by omega), copied, nth_map_range _ _ _ hi']
   rw [e]
 
 /-! ### The bodies, one after another -/
@@ -1897,29 +1897,29 @@ theorem loopsBelow_same {cd : Call} {K : Keeps} {Bs Ba : List Body} :
         congr 1
         · funext b r σ
           by_cases hb : b = n
-          · simp only [hb, if_true, hBa, hBs]
+          · simp only [hb, ite_true, hBa, hBs]
             exact hturns r σ
-          · simp only [hb, if_false, ih]
+          · simp only [hb, ite_false, ih]
         · funext f σ
           by_cases hf : f = n
-          · simp only [hf, if_true, hBa, hBs]
+          · simp only [hf, ite_true, hBa, hBs]
             exact happ' σ
-          · simp only [hf, if_false, ih]
+          · simp only [hf, ite_false, ih]
       refine ⟨fun b j hj r σ => ?_, fun b o ho m A hm hA => ?_⟩
       · show anth ((if b = n then _ else _ : Ended)).arrs j = _
         by_cases hb : b = n
         · subst hb
-          rw [if_pos rfl, hBa]
+          rw [ite_eq_left rfl, hBa]
           exact turns_keep (hkeep j hj) r σ
-        · rw [if_neg hb]
+        · rw [ite_eq_right hb]
           exact ihK.1 b j hj r σ
       · obtain ⟨hlt, hof⟩ := copyAt_upTo.mp ho
         show (if b = n then _ else _ : Ended) = _
         by_cases hb : b = n
         · subst hb
-          rw [if_pos rfl, hBa]
+          rw [ite_eq_left rfl, hBa]
           exact hcopy o hof m A hm hA
-        · rw [if_neg hb]
+        · rw [ite_eq_right hb]
           exact ihK.2 b o (copyAt_upTo.mpr ⟨by omega, hof⟩) m A hm hA
 
 /-- With every body checked, the two kernels have the same loops. -/

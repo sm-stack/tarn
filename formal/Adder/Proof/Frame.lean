@@ -64,7 +64,7 @@ theorem execI_frame {cd : Call} {code : List Nat} {i : Instr} {nxt : Nat} {m m' 
     · cases h
       have := hk _ 1 rfl
       simp only [storeByte]
-      rw [if_neg (by omega)]
+      rw [ite_eq_right (by omega)]
     · cases h
   case staticcall =>
     simp only [execI] at h
@@ -78,7 +78,7 @@ theorem execI_frame {cd : Call} {code : List Nat} {i : Instr} {nxt : Nat} {m m' 
       · split at h
         · cases h
           simp only [copyBytes]
-          rw [if_neg (by omega)]
+          rw [ite_eq_right (by omega)]
         · cases h
           rfl
       · split at h <;> cases h
@@ -89,7 +89,7 @@ theorem execI_frame {cd : Call} {code : List Nat} {i : Instr} {nxt : Nat} {m m' 
     · cases h
       have := hk _ _ rfl
       simp only [copyData]
-      rw [if_neg (by omega)]
+      rw [ite_eq_right (by omega)]
     · cases h
   case mcopy | extcodecopy | codecopy =>
     simp only [execI] at h
@@ -97,7 +97,7 @@ theorem execI_frame {cd : Call} {code : List Nat} {i : Instr} {nxt : Nat} {m m' 
     · cases h
       have := hk _ _ rfl
       simp only [copyCode, copyMem]
-      rw [if_neg (by omega)]
+      rw [ite_eq_right (by omega)]
     · cases h
   all_goals
     simp only [execI] at h

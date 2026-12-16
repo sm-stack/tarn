@@ -44,8 +44,8 @@ theorem selector_test (μ : Nat) (cd : Call) (L : Loops) (env : Env) {g : List N
   rw [den_num μ cd L env g hn, e2]
   show (if s = selector cd then 1 else 0) = _
   by_cases h : selector cd = s
-  · rw [if_pos h, if_pos h.symm]
-  · rw [if_neg h, if_neg (fun e => h e.symm)]
+  · rw [ite_eq_left h, ite_eq_left h.symm]
+  · rw [ite_eq_right h, ite_eq_right (fun e => h e.symm)]
 
 /-- The branch taken on a dispatcher's comparison: the call has that selector. -/
 theorem selector_hit {cd : Call} {L : Loops} {env : Env} {g : List Node} {r n s : Nat}

@@ -1273,11 +1273,11 @@ theorem rule_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g ir : List
       have hs := den_ite μ cd L env g (ctx_node hg hn) hlt.1 hlt.2.1 hlt.2.2
       rw [den_ite μ cd Li envi ir hnd hreads.1 hreads.2.1 hreads.2.2, ec]
       by_cases hz : den μ cd L env g sc = 0
-      · rw [if_pos hz]
-        rw [if_pos hz] at hs
+      · rw [ite_eq_left hz]
+        rw [ite_eq_left hz] at hs
         exact ⟨by rw [hs]; exact vy, Nat.le_trans ly hb.2⟩
-      · rw [if_neg hz]
-        rw [if_neg hz] at hs
+      · rw [ite_eq_right hz]
+        rw [ite_eq_right hz] at hs
         exact ⟨by rw [hs]; exact vx, Nat.le_trans lx hb.1⟩
     · cases h
   -- An `ite` of exact words.
@@ -1300,11 +1300,11 @@ theorem rule_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g ir : List
       have hs := den_ite μ cd L env g (ctx_node hg hn) hlt.1 hlt.2.1 hlt.2.2
       rw [den_ite μ cd Li envi ir hnd hreads.1 hreads.2.1 hreads.2.2, ec]
       by_cases hz : den μ cd L env g sc = 0
-      · rw [if_pos hz]
-        rw [if_pos hz] at hs
+      · rw [ite_eq_left hz]
+        rw [ite_eq_left hz] at hs
         exact ⟨by rw [hs]; exact ey, ly⟩
-      · rw [if_neg hz]
-        rw [if_neg hz] at hs
+      · rw [ite_eq_right hz]
+        rw [ite_eq_right hz] at hs
         exact ⟨by rw [hs]; exact ex, lx⟩
     · cases h
   -- A component of a loop's state, in its body.
@@ -2012,7 +2012,7 @@ theorem conv_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g ir : List
 theorem sel_word {a b : Nat} (c : Nat) (ha : a < W) (hb : b < W) :
     (a + ((b + W - a) % W * (if c = 0 then 1 else 0)) % W) % W = if c = 0 then b else a := by
   by_cases hc : c = 0
-  · rw [if_pos hc, if_pos hc, Nat.mul_one, Nat.mod_mod]
+  · rw [ite_eq_left hc, ite_eq_left hc, Nat.mul_one, Nat.mod_mod]
     rcases Nat.lt_or_ge b a with hlt | hge
     · have h1 : b + W - a < W := by omega
       have h2 : a + (b + W - a) = b + W := by omega
@@ -2020,7 +2020,7 @@ theorem sel_word {a b : Nat} (c : Nat) (ha : a < W) (hb : b < W) :
     · have h1 : b + W - a = (b - a) + W := by omega
       have h2 : a + (b - a) = b := by omega
       rw [h1, Nat.add_mod_right, Nat.mod_eq_of_lt (Nat.lt_of_le_of_lt (Nat.sub_le b a) hb), h2, Nat.mod_eq_of_lt hb]
-  · rw [if_neg hc, if_neg hc, Nat.mul_zero, Nat.zero_mod, Nat.add_zero, Nat.mod_eq_of_lt ha]
+  · rw [ite_eq_right hc, ite_eq_right hc, Nat.mul_zero, Nat.zero_mod, Nat.add_zero, Nat.mod_eq_of_lt ha]
 
 theorem mask_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g ir : List Node} {Li : Loops} {envi : Env}
     {src ic : Ctx} (hg : CtxOk g src) (hi : CtxOk ir ic) {T : Trie Entry} {k : Nat} {f : Fact}
@@ -2157,7 +2157,7 @@ theorem envRel_loop {inv σi σs : List Nat} (h : StateRel μ inv σi σs) {r : 
     EnvRel μ inv (wloopEnv inv.length σi r) (wloopEnv inv.length σs r) := by
   refine ⟨fun j b hj => ?_, by simp [wloopEnv_apply], by simpa [wloopEnv_apply] using hr⟩
   have hne : j ≠ inv.length := Nat.ne_of_lt (nth?_lt inv j b hj)
-  simp only [wloopEnv_apply, hne, if_false]
+  simp only [wloopEnv_apply, hne, ite_false]
   exact h j b hj
 
 /-- One turn keeps the states related, where the loops the two bodies see
@@ -2458,12 +2458,12 @@ theorem lookup_below {n : Nat} : ∀ (fns : List (Nat × List Nat × List Nat ×
           exact ⟨hlt, by simpa using h⟩
         · rename_i hf
           obtain ⟨h1, h2⟩ := lookup_below l f x h
-          exact ⟨h1, by rw [if_neg hf]; exact h2⟩
+          exact ⟨h1, by rw [ite_eq_right hf]; exact h2⟩
       · rename_i hge
         obtain ⟨h1, h2⟩ := lookup_below l f x h
         refine ⟨h1, ?_⟩
         simp only [lookup]
-        rw [if_neg (fun e => hge (by rw [e]; exact h1))]
+        rw [ite_eq_right (fun e => hge (by rw [e]; exact h1))]
         exact h2
 
 theorem nth?_take {α : Type} : ∀ (l : List α) (n b : Nat) (x : α), nth? (l.take n) b = some x →
@@ -2547,10 +2547,10 @@ theorem nth?_seen {s : Nat} : ∀ (l : List (List Nat × Nat)) (b : Nat) (inv : 
   | (inv0, sb0) :: l, 0, inv, sb, h => by
       simp only [invsSeen, nth?] at h
       rcases Nat.lt_or_ge sb0 s with hlt | hge
-      · rw [if_pos hlt] at h
+      · rw [ite_eq_left hlt] at h
         cases h
         exact Or.inl ⟨rfl, hlt⟩
-      · rw [if_neg (Nat.not_lt.mpr hge)] at h
+      · rw [ite_eq_right (Nat.not_lt.mpr hge)] at h
         cases h
         exact Or.inr rfl
   | (inv0, sb0) :: l, b + 1, inv, sb, h => by
@@ -2563,22 +2563,22 @@ theorem lookup_seen {s : Nat} : ∀ (l : List (Nat × List Nat × List Nat × Na
   | (f0, inv0, out0, sb0) :: l, f, inv, out, sb, h => by
       simp only [fnsSeen] at h
       rcases Nat.lt_or_ge sb0 s with hlt | hge
-      · rw [if_pos hlt] at h
+      · rw [ite_eq_left hlt] at h
         simp only [lookup] at h ⊢
         split at h
         · rename_i hf
           cases h
-          exact Or.inl ⟨by rw [if_pos hf], hlt⟩
+          exact Or.inl ⟨by rw [ite_eq_left hf], hlt⟩
         · rename_i hf
-          rw [if_neg hf]
+          rw [ite_eq_right hf]
           exact lookup_seen l f inv out sb h
-      · rw [if_neg (Nat.not_lt.mpr hge)] at h
+      · rw [ite_eq_right (Nat.not_lt.mpr hge)] at h
         simp only [lookup] at h ⊢
         split at h
         · cases h
           exact Or.inr rfl
         · rename_i hf
-          rw [if_neg hf]
+          rw [ite_eq_right hf]
           exact lookup_seen l f inv out sb h
 
 /-- With the first `n` bodies checked, what they compute is related to

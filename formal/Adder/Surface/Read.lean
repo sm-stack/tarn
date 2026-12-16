@@ -2960,7 +2960,7 @@ theorem inlineStep {α : Sort _} (a b : α) (h : a = b) : a = b := h
 
 theorem negWord (m a : Nat) (h : 0 < m ∧ m < 2 ^ 256) :
     Mod.neg m a = wmod (wsub m (wmod a m)) m := by
-  simp only [Mod.neg, wmod, if_neg (Nat.ne_of_gt h.1), wsub]
+  simp only [Mod.neg, wmod, ite_eq_right (Nat.ne_of_gt h.1), wsub]
   rw [Nat.add_sub_assoc (Nat.le_of_lt (Nat.mod_lt a h.1)), Nat.add_mod_left,
     Nat.mod_eq_of_lt (Nat.lt_of_le_of_lt (Nat.sub_le m _) h.2)]
 
@@ -3022,7 +3022,7 @@ def inlineLink (rhs primary : Expr) (caller : Name := .anonymous) : MetaM Expr :
       let chooseArm (yes : Bool) : Simp.SimpM Simp.Step := do
         let d := e.getArg! 2
         let h := mkApp3 (mkConst (if yes then ``of_decide_eq_true else ``of_decide_eq_false)) p d (← mkEqRefl (toExpr yes))
-        return ← apply (mkAppN (mkConst (if yes then ``if_pos else ``if_neg) [← getLevel (e.getArg! 0)])
+        return ← apply (mkAppN (mkConst (if yes then ``ite_eq_left else ``ite_eq_right) [← getLevel (e.getArg! 0)])
           #[p,d,h,e.getArg! 0,e.getArg! 3,e.appArg!])
       if p.isAppOfArity ``Eq 3 && (p.getArg! 0).isConstOf ``Bool &&
           p.appArg!.isConstOf ``Bool.true then
@@ -4498,7 +4498,7 @@ theorem extend_eq (μ : Nat) (cd : Call) (i : Nat) (F : AFns) (entry : List Bool
   intro ws as_
   rw [← hf]
   cases entry
-  simp only [extendTable,afnsOf,Nat.beq_refl,cond_true,bindL_pad]
+  simp only [extendTable,afnsOf,Nat.beq_refl,Bool.cond_true,bindL_pad]
 
 private partial def expandSources (e : Expr) : MetaM (Expr × Array Name) := do
   if e.isConstOf ``noAFns then return (e, #[])

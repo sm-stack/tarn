@@ -39,7 +39,7 @@ theorem block (cd : Call) (code : List Nat) (n l d : Nat) (s : List Nat) (m : Na
     .cons (t := z::d::s) (n := m) (fun _ _ => rfl) <|
     .cons (t := 5::z::d::s) (n := m) (fun _ _ => rfl) <|
     .cons (t := 32*min n l::d::s) (n := m) (fun _ _ => by
-      simp only [execI,if_pos (show 5 < 256 by decide),z,y,x,f,clamp n l h]) <|
+      simp only [execI,ite_eq_left (show 5 < 256 by decide),z,y,x,f,clamp n l h]) <|
     .cons (t := d::32*min n l::s) (n := m) (fun _ _ => rfl) <|
     .cons (fun _ _ => rfl) .nil
 

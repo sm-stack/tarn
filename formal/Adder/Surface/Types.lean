@@ -178,18 +178,18 @@ namespace Fp
 variable {p : Nat} [NeZero p]
 
 def ofWord (x : Nat) : Fp p := ⟨wmod x p, by
-  simp only [wmod, if_neg (NeZero.ne p)]
+  simp only [wmod, ite_eq_right (NeZero.ne p)]
   exact Nat.mod_lt _ (Nat.pos_of_ne_zero (NeZero.ne p))⟩
 instance (n : Nat) : OfNat (Fp p) n := ⟨ofWord n⟩
 instance : Add (Fp p) := ⟨fun a b => ⟨waddmod a.val b.val p, by
-  simp only [waddmod, if_neg (NeZero.ne p)]
+  simp only [waddmod, ite_eq_right (NeZero.ne p)]
   exact Nat.mod_lt _ (Nat.pos_of_ne_zero (NeZero.ne p))⟩⟩
 instance : Mul (Fp p) := ⟨fun a b => ⟨wmulmod a.val b.val p, by
-  simp only [wmulmod, if_neg (NeZero.ne p)]
+  simp only [wmulmod, ite_eq_right (NeZero.ne p)]
   exact Nat.mod_lt _ (Nat.pos_of_ne_zero (NeZero.ne p))⟩⟩
 -- p must fit a word when compiling. The subtrahend is already canonical.
 instance [NeZero (2^256 - p)] : Sub (Fp p) := ⟨fun a b => ⟨waddmod a.val (wsub p b.val) p, by
-  simp only [waddmod, if_neg (NeZero.ne p)]
+  simp only [waddmod, ite_eq_right (NeZero.ne p)]
   exact Nat.mod_lt _ (Nat.pos_of_ne_zero (NeZero.ne p))⟩⟩
 instance : BEq (Fp p) := ⟨fun a b => decide (a.val = b.val)⟩
 end Fp

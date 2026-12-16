@@ -31,7 +31,7 @@ theorem setup (cd : Call) (code s : List Nat) (m : Nat → Nat) (slots : Nat)
     .cons (t := (32*l)::s) (n := m) (fun _ _ => ?_) <|
     .cons (fun _ _ => rfl) .nil
   · simp only [execI, mul]
-  · simp only [execI, if_pos (by decide : 5 < 256), show 2^5 = 32 by decide,
+  · simp only [execI, ite_eq_left (by decide : 5 < 256), show 2^5 = 32 by decide,
       Nat.mul_comm l 32, Nat.mod_eq_of_lt bound]
 
 theorem takeWords (m : Nat → Nat) (o l n : Nat) (h : n ≤ l) :

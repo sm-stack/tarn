@@ -101,7 +101,7 @@ theorem walkRow (t : Trace c q f) (cd : Call) (m : Memory) (n p l h r : Nat) (po
   have fits := t.fits
   rw [t.writeSteps]
   have he : (h+32+W-32)%W = h := by rw [show h+32+W-32=h+W by omega,Nat.add_mod_right,Nat.mod_eq_of_lt (by omega)]
-  simp only [if_pos pos,Nat.one_mul,Nat.add_zero,Nat.zero_add,he,
+  simp only [ite_eq_left pos,Nat.one_mul,Nat.add_zero,Nat.zero_add,he,
     Nat.mod_eq_of_lt (show h+32 < W by omega), Nat.mod_eq_of_lt (show p < W by omega),
     Nat.mod_eq_of_lt (show 32*r+32 < W by omega), Nat.mul_add,Nat.mul_one]
   split <;> simp [Nat.mod_eq_of_lt (show p < W by omega), Nat.mod_eq_of_lt (t.bounded _)]

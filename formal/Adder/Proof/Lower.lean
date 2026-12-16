@@ -297,7 +297,7 @@ theorem guardedSum {α : Type} (n cap d : Nat) (k : Nat → α) (other : α)
     (if n < cap then k (n + d) else other) =
     (if n < cap then k (wadd (wmod n cap) d) else other) := by
   split
-  · rw [wmod, if_neg (by omega), Nat.mod_eq_of_lt (by omega), wadd, Nat.mod_eq_of_lt (by omega)]
+  · rw [wmod, ite_eq_right (by omega), Nat.mod_eq_of_lt (by omega), wadd, Nat.mod_eq_of_lt (by omega)]
   · rfl
 
 -- Scratch reservations can precede the branch. Bound their extent even
@@ -306,7 +306,7 @@ theorem guardedLength {α : Type} (n cap : Nat) (k : Nat → α) (other : α) :
     (if n ≤ cap then k n else other) =
     (if n ≤ cap then k (wmod n (cap + 1)) else other) := by
   split
-  · rw [wmod, if_neg (by omega), Nat.mod_eq_of_lt (by omega)]
+  · rw [wmod, ite_eq_right (by omega), Nat.mod_eq_of_lt (by omega)]
   · rfl
 
 /-- Normalize only the user definitions on paths to typed operations or

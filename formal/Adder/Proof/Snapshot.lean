@@ -42,7 +42,7 @@ theorem back (hc : CtxOk g c) (hq : Back cd c.code Q) {p : Nat} (ok : check c p 
       .cons (t := (p+40)::dst::s) (n := m) (fun _ _ => rfl) .nil
     refine hq _ _ (by rw [step,instr_decode hc j]; rfl) (skip.back hc hq short ?_)
     apply hq _ _ _ endp
-    simp only [step,instr_decode hc jmp,execI,dest_sound hc done,if_true,WordCopy.move]
+    simp only [step,instr_decode hc jmp,execI,dest_sound hc done,ite_true,WordCopy.move]
   | succ n =>
     let len := 32*(n+1)
     let limit := (src+len)%W
@@ -60,8 +60,8 @@ theorem back (hc : CtxOk g c) (hq : Back cd c.code Q) {p : Nat} (ok : check c p 
       unfold d
       rw [Nat.mod_add_mod, Nat.sub_add_cancel (by omega), Nat.add_mod_right, Nat.mod_eq_of_lt (by omega)]
     apply hq _ _ _ (enter.back hc hq prep ?_)
-    · simp only [step,instr_decode hc j,execI,dest_sound hc go,if_true,
-        if_neg (show 32*(n+1) ≠ 0 by omega),len]
+    · simp only [step,instr_decode hc j,execI,dest_sound hc go,ite_true,
+        ite_eq_right (show 32*(n+1) ≠ 0 by omega),len]
     unfold limit len
     rw [Nat.mod_eq_of_lt hs]
     exact WordCopy.back hc hq loop n src dst d _ m hs hd shift endp
@@ -149,7 +149,7 @@ theorem copyWith {move : Nat → Nat → Nat → (Nat → Nat) → Nat → Nat}
   rw [aden_anew μ cd L env g (ctx_node hc hb) hn' hz,List.length_replicate,
     den_alen μ cd L env g (ctx_node hc he) hx,size,Nat.mod_eq_of_lt small] at cap
   have result := aden_aite μ cd L env g (ctx_node hc hn) hp ha hy
-  rw [isNum_sound hc num,if_neg (by decide)] at result
+  rw [isNum_sound hc num,ite_eq_right (by decide)] at result
   have len : bytes = 32*env.cap i := by
     change bytes = 32 * (aden μ cd L env g _).length % W at hsize
     rw [hsize,sameLen_sound hc same,size,Nat.mod_eq_of_lt (by omega)]
