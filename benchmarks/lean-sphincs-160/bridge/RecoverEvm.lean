@@ -42,27 +42,35 @@ variable (cd : Call) (hc : Matches cd)
 include hc
 
 theorem wots_leaf (seed : Nat) (a : Loc) (ha : Small a)
-    (d pos : Nat) (hp : pos < 2^80) :
+    (d pos : Nat) (hd : d < Adder.W) (hp : pos < 2^80) :
     high 20 (wotsLeaf (cd := cd) (seed := seed) (base := keyed a) (d := d) (pos := pos)) =
       recovered (seed := high 20 seed) (a := a) (data := dataOf cd) (pos := pos) (d := d) := by
   have first (k : Nat) (hk : k < 40) :
       high 20 (endpoint cd seed (wor (keyed a) (wshl 112 k))
-        (wadd (wadd 4 (wmul S160.n k)) pos) (wshl (wmul 4 k) d) 0) =
+        (wadd (wadd 4 (wmul S160.n k)) pos) (wnot d) (wsub 252 (wmul 4 k))) =
       part cd seed a pos d k := by
     rw [show wadd (wadd 4 (wmul S160.n k)) pos = pos+4+20*k by
       unfold wadd wmul S160.n; omega]
-    exact end_eq cd hc seed a ha pos d k 0 hk
+    rw [show wsub 252 (wmul 4 k) = 252 - 4*k by unfold wsub wmul; omega]
+    exact end_eq cd hc seed a ha pos d k hd hk
   have second (k : Nat) (hk : k+1 < 40) :
       high 20 (endpoint cd seed (wor (keyed a) (wshl 112 (wadd k 1)))
-        (wadd (wadd (wadd 4 (wmul S160.n k)) pos) S160.n) (wshl (wmul 4 k) d) 1) =
+        (wadd (wadd (wadd 4 (wmul S160.n k)) pos) S160.n) (wnot d) (wsub 248 (wmul 4 k))) =
       part cd seed a pos d (k+1) := by
     rw [show wadd k 1 = k+1 by unfold wadd; omega,
       show wadd (wadd (wadd 4 (wmul S160.n k)) pos) S160.n = pos+4+20*(k+1) by
         unfold wadd wmul S160.n; omega]
-    exact end_eq cd hc seed a ha pos d k 1 hk
+    rw [show wsub 248 (wmul 4 k) = 252 - 4*(k+1) by unfold wsub wmul; omega]
+    exact end_eq cd hc seed a ha pos d (k+1) hd hk
 
-  simp only [wotsLeaf, chainPair, hash_node cd hc, input_pair, input_node, opShl, opMul, opAdd, opOr,
-    header_eq (ha := ha) (ht := (by decide : 1 < 256)), zero_suffix,
+  have suffix : input (⟨wshr 92 (wnot d)⟩ : Bytes8) = be 4 0 ++ be 4 0 := by
+    rw [← zero_suffix, Bytes8.zero, input_high, input_high]
+    apply be_inj
+    · rw [high_len _ (by decide), high_len _ (by decide)]
+    rw [high_number, high_number, wshr, ite_eq_left (by decide), wnot]
+    omega
+  simp only [wotsLeaf, chainPair, opShr, opSub, suffix, hash_node cd hc, input_pair, input_node, opShl, opMul, opAdd, opOr,
+    header_eq (ha := ha) (ht := (by decide : 1 < 256)),
     recovered, compress, addr, adrs, headBytes, List.append_assoc]
   apply congrArg (List.take 20)
   apply congrArg hash
@@ -80,10 +88,15 @@ theorem wots_eq (seed : Nat) (a : Loc) (ha : Small a)
     let d := encoded (seed := high 20 seed) (a := a) (msg := high 20 msg) (counter := slice (dataOf cd) pos 4)
     (high 20 r.1, r.2) =
       (recovered (seed := high 20 seed) (a := a) (data := dataOf cd) (pos := pos) (d := d), digitSum d) := by
-  simp only [wots, wots_leaf (hc := hc) (ha := ha) (hp := hp), checksum_eq, hash_input cd hc,
+  have small (x : Bytes) : toNat (hash x) < Adder.W := by
+    have h := bound (hash x)
+    rw [hash_length] at h
+    exact h
+  simp only [wots, hash_input cd hc, checksum_eq,
     input_pair, input_node, high4, input_high, read_high _ _ (by decide : 4 ≤ 32),
     header_eq (ha := ha) (ht := (by decide : 7 < 256)), zero_suffix,
     encoded, addr, adrs, headBytes, List.append_assoc]
+  exact Prod.ext (wots_leaf cd hc seed a ha _ pos (small _) hp) rfl
 
 theorem opening_eq (seed : Nat) (a : Loc) (ha : Small a)
     (c s pos : Nat) (hc' : c < 17) (hs : s < 1024) (hp : pos < 2^72) :

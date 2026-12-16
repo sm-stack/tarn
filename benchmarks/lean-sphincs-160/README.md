@@ -25,89 +25,84 @@ The checksum adds nibbles in parallel, first within bytes and then in
 
 ## Osaka measurements
 
-The single contract uses **87,422 gas on `key0_0`**. That saves 592 gas over
-the unchanged source on `196119a`, 2,234 over the pre-c-14 build and 2,536
-over Solidity. The result remains 2,422 gas above the 85,000 target.
+The c-14e verifier uses **79,193 gas on `key0_0`**. All 17 FORS openings
+and all 40 WOTS+C chains fit in one 24,558-byte runtime. That leaves
+**18 bytes** under EIP-170. The WOTS+C code runs once per layer.
 
-| Build | Runtime bytes | EIP-170 headroom | `key0_0` gas |
-| --- | ---: | ---: | ---: |
-| Adder before c-14 | 5,406 | 19,170 | 89,656 |
-| Adder c-14a + c-14b (`196119a`), unchanged source | 14,716 | 9,860 | 88,014 |
-| Adder c-14c, same compiler | 14,916 | 9,660 | 87,422 |
-| Upstream Solidity | 11,918 | 12,658 | 89,958 |
-
-Adder runtime SHA-256 is
-`5f783b62e989854ce615fdd490ac7dbd0e21a557f1aad01420b5dc03f1e9d60f`.
-
-| Execution gas | Adder | Solidity |
-| --- | ---: | ---: |
-| Valid `key0_0` | 87,422 | 89,958 |
-| Valid range (10) | 87,381–87,566 | 89,954–90,091 |
-| Valid mean | 87,470.5 | 90,019.8 |
-| Wrong sum range (6) | 87,310–87,587 | 25,049–67,257 |
-| Wrong root range (21) | 87,314–87,601 | 89,787–90,223 |
-
-These are callee execution costs from Foundry's `lastCallGas` for identical
-calls. They exclude transaction and calldata charges. Adder spends less on
-all ten valid signatures, saving 2,392–2,710 gas per call.
-Solidity exits early when a checksum fails. Adder
-computes all three layers before testing their sums, so it spends more
-on those rejections. Solidity uses 0.8.39 via IR with 1,000,000 optimizer
-runs. Adder uses 10,000 runs.
-
-### Where the gas went
-
-The winning layout inlines all 17 FORS calls and uses 170 `PrefixMul`
-fusions. The source defines seven frames and inlines `wots` into each layer.
-Computing the WOTS+C public-key header before the chain pairs keeps it available for
-the final hash. Each pair gets a cursor that already includes the four-byte
-counter. This saves one addition per pair, 60 per signature.
-
-Digit 15 returns the input unchanged. The other cases share the seed and
-address stores and jump through a byte table into the hash chain. The
-16-byte stride optimization needs an ordered switch covering every digit.
-The zero-step case has no hash, so including it prevents the compiler from
-sharing the prefix across all arms. The wider groups tested also cost more.
-The selected runtime uses two table dispatches in `chainPair`.
-
-`evmrun prof` on the first official vector gives the following breakdown.
-Both builds use `196119a`. Original refers to the unchanged benchmark.
-
-| Category | Original ops | Original gas | Final ops | Final gas | Gas saved |
+| Build | Runtime bytes | EIP-170 headroom | `key0_0` gas | Valid range (10) | Valid mean |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Push | 7,081 | 20,209 | 7,021 | 20,032 | 177 |
-| Stack shuffling | 2,537 | 7,511 | 2,506 | 7,418 | 93 |
-| Control | 1,838 | 6,624 | 1,738 | 6,482 | 142 |
-| Memory | 1,696 | 5,258 | 1,696 | 5,258 | 0 |
-| Arithmetic | 864 | 2,938 | 804 | 2,758 | 180 |
-| Other | 2,880 | 45,474 | 2,880 | 45,474 | 0 |
-| **Total** | **16,896** | **88,014** | **16,645** | **87,422** | **592** |
+| Adder c-14c | 14,916 | 9,660 | 87,422 | 87,381–87,566 | 87,470.5 |
+| Adder c-14d, split guard | 24,272 | 304 | 85,001 | 84,956–85,265 | 85,099.3 |
+| **Adder c-14e** | **24,558** | **18** | **79,193** | **79,163–79,241** | **79,203.9** |
+| Upstream Solidity | 11,918 | 12,658 | 89,958 | 89,954–90,091 | 90,019.8 |
 
-Both traces contain 900 `KECCAK256` (39,540 gas), 1,696 `MSTORE` (5,258),
-675 `MSTORE8` (2,025) and 348 `CALLDATALOAD` (1,044). These opcode costs
-are included in the totals. `ADD` falls from 575 to 515, `JUMP` from 262 to
-256 and `JUMPDEST` from 1,248 to 1,154.
+On `key0_0`, c-14e saves 8,229 gas over c-14c, 5,808 over c-14d and
+10,765 over Solidity. Across ten valid signatures, it saves 10,758–10,879
+gas per call over Solidity, averaging 10,815.9 gas (12.0%).
 
-### Check timings
+| Rejection case | Adder c-14e | Solidity |
+| --- | ---: | ---: |
+| Wrong sum (6) | 79,147–79,276 | 25,049–67,257 |
+| Wrong root (21) | 79,159–79,241 | 89,787–90,223 |
 
-Wall times from one run on a shared machine with two Lean threads and
-two check jobs. The verification, bridge and test runs partly overlapped.
+Foundry's `lastCallGas` measures callee execution on identical calls,
+excluding transaction and calldata charges. The c-14d comparison uses
+`evmrun prof` on the same fixtures. Solidity can exit early on a bad checksum.
+Adder computes all three layers before checking the sums. The Solidity build
+uses 0.8.39 via IR with 1,000,000 optimizer runs. Adder uses 10,000 runs.
 
-| Command | Seconds | Result |
-| --- | ---: | --- |
-| `adder build -j 2` on unchanged source | 75.97 | 19 passing candidates |
-| `adder build -j 2` on c-14c | 117.59 | 22 passing candidates, 175,009 gas for both revm cases |
-| `adder test` | 0.35 | Both revm cases passed on the separate fast layout |
-| `adder verify -j 2` | 138.00 | 80 proof modules, two tamper checks passed |
-| `adder audit -j 2` | 216.63 | Source scan, compiled type, tamper checks and `leanchecker --fresh AuditReplay` passed |
-| `RAYON_NUM_THREADS=1 forge test -vv --gas-report` | 223.58 | 12 passed, 0 failed, 0 skipped |
-| `lake build` in `bridge` | 194.01 | 8,944 jobs, all three proof dependency lists checked |
+SHA-256 of the decoded Adder runtime bytes is
+`0ccee0611cfa2055fa9599bc57f6a44dee9a7975cb5aaf8723dc33980126916e`.
 
-The audit reused proof generation and replayed all modules in a fresh kernel.
-All 14,916 runtime bytes match `Verified.code`. The bridge used a warm upstream
-cache. Separate preparatory builds of `+Statements.Correctness` (27.30 s) and
-`+Entry` (79.85 s) preceded the timed `lake build`. The bridge and contract
-produced identical `Export.graph` and `Export.frames` files.
+### How the 16-byte dispatch works
+
+The planner inlines 17 FORS calls with 170 `PrefixMul` fusions and all
+20 `chainPair` calls. The five remaining frames are `forest`, `wotsLeaf`,
+`layer5`, `layer20` and `accepts`.
+
+Each layer complements its digest once. Nibble `i` of the complemented
+word is the remaining step count, `15 - digit`. A single switch covers
+counts 0 through 15. Count 0 returns the input unchanged. The other
+15 cases share the seed and address stores and fall through successive
+hash steps. The compiler can stage those stores before dispatch because
+the zero-step case does not read or write scratch memory.
+
+For shift `b = 252 - 4*i`, the destination is
+`base - ((counts >> (b - 4)) & 0xf0)`. Each next shift supplies the
+witness for the preceding dispatch. For the last chain, the high eight
+bytes of `counts >> 92` supply the zero suffix of the public-key address.
+The bridge proves these bytes are zero. Keeping each private shift and
+mask with its switch lets the checker recognize both dispatches in a pair.
+
+The plan has 40 `WAYS` records. Each corresponding `ways` row in the gas
+file has 16 destinations spaced 16 bytes apart. The first destination
+is the zero-step join. The last starts the 15-hash chain, 240 bytes earlier.
+
+| Executed opcode on `key0_0` | c-14d | c-14e |
+| --- | ---: | ---: |
+| `BYTE` | 104 | 0 |
+| `PUSH32` | 106 | 2 |
+| `LT` | 123 | 3 |
+| `JUMPI` | 328 | 208 |
+| `JUMP` | 154 | 136 |
+| `MSTORE` | 1,696 | 1,611 |
+| `KECCAK256` | 900 | 900 |
+
+The two remaining `PUSH32` instructions load constants. There are no jump
+tables. The 120 removed comparisons and conditional jumps correspond to
+40 chains across three layers. The hashes still cost 39,540 gas.
+
+### Verification results
+
+Both fast-layout revm cases and all 12 Forge tests passed. The 37 calls
+matched the pinned upstream fixtures, and all 552,000 single-bit mutations
+were rejected by both verifiers.
+
+`adder verify -j 2` checked 190 proof modules and both tamper tests.
+`adder audit -j 2` confirmed that all 24,558 bytes match `Verified.code`
+and replayed the modules with `leanchecker --fresh AuditReplay`. The
+direct bridge build passed with the same exported graph and frame list.
+The proof dependencies and the hash assumption are listed below.
 
 ## Reproduce
 
@@ -115,7 +110,7 @@ From this directory, use Lean 4.36.0 and Foundry with the repository's
 `adder` and `evmrun` on PATH.
 
 ```sh
-export LEAN_NUM_THREADS=2 CHECK_JOBS=2 CARGO_BUILD_JOBS=2
+export LEAN_NUM_THREADS=2 CHECK_JOBS=2 CARGO_BUILD_JOBS=2 ADDER_VERIFY_IR=1
 adder test
 adder build -j 2
 adder verify -j 2
@@ -140,7 +135,7 @@ The script also compares the Solidity source byte for byte.
 
 For each valid vector, the suite flips each bit of the four fixed words and
 the complete signature, including the three counters. That makes 55,200
-single-bit mutations per vector. It also checks combinations
+single-bit mutations per vector and 552,000 in total. It also checks combinations
 of nonzero padding, adjacent signature lengths, relocated signatures,
 trailing bytes and truncated calls. One test moves the signature to offset
 161, omits the final padding, then flips the first signature bit.
@@ -151,7 +146,7 @@ comparison run
 ## Optional Lean bridge
 
 Run these commands after `adder verify` with the same environment as above.
-The first build compiles upstream's correctness and security certificates.
+The build imports upstream's `Statements.Correctness` and `Statements.Security`.
 On a cold checkout, first run `lake exe cache get` inside `bridge`.
 
 ```sh
@@ -166,7 +161,7 @@ The Lake package imports Adder from `../../../formal` and the pinned upstream
 relative to the bridge directory. It lists exact module names so Lake leaves
 `Statements.Correctness` and `Statements.Security` to upstream. If regenerating
 a different runtime changes the proof part count, match the wrapper's
-`ArtifactPart` entries to the list in `.adder/lakefile.toml` before rebuilding.
+`ArtifactPart` entries to the names in `.adder/Artifact.modules` before rebuilding.
 
 ### What the bridge proves
 
@@ -200,7 +195,7 @@ The supporting proofs in namespace `Bridge` connect the following steps.
 | Result | Role |
 | --- | --- |
 | `chunks_ok`, `concrete_forward`, `run_verify` | Apply upstream's `Spec.toChunks_flatten` and evaluate the oracle program on byte slices. |
-| `cascade_eq`, `end_eq`, `wots_leaf`, `checksum_eq`, `wots_eq` | Recover the 40 endpoints from paired reads and prove the packed digit sum. |
+| `remaining`, `cascade_eq`, `end_eq`, `wots_leaf`, `checksum_eq`, `wots_eq` | Prove the step counts, all 40 endpoints and the packed digit sum. |
 | `opening_eq`, `forest_eq`, `layer_eq`, `accepts_eq`, `accepts_equiv_upstream` | Relate the FORS openings and three layers at the decoded position to `Spec.verify`. |
 | `decode`, `accepted_root`, `decode_success` | Evaluate canonical calls and reverse a successful entry result. The comparison with the truncated root forces its low 96 bits to zero. |
 | `standard_verifier`, `standard_correctness` | Identify the verifier in `Spec.scheme .standard` and specialize upstream's `correctness .standard`. |
@@ -219,7 +214,7 @@ The supporting proofs in namespace `Bridge` connect the following steps.
 | [Layout](bridge/Layout.lean) | `slice_length`, `slice_add`, `take_slice`, `drop_slice`, `flatten_slices`, `chunks_slice`, `zip_indices`, `zip_maps`, `get_digit`, `digest_indices`, `fors_bits` |
 | [Oracle](bridge/Oracle.lean) | `run_pure`, `run_bind`, `run_map`, `run_mapM`, `run_fold`, `absorb`, `run_hash`, `hash_length` |
 | [Packing](bridge/Packing.lean) | `word_be`, `data_slice`, `read_word`, `read_high`, `input_pair`, `input_high`, `input_node`, `input_nat`, `input_map`, `hash_input`, `hash_node`, `fold_eq`, `high_len`, `high_number`, `mask`, `nibble` |
-| [Paths](bridge/Paths.lean) | `opAdd`, `opMul`, `opSub`, `opShl`, `opShr`, `opAnd`, `opOr`, `fold_high`, `bit_zero`, `div_index`, `parity`, `climb_eq`, `digit_shift`, `cascade_eq`, `end_eq` |
+| [Paths](bridge/Paths.lean) | `opAdd`, `opMul`, `opSub`, `opShl`, `opShr`, `opAnd`, `opOr`, `fold_high`, `bit_zero`, `div_index`, `parity`, `climb_eq`, `remaining`, `cascade_eq`, `end_eq` |
 | [Predicates](bridge/Predicates.lean) | `run_th`, `run_chain`, `run_digits`, `run_climb`, `run_digest`, `positions` |
 | [RecoverEvm](bridge/RecoverEvm.lean) | `checksum_eq`, `wots_leaf`, `wots_eq`, `opening_eq`, `forest_eq` |
 | [Recovery](bridge/Recovery.lean) | `run_wots`, `run_forest` |
@@ -231,6 +226,9 @@ The supporting proofs in namespace `Bridge` connect the following steps.
 Lean reports the following dependencies.
 
 ```text
+'leanSphincs.correctness' depends on axioms: [propext, Classical.choice, Quot.sound]
+'leanSphincs.unforgeabilityStandardUsers' depends on axioms: [propext, Classical.choice, Quot.sound]
+'leanSphincs.multiUserUnforgeabilityStandardSignMode' depends on axioms: [propext, Classical.choice, Quot.sound]
 'Verified.bytecode' depends on axioms: [propext, Quot.sound]
 'Bridge.bytecode_equiv_upstream' depends on axioms: [propext, Classical.choice, Quot.sound]
 'Bridge.bytecode_returns_one_implies_spec_true' depends on axioms: [propext, Classical.choice, Quot.sound]

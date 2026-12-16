@@ -69,6 +69,9 @@ theorem bytecode_returns_one_implies_spec_true (cd : Call) (oracle : Matches cd)
 #check leanSphincs.correctness .standard
 #check leanSphincs.unforgeabilityStandardUsers
 #check leanSphincs.multiUserUnforgeabilityStandardSignMode
+#print axioms leanSphincs.correctness
+#print axioms leanSphincs.unforgeabilityStandardUsers
+#print axioms leanSphincs.multiUserUnforgeabilityStandardSignMode
 #print axioms Verified.bytecode
 #print axioms bytecode_equiv_upstream
 #print axioms bytecode_returns_one_implies_spec_true

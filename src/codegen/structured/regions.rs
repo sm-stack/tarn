@@ -432,12 +432,23 @@ pub(super) fn reduce_offsets(low: &Lowered, places: &Places, order: &[usize], re
 }
 
 /// Stage the common leading slices of the first hashes of sibling
-/// cases. Computed parts must precede the switch in its own region.
+/// cases. A leading scalar arm can leave a shared prefix computation
+/// between tests. Move its constant-cost dependencies with the stores.
 /// Builder::held tracks other writes, including overlapping tails.
-fn switch_prefix(b: &mut Builder, switch: &Switch, order: &[usize], region: &[usize], ops: &mut Vec<Op>) {
+pub(super) fn switch_prefix(b: &mut Builder, switch: &Switch, order: &[usize], region: &[usize], ops: &mut Vec<Op>) {
     let mut rows = Vec::new();
     for side in switch.links.iter().map(|l| l.2).chain([switch.default]) {
-        let Some(&id) = order.iter().find(|&&id| region[id] == side && b.writes(id)) else { return };
+        // A scalar arm cannot observe the staged scratch bytes. Reject
+        // nested branches (their children have other region IDs) and
+        // memory effects outside hash scratch, including read-only loads.
+        let first = order.iter().copied().find(|&id| {
+            if region[id] != side { return false; }
+            let op = b.low.ops[id];
+            let t = op.traits();
+            b.writes(id) || matches!(op, LOp::Ite(..)) || t.writes != MemDomain::NONE
+                || !matches!(t.reads, MemDomain::NONE | MemDomain::CALLDATA)
+        });
+        let Some(id) = first else { continue };
         let LOp::HashOf(parts) = b.low.ops[id] else { return };
         rows.push(parts);
     }
@@ -446,11 +457,14 @@ fn switch_prefix(b: &mut Builder, switch: &Switch, order: &[usize], region: &[us
     let (start, at) = window(&cuts);
     if start != 0 || rows.iter().any(|row| row.cuts() != cuts) { return; }
     let here = region[switch.links[0].0];
+    let movable = |id| switch.before.iter().any(|&(i, _)| i == id);
+    if switch.before.iter().any(|&(id, _)| b.writes(id)) { return; }
     let mut held = b.held.remove(&here).unwrap_or_default();
     for (i, &(from, len)) in cuts.iter().enumerate() {
         let word = words[i];
         if len == 0 { continue; }
         if (from != 0 && (from,len) != (31,1)) || !(matches!(b.low.ops[word as usize], LOp::Num(_) | LOp::Var(_))
+            || movable(word as usize)
             || region[word as usize] == here && order.iter().take_while(|&&id| id != switch.links[0].0).any(|&id| id == word as usize))
             || rows.iter().any(|row| row.words()[i] != word) { break; }
         let to = at[i];
@@ -467,6 +481,28 @@ fn switch_prefix(b: &mut Builder, switch: &Switch, order: &[usize], region: &[us
     b.held.insert(here, held);
 }
 
+/// Keep a private shift and mask adjacent to dispatch. Otherwise a
+/// preceding switch can leave the selector live across its join, hiding
+/// the extraction from stride_layout. Move only the two scalar operations.
+fn defer_selector(b: &Builder, sw: &Switch, region: &[usize], ops: &mut [Vec<Op>], made: &mut Vec<Op>) {
+    let low = b.low;
+    let sel = sw.sel as usize;
+    let LOp::And(s, _) = low.ops[sel] else { return };
+    let shift = s as usize;
+    if !matches!(low.ops[shift], LOp::ShrBy(..)) || mask_of(low, sw.sel) != Some(sw.links.len())
+        || !sw.links.iter().enumerate().all(|(i, link)| link.1 == i)
+        || b.uses[shift] != 1 || b.uses[sel] as usize != sw.links.len() { return; }
+    for id in [shift, sel] {
+        let [op] = ops[id].as_slice() else { return };
+        if region[id] != region[sw.links[0].0] || op.result != Some(id as u32)
+            || b.writes(id) || low.stop_at == Some(id as u32)
+            || low.requires.iter().any(|(v, _, args)| *v as usize == id || args.contains(&(id as u32)))
+            || low.loops.iter().any(|lp| lp.init.contains(&(id as u32))) { return; }
+    }
+    made.append(&mut ops[shift]);
+    made.append(&mut ops[sel]);
+}
+
 /// The stack operations of each operation of `region`, in the order they
 /// run, its branches' sides first. A side starts with what the bytes hashes
 /// take held before the branch, and after it they hold what neither side
@@ -475,7 +511,8 @@ fn switch_prefix(b: &mut Builder, switch: &Switch, order: &[usize], region: &[us
 pub(super) fn build_ops(switches: &HashMap<usize, Switch>, b: &mut Builder, low: &Lowered, order: &[usize], region: &[usize], arms: &HashMap<usize, (usize, usize)>, which: usize, ops: &mut Vec<Vec<Op>>) -> Result<(), String> {
     for &id in order.iter().filter(|&&id| region[id] == which) {
         let mut made = Vec::new();
-        if let Some(sw) = switches.get(&id) { switch_prefix(b, sw, order, region, &mut made); }
+        let switch = switches.get(&id);
+        if let Some(sw) = switch { switch_prefix(b, sw, order, region, &mut made); }
         if let Some(&(taken, other)) = arms.get(&id) {
             let before = b.held.get(&which).cloned();
             for side in [other, taken] {
@@ -490,6 +527,26 @@ pub(super) fn build_ops(switches: &HashMap<usize, Switch>, b: &mut Builder, low:
                 let kept: Vec<Option<(u32, u8)>> = (0..before.len()).map(|k| before[k].filter(|_| same(other, k) && same(taken, k))).collect();
                 b.held.insert(which, kept);
             }
+        }
+        if let Some(sw) = switch {
+            // find_switches lists speculatable, constant-cost operations
+            // in dependency order (outer tests first, then by node ID).
+            // Pull just the inputs of the staged stores out of the arms.
+            if !made.is_empty() && !sw.before.is_empty() {
+                let mut needed: HashSet<_> = made.iter().flat_map(Op::values).collect();
+                for &(i, _) in sw.before.iter().rev() {
+                    if needed.contains(&(i as u32)) {
+                        needed.extend(ops[i].iter().flat_map(Op::values));
+                    }
+                }
+                let mut setup = Vec::new();
+                for &(i, _) in &sw.before {
+                    if needed.contains(&(i as u32)) { setup.append(&mut ops[i]); }
+                }
+                setup.append(&mut made);
+                made = setup;
+            }
+            defer_selector(b, sw, region, ops, &mut made);
         }
         // A branch's test that is a word of the call as it is, read by
         // nothing before, is loaded for the branch (`fork`).
