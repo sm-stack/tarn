@@ -40,11 +40,12 @@ Adder targets stateless computation. Keep state transitions, access control
 and protocol integration in the calling application.
 
 In `Adder.Surface`, binary arithmetic on `U256`, `I128` and `I256` checks
-for overflow and division by zero. For example, adding one to 127 on
-`IntN 8` reverts with `Panic(0x11)`. Use `unchecked do` for intentional
-wrapping, or `Word` for modular kernels. `Nat` retains Lean’s mathematical
-semantics. See the [user guide](docs/user-guide.md#choose-a-numeric-type)
-for checked expressions and array access.
+for overflow and division by zero. On `IntN 8`, `127 + 1` reverts with
+`Panic(0x11)` by default. It wraps to `-128` inside `unchecked do` or
+with `open scoped Adder.Surface.Unchecked`. Use `Word` for modular kernels.
+`Nat` retains Lean’s mathematical semantics. See the
+[user guide](docs/user-guide.md#choose-a-numeric-type) for checked
+expressions and array access.
 
 ## Nine verified Osaka benchmarks
 
@@ -57,7 +58,7 @@ sizes exclude creation code.
 | --- | ---: | ---: | --- | ---: | ---: |
 | [Broadcaster](benchmarks/broadcaster/README.md) · mainnet slot 2 | 205,970 | 3,664 B | Solidity used 796,502 gas (3.87× as much, a 74.1% saving for Adder). Slot 5 used 205,647 gas in Adder. | 60 | 3/3 |
 | [Falcon-512](benchmarks/falcon512/README.md) · ETHFALCON KAT 16 | 830,567 | 4,677 B | The 100 known-answer tests (KATs) averaged 832,155.15 gas. | 10 | 3/3 |
-| [leanSPHINCS-144](benchmarks/lean-sphincs-144/README.md) · `key0_0` | 70,671 | 21,704 B | 13.6% below official Solidity (81,822) and 10 gas below hand-tuned ZeroDev (70,681). The `kat` fixture used 70,658 gas. | 220 | 4/4 |
+| [leanSPHINCS-144](benchmarks/lean-sphincs-144/README.md) · `key0_0` | 70,642 | 21,690 B | 13.7% below official Solidity (81,822) and 39 gas below hand-tuned ZeroDev (70,681). The `kat` fixture used 70,629 gas. | 220 | 4/4 |
 | [leanSPHINCS-160](benchmarks/lean-sphincs-160/README.md) · `key0_0` | 79,193 | 24,558 B | Ten valid calls averaged 79,203.9 gas vs 90,019.8 for Solidity (−12.0%). Only 18 B remain under EIP-170. | 190 | 12/12 |
 | [ML-DSA-44](benchmarks/mldsa/README.md) · `seed` | 1,127,041 kernel / 1,133,555 adapted | 19,266 B kernel | Adder used less gas on 100/100 KATs, totaling 161,114,726 gas vs 172,581,722 for Fireblocks (−6.64%). | 39 | 15/15 |
 | [Lighter BLS12-381 PLONK](benchmarks/zklighter/README.md) · batches 293213 and 293211 | 354,685 | 10,419 B | Solidity used 357,074 gas (−0.67% for Adder) and 8,073 B. | 58 per key | 12/12 |

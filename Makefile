@@ -37,7 +37,7 @@ test:
 
 # Prebuild shared imports. The example Makefiles run the three full suites by name.
 check-smoke: lean
-	LEAN_NUM_THREADS=2 CHECK_JOBS=2 CARGO_BUILD_JOBS=2 RAYON_NUM_THREADS=2 cargo test --release --test project -- --ignored --test-threads=4 --skip highlevel_frontend --skip osaka_clz --skip osaka_rom
+	ADDER_STRICT_TRIALS=1 LEAN_NUM_THREADS=2 CHECK_JOBS=2 CARGO_BUILD_JOBS=2 RAYON_NUM_THREADS=2 cargo test --release --test project -- --ignored --test-threads=4 --skip highlevel_frontend --skip osaka_clz --skip osaka_rom
 
 check-bridge:
 	@if [ ! -d bridges/ethlib/.upstream ]; then \
