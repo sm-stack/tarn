@@ -1,7 +1,9 @@
 import Adder.Prelude
 
-open Adder.Prelude in
-def bitLength (x : Adder.U256) : Word := 256 - wclz x.val
+open Adder.Surface
+
+open Adder.Surface.WordOps in
+def bitLength (x : U256) : Nat := 256 - leadingZeros x.val
 
 -- Binary search. Each comparison selects a half and contributes one offset.
 def scan1 (x : Nat) := if x = 0 then 0 else 1
@@ -48,7 +50,7 @@ private theorem half {k : Nat} {scan : Nat → Nat} (hk : k ≤ 128) (prev : Cor
   intro x hx
   have bound : 256 < 2 ^ 256 := by decide
   by_cases h : x < 2 ^ k
-  · simp only [if_pos h, Adder.wshr, Nat.zero_lt_succ, ↓reduceIte, Nat.pow_zero,
+  · simp only [ite_eq_left h, Adder.wshr, Nat.zero_lt_succ, ↓reduceIte, Nat.pow_zero,
       Nat.div_one, prev x h, Adder.wadd, Nat.zero_add]
     apply Nat.mod_eq_of_lt
     split
@@ -64,8 +66,8 @@ private theorem half {k : Nat} {scan : Nat → Nat} (hk : k ≤ 128) (prev : Cor
       apply (Nat.log2_eq_iff nz).mpr
       rw [Nat.pow_add, Nat.add_right_comm _ k 1, Nat.pow_add _ (_ + 1)]
       exact ⟨(Nat.le_div_iff_mul_le p).mp lo, (Nat.div_lt_iff_lt_mul p).mp hi⟩
-    simp only [if_neg h, Adder.wshr, if_pos (by omega : k < 256), prev _ small,
-      if_neg (by omega : x / 2 ^ k ≠ 0), if_neg nz, Adder.wadd]
+    simp only [ite_eq_right h, Adder.wshr, ite_eq_left (by omega : k < 256), prev _ small,
+      ite_eq_right (by omega : x / 2 ^ k ≠ 0), ite_eq_right nz, Adder.wadd]
     have := (Nat.log2_lt nz).mpr hx
     rw [Nat.mod_eq_of_lt (by omega)]
     omega
@@ -85,16 +87,16 @@ theorem scan_correct (x : Nat) (hx : x < Adder.W) :
   have h128 := half (k := 64) (by decide) h64
   exact half (k := 128) (by decide) h128 x hx
 
-theorem same_length (x : Nat) (hx : x < Adder.W) : bitLength ⟨x,hx⟩ = scan256 x := by
+theorem same_length (x : Nat) (hx : x < Adder.W) : bitLength ⟨x, hx⟩ = scan256 x := by
   rw [scan_correct x hx]
-  unfold bitLength Adder.wclz Adder.clzW Adder.wsub
+  unfold bitLength leadingZeros Adder.wclz Adder.clzW Adder.wsub
   dsimp only
   rw [Nat.mod_eq_of_lt hx]
   by_cases h : x = 0
   · subst x
     decide
   have l := (Nat.log2_lt h).mpr (show x < 2 ^ 256 from hx)
-  simp only [if_neg h]
+  simp only [ite_eq_right h]
   rw [show 2 ^ 256 + 256 - (255 - x.log2) = 2 ^ 256 + (x.log2 + 1) by omega,
     Nat.add_mod_left, Nat.mod_eq_of_lt (by omega)]
 

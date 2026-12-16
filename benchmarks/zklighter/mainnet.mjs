@@ -2,7 +2,7 @@
 // either the source or the difference from the GitHub pin changes.
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { mkdirSync, readFileSync, writeFileSync, copyFileSync } from 'node:fs'
+import { cpSync, mkdirSync, readFileSync, writeFileSync, copyFileSync } from 'node:fs'
 
 const read = file => readFileSync(file, 'utf8')
 const root = '.adder/reference'
@@ -32,6 +32,6 @@ mkdirSync(project + '/src', { recursive: true })
 for (const file of ['Main.lean', 'Calls.lean'])
   copyFileSync('src/' + file, project + '/src/' + file)
 writeFileSync(project + '/src/Constants.lean', vk)
+cpSync('fixtures', project + '/fixtures', { recursive: true })
 writeFileSync(project + '/Adder.toml', read('Adder.toml')
-  .replace('adder_path = "../.."', 'adder_path = "../../../.."')
-  .replace(/(name = "Lighter batch (?:293213|293211)"\nselector = "0x7e4f7a8a"\nreturns = )\[0\]/g, '$1[1]'))
+  .replace('adder_path = "../.."', 'adder_path = "../../../.."'))

@@ -185,7 +185,7 @@ export PATH="$PWD/target/release:$PATH"
 cd benchmarks/airbender
 python3 setup.py
 git diff --exit-code -- src/Setup.lean
-adder test
+adder check
 adder build -j 2
 python3 pins.py
 git diff --exit-code -- adapter/Pins.sol
@@ -205,12 +205,11 @@ sat=$(python3 -c 'import json; print(json.load(open(".adder/out/bundle.json"))["
 evmrun prof .adder/out/airbender.hex file:.adder/measure/proof.hex "0x$sat=.adder/out/sat_0.hex"
 ```
 
-Adder manifest tests accept whole words with an optional four-byte selector.
-The canonical payload ends 20 bytes into a word. The manifest tests empty
-input and a full proof extended with 12 zero bytes. That case runs through
-the last WHIR query and fails the length check before the terminal identity.
-The optimizer uses both rejection cases for layout selection. Only the
-exact payload in Lean, Forge and Anvil exercises the successful return.
+The optimizer now profiles the exact [109,268-byte proof](fixtures/proof.bin).
+Foundry checks empty input and the proof extended with 12 zero bytes.
+The c-14d timings above used those two rejection cases for layout selection.
+The `Pins.sol` diff checks whether the new build matches the recorded
+deployment. Review any differences before comparing measurements.
 
 To replay the same raw bytes directly in Lean after building
 the source modules, run the following from this benchmark directory.

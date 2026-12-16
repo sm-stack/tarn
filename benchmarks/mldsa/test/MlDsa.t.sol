@@ -18,7 +18,6 @@ interface Vm {
     function readFile(string calldata) external view returns (string memory);
     function readFileBinary(string calldata) external view returns (bytes memory);
     function parseBytes(string calldata) external pure returns (bytes memory);
-    function parseTomlBytes32Array(string calldata, string calldata) external pure returns (bytes32[] memory);
     function toString(uint256) external pure returns (string memory);
 }
 
@@ -100,9 +99,8 @@ contract MlDsaTest {
     }
 
     function testManifestKats() public {
-        string memory manifest = vm.readFile("Adder.toml");
-        check(abi.encodePacked(vm.parseTomlBytes32Array(manifest, ".test[0].args")), true);
-        check(abi.encodePacked(vm.parseTomlBytes32Array(manifest, ".test[1].args")), true);
+        check(vm.readFileBinary("fixtures/kat11.bin"), true);
+        check(vm.readFileBinary("fixtures/kat43.bin"), true);
     }
 
     function testAcvpSigGen() public {

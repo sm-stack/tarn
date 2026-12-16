@@ -3,12 +3,12 @@ adder_path = "../.."
 
 [[test]]
 name = "three elements"
-selector = "0194db8e"
+fn = "sum"
 args = [32, 3, 2, 3, 5]
 returns = [10]
 
 [[test]]
 name = "offset inside head"
-selector = "0194db8e"
+fn = "sum"
 args = [0]
 revert = ""

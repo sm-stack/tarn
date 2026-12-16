@@ -1,6 +1,7 @@
 name = "binary"
 entry = "binary"
 adder_path = "../../.."
+
 [build]
 refine = true
 

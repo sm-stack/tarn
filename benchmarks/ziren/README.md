@@ -52,11 +52,11 @@ Use the repository Lean toolchain, release binaries, Python 3.11 or later,
 Foundry 1.7.1 and solc 0.8.30. Run from the repository root.
 
 ```sh
-export LEAN_NUM_THREADS=2 CHECK_JOBS=1 CARGO_BUILD_JOBS=2
+export LEAN_NUM_THREADS=2 CHECK_JOBS=2 CARGO_BUILD_JOBS=2
 cargo build --release -p adder -p evmrun
 export PATH="$PWD/target/release:$PATH"
 cd benchmarks/ziren
-adder test
+adder check
 adder build -j 2
 adder profile
 python3 measure.py --fixtures
@@ -68,10 +68,10 @@ forge test -vv --gas-report
 python3 measure.py > .adder/osaka.json
 ```
 
-The two manifest tests use the fast layout in `.adder/test`. The native
-Lean executable imports Main directly and reads the raw call extracted
-by `measure.py --fixtures`. Verification, audit and the 24 EVM mutation
-checks use the release bundle in `.adder/out`. Forge deploys the generated
+The native Lean executable imports Main directly. The fixture step checks
+both ABI hashes and copies the profiled call to `.adder/raw.abi` for replay.
+Verification, audit and the 24 EVM mutation checks use the release bundle
+in `.adder/out`. Forge deploys the generated
 creation code via the deterministic deployer and checks every Adder runtime.
 The separate Mode 3 wrapper expands the packet and calls Main.
 Use the named gas logs for this fixture. Forge's test totals include file
@@ -81,8 +81,9 @@ transaction receipts with the release revm opcode trace.
 
 ## Inputs and coverage
 
-- [Adder.toml](Adder.toml) holds the real 206,852-byte ABI call as selector
-  and words, plus a missing-packet rejection. The 206,726-byte packet has
+- [Adder.toml](Adder.toml) profiles the [206,852-byte ABI call](fixtures/compact-shrink.bin)
+  including its selector. Forge checks the missing-packet rejection.
+  The 206,726-byte packet has
   SHA-256 `3c1956176355f969d4be61c99d43448a4e3b957f7b3677d545c88c99f2c264aa`.
 - [mode3.abi](test/mode3.abi) is the 181,636-byte call made with
   `encode_zero_runs(packet, 20992, 3835, 8)` from

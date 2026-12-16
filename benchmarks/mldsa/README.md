@@ -8,23 +8,17 @@ on all 100 known-answer calls, totaling 159,975,820 vs 172,581,722 gas.
 
 ## Reproduce
 
-The measured build inlines `commitment`. Requesting a separate frame
-for it caused high memory use during export. The following commands
-use a temporary copy with that frame disabled. The exported graph
-matched the previous inlined build byte for byte.
+The [manifest](Adder.toml) inlines `commitment` to match the measured
+kernel and avoid high memory use during export.
 
 Run from the repository root with Rust, elan and Foundry installed.
 
 ```sh
-export LEAN_NUM_THREADS=2 CHECK_JOBS=1 CARGO_BUILD_JOBS=2
+export LEAN_NUM_THREADS=2 CHECK_JOBS=2 CARGO_BUILD_JOBS=2
 make build lean
 export PATH="$PWD/target/release:$PATH"
-work=$(mktemp -d)
-(cd benchmarks/mldsa && cp -R src test fireblocks foundry.toml AdderVerifier.sol "$work/")
-sed -e "s|^adder_path = .*|adder_path = \"$PWD\"|" -e 's/^frames = .*/frames = []/' \
-  benchmarks/mldsa/Adder.toml > "$work/Adder.toml"
-cd "$work"
-adder test
+cd benchmarks/mldsa
+adder check
 adder build -j 2 --opt-jobs 2
 adder verify -j 2
 adder audit -j 2
@@ -34,6 +28,8 @@ forge test -vv --gas-report
 Keep `--gas-report` for the reported account costs. The [Forge suite](test/MlDsa.t.sol)
 uses [checked-in vectors](test/vectors/) and the [Fireblocks implementation](fireblocks/).
 It covers pure mode with an empty context, including malformed signatures.
+The optimizer profiles [KAT 11](fixtures/kat11.bin) and [KAT 43](fixtures/kat43.bin).
+The [fixture generator](fixtures.mjs) writes those calls alongside the test shards.
 
 Gas includes the [483-byte Solidity adapter](AdderVerifier.sol). Only the
 kernel has a compilation proof. Both implementations require an authenticated

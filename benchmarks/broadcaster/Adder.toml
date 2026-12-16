@@ -8,3 +8,7 @@ bounded_layout = true
 [build]
 inline = "never"
 frames = ["item", "fields", "compact"]
+
+[[bench]]
+name = "mainnet-slot-2"
+calldata_file = "fixtures/mainnet-slot-2.bin"

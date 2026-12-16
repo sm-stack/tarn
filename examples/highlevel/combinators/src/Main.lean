@@ -1,7 +1,9 @@
 import Adder.Prelude
-open Adder.Prelude
+open Adder.Surface
 
-def combine (seed : Word) : May (Word × Word × Word) := do
+-- The Prelude array combinators produce word-valued flags.
+open Adder.Prelude in
+def combine (seed : Nat) : May (Nat × Nat × Nat) := do
   let xs := Array.tabulate 8 (fun i => seed + i)
   let ys := Array.map (fun x => x * 2) xs
   let zs := Array.zipWith (fun x y => x + y) xs ys

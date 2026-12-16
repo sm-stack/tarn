@@ -7,3 +7,4 @@ path = "../../../formal"
 
 [[lean_lib]]
 name = "Merkle"
+roots = ["Merkle.Verify"]

@@ -17,3 +17,9 @@ for name, body in re.findall(r"function test_python_(\w+)\(.*?\{([^}]+)", source
     calls.append(head + len(sig).to_bytes(32, "big") + sig + bytes(12))
 assert len(calls) == 37
 (here / "vectors.bin").write_bytes(b"".join(calls))
+
+# The first valid signature and the first invalid digit sum in the pinned corpus.
+fixtures = here.parent / "fixtures"
+fixtures.mkdir(exist_ok=True)
+(fixtures / "key0_0.bin").write_bytes(calls[0])
+(fixtures / "sum_below_layer0.bin").write_bytes(calls[10])

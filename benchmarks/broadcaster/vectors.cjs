@@ -144,19 +144,17 @@ fs.writeFileSync(
     )
     .join('\n'),
 )
-const samples = cases.filter((c) => ['shallow', 'embedded', 'mainnet-slot-2'].includes(c.name))
-const profile = samples.map((c) =>
-  [
-    '[[test]]',
-    'name = "' + c.name + '"',
-    'selector = "' + c.data.slice(2, 10) + '"',
-    'returns = ["' + c.expected + '"]',
-    'args = [',
-    ...c.data
-      .slice(10)
-      .match(/.{64}/g)
-      .map((x) => '  "0x' + x + '",'),
-    ']',
-  ].join('\n'),
-)
+// Keep the published profile tied to the same ABI encoding as the replay.
+const mainnet = cases.find((c) => c.name === 'mainnet-slot-2')
+if ('0x' + fs.readFileSync('fixtures/mainnet-slot-2.bin', 'hex') !== mainnet.data)
+  throw Error('mainnet-slot-2 fixture differs from mainnet.json')
+
+const profile = ['shallow', 'embedded'].map((name) => {
+  const c = cases.find((c) => c.name === name)
+  fs.writeFileSync(`.adder/${name}.bin`, Buffer.from(c.data.slice(2), 'hex'))
+  return `[[bench]]
+name = "${name}"
+calldata_file = "fixtures/${name}.bin"
+returns = ["${c.expected}"]`
+})
 fs.writeFileSync('.adder/profile.toml', '\n' + profile.join('\n\n') + '\n')

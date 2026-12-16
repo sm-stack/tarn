@@ -13,11 +13,11 @@ From the repository root with Rust, elan and Foundry installed, run
 the following commands.
 
 ```sh
-export LEAN_NUM_THREADS=2 CHECK_JOBS=1 CARGO_BUILD_JOBS=2
+export LEAN_NUM_THREADS=2 CHECK_JOBS=2 CARGO_BUILD_JOBS=2
 make build lean
 export PATH="$PWD/target/release:$PATH"
 cd benchmarks/falcon512
-adder test
+adder check
 adder build -j 2
 adder verify -j 2
 adder audit -j 2

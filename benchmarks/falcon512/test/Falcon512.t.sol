@@ -13,8 +13,7 @@ interface Vm {
     }
 
     function lastCallGas() external view returns (Gas memory);
-    function readFile(string calldata path) external view returns (string memory);
-    function parseTomlBytes32Array(string calldata toml, string calldata key) external pure returns (bytes32[] memory);
+    function readFileBinary(string calldata path) external view returns (bytes memory);
 }
 
 contract Falcon512Test {
@@ -29,29 +28,24 @@ contract Falcon512Test {
 
     Vm constant vm = Vm(address(uint160(uint256(keccak256("hevm cheat code")))));
 
-    function input(string memory key) internal view returns (bytes memory) {
-        bytes32[] memory words = vm.parseTomlBytes32Array(vm.readFile("Adder.toml"), key);
-        return abi.encodePacked(words);
-    }
-
     function check(bytes memory data, uint256 expected) internal view {
         (bool ok, bytes memory result) = target.staticcall(data);
         require(ok && result.length == 32 && abi.decode(result, (uint256)) == expected);
     }
 
     function testKat16() public {
-        check(input(".test[0].args"), 1);
+        check(vm.readFileBinary("fixtures/kat16.bin"), 1);
         emit log_named_uint("Verifier execution gas", vm.lastCallGas().gasTotalUsed);
     }
 
     function testChangedMessage() public view {
-        bytes memory data = input(".test[0].args");
+        bytes memory data = vm.readFileBinary("fixtures/kat16.bin");
         data[1068] ^= 0x01;
         check(data, 0);
     }
 
     function testNoncanonicalKey() public view {
-        bytes memory data = input(".test[0].args");
+        bytes memory data = vm.readFileBinary("fixtures/kat16.bin");
         data[4] = 0xff;
         (bool ok,) = target.staticcall(data);
         require(!ok);
