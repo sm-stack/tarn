@@ -1,11 +1,11 @@
-# Eight verified Osaka benchmarks
+# Nine verified Osaka benchmarks
 
-All eight benchmarks passed fresh kernel replay (`leanchecker --fresh`),
+All nine benchmarks passed fresh kernel replay (`leanchecker --fresh`),
 including both Lighter keys. The last column shows passing Forge tests.
 Execution gas excludes transaction base and calldata charges. Runtime
 sizes exclude creation code.
 
-| Verifier and fixture | Execution gas | Verified runtime | Comparison | Proof modules | Forge |
+| Benchmark and fixtures | Execution gas | Verified runtime | Comparison | Proof modules | Forge |
 | --- | ---: | ---: | --- | ---: | ---: |
 | [Broadcaster](broadcaster/README.md) · mainnet slot 2 | 205,970 | 3,664 B | Solidity used 796,502 gas (3.87× as much, a 74.1% saving for Adder). Slot 5 used 205,647 gas in Adder. | 60 | 3/3 |
 | [Falcon-512](falcon512/README.md) · ETHFALCON KAT 16 | 830,567 | 4,677 B | The 100 known-answer tests (KATs) averaged 832,155.15 gas. | 10 | 3/3 |
@@ -15,6 +15,7 @@ sizes exclude creation code.
 | [Lighter BLS12-381 PLONK](zklighter/README.md) · batches 293213 and 293211 | 354,685 | 10,419 B | Solidity used 357,074 gas (−0.67% for Adder) and 8,073 B. | 58 per key | 12/12 |
 | [Ziren STARK](ziren/README.md) · `CompactShrink` | **9,838,314** raw / 10,141,445 Mode 3 | 48,385 B across 3 contracts | OPSuccinct used 10,580,055 gas raw (−7.01% for Adder) and 10,790,610 in Mode 3 (−6.02%). | 273 | 5/5 |
 | [Airbender v3](airbender/README.md) · `ethproofs_soundcalc` | **3,340,166** raw / 3,502,427 wrapped | 43,457 B across 2 contracts | ZKsync’s 2,794-line Yul verifier used 3,656,477 gas. Adder saved 8.65% raw and 4.21% wrapped. | 121 | 54/54 |
+| [Curve StableSwap-NG Math](curve-stableswap/README.md) · 13 fixtures covering `get_D`, `get_y` and `get_y_D` on 2-, 3- and 4-coin pools plus `exp` | 49,283 total | 3,658 B | Solidity 0.8.30 (`--via-ir`) used 74,150 gas (−33.5% for Adder) and 2,825 B. | 11 | 14/14 (5 × 512 = 2,560 fuzz runs) |
 
 ## How to read the results
 
@@ -56,6 +57,9 @@ require separate evidence.
 - **Airbender** uses one 109,268 B registry proof. The wrapped call includes
   the 590 B `IVerificationRegistry` adapter and registry call. Both sit
   outside the raw theorem.
+- **Curve StableSwap-NG Math** uses 23.5–38.0% less gas in Adder than in
+  Solidity for the Newton solvers. Adder pays more for `exp` (+60–100 gas
+  per call) and has a larger runtime (+833 B).
 
 ## Reproduction
 
