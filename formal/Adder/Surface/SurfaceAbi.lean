@@ -105,4 +105,58 @@ theorem bang_replicate [Inhabited α] (x : α) :
   · rw [getElem!_pos _ _ (by simpa using h), Array.getElem_replicate, if_pos h]
   · rw [getElem!_neg _ _ (by simpa using h), if_neg h]
 
+syntax (name := external) &"external" : attr
+
+initialize registerBuiltinAttribute {
+  name := `external
+  descr := "Expose an Adder function using its inferred Solidity ABI signature"
+  add := fun decl stx kind => do
+    unless kind == .global do throwErrorAt stx "external must be global"
+    let sig ← MetaM.run' (inferSignature decl)
+    if let .error e := types sig then throwErrorAt stx "invalid ABI signature {sig}: {e}"
+    modifyEnv fun env => routes.addEntry env (decl, sig)
+}
+
+syntax (name := abi) &"abi " str : attr
+
+def checkNatInput (ty : String) : MetaM Unit := do
+  unless ty == "uint256" || ty == "bytes32" do
+    throwError "Nat parameters only support uint256 or bytes32. Use Address for address, Bool for bool, or a typed decoder for {ty}"
+
+initialize registerBuiltinAttribute {
+  name := `abi
+  descr := "Expose a typed Adder function through a Solidity ABI route"
+  add := fun decl stx kind => do
+    unless kind == .global do throwError "abi must be global"
+    let sig := stx[1].isStrLit?.getD ""
+    if let .error e := route sig then throwErrorAt stx e
+    let .ok (inputs, _) := types sig | throwErrorAt stx "invalid ABI signature {sig}"
+    MetaM.run' <| forallTelescope (← getConstInfo decl).type fun xs _ => do
+      let mut i := 0
+      for x in xs do
+        let t ← whnf (← inferType x)
+        if i == 0 && (t.isConstOf ``Call || t.isConstOf ``CallCtx) then continue
+        if let some ty := inputs[i]? then
+          if t.isConstOf ``Nat then checkNatInput ty
+        i := i + 1
+    modifyEnv fun env => routes.addEntry env (decl, sig)
+}
+
 end Adder.ABI
+
+namespace Adder.Surface
+scoped macro "require! " flag:term : doElem => `(doElem| if !($flag : Bool) then throw [])
+end Adder.Surface
+
+namespace Adder.Read
+open Lean
+
+/-- `@[plain_fn]` on a function of numbers that returns a number or a tuple
+    of numbers: where another function calls it, the reader keeps it a
+    function of the kernel, read once and called, and does not write it out
+    where it is called. Nothing else changes: what the kernel's theorem
+    says is the function that calls it, as written. -/
+initialize plainFnLabels : LabelExtension ←
+  registerLabelAttr `plain_fn "a function the reader keeps as a function of the kernel"
+
+end Adder.Read

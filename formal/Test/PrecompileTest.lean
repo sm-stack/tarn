@@ -147,3 +147,52 @@ example : Precompiles.limbBytes echoBytes .identity #[42, 0xabcd * 2^240] 33 2 =
     .ok (0xab * 2^248) := by rfl
 example : Precompiles.arrayBytes echoBytes .modexp #[42] 3 [7] = .error [7] := by rfl
 end Adder
+
+namespace Adder.Surface
+set_option maxRecDepth 4096
+set_option adder.provenance false
+
+private def addMock (n : Nat) : May G1 :=
+  letI := mock (some (List.replicate n 0))
+  bn254Add (0,0) (0,0)
+
+-- Abstract successful results use EVM right padding, including the empty list.
+example : addMock 0 = .ok (0,0) := rfl
+example : addMock 64 = .ok (0,0) := rfl
+example : (letI := mock none; bn254Add (0,0) (0,0)) = .error [] := rfl
+example : (letI := mock (some [1]); bn254Mul (0,0) 1) = .ok ((1 : U256) <<< 248,0) := rfl
+example : (letI := mock (some (wordBytes 4)); modexpBytes #[] 0) = .ok (4,0) := rfl
+
+def checkedPoint [CallCtx] (x : U256) := bn254Mul (x, x) 1
+plain_kernel checkedPoint
+
+def checkedG1 [CallCtx] (x : U256) := bls12MapFpToG1 (x,x)
+plain_kernel checkedG1
+
+def checkedG2 [CallCtx] (x : U256) := bls12MapFp2ToG2 ((x,x),(x,x))
+plain_kernel checkedG2
+
+def checkedSlicePair [CallCtx] (n : Nat) := kzgPointEval ⟨4,n⟩
+plain_kernel checkedSlicePair
+
+def checkedPairBytes [CallCtx] (x : U256) := blake2fBytes #[x,0,0,0,0,0,0]
+plain_kernel checkedPairBytes
+
+
+def variablePair [CallCtx] (x y m : U256) : May G1 :=
+  modexpBytes #[32,32,32,x,y,m] 192
+plain_kernel variablePair
+
+def variableLimbs [CallCtx] (x : U256) : May G1 := modexpLimbs #[x]
+plain_kernel variableLimbs
+
+def variableSlice [CallCtx] (n : Nat) : May G1 := modexp512 ⟨4,n⟩
+plain_kernel variableSlice
+end Adder.Surface
+
+namespace Adder
+example : Precompiles.limb echoBytes .identity #[1] 0 = .error [] := rfl
+example : Precompiles.limbBytes echoBytes .identity #[] 0 9 [7] = .error [7] := rfl
+example : Precompiles.sliceLimb echoBytes .identity 0 0 9 = .error [] := rfl
+example : Precompiles.preWordAt echoBytes .identity [] 8 = some 0 := rfl
+end Adder

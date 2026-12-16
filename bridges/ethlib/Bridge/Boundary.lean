@@ -141,6 +141,9 @@ theorem from_child {cd : Call} {e c child : Frame} {msg : Msg} {a : Args} {k : R
   by_cases gas : a.gas.toNat ≠ W - 1
   · rw [ite_eq_left gas] at hr; cases hr
   simp only [gas, ↓reduceIte] at hr
+  by_cases high : a.addr.toNat ≥ 2^160
+  · rw [ite_eq_left high] at hr; cases hr
+  rw [ite_eq_right high] at hr
   unfold Target at target
   cases hp : Precompile.ofAddr a.addr.toNat with
   | some pre =>

@@ -2,6 +2,9 @@
    generator live in Adder.Prelude. May comes from Adder.Plain. -/
 import Adder.Surface.View
 
+def Adder.prefixBytes (xs : Array Nat) (byteLen : Nat) : List Nat :=
+  (xs.toList.flatMap Adder.wordBytes).take byteLen
+
 namespace Adder.ABI
 
 -- The source sees a genuine Lean array. Reduce its observations to
@@ -129,9 +132,11 @@ def checkedBool (x : Nat) : May Nat := do
   if wlt x 2 = 0 then throw []
   return x
 
-def checkedAddress (x : Nat) : May Nat := do
-  if wlt x (1 <<< 160) = 0 then throw []
+def checkedWord (x bound : Nat) : May Nat := do
+  if wlt x bound = 0 then throw []
   return x
+
+def checkedAddress (x : Nat) : May Nat := checkedWord x (1 <<< 160)
 
 -- Check the entire tail before exposing the immutable array, even when
 -- the handler observes only its length or a single element.

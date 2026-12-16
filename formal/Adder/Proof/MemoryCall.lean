@@ -52,7 +52,8 @@ theorem direct_block (cd : Call) (code : List Nat) (p : Precompile) (addr d o n 
     .cons (t := 0::addr::o::n::d::32::d::s) (n := z) (fun _ _ => rfl) <|
     .cons (t := (W-1)::addr::o::n::d::32::d::s) (n := z) (fun _ _ => rfl) <|
     .cons (t := ok::d::s) (n := m) (fun _ _ => by
-      simp only [execI,ne_eq,not_true_eq_false,if_false,hp,call,ok,m,out,precompileWord]
+      simp only [execI,ne_eq,not_true_eq_false,ite_false,
+        ite_eq_right (Nat.not_le.mpr (precompile_addr_lt hp)),hp,call,ok,m,out,precompileWord]
       cases precompileBytes cd p input <;> rfl) <|
     .cons (t := d::ok::s) (n := m) (fun _ _ => rfl) <|
     .cons (t := loadWord m d::ok::s) (n := m) (fun _ _ => rfl) <|

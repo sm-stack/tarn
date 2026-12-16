@@ -27,7 +27,7 @@ RERUN_JOBS ?= 4
 # the threads of each are held to this.
 export LEAN_NUM_THREADS ?= 3
 
-.PHONY: build test check-smoke lean rules check rerun $(addprefix check@,$(ALL)) $(addprefix rerun@,$(ALL))
+.PHONY: build test check-smoke check-bridge lean rules check rerun $(addprefix check@,$(ALL)) $(addprefix rerun@,$(ALL))
 
 build:
 	cargo build --release --workspace
@@ -38,6 +38,13 @@ test:
 # Prebuild shared imports. The example Makefiles run the three full suites by name.
 check-smoke: lean
 	LEAN_NUM_THREADS=2 CHECK_JOBS=2 CARGO_BUILD_JOBS=2 cargo test --release --test project -- --ignored --test-threads=4 --skip highlevel_frontend --skip osaka_clz --skip osaka_rom
+
+check-bridge:
+	@if [ -d bridges/ethlib/.upstream ]; then \
+	  cd bridges/ethlib && lake build; \
+	else \
+	  echo "Skipping EthLib bridge. Run bridges/ethlib/fetch.sh to fetch the pinned sources."; \
+	fi
 
 lean:
 	cd formal && lake build

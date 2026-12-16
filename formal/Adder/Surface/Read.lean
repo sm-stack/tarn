@@ -140,6 +140,7 @@ import Adder.Surface.For
 import Adder.Surface.PlainProps
 import Adder.Surface.ArrPlain
 import Adder.Proof.Lower
+import Adder.Precompiles
 
 namespace Adder.Read
 
@@ -165,15 +166,6 @@ def isOperation (name : Name) : Bool :=
     || name == ``Call.word || name == ``dataSize || name == ``callValue || name == ``keccak
     || name == ``keccakOf
     || words.any (·.1 == name) || modular.any (·.1 == name)
-
-/-- `@[plain_fn]` on a function of numbers that returns a number or a tuple
-    of numbers: where another function calls it, the reader keeps it a
-    function of the kernel, read once and called, and does not write it out
-    where it is called. Nothing else changes: what the kernel's theorem
-    says is the function that calls it, as written. -/
-initialize plainFnLabels : LabelExtension ←
-  registerLabelAttr `plain_fn "a function the reader keeps as a function of the kernel"
-
 -- Project manifests can name helpers in imported modules. A TagAttribute
 -- only accepts declarations from the module currently being elaborated.
 def plainFn.hasTag (env : Environment) (name : Name) : Bool :=
@@ -968,11 +960,10 @@ private def projectArrays (f : Nat) (pk : Array Bool) (items : Array Item) (outs
   let wrapper ← assembleAp before pk.size (← apRet returns)
   return some (Array.replicate inputs.size false, results, remote, wrapper)
 
--- Precompiles imports the frontend, so its opt-in is named here by qualified name.
-private def tryWordName := `Adder.Precompiles.tryWord
+private def isLane (n : Name) : Bool := n == ``Kernel.preAt || n == ``Precompiles.preWordAt
 
 private def isPrecompileCall (n : Name) : Bool :=
-  n == ``Kernel.preAt || n == ``precompileWord || n == ``modexpWord || n == tryWordName
+  isLane n || n == ``precompileWord || n == ``modexpWord || n == ``Precompiles.tryWord
 
 private def precompileFailure :=
   "precompile failure (none) must revert with throw []. EIP-150 forwards at most 63/64 " ++
@@ -1024,6 +1015,9 @@ partial def head (env : Array Expr) (e : Expr) : ReadM Expr := do
       -- What a function that keeps arrays does with one: `nat` and `arrv` read it.
       if (← get).arr && isArrayOp name then return e.instantiateRev env
       -- Nat's own arithmetic on what is not known: `nat` makes it a binding.
+      if (name == ``Nat.pow || (name == ``HPow.hPow && args.size == 6 && args[0]!.isConstOf ``Nat)) &&
+          !known (e.instantiateRev env) then
+        throwError "the reader cannot compile Nat.pow on runtime values. Use wexp for wrapping exponentiation"
       if (naturalOp e).isSome && !known (e.instantiateRev env) then return e.instantiateRev env
       -- A loop, unless the number of turns is known: then it is written out.
       if name == ``iterate && args.size == 4 && !known (args[1]!.instantiateRev env) then return ← loop env args
@@ -1539,15 +1533,16 @@ partial def call (name : Name) (us : List Level) (args : Array Expr) : ReadM (Op
 /-- Check the failure arm before exposing status and data to the kernel program. -/
 partial def preResult (discr failure : Expr) : ReadM Expr := do
   let name := discr.getAppFn.constName?.get!
-  unless name == tryWordName || (← whnf failure).isAppOf ``Except.error do
+  unless name == ``Precompiles.tryWord || (← whnf failure).isAppOf ``Except.error do
     refuse discr precompileFailure
   let a := discr.getAppArgs
-  unless a.size == (if name == ``precompileWord || name == tryWordName then 3 else 4) && some (← whnf a[0]!) == (← get).call do
+  unless a.size == (if name == ``precompileWord || name == ``Precompiles.tryWord then 3 else 4) && some (← whnf a[0]!) == (← get).call do
     refuse discr "expected the call passed to this function"
   let p ← if name == ``modexpWord then pure (Lean.mkConst ``Precompile.modexp) else whnf a[1]!
   unless p.isConst && known p do refuse p "expected a fixed precompile"
-  let lane ← if name == ``Kernel.preAt then number a[3]! else pure 0
-  if lane > 8 then refuse discr "precompile output exceeds eight words"
+  let lane ← if isLane name then number a[3]! else pure 0
+  if isLane name && (lane == 0 || lane > 8) then
+    throwError "precompile output lane {lane} is outside the supported range 1 to 8"
   if name != ``modexpWord && a[2]!.isAppOfArity ``arrBytes 4 then
     let bs := a[2]!
     unless known bs.appArg! && (← number bs.appArg!) == 32 do refuse bs "expected full array words"
@@ -1558,8 +1553,7 @@ partial def preResult (discr failure : Expr) : ReadM Expr := do
       newAtom (← wbind (mkApp6 (mkConst ``WOp.apre) p (toExpr status) arr start count (mkRawNatLit (if status then 0 else lane)))) false
     let flag ← projection true
     return mkApp3 (mkConst ``tagged) (mkConst ``Nat) flag (← projection false)
-  if name == ``Kernel.preAt && a[2]!.isAppOfArity ``prefixBytes 2 then
-    if lane == 0 then refuse discr "byte prefixes use result lanes 1 to 8"
+  if isLane name && a[2]!.isAppOfArity ``prefixBytes 2 then
     let arr ← arrNo #[] (a[2]!.getArg! 0)
     let len := (← nat #[] a[2]!.appArg!).1
     let projection (status : Bool) : ReadM Expr := do
@@ -2917,6 +2911,14 @@ theorem matchCall {α : Type} (x : Option Nat) (f : Option Nat → α) :
     f x = if Kernel.projectCall true x = 0 then f none else f (some (Kernel.projectCall false x)) := by
   cases x <;> rfl
 
+theorem preWordAt_eq (cd : Call) (p : Precompile) (input : List Nat) (lane : Nat)
+    (h : 1 ≤ lane ∧ lane ≤ 8) :
+    Precompiles.preWordAt cd p input lane = Kernel.preAt cd p input lane := by
+  rw [Precompiles.preWordAt, ite_eq_left h]
+  cases lane with
+  | zero => omega
+  | succ k => rfl
+
 theorem matchLane {α : Type} (cd : Call) (p : Precompile) (input : List Nat) (lane : Nat)
     (f : Option Nat → α) :
     f (Kernel.preAt cd p input lane) = if Kernel.projectCall true (precompileWord cd p input) = 0
@@ -3037,7 +3039,12 @@ def inlineLink (rhs primary : Expr) : MetaM Expr := do
           if arg.getAppFn.constName?.any isPrecompileCall then
             let f ← withLocalDeclD `result (← inferType arg) fun x =>
               mkLambdaFVars #[x] (mkAppN e.getAppFn (e.getAppArgs.set! i x))
-            let pr ← if arg.isAppOf ``Kernel.preAt then mkAppM ``matchLane (arg.getAppArgs.push f) else mkAppM ``matchCall #[arg,f]
+            let pr ← if arg.isAppOf ``Precompiles.preWordAt then do
+                let eq ← mkAppM ``preWordAt_eq arg.getAppArgs
+                let valid ← mkDecideProof (← inferType eq).bindingDomain!
+                mkEqTrans (← mkCongrArg f (mkApp eq valid)) (← mkAppM ``matchLane (arg.getAppArgs.push f))
+              else if arg.isAppOf ``Kernel.preAt then mkAppM ``matchLane (arg.getAppArgs.push f)
+              else mkAppM ``matchCall #[arg,f]
             let some (_,_,b) := (← inferType pr).eq? | return .continue
             return .visit {expr := b, proof? := some pr}
       if inline.contains n then
@@ -5081,7 +5088,7 @@ def sourceEntry (name : Name) : MetaM Name := do
   if ← forallTelescope t fun xs r => do
       for x in xs do
         let a ← whnf (← inferType x)
-        if nominal a || a.isConstOf ``CallCtx then return true
+        if nominal a || a.isConstOf ``CallCtx || a.isAppOf ``Prod then return true
       let r ← whnf r
       if r.isAppOf ``Except then return !(← whnf r.appArg!).isAppOf ``List
       return nominal r || r.isConstOf ``Bool then
@@ -5127,7 +5134,10 @@ partial def encodeStatic (s : Expr) : MetaM (Array Expr) := do
 def staticWords (t : Expr) : MetaM Nat :=
   withLocalDeclD `result t fun x => do return (← encodeStatic x).size
 
-private partial def decodeStatic (cd t : Expr) (offset : Nat) : MetaM Expr := do
+-- Collect the bounds while traversing products and records. Even an unused
+-- argument must be canonical before the handler can run.
+private partial def decodeStatic (cd t : Expr) (offset : Nat) :
+    StateT (Array (Expr × Expr)) MetaM Expr := do
   let t ← whnf t
   let word := mkApp2 (mkConst ``Call.word) cd (mkRawNatLit offset)
   if t.isConstOf ``Nat then return word
@@ -5136,8 +5146,12 @@ private partial def decodeStatic (cd t : Expr) (offset : Nat) : MetaM Expr := do
     return mkApp4 (mkConst ``Prod.mk [0,0]) a t.appArg! (← decodeStatic cd a offset)
       (← decodeStatic cd t.appArg! (offset + 32 * (← staticWords a)))
   if t.isAppOf ``Word256 then return mkApp3 (mkConst ``Word256.read) t.appArg! cd (mkRawNatLit offset)
-  if t.isConstOf ``Address then return mkApp (mkConst ``Address.ofWord) word
-  if t.isAppOf ``Fp then return ← mkAppOptM ``Fp.ofWord #[some t.appArg!,none,some word]
+  if t.isConstOf ``Address then
+    modify (·.push (word, mkRawNatLit (2^160)))
+    return mkApp (mkConst ``Address.ofWord) word
+  if t.isAppOf ``Fp then
+    modify (·.push (word, t.appArg!))
+    return ← mkAppOptM ``Fp.ofWord #[some t.appArg!,none,some word]
   let some (ctor, fields) ← recordFields? t | throwError "unsupported static parameter {t}"
   let mut pos := offset
   let mut args := #[]
@@ -5151,11 +5165,15 @@ private def wordEntry (name : Name) : TermElabM Expr :=
     let mut app := Lean.mkConst name
     let mut ty := (← getConstInfo name).type
     let mut offset := 4
+    let mut checks := #[]
     while ty.isForall do
       let t ← whnf ty.bindingDomain!
       let arg ← if t.isConstOf ``Call then pure cd
         else if t.isConstOf ``CallCtx then pure (mkApp (mkConst ``CallCtx.mk) cd)
-        else decodeStatic cd t offset
+        else do
+          let (arg, more) ← (decodeStatic cd t offset).run checks
+          checks := more
+          pure arg
       unless t.isConstOf ``Call || t.isConstOf ``CallCtx do offset := offset + 32 * (← staticWords t)
       app := mkApp app arg
       ty := ty.bindingBody!.instantiate1 arg
@@ -5175,6 +5193,18 @@ private def wordEntry (name : Name) : TermElabM Expr :=
         app ← mkAppOptM ``Bind.bind #[some m, none, none, none, some app, some k]
       else
         app ← withLetDecl `result result app fun x => do mkLetFVars #[x] (← words x)
+    if !checks.isEmpty then
+      let m := mkApp (mkConst ``Except [0,0]) (mkApp (mkConst ``List [0]) (mkConst ``Nat))
+      if !may && !result.isConstOf ``Outcome then
+        app ← mkAppOptM ``Pure.pure #[some m, none, none, some app]
+      for (word,bound) in checks.reverse do
+        if result.isConstOf ``Outcome then
+          let valid := mkApp2 (mkConst ``wlt) word bound
+          app ← mkAppM ``Outcome.require #[valid, ← mkListLit (mkConst ``Nat) [], app]
+        else
+          let check := mkApp2 (mkConst ``Prelude.checkedWord) word bound
+          let k := mkLambda `_ .default (mkConst ``Nat) app
+          app ← mkAppOptM ``Bind.bind #[some m, none, none, none, some check, some k]
     mkLambdaFVars #[cd] app
 
 elab "word_entry% " f:ident : term => do

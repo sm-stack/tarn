@@ -73,6 +73,8 @@ theorem execI_frame {cd : Call} {code : List Nat} {i : Instr} {nxt : Nat} {m m' 
       split at h
       · cases h
       split at h
+      · cases h
+      split at h
       · split at h
         · cases h
           simp only [copyBytes]

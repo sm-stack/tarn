@@ -794,10 +794,10 @@ def length (len : Word) : May Result := do
                 r#"import Adder.Prelude
 open Adder.Prelude
 @[abi "verify(bytes pk, bytes msg, bytes sig)(bool ok)"]
-def verify (cd : Call) (pk msg sig : BytesSlice) : May Word := do
+def verify (cd : Call) (pk msg sig : BytesSlice) : May Bool := do
   require! pk.len != 0
   require! sig.len != 0
-  return cd.byteAt pk.off + msg.len == cd.byteAt sig.off
+  return decide (cd.byteAt pk.off + msg.len = cd.byteAt sig.off)
 "#,
             )
             .unwrap();
@@ -2939,6 +2939,66 @@ fn highlevel_frontend() {
         let audit = adder(&dir, &["audit"], true);
         assert!(audit.contains("Axioms [propext, Quot.sound]"), "{audit}");
         assert!(audit.contains("kernel replay passed"), "{audit}");
+    }
+}
+
+#[test]
+#[ignore = "requires Lake and the pinned Lean toolchain"]
+fn canonical_abi_words() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    fs::create_dir(dir.join("src")).unwrap();
+    let source = dir.join("src/Main.lean");
+    fs::write(
+        dir.join("Adder.toml"),
+        format!(
+            r#"name = "canonical"
+entry = "accept"
+adder_path = "{}"
+
+[[test]]
+name = "largest canonical inputs"
+selector = "00000000"
+args = ["0xffffffffffffffffffffffffffffffffffffffff", 96]
+returns = [96]
+
+[[test]]
+name = "dirty unused address"
+selector = "00000000"
+args = ["0x10000000000000000000000000000000000000000", 96]
+revert = ""
+
+[[test]]
+name = "field modulus"
+selector = "00000000"
+args = [0, 97]
+revert = ""
+"#,
+            env!("CARGO_MANIFEST_DIR")
+        ),
+    )
+    .unwrap();
+    let header = "import Adder.Prelude\nopen Adder\n";
+    fs::write(
+        &source,
+        format!("{header}def accept (_ : Address) (x : Fp 97) := x\n"),
+    )
+    .unwrap();
+    adder(dir, &["test"], true);
+    adder(dir, &["build", "--fast"], true);
+    adder(dir, &["verify"], true);
+
+    for (signature, diagnostic) in [
+        ("accept(uint8)(uint256)", "Nat parameters only support uint256 or bytes32"),
+        ("accept(bytes32)(bool)", "an ABI bool result requires a Lean Bool"),
+    ] {
+        fs::write(
+            &source,
+            format!("{header}@[abi \"{signature}\"] def accept (x : Nat) := x\n"),
+        )
+        .unwrap();
+        let log = adder(dir, &["build", "--fast"], false);
+        assert!(log.contains(diagnostic), "{log}");
     }
 }
 

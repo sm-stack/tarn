@@ -114,7 +114,7 @@ theorem decode_eq (e : Frame) {i : Instr} {n : Nat}
       rw [dite_eq_left range] at ht
       split at h
       · rename_i a b hs
-        cases h
+        split at h <;> cases h
         obtain ⟨len, rfl⟩ := split_eq _ _ hs
         rw [List.length_drop, length_bytes] at len
         have hpush (n : Nat) (bound : n ≤ 32) (fits : n ≤ e.code.size - (e.pc+1)) :

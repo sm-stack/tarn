@@ -63,8 +63,8 @@ All statements below take the actual initial frame gas `g : Nat`. See
   list of the frame.
 - [Matching](Bridge/Boundary.lean) checks environment reads at execution
   suffixes, including nested frames. EXTCODECOPY uses the low 160 bits.
-  STATICCALL uses the full word in Adder, whereas Osaka masks it and can
-  resolve delegated code or remap precompiles. The selected ordinary code or
+  Adder rejects STATICCALL operands at or above 2^160. Osaka masks them
+  and can resolve delegated code or remap precompiles. The selected ordinary code or
   enabled precompile must agree. Adder's abstract precompile function must
   match the real result for the input. Exact mode includes failures. Success
   mode requires matching only in successful invocations and for successful
@@ -77,9 +77,10 @@ All statements below take the actual initial frame gas `g : Nat`. See
   caller and its nested code. A bytecode theorem alone does not establish it.
   No lower bound on gas and no success assumption on subcalls is needed.
 - [Covered](Bridge/Reverse.lean) requires decoding only on successful paths,
-  all-ones STATICCALL gas operands and nonempty ordinary targets. It assumes
+  all-ones STATICCALL gas operands, 160-bit addresses and nonempty ordinary targets. It assumes
   no Adder run. Adder omits STOP, fall-through, SIGNEXTEND, EXTCODEHASH and
-  INVALID, and rejects short PUSH data. Osaka zero-pads the latter. For a
+  INVALID, and rejects short PUSH data and non-byte immediates. Osaka zero-pads
+  short PUSH data. Its code already consists of bytes. For a
   non-word-sized RETURN Adder uses `.raw`.
 
 ## Proof route

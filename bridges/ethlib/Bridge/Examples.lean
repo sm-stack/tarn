@@ -90,6 +90,9 @@ theorem short_push :
     decode [0x61, 0x12] = none ∧
     (pushData ⟨#[0x61, 0x12]⟩ 0 2).toNat = 0x1200 := by decide +kernel
 
+theorem nonbyte_push : decode [0x61, 0xff, 256] = none ∧
+    decode [0x61, 0xff, 0xff] = some (.push 65535, 3) := by decide +kernel
+
 theorem raw_return (cd : Call) :
     Runs cd [0x60, 1, 0x5f, 0xf3] (.raw [0]) ∧
     ∀ ws, ¬ Runs cd [0x60, 1, 0x5f, 0xf3] (.returns ws) := by
@@ -111,11 +114,14 @@ theorem precompile_table (n : Nat) :
     split <;> first | rfl | contradiction
   simp [Precompiles.isPrecompile, absent]
 
-theorem high_address :
+theorem high_address (cd : Call) (addr : Nat) (high : addr ≥ 2^160) :
+    execI cd [] .staticcall 1 ⟨0,[W-1,addr,0,0,0,32],fun _ => 0⟩ = .fail ∧
     Precompile.ofAddr (2^160 + 4) = none ∧
     EthLib.Base.toAddressMasked (BitVec.ofNat 256 (2^160 + 4)) =
       EthLib.Base.toAddressMasked 4 ∧ Precompile.ofAddr 4 = some .identity := by
-  decide +kernel
+  constructor
+  · simp [execI, high]
+  · decide +kernel
 
 -- Adder has no corresponding transition at these Osaka instructions.
 theorem missing_steps (cd : Call) (e : Frame) (hp : e.pc < e.code.size)

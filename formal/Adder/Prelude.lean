@@ -11,31 +11,6 @@ import Adder.Surface.DynamicReturn
 namespace Adder.ABI
 open Lean Meta
 
-syntax (name := external) &"external" : attr
-
-initialize registerBuiltinAttribute {
-  name := `external
-  descr := "Expose an Adder function using its inferred Solidity ABI signature"
-  add := fun decl stx kind => do
-    unless kind == .global do throwErrorAt stx "external must be global"
-    let sig ← MetaM.run' (inferSignature decl)
-    if let .error e := types sig then throwErrorAt stx "invalid ABI signature {sig}: {e}"
-    modifyEnv fun env => routes.addEntry env (decl, sig)
-}
-
-syntax (name := abi) &"abi " str : attr
-
-initialize registerBuiltinAttribute {
-  name := `abi
-  descr := "Expose a typed Adder function through a Solidity ABI route"
-  add := fun decl stx kind => do
-    unless kind == .global do throwError "abi must be global"
-    let sig := stx[1].isStrLit?.getD ""
-    if let .error e := route sig then throwErrorAt stx e
-    if let .error e := types sig then throwErrorAt stx e
-    modifyEnv fun env => routes.addEntry env (decl, sig)
-}
-
 syntax (name := abiError) &"abi_error " str : attr
 
 initialize errors : SimplePersistentEnvExtension (Name × String) (Array (Name × String)) ←
@@ -121,8 +96,6 @@ scoped macro (name := errorDecl) "error! " id:ident "(" ")" : command => do
 end Adder.Prelude
 
 namespace Adder.Surface
-
-scoped macro "require! " flag:term : doElem => `(doElem| if !($flag : Bool) then throw [])
 
 open Lean in
 scoped macro "error! " id:ident "(" fields:(ident ident),* ")" : command => do
@@ -254,6 +227,17 @@ private def outputWidth (payloadSlots : Nat) : MetaM (Option Nat) := do
     if heap then width := max width (headWords outs + 1 + payloadSlots)
   return some width
 
+-- Check the actual projected words, including bool fields inside tuples.
+private partial def checkBoolWords (types : Array String) (words : Array Expr) : MetaM Unit := do
+  let mut i := 0
+  for ty in types do
+    if ty == "bool" && !words[i]?.any (·.isAppOf ``Bool.toNat) then
+      throwError "an ABI bool result requires a Lean Bool"
+    if ty.startsWith "(" && ty.endsWith ")" then
+      let .ok fields := ABI.fields ((ty.drop 1).dropEnd 1).toString | throwError "invalid tuple"
+      checkBoolWords fields words[i:].toArray
+    i := i + headWords #[ty]
+
 -- Elaborate the result once, then project the fields of a local.
 elab "abi_words% " signature:str x:term:arg : term => do
   let .ok (_,outs) := ABI.types signature.getString | throwError "invalid ABI signature"
@@ -286,6 +270,8 @@ elab "abi_words% " signature:str x:term:arg : term => do
         if dynamicField outs[i]! then
           head := head.push offset
           let bytes := outs[i]! == "bytes"
+          if outs[i]! == "bool[]" && !(ty.isAppOf ``Array && (← whnf ty.appArg!).isConstOf ``Bool) then
+            throwErrorAt x "an ABI bool[] result requires Array Bool"
           if !bytes && ty.isAppOf ``Array then
             if (outs.filter dynamicField).size != 1 then throwErrorAt x "expected a single computed array"
             heap := some field
@@ -304,6 +290,7 @@ elab "abi_words% " signature:str x:term:arg : term => do
         else
           let fields ← Read.encodeStatic field
           unless fields.size == headWords #[outs[i]!] do throwErrorAt x "inconsistent ABI result width"
+          checkBoolWords #[outs[i]!] fields
           head := head ++ fields
         unless last do
           value := mkProj ``Prod 1 value
@@ -328,9 +315,11 @@ elab "abi_words% " signature:str x:term:arg : term => do
         let ws ← list ([lit width,a,len,b,len',m,lit 1] ++ rest)
         return mkAppN (mkConst ``checkedPair) #[n,lit (if bytes then 2^248 else 2^243),m,lit (if bytes' then 2^248 else 2^243),ws]
       | _ => throwErrorAt x "expected one or two dynamic slices"
-    let values := (← Read.encodeStatic r).toList
-    let n := values.length
+    let values ← Read.encodeStatic r
+    let n := values.size
     unless n == headWords outs do throwErrorAt x "ABI declares {headWords outs} result words but the function returns {n} words"
+    checkBoolWords outs values
+    let values := values.toList
     let ws ← list (if slots.isSome then header (lit n) (lit 0) (lit 0) ++ values ++ pad n else values)
     mkAppOptM ``Pure.pure #[some m, none, none, some ws]
   if may then
@@ -346,6 +335,13 @@ private partial def decodeInput (cd : Ident) (base slot width : Term) (ty : Stri
     let id := mkIdent (Name.mkSimple s!"decoded{(← get).size}")
     modify (·.push (id,v))
     return id
+  if t.isConstOf ``Nat then
+    ABI.checkNatInput ty
+    return ← `($cd (Adder.wadd $base (Adder.wmul $slot 32)))
+  if ty == "uint256" && t.isAppOf ``Adder.Fp then
+    let some p ← getNatValue? (← whnf t.appArg!) | throwError "expected a constant field modulus"
+    let checked ← bindDecoder (← `(checkedWord ($cd (Adder.wadd $base (Adder.wmul $slot 32))) $(quote p)))
+    return ← `(Adder.Fp.ofWord $checked)
   if ty.startsWith "(" && ty.endsWith ")" then
     let .ok fs := ABI.fields ((ty.drop 1).dropEnd 1).toString | throwError "invalid tuple"
     let prod := t.isAppOf ``Prod
@@ -405,7 +401,6 @@ private partial def decodeInput (cd : Ident) (base slot width : Term) (ty : Stri
   if ty == "address" && t.isConstOf ``Address then
     let checked ← bindDecoder (← `(checkedAddress ($cd $off)))
     return ← `(Adder.Address.ofWord $checked)
-  if ty == "uint256" && t.isConstOf ``Nat then return ← `($cd $off)
   unless (ty == "uint256" || ty == "bytes32") && (← isDefEq t (mkConst (if ty == "uint256" then ``Adder.U256 else ``Bytes32))) do
     throwError "unsupported tuple field {ty} for {t}"
   return ← `(Adder.Word256.read $cd $off)
@@ -427,7 +422,7 @@ private def handler (cd : Ident) (name : Name) (sig : String) : TermElabM Term :
     let t := params[i + call.toNat]!
     let ty := inputs[i]!
     let slot := quote index
-    let arg ← if t.isConstOf ``Bool || t.isConstOf ``Address || t.isAppOf ``Array || ty.startsWith "(" || ty == "bytes[]" || ty == "uint256[][]" || t.isConstOf ``Surface.BytesSlice then do
+    let arg ← if t.isConstOf ``Bool || t.isConstOf ``Address || t.isAppOf ``Adder.Fp || t.isAppOf ``Array || ty.startsWith "(" || ty == "bytes[]" || ty == "uint256[][]" || t.isConstOf ``Surface.BytesSlice then do
       let (arg,ds) ← (decodeInput cd (quote 4) slot (quote (headWords inputs)) ty t).run decoders
       decoders := ds
       pure arg
@@ -449,11 +444,10 @@ private def handler (cd : Ident) (name : Name) (sig : String) : TermElabM Term :
       unless (ty == "uint256" || ty == "bytes32") && (← isDefEq t (mkConst expected)) do
         throwError "{name}: {ty} does not match {t}"
       `(Adder.Word256.read $cd $(quote (4 + index * 32)))
-    else if t.isAppOf ``Adder.Fp && ty == "uint256" then
-      `(Adder.Fp.ofWord (argWord $cd $slot))
     else do
-      unless t.isConstOf ``Nat && !ty.contains '[' && ty != "string" do
+      unless t.isConstOf ``Nat do
         throwError "{name}: input {i+1} ({ty}) expects a single Word, bytes or uint256[]"
+      ABI.checkNatInput ty
       `(argWord $cd $slot)
     index := index + headWords #[ty]
     app ← `($app $arg)

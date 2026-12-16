@@ -4,6 +4,9 @@ refuses. What it reads wrongly Lean's kernel refuses for it, in `f.link`;
 these are the cases where it must say so itself, and say why.
 -/
 import Adder.Prelude
+import Adder.Proof.Call
+import Adder.Proof.WideBlock
+import Test.PrecompileTest
 
 namespace Adder.ReadTest
 
@@ -2044,3 +2047,132 @@ def entry (x : Nat) : May (List Nat) := do
 #guard (frame_names% entry) == "AfterGuardTest.checked"
 plain_kernel entry
 end AfterGuardTest
+
+namespace Adder.ReadTest
+set_option adder.provenance false
+
+def oversizedLiteral : Nat :=
+  115792089237316195423570985008687907853269984665640564039457584007913129639936
+
+/-- error: the reader cannot read the number 115792089237316195423570985008687907853269984665640564039457584007913129639936: a word is below 2^256 -/
+#guard_msgs in
+plain_kernel oversizedLiteral
+
+def runtimePow (x : Nat) : Nat := x ^ 2
+
+/-- error: the reader cannot compile Nat.pow on runtime values. Use wexp for wrapping exponentiation -/
+#guard_msgs in
+plain_kernel runtimePow
+
+def laneZero (cd : Call) : May (List Nat) := do
+  return [← Precompiles.sliceLimb cd .identity 4 256 0]
+
+/-- error: precompile output lane 0 is outside the supported range 1 to 8 -/
+#guard_msgs in
+plain_kernel laneZero
+
+def laneNine (cd : Call) (x : Nat) : May (List Nat) := do
+  return [← Precompiles.limb cd .identity #[x] 9]
+
+/-- error: precompile output lane 9 is outside the supported range 1 to 8 -/
+#guard_msgs in
+plain_kernel laneNine
+
+def laneEight (cd : Call) : May (List Nat) := do
+  return [← Precompiles.sliceLimb cd .identity 4 256 8]
+
+plain_kernel laneEight
+
+example (cd : Call) (a : Nat) (high : a ≥ 2^160) :
+    execI cd [] .staticcall 1 ⟨0,[W-1,a,0,0,0,32],fun _ => 0⟩ = .fail := by
+  simp [execI, high]
+
+example : decode [0x61, 255, 256] = none := rfl
+example : decode [0x61, 255, 255] = some (.push 65535, 3) := rfl
+
+end Adder.ReadTest
+
+namespace Adder.ReadTest
+set_option maxRecDepth 4096
+private def input (args : List Nat) : Call :=
+  let bytes := selectorBytes 0x8a50fecb ++ args.flatMap wordBytes
+  ⟨fun i => bytes.getD i 0, bytes.length, 0, { hash := fun _ => 0 }⟩
+
+def standalone (owner : Address) (x : Fp 97) := (owner, x)
+plain_kernel standalone
+
+example : standalone.asWords (input [2^160 - 1,96]) = .ok [2^160 - 1,96] := rfl
+example : standalone.asWords (input [2^160,96]) = .error [] := rfl
+example : standalone.asWords (input [0,97]) = .error [] := rfl
+
+def unusedPair (_ : Address × Fp 97) : May Nat := pure 1
+plain_kernel unusedPair
+
+example : unusedPair.asWords (input [0,0]) = .ok [1] := rfl
+example : unusedPair.asWords (input [0,97]) = .error [] := rfl
+example : unusedPair.asWords (input [2^160,0]) = .error [] := rfl
+example : (Fp.ofWord 99 : Fp 97).val = 2 := rfl
+
+/-- error: Nat parameters only support uint256 or bytes32. Use Address for address, Bool for bool, or a typed decoder for address -/
+#guard_msgs in
+@[abi "dirty(address)(uint256)"] def dirty (x : Nat) := x
+
+/-- error: Nat parameters only support uint256 or bytes32. Use Address for address, Bool for bool, or a typed decoder for bool -/
+#guard_msgs in
+@[abi "flag(bool)(uint256)"] def flag (x : Nat) := x
+
+/-- error: Nat parameters only support uint256 or bytes32. Use Address for address, Bool for bool, or a typed decoder for uint248 -/
+#guard_msgs in
+@[abi "small(uint248)(uint256)"] def small (x : Nat) := x
+
+/-- error: Nat parameters only support uint256 or bytes32. Use Address for address, Bool for bool, or a typed decoder for int256 -/
+#guard_msgs in
+@[abi "signed(int256)(uint256)"] def signed (x : Nat) := x
+
+/-- error: Nat parameters only support uint256 or bytes32. Use Address for address, Bool for bool, or a typed decoder for bytes31 -/
+#guard_msgs in
+@[abi "fixedBytes(bytes31)(uint256)"] def fixedBytes (x : Nat) := x
+
+/-- error: an ABI bool result requires a Lean Bool -/
+#guard_msgs in
+example : May (List Nat) := abi_words% "bad()(bool)" (2 : Nat)
+
+example : (abi_words% "ok()(bool)" true) = .ok [1] := rfl
+example : (abi_words% "ok()(bool)" false) = .ok [0] := rfl
+
+@[abi "combine(uint256,uint256)(uint256)"]
+def combine (x y : Fp 97) : May (Fp 97) := pure (x * y + x - y)
+
+@[abi "raw(bytes32,uint256)(uint256)"]
+def raw (x y : Nat) := wadd x y
+
+run_cmd do discard <| Prelude.exportContract `Adder.ReadTest.router
+example : router.entry (input [2,5]) = .ok [7] := rfl
+example : router.entry (input [97,5]) = .error [] := rfl
+example : router.entry (input [2,99]) = .error [] := rfl
+plain_kernel router.entry
+
+end Adder.ReadTest
+
+namespace Adder.ReadTest
+-- Check bool results nested in static tuples too.
+/-- error: an ABI bool result requires a Lean Bool -/
+#guard_msgs in
+example : May (List Nat) := abi_words% "bad()((uint256,bool))" ((1,2) : Nat × Nat)
+
+def literalPow (x : Nat) : Nat := wadd x (2^160)
+plain_kernel literalPow
+
+def addressOutcome (a : Address) : Outcome := .returns [a.val]
+plain_kernel addressOutcome
+
+set_option maxRecDepth 4096 in
+example : addressOutcome.asWords (input [2^160]) = .reverts [] := rfl
+
+open Lean in
+run_cmd do
+  for n in [``standalone.outcome, ``unusedPair.outcome, ``router.entry.outcome, ``laneEight.outcome,
+            ``Read.preWordAt_eq, ``Surface.checkedG2.outcome, ``Surface.variablePair.outcome] do
+    for dep in ← collectAxioms n do
+      unless [``propext, ``Quot.sound].contains dep do throwError "{n} depends on {dep}"
+end Adder.ReadTest

@@ -3,6 +3,7 @@ Soundness of the checker: if every segment of a check is accepted, running the
 bytecode returns the values of the kernel's output nodes, on every calldata.
 -/
 import Adder.Check
+import Adder.Proof.WordBounds
 
 namespace Adder
 
@@ -44,44 +45,6 @@ theorem beNat_append (l : List Nat) (b : Nat) : ∀ acc, beNat (l ++ [b]) acc = 
   induction l with
   | nil => intro acc; rfl
   | cons a l ih => intro acc; simp [beNat, ih]
-
-theorem beNat_lt : ∀ (l : List Nat) (acc k : Nat), (∀ b ∈ l, b < 256) → acc < 256 ^ k →
-    beNat l acc < 256 ^ (k + l.length)
-  | [], acc, k, _, h => by simpa [beNat] using h
-  | b :: l, acc, k, hb, h => by
-      have hb0 : b < 256 := hb b (by simp)
-      have hstep : acc * 256 + b < 256 ^ (k + 1) := by
-        rw [Nat.pow_succ]
-        generalize 256 ^ k = X at h
-        omega
-      have ih := beNat_lt l (acc * 256 + b) (k + 1) (fun x hx => hb x (by simp [hx])) hstep
-      have e : k + 1 + l.length = k + (b :: l).length := by simp; omega
-      rw [← e]
-      exact ih
-
-theorem bytesAt_length (f : Nat → Nat) : ∀ (n o : Nat), (bytesAt f o n).length = n
-  | 0, _ => rfl
-  | n + 1, o => by simp [bytesAt, bytesAt_length f n (o + 1)]
-
-theorem bytesAt_lt (f : Nat → Nat) : ∀ (n o b : Nat), b ∈ bytesAt f o n → b < 256
-  | 0, _, _, h => by simp [bytesAt] at h
-  | n + 1, o, b, h => by
-      simp only [bytesAt, List.mem_cons] at h
-      rcases h with rfl | h
-      · exact Nat.mod_lt _ (by decide)
-      · exact bytesAt_lt f n (o + 1) b h
-
-/-- A word read from bytes is a word. -/
-theorem loadWord_lt (f : Nat → Nat) (o : Nat) : loadWord f o < W := by
-  have h := beNat_lt (bytesAt f o 32) 0 0 (fun b hb => bytesAt_lt f 32 o b hb) (by decide)
-  rw [bytesAt_length] at h
-  have e : 256 ^ (0 + 32) = W := by decide
-  rw [← e]
-  exact h
-
-/-- A word of a call's data is a word: what the theorems here once took as
-    a hypothesis of the call. -/
-theorem _root_.Adder.Call.word_lt (cd : Call) (o : Nat) : cd o < W := loadWord_lt cd.data o
 
 /-- Bytes read are the same where what is read there is the same byte. -/
 theorem bytesAt_congr {f g : Nat → Nat} : ∀ (n o o' : Nat), (∀ i, i < n → f (o + i) % 256 = g (o' + i) % 256) →
@@ -919,7 +882,7 @@ theorem decode_len {op : Nat} {rest : List Nat} {i : Instr} {len : Nat} (h : dec
   by_cases hp : 0x5f ≤ op ∧ op ≤ 0x7f
   · simp only [hp, and_self, if_true] at h ⊢
     split at h
-    · cases h
+    · split at h <;> cases h
       omega
     · cases h
   · simp only [hp, if_false] at h ⊢
@@ -2944,14 +2907,15 @@ theorem satellite_sound {cd : Call} {code : List Nat} {a b : Satellite}
     Reaches cd code ⟨pc,(W-1)::b.addr::src::(32*(b.inputs+1))::dst::(32*b.outputs)::s,mem⟩ out := by
   simp only [satelliteOk, Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true',
     Option.isNone_iff_eq_none] at ok
-  obtain ⟨⟨⟨rfl, ne⟩, hp⟩, _⟩ := ok
+  obtain ⟨⟨⟨rfl, ne⟩, hp⟩, _, low, _⟩ := ok
   have run := sub _ id rfl
   apply reaches_invoke (resume := fun
     | .returns xs => ⟨pc+d,1::s,copyBytes (wordsBytes xs) dst (32*ws.length) mem⟩
     | .raw bs => ⟨pc+d,1::s,copyBytes bs dst (32*ws.length) mem⟩
     | .reverts bs => ⟨pc+d,0::s,copyBytes bs dst (32*ws.length) mem⟩) _ run
   · simp only [width]; exact tail
-  · simp only [width,step,op,execI,ne_eq,not_true_eq_false,if_false,hp,pin,ne, Bool.false_eq_true,satelliteInput]
+  · simp only [width,step,op,execI,ne_eq,not_true_eq_false,ite_false,
+      ite_eq_right (Nat.not_le.mpr low),hp,pin,ne, Bool.false_eq_true,satelliteInput]
     congr 1
 
 /-- A call ends one way: the model is a function of the code and the

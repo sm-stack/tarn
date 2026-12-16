@@ -34,5 +34,11 @@ revert = ""
 [[test]]
 name = "modular"
 selector = "8a50fecb"
-args = [99, 5]
+args = [2, 5]
 returns = [7]
+
+[[test]]
+name = "noncanonical field element"
+selector = "8a50fecb"
+args = [99, 5]
+revert = ""

@@ -1,6 +1,17 @@
-import Adder.Prelude
+import Adder.Surface.SurfaceAbi
 
 namespace Adder.Precompiles
+
+/-- One-based lanes in a pre-zeroed STATICCALL output buffer. On Osaka,
+    successful fixed-width BN254, BLS12-381, KZG and BLAKE2F calls always
+    return their specified nonempty output. The abstract Chain.precompile
+    oracle has no RETURNDATASIZE constraint. A short successful result is
+    right-padded with zeros, even for some []. All-zero points are valid.
+    Use precompileWord for the separate single-word interface. -/
+def preWordAt (cd : Call) (p : Precompile) (input : List Nat) (lane : Nat) : Option Nat :=
+  if 1 ≤ lane ∧ lane ≤ 8 then
+    (precompileBytes cd p input).map fun bs => loadWord (fun i => bs.getD i 0) (32 * (lane - 1))
+  else none
 
 /-- Explicitly allow a non-reverting failure arm at this call site.
     EIP-150 caps forwarded gas at 63/64. A caller can cause subcall OOG
@@ -36,7 +47,7 @@ def array (cd : Call) (p : Precompile) (xs : Array Nat) : May Nat := do
   | some w => return w
 
 def limb (cd : Call) (p : Precompile) (xs : Array Nat) (i : Nat) : May Nat := do
-  match Kernel.preAt cd p (arrBytes xs 0 xs.size 32) i with
+  match preWordAt cd p (arrBytes xs 0 xs.size 32) i with
   | none => throw []
   | some w => return w
 
@@ -45,7 +56,7 @@ def limb (cd : Call) (p : Precompile) (xs : Array Nat) (i : Nat) : May Nat := do
     end of the buffer. Short output is zero-padded on the right. -/
 def limbBytes (cd : Call) (p : Precompile) (xs : Array Nat) (byteLen i : Nat)
     (failure : List Nat := []) : May Nat := do
-  match Kernel.preAt cd p (prefixBytes xs byteLen) i with
+  match preWordAt cd p (prefixBytes xs byteLen) i with
   | none => throw failure
   | some w => return w
 
@@ -54,7 +65,7 @@ def arrayBytes (cd : Call) (p : Precompile) (xs : Array Nat) (byteLen : Nat)
   limbBytes cd p xs byteLen 1 failure
 
 def sliceLimb (cd : Call) (p : Precompile) (off len i : Nat) : May Nat := do
-  match Kernel.preAt cd p (dataBytes cd off len) i with
+  match preWordAt cd p (dataBytes cd off len) i with
   | none => throw []
   | some w => return w
 

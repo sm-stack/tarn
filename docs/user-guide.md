@@ -316,7 +316,7 @@ A static argument takes one `Word`. You can return a word, a tuple or a
 structure of words. Use `May` to allow a revert. Fields are encoded in
 declaration order. Each static result must match the word count
 in its own signature. Use `Unit` for no outputs. Use canonical ABI types and
-keep values in range, including 0 or 1 for `bool`.
+return Lean `Bool` for ABI `bool` so the encoder emits 0 or 1.
 
 ### Mix static and dynamic results
 
@@ -518,6 +518,66 @@ def pair (cd : Call) (s : Prelude.BytesSlice) : May Nat := do
 
 The opt-in applies only to this match. Look for `Precompiles.tryWord`
 in the definitions reached from `contract.entry` when reviewing a contract.
+
+## Unchecked Semantics & Spec Footguns
+
+The proof preserves the behavior of the Lean entry, including any checks
+you leave out. Review these boundaries before relying on a successful build.
+
+- **Word arithmetic.** On `Adder.U256`, `+`, `-` and `*` wrap modulo
+  2^256, as in Solidity's `unchecked` blocks. Both `x / 0` and `x % 0`
+  give zero on the EVM. Solidity still reverts on a zero divisor inside
+  `unchecked`. Guard the divisor and check for overflow when required.
+- **Scopes and types.** Opening `Adder.Surface.View` gives ordinary `Nat`
+  expressions the same wrapping operators, even in index calculations.
+  Limit the scope with `open Adder.Surface.View in`. In `Adder.Prelude`,
+  `U256` and `Word` are notation for `Nat`. The qualified type `Adder.U256`
+  is a `Word256 .uint` structure with a proof that its value fits in 256 bits.
+- **ABI inputs and results.** Use `@[abi]` with `uint256` or `bytes32` for
+  raw `Nat` inputs. For `@[external]`, choose a type the dispatcher can infer.
+  Use `Address` for `address` and `Bool` for `bool`, including results.
+  The dispatcher and standalone typed entries revert with empty data for
+  addresses at least 2^160 and `Fp p` inputs at least `p`. To deliberately
+  reduce a full word, accept a word and call `Fp.ofWord` yourself.
+- **Array access.** Prelude's `a[i]` and `a[i] := v` use unchecked reads
+  and writes. An out-of-range read can give the default value and a write
+  can leave the array unchanged. Use `require! i < a.size` first when
+  out-of-bounds access should revert. Check for wraparound when deriving `i`.
+- **Tree encoding.** `Bytes8.tree level index` packs the level and the
+  shifted index with bitwise OR. The caller must check the protocol's level
+  range and index bound. In particular, keep `level ≤ 192` and
+  `index >>> level < 2^32` so the shift count is valid and index bits cannot
+  overlap the level. Indices differing only in the low `level` bits have
+  the same eight-byte encoding.
+- **Precompile lengths.** `sha256Bytes xs n` hashes the first
+  `min n (32 * xs.size)` bytes of big-endian words. Reject oversized
+  requests yourself if truncation would change the message. `modexp` sets
+  all three operand lengths to 32 bytes. For `modexpLimbs`, `modexp512`
+  and `modexpBytes`, supply the EIP-198 header of three 32-byte byte counts
+  followed by the base, exponent and modulus in big-endian order.
+  `modexpBytes` also clamps its input prefix to the buffer size. Check
+  the header against the actual payload because missing input reads as
+  zeros and extra bytes are ignored. The modulus length sets the output
+  length. These two-word helpers keep the first 64 bytes and right-pad
+  shorter results with zeros. A 32-byte result occupies the first word.
+- **Fixed-size results.** On Osaka, the fixed-width BN254, BLS12-381,
+  KZG and BLAKE2F precompiles always return their full, nonempty output
+  on success (`status = 1`). The abstract `Chain.precompile` oracle in
+  `Lang.lean` imposes no `RETURNDATASIZE` constraint. Adder right-pads
+  short successful results with zeros, including `some []`. An all-zero
+  point can represent the point at infinity, so its coordinates cannot
+  tell you whether the call failed. Check status and verify that the
+  target chain implements these precompiles. Use `precompileWord` for a
+  single word and constant lanes 1 through 8 for multiword results.
+- **Failure and gas.** EIP-150 limits forwarded gas to roughly 63/64.
+  With `Precompiles.tryWord`, a caller can force the fallback on valid
+  input by leaving the child too little gas. Revert on failure unless the
+  fallback is safe in that case too.
+- **Delegated accounts.** Under EIP-7702 a pinned address can point to
+  delegated code. Checking the address or the delegation marker alone
+  does not establish which runtime executes. Verify the effective target
+  and its code against the satellite pin at execution time, or exclude
+  delegated accounts from the deployment assumptions.
 
 ## Write a branch or a loop
 

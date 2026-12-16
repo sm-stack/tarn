@@ -189,7 +189,7 @@ def decode : List Nat → Option (Instr × Nat)
   | op :: rest =>
     if 0x5f ≤ op ∧ op ≤ 0x7f then
       match splitN (op - 0x5f) rest with
-      | some (bytes, _) => some (.push (beNat bytes 0), op - 0x5f + 1)
+      | some (bytes, _) => if bytes.all (· < 256) then some (.push (beNat bytes 0), op - 0x5f + 1) else none
       | none => none
     else
       match opInstr op with
@@ -233,6 +233,7 @@ def execI (cd : Call) (code : List Nat) (i : Instr) (next : Nat) (m : Machine) :
     match m.stack with
     | g :: addr :: inOff :: inLen :: outOff :: outLen :: s =>
       if g ≠ W - 1 then .fail
+      else if addr ≥ 2^160 then .fail
       else
         match Precompile.ofAddr addr with
         | some p =>

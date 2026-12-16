@@ -20,6 +20,7 @@ same bound on its count.
 import Lean.Elab.Do.Basic
 import Adder.Surface.Do
 import Adder.KernelProps
+import Adder.Surface.PreludeSpec
 
 namespace Adder
 
@@ -27,9 +28,6 @@ namespace Adder
 inductive Val where
   | w (e : E)
   | a (j : Nat)
-
-def prefixBytes (xs : Array Nat) (byteLen : Nat) : List Nat :=
-  (xs.toList.flatMap wordBytes).take byteLen
 
 /-- What a word is bound to. `idx x` is the `i` of a `for` whose count is
     variable `x`: the count less the turns left. -/

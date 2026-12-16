@@ -9,7 +9,7 @@ def Covered (ch : Chain) (root result : Frame) : Prop :=
   ∀ ⦃e z⦄, Visit root result e z → e.running = true → z.error = none →
     (∃ i n, decode (Adder.drop e.pc (bytes e.code)) = some (i,n)) ∧
     (AtCall e → ∀ a : Args, e.stack.val = a.stack →
-      a.gas.toNat = W - 1 ∧
+      a.gas.toNat = W - 1 ∧ a.addr.toNat < 2^160 ∧
       (Precompile.ofAddr a.addr.toNat = none → (ch.codeAt a.addr.toNat).isEmpty = false))
 
 -- The fuel argument is a height bound for the Adder evaluation tree.
@@ -44,7 +44,7 @@ theorem call_reaches {cd : Call} {e c child : Frame} {msg : Msg} {k : Resume} {a
     (h : StateRel (view e) e) (dec : AtCall e) (p : Prepared e c msg k a)
     (body : ChildRun c msg child) (target : Target cd.chain a c msg)
     (good : child.error = none)
-    (gas : a.gas.toNat = W - 1)
+    (gas : a.gas.toNat = W - 1) (low : a.addr.toNat < 2^160)
     (nonempty : Precompile.ofAddr a.addr.toNat = none →
       (cd.chain.codeAt a.addr.toNat).isEmpty = false)
     (satellite : Precompile.ofAddr a.addr.toNat = none →
@@ -68,7 +68,7 @@ theorem call_reaches {cd : Call} {e c child : Frame} {msg : Msg} {k : Resume} {a
     refine ⟨fuel+1,?_⟩
     rw [exec, Adder.step, pc, dec]
     simp only [execI, view, p.stack, Args.stack, List.map_cons, gas, ne_eq, not_true_eq_false,
-      ↓reduceIte, hp, oracle, Option.isNone_none, cap]
+      ↓reduceIte, ite_eq_right (Nat.not_le.mpr low), hp, oracle, Option.isNone_none, cap]
     simp only [Args.after, status, good] at tail
     exact tail
   | none =>
@@ -82,7 +82,7 @@ theorem call_reaches {cd : Call} {e c child : Frame} {msg : Msg} {k : Resume} {a
     rw [exec, Adder.step, pc, dec]
     unfold Args.input at hs
     simp only [execI, view, p.stack, Args.stack, List.map_cons, gas, ne_eq, not_true_eq_false,
-      ↓reduceIte, hp, nonempty hp, Bool.false_eq_true, hs]
+      ↓reduceIte, ite_eq_right (Nat.not_le.mpr low), hp, nonempty hp, Bool.false_eq_true, hs]
     cases y <;> exact ht
 
 theorem reflect_run {ch : Chain} {root result : Frame}
@@ -135,13 +135,13 @@ theorem reflect_run {ch : Chain} {root result : Frame}
       obtain ⟨a,p⟩ := prep rfl
       have good := child_success guarded vis live dec hc p body back tail success
       have target := targets dec hc p body (.inr good)
-      obtain ⟨gas,nonempty⟩ := calls dec a p.stack
+      obtain ⟨gas,low,nonempty⟩ := calls dec a p.stack
       rw [← chain] at nonempty target
       obtain ⟨nextRel,code,message⟩ := resume_sim rel p back
       obtain ⟨out,cont,ho⟩ := reflect_run matchingEnv guarded covered chain (env.move message)
         (nextRel.machine ▸ nextRel) (.resume vis live hs body back tail) tail success
       rw [code, ← nextRel.machine] at cont
-      refine ⟨out,call_reaches rel dec p body target good gas nonempty ?_ cont,ho⟩
+      refine ⟨out,call_reaches rel dec p body target good gas low nonempty ?_ cont,ho⟩
       intro hp
       simp only [Target,hp] at target
       obtain ⟨sub, subLoop, err, output⟩ := child_loop body (by rw [p.target]; rfl) p.zero target.1

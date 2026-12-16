@@ -5,6 +5,11 @@ import Adder.Proof.Slice
 namespace Adder.Kernel.PureCall
 open Rom
 
+theorem precompile_addr_lt {addr : Nat} {p : Precompile} (hp : Precompile.ofAddr addr = some p) :
+    addr < 2^160 := by
+  unfold Precompile.ofAddr at hp
+  split at hp <;> first | decide | contradiction
+
 theorem padded (mem : Nat → Nat) (d : Nat) (out : List Nat) :
     loadWord (copyBytes out d (min 32 out.length) (storeWord mem d 0)) d =
       beNat ((out.take 32).map (· % 256) ++ List.replicate (32 - out.length) 0) 0 := by
@@ -99,7 +104,8 @@ theorem finish_block (cd : Call) (code : List Nat) (p : Precompile) (addr d n : 
     .cons (t := 0::addr::(d+32)::n::d::32::d::s) (n := z) (fun _ _ => rfl) <|
     .cons (t := (W-1)::addr::(d+32)::n::d::32::d::s) (n := z) (fun _ _ => rfl) <|
     .cons (t := ok::d::s) (n := m) (fun _ _ => by
-      simp only [execI,ne_eq,not_true_eq_false,if_false,hp,call,ok,m,out,precompileWord]
+      simp only [execI,ne_eq,not_true_eq_false,ite_false,
+        ite_eq_right (Nat.not_le.mpr (precompile_addr_lt hp)),hp,call,ok,m,out,precompileWord]
       cases precompileBytes cd p input <;> rfl) <|
     .cons (t := d::ok::s) (n := m) (fun _ _ => rfl) <|
     .cons (t := loadWord m d::ok::s) (n := m) (fun _ _ => rfl) <|
