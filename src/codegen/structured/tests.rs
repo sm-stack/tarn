@@ -1006,6 +1006,60 @@ fn an_exclusive_hash_can_pass_a_read_but_not_a_write() {
 }
 
 #[test]
+fn arm_load_crosses_only_frames_that_preserve_arrays() {
+    use crate::graph::{Body, FGraph, FNode, LoopSpec};
+    use MemDomain as M;
+
+    let array = M::ARRAYS | M::ZERO;
+    for (leaf, nested, reads, writes) in [
+        (FNode::WAdd(0, 0), false, M::NONE, M::NONE),
+        (FNode::MLoad(0), false, array, M::NONE),
+        (FNode::MStore(0, 0, 0), false, M::NONE, array),
+        (FNode::MStore(0, 0, 0), true, M::NONE, array),
+        (FNode::Read(0), true, M::CALLDATA, M::NONE),
+    ] {
+        let mut body = FGraph::default();
+        body.node(FNode::WVar(0));
+        let out = body.node(leaf);
+        let mut bodies = vec![Body::plain(body, vec![out])];
+        if nested {
+            let mut wrapper = FGraph::default();
+            let start = wrapper.node(FNode::WVar(0));
+            let inner = LoopSpec { body: 0, count: Some(start), init: vec![start], ainit: vec![] };
+            let end = wrapper.loop_out(inner, 0, true);
+            bodies.push(Body::plain(wrapper, vec![end]));
+        }
+
+        let mut graph = FGraph::default();
+        let base = graph.node(FNode::Word(0));
+        let cond = graph.node(FNode::Word(32));
+        let load = graph.node(FNode::MLoad(base));
+        let spec = LoopSpec { body: nested as u32, count: None, init: vec![base], ainit: vec![] };
+        let call = graph.loop_out(spec, 0, true);
+        let choice = graph.node(FNode::Ite(cond, load, call));
+        let low = crate::lower::lower_structured(&graph, &[choice, call], &bodies, &[]);
+        let id = low.at(load).unwrap() as usize;
+        let [branch, y] = [low.outputs[0] as usize, low.outputs[1] as usize];
+        let all = reach(&low, &[]);
+        let (regions, arms) = sides(&low, &all, &[vec![branch]], &[]);
+        let placed = settled(&low, &all, regions, &arms);
+        assert!(id < y && y < branch);
+        assert_eq!((placed[id], placed[y]), (1, 0));
+        let t = low.op_traits(y);
+        assert_eq!(t.cost, CostClass::Call);
+        assert!(t.may_trap && !t.speculatable && !t.pure);
+        assert_eq!(t.reads, reads | M::PRECOMPILE_SCRATCH);
+        assert_eq!(t.writes, writes | M::PRECOMPILE_SCRATCH);
+        let order = regions::check_order(&low, &all, &placed, &arms);
+        if writes == M::NONE {
+            order.unwrap();
+        } else {
+            assert_eq!(order.unwrap_err(), format!("arm would reorder memory operations {id} and {y}"));
+        }
+    }
+}
+
+#[test]
 fn precompile_lanes_move_together_and_stop_at_memory_barriers() {
     use crate::graph::{CallInput, FGraph, FNode, Parts};
     let mut graph = FGraph::default();

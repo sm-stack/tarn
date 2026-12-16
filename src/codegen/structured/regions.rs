@@ -762,7 +762,7 @@ pub(super) fn shared_pairs(low: &Lowered, all: &[bool], groups: &[Vec<usize>]) -
 // argument may pass a store only when their allocation roots differ.
 fn crosses(low: &Lowered, id: usize, other: usize) -> bool {
     let (a, b) = (low.ops[id], low.ops[other]);
-    let (t, u) = (a.traits(), b.traits());
+    let (t, u) = (low.op_traits(id), low.op_traits(other));
     if let LOp::Pre(_, _, _, args, slot) = a {
         if let LOp::Pre(_, _, _, _, next) = b { return slot == next; }
         if let LOp::MStore(_, _, base) = b {

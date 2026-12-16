@@ -1,10 +1,10 @@
 {
-  "bundle_deploy": 10572164,
+  "bundle_deploy": 10570640,
   "contracts": {
     "ZeroRuns": {
       "address": "0xcf7ed3acca5a467e9e704c703e8d87f634fb0fc9",
       "deploy": 268140,
-      "sha256": "c2d3ff3a2e9f59123f9389a8da8e723842a14732c42035ef1b8ab271ac76b701",
+      "sha256": "c2bd700d867d4a3b8dba1b3f67390b86fe6018ddf7d712b867365cca771c9a11",
       "size": 985
     },
     "sat_0": {
@@ -20,10 +20,10 @@
       "size": 16994
     },
     "ziren": {
-      "address": "0x866d3f80f3256a51363bde190a14b2e6d8f7c428",
-      "deploy": 4694009,
-      "sha256": "500cd89c46e2f09a746d2314ab52e30024c6b9d44f34c870c4273c4dc2a68dca",
-      "size": 21484
+      "address": "0x954a343499a70a3c36bb31c239e211d170469a63",
+      "deploy": 4692485,
+      "sha256": "eca22f2593c8c2a900e9a70cc09fef10f83a9d516797bb0f2961fb4332bbfa36",
+      "size": 21477
     }
   },
   "hardfork": "Osaka",
@@ -35,13 +35,13 @@
       "Calls": 5900,
       "Compute": 3535932,
       "Control": 657537,
-      "Copies": 5283671,
+      "Copies": 5282161,
       "Hash": 216804,
       "Memory": 139980
     },
     "contract_count": 3,
-    "deploy": 10572164,
-    "execution": 9839824,
+    "deploy": 10570640,
+    "execution": 9838314,
     "opcodes": {
       "ADD": {
         "count": 212550,
@@ -80,8 +80,8 @@
         "gas": 415161
       },
       "DUP10": {
-        "count": 18380,
-        "gas": 55140
+        "count": 18272,
+        "gas": 54816
       },
       "DUP11": {
         "count": 21788,
@@ -108,36 +108,36 @@
         "gas": 2850
       },
       "DUP2": {
-        "count": 102016,
-        "gas": 306048
+        "count": 101974,
+        "gas": 305922
       },
       "DUP3": {
-        "count": 44191,
-        "gas": 132573
+        "count": 44017,
+        "gas": 132051
       },
       "DUP4": {
-        "count": 74110,
-        "gas": 222330
+        "count": 74102,
+        "gas": 222306
       },
       "DUP5": {
-        "count": 52317,
-        "gas": 156951
+        "count": 52463,
+        "gas": 157389
       },
       "DUP6": {
-        "count": 40004,
-        "gas": 120012
+        "count": 40328,
+        "gas": 120984
       },
       "DUP7": {
-        "count": 20343,
-        "gas": 61029
+        "count": 20305,
+        "gas": 60915
       },
       "DUP8": {
-        "count": 19405,
-        "gas": 58215
+        "count": 19429,
+        "gas": 58287
       },
       "DUP9": {
-        "count": 12043,
-        "gas": 36129
+        "count": 11587,
+        "gas": 34761
       },
       "EQ": {
         "count": 3759,
@@ -200,8 +200,8 @@
         "gas": 164361
       },
       "POP": {
-        "count": 30352,
-        "gas": 60704
+        "count": 30020,
+        "gas": 60040
       },
       "PUSH0": {
         "count": 1669,
@@ -316,8 +316,8 @@
         "gas": 188691
       },
       "SWAP1": {
-        "count": 211496,
-        "gas": 634488
+        "count": 211546,
+        "gas": 634638
       },
       "SWAP10": {
         "count": 11577,
@@ -348,28 +348,28 @@
         "gas": 18
       },
       "SWAP2": {
-        "count": 93324,
-        "gas": 279972
+        "count": 93541,
+        "gas": 280623
       },
       "SWAP3": {
-        "count": 45854,
-        "gas": 137562
+        "count": 45911,
+        "gas": 137733
       },
       "SWAP4": {
-        "count": 69151,
-        "gas": 207453
+        "count": 69001,
+        "gas": 207003
       },
       "SWAP5": {
-        "count": 21252,
-        "gas": 63756
+        "count": 21062,
+        "gas": 63186
       },
       "SWAP6": {
         "count": 32644,
         "gas": 97932
       },
       "SWAP7": {
-        "count": 3805,
-        "gas": 11415
+        "count": 3871,
+        "gas": 11613
       },
       "SWAP8": {
         "count": 2331,
@@ -403,7 +403,7 @@
       "truncated"
     ],
     "reverts": 16,
-    "runtime_bytes": 48392,
+    "runtime_bytes": 48385,
     "satellite_calls_by_function": {
       "108": 1,
       "5": 6,
@@ -411,7 +411,7 @@
       "77": 1
     },
     "staticcalls": 9,
-    "transaction": 13035048
+    "transaction": 13033538
   },
   "zero": {
     "abi": 181636,
@@ -420,13 +420,13 @@
       "Calls": 8500,
       "Compute": 3573117,
       "Control": 700330,
-      "Copies": 5398928,
+      "Copies": 5397418,
       "Hash": 216804,
       "Memory": 245276
     },
     "contract_count": 4,
-    "deploy": 10840304,
-    "execution": 10142955,
+    "deploy": 10838780,
+    "execution": 10141445,
     "opcodes": {
       "ADD": {
         "count": 216356,
@@ -465,8 +465,8 @@
         "gas": 419847
       },
       "DUP10": {
-        "count": 18435,
-        "gas": 55305
+        "count": 18327,
+        "gas": 54981
       },
       "DUP11": {
         "count": 21788,
@@ -493,36 +493,36 @@
         "gas": 2850
       },
       "DUP2": {
-        "count": 103796,
-        "gas": 311388
+        "count": 103754,
+        "gas": 311262
       },
       "DUP3": {
-        "count": 45892,
-        "gas": 137676
+        "count": 45718,
+        "gas": 137154
       },
       "DUP4": {
-        "count": 76206,
-        "gas": 228618
+        "count": 76198,
+        "gas": 228594
       },
       "DUP5": {
-        "count": 52489,
-        "gas": 157467
+        "count": 52635,
+        "gas": 157905
       },
       "DUP6": {
-        "count": 40171,
-        "gas": 120513
+        "count": 40495,
+        "gas": 121485
       },
       "DUP7": {
-        "count": 22063,
-        "gas": 66189
+        "count": 22025,
+        "gas": 66075
       },
       "DUP8": {
-        "count": 19464,
-        "gas": 58392
+        "count": 19488,
+        "gas": 58464
       },
       "DUP9": {
-        "count": 12203,
-        "gas": 36609
+        "count": 11747,
+        "gas": 35241
       },
       "EQ": {
         "count": 3763,
@@ -597,8 +597,8 @@
         "gas": 165009
       },
       "POP": {
-        "count": 31941,
-        "gas": 63882
+        "count": 31609,
+        "gas": 63218
       },
       "PUSH0": {
         "count": 1675,
@@ -725,8 +725,8 @@
         "gas": 188952
       },
       "SWAP1": {
-        "count": 213547,
-        "gas": 640641
+        "count": 213597,
+        "gas": 640791
       },
       "SWAP10": {
         "count": 11577,
@@ -757,28 +757,28 @@
         "gas": 18
       },
       "SWAP2": {
-        "count": 96737,
-        "gas": 290211
+        "count": 96954,
+        "gas": 290862
       },
       "SWAP3": {
-        "count": 49068,
-        "gas": 147204
+        "count": 49125,
+        "gas": 147375
       },
       "SWAP4": {
-        "count": 70198,
-        "gas": 210594
+        "count": 70048,
+        "gas": 210144
       },
       "SWAP5": {
-        "count": 22647,
-        "gas": 67941
+        "count": 22457,
+        "gas": 67371
       },
       "SWAP6": {
         "count": 32673,
         "gas": 98019
       },
       "SWAP7": {
-        "count": 3806,
-        "gas": 11418
+        "count": 3872,
+        "gas": 11616
       },
       "SWAP8": {
         "count": 2331,
@@ -804,7 +804,7 @@
       "truncated"
     ],
     "reverts": 8,
-    "runtime_bytes": 49377,
+    "runtime_bytes": 49370,
     "satellite_calls_by_function": {
       "108": 1,
       "5": 6,
@@ -812,6 +812,6 @@
       "77": 1
     },
     "staticcalls": 10,
-    "transaction": 12999175
+    "transaction": 12997665
   }
 }

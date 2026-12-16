@@ -433,6 +433,8 @@ pub struct Lowered {
     /// Whether each operation's value is a word kept as it is, not a field element.
     pub word: Vec<bool>,
     pub loops: Vec<LoopLow>,
+    /// Live body effects, shared by all projections in the caller.
+    effects: (MemDomain, MemDomain),
     /// The operations whose exact word must be nonzero, each with the data the
     /// kernel reverts with if it is the first that is not.
     pub requires: Vec<Requirement>,
@@ -1174,6 +1176,7 @@ fn lower_graph(
         origin,
         word: dense_word,
         loops,
+        effects: (MemDomain::NONE, MemDomain::NONE),
         requires,
         ran: Vec::new(),
         tables: g.tables.clone(),
@@ -1348,6 +1351,7 @@ pub fn lower_structured(g: &FGraph, outputs: &[u32], bodies: &[Body], requires: 
         lowered.1 = data.clone();
         lowered.2 = payloads.by_ref().take(args.len()).map(|q| q.0).collect();
     }
+    best.refresh_effects();
     if crate::verify_ir::enabled() {
         crate::verify_ir::lowered(&best).expect("invalid IR after structured lowering");
     }
@@ -1423,6 +1427,35 @@ impl Numbering {
 pub(crate) const STRIDE_BITS: u8 = 4;
 
 impl Lowered {
+    /// Summarize the selected lowering bottom up, after array flattening
+    /// and reduction search. Later ROM placement and frame stripping
+    /// change only offsets and omitted slots, preserving these domains.
+    fn refresh_effects(&mut self) {
+        for lp in &mut self.loops {
+            lp.body.refresh_effects();
+        }
+        let (mut reads, mut writes) = (MemDomain::NONE, MemDomain::NONE);
+        for id in 0..self.ops.len() {
+            let t = self.op_traits(id);
+            reads = reads | t.reads;
+            writes = writes | t.writes;
+        }
+        self.effects = (reads, writes);
+    }
+
+    pub(crate) fn op_traits(&self, id: usize) -> OpTraits {
+        let op = self.ops[id];
+        let mut t = op.traits();
+        if let LOp::LoopOut(l, _) = op {
+            let (reads, writes) = self.loops[l as usize].body.effects;
+            // Split stubs stage requests and results in reusable scratch.
+            // An array transform writes its result back to the same array.
+            t.reads = reads | MemDomain::PRECOMPILE_SCRATCH;
+            t.writes = writes | MemDomain::PRECOMPILE_SCRATCH;
+        }
+        t
+    }
+
     /// Extra pure words for a scaled switch. These live only in the word
     /// graph, outside the dataflow graph whose uses drive allocation.
     /// The checker evaluates SHR itself. No source fact is needed.

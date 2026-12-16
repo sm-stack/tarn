@@ -8,8 +8,10 @@ set_option maxRecDepth 32000
 
 -- A selector holds two opening indices, the chip, and a tag for a
 -- plain, negative, negative sum, two-term or five-term interaction.
-def interaction (state : Array Nat) (s pos x : Nat) : View Nat := do
+def interaction (state : Array Nat) (s : Nat) : View Nat := do
   let cd ← context
+  let pos := chipStart+16*(s &&& 1023)
+  let x := E4.read cd pos
   let tag := (s >>> 23) &&& 3 -- low two bits of the tag
   let wideRow := (s >>> 25) &&& 1
   let mut value := x
@@ -64,9 +66,7 @@ def bus (input : Array Nat) : View (Array Nat) := do
     s := s.set! (150+j) v
   for j in [0:(← fixedCount 108)] do
     let w := busRows[j >>> 3]! >>> (26*(j &&& 7))
-    -- Both arms use the first opening. Read it before the branch-local state loads.
-    let pos := chipStart+16*(w &&& 1023)
-    let v ← interaction s w pos (E4.read cd pos)
+    let v ← interaction s w
     s := s.set! (160+j) v
   let starts : Array Nat := #[0,1,2,3,5,7,20,21,38,57,62]
   let dests : Array Nat := #[1,3,5,7,33,36,53,55,78,98,104]
