@@ -1,4 +1,5 @@
 import Adder.Prelude
+open Adder.Surface
 
 namespace Ziren
 
@@ -29,20 +30,57 @@ abbrev secondReduction : Nat := 82506
 abbrev traceRoot : Nat := 206762
 abbrev fixedRoot : Nat := 206794
 
--- Word counts of the arrays passed between verification stages.
-abbrev layerWords : Nat := 12
-abbrev busWords : Nat := 272
-abbrev openingWords : Nat := 904
-abbrev queryWords : Nat := 554
+-- The layer result overwrites the input header after the final reduction.
+buffer! Layer [
+  numer : 1, denom : 1, line : 1, digest : 1, left : 1, coords : 7
+]
+buffer! Outcome [
+  valid : 1, numer : 1, denom : 1, line : 1, digest : 1, left : 1
+]
 
--- Keep the bound symbolic during kernel reduction. Masking with zero
--- preserves each of the small iteration counts used by this profile.
--- Satellite frames must use a local witness to remain calldata independent.
-def localCount (n witness : Nat) : Nat :=
-  Adder.wadd n (Adder.wand witness 0)
+-- The line separates the two groups of interaction weights. Once the
+-- interactions have been scattered, the endpoint bases reuse their space.
+buffer! Bus [
+  root : 1, first : 3, line : 1, second : 4, claims : 2, complement : 1,
+  trace : 21, enabled : 7 @ 150, interactions : 108 @ 160,
+  traceOK : 1, reserved : 3
+]
+buffer! Endpoint [
+  firstValue : 1 @ 1, common : 1 @ 45, secondValue : 1 @ 48,
+  pointA : 3 @ 150, pointB : 3, basisA : 8 @ 160, basisB : 8
+]
 
-open Adder.Surface in
-def fixedCount (n : Nat) : View Nat := do
-  return localCount n (← View.calldataLength)
+-- The opening vector survives both passes. Each pass uses its own header
+-- and returns its answers in the first words of the array.
+buffer! Openings [
+  target : 1, trace : 21 @ 840, publicValues : 8, alpha : 1, beta : 1,
+  gamma : 1, line : 1, reserved : 31
+]
+buffer! Tensor [
+  total : 1, walked : 1, point : 51 @ 840, challenge : 10
+]
+
+-- The last challenge becomes the dot product. The four join tables are
+-- filled as one contiguous range, then indexed separately by monomials.
+buffer! Scratch [
+  challenge : 10, weights : 568, joins : 448 @ 590,
+  pointA : 5 @ 1040, pointB : 5, basisA : 32, basisB : 32,
+  point : 51, reserved : 1
+]
+buffer! Joined [
+  total : 1 @ 9, first : 56 @ 590, second : 176, third : 136, fourth : 80
+]
+
+-- Each nonterminal query set has q bases, two OOD values and q powers.
+-- Expand the basis in place, then reuse the matrices for transcript state
+-- and the four monomial sums once their rows have been consumed.
+buffer! Query [
+  fold : 16, initial : 21, ood : 168 @ 40, round0 : 92 @ 210, round1 : 60,
+  round2 : 44, round3 : 36, terminal : 14, matrix : 64, result : 1,
+  claim : 1, coeff : 32
+]
+buffer! QueryResult [
+  sums : 4 @ 456, digest : 1 @ 515, left : 1, valid : 1
+]
 
 end Ziren

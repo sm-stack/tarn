@@ -1,7 +1,7 @@
 import Whir
 open Adder.Surface Adder.Surface.View Airbender
+open State (valid cursor)
 set_option adder.closedFrames true
-set_option maxHeartbeats 8000000
 set_option maxRecDepth 32000
 
 def verify : View (List Nat) := do
@@ -9,7 +9,7 @@ def verify : View (List Nat) := do
   require! (← View.callValue) == 0
   require! chain cd == 1
   require! ((cd 284 >>> 248) &&& 3) == 0
-  let initial ← startGkr (Array.replicate words (0 : Nat))
+  let initial ← startGkr State.zeros
   require! initial[valid]! == 1
   let reduced ← compress initial
   let s ← circuit reduced

@@ -16,9 +16,8 @@ def pack (x : Nat) :=
 def normalize (x : Nat) :=
   lane x 0 + (lane x 1 <<< 64) + (lane x 2 <<< 128) + (lane x 3 <<< 192)
 
-def compact (x : Nat) := pack x
 
 def cube (x k : Nat) :=
-  let t := Fold.plus x k
+  let t := E4.add x k
   Fold.mul t (Fold.mul t t)
 end Lanes

@@ -1,20 +1,16 @@
 import Fold
 open Adder.Surface Adder.Surface.View
 open Adder (choose weq wlt wiszero)
-set_option maxHeartbeats 6000000
 set_option maxRecDepth 32000
 
 namespace Airbender
-
--- Round zero accumulates the low and high lanes of the witness and
--- setup openings here. The final round can reuse both scratch words.
-abbrev lowLane : Nat := 428
-abbrev highLane : Nat := 429
+open State (valid seed cursor claim active delin lowLane highLane)
+open Oracle (powers basis gamma folds cap nextCap draws leaf leafX)
 
 def power (root exponent : Nat) : View Nat := do
   let mut x := root
   let mut v := 1
-  for i in [0:(count 8 exponent)] do
+  for i in [0:8] do
     let nibble := exponent >>> (4*i)
     let y := mul x x
     let z := mul y y
@@ -48,7 +44,7 @@ def climb (pos depth : Nat)
     (index node : Nat) : View Nat := do
   let cd ← context
   let mut h := node &&& digestMask
-  for i in [0:((depth >>> 2) &&& 7)] do
+  for i in [0:(depth >>> 2)] do
     let start := pos+100*i
     let b := index >>> (4*i)
     h := parent (cd := cd) (h := h) (sibling := cd start &&& digestMask) (bit := b &&& 1)
@@ -71,10 +67,10 @@ def initialPath (input : Array Nat)
   let mut hi := s[highLane]!
   let mut image := Array.replicate 12 (0 : Nat)
   let n := 12-10*j
-  for i in [0:(n &&& 15)] do
+  for i in [0:n] do
     let (a, b, v) ← decodePair s[cursor]! i
     image := image.set! i (pack a b)
-    let c := s[gamma+12*j+i]!
+    let c := s[gamma (12*j)+i]!
     ok := ok &&& v
     lo := lo + mul c a
     hi := hi + mul c b
@@ -82,7 +78,7 @@ def initialPath (input : Array Nat)
   let h := Adder.keccakBytes cd (Adder.arrBytes (a := image) (start := 0) (count := n) (width := 32))
   let depth := 27-5*j
   let top ← climb (pos := run.stop) (depth := depth) (index := path) (node := h)
-  let root := s[cap+(path >>> 27)]!
+  let root := s[cap (path >>> 27)]!
   let expected := root + j*(frontierNode (path >>> 22)-root)
   s := s.set! valid (ok &&& padded cd run &&& weq top expected)
   s := s.set! cursor ((Run.mk s[cursor]! (2*n)).stop+25*depth)
@@ -99,7 +95,7 @@ def firstQuery (input : Array Nat)
   let lo := s[lowLane]!
   let hi := s[highLane]!
   let inv ← power rootInv idx
-  let t := mul (mul inv s[folds]!) (14*p+lo-hi)
+  let t := mul (mul inv s[folds 0]!) (14*p+lo-hi)
   s := s.set! leaf (mul (lo+hi+t) 0x3800000000000000000000000000001)
   return s
 
@@ -110,15 +106,15 @@ def readLeaf (input : Array Nat)
   let mut ok := s[valid]!
   let mut v := 0
   let mut image := Array.replicate 16 (0 : Nat)
-  for i in [0:((n >>> 1) &&& 31)] do
+  for i in [0:(n >>> 1)] do
     let (a, b, canonical) ← decodePair s[cursor]! i
     ok := ok &&& canonical
     image := image.set! i (pack a b)
-    v := v + mul a s[basis+2*i]! + mul b s[basis+2*i+1]!
+    v := v + mul a s[basis (2*i)]! + mul b s[basis (2*i)+1]!
   let h := Adder.keccakBytes cd (Adder.arrBytes (a := image) (start := 0) (count := n >>> 1) (width := 32))
   let run : Run := ⟨s[cursor]!, n⟩
   let top ← climb (pos := run.stop) (depth := depth) (index := path) (node := h)
-  s := s.set! valid (ok &&& weq top s[cap+(path >>> depth)]!)
+  s := s.set! valid (ok &&& weq top s[cap (path >>> depth)]!)
   s := s.set! leaf (reduce v)
   s := s.set! cursor ((Run.mk s[cursor]! n).stop+25*depth)
   return s
@@ -135,28 +131,28 @@ def openQuery (input : Array Nat)
     0x1aa24a40bae9eb877446f9001b0e53a, 0x2d19d885c39792500b0e1f3b13c6f70]
   let bits := widths[round]!
   let path := physical idx bits cosets[round]!
-  for _ in [0:(wiszero round)] do
+  if round = 0 then
     s ← firstQuery s idx path
-  for _ in [0:(wlt 0 round)] do
+  else
     s ← readLeaf (input := s) (path := path) (depth := bits-4) (n := 1 <<< n)
   let x ← power roots[round]! idx
-  s := s.set! (leaf+1) x
-  for _ in [0:(weq round 4)] do
-    let y ← monomial s s[leaf+1]!
+  s := s.set! leafX x
+  if round = 4 then
+    let y ← monomial s s[leafX]!
     s := s.set! valid (s[valid]! &&& weq y s[leaf]!)
   return s
 
 def drawBlock (input : Array Nat)
     (i h : Nat) : View (Array Nat) := do
   let mut s := input
-  let w := swap32 h
-  for j in [0:(← turns 8)] do
-    s := s.set! (draws+8*i+j) ((w >>> (224-32*j)) &&& 0xffffffff)
+  let w := swapLanes h
+  for j in [0:8] do
+    s := s.set! (draws (8*i)+j) ((w >>> (224-32*j)) &&& 0xffffffff)
   return s
 
 def stageQuery (s : Array Nat)
     (append alpha : Nat) : View (Array Nat) := do
-  return s.set! (choose append (powers+2*s[active]!+1) highLane) alpha
+  return s.set! (choose append (powers (2*s[active]!)+1) highLane) alpha
 
 def queries (input : Array Nat)
     (round n : Nat) : View (Array Nat) := do
@@ -186,18 +182,18 @@ def queries (input : Array Nat)
   let mut v := s[claim]! + append*mul alpha s[delin]!
   for j in [0:(q &&& 31)] do
     let offset := j*bits
-    let k := draws+1+(offset >>> 5)
+    let k := draws 1+(offset >>> 5)
     let w := s[k]! ||| (s[k+1]! <<< 32)
     let idx := (w >>> (offset &&& 31)) &&& ((1 <<< bits)-1)
     s ← openQuery (input := s) (idx := idx) (round := round) (n := n)
     coeff := mul coeff alpha
-    let dst := choose append (powers+2*size) lowLane
-    s := s.set! dst s[leaf+1]!
+    let dst := choose append (powers (2*size)) lowLane
+    s := s.set! dst s[leafX]!
     s := s.set! (dst+1) coeff
     v := v + append*mul coeff s[leaf]!
     size := size+append
-  for j in [0:(← turns 16)] do
-    s := s.set! (cap+j) s[nextCap+j]!
+  for j in [0:16] do
+    s := s.set! (cap j) s[nextCap j]!
   s := s.set! seed h
   s := s.set! claim (reduce v)
   s := s.set! active size

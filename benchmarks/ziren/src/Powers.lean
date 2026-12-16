@@ -3,7 +3,6 @@
    where g = 3^((p-1)/2^24) and p = 0x7f000001. -/
 import Params
 open Adder.Surface Adder.Surface.View Ziren
-set_option maxHeartbeats 650000
 set_option maxRecDepth 32000
 
 def digit (table index : Nat) := (table >>> (32 * (index &&& 7))) &&& 0xffffffff

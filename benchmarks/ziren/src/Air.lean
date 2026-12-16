@@ -8,9 +8,7 @@ open E4 (prime)
 namespace AIR
 -- An aligned window of LE128 openings and a small argument header.
 def read (p : Array Nat) (offset : Nat) := p[(offset-openingBase) >>> 4]!
-def packed (x : Nat) := Lanes.pack x
 
-set_option maxHeartbeats 900000
 set_option maxRecDepth 32000
 
 -- Each base ALU row contributes five constraints to the Horner chain.
@@ -33,18 +31,18 @@ def baseRow (p : Array Nat) (x acc i : Nat) :=
 
 -- Project an extension-ALU operand onto (x^3,x^2,x,1).
 def project (p : Array Nat) (x pos : Nat) :=
-  let a := plus (mul x (read p pos)) (read p (pos+16))
-  plus (mul x (plus (mul x a) (read p (pos+32)))) (read p (pos+48))
+  let a := E4.add (mul x (read p pos)) (read p (pos+16))
+  E4.add (mul x (E4.add (mul x a) (read p (pos+32)))) (read p (pos+48))
 
 -- Starting at T^4 u = 3u, descend to T^3 u, T^2 u and T u.
 -- Each step multiplies the projection by x and corrects the
 -- coefficient crossing the boundary by (1 - 3*x^4).
 def convolution (p : Array Nat) (x vOff pos base correction : Nat) :=
-  let r := plus (mul x (plus base (plus base base))) (mul correction (read p pos))
-  let q := plus (mul x r) (mul correction (read p (pos+16)))
-  let prod := plus (mul x q) (mul correction (read p (pos+32)))
-  plus (plus (mul base (read p (vOff+0))) (mul prod (read p (vOff+16))))
-    (plus (mul q (read p (vOff+32))) (mul r (read p (vOff+48))))
+  let r := E4.add (mul x (E4.add base (E4.add base base))) (mul correction (read p pos))
+  let q := E4.add (mul x r) (mul correction (read p (pos+16)))
+  let prod := E4.add (mul x q) (mul correction (read p (pos+32)))
+  E4.add (E4.add (mul base (read p (vOff+0))) (mul prod (read p (vOff+16))))
+    (E4.add (mul q (read p (vOff+32))) (mul r (read p (vOff+48))))
 
 def extRow (p : Array Nat) (x acc i : Nat) :=
   let pos := 47618+160*i
@@ -71,7 +69,7 @@ def extRow (p : Array Nat) (x acc i : Nat) :=
 -- Aggregate all external residuals before the internal rounds.
 def permutation (p : Array Nat) (x : Nat) : View Nat := do
   let mut t := Array.replicate 32 (0 : Nat)
-  for i in [0:(localCount 4 x)] do
+  for i in [0:4] do
     let pos := 51482+64*i
     let a := spread (read p pos)
     let b := spread (read p (pos+16))
@@ -82,21 +80,21 @@ def permutation (p : Array Nat) (x : Nat) : View Nat := do
     t := t.set! (17+4*i) (total+b+2*c)
     t := t.set! (18+4*i) (total+c+2*d)
     t := t.set! (19+4*i) (total+d+2*a)
-  for i in [0:(localCount 16 x)] do
+  for i in [0:16] do
     let j := 16+(i &&& 3)
-    t := t.set! i (packed (t[16+i]! + t[j]! + t[j+4]! + t[j+8]! + t[j+12]!))
+    t := t.set! i (Lanes.pack (t[16+i]! + t[j]! + t[j+4]! + t[j+8]! + t[j+12]!))
   let initial := t
   let ends : Array Nat := #[12900,12964,13028,13348,13156,13220,13284,13488]
   let mut acc := 0
-  for i in [0:(localCount 8 x)] do
+  for i in [0:8] do
     let target := 54346+256*i
-    for j in [0:(localCount 16 x)] do
+    for j in [0:16] do
       let k := (KB.outer[4*i+(j >>> 2)]! >>> (64*(j &&& 3))) &&& 0xffffffff
       let input := choose (wiszero i) initial[j]! (read p (51482+256*i+16*j))
-      let r := minus (read p (target+16*j)) (cube input k)
-      acc := plus (mul x acc) r
+      let r := E4.sub (read p (target+16*j)) (cube input k)
+      acc := E4.add (mul x acc) r
     let mut mixed := Array.replicate 32 (0 : Nat)
-    for i in [0:(localCount 4 x)] do
+    for i in [0:4] do
       let pos := target+64*i
       let a := spread (read p pos)
       let b := spread (read p (pos+16))
@@ -107,33 +105,33 @@ def permutation (p : Array Nat) (x : Nat) : View Nat := do
       mixed := mixed.set! (17+4*i) (total+b+2*c)
       mixed := mixed.set! (18+4*i) (total+c+2*d)
       mixed := mixed.set! (19+4*i) (total+d+2*a)
-    for i in [0:(localCount 16 x)] do
+    for i in [0:16] do
       let j := 16+(i &&& 3)
-      mixed := mixed.set! i (packed (mixed[16+i]! + mixed[j]! + mixed[j+4]! + mixed[j+8]! + mixed[j+12]!))
+      mixed := mixed.set! i (Lanes.pack (mixed[16+i]! + mixed[j]! + mixed[j+4]! + mixed[j+8]! + mixed[j+12]!))
     let output := mixed
-    for j in [0:(localCount 16 x)] do
+    for j in [0:16] do
       let v := read p (fieldsStart+4*ends[i]!+16*j)
-      acc := plus (mul x acc) (minus v output[j]!)
+      acc := E4.add (mul x acc) (E4.sub v output[j]!)
   let diag : Array Nat := #[1,2,1065353217,3,4,1065353216,2130706430,2130706429,
     2122383361,1864368129,2130706306,8323072,266338304,133169152,127]
   let mut firstLane := read p 53530
   let mut state := Array.replicate 15 (0 : Nat)
-  for j in [0:(localCount 15 x)] do
+  for j in [0:15] do
     state := state.set! j (spread (read p (53546+16*j)))
-  for i in [0:(localCount 20 x)] do
+  for i in [0:20] do
     let z := read p (56394+16*i)
     let mut total := spread z
-    for j in [0:(localCount 15 x)] do
+    for j in [0:15] do
       total := total + state[j]!
-    let first := packed (total + spread z * (prime-2))
+    let first := Lanes.pack (total + spread z * (prime-2))
     let next := read p (choose (weq i 19) 52506 (53786+16*i))
-    acc := plus (mul x acc) (minus z (cube firstLane KB.inner[i]!))
-    acc := plus (mul x acc) (minus next first)
+    acc := E4.add (mul x acc) (E4.sub z (cube firstLane KB.inner[i]!))
+    acc := E4.add (mul x acc) (E4.sub next first)
     firstLane := next
-    for j in [0:(localCount 15 x)] do
+    for j in [0:15] do
       state := state.set! j (normalize (total + state[j]!*diag[j]!))
-  for j in [0:(localCount 15 x)] do
-    acc := plus (mul x acc) (minus (read p (52522+16*j)) (packed state[j]!))
+  for j in [0:15] do
+    acc := E4.add (mul x acc) (E4.sub (read p (52522+16*j)) (Lanes.pack state[j]!))
   return acc
 
 -- The fixed polynomial has eight blocks of sixteen nonzero coefficients
@@ -145,37 +143,38 @@ def constantPart (x : Nat) : View Nat := do
   let x8 := mul x4 x4
   let x16 := mul x8 x8
   let mut b := 0
-  for i in [0:(localCount 16 x)] do
+  for i in [0:16] do
     let row := constants[i]!
-    for j in [0:(localCount 8 x)] do
-      b := plus (mul b x) ((row >>> (32*j)) &&& 0xffffffff)
+    for j in [0:8] do
+      b := E4.add (mul b x) ((row >>> (32*j)) &&& 0xffffffff)
     if (i &&& 1) = 1 then
       b := mul b x16
-  for i in [0:(localCount 20 x)] do
+  for i in [0:20] do
     let k := (constants[16+(i >>> 3)]! >>> (32*(i &&& 7))) &&& 0xffffffff
-    b := mul (plus (mul b x) k) x
+    b := mul (E4.add (mul b x) k) x
   return mul (mul (mul (mul b x8) x4) x2) x
 
 -- Dot two contiguous stretches of LE128 openings with positive powers.
 def dot (p : Array Nat) (x left len right count : Nat) : View Nat := do
   let mut acc := 0
+  -- The rewrite proof for count-1-j needs a word bound on the loop counter.
   for j in [0:(count &&& 511)] do
     let i := count-1-j
     let pos := choose (wlt i len) (left+16*i) (right+16*(i-len))
-    acc := mul x (plus acc (read p pos))
+    acc := mul x (E4.add acc (read p pos))
   return acc
 
 def coord (p : Array Nat) (i : Nat) := read p (openingBase+16*i)
 
 def gates (p : Array Nat) (a b c line : Nat) : View (Nat × Nat) := do
   let mut eq := 1
-  for i in [0:(localCount 22 a)] do
+  for i in [0:22] do
     let x := coord p i
-    let y := choose (weq i 21) line (p[840+i]!)
-    eq := mul eq (plus (minus (minus 1 y) x) (mul y (x+x)))
+    let y := choose (weq i 21) line (p[Openings.trace 0+i]!)
+    eq := mul eq (plus (E4.sub (E4.sub 1 y) x) (mul y (x+x)))
   let mut base := 0
   let mut ext := 0
-  for i in [0:(localCount 4 a)] do
+  for i in [0:4] do
     base := baseRow p a base i
     ext := extRow p a ext i
   let u ← dot p b 46938 12 46298 52
@@ -191,7 +190,7 @@ def residual (p : Array Nat) (a b c eq prev : Nat) : View Nat := do
   let t := coord p 14
   let pair := mul (coord p 16) (coord p 15)
   let mut factor := mul (coord p 12) (mul (coord p 13) (plus t (mul pair (minus 1 t))))
-  for j in [0:(localCount 12 a)] do
+  for j in [0:12] do
     let x := coord p (11-j)
     let y := choose (wlt j 3) x (minus 1 x)
     factor := plus (mul y factor) (x * (wlt 2 j))
@@ -201,9 +200,9 @@ def residual (p : Array Nat) (a b c eq prev : Nat) : View Nat := do
 def select (p : Array Nat) (a b c eq prev : Nat) : View Nat := do
   let opening := read p 57314
   let mut value := 0
-  for i in [0:(localCount 8 a)] do
+  for i in [0:8] do
     let x := read p (57154+16*i)
-    let publicValue := p[861+i]!
+    let publicValue := p[Openings.publicValues i]!
     value := plus (mul x (minus publicValue opening)) (mul a value)
   let t := read p 57898
   let x := read p 57946
@@ -217,11 +216,11 @@ def select (p : Array Nat) (a b c eq prev : Nat) : View Nat := do
   return plus (mul c acc) (mul eq (plus (plus v (mul a u)) second))
 
 def evaluate (p : Array Nat) : View (Array Nat) := do
-  let a := p[869]!
-  let b := p[870]!
-  let c := p[871]!
-  let (eq,alu) ← gates p a b c p[872]!
+  let a := p[Openings.alpha]!
+  let b := p[Openings.beta]!
+  let c := p[Openings.gamma]!
+  let (eq,alu) ← gates p a b c p[Openings.line]!
   let acc ← residual p a b c eq alu
   let target ← select p a b c eq acc
-  return p.set! 0 target
+  return p.set! Openings.target target
 end AIR
