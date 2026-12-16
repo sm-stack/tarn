@@ -17,11 +17,18 @@ it and authorize the reporting adapter. The test registry accepts every mark.
 
 ## Osaka results
 
-With the c-14d compiler, the [adapter](adapter/AirbenderAdapter.sol)
-saves **154,756 execution gas (4.23%)** against the published verifier on
-the first registry mark for the 109,268-byte fixture. Wrapped deployment
-costs 1,523,885 gas more. The raw call omits reporting and saves 317,017
-gas (8.67%) against the published path.
+H4 + Optimizer v2 uses **3,340,166 gas raw** and **3,502,427 gas wrapped**
+on a single [109,268-byte proof](fixtures/proof.bin). The optimizer used
+this same proof for layout selection. The wrapped path makes the first
+registry mark and saves 154,050 execution gas (4.21%) against the published
+verifier. Wrapped deployment costs 1,525,505 gas more. The raw call omits
+reporting and saves 316,311 gas (8.65%) against the published path.
+
+The [adapter](adapter/AirbenderAdapter.sol) adds **590 runtime bytes** with
+the current [pins](adapter/Pins.sol), as measured in both the solc 0.8.36
+artifact and the deployed code. The 589-byte figure applies to the earlier
+`196119a` build. The Lean theorem covers the raw verifier under the satellite
+pin assumption. The adapter and registry are outside that theorem.
 
 | Path | Execution gas | Receipt gas | Deploy gas | Runtime bytes | Contracts |
 |---|---:|---:|---:|---:|---:|
@@ -29,15 +36,16 @@ gas (8.67%) against the published path.
 | Raw before c-14 | 3,463,572 | 5,223,728 | 9,603,923 | 44,172 | 2 |
 | Raw at `196119a` | 3,474,808 | 5,234,964 | 9,688,188 | 44,575 | 2 |
 | Raw at c-14d | 3,339,460 | 5,099,616 | 9,450,328 | 43,449 | 2 |
+| **Raw, H4 + Optimizer v2** | **3,340,166** | **5,100,322** | **9,452,008** | **43,457** | **2** |
 | With adapter before c-14 | 3,625,833 | 5,385,989 | 9,793,349 | 44,762 | 3 |
 | With adapter at `196119a` | 3,637,069 | 5,397,225 | 9,877,382 | 45,164 | 3 |
 | With adapter at c-14d | 3,501,721 | 5,261,877 | 9,639,790 | 44,039 | 3 |
+| **Wrapped, H4 + Optimizer v2** | **3,502,427** | **5,262,583** | **9,641,410** | **44,047** | **3** |
 
 The pre-c-14 rows replay the saved `f37ea0b` bundle for the same Lean
-sources and fixture. The c-14d compiler saves **135,348 gas** per call
-against the `196119a` results reproduced at `433f3d7` and **124,112 gas**
-against pre-c-14. The adapter still adds 162,261 execution gas. Wrapped
-deployment fell by 237,592 gas against `196119a`.
+sources and fixture. Compared with c-14d, both paths cost 706 more gas
+per call and use eight more runtime bytes. The adapter and first registry
+mark add 162,261 execution gas.
 
 The registry is identical on both reporting paths. Each makes its first
 mark in a fresh instance, including five storage writes and one event.
@@ -46,13 +54,13 @@ from size, deployment and contract counts. The published pair and the
 adapter use creation transactions. Adder uses the CREATE2 proxy at
 `0x4e59b44847b379578588920cA78FbF26c0B4956C` with salt zero.
 
-| Component at c-14d | Runtime bytes | Deploy gas |
+| Component with H4 + Optimizer v2 | Runtime bytes | Deploy gas |
 |---|---:|---:|
 | GkrWhirVerifier | 20,389 | 4,466,877 |
 | Setup | 16,666 | 3,649,028 |
-| Adder Main | 21,001 | 4,585,575 |
-| Adder satellite | 22,448 | 4,864,753 |
-| AirbenderAdapter | 590 | 189,462 |
+| Adder Main | 21,009 | 4,587,243 |
+| Adder satellite | 22,448 | 4,864,765 |
+| AirbenderAdapter | 590 | 189,402 |
 
 [The Rust measurement](../../tools/bench/src/airbender.rs) subtracts 1,760,156 base and calldata gas from
 each Anvil receipt and checks the result against the Osaka revm profile.
@@ -68,14 +76,14 @@ These are dynamic gas charges from `evmrun prof` for the successful raw
 call, including the satellite. Stack shuffling counts `DUP*`, `SWAP*`
 and `POP`. The `JUMP` row excludes conditional jumps and destinations.
 
-| Operation | Before c-14 | `433f3d7` | c-14d | Change vs `433f3d7` |
+| Operation | Before c-14 | `433f3d7` | c-14d | H4 + Optimizer v2 |
 |---|---:|---:|---:|---:|
-| Stack shuffling | 1,167,426 | 1,174,384 | 1,108,864 | −65,520 |
-| Pushes | 600,653 | 603,752 | 593,070 | −10,682 |
-| `MUL` | 264,955 | 264,955 | 211,245 | −53,710 |
-| `MLOAD` | 80,457 | 81,039 | 80,556 | −483 |
-| `MSTORE` | 51,691 | 52,277 | 51,790 | −487 |
-| `JUMP` | 95,616 | 95,616 | 71,664 | −23,952 |
+| Stack shuffling | 1,167,426 | 1,174,384 | 1,108,864 | 1,109,966 |
+| Pushes | 600,653 | 603,752 | 593,070 | 592,872 |
+| `MUL` | 264,955 | 264,955 | 211,245 | 211,245 |
+| `MLOAD` | 80,457 | 81,039 | 80,556 | 80,457 |
+| `MSTORE` | 51,691 | 52,277 | 51,790 | 51,691 |
+| `JUMP` | 95,616 | 95,616 | 71,664 | 71,664 |
 
 The compiler keeps a shift when reusing a scaled offset would extend its
 lifetime alongside a live index. It converts 8,818 power-of-two products
@@ -132,36 +140,35 @@ nonces, paths, coefficients and input lengths. Other tests corrupt the PC,
 frontier, cap and gate table in deployed code and exercise adapter pins
 at construction and on calls.
 
-## Verification on c-14d
+## Verification on H4 + Optimizer v2
 
 All 121 proof modules passed verification and fresh kernel replay.
 The automatic split has no explicit proof weight cap. Main has weight
-12,018 and the satellite has weight 1,648. The generator split Main's
-proof into 69 chunks across 23 modules. The full manifest includes
+12,030 and the satellite has weight 1,648. The full manifest includes
 113 Main modules and eight satellite modules.
 
 `adder audit -j 2` checked the compiled type of `Verified.bytecode`,
-matched the 21,001-byte Main runtime and the 22,448-byte satellite pin,
+matched the 21,009-byte Main runtime and the 22,448-byte satellite pin,
 and ran `leanchecker --fresh AuditReplay`. Both tamper checks passed.
-The only axioms are `[propext, Quot.sound]`. The independent Lean replay
-matched all 64 statement bytes for the unpadded proof.
+The only axioms are `[propext, Quot.sound]`. All 54 Forge tests passed.
+Main's runtime SHA-256 is
+`8e3a86c7bf71a102baf381c88baffdbbe0561c8c79f2d298cfa8e392edcd19f0`.
 
 | Check | Wall time (s) | Peak RSS (bytes) | Peak RSS (GiB) | Swaps |
 |---|---:|---:|---:|---:|
-| `adder test` | 16.32 | 1,560,608,768 | 1.453 | 0 |
-| `adder build -j 2` | 196.25 | 2,508,193,792 | 2.336 | 0 |
-| `forge test -vv --gas-report` | 1.04 | 94,601,216 | 0.088 | 0 |
-| Original Anvil measurement | 0.65 | 33,603,584 | 0.031 | 0 |
-| Lean fixture replay | 5.37 | 1,404,403,712 | 1.308 | 0 |
-| `adder verify -j 2` | 297.34 | 2,443,116,544 | 2.275 | 0 |
-| `adder audit -j 2` | 282.29 | 3,547,168,768 | 3.304 | 0 |
+| `adder test` | 50.89 | 2,511,110,144 | 2.339 | 0 |
+| `adder build -j 2 --opt-jobs 2` | 272.23 | 2,510,553,088 | 2.338 | 0 |
+| `adder inspect` | 1.41 | 1,410,711,552 | 1.314 | 0 |
+| `adder verify -j 2` | 257.06 | 2,447,605,760 | 2.280 | 0 |
+| `adder audit -j 2` | 226.32 | 3,040,051,200 | 2.831 | 0 |
+| `forge test -vv` | 1.17 | 70,893,568 | 0.066 | 0 |
+| Anvil measurement | 0.95 | 32,555,008 | 0.030 | 0 |
 
 These are single runs on an Apple M4 Pro with 24 GiB RAM, Lean v4.36.0
 and the prebuilt compiler and library. The macOS `/usr/bin/time -l`
 maximum RSS is a per-process high-water mark. Concurrent workers can
 use more in total. Verification used the incremental Lake build. Audit
 reused generated files and replayed the entire import closure from scratch.
-An independent build reproduced all files under `.adder/out` byte for byte.
 
 ## Provenance
 
@@ -183,17 +190,15 @@ export LEAN_NUM_THREADS=2 CHECK_JOBS=2 CARGO_BUILD_JOBS=2
 cargo build --release -p adder -p evmrun -p bench
 export PATH="$PWD/target/release:$PATH"
 cd benchmarks/airbender
-cargo run --release -p bench -- airbender-setup
-git diff --exit-code -- src/Setup.lean
-adder check
-adder build -j 2
-cargo run --release -p bench -- airbender-pins
-git diff --exit-code -- adapter/Pins.sol
-RAYON_NUM_THREADS=1 forge test -vv --gas-report
-RAYON_NUM_THREADS=1 forge test -vv
-cargo run --release -p bench -- airbender-measure
+adder test
+adder build -j 2 --opt-jobs 2
+adder inspect
 adder verify -j 2
 adder audit -j 2
+cargo run --release -p bench -- airbender-pins
+git diff --exit-code -- adapter/Pins.sol
+RAYON_NUM_THREADS=2 forge test -vv
+cargo run --release -p bench -- airbender-measure
 ```
 
 The Rust helper saves the three `evmrun prof` reports in
@@ -205,9 +210,8 @@ sat=$(sed -n 's/.*SAT_0 = address(bytes20(hex"\([0-9a-f]*\)")).*/\1/p' adapter/P
 evmrun prof .adder/out/airbender.hex file:.adder/measure/proof.hex "0x$sat=.adder/out/sat_0.hex"
 ```
 
-The optimizer now profiles the exact [109,268-byte proof](fixtures/proof.bin).
 Foundry checks empty input and the proof extended with 12 zero bytes.
-The c-14d timings above used those two rejection cases for layout selection.
+The c-14d build used those two rejection cases for layout selection.
 The `Pins.sol` diff checks whether the new build matches the recorded
 deployment. Review any differences before comparing measurements.
 

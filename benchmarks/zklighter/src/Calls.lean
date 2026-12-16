@@ -29,7 +29,7 @@ def powerMod (base exponent modulus : Nat) (cd : Adder.Call) : May Nat := do
   | some w => return w
 
 private def limb (xs : Array Nat) (i : Nat) (cd : Adder.Call) : May Nat := do
-  match Adder.Kernel.preAt cd .bls12G1Msm (Adder.arrBytes xs 0 xs.size 32) i with
+  match Adder.Precompiles.preWordAt cd .bls12G1Msm (Adder.arrBytes xs 0 xs.size 32) i with
   | none => throw badPoint
   | some w => return w
 

@@ -23,6 +23,8 @@ reference: .adder/reference/mainnet.json
 	git -C $(UP) cat-file -e $(REV) || git -C $(UP) fetch --depth 1 origin $(REV)
 	git -C $(UP) archive $(REV) contracts/ZkLighterVerifier.sol contracts/interfaces/IZkLighterVerifier.sol | tar -x -C .adder/reference
 	cargo run --release -p bench -- zklighter-mainnet
+	sed 's/^returns = \[0\] # GitHub key$$/returns = [1] # Ethereum key/' .adder/mainnet/Adder.toml > .adder/mainnet/Adder.toml.tmp
+	mv .adder/mainnet/Adder.toml.tmp .adder/mainnet/Adder.toml
 	"$(SOLC)" --version | grep 'Version: 0.8.25+'
 	cd .adder/reference && "$(SOLC)" $(FLAGS) -o . contracts/ZkLighterVerifier.sol
 	cd .adder/reference && "$(SOLC)" $(FLAGS) -o mainnet contracts/Mainnet.sol

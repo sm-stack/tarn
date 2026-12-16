@@ -51,7 +51,9 @@ excluding transaction and calldata charges. The c-14d comparison uses
 Adder computes all three layers before checking the sums. The Solidity build
 uses 0.8.39 via IR with 1,000,000 optimizer runs. Adder uses 10,000 runs.
 
-SHA-256 of the decoded Adder runtime bytes is
+H4 + Optimizer v2 matched the bridged c-14e build (`feb1fab`) at **79,193
+gas on `key0_0` and 24,558 bytes**. The ten valid signatures still averaged
+79,203.9 gas. The decoded runtime and fresh audit both matched c-14e's SHA-256
 `0ccee0611cfa2055fa9599bc57f6a44dee9a7975cb5aaf8723dc33980126916e`.
 
 ### How the 16-byte dispatch works
@@ -98,11 +100,12 @@ Both fast-layout revm cases and all 12 Forge tests passed. The 37 calls
 matched the pinned upstream fixtures, and all 552,000 single-bit mutations
 were rejected by both verifiers.
 
-`adder verify -j 2` checked 190 proof modules and both tamper tests.
-`adder audit -j 2` confirmed that all 24,558 bytes match `Verified.code`
-and replayed the modules with `leanchecker --fresh AuditReplay`. The
-direct bridge build passed with the same exported graph and frame list.
-The proof dependencies and the hash assumption are listed below.
+On H4 + Optimizer v2, `adder verify -j 2` checked 190 proof modules and
+both tamper tests. `adder audit -j 2` matched all 24,558 bytes to
+`Verified.code` and ran `leanchecker --fresh AuditReplay` with only
+`[propext, Quot.sound]`. The optional Mathlib bridge passed at c-14e
+with matching exported graph and frame list. This run compared runtime
+hashes and did not rebuild the bridge.
 
 ## Reproduce
 
@@ -110,12 +113,13 @@ From this directory, use Lean 4.36.0 and Foundry with the repository's
 `adder` and `evmrun` on PATH.
 
 ```sh
-export LEAN_NUM_THREADS=2 CHECK_JOBS=2 CARGO_BUILD_JOBS=2 ADDER_VERIFY_IR=1
-adder check
-adder build -j 2
+export LEAN_NUM_THREADS=2 CHECK_JOBS=2 CARGO_BUILD_JOBS=2
+adder test
+adder build -j 2 --opt-jobs 2
+adder inspect
 adder verify -j 2
 adder audit -j 2
-RAYON_NUM_THREADS=1 forge test -vv --gas-report
+RAYON_NUM_THREADS=2 forge test -vv
 evmrun prof .adder/out/sphincs160.hex "cd:$(head -c 6980 test/vectors.bin | xxd -p | tr -d '\n')"
 ```
 

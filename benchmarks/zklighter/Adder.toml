@@ -10,8 +10,10 @@ optimizer_runs = 1000
 [[bench]]
 name = "Lighter batch 293213"
 calldata_file = "fixtures/batch-293213.bin"
+returns = [0] # GitHub key
 
 # Ethereum 0x5c9ffd0974fc814d9a96c06361ff60e6d31716c993ab8512d6edf63db07497c2
 [[bench]]
 name = "Lighter batch 293211"
 calldata_file = "fixtures/batch-293211.bin"
+returns = [0] # GitHub key

@@ -17,8 +17,10 @@ route counts and mutation names. Historical records include [c-7](baselines/osak
 
 ## Osaka results
 
-Values are raw / Mode 3. The Adder Mode 3 totals include ZeroRuns. The
-satellite column counts only the Adder satellites or OPSuccinct auxiliaries.
+These measurements use **one valid CompactShrink proof**. Raw and Mode 3
+encode that same proof. The optimizer used the raw call for layout selection
+at 10,000 runs. The table shows raw / Mode 3, including ZeroRuns in Adder's
+Mode 3 totals. The satellite count excludes the wrapper.
 
 | Version | Execution gas | Deploy gas | Runtime bytes | Satellites |
 |---|---:|---:|---:|---:|
@@ -26,22 +28,24 @@ satellite column counts only the Adder satellites or OPSuccinct auxiliaries.
 | c-8 | 11,420,977 / 11,764,567 | 12,532,344 / 12,819,217 | 57,489 / 58,561 | 2 |
 | OPSuccinct | 10,580,055 / 10,790,610 | 144,547,894 / 144,547,894 | 658,679 / 658,679 | 48 |
 | Wave 5b | 12,249,773 / 12,593,363 | 10,319,768 / 10,606,629 | 47,409 / 48,481 | 1 |
-| **Wave 5b-opt** | **9,994,005 / 10,297,136** | **10,248,344 / 10,516,484** | **46,872 / 47,857** | **2** |
+| Wave 5b-opt | 9,994,005 / 10,297,136 | 10,248,344 / 10,516,484 | 46,872 / 47,857 | 2 |
+| **H4 + Optimizer v2** | **9,839,824 / 10,142,955** | **10,572,164 / 10,840,304** | **48,392 / 49,377** | **2** |
 
-The automatically split bundle uses Main and two satellites. OPSuccinct
-costs 14.10× as much to deploy for raw calls. Adder saves
-**586,050 gas (5.54%) raw** and **493,474 gas
-(4.57%) in Mode 3** per proof. Raw execution fell 2,255,768 gas from
-Wave 5b. At 13,189,229 and 13,153,356 gas including base and calldata,
-both transactions fit under the Osaka cap.
+Compared with Wave 5b-opt, both paths save **154,181 execution gas** and
+add 1,520 runtime bytes and 323,820 deployment gas. Against OPSuccinct,
+Adder saves 740,231 gas (7.00%) raw and 647,655 gas (6.00%) in Mode 3.
+Including base and calldata charges, the transactions used 13,035,048 and
+12,999,175 gas respectively. Both fit under the Osaka cap.
 
-The manifest uses 10,000 optimizer runs. The winning layout uses a beam
-of six, four moves and 32 spill places. The same valid fixture drives
-selection and measurement.
+Main uses 21,484 bytes and the two satellites use 9,914 and 16,994 bytes.
+ZeroRuns adds 985 bytes. The five Forge tests passed, and the named gas
+logs matched the Anvil and revm measurements. The Rust harness also
+confirmed 16 raw and eight compressed rejections.
 
-Fresh kernel replay passed for 55 proof modules with only
-`[propext, Quot.sound]`. Main’s runtime SHA-256 is
-`9a64afed9154ba7ea9c28fb13d211001a950961fa9942cc323e1c256e4f73cd5`.
+Verification and `leanchecker --fresh AuditReplay` passed for **273 proof
+modules** with only `[propext, Quot.sound]`. The audit checked both pins
+and both tamper tests. Main's runtime SHA-256 is
+`500cd89c46e2f09a746d2314ab52e30024c6b9d44f34c870c4273c4dc2a68dca`.
 The constructor checks both satellite code hashes with `EXTCODEHASH`.
 The [Forge test](test/Ziren.t.sol) substitutes each satellite in turn
 and checks that deployment fails.
@@ -56,20 +60,19 @@ export LEAN_NUM_THREADS=2 CHECK_JOBS=2 CARGO_BUILD_JOBS=2
 cargo build --release -p adder -p evmrun -p bench
 export PATH="$PWD/target/release:$PATH"
 cd benchmarks/ziren
-adder check
-adder build -j 2
-adder profile
-cargo run --release -p bench -- ziren-measure --fixtures
-lake exe replay
+adder test
+adder build -j 2 --opt-jobs 2
+adder inspect
 adder verify -j 2
 adder audit -j 2
-cargo run --release -p bench -- check-integrity ziren
-forge test -vv --gas-report
+forge test -vv
 cargo run --release -p bench -- ziren-measure > .adder/osaka.json
 ```
 
-The native Lean executable imports Main directly. The fixture step checks
-both ABI hashes and copies the profiled call to `.adder/raw.abi` for replay.
+The measurement checks both ABI hashes and copies the raw call to
+`.adder/raw.abi`. For an additional independent replay, run `lake exe replay`
+after measurement. The native Lean executable imports Main directly.
+Run `cargo run --release -p bench -- check-integrity ziren` to check the bundle.
 Verification, audit and the 24 EVM mutation checks use the release bundle
 in `.adder/out`. Forge deploys the generated
 creation code via the deterministic deployer and checks every Adder runtime.
