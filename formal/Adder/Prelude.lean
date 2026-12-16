@@ -5,6 +5,7 @@ of Plain directly, including inside Array Nat and for loops.
 import Adder.Surface.Read
 import Adder.Surface.PreludeSpec
 import Adder.Surface.Cursor
+import Adder.Surface.Packed
 import Adder.Surface.SurfaceAbi
 import Adder.Surface.DynamicReturn
 

@@ -27,7 +27,7 @@ roots = ["src.Main", "merklePath.src.Main", "baby.src.Main", "combinators.src.Ma
 name = "Showcase"
 roots = [
   "«mixed-returns».src.Main", "ReturnSpec",
-  "Showcase", "ArraySpec", "Imperative", "Bench", "TypedSum", "TypedVerify", "Canonical",
+  "Showcase", "Packed", "ArraySpec", "Imperative", "Bench", "TypedSum", "TypedVerify", "Canonical",
   "«typed-abi».sum.src.Main", "«typed-abi».merkle.src.Main", "«typed-abi».Equivalence",
   "«typed-abi».typed.src.Main", "«typed-abi».pair.src.Main", "«typed-abi».standalone.src.Main", "«typed-abi».rlp.src.Main",
   "«typed-abi».fast.src.Main", "«typed-abi».guarded.src.Main", "«typed-abi».missing.src.Main"

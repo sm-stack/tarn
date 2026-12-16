@@ -15,16 +15,11 @@ private abbrev u16Mask : Nat := 0xffff
 private abbrev messageLimit : Nat := 65536
 private abbrev degree : Nat := 512
 
-/-- u32 message length, 512 big-endian NTT residues, 40 bytes of salt,
-    raw message, then the minimal Falcon compressed coefficient stream. -/
-def verify : View (List Nat) := do
-  let len ← readU32 0
-  let key := 4
-  require! (← callValue) == 0
-  require! len < messageLimit
-  let salt := key + pubKeyBytes
-  let payload := salt + saltBytes + len
-  require! payload < (← calldataLength)
+packedLayout! FalconHeader [
+  len : u32, key : bytes 1024, nonpayable, salt : bytes 40,
+  slice message : len max < 65536, rest payload] <
+
+private def verifyBody (len key salt payload : Nat) : View (List Nat) := do
   -- Check each packed group before decoding.
   for i in [0:32] do
     require! inRange16 Falcon (← loadWord (key + 32*i)) != 0
@@ -130,3 +125,19 @@ def verify : View (List Nat) := do
   require! used == degree
   if norm > sigBound then return [0]
   return [1]
+
+/-- A prepared public key, salt and length-prefixed message followed by
+    the minimal Falcon compressed coefficient stream. -/
+def verify : View (List Nat) :=
+  FalconHeader.parse fun h => verifyBody h.len h.key h.salt h.payload
+
+-- Compare the entire entry, including failures, with its original header.
+theorem verify_layout_eq : verify = (do
+  let len ← readU32 0
+  let key := 4
+  require! (← callValue) == 0
+  require! len < messageLimit
+  let salt := key + pubKeyBytes
+  let payload := salt + saltBytes + len
+  require! payload < (← calldataLength)
+  verifyBody len key salt payload : View (List Nat)) := rfl
