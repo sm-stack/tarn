@@ -2,18 +2,22 @@
 
 [Lean source](src/Main.lean) · [Manifest](Adder.toml) · [All benchmarks](../README.md)
 
-The verified kernel occupies **19,510 bytes** in one contract. The seed
-call costs **1,187,227 gas** through the [483-byte adapter](AdderVerifier.sol).
-Adder used less gas on all 100 known-answer calls, saving 7,296,838 gas
-in total (4.23%).
+The verified kernel occupies **19,123 bytes** in one contract. The seed
+call costs **1,136,588 gas** through the [483-byte adapter](AdderVerifier.sol).
+Adder used less gas on all 100 known-answer calls, saving 11,211,372 gas
+in total (6.50%).
 
 | Forge execution gas | Adder including adapter | Fireblocks |
 | --- | ---: | ---: |
-| Seed | 1,187,227 | 1,217,945 |
-| 100 known-answer calls | 165,284,884 | 172,581,722 |
+| Seed | 1,136,588 | 1,217,945 |
+| KATs 0–24 | 31,457,109 | 33,696,923 |
+| KATs 25–49 | 37,385,060 | 39,997,393 |
+| KATs 50–74 | 43,305,704 | 46,294,257 |
+| KATs 75–99 | 49,222,477 | 52,593,149 |
+| **100 known-answer calls** | **161,370,350** | **172,581,722** |
 
-The raw kernel used 1,180,713 gas on the seed in Forge. The optimizer
-measured 1,295,631 gas on [KAT 11](fixtures/kat11.bin) and 1,598,733 on
+The raw kernel used 1,130,074 gas on the seed in Forge. The optimizer
+measured 1,247,827 gas on [KAT 11](fixtures/kat11.bin) and 1,558,423 on
 [KAT 43](fixtures/kat43.bin) in revm, also without the adapter.
 
 Verification passed for **39 proof modules**. The audit matched the kernel
@@ -31,13 +35,13 @@ kernel and avoid high memory use during export.
 Run from the repository root with Rust, elan and Foundry installed.
 
 ```sh
-export LEAN_NUM_THREADS=2 CHECK_JOBS=2 CARGO_BUILD_JOBS=2
+export LEAN_NUM_THREADS=2 CHECK_JOBS=2 CARGO_BUILD_JOBS=2 RAYON_NUM_THREADS=2
 (cd formal && lake build Adder)
 cargo build --release --workspace
 export PATH="$PWD/target/release:$PATH"
 cd benchmarks/mldsa
 adder test
-ADDER_OPT_DIAG=1 adder build -j 2
+ADDER_OPT_DIAG=1 ADDER_BUILD_TRACE=1 adder build -j 2 --opt-jobs 2
 adder inspect
 adder verify -j 2
 adder audit -j 2

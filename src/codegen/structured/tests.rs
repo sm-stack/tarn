@@ -812,6 +812,85 @@ fn a_kernel_that_keeps_an_array_hashes_words_past_word_0() {
 }
 
 #[test]
+fn a_turn_reloads_parked_state_on_early_exit() {
+    // Fourteen words and the counter trigger park() at turn entry.
+    // The inner loop adds one until the second word reaches zero.
+    let mut text = String::from("B\nWV 0\nU 1\nwadd 0 1\nN 2\nB\n");
+    for i in 0..14 { text += &format!("WV {i}\n"); }
+    text += "U 1\nWL 0 14 0 0\nZ 1\nT 16 0 15\nwsub 1 14\nT 16 1 18\nstop 16\nN 17 19 2 3 4 5 6 7 8 9 10 11 12 13\n";
+    for i in 0..14 { text += &format!("W {}\n", 32*i); }
+    text += "U 4\n";
+    for i in 0..14 { text += &format!("WL 1 14 {i} 0 1 2 3 4 5 6 7 8 9 10 11 12 13\n"); }
+    text += "O 15 16 17 18 19 20 21 22 23 24 25 26 27 28\n";
+    let (low, words) = lowered_with_stops(&text, false);
+    let opt = Options { keep_spills: true, places: 15, deep_operands: true, bounded_joins: true,
+        beam: 1, max_moves: 1, shapes: false, ..Options::default() };
+    let built = emit_with(&low, &words.places, &opt, 0, &[], &initial_shapes(&low, &words.places),
+        None, &BTreeMap::new(), 0, Variant::default(), None).unwrap();
+    let code = built.linked();
+    assert!(built.plan.iter().any(|line| line.starts_with("OUT ")));
+    // The peeled zero test jumps to the continuing arm. Between JUMPI
+    // and its target, OUT reloads all fourteen words and zeros the count.
+    let jump = built.marks.iter().find(|(_, m)| matches!(m, Mark::Side(..))).unwrap().0;
+    let stays = u16::from_be_bytes([code[jump-2], code[jump-1]]) as usize;
+    assert_eq!(count_of(&code[..jump], 0x52), 15);
+    assert_eq!(count_of(&code[jump+1..stays], 0x51), 14);
+    let world = evmrun::World::new(&code);
+    for n in [0, 2] {
+        let mut data: Vec<_> = (1..=14).flat_map(|i| U256::from(i).to_be_bytes::<32>()).collect();
+        data[63] = n;
+        let result = world.call(&data);
+        data[31] += n;
+        data[63] = 0;
+        assert_eq!(result.output, data);
+    }
+}
+
+#[test]
+fn leaving_preserves_both_spill_maps_for_the_continuing_arm() {
+    // Seed the state at the split directly. Local scheduling normally
+    // drains transient spills before JUMPI, so keep them across segments.
+    let (mut low, _) = lowered_with_stops("W 0\nW 32\nW 64\nT 0 1 2\nO 3 1 2\n", false);
+    low.ops = vec![LOp::Var(0), LOp::Var(1), LOp::Var(2), LOp::Ite(0, 1, 2)];
+    let opt = Options { keep_spills: true, kept_from: 96, places: 15, ..Options::default() };
+    let mut e = Emitter {
+        low: &low, opt: &opt, body_opt: opt, functions: &BTreeMap::new(), inner: &[], numbers: &[],
+        memory: 0, nested: vec![], keeps_p: false, sites: vec![], rets: vec![], calls: vec![],
+        orient_turns: false, in_body: false, turn: true, focused: false, arrays: false, compact: false,
+        failure: None, minus: None, delayed: HashMap::new(), position: (0..4).collect(),
+        shifts: HashMap::new(), p: 7, ops: vec![vec![]; 4], tables: vec![], shapes: vec![],
+        turns: vec![], data: vec![], refs: vec![], region: vec![0; 4], arms: HashMap::from([(3, (1, 2))]),
+        pins: HashSet::new(), offsets: HashMap::new(), pairs: HashMap::new(), paths: vec![],
+        required: vec![], asks: HashMap::new(), asked: HashMap::new(), members: HashMap::from([(3, vec![3])]),
+        led: HashSet::new(), loose: HashSet::new(), together: false, trace: vec![vec![]], loops: vec![],
+        first: HashMap::new(), code: vec![], relocs: vec![], fixups: vec![], labels: vec![usize::MAX],
+        base: 0, plan: vec![], steps: 0, wit: vec![], order: vec![3], switches: HashMap::new(),
+        chained: HashSet::new(), placed: vec![], apart: vec![], aside: vec![], ways: vec![],
+        loops_at: vec![], marks: vec![], lead: vec![], left: vec![], path: vec![], shared: HashMap::new(),
+        scout: None, scores: vec![], pool: BTreeMap::new(), local: false, under: 0,
+        exit: Some(Exit { label: 0, layout: vec![4, 5, 6], names: vec![4, 5, 6], zero: None }),
+        leaves: HashMap::from([(3, (true, vec![1, 1, 2]))]), known: HashMap::new(),
+        mem: vec![(2, 0)], mem_top: 1, parked: HashMap::from([(1, 64)]),
+        park_from: 64, park_under: 0, park_slots: 1, inner_end: 96,
+    };
+    // Both arms return the two inputs alongside the choice. The final
+    // read of 2 on the exit frees its slot only on that path.
+    let mut need = vec![1, 4, 3, 1, 0, 0, 0, 0];
+    let (at, mut pending) = e.leave(3, vec![], At { stack: vec![0], cost: 0 }, &mut need).unwrap();
+    assert_eq!(e.known.get(&0), Some(&false));
+    assert_eq!(e.mem, [(2, 0)]);
+    assert_eq!(e.parked, HashMap::from([(1, 64)]));
+    assert_eq!(need[..4], [0, 1, 2, 1]);
+    assert!(e.apart[0].code.windows(3).any(|w| w == [0x60, 96, 0x51]));
+    pending.extend(e.arm_end(5, 1));
+    pending.extend(e.arm_end(6, 2));
+    let _ = e.run(&pending, at, &mut need).unwrap();
+    for slot in [64, 96] {
+        assert!(e.code.windows(3).any(|w| w == [0x60, slot, 0x51]));
+    }
+}
+
+#[test]
 fn a_turn_that_stops_and_requires_leaves_and_reverts_inside_the_loop() {
     // Arrange
     let text = summing(true);

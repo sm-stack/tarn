@@ -196,10 +196,17 @@ impl<'a> Emitter<'a> {
             self.set_apart();
             self.place(to_taken);
         }
+        // Both sides start with the spills live at the branch. Only the
+        // high-water marks include scratch space used on the way out.
+        let mem = self.mem.clone();
+        let parked = self.parked.clone();
         self.known.insert(c, out);
         let start = At { stack: at.stack.clone(), cost: at.cost + 13 + jump_out as u32 };
         let (there, mut last) = self.steps_of(gone, start, &mut need_gone, None, Vec::new())?;
-        if values.iter().zip(&exit.names).any(|(v, to)| exit.layout.contains(to) && !self.number(*v) && !there.stack.contains(v) && !last.iter().any(|op| op.result == Some(*v))) {
+        let computed = |v: &u32| self.number(*v) || there.stack.contains(v)
+            || self.parked.contains_key(v) || self.mem.iter().any(|&(id, _)| id == *v)
+            || last.iter().any(|op| op.result == Some(*v));
+        if values.iter().zip(&exit.names).any(|(v, to)| exit.layout.contains(to) && !computed(v)) {
             return Err("a way out of a turn leaves a value that is not computed by then".into());
         }
         last.extend(ends);
@@ -216,6 +223,8 @@ impl<'a> Emitter<'a> {
             self.place(to_taken);
         }
 
+        self.mem = mem;
+        self.parked = parked;
         self.known.insert(c, !out);
         let start = At { stack: at.stack, cost: at.cost + 14 - jump_out as u32 };
         let (at, mut pending) = self.steps_of(stays, start, &mut need_stays, None, Vec::new())?;
