@@ -1,0 +1,3 @@
+name = "SharedSelection"
+adder_path = "../../.."
+bounded_layout = true

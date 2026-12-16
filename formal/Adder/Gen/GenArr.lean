@@ -506,11 +506,31 @@ def parseBounds (text : String) : Except String BoundLines := do
 
 /-! ### Following the plan -/
 
+/-- Fixed layouts name the initial environment or an AState that carries it.
+    In a heap frame, local reservations can change the layout within a single
+    segment. Project it from the current state, keeping the entry for facts. -/
+inductive ProofEnv where
+  | root
+  | state (proof : String)
+  | scratch (entry : String)
+
+def ProofEnv.term (env : ProofEnv) (h : String) : String :=
+  match env with
+  | .root => "env cd"
+  | .state st => s!"WordCopy.layoutOf {st}"
+  | .scratch _ => s!"WordCopy.layoutOf {h}"
+
+def ProofEnv.entryTerm (env : ProofEnv) : String :=
+  match env with
+  | .root => "env cd"
+  | .state st | .scratch st => env.term st
+
 /-- What a check is run against and how the file names it: the kernel,
     or a body; and the bounds the path has there, the name of their
     list, the term that they hold, and of a turn the place of the turns
     left with the term that they are not 0. -/
 structure View where
+  env : ProofEnv
   c : Ctx
   name : String
   /-- The unit of the facts: 0, or the body's number and one. -/
@@ -523,10 +543,6 @@ structure View where
   /-- Bounds fixed by the caller before any local allocation. A satellite
       entry starts with polymorphic empty bounds instead. -/
   frameBounds : Bool := false
-  /-- State before any scratch allocation in this function or loop turn. -/
-  entryState : Option String := none
-  /-- A callee has returned fresh storage to this continuation. -/
-  extended : Option String := none
   /-- Project each returned capacity at its original allocation, even
       when several nested calls forward the same heap cursor. -/
   sizes : List (Nat × String) := []
@@ -706,13 +722,14 @@ def heapLengths (nodes : List Node) := (heapAllocations nodes).map Prod.snd
 
 def Job.top (j : Job) : View :=
   let c : Ctx := ⟨ofList j.k.nodes, j.k.nodes.length, j.table, j.stop, j.code, j.k.outs⟩
-  { c, name := "ctx", id := 0, allocation := if j.heap then some (c,heapLengths j.k.nodes,[]) else none,
+  { c, env := .root, name := "ctx", id := 0, allocation := if j.heap then some (c,heapLengths j.k.nodes,[]) else none,
     nodes := j.k.nodes, body := none }
 
-def Job.inside (j : Job) (b : Nat) : Except String (View × Body) :=
+def Job.inside (j : Job) (b : Nat) (entry : String := "h") : Except String (View × Body) :=
   match bodyAt j.k.bodies b with
   | some B =>
-    .ok ({ c := ⟨ofList B.nodes, B.nodes.length, j.table, j.stop, j.code, []⟩, name := s!"inside{b}", id := b + 1,
+    .ok ({ env := if j.heap then .scratch entry else .state entry,
+           c := ⟨ofList B.nodes, B.nodes.length, j.table, j.stop, j.code, []⟩, name := s!"inside{b}", id := b + 1,
            nodes := B.nodes, body := some b }, B)
   | none => .error s!"the kernel has no body {b}"
 
@@ -1325,13 +1342,8 @@ def copySite? (c : Ctx) (pc : Nat) (w : List Nat) : Option (Nat × Option Nat) :
   guard (Snapshot.bulkCheck c pc)
   return (r,none)
 
--- A local allocation or an allocating callee can change the physical
--- layout without changing the registers used by the source graph.
-private def View.moves (v : View) : Bool :=
-  v.extended.isSome || (v.entryState.isSome && v.nodes.any (· matches .anew ..))
-
 private def View.layoutArg (v : View) (h : String) : String :=
-  if v.moves then s!" (env := WordCopy.layoutOf {h})" else ""
+  s!" (env := {v.env.term h})"
 
 -- Infer the source environment from the evidence before checking the result.
 -- Otherwise a target fenv (itself a withRegs) can force e := callEnv args.
@@ -1342,16 +1354,17 @@ private def Facts.atState (fs : Facts) (h : String) : Facts :=
   fs.map fun (x,b,p) => (x,b,s!"(GenArr.moveChosen (WordCopy.layoutOf {h}) {p} rfl rfl)")
 
 private def View.knownAt (v : View) (fs : Facts) (h : String) : String :=
-  if !v.moves then fs.proof else
-    -- Comparing two extensions directly can force reduction of their
-    -- unrelated sizes. Both agree with the entry registers.
-    let fs := (v.entryState.map fs.atState).getD fs
-    (fs.atState h).proof
+  match v.env with
+  | .scratch entry => ((fs.atState entry).atState h).proof
+  | _ => fs.proof
 
 private def View.atLayout (v : View) (h : String) : String × String :=
-  if v.moves then
-    (v.layoutArg h, if v.frameBounds || v.ctr.isSome || !v.bounds.isEmpty then s!"(WordCopy.boundsAt {v.hb} rfl rfl)" else v.hb)
-  else ("", v.hb)
+  let arg := v.layoutArg h
+  let hb := match v.env with
+    | .scratch _ => if v.frameBounds || v.ctr.isSome || !v.bounds.isEmpty then
+        s!"(WordCopy.boundsAt{arg} {v.hb} rfl rfl)" else v.hb
+    | _ => v.hb
+  (arg, hb)
 
 private def View.withinProof (v : View) (facts : Facts) (i : Nat) (h : String) : String :=
   let (layout,hb) := v.atLayout h
@@ -1868,7 +1881,7 @@ def heapOpening (j : Job) (v : View) (s : CState) (finish : Nat) (seed : Option 
 
 /-- Search for an inclusive bound and the proof that establishes it.
     Delay emitting declarations until the entire chain fits. -/
-def derivedSize (facts : Facts) (prior : List (CState × String × String)) (j : Job) (s : CState) (name h : String) (caps : List Nat) :
+def derivedSize (env : String) (facts : Facts) (prior : List (CState × String × String)) (j : Job) (s : CState) (name h : String) (caps : List Nat) :
     Nat → Nat → Option (Nat × GenM String)
   | 0, _ => none
   | fuel+1, n => do
@@ -1887,8 +1900,8 @@ def derivedSize (facts : Facts) (prior : List (CState × String × String)) (j :
     match c.node n with
     | some (.op .add [x,y]) =>
       guard (x < n && y < n)
-      let (k,hx) ← derivedSize facts prior j s name h caps fuel x
-      let (d,hy) ← derivedSize facts prior j s name h caps fuel y
+      let (k,hx) ← derivedSize env facts prior j s name h caps fuel x
+      let (d,hy) ← derivedSize env facts prior j s name h caps fuel y
       return (k+d, do
         let i ← fresh
         addClaim s!"sum{i}" s!"nodeAt lowNodes {n} = some (.op .add [{x},{y}])"
@@ -1896,7 +1909,7 @@ def derivedSize (facts : Facts) (prior : List (CState × String × String)) (j :
     | some (.op .sub [x,y]) =>
       guard (x < n && y < n)
       let (t,_,f) ← facts.find? fun (t,nz,_) => !nz && x < t && y < t && c.node t == some (.op .lt [x,y])
-      let (k,hx) ← derivedSize facts prior j s name h caps fuel x
+      let (k,hx) ← derivedSize env facts prior j s name h caps fuel x
       return (k, do
         let i ← fresh
         addClaim s!"sub{i}" s!"nodeAt lowNodes {n} = some (.op .sub [{x},{y}])"
@@ -1905,7 +1918,7 @@ def derivedSize (facts : Facts) (prior : List (CState × String × String)) (j :
     | some (.op .div [x,y]) =>
       guard (x < n && y < n)
       let some (.num d) := c.node y | none
-      let (k,hx) ← derivedSize facts prior j s name h caps fuel x
+      let (k,hx) ← derivedSize env facts prior j s name h caps fuel x
       return (k/d, do
         let i ← fresh
         addClaim s!"quot{i}" s!"nodeAt lowNodes {n} = some (.op .div [{x},{y}])"
@@ -1918,10 +1931,10 @@ def derivedSize (facts : Facts) (prior : List (CState × String × String)) (j :
         let i ← fresh
         addClaim s!"rem{i}" s!"nodeAt lowNodes {n} = some (.op .mod [{x},{y}])"
         addClaim s!"divisor{i}" s!"nodeAt lowNodes {y} = some (.num {d})"
-        return s!"(remainderBound (μ := μ) (cd := cd) (L := sem cd) (env := env cd) rem{i} (by decide) divisor{i})")
+        return s!"(remainderBound (μ := μ) (cd := cd) (L := sem cd) (env := {env}) rem{i} (by decide) divisor{i})")
     | some (.num k) =>
       guard (k < 2^32)
-      return (k,pure s!"(by rw [den_num μ cd (sem cd) (env cd) lowNodes (r := {n}) (c := {k}) (by decide +kernel)]; decide : den μ cd (sem cd) (env cd) lowNodes {n} ≤ {k})")
+      return (k,pure s!"(by rw [den_num μ cd (sem cd) ({env}) lowNodes (r := {n}) (c := {k}) (by decide +kernel)]; decide : den μ cd (sem cd) ({env}) lowNodes {n} ≤ {k})")
     | some (.alen a) =>
       if j.heap && a < n then
         let lengths := heapLengths j.k.nodes
@@ -1934,7 +1947,7 @@ def derivedSize (facts : Facts) (prior : List (CState × String × String)) (j :
               guard (r % 2 == 1)
               let p ← lengths[r/2]?
               guard (p < n)
-              derivedSize facts prior j s name h caps fuel p
+              derivedSize env facts prior j s name h caps fuel p
             return ((tighter.map Prod.fst).getD (2^32-1), do
               let i ← fresh
               let claim := fun y => s!"(decide (ctx.node {n} = some (.alen {y}) ∧ {y} < {n}) && holdsLen ctx {sn}.mem {r} {y})"
@@ -1961,7 +1974,7 @@ def derivedSize (facts : Facts) (prior : List (CState × String × String)) (j :
             addCheck s!"fixed{i}" (claim k)
             addMutant "lengthSlot" "a changed allocation length"
               (fun _ => claim (k+1)) (fun _ => lengthSlot j.μ c (.is n) (.lit (k+1)))
-            return s!"(staticSize_ok (cd := cd) (L := sem cd) (env := env cd) ctx_ok fixed{i})")
+            return s!"(staticSize_ok (cd := cd) (L := sem cd) (env := {env}) ctx_ok fixed{i})")
       none
     | some (.op .and [x,y]) =>
       for a in [x,y] do
@@ -1973,12 +1986,12 @@ def derivedSize (facts : Facts) (prior : List (CState × String × String)) (j :
             addCheck s!"maskSize{i}" (claim k)
             addMutant "maskedSizeOk" "a false bound on a masked array length"
               (fun _ => claim (k+1)) (fun _ => maskedSizeOk c n x y (k+1))
-            return s!"(maskedSize_ok (μ := μ) (cd := cd) (L := sem cd) (env := env cd) ctx_ok maskSize{i})")
+            return s!"(maskedSize_ok (μ := μ) (cd := cd) (L := sem cd) (env := {env}) ctx_ok maskSize{i})")
       none
     | some (.op .shl [y,x]) =>
       let some (.num d) := c.node y | none
       guard (shiftedOk c n x y d)
-      let (k,proof) ← derivedSize facts prior j s name h caps fuel x
+      let (k,proof) ← derivedSize env facts prior j s name h caps fuel x
       return (k*2^d,do
         let hp ← proof
         let i ← fresh
@@ -1990,7 +2003,7 @@ def derivedSize (facts : Facts) (prior : List (CState × String × String)) (j :
     | some (.op .mul [x,y]) =>
       let some (.num d) := c.node y | none
       guard (scaledOk c n x y d)
-      let (k,proof) ← derivedSize facts prior j s name h caps fuel x
+      let (k,proof) ← derivedSize env facts prior j s name h caps fuel x
       return (k*d,do
         let hp ← proof
         let i ← fresh
@@ -2002,7 +2015,7 @@ def derivedSize (facts : Facts) (prior : List (CState × String × String)) (j :
     | some (.ite t z u) =>
       let some (.op .lt [x,y]) := c.node t | none
       guard (rangeSizeOk c n x y t z u)
-      let (k,proof) ← derivedSize facts prior j s name h caps fuel x
+      let (k,proof) ← derivedSize env facts prior j s name h caps fuel x
       return (k,do
         let hp ← proof
         let i ← fresh
@@ -2018,7 +2031,7 @@ def derivedSize (facts : Facts) (prior : List (CState × String × String)) (j :
       let some (.ite t inc x) := nodeAt B.nodes o | none
       let some (.op .add [_,y]) := nodeAt B.nodes inc | none
       guard (countedSizeOk c n b count q z init ainit && tallyOk B q o t inc x y)
-      let (k,proof) ← derivedSize facts prior j s name h caps fuel count
+      let (k,proof) ← derivedSize env facts prior j s name h caps fuel count
       return (k,do
         let hp ← proof
         let i ← fresh
@@ -2211,9 +2224,9 @@ def heapSmall (j : Job) (v : View) (facts : Facts) (s : CState) (name h : String
       (fun _ => s!"Simplify.fits {v.name} {n} 0 0") (fun _ => Simplify.fits v.c n 0 0)
     return s!"(WordCopy.fits32 {v.ok} extent{i})"
   if v.body.isNone then
-    if let some (k,pr) := derivedSize facts v.prior j s name h [] (n+1) n then
+    if let some (k,pr) := derivedSize (v.env.term h) facts v.prior j s name h [] (n+1) n then
       if k < 2^32 then return s!"(Nat.lt_of_le_of_lt {← pr} (by decide +kernel))"
-  throw s!"missing heap size proof for node {n} unit {v.id} at {s.pc} with {v.prior.length} previous frames"
+  throw (trialError "GenArr" "heapSmall" s!"missing heap size proof for node {n} unit {v.id} at {s.pc} with {v.prior.length} previous frames" n s.pc)
 
 /-- `n` steps from a state, in pieces of at most 400: the state reached,
     its name, the term that it holds, the witness left, and the rules so
@@ -2303,8 +2316,8 @@ def walk (j : Job) (v : View) (facts : Facts) : Nat → Nat → List Nat → Lis
           let some (.ite ..) := c.node r | none
           return r) j.μ v.c ((j.givens v facts.pairs).map (·.1)) (min n 400) 0 s w else none
       if let some (0,r) := sel then
-        let some (steps,t) := Select.run j.μ v.c s r | throw s!"unsupported selection for node {r} at PC {s.pc}"
-        if steps > n then throw "selection crosses a plan boundary"
+        let some (steps,t) := Select.run j.μ v.c s r | throw (trialError "GenArr" "Select.run" s!"unsupported selection for node {r} at PC {s.pc}" r s.pc)
+        if steps > n then throw (trialError "GenArr" "Select.run" "selection crosses a plan boundary" r s.pc)
         let i ← fresh
         let nn ← addState t
         let claim := fun x d => s!"decide (Select.run μ {v.name} {name} {x} = some ({d}, {nn}))"
@@ -2372,8 +2385,8 @@ def walk (j : Job) (v : View) (facts : Facts) : Nat → Nat → List Nat → Lis
           addCheck s!"prefix{i}" (prefixClaim cursor)
           addMutant "liveTail" "discard the preceding region"
             (fun _ => prefixClaim (cursor-1)) (fun _ => WordCopy.prefixOk (cursor-1) j.lo s)
-          pure s!"WordCopy.open_local {v.ok} {qT} open{i} code_short (of_decide_eq_true rfl) rfl (fun _ => rfl) prefix{i} {small} {h} fun _ h{i} =>\n  "
-        else pure s!"WordCopy.open_checked {v.ok} {qT} open{i} code_short (of_decide_eq_true rfl) rfl (fun _ => rfl) rfl (cap{cursor/2} cd) {small} {h} fun _ h{i} =>\n  "
+          pure s!"WordCopy.open_local{v.layoutArg h} {v.ok} {qT} open{i} code_short (of_decide_eq_true rfl) rfl (fun _ => rfl) prefix{i} {small} {h} fun _ h{i} =>\n  "
+        else pure s!"WordCopy.open_checked{v.layoutArg h} {v.ok} {qT} open{i} code_short (of_decide_eq_true rfl) rfl (fun _ => rfl) rfl (cap{cursor/2} cd) {small} {h} fun _ h{i} =>\n  "
         return ← walk j v facts fuel (n-steps) w l t nn s!"h{i}" (pre ++ term)
       let clone := if v.nodes.any (· matches .aite ..) then
         pluginCut copySite? j.μ v.c ((j.givens v facts.pairs).map (·.1)) (min n 400) 0 s w else none
@@ -2525,8 +2538,9 @@ def walk (j : Job) (v : View) (facts : Facts) : Nat → Nat → List Nat → Lis
         | .ok r => pure (([] : List ((Nat × Nat) × Cert)), r)
         | .error why => do
           let cands := j.givens v facts.pairs
-          if cands.isEmpty then throw why
-          let r ← lift (runF j.μ v.c (cands.map (·.1)) m s w)
+          if cands.isEmpty then throw (trialError "GenArr" "run" why w.head? s.pc)
+          let r ← lift ((runF j.μ v.c (cands.map (·.1)) m s w).mapError
+            (fun why => trialError "GenArr" "runF" why w.head? s.pc))
           let needed := cands.foldl (fun (F : List ((Nat × Nat) × Cert)) p =>
             let F' := F.filter (·.1 != p.1)
             match runF j.μ v.c (F'.map (·.1)) m s w with
@@ -2592,7 +2606,7 @@ def walk (j : Job) (v : View) (facts : Facts) : Nat → Nat → List Nat → Lis
         let (whys, uses) ← lift (mergeCerts (v.nodes.length + 1) v.bounds (given.map (·.2)))
         let K := facts.pairs
         unless withinOk v.c K v.ctr v.bounds whys F uses do
-          throw s!"the accesses with no test of the piece at code offset {s.pc} are not owed together: {pairsText F}"
+          throw (trialError "GenArr" "withinOk" s!"the accesses with no test of the piece at code offset {s.pc} are not owed together: {pairsText F}" none s.pc)
         addTook (rulesInF j.μ v.c F m s w)
         addCheck s!"seg{i}" s!"fsegOk μ {v.name} {pairsText F} {m} {name} {name'} {← addWitness used}"
         addCheck s!"given{i}"
@@ -2653,7 +2667,7 @@ def branchProof (j : Job) (v : View) (atJ : CState) (nameJ : String) (cond i : N
     GenM (CState × CState × String × String × String) := do
   let full := cforkVal j.μ v.c cond atJ
   let some (sT,sE) := full <|> shortJump j.μ v.c cond atJ
-    | throw s!"no branch on node {cond} at code offset {atJ.pc}: {state atJ}"
+    | throw (trialError "GenArr" "branchProof" s!"no branch on node {cond} at code offset {atJ.pc}: {state atJ}" cond atJ.pc)
   let nameT ← addState sT
   let nameE ← addState sE
   if full.isSome then
@@ -2830,7 +2844,7 @@ def laterOf (nodes : List Node) (t r : Nat) : Bool :=
     holds an array that the kernel still changes before that `anew`, or
     a loop on the way would leave nothing said of the new one. Returns
     the state, its name, the term that it holds, and the rules. -/
-def news (j : Job) (facts : Facts) (before : Option (CState × String × String)) : Nat → CState → String → String → String → GenM (CState × String × String × String)
+def news (j : Job) (v : View) (facts : Facts) (before : Option (CState × String × String)) : Nat → CState → String → String → String → GenM (CState × String × String × String)
   | 0, s, name, h, pre => pure (s, name, h, pre)
   | fuel + 1, s, name, h, pre => do
     let made := (regions s.mem).length
@@ -2856,7 +2870,7 @@ def news (j : Job) (facts : Facts) (before : Option (CState × String × String)
       | some (.num c) =>
         if c < 2 ^ 32 then some do
           addClaim s!"new{i}n" s!"nodeAt lowNodes {n} = some (.num {hex c})"
-          pure s!"(by rw [den_num μ cd (sem cd) (env cd) lowNodes new{i}n]; decide)"
+          pure s!"(by rw [den_num μ cd (sem cd) ({v.env.term h}) lowNodes new{i}n]; decide)"
         else none
       | _ =>
         facts.findSome? fun (x, nz, fact) =>
@@ -2913,13 +2927,13 @@ def news (j : Job) (facts : Facts) (before : Option (CState × String × String)
         let right ← size y s!"{i}r"
         return do
           addClaim s!"new{i}ite" s!"nodeAt lowNodes {n} = some (.ite {t} {x} {y})"
-          return s!"(by rw [den_ite μ cd (sem cd) (env cd) lowNodes new{i}ite (by decide) (by decide) (by decide)]; split; exact {← right}; exact {← left})"
+          return s!"(by rw [den_ite μ cd (sem cd) ({v.env.term h}) lowNodes new{i}ite (by decide) (by decide) (by decide)]; split; exact {← right}; exact {← left})"
       liveBound n (toString i) s name h
     let bound := bound.orElse fun _ => do
       let (atSize,sn,sh) ← match j.top.c.node n with
         | some (.loop ..) => if s.tags.contains (.is n) then before else none
         | _ => some (s,name,h)
-      let (k,proof) ← derivedSize facts [] j atSize sn sh (anews.take made |>.map Prod.snd) (n+1) n
+      let (k,proof) ← derivedSize (v.env.term sh) facts [] j atSize sn sh (anews.take made |>.map Prod.snd) (n+1) n
       guard (k < 2^32)
       return do
         let hp ← proof
@@ -2936,16 +2950,16 @@ def news (j : Job) (facts : Facts) (before : Option (CState × String × String)
       (fun _ => s!"newOk ctx {made} {j.lo} {r} {n + 1} {name} {name'}") (fun _ => newOk (j.top).c made j.lo r (n + 1) s s')
     addMutant "newOk" "a region said to be of another node"
       (fun _ => s!"newOk ctx {made} {j.lo} {r + 1} {n} {name} {name'}") (fun _ => newOk (j.top).c made j.lo (r + 1) n s s')
-    news j facts before fuel s' name' s!"n{i}"
-      (pre ++ s!"have n{i} := new_ok ctx_ok new{i} rfl (fun _ => rfl) (cap{made} cd) {hn} {h};\n  ")
+    news j v facts before fuel s' name' s!"n{i}"
+      (pre ++ s!"have n{i} := new_ok{v.layoutArg h} ctx_ok new{i} rfl (fun _ => rfl) (cap{made} cd) {hn} {h};\n  ")
 
 /-- A returned allocation changes the capacity map, but leaves the
     top-level registers unchanged. Relate both layouts to noEnv. -/
 def atGoal (j : Job) (v : View) (term : String) : String :=
-  match v.extended with
-  | none => term
-  | some state =>
-    s!"(by unfold goal; rw [outcomeOf_laid μ cd (sem cd) {j.lo} (caps cd), ← outcomeOf_laid μ cd (sem cd) {j.lo} (WordCopy.layoutOf {state}).cap]; exact {term})"
+  match v.env with
+  | .root => term
+  | .state state | .scratch state =>
+    s!"(by unfold goal; rw [outcomeOf_laid μ cd (sem cd) {j.lo} (caps cd), ← outcomeOf_laid μ cd (sem cd) {j.lo} ({v.env.term state}).cap]; exact {term})"
 
 /-- The requirements passed, for the last piece. -/
 def asked (j : Job) (v : View) (facts : Facts) : Except String String :=
@@ -3077,12 +3091,12 @@ def orderedTurn (v : View) (fs : Facts) (fuel : Nat) (qs : List Req)
     (failure : Option (List Nat ⊕ (Nat × String)) := none) : GenM String := do
   -- applied_asked and applied_refused describe the entry registers. The
   -- checks may have happened in several different scratch layouts.
-  let entry := if v.moves then v.entryState else none
+  let entry := match v.env with | .scratch st => some st | _ => none
   let atEntry (rule h : String) := match entry with
     | none => h
     | some st => transport rule st h
   let fs := entry.map fs.atState |>.getD fs
-  let layout := (entry.map v.layoutArg).getD ""
+  let layout := s!" (env := {v.env.entryTerm})"
   let mut before := []
   for q in qs do
     let pass := failure.isNone
@@ -3101,7 +3115,7 @@ def orderedTurn (v : View) (fs : Facts) (fuel : Nat) (qs : List Req)
       let h := s!"(knows_sound{layout} {v.ok} ordered{n} {fs.proof})"
       if !ok then return before.foldl (fun a p => s!"({p} {a})") s!"(Refused.here {h})"
       before := s!"{if pass then "Asked.cons" else "Refused.skip"} {h}" :: before
-    | _ => throw "unsupported turn requirement"
+    | _ => throw (trialError "GenArr" "orderedTurn" "unsupported turn requirement" (expected := true))
   if failure.isSome then throw "failure after all turn requirements passed"
   return before.foldl (fun a p => s!"({p} {a})") "Asked.nil"
 
@@ -3190,7 +3204,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
     mutate "alastOk" s' (fun t => alastOk j.μ v.c n t w') fun t => s!"alastOk μ {v.name} {n} {t} {numbers w'}"
     addMutant "alastOk" "a RETURN said to be a step sooner"
       (fun _ => s!"alastOk μ {v.name} {n - 1} {name'} {numbers w'}") (fun _ => alastOk j.μ v.c (n - 1) s' w')
-    return pre ++ atGoal j v s!"alast_asked {v.ok} last{i} {h'} {← lift (asked j v facts)}"
+    return pre ++ atGoal j v s!"alast_asked{v.layoutArg h'} {v.ok} last{i} {h'} {← lift (asked j v facts)}"
   | .both .., _, _, _ => throw "BOTH needs the word checker"
   | .require condP steps wit revert rest, s, name, h => do
     let (atJ, nameJ, hJ, _, pre) ← j.walk v facts steps wit s name h
@@ -3286,7 +3300,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
           break
     let fails ← lift rejection
     let reject := atGoal j v s!"{refusalRule j.mode} {fails}"
-    let (s', name', h', made) ← news j facts' none 64 sT nameT s!"h{i}" ""
+    let (s', name', h', made) ← news j v facts' none 64 sT nameT s!"h{i}" ""
     let restTerm ← follow j v facts' e rest s' name' h'
     return pre ++ s!"{branch}{v.layoutArg hJ} {v.ok} {qT} fork{i} {hJ}\n  (fun c{i} _ h{i} =>\n  {made}{restTerm})\n" ++
       s!"  (fun f{i} _ h{i} => revert_in ({reject}) ({proof} {v.ok} revert{i} h{i}))"
@@ -3484,7 +3498,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
         | _ => true
       let joined : CState := ⟨endT.pc, nameSlots tags, mem⟩
       unless areadOk j.μ v.c KT fuel endT joined && areadOk j.μ v.c KE fuel endE joined do
-        throw s!"the sides of the branch on node {cond} do not meet: {state endT} and {state endE}, read as {state joined}"
+        throw (trialError "GenArr" "areadOk" s!"the sides of the branch on node {cond} do not meet: {state endT} and {state endE}, read as {state joined}" cond endT.pc)
       let nameJ' ← addState joined
       let text (K : List (Nat × Bool)) (n : String) (t : String) : String :=
         s!"areadOk μ {v.name} {list (K.map fun (x, b) => s!"({x}, {boolText b})")} {fuel} {n} {t}"
@@ -3504,7 +3518,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
       return pre ++ bind ++ s!"{branch}{v.layoutArg hJ} {v.ok} {qT} fork{i} {hJ}\n  (fun c{i} _ h{i} =>\n  {termT})\n  (fun c{i} _ h{i} =>\n  {termE})"
     let joined := plain
     unless achooseOk j.μ v.c cond true endT joined && achooseOk j.μ v.c cond false endE joined do
-      throw s!"the sides of the branch on node {cond} do not join: {state endT} and {state endE}"
+      throw (trialError "GenArr" "achooseOk" s!"the sides of the branch on node {cond} do not join: {state endT} and {state endE}" cond endT.pc)
     let nameJ' ← addState joined
     addCheck s!"chT{i}" s!"achooseOk μ {v.name} {cond} true {nT} {nameJ'}"
     addCheck s!"chE{i}" s!"achooseOk μ {v.name} {cond} false {nE} {nameJ'}"
@@ -3535,7 +3549,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
     -- A region the loop may take is made new here, where it was not
     -- when its length was held below 2^32.
     if v.body.isNone then
-      let (s', name', h', made) ← news j facts none 64 s name h ""
+      let (s', name', h', made) ← news j v facts none 64 s name h ""
       if made != "" then
         return made ++ (← follow j v facts e (.turns b countP size steps wit head order turn rest) s' name' h')
     let (arrive, nameA, hA, _, pre) ← j.walk v facts steps wit s name h
@@ -3543,10 +3557,11 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
       | .loop b' _ _ ainit _ => if b' == b then ainit else []
       | _ => []
     let needed := ((indexed j.k.nodes).filter fun (n,k) => (n matches .anew ..) && k ≤ inputs.foldl max 0).length
-    let (arrive,nameA,hA,more) ← if v.body.isNone then news j facts none (needed - (regions arrive.mem).length) arrive nameA hA "" else pure (arrive,nameA,hA,"")
+    let (arrive,nameA,hA,more) ← if v.body.isNone then news j v facts none (needed - (regions arrive.mem).length) arrive nameA hA "" else pure (arrive,nameA,hA,"")
     let pre := pre ++ more
     let count ← lift (j.node v countP)
-    let (inner, B) ← lift (j.inside b)
+    let i ← fresh
+    let (inner, B) ← lift (j.inside b s!"t{i}")
     let invOf := (j.bnd.inv.find? (·.1 == b)).map (·.2)
     let words := B.next.length
     let arrays := B.anext.length
@@ -3715,7 +3730,6 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
               | .ok hd => state hd
               | .error why => why)
             | none => "(there is no such node)"}"
-    let i ← fresh
     let (nameA,hA) ← lengthView j v arrive entry nameA hA
     let arrive := entry
     let nameH ← addState hd
@@ -3789,12 +3803,12 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
     let parents := if j.heap && v.body.isSome then
         (v.c,v.name,(arrive,nameA,hA) :: v.prior) :: v.parents
       else v.parents
-    let inner := {inner with allocation, parents, entryState := if j.heap then some s!"t{i}" else none, depth := if B.nodes.length > 150 && B.nodes.any (· matches .loop ..) then v.depth+1 else v.depth}
+    let inner := {inner with allocation, parents, depth := if B.nodes.length > 150 && B.nodes.any (· matches .loop ..) then v.depth+1 else v.depth}
     let innerT : View := match bnds with
       | some (inv, _) =>
         { inner with bounds := inv, bname := s!"inv{b}", hb := s!"i{i}", ctr := some words,
                      ctrH := if j.heap then
-                       s!"(aenv_turns (WordCopy.layoutOf t{i}) {words} σ{i} r{i})"
+                       s!"(aenv_turns ({inner.env.entryTerm}) {words} σ{i} r{i})"
                      else s!"(aenv_turns _ _ σ{i} r{i})" }
       | none => inner
     let carried := if j.heap && v.body.isNone && guardTest.isNone then carriedColumn j inner B b ainit else none
@@ -3811,7 +3825,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
           (fun _ => WordCopy.shrinks j.k.bodies b B inner.c ainit.length)
         pure ("aloop_preserving",
           s!"(WordCopy.sizeInv {q} {k}) (WordCopy.shrinks_ok {inner.ok} nonincrease{i}) ",
-          s!" (WordCopy.startsSmall_ok (μ := μ) (cd := cd) ctx_ok initialSize{i} (env cd) _)",
+          s!" (WordCopy.startsSmall_ok (μ := μ) (cd := cd) ctx_ok initialSize{i} ({v.env.term hA}) _)",
           {innerT with carried := some (q,k,s!"small{i}")})
     let extraHyp := if carried.isSome then s!"small{i} " else ""
     -- What a turn keeps of them, on the way it goes on or the way it stops.
@@ -3962,13 +3976,13 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
             (fun u => s!"areadOk μ {inner.name} {fs.text} {fuel} {nameB} {u}")
         addMutant "areadOk" "a region at the end of a turn read as what the turn leaves without how the test came out"
           (fun _ => s!"areadOk μ {inner.name} [] {fuel} {nameB} {nameR}") (fun _ => areadOk j.μ inner.c [] fuel sB sR)
-        pure (nameR, s!"(aread_regions {inner.ok} read{n} {fs.proof} {hB})")
+        pure (nameR, s!"(aread_regions{vB.layoutArg hB} {inner.ok} read{n} {vB.knownAt fs hB} {hB})")
       else do
         let nameR ← addState sR
         addCheck s!"read{n}" s!"readOk μ {inner.name} {fs.text} {fuel} {nameB} {nameR}"
         addMutant "readOk" "the end of a turn read as what the turn leaves without how the test came out"
           (fun _ => s!"readOk μ {inner.name} [] {fuel} {nameB} {nameR}") (fun _ => readOk j.μ inner.c [] fuel sB sR)
-        pure (nameR, s!"(aread_under {inner.ok} read{n} {fs.proof} {hB})")
+        pure (nameR, s!"(aread_under{vB.layoutArg hB} {inner.ok} read{n} {vB.knownAt fs hB} {hB})")
       let view := { vB with prior := (sB,nameB,hB) :: vB.prior }
       let stateR ← turnLengths view hd sR nameR hR
       -- A guard can return a fresh array's length as a word. CSE can
@@ -4019,7 +4033,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
           addCheck s!"lread{n}" s!"areadOk μ {inner.name} {fs.text} {fuel} {nameL} {nameR}"
           addMutant "areadOk" "a region on a way out read as what the turn leaves without how the test came out"
             (fun _ => s!"areadOk μ {inner.name} [] {fuel} {nameL} {nameR}") (fun _ => areadOk j.μ inner.c [] fuel sL sR)
-          pure (sR, nameR, s!"(aread_regions {inner.ok} lread{n} {fs.proof} {hL})")
+          pure (sR, nameR, s!"(aread_regions{vL.layoutArg hL} {inner.ok} lread{n} {vL.knownAt fs hL} {hL})")
       let (sL, nameL, hL) ← turnLengths view exit sL nameL hL
       unless aleaveOk j.μ inner.c B.next B.anext words B.stop fs.pairs fuel exit sL do
         throw s!"a way out of a turn of body {b} does not reach the loop's exit as the turn leaves it: {state sL} against {state exit}"
@@ -4150,7 +4164,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
         else do
           modify fun w => { w with defs := w.defs ++ s!"noncomputable abbrev bnd{i} : List Bound := {v.bname} ++ {boundsText outs}\n\n" }
           let proof := s!"(exit_bounds{layout} {v.ok} {inner.ok} ({turned}.trans d{i}) exitB{i} xI{i})"
-          let proof := if !layout.isEmpty then s!"(WordCopy.boundsAt {proof} rfl rfl)" else proof
+          let proof := if v.env matches .scratch _ then s!"(WordCopy.boundsAt {proof} rfl rfl)" else proof
           pure ({ v with bounds := v.bounds ++ outs, bname := s!"bnd{i}", hb := s!"b{i}" },
             s!"have b{i} := bounds_append {v.hb} {proof};\n  ")
     let (v', X, failName, onFail) ← if B.requires.isEmpty then pure (v', "fun _ => True", "_", "fun _ _ => trivial")
@@ -4184,7 +4198,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
         | .anew n _ => (after.tags.contains (.is n) && (v.c.node n matches some (.loop ..))) ||
             (v.c.node n matches some (.alen _) | some (.ite ..))
         | _ => false) then
-        news j facts (some (arrive,nameA,hA)) 64 after nameF s!"a{i}" ""
+        news j v facts (some (arrive,nameA,hA)) 64 after nameF s!"a{i}" ""
       else pure (after,nameF,s!"a{i}","")
     -- When simplification established the same result on both sides,
     -- read the returned region as that choice before its next use.
@@ -4208,13 +4222,13 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
     let restTerm := made ++ (← follow j v' facts e rest after' nf hf)
     -- The body is elaborated before aentry_transfer supplies E. Fix the
     -- enclosing frame now so a direct access can reduce (aenv E ..).base.
-    let frame := if v.moves || turnTerm.contains "WordCopy.open_local " then s!" (E := WordCopy.entryLayout {hA})"
+    let frame := if j.heap then s!" (E := WordCopy.entryLayout {hA})"
       else if turnTerm.contains "litEntry_ok" then s!" (E := entryFrame {hA})" else ""
     if bnds.isNone then
       return pre ++
         s!"{ruleA}{frame} (Lb := loopsBelow μ cd lowBodies {b}) (B := lowB{b}) (X := {X}) {inner.ok} {qT}\n" ++
         s!"  (reqs := {requirements reqs}) rfl rfl fork{i}\n  {extraArg}(fun r{i} σ{i} _ {extraHyp}t{i} go{i} stop{i} {failName} =>\n  {turnTerm})\n" ++
-        s!"  step{i} _ _ _ (aentry_transfer {v.ok} {inner.ok} entry{i} {hA}){startArg}\n  (fun _ _ _ d{i} x{i} =>\n" ++
+        s!"  step{i} _ _ _ (aentry_transfer{layout} {v.ok} {inner.ok} entry{i} {hA}){startArg}\n  (fun _ _ _ d{i} x{i} =>\n" ++
         s!"  have a{i} := {j.stepProof s!"{exitLemma} {v.ok} {inner.ok} ({turned}.trans d{i}){exitDone} exit{i} {hA} x{i}"};\n  {restTerm})\n" ++
         s!"  ({onFail})"
     let (rule, guardProof, args, bz) := match guardTest with
@@ -4224,13 +4238,13 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
     return pre ++
       s!"{rule}{frame} (Lb := loopsBelow μ cd lowBodies {b}) (B := lowB{b}) (X := {X}) {inner.ok} {qT}\n" ++
       s!"  (reqs := {requirements reqs}) rfl rfl {guardProof}fork{i}\n{first}  {extraArg}(fun r{i} σ{i} _ {extraHyp}{args}t{i} i{i} go{i} stop{i} {failName} =>\n  {turnTerm})\n" ++
-      s!"  step{i} _ _ _ (aentry_transfer {v.ok} {inner.ok} entry{i} {hA}){startArg}\n" ++
+      s!"  step{i} _ _ _ (aentry_transfer{layout} {v.ok} {inner.ok} entry{i} {hA}){startArg}\n" ++
       s!"  (entry_bounds{layout} {v.ok} {inner.ok} entryB{i} {v.knownAt facts hA} {v.ctrH} {hb} _)\n{bz}  (fun _ _ _ d{i} x{i} xI{i} =>\n" ++
       s!"  have a{i} := {j.stepProof s!"{exitLemma} {v.ok} {inner.ok} ({turned}.trans d{i}){exitDone} exit{i} {hA} x{i}"};\n  {exitT}{restTerm})\n" ++
       s!"  ({onFail})"
   | .call f steps wit lands rest, s, name, h => do
     if v.body.isNone then
-      let (s', name', h', made) ← news j facts none 64 s name h ""
+      let (s', name', h', made) ← news j v facts none 64 s name h ""
       if made != "" then return made ++ (← follow j v facts e (.call f steps wit lands rest) s' name' h')
     -- The JUMP to the function is a step like any other.
     let (before, nameB, hB, _, pre) ← j.walk v facts (steps + 1) wit s name h
@@ -4244,7 +4258,8 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
         | _ => none
       if j.heap then payloadView j v before nameB hB targets else do
         capacityCursor j v before nameB hB
-    let (inner, B) ← lift (j.inside f)
+    let i ← fresh
+    let (inner, B) ← lift (j.inside f s!"e{i}")
     let invOf := (j.bnd.inv.find? (·.1 == f)).map (·.2)
     let cands := (v.nodes.filterMap fun
       | .call f' args aargs _ => if f' == f then some (args, aargs) else none
@@ -4278,7 +4293,6 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
             | .ok first => state first
             | .error why => why)
           | none => "(there is no such node)"}"
-    let i ← fresh
     let nameF ← addState first
     addCheck s!"enter{i}" s!"aenterOk μ {v.name} {inner.name} {nums args} {nums aargs} {nameB} {nameF}"
     mutate "aenterOk" first (fun t => aenterOk j.μ v.c inner.c args aargs before t) fun t =>
@@ -4314,7 +4328,6 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
           (fun l => entryOwes v.c K v.ctr v.bounds whys inner.c l aargs l.length none ghosts inv uses) fun l =>
           s!"entryOwes {v.name} {facts.text} {optText v.ctr} {v.bname} {whysText whys} {inner.name} {l} {nums aargs} {args.length} none {qtysText ghosts} inv{f} {usesList uses}"
         pure (some (inv, ghosts))
-    let inner := {inner with entryState := if j.heap then some s!"e{i}" else none}
     let innerF : View := match bnds with
       | some (inv, _) => { inner with bounds := inv, bname := s!"inv{f}", hb := s!"eI{i}", frameBounds := true }
       | none => inner
@@ -4426,7 +4439,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
           else do
             modify fun w => { w with defs := w.defs ++ s!"noncomputable abbrev bnd{i} : List Bound := {v.bname} ++ {boundsText outs}\n\n" }
             let proof := s!"(back_bounds_done{layout} (B := lowB{f}) {v.ok} {inner.ok} {called} backB{i} {vR.knownAt fs s!"e{i}"} {vR.hb})"
-            let proof := if !layout.isEmpty then s!"(WordCopy.boundsAt {proof} rfl rfl)" else proof
+            let proof := if v.env matches .scratch _ then s!"(WordCopy.boundsAt {proof} rfl rfl)" else proof
             pure ({ v with bounds := v.bounds ++ outs, bname := s!"bnd{i}", hb := s!"b{i}" },
               s!"have b{i} := bounds_append {v.hb} {proof};\n  ")
       -- A function can return the advanced cursor even for scratch buffers.
@@ -4460,7 +4473,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
       let facts := if grew && v.body.isNone then facts.atState s!"a{i}" else facts
       let v' := if grew then
           { v' with
-            sizes, extended := some s!"a{i}"
+            sizes, env := if v.body.isSome then v.env else .state s!"a{i}"
             ran := if v.body.isSome then v'.ran else v'.ran.map fun (x,h) => (x,transport "WordCopy.ranAt" s!"a{i}" h) }
         else v'
       let restTerm ← follow j v' facts e rest after nameR s!"a{i}"
@@ -4491,7 +4504,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
           let ts := tail.take args.length
           let cursor :: under := tail.drop args.length | throw "missing satellite scratch"
           unless aargs.isEmpty && B.anext.isEmpty && fn.args == args.length+1 do
-            throw "unsupported satellite argument shape"
+            throw (trialError "GenArr" "satellite" "unsupported satellite argument shape" (expected := true))
           let last : CState := ⟨r,B.next.map Tag.is ++ under,first.mem⟩
           let nameL ← addState last
           let ns := s!"ArtifactSat{link.satellite}"
@@ -4507,7 +4520,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
             String.join ((List.range 11).map fun n =>
               if [0,2,3].contains n then " (by rw [List.length_map]; decide +kernel)" else " (by decide +kernel)") ++ s!" e{i} fun _ remote{i} =>\n  {next}"
     return pre ++
-      s!"have e{i} := {j.stepProof s!"aenter_transfer (Lb := loopsBelow μ cd lowBodies {f}) {v.ok} {inner.ok} enter{i} {hB}"};\n  {enterT}{fnTerm}"
+      s!"have e{i} := {j.stepProof s!"aenter_transfer{layout} (Lb := loopsBelow μ cd lowBodies {f}) {v.ok} {inner.ok} enter{i} {hB}"};\n  {enterT}{fnTerm}"
   | .ways .., _, _, _ => throw "a jump by a table in a kernel that keeps arrays"
   | .into, _, _, _ | .block _, _, _, _ => throw "INTO or BLOCK outside two tests that lead to one block"
 
@@ -4693,7 +4706,7 @@ def start (j : Job) : GenM (CState × String × String × String) := do
   addMutant "zeroOk" "word 0 of memory said to hold another word"
     (fun _ => "zeroOk s (⟨0, [], [Seg.word 0 (.lit 1)]⟩ : CState)")
     (fun _ => zeroOk ⟨0, [], []⟩ ⟨0, [], [Seg.word 0 (.lit 1)]⟩)
-  news j [] none 64 s1 name1 "h0" ""
+  news j j.top [] none 64 s1 name1 "h0" ""
 
 /-! ### The upper check
 
@@ -5245,7 +5258,7 @@ def structured (k : Kernel.Compiled) (t : Target) (codeHex factsText planText lo
   let term := term.replace "adder_turn% " "adder_step% "
   let proofImports := if term.contains "Simplify.forward_to" || term.contains "adder_step%" || term.contains "sharedJoin " then ["Adder.Proof.StepProof"] else []
   let proofImports := if term.contains "GenArr.failedAt" || term.contains "GenArr.backExtended" || term.contains "GenArr.moveChosen" then "Adder.Gen.GenArr" :: proofImports else proofImports
-  let mut out := header t (["Adder.Proof.ArrLoop", "Adder.Proof.RefineArr"] ++ proofImports ++ (if written.checks.contains "ArrayJoin." then ["Adder.Surface.ArrayJoin"] else []) ++ (if written.checks.contains "WordCopy.startsSmall" then ["Adder.Proof.Carried"] else []) ++ (if written.checks.contains "PrefixHash.check" then ["Adder.Proof.PrefixHash"] else []) ++ (if written.checks.contains "Select.run" then ["Adder.Proof.Select"] else []) ++ (if j.heap || !remotes.isEmpty || written.checks.contains "WordCopy.entryOk" then ["Adder.Proof.HeapRegion"] else []) ++ (if written.checks.contains "Snapshot.bulkRun" then ["Adder.Proof.Snapshot"] else []) ++ (if j.hasCalls then ["Adder.Proof.WideProof"] else if j.hasSlices then ["Adder.Proof.Slice"] else if written.images.isEmpty then [] else ["Adder.Proof.Rom"])) ++ (rw?.map (·.defs)).getD "" ++ modulusDefs j.μ t.kernel ++ (← defs j codeHex splitProof (term.contains "litEntry_ok"))
+  let mut out := header t (["Adder.Proof.ArrLoop", "Adder.Proof.RefineArr"] ++ proofImports ++ (if written.checks.contains "ArrayJoin." then ["Adder.Surface.ArrayJoin"] else []) ++ (if written.checks.contains "WordCopy.startsSmall" then ["Adder.Proof.Carried"] else []) ++ (if written.checks.contains "PrefixHash.check" then ["Adder.Proof.PrefixHash"] else []) ++ (if written.checks.contains "Select.run" then ["Adder.Proof.Select"] else []) ++ (if j.heap || term.contains "WordCopy.layoutOf " || !remotes.isEmpty || written.checks.contains "WordCopy.entryOk" then ["Adder.Proof.HeapRegion"] else []) ++ (if written.checks.contains "Snapshot.bulkRun" then ["Adder.Proof.Snapshot"] else []) ++ (if j.hasCalls then ["Adder.Proof.WideProof"] else if j.hasSlices then ["Adder.Proof.Slice"] else if written.images.isEmpty then [] else ["Adder.Proof.Rom"])) ++ (rw?.map (·.defs)).getD "" ++ modulusDefs j.μ t.kernel ++ (← defs j codeHex splitProof (term.contains "litEntry_ok"))
   out := out ++ pins
   if let some (addr,bs) := rom then
     unless remotes.isEmpty && !written.images.isEmpty do throw "expected a standalone external table lookup"
@@ -6034,7 +6047,7 @@ def main (k : Kernel.Compiled) (kernel : String) (imports : List String) (args :
     (blocks : List ForkBlock := []) (moving : Option MovingModules := none)
     (rom : Option (Nat × List Nat) := none) : IO UInt32 := do
   if let .error why := modulusOk k.modulus kernel then
-    IO.eprintln why
+    IO.eprintln (trialError "GenArr" "main" why)
     return 1
   let finish (outFile : String) (result : Except String String) : IO UInt32 :=
     match result with
@@ -6042,7 +6055,7 @@ def main (k : Kernel.Compiled) (kernel : String) (imports : List String) (args :
       IO.FS.writeFile outFile text
       return 0
     | .error why => do
-      IO.eprintln why
+      IO.eprintln (trialError "GenArr" "main" why)
       return 1
   match args with
   | ["edge", ns, hexFile, start, stop, depth, outFile] => do
@@ -6052,7 +6065,7 @@ def main (k : Kernel.Compiled) (kernel : String) (imports : List String) (args :
     finish outFile (edgeProof ns (← IO.FS.readFile hexFile) p q n)
   | ["buffer", ns, layout, hexFile, planFile, frameFile, outFile] => do
     let some (frame,text) := bufferFiles k kernel ns layout imports (← IO.FS.readFile hexFile) (← IO.FS.readFile planFile)
-      | IO.eprintln "unsupported countdown buffer"; return 1
+      | IO.eprintln (trialError "GenArr" "buffer" "unsupported countdown buffer" (expected := true)); return 1
     IO.FS.writeFile frameFile frame
     IO.FS.writeFile outFile text
     return 0
@@ -6079,7 +6092,7 @@ def main (k : Kernel.Compiled) (kernel : String) (imports : List String) (args :
         let result := movingModules k ⟨kernel,imports,ns⟩ split hex (← IO.FS.readFile factsFile)
           plan (← IO.FS.readFile lowFile) (← rewriteFile hexFile)
         match result with
-        | .error why => IO.eprintln why; return 1
+        | .error why => IO.eprintln (trialError "GenArr" "main" why); return 1
         | .ok (frames,proof) =>
           let frame := ns ++ "Invariant"
           IO.FS.writeFile (frame ++ ".lean") frames
@@ -6096,7 +6109,7 @@ def main (k : Kernel.Compiled) (kernel : String) (imports : List String) (args :
     match structured k ⟨kernel, imports, ns⟩ hex (← IO.FS.readFile factsFile)
         plan (← IO.FS.readFile lowFile) (← rewriteFile hexFile) true (mode == "refinement") blocks (rom := rom) with
     | .ok text => writeModules ns text limit; return 0
-    | .error why => IO.eprintln why; return 1
+    | .error why => IO.eprintln (trialError "GenArr" "main" why); return 1
   | "tamper" :: namespace_ :: module :: hexFile :: factsFile :: planFile :: lowFile :: outFile :: rules =>
     finish outFile (tamper k ⟨kernel, imports, namespace_⟩ module (← IO.FS.readFile hexFile) (← IO.FS.readFile factsFile)
       (← IO.FS.readFile planFile) (← IO.FS.readFile lowFile) rules (← rewriteFile hexFile) blocks rom)

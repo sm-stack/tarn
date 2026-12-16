@@ -486,7 +486,7 @@ fn nodes(low: &Lowered, size: u32, numbers: &Numbers, regions: bool) -> Result<(
             LOp::Mul(a, b) => format!("wmul {} {}", n(a), n(b)),
             LOp::Mod(a) => format!("wmod {} {size}", n(a)),
             LOp::Neg(a) => format!("wsub {size} {}", n(a)),
-            LOp::Ite(c, x, y) | LOp::Sel(c, x, y) => format!("T {} {} {}", n(c), n(x), n(y)),
+            LOp::Ite(c, x, y) | LOp::Select(c, x, y) | LOp::Sel(c, x, y) => format!("T {} {} {}", n(c), n(x), n(y)),
             LOp::HashOf(parts) | LOp::HashPair(parts, ..) => {
                 let parts: Vec<String> = parts.words().iter().zip(parts.cuts()).map(|(&word, cut)| format!("{}:{}:{}", n(word), cut.0, cut.1)).collect();
                 format!("hash {}", parts.join(" "))

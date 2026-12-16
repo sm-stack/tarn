@@ -144,7 +144,7 @@ impl Graph {
             }
             if m.code.len() > self.limit {
                 return Err(
-                    format!("linked module {} B exceeds {} B", m.code.len(), self.limit).into(),
+                    refusal("link", "size", format!("linked module {} B exceeds {} B", m.code.len(), self.limit)).into(),
                 );
             }
             if bin == 0 {
@@ -156,7 +156,7 @@ impl Graph {
             }
         }
         if satellites.is_empty() {
-            return Err("partition has no remote frames".into());
+            return Err(refusal("link", "partition", "partition has no remote frames").into());
         }
         Ok(Bundle {
             monolithic_bytes: code.len(),

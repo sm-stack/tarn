@@ -112,6 +112,17 @@ use adder::words::{words, AtOnce, Shared};
 use adder::yul;
 use std::time::Instant;
 
+// Keep standalone CLI messages readable. Only the optimizer's child
+// process speaks the trial diagnostic protocol.
+fn refuse_layout(rule: &str, detail: String) -> ! {
+    if std::env::args().nth(1).as_deref() == Some("__candidate") {
+        eprintln!("{}", project::refusal("layout", rule, detail));
+    } else {
+        eprintln!("{detail}");
+    }
+    std::process::exit(1)
+}
+
 struct Rng(u64);
 
 impl Rng {
@@ -288,8 +299,7 @@ impl Kernel {
     /// against the source knows no sum at once.
     fn of(source: Parsed, copies: Copies) -> Kernel {
         Self::try_of(source, copies).unwrap_or_else(|why| {
-            eprintln!("not laid out: {why}");
-            std::process::exit(1)
+            refuse_layout("regions", format!("not laid out: {why}"))
         })
     }
 
@@ -422,8 +432,7 @@ impl Kernel {
     /// only where a stretch failed that it would try in another order.
     fn structured(&self, opt: &codegen::Options, base: usize, label: &str) -> (codegen::Structured, adder::words::Words) {
         self.try_structured(opt, base, label).unwrap_or_else(|| {
-            eprintln!("{label}: no copy of the kernel could be laid out");
-            std::process::exit(1)
+            refuse_layout("schedule", format!("{label}: no copy of the kernel could be laid out"))
         })
     }
 
@@ -457,9 +466,9 @@ impl Kernel {
                 lowered.push(None);
                 continue;
             }
-            lower::turn_jumps(jumps);
+            let choices = lower::Choices { jumps, regions: shared.low.is_some() };
             let mut asks = shared.requires.clone();
-            let mut low = lower::lower_structured(&shared.graph, &shared.outputs, &shared.bodies, &asks);
+            let mut low = lower::lower_structured_with(&shared.graph, &shared.outputs, &shared.bodies, &asks, choices);
             let mut sites = Vec::new();
             for &(place, r, under) in &self.source.ran {
                 let p = shared.to[r as usize];
@@ -471,14 +480,13 @@ impl Kernel {
                 }
             }
             if !sites.is_empty() {
-                low = lower::lower_structured(&shared.graph, &shared.outputs, &shared.bodies, &asks);
+                low = lower::lower_structured_with(&shared.graph, &shared.outputs, &shared.bodies, &asks, choices);
                 for (place, (op, _, _)) in sites.into_iter().zip(low.requires.drain(shared.requires.len()..)) {
                     if let lower::LOp::LoopOut(l, _) = low.ops[op as usize] {
                         low.ran.push((place, l));
                     }
                 }
             }
-            lower::turn_jumps(false);
             let how = &if jumps { format!("{how}, a turn's choices as branches") } else { how.to_string() };
             let at = lowered.len();
             let words = match self.words(shared, &low) {
@@ -489,8 +497,15 @@ impl Kernel {
                     continue;
                 }
             };
-            // No turn has a choice a branch can take: the copy as it was.
-            let same = |mask: &Option<(lower::Lowered, adder::words::Words, u64)>| mask.as_ref().is_some_and(|mask| mask.1.graph == words.graph);
+            // Region masks and branches both serialize as T. Keep both
+            // schedules in the price comparison when any body uses a mask.
+            fn has_select(low: &lower::Lowered) -> bool {
+                low.ops.iter().any(|op| matches!(op, lower::LOp::Select(..)))
+                    || low.loops.iter().any(|lp| has_select(&lp.body))
+            }
+            let same = |mask: &Option<(lower::Lowered, adder::words::Words, u64)>| {
+                mask.as_ref().is_some_and(|(prior, w, _)| w.graph == words.graph && !has_select(prior))
+            };
             if jumps && lowered.last().is_some_and(same) {
                 lowered.push(None);
                 continue;
@@ -570,9 +585,8 @@ impl Kernel {
             }
         }
         if let Some(s) = &self.split {
-            lower::turn_jumps(true);
-            let low = lower::lower_structured(&s.graph, &s.outputs, &s.bodies, &s.requires);
-            lower::turn_jumps(false);
+            let choices = lower::Choices { jumps: true, regions: s.low.is_some() };
+            let low = lower::lower_structured_with(&s.graph, &s.outputs, &s.bodies, &s.requires, choices);
             if let Ok(words) = self.words(s, &low) {
                 if let Ok(new) = codegen::worked(|| codegen::emit_structured(&low, &words.places, opt, base)).0 {
                     if best.as_ref().is_none_or(|(old, _)| new.improves(old)) {
@@ -816,8 +830,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
             }
         }
         let Some((_, label, built, lowered)) = best else {
-            eprintln!("{name}: no form of the kernel could be laid out");
-            std::process::exit(1)
+            refuse_layout("schedule", format!("{name}: no form of the kernel could be laid out"))
         };
         println!("  [forms] kept: {label}, over {} calls of {} turns", opt.runs, opt.turns);
         std::fs::write(format!("{outdir}/{name}.form"), format!("{label}\n")).expect("write");
@@ -852,8 +865,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
             (Some(_), None) => true,
             (None, Some(_)) => false,
             (None, None) => {
-                eprintln!("{name}: neither form of the kernel could be laid out");
-                std::process::exit(1)
+                refuse_layout("schedule", format!("{name}: neither form of the kernel could be laid out"))
             }
         };
         println!("  [forms] kept: {}, over {} calls", if keep_called { "called" } else { "in place" }, opt.runs);
@@ -933,8 +945,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
                 scalar = None;
                 other
             } else {
-                eprintln!("not laid out: {why}");
-                std::process::exit(1)
+                refuse_layout("regions", format!("not laid out: {why}"))
             }
         }
     };
@@ -1025,8 +1036,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
             return;
         }
         if opt.hot && code.len() > adder::pack::CODE_LIMIT {
-            eprintln!("hot layout exceeds EIP-170 ({} bytes)", code.len());
-            std::process::exit(1);
+            refuse_layout("EIP-170", format!("hot layout exceeds EIP-170 ({} bytes)", code.len()))
         }
         if share.save_cost {
             std::fs::write(format!("{outdir}/{name}.cost"), built.hot_cost(opt).1.to_string()).expect("write");

@@ -335,6 +335,19 @@ fn prefix_reuse_needs_complete_writes_and_a_dead_owner() {
 }
 
 #[test]
+fn unconditional_abi_check_does_not_force_a_guarded_precompile() {
+    // Require nonzero calldata size, then the status only in one method.
+    let f = flat("U 0\nU 1\nsize\nW 4\nanew 1 0\npre 2 1 3 4 1\nT 3 5 1\nanew 1 0\naget 7 0\nO 8\nQ 2 6\n").unwrap();
+    let nodes = &f.graph.nodes;
+    let FNode::Pre(_, _, _, _, Some((slot, _))) = nodes[f.to[5] as usize] else {
+        panic!()
+    };
+    // Both literal buffers precede the call. The second allocation need
+    // not wait for an observation from its sibling method.
+    assert!(matches!(nodes[slot as usize], FNode::WAdd(base, _) if base == f.to[7]));
+}
+
+#[test]
 fn sha256_byte_prefix_fences_scratch_before_next_allocation() {
     let f = flat("U 0\nU 1\nanew 1 0\nW 4\npre 2 1 3 2 3\npre 2 2 3 2 3\nT 3 4 1\npre 2 3 3 2 3\nanew 1 0\naget 8 0\nO 4 5 6 7 9\n").unwrap();
     let nodes = &f.graph.nodes;

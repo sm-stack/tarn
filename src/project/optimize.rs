@@ -2,60 +2,109 @@ use super::*;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Condvar, Mutex};
 
-#[derive(Debug, Eq, PartialEq)]
+const TRIAL_PREFIX: &str = "ADDER_TRIAL_DIAG:";
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd)]
+#[serde(rename_all = "snake_case")]
 enum TrialFailure {
     Expected,
     KernelTimeout,
     Internal,
 }
 
-// A subprocess can report several diagnostics. Never let a budget message
-// hide a type error or a checker rejection elsewhere in the log.
-fn classify_trial(message: &str) -> TrialFailure {
-    let message = message.to_ascii_lowercase();
-    let mut failure = TrialFailure::Internal;
+#[derive(Debug, Deserialize)]
+struct TrialDiagnostic {
+    kind: TrialFailure,
+    stage: String,
+    rule: String,
+    node: Option<u64>,
+    // Start PC of the segment in the current module.
+    segment: Option<u64>,
+    detail: String,
+}
+
+impl TrialDiagnostic {
+    fn parse(line: &str) -> Option<std::result::Result<Self, serde_json::Error>> {
+        let payload = line.trim_start().strip_prefix(TRIAL_PREFIX).or_else(|| {
+            line.split_once("error: ")?.1.strip_prefix(TRIAL_PREFIX)
+        })?;
+        Some(serde_json::from_str(payload))
+    }
+
+    fn location(&self) -> String {
+        let mut place = format!("{}/{}", self.stage, self.rule);
+        if let Some(pc) = self.segment {
+            place.push_str(&format!(" segment {pc}"));
+        }
+        place
+    }
+}
+
+impl std::fmt::Display for TrialDiagnostic {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.location())?;
+        if let Some(node) = self.node {
+            write!(f, " node {node}")?;
+        }
+        write!(f, " · {}", self.detail)
+    }
+}
+
+// Use the same wire format for in-process split trials and __candidate.
+pub(crate) fn refusal(stage: &str, rule: &str, detail: impl std::fmt::Display) -> String {
+    let data = serde_json::json!({
+        "kind": "expected", "stage": stage, "rule": rule, "detail": detail.to_string()
+    });
+    format!("{TRIAL_PREFIX}{data}")
+}
+
+// A retry is safe only for a kernel timeout. An independent error takes
+// precedence over all refusals, regardless of subprocess output order.
+fn classify_trial(message: &str) -> TrialDiagnostic {
+    let raw = |kind, rule: &str| TrialDiagnostic {
+        kind, stage: "lean".into(), rule: rule.into(), node: None, segment: None,
+        detail: message.to_owned(),
+    };
+    let mut best: Option<TrialDiagnostic> = None;
     for line in message.lines() {
-        let has = |patterns: &[&str]| patterns.iter().any(|p| line.contains(p));
-        if has(&[
-            "type mismatch", "unknown identifier", "unknown constant", "invalid ir ",
-            "checker reject", "checker failed", "check fail", "rejected by the check",
-            "panicked at", "stack overflow", "segmentation fault",
-        ]) {
-            return TrialFailure::Internal;
-        }
-        if has(&[
-            "lean's kernel did not finish an equation in ",
-            "(kernel) time budget exceeded", "(kernel) time limit exceeded",
-            "(kernel) timeout", "(kernel) timed out",
-        ]) {
-            failure = TrialFailure::KernelTimeout;
-            continue;
-        }
-        if line.contains("(kernel)") {
-            return TrialFailure::Internal;
-        }
-        if has(&[
-            "timeout", "timed out", "time budget", "maximum number of heartbeats",
-            "kernel did not finish", "time limit exceeded",
-            "layout budget", "size budget", "module budget", "proof budget", "size limit",
-            "layout limit", "layout refused", "layout refusal", "runtime too large",
-            "exceeds the size", "exceeds stack", "no valid layout", "no linked runtime",
-            "exceeds eip-170", "exceeds push2", "no feasible", "no deployable layout",
-            "not laid out", "could be laid out", "no copy laid out", "no swaps and pops",
-            "neither form laid out", "no layout", "runtime size limit",
-            "stack too deep", "stack depth", "precondition", "not applicable",
-            "partition has no remote frames", "requires a local frame",
-        ]) {
-            if failure != TrialFailure::KernelTimeout {
-                failure = TrialFailure::Expected;
+        let diag = if let Some(parsed) = TrialDiagnostic::parse(line) {
+            match parsed {
+                Ok(d) if !d.stage.is_empty() && !d.rule.is_empty() => d,
+                _ => return raw(TrialFailure::Internal, "invalid diagnostic"),
             }
-        } else if line.contains("error:") && !line.ends_with("build failed") {
-            return TrialFailure::Internal;
+        } else {
+            // Lean can stop before Gen runs. Never infer layout refusals
+            // from prose, or inspect the free text inside a JSON detail.
+            let line = line.to_ascii_lowercase();
+            if line.contains("type mismatch") || line.contains("panicked at")
+                || line.contains("stack overflow") || line.contains("out of memory")
+                || line.contains("segmentation fault") || line.contains("unknown identifier")
+            {
+                return raw(TrialFailure::Internal, "error");
+            }
+            if line.contains("lean's kernel did not finish an equation in ")
+                || ["(kernel) time budget exceeded", "(kernel) time limit exceeded",
+                    "(kernel) timeout", "(kernel) timed out"].iter().any(|s| line.contains(s))
+            {
+                raw(TrialFailure::KernelTimeout, "kernel_timeout")
+            } else if line.contains("(kernel)") {
+                return raw(TrialFailure::Internal, "kernel");
+            } else if line.contains("maximum number of heartbeats")
+                || line.contains("timeout at ") || line.contains("deterministic timeout")
+                || line.contains("maxheartbeats exceeded") || line.trim() == "timeout"
+            {
+                raw(TrialFailure::Expected, "timeout")
+            } else if line.contains("error:") && !line.ends_with("build failed") {
+                return raw(TrialFailure::Internal, "error");
+            } else {
+                continue;
+            }
+        };
+        if best.as_ref().is_none_or(|prior| diag.kind > prior.kind) {
+            best = Some(diag);
         }
     }
-    // A new compiler diagnostic needs explicit classification before it
-    // can silently pass a strict build.
-    failure
+    best.unwrap_or_else(|| raw(TrialFailure::Internal, "unclassified"))
 }
 
 #[derive(Default)]
@@ -64,9 +113,15 @@ struct Trials {
     accepted: usize,
     expected: usize,
     internal: usize,
+    refusals: BTreeMap<String, usize>,
 }
 
 impl Trials {
+    fn expected_skip(&mut self, location: &str) {
+        self.expected += 1;
+        *self.refusals.entry(location.into()).or_default() += 1;
+    }
+
     fn internal_error(&mut self, stage: &str, err: impl std::fmt::Display) -> Result<()> {
         self.internal += 1;
         let error = format!("internal compiler error in {stage} · {err}");
@@ -78,13 +133,17 @@ impl Trials {
     }
 
     fn skip(&mut self, stage: &str, err: impl std::fmt::Display) -> Result<TrialFailure> {
-        let failure = classify_trial(&err.to_string());
+        let diag = classify_trial(&err.to_string());
+        let failure = diag.kind;
         match failure {
             TrialFailure::Expected | TrialFailure::KernelTimeout => {
-                self.expected += 1;
-                eprintln!("Skipping {stage} (expected) · {err}");
+                self.expected_skip(&diag.location());
+                eprintln!("Skipping {stage} (expected) · {diag}");
             }
-            TrialFailure::Internal => self.internal_error(stage, err)?,
+            TrialFailure::Internal => {
+                *self.refusals.entry(diag.location()).or_default() += 1;
+                self.internal_error(stage, diag)?;
+            }
         }
         Ok(failure)
     }
@@ -109,10 +168,14 @@ impl Trials {
     }
 
     fn summary(&self) -> String {
-        format!(
+        let mut text = format!(
             "Trials · {} attempted · {} accepted · {} expected skips · {} internal errors",
             self.accepted + self.expected + self.internal, self.accepted, self.expected, self.internal
-        )
+        );
+        for (place, count) in &self.refusals {
+            text.push_str(&format!("\n  {place} · {count}"));
+        }
+        text
     }
 }
 
@@ -1080,7 +1143,7 @@ import Adder.Gen.GenBundle
                     .args(extra.split_whitespace());
                 let path = out.join("code");
                 let layout = cache::layout(&mut cmd, !self.no_cache).and_then(|_| {
-                    path.with_extension("obj").exists().then_some(()).ok_or("no layout object".into())
+                    path.with_extension("obj").exists().then_some(()).ok_or_else(|| refusal("layout", "objects", "no layout object").into())
                 });
                 if stats.record("bounded layout", layout)?.is_none() {
                     // Some loops need the non-branching turn layout.
@@ -1365,7 +1428,13 @@ import Adder.Gen.GenBundle
                                 stats.skip("layout", e)?;
                             }
                             failed_module = module;
-                            failure = e.clone();
+                            // Keep source diagnosis and stack hints free of JSON escaping.
+                            failure = e.lines().map(|line| {
+                                match TrialDiagnostic::parse(line) {
+                                    Some(Ok(diag)) => diag.detail,
+                                    _ => line.to_owned(),
+                                }
+                            }).collect::<Vec<_>>().join("\n");
                             continue;
                         }
                     };
@@ -1413,7 +1482,7 @@ import Adder.Gen.GenBundle
                             if measured {
                                 if let Err(e) = candidate.measure_once(&workload, &mut prices) {
                                     if i == id && !failed {
-                                        stats.internal_error(&format!("layout {module} [{flags}]"), &e)?;
+                                        stats.internal_error(&format!("optimizer candidate {module} [{flags}]"), &e)?;
                                         failed = true;
                                     }
                                     if strict_candidates() {
@@ -1512,7 +1581,11 @@ import Adder.Gen.GenBundle
                     // A successful subprocess can still report only refusals
                     // or produce an oversized object for a later split.
                     if i == id && !failed {
-                        if usable { stats.accepted += 1; } else { stats.expected += 1; }
+                        if usable {
+                            stats.accepted += 1;
+                        } else {
+                            stats.expected_skip(if emitted { "layout/size-or-format" } else { "layout/no-output" });
+                        }
                     }
                     if !emitted {
                         failed_module = module;
@@ -1624,7 +1697,7 @@ import Adder.Gen.GenBundle
                     }
                     let path = out.join("code");
                     if !path.with_extension("hex").exists() {
-                        stats.expected += 1;
+                        stats.expected_skip("IR/no-linked-runtime");
                         miss("no-linked-runtime");
                         if !sites.is_empty() && path.with_extension("obj").exists() {
                             declined.push(sites.clone());
@@ -1633,7 +1706,7 @@ import Adder.Gen.GenBundle
                     }
                     // Only the structured proof format consumes EDIT records.
                     if !path.with_extension("plan").exists() {
-                        stats.expected += 1;
+                        stats.expected_skip("IR/no-structured-plan");
                         miss("no-structured-plan");
                         continue;
                     }
@@ -1641,7 +1714,7 @@ import Adder.Gen.GenBundle
                     if !(1..=CODE_LIMIT).contains(&candidate.code.len())
                         || self.build.exceeds(&candidate.path, &candidate.code)?
                     {
-                        stats.expected += 1;
+                        stats.expected_skip("IR/size-limit");
                         miss("size-limit");
                         continue;
                     }
@@ -1649,7 +1722,7 @@ import Adder.Gen.GenBundle
                     candidate.check_unpriced(&checks)?;
                     if measured {
                         if let Err(e) = candidate.measure_once(&workload, &mut prices) {
-                            stats.internal_error("IR layout", &e)?;
+                            stats.internal_error("IR optimizer candidate", &e)?;
                             if strict_candidates() {
                                 return Err(e.into());
                             }
@@ -1939,7 +2012,7 @@ mod tests {
         for (diagnostic, internal) in [
             ("timeout at safe.whnf", false),
             ("maximum number of heartbeats", false),
-            ("layout budget exceeded", false),
+            ("layout budget exceeded", true),
             ("error: (kernel) declaration type mismatch", true),
             (&format!("{KERNEL_LIMIT}\nerror: (kernel) bad proof"), true),
             (&format!("type mismatch\n{KERNEL_LIMIT}"), true),
@@ -1976,16 +2049,15 @@ mod tests {
             "(kernel) timeout", "(kernel) timed out",
             &format!("{KERNEL_LIMIT}\nerror: build failed"),
         ] {
-            assert_eq!(classify_trial(diagnostic), TrialFailure::KernelTimeout, "{diagnostic}");
+            assert_eq!(classify_trial(diagnostic).kind, TrialFailure::KernelTimeout, "{diagnostic}");
         }
         for diagnostic in [
             "timeout at safe.whnf",
             "maximum number of heartbeats (400000) has been reached",
-            "atomic frame x exceeds module budget", "size budget exceeded",
-            "no feasible stateless FN cut", "layout budget exhausted",
-            "precondition not met", "no form of the kernel could be laid out",
+            &refusal("split", "frame", "atomic frame x exceeds module budget"),
+            &refusal("layout", "schedule", "no form of the kernel could be laid out"),
         ] {
-            assert_eq!(classify_trial(diagnostic), TrialFailure::Expected, "{diagnostic}");
+            assert_eq!(classify_trial(diagnostic).kind, TrialFailure::Expected, "{diagnostic}");
         }
         for diagnostic in [
             "error: (kernel) invalid declaration", "declaration type mismatch",
@@ -1993,8 +2065,64 @@ mod tests {
             "layout budget exceeded\nerror: (kernel) bad proof", "unknown diagnostic",
             "checker rejected layout budget proof", "invalid IR after rewrite",
         ] {
-            assert_eq!(classify_trial(diagnostic), TrialFailure::Internal, "{diagnostic}");
+            assert_eq!(classify_trial(diagnostic).kind, TrialFailure::Internal, "{diagnostic}");
         }
+    }
+
+    #[test]
+    fn trial_json_survives_lean_locations_and_preserves_context() {
+        let log = r#"lake env lean CheckLayout.lean failed
+CheckLayout.lean:3:0: error: ADDER_TRIAL_DIAG:{"stage":"GenArr","rule":"Select.run","node":18,"segment":72,"kind":"internal","detail":"bad \"word\"\nlayout budget exceeded"}
+error: build failed"#;
+        let mut trials = Trials { strict: true, ..Default::default() };
+        let err = trials.skip("bundle proof", log).unwrap_err().to_string();
+        assert!(err.contains("GenArr/Select.run segment 72 node 18"), "{err}");
+        assert!(err.contains("bad \"word\"\nlayout budget exceeded"));
+        assert!(trials.summary().contains("GenArr/Select.run segment 72 · 1"));
+        assert_eq!(trials.internal, 1);
+
+        let msg = refusal("split", "budget", "timeout at safe.whnf\nerror: type mismatch");
+        assert_eq!(msg.lines().count(), 1);
+        for _ in 0..2 {
+            assert_eq!(trials.skip("layout", &msg).unwrap(), TrialFailure::Expected);
+        }
+        assert!(trials.summary().contains("split/budget · 2"));
+    }
+
+    #[test]
+    fn malformed_or_unrecognized_trial_messages_fail_closed() {
+        for raw in [
+            "layout budget exceeded", "precondition not met", "no layout",
+            "ADDER_TRIAL_DIAG:{", "ADDER_TRIAL_DIAG:{}",
+            r#"ADDER_TRIAL_DIAG:{"kind":"other","stage":"Gen","rule":"step","detail":"timeout"}"#,
+            r#"ADDER_TRIAL_DIAG:{"kind":"expected","stage":"","rule":"step","detail":"timeout"}"#,
+            r#"ADDER_TRIAL_DIAG:{"kind":"expected","stage":"Gen","rule":"step","node":-1,"detail":"timeout"}"#,
+            "error: unexpected text ADDER_TRIAL_DIAG:{}",
+        ] {
+            assert_eq!(classify_trial(raw).kind, TrialFailure::Internal, "{raw}");
+        }
+    }
+
+    #[test]
+    fn mixed_trial_messages_prioritize_errors_then_kernel_retries() {
+        let timeout = r#"ADDER_TRIAL_DIAG:{"kind":"kernel_timeout","stage":"Gen","rule":"equation","node":null,"segment":null,"detail":"limit"}"#;
+        let expected = refusal("layout", "size", "too large");
+        let internal = r#"ADDER_TRIAL_DIAG:{"kind":"internal","stage":"Gen","rule":"check","detail":"timeout"}"#;
+        for (a, b, kind) in [
+            (timeout, expected.as_str(), TrialFailure::KernelTimeout),
+            (KERNEL_LIMIT, &expected, TrialFailure::KernelTimeout),
+            (internal, timeout, TrialFailure::Internal),
+            (internal, &expected, TrialFailure::Internal),
+            ("error: (kernel) bad proof", &expected, TrialFailure::Internal),
+            ("ADDER_TRIAL_DIAG:bad", timeout, TrialFailure::Internal),
+            ("stack overflow", timeout, TrialFailure::Internal),
+            ("out of memory", &expected, TrialFailure::Internal),
+        ] {
+            for log in [format!("{a}\n{b}"), format!("{b}\n{a}")] {
+                assert_eq!(classify_trial(&log).kind, kind, "{log}");
+            }
+        }
+        assert_eq!(classify_trial("error: maxHeartbeats exceeded").kind, TrialFailure::Expected);
     }
 
     #[test]
@@ -2004,8 +2132,8 @@ mod tests {
             assert_eq!(trials.record("test", Ok::<_, &str>(7)).unwrap(), Some(7));
             assert_eq!(trials.record("test", Err::<(), _>("timeout")).unwrap(), None);
             assert_eq!(trials.record("test", Err::<(), _>("(kernel) bad proof")).is_err(), strict);
-            assert_eq!(trials.summary(),
-                "Trials · 3 attempted · 1 accepted · 1 expected skips · 1 internal errors");
+            assert!(trials.summary().starts_with(
+                "Trials · 3 attempted · 1 accepted · 1 expected skips · 1 internal errors"));
         }
     }
 

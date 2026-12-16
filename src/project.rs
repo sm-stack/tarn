@@ -9,6 +9,7 @@ mod fuzz;
 mod foundry;
 mod inspect;
 mod optimize;
+pub(crate) use optimize::refusal;
 mod profile;
 mod revert;
 mod rom;
@@ -673,7 +674,7 @@ roots = {roots}
             current?.save(&stamp)?;
         }
         if plan == &ExportPlan::Refined && fs::metadata("Refined.graph")?.len() == 0 {
-            return Err("no applicable library equations".into());
+            return Err(refusal("export", "refine", "no applicable library equations").into());
         }
         Ok(module)
     }
