@@ -1728,6 +1728,92 @@ fn malformed_layout_inputs_return_errors() {
 }
 
 #[test]
+fn switch_prefix_skips_only_scalar_arms_and_needs_two_hashes() {
+    let hash = |last| LOp::HashOf(Parts::new(&[0, last], &[(0, 20), (0, 20)]));
+    let staged = |extra, other| {
+        let graph = crate::graph::FGraph::over(U256::from(17));
+        let mut low = crate::lower::lower(&graph, &[], None, false);
+        low.ops = vec![LOp::Var(0), LOp::Var(1), extra, hash(1), other, LOp::Ite(0, 2, 3)];
+        low.word = vec![true; 6];
+        let sw = Switch { sel: 0, links: vec![(5, 0, 1), (5, 1, 2)],
+            default: 3, table: 0, before: vec![] };
+        let mut b = Builder::new(&low, &Options::default());
+        let mut made = Vec::new();
+        regions::switch_prefix(&mut b, &sw, &[0,1,2,3,4,5], &[0,0,1,2,3,0], &mut made);
+        made.into_iter().map(|op| op.tail).collect::<Vec<_>>()
+    };
+    assert_eq!(staged(LOp::WAdd(0, 1), hash(0)), [vec![0x52]]);
+    assert!(staged(LOp::MLoad(0), hash(0)).is_empty());
+    assert!(staged(LOp::MStore(0, 1, 0), hash(0)).is_empty());
+    assert!(staged(LOp::Ite(0, 0, 1), hash(0)).is_empty());
+    let different_word = LOp::HashOf(Parts::new(&[1, 0], &[(0, 20), (0, 20)]));
+    let different_cut = LOp::HashOf(Parts::new(&[0, 1], &[(0, 20), (0, 21)]));
+    assert!(staged(LOp::WAdd(0, 1), different_word).is_empty());
+    assert!(staged(LOp::WAdd(0, 1), different_cut).is_empty());
+    assert!(staged(LOp::WAdd(0, 1), LOp::Var(2)).is_empty());
+}
+
+#[test]
+fn empty_cases_join_paired_full_stride_hash_cascades() {
+    // Both selectors precede the first switch. Each shift also witnesses
+    // the preceding stride, with the last witness kept live as an output.
+    let mut lines: Vec<String> = ["W 0", "W 32", "W 64", "W 96", "U fc", "shrby 4 0",
+        "U f", "D 5 6", "U f8", "shrby 8 0", "D 9 6", "U f4", "shrby 11 0", "W 128"]
+        .map(String::from).into();
+    let mut cascade = |sel, start| {
+        let mut tests = Vec::new();
+        let mut values = Vec::new();
+        for steps in 0..=15 {
+            if steps < 15 {
+                let id = lines.len();
+                lines.push(format!("U {steps:x}"));
+                lines.push(format!("E {sel} {id}"));
+                tests.push(id + 1);
+            }
+            let mut value = start;
+            for j in 15-steps..15 {
+                let id = lines.len();
+                lines.push(format!("U {j:x}"));
+                lines.push(format!("hash 1:0:20 2:0:21 {id}:31:1 {value}:0:20"));
+                value = id + 1;
+            }
+            values.push(value);
+        }
+        let mut out = values[15];
+        for i in (0..15).rev() {
+            lines.push(format!("T {} {} {out}", tests[i], values[i]));
+            out = lines.len() - 1;
+        }
+        out
+    };
+    let first = cascade(7, 3);
+    let second = cascade(10, 13);
+    lines.push(format!("O {first} {second} 12"));
+    let (low, words) = lowered_with_stops(&lines.join("\n"), true);
+    let opt = Options { cascade: true, ..Options::default() };
+    let built = emit_structured(&low, &words.places, &opt, 0).unwrap();
+    let code = built.linked();
+    assert_eq!(count_of(&code, 0x20), 30);
+    assert_eq!(count_of(&code, 0x52), 2 + 30 + 3);
+    for op in [0x1a, 0x57, 0x7f] { assert_eq!(count_of(&code, op), 0); }
+    assert_eq!(code.windows(3).filter(|w| *w == [0x60, 0xf0, 0x16]).count(), 2);
+    let world = evmrun::World::new(&code);
+    let mut data: Vec<u8> = (0..160).collect();
+    for byte in 0..=255 {
+        data[0] = byte;
+        let result = world.call(&data);
+        assert_eq!(result.error, None);
+        for (i, steps) in [byte >> 4, byte & 15].into_iter().enumerate() {
+            let mut value = data[96+32*i..128+32*i].to_vec();
+            for j in 15-steps..15 {
+                value = evmrun::keccak(&[&data[32..52], &data[64..85], &[j], &value[..20]].concat()).to_vec();
+            }
+            assert_eq!(&result.output[32*i..32*(i+1)], value);
+        }
+    }
+}
+
+#[test]
 fn fifteen_tests_dispatch_on_sixteen_byte_boundaries() {
     let graph = crate::graph::FGraph::over(U256::from(17));
     let mut low = crate::lower::lower(&graph, &[], None, false);

@@ -1,3 +1,4 @@
+import Adder.Simplify
 import Address
 
 open leanSphincs.Spec Adder Adder.Surface
@@ -81,19 +82,14 @@ theorem climb_eq (cd : Call) (hc : Matches cd)
     simp only [b, ite_true, ite_false, read_high _ _ (by decide : 20 ≤ 32),
       compress, addr, adrs, headBytes, List.append_assoc]
 
-theorem digit_shift (d k i : Nat) (bound : k+i < 40) :
-    digit (wshl (4*k) d) i = digit d (k+i) := by
-  unfold digit wshl
-  rw [ite_eq_left (by omega)]
-  let n := 256 - 4*(i+1)
-  have dv : 16 ∣ 2^(256-n) := by
-    change 2^4 ∣ 2^(256-n)
-    exact pow_dvd_pow _ (by unfold n; omega)
-  have split : 2^256 = 2^(256-n) * 2^n := by
-    rw [← pow_add, Nat.sub_add_cancel (by unfold n; omega)]
-  rw [split, Nat.mod_mul_left_div_self, Nat.mod_mod_of_dvd _ dv,
-    show n = (256-4*(k+i+1)) + 4*k by omega,
-    pow_add, Nat.mul_div_mul_right _ _ (by positivity)]
+theorem remaining (d i : Nat) (hd : d < Adder.W) (hi : i < 40) :
+    wand (wshr (252 - 4*i) (wnot d)) 15 = 15 - digit d i := by
+  have h := Kernel.Simplify.complement_extract (s := 252 - 4*i) (k := 4) hd (by omega)
+  simp only [Kernel.Simplify.clip, Nat.shiftRight_eq_div_pow,
+    show Kernel.Simplify.mask 4 = 15 by decide] at h
+  rw [wshr, ite_eq_left (by omega), digit, show 256 - 4*(i+1) = 252 - 4*i by omega,
+    show (16 : Nat) = 2^4 by decide, ← mask _ 4]
+  exact h.symm
 
 def part (cd : Call) (seed : Nat) (a : Loc)
     (pos d i : Nat) :=
@@ -101,33 +97,33 @@ def part (cd : Call) (seed : Nat) (a : Loc)
     (value := slice (dataOf cd) (pos+4+20*i) 20)
 
 theorem cascade_eq (cd : Call) (seed address : Nat)
-    (pos digits i : Nat) (hi : i < 40) :
+    (pos digits i : Nat) (bound : digits < Adder.W) (hi : i < 40) :
     endpoint (cd := cd) (seed := seed) (address := address) (pos := pos)
-      (digits := digits) (i := i) =
+      (counts := wnot digits) (shift := 252 - 4*i) =
     foldRange (lo := digit digits i) (hi := 15) (init := cd pos)
       (step := fun j h => digest cd (node seed, (⟨address⟩ : BytesN 21),
         Adder.Surface.UInt8.ofNat j, node h)) := by
   have hd : digit digits i < 16 := Nat.mod_lt _ (by decide)
   rw [endpoint, fold_eq]
-  simp only [nibble digits i hi]
+  simp only [opAnd, opShr, remaining digits i bound hi]
   generalize digit digits i = k at *
   interval_cases k <;> rfl
 
 theorem end_eq (cd : Call) (hc : Matches cd)
     (seed : Nat) (a : Loc) (ha : Small a)
-    (pos d k i : Nat) (hi : k+i < 40) :
+    (pos d i : Nat) (hd : d < Adder.W) (hi : i < 40) :
     high 20 (endpoint (cd := cd) (seed := seed)
-      (pos := pos+4+20*(k+i)) (digits := wshl (wmul 4 k) d) (i := i)
-      (address := wor (keyed a) (wshl 112 (k+i)))) =
-    part (cd := cd) (seed := seed) (a := a) (pos := pos) (d := d) (i := k+i) := by
-  rw [cascade_eq (hi := by omega), fold_eq, show wmul 4 k = 4*k by unfold wmul; omega,
-    digit_shift (bound := hi), part, endValue, ← read_high _ _ (by decide : 20 ≤ 32)]
+      (pos := pos+4+20*i) (counts := wnot d) (shift := 252 - 4*i)
+      (address := wor (keyed a) (wshl 112 i))) =
+    part (cd := cd) (seed := seed) (a := a) (pos := pos) (d := d) (i := i) := by
+  rw [cascade_eq (bound := hd) (hi := hi), fold_eq, part, endValue,
+    ← read_high _ _ (by decide : 20 ≤ 32)]
   apply fold_high
   intro j hj w
   have hj' : j < 15 := by have := List.mem_range'.mp hj; omega
   simp only [hash_node cd hc, input_pair, input_node, chain_header (ha := ha) (hi := hi),
     List.append_assoc]
-  rw [← List.append_assoc (input (Bytes7.ofU32 (k+i))), chain_suffix (hi := hi) (hj := hj')]
+  rw [← List.append_assoc (input (Bytes7.ofU32 i)), chain_suffix (hi := hi) (hj := hj')]
   simp only [compress, addr, adrs, headBytes, List.append_assoc]
 
 end Bridge

@@ -45,9 +45,9 @@ def checksum (digits : Nat) : Nat :=
 -- The all-ones digit takes zero steps. Each remaining case shares its
 -- tail with the preceding case, down to the last hash at step 14.
 def endpoint (cd : Call) (seed address : Nat)
-    (pos digits i : Nat) : Nat :=
+    (pos counts shift : Nat) : Nat :=
   let start := cd pos
-  let k := nibbleAt digits i
+  let steps := (counts >>> shift) &&& 15
   let step := fun j h => digest cd (node seed, (⟨address⟩ : BytesN 21),
     Adder.Surface.UInt8.ofNat j, node h)
   let finish14 := fun x => step 14 x
@@ -65,36 +65,38 @@ def endpoint (cd : Call) (seed address : Nat)
   let finish2 := fun x => finish3 (step 2 x)
   let finish1 := fun x => finish2 (step 1 x)
   let finish0 := fun x => finish1 (step 0 x)
-  if k = 15 then start else
-  if k = 14 then finish14 start else
-  if k = 13 then finish13 start else
-  if k = 12 then finish12 start else
-  if k = 11 then finish11 start else
-  if k = 10 then finish10 start else
-  if k = 9 then finish9 start else
-  if k = 8 then finish8 start else
-  if k = 7 then finish7 start else
-  if k = 6 then finish6 start else
-  if k = 5 then finish5 start else
-  if k = 4 then finish4 start else
-  if k = 3 then finish3 start else
-  if k = 2 then finish2 start else
-  if k = 1 then finish1 start else
+  if steps = 0 then start else
+  if steps = 1 then finish14 start else
+  if steps = 2 then finish13 start else
+  if steps = 3 then finish12 start else
+  if steps = 4 then finish11 start else
+  if steps = 5 then finish10 start else
+  if steps = 6 then finish9 start else
+  if steps = 7 then finish8 start else
+  if steps = 8 then finish7 start else
+  if steps = 9 then finish6 start else
+  if steps = 10 then finish5 start else
+  if steps = 11 then finish4 start else
+  if steps = 12 then finish3 start else
+  if steps = 13 then finish2 start else
+  if steps = 14 then finish1 start else
   finish0 start
 
--- A pair of inlined cascades share a seed, signature cursor and digit word.
--- The frame receives prepacked addresses in stack order.
 def chainPair (cd : Call) (seed a1 : Nat)
-    (digits pos a0 : Nat) : Nat × Nat :=
-  (endpoint cd seed a0 pos digits 0, endpoint cd seed a1 (pos + n) digits 1)
+    (counts pos a0 s0 s1 : Nat) : Nat × Nat :=
+  (endpoint cd seed a0 pos counts s0, endpoint cd seed a1 (pos + n) counts s1)
 
 def wotsLeaf (cd : Call) (seed base : Nat)
     (d pos : Nat) : Nat :=
   let pkHeader := header ⟨seed,base⟩ 1
+  let counts := Adder.wnot d
+  -- The high eight bytes are zero. This shift witnesses the last stride.
+  let suffix : Bytes8 := ⟨counts >>> 92⟩
   -- Each pair starts just past the counter and the preceding k nodes.
   let pair := fun k =>
     chainPair (cd := cd) (seed := seed) (a1 := base ||| ((k+1) <<< 112))
-      (digits := d <<< (4*k)) (pos := (4 + n*k) + pos) (a0 := base ||| (k <<< 112))
+      (counts := counts) (s0 := 252 - 4*k) (s1 := 248 - 4*k)
+      (pos := (4 + n*k) + pos) (a0 := base ||| (k <<< 112))
   let p0 := pair 0
   let p2 := pair 2
   let p4 := pair 4
@@ -115,7 +117,7 @@ def wotsLeaf (cd : Call) (seed base : Nat)
   let p34 := pair 34
   let p36 := pair 36
   let p38 := pair 38
-  digest cd (node seed, pkHeader, Bytes8.zero,
+  digest cd (node seed, pkHeader, suffix,
     node p0.1, node p0.2, node p2.1, node p2.2,
     node p4.1, node p4.2, node p6.1, node p6.2,
     node p8.1, node p8.2, node p10.1, node p10.2,
