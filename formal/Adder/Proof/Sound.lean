@@ -1485,18 +1485,8 @@ theorem cslot_next {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx}
 
 theorem W_eq : W = 2 ^ 256 := rfl
 
-theorem signed_lt (negative : Bool) (m : Nat) : signed negative m < W := by
-  unfold signed
-  split <;> exact Nat.mod_lt _ (by decide)
-
 theorem sdivW_lt (x y : Nat) : sdivW x y < W := by
   unfold sdivW
-  split
-  · decide
-  · exact signed_lt _ _
-
-theorem smodW_lt (x y : Nat) : smodW x y < W := by
-  unfold smodW
   split
   · decide
   · exact signed_lt _ _
@@ -1504,17 +1494,6 @@ theorem smodW_lt (x y : Nat) : smodW x y < W := by
 theorem sltW_lt (x y : Nat) : sltW x y < W := by
   unfold sltW
   split <;> exact bit_lt_W _
-
-theorem sarW_lt (s : Nat) {x : Nat} (hx : x < W) : sarW s x < W := by
-  have hW : 0 < W := by decide
-  unfold sarW
-  split
-  · split
-    · exact Nat.lt_of_le_of_lt (Nat.sub_le _ _) (by omega)
-    · omega
-  · split
-    · exact Nat.lt_of_le_of_lt (Nat.div_le_self _ _) hx
-    · exact hW
 
 theorem allBelowB_sound {k : Nat} : ∀ (l : List Nat), allBelowB k l = true → allBelow k l
   | [], _ => trivial

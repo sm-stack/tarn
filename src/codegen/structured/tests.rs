@@ -866,20 +866,24 @@ fn leaving_preserves_both_spill_maps_for_the_continuing_arm() {
         first: HashMap::new(), code: vec![], relocs: vec![], fixups: vec![], labels: vec![usize::MAX],
         base: 0, plan: vec![], steps: 0, wit: vec![], order: vec![3], switches: HashMap::new(),
         chained: HashSet::new(), placed: vec![], apart: vec![], aside: vec![], ways: vec![],
-        loops_at: vec![], marks: vec![], lead: vec![], left: vec![], path: vec![], shared: HashMap::new(),
+        loops_at: vec![], marks: vec![], lead: vec![], left: vec![], shared: HashMap::new(),
         scout: None, scores: vec![], pool: BTreeMap::new(), local: false, under: 0,
         exit: Some(Exit { label: 0, layout: vec![4, 5, 6], names: vec![4, 5, 6], zero: None }),
-        leaves: HashMap::from([(3, (true, vec![1, 1, 2]))]), known: HashMap::new(),
-        mem: vec![(2, 0)], mem_top: 1, parked: HashMap::from([(1, 64)]),
+        leaves: HashMap::from([(3, (true, vec![1, 1, 2]))]),
+        mem_top: 1,
         park_from: 64, park_under: 0, park_slots: 1, inner_end: 96,
     };
     // Both arms return the two inputs alongside the choice. The final
     // read of 2 on the exit frees its slot only on that path.
     let mut need = vec![1, 4, 3, 1, 0, 0, 0, 0];
-    let (at, mut pending) = e.leave(3, vec![], At { stack: vec![0], cost: 0 }, &mut need).unwrap();
-    assert_eq!(e.known.get(&0), Some(&false));
-    assert_eq!(e.mem, [(2, 0)]);
-    assert_eq!(e.parked, HashMap::from([(1, 64)]));
+    let initial = LiveState {
+        stack: vec![0], mem: vec![(2, 0)], parked: HashMap::from([(1, 64)]),
+        ..Default::default()
+    };
+    let (at, mut pending) = e.leave(3, vec![], initial, &mut need).unwrap();
+    assert_eq!(at.known.get(&0), Some(&false));
+    assert_eq!(at.mem, [(2, 0)]);
+    assert_eq!(at.parked, HashMap::from([(1, 64)]));
     assert_eq!(need[..4], [0, 1, 2, 1]);
     assert!(e.apart[0].code.windows(3).any(|w| w == [0x60, 96, 0x51]));
     pending.extend(e.arm_end(5, 1));
@@ -912,6 +916,24 @@ fn a_turn_that_stops_and_requires_leaves_and_reverts_inside_the_loop() {
     assert!(has("stop ") && has("Q ran:"));
     assert!(words.graph.lines().any(|line| line.starts_with("Q ") && line.ends_with(":01")));
     assert!(words.facts.lines().any(|line| line.starts_with("S ")));
+}
+
+#[test]
+fn straight_turn_keeps_a_reverting_call() {
+    let text = "B\nWV 0\nU 1\nwadd 0 1\nQ 0:42\nN 2\n\
+                B\nWV 0\nwcall 0 0 0\nQ ran:1\nN 1\n\
+                W 4\nW 36\nWL 1 0 0 1\nO 2\nQ ran:2\n";
+    let (low, words, built) = laid(text);
+    let body = &low.loops[0].body;
+    assert!(body.requires.is_empty() && !body.ran.is_empty());
+    assert!(layout::needs_turn_layout(body));
+    let mut infallible = body.clone();
+    infallible.ran.clear();
+    assert!(!layout::needs_turn_layout(&infallible));
+    assert_eq!(words.graph.lines().filter(|l| l.starts_with("Q ran:")).count(), 2);
+    assert!(built.plan.iter().any(|line| line.starts_with("FN ")));
+    assert!(built.plan.iter().any(|line| line.starts_with("REVERT")));
+    assert_eq!(built.loops_at.len(), 1);
 }
 
 #[test]

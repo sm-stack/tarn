@@ -106,7 +106,7 @@ impl<'a> Emitter<'a> {
 
     /// Jump on failure. Two combined checks still have separate failure
     /// costs in the comparison with the layout that tested them in order.
-    fn reject(&mut self, mut at: At, asked: usize, pair: Option<usize>) -> At {
+    fn reject(&mut self, mut at: LiveState, asked: usize, pair: Option<usize>) -> LiveState {
         let label = self.failure.unwrap_or_else(|| self.label());
         self.failure = Some(label);
         let id = self.position[self.required[asked].0];
@@ -156,7 +156,7 @@ impl<'a> Emitter<'a> {
     /// Test the requirements of `region` that are due: each in its turn,
     /// once its value is there. `upto` is the place in the order of the
     /// operation just done, or none at the region's start.
-    pub(super) fn due(&mut self, region: usize, upto: Option<usize>, pending: &mut Vec<Op>, mut at: At, need: &mut Vec<u32>) -> Result<At, LayoutError> {
+    pub(super) fn due(&mut self, region: usize, upto: Option<usize>, pending: &mut Vec<Op>, mut at: LiveState, need: &mut Vec<u32>) -> Result<LiveState, LayoutError> {
         loop {
             let done = self.asked.get(&region).copied().unwrap_or(0);
             let Some(&(asked, value, Ask::Here(after))) = self.asks.get(&region).and_then(|asks| asks.get(done)) else { break };
@@ -189,7 +189,7 @@ impl<'a> Emitter<'a> {
     /// Test requirement `asked` on `value`, its node or what its node is
     /// on this side of a branch: jump over a REVERT with its data where it
     /// holds.
-    pub(super) fn require(&mut self, asked: usize, value: u32, pending: &mut Vec<Op>, at: At, need: &mut Vec<u32>, spine: bool) -> Result<At, LayoutError> {
+    pub(super) fn require(&mut self, asked: usize, value: u32, pending: &mut Vec<Op>, at: LiveState, need: &mut Vec<u32>, spine: bool) -> Result<LiveState, LayoutError> {
         let (id, data) = self.required[asked].clone();
         let data = &data[..];
         if self.compact && spine && data.is_empty() && id == value as usize && need[id] == 1 {
@@ -230,7 +230,7 @@ impl<'a> Emitter<'a> {
                         LOp::Num(x) | LOp::Const(x) => (x, None),
                         _ if at.stack.contains(&v) => { wanted.push(v); continue; }
                         _ => {
-                            let addr = self.parked.get(&v).copied().or_else(|| self.mem.iter()
+                            let addr = at.parked.get(&v).copied().or_else(|| at.mem.iter()
                                 .find(|&&(id, _)| id == v).map(|&(_, slot)| MemoryMap::slot(self.opt.kept_from, slot as usize)))
                                 .ok_or_else(|| LayoutError::StackDepth(format!("missing revert operand {v}")))?;
                             scratch = scratch.max(MemoryMap::slot(addr, 1));
@@ -265,7 +265,7 @@ impl<'a> Emitter<'a> {
                 self.code.extend(push_bytes(U256::from(32 * (i + 1))));
                 self.code.push(0x52);
             }
-            self.mem.retain(|&(v, _)| need[v as usize] != 0);
+            at.mem.retain(|&(v, _)| need[v as usize] != 0);
             self.code.extend(push_bytes(U256::from(4 + 32 * args.len())));
             self.code.extend([0x60, 28]);
         } else {
@@ -290,7 +290,7 @@ impl<'a> Emitter<'a> {
         self.trace.last_mut().expect("a list of steps").push(Step::Revert { asked, upto: at.cost + 13, tail: revert_gas(&self.code[before..]) });
         self.place(holds);
         // PUSH2, JUMPI and the JUMPDEST.
-        Ok(At { stack: at.stack, cost: at.cost + 14 })
+        Ok(LiveState { cost: at.cost + 14, ..at })
     }
 
     /// The arm's value becomes the value of `ite`: no instruction, a new name.

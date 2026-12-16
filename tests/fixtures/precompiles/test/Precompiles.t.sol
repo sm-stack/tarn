@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: UNLICENSED
+// SPDX-License-Identifier: MIT OR Apache-2.0
 pragma solidity ^0.8.33;
 
 import {IPairwords, PairwordsDeploy} from "../pairWords/.adder/out/PairwordsDeploy.sol";

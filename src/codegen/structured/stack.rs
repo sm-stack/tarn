@@ -97,7 +97,7 @@ impl<'a> Emitter<'a> {
     }
 
     /// The shortened proof starts before XOR, the usual one at JUMPI.
-    pub(super) fn jump_target(&mut self, label: usize, xor: bool, at: &mut At) {
+    pub(super) fn jump_target(&mut self, label: usize, xor: bool, at: &mut LiveState) {
         if xor {
             self.code.push(0x18);
             at.cost += 3;
@@ -237,20 +237,20 @@ impl<'a> Emitter<'a> {
     /// Save a wide suffix once, before a loop or at a turn's head.
     /// This is called only on the spine of the region tree, never in an
     /// arm. Offset reuse is legal after the last read on every path.
-    pub(super) fn park(&mut self, at: &mut At, need: &[u32]) {
+    pub(super) fn park(&mut self, at: &mut LiveState, need: &[u32]) {
         if self.park_from == 0 || at.stack.len() <= self.park_under + 14 { return; }
-        self.parked.retain(|&v,_| need[v as usize] != 0);
+        at.parked.retain(|&v,_| need[v as usize] != 0);
         while at.stack.len() > self.park_under {
             let v = *at.stack.last().unwrap();
             if v == self.p || v & IMM != 0 { break; }
-            if need[v as usize] == 0 || self.parked.contains_key(&v) {
+            if need[v as usize] == 0 || at.parked.contains_key(&v) {
                 self.code.push(0x50);
                 self.steps += 1;
                 at.cost += 2;
             } else {
                 let Some(slot) = (self.park_from..self.opt.kept_from).step_by(32)
-                    .find(|p| self.parked.values().all(|q| q != p)) else { break };
-                self.parked.insert(v,slot);
+                    .find(|p| at.parked.values().all(|q| q != p)) else { break };
+                at.parked.insert(v,slot);
                 self.park_slots = self.park_slots.max((slot - self.park_from) / 32 + 1);
                 self.inner_end = self.inner_end.max(MemoryMap::slot(slot, 1));
                 self.code.extend(push_bytes(U256::from(slot)));
@@ -264,10 +264,11 @@ impl<'a> Emitter<'a> {
 
     /// Only dominating segments may use the reserved parking window.
     /// Arm-local spills and back edges must restore the agreed layout.
-    pub(super) fn segment(&mut self, ops: &[Op], mut stack: Vec<u32>, need: &mut Vec<u32>, tidy: bool, spill_base: usize) -> Result<Vec<State>, LayoutError> {
+    pub(super) fn segment(&mut self, ops: &[Op], at: &mut LiveState, need: &mut Vec<u32>, tidy: bool, spill_base: usize) -> Result<Vec<State>, LayoutError> {
         let opt = if self.in_body { &self.body_opt } else { self.opt };
+        let mut stack = std::mem::take(&mut at.stack);
         let mut loaded;
-        let ops = if self.pool.is_empty() && (self.parked.is_empty() || self.in_body) { ops } else {
+        let ops = if self.pool.is_empty() && (at.parked.is_empty() || self.in_body) { ops } else {
             loaded = ops.to_vec();
             for op in &mut loaded {
                 for (j, c) in op.imms.iter().enumerate() {
@@ -278,7 +279,7 @@ impl<'a> Emitter<'a> {
                 }
                 if self.in_body { continue; }
                 for v in &mut op.req {
-                    if let Some(&addr) = self.parked.get(v) {
+                    if let Some(&addr) = at.parked.get(v) {
                         need[*v as usize] -= 1;
                         *v = IMM | op.imms.len() as u32;
                         op.places.resize(op.imms.len(), None);
@@ -307,7 +308,7 @@ impl<'a> Emitter<'a> {
             stack.drain(..n).collect::<Vec<_>>()
         } else { Vec::new() };
         let top = if spill_base < self.opt.kept_from { 0 } else { self.mem_top };
-        let start = State { stack, cost: 0, code: None, mem: std::mem::take(&mut self.mem), top };
+        let start = State { stack, cost: 0, code: None, mem: std::mem::take(&mut at.mem), top };
         let mut beam = if tidy && self.local && self.opt.places > 0 && !self.in_body {
             let mut remaining = need.clone();
             let entry = ops.last().filter(|o| o.tail.is_empty() && o.result.is_none()
@@ -440,12 +441,12 @@ impl<'a> Emitter<'a> {
     }
 
     /// Schedule `ops` from `at` and append the cheapest result.
-    pub(super) fn run(&mut self, ops: &[Op], at: At, need: &mut Vec<u32>) -> Result<At, LayoutError> {
+    pub(super) fn run(&mut self, ops: &[Op], at: LiveState, need: &mut Vec<u32>) -> Result<LiveState, LayoutError> {
         self.run_with(ops, at, need, false, false)
     }
 
     /// The same; with `tidy` no dead copy of an operand is left behind.
-    pub(super) fn run_with(&mut self, ops: &[Op], at: At, need: &mut Vec<u32>, tidy: bool, spine: bool) -> Result<At, LayoutError> {
+    pub(super) fn run_with(&mut self, ops: &[Op], mut at: LiveState, need: &mut Vec<u32>, tidy: bool, spine: bool) -> Result<LiveState, LayoutError> {
         if ops.is_empty() {
             return Ok(at);
         }
@@ -454,36 +455,38 @@ impl<'a> Emitter<'a> {
         // region generator identifies this window relative to the pool.
         let mut base = self.opt.kept_from;
         if spine && self.opt.keep_spills && !self.in_body && self.park_from != 0
-            && !self.pool.is_empty() && self.mem.is_empty() {
-            self.parked.retain(|&v,_| need[v as usize] != 0);
-            base = self.parked.values().fold(self.park_from, |p, &q| p.max(MemoryMap::slot(q, 1)));
+            && !self.pool.is_empty() && at.mem.is_empty() {
+            at.parked.retain(|&v,_| need[v as usize] != 0);
+            base = at.parked.values().fold(self.park_from, |p, &q| p.max(MemoryMap::slot(q, 1)));
         }
-        let beam = self.segment(ops, at.stack, need, tidy, base)?;
+        let beam = self.segment(ops, &mut at, need, tidy, base)?;
         let best = beam.iter().min_by_key(|s| s.cost).ok_or_else(|| LayoutError::StackDepth("empty segment schedule".into()))?;
         if base < self.opt.kept_from {
             for &(v, slot) in &best.mem {
                 let addr = MemoryMap::slot(base, slot as usize);
-                self.parked.insert(v, addr);
+                at.parked.insert(v, addr);
                 self.park_slots = self.park_slots.max((addr - self.park_from) / 32 + 1);
             }
             if best.top > 0 {
                 self.inner_end = self.inner_end.max(MemoryMap::slot(base, best.top as usize));
             }
         } else {
-            (self.mem, self.mem_top) = (best.mem.clone(), best.top);
+            (at.mem, self.mem_top) = (best.mem.clone(), best.top);
         }
         let saved = self.append(best);
-        Ok(At { stack: best.stack.clone(), cost: at.cost + best.cost - saved })
+        let next = LiveState { stack: best.stack.clone(), cost: at.cost + best.cost - saved, ..at };
+        next.debug_assert_invariants();
+        Ok(next)
     }
 
     /// Schedule `ops` from `at`, then swaps and pops to a layout `done` accepts:
     /// of the schedules the search ends with, the cheapest once it is there,
     /// which need not be the cheapest before.
-    pub(super) fn run_to(&mut self, ops: &[Op], at: At, need: &mut Vec<u32>, done: impl Fn(&[u32]) -> bool, toward: Option<&[u32]>) -> Result<At, LayoutError> {
+    pub(super) fn run_to(&mut self, ops: &[Op], mut at: LiveState, need: &mut Vec<u32>, done: impl Fn(&[u32]) -> bool, toward: Option<&[u32]>) -> Result<LiveState, LayoutError> {
         if ops.is_empty() {
             return self.settle(at, need, done, toward);
         }
-        let beam = self.segment(ops, at.stack, need, false, self.opt.kept_from)?;
+        let beam = self.segment(ops, &mut at, need, false, self.opt.kept_from)?;
         // The cheapest before goes first and stays unless another is cheaper there.
         let first = beam.iter().min_by_key(|s| s.cost).ok_or_else(|| LayoutError::StackDepth("empty segment schedule".into()))?;
         let mut best: Option<(u32, &State, Vec<u32>, Vec<u8>)> = None;
@@ -519,9 +522,11 @@ impl<'a> Emitter<'a> {
             }
         }
         let (cost, state, stack, moves) = best.ok_or_else(|| LayoutError::StackDepth("no swaps and pops reach the required stack after a segment".into()))?;
-        (self.mem, self.mem_top) = (state.mem.clone(), self.mem_top.max(state.top));
+        (at.mem, self.mem_top) = (state.mem.clone(), self.mem_top.max(state.top));
         let cost = cost - self.append_to(state, &moves);
-        Ok(At { stack, cost: at.cost + cost })
+        let next = LiveState { stack, cost: at.cost + cost, ..at };
+        next.debug_assert_invariants();
+        Ok(next)
     }
 
     // Freeze the common prefix and construct a reachable suffix using
@@ -589,9 +594,9 @@ impl<'a> Emitter<'a> {
     }
 
     /// Swaps and pops from `at` to a layout `done` accepts.
-    pub(super) fn settle(&mut self, at: At, need: &[u32], done: impl Fn(&[u32]) -> bool, toward: Option<&[u32]>) -> Result<At, LayoutError> {
+    pub(super) fn settle(&mut self, at: LiveState, need: &[u32], done: impl Fn(&[u32]) -> bool, toward: Option<&[u32]>) -> Result<LiveState, LayoutError> {
         let (stack, cost, bytes) = self.dropping_first(&at.stack, need, &done, toward).or_else(|| {
-            if self.opt.places == 0 || !self.mem.is_empty() { return None; }
+            if self.opt.places == 0 || !at.mem.is_empty() { return None; }
             let target = toward.map(Vec::from).unwrap_or_else(|| at.stack.iter().enumerate()
                 .filter_map(|(i,&v)| (v & IMM == 0 && need[v as usize] > 0 && !at.stack[..i].contains(&v)).then_some(v)).collect());
             if !done(&target) { return None; }
@@ -601,7 +606,9 @@ impl<'a> Emitter<'a> {
         }).ok_or_else(|| LayoutError::StackDepth(format!("no swaps and pops reach the required layout from {} slots (local {}, body {}, target {:?})", at.stack.len(), self.local, self.in_body, toward.map(|v| v.len()))))?;
         self.steps += instructions(&bytes);
         self.code.extend(bytes);
-        Ok(At { stack, cost: at.cost + cost })
+        let next = LiveState { stack, cost: at.cost + cost, ..at };
+        next.debug_assert_invariants();
+        Ok(next)
     }
 
     /// `settle`; but where arrays are kept, the length of one no test

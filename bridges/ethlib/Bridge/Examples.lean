@@ -147,4 +147,93 @@ theorem fallthrough (cd : Call) (e : Frame) (hp : e.code.size ≤ e.pc) :
   simp only [EthLib.Execution.Evm.step, stepWith, dite_eq_right (Nat.not_lt.mpr hp)]
   exact ⟨rfl,rfl⟩
 
+-- Compile the zero-output graph (a single line "O") with
+-- adder lean empty.graph out empty. The checked runtime is 5f5ff3.
+def emptyCode : ByteArray := ⟨#[0x5f, 0x5f, 0xf3]⟩
+def emptyEntry (_ : Call) : May (List Nat) := .ok []
+
+theorem emptyBytecode (cd : Call) :
+    Runs cd (bytes emptyCode) (Outcome.of (emptyEntry cd)) := ⟨3, rfl⟩
+
+def inputOf (m : Msg) : Call :=
+  ⟨mem m.data, m.data.size, m.value.toNat,
+    {hash := fun ns => (keccak ⟨(ns.map UInt8.ofNat).toArray⟩).toNat}⟩
+
+private theorem input_ok (m : Msg) (s : TransactionState) (u : Substate) (g : Nat) :
+    Inputs (inputOf m) (start m s u g) := by
+  refine ⟨rfl, rfl, rfl, ?_⟩
+  intro b
+  have roundtrip : (bytes b).map UInt8.ofNat = b.data.toList := by
+    simp [bytes, List.map_map, Function.comp_def]
+  simp only [inputOf, roundtrip]
+  exact Nat.mod_eq_of_lt (keccak b).isLt
+
+-- Only ordinary steps with no account reads or children are reachable.
+private inductive LocalRun : Frame → Prop where
+  | halt {e} (h : e.running = false) : LocalRun e
+  | next {e f} (step : EthLib.Execution.Evm.step .fusaka e = .ok (.next f))
+      (localOp : ∀ n, decode (Adder.drop e.pc (bytes e.code)) ≠ some (.extcodecopy,n))
+      (noCall : ¬ AtCall e) (tail : LocalRun f) : LocalRun e
+
+private theorem LocalRun.reachable {root result e z : Frame} (run : LocalRun root)
+    (vis : Visit root result e z) : LocalRun e := by
+  induction vis with
+  | start => exact run
+  | next _ live step _ ih =>
+    cases ih with
+    | halt h => simp [h] at live
+    | next hs _ _ tail => rw [hs] at step; cases step; exact tail
+  | resume _ live step _ _ _ ih | enter _ live step _ _ _ _ _ ih =>
+    cases ih with
+    | halt h => simp [h] at live
+    | next hs => rw [hs] at step; cases step
+
+set_option maxHeartbeats 400000 in
+theorem verified_empty (msg : Msg) (s : TransactionState) (u : Substate) :
+    let m := {msg with code := emptyCode}
+    ∃ z, Executes m s u 4 z ∧ z.error = none ∧
+      Inputs (inputOf m) (start m s u 4) ∧ Matching (inputOf m).chain (start m s u 4) z false ∧
+      Discipline (start m s u 4) z ∧
+      ∃ ws, emptyEntry (inputOf m) = .ok ws ∧ Runs (inputOf m) (bytes emptyCode) (.returns ws) ∧
+        bytes z.output = wordsBytes ws := by
+  intro m
+  let a := start m s u 4
+  let b := {a with pc := 1, stack := ⟨[0], by decide⟩, gas := 2}
+  let c := {a with pc := 2, stack := ⟨[0,0], by decide⟩, gas := 0}
+  let z := {a with pc := 2, gas := 0, running := false}
+  have push : EthLib.Execution.Evm.Op.ofByte .fusaka 0x5f = some (.push 0) := by decide +kernel
+  have ret : EthLib.Execution.Evm.Op.ofByte .fusaka 0xf3 = some .«return» := by decide +kernel
+  have ab := step_at (e := a) (f := b) (run := pushN 0) (show 0 < 3 by decide) push rfl (by
+    simp only [pushN, chargeGas, GasMeter.charge, pushWord, Stack.push, bindDif,
+      bindIf, bindOk, bindErr, Pure.pure, Except.pure, advance, b, a, start, startFrame, Stack.empty]
+    rfl)
+  have bc := step_at (e := b) (f := c) (run := pushN 0) (show 1 < 3 by decide) push rfl (by
+    simp only [pushN, chargeGas, GasMeter.charge, pushWord, Stack.push, bindDif,
+      bindIf, bindOk, bindErr, Pure.pure, Except.pure, advance, c, b, a, start, startFrame, Stack.empty]
+    rfl)
+  have cz := step_at (e := c) (f := z) (run := returnStep) (show 2 < 3 by decide) ret rfl (by
+    simp only [returnStep, haltWithOutput, popWord, Stack.pop, chargeGasAndMemory, chargeGas, GasMeter.charge,
+      bindIf, bindOk, bindErr, Pure.pure, Except.pure, c, a, z, start, startFrame, Stack.empty]
+    rfl)
+  have execOk : Executes m s u 4 z :=
+    (advance_run (b := 4) (Nat.le_refl _) rfl ab).trans <|
+    (advance_run (b := 4) (show 2 ≤ 4 by decide) rfl bc).trans <|
+    (advance_run (b := 4) (Nat.zero_le _) rfl cz).trans (end_run (Nat.zero_le _) rfl)
+  have trace : LocalRun a := by
+    refine .next ab ?_ ?_ (.next bc ?_ ?_ (.next cz ?_ ?_ (.halt rfl)))
+    all_goals simp [AtCall, c, b, a, start, startFrame, emptyCode, m, bytes, Adder.drop, decode, opInstr, splitN]
+  have matchesEnv : Matching (inputOf m).chain a z false := by
+    intro e t vis live _
+    cases trace.reachable vis with
+    | halt h => simp [h] at live
+    | next _ op nc => exact ⟨fun _ _ n h => (op n h).elim, fun h => (nc h).elim⟩
+  have discipline : Discipline a z := by
+    intro e t f vis live call
+    cases trace.reachable vis with
+    | halt h => simp [h] at live
+    | next _ _ nc => exact (nc call).elim
+  have env := input_ok m s u 4
+  exact ⟨z, execOk, rfl, env, matchesEnv, discipline,
+    verified_bytecode emptyEntry emptyBytecode 4 rfl env execOk matchesEnv discipline rfl⟩
+
 end Osaka.Examples

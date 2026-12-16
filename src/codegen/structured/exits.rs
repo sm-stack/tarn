@@ -10,10 +10,10 @@ impl<'a> Emitter<'a> {
     /// stands inside, and the ways out it has passed, say they did: an
     /// entry read or written with no test of its index is not reached
     /// on a way where nothing shows the index to be an entry's.
-    pub(super) fn held_here(&self, id: usize) -> Result<(), LayoutError> {
+    pub(super) fn held_here(&self, id: usize, at: &LiveState) -> Result<(), LayoutError> {
         let Some(tests) = self.low.held.get(&(id as u32)) else { return Ok(()) };
         let mut known: HashMap<u32, bool> = HashMap::new();
-        let mut todo: Vec<(u32, bool)> = self.known.iter().map(|(&c, &nz)| (c, nz)).chain(self.path.iter().copied()).collect();
+        let mut todo: Vec<(u32, bool)> = at.known.iter().map(|(&c, &nz)| (c, nz)).chain(at.path.iter().copied()).collect();
         // What a test says of its parts.
         while let Some((c, nz)) = todo.pop() {
             if known.insert(c, nz).is_some() {
@@ -117,7 +117,7 @@ impl<'a> Emitter<'a> {
     /// leave the state unchanged and cannot fail a requirement, even
     /// on a call that still has turns left. The body is reached with
     /// the opposite test known, just as it was after the first LEAVE.
-    pub(super) fn take_guard(&mut self, lt: u32, need: &mut [u32]) -> Result<(), LayoutError> {
+    pub(super) fn take_guard(&mut self, lt: u32, need: &mut [u32], at: &mut LiveState) -> Result<(), LayoutError> {
         let first = |&id: &usize| self.region[id] == 0 && self.arms.contains_key(&id) && !self.led.contains(&id);
         let id = self.order.iter().copied().find(first).ok_or("no first stop")?;
         let LOp::Ite(c, ..) = self.low.ops[id] else { return Err("no stop branch".into()) };
@@ -130,7 +130,7 @@ impl<'a> Emitter<'a> {
         {
             return Err("first stop is not an identity exit".into());
         }
-        self.known.insert(c, false);
+        at.known.insert(c, false);
         for test in [lt, c] {
             for op in std::mem::take(&mut self.ops[test as usize]) {
                 op.values().for_each(|v| need[v as usize] -= 1);
@@ -146,7 +146,7 @@ impl<'a> Emitter<'a> {
     /// at the loop's exit with what the turn leaves there, and the other
     /// goes on as the code after the branch, its choices named. Where the
     /// side taken leaves, it is laid out apart.
-    pub(super) fn leave(&mut self, id: usize, mut pending: Vec<Op>, at: At, need: &mut Vec<u32>) -> Result<(At, Vec<Op>), LayoutError> {
+    pub(super) fn leave(&mut self, id: usize, mut pending: Vec<Op>, at: LiveState, need: &mut Vec<u32>) -> Result<(LiveState, Vec<Op>), LayoutError> {
         let (out, values) = self.leaves[&id].clone();
         let exit = self.exit.clone().expect("a turn that leaves has an exit");
         let LOp::Ite(c, ..) = self.low.ops[id] else { return Err(format!("operation {id} is no branch").into()) };
@@ -198,13 +198,12 @@ impl<'a> Emitter<'a> {
         }
         // Both sides start with the spills live at the branch. Only the
         // high-water marks include scratch space used on the way out.
-        let mem = self.mem.clone();
-        let parked = self.parked.clone();
-        self.known.insert(c, out);
-        let start = At { stack: at.stack.clone(), cost: at.cost + 13 + jump_out as u32 };
+        at.debug_assert_invariants();
+        let mut start = LiveState { cost: at.cost + 13 + jump_out as u32, ..at.clone() };
+        start.known.insert(c, out);
         let (there, mut last) = self.steps_of(gone, start, &mut need_gone, None, Vec::new())?;
         let computed = |v: &u32| self.number(*v) || there.stack.contains(v)
-            || self.parked.contains_key(v) || self.mem.iter().any(|&(id, _)| id == *v)
+            || there.parked.contains_key(v) || there.mem.iter().any(|&(id, _)| id == *v)
             || last.iter().any(|op| op.result == Some(*v));
         if values.iter().zip(&exit.names).any(|(v, to)| exit.layout.contains(to) && !computed(v)) {
             return Err("a way out of a turn leaves a value that is not computed by then".into());
@@ -223,10 +222,10 @@ impl<'a> Emitter<'a> {
             self.place(to_taken);
         }
 
-        self.mem = mem;
-        self.parked = parked;
-        self.known.insert(c, !out);
-        let start = At { stack: at.stack, cost: at.cost + 14 - jump_out as u32 };
+        there.debug_assert_invariants();
+        let mut start = LiveState { cost: at.cost + 14 - jump_out as u32, ..at };
+        start.known.insert(c, !out);
+        start.debug_assert_invariants();
         let (at, mut pending) = self.steps_of(stays, start, &mut need_stays, None, Vec::new())?;
         pending.extend(chosen.iter().flat_map(|&(choice, x, y)| self.arm_end(choice, if out { y } else { x })));
         *need = need_stays;

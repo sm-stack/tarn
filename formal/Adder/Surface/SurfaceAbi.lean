@@ -178,4 +178,9 @@ open Lean
 initialize plainFnLabels : LabelExtension ←
   registerLabelAttr `plain_fn "a function the reader keeps as a function of the kernel"
 
+-- Project manifests can name helpers in imported modules. A TagAttribute
+-- only accepts declarations from the module currently being elaborated.
+def plainFn.hasTag (env : Environment) (name : Name) : Bool :=
+  (plainFnLabels.getState env).contains name
+
 end Adder.Read

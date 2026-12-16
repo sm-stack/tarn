@@ -22,7 +22,7 @@ example : (Checked.mod 17 3 : May Nat) = .ok 2 := rfl
 
 def failWith (code : Nat) : May (List Nat) := do
   if code = 0 then revertString! "invalid"
-  panic! code
+  evmPanic! code
 plain_kernel failWith
 example : failWith 17 = .error overflow := rfl
 example : failWith 0 = .error (stringPayload "invalid") := rfl
@@ -36,7 +36,7 @@ plain_kernel checkedMath
 
 def checks (x y : Nat) : View (List Nat) := do
   let z ← Checked.mod x y
-  if z = 2 then panic! 0x11
+  if z = 2 then evmPanic! 0x11
   if z = 1 then revertString! "é"
   return [z]
 plain_kernel checks
@@ -85,6 +85,10 @@ plain_kernel direct
 example : workspace.kernel = direct.kernel := rfl
 
 table! squares : Array Nat := (Array.range 5).map (fun i => i*i)
+example : squares = (Array.range 5).map (fun i => i*i) := squares_eq
+/-- info: 'Adder.StdlibTest.squares_eq' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms squares_eq
 example : squares = #[0,1,4,9,16] := rfl
 def lookup (i : Nat) : May (List Nat) := pure [squares[i]!]
 def literal (i : Nat) : May (List Nat) := pure [(#[0,1,4,9,16] : Array Nat)[i]!]
@@ -122,6 +126,34 @@ packedLayout! Bad [group rows : n max 2 * 16, n : u8] exact
 packedLayout! Bad [n : u256, group rows : n max
   0x8000000000000000000000000000000000000000000000000000000000000000 * 2] exact
 
+-- Keep the manual Falcon-512 and leanSPHINCS-144 header decoders as
+-- specifications, including guard order and the trailing-byte policy.
+packedLayout! FalconHeader [len : u32, key : bytes 1024, nonpayable, salt : bytes 40,
+  slice message : len max < 65536, rest payload] <
+example (k : FalconHeader → View α) : FalconHeader.parse k = (do
+    let len := wshr 224 (← View.loadWord 0)
+    require! (← View.callValue) == 0
+    require! len < 65536
+    require! wadd 1068 len < (← View.calldataLength)
+    k ⟨len, 4, 1028, 1068, wadd 1068 len⟩) := rfl
+
+packedLayout! VerifyHead [nonpayable, tag : u32 == 0xf2fd7e98, args : bytes 160] <=
+example (k : VerifyHead → View α) : VerifyHead.parse k = (do
+    require! (← View.callValue) == 0
+    let tag := wshr 224 (← View.loadWord 0)
+    require! tag == 0xf2fd7e98
+    require! 164 <= (← View.calldataLength)
+    k ⟨tag, 4⟩) := rfl
+
+packedLayout! Signature from 4 + offset max < 0x10000000000000000
+  [len : u256, slice data : len max < 0x10000000000000000] <=
+example (offset : Nat) (k : Signature → View α) : Signature.parse offset k = (do
+    require! offset < 0x10000000000000000
+    let len ← View.loadWord (wadd offset 4)
+    require! len < 0x10000000000000000
+    require! wadd (wadd offset len) 36 <= (← View.calldataLength)
+    k ⟨len, wadd offset 36⟩) := rfl
+
 end Adder.StdlibTest
 
 -- Exercise direct returns as well as operations bound inside a do block.
@@ -132,3 +164,14 @@ open Adder.Surface
 run_cmd do discard <| Prelude.exportContract `Adder.CheckedTest.router
 plain_kernel router.entry
 end Adder.CheckedTest
+
+namespace LibraryFrameTest
+open Adder Adder.Surface
+attribute [plain_fn] Adder.Surface.ByteSwap.reverse32
+def swapped : View (List Nat) := do
+  return [ByteSwap.reverse32 (← View.loadWord 0)]
+set_option adder.closedFrames true in
+set_option adder.scalarFrames true in
+plain_kernel swapped
+example : swapped.fns.length = 1 := by decide +kernel
+end LibraryFrameTest

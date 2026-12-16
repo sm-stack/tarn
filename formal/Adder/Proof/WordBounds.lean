@@ -2,6 +2,27 @@ import Adder.Lang
 
 namespace Adder.Kernel
 
+theorem signed_lt (negative : Bool) (m : Nat) : signed negative m < W := by
+  unfold signed
+  split <;> exact Nat.mod_lt _ (by decide)
+
+theorem smodW_lt (x y : Nat) : smodW x y < W := by
+  unfold smodW
+  split
+  · decide
+  · exact signed_lt _ _
+
+theorem sarW_lt (s : Nat) {x : Nat} (hx : x < W) : sarW s x < W := by
+  have hW : 0 < W := by decide
+  unfold sarW
+  split
+  · split
+    · exact Nat.lt_of_le_of_lt (Nat.sub_le _ _) (by omega)
+    · omega
+  · split
+    · exact Nat.lt_of_le_of_lt (Nat.div_le_self _ _) hx
+    · exact hW
+
 theorem beNat_lt : ∀ (l : List Nat) (acc k : Nat), (∀ b ∈ l, b < 256) → acc < 256 ^ k →
     beNat l acc < 256 ^ (k + l.length)
   | [], acc, k, _, h => by simpa [beNat] using h

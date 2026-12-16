@@ -77,9 +77,9 @@ the Rust check (`lift.rs`) runs first.
 - `examples/` includes calldata, exp64, math, merkle, clz, rom and
   highlevel. Find the SWAR example in `examples/highlevel/baby` and
   measurements in `examples/swar`.
-- `benchmarks/` has eight verifiers including lean-sphincs-144
+- `benchmarks/` has nine verifiers including lean-sphincs-144
   (directory `lean-sphincs-144`), lean-sphincs-160, airbender, broadcaster,
-  falcon512, mldsa, ziren and zklighter.
+  curve-stableswap, falcon512, mldsa, ziren and zklighter.
 - `tests/` contains straight, control, hash, do, array and meaning rule
   suites plus project fixtures.
 - `bridges/ethlib/` is a separate Osaka refinement package without Mathlib.

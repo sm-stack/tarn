@@ -26,7 +26,7 @@ impl<'a> Emitter<'a> {
 
     // Estimate the one-time shuffle from the actual enclosing stack.
     // Preserve values read after entry, including duplicate arguments.
-    pub(super) fn entry_cost(&self, l: usize, shape: &Shape, at: &At, need: &[u32]) -> Option<u32> {
+    pub(super) fn entry_cost(&self, l: usize, shape: &Shape, at: &LiveState, need: &[u32]) -> Option<u32> {
         let mut op = self.enter(l, shape);
         let mut left = need.to_vec();
         let mut stack = at.stack.clone();
@@ -38,7 +38,7 @@ impl<'a> Emitter<'a> {
         for v in &mut op.req {
             if *v & IMM != 0 { continue; }
             left[*v as usize] = left[*v as usize].checked_sub(1)?;
-            if let Some(&slot) = self.parked.get(v) {
+            if let Some(&slot) = at.parked.get(v) {
                 *v = IMM | op.imms.len() as u32;
                 op.imms.push(U256::ZERO);
                 op.places.push(Some(slot));
@@ -67,7 +67,7 @@ impl<'a> Emitter<'a> {
     }
 
     /// Lay out loop `l`: its head, its body, and the way out.
-    pub(super) fn lay_loop(&mut self, l: usize, spine: bool, at: At, need: &mut Vec<u32>) -> Result<At, LayoutError> {
+    pub(super) fn lay_loop(&mut self, l: usize, spine: bool, at: LiveState, need: &mut Vec<u32>) -> Result<LiveState, LayoutError> {
         let (count, size) = (self.low.loops[l].count.expect("a loop has a count"), self.low.loops[l].init.len());
         let ids = self.loops[l].clone();
 
@@ -94,7 +94,7 @@ impl<'a> Emitter<'a> {
             // What the memory costs is counted once, for the whole code.
             copied += 12 + 3 * words as u32;
         }
-        let at = At { stack: at.stack, cost: at.cost + copied };
+        let mut at = LiveState { cost: at.cost + copied, ..at };
         // What the loop starts from is under its state for good: moved, not copied.
         // Match a nested guarded frame to the enclosing stack. Move
         // last uses in place, then push duplicates and literals above.
@@ -109,19 +109,19 @@ impl<'a> Emitter<'a> {
         // slot, borrow that slot for the whole turn. The parent cannot
         // recycle it until control returns, including on zero trips.
         let lp = &self.low.loops[l];
-        if self.nested[l].is_some() && self.inner[l].guard.is_none() && !self.parked.is_empty() && self.scout.is_none() {
+        if self.nested[l].is_some() && self.inner[l].guard.is_none() && !at.parked.is_empty() && self.scout.is_none() {
             // A memory slot carries one assertion at a loop head. If
             // two columns enter with the same word (e.g. a count and
             // a length), keep a distinct stack witness for the other.
             let mut borrowed = std::collections::BTreeSet::new();
             self.shapes[l].order.retain(|&j| {
-                if j != size && self.parked.contains_key(&lp.init[j])
+                if j != size && at.parked.contains_key(&lp.init[j])
                     && lp.body.ops[lp.body.outputs[j] as usize] == LOp::Var(j as u32)
                     && (need[ids.after[j] as usize] == 0 || spine)
-                    && borrowed.insert(self.parked[&lp.init[j]])
+                    && borrowed.insert(at.parked[&lp.init[j]])
                 {
                     if need[ids.after[j] as usize] > 0 {
-                        self.parked.insert(ids.after[j], self.parked[&lp.init[j]]);
+                        at.parked.insert(ids.after[j], at.parked[&lp.init[j]]);
                     }
                     need[lp.init[j] as usize] -= 1;
                     return false;
@@ -145,7 +145,7 @@ impl<'a> Emitter<'a> {
                 _ => self.opt.turns,
             };
             let price = |shape: &Shape| -> Option<u128> {
-                let body = self.turn_of(l, shape, &[], need).ok()?;
+                let body = self.turn_of(&at, l, shape, &[], need).ok()?;
                 if !self.opt.entry_cost { return Some(body.into()); }
                 let entry = self.entry_cost(l, shape, &at, need)?;
                 Some(u128::from(entry) + u128::from(turns) * u128::from(body))
@@ -215,7 +215,7 @@ impl<'a> Emitter<'a> {
             let under = at.stack.len();
             let with: Vec<u32> = at.stack.iter().chain(&top).copied().collect();
             let ready = |stack: &[u32]| stack.len() == under + top.len() && stack[under..] == top[..] && ordered(&stack[..under]);
-            let at = match self.settle(At { stack: with.clone(), cost: at.cost }, &alive, ready, None) {
+            let at = match self.settle(LiveState { stack: with.clone(), ..at.clone() }, &alive, ready, None) {
                 Ok(at) => at,
                 Err(e) => {
                     // A wide frame can exceed the search budget even when
@@ -231,10 +231,10 @@ impl<'a> Emitter<'a> {
                     };
                     self.steps += instructions(&bytes);
                     self.code.extend(bytes);
-                    At { stack, cost: at.cost + cost }
+                    LiveState { stack, cost: at.cost + cost, ..at }
                 }
             };
-            At { stack: at.stack[..under].to_vec(), cost: at.cost }
+            LiveState { stack: at.stack[..under].to_vec(), ..at }
         };
         if let (LOp::Word(offset), true) = (self.low.ops[count as usize], on_top) {
             self.code.extend(push_bytes(U256::from(offset)));
@@ -263,7 +263,7 @@ impl<'a> Emitter<'a> {
                 // far, as the build with it would lay the turn.
                 super::WORK.with(|counted| counted.set(work));
                 let known = priced.get(&shape.order[..]).copied().filter(|_| self.nested[l].is_some());
-                let turn = known.unwrap_or_else(|| self.turn_of(l, shape, &rest, need).ok());
+                let turn = known.unwrap_or_else(|| self.turn_of(&at, l, shape, &rest, need).ok());
                 priced.insert(&shape.order, turn);
                 scores.push(turn);
             }
@@ -287,7 +287,7 @@ impl<'a> Emitter<'a> {
         // numbering, and taken in below. With the choices of one test as
         // one branch, where that is laid out and its costlier way is
         // cheaper.
-        let piece = self.turn_piece(l, &shape.order, &rest, &head)?;
+        let piece = self.turn_piece(&at, l, &shape.order, &rest, &head)?;
         // A turn that leaves by itself, at the body's own stop.
         let leaves = piece.as_ref().is_some_and(|piece| piece.exit.is_some());
         let (ops, named) = ids.turn_ops(&shape);
@@ -316,7 +316,7 @@ impl<'a> Emitter<'a> {
             }
             self.plan.push(PlanLine::Body(format!("{steps} : {wit}")));
             self.steps = 0;
-            At { stack: Vec::new(), cost }
+            LiveState { cost, ..LiveState::default() }
         } else {
             // Equal words below a loop are distinct saved slots in the
             // certificate. A restack must never replace one by a DUP of
@@ -352,7 +352,7 @@ impl<'a> Emitter<'a> {
             let before_names = (self.body_opt.places > 0 || self.opt.bounded_joins).then(|| back.iter().map(|v|
                 named.iter().find_map(|(x, y)| (y == v).then_some(*x)).unwrap_or(*v)).collect::<Vec<_>>());
             let toward = before_names.as_deref();
-            let turned = self.run_to(&ops, At { stack: slots(&ids.state, ids.ctr), cost: 0 }, &mut reads, |stack| stack.iter().map(|v| named.get(v).unwrap_or(v)).eq(back.iter()), toward);
+            let turned = self.run_to(&ops, LiveState { stack: slots(&ids.state, ids.ctr), cost: 0, ..at.clone() }, &mut reads, |stack| stack.iter().map(|v| named.get(v).unwrap_or(v)).eq(back.iter()), toward);
             self.in_body = false;
             self.body_opt = previous;
             self.focused = focused;
@@ -376,7 +376,7 @@ impl<'a> Emitter<'a> {
         }
         // The jump to the test, the test twice and a turn: the modelled gas counts one turn.
         let loaded = if on_top && matches!(self.low.ops[count as usize], LOp::Word(_)) { 6 } else { 0 };
-        Ok(At { stack: layout(&ids.after, ids.spent), cost: at.cost + loaded + 11 + 2 * head.gas() + 1 + turned.cost + landed })
+        Ok(LiveState { stack: layout(&ids.after, ids.spent), cost: at.cost + loaded + 11 + 2 * head.gas() + 1 + turned.cost + landed, ..at })
     }
 
     fn turn_options(&self, l: usize) -> Options {
@@ -397,7 +397,7 @@ impl<'a> Emitter<'a> {
 
     /// A turn of loop `l` that branches, as a code of its own over `rest`
     /// with its state in `order`; none for a turn in a straight line.
-    fn turn_piece(&self, l: usize, order: &[usize], rest: &[u32], head: &Head) -> Result<Option<Piece>, LayoutError> {
+    fn turn_piece(&self, at: &LiveState, l: usize, order: &[usize], rest: &[u32], head: &Head) -> Result<Option<Piece>, LayoutError> {
         let Some((body, table_base)) = &self.nested[l] else {
             if head.guard.is_some() {
                 return Err("a stop needs a branching turn".into());
@@ -410,7 +410,7 @@ impl<'a> Emitter<'a> {
         let lp = &self.low.loops[l];
         let inherited = lp.init.iter().enumerate().filter_map(|(j, v)| {
             if order.contains(&j) || lp.omitted.contains(&j) { return None; }
-            Some((body.outputs[j], *self.parked.get(v)?))
+            Some((body.outputs[j], *at.parked.get(v)?))
         }).collect();
         let frame = TurnFrame { focused: self.opt.hot_bodies.contains(&(lp.number as usize)), inherited, pool: if self.opt.literal_turns && body.loops.is_empty() { BTreeMap::new() } else { self.pool.clone() }, head_gas: head.gas(), guard: head.guard, rest: rest.len(), p, order: order.to_vec(), steps: 1, table_base: table_base.clone() };
         // A nested loop uses the same state convention as one in the
@@ -443,9 +443,9 @@ impl<'a> Emitter<'a> {
     /// included, as `lay_loop` would lay it there, with nothing laid out:
     /// what a layout is worth is known before the kernel is built with
     /// it. `need` is as it stands where the loop starts.
-    pub(super) fn turn_of(&self, l: usize, shape: &Shape, rest: &[u32], need: &[u32]) -> Result<u32, LayoutError> {
+    pub(super) fn turn_of(&self, at: &LiveState, l: usize, shape: &Shape, rest: &[u32], need: &[u32]) -> Result<u32, LayoutError> {
         let head = Head::of(&self.low.loops[l].body, &self.inner[l], &shape.order, self.opt.reduce)?;
-        if let Some(piece) = self.turn_piece(l, &shape.order, rest, &head)? {
+        if let Some(piece) = self.turn_piece(at, l, &shape.order, rest, &head)? {
             return Ok(piece.cost + head.gas() + 1);
         }
         let (ids, size) = (&self.loops[l], self.low.loops[l].init.len());
@@ -462,7 +462,7 @@ impl<'a> Emitter<'a> {
         }
         let back = layout(&ids.out, ids.ctr2);
         let done = |stack: &[u32]| stack.iter().map(|v| named.get(v).unwrap_or(v)).eq(back.iter());
-        let start = State { stack: layout(&ids.state, ids.ctr), cost: 0, code: None, mem: self.mem.clone(), top: self.mem_top };
+        let start = State { stack: layout(&ids.state, ids.ctr), cost: 0, code: None, mem: at.mem.clone(), top: self.mem_top };
         let beam = match ops.is_empty() {
             true => vec![start],
             false => schedule_segment(&ops, vec![start], &mut reads, self.p, &self.turn_options(l), false)?,

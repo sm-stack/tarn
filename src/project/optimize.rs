@@ -2,6 +2,108 @@ use super::*;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Condvar, Mutex};
 
+#[derive(Debug, Eq, PartialEq)]
+enum TrialFailure {
+    Expected,
+    Internal,
+}
+
+// A subprocess can report several diagnostics. Never let a budget message
+// hide a type error or a checker rejection elsewhere in the log.
+fn classify_trial(message: &str) -> TrialFailure {
+    let message = message.to_ascii_lowercase();
+    let mut expected = false;
+    for line in message.lines() {
+        let has = |patterns: &[&str]| patterns.iter().any(|p| line.contains(p));
+        if has(&[
+            "type mismatch", "unknown identifier", "unknown constant", "invalid ir ",
+            "checker reject", "checker failed", "check fail", "rejected by the check",
+            "panicked at", "stack overflow", "segmentation fault",
+        ]) {
+            return TrialFailure::Internal;
+        }
+        if has(&[
+            "timeout", "timed out", "time budget", "maximum number of heartbeats",
+            "kernel did not finish", "time limit exceeded",
+        ]) {
+            expected = true;
+        } else if line.contains("(kernel)") {
+            return TrialFailure::Internal;
+        } else if has(&[
+            "layout budget", "size budget", "module budget", "proof budget", "size limit",
+            "layout limit", "layout refused", "layout refusal", "runtime too large",
+            "exceeds the size", "exceeds stack", "no valid layout", "no linked runtime",
+            "exceeds eip-170", "exceeds push2", "no feasible", "no deployable layout",
+            "not laid out", "could be laid out", "no copy laid out", "no swaps and pops",
+            "neither form laid out", "no layout", "runtime size limit",
+            "stack too deep", "stack depth", "precondition", "not applicable",
+            "partition has no remote frames", "requires a local frame",
+        ]) {
+            expected = true;
+        }
+    }
+    // A new compiler diagnostic needs explicit classification before it
+    // can silently pass a strict build.
+    if expected { TrialFailure::Expected } else { TrialFailure::Internal }
+}
+
+#[derive(Default)]
+struct Trials {
+    strict: bool,
+    accepted: usize,
+    expected: usize,
+    internal: usize,
+}
+
+impl Trials {
+    fn internal_error(&mut self, stage: &str, err: impl std::fmt::Display) -> Result<()> {
+        self.internal += 1;
+        let error = format!("internal compiler error in {stage} · {err}");
+        if self.strict {
+            return Err(error.into());
+        }
+        eprintln!("Skipping trial · {error}");
+        Ok(())
+    }
+
+    fn skip(&mut self, stage: &str, err: impl std::fmt::Display) -> Result<()> {
+        match classify_trial(&err.to_string()) {
+            TrialFailure::Expected => {
+                self.expected += 1;
+                eprintln!("Skipping {stage} (expected) · {err}");
+                Ok(())
+            }
+            TrialFailure::Internal => self.internal_error(stage, err),
+        }
+    }
+
+    // Acceptance means this stage produced a usable result. Price ranking
+    // among successful alternatives is a separate decision.
+    fn record<T, E: std::fmt::Display>(
+        &mut self,
+        stage: &str,
+        result: std::result::Result<T, E>,
+    ) -> Result<Option<T>> {
+        match result {
+            Ok(value) => {
+                self.accepted += 1;
+                Ok(Some(value))
+            }
+            Err(e) => {
+                self.skip(stage, e)?;
+                Ok(None)
+            }
+        }
+    }
+
+    fn summary(&self) -> String {
+        format!(
+            "Trials · {} attempted · {} accepted · {} expected skips · {} internal errors",
+            self.accepted + self.expected + self.internal, self.accepted, self.expected, self.internal
+        )
+    }
+}
+
 const FAST: &str = "--beam 1 --moves 1 --swap 1 --again 0 --hot 0";
 // A single move sometimes cannot even bring both operands to the top.
 // Retry only a failed layout in development. Keep that result in the
@@ -648,8 +750,10 @@ import Adder.Gen.GenBundle
         lake(&["env", "lean", check.to_str().ok_or("invalid check path")?])
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn choose_partition(
         &self,
+        stats: &mut Trials,
         mut best: split::Partition,
         fast: bool,
         path: PathBuf,
@@ -736,15 +840,12 @@ import Adder.Gen.GenBundle
                     println!("  Per-caller rollback · {plan}");
                 }
                 println!("  Inline trial · {plan}");
-                match result {
-                    Ok(candidate) => {
-                        if plan.split(',').count() > accepted.split_terminator(',').count() {
-                            accepted = plan.clone();
-                        }
-                        rollback.record(plan, &candidate.partition.exclusive);
-                        trials.push(candidate);
+                if let Some(candidate) = stats.record("inline trial", result)? {
+                    if plan.split(',').count() > accepted.split_terminator(',').count() {
+                        accepted = plan.clone();
                     }
-                    Err(e) => eprintln!("  Skipping inline trial · {e}"),
+                    rollback.record(plan, &candidate.partition.exclusive);
+                    trials.push(candidate);
                 }
             }
         }
@@ -758,12 +859,9 @@ import Adder.Gen.GenBundle
         }
         if let Some(plan) = joint.filter(|p| !tried.contains(p)) {
             println!("  Cold split inline trial · {plan}");
-            match inline(&plan) {
-                Ok(candidate) => {
-                    finalists.push(trials.len());
-                    trials.push(candidate);
-                }
-                Err(e) => eprintln!("  Skipping cold split · {e}"),
+            if let Some(candidate) = stats.record("cold split", inline(&plan))? {
+                finalists.push(trials.len());
+                trials.push(candidate);
             }
         }
         if !fast {
@@ -790,17 +888,14 @@ import Adder.Gen.GenBundle
                     if let Some((_, edit)) = flags.split_once("--expand ") {
                         println!("  Bundle --expand {edit}");
                     }
-                    match result {
-                        Ok(candidate) => {
-                            if !candidate
-                                .partition
-                                .beats(&trials[0].partition, runs, weight)
-                            {
-                                continue;
-                            }
-                            trials.push(candidate);
+                    if let Some(candidate) = stats.record("split layout", result)? {
+                        if !candidate
+                            .partition
+                            .beats(&trials[0].partition, runs, weight)
+                        {
+                            continue;
                         }
-                        Err(e) => eprintln!("  Skipping split layout · {e}"),
+                        trials.push(candidate);
                     }
                 }
             }
@@ -810,11 +905,10 @@ import Adder.Gen.GenBundle
         loop {
             let index = split_winner(&trials, runs, weight);
             let chosen = trials.remove(index);
-            if let Err(e) = self.generate_partition(&chosen, tmp) {
-                if index == 0 {
-                    return Err(e);
-                }
-                eprintln!("  Rejected bundle proof · {e}");
+            let proof = self.generate_partition(&chosen, tmp);
+            if index == 0 {
+                proof?;
+            } else if stats.record("bundle proof", proof)?.is_none() {
                 continue;
             }
             if !chosen.placement.is_empty() {
@@ -837,12 +931,19 @@ import Adder.Gen.GenBundle
     }
 
     pub(super) fn build(&self, fast: bool, runs: u64, dir: &str) -> Result<Vec<u8>> {
+        let mut stats = Trials { strict: self.strict_trials, ..Default::default() };
+        let result = self.build_cached(fast, runs, dir, &mut stats);
+        eprintln!("{}", stats.summary());
+        result
+    }
+
+    fn build_cached(&self, fast: bool, runs: u64, dir: &str, stats: &mut Trials) -> Result<Vec<u8>> {
         if self.no_cache || dir != "out" {
-            return self.compete(fast, runs, dir);
+            return self.compete(fast, runs, dir, stats);
         }
         let mut key = cache::Key::project(self)?;
         // A non-strict winner may have skipped a failing candidate.
-        key.add([fast as u8, strict_candidates() as u8]);
+        key.add([fast as u8, strict_candidates() as u8, self.strict_trials as u8]);
         key.add(runs.to_le_bytes());
         let stamp = Path::new("cache/build").join(key.digest());
         let base = Path::new(dir).join(&self.name);
@@ -868,12 +969,12 @@ import Adder.Gen.GenBundle
             }
             return Ok(code);
         }
-        let code = self.compete(fast, runs, dir)?;
+        let code = self.compete(fast, runs, dir, stats)?;
         products()?.save(&stamp)?;
         Ok(code)
     }
 
-    fn compete(&self, fast: bool, runs: u64, dir: &str) -> Result<Vec<u8>> {
+    fn compete(&self, fast: bool, runs: u64, dir: &str, stats: &mut Trials) -> Result<Vec<u8>> {
         let start = std::time::Instant::now();
         self.export(&ExportPlan::Spec)?;
         let mut forms = vec![ExportPlan::Spec];
@@ -905,9 +1006,10 @@ import Adder.Gen.GenBundle
                     .args(BOUNDED_OBJECTS.split_whitespace())
                     .args(extra.split_whitespace());
                 let path = out.join("code");
-                if cache::layout(&mut cmd, !self.no_cache).is_err()
-                    || !path.with_extension("obj").exists()
-                {
+                let layout = cache::layout(&mut cmd, !self.no_cache).and_then(|_| {
+                    path.with_extension("obj").exists().then_some(()).ok_or("no layout object".into())
+                });
+                if stats.record("bounded layout", layout)?.is_none() {
                     // Some loops need the non-branching turn layout.
                     if label == "bounded" {
                         seeds.push(("linear", format!("{FAST} --turn-jumps 0 --places 32")));
@@ -918,14 +1020,13 @@ import Adder.Gen.GenBundle
                 if !self.build.exceeds(&path, &objects)? {
                     break;
                 }
-                match split::partition(&path, &objects, self, "Export", runs, auto_inline, None) {
-                    Ok(bundle) => {
-                        return self.choose_partition(bundle, fast, path, tmp.path(), runs, dir);
-                    }
-                    Err(e) => eprintln!("  Bounded partition rejected ({label}) · {e}"),
+                let partition = split::partition(&path, &objects, self, "Export", runs, auto_inline, None);
+                if let Some(bundle) = stats.record("bounded partition", partition)? {
+                    return self.choose_partition(stats, bundle, fast, path, tmp.path(), runs, dir);
                 }
                 if label == "bounded" || label == "linear" {
-                    if let Ok(hot) = split::pilot_hot(&path, &objects, self, runs) {
+                    let pilot = split::pilot_hot(&path, &objects, self, runs);
+                    if let Some(hot) = stats.record("split profile", pilot)? {
                         if !hot.is_empty() {
                             println!("  Profiling only · hot frames {hot:?}");
                             let mut flags = format!("{INLINE_OBJECTS} --lanes 1 --deep-hot 1");
@@ -955,9 +1056,8 @@ import Adder.Gen.GenBundle
                     .lines()
                     .any(|line| line.split_whitespace().nth(1) == Some("impl")));
         if compete {
-            match self.export(&ExportPlan::Refined) {
-                Ok(_) => forms.insert(0, ExportPlan::Refined),
-                Err(e) => eprintln!("Skipping library refinement · {e}"),
+            if stats.record("library refinement", self.export(&ExportPlan::Refined))?.is_some() {
+                forms.insert(0, ExportPlan::Refined);
             }
         }
         let mut scores = [None, None];
@@ -1184,11 +1284,13 @@ import Adder.Gen.GenBundle
                     let (out, (elapsed, result)) = &layouts[&id];
                     let dev = i < DEV.len();
                     let combined = mode != 0 || COMBINED.contains(&flags.as_str());
-                    // Straight-line searches may print all refusals to stdout
-                    // and exit successfully without emitting a runtime.
+                    // A duplicate replays its representative without another attempt.
                     let log = match result {
                         Ok(log) => log,
                         Err(e) => {
+                            if i == id {
+                                stats.skip("layout", e)?;
+                            }
                             failed_module = module;
                             failure = e.clone();
                             continue;
@@ -1202,6 +1304,8 @@ import Adder.Gen.GenBundle
                         for (info, count) in counts { eprintln!("opt trial={i} attempts={count} {info}"); }
                     }
                     let mut emitted = false;
+                    let mut usable = false;
+                    let mut failed = false;
                     for stem in ["code", "code-loop"] {
                         let path = out.join(stem);
                         if let Ok(meta) = path.with_extension("obj").metadata() {
@@ -1235,12 +1339,19 @@ import Adder.Gen.GenBundle
                             candidate.check_unpriced(&checks)?;
                             if measured {
                                 if let Err(e) = candidate.measure_once(&workload, &mut prices) {
+                                    if i == id && !failed {
+                                        stats.internal_error(&format!("layout {module} [{flags}]"), &e)?;
+                                        failed = true;
+                                    }
                                     if strict_candidates() {
                                         return Err(format!("optimizer candidate {module} [{flags}] failed: {e}").into());
                                     }
                                     rejected = Some(e);
                                     continue;
                                 }
+                            }
+                            usable = true;
+                            if measured {
                                 // Compare like-for-like on the same export. If the
                                 // reference failed, never guess a SWAP improvement.
                                 if flags == PACKED {
@@ -1301,22 +1412,19 @@ import Adder.Gen.GenBundle
                                 && candidate.path.with_extension("plan").exists()
                             {
                                 baseline = Some(candidate.code.len());
-                                match profile::sample(
+                                if let Some(s) = stats.record("layout profile", profile::sample(
                                     &candidate.path,
                                     &candidate.code,
                                     &workload,
                                     INLINE_LIMIT,
-                                ) {
-                                    Ok(s) => {
-                                        if trace {
-                                            eprintln!(
-                                                "Frame calls {:?} · loop gas {:?} · cascade {:?}",
-                                                s.calls, s.gas, s.cascade
-                                            );
-                                        }
-                                        sample = Some(s);
+                                ))? {
+                                    if trace {
+                                        eprintln!(
+                                            "Frame calls {:?} · loop gas {:?} · cascade {:?}",
+                                            s.calls, s.gas, s.cascade
+                                        );
                                     }
-                                    Err(e) => eprintln!("Skipping layout profile: {e}"),
+                                    sample = Some(s);
                                 }
                             }
                             dev_built |= dev;
@@ -1327,6 +1435,11 @@ import Adder.Gen.GenBundle
                                 consider(&mut best, candidate);
                             }
                         }
+                    }
+                    // A successful subprocess can still report only refusals
+                    // or produce an oversized object for a later split.
+                    if i == id && !failed {
+                        if usable { stats.accepted += 1; } else { stats.expected += 1; }
                     }
                     if !emitted {
                         failed_module = module;
@@ -1432,14 +1545,13 @@ import Adder.Gen.GenBundle
                         cmd.args(["--frame-order", if wide_switch { "2" } else { "3" }]);
                     }
                     if let Err(e) = cache::layout(&mut cmd, !self.no_cache) {
+                        stats.skip("IR layout", e)?;
                         miss("layout-failed");
-                        if trace {
-                            eprintln!("IR sites {sites:?} declined · {e}");
-                        }
                         continue;
                     }
                     let path = out.join("code");
                     if !path.with_extension("hex").exists() {
+                        stats.expected += 1;
                         miss("no-linked-runtime");
                         if !sites.is_empty() && path.with_extension("obj").exists() {
                             declined.push(sites.clone());
@@ -1448,6 +1560,7 @@ import Adder.Gen.GenBundle
                     }
                     // Only the structured proof format consumes EDIT records.
                     if !path.with_extension("plan").exists() {
+                        stats.expected += 1;
                         miss("no-structured-plan");
                         continue;
                     }
@@ -1455,6 +1568,7 @@ import Adder.Gen.GenBundle
                     if !(1..=CODE_LIMIT).contains(&candidate.code.len())
                         || self.build.exceeds(&candidate.path, &candidate.code)?
                     {
+                        stats.expected += 1;
                         miss("size-limit");
                         continue;
                     }
@@ -1462,6 +1576,7 @@ import Adder.Gen.GenBundle
                     candidate.check_unpriced(&checks)?;
                     if measured {
                         if let Err(e) = candidate.measure_once(&workload, &mut prices) {
+                            stats.internal_error("IR layout", &e)?;
                             if strict_candidates() {
                                 return Err(e.into());
                             }
@@ -1479,6 +1594,7 @@ import Adder.Gen.GenBundle
                         scores[0] = Some(scores[0].map_or(score, |prev| score.min(prev)));
                         measured_count += 1;
                     }
+                    stats.accepted += 1;
                     let file = candidate.path.with_extension("rewrite");
                     let post = if file.exists() {
                         fs::read_to_string(&file)?
@@ -1528,15 +1644,12 @@ import Adder.Gen.GenBundle
                         eprintln!("Frame budget {budget} B · {plan}");
                     }
                     let plan = ExportPlan::Inline(plan);
-                    match self.stage_plan(&plan) {
-                        Ok(_) => {
-                            if !plan.frames().starts_with('+')
-                                || !fs::read_to_string("Planned.frames")?.is_empty()
-                            {
-                                forms.push(plan);
-                            }
+                    if stats.record("frame placement", self.stage_plan(&plan))?.is_some() {
+                        if !plan.frames().starts_with('+')
+                            || !fs::read_to_string("Planned.frames")?.is_empty()
+                        {
+                            forms.push(plan);
                         }
-                        Err(e) => eprintln!("Skipping frame placement: {e}"),
                     }
                 }
             }
@@ -1577,7 +1690,7 @@ import Adder.Gen.GenBundle
                     let objects = fs::read(path.with_extension("obj"))?;
                     let bundle =
                         split::partition(&path, &objects, self, "Export", runs, auto_inline, None)?;
-                    return self.choose_partition(bundle, fast, path, tmp.path(), runs, dir);
+                    return self.choose_partition(stats, bundle, fast, path, tmp.path(), runs, dir);
                 };
                 // Disabling inlining can itself bring the frame layout under budget.
                 candidate.check_unpriced(&checks)?;
@@ -1685,6 +1798,40 @@ import Adder.Gen.GenBundle
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn trial_failures_separate_refusals_from_compiler_errors() {
+        for diagnostic in [
+            "timeout at safe.whnf", "(kernel) time budget exceeded",
+            "Lean's kernel did not finish an equation in 3 s (`set_option adder.kernelSeconds`)",
+            "maximum number of heartbeats (400000) has been reached",
+            "atomic frame x exceeds module budget", "size budget exceeded",
+            "no feasible stateless FN cut", "layout budget exhausted",
+            "precondition not met", "no form of the kernel could be laid out",
+        ] {
+            assert_eq!(classify_trial(diagnostic), TrialFailure::Expected, "{diagnostic}");
+        }
+        for diagnostic in [
+            "error: (kernel) invalid declaration", "declaration type mismatch",
+            "Application type mismatch", "Unknown identifier `x`", "checker rejection",
+            "layout budget exceeded\nerror: (kernel) bad proof", "unknown diagnostic",
+            "checker rejected layout budget proof", "invalid IR after rewrite",
+        ] {
+            assert_eq!(classify_trial(diagnostic), TrialFailure::Internal, "{diagnostic}");
+        }
+    }
+
+    #[test]
+    fn strict_trials_only_fail_on_internal_errors() {
+        for strict in [false, true] {
+            let mut trials = Trials { strict, ..Default::default() };
+            assert_eq!(trials.record("test", Ok::<_, &str>(7)).unwrap(), Some(7));
+            assert_eq!(trials.record("test", Err::<(), _>("timeout")).unwrap(), None);
+            assert_eq!(trials.record("test", Err::<(), _>("(kernel) bad proof")).is_err(), strict);
+            assert_eq!(trials.summary(),
+                "Trials · 3 attempted · 1 accepted · 1 expected skips · 1 internal errors");
+        }
+    }
 
     #[test]
     fn wide_object_trial_preserves_split_and_hot_options() {

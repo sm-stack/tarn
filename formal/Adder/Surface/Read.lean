@@ -166,11 +166,6 @@ def isOperation (name : Name) : Bool :=
     || name == ``Call.word || name == ``dataSize || name == ``callValue || name == ``keccak
     || name == ``keccakOf
     || words.any (·.1 == name) || modular.any (·.1 == name)
--- Project manifests can name helpers in imported modules. A TagAttribute
--- only accepts declarations from the module currently being elaborated.
-def plainFn.hasTag (env : Environment) (name : Name) : Bool :=
-  (plainFnLabels.getState env).contains name
-
 /-- Project exports select one kernel. Allow the same verified loop
     grouping as `plain_kernel f unrolled 4` for a scalar entry. -/
 register_option adder.unroll : Nat := {
@@ -2972,7 +2967,7 @@ theorem negWord (m a : Nat) (h : 0 < m ∧ m < 2 ^ 256) :
 /-- A helper's bind is outside its choice or its loop. The body runs the
     continuation inside. Prove that reassociation on the source side only,
     leaving the body's (potentially large) unfolding to the kernel. -/
-def inlineLink (rhs primary : Expr) : MetaM Expr := do
+def inlineLink (rhs primary : Expr) (caller : Name := .anonymous) : MetaM Expr := do
   let env ← getEnv
   let mut rules : SimpTheorems := {}
   for lemma in [``hashSuffix, ``bind_assoc, ``pure_bind, ``idBind, ``bindIf, ``pureStepIf, ``Nat.beq_eq, ``Nat.beq_eq_true_eq, ``chooseEq,
@@ -2995,7 +2990,7 @@ def inlineLink (rhs primary : Expr) : MetaM Expr := do
     let some (.defnInfo info) := env.find? c | continue
     if hasSmartUnfoldingDecl env c then continue
     if adder.scalarFrames.get (← getOptions) && plainFn.hasTag env c &&
-        !inlineHelper env c && !raises env info.value && !expandAt (← getOptions) c (some 0) then
+        !inlineHelper env c && !raises env info.value && !expandAt (← getOptions) c (some 0) caller then
       -- An array choice moves its continuation into each arm. Distribute
       -- it before unfolding the call can substitute the array at each use.
       unless givesMay info.type && (info.value.find? fun e => e.isLet && e.letType!.isAppOf ``Array &&
@@ -3188,6 +3183,8 @@ private def cutLink (ty pf : Expr) : MetaM Expr := do
   if let some e ← liftM (addWithin (.thmDecl {name,levelParams := [],type := ← mkForallFVars xs ty,value := ← mkLambdaFVars xs pf})) then throw e
   return mkAppN (mkConst name) xs
 
+theorem bindPure {α : Type} (x : May α) : Except.bind x Except.ok = x := by cases x <;> rfl
+
 theorem frameBind {α β γ : Type} (x : May α) (f : α → May β) (g : β → May γ) :
     Except.bind (Except.bind x f) g = Except.bind x (fun a => Except.bind (f a) g) := by
   cases x <;> rfl
@@ -3236,7 +3233,8 @@ private def decidedSide? (b : Expr) : MetaM (Option (Expr × Expr)) := do
 -- tests. Mirror that distribution on the interpreter side, preserving
 -- the callee's result encoding in the success continuation.
 private partial def linkTests (lhs src : Expr) : MetaM Expr := do
-  unless src.isAppOfArity ``_root_.ite 5 do return ← mkEqRefl src
+  let choice := src.isAppOfArity ``_root_.ite 5
+  unless choice || src.getAppFn.isFVar || src.isAppOf ``Except.bind do return ← mkEqRefl src
   -- Use the interpreter equations before exposing a choice. Conversion
   -- across a join can otherwise unfold both copies of its continuation.
   let a := lhs.headBeta
@@ -3248,6 +3246,8 @@ private partial def linkTests (lhs src : Expr) : MetaM Expr := do
       let h := mkAppN (mkConst name) (args[:3].toArray ++ args[4:].toArray ++ op.getAppArgs[1:].toArray)
       return ← mkEqTrans h (← linkTests (← inferType h).appArg! src)
     let eqn := match op.getAppFn.constName? with
+      | some ``Ap.ret => some ``Ap.run.eq_1
+      | some ``Ap.call => some ``Ap.run.eq_8
       | some ``Ap.word => some ``Ap.run.eq_2
       | some ``Ap.arr => some ``Ap.run.eq_3
       | some ``Ap.join => some ``Ap.run.eq_6
@@ -3258,6 +3258,11 @@ private partial def linkTests (lhs src : Expr) : MetaM Expr := do
   let view (x : Expr) := withCanUnfoldPred (fun _ c => pure (![ ``Except.bind, ``_root_.ite, ``loopExc ].contains c.name)) (whnf x)
   let b ← view lhs
   if b.isAppOf ``Except.bind then
+    if !choice then
+      -- Returning the result of an opaque May frame leaves an identity bind.
+      let h := mkApp2 (mkConst ``bindPure) (b.getArg! 1) (b.getArg! 3)
+      if ← isDefEq (← inferType h) (← mkEq b src) then return h
+      return ← mkEqRefl src
     -- Expose a retained callee's join under its bind by congruence.
     -- Conversion here can repeatedly reduce the callee's continuation.
     let run := b.getArg! 3
@@ -3280,7 +3285,7 @@ private partial def linkTests (lhs src : Expr) : MetaM Expr := do
         t.getArg! 3,t.appArg!,b.appArg!]
       return ← mkEqTrans h (← linkTests (← inferType h).appArg! src)
     if t.isAppOf ``Except.ok then return ← linkTests (mkApp b.appArg! t.appArg!) src
-  if b.isAppOfArity ``_root_.ite 5 then
+  if choice && b.isAppOfArity ``_root_.ite 5 then
     if let some (sel, next) ← decidedSide? b then
       return ← mkEqTrans sel (← linkTests next src)
     unless Lean.Kernel.isDefEqGuarded (← getEnv) (← getLCtx) (b.getArg! 1) (src.getArg! 1) do
@@ -3957,12 +3962,12 @@ private partial def expandFrame (e : Expr) : MetaM Expr := do
 /-- Check the caller with scalar implementations abstracted. Each
     replacement has its own proof against the actual function table.
     Reinstantiation happens only after the caller equation checks. -/
-private def abstractFrames (x src : Expr) : MetaM Expr := do
+private def abstractFrames (x src : Expr) (caller : Name := .anonymous) : MetaM Expr := do
   if !(adder.scalarFrames.get (← getOptions)) then return ← linkPure x src
   let fs ← expandFrame (x.getArg! 2)
   let env ← getEnv
   let opts ← getOptions
-  let cs := fs.getUsedConstants.filter fun c => plainFn.hasTag env c && !expandAt opts c none
+  let cs := fs.getUsedConstants.filter fun c => plainFn.hasTag env c && !expandAt opts c none caller
   let params := cs.map fun c => (c,fun _ => return (← getConstInfo c).type)
   withLocalDeclsD params fun xs => do
     let sub := fun (e : Expr) => e.replace fun t => do
@@ -3974,15 +3979,16 @@ private def abstractFrames (x src : Expr) : MetaM Expr := do
     let th ← cutLink (← mkEq lhs rhs) pr
     return th.replaceFVars xs (cs.map (mkConst ·))
 
-def linkId (lhs rhs : Expr) : MetaM Expr := do
-  let proof ← inlineLink rhs (mkRawNatLit 0)
+def linkId (lhs rhs : Expr) (caller : Name := .anonymous) : MetaM Expr := do
+  let proof ← inlineLink rhs (mkRawNatLit 0) caller
   let proof ← cutLink (← inferType proof) proof
   let some (_, src, _) := (← inferType proof).eq? | return proof
   let hasTests := src.isAppOfArity ``_root_.ite 5
   let used := src.getUsedConstants
-  unless hasTests || used.contains ``loopId || used.contains ``loopExc || used.contains ``Option do return proof
+  unless hasTests || src.getAppFn.isFVar || used.contains ``Bind.bind || used.contains ``Except.bind ||
+      used.contains ``loopId || used.contains ``loopExc || used.contains ``Option do return proof
   let x := mkAppN lhs.getAppFn (lhs.getAppArgs.set! 3 (← whnf (lhs.getArg! 3)))
-  let pr ← abstractFrames x src
+  let pr ← abstractFrames x src caller
 
   let eq ← withLocalDeclD `body (mkConst ``Ap) fun p => do
     let f ← mkLambdaFVars #[p] (mkAppN lhs.getAppFn (lhs.getAppArgs.set! 3 p))
@@ -4384,7 +4390,7 @@ def declare (name : Name) (placed : Bool) (say : Option (Name × Name) := none) 
     array: the reader then reads it as an `Ap` (`DoArr.lean`). -/
 partial def keepsArrays (name : Name) : CoreM Bool := do
   let env ← getEnv
-  let ours (c : Name) : Bool := match env.getModuleIdxFor? c with
+  let ours (c : Name) : Bool := plainFn.hasTag env c || match env.getModuleIdxFor? c with
     | some i => env.header.moduleNames[i.toNat]! == `Adder.Precompiles || ![`Init, `Std, `Lean, `Adder].contains env.header.moduleNames[i.toNat]!.getRoot
     | none => true
   let rec go (c : Name) (met : Array Name) : Bool × Array Name := Id.run do
@@ -4537,9 +4543,10 @@ private def scalarLookup (lhs : Expr) : MetaM (Option Expr) := do
 
 -- Expose the selected table entry and the helper being proved. Keep
 -- earlier helpers opaque and stop before evaluating a literal loop.
-private def linkFrame (lhs src : Expr) : MetaM Expr := do
+private def linkFrame (lhs src : Expr) (caller : Name := .anonymous) : MetaM Expr := do
   let env ← getEnv
-  if usesOp env src (fun n => n == ``loopExc || n == ``loopId) then
+  if (src.find? fun e => e.isApp && e.getAppFn.isFVar).isSome ||
+      usesOp env src (fun n => [``loopExc, ``loopId, ``_root_.ite, ``Bind.bind, ``Except.bind].contains n) then
     -- Expose the table lookup by its equation. A direct comparison
     -- against Ap.run can evaluate the loop before unfolding the table.
     let lookup ← if lhs.isAppOfArity ``extendTable 9 then
@@ -4552,10 +4559,10 @@ private def linkFrame (lhs src : Expr) : MetaM Expr := do
       let ok := src.isAppOf ``Except.ok
       let fn := if ok then src.appArg! else src
       let body := (← unfoldDefinition? fn).getD fn
-      let pr ← linkId run (if ok then mkApp src.appFn! body else body)
+      let pr ← linkId run (if ok then mkApp src.appFn! body else body) caller
       if let some h := lookup then return ← mkEqTrans h pr
       return pr
-  if usesOp env src isPrecompileCall then return ← inlineLink src (mkRawNatLit 0)
+  if usesOp env src isPrecompileCall then return ← inlineLink src (mkRawNatLit 0) caller
   mkEqRefl src
 
 elab "frame_body " n:ident caller:str " : " t:term : command => do
@@ -4570,7 +4577,8 @@ elab "frame_body " n:ident caller:str " : " t:term : command => do
       -- Leave selected leaves concrete on both sides of this equation.
       -- Their other callers may still use the shared source table entry.
       let opts ← getOptions
-      let cs := cs.filter fun c => !expandAt opts c none caller.getString.toName
+      let caller := caller.getString.toName
+      let cs := cs.filter fun c => !expandAt opts c none caller
       let r := exposeHelpers (← getEnv) cs rhs
       let params := cs.map fun c => (c,fun _ => return (← getConstInfo c).type)
       withLocalDeclsD params fun xs => do
@@ -4580,7 +4588,7 @@ elab "frame_body " n:ident caller:str " : " t:term : command => do
         -- Precompile matches and binds around failures need the same
         -- conversion as kernel_rfl, after abstracting earlier frames.
         let src := sub r
-        let pr ← if top then linkId (sub l) src else linkFrame (sub l) src
+        let pr ← if top then linkId (sub l) src caller else linkFrame (sub l) src caller
         let h ← cutLink (← mkEq (sub l) src) pr
         return (type, ← mkLambdaFVars ys (h.replaceFVars xs (cs.map (mkConst ·))))
   if let some e ← liftCoreM <| addWithin (.thmDecl { name := (← getCurrNamespace) ++ n.getId, levelParams := [], type, value }) then throw e
@@ -4911,7 +4919,7 @@ def declareFor (name : Name) (placed : Bool) (place : Option Name := none) : Com
     of this library, which the reader would follow. -/
 partial def keptBelow (name : Name) : CoreM (Array Name) := do
   let env ← getEnv
-  let ours (c : Name) : Bool := match env.getModuleIdxFor? c with
+  let ours (c : Name) : Bool := plainFn.hasTag env c || match env.getModuleIdxFor? c with
     | some i => ![`Init, `Std, `Lean, `Adder].contains env.header.moduleNames[i.toNat]!.getRoot
     | none => true
   let rec go (c : Name) (seen : Array Name × Array Name) : Array Name × Array Name := Id.run do
@@ -4951,7 +4959,7 @@ elab "plain_bound" : tactic => Lean.Elab.Tactic.withMainContext do
     library, itself first. -/
 partial def reached (name : Name) : CoreM (Array Name) := do
   let env ← getEnv
-  let ours (c : Name) : Bool := match env.getModuleIdxFor? c with
+  let ours (c : Name) : Bool := plainFn.hasTag env c || match env.getModuleIdxFor? c with
     | some i => ![`Init, `Std, `Lean, `Adder].contains env.header.moduleNames[i.toNat]!.getRoot
     | none => true
   let rec go (c : Name) (met : Array Name) : Array Name := Id.run do

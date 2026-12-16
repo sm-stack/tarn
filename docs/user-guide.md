@@ -1,5 +1,9 @@
 # From a Lean contract to audited EVM bytecode
 
+Adder is a language for verified stateless components. Use it to write a
+verifier or math kernel and prove that its EVM runtime implements the Lean
+function. The calling application manages persistent state.
+
 ## Five-minute quickstart
 
 Write each Solidity method as a Lean function in `Adder.Surface`. Mark it
@@ -223,6 +227,12 @@ Signed comparisons, division, remainder and arithmetic right shifts operate
 on signed values. Arithmetic wraps to the lane width and sign-extends the
 result. The `.val` projection exposes the underlying unsigned word.
 
+For example, `127 + 1` gives `-128` on `IntN 8` and `128` on `I128`.
+On `I128`, adding one to 2¹²⁷ − 1 gives −2¹²⁷. Checked signed addition
+in Solidity and Vyper reverts on overflow. If your protocol requires a
+revert, check the bounds explicitly before adding. Use `evmPanic! 0x11`
+for Solidity-compatible arithmetic panic data.
+
 The [StableSwap contract](../benchmarks/curve-stableswap/src/Main.lean)
 uses signed indices and a signed exponential argument alongside unsigned
 balances. Its upper bound on the unsigned index representation rejects
@@ -305,7 +315,7 @@ supplied. Here the function ignores that call and uses only its arguments.
 `require! condition` reverts with empty data when the condition is false. `revertString!` encodes a
 literal as Solidity `Error(string)` with the UTF-8 byte length and ABI
 padding. For a helper taking explicit failure bytes, use `stringPayload "empty group"`.
-`panic! 0x11` emits `Panic(uint256)` with the given code.
+`evmPanic! 0x11` emits `Panic(uint256)` with the given code.
 
 Inside that block, use `← Checked.add a b`, `Checked.sub` or `Checked.mul` for unsigned overflow
 and underflow checks (panic `0x11`). `Checked.div` and `Checked.mod` reject
@@ -412,6 +422,8 @@ field, even when a larger index fits the whole array.
 
 `table!` evaluates a closed array expression at elaboration time. Entries
 must fit in 256 bits and the array must have fewer than 2³² entries.
+For a table named `twiddles`, Lean’s kernel checks the generated theorem
+`twiddles_eq` equating the literal array to the original expression.
 The [ROM example](../examples/rom/src/Main.lean) uses these powers of
 11²⁴ modulo 12289 and checks each index before lookup. The exponentiations
 do not run on chain.
@@ -531,6 +543,12 @@ search. Up to three hot inner loops get extra work to avoid copying
 values at their last use. With no tests, nesting depth guides that choice.
 Set `ADDER_BUILD_TRACE=1` to see profile counts, the proposed inline plan
 and the size, price and elapsed time of each passing candidate.
+
+The trial summary counts attempted and accepted optimization stages,
+expected skips and internal compiler errors. An accepted trial can still
+lose on price. Time limits and layout budgets can cause expected skips.
+Use `adder build --strict-trials` or set `ADDER_STRICT_TRIALS=1` to fail
+on internal errors such as a rejected proof, even if another plan works.
 
 For projects without explicit frames, the optimizer can also share a
 repeated arithmetic helper defined in `src/Main.lean`. For split array
@@ -794,3 +812,8 @@ The CLI normally generates `plain_kernel`. When maintaining a manual
 declaration, `set_option adder.deferKernel true in` before `plain_kernel f`
 skips generation in the editor. Turn it off to reference `f.kernel` there.
 Command-line builds still check the equation.
+
+## License
+
+Choose either the [MIT license](../LICENSE-MIT) or the
+[Apache License, Version 2.0](../LICENSE-APACHE) for Adder.

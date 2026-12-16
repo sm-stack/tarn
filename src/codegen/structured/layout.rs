@@ -1,6 +1,16 @@
 use super::*;
 use crate::verify_ir;
 
+/// A kept call can revert even when the turn has no local requirements.
+/// Its proof needs the same failure continuation as a branching turn.
+pub(super) fn needs_turn_layout(body: &Lowered) -> bool {
+    body.loops.iter().any(|inner| inner.count.is_some())
+        || body.ops.iter().any(|op| matches!(op, LOp::Ite(..)))
+        || body.stop_at.is_some()
+        || !body.requires.is_empty()
+        || !body.ran.is_empty()
+}
+
 /// The same, with the values `spill` kept in memory.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn emit_with(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: &[u32], shapes: &[Shape], function: Option<(usize, &[u8])>, functions: &BTreeMap<usize, Function>, memory: usize, variant: Variant, scout: Option<(usize, &[Shape])>) -> Result<Structured, LayoutError> {
@@ -519,17 +529,7 @@ pub(super) fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: 
             continue;
         }
         first.insert(at, l);
-        // A turn containing a range needs its own value numbers, just
-        // like a turn that branches. The recursive layout emits its plan.
-        let contains_loop = lp.body.loops.iter().any(|inner| inner.count.is_some());
-        // A choice between words was lowered to a mask. A choice left a
-        // choice (`lower::turn_jumps`) is a branch of the turn, and the
-        // turn a code of its own: `lay_loop`.
-        let branched = lp.body.ops.iter().any(|op| matches!(op, LOp::Ite(..)));
-        // A turn that requires, or that ends the loop by a node of its
-        // own (`Lowered::stop_at`), is a code of its own too: its REVERT
-        // and its way out are laid out as a kernel's are.
-        let branched = contains_loop || branched || lp.body.stop_at.is_some() || !lp.body.requires.is_empty();
+        let branched = needs_turn_layout(&lp.body);
         if branched && lp.body.ops.iter().enumerate().any(|(id, op)| matches!(op, LOp::Ite(..)) && !lp.body.word[id]) {
             return Err("a branch inside a loop's body is not laid out: there a `choose` between residues may only put in order the two words of a hash, on a comparison, an ISZERO or an AND with 1".into());
         }
@@ -820,22 +820,22 @@ pub(super) fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: 
         lead: Vec::new(),
         exit: None,
         leaves: HashMap::new(),
-        known: HashMap::new(),
         left: Vec::new(),
-        path: Vec::new(),
         shared: blocks.iter().map(|&(first, second)| (groups[first][0], groups[second][0])).collect(),
         scout: scout.map(|(l, tried)| (l, tried.to_vec())),
         scores: Vec::new(),
-        mem: Vec::new(),
         mem_top: 0,
         inner_end: 0,
         pool,
-        parked: turn.map_or_else(HashMap::new, |t| t.inherited.clone()),
         park_from,
         park_slots: 0,
         park_under: turn.map_or(0, |t| t.rest),
         local,
         under: turn.map_or(0, |t| t.p.unwrap_or(t.rest)),
+    };
+    let mut initial = LiveState {
+        parked: turn.map_or_else(HashMap::new, |t| t.inherited.clone()),
+        ..Default::default()
     };
     let replay = |slots| emit_laid_as(low, places, original.0, base, spill, shapes, function, functions,
         original.1, variant, turn, scout, Some(slots));
@@ -887,14 +887,14 @@ pub(super) fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: 
                 result => result?,
             };
             if let Some(lt) = turn.guard {
-                e.take_guard(lt, &mut need)?;
+                e.take_guard(lt, &mut need, &mut initial)?;
             }
             // What a side that leaves reads is kept until its branch.
             for (_, values) in e.leaves.values() {
                 values.iter().filter(|&&v| !e.number(v)).for_each(|&v| need[v as usize] += 1);
             }
         }
-        let at = e.run(&prologue, At { stack: start.clone(), cost: 0 }, &mut need)?;
+        let at = e.run(&prologue, LiveState { stack: start.clone(), cost: 0, ..initial }, &mut need)?;
         let at = if variant.late_stop {
             // Test the actual stop after computing all projections. The
             // continuing path has its ordinary predecessor. On the other
@@ -963,7 +963,7 @@ pub(super) fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: 
                 e.steps += 3;
             }
             let init = 9 * e.pool.len() as u32;
-            let at = e.run(&prologue, At { stack: vec![], cost: init }, &mut need)?;
+            let at = e.run(&prologue, LiveState { stack: vec![], cost: init, ..initial }, &mut need)?;
             let at = e.region(0, at, &mut need, tail, None)?;
             let end = if opt.dynamic_return {
                 // Adder.Kernel.DynamicReturn.check verifies the entire suffix.
@@ -1033,7 +1033,7 @@ pub(super) fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: 
             e.code.push(0x5b);
             e.steps = 1;
             end.iter().for_each(|&v| need[v as usize] += 1);
-            let at = e.run(&prologue, At { stack: start.clone(), cost: 1 }, &mut need)?;
+            let at = e.run(&prologue, LiveState { stack: start.clone(), cost: 1, ..initial }, &mut need)?;
             let at = e.region(0, at, &mut need, tail, Some(end))?;
             e.cut("RET");
             e.code.push(0x56);

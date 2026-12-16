@@ -369,7 +369,7 @@ def lowerValue (rhs : Expr) (inline : NameSet) (links : Array Name := #[]) (shar
         if let some (.defnInfo d) := env.find? n then
           if d.type.getForallBody.isAppOf ``Surface.View && d.levelParams.isEmpty then
             return .visit {expr := (← preserveLets (← exposeFlags d.value)).beta e.getAppArgs}
-      if inline.contains n || n == ``CallArray.get || n == ``CallArray.Reader.read || (`Adder.Surface).isPrefixOf n || n == ``currentCall || n == ``hashTwo || n == ``Word256.read || n == ``IntN.read || n == `Adder.Bytes32.high18 ||
+      if inline.contains n || n == ``CallArray.get || n == ``CallArray.Reader.read || ((`Adder.Surface).isPrefixOf n && !plainFn.hasTag env n) || n == ``currentCall || n == ``hashTwo || n == ``Word256.read || n == ``IntN.read || n == `Adder.Bytes32.high18 ||
           n == `Adder.Prelude.BytesSlice.hash || n == `Adder.Prelude.BytesSlice.readByte then
         if let some b ← withTransparency .all (unfoldDefinition? e) then
           return .visit {expr := ← if share then exposeFlags b else pure b}

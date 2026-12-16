@@ -809,10 +809,28 @@ fn permutations(order: &mut Vec<usize>, from: usize, into: &mut Vec<Vec<usize>>)
     }
 }
 
-/// Where the code stands between two pieces: the stack, and gas so far.
-struct At {
+/// All path-local facts travel with the stack. A fork clones this once
+/// per extra arm. Emitted code and scratch high-water marks stay global.
+#[derive(Clone, Default)]
+struct LiveState {
     stack: Vec<u32>,
     cost: u32,
+    mem: Vec<(u32, u16)>, // transient slots relative to kept_from
+    parked: HashMap<u32, usize>, // absolute addresses, possibly aliased by loop outputs
+    known: HashMap<u32, bool>, // tests settled by early exits
+    path: Vec<(u32, bool)>, // enclosing branch decisions
+}
+
+impl LiveState {
+    #[inline]
+    fn debug_assert_invariants(&self) {
+        // DUP can leave multiple copies on the stack. A transient spill,
+        // however, must identify one value and one slot unambiguously.
+        debug_assert!(self.mem.iter().enumerate().all(|(i, &(v, slot))|
+            self.mem[..i].iter().all(|&(w, other)| v != w && slot != other)));
+        debug_assert!(self.path.iter().all(|(v, side)|
+            self.known.get(v).is_none_or(|known| known == side)));
+    }
 }
 
 struct Emitter<'a> {
@@ -936,15 +954,11 @@ struct Emitter<'a> {
     lead: Vec<Op>,
     /// Of a turn that leaves: its exit; the branches a side of which leaves,
     /// by their first choice, with whether that is the side taken and what
-    /// each component is there; the tests whose outcome is known where the
-    /// code now stands; and each such branch laid out, by its mark, with
+    /// each component is there; and each such branch laid out, by its mark, with
     /// the gas from the turn's start to the exit.
     exit: Option<Exit>,
     leaves: HashMap<usize, (bool, Vec<u32>)>,
-    known: HashMap<u32, bool>,
     left: Vec<(usize, bool, u32)>,
-    /// How the test of each branch the code now stands inside came out.
-    path: Vec<(u32, bool)>,
     /// Each branch whose taken side is a block a second test leads to
     /// as well, with that test's branch (`shared_pairs`).
     shared: HashMap<usize, usize>,
@@ -952,17 +966,13 @@ struct Emitter<'a> {
     /// (`turn_of`); and the prices.
     scout: Option<(usize, Vec<Shape>)>,
     scores: Vec<Option<u32>>,
-    /// What the scheduler has sent to memory where the code now stands,
-    /// each value with its place, and the most places in use at once
-    /// (relative to Options::kept_from).
-    mem: Vec<(u32, u16)>,
+    /// High-water marks include scratch used on any path, even an early exit.
     mem_top: u16,
     /// Absolute high-water mark of all nested scratch slots.
     inner_end: usize,
-    // SSA values parked on the dominating path, outside the transient
-    // spill window used by this frame and its descendants.
+    /// Absolute addresses of constants shared across paths.
     pool: BTreeMap<U256, usize>,
-    parked: HashMap<u32, usize>,
+    // Parking space outside this frame's transient spill window.
     park_from: usize,
     park_slots: usize,
     park_under: usize,
@@ -1089,7 +1099,7 @@ enum Laid {
 /// gas from the start of the code.
 struct Join {
     label: usize,
-    meet: Option<Vec<u32>>,
+    meet: Option<LiveState>,
     after: Vec<u32>,
     costs: Vec<u32>,
     /// What the first of two tests whose taken sides are one block says
@@ -1118,8 +1128,7 @@ struct Came {
     mark: usize,
     test: u32,
     label: usize,
-    stack: Vec<u32>,
-    cost: u32,
+    state: LiveState,
     line: usize,
     costs: (usize, usize),
     steps: Vec<Step>,

@@ -1917,6 +1917,47 @@ set_option adder.closedFrames true in
 set_option adder.scalarFrames true in
 plain_kernel power
 
+section
+set_option adder.closedFrames true
+set_option adder.scalarFrames true
+open Adder.Surface
+
+@[plain_fn] def loopMix (a : Array Nat) (x : Nat) : May Nat := do
+  let mut acc := x
+  for i in [0:4] do
+    acc := mixScalar acc a[wand i 1]!
+  return acc
+
+def placedLoop (x y : Nat) : May (List Nat) := do
+  return [mixScalar y x, ← loopMix #[x,y] x]
+
+set_option adder.inlineFrames "Adder.ReadTest.mixScalar@PlacementTest.loopMix.counted" in
+plain_kernel placedLoop
+example : placedLoop.fns.length = 2 ∧ hasFrameCall placedLoop.kernel.nodes = true ∧
+    placedLoop.kernel.bodies.any (fun b => hasFrameCall b.nodes) = false := by decide +kernel
+
+@[plain_fn] def leftArm (x : Nat) : May Nat := do
+  return wadd x 1
+
+@[plain_fn] def rightArm (x : Nat) : May Nat := do
+  return wmul x 2
+
+@[plain_fn] def dispatch (x : Nat) : View Nat := do
+  if (← View.callValue) == 0 then fun _ => leftArm x else fun _ => rightArm x
+
+def routed (x : Nat) : View (List Nat) := do
+  return [← dispatch x]
+
+plain_kernel routed
+example : routed.fns.length = 3 := by decide +kernel
+/-- info: 'PlacementTest.routed.outcome' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms routed.outcome
+/-- info: 'PlacementTest.placedLoop.outcome' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms placedLoop.outcome
+end
+
 end PlacementTest
 
 namespace LinkScalingTest

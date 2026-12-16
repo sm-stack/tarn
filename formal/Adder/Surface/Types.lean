@@ -1,5 +1,5 @@
 import Adder.Plain
-import Adder.Proof.Sound
+import Adder.Proof.WordBounds
 
 namespace Adder
 

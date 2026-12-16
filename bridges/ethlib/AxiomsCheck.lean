@@ -147,3 +147,7 @@ open Osaka
 /-- info: 'Osaka.Examples.fallthrough' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Examples.fallthrough
+
+/-- info: 'Osaka.Examples.verified_empty' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Examples.verified_empty

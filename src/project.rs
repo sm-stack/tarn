@@ -34,13 +34,14 @@ const DEFAULT_MAX_HEARTBEATS: u64 = 64_000_000;
 const HELP: &str = "Usage: adder <command> [options]
   init <dir> | doctor | check | inspect | profile | verify
   test [--fuzz N]
-  build [--fast] [--runs N] [--verify-ir]
+  build [--fast] [--runs N] [--verify-ir] [--strict-trials]
   ship [--fast] [--runs N]
   audit [file|0xHEX [rom-file|0xHEX]]
   export --sol | deploy [--rpc-url URL --broadcast]
 
   -j N     Bound concurrent Lean jobs (default CHECK_JOBS or min(CPUs, max(2, RAM GiB / 3)), fallback up to four)
   --opt-jobs N  Bound Rust candidate workers (default available CPUs, up to eight)
+  --strict-trials  Fail build on internal errors in optimization trials
   --no-cache  Bypass Adder caches for build, verify or audit
   deploy   Verify and run the CREATE2 deployment script in Forge (local simulation)
   doctor   Check tools, pinned Lean version and Adder library
@@ -65,6 +66,8 @@ struct Project {
     opt_jobs: usize,
     #[serde(skip)]
     no_cache: bool,
+    #[serde(skip)]
+    strict_trials: bool,
     #[serde(skip)]
     reuse_lib: bool,
     name: String,
@@ -756,6 +759,7 @@ fn execute(args: &[String]) -> Result<()> {
     let mut jobs = None;
     let mut opt_jobs = None;
     let mut no_cache = false;
+    let mut strict_trials = false;
     let mut reuse_lib = false;
     let mut positional = vec![];
     if matches!(cmd.as_str(), "build" | "verify" | "audit") {
@@ -772,6 +776,7 @@ fn execute(args: &[String]) -> Result<()> {
                     *slot = Some(n.parse::<usize>().ok().filter(|&n| n > 0).ok_or_else(error)?);
                     rest = more;
                 }
+                "--strict-trials" if cmd == "build" && !strict_trials => strict_trials = true,
                 "--no-cache" if !no_cache => no_cache = true,
                 // Internal regression harness only. No ambient configuration
                 // (environment, manifest or cache) can select this mode.
@@ -799,6 +804,7 @@ fn execute(args: &[String]) -> Result<()> {
         });
         p.reuse_lib = reuse_lib;
         p.no_cache = no_cache;
+        p.strict_trials = strict_trials || env::var("ADDER_STRICT_TRIALS").as_deref() == Ok("1");
         Ok(p)
     };
     if cmd == "audit" && rest.len() <= 2 {

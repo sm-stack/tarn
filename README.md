@@ -23,7 +23,8 @@ paths too.
 
 ## Where it fits
 
-Use Adder for computation that a contract can call with data and a value.
+Adder is a language for verified stateless components, including verifiers
+and math kernels that other contracts call.
 Examples include signature verification, storage proofs, Merkle paths and
 fixed-point arithmetic. A project can expose several entry points.
 
@@ -34,6 +35,12 @@ fixed-point arithmetic. A project can expose several entry points.
 
 Adder targets stateless computation. Keep state transitions, access control
 and protocol integration in the calling application.
+
+Signed arithmetic on `IntN n` wraps at the lane width and sign-extends
+the result. For example, `127 + 1` gives `-128` on `IntN 8`. Checked
+arithmetic in Solidity and Vyper reverts on that overflow. Use an explicit
+guard and `evmPanic! 0x11` to return Solidity’s arithmetic panic data.
+See the [user guide](docs/user-guide.md) for checked operations.
 
 ## Nine verified Osaka benchmarks
 
@@ -262,3 +269,8 @@ have separate reproduction instructions.
 
 See [how to add an example](docs/starting-an-example.md) and
 [browse the examples](examples/README.md).
+
+## License
+
+Adder is available under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE),
+at your option. See [NOTICE](NOTICE) for attribution.
