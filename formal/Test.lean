@@ -6,6 +6,7 @@ import Test.PreludeTest
 import Test.ReadTest
 import Test.RefineArrTest
 import Test.RegionTest
+import Test.RelationsTest
 import Test.SatelliteTest
 import Test.SurfaceAbiTest
 import Test.SwarTest

@@ -14,6 +14,7 @@ import Adder.Proof.Dispatch
 import Adder.Proof.Call
 import Adder.Proof.Aside
 import Adder.Proof.Refine
+import Adder.Proof.Relations
 import Adder.Plain
 import Adder.Surface.Expr
 import Adder.Surface.Do
