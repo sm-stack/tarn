@@ -81,10 +81,8 @@ contract LeanSphincs160Test {
     function mutations(uint256 v) internal view {
         bytes memory cd = vector(v);
         for (uint256 i; i < 1024; ++i) flip(cd, 4 + i / 8, i % 8);
-        for (uint256 i; i < SIG; ++i) flip(cd, 196 + i, i % 8);
-        for (uint256 p = 3760; p <= 5568; p += 904) {
-            for (uint256 i; i < 32; ++i) flip(cd, 196 + p + i / 8, i % 8);
-        }
+        // Sweep the entire signature, including all three WOTS+C counters.
+        for (uint256 i; i < 8 * SIG; ++i) flip(cd, 196 + i / 8, i % 8);
         for (uint256 mask = 1; mask < 8; ++mask) {
             for (uint256 i = 8; i <= 32; ++i) {
                 if (mask & 4 == 0 && i < 20) continue;
@@ -129,6 +127,15 @@ contract LeanSphincs160Test {
                 mstore(add(moved, 196), not(0))
             }
             both(moved, true);
+            // Offset 161 is unaligned. End immediately after the signature.
+            assembly ("memory-safe") {
+                mcopy(add(moved, 197), add(moved, 228), add(32, SIG))
+                mstore(add(moved, 164), 161)
+                mstore(moved, add(197, SIG))
+            }
+            both(moved, true);
+            moved[197] ^= 0x01;
+            both(moved, false);
             // Both adjacent signature lengths have the same ABI padded length.
             assembly ("memory-safe") { mstore(add(cd, 196), add(SIG, 1)) }
             both(cd, false);

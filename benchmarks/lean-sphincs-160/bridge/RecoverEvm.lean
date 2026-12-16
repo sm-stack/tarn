@@ -45,12 +45,21 @@ theorem wots_leaf (seed : Nat) (a : Loc) (ha : Small a)
     (d pos : Nat) (hp : pos < 2^80) :
     high 20 (wotsLeaf (cd := cd) (seed := seed) (base := keyed a) (d := d) (pos := pos)) =
       recovered (seed := high 20 seed) (a := a) (data := dataOf cd) (pos := pos) (d := d) := by
-  have step (k i j : Nat) (hj : j = k+i) (hi : k+i < 40) :
-      high 20 (endpoint (cd := cd) (seed := seed) (address := wor (keyed a) (wshl 112 j))
-        (pos := wadd (wmul S160.n k) pos) (digits := wshl (wmul 4 k) d) (i := i)) =
-      part (cd := cd) (seed := seed) (a := a) (pos := pos) (d := d) (i := k+i) := by
-    rw [show j = wadd k i by unfold wadd; omega]
-    exact end_eq (hc := hc) (seed := seed) (ha := ha) (d := d) (hp := hp) (hi := hi)
+  have first (k : Nat) (hk : k < 40) :
+      high 20 (endpoint cd seed (wor (keyed a) (wshl 112 k))
+        (wadd (wadd 4 (wmul S160.n k)) pos) (wshl (wmul 4 k) d) 0) =
+      part cd seed a pos d k := by
+    rw [show wadd (wadd 4 (wmul S160.n k)) pos = pos+4+20*k by
+      unfold wadd wmul S160.n; omega]
+    exact end_eq cd hc seed a ha pos d k 0 hk
+  have second (k : Nat) (hk : k+1 < 40) :
+      high 20 (endpoint cd seed (wor (keyed a) (wshl 112 (wadd k 1)))
+        (wadd (wadd (wadd 4 (wmul S160.n k)) pos) S160.n) (wshl (wmul 4 k) d) 1) =
+      part cd seed a pos d (k+1) := by
+    rw [show wadd k 1 = k+1 by unfold wadd; omega,
+      show wadd (wadd (wadd 4 (wmul S160.n k)) pos) S160.n = pos+4+20*(k+1) by
+        unfold wadd wmul S160.n; omega]
+    exact end_eq cd hc seed a ha pos d k 1 hk
 
   simp only [wotsLeaf, chainPair, hash_node cd hc, input_pair, input_node, opShl, opMul, opAdd, opOr,
     header_eq (ha := ha) (ht := (by decide : 1 < 256)), zero_suffix,
@@ -58,7 +67,7 @@ theorem wots_leaf (seed : Nat) (a : Loc) (ha : Small a)
   apply congrArg (List.take 20)
   apply congrArg hash
   iterate 7 apply congrArg (List.append _)
-  simp (disch := decide) only [step]
+  simp (disch := decide) only [first, second]
   rw [show List.range 40 =
       [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19,
        20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39] by decide]

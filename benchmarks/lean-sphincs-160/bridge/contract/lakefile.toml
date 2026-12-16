@@ -1,5 +1,5 @@
 # Use the generated sources verbatim. A Statements root would also claim
-# upstream's Statements.Security, so list only exact module names.
+# upstream's Statements.Correctness and Statements.Security.
 name = "contract"
 defaultTargets = ["VerifiedContract"]
 
@@ -28,5 +28,12 @@ globs = [
   "ArtifactPart30", "ArtifactPart31", "ArtifactPart32", "ArtifactPart33", "ArtifactPart34",
   "ArtifactPart35", "ArtifactPart36", "ArtifactPart37", "ArtifactPart38", "ArtifactPart39",
   "ArtifactPart40", "ArtifactPart41", "ArtifactPart42", "ArtifactPart43", "ArtifactPart44",
+  "ArtifactPart45", "ArtifactPart46", "ArtifactPart47", "ArtifactPart48", "ArtifactPart49",
+  "ArtifactPart50", "ArtifactPart51", "ArtifactPart52", "ArtifactPart53", "ArtifactPart54",
+  "ArtifactPart55", "ArtifactPart56", "ArtifactPart58", "ArtifactPart59", "ArtifactPart60",
+  "ArtifactPart61", "ArtifactPart62", "ArtifactPart63", "ArtifactPart64", "ArtifactPart65",
+  "ArtifactPart66", "ArtifactPart67", "ArtifactPart68", "ArtifactPart69", "ArtifactPart70",
+  "ArtifactPart71", "ArtifactPart72", "ArtifactPart73", "ArtifactPart74", "ArtifactPart75",
+  "ArtifactPart76", "ArtifactPart77", "ArtifactPart78", "ArtifactPart79",
 ]
 leanOptions = { maxHeartbeats = 64000000, maxRecDepth = 65536, weak.adder.kernelSeconds = 300, weak.adder.projectSites = true }
