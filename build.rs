@@ -14,7 +14,7 @@ fn main() {
         ),
         (
             "Evm",
-            "3b32fb4f1e0d4794af3e9fa3deb8ca67a66fd7e3c2058a2f02c8a4d32756ab1b",
+            "cec56cdb6518e6ce85ad999cc74630164a04776f941d90792de97c4f0957b460",
         ),
         (
             "Check",
