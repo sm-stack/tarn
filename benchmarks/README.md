@@ -11,11 +11,11 @@ sizes exclude creation code.
 | [Falcon-512](falcon512/README.md) · ETHFALCON KAT 16 | 830,567 | 4,677 B | The 100 known-answer tests (KATs) averaged 832,155.15 gas. | 10 | 3/3 |
 | [leanSPHINCS-144](lean-sphincs-144/README.md) · `key0_0` | 70,671 | 21,704 B | 13.6% below official Solidity (81,822) and 10 gas below hand-tuned ZeroDev (70,681). The `kat` fixture used 70,658 gas. | 220 | 4/4 |
 | [leanSPHINCS-160](lean-sphincs-160/README.md) · `key0_0` | 79,193 | 24,558 B | Ten valid calls averaged 79,203.9 gas vs 90,019.8 for Solidity (−12.0%). Only 18 B remain under EIP-170. | 190 | 12/12 |
-| [ML-DSA-44](mldsa/README.md) · `seed` | 1,130,074 kernel / 1,136,588 adapted | 19,123 B kernel | Adder used less gas on 100/100 KATs, totaling 161,370,350 gas vs 172,581,722 for Fireblocks (−6.50%). | 39 | 15/15 |
+| [ML-DSA-44](mldsa/README.md) · `seed` | 1,127,041 kernel / 1,133,555 adapted | 19,266 B kernel | Adder used less gas on 100/100 KATs, totaling 161,114,726 gas vs 172,581,722 for Fireblocks (−6.64%). | 39 | 15/15 |
 | [Lighter BLS12-381 PLONK](zklighter/README.md) · batches 293213 and 293211 | 354,685 | 10,419 B | Solidity used 357,074 gas (−0.67% for Adder) and 8,073 B. | 58 per key | 12/12 |
-| [Ziren STARK](ziren/README.md) · `CompactShrink` | **9,838,314** raw / 10,141,445 Mode 3 | 48,385 B across 3 contracts | OPSuccinct used 10,580,055 gas raw (−7.01% for Adder) and 10,790,610 in Mode 3 (−6.02%). | 273 | 5/5 |
-| [Airbender v3](airbender/README.md) · `ethproofs_soundcalc` | **3,340,166** raw / 3,502,427 wrapped | 43,457 B across 2 contracts | ZKsync’s 2,794-line Yul verifier used 3,656,477 gas. Adder saved 8.65% raw and 4.21% wrapped. | 121 | 54/54 |
-| [Curve StableSwap-NG Math](curve-stableswap/README.md) · 13 fixtures covering `get_D`, `get_y` and `get_y_D` on 2-, 3- and 4-coin pools plus `exp` | 49,283 total | 3,658 B | Solidity 0.8.30 (`--via-ir`) used 74,150 gas (−33.5% for Adder) and 2,825 B. | 11 | 14/14 (5 × 512 = 2,560 fuzz runs) |
+| [Ziren STARK](ziren/README.md) · `CompactShrink` | **9,734,019** raw / 10,037,150 Mode 3 | 47,639 B across 3 contracts | OPSuccinct used 10,580,055 gas raw (−8.00% for Adder) and 10,790,610 in Mode 3 (−6.98%). | 286 | 5/5 |
+| [Airbender v3](airbender/README.md) · `ethproofs_soundcalc` | **3,327,543** raw / 3,489,804 wrapped | 42,856 B across 2 contracts | ZKsync’s published Yul verifier used 3,656,477 gas. Adder saved 9.00% raw and 4.56% wrapped. | 125 | 54/54 |
+| [Curve StableSwap-NG Math](curve-stableswap/README.md) · 13 fixtures covering `get_D`, `get_y` and `get_y_D` on 2-, 3- and 4-coin pools plus `exp` | 42,064 total | 3,459 B | Solidity 0.8.30 (`--via-ir`) used 74,150 gas (−43.3% for Adder) and 2,825 B. | 11 | 14/14 (5 × 512 = 2,560 fuzz runs) |
 
 ## How to read the results
 
@@ -40,26 +40,26 @@ require separate evidence.
   requires canonical calls.
 - **ML-DSA-44** includes a separate 483 B Solidity adapter in the adapted
   seed and KAT comparisons. The adapter lies outside the theorem. With it,
-  Adder saved 81,357 gas on the seed call against Fireblocks (1,217,945 gas)
-  and 11,211,372 gas across the 100 KATs. Both implementations use prepared
+  Adder saved 84,390 gas on the seed call against Fireblocks (1,217,945 gas)
+  and 11,466,996 gas across the 100 KATs. Both implementations use prepared
   keys. Measurements exclude registration, key preparation and deployment.
 - **Lighter** spends 95.2% of execution gas on precompiles for batch 293213.
   Both proofs pass with the Ethereum mainnet key and fail with the GitHub
   key, matching the corresponding Solidity builds.
 - **Ziren** compiles directly from the checked-in Lean source.
-  Both encodings use the same 206 KB proof. Adder saved 741,741 gas raw
-  and 649,165 gas in Mode 3 against OPSuccinct. Mode 3 includes the 985 B
-  ZeroRuns Solidity wrapper, bringing the total to 49,370 B. The wrapper
+  Both encodings use the same 206 KB proof. Adder saved 846,036 gas raw
+  and 753,460 gas in Mode 3 against OPSuccinct. Mode 3 includes the 985 B
+  ZeroRuns Solidity wrapper, bringing the total to 48,624 B. The wrapper
   lies outside the raw theorem. Including base and calldata charges, Anvil
-  receipts show 13,033,538 gas raw and 12,997,665 in Mode 3. Raw deployment
-  costs 10.57M gas (10,570,640) for Adder vs 144.55M for OPSuccinct, which
-  spans 48–49 contracts (658,679 B).
+  receipts show 12,929,243 gas raw and 12,893,370 in Mode 3. Raw deployment
+  costs 10,408,426 gas for Adder vs 144,547,894 for OPSuccinct, which
+  uses 48 satellites (658,679 B including the main contract).
 - **Airbender** uses one 109,268 B registry proof. The wrapped call includes
   the 590 B `IVerificationRegistry` adapter and registry call. Both sit
   outside the raw theorem.
-- **Curve StableSwap-NG Math** uses 23.5–38.0% less gas in Adder than in
-  Solidity for the Newton solvers. Adder pays more for `exp` (+60–100 gas
-  per call) and has a larger runtime (+833 B).
+- **Curve StableSwap-NG Math** uses 25.0–50.0% less gas in Adder than in
+  Solidity across the nine pool calls. The four `exp` calls cost 1,980 gas
+  in Adder vs 2,368 in Solidity. Adder’s runtime is 634 B larger.
 
 ## Reproduction
 

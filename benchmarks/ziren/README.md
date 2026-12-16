@@ -105,7 +105,7 @@ transaction receipts with the release revm opcode trace.
 - [mode3.abi](test/mode3.abi) is the 181,636-byte call made with
   `encode_zero_runs(packet, 20992, 3835, 8)` from
   [OPSuccinct](https://github.com/ProjectZKM/OPSuccinct/tree/f7fcb145efb4602369ab3a2282e166612286e3f9/contracts/ziren-shrink-verifier).
-  The MIT [dictionary decoder](test/HashDictionaryWire.sol) adapts that
+  The [MIT-licensed](LICENSE-OPSUCCINCT) [dictionary decoder](test/HashDictionaryWire.sol) adapts that
   revision to track the output cursor directly. Both ABI hashes are pinned
   in Forge and Rust.
 - [Replay.lean](Replay.lean) independently decodes Mode 3 and checks the

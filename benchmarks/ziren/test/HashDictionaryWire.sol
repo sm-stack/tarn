@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: MIT
+// Adapted from ProjectZKM/OPSuccinct at f7fcb145efb4602369ab3a2282e166612286e3f9.
+// This version tracks the output cursor directly. See ../LICENSE-OPSUCCINCT.
 pragma solidity ^0.8.30;
 
 /// Lossless transport for the fixed hash section of an approved raw packet.
