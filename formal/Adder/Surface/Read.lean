@@ -3267,6 +3267,17 @@ private def decidedSide? (b : Expr) : MetaM (Option (Expr × Expr)) := do
   let h := mkApp3 (mkConst (if yes then ``of_decide_eq_true else ``of_decide_eq_false)) p d (← mkEqRefl v)
   return some (← selectSide b yes h, if yes then b.getArg! 3 else b.appArg!)
 
+theorem sameBind (σ α : Type) (a b : May σ) (k l : σ → May α)
+    (ha : a = b) (hk : ∀ s, k s = l s) :
+    Except.bind a k = Except.bind b l := by rw [ha, funext hk]
+
+private def sameBindProof (l r h : Expr) (go : Expr → Expr → Expr → MetaM Expr) : MetaM Expr := do
+  let hk ← withLocalDeclD `s (l.getArg! 1) fun s => do
+    let e ← go s (l.appArg!.beta #[s]) (r.appArg!.beta #[s])
+    mkLambdaFVars #[s] e
+  return mkAppN (mkConst ``sameBind) #[l.getArg! 1,l.getArg! 2,l.appFn!.appArg!,r.appFn!.appArg!,
+    l.appArg!,r.appArg!,h,hk]
+
 -- The source simplifier distributes a bind over a throwing helper's
 -- tests. Mirror that distribution on the interpreter side, preserving
 -- the callee's result encoding in the success continuation.
@@ -3296,10 +3307,14 @@ private partial def linkTests (lhs src : Expr) : MetaM Expr := do
   let view (x : Expr) := withCanUnfoldPred (fun _ c => pure (![ ``Except.bind, ``_root_.ite, ``loopExc ].contains c.name)) (whnf x)
   let b ← view lhs
   if b.isAppOf ``Except.bind then
-    if !choice then
-      -- Returning the result of an opaque May frame leaves an identity bind.
-      let h := mkApp2 (mkConst ``bindPure) (b.getArg! 1) (b.getArg! 3)
-      if ← isDefEq (← inferType h) (← mkEq b src) then return h
+    if !choice && !src.isAppOf ``Except.bind then
+      -- Inspect the return on a fresh value, without comparing the entire
+      -- bind against a source term that may contain the whole frame table.
+      let identity ← withLocalDeclD `s (b.getArg! 1) fun s => do
+        let body ← view (b.appArg!.beta #[s])
+        unless body.isAppOfArity ``Except.ok 3 do return false
+        return (← whnf body.appArg!) == s
+      if identity then return mkApp2 (mkConst ``bindPure) (b.getArg! 1) (b.getArg! 3)
       return ← mkEqRefl src
     -- Expose a retained callee's join under its bind by congruence.
     -- Conversion here can repeatedly reduce the callee's continuation.
@@ -3323,6 +3338,9 @@ private partial def linkTests (lhs src : Expr) : MetaM Expr := do
         t.getArg! 3,t.appArg!,b.appArg!]
       return ← mkEqTrans h (← linkTests (← inferType h).appArg! src)
     if t.isAppOf ``Except.ok then return ← linkTests (mkApp b.appArg! t.appArg!) src
+    -- Match the retained call once, then link its success continuation.
+    if src.isAppOfArity ``Except.bind 5 then
+      return ← sameBindProof b src (← mkEqRefl t) (fun _ => linkTests)
   if choice && b.isAppOfArity ``_root_.ite 5 then
     if let some (sel, next) ← decidedSide? b then
       return ← mkEqTrans sel (← linkTests next src)
@@ -3785,17 +3803,6 @@ private def onceRun (x h : Expr) : MetaM Expr := do
   let op := a[3]!.getAppArgs
   let u := mkAppN (mkConst ``runOnce) (a[:3].toArray ++ a[4:].toArray ++ op[1:4].toArray ++ op[5:].toArray)
   mkEqTrans e u
-
-theorem sameBind (σ α : Type) (a b : May σ) (k l : σ → May α)
-    (ha : a = b) (hk : ∀ s, k s = l s) :
-    Except.bind a k = Except.bind b l := by rw [ha, funext hk]
-
-private def sameBindProof (l r h : Expr) (go : Expr → Expr → Expr → MetaM Expr) : MetaM Expr := do
-  let hk ← withLocalDeclD `s (l.getArg! 1) fun s => do
-    let e ← go s (l.appArg!.beta #[s]) (r.appArg!.beta #[s])
-    mkLambdaFVars #[s] e
-  return mkAppN (mkConst ``sameBind) #[l.getArg! 1,l.getArg! 2,l.appFn!.appArg!,r.appFn!.appArg!,
-    l.appArg!,r.appArg!,h,hk]
 
 -- Separate the state-producing part from the common continuation. The
 -- latter is compared once, even for several successive conditionals.
