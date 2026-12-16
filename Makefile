@@ -35,9 +35,9 @@ build:
 test:
 	cargo test --release --workspace
 
-# These projects share the local Adder Lake package.
-check-smoke:
-	LEAN_NUM_THREADS=2 CHECK_JOBS=1 CARGO_BUILD_JOBS=2 cargo test --release --test project -- --ignored --test-threads=1
+# Prebuild shared imports. The example Makefiles run the three full suites by name.
+check-smoke: lean
+	LEAN_NUM_THREADS=2 CHECK_JOBS=2 CARGO_BUILD_JOBS=2 cargo test --release --test project -- --ignored --test-threads=4 --skip highlevel_frontend --skip osaka_clz --skip osaka_rom
 
 lean:
 	cd formal && lake build

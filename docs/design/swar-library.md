@@ -149,80 +149,16 @@ The test module pins the dependencies of public results with
 `#guard_msgs` and `#print axioms` and checks the entire SWAR theorem
 namespace against the allowlist `[propext, Quot.sound]`. Separate
 generated `Runs` proofs establish each runtime against its own Lean
-entry for every call. The paired executions below check the complete
+entry for every call. The paired benchmark executions check the complete
 wire format empirically. The prime-field loops assume reduced inputs
 to isolate arithmetic and array costs. Validate untrusted inputs as in
 the first example.
 
-## Benchmarks
+## Reproduce the comparison
 
-Both versions read identical calldata and return every result. The
-scalar loops extract one element at a time and repack the result. The
-SWAR versions consume packed inputs directly. The comparison includes
-the resulting differences in loop, extraction, array and packing costs.
-
-* BabyBear computes 64 four-coordinate vectors times a common scalar
-  plus a second vector array. This measures 256 base-field multiply-adds.
-  A general extension-field product would also need cross terms.
-* Falcon computes the same operation on 256 polynomial coefficients
-  in 32 eight-lane words. Each prime-field call supplies a scalar word,
-  then all of the multiplicands, then all of the addends.
-* GF(16) takes two groups of four planes followed by a word equal to
-  256. Both versions check that count. Each call includes all 256
-  ordered element pairs. The scalar loop reconstructs one element at a
-  time and the bitsliced version operates directly on the eight words.
-
-| Workload | Scalar gas | SWAR gas | Scalar bytes | SWAR bytes | Returned bytes |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| BabyBear | 59,329 | 18,026 | 1,377 | 1,514 | 2,048 |
-| Falcon | 57,608 | 8,785 | 650 | 797 | 1,024 |
-| GF(16) | 124,273 | 356 | 273 | 136 | 128 |
-
-Gas is revm Osaka execution gas on trial zero, excluding intrinsic
-transaction costs. The instruction trace sum agrees with the call
-result. The prime-field scalar on this trial is `p-1`. The
-[Rust driver](../../benchmarks/swar/measure.rs) compares every returned
-byte in 16 paired calls per workload with an independent reference.
-The binary reference uses carryless convolution and long division.
-
-The following measurements are from a fresh project for each variant
-on Apple silicon with Lean 4.33.0 and the Adder library already built.
-Each command follows the preceding build or verify step. The macOS
-`/usr/bin/time -l` real time and maximum resident set size are per
-command. The RSS figure is a peak for an individual process. The
-separate watchdog tracks the process group. Host load affects timing.
-
-| Source | Verify (s) | Verify peak RSS (bytes) | Audit (s) | Audit peak RSS (bytes) |
-| --- | ---: | ---: | ---: | ---: |
-| [BabyScalar](../../benchmarks/swar/BabyScalar.lean) | 14.28 | 1,869,447,168 | 11.68 | 1,488,355,328 |
-| [BabyPacked](../../benchmarks/swar/BabyPacked.lean) | 14.42 | 1,884,766,208 | 12.28 | 1,463,238,656 |
-| [FalconScalar](../../benchmarks/swar/FalconScalar.lean) | 7.11 | 1,681,408,000 | 7.73 | 1,454,882,816 |
-| [FalconPacked](../../benchmarks/swar/FalconPacked.lean) | 7.46 | 1,719,353,344 | 7.82 | 1,452,802,048 |
-| [BinaryScalar](../../benchmarks/swar/BinaryScalar.lean) | 4.19 | 1,819,443,200 | 6.22 | 1,427,587,072 |
-| [BinaryPacked](../../benchmarks/swar/BinaryPacked.lean) | 3.39 | 1,572,667,392 | 5.76 | 1,427,390,464 |
-
-### Reproduce on macOS
-
-Run from the checkout with the pinned Lean toolchain, Cargo and Rust.
-
-```sh
-benchmarks/swar/run.sh
-```
-
-The [script](../../benchmarks/swar/run.sh) sets `LEAN_NUM_THREADS=2`,
-`CHECK_JOBS=1` and `CARGO_BUILD_JOBS=2`. It samples RSS for each job,
-with 6 GiB per process and 8 GiB per process group. It builds the tools,
-creates fresh projects under `/tmp/adder-dx/w1/` and prints the directory
-containing the proofs, runtime hex and timing logs. For each of the six
-sources it runs the following commands with the release CLI on PATH.
-
-```sh
-adder build --fast
-adder verify
-adder audit .adder/out/bench.hex
-```
-
-All six results reported `[propext, Quot.sound]`, passed both tamper
-checks and passed kernel replay. The runtime comparison uses the hex
-from those same projects. The normal `make check` includes the library
-tests. The timed benchmark suite runs separately.
+See [benchmarks/swar](../../benchmarks/swar) for paired workloads.
+Check the lane count, operation and input bounds before comparing gas.
+The [BabyBear example](../../examples/highlevel/baby/src/Main.lean)
+shows the wire format. Run `adder inspect` in the project to review which
+range checks are actually in the entry. A proof about reduced lanes
+requires evidence for those bounds on every accepted input.

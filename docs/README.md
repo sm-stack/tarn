@@ -7,9 +7,17 @@
 - [Build your first contract](user-guide.md#five-minute-quickstart) and [test boundary cases](user-guide.md#test-a-boundary).
 - [Infer a Solidity interface](user-guide.md#infer-a-solidity-interface), [deploy with Foundry](user-guide.md#deploy-from-foundry) and [audit deployed bytes](user-guide.md#audit-a-deployment).
 - [Read a typed entry](../tests/fixtures/s3/src/Main.lean) alongside its [Solidity callers](../tests/fixtures/s3/test/Inbox.t.sol).
-- [Add a worked example](starting-an-example.md) to the compiler test suite.
+- [Add a worked example](user-guide.md#starting-an-example) to the compiler test suite.
+
+- [Load complete calldata](user-guide.md#load-complete-calldata) for tests and benchmarks.
+- Review the expanded entry with `adder inspect` and read the
+  [precompile failure policy](user-guide.md#call-an-osaka-precompile).
+- Check [the EthLib bridge](../bridges/ethlib/README.md) for Osaka frame refinement.
 
 ## Compiler design
+
+The core uses Rust and Lean v4.36.0. Start with architecture for the
+specification boundary and testing for the parallel `make check-smoke` gate.
 
 | Topic | Guides |
 | --- | --- |

@@ -18,35 +18,28 @@ Decisions already made; do not reopen them without being asked:
   is not involved.
 - Inlining into a Solidity contract through Yul `verbatim` is the opt-in
   form, for functions too small to pay for a call.
-- Keep the private verifier sources under `.context/heldout/stark128/`.
 - The EVM model is our own, in Lean core.
 - Control flow in the checker is segments between checker states, joined by
   proved rules: `seg_sound`, `forkVal_sound`, `choose_sound`, `ways_sound`,
   `loop_sound`, `loop_leaves`, `revert_in`, `call_to`, `aside_to`.
-- The check has two layers: the code computes the kernel of words the
-  optimizer hands over, and that computes the source (`Refine.lean`).
+- The lower check connects code to a lowered computation. The upper
+  check establishes agreement with the source.
 
-The language today is part of the target: `input`, `const`, `add`, `mul` and
-`neg` modulo the kernel's modulus, the word operations, `ite`, `loop`
-with `pick`, `require`, and what a call brings: a calldata word at a
-computed offset, the data's length, the value sent, and the hash of whole
-words or of bytes of words. A loop's count is a
-node of the kernel, its state is residues, words or both, its body sees
-only its state and the turns left. A function is a body called on some
-arguments; a loop inside a loop is a loop in a function the outer loop's
-body calls. A body may require, and may stop its loop. A revert carries
-bytes fixed in the kernel. Memory a kernel writes, a value a turn of a
-loop computes kept in memory for the next and precompiles are goals, not
-features.
+Projects support typed ABI methods, word and modular arithmetic, loops,
+early exits, arrays, hashes, precompiles, ROM and split deployments.
+Scalar proofs use a kernel of words. Array proofs use an array-aware
+copy and `RefineArr`. The Yul fragment path has only a Rust check.
 
 ## Commands
 
 ```bash
+adder inspect                          # Expanded entry, selectors, axioms and reachable helpers
 make build                             # Optimizer, EVM runner, example crates
 make test                              # Rust unit tests
 make lean                              # Checker and its soundness proof
 make rules                             # Tests, the library, then the check of each kernel under tests/
-make check                             # All of the above, then every example's check
+make check-smoke                       # Prebuild Lean, run isolated project tests on four workers
+make check                             # Rules and examples, separate from check-smoke
 make -C examples/exp64 check           # Lean proofs, tamper rejection, EVM comparison and packaging
 make -C examples/exp64 regen           # Rebuild the proved artifact
 make -C examples/exp64 proofs          # Rewrite only its Lean proof
@@ -58,10 +51,9 @@ make -C examples/exp64 pack            # Run the Solidity integration test in Fo
 ```
 
 Needs `cargo`, `lake` (Lean 4.36.0) and `forge`; `verbatim` also needs solc
-0.8.34 (`SOLC=<path>`). There is no Go and no Python here: write tooling as a
-subcommand of `adder`, or of the example's crate when it serves one example.
-The exception is anything that must run the checker itself, which is Lean
-(`formal/Adder/Gen.lean`). Run `make check` before calling a change to
+0.8.34 (`SOLC=<path>`). The compiler and formal library (`src/` and `formal/`)
+use Rust and Lean only. Optional measurement and fixture helpers under
+`benchmarks/` and `tests/fixtures/` can use Python. Run `make check` before calling a change to
 `formal/`, `src/` or an artifact done. For documentation-only changes, build
 nothing.
 
@@ -70,7 +62,7 @@ much longer than five minutes.
 
 ## Architecture
 
-Pipeline: Lean source -> graph text -> shared copy -> lower -> codegen ->
+Scalar pipeline: Lean source -> graph text -> shared copy -> lower -> codegen ->
 bytecode, kernel of words, facts and witness -> `Gen` (runs both checks,
 writes the artifact file) -> one `decide +kernel` per segment and per 400 facts -> `seg_sound`,
 `last_sound` and `refine_outcome`. For field arithmetic in a straight line
@@ -80,36 +72,26 @@ the Rust check (`lift.rs`) runs first.
   checkers and their soundness, the reader of ordinary functions, `Gen`.
 - `src/`: the optimizer, a library plus the `adder` binary.
 - `evmrun/`: a workspace crate over revm (Osaka), library and binary.
-- `examples/<name>/`: one worked example each, with its own Makefile:
-  `calldata`, `exp64`, `math` and `merkle`.
-- `tests/<name>/`: kernels written to take a rule of the checker or a path
-  of the optimizer, in the shape of an example: `straight`, `control`,
-  `hash`, `do`, `array`; and `meaning`, hand kernels of `Kernel.lean` held to functions.
+- `examples/` includes calldata, exp64, math, merkle, clz, rom and
+  highlevel. Find the SWAR example in `examples/highlevel/baby` and
+  measurements in `benchmarks/swar`.
+- `benchmarks/` has eight verifiers including lean-sphincs-144
+  (directory `lean-sphincs`), lean-sphincs-160, airbender, broadcaster,
+  falcon512, mldsa, ziren and zklighter.
+- `tests/` contains straight, control, hash, do, array and meaning rule
+  suites plus project fixtures.
+- `bridges/ethlib/` is a separate Osaka refinement package without Mathlib.
+  See its README for `Paid`, `Discipline` and the additional inherited
+  `Classical.choice` dependency.
 
-### Compiler and Examples
+### Compiler and examples
 
-The root holds only code that works for any kernel. Everything about one
-kernel lives in `examples/<name>/`: its Lean source and statements
-(`formal/`, a Lake package that requires `../../../formal`), its constants,
-its Solidity baseline (`baseline/`), its crate (`rust/`, a workspace member:
-any Rust-source variant and the example's generators), its proved outputs
-(`artifacts/`), and where it is packed a Solidity project that takes it
-(`pack/`). Never name a kernel, a constant table or a baseline contract in
-`src/`, `formal/Adder/` or `evmrun/`, an example's or a test's.
-
-`examples/` holds only what someone would deploy: a function that exists
-elsewhere, with a baseline that is not ours where there is one (a library
-as deployed, a verifier's own code). A kernel written to take a rule of
-the checker or a path of the optimizer is a test and lives in
-`tests/<name>/`, a directory of the same shape at the same depth, so that
-its Makefile and its Lake package read the root as an example's do. A
-test's baseline is a Solidity version written here. The README's tables
-of gas are made from `examples/` alone. `make rules` checks the library
-and the tests, and `make check` goes on to the examples: after a change
-to the checker, run the first before waiting for the second.
-
-`adder` reads a graph file and nothing else. A new source front end writes
-that text; it does not add a subcommand.
+Keep kernel-specific data, baselines and generators with their examples.
+Use `docs/user-guide.md#starting-an-example` for dedicated Lake packages.
+The project CLI reads Lean projects via `Adder.toml` and exports graphs.
+The low-level `adder lean` command accepts graph text directly.
+`calldata_file` in `[[test]]` and `[[bench]]` supplies complete input bytes
+inside the project. Omit selectors, argument lists and function names.
 
 ### Trust Boundary
 
@@ -123,6 +105,10 @@ all of the following where used.
   operations, type conversions, slices and calldata reads. Review the ABI
   layout in `PreludeABI.lean` and the expanded entry for selectors, argument
   decoding, value checks and reverts. `Prelude.lean` contains the frontend.
+- `Precompile.ofAddr` covers the ten standard addresses 0x01–0x0a,
+  seven BLS12-381 operations and P256Verify at 0x100. Default failure
+  (`none`) must REVERT. Only an explicit `Precompiles.tryWord` permits
+  a local fallback for that call.
 - Review `Precompiles.lean` and every use of `Precompiles.tryWord`. EIP-150
   can leave gas for the failure arm even when the subcall runs out of gas.
 - `DynamicReturn.lean` encodes the response. Each dynamic calldata slice
@@ -215,6 +201,15 @@ is committed: it pins revm, and the gas figures depend on it.
 
 ## Testing
 
+- `make check-smoke` depends on `lean`. Keep generated files local to
+  each worker. The full `highlevel_frontend`, `osaka_clz` and `osaka_rom`
+  tests run by exact name under `make check` and are skipped in smoke.
+  Smoke audits reuse the prebuilt library. Normal audits replay the
+  import closure with `leanchecker --fresh`.
+- Project builds default to 200 optimizer runs. Weighted `[[bench]]` cases
+  drive selection when present. The dedicated examples below have their
+  own comparison settings.
+
 - An artifact is done when three things hold: the Lean theorem builds, the
   tampered copies are refused (`make tamper`), and the EVM run agrees with
   the baseline on 5,000 inputs (`make diff`), called directly and from a
@@ -235,7 +230,7 @@ is committed: it pins revm, and the gas figures depend on it.
   refuses the run (`docs/design/testing.md`: the rules no artifact takes).
 - Gas figures come from `evmrun` (revm, Osaka) and are execution gas, without
   the transaction's intrinsic cost. The baseline is solc 0.8.34, via-IR, 500
-  runs, and `adder` takes the same number as `--runs` (500 unless given): a
+  runs, and the graph command takes the same number as `--runs` (500 unless given): a
   byte of code costs 200 gas once, spread over that many calls. The cost model in `codegen.rs` must agree with the measured gas; when
   it does not, the model is wrong.
 - That agreement is checked: `adder lean` writes `<name>.gas` beside each
@@ -278,8 +273,7 @@ is committed: it pins revm, and the gas figures depend on it.
 - Start each module with a doc comment saying what it does and what it does
   not: `//!` in Rust, `/- ... -/` in Lean.
 - Follow the patterns already in a file before adding a new one.
-- Rust: `adder` depends on `ruint` and `serde_json` (for solc's standard
-  JSON), `evmrun` on `revm`. Add a dependency only when asked.
+- Check `Cargo.toml` for Rust dependencies. Add a dependency only when asked.
 - Lean: state each final theorem in a `Statements.lean` that says what a
   reader has to review. A kernel that requires something is stated with
   `Runs` and `outcome`, one that does not with `Returns` and `denote`.
@@ -287,26 +281,6 @@ is committed: it pins revm, and the gas figures depend on it.
 
 ## Design Notes
 
-`docs/design/` holds each decision as it was made: the reason, the rules by
-name, the figures, what was tried and not adopted, what is not done. Read
-the file before changing what it covers:
-
-- `control-flow.md`: segments, branches, requirements, loops, dispatch.
-- `memory.md`: the model's memory, the checker's, stores and hashes of bytes.
-- `calls.md`: functions, calls, regions, results written at an address.
-- `layers.md`: the kernel of words, the certificate, a hint, sums at once.
-- `reader.md`: `plain_kernel`, `iterate`, `unrolled`, `upto`, `@[plain_fn]`, a choice of outcomes.
-- `layout.md`: the optimizer's order, branches, jumps by a table (and the
-  checker's rule for one), a loop's shape, depth of swap, memory.
-- `language.md`: a call's data, hashes, the modulus, residues and words.
-- `kernel-check.md`: what `decide +kernel` evaluates, a generated file.
-- `verbatim.md`: a fragment, `yul.rs`.
-- `packaging.md`: a contract handed to a Solidity project: `deploy`, `pack`.
-- `testing.md`: the rules and tamper cases artifacts take, the cost check.
-- `architecture.md`: a module, an example or a test, code of others.
-- `docs/starting-an-example.md` is the guide to a new example, no record.
-
-This file holds rules, commands and where things go, and changes only when
-one of those does. The record of a stage (what was built, what was measured,
-what was not done) goes in the file of `docs/design/` that owns the topic.
-Past 300 lines, something here belongs there.
+See [the design index](docs/README.md) before changing a subsystem.
+Keep design documents focused on current behavior, proof obligations
+and regression tests. Put worked examples in [the user guide](docs/user-guide.md).

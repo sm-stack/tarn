@@ -10,11 +10,12 @@ stateless satellites through `STATICCALL`. Clients need only Main's address.
 runs first. A layout up to 24,576 bytes stays eligible unless an explicit
 `max_module_bytes` or `max_proof_weight` excludes it. A split uses the smaller
 of 24,576 bytes and the configured cap for **each** runtime, including Main.
-The default `max_contracts = 8` includes Main.
+An explicit `max_contracts` includes Main. The automatic search allows up
+to eight contracts, or twelve at 1,000 or more optimizer runs.
 The proof budget defaults to unlimited. `"never"` ignores the tuning limits
 and requires a deployable single runtime.
 
-### Stage s-2 frame layout
+### Frame layout
 
 The [structured backend](../../src/codegen/structured/mod.rs) emits the entry
 and each lowered `FN` as an independent unit at PC zero. It knows their sizes
@@ -59,12 +60,12 @@ call has a known CREATE2 destination. It rechecks the final runtime sizes.
    array length. Re-run the search and consider the original candidates
    under the new costs. `adder profile` warns about selected cuts that no
    manifest case exercised.
-5. Rank by estimated overhead, then satellite count and stable placement
-   order. For each layout and sharing policy, execute up to three finalists
-   on every case. Check the declared results and select the lowest total
-   measured execution gas, breaking ties by contract count, then bytes.
-   With no cases, use the best static placement. This competition measures only the supplied inputs
-   and finalists. Deployment gas is reported separately.
+5. Run finalists against the workload. The bundle objective includes
+   deployment gas plus `optimizer_runs` times weighted mean execution gas.
+   The implementation compares totals without rounding that mean.
+   Explicit `[[bench]]` cases take priority. Otherwise use successful test
+   cases, falling back to all tests if every case expects a revert.
+   Without a workload, the graph estimate stands for one invocation.
 
 The surrogate charges 100 gas for each warm access and another 2,500 for
 the first access to a satellite per transaction. It estimates dispatch
@@ -117,7 +118,7 @@ argument of `adder audit` supplies Main. The satellites come from local files.
 
 ## Proof boundary
 
-Stage s-2 reuses the s-1 model unchanged. Its two additions were a default-empty `Chain.codeAt` in
+The model uses a default-empty `Chain.codeAt` in
 [Lang](../../formal/Adder/Lang.lean) and a nested `STATICCALL` step in
 [Evm](../../formal/Adder/Evm.lean). The existing Osaka precompile lookup
 takes priority, including addresses 11 through 17 and 256. Empty code still
@@ -126,7 +127,7 @@ stack and memory, bounded input bytes and the same chain. Both recursive
 calls use strictly smaller fuel. Return and revert copy at most the requested
 bytes and push one and zero respectively. A failed execution propagates
 failure. The model remains stateless and does not bound gas, physical memory
-or EVM call depth. `Plain.lean` is unchanged.
+or EVM call depth.
 
 [Check](../../formal/Adder/Check.lean) compares endpoint code, address, ID
 and both word widths. [Sound](../../formal/Adder/Sound.lean) proves
@@ -179,110 +180,16 @@ Main and statement with `leanchecker`. [Negative tests](../../formal/Adder/Satel
 cover changes to each descriptor field. The integration test also replaces
 the first satellite opcode and requires audit to fail.
 
-## Measurements
+## Frame and proof controls
 
-### Stage s-2 fixtures
+Explicit `split = "auto"` can enable automatic frame discovery. An empty
+`frames = []` keeps the explicit source boundaries. Named lists select
+definitions to mark. The optimizer can replicate leaves or inline calls
+selectively, so check the winning routes and frame assignments in
+`bundle.json`. A profile records the workload's execution through the
+linked modules. A missed route still needs a proof.
 
-The [project tests](../../src/project/smoke.rs) generate two single-source
-Lean projects. Both call `add(2, 8)` with default byte limits. Measurements
-exclude transaction intrinsic gas.
-
-| Project | Aggregate FN bytes | Main bytes | Satellite bytes | Execution gas | CREATE2 gas |
-| --- | ---: | ---: | --- | ---: | ---: |
-| arrayhash | 26,138 | 21,960 | 4,395 | 14,559 | 5,353,610 |
-| large | 73,457 | 21,332 | 21,843 + 21,843 + 10,923 | 45,776 | 15,369,924 |
-
-`arrayhash` writes an array, feeds its second element through twelve
-arithmetic and KECCAK256 stages and reads its first element after the
-remote calls. `large` keeps the loop helper local and runs 34 arithmetic
-stages. The tests enforce aggregate sizes above 25 KiB and 70 KiB, respectively.
-Three distinct finalists tied on each workload. Both passed
-verification, kernel replay, satellite mutation refusal and a local Osaka
-Anvil broadcast through Forge. The deployed runtimes matched the bundle.
-The ABI results matched direct Lean evaluation.
-
-The smaller `cold_boundaries` fixtures force a split by proof weight.
-The array transform used 4,059 gas for seven elements and 3,161 for zero.
-A fixed nine-element array with seven populated entries used 4,147 gas.
-A 32-byte slice at offset 68 used 3,545 gas. A masked three-byte slice at
-the same offset used 3,551 gas. With a live array in Main,
-SHA-256 used 3,699 gas, modexp 4,242, ecrecover 6,697 and P-256 verification
-10,617. The last two use invalid signature inputs to exercise the zero
-result. These figures include Main and its satellite.
-
-### Explicit byte cap
-
-The oversized fixture in [smoke.rs](../../src/project/smoke.rs) uses an ABI
-entry, a loop calling `hot` and twelve cold arithmetic stages. The monolith
-was 25,981 bytes. With a 10,500-byte cap the measured layout was as follows.
-
-| Runtime | Functions | Bytes | Body weight | Calls from Main for (2, 8) |
-| --- | --- | ---: | ---: | ---: |
-| Main | entry, hot, cold0–3 | 9,301 | 1,054 | — |
-| sat_0 | cold4–7 | 8,739 | 944 | 4 |
-| sat_1 | cold8–11 | 8,739 | 944 | 4 |
-
-The eight-turn call used 18,543 execution gas. CREATE2 deployment used
-5,469,785 execution gas. A Forge broadcast to local Osaka Anvil with normal
-size checks produced three exact `eth_getCode` matches. `eth_call` returned
-`0xd30cf879ffe269e5da4066f30c335d1d3ca4a2e8b8161549a78574bffef47246`,
-the same word as Lean's `add 2 8`.
-
-### WHIR helper workload
-
-The historical WHIR benchmark computed powers in a loop and spread
-the sum into lanes. The current verifier implements these operations
-in [Powers.lean](../../benchmarks/ziren/src/Powers.lean) and
-[Lanes.lean](../../benchmarks/ziren/src/Lanes.lean).
-This measures the two scalar helpers in isolation from the rest of the
-verifier. The same 641-byte source layout was forced into two placements
-by changing the proof cap. The inputs were `(count, shift) = (7, 7)` and
-`(64, 0)`. Each transaction starts with a cold satellite.
-
-| Osaka revm measurement | Local power, remote spread | Remote power, local spread |
-| --- | ---: | ---: |
-| Proof cap | 174 | 132 |
-| Main + satellite bytes | 614 + 129 | 248 + 504 |
-| Calls for 7 / 64 powers | 1 / 1 | 7 / 64 |
-| Execution gas for 7 powers | 6,746 | 8,300 |
-| Execution gas for 64 powers | 34,733 | 50,879 |
-| CREATE2 deployment execution gas | 213,294 | 215,102 |
-| First verify, seconds | 6.99 | 5.97 |
-| Maximum RSS, bytes | 1,589,116,928 | 1,566,490,624 |
-
-With the 174-instruction cap, branch and bound completed in eight visits.
-The three finalists cost 41,479, 59,179 and 59,709 gas across the two
-transactions. With the tighter cap it completed in six visits and revm
-priced the two finalists at 59,179 and 64,661 gas. In both searches the
-surrogate ranked the measured winner first.
-
-Keeping `power` local saved 16,146 gas for 64 iterations. The gas figures
-exclude transaction intrinsic gas. The profiler charges child steps
-separately from the caller's net STATICCALL overhead. Timings are single
-macOS `/usr/bin/time -l` observations on fresh project proofs after build,
-with the library already built and other checks running. Both audits passed.
-
-## Reproduce
-
-Run from the checkout with the pinned Lean toolchain, Rust and Foundry.
-
-```sh
-export LEAN_NUM_THREADS=2 CHECK_JOBS=1 CARGO_BUILD_JOBS=2
-cargo build --release
-make test
-make check
-cargo test --release --test project -- --ignored --nocapture
-```
-
-The project test deploys through Forge and compares the ABI result with
-an independently evaluated Lean result. For an RPC test on a retained build,
-start `anvil --hardfork osaka` on localhost. In its project directory run
-the following with an unlocked local Anvil sender.
-
-```sh
-cd .adder
-rpc=http://127.0.0.1:8545
-forge script out/Deploy.s.sol:Deploy --root . --rpc-url "$rpc" --broadcast --unlocked --sender "$ANVIL_SENDER"
-main=0x$(jq -r .main.address out/bundle.json)
-cast call "$main" 'add(uint256,uint256)(uint256)' 2 8 --rpc-url "$rpc"
-```
+A proof split divides generated declarations among Lake modules. It can
+apply to a single runtime. A contract split changes bytecode, deployment
+and theorem premises. See [kernel checks](kernel-check.md) for the former
+and [packaging](packaging.md) for verification of deployed dependencies.

@@ -1,8 +1,14 @@
 # Lean surface DSL and checked bounds
 
-The four-line [starter](../../src/project/Main.lean) is a complete
+The [starter](../../src/project/Main.lean) is a complete
 nonpayable contract. The [user guide](../user-guide.md) includes a
 two-route example, slices, errors and an array loop.
+
+[PreludeSpec](../../formal/Adder/PreludeSpec.lean) contains the ordinary
+definitions used by generated code. [Prelude](../../formal/Adder/Prelude.lean)
+provides syntax and elaboration. Inspect the result with `adder inspect`.
+See [reader](reader.md) for the source equation and [language](language.md)
+for precompile failure and word semantics.
 
 ## From a definition to a proof
 
@@ -26,7 +32,7 @@ two-route example, slices, errors and an array loop.
    responsible for individual accesses within that slice.
 4. The wrapper binds a successful result once and flattens words, products
    and static word records in declaration order. A `May` failure preserves
-   the exact payload. Mixed widths and single `bytes` or `uint256[]` results
+   the exact payload. Mixed widths and dynamic results
    use a [checked dynamic exit](../user-guide.md#mix-static-and-dynamic-results). The generated
    `<entry>.entry.response` describes the observable outcome, including
    padding. A typed `Bool` becomes 0 or 1. Contracts returning plain words
@@ -103,9 +109,7 @@ and last settings. Source files need no option declarations.
 
 ## Regression checks
 
-`make check` runs the compiler and Lean suites, including bounds with
-unknown siblings and standard indexing on lists and byte arrays.
-`cargo test --release --test project -- --ignored --nocapture` runs the
-serial project fixtures. The starter also deploys and calls the exported
-constructor in Forge. Set `FOUNDRY_SOLC` to a local compatible compiler for
-offline execution.
+`make check` exercises bounds with unknown siblings and standard indexing
+on lists and byte arrays. `make check-smoke` runs isolated project checks
+in parallel, including Forge deployment and source diagnostics.
+Set `FOUNDRY_SOLC` to a compatible local compiler for offline execution.
