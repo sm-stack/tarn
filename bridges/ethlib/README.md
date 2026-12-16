@@ -12,16 +12,15 @@ separate instruction coverage proof.
 
 ## Build
 
-From the repository root, with Git and elan available, run
+From the repository root with Git and elan installed, fetch the pinned
+sources once and run the bridge checks.
 
 ```sh
-cd bridges/ethlib
-export LEAN_NUM_THREADS=2 CHECK_JOBS=2 CARGO_BUILD_JOBS=2
-./fetch.sh && lake build
+bridges/ethlib/fetch.sh && LEAN_NUM_THREADS=2 make check-bridge
 ```
 
-The script sets a shallow sparse checkout in `.upstream/`, checks the remote,
-verifies HEAD against `ethlib.pin` and compares toolchains. Lake builds the
+The fetch script creates a shallow sparse checkout in `.upstream/`, checks
+the remote, verifies HEAD against `ethlib.pin` and compares toolchains. Lake builds the
 import closure of the executable spec from that checkout. It reads just
 `Adder.Lang`, `Adder.Plain` and `Adder.Evm` from `../../formal` as a local source
 library. All build products live under the bridge's `.lake/`. The manifest has
@@ -29,9 +28,12 @@ no package dependencies. Neither Mathlib nor VCVio is needed. Only the Adder
 library disables the deprecation linter for two uses of `if_neg` in the original
 `Lang.lean`. The bridge and EthLib retain their linters.
 
-The default target includes [regressions](Bridge/Examples.lean) and
-[dependency checks](AxiomsCheck.lean). To repeat the latter after a build, run
-`lake env lean AxiomsCheck.lean`. The headline results depend on
+`make check-bridge` fails if `.upstream/` is missing. Otherwise it runs
+`lake build` in `bridges/ethlib/`, including [regression tests](Bridge/Examples.lean)
+and [36 axiom checks](AxiomsCheck.lean) using `#guard_msgs`. The offline
+`make check` target runs separately. To repeat just the axiom checks after
+building, run `lake env lean AxiomsCheck.lean` from `bridges/ethlib/`.
+The main theorems depend on
 `[propext, Classical.choice, Quot.sound]`. EthLib's `TransactionState`, `Evm`,
 `step`, `runFrame` and `processMessage` already have these dependencies.
 The bridge introduces no additional trusted declarations.

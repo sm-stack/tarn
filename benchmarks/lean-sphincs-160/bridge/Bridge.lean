@@ -69,11 +69,29 @@ theorem bytecode_returns_one_implies_spec_true (cd : Call) (oracle : Matches cd)
 #check leanSphincs.correctness .standard
 #check leanSphincs.unforgeabilityStandardUsers
 #check leanSphincs.multiUserUnforgeabilityStandardSignMode
+
+/-- info: 'leanSphincs.correctness' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
 #print axioms leanSphincs.correctness
+
+/-- info: 'leanSphincs.unforgeabilityStandardUsers' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
 #print axioms leanSphincs.unforgeabilityStandardUsers
+
+/-- info: 'leanSphincs.multiUserUnforgeabilityStandardSignMode' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
 #print axioms leanSphincs.multiUserUnforgeabilityStandardSignMode
+
+/-- info: 'Verified.bytecode' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
 #print axioms Verified.bytecode
+
+/-- info: 'Bridge.bytecode_equiv_upstream' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
 #print axioms bytecode_equiv_upstream
+
+/-- info: 'Bridge.bytecode_returns_one_implies_spec_true' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
 #print axioms bytecode_returns_one_implies_spec_true
 
 end Bridge

@@ -11,9 +11,10 @@ the AIR and jagged PCS claims, and verifies the WHIR openings. The field is
 KoalaBear with quartic extension X⁴ − 3.
 
 [osaka.json](osaka.json) contains per-opcode counts and gas, runtime hashes,
-route counts and mutation names. Historical records include [c-7](baselines/osaka-c7.json),
-[the original c-7 comparison](baselines/osaka-z2.json) and
-[c-8 with OPSuccinct](baselines/osaka-c8.json).
+route counts and mutation names. Historical records include the
+[original baseline](baselines/osaka-c7.json), a
+[source comparison](baselines/osaka-z2.json) and the
+[revised baseline alongside OPSuccinct](baselines/osaka-c8.json).
 
 ## Osaka results
 
@@ -24,19 +25,21 @@ Mode 3 totals. The satellite count excludes the wrapper.
 
 | Version | Execution gas | Deploy gas | Runtime bytes | Satellites |
 |---|---:|---:|---:|---:|
-| c-7 original | 11,598,892 / 11,942,482 | 11,175,925 / 11,462,798 | 51,183 / 52,255 | 2 |
-| c-8 | 11,420,977 / 11,764,567 | 12,532,344 / 12,819,217 | 57,489 / 58,561 | 2 |
+| Original baseline | 11,598,892 / 11,942,482 | 11,175,925 / 11,462,798 | 51,183 / 52,255 | 2 |
+| Revised baseline | 11,420,977 / 11,764,567 | 12,532,344 / 12,819,217 | 57,489 / 58,561 | 2 |
 | OPSuccinct | 10,580,055 / 10,790,610 | 144,547,894 / 144,547,894 | 658,679 / 658,679 | 48 |
-| Wave 5b | 12,249,773 / 12,593,363 | 10,319,768 / 10,606,629 | 47,409 / 48,481 | 1 |
-| Wave 5b-opt | 9,994,005 / 10,297,136 | 10,248,344 / 10,516,484 | 46,872 / 47,857 | 2 |
-| H4 + Optimizer v2 | 9,839,824 / 10,142,955 | 10,572,164 / 10,840,304 | 48,392 / 49,377 | 2 |
-| **LoopOut effect summaries** | **9,838,314 / 10,141,445** | **10,570,640 / 10,838,780** | **48,385 / 49,370** | **2** |
+| Initial Surface port | 12,249,773 / 12,593,363 | 10,319,768 / 10,606,629 | 47,409 / 48,481 | 1 |
+| Optimized Surface port | 9,994,005 / 10,297,136 | 10,248,344 / 10,516,484 | 46,872 / 47,857 | 2 |
+| Before loop effect analysis | 9,839,824 / 10,142,955 | 10,572,164 / 10,840,304 | 48,392 / 49,377 | 2 |
+| **Current** | **9,838,314 / 10,141,445** | **10,570,640 / 10,838,780** | **48,385 / 49,370** | **2** |
 
-[Chips.lean](src/Chips.lean) now reads the first opening inside
-`interaction`. Compared with H4 + Optimizer v2, both paths save **1,510
-execution gas**, 1,524 deployment gas and seven runtime bytes. Against
-OPSuccinct, Adder saves 741,741 gas (7.01%) raw and 649,165 gas (6.02%)
-in Mode 3. Including base and calldata charges, the Anvil receipts show
+With loop effect analysis, [Chips.lean](src/Chips.lean) reads the first
+opening inside `interaction`. Compared with the build before that change,
+both paths save **1,510 execution gas**, 1,524 deployment gas and seven
+runtime bytes.
+
+Against OPSuccinct, Adder saves 741,741 gas (7.01%) raw and 649,165 gas
+(6.02%) in Mode 3. Including base and calldata charges, the Anvil receipts show
 **13,033,538 gas raw** and **12,997,665 gas in Mode 3**. Both fit under
 the Osaka cap.
 

@@ -17,7 +17,7 @@ it and authorize the reporting adapter. The test registry accepts every mark.
 
 ## Osaka results
 
-H4 + Optimizer v2 uses **3,340,166 gas raw** and **3,502,427 gas wrapped**
+Adder uses **3,340,166 gas raw** and **3,502,427 gas wrapped**
 on a single [109,268-byte proof](fixtures/proof.bin). The optimizer used
 this same proof for layout selection. The wrapped path makes the first
 registry mark and saves 154,050 execution gas (4.21%) against the published
@@ -26,26 +26,27 @@ reporting and saves 316,311 gas (8.65%) against the published path.
 
 The [adapter](adapter/AirbenderAdapter.sol) adds **590 runtime bytes** with
 the current [pins](adapter/Pins.sol), as measured in both the solc 0.8.36
-artifact and the deployed code. The 589-byte figure applies to the earlier
-`196119a` build. The Lean theorem covers the raw verifier under the satellite
-pin assumption. The adapter and registry are outside that theorem.
+artifact and the deployed code. The 589-byte adapter belongs to the build
+with stack and memory optimizations. The Lean theorem covers the raw
+verifier under the satellite pin assumption. The adapter and registry are
+outside that theorem.
 
 | Path | Execution gas | Receipt gas | Deploy gas | Runtime bytes | Contracts |
 |---|---:|---:|---:|---:|---:|
 | Published verifier + setup | 3,656,477 | 5,416,633 | 8,115,905 | 37,055 | 2 |
-| Raw before c-14 | 3,463,572 | 5,223,728 | 9,603,923 | 44,172 | 2 |
-| Raw at `196119a` | 3,474,808 | 5,234,964 | 9,688,188 | 44,575 | 2 |
-| Raw at c-14d | 3,339,460 | 5,099,616 | 9,450,328 | 43,449 | 2 |
-| **Raw, H4 + Optimizer v2** | **3,340,166** | **5,100,322** | **9,452,008** | **43,457** | **2** |
-| With adapter before c-14 | 3,625,833 | 5,385,989 | 9,793,349 | 44,762 | 3 |
-| With adapter at `196119a` | 3,637,069 | 5,397,225 | 9,877,382 | 45,164 | 3 |
-| With adapter at c-14d | 3,501,721 | 5,261,877 | 9,639,790 | 44,039 | 3 |
-| **Wrapped, H4 + Optimizer v2** | **3,502,427** | **5,262,583** | **9,641,410** | **44,047** | **3** |
+| Raw, baseline | 3,463,572 | 5,223,728 | 9,603,923 | 44,172 | 2 |
+| Raw, stack and memory optimizations | 3,474,808 | 5,234,964 | 9,688,188 | 44,575 | 2 |
+| Raw, loop and decoder optimizations | 3,339,460 | 5,099,616 | 9,450,328 | 43,449 | 2 |
+| **Raw, current** | **3,340,166** | **5,100,322** | **9,452,008** | **43,457** | **2** |
+| Wrapped, baseline | 3,625,833 | 5,385,989 | 9,793,349 | 44,762 | 3 |
+| Wrapped, stack and memory optimizations | 3,637,069 | 5,397,225 | 9,877,382 | 45,164 | 3 |
+| Wrapped, loop and decoder optimizations | 3,501,721 | 5,261,877 | 9,639,790 | 44,039 | 3 |
+| **Wrapped, current** | **3,502,427** | **5,262,583** | **9,641,410** | **44,047** | **3** |
 
-The pre-c-14 rows replay the saved `f37ea0b` bundle for the same Lean
-sources and fixture. Compared with c-14d, both paths cost 706 more gas
-per call and use eight more runtime bytes. The adapter and first registry
-mark add 162,261 execution gas.
+The baseline rows replay a saved bundle built from the same Lean sources
+for the same fixture. Both paths cost 706 more gas per call and use eight
+more runtime bytes in the current build than in the preceding build. The
+adapter and first registry mark add 162,261 execution gas.
 
 The registry is identical on both reporting paths. Each makes its first
 mark in a fresh instance, including five storage writes and one event.
@@ -54,7 +55,7 @@ from size, deployment and contract counts. The published pair and the
 adapter use creation transactions. Adder uses the CREATE2 proxy at
 `0x4e59b44847b379578588920cA78FbF26c0B4956C` with salt zero.
 
-| Component with H4 + Optimizer v2 | Runtime bytes | Deploy gas |
+| Current deployment | Runtime bytes | Deploy gas |
 |---|---:|---:|
 | GkrWhirVerifier | 20,389 | 4,466,877 |
 | Setup | 16,666 | 3,649,028 |
@@ -70,13 +71,13 @@ include harness work. Upstream's 5,418,107 receipt
 predates its chain checks and metadata removal, as explained in its
 [measurement notes](https://github.com/matter-labs/zksync-airbender/blob/cd299028a91b37fbe9f875de0986bae94c0990a1/verifier_evm/generated_contracts/README.md#local-receipt-measurements).
 
-### Opcode X-ray
+### Gas by opcode
 
 These are dynamic gas charges from `evmrun prof` for the successful raw
 call, including the satellite. Stack shuffling counts `DUP*`, `SWAP*`
 and `POP`. The `JUMP` row excludes conditional jumps and destinations.
 
-| Operation | Before c-14 | `433f3d7` | c-14d | H4 + Optimizer v2 |
+| Operation | Baseline | Stack and memory optimizations | Loop and decoder optimizations | Current |
 |---|---:|---:|---:|---:|
 | Stack shuffling | 1,167,426 | 1,174,384 | 1,108,864 | 1,109,966 |
 | Pushes | 600,653 | 603,752 | 593,070 | 592,872 |
@@ -140,7 +141,7 @@ nonces, paths, coefficients and input lengths. Other tests corrupt the PC,
 frontier, cap and gate table in deployed code and exercise adapter pins
 at construction and on calls.
 
-## Verification on H4 + Optimizer v2
+## Verification results
 
 All 121 proof modules passed verification and fresh kernel replay.
 The automatic split has no explicit proof weight cap. Main has weight
@@ -211,7 +212,8 @@ evmrun prof .adder/out/airbender.hex file:.adder/measure/proof.hex "0x$sat=.adde
 ```
 
 Foundry checks empty input and the proof extended with 12 zero bytes.
-The c-14d build used those two rejection cases for layout selection.
+The build with loop and decoder optimizations used both rejection cases
+for layout selection.
 The `Pins.sol` diff checks whether the new build matches the recorded
 deployment. Review any differences before comparing measurements.
 

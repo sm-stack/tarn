@@ -37,10 +37,10 @@ and protocol integration in the calling application.
 
 ## Eight verified Osaka benchmarks
 
-These results cover eight verified runtimes audited through `c862f32`.
-Every fresh kernel audit passed (`leanchecker --fresh`), including both
-Lighter keys. The last column shows passing Forge tests. Execution gas
-excludes transaction base and calldata charges. Sizes exclude creation code.
+All eight benchmarks passed fresh kernel replay (`leanchecker --fresh`),
+including both Lighter keys. The last column shows passing Forge tests.
+Execution gas excludes transaction base and calldata charges. Runtime
+sizes exclude creation code.
 
 | Verifier and fixture | Execution gas | Verified runtime | Comparison | Proof modules | Forge |
 | --- | ---: | ---: | --- | ---: | ---: |
@@ -65,13 +65,13 @@ require separate evidence.
   proof and four malformed encodings.
 - **Falcon-512** uses a prepared key and ETHFALCON’s Keccak-CTR variant.
   Coverage includes 5,000 differential cases. All 512 noncanonical keys reverted.
-- **leanSPHINCS-144** uses the unmodified natural source. The ZeroDev
+- **leanSPHINCS-144** uses the Lean source as written. The ZeroDev
   comparison applies to the valid `key0_0` call. Malformed inputs can
   change the ranking.
 - **leanSPHINCS-160** covers 37 vectors and 552,000 single-bit mutations.
   SHA-256 digests of the Correctness and Security files match upstream
   `ethereum/lean-sphincs/formal`. The [soundness bridge](benchmarks/lean-sphincs-160/bridge/Bridge.lean)
-  proves that for every call (`∀ cd`) with matching oracles, returning one
+  proves that for every call with matching oracles, returning one
   implies valid ABI input and upstream acceptance. Exact boolean equivalence
   requires canonical calls.
 - **ML-DSA-44** includes a separate 483 B Solidity adapter in the adapted
@@ -82,7 +82,7 @@ require separate evidence.
 - **Lighter** spends 95.2% of execution gas on precompiles for batch 293213.
   Both proofs pass with the Ethereum mainnet key and fail with the GitHub
   key, matching the corresponding Solidity builds.
-- **Ziren** builds from unmodified natural source without a manual workaround.
+- **Ziren** compiles directly from the checked-in Lean source.
   Both encodings use the same 206 KB proof. Adder saved 741,741 gas raw
   and 649,165 gas in Mode 3 against OPSuccinct. Mode 3 includes the 985 B
   ZeroRuns Solidity wrapper, bringing the total to 49,370 B. The wrapper
@@ -176,8 +176,8 @@ generated `contract.entry`. Review two layers to understand what it proves.
 | **Surface / ABI Specification Layer** (1,527 lines) | [PreludeSpec.lean](formal/Adder/Surface/PreludeSpec.lean) 432, [Types.lean](formal/Adder/Surface/Types.lean) 192, [Cursor.lean](formal/Adder/Surface/Cursor.lean) 104, [PreludeABI.lean](formal/Adder/Surface/PreludeABI.lean) 148, [DynamicReturn.lean](formal/Adder/Surface/DynamicReturn.lean) 400, [Precompiles.lean](formal/Adder/Precompiles.lean) 251 | Selector dispatch, input checks, typed values, return encoding and precompile behavior |
 
 These are whole-file counts (`wc -l`), including comments, proofs and syntax.
-The L1 guard rejects `STATICCALL` when `addr ≥ 2^160`. The L2 guard requires
-each `PUSH` immediate byte to be `< 256`. `Precompiles.lean` has no direct or
+Adder rejects `STATICCALL` when `addr ≥ 2^160` and requires each `PUSH`
+immediate byte to be `< 256`. `Precompiles.lean` has no direct or
 transitive dependency on `Kernel.lean`.
 
 Review the definitions your entry uses, including [View.lean](formal/Adder/Surface/View.lean)
@@ -223,7 +223,8 @@ The [EthLib bridge](bridges/ethlib/README.md) proves Osaka refinement for
 successful executions under its call-failure discipline. Its no-forgery
 result covers arbitrary gas, including failures under the 63/64 rule.
 Fetch the pinned sources once with `bridges/ethlib/fetch.sh`, then run
-`make check-bridge` to check the proofs and 36 `#guard_msgs` pins.
+`make check-bridge` to check the proofs and 36 `#guard_msgs` pins. This
+separate target fails if the sources are missing. `make check` stays offline.
 
 Benchmark gas depends on the inputs and optimizer workload.
 Review projects before building them. Lake and Lean elaboration can run code.

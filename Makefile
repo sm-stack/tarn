@@ -40,11 +40,11 @@ check-smoke: lean
 	LEAN_NUM_THREADS=2 CHECK_JOBS=2 CARGO_BUILD_JOBS=2 cargo test --release --test project -- --ignored --test-threads=4 --skip highlevel_frontend --skip osaka_clz --skip osaka_rom
 
 check-bridge:
-	@if [ -d bridges/ethlib/.upstream ]; then \
-	  cd bridges/ethlib && lake build; \
-	else \
-	  echo "Skipping EthLib bridge. Run bridges/ethlib/fetch.sh to fetch the pinned sources."; \
+	@if [ ! -d bridges/ethlib/.upstream ]; then \
+	  echo "Missing EthLib sources. Run bridges/ethlib/fetch.sh to fetch the pinned sources." >&2; \
+	  exit 1; \
 	fi
+	cd bridges/ethlib && lake build
 
 lean:
 	cd formal && lake build

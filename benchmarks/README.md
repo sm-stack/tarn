@@ -1,9 +1,9 @@
 # Eight verified Osaka benchmarks
 
-These results cover eight verified runtimes audited through `c862f32`.
-Every fresh kernel audit passed (`leanchecker --fresh`), including both
-Lighter keys. The last column shows passing Forge tests. Execution gas
-excludes transaction base and calldata charges. Sizes exclude creation code.
+All eight benchmarks passed fresh kernel replay (`leanchecker --fresh`),
+including both Lighter keys. The last column shows passing Forge tests.
+Execution gas excludes transaction base and calldata charges. Runtime
+sizes exclude creation code.
 
 | Verifier and fixture | Execution gas | Verified runtime | Comparison | Proof modules | Forge |
 | --- | ---: | ---: | --- | ---: | ---: |
@@ -28,13 +28,13 @@ require separate evidence.
   proof and four malformed encodings.
 - **Falcon-512** uses a prepared key and ETHFALCON’s Keccak-CTR variant.
   Coverage includes 5,000 differential cases. All 512 noncanonical keys reverted.
-- **leanSPHINCS-144** uses the unmodified natural source. The ZeroDev
+- **leanSPHINCS-144** uses the Lean source as written. The ZeroDev
   comparison applies to the valid `key0_0` call. Malformed inputs can
   change the ranking.
 - **leanSPHINCS-160** covers 37 vectors and 552,000 single-bit mutations.
   SHA-256 digests of the Correctness and Security files match upstream
   `ethereum/lean-sphincs/formal`. The [soundness bridge](lean-sphincs-160/bridge/Bridge.lean)
-  proves that for every call (`∀ cd`) with matching oracles, returning one
+  proves that for every call with matching oracles, returning one
   implies valid ABI input and upstream acceptance. Exact boolean equivalence
   requires canonical calls.
 - **ML-DSA-44** includes a separate 483 B Solidity adapter in the adapted
@@ -45,7 +45,7 @@ require separate evidence.
 - **Lighter** spends 95.2% of execution gas on precompiles for batch 293213.
   Both proofs pass with the Ethereum mainnet key and fail with the GitHub
   key, matching the corresponding Solidity builds.
-- **Ziren** builds from unmodified natural source without a manual workaround.
+- **Ziren** compiles directly from the checked-in Lean source.
   Both encodings use the same 206 KB proof. Adder saved 741,741 gas raw
   and 649,165 gas in Mode 3 against OPSuccinct. Mode 3 includes the 985 B
   ZeroRuns Solidity wrapper, bringing the total to 49,370 B. The wrapper

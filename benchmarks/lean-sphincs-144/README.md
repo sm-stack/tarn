@@ -44,7 +44,10 @@ Compare the named `Verifier execution gas` logs with the optimizer's
 `opt selected case` lines. The Forge test totals include the cost of
 the test harness.
 
-An earlier runtime matched 696/696 outcomes including 12 reverts. Across
-that mixed corpus, Adder averaged 72,577 gas versus 59,409 for official
-Solidity. That comparison has not been rerun for this runtime. It requires
-external inputs beyond the checked-in tests.
+## Mixed inputs
+
+On a separate corpus of valid and malformed calls, the 22,675-byte Adder
+runtime matched the official Solidity verifier on 696/696 outcomes, including
+12 reverts. Adder averaged 72,577 gas versus 59,409 for Solidity. These
+results apply only to that runtime. The external corpus is outside the
+checked-in tests for the 21,704-byte runtime.

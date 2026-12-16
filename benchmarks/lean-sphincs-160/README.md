@@ -25,35 +25,36 @@ The checksum adds nibbles in parallel, first within bytes and then in
 
 ## Osaka measurements
 
-The c-14e verifier uses **79,193 gas on `key0_0`**. All 17 FORS openings
+The current verifier uses **79,193 gas on `key0_0`**. All 17 FORS openings
 and all 40 WOTS+C chains fit in one 24,558-byte runtime. That leaves
 **18 bytes** under EIP-170. The WOTS+C code runs once per layer.
 
 | Build | Runtime bytes | EIP-170 headroom | `key0_0` gas | Valid range (10) | Valid mean |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Adder c-14c | 14,916 | 9,660 | 87,422 | 87,381–87,566 | 87,470.5 |
-| Adder c-14d, split guard | 24,272 | 304 | 85,001 | 84,956–85,265 | 85,099.3 |
-| **Adder c-14e** | **24,558** | **18** | **79,193** | **79,163–79,241** | **79,203.9** |
+| Adder, jump table | 14,916 | 9,660 | 87,422 | 87,381–87,566 | 87,470.5 |
+| Adder, split guard | 24,272 | 304 | 85,001 | 84,956–85,265 | 85,099.3 |
+| **Adder, fully inlined chains (current)** | **24,558** | **18** | **79,193** | **79,163–79,241** | **79,203.9** |
 | Upstream Solidity | 11,918 | 12,658 | 89,958 | 89,954–90,091 | 90,019.8 |
 
-On `key0_0`, c-14e saves 8,229 gas over c-14c, 5,808 over c-14d and
-10,765 over Solidity. Across ten valid signatures, it saves 10,758–10,879
-gas per call over Solidity, averaging 10,815.9 gas (12.0%).
+On `key0_0`, the current build saves 8,229 gas over the jump table build,
+5,808 over the split guard build and 10,765 over Solidity. Across ten
+valid signatures, Adder saves 10,758–10,879 gas per call over Solidity,
+averaging 10,815.9 gas (12.0%).
 
-| Rejection case | Adder c-14e | Solidity |
+| Rejection case | Current Adder | Solidity |
 | --- | ---: | ---: |
 | Wrong sum (6) | 79,147–79,276 | 25,049–67,257 |
 | Wrong root (21) | 79,159–79,241 | 89,787–90,223 |
 
 Foundry's `lastCallGas` measures callee execution on identical calls,
-excluding transaction and calldata charges. The c-14d comparison uses
+excluding transaction and calldata charges. The split guard comparison uses
 `evmrun prof` on the same fixtures. Solidity can exit early on a bad checksum.
 Adder computes all three layers before checking the sums. The Solidity build
 uses 0.8.39 via IR with 1,000,000 optimizer runs. Adder uses 10,000 runs.
 
-H4 + Optimizer v2 matched the bridged c-14e build (`feb1fab`) at **79,193
-gas on `key0_0` and 24,558 bytes**. The ten valid signatures still averaged
-79,203.9 gas. The decoded runtime and fresh audit both matched c-14e's SHA-256
+A second build also used 79,193 gas on `key0_0` and produced the same
+24,558 bytes. The ten valid signatures again averaged 79,203.9 gas.
+The decoded runtime and the fresh audit both yielded the same SHA-256 digest
 `0ccee0611cfa2055fa9599bc57f6a44dee9a7975cb5aaf8723dc33980126916e`.
 
 ### How the 16-byte dispatch works
@@ -80,7 +81,7 @@ The plan has 40 `WAYS` records. Each corresponding `ways` row in the gas
 file has 16 destinations spaced 16 bytes apart. The first destination
 is the zero-step join. The last starts the 15-hash chain, 240 bytes earlier.
 
-| Executed opcode on `key0_0` | c-14d | c-14e |
+| Executed opcode on `key0_0` | Split guard | Fully inlined chains |
 | --- | ---: | ---: |
 | `BYTE` | 104 | 0 |
 | `PUSH32` | 106 | 2 |
@@ -100,12 +101,15 @@ Both fast-layout revm cases and all 12 Forge tests passed. The 37 calls
 matched the pinned upstream fixtures, and all 552,000 single-bit mutations
 were rejected by both verifiers.
 
-On H4 + Optimizer v2, `adder verify -j 2` checked 190 proof modules and
-both tamper tests. `adder audit -j 2` matched all 24,558 bytes to
-`Verified.code` and ran `leanchecker --fresh AuditReplay` with only
-`[propext, Quot.sound]`. The optional Mathlib bridge passed at c-14e
-with matching exported graph and frame list. This run compared runtime
-hashes and did not rebuild the bridge.
+`adder verify -j 2` checked 190 proof modules and both tamper tests.
+`adder audit -j 2` matched all 24,558 bytes to `Verified.code` and ran
+`leanchecker --fresh AuditReplay` with only `[propext, Quot.sound]`.
+
+The [Mathlib bridge](#optional-lean-bridge) rebuilt successfully against
+the Adder library on `main`. Its graph and frame list matched the exports
+in `.adder/` byte for byte. All six `#guard_msgs` axiom checks passed for
+the three upstream theorems, `Verified.bytecode` and the two bytecode
+theorems in [Bridge.lean](bridge/Bridge.lean).
 
 ## Reproduce
 
@@ -229,7 +233,8 @@ The supporting proofs in namespace `Bridge` connect the following steps.
 
 </details>
 
-Lean reports the following dependencies.
+Each `#guard_msgs` check compares the output of `#print axioms` with the
+expected dependencies below. A change to any list fails the build.
 
 ```text
 'leanSphincs.correctness' depends on axioms: [propext, Classical.choice, Quot.sound]

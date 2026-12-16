@@ -4,10 +4,10 @@
 
 ## Osaka results
 
-With H4 + Optimizer v2, each fixed-key verifier uses **354,685 execution
-gas** per batch and **10,419 runtime bytes**. The corresponding Solidity
-verifier uses 357,074 gas and 8,073 bytes. Adder saves 2,389 gas per call
-and adds 2,346 bytes. Forge's `lastCallGas` excludes base and calldata gas.
+Each fixed-key verifier uses **354,685 execution gas** per batch and
+**10,419 runtime bytes**. The corresponding Solidity verifier uses 357,074
+gas and 8,073 bytes. Adder saves 2,389 gas per call and adds 2,346 bytes.
+Forge's `lastCallGas` excludes base and calldata gas.
 
 | Mainnet batch | Ethereum key | GitHub key | Adder gas per key | Solidity gas per key |
 |---|---|---|---:|---:|
