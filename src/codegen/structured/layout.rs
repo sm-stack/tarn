@@ -4,7 +4,14 @@ use crate::verify_ir;
 /// The same, with the values `spill` kept in memory.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn emit_with(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: &[u32], shapes: &[Shape], function: Option<(usize, &[u8])>, functions: &BTreeMap<usize, Function>, memory: usize, variant: Variant, scout: Option<(usize, &[Shape])>) -> Result<Structured, LayoutError> {
-    match emit_laid(low, places, opt, base, spill, shapes, function, functions, memory, variant, None, scout) {
+    // Arm widths and suffix compatibility are layout properties. A
+    // failed stride trial leaves the original table variant available.
+    let lay = |search: &Options| emit_laid(low, places, search, base, spill, shapes, function, functions, memory, variant, None, scout);
+    let mut result = lay(opt);
+    if result.is_err() && variant.ways && opt.cascade && !opt.table_only {
+        result = lay(&Options { table_only: true, ..*opt });
+    }
+    match result {
         Ok(Laid::Whole(built)) => Ok(built),
         Ok(Laid::Turn(_)) => unreachable!("no turn was asked for"),
         Err(why) => Err(why),
@@ -253,6 +260,9 @@ pub(super) fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: 
     // tested inside its sides, or the side of such a choice.
     let mut loose: HashSet<usize> = HashSet::new();
     for id in (0..n).rev().filter(|&id| all[id] && matches!(low.ops[id], LOp::Ite(..))) {
+        if !asks.values().flatten().any(|ask| ask.1 as usize == id && matches!(ask.2, Ask::Inside(_))) {
+            continue;
+        }
         let read = |by: usize| match low.ops[by] {
             LOp::Ite(c, x, y) => [c, x, y].iter().enumerate().filter(|&(i, &v)| v as usize == id && !(i > 0 && loose.contains(&by))).count(),
             LOp::LoopOut(l, _) => low.loops[l as usize].init.iter().chain(&low.loops[l as usize].count).filter(|&&v| v as usize == id).count(),
@@ -260,8 +270,7 @@ pub(super) fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: 
         };
         let reads: usize = (0..n).filter(|&by| all[by]).map(read).sum::<usize>() + low.outputs.iter().filter(|&&o| o as usize == id).count();
         let here = asks.values().flatten().filter(|ask| ask.1 as usize == id && matches!(ask.2, Ask::Here(_))).count();
-        let inside = asks.values().flatten().any(|ask| ask.1 as usize == id && matches!(ask.2, Ask::Inside(_)));
-        if inside && reads + here == 0 {
+        if reads + here == 0 {
             loose.insert(id);
         }
     }
@@ -732,7 +741,21 @@ pub(super) fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: 
     }
     position.resize(values as usize, 0);
 
+    // Allocate witness IDs after every real and synthetic stack value.
+    let mut shifts = HashMap::new();
+    for &(x, k, word) in &places.shifts {
+        shifts.insert((x, k), position.len() as u32);
+        position.push(word);
+    }
+    for (i, op) in low.ops.iter().enumerate() {
+        if let LOp::ShrBy(k,x) = *op {
+            if let LOp::Num(n) = low.ops[k as usize] {
+                if let Ok(a) = u8::try_from(n) { shifts.entry((x,a)).or_insert(i as u32); }
+            }
+        }
+    }
     let mut e = Emitter {
+        shifts,
         low,
         opt,
         functions,

@@ -86,7 +86,8 @@ use plan::{Plan, PlanLine};
 mod memory;
 pub(super) use memory::MemoryMap;
 mod peephole;
-use peephole::{stage_calls, stride_layout, cascade_arms};
+use peephole::{stage_calls, cascade_arms};
+mod dispatch;
 mod moves;
 pub(super) use moves::restore_order;
 use moves::{finish_spills, cycle_order, pinned, early_literals, compact_moves, instructions, revert_gas, stop_alone};
@@ -852,6 +853,7 @@ struct Emitter<'a> {
     delayed: HashMap<usize, Vec<Op>>,
     /// Position, in the kernel's node list or its body's, of the node each value is.
     position: Vec<u32>,
+    shifts: HashMap<(u32, u8), u32>,
     p: u32,
     /// The stack operations of each lowered operation; empty for an `Ite`.
     ops: Vec<Vec<Op>>,

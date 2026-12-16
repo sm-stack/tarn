@@ -3,6 +3,24 @@ use std::collections::{BTreeMap, BTreeSet};
 
 const GROUPS: [&str; 6] = ["Compute", "Copies", "Control", "Memory", "Calls", "Hash"];
 
+// Use the linked model, so a cache hit and a fresh build report the
+// same destinations, independently of the number of search attempts.
+pub(super) fn dispatch(model: &str) {
+    let mut total = 0;
+    let mut fixed = 0;
+    for line in model.lines().filter_map(|s| s.strip_prefix("ways ")) {
+        let pcs: Vec<usize> = line.split_whitespace().skip(1)
+            .filter_map(|s| s.split_once(':')?.0.parse().ok()).collect();
+        total += 1;
+        if pcs.len() > 2 && pcs.windows(2).all(|pair| pair[0].abs_diff(pair[1]) == 16) {
+            fixed += 1;
+        }
+    }
+    if total != 0 {
+        println!("opt selected switches={total} stride16={fixed}");
+    }
+}
+
 fn group(op: &str) -> usize {
     match op {
         "KECCAK256" | "SHA3" => 5,
@@ -283,6 +301,7 @@ impl Project {
         }
         let mut total = 0u128;
         let model = fs::read_to_string(base.with_extension("gas")).unwrap_or_default();
+        dispatch(&model);
         let plan = fs::read_to_string(base.with_extension("plan")).unwrap_or_default();
         let placement = fs::read_to_string(base.with_extension("frames"))?;
         let sites = metadata(&spans, "turn");

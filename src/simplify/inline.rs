@@ -166,6 +166,12 @@ fn edit(p: &mut Parsed, selected: &[Site], tags: bool) -> Option<String> {
 /// Produce input for the ordinary layout worker and the EDIT witness
 /// connecting that input back to the unmodified export.
 pub fn inline_calls(src: &Parsed, selected: &[Site], tags: bool) -> Option<(String, String)> {
+    inline_layout(src, selected, tags).map(|(text, proof, _)| (text, proof))
+}
+
+/// A substituted scalar expression can become constant. Preserve the
+/// exact copy in EDIT, then ask the layout worker for a checked MAP.
+pub fn inline_layout(src: &Parsed, selected: &[Site], tags: bool) -> Option<(String, String, bool)> {
     if !backend_supported(src) {
         return None;
     }
@@ -199,7 +205,11 @@ pub fn inline_calls(src: &Parsed, selected: &[Site], tags: bool) -> Option<(Stri
         }
         graph.push('\n');
     }
-    Some((graph, witness))
+    let specialize = selected.iter().any(|&(unit, _)| {
+        let g = if unit == 0 { &p.graph } else if let Some(b) = p.bodies.get(unit - 1) { &b.graph } else { return false };
+        foldable(g) || !shared_complements(g, None).is_empty()
+    });
+    Some((graph, witness, specialize))
 }
 
 #[cfg(test)]
@@ -222,6 +232,17 @@ mod tests {
             WMul(dst.outputs[0], dst.outputs[0])
         );
         assert_eq!(src.graph.loops.len(), 2);
+    }
+
+    #[test]
+    fn constant_argument_exposes_prefix_and_arithmetic() {
+        let src = parse(&format!("B\nWV 0\nWV 1\nU 3ff\nD 1 2\nor 0 3\nU a0\nshlby 5 4\nU 1{}\nor 7 6\nhash 8:0:12\nU 4\nwmul 0 10\nN 9 11\nU 400\nW 4\nwcall 0 0 0 1\nwcall 0 1 0 1\nO 2 3\n", "0".repeat(56)));
+        let (text, proof, specialize) = inline_layout(&src, &[(0,0)], true).unwrap();
+        assert!(proof.contains("\nTHEN\n") && proof.contains(" 6 0"));
+        assert!(specialize);
+        let mut p = parse(&text);
+        assert!(factor(&mut p).starts_with("MAP "));
+        assert_eq!(literal(&p.graph, p.outputs[1]), Some(U256::from(4096)));
     }
 
     #[test]

@@ -2320,6 +2320,39 @@ fn fixture(dir: &Path, path: &str, configure: impl FnOnce(&mut toml::Table)) -> 
     config["name"].as_str().unwrap().to_owned()
 }
 
+#[test]
+#[ignore = "requires Lake"]
+fn fast_build_streams_all_36_sphincs_endpoints() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let path = "benchmarks/lean-sphincs-144";
+    let name = fixture(dir, path, |_| {});
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join(path).join("fixtures");
+    fs::create_dir(dir.join("fixtures")).unwrap();
+    for file in ["key0_0.bin", "kat.bin"] {
+        fs::copy(fixtures.join(file), dir.join("fixtures").join(file)).unwrap();
+    }
+    adder(dir, &["test"], true);
+    adder(dir, &["build", "--fast"], true);
+    let base = dir.join(".adder/out").join(name);
+    let model = fs::read_to_string(base.with_extension("gas")).unwrap();
+    let ways: Vec<_> = model.lines().filter(|s| s.starts_with("ways ")).collect();
+    assert_eq!(ways.len(), 36);
+    for row in ways {
+        let pcs: Vec<usize> = row.split_whitespace().skip(2)
+            .map(|s| s.split_once(':').unwrap().0.parse().unwrap()).collect();
+        assert_eq!(pcs.len(), 16);
+        assert!(pcs.windows(2).all(|w| w[0].abs_diff(w[1]) == 16));
+    }
+    let code = evmrun::from_hex(&fs::read_to_string(base.with_extension("hex")).unwrap());
+    let world = evmrun::World::new(&code);
+    for file in ["key0_0.bin", "kat.bin"] {
+        let result = world.call(&fs::read(fixtures.join(file)).unwrap());
+        assert_eq!(result.error, None);
+        assert_eq!(result.output, U256::from(1).to_be_bytes::<32>());
+    }
+}
+
 // The example Makefiles invoke the full differential tests by exact name.
 fn osaka_build(dir: &Path, example: &str, configure: impl FnOnce(&mut toml::Table)) -> Vec<u8> {
     let name = fixture(dir, &format!("examples/{example}"), configure);

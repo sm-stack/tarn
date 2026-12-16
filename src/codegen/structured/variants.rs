@@ -355,6 +355,19 @@ fn emit_unit_as(low: &Lowered, places: &Places, opt: &Options, base: usize, func
             }
         }
     }
+    // Large independent hash chains have a compact layout only when
+    // the arms share tails. Try that form before enumerating diamonds.
+    if opt.cascade && low.ops.len() > 512 && apart_hashes(low, &[], true).iter().any(|fed| {
+        matches!(low.ops[fed.hash], LOp::HashOf(parts)
+            if parts.words().iter().filter(|&&x| matches!(low.ops[x as usize], LOp::Ite(..))).count() > 16)
+    }) {
+        for late in [false, true] {
+            let variant = Variant { ways: true, late, ..Variant::default() };
+            if let Ok(built) = emit_shaped(low, places, opt, base, function, functions, memory, variant) {
+                if built.code.len() <= 24576 { return Ok(built); }
+            }
+        }
+    }
     let as_written = emit_shaped(low, places, opt, base, function, functions, memory, Variant::default());
     // With a small explicit move budget, avoid enumerating combinations
     // of speculative layouts over a large, deeply nested region graph.
@@ -394,7 +407,14 @@ fn emit_unit_as(low: &Lowered, places: &Places, opt: &Options, base: usize, func
     let all = (1..8).map(|bits| Variant { late: bits & 1 != 0, ahead: bits & 2 != 0, ways: bits & 4 != 0, ..Variant::default() });
     for variant in all {
         let Ok(mut built) = emit_shaped(low, places, opt, base, function, functions, memory, variant) else { continue };
-        if best.as_ref().map_or(true, |kept| price(&built) < price(kept) && (built.gas < kept.gas || none_dearer(&built, kept))) {
+        // In a reverse cascade the longest path previously paid only
+        // one comparison. Let the measured candidate compete even if
+        // that path got dearer. Keep the ordinary layout as a separate
+        // candidate in the project search.
+        let measured_ways = opt.hot && opt.cascade && variant.ways
+            && built.marks.iter().any(|(_, m)| matches!(m, Mark::Ways(_)));
+        if best.as_ref().map_or(true, |kept| price(&built) < price(kept)
+            && (built.gas < kept.gas || none_dearer(&built, kept) || measured_ways)) {
             let said = [
                 (variant.late, "each operation just before its first reader"),
                 (variant.ahead, "the parts every hash takes stored before the first branch"),

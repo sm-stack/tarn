@@ -158,23 +158,19 @@ fn early_copies_cross_only_self_contained_expressions() {
 }
 
 #[test]
-fn stride_needs_a_matching_shift_and_ordered_cases() {
+fn stride_requires_a_full_ordered_domain() {
     let graph = crate::graph::FGraph::over(U256::from(17));
     let mut low = crate::lower::lower(&graph, &[], None, false);
     low.ops = vec![LOp::Var(0), LOp::Num(U256::from(8)), LOp::ShrBy(1, 0),
-        LOp::Num(U256::from(3)), LOp::And(2, 3), LOp::Num(U256::from(6)), LOp::ShrBy(5, 0)];
+        LOp::Num(U256::from(3)), LOp::And(2, 3)];
     let mut sw = Switch { sel: 4, links: vec![(0,0,0), (0,1,0), (0,2,0)],
         default: 0, table: 0, before: vec![] };
-    let arms = [vec![], vec![0x60, 2], vec![0x60, 1, 1], vec![0x60, 3]];
-    let extract = [0x60, 8, 0x1c, 0x60, 3, 0x16];
-    let (steps, witness, shift, mask) = peephole::stride_steps(&low, &sw, &arms, &extract).unwrap();
-    assert_eq!((witness, shift, mask), (6, 6, 12));
-    assert!(steps[1..].iter().all(|s| s.len() == 3));
+    assert!(sw.ordered(&low));
     sw.links.swap(0, 1);
-    assert!(peephole::stride_steps(&low, &sw, &arms, &extract).is_none());
+    assert!(!sw.ordered(&low));
     sw.links.swap(0, 1);
-    low.ops.pop();
-    assert!(peephole::stride_steps(&low, &sw, &arms, &extract).is_none());
+    sw.links.pop();
+    assert!(!sw.ordered(&low));
 }
 
 #[test]
@@ -1814,60 +1810,59 @@ fn empty_cases_join_paired_full_stride_hash_cascades() {
 }
 
 #[test]
-fn fifteen_tests_dispatch_on_sixteen_byte_boundaries() {
-    let graph = crate::graph::FGraph::over(U256::from(17));
-    let mut low = crate::lower::lower(&graph, &[], None, false);
-    low.ops = vec![LOp::Var(0), LOp::Num(U256::from(252)), LOp::ShrBy(1, 0),
-        LOp::Num(U256::from(15)), LOp::And(2, 3), LOp::Num(U256::from(248)), LOp::ShrBy(5, 0)];
-    let mut sw = Switch { sel: 4, links: (0..15).map(|i| (0,i,0)).collect(),
-        default: 0, table: 0, before: vec![] };
-    let mut arms = vec![vec![]];
-    arms.extend(vec![[0x60, 1, 1].repeat(4); 15]);
-    let extract = [0x60, 252, 0x1c, 0x60, 15, 0x16];
-    let mut table = vec![0x7f];
-    table.extend([0; 32]);
-    for (mut code, at, saved) in [
-        ([&extract[..], &table, &[0x90]].concat(), 6, 3),
-        ([&table[..], &[0x90], &extract].concat(), 0, 3),
-        ([&table[..], &[0x85], &extract].concat(), 0, 2),
-    ] {
-        let byte = code.len();
-        code.push(0x1a);
-        let peephole::Stride { blocks: steps, from, dispatch, steps_saved, gas_saved, witness } =
-            stride_layout(&low, &sw, &arms, &code, 0..at, byte, &[2, 4, 4]).unwrap();
-        assert_eq!((from, steps_saved, gas_saved), (0, saved, 3 * saved as u32));
-        assert_eq!(witness, [6, 4]);
-        assert_eq!(instructions(&code), instructions(&dispatch) + saved);
-        let mut run = vec![0x5f, 0x35];
-        if saved == 2 {
-            run.extend([0x5f; 4]); // selector input five deep
-            assert_eq!(dispatch[0], 0x84);
-        } else {
-            run.splice(0..0, [0x5f]);
+fn last_use_stride_witness_and_both_directions() {
+    // No matching shift by 248 in the input. The only consumer of
+    // the selector input is the shift by 252.
+    for descending in [false, true] {
+        let mut lines: Vec<String> = ["W 0", "W 32", "W 64", "W 96", "U fc", "shrby 4 0",
+            "U f", "D 5 6"].map(String::from).into();
+        let mut values = Vec::new();
+        let mut tests = Vec::new();
+        for i in 0..=15 {
+            if i < 15 {
+                let id = lines.len();
+                lines.push(format!("U {i:x}"));
+                lines.push(format!("E 7 {id}"));
+                tests.push(id + 1);
+            }
+            let mut value = 3;
+            for j in (if descending { i } else { 15-i })..15 {
+                let id = lines.len();
+                lines.push(format!("U {j:x}"));
+                lines.push(format!("hash 1:0:20 2:0:21 {id}:31:1 {value}:0:20"));
+                value = id + 1;
+            }
+            values.push(value);
         }
-        run.extend(dispatch);
-        let base = run.len() + 5 + 15 * 16;
-        run.extend([0x61, (base >> 8) as u8, base as u8, 3, 0x56]);
-        for step in steps.iter().rev() {
-            run.push(0x5b);
-            run.extend(step);
+        let mut out = values[15];
+        for i in (0..15).rev() {
+            lines.push(format!("T {} {} {out}", tests[i], values[i]));
+            out = lines.len() - 1;
         }
-        run.extend([0x5f, 0x52, 0x60, 32, 0x5f, 0xf3]);
-        let world = evmrun::World::new(&run);
-        for k in 0..16 {
-            let result = world.call(&[k * 16 + 13]);
+        lines.push(format!("O {out}"));
+        let (low, words) = lowered_with_stops(&lines.join("\n"), true);
+        assert_eq!(words.places.shifts.len(), 1);
+        assert_eq!(words.places.shifts[0].1, 248);
+        let opt = Options { hot: true, cascade: true, ..Options::default() };
+        let built = emit_structured(&low, &words.places, &opt, 0).unwrap();
+        let code = built.linked();
+        assert_eq!(count_of(&code, 0x20), 15);
+        assert_eq!(count_of(&code, 0x1a), 0);
+        assert!(code.windows(8).any(|w| w[..4] == [0x60,0xf0,0x16,0x61]
+            && w[6..] == [if descending { 1 } else { 3 },0x56]));
+        let world = evmrun::World::new(&code);
+        let mut data: Vec<u8> = (0..128).collect();
+        for i in 0..16 {
+            data[0] = i * 16 + 13;
+            let result = world.call(&data);
             assert_eq!(result.error, None);
-            assert_eq!(result.output[31], 4 * k);
+            let mut value = data[96..].to_vec();
+            for j in (if descending { i } else { 15-i })..15 {
+                value = evmrun::keccak(&[&data[32..52], &data[64..85], &[j], &value[..20]].concat()).to_vec();
+            }
+            assert_eq!(result.output, value);
         }
     }
-    let code = [&table[..], &[0x81], &extract, &[0x91, 0x60, 248, 0x1c, 0x91, 0x1a]].concat();
-    let shared = stride_layout(&low, &sw, &arms, &code, 0..0, code.len()-1, &[2, 4, 6, 4]).unwrap();
-    assert_eq!(shared.dispatch, [0x60, 248, 0x1c, 0x80, 0x60, 240, 0x16]);
-    assert_eq!(instructions(&code), instructions(&shared.dispatch) + shared.steps_saved);
-    assert!(stride_layout(&low, &sw, &arms, &code, 0..0, code.len()-1, &[2, 4, 4]).is_none());
-    // A split-out 15 would require distinct PCs for the same default proof.
-    sw.links.pop();
-    assert!(peephole::stride_steps(&low, &sw, &arms[..15], &extract).is_none());
 }
 
 #[test]
@@ -2006,4 +2001,43 @@ fn streamed_branches_repair_the_last_call_word() {
     }
     let (conditional, _) = lowered_with_stops(&text.replace("O 7", "T 2 7 0\nO 8"), true);
     assert!(fed_hashes(&conditional, &|_| Some(vec![20, 20])).is_none());
+}
+
+#[test]
+fn switch_setup_spills_a_wide_selector() {
+    // Keep the first pass live until the final reduction. The second
+    // pass consumes the same values before the switch takes the sum.
+    let mut lines: Vec<_> = (0..24).map(|i| format!("W {}", 32*i)).collect();
+    for i in 0..24 { lines.push(format!("wmul {i} {i}")); }
+    let mut sum = 0;
+    for i in 1..48 {
+        lines.push(format!("wadd {sum} {i}"));
+        sum = lines.len()-1;
+    }
+    let k = lines.len();
+    lines.push(format!("U 3\nD {sum} {k}"));
+    for i in 0..3 {
+        lines.push(format!("U {i:x}\nE {} {}", k+1, k+2+i*2));
+    }
+    lines.push(format!("T {} {} {}\nT {} {} {}\nT {} {} {}\nO {}",
+        k+7, k+6, k, k+5, k+4, k+8, k+3, k+2, k+9, k+10));
+    let (low, words) = lowered_with_stops(&lines.join("\n"), true);
+    let layout = |places| {
+        let opt = Options { beam: 1, places, deep_operands: true, shapes: false, ..Options::default() };
+        emit_with(&low, &words.places, &opt, 0, &[], &[], None, &BTreeMap::new(), 0,
+            Variant { ways: true, ..Variant::default() }, None)
+    };
+    assert!(matches!(layout(0), Err(LayoutError::StackDepth(_))));
+    let built = layout(15).unwrap();
+    assert!(built.plan.iter().any(|s| s.starts_with("WAYS ")));
+    let code = built.linked();
+    assert!(count_of(&code, 0x51) > 0);
+    let world = evmrun::World::new(&code);
+    for x in 0..4u8 {
+        let mut data = vec![0u8; 24*32];
+        data[31] = x;
+        let result = world.call(&data);
+        assert_eq!(result.error, None);
+        assert_eq!(U256::from_be_slice(&result.output), U256::from((x+x*x)&3));
+    }
 }

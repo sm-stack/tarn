@@ -32,6 +32,8 @@ pub(super) struct Case {
     #[serde(skip)]
     pub(super) calldata: Option<std::sync::Arc<[u8]>>,
     value: Option<Word>,
+    #[serde(skip)]
+    oracle: Option<(bool, Vec<u8>)>,
     returns: Option<Vec<Word>>,
     revert: Option<String>,
 }
@@ -151,6 +153,7 @@ impl Case {
         let (revert, expected) = match (&self.returns, &self.revert) {
             (Some(xs), None) => (false, words(xs)?),
             (None, Some(s)) => (true, bytes(s)?),
+            (None, None) if self.oracle.is_some() => self.oracle.clone().unwrap(),
             (None, None) if self.benchmark => (false, out.output.clone()),
             _ => return Err("set exactly one of returns or revert".into()),
         };
@@ -290,6 +293,34 @@ impl Project {
                 .ok_or("total benchmark weight overflow")?;
         }
         Ok(())
+    }
+
+    /// In a benchmark-only project, check unlabelled inputs against
+    /// Lean. The performance scorer alone only checks for a normal halt.
+    pub(super) fn benchmark_tests(&self, code: &[u8]) -> Result<Vec<Case>> {
+        use std::fmt::Write;
+        let mut cases = self.workload("Export")?;
+        let mut batch = String::new();
+        let mut missing = Vec::new();
+        for case in &mut cases {
+            if case.returns.is_some() || case.revert.is_some() { continue; }
+            let (_, data) = case.input(code, None)?;
+            write!(batch, "{}", case.value.as_ref().map(Word::value).transpose()?.unwrap_or_default())?;
+            for b in data { write!(batch, " {b}")?; }
+            batch.push('\n');
+            missing.push(case);
+        }
+        if !missing.is_empty() {
+            let rows = self.oracle(batch)?;
+            if rows.len() != missing.len() { return Err("unexpected Lean result count".into()); }
+            for (case, ((status, output), calls)) in missing.into_iter().zip(rows) {
+                if calls != 0 {
+                    return Err(format!("{} uses a precompile. Set returns or revert for this benchmark", case.name).into());
+                }
+                case.oracle = Some((status == "revert", output));
+            }
+        }
+        Ok(cases)
     }
 
     fn selected(&self) -> Vec<Case> {

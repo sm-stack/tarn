@@ -483,14 +483,13 @@ pub(super) fn switch_prefix(b: &mut Builder, switch: &Switch, order: &[usize], r
 
 /// Keep a private shift and mask adjacent to dispatch. Otherwise a
 /// preceding switch can leave the selector live across its join, hiding
-/// the extraction from stride_layout. Move only the two scalar operations.
+/// the extraction from the dispatch planner. Move only the two scalar operations.
 fn defer_selector(b: &Builder, sw: &Switch, region: &[usize], ops: &mut [Vec<Op>], made: &mut Vec<Op>) {
     let low = b.low;
     let sel = sw.sel as usize;
     let LOp::And(s, _) = low.ops[sel] else { return };
     let shift = s as usize;
-    if !matches!(low.ops[shift], LOp::ShrBy(..)) || mask_of(low, sw.sel) != Some(sw.links.len())
-        || !sw.links.iter().enumerate().all(|(i, link)| link.1 == i)
+    if !matches!(low.ops[shift], LOp::ShrBy(..)) || !sw.ordered(low)
         || b.uses[shift] != 1 || b.uses[sel] as usize != sw.links.len() { return; }
     for id in [shift, sel] {
         let [op] = ops[id].as_slice() else { return };

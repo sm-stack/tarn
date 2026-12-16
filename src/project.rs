@@ -40,7 +40,7 @@ const HELP: &str = "Usage: adder init <dir> | check | inspect | build [--fast] [
   audit    Recheck the proof and compare deployed runtime bytes with Verified.code
   init     Create Adder.toml and src/Main.lean
   build    Select the cheapest deployable runtime, or compile quickly with --fast
-  test     Build with --fast and run [[test]] cases in revm
+  test     Build with --fast and run [[test]] cases, or check [[bench]] inputs against Lean
   export   Verify and write a standalone Solidity deployment contract with --sol
   profile  Measure the selected runtime across [[test]] cases and show array guards
   verify   Check the current runtime against the Lean entry (build if missing)
@@ -795,7 +795,11 @@ fn execute(args: &[String]) -> Result<()> {
             cases::resolve(&mut p.test, &abi)?;
             let spans = fs::read_to_string(format!("test/{}.spans", p.name))?;
             if p.test.is_empty() && fuzz.is_none() {
-                return Err("add a [[test]] case to Adder.toml".into());
+                if p.bench.is_empty() {
+                    return Err("add a [[test]] case to Adder.toml".into());
+                }
+                println!("Checking benchmark inputs against declared results or Lean");
+                p.test = p.benchmark_tests(&code)?;
             }
             println!("Running {} tests in revm (execution gas)", p.test.len());
             let bundle = split::Bundle::load("test", &code)?;

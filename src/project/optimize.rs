@@ -863,6 +863,9 @@ import Adder.Gen.GenBundle
                 code.len(),
                 self.name
             );
+            if env::var("ADDER_OPT_DIAG").as_deref() == Ok("1") || env::var_os("ADDER_BUILD_TRACE").is_some() {
+                profile::dispatch(&fs::read_to_string(base.with_extension("gas")).unwrap_or_default());
+            }
             return Ok(code);
         }
         let code = self.compete(fast, runs, dir)?;
@@ -875,6 +878,7 @@ import Adder.Gen.GenBundle
         self.export(&ExportPlan::Spec)?;
         let mut forms = vec![ExportPlan::Spec];
         let names = fs::read_to_string("Export.frames")?;
+        let diag = env::var("ADDER_OPT_DIAG").as_deref() == Ok("1");
         let trace = env::var_os("ADDER_BUILD_TRACE").is_some();
         let auto_inline = !fast && self.build.auto_inline();
 
@@ -1003,7 +1007,10 @@ import Adder.Gen.GenBundle
             let mut static_unroll = None;
             let scalar_frames = measured && !self.build.external_rom && !self.bounded_layout
                 && loops.is_empty() && !graph.graph.needs_regions(&graph.bodies);
-            let factor = scalar_frames && adder::simplify::can_factor(&graph);
+            let factor = !self.bounded_layout && !self.build.external_rom && loops.is_empty() && adder::simplify::can_factor(&graph);
+            // A hash fed by more simultaneous branches than DUP16 can
+            // reach needs streamed stores even in the development layout.
+            let wide_switch = factor && adder::simplify::streams_switches(&graph);
             let orders = scalar_frames && graph.bodies.len() >= 2;
             let mut normal = None;
             let mut packed = None;
@@ -1044,6 +1051,12 @@ import Adder.Gen.GenBundle
                     }
                     trials.next();
                     let mut flags = base.to_owned();
+                    if wide_switch && i == 0 {
+                        flags = format!("{FACTORED} --beam 1 --moves 3 --swap 6 --again 0");
+                    }
+                    if wide_switch && dev_built && i >= DEV.len() && mode == 0 && !base.contains("--factor") && !base.contains("--frame-order") {
+                        continue;
+                    }
                     if factor && flags.contains("--frame-order") { flags.push_str(" --factor 1"); }
                     if mode == 8 {
                         let Some(extra) = static_unroll.take() else {
@@ -1181,6 +1194,13 @@ import Adder.Gen.GenBundle
                             continue;
                         }
                     };
+                    if diag {
+                        let mut counts = BTreeMap::new();
+                        for line in String::from_utf8_lossy(log).lines().filter_map(|s| s.strip_prefix("opt switch=")) {
+                            if let Some((_, info)) = line.split_once(' ') { *counts.entry(info.to_owned()).or_insert(0) += 1; }
+                        }
+                        for (info, count) in counts { eprintln!("opt trial={i} attempts={count} {info}"); }
+                    }
                     let mut emitted = false;
                     for stem in ["code", "code-loop"] {
                         let path = out.join(stem);
@@ -1366,14 +1386,19 @@ import Adder.Gen.GenBundle
                     };
                     i += 1;
                     linked = false;
+                    let miss = |reason: &str| {
+                        if diag { eprintln!("opt inline={i} sites={} reason={reason}", sites.len()); }
+                    };
                     if !refining && declined
                         .iter()
                         .any(|prefix: &Vec<_>| sites.starts_with(prefix))
                     {
+                        miss("unprofitable-prefix");
                         continue;
                     }
-                    let Some((text, proof)) = adder::simplify::inline_calls(&graph, sites, true)
+                    let Some((text, proof, specialize)) = adder::simplify::inline_layout(&graph, sites, true)
                     else {
+                        miss("no-applicable-edit");
                         continue;
                     };
                     let input = tmp.path().join(format!("inline-{i}.graph"));
@@ -1402,10 +1427,12 @@ import Adder.Gen.GenBundle
                             "--again",
                             "0",
                         ]);
+                    if wide_switch || specialize { cmd.args(["--factor", "1"]); }
                     if orders {
-                        cmd.args(["--frame-order", "3"]);
+                        cmd.args(["--frame-order", if wide_switch { "2" } else { "3" }]);
                     }
                     if let Err(e) = cache::layout(&mut cmd, !self.no_cache) {
+                        miss("layout-failed");
                         if trace {
                             eprintln!("IR sites {sites:?} declined · {e}");
                         }
@@ -1413,6 +1440,7 @@ import Adder.Gen.GenBundle
                     }
                     let path = out.join("code");
                     if !path.with_extension("hex").exists() {
+                        miss("no-linked-runtime");
                         if !sites.is_empty() && path.with_extension("obj").exists() {
                             declined.push(sites.clone());
                         }
@@ -1420,12 +1448,14 @@ import Adder.Gen.GenBundle
                     }
                     // Only the structured proof format consumes EDIT records.
                     if !path.with_extension("plan").exists() {
+                        miss("no-structured-plan");
                         continue;
                     }
                     let mut candidate = Candidate::read(path, runs, &plan)?;
                     if !(1..=CODE_LIMIT).contains(&candidate.code.len())
                         || self.build.exceeds(&candidate.path, &candidate.code)?
                     {
+                        miss("size-limit");
                         continue;
                     }
                     linked = true;
@@ -1435,9 +1465,11 @@ import Adder.Gen.GenBundle
                             if strict_candidates() {
                                 return Err(e.into());
                             }
+                            miss("workload-failed");
                             rejected = Some(e);
                             continue;
                         }
+                        if candidate.price > base_price { miss("more-expensive"); }
                         if !sites.is_empty()
                             && candidate.price > base_price.saturating_add(base_price / 20)
                         {
@@ -1578,6 +1610,16 @@ import Adder.Gen.GenBundle
                 "spec"
             };
             println!("  Selected {selected}");
+        }
+        if diag || trace {
+            profile::dispatch(&fs::read_to_string(best.path.with_extension("gas")).unwrap_or_default());
+            if measured && !self.build.external_rom {
+                for case in &workload {
+                    if let Ok(out) = case.measure(&best.code, "", None) {
+                        eprintln!("opt selected case={} gas={}", case.name, out.gas);
+                    }
+                }
+            }
         }
         let module = best.plan.module();
         let signatures = self.abi(module)?;

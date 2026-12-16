@@ -1419,7 +1419,47 @@ impl Numbering {
     }
 }
 
+/// Log2 of the padded dispatch step, including its JUMPDEST.
+pub(crate) const STRIDE_BITS: u8 = 4;
+
 impl Lowered {
+    /// Extra pure words for a scaled switch. These live only in the word
+    /// graph, outside the dataflow graph whose uses drive allocation.
+    /// The checker evaluates SHR itself. No source fact is needed.
+    pub(crate) fn stride_shifts(&self) -> Vec<(u32, u8)> {
+        let mut tests = HashMap::<u32, u32>::new();
+        let mut have = HashSet::new();
+        for &op in &self.ops {
+            match op {
+                LOp::Eq(a,b) => {
+                    for (sel, k) in [(a,b),(b,a)] {
+                        if let LOp::Num(v) = self.ops[k as usize] {
+                            if v < U256::from(32) { *tests.entry(sel).or_default() |= 1 << v.to::<u32>(); }
+                        }
+                    }
+                }
+                LOp::ShrBy(k,x) => {
+                    if let LOp::Num(v) = self.ops[k as usize] {
+                        if let Ok(s) = u8::try_from(v) { have.insert((x,s)); }
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut extra = Vec::new();
+        for (i, op) in self.ops.iter().enumerate() {
+            let LOp::And(s,k) = *op else { continue };
+            let (LOp::ShrBy(b,x), LOp::Num(m)) = (self.ops[s as usize], self.ops[k as usize]) else { continue };
+            if m < U256::from(2) || m >= U256::from(32) { continue; }
+            let domain = (1u32 << m.to::<u32>()) - 1;
+            if tests.get(&(i as u32)).is_none_or(|t| t & domain != domain) { continue; }
+            let LOp::Num(v) = self.ops[b as usize] else { continue };
+            let Some(a) = u8::try_from(v).ok().and_then(|s| s.checked_sub(STRIDE_BITS)) else { continue };
+            if have.insert((x,a)) { extra.push((x,a)); }
+        }
+        extra
+    }
+
     pub(crate) fn source_len(&self) -> usize {
         self.index_of.len()
     }

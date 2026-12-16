@@ -10,7 +10,7 @@ use FNode::*;
 mod word;
 mod expand;
 mod inline;
-pub use inline::{backend_supported, hash_suffix, inline_calls, Site};
+pub use inline::{backend_supported, hash_suffix, inline_calls, inline_layout, Site};
 pub use expand::{expand, expand_selected};
 
 fn literal(g: &FGraph, i: u32) -> Option<U256> {
@@ -451,13 +451,25 @@ fn shared_complements(g: &FGraph, roots: Option<&[u32]>) -> HashSet<u32> {
     for &x in roots.unwrap_or_default() { live[x as usize] = true; }
     let mut first = HashMap::new();
     let mut shared = HashSet::new();
+    let mut cases = HashMap::<u32, u32>::new();
     for (i, &node) in g.nodes.iter().enumerate().rev() {
         if !live[i] { continue; }
         if roots.is_some() {
             for x in g.reads(i as u32) { live[x as usize] = true; }
         }
+        if let Eq(a, b) = node {
+            for (sel, k) in [(a, b), (b, a)] {
+                if let Some(k) = literal(g, k).filter(|&k| k < U256::from(32)) {
+                    *cases.entry(sel).or_default() |= 1 << k.to::<u32>();
+                }
+            }
+        }
         if let Some((x, s, m)) = complement(g, node) {
-            if first.insert(x, (s, m)).is_some_and(|old| old != (s, m)) {
+            // A single descending fold also benefits when complementing
+            // exposes a complete masked switch for scaled dispatch.
+            let full = m < U256::from(32) && cases.get(&(i as u32))
+                .is_some_and(|bits| bits.trailing_ones() >= m.to::<u32>());
+            if full || first.insert(x, (s, m)).is_some_and(|old| old != (s, m)) {
                 shared.insert(x);
             }
         }
@@ -470,10 +482,23 @@ fn word_unit(g: &FGraph) -> bool {
         OfWord(_) | Var(_) | Loop(..) | Shr(..) | WShl(..)))
 }
 
+fn foldable(g: &FGraph) -> bool {
+    g.nodes.iter().any(|&op| word::fold(g, op).is_some())
+}
+
+fn wide_switch(g: &FGraph) -> bool {
+    g.nodes.iter().any(|n| matches!(n, HashOf(p)
+        if p.words().iter().filter(|&&x| matches!(g.nodes[x as usize], Ite(..))).count() > 16))
+}
+
+pub fn streams_switches(p: &Parsed) -> bool {
+    wide_switch(&p.graph) || p.bodies.iter().any(|b| wide_switch(&b.graph))
+}
+
 pub fn can_factor(p: &Parsed) -> bool {
     let mut units = std::iter::once(&p.graph).chain(p.bodies.iter().map(|b| &b.graph));
     !p.graph.needs_regions(&p.bodies) && units.clone().all(word_unit)
-        && units.any(|g| !shared_complements(g, None).is_empty() || has_overlay(g))
+        && units.any(|g| !shared_complements(g, None).is_empty() || has_overlay(g) || wide_switch(g) || foldable(g))
 }
 
 // Finish each independent switch before opening the next. A map of
@@ -545,12 +570,20 @@ fn has_overlay(source: &FGraph) -> bool {
 // Keep equality tests in a switch intact. Ordinary zero tests and neutral
 // operands can be removed without the array or loop transformations.
 fn factor_unit(source: &mut FGraph, roots: &[u32]) -> Vec<u32> {
+    // Keep original indices through constant propagation. A cloned
+    // argument can make a nested shift amount literal. The same MAP
+    // certifies the arithmetic and the consumer of that literal.
+    for i in 0..source.nodes.len() {
+        if let Some(value) = word::fold(source, source.nodes[i]) {
+            source.nodes[i] = Num(value);
+        }
+    }
     let shared = shared_complements(source, Some(roots));
     let mut overlays = Overlays::default();
     let mut g = FGraph::over(source.modulus);
     g.tables = source.tables.clone();
     let mut to = vec![u32::MAX; source.nodes.len()];
-    let ids = if shared.is_empty() { (0..source.nodes.len()).collect() } else { stream_order(source) };
+    let ids = if shared.is_empty() && !wide_switch(source) { (0..source.nodes.len()).collect() } else { stream_order(source) };
     for id in ids {
         let n = source.nodes[id];
         let mapped = n.reading(|x| to[x as usize]);

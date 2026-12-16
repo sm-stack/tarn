@@ -260,6 +260,8 @@ impl Shared {
 /// loops and calls name, and the same for those bodies.
 #[derive(Clone)]
 pub struct Places {
+    /// (input, shift, word number) for witness-only right shifts.
+    pub shifts: Vec<(u32, u8, u32)>,
     /// The checker needs a region plan even if packing the last ROM
     /// read left no memory operation in the live graph.
     pub regions: bool,
@@ -419,7 +421,7 @@ fn exact_args(node: &FNode) -> Result<Vec<u32>, String> {
 /// an instruction or a leaf. A loop body, whose state has `size` components,
 /// starts with them as words, then p; a kernel starts with p. Returns the
 /// text and the node of each operation.
-fn nodes(low: &Lowered, size: u32, numbers: &Numbers) -> Result<(String, Vec<u32>), String> {
+fn nodes(low: &Lowered, size: u32, numbers: &Numbers, regions: bool) -> Result<(String, Vec<u32>, Vec<(u32, u8, u32)>), String> {
     let mut graph: String = (0..size).map(|j| format!("WV {j}\n")).collect();
     graph += &format!("U {:x}\n", low.modulus);
     let mut node: Vec<u32> = Vec::with_capacity(low.ops.len());
@@ -500,7 +502,15 @@ fn nodes(low: &Lowered, size: u32, numbers: &Numbers) -> Result<(String, Vec<u32
         node.push(next);
         next += 1;
     }
-    Ok((graph, node))
+    let mut shifts = Vec::new();
+    if !regions {
+        for (x, a) in low.stride_shifts() {
+            graph += &format!("U {a:x}\nshrby {next} {}\n", node[x as usize]);
+            shifts.push((x, a, next + 1));
+            next += 2;
+        }
+    }
+    Ok((graph, node, shifts))
 }
 
 fn entries(shared: &Shared, unit: usize, low: &Lowered) -> HashMap<u32, usize> {
@@ -835,7 +845,7 @@ pub fn words(source: &FGraph, outputs: &[u32], bodies: &[Body], requires: &[Requ
     let numbers = Numbering::default().of(low);
     let mut written = 0;
     let inside = inner(low, &numbers, bodies, shared, &mut written, &mut graph, &mut facts, &mut notes)?;
-    let (text, node) = nodes(low, 0, &numbers)?;
+    let (text, node, shifts) = nodes(low, 0, &numbers, shared.low.is_some())?;
     let cert = Side { source, to: &shared.to, shared: &shared.graph, low, node: &node, head: &[], words: &[] }.certify(shared.low.is_some())?;
     graph += &text;
     graph += &format!("O {}\n", join(&mut low.outputs.iter().map(|&o| node[o as usize])));
@@ -887,7 +897,7 @@ pub fn words(source: &FGraph, outputs: &[u32], bodies: &[Body], requires: &[Requ
         facts += &map_lines(kept);
     }
     shared.bounds.iter().for_each(|line| facts += &format!("{line}\n"));
-    Ok(Words { graph, facts, node: node.clone(), places: Places { regions: !kept.is_empty(), entries: entries(shared, 0, low), offsets: offsets(shared, 0, low), guard: None, node, number: numbers.of.clone(), inner: inside }, notes, low: kept })
+    Ok(Words { graph, facts, node: node.clone(), places: Places { shifts, regions: !kept.is_empty(), entries: entries(shared, 0, low), offsets: offsets(shared, 0, low), guard: None, node, number: numbers.of.clone(), inner: inside }, notes, low: kept })
 }
 
 /// A requirement in the graph text: its node, and the bytes it reverts with.
@@ -908,7 +918,7 @@ fn inner(low: &Lowered, numbers: &Numbers, bodies: &[Body], shared: &Shared, wri
     for (l, lp) in low.loops.iter().enumerate() {
         let deeper = inner(&lp.body, &numbers.inner[l], bodies, shared, written, graph, facts, notes)?;
         let number = lp.number as usize;
-        let (text, node) = nodes(&lp.body, lp.head.len() as u32, &numbers.inner[l])?;
+        let (text, node, shifts) = nodes(&lp.body, lp.head.len() as u32, &numbers.inner[l], shared.low.is_some())?;
         if numbers.of[l] == *written {
             *written += 1;
             // What a turn requires and its stop, before what it leaves.
@@ -980,7 +990,7 @@ fn inner(low: &Lowered, numbers: &Numbers, bodies: &[Body], shared: &Shared, wri
             }
         }
         let guard = shared.guards.get(&number).and_then(|&lt| lp.body.at(lt));
-        out.push(Places { regions: shared.low.is_some(), entries: entries(shared, number + 1, &lp.body), offsets: offsets(shared, number + 1, &lp.body), guard, node, number: numbers.inner[l].of.clone(), inner: deeper });
+        out.push(Places { shifts, regions: shared.low.is_some(), entries: entries(shared, number + 1, &lp.body), offsets: offsets(shared, number + 1, &lp.body), guard, node, number: numbers.inner[l].of.clone(), inner: deeper });
     }
     Ok(out)
 }

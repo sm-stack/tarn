@@ -137,7 +137,7 @@ pub fn compete(
 }
 
 pub fn emit(low: &Lowered, looped: Option<&Period>, opt: &Options) -> Result<Emitted, String> {
-    // This emitter's memory is its own: no value is sent there as it goes.
+    // Periodic layouts keep all turn-carried values on the stack.
     crate::verify_ir::lowered(low)?;
     let opt = &Options { places: 0, ..*opt };
     let mut b = Builder::new(low, opt);
@@ -145,11 +145,17 @@ pub fn emit(low: &Lowered, looped: Option<&Period>, opt: &Options) -> Result<Emi
     let Some(lp) = looped else {
         // With every constant read more than once on the stack, or with only
         // the `keep` most read there and the rest in memory after the outputs.
-        let flat = |keep: Option<usize>| -> Result<Emitted, String> {
+        let flat = |keep: Option<usize>, spill: bool| -> Result<Emitted, String> {
             let mut b = Builder::new(low, opt);
             if let Some(keep) = keep {
                 b.store_beyond(keep, MemoryMap::words(low.outputs.len()));
             }
+            let reserved = low.outputs.len() + b.stored.len();
+            let search = if spill {
+                // Scratch follows the ABI result and every pinned literal.
+                Options { kept_from: MemoryMap::words(reserved), places: 15,
+                    deep_operands: true, pressure: false, beam: 1, ..*opt }
+            } else { *opt };
             let mut ops = b.stores();
             ops.extend(b.pins(0..0));
             for id in 0..n {
@@ -168,7 +174,7 @@ pub fn emit(low: &Lowered, looped: Option<&Period>, opt: &Options) -> Result<Emi
                 }],
                 &mut need,
                 b.p,
-                opt,
+                &search,
             )?;
             let winner = beam.iter().min_by_key(|s| s.cost).ok_or("empty schedule")?;
             finish(
@@ -176,18 +182,19 @@ pub fn emit(low: &Lowered, looped: Option<&Period>, opt: &Options) -> Result<Emi
                 low.outputs.len(),
                 &[],
                 None,
-                (low.outputs.len() + b.stored.len()) as u64,
+                (reserved + usize::from(winner.top)) as u64,
             )
         };
         // Memory only where the stack cannot hold them all: a constant there
         // costs twice a copy from the stack at each read. Then the cheapest
         // of a few numbers kept on the stack, by gas and by size.
-        return flat(None).or_else(|why| {
+        return flat(None, false).or_else(|why| {
             let worth = |e: &Emitted| e.gas * opt.runs + DEPOSIT * e.code.len() as u64;
             (0..=12)
                 .step_by(2)
-                .filter_map(|keep| flat(Some(keep)).ok())
+                .filter_map(|keep| flat(Some(keep), false).ok())
                 .min_by_key(worth)
+                .or_else(|| flat(Some(0), true).ok())
                 .ok_or(why)
         });
     };

@@ -1,6 +1,6 @@
 use super::*;
 
-fn fold(g: &FGraph, op: FNode) -> Option<U256> {
+pub(super) fn fold(g: &FGraph, op: FNode) -> Option<U256> {
     let at = |i| literal(g, i);
     Some(match op {
         WAdd(a, b) => at(a)?.wrapping_add(at(b)?),

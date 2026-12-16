@@ -313,3 +313,26 @@ fn a_last_use_can_move_from_swap16_before_duplication() {
     )
     .is_none());
 }
+
+#[test]
+fn flat_spills_live_dag_beyond_dup16() {
+    let mut graph = crate::graph::FGraph::over(U256::from(65537));
+    let inputs: Vec<_> = (0..24).map(|i| graph.input(32 * i)).collect();
+    let squares: Vec<_> = inputs.iter().map(|&x| graph.mul(x, x)).collect();
+    let outputs: Vec<_> = inputs.iter().zip(squares).map(|(&x, y)| graph.add(x, y)).collect();
+    let low = crate::lower::lower(&graph, &outputs, None, false);
+    let opt = Options { beam: 1, max_moves: 4, max_swap: 6, ..Options::default() };
+    let built = emit(&low, None, &opt).unwrap();
+    let lifted = crate::lift::lift(&built.code, graph.modulus).unwrap();
+    crate::lift::check(&lifted, &graph, &outputs).unwrap();
+    crate::lift::witness(&lifted, &graph).unwrap();
+    let mut data = vec![0u8; inputs.len() * 32];
+    for (i, x) in data.chunks_mut(32).enumerate() { x[31] = i as u8; }
+    let result = evmrun::World::new(&built.code).call(&data);
+    assert_eq!(result.error, None);
+    assert_eq!(result.gas, built.gas);
+    assert_eq!(result.output.len(), inputs.len() * 32);
+    for (i, word) in result.output.chunks(32).enumerate() {
+        assert_eq!(U256::from_be_slice(word), U256::from(i * i + i));
+    }
+}

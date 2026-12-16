@@ -519,59 +519,53 @@ impl<'a> Emitter<'a> {
         let weights: Vec<u32> = sides.iter().map(|side| self.weight(side.0)).collect();
         let cheap = self.opt.fall_cheap;
         let last = (0..sides.len()).max_by_key(|&j| (if cheap { u32::MAX - weights[j] } else { weights[j] }, j)).expect("a chain has sides");
+        let reverse = self.opt.cascade && falls && last == 0 && switch.ordered(self.low)
+            && weights.windows(2).all(|pair| pair[0] >= pair[1]);
         let first = if last == depth { None } else { Some(depth) };
-        let order: Vec<usize> = first.into_iter().chain((0..sides.len()).filter(|&j| j != last && Some(j) != first)).chain([last]).collect();
+        let order: Vec<usize> = if reverse { (0..=depth).rev().collect() } else {
+            first.into_iter().chain((0..sides.len()).filter(|&j| j != last && Some(j) != first)).chain([last]).collect()
+        };
 
-        // PUSH32 table, SWAP1, BYTE, PUSH2 the place of the side of no test,
-        // ADD or SUB. Or the table pushed before the operations that
-        // compute the node for this jump alone, so that the node comes to
-        // lie over it and nothing is swapped; or that with those
-        // operations run last, where nothing after them reads what they
-        // make. Whichever costs least, the earlier on a tie. The table travels with its scheduled operation.
         let fold = if first.is_some() { 0x01 } else { 0x03 };
-        let mark = [0u8; 32];
-        let table_push: Vec<u8> = std::iter::once(0x7f).chain(mark).collect();
-        let op = |req: Vec<u32>, result: Option<u32>, tail: Vec<u8>, gas: u32, wit: Option<u32>| Op { req, imms: vec![], commutes: false, result, tail, gas, wit, places: vec![], more: vec![], traits: None, call: None };
-        let mut swapped = pending.clone();
-        swapped.push(op(vec![switch.sel], None, table_push.iter().copied().chain([0x90, 0x1a, 0x61, 0, 0, fold]).collect(), 15, Some(switch.sel)));
-        swapped.last_mut().ok_or("missing switch")?.relocate(RelocKind::SwitchTable, 0, 33);
-        // The operation that makes the node, with those just before it
-        // that make what this jump alone reads: the table goes before them.
-        let mut wanted = vec![switch.sel];
-        let made = pending.iter().rposition(|op| op.result == Some(switch.sel));
-        let mut from = made.map_or(pending.len(), |at| at + 1);
-        while from > 0 && pending[from - 1].result.is_some_and(|made| wanted.contains(&made)) && pending[from - 1].more.is_empty() && pending[from - 1].call.is_none() {
-            from -= 1;
-            wanted.extend(pending[from].values().filter(|&v| need[v as usize] == 1));
-        }
-        let mut push = op(vec![], Some(switch.table), table_push, 3, None);
-        push.relocate(RelocKind::SwitchTable, 0, 33);
-        let read = op(vec![switch.table, switch.sel], None, vec![0x1a, 0x61, 0, 0, fold], 9, Some(switch.sel));
-        let mut orders: Vec<Vec<Op>> = vec![swapped];
-        if let Some(made) = made.filter(|&at| from <= at) {
-            let (before, rest) = pending.split_at(from);
-            let (own, after) = rest.split_at(made + 1 - from);
-            orders.push(before.iter().chain([&push]).chain(own).chain(after).chain([&read]).cloned().collect());
-            let makes = |v: u32| own.iter().any(|op| op.result == Some(v));
-            if !after.is_empty() && !after.iter().any(|op| op.values().any(makes)) {
-                orders.push(before.iter().chain(after).chain([&push]).chain(own).chain([&read]).cloned().collect());
-            }
-        }
-        if made.is_none() && self.opt.cascade {
-            // A surrounding guard may have computed the selector already.
-            // Keep a live selector below the table and DUP it directly.
-            orders.push(pending.iter().chain([&push, &read]).cloned().collect());
-        }
         let first_site = self.relocs.len();
-        let opt = if self.in_body { &self.body_opt } else { self.opt };
+        let options = if self.in_body { self.body_opt } else { *self.opt };
+        let opt = &options;
         // The switch consumes an implicit destination above the
         // visible stack. Its jump sequence must not leave any spills.
-        let opt = &Options { places: 0, ..*opt };
+        let resident = Options { places: 0, ..*opt };
         let cheapest = |ops: &[Op], need: &mut Vec<u32>| -> Result<State, LayoutError> {
-            let beam = schedule_segment(ops, vec![State { stack: at.stack.clone(), cost: 0, code: None, mem: vec![], top: 0 }], need, self.p, opt, false)?;
+            let start = || vec![State { stack: at.stack.clone(), cost: 0, code: None, mem: vec![], top: 0 }];
+            let mut left = need.clone();
+            let beam = match schedule_segment(ops, start(), &mut left, self.p, &resident, false) {
+                Ok(beam) => { *need = left; beam }
+                Err(LayoutError::StackDepth(_)) if opt.places > 0 => {
+                    // Keep the computed destination on top. Restore every
+                    // other live value before entering any of the arms.
+                    let mut beam = schedule_segment(ops, start(), need, self.p, opt, false)?;
+                    for state in &mut beam {
+                        let mut stack = std::mem::take(&mut state.stack);
+                        let mut bytes = Vec::new();
+                        finish_spills(state, &mut stack, &mut bytes, 1, opt.kept_from, opt.kept_from, self.p)?;
+                        state.stack = stack;
+                        state.code = Some(Rc::new(Chunk { moves: bytes.len(), bytes, wit: None, call: None, prev: state.code.take() }));
+                    }
+                    beam
+                }
+                Err(e) => return Err(e),
+            };
             beam.into_iter().min_by_key(|s| s.cost).ok_or_else(|| LayoutError::StackDepth("empty switch schedule".into()))
         };
-        let mut found: Option<(State, Vec<u32>)> = None;
+        let scaled = if !opt.cascade || opt.table_only {
+            Err("table-only")
+        } else if !falls || (first.is_some() && !reverse) {
+            Err("arm-order")
+        } else {
+            switch.scaled(self.low, &self.shifts, &pending, need)
+        };
+        let mut reason = scaled.as_ref().err().copied().unwrap_or("schedule");
+        let mut found = scaled.ok().and_then(|(ops, mut left)| cheapest(&ops, &mut left).ok().map(|s| (s,left)));
+        let stride = found.is_some();
+        let orders = if stride { Vec::new() } else { switch.table_orders(&pending, need, opt.cascade)? };
         let mut failed = None;
         for (i, order) in orders.iter().enumerate() {
             let mut left = need.clone();
@@ -584,15 +578,21 @@ impl<'a> Emitter<'a> {
         }
         let Some((best, left)) = found else { return Err(failed.expect("an order was tried")) };
         *need = left;
-        let dispatch_start = self.code.len();
+        self.mem_top = self.mem_top.max(best.top);
         let saved = self.append(&best);
-        let mut at = At { stack: best.stack.clone(), cost: at.cost + best.cost - saved };
-        let table = first_site + self.relocs[first_site..].iter()
-            .position(|site| site.kind == RelocKind::SwitchTable).ok_or("missing switch relocation")?;
-        let found = self.relocs[table].at;
-        let (table_at, mut base_at) = (found + 1, self.code.len() - 3);
+        let mut at = At { stack: best.stack.clone(), cost: at.cost + best.cost - saved + 6 };
+        let table_at = if stride { 0 } else {
+            self.relocs[first_site..].iter().find(|site| site.kind == RelocKind::SwitchTable)
+                .ok_or("missing switch relocation")?.at + 1
+        };
+        let base_at = self.code.len() + 1;
+        self.code.extend([0x61, 0, 0, fold]);
+        self.steps += 2;
         if opt.cascade {
-            let LOp::Ite(_, value, _) = self.low.ops[switch.links[0].0] else { unreachable!() };
+            let value = if reverse { y } else {
+                let LOp::Ite(_, value, _) = self.low.ops[switch.links[0].0] else { unreachable!() };
+                value
+            };
             // A cloned chain can start with a hash even in its shortest
             // case. Put the common input on top before dispatch so that
             // every arm ends in the very same sequence of instructions.
@@ -610,10 +610,8 @@ impl<'a> Emitter<'a> {
                 }
             }
         }
-        let shift_wit = if opt.cascade { self.wit.clone() } else { Vec::new() };
-        let switch_steps = self.steps;
         self.cut(&format!("WAYS {} {}", self.position[switch.sel as usize], self.position[switch.links[0].0]));
-        let mut jump_at = self.code.len();
+        let jump_at = self.code.len();
         self.code.push(0x56);
         let bound = mask_of(self.low, switch.sel);
         let (mut labels, mut direct) = (vec![0usize; sides.len()], vec![false; sides.len()]);
@@ -684,55 +682,48 @@ impl<'a> Emitter<'a> {
         // default. Put that (longest) case first and fall through shorter
         // suffixes. Every path still starts at its own JUMPDEST.
         let mut folded = false;
-        let mut stride_gas = 0;
-        if self.opt.cascade && falls && first.is_none() && !direct.contains(&true)
+        let staged: Vec<_> = order.iter().map(|&j| targets[j]).collect();
+        if self.opt.cascade && falls && (first.is_none() || reverse) && !direct.contains(&true)
             && self.placed.len() == placed + sides.len() && join.costs.len() == costs + sides.len()
             && metadata(self) == before
         {
-            if let Some(arms) = cascade_arms(&self.code, &targets, &self.fixups[fix..], join.label, &mut self.plan[plan..]) {
-                self.fixups.truncate(fix);
-                self.code.truncate(targets[0]);
-                self.placed.truncate(placed);
-                let mut arms = arms;
-                if !self.opt.table_only && self.relocs.len() == table + 1 && found + 33 <= base_at - 2 && self.code[base_at - 2] == 0x1a && shift_wit.len() >= 3 {
-                    let start = if table == first_site { dispatch_start } else {
-                        let prev = &self.relocs[table - 1];
-                        prev.at + prev.len
-                    };
-                    if let Some(layout) = stride_layout(self.low, &switch, &arms, &self.code, start..found, base_at - 2, &shift_wit) {
-                        let removed = base_at - 1 - layout.from - layout.dispatch.len();
-                        self.relocs.pop();
-                        self.code.splice(layout.from..base_at - 1, layout.dispatch);
-                        jump_at -= removed;
-                        base_at -= removed;
-                        self.steps = switch_steps - layout.steps_saved;
-                        self.wit = layout.witness;
-                        self.cut(&format!("WAYS {} {}", self.position[switch.sel as usize], self.position[switch.links[0].0]));
-                        self.plan.swap_remove(plan - 1);
-                        arms = layout.blocks;
-                        stride_gas = layout.gas_saved;
+            if let Some(mut arms) = cascade_arms(&self.code, &staged, &self.fixups[fix..], join.label, &mut self.plan[plan..]) {
+                if stride {
+                    for step in &mut arms[1..] {
+                        let Some(padded) = peephole::pad_step(step, dispatch::STRIDE - 1) else {
+                            switch.diagnostic("table", "stride-width");
+                            return Err("stride width".into());
+                        };
+                        *step = padded;
                     }
                 }
-                // The empty suffix can enter the join itself.
+                self.fixups.truncate(fix);
+                self.code.truncate(staged[0]);
+                self.placed.truncate(placed);
                 let shared = arms[0].is_empty();
-                for j in (0..=depth).rev() {
+                for (rank, &j) in order.iter().enumerate().rev() {
                     targets[j] = self.code.len();
                     self.labels[labels[j]] = self.base + targets[j];
                     self.placed.push((labels[j], targets[j]));
                     if shared {
-                        let seg = &mut self.plan[plan + 2*j + 1];
-                        let PlanLine::Seg { steps, .. } = seg else { return Err("missing case segment".into()) };
+                        let PlanLine::Seg { steps, .. } = &mut self.plan[plan + 2*rank + 1] else { return Err("missing case segment".into()) };
                         *steps = steps.checked_sub(1).ok_or("empty shared segment")?;
                     }
-                    if !shared || j > 0 { self.code.push(0x5b); }
-                    self.code.extend(&arms[j]);
-                    most[j] = most[j] + j as u32 - if j < depth { 11 } else { 0 } - shared as u32 - stride_gas;
-                    join.costs[costs + j] = most[j];
+                    if !shared || rank > 0 { self.code.push(0x5b); }
+                    self.code.extend(&arms[rank]);
+                    most[j] = most[j] + rank as u32 - if rank < depth { 11 } else { 0 } - shared as u32;
+                    join.costs[costs + rank] = most[j];
                 }
-                self.code[base_at + 2] = if stride_gas != 0 { 0x03 } else { 0x01 };
+                self.code[base_at + 2] = if stride != reverse { 0x03 } else { 0x01 };
                 folded = true;
             }
         }
+        if !folded { reason = "incompatible-arms"; }
+        if opt.cascade {
+            let mode = if !folded { "table" } else if !stride { "cascade" } else if reverse { "stride-add" } else { "stride-sub" };
+            switch.diagnostic(mode, if stride && folded { "full-domain" } else { reason });
+        }
+        if stride && !folded { return Err("incompatible stride arms".into()); }
         let top = most.iter().copied().max().expect("a chain has sides");
         let ways = (0..sides.len()).map(|j| (if direct[j] { join.label } else { labels[j] }, top - most[j])).collect();
         self.marks.push((jump_at, Mark::Ways(ways)));
@@ -758,7 +749,7 @@ impl<'a> Emitter<'a> {
             self.plan.push(PlanLine::Raw(format!("JOIN {}", self.position[switch.links[0].0])));
             return Ok(());
         }
-        if stride_gas != 0 {
+        if stride {
             self.fixups.push((base_at, labels[0]));
             self.plan.push(PlanLine::Raw(format!("JOIN {}", self.position[switch.links[0].0])));
             return Ok(());
@@ -766,7 +757,7 @@ impl<'a> Emitter<'a> {
         self.fixups.push((base_at, labels[depth]));
         for &(_, value, _) in &switch.links {
             let side = switch.links.iter().position(|link| link.1 == value).expect("a test of the chain");
-            let apart = if folded || first.is_some() { targets[side].checked_sub(targets[depth]) } else { targets[depth].checked_sub(targets[side]) };
+            let apart = if (folded && !reverse) || (!folded && first.is_some()) { targets[side].checked_sub(targets[depth]) } else { targets[depth].checked_sub(targets[side]) };
             let Some(Ok(offset)) = apart.map(u8::try_from) else {
                 return Err("the sides of a chain of tests lie too far apart for a table of bytes".into());
             };

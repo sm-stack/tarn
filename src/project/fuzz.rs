@@ -235,6 +235,39 @@ impl Project {
         Ok(Some(self.runtime("out", "out", &code, &spans)?))
     }
 
+    /// Evaluate a batch against the original entry, retaining precompile
+    /// requests so callers never use an unavailable result as an oracle.
+    pub(super) fn oracle(&self, batch: String) -> Result<Vec<((&'static str, Vec<u8>), usize)>> {
+        write_changed(
+            "Fuzz.lean",
+            &include_str!("Fuzz.lean").replace("@ENTRY@", &self.lean_entry("Export")?),
+        )?;
+        fs::write("fuzz.inputs", batch)?;
+        let mut lean = Command::new("lake");
+        let lean = lean.args(["env", "lean", "Fuzz.lean"]);
+        let out = lean.output().map_err(|e| format!("cannot run {lean:?}: {e}"))?;
+        let log = String::from_utf8(out.stdout)?;
+        if !out.status.success() {
+            return Err(format!("{lean:?} failed\n{log}{}", String::from_utf8_lossy(&out.stderr)).into());
+        }
+        let (mut results, mut need) = (vec![], 0);
+        for line in log.lines() {
+            if line == "adder-pre" {
+                need += 1;
+            } else if let Some(row) = line.strip_prefix("oracle ") {
+                let mut row = row.split_whitespace();
+                let status = match row.next() {
+                    Some("return") => "return",
+                    Some("revert") => "revert",
+                    _ => return Err("invalid Lean status".into()),
+                };
+                let data = row.map(str::parse::<u8>).collect::<std::result::Result<Vec<_>, _>>()?;
+                results.push(((status, data), std::mem::take(&mut need)));
+            }
+        }
+        Ok(results)
+    }
+
     pub(super) fn fuzz(&self, code: &[u8], n: usize, spans: &str) -> Result<()> {
         let graph = fs::read_to_string("Export.graph")?;
         let pre = graph.lines().any(|line| line.starts_with("pre "));
@@ -261,10 +294,6 @@ impl Project {
         if routes.is_empty() {
             return Err("set signatures or add a [[test]] case to seed fuzzing".into());
         }
-        write_changed(
-            "Fuzz.lean",
-            &include_str!("Fuzz.lean").replace("@ENTRY@", &self.lean_entry("Export")?),
-        )?;
         let mut seed = SEED;
         let mut runtimes = vec![self.runtime("fast", "test", code, spans)?];
         runtimes.extend(self.built()?);
@@ -303,32 +332,10 @@ impl Project {
                 }
             }
             start += calls.len();
-            fs::write("fuzz.inputs", batch)?;
-            let mut lean = Command::new("lake");
-            let lean = lean.args(["env", "lean", "Fuzz.lean"]);
-            let out = lean.output().map_err(|e| format!("cannot run {lean:?}: {e}"))?;
-            let log = String::from_utf8(out.stdout)?;
-            if !out.status.success() {
-                return Err(format!("{lean:?} failed\n{log}{}", String::from_utf8_lossy(&out.stderr)).into());
-            }
-            // Before each result the oracle says a line for each
-            // precompile the source asked for on that call.
-            let (mut results, mut need) = (vec![], 0);
-            for line in log.lines() {
-                if line == "adder-pre" {
-                    need += 1;
-                } else if let Some(row) = line.strip_prefix("oracle ") {
-                    results.push((row, std::mem::take(&mut need)));
-                }
-            }
-            let mut rows = results.into_iter();
+            let mut rows = self.oracle(batch)?.into_iter();
             for (i, data, sent) in calls {
                 let (row, need) = rows.next().ok_or("Lean oracle returned too few results")?;
-                let mut row = row.split_whitespace();
-                let status = row.next().ok_or("missing Lean status")?;
-                let expected = row
-                    .map(str::parse::<u8>)
-                    .collect::<std::result::Result<Vec<_>, _>>()?;
+                let (status, expected) = row;
                 let call = format!("fuzz case {i} calldata 0x{}{}", evmrun::to_hex(&data), match VALUES[sent] {
                     0 => String::new(),
                     wei => format!(" value {wei}"),
