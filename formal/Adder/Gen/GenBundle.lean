@@ -184,6 +184,7 @@ def arraySat (compiled : Kernel.Compiled) (kernel facts low code plan : String) 
   let (hits,w) ← job.run {}
   let imports := if w.checks.contains "PureCall." then ["Adder.Proof.Precompile"] else []
   let imports := if hits.contains "GenArr." then "Adder.Gen.GenArr" :: imports else imports
+  let imports := if w.checks.contains "Select.run" then "Adder.Proof.Select" :: imports else imports
   let localGraph := { j.k with nodes := [], outs := [], requires := [], bodies := j.k.bodies.take (bodyPrefix j.fns) }
   let out := header ⟨kernel,["Adder.Proof.SatelliteArray","Adder.Proof.StepProof"] ++ links.imports,m.ns⟩ imports ++
     satModulus j.μ ++ (← GenArr.defs { j with k := localGraph } code true) ++

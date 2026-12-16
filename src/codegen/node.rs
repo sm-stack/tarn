@@ -622,6 +622,12 @@ impl<'a> Builder<'a> {
             LOp::After(value, effect) => {
                 self.emit(ops, &[value, effect], false, false, r, 0x50, 2, None);
             }
+            LOp::Select(c, x, y) => {
+                // c :: y :: x -> y :: x :: iszero(c) :: x -> x + (y-x)*iszero(c).
+                // Keep ISZERO through ADD indivisible for Select.run.
+                self.emit(ops, &[x, y, c], false, false, r, 0, 23, None);
+                ops.last_mut().unwrap().tail = vec![0x15, 0x82, 0x90, 0x91, 0x03, 0x02, 0x01];
+            }
             LOp::JoinLen(c, x, y) | LOp::JoinCopy(c, x, y, ..) => {
                 // y :: c :: x -> x + (y - x) * iszero(c). In a copy the
                 // selected address sits directly over bytes :: dst.
@@ -685,6 +691,7 @@ impl<'a> Builder<'a> {
             | LOp::Byte(..)
             | LOp::Rom(..)
             | LOp::MLoad(_)
+            | LOp::Select(..)
             | LOp::JoinLen(..)
             | LOp::JoinCopy(..)
             | LOp::MemCopy(..)

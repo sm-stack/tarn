@@ -312,6 +312,26 @@ fn entry_edit_reuses_satellite_proofs() {
 }
 
 #[test]
+fn shared_word_selections_keep_masks_local() {
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    fixture(dir, "tests/fixtures/shared-selection");
+    let log = run(dir, &["build", "--strict-trials", "--fast", "-j", "1"]);
+    assert!(log.contains("0 internal errors"), "{log}");
+    run(dir, &["verify", "-j", "1"]);
+    // A branch-only layout would miss the original failure entirely.
+    let selections: usize = fs::read_dir(dir.join(".adder"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|p| p.file_name().unwrap().to_string_lossy().starts_with("Artifact")
+            && p.extension().is_some_and(|ext| ext == "lean"))
+        .map(|p| fs::read_to_string(p).unwrap().matches("Select.run μ").count())
+        .sum();
+    assert!(selections >= 4, "only {selections} word selections checked");
+}
+
+#[test]
 fn checked_multiply_does_not_leak_into_sibling_selector() {
     let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
     let panel = |name: &str| {

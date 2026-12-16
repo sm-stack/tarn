@@ -30,6 +30,8 @@ pub enum LOp {
     Mod(u32),
     /// The second where the first is not zero, the third where it is: a branch.
     Ite(u32, u32, u32),
+    /// A word choice checked in one Select.run block by the region checker.
+    Select(u32, u32, u32),
     /// Parameter `j` of the loop this is the body of.
     Var(u32),
     /// Component (second) of the state loop (first) of `Lowered::loops` ends in.
@@ -227,7 +229,7 @@ impl LOp {
             | ShrBy(..) | Sar(..) | SDiv(..) | SMod(..) | SLt(..) | Byte(..) | JoinLen(..) => pure,
             Input(_) | Word(_) | Read(_) | Size => OpTraits { reads: M::CALLDATA, ..pure },
             WExp(..) => OpTraits { cost: Dynamic, ..pinned },
-            Ite(..) | Sel(..) | Turns => pinned,
+            Ite(..) | Sel(..) | Select(..) | Turns => pinned,
             Data(_) => OpTraits { reads: M::CALLDATA, ..pinned },
             Base(_) | After(..) | Forward(..) => OpTraits { reads: arrays, ..pinned },
             Pick(..) => memory(M::TABLES, M::NONE, O1),
@@ -297,7 +299,7 @@ impl LOp {
             LOp::HashPair(parts, _, place) => parts.words().into_iter().chain(place).map(|word| (word, true)).collect(),
             LOp::Hash(count, words) => hashed(count, &words).iter().map(|&word| (word, true)).collect(),
             LOp::JoinCopy(c, x, y, n, d) => [c, x, y, n, d].map(|a| (a, true)).to_vec(),
-            LOp::JoinLen(c, x, y) | LOp::Sel(c, x, y) => vec![(c, true), (x, true), (y, true)],
+            LOp::Select(c, x, y) | LOp::JoinLen(c, x, y) | LOp::Sel(c, x, y) => vec![(c, true), (x, true), (y, true)],
             LOp::HashAt(all) => all.iter().map(|&word| (word, true)).collect(),
             LOp::Forward(a, _) | LOp::Rom(_, a, ..) | LOp::MLoad(a) => vec![(a, true)],
             LOp::MStore(a, v, base) => vec![(a, true), (v, true), (base, true)],
@@ -365,6 +367,7 @@ impl LOp {
                 words[..count as usize].copy_from_slice(&to[..count as usize]);
                 LOp::Hash(count, words)
             }
+            LOp::Select(..) => LOp::Select(to[0], to[1], to[2]),
             LOp::Sel(..) => LOp::Sel(to[0], to[1], to[2]),
             LOp::Rom(t, _, test, off) => LOp::Rom(t, to[0], test, off),
             LOp::MLoad(_) => LOp::MLoad(to[0]),
@@ -514,7 +517,7 @@ fn model_cost(op: &LOp) -> u64 {
         LOp::Forward(..) => 1,
         LOp::Rom(_, _, test, _) => 39 + if *test { 25 } else { 0 },
         LOp::MLoad(_) | LOp::MStore(..) | LOp::Base(None) => 3,
-        LOp::JoinLen(..) => 23,
+        LOp::JoinLen(..) | LOp::Select(..) => 23,
         LOp::JoinCopy(..) => 29,
         // And 3 a word, which the call gives.
         LOp::PackLow(..) | LOp::Reserve(..) | LOp::Fill(..) | LOp::After(..) | LOp::MemCopy(..) => 3,
@@ -530,7 +533,7 @@ fn model_cost(op: &LOp) -> u64 {
 
 /// Lower with the additions in `forced` reduced even where a plain ADD would fit.
 fn lower_with(g: &FGraph, outputs: &[u32], forced: &HashSet<u32>, shifts: bool) -> Lowered {
-    lower_graph(g, outputs, forced, shifts, &[], true, &[], &[], &[], false)
+    lower_graph(g, outputs, forced, shifts, &[], true, &[], &[], &[], false, Choices::default())
 }
 
 thread_local! {
@@ -539,16 +542,15 @@ thread_local! {
     /// read as words: the search over the kernel's own reductions lowers
     /// the kernel many times, and each function once.
     static FUNCTIONS: std::cell::RefCell<HashMap<(u32, Vec<U256>, Vec<bool>), Lowered>> = std::cell::RefCell::new(HashMap::new());
-    /// Whether a choice between words in a turn of a loop stays a choice,
-    /// for the code to lay out as a branch, and is not lowered to a mask.
-    static TURN_JUMPS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// Lower the turns of loops from here on with their choices as branches
-/// (`jumps`) or as masks: two forms of one kernel, compared by what they
-/// cost.
-pub fn turn_jumps(jumps: bool) {
-    TURN_JUMPS.with(|kept| kept.set(jumps));
+/// Scalar certificates name intermediate arithmetic nodes. Region witnesses
+/// name only the final choice, so its mask must stay local to one instruction
+/// sequence, even when several limbs test the same condition.
+#[derive(Clone, Copy, Default)]
+pub struct Choices {
+    pub jumps: bool,
+    pub regions: bool,
 }
 
 /// A function's body, lowered for arguments within `args`: field elements
@@ -557,7 +559,7 @@ pub fn turn_jumps(jumps: bool) {
 /// is searched as for the kernel itself, by the same hill-climb over its
 /// additions and the products left unreduced. Without it the permutation
 /// as a function kept 194 ADDMODs where the kernel's own search leaves 92.
-fn lower_fn(number: u32, body: &Body, bodies: &[Body], args: &[U256], exact: &[bool]) -> Lowered {
+fn lower_fn(number: u32, body: &Body, bodies: &[Body], args: &[U256], exact: &[bool], choices: Choices) -> Lowered {
     let key = (number, args.to_vec(), exact.to_vec());
     if let Some(found) = FUNCTIONS.with(|known| known.borrow().get(&key).cloned()) {
         return found;
@@ -567,7 +569,7 @@ fn lower_fn(number: u32, body: &Body, bodies: &[Body], args: &[U256], exact: &[b
     let run = |forced: &HashSet<u32>| {
         let mut forced = forced.clone();
         loop {
-            let mut low = lower_graph(g, &body.next, &forced, false, args, false, bodies, &asks, exact, false);
+            let mut low = lower_graph(g, &body.next, &forced, false, args, false, bodies, &asks, exact, false, choices);
             attach_checks(body, &mut low);
             // A product left unreduced and then reduced is one MULMOD instead.
             let again = low.reduced_products();
@@ -629,7 +631,7 @@ fn attach_checks(body: &Body, low: &mut Lowered) {
 
 /// One turn of a loop whose state starts within `init`: its body lowered, and
 /// the bound each state component keeps at the head of every turn.
-fn lower_body(body: &Body, bodies: &[Body], init: &[U256]) -> (Lowered, Vec<U256>) {
+fn lower_body(body: &Body, bodies: &[Body], init: &[U256], choices: Choices) -> (Lowered, Vec<U256>) {
     // A component kept as a word leaves the turn as the exact word.
     let words = body.words();
     // What is carried to the next turn is reduced, so the bounds settle.
@@ -639,7 +641,7 @@ fn lower_body(body: &Body, bodies: &[Body], init: &[U256]) -> (Lowered, Vec<U256
     let asks = body_checks(body);
     forced.extend(asks.iter().copied().filter(|&r| is_sum_or_product(&body.graph, r)));
     loop {
-        let mut low = lower_graph(&body.graph, &body.next, &forced, false, &head, false, bodies, &asks, &words, !body.ends());
+        let mut low = lower_graph(&body.graph, &body.next, &forced, false, &head, false, bodies, &asks, &words, !body.ends(), choices);
         attach_checks(body, &mut low);
         // A product left unreduced and then reduced is one MULMOD instead.
         let again = low.reduced_products();
@@ -678,6 +680,7 @@ fn lower_graph(
     requires: &[u32],
     exact_outs: &[bool],
     masks: bool,
+    choices: Choices,
 ) -> Lowered {
     // Output `i` is the exact value: all of a kernel's, and of a body's the
     // components kept as words.
@@ -725,7 +728,7 @@ fn lower_graph(
                         let used: Vec<bool> = (0..body.next.len() as u32)
                             .map(|j| g.nodes.iter().any(|n| matches!(*n, FNode::WLoop(other, k) if k == j && g.loops[other as usize].body == spec.body && g.loops[other as usize].count.is_none())))
                             .collect();
-                        let low = lower_fn(spec.body, body, bodies, &head, &used);
+                        let low = lower_fn(spec.body, body, bodies, &head, &used, choices);
                         LoopLow { omitted: vec![], body: low, head, init: spec.init.clone(), count: None, number: spec.body, words, exact: used }
                     });
                     let out = lowered.body.outputs[j as usize] as usize;
@@ -745,7 +748,7 @@ fn lower_graph(
                 }
                 let lowered = loops[l as usize].get_or_insert_with(|| {
                     let init: Vec<U256> = spec.init.iter().zip(&words).map(|(&i, &w)| if w { U256::MAX } else { bound[i as usize] }).collect();
-                    let (body, head) = lower_body(&bodies[spec.body as usize], bodies, &init);
+                    let (body, head) = lower_body(&bodies[spec.body as usize], bodies, &init, choices);
                     LoopLow { omitted: vec![], body, head, init: spec.init.clone(), count: spec.count, number: spec.body, words, exact: Vec::new() }
                 });
                 if matches!(node, FNode::WLoop(..)) {
@@ -1042,7 +1045,7 @@ fn lower_graph(
             }
         }
     }
-    let mask_turn = masks && !TURN_JUMPS.with(|kept| kept.get());
+    let mask_turn = masks && !choices.jumps;
     // A returned min or max already needs both exact words for the
     // comparison. Use the same certified arithmetic as in a straight turn.
     // No other branch is made eager, including a held memory access.
@@ -1072,6 +1075,9 @@ fn lower_graph(
         let exact_copy = |x: u32, renumber: &[u32], renumber_reduced: &[u32]| if reduce[x as usize] { renumber_reduced[x as usize] } else { renumber[x as usize] };
         let op = match (ops[id], placed.get(&id)) {
             (LOp::Ite(..), _) if chosen.contains(&id) => LOp::Sel(to[0], to[1], to[2]),
+            (LOp::Ite(..), _) if choices.regions && masked.contains(&id) => {
+                LOp::Select(to[0], to[1], to[2])
+            }
             (LOp::Ite(..), _) if masked.contains(&id) => {
                 // ISZERO of the condition, once for the choices on it, the
                 // difference and their product: none is a node of the source.
@@ -1304,6 +1310,12 @@ fn flip(forced: &mut HashSet<u32>, group: &[u32], on: bool) {
 /// A kernel that branches, loops on an input or requires something: the same
 /// hill-climb over its own additions; a loop body is lowered as it is.
 pub fn lower_structured(g: &FGraph, outputs: &[u32], bodies: &[Body], requires: &[Requirement]) -> Lowered {
+    lower_structured_with(g, outputs, bodies, requires, Choices::default())
+}
+
+pub fn lower_structured_with(
+    g: &FGraph, outputs: &[u32], bodies: &[Body], requires: &[Requirement], choices: Choices,
+) -> Lowered {
     if crate::verify_ir::enabled() {
         crate::verify_ir::graph(g, outputs, bodies, requires).expect("invalid IR before structured lowering");
     }
@@ -1321,7 +1333,7 @@ pub fn lower_structured(g: &FGraph, outputs: &[u32], bodies: &[Body], requires: 
             }
         }
     }
-    let run = |forced: &HashSet<u32>| lower_graph(g, outputs, forced, false, &[], true, bodies, &nodes, &[], false);
+    let run = |forced: &HashSet<u32>| lower_graph(g, outputs, forced, false, &[], true, bodies, &nodes, &[], false, choices);
     let mut candidates: Vec<u32> = (0..g.nodes.len() as u32).filter(|id| is_add(g, *id) && !forced.contains(id)).collect();
     let (mut forced, mut best) = with_inputs(g, &forced, &run);
     // And the products left unreduced, and each calldata word: see `lower`.
@@ -1642,13 +1654,36 @@ mod tests {
     }
 
     #[test]
+    fn four_limb_selection_shares_the_test_but_only_scalar_masks() {
+        let mut graph = FGraph::over(U256::from(17));
+        let test = graph.node(FNode::WVar(0));
+        let limbs = [1, 2, 3, 4].map(|i| {
+            let yes = graph.node(FNode::WVar(i));
+            let no = graph.node(FNode::WVar(i + 4));
+            graph.node(FNode::Ite(test, yes, no))
+        });
+        let turn = |regions, jumps| lower_graph(&graph, &limbs, &HashSet::new(), false,
+            &[U256::MAX; 9], false, &[], &[], &[true; 4], true, Choices { regions, jumps });
+
+        let region = turn(true, false);
+        let condition = region.at(test).unwrap();
+        assert!(region.outputs.iter().all(|&id|
+            matches!(region.ops[id as usize], LOp::Select(c, ..) if c == condition)));
+        assert!(!region.origin.contains(&u32::MAX));
+        let scalar = turn(false, false);
+        assert_eq!(scalar.ops.iter().filter(|op| matches!(op, LOp::IsZero(_))).count(), 1);
+        let branches = turn(true, true);
+        assert_eq!(branches.ops.iter().filter(|op| matches!(op, LOp::Ite(..))).count(), 4);
+    }
+
+    #[test]
     fn a_held_load_keeps_its_turn_branch() {
         let mut graph = FGraph::over(U256::from(17));
         let input = graph.node(FNode::WVar(0));
         let zero = graph.node(FNode::Num(U256::ZERO));
         let load = graph.node(FNode::MLoad(input));
         let answer = graph.node(FNode::Ite(input, load, zero));
-        let lower = |g: &FGraph| lower_graph(g, &[answer], &HashSet::new(), false, &[U256::MAX], false, &[], &[], &[true], true);
+        let lower = |g: &FGraph| lower_graph(g, &[answer], &HashSet::new(), false, &[U256::MAX], false, &[], &[], &[true], true, Choices::default());
         let branches = |low: Lowered| low.ops.iter().any(|op| matches!(op, LOp::Ite(..)));
         assert!(branches(lower(&graph)));
         graph.held.insert(load, vec![(input, true)]);
@@ -1656,7 +1691,7 @@ mod tests {
         let other = graph.node(FNode::WVar(1));
         let pure = graph.node(FNode::Ite(other, input, zero));
         let low = lower_graph(&graph, &[answer, pure], &HashSet::new(), false,
-            &[U256::MAX; 2], false, &[], &[], &[true, true], true);
+            &[U256::MAX; 2], false, &[], &[], &[true, true], true, Choices::default());
         assert_eq!(low.ops.iter().filter(|op| matches!(op, LOp::Ite(..))).count(), 1);
     }
 }
