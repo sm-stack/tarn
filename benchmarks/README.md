@@ -1,6 +1,6 @@
 # Eight verified Osaka benchmarks
 
-These H4 + Optimizer v2 results cover the runtimes audited at `0f37bff`.
+These results cover eight verified runtimes audited through `c862f32`.
 Every fresh kernel audit passed (`leanchecker --fresh`), including both
 Lighter keys. The last column shows passing Forge tests. Execution gas
 excludes transaction base and calldata charges. Sizes exclude creation code.
@@ -11,9 +11,9 @@ excludes transaction base and calldata charges. Sizes exclude creation code.
 | [Falcon-512](falcon512/README.md) · ETHFALCON KAT 16 | 830,567 | 4,677 B | The 100 known-answer tests (KATs) averaged 832,155.15 gas. | 10 | 3/3 |
 | [leanSPHINCS-144](lean-sphincs-144/README.md) · `key0_0` | 70,671 | 21,704 B | 13.6% below official Solidity (81,822) and 10 gas below hand-tuned ZeroDev (70,681). The `kat` fixture used 70,658 gas. | 220 | 4/4 |
 | [leanSPHINCS-160](lean-sphincs-160/README.md) · `key0_0` | 79,193 | 24,558 B | Ten valid calls averaged 79,203.9 gas vs 90,019.8 for Solidity (−12.0%). Only 18 B remain under EIP-170. | 190 | 12/12 |
-| [ML-DSA-44](mldsa/README.md) · `seed` | 1,180,713 kernel / 1,187,227 adapted | 19,510 B kernel | Cheaper on 100/100 KATs, totaling 165,284,884 gas vs 172,581,722 for Fireblocks (−4.23%). | 39 | 15/15 |
+| [ML-DSA-44](mldsa/README.md) · `seed` | 1,130,074 kernel / 1,136,588 adapted | 19,123 B kernel | Adder used less gas on 100/100 KATs, totaling 161,370,350 gas vs 172,581,722 for Fireblocks (−6.50%). | 39 | 15/15 |
 | [Lighter BLS12-381 PLONK](zklighter/README.md) · batches 293213 and 293211 | 354,685 | 10,419 B | Solidity used 357,074 gas (−0.67% for Adder) and 8,073 B. | 58 per key | 12/12 |
-| [Ziren STARK](ziren/README.md) · `CompactShrink` | **9,839,824** raw / 10,142,955 Mode 3 | 48,392 B across 3 contracts | OPSuccinct used 10,580,055 raw (−7.00% for Adder) and 10,790,610 in Mode 3 (−6.00%). | 273 | 5/5 |
+| [Ziren STARK](ziren/README.md) · `CompactShrink` | **9,838,314** raw / 10,141,445 Mode 3 | 48,385 B across 3 contracts | OPSuccinct used 10,580,055 gas raw (−7.01% for Adder) and 10,790,610 in Mode 3 (−6.02%). | 273 | 5/5 |
 | [Airbender v3](airbender/README.md) · `ethproofs_soundcalc` | **3,340,166** raw / 3,502,427 wrapped | 43,457 B across 2 contracts | ZKsync’s 2,794-line Yul verifier used 3,656,477 gas. Adder saved 8.65% raw and 4.21% wrapped. | 121 | 54/54 |
 
 ## How to read the results
@@ -38,14 +38,21 @@ require separate evidence.
   implies valid ABI input and upstream acceptance. Exact boolean equivalence
   requires canonical calls.
 - **ML-DSA-44** includes a separate 483 B Solidity adapter in the adapted
-  seed and KAT comparisons. The adapter lies outside the theorem. Both
-  implementations use prepared keys and exclude key preparation and deployment.
+  seed and KAT comparisons. The adapter lies outside the theorem. With it,
+  Adder saved 81,357 gas on the seed call against Fireblocks (1,217,945 gas)
+  and 11,211,372 gas across the 100 KATs. Both implementations use prepared
+  keys. Measurements exclude registration, key preparation and deployment.
 - **Lighter** spends 95.2% of execution gas on precompiles for batch 293213.
   Both proofs pass with the Ethereum mainnet key and fail with the GitHub
   key, matching the corresponding Solidity builds.
-- **Ziren** uses one 206 KB proof. Mode 3 adds a Solidity wrapper outside
-  the raw theorem. OPSuccinct spans 48–49 contracts (658,679 B). Raw
-  deployment costs 10.57M gas for Adder vs 144.55M for OPSuccinct.
+- **Ziren** builds from unmodified natural source without a manual workaround.
+  Both encodings use the same 206 KB proof. Adder saved 741,741 gas raw
+  and 649,165 gas in Mode 3 against OPSuccinct. Mode 3 includes the 985 B
+  ZeroRuns Solidity wrapper, bringing the total to 49,370 B. The wrapper
+  lies outside the raw theorem. Including base and calldata charges, Anvil
+  receipts show 13,033,538 gas raw and 12,997,665 in Mode 3. Raw deployment
+  costs 10.57M gas (10,570,640) for Adder vs 144.55M for OPSuccinct, which
+  spans 48–49 contracts (658,679 B).
 - **Airbender** uses one 109,268 B registry proof. The wrapped call includes
   the 590 B `IVerificationRegistry` adapter and registry call. Both sit
   outside the raw theorem.
