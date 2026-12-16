@@ -792,12 +792,12 @@ def length (len : Word) : May Result := do
             fs::write(
                 dir.join("src/Extra.lean"),
                 r#"import Adder.Prelude
-open Adder.Prelude
+open Adder.Surface
 @[abi "verify(bytes pk, bytes msg, bytes sig)(bool ok)"]
-def verify (cd : Call) (pk msg sig : BytesSlice) : May Bool := do
-  require! pk.len != 0
-  require! sig.len != 0
-  return decide (cd.byteAt pk.off + msg.len = cd.byteAt sig.off)
+def verify [CallCtx] (pk msg sig : BytesSlice) : May Bool := do
+  if pk.len = 0 then throw []
+  if sig.len = 0 then throw []
+  return Adder.wadd (pk.byteAt 0).val msg.len == (sig.byteAt 0).val
 "#,
             )
             .unwrap();
