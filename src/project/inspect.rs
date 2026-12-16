@@ -25,7 +25,7 @@ impl Project {
             .replace("@OFFSET@", &export_offset().to_string())
             .replace(
                 "@HEARTBEATS@",
-                &self.max_heartbeats.unwrap_or(2_000_000).to_string(),
+                &self.max_heartbeats.unwrap_or(DEFAULT_MAX_HEARTBEATS).to_string(),
             );
         write_changed("Inspect.lean", &source)?;
         let output = run_command(Command::new("lake").args(["env", "lean", "Inspect.lean"]))?;

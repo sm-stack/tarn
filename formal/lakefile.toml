@@ -6,3 +6,4 @@ name = "Adder"
 
 [[lean_lib]]
 name = "Test"
+roots = ["Test", "Test.IdiomTest"]

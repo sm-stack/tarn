@@ -719,3 +719,73 @@ fn a_read_at_an_index_nothing_bounds_is_not_free() {
     // Assert
     assert!(found.free[0].is_empty() && found.held[0].is_empty());
 }
+
+// The frame returns its local buffer, so it has no word back edge.
+// Its turn stores at n - remaining, with 1 <= remaining <= n.
+fn frame_fill_sites(caller: &str, check: &str, len: usize) -> crate::arrays::Flat {
+    optimized(&parse(&format!(
+        "B\nWV 0\nWV 1\nAV 0\nwsub 0 1\naset 2 3 1\nAN 4\nN 0\n\
+         B\nWV 0\nU 7\nS 1 0\nZ 2\nU {len}\nU 0\nanew 4 5\nXL 0 0 a 0 0 | 6\n{check}AN 7\nN\n\
+         {caller}\n"
+    )))
+}
+
+fn frame_fill(arg: &str, check: &str, len: usize) -> crate::arrays::Flat {
+    frame_fill_sites(&format!("{arg}\nxcall 1 a 0 0 |\nalen 1\nO 2"), check, len)
+}
+
+#[test]
+fn shared_frame_parameters_must_cover_every_call() {
+    let fill = |second| {
+        frame_fill_sites(
+            &format!("U 2\n{second}\nxcall 1 a 0 0 |\nxcall 1 a 0 1 |\nalen 2\nalen 3\nO 4 5"),
+            "",
+            4,
+        )
+    };
+    let f = fill("U 4");
+    assert_eq!(inside(&f, 1), 0);
+    assert!(f
+        .bounds
+        .iter()
+        .any(|s| s.starts_with("BI 1 ") && s.contains("0,1:n0/4")));
+    assert_eq!(inside(&fill("W 4"), 1), 1);
+}
+
+#[test]
+fn a_caller_requirement_bounds_the_frame_parameter() {
+    let f = frame_fill_sites(
+        "W 4\nU 4\nS 1 0\nZ 2\nxcall 1 a 0 0 |\nQ 3\nalen 4\nO 5",
+        "",
+        4,
+    );
+    assert_eq!(inside(&f, 1), 0);
+    assert!(f
+        .bounds
+        .iter()
+        .any(|s| s.starts_with("BE 0 1 ") && s.contains("known:3")));
+}
+
+#[test]
+fn a_literal_frame_parameter_bounds_the_nested_store() {
+    let f = frame_fill("U 4", "", 4);
+    assert_eq!(inside(&f, 1), 0);
+    assert!(f
+        .bounds
+        .iter()
+        .any(|s| s.starts_with("BI 1 ") && s.contains("0,1:n0/4")));
+    assert!(f.bounds.iter().any(|s| s.starts_with("BG 1 3 2 ")));
+    assert_eq!(inside(&frame_fill("U 5", "", 4), 1), 1);
+}
+
+#[test]
+fn a_frame_requirement_bounds_the_nested_store() {
+    let f = frame_fill("W 4", "Q 3\n", 7);
+    assert_eq!(inside(&f, 1), 0);
+    assert!(f
+        .bounds
+        .iter()
+        .any(|s| s.starts_with("BE 2 0 ") && s.contains("known:3")));
+    assert!(f.bounds.iter().any(|s| s.starts_with("BG 1 3 2 ")));
+    assert_eq!(inside(&frame_fill("W 4", "", 7), 1), 1);
+}

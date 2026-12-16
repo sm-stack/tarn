@@ -5,6 +5,27 @@ use super::{base, small, Bound, Cert, Ctx, Finder, Found, Qty, Side, Uses, Why};
 use crate::graph::{Body, FGraph, FNode, Requirement};
 use std::collections::{HashMap, HashSet};
 
+// A caller's comparison can leave the literal on the right as a graph
+// node. This is only a candidate. The entry certificate must prove it.
+fn comparison_ceiling(ctx: &Ctx, arg: u32) -> Option<u128> {
+    ctx.known
+        .iter()
+        .filter_map(|fact| {
+            let Bound::Le(l, r) = fact else { return None };
+            if l.ts != [(Qty::Node(arg), 1)] || r.k != 0 {
+                return None;
+            }
+            let &[(Qty::Node(id), 1)] = r.ts.as_slice() else {
+                return None;
+            };
+            let FNode::Num(k) = ctx.g.nodes[id as usize] else {
+                return None;
+            };
+            small(k)?.checked_sub(l.k)
+        })
+        .min()
+}
+
 impl<'a> Finder<'a> {
     pub(super) fn unit_graph(&self, unit: usize) -> &'a FGraph {
         match unit {
@@ -40,15 +61,17 @@ impl<'a> Finder<'a> {
         self.cuts[unit].clear();
         self.lines[unit].clear();
         let mut seen: HashSet<u32> = HashSet::new();
-        // What is known at each access of the kernel that is not free:
-        // a requirement holds only past its test.
+        // In a helper, as at entry, a requirement holds only past its test.
+        let requires = if unit == 0 {
+            self.requires.clone()
+        } else {
+            self.bodies[unit - 1].requires.iter().map(|q| q.0).collect()
+        };
         let mut at: HashMap<u32, Ctx<'a>> = HashMap::new();
         for (id, node) in g.nodes.iter().enumerate() {
             let id = id as u32;
-            if unit == 0 {
-                for &r in self.requires.clone().iter().filter(|&&r| r < id) {
-                    ctx.assume(r, true);
-                }
+            for &r in requires.iter().filter(|&&r| r < id) {
+                ctx.assume(r, true);
             }
             match *node {
                 FNode::AGet(a, x) | FNode::ASet(a, x, _) => {
@@ -132,13 +155,14 @@ impl<'a> Finder<'a> {
         };
         let shared = self.sites[b] > 1;
         let fixed = shared && self.inv[b].is_some();
+        let scalar = self.hot && spec.count.is_none() && arrays == 0;
         let mut inv: Vec<Bound> = match &self.inv[b] {
-            _ if self.hot && spec.count.is_none() && arrays == 0 => vec![],
             Some(inv) if shared => inv
                 .iter()
                 .filter(|c| owed(ctx, c).is_some())
                 .cloned()
                 .collect(),
+            _ if scalar => vec![],
             _ => shapes(&p, self.more)
                 .into_iter()
                 .filter(|c| owed(ctx, c).is_some())
@@ -146,7 +170,7 @@ impl<'a> Finder<'a> {
         };
         // Guess tight bounds on literal arguments and array lengths.
         // Entry and every turn must prove them just like any other shape.
-        if self.fixed && !fixed && !(self.hot && spec.count.is_none() && arrays == 0) {
+        if self.fixed && !fixed {
             let mut guess = |c: Bound| {
                 if !inv.contains(&c) && owed(ctx, &c).is_some() {
                     inv.push(c);
@@ -179,10 +203,10 @@ impl<'a> Finder<'a> {
                     }
                 }
             }
-            for (j, ((&word, &arg), &out)) in
-                p.words.iter().zip(&spec.init).zip(&body.next).enumerate()
-            {
-                if word != Some(out) {
+            for (j, (&word, &arg)) in p.words.iter().zip(&spec.init).enumerate() {
+                // Only a loop has a back edge. A function can return fewer
+                // words than it takes, or no words at all.
+                if spec.count.is_some() && word != body.next.get(j).copied() {
                     continue;
                 }
                 // Keep both ends of a variable shift across the back edge.
@@ -209,12 +233,17 @@ impl<'a> Finder<'a> {
                     guess(Bound::Le(Side::one(Qty::Node(x)), Side::num(k)));
                     continue;
                 }
-                if let Some(x) = word.filter(|_| self.more) {
+                if let Some(x) = word.filter(|_| self.more || spec.count.is_none()) {
                     // A counted index n-r is strictly below n during a turn.
                     let limit = match g.nodes[arg as usize] {
                         FNode::WSub(n, _) => ctx.ceiling(n).and_then(|(k, _)| k.checked_sub(1)),
-                        _ => ctx.ceiling(arg).map(|(k, _)| k),
-                    };
+                        _ => None,
+                    }
+                    .or_else(|| ctx.ceiling(arg).map(|(k, _)| k))
+                    .or_else(|| match spec.count {
+                        None => comparison_ceiling(ctx, arg),
+                        Some(_) => None,
+                    });
                     if let Some(k) = limit.filter(|&k| k < 1 << 32) {
                         guess(Bound::Le(Side::one(Qty::Node(x)), Side::num(k)));
                     }

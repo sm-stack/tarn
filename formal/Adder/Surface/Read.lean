@@ -2430,18 +2430,43 @@ def passive (p : Expr) : Bool := Id.run do
   while q.isAppOf ``Ap.word do q := q.appArg!
   return q.isAppOf ``Ap.ret
 
-/-- A one-sided loop nest can be scheduled with an ordinary ran witness:
+private def failingLoop (x : Expr) : Bool :=
+  (x.find? fun e => e.isAppOfArity ``Ap.loop 9 &&
+    (e.getArg! 6).getUsedConstants.contains ``Ap.req).isSome
+
+-- Keep final reads inside the result join, after the other route's
+-- allocations. Its private word bindings need fresh, increasing slots.
+private def delayWords (p endSlot : Expr) : Expr := Id.run do
+  unless p.isAppOf ``Ap.word do return p
+  let slot (e : Expr) := ((varNo? e).orElse fun _ => e.rawNatLit?).get!
+  let first := slot (p.getArg! 0)
+  let move := fun j => if j < first then j else slot endSlot + (j - first)
+  if (varNo? endSlot).isSome then return renumberFrame move p
+  -- scheduleProof also schedules already elaborated (unmarked) slots.
+  return p.replace fun x => do
+    _root_.guard (x.isAppOfArity ``Ap.word 1 || x.isAppOfArity ``E.var 1)
+    some (mkApp x.getAppFn (mkRawNatLit (move (slot x.appArg!))))
+
+/-- A loop nest can be scheduled with an ordinary ran witness:
     a skipped loop has zero turns. Mask the count also used by the
     index calculation. Guard a requirement with an empty join and a
     store with an unchanged alternative. -/
-partial def gateSide (test : Expr) (p : Expr) (endAt : Nat) (rest : Expr) (early : Option Nat)
+partial def gateSide (test : Expr) (p : Expr) (endSlot : Expr) (rest : Expr) (early : Option Nat)
     (wordJoin : Option (Expr × Expr) := none) : MetaM Expr := do
   let a := p.getAppArgs
-  let go := fun x => gateSide test x endAt rest early wordJoin
+  let go := fun x => gateSide test x endSlot rest early wordJoin
   if let some (other,ks) := wordJoin then
-    if passive p then
-      return mkAppN (mkConst ``Ap.join) #[test,other,p,ks,varNo endAt,rest]
+    -- The reader gives the arms disjoint slots, left before right.
+    -- Gate the second prefix too, then select only their results.
+    let done := passive p
+    if done || (p.isAppOf ``Ap.join && !failingLoop p) then
+      if !failingLoop other then
+        return mkAppN (mkConst ``Ap.join) #[test,other,p,ks,endSlot,rest]
+      if done then
+        return ← gateSide (mkApp (mkConst ``Cnd.not) test) other endSlot rest none
+          (some (delayWords p endSlot,ks))
   if p.isAppOf ``Ap.ret then
+    let endAt := (varNo? endSlot).get!
     let some result := varNo? p.appArg!.appFn!.appArg!.appArg! | throwError "expected an array result"
     let use := fun v => renumberFrame (fun x => if x == endAt then v else x) rest
     if let some other := early then
@@ -2463,13 +2488,22 @@ partial def gateSide (test : Expr) (p : Expr) (endAt : Nat) (rest : Expr) (early
       (mkApp (mkConst ``E.num) (mkRawNatLit 0)) a[0]!
     return mkAppN p.getAppFn ((a.set! 0 n).set! 8 (← go a[8]!))
   let tail ← go p.appArg!
+  -- An inner dispatch already guarded its requirements with empty
+  -- joins. The outer selector must skip those checks as well.
+  if p.isAppOf ``Ap.join && a[3]!.isAppOf ``List.nil then
+    let done ← apRet #[]
+    return mkAppN (mkConst ``Ap.join) #[test,done,mkApp p.appFn! done,a[3]!,a[4]!,tail]
   if p.isAppOf ``Ap.req then
     let done ← apRet #[]
     let mut q := p.appArg!
     while q.isAppOf ``Ap.req do q := q.appArg!
-    let at_ := if q.isAppOf ``Ap.ret then endAt else
-      (varNo? (q.getArg! (if q.isAppOf ``Ap.loop then 7 else 0))).getD endAt
-    return mkAppN (mkConst ``Ap.join) #[test,done,mkApp p.appFn! done,← kindsLit #[],varNo at_,tail]
+    let at_ := match q.getAppFn.constName? with
+      | some ``Ap.ret => endSlot
+      | some ``Ap.loop => q.getArg! 7
+      | some ``Ap.join => q.getArg! 4
+      | some ``Ap.call => q.getArg! 3
+      | _ => q.getArg! 0
+    return mkAppN (mkConst ``Ap.join) #[test,done,mkApp p.appFn! done,← kindsLit #[],at_,tail]
   if p.isAppOf ``Ap.arr && a[1]!.isAppOf ``AOp.aset then
     let old ← apRet #[valA (a[1]!.getArg! 0)]
     let put := mkApp p.appFn! (← apRet #[valA a[0]!])
@@ -2493,9 +2527,7 @@ def guardedJoin (p : Expr) : Bool := Id.run do
   if wordJoin p then
     -- Only a requirement in a turn needs a guarded loop. A selector
     -- check beside a non-reverting loop can stay in its original join.
-    let fails := fun (x : Expr) => (x.find? fun e =>
-      e.isAppOfArity ``Ap.loop 9 && (e.getArg! 6).getUsedConstants.contains ``Ap.req).isSome
-    return (straightArm a && fails b) || (straightArm b && fails a)
+    return failingLoop a || failingLoop b
   -- Only a loop needs a zero-turn schedule. Two live arrays can
   -- now cross the join directly, even when one arm allocates and
   -- the continuation writes to the selected result.
@@ -2609,10 +2641,11 @@ partial def schedule (p : Expr) : MetaM Expr := do
     let (ret,arm) := if skipLeft p then (p.getArg! 1,p.getArg! 2)
       else (p.getArg! 2,p.getArg! 1)
     if wordJoin p then
-      return ← gateSide (skipTest p) arm (varNo? (p.getArg! 4)).get! tail none (some (ret,p.getArg! 3))
+      let nested (x : Expr) := if guardedJoin x && wordJoin x then schedule x else pure x
+      return ← gateSide (skipTest p) (← nested arm) (p.getArg! 4) tail none (some (← nested ret,p.getArg! 3))
     let other := varNo? ret.appArg!.appFn!.appArg!.appArg!
     let early := if skippedRoot arm == other then none else other
-    return ← gateSide (skipTest p) arm (varNo? (p.getArg! 4)).get! tail early
+    return ← gateSide (skipTest p) arm (p.getArg! 4) tail early
   return mkApp p.appFn! tail
 
 /-- References to slots in this frame. A nested body has its own numbering. -/
@@ -3115,7 +3148,7 @@ private def sourceLoop (run src : Expr) : MetaM (Option Expr) := do
   let same := Lean.Kernel.isDefEqGuarded env ctx
   let choices ← IO.mkRef #[]
   src.forEach fun e => do
-    if e.isAppOfArity ``loopId 4 && e.hasFVar && !e.hasLooseBVars &&
+    if e.isAppOfArity ``loopId 4 && !e.hasLooseBVars &&
         !containsLoop e.appArg! && !containsLoop (e.getArg! 2) then
       if same (run.getArg! 1) (← inferType (← encoder (e.getArg! 0))).bindingBody! then
         choices.modify (·.push e)
@@ -3147,8 +3180,11 @@ theorem constBind {α β : Type} (x : May α) (v : α) (k : α → May β) (h : 
 /-- Check an intermediate equation independently, generalizing the current
     telescope. The parent proof uses only its statement. -/
 private def cutLink (ty pf : Expr) : MetaM Expr := do
-  let xs := (← getLCtx).getFVars
-  let name ← mkFreshUserName `turn
+  -- Inside frame_refl the local context includes the declaration
+  -- being proved. Capturing it would make the proof look recursive.
+  let ctx ← getLCtx
+  let xs := ctx.getFVars.filter fun v => !(ctx.get! v.fvarId!).isAuxDecl
+  let name ← mkAuxDeclName `turn
   if let some e ← liftM (addWithin (.thmDecl {name,levelParams := [],type := ← mkForallFVars xs ty,value := ← mkLambdaFVars xs pf})) then throw e
   return mkAppN (mkConst name) xs
 
@@ -3307,6 +3343,8 @@ partial def linkTurn (goal : MVarId) (fields : List Expr) (cont : Bool := false)
     let rules ← limbRules
     let ctx ← Simp.mkContext (config := {implicitDefEqProofs := false, maxSteps := 500000}) (simpTheorems := #[rules])
     let methods := Simp.mkDefaultMethodsCore #[]
+    let rhs := if rhs.isAppOf ``encTurn || rhs.isAppOf ``encStep then
+      mkApp rhs.appFn! rhs.appArg!.headBeta.consumeMData else rhs
     let (r, _) ← Simp.main rhs ctx {} { methods with post := fun e => do
       let step ← post e
       if let .visit _ := step then return step
@@ -3320,7 +3358,8 @@ partial def linkTurn (goal : MVarId) (fields : List Expr) (cont : Bool := false)
 partial def linkPure (lhs src : Expr) : MetaM Expr := do
   let view (x : Expr) := withCanUnfoldPred (fun _ c => pure (c.name != ``Except.bind && c.name != ``_root_.ite &&
     c.name != ``loopExc)) (whnf x)
-  if !containsLoop src && !src.getUsedConstants.contains ``Bind.bind then return ← linkTests lhs src
+  if !containsLoop src && !src.getUsedConstants.contains ``Bind.bind &&
+      !src.getUsedConstants.contains ``loopId then return ← linkTests lhs src
   unless src.isAppOf ``Bind.bind || src.isAppOf ``_root_.ite || src.isAppOf ``encStep || src.isAppOf ``encTurn do
     let v ← withCanUnfoldPred (fun _ c => pure (![ ``Bind.bind, ``_root_.ite, ``loopExc, ``loopId, ``Pure.pure, ``Except.ok ].contains c.name)) (whnf src)
     if v != src then return ← linkPure lhs v
@@ -3340,7 +3379,8 @@ partial def linkPure (lhs src : Expr) : MetaM Expr := do
         mkLambdaFVars #[a] k
       let next := mkAppN src.getAppFn #[src.getArg! 0,src.getArg! 1,v.getArg! 2,src.getArg! 3,v.getArg! 4,a]
       return ← mkEqTrans (← linkPure lhs next) (← mkEqSymm h)
-  if src.isAppOfArity ``Bind.bind 6 && (src.getArg! 4).isAppOf ``loopExc && !(src.getArg! 4).hasFVar then
+  if src.isAppOfArity ``Bind.bind 6 && (src.getArg! 4).isAppOf ``loopExc && !(src.getArg! 4).hasFVar &&
+      !lhs.getUsedConstants.contains ``Ap.loop then
     let a ← whnf (src.getArg! 4)
     if a.isAppOf ``Except.ok then
       let eq := mkAppN (mkConst ``constBind) #[src.getArg! 2,src.getArg! 3,src.getArg! 4,a.appArg!,src.appArg!,← mkEqRefl a]
@@ -3682,6 +3722,12 @@ partial def scheduleProof (l r : Expr) (guard : Option (Expr × Bool × Expr) :=
   let go := fun x y => scheduleProof x y guard
   let rhs := fun h => do pure (← inferType h).appArg!
   if r.isAppOf ``Ap.run && guardedJoin (r.getArg! 3) then
+    -- A nested dispatch is scheduled inside out. Prove its own
+    -- schedule first, then the additional mask from the outer route.
+    if guard.isSome && wordJoin (r.getArg! 3) then
+      let inner ← schedule (r.getArg! 3)
+      let mid := mkAppN r.getAppFn (r.getAppArgs.set! 3 inner)
+      return ← mkEqTrans (← go l mid) (← scheduleProof mid r)
     if !framed && guard.isSome && l.isAppOf ``Ap.run then
       return ← shareFrames l r fun x y => scheduleProof x y none true
     if !framed && l.isAppOf ``Ap.run && l.getArg! 4 == r.getArg! 4 && l.getArg! 5 == r.getArg! 5 then
@@ -3704,6 +3750,15 @@ partial def scheduleProof (l r : Expr) (guard : Option (Expr × Bool × Expr) :=
     let a := l.getAppArgs
     let op := a[3]!
     if let some (t,yes,h) := guard then
+      -- Both arms can contain a reverting loop. The second prefix
+      -- skips under the complement of the first prefix's guard.
+      let inv := mkApp (mkConst ``Cnd.not) t
+      if (op.isAppOf ``Ap.join && op.getArg! 0 == inv) ||
+          (op.isAppOf ``Ap.loop && (op.getArg! 0).isAppOf ``E.ite &&
+            (op.getArg! 0).getArg! 0 == mkApp (mkConst ``Cnd.word) inv) then
+        let prop ← inferType h
+        let hn := if yes then mkApp2 (mkConst ``not_not_intro) prop h else h
+        return ← scheduleProof l r (some (inv,!yes,hn))
       if yes && op.isAppOf ``Ap.loop && skipsZero t (op.getArg! 0) then
         let b ← rhs (unfoldRun l ``Ap.run.eq_7)
         let run := b.appFn!.appArg!
@@ -3754,7 +3809,8 @@ partial def scheduleProof (l r : Expr) (guard : Option (Expr × Bool × Expr) :=
   if l.isAppOf ``Ap.run && r.isAppOf ``Ap.run then
     let op := (l.getArg! 3).getAppFn
     if guard.isSome && op == (r.getArg! 3).getAppFn && [``Ap.word,``Ap.arr].contains op.constName! &&
-        (l.getArg! 3).getArg! 0 == (r.getArg! 3).getArg! 0 then
+        ((l.getArg! 3).getArg! 0 == (r.getArg! 3).getArg! 0 ||
+          (op.isConstOf ``Ap.word && passive (l.getArg! 3) && passive (r.getArg! 3))) then
       -- Rebase long straight continuations before their operands grow
       -- into a chain of nested lookups through both frames.
       if !framed && l.getArg! 8 == r.getArg! 8 &&
@@ -3923,9 +3979,8 @@ def linkId (lhs rhs : Expr) : MetaM Expr := do
   let proof ← cutLink (← inferType proof) proof
   let some (_, src, _) := (← inferType proof).eq? | return proof
   let hasTests := src.isAppOfArity ``_root_.ite 5
-  let env ← getEnv
-  unless hasTests || src.getUsedConstants.contains ``loopId || src.getUsedConstants.contains ``Option ||
-      (src.getUsedConstants.contains ``loopExc && src.getUsedConstants.any (fun n => recordType env n || [``Word256,``U256,``Bytes32,``Address,``Fp].contains n)) do return proof
+  let used := src.getUsedConstants
+  unless hasTests || used.contains ``loopId || used.contains ``loopExc || used.contains ``Option do return proof
   let x := mkAppN lhs.getAppFn (lhs.getAppArgs.set! 3 (← whnf (lhs.getArg! 3)))
   let pr ← abstractFrames x src
 
@@ -4366,6 +4421,15 @@ partial def keepsArrays (name : Name) : CoreM Bool := do
 def extendTable (μ : Nat) (cd : Call) (F : AFns) (i : Nat) (entry : List Bool × Ap) : AFns :=
   afnsOf μ cd [entry] i F
 
+theorem extendRun (μ : Nat) (cd : Call) (F : AFns) (i : Nat) (entry : List Bool × Ap)
+    (ks : List Bool) (ws : List Nat) (as_ : List (Array Nat)) :
+    extendTable μ cd F i entry i ks ws as_ =
+      entry.2.run μ cd F (bindL entry.1 0 ws as_ (.nil, .nil)).1
+        (bindL entry.1 0 ws as_ (.nil, .nil)).2 0 (StK ks)
+        (fun vals c ac => .ok (packV μ cd ks vals c ac 0)) := by
+  cases entry
+  simp only [extendTable, afnsOf, Nat.beq_refl, Bool.cond_true]
+
 def sourceTable (F : AFns) (i : Nat) (rk : List Bool)
     (f : List Nat → List (Array Nat) → May (StK rk)) : AFns :=
   fun j ks ws as_ =>
@@ -4452,6 +4516,47 @@ private partial def exposeHelpers (env : Environment) (cs : Array Name) (e : Exp
     _root_.guard (v.getUsedConstants.any cs.contains)
     some v
 
+-- For a scalar table, check the lookup with the selected program
+-- abstracted. Otherwise kernel conversion can evaluate its entire loop.
+private def scalarLookup (lhs : Expr) : MetaM (Option Expr) := do
+  let args := lhs.getAppArgs
+  let fn ← expandFrame (mkAppN lhs.getAppFn (args.extract 0 (args.size - 4)))
+  let some table := fn.find? (·.isAppOfArity ``afnsOf 5) | return none
+  let fs := table.getArg! 2
+  let some (ty, entries) := (← whnf fs).listLit? | return none
+  let i ← closed Nat args[args.size - 4]!
+  let some entry := entries[i]? | return none
+  withLocalDeclD `program (mkConst ``Ap) fun p => do
+    let xs ← mkListLit ty (entries.set i (mkApp entry.appFn! p))
+    let table' := fn.replace fun e => if e == fs then some xs else none
+    let call := mkAppN table' (args.extract (args.size - 4) args.size)
+    let run ← withCanUnfoldPred (fun _ c => pure (c.name != ``Ap.run)) (whnf call)
+    let h ← cutLink (← mkEq call run) (← mkEqRefl run)
+    return some (h.replaceFVar p entry.appArg!)
+
+-- Expose the selected table entry and the helper being proved. Keep
+-- earlier helpers opaque and stop before evaluating a literal loop.
+private def linkFrame (lhs src : Expr) : MetaM Expr := do
+  let env ← getEnv
+  if usesOp env src (fun n => n == ``loopExc || n == ``loopId) then
+    -- Expose the table lookup by its equation. A direct comparison
+    -- against Ap.run can evaluate the loop before unfolding the table.
+    let lookup ← if lhs.isAppOfArity ``extendTable 9 then
+        pure (some (mkAppN (mkConst ``extendRun) (lhs.getAppArgs.eraseIdx! 5)))
+      else scalarLookup lhs
+    let run ← match lookup with
+      | some h => pure (← inferType h).appArg!
+      | none => withCanUnfoldPred (fun _ c => pure (c.name != ``Ap.run)) (whnf lhs)
+    if run.isAppOfArity ``Ap.run 9 then
+      let ok := src.isAppOf ``Except.ok
+      let fn := if ok then src.appArg! else src
+      let body := (← unfoldDefinition? fn).getD fn
+      let pr ← linkId run (if ok then mkApp src.appFn! body else body)
+      if let some h := lookup then return ← mkEqTrans h pr
+      return pr
+  if usesOp env src isPrecompileCall then return ← inlineLink src (mkRawNatLit 0)
+  mkEqRefl src
+
 elab "frame_body " n:ident caller:str " : " t:term : command => do
   let (type, value) ← liftTermElabM do
     let type ← instantiateMVars (← elabType t)
@@ -4474,9 +4579,7 @@ elab "frame_body " n:ident caller:str " : " t:term : command => do
         -- Precompile matches and binds around failures need the same
         -- conversion as kernel_rfl, after abstracting earlier frames.
         let src := sub r
-        let hasCall := usesOp (← getEnv) src isPrecompileCall
-        let pr ← if top then linkId (sub l) src
-          else if hasCall then inlineLink src (mkRawNatLit 0) else mkEqRefl src
+        let pr ← if top then linkId (sub l) src else linkFrame (sub l) src
         let h ← cutLink (← mkEq (sub l) src) pr
         return (type, ← mkLambdaFVars ys (h.replaceFVars xs (cs.map (mkConst ·))))
   if let some e ← liftCoreM <| addWithin (.thmDecl { name := (← getCurrNamespace) ++ n.getId, levelParams := [], type, value }) then throw e
@@ -4495,8 +4598,8 @@ theorem frame_eq (F : AFns) (i : Nat) (f : List Nat → May Nat)
   · rfl
 
 private def finishFrame (g : MVarId) : MetaM Unit := g.withContext do
-  let some (_,_,rhs) := (← g.getType).eq? | throwError "expected frame equation"
-  g.assign (← mkEqRefl rhs)
+  let some (_,lhs,rhs) := (← g.getType).eq? | throwError "expected frame equation"
+  g.assign (← linkFrame lhs (← whnf rhs))
 
 private def closeFrame (g : MVarId) (ws : FVarId) : Nat → MetaM Unit
   | 0 => finishFrame g
@@ -4748,20 +4851,23 @@ def declareArr (name : Name) (say : Option (Name × Name) := none) (as : Option 
   elabCommand (← `(def $kernel : Adder.Kernel.Compiled := Adder.Ap.kernel $m $fns $body))
   elabCommand (← `(set_option maxRecDepth 1000000 in
     theorem $checked : Adder.Ap.checked $fns $body = true := by decide +kernel))
+  let budget := maxHeartbeats.get (← getOptions)
+  let linkBudget := Syntax.mkNumLit (toString (max budget 5000000))
   if adder.closedFrames.get (← getOptions) then
     elabCommand (← `(set_option maxRecDepth 1000000 in
-      set_option maxHeartbeats 5000000 in frame_body $link "" : ∀ $cd : Adder.Call,
+      set_option maxHeartbeats $linkBudget in frame_body $link "" : ∀ $cd : Adder.Call,
         Adder.Ap.run $m $cd $impl $raw Adder.Trie.nil Adder.Trie.nil 0 (List Nat)
           (fun vals c _ => Except.ok (Adder.wds $m $cd vals c 0)) = $value))
   else
     elabCommand (← `(set_option maxRecDepth 1000000 in
-      set_option maxHeartbeats 5000000 in kernel_rfl $link : ∀ $cd : Adder.Call,
+      set_option maxHeartbeats $linkBudget in kernel_rfl $link : ∀ $cd : Adder.Call,
         Adder.Ap.run $m $cd $impl $raw Adder.Trie.nil Adder.Trie.nil 0 (List Nat)
           (fun vals c _ => Except.ok (Adder.wds $m $cd vals c 0)) = $value))
   if (← get).messages.hasErrors then return
   let eq := part `scheduled
   if changed then
-    elabCommand (← `(set_option maxHeartbeats 20000000 in set_option maxRecDepth 1000000 in
+    let scheduleBudget := Syntax.mkNumLit (toString (max budget 20000000))
+    elabCommand (← `(set_option maxHeartbeats $scheduleBudget in set_option maxRecDepth 1000000 in
       schedule_eq $eq : ∀ $cd : Adder.Call,
         Adder.Ap.run $m $cd (Adder.afnsOf $m $cd $fns 0 Adder.noAFns) $body Adder.Trie.nil Adder.Trie.nil 0 (List Nat)
           (fun vals c _ => Except.ok (Adder.wds $m $cd vals c 0)) =

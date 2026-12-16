@@ -29,6 +29,8 @@ use std::{
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
+const DEFAULT_MAX_HEARTBEATS: u64 = 64_000_000;
+
 const HELP: &str = "Usage: adder <command> [options]
   init <dir> | doctor | check | inspect | profile | verify
   test [--fuzz N]
@@ -450,7 +452,7 @@ impl Project {
         let modules = toml::Value::Array(modules);
         let options = format!(
             r#"leanOptions = {{ maxHeartbeats = {}, maxRecDepth = 65536, weak.adder.kernelSeconds = {}, weak.adder.projectSites = true }}"#,
-            self.max_heartbeats.unwrap_or(2_000_000),
+            self.max_heartbeats.unwrap_or(DEFAULT_MAX_HEARTBEATS),
             self.kernel_seconds.unwrap_or(30)
         );
         let config = format!(
@@ -522,7 +524,7 @@ roots = {roots}
             })
             .replace(
                 "@HEARTBEATS@",
-                &self.max_heartbeats.unwrap_or(2_000_000).to_string(),
+                &self.max_heartbeats.unwrap_or(DEFAULT_MAX_HEARTBEATS).to_string(),
             )
             .replace("@SECONDS@", &self.kernel_seconds.unwrap_or(30).to_string())
             .replace("@OFFSET@", &offset.to_string())
@@ -572,7 +574,7 @@ roots = {roots}
                 "-DmaxRecDepth=65536",
                 &format!(
                     "-DmaxHeartbeats={}",
-                    self.max_heartbeats.unwrap_or(2_000_000)
+                    self.max_heartbeats.unwrap_or(DEFAULT_MAX_HEARTBEATS)
                 ),
                 &format!(
                     "-Dweak.adder.kernelSeconds={}",
