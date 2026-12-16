@@ -1,0 +1,719 @@
+use super::ops::pack_low;
+use super::{
+    push2, push_bytes, rom_width, Builder, MemoryMap, Op, RelocKind, TailSite, ARRAY_SELECT,
+    CALL_COPY, CLAMP_BYTES, COPY_WORDS, IMM,
+};
+use crate::lower::{LOp, MemDomain};
+use ruint::aliases::U256;
+
+impl<'a> Builder<'a> {
+    // PureCall.wideProgram starts with [scratch, offset, length]. Clear the
+    // entire output with CODECOPY from beyond the runtime before STATICCALL.
+    // Leave the status on top and the requested words in increasing order.
+    pub(super) fn wide_call(
+        addr: u32,
+        data: crate::graph::CallInput,
+        last: u8,
+        lanes: &[(u32, u8)],
+    ) -> (Vec<u8>, u32) {
+        let mut tail = Vec::new();
+        let size = (u32::from(last) + 1).next_power_of_two();
+        let len = push_bytes(U256::from(size * 32));
+        let mut gas = 137 + size * 3;
+        if data == crate::graph::CallInput::BytePrefix {
+            // d, offset, capacity, n -> d, offset, min(n, capacity).
+            tail.extend(CLAMP_BYTES);
+            gas += 44;
+        }
+        if data == crate::graph::CallInput::Calldata {
+            // Preserve the length. Copy the input once above the output.
+            tail.extend([
+                0x82, 0x82, 0x82, 0x61, 1, 0, 1, 0x37, 0x90, 0x50, 0x80, 0x61, 1, 0, 1, 0x90,
+            ]);
+            gas += 35;
+        }
+        tail.extend(&len);
+        tail.extend([0x5f, 0x19, 0x82, 0x39]);
+        tail.extend(&len);
+        tail.extend([0x81, 0x93, 0x90, 0x92]);
+        tail.extend(push_bytes(U256::from(addr)));
+        tail.extend([0x5f, 0x19, 0xfa]);
+        // PureCall.results leaves the scratch pointer on top for the last
+        // load. Only swap back to [status, pointer] between higher lanes.
+        let (zero, higher) = match lanes {
+            [(_, 0), rest @ ..] => (true, rest),
+            _ => (false, lanes),
+        };
+        if higher.is_empty() {
+            tail.push(0x90);
+            gas += 3;
+        }
+        for (i, &(_, index)) in higher.iter().rev().enumerate() {
+            if i != 0 {
+                tail.push(0x90);
+                gas += 3;
+            }
+            tail.push(0x81);
+            tail.extend(push_bytes(U256::from(index * 32)));
+            tail.extend([1, 0x51, 0x91]);
+            gas += 15;
+        }
+        if zero {
+            tail.extend([0x51, 0x90]);
+            gas += 6;
+        } else {
+            tail.push(0x50);
+            gas += 2;
+        }
+        (tail, gas)
+    }
+
+    pub(super) fn node(&mut self, id: usize, ops: &mut Vec<Op>) -> Result<(), String> {
+        let r = Some(id as u32);
+        // A loop, a call or a hash of whole words may write where the
+        // hashes of parts keep theirs. A branch keeps what neither of its
+        // sides changed (`build_ops`).
+        let op = self.low.ops[id];
+        // HashOf and HashPair update the byte-level cache themselves.
+        if op
+            .traits()
+            .writes
+            .intersects(MemDomain::HASH_SCRATCH | MemDomain::ARRAYS | MemDomain::PRECOMPILE_SCRATCH)
+            && !matches!(op, LOp::HashOf(_) | LOp::HashPair(..))
+        {
+            self.held
+                .remove(&self.regions.get(id).copied().unwrap_or(0));
+        }
+        if let Some(&hash) = self.ahead.get(&(id as u32)) {
+            self.old_words(hash as usize, ops);
+        }
+        for k in 0..self.feeds.len() {
+            if self.feeds[k].0.first == id && !self.feeds[k].0.calls.is_empty() {
+                self.feed_stores(k, false, ops)?;
+            }
+        }
+        let before = ops.len();
+        match self.low.ops[id] {
+            // A branch or a loop is not one instruction: `structured` lays it out.
+            // A function's results: at the first of them, the call. The
+            // arguments on top, the first topmost; then the return address,
+            // the entry and JUMP, and the JUMPDEST the function comes back
+            // to with its results in the arguments' place, the first topmost.
+            LOp::LoopOut(l, _) if self.low.loops[l as usize].count.is_none() => {
+                let result = |j: u32| {
+                    (0..self.low.ops.len())
+                        .find(|&i| self.low.ops[i] == LOp::LoopOut(l, j))
+                        .map(|i| i as u32)
+                };
+                let lp = &self.low.loops[l as usize];
+                let count = lp.body.outputs.len() as u32;
+                if (0..count).filter_map(result).min() == Some(id as u32) {
+                    let args: Vec<u32> = lp.init.iter().rev().copied().collect();
+                    self.emit(
+                        ops,
+                        &args,
+                        false,
+                        false,
+                        None,
+                        0x56,
+                        15 + self.fn_gas.get(&l).copied().unwrap_or(0),
+                        None,
+                    );
+                    let call = ops.last_mut().expect("just pushed");
+                    call.tail = vec![0x61, 0, 0, 0x61, 0, 0, 0x56, 0x5b];
+                    call.more = (0..count)
+                        .rev()
+                        .map(|j| result(j))
+                        .collect::<Option<Vec<_>>>()
+                        .ok_or("missing call result")?;
+                    call.call = Some(TailSite::Call(l));
+                    // A function that writes its results where a hash takes
+                    // them: the address under the arguments, nothing left.
+                    let fed = self.feeds.iter().find_map(|(fed, base)| {
+                        fed.calls
+                            .iter()
+                            .find(|&&(of, _)| of == l)
+                            .map(|&(_, part)| base + fed.at[part])
+                    });
+                    if let Some(address) = fed {
+                        call.req.insert(0, IMM | call.imms.len() as u32);
+                        call.imms.push(U256::from(address));
+                        let results: Vec<u32> =
+                            std::mem::take(&mut call.more).into_iter().rev().collect();
+                        self.landed.insert(l, results);
+                    }
+                    // What memory holds outside what the function may write
+                    // is still there.
+                    match self.fn_writes.get(&l) {
+                        Some(writes) => {
+                            for held in self.held.values_mut() {
+                                for (k, slot) in held.iter_mut().enumerate() {
+                                    if writes.iter().any(|&(from, to)| from <= k && k < to) {
+                                        *slot = None;
+                                    }
+                                }
+                            }
+                        }
+                        None => self.held.clear(),
+                    }
+                }
+            }
+            LOp::Input(_)
+            | LOp::Const(_)
+            | LOp::Ite(..)
+            | LOp::Var(_)
+            | LOp::LoopOut(..)
+            | LOp::Word(_)
+            | LOp::Num(_) => {}
+
+            LOp::Read(a) => self.emit(ops, &[a], false, false, r, 0x35, 3, None),
+            // Each word stored at its place from offset 0, an operation each
+            // (`stores`). Then the length and the offset, and KECCAK256: an
+            // operation of its own, which takes nothing from the stack, so
+            // that a loop may do between the two what it does best on a
+            // stack without the words.
+            // In a kernel that keeps arrays, from offset 32: the word at 0
+            // is what a read past an array's end finds, and stays 0.
+            LOp::Hash(count, words) => {
+                let first = ops.len();
+                let from = MemoryMap::hash_start(self.array_base);
+                for i in 0..count as usize {
+                    let at = MemoryMap::slot(from, i);
+                    // Only whole literal seeds are valid for ordinary hashes.
+                    // A seed of HashOf may cover just part of a word.
+                    if from == 0
+                        || !matches!(self.low.ops[words[i] as usize], LOp::Num(_))
+                        || !self.seeded.contains(&(words[i], at))
+                    {
+                        self.emit(
+                            ops,
+                            &[words[i]],
+                            false,
+                            false,
+                            None,
+                            0x52,
+                            3,
+                            Some(U256::from(at)),
+                        );
+                    }
+                }
+                self.stores.insert(id, (first, ops.len() - first));
+                let mut tail = push_bytes(U256::from(MemoryMap::words(count as usize)));
+                tail.extend(push_bytes(U256::from(from)));
+                tail.push(0x20);
+                ops.push(Op {
+                    req: vec![],
+                    imms: vec![],
+                    commutes: false,
+                    result: r,
+                    tail,
+                    gas: 35 + 6 * count as u32 + u32::from(from > 0),
+                    wit: None,
+                    places: vec![],
+                    more: vec![],
+                    traits: None,
+                    call: None,
+                });
+            }
+            // No instruction: memory comes to hold it, where its hash stores.
+            LOp::Sel(..) | LOp::Data(_) => {}
+            LOp::HashOf(parts) => self.hash_of(id, parts, None, ops)?,
+            LOp::HashPair(parts, at, place) => self.hash_of(id, parts, Some((at, place)), ops)?,
+            // Which byte on top of the word.
+            LOp::Byte(i, a) => self.emit(ops, &[a, i], false, false, r, 0x1a, 3, None),
+            // The two words that stay where the bit does not say otherwise, at 0
+            // and at 32; then the word the bit places, at the bit times 32:
+            // the checker takes the two nodes memory then holds. Then the hash.
+            LOp::HashAt([s, x, _, _, m0, m1]) => {
+                if !self.ahead.values().any(|&hash| hash as usize == id) {
+                    self.old_words(id, ops);
+                }
+                self.emit(ops, &[x, s], false, false, None, 0x52, 3, None);
+                ops.last_mut().expect("just pushed").wit = Some(m0);
+                self.pairs.insert(m0, vec![m1]);
+                ops.push(Op {
+                    req: vec![],
+                    imms: vec![],
+                    commutes: false,
+                    result: r,
+                    tail: vec![0x60, 0x40, 0x5f, 0x20],
+                    gas: 47,
+                    wit: None,
+                    places: vec![],
+                    more: vec![],
+                    traits: None,
+                    call: None,
+                });
+            }
+            LOp::Size => ops.push(Op {
+                req: vec![],
+                imms: vec![],
+                commutes: false,
+                result: r,
+                tail: vec![0x36],
+                gas: 2,
+                wit: None,
+                places: vec![],
+                more: vec![],
+                traits: None,
+                call: None,
+            }),
+            LOp::Value => ops.push(Op {
+                req: vec![],
+                imms: vec![],
+                commutes: false,
+                result: r,
+                tail: vec![0x34],
+                gas: 2,
+                wit: None,
+                places: vec![],
+                more: vec![],
+                traits: None,
+                call: None,
+            }),
+            // The counter under another name: no instruction.
+            LOp::Turns => ops.push(Op {
+                req: vec![self.ptr],
+                imms: vec![],
+                commutes: false,
+                result: r,
+                tail: vec![],
+                gas: 0,
+                wit: None,
+                places: vec![],
+                more: vec![],
+                traits: None,
+                call: None,
+            }),
+            // p on top of the word: SUB leaves p minus it.
+            LOp::Neg(a) => {
+                self.emit(ops, &[a], false, false, r, 0x03, 3, None);
+                ops.last_mut().expect("just pushed").req.push(self.p);
+            }
+            // The same word under another name: no instruction.
+            LOp::OfWord(a) => {
+                self.emit(ops, &[a], false, false, r, 0, 0, None);
+                ops.last_mut().expect("just pushed").tail.clear();
+            }
+            // The counter, masked into the table, times 32, plus the table's
+            // place in memory: the address of this turn's entry.
+            LOp::Pick(t, mask) => {
+                let mut tail = push_bytes(U256::from(mask));
+                tail.extend([0x16, 0x60, 0x05, 0x1b]);
+                tail.extend(push2(self.table_base[t as usize])?);
+                tail.extend([0x01, 0x51]);
+                ops.push(Op {
+                    req: vec![self.ptr],
+                    imms: vec![],
+                    commutes: false,
+                    result: r,
+                    tail,
+                    gas: 21,
+                    wit: None,
+                    places: vec![],
+                    more: vec![],
+                    traits: None,
+                    call: None,
+                });
+            }
+            LOp::Shr(k, a) => self.emit(ops, &[a], false, false, r, 0x1c, 3, Some(U256::from(k))),
+            LOp::Eq(a, b) => self.emit(ops, &[a, b], false, true, r, 0x14, 3, None),
+            // LT asks whether the top is below the one under it.
+            LOp::Lt(a, b) => self.emit(ops, &[b, a], false, false, r, 0x10, 3, None),
+            LOp::IsZero(a) => self.emit(ops, &[a], false, false, r, 0x15, 3, None),
+            LOp::And(a, b) => self.emit(ops, &[a, b], false, true, r, 0x16, 3, None),
+            LOp::WAdd(a, b) => self.emit(ops, &[a, b], false, true, r, 0x01, 3, None),
+            LOp::WMul(a, b) => self.emit(ops, &[a, b], false, true, r, 0x02, 5, None),
+            LOp::Or(a, b) => self.emit(ops, &[a, b], false, true, r, 0x17, 3, None),
+            LOp::Xor(a, b) => self.emit(ops, &[a, b], false, true, r, 0x18, 3, None),
+            // The first operand on top: SUB, DIV and MOD take theirs from there.
+            LOp::WSub(a, b) => self.emit(ops, &[b, a], false, false, r, 0x03, 3, None),
+            LOp::WDiv(a, b) => self.emit(ops, &[b, a], false, false, r, 0x04, 5, None),
+            LOp::WMod(a, b) => self.emit(ops, &[b, a], false, false, r, 0x06, 5, None),
+            LOp::Clz(a) => self.emit(ops, &[a], false, false, r, 0x1e, 5, None),
+            LOp::Not(a) => self.emit(ops, &[a], false, false, r, 0x19, 3, None),
+            LOp::WShl(k, a) => self.emit(ops, &[a], false, false, r, 0x1b, 3, Some(U256::from(k))),
+            // The amount of a shift on top of the word it shifts.
+            LOp::ShlBy(s, a) => self.emit(ops, &[a, s], false, false, r, 0x1b, 3, None),
+            LOp::ShrBy(s, a) => self.emit(ops, &[a, s], false, false, r, 0x1c, 3, None),
+            LOp::Sar(s, a) => self.emit(ops, &[a, s], false, false, r, 0x1d, 3, None),
+            LOp::SDiv(a, b) => self.emit(ops, &[b, a], false, false, r, 0x05, 5, None),
+            LOp::SMod(a, b) => self.emit(ops, &[b, a], false, false, r, 0x07, 5, None),
+            LOp::SLt(a, b) => self.emit(ops, &[b, a], false, false, r, 0x12, 3, None),
+            // The base on top of the exponent. Its gas grows with the exponent.
+            LOp::WExp(a, b) => self.emit(ops, &[b, a], false, false, r, 0x0a, 60, None),
+            // The modulus under the two operands.
+            LOp::WAddMod(a, b, n) => self.emit(ops, &[n, a, b], false, true, r, 0x08, 8, None),
+            LOp::WMulMod(a, b, n) => self.emit(ops, &[n, a, b], false, true, r, 0x09, 8, None),
+            LOp::Add(a, b) => self.emit(ops, &[a, b], false, true, r, 0x01, 3, None),
+            LOp::AddMod(a, b) => self.emit(ops, &[a, b], true, true, r, 0x08, 8, None),
+            LOp::MulMod(a, b) => self.emit(ops, &[a, b], true, true, r, 0x09, 8, None),
+            LOp::Mul(a, b) => self.emit(ops, &[a, b], false, true, r, 0x02, 5, None),
+            LOp::Shl(1, a) => self.emit(ops, &[a, a], false, true, r, 0x01, 3, None),
+            LOp::Shl(k, a) => self.emit(ops, &[a], false, false, r, 0x1b, 3, Some(U256::from(k))),
+            LOp::Mod(a) => self.emit(ops, &[a], true, false, r, 0x06, 5, None),
+            // An entry of an array, at its address.
+            LOp::Rom(t, i, test, off) => {
+                let table = self.low.tables.get(t as usize).ok_or("missing ROM table")?;
+                let width = rom_width(table);
+                let mut tail = Vec::new();
+                let mut gas = 27;
+                if test {
+                    // Keep the flag under the index and zero the index
+                    // before scaling. Even MAX cannot wrap into the code.
+                    tail.extend(push_bytes(U256::from(table.len())));
+                    tail.extend([0x81, 0x10, 0x80, 0x91, 0x02]);
+                    gas += 25;
+                }
+                if width > 1 {
+                    tail.extend([0x60, width.ilog2() as u8, 0x1b]);
+                    gas += 6;
+                }
+                // The linker's PUSH2 relocation, then a single entry
+                // into the high bytes of a word. Discard its stale tail.
+                let site = tail.len();
+                tail.extend(push2(0)?);
+                tail.extend([0x01, 0x60, width as u8, 0x90]);
+                tail.extend(push2(self.rom_scratch)?);
+                if self.external_rom {
+                    // Reserve PUSH20 before scheduling so all PCs include it.
+                    tail.push(0x73);
+                    tail.extend([0; 20]);
+                    tail.push(0x3c);
+                    // PUSH20 + warm access replaces CODECOPY's base cost.
+                    // revm accounts for the first cold access per transaction.
+                    gas += 100;
+                } else {
+                    tail.push(0x39);
+                }
+                tail.extend(push2(self.rom_scratch)?);
+                tail.push(0x51);
+                if width < 32 {
+                    tail.extend([0x60, (256 - width * 8) as u8, 0x1c]);
+                    gas += 6;
+                }
+                if test {
+                    tail.push(0x02);
+                }
+                self.emit(ops, &[i], false, false, r, 0, gas, None);
+                let op = ops.last_mut().ok_or("missing ROM read")?;
+                op.tail = tail;
+                if self.external_rom {
+                    op.relocate(RelocKind::ExternalRom(off), site, op.tail.len() - site);
+                } else {
+                    op.relocate(RelocKind::RomTable(off), site, op.tail.len() - site);
+                }
+            }
+            LOp::MLoad(a) => self.emit(ops, &[a], false, false, r, 0x51, 3, None),
+            // The address on top of the word; then the array's base under
+            // the name that what reads the array from here on knows it
+            // by, so that it runs after the store: no instruction.
+            LOp::MStore(a, v, base) => {
+                self.emit(ops, &[v, a], false, false, None, 0x52, 3, None);
+                ops.last_mut().expect("just pushed").wit = r;
+                self.emit(ops, &[base], false, false, r, 0, 0, None);
+                ops.last_mut().expect("just pushed").tail.clear();
+            }
+            LOp::Base(None) => {
+                ops.push(Op {
+                    req: vec![],
+                    imms: vec![],
+                    commutes: false,
+                    result: r,
+                    tail: push_bytes(U256::from(self.array_base)),
+                    gas: 3,
+                    wit: None,
+                    places: vec![],
+                    more: vec![],
+                    traits: None,
+                    call: None,
+                });
+            }
+            // Where the array before it ends, under another name.
+            LOp::Base(Some(end)) => {
+                self.emit(ops, &[end], false, false, r, 0, 0, None);
+                ops.last_mut().expect("just pushed").tail.clear();
+            }
+            LOp::Pre(addr, _, data, xs, (base, clear)) => {
+                // Schedule the status and every requested word as one operation.
+                // The witness names the status first, then words in stack order.
+                let projection = |lane| {
+                    self.low
+                        .ops
+                        .iter()
+                        .position(|&op| op == LOp::Pre(addr, lane, data, xs, (base, clear)))
+                };
+                let (ok, val) = (projection(1), projection(0));
+                let lanes: Vec<_> = (2..=9)
+                    .filter_map(|lane| projection(lane).map(|v| (v as u32, lane - 2)))
+                    .collect();
+                if !ok.is_some_and(|x| self.pairs.contains_key(&(x as u32))) {
+                    let words = xs.words();
+                    let args = words
+                        .iter()
+                        .copied()
+                        .rev()
+                        .chain([base])
+                        .collect::<Vec<_>>();
+                    if let Some(&(_, last)) = lanes.last() {
+                        let flag = ok.ok_or("wide precompile needs a status")? as u32;
+                        if val.is_some() || clear {
+                            return Err("invalid wide precompile output layout".into());
+                        }
+                        let (bytes, gas) = Self::wide_call(addr, data, last, &lanes);
+                        let values: Vec<_> = lanes.iter().map(|x| x.0).collect();
+                        let mut stack = values.iter().copied().rev();
+                        self.emit(ops, &args, false, false, stack.next(), 0, gas, None);
+                        let call = ops.last_mut().unwrap();
+                        call.tail = bytes;
+                        call.more = stack.chain([flag]).collect();
+                        call.wit = Some(flag);
+                        self.pairs.insert(flag, values);
+                    } else {
+                        let mut tail = Vec::new();
+                        if data == crate::graph::CallInput::Memory {
+                            // d off len -> off len d 32 d. Only the result is cleared.
+                            tail.extend([0x5f, 0x81, 0x52, 0x60, 32, 0x81, 0x93, 0x90, 0x92]);
+                        } else {
+                            // d holds the output. Input starts at d+32.
+                            if data == crate::graph::CallInput::Calldata {
+                                tail.extend([0x90, 0x82, 0x90, 0x82, 0x60, 32, 0x01, 0x37]);
+                            } else {
+                                for i in 1..=words.len() {
+                                    tail.extend([0x90, 0x81]);
+                                    tail.extend(push_bytes(U256::from(MemoryMap::words(i))));
+                                    tail.extend([0x01, 0x52]);
+                                }
+                                tail.extend(push_bytes(U256::from(MemoryMap::words(words.len()))));
+                                tail.push(0x90);
+                            }
+                            // A later allocation expects zeros at d. Save d for CODECOPY.
+                            if clear {
+                                tail.extend([0x90, 0x81]);
+                            }
+                            // d n -> d+32 n d 32 d. Clear the whole output first.
+                            tail.extend([
+                                0x5f, 0x81, 0x52, 0x90, 0x60, 32, 0x82, 0x90, 0x91, 0x81, 0x60, 32,
+                                0x01,
+                            ]);
+                        }
+                        tail.extend(push_bytes(U256::from(addr)));
+                        tail.extend([0x5f, 0x19, 0xfa, 0x90, 0x51, 0x90]);
+                        let mut gas = crate::lower::pre_cost(data, words.len() as u32, clear);
+                        if clear {
+                            let count = words.len() as u32 + 1;
+                            tail.extend(push_bytes(U256::from(MemoryMap::words(count as usize))));
+                            tail.extend([0x5f, 0x19, 0x84, 0x39, 0x91, 0x50, 0x90]);
+                        }
+                        if ok.is_none() {
+                            tail.push(0x50);
+                            gas += 2;
+                        }
+                        if val.is_none() {
+                            tail.extend([0x90, 0x50]);
+                            gas += 5;
+                        }
+                        self.emit(
+                            ops,
+                            &args,
+                            false,
+                            false,
+                            val.map(|v| v as u32),
+                            0,
+                            gas,
+                            None,
+                        );
+                        let call = ops.last_mut().expect("just pushed");
+                        call.tail = tail;
+                        call.more = ok.into_iter().map(|x| x as u32).collect();
+                        call.wit = ok.or(val).map(|x| x as u32);
+                        if let (Some(o), Some(v)) = (ok, val) {
+                            self.pairs.insert(o as u32, vec![v as u32]);
+                        }
+                    }
+                }
+            }
+            // The offset on top of the length. Its gas grows with the
+            // length, 6 a word, which the model leaves to the run.
+            LOp::Slice(base, off, len, prefix) => {
+                // Keep [len, base] below the three copy arguments. No
+                // scheduling point can clobber the bytes before the hash.
+                let args: Vec<_> = [len, base, off].into_iter().chain(prefix).collect();
+                let mut tail = Vec::new();
+                if prefix.is_some() {
+                    tail.extend([0x82, 0x52]);
+                } // DUP3 MSTORE
+                tail.extend([0x82, 0x90, 0x82]); // DUP3 SWAP1 DUP3
+                if prefix.is_some() {
+                    tail.extend([0x60, 32, 0x01]);
+                }
+                tail.push(0x37);
+                if prefix.is_some() {
+                    tail.extend([0x90, 0x60, 32, 0x01, 0x90]);
+                }
+                tail.push(0x20);
+                self.emit(
+                    ops,
+                    &args,
+                    false,
+                    false,
+                    r,
+                    0,
+                    crate::lower::slice_cost(prefix),
+                    None,
+                );
+                ops.last_mut().expect("just pushed").tail = tail;
+            }
+            LOp::HashPrefix(a, len, count) => {
+                // PrefixHash.program clamps count before scaling it to bytes.
+                self.emit(ops, &[a, len, count], false, false, r, 0, 70, None);
+                ops.last_mut().unwrap().tail = vec![
+                    0x81, 0x81, 0x10, 0x90, 0x82, 0x03, 0x02, 0x90, 0x03, 0x60, 5, 0x1b, 0x90, 0x20,
+                ];
+            }
+            LOp::HashMem(a, len) => self.emit(ops, &[len, a], false, false, r, 0x20, 30, None),
+            // The place on top of the offset on top of the length; then
+            // the base under its new name, as after a store. Its gas
+            // grows with the length, 3 a word, which the model leaves
+            // to the run.
+            LOp::PackLow(src, bytes, dst, w) => {
+                self.emit(ops, &[dst, src, bytes], false, false, r, 0, 124, None);
+                if !(1..32).contains(&w) {
+                    return Err("invalid packed word width".into());
+                }
+                let op = ops.last_mut().ok_or("missing packed hash")?;
+                op.tail = pack_low(w).to_vec();
+                op.relocate(RelocKind::PackLow, 0, op.tail.len());
+            }
+            LOp::Fill(cursor, count, value) => {
+                // Seed the header, propagate it by copying one word forward,
+                // then install the length. CALL_COPY skips zero-length inputs.
+                self.emit(ops, &[cursor, count, value], false, false, r, 0, 213, None);
+                let op = ops.last_mut().ok_or("missing array fill")?;
+                let tail = &mut op.tail;
+                *tail = vec![0x82, 0x52, 0x81, 0x60, 32, 0x01, 0x82, 0x82, 0x60, 5, 0x1b];
+                let site = tail.len();
+                // A frame object must be deployable without a shared routine.
+                let (kind, copy): (_, &[u8]) = if self.runs.is_none() {
+                    op.gas -= 36; // call, two JUMPDESTs, four SWAPs and return
+                    (RelocKind::CopyWords, &COPY_WORDS)
+                } else {
+                    (RelocKind::CallCopy, &CALL_COPY)
+                };
+                tail.extend(copy);
+                tail.extend([0x91, 0x52]);
+                op.relocate(kind, site, copy.len());
+            }
+            LOp::Reserve(cursor, count) => {
+                // n :: header. Write the length, then clear the payload
+                // from beyond the code, even on a reused, dirty back edge.
+                self.emit(ops, &[cursor, count], false, false, r, 0, 38, None);
+                ops.last_mut().unwrap().tail = vec![
+                    0x80, 0x82, 0x52, 0x60, 5, 0x1b, 0x90, 0x60, 32, 0x01, 0x90, 0x5f, 0x19, 0x82,
+                    0x39,
+                ];
+            }
+            // A one-gas identity gives the checker an instruction boundary
+            // at which to relabel the stored word using the index proof.
+            LOp::Forward(value, _) => {
+                self.emit(ops, &[value], false, false, r, 0x5b, 1, None);
+                ops.last_mut().unwrap().wit = r;
+            }
+            LOp::After(value, effect) => {
+                self.emit(ops, &[value, effect], false, false, r, 0x50, 2, None);
+            }
+            LOp::JoinLen(c, x, y) | LOp::JoinCopy(c, x, y, ..) => {
+                // y :: c :: x -> x + (y - x) * iszero(c). In a copy the
+                // selected address sits directly over bytes :: dst.
+                let mut tail = ARRAY_SELECT.to_vec();
+                if let LOp::JoinCopy(_, _, _, bytes, dst) = self.low.ops[id] {
+                    self.emit(ops, &[dst, bytes, x, c, y], false, false, r, 0, 29, None);
+                    tail.extend([0x82, 0x5e]);
+                } else {
+                    self.emit(ops, &[x, c, y], false, false, r, 0, 23, None);
+                }
+                ops.last_mut().unwrap().tail = tail;
+            }
+            LOp::MemCopy(src, bytes, dst) => {
+                // bytes :: src :: dst → dst :: src :: bytes :: dst.
+                // Charge the variable word component at the actual copy PC.
+                self.emit(ops, &[dst, src, bytes], false, false, r, 0, 9, None);
+                ops.last_mut().unwrap().tail = vec![0x90, 0x82, 0x5e];
+            }
+            LOp::CdCopy(off, len, base) => {
+                self.emit(ops, &[len, off, base], false, false, None, 0x37, 3, None);
+                ops.last_mut().expect("just pushed").wit = r;
+                self.emit(ops, &[base], false, false, r, 0, 0, None);
+                ops.last_mut().expect("just pushed").tail.clear();
+            }
+        }
+        for instruction in &mut ops[before..] {
+            if instruction.result == r {
+                instruction.traits = Some(op.traits());
+            }
+        }
+        // The checker takes a node for each of these: an addition or a product,
+        // and the reduction of a raw calldata word.
+        let asks = match self.low.ops[id] {
+            LOp::Add(..) | LOp::AddMod(..) | LOp::MulMod(..) | LOp::Mul(..) | LOp::Shl(1, _) => {
+                true
+            }
+            LOp::Neg(_)
+            | LOp::Shr(..)
+            | LOp::Eq(..)
+            | LOp::Lt(..)
+            | LOp::IsZero(_)
+            | LOp::And(..)
+            | LOp::Pick(..) => true,
+            LOp::Read(_) | LOp::Size | LOp::Value | LOp::Hash(..) | LOp::HashAt(_) => true,
+            LOp::WAdd(..) | LOp::WSub(..) | LOp::WMul(..) | LOp::WDiv(..) | LOp::WMod(..) => true,
+            LOp::Or(..)
+            | LOp::Xor(..)
+            | LOp::Not(_)
+            | LOp::Clz(_)
+            | LOp::WShl(..)
+            | LOp::WAddMod(..)
+            | LOp::WMulMod(..) => true,
+            LOp::ShlBy(..)
+            | LOp::ShrBy(..)
+            | LOp::Sar(..)
+            | LOp::SDiv(..)
+            | LOp::SMod(..)
+            | LOp::SLt(..)
+            | LOp::WExp(..) => true,
+            LOp::Mod(_)
+            | LOp::Byte(..)
+            | LOp::Rom(..)
+            | LOp::MLoad(_)
+            | LOp::JoinLen(..)
+            | LOp::JoinCopy(..)
+            | LOp::MemCopy(..)
+            | LOp::Slice(..)
+            | LOp::HashPrefix(..)
+            | LOp::HashMem(..) => true,
+            _ => false,
+        };
+        if asks && ops.len() > before {
+            ops.last_mut().expect("just pushed").wit = r;
+        }
+        // A value kept in memory goes there as soon as it is computed.
+        if let Some(&at) = self.spilled.get(&(id as u32)) {
+            let mut tail = push_bytes(U256::from(at));
+            tail.push(0x52);
+            ops.push(Op {
+                req: vec![id as u32],
+                imms: vec![],
+                commutes: false,
+                result: None,
+                tail,
+                gas: 6,
+                wit: None,
+                places: vec![],
+                more: vec![],
+                traits: None,
+                call: None,
+            });
+        }
+        Ok(())
+    }
+}
