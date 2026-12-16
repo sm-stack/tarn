@@ -1,5 +1,6 @@
 name = "binary"
 entry = "binary"
+signatures = ["binary(uint256,uint256,uint256,uint256,uint256,uint256,uint256,uint256)(uint256,uint256,uint256,uint256)"]
 adder_path = "../../.."
 
 [build]
@@ -7,6 +8,6 @@ refine = true
 
 [[test]]
 name = "four pairs"
-selector = "00000000"
+fn = "binary"
 args = [1, 3, 5, 7, 6, 7, 8, 9]
 returns = [7, 4, 13, 14]

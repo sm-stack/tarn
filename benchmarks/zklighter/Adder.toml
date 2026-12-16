@@ -2,9 +2,12 @@ name = "zklighter"
 entry = "Verify"
 adder_path = "../.."
 kernel_seconds = 300
-max_heartbeats = 64000000
 bounded_layout = true
 optimizer_runs = 1000
+
+[build]
+# The optional frame placement exceeds the kernel timeout for both keys.
+inline = "never"
 
 # Ethereum 0x35d09e1b30db7be11aa2fbfc058951ad2c1a1cc428beadee6e7faa83a8d2b4e3
 [[bench]]

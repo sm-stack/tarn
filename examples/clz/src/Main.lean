@@ -1,9 +1,9 @@
-import Adder.Prelude
+import Adder.Surface.SurfaceAbi
 
 open Adder.Surface
 
-open Adder.Surface.WordOps in
-def bitLength (x : U256) : Nat := 256 - leadingZeros x.val
+-- The gas comparison measures a bare entry with no selector check.
+def bitLength (x : U256) : Nat := Adder.wsub 256 (leadingZeros x.val)
 
 -- Binary search. Each comparison selects a half and contributes one offset.
 def scan1 (x : Nat) := if x = 0 then 0 else 1

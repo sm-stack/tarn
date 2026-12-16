@@ -1,21 +1,22 @@
 name = "length"
 entry = "bitLength"
 adder_path = "../.."
+signatures = ["bitLength(uint256)(uint256)"]
 
 [[test]]
 name = "zero"
-selector = "00000000"
+fn = "bitLength"
 args = [0]
 returns = [0]
 
 [[test]]
 name = "one"
-selector = "00000000"
+fn = "bitLength"
 args = [1]
 returns = [1]
 
 [[test]]
 name = "full width"
-selector = "00000000"
+fn = "bitLength"
 args = ["0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"]
 returns = [256]

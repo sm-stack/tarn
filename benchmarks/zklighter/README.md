@@ -17,8 +17,13 @@ Forge's `lastCallGas` excludes base and calldata gas.
 Both implementations returned the same booleans on both proofs. No
 positive fixture is available for the GitHub key. Both batches informed
 layout selection for each key. The optimizer selected the cascade layout
-from eight passing candidates per key after an optional frame placement
-hit the 300-second Lean kernel limit in each build.
+from eight passing candidates per key. The manifest sets `inline = "never"`
+to skip an optional frame placement that exceeded the 300-second Lean
+kernel limit for both keys. Both runtimes are byte-identical to `021c476`.
+
+The precompile helpers use `revertString!` for standard errors. The modular
+exponentiation failure preserves the reference's unusual encoding, which
+writes all 13 bytes of `error mod exp` but declares a length of 12.
 
 Each key passed two Adder tests, inspection, verification of **58 proof
 modules** and a fresh `leanchecker --fresh AuditReplay` check. Each audit
@@ -36,8 +41,8 @@ From the repository root with Rust, elan and Foundry installed, run
 the following commands. You also need Git, curl, network access and solc 0.8.25.
 
 ```sh
-export LEAN_NUM_THREADS=2 CHECK_JOBS=2 CARGO_BUILD_JOBS=2
-make build lean
+export LEAN_NUM_THREADS=2 CHECK_JOBS=2 CARGO_BUILD_JOBS=2 RAYON_NUM_THREADS=2
+cargo build --release --workspace
 export PATH="$PWD/target/release:$PATH"
 cd benchmarks/zklighter
 make CHECK_JOBS=2 reference

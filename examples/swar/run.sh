@@ -39,7 +39,6 @@ for name in BabyScalar BabyPacked FalconScalar FalconPacked BinaryScalar BinaryP
 name = "bench"
 entry = "compute"
 adder_path = "$PWD"
-max_heartbeats = 12000000
 kernel_seconds = 120
 MANIFEST
     pushd "$dir" >/dev/null

@@ -1,22 +1,6 @@
 import Keccak
 open Adder.Surface Adder.Surface.View
 
--- The first eight bytes of a calldata word as a little-endian lane.
-private def little (w : Nat) :=
-  let x := w >>> 192
-  let a := ((x &&& 0x00ff00ff00ff00ff) <<< 8) ||| ((x >>> 8) &&& 0x00ff00ff00ff00ff)
-  let b := ((a &&& 0x0000ffff0000ffff) <<< 16) ||| ((a >>> 16) &&& 0x0000ffff0000ffff)
-  ((b &&& 0xffffffff) <<< 32) ||| (b >>> 32)
-
--- Byte-swap four independent lanes, keeping their order in the word.
-def reverse4 (x : Nat) :=
-  let m := 0x00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff
-  let n := 0x0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff
-  let p := 0x00000000ffffffff00000000ffffffff00000000ffffffff00000000ffffffff
-  let y := ((x &&& m) <<< 8) ||| ((x >>> 8) &&& m)
-  let z := ((y &&& n) <<< 16) ||| ((y >>> 16) &&& n)
-  ((z &&& p) <<< 32) ||| ((z >>> 32) &&& p)
-
 -- The message ends at calldataLength. The load already zero-pads, so
 -- insert the suffix only in the word spanning the first omitted byte.
 private def padded (x off size : Nat) :=
@@ -32,17 +16,17 @@ def messageHash (len : Nat) : View Lanes := do
     let off := rate*b
     let ptr := messageOffset+off-header
     let first := (b == 0).toNat
-    let a := reverse4 ((← loadWord 0)*first + padded (← loadWord ptr) off size * (1-first))
-    let b1 := reverse4 ((← loadWord 32)*first + padded (← loadWord (ptr+32)) (off+32) size * (1-first))
+    let a := ByteSwap.reverse256 ((← loadWord 0)*first + padded (← loadWord ptr) off size * (1-first))
+    let b1 := ByteSwap.reverse256 ((← loadWord 32)*first + padded (← loadWord (ptr+32)) (off+32) size * (1-first))
     let domain := Adder.wnot ((first*65535) <<< 240)
-    let c := reverse4 (padded ((← loadWord (ptr+64)) &&& domain) (off+64) size)
-    let d := reverse4 (padded (← loadWord (ptr+96)) (off+96) size)
-    let lastLane := little (padded (← loadWord (ptr+128)) (off+128) size) ^^^ ((b == last).toNat <<< 63)
+    let c := ByteSwap.reverse256 (padded ((← loadWord (ptr+64)) &&& domain) (off+64) size)
+    let d := ByteSwap.reverse256 (padded (← loadWord (ptr+96)) (off+96) size)
+    let lastLane := (ByteSwap.reverse256 (padded (← loadWord (ptr+128)) (off+128) size) &&& laneMask) ^^^ ((b == last).toNat <<< 63)
     s ← rounds (absorb s
-      (a >>> 192) ((a >>> 128) &&& laneMask) ((a >>> 64) &&& laneMask) (a &&& laneMask)
-      (b1 >>> 192) ((b1 >>> 128) &&& laneMask) ((b1 >>> 64) &&& laneMask) (b1 &&& laneMask)
-      (c >>> 192) ((c >>> 128) &&& laneMask) ((c >>> 64) &&& laneMask) (c &&& laneMask)
-      (d >>> 192) ((d >>> 128) &&& laneMask) ((d >>> 64) &&& laneMask) (d &&& laneMask)
+      (a &&& laneMask) ((a >>> 64) &&& laneMask) ((a >>> 128) &&& laneMask) (a >>> 192)
+      (b1 &&& laneMask) ((b1 >>> 64) &&& laneMask) ((b1 >>> 128) &&& laneMask) (b1 >>> 192)
+      (c &&& laneMask) ((c >>> 64) &&& laneMask) ((c >>> 128) &&& laneMask) (c >>> 192)
+      (d &&& laneMask) ((d >>> 64) &&& laneMask) ((d >>> 128) &&& laneMask) (d >>> 192)
       lastLane)
   return s
 
@@ -56,12 +40,12 @@ private def moveBit (v bit i set : Nat) :=
 -- Algorithm 29, SampleInBall. Squeeze more blocks on demand. Even one
 -- round per block would exhaust transaction gas before the loop bound.
 def challenge : View (Nat × Nat × Array Nat) := do
-  let commitment := reverse4 (← loadWord keyBytes)
+  let commitment := ByteSwap.reverse256 (← loadWord keyBytes)
   let a := commitment >>> 192
   let b := (commitment >>> 128) &&& laneMask
   let c := (commitment >>> 64) &&& laneMask
   let d := commitment &&& laneMask
-  let mut state := absorb zeroState a b c d shakeDomain 0 0 0 0 0 0 0 0 0 0 0 endBit
+  let mut state := absorb zeroState d c b a shakeDomain 0 0 0 0 0 0 0 0 0 0 0 endBit
   let mut s := Array.replicate (finalBlocks*rateLanes) 0
   let mut signs := 0
   let mut i := N-TAU
@@ -88,9 +72,10 @@ def challenge : View (Nat × Nat × Array Nat) := do
     s := s.set! 15 (state.a5 >>> 128)
     s := s.set! 16 (state.a6 >>> 128)
     signs := signs ||| ((block == 0).toNat * (state.a0 &&& laneMask))
-    for k in [0:rate] do
+    let skip := (block == 0).toNat * 8
+    for k in [skip:rate] do
       let j := (s[k >>> 3]! >>> ((k &&& 7)*8)) &&& 255
-      let take := ((block != 0 || k >= 8) && j <= i).toNat
+      let take := (decide (j <= i)).toNat
       let bit := take <<< j
       let sign := signs &&& 1
       pos := moveBit pos bit i (1-sign)

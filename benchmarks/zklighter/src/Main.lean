@@ -30,7 +30,7 @@ def join5 (x y : Nat) := (x <<< (wordBits - longTagBits)) ||| (y >>> longTagBits
 def join4 (x y : Nat) := (x <<< (wordBits - shortTagBits)) ||| (y >>> shortTagBits)
 
 def hashTranscript (xs : Array Nat) (n : Nat) : View Nat :=
-  View.sha256Bytes xs n badHash
+  View.sha256Bytes xs n (stringPayload "error verify")
 
 def powerFr (x e : Nat) : View Nat := powerMod x e modulus
 
@@ -106,7 +106,7 @@ def openings (p : Nat) : View Evaluations := do
   let z ← loadWord (p + evalZ)
   let q ← loadWord (p + evalQ)
   require! l < modulus && r < modulus && o < modulus && a < modulus &&
-    b < modulus && z < modulus && q < modulus, badOpening
+    b < modulus && z < modulus && q < modulus, stringPayload "openings bigger than r"
   return ⟨l,r,o,a,b,z,q⟩
 
 -- L_i(z) = (z^n - 1) * omega^i / (n * (z - omega^i)).
@@ -249,7 +249,7 @@ def pairCheck (d q : Point) : View Nat := do
     q.xh, q.xl, q.yh, q.yl,
     srs1X.xh, srs1X.xl, srs1X.yh, srs1X.yl,
     srs1Y.xh, srs1Y.xl, srs1Y.yh, srs1Y.yl]
-  View.bls12PairingWords pairs badPair
+  View.bls12PairingWords pairs (stringPayload "error pairing")
 
 -- Verify(bytes,uint256[]) returns (bool). Mirror solc 0.8.25's
 -- bounds checks, which allow unaligned, aliased and unpadded tails.
@@ -265,10 +265,10 @@ def Verify : View (List Nat) := do
   let count ← loadWord (selectorSize + io)
   require! len < offsetLimit && count < offsetLimit &&
     proof + len <= size && inputs + count*wordSize <= size
-  require! count == inputCount, wrongCount
+  require! count == inputCount, stringPayload "wrong number of public inputs"
   let input ← loadWord inputs
-  require! input < modulus, badInput
-  require! len == proofSize, wrongSize
+  require! input < modulus, stringPayload "inputs are bigger than r"
+  require! len == proofSize, stringPayload "wrong proof size"
   let e ← openings proof
   let c ← challenges proof input
   let k ← coefficients proof input c e

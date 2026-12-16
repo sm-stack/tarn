@@ -1,4 +1,5 @@
 import Adder.Precompiles
+import Adder.Surface.Checked
 open Adder.Surface
 
 -- All points use EIP-2537 order, high limb before low limb.
@@ -8,20 +9,9 @@ structure Point where
   yh : Nat
   yl : Nat
 
--- gnark emits Error(string), including the short length in error_mod_exp.
-private def reason (s : String) (len : Nat := s.utf8ByteSize) :=
-  Adder.selectorBytes 0x08c379a0 ++ Adder.wordBytes 32 ++ Adder.wordBytes len ++
-    s.toUTF8.data.toList.map UInt8.toNat ++ List.replicate (32 - s.utf8ByteSize) 0
-
-def wrongCount := reason "wrong number of public inputs"
-def badInput := reason "inputs are bigger than r"
-def wrongSize := reason "wrong proof size"
-def badOpening := reason "openings bigger than r"
-def badPoint := reason "error ec operation"
-def badPair := reason "error pairing"
-def badPower := reason "error mod exp" 12
-def badHash := reason "error verify"
-def badRandom := reason "error random gen kzg"
+-- gnark's error_mod_exp declares 12 bytes but writes all 13. Keep the
+-- trailing 'p' in the padding for byte-for-byte revert compatibility.
+private def badPower := (stringPayload "error mod exp").set 67 12
 
 def powerMod (base exponent modulus : Nat) (cd : Adder.Call) : May Nat := do
   match Adder.modexpWord cd base exponent modulus with
@@ -30,7 +20,7 @@ def powerMod (base exponent modulus : Nat) (cd : Adder.Call) : May Nat := do
 
 private def limb (xs : Array Nat) (i : Nat) (cd : Adder.Call) : May Nat := do
   match Adder.Precompiles.preWordAt cd .bls12G1Msm (Adder.arrBytes xs 0 xs.size 32) i with
-  | none => throw badPoint
+  | none => revertString! "error ec operation"
   | some w => return w
 
 def msmWords (xs : Array Nat) (cd : Adder.Call) : May (Nat × Nat × Nat × Nat) := do
@@ -38,5 +28,5 @@ def msmWords (xs : Array Nat) (cd : Adder.Call) : May (Nat × Nat × Nat × Nat)
 
 def batchHash (xs : List Nat) (cd : Adder.Call) : May Nat := do
   match Adder.precompileWord cd .sha256 (xs.flatMap Adder.wordBytes) with
-  | none => throw badRandom
+  | none => revertString! "error random gen kzg"
   | some w => return w

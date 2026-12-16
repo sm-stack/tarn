@@ -2,23 +2,32 @@
 
 [Lean source](src/Main.lean) · [Manifest](Adder.toml) · [All benchmarks](../README.md)
 
-The verified kernel occupies **19,123 bytes** in one contract. The seed
-call costs **1,136,588 gas** through the [483-byte adapter](AdderVerifier.sol).
-Adder used less gas on all 100 known-answer calls, saving 11,211,372 gas
-in total (6.50%).
+The verified kernel occupies **19,266 bytes** in one contract. The seed
+call costs **1,133,555 gas** through the [483-byte adapter](AdderVerifier.sol).
+Adder used less gas than Fireblocks on all 100 known-answer calls, saving
+11,466,996 gas in total (6.64%). The previous column uses `021c476`.
 
-| Forge execution gas | Adder including adapter | Fireblocks |
-| --- | ---: | ---: |
-| Seed | 1,136,588 | 1,217,945 |
-| KATs 0–24 | 31,457,109 | 33,696,923 |
-| KATs 25–49 | 37,385,060 | 39,997,393 |
-| KATs 50–74 | 43,305,704 | 46,294,257 |
-| KATs 75–99 | 49,222,477 | 52,593,149 |
-| **100 known-answer calls** | **161,370,350** | **172,581,722** |
+| Forge execution gas | Previous Adder | Adder | Fireblocks |
+| --- | ---: | ---: | ---: |
+| Seed including adapter | 1,136,588 | 1,133,555 | 1,217,945 |
+| KATs 0–24 | 31,457,109 | 31,384,446 | 33,696,923 |
+| KATs 25–49 | 37,385,060 | 37,318,085 | 39,997,393 |
+| KATs 50–74 | 43,305,704 | 43,244,657 | 46,294,257 |
+| KATs 75–99 | 49,222,477 | 49,167,538 | 52,593,149 |
+| **100 calls including adapter** | **161,370,350** | **161,114,726** | **172,581,722** |
 
-The raw kernel used 1,130,074 gas on the seed in Forge. The optimizer
-measured 1,247,827 gas on [KAT 11](fixtures/kat11.bin) and 1,558,423 on
-[KAT 43](fixtures/kat43.bin) in revm, also without the adapter.
+The kernel grew from 19,123 bytes by 143 bytes. Without the adapter, the
+Forge seed fell from 1,130,074 to 1,127,041 gas. In revm, [KAT 11](fixtures/kat11.bin)
+fell from 1,247,827 to 1,244,875 gas and [KAT 43](fixtures/kat43.bin)
+from 1,558,423 to 1,555,819.
+
+SHAKE uses `ByteSwap.reverse256` and the packed roots come from `table!`.
+Two specialized operations still pay for themselves. In paired builds on
+KATs 11 and 43, replacing [`reverse5`](src/Decode.lean) with byte swaps
+cost 81,945 and 81,975 extra gas. It reverses four five-byte windows in
+parallel at 51-bit spacing. Removing the six `&&& (N-1)` index masks in
+the [radix-4 butterflies](src/Ntt.lean) cost 112,652 extra gas per call
+with the same byte-swap variant. The masks expose the index bounds.
 
 Verification passed for **39 proof modules**. The audit matched the kernel
 to `Verified.code`, passed both tamper checks and replayed the full proof
@@ -36,7 +45,6 @@ Run from the repository root with Rust, elan and Foundry installed.
 
 ```sh
 export LEAN_NUM_THREADS=2 CHECK_JOBS=2 CARGO_BUILD_JOBS=2 RAYON_NUM_THREADS=2
-(cd formal && lake build Adder)
 cargo build --release --workspace
 export PATH="$PWD/target/release:$PATH"
 cd benchmarks/mldsa

@@ -1,7 +1,8 @@
 import Adder.Swar
-open Adder.Surface Adder.Surface.WordOps Adder.Swar
+open Adder.Surface Adder.Surface.View Adder.Swar
 
-def compute (cd : Call) : May (List Nat) := do
+def compute : View (List Nat) := do
+  let cd ← context
   let s := cd 0
   let mut buf := Array.replicate 64 (0 : Nat)
   for i in [0:64] do

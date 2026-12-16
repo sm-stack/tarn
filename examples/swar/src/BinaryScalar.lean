@@ -1,5 +1,5 @@
 import Adder.Swar
-open Adder.Surface Adder.Surface.WordOps
+open Adder.Surface Adder.Surface.View
 
 def bitAt (x i : Nat) := (x >>> i) &&& 1
 

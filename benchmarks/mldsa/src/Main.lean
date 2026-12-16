@@ -4,7 +4,7 @@ open Adder.Surface Adder.Surface.View
 
 -- Convert four little-endian SHAKE lanes back to a calldata word.
 def commitment (a b c d : Nat) : Nat :=
-  reverse4 (Adder.Swar.join4 (d &&& laneMask, c &&& laneMask, b &&& laneMask, a &&& laneMask))
+  ByteSwap.reverse256 (Adder.Swar.join4 (a &&& laneMask, b &&& laneMask, c &&& laneMask, d &&& laneMask))
 
 /-- Pure ML-DSA-44 with empty context, FIPS 204 Algorithms 3 and 8.
     Calldata is the authenticated Fireblocks payload (tr, t1Hat, AHat),

@@ -1,7 +1,6 @@
 name = "baby"
-entry = "babyScalar"
+entry = "computeScalar"
 adder_path = "../../.."
-max_heartbeats = 12000000
 kernel_seconds = 120
 
 [build]
