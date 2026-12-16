@@ -434,7 +434,7 @@ pub struct Lowered {
     pub word: Vec<bool>,
     pub loops: Vec<LoopLow>,
     /// Live body effects, shared by all projections in the caller.
-    effects: (MemDomain, MemDomain),
+    effects: Option<(MemDomain, MemDomain)>,
     /// The operations whose exact word must be nonzero, each with the data the
     /// kernel reverts with if it is the first that is not.
     pub requires: Vec<Requirement>,
@@ -1176,7 +1176,7 @@ fn lower_graph(
         origin,
         word: dense_word,
         loops,
-        effects: (MemDomain::NONE, MemDomain::NONE),
+        effects: None,
         requires,
         ran: Vec::new(),
         tables: g.tables.clone(),
@@ -1440,14 +1440,14 @@ impl Lowered {
             reads = reads | t.reads;
             writes = writes | t.writes;
         }
-        self.effects = (reads, writes);
+        self.effects = Some((reads, writes));
     }
 
     pub(crate) fn op_traits(&self, id: usize) -> OpTraits {
         let op = self.ops[id];
         let mut t = op.traits();
         if let LOp::LoopOut(l, _) = op {
-            let (reads, writes) = self.loops[l as usize].body.effects;
+            let Some((reads, writes)) = self.loops[l as usize].body.effects else { return t };
             // Split stubs stage requests and results in reusable scratch.
             // An array transform writes its result back to the same array.
             t.reads = reads | MemDomain::PRECOMPILE_SCRATCH;
@@ -1604,6 +1604,28 @@ impl Lowered {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn loop_out_keeps_conservative_traits_until_effects_are_refreshed() {
+        let mut graph = FGraph::over(U256::from(17));
+        let word = graph.node(FNode::Word(4));
+        let mut low = lower_with(&graph, &[word], &HashSet::new(), false);
+        let body = low.clone();
+        low.loops.push(LoopLow {
+            body, number: 0, count: Some(0), init: vec![0], words: vec![true],
+            head: vec![U256::MAX], omitted: vec![], exact: vec![],
+        });
+        let projection = LOp::LoopOut(0, 0);
+        low.ops.push(projection);
+        assert_eq!(low.op_traits(1), projection.traits());
+
+        low.refresh_effects();
+        assert_eq!(low.op_traits(1), OpTraits {
+            reads: MemDomain::CALLDATA | MemDomain::PRECOMPILE_SCRATCH,
+            writes: MemDomain::PRECOMPILE_SCRATCH,
+            ..projection.traits()
+        });
+    }
 
     #[test]
     fn min_and_max_reuse_the_compared_words() {
