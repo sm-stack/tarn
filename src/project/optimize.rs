@@ -5,6 +5,7 @@ use std::sync::{Arc, Condvar, Mutex};
 #[derive(Debug, Eq, PartialEq)]
 enum TrialFailure {
     Expected,
+    KernelTimeout,
     Internal,
 }
 
@@ -12,7 +13,7 @@ enum TrialFailure {
 // hide a type error or a checker rejection elsewhere in the log.
 fn classify_trial(message: &str) -> TrialFailure {
     let message = message.to_ascii_lowercase();
-    let mut expected = false;
+    let mut failure = TrialFailure::Internal;
     for line in message.lines() {
         let has = |patterns: &[&str]| patterns.iter().any(|p| line.contains(p));
         if has(&[
@@ -23,13 +24,19 @@ fn classify_trial(message: &str) -> TrialFailure {
             return TrialFailure::Internal;
         }
         if has(&[
+            "lean's kernel did not finish an equation in ",
+            "(kernel) time budget exceeded", "(kernel) time limit exceeded",
+            "(kernel) timeout", "(kernel) timed out",
+        ]) {
+            failure = TrialFailure::KernelTimeout;
+            continue;
+        }
+        if line.contains("(kernel)") {
+            return TrialFailure::Internal;
+        }
+        if has(&[
             "timeout", "timed out", "time budget", "maximum number of heartbeats",
             "kernel did not finish", "time limit exceeded",
-        ]) {
-            expected = true;
-        } else if line.contains("(kernel)") {
-            return TrialFailure::Internal;
-        } else if has(&[
             "layout budget", "size budget", "module budget", "proof budget", "size limit",
             "layout limit", "layout refused", "layout refusal", "runtime too large",
             "exceeds the size", "exceeds stack", "no valid layout", "no linked runtime",
@@ -39,12 +46,16 @@ fn classify_trial(message: &str) -> TrialFailure {
             "stack too deep", "stack depth", "precondition", "not applicable",
             "partition has no remote frames", "requires a local frame",
         ]) {
-            expected = true;
+            if failure != TrialFailure::KernelTimeout {
+                failure = TrialFailure::Expected;
+            }
+        } else if line.contains("error:") && !line.ends_with("build failed") {
+            return TrialFailure::Internal;
         }
     }
     // A new compiler diagnostic needs explicit classification before it
     // can silently pass a strict build.
-    if expected { TrialFailure::Expected } else { TrialFailure::Internal }
+    failure
 }
 
 #[derive(Default)]
@@ -66,15 +77,16 @@ impl Trials {
         Ok(())
     }
 
-    fn skip(&mut self, stage: &str, err: impl std::fmt::Display) -> Result<()> {
-        match classify_trial(&err.to_string()) {
-            TrialFailure::Expected => {
+    fn skip(&mut self, stage: &str, err: impl std::fmt::Display) -> Result<TrialFailure> {
+        let failure = classify_trial(&err.to_string());
+        match failure {
+            TrialFailure::Expected | TrialFailure::KernelTimeout => {
                 self.expected += 1;
                 eprintln!("Skipping {stage} (expected) · {err}");
-                Ok(())
             }
-            TrialFailure::Internal => self.internal_error(stage, err),
+            TrialFailure::Internal => self.internal_error(stage, err)?,
         }
+        Ok(failure)
     }
 
     // Acceptance means this stage produced a usable result. Price ranking
@@ -581,6 +593,75 @@ impl Rollback {
     }
 }
 
+// An equation timeout can point at the shared export command. Keep each
+// caller intact so rollback can still measure its exclusive gas. Restore
+// the planner's site order for deduplication and the export cache.
+fn split_inline_plan(plan: &str) -> Option<[String; 2]> {
+    let groups = Rollback::groups(plan);
+    if groups.len() < 2 {
+        return None;
+    }
+    let mut halves = [Vec::new(), Vec::new()];
+    let mid = groups.len() / 2;
+    for (i, sites) in groups.into_values().enumerate() {
+        halves[usize::from(i >= mid)].extend(sites);
+    }
+    Some(halves.map(|mut sites| {
+        sites.sort_unstable();
+        sites.join(",")
+    }))
+}
+
+#[derive(Default)]
+struct InlineTrials {
+    tried: BTreeSet<String>,
+    splits: usize,
+}
+
+impl InlineTrials {
+    // Share the cap across initial plans, rollback and cold placement.
+    // Process parallel results in submission order before scheduling retries.
+    fn run<T: Send>(
+        &mut self,
+        stats: &mut Trials,
+        jobs: usize,
+        mut pending: Vec<String>,
+        label: &str,
+        inline: impl Fn(&str) -> Result<T> + Sync,
+    ) -> Result<Vec<T>> {
+        const MAX_SPLITS: usize = 3;
+        let mut accepted = vec![];
+        while !pending.is_empty() {
+            pending.retain(|p| !p.is_empty() && self.tried.insert(p.clone()));
+            let results = parallel(jobs, std::mem::take(&mut pending), |plan| {
+                let result = inline(&plan).map_err(|e| e.to_string());
+                (plan, result)
+            });
+            for (plan, result) in results {
+                println!("  {label} · {plan}");
+                match result {
+                    Ok(candidate) => {
+                        stats.accepted += 1;
+                        accepted.push(candidate);
+                    }
+                    Err(err) => {
+                        if stats.skip(label, err)? != TrialFailure::KernelTimeout
+                            || self.splits == MAX_SPLITS
+                        {
+                            continue;
+                        }
+                        if let Some(halves) = split_inline_plan(&plan) {
+                            self.splits += 1;
+                            pending.extend(halves);
+                        }
+                    }
+                }
+            }
+        }
+        Ok(accepted)
+    }
+}
+
 // Partition trials interleave Rust work with Lean exports and checks.
 // Limit only the Lean sections, even if many Rust workers are active.
 struct LeanSlots(Mutex<usize>, Condvar);
@@ -818,35 +899,22 @@ import Adder.Gen.GenBundle
             placement: String::new(),
             module: "Export".into(),
         }];
-        let mut tried = BTreeSet::new();
+        let mut search = InlineTrials::default();
         let mut accepted = String::new();
         // Probe each multi-leaf caller and recombine the measured subsets.
         for stage in 0..3 {
-            if stage == 1 {
-                plans = vec![rollback.probe(&accepted)];
-            }
-            if stage == 2 {
-                plans = vec![rollback.plan()];
-            }
-            let pending = plans
-                .iter()
-                .filter(|plan| !plan.is_empty() && tried.insert((*plan).clone()))
-                .collect();
-            let results = parallel(self.opt_jobs, pending, |plan| {
-                (plan, inline(plan).map_err(|e| e.to_string()))
-            });
-            for (plan, result) in results {
-                if stage > 0 {
-                    println!("  Per-caller rollback · {plan}");
+            let (label, pending) = match stage {
+                0 => ("Inline trial", std::mem::take(&mut plans)),
+                1 => ("Per-caller rollback", vec![rollback.probe(&accepted)]),
+                _ => ("Per-caller rollback", vec![rollback.plan()]),
+            };
+            for candidate in search.run(stats, self.opt_jobs, pending, label, &inline)? {
+                let plan = &candidate.placement;
+                if plan.split(',').count() > accepted.split_terminator(',').count() {
+                    accepted = plan.clone();
                 }
-                println!("  Inline trial · {plan}");
-                if let Some(candidate) = stats.record("inline trial", result)? {
-                    if plan.split(',').count() > accepted.split_terminator(',').count() {
-                        accepted = plan.clone();
-                    }
-                    rollback.record(plan, &candidate.partition.exclusive);
-                    trials.push(candidate);
-                }
+                rollback.record(plan, &candidate.partition.exclusive);
+                trials.push(candidate);
             }
         }
         // Always compete the original export too. A frame which wins
@@ -857,9 +925,14 @@ import Adder.Gen.GenBundle
         if winner != 0 {
             finalists.push(winner);
         }
-        if let Some(plan) = joint.filter(|p| !tried.contains(p)) {
-            println!("  Cold split inline trial · {plan}");
-            if let Some(candidate) = stats.record("cold split", inline(&plan))? {
+        if let Some(plan) = joint {
+            for candidate in search.run(
+                stats,
+                self.opt_jobs,
+                vec![plan],
+                "Cold split inline trial",
+                &inline,
+            )? {
                 finalists.push(trials.len());
                 trials.push(candidate);
             }
@@ -1799,11 +1872,114 @@ import Adder.Gen.GenBundle
 mod tests {
     use super::*;
 
+    const KERNEL_LIMIT: &str =
+        "Planned.lean:311:0: error: Lean's kernel did not finish an equation in 3 s (`set_option adder.kernelSeconds`)";
+
+    #[test]
+    fn inline_timeout_preserves_callers_and_recovers_successful_subsets() {
+        let mut stats = Trials {
+            strict: true,
+            ..Default::default()
+        };
+        let mut search = InlineTrials::default();
+        let plans = vec!["a@x,b@z,c@y,d@x,e@y".into(), "a@x,d@x".into()];
+        let accepted = search
+            .run(&mut stats, 2, plans, "inline trial", |plan| {
+                if plan.contains("@z") {
+                    Err(KERNEL_LIMIT.into())
+                } else {
+                    Ok(plan.to_owned())
+                }
+            })
+            .unwrap();
+        assert_eq!(accepted, ["a@x,d@x", "c@y,e@y"]);
+        assert_eq!((stats.accepted, stats.expected, stats.internal), (2, 3, 0));
+        assert_eq!(search.tried.len(), 5);
+        assert_eq!(split_inline_plan("a@x,b@x"), None);
+        assert_eq!(split_inline_plan("a@x"), None);
+    }
+
+    #[test]
+    fn inline_timeout_splits_are_bounded_across_rounds() {
+        let mut stats = Trials::default();
+        let mut search = InlineTrials::default();
+        for plan in ["a@a,b@b,c@c,d@d,e@e,f@f,g@g,h@h", "x@x,y@y"] {
+            search
+                .run(&mut stats, 2, vec![plan.into()], "inline trial", |_| {
+                    Err::<(), _>(KERNEL_LIMIT.into())
+                })
+                .unwrap();
+        }
+        assert_eq!(stats.expected, 2 + 2 * 3);
+        assert_eq!(stats.internal, 0);
+    }
+
+    #[test]
+    fn strict_inline_retry_propagates_kernel_errors() {
+        let mut stats = Trials {
+            strict: true,
+            ..Default::default()
+        };
+        let mut search = InlineTrials::default();
+        let plans = vec!["a@w,b@x,c@y,d@z".into()];
+        let error = search
+            .run(&mut stats, 1, plans, "inline trial", |plan| match plan {
+                "a@w,b@x,c@y,d@z" => Err(KERNEL_LIMIT.into()),
+                "a@w,b@x" => Ok(()),
+                "c@y,d@z" => Err("(kernel) type mismatch".into()),
+                _ => panic!("unexpected retry: {plan}"),
+            })
+            .unwrap_err();
+        assert!(error.to_string().contains("(kernel) type mismatch"));
+        assert_eq!((stats.accepted, stats.expected, stats.internal), (1, 1, 1));
+    }
+
+    #[test]
+    fn inline_trials_never_retry_other_failures() {
+        for (diagnostic, internal) in [
+            ("timeout at safe.whnf", false),
+            ("maximum number of heartbeats", false),
+            ("layout budget exceeded", false),
+            ("error: (kernel) declaration type mismatch", true),
+            (&format!("{KERNEL_LIMIT}\nerror: (kernel) bad proof"), true),
+            (&format!("type mismatch\n{KERNEL_LIMIT}"), true),
+            (
+                &format!("{KERNEL_LIMIT}\nerror: checker rejected proof"),
+                true,
+            ),
+        ] {
+            for strict in [false, true] {
+                let mut stats = Trials {
+                    strict,
+                    ..Default::default()
+                };
+                let mut search = InlineTrials::default();
+                let result = search.run(
+                    &mut stats,
+                    1,
+                    vec!["a@x,b@y".into()],
+                    "inline trial",
+                    |_| Err::<(), _>(diagnostic.into()),
+                );
+                assert_eq!(result.is_err(), strict && internal, "{diagnostic}");
+                assert_eq!(stats.internal, usize::from(internal));
+                assert_eq!(stats.expected, usize::from(!internal));
+                assert_eq!(search.tried.len(), 1);
+            }
+        }
+    }
+
     #[test]
     fn trial_failures_separate_refusals_from_compiler_errors() {
         for diagnostic in [
-            "timeout at safe.whnf", "(kernel) time budget exceeded",
-            "Lean's kernel did not finish an equation in 3 s (`set_option adder.kernelSeconds`)",
+            KERNEL_LIMIT, "(kernel) time budget exceeded", "(kernel) time limit exceeded",
+            "(kernel) timeout", "(kernel) timed out",
+            &format!("{KERNEL_LIMIT}\nerror: build failed"),
+        ] {
+            assert_eq!(classify_trial(diagnostic), TrialFailure::KernelTimeout, "{diagnostic}");
+        }
+        for diagnostic in [
+            "timeout at safe.whnf",
             "maximum number of heartbeats (400000) has been reached",
             "atomic frame x exceeds module budget", "size budget exceeded",
             "no feasible stateless FN cut", "layout budget exhausted",
