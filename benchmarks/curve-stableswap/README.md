@@ -49,19 +49,19 @@ not establish equivalence to an upstream deployment, convergence of the
 real-valued equations, approximation error or sufficient gas.
 
 Runtime SHA-256 is
-`c57d4585c953fcfbd07281dc1a719dba6b1dd0f8171060aca63da2c206800eaa`.
-The audit matched all 3,658 bytes, replayed the import closure with
+`061a8b2af1a26c803d7d4018980fd813c9647040ef7ed0fde210750a7e9f9575`.
+The audit matched all 3,677 bytes, replayed the import closure with
 `leanchecker --fresh AuditReplay` and reported exactly `[propext, Quot.sound]`.
 The checker rejected both an empty runtime and one starting with `INVALID`.
 Forge passed 14 tests, including 512 runs each for five fuzz tests.
 
 ## Osaka gas
 
-The 13 equally weighted fixtures cost **49,283 gas in Adder and 74,150 in
-Solidity** (33.5% less for Adder). The fixtures cover USDC/USDT, 90/5/5
+The 13 equally weighted fixtures cost **48,463 gas in Adder and 74,150 in
+Solidity** (34.6% less for Adder). The fixtures cover USDC/USDT, 90/5/5
 3pool, 4pool and the first four exponential inputs below. The other rows
-are additional Forge measurements. Adder saved 23.5–38.0% on the pool calls
-and cost more on every exponential call.
+are additional Forge measurements. Adder saved 24.7–38.0% on the pool calls
+and 5.6–27.1% on the exponential calls.
 
 Forge measures callee execution with `lastCallGas`, excluding transaction
 and caller overhead. The reference uses solc 0.8.30 via IR with 10,000
@@ -71,8 +71,8 @@ with creation bytes already in memory, including code deposit.
 
 | Metric | Adder | Solidity |
 | --- | ---: | ---: |
-| Runtime bytes | 3,658 | 2,825 |
-| Deployment gas | 764,574 | 597,800 |
+| Runtime bytes | 3,677 | 2,825 |
+| Deployment gas | 768,376 | 597,800 |
 
 Each pool cell shows **Adder / Solidity** gas. These are synthetic pools
 with 18-decimal balances. The swap adds 10,000 units to coin zero and solves
@@ -80,21 +80,21 @@ for the last coin. The withdrawal solves for the last coin at 99% of D.
 
 | Pool | `get_D` | `get_y` | `get_y_D` |
 | --- | ---: | ---: | ---: |
-| USDC/USDT | 2,166 / 2,833 | 4,171 / 6,565 | 4,180 / 6,415 |
-| stETH/ETH | 5,490 / 7,657 | 4,171 / 6,565 | 4,180 / 6,415 |
-| 3pool balanced | 2,435 / 3,410 | 4,799 / 7,634 | 4,805 / 7,481 |
-| 3pool 90/5/5 | 6,275 / 9,149 | 5,421 / 8,748 | 5,753 / 9,152 |
-| 4pool 40/30/20/10 | 7,060 / 10,556 | 5,743 / 9,260 | 5,746 / 9,104 |
-| 8 coins | 10,200 / 16,184 | 6,675 / 10,751 | 6,656 / 10,583 |
+| USDC/USDT | 2,134 / 2,833 | 4,176 / 6,565 | 4,111 / 6,415 |
+| stETH/ETH | 5,458 / 7,657 | 4,176 / 6,565 | 4,111 / 6,415 |
+| 3pool balanced | 2,403 / 3,410 | 4,804 / 7,634 | 4,736 / 7,481 |
+| 3pool 90/5/5 | 6,243 / 9,149 | 5,426 / 8,748 | 5,684 / 9,152 |
+| 4pool 40/30/20/10 | 7,028 / 10,556 | 5,748 / 9,260 | 5,677 / 9,104 |
+| 8 coins | 10,168 / 16,184 | 6,680 / 10,751 | 6,587 / 10,583 |
 
 | `exp` input (raw signed integer) | Adder | Solidity |
 | --- | ---: | ---: |
-| −1000000000000000000 | 692 | 592 |
-| 0 | 692 | 592 |
-| 1000000000000000000 | 692 | 592 |
-| 100000000000000000000 | 692 | 592 |
-| −41446531673892822313 | 329 | 269 |
-| 135305999368893231588 | 692 | 592 |
+| −1000000000000000000 | 559 | 592 |
+| 0 | 559 | 592 |
+| 1000000000000000000 | 559 | 592 |
+| 100000000000000000000 | 559 | 592 |
+| −41446531673892822313 | 196 | 269 |
+| 135305999368893231588 | 559 | 592 |
 
 ## Reproduce
 

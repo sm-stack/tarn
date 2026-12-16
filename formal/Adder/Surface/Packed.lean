@@ -1,0 +1,144 @@
+/- Packed big-endian calldata. Only the generated structure and ordinary
+   View operations appear in a contract. -/
+import Adder.Surface.SurfaceAbi
+
+namespace Adder.Surface
+open Lean
+
+declare_syntax_cat packedBound
+syntax num : packedBound
+syntax "<" num : packedBound
+syntax "<=" num : packedBound
+
+declare_syntax_cat packedField (behavior := both)
+syntax group(ident ":") ident ("==" term)? : packedField
+syntax group(ident ":" &"bytes") num : packedField
+syntax &"slice" ident ":" ident &"max" packedBound : packedField
+syntax &"rest" ident : packedField
+syntax &"nonpayable" : packedField
+
+declare_syntax_cat packedEnd (behavior := both)
+syntax &"exact" : packedEnd
+syntax "<" : packedEnd
+syntax "<=" : packedEnd
+
+declare_syntax_cat packedStart
+syntax "from" num ("+" ident &"max" packedBound)? : packedStart
+
+-- Bounds are literals. Compute the greatest possible *sum* in Nat, before
+-- emitting any word additions, including the base of a relative layout.
+private def packedLimit (x : Ident) (bound : TSyntax `packedBound) :
+    MacroM (Nat × Term) := do
+  match bound with
+  | `(packedBound| < $n:num) => return (n.getNat - 1, ← `($x < $n))
+  | `(packedBound| <= $n:num) | `(packedBound| $n:num) =>
+    return (n.getNat, ← `($x <= $n))
+  | _ => Macro.throwUnsupported
+
+private def packedWidth (ty : Ident) : MacroM Nat := do
+  match ty.getId with
+  | `u8 => return 1
+  | `u16 => return 2
+  | `u32 => return 4
+  | `u64 => return 8
+  | `u128 => return 16
+  | `u256 => return 32
+  | _ => Macro.throwErrorAt ty "expected u8, u16, u32, u64, u128, u256 or bytes N"
+
+namespace View
+
+/-- Declare a structure of Nat values and byte offsets. `Header.read` is a
+    View. `Header.parse k` places the continuation directly after the guards.
+
+    packedLayout! Header [len : u16, nonpayable, key : bytes 20,
+      slice body : len max 1024, rest trailer] <
+
+    Scalars are big-endian. Bytes, slices and rest store their starting
+    offsets. Only earlier scalars can size slices. The final mode compares
+    the consumed prefix with calldata length (exact, < or <=). A relative
+    layout may start `from 4 + offset max < 65536`. -/
+scoped macro "packedLayout! " layout:ident start:(packedStart)?
+    "[" fields:packedField,+ "]" mode:packedEnd : command => do
+  let mut names : Array Ident := #[]
+  let mut values : Array Term := #[]
+  let mut scalars : Array Name := #[]
+  let mut steps : Array (TSyntax `doElem) := #[]
+  let (initial, base, limit) ← if let some s := start then do
+    let `(packedStart| from $n:num $[+ $x:ident max $b:packedBound]?) := s | Macro.throwUnsupported
+    pure (n.getNat, x, b)
+  else pure (0, none, none)
+  let mut fixed := initial
+  let mut largest := fixed
+  let mut dynamic : Option Term := none
+  if let some x := base then
+    let (upper, guard) ← packedLimit x limit.get!
+    largest := Nat.add largest upper
+    dynamic := some x
+    steps := steps.push (← `(doElem| require! $guard))
+  let position (d : Option Term) (n : Nat) : MacroM Term := do
+    match d with
+    | none => return quote n
+    | some x =>
+      if n == 0 then return x
+      if base.isNone then `(Adder.wadd $(quote n) $x) else `(Adder.wadd $x $(quote n))
+  let mut ended := false
+  for field in fields.getElems do
+    if ended then Macro.throwErrorAt field "rest must be the last field"
+    let pos ← position dynamic fixed
+    match field with
+    | `(packedField| nonpayable) =>
+      steps := steps.push (← `(doElem| require! (← View.callValue) == 0))
+    | `(packedField| rest $id:ident) =>
+      names := names.push id
+      values := values.push pos
+      ended := true
+    | `(packedField| slice $id:ident : $len:ident max $bound:packedBound) =>
+      unless scalars.contains len.getId do
+        Macro.throwErrorAt len "slice length must name an earlier scalar"
+      let (upper, guard) ← packedLimit len bound
+      largest := Nat.add largest upper
+      steps := steps.push (← `(doElem| require! $guard))
+      names := names.push id
+      values := values.push pos
+      dynamic ← match dynamic with
+        | none => pure (some len)
+        | some d => pure (some (← `(Adder.wadd $d $len)))
+    | `(packedField| $id:ident : bytes $n:num) =>
+      names := names.push id
+      values := values.push pos
+      fixed := Nat.add fixed n.getNat
+      largest := Nat.add largest n.getNat
+    | `(packedField| $id:ident : $ty:ident $[== $expected]?) =>
+      let width ← packedWidth ty
+      let read ← if width == 32 then `(View.loadWord $pos)
+        else `(do return Adder.wshr $(quote (Nat.sub 256 (Nat.mul 8 width))) (← View.loadWord $pos))
+      steps := steps.push (← `(doElem| let $id ← ($read:term)))
+      if let some x := expected then
+        steps := steps.push (← `(doElem| require! $id == $x))
+      names := names.push id
+      values := values.push id
+      scalars := scalars.push id.getId
+      fixed := Nat.add fixed width
+      largest := Nat.add largest width
+    | _ => Macro.throwUnsupported
+  if names.isEmpty then Macro.throwErrorAt layout "expected at least one packed field"
+  if let some x := base then
+    if names.any (·.getId == x.getId) then Macro.throwErrorAt x "base offset shadows a field"
+  if largest >= 2^256 then Macro.throwErrorAt layout "packed layout exceeds the word address space"
+  let pos ← position dynamic fixed
+  let check ← match mode with
+    | `(packedEnd| exact) => `(doElem| require! $pos == (← View.calldataLength))
+    | `(packedEnd| <) => `(doElem| require! $pos < (← View.calldataLength))
+    | _ => `(doElem| require! $pos <= (← View.calldataLength))
+  let parse := mkIdentFrom layout (layout.getId ++ `parse)
+  let read := mkIdentFrom layout (layout.getId ++ `read)
+  let mut body ← `(do $check:doElem; k ⟨$values,*⟩)
+  for step in steps.reverse do body ← `(do $step:doElem; ($body:term))
+  let bases := base.toArray
+  `(structure $layout where
+      ($names* : Nat)
+    def $parse {α : Type} $[($bases : Nat)]* (k : $layout → View α) : View α := $body
+    def $read $[($bases : Nat)]* : View $layout := $parse $bases* pure)
+
+end View
+end Adder.Surface

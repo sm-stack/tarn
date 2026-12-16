@@ -1,6 +1,6 @@
 /- Packed big-endian calldata. Positions and lengths are byte counts unless
    explicitly described as word counts. No parser state survives expansion. -/
-import Adder.Plain
+import Adder.Surface.PreludeSpec
 import Lean
 
 namespace Adder.Cursor
@@ -102,3 +102,50 @@ theorem requireEnd_revert (cd : Call) (pos : Nat) (h : dataSize cd ≠ pos) :
   rfl
 
 end Adder.Cursor
+
+namespace Adder.Surface.View
+
+scoped notation "Cursor.afterSelector" => Adder.Cursor.afterSelector
+
+scoped macro "Cursor.remaining" : term => `(fun (pos : Nat) => (do
+  let size ← View.calldataLength
+  if size < pos then throw []
+  return wsub size pos : View Nat))
+
+scoped macro "Cursor.skip" : term => `(fun (pos len : Nat) => (do
+  let room ← Cursor.remaining pos
+  if room < len then throw []
+  return wadd pos len : View Nat))
+
+-- Reuse the count-before-scaling checks and zero-length failure mask.
+open Lean in
+private def take (width : Nat) : MacroM Term := do
+  let read ← Adder.Prelude.view width
+  `(fun (pos count limit : Nat) =>
+    (fun cd => $read cd pos count limit : View ((Nat × Nat) × Nat)))
+
+scoped macro "Cursor.takeBytes" : term => take 1
+scoped macro "Cursor.takeWords" : term => take 32
+
+open Lean in
+private def scalar (width : Nat) : MacroM Term := do
+  let shift := Nat.sub 256 (Nat.mul 8 width)
+  let value ← if shift == 0 then `(word) else `(wshr $(quote shift) word)
+  `(fun (pos : Nat) => (do
+    let next ← Cursor.skip pos $(quote width)
+    let word ← View.loadWord pos
+    return ($value, next) : View (Nat × Nat)))
+
+scoped macro "Cursor.u8" : term => scalar 1
+scoped macro "Cursor.u16" : term => scalar 2
+scoped macro "Cursor.u32" : term => scalar 4
+scoped macro "Cursor.u64" : term => scalar 8
+scoped macro "Cursor.u128" : term => scalar 16
+scoped macro "Cursor.u256" : term => scalar 32
+scoped notation "Cursor.readWord" => Cursor.u256
+scoped notation "Cursor.bytes32" => Cursor.u256
+
+scoped macro "Cursor.requireEnd" : term => `(fun (pos : Nat) => (do
+  if (← View.calldataLength) ≠ pos then throw [] : View Unit))
+
+end Adder.Surface.View

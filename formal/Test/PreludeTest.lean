@@ -136,6 +136,33 @@ def router (cd : Call) : Outcome :=
 
 plain_kernel router
 
+-- Single routes retain the original matchSelector term, including its
+-- head check. The zero-arity first arm still needs four selector bytes.
+example (cd : Call) : dispatch! cd [(1, 0, [7])] =
+    ensure (matchSelector cd 1 0) (.returns [7]) := rfl
+example (cd : Call) : (dispatchMay! cd [(1, 0, pure [7])] : May (List Nat)) =
+    (if matchSelector cd 1 0 ≠ 0 then pure [7] else throw []) := rfl
+
+private def twoRoutes (cd : Call) : May (List Nat) :=
+  dispatchMay! cd [(1, 0, pure [7]), (2, 1, throw [8])]
+
+example (cd : Call) : twoRoutes cd =
+    (if matchSelector cd 1 0 ≠ 0 then pure [7]
+     else if matchSelector cd 2 1 ≠ 0 then throw [8] else throw []) := by
+  by_cases a : cd 0 >>> 224 = 1 <;> by_cases b : cd 0 >>> 224 = 2 <;>
+    by_cases v : callValue cd = 0 <;> by_cases s : LT.lt (dataSize cd) 4 <;>
+    by_cases t : LT.lt (dataSize cd) 36 <;>
+    first | omega | simp [twoRoutes, matchSelector, Prelude.selector, weq, wiszero, wlt, wand, a, b, v, s, t]
+
+example (cd : Call) (h : callValue cd ≠ 0 ∨ LT.lt (dataSize cd) 4) :
+    twoRoutes cd = .error [] := by
+  rcases h with v | s
+  · simp [twoRoutes, wiszero, v, wand]
+    rfl
+  · have t : LT.lt (dataSize cd) 36 := by omega
+    simp [twoRoutes, wiszero, wlt, wand, s, t]
+    rfl
+
 def testEarly (cd : Call) : May (List Word) := do
   let n := arg0 cd
   if n == 0 then return [7]
