@@ -9,17 +9,20 @@ exact runtime bytes implement your function for every modeled call.
 [Documentation](docs/README.md)
 
 ```lean
-import Adder.Prelude
-open Adder.Prelude
+import Adder.Surface.SurfaceAbi
+open Adder.Surface
 
-@[abi "add(uint256 a, uint256 b)(uint256 result)"]
-def add (a b : Word) : Word := a + b
+@[external]
+def add (a b : U256) : View U256 := do
+  require! b != 0, stringPayload "zero increment"
+  checked! a + b
 ```
 
-The annotation supplies the Solidity signature. Adder generates a selector
-check, decodes the two arguments and encodes the result. A short call,
-unknown selector or nonzero call value reverts. The proof covers those
-paths too.
+Adder infers `add(uint256,uint256)` from the declaration. It checks the
+selector and call value, decodes the arguments and encodes the result.
+Short calls, unknown selectors and nonzero call values revert. The starter
+also rejects a zero increment and checks for overflow. The proof covers
+each of these paths.
 
 ## Where it fits
 
@@ -36,11 +39,12 @@ fixed-point arithmetic. A project can expose several entry points.
 Adder targets stateless computation. Keep state transitions, access control
 and protocol integration in the calling application.
 
-Signed arithmetic on `IntN n` wraps at the lane width and sign-extends
-the result. For example, `127 + 1` gives `-128` on `IntN 8`. Checked
-arithmetic in Solidity and Vyper reverts on that overflow. Use an explicit
-guard and `evmPanic! 0x11` to return Solidity’s arithmetic panic data.
-See the [user guide](docs/user-guide.md) for checked operations.
+In `Adder.Surface`, binary arithmetic on `U256`, `I128` and `I256` checks
+for overflow and division by zero. For example, adding one to 127 on
+`IntN 8` reverts with `Panic(0x11)`. Use `unchecked do` for intentional
+wrapping, or `Word` for modular kernels. `Nat` retains Lean’s mathematical
+semantics. See the [user guide](docs/user-guide.md#choose-a-numeric-type)
+for checked expressions and array access.
 
 ## Nine verified Osaka benchmarks
 
@@ -117,7 +121,7 @@ The first build downloads the toolchain if needed and compiles the library.
 From the repository root, build the CLI and create a project named `sum`.
 
 ```sh
-export LEAN_NUM_THREADS=2 CHECK_JOBS=1 CARGO_BUILD_JOBS=2
+export LEAN_NUM_THREADS=2 CHECK_JOBS=2 CARGO_BUILD_JOBS=2 RAYON_NUM_THREADS=2
 cargo build --release -p adder
 export PATH="$PWD/target/release:$PATH"
 adder doctor
@@ -130,20 +134,20 @@ The starter contains the `add` function above in `src/Main.lean`.
 Its `Adder.toml` defines a successful call and a short call that must revert.
 
 ```sh
-adder test
-adder build
+adder ship
 adder profile
-adder inspect
-adder verify
-adder audit
 ```
+
+`adder ship` runs check, test, build, inspect, verify and audit in order.
+List [user theorems](docs/user-guide.md#include-application-proofs-in-ship-and-audit)
+in `Adder.toml` to see their axioms after replay.
 
 | Command | What to look for |
 | --- | --- |
 | `adder test` | Two passing calls in revm using a fast build. |
 | `adder build` | The selected release runtime and its deployed size. |
 | `adder profile` | Execution gas per input for the selected runtime. |
-| `adder inspect` | The expanded `contract.entry` and its axioms. |
+| `adder inspect` | The expanded entry, safety notes and axioms. |
 | `adder verify` | The theorem, runtime digest and rejection of two altered runtimes. |
 | `adder audit` | A byte comparison, compiled theorem type check and fresh kernel replay. |
 
@@ -179,12 +183,12 @@ A compiler bug can prevent a proof from succeeding. The optimizer has no
 authority to certify its own output.
 
 For an `@[external]` contract, the theorem compares the runtime with the
-generated `contract.entry`. Review two layers to understand what it proves.
+generated dispatcher (`add.entry` in the starter, `contract.entry` by default). Review two layers to understand what it proves.
 
 | Layer | Files and physical line counts | What to review |
 | --- | --- | --- |
 | **Core Semantic TCB** (1,416 lines) | [Lang.lean](formal/Adder/Lang.lean) 714, [Plain.lean](formal/Adder/Plain.lean) 245, [Evm.lean](formal/Adder/Evm.lean) 457 | Calls, outcomes, source operations and EVM execution |
-| **Surface / ABI Specification Layer** (1,527 lines) | [PreludeSpec.lean](formal/Adder/Surface/PreludeSpec.lean) 432, [Types.lean](formal/Adder/Surface/Types.lean) 192, [Cursor.lean](formal/Adder/Surface/Cursor.lean) 104, [PreludeABI.lean](formal/Adder/Surface/PreludeABI.lean) 148, [DynamicReturn.lean](formal/Adder/Surface/DynamicReturn.lean) 400, [Precompiles.lean](formal/Adder/Precompiles.lean) 251 | Selector dispatch, input checks, typed values, return encoding and precompile behavior |
+| **Surface / ABI Specification Layer** (1,675 lines) | [PreludeSpec.lean](formal/Adder/Surface/PreludeSpec.lean) 454, [Types.lean](formal/Adder/Surface/Types.lean) 271, [Cursor.lean](formal/Adder/Surface/Cursor.lean) 151, [PreludeABI.lean](formal/Adder/Surface/PreludeABI.lean) 148, [DynamicReturn.lean](formal/Adder/Surface/DynamicReturn.lean) 400, [Precompiles.lean](formal/Adder/Precompiles.lean) 251 | Selector dispatch, input checks, typed values, return encoding and precompile behavior |
 
 These are whole-file counts (`wc -l`), including comments, proofs and syntax.
 Adder rejects `STATICCALL` when `addr ≥ 2^160` and requires each `PUSH`
@@ -192,7 +196,9 @@ immediate byte to be `< 256`. `Precompiles.lean` has no direct or
 transitive dependency on `Kernel.lean`.
 
 Review the definitions your entry uses, including [View.lean](formal/Adder/Surface/View.lean)
-(45 additional lines) for `View` handlers. The macros and elaborators in
+(45 additional lines) for `View` handlers and
+[Checked.lean](formal/Adder/Surface/Checked.lean) (152 additional lines)
+for arithmetic and bounds checks. The macros and elaborators in
 [Prelude.lean](formal/Adder/Prelude.lean) sit outside the specification TCB.
 Inspect the expanded entry and its handlers to check that the generated
 selectors, argument order and results match the intended ABI.

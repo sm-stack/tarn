@@ -1,4 +1,5 @@
 import Adder.Prelude
+open scoped Adder.Surface.Unchecked
 
 namespace Adder.SignedTest
 open Adder.Surface

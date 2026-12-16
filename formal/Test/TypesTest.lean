@@ -1,4 +1,5 @@
 import Adder.Prelude
+open scoped Adder.Surface.Unchecked
 namespace Adder.TypesTest
 
 def pairSingle (x y : U256) : May (U256 × U256) := do return (x + y, y - x)

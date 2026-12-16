@@ -16,7 +16,8 @@ open Adder.Surface
 
 @[external]
 def add (a b : U256) : View U256 := do
-  return a + b
+  require! b != 0, stringPayload "zero increment"
+  checked! a + b
 ```
 
 With Rust, Cargo and [elan](https://github.com/leanprover/elan) installed,
@@ -58,7 +59,8 @@ Forge is only needed to run Foundry tests.
 Edit `src/Main.lean` and `Adder.toml`. The starter's `add` function takes
 two unsigned 256-bit words. `View U256` means it can read the current call,
 return one unsigned word or revert. All helpers in a `View` computation see
-the same call. Bind a computation with `←` and a pure value with `:=`.
+the same call. This example rejects a zero increment with a custom
+message and reverts on overflow. Bind a computation with `←` and a pure value with `:=`.
 
 Adder derives `add(uint256,uint256)` from the Lean declaration. The wrapper
 checks the selector, zero call value and a complete two-word head. Short
@@ -118,10 +120,10 @@ Append this case to `Adder.toml` and run `adder test` again.
 
 ```toml
 [[test]]
-name = "wraps at 256 bits"
+name = "addition overflow"
 fn = "add"
 args = ["0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff", 1]
-returns = [0]
+revert = "0x4e487b710000000000000000000000000000000000000000000000000000000000000011"
 ```
 
 The `fn` field selects a method by name. Adder prefixes its selector to
@@ -133,6 +135,10 @@ status or payload fails the command.
 `adder test` builds fast code under `.adder/test/` and runs it in revm
 under Osaka rules. Each gas figure excludes intrinsic transaction gas.
 Your selected build in `.adder/out/` stays intact.
+
+The optional case fields `state_before` and `state_after` are reserved for
+stateful execution. Omit them or use `{}` or `[]`. Populated fields fail
+in stateless mode so a test cannot silently skip a state assertion.
 
 ### Load complete calldata
 
@@ -197,7 +203,7 @@ open Adder.Surface
 
 @[external]
 def add (a b : U256) : View U256 := do
-  return a + b
+  checked! a + b
 
 @[external]
 def less (a b : I128) : View Bool := do
@@ -205,8 +211,8 @@ def less (a b : I128) : View Bool := do
 ```
 
 The unqualified Lean names give the Solidity names. Adder dispatches both
-selectors in one runtime. An optional leading `[CallCtx]` supplies context
-to pure calldata helpers and adds no ABI argument. Keep the two `add` tests
+selectors in one runtime. A leading `[ChainCtx]` or legacy `[CallCtx]`
+is supplied by the dispatcher and adds no ABI argument. Keep the two `add` tests
 and append a signed case.
 
 ```toml
@@ -224,14 +230,11 @@ for a Solidity `intN` width from 8 through 256 in multiples of eight. The
 decoder checks sign extension. Minus one occupies 32 bytes of `ff` even
 for `I128`. Setting only the low 128 bits to one would fail decoding.
 Signed comparisons, division, remainder and arithmetic right shifts operate
-on signed values. Arithmetic wraps to the lane width and sign-extends the
-result. The `.val` projection exposes the underlying unsigned word.
-
-For example, `127 + 1` gives `-128` on `IntN 8` and `128` on `I128`.
-On `I128`, adding one to 2¹²⁷ − 1 gives −2¹²⁷. Checked signed addition
-in Solidity and Vyper reverts on overflow. If your protocol requires a
-revert, check the bounds explicitly before adding. Use `evmPanic! 0x11`
-for Solidity-compatible arithmetic panic data.
+on signed values. The `.val` projection exposes the unsigned, sign-extended
+word. Checked arithmetic respects the declared width. For example, adding
+one to 127 succeeds on `I128` and panics on `IntN 8`. Dividing the minimum
+value by −1 also panics. In an `unchecked` block, signed results wrap to
+the lane width and sign-extend back to 256 bits.
 
 The [StableSwap contract](../benchmarks/curve-stableswap/src/Main.lean)
 uses signed indices and a signed exponential argument alongside unsigned
@@ -267,63 +270,110 @@ and [round-trip tests](../tools/bench/src/fixtures.rs) for supported shapes.
 
 ## Write typed contracts
 
-### Sum a bounded array
+### Choose the least context a helper needs
+
+A pure function can work entirely from its arguments. Add `[ChainCtx]`
+when it needs a chain oracle for hashing or a precompile. This class has
+one field, `chain`. It cannot supply the current calldata, size or value.
+A pure calculation that can fail can return `May α`.
 
 ```lean
-import Adder.Surface.SurfaceAbi
-import Adder.Surface.Checked
+import Adder.Prelude
 open Adder.Surface
 
-@[external]
-def total [CallCtx] (xs : CallArray U256) : View U256 := do
-  require! xs.len <= 64
-  let mut acc : Nat := 0
-  for i in [0:xs.len] do
-    acc := Adder.wadd acc (xs.get i).val
-  return Checked.Operand.pack acc
+def combine [ChainCtx] (x : U256) : Bytes32 := hashTwo (keccakWords [x]) 0
+
+def digest : View Bytes32 := do
+  let x ← View.wordAt 4
+  View.withChain (combine x)
 ```
 
-`[0:xs.len]` excludes its upper bound. Keep the loop state in a `Nat` lane.
-`Adder.wadd` wraps at 256 bits and `Checked.Operand.pack` converts the
-result to `U256` without an overflow check. The ABI head for `total([2,3,5])`
-contains an offset of 32. The tail contains the length and three values.
-Test with `fn = "total"`, `args = [32, 3, 2, 3, 5]` and `returns = [10]`.
-The [sum example](../examples/highlevel/src/Main.lean) uses `xs.foldl` for
-the same reduction without a length cap.
+Move reads into `View α`, defined as `Call → May α`. Bind each read with
+`←`. Use `View.calldataLength` for the byte count and `View.callValue` for
+the amount sent. A raw word load pads missing bytes with zeros. The
+dispatcher checks the head of a typed method for you. Diagnostic `E017`
+points to a read or a view result used in the wrong context.
 
-Use `View.foldRange lo hi init step` to pass the index and accumulator to
-a helper that can read calldata or revert. `View.mapRange n f` collects
-the results for indices zero through `n - 1`. For scratch memory use
-`let mut a := Array.replicate n 0` followed by `a := a.set! i x`.
-Keep the updated array and bound the allocation before the loop.
+Existing helpers with `[CallCtx]` also supply `[ChainCtx]` automatically.
+Reserve the full context for compatibility with call-dependent helpers
+such as `CallArray.get`. The intended progression is pure → `View` → `Tx`.
+`Tx` is a future stateful stage. Today contracts are stateless.
+
+### Choose a numeric type
+
+| Type | Meaning |
+| --- | --- |
+| `U256`, `I128`, `I256` | Checked contract arithmetic. Overflow or underflow reverts with Solidity `Panic(0x11)`. Division or remainder by zero reverts with `Panic(0x12)`. |
+| `Adder.Surface.Word` | A wrapping unsigned 256-bit lane. Use it for modular algorithms, shifts and bit masks. Division and remainder by zero give zero. |
+| `Nat` | Lean natural numbers. Subtraction saturates at zero. Runtime arithmetic needs a proof that the EVM operation agrees. |
+
+With `open Adder.Surface`, `Nat` retains its mathematical meaning. The
+older `open Adder.Surface.View` and `open scoped Adder.Surface.View`
+also opt into wrapping `Nat` lane operators. Use qualified names such
+as `View.wordAt` to avoid opting in. The low-level `Adder.Prelude`
+dialect remains available for existing kernels.
 
 ### Checked arithmetic and failures
 
 ```lean
 import Adder.Surface.SurfaceAbi
-import Adder.Surface.Checked
 open Adder.Surface
 
 @[external]
-def splitAmount (amount count : U256) : View U256 := fun _ => do
-  if count == 0 then revertString! "empty group"
-  Checked.div amount count
+def scale (a b c : U256) : View U256 := do
+  require! c != 0, stringPayload "empty group"
+  checked! (a + b) * c
+
+def difference (x y : U256) : May U256 := x - y
+
+def next (x : U256) : View U256 := unchecked do
+  return x + 1
 ```
 
-The `fun _ => do` form runs the checked operations with the call already
-supplied. Here the function ignores that call and uses only its arguments.
-`require! condition` reverts with empty data when the condition is false. `revertString!` encodes a
-literal as Solidity `Error(string)` with the UTF-8 byte length and ABI
-padding. For a helper taking explicit failure bytes, use `stringPayload "empty group"`.
-`evmPanic! 0x11` emits `Panic(uint256)` with the given code.
+Use `checked!` for an arithmetic expression in `May` or `View`. It lifts
+`+`, `-`, `*`, `/`, `%` and unary minus into binds and propagates the first
+panic. To keep working, write `let z ← checked! (a + b) * c`. A single
+binary operator on typed inputs already returns `May`. The named helpers
+`Checked.add`, `sub`, `mul`, `div` and `mod` also accept word-valued `Nat`
+inputs. Use `unchecked do` locally or `open scoped Adder.Surface.Unchecked`
+for a whole kernel. Both opt into wrapping operators, including the EVM
+zero result for a zero divisor. For example, `next U256.max` returns zero.
 
-Inside that block, use `← Checked.add a b`, `Checked.sub` or `Checked.mul` for unsigned overflow
-and underflow checks (panic `0x11`). `Checked.div` and `Checked.mod` reject
-a zero divisor (panic `0x12`). These operations accept `U256` or word-valued
-`Nat` operands. A failed bind stops the computation with its revert bytes.
-Ordinary `U256` addition, subtraction and multiplication wrap modulo 2²⁵⁶.
-Ordinary division and remainder by zero give zero, even though Solidity
-reverts on those operations inside an `unchecked` block.
+`require! cond, err` raises the byte list `err` if the condition fails.
+`require! cond` uses empty data. Use `revert! err` to fail unconditionally.
+`stringPayload` encodes Solidity `Error(string)` with a UTF-8 length and
+padding. `evmPanic! code` emits `Panic(uint256)`.
+
+### Check array indices
+
+```lean
+import Adder.Prelude
+open Adder.Surface
+
+@[external]
+def readAt (xs : Array U256) (i : U256) : View U256 :=
+  Checked.get xs i.val
+
+def fill (seed : Nat) : View Nat := do
+  let mut xs := Array.replicate 8 seed
+  for i in [0:xs.size] do
+    let x ← Checked.get xs i
+    xs ← Checked.set xs i (Adder.wadd x i)
+  Checked.get xs 3
+```
+
+Use `Checked.get xs i` and `Checked.set xs i x` in `View` or `May`. Both
+check `i < xs.size` and revert with `Panic(0x32)` on failure. Keep the
+updated array returned by `set`. ABI array arguments are immutable.
+The compiler can erase the checks in a loop over `[0:xs.size]` when the
+loop preserves the size. Explicit `xs[i]!` and `xs.set! i x` bypass the
+panic guard. Use them only with an independent bound. Lean's ordinary
+`xs[i]` notation still requires a proof.
+
+The [sum example](../examples/highlevel/src/Main.lean) deliberately wraps
+in a `CallArray` fold. For a dynamic `uint256[]` containing 2, 3 and 5,
+the test arguments are `[32, 3, 2, 3, 5]`. The first word is the byte
+offset and the second is the length.
 
 ### Hash calldata
 
@@ -346,10 +396,30 @@ Fixed arrays of up to 64 parts pack in index order.
 
 ## Parse packed calldata
 
-Use `@[external]` for standard ABI calls. A protocol that defines its own
-wire format can use a named `View` entry in `Adder.toml`. Set `entry` to the
-function name and test complete packets with `calldata_file`. A raw entry
-must enforce its own value, selector and size rules.
+Use the same `@[external]` attribute with a single packed structure and a
+`View` result. Omit `entry` from the manifest.
+
+```lean
+import Adder.Prelude
+open Adder.Surface
+
+packedLayout! Packet [a : u16, b : u8] exact
+
+@[external] def verify (p : Packet) : View Bool := pure (p.a == p.b)
+```
+
+The selector is the first four bytes of Keccak-256 of `verify(bytes)`.
+The payload follows immediately. For example, `0x8e760afe000101` returns
+true. The dispatcher checks the selector and zero call value. The parser
+checks the combined length once. Here `exact` requires seven bytes total.
+
+**Wire format matters.** The `bytes` signature identifies the selector.
+An ABI encoder would insert an offset, length and padding. Send raw bytes
+instead and test complete packets with `calldata_file`. Use the default
+layout start or `from 4` for this interface. Standalone `Packet.parse`
+and `Packet.read` still start at the declared offset, zero by default.
+For protocols with a different header, name a raw `View` entry in
+`Adder.toml` and enforce its own value, selector and size rules.
 
 ### Walk a packet with Cursor
 
@@ -435,12 +505,12 @@ import Adder.Precompiles
 open Adder.Surface
 
 @[external]
-def power [CallCtx] (a b m : U256) : View U256 :=
-  fun _ => modexp a b m
+def power [ChainCtx] (a b m : U256) : May U256 :=
+  modexp a b m
 ```
 
-The context supplies the chain oracle. An explicit `fun _ =>` lifts the
-result of a context-dependent helper into the surrounding view. Use known
+The context supplies the chain oracle. Helpers that consume calldata
+slices still need access to the call. Use known
 answers on the target chain and check these assumptions when reviewing calls.
 
 - **Tree encoding.** `Bytes8.tree level index` packs the level and the
@@ -521,7 +591,8 @@ Read the expanded entry and its dependencies, including generated guards
 and return encoders. Check the reported axioms.
 
 The **Safety notes (unchecked & wrapping)** section points to source
-locations for operations such as unchecked reads and wrapping arithmetic.
+locations for `unchecked do`, wrapping `Word` uses, wrapping operators and
+unchecked reads.
 For each read, find the guard that covers its whole span. For each wrapping
 operation, establish a bound or confirm the protocol requires modular
 arithmetic. Test the boundary on both sides. The list helps direct review.
@@ -735,7 +806,28 @@ creation bytes and deployed code hashes and reuses matching contracts.
 See [Automatic partitioning](design/auto-partitioning.md) for the protocol,
 proof assumptions and reproducible benchmarks.
 
+## Include application proofs in ship and audit
+
+List public Lean theorem names at the top of `Adder.toml`, before any
+tables. The [CLZ example](../examples/clz/Adder.toml) uses
+
+```toml
+theorems = ["scan_correct", "same_length"]
+```
+
+`adder ship` and `adder audit` build the project modules under `src/`,
+check that each listed declaration is a theorem and print its transitive
+`#print axioms` report after kernel replay. Use qualified names for
+namespaced declarations. Keep shared definitions in an imported module
+when a proof lives in a separate file. The CLI embeds `Main.lean` in its
+export. A listed theorem can also live directly in `Main.lean`.
+
+Review each statement and its reported assumptions. Listing a theorem
+does not make it a premise of `Verified.bytecode` or extend the compiler's
+equivalence claim. The bytecode theorem has its own axiom check.
+
 ## Audit a deployment
+
 
 Start from reviewed sources, pinned dependencies and a clean build directory.
 Review the project before running it. Lean elaboration and Lake can execute

@@ -90,6 +90,8 @@ struct Project {
     bench: Vec<Case>,
     #[serde(default)]
     signatures: Vec<String>,
+    #[serde(default)]
+    theorems: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -409,6 +411,9 @@ impl Project {
         });
         if p.build.frames.iter().any(|f| !lean_name(f)) {
             return Err("build.frames must contain Lean names, e.g. Contract.add".into());
+        }
+        if p.theorems.iter().any(|name| !lean_name(name)) {
+            return Err("theorems must contain Lean names, e.g. Contract.add_correct".into());
         }
         if !lean_name(&p.entry) {
             return Err("entry must be a Lean name, e.g. Contract.add".into());
@@ -894,6 +899,8 @@ fn init_surface_named_routes() {
         "open Adder.Surface",
         "@[external]",
         "(a b : U256) : View U256",
+        "require!",
+        "checked! a + b",
     ] {
         assert!(main.contains(expected), "{main}");
     }

@@ -1,4 +1,5 @@
 import Adder.Prelude
+open scoped Adder.Surface.Unchecked
 open Adder
 
 -- Standalone entries have the same fixed layout as typed ABI results.

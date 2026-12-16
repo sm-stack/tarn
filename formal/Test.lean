@@ -9,6 +9,7 @@ import Test.RegionTest
 import Test.RelationsTest
 import Test.SatelliteTest
 import Test.SurfaceAbiTest
+import Test.SurfaceSafetyTest
 import Test.SwarTest
 import Test.TypesTest
 import Test.WordCopyTest

@@ -1,4 +1,5 @@
 import Adder.Prelude
+open scoped Adder.Surface.Unchecked
 open Adder
 
 open scoped Adder.Prelude in

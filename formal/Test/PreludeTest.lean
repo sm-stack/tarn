@@ -394,6 +394,8 @@ end
 
 end Adder.PreludeTest
 
+open scoped Adder.Surface.Unchecked
+
 namespace SurfaceTest
 open Adder.Surface
 def flags (x y : U256) : May Bool := do

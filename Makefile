@@ -1,6 +1,6 @@
 # build   the optimizer, the EVM runner and the example crates.
 # test    Rust unit tests.
-# lean    the checker and its soundness proof.
+# lean    the checker, its soundness proof and the Lean test suite.
 # rules   test, lean, then the check of every kernel under tests/: those
 #         written to take a rule of the checker or a path of the optimizer.
 # check   rules, then every example's own check.
@@ -25,7 +25,7 @@ CHECK_JOBS ?= 2
 RERUN_JOBS ?= 4
 # Each `lake build` starts several of Lean: with two directories at once
 # the threads of each are held to this.
-export LEAN_NUM_THREADS ?= 3
+export LEAN_NUM_THREADS ?= 2
 
 .PHONY: build test check-smoke check-bridge lean rules check rerun $(addprefix check@,$(ALL)) $(addprefix rerun@,$(ALL))
 
@@ -37,7 +37,7 @@ test:
 
 # Prebuild shared imports. The example Makefiles run the three full suites by name.
 check-smoke: lean
-	LEAN_NUM_THREADS=2 CHECK_JOBS=2 CARGO_BUILD_JOBS=2 cargo test --release --test project -- --ignored --test-threads=4 --skip highlevel_frontend --skip osaka_clz --skip osaka_rom
+	LEAN_NUM_THREADS=2 CHECK_JOBS=2 CARGO_BUILD_JOBS=2 RAYON_NUM_THREADS=2 cargo test --release --test project -- --ignored --test-threads=4 --skip highlevel_frontend --skip osaka_clz --skip osaka_rom
 
 check-bridge:
 	@if [ ! -d bridges/ethlib/.upstream ]; then \
@@ -47,7 +47,7 @@ check-bridge:
 	cd bridges/ethlib && lake build
 
 lean:
-	cd formal && lake build
+	cd formal && lake build Adder Test
 
 # The opcodes `adder pack` reads a code by are the model's.
 rules: build test lean

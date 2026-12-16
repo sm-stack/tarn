@@ -186,7 +186,12 @@ pub(super) fn check_type(
 // Lean 4.36 accepts one --fresh target and replays its entire import
 // closure in an empty environment. Include even unreferenced src modules.
 // Main.lean is embedded in Export, Planned or Refined by export_source.
-pub(super) fn replay(module: &str, artifacts: &[String], reuse_lib: bool) -> Result<()> {
+pub(super) fn replay(
+    module: &str,
+    artifacts: &[String],
+    reuse_lib: bool,
+    theorems: &[String],
+) -> Result<()> {
     let mut imports = format!("import {module}\nimport Statements\n");
     for name in artifacts {
         imports += &format!("import {name}\n");
@@ -210,6 +215,28 @@ pub(super) fn replay(module: &str, artifacts: &[String], reuse_lib: bool) -> Res
         lake(&["build", &format!("+{name}")])?;
         imports += &format!("import {name}\n");
     }
+    // Query the same declarations that leanchecker will replay. Main is
+    // embedded in the selected export, so importing Main here would duplicate it.
+    let mut source = imports.clone();
+    for name in theorems {
+        // Project::open validates every component before interpolation.
+        source += &format!(
+            r#"open Lean in
+run_cmd do
+  unless (← getConstInfo `{name}) matches .thmInfo _ do
+    throwError "{name} is not a theorem"
+#print axioms _root_.{name}
+"#
+        );
+    }
+    let report = if !theorems.is_empty() || !reuse_lib {
+        write_changed("AuditReplay.lean", &source)?;
+        run_command(Command::new("lake").args([
+            "env", "lean", "-o", ".lake/build/lib/lean/AuditReplay.olean", "AuditReplay.lean",
+        ]))?
+    } else {
+        vec![]
+    };
     if reuse_lib {
         // Without --fresh, leanchecker replays only named modules. Give
         // it the complete project list, including unused source modules.
@@ -219,17 +246,15 @@ pub(super) fn replay(module: &str, artifacts: &[String], reuse_lib: bool) -> Res
                 .lines()
                 .map(|line| line.strip_prefix("import ").unwrap()),
         );
-        return lake(&args);
+        lake(&args)?;
+    } else {
+        lake(&["env", "leanchecker", "--fresh", "AuditReplay"])?;
     }
-    write_changed("AuditReplay.lean", &imports)?;
-    lake(&[
-        "env",
-        "lean",
-        "-o",
-        ".lake/build/lib/lean/AuditReplay.olean",
-        "AuditReplay.lean",
-    ])?;
-    lake(&["env", "leanchecker", "--fresh", "AuditReplay"])
+    if !theorems.is_empty() {
+        println!("  User theorems");
+        print!("{}", String::from_utf8(report)?);
+    }
+    Ok(())
 }
 
 fn core_hashes(core: &Path) -> Result<Vec<(&'static str, String)>> {

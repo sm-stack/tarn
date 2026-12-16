@@ -5,17 +5,18 @@ namespace Adder
 
 /-- The phantom domain distinguishes arithmetic words and digests. -/
 inductive Domain where
-  | uint | digest
+  | uint | digest | word
 
 structure Word256 (domain : Domain) where
   val : Nat
   bound : val < 2^256
 
 abbrev U256 := Word256 .uint
+abbrev Surface.Word := Word256 .word
+def U256.max : U256 := ⟨2^256 - 1, by decide⟩
 abbrev Bytes32 := Word256 .digest
 
-/-- A signed lane in a 256-bit EVM word. Arithmetic wraps to the lane
-    width and sign-extends back to a word. ABI widths are multiples of 8. -/
+/-- A signed lane in a 256-bit EVM word. ABI widths are multiples of 8. -/
 structure IntN (bits : Nat) where
   val : Nat
   bound : val < W
@@ -23,7 +24,17 @@ structure IntN (bits : Nat) where
 abbrev I256 := IntN 256
 abbrev I128 := IntN 128
 
+/-- Only words and digests have total modular arithmetic by default. -/
+class Wrapping (d : Domain) : Prop where
+instance : Wrapping .word := ⟨⟩
+instance : Wrapping .digest := ⟨⟩
+
+namespace Surface.Unchecked
+scoped instance : Wrapping .uint := ⟨⟩
+end Surface.Unchecked
+
 namespace IntN
+
 variable {bits : Nat}
 
 def ofWord (x : Nat) : IntN bits :=
@@ -40,11 +51,6 @@ def read (cd : Call) (off : Nat) : IntN bits := ⟨cd off, cd.word_lt off⟩
 instance (n : Nat) : OfNat (IntN bits) n := ⟨ofWord n⟩
 instance : Inhabited (IntN bits) := ⟨0⟩
 instance : Neg (IntN bits) := ⟨fun x => ofWord (wsub 0 x.val)⟩
-instance : Add (IntN bits) := ⟨fun x y => ofWord (wadd x.val y.val)⟩
-instance : Sub (IntN bits) := ⟨fun x y => ofWord (wsub x.val y.val)⟩
-instance : Mul (IntN bits) := ⟨fun x y => ofWord (wmul x.val y.val)⟩
-instance : Div (IntN bits) := ⟨fun x y => ofWord (sdivW x.val y.val)⟩
-instance : Mod (IntN bits) := ⟨fun x y => ⟨smodW x.val y.val, Kernel.smodW_lt ..⟩⟩
 def sar (x : IntN bits) (shift : Nat) : IntN bits :=
   ⟨sarW shift x.val, Kernel.sarW_lt _ x.bound⟩
 instance : HShiftRight (IntN bits) Nat (IntN bits) := ⟨sar⟩
@@ -66,6 +72,16 @@ theorem flag (x y : IntN bits) : (x == y).toNat = weq x.val y.val := by
 
 end IntN
 
+namespace Surface.Unchecked
+open IntN
+variable {bits : Nat}
+scoped instance : Add (IntN bits) := ⟨fun x y => ofWord (wadd x.val y.val)⟩
+scoped instance : Sub (IntN bits) := ⟨fun x y => ofWord (wsub x.val y.val)⟩
+scoped instance : Mul (IntN bits) := ⟨fun x y => ofWord (wmul x.val y.val)⟩
+scoped instance : Div (IntN bits) := ⟨fun x y => ofWord (sdivW x.val y.val)⟩
+scoped instance : Mod (IntN bits) := ⟨fun x y => ⟨smodW x.val y.val, Kernel.smodW_lt ..⟩⟩
+end Surface.Unchecked
+
 structure Address where
   val : Nat
   bound : val < 2^160
@@ -81,15 +97,15 @@ def read (cd : Call) (off : Nat) : Word256 d := ⟨cd off, cd.word_lt off⟩
 
 instance (n : Nat) : OfNat (Word256 d) n := ⟨⟨n % 2^256, Nat.mod_lt _ (by decide)⟩⟩
 instance : Inhabited (Word256 d) := ⟨0⟩
-instance : Add (Word256 d) := ⟨fun a b => ⟨wadd a.val b.val, Nat.mod_lt _ (by decide)⟩⟩
-instance : Sub (Word256 d) := ⟨fun a b => ⟨wsub a.val b.val, Nat.mod_lt _ (by decide)⟩⟩
-instance : Mul (Word256 d) := ⟨fun a b => ⟨wmul a.val b.val, Nat.mod_lt _ (by decide)⟩⟩
-instance : Div (Word256 d) := ⟨fun a b => ⟨wdiv a.val b.val, by
+instance [Wrapping d] : Add (Word256 d) := ⟨fun a b => ⟨wadd a.val b.val, Nat.mod_lt _ (by decide)⟩⟩
+instance [Wrapping d] : Sub (Word256 d) := ⟨fun a b => ⟨wsub a.val b.val, Nat.mod_lt _ (by decide)⟩⟩
+instance [Wrapping d] : Mul (Word256 d) := ⟨fun a b => ⟨wmul a.val b.val, Nat.mod_lt _ (by decide)⟩⟩
+instance [Wrapping d] : Div (Word256 d) := ⟨fun a b => ⟨wdiv a.val b.val, by
   unfold wdiv
   split
   · decide
   exact Nat.lt_of_le_of_lt (Nat.div_le_self ..) a.bound⟩⟩
-instance : Mod (Word256 d) := ⟨fun a b => ⟨wmod a.val b.val, by
+instance [Wrapping d] : Mod (Word256 d) := ⟨fun a b => ⟨wmod a.val b.val, by
   unfold wmod
   split
   · decide
@@ -109,11 +125,11 @@ instance : ShiftRight (Word256 d) := ⟨fun a b => ⟨wshr b.val a.val, by
   · exact Nat.lt_of_le_of_lt (Nat.div_le_self ..) a.bound
   decide⟩⟩
 def ofNat (x : Nat) : Word256 d := ⟨x % 2^256, Nat.mod_lt _ (by decide)⟩
-instance (priority := low) : HAdd (Word256 d) Nat (Word256 d) := ⟨fun x n => x + ofNat n⟩
-instance (priority := low) : HSub (Word256 d) Nat (Word256 d) := ⟨fun x n => x - ofNat n⟩
-instance (priority := low) : HMul (Word256 d) Nat (Word256 d) := ⟨fun x n => x * ofNat n⟩
-instance (priority := low) : HDiv (Word256 d) Nat (Word256 d) := ⟨fun x n => x / ofNat n⟩
-instance (priority := low) : HMod (Word256 d) Nat (Word256 d) := ⟨fun x n => x % ofNat n⟩
+instance (priority := low) [Wrapping d] : HAdd (Word256 d) Nat (Word256 d) := ⟨fun x n => x + ofNat n⟩
+instance (priority := low) [Wrapping d] : HSub (Word256 d) Nat (Word256 d) := ⟨fun x n => x - ofNat n⟩
+instance (priority := low) [Wrapping d] : HMul (Word256 d) Nat (Word256 d) := ⟨fun x n => x * ofNat n⟩
+instance (priority := low) [Wrapping d] : HDiv (Word256 d) Nat (Word256 d) := ⟨fun x n => x / ofNat n⟩
+instance (priority := low) [Wrapping d] : HMod (Word256 d) Nat (Word256 d) := ⟨fun x n => x % ofNat n⟩
 instance (priority := low) : HShiftLeft (Word256 d) Nat (Word256 d) := ⟨fun x n => x <<< ofNat n⟩
 instance (priority := low) : HShiftRight (Word256 d) Nat (Word256 d) := ⟨fun x n => x >>> ofNat n⟩
 instance (priority := low) : HAnd (Word256 d) Nat (Word256 d) := ⟨fun x n => x &&& ofNat n⟩
@@ -200,8 +216,16 @@ class CallCtx where
 
 def currentCall [c : CallCtx] := c.cd
 
-def hashTwo [CallCtx] (a b : Bytes32) : Bytes32 :=
-  ⟨keccak currentCall [a.val, b.val], Nat.mod_lt _ (by decide)⟩
+class ChainCtx where
+  chain : Chain
+
+instance [CallCtx] : ChainCtx := ⟨currentCall.chain⟩
+
+/-- Adapt the oracle to kernel primitives without retaining any caller data. -/
+def oracleCall [ctx : ChainCtx] : Call := ⟨fun _ => 0, 0, 0, ctx.chain⟩
+
+def hashTwo [ChainCtx] (a b : Bytes32) : Bytes32 :=
+  ⟨keccak oracleCall [a.val, b.val], Nat.mod_lt _ (by decide)⟩
 
 structure CallArray (α : Type) where
   off : Nat

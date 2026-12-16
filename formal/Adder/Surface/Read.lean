@@ -297,7 +297,8 @@ def varNo? : Expr → Option Nat
 
 /-- Whether a type is that of an array of numbers. -/
 def uintLimb (type : Expr) : Bool :=
-  type.isConstOf ``U256 || type.isAppOfArity ``Word256 1 && type.appArg!.isConstOf ``Domain.uint
+  type.isConstOf ``U256 || type.isConstOf ``Surface.Word ||
+    type.isAppOfArity ``Word256 1 && (type.appArg!.isConstOf ``Domain.uint || type.appArg!.isConstOf ``Domain.word)
 
 def limbArray (type : Expr) : Bool :=
   type.isAppOfArity ``Array 1 && uintLimb type.appArg!
@@ -437,6 +438,18 @@ structure Reading where
   afns : Array (Name × Array Bool × Array Bool × Expr) := #[]
 
 abbrev ReadM := StateRefT Reading MetaM
+
+/-- Only primitives whose Call argument supplies an oracle may use this
+    weaker test. Calldata inputs are independently checked against cd. -/
+private def sameChain (arg : Expr) : ReadM Bool := do
+  let some cd := (← get).call | return false
+  let chain ← withTransparency .all <| whnf (mkApp (mkConst ``Call.chain) arg)
+  -- whnf can leave currentCall behind a stuck projection on the reader's
+  -- opaque call variable. Normalize its receiver before comparing.
+  let .proj ``Call 3 receiver := chain | return false
+  return (← whnf receiver) == cd
+
+private def isContext (t : Expr) := t.isConstOf ``CallCtx || t.isConstOf ``ChainCtx
 
 private def sourceName (n : Name) : Name :=
   match n with
@@ -1279,7 +1292,10 @@ partial def thrown (v : Expr) : ReadM (Option (List Nat × List Expr)) := do
   -- Turn and call witnesses carry fixed revert bytes. Preserve the compact
   -- selector/operand encoding at the entry and for runtime operands.
   let st ← get
-  if bytes.isAppOfArity ``errorPayload 2 && !(known bytes && (st.level > 0 || !st.caller.isAnonymous)) then
+  -- Keep constant Panic bytes on the failing edge. Materializing the
+  -- code as a variable here would force the array operation into a join.
+  let panic := bytes.isAppOfArity ``errorPayload 2 && bytes.appFn!.appArg!.nat? == some 0x4e487b71
+  if bytes.isAppOfArity ``errorPayload 2 && !(known bytes && (panic || st.level > 0 || !st.caller.isAnonymous)) then
     let code ← closed Nat bytes.appFn!.appArg!
     let args ← items (← head #[] bytes.appArg!)
     let vars ← args.mapM fun x => if x.isAppOf ``E.var then pure x else wbind (mkApp (mkConst ``WOp.of) x)
@@ -1533,7 +1549,7 @@ partial def preResult (discr failure : Expr) : ReadM Expr := do
   unless name == ``Precompiles.tryWord || (← whnf failure).isAppOf ``Except.error do
     refuse discr precompileFailure
   let a := discr.getAppArgs
-  unless a.size == (if name == ``precompileWord || name == ``Precompiles.tryWord then 3 else 4) && some (← whnf a[0]!) == (← get).call do
+  unless a.size == (if name == ``precompileWord || name == ``Precompiles.tryWord then 3 else 4) && (← sameChain a[0]!) do
     refuse discr "expected the call passed to this function"
   let p ← if name == ``modexpWord then pure (Lean.mkConst ``Precompile.modexp) else whnf a[1]!
   unless p.isConst && known p do refuse p "expected a fixed precompile"
@@ -1557,7 +1573,7 @@ partial def preResult (discr failure : Expr) : ReadM Expr := do
       newAtom (← wbind (mkApp5 (mkConst ``WOp.bpre) p (toExpr status) arr len (mkRawNatLit (if status then 0 else lane)))) false
     let flag ← projection true
     return mkApp3 (mkConst ``tagged) (mkConst ``Nat) flag (← projection false)
-  let (data, xs) ← preInput a[0]! (if name == ``modexpWord then none else some a[2]!) a
+  let (data, xs) ← preInput (← get).call.get! (if name == ``modexpWord then none else some a[2]!) a
   if lane > 0 && !data then refuse discr "wide results require a word array or calldata slice"
   let terms := xs.foldr (fun x rest => mkApp2 (mkConst ``E.more) x rest) (mkConst ``E.last)
   let projection (status : Bool) : ReadM Expr := do
@@ -1612,6 +1628,8 @@ partial def arm (env : Array Expr) (name : Name) (us : List Level) (info : Match
     built, each number in it under a name. -/
 partial def bind (env : Array Expr) (type : Expr) (e : Expr) : ReadM Expr := do
   let type ← whnf type
+  -- Keep the oracle projection opaque until a primitive checks its origin.
+  if type.isConstOf ``Chain || type.isConstOf ``ChainCtx then return e.instantiateRev env
   if type.isConstOf ``Nat then return ← named (← nat env e)
   if (← get).arr && isArr type then return ← arrv env e
   -- Byte slices are consumed by the hash. Binding their list elements
@@ -1778,13 +1796,13 @@ partial def natHead (v : Expr) : ReadM (Expr × Bool) := do
     unless some (← whnf v.appArg!) == (← get).call do refuse v "it is not the call the function is given"
     return (mkConst (if v.isAppOfArity ``dataSize 1 then ``E.size else ``E.value), false)
   if v.isAppOfArity ``keccak 2 then
-    unless some (← whnf v.appFn!.appArg!) == (← get).call do refuse v "it is not the call the function is given"
+    unless ← sameChain (v.getArg! 0) do refuse v "it is not the call the function is given"
     match ← items (← head #[] v.appArg!) with
     | [a] => return (mkApp (mkConst ``E.hash1) a, false)
     | [a, b] => return (mkApp2 (mkConst ``E.hash2) a b, false)
     | _ => refuse v "a hash is of one word or of two"
   if v.isAppOfArity ``keccakOf 2 then
-    unless some (← whnf v.appFn!.appArg!) == (← get).call do refuse v "it is not the call the function is given"
+    unless ← sameChain (v.getArg! 0) do refuse v "it is not the call the function is given"
     let given ← hashParts (← head #[] v.appArg!)
     let pair := mkApp2 (mkConst ``Prod [0, 0]) (mkConst ``Nat) (mkConst ``Nat)
     let cuts := given.foldr (fun (_, start, len) rest =>
@@ -3122,7 +3140,7 @@ partial def encodeFields (s : Expr) : MetaM (Array Expr) := do
   let t ← whnf (← inferType s)
   if t.isConstOf ``PUnit then return #[]
   if limbArray t then
-    let val ← withLocalDeclD `x (mkConst ``U256) fun x => do
+    let val ← withLocalDeclD `x t.appArg! fun x => do
       mkLambdaFVars #[x] (← mkAppM ``Word256.val #[x])
     return #[← mkAppM ``Array.map #[val.eta, s]]
   if nominal t then return #[mkApp (mkAppN (mkConst (t.getAppFn.constName! ++ `val)) t.getAppArgs) s]
@@ -4396,7 +4414,9 @@ partial def keepsArrays (name : Name) : CoreM Bool := do
       (x.find? fun y => (rangeFor? y).isSome).isSome).isSome
     if (info.value.find? fun x => (rangeFor? x).any fun (m, state, lo, hi, _, step) =>
         -- Keep long literal ranges symbolic, including the proof of one turn.
-        (hi.nat? <|> hi.rawNatLit?).any (· ≥ 64) ||
+        -- A scalar break still needs the counted reader when the body
+        -- calls a kept iterate. Throwing turns select the array reader below.
+        ((hi.nat? <|> hi.rawNatLit?).any (· ≥ 64) && !raises env step true) ||
         ((guarded || hi.nat?.isSome || hi.rawNatLit?.isSome) && raises env step) ||
         m.isConstOf ``Id || state.getUsedConstants.contains ``Option || state.getUsedConstants.any (recordType env) ||
         !(lo.nat? == some 0 || lo.rawNatLit? == some 0) || (step.find? fun y => (rangeFor? y).isSome).isSome).isSome then return (true, met)
@@ -5060,7 +5080,7 @@ private def frameSignature (type : Expr) : MetaM Bool := do
       for x in xs do
         let t ← whnf (← inferType x)
         if t.isForall || t.hasFVar then return false
-        unless t.isConstOf ``Call || t.isConstOf ``CallCtx do discard <| kindsOf t
+        unless t.isConstOf ``Call || isContext t do discard <| kindsOf t
       let result := if result.isAppOf ``Surface.View then result.appArg! else result
       let t ← whnf result
       if t.isForall || t.hasFVar then return false
@@ -5256,6 +5276,11 @@ def uptoForm (name : Name) (less : Nat := 0) (limit : Nat := uptoMost) : Command
   discard <| declare top false (some (name, same)) (some (uptoName name))
   return true
 
+private def contextArg (ty cd : Expr) : Expr :=
+  if ty.isConstOf ``ChainCtx then
+    mkApp (mkConst ``ChainCtx.mk) (mkApp (mkConst ``Call.chain) cd)
+  else mkApp (mkConst ``CallCtx.mk) cd
+
 /-- Project entries may group static ABI words into records. Internal
     records may own arrays too, but a dynamic ABI needs explicit decoding. -/
 def sourceEntry (name : Name) : MetaM Name := do
@@ -5265,7 +5290,7 @@ def sourceEntry (name : Name) : MetaM Name := do
   if ← forallTelescope t fun xs r => do
       for x in xs do
         let a ← whnf (← inferType x)
-        if nominal a || a.isConstOf ``CallCtx || a.isAppOf ``Prod then return true
+        if nominal a || isContext a || a.isAppOf ``Prod then return true
       let r ← whnf r
       if r.isAppOf ``Except then return !(← whnf r.appArg!).isAppOf ``List
       return nominal r || r.isConstOf ``Bool then
@@ -5352,12 +5377,12 @@ private def wordEntry (name : Name) : TermElabM Expr :=
     while ty.isForall do
       let t ← whnf ty.bindingDomain!
       let arg ← if t.isConstOf ``Call then pure cd
-        else if t.isConstOf ``CallCtx then pure (mkApp (mkConst ``CallCtx.mk) cd)
+        else if isContext t then pure (contextArg t cd)
         else do
           let (arg, more) ← (decodeStatic cd t offset).run checks
           checks := more
           pure arg
-      unless t.isConstOf ``Call || t.isConstOf ``CallCtx do offset := offset + 32 * (← staticWords t)
+      unless t.isConstOf ``Call || isContext t do offset := offset + 32 * (← staticWords t)
       app := mkApp app arg
       ty := ty.bindingBody!.instantiate1 arg
     if ty.isAppOf ``Surface.View then
@@ -5448,7 +5473,7 @@ def lowerEntry (source : Name) : CommandElabM (Option Name) := do
     let taggedFrame := plainFn.hasTag env n && adder.scalarFrames.get (← getOptions) &&
       info.type.getUsedConstants.contains ``Option
     -- Early returns use an internal Option carried by the array reader.
-    if (used.contains ``ForIn.forIn && !info.type.getUsedConstants.contains ``CallCtx) || (← getMatcherInfo? n).isSome then continue
+    if (used.contains ``ForIn.forIn && !info.type.getUsedConstants.any (fun c => c == ``CallCtx || c == ``ChainCtx)) || (← getMatcherInfo? n).isSome then continue
     if used.any fun c => inline.contains c || (needsLower env c && !(taggedFrame && c == ``Option.some)) then
       inline := inline.insert n
   -- A shared dependency can be visited before a second caller in the
@@ -5471,7 +5496,7 @@ def lowerEntry (source : Name) : CommandElabM (Option Name) := do
   let mut links : Array Name := #[]
   let mut pending := all.filter fun n => plainFn.hasTag env n &&
     (env.find? n).any fun info => isView info.type || (info.type.isForall &&
-      (info.type.bindingDomain!.isConstOf ``CallCtx || inline.contains n))
+      (isContext info.type.bindingDomain! || inline.contains n))
   if !pending.isEmpty then
     links := #[``selectNonzero]
   let mut reachedNames : NameMap (Array Name) := {}
@@ -5485,7 +5510,7 @@ def lowerEntry (source : Name) : CommandElabM (Option Name) := do
     let link := name ++ `same
     if !(← getEnv).contains name then
       let .defnInfo helper ← getConstInfo n | unreachable!
-      let ctx := helper.type.isForall && helper.type.bindingDomain!.isConstOf ``CallCtx
+      let ctx := helper.type.isForall && isContext helper.type.bindingDomain!
       let view := isView helper.type
       let (value,proof) ← liftTermElabM do
         let rhs ← if view then
@@ -5494,7 +5519,7 @@ def lowerEntry (source : Name) : CommandElabM (Option Name) := do
               mkLambdaFVars (xs.push cd) (f.beta (xs.push cd))
           else if ctx then
             withLocalDeclD `cd (mkConst ``Call) fun cd =>
-              mkLambdaFVars #[cd] (helper.value.beta #[mkApp (mkConst ``CallCtx.mk) cd])
+              mkLambdaFVars #[cd] (helper.value.beta #[contextArg helper.type.bindingDomain! cd])
           else pure helper.value
         lowerValue rhs inline links (hasJoin rhs || (!view && !helper.type.getUsedConstants.contains ``May))
       let type ← liftTermElabM <| inferType value
@@ -5505,7 +5530,7 @@ def lowerEntry (source : Name) : CommandElabM (Option Name) := do
           let type ← mkEq (mkConst n) (mkConst name)
           return (type, ← mkEqSymm proof)
         withLocalDeclD `cd (mkConst ``Call) fun cd => do
-          let lhs := mkApp (mkConst n) (mkApp (mkConst ``CallCtx.mk) cd)
+          let lhs := mkApp (mkConst n) (contextArg helper.type.bindingDomain! cd)
           let type ← mkForallFVars #[cd] (← mkEq lhs (mkApp (mkConst name) cd))
           let pr ← mkLambdaFVars #[cd] (← mkCongrFun (← mkEqSymm proof) cd)
           return (type,pr)
@@ -5514,7 +5539,7 @@ def lowerEntry (source : Name) : CommandElabM (Option Name) := do
     if let some witness ← witnessFrame name then links := links.push witness
   let .defnInfo info ← getConstInfo source | return none
   let share := hasJoin info.value || links.isEmpty && all.any fun n => (env.find? n).any fun
-    | .defnInfo d => (isView d.type || d.type.getUsedConstants.contains ``CallCtx) && d.value.getUsedConstants.contains ``ForIn.forIn
+    | .defnInfo d => (isView d.type || d.type.getUsedConstants.any (fun c => c == ``CallCtx || c == ``ChainCtx)) && d.value.getUsedConstants.contains ``ForIn.forIn
     | _ => false
   let (value,proof) ← liftTermElabM <| lowerValue info.value inline links share
   if value == info.value then return none

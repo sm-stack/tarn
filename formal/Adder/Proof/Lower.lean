@@ -3,6 +3,56 @@ import Adder.Surface.SurfaceAbi
 import Adder.Surface.For
 
 namespace Adder.Read
+
+/-- Carry the loop invariant through yields, including loops which may
+    break or revert. The ordinary array reader still proves each access. -/
+private theorem boundedTurns {σ : Type} (n : Nat) (init : σ)
+    (f g : Nat → σ → May (ForInStep σ)) (P : σ → Prop) (start : P init)
+    (step : ∀ i s, i < n → P s → f i s = g i s ∧
+      ∀ t, g i s = .ok (.yield t) → P t) :
+    forIn (m := May) [0:n] init f = forIn (m := May) [0:n] init g := by
+  rw [forIn_range, forIn_range]
+  suffices ∀ k s, k ≤ n → P s →
+      loopExc (fun r => f (n - r)) k s = loopExc (fun r => g (n - r)) k s from
+    this n init (Nat.le_refl n) start
+  intro k
+  induction k with
+  | zero => intros; rfl
+  | succ k ih =>
+    intro s hk hs
+    obtain ⟨eq, keep⟩ := step (n - (k+1)) s (by omega) hs
+    simp only [loopExc, eq]
+    cases h : g (n - (k+1)) s with
+    | error => rfl
+    | ok next =>
+      cases next with
+      | done => rfl
+      | yield t => exact ih t (by omega) (keep t h)
+
+theorem boundedRead {σ : Type} (n : Nat) (init : σ)
+    (f g : Nat → σ → May (ForInStep σ)) :
+    forIn (m := May) [0:n] init (fun i s => if i < n then f i s else g i s) =
+      forIn (m := May) [0:n] init f :=
+  boundedTurns _ _ _ _ (fun _ => True) trivial fun _ _ h _ =>
+    ⟨ite_eq_left h, fun _ _ => trivial⟩
+
+theorem boundedWrite {α : Type} (xs : Array α)
+    (v : Nat → Array α → α) (err : Nat → Array α → May (ForInStep (Array α))) :
+    forIn (m := May) [0:xs.size] xs (fun i a =>
+      if i < a.size then pure (.yield (a.set! i (v i a))) else err i a) =
+    forIn (m := May) [0:xs.size] xs (fun i a => pure (.yield (a.set! i (v i a)))) := by
+  apply boundedTurns _ _ _ _ (fun a => a.size = xs.size) rfl
+  intro i a hi ha
+  refine ⟨ite_eq_left (ha.symm ▸ hi : i < a.size), ?_⟩
+  intro t ht
+  change Except.ok (ForInStep.yield (a.set! i (v i a))) = Except.ok (ForInStep.yield t) at ht
+  cases ht
+  simpa using ha
+
+private theorem repeatGuard {α : Type} (p : Prop) [Decidable p] (x y z : α) :
+    (if p then if p then x else y else z) = if p then x else z := by
+  split <;> simp_all
+
 open Lean Meta
 
 /-- Push an eliminator through a constructor choice. The condition is the
@@ -133,21 +183,28 @@ private def exposeFlags (e : Expr) : CoreM Expr :=
 
 /-- Erase the type of each limb at its producer, leaving one array for the
     memory reader. No map loop or second buffer is generated. -/
-theorem limbIf (p : Prop) [Decidable p] (a b : Array U256) :
+theorem limbIf {d : Domain} (p : Prop) [Decidable p] (a b : Array (Word256 d)) :
     (if p then a else b).map Word256.val = if p then a.map Word256.val else b.map Word256.val := by
   split <;> rfl
 
-theorem limbSet (xs : Array U256) (i : Nat) (x : U256) :
+theorem limbSet {d : Domain} (xs : Array (Word256 d)) (i : Nat) (x : Word256 d) :
     (xs.set! i x).map Word256.val = (xs.map Word256.val).set! i x.val :=
   Array.map_setIfInBounds
 
-theorem limbReplicate (n : Nat) (x : U256) :
+theorem limbReplicate {d : Domain} (n : Nat) (x : Word256 d) :
     (Array.replicate n x).map Word256.val = Array.replicate n x.val :=
   Array.map_replicate
 
-theorem limbLiteral (xs : List U256) :
+theorem limbLiteral {d : Domain} (xs : List (Word256 d)) :
     (Array.mk xs).map Word256.val = Array.mk (xs.map Word256.val) :=
   List.map_toArray
+
+theorem limbGet {d : Domain} (xs : Array (Word256 d)) (i : Nat) :
+    xs[i]!.val = (xs.map Word256.val)[i]! := by
+  by_cases h : i < xs.size
+  · rw [getElem!_pos xs i (by exact h), getElem!_pos (xs.map Word256.val) i (by simpa using h), Array.getElem_map]
+  · rw [getElem!_neg xs i (by exact h), getElem!_neg (xs.map Word256.val) i (by simpa using h)]
+    rfl
 
 theorem pushRange (n : Nat) (a : Array Nat) (f : Nat → Nat) :
     forIn (m := Id) [0:n] a (fun i xs => ForInStep.yield (xs.push (f i))) =
@@ -344,10 +401,11 @@ def lowerValue (rhs : Expr) (inline : NameSet) (links : Array Name := #[]) (shar
   if (ABI.routes.getState env).size > 1 then rules ← rules.addConst ``chooseZeroOne
   for lemma in [``ABI.selectWord, ``ABI.selectInt, ``IntN.flag, ``IntN.eqVal, ``IntN.ltVal,
       ``IntN.leVal, ``IntN.gtVal, ``IntN.geVal, ``Surface.View.runBind, ``Surface.View.runPure, ``Surface.View.runThrow,
-      ``Surface.View.runRange, ``Surface.View.runIf, ``List.cons_append, ``List.nil_append, ``limbIf, ``limbSet, ``limbReplicate, ``limbLiteral, ``List.map_cons, ``List.map_nil, ``natFlag, ``flagAnd, ``flagOr, ``flagNot, ``flagNe, ``addrLt, ``addrLe, ``addrGt, ``addrGe,
+      ``Surface.View.runRange, ``Surface.View.runIf, ``List.cons_append, ``List.nil_append, ``limbIf, ``limbGet, ``limbSet, ``limbReplicate, ``limbLiteral, ``List.map_cons, ``List.map_nil, ``natFlag, ``flagAnd, ``flagOr, ``flagNot, ``flagNe, ``addrLt, ``addrLe, ``addrGt, ``addrGe,
       ``Word256.flag, ``Word256.valIf, ``boolEq, ``boolLt, ``boolIf, ``addrFlag, ``fpFlag,
       ``Word256.leVal, ``Word256.geVal, ``Word256.gtVal, ``Word256.eqVal, ``bindIf, ``raiseBind, ``pure_bind, ``bind_assoc] do
     rules ← rules.addConst lemma
+  if !share then rules ← rules.addConst ``Array.size_replicate
   for link in links do rules ← rules.addConst link
   rules ← rules.addConst ``boolDecide (prio := 10)
   let ctx ← Simp.mkContext (config := {zeta := !share, implicitDefEqProofs := false, maxSteps := 500000})
@@ -369,6 +427,13 @@ def lowerValue (rhs : Expr) (inline : NameSet) (links : Array Name := #[]) (shar
           return .done {expr := mkNatLit 0}
       if n == ``Surface.View || n.getPrefix == ``Surface.View.runOption || ((`Adder.Surface).isPrefixOf n && n.getString!.startsWith "inst") then
         return ← methods.pre e
+      -- Expose checked arithmetic before simplifying its bind continuation.
+      if n.getPrefix == ``Surface.Checked.Arithmetic || n == ``Surface.Checked.lift ||
+          (e.getAppNumArgs == 6 && [``HAdd.hAdd, ``HSub.hSub, ``HMul.hMul, ``HDiv.hDiv, ``HMod.hMod].contains n &&
+           (e.getArg! 2).isAppOf ``May) then
+        let v ← withCanUnfoldPred (fun _ c => pure (c.name.getPrefix != `Adder.Surface.Checked ||
+          c.name == ``Surface.Checked.lift || c.name.getString!.startsWith "inst")) (whnf e)
+        if v != e then return .visit {expr := v}
       if n == `Adder.Surface.KeccakPart.parts && e.getAppNumArgs == 3 then
         let v ← withCanUnfoldPred (fun _ c => pure ((`Adder.Surface).isPrefixOf c.name)) (whnf e)
         if v != e then return .visit {expr := v}
@@ -401,6 +466,11 @@ def lowerValue (rhs : Expr) (inline : NameSet) (links : Array Name := #[]) (shar
           return .visit {expr := ← if share then exposeFlags b else pure b}
     methods.pre e
   let post : Simp.Simproc := fun e => do
+    -- A polymorphic checked helper may leave the call applied to the
+    -- entire choice, with the result type hidden behind a reducible alias.
+    if e.isAppOfArity ``_root_.ite 6 && (e.getArg! 0).isAppOf ``Surface.View then
+      let pr ← mkAppM ``Surface.View.runIf #[e.getArg! 1, e.getArg! 3, e.getArg! 4, e.appArg!]
+      return .visit {expr := (← inferType pr).appArg!, proof? := some pr}
     -- Keep a digest outside the inner loop when a View bind becomes pure.
     if share && e.isAppOfArity ``Bind.bind 6 && (e.getArg! 4).isAppOfArity ``Pure.pure 4 &&
         e.appArg!.isLambda then
@@ -529,14 +599,31 @@ def lowerValue (rhs : Expr) (inline : NameSet) (links : Array Name := #[]) (shar
               else pure (mkAppN (mkConst ``guardedLength) #[e.getArg! 0,n,p.appArg!,k,e.appArg!])
             return .visit {expr := (← inferType pr).appArg!, proof? := some pr}
     return .done {expr := e}
-  let proof ← mkEqSymm (← r.getProof)
+  -- After View.runRange and bindIf, the checked access is a guard at
+  -- the head of a May turn. Expose let-bound aliases for the index and
+  -- accumulator only in loops that contain an array-size guard.
+  let (r, proof) ← if r.expr.getUsedConstants.contains ``ForIn.forIn &&
+      r.expr.getUsedConstants.contains ``errorPayload then do
+    let mut bounds : SimpTheorems := {}
+    for thm in [``repeatGuard, ``boundedRead, ``boundedWrite] do
+      bounds ← bounds.addConst thm
+    let opts ← Simp.mkContext (config := {implicitDefEqProofs := false})
+      (simpTheorems := #[bounds])
+    let strip : Simp.Simproc := fun e => do
+      if e.isAppOfArity ``ForIn.forIn 8 && e.getUsedConstants.contains ``errorPayload then
+        let (s, _) ← Simp.main e opts {} methods
+        return .done s
+      return .continue
+    let (s, _) ← Simp.main r.expr (← Simp.mkContext (config := {zeta := false, implicitDefEqProofs := false})) {} {pre := strip}
+    pure (s, ← mkEqSymm (← mkEqTrans (← r.getProof) (← s.getProof)))
+  else pure (r, ← mkEqSymm (← r.getProof))
   unless r.expr.getUsedConstants.contains ``Array.replicate do return (r.expr,proof)
   let (g,_) ← Simp.main r.expr (← Simp.mkContext (config := {zeta := false, implicitDefEqProofs := false})) {} {post := guardPost}
   return (g.expr, ← mkEqTrans (← mkEqSymm (← g.getProof)) proof)
 
 def needsLower (env : Environment) (n : Name) : Bool :=
   [``Adder.U256, ``Adder.IntN, ``Adder.I256, ``Adder.I128, ``Adder.Bytes32, ``Adder.Word256, ``Adder.Address, ``Adder.Fp,
-   ``Adder.Surface.View, ``Adder.CallCtx, ``Bool.and, ``Bool.or, ``Bool.toNat, ``Option.some].contains n ||
+   ``Adder.Surface.View, ``Adder.ChainCtx, ``Adder.CallCtx, ``Bool.and, ``Bool.or, ``Bool.toNat, ``Option.some].contains n ||
   (`Adder.Surface).isPrefixOf n || (n != ``Option && variant env n)
 
 end Adder.Read

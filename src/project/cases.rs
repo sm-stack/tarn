@@ -36,6 +36,8 @@ pub(super) struct Case {
     oracle: Option<(bool, Vec<u8>)>,
     returns: Option<Vec<Word>>,
     revert: Option<String>,
+    state_before: Option<toml::Value>,
+    state_after: Option<toml::Value>,
 }
 
 fn words(xs: &[Word]) -> Result<Vec<u8>> {
@@ -91,6 +93,17 @@ fn read_calldata(root: &Path, path: &Path) -> Result<Vec<u8>> {
 
 impl Case {
     fn load(&mut self, root: &Path) -> Result<()> {
+        for (field, state) in [
+            ("state_before", &self.state_before),
+            ("state_after", &self.state_after),
+        ] {
+            match state {
+                None => {}
+                Some(toml::Value::Table(t)) if t.is_empty() => {}
+                Some(toml::Value::Array(a)) if a.is_empty() => {}
+                _ => return Err(format!("{}: {field} must be empty in stateless mode", self.name).into()),
+            }
+        }
         let Some(path) = &self.calldata_file else {
             return Ok(());
         };
@@ -388,6 +401,21 @@ mod tests {
         }
         assert!(read_calldata(&root, &root.join("bad.hex")).is_err());
         assert!(read_calldata(&root, Path::new("..")).is_err());
+    }
+
+    #[test]
+    fn reserved_state_fields() {
+        for field in ["state_before", "state_after"] {
+            for value in ["[]", "{}", "[1]", "{slot = 1}"] {
+                let mut case: Case = toml::from_str(&format!("name=\"case\"\n{field}={value}")).unwrap();
+                let result = case.load(Path::new("."));
+                if value.len() == 2 {
+                    result.unwrap();
+                } else {
+                    assert!(result.unwrap_err().to_string().contains(&format!("{field} must be empty in stateless mode")));
+                }
+            }
+        }
     }
 
     #[test]

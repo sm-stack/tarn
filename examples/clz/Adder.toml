@@ -1,5 +1,6 @@
 name = "length"
 entry = "bitLength"
+theorems = ["scan_correct", "same_length"]
 adder_path = "../.."
 signatures = ["bitLength(uint256)(uint256)"]
 

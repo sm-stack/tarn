@@ -1,4 +1,5 @@
 import Adder.Prelude
+open scoped Adder.Surface.Unchecked
 open Adder.Surface
 
 set_option adder.unroll 4

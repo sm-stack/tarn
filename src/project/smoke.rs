@@ -3714,6 +3714,7 @@ returns = [7,8,9]
         dir.join("src/Main.lean"),
         r#"import Adder.Prelude
 open Adder
+open scoped Adder.Surface.Unchecked
 @[abi "ping()()"]
 def ping : May Unit := pure ()
 @[abi "next(uint256)(uint256,uint256,uint256)"]
@@ -3958,8 +3959,7 @@ def heavy [CallCtx] (x : U256) : May Bytes32 := do
   return Adder.hashTwo h h
 
 @[external]
-def plus [CallCtx] (x : U256) : May U256 := do
-  return x + 1
+def plus [CallCtx] (x : U256) : May U256 := checked! x + 1
 "#).unwrap();
     fs::write(dir.join("Adder.toml"), format!(r#"name = "guards"
 adder_path = "{}"
@@ -4253,7 +4253,7 @@ fn h3_inspect_expanded_entry() {
 open Adder.Surface
 @[external] def bump (x : U256) : May U256 := do
   require! x.val < 7
-  return x + 1
+  checked! x + 1
 "#,
     )
     .unwrap();
@@ -4399,6 +4399,14 @@ fn init_ship_pipeline() {
     let temp = tempfile::tempdir().unwrap();
     adder(temp.path(), &["init", "starter"], true);
     let dir = temp.path().join("starter");
+    fs::write(
+        dir.join("src/Proof.lean"),
+        "import Adder.Prelude\ntheorem Proof.identity (a : Nat) : a = a := rfl\n",
+    )
+    .unwrap();
+    let config = dir.join("Adder.toml");
+    let manifest = fs::read_to_string(&config).unwrap();
+    fs::write(&config, format!("theorems = [\"Proof.identity\"]\n{manifest}")).unwrap();
     let out = adder(&dir, &["ship", "--fast", "--runs", "0"], true);
     let stages: Vec<_> = out.lines().filter_map(|s| s.strip_prefix("==> ")).collect();
     assert_eq!(
@@ -4409,8 +4417,10 @@ fn init_ship_pipeline() {
         "2 passed",
         "Built starter (fast",
         "add(uint256,uint256)",
-        "src/Main.lean:6:11  wrapping + in add",
+        "Safety notes (unchecked & wrapping)",
         "Verified starter",
+        "User theorems",
+        "Proof.identity' does not depend on any axioms",
         "Audit passed",
         "fresh replay of all modules",
     ] {
@@ -4456,10 +4466,12 @@ def unused (x : U256) := x + 99
         r#"import Helper
 open Adder.Surface
 @[external] def add (a b : U256) : View U256 := do
-  let n ← packed a.val
+  let w : Word := ⟨a.val, a.bound⟩
+  let n ← packed w.val
   let m := Adder.wmod (Adder.wdiv (Adder.wsub (Adder.wmul (Adder.wadd n 1) 2) 3) 4) 5
   if m == 3 then throw []
-  return ((a + b - b) * a / b % a) -- readU16, set!, +
+  unchecked do
+    return ((a + b - b) * a / b % a) -- readU16, set!, +
 "#,
     )
     .unwrap();
@@ -4491,7 +4503,9 @@ open Adder.Surface
             "{notes}"
         );
     }
-    assert_eq!(notes.trim().lines().count(), 17, "{notes}");
+    assert!(notes.contains("unchecked do in add"), "{notes}");
+    assert!(notes.contains("wrapping Word in add"), "{notes}");
+    assert_eq!(notes.trim().lines().count(), 19, "{notes}");
     fs::write(
         &main,
         "import Helper\nopen Adder.Surface\n@[external] def add (a : U256) : View U256 := pure a\n",
@@ -4575,4 +4589,177 @@ fn init_bootstraps_missing_library_build_once() {
         !second.contains("Building Adder library") && sentinel.exists(),
         "{second}"
     );
+}
+
+fn surface_project(dir: &Path, source: &str, config: &str) -> Vec<u8> {
+    fs::create_dir_all(dir.join("src")).unwrap();
+    fs::write(dir.join("src/Main.lean"), source).unwrap();
+    fs::write(
+        dir.join("Adder.toml"),
+        format!(
+            "name = \"surface\"\nadder_path = \"{}\"\n{config}",
+            env!("CARGO_MANIFEST_DIR")
+        ),
+    )
+    .unwrap();
+    adder(dir, &["build", "--fast"], true);
+    evmrun::from_hex(fs::read_to_string(dir.join(".adder/out/surface.hex")).unwrap().trim())
+}
+
+#[test]
+#[ignore = "requires Lake and fresh kernel replay"]
+fn dx6b_packed_external() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let code = surface_project(
+        dir,
+        r#"import Adder.Prelude
+open Adder.Surface
+packedLayout! Packet [a : u16, b : u8] exact
+@[external] def verify (p : Packet) : View Bool := pure (p.a == p.b)
+"#,
+        "",
+    );
+    let manual = surface_project(
+        &dir.join("manual"),
+        r#"import Adder.Prelude
+open Adder.Surface
+open scoped Adder.Surface.View
+packedLayout! Packet from 4 [a : u16, b : u8] exact
+def check : View Bool := do
+  require! (← readU32 0) == 0x8e760afe
+  require! (← View.callValue) == 0
+  Packet.parse fun p => pure (p.a == p.b)
+"#,
+        "entry = \"check\"",
+    );
+    assert_eq!(code, manual);
+    let selector = &evmrun::keccak(b"verify(bytes)")[..4];
+    for (payload, answer) in [([0, 1, 1], U256::ONE), ([1, 1, 1], U256::ZERO)] {
+        let data = [selector, &payload].concat();
+        let out = evmrun::World::new(&code).call(&data);
+        assert!(out.error.is_none() && !out.reverted);
+        assert_eq!(out.output, answer.to_be_bytes::<32>());
+        assert_eq!(out.gas, evmrun::World::new(&manual).call(&data).gas);
+        println!("packed and manual {:?} cost {} gas", payload, out.gas);
+    }
+    for (input, value) in [
+        ("8e760afe0001", U256::ZERO),
+        ("8e760afe00010100", U256::ZERO),
+        ("00000000000101", U256::ZERO),
+        ("8e760afe000101", U256::ONE),
+    ] {
+        let out = evmrun::World::new(&code).sending(value).call(&evmrun::from_hex(input));
+        assert!(out.reverted && out.output.is_empty(), "{input}");
+    }
+    let log = adder_command(dir, &["audit"], true);
+    assert!(log.contains("fresh replay of all modules"), "{log}");
+}
+
+#[test]
+#[ignore = "requires Lake"]
+fn dx6b_checked_ops() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let code = surface_project(
+        dir,
+        r#"import Adder.Prelude
+open Adder.Surface
+@[external] def chain (a b c : U256) : View U256 := checked! (a + b) * c
+@[external] def sub (a b : U256) : May U256 := a - b
+@[external] def divide (a b : U256) : View U256 := checked! a / b
+@[external] def modulo (a b : U256) : May U256 := a % b
+@[external] def signed (a b : I128) : View I128 := checked! a / b
+@[external] def readAt (i : U256) : View U256 := do
+  let xs := Array.replicate 4 7
+  return Checked.Operand.pack (← Checked.get xs i.val)
+@[external] def writeAt (i : U256) : View U256 := do
+  let xs ← Checked.set (Array.replicate 4 7) i.val 9
+  return Checked.Operand.pack xs[0]!
+"#,
+        "",
+    );
+    let world = evmrun::World::new(&code);
+    let check = |sig: &str, args: &[U256], result: Result<u64, u64>| {
+        let mut data = calldata(args);
+        data[..4].copy_from_slice(&evmrun::keccak(sig.as_bytes())[..4]);
+        let out = world.call(&data);
+        assert!(out.reverted || out.error.is_none(), "{sig} {:?}", out.error);
+        assert_eq!(out.reverted, result.is_err(), "{sig}");
+        let expected = match result {
+            Ok(n) => U256::from(n).to_be_bytes::<32>().to_vec(),
+            Err(n) => evmrun::from_hex(&format!("4e487b71{n:064x}")),
+        };
+        assert_eq!(out.output, expected, "{sig}");
+    };
+    let (zero, one, max) = (U256::ZERO, U256::ONE, U256::MAX);
+    let chain = "chain(uint256,uint256,uint256)";
+    check(chain, &[one, one, U256::from(3)], Ok(6));
+    check(chain, &[max, one, zero], Err(0x11));
+    check(chain, &[max, zero, U256::from(2)], Err(0x11));
+    check("sub(uint256,uint256)", &[zero, one], Err(0x11));
+    check("divide(uint256,uint256)", &[one, zero], Err(0x12));
+    check("modulo(uint256,uint256)", &[one, zero], Err(0x12));
+    check("signed(int128,int128)", &[max << 127, max], Err(0x11));
+    check("signed(int128,int128)", &[one, zero], Err(0x12));
+    check("readAt(uint256)", &[U256::from(3)], Ok(7));
+    check("writeAt(uint256)", &[zero], Ok(9));
+    for i in [U256::from(4), max] {
+        check("readAt(uint256)", &[i], Err(0x32));
+        check("writeAt(uint256)", &[i], Err(0x32));
+    }
+}
+
+#[test]
+#[ignore = "requires Lake"]
+fn dx6b_loop_and_unchecked() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let source = r#"import Adder.Prelude
+open Adder.Surface
+@[external] def increment (a b : U256) : View U256 := unchecked do
+  return (a + 1) / b
+@[external] def fill (a : U256) : View U256 := do
+  let mut xs := Array.replicate 8 a.val
+  for i in [0:xs.size] do
+    let x ← Checked.get xs i
+    xs ← Checked.set xs i (Adder.wadd x i)
+  return Checked.Operand.pack xs[3]!
+"#;
+    let code = surface_project(dir, source, "");
+    let raw = source
+        .replace("let x ← Checked.get xs i", "let x := xs[i]!")
+        .replace("xs ← Checked.set xs i", "xs := xs.set! i");
+    assert_eq!(code, surface_project(&dir.join("raw"), &raw, ""));
+    let graph = fs::read_to_string(dir.join(".adder/Export.graph")).unwrap();
+    assert!(!graph.contains("4e487b71"), "{graph}");
+    let world = evmrun::World::new(&code);
+    for (sig, args, expected) in [
+        ("increment(uint256,uint256)", vec![U256::MAX, U256::ONE], 0),
+        ("increment(uint256,uint256)", vec![U256::ONE, U256::ZERO], 0),
+        ("fill(uint256)", vec![U256::ONE], 4),
+    ] {
+        let mut data = calldata(&args);
+        data[..4].copy_from_slice(&evmrun::keccak(sig.as_bytes())[..4]);
+        let out = world.call(&data);
+        assert!(out.error.is_none() && !out.reverted);
+        assert_eq!(out.output, U256::from(expected).to_be_bytes::<32>());
+    }
+}
+
+#[test]
+#[ignore = "requires Lake"]
+fn dx6b_effects() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    adder(dir, &["init", "."], true);
+    for read in ["wordAt 4", "View.wordAt 4"] {
+        fs::write(
+            dir.join("src/Main.lean"),
+            format!("import Adder.Prelude\nopen Adder.Surface\ndef bad [ChainCtx] : U256 := {read}\n@[external] def add (x : U256) := x\n"),
+        )
+        .unwrap();
+        let err = adder(dir, &["check"], false);
+        assert!(err.contains("[E017] src/Main.lean:3:29") && err.contains("Stage violation"), "{err}");
+    }
 }

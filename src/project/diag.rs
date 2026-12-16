@@ -68,7 +68,7 @@ pub(super) fn snippet(root: &Path, at: &str) -> Option<String> {
 
 impl<'a> Diag<'a> {
     fn wants_source(&self) -> bool {
-        matches!(self.code, "E001" | "E007" | "E008" | "E009")
+        matches!(self.code, "E001" | "E007" | "E008" | "E009" | "E017")
     }
 
     fn classify(message: &'a str) -> Option<Self> {
@@ -99,6 +99,17 @@ impl<'a> Diag<'a> {
                 "E014",
                 "src",
                 "Remove the flagged declaration or token and rerun adder audit.",
+            )
+        } else if (has(&["failed to synthesize", "synthInstanceFailed"]) && has(&["CallCtx"]))
+            || has(&["MonadLiftT View", "MonadLiftT Adder.Surface.View"])
+            || (has(&["Type mismatch", "Application type mismatch"])
+                && has(&["has type\n  View ", "has type\n  Adder.Surface.View "])
+                && !has(&["expected to have type\n  View ", "expected to have type\n  Adder.Surface.View "]))
+        {
+            (
+                "E017",
+                "src/Main.lean",
+                "Stage violation. Pure helpers may use [ChainCtx] for oracles only. Return View and bind calldata reads with let x ← View.wordAt offset.",
             )
         } else if has(&["precompile failure", "revert on none"]) {
             (
@@ -205,6 +216,8 @@ impl<'a> Diag<'a> {
             "TOML parse error",
             "cannot read Adder.toml",
             "entry must be",
+            "theorems must contain",
+            "must be empty in stateless mode",
             "name must contain",
             "proof_split_segments",
             "weight belongs",
@@ -440,6 +453,7 @@ mod tests {
             "src/A.lean:2: prohibited Lean token",
             "core hash mismatch for Check.lean",
             "missing or inconsistent proof files",
+            "failed to synthesize instance of type class\n  CallCtx",
         ]
         .iter()
         .enumerate()

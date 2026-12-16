@@ -25,6 +25,7 @@ def row [CallCtx] (rows : CallArray (CallArray U256)) : May U256 := do
   require! xs.len > 0
   return xs.get 0
 
+open scoped Adder.Surface.Unchecked in
 @[abi "count(uint256)(uint256)"]
 def count [CallCtx] (seed : U256) : May U256 := do
   let mut n := seed

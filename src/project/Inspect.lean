@@ -44,16 +44,23 @@ run_cmd do
     let (syntaxTree, _, _) := Parser.parseCommand ctx {env, options := ← getOptions}
       {pos := map.ofPosition start} {}
     let used := info.value.getUsedConstants
+    let word := info.type.getUsedConstants.contains ``Adder.Surface.Word ||
+      used.contains ``Adder.Surface.Word || used.contains ``Adder.Domain.word
     let wrapping (inst : String) := used.contains (`Adder ++ ("w" ++ inst.toLower).toName) ||
       used.any fun c => match c with
-        | .str ns id => [`Adder.Word256, `Adder.Address, `Adder.Surface.View].contains ns &&
+        | .str ns id => [`Adder.Word256, `Adder.Address, `Adder.Surface.View, `Adder.Surface.Unchecked].contains ns &&
             (id.startsWith ("inst" ++ inst) || id.startsWith ("instH" ++ inst))
         | _ => false
-    let rec visit (_stx : Syntax) : IO Unit := do
+    let rec visit (_stx : Syntax) (_checked : Bool) : IO Unit := do
       let some pos := _stx.getPos? | return
       let note (kind op : String) (p : String.Pos.Raw) := do
         let at_ := map.toPosition p
         notes.modify (·.push s!"{path}:{at_.line}:{at_.column}  {kind} {op} in {n}\n")
+      if _stx.getAtomVal == "unchecked" then note "unchecked" "do" pos
+      if word && (_stx.getAtomVal == "Word" || _stx.getId == `Word || _stx.getId == `Adder.Surface.Word) then
+        note "wrapping" "Word" pos
+      -- Still visit operands for unchecked reads inside a checked expression.
+      let checked := _checked || _stx[0].getAtomVal == "checked!"
       if _stx.isOfKind `«term__[_]_!» || _stx.isOfKind ``Adder.Prelude.arrayRead then
         if used.contains `GetElem?.getElem! then note "unchecked" "getElem!" pos
       if _stx.isOfKind ``Adder.Prelude.arrayWrite then note "unchecked" "set!" pos
@@ -67,13 +74,13 @@ run_cmd do
                 `Adder.Prelude.ArraySlice.get, `Adder.Prelude.PackedSlice.get].contains c ||
                (id != "get" && c.getRoot == `Adder))) then
             note "unchecked" id pos
-      if _stx.getNumArgs == 3 then
+      if !checked && _stx.getNumArgs == 3 then
         let op := _stx[1].getAtomVal
         for (sym, inst) in [("+","Add"), ("-","Sub"), ("*","Mul"), ("/","Div"), ("%","Mod")] do
           if op != sym then continue
           -- Exclude ordinary Nat arithmetic and field operations.
           if wrapping inst then
             note "wrapping" op (_stx[1].getPos?.getD pos)
-      for child in _stx.getArgs do visit child
-    visit syntaxTree
+      for child in _stx.getArgs do visit child checked
+    visit syntaxTree false
   IO.FS.writeFile "Inspect.safety" (String.join (← notes.get).toList)

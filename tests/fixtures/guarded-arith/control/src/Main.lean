@@ -1,4 +1,5 @@
 import Adder.Prelude
+open scoped Adder.Surface.Unchecked
 open Adder.Surface
 
 -- The loop reader takes a Nat for the mutable word.

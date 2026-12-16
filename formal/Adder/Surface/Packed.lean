@@ -51,22 +51,11 @@ private def packedWidth (ty : Ident) : MacroM Nat := do
   | `u256 => return 32
   | _ => Macro.throwErrorAt ty "expected u8, u16, u32, u64, u128, u256, be32, le32, le64, le128 or bytes N"
 
-namespace View
+-- Layout declarations are available without opting into wrapping Nat operators.
 
-/-- Declare a structure of Nat values and byte offsets. `Header.read` is a
-    View. `Header.parse k` places the continuation directly after the guards.
-
-    packedLayout! Header [len : u16, nonpayable, key : bytes 20,
-      slice body : len max 1024, rest trailer] <
-
-    A group such as `group rows : 4 * 16` or `group rows : n max 4 * 16`
-    exposes `h.rows i` for i below the count. Strides are bytes.
-    Scalars are big-endian unless prefixed with le. Bytes, slices and rest store their starting
-    offsets. Only earlier scalars can size slices. The final mode compares
-    the consumed prefix with calldata length (exact, < or <=). A relative
-    layout may start `from 4 + offset max < 65536`. -/
-scoped macro "packedLayout! " layout:ident start:(packedStart)?
-    "[" fields:packedField,+ "]" mode:packedEnd : command => do
+private def expandLayout (layout : Ident) (start : Option (TSyntax `packedStart))
+    (fields : Array (TSyntax `packedField)) (mode : TSyntax `packedEnd)
+    (external : Bool) : MacroM Syntax := do
   let mut names : Array Ident := #[]
   let mut values : Array Term := #[]
   let mut scalars : Array Name := #[]
@@ -76,7 +65,7 @@ scoped macro "packedLayout! " layout:ident start:(packedStart)?
     let `(packedStart| from $n:num $[+ $x:ident max $b:packedBound]?) := s | Macro.throwUnsupported
     pure (n.getNat, x, b)
   else pure (0, none, none)
-  let mut fixed := initial
+  let mut fixed := if external then 4 else initial
   let mut largest := fixed
   let mut dynamic : Option Term := none
   if let some x := base then
@@ -91,12 +80,12 @@ scoped macro "packedLayout! " layout:ident start:(packedStart)?
       if n == 0 then return x
       if base.isNone then `(Adder.wadd $(quote n) $x) else `(Adder.wadd $x $(quote n))
   let mut ended := false
-  for field in fields.getElems do
+  for field in fields do
     if ended then Macro.throwErrorAt field "rest must be the last field"
     let pos ← position dynamic fixed
     match field with
     | `(packedField| nonpayable) =>
-      steps := steps.push (← `(doElem| require! (← View.callValue) == 0))
+      unless external do steps := steps.push (← `(doElem| require! (← View.callValue) == 0))
     | `(packedField| rest $id:ident) =>
       names := names.push id
       values := values.push pos
@@ -172,12 +161,34 @@ scoped macro "packedLayout! " layout:ident start:(packedStart)?
   let read := mkIdentFrom layout (layout.getId ++ `read)
   let mut body ← `(do $check:doElem; k ⟨$values,*⟩)
   for step in steps.reverse do body ← `(do $step:doElem; ($body:term))
+  if external then
+    let parser := mkIdentFrom layout (layout.getId ++ `parseExternal)
+    return (← `(@[packed_parser] def $parser {α : Type} (k : $layout → View α) : View α := $body)).raw
   let bases := base.toArray
   let decls ← `(structure $layout where
       ($names* : Nat)
     def $parse {α : Type} $[($bases : Nat)]* (k : $layout → View α) : View α := $body
     def $read $[($bases : Nat)]* : View $layout := $parse $bases* pure)
-  return ⟨mkNullNode (#[decls.raw] ++ accessors.map TSyntax.raw)⟩
+  return mkNullNode (#[decls.raw] ++ accessors.map TSyntax.raw)
 
-end View
+/-- Declare a structure of Nat values and byte offsets. `Header.read` is a
+    View. `Header.parse k` places the continuation directly after the guards.
+
+    packedLayout! Header [len : u16, nonpayable, key : bytes 20,
+      slice body : len max 1024, rest trailer] <
+
+    A group such as `group rows : 4 * 16` or `group rows : n max 4 * 16`
+    exposes `h.rows i` for i below the count. Strides are bytes.
+    Scalars are big-endian unless prefixed with le. Bytes, slices and rest store their starting
+    offsets. Only earlier scalars can size slices. The final mode compares
+    the consumed prefix with calldata length (exact, < or <=). A relative
+    layout may start `from 4 + offset max < 65536`. -/
+scoped macro "packedLayout! " layout:ident start:(packedStart)?
+    "[" fields:packedField,+ "]" mode:packedEnd : command => do
+  let decls ← expandLayout layout start fields.getElems mode false
+  if let some s := start then
+    unless s matches `(packedStart| from 4) do return ⟨decls⟩
+  let parser ← expandLayout layout start fields.getElems mode true
+  return ⟨mkNullNode #[decls, parser]⟩
+
 end Adder.Surface

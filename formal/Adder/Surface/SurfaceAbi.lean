@@ -52,6 +52,15 @@ private partial def canonical (type : Expr) (seen : NameSet := {}) : MetaM Strin
     if fields.isEmpty then unsupported type
     return "(" ++ String.intercalate "," fields.toList ++ ")"
 
+initialize packedParsers : TagAttribute ←
+  registerTagAttribute `packed_parser "selector-relative packedLayout! parser"
+
+def packedParser? (env : Environment) (t : Expr) : Option Name := do
+  let n ← t.constName?
+  let parser := n ++ `parseExternal
+  guard (packedParsers.hasTag env parser)
+  return parser
+
 /-- A product in result position is a list of Solidity results. A
     structure is one tuple result, with fields in constructor order. -/
 def inferSignature (decl : Name) : MetaM String := do
@@ -61,8 +70,13 @@ def inferSignature (decl : Name) : MetaM String := do
     for x in xs, i in [:xs.size] do
       let t ← inferType x
       let ty ← whnf t
-      if i == 0 && (ty.isConstOf ``Call || ty.isConstOf ``CallCtx) then continue
-      ins := ins.push (← canonical t)
+      if i == 0 && (ty.isConstOf ``Call || ty.isConstOf ``CallCtx || ty.isConstOf ``ChainCtx) then continue
+      if (packedParser? (← getEnv) ty).isSome then
+        unless xs.size == i + 1 && ins.isEmpty && result.isAppOf ``Surface.View do
+          throwError "a packed layout must be the sole payload of a View entry"
+        -- The selector names a byte payload. Its wire format is the layout.
+        ins := ins.push "bytes"
+      else ins := ins.push (← canonical t)
     let mut t ← whnf (if result.isAppOf ``Surface.View then mkApp (mkConst ``May [0]) result.appArg! else result)
     if t.isAppOfArity ``Except 2 then
       unless ← isDefEq (t.getArg! 0) (mkApp (mkConst ``List [0]) (mkConst ``Nat)) do unsupported result
@@ -98,6 +112,15 @@ theorem bang_tabulate [Inhabited α] :
   by_cases h : i < n
   · rw [getElem!_pos _ _ (by simpa [size_tabulate] using h), read_tabulate, ite_eq_left h]
   · rw [getElem!_neg _ _ (by simpa [size_tabulate] using h), ite_eq_right h]
+
+theorem get_tabulate [Inhabited α] [Monad m] [MonadExceptOf (List Nat) m] :
+    Surface.Checked.get (m := m) (tabulate n f) i =
+      if i < n then pure (f i) else throw (Surface.panicPayload 0x32) := by
+  unfold Surface.Checked.get
+  by_cases h : i < n
+  · rw [ite_eq_left (by simpa [size_tabulate] using h), getElem!_pos _ _ (by simpa [size_tabulate] using h),
+        read_tabulate, ite_eq_left h]
+  · rw [ite_eq_right (by simpa [size_tabulate] using h), ite_eq_right h]
 
 -- Project a selected word before the reader encounters the bounds proof.
 theorem selectWord {d : Domain} (p : Prop) [Decidable p] (x y : Word256 d) :
@@ -154,7 +177,7 @@ initialize registerBuiltinAttribute {
       let mut i := 0
       for x in xs do
         let t ← whnf (← inferType x)
-        if i == 0 && (t.isConstOf ``Call || t.isConstOf ``CallCtx) then continue
+        if i == 0 && (t.isConstOf ``Call || t.isConstOf ``CallCtx || t.isConstOf ``ChainCtx) then continue
         if let some ty := inputs[i]? then
           if t.isConstOf ``Nat then checkNatInput ty
         i := i + 1

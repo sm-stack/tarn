@@ -241,7 +241,10 @@ def Adder.Word256.bitNot {d} (x : Adder.Word256 d) : Adder.Word256 d := ~~~x
 
 namespace Adder.Surface
 export Adder.U256 (clz)
-export Adder (CallCtx May U256 I256 I128 IntN Bytes32 Address CallArray)
+export Adder (ChainCtx CallCtx hashTwo May U256 I256 I128 IntN Bytes32 Address CallArray)
+namespace U256
+export Adder.U256 (max)
+end U256
 
 structure BytesSlice where
   off : Nat
@@ -263,17 +266,17 @@ export Adder.Word256 (bitNot)
 def leadingZeros (x : Nat) := wclz x
 
 /-- Hash big-endian (word, byte offset, byte count) slices in order. -/
-def keccakPacked [CallCtx] (parts : List (Nat × Nat × Nat)) : Nat :=
-  keccakOf currentCall parts
+def keccakPacked [ChainCtx] (parts : List (Nat × Nat × Nat)) : Nat :=
+  keccakOf oracleCall parts
 
 /-- Follow the header with the same slice of every word in a fixed buffer. -/
-def keccakPrefixArray [CallCtx] (header : List (Nat × Nat × Nat))
+def keccakPrefixArray [ChainCtx] (header : List (Nat × Nat × Nat))
     (xs : Array Nat) (offset width : Nat) : Nat :=
   keccakPacked (header ++ Read.packedParts xs offset width)
 
 /-- Hash a header and a fixed number of lanes starting at a word index.
     Like an ordinary array read, a missing lane contributes a zero word. -/
-def keccakPrefixRange [CallCtx] (header : List (Nat × Nat × Nat))
+def keccakPrefixRange [ChainCtx] (header : List (Nat × Nat × Nat))
     (xs : Array Nat) (start count offset width : Nat) : Nat :=
   keccakPrefixArray header (Read.tabulate (fun i => xs[wadd start i]!) 0 count).toArray offset width
 
@@ -293,10 +296,10 @@ def calldataSize [CallCtx] : U256 := ⟨dataSize currentCall, Nat.mod_lt _ (by d
 def callValue [CallCtx] : U256 := ⟨Adder.callValue currentCall, Nat.mod_lt _ (by decide)⟩
 def keccakBytes [CallCtx] (off len : Nat) : Bytes32 :=
   ⟨Adder.keccakBytes currentCall (dataBytes currentCall off len), Nat.mod_lt _ (by decide)⟩
-def keccakWords [CallCtx] (xs : List U256) : Bytes32 :=
-  ⟨Adder.keccakOf currentCall (xs.map fun x => (x.val, 0, 32)), Nat.mod_lt _ (by decide)⟩
-def keccakWord [CallCtx] (x : U256) : Bytes32 :=
-  ⟨Adder.keccak currentCall [x.val], Nat.mod_lt _ (by decide)⟩
+def keccakWords [ChainCtx] (xs : List U256) : Bytes32 :=
+  ⟨Adder.keccakOf oracleCall (xs.map fun x => (x.val, 0, 32)), Nat.mod_lt _ (by decide)⟩
+def keccakWord [ChainCtx] (x : U256) : Bytes32 :=
+  ⟨Adder.keccak oracleCall [x.val], Nat.mod_lt _ (by decide)⟩
 def BytesSlice.wordAt [CallCtx] (s : BytesSlice) (i : Nat) := Surface.wordAt (wadd s.off i)
 def BytesSlice.byteAt [CallCtx] (s : BytesSlice) (i : Nat) := Surface.byteAt (wadd s.off i)
 def BytesSlice.keccak [CallCtx] (s : BytesSlice) := keccakBytes s.off s.len
@@ -381,6 +384,7 @@ def mapRange (n : Nat) (f : Nat → α) : Array α :=
   (Read.tabulate f 0 n).toArray
 
 namespace View
+def withChain (f : [ChainCtx] → α) : View α := fun cd => pure (@f ⟨cd.chain⟩)
 def context : View Call := fun cd => pure cd
 def fail {α : Type} (data : List Nat := []) : View α := throw data
 def loadWord (pos : Nat) : View Nat := fun cd => pure (cd pos)
@@ -393,13 +397,13 @@ def readScalar (start size : Nat) : View Bytes32 :=
 def keccakBytes (off len : Nat) : View Bytes32 :=
   fun cd => pure (@Surface.keccakBytes ⟨cd⟩ off len)
 def keccakWord (x : U256) := keccak x
-def keccakWords (xs : List U256) : View Bytes32 := fun cd => pure (@Surface.keccakWords ⟨cd⟩ xs)
+def keccakWords (xs : List U256) : View Bytes32 := fun cd => pure (@Surface.keccakWords ⟨cd.chain⟩ xs)
 def keccakPacked (parts : List (Nat × Nat × Nat)) : View Nat :=
   fun cd => pure (keccakOf cd parts)
 def keccakPrefixArray (header : List (Nat × Nat × Nat)) (xs : Array Nat) (off width : Nat) : View Nat :=
-  fun cd => pure (@Surface.keccakPrefixArray ⟨cd⟩ header xs off width)
+  fun cd => pure (@Surface.keccakPrefixArray ⟨cd.chain⟩ header xs off width)
 def keccakPrefixRange (header : List (Nat × Nat × Nat)) (xs : Array Nat) (start count off width : Nat) : View Nat :=
-  fun cd => pure (@Surface.keccakPrefixRange ⟨cd⟩ header xs start count off width)
+  fun cd => pure (@Surface.keccakPrefixRange ⟨cd.chain⟩ header xs start count off width)
 def keccakPrefixSlice (word : Nat) (s : BytesSlice) : View Nat :=
   fun cd => pure (@Surface.keccakPrefixSlice ⟨cd⟩ word s)
 

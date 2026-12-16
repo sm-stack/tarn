@@ -470,17 +470,24 @@ private partial def decodeInput (cd : Ident) (base slot width : Term) (ty : Stri
     throwError "unsupported tuple field {ty} for {t}"
   return ← `(Adder.Word256.read $cd $off)
 
-private def handler (cd : Ident) (name : Name) (sig : String) : TermElabM Term := do
+private def handler (cd : Ident) (name : Name) (sig : String) : TermElabM (Term × Bool) := do
   let .ok (inputs, outputs) := ABI.types sig | throwError "invalid ABI signature {sig}"
   if outputs.any (fun t => (t.contains '[' || t == "string") && !dynamicField t) then
     throwError "{name}: unsupported dynamic ABI result"
   let params ← forallTelescope (← getConstInfo name).type fun xs _ => xs.mapM fun x => do whnf (← inferType x)
+  let chain := params[0]?.any (·.isConstOf ``ChainCtx)
   let implicitCall := params[0]?.any (·.isConstOf ``CallCtx)
-  let call := implicitCall || params[0]?.any (·.isConstOf ``Call)
+  let call := chain || implicitCall || params[0]?.any (·.isConstOf ``Call)
   unless params.size == inputs.size + call.toNat do throwError "{name}: expected {inputs.size} ABI parameters and an optional leading Call"
   let mut app : Term := mkIdent (`_root_ ++ name)
-  if implicitCall then app ← `(@$(mkIdent (`_root_ ++ name)) (Adder.CallCtx.mk $cd))
+  if chain then app ← `(@$(mkIdent (`_root_ ++ name)) (Adder.ChainCtx.mk (Adder.Call.chain $cd)))
+  else if implicitCall then app ← `(@$(mkIdent (`_root_ ++ name)) (Adder.CallCtx.mk $cd))
   else if call then app ← `($app $cd)
+  if let some t := params[call.toNat]? then
+    if let some parser := ABI.packedParser? (← getEnv) t then
+      unless inputs == #["bytes"] && (← getConstInfo name).type.getForallBody.isAppOf ``Surface.View do
+        throwError "{name}: packed layouts require a single bytes selector and a View result"
+      return (← `(abi_words% $(quote sig) ($(mkIdent (`_root_ ++ parser)) $app $cd)), true)
   let mut decoders : Array (Ident × Term) := #[]
   let mut index := 0
   for i in [:inputs.size] do
@@ -520,7 +527,7 @@ private def handler (cd : Ident) (name : Name) (sig : String) : TermElabM Term :
   let mut body ← `(abi_words% $(quote sig) ($app))
   for (pair, decoder) in decoders.reverse do
     body ← `(Bind.bind $decoder (fun $pair => $body))
-  return body
+  return (body, false)
 
 -- Reduce projections of ABI tuples and immutable arrays before the ordinary
 -- reader pass. The composed equality keeps the original dispatcher
@@ -539,7 +546,7 @@ def lowerInputs (entry : Name) : CommandElabM Bool := do
   if tuples.isEmpty && replicated.isEmpty && !info.value.getUsedConstants.contains ``ABI.tabulate then return false
   let (value, proof) ← liftTermElabM do
     let mut rules : SimpTheorems := {}
-    for lemma in [``ABI.size_tabulate, ``ABI.read_tabulate, ``ABI.default_tabulate, ``ABI.bang_tabulate, ``ABI.selectWord, ``ABI.selectInt, ``ABI.selectAddress,
+    for lemma in [``ABI.get_tabulate, ``ABI.size_tabulate, ``ABI.read_tabulate, ``ABI.default_tabulate, ``ABI.bang_tabulate, ``ABI.selectWord, ``ABI.selectInt, ``ABI.selectAddress,
         ``Array.size_replicate, ``ABI.bang_replicate, ``Read.chooseEq] do
       rules ← rules.addConst lemma
     let e ← Core.transform info.value (pre := fun x => do
@@ -618,15 +625,23 @@ def exportContract (name : Name) : CommandElabM Name := do
   let entry := name ++ `entry
   let cd := mkIdent `cd
   let mut items := #[]
+  let mut packed := #[]
   let mut seen := #[]
   for (f,sig) in routes do
     let .ok (selector, _, _) := ABI.route sig | throwError "invalid ABI signature {sig}"
     if seen.contains selector then throwError "duplicate selector for {f}"
     seen := seen.push selector
-    let body ← liftTermElabM <| handler cd f sig
-    items := items.push (← `(($(quote sig), $body)))
+    let (body, isPacked) ← liftTermElabM <| handler cd f sig
+    if isPacked then packed := packed.push (selector, body)
+    else items := items.push (← `(($(quote sig), $body)))
+  -- Packed parsers already include the four selector bytes in their one
+  -- length test. Never insert an ABI head or dynamic-offset guard here.
+  let mut dispatch ← if items.isEmpty then `(throw []) else `(dispatchMay! $cd [$items,*])
+  for (id, body) in packed.reverse do
+    dispatch ← `(if Adder.weq (selector $cd) $(quote id) ≠ 0 then
+      (if Adder.callValue $cd = 0 then $body else throw []) else $dispatch)
   elabCommand (← `(def $(mkIdent (`_root_ ++ entry)) ($cd : Adder.Call) : Adder.May (List Nat) :=
-    dispatchMay! $cd [$items,*]))
+    $dispatch))
   if (returnSlots (← getEnv)).isSome then
     let decode := if pairedReturn (← getEnv) then ``Adder.Kernel.DynamicReturn.Pair.result else ``Adder.Kernel.DynamicReturn.result
     elabCommand (← `(def $(mkIdent (`_root_ ++ entry ++ `response)) ($cd : Adder.Call) :=
