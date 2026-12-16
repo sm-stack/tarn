@@ -153,17 +153,26 @@ private def dispatchRoutes (cd : Term) (routes : Array Term) (may : Bool) : Macr
       | _ => Macro.throwErrorAt item "expected (signature, handler) or (selector, argument count, handler) with an optional ABI signature"
     if let `(($_:str, $_)) := item then annotations := annotations + 1
     if let `(($_, $_, $_, $_:str)) := item then annotations := annotations + 1
-    let mut flag ← `(matchSelector $cd $sig $arity)
+    let mut flag ← if routes.size == 1 then `(matchSelector $cd $sig $arity)
+      else `(Adder.wand (Adder.wiszero (Adder.callValue $cd))
+        (Adder.wiszero (Adder.wlt (Adder.dataSize $cd) (4 + 32 * $arity))))
     -- A decoder knows only its slot. Here we also know the full head.
     for slot in offsets do
       flag ← `(Adder.wand $flag (Adder.wiszero (Adder.wlt (argWord $cd $(quote slot)) (32 * $arity))))
     let yes ← if may then pure result else `(Adder.Outcome.returns $result)
+    let arm ← if may then `(if $flag ≠ 0 then $yes else throw []) else `(ensure $flag $yes)
+    if routes.size == 1 then return arm
+    -- Each head includes the selector, even for zero-argument routes.
     rest := some (← match rest with
-      | none => if may then `(if $flag ≠ 0 then $yes else throw []) else `(ensure $flag $yes)
-      | some other => `(if $flag ≠ 0 then $yes else $other))
+      | some next => `(if Adder.weq sel $sig ≠ 0 then $arm else $next)
+      | none =>
+        -- Pure Outcome branches must end in equal-width returns.
+        if may then `(if Adder.weq sel $sig ≠ 0 then $arm else throw [])
+        else `(ensure (Adder.weq sel $sig) $arm))
   if annotations != 0 && annotations != routes.size then
     Macro.throwError "include ABI signatures on every route or set signatures in Adder.toml"
-  return rest.get!
+  `(let sel := Adder.wshr 224 (Adder.Call.word $cd 0)
+    $(rest.get!))
 
 /-- Route a nonpayable call to a list of result words. -/
 scoped macro "dispatch! " cd:term:arg " [" routes:term,+ "]" : term =>
