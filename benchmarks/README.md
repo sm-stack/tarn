@@ -1,54 +1,54 @@
-# Verified Osaka benchmarks
+# Eight verified Osaka benchmarks
 
-Each row records a past measurement for one input to a stateless verifier.
-Lean checked the selected runtime against its source. Each audit replayed
-the import closure with `leanchecker --fresh`. The proofs establish compiler
-correctness for those bytes. They leave protocol correctness, gas costs,
-deployment and the external adapters below to separate review.
+These H4 + Optimizer v2 results cover the runtimes audited at `0f37bff`.
+Every fresh kernel audit passed (`leanchecker --fresh`), including both
+Lighter keys. The last column shows passing Forge tests. Execution gas
+excludes transaction base and calldata charges. Sizes exclude creation code.
 
-| Project and fixture | Execution gas | Verified runtime | Comparison and coverage |
-| --- | ---: | ---: | --- |
-| [Broadcaster](broadcaster/README.md) · mainnet slot 2 | 209,839 | 3,762 B | Solidity used 796,502 gas (3.80×). Five expected differences in 45 vectors. |
-| [Falcon-512](falcon512/README.md) · KAT 16 | 831,082 | 4,678 B | 100 known-answer tests (KATs) and 5,000 differential cases. ETHFALCON Keccak-CTR variant. |
-| [leanSPHINCS-144](lean-sphincs-144/README.md) · key0_0 | 71,160 | 22,675 B | 13.0% below official Solidity at 81,822. Matched 696/696 outcomes. |
-| [leanSPHINCS-160](lean-sphincs-160/README.md) · key0_0 | 79,193 | 24,558 B | Upstream Solidity used 89,958 gas. Tested 37 calls and 552,000 single-bit mutations. |
-| [ML-DSA-44](mldsa/README.md) · seed | 1,138,659 | 19,398 B | 159,975,820 gas over 100 KATs vs Fireblocks at 172,581,722. Lower on 100/100 calls. |
-| [Lighter BLS12-381 PLONK](zklighter/README.md) · either batch and key | 354,699 | 10,424 B | Lighter used 357,074 gas and 8,073 B. GitHub and Ethereum mainnet keys tested separately. |
-| [Ziren STARK](ziren/README.md) · raw CompactShrink | 9,994,005 | 46,872 B across 3 contracts | 10,248,344 deploy gas vs OPSuccinct at 144,547,894 across 49 contracts. Raw execution costs 5.54% less. |
-| [Airbender](airbender/README.md) · raw registry proof | 3,339,460 | 43,449 B across 2 contracts | With the reporting adapter, 3,501,721 gas vs 3,656,477 for the published verifier. |
-
-Execution excludes transaction base and calldata charges. Runtime sizes
-exclude creation code. Each benchmark uses its own call format and meter.
-The optimizer can select a layout using the same inputs later measured.
+| Verifier and fixture | Execution gas | Verified runtime | Comparison | Proof modules | Forge |
+| --- | ---: | ---: | --- | ---: | ---: |
+| [Broadcaster](broadcaster/README.md) · mainnet slot 2 | 205,970 | 3,664 B | Solidity used 796,502 gas (3.87× as much, a 74.1% saving for Adder). Slot 5 used 205,647 gas in Adder. | 60 | 3/3 |
+| [Falcon-512](falcon512/README.md) · ETHFALCON KAT 16 | 830,567 | 4,677 B | The 100 known-answer tests (KATs) averaged 832,155.15 gas. | 10 | 3/3 |
+| [leanSPHINCS-144](lean-sphincs-144/README.md) · `key0_0` | 70,671 | 21,704 B | 13.6% below official Solidity (81,822) and 10 gas below hand-tuned ZeroDev (70,681). The `kat` fixture used 70,658 gas. | 220 | 4/4 |
+| [leanSPHINCS-160](lean-sphincs-160/README.md) · `key0_0` | 79,193 | 24,558 B | Ten valid calls averaged 79,203.9 gas vs 90,019.8 for Solidity (−12.0%). Only 18 B remain under EIP-170. | 190 | 12/12 |
+| [ML-DSA-44](mldsa/README.md) · `seed` | 1,180,713 kernel / 1,187,227 adapted | 19,510 B kernel | Cheaper on 100/100 KATs, totaling 165,284,884 gas vs 172,581,722 for Fireblocks (−4.23%). | 39 | 15/15 |
+| [Lighter BLS12-381 PLONK](zklighter/README.md) · batches 293213 and 293211 | 354,685 | 10,419 B | Solidity used 357,074 gas (−0.67% for Adder) and 8,073 B. | 58 per key | 12/12 |
+| [Ziren STARK](ziren/README.md) · `CompactShrink` | **9,839,824** raw / 10,142,955 Mode 3 | 48,392 B across 3 contracts | OPSuccinct used 10,580,055 raw (−7.00% for Adder) and 10,790,610 in Mode 3 (−6.00%). | 273 | 5/5 |
+| [Airbender v3](airbender/README.md) · `ethproofs_soundcalc` | **3,340,166** raw / 3,502,427 wrapped | 43,457 B across 2 contracts | ZKsync’s 2,794-line Yul verifier used 3,656,477 gas. Adder saved 8.65% raw and 4.21% wrapped. | 121 | 54/54 |
 
 ## How to read the results
 
-- **Broadcaster** checks a supplied block hash. Both implementations use
-  the same slot. They disagree on one inline proof and four malformed
-  encodings.
-- **Falcon-512** uses a prepared key. The 100 valid calls averaged
-  832,670.15 gas. KAT 16 measures a single Keccak-CTR signature.
-- **leanSPHINCS-144** saves gas on a valid signature but spends 479 more than
-  ZeroDev on that call. Across the mixed corpus, Adder averaged 72,577 gas
-  and official Solidity averaged 59,409.
-- **leanSPHINCS-160** uses 20-byte nodes. Its c-14e runtime has 18 bytes
-  of EIP-170 headroom. The valid signatures averaged 79,203.9 gas.
-- **ML-DSA-44** fits in one kernel. Gas includes a separate 483-byte
-  Solidity adapter outside the proof. Both implementations use a prepared
-  key contract. The comparison excludes key preparation and deployment.
-- **Lighter** spends 337,604 gas (95.2%) inside precompiles on batch 293213.
-  That leaves about 5% for EVM optimization at a fixed precompile workload.
-  Two fewer Modexp calls save 4,564 gas, while EVM logic costs 2,189 more.
-  Net savings are 2,375 gas (0.67%). Only the mainnet key accepts the two
-  real proofs.
-- **Ziren** saves 134,299,550 gas on raw deployment. The same proof uses
-  9,994,005 gas raw and 10,297,136 in Mode 3, compared with 10,580,055
-  and 10,790,610 for OPSuccinct. The Mode 3 comparison
-  includes the separate Solidity decoder outside the raw proof. The
-  [Osaka results](ziren/osaka.json) include runtime hashes for Main,
-  both satellites and the wrapper.
-- **Airbender** takes an unpadded 109,268-byte proof. The c-14d raw
-  measurement excludes the reporting adapter and registry call.
+Each project uses its own call format and meter. The optimizer can use the
+measured inputs to select a layout. Compilation proofs establish runtime
+agreement with Lean source. Gas, deployment and protocol correctness
+require separate evidence.
+
+- **Broadcaster** checks a supplied block hash. The 45 vectors ran on Lean,
+  Anvil and revm. Five expected differences from Solidity cover one inline
+  proof and four malformed encodings.
+- **Falcon-512** uses a prepared key and ETHFALCON’s Keccak-CTR variant.
+  Coverage includes 5,000 differential cases. All 512 noncanonical keys reverted.
+- **leanSPHINCS-144** uses the unmodified natural source. The ZeroDev
+  comparison applies to the valid `key0_0` call. Malformed inputs can
+  change the ranking.
+- **leanSPHINCS-160** covers 37 vectors and 552,000 single-bit mutations.
+  SHA-256 digests of the Correctness and Security files match upstream
+  `ethereum/lean-sphincs/formal`. The [soundness bridge](lean-sphincs-160/bridge/Bridge.lean)
+  proves that for every call (`∀ cd`) with matching oracles, returning one
+  implies valid ABI input and upstream acceptance. Exact boolean equivalence
+  requires canonical calls.
+- **ML-DSA-44** includes a separate 483 B Solidity adapter in the adapted
+  seed and KAT comparisons. The adapter lies outside the theorem. Both
+  implementations use prepared keys and exclude key preparation and deployment.
+- **Lighter** spends 95.2% of execution gas on precompiles for batch 293213.
+  Both proofs pass with the Ethereum mainnet key and fail with the GitHub
+  key, matching the corresponding Solidity builds.
+- **Ziren** uses one 206 KB proof. Mode 3 adds a Solidity wrapper outside
+  the raw theorem. OPSuccinct spans 48–49 contracts (658,679 B). Raw
+  deployment costs 10.57M gas for Adder vs 144.55M for OPSuccinct.
+- **Airbender** uses one 109,268 B registry proof. The wrapped call includes
+  the 590 B `IVerificationRegistry` adapter and registry call. Both sit
+  outside the raw theorem.
 
 ## Reproduction
 

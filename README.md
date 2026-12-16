@@ -35,41 +35,57 @@ fixed-point arithmetic. A project can expose several entry points.
 Adder targets stateless computation. Keep state transitions, access control
 and protocol integration in the calling application.
 
-## Six verified Osaka benchmarks
+## Eight verified Osaka benchmarks
 
-Each project below has a checked compilation theorem and a recorded fresh
-kernel audit. Gas measures execution on the named input, excluding the
-transaction base charge and calldata. Bytes count deployed Adder runtimes.
+These H4 + Optimizer v2 results cover the runtimes audited at `0f37bff`.
+Every fresh kernel audit passed (`leanchecker --fresh`), including both
+Lighter keys. The last column shows passing Forge tests. Execution gas
+excludes transaction base and calldata charges. Sizes exclude creation code.
 
-| Verifier and input | Gas | Bytes | Result |
-| --- | ---: | ---: | --- |
-| [Broadcaster](benchmarks/broadcaster/README.md) · mainnet slot 2 | 209,839 | 3,762 | Solidity used 796,502 gas (3.80×). Five expected differences in 45 vectors. |
-| [Falcon-512](benchmarks/falcon512/README.md) · KAT 16 | 831,082 | 4,678 | 100 known-answer tests and 5,000 differential cases with the ETHFALCON Keccak-CTR variant. |
-| [leanSPHINCS](benchmarks/lean-sphincs-144/README.md) · key0_0 | 71,160 | 22,675 | 13.0% below official Solidity at 81,822. All 696/696 outcomes matched. |
-| [ML-DSA-44](benchmarks/mldsa/README.md) · seed | 1,138,659 | 19,398 | 159,975,820 gas over 100 KATs vs Fireblocks at 172,581,722. Lower on every call. |
-| [Lighter BLS12-381 PLONK](benchmarks/zklighter/README.md) · two batches, both keys | 354,699 | 10,424 | Lighter used 357,074 gas and 8,073 bytes. Adder saves 0.67% gas. |
-| [Ziren STARK](benchmarks/ziren/README.md) · raw CompactShrink | 9,994,005 | 46,872 | 5.54% below OPSuccinct. Deployment costs 10,248,344 gas for 3 contracts vs 144,547,894 for 49. |
+| Verifier and fixture | Execution gas | Verified runtime | Comparison | Proof modules | Forge |
+| --- | ---: | ---: | --- | ---: | ---: |
+| [Broadcaster](benchmarks/broadcaster/README.md) · mainnet slot 2 | 205,970 | 3,664 B | Solidity used 796,502 gas (3.87× as much, a 74.1% saving for Adder). Slot 5 used 205,647 gas in Adder. | 60 | 3/3 |
+| [Falcon-512](benchmarks/falcon512/README.md) · ETHFALCON KAT 16 | 830,567 | 4,677 B | The 100 known-answer tests (KATs) averaged 832,155.15 gas. | 10 | 3/3 |
+| [leanSPHINCS-144](benchmarks/lean-sphincs-144/README.md) · `key0_0` | 70,671 | 21,704 B | 13.6% below official Solidity (81,822) and 10 gas below hand-tuned ZeroDev (70,681). The `kat` fixture used 70,658 gas. | 220 | 4/4 |
+| [leanSPHINCS-160](benchmarks/lean-sphincs-160/README.md) · `key0_0` | 79,193 | 24,558 B | Ten valid calls averaged 79,203.9 gas vs 90,019.8 for Solidity (−12.0%). Only 18 B remain under EIP-170. | 190 | 12/12 |
+| [ML-DSA-44](benchmarks/mldsa/README.md) · `seed` | 1,180,713 kernel / 1,187,227 adapted | 19,510 B kernel | Cheaper on 100/100 KATs, totaling 165,284,884 gas vs 172,581,722 for Fireblocks (−4.23%). | 39 | 15/15 |
+| [Lighter BLS12-381 PLONK](benchmarks/zklighter/README.md) · batches 293213 and 293211 | 354,685 | 10,419 B | Solidity used 357,074 gas (−0.67% for Adder) and 8,073 B. | 58 per key | 12/12 |
+| [Ziren STARK](benchmarks/ziren/README.md) · `CompactShrink` | **9,839,824** raw / 10,142,955 Mode 3 | 48,392 B across 3 contracts | OPSuccinct used 10,580,055 raw (−7.00% for Adder) and 10,790,610 in Mode 3 (−6.00%). | 273 | 5/5 |
+| [Airbender v3](benchmarks/airbender/README.md) · `ethproofs_soundcalc` | **3,340,166** raw / 3,502,427 wrapped | 43,457 B across 2 contracts | ZKsync’s 2,794-line Yul verifier used 3,656,477 gas. Adder saved 8.65% raw and 4.21% wrapped. | 121 | 54/54 |
 
 ### What changes the comparison
 
-**Input mix.** On valid signatures leanSPHINCS trails hand-tuned ZeroDev
-by 479 gas. The mixed corpus includes malformed inputs. Adder averaged
-72,577 gas there, above the official verifier's 59,409.
+Each project uses its own call format and meter. The optimizer can use the
+measured inputs to select a layout. Compilation proofs establish runtime
+agreement with Lean source. Gas, deployment and protocol correctness
+require separate evidence.
 
-**Proof boundary.** ML-DSA fits in a single verified kernel. The gas
-figures include a separate 483-byte Solidity adapter outside its proof.
-Both systems require prepared keys.
-
-**Precompiles.** On Lighter batch 293213, about 95% of Adder gas goes
-to precompiles. Two fewer Modexp calls save 4,564 gas while EVM logic
-costs 2,189 more. Both real proofs pass with the Ethereum mainnet key
-and fail with the GitHub key, matching each Solidity build.
-
-**Ziren CompactShrink.** Adder saves 586,050 gas on the raw proof and
-493,474 gas on [Mode 3](benchmarks/ziren/README.md#osaka-results)
-compared with OPSuccinct. Mode 3 uses 10,297,136 gas including a separate
-Solidity decoder outside the Lean theorem. The raw bundle uses Main and
-two automatically selected satellites.
+- **Broadcaster** checks a supplied block hash. The 45 vectors ran on Lean,
+  Anvil and revm. Five expected differences from Solidity cover one inline
+  proof and four malformed encodings.
+- **Falcon-512** uses a prepared key and ETHFALCON’s Keccak-CTR variant.
+  Coverage includes 5,000 differential cases. All 512 noncanonical keys reverted.
+- **leanSPHINCS-144** uses the unmodified natural source. The ZeroDev
+  comparison applies to the valid `key0_0` call. Malformed inputs can
+  change the ranking.
+- **leanSPHINCS-160** covers 37 vectors and 552,000 single-bit mutations.
+  SHA-256 digests of the Correctness and Security files match upstream
+  `ethereum/lean-sphincs/formal`. The [soundness bridge](benchmarks/lean-sphincs-160/bridge/Bridge.lean)
+  proves that for every call (`∀ cd`) with matching oracles, returning one
+  implies valid ABI input and upstream acceptance. Exact boolean equivalence
+  requires canonical calls.
+- **ML-DSA-44** includes a separate 483 B Solidity adapter in the adapted
+  seed and KAT comparisons. The adapter lies outside the theorem. Both
+  implementations use prepared keys and exclude key preparation and deployment.
+- **Lighter** spends 95.2% of execution gas on precompiles for batch 293213.
+  Both proofs pass with the Ethereum mainnet key and fail with the GitHub
+  key, matching the corresponding Solidity builds.
+- **Ziren** uses one 206 KB proof. Mode 3 adds a Solidity wrapper outside
+  the raw theorem. OPSuccinct spans 48–49 contracts (658,679 B). Raw
+  deployment costs 10.57M gas for Adder vs 144.55M for OPSuccinct.
+- **Airbender** uses one 109,268 B registry proof. The wrapped call includes
+  the 590 B `IVerificationRegistry` adapter and registry call. Both sit
+  outside the raw theorem.
 
 See the [comparison and reproduction guide](benchmarks/README.md) for
 the baselines, input provenance and per-project commands.
@@ -99,6 +115,7 @@ Its `Adder.toml` defines a successful call and a short call that must revert.
 adder test
 adder build
 adder profile
+adder inspect
 adder verify
 adder audit
 ```
@@ -108,6 +125,7 @@ adder audit
 | `adder test` | Two passing calls in revm using a fast build. |
 | `adder build` | The selected release runtime and its deployed size. |
 | `adder profile` | Execution gas per input for the selected runtime. |
+| `adder inspect` | The expanded `contract.entry` and its axioms. |
 | `adder verify` | The theorem, runtime digest and rejection of two altered runtimes. |
 | `adder audit` | A byte comparison, compiled theorem type check and fresh kernel replay. |
 
@@ -147,10 +165,14 @@ generated `contract.entry`. Review two layers to understand what it proves.
 
 | Layer | Files and physical line counts | What to review |
 | --- | --- | --- |
-| **Core Semantic TCB** (1,415 lines) | [Lang.lean](formal/Adder/Lang.lean) 714, [Plain.lean](formal/Adder/Plain.lean) 245, [Evm.lean](formal/Adder/Evm.lean) 456 | Calls, outcomes, source operations and EVM execution |
-| **Surface / ABI Specification Layer** (1,511 lines) | [PreludeSpec.lean](formal/Adder/Surface/PreludeSpec.lean) 427, [Types.lean](formal/Adder/Surface/Types.lean) 192, [Cursor.lean](formal/Adder/Surface/Cursor.lean) 104, [PreludeABI.lean](formal/Adder/Surface/PreludeABI.lean) 148, [DynamicReturn.lean](formal/Adder/Surface/DynamicReturn.lean) 400, [Precompiles.lean](formal/Adder/Precompiles.lean) 240 | Selector dispatch, input checks, typed values, return encoding and precompile behavior |
+| **Core Semantic TCB** (1,416 lines) | [Lang.lean](formal/Adder/Lang.lean) 714, [Plain.lean](formal/Adder/Plain.lean) 245, [Evm.lean](formal/Adder/Evm.lean) 457 | Calls, outcomes, source operations and EVM execution |
+| **Surface / ABI Specification Layer** (1,527 lines) | [PreludeSpec.lean](formal/Adder/Surface/PreludeSpec.lean) 432, [Types.lean](formal/Adder/Surface/Types.lean) 192, [Cursor.lean](formal/Adder/Surface/Cursor.lean) 104, [PreludeABI.lean](formal/Adder/Surface/PreludeABI.lean) 148, [DynamicReturn.lean](formal/Adder/Surface/DynamicReturn.lean) 400, [Precompiles.lean](formal/Adder/Precompiles.lean) 251 | Selector dispatch, input checks, typed values, return encoding and precompile behavior |
 
 These are whole-file counts (`wc -l`), including comments, proofs and syntax.
+The L1 guard rejects `STATICCALL` when `addr ≥ 2^160`. The L2 guard requires
+each `PUSH` immediate byte to be `< 256`. `Precompiles.lean` has no direct or
+transitive dependency on `Kernel.lean`.
+
 Review the definitions your entry uses, including [View.lean](formal/Adder/Surface/View.lean)
 (45 additional lines) for `View` handlers. The macros and elaborators in
 [Prelude.lean](formal/Adder/Prelude.lean) sit outside the specification TCB.
@@ -158,7 +180,7 @@ Inspect the expanded entry and its handlers to check that the generated
 selectors, argument order and results match the intended ABI.
 
 Lean's kernel, the selected toolchain and the reviewed definitions matter.
-The verified path uses no `native_decide`. The allowed dependencies are
+The verified path uses no `native_decide`. The compilation theorem’s allowed axioms are
 exactly `[propext, Quot.sound]`. **solc is outside the trusted computing
 base** for the runtime. Review Solidity callers and adapters separately.
 
@@ -190,6 +212,12 @@ fallback by limiting gas. [`Precompiles.tryWord`](docs/user-guide.md#call-an-osa
 explicitly opts one call into handling that failure. Its `none` arm can run
 on valid input if the caller supplies too little gas.
 
+The [EthLib bridge](bridges/ethlib/README.md) proves Osaka refinement for
+successful executions under its call-failure discipline. Its no-forgery
+result covers arbitrary gas, including failures under the 63/64 rule.
+Fetch the pinned sources once with `bridges/ethlib/fetch.sh`, then run
+`make check-bridge` to check the proofs and 36 `#guard_msgs` pins.
+
 Benchmark gas depends on the inputs and optimizer workload.
 Review projects before building them. Lake and Lean elaboration can run code.
 
@@ -200,7 +228,7 @@ Review projects before building them. Lake and Lean elaboration can run code.
 | [src/](src/) | Rust CLI, project driver, optimizer and code generation |
 | [formal/](formal/) | Lean semantics, frontend, checker and soundness proofs |
 | [evmrun/](evmrun/) | Osaka execution and measurement with revm |
-| [benchmarks/](benchmarks/README.md) | Six verifiers and packed arithmetic microbenchmarks |
+| [benchmarks/](benchmarks/README.md) | Eight verified Osaka benchmarks and reproduction instructions |
 | [examples/](examples/README.md) | Small contracts and worked kernels |
 | [tests/](tests/) | Six kernel suites and [compiler fixtures](tests/fixtures/README.md) |
 | [docs/](docs/README.md) | User guide and compiler design |
@@ -217,8 +245,8 @@ make -C tests/fixtures bench
 ```
 
 The last command compares graphs, bytes, results and gas for the high-level
-examples after the checks have built them. The six application benchmarks
+examples after the checks have built them. The eight application benchmarks
 have separate reproduction instructions.
 
-See [how to add an example](docs/starting-an-example.md) and the
-[third-party source credits](examples/README.md#third-party-source-credits).
+See [how to add an example](docs/starting-an-example.md) and
+[browse the examples](examples/README.md).
