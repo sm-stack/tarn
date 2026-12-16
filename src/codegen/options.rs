@@ -1,0 +1,341 @@
+use std::cell::Cell;
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Options {
+    /// Project candidates keep oversized frame sets relocatable.
+    pub project: bool,
+    pub objects: bool,
+    /// Compare loop-weighted execution and deployment cost in structured code.
+    pub hot: bool,
+    /// Wider operand search in the additional profiled layout.
+    pub deep_hot: bool,
+    /// Hoist overlapping hash prefixes and share straight switch tails.
+    pub cascade: bool,
+    pub table_only: bool,
+    pub frame_order: usize,
+    /// Materialize pooled constants with PUSH in loop bodies.
+    pub literal_turns: bool,
+    /// Fold certified literal offsets into the address instruction.
+    pub immediate_offsets: bool,
+    /// Fold a checked literal index into a fixed region base.
+    pub static_entries: bool,
+    /// Schedule across reads and split cheap values on long turns.
+    pub read_schedule: bool,
+    /// Include the one-time entry shuffle when comparing loop shapes.
+    pub entry_cost: bool,
+    /// Keep dominating spills across local edges.
+    pub keep_spills: bool,
+    /// Source body numbers selected for a bounded last-read search.
+    pub hot_bodies: [usize; 3],
+    /// Ranked source function IDs for relocatable object scheduling.
+    pub hot_frames: [Option<usize>; 16],
+    /// Try keeping a repeated wide literal on the stack within a segment.
+    pub pin: bool,
+    /// Reuse the next count as a descending index in straight turns.
+    pub fuse_count: bool,
+    /// Price alternative backedge orders locally on leaf loops.
+    pub align_turns: bool,
+    /// Make room for a complete operand list when DUP16 is insufficient.
+    pub deep_operands: bool,
+    /// Use deterministic cleanup and permutation at wide structured joins.
+    pub bounded_joins: bool,
+    /// Output word zero counts the payload words to return, excluding itself.
+    /// An out-of-capacity count returns no data. Structured kernels only.
+    pub counted_return: bool,
+    /// Checked head plus a dynamically sized calldata slice.
+    pub dynamic_return: bool,
+    /// Stream two slices with a checked ABI length word between them.
+    pub pair_return: bool,
+    pub beam: usize,
+    /// Longest operand arrangement tried before one operation.
+    pub max_moves: usize,
+    pub max_swap: usize,
+    /// How many operations ahead a copy of p may be placed.
+    pub lookahead: usize,
+    /// Moves explored beyond the shortest arrangement found.
+    pub slack: usize,
+    /// How many calls the contract is expected to get, as solc's
+    /// `optimizer_runs`: what a byte of code is worth against a unit of gas.
+    pub runs: u64,
+    /// Computed values a straight-line kernel keeps in memory: 0 for as few
+    /// as make a build, none where it builds without.
+    pub spill: usize,
+    /// Whether a build is made once more with swaps to any depth, and the
+    /// cheaper of the two kept (`wider`).
+    pub wide: bool,
+    /// The work of a search up to which the build is made once more with
+    /// `strict`, and kept where it is cheaper (`stricter`): 0 for never.
+    pub again: u64,
+    /// Whether the operands of an operation are sought a second time with
+    /// no copy of a value read for the last time, and both sets of
+    /// arrangements go to the beam: the search stops a few moves past the
+    /// first arrangement it finds, a DUP of such a value is one move, and
+    /// the arrangement that swaps it up and leaves no dead copy is often
+    /// never seen. Not the search as given: with it some kernels are
+    /// dearer, the beam being as wide as it was for twice the layouts.
+    pub strict: bool,
+    /// The work past which a search gives up: see `WORK`.
+    pub limit: u64,
+    /// Whether a function may write its results where a hash takes them
+    /// (`Fed`), and not leave them on the stack.
+    pub land: bool,
+    /// Which side of a branch falls into the place its sides meet, and so
+    /// pays no jump: the costlier, or with this the cheaper. The tool does
+    /// not know which way a call goes more often.
+    pub fall_cheap: bool,
+    /// How many turns a loop whose count is an input is expected to take,
+    /// where forms of a kernel that take its loops several turns at a time
+    /// are compared (`Structured::gas_at`). One, where nothing says: the
+    /// measure of every other choice.
+    pub turns: u64,
+    /// For a straight-line kernel with a repeated part: how many of its
+    /// repetitions one turn of the loop build takes.
+    pub period: usize,
+    /// Set by the layout of a kernel with more than one loop: the search
+    /// for the state a loop starts from may go as deep as a call's.
+    pub deep_entry: bool,
+    /// Set where no copy of a kernel was laid out: a stretch with no
+    /// branch that fails in the order as written is tried with each
+    /// operation where the first that reads it needs it (`needed_order`).
+    pub by_need: bool,
+    /// How long the stack may be before an operation where the scheduler
+    /// sends values to memory as it lays the code out (`evict`): 0 where it
+    /// sends none. Set by the layout of a kernel the stack cannot hold.
+    pub places: usize,
+    /// Force branch lowering for word choices in loop bodies.
+    pub turn_jumps: bool,
+    /// Where in memory the first of those values goes.
+    pub kept_from: usize,
+    /// How deep a swap goes where values are sent to memory: 16, the
+    /// deepest there is, unless a measurement asks for less.
+    pub reach: usize,
+    /// Whether each loop's state is tried in other orders than the
+    /// source's, and its operations at other places (`Shape`): off, one
+    /// layout of each loop is made, which bounds the time of a build.
+    pub shapes: bool,
+    /// Where in memory the first array of a kernel that keeps arrays
+    /// lies: past the code's own memory, which `emit_structured` finds by
+    /// laying the kernel out once before. 0 where it keeps none.
+    pub array_base: usize,
+    /// Dedicated word above hash scratch for a single packed read.
+    pub rom_scratch: usize,
+    /// Place packed literal arrays in a single CREATE2 data contract.
+    pub external_rom: bool,
+    /// Try the reduced array layout against the unmodified schedule.
+    pub reduce: bool,
+    /// Competing layout using demand-driven DAG scheduling.
+    pub pressure: bool,
+    /// Split cheap live ranges in the pressure layout.
+    pub remat: bool,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Options {
+            deep_hot: false,
+            hot_frames: [None; 16],
+            project: false,
+            objects: false,
+            static_entries: false,
+            read_schedule: false,
+            entry_cost: false,
+            keep_spills: false,
+            immediate_offsets: false,
+            hot_bodies: [usize::MAX; 3],
+            cascade: false,
+            table_only: false,
+            frame_order: 0,
+            fuse_count: false,
+            align_turns: false,
+            deep_operands: false,
+            bounded_joins: false,
+            pin: false,
+            literal_turns: false,
+            hot: false,
+            counted_return: false,
+            dynamic_return: false,
+            pair_return: false,
+            beam: 24,
+            max_moves: 5,
+            max_swap: 6,
+            lookahead: 3,
+            slack: 1,
+            runs: 500,
+            spill: 0,
+            wide: true,
+            again: 20_000_000,
+            strict: false,
+            limit: u64::MAX,
+            land: true,
+            fall_cheap: false,
+            turns: 1,
+            period: 1,
+            deep_entry: false,
+            by_need: false,
+            places: 0,
+            turn_jumps: false,
+            kept_from: 0,
+            reach: 16,
+            shapes: true,
+            array_base: 0,
+            rom_scratch: 0,
+            external_rom: false,
+            reduce: false,
+            pressure: false,
+            remat: false,
+        }
+    }
+}
+
+thread_local! {
+    /// What the search has done since it was last set to zero: the stack
+    /// layouts it has looked at while arranging operands. A limit on this
+    /// stands for a limit on time, and gives the same build on any machine.
+    pub(super) static WORK: Cell<u64> = const { Cell::new(0) };
+    // Additional search work shared by all selected turns of a layout.
+    pub(super) static HOT_LEFT: Cell<u64> = const { Cell::new(0) };
+}
+
+thread_local! {
+    /// Whether a stretch failed that the order by need might lay out,
+    /// since this was last read: what `Options::by_need` would try.
+    pub(super) static UNTRIED: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Notes that a stretch failed which another order of its operations
+/// might lay out.
+pub(super) fn untried() {
+    UNTRIED.with(|untried| untried.set(true));
+}
+
+/// Whether some stretch failed, since this was last asked, that
+/// `Options::by_need` would try in another order. Where none did, building
+/// again by need gives the same failure.
+pub fn order_untried() -> bool {
+    UNTRIED.with(|untried| untried.replace(false))
+}
+
+/// Swaps as deep as the EVM has.
+const WIDE_SWAP: usize = 16;
+/// The wider search may do this many times the work the search as given
+/// did, and is not tried where that work was more than `WIDE_UP_TO`.
+const WIDE_TIMES: u64 = 8;
+const WIDE_UP_TO: u64 = 16_000_000;
+
+/// The search that moves a last read may do this many times the work the
+/// search as given did. It does two to three times as much, so it is not
+/// tried where that work was more than `Options::again`.
+const STRICT_TIMES: u64 = 4;
+
+pub(super) const HOT_WORK: u64 = 24_000_000;
+
+/// What `build` gives, and the work the search did for it.
+pub fn worked<T>(build: impl FnOnce() -> T) -> (T, u64) {
+    WORK.with(|work| work.set(0));
+    HOT_LEFT.with(|left| left.set(HOT_WORK));
+    let built = build();
+    (built, WORK.with(|work| work.get()))
+}
+
+/// The search with swaps to any depth, to follow one as given that did
+/// `spent` work: its options, with a limit on its own work; or why it is
+/// not tried, which is nothing to tell where a depth was asked for. Deeper
+/// swaps find layouts the default misses and lose others the beam then
+/// crowds out, so neither depth is better everywhere, and the caller keeps
+/// the better build.
+pub fn deeper(opt: &Options, spent: u64) -> Result<Options, Option<&'static str>> {
+    if !opt.wide || opt.max_swap >= WIDE_SWAP {
+        return Err(None);
+    }
+    if spent > WIDE_UP_TO {
+        return Err(Some(
+            "swaps to any depth not tried: the search as given was past the limit for trying",
+        ));
+    }
+    Ok(Options {
+        max_swap: WIDE_SWAP,
+        wide: false,
+        limit: WIDE_TIMES * spent.max(100_000),
+        ..*opt
+    })
+}
+
+/// The search that moves a last read (`Options::strict`), to follow one
+/// as given that did `spent` work: its options, with a limit on its own
+/// work; or why it is not tried. Like `deeper`, a second build for the
+/// caller to keep where it is the better one.
+pub fn stricter(opt: &Options, spent: u64) -> Result<Options, Option<&'static str>> {
+    if opt.again == 0 || opt.strict {
+        return Err(None);
+    }
+    if spent > opt.again {
+        return Err(Some(
+            "no copy of a last read not tried: the search as given was past the limit for trying",
+        ));
+    }
+    Ok(Options {
+        strict: true,
+        wide: false,
+        again: 0,
+        limit: STRICT_TIMES * spent.max(100_000),
+        ..*opt
+    })
+}
+
+/// The builds to try after one as given that did `spent` work, each with
+/// what it is called: its options, or why it is not tried.
+pub fn others(
+    opt: &Options,
+    spent: u64,
+) -> [(&'static str, Result<Options, Option<&'static str>>); 2] {
+    [
+        ("swaps to any depth", deeper(opt, spent)),
+        ("no copy of a last read", stricter(opt, spent)),
+    ]
+}
+
+/// `build` as given and then each of `others`: one of those where `better`
+/// says so of it against what is kept till then; else that, as where the
+/// other fails or runs past its limit. `note` is told what became of each.
+pub fn wider<T>(
+    opt: &Options,
+    build: impl Fn(&Options) -> Result<T, String>,
+    better: impl Fn(&T, &T) -> bool,
+    note: impl Fn(&str),
+) -> Result<T, String> {
+    let (mut kept, spent) = worked(|| build(opt));
+    for (what, other) in others(opt, spent) {
+        let other = match other {
+            Ok(other) => other,
+            Err(why) => {
+                why.into_iter().for_each(&note);
+                continue;
+            }
+        };
+        kept = match (kept, worked(|| build(&other)).0) {
+            (Ok(a), Ok(b)) if better(&b, &a) => {
+                note(&format!("{what}: cheaper, kept"));
+                Ok(b)
+            }
+            (Ok(a), Ok(_)) => {
+                note(&format!("{what}: not cheaper"));
+                Ok(a)
+            }
+            (Ok(a), Err(why)) => {
+                note(&format!("{what}: {why}"));
+                Ok(a)
+            }
+            (Err(_), Ok(b)) => {
+                note(&format!("{what}: the only build"));
+                Ok(b)
+            }
+            (Err(why), Err(_)) => Err(why),
+        };
+    }
+    kept
+}
+
+/// The work done since it was last set to zero (`WORK`).
+pub(crate) fn work_done() -> u64 {
+    WORK.with(|work| work.get())
+}

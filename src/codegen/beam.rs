@@ -1,0 +1,558 @@
+use super::stack::{arrangements, droppable, legal, matches, swapped_up};
+use super::{
+    cleared, push_bytes, schedule, work_done, LayoutError, MemoryMap, Op, Options, TailSite, IMM,
+    WORK,
+};
+use ruint::aliases::U256;
+use std::collections::HashMap;
+use std::rc::Rc;
+
+/// Linked list of emitted chunks, shared between search states.
+pub(super) struct Chunk {
+    /// Leading scheduler moves. Never rewrite a witnessed memory
+    /// operation, a compound tail or a relocation as scratch access.
+    pub(super) moves: usize,
+    pub(super) prev: Option<Rc<Chunk>>,
+    pub(super) bytes: Vec<u8>,
+    pub(super) wit: Option<u32>,
+    pub(super) call: Option<TailSite>,
+}
+
+#[derive(Clone)]
+pub(super) struct State {
+    pub(super) stack: Vec<u32>,
+    pub(super) cost: u32,
+    pub(super) code: Option<Rc<Chunk>>,
+    /// The values kept in memory, each with its place, in the order of
+    /// the values: a place is the number of a word from `Options::kept_from`.
+    pub(super) mem: Vec<(u32, u16)>,
+    /// How many places this path has used at once, at most.
+    pub(super) top: u16,
+}
+
+impl State {
+    pub(super) fn byte_len(&self) -> usize {
+        let mut len = 0;
+        let mut cursor = self.code.as_deref();
+        while let Some(chunk) = cursor {
+            len += chunk.bytes.len();
+            cursor = chunk.prev.as_deref();
+        }
+        len
+    }
+
+    pub(super) fn bytes(&self) -> Vec<u8> {
+        let mut chunks = Vec::new();
+        let mut cursor = self.code.clone();
+        while let Some(chunk) = cursor {
+            chunks.push(chunk.bytes.clone());
+            cursor = chunk.prev.clone();
+        }
+        chunks.into_iter().rev().flatten().collect()
+    }
+
+    /// The pieces of code along this path, in order: the bytes of each
+    /// operation with the moves before it, the node the checker takes for
+    /// it, and the function it calls.
+    pub(super) fn chunks(&self) -> Vec<&Chunk> {
+        let mut out = Vec::new();
+        let mut cursor = self.code.as_deref();
+        while let Some(chunk) = cursor {
+            out.push(chunk);
+            cursor = chunk.prev.as_deref();
+        }
+        out.reverse();
+        out
+    }
+}
+
+/// Before `op`, a stack longer than `Options::places` sends away what it
+/// can of the slots a SWAP reaches that `op` does not read, until it is
+/// not: a copy nothing reads is dropped, and else the value whose next
+/// read (`next`) is furthest ahead is stored at the lowest place free.
+/// So what the operations soon read stays within a DUP's reach.
+fn evict(
+    mut state: State,
+    op: &Op,
+    need: &[u32],
+    next: &dyn Fn(u32) -> usize,
+    opt: &Options,
+) -> Result<State, LayoutError> {
+    let (mut cost, mut bytes) = (0, Vec::new());
+    while state.stack.len() > opt.places {
+        let len = state.stack.len();
+        let free = |at: usize| state.stack[at] & IMM == 0 && !op.req.contains(&state.stack[at]);
+        let kept = |v: u32| state.mem.iter().any(|&(k, _)| k == v);
+        let dead = |at: usize| {
+            let v = state.stack[at];
+            need[v as usize] == 0 || state.stack[..at].contains(&v) || kept(v)
+        };
+        let reach = (0..len.min(17))
+            .map(|depth| len - 1 - depth)
+            .filter(|&at| free(at));
+        let gone = reach.clone().find(|&at| dead(at));
+        let Some(at) = gone.or_else(|| reach.max_by_key(|&at| (next(state.stack[at]), at))) else {
+            break;
+        };
+        if at < len - 1 {
+            state.stack.swap(at, len - 1);
+            bytes.push(0x8f + (len - 1 - at) as u8);
+            cost += 3;
+        }
+        let v = state.stack.pop().expect("the stack is longer than none");
+        if gone.is_some() {
+            bytes.push(0x50);
+            cost += 2;
+            continue;
+        }
+        let place = (0..u16::MAX)
+            .find(|place| state.mem.iter().all(|&(_, taken)| taken != *place))
+            .ok_or_else(|| LayoutError::StackDepth("spill slot limit exceeded".into()))?;
+        let push = push_bytes(U256::from(MemoryMap::slot(opt.kept_from, place as usize)));
+        cost += if push[0] == 0x5f { 5 } else { 6 };
+        bytes.extend(push);
+        bytes.push(0x52);
+        state.mem.push((v, place));
+        state.mem.sort();
+        state.top = state.top.max(place + 1);
+    }
+    if !bytes.is_empty() {
+        state.cost += cost;
+        state.code = Some(Rc::new(Chunk {
+            moves: bytes.len(),
+            prev: state.code.take(),
+            bytes,
+            wit: None,
+            call: None,
+        }));
+    }
+    Ok(state)
+}
+
+/// Estimated future cost of what is on the stack: copies nothing will read.
+fn debt(stack: &[u32], need: &[u32], soon: &[u32]) -> u32 {
+    let mut left: HashMap<u32, u32> = HashMap::new();
+    let mut debt = 0;
+    for (depth, &slot) in stack.iter().rev().enumerate() {
+        let seen = left.entry(slot).or_insert(need[slot as usize]);
+        if *seen == 0 {
+            debt += if depth == 0 { 2 } else { 5 };
+        } else {
+            *seen -= 1;
+        }
+    }
+    for &v in soon {
+        if stack.contains(&v) && !stack.iter().rev().take(16).any(|&s| s == v) {
+            debt += 100_000;
+        }
+    }
+    debt
+}
+
+/// Estimate one move at the next instruction. A ready operand pair
+/// costs nothing in either legal orientation, but a last copy still
+/// needed afterwards must be duplicated. A top dead slot can be popped.
+pub(super) fn next_move(stack: &[u32], op: &Op, need: &[u32], mem: &[(u32, u16)]) -> u32 {
+    if matches(stack, op) && legal(stack, op, need, mem) {
+        0
+    } else if droppable(stack, need) {
+        // The POP is already charged in debt.
+        0
+    } else if op.imms.contains(&U256::ZERO) {
+        2
+    } else {
+        3
+    }
+}
+
+/// Schedule `ops` from every state in `beam`. `need` counts the reads still ahead
+/// of each value and is advanced past `ops`.
+pub(super) fn run(
+    ops: &[Op],
+    beam: Vec<State>,
+    need: &mut Vec<u32>,
+    p: u32,
+    opt: &Options,
+) -> Result<Vec<State>, String> {
+    run_with(ops, beam, need, p, opt, false).map_err(String::from)
+}
+
+/// With `tidy`, an operand nothing reads afterwards is moved and never
+/// copied, so that no dead copy of it stays on the stack: for where what is
+/// left under the operands cannot be popped later.
+pub(super) fn run_with(
+    ops: &[Op],
+    mut beam: Vec<State>,
+    need: &mut Vec<u32>,
+    p: u32,
+    opt: &Options,
+    tidy: bool,
+) -> Result<Vec<State>, LayoutError> {
+    if opt.beam == 0 || beam.is_empty() {
+        return Err("empty scheduling beam".into());
+    }
+    if opt.pressure && ops.len() >= 3 {
+        // The pressure scheduler has a string API and calls back into this
+        // beam with pressure off. Recover its category at that boundary.
+        return schedule::schedule(ops, beam, need, p, opt, tidy).map_err(|why| {
+            if work_done() > opt.limit {
+                LayoutError::BudgetExceeded(why)
+            } else {
+                LayoutError::StackDepth(why)
+            }
+        });
+    }
+    // Where each value is read, for what is sent to memory.
+    let mut reads: HashMap<u32, Vec<usize>> = HashMap::new();
+    if opt.places > 0 {
+        for (i, op) in ops.iter().enumerate() {
+            op.values()
+                .for_each(|v| reads.entry(v).or_default().push(i));
+        }
+    }
+    for (i, op) in ops.iter().enumerate() {
+        if WORK.with(|work| work.get()) > opt.limit {
+            return Err(LayoutError::BudgetExceeded(
+                "past the limit on its work".into(),
+            ));
+        }
+        // Operands of this operation may be copied; p may also be placed ahead of time.
+        let mut dup_ok = vec![false; need.len()];
+        for v in op.values() {
+            let used = op.req.iter().filter(|&&r| r == v).count() as u32;
+            // An operation that takes a value twice needs its copy.
+            dup_ok[v as usize] = !tidy || need[v as usize] > used || used > 1;
+        }
+        if ops[i..ops.len().min((i + 1).saturating_add(opt.lookahead))]
+            .iter()
+            .any(|o| o.req.contains(&p))
+        {
+            dup_ok[p as usize] = true;
+        }
+        let soon: Vec<u32> = ops
+            .get(i + 1)
+            .map(|o| o.values().collect())
+            .unwrap_or_default();
+
+        // With `strict`, the arrangements that copy no value read for the
+        // last time come first, then those of the search as given. Not for
+        // a call of many arguments, whose search without a copy goes as
+        // deep as a call's may.
+        let strict = (opt.strict && !tidy && !(op.is_call() && op.req.len() > 4)).then(|| {
+            let mut strict = dup_ok.clone();
+            for v in op.values().filter(|&v| v != p) {
+                let used = op.req.iter().filter(|&&r| r == v).count() as u32;
+                strict[v as usize] = need[v as usize] > used || used > 1;
+            }
+            strict
+        });
+        let strict = strict.filter(|strict| *strict != dup_ok);
+
+        if opt.places > 0 {
+            let next = |v: u32| {
+                reads
+                    .get(&v)
+                    .and_then(|at| at.iter().copied().find(|&at| at > i))
+                    .unwrap_or(usize::MAX)
+            };
+            beam = beam
+                .into_iter()
+                .map(|state| evict(state, op, need, &next, opt))
+                .collect::<Result<_, _>>()?;
+        }
+        let mut best: HashMap<(Vec<u32>, Vec<(u32, u16)>), State> = HashMap::new();
+        let offer = |best: &mut HashMap<(Vec<u32>, Vec<(u32, u16)>), State>,
+                     from: &State,
+                     stack: Vec<u32>,
+                     cost: u32,
+                     mut bytes: Vec<u8>| {
+            // In multi-loop shape search an entry shuffle can change the
+            // entire next loop. Preserve beam ordering until emission.
+            let cost = if op.tail.len() != 1
+                || op.call.is_some()
+                || opt.shapes && opt.deep_entry && opt.array_base == 0
+            {
+                cost
+            } else {
+                cost - Op::orient(&mut bytes, op.commutes)
+            };
+            let key = (stack, from.mem.clone());
+            if best.get(&key).is_some_and(|s| s.cost <= cost) {
+                return;
+            }
+            let moves = if op.scratch_access() {
+                bytes.len()
+            } else {
+                bytes.len() - op.tail.len()
+            };
+            let code = Some(Rc::new(Chunk {
+                moves,
+                prev: from.code.clone(),
+                bytes,
+                wit: op.wit,
+                call: op.call,
+            }));
+            best.insert(
+                key.clone(),
+                State {
+                    stack: key.0,
+                    cost,
+                    code,
+                    mem: key.1,
+                    top: from.top,
+                },
+            );
+        };
+        // An operation that is no instruction, a new name for its one
+        // operand (the end of a branch's side): where the operand is read
+        // for the last time and lies once on the stack, it takes the name
+        // where it lies, and is not brought to the top for it.
+        let named = op.req.len() == 1
+            && op.req[0] != IMM
+            && op.tail.is_empty()
+            && op.more.is_empty()
+            && !op.is_call()
+            && op.gas == 0;
+        for state in &beam {
+            if let Some(result) = op.result.filter(|_| {
+                named
+                    && need[op.req[0] as usize] == 1
+                    && state.stack.iter().filter(|&&v| v == op.req[0]).count() == 1
+            }) {
+                let stack: Vec<u32> = state
+                    .stack
+                    .iter()
+                    .map(|&v| if v == op.req[0] { result } else { v })
+                    .collect();
+                offer(&mut best, state, stack, state.cost, Vec::new());
+            }
+            let moved = strict.as_ref().map_or(Vec::new(), |strict| {
+                arrangements(&state.stack, op, need, strict, opt, false, &state.mem)
+            });
+            let given = arrangements(&state.stack, op, need, &dup_ok, opt, false, &state.mem);
+            for (mut stack, moves_cost, mut bytes) in moved.into_iter().chain(given) {
+                stack.truncate(stack.len() - op.req.len());
+                if let Some(result) = op.result {
+                    stack.push(result);
+                }
+                stack.extend(&op.more);
+                bytes.extend_from_slice(&op.tail);
+                offer(
+                    &mut best,
+                    state,
+                    stack,
+                    state.cost + moves_cost + op.gas,
+                    bytes,
+                );
+            }
+        }
+        // Pushing the first argument can bury the last one below DUP16.
+        // Only retry a failed beam. Evict non-operands until even the
+        // deepest input can be copied after the other operands are pushed.
+        // The ordinary slot allocator and segment reloads own these spills.
+        if best.is_empty()
+            && opt.deep_operands
+            && opt.places > 0
+            && (1..=16).contains(&op.req.len())
+        {
+            let room = Options {
+                places: opt.places.min(17 - op.req.len()),
+                ..*opt
+            };
+            let next = |v: u32| {
+                reads
+                    .get(&v)
+                    .and_then(|at| at.iter().copied().find(|&at| at > i))
+                    .unwrap_or(usize::MAX)
+            };
+            for from in &beam {
+                let state = evict(from.clone(), op, need, &next, &room)?;
+                if let Some((mut stack, gas, mut bytes)) =
+                    swapped_up(&state.stack, op, need, opt, &state.mem)
+                {
+                    stack.truncate(stack.len() - op.req.len());
+                    stack.extend(op.result);
+                    stack.extend(&op.more);
+                    bytes.extend_from_slice(&op.tail);
+                    offer(&mut best, &state, stack, state.cost + gas + op.gas, bytes);
+                }
+            }
+        }
+        // Where none is within reach, the copies nothing reads are dropped
+        // first and the search is made again from there: the search for
+        // one operation's operands takes the cheapest moves and leaves
+        // what it copied for the last time where it lay, and under enough
+        // of those a value still to be read lies past a DUP16. Only then:
+        // a build that found an arrangement keeps it.
+        if best.is_empty() {
+            for state in &beam {
+                let (stack, spent, dropped) = cleared(&state.stack, need);
+                if spent == 0 {
+                    continue;
+                }
+                for (mut stack, moves_cost, moves) in
+                    arrangements(&stack, op, need, &dup_ok, opt, false, &state.mem)
+                {
+                    stack.truncate(stack.len() - op.req.len());
+                    if let Some(result) = op.result {
+                        stack.push(result);
+                    }
+                    stack.extend(&op.more);
+                    let bytes: Vec<u8> = dropped
+                        .iter()
+                        .chain(&moves)
+                        .chain(&op.tail)
+                        .copied()
+                        .collect();
+                    offer(
+                        &mut best,
+                        state,
+                        stack,
+                        state.cost + spent + moves_cost + op.gas,
+                        bytes,
+                    );
+                }
+            }
+        }
+        // Where no arrangement is within the moves allowed for the state a
+        // loop starts from (`tidy`) in a kernel of several loops, where it
+        // lies as the loop before left it: the search goes as deep as a
+        // call's does. Not elsewhere: a build that cannot be laid out has
+        // to fail soon, and one that could not be must not come to be.
+        if best.is_empty() && !op.is_call() && tidy && opt.deep_entry {
+            for state in &beam {
+                for (mut stack, moves_cost, mut bytes) in
+                    arrangements(&state.stack, op, need, &dup_ok, opt, true, &state.mem)
+                {
+                    stack.truncate(stack.len() - op.req.len());
+                    if let Some(result) = op.result {
+                        stack.push(result);
+                    }
+                    stack.extend(&op.more);
+                    bytes.extend_from_slice(&op.tail);
+                    offer(
+                        &mut best,
+                        state,
+                        stack,
+                        state.cost + moves_cost + op.gas,
+                        bytes,
+                    );
+                }
+            }
+        }
+        if best.is_empty() {
+            // Preserve evicted values in their slots. Use the free suffix
+            // for a deterministic permutation when even the operand set
+            // alone exceeds DUP16 (e.g. a wide internal call).
+            if opt.deep_operands && opt.places > 0 {
+                for state in &beam {
+                    let mut imms = op.imms.clone();
+                    let mut places = op.places.clone();
+                    places.resize(imms.len(), None);
+                    let mut stack: Vec<_> = state
+                        .stack
+                        .iter()
+                        .copied()
+                        .enumerate()
+                        .filter_map(|(i, v)| {
+                            (need[v as usize] as usize > op.req.iter().filter(|&&x| x == v).count()
+                                && !state.stack[..i].contains(&v)
+                                && !state.mem.iter().any(|&(x, _)| x == v))
+                            .then_some(v)
+                        })
+                        .collect();
+                    let mut target = stack.clone();
+                    for &v in &op.req {
+                        if let Some(&(_, slot)) = state.mem.iter().find(|&&(x, _)| x == v) {
+                            target.push(IMM | imms.len() as u32);
+                            imms.push(U256::ZERO);
+                            places.push(Some(MemoryMap::slot(opt.kept_from, slot as usize)));
+                        } else {
+                            target.push(v);
+                        }
+                    }
+                    let first = state
+                        .mem
+                        .iter()
+                        .map(|&(_, i)| i as usize + 1)
+                        .max()
+                        .unwrap_or(0);
+                    let base = MemoryMap::slot(opt.kept_from, first);
+                    let Some((cost, mut bytes)) =
+                        MemoryMap::restack(base, &state.stack, &target, &imms, &places)
+                    else {
+                        continue;
+                    };
+                    let mut from = state.clone();
+                    from.top = from.top.max(
+                        u16::try_from(first + state.stack.len())
+                            .map_err(|_| "restack exceeds spill slot limit")?,
+                    );
+                    stack.extend(op.result);
+                    stack.extend(&op.more);
+                    bytes.extend_from_slice(&op.tail);
+                    offer(&mut best, &from, stack, state.cost + cost + op.gas, bytes);
+                }
+            }
+        }
+        if best.is_empty() {
+            // What the operation reads, as the first layout tried has it.
+            let stack = beam.first().map_or(&[][..], |state| &state.stack[..]);
+            let depth = |v: u32| {
+                stack
+                    .iter()
+                    .rposition(|&s| s == v)
+                    .map(|at| stack.len() - at)
+            };
+            let reads = match op.values().map(depth).collect::<Option<Vec<usize>>>() {
+                None => format!(
+                    "it reads a value that is not among the {} on the stack",
+                    stack.len()
+                ),
+                Some(depths) => format!(
+                    "what it reads lies up to {} deep among the {} values on the stack",
+                    depths.iter().max().unwrap_or(&0),
+                    stack.len()
+                ),
+            };
+            let missing: Vec<_> = op
+                .values()
+                .filter(|v| !stack.contains(v) && !beam[0].mem.iter().any(|x| x.0 == *v))
+                .collect();
+            return Err(LayoutError::StackDepth(format!("operation {i}: no stack arrangement within reach: {reads} (arity {}, tidy {tidy}, slots {}, missing {missing:?})", op.req.len(), opt.places)));
+        }
+        for v in op.values() {
+            need[v as usize] -= 1;
+        }
+        let next = ops.get(i + 1).filter(|_| opt.deep_hot && opt.hot);
+        let mut ranked: Vec<(u32, State)> = best
+            .into_values()
+            .map(|s| {
+                let moves = next.map_or(0, |op| next_move(&s.stack, op, need, &s.mem));
+                (s.cost + debt(&s.stack, need, &soon) + moves, s)
+            })
+            .collect();
+        ranked.sort_by(|a, b| {
+            a.0.cmp(&b.0)
+                .then_with(|| a.1.stack.cmp(&b.1.stack))
+                .then_with(|| a.1.mem.cmp(&b.1.mem))
+        });
+        // A place is free once its value was read for the last time.
+        ranked
+            .iter_mut()
+            .for_each(|(_, s)| s.mem.retain(|&(v, _)| need[v as usize] > 0));
+        ranked.truncate(opt.beam);
+        beam = ranked.into_iter().map(|(_, s)| s).collect();
+    }
+    Ok(beam)
+}
+
+pub(super) fn count_reads(lists: &[&[Op]], values: usize) -> Vec<u32> {
+    let mut need = vec![0u32; values];
+    for op in lists.iter().flat_map(|ops| ops.iter()) {
+        for v in op.values() {
+            need[v as usize] += 1;
+        }
+    }
+    need
+}

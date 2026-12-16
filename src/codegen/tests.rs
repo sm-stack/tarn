@@ -1,0 +1,315 @@
+use super::beam::next_move;
+use super::stack::{arrangements_new, matches, swapped_up};
+use super::*;
+
+/// An operation that reads `req`, the deepest first, and leaves nothing.
+fn reads(req: Vec<u32>, imms: Vec<U256>) -> Op {
+    Op {
+        req,
+        imms,
+        commutes: false,
+        result: None,
+        tail: Vec::new(),
+        gas: 0,
+        wit: None,
+        places: Vec::new(),
+        more: Vec::new(),
+        traits: None,
+        call: None,
+    }
+}
+
+#[test]
+fn hot_priority_keeps_the_modulus_and_prices_a_needed_copy() {
+    let mut op = reads(vec![0, 1, 2], vec![]);
+    op.commutes = true;
+    assert_eq!(next_move(&[0, 2, 1], &op, &[1, 1, 1], &[]), 0);
+    assert_eq!(next_move(&[2, 0, 1], &op, &[1, 1, 1], &[]), 3);
+    assert_eq!(next_move(&[0, 2, 1], &op, &[1, 2, 1], &[]), 3);
+    assert_eq!(next_move(&[1, 0, 2, 1], &op, &[1, 2, 1], &[]), 0);
+    assert_eq!(next_move(&[0, 2, 1, 3], &op, &[1, 1, 1, 0], &[]), 0);
+}
+
+#[test]
+fn deep_swap_exposes_a_last_use_below_the_default_window() {
+    let mut op = reads(vec![10, 0], vec![]);
+    op.commutes = true;
+    let stack: Vec<_> = (0..12).collect();
+    let opt = Options {
+        max_moves: 1,
+        max_swap: 12,
+        ..Options::default()
+    };
+    let routes = arrangements_new(&stack, &op, &[1; 12], &[true; 12], &opt, true, &[]);
+    assert!(routes
+        .iter()
+        .any(|(s, gas, bytes)| matches(s, &op) && *gas == 3 && bytes == &[0x9a]));
+}
+
+#[test]
+fn commutative_tails_absorb_only_instruction_aligned_swaps() {
+    for op in [1, 2, 8, 9, 0x14, 0x16, 0x17, 0x18] {
+        let mut bytes = vec![0x60, 0x90, 0x90, op];
+        assert_eq!(Op::orient(&mut bytes, false), 0);
+        assert_eq!(Op::orient(&mut bytes, true), 3);
+        assert_eq!(bytes, [0x60, 0x90, op]);
+        assert_eq!(Op::orient(&mut bytes, true), 0);
+    }
+    assert_eq!(Op::orient(&mut vec![0x90, 3], true), 0);
+}
+
+#[test]
+fn deep_search_can_push_the_live_operand_last() {
+    let mut op = reads(vec![0, 1], vec![]);
+    op.commutes = true;
+    let opts = Options::default();
+    let start = [1, 0, 2];
+    let need = [2, 1, 1];
+    let (_, gas, moves) = swapped_up(&start, &op, &need, &opts, &[]).unwrap();
+    assert_eq!((gas, moves), (6, vec![0x91, 0x81]));
+}
+
+#[test]
+fn comparisons_absorb_a_swap_but_never_push_data() {
+    for (lt, gt) in [(0x10, 0x11), (0x12, 0x13)] {
+        let mut op = reads(vec![1, 0], vec![]);
+        op.tail = vec![lt];
+        op.gas = 3;
+        let start = State {
+            stack: vec![0, 1],
+            cost: 0,
+            code: None,
+            mem: vec![],
+            top: 0,
+        };
+        let states = run_with(
+            &[op.clone()],
+            vec![start],
+            &mut vec![1, 1],
+            2,
+            &Options::default(),
+            true,
+        )
+        .unwrap();
+        assert_eq!(states[0].bytes(), [gt]);
+        assert_eq!(states[0].cost, 3);
+        let mut data = vec![0x61, 0x80, 0x90, lt];
+        assert_eq!(Op::orient(&mut data, false), 0);
+        assert_eq!(data, [0x61, 0x80, 0x90, lt]);
+    }
+}
+
+#[test]
+fn wide_entry_can_evict_non_operands_when_copies_bury_a_live_value() {
+    let mut args: Vec<_> = (0..9).map(|i| IMM | i).collect();
+    args.push(0);
+    let op = reads(args, (1..=9).map(U256::from).collect());
+    let start = State {
+        stack: (0..13).collect(),
+        cost: 0,
+        code: None,
+        mem: vec![],
+        top: 0,
+    };
+    let mut need = vec![1; 13];
+    need[0] += 1;
+    let opt = Options {
+        places: 32,
+        deep_operands: true,
+        max_moves: 1,
+        max_swap: 1,
+        ..Options::default()
+    };
+    let states = run_with(&[op], vec![start.clone()], &mut need, 13, &opt, false).unwrap();
+    for state in states {
+        assert_eq!(state.top, 6);
+        let mut live = state.stack;
+        live.extend(state.mem.iter().map(|&(v, _)| v));
+        live.sort_unstable();
+        assert_eq!(live, start.stack);
+    }
+}
+
+#[test]
+fn place_last_use_before_push_and_copy() {
+    for (arg, tail) in [(IMM, vec![0x60, 7]), (1, vec![0x81])] {
+        let op = reads(vec![0, arg], vec![U256::from(7)]);
+        let (_, cost, code) =
+            swapped_up(&[0, 1, 2], &op, &[1, 2, 1], &Options::default(), &[]).unwrap();
+        assert_eq!(code, [vec![0x91], tail].concat());
+        assert_eq!(cost, 6);
+    }
+    let mut op = reads((0..6).collect(), vec![]);
+    op.call = Some(TailSite::Call(0));
+    let plans = arrangements_new(
+        &op.req,
+        &op,
+        &[1; 6],
+        &[true; 6],
+        &Options::default(),
+        false,
+        &[],
+    );
+    assert_eq!(plans, vec![(op.req, 0, vec![])]);
+}
+
+#[test]
+fn a_last_argument_at_dup16_can_survive_two_pushes() {
+    let op = reads(vec![IMM, IMM | 1, 0], vec![U256::from(7), U256::from(8)]);
+    let start = State {
+        stack: (0..16).collect(),
+        cost: 0,
+        code: None,
+        mem: vec![],
+        top: 0,
+    };
+    let mut need = vec![1; 16];
+    need[0] += 1;
+    let opt = Options {
+        places: 16,
+        max_moves: 3,
+        max_swap: 2,
+        ..Options::default()
+    };
+    let try_layout = |options: &Options| {
+        run_with(
+            std::slice::from_ref(&op),
+            vec![start.clone()],
+            &mut need.clone(),
+            16,
+            options,
+            false,
+        )
+    };
+    assert!(try_layout(&opt).is_err());
+    let states = try_layout(&Options {
+        deep_operands: true,
+        ..opt
+    })
+    .unwrap();
+    for state in states {
+        assert_eq!(state.top, 2);
+        let mut live = state.stack.clone();
+        live.extend(state.mem.iter().map(|&(v, _)| v));
+        live.sort_unstable();
+        assert_eq!(live, start.stack);
+    }
+}
+
+#[test]
+fn operands_past_the_search_are_swapped_up_two_swaps_each() {
+    // Arrange: eight values in the stack's order turned round, each
+    // read once and not after.
+    let op = reads((0..8).collect(), Vec::new());
+    let start: Vec<u32> = (0..8).rev().collect();
+    let need = vec![1; 8];
+
+    // Act
+    let (stack, cost, bytes) =
+        swapped_up(&start, &op, &need, &Options::default(), &[]).expect("an arrangement");
+
+    // Assert: the operands in their order, by swaps alone.
+    assert_eq!(stack, op.req);
+    assert!(bytes.iter().all(|b| (0x90..=0x9f).contains(b)));
+    assert_eq!(cost as usize, 3 * bytes.len());
+}
+
+#[test]
+fn an_operand_read_twice_and_one_needed_later_are_copied_first() {
+    // Arrange: value 0 read twice, value 1 read once here and once
+    // more later, and an immediate not yet on the stack.
+    let op = reads(vec![0, 1, 0, IMM], vec![U256::from(7)]);
+    let need = vec![2, 2];
+
+    // Act
+    let (stack, _, bytes) =
+        swapped_up(&[1, 0], &op, &need, &Options::default(), &[]).expect("an arrangement");
+
+    // Assert: a copy of 1 is left under the operands, and the code
+    // has two DUPs and the PUSH.
+    assert_eq!(stack, vec![1, 0, 1, 0, IMM]);
+    assert_eq!(
+        bytes.iter().filter(|b| (0x80..=0x8f).contains(*b)).count(),
+        2
+    );
+    assert!(bytes.windows(2).any(|w| w == [0x60, 7]));
+}
+
+#[test]
+fn a_value_on_top_takes_the_place_of_the_dead_copy_that_holds_its_own() {
+    // Arrange: where two sides of a branch meet, words 3 and 5 as
+    // one side left them and 7 computed; the other side computed
+    // all three anew (6, 7, 8 on top), so that the old 0 and 2
+    // and a value 4 only the first side read are dead.
+    let layout = [7, 1, 8, 9, 6];
+    let start = [0, 1, 2, 9, 4, 6, 7, 8];
+    let mut need = vec![1; 10];
+    [0, 2, 4].iter().for_each(|&dead: &usize| need[dead] = 0);
+
+    // Act
+    let aimed = cleared_toward(&start, &need, &layout);
+    let plain = cleared(&start, &need);
+
+    // Assert: each dead copy goes for one swap and one pop, and the
+    // stack is then the layout; dropped the shallowest first, the
+    // same swaps leave three words out of place.
+    assert_eq!(aimed.0, layout);
+    assert_eq!(aimed.1, 15);
+    assert_eq!(aimed.2, vec![0x94, 0x50, 0x95, 0x50, 0x90, 0x50]);
+    assert_eq!(plain.1, 15);
+    assert_ne!(plain.0, layout);
+}
+
+#[test]
+fn a_dead_copy_no_value_above_is_wanted_at_is_dropped_as_before() {
+    // Arrange: nothing of the layout lies above the dead copies.
+    let start = [0, 1, 2, 3];
+    let need = vec![0, 1, 0, 1];
+
+    // Act
+    let aimed = cleared_toward(&start, &need, &[1, 3]);
+
+    // Assert
+    assert_eq!(aimed, cleared(&start, &need));
+}
+
+#[test]
+fn swaps_only_need_the_accessible_suffix() {
+    let start: Vec<u32> = (0..23).collect();
+    let need = vec![1; 23];
+    let plan = |v| {
+        swapped_up(
+            &start,
+            &reads(vec![v], vec![]),
+            &need,
+            &Options::default(),
+            &[],
+        )
+    };
+    let (end, _, bytes) = plan(6).unwrap();
+    assert_eq!(bytes, [0x9f]);
+    assert_eq!(end[..6], start[..6]);
+    assert!(plan(5).is_none());
+}
+
+#[test]
+fn a_last_use_can_move_from_swap16_before_duplication() {
+    // Arrange: value 0 read twice, its one copy seventeen deep.
+    let op = reads(vec![0, 0], Vec::new());
+    let start: Vec<u32> = (0..17).collect();
+    let need = vec![2; 17];
+
+    // Act
+    let found = swapped_up(&start, &op, &need, &Options::default(), &[]);
+
+    // Assert
+    assert_eq!(found.unwrap().2, [0x9f, 0x80]);
+    assert!(swapped_up(
+        &(0..18).collect::<Vec<_>>(),
+        &op,
+        &[2; 18],
+        &Options::default(),
+        &[]
+    )
+    .is_none());
+}
