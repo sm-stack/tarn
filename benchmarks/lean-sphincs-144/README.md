@@ -10,6 +10,13 @@ and **70,658 gas** on `kat`. On `key0_0` that is 13.6% below the official
 Solidity verifier (81,822 gas) and 10 gas below ZeroDev (70,681 gas).
 All 36 endpoint switches use 16-byte strides.
 
+`adder inspect` expands the manifest entry `verify` and its helpers.
+The bytecode theorem relates the runtime to `verify.asWords cd`.
+Verification passed for **220 proof modules** with axioms
+`[propext, Quot.sound]`. The audit matched every runtime byte to
+`Verified.code` and passed both tamper checks and fresh kernel replay
+(`leanchecker --fresh AuditReplay`).
+
 The SHA-256 of the decoded runtime is
 `98b57474fbd7b840ce79880c543680320f7aaaaec9b1f8451d2b82724d7edd5a`.
 
@@ -20,21 +27,22 @@ the following commands.
 
 ```sh
 export LEAN_NUM_THREADS=2 CHECK_JOBS=2 CARGO_BUILD_JOBS=2
-make build lean
+(cd formal && lake build Adder)
+cargo build --release --workspace
 export PATH="$PWD/target/release:$PATH"
 cd benchmarks/lean-sphincs-144
-adder check
-adder test
-adder build -j 2
+ADDER_OPT_DIAG=1 adder build -j 2
+adder inspect
 adder verify -j 2
 adder audit -j 2
-forge test -vv --gas-report
+forge test -vv
 ```
 
-[Forge](test/Sphincs.t.sol) checks the two valid signatures, a changed
-message and short input. Read the named execution logs for the two valid
-signatures. Verification and fresh replay of the 220 proof modules can
-each take many minutes.
+[Forge](test/Sphincs.t.sol) passed all four tests. Both valid signatures
+returned 1, the changed message returned 0 and short input reverted.
+Compare the named `Verifier execution gas` logs with the optimizer's
+`opt selected case` lines. The Forge test totals include the cost of
+the test harness.
 
 An earlier runtime matched 696/696 outcomes including 12 reverts. Across
 that mixed corpus, Adder averaged 72,577 gas versus 59,409 for official
