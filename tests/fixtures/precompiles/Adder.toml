@@ -1,4 +1,4 @@
-name = "p2"
+name = "precompiles"
 adder_path = "../../.."
 
 [[test]]

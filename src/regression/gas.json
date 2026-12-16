@@ -1,7 +1,7 @@
 {
   "baseline": "d885154",
   "projects": {
-    "tests/fixtures/f6": {
+    "tests/fixtures/mixed-returns": {
       "gas": {
         "one word": 1044,
         "two words": 1211,
@@ -62,7 +62,7 @@
       },
       "bytes": 345
     },
-    "tests/fixtures/f5/pair": {
+    "tests/fixtures/typed-abi/pair": {
       "gas": {
         "two words": 115,
         "record": 142
@@ -102,7 +102,7 @@
     }
   },
   "optimized": {
-    "tests/fixtures/f6": {
+    "tests/fixtures/mixed-returns": {
       "bytes": 1039,
       "gas": {
         "one word": 1005,
@@ -146,7 +146,7 @@
         "seven siblings": 1141
       }
     },
-    "tests/fixtures/f5/pair": {
+    "tests/fixtures/typed-abi/pair": {
       "bytes": 72,
       "gas": {
         "two words": 115,

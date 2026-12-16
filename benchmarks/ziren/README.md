@@ -48,24 +48,24 @@ and checks that deployment fails.
 
 ## Reproduce
 
-Use the repository Lean toolchain, release binaries, Python 3.11 or later,
+Use the repository Lean toolchain, release binaries,
 Foundry 1.7.1 and solc 0.8.30. Run from the repository root.
 
 ```sh
 export LEAN_NUM_THREADS=2 CHECK_JOBS=2 CARGO_BUILD_JOBS=2
-cargo build --release -p adder -p evmrun
+cargo build --release -p adder -p evmrun -p bench
 export PATH="$PWD/target/release:$PATH"
 cd benchmarks/ziren
 adder check
 adder build -j 2
 adder profile
-python3 measure.py --fixtures
+cargo run --release -p bench -- ziren-measure --fixtures
 lake exe replay
 adder verify -j 2
 adder audit -j 2
-python3 tamper.py
+cargo run --release -p bench -- check-integrity ziren
 forge test -vv --gas-report
-python3 measure.py > .adder/osaka.json
+cargo run --release -p bench -- ziren-measure > .adder/osaka.json
 ```
 
 The native Lean executable imports Main directly. The fixture step checks
@@ -75,7 +75,7 @@ in `.adder/out`. Forge deploys the generated
 creation code via the deterministic deployer and checks every Adder runtime.
 The separate Mode 3 wrapper expands the packet and calls Main.
 Use the named gas logs for this fixture. Forge's test totals include file
-parsing, fixture checks and repeated calls. The Python harness starts its
+parsing, fixture checks and repeated calls. The Rust harness starts its
 own local Osaka Anvil, checks the exact forwarded bytes and reconciles
 transaction receipts with the release revm opcode trace.
 
@@ -90,7 +90,7 @@ transaction receipts with the release revm opcode trace.
   [OPSuccinct](https://github.com/ProjectZKM/OPSuccinct/tree/f7fcb145efb4602369ab3a2282e166612286e3f9/contracts/ziren-shrink-verifier).
   The MIT [dictionary decoder](test/HashDictionaryWire.sol) adapts that
   revision to track the output cursor directly. Both ABI hashes are pinned
-  in Forge and Python.
+  in Forge and Rust.
 - [Replay.lean](Replay.lean) independently decodes Mode 3 and checks the
   two encodings and 16 raw plus eight compressed mutations. [Parity.lean](Parity.lean)
   checks paired byte reversal, chip transcript serialization, field products,

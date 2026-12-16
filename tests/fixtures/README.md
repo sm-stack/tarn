@@ -7,13 +7,14 @@ packages for equivalence proofs.
 
 | Directory | Coverage |
 | --- | --- |
-| [f5](f5/) | Typed inputs, nominal representations and refinement |
-| [f6](f6/) | Mixed static and dynamic returns |
-| [f7](f7/) | Nested calldata and error decoding |
-| [c10](c10/) | Control flow, arrays and split deployments |
-| [c11](c11/) | Guarded arithmetic and selector isolation |
-| [c12b](c12b/) | Profile-guided split placement |
-| [p2](p2/) | Osaka precompiles |
+| [typed-abi](typed-abi/) | Typed inputs, nominal representations and refinement |
+| [mixed-returns](mixed-returns/) | Mixed static and dynamic returns |
+| [nested-calldata](nested-calldata/) | Nested calldata and error decoding |
+| [control-arrays](control-arrays/) | Control flow, arrays and split deployments |
+| [guarded-arith](guarded-arith/) | Guarded arithmetic and selector isolation |
+| [split-pgo](split-pgo/) | Profile-guided split placement |
+| [inlining](inlining/) | Function inlining and split calls |
+| [precompiles](precompiles/) | Osaka precompiles |
 | [legacy](legacy/) | Reference kernels, input generators and expected outputs |
 
 The [do-notation tests](../do/) compare against the calldata, Merkle and exp64
@@ -21,15 +22,18 @@ reference packages in [legacy](legacy/). The constants in
 [Exp64.Pow](legacy/exp64/formal/Exp64/Pow.lean) come from yieldspace-tv at
 `850faa47` (GPL-3.0-or-later).
 
-The scalar [live loop](c10/live/src/Main.lean) checks for a break before
+The scalar [live loop](control-arrays/live/src/Main.lean) checks for a break before
 the revert. With the reverse order the optimizer can emit a break before
 the proof generator has established the required condition. The tests are
 mutually exclusive because the loop runs over indices 0–3 and the revert
-requires 5. The [array variant](c10/heaplive/src/Main.lean) checks the
+requires 5. The [array variant](control-arrays/heaplive/src/Main.lean) checks the
 revert first.
 
 From the root, `make check` runs the kernel suites, examples and shared
 harness. Then `make -C tests/fixtures bench` compares graphs, runtime bytes,
-outputs and gas. Run `make -C tests/fixtures/p2 check` separately for the
+outputs and gas. Run `make -C tests/fixtures/precompiles check` separately for the
 precompile suite. Rust integration tests live in [smoke.rs](../../src/project/smoke.rs)
 and [regression.rs](../../src/regression.rs).
+
+Run `make -C tests/fixtures roundtrip` to build the mixed-return runtime
+and check 20 calls through Cast, Osaka revm and Cast's ABI decoder.

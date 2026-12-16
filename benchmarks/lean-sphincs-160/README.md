@@ -131,8 +131,8 @@ The contract package has no dependency on the optional bridge.
 `test/vectors.bin` contains the 37 ABI calls from upstream's
 `evm/test/LeanSphincs.t.sol` in source order. Ten accept, six have invalid
 digit sums, and 21 have modified roots. To regenerate the file from the
-pinned checkout, run `python3 test/fixtures.py /path/to/lean-sphincs`.
-The script also regenerates both profiling calls and compares the Solidity
+pinned checkout, run `cargo run --release -p bench -- sphincs160-fixtures /path/to/lean-sphincs`.
+The Rust helper also regenerates both profiling calls and compares the Solidity
 source byte for byte.
 
 For each valid vector, the suite flips each bit of the four fixed words and

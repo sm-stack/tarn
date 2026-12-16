@@ -1,4 +1,4 @@
-import f6.src.Main
+import «mixed-returns».src.Main
 
 -- Generate the same dispatcher that the project verifies.
 run_cmd do discard <| Adder.Prelude.exportContract `Mixed

@@ -13,10 +13,7 @@ REV := 5963b463446797461491b3262172f91e4214c11c
 check: fetch reference build verify audit vectors bench profile
 
 fetch:
-	mkdir -p "$(BENCH)"
-	test -d "$(UP)/.git" || git clone https://github.com/openintentsframework/broadcaster "$(UP)"
-	cd "$(UP)" && git checkout --detach $(REV) && git submodule update --init --depth 1 lib/openzeppelin-contracts
-	cd "$(UP)" && npm ci --ignore-scripts --no-audit --no-fund
+	cargo run --release -p bench -- broadcaster-fetch
 
 reference:
 	test "$$(git -C "$(UP)" rev-parse HEAD)" = "$(REV)"
@@ -32,10 +29,10 @@ verify:
 
 audit:
 	$(ADDER) audit -j 2
-	python3 tamper.py
+	cargo run --release -p bench -- check-integrity broadcaster
 
 vectors:
-	node vectors.cjs
+	cargo run --release -p bench -- broadcaster-vectors
 	cd .adder && lake env lean ../Replay.lean
 
 bench:

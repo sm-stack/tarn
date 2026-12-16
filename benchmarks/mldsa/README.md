@@ -29,7 +29,11 @@ Keep `--gas-report` for the reported account costs. The [Forge suite](test/MlDsa
 uses [checked-in vectors](test/vectors/) and the [Fireblocks implementation](fireblocks/).
 It covers pure mode with an empty context, including malformed signatures.
 The optimizer profiles [KAT 11](fixtures/kat11.bin) and [KAT 43](fixtures/kat43.bin).
-The [fixture generator](fixtures.mjs) writes those calls alongside the test shards.
+To regenerate the calls and test shards, check out [Fireblocks](https://github.com/fireblocks-labs/evm-ml-dsa-verifier/tree/cca262b537a5ac2ee55efb427e5c61de0308e566)
+at `cca262b537a5ac2ee55efb427e5c61de0308e566` and run
+`cargo run --release -p bench -- mldsa-fixtures /path/to/evm-ml-dsa-verifier`.
+The [Rust generator](../../tools/bench/src/mldsa.rs) prepares public keys and
+reproduces the deterministic seed and padding cases.
 
 Gas includes the [483-byte Solidity adapter](AdderVerifier.sol). Only the
 kernel has a compilation proof. Both implementations require an authenticated

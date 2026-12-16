@@ -73,7 +73,7 @@ fn gas_ratchet_and_foundry() {
         run(dir, &["build", "--fast", "--verify-ir", "-j", "1"]);
         let profile = run(dir, &["profile"]);
         budget::check(&name, &profile, expected);
-        if name == "tests/fixtures/f6" {
+        if name == "tests/fixtures/mixed-returns" {
             fs::create_dir(dir.join("test")).unwrap();
             for file in ["test/Mixed.t.sol", "foundry.toml"] {
                 fs::copy(Path::new(&name).join(file), dir.join(file)).unwrap();
@@ -126,7 +126,7 @@ fn pgo_selection() {
     let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
-    fixture(dir, "tests/fixtures/f5/pair");
+    fixture(dir, "tests/fixtures/typed-abi/pair");
     let path = dir.join("Adder.toml");
     let mut text = fs::read_to_string(&path)
         .unwrap()
@@ -166,19 +166,19 @@ fn pgo_selection() {
 fn computed_returns_and_shared_records() {
     let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
     for name in [
-        "tests/fixtures/c10/flags",
-        "tests/fixtures/c10/branchless",
-        "tests/fixtures/c10/frames",
-        "tests/fixtures/c10/stress",
-        "tests/fixtures/c10/heapstress",
-        "tests/fixtures/c10/heap10",
-        "tests/fixtures/c10/live",
-        "tests/fixtures/c10/heaplive",
-        "tests/fixtures/c10/bundle",
-        "tests/fixtures/c10/multi",
-        "tests/fixtures/c10/consumer",
-        "tests/fixtures/c10/affine",
-        "tests/fixtures/c10",
+        "tests/fixtures/control-arrays/flags",
+        "tests/fixtures/control-arrays/branchless",
+        "tests/fixtures/control-arrays/frames",
+        "tests/fixtures/control-arrays/stress",
+        "tests/fixtures/control-arrays/heapstress",
+        "tests/fixtures/control-arrays/heap10",
+        "tests/fixtures/control-arrays/live",
+        "tests/fixtures/control-arrays/heaplive",
+        "tests/fixtures/control-arrays/bundle",
+        "tests/fixtures/control-arrays/multi",
+        "tests/fixtures/control-arrays/consumer",
+        "tests/fixtures/control-arrays/affine",
+        "tests/fixtures/control-arrays",
     ] {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path();
@@ -237,7 +237,7 @@ fn computed_returns_and_shared_records() {
             assert_eq!(plan.matches("FN ").count(), 2);
             assert_eq!(plan.matches("CALL ").count(), 4);
             assert!(plan.contains("FORK ") && plan.contains("JOIN "));
-        } else if name == "tests/fixtures/c10" {
+        } else if name == "tests/fixtures/control-arrays" {
             fs::create_dir(dir.join("test")).unwrap();
             for file in ["test/Tails.t.sol", "foundry.toml"] {
                 fs::copy(Path::new(name).join(file), dir.join(file)).unwrap();
@@ -263,7 +263,7 @@ fn entry_edit_reuses_satellite_proofs() {
     let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
-    fixture(dir, "tests/fixtures/c10/bundle");
+    fixture(dir, "tests/fixtures/control-arrays/bundle");
     // The two mutations deliberately change the result. Keep the pricing
     // input but allow the result to vary as the entry changes.
     let path = dir.join("Adder.toml");
@@ -317,7 +317,7 @@ fn checked_multiply_does_not_leak_into_sibling_selector() {
     let panel = |name: &str| {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path();
-        fixture(dir, &format!("tests/fixtures/c11/{name}"));
+        fixture(dir, &format!("tests/fixtures/guarded-arith/{name}"));
         run(dir, &["build", "--fast", "--verify-ir", "-j", "1"]);
         let code = evmrun::from_hex(&fs::read_to_string(dir.join(".adder/out/benchmath.hex")).unwrap());
         let world = evmrun::World::new(&code);

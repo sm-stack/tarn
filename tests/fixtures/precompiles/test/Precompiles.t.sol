@@ -16,7 +16,7 @@ import {IBls12g2add, Bls12g2addDeploy} from "../bls12G2Add/.adder/out/Bls12g2add
 import {IBls12g2msm, Bls12g2msmDeploy} from "../bls12G2Msm/.adder/out/Bls12g2msmDeploy.sol";
 import {IBls12mapfptog1, Bls12mapfptog1Deploy} from "../bls12MapFpToG1/.adder/out/Bls12mapfptog1Deploy.sol";
 import {IBls12mapfp2tog2, Bls12mapfp2tog2Deploy} from "../bls12MapFp2ToG2/.adder/out/Bls12mapfp2tog2Deploy.sol";
-import {IP2, P2Deploy} from "../.adder/out/P2Deploy.sol";
+import {IPrecompiles, PrecompilesDeploy} from "../.adder/out/PrecompilesDeploy.sol";
 import {IGroth, GrothDeploy} from "../groth/.adder/out/GrothDeploy.sol";
 import {IBls, BlsDeploy} from "../bls/.adder/out/BlsDeploy.sol";
 import {IRipemd, RipemdDeploy} from "../ripemd/.adder/out/RipemdDeploy.sol";
@@ -24,13 +24,13 @@ import {IRipemd, RipemdDeploy} from "../ripemd/.adder/out/RipemdDeploy.sol";
 // Native Osaka reference calls. Fixtures come from go-ethereum
 // core/vm/testdata/precompiles, with file and case names below.
 contract OsakaVectors {
-    IP2 api;
+    IPrecompiles api;
     IGroth groth;
     IBls bls;
     IRipemd ripemd;
 
     function setUp() public {
-        api = P2Deploy.deploy();
+        api = PrecompilesDeploy.deploy();
         groth = GrothDeploy.deploy();
         bls = BlsDeploy.deploy();
         ripemd = RipemdDeploy.deploy();

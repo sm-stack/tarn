@@ -11,5 +11,5 @@ for i in {1..50}; do
   sleep .1
 done
 kill -0 "$pid"
-node measure.cjs
+cargo run --release -p bench -- broadcaster-measure
 (cd "${TMPDIR:-/tmp}/adder-bench/broadcaster-forge" && forge test --use 0.8.30)

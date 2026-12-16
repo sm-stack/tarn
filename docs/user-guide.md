@@ -272,8 +272,8 @@ Use `Bytes32`, `Address`, `Bool` and `BytesSlice` for `bytes32`, `address`,
 `bool` and `bytes`. An immutable `Array Bytes32` or `Array U256` parameter
 exposes a dynamic array. Direct size and index observations become calldata
 reads. Guard the index when an invalid index should revert. See the
-[typed example](../tests/fixtures/f7/src/Main.lean) and its
-[Solidity calls](../tests/fixtures/f7/test/Proof.t.sol).
+[typed example](../tests/fixtures/nested-calldata/src/Main.lean) and its
+[Solidity calls](../tests/fixtures/nested-calldata/test/Proof.t.sol).
 For more complex calldata access, use the existing `CallArray` interface.
 Bare `Nat` and the legacy word notation in `Adder.Prelude` need an explicit
 `@[abi "..."]` signature.
@@ -348,8 +348,8 @@ the five bytes left-aligned in the third. Use a slice within the decoded
 input when computing a subrange. Heap arrays and tuples containing
 dynamic fields are outside this interface.
 
-See the [six-route project](../tests/fixtures/f6/src/Main.lean) and its
-[round-trip tests](../tests/fixtures/f6/roundtrip.py).
+See the [six-route project](../tests/fixtures/mixed-returns/src/Main.lean) and its
+[round-trip tests](../tools/bench/src/fixtures.rs).
 
 ### Guard a loop and update an array
 

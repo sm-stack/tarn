@@ -22,7 +22,7 @@ reference: .adder/reference/mainnet.json
 	test -d $(UP)/.git || git clone --depth 1 https://github.com/elliottech/lighter-contracts.git $(UP)
 	git -C $(UP) cat-file -e $(REV) || git -C $(UP) fetch --depth 1 origin $(REV)
 	git -C $(UP) archive $(REV) contracts/ZkLighterVerifier.sol contracts/interfaces/IZkLighterVerifier.sol | tar -x -C .adder/reference
-	node mainnet.mjs
+	cargo run --release -p bench -- zklighter-mainnet
 	"$(SOLC)" --version | grep 'Version: 0.8.25+'
 	cd .adder/reference && "$(SOLC)" $(FLAGS) -o . contracts/ZkLighterVerifier.sol
 	cd .adder/reference && "$(SOLC)" $(FLAGS) -o mainnet contracts/Mainnet.sol
@@ -39,4 +39,4 @@ audit: verify
 	$(ADDER) audit -j 2
 	cd .adder/mainnet && $(ADDER) audit -j 2
 bench: vectors
-	node traces.mjs
+	cargo run --release -p bench -- zklighter-traces

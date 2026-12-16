@@ -27,7 +27,10 @@ make vectors tamper
 ```
 
 [Forge](test/Falcon512.t.sol) checks KAT 16, a changed message and a
-noncanonical key. The last two commands require curl, Node and network
+noncanonical key. The last two commands require curl and network
 access to retrieve the [pinned inputs](upstream.sha256). The [Rust driver](vectors.rs)
 checks 100 known answers and 5,000 differential cases. Of the latter,
 1,250 were accepted and 3,750 rejected. Four cases also ran in Lean.
+Run `cargo run --release -p bench -- falcon-measure` to repeat the Anvil
+measurement after `make vectors`. For the upstream SHAKE probe, run
+`make shake` with `SOLC` pointing to solc 0.8.34.

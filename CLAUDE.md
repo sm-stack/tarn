@@ -51,9 +51,11 @@ make -C tests/fixtures/legacy/exp64 pack            # Run the Solidity integrati
 ```
 
 Needs `cargo`, `lake` (Lean 4.36.0) and `forge`; `verbatim` also needs solc
-0.8.34 (`SOLC=<path>`). The compiler and formal library (`src/` and `formal/`)
-use Rust and Lean only. Optional measurement and fixture helpers under
-`benchmarks/` and `tests/fixtures/` can use Python. Run `make check` before calling a change to
+0.8.34 (`SOLC=<path>`). The entire repository uses Rust, Lean 4 and Foundry
+for the compiler, tests and benchmarks. Keep it free of Python, Node.js and
+JavaScript scripts. Run
+`cargo run --release -p bench -- --help` for measurement and fixture commands.
+Run `make check` before calling a change to
 `formal/`, `src/` or an artifact done. For documentation-only changes, build
 nothing.
 

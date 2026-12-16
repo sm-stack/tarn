@@ -26,9 +26,9 @@ roots = ["src.Main", "merklePath.src.Main", "baby.src.Main", "combinators.src.Ma
 [[lean_lib]]
 name = "Showcase"
 roots = [
-  "f6.src.Main", "ReturnSpec",
+  "«mixed-returns».src.Main", "ReturnSpec",
   "Showcase", "ArraySpec", "Imperative", "Bench", "TypedSum", "TypedVerify", "Canonical",
-  "f5.sum.src.Main", "f5.merkle.src.Main", "f5.Equivalence",
-  "f5.typed.src.Main", "f5.pair.src.Main", "f5.standalone.src.Main", "f5.rlp.src.Main",
-  "f5.fast.src.Main", "f5.guarded.src.Main", "f5.missing.src.Main"
+  "«typed-abi».sum.src.Main", "«typed-abi».merkle.src.Main", "«typed-abi».Equivalence",
+  "«typed-abi».typed.src.Main", "«typed-abi».pair.src.Main", "«typed-abi».standalone.src.Main", "«typed-abi».rlp.src.Main",
+  "«typed-abi».fast.src.Main", "«typed-abi».guarded.src.Main", "«typed-abi».missing.src.Main"
 ]

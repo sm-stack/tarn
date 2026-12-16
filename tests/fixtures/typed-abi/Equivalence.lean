@@ -1,9 +1,9 @@
 import Showcase
-import f5.sum.src.Main
-import f5.merkle.src.Main
+import «typed-abi».sum.src.Main
+import «typed-abi».merkle.src.Main
 
 open Adder
-namespace F5
+namespace TypedAbi
 
 theorem sum_eq [c : CallCtx] (xs : CallArray U256) :
     (sum xs).val = HighLevel.sum c.cd ⟨xs.off, xs.len⟩ :=
@@ -29,4 +29,4 @@ run_cmd do
     for dep in ← collectAxioms n do
       unless [``propext, ``Quot.sound].contains dep do throwError "{n} depends on {dep}"
 
-end F5
+end TypedAbi

@@ -54,7 +54,7 @@ adapter use creation transactions. Adder uses the CREATE2 proxy at
 | Adder satellite | 22,448 | 4,864,753 |
 | AirbenderAdapter | 590 | 189,462 |
 
-[measure.py](measure.py) subtracts 1,760,156 base and calldata gas from
+[The Rust measurement](../../tools/bench/src/airbender.rs) subtracts 1,760,156 base and calldata gas from
 each Anvil receipt and checks the result against the Osaka revm profile.
 In Foundry 1.7.1 the three named logs match execution gas with
 `forge test -vv` and receipt gas with `--gas-report`. Whole-test totals
@@ -104,13 +104,13 @@ round checks both memory and setup paths. The final round evaluates 64
 monomial coefficients. Acceptance requires the final claim and exact
 consumption of 109,268 bytes.
 
-The [setup generator](setup.py) checks the SHA-256 of the pinned manifest.
+The [setup generator](../../tools/bench/src/airbender.rs) checks the SHA-256 of the pinned manifest.
 It extracts the 512 level-9 nodes, 16 cap words and 3,353 bytes of gate
 records from the setup runtime. [Setup](src/Setup.lean) stores
 each 25-byte frontier entry in one word. The term table includes zero
 extension for the last cross-word load. The automatic split puts the
 frontier and base gate evaluation in the satellite and the cap in Main.
-The measurement script compares all three deployed regions byte for byte
+The Rust helper compares all three deployed regions byte for byte
 with the published data contract, including unopened frontier nodes.
 
 The final PC and these arrays are constants of the Lean program.
@@ -151,7 +151,7 @@ matched all 64 statement bytes for the unpadded proof.
 | `adder test` | 16.32 | 1,560,608,768 | 1.453 | 0 |
 | `adder build -j 2` | 196.25 | 2,508,193,792 | 2.336 | 0 |
 | `forge test -vv --gas-report` | 1.04 | 94,601,216 | 0.088 | 0 |
-| `python3 measure.py` | 0.65 | 33,603,584 | 0.031 | 0 |
+| Original Anvil measurement | 0.65 | 33,603,584 | 0.031 | 0 |
 | Lean fixture replay | 5.37 | 1,404,403,712 | 1.308 | 0 |
 | `adder verify -j 2` | 297.34 | 2,443,116,544 | 2.275 | 0 |
 | `adder audit -j 2` | 282.29 | 3,547,168,768 | 3.304 | 0 |
@@ -174,34 +174,34 @@ See [the upstream license](fixtures/LICENSE-MIT).
 
 ## Reproduction
 
-Use Lean v4.36.0, Rust, Python 3.11+, Foundry 1.7.1 and solc 0.8.36 for
+Use Lean v4.36.0, Rust, Foundry 1.7.1 and solc 0.8.36 for
 the adapter and registry. The comparison deploys published creation bytes
 (solc 0.8.38, via IR, one optimizer run, Osaka). Start at the Adder root.
 
 ```sh
 export LEAN_NUM_THREADS=2 CHECK_JOBS=2 CARGO_BUILD_JOBS=2
-cargo build --release -p adder -p evmrun
+cargo build --release -p adder -p evmrun -p bench
 export PATH="$PWD/target/release:$PATH"
 cd benchmarks/airbender
-python3 setup.py
+cargo run --release -p bench -- airbender-setup
 git diff --exit-code -- src/Setup.lean
 adder check
 adder build -j 2
-python3 pins.py
+cargo run --release -p bench -- airbender-pins
 git diff --exit-code -- adapter/Pins.sol
 RAYON_NUM_THREADS=1 forge test -vv --gas-report
 RAYON_NUM_THREADS=1 forge test -vv
-python3 measure.py
+cargo run --release -p bench -- airbender-measure
 adder verify -j 2
 adder audit -j 2
 ```
 
-The measurement script saves the three `evmrun prof` reports in
+The Rust helper saves the three `evmrun prof` reports in
 `.adder/measure/{published,raw,wrapped}.txt`. To repeat the raw profile
 for this two-contract bundle, run
 
 ```sh
-sat=$(python3 -c 'import json; print(json.load(open(".adder/out/bundle.json"))["satellites"][0]["address"])')
+sat=$(sed -n 's/.*SAT_0 = address(bytes20(hex"\([0-9a-f]*\)")).*/\1/p' adapter/Pins.sol)
 evmrun prof .adder/out/airbender.hex file:.adder/measure/proof.hex "0x$sat=.adder/out/sat_0.hex"
 ```
 

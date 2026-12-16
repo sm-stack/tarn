@@ -104,7 +104,7 @@ fn satellite_deployment_and_failure_trace() {
     let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
-    build_example(dir, "tests/fixtures/c10/bundle");
+    build_example(dir, "tests/fixtures/control-arrays/bundle");
     adder(dir, &["verify"], true);
     let out = dir.join(".adder/out");
     let read = |file: &str| from_hex(fs::read_to_string(out.join(file)).unwrap().trim());

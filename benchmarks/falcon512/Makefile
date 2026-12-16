@@ -44,7 +44,7 @@ vectors:
 		--extern evmrun=$(BIN)/libevmrun.rlib vectors.rs -o .adder/vectors
 	.adder/vectors "$(ETH)/test/ethfalcon512-KAT.rsp"
 	cd .adder && lake env lean ../Replay.lean
-	node measure.mjs
+	cargo run --release -p bench -- falcon-measure
 
 audit:
 	$(ADDER) audit .adder/deployed.hex
@@ -58,7 +58,7 @@ tamper:
 
 shake:
 	cd "$(ETH)" && shasum -a 256 -c "$(CURDIR)/upstream.sha256"
-	node measure.mjs "$(ETH)"
+	cargo run --release -p bench -- falcon-measure "$(ETH)"
 
 rom:
 	mkdir -p "$(ROM)/src" "$(ROM)/fixtures"

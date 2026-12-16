@@ -20,19 +20,29 @@ cd benchmarks/broadcaster
 adder build -j 2
 adder verify -j 2
 adder audit -j 2
+cargo run --release -p bench -- check-integrity broadcaster
 forge test -vv --gas-report
-make fetch reference vectors bench profile
+cargo run --release -p bench -- broadcaster-fetch
+make reference
+cargo run --release -p bench -- broadcaster-vectors
+(cd .adder && lake env lean ../Replay.lean)
+cargo run --release -p bench -- broadcaster-measure
+(cd "${TMPDIR:-/tmp}/adder-bench/broadcaster-forge" && forge test --use 0.8.30)
+make profile
 ```
 
 [Forge](test/Broadcaster.t.sol) checks slots 2 and 5 and a changed header.
-The last line needs Git, Node, npm and network access. It fetches the pinned
-upstream project and runs the [45 vectors](vectors.cjs), Lean replay and
-Anvil comparison. Five differences are expected. Adder accepts an inline-only
+The fetch step uses Git, curl and tar to retrieve the pinned upstream project
+and its Solidity dependencies. The [45 vectors](../../tools/bench/src/broadcaster/)
+run in Lean, Anvil, revm and Forge. Five differences are expected. Adder accepts an inline-only
 proof and rejects bad padding, a trailing node, a leading zero and a value
 trailer. [Compare.t.sol](Compare.t.sol) serves the separate upstream harness.
 
 The [slot 2 call](fixtures/mainnet-slot-2.bin) supplies the profile for
 `adder build`. Run `adder profile` after building to measure that call.
-`make vectors` checks its encoding against `mainnet.json` and generates
+`broadcaster-vectors` checks its encoding against `mainnet.json` and generates
 the shallow and embedded cases. `make profile` runs all three against the
 same release runtime in a temporary project.
+
+`broadcaster-measure` starts a disposable Osaka chain unless `RPC` points
+to a local Anvil instance.

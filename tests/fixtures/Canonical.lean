@@ -1,6 +1,6 @@
 import TypedSum
 import TypedVerify
-import f5.Equivalence
+import «typed-abi».Equivalence
 
 namespace HighLevel
 
@@ -48,7 +48,7 @@ theorem canonicalSum (cd : Call) (n : Nat) (hs : Prelude.selector cd = 0x0194db8
     Nat.mod_eq_of_lt (show n * 32 < 2^256 by omega),
     Nat.mod_eq_of_lt (show 68 + n * 32 < 2^256 by omega), hl, Nat.not_lt.mpr h,
     show 67 < dataSize cd by omega, show ¬ dataSize cd < 36 by omega]
-  exact congrArg (fun x => Except.ok [x]) (@F5.sum_eq ⟨cd⟩ ⟨68,n⟩)
+  exact congrArg (fun x => Except.ok [x]) (@TypedAbi.sum_eq ⟨cd⟩ ⟨68,n⟩)
 
 theorem canonicalVerify (cd : Call) (n : Nat) (hs : Prelude.selector cd = 0x5a9a49c7)
     (hv : callValue cd = 0) (ho : argWord cd 0 = 96) (hn : cd 100 = n)
@@ -64,7 +64,7 @@ theorem canonicalVerify (cd : Call) (n : Nat) (hs : Prelude.selector cd = 0x5a9a
     Nat.mod_eq_of_lt (show 132 + n * 32 < 2^256 by omega), hl, Nat.not_lt.mpr h,
     show 131 < dataSize cd by omega, show ¬ dataSize cd < 100 by omega]
   exact congrArg (fun x => Except.ok [x])
-    (@F5.verify_eq ⟨cd⟩ ⟨132,n⟩ (Word256.read cd 36) (Word256.read cd 68))
+    (@TypedAbi.verify_eq ⟨cd⟩ ⟨132,n⟩ (Word256.read cd 36) (Word256.read cd 68))
 
 open Lean in
 run_cmd do

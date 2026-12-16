@@ -220,7 +220,7 @@ returns = [1]
 #[ignore = "requires Lake"]
 fn optimizer_jobs_preserve_release_sha256() {
     let root = std::env::current_dir().unwrap();
-    let fixture = root.join("tests/fixtures/c11/guarded");
+    let fixture = root.join("tests/fixtures/guarded-arith/guarded");
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     fs::create_dir(dir.join("src")).unwrap();
@@ -2764,7 +2764,7 @@ returns = ["{answer}"]
     if !array {
         fs::write(
             dir.join("foundry.toml"),
-            include_str!("../../tests/fixtures/f6/foundry.toml"),
+            include_str!("../../tests/fixtures/mixed-returns/foundry.toml"),
         )
         .unwrap();
         fs::create_dir(dir.join("test")).unwrap();
@@ -2945,7 +2945,7 @@ fn highlevel_frontend() {
 #[test]
 #[ignore = "requires Lake and the pinned Lean toolchain"]
 fn highlevel_types() {
-    let root = "tests/fixtures/f5";
+    let root = "tests/fixtures/typed-abi";
     for name in [
         "sum",
         "merkle",
@@ -2968,7 +2968,7 @@ fn highlevel_types() {
         assert!(audit.contains("Axioms [propext, Quot.sound]"), "{audit}");
         assert!(audit.contains("kernel replay passed"), "{audit}");
         if name == "pair" {
-            optimized_budget("tests/fixtures/f5/pair", &profile);
+            optimized_budget("tests/fixtures/typed-abi/pair", &profile);
         }
         match name {
             "standalone" => assert!(audit.contains("(next.asWords cd)"), "{audit}"),
@@ -3249,12 +3249,12 @@ fn damaged_exits(code: &[u8]) -> impl Iterator<Item = (usize, String)> + '_ {
 fn highlevel_returns() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
-    fixture(dir, "tests/fixtures/f6", |_| {});
+    fixture(dir, "tests/fixtures/mixed-returns", |_| {});
     let run = |args: &[&str]| adder(dir, args, true);
     run(&["check"]);
     run(&["test", "--fuzz", "60"]);
     run(&["build", "-j", "1"]);
-    optimized_budget("tests/fixtures/f6", &run(&["profile"]));
+    optimized_budget("tests/fixtures/mixed-returns", &run(&["profile"]));
     let audit = run(&["audit"]);
     assert!(audit.contains("contract.entry.response cd"), "{audit}");
     assert!(audit
@@ -3423,7 +3423,7 @@ fn test_decodes_expected_and_unexpected_reverts() {
     let _guard = lake_guard();
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
-    let example = Path::new("tests/fixtures/f7");
+    let example = Path::new("tests/fixtures/nested-calldata");
     fs::create_dir(dir.join("src")).unwrap();
     fs::copy(example.join("src/Main.lean"), dir.join("src/Main.lean")).unwrap();
     let path = dir.join("Adder.toml");
@@ -3564,7 +3564,13 @@ def contract : View (List Nat) := do
 #[ignore = "requires Lake and the pinned Lean toolchain"]
 fn split_pgo_replays_and_pins_each_winner() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    for name in ["c10/bundle", "c10/multi", "c10/consumer", "c12b", "c13b"] {
+    for name in [
+        "control-arrays/bundle",
+        "control-arrays/multi",
+        "control-arrays/consumer",
+        "split-pgo",
+        "inlining",
+    ] {
         let source = root.join("tests/fixtures").join(name);
         let temp = tempfile::tempdir().unwrap();
         let dir = temp.path();
@@ -3583,14 +3589,14 @@ fn split_pgo_replays_and_pins_each_winner() {
                 log.contains("Split PGO") && log.contains("Main + 1 satellites"),
                 "{log}"
             );
-            if name == "c12b" {
+            if name == "split-pgo" {
                 assert!(log.contains("Selected inlining · rounds@advance"), "{log}");
                 assert!(log.contains("Bundle --expand 1"), "{log}");
             }
             fs::read(out.join("bundle.json")).unwrap()
         };
         let manifest = build("1");
-        if name == "c13b" {
+        if name == "inlining" {
             let names = fs::read_to_string(dir.join(".adder/Export.frames")).unwrap();
             assert_eq!(names.lines().collect::<Vec<_>>(), ["squareAt", "cubeAt"]);
             project["build"]
@@ -3600,7 +3606,7 @@ fn split_pgo_replays_and_pins_each_winner() {
             fs::write(dir.join("Adder.toml"), toml::to_string(&project).unwrap()).unwrap();
             assert_eq!(manifest, build("2"));
         }
-        if name == "c12b" {
+        if name == "split-pgo" {
             assert_eq!(manifest, build("4"));
             let log = adder(dir, &["profile"], true);
             assert!(
@@ -3745,7 +3751,7 @@ returns = [3]
 #[ignore = "requires Lake"]
 fn h1a_split_pgo_with_hash_feeding_helper() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let fixture = root.join("tests/fixtures/c10/bundle");
+    let fixture = root.join("tests/fixtures/control-arrays/bundle");
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     fs::create_dir(dir.join("src")).unwrap();
@@ -4012,7 +4018,7 @@ fn h3_static_split_without_workload() {
     let dir = temp.path();
     fs::create_dir(dir.join("src")).unwrap();
     fs::copy(
-        root.join("tests/fixtures/c13b/src/Main.lean"),
+        root.join("tests/fixtures/inlining/src/Main.lean"),
         dir.join("src/Main.lean"),
     )
     .unwrap();
