@@ -150,8 +150,8 @@ specification includes all of the following where used.
   `Runs` and `Returns` predicates. The model abstracts hashes and precompiles
   and does not establish gas or physical memory bounds.
 
-`adder audit` pins the sources of `Lang`, `Plain`, `Evm` and `Check` to the
-CLI build. Review `Core.lean` separately. These four hashes cannot
+`adder audit` pins the sources of `Lang`, `Plain`, `Evm`, `Core` and `Check`
+to the CLI build. These five hashes cannot
 establish that the entry, its wrappers or its dependencies express the
 intended specification. Use a trusted toolchain and Adder checkout. Run
 third-party builds in isolation because Lake and Lean can execute project code.

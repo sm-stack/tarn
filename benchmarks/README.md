@@ -14,10 +14,10 @@ sizes exclude creation code.
 | [ML-DSA-44](mldsa/README.md) · `seed` | 1,124,853 kernel / 1,131,367 adapted | 19,843 B kernel | Adder used less gas on 100/100 KATs, totaling 160,591,095 gas vs 172,581,722 for Fireblocks (−6.95%). | 38 | 15/15 |
 | [Lighter BLS12-381 PLONK](zklighter/README.md) · batches 293213 and 293211 | 354,160 | 10,281 B | Solidity used 357,074 gas (−0.82% for Adder) and 8,073 B. | 55 per key | 12/12 |
 | [Ziren STARK](ziren/README.md) · `CompactShrink` | **9,508,168** raw / 9,811,299 Mode 3 | 47,046 B across 2 contracts | OPSuccinct used 10,580,055 gas raw (−10.13% for Adder) and 10,790,610 in Mode 3 (−9.08%). | 261 | 5/5 |
-| [Airbender v3](airbender/README.md) · `ethproofs_soundcalc` | **3,056,812** raw / 3,219,073 wrapped | 43,045 B across 2 contracts | ZKsync’s published Yul verifier used 3,656,477 gas. Adder saved 16.40% raw and 11.96% wrapped. | 133 | 54/54 |
+| [Airbender v3](airbender/README.md) · `ethproofs_soundcalc` | **3,219,073** wrapped / 3,056,812 raw | 43,045 B across 2 contracts (raw) | The wrapped call used 3,219,073 gas vs 3,656,477 for ZKsync’s published Yul verifier (−11.96%). The raw figure (−16.40%) omits the adapter and first registry mark. | 133 | 54/54 |
 | [Curve StableSwap-NG Math](curve-stableswap/README.md) · 13 fixtures covering `get_D`, `get_y` and `get_y_D` on 2-, 3- and 4-coin pools plus `exp` | 35,626 total | 2,272 B | Solidity 0.8.30 (`--via-ir`) used 74,150 gas (−52.0% for Adder) and 2,825 B. | 11 | 14/14 (5 × 512 = 2,560 fuzz runs) |
-| [leanXMSS](lean-xmss/README.md) | 13,137 | 7,940 B | Adder saved 9.79% vs EF Yul (14,563), 26.69% vs sys-asm (17,920) and 94.45% vs Solidity (236,633). | 62 | 2/2 |
-| [Nitro P-384](nitro-p384/README.md) · 5 signatures | 13,866,000 hinted (~2.77M/sig) / 27,183,950 Jacobian (~5.44M/sig) | 4,017 B / 4,896 B | Hinted saved 43.97% vs Base Solidity (24,749,459). Jacobian used 0 B of hints and reduced calldata by 98.15%. | 33 / 32 | 18/18 combined |
+| [leanXMSS](lean-xmss/README.md) | 13,137 | 7,940 B | Adder saved 9.79% vs EF Yul (14,563), 26.69% vs sys-asm (17,920) and 94.45% vs Solidity (236,633). Its 7,940 B runtime exceeds sys-asm (702 B) and Solidity (2,724 B). | 62 | 2/2 |
+| [Nitro P-384](nitro-p384/README.md) · 5 signatures | 13,866,000 hinted (~2.77M/sig) / 27,183,950 Jacobian (~5.44M/sig) | 4,017 B / 4,896 B | Hinted saved 43.97% vs Base Solidity (24,749,459). Jacobian needs no hints and trades higher execution gas (+9.84% vs Base) for less calldata (−98.15%). | 33 / 32 | 18/18 combined |
 
 <details>
 <summary>Audited runtime SHA-256 digests</summary>
@@ -78,8 +78,8 @@ require separate evidence.
   costs 10,225,296 gas for Adder vs 144,547,894 for OPSuccinct, which
   uses 48 satellites (658,679 B including the main contract).
 - **Airbender** uses one 109,268 B registry proof. The wrapped call includes
-  the 590 B `IVerificationRegistry` adapter and registry call. Both sit
-  outside the raw theorem.
+  the 590 B `IVerificationRegistry` adapter (43,635 B total runtime) and
+  the first registry mark. Both sit outside the raw theorem.
 - **Curve StableSwap-NG Math** uses 40.1–55.7% less gas in Adder than in
   Solidity across the nine pool calls (33,990 vs 71,782 gas). The four `exp`
   calls cost 1,636 gas in Adder vs 2,368 in Solidity. Adder’s runtime is

@@ -37,8 +37,10 @@ fixed-point arithmetic. A project can expose several entry points.
 - Hash packed data, call supported precompiles and return custom errors.
 - Deploy one runtime or split a large verifier across pinned contracts.
 
-Adder targets stateless computation. Keep state transitions, access control
-and protocol integration in the calling application.
+Adder currently targets stateless/view contracts. It does not yet support
+contract storage (`SLOAD`/`SSTORE`), transient storage, events (`LOG*`),
+`msg.sender` or state-modifying external `CALL`. Keep state transitions,
+access control and protocol integration in the calling application.
 
 In `Adder.Surface`, binary arithmetic on `U256`, `I128` and `I256` checks
 for overflow and division by zero. On `IntN 8`, `127 + 1` reverts with
@@ -64,10 +66,10 @@ sizes exclude creation code.
 | [ML-DSA-44](benchmarks/mldsa/README.md) · `seed` | 1,124,853 kernel / 1,131,367 adapted | 19,843 B kernel | Adder used less gas on 100/100 KATs, totaling 160,591,095 gas vs 172,581,722 for Fireblocks (−6.95%). | 38 | 15/15 |
 | [Lighter BLS12-381 PLONK](benchmarks/zklighter/README.md) · batches 293213 and 293211 | 354,160 | 10,281 B | Solidity used 357,074 gas (−0.82% for Adder) and 8,073 B. | 55 per key | 12/12 |
 | [Ziren STARK](benchmarks/ziren/README.md) · `CompactShrink` | **9,508,168** raw / 9,811,299 Mode 3 | 47,046 B across 2 contracts | OPSuccinct used 10,580,055 gas raw (−10.13% for Adder) and 10,790,610 in Mode 3 (−9.08%). | 261 | 5/5 |
-| [Airbender v3](benchmarks/airbender/README.md) · `ethproofs_soundcalc` | **3,056,812** raw / 3,219,073 wrapped | 43,045 B across 2 contracts | ZKsync’s published Yul verifier used 3,656,477 gas. Adder saved 16.40% raw and 11.96% wrapped. | 133 | 54/54 |
+| [Airbender v3](benchmarks/airbender/README.md) · `ethproofs_soundcalc` | **3,219,073** wrapped / 3,056,812 raw | 43,045 B across 2 contracts (raw) | The wrapped call used 3,219,073 gas vs 3,656,477 for ZKsync’s published Yul verifier (−11.96%). The raw figure (−16.40%) omits the adapter and first registry mark. | 133 | 54/54 |
 | [Curve StableSwap-NG Math](benchmarks/curve-stableswap/README.md) · 13 fixtures covering `get_D`, `get_y` and `get_y_D` on 2-, 3- and 4-coin pools plus `exp` | 35,626 total | 2,272 B | Solidity 0.8.30 (`--via-ir`) used 74,150 gas (−52.0% for Adder) and 2,825 B. | 11 | 14/14 (5 × 512 = 2,560 fuzz runs) |
-| [leanXMSS](benchmarks/lean-xmss/README.md) | 13,137 | 7,940 B | Adder saved 9.79% vs EF Yul (14,563), 26.69% vs sys-asm (17,920) and 94.45% vs Solidity (236,633). | 62 | 2/2 |
-| [Nitro P-384](benchmarks/nitro-p384/README.md) · 5 signatures | 13,866,000 hinted (~2.77M/sig) / 27,183,950 Jacobian (~5.44M/sig) | 4,017 B / 4,896 B | Hinted saved 43.97% vs Base Solidity (24,749,459). Jacobian used 0 B of hints and reduced calldata by 98.15%. | 33 / 32 | 18/18 combined |
+| [leanXMSS](benchmarks/lean-xmss/README.md) | 13,137 | 7,940 B | Adder saved 9.79% vs EF Yul (14,563), 26.69% vs sys-asm (17,920) and 94.45% vs Solidity (236,633). Its 7,940 B runtime exceeds sys-asm (702 B) and Solidity (2,724 B). | 62 | 2/2 |
+| [Nitro P-384](benchmarks/nitro-p384/README.md) · 5 signatures | 13,866,000 hinted (~2.77M/sig) / 27,183,950 Jacobian (~5.44M/sig) | 4,017 B / 4,896 B | Hinted saved 43.97% vs Base Solidity (24,749,459). Jacobian needs no hints and trades higher execution gas (+9.84% vs Base) for less calldata (−98.15%). | 33 / 32 | 18/18 combined |
 
 <details>
 <summary>Audited runtime SHA-256 digests</summary>
@@ -128,8 +130,8 @@ require separate evidence.
   costs 10,225,296 gas for Adder vs 144,547,894 for OPSuccinct, which
   uses 48 satellites (658,679 B including the main contract).
 - **Airbender** uses one 109,268 B registry proof. The wrapped call includes
-  the 590 B `IVerificationRegistry` adapter and registry call. Both sit
-  outside the raw theorem.
+  the 590 B `IVerificationRegistry` adapter (43,635 B total runtime) and
+  the first registry mark. Both sit outside the raw theorem.
 - **Curve StableSwap-NG Math** uses 40.1–55.7% less gas in Adder than in
   Solidity across the nine pool calls (33,990 vs 71,782 gas). The four `exp`
   calls cost 1,636 gas in Adder vs 2,368 in Solidity. Adder’s runtime is
@@ -225,9 +227,11 @@ Review the definitions your entry uses, including [View.lean](formal/Adder/Surfa
 (37 additional lines) for `View` handlers and
 [Checked.lean](formal/Adder/Surface/Checked.lean) (152 additional lines)
 for arithmetic and bounds checks. The macros and elaborators in
-[Prelude.lean](formal/Adder/Prelude.lean) sit outside the specification TCB.
-Inspect the expanded entry and its handlers to check that the generated
-selectors, argument order and results match the intended ABI.
+[Prelude.lean](formal/Adder/Prelude.lean) and
+[Forward.lean](formal/Adder/Surface/Forward.lean) sit outside the Core
+Semantic TCB. Use `adder inspect --expanded` to review the generated
+dispatcher and `adder_do` operations. Prove application properties with
+[`Adder.Spec`](formal/Adder/Spec.lean).
 
 Lean's kernel, the selected toolchain and the reviewed definitions matter.
 The verified path uses no `native_decide`. The compilation theorem’s allowed axioms are
@@ -239,6 +243,10 @@ For the starter, `Verified.bytecode` states the following proposition.
 ```lean
 ∀ cd : Adder.Call, Adder.Runs cd Verified.code (Adder.Outcome.of (add.entry cd))
 ```
+
+`Adder.Spec`’s `Succeeds.runs` and `OnSuccess.returns` apply directly to this
+`Runs cd code (Outcome.of (entry cd))` form. A theorem with satellite pins
+or an `entry.response` result needs a separate argument first.
 
 The [kernel checks](docs/design/kernel-check.md) and
 [audit procedure](docs/user-guide.md#audit-a-deployment) explain how to
@@ -255,10 +263,11 @@ Adder proves **gasless functional equivalence**. `Evm.lean` omits gas
 accounting to keep the core small. Gas sufficiency, physical memory bounds
 and the EVM stack limit sit outside the theorem.
 
-EIP-150's 63/64 rule can leave the caller enough gas to continue after a
-precompile runs out of gas. By default the reader enforces **status 0 ⇒
-REVERT** on a selected precompile call, so a caller cannot force a successful
-fallback by limiting gas. [`Precompiles.tryWord`](docs/user-guide.md#call-an-osaka-precompile)
+In this gasless model, `STATICCALL` sets status 1 when a precompile or
+satellite returns successfully. A failed precompile or reverting satellite
+sets status 0. On chain, EIP-150’s 63/64 rule can leave the caller enough
+gas to continue after a callee runs out of gas. Generated code enforces
+**status 0 ⇒ REVERT** by default. [`Precompiles.tryWord`](docs/user-guide.md#call-an-osaka-precompile)
 explicitly opts one call into handling that failure. Its `none` arm can run
 on valid input if the caller supplies too little gas.
 

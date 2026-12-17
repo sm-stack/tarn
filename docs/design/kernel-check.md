@@ -94,8 +94,9 @@ Check the exact axiom guard and both tamper cases.
 
 [Audit](../../src/project/audit.rs) compares supplied bytes and checks
 the compiled theorem type against the intended statement.
-It checks the four pinned core sources and performs a lexical scan.
-A lexical scan alone cannot establish transitive axiom dependencies.
+It checks the five pinned sources and performs a lexical scan. It also
+queries the transitive axioms of `Verified.bytecode` during replay and
+requires exactly `[propext, Quot.sound]`.
 
 Lean 4.36 takes one `--fresh` target.
 The normal audit uses `leanchecker --fresh AuditReplay` to replay the
