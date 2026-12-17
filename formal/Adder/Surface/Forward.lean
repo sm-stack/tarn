@@ -33,6 +33,21 @@ private partial def resolve (env : Env) (s : Syntax) : Syntax := Id.run do
         return mkIdentFrom s { extractMacroScopes id.getId with name := s.getId }.review
   return s.modifyArgs (·.map (resolve env))
 
+-- Lean parses an unparenthesized conditional after ← as a statement.
+-- Restore its expression form without moving effects across the branches.
+private partial def arrowRhs (s : Syntax) : TermElabM Term := withRef s do
+  if s.isOfKind ``doExpr then return ⟨s[0]⟩
+  if s.isOfKind ``doIf && s[1].isOfKind ``doIfProp && s[1][0].getNumArgs == 0 &&
+      s[4].getNumArgs == 0 && s[5].getNumArgs != 0 then
+    let arm := fun block => do
+      let #[one] := getDoElems ⟨block⟩ | throwErrorAt block "adder_do: expected one branch expression"
+      arrowRhs one.raw
+    let c : Term := ⟨s[1][1]⟩
+    let yes ← arm s[3]
+    let no ← arm s[5][1]
+    return ← `(if $c then $yes else $no)
+  throwError "adder_do: expected an expression after ←"
+
 private partial def parseBlock (env : Env) (block : DoSeq) (inside : Bool)
     (tail := true) : TermElabM (List Stmt) := do
   let mut env := env
@@ -47,8 +62,8 @@ private partial def parseBlock (env : Env) (block : DoSeq) (inside : Bool)
     if decl || s.isOfKind ``doReassign || arrow then
       let d := if decl then (if arrow then s[3] else s[3][0]) else s[0]
       let lhs := if d.isOfKind ``letPatDecl || arrow then d[0] else d[0][0]
-      if arrow && !d[3].isOfKind ``doExpr then throwErrorAt s "adder_do: expected an expression after ←"
-      let v := term (if arrow then d[3][0] else d[4])
+      let rhs ← if arrow then arrowRhs d[3] else pure ⟨d[4]⟩
+      let v := term rhs.raw
       if !decl && lhs[1].getAtomVal == "[" && lhs[0].isIdent then
         out := out.push (.store (← lookup env lhs[0]) (term lhs[2]) v)
       else
@@ -173,6 +188,7 @@ private inductive PureExpr where
   | atom (x : Term)
   | list (items : Array PureExpr)
   | app (fn : Ident) (args : Array PureExpr)
+  | neg (x : PureExpr)
   | binary (op : Syntax) (left right : PureExpr)
   | typed (x : PureExpr) (ty : Term)
   | index (a : Ident) (i : PureExpr)
@@ -192,12 +208,13 @@ private partial def expression (x : Term) : TermElabM PureExpr := withRef x do
     return .wrap (← expression ⟨one.raw[1][0]⟩)
   if s.isOfKind ``paren then return ← expression ⟨s[1]⟩
   if s.isOfKind ``typeAscription then return .typed (← expression ⟨s[1]⟩) ⟨s[3][0]⟩
-  if s.isOfKind ``nestedAction && s[1].isOfKind ``doExpr then return .action (← expression ⟨s[1][0]⟩)
+  if s.isOfKind ``nestedAction then return .action (← expression (← arrowRhs s[1]))
   if s.isOfKind ``app && s[0].isIdent then
     return .app ⟨s[0]⟩ (← s[1].getArgs.mapM fun a => expression ⟨a⟩)
   if s.getNumArgs == 4 && s[1].getAtomVal == "[" then
     unless s[0].isIdent do throwErrorAt s[0] "adder_do: index a named array"
     return .index ⟨s[0]⟩ (← expression ⟨s[2]⟩)
+  if let `(- $a) := x then return .neg (← expression a)
   if let `(if $p then $a else $b) := x then
     return .choice (← expression p) (← expression a) (← expression b)
   if s.getNumArgs == 3 && ["+", "-", "*", "/", "%", "&&", "||", "==", "!=", "<", ">", "≤", "≥",
@@ -263,6 +280,12 @@ private partial def emit (e : PureExpr) (checked : Bool) (action := false) : Ter
     let yes ← chain ys (← `(Adder.Core.ret $v))
     let no ← chain zs (← `(Adder.Core.ret $w))
     lifted xs (← `(Adder.Core.branch $c $yes $no))
+  | .neg x =>
+    let (xs,v) ← emit x checked
+    if checked then
+      lifted xs (← `(Adder.Core.call (open scoped Adder.Surface.Forward.Math in
+        Checked.Arithmetic.sub 0 $v)))
+    else return (xs, ← `(- $v))
   | .binary op a b =>
     let sym := op[1].getAtomVal
     if sym == "&&" then return ← emit (.choice a b (.atom (← `(false)))) checked
@@ -367,12 +390,25 @@ private partial def blockTerm (env : Array Ident) (stmts : List Stmt) (exit : Ex
     if rest.isEmpty then
       return ← chain xs (← `(Adder.Core.branch (m := View) $c
         $(← blockTerm env yes exit) $(← blockTerm env no exit)))
-    let step := breaks yes || breaks no
-    let ids := if step then (match exit with | .turn fs => fs | _ => #[]) else fieldsOf env (yes ++ no)
-    let out := if step then exit else Exit.join ids
-    let choice ← `(Adder.Core.branch (m := View) $c $(← blockTerm env yes out) $(← blockTerm env no out))
-    let k ← resume ids (← next)
-    chain xs (← if step then `(Adder.Core.seqStep $choice $k) else `(Adder.Core.seq $choice $k))
+    let assigned := fieldsOf env (yes ++ no)
+    if breaks yes || breaks no then
+      let .turn outer := exit | throwErrorAt p "adder_do: break outside a loop"
+      -- A mutable local declared inside this turn can be changed on the
+      -- continuing path. Keep it across seqStep, then drop it at the loop edge.
+      let ids := outer ++ assigned.filter fun x => !outer.any (·.getId == x.getId)
+      let out := Exit.turn ids
+      let choice ← `(Adder.Core.branch (m := View) $c $(← blockTerm env yes out) $(← blockTerm env no out))
+      let k ← resume ids (← blockTerm env rest out)
+      let step ← `(Adder.Core.seqStep $choice $k)
+      if ids.size == outer.size then return ← chain xs step
+      let pat ← tuple ids
+      chain xs (← `(Adder.Core.seq (m := View) $step fun
+        | .cont $pat => $(← leave exit)
+        | .brk $pat => $(← leave exit true)))
+    else
+      let out := Exit.join assigned
+      let choice ← `(Adder.Core.branch (m := View) $c $(← blockTerm env yes out) $(← blockTerm env no out))
+      chain xs (← `(Adder.Core.seq $choice $(← resume assigned (← next))))
 
 elab "adder_do " block:doSeq : term <= expected => do
   let tree ← parseBlock [] block false

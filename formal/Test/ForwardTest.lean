@@ -78,6 +78,10 @@ def lazyOr (x : Bool) : View Bool := adder_do
 def lazyIf (x : Bool) : View Nat := adder_do
   return if x then (← Adder.Core.fail (panicPayload 17)) else 3
 
+def checkedIf (x : U256) : View U256 := adder_do
+  let y ← if x == 0 then x + 1 else x / (← Adder.Core.fail [7])
+  return y
+
 def mid (n : Nat) : View Nat := adder_do
   let mut a := 0
   for i in [0:n] do
@@ -93,6 +97,21 @@ def signed (x y : IntN 8) : View (IntN 8) := adder_do
   let z ← x + y
   return z
 
+def breaksLocal (n : Nat) : View Nat := adder_do
+  let mut sum := 0
+  for i in [0:n] do
+    let mut weight := 0
+    if i == 2 then
+      break
+    else
+      weight := 1
+    sum := Adder.wadd sum weight
+  return sum
+
+def checkedNeg (x : IntN 8) : View (IntN 8) := adder_do
+  let neg ← -x
+  return neg
+
 def midEntry (cd : Call) : May (List Nat) := do
   let x ← mid (cd.word 4) cd
   return [x]
@@ -102,6 +121,13 @@ end Adder.ForwardTest
 
 namespace Adder.ForwardTest
 open Adder.Surface
+example (cd : Call) : checkedNeg (-128) cd = .error (panicPayload 17) := by
+  unfold checkedNeg Core.seq Core.call
+  rfl
+example (cd : Call) : breaksLocal 8 cd = .ok 2 := by
+  simp only [breaksLocal, Core.runSeq, Core.runLoop, Core.runRet, Core.runSeqStep, Core.runBranch, forIn_range]
+  unfold Core.ret
+  rfl
 example (cd : Call) : shadow 4 cd = .ok 3 := by
   simp only [shadow, Core.runSeq, Core.runLoop, Core.runRet, forIn_range]
   rfl
@@ -113,6 +139,9 @@ example (cd : Call) : wrap U256.max cd = .ok 0 := by unfold wrap Core.ret; rfl
 example (cd : Call) : lazyAnd false cd = .ok false := by unfold lazyAnd Core.seq Core.branch Core.ret; rfl
 example (cd : Call) : lazyOr true cd = .ok true := by unfold lazyOr Core.seq Core.branch Core.ret; rfl
 example (cd : Call) : lazyIf false cd = .ok 3 := by unfold lazyIf Core.seq Core.branch Core.ret; rfl
+example (cd : Call) : checkedIf 0 cd = .ok 1 := by
+  unfold checkedIf Core.seq Core.branch Core.ret Core.call
+  rfl
 example (cd : Call) : ordered U256.max 2 0 cd = .error (panicPayload 17) := by
   unfold ordered Core.seq Core.call; rfl
 example (cd : Call) : signed 127 1 cd = .error (panicPayload 17) := by unfold signed Core.seq Core.call; rfl
