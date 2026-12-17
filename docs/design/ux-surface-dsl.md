@@ -12,7 +12,7 @@ for precompile failure and word semantics.
 
 ## From a definition to a proof
 
-1. `@[abi "add(uint256 a, uint256 b)(uint256 result)"]` records the fully
+1. `@[external "add(uint256 a, uint256 b)(uint256 result)"]` records the fully
    qualified declaration and signature in a persistent Lean environment
    extension. Only modules imported by the entry participate. Importing a
    module with annotated definitions exposes those routes too. Selectors

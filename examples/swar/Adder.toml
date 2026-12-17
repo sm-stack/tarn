@@ -1,5 +1,5 @@
 name = "binary"
-entry = "compute"
+entry = "BinaryPacked.compute"
 adder_path = "../.."
 
 # The first bit of each plane encodes one element. In GF(16), 8 × 2 = 3.

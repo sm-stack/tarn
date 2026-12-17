@@ -4,7 +4,7 @@ open scoped Adder.Surface.WordOps
 
 -- The message ends at calldataLength. The load already zero-pads, so
 -- insert the suffix only in the word spanning the first omitted byte.
-@[adder_pure] private def padded (x off size : Nat) :=
+@[pure] private def padded (x off size : Nat) :=
   x ||| (shakeDomain <<< ((off+31-size)*8))
 
 -- SHAKE256(tr || 00 00 || M, 64). Clear the two domain bytes before M.
@@ -34,7 +34,7 @@ def messageHash (len : Nat) : View Lanes := adder_do
 -- Before draw i, no bit at or above i is set. Move the old bit at
 -- the selected index to i, then overwrite that index. Rejection uses
 -- bit = 0 and changes neither plane nor the sign cursor.
-@[adder_pure] private def moveBit (v bit i set : Nat) :=
+@[pure] private def moveBit (v bit i set : Nat) :=
   let old := v &&& bit
   (v ^^^ old) ||| ((old != 0).toNat <<< i) ||| (bit * set)
 

@@ -6,9 +6,9 @@ open Adder.Surface Adder.Surface.View Ziren
 open scoped Adder.Surface.WordOps
 set_option maxRecDepth 32000
 
-@[adder_pure] def digit (table index : Nat) := (table >>> (32 * (index &&& 7))) &&& 0xffffffff
+@[pure] def digit (table index : Nat) := (table >>> (32 * (index &&& 7))) &&& 0xffffffff
 
-@[plain_fn] def power (index shift : Nat) :=
+@[internal] def power (index shift : Nat) :=
   let x := index <<< shift
   let a0 := digit 0x74a13cda79f9d01d1ca9a3b2205d63c32d5059a668e7dd496ac49f8800000001 (x >>> 0)
   let a1 := digit 0x4fe176213440651f1e3f974a143ef899534ef3a9514ddcad484ef19b00000001 (x >>> 3)

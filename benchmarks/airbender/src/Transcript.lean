@@ -7,10 +7,10 @@ set_option maxRecDepth 32000
 namespace Airbender
 open State (mem)
 
-@[adder_pure] def register (cd : Call)
+@[pure] def register (cd : Call)
     (i : Nat) := ByteSwap.reverse32 (cd (4*i) >>> 224)
 
-@[adder_pure] def timestamp (cd : Call)
+@[pure] def timestamp (cd : Call)
     (i : Nat) :=
   let bit := 38*i
   let x := cd (128+(bit >>> 3)) >>> (218-(bit &&& 7))
@@ -18,7 +18,7 @@ open State (mem)
 
 -- Milestones 6 and 7 have respectively two and three set bits.
 -- The fixed compression count contributes two more layers.
-@[adder_pure] def chain (cd : Call) :=
+@[pure] def chain (cd : Call) :=
   let m := register cd 29
   let depth := 4 + (m &&& 1) + register cd 26 + register cd 27
   (weq m 6 ||| weq m 7) &&& weq (register cd 28) 2 &&& wlt depth 17

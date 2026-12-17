@@ -1,6 +1,6 @@
 import Adder.Precompiles
 open Adder.Surface
 
-@[abi "run(bytes)(uint256,uint256)"]
+@[external "run(bytes)(uint256,uint256)"]
 def run [CallCtx] (input : BytesSlice) : May G1 :=
   blake2f input

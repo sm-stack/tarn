@@ -302,15 +302,17 @@ def declareArr (name : Name) (say : Option (Name × Name) := none) (as : Option 
           Adder.Read.extendTable $m $cd $impl $index (List.getD $rawFns $index ([], .ret []))))
         let prev := impl
         let next ← `(($base $cd))
-        let (takes,may) ← liftTermElabM <| forallTelescope (← getConstInfo c).type fun xs t => do
-          let kinds ← xs.mapM fun x => do pure ((← headForm (← inferType x)).isConstOf ``Call)
-          return (kinds, (← headForm t).isAppOf ``Except)
+        -- A projected word payload has no source declaration. Keep its
+        -- table entry concrete and check it with its enclosing wrapper.
+        let (takes,may,raw) ← liftTermElabM do
+          let env ← getEnv
+          let some info := env.find? c | return (#[], false, false)
+          let raw := !info.type.getUsedConstants.any (fun t => frameRecord env t || t == ``Option || t == ``Bool)
+          forallTelescope info.type fun xs t => do
+            let kinds ← xs.mapM fun x => do pure ((← headForm (← inferType x)).isConstOf ``Call)
+            return (kinds, (← headForm t).isAppOf ``Except, raw)
         let mut eq ← `(rfl)
         impl := next
-        let raw ← liftTermElabM do
-          let ty := (← getConstInfo c).type
-          let env ← getEnv
-          return !ty.getUsedConstants.any (fun t => frameRecord env t || t == ``Option || t == ``Bool)
         if raw && (takes.filter (!·)).size == pk.size then
           let helper := mkIdent (`_root_ ++ c)
           let ws := mkIdent `ws
@@ -502,7 +504,7 @@ def declareLowered (source name base : Name) (link : Option Name := none) : Comm
   discard <| declare base false (some (source,same)) (some name)
 
 /-- Declares what the reader's header lists, for the function `f`; and
-    where a pure function calls one kept as a function (`plain_fn`), the same
+    where a pure function calls one kept as a function (`internal`), the same
     under `f.placed` for the kernel with every function written out where
     it is called: both state `f`, and the optimizer keeps the cheaper. -/
 elab "plain_kernel " f:ident : command => do
@@ -551,7 +553,7 @@ elab "plain_kernel " f:ident &" called" : command => do
   catch e => throw (← liftCoreM <| located #[name] e)
 
 /-- `plain_kernel f placing`: after `plain_kernel f called`, for each
-    function `g` marked `plain_fn` that `f` reaches, the same once more
+    function `g` marked `internal` that `f` reaches, the same once more
     under `f.placing.g`: the kernel read from `f` with `g` written out
     where it is called and each other function kept. Each states `f` as
     it is written; which is laid out is the optimizer's to choose, by
@@ -565,7 +567,7 @@ elab "plain_kernel " f:ident &" placing" gs:ident* : command => do
   liftTermElabM <| checkControl name
   let given ← liftCoreM <| gs.mapM fun g => realizeGlobalConstNoOverloadWithInfo g
   let each ← if given.isEmpty then liftCoreM (keptBelow name) else pure given
-  if each.isEmpty then throwErrorAt f "{name} reaches no function marked `plain_fn`"
+  if each.isEmpty then throwErrorAt f "{name} reaches no function marked `internal`"
   for g in each do
     let saved ← get
     -- What `declare` answers is whether a function is left, not this.

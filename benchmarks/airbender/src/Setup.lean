@@ -646,6 +646,6 @@ def terms : Array Nat := #[
   0x000100004c2f14000100004d3041780000014d31417800000100000000000000,
   0x0000000000000000000000000000000000000000000000000000000000000000]
 
-@[plain_fn] def frontierNode (i : Nat) := frontier[i]! <<< 56
+@[internal] def frontierNode (i : Nat) := frontier[i]! <<< 56
 
 end Airbender

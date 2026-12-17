@@ -1,6 +1,6 @@
 //! Grammar-guided tests of the Lean surface. A seed writes a contract of
 //! several `@[external]` methods: nested branches over typed inputs, a loop
-//! that breaks, requires and throws over a mutable array, `@[plain_fn]`
+//! that breaks, requires and throws over a mutable array, `@[internal]`
 //! frames, a table, and precompiles under a condition beside the rest. Each
 //! contract goes through `adder check`, both builds, `adder test --fuzz`
 //! and, where asked, `adder verify`. revm then runs the fast and the
@@ -190,7 +190,7 @@ fn frame(r: &mut Rng) -> Method {
     let (name, more, body) = match r.pick(4) {
         0 => ("twice", "", "Adder.wadd (mix x.val y.val) (mix y.val x.val)".to_string()),
         1 => ("nested", "", "mix (mix x.val y.val) x.val".to_string()),
-        2 => ("frame in a frame", "@[plain_fn] def twice (a : Nat) := mix (mix a a) a\n", "Adder.wadd (twice x.val) (mix y.val x.val)".to_string()),
+        2 => ("frame in a frame", "@[internal] def twice (a : Nat) := mix (mix a a) a\n", "Adder.wadd (twice x.val) (mix y.val x.val)".to_string()),
         _ => ("product", "", format!("Adder.wmul (mix x.val {k}) (mix y.val x.val)")),
     };
     let (z, o) = (U256::ZERO, U256::ONE);
@@ -203,7 +203,7 @@ fn frame(r: &mut Rng) -> Method {
         shape: format!("frame({name})"),
         source: format!(
             // The sum with 0 is a word whatever `mix` ends in.
-            "@[plain_fn] def mix (a b : Nat) := {mix}\n{more}@[external] def framed (x : U256) (y : Bytes32) : U256 :=\n  ⟨Adder.wadd ({body}) 0, Nat.mod_lt _ (by decide)⟩\n"
+            "@[internal] def mix (a b : Nat) := {mix}\n{more}@[external] def framed (x : U256) (y : Bytes32) : U256 :=\n  ⟨Adder.wadd ({body}) 0, Nat.mod_lt _ (by decide)⟩\n"
         ),
         signature: "framed(uint256,bytes32)",
         calls,
@@ -344,10 +344,10 @@ fn stages(r: &mut Rng) -> Method {
     let rejected = 1 + r.pick(4) as u64;
     Method {
         shape: format!("nested require(x < {limit}, x != {rejected})"),
-        source: format!(r#"@[plain_fn] def innerStage (a : Array Nat) (x : Nat) : View Nat := adder_do
+        source: format!(r#"@[internal] def innerStage (a : Array Nat) (x : Nat) : View Nat := adder_do
   require! decide (x < {limit}), []
   return Adder.wadd a[0]! x
-@[plain_fn] def outerStage (a : Array Nat) (x : Nat) : View Nat := adder_do
+@[internal] def outerStage (a : Array Nat) (x : Nat) : View Nat := adder_do
   let y ← innerStage a x
   require! decide (x ≠ {rejected}), []
   return Adder.wadd y x

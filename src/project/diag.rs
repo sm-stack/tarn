@@ -126,7 +126,7 @@ impl<'a> Diag<'a> {
             "include ABI signatures",
             "unknown ABI function",
         ]) {
-            ("E002", "src/Main.lean", "Add @[abi \"...\"] to the entry function or set entry in Adder.toml to an existing Lean definition.")
+            ("E002", "src/Main.lean", "Add @[external] to the entry function or set entry in Adder.toml to an existing Lean definition.")
         } else if has(&[
             "ABI parameters",
             "ABI signature",
@@ -192,7 +192,7 @@ impl<'a> Diag<'a> {
             (
                 "E010",
                 "src/Main.lean",
-                "Use a bounded for loop and put nested loops in a @[plain_fn] helper.",
+                "Use a bounded for loop and put nested loops in an @[internal] helper.",
             )
         } else if has(&["Nat's own arithmetic", "a word is below 2^256"]) {
             (

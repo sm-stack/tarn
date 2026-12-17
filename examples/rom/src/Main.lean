@@ -1,5 +1,4 @@
 import Adder.Prelude
-import Adder.Surface.Table
 open Adder.Surface
 
 -- First half of the powers of the primitive 512th root 11^24 mod 12289.
@@ -9,7 +8,7 @@ table! twiddles : Array Nat :=
 -- Both indices are checked by products before either lookup.
 private def product (i x : Nat) : View Nat := adder_do
   unchecked do
-    return Adder.wmulmod x twiddles[i] 12289
+    return mulmod x twiddles[i] 12289
 
 -- The ROM comparison also sends arbitrary four-byte prefixes.
 def products (i x j y : Nat) : View (Nat × Nat) := adder_do

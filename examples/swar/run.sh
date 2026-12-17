@@ -37,7 +37,7 @@ for name in BabyScalar BabyPacked FalconScalar FalconPacked BinaryScalar BinaryP
     cp "examples/swar/src/$name.lean" "$dir/src/Main.lean"
     cat > "$dir/Adder.toml" <<MANIFEST
 name = "bench"
-entry = "compute"
+entry = "$name.compute"
 adder_path = "$PWD"
 kernel_seconds = 120
 MANIFEST

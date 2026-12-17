@@ -23,7 +23,7 @@ run_cmd do
     let some (.defnInfo _) := (← getEnv).find? n
       | throwError "build.frames: unknown definition {n}"
     unless plainFn.hasTag (← getEnv) n do
-      elabCommand (← `(attribute [plain_fn] $(mkIdent (`_root_ ++ n))))
+      elabCommand (← `(attribute [internal] $(mkIdent (`_root_ ++ n))))
   let f ← exportContract `@ENTRY@
   if names.isNone then
     -- Resolve only on demand so explicit lists still work with older libraries.

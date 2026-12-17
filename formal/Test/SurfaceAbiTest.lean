@@ -33,7 +33,7 @@ run_cmd do
     for dep in ← collectAxioms n do
       unless [``propext, ``Quot.sound].contains dep do throwError "{n} depends on {dep}"
 
-/-- error: cannot infer ABI type for Nat. Use U256 for an unsigned word or give an explicit @[abi "..."] -/
+/-- error: cannot infer ABI type for Nat. Use U256 for an unsigned word or give an explicit @[external "..."] -/
 #guard_msgs in
 @[external] def ambiguous (x : Nat) : U256 := .ofNat x
 

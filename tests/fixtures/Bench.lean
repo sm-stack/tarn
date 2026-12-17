@@ -7,7 +7,7 @@ set_option maxHeartbeats 12000000
 set_option maxRecDepth 8192
 
 plain_kernel imperative
-plain_kernel compute
+plain_kernel BabyScalar.compute
 
 namespace Compare
 open Adder.Prelude
@@ -38,11 +38,11 @@ def main (args : List String) : IO Unit := do
   save "verify" (exportGraph uncheckedVerify.by4.kernel)
   save "verify-checked" (exportGraph verifyChecked.by4.kernel)
   save "imperative" (exportArrays imperative.kernel)
-  save "scalar" (exportArrays compute.kernel)
+  save "scalar" (exportArrays BabyScalar.compute.kernel)
 
 open Lean in
 run_cmd do
-  for n in [``imperative.outcome, ``compute.outcome, ``Compare.minimum.denote,
+  for n in [``imperative.outcome, ``BabyScalar.compute.outcome, ``Compare.minimum.denote,
             ``Compare.manual.denote, ``Compare.inputs.denote] do
     for dep in ← collectAxioms n do
       unless [``propext, ``Quot.sound].contains dep do throwError "{n} depends on {dep}"

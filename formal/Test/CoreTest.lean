@@ -31,8 +31,6 @@ theorem countToEven_spec (n : Nat) :
   unfold countToEven
   vcgen invariants
   | inv1 => fun i y _ => y.val = i ∧ i < 2
-  -- Discharge the continuation after break.
-  case' vc5 => vcgen
   all_goals simp_all [show (1 : U256).val = 1 from rfl, show (2 : U256).val = 2 from rfl] <;> omega
 
 /-- info: 'countToEven_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -68,7 +66,7 @@ plain_kernel direct
 
 def unmarked (n : Nat) : Nat := n + 1
 def bypass (n : Nat) : View Nat := Core.ret (unmarked n)
-/-- error: adder_do: unsupported pure helper 'DirectReader.unmarked', mark arithmetic definitions @[adder_pure] -/
+/-- error: adder_do: unsupported pure helper 'DirectReader.unmarked', mark arithmetic definitions @[pure] -/
 #guard_msgs in
 plain_kernel bypass
 

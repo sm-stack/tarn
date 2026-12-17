@@ -1,13 +1,13 @@
 import Adder.Prelude
 open Adder.Surface
 
-@[adder_pure] def hashPair [ChainCtx] (a b : Bytes32) : Bytes32 :=
+@[pure] def hashPair [ChainCtx] (a b : Bytes32) : Bytes32 :=
   if b < a then Adder.hashTwo b a else Adder.hashTwo a b
 
 def verify [CallCtx] (proof : CallArray Bytes32) (root leaf : Bytes32) : Bool :=
   proof.foldl leaf hashPair == root
 
-@[adder_pure] def MerklePath.step [CallCtx] (state : Bytes32 × Nat) : Bytes32 × Nat :=
+@[pure] def MerklePath.step [CallCtx] (state : Bytes32 × Nat) : Bytes32 × Nat :=
   let x : Bytes32 := Adder.Word256.read Adder.currentCall state.2
   (hashPair state.1 x, Adder.wadd state.2 32)
 

@@ -46,7 +46,7 @@ namespace Airbender
             .join(",\n  ");
         lean += &format!("def {name} : Array Nat := #[\n  {entries}]\n\n");
     }
-    lean += "@[plain_fn] def frontierNode (i : Nat) := frontier[i]! <<< 56\n\nend Airbender\n";
+    lean += "@[internal] def frontierNode (i : Nat) := frontier[i]! <<< 56\n\nend Airbender\n";
     lean
 }
 

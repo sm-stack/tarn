@@ -28,7 +28,7 @@ open Adder
 
 /-- An entry above `key` moves up one place, from `i` down, until one is
     not above it: the array, and the place left for `key`. -/
-@[plain_fn] def shift (raw : Array Nat) (i key : Nat) : May (Array Nat × Nat) := kernel_do
+@[internal] def shift (raw : Array Nat) (i key : Nat) : May (Array Nat × Nat) := kernel_do
   let mut raw := raw
   let mut j := i
   for _ in [0:i] do
@@ -75,7 +75,7 @@ def layer (cd : Call) (_ n : Nat) : May (List Nat) := kernel_do
   return [m, keccakBytes cd (arrBytes out 0 out.size 32)]
 
 /-- `x` to the power `e` modulo `P`, by the 254 low bits of `e`. -/
-@[plain_fn] def powP (x e : Nat) : May Nat := kernel_do
+@[internal] def powP (x e : Nat) : May Nat := kernel_do
   let mut b := x
   let mut acc := 1
   let mut e := e

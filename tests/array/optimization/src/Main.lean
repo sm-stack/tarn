@@ -2,7 +2,7 @@ import Adder.Prelude
 
 open Adder.Prelude
 
-@[plain_fn] def pairStep (x y : Word) : Word × Word :=
+@[internal] def pairStep (x y : Word) : Word × Word :=
   (x ^^^ y, (x >>> 1) ||| y)
 
 def mix (cd : Call) : May (List Word) := kernel_do

@@ -28,6 +28,8 @@ initialize registerBuiltinAttribute {
   name := `abiError
   descr := "Solidity error declaration"
   add := fun decl stx _ => do
+    if let .original .. := stx[0].getHeadInfo then
+      throwErrorAt stx "use error! to declare a Solidity error"
     let sig := stx[1].isStrLit?.getD ""
     modifyEnv fun env => errors.addEntry env (decl, sig)
 }

@@ -4,7 +4,7 @@ open Adder.Surface Adder.Surface.View
 open scoped Adder.Surface.WordOps
 
 -- Convert four little-endian SHAKE lanes back to a calldata word.
-@[adder_pure] def commitment (a b c d : Nat) : Nat :=
+@[pure] def commitment (a b c d : Nat) : Nat :=
   ByteSwap.reverse256 (Adder.Swar.join4 (a &&& laneMask, b &&& laneMask, c &&& laneMask, d &&& laneMask))
 
 /-- Pure ML-DSA-44 with empty context, FIPS 204 Algorithms 3 and 8.

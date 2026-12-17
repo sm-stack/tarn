@@ -79,7 +79,7 @@ dispatch paths and input distributions can differ from the estimate.
 ## Protocol and deployment
 
 The dense input starts with a 32-byte function ID. A satellite rejects an
-unknown ID. The protocol has no Solidity selector. The external `@[abi]`
+unknown ID. The protocol has no Solidity selector. An `@[external]` method
 still uses the normal Solidity selector.
 
 * **Word helpers** take consecutive words and return fixed-width words.

@@ -25,7 +25,7 @@ def unrolledName (c : Name) (k : Nat) : Name := c ++ Name.mkSimple s!"by{k}"
     `iterateBy e` in the place of `iterate` at each such loop and each
     definition it names in the place of its own unrolled one; and the
     theorem `c.by<k>.same : @c.by<k> = @c`, by `iterateBy_eq`. None where
-    `c` and what it names have no such loop. A function marked `plain_fn`
+    `c` and what it names have no such loop. A function marked `internal`
     stays marked. `seen` is what was found of each definition so far. -/
 partial def unroll (e : Nat) (c : Name) : StateT (NameMap (Option Name)) CommandElabM (Option Name) := do
   if let some found := (← get).find? c then return found
@@ -54,7 +54,7 @@ partial def unroll (e : Nat) (c : Name) : StateT (NameMap (Option Name)) Command
   unless env.contains name do
     liftCoreM <| addDecl (.defnDecl { info with name, value })
     if plainFn.hasTag env c then
-      elabCommand (← `(attribute [plain_fn] $(mkIdent (`_root_ ++ name))))
+      elabCommand (← `(attribute [internal] $(mkIdent (`_root_ ++ name))))
     let lemmas ← subs.toList.toArray.mapM fun (_, by_) =>
       `(Lean.Parser.Tactic.simpLemma| $(mkIdent (`_root_ ++ by_ ++ `same)):term)
     let (new, old) := (mkIdent (`_root_ ++ name), mkIdent (`_root_ ++ c))
@@ -166,7 +166,7 @@ partial def orientLiterals (c : Name) : StateT (NameMap (Option Name)) CommandEl
   unless (← getEnv).contains name do
     liftCoreM <| addDecl (.defnDecl {info with name, value := oriented})
     if plainFn.hasTag env c then
-      elabCommand (← `(attribute [plain_fn] $(mkIdent (`_root_ ++ name))))
+      elabCommand (← `(attribute [internal] $(mkIdent (`_root_ ++ name))))
     let us := info.levelParams.map mkLevelParam
     let ty ← liftTermElabM <| mkEq (mkConst name us) (mkConst c us)
     let proof ← liftTermElabM do
@@ -176,7 +176,7 @@ partial def orientLiterals (c : Name) : StateT (NameMap (Option Name)) CommandEl
   modify (·.insert c (some name))
   return some name
 
-/-- The functions marked `plain_fn` that `name` reaches, in the order they
+/-- The functions marked `internal` that `name` reaches, in the order they
     are met: through the definitions it names that are no part of Lean or
     of this library, which the reader would follow. -/
 partial def keptBelow (name : Name) : CoreM (Array Name) := do
@@ -305,7 +305,7 @@ def discoverFrames (entry : Name) : CommandElabM Unit := do
     unless ← liftTermElabM <| frameSignature d.type do
       logInfo m!"auto frames: leaving {n} inline (unsupported frame signature)"
       continue
-    elabCommand (← `(attribute [plain_fn] $(mkIdent (`_root_ ++ n))))
+    elabCommand (← `(attribute [internal] $(mkIdent (`_root_ ++ n))))
 
 /-- Which argument of `c` is the count of a loop in its body, where `c`
     returns a number: a function that may be taken by cases of it. -/
@@ -317,7 +317,7 @@ def countOf (c : Name) : MetaM (Option Nat) := do
       | return none
     return xs.findIdx? (· == loop.getArg! 1)
 
-/-- For each function marked `plain_fn` that `name` reaches and that loops
+/-- For each function marked `internal` that `name` reaches and that loops
     a count given it: which argument that is, and the most it is at every
     place the function is called, where each has a bound and none is past
     `limit`. -/
@@ -371,7 +371,7 @@ def uptoCases (g : Name) (i n : Nat) : CommandElabM Unit := do
       let by_ := mkApp4 (mkConst ``upto_eq) (mkNatLit n) count (← mkLambdaFVars #[count] body) h
       return (← mkLambdaFVars xs value, ← mkForallFVars (xs.push h) eq, ← mkLambdaFVars (xs.push h) by_)
   liftCoreM <| addDecl (.defnDecl { info with name, value })
-  elabCommand (← `(attribute [plain_fn] $(mkIdent (`_root_ ++ name))))
+  elabCommand (← `(attribute [internal] $(mkIdent (`_root_ ++ name))))
   liftCoreM <| addDecl (.thmDecl { name := name ++ `same, levelParams := info.levelParams, type, value := proof })
 
 /-- `c` with each function of `seen` in the place of the one it is by
@@ -397,7 +397,7 @@ partial def upto (c : Name) : StateT (NameMap (Option Name)) CommandElabM (Optio
   unless env.contains name do
     liftCoreM <| addDecl (.defnDecl { info with name, value })
     if plainFn.hasTag env c then
-      elabCommand (← `(attribute [plain_fn] $(mkIdent (`_root_ ++ name))))
+      elabCommand (← `(attribute [internal] $(mkIdent (`_root_ ++ name))))
     let lemmas ← subs.toList.toArray.mapM fun (_, by_) =>
       `(Lean.Parser.Tactic.simpLemma| $(mkIdent (`_root_ ++ by_ ++ `same)):term)
     let (new, old) := (mkIdent (`_root_ ++ name), mkIdent (`_root_ ++ c))
@@ -588,7 +588,7 @@ private def witnessFrame (n : Name) : CommandElabM (Option Name) := do
     let ty ← mkForallFVars xs (mkApp3 (mkConst ``Eq [1]) result lhs rhs)
     return some (← inferType value, value, ty, ← mkLambdaFVars xs h)) | return none
   liftCoreM <| addDecl (.defnDecl {info with name,type,value})
-  elabCommand (← `(attribute [plain_fn] $(mkIdent (`_root_ ++ name))))
+  elabCommand (← `(attribute [internal] $(mkIdent (`_root_ ++ name))))
   liftCoreM <| addDecl (.thmDecl {name := link,levelParams := [],type := ty,value := pf})
   return some link
 
@@ -667,7 +667,7 @@ def lowerEntry (source : Name) : CommandElabM (Option Name) := do
           forallTelescope helper.type fun xs t => do mkForallFVars xs (← headForm t)
         else inferType value
       liftCoreM <| addDecl (.defnDecl {helper with name, type, value})
-      elabCommand (← `(attribute [plain_fn] $(mkIdent (`_root_ ++ name))))
+      elabCommand (← `(attribute [internal] $(mkIdent (`_root_ ++ name))))
       let (type,pr) ← liftTermElabM do
         unless ctx do
           let type ← mkEq (mkConst n) (mkConst name)

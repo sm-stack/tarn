@@ -4,9 +4,8 @@ namespace IdiomTest
 open Adder Adder.Prelude
 set_option adder.scalarFrames true
 set_option adder.kernelSeconds 2
-set_option adder.closedFrames true
 
-@[plain_fn] def fill (a : Array Nat) (x : Nat) : May (Array Nat) := kernel_do
+@[internal] def fill (a : Array Nat) (x : Nat) : May (Array Nat) := kernel_do
   let mut a := a
   for i in [0:64] do
     a[i] := x + i
@@ -28,7 +27,7 @@ def direct (x : Nat) : May (List Nat) := kernel_do
 
 plain_kernel direct
 
-@[plain_fn] def total (x : Nat) : Nat := Id.run kernel_do
+@[internal] def total (x : Nat) : Nat := Id.run kernel_do
   let mut s := x
   for i in [0:64] do
     s := s + i
@@ -62,7 +61,7 @@ example : writeBoth.kernel.bodies.length = 2 := by decide +kernel
 section
 open Adder.Surface
 
-@[plain_fn] def scratch (x : Nat) : May Nat := kernel_do
+@[internal] def scratch (x : Nat) : May Nat := kernel_do
   let mut a := zeros 4
   a[0] := x + 1
   return a[0]!
@@ -182,7 +181,7 @@ plain_kernel payload
 example : payload 0 = .error (stringPayload "zero") := rfl
 example : payload 1 = .error [7] := rfl
 
-@[plain_fn] def checkWord (x : Nat) : May Nat := kernel_do
+@[internal] def checkWord (x : Nat) : May Nat := kernel_do
   require! x != 0, panicPayload 0x11
   return wadd x 1
 
@@ -203,7 +202,7 @@ def checkNested (x : Nat) : May (List Nat) := kernel_do
   return [y]
 plain_kernel checkNested
 
-@[plain_fn] def updateAndRead (x : Nat) : View Nat := adder_do
+@[internal] def updateAndRead (x : Nat) : View Nat := adder_do
   let mut a := Array.replicate 2 0
   if x == 0 then
     unchecked do a[0] := 3
@@ -226,7 +225,7 @@ example : (match viaView.rawFns with
   | [(_, .arr _ _ (.join _ (.arr ..) (.arr ..) [true] _ (.loop ..)))] => true
   | _ => false) = true := by decide +kernel
 
-@[plain_fn] def checkOnly (x : Nat) : May Unit := kernel_do
+@[internal] def checkOnly (x : Nat) : May Unit := kernel_do
   require! x != 0
 
 def viaCheck (x : Nat) : May (List Nat) := kernel_do

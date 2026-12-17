@@ -226,7 +226,7 @@ def checkHelper (env : Environment) (n : Name) : Nat → MetaM Unit
     -- too, allowing only product elimination in addition to the usual leaves.
     let matcher := isMatcherCore env n
     unless pureHelpers.hasTag env n || matcher do
-      throwError "adder_do: unsupported pure helper '{n}', mark arithmetic definitions @[adder_pure]"
+      throwError "adder_do: unsupported pure helper '{n}', mark arithmetic definitions @[pure]"
     let some (.defnInfo d) := env.find? n | throwError "adder_do: expected a definition"
     for c in d.value.getUsedConstants do
       if matcher && c == ``Prod.casesOn then continue

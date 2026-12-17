@@ -23,7 +23,7 @@ A node can name one component of a multi-result call.
 Results of the same invocation must agree about the callee and actual
 arguments. Matching arity alone cannot identify the invocation.
 
-The [reader](reader.md) can retain a helper marked `@[plain_fn]`.
+The [reader](reader.md) can retain a helper marked `@[internal]`.
 A retained body can serve many call sites, including a call inside a
 turn. A project can also compare placements with the helper expanded.
 

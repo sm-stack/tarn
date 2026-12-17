@@ -11,20 +11,20 @@ private theorem shiftedProduct_lt (i a b : Nat) :
 section
 open Adder.Surface.WordOps
 
-@[adder_pure] def maxCoins : Nat := 8
+@[pure] def maxCoins : Nat := 8
 
-@[adder_pure] def closeEnough (a b : Nat) : Nat :=
+@[pure] def closeEnough (a b : Nat) : Nat :=
   Adder.wlt (Adder.choose (Adder.wlt a b) (b - a) (a - b)) 2
 
 -- Remco Bloemen's (6,7) approximation, https://xn--2-umb.com/22/exp-ln
-@[adder_pure] def q96Mul (a b : Nat) := Adder.sarW 96 (a * b)
+@[pure] def q96Mul (a b : Nat) := Adder.sarW 96 (a * b)
 
-@[adder_pure] def numerator (r : Nat) : Nat :=
+@[pure] def numerator (r : Nat) : Nat :=
   let t := q96Mul (r + 1346386616545796478920950773328) r + 57155421227552351082224309758442
   let a := q96Mul (t + r - 94201549194550492254356042504812) t + 28719021644029726153956944680412240
   a * r + (4385272521454847904659076985693276 <<< 96)
 
-@[adder_pure] def denominator (r : Nat) : Nat :=
+@[pure] def denominator (r : Nat) : Nat :=
   let q := r - 2855989394907223263936484059900
   let q := q96Mul q r + 50020603652535783019961831881945
   let q := q96Mul q r - 533845033583426703283633433725380
@@ -34,7 +34,7 @@ open Adder.Surface.WordOps
 
 -- The input guard bounds |binary| below 2^104 and the unbiased exponent to [-60, 195].
 -- With |r| < 2^95 the signed polynomial products fit in 256 bits.
-@[adder_pure] def reduceExp (x : Nat) : Nat × Nat :=
+@[pure] def reduceExp (x : Nat) : Nat × Nat :=
   let ln2 := 54916777467707473351141471128
   let binary := Adder.sdivW (x <<< 78) 3814697265625
   -- Bias by 64 whole units before dividing so floor rounds both signs.
@@ -47,7 +47,7 @@ open Adder.Surface.WordOps
 -- |r| < 2^95. Bounding each Horner step by half the previous
 -- magnitude plus the coefficient gives q > 18*10^33 and
 -- |p| < 21*10^33 * 2^96. In particular the divisor is nonzero.
-@[adder_pure] def expWad (x : Nat) : Nat :=
+@[pure] def expWad (x : Nat) : Nat :=
   let pair := reduceExp x
   let r := pair.1
   let k := pair.2
@@ -67,20 +67,18 @@ def exp (x : I256) : View U256 := adder_do
 
 end
 
-set_option adder.closedFrames true
-
 section
 open Adder.Surface.WordOps
 
-@[adder_pure] def balanceOffset (off i : Nat) := off + i * 32
-@[adder_pure] def otherCoins (n : Nat) := n - 1
-@[adder_pure] def skipIndex (k target : Nat) := k + Adder.wiszero (Adder.wlt k target)
+@[pure] def balanceOffset (off i : Nat) := off + i * 32
+@[pure] def otherCoins (n : Nat) := n - 1
+@[pure] def skipIndex (k target : Nat) := k + Adder.wiszero (Adder.wlt k target)
 
 end
 
 -- n is bounded by maxCoins, so the scale fits in a word.
 def coinScale (n : U256) : View U256 := adder_do
-  return ⟨Adder.wexp n.val n.val, by exact Nat.mod_lt _ (by decide)⟩
+  return U256.wexp n n
 
 def productD (off : Nat) (n d : U256) : View U256 := adder_do
   let mut p : U256 := d
@@ -90,7 +88,7 @@ def productD (off : Nat) (n d : U256) : View U256 := adder_do
     p ← product / balance
   return p
 
-@[plain_fn] def invariant (off : Nat) (amp n : U256) : View U256 := adder_do
+@[internal] def invariant (off : Nat) (amp n : U256) : View U256 := adder_do
   let mut sum : U256 := 0
   for i in [0:n.val] do
     let balance ← View.wordAt (balanceOffset off i)
@@ -145,7 +143,7 @@ def newton (d coeff linear : U256) : View U256 := adder_do
   return y
 
 -- Skip the unknown balance. replacement = n keeps every other balance.
-@[plain_fn] def solveY (off : Nat) (n amp d : U256) (target replacement : Nat) (x : U256) : View U256 := adder_do
+@[internal] def solveY (off : Nat) (n amp d : U256) (target replacement : Nat) (x : U256) : View U256 := adder_do
   let ann ← amp * n
   let mut sum : U256 := 0
   let mut c : U256 := d

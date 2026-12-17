@@ -126,7 +126,7 @@ theorem tower_bytecode (cd : Call) : Returns cd towerCode (denote tower cd) :=
 #print axioms TowerArtifact.fn1_returns
 
 /-! A plain function that calls one (`Control/Plain.lean`): `powerOf` is
-    marked `@[plain_fn]`, and the reader keeps it a function of the kernel. What is stated is the function as written. The bytes
+    marked `@[internal]`, and the reader keeps it a function of the kernel. What is stated is the function as written. The bytes
     were laid out from one of two kernels, with that function called or
     with it written out where it is called, whichever the optimizer
     found cheaper; each kernel has its own theorem that it is the function,

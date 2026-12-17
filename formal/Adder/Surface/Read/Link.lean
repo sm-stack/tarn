@@ -32,7 +32,7 @@ def addWithin (decl : Declaration) : CoreM (Option Exception) := do
     if let some e ← caught then
         unless ← late.isSet do return some e
         throwError "Lean's kernel did not finish an equation in {seconds} s {""
-          }(`set_option adder.kernelSeconds`). Try splitting the function into smaller `plain_fn` helpers."
+          }(`set_option adder.kernelSeconds`). Try splitting the function into smaller `internal` helpers."
     return none
   finally
     IO.cancel watch
@@ -123,14 +123,16 @@ private theorem resumePure {α β : Type} (x : α) (k : α → May β) :
 private theorem resumeContext {β : Type} (x : Call) (k : Call → May β) :
     Except.bind (pure x : May Call) k = k x := rfl
 
-def inlineLink (rhs primary : Expr) (caller : Name := .anonymous) : MetaM Expr := do
+def inlineLink (rhs primary : Expr) (caller : Name := .anonymous) (closedCaller := false) : MetaM Expr := do
   let env ← getEnv
   let mut rules : SimpTheorems := {}
   for lemma in [``Surface.View.runPure, ``Surface.View.runIf, ``Surface.View.runBind, ``Surface.View.runThrow,
       ``bindOk, ``bindError, ``hashSuffix, ``bind_assoc, ``pure_bind, ``idBind, ``bindIf, ``pureStepIf, ``Nat.beq_eq, ``Nat.beq_eq_true_eq, ``chooseEq,
       ``chooseNe, ``chooseLt, ``chooseLe, ``raiseBind, ``testNot, ``decide_eq_true_eq, ``Bool.not_eq_true, ``decide_eq_false_iff_not] do
     rules ← rules.addConst lemma
-  let resume := if adder.closedFrames.get (← getOptions) && caller.isAnonymous then ``resumeContext else ``resumePure
+  -- Keep reads shared when proving a caller against a frame table.
+  -- With no retained frames, reduce pure binds before kernel conversion.
+  let resume := if closedCaller then ``resumeContext else ``resumePure
   for lemma in coreRules ++ [resume, ``flagOff, ``frameBind, ``frameChoice] do
     rules ← rules.addConst lemma
   let mut inline : NameSet := {}
@@ -700,6 +702,10 @@ partial def linkPure (lhs src : Expr) : MetaM Expr := do
     if t.isAppOf ``Except.ok then
       let bind := mkAppN (mkConst ``constBind) #[b.getArg! 1,b.getArg! 2,run,t.appArg!,b.appArg!,← mkEqRefl t]
       return ← mkEqTrans bind (← linkPure (b.appArg!.beta #[t.appArg!]) src)
+    -- A retained fallible call is opaque on both sides. Match its result
+    -- once, then link the loops in its success continuation.
+    if t.getAppFn.isFVar && (src.isAppOfArity ``Bind.bind 6 || src.isAppOfArity ``Except.bind 5) then
+      return ← sameBindProof b src (← mkEqRefl t) (fun _ => linkPure)
   unless run.isAppOfArity ``loopExc 5 do return ← mkEqRefl src
   let matchArgs (n s : Expr) := do
     let init ← if s.getUsedConstants.contains ``Array.map then do
@@ -798,8 +804,8 @@ private def abstractFrames (x src : Expr) (caller : Name := .anonymous) : MetaM 
     let th ← cutLink (← mkEq lhs rhs) pr
     return th.replaceFVars xs (cs.map (mkConst ·))
 
-def linkId (lhs rhs : Expr) (caller : Name := .anonymous) : MetaM Expr := do
-  let proof ← inlineLink rhs (mkRawNatLit 0) caller
+def linkId (lhs rhs : Expr) (caller : Name := .anonymous) (closedCaller := false) : MetaM Expr := do
+  let proof ← inlineLink rhs (mkRawNatLit 0) caller closedCaller
   let proof ← cutLink (← inferType proof) proof
   let some (_, src, _) := (← inferType proof).eq? | return proof
   let hasTests := src.isAppOfArity ``_root_.ite 5
@@ -933,7 +939,11 @@ private partial def expandSources (e : Expr) : MetaM (Expr × Array Name) := do
 private partial def exposeHelpers (env : Environment) (cs : Array Name) (e : Expr) : Expr :=
   e.replace fun x => do
     let c ← x.constName?
-    _root_.guard (!cs.contains c && !ofLean env c && !(`Adder).isPrefixOf c)
+    -- A contract can live in the Adder namespace. Only skip definitions
+    -- from library modules, so both sides abstract the same retained calls.
+    _root_.guard (!cs.contains c && !ofLean env c)
+    if let some idx := env.getModuleIdxFor? c then
+      _root_.guard (env.header.moduleNames[idx.toNat]!.getRoot != `Adder)
     let .defnInfo d ← env.find? c | none
     _root_.guard (d.levelParams.isEmpty && !d.value.getUsedConstants.contains c)
     let v := exposeHelpers env cs d.value
@@ -996,7 +1006,8 @@ elab "frame_body " n:ident caller:str " : " t:term : command => do
       let opts ← getOptions
       let caller := caller.getString.toName
       let cs := cs.filter fun c => !expandAt opts c none caller
-      let r := exposeHelpers (← getEnv) cs rhs
+      let env ← getEnv
+      let r := if cs.isEmpty then rhs else exposeHelpers env cs rhs
       let params := cs.map fun c => (c,fun _ => return (← getConstInfo c).type)
       withLocalDeclsD params fun xs => do
         let sub := fun (e : Expr) => e.replace fun t => do
@@ -1005,7 +1016,7 @@ elab "frame_body " n:ident caller:str " : " t:term : command => do
         -- Precompile matches and binds around failures need the same
         -- conversion as kernel_rfl, after abstracting earlier frames.
         let src := sub r
-        let pr ← if top then linkId (sub l) src caller else linkFrame (sub l) src caller
+        let pr ← if top then linkId (sub l) src caller (!f.isConstOf ``noAFns) else linkFrame (sub l) src caller
         let h ← cutLink (← mkEq (sub l) src) pr
         return (type, ← mkLambdaFVars ys (h.replaceFVars xs (cs.map (mkConst ·))))
   if let some e ← liftCoreM <| addWithin (.thmDecl { name := (← getCurrNamespace) ++ n.getId, levelParams := [], type, value }) then throw e

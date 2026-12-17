@@ -1,9 +1,7 @@
 import Adder.Prelude
 open Adder.Surface
 
-set_option adder.closedFrames true
-
-@[plain_fn] def scaledSquare (y extra divisor : U256) : View U256 := adder_do
+@[internal] def scaledSquare (y extra divisor : U256) : View U256 := adder_do
   let square ← y * y
   let total ← square + extra
   let quotient ← total / divisor

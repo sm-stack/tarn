@@ -76,7 +76,7 @@ register_option adder.provenance : Bool := {
     existing array function certificates. -/
 register_option adder.scalarFrames : Bool := {
   defValue := false
-  descr := "omit array pass-through parameters on scalar plain_fn calls"
+  descr := "omit array pass-through parameters on scalar internal calls"
 }
 
 /-- Optional placement plan for scalar frames. A name alone expands every
@@ -255,7 +255,7 @@ structure Reading where
       no function, which the optimizer lays out beside the one with. -/
   placed : Bool := false
   /-- The functions written out where they are called though marked
-      `plain_fn`, each other one kept: a kernel between the two. -/
+      `internal`, each other one kept: a kernel between the two. -/
   place : Array Name := #[]
   /-- Where a side of an `if` of a `do` function is read: what was kept
       for later before the side began. The side stops where it calls one. -/

@@ -2,7 +2,6 @@ import Whir
 open Adder.Surface Adder.Surface.View Airbender
 open scoped Adder.Surface.WordOps
 open State (valid cursor)
-set_option adder.closedFrames true
 set_option maxRecDepth 32000
 
 def verify : View (List Nat) := adder_do

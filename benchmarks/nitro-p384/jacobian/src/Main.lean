@@ -3,21 +3,20 @@ import Field384
 open Adder.Core hiding call
 open Adder.Surface Field384
 open scoped Adder.Surface.WordOps
-set_option adder.closedFrames true
 
 structure Jacobian where
   x : F
   y : F
   z : F
 
-@[adder_pure] def origin : Jacobian := ⟨zero, one, zero⟩
+@[pure] def origin : Jacobian := ⟨zero, one, zero⟩
 
 -- dbl-2001-b, a = -3. A zero Z remains zero.
-@[adder_pure] abbrev XYZ := Nat × Nat × Nat × Nat × Nat × Nat
+@[pure] abbrev XYZ := Nat × Nat × Nat × Nat × Nat × Nat
 
-@[adder_pure] def coords (a : Jacobian) : XYZ := (a.x.hi, a.x.lo, a.y.hi, a.y.lo, a.z.hi, a.z.lo)
+@[pure] def coords (a : Jacobian) : XYZ := (a.x.hi, a.x.lo, a.y.hi, a.y.lo, a.z.hi, a.z.lo)
 
-@[plain_fn] def dbl (xh xl yh yl zh zl : Nat) : XYZ :=
+@[internal] def dbl (xh xl yh yl zh zl : Nat) : XYZ :=
   let a : Jacobian := ⟨⟨xh, xl⟩, ⟨yh, yl⟩, ⟨zh, zl⟩⟩
   let d := sq a.z
   let gamma := sq a.y
@@ -30,7 +29,7 @@ structure Jacobian where
   coords ⟨x, y, z⟩
 
 -- Finish a mixed addition with nonzero horizontal difference.
-@[plain_fn] def secant (xh xl yh yl zh zl zzh zzl hh' hl rh rl : Nat) : XYZ :=
+@[internal] def secant (xh xl yh yl zh zl zzh zzl hh' hl rh rl : Nat) : XYZ :=
   let a : Jacobian := ⟨⟨xh, xl⟩, ⟨yh, yl⟩, ⟨zh, zl⟩⟩
   let zz : F := ⟨zzh, zzl⟩
   let h : F := ⟨hh', hl⟩
@@ -44,7 +43,7 @@ structure Jacobian where
   let z := sub (sub (sq (add a.z h)) zz) hh
   coords ⟨x, y, z⟩
 
-@[plain_fn] def differences (xh xl yh yl zh zl qxh qxl qyh qyl : Nat) : XYZ :=
+@[internal] def differences (xh xl yh yl zh zl qxh qxl qyh qyl : Nat) : XYZ :=
   let a : Jacobian := ⟨⟨xh, xl⟩, ⟨yh, yl⟩, ⟨zh, zl⟩⟩
   let q : Point := ⟨⟨qxh, qxl⟩, ⟨qyh, qyl⟩⟩
   let zz := sq a.z
@@ -71,7 +70,7 @@ def mixed (xh xl yh yl zh zl qxh qxl qyh qyl : Nat) : View XYZ := adder_do
 
 -- Compute the slope inputs separately from the inverse. At Q = -G
 -- the affine sum is infinity, represented by the empty table entry.
-@[plain_fn] def slopeInputs (xh xl yh yl : Nat) : Nat × Nat × Nat × Nat × Nat :=
+@[internal] def slopeInputs (xh xl yh yl : Nat) : Nat × Nat × Nat × Nat × Nat :=
   let q : Point := ⟨⟨xh, xl⟩, ⟨yh, yl⟩⟩
   let same := equal q.x g.x
   let opposite := same &&& Adder.wiszero (equal q.y g.y)
@@ -79,7 +78,7 @@ def mixed (xh xl yh yl zh zl qxh qxl qyh qyl : Nat) : View XYZ := adder_do
   let den := selectF same (twice q.y) (sub q.x g.x)
   (opposite, num.hi, num.lo, den.hi, den.lo)
 
-@[plain_fn] def jointPoint (xh xl nh nl ih il : Nat) : Nat × Nat × Nat × Nat :=
+@[internal] def jointPoint (xh xl nh nl ih il : Nat) : Nat × Nat × Nat × Nat :=
   let slope := mul ⟨nh, nl⟩ ⟨ih, il⟩
   let x := sub (sub (sq slope) ⟨xh, xl⟩) g.x
   let y := sub (mul slope (sub g.x x)) g.y
@@ -92,7 +91,7 @@ def joint (xh xl yh yl : Nat) : View (Nat × Nat × Nat × Nat) := adder_do
   let sum := selectPoint opposite infinity ⟨⟨x, y⟩, ⟨z, t⟩⟩
   return (sum.x.hi, sum.x.lo, sum.y.hi, sum.y.lo)
 
-@[plain_fn] def bitAt (a : F) (i : Nat) : Limb :=
+@[internal] def bitAt (a : F) (i : Nat) : Limb :=
   ((a.lo >>> i) ||| (a.hi >>> (Adder.wsub i 256))) &&& 1
 
 def shamir (uh ul vh vl qxh qxl qyh qyl bxh bxl byh byl : Nat) : View XYZ := adder_do
@@ -111,7 +110,7 @@ def shamir (uh ul vh vl qxh qxl qyh qyl bxh bxl byh byl : Nat) : View XYZ := add
         table[k] table[k+1] table[k+2] table[k+3]
     return acc
 
-@[plain_fn] def matchesX (a : Jacobian) (r : F) : Nat :=
+@[internal] def matchesX (a : Jacobian) (r : F) : Nat :=
   let zz := sq a.z
   let alt := plus r n
   Adder.wiszero (isZero a.z) &&& (equal a.x (mul r zz) ||| (below alt p &&& equal a.x (mul alt zz)))

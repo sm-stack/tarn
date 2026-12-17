@@ -7,7 +7,7 @@ the bytes of the kernel written with `Build`, which each check compares.
 The turn's constant is `entryAt` of the turns left, so the last turn reads
 the first entry.
 
-The others are functions that call functions (`@[plain_fn]`), chains of
+The others are functions that call functions (`@[internal]`), chains of
 tests of one word, functions that write their results where a hash
 takes them, and a value and a condition chosen by one test.
 -/
@@ -34,14 +34,14 @@ plain_kernel roundsPlain
 
 /-! ### Functions kept as functions
 
-`@[plain_fn]` keeps a function a function of the kernel where another calls
+`@[internal]` keeps a function a function of the kernel where another calls
 it: its code is laid out once. The function below is stated like any other,
 by what it is; it also has the kernel where `powerOf` is written out where
 it is called (`twoPowersPlain.placed`); the optimizer keeps the cheaper
 of the two, and `artifacts/two-powers-plain.form` says which. -/
 
 /-- `x ^ n` in the field. A function that holds a loop. -/
-@[plain_fn] def powerOf (x n : Nat) : Nat := iterate n 1 fun _ acc => fmul acc x
+@[internal] def powerOf (x n : Nat) : Nat := iterate n 1 fun _ acc => fmul acc x
 
 /-- `x ^ n + (x + 1) ^ n`: one function, called twice. -/
 def twoPowersPlain (x n : Nat) : Nat := fadd (powerOf x n) (powerOf (fadd x 1) n)
@@ -51,7 +51,7 @@ plain_kernel twoPowersPlain
 /-- One of four words by `n`: `x + 1` at 0, `3 * x` at 1, `x xor 5` at 2 and
     `not x` at any other word. A function with a chain of tests of one
     word, which the code takes as one jump by a table. -/
-@[plain_fn] def wayOf (n x : Nat) : Nat :=
+@[internal] def wayOf (n x : Nat) : Nat :=
   choose (weq n 0) (wadd x 1) <| choose (weq n 1) (wmul x 3) <| choose (weq n 2) (wxor x 5) (wnot x)
 
 /-- That function, called twice. -/
@@ -75,7 +75,7 @@ optimizer has the function write them where the hash reads them, at an
 address each call gives it, and leave nothing on the stack. -/
 
 /-- The sum and the difference of two words. -/
-@[plain_fn] def bothOf (a b : Nat) : Nat × Nat := (wadd a b, wsub a b)
+@[internal] def bothOf (a b : Nat) : Nat × Nat := (wadd a b, wsub a b)
 
 /-- A hash of 92 bytes: 24 of `a`, the first 16 of each result of two
     calls, and the first 4 of `c`. A result is stored as a whole word, so
@@ -90,7 +90,7 @@ plain_kernel landThen
 
 /-- The same hash in a function: the calls that write into it are made by
     a function's code, and the hash's memory is that function's own. -/
-@[plain_fn] def landed (cd : Call) (a b c : Nat) : Nat :=
+@[internal] def landed (cd : Call) (a b c : Nat) : Nat :=
   let (s0, d0) := bothOf a b
   let (s1, d1) := bothOf b c
   keccakOf cd [(a, 8, 24), (s0, 0, 16), (d0, 0, 16), (s1, 0, 16), (d1, 0, 16), (c, 0, 4)]
@@ -121,7 +121,7 @@ def mixedBy (cd : Call) (y x n : Nat) : Nat :=
     often as two bits of `n` say: bits 0 and 1 for the first, 2 and 3 for
     the second. A complement is read by its chain alone, so the side that
     hashes nothing has nothing to do. -/
-@[plain_fn] def twoMixed (cd : Call) (n a b : Nat) : Nat × Nat :=
+@[internal] def twoMixed (cd : Call) (n a b : Nat) : Nat × Nat :=
   (mixedBy cd b (wnot a) (wand n 3), mixedBy cd a (wnot b) (wand (wshr 2 n) 3))
 
 /-- A hash of 88 bytes: 24 of `a` and the first 16 of each result of two
@@ -144,11 +144,11 @@ leaves all its results at once: it is made before both, whichever side
 is then taken. -/
 
 /-- The quotient of two words, and whether there is one. -/
-@[plain_fn] def quotientOf (a b : Nat) : Nat × Nat := (wdiv a b, wlt 0 b)
+@[internal] def quotientOf (a b : Nat) : Nat × Nat := (wdiv a b, wlt 0 b)
 
 /-- By `t`, that quotient with its condition, or the sum, which asks
     nothing: the two chosen in a function, a call on one side. -/
-@[plain_fn] def eitherOf (t a b : Nat) : Nat × Nat :=
+@[internal] def eitherOf (t a b : Nat) : Nat × Nat :=
   let (q, ok) := quotientOf a b
   (choose t q (wadd a b), choose t ok 1)
 
@@ -193,7 +193,7 @@ the same function computed another way (`docs/design/layers.md`).
 graph was. -/
 
 /-- The square of `13 (3 a + 5 b) + 17 (7 a + 11 b)` in the field. -/
-@[plain_fn] def blend (a b : Nat) : Nat :=
+@[internal] def blend (a b : Nat) : Nat :=
   let x := fadd (fmul 3 a) (fmul 5 b)
   let y := fadd (fmul 7 a) (fmul 11 b)
   let z := fadd (fmul 13 x) (fmul 17 y)
@@ -224,7 +224,7 @@ runs each operation where the first that reads it needs it, and a call
 is made, or a pair computed, where the fold comes to it. -/
 
 /-- Two words made of `x` and a number. -/
-@[plain_fn] def twoOf (x k : Nat) : Nat × Nat :=
+@[internal] def twoOf (x k : Nat) : Nat × Nat :=
   (wxor x k, wadd x k)
 
 /-- The eighteen words of nine calls, as the digits of a number in base 3,
@@ -253,7 +253,7 @@ plain_kernel lateSum
 
 /-! ### A helper that requires, and one condition required twice
 
-A helper that is not `@[plain_fn]` is given what follows it and asks
+A helper that is not `@[internal]` is given what follows it and asks
 before it: the reader writes it out where it is called, and the function
 is one with a requirement a call. Called twice with one divisor it
 requires one node twice. The code tests it twice, and the second test

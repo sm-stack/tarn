@@ -4,7 +4,7 @@ open Adder Adder.Prelude
 -- The widest computed array below: results longer than this revert.
 set_option adder.returnWords 8
 
-@[abi "squares(uint256)(uint256[])"]
+@[external "squares(uint256)(uint256[])"]
 def squares (n : Word) : May (Array Word) := kernel_do
   require! (n < 9)
   let n := wand n 15
@@ -13,13 +13,13 @@ def squares (n : Word) : May (Array Word) := kernel_do
     out[i] := i * i
   return out
 
-@[abi "tagged(uint256,bytes)(uint256,bytes)"]
+@[external "tagged(uint256,bytes)(uint256,bytes)"]
 def taggedBytes (tag : Word) (xs : BytesSlice) := (tag, xs)
 
-@[abi "both(bytes,bytes)(bytes,bytes)"]
+@[external "both(bytes,bytes)(bytes,bytes)"]
 def both (a b : BytesSlice) := (a, b)
 
-@[abi "vector(uint256)(uint256,uint256[])"]
+@[external "vector(uint256)(uint256,uint256[])"]
 def vector (x : Word) : May (Word × Array U256) := kernel_do
   let mut a := zeros 3
   a[0] := x

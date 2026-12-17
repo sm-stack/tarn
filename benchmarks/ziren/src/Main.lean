@@ -15,8 +15,6 @@ open KB Root FS
 open E4 (wide reverseField plus mul minus)
 set_option maxRecDepth 32000
 
-set_option adder.closedFrames true
-
 def fieldFlags : View Nat := adder_do
   let mut bad := 0
   for i in [0:(fieldCount / 32)] do

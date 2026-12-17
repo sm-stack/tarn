@@ -934,7 +934,7 @@ fn init_surface_named_routes() {
     ] {
         assert!(main.contains(expected), "{main}");
     }
-    assert!(!main.contains("Adder.Prelude") && !main.contains("@[abi"));
+    assert!(main.starts_with("import Adder.Prelude\nopen Adder.Surface\n"));
     let manifest = fs::read_to_string(dir.path().join("Adder.toml")).unwrap();
     assert!(!manifest.contains("selector") && !manifest.contains("771602f7"));
     let mut p: Project = toml::from_str(&manifest).unwrap();

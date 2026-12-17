@@ -1,4 +1,4 @@
-import Adder.Surface.Forward
+import Adder.Prelude
 open Adder.Surface
 
 @[external]

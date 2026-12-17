@@ -1,7 +1,7 @@
 import Adder.Prelude
 open Adder Adder.Prelude
 
-@[plain_fn] def combine (a b : Array Word) (scale : Word) : Word × Array Word × Array Word :=
+@[internal] def combine (a b : Array Word) (scale : Word) : Word × Array Word × Array Word :=
   let x := a[1]! + b[0]! * scale
   let x := (x + 2) * (x + 3)
   let x := (x + 3) * (x + 4)

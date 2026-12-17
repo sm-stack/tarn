@@ -171,10 +171,9 @@ end Adder.CheckedTest
 
 namespace LibraryFrameTest
 open Adder Adder.Surface
-attribute [plain_fn] Adder.Surface.ByteSwap.reverse32
+attribute [internal] Adder.Surface.ByteSwap.reverse32
 def swapped : View (List Nat) := adder_do
   return [ByteSwap.reverse32 (← View.loadWord 0)]
-set_option adder.closedFrames true in
 set_option adder.scalarFrames true in
 plain_kernel swapped
 example : swapped.fns.length = 1 := by decide +kernel

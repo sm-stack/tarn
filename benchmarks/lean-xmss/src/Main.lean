@@ -2,8 +2,6 @@ import Adder.Prelude
 open Adder.Surface
 open Adder.Surface.View hiding foldRange mapRange
 
-set_option adder.closedFrames true
-
 -- The selectorless leanxmss_test wire format. le32 uses ByteSwap.le32.
 packedLayout! Proof [
   nonpayable, root : bytes 18, param : bytes 18, message : bytes 36,
@@ -11,13 +9,13 @@ packedLayout! Proof [
   group values : 72 * 18, group siblings : 32 * 18] exact
 
 -- 00 || length || "leanXMSS:n18:h32:w4v72T147"
-@[adder_pure] abbrev frame : BytesN 28 :=
+@[pure] abbrev frame : BytesN 28 :=
   ⟨0x001a6c65616e584d53533a6e31383a6833323a77347637325431343700000000⟩
 
 -- Pair adjacent base-4 digits, then nibbles. The largest byte sum is
 -- 12 and the largest total is 216, so the product has no byte carries.
 open scoped Adder.Surface.WordOps in
-@[adder_pure] def digitSum (digits : Nat) : Nat :=
+@[pure] def digitSum (digits : Nat) : Nat :=
   let pairs := 0x333333333333333333333333333333333333
   let nibbles := 0x0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f
   let x := (digits &&& pairs) + ((digits >>> 2) &&& pairs)
@@ -46,7 +44,7 @@ def chains (cd : Call) (base counts pos offset : Nat) :=
     let i := offset + j
     high18 (endpoint base counts i (cd (pos + 18*i)))
 
-@[plain_fn] def leaf (cd : Call) (base counts pos : Nat) : Nat :=
+@[internal] def leaf (cd : Call) (base counts pos : Nat) : Nat :=
   digest cd (base ||| (1 <<< 32), Bytes8.zero,
     chains cd base counts pos 0, chains cd base counts pos 36)
 
@@ -58,7 +56,7 @@ def parent [ChainCtx] (base index i node sibling : Nat) : Nat :=
   let r := if right then node else sibling
   digest Adder.oracleCall (base, Bytes8.tree (i+1) index, high18 l, high18 r)
 
-@[plain_fn] def climb (cd : Call) (base index pos start : Nat) : Nat :=
+@[internal] def climb (cd : Call) (base index pos start : Nat) : Nat :=
   letI : ChainCtx := ⟨cd.chain⟩
   foldRange 0 32 start fun i node =>
     parent base index i node (cd (pos + 18*i))

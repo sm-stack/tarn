@@ -2,11 +2,11 @@ import Tables
 open Adder.Surface Adder.Surface.View
 open scoped Adder.Surface.WordOps
 
-@[adder_pure] private abbrev highMask := laneMask <<< 128
-@[adder_pure] private abbrev bothRows : Nat := 1 + (1 <<< 128)
-@[adder_pure] private abbrev duplicate : Nat := 1 + (1 <<< 64)
+@[pure] private abbrev highMask := laneMask <<< 128
+@[pure] private abbrev bothRows : Nat := 1 + (1 <<< 128)
+@[pure] private abbrev duplicate : Nat := 1 + (1 <<< 64)
 
-@[adder_pure] private def chi (x y z : Nat) := x ^^^ (Adder.wnot y &&& z)
+@[pure] private def chi (x y z : Nat) := x ^^^ (Adder.wnot y &&& z)
 
 -- Rows 0/1 and 2/3 share a word by column. The intervening 64-bit
 -- gaps let multiplication by 2^64 + 1 duplicate both lanes at once.
@@ -29,7 +29,7 @@ structure Lanes where
   a13 : Nat
   a14 : Nat
 
-@[adder_pure] private def keccakRound (s : Lanes) (rc : Nat) : Lanes :=
+@[pure] private def keccakRound (s : Lanes) (rc : Nat) : Lanes :=
   let p0 := s.a0 ^^^ s.a5
   let c0 := p0 ^^^ (p0 >>> 128) ^^^ s.a10
   let p1 := s.a1 ^^^ s.a6
@@ -108,11 +108,11 @@ def rounds (input : Lanes) : View Lanes := adder_do
       s := keccakRound mid roundConstants[2*j+1]
     return s
 
-@[adder_pure] def zeroState : Lanes := ⟨0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0⟩
+@[pure] def zeroState : Lanes := ⟨0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0⟩
 
 -- XOR the 17 rate lanes. Rows 0 and 1 share the first five words.
 -- Row 3 contributes only its first two lanes. The rest is capacity.
-@[adder_pure] def absorb (s : Lanes) (a b c d e f g h i j k l m n o p q : Nat) : Lanes :=
+@[pure] def absorb (s : Lanes) (a b c d e f g h i j k l m n o p q : Nat) : Lanes :=
   ⟨s.a0 ^^^ a ^^^ (f <<< 128), s.a1 ^^^ b ^^^ (g <<< 128),
    s.a2 ^^^ c ^^^ (h <<< 128), s.a3 ^^^ d ^^^ (i <<< 128),
    s.a4 ^^^ e ^^^ (j <<< 128), s.a5 ^^^ k ^^^ (p <<< 128),

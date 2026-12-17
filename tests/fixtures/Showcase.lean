@@ -62,8 +62,8 @@ theorem verifyChecked_eq (cd : Call) (off root leaf : Word) :
   rw [show hashPair cd = Merkle.hashPair cd from funext (fun a => funext (hash_eq cd a))]
   rfl
 
-theorem baby_eq (cd : Call) : computeScalar cd = compute cd := by
-  unfold computeScalar compute
+theorem baby_eq (cd : Call) : computeScalar cd = BabyScalar.compute cd := by
+  unfold computeScalar BabyScalar.compute
   rfl
 
 def uncheckedSum (cd : Call) (off : Word) :=

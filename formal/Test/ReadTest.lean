@@ -657,7 +657,7 @@ plain_kernel listState
 
 def nested (x n : Nat) : Nat := iterate n (felt x) fun _ acc => iterate n acc fun _ b => fmul b b
 
-/-- error: the reader cannot read a loop: it is inside a loop's body: put it in a function the body calls (`plain_fn`) -/
+/-- error: the reader cannot read a loop: it is inside a loop's body: put it in a function the body calls (`internal`) -/
 #guard_msgs in
 plain_kernel nested
 
@@ -729,11 +729,11 @@ plain_kernel addAsk
 
 /-! ### Functions kept as functions
 
-A function marked `@[plain_fn]` is read once, as a body of its own, and
+A function marked `@[internal]` is read once, as a body of its own, and
 each use of it is a call. -/
 
 /-- A function of two numbers. -/
-@[plain_fn] def sq (x c : Nat) : Nat := fadd (fmul x x) c
+@[internal] def sq (x c : Nat) : Nat := fadd (fmul x x) c
 
 /-- Called twice: one body, body 0 of the kernel, and two calls. Its
     arguments and its result are words, read as field elements where field
@@ -771,7 +771,7 @@ example (cd : Call) : sqTwiceCalled.kernel.denote cd = [sqTwiceCalled (cd 4) (cd
 
 /-- A function that holds a loop. Its body is body 1 of the kernel, after
     the body of its loop. -/
-@[plain_fn] def squares (acc n : Nat) : Nat := iterate n acc fun _ b => fmul b b
+@[internal] def squares (acc n : Nat) : Nat := iterate n acc fun _ b => fmul b b
 
 /-- A loop inside a loop, which `nested` below writes directly and is
     refused: here the inner loop is in a function the outer loop's body
@@ -789,7 +789,7 @@ example : nestedThrough.expr =
         (.ret [.var 0])) := rfl
 
 /-- A function that returns a pair: a call binds both. -/
-@[plain_fn] def sumAnd (a b : Nat) : Nat × Nat := (fadd a b, a)
+@[internal] def sumAnd (a b : Nat) : Nat × Nat := (fadd a b, a)
 
 def usesPair (a b : Nat) : List Nat :=
   let (s, t) := sumAnd a b
@@ -803,7 +803,7 @@ example : usesPair.expr =
 
 /-- A function that calls a function: each is read once, the one called
     first. -/
-@[plain_fn] def quad (x : Nat) : Nat := sq (sq x 1) 2
+@[internal] def quad (x : Nat) : Nat := sq (sq x 1) 2
 
 def usesQuad (x : Nat) : Nat := wadd (quad x) (sq x 7)
 
@@ -817,7 +817,7 @@ example : usesQuad.expr =
 /-- A function that takes the call: what it reads of it, the kernel's
     function reads of the same call. The call is no argument of the
     kernel's function: only the numbers are. -/
-@[plain_fn] def ofCall (cd : Call) (x : Nat) : Nat := wadd (cd 4) (keccakOf cd [(x, 0, 16)])
+@[internal] def ofCall (cd : Call) (x : Nat) : Nat := wadd (cd 4) (keccakOf cd [(x, 0, 16)])
 
 def usesCall (cd : Call) (x : Nat) : Nat := ofCall cd (wadd x 1)
 
@@ -832,25 +832,25 @@ example : usesCall.expr =
 /-- Given a call that is not the kernel's own. -/
 def usesOtherCall (cd : Call) (x : Nat) : Nat := ofCall { cd with size := 0 } x
 
-/-- error: the reader cannot read a call of Adder.ReadTest.ofCall, a function kept as one (`plain_fn`): it is given a call that is not the one the function is given -/
+/-- error: the reader cannot read a call of Adder.ReadTest.ofCall, a function kept as one (`internal`): it is given a call that is not the one the function is given -/
 #guard_msgs in
 plain_kernel usesOtherCall
 
-@[plain_fn] def countDown : Nat → Nat → Nat
+@[internal] def countDown : Nat → Nat → Nat
   | 0, a => a
   | n + 1, a => countDown n (fadd a 1)
 
 def usesRecursion (x n : Nat) : Nat := countDown n x
 
-/-- error: the reader cannot read a call of Adder.ReadTest.countDown, a function kept as one (`plain_fn`): it is defined by recursion -/
+/-- error: the reader cannot read a call of Adder.ReadTest.countDown, a function kept as one (`internal`): it is defined by recursion -/
 #guard_msgs in
 plain_kernel usesRecursion
 
-@[plain_fn] def asks (x : Nat) : Outcome := .require x [] <| .returns [x]
+@[internal] def asks (x : Nat) : Outcome := .require x [] <| .returns [x]
 
 def usesAsks (x : Nat) : Outcome := asks (wadd x 1)
 
-/-- error: the reader cannot read a call of Adder.ReadTest.asks, a function kept as one (`plain_fn`): it returns neither a number nor a tuple of numbers -/
+/-- error: the reader cannot read a call of Adder.ReadTest.asks, a function kept as one (`internal`): it returns neither a number nor a tuple of numbers -/
 #guard_msgs in
 plain_kernel usesAsks
 
@@ -1213,7 +1213,7 @@ example (cd : Call) : sums.kernel.outcome cd = Outcome.of (sums cd (cd 4) (cd 36
     kernel holds the function to its body without unfolding either (it
     did, counting 2^32 down, while the requirement stood under a `cond`
     and a parameter was bound to a place in a list). -/
-@[plain_fn] def next (a : Nat) : May Nat := kernel_do
+@[internal] def next (a : Nat) : May Nat := kernel_do
   return wadd a 1
 
 def shifted (cd : Call) (_ n : Nat) : May (List Nat) := kernel_do
@@ -1233,7 +1233,7 @@ plain_kernel shifted
 
 /-- A hash of bytes of words in a turn, a count that a shift makes, and
     a `for` whose count is written out, in a function. -/
-@[plain_fn] def spread (a : Array Nat) (word base : Nat) : May (Array Nat) := kernel_do
+@[internal] def spread (a : Array Nat) (word base : Nat) : May (Array Nat) := kernel_do
   let mut a := a
   for k in [0:8] do
     a := a.set! (wadd base k) (wand (wshr (wmul 32 k) word) 0xffffffff)
@@ -1366,7 +1366,7 @@ example (cd : Call) : priceSpread.kernel.outcome cd = .of (priceSpread (cd 4) (c
 #guard_msgs in
 #print axioms priceSpread.outcome
 
-@[plain_fn] def endpoints (x : Nat) : Nat × Nat := (x, wadd x 1)
+@[internal] def endpoints (x : Nat) : Nat × Nat := (x, wadd x 1)
 
 def bucket (a : Array Nat) (x : Nat) : May (Nat × Nat) := kernel_do
   if x = 0 then return (0, a.size) else return (a[0]!, x)
@@ -1646,7 +1646,7 @@ plain_kernel pipeline
 #guard_msgs in
 #print axioms pipeline.outcome
 
-@[plain_fn] def mixScalar (x y : Nat) := wadd (wmul x x) y
+@[internal] def mixScalar (x y : Nat) := wadd (wmul x x) y
 
 def sharedTurn (x y : Nat) : May (List Nat) := kernel_do
   let a := #[x,y]
@@ -1727,7 +1727,7 @@ def twoTails (x y : Word) : May (List Word) := kernel_do
 
 plain_kernel twoTails
 
-@[plain_fn] def advance (stop _i acc : Word) : May Word := kernel_do
+@[internal] def advance (stop _i acc : Word) : May Word := kernel_do
   if acc == stop then return acc + 10
   return acc + 1
 
@@ -1904,14 +1904,13 @@ open Adder Adder.ReadTest
 
 -- The same leaf stays shared in the entry but is concrete inside a
 -- kept array frame. Its equation must still link to the source table.
-@[plain_fn] def readMix (a : Array Nat) (x : Nat) := mixScalar x a[0]!
+@[internal] def readMix (a : Array Nat) (x : Nat) := mixScalar x a[0]!
 
 def placed (x y : Nat) : May (List Nat) := kernel_do
   let a := #[x,y]
   return [mixScalar y x, readMix a x]
 
 section
-set_option adder.closedFrames true
 set_option adder.scalarFrames true
 set_option adder.inlineFrames "Adder.ReadTest.mixScalar@PlacementTest.readMix"
 plain_kernel placed
@@ -1928,16 +1927,14 @@ def power (cd : Call) : May (List Nat) := kernel_do
   | none => throw [42]
   | some w => return [w]
 
-set_option adder.closedFrames true in
 set_option adder.scalarFrames true in
 plain_kernel power
 
 section
-set_option adder.closedFrames true
 set_option adder.scalarFrames true
 open Adder.Surface
 
-@[plain_fn] def loopMix (a : Array Nat) (x : Nat) : May Nat := kernel_do
+@[internal] def loopMix (a : Array Nat) (x : Nat) : May Nat := kernel_do
   let mut acc := x
   for i in [0:4] do
     acc := mixScalar acc a[wand i 1]!
@@ -1951,10 +1948,10 @@ plain_kernel placedLoop
 example : placedLoop.fns.length = 2 ∧ hasFrameCall placedLoop.kernel.nodes = true ∧
     placedLoop.kernel.bodies.any (fun b => hasFrameCall b.nodes) = false := by decide +kernel
 
-@[plain_fn] def leftArm (x : Nat) : May Nat := kernel_do
+@[internal] def leftArm (x : Nat) : May Nat := kernel_do
   return wadd x 1
 
-@[plain_fn] def rightArm (x : Nat) : May Nat := kernel_do
+@[internal] def rightArm (x : Nat) : May Nat := kernel_do
   return wmul x 2
 
 -- A word-only May entry also supports explicit helper placement.
@@ -1967,7 +1964,7 @@ example : calledWord.rawFns.length = 1 ∧ calledWord.placing.leftArm.rawFns.len
 example (cd : Call) : calledWord.placing.leftArm.kernel.outcome cd =
     Outcome.of (calledWord (cd 4)) := calledWord.placing.leftArm.outcome cd
 
-@[plain_fn] def dispatch (x : Nat) : View Nat := adder_do
+@[internal] def dispatch (x : Nat) : View Nat := adder_do
   if (← View.callValue) == 0 then fun _ => leftArm x else fun _ => rightArm x
 
 def routed (x : Nat) : View (List Nat) := adder_do
@@ -1990,11 +1987,11 @@ open Adder Adder.Prelude
 set_option adder.scalarFrames true
 set_option adder.kernelSeconds 3
 
-@[plain_fn] def innerStage (a : Array Nat) (x : Nat) : May Nat := kernel_do
+@[internal] def innerStage (a : Array Nat) (x : Nat) : May Nat := kernel_do
   require! x < 7
   return a[0]! + x
 
-@[plain_fn] def outerStage (a : Array Nat) (x : Nat) : May Nat := kernel_do
+@[internal] def outerStage (a : Array Nat) (x : Nat) : May Nat := kernel_do
   let y ← innerStage a x
   require! y < 9
   return y + x
@@ -2023,7 +2020,7 @@ plain_kernel wide
 
 -- A retained callee changes the interpreter's continuation. Each
 -- nested array choice must link beneath the caller's bind.
-@[plain_fn] def pickWide (x : Nat) : May Nat := kernel_do
+@[internal] def pickWide (x : Nat) : May Nat := kernel_do
   let a := if x = 0 then #[x, x + 28]
            else if x = 1 then #[x + 1, x]
            else if x = 2 then #[x, x * 28]
@@ -2063,13 +2060,12 @@ end LinkScalingTest
 namespace ClosedStageTest
 open Adder Adder.Prelude
 set_option adder.scalarFrames true
-set_option adder.closedFrames true
 set_option adder.kernelSeconds 3
 
-@[plain_fn] def prepare (a : Array Nat) (x : Nat) : May (Array Nat) := kernel_do
+@[internal] def prepare (a : Array Nat) (x : Nat) : May (Array Nat) := kernel_do
   return a.set! 0 (x + 1)
 
-@[plain_fn] def checkedStage (a : Array Nat) (x : Nat) : May (Array Nat) := kernel_do
+@[internal] def checkedStage (a : Array Nat) (x : Nat) : May (Array Nat) := kernel_do
   let b ← prepare a x
   require! b[0]! < 8
   return b
@@ -2084,7 +2080,7 @@ plain_kernel entry
 #guard_msgs in #print axioms entry.outcome
 
 -- A retained call inside a branch has a genuine success continuation.
-@[plain_fn] def branch (a : Array Nat) (x : Nat) : May Nat := kernel_do
+@[internal] def branch (a : Array Nat) (x : Nat) : May Nat := kernel_do
   if x = 0 then return x
   let b ← prepare a x
   require! b[0]! < 8
@@ -2127,7 +2123,7 @@ example (x : Nat) (k : Nat → Adder.May Nat) :
 namespace AfterGuardTest
 open Adder Adder.Read
 
-@[plain_fn] def checked (x : Nat) : May Nat := kernel_do
+@[internal] def checked (x : Nat) : May Nat := kernel_do
   if x = 0 then throw [1]
   return wadd x 1
 
@@ -2207,23 +2203,23 @@ example : (Fp.ofWord 99 : Fp 97).val = 2 := rfl
 
 /-- error: Nat parameters only support uint256 or bytes32. Use Address for address, Bool for bool, or a typed decoder for address -/
 #guard_msgs in
-@[abi "dirty(address)(uint256)"] def dirty (x : Nat) := x
+@[external "dirty(address)(uint256)"] def dirty (x : Nat) := x
 
 /-- error: Nat parameters only support uint256 or bytes32. Use Address for address, Bool for bool, or a typed decoder for bool -/
 #guard_msgs in
-@[abi "flag(bool)(uint256)"] def flag (x : Nat) := x
+@[external "flag(bool)(uint256)"] def flag (x : Nat) := x
 
 /-- error: Nat parameters only support uint256 or bytes32. Use Address for address, Bool for bool, or a typed decoder for uint248 -/
 #guard_msgs in
-@[abi "small(uint248)(uint256)"] def small (x : Nat) := x
+@[external "small(uint248)(uint256)"] def small (x : Nat) := x
 
 /-- error: Use IntN 256 for int256 to preserve signed arithmetic -/
 #guard_msgs in
-@[abi "signed(int256)(uint256)"] def signed (x : Nat) := x
+@[external "signed(int256)(uint256)"] def signed (x : Nat) := x
 
 /-- error: Nat parameters only support uint256 or bytes32. Use Address for address, Bool for bool, or a typed decoder for bytes31 -/
 #guard_msgs in
-@[abi "fixedBytes(bytes31)(uint256)"] def fixedBytes (x : Nat) := x
+@[external "fixedBytes(bytes31)(uint256)"] def fixedBytes (x : Nat) := x
 
 /-- error: an ABI bool result requires a Lean Bool -/
 #guard_msgs in
@@ -2232,10 +2228,10 @@ example : May (List Nat) := abi_words% "bad()(bool)" (2 : Nat)
 example : (abi_words% "ok()(bool)" true) = .ok [1] := rfl
 example : (abi_words% "ok()(bool)" false) = .ok [0] := rfl
 
-@[abi "combine(uint256,uint256)(uint256)"]
+@[external "combine(uint256,uint256)(uint256)"]
 def combine (x y : Fp 97) : May (Fp 97) := pure (x * y + x - y)
 
-@[abi "raw(bytes32,uint256)(uint256)"]
+@[external "raw(bytes32,uint256)(uint256)"]
 def raw (x y : Nat) := wadd x y
 
 run_cmd do discard <| Prelude.exportContract `Adder.ReadTest.router

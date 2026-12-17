@@ -4,7 +4,6 @@ import Adder.Precompiles
 open Adder.Core hiding call
 open Adder.Surface
 open scoped Adder.Surface.WordOps
-set_option adder.closedFrames true
 
 -- Keep guards on both sides of scratch allocation in a fallible frame.
 def checkedWords (x : Nat) : View Nat := adder_do
@@ -29,7 +28,7 @@ def readTable (x : Nat) : View Nat := adder_do
   require! t[0] == x, stringPayload "entry"
   return t[3]
 
-@[abi "checkLayout(uint256)(uint256)"]
+@[external "checkLayout(uint256)(uint256)"]
 def checkLayout (x : Nat) : View Nat := adder_do
   let y ← checkedWords x
   readTable y

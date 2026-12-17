@@ -1,12 +1,14 @@
 import Adder.Prelude
-
 open Adder.Surface
 
+section
+open scoped Adder.Surface.WordOps
+
 -- The gas comparison measures a bare entry with no selector check.
-def bitLength (x : U256) : Nat := Adder.wsub 256 (leadingZeros x.val)
+def bitLength (x : U256) : Nat := 256 - leadingZeros x.val
 
 def bitLengthEntry (x : U256) : View Nat := adder_do
-  return Adder.wsub 256 (Adder.wclz x.val)
+  return 256 - Adder.wclz x.val
 
 theorem bitLengthEntry_eq (x : U256) (cd : Adder.Call) :
     bitLengthEntry x cd = .ok (bitLength x) := by
@@ -18,38 +20,40 @@ def scan1 (x : Nat) := if x = 0 then 0 else 1
 
 def scan2 (x : Nat) :=
   let s := if x < 0x2 then 0 else 1
-  Adder.wadd s (scan1 (Adder.wshr s x))
+  s + scan1 (x >>> s)
 
 def scan4 (x : Nat) :=
   let s := if x < 0x4 then 0 else 2
-  Adder.wadd s (scan2 (Adder.wshr s x))
+  s + scan2 (x >>> s)
 
 def scan8 (x : Nat) :=
   let s := if x < 0x10 then 0 else 4
-  Adder.wadd s (scan4 (Adder.wshr s x))
+  s + scan4 (x >>> s)
 
 def scan16 (x : Nat) :=
   let s := if x < 0x100 then 0 else 8
-  Adder.wadd s (scan8 (Adder.wshr s x))
+  s + scan8 (x >>> s)
 
 def scan32 (x : Nat) :=
   let s := if x < 0x10000 then 0 else 16
-  Adder.wadd s (scan16 (Adder.wshr s x))
+  s + scan16 (x >>> s)
 
 def scan64 (x : Nat) :=
   let s := if x < 0x100000000 then 0 else 32
-  Adder.wadd s (scan32 (Adder.wshr s x))
+  s + scan32 (x >>> s)
 
 def scan128 (x : Nat) :=
   let s := if x < 0x10000000000000000 then 0 else 64
-  Adder.wadd s (scan64 (Adder.wshr s x))
+  s + scan64 (x >>> s)
 
-@[plain_fn] def scan256 (x : Nat) :=
+@[internal] def scan256 (x : Nat) :=
   let s := if x < 0x100000000000000000000000000000000 then 0 else 128
-  Adder.wadd s (scan128 (Adder.wshr s x))
+  s + scan128 (x >>> s)
 
 def scan256Entry (x : Nat) : View Nat := adder_do
   return scan256 x
+
+end
 
 private def Correct (bits : Nat) (scan : Nat → Nat) :=
   ∀ x, x < 2 ^ bits → scan x = if x = 0 then 0 else x.log2 + 1
