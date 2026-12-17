@@ -57,7 +57,7 @@ open Adder.Surface.WordOps
 
 @[external]
 def exp (x : I256) : View U256 := adder_do
-  if Adder.sltW (-41446531673892822313 : I256).val x.val = 0 then
+  if Adder.sltW (Adder.wsub 0 41446531673892822313) x.val = 0 then
     return 0
   else
     if Adder.sltW x.val (135305999368893231589 : I256).val = 0 then
