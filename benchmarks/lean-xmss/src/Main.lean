@@ -12,7 +12,7 @@ packedLayout! Proof [
   group values : 72 * 18, group siblings : 32 * 18] exact
 
 -- 00 || length || "leanXMSS:n18:h32:w4v72T147"
-abbrev frame : BytesN 28 :=
+@[adder_pure] abbrev frame : BytesN 28 :=
   ⟨0x001a6c65616e584d53533a6e31383a6833323a77347637325431343700000000⟩
 
 -- Pair adjacent base-4 digits, then nibbles. The largest byte sum is
@@ -47,7 +47,7 @@ def chains (cd : Call) (base counts pos offset : Nat) :=
     let i := offset + j
     high18 (endpoint base counts i (cd (pos + 18*i)))
 
-def leaf (cd : Call) (base counts pos : Nat) : Nat :=
+@[plain_fn] def leaf (cd : Call) (base counts pos : Nat) : Nat :=
   digest cd (base ||| (1 <<< 32), Bytes8.zero,
     chains cd base counts pos 0, chains cd base counts pos 36)
 
@@ -59,24 +59,24 @@ def parent [ChainCtx] (base index i node sibling : Nat) : Nat :=
   let r := if right then node else sibling
   digest Adder.oracleCall (base, Bytes8.tree (i+1) index, high18 l, high18 r)
 
-def climb (cd : Call) (base index pos start : Nat) : Nat :=
+@[plain_fn] def climb (cd : Call) (base index pos start : Nat) : Nat :=
   letI : ChainCtx := ⟨cd.chain⟩
   foldRange 0 32 start fun i node =>
     parent base index i node (cd (pos + 18*i))
 
+open scoped Adder.Surface.WordOps in
 def verify : View (List Nat) :=
-  Proof.parse fun p =>
-    Adder.Core.seq (m := View) context fun cd =>
+  Proof.parse fun p => adder_do
+    let cd ← context
     let root := high18 (cd p.root)
     let param := high18 (cd p.param)
     let h := digest cd (high18 (cd p.randomizer), param, root, frame,
       cd p.message, high4 (cd (p.message + 32)), high4 (p.index <<< 224))
     let digits := h >>> 112
-    Adder.Core.seq (m := View) (Adder.Core.req (digitSum digits == 147) []) fun _ =>
+    require! digitSum digits == 147
     let start := leaf cd (param.padded ||| p.index) (Adder.wnot digits) p.valuesOffset
     let tree := param.padded ||| (2 <<< 32)
     let reached := climb cd tree p.index p.siblingsOffset start
     let valid := ((reached ^^^ root.word) >>> 112) == 0
-    adder_do
-      require! valid
-      return [1]
+    require! valid
+    return [1]
