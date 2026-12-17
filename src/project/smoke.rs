@@ -2543,6 +2543,21 @@ fn fixture(dir: &Path, path: &str, configure: impl FnOnce(&mut toml::Table)) -> 
 
 #[test]
 #[ignore = "requires Lake"]
+fn checked_square_preserves_panic_order() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let name = fixture(dir, "tests/fixtures/checked-square", |_| {});
+    adder(dir, &["test"], true);
+    adder(dir, &["build", "--strict-trials"], true);
+    let witness = fs::read_to_string(dir.join(format!(".adder/out/{name}.rewrite"))).unwrap();
+    for op in ["shrby ", "JOIN "] {
+        assert!(witness.lines().any(|line| line.starts_with(op)), "{witness}");
+    }
+    adder(dir, &["verify"], true);
+}
+
+#[test]
+#[ignore = "requires Lake"]
 fn fast_build_streams_all_36_sphincs_endpoints() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();

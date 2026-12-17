@@ -11,6 +11,7 @@ packages for equivalence proofs.
 | [mixed-returns](mixed-returns/) | Mixed static and dynamic returns |
 | [nested-calldata](nested-calldata/) | Nested calldata and error decoding |
 | [control-arrays](control-arrays/) | Control flow, arrays and split deployments |
+| [checked-square](checked-square/) | Checked squares, merged overflow guards and panic order |
 | [guarded-arith](guarded-arith/) | Guarded arithmetic and selector isolation |
 | [split-pgo](split-pgo/) | Profile-guided split placement |
 | [inlining](inlining/) | Function inlining and split calls |
