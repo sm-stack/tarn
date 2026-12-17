@@ -47,9 +47,12 @@ private theorem pointwise (x : View α) (P : Assertion Shape) (Q : PostCond α S
   split <;> exact SPred.entails.refl _
 
 @[spec] theorem branch_spec (p : Prop) [Decidable p] (x y : View α) (Q : PostCond α Shape) :
-    Triple (branch p x y) (if p then wp⟦x⟧ Q else wp⟦y⟧ Q) Q := by
+    ∀ P, (p → Triple x P Q) → (¬p → Triple y P Q) → Triple (branch p x y) P Q := by
+  intro P yes no
   unfold branch
-  split <;> exact SPred.entails.refl _
+  split
+  · exact yes ‹_›
+  · exact no ‹_›
 
 @[spec] theorem seqStep_spec (x : View (LoopStep σ)) (k : σ → View (LoopStep σ))
     (Q : PostCond (LoopStep σ) Shape) :
@@ -70,10 +73,12 @@ private theorem pointwise (x : View α) (P : Assertion Shape) (Q : PostCond α S
       change (wp⟦k s cd⟧ (fun b => Q.1 b cd, Q.2)).down → (post Q cd (k s cd)).down
       cases k s cd <;> exact id
 
+@[spec_invariant_type] abbrev LoopInv (σ : Type) := Nat → σ → Assertion Shape
+
 /-- Continue re-establishes the invariant at the next index. A break must
     establish the postcondition immediately. Both paths preserve reverts. -/
 @[spec] theorem forLoop_spec (n : Nat) (init : σ) (step : Nat → σ → View (LoopStep σ))
-    (inv : Nat → σ → Assertion Shape) (Q : PostCond σ Shape)
+    (inv : LoopInv σ) (Q : PostCond σ Shape)
     (turn : ∀ i s, i < n → Triple (step i s) (inv i s) ((fun
       | .cont t => inv (i+1) t
       | .brk t => Q.1 t), Q.2))

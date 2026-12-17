@@ -8,17 +8,9 @@ theorem cappedCounter (cap n : Nat) :
     ⦃⌜True⌝⦄
     (forLoop n 0 (fun i s => branch (i < cap) (ret (.cont (s+1))) (ret (.brk s))) : View Nat)
     ⦃⇓ s => ⌜s = min cap n⌝⦄ := by
-  let inv : Nat → Nat → Assertion Shape := fun i s => ⌜s = i ∧ i ≤ cap⌝
-  apply Triple.of_entails_wp
-  apply SPred.entails.trans (Q := inv 0 0)
-  · exact fun _ _ => ⟨rfl, Nat.zero_le _⟩
-  apply forLoop_spec (inv := inv)
-  · intro i s hi
-    unfold inv
-    by_cases h : i < cap <;> simp only [branch, h, ↓reduceIte] <;> mvcgen <;> omega
-  · intro s cd h
-    change s = n ∧ n ≤ cap at h
-    change s = min cap n
-    omega
+  mvcgen invariants
+  | inv1 => fun i s => ⌜s = i ∧ i ≤ cap⌝
+  case vc1 => exact ⟨trivial, Nat.zero_le _⟩
+  all_goals intros; omega
 
 #print axioms cappedCounter
