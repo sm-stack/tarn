@@ -26,30 +26,17 @@ reporting and saves 599,665 gas (16.40%) against the published path.
 
 The [adapter](adapter/AirbenderAdapter.sol) adds **590 runtime bytes** with
 the current [pins](adapter/Pins.sol), as measured in both the solc 0.8.36
-artifact and the deployed code. The 589-byte adapter belongs to the build
-with stack and memory optimizations. The Lean theorem covers the raw
+artifact and the deployed code. The Lean theorem covers the raw
 verifier under the satellite pin assumption. The adapter and registry are
 outside that theorem.
 
 | Path | Execution gas | Receipt gas | Deploy gas | Runtime bytes | Contracts |
 |---|---:|---:|---:|---:|---:|
 | Published verifier + setup | 3,656,477 | 5,416,633 | 8,115,905 | 37,055 | 2 |
-| Raw, baseline | 3,463,572 | 5,223,728 | 9,603,923 | 44,172 | 2 |
-| Raw, stack and memory optimizations | 3,474,808 | 5,234,964 | 9,688,188 | 44,575 | 2 |
-| Raw, loop and decoder optimizations | 3,339,460 | 5,099,616 | 9,450,328 | 43,449 | 2 |
-| Raw, before source simplification | 3,340,166 | 5,100,322 | 9,452,008 | 43,457 | 2 |
-| Raw, before `adder_do` | 3,327,543 | 5,087,699 | 9,321,753 | 42,856 | 2 |
-| **Raw, current** | **3,056,812** | **4,816,968** | **9,365,194** | **43,045** | **2** |
-| Wrapped, baseline | 3,625,833 | 5,385,989 | 9,793,349 | 44,762 | 3 |
-| Wrapped, stack and memory optimizations | 3,637,069 | 5,397,225 | 9,877,382 | 45,164 | 3 |
-| Wrapped, loop and decoder optimizations | 3,501,721 | 5,261,877 | 9,639,790 | 44,039 | 3 |
-| Wrapped, before source simplification | 3,502,427 | 5,262,583 | 9,641,410 | 44,047 | 3 |
-| Wrapped, before `adder_do` | 3,489,804 | 5,249,960 | 9,511,215 | 43,446 | 3 |
-| **Wrapped, current** | **3,219,073** | **4,979,229** | **9,554,596** | **43,635** | **3** |
+| **Adder raw** | **3,056,812** | **4,816,968** | **9,365,194** | **43,045** | **2** |
+| **Adder wrapped** | **3,219,073** | **4,979,229** | **9,554,596** | **43,635** | **3** |
 
-The `adder_do` build saves 270,731 gas per call on both paths and adds 189
-runtime bytes to the previous build. The adapter and first registry mark
-add 162,261 execution gas.
+The adapter and first registry mark add 162,261 execution gas.
 
 The registry is identical on both reporting paths. Each makes its first
 mark in a fresh instance, including five storage writes and one event.
@@ -80,14 +67,14 @@ These are dynamic gas charges from `evmrun prof` for the successful raw
 call, including the satellite. Stack shuffling counts `DUP*`, `SWAP*`
 and `POP`. The `JUMP` row excludes conditional jumps and destinations.
 
-| Operation | Baseline | Stack and memory optimizations | Loop and decoder optimizations | Current |
-|---|---:|---:|---:|---:|
-| Stack shuffling | 1,167,426 | 1,174,384 | 1,108,864 | 1,002,401 |
-| Pushes | 600,653 | 603,752 | 593,070 | 517,048 |
-| `MUL` | 264,955 | 264,955 | 211,245 | 208,825 |
-| `MLOAD` | 80,457 | 81,039 | 80,556 | 74,541 |
-| `MSTORE` | 51,691 | 52,277 | 51,790 | 51,618 |
-| `JUMP` | 95,616 | 95,616 | 71,664 | 67,968 |
+| Operation | Gas |
+|---|---:|
+| Stack shuffling | 1,002,401 |
+| Pushes | 517,048 |
+| `MUL` | 208,825 |
+| `MLOAD` | 74,541 |
+| `MSTORE` | 51,618 |
+| `JUMP` | 67,968 |
 
 The current build expands the pair decoder at its four call sites.
 The raw call executes 8,496 unconditional jumps and 41,765 multiplications.
@@ -220,8 +207,6 @@ evmrun prof .adder/out/airbender.hex file:.adder/measure/proof.hex "0x$sat=.adde
 ```
 
 Foundry checks empty input and the proof extended with 12 zero bytes.
-The build with loop and decoder optimizations used both rejection cases
-for layout selection.
 The `Pins.sol` diff checks whether the new build matches the recorded
 deployment. Review any differences before comparing measurements.
 

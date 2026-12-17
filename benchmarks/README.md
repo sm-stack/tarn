@@ -20,7 +20,7 @@ sizes exclude creation code.
 | [Nitro P-384](nitro-p384/README.md) · 5 signatures | 13,866,000 hinted (~2.77M/sig) / 27,183,950 Jacobian (~5.44M/sig) | 4,017 B / 4,896 B | Hinted saved 43.97% vs Base Solidity (24,749,459). Jacobian used 0 B of hints and reduced calldata by 98.15%. | 33 / 32 | 18/18 combined |
 
 <details>
-<summary>Runtime SHA-256 digests for the nine Core ports</summary>
+<summary>Audited runtime SHA-256 digests</summary>
 
 | Decoded runtime | SHA-256 |
 | --- | --- |
@@ -80,9 +80,10 @@ require separate evidence.
 - **Airbender** uses one 109,268 B registry proof. The wrapped call includes
   the 590 B `IVerificationRegistry` adapter and registry call. Both sit
   outside the raw theorem.
-- **Curve StableSwap-NG Math** uses 33.6–52.9% less gas in Adder than in
-  Solidity across the nine pool calls. The four `exp` calls cost 1,992 gas
-  in Adder vs 2,368 in Solidity. Adder’s runtime is 272 B smaller.
+- **Curve StableSwap-NG Math** uses 40.1–55.7% less gas in Adder than in
+  Solidity across the nine pool calls (33,990 vs 71,782 gas). The four `exp`
+  calls cost 1,636 gas in Adder vs 2,368 in Solidity. Adder’s runtime is
+  553 B smaller (2,272 B vs 2,825 B).
 
 ## Reproduction
 

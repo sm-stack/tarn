@@ -9,13 +9,14 @@ exact runtime bytes implement your function for every modeled call.
 [Documentation](docs/README.md)
 
 ```lean
-import Adder.Surface.SurfaceAbi
+import Adder.Prelude
 open Adder.Surface
 
 @[external]
-def add (a b : U256) : View U256 := do
+def add (a b : U256) : View U256 := adder_do
   require! b != 0, stringPayload "zero increment"
-  checked! a + b
+  let sum ← a + b
+  return sum
 ```
 
 Adder infers `add(uint256,uint256)` from the declaration. It checks the
@@ -58,7 +59,7 @@ sizes exclude creation code.
 | --- | ---: | ---: | --- | ---: | ---: |
 | [Broadcaster](benchmarks/broadcaster/README.md) · mainnet slot 2 | 191,844 | 3,629 B | Solidity used 796,502 gas (4.15× as much, a 75.9% saving for Adder). Slot 5 used 191,425 gas in Adder. | 35 | 3/3 |
 | [Falcon-512](benchmarks/falcon512/README.md) · ETHFALCON KAT 16 | 827,495 | 4,675 B | The 100 known-answer tests (KATs) averaged 829,083.15 gas. | 10 | 3/3 |
-| [leanSPHINCS-144](benchmarks/lean-sphincs-144/README.md) · `key0_0` | 70,642 | 21,690 B | 13.7% below official Solidity (81,822) and 39 gas below hand-tuned ZeroDev (70,681). The `kat` fixture used 70,629 gas. | 220 | 4/4 |
+| [leanSPHINCS-144](benchmarks/lean-sphincs-144/README.md) · `key0_0` | 70,642 | 21,690 B | 13.7% below official Solidity (81,822) and 39 gas below hand-tuned ZeroDev (70,681). The `kat` fixture used 70,629 gas. | 219 | 4/4 |
 | [leanSPHINCS-160](benchmarks/lean-sphincs-160/README.md) · `key0_0` | 79,193 | 24,558 B | Ten valid calls averaged 79,203.9 gas vs 90,019.8 for Solidity (−12.0%). Only 18 B remain under EIP-170. | 190 | 12/12 |
 | [ML-DSA-44](benchmarks/mldsa/README.md) · `seed` | 1,124,853 kernel / 1,131,367 adapted | 19,843 B kernel | Adder used less gas on 100/100 KATs, totaling 160,591,095 gas vs 172,581,722 for Fireblocks (−6.95%). | 38 | 15/15 |
 | [Lighter BLS12-381 PLONK](benchmarks/zklighter/README.md) · batches 293213 and 293211 | 354,160 | 10,281 B | Solidity used 357,074 gas (−0.82% for Adder) and 8,073 B. | 55 per key | 12/12 |
@@ -69,7 +70,7 @@ sizes exclude creation code.
 | [Nitro P-384](benchmarks/nitro-p384/README.md) · 5 signatures | 13,866,000 hinted (~2.77M/sig) / 27,183,950 Jacobian (~5.44M/sig) | 4,017 B / 4,896 B | Hinted saved 43.97% vs Base Solidity (24,749,459). Jacobian used 0 B of hints and reduced calldata by 98.15%. | 33 / 32 | 18/18 combined |
 
 <details>
-<summary>Runtime SHA-256 digests for the nine Core ports</summary>
+<summary>Audited runtime SHA-256 digests</summary>
 
 | Decoded runtime | SHA-256 |
 | --- | --- |
@@ -129,9 +130,10 @@ require separate evidence.
 - **Airbender** uses one 109,268 B registry proof. The wrapped call includes
   the 590 B `IVerificationRegistry` adapter and registry call. Both sit
   outside the raw theorem.
-- **Curve StableSwap-NG Math** uses 33.6–52.9% less gas in Adder than in
-  Solidity across the nine pool calls. The four `exp` calls cost 1,992 gas
-  in Adder vs 2,368 in Solidity. Adder’s runtime is 272 B smaller.
+- **Curve StableSwap-NG Math** uses 40.1–55.7% less gas in Adder than in
+  Solidity across the nine pool calls (33,990 vs 71,782 gas). The four `exp`
+  calls cost 1,636 gas in Adder vs 2,368 in Solidity. Adder’s runtime is
+  553 B smaller (2,272 B vs 2,825 B).
 
 See the [comparison and reproduction guide](benchmarks/README.md) for
 the baselines, input provenance and per-project commands.
@@ -211,8 +213,8 @@ generated dispatcher (`add.entry` in the starter, `contract.entry` by default). 
 
 | Layer | Files and physical line counts | What to review |
 | --- | --- | --- |
-| **Core Semantic TCB** (1,416 lines) | [Lang.lean](formal/Adder/Lang.lean) 714, [Plain.lean](formal/Adder/Plain.lean) 245, [Evm.lean](formal/Adder/Evm.lean) 457 | Calls, outcomes, source operations and EVM execution |
-| **Surface / ABI Specification Layer** (1,675 lines) | [PreludeSpec.lean](formal/Adder/Surface/PreludeSpec.lean) 454, [Types.lean](formal/Adder/Surface/Types.lean) 271, [Cursor.lean](formal/Adder/Surface/Cursor.lean) 151, [PreludeABI.lean](formal/Adder/Surface/PreludeABI.lean) 148, [DynamicReturn.lean](formal/Adder/Surface/DynamicReturn.lean) 400, [Precompiles.lean](formal/Adder/Precompiles.lean) 251 | Selector dispatch, input checks, typed values, return encoding and precompile behavior |
+| **Core Semantic TCB** (1,529 lines) | [Lang.lean](formal/Adder/Lang.lean) 714, [Plain.lean](formal/Adder/Plain.lean) 245, [Evm.lean](formal/Adder/Evm.lean) 457, [Core.lean](formal/Adder/Core.lean) 113 | Calls, outcomes, Core/source operations and EVM execution |
+| **Surface / ABI Specification Layer** (1,689 lines) | [PreludeSpec.lean](formal/Adder/Surface/PreludeSpec.lean) 465, [Types.lean](formal/Adder/Surface/Types.lean) 274, [Cursor.lean](formal/Adder/Surface/Cursor.lean) 151, [PreludeABI.lean](formal/Adder/Surface/PreludeABI.lean) 148, [DynamicReturn.lean](formal/Adder/Surface/DynamicReturn.lean) 400, [Precompiles.lean](formal/Adder/Precompiles.lean) 251 | Selector dispatch, input checks, typed values, return encoding and precompile behavior |
 
 These are whole-file counts (`wc -l`), including comments, proofs and syntax.
 Adder rejects `STATICCALL` when `addr ≥ 2^160` and requires each `PUSH`
@@ -220,7 +222,7 @@ immediate byte to be `< 256`. `Precompiles.lean` has no direct or
 transitive dependency on `Kernel.lean`.
 
 Review the definitions your entry uses, including [View.lean](formal/Adder/Surface/View.lean)
-(45 additional lines) for `View` handlers and
+(37 additional lines) for `View` handlers and
 [Checked.lean](formal/Adder/Surface/Checked.lean) (152 additional lines)
 for arithmetic and bounds checks. The macros and elaborators in
 [Prelude.lean](formal/Adder/Prelude.lean) sit outside the specification TCB.

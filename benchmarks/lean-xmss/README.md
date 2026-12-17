@@ -40,14 +40,6 @@ Solidity builds use solc 0.8.38, 1,000,000 optimizer runs and no CBOR metadata.
 Both compilation and execution target Osaka. Upstream runs its own tests on
 Amsterdam.
 
-The first passing Adder build used **17,519 gas**, **23,493 bytes** and
-**4,737,551 CREATE gas**. It branched on the digit directly, packed a full
-eight-byte chain address and climbed two 16-level paths. Switching on the
-remaining step count, isolating the position byte and folding all 32 levels
-together brought the fast build to 13,406 gas and 7,951 bytes. Inlining the
-path saved another 266 gas. The Core port saved 3 more gas on leanVM
-for a total reduction of **4,382 gas (25.01%)**.
-
 ## Wire format and coverage
 
 Pinned [ethereum/leanxmss-evm-verifier](https://github.com/ethereum/leanxmss-evm-verifier/tree/b3aedfbdd0dce6d40bcbd21a1e9099ae4c3c941f)
@@ -115,7 +107,7 @@ Decoded runtime SHA-256
 - The packed hash reader rejects a 72-element array at its 64-word cap.
   Two 36-element `mapRange` arrays feed one hash. Fully expanding the
   original chain folds also exceeded the stack layout search. Separate
-  `leaf` and `climb` frames with `adder.closedFrames` and four explicit
+  `leaf` and `climb` frames and four explicit
   step counts let the compiler share hash tails. It selected 16-byte
   strides for 70 of 72 switches. The final two shifts are below four bits.
 

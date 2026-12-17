@@ -66,11 +66,9 @@ Forge passed 14 tests, including 512 runs each for five fuzz tests.
 
 ## Osaka gas
 
-The 13 equally weighted fixtures use **35,626 gas**, down 2,513 (6.59%)
-from `96ae732`. Adder saves **52.0%** against Solidity via IR. Each selector
-comparison now uses a single conditional jump for the two possible paths.
-The compiler proves which arm runs once and which is skipped, so the runtime
-needs no loop counter for dispatch. The math source is unchanged.
+The 13 equally weighted fixtures use **35,626 gas**, saving **52.0%**
+against Solidity via IR (74,150 gas). Each selector comparison emits a
+single conditional jump without a loop counter.
 
 Forge measures callee execution with `lastCallGas`, excluding transaction
 and caller overhead. The reference uses solc 0.8.30 via IR with 10,000
@@ -78,38 +76,38 @@ optimizer runs, targeting Prague. Forge switches execution to Osaka and
 asserts the active fork. Deployment measures the gas delta around `CREATE`
 with creation bytes already in memory, including code deposit.
 
-| Metric | `cc0e8c8` | `96ae732` | DX-8C5 | Solidity |
-| --- | ---: | ---: | ---: | ---: |
-| Runtime bytes | 3,459 | 2,553 | 2,272 | 2,825 |
-| Deployment gas | 724,724 | 543,283 | 487,008 | 597,800 |
-| Nine pool calls | 40,084 | 36,147 | 33,990 | 71,782 |
-| Four exponential calls | 1,980 | 1,992 | 1,636 | 2,368 |
-| **13 fixtures** | **42,064** | **38,139** | **35,626** | **74,150** |
+| Metric | Adder | Solidity |
+| --- | ---: | ---: |
+| Runtime bytes | 2,272 | 2,825 |
+| Deployment gas | 487,008 | 597,800 |
+| Nine pool calls | 33,990 | 71,782 |
+| Four exponential calls | 1,636 | 2,368 |
+| **13 fixtures** | **35,626** | **74,150** |
 
 The synthetic pools use 18-decimal balances. The swap adds 10,000 units
 to coin zero and solves for the last coin. The withdrawal solves for the
 last coin at 99% of D. The total includes the first 13 rows below.
 The last two rows check the exponential boundaries.
 
-| Fixture | `cc0e8c8` | `96ae732` | DX-8C5 | Solidity |
-| --- | ---: | ---: | ---: | ---: |
-| USDC/USDT · `get_D` | 2,126 | 1,880 | 1,698 | 2,833 |
-| USDC/USDT · `get_y` | 3,421 | 3,301 | 3,022 | 6,565 |
-| USDC/USDT · `get_y_D` | 3,341 | 3,221 | 2,963 | 6,415 |
-| 3pool 90/5/5 · `get_D` | 6,074 | 4,942 | 4,760 | 9,149 |
-| 3pool 90/5/5 · `get_y` | 4,409 | 4,180 | 3,901 | 8,748 |
-| 3pool 90/5/5 · `get_y_D` | 4,574 | 4,313 | 4,055 | 9,152 |
-| 4pool 40/30/20/10 · `get_D` | 6,803 | 5,550 | 5,368 | 10,556 |
-| 4pool 40/30/20/10 · `get_y` | 4,709 | 4,420 | 4,141 | 9,260 |
-| 4pool 40/30/20/10 · `get_y_D` | 4,627 | 4,340 | 4,082 | 9,104 |
-| `exp(−1e18)` | 495 | 498 | 409 | 592 |
-| `exp(0)` | 495 | 498 | 409 | 592 |
-| `exp(1e18)` | 495 | 498 | 409 | 592 |
-| `exp(100e18)` | 495 | 498 | 409 | 592 |
-| `exp(−41446531673892822313)` | 144 | 220 | 131 | 269 |
-| `exp(135305999368893231588)` | 495 | 498 | 409 | 592 |
+| Fixture | Adder | Solidity |
+| --- | ---: | ---: |
+| USDC/USDT · `get_D` | 1,698 | 2,833 |
+| USDC/USDT · `get_y` | 3,022 | 6,565 |
+| USDC/USDT · `get_y_D` | 2,963 | 6,415 |
+| 3pool 90/5/5 · `get_D` | 4,760 | 9,149 |
+| 3pool 90/5/5 · `get_y` | 3,901 | 8,748 |
+| 3pool 90/5/5 · `get_y_D` | 4,055 | 9,152 |
+| 4pool 40/30/20/10 · `get_D` | 5,368 | 10,556 |
+| 4pool 40/30/20/10 · `get_y` | 4,141 | 9,260 |
+| 4pool 40/30/20/10 · `get_y_D` | 4,082 | 9,104 |
+| `exp(−1e18)` | 409 | 592 |
+| `exp(0)` | 409 | 592 |
+| `exp(1e18)` | 409 | 592 |
+| `exp(100e18)` | 409 | 592 |
+| `exp(−41446531673892822313)` | 131 | 269 |
+| `exp(135305999368893231588)` | 409 | 592 |
 
-Additional Forge measurements show DX-8C5 / Solidity gas.
+Additional Forge measurements show Adder / Solidity gas.
 
 | Pool | `get_D` | `get_y` | `get_y_D` |
 | --- | ---: | ---: | ---: |

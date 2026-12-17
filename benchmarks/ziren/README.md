@@ -11,10 +11,7 @@ the AIR and jagged PCS claims, and verifies the WHIR openings. The field is
 KoalaBear with quartic extension X⁴ − 3.
 
 [osaka.json](osaka.json) contains per-opcode counts and gas, runtime hashes,
-route counts and mutation names. Historical records include the
-[original baseline](baselines/osaka-c7.json), a
-[source comparison](baselines/osaka-z2.json) and the
-[revised baseline alongside OPSuccinct](baselines/osaka-c8.json).
+route counts and mutation names.
 
 ## Osaka results
 
@@ -23,23 +20,15 @@ encode that same proof. The optimizer used the raw call for layout selection
 at 10,000 runs. The table shows raw / Mode 3, including ZeroRuns in Adder's
 Mode 3 totals. The satellite count excludes the wrapper.
 
-| Version | Execution gas | Deploy gas | Runtime bytes | Satellites |
+| Implementation | Execution gas | Deploy gas | Runtime bytes | Satellites |
 |---|---:|---:|---:|---:|
-| Original baseline | 11,598,892 / 11,942,482 | 11,175,925 / 11,462,798 | 51,183 / 52,255 | 2 |
-| Revised baseline | 11,420,977 / 11,764,567 | 12,532,344 / 12,819,217 | 57,489 / 58,561 | 2 |
 | OPSuccinct | 10,580,055 / 10,790,610 | 144,547,894 / 144,547,894 | 658,679 / 658,679 | 48 |
-| Initial Surface port | 12,249,773 / 12,593,363 | 10,319,768 / 10,606,629 | 47,409 / 48,481 | 1 |
-| Optimized Surface port | 9,994,005 / 10,297,136 | 10,248,344 / 10,516,484 | 46,872 / 47,857 | 2 |
-| Before loop effect analysis | 9,839,824 / 10,142,955 | 10,572,164 / 10,840,304 | 48,392 / 49,377 | 2 |
-| Before source simplification | 9,838,314 / 10,141,445 | 10,570,640 / 10,838,780 | 48,385 / 49,370 | 2 |
-| Before `adder_do` | 9,734,019 / 10,037,150 | 10,408,426 / 10,676,566 | 47,639 / 48,624 | 2 |
-| **Current** | **9,508,168 / 9,811,299** | **10,225,296 / 10,493,436** | **47,046 / 48,031** | **1** |
+| **Adder** | **9,508,168 / 9,811,299** | **10,225,296 / 10,493,436** | **47,046 / 48,031** | **1** |
 
 The verifier uses `adder_do` with literal loop bounds and named
 [workspace layouts](src/Params.lean).
 The [manifest](Adder.toml) selects which functions share a frame.
-The strict build accepted all 18 trials. The selected bundle uses one fewer
-satellite, saves 225,851 raw gas and reduces runtime size by 593 bytes.
+The strict build accepted all 18 trials.
 
 Against OPSuccinct, Adder saves 1,071,887 gas (10.13%) raw and 979,311 gas (9.08%)
 in Mode 3. Including base and calldata charges, the Anvil receipts show
