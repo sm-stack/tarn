@@ -17,7 +17,7 @@ end
 theorem tab_eq (n : Nat) (f : Nat → Nat) :
     tab n f = (List.ofFn (fun i : Fin n => f i)).toArray := by
   unfold tab
-  simp only [forIn_id_turns, Read.runId, Read.idBind, Read.pureId]
+  simp only [Core.rangePure, Read.runId, Read.idBind, Read.pureId]
   suffices ∀ k (xs : Array Nat), k ≤ n → xs.size = n →
       (∀ i, i < n - k → xs[i]! = f i) →
       loopId (fun r a => .yield (a.set! (n - min r n) (f (n - min r n)))) k xs =
@@ -72,7 +72,7 @@ theorem fold_eq (f : Nat → Nat → Nat) (a : Nat) (xs : Array Nat) :
     intro i h _
     simp [getElem!_pos xs i (by simpa using h)]
   unfold reduce
-  simp only [forIn_id_turns, Read.runId, Read.idBind, Read.pureId]
+  simp only [Core.rangePure, Read.runId, Read.idBind, Read.pureId]
   rw [values, List.foldl_map]
   suffices ∀ k acc, k ≤ xs.size →
       loopId (fun r s => .yield (f s xs[xs.size - min r xs.size]!)) k acc =
@@ -125,11 +125,9 @@ theorem any_eq (xs : Array Nat) (p : Nat → Nat) :
 
 -- The Core loops in the entry are total. Reuse the pure array laws by
 -- identifying their successful turns with the corresponding Id folds.
-private theorem coreTurns {α : Type} (n : Nat) (init : α) (f : Nat → α → α) (cd : Call) :
-    (Core.forLoop (m := Surface.View) n init (fun i x => Core.ret (.cont (f i x)))) cd =
+private theorem coreTurns {α : Type} (n : Nat) (init : α) (f : Nat → α → α) :
+    loopExc (ε := List Nat) (fun r x => .ok (.yield (f (n - min r n) x))) n init =
       .ok (loopId (fun r x => .yield (f (n - min r n) x)) n init) := by
-  rw [Ap.coreLoop]
-  simp only [Ap.coreRet, Ap.resumeOk]
   suffices ∀ m x, loopExc (ε := List Nat) (fun r a => .ok (.yield (f (n - min r n) a))) m x =
       .ok (loopId (fun r a => .yield (f (n - min r n) a)) m x) from this n init
   intro m
@@ -167,10 +165,12 @@ theorem combine_eq (seed : Nat) (cd : Call) :
     simp [weq]
   have tabulate_eq (n : Nat) (f : Nat → Nat) :
       tabulateWords n f cd = .ok (tab n f) := by
-    simp only [tabulateWords, coreTurns, tab, forIn_id_turns, Read.runId, Read.idBind, Read.pureId]
+    simp only [tabulateWords, Ap.coreSeq, Ap.coreNew, Ap.coreLoop, Ap.coreRet, Ap.resumeOk, tab, Core.rangePure, Read.runId, Read.idBind, Read.pureId]
+    rw [coreTurns n (Array.replicate n 0) (fun i xs => xs.set! i (f i)), Ap.resumeOk]
   have reduce_eq (f : Nat → Nat → Nat) (a : Nat) (xs : Array Nat) :
       foldWords f a xs cd = .ok (reduce f a xs) := by
-    simp only [foldWords, coreTurns, reduce, forIn_id_turns, Read.runId, Read.idBind, Read.pureId]
+    simp only [foldWords, Ap.coreSeq, Ap.coreLoop, Ap.coreRet, Ap.resumeOk, reduce, Core.rangePure, Read.runId, Read.idBind, Read.pureId]
+    rw [coreTurns xs.size a (fun i acc => f acc xs[i]!), Ap.resumeOk]
   simp only [combine, Ap.coreSeq, tabulate_eq, reduce_eq, Ap.resumeOk, Ap.coreRet]
   change (let xs := tab 8 (wadd seed)
           let ys := mapped (fun x => wmul x 2) xs

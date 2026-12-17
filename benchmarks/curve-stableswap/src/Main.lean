@@ -1,6 +1,5 @@
 -- SPDX-License-Identifier: MIT
 import Adder.Prelude
-set_option adder.coreOnly true
 open Adder.Surface
 private theorem shiftedProduct_lt (i a b : Nat) :
     Adder.wshr i (Adder.wmul a b) < 2^256 := by

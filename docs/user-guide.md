@@ -11,13 +11,14 @@ Write each Solidity method as a Lean function in `Adder.Surface`. Mark it
 `adder init sum` creates.
 
 ```lean
-import Adder.Surface.SurfaceAbi
+import Adder.Surface.Forward
 open Adder.Surface
 
 @[external]
-def add (a b : U256) : View U256 := do
+def add (a b : U256) : View U256 := adder_do
   require! b != 0, stringPayload "zero increment"
-  checked! a + b
+  let sum ← a + b
+  return sum
 ```
 
 With Rust, Cargo and [elan](https://github.com/leanprover/elan) installed,
@@ -197,16 +198,16 @@ Omit `entry` in `Adder.toml` and keep one `@[external]` declaration for
 each method. Replace the starter source with the following.
 
 ```lean
-import Adder.Surface.SurfaceAbi
-import Adder.Surface.Checked
+import Adder.Prelude
 open Adder.Surface
 
 @[external]
-def add (a b : U256) : View U256 := do
-  checked! a + b
+def add (a b : U256) : View U256 := adder_do
+  let sum ← a + b
+  return sum
 
 @[external]
-def less (a b : I128) : View Bool := do
+def less (a b : I128) : View Bool := adder_do
   return decide (a < b)
 ```
 
@@ -283,9 +284,11 @@ open Adder.Surface
 
 def combine [ChainCtx] (x : U256) : Bytes32 := hashTwo (keccakWords [x]) 0
 
-def digest : View Bytes32 := do
+def combineHere (x : U256) : View Bytes32 := View.withChain (combine x)
+
+def digest : View Bytes32 := adder_do
   let x ← View.wordAt 4
-  View.withChain (combine x)
+  combineHere x
 ```
 
 Move reads into `View α`, defined as `Call → May α`. Bind each read with
@@ -316,23 +319,24 @@ dialect remains available for existing kernels.
 ### Checked arithmetic and failures
 
 ```lean
-import Adder.Surface.SurfaceAbi
+import Adder.Prelude
 open Adder.Surface
 
 @[external]
-def scale (a b c : U256) : View U256 := do
+def scale (a b c : U256) : View U256 := adder_do
   require! c != 0, stringPayload "empty group"
-  checked! (a + b) * c
+  let product ← (a + b) * c
+  return product
 
 def difference (x y : U256) : May U256 := x - y
 
-def next (x : U256) : View U256 := unchecked do
-  return x + 1
+def next (x : U256) : View U256 := adder_do
+  unchecked do return x + 1
 ```
 
 Use `checked!` for an arithmetic expression in `May` or `View`. It lifts
 `+`, `-`, `*`, `/`, `%` and unary minus into binds and propagates the first
-panic. To keep working, write `let z ← checked! (a + b) * c`. A single
+panic. Inside `adder_do`, write `let z ← (a + b) * c`. A single
 binary operator on typed inputs already returns `May`. The named helpers
 `Checked.add`, `sub`, `mul`, `div` and `mod` also accept word-valued `Nat`
 inputs. Use `unchecked do` locally or `open scoped Adder.Surface.Unchecked`
@@ -346,8 +350,8 @@ padding. `evmPanic! code` emits `Panic(uint256)`.
 
 ### Write a forward block
 
-Use `adder_do` for a `View` function when you want checked arithmetic in
-a loop. Ordinary Lean `do` keeps its usual elaborator.
+Use `adder_do` for imperative `View` functions. It checks arithmetic on
+typed words bound with `←`, including operations inside loops.
 
 ```lean
 import Adder.Prelude
@@ -365,12 +369,12 @@ takes precedence over division by zero. Nested actions in an unselected
 `if` branch or a short-circuited Boolean operand never run. `Nat` keeps
 Lean's natural-number arithmetic even with `Adder.Surface.View` open.
 Compilation still requires bounds for operations that could exceed a word.
-Use `Word` or `let y ← unchecked do return x + 1` for wrapping arithmetic.
+Use `Word` or an `unchecked do` block for wrapping arithmetic.
 
 Use `let mut`, `for i in [0:n] do`, `if`, `require!` and `break` to express
 control flow. Put `return` in tail position outside loops. The elaborator
 rejects `while`, `try`, assignment to immutable bindings and aliases of
-memory arrays. Allocate with `Array.replicate`, read with `a[i]` and update
+memory arrays. Allocate with `Array.replicate`, read with `a[i]!` and update
 with `a[i] := x`. Both indexing operations check the bound. See the
 [array example](../tests/array/forward/src/Main.lean) and
 [Curve solvers](../benchmarks/curve-stableswap/src/Main.lean).
@@ -383,14 +387,14 @@ expression. Use
 For loop proofs, import `Adder.CoreSpec` and supply the invariant to
 `mvcgen` as in [cappedCounter](../formal/Test/CoreTest.lean).
 
-### Require direct Core compilation
+### How imperative code compiles
 
-Set `set_option adder.coreOnly true` after imports, before declaring
-`packedLayout!` parsers and entry points. The reader translates each
-`Adder.Core` operation to the array program (`Ap`) and proves the
-interpreter equation against the original function. Reification rejects
-legacy binds and range loops in the entry point or any helper it calls.
-The option defaults to `false` for existing contracts.
+Use `adder_do` for imperative `View` functions. The frontend translates
+branches, assignments and loops to `Adder.Core` operations by default.
+The reader builds an array program (`Ap`) and proves its interpreter
+equation against the original function. No compiler option is needed.
+A straight-line `do` can still sequence reads and return a value. For
+a range loop in an entry point or helper, use `adder_do`.
 
 A kept `@[plain_fn]` helper may return an array or multiple words. Use
 `let a ← build n` for a `View` result and `let (x, y) := pair n` for a pure
@@ -420,21 +424,21 @@ open Adder.Surface
 def readAt (xs : Array U256) (i : U256) : View U256 :=
   Checked.get xs i.val
 
-def fill (seed : Nat) : View Nat := do
+def fill (seed : Nat) : View Nat := adder_do
   let mut xs := Array.replicate 8 seed
   for i in [0:xs.size] do
-    let x ← Checked.get xs i
-    xs ← Checked.set xs i (Adder.wadd x i)
-  Checked.get xs 3
+    let x := xs[i]!
+    xs[i] := Adder.wadd x i
+  return xs[3]!
 ```
 
 Use `Checked.get xs i` and `Checked.set xs i x` in `View` or `May`. Both
 check `i < xs.size` and revert with `Panic(0x32)` on failure. Keep the
 updated array returned by `set`. ABI array arguments are immutable.
 The compiler can erase the checks in a loop over `[0:xs.size]` when the
-loop preserves the size. Explicit `xs[i]!` and `xs.set! i x` bypass the
-panic guard. Use them only with an independent bound. Lean's ordinary
-`xs[i]` notation still requires a proof.
+loop preserves the size. In a `View` block, `adder_do` checks `xs[i]!` and
+`xs[i] := x` by default. Only use `unchecked do` when you have an
+independent bound.
 
 The [sum example](../examples/highlevel/src/Main.lean) deliberately wraps
 in a `CallArray` fold. For a dynamic `uint256[]` containing 2, 3 and 5,
@@ -444,11 +448,11 @@ offset and the second is the length.
 ### Hash calldata
 
 ```lean
-import Adder.Surface.SurfaceAbi
+import Adder.Prelude
 open Adder.Surface
 
 @[external]
-def commitment (owner : Address) (data : BytesSlice) : View Bytes32 := do
+def commitment (owner : Address) (data : BytesSlice) : View Bytes32 := adder_do
   require! data.len >= 18
   let tag ← data.readBytes18 0
   keccak (owner, tag)
@@ -490,13 +494,14 @@ For protocols with a different header, name a raw `View` entry in
 ### Walk a packet with Cursor
 
 ```lean
-import Adder.Surface.Cursor
+import Adder.Prelude
 open Adder.Surface Adder.Surface.View
 
-def packet : View (List Nat) := do
+def packet : View (List Nat) := adder_do
   let (count, pos) ← Cursor.u16 0
-  let ((off, len), pos) ← Cursor.takeBytes pos count 1024
-  Cursor.requireEnd pos
+  let (slice, pos) ← Cursor.takeBytes pos count 1024
+  let (off, len) := slice
+  require! (← View.calldataLength) == pos
   return [off, len]
 ```
 
@@ -519,7 +524,7 @@ open Adder.Surface Adder.Surface.View
 packedLayout! Header [n : u8, group keys : 2 * 4, group rows : n max 3 * 16,
   tag : le32, tail : be32] exact
 
-def firstRow : View (List Nat) := Header.parse fun h => do
+def firstRow : View (List Nat) := Header.parse fun h => adder_do
   require! h.n > 0
   return [← le32 (h.keys 1), ← le128 (h.rows 0), h.tag, h.tail]
 ```

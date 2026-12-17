@@ -9,7 +9,7 @@ sizes exclude creation code.
 | --- | ---: | ---: | --- | ---: | ---: |
 | [Broadcaster](broadcaster/README.md) · mainnet slot 2 | 191,844 | 3,629 B | Solidity used 796,502 gas (4.15× as much, a 75.9% saving for Adder). Slot 5 used 191,425 gas in Adder. | 35 | 3/3 |
 | [Falcon-512](falcon512/README.md) · ETHFALCON KAT 16 | 827,495 | 4,675 B | The 100 known-answer tests (KATs) averaged 829,083.15 gas. | 10 | 3/3 |
-| [leanSPHINCS-144](lean-sphincs-144/README.md) · `key0_0` | 70,642 | 21,690 B | 13.7% below official Solidity (81,822) and 39 gas below hand-tuned ZeroDev (70,681). The `kat` fixture used 70,629 gas. | 220 | 4/4 |
+| [leanSPHINCS-144](lean-sphincs-144/README.md) · `key0_0` | 70,642 | 21,690 B | 13.7% below official Solidity (81,822) and 39 gas below hand-tuned ZeroDev (70,681). The `kat` fixture used 70,629 gas. | 219 | 4/4 |
 | [leanSPHINCS-160](lean-sphincs-160/README.md) · `key0_0` | 79,193 | 24,558 B | Ten valid calls averaged 79,203.9 gas vs 90,019.8 for Solidity (−12.0%). Only 18 B remain under EIP-170. | 190 | 12/12 |
 | [ML-DSA-44](mldsa/README.md) · `seed` | 1,124,853 kernel / 1,131,367 adapted | 19,843 B kernel | Adder used less gas on 100/100 KATs, totaling 160,591,095 gas vs 172,581,722 for Fireblocks (−6.95%). | 38 | 15/15 |
 | [Lighter BLS12-381 PLONK](zklighter/README.md) · batches 293213 and 293211 | 354,160 | 10,281 B | Solidity used 357,074 gas (−0.82% for Adder) and 8,073 B. | 55 per key | 12/12 |

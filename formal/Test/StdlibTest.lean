@@ -20,31 +20,32 @@ example : (Checked.sub 5 5 : May Nat) = .ok 0 := rfl
 example : (Checked.div 17 3 : May Nat) = .ok 5 := rfl
 example : (Checked.mod 17 3 : May Nat) = .ok 2 := rfl
 
-def failWith (code : Nat) : May (List Nat) := do
+def failWith (code : Nat) : May (List Nat) := adder_do
   if code = 0 then revertString! "invalid"
   evmPanic! code
 plain_kernel failWith
 example : failWith 17 = .error overflow := rfl
 example : failWith 0 = .error (stringPayload "invalid") := rfl
 
-def checkedMath (x y : U256) : May U256 := do
+def checkedMath (x y : U256) : May U256 := adder_do
   let a ← Checked.add x y
   let b ← Checked.sub a y
   let c ← Checked.mul b y
   Checked.div c y
 plain_kernel checkedMath
 
-def checks (x y : Nat) : View (List Nat) := do
-  let z ← Checked.mod x y
+def checks (x y : Nat) : View (List Nat) := adder_do
+  if y == 0 then evmPanic! 0x12
+  let z := wmod x y
   if z = 2 then evmPanic! 0x11
   if z = 1 then revertString! "é"
   return [z]
 plain_kernel checks
 
 private def blank (len : Nat) : Call := ⟨fun _ => 0, len, 0, {hash := fun _ => 0}⟩
-example : checks 8 3 (blank 0) = .error overflow := rfl
+example : checks 8 3 (blank 0) = .error overflow := by rfl'
 example : checks 7 3 (blank 0) = .error
-    ([8,195,121,160] ++ wordBytes 32 ++ wordBytes 2 ++ [195,169] ++ List.replicate 30 0) := rfl
+    ([8,195,121,160] ++ wordBytes 32 ++ wordBytes 2 ++ [195,169] ++ List.replicate 30 0) := by rfl'
 example : (stringPayload "").length = 68 := rfl
 example : (stringPayload "12345678901234567890123456789012").length = 100 := rfl
 example : (stringPayload "123456789012345678901234567890123").length = 132 := rfl
@@ -73,14 +74,16 @@ buffer! Bad [a : 4294967295, b : 1]
 #guard_msgs in
 buffer! Bad [a : 0]
 
-def workspace (i x : Nat) : View (List Nat) := do
+def workspace (i x : Nat) : View (List Nat) := adder_do
   let a ← State.write State.zeros (State.point i) x
   return [← State.read a (State.point 2)]
 plain_kernel workspace
 
-def direct (i x : Nat) : View (List Nat) := do
-  let a := (Array.replicate 133 0).set! (wadd 1 i) x
-  return [a[3]!]
+def direct (i x : Nat) : View (List Nat) := adder_do
+  let mut a := Array.replicate 133 0
+  unchecked do
+    a[wadd 1 i] := x
+    return [a[3]!]
 plain_kernel direct
 example : workspace.kernel = direct.kernel := rfl
 
@@ -105,17 +108,17 @@ open Adder.Surface.View
 packedLayout! Header [n : u8, group keys : 2 * 4, group rows : n max 3 * 16,
   tag : le32, tail : be32] exact
 
-def unpack : View (List Nat) := Header.parse fun h => do
+def unpack : View (List Nat) := Header.parse fun h => adder_do
   return [h.keys 1, h.rows 0, h.tag, h.tail, ← le32 (h.keys 1), ← le128 (h.rows 0)]
 plain_kernel unpack
 
 private def packet (len n : Nat) : Call :=
   ⟨fun i => if i == 0 then n else if i == 5 then 7 else if i == 9 then 8 else
       if i == 25 then 9 else if i == 29 then 10 else 0, len, 0, {hash := fun _ => 0}⟩
-example : unpack (packet 33 1) = .ok [5,9,9,10 <<< 24,7,8] := rfl
-example : unpack (packet 32 1) = .error [] := rfl
-example : unpack (packet 34 1) = .error [] := rfl
-example : unpack (packet 81 4) = .error [] := rfl
+example : unpack (packet 33 1) = .ok [5,9,9,10 <<< 24,7,8] := by rfl'
+example : unpack (packet 32 1) = .error [] := by rfl'
+example : unpack (packet 34 1) = .error [] := by rfl'
+example : unpack (packet 81 4) = .error [] := by rfl'
 example : le64 5 (packet 33 1) = .ok (7 + (8 <<< 32)) := rfl
 
 /-- error: group count must name an earlier scalar -/
@@ -131,29 +134,29 @@ packedLayout! Bad [n : u256, group rows : n max
 -- specifications, including guard order and the trailing-byte policy.
 packedLayout! FalconHeader [len : u32, key : bytes 1024, nonpayable, salt : bytes 40,
   slice message : len max < 65536, rest payload] <
-example (k : FalconHeader → View α) : FalconHeader.parse k = (do
+example (k : FalconHeader → View α) : FalconHeader.parse k = (adder_do
     let len := wshr 224 (← View.loadWord 0)
     require! (← View.callValue) == 0
     require! len < 65536
     require! wadd 1068 len < (← View.calldataLength)
-    k ⟨len, 4, 1028, 1068, wadd 1068 len⟩) := rfl
+    k ⟨len, 4, 1028, 1068, wadd 1068 len⟩) := by rfl'
 
 packedLayout! VerifyHead [nonpayable, tag : u32 == 0xf2fd7e98, args : bytes 160] <=
-example (k : VerifyHead → View α) : VerifyHead.parse k = (do
+example (k : VerifyHead → View α) : VerifyHead.parse k = (adder_do
     require! (← View.callValue) == 0
     let tag := wshr 224 (← View.loadWord 0)
     require! tag == 0xf2fd7e98
     require! 164 <= (← View.calldataLength)
-    k ⟨tag, 4⟩) := rfl
+    k ⟨tag, 4⟩) := by rfl'
 
 packedLayout! Signature from 4 + offset max < 0x10000000000000000
   [len : u256, slice data : len max < 0x10000000000000000] <=
-example (offset : Nat) (k : Signature → View α) : Signature.parse offset k = (do
+example (offset : Nat) (k : Signature → View α) : Signature.parse offset k = (adder_do
     require! offset < 0x10000000000000000
     let len ← View.loadWord (wadd offset 4)
     require! len < 0x10000000000000000
     require! wadd (wadd offset len) 36 <= (← View.calldataLength)
-    k ⟨len, wadd offset 36⟩) := rfl
+    k ⟨len, wadd offset 36⟩) := by rfl'
 
 end Adder.StdlibTest
 
@@ -169,7 +172,7 @@ end Adder.CheckedTest
 namespace LibraryFrameTest
 open Adder Adder.Surface
 attribute [plain_fn] Adder.Surface.ByteSwap.reverse32
-def swapped : View (List Nat) := do
+def swapped : View (List Nat) := adder_do
   return [ByteSwap.reverse32 (← View.loadWord 0)]
 set_option adder.closedFrames true in
 set_option adder.scalarFrames true in

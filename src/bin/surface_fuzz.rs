@@ -130,7 +130,7 @@ fn gate(r: &mut Rng) -> Method {
     }
     Method {
         shape: format!("gate(depth {depth}{})", used.iter().map(|u| format!(", {u}")).collect::<String>()),
-        source: format!("@[external] def gate (x y : U256) (a : Address) (b : Bool) : May U256 := do\n{body}\n"),
+        source: format!("@[external] def gate (x y : U256) (a : Address) (b : Bool) : May U256 := adder_do\n{body}\n"),
         signature: "gate(uint256,uint256,address,bool)",
         calls,
     }
@@ -153,7 +153,7 @@ fn read(r: &mut Rng) -> Method {
     calls.push(Call { args: vec![U256::MAX, U256::ZERO], value: 0, pre: 0 });
     Method {
         shape: format!("read({name})"),
-        source: format!("@[external] def readAt (xs : Array U256) (i : U256) : May U256 := do\n{body}\n"),
+        source: format!("@[external] def readAt (xs : Array U256) (i : U256) : May U256 := adder_do\n{body}\n"),
         signature: "readAt(uint256[],uint256)",
         calls,
     }
@@ -237,7 +237,7 @@ fn turns(r: &mut Rng) -> Method {
         said.push(if init == 0 { "array" } else { "array from a nonzero value" });
         body += &format!("  let mut xs := Array.replicate {m} ({init} : Nat)\n");
     }
-    body += &format!("  let mut acc := {}\n  for i in [:{m}] do\n", r.pick(3));
+    body += &format!("  let mut acc := {}\n  for i in [0:{m}] do\n", r.pick(3));
     if stops {
         said.push("break");
         body += "    if i = n then break\n";
@@ -262,7 +262,7 @@ fn turns(r: &mut Rng) -> Method {
     Method {
         shape: format!("loop({m} turns{})", said.iter().map(|s| format!(", {s}")).collect::<String>()),
         source: format!(
-            "def turns (n : Nat) : May Nat := do\n{body}  return acc\n@[external] def walk (x : U256) : May U256 := do\n  let z ← turns x.val\n  return ⟨Adder.wadd z 0, Nat.mod_lt _ (by decide)⟩\n"
+            "def turns (n : Nat) : May Nat := adder_do\n{body}  return acc\n@[external] def walk (x : U256) : May U256 := adder_do\n  let z ← turns x.val\n  return ⟨Adder.wadd z 0, Nat.mod_lt _ (by decide)⟩\n"
         ),
         signature: "walk(uint256)",
         calls,
@@ -301,7 +301,7 @@ fn slice(r: &mut Rng, copy: bool) -> Method {
     let (def, signature) = if copy { ("echo", "echo(bytes,bool)") } else { ("digest", "digest(bytes,bool)") };
     Method {
         shape: format!("{}({name})", if copy { "datacopy" } else { "sha256" }),
-        source: format!("@[external] def {def} [CallCtx] (input : BytesSlice) (b : Bool) : May {returns} := do\n{body}\n"),
+        source: format!("@[external] def {def} [CallCtx] (input : BytesSlice) (b : Bool) : May {returns} := adder_do\n{body}\n"),
         signature,
         calls,
     }
@@ -333,7 +333,7 @@ fn power(r: &mut Rng) -> Method {
         .collect();
     Method {
         shape: format!("modexp({name})"),
-        source: format!("@[external] def power [CallCtx] (x : U256) (b : Bool) : May U256 := do\n{body}\n"),
+        source: format!("@[external] def power [CallCtx] (x : U256) (b : Bool) : May U256 := adder_do\n{body}\n"),
         signature: "power(uint256,bool)",
         calls,
     }
@@ -344,17 +344,17 @@ fn stages(r: &mut Rng) -> Method {
     let rejected = 1 + r.pick(4) as u64;
     Method {
         shape: format!("nested require(x < {limit}, x != {rejected})"),
-        source: format!(r#"@[plain_fn] def innerStage (a : Array Nat) (x : Nat) : May Nat := do
-  require! x < {limit}
+        source: format!(r#"@[plain_fn] def innerStage (a : Array Nat) (x : Nat) : View Nat := adder_do
+  require! decide (x < {limit}), []
   return Adder.wadd a[0]! x
-@[plain_fn] def outerStage (a : Array Nat) (x : Nat) : May Nat := do
+@[plain_fn] def outerStage (a : Array Nat) (x : Nat) : View Nat := adder_do
   let y ← innerStage a x
-  require! decide (x ≠ {rejected})
+  require! decide (x ≠ {rejected}), []
   return Adder.wadd y x
-@[external] def staged (x : U256) : May U256 := do
+@[external] def staged (x : U256) : View U256 := adder_do
   let a := #[x.val, x.val]
   let z ← outerStage a x.val
-  return ⟨Adder.wadd z 1, Nat.mod_lt _ (by decide)⟩
+  return ⟨Adder.wadd z 1, by exact Nat.mod_lt _ (by decide)⟩
 "#),
         signature: "staged(uint256)",
         calls: [0, rejected, limit - 1, limit].into_iter().map(word).chain([U256::MAX])
@@ -368,17 +368,16 @@ fn branches(r: &mut Rng) -> Method {
     let op = r.of(&["wadd", "wmul", "wxor"]);
     Method {
         shape: format!("five arrays({op} callback, rhs {wide})"),
-        source: format!(r#"section
-open scoped Adder.Surface.WordOps
-def chooseArray (f : Nat → Nat → Nat) (x : Nat) : May Nat := do
-  let a := if x = 0 then #[x, Adder.wadd x {k}]
-           else if x = 1 then #[Adder.wadd x 1, x]
-           else if x = 2 then #[x, Adder.wmul x {k}]
-           else if x = 3 then #[Adder.wadd x {k}, x]
-           else #[x + {wide}, x]
+        source: format!(r#"def chooseArray (f : Nat → Nat → Nat) (x : Nat) : May Nat := adder_do
+  let init := Array.replicate 2 (0 : Nat)
+  let pair := fun (p q : Nat) => (init.set! 0 p).set! 1 q
+  let a := if x = 0 then pair x (Adder.wadd x {k})
+           else if x = 1 then pair (Adder.wadd x 1) x
+           else if x = 2 then pair x (Adder.wmul x {k})
+           else if x = 3 then pair (Adder.wadd x {k}) x
+           else pair (Adder.wadd x {wide}) x
   return f a[0]! a[1]!
-end
-@[external] def choose (x : U256) : May U256 := do
+@[external] def choose (x : U256) : May U256 := adder_do
   let z ← chooseArray Adder.{op} x.val
   return ⟨Adder.wadd z 0, Nat.mod_lt _ (by decide)⟩
 "#),
@@ -427,7 +426,7 @@ fn generate(seed: u64, frontend: bool) -> (String, Vec<Method>) {
     } else {
         mixed(seed, rng)
     };
-    let mut src = String::from("import Adder.Precompiles\nopen Adder.Surface\n\n");
+    let mut src = String::from("import Adder.Precompiles\nimport Adder.Surface.Forward\nopen Adder.Surface\nopen scoped Adder.Surface.Unchecked\n\n");
     for m in &methods {
         src += &m.source;
         src.push('\n');
@@ -481,7 +480,7 @@ fn execute(bin: &Path, dir: &Path, args: &[&str], seconds: u64) -> std::result::
 /// Lean failed, the reason is the line after it, or Lean's own error.
 fn why(log: &str) -> String {
     let lines: Vec<&str> = log.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
-    let at = lines.iter().position(|l| l.contains("[E") || l.contains("error") || l.contains("adder:") || l.contains("panicked")).unwrap_or(0);
+    let at = lines.iter().position(|l| l.contains("[E") || l.contains("error:") || l.contains("adder:") || l.contains("panicked")).unwrap_or(0);
     let mut said: String = lines.get(at).copied().unwrap_or("no message").into();
     if said.contains("\"lake\"") {
         let reason = match lines.get(at + 1) {

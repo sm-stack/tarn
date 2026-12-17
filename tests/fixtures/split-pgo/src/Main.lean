@@ -1,12 +1,15 @@
 import Adder.Prelude
 open Adder Adder.Prelude
 
-def checkedStep (x : Word) : May Word := do
+def checkedStep (x : Word) : May Word := adder_do
   require! (0 < x)
   return x + 1
 
-@[plain_fn] def rounds (x : Word) : Word :=
-  loopId (fun _ y => .yield (wadd (wmul y 2) 1)) 4 x
+@[plain_fn] def rounds (x : Word) : Word := Id.run adder_do
+  let mut y := x
+  for _ in [0:4] do
+    y := wadd (wmul y 2) 1
+  return y
 
 @[plain_fn] def advance (x : Word) : Word := rounds x + 1
 
@@ -32,7 +35,7 @@ def checkedStep (x : Word) : May Word := do
   let x := (x * 3) ^^^ 0x4000000000000000000000000000000000000000000000000000000000000005
   x
 
-def splitLoop (cd : Call) : May (List Word) := do
+def splitLoop (cd : Call) : May (List Word) := adder_do
   let mut a := zeros 2
   a[0] := cd 0
   let start ← checkedStep a[0]!

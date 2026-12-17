@@ -167,11 +167,6 @@ def limited {α} (mode : TransparencyMode) (act : MetaM α) (budget := 200000) :
     Lean.Core.checkMaxHeartbeats "Adder.Read"
     return result
 
-register_option adder.coreOnly : Bool := {
-  defValue := false
-  descr := "reject non-Core control flow in contract definitions and their dependencies"
-}
-
 def coreRules : List Name := [
   ``Ap.coreRet, ``Ap.coreSeq, ``Ap.coreFail, ``Ap.coreReq, ``Ap.coreBranch, ``Ap.coreSeqStep,
   ``Ap.coreLoop, ``Ap.coreCall, ``Ap.coreNew, ``Ap.coreGet, ``Ap.coreSet, ``Ap.coreTable,

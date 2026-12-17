@@ -1,7 +1,6 @@
 import Adder.CoreSpec
 import Adder.Prelude
 
-set_option adder.coreOnly true
 
 open Adder Adder.Core Adder.Surface Std.Do
 
@@ -25,7 +24,7 @@ def legacy (n : Nat) : View Nat := do
   for i in [0:n] do sum := wadd sum i
   return sum
 
-/-- error: adder.coreOnly: legacy control flow in 'DirectReader.legacy', use adder_do or Adder.Core -/
+/-- error: legacy do-loop/ForIn is unsupported in 'DirectReader.legacy', use adder_do -/
 #guard_msgs in
 plain_kernel legacy
 
@@ -35,8 +34,6 @@ def legacyBind (n : Nat) : View Nat := do
 
 def mixed (n : Nat) : View Nat := Core.seq (legacyBind n) Core.ret
 
-/-- error: adder.coreOnly: legacy control flow in 'DirectReader.legacyBind', use adder_do or Adder.Core -/
-#guard_msgs in
 plain_kernel mixed
 
 def direct (n : Nat) : View Nat :=

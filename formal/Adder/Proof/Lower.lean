@@ -5,56 +5,39 @@ import Adder.Surface.CoreRead
 
 namespace Adder.Read
 
-/-- Carry the loop invariant through yields, including loops which may
-    break or revert. The ordinary array reader still proves each access. -/
-private theorem boundedTurns {σ : Type} (n : Nat) (init : σ)
-    (f g : Nat → σ → May (ForInStep σ)) (P : σ → Prop) (start : P init)
-    (step : ∀ i s, i < n → P s → f i s = g i s ∧
-      ∀ t, g i s = .ok (.yield t) → P t) :
-    forIn (m := May) [0:n] init f = forIn (m := May) [0:n] init g := by
-  rw [forIn_range, forIn_range]
-  suffices ∀ k s, k ≤ n → P s →
-      loopExc (fun r => f (n - r)) k s = loopExc (fun r => g (n - r)) k s from
-    this n init (Nat.le_refl n) start
-  intro k
-  induction k with
-  | zero => intros; rfl
+open Lean Meta
+
+private theorem boundedTurns {σ : Type} (n : Nat) (f g : Nat → σ → May (ForInStep σ))
+    (inv : σ → Prop) (step : ∀ r s, 0 < r → r ≤ n → inv s →
+      f r s = g r s ∧ ∀ t, g r s = .ok (.yield t) → inv t)
+    (k : Nat) (s : σ) (hk : k ≤ n) (hs : inv s) : loopExc f k s = loopExc g k s := by
+  induction k generalizing s with
+  | zero => rfl
   | succ k ih =>
-    intro s hk hs
-    obtain ⟨eq, keep⟩ := step (n - (k+1)) s (by omega) hs
-    simp only [loopExc, eq]
-    cases h : g (n - (k+1)) s with
+    obtain ⟨eq, keep⟩ := step (k+1) s (by omega) hk hs
+    rw [loopExc, loopExc, eq]
+    cases h : g (k+1) s with
     | error => rfl
     | ok next =>
       cases next with
       | done => rfl
       | yield t => exact ih t (by omega) (keep t h)
 
-theorem boundedRead {σ : Type} (n : Nat) (init : σ)
-    (f g : Nat → σ → May (ForInStep σ)) :
-    forIn (m := May) [0:n] init (fun i s => if i < n then f i s else g i s) =
-      forIn (m := May) [0:n] init f :=
-  boundedTurns _ _ _ _ (fun _ => True) trivial fun _ _ h _ =>
-    ⟨ite_eq_left h, fun _ _ => trivial⟩
-
-theorem boundedWrite {α : Type} (xs : Array α)
-    (v : Nat → Array α → α) (err : Nat → Array α → May (ForInStep (Array α))) :
-    forIn (m := May) [0:xs.size] xs (fun i a =>
-      if i < a.size then pure (.yield (a.set! i (v i a))) else err i a) =
-    forIn (m := May) [0:xs.size] xs (fun i a => pure (.yield (a.set! i (v i a)))) := by
-  apply boundedTurns _ _ _ _ (fun a => a.size = xs.size) rfl
-  intro i a hi ha
-  refine ⟨ite_eq_left (ha.symm ▸ hi : i < a.size), ?_⟩
-  intro t ht
-  change Except.ok (ForInStep.yield (a.set! i (v i a))) = Except.ok (ForInStep.yield t) at ht
-  cases ht
-  simpa using ha
-
-private theorem repeatGuard {α : Type} (p : Prop) [Decidable p] (x y z : α) :
-    (if p then if p then x else y else z) = if p then x else z := by
-  split <;> simp_all
-
-open Lean Meta
+-- Each successful update preserves the size, so both accesses at this
+-- loop's index are in bounds. Keep the Core loop for the action reader.
+private theorem boundedUpdate {α : Type} [Inhabited α] (xs : Array α)
+    (f : Nat → Array α → α → α) :
+    Core.forLoop (m := Surface.View) xs.size xs (fun i a =>
+      Core.seq (Core.arrGet a i) fun x =>
+        Core.seq (Core.arrSet a i (f i a x)) fun b => Core.ret (.cont b)) =
+    Core.forLoop xs.size xs (fun i a => Core.ret (.cont (a.set! i (f i a a[i]!)))) := by
+  funext cd
+  rw [Ap.coreLoop, Ap.coreLoop]
+  refine boundedTurns xs.size _ _ (fun a => a.size = xs.size) ?_ _ _ (Nat.le_refl _) rfl
+  intro r a hr hn ha
+  have hi : xs.size - min r xs.size < a.size := by omega
+  simp only [Ap.coreSeq, Ap.coreGet, Ap.coreSet, Ap.coreRet, hi, ite_true, Except.bind]
+  exact ⟨trivial, fun t ht => by cases ht; simpa using ha⟩
 
 private def boundedHead (x : Expr) : MetaM Expr := do
   limited (← getTransparency) (whnf x)
@@ -174,15 +157,15 @@ theorem chooseLe (x y a b : Nat) :
 private def exposeFlags (e : Expr) : CoreM Expr :=
   Core.transform e (post := fun x => do
     if let .letE _ ty val body _ := x then
-      if ty.isConstOf ``Bool || (ty.isAppOf ``Array && (val.getUsedConstants.contains ``Array.push || val.isAppOf `Adder.Surface.mapRange)) then
+      if val.isBVar || val.isFVar || ty.isConstOf ``Bool || (ty.isAppOf ``Array && (val.getUsedConstants.contains ``Array.push || val.isAppOf `Adder.Surface.mapRange)) then
         return .done (body.instantiate1 val)
       -- The bound proof needs the value of a named range endpoint.
       if ty.isConstOf ``Nat && [``wand, ``wmod, ``wsub].any val.isAppOf &&
-          body.getUsedConstants.contains ``ForIn.forIn then
+          body.getUsedConstants.contains ``Surface.foldRange then
         let id ← mkFreshFVarId
         let named := body.instantiate1 (.fvar id)
-        if (named.find? fun r => r.isAppOfArity ``Std.Legacy.Range.mk 4 &&
-            ((r.getArg! 0).containsFVar id || (r.getArg! 1).containsFVar id)).isSome then
+        if (named.find? fun r => r.isAppOfArity ``Surface.foldRange 5 &&
+            ((r.getArg! 1).containsFVar id || (r.getArg! 2).containsFVar id)).isSome then
           return .done (body.instantiate1 val)
     return .continue)
 
@@ -211,33 +194,17 @@ theorem limbGet {d : Domain} (xs : Array (Word256 d)) (i : Nat) :
   · rw [getElem!_neg xs i (by exact h), getElem!_neg (xs.map Word256.val) i (by simpa using h)]
     rfl
 
-theorem pushRange (n : Nat) (a : Array Nat) (f : Nat → Nat) :
-    forIn (m := Id) [0:n] a (fun i xs => ForInStep.yield (xs.push (f i))) =
-      (a.toList ++ tabulate f 0 n).toArray := by
-  rw [forIn_id_turns]
-  suffices ∀ k (xs : Array Nat), k ≤ n →
-      loopId (fun r ys => ForInStep.yield (ys.push (f (n - min r n)))) k xs =
-        (xs.toList ++ tabulate f (n-k) k).toArray by simpa using this n a (Nat.le_refl _)
-  intro k
-  induction k with
-  | zero => intros; simp [loopId, tabulate]
-  | succ k ih =>
-    intro xs hk
-    simp only [loopId, Nat.min_eq_left hk]
-    rw [ih _ (by omega), tabulate,
-      show n - (k+1) + 1 = n-k by omega]
-    simp
-
 /-- Convert a pure, non-breaking range to a countdown. The word
     subtraction is exact on every turn that actually runs. -/
 theorem rangeFold (lo hi init : Nat) (f : Nat → Nat → Nat)
     (hl : lo ≤ hi) (hh : hi < 2^256) :
-    forIn (m := Id) [lo:hi] init (fun i x => ForInStep.yield (f i x)) =
+    Surface.foldRange lo hi init f =
       iterate (wsub hi lo) init (fun r x => f (wsub hi r) x) := by
   have sub (r : Nat) (hr : r ≤ hi) : wsub hi r = hi - r := by
     unfold wsub
     rw [Nat.add_sub_assoc hr, Nat.add_mod_left, Nat.mod_eq_of_lt (by omega)]
-  rw [forIn_id_from, sub lo hl]
+  unfold Surface.foldRange Core.rangePure
+  rw [sub lo hl]
   generalize hn : hi - lo = n
   suffices ∀ k x, k ≤ n → loopId (fun r s => ForInStep.yield (f (hi - min r n) s)) k x =
       iterate k x (fun r s => f (wsub hi r) s) from this n init (Nat.le_refl _)
@@ -251,13 +218,13 @@ theorem rangeFold (lo hi init : Nat) (f : Nat → Nat → Nat)
 
 theorem rangeCascade (lo hi init : Nat) (f : Nat → Nat → Nat)
     (hl : lo ≤ hi) (hh : hi < 2^256) :
-    forIn (m := Id) [lo:hi] init (fun i x => ForInStep.yield (f i x)) =
+    Surface.foldRange lo hi init f =
       uptoFrom hi 0 (wsub hi lo) (fun n => iterate n init (fun r x => f (wsub hi r) x)) := by
   rw [rangeFold lo hi init f hl hh, upto_eq _ _ _ (wsub_le hi lo hi hl (Nat.le_refl _) hh)]
 
 theorem countCascade (n limit init : Nat) (f : Nat → Nat → Nat)
     (hn : n ≤ limit) (hh : limit < 2^256) :
-    forIn (m := Id) [0:n] init (fun i x => ForInStep.yield (f i x)) =
+    Surface.foldRange 0 n init f =
       uptoFrom limit 0 n (fun k => iterate k init (fun r x => f (wsub k r) x)) := by
   have lt : n < 2^256 := by omega
   rw [rangeFold 0 n init f (Nat.zero_le _) lt, upto_eq _ _ _ hn]
@@ -274,6 +241,7 @@ partial def bound (e : Expr) : MetaM (Option (Nat × Expr × Expr)) := do
   if let .fvar x := e then
     let some v ← x.getValue? | return none
     return ← bound v
+  if e.isAppOfArity ``Surface.nibbleAt 2 then return ← bound (← withTransparency .all <| unfoldDefinition e)
   if e.isAppOfArity ``wand 2 || e.isAppOfArity ``wmod 2 then
     let (a, b) := (e.appFn!.appArg!, e.appArg!)
     let mod := e.isAppOf ``wmod
@@ -297,29 +265,9 @@ partial def bound (e : Expr) : MetaM (Option (Nat × Expr × Expr)) := do
     Only specialize a single, unconditional yield. Leave large/dynamic
     counts and early exits to the normal loop reader. -/
 private def hashFold? (e : Expr) : MetaM (Option Expr) := do
-  unless e.isAppOfArity ``ForIn.forIn 8 && (e.getArg! 0).isConstOf ``Id do return none
-  let range := e.getArg! 5
-  unless range.isAppOfArity ``Std.Legacy.Range.mk 4 do return none
+  unless e.isAppOfArity ``Surface.foldRange 5 && (e.getArg! 0).isConstOf ``Nat do return none
   let lit (x : Expr) := x.nat? <|> x.rawNatLit?
-  unless lit (range.getArg! 2) == some 1 do return none
-  let (lo,hi,start,step) := (range.getArg! 0, range.getArg! 1, e.getArg! 6, e.appArg!)
-  let nat := mkConst ``Nat
-  if (e.getArg! 4).isAppOf ``Array && (e.getArg! 4).appArg!.isConstOf ``Nat && step.getUsedConstants.contains ``Array.push &&
-      lit lo == some 0 && (lit hi).any (· ≤ 64) then
-    return ← withLocalDeclD `i nat fun i => withLocalDeclD `xs (e.getArg! 4) fun xs => do
-      let out ← withTransparency .all (boundedHead (mkApp2 step i xs))
-      unless out.isAppOfArity ``ForInStep.yield 2 do return none
-      let push ← withCanUnfoldPred (fun _ c => pure (c.name != ``Array.push)) (boundedHead out.appArg!)
-      unless push.isAppOfArity ``Array.push 3 && push.appFn!.appArg! == xs &&
-          !push.appArg!.containsFVar xs.fvarId! do return none
-      let f ← mkLambdaFVars #[i] push.appArg!
-      return some (← mkAppM ``pushRange #[hi,start,f])
-  unless (e.getArg! 4).isConstOf ``Nat && step.getUsedConstants.contains ``keccakOf do return none
-  let some f ← withLocalDeclD `i nat fun i => withLocalDeclD `s nat fun s => do
-    let out ← withTransparency .all (boundedHead (mkApp2 step i s))
-    unless out.isAppOfArity ``ForInStep.yield 2 do return none
-    return some (← mkLambdaFVars #[i,s] out.appArg!)
-    | return none
+  let (lo,hi,start,f) := (e.getArg! 1, e.getArg! 2, e.getArg! 3, e.appArg!)
   let some (n,limit,hn) ← bound hi | return none
   if n > 32 then return none
   let hh ← mkDecideProof (← mkAppM ``LT.lt #[limit, mkNatLit (2^256)])
@@ -331,51 +279,6 @@ private def hashFold? (e : Expr) : MetaM (Option Expr) := do
   let hl ← mkAppM ``Nat.le_trans #[h, ← mkDecideProof (← mkAppM ``LE.le #[b,hi])]
   let rule := if (lit lo).isSome then ``rangeFold else ``rangeCascade
   return some (mkApp6 (mkConst rule) lo hi start f hl hh)
-
--- Do notation introduces join points. Push the final call argument
--- through leading lets before beta reduction can duplicate their values.
-private def isJoin (n : Name) : Bool :=
-  n.eraseMacroScopes == `__do_jp
-
-def hasJoin (e : Expr) : Bool :=
-  (e.find? fun x => x.isLet && isJoin x.letName!).isSome
-
-mutual
-private partial def applyInside (e cd : Expr) : Expr :=
-  match e.consumeMData with
-  | .letE n ty v body nd =>
-    if ty.isForall && !isJoin n then applyInside (body.instantiate1 v) cd
-    else
-      let (ty,v) := specializeJoin n ty v
-      .letE n ty v (applyInside body (cd.liftLooseBVars 0 1)) nd
-  | fn => fn.beta #[cd]
-
--- Give the join its own Call parameter. Its body simplifies once and both
--- branches still call the same local function.
-private partial def specializeJoin (n : Name) (ty v : Expr) : Expr × Expr :=
-  if !isJoin n then (ty,v) else
-  match ty, v.consumeMData with
-  | .forallE a t u bi, .lam b t' k bi' =>
-    let (u,k) := specializeJoin n u k
-    (.forallE a t u bi, .lam b t' k bi')
-  | _, _ =>
-    if ty.isAppOf ``Surface.View then
-      let call := mkConst ``Adder.Call
-      (.forallE `cd call (mkApp (mkConst ``May [0]) (ty.appArg!.liftLooseBVars 0 1)) .default,
-       .lam `cd call (applyInside (v.liftLooseBVars 0 1) (.bvar 0)) .default)
-    else (ty,v)
-end
-
-def preserveLets (rhs : Expr) : MetaM Expr :=
-  Meta.transform rhs (post := fun e => do
-    let .letE n ty v body nd := e | return .continue
-    if ty.isForall && !isJoin n then return .done (body.instantiate1 v)
-    let (ty,v) := specializeJoin n ty v
-    let t ← boundedHead (← inferType e)
-    unless t.isForall && t.bindingDomain!.isConstOf ``Adder.Call do return .done (.letE n ty v body nd)
-    return .done (.lam `cd (mkConst ``Adder.Call)
-      (.letE n (ty.liftLooseBVars 0 1) (v.liftLooseBVars 0 1)
-        (applyInside (body.liftLooseBVars 1 1) (.bvar 1)) nd) .default))
 
 private theorem sumWord (a b : Nat) : wadd a b < 2^256 := Nat.mod_lt _ (by decide)
 
@@ -419,14 +322,13 @@ def lowerValue (rhs : Expr) (inline : NameSet) (links : Array Name := #[]) (shar
   if (ABI.routes.getState env).size > 1 then rules ← rules.addConst ``chooseZeroOne
   for lemma in [``ABI.selectWord, ``ABI.selectInt, ``IntN.flag, ``IntN.eqVal, ``IntN.ltVal,
       ``IntN.leVal, ``IntN.gtVal, ``IntN.geVal, ``Surface.View.runBind, ``Surface.View.runPure, ``Surface.View.runThrow,
-      ``Surface.View.runRange, ``Surface.View.runIf, ``List.cons_append, ``List.nil_append, ``limbIf, ``limbGet, ``limbSet, ``limbReplicate, ``limbLiteral, ``List.map_cons, ``List.map_nil, ``natFlag, ``flagAnd, ``flagOr, ``flagNot, ``flagNe, ``addrLt, ``addrLe, ``addrGt, ``addrGe,
+      ``Surface.View.runIf, ``List.cons_append, ``List.nil_append, ``limbIf, ``limbGet, ``limbSet, ``limbReplicate, ``limbLiteral, ``List.map_cons, ``List.map_nil, ``natFlag, ``flagAnd, ``flagOr, ``flagNot, ``flagNe, ``addrLt, ``addrLe, ``addrGt, ``addrGe,
       ``Word256.flag, ``Word256.valIf, ``boolEq, ``boolLt, ``boolIf, ``addrFlag, ``fpFlag,
       ``Word256.leVal, ``Word256.geVal, ``Word256.gtVal, ``Word256.eqVal, ``bindIf, ``raiseBind, ``pure_bind, ``bind_assoc] do
-    if adder.coreOnly.get (← getOptions) && [``Surface.View.runBind, ``Surface.View.runRange].contains lemma then continue
     rules ← rules.addConst lemma
-  if adder.coreOnly.get (← getOptions) then
-    rules ← rules.addConst ``encodeSeq
-    rules ← rules.addConst ``encodeRet
+  rules ← rules.addConst ``boundedUpdate
+  rules ← rules.addConst ``encodeSeq
+  rules ← rules.addConst ``encodeRet
   if !share then rules ← rules.addConst ``Array.size_replicate
   for link in links do rules ← rules.addConst link
   rules ← rules.addConst ``boolDecide (prio := 10)
@@ -437,19 +339,10 @@ def lowerValue (rhs : Expr) (inline : NameSet) (links : Array Name := #[]) (shar
     if let some n := e.getAppFn.constName? then
       -- Specialize the pure API before unfolding its implementation. The
       -- rangeFold equation proves the countdown directly for literal bounds.
-      if adder.coreOnly.get (← getOptions) && e.isAppOfArity ``Surface.foldRange 5 &&
-          (e.getArg! 0).isConstOf ``Nat then
-        let lo := e.getArg! 1
-        let hi := e.getArg! 2
-        if let some a := lo.nat? then
-          if let some b := hi.nat? then
-            if a ≤ b && b < 2^256 then
-              let hl ← mkDecideProof (← mkAppM ``LE.le #[lo,hi])
-              let hh ← mkDecideProof (← mkAppM ``LT.lt #[hi, mkNatLit (2^256)])
-              let pr := mkApp6 (mkConst ``rangeFold) lo hi (e.getArg! 3) e.appArg! hl hh
-              return .visit {expr := (← inferType pr).appArg!, proof? := some pr}
-      if adder.coreOnly.get (← getOptions) && (n == ``Bind.bind || n == ``ForIn.forIn) then
-        throwError "adder.coreOnly: forbidden legacy operation {n}"
+      if e.isAppOfArity ``Surface.foldRange 5 then
+        if let some pr ← hashFold? e then
+          return .visit {expr := (← inferType pr).appArg!, proof? := some pr}
+      if n == ``ForIn.forIn then throwError "legacy do-loop/ForIn is unsupported, use adder_do"
       if e.isAppOfArity ``Core.req 4 && !(e.getArg! 2).isAppOf ``coreFlag then
         let h := mkApp2 (mkConst ``flagReq) (e.getArg! 2) e.appArg!
         return .visit {expr := (← inferType h).appArg!, proof? := some h}
@@ -496,10 +389,6 @@ def lowerValue (rhs : Expr) (inline : NameSet) (links : Array Name := #[]) (shar
           (e.getArg! 3).getUsedConstants.any (·.getPrefix == ``Surface.View) then
         let v ← withCanUnfoldPred (fun _ c => pure (c.name.getPrefix != `Adder)) (boundedHead e)
         if v != e then return .visit {expr := v}
-      if share && !adder.coreOnly.get (← getOptions) && inline.contains n then
-        if let some (.defnInfo d) := env.find? n then
-          if d.type.getForallBody.isAppOf ``Surface.View && d.levelParams.isEmpty then
-            return .visit {expr := (← preserveLets (← exposeFlags d.value)).beta e.getAppArgs}
       if inline.contains n || n == ``CallArray.get || n == ``CallArray.Reader.read || ((`Adder.Surface).isPrefixOf n && !plainFn.hasTag env n) || n == ``currentCall || n == ``hashTwo || n == ``Word256.read || n == ``IntN.read || n == `Adder.Bytes32.high18 ||
           n == `Adder.Prelude.BytesSlice.hash || n == `Adder.Prelude.BytesSlice.readByte then
         if let some b ← withTransparency .all (unfoldDefinition? e) then
@@ -523,8 +412,6 @@ def lowerValue (rhs : Expr) (inline : NameSet) (links : Array Name := #[]) (shar
             return (k.replace fun a => if a.isAppOf ``Word256.val && a.appArg! == v
               then some h else none).abstract #[h]
           return .visit {expr := .letE e.appArg!.bindingName! (mkConst ``Nat) x body true}
-    if let some pr ← hashFold? e then
-      return .done {expr := (← inferType pr).appArg!, proof? := some pr}
     if e.isAppOfArity ``packedParts 3 || e.isAppOfArity ``packedPartsOf 5 then
       let typed := e.isAppOf ``packedPartsOf
       let mut xs ← mkAppM ``Array.toList #[e.getArg! (if typed then 1 else 0)]
@@ -639,24 +526,7 @@ def lowerValue (rhs : Expr) (inline : NameSet) (links : Array Name := #[]) (shar
               else pure (mkAppN (mkConst ``guardedLength) #[e.getArg! 0,n,p.appArg!,k,e.appArg!])
             return .visit {expr := (← inferType pr).appArg!, proof? := some pr}
     return .done {expr := e}
-  -- After View.runRange and bindIf, the checked access is a guard at
-  -- the head of a May turn. Expose let-bound aliases for the index and
-  -- accumulator only in loops that contain an array-size guard.
-  let (r, proof) ← if r.expr.getUsedConstants.contains ``ForIn.forIn &&
-      r.expr.getUsedConstants.contains ``errorPayload then do
-    let mut bounds : SimpTheorems := {}
-    for thm in [``repeatGuard, ``boundedRead, ``boundedWrite, ``bindIf, ``raiseBind, ``pure_bind, ``bind_assoc, ``Surface.View.runPure] do
-      bounds ← bounds.addConst thm
-    let opts ← Simp.mkContext (config := {implicitDefEqProofs := false})
-      (simpTheorems := #[bounds])
-    let strip : Simp.Simproc := fun e => do
-      if e.isAppOfArity ``ForIn.forIn 8 && e.getUsedConstants.contains ``errorPayload then
-        let (s, _) ← Simp.main e opts {} methods
-        return .done s
-      return .continue
-    let (s, _) ← Simp.main r.expr (← Simp.mkContext (config := {zeta := false, implicitDefEqProofs := false})) {} {pre := strip}
-    pure (s, ← mkEqSymm (← mkEqTrans (← r.getProof) (← s.getProof)))
-  else pure (r, ← mkEqSymm (← r.getProof))
+  let proof ← mkEqSymm (← r.getProof)
   unless r.expr.getUsedConstants.contains ``Array.replicate do return (r.expr,proof)
   let (g,_) ← Simp.main r.expr (← Simp.mkContext (config := {zeta := false, implicitDefEqProofs := false})) {} {post := guardPost}
   return (g.expr, ← mkEqTrans (← mkEqSymm (← g.getProof)) proof)

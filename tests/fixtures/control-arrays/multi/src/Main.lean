@@ -25,7 +25,7 @@ open Adder Adder.Prelude
   let x := (x + 21) * (x + 22)
   (x, a.set! 0 (x + 1), b.set! 1 (x + 2))
 
-def multi (cd : Call) : May (List Word) := do
+def multi (cd : Call) : May (List Word) := adder_do
   let mut a := zeros 2
   let mut b := zeros 3
   a[1] := cd 0

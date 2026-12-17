@@ -144,8 +144,8 @@ at construction and on calls.
 
 ## Verification results
 
-All eight source files enable `adder.coreOnly`. The strict build accepted
-all 34 trials. All 133 proof modules passed verification and fresh kernel replay.
+The strict build accepted all 34 trials. All 133 proof modules passed
+verification and fresh kernel replay.
 The automatic split has no explicit proof weight cap. Main has weight
 12,281 and the satellite has weight 1,515. The full manifest includes
 125 Main modules and eight satellite modules.

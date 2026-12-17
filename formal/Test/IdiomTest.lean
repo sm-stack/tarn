@@ -6,13 +6,13 @@ set_option adder.scalarFrames true
 set_option adder.kernelSeconds 2
 set_option adder.closedFrames true
 
-@[plain_fn] def fill (a : Array Nat) (x : Nat) : May (Array Nat) := do
+@[plain_fn] def fill (a : Array Nat) (x : Nat) : May (Array Nat) := adder_do
   let mut a := a
   for i in [0:64] do
     a[i] := x + i
   return a
 
-def literal (x : Nat) : May (List Nat) := do
+def literal (x : Nat) : May (List Nat) := adder_do
   let a ← fill (zeros 64) x
   return [a[63]!]
 
@@ -20,7 +20,7 @@ plain_kernel literal
 example : literal.fns.length = 1 := by decide +kernel
 example : literal.kernel.bodies.length = 2 := by decide +kernel
 
-def direct (x : Nat) : May (List Nat) := do
+def direct (x : Nat) : May (List Nat) := adder_do
   let mut s := x
   for i in [0:64] do
     s := s + i
@@ -28,13 +28,13 @@ def direct (x : Nat) : May (List Nat) := do
 
 plain_kernel direct
 
-@[plain_fn] def total (x : Nat) : Nat := Id.run do
+@[plain_fn] def total (x : Nat) : Nat := Id.run adder_do
   let mut s := x
   for i in [0:64] do
     s := s + i
   return s
 
-def scalar (x : Nat) : May (List Nat) := do
+def scalar (x : Nat) : May (List Nat) := adder_do
   return [total x]
 
 set_option adder.closedFrames false in
@@ -43,7 +43,7 @@ example : scalar.fns.length = 1 := by decide +kernel
 
 -- The first write changes the operand of the condition. The other
 -- branch must still be skipped, even if the condition would now fail.
-def writeBoth (x : Nat) : May (List Nat) := do
+def writeBoth (x : Nat) : May (List Nat) := adder_do
   let mut a := zeros 2
   let mut y := x
   if y == 0 then
@@ -62,12 +62,12 @@ example : writeBoth.kernel.bodies.length = 2 := by decide +kernel
 section
 open Adder.Surface
 
-@[plain_fn] def scratch (x : Nat) : May Nat := do
+@[plain_fn] def scratch (x : Nat) : May Nat := adder_do
   let mut a := zeros 4
   a[0] := x + 1
   return a[0]!
 
-def work (x : Nat) : May (List Nat) := do
+def work (x : Nat) : May (List Nat) := adder_do
   let mut y := x
   if x == 0 then
     y ← scratch x
@@ -79,21 +79,21 @@ plain_kernel work
 example : work.kernel.bodies.length = 3 := by decide +kernel
 
 -- A value-producing conditional must still bind its result.
-def choose (x : Nat) : May Nat := do
+def choose (x : Nat) : May Nat := adder_do
   let y ← if x == 0 then scratch x else scratch (x + 2)
   return y
 
 #guard BEq.beq (choose 2).toOption (some 5)
 end
 
-def leftRoute (cd : Call) : May (List Nat) := do
+def leftRoute (cd : Call) : May (List Nat) := adder_do
   let mut a := zeros 4
   for i in [0:4] do
     require! i != arg0 cd
     a[i] := i + arg0 cd
   return [a[3]!]
 
-def rightRoute (cd : Call) : May (List Nat) := do
+def rightRoute (cd : Call) : May (List Nat) := adder_do
   let mut s := arg0 cd
   for i in [0:3] do
     if i == s then throw [42]
@@ -116,7 +116,7 @@ def fourRoutes (cd : Call) : May (List Nat) :=
 
 plain_kernel fourRoutes
 
-def tailBoth (x : Nat) : May (List Nat) := do
+def tailBoth (x : Nat) : May (List Nat) := adder_do
   let mut a := zeros 3
   let mut y := x
   for i in [0:3] do
@@ -131,7 +131,7 @@ plain_kernel tailBoth
 #guard BEq.beq (tailBoth 1).toOption (some [2, 5])
 #guard BEq.beq (tailBoth 4).toOption (some [1, 7])
 
-def writeOne (x : Nat) : May (List Nat) := do
+def writeOne (x : Nat) : May (List Nat) := adder_do
   let mut a := zeros 2
   if x == 0 then a[1] := 9
   return [a[1]!]
@@ -139,7 +139,7 @@ def writeOne (x : Nat) : May (List Nat) := do
 plain_kernel writeOne
 example : writeOne.kernel.bodies.length = 1 := by decide +kernel
 
-def tailOne (x : Nat) : May (List Nat) := do
+def tailOne (x : Nat) : May (List Nat) := adder_do
   let mut a := zeros 3
   let mut y := x
   for i in [0:3] do
@@ -159,19 +159,21 @@ set_option adder.scalarFrames true
 set_option adder.closedFrames false
 set_option adder.kernelSeconds 2
 
-def branches (x : Nat) : May (List Nat) := do
+def branches (x : Nat) : May (List Nat) := adder_do
   let mut a := Array.replicate 2 0
-  if x == 0 then a := a.set! 0 3
-  else a := a.set! 1 4
+  if x == 0 then a[0] := 3
+  else a[1] := 4
   return [a[0]!, a[1]!]
 
 example (x : Nat) : branches x =
     let a := Array.replicate 2 0
     if x == 0 then pure [(a.set! 0 3)[0]!, (a.set! 0 3)[1]!]
-    else pure [(a.set! 1 4)[0]!, (a.set! 1 4)[1]!] := rfl
+    else pure [(a.set! 1 4)[0]!, (a.set! 1 4)[1]!] := by
+  unfold branches
+  split <;> rfl
 plain_kernel branches
 
-def payload (x : Nat) : May (List Nat) := do
+def payload (x : Nat) : May (List Nat) := adder_do
   requireErr! x != 0, stringPayload "zero"
   if x == 1 then revert! [7]
   return [x]
@@ -180,16 +182,16 @@ plain_kernel payload
 example : payload 0 = .error (stringPayload "zero") := rfl
 example : payload 1 = .error [7] := rfl
 
-@[plain_fn] def checkWord (x : Nat) : May Nat := do
+@[plain_fn] def checkWord (x : Nat) : May Nat := adder_do
   require! x != 0, panicPayload 0x11
   return wadd x 1
 
-def checkScalar (x : Nat) : May (List Nat) := do
+def checkScalar (x : Nat) : May (List Nat) := adder_do
   let y ← checkWord x
   return [y]
 plain_kernel checkScalar
 
-def checkNested (x : Nat) : May (List Nat) := do
+def checkNested (x : Nat) : May (List Nat) := adder_do
   let mut y := x
   for i in [0:2] do
     if x == i then
@@ -201,15 +203,15 @@ def checkNested (x : Nat) : May (List Nat) := do
   return [y]
 plain_kernel checkNested
 
-@[plain_fn] def updateAndRead (x : Nat) : View Nat := do
+@[plain_fn] def updateAndRead (x : Nat) : View Nat := adder_do
   let mut a := Array.replicate 2 0
   if x == 0 then
-    a := a.set! 0 3
+    unchecked do a[0] := 3
   else
-    a := a.set! 1 4
-  for i in [0:2] do a := a.set! i (wadd a[i]! 1)
-  return a[0]!
-def viaView (x : Nat) : View (List Nat) := do
+    unchecked do a[1] := 4
+  for i in [0:2] do unchecked do a[i] := wadd a[i]! 1
+  unchecked do return a[0]!
+def viaView (x : Nat) : View (List Nat) := adder_do
   return [← updateAndRead x]
 plain_kernel viaView
 
@@ -224,22 +226,22 @@ example : (match viaView.rawFns with
   | [(_, .arr _ _ (.join _ (.arr ..) (.arr ..) [true] _ (.loop ..)))] => true
   | _ => false) = true := by decide +kernel
 
-@[plain_fn] def checkOnly (x : Nat) : May Unit := do
+@[plain_fn] def checkOnly (x : Nat) : May Unit := adder_do
   require! x != 0
 
-def viaCheck (x : Nat) : May (List Nat) := do
+def viaCheck (x : Nat) : May (List Nat) := adder_do
   if x == 0 then checkOnly x
   return [x]
 plain_kernel viaCheck
 
-def viaLoop (x n : Nat) : May (List Nat) := do
+def viaLoop (x n : Nat) : May (List Nat) := adder_do
   if x == 1 then
     for j in [0:n] do
       require! x != j
   return [x]
 plain_kernel viaLoop
 
-def allocate (x : Nat) : May (List Nat) := do
+def allocate (x : Nat) : May (List Nat) := adder_do
   let mut a := Array.replicate 1 0
   if x == 1 then
     a := Array.replicate 3 1

@@ -33,7 +33,7 @@ def TooBig : List Nat := selectorBytes 0x8aa0e18c
 /-- `sumUntil(uint256[] xs, uint256 limit)`: the sum modulo 2^256 of the
     words before the first zero, raising `TooBig` at a word over `limit`
     that comes before it. -/
-def sumUntil (cd : Call) (off limit : Nat) : May (List Nat) := do
+def sumUntil (cd : Call) (off limit : Nat) : May (List Nat) := adder_do
   let start := wadd off 4
   let mut acc := 0
   let mut at_ := wadd start 32
@@ -49,7 +49,7 @@ plain_kernel sumUntil
 
 /-- `firstOver(uint256[] xs, uint256 limit)`: how many words come before
     the first one over `limit`. -/
-def firstOver (cd : Call) (off limit : Nat) : May (List Nat) := do
+def firstOver (cd : Call) (off limit : Nat) : May (List Nat) := adder_do
   let start := wadd off 4
   let mut n := 0
   let mut at_ := wadd start 32
@@ -68,7 +68,7 @@ plain_kernel firstOver
 /-- `mixUntil(uint256[] xs, uint256 salt)`: the words before the first
     zero, each hashed after `salt` and blended into what the ones before
     it gave. -/
-def mixUntil (cd : Call) (off salt : Nat) : May (List Nat) := do
+def mixUntil (cd : Call) (off salt : Nat) : May (List Nat) := adder_do
   let start := wadd off 4
   let mut acc := 0
   let mut at_ := wadd start 32
@@ -84,7 +84,7 @@ plain_kernel mixUntil
 /-- `largest(uint256[] xs, uint256 floor)`: the largest of `floor` and the
     words. Both sides of its `if` are there before the test, so the choice
     costs less computed than jumped to: the turn the code keeps a mask in. -/
-def largest (cd : Call) (off floor : Nat) : May (List Nat) := do
+def largest (cd : Call) (off floor : Nat) : May (List Nat) := adder_do
   let start := wadd off 4
   let mut m := floor
   let mut at_ := wadd start 32
@@ -101,7 +101,7 @@ plain_kernel largest
     `limit` that comes before it. Its `throw` is inside a side of an `if`
     that also assigns: the turn's code branches and joins, and then
     leaves where that side raised. -/
-def sumOdd (cd : Call) (off limit : Nat) : May (List Nat) := do
+def sumOdd (cd : Call) (off limit : Nat) : May (List Nat) := adder_do
   let start := wadd off 4
   let mut acc := 0
   let mut at_ := wadd start 32

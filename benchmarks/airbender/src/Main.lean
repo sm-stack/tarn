@@ -1,5 +1,4 @@
 import Whir
-set_option adder.coreOnly true
 open Adder.Surface Adder.Surface.View Airbender
 open scoped Adder.Surface.WordOps
 open State (valid cursor)

@@ -1,6 +1,7 @@
 /- Runtime definitions used by contract entries. The syntax and entry
    generator live in Adder.Prelude. May comes from Adder.Plain. -/
 import Adder.Surface.View
+import Adder.Surface.For
 
 def Adder.prefixBytes (xs : Array Nat) (byteLen : Nat) : List Nat :=
   (xs.toList.flatMap Adder.wordBytes).take byteLen
@@ -149,9 +150,9 @@ def checkedSigned (w bits : Nat) : May Nat :=
   else .ok w
 
 def checkedSignedElements (cd : Call) (start n bits : Nat) : May Nat := do
-  let mut valid := 1
-  for i in [0:n] do
-    valid := wand valid (signedFits (cd (wadd start (wmul i 32))) bits)
+  let count := n
+  let valid ← Core.rangeMay count 1 fun r valid =>
+    pure (.yield (wand valid (signedFits (cd (wadd start (wmul (count - min r count) 32))) bits)))
   if valid = 0 then throw []
   return n
 
@@ -160,9 +161,9 @@ def checkedAddress (x : Nat) : May Nat := checkedWord x (1 <<< 160)
 -- Check the entire tail before exposing the immutable array, even when
 -- the handler observes only its length or a single element.
 def checkedElements (cd : Call) (start n bound : Nat) : May Nat := do
-  let mut valid := 1
-  for i in [0:n] do
-    valid := wand valid (wlt (cd (wadd start (wmul i 32))) bound)
+  let count := n
+  let valid ← Core.rangeMay count 1 fun r valid =>
+    pure (.yield (wand valid (wlt (cd (wadd start (wmul (count - min r count) 32))) bound)))
   if valid = 0 then throw []
   return n
 
@@ -379,7 +380,7 @@ def keccak [KeccakPart α] (x : α) : View Bytes32 :=
   fun cd => pure ⟨digest cd x, Nat.mod_lt _ (by decide)⟩
 
 def foldRange (lo hi : Nat) (init : α) (step : Nat → α → α) : α :=
-  forIn (m := Id) [lo:hi] init fun i a => ForInStep.yield (step i a)
+  Core.rangePure (hi - lo) init fun r a => .yield (step (hi - min r (hi - lo)) a)
 
 def mapRange (n : Nat) (f : Nat → α) : Array α :=
   (Read.tabulate f 0 n).toArray
@@ -409,7 +410,9 @@ def keccakPrefixSlice (word : Nat) (s : BytesSlice) : View Nat :=
   fun cd => pure (@Surface.keccakPrefixSlice ⟨cd⟩ word s)
 
 def foldRange (lo hi : Nat) (init : α) (step : Nat → α → View α) : View α :=
-  forIn [lo:hi] init fun i a => do return .yield (← step i a)
+  fun cd =>
+    let count := hi - lo
+    Core.rangeMay count init fun r a => do return .yield (← step (hi - min r count) a cd)
 
 def mapRange [Inhabited α] (n : Nat) (f : Nat → View α) : View (Array α) :=
   foldRange 0 n (Array.replicate n default) fun i xs => do return xs.set! i (← f i)

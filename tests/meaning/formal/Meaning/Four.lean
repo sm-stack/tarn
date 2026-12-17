@@ -16,7 +16,7 @@ A sample is not a proof that a function is its kernel: that is the
 reader's, when there is one.
 -/
 import Adder.Kernel
-import Adder.Plain
+import Adder.Surface.Forward
 
 namespace Meaning
 open Adder hiding Node Body Compiled
@@ -28,7 +28,7 @@ def ValueGreaterThanSnarkScalarField : List Nat := selectorBytes 0x3643ce4f
 def WrongMerkleProofPath : List Nat := selectorBytes 0x6a0ff2f8
 def MerkleWitnessTooShort : List Nat := selectorBytes 0xd8686529
 
-def rpow (x y b : Nat) : May Nat := do
+def rpow (x y b : Nat) : May Nat := adder_do
   let mut z := wmul b (wiszero y)
   if x ≠ 0 then
     z := wxor b (wmul (wxor b x) (wand y 1))
@@ -52,7 +52,7 @@ def rpow (x y b : Nat) : May Nat := do
 def rpowCall (cd : Call) : Outcome := Outcome.of do return [← rpow (cd 0) (cd 32) (cd 64)]
 
 /-- `leaf, root, depth`, then `depth` siblings and `depth` path bits. -/
-def verifyA (cd : Call) : May Nat := do
+def verifyA (cd : Call) : May Nat := adder_do
   let leaf := cd 0
   let root := cd 32
   let depth := cd 64
@@ -72,7 +72,7 @@ def verifyA (cd : Call) : May Nat := do
 def verifyACall (cd : Call) : Outcome := Outcome.of do return [← verifyA cd]
 
 /-- `n`, then `n` words: sorted, each kept once. Gives how many, and their hash. -/
-def sortUnique (cd : Call) : List Nat := Id.run do
+def sortUnique (cd : Call) : List Nat := Id.run adder_do
   let n := cd 0
   let mut raw := Array.replicate n 0
   for i in [0:n] do
@@ -103,7 +103,7 @@ def node (cd : Call) (left right : Nat) : Nat := keccakBytes cd ((wordBytes left
 
 /-- `len, nWitness`, then `len` positions, `len` hashes and the witnesses,
     26 bytes each: one layer up. -/
-def layer (cd : Call) : May (List Nat) := do
+def layer (cd : Call) : May (List Nat) := adder_do
   let len := cd 0
   let nWitness := cd 32
   let mut pos := Array.replicate len 0

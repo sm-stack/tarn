@@ -11,7 +11,7 @@ open Adder
 
 namespace Do
 
-def sumChecked (cd : Call) (off : Nat) : May (List Nat) := do
+def sumChecked (cd : Call) (off : Nat) : May (List Nat) := adder_do
   let size := dataSize cd
   if callValue cd ≠ 0 then throw []
   if size < 36 then throw []

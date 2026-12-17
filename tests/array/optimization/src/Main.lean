@@ -5,7 +5,7 @@ open Adder.Prelude
 @[plain_fn] def pairStep (x y : Word) : Word × Word :=
   (x ^^^ y, (x >>> 1) ||| y)
 
-def mix (cd : Call) : May (List Word) := do
+def mix (cd : Call) : May (List Word) := adder_do
   require! matchSelector cd 0xb4bb58fb 2
   let mut a := Array.replicate 9 0
   let mut b := Array.replicate 9 0

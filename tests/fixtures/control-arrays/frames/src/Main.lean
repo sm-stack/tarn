@@ -7,12 +7,12 @@ structure Totals where
   sum : Word
   product : Word
 
-@[plain_fn] def step (p : Totals) : May Totals := do
+@[plain_fn] def step (p : Totals) : May Totals := adder_do
   require! (0 < p.sum)
   if p.product = 0 then revert! InvalidProof
   return ⟨wadd p.sum p.product, wmul p.sum p.product⟩
 
 @[abi "totals(uint256,uint256)(uint256,uint256)"]
-def totals (a b : Word) : May Totals := do
+def totals (a b : Word) : May Totals := adder_do
   let first ← step ⟨a,b⟩
   step first

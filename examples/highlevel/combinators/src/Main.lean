@@ -1,6 +1,5 @@
 import Adder.Prelude
 open Adder.Surface
-set_option adder.coreOnly true
 
 -- Build each word from its index and reduce the result in increasing order.
 def tabulateWords (n : Nat) (f : Nat → Nat) : View (Array Nat) := adder_do

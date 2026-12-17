@@ -1,7 +1,6 @@
 import Adder.Prelude
 import Adder.Surface.Table
 open Adder.Surface
-set_option adder.coreOnly true
 
 -- First half of the powers of the primitive 512th root 11^24 mod 12289.
 table! twiddles : Array Nat :=

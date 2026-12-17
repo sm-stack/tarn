@@ -10,7 +10,7 @@ def submit [CallCtx] (_ : Surface.BytesSlice) (_ : Array Bytes32) (n : U256)
     (pair : Address × Bool) : May (Receipt × U256) :=
   pure (⟨pair.1, pair.2⟩, n)
 
-def commitment (owner : Address) (data : Surface.BytesSlice) : Surface.View Bytes32 := do
+def commitment (owner : Address) (data : Surface.BytesSlice) : Surface.View Bytes32 := adder_do
   let tag ← data.readBytes18 0
   Surface.keccak (owner, tag)
 
@@ -48,29 +48,30 @@ private def blank (size : Nat) : Call := ⟨fun _ => 0, size, 0, {hash := fun _ 
 
 packedLayout! Scalars [a : u8, b : u16, c : u32, d : u64, e : u128, f : u256] exact
 
-example : Scalars.read (blank 63) = .ok ⟨0,0,0,0,0,0⟩ := rfl
-example : Scalars.read (blank 62) = .error [] := rfl
-example : Scalars.read (blank 64) = .error [] := rfl
+example : Scalars.read (blank 63) = .ok ⟨0,0,0,0,0,0⟩ := by rfl'
+example : Scalars.read (blank 62) = .error [] := by rfl'
+example : Scalars.read (blank 64) = .error [] := by rfl'
 
 packedLayout! Bounded [n : u16, nonpayable, slice body : n max < 256, rest tail] <
 
 -- This also pins the single combined length check and the guard order.
-example : Bounded.read = (do
-    let n ← readU16 0
+set_option maxHeartbeats 2000000 in
+example : Bounded.read = (adder_do
+    let n := wshr 240 (← View.loadWord 0)
     require! (← View.callValue) == 0
     require! n < 256
-    require! 2 + n < (← View.calldataLength)
-    return ⟨n, 2, 2 + n⟩ : View Bounded) := rfl
-example : Bounded.read (blank 2) = .error [] := rfl
-example : Bounded.read (blank 3) = .ok ⟨0,2,2⟩ := rfl
-example : Bounded.read {blank 3 with value := 1} = .error [] := rfl
+    require! wadd 2 n < (← View.calldataLength)
+    return ⟨n, 2, wadd 2 n⟩ : View Bounded) := by rfl'
+example : Bounded.read (blank 2) = .error [] := by rfl'
+example : Bounded.read (blank 3) = .ok ⟨0,2,2⟩ := by rfl'
+example : Bounded.read {blank 3 with value := 1} = .error [] := by rfl'
 
 packedLayout! Relative from 4 + base max 32 [
   a : u8, slice x : a max <= 8, b : u8, slice y : b max 4, rest finalPos] <=
 
-example : Relative.read 32 (blank 38) = .ok ⟨0,37,0,38,38⟩ := rfl
-example : Relative.read 33 (blank 39) = .error [] := rfl
-example : Relative.read (W - 1) (blank 38) = .error [] := rfl
+example : Relative.read 32 (blank 38) = .ok ⟨0,37,0,38,38⟩ := by rfl'
+example : Relative.read 33 (blank 39) = .error [] := by rfl'
+example : Relative.read (W - 1) (blank 38) = .error [] := by rfl'
 example : Cursor.remaining 4 (blank 3) = .error [] := rfl
 example : Cursor.skip 4 (W - 1) (blank 8) = .error [] := rfl
 example : Cursor.takeWords 4 2 2 (blank 68) = .ok ((4,2),68) := rfl

@@ -1,7 +1,7 @@
 import Adder.Prelude
 open Adder Adder.Prelude
 
-def live (cd : Call) : May (List Word) := do
+def live (cd : Call) : May (List Word) := adder_do
   let mut x0 := cd 32
   let mut x1 := cd 64
   let mut x2 := cd 96

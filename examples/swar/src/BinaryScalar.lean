@@ -7,7 +7,6 @@ open scoped Adder.Surface.WordOps
 
 @[adder_pure] def xtime (x : Nat) := ((x <<< 1) &&& 15) ^^^ ((x >>> 3) * 3)
 
-set_option adder.coreOnly true
 
 def compute : View (List Nat) := adder_do
   let cd ← View.context

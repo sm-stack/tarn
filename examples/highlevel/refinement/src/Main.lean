@@ -1,6 +1,5 @@
 import Adder.Swar
 open Adder.Surface Adder.Swar
-set_option adder.coreOnly true
 
 open Adder.Prelude in
 def binary : View (List Nat) := adder_do

@@ -7,9 +7,9 @@ structure Totals where
   product : U256
 
 @[abi "pair(uint256,uint256)(uint256,uint256)"]
-def pair (a b : U256) : May (U256 × U256) := do
+def pair (a b : U256) : May (U256 × U256) := adder_do
   return (a, b)
 
 @[abi "totals(uint256,uint256)(uint256,uint256)"]
-def totals (a b : U256) : May Totals := do
+def totals (a b : U256) : May Totals := adder_do
   return ⟨a + b, a * b⟩

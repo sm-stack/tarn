@@ -40,7 +40,7 @@ scoped macro "buffer! " layout:ident "[" fields:bufferField,+ "]" : command => d
   let helpers ← `(
     @[adder_pure] def $count : Nat := $(quote size)
     def $(member `zeros) : Array Nat := Array.replicate $count 0
-    def $get (xs : Array Nat) (i : Nat) : Nat := xs[i]!
+    @[adder_pure] def $get (xs : Array Nat) (i : Nat) : Nat := xs[i]!
     def $set (xs : Array Nat) (i x : Nat) : Array Nat := xs.set! i x
     def $(member `read) (xs : Array Nat) (i : Nat) : View Nat := pure ($get xs i)
     def $(member `write) (xs : Array Nat) (i x : Nat) : View (Array Nat) := pure ($set xs i x))

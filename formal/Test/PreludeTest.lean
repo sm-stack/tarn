@@ -69,7 +69,7 @@ example (a : ByteArray) (i : Nat) (h : LT.lt i a.size) : a[i] = a[i]'h := rfl
 example (a : Array Nat) (i : Nat) : a[i] = a[i]! := rfl
 example (i : Nat) : (zeros 3)[i] = (zeros 3)[i]! := rfl
 
-def update (cd : Call) : May (List Word) := do
+def update (cd : Call) : May (List Word) := adder_do
   let n := arg0 cd
   require! n < 4096
   let mut a := zeros n
@@ -88,7 +88,7 @@ plain_kernel operators
 example : operators 5 2 = [1,0,1,1,2,1,1,0,1,1] := by decide +kernel
 example : operators 0 0 = [0,1,0,1,0,0,0,1,0,1] := by decide +kernel
 
-def decode (cd : Call) : May (List Word) := do
+def decode (cd : Call) : May (List Word) := adder_do
   let (off, n) ← abiBytes cd 0
   require! n <= 256
   return [keccakBytes cd (calldataSlice cd off n)]
@@ -112,7 +112,7 @@ plain_kernel flags
 example : flags 2 5 = [11, 1, 0, 0, 7, 7, 4, 1] := by decide +kernel
 example : (0 - 1) = Nat.sub (2 ^ 256) 1 := by decide +kernel
 
-def scan (cd : Call) : May (List Word) := do
+def scan (cd : Call) : May (List Word) := adder_do
   require! matchSelector cd 0x11223344 2
   let n := arg0 cd
   if n ≥ 8 then throw []
@@ -124,7 +124,7 @@ def scan (cd : Call) : May (List Word) := do
 
 plain_kernel scan
 
-def digest (cd : Call) : May (List Word) := do
+def digest (cd : Call) : May (List Word) := adder_do
   return [keccakBytes cd (calldataSlice cd 4 (arg0 cd &&& 31))]
 
 plain_kernel digest
@@ -162,14 +162,14 @@ example (cd : Call) (h : callValue cd ≠ 0 ∨ LT.lt (dataSize cd) 4) :
   · simp [twoRoutes, wiszero, wlt, wand, s]
     rfl
 
-def testEarly (cd : Call) : May (List Word) := do
+def testEarly (cd : Call) : May (List Word) := adder_do
   let n := arg0 cd
   if n == 0 then return [7]
   return [n + 2]
 
 plain_kernel testEarly
 
-def testFill (cd : Call) : May (List Word) := do
+def testFill (cd : Call) : May (List Word) := adder_do
   let n := arg0 cd
   require! n < 8
   let a := Array.fill n 5
@@ -186,24 +186,24 @@ structure Pair where
   x : Word
   y : Nat
 
-def checkedPair (p : Pair) : May Pair := do
+def checkedPair (p : Pair) : May Pair := adder_do
   require! p.x < 10
   return {p with x := p.x + p.y}
 
 plain_kernel checkedPair
 
-@[plain_fn] def small (x : Word) : May Word := do
+@[plain_fn] def small (x : Word) : May Word := adder_do
   require! x < 5
   return x
 
-def withRecord (cd : Call) : May (List Word) := do
+def withRecord (cd : Call) : May (List Word) := adder_do
   let mut s : Pair := ⟨0, 1⟩
   for i in [1:arg0 cd] do
     let x ← small i
     s := { x := s.x + x, y := s.y + 1 }
   return [s.x, s.y]
 
-def withTuple (cd : Call) : May (List Word) := do
+def withTuple (cd : Call) : May (List Word) := adder_do
   let mut s := (0, 1)
   for i in [1:arg0 cd] do
     let x ← small i
@@ -245,18 +245,18 @@ example : logicalFlags 0 11 = [1,0,1,7,0] := by decide +kernel
 example : logicalFlags 8 0 = [0,0,1,42,1] := by decide +kernel
 example : logicalFlags 2 4 = [0,1,1,7,1] := by decide +kernel
 
-def checkedFlags (x y : Word) : May (List Word) := do
+def checkedFlags (x y : Word) : May (List Word) := adder_do
   requireErr! (x < 8 && y <= 8), 0xdeadbeef
   require! x || y
   return [HMul.hMul x y]
 
 plain_kernel checkedFlags
 
-def packed (cd : Call) : May (List Word) := do
+def packed (cd : Call) : May (List Word) := adder_do
   let (a,b,c,d,e) ← readExact! cd 4 [u32, u32, u64, u128, bytes32]
   return [a,b,c,d,e]
 
-def manual (cd : Call) : May (List Word) := do
+def manual (cd : Call) : May (List Word) := adder_do
   if dataSize cd ≠ 68 then throw []
   return [cd 4 >>> 224, cd 8 >>> 224, cd 12 >>> 192, cd 20 >>> 128, cd 36]
 
@@ -270,7 +270,7 @@ theorem packed_wrong_length (cd : Call) (h : dataSize cd ≠ 68) : packed cd = .
   rw [Cursor.requireEnd_revert _ _ h]
   rfl
 
-def variableLayout (cd : Call) : May (List Word) := do
+def variableLayout (cd : Call) : May (List Word) := adder_do
   let pos := Cursor.afterSelector
   let (n,pos) ← Cursor.u32 cd pos
   let ((off,len),pos) ← Cursor.takeBytes cd pos n 32
@@ -281,7 +281,7 @@ def variableLayout (cd : Call) : May (List Word) := do
 
 plain_kernel variableLayout
 
-def sequential (cd : Call) : May (List Word) := do
+def sequential (cd : Call) : May (List Word) := adder_do
   let pos ← Cursor.skip cd 0 4
   let (a,pos) ← Cursor.u64 cd pos
   let (b,pos) ← Cursor.u128 cd pos
@@ -333,7 +333,7 @@ open Adder.Prelude
 set_option maxHeartbeats 2000000
 set_option maxRecDepth 4096
 
-def readBytes (cd : Call) : May (List Word) := do
+def readBytes (cd : Call) : May (List Word) := adder_do
   let (start, len) ← abiBytes cd 0
   let bs : BytesSlice := ⟨start, len⟩
   return [bs.keccak cd, bs.byteAt cd 0, bs.wordAt cd 1]
@@ -344,14 +344,14 @@ def predicates (cd : Call) (n : Word) : List Word :=
   [xs.get cd 2, xs.all cd (fun x => x < 10), xs.any cd (fun x => x == 2)]
 plain_kernel predicates
 
-def widths (cd : Call) : May (List Word) := do
+def widths (cd : Call) : May (List Word) := adder_do
   let x : PackedSlice := ⟨.u16,0⟩
   let y : PackedSlice := ⟨.u32,1⟩
   let result ← PackedBuf.init .u32 2 (fun i => Fp.add 65537 (x.get cd i) (y.get cd i))
   return returnWords! 2 result
 plain_kernel widths
 
-def shortZip (seed : Word) : May (List Word) := do
+def shortZip (seed : Word) : May (List Word) := adder_do
   let a := Array.tabulate 5 (fun i => seed + i)
   let b := Array.tabulate 3 (fun i => seed * i)
   return returnWords! 3 (Array.zipWith (fun x y => x + y) a b)
@@ -376,15 +376,15 @@ plain_kernel byHand
 example : selected.expr = direct.expr := rfl
 example : ordered.expr = byHand.expr := rfl
 example : shortZip 2 = .ok [2,5,8] := by
-  simp only [shortZip, forIn_id_turns]
+  simp only [shortZip, Core.rangePure]
   rfl
 example : predicates (blank 0) 0 = [0,1,0] := rfl
 example : predicates (blank 0) 2 = [0,1,0] := rfl
 example : Array.all #[2,4] (fun x => x) = 1 := by
-  simp only [forIn_id_turns]
+  simp only [Core.rangePure]
   rfl
 example : Array.any #[0,2] (fun x => x) = 1 := by
-  simp only [forIn_id_turns]
+  simp only [Core.rangePure]
   rfl
 example : returnWords! 0 (zeros 0) = [] := rfl
 example : Fp.mul 7 3 5 = 1 := rfl
@@ -397,40 +397,41 @@ end Adder.PreludeTest
 open scoped Adder.Surface.Unchecked
 
 namespace SurfaceTest
+set_option maxRecDepth 8192
 open Adder.Surface
-def flags (x y : U256) : May Bool := do
+def flags (x y : U256) : May Bool := adder_do
   let valid : Bool := x < y && y >= 1 && x != 0
   if !valid || x == y then throw []
   return valid && (x <= y || x > 3)
 plain_kernel flags
-def shifts (x : U256) : May U256 := do
+def shifts (x : U256) : May U256 := adder_do
   return ((x + 1) <<< 3) >>> (2 : Nat)
 plain_kernel shifts
-def literal [CallCtx] (seed : U256) : May U256 := do
+def literal [CallCtx] (seed : U256) : May U256 := adder_do
   let mut n := seed
   for i in [0:821] do
     n := n + byteAt i
   return n
 plain_kernel literal
-def hashes [CallCtx] (x : U256) : May Bytes32 := do
+def hashes [CallCtx] (x : U256) : May Bytes32 := adder_do
   return keccakWords [wordAt 4, x, calldataSize]
 plain_kernel hashes
 #guard literal.kernel.bodies.length == 1
-def addresses (a b : Address) : May Bool := do
+def addresses (a b : Address) : May Bool := adder_do
   let c := ((a + 1) * 2 - b) / 3 % 4
   return c <= b && (a != 0 || !(b >= c))
 plain_kernel addresses
 error! Denied(uint256 index, bytes32 got)
-def denial (x : U256) (h : Bytes32) : May U256 := do
+def denial (x : U256) (h : Bytes32) : May U256 := adder_do
   if x == 1 then revert! Denied x h
   return x
 plain_kernel denial
 error! EmptyInput()
-def emptyGuard (x : U256) : May U256 := do
+def emptyGuard (x : U256) : May U256 := adder_do
   require! x > 0, EmptyInput
   return x
 plain_kernel emptyGuard
-def literal512 [CallCtx] (seed : U256) : May U256 := do
+def literal512 [CallCtx] (seed : U256) : May U256 := adder_do
   let mut n := seed
   for i in [0:512] do
     n := n + byteAt i
@@ -438,10 +439,10 @@ def literal512 [CallCtx] (seed : U256) : May U256 := do
 plain_kernel literal512
 #guard literal512.kernel.bodies.length == 1
 
-def unconditional (x : U256) (h : Bytes32) : May U256 := do
+def unconditional (x : U256) (h : Bytes32) : May U256 := adder_do
   revert! Denied x h
 plain_kernel unconditional
-def slices [CallCtx] (i : Nat) : May Bytes32 := do
+def slices [CallCtx] (i : Nat) : May Bytes32 := adder_do
   let x : BytesSlice := ⟨i, 32⟩
   let y ← x.slice 1 2
   return keccakWord (y.wordAt 0 + y.byteAt 0 + callValue)
@@ -457,12 +458,12 @@ structure Span where
   start : Nat
   stop : Nat
 
-@[plain_fn] def checkedSpan [CallCtx] (pos : Nat) : May Span := do
+@[plain_fn] def checkedSpan [CallCtx] (pos : Nat) : May Span := adder_do
   let stop := pos + (byteAt pos).val
   require! pos < stop && stop <= calldataSize.val
   return ⟨pos, stop⟩
 
-def sum [CallCtx] : May (List Nat) := do
+def sum [CallCtx] : May (List Nat) := adder_do
   let span ← checkedSpan 0
   let mut total := 0
   for i in [0:64] do
@@ -477,7 +478,7 @@ end ContextFrames
 namespace PackedTest
 open Adder.Surface
 
-def arithmetic (x y z : U256) : May U256 := do
+def arithmetic (x y z : U256) : May U256 := adder_do
   return bitNot (mulmod x y z) + clz x
 plain_kernel arithmetic
 example : mulmod (5 : U256) 4 0 = 0 := by decide +kernel
@@ -485,8 +486,8 @@ example : (bitNot (0 : U256)).val = 2^256 - 1 := by decide +kernel
 
 open scoped Adder.Surface.WordOps
 
-def packed [CallCtx] (x : Nat) : May (List Nat) := do
-  let words := Id.run do
+def packed [CallCtx] (x : Nat) : May (List Nat) := adder_do
+  let words := Id.run adder_do
     let mut xs : Array Nat := #[]
     for i in [0:3] do
       xs := xs.push (x + i)
@@ -496,29 +497,25 @@ plain_kernel packed
 example [CallCtx] (x : Nat) : packed x =
     .ok [keccakPacked [(x,1,5),(7,31,1),(x+0,0,18),(x+1,0,18),(x+2,0,18)]] := by
   unfold packed Id.run
-  simp only [Adder.forIn_id_turns, Adder.Read.idBind, Adder.Read.pureId]
+  simp only [Adder.Core.rangePure, Adder.Read.idBind, Adder.Read.pureId]
   rfl
 
-def slices [CallCtx] (x : Nat) : May (List Nat) := do
+def slices [CallCtx] (x : Nat) : May (List Nat) := adder_do
   let mut a := Array.replicate 4 0
   for i in [0:4] do
     a := a.set! i (x+i)
   return [keccakPrefixRange [(x,0,32)] a 1 2 14 18, keccakPrefixSlice x ⟨4,x &&& 63⟩]
 plain_kernel slices
 
-def chain [CallCtx] (x : Nat) : Nat := Id.run do
-  let steps := 15 - (x &&& 15)
-  let mut h := x
-  for i in [0:steps] do
-    h := keccakPacked [(i,31,1),(h,0,18)]
-  return h
+def chain [CallCtx] (x : Nat) : Nat :=
+  foldRange 0 (15 - (x &&& 15)) x fun i h => keccakPacked [(i,31,1),(h,0,18)]
 
-def endpoint [CallCtx] (x : Nat) : May (List Nat) := do
+def endpoint [CallCtx] (x : Nat) : May (List Nat) := adder_do
   return [chain x]
 plain_kernel endpoint
 #guard endpoint.kernel.bodies.length == 0
 
-def validation [CallCtx] : May (List Nat) := do
+def validation [CallCtx] : May (List Nat) := adder_do
   for i in [0:4] do
     require! loadWord (i*32) != 0
   let mut a := Array.replicate 4 0
@@ -535,25 +532,26 @@ end PackedTest
 namespace SurfaceExamples
 open Adder.Surface
 
-def arithmetic (x y : U256) : View U256 := do
+def arithmetic (x y : U256) : View U256 := adder_do
   require! x < y && x <= 255 && x != 0
   let z := ((x + 1 - y) * 3 / 2) % 11
   return (((z <<< 1) >>> 1) &&& 15) ||| (y ^^^ 42)
 
 plain_kernel arithmetic
 
-def mixed (x : Bytes32) (a : Address) : View Bytes32 := do
+def mixed (x : Bytes32) (a : Address) : View Bytes32 := adder_do
   require! a != 0 && x == 0
   let parts := mapRange 2 fun _ => x.high18
   keccak (a, x, Bytes8.zero, Bytes7.ofU32 3, parts)
 
 plain_kernel mixed
 
-def count : View (List Nat) := do
+def count : View (List Nat) := adder_do
   let xs ← View.mapRange 4 fun i => View.byteAt i
-  let n ← View.foldRange 0 4 0 fun i acc => do
+  let mut n := 0
+  for i in [0:4] do
     require! xs[i]! < 128
-    return Adder.wadd acc xs[i]!
+    n := Adder.wadd n xs[i]!
   return [n]
 
 plain_kernel count
@@ -561,13 +559,13 @@ plain_kernel count
 #guard foldRange 2 5 1 (fun i n => n+i) == 10
 #guard mapRange 3 (fun i => i*i) == #[0,1,4]
 
-def lookup : View (List Nat) := do
+def lookup : View (List Nat) := adder_do
   let x ← View.byteAt 1
   let a := mapRange 4 fun i => Adder.wadd i x
   return [a[2]!, foldRange 0 4 0 fun i s => Adder.wadd s i]
 plain_kernel lookup
 
-def hashSlice : View Bytes32 := do
+def hashSlice : View Bytes32 := adder_do
   let s : BytesSlice := ⟨4,22⟩
   let a ← s.readBytes18 0
   let b ← s.readBytes4 18

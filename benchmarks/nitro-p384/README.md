@@ -59,7 +59,7 @@ The constructed cases cover both scalar bounds, high S, coordinate bounds, off-c
 
 ## Frontend and proof scope
 
-Both projects enable `adder.coreOnly` and use closed frames with explicit frame lists, flat word arguments and right-associated products at scalar frame boundaries. The shared arithmetic uses wrapping word operations with explicit carries and borrows. Review the wrapping operations and calldata loads in `adder inspect` alongside the length checks. The checked chain oracle supplies MODEXP results.
+Both projects use closed frames with explicit frame lists, flat word arguments and right-associated products at scalar frame boundaries. The shared arithmetic uses wrapping word operations with explicit carries and borrows. Review the wrapping operations and calldata loads in `adder inspect` alongside the length checks. The checked chain oracle supplies MODEXP results.
 
 The affine implementation branches in `adder_do` so infinity and cancellation skip the hint read. The compiler lowers the guarded call to a zero-or-one iteration loop. Jacobian stores infinity, Q, G and G + Q in a 16-word array. Two scalar bits give a base index of 0, 4, 8 or 12. This keeps the four limb reads together and avoids recomputing a rule-local selection mask for each limb. The reader regression in [ReadTest.lean](../../formal/Test/ReadTest.lean) covers a retained fallible call followed by a guard inside a conditional. Run `make layout` here for the [heap layout regression](test/layout/src/Main.lean). It keeps guards across two MODEXP allocations and checks access to a table returned by a frame.
 

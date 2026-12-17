@@ -1,5 +1,4 @@
 import Gkr
-set_option adder.coreOnly true
 open Adder.Surface Adder.Surface.View
 open scoped Adder.Surface.WordOps
 open Adder (choose weq wlt wiszero)

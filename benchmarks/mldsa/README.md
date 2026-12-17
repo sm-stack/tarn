@@ -23,7 +23,7 @@ from 1,555,819 to 1,550,892.
 
 Runtime SHA-256 is `7a0d3c7c0beabc64c0d91c1968172a676a498506812fc86f32609ae962532a49`.
 
-All imperative functions use `adder_do` with `adder.coreOnly` enabled.
+All imperative functions use `adder_do`.
 SHAKE uses `ByteSwap.reverse256`. Both the Keccak round constants and
 packed roots use `table!`, which generates `roundConstants_lt` and `roots_lt`.
 The radix-4 loops compute successive indices by adding the stage stride

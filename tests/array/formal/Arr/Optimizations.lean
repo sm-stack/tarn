@@ -5,7 +5,7 @@ open Adder
 
 -- Keep the array too large for scalar replacement. Its second store
 -- reads through a loop parameter. Only the lookup is invariant.
-def updates (x : Nat) : May (List Nat) := do
+def updates (x : Nat) : May (List Nat) := adder_do
   let mut a := Array.replicate 9 0
   for i in [0:4] do
     let rates : Array Nat := #[13, 21, 34, 55]

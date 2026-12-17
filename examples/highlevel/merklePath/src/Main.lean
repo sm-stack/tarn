@@ -1,6 +1,5 @@
 import Adder.Prelude
 open Adder.Surface
-set_option adder.coreOnly true
 
 @[adder_pure] def hashPair [ChainCtx] (a b : Bytes32) : Bytes32 :=
   if b < a then Adder.hashTwo b a else Adder.hashTwo a b

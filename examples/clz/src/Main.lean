@@ -1,7 +1,6 @@
 import Adder.Prelude
 
 open Adder.Surface
-set_option adder.coreOnly true
 
 -- The gas comparison measures a bare entry with no selector check.
 def bitLength (x : U256) : Nat := Adder.wsub 256 (leadingZeros x.val)

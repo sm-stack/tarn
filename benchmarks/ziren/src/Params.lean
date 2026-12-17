@@ -1,5 +1,4 @@
 import Adder.Prelude
-set_option adder.coreOnly true
 open Adder.Surface
 
 namespace Ziren

@@ -18,6 +18,7 @@ private inductive Stmt where
   | tailCall (action : Term)
   | uncheckedBlock (body : List Stmt)
   | loop (i : Ident) (start count : Term) (body : List Stmt)
+  | effect (stmt : DoElem)
   | stop
   | result (value : Term)
   deriving Inhabited
@@ -37,8 +38,8 @@ private partial def resolve (env : Env) (s : Syntax) : Syntax := Id.run do
   if s.isOfKind ``namedArgument then return s.setArg 3 (resolve env s[3])
   if s.isIdent then
     for (n, id, _) in env do
-      if n.isPrefixOf s.getId then
-        return mkIdentFrom s { extractMacroScopes id.getId with name := s.getId }.review
+      if n.eraseMacroScopes.isPrefixOf s.getId.eraseMacroScopes && (extractMacroScopes n).scopes == (extractMacroScopes s.getId).scopes then
+        return mkIdentFrom s { extractMacroScopes id.getId with name := s.getId.eraseMacroScopes }.review
   return s.modifyArgs (·.map (resolve env))
 
 -- Lean parses an unparenthesized conditional after ← as a statement.
@@ -57,7 +58,7 @@ private partial def arrowRhs (s : Syntax) : TermElabM Term := withRef s do
   throwError "adder_do: expected an expression after ←"
 
 private partial def parseBlock (env : Env) (block : DoSeq) (inside : Bool)
-    (tail := true) : TermElabM (List Stmt) := do
+    (tail := true) (explicitCall := false) : TermElabM (List Stmt) := do
   let mut env := env
   let mut out : Array Stmt := #[]
   let elems := getDoElems block
@@ -74,7 +75,7 @@ private partial def parseBlock (env : Env) (block : DoSeq) (inside : Bool)
       let lhs := if d.isOfKind ``letPatDecl || arrow then d[0] else d[0][0]
       let rhs ← if arrow then arrowRhs d[3] else pure ⟨d[4]⟩
       let v := term rhs.raw
-      if decl && arrow && lhs.isOfKind ``app && lhs[0].getId == `some &&
+      if !explicitCall && decl && arrow && lhs.isOfKind ``app && lhs[0].getId == `some &&
           lhs[1].getNumArgs == 1 && lhs[1][0].isIdent then
         let #[alt] := getDoElems ⟨d[4][1]⟩ | throwErrorAt s "adder_do: expected | revert! error"
         let revert := alt.raw[0].getAtomVal == "revert!"
@@ -85,10 +86,12 @@ private partial def parseBlock (env : Env) (block : DoSeq) (inside : Bool)
         out := out.push (.expect id v (term (if revert then alt.raw[1] else alt.raw[1][0])) revert)
         env := (x.getId,id,false) :: env
         if d[4][2].getNumArgs != 0 then
-          out := out ++ (← parseBlock env ⟨d[4][2][0]⟩ inside tail).toArray
-      else if decl && arrow && lhs.isOfKind ``hole then
+          out := out ++ (← parseBlock env ⟨d[4][2][0]⟩ inside tail explicitCall).toArray
+      else if !explicitCall && decl && arrow && lhs.isOfKind ``hole then
         -- Discard the result but sequence the action, including any failure.
         out := out.push (.bind (← fresh (mkIdent `_ignored)) none v true false)
+      else if explicitCall && decl && (!lhs.isIdent || (arrow && d[4].getNumArgs != 0)) then
+        out := out.push (.effect ⟨resolve env s⟩)
       else if decl && !lhs.isIdent then
         let pat : Term := ⟨lhs⟩
         let args ← match pat with
@@ -124,14 +127,17 @@ private partial def parseBlock (env : Env) (block : DoSeq) (inside : Bool)
         throwErrorAt s "adder_do: expected for i in [start:n] do"
       let i ← fresh (if f[1].isIdent then ⟨f[1]⟩ else mkIdent `_i)
       let localEnv := if f[1].isIdent then (f[1].getId,i,false) :: env else env
-      out := out.push (.loop i (term r[1]) (term r[3]) (← parseBlock localEnv ⟨s[5]⟩ true))
+      let start ← if r[1].getNumArgs == 0 && r[1].isNone then `(0) else pure (term r[1])
+      out := out.push (.loop i start (term r[3]) (← parseBlock localEnv ⟨s[5]⟩ true true explicitCall))
     else if s.isOfKind ``doIf && s[1].isOfKind ``doIfProp && s[1][0].getNumArgs == 0 &&
         s[4].getNumArgs == 0 then
-      let yes ← parseBlock env ⟨s[3]⟩ inside last
-      let no ← if s[5].getNumArgs == 0 then pure [] else parseBlock env ⟨s[5][1]⟩ inside last
+      let yes ← parseBlock env ⟨s[3]⟩ inside last explicitCall
+      let no ← if s[5].getNumArgs == 0 then pure [] else parseBlock env ⟨s[5][1]⟩ inside last explicitCall
       out := out.push (.cond (term s[1][1]) yes no)
     else if s.isOfKind ``doExpr && s[0][0].getAtomVal == "unchecked" then
-      out := out.push (.uncheckedBlock (← parseBlock env ⟨s[0][2]⟩ inside last))
+      if explicitCall then
+        throwErrorAt s "adder_do: in a May or Id kernel use open scoped Adder.Surface.Unchecked"
+      out := out.push (.uncheckedBlock (← parseBlock env ⟨s[0][2]⟩ inside last explicitCall))
     else if last && !inside && s.isOfKind ``doExpr then
       out := out.push (.tailCall (term s[0]))
     else if s.isOfKind ``doBreak then
@@ -139,8 +145,15 @@ private partial def parseBlock (env : Env) (block : DoSeq) (inside : Bool)
       out := out.push .stop
     else if s.isOfKind ``doReturn then
       if inside then throwErrorAt s "adder_do: return inside a loop is unsupported, use break"
-      unless last do throwErrorAt s "adder_do: return must be in tail position"
+      unless last || explicitCall do throwErrorAt s "adder_do: return must be in tail position"
       out := out.push (.result (← if s[1].getNumArgs == 0 then `(()) else pure (term s[1][0])))
+    else if explicitCall then
+      out := out.push (.effect ⟨resolve env s⟩)
+    else if s[0].getAtomVal == "evmPanic!" then
+      out := out.push (.abort (← `(panicPayload $(term s[1]))))
+    else if s[0].getAtomVal == "revertString!" then
+      let some msg := s[1].isStrLit? | throwErrorAt s "expected a string literal"
+      out := out.push (.abort (← `($(quote (stringPayload msg)))))
     else if s[0].getAtomVal == "revert!" then
       out := out.push (.abort (term s[1]))
     else if s[0].getAtomVal == "require!" then
@@ -188,7 +201,8 @@ initialize pureHelpers : TagAttribute ←
 -- itself be a closed arithmetic tree. In particular a tag does not admit
 -- an unbounded recursion or a call to an arbitrary reduction procedure.
 private def primitive (n : Name) : Bool :=
-  [``Adder.Prelude.Lane.u64, ``Adder.Prelude.Lane.count, ``Adder.Prelude.Lane.shift,
+  [``Adder.Bytes32.high18, ``Bytes8.zero, ``Bytes7.ofU32, ``Surface.foldRange, ``Surface.mapRange,
+   ``View.byteAt, ``Adder.Prelude.Lane.u64, ``Adder.Prelude.Lane.count, ``Adder.Prelude.Lane.shift,
    ``Adder.Prelude.PackedSlice.get, ``Adder.Prelude.Fp.madd, `Adder.Swar.BabyBear,
    ``Adder.Domain.digest, ``Adder.Bytes32, ``Adder.hashTwo, ``ChainCtx, ``CallCtx,
    `Adder.Swar.Falcon, `Adder.Swar.addMod4, `Adder.Swar.mulScalarMod4, `Adder.Swar.addMod8,
@@ -214,6 +228,8 @@ def checkHelper (env : Environment) (n : Name) : Nat → MetaM Unit
   | 0 => throwError "adder_do: pure helper depth exceeded at '{n}'"
   | fuel+1 => do
     Lean.Core.checkMaxHeartbeats "adder_do"
+    if let some (.defnInfo d) := env.find? n then
+      if d.hints == .abbrev && d.type.isConstOf ``Nat then return
     if isStructure env n || primitive n || Read.plainFn.hasTag env n || (env.getProjectionFnInfo? n).isSome then return
     if let some (.ctorInfo info) := env.find? n then
       if isStructure env info.induct then return
@@ -241,7 +257,7 @@ private def operand (t : Term) (borrow : Bool) (expected : Option Expr := none) 
     let type ← withReducible <| whnf (← instantiateMVars (← inferType e))
     let env ← getEnv
     let frame := e.consumeMData.isApp && e.consumeMData.getAppFn.constName?.any (Read.plainFn.hasTag env)
-    if !borrow && type.isAppOf ``Array && !frame then
+    if !borrow && type.isAppOf ``Array && !frame && !e.consumeMData.isAppOf ``Surface.mapRange then
       throwError "adder_do: non-linear array alias, use indexing or update the original array"
     let mut result := e
     if let some n := e.consumeMData.getAppFn.constName? then
@@ -281,6 +297,7 @@ private inductive PureExpr where
   | lambda (ids : Array Ident) (body : PureExpr)
   | words (x : Term)
   | named (arg : Syntax) (value : PureExpr)
+  | cursor (fn : Term) (args : Array PureExpr)
   | app (fn : Ident) (args : Array PureExpr)
   | neg (x : PureExpr)
   | binary (op : Syntax) (left right : PureExpr)
@@ -302,6 +319,9 @@ private def applicationExpr (expression : Term → TermElabM PureExpr) (x : Term
   if s.isOfKind ``paren then return ← expression ⟨s[1]⟩
   if s.isOfKind ``typeAscription then return .typed (← expression ⟨s[1]⟩) ⟨s[3][0]⟩
   if s.isOfKind ``nestedAction then return .action (← expression (← arrowRhs s[1]))
+  if s[0].getAtomVal == "Cursor.afterSelector" then return .atom x
+  if s.isOfKind ``app && s[0][0].getAtomVal.startsWith "Cursor." then
+    return .cursor ⟨s[0]⟩ (← s[1].getArgs.mapM fun a => expression ⟨a⟩)
   if s.isOfKind ``app && s[0].isIdent then
     return .app ⟨s[0]⟩ (← s[1].getArgs.mapM fun a => expression ⟨a⟩)
   if s.isOfKind `Adder.Prelude.arrayRead && s[0].isIdent then
@@ -376,7 +396,7 @@ private partial def emitExpr (safe : Bool) (e : PureExpr) (checked : Bool)
     let mut xs := #[]
     let mut vs := #[]
     for item in items do
-      let (ys,v) ← emitExpr safe item checked false result
+      let (ys,v) ← emitExpr safe item checked false (result || action)
       xs := xs ++ ys
       vs := vs.push v
     let rest := vs.extract 1 vs.size
@@ -412,6 +432,15 @@ private partial def emitExpr (safe : Bool) (e : PureExpr) (checked : Bool)
     if array then return ← lifted xs (← `(Adder.Core.ret #[$vs,*]))
     return (xs, ← `([$vs,*]))
   | .named .. => throwError "adder_do: named argument outside an application"
+  | .cursor f args =>
+    unless action do throwErrorAt f "adder_do: bind the cursor result with ←"
+    let mut xs := #[]
+    let mut vs := #[]
+    for a in args do
+      let (ys, v) ← emit a false
+      xs := xs ++ ys
+      vs := vs.push v
+    lifted xs (← `($f $vs*))
   | .app f args =>
     let mut xs := #[]
     let mut vs := #[]
@@ -428,6 +457,7 @@ private partial def emitExpr (safe : Bool) (e : PureExpr) (checked : Bool)
     let argument := fun a => do
       match a with
         | .atom x => emitExpr safe (.atom x) checked (result := borrow)
+        | .tuple .. => emitExpr safe a checked (action := action)
         | _ => emit a checked
     for a in args do
       let (ys, v) ← match a with
@@ -598,6 +628,7 @@ private partial def lowerBlock (safe : Bool) (env : Array Ident) (stmts : List S
       | .cont $pat => $(← leave exit)
       | .brk $pat => $(← leave exit true))
   match s with
+  | .effect _ => unreachable!
   | .stop => leave exit true
   | .abort err => `(Adder.Core.fail $err)
   | .expect id action err revert =>
@@ -692,7 +723,113 @@ private def initialState (e : Expr) : Expr := Id.run do
     return e
   return body.instantiate1 init
 
-elab "adder_do " block:doSeq : term <= expected => do
+-- In a low-level kernel the caller supplies the Call explicitly (May),
+-- or the computation is pure (Id). Keep the source operators, including
+-- word arithmetic and unchecked array reads. Only straight-line actions
+-- need Lean's monadic notation. Control and state come from the same
+-- resolved syntax tree as View, before Lean can introduce a range loop.
+private partial def returnsEarly (xs : List Stmt) : Bool :=
+  xs.any fun
+    | .result _ => true
+    | .cond _ a b => returnsEarly a || returnsEarly b
+    | _ => false
+
+private partial def lowerExplicit (isId : Bool) (env : Array Ident) (xs : List Stmt)
+    (exit : Exit) : TermElabM Term := do
+  let finish := fun (stop : Bool) => do
+    match exit with
+    | .final => `(pure ())
+    | .join ids => `(pure $(← tuple ids))
+    | .turn ids =>
+      if stop then `(pure (ForInStep.done $(← tuple ids)))
+      else `(pure (ForInStep.yield $(← tuple ids)))
+  let s :: rest := xs | return ← finish false
+  let block := lowerExplicit isId env
+  let next := block rest exit
+  let sequence := fun (ids : Array Ident) (code : Term) => do
+    let k ← resume ids (← next)
+    if isId then `(Bind.bind (m := Id) $code $k) else `(Bind.bind (m := May) $code $k)
+  match s with
+  | .stop => finish true
+  | .result v => `(do return $v)
+  | .tailCall v => `(do ($v))
+  | .effect e =>
+    if rest.isEmpty && exit matches .final then `(do $e:doElem)
+    else
+      let k ← next
+      `(do $e:doElem; ($k))
+  | .bind id ty v arrow mutable =>
+    let k ← lowerExplicit isId (if mutable then env.push id else env) rest exit
+    if arrow then `(do let $id $[: $ty]? ← ($v); ($k))
+    else `(do let $id $[: $ty]? := $v; ($k))
+  | .assign id v arrow =>
+    let k ← next
+    if arrow then `(do let $id ← ($v); ($k))
+    else `(do let $id := ensure_type_of% $id "invalid reassignment" $v; ($k))
+  | .store id i v =>
+    let k ← next
+    `(do let $id := Array.set! $id $i $v; ($k))
+  | .loop i lo hi body =>
+    let ids := fieldsOf env body
+    let step ← resume ids (← block body (.turn ids))
+    let n ← if lo.raw.isNatLit? == some 0 then pure hi else `($hi - $lo)
+    let count ← fresh (mkIdent `count)
+    let remaining ← fresh (mkIdent `remaining)
+    let top : Term := if lo.raw.isNatLit? == some 0 then count else hi
+    let index ← `($top - min $remaining $count)
+    let turn ← `(fun $remaining s => let $i := $index; ($step s))
+    let init ← tuple ids
+    let range ← if isId then `(Adder.Core.rangePure $count $init $turn)
+      else `(Adder.Core.rangeMay $count $init $turn)
+    `(let $count : Nat := $n; $(← sequence ids range))
+  | .cond p yes no =>
+    let choose := fun a b out => do
+      let l ← block a out
+      let r ← block b out
+      `(do if $p then ($l) else ($r))
+    if rest.isEmpty then return ← choose yes no exit
+    if breaks (yes ++ no) || returnsEarly (yes ++ no) then
+      return ← choose (yes ++ rest) (no ++ rest) exit
+    let ids := fieldsOf env (yes ++ no)
+    sequence ids (← choose yes no (.join ids))
+  | _ => unreachable!
+
+-- A countdown exposes its index as n - min remaining n. Inline that
+-- index in simple turns, keeping it named across nested turns and stores.
+-- Use binding identity after elaboration so shadowing cannot change n - i.
+private def indices (e : Expr) : MetaM Expr :=
+  Meta.transform e (post := fun x => do
+    unless x.isAppOfArity ``Core.rangeMay 4 || x.isAppOfArity ``Core.rangePure 4 do return .continue
+    let count := x.getArg! 1
+    let step := x.appArg!
+    unless count.isFVar && step.isLambda && step.bindingBody!.isLambda do return .continue
+    let some n := (← count.fvarId!.getDecl).value? | return .continue
+    let body := step.bindingBody!.bindingBody!.consumeMData
+    let .letE _ _ idx k _ := body | return .continue
+    unless idx.isAppOfArity ``HSub.hSub 6 && idx.appFn!.appArg! == count &&
+        idx.appArg!.isAppOfArity ``Min.min 4 do return .continue
+    let used := k.getUsedConstants
+    if k.hasLooseBVar 0 && (used.contains ``Core.rangeMay || used.contains ``Core.rangePure ||
+        (used.contains ``_root_.ite && (used.contains ``Array.set! || used.contains ``throw))) then
+      return .continue
+    let turn ← lambdaTelescope step fun args t => do
+      let t := t.consumeMData
+      let val := t.letValue!
+      withLocalDeclD `i t.letType! fun i => do
+        let k := (t.letBody!.instantiate1 i).replace fun a =>
+          if a.isAppOfArity ``HSub.hSub 6 && a.appArg! == i && a.appFn!.appArg! == n then some val.appArg!
+          else if a == i then some val else none
+        mkLambdaFVars args k
+    return .done (mkApp x.appFn! turn))
+
+elab:max "adder_do " block:doSeq : term <= expected => do
+  let ty ← instantiateMVars expected
+  let isId := ty.isAppOf ``Id
+  if isId || ty.isAppOf ``May || ty.isAppOf ``Except then
+    let tree ← parseBlock [] block false true true
+    let e ← elabTermEnsuringType (← lowerExplicit isId #[] tree .final) expected
+    synthesizeSyntheticMVarsNoPostponing
+    return ← indices (← instantiateMVars e)
   let tree ← parseBlock [] block false
   let code ← lowerBlock true #[] tree .final
   let saved := instanceExtension.getState (← getEnv)

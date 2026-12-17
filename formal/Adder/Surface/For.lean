@@ -1,84 +1,16 @@
-/-
-A `for` over a range is `loopExc` of its body (`Do.lean`): `forIn_range`.
-
-Lean's own lemmas about a range's `forIn` rest on `Classical.choice`. The
-proof here is by the unfolding of the loop core runs a range with, which
-core keeps private: it is reached by name, so this file is tied to the
-version of Lean in `lean-toolchain`. Nothing here is trusted: a theorem
-about a function with a `for` states the function as written.
--/
-import Lean
-import Adder.Surface.Do
+import Adder.Plain
 
 namespace Adder
 
-open Lean Elab Meta Tactic
-
-/-- The loop of a range, private to core. -/
-def rangeLoopName : Name := mkPrivateNameCore `Init.Data.Range.Basic `Std.Legacy.Range.forIn'.loop
-
-elab "range_loop%" : term => do
-  mkConstWithFreshMVarLevels rangeLoopName
-
-/-- Rewrites the first application of the range's loop by its unfolding. -/
-elab "unfold_range_loop" : tactic => do
-  let some eq ← liftMetaM (getUnfoldEqnFor? rangeLoopName (nonRec := true))
-    | throwError "the loop of a range has no unfolding"
-  let g ← getMainGoal
-  let r ← g.rewrite (← g.getType) (← mkConstWithFreshMVarLevels eq)
-  let g' ← g.replaceTargetEq r.eNew r.eqProof
-  replaceMainGoal (g' :: r.mvarIds)
-
-theorem range_loop_from {ε : Type} {σ : Type u} (a n : Nat) (f : Nat → σ → Except ε (ForInStep σ)) :
-    ∀ (k i : Nat) (s : σ) (_ : a ≤ i) (_ : i + k = max a n) (w₁) (w₂),
-      range_loop% (m := Except ε) [a:n] (fun a _ b => f a b) s i w₁ w₂ =
-        loopExc (fun r s => f (n - min r (n - a)) s) k s
-  | 0, i, s, ha, h, w₁, w₂ => by
-      unfold_range_loop
-      have : ¬ i < n := by omega
-      simp only [this, dite_false]; rfl
-  | k + 1, i, s, ha, h, w₁, w₂ => by
-      unfold_range_loop
-      have hi : i < n := by omega
-      have hn : n - min (k + 1) (n - a) = i := by omega
-      simp only [hi, dite_true, loopExc, hn]
-      cases hf : f i s with
-      | error e => rfl
-      | ok st =>
-        cases st with
-        | done s' => rfl
-        | yield s' =>
-          simp only [bind, Except.bind]
-          exact range_loop_from a n f k (i + 1) s' (by omega) (by omega) _ _
-
-/-- `for i in [0:n]` runs its body with `n`, `n - 1`, ... 1 turns left,
-    and `i` is `n` less the turns left. -/
-theorem forIn_range {ε : Type} {σ : Type u} (n : Nat) (s : σ) (f : Nat → σ → Except ε (ForInStep σ)) :
-    forIn (m := Except ε) [0:n] s f = loopExc (fun r s => f (n - r) s) n s :=
-  (range_loop_from 0 n f n 0 s (by omega) (by omega) _ _).trans
-    (loopExc_min (fun r s => f (n - r) s) n n s (Nat.le_refl n))
-
-/-- info: 'Adder.forIn_range' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in
-#print axioms forIn_range
-
-/-- The same with each turn told no more than `n` turns are left, which is
-    so: a body may then take `n - i` for the turns left (`sub_turn`), and
-    its `i` does not pass `n`. This is the form the reader reads. -/
-theorem forIn_turns {ε : Type} {σ : Type u} (n : Nat) (s : σ) (f : Nat → σ → Except ε (ForInStep σ)) :
-    forIn (m := Except ε) [0:n] s f = loopExc (fun r s => f (n - min r n) s) n s :=
-  (forIn_range n s f).trans (loopExc_min (fun r s => f (n - r) s) n n s (Nat.le_refl n)).symm
-
-theorem sub_turn (r n : Nat) : n - (n - min r n) = min r n :=
-  Nat.sub_sub_self (Nat.min_le_right r n)
-
-/-- info: 'Adder.forIn_turns' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in
-#print axioms forIn_turns
-
-/-- info: 'Adder.sub_turn' depends on axioms: [propext] -/
-#guard_msgs in
-#print axioms sub_turn
+/-- A `for`'s turns: `f` on the turns left and the state, until none is
+    left, the body breaks or it raises. -/
+def loopExc {ε : Type} {σ : Type u} (f : Nat → σ → Except ε (ForInStep σ)) : Nat → σ → Except ε σ
+  | 0, s => .ok s
+  | r + 1, s =>
+    match f (r + 1) s with
+    | .error e => .error e
+    | .ok (.done s') => .ok s'
+    | .ok (.yield s') => loopExc f r s'
 
 
 /-- Pure counterpart of loopExc. The count is also available to a turn
@@ -89,36 +21,17 @@ def loopId {σ : Type u} (f : Nat → σ → ForInStep σ) : Nat → σ → σ
     | .done s' => s'
     | .yield s' => loopId f k s'
 
-theorem range_loop_id_from {σ : Type u} (a n : Nat) (f : Nat → σ → Id (ForInStep σ)) :
-    ∀ (k i : Nat) (s : σ) (_ : a ≤ i) (_ : i + k = max a n) (w₁) (w₂),
-      range_loop% (m := Id) [a:n] (fun a _ b => f a b) s i w₁ w₂ =
-        loopId (fun r s => f (n - min r (n - a)) s) k s
-  | 0, i, s, ha, h, w₁, w₂ => by
-      unfold_range_loop
-      have : ¬ i < n := by omega
-      simp only [this, dite_false]; rfl
-  | k+1, i, s, ha, h, w₁, w₂ => by
-      unfold_range_loop
-      have hi : i < n := by omega
-      have hn : n - min (k + 1) (n - a) = i := by omega
-      simp only [hi, dite_true, loopId, hn]
-      cases f i s with
-      | done s' => rfl
-      | yield s' => exact range_loop_id_from a n f k (i+1) s' (by omega) (by omega) _ _
+-- The low-level May and Id frontends have no implicit Call. Their Core
+-- turns carry the same countdown as the View interpreter.
+namespace Core
 
-theorem forIn_id_turns {σ : Type u} (n : Nat) (s : σ) (f : Nat → σ → Id (ForInStep σ)) :
-    forIn (m := Id) [0:n] s f = loopId (fun r s => f (n - min r n) s) n s :=
-  range_loop_id_from 0 n f n 0 s (by omega) (by omega) _ _
+def rangeMay {σ : Type} (n : Nat) (init : σ) (step : Nat → σ → May (ForInStep σ)) : May σ :=
+  loopExc step n init
 
-/-- A descending or empty interval has zero turns. On every actual
-    turn the stop less the remaining count is the source index. -/
-theorem forIn_from {ε : Type} {σ : Type u} (a n : Nat) (s : σ) (f : Nat → σ → Except ε (ForInStep σ)) :
-    forIn (m := Except ε) [a:n] s f = loopExc (fun r s => f (n - min r (n - a)) s) (n - a) s :=
-  range_loop_from a n f (n-a) a s (by omega) (by omega) _ _
+def rangePure {σ : Type} (n : Nat) (init : σ) (step : Nat → σ → Id (ForInStep σ)) : Id σ :=
+  loopId step n init
 
-theorem forIn_id_from {σ : Type u} (a n : Nat) (s : σ) (f : Nat → σ → Id (ForInStep σ)) :
-    forIn (m := Id) [a:n] s f = loopId (fun r s => f (n - min r (n - a)) s) (n - a) s :=
-  range_loop_id_from a n f (n-a) a s (by omega) (by omega) _ _
+end Core
 
 def encStep {σ τ : Type} (enc : σ → τ) : ForInStep σ → Except (List Nat) (ForInStep τ)
   | .done s => .ok (.done (enc s))

@@ -1,7 +1,6 @@
 import Adder.Prelude
 open scoped Adder.Surface.Unchecked
 open Adder.Surface
-set_option adder.coreOnly true
 
 def sum [CallCtx] (xs : CallArray U256) : U256 :=
   xs.foldl 0 (· + ·)

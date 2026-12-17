@@ -1,5 +1,4 @@
 import Adder.Swar
-set_option adder.coreOnly true
 
 /- FIPS 204, Table 1 and Algorithms 26–29. Byte offsets refer to the
    payload after the prepared key contract's leading STOP byte. -/

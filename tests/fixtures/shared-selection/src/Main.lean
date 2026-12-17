@@ -4,9 +4,9 @@ open Adder.Surface
 open scoped Adder.Surface.WordOps
 
 @[abi "point(uint256,uint256)(uint256)"]
-def point (flags x : Nat) : Nat := Id.run do
+def point (flags x : Nat) : Nat := Id.run adder_do
   let mut a := Array.replicate 4 0
-  for i in [:32] do
+  for i in [0:32] do
     let c := (flags >>> i) &&& 1
     let d := (x >>> i) &&& 1
     let p := Adder.choose c x i

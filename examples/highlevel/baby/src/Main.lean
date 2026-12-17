@@ -1,6 +1,5 @@
 import Adder.Swar
 open Adder.Surface Adder.Swar
-set_option adder.coreOnly true
 
 -- Pack four lanes per word. Each turn updates one lane of the output.
 open Adder.Prelude in

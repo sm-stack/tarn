@@ -24,7 +24,7 @@ namespace Do
 
 /-- `verify(bytes32[] proof, bytes32 root, bytes32 leaf)`: 1 where hashing
     the leaf with each word of the proof in turn gives the root. -/
-def verify (cd : Call) (off root leaf : Nat) : May (List Nat) := do
+def verify (cd : Call) (off root leaf : Nat) : May (List Nat) := adder_do
   let start := wadd off 4
   let mut node := leaf
   let mut at_ := wadd start 32
@@ -38,7 +38,7 @@ plain_kernel verify
 /-- `verifyAt(bytes32[] proof, bytes32 root, bytes32 leaf, uint256 index)`:
     the path of the leaf at `index`. At each level the lowest bit of the
     index says which side the node is on. -/
-def verifyAt (cd : Call) (off root leaf index : Nat) : May (List Nat) := do
+def verifyAt (cd : Call) (off root leaf index : Nat) : May (List Nat) := adder_do
   let start := wadd off 4
   let mut node := leaf
   let mut index := index
@@ -59,7 +59,7 @@ plain_kernel verifyAt
 /-- `rounds(x, n)`: from `x` as a field element, `n` times: add the turn's
     constant and raise to the fifth power. It reverts with no data where
     `n` is more than the sixteen constants there are. -/
-def rounds (x n : Nat) : May (List Nat) := do
+def rounds (x n : Nat) : May (List Nat) := adder_do
   let start := felt x
   if n ≥ 17 then throw []
   let mut y := start

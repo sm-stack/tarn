@@ -15,7 +15,7 @@ run_cmd do
 
 error! Negative(int128 small, int256 large)
 
-@[external] def signedPair (x : I128) (y : I256) : May (I128 × I256) := do
+@[external] def signedPair (x : I128) (y : I256) : May (I128 × I256) := adder_do
   if y < 0 then throw (Negative x y)
   return (x / 2, y >>> 1)
 

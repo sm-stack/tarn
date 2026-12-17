@@ -28,7 +28,6 @@ fn literals(setup: &Value) -> String {
     let code = hex(string(&setup["contract"]["initcode"]));
     let mut lean = String::from(
         "import Params
-set_option adder.coreOnly true
 open Adder.Surface Adder.Surface.View
 open scoped Adder.Surface.WordOps
 namespace Airbender

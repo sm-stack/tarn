@@ -1,5 +1,4 @@
 import Constants
-set_option adder.coreOnly true
 open Adder.Core hiding call
 open Adder.Surface Adder.Surface.View Vk
 open scoped Adder.Surface.WordOps

@@ -1,7 +1,6 @@
 import Adder.Swar
 open Adder.Surface Adder.Surface.View Adder.Swar
 
-set_option adder.coreOnly true
 
 open Adder.Prelude in
 def compute : View (List Nat) := adder_do

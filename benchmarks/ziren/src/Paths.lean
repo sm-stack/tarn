@@ -1,5 +1,4 @@
 import Params
-set_option adder.coreOnly true
 open Adder.Surface Adder.Surface.View Ziren
 open scoped Adder.Surface.WordOps
 set_option maxRecDepth 32000
