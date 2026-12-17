@@ -9,13 +9,15 @@ open Lean Elab Term Meta Parser.Term
 private inductive Stmt where
   | bind (id : Ident) (ty : Option Term) (value : Term) (arrow mutable : Bool)
   | expect (id : Ident) (action alt : Term) (revert : Bool)
-  | unpack (ids : Array Ident) (value : Term) (arrow : Bool)
+  | unpack (pat : Term) (value : Term) (arrow : Bool)
   | abort (err : Term)
   | assign (id : Ident) (value : Term) (arrow : Bool)
   | store (id : Ident) (index value : Term)
   | guard (ok data : Term)
   | cond (p : Term) (yes no : List Stmt)
-  | loop (i : Ident) (count : Term) (body : List Stmt)
+  | tailCall (action : Term)
+  | uncheckedBlock (body : List Stmt)
+  | loop (i : Ident) (start count : Term) (body : List Stmt)
   | stop
   | result (value : Term)
   deriving Inhabited
@@ -63,7 +65,9 @@ private partial def parseBlock (env : Env) (block : DoSeq) (inside : Bool)
     let term := fun x => (⟨resolve env x⟩ : Term)
     let arrow := s.isOfKind ``doLetArrow || s.isOfKind ``doReassignArrow
     let decl := s.isOfKind ``doLet || s.isOfKind ``doLetArrow
-    if decl || s.isOfKind ``doReassign || arrow then
+    if s.isOfKind `Adder.Prelude.arrayWrite then
+      out := out.push (.store (← lookup env s[0]) (term s[3]) (term s[6]))
+    else if decl || s.isOfKind ``doReassign || arrow then
       let d := if decl then (if arrow then s[3] else s[3][0]) else s[0]
       let lhs := if d.isOfKind ``letPatDecl || arrow then d[0] else d[0][0]
       let rhs ← if arrow then arrowRhs d[3] else pure ⟨d[4]⟩
@@ -80,15 +84,20 @@ private partial def parseBlock (env : Env) (block : DoSeq) (inside : Bool)
         env := (x.getId,id,false) :: env
         if d[4][2].getNumArgs != 0 then
           out := out ++ (← parseBlock env ⟨d[4][2][0]⟩ inside tail).toArray
-      else if decl && lhs.isOfKind ``Lean.Parser.Term.tuple then
-        let `(($first, $others,*)) := (⟨lhs⟩ : Term) | throwErrorAt lhs "adder_do: expected tuple"
-        let mut ids := #[]
-        for x in #[first] ++ others.getElems do
-          unless x.raw.isIdent do throwErrorAt x "adder_do: expected tuple variable"
+      else if decl && !lhs.isIdent then
+        let pat : Term := ⟨lhs⟩
+        let args ← match pat with
+          | `(($first, $others,*)) => pure (#[first] ++ others.getElems)
+          | `(⟨$fields,*⟩) => pure fields.getElems
+          | _ => throwErrorAt lhs "adder_do: expected a tuple or constructor pattern"
+        let mut names := []
+        for x in args do
+          if x.raw.isOfKind ``hole then continue
+          unless x.raw.isIdent do throwErrorAt x "adder_do: expected a pattern variable"
           let id ← fresh ⟨x.raw⟩
-          ids := ids.push id
-          env := (x.raw.getId,id,false) :: env
-        out := out.push (.unpack ids v arrow)
+          names := (x.raw.getId,id,false) :: names
+        out := out.push (.unpack ⟨resolve names lhs⟩ v arrow)
+        env := names ++ env
       else if !decl && lhs[1].getAtomVal == "[" && lhs[0].isIdent then
         out := out.push (.store (← lookup env lhs[0]) (term lhs[2]) v)
       else
@@ -104,18 +113,22 @@ private partial def parseBlock (env : Env) (block : DoSeq) (inside : Bool)
     else if s.isOfKind ``doFor then
       let f := s[1][0]
       let r := f[3]
-      unless s[1].getNumArgs == 1 && f[0].getNumArgs == 0 && r[1].isNatLit? == some 0 &&
+      unless s[1].getNumArgs == 1 && f[0].getNumArgs == 0 &&
           r[2].getAtomVal == ":" && r.getNumArgs == 5 && (f[1].isIdent || f[1].isOfKind ``hole) &&
           s[2].getNumArgs == 0 && s[3].getNumArgs == 0 do
-        throwErrorAt s "adder_do: expected for i in [0:n] do"
+        throwErrorAt s "adder_do: expected for i in [start:n] do"
       let i ← fresh (if f[1].isIdent then ⟨f[1]⟩ else mkIdent `_i)
       let localEnv := if f[1].isIdent then (f[1].getId,i,false) :: env else env
-      out := out.push (.loop i (term r[3]) (← parseBlock localEnv ⟨s[5]⟩ true))
+      out := out.push (.loop i (term r[1]) (term r[3]) (← parseBlock localEnv ⟨s[5]⟩ true))
     else if s.isOfKind ``doIf && s[1].isOfKind ``doIfProp && s[1][0].getNumArgs == 0 &&
         s[4].getNumArgs == 0 then
       let yes ← parseBlock env ⟨s[3]⟩ inside last
       let no ← if s[5].getNumArgs == 0 then pure [] else parseBlock env ⟨s[5][1]⟩ inside last
       out := out.push (.cond (term s[1][1]) yes no)
+    else if s.isOfKind ``doExpr && s[0][0].getAtomVal == "unchecked" then
+      out := out.push (.uncheckedBlock (← parseBlock env ⟨s[0][2]⟩ inside last))
+    else if last && !inside && s.isOfKind ``doExpr then
+      out := out.push (.tailCall (term s[0]))
     else if s.isOfKind ``doBreak then
       unless inside do throwErrorAt s "adder_do: break outside a loop"
       out := out.push .stop
@@ -136,13 +149,14 @@ private partial def parseBlock (env : Env) (block : DoSeq) (inside : Bool)
 private partial def assignedVars (xs : List Stmt) : List Ident :=
   xs.foldr (fun s acc => match s with
     | .assign x .. | .store x .. => x :: acc
-    | .loop _ _ body => assignedVars body ++ acc
+    | .loop _ _ _ body | .uncheckedBlock body => assignedVars body ++ acc
     | .cond _ a b => assignedVars a ++ assignedVars b ++ acc
     | _ => acc) []
 
 private partial def breaks (xs : List Stmt) : Bool :=
   xs.any fun s => match s with
     | .stop => true
+    | .uncheckedBlock body => breaks body
     | .cond _ a b => breaks a || breaks b
     | _ => false
 
@@ -169,12 +183,23 @@ initialize pureHelpers : TagAttribute ←
 -- itself be a closed arithmetic tree. In particular a tag does not admit
 -- an unbounded recursion or a call to an arbitrary reduction procedure.
 private def primitive (n : Name) : Bool :=
-  [``Bytes8.counter, ``keyNibble, ``pathBits, ``lane16, ``Adder.wmulmod, ``Adder.waddmod, ``Adder.wclz, ``Adder.wnot, ``stringPayload,
-   ``Adder.wordBytes, ``Adder.sarW, ``Adder.sdivW, ``Option.some, ``Option.none, ``panicPayload, ``Adder.wadd, ``Adder.wsub, ``Adder.wmul, ``Adder.wdiv, ``Adder.wmod, ``Adder.wexp,
-   ``Adder.wand, ``Adder.wor, ``Adder.wxor, ``Adder.wshl, ``Adder.wshr, ``Adder.weq, ``Adder.wlt,
-   ``Adder.wiszero, ``Adder.choose, ``Checked.Operand.pack, ``Checked.Operand.val,
-   ``Word256.val, ``IntN.val, ``IntN.ofWord, ``U256.max, ``Bool.true, ``Bool.false, ``Bool.not,
-   ``Prod, ``Nat.add, ``Nat.mul, ``Nat.sub, ``Nat.div, ``Nat.mod, ``Nat, ``Bool, ``OfNat.ofNat,
+  [``Adder.Prelude.Lane.u64, ``Adder.Prelude.Lane.count, ``Adder.Prelude.Lane.shift,
+   ``Adder.Prelude.PackedSlice.get, ``Adder.Prelude.Fp.madd, `Adder.Swar.BabyBear,
+   ``Adder.Domain.digest, ``Adder.Bytes32, ``Adder.hashTwo, ``ChainCtx, ``CallCtx,
+   `Adder.Swar.Falcon, `Adder.Swar.addMod4, `Adder.Swar.mulScalarMod4, `Adder.Swar.addMod8,
+   `Adder.Swar.mulScalarMod8, `Adder.Swar.mulF16Bitslice, ``_root_.ite, ``Array.size, ``Call.word,
+   ``Bytes18.padded, ``high18, ``high4, ``digest, ``Adder.Prelude.argWord, ``Adder.Word256.read,
+   ``Adder.currentCall, ``Bytes8.counter, ``keyNibble, ``pathBits, ``lane16, ``Adder.wmulmod,
+   ``Adder.waddmod, ``Adder.wclz, ``Adder.wnot, ``stringPayload, ``Adder.wordBytes, ``Adder.sltW,
+   ``Adder.sarW, ``Adder.sdivW, ``Option.some, ``Option.none, ``panicPayload, ``Adder.wadd,
+   ``Adder.wsub, ``Adder.wmul, ``Adder.wdiv, ``Adder.wmod, ``Adder.wexp, ``Adder.wand, ``Adder.wor,
+   ``Adder.wxor, ``Adder.wshl, ``Adder.wshr, ``Adder.weq, ``Adder.wlt, ``Adder.wiszero, ``Adder.choose,
+   ``Checked.Operand.pack, ``Checked.Operand.val, ``Word256.val, ``IntN.val, ``IntN.ofWord, ``U256.max,
+   ``Bool.true, ``Bool.false, ``Bool.not, ``decide, ``LE.le, ``LT.lt, ``BEq.beq, ``bne, ``Bool.toNat,
+   ``HShiftLeft.hShiftLeft, ``HShiftRight.hShiftRight, ``HAnd.hAnd, ``HOr.hOr, ``HXor.hXor,
+   `Adder.Swar.MLDSA, `Adder.Swar.join4, `Adder.Swar.inRange16, `Adder.Swar.xorLanes4,
+   `Adder.Surface.ByteSwap.reverse256, ``Prod, ``Nat.add, ``Nat.mul, ``Nat.sub, ``Nat.div, ``Nat.mod,
+   ``Nat, ``Bool, ``OfNat.ofNat,
    ``HAdd.hAdd, ``HMul.hMul, ``HSub.hSub, ``HDiv.hDiv, ``HMod.hMod].contains n
 
 def checkHelper (env : Environment) (n : Name) : Nat → MetaM Unit
@@ -189,7 +214,7 @@ def checkHelper (env : Environment) (n : Name) : Nat → MetaM Unit
     let some (.defnInfo d) := env.find? n | throwError "adder_do: expected a definition"
     for c in d.value.getUsedConstants do
       if let some i := env.getModuleIdxFor? c then
-        if env.header.moduleNames[i.toNat]!.getRoot == `Init && (← isInstance c) then continue
+        if [`Init, `Adder.Surface.Types].any (·.isPrefixOf env.header.moduleNames[i.toNat]!) && (← isInstance c) then continue
       checkHelper env c fuel
 
 -- Check before reducing a user's definition. A frame application can
@@ -208,7 +233,11 @@ private def operand (t : Term) (borrow : Bool) (expected : Option Expr := none) 
     let mut result := e
     if let some n := e.consumeMData.getAppFn.constName? then
       checkHelper env n 12
-      if pureHelpers.hasTag env n then
+      -- Keep record projections shared. The reader unfolds checked record helpers
+      -- on demand, avoiding repeated reduction of every field in a nested record.
+      let recordType := fun (t : Expr) => t.getAppFn.constName?.any (isStructure env)
+      if pureHelpers.hasTag env n && !recordType type &&
+          !(← e.getAppArgs.anyM fun a => do return recordType (← inferType a)) then
         let fuel ← IO.mkRef 256
         result ← Meta.transform e (pre := fun x => do
           let some c := x.getAppFn.constName? | return .continue
@@ -221,6 +250,10 @@ private def operand (t : Term) (borrow : Bool) (expected : Option Expr := none) 
     Lean.Core.checkMaxHeartbeats "adder_do"
     return result
 
+elab "adder_proof% " t:term:arg : term <= ty => do
+  unless ← isProp ty do throwError "adder_do: expected a proposition"
+  elabTermEnsuringType t ty
+
 elab "adder_scalar% " t:term:arg : term => operand t false
 elab "adder_operand% " t:term:arg : term <= ty => operand t true ty
 
@@ -230,7 +263,10 @@ private inductive PureExpr where
   | atom (x : Term)
   | tuple (items : Array PureExpr) (ctor : Bool)
   | proj (op : Syntax) (x : PureExpr)
-  | list (items : Array PureExpr)
+  | collection (items : Array PureExpr) (array : Bool)
+  | proof (t : Term)
+  | lambda (ids : Array Ident) (body : PureExpr)
+  | words (x : Term)
   | app (fn : Ident) (args : Array PureExpr)
   | neg (x : PureExpr)
   | binary (op : Syntax) (left right : PureExpr)
@@ -241,17 +277,9 @@ private inductive PureExpr where
   | choice (p yes no : PureExpr)
   deriving Inhabited
 
-private partial def expression (x : Term) : TermElabM PureExpr := withRef x do
+private def applicationExpr (expression : Term → TermElabM PureExpr) (x : Term) :
+    TermElabM PureExpr := do
   let s := x.raw
-  if s.isIdent || s.isNatLit?.isSome || s.isStrLit?.isSome then return .atom x
-  if s.isOfKind ``proj then return .proj s (← expression ⟨s[0]⟩)
-  if let `(($a, $bs,*)) := x then return .tuple (← (#[a] ++ bs.getElems).mapM expression) false
-  if let `(⟨$args,*⟩) := x then return .tuple (← args.getElems.mapM expression) true
-  if let `(.$_id:ident) := x then return .atom x
-  if s[2].getAtomVal == "[" && s[6].getAtomVal == "!" && s[0].isIdent then
-    return .index ⟨s[0]⟩ (← expression ⟨s[3]⟩)
-  if let `(()) := x then return .atom x
-  if let `([$items,*]) := x then return .list (← items.getElems.mapM expression)
   if s[0].getAtomVal == "unchecked" then
     let #[one] := getDoElems ⟨s[2]⟩ | throwError "adder_do: expected unchecked do return expression"
     unless one.raw.isOfKind ``doReturn do throwError "adder_do: expected unchecked do return expression"
@@ -261,6 +289,8 @@ private partial def expression (x : Term) : TermElabM PureExpr := withRef x do
   if s.isOfKind ``nestedAction then return .action (← expression (← arrowRhs s[1]))
   if s.isOfKind ``app && s[0].isIdent then
     return .app ⟨s[0]⟩ (← s[1].getArgs.mapM fun a => expression ⟨a⟩)
+  if s.isOfKind `Adder.Prelude.arrayRead && s[0].isIdent then
+    return .index ⟨s[0]⟩ (← expression ⟨s[3]⟩)
   if s.getNumArgs == 4 && s[1].getAtomVal == "[" then
     unless s[0].isIdent do throwErrorAt s[0] "adder_do: index a named array"
     return .index ⟨s[0]⟩ (← expression ⟨s[2]⟩)
@@ -273,6 +303,24 @@ private partial def expression (x : Term) : TermElabM PureExpr := withRef x do
     return .binary s (← expression ⟨s[0]⟩) (← expression ⟨s[2]⟩)
   throwError "adder_do: unsupported expression '{x}'"
 
+private partial def expression (x : Term) : TermElabM PureExpr := withRef x do
+  let s := x.raw
+  if s.isIdent || s.isNatLit?.isSome || s.isStrLit?.isSome then return .atom x
+  if s.isOfKind ``proj then return .proj s (← expression ⟨s[0]⟩)
+  if let `(($a, $bs,*)) := x then return .tuple (← (#[a] ++ bs.getElems).mapM expression) false
+  if let `(⟨$args,*⟩) := x then return .tuple (← args.getElems.mapM expression) true
+  if let `(.$_id:ident) := x then return .atom x
+  if s[2].getAtomVal == "[" && s[6].getAtomVal == "!" && s[0].isIdent then
+    return .index ⟨s[0]⟩ (← expression ⟨s[3]⟩)
+  if let `(()) := x then return .atom x
+  if let `(fun $ids:ident* => $body) := x then return .lambda ids (← expression body)
+  if s[0].getAtomVal == "returnWords!" && s[1].isNatLit?.isSome && s[2].isIdent then
+    return .words x
+  if s.isOfKind ``byTactic then return .proof x
+  if let `([$items,*]) := x then return .collection (← items.getElems.mapM expression) false
+  if let `(#[$items,*]) := x then return .collection (← items.getElems.mapM expression) true
+  applicationExpr expression x
+
 private abbrev Lifts := Array (Ident × Term)
 
 private def chain (xs : Lifts) (k : Term) : TermElabM Term :=
@@ -284,10 +332,12 @@ private def lifted (xs : Lifts) (x : Term) : TermElabM (Lifts × Term) := do
 
 -- Each subtree returns its own ordered bindings. A lazy operand's
 -- bindings are consumed inside its branch, never by its parent.
-private partial def emit (e : PureExpr) (checked : Bool) (action := false) : TermElabM (Lifts × Term) := do
+private partial def emitExpr (safe : Bool) (e : PureExpr) (checked : Bool)
+    (action := false) (result := false) (scratch := false) : TermElabM (Lifts × Term) := do
+  let emit := fun x c => emitExpr safe x c false false
   match e with
   | .wrap x =>
-    let (xs,v) ← emit x false
+    let (xs,v) ← emitExpr false x false false result scratch
     return (xs, ← `((open scoped Adder.Surface.Unchecked in $v)))
   | .atom x =>
     if action || !x.raw.isIdent then return (#[], x)
@@ -299,9 +349,10 @@ private partial def emit (e : PureExpr) (checked : Bool) (action := false) : Ter
                 info.value.appArg!.nat? == some 0 &&
                 (info.value.getArg! 1).isConstOf (n.getPrefix ++ `size) then
               return ← lifted #[] (← `(Adder.Core.arrNew $(mkIdent (n.getPrefix ++ `size)) (0 : Nat)))
+    if result then return (#[], ← `(adder_operand% $x))
     return (#[], ← `(adder_scalar% $x))
   | .typed x ty =>
-    let (xs, a) ← emit x checked
+    let (xs, a) ← emitExpr safe x checked action result scratch
     return (xs, ← `(($a : $ty)))
   | .proj op x =>
     let (xs,v) ← emit x checked
@@ -310,18 +361,40 @@ private partial def emit (e : PureExpr) (checked : Bool) (action := false) : Ter
     let mut xs := #[]
     let mut vs := #[]
     for item in items do
-      let (ys,v) ← emit item checked
+      let (ys,v) ← emitExpr safe item checked false result
       xs := xs ++ ys
       vs := vs.push v
     let rest := vs.extract 1 vs.size
     return (xs, ← if ctor then `(⟨$vs,*⟩) else `(($(vs[0]!), $rest,*)))
-  | .list items =>
+  | .lambda ids body =>
+    let (xs,v) ← emit body false
+    unless xs.isEmpty do throwError "adder_do: a pure callback cannot contain actions"
+    return (#[], ← `(fun $ids:ident* => $v))
+  | .words t =>
+    unless result do throwErrorAt t "adder_do: expected returnWords! in a return value"
+    return (#[], t)
+  | .proof t =>
+    unless result do throwErrorAt t "adder_do: expected a proof in a return value"
+    return (#[], ← `(adder_proof% ($t)))
+  | .collection items array =>
     let mut xs := #[]
     let mut vs := #[]
     for item in items do
       let (ys, v) ← emit item checked
       xs := xs ++ ys
       vs := vs.push v
+    -- Closed literals normally become shared, read-only tables. A mutable
+    -- binding needs fresh storage even when all elements are constants.
+    if array && scratch then
+      let size := quote vs.size
+      let init ← if vs.isEmpty then `((0 : Nat)) else pure vs[0]!
+      let (pre, buf) ← lifted xs (← `(Adder.Core.arrNew $size $init))
+      let mut a := buf
+      for i in [1:vs.size] do
+        a ← `(Array.set! $a $(quote i) $(vs[i]!))
+      return (pre, a)
+    -- Bind the literal once before inlining a callee that reads it multiple times.
+    if array then return ← lifted xs (← `(Adder.Core.ret #[$vs,*]))
     return (xs, ← `([$vs,*]))
   | .app f args =>
     let mut xs := #[]
@@ -347,13 +420,14 @@ private partial def emit (e : PureExpr) (checked : Bool) (action := false) : Ter
     return (xs, ← `(adder_scalar% ($app)))
   | .index a i =>
     let (xs, j) ← emit i checked
+    if !safe then return (xs, ← `($a[$j]!))
     if let some f ← resolveId? a then
       if let some n := f.constName? then
         if (← getEnv).contains (n.appendAfter "_lt") then
           return ← lifted xs (← `(Adder.Core.tableGet $a $j))
     lifted xs (← `(Adder.Core.arrGet $a $j))
   | .action x =>
-    let (xs, v) ← emit x true true
+    let (xs, v) ← emitExpr safe x true true
     match x with
     | .app f _ => if f.getId == `Array.replicate then return (xs,v) else lifted xs v
     | .atom .. => lifted xs v
@@ -374,6 +448,8 @@ private partial def emit (e : PureExpr) (checked : Bool) (action := false) : Ter
     else return (xs, ← `(- $v))
   | .binary op a b =>
     let sym := op[1].getAtomVal
+    -- Explicit word notation already selects wrapping arithmetic, even under ←.
+    let checked := checked && ![`Adder.Surface.WordOps, `Adder.Prelude].contains op.getKind.getPrefix
     let (xs,v) ← emit a checked
     let (ys,w) ← emit b checked
     if !ys.isEmpty && (sym == "&&" || sym == "||") then
@@ -407,9 +483,39 @@ private partial def emit (e : PureExpr) (checked : Bool) (action := false) : Ter
       | _ => pure (⟨(op.setArg 0 v).setArg 2 w⟩ : Term)
     return (xs ++ ys, term)
 
-private def valueOf (t : Term) (arrow := false) : TermElabM (Lifts × Term) := withRef t do
+-- Nat.beq recurses on its arguments. Keep that test in a branch so the
+-- reader sees the equality before the ABI encoder reduces Bool.toNat.
+-- Nominal words already have a directly readable equality operation.
+elab "adder_compare% " t:term:arg : term <= ty => do
+  let e ← elabTermEnsuringType t (mkConst ``Bool)
+  let cmp := (← instantiateMVars e).consumeMData
+  if cmp.isAppOfArity ``Nat.beq 2 ||
+      ((cmp.isAppOfArity ``BEq.beq 4 || cmp.isAppOfArity ``bne 4) &&
+        (cmp.getArg! 0).isConstOf ``Nat) then
+    elabTermEnsuringType (← `(Adder.Core.branch (m := View) $(← exprToSyntax e)
+      (Adder.Core.ret true) (Adder.Core.ret false))) ty
+  else
+    elabTermEnsuringType (← `(Adder.Core.ret (m := View) $(← exprToSyntax e))) ty
+
+-- Keep the common zero test as one operation. Only use the word
+-- primitive when Lean confirms it computes the exact conditional.
+elab "adder_turns% " t:term:arg : term => do
+  let e ← elabTermEnsuringType t (mkConst ``Nat)
+  synthesizeSyntheticMVarsNoPostponing
+  let v := (← instantiateMVars e).consumeMData
+  if v.isAppOfArity ``_root_.ite 5 then
+    let p := (v.getArg! 1).consumeMData
+    if p.isAppOfArity ``Eq 3 && (p.getArg! 0).isConstOf ``Nat then
+      let x := p.getArg! 1
+      if ← isDefEq p.appArg! (mkRawNatLit 0) then
+        let flag := mkApp (mkConst ``Adder.wiszero) x
+        if ← isDefEq flag e then return flag
+  return e
+
+private def lowerValue (safe : Bool) (t : Term) (arrow := false) (result := false)
+    (scratch := false) : TermElabM (Lifts × Term) := withRef t do
   let e ← expression t
-  emit (if arrow then .action e else e) false
+  emitExpr safe (if arrow then .action e else e) false false result scratch
 
 private def tuple (ids : Array Ident) : TermElabM Term := do
   if ids.size == 1 then return ids[0]!
@@ -442,23 +548,56 @@ private def fieldsOf (env : Array Ident) (xs : List Stmt) : Array Ident :=
   let assigned := assignedVars xs
   env.filter fun x => assigned.any (·.getId == x.getId)
 
-private partial def blockTerm (env : Array Ident) (stmts : List Stmt) (exit : Exit) : TermElabM Term := do
+private partial def lowerBlock (safe : Bool) (env : Array Ident) (stmts : List Stmt) (exit : Exit) : TermElabM Term := do
   let s :: rest := stmts | return ← leave exit
+  let blockTerm := fun vars body out => lowerBlock safe vars body out
+  let valueOf := fun t => lowerValue safe t false false
   let next := blockTerm env rest exit
+  -- Both branches and scoped blocks can update outer locals or break
+  -- out of the surrounding turn. Resume only on a continuing path.
+  let joinBlock := fun (body : List Stmt) (build : Exit → TermElabM Term) => do
+    let assigned := fieldsOf env body
+    if !breaks body then
+      let code ← build (.join assigned)
+      return ← `(Adder.Core.seq (m := View) $code $(← resume assigned (← next)))
+    let .turn outer := exit | throwError "adder_do: break outside a loop"
+    -- A mutable local declared inside this turn can be changed on the
+    -- continuing path. Keep it across seqStep, then drop it at the loop edge.
+    let ids := outer ++ assigned.filter fun x => !outer.any (·.getId == x.getId)
+    let out := Exit.turn ids
+    let code ← build out
+    let k ← resume ids (← blockTerm env rest out)
+    let step ← `(Adder.Core.seqStep $code $k)
+    if ids.size == outer.size then return step
+    let pat ← tuple ids
+    `(Adder.Core.seq (m := View) $step fun
+      | .cont $pat => $(← leave exit)
+      | .brk $pat => $(← leave exit true))
   match s with
   | .stop => leave exit true
   | .abort err => `(Adder.Core.fail $err)
   | .expect id action err revert =>
-    let (xs,v) ← valueOf action true
+    let (xs,v) ← lowerValue safe action true
     if !revert then
       let no ← blockTerm env [.result err] exit
       return ← chain xs (← `(Adder.Core.caseOption (m := View) $v $no fun $id => $(← next)))
     chain xs (← `(Adder.Core.seq (m := View) (Adder.Core.expect $v $err) fun $id => $(← next)))
-  | .unpack ids value arrow =>
-    let (xs,v) ← valueOf value arrow
-    chain xs (← `(Adder.Core.seq (m := View) (Adder.Core.ret $v) $(← resume ids (← next))))
+  | .tailCall action =>
+    let (xs,v) ← emitExpr safe (← expression action) false true
+    chain xs v
+  | .uncheckedBlock body =>
+    let wrap := fun (v : Term) => `((open scoped Adder.Surface.Unchecked in $v))
+    if rest.isEmpty then return ← wrap (← lowerBlock false env body exit)
+    joinBlock body fun out => do wrap (← lowerBlock false env body out)
+  | .unpack pat value arrow =>
+    let (xs,v) ← lowerValue safe value arrow
+    chain xs (← `(Adder.Core.seq (m := View) (Adder.Core.ret $v) fun | $pat => $(← next)))
   | .result t =>
-    let (xs, v) ← if t.raw.isIdent then pure (#[], ← `(adder_operand% $t)) else valueOf t
+    let e ← expression t
+    let (xs, v) ← emitExpr safe e false (result := true)
+    if let .binary op .. := e then
+      if ["==", "!="].contains op[1].getAtomVal then
+        return ← chain xs (← `(adder_compare% ($v)))
     chain xs (← `(Adder.Core.ret (m := View) $v))
   | .guard ok data =>
     let (xs,c) ← valueOf ok
@@ -472,49 +611,66 @@ private partial def blockTerm (env : Array Ident) (stmts : List Stmt) (exit : Ex
   | .store id i v =>
     let (xs,j) ← valueOf i
     let (ys,x) ← valueOf v
+    if !safe then return ← chain (xs ++ ys) (← `(let $id := Array.set! $id $j $x; $(← next)))
     chain (xs ++ ys) (← `(Adder.Core.seq (m := View) (Adder.Core.arrSet $id $j $x) fun $id => $(← next)))
   | .assign id t arrow =>
-    let (xs,v) ← valueOf t arrow
+    let (xs,v) ← lowerValue safe t arrow (scratch := !arrow)
     chain xs (← `(let $id := ensure_type_of% $id "invalid reassignment" $v; $(← next)))
   | .bind id ty t arrow mutable =>
-    let (xs,v) ← valueOf t arrow
+    let (xs,v) ← lowerValue safe t arrow (scratch := mutable && !arrow)
+      (result := mutable && t.raw.isIdent && !env.any (·.getId == t.raw.getId))
     let body ← blockTerm (if mutable then env.push id else env) rest exit
     chain xs (← `(let $id $[: $ty]? := $v; $body))
-  | .loop i count body =>
+  | .loop i start count body =>
+    let (pre,lo) ← valueOf start
     let (xs,n) ← valueOf count
     let ids := fieldsOf env body
     let step ← resume ids (← blockTerm env body (.turn ids))
     let k ← resume ids (← next)
-    chain xs (← `(Adder.Core.seq (m := View)
+    let (n,step) ← if start.raw.isNatLit? == some 0 then pure (n,step) else do
+      pure (← `($n - $lo), ← `(let $i := Adder.wadd $lo $i; $step))
+    chain (pre ++ xs) (← `(Adder.Core.seq (m := View)
       (Adder.Core.forLoop $n $(← tuple ids) (fun $i => $step)) $k))
   | .cond p yes no =>
     let (xs,c) ← valueOf p
+    -- A fallible call cannot be executed speculatively. When the other
+    -- arm is a pure value, use it as the initial state of a guarded turn.
+    -- This also preserves the bounds of all returned slots at the join.
+    if rest.isEmpty && safe then
+      if let .final := exit then
+        let (run, skip, flip) := match yes with
+          | [.tailCall _] => (yes,no,false)
+          | _ => (no,yes,true)
+        if let [.tailCall action] := run then
+          if let [.result value] := skip then
+            let (lifts, init) ← lowerValue safe value false true
+            if lifts.isEmpty then
+              let n ← if flip then `(if $c then 0 else 1) else `(if $c then 1 else 0)
+              let call ← blockTerm env [.tailCall action] .final
+              return ← chain xs (← `(Adder.Core.forLoop (m := View) (adder_turns% ($n)) $init fun _ _ =>
+                Adder.Core.seq $call fun v => Adder.Core.ret (.cont v)))
     if rest.isEmpty then
       return ← chain xs (← `(Adder.Core.branch (m := View) $c
         $(← blockTerm env yes exit) $(← blockTerm env no exit)))
-    let assigned := fieldsOf env (yes ++ no)
-    if breaks yes || breaks no then
-      let .turn outer := exit | throwErrorAt p "adder_do: break outside a loop"
-      -- A mutable local declared inside this turn can be changed on the
-      -- continuing path. Keep it across seqStep, then drop it at the loop edge.
-      let ids := outer ++ assigned.filter fun x => !outer.any (·.getId == x.getId)
-      let out := Exit.turn ids
-      let choice ← `(Adder.Core.branch (m := View) $c $(← blockTerm env yes out) $(← blockTerm env no out))
-      let k ← resume ids (← blockTerm env rest out)
-      let step ← `(Adder.Core.seqStep $choice $k)
-      if ids.size == outer.size then return ← chain xs step
-      let pat ← tuple ids
-      chain xs (← `(Adder.Core.seq (m := View) $step fun
-        | .cont $pat => $(← leave exit)
-        | .brk $pat => $(← leave exit true)))
-    else
-      let out := Exit.join assigned
-      let choice ← `(Adder.Core.branch (m := View) $c $(← blockTerm env yes out) $(← blockTerm env no out))
-      chain xs (← `(Adder.Core.seq $choice $(← resume assigned (← next))))
+    chain xs (← joinBlock (yes ++ no) fun out => do
+      `(Adder.Core.branch (m := View) $c $(← blockTerm env yes out) $(← blockTerm env no out)))
+
+-- A leading mutable initializer used only as loop state can go directly
+-- into the loop. This keeps the first Core action visible to ABI lowering
+-- without duplicating the initializer in the count, step or continuation.
+private def initialState (e : Expr) : Expr := Id.run do
+  let .letE _ _ init body _ := e.consumeMData | return e
+  let seq := body.consumeMData
+  unless seq.isAppOf ``Adder.Core.seq do return e
+  let loop := seq.appFn!.appArg!.consumeMData
+  unless loop.isAppOf ``Adder.Core.forLoop && loop.appFn!.appArg!.consumeMData == mkBVar 0 do return e
+  if seq.appArg!.hasLooseBVar 0 || loop.appArg!.hasLooseBVar 0 || loop.appFn!.appFn!.hasLooseBVar 0 then
+    return e
+  return body.instantiate1 init
 
 elab "adder_do " block:doSeq : term <= expected => do
   let tree ← parseBlock [] block false
-  let code ← blockTerm #[] tree .final
+  let code ← lowerBlock true #[] tree .final
   let saved := instanceExtension.getState (← getEnv)
   let math := saved.instanceNames.foldl (fun acc n _ =>
     if n.getPrefix == `Adder.Surface.View && n.toString.endsWith "Nat" then acc.eraseCore n else acc) saved
@@ -522,7 +678,7 @@ elab "adder_do " block:doSeq : term <= expected => do
   try
     let e ← elabTermEnsuringType code expected
     synthesizeSyntheticMVarsNoPostponing
-    instantiateMVars e
+    return initialState (← instantiateMVars e)
   finally
     modifyEnv fun e => instanceExtension.modifyState e (fun _ => saved)
 

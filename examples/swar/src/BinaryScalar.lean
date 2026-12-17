@@ -1,11 +1,15 @@
 import Adder.Swar
 open Adder.Surface Adder.Surface.View
 
-def bitAt (x i : Nat) := (x >>> i) &&& 1
+open scoped Adder.Surface.WordOps
 
-def xtime (x : Nat) := ((x <<< 1) &&& 15) ^^^ ((x >>> 3) * 3)
+@[adder_pure] def bitAt (x i : Nat) := (x >>> i) &&& 1
 
-def compute : View (List Nat) := do
+@[adder_pure] def xtime (x : Nat) := ((x <<< 1) &&& 15) ^^^ ((x >>> 3) * 3)
+
+set_option adder.coreOnly true
+
+def compute : View (List Nat) := adder_do
   let cd ← View.context
   let n := cd 256
   require! n == 256

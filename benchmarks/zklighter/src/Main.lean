@@ -15,18 +15,18 @@ structure Packed where
   b : Nat
   c : Nat
 
-def Point.pack (p : Point) : Packed :=
+@[adder_pure] def Point.pack (p : Point) : Packed :=
   ⟨(p.xh <<< limbBits) ||| (p.xl >>> limbBits), (p.xl <<< limbBits) ||| p.yh, p.yl⟩
 
-def packedAt (pos : Nat) : View Packed :=
-  seq (View.loadWord pos) fun a =>
-  seq (View.loadWord (pos + wordSize)) fun b =>
-  seq (View.loadWord (pos + 2*wordSize)) fun c =>
-  ret ⟨a,b,c⟩
+def packedAt (pos : Nat) : View Packed := adder_do
+  let a ← View.loadWord pos
+  let b ← View.loadWord (pos + wordSize)
+  let c ← View.loadWord (pos + 2*wordSize)
+  return ⟨a,b,c⟩
 
-def pointAt (pos : Nat) : View Point :=
-  seq (packedAt pos) fun t =>
-  ret ⟨t.a >>> limbBits, (t.a <<< limbBits) ||| (t.b >>> limbBits),
+def pointAt (pos : Nat) : View Point := adder_do
+  let t ← packedAt pos
+  return ⟨t.a >>> limbBits, (t.a <<< limbBits) ||| (t.b >>> limbBits),
     (t.b <<< limbBits) >>> limbBits, t.c⟩
 
 -- Carry the last four or five bytes across each word boundary. The
@@ -34,17 +34,18 @@ def pointAt (pos : Nat) : View Point :=
 @[adder_pure] def join5 (x y : Nat) := (x <<< (wordBits - longTagBits)) ||| (y >>> longTagBits)
 @[adder_pure] def join4 (x y : Nat) := (x <<< (wordBits - shortTagBits)) ||| (y >>> shortTagBits)
 
-def hashTranscript (xs : Array Nat) (n : Nat) : View Nat :=
-  seq (m := View) (prePrefix .sha256 xs n 1) fun result =>
-    expect result (stringPayload "error verify")
+def hashTranscript (xs : Array Nat) (n : Nat) : View Nat := adder_do
+  let some value ← prePrefix .sha256 xs n 1 | revert! stringPayload "error verify"
+  return value
 
-def powerFr (x e : Nat) : View Nat := powerMod x e modulus
+def powerFr (x e : Nat) : View Nat := adder_do
+  powerMod x e modulus
 
 -- Fiat-Shamir chains the unreduced digest, even when it exceeds r.
-def deriveGamma (proof input : Nat) : View Nat :=
-  seq (packedAt proof) fun l =>
-  seq (packedAt (proof + right)) fun r =>
-  seq (packedAt (proof + output)) fun o =>
+def deriveGamma (proof input : Nat) : View Nat := adder_do
+  let l ← packedAt proof
+  let r ← packedAt (proof + right)
+  let o ← packedAt (proof + output)
   hashTranscript #[
     join5 gammaTag s1.pack.a, join5 s1.pack.a s1.pack.b, join5 s1.pack.b s1.pack.c,
     join5 s1.pack.c s2.pack.a, join5 s2.pack.a s2.pack.b, join5 s2.pack.b s2.pack.c,
@@ -59,27 +60,27 @@ def deriveGamma (proof input : Nat) : View Nat :=
     join5 l.c r.a, join5 r.a r.b, join5 r.b r.c,
     join5 r.c o.a, join5 o.a o.b, join5 o.b o.c, join5 o.c 0] gammaSize
 
-def deriveAlpha (proof beta : Nat) : View Nat :=
-  seq (packedAt (proof + bsb)) fun c =>
-  seq (packedAt (proof + grand)) fun z =>
+def deriveAlpha (proof beta : Nat) : View Nat := adder_do
+  let c ← packedAt (proof + bsb)
+  let z ← packedAt (proof + grand)
   hashTranscript #[join5 alphaTag beta, join5 beta c.a, join5 c.a c.b, join5 c.b c.c,
     join5 c.c z.a, join5 z.a z.b, join5 z.b z.c, join5 z.c 0] alphaSize
 
-def deriveZeta (proof alpha : Nat) : View Nat :=
-  seq (packedAt (proof + h0)) fun a =>
-  seq (packedAt (proof + h1)) fun b =>
-  seq (packedAt (proof + h2)) fun c =>
+def deriveZeta (proof alpha : Nat) : View Nat := adder_do
+  let a ← packedAt (proof + h0)
+  let b ← packedAt (proof + h1)
+  let c ← packedAt (proof + h2)
   hashTranscript #[join4 zetaTag alpha, join4 alpha a.a, join4 a.a a.b, join4 a.b a.c,
     join4 a.c b.a, join4 b.a b.b, join4 b.b b.c,
     join4 b.c c.a, join4 c.a c.b, join4 c.b c.c, join4 c.c 0] zetaSize
 
 -- BSB22-Plonk expand_message_xmd. Reduce the first 48 output bytes.
-def hashFr (proof : Nat) : View Nat :=
-  seq (packedAt (proof + bsb)) fun p =>
-  seq (hashTranscript #[0,0,p.a,p.b,p.c,hashFrInit] xmdInitSize) fun b0 =>
-  seq (hashTranscript #[b0,hashFrFirst] xmdStepSize) fun b1 =>
-  seq (hashTranscript #[b0 ^^^ b1,hashFrSecond] xmdStepSize) fun b2 =>
-  ret (add (mul b1 (1 <<< limbBits)) (b2 >>> limbBits))
+def hashFr (proof : Nat) : View Nat := adder_do
+  let p ← packedAt (proof + bsb)
+  let b0 ← hashTranscript #[0,0,p.a,p.b,p.c,hashFrInit] xmdInitSize
+  let b1 ← hashTranscript #[b0,hashFrFirst] xmdStepSize
+  let b2 ← hashTranscript #[b0 ^^^ b1,hashFrSecond] xmdStepSize
+  return (add (mul b1 (1 <<< limbBits)) (b2 >>> limbBits))
 
 structure Challenges where
   gamma : Nat
@@ -87,12 +88,12 @@ structure Challenges where
   alpha : Nat
   zeta : Nat
 
-def challenges (proof input : Nat) : View Challenges :=
-  seq (deriveGamma proof input) fun gamma =>
-  seq (hashTranscript #[join4 betaTag gamma, join4 gamma 0] betaSize) fun beta =>
-  seq (deriveAlpha proof beta) fun alpha =>
-  seq (deriveZeta proof alpha) fun zeta =>
-  ret ⟨gamma % modulus, beta % modulus, alpha % modulus, zeta % modulus⟩
+def challenges (proof input : Nat) : View Challenges := adder_do
+  let gamma ← deriveGamma proof input
+  let beta ← hashTranscript #[join4 betaTag gamma, join4 gamma 0] betaSize
+  let alpha ← deriveAlpha proof beta
+  let zeta ← deriveZeta proof alpha
+  return ⟨gamma % modulus, beta % modulus, alpha % modulus, zeta % modulus⟩
 
 structure Evaluations where
   l : Nat
@@ -103,23 +104,23 @@ structure Evaluations where
   zShift : Nat
   q : Nat
 
-def openings (p : Nat) : View Evaluations :=
-  seq (View.loadWord (p + evalL)) fun l =>
-  seq (View.loadWord (p + evalR)) fun r =>
-  seq (View.loadWord (p + evalO)) fun o =>
-  seq (View.loadWord (p + evalS1)) fun a =>
-  seq (View.loadWord (p + evalS2)) fun b =>
-  seq (View.loadWord (p + evalZ)) fun z =>
-  seq (View.loadWord (p + evalQ)) fun q =>
-  seq (m := View) (req (l < modulus && r < modulus && o < modulus && a < modulus &&
-    b < modulus && z < modulus && q < modulus) (stringPayload "openings bigger than r")) fun _ =>
-  ret ⟨l,r,o,a,b,z,q⟩
+def openings (p : Nat) : View Evaluations := adder_do
+  let l ← View.loadWord (p + evalL)
+  let r ← View.loadWord (p + evalR)
+  let o ← View.loadWord (p + evalO)
+  let a ← View.loadWord (p + evalS1)
+  let b ← View.loadWord (p + evalS2)
+  let z ← View.loadWord (p + evalZ)
+  let q ← View.loadWord (p + evalQ)
+  require! l < modulus && r < modulus && o < modulus && a < modulus &&
+    b < modulus && z < modulus && q < modulus, stringPayload "openings bigger than r"
+  return ⟨l,r,o,a,b,z,q⟩
 
 -- L_i(z) = (z^n - 1) * omega^i / (n * (z - omega^i)).
 -- Share L_0 between the public input and the permutation constraint.
-def lagrange (z vanishing root : Nat) : View Nat :=
-  seq (powerFr (add z (neg root)) (modulus - 2)) fun inv =>
-  ret (mul (mul vanishing inv) (mul root invDomain))
+def lagrange (z vanishing root : Nat) : View Nat := adder_do
+  let inv ← powerFr (add z (neg root)) (modulus - 2)
+  return (mul (mul vanishing inv) (mul root invDomain))
 
 structure Coefficients where
   sigma3 : Nat
@@ -128,13 +129,13 @@ structure Coefficients where
   stride : Nat
   value : Nat
 
-def coefficients (proof input : Nat) (c : Challenges) (e : Evaluations) : View Coefficients :=
-  seq (powerFr c.zeta domainSize) fun zn =>
+def coefficients (proof input : Nat) (c : Challenges) (e : Evaluations) : View Coefficients := adder_do
+  let zn ← powerFr c.zeta domainSize
   let vanishing := add zn (neg 1)
-  seq (lagrange c.zeta vanishing 1) fun l0 =>
-  seq (powerFr omega (inputCount + commitIndex)) fun root =>
-  seq (lagrange c.zeta vanishing root) fun li =>
-  seq (hashFr proof) fun hashed =>
+  let l0 ← lagrange c.zeta vanishing 1
+  let root ← powerFr omega (inputCount + commitIndex)
+  let li ← lagrange c.zeta vanishing root
+  let hashed ← hashFr proof
   let pi := add (mul input l0) (mul hashed li)
   let boundary := mul (mul c.alpha c.alpha) l0
   let l := add e.l c.gamma
@@ -148,21 +149,20 @@ def coefficients (proof input : Nat) (c : Challenges) (e : Evaluations) : View C
   let coeffZ := add boundary (neg (mul c.alpha product))
   -- Preserve gnark's r - 0 = r encoding in the next transcript.
   let value := neg (add (add (mul perm o) pi) (neg boundary))
-  ret ⟨mul perm c.beta, coeffZ, neg vanishing, mul zn (mul c.zeta c.zeta), value⟩
+  return ⟨mul perm c.beta, coeffZ, neg vanishing, mul zn (mul c.zeta c.zeta), value⟩
 
 -- Name the four EIP-2537 result limbs before packing the next transcript.
-def msm (xs : Array Nat) : View Point :=
-  seq (m := View) (ret xs) fun words =>
-  seq (msmWords words) fun t =>
-  ret ⟨t.1, t.2.1, t.2.2.1, t.2.2.2⟩
+def msm (xs : Array Nat) : View Point := adder_do
+  let (xh, xl, yh, yl) ← msmWords xs
+  return ⟨xh, xl, yh, yl⟩
 
 -- Linearized commitment, including all three quotient chunks and BSB22.
-def linearize (proof : Nat) (e : Evaluations) (k : Coefficients) : View Point :=
-  seq (pointAt (proof + grand)) fun z =>
-  seq (pointAt (proof + h0)) fun a =>
-  seq (pointAt (proof + h1)) fun b =>
-  seq (pointAt (proof + h2)) fun c =>
-  seq (pointAt (proof + bsb)) fun d =>
+def linearize (proof : Nat) (e : Evaluations) (k : Coefficients) : View Point := adder_do
+  let z ← pointAt (proof + grand)
+  let a ← pointAt (proof + h0)
+  let b ← pointAt (proof + h1)
+  let c ← pointAt (proof + h2)
+  let d ← pointAt (proof + bsb)
   let h := k.quotient
   msm #[
     ql.xh, ql.xl, ql.yh, ql.yl, e.l,
@@ -178,12 +178,12 @@ def linearize (proof : Nat) (e : Evaluations) (k : Coefficients) : View Point :=
     d.xh, d.xl, d.yh, d.yl, e.q]
 
 -- Bind all seven digests, their evaluations and the shifted Z opening.
-def deriveKzg (proof zeta value : Nat) (linear : Point) (e : Evaluations) : View Nat :=
+def deriveKzg (proof zeta value : Nat) (linear : Point) (e : Evaluations) : View Nat := adder_do
   let t := linear.pack
-  seq (packedAt proof) fun l =>
-  seq (packedAt (proof + right)) fun r =>
-  seq (packedAt (proof + output)) fun o =>
-  seq (hashTranscript #[
+  let l ← packedAt proof
+  let r ← packedAt (proof + right)
+  let o ← packedAt (proof + output)
+  let g ← hashTranscript #[
     join5 gammaTag zeta, join5 zeta t.a, join5 t.a t.b, join5 t.b t.c,
     join5 t.c l.a, join5 l.a l.b, join5 l.b l.c,
     join5 l.c r.a, join5 r.a r.b, join5 r.b r.c,
@@ -193,8 +193,8 @@ def deriveKzg (proof zeta value : Nat) (linear : Point) (e : Evaluations) : View
     join5 s2.pack.c qcp.pack.a, join5 qcp.pack.a qcp.pack.b, join5 qcp.pack.b qcp.pack.c,
     join5 qcp.pack.c value, join5 value e.l, join5 e.l e.r, join5 e.r e.o,
     join5 e.o e.sigma1, join5 e.sigma1 e.sigma2, join5 e.sigma2 e.q,
-    join5 e.q e.zShift, join5 e.zShift 0] kzgSize) fun g =>
-  ret (g % modulus)
+    join5 e.q e.zShift, join5 e.zShift 0] kzgSize
+  return (g % modulus)
 
 -- Fold the claims and commitments with the same successive powers.
 @[adder_pure] def foldValue (value g : Nat) (e : Evaluations) :=
@@ -204,10 +204,10 @@ def deriveKzg (proof zeta value : Nat) (linear : Point) (e : Evaluations) : View
   let acc := add e.r (mul g acc)
   add value (mul g (add e.l (mul g acc)))
 
-def foldDigests (proof g : Nat) (t : Point) : View Point :=
-  seq (pointAt proof) fun l =>
-  seq (pointAt (proof + right)) fun r =>
-  seq (pointAt (proof + output)) fun o =>
+def foldDigests (proof g : Nat) (t : Point) : View Point := adder_do
+  let l ← pointAt proof
+  let r ← pointAt (proof + right)
+  let o ← pointAt (proof + output)
   let g2 := mul g g
   let g3 := mul g2 g
   let g4 := mul g3 g
@@ -223,18 +223,18 @@ def foldDigests (proof g : Nat) (t : Point) : View Point :=
 
 -- Upstream copies 128 bytes then overwrites the last 32 at offset
 -- 0x60. Hash the first three padded limbs, not the packed point.
-def randomizer (proof zeta g : Nat) (t : Point) : View Nat :=
-  seq (packedAt (proof + opening)) fun a =>
-  seq (packedAt (proof + grand)) fun z =>
-  seq (packedAt (proof + shifted)) fun b =>
-  seq (batchHash [t.xh,t.xl,t.yh, a.a,a.b,a.c, z.a,z.b,z.c, b.a,b.b,b.c, zeta,g]) fun digest =>
-  ret (digest % modulus)
+def randomizer (proof zeta g : Nat) (t : Point) : View Nat := adder_do
+  let a ← packedAt (proof + opening)
+  let z ← packedAt (proof + grand)
+  let b ← packedAt (proof + shifted)
+  let digest ← batchHash [t.xh,t.xl,t.yh, a.a,a.b,a.c, z.a,z.b,z.c, b.a,b.b,b.c, zeta,g]
+  return (digest % modulus)
 
 -- Batch the two KZG openings at zeta and zeta * omega.
-def batchDigest (proof zeta rho value : Nat) (t : Point) : View Point :=
-  seq (pointAt (proof + grand)) fun z =>
-  seq (pointAt (proof + opening)) fun a =>
-  seq (pointAt (proof + shifted)) fun b =>
+def batchDigest (proof zeta rho value : Nat) (t : Point) : View Point := adder_do
+  let z ← pointAt (proof + grand)
+  let a ← pointAt (proof + opening)
+  let b ← pointAt (proof + shifted)
   let gen := generator
   msm #[
     t.xh, t.xl, t.yh, t.yl, 1,
@@ -243,13 +243,13 @@ def batchDigest (proof zeta rho value : Nat) (t : Point) : View Point :=
     a.xh, a.xl, a.yh, a.yl, zeta,
     b.xh, b.xl, b.yh, b.yl, mul rho (mul zeta omega)]
 
-def batchQuotient (proof rho : Nat) : View Point :=
-  seq (pointAt (proof + opening)) fun a =>
-  seq (pointAt (proof + shifted)) fun b =>
+def batchQuotient (proof rho : Nat) : View Point := adder_do
+  let a ← pointAt (proof + opening)
+  let b ← pointAt (proof + shifted)
   msm #[a.xh, a.xl, a.yh, a.yl, neg 1, b.xh, b.xl, b.yh, b.yl, neg rho]
 
 -- EIP-2537 checks e(D, G2) * e(-Q, [tau]G2) = 1.
-def pairCheck (d q : Point) : View Nat :=
+def pairCheck (d q : Point) : View Nat := adder_do
   let pairs := #[
     d.xh, d.xl, d.yh, d.yl,
     srs0X.xh, srs0X.xl, srs0X.yh, srs0X.yl,
@@ -257,8 +257,8 @@ def pairCheck (d q : Point) : View Nat :=
     q.xh, q.xl, q.yh, q.yl,
     srs1X.xh, srs1X.xl, srs1X.yh, srs1X.yl,
     srs1Y.xh, srs1Y.xl, srs1Y.yh, srs1Y.yl]
-  seq (m := View) (preArray .bls12Pairing pairs 0 pairs.size 0) fun result =>
-    expect result (stringPayload "error pairing")
+  let some value ← preArray .bls12Pairing pairs 0 pairs.size 0 | revert! stringPayload "error pairing"
+  return value
 
 -- Verify(bytes,uint256[]) returns (bool). Mirror solc 0.8.25's
 -- bounds checks, which allow unaligned, aliased and unpadded tails.

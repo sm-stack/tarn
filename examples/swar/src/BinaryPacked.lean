@@ -1,7 +1,10 @@
 import Adder.Swar
 open Adder.Surface Adder.Surface.View Adder.Swar
 
-def compute : View (List Nat) := do
+set_option adder.coreOnly true
+open scoped Adder.Surface.WordOps
+
+def compute : View (List Nat) := adder_do
   let cd ← context
   require! cd 256 == 256
   let a : Slice4 := ⟨cd 0, cd 32, cd 64, cd 96⟩

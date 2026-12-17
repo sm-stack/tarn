@@ -1,11 +1,13 @@
 import Tables
+set_option adder.coreOnly true
 open Adder.Surface Adder.Surface.View
+open scoped Adder.Surface.WordOps
 
-private abbrev highMask := laneMask <<< 128
-private abbrev bothRows : Nat := 1 + (1 <<< 128)
-private abbrev duplicate : Nat := 1 + (1 <<< 64)
+@[adder_pure] private abbrev highMask := laneMask <<< 128
+@[adder_pure] private abbrev bothRows : Nat := 1 + (1 <<< 128)
+@[adder_pure] private abbrev duplicate : Nat := 1 + (1 <<< 64)
 
-private def chi (x y z : Nat) := x ^^^ (Adder.wnot y &&& z)
+@[adder_pure] private def chi (x y z : Nat) := x ^^^ (Adder.wnot y &&& z)
 
 -- Rows 0/1 and 2/3 share a word by column. The intervening 64-bit
 -- gaps let multiplication by 2^64 + 1 duplicate both lanes at once.
@@ -28,7 +30,7 @@ structure Lanes where
   a13 : Nat
   a14 : Nat
 
-private def keccakRound (s : Lanes) (r : Nat) : Lanes :=
+@[adder_pure] private def keccakRound (s : Lanes) (rc : Nat) : Lanes :=
   let p0 := s.a0 ^^^ s.a5
   let c0 := p0 ^^^ (p0 >>> 128) ^^^ s.a10
   let p1 := s.a1 ^^^ s.a6
@@ -69,7 +71,7 @@ private def keccakRound (s : Lanes) (r : Nat) : Lanes :=
   let b2 := ((x7 >>> 21) &&& laneMask) ||| ((x5 <<< 67) &&& highMask)
   let b3 := ((x8 >>> 171) &&& laneMask) ||| ((x6 >>> 19) &&& highMask)
   let b4 := ((x14 >>> 50) &&& laneMask) ||| ((x12 <<< 125) &&& highMask)
-  let v0 := chi b0 b1 b2 ^^^ roundConstants[r]!
+  let v0 := chi b0 b1 b2 ^^^ rc
   let v1 := chi b1 b2 b3
   let v2 := chi b2 b3 b4
   let v3 := chi b3 b4 b0
@@ -98,18 +100,20 @@ private def keccakRound (s : Lanes) (r : Nat) : Lanes :=
 
 -- Pair adjacent rounds explicitly so all three permutations share
 -- the same loop shape and the same order of round constants.
-def rounds (input : Lanes) : View Lanes := do
+def rounds (input : Lanes) : View Lanes := adder_do
   let mut s := input
-  for j in [0:roundCount/2] do
-    let mid := keccakRound s (2*j)
-    s := keccakRound mid (2*j+1)
-  return s
+  -- Each pair reads two consecutive entries of the 24-word table.
+  unchecked do
+    for j in [0:roundCount/2] do
+      let mid := keccakRound s roundConstants[2*j]
+      s := keccakRound mid roundConstants[2*j+1]
+    return s
 
-def zeroState : Lanes := ⟨0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0⟩
+@[adder_pure] def zeroState : Lanes := ⟨0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0⟩
 
 -- XOR the 17 rate lanes. Rows 0 and 1 share the first five words.
 -- Row 3 contributes only its first two lanes. The rest is capacity.
-def absorb (s : Lanes) (a b c d e f g h i j k l m n o p q : Nat) : Lanes :=
+@[adder_pure] def absorb (s : Lanes) (a b c d e f g h i j k l m n o p q : Nat) : Lanes :=
   ⟨s.a0 ^^^ a ^^^ (f <<< 128), s.a1 ^^^ b ^^^ (g <<< 128),
    s.a2 ^^^ c ^^^ (h <<< 128), s.a3 ^^^ d ^^^ (i <<< 128),
    s.a4 ^^^ e ^^^ (j <<< 128), s.a5 ^^^ k ^^^ (p <<< 128),

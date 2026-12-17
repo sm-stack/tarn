@@ -36,8 +36,9 @@ CREATE gas is the harness's `gas()` difference around the opcode with creation c
 
 | Audited runtime | SHA-256 |
 | --- | --- |
-| Hinted | `dbb02b405bc1111267d81e4d754f55065da95eec925b9f6604c23a4ce03b2463` |
+| Hinted | `f5c3b995ae3deaba4d6324db47800fdcfeadd095dc90c8ef13fb13fe2bcd97c6` |
 | Jacobian | `f3e2ff2436fce8f5268d322768ebf776ff4e29a73e2bdf7eb0a10d1e25dca52e` |
+| Layout regression (714 B, 11 proof modules) | `8df6da01a9b4c7a5946caab5fce3d35cc47ff1f5d6d7f8045b7398788dc367ea` |
 
 ## What the implementations check
 
@@ -60,7 +61,7 @@ The constructed cases cover both scalar bounds, high S, coordinate bounds, off-c
 
 Both projects enable `adder.coreOnly` and use closed frames with explicit frame lists, flat word arguments and right-associated products at scalar frame boundaries. The shared arithmetic uses wrapping word operations with explicit carries and borrows. Review the wrapping operations and calldata loads in `adder inspect` alongside the length checks. The checked chain oracle supplies MODEXP results.
 
-The affine implementation uses a zero-or-one iteration loop so infinity and cancellation skip the hint read. Jacobian stores infinity, Q, G and G + Q in a 16-word array. Two scalar bits give a base index of 0, 4, 8 or 12. This keeps the four limb reads together and avoids recomputing a rule-local selection mask for each limb. The reader regression in [ReadTest.lean](../../formal/Test/ReadTest.lean) covers a retained fallible call followed by a guard inside a conditional. Run `make layout` here for the [heap layout regression](test/layout/src/Main.lean). It keeps guards across two MODEXP allocations and checks access to a table returned by a frame.
+The affine implementation branches in `adder_do` so infinity and cancellation skip the hint read. The compiler lowers the guarded call to a zero-or-one iteration loop. Jacobian stores infinity, Q, G and G + Q in a 16-word array. Two scalar bits give a base index of 0, 4, 8 or 12. This keeps the four limb reads together and avoids recomputing a rule-local selection mask for each limb. The reader regression in [ReadTest.lean](../../formal/Test/ReadTest.lean) covers a retained fallible call followed by a guard inside a conditional. Run `make layout` here for the [heap layout regression](test/layout/src/Main.lean). It keeps guards across two MODEXP allocations and checks access to a table returned by a frame.
 
 `Verified.bytecode` relates each literal optimized runtime to its Lean entry in Adder's EVM model. The model relies on the chain for precompiles and does not bound gas or physical memory. Mathematical correctness of the ECDSA formulas and equivalence to Base's Solidity are separate questions. The differential tests provide evidence on the inputs above.
 
@@ -73,6 +74,7 @@ export LEAN_NUM_THREADS=1 CHECK_JOBS=1 CARGO_BUILD_JOBS=1 RAYON_NUM_THREADS=1
 lake -d formal build Adder Test
 cargo build --release
 ADDER_STRICT_TRIALS=1 make -C benchmarks/nitro-p384 check layout bench
+(cd benchmarks/nitro-p384/test/layout && ../../../../target/release/adder audit --no-cache -j 1)
 ```
 
 The Makefile runs each project sequentially through `adder test`, `adder build -j 1 --opt-jobs 1`, `adder inspect`, `adder verify -j 1` and `adder audit -j 1`. Both manifests use bounded layout search with 10,000 optimizer runs. The test command uses a fast build. Foundry deploys the optimized creation code from each project's `.adder/out/`.

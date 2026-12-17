@@ -8,8 +8,9 @@ table! twiddles : Array Nat :=
   (Array.range 256).map fun i => (11^24 % 12289)^i % 12289
 
 -- Both indices are checked by products before either lookup.
-private def product (i x : Nat) : View Nat :=
-  Adder.Core.ret (Adder.wmulmod x twiddles[i]! 12289)
+private def product (i x : Nat) : View Nat := adder_do
+  unchecked do
+    return Adder.wmulmod x twiddles[i] 12289
 
 -- The ROM comparison also sends arbitrary four-byte prefixes.
 def products (i x j y : Nat) : View (Nat × Nat) := adder_do

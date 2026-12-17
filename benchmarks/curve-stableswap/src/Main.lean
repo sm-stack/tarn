@@ -63,10 +63,14 @@ def zeroDivisor : List Nat := Adder.selectorBytes 0x4e487b71 ++ Adder.wordBytes 
   (ratio * factor) >>> (259 - k)
 
 @[external]
-def exp (x : I256) : View U256 :=
-  Adder.Core.branch (Adder.sltW (-41446531673892822313 : I256).val x.val = 0) (Adder.Core.ret 0)
-    (Adder.Core.branch (Adder.sltW x.val (135305999368893231589 : I256).val = 0) (Adder.Core.fail [])
-      (Adder.Core.ret ⟨expWad x.val, by unfold expWad; exact shiftedProduct_lt _ _ _⟩))
+def exp (x : I256) : View U256 := adder_do
+  if Adder.sltW (-41446531673892822313 : I256).val x.val = 0 then
+    return 0
+  else
+    if Adder.sltW x.val (135305999368893231589 : I256).val = 0 then
+      revert! []
+    else
+      return ⟨expWad x.val, by exact shiftedProduct_lt _ _ _⟩
 
 end
 
@@ -75,7 +79,7 @@ set_option adder.closedFrames true
 @[plain_fn] def productD (off n d : Nat) : View Nat := adder_do
   let mut p := d
   for i in [0:n] do
-    let raw ← Adder.Core.callWord (Adder.wadd off (Adder.wmul i 32))
+    let raw ← View.loadWord (Adder.wadd off (Adder.wmul i 32))
     require! mulOverflow p d == 0, overflow
     require! raw != 0, zeroDivisor
     p := Adder.wdiv (Adder.wmul p d) raw
@@ -85,7 +89,7 @@ set_option adder.closedFrames true
   let n : U256 := Checked.Operand.pack nWord
   let mut sum := 0
   for i in [0:nWord] do
-    let raw ← Adder.Core.callWord (Adder.wadd off (Adder.wmul i 32))
+    let raw ← View.loadWord (Adder.wadd off (Adder.wmul i 32))
     let next := Adder.wadd sum raw
     require! next >= sum, overflow
     sum := next
@@ -157,7 +161,7 @@ def get_D (xp : CallArray U256) (amp n : U256) : View U256 := adder_do
   let mut c := dw
   for k in [0:Adder.wsub nw 1] do
     let i := Adder.wadd k (Adder.wiszero (Adder.wlt k target))
-    let raw ← Adder.Core.callWord (Adder.wadd off (Adder.wmul i 32))
+    let raw ← View.loadWord (Adder.wadd off (Adder.wmul i 32))
     let balance := Adder.choose (Adder.weq i replacement) x raw
     let previous : U256 := Checked.Operand.pack sum
     let coin : U256 := Checked.Operand.pack balance
