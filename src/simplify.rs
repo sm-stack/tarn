@@ -3,7 +3,7 @@
 //! nodes and map are retained for a separate refinement check. The existing
 //! facts describe lowering from that intermediate graph only.
 
-use crate::graph::{FGraph, FNode, Parsed, Parts};
+use crate::graph::{FGraph, FNode, Parsed, Parts, Requirement};
 use std::collections::{HashMap, HashSet};
 use ruint::aliases::U256;
 use FNode::*;
@@ -150,7 +150,8 @@ fn small(g: &FGraph, x: u32, counter: Option<u32>) -> bool {
         And(a, b) => bounded(b) || bounded(a),
         Or(a, b) | Xor(a, b) => bounded(a) && bounded(b),
         WMod(_, m) | WAddMod(_, _, m) | WMulMod(_, _, m) => bounded(m),
-        WDiv(a, _) | ShrBy(_, a) => bounded(a),
+        WDiv(a, _) => bounded(a) || matches!(g.nodes[a as usize], WMul(..) | WAdd(..) | WSub(..)),
+        ShrBy(_, a) => bounded(a),
         WVar(j) => counter == Some(j),
         _ => is_word_node(g, x),
     }
@@ -203,6 +204,28 @@ pub struct Algebra {
     pub objects: bool,
 }
 
+/// Match Checked.mul before lowering. A literal factor permits an exact
+/// quotient bound. Otherwise use De Morgan to share the success test.
+fn product_test(g: &mut FGraph, a: u32, b: u32) -> Option<u32> {
+    let (IsZero(z), IsZero(e)) = (g.nodes[a as usize], g.nodes[b as usize]) else { return None };
+    let (IsZero(y), Eq(q, rhs)) = (g.nodes[z as usize], g.nodes[e as usize]) else { return None };
+    let WDiv(p, d) = g.nodes[q as usize] else { return None };
+    let WMul(x, t) = g.nodes[p as usize] else { return None };
+    if d != y || ![(x, t), (t, x)].contains(&(y, rhs)) { return None; }
+    if rhs == y {
+        let k = g.node(Num(U256::from(128)));
+        let high = g.node(ShrBy(k, y));
+        let fits = g.node(IsZero(high));
+        return Some(g.node(IsZero(fits)));
+    }
+    if let Some(k) = literal(g, rhs).filter(|k| !k.is_zero()) {
+        let limit = g.node(Num(U256::MAX / k));
+        return Some(g.node(Lt(limit, y)));
+    }
+    let ok = g.node(Or(z, e));
+    Some(g.node(IsZero(ok)))
+}
+
 fn step(g: &mut FGraph, counter: Option<u32>, seen: &[U256], node: FNode, index: bool, unpack: bool, algebra: Algebra) -> Option<u32> {
     if algebra.reduce {
         if let Some(x) = word::reduce(g, node, index) { return Some(x); }
@@ -211,12 +234,24 @@ fn step(g: &mut FGraph, counter: Option<u32>, seen: &[U256], node: FNode, index:
     let small = |x| small(g, x, counter);
     let flag = |i: u32| matches!(g.nodes[i as usize], Eq(..) | Lt(..) | IsZero(_));
     match node {
+        // |x-y| <= 1. Below x, only y = x-1 makes the biased
+        // difference wrap to zero. Above x the bias is zero.
+        Lt(t, k) if is(k, 2) => {
+            let Ite(c, left, right) = g.nodes[t as usize] else { return None };
+            let Lt(x, y) = g.nodes[c as usize] else { return None };
+            if g.nodes[left as usize] != WSub(y, x) || g.nodes[right as usize] != WSub(x, y) || !small(x) {
+                return None;
+            }
+            let bias = g.node(Lt(y, x));
+            let distance = g.node(WAdd(left, bias));
+            Some(g.node(Lt(distance, k)))
+        }
         Eq(a, b) if is(a, 1) && flag(b) => Some(b),
         Eq(a, b) if is(b, 1) && flag(a) => Some(a),
         Eq(a, b) if is(a, 0) || is(b, 0) => Some(g.node(IsZero(if is(a, 0) { b } else { a }))),
         IsZero(a) => {
             let IsZero(w) = g.nodes[a as usize] else { return None };
-            flag(w).then_some(w)
+            (flag(w) || matches!(g.nodes[w as usize], Or(x, y) if flag(x) && flag(y))).then_some(w)
         }
         // Expose a length test before the alternative which needs it.
         // The bounds pass can split only the outermost disjunction.
@@ -280,7 +315,9 @@ fn step(g: &mut FGraph, counter: Option<u32>, seen: &[U256], node: FNode, index:
         ShlBy(s, x) if is(s, 0) && small(x) => Some(x),
         ShrBy(s, x) if is(s, 0) => Some(x),
         ShrBy(s, x) if unpack => slice(g, seen, x, shift(g, s)?, U256::MAX),
-        And(a, b) if unpack => {
+        And(a, b) => {
+            if let Some(w) = product_test(g, a, b) { return Some(w); }
+            if !unpack { return None; }
             let (x, m) = if let Some(m) = literal(g, b) { (a, m) } else { (b, literal(g, a)?) };
             if (seen[x as usize] & !m).is_zero() || (algebra.lanes && upper(g, x, 12)
                 .is_some_and(|n| m.trailing_ones() >= n.bit_len().max(1))) {
@@ -833,7 +870,7 @@ pub fn eligible(p: &Parsed) -> bool {
 }
 
 /// One MAP line (source id to intermediate id) followed by the intermediate
-/// nodes of each unit. All ends and requirements follow the same map.
+/// nodes of each unit. A JOIN line optionally coalesces mapped requirements.
 pub fn rewrite(source: &mut Parsed) -> String {
     rewrite_with(source, false)
 }
@@ -874,6 +911,118 @@ pub fn products(source: &mut Parsed, strides: bool) -> String {
 
 enum Rewrite { Full, Factor, Products }
 
+fn join_guards(g: &mut FGraph, i: u32, j: u32) -> u32 {
+    let mut failure = |x| match g.nodes[x as usize] {
+        IsZero(a) => a,
+        _ => g.node(IsZero(x)),
+    };
+    let a = failure(i);
+    let b = failure(j);
+    // The high half already guards against overflow of the double.
+    if let (Or(high, _), Lt(doubled, y)) = (g.nodes[a as usize], g.nodes[b as usize]) {
+        if matches!(g.nodes[high as usize], ShrBy(k,x) if x == y && shift(g,k) == Some(128))
+            && matches!(g.nodes[doubled as usize], ShlBy(k,x) if x == y && shift(g,k) == Some(1)) {
+            return i;
+        }
+    }
+    let bad = g.node(Or(a, b));
+    g.node(IsZero(bad))
+}
+
+/// Requirements are ordered separately from the total scalar graph.
+/// Each run marker is a barrier, even when it is conditional. Do not
+/// speculate array operations, precompiles or hashes on a failure path.
+fn coalesce(g: &mut FGraph, reqs: &mut Vec<Requirement>, runs: &mut [&mut usize], to: &mut [u32]) -> Vec<u32> {
+    if reqs.len() < 2 || g.has_arrays() || g.nodes.iter().any(|n| matches!(n, Hash(..) | HashOf(..))) {
+        return vec![];
+    }
+    // Once a product is known nonzero, testing either factor cannot
+    // revert. Drop only these unreachable failures before forming runs.
+    let mut factors = HashSet::new();
+    let mut run = 0;
+    let mut kept = 0;
+    let before = reqs.len();
+    let mut index = 0;
+    reqs.retain(|(guard, _, _)| {
+        while runs.get(run).is_some_and(|p| **p == index) {
+            *runs[run] = kept;
+            run += 1;
+            factors.clear();
+        }
+        index += 1;
+        if factors.contains(guard) { return false; }
+        if let WMul(a, b) = g.nodes[*guard as usize] { factors.extend([a, b]); }
+        kept += 1;
+        true
+    });
+    for pos in &mut runs[run..] { **pos = kept; }
+    let mut merge = vec![false; reqs.len()];
+    // Keep cheap ABI equality checks short-circuiting. A bad selector,
+    // length or packed header should not trigger later calldata reads.
+    let header = |x: u32| match g.nodes[x as usize] {
+        Size | Word(_) => true,
+        ShrBy(_, w) => matches!(g.nodes[w as usize], Word(_)),
+        _ => false,
+    };
+    let mergeable = |guard: u32| match g.nodes[guard as usize] {
+        Eq(a, b) => !(header(a) && literal(g, b).is_some() || header(b) && literal(g, a).is_some()),
+        // Do not force both branches' live values onto the stack at a join.
+        Ite(..) => false,
+        // A standalone nonpayable check already lowers to CALLVALUE/JUMPI.
+        // Keep it separate so dispatch retains that short form.
+        IsZero(x) => !matches!(g.nodes[x as usize], Value),
+        _ => true,
+    };
+    for (i, pair) in reqs.windows(2).enumerate() {
+        merge[i + 1] = pair[0].1 == pair[1].1 && pair[0].2 == pair[1].2
+            && pair.iter().all(|r| mergeable(r.0));
+    }
+    for pos in runs.iter() {
+        if let Some(m) = merge.get_mut(**pos) { *m = false; }
+    }
+    if !merge.contains(&true) { return if kept < before { vec![0] } else { vec![] }; }
+    let mut dst = FGraph::over(g.modulus);
+    let mut ids = Vec::with_capacity(g.nodes.len());
+    let mut edits = Vec::new();
+    let mut out: Vec<Requirement> = Vec::new();
+    let mut run = 0;
+    for (i, (guard, data, args)) in reqs.drain(..).enumerate() {
+        while runs.get(run).is_some_and(|p| **p == i) {
+            *runs[run] = out.len();
+            run += 1;
+        }
+        // Materialize guards before any later call can fail.
+        while ids.len() <= guard as usize {
+            ids.push(dst.node(g.nodes[ids.len()].reading(|x| ids[x as usize])));
+        }
+        let guard = ids[guard as usize];
+        if merge[i] {
+            let prev = &mut out.last_mut().unwrap().0;
+            *prev = join_guards(&mut dst, *prev, guard);
+            edits.resize(i + run - 1, 0);
+            edits.push(*prev + 1);
+        } else {
+            out.push((guard, data, args));
+        }
+    }
+    for pos in &mut runs[run..] { **pos = out.len(); }
+    for op in &g.nodes[ids.len()..] {
+        ids.push(dst.node(op.reading(|x| ids[x as usize])));
+    }
+    dst.tables = std::mem::take(&mut g.tables);
+    dst.loops = std::mem::take(&mut g.loops);
+    for lp in &mut dst.loops {
+        for x in lp.init.iter_mut().chain(&mut lp.ainit).chain(&mut lp.count) { *x = ids[*x as usize]; }
+    }
+    for x in to { *x = ids[*x as usize]; }
+    for (_, _, args) in &mut out {
+        for x in args { *x = ids[*x as usize]; }
+    }
+    *g = dst;
+    *reqs = out;
+    edits
+}
+
 fn rewrite_units(source: &mut Parsed, forward: bool, detach: bool, algebra: Algebra, mode: Rewrite) -> String {
     let mut changed = false;
     let mut witness = String::new();
@@ -888,7 +1037,7 @@ fn rewrite_units(source: &mut Parsed, forward: bool, detach: bool, algebra: Alge
             }
         }
     }
-    let mut run = |id: usize, g: &mut FGraph, roots: Vec<u32>| {
+    let mut run = |id: usize, g: &mut FGraph, roots: Vec<u32>, reqs: &mut Vec<Requirement>, runs: &mut [&mut usize]| {
         let old = g.nodes.clone();
         let mut to = match mode {
             Rewrite::Products => {
@@ -903,14 +1052,25 @@ fn rewrite_units(source: &mut Parsed, forward: bool, detach: bool, algebra: Alge
             let ends: Vec<_> = roots.iter().map(|&x| to[x as usize]).collect();
             crate::arrays::reuse_prefixes(g, &ends, &mut to);
         }
-        changed |= g.nodes != old || to.iter().enumerate().any(|(i, &x)| x as usize != i);
+        for (guard, _, args) in &mut *reqs {
+            *guard = to[*guard as usize];
+            for x in args { *x = to[*x as usize]; }
+        }
+        let edits = if matches!(mode, Rewrite::Full) { coalesce(g, reqs, runs, &mut to) } else { Vec::new() };
+        changed |= !edits.is_empty() || g.nodes != old || to.iter().enumerate().any(|(i, &x)| x as usize != i);
         let ids = to.iter().map(u32::to_string).collect::<Vec<_>>().join(" ");
-        witness += &format!("MAP {id} {ids}\n{}\n", g.to_text(&[]).trim_end());
+        witness += &format!("MAP {id} {ids}\n");
+        if !edits.is_empty() {
+            witness += &format!("JOIN {}\n", edits.iter().map(u32::to_string).collect::<Vec<_>>().join(" "));
+        }
+        witness += g.to_text(&[]).trim_end();
+        witness.push('\n');
         to
     };
     let roots = source.outputs.iter().copied().chain(source.requires.iter().flat_map(|r| std::iter::once(r.0).chain(r.2.iter().copied()))).collect();
-    let to = run(0, &mut source.graph, roots);
-    for x in source.outputs.iter_mut().chain(source.requires.iter_mut().flat_map(|r| std::iter::once(&mut r.0).chain(&mut r.2))) {
+    let to = run(0, &mut source.graph, roots, &mut source.requires,
+        &mut source.ran.iter_mut().map(|r| &mut r.0).collect::<Vec<_>>());
+    for x in source.outputs.iter_mut() {
         *x = to[*x as usize];
     }
     for (_, x, guard) in &mut source.ran {
@@ -920,8 +1080,9 @@ fn rewrite_units(source: &mut Parsed, forward: bool, detach: bool, algebra: Alge
     source.position = (0..source.graph.nodes.len() as u32).map(|i| (i, i)).collect();
     for (b, body) in source.bodies.iter_mut().enumerate() {
         let roots = body.next.iter().chain(&body.anext).copied().chain(body.stop).chain(body.requires.iter().flat_map(|r| std::iter::once(r.0).chain(r.2.iter().copied()))).collect();
-        let to = run(b + 1, &mut body.graph, roots);
-        for x in body.next.iter_mut().chain(&mut body.anext).chain(&mut body.stop).chain(body.ran.iter_mut().map(|r| &mut r.1)).chain(body.requires.iter_mut().flat_map(|r| std::iter::once(&mut r.0).chain(&mut r.2))) {
+        let to = run(b + 1, &mut body.graph, roots, &mut body.requires,
+            &mut body.ran.iter_mut().map(|r| &mut r.0).collect::<Vec<_>>());
+        for x in body.next.iter_mut().chain(&mut body.anext).chain(&mut body.stop).chain(body.ran.iter_mut().map(|r| &mut r.1)) {
             *x = to[*x as usize];
         }
     }
@@ -1179,6 +1340,52 @@ mod tests {
             }
         }
         (p.graph, to)
+    }
+
+    #[test]
+    fn checked_square_uses_the_high_half_only_for_equal_operands() {
+        let src = "W 0\nW 32\nwmul 0 0\nZ 0\nZ 3\nwdiv 2 0\nE 5 0\nZ 6\nD 4 7\nZ 8\nO 9\n";
+        let (g, t) = checked(src);
+        let IsZero(high) = g.nodes[t[9] as usize] else { panic!() };
+        let ShrBy(k, y) = g.nodes[high as usize] else { panic!() };
+        assert_eq!((shift(&g, k), y), (Some(128), t[0]));
+        let limit = U256::ONE << 128;
+        for x in [limit - U256::ONE, limit, U256::MAX] {
+            assert_eq!(g.eval(&x.to_be_bytes::<32>())[t[9] as usize], U256::from(x < limit));
+        }
+        let (other, _) = checked(&src.replace("wmul 0 0", "wmul 0 1").replace("E 5 0", "E 5 1"));
+        assert!(!other.nodes.iter().any(|n| matches!(n, ShrBy(..))));
+    }
+
+    #[test]
+    fn joins_keep_payload_arguments_and_call_order() {
+        let mut p = parse("W 0\nW 32\nW 64\nO 0\n");
+        let req = |i, code, arg| (i, vec![code], vec![arg]);
+        p.requires = vec![req(0,17,0), req(1,17,0), req(2,17,0), req(1,17,1), req(0,18,1), req(1,17,1)];
+        p.ran = vec![(2, 0, None), (2, 1, Some(2)), (6, 2, None)];
+        assert!(rewrite(&mut p).contains("JOIN "));
+        assert_eq!(p.ran.iter().map(|r| r.0).collect::<Vec<_>>(), [1,1,5]);
+        assert_eq!(p.requires.len(), 5);
+        assert_eq!(p.requires[0].2, p.requires[1].2);
+        assert_ne!(p.requires[1].2, p.requires[2].2);
+        assert_eq!(p.requires[3].1, [18]);
+    }
+
+    #[test]
+    fn checked_product_implies_factors_only_after_its_guard() {
+        let mut p = parse("W 0\nW 32\nwmul 0 1\nO 2\n");
+        p.requires = vec![(0,vec![1],vec![]), (2,vec![2],vec![]), (1,vec![3],vec![])];
+        rewrite(&mut p);
+        assert_eq!(p.requires.len(), 2);
+        assert_eq!(p.requires[0].1, [1]);
+        assert_eq!(p.requires[1].1, [2]);
+    }
+
+    #[test]
+    fn unit_distance_does_not_wrap_across_word_endpoints() {
+        let (g, t) = checked("W 0\nW 32\nS 0 1\nwsub 1 0\nwsub 0 1\nT 2 3 4\nU 2\nS 5 6\nO 7\n");
+        let Lt(sum, _) = g.nodes[t[7] as usize] else { panic!() };
+        assert!(matches!(g.nodes[sum as usize], WAdd(..)));
     }
 
     #[test]

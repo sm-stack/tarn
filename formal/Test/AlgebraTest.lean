@@ -8,6 +8,26 @@ open Simplify
 def ctx (nodes : List Node) : Ctx :=
   ⟨Gen.ofList nodes, nodes.length, (Gen.tableOf []).1, 0, [], []⟩
 
+private def squareCtx (shift : Nat) := ctx [
+  .wvar 0, .op .mul [0,0], .op .iszero [0], .op .iszero [2],
+  .op .div [1,0], .op .eq [4,0], .op .iszero [5], .num shift,
+  .op .shr [7,0], .op .iszero [8], .op .iszero [9],
+  .wvar 1, .op .iszero [11], .op .or [8,11], .op .iszero [13]]
+example : basic (squareCtx 128) none 10 .and [3,6] = true := by decide +kernel
+example : basic (squareCtx 127) none 10 .and [3,6] = false := by decide +kernel
+example : basic (squareCtx 128) none 10 .and [3,12] = false := by decide +kernel
+
+private def overflow := Req.nonzero 9 [17] [0]
+private def carry := Req.nonzero 12 [17] [0]
+example : coalesce (squareCtx 128) [15] [overflow,carry] = [.nonzero 14 [17] [0]] := by decide +kernel
+example : coalesce (squareCtx 128) [15] [overflow,.nonzero 12 [18] [0]] =
+    [overflow,.nonzero 12 [18] [0]] := by decide +kernel
+example : coalesce (squareCtx 128) [15] [overflow,.nonzero 12 [17] [1]] =
+    [overflow,.nonzero 12 [17] [1]] := by decide +kernel
+example : coalesce (squareCtx 128) [15] [overflow,.ranIf 2 3,carry] =
+    [overflow,.ranIf 2 3,carry] := by decide +kernel
+example : coalesce (squareCtx 128) [10] [overflow,carry] = [overflow,carry] := by decide +kernel
+
 -- The squeeze turn extracts the top half of a digest through SHL 0.
 -- Dropping that truncation needs a word bound on the original input.
 private def squeeze (src : Node) (d : Nat := 128) := ctx [

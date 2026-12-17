@@ -650,16 +650,29 @@ private theorem wraps_ok (h : Values c r v) {x} (e : wraps c x = true) : v x < W
   · exact Nat.or_lt_two_pow (bounded_ok h (Bool.and_eq_true_iff.mp e).1) (bounded_ok h (Bool.and_eq_true_iff.mp e).2)
   · exact Nat.xor_lt_two_pow (bounded_ok h (Bool.and_eq_true_iff.mp e).1) (bounded_ok h (Bool.and_eq_true_iff.mp e).2)
 
+-- Packing a checked quotient need not reduce it a second time.
+private def quotient (c : Ctx) (x : Nat) : Bool :=
+  match get c x with
+  | some (.op .div [a,_]) => wraps c a
+  | _ => false
+
 def small (c : Ctx) (r : Option Nat) (x : Nat) : Bool :=
-  isWordNode c x || wraps c x || match c.node x with
+  isWordNode c x || wraps c x || quotient c x || match c.node x with
   | some (.wvar j) => r == some j
   | _ => false
 
 theorem small_ok (h : Values c r v) {x} (e : small c r x = true) : v x < W := by
   simp only [small, Bool.or_eq_true] at e
-  rcases e with (e | e) | e
+  rcases e with ((e | e) | e) | e
   · exact h.word e
   · exact wraps_ok h e
+  · unfold quotient at e
+    split at e <;> try contradiction
+    rw [h.op (by assumption)]
+    simp only [List.map, Op.eval]
+    split
+    · decide
+    · exact Nat.lt_of_le_of_lt (Nat.div_le_self ..) (wraps_ok h e)
   split at e
   · exact h.counter (by assumption) (eq_of_beq e)
   · cases e
@@ -724,15 +737,29 @@ theorem fuseAdd_ok (h : Values c r v) {w a m} (e : fuseAdd c w a m = true) :
     · cases e
   · cases e
 
-def flag (c : Ctx) (w : Nat) : Bool :=
+private def atomFlag (c : Ctx) (w : Nat) : Bool :=
   match get c w with
   | some (.op .iszero [_]) | some (.op .eq [_,_]) | some (.op .lt [_,_]) => true
   | _ => false
 
-theorem flag_ok (h : Values c r v) {w} (e : flag c w = true) : v w = 0 ∨ v w = 1 := by
-  unfold flag at e
+private theorem atomFlag_ok (h : Values c r v) {w} (e : atomFlag c w = true) : v w = 0 ∨ v w = 1 := by
+  unfold atomFlag at e
   split at e
   all_goals first | contradiction | (rename_i hw; simp only [h.op hw, List.map, Op.eval]; split <;> decide)
+
+def flag (c : Ctx) (w : Nat) : Bool :=
+  atomFlag c w || match get c w with
+  | some (.op .or [a,b]) => atomFlag c a && atomFlag c b
+  | _ => false
+
+theorem flag_ok (h : Values c r v) {w} (e : flag c w = true) : v w = 0 ∨ v w = 1 := by
+  rcases Bool.or_eq_true_iff.mp e with e | e
+  · exact atomFlag_ok h e
+  split at e <;> try contradiction
+  rename_i hw
+  obtain ⟨ha,hb⟩ := Bool.and_eq_true_iff.mp e
+  rcases atomFlag_ok h ha with a | a <;> rcases atomFlag_ok h hb with b | b <;>
+    simp only [h.op hw, List.map, Op.eval, a, b] <;> decide
 
 -- A local proof keeps the arithmetic certificate constructive.
 private theorem complementBit {x n : Nat} (hx : x < 2^n) (i : Nat) :
@@ -826,6 +853,154 @@ private theorem complement_ok (h : Values c r v) {w a b} (e : complement c r w a
   rw [← key, show m + W - (v x >>> j &&& m) = m - (v x >>> j &&& m) + W by omega]
   rw [Nat.add_mod_right, Nat.mod_eq_of_lt (by omega)]
 
+private theorem productOverflow (a b : Nat) :
+    wand (wiszero (wiszero a)) (wiszero (weq (wdiv (wmul a b) a) b)) =
+      if a*b < W then 0 else 1 := by
+  by_cases z : a = 0
+  · subst a
+    simp [wand, wiszero, weq, wdiv, W]
+  have pos := Nat.pos_of_ne_zero z
+  simp only [wand, wiszero, weq, wdiv, wmul, W, ite_eq_right z]
+  by_cases lt : a*b < 2^256
+  · rw [Nat.mod_eq_of_lt lt, Nat.mul_div_cancel_left _ pos]
+    simp [lt]
+  · have q := (Nat.div_lt_iff_lt_mul pos).mpr (Nat.lt_of_lt_of_le
+      (Nat.mod_lt (a*b) (show 0 < 2^256 by decide)) (show 2^256 ≤ b*a by rw [Nat.mul_comm]; omega))
+    simp [Nat.ne_of_lt q, lt]
+
+/-- The wrapped product divides back exactly iff it did not wrap.
+    This also holds for unconstrained natural-valued frame inputs. -/
+theorem squareOverflow (y : Nat) :
+    wand (wiszero (wiszero y)) (wiszero (weq (wdiv (wmul y y) y) y)) =
+      wiszero (wiszero (wshr 128 y)) := by
+  rw [productOverflow]
+  have width : 2^128 * 2^128 = W := by decide
+  simp only [wiszero, wshr, ite_eq_left (show 128 < 256 by decide)]
+  by_cases lt : y < 2^128
+  · rw [ite_eq_left (show y*y < W by rw [← width]; exact Nat.mul_lt_mul_of_lt_of_lt lt lt), Nat.div_eq_of_lt lt]
+    rfl
+  · have le := Nat.le_of_not_gt lt
+    have wrap := Nat.mul_le_mul le le
+    rw [width] at wrap
+    have nz := (Nat.le_div_iff_mul_le (show 0 < 2^128 by decide)).mpr
+      (show 1 * 2^128 ≤ y by simpa using le)
+    rw [ite_eq_right (Nat.not_lt.mpr wrap), ite_eq_right (show y / 2^128 ≠ 0 by omega)]
+    rfl
+
+def square (c : Ctx) (w a b : Nat) : Bool :=
+  match get c a, get c b, get c w with
+  | some (.op .iszero [z]), some (.op .iszero [e]), some (.op .iszero [i]) =>
+    match get c e, get c i with
+    | some (.op .eq [q,y]), some (.op .iszero [s]) =>
+      match get c q, get c s with
+      | some (.op .div [p,d]), some (.op .shr [k,x]) =>
+        d == y && x == y && lit c k == some 128 && isOp c z .iszero [y] && isOp c p .mul [y,y]
+      | _, _ => false
+    | _, _ => false
+  | _, _, _ => false
+
+theorem square_ok (h : Values c r v) {w a b} (e : square c w a b = true) :
+    v w = v a &&& v b := by
+  unfold square at e
+  split at e <;> try contradiction
+  rename_i ha hb hw
+  split at e <;> try contradiction
+  rename_i he hi
+  split at e <;> try contradiction
+  rename_i hq hs
+  simp only [Bool.and_eq_true, beq_iff_eq] at e
+  obtain ⟨⟨⟨⟨rfl,rfl⟩,hk⟩,hz⟩,hp⟩ := e
+  simp only [h.op ha, h.op hb, h.op hw, h.op he, h.op hi, h.op hq, h.op hs,
+    h.litEq hk, h.eqOp hz, h.eqOp hp, List.map, Op.eval]
+  exact (squareOverflow _).symm
+
+private def productTest (c : Ctx) (w a b : Nat) : Bool :=
+  match get c a, get c b, get c w with
+  | some (.op .iszero [z]), some (.op .iszero [e]), some (.op .iszero [t]) => isOp c t .or [z,e]
+  | some (.op .iszero [z]), some (.op .iszero [e]), some (.op .lt [l,x]) =>
+    match get c e with
+    | some (.op .eq [q,y]) =>
+      match get c q, lit c y with
+      | some (.op .div [p,d]), some k =>
+        d == x && isOp c z .iszero [x] && k != 0 && lit c l == some ((W-1)/k) &&
+        (isOp c p .mul [x,y] || isOp c p .mul [y,x])
+      | _, _ => false
+    | _ => false
+  | _, _, _ => false
+
+private theorem productTest_ok (h : Values c r v) {w a b} (e : productTest c w a b = true) :
+    v w = v a &&& v b := by
+  unfold productTest at e
+  split at e <;> try contradiction
+  · rename_i ha hb hw
+    simp only [h.op ha, h.op hb, h.op hw, h.eqOp e, List.map, Op.eval]
+    change (if _ ||| _ = 0 then _ else _) = _
+    simp only [Nat.or_eq_zero_iff]
+    split <;> split <;> split <;> first | rfl | simp_all
+  · rename_i ha hb hw
+    split at e <;> try contradiction
+    rename_i he
+    split at e <;> try contradiction
+    rename_i p d k hq hk
+    simp only [Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq, bne_iff_ne] at e
+    obtain ⟨⟨⟨⟨rfl,hz⟩,pos⟩,hl⟩,hp⟩ := e
+    have bound (x : Nat) : (W-1)/k < x ↔ W ≤ x*k := by
+      rw [Nat.div_lt_iff_lt_mul (Nat.pos_of_ne_zero pos)]
+      unfold W
+      constructor <;> intro <;> omega
+    rcases hp with hp | hp <;>
+      simp only [h.op ha, h.op hb, h.op hw, h.op he, h.op hq, h.eqOp hz, h.eqOp hp,
+        h.litEq hl, h.litEq hk, List.map, Op.eval, bound]
+    all_goals
+      try rw [Nat.mul_comm k]
+      rw [show ∀ x, (if W ≤ x*k then 1 else 0) = (if x*k < W then 0 else 1) from
+        fun x => by
+          by_cases l : x*k < W
+          · rw [ite_eq_right (Nat.not_le.mpr l), ite_eq_left l]
+          · rw [ite_eq_left (Nat.le_of_not_gt l), ite_eq_right l]]
+      exact (productOverflow _ _).symm
+
+-- Use a single wrapped subtraction for an absolute difference test.
+-- The second operand may be an arbitrary natural in a frame proof.
+private theorem near (x y : Nat) (hx : x < W) :
+    ((y + W - x) % W + (if y < x then 1 else 0)) % W < 2 ↔
+      (if (if x < y then 1 else 0) = 0 then (x + W - y) % W else (y + W - x) % W) < 2 := by
+  by_cases lt : y < x
+  · rw [ite_eq_left lt, ite_eq_right (Nat.not_lt.mpr (Nat.le_of_lt lt)), ite_eq_left rfl,
+      Nat.mod_eq_of_lt (show y + W - x < W by omega),
+      show x + W - y = x - y + W by omega, Nat.add_mod_right, Nat.mod_eq_of_lt (show x-y < W by omega)]
+    by_cases adj : x = y+1
+    · rw [show y + W - x + 1 = W by omega, Nat.mod_self]
+      constructor <;> intro <;> omega
+    · rw [Nat.mod_eq_of_lt (show y + W - x + 1 < W by omega)]
+      constructor <;> intro <;> omega
+  · rw [ite_eq_right lt, Nat.add_zero, Nat.mod_mod]
+    by_cases eq : x = y
+    · subst y; simp
+    · simp [show x < y by omega]
+
+private def nearby (c : Ctx) (r : Option Nat) (w t k : Nat) : Bool :=
+  match get c t, get c w with
+  | some (.ite i a b), some (.op .lt [sum,l]) =>
+    match get c i, get c sum with
+    | some (.op .lt [x,y]), some (.op .add [d,z]) =>
+      l == k && lit c k == some 2 && d == a && small c r x &&
+      isOp c a .sub [y,x] && isOp c b .sub [x,y] && isOp c z .lt [y,x]
+    | _, _ => false
+  | _, _ => false
+
+private theorem nearby_ok (h : Values c r v) {w t k} (e : nearby c r w t k = true) :
+    v w = Op.lt.eval [v t, v k] := by
+  unfold nearby at e
+  split at e <;> try contradiction
+  rename_i ht hw
+  split at e <;> try contradiction
+  rename_i hi hs
+  simp only [Bool.and_eq_true, beq_iff_eq] at e
+  obtain ⟨⟨⟨⟨⟨⟨rfl,hk⟩,rfl⟩,hx⟩,ha⟩,hb⟩,hz⟩ := e
+  simp only [h.branch ht, h.op hi, h.op hw, h.op hs, h.litEq hk, h.eqOp ha,
+    h.eqOp hb, h.eqOp hz, List.map, Op.eval, near _ _ (small_ok h hx)]
+
 def basic (c : Ctx) (r : Option Nat) (w : Nat) : Op → List Nat → Bool
   | .add, [a,b] => (a == b && twice c w a) ||
       (lit c a == some 0 && w == b && small c r b) || (lit c b == some 0 && w == a && small c r a)
@@ -839,7 +1014,7 @@ def basic (c : Ctx) (r : Option Nat) (w : Nat) : Op → List Nat → Bool
     | some d => (d == 0 && w == a) ||
         (decide (d < 256) && fits c a d (mask 256) && slice c w 16 a d (mask 256))
     | none => false
-  | .and, [a,b] =>
+  | .and, [a,b] => square c w a b || productTest c w a b ||
     match lit c b, lit c a with
     | some m, _ => slice c w 16 a 0 m || narrow c w a m
     | _, some m => slice c w 16 b 0 m || narrow c w b m
@@ -854,6 +1029,7 @@ def basic (c : Ctx) (r : Option Nat) (w : Nat) : Op → List Nat → Bool
       (lit c a == some 0 && isOp c w .iszero [b]) ||
       (lit c b == some 1 && w == a && flag c w) ||
       (lit c a == some 1 && w == b && flag c w)
+  | .lt, [a,b] => nearby c r w a b
   | .iszero, [a] => isOp c a .iszero [w] && flag c w
   | .mod, [a,m] => (w == a && (reduced c a m || belowMod c a m)) || fuseAdd c w a m
   | .mulmod, [x,y,m] => modular c w .mulmod x y m || delayed c w .mulmod x y m
@@ -892,6 +1068,8 @@ theorem basic_ok (h : Values c r v) {w o xs} (e : basic c r w o xs = true) :
     · cases e
   · rename_i a b
     change v w = v a &&& v b
+    rcases Bool.or_eq_true_iff.mp e with e | e
+    · exact (Bool.or_eq_true_iff.mp e).elim (square_ok h) (productTest_ok h)
     split at e
     · rename_i m hm
       rw [h.litEq hm]; exact (Bool.or_eq_true_iff.mp e).elim (slice_ok h w _ _ _ _) (narrow_ok h)
@@ -913,6 +1091,7 @@ theorem basic_ok (h : Values c r v) {w o xs} (e : basic c r w o xs = true) :
     · simp [h.eqOp b, h.litEq a, Op.eval]
     · simp [h.eqOp b, h.litEq a, Op.eval, eq_comm]
     all_goals rcases flag_ok h f with t | t <;> simp [h.litEq a, Op.eval, t]
+  · exact nearby_ok h e
   · obtain ⟨ha,f⟩ := Bool.and_eq_true_iff.mp e
     rcases flag_ok h f with t | t <;> simp [h.eqOp ha, Op.eval, t]
   · rcases Bool.or_eq_true_iff.mp e with e | e
