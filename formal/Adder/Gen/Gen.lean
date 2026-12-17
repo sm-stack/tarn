@@ -1161,6 +1161,11 @@ private def readMap (k : Kernel.Compiled) (term : String) (parse : String → Op
     unless id.toNat? == some u && ids.length == a.nodes.length do throw s!"bad MAP {u} size"
     let some ns := ids.mapM String.toNat? | throw "bad node number in MAP"
     lines := lines.drop 1
+    let mut edits := []
+    if let "JOIN" :: ids := words (lines.headD "") then
+      let some js := ids.mapM String.toNat? | throw "bad guard number in JOIN"
+      edits := js
+      lines := lines.drop 1
     let body := lines.takeWhile fun l => words l != ["O"]
     if body.length == lines.length then throw s!"unterminated rewrite unit {u}"
     lines := lines.drop (body.length + 1)
@@ -1174,9 +1179,9 @@ private def readMap (k : Kernel.Compiled) (term : String) (parse : String → Op
       | .nonzero x d xs => Req.nonzero (f x) d (xs.map f)
       | .ran x => .ran (f x)
       | .ranIf c x => .ranIf (f c) (f x)
-    let b : Body := ⟨nodes, a.next.map f, a.anext.map f, asks, a.stop.map f⟩
+    let b : Body := ⟨nodes, a.next.map f, a.anext.map f, Simplify.coalesce t.dst edits asks, a.stop.map f⟩
     if u > 0 && !Simplify.checks t [] none 0 ns.length then bounded := (u-1) :: bounded
-    units := units.push (a,b,t)
+    units := units.push (a,b,t,asks,edits)
   unless lines.isEmpty do throw "extra rewrite units"
   let mut defs := "set_option Elab.async false\nset_option maxRecDepth 8192\n\n"
   let mut mutants := ""
@@ -1184,7 +1189,7 @@ private def readMap (k : Kernel.Compiled) (term : String) (parse : String → Op
   let mut bodies := []
   let mut names := []
   defs := defs ++ s!"noncomputable def rwBound : List Nat := {list (bounded.map toString)}\n\n"
-  for ((a,b,t),u) in indexed units.toList do
+  for ((a,b,t,asks,edits),u) in indexed units.toList do
     let r := if u == 0 then none else Simplify.boundAt bounded (u-1) a
     let counter := match r with | none => "none" | some j => s!"(some {j})"
     for (body,side) in [(a,"rwOld"),(b,"rwNew")] do
@@ -1210,13 +1215,14 @@ private def readMap (k : Kernel.Compiled) (term : String) (parse : String → Op
       let name := s!"rwPart{u}_{lo}"
       defs := defs ++ s!"theorem {name} : Simplify.checks rwCert{u} rwBound {counter} {lo} {size} = true := by decide +kernel\n\n"
       proof := if lo == 0 then s!"(Simplify.passed {name})" else s!"(Simplify.Passed.join {proof} (Simplify.passed {name}))"
-    defs := defs ++ s!"theorem converted{u} : Simplify.Converts rwBound {counter} rwOld{u} rwNew{u} :=\n  ⟨rwCert{u}, {n}, ⟨by decide +kernel, by decide⟩, ⟨by decide +kernel, by decide⟩, {proof}, by decide +kernel⟩\n\n"
+    let plan := if edits.isEmpty then "" else s!" {asksText asks} {list (edits.map toString)}"
+    defs := defs ++ s!"theorem converted{u} : Simplify.Converts rwBound {counter} rwOld{u} rwNew{u}{plan} :=\n  ⟨rwCert{u}, {n}, ⟨by decide +kernel, by decide⟩, ⟨by decide +kernel, by decide⟩, {proof}, by decide +kernel⟩\n\n"
     mutants := mutants ++ rewriteMutants u a t bounded r counter
     if u > 0 then
       bodies := bodies ++ [b]
       names := names ++ [s!"rwNew{u}"]
       steps := steps ++ s!"  have h{u} := h{u-1}.extend (a := rwOld{u}) (b := rwNew{u}) (by decide +kernel) (by decide +kernel) converted{u}\n"
-  let some (_,top,_) := units[0]? | throw "missing top"
+  let some (_,top,_,_,_) := units[0]? | throw "missing top"
   let mid : Kernel.Compiled := ⟨top.nodes, top.next, bodies, top.requires, k.modulus⟩
   defs := defs ++ s!"noncomputable def intermediate : Adder.Kernel.Compiled :=\n  ⟨rwNew0.nodes, rwNew0.next, {list names}, rwNew0.requires, {k.modulus}⟩\n\n"
   defs := defs ++ s!"theorem rewritten (cd : Call) : intermediate.outcome cd = {term}.outcome cd ∧ intermediate.denote cd = {term}.denote cd := by\n"

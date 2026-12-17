@@ -15,9 +15,9 @@ sizes exclude creation code.
 | [Lighter BLS12-381 PLONK](zklighter/README.md) · batches 293213 and 293211 | 354,160 | 10,281 B | Solidity used 357,074 gas (−0.82% for Adder) and 8,073 B. | 55 per key | 12/12 |
 | [Ziren STARK](ziren/README.md) · `CompactShrink` | **9,508,168** raw / 9,811,299 Mode 3 | 47,046 B across 2 contracts | OPSuccinct used 10,580,055 gas raw (−10.13% for Adder) and 10,790,610 in Mode 3 (−9.08%). | 261 | 5/5 |
 | [Airbender v3](airbender/README.md) · `ethproofs_soundcalc` | **3,056,812** raw / 3,219,073 wrapped | 43,045 B across 2 contracts | ZKsync’s published Yul verifier used 3,656,477 gas. Adder saved 16.40% raw and 11.96% wrapped. | 133 | 54/54 |
-| [Curve StableSwap-NG Math](curve-stableswap/README.md) · 13 fixtures covering `get_D`, `get_y` and `get_y_D` on 2-, 3- and 4-coin pools plus `exp` | 38,831 total | 2,570 B | Solidity 0.8.30 (`--via-ir`) used 74,150 gas (−47.6% for Adder) and 2,825 B. | 12 | 14/14 (5 × 512 = 2,560 fuzz runs) |
+| [Curve StableSwap-NG Math](curve-stableswap/README.md) · 13 fixtures covering `get_D`, `get_y` and `get_y_D` on 2-, 3- and 4-coin pools plus `exp` | 38,139 total | 2,553 B | Solidity 0.8.30 (`--via-ir`) used 74,150 gas (−48.6% for Adder) and 2,825 B. | 11 | 14/14 (5 × 512 = 2,560 fuzz runs) |
 | [leanXMSS](lean-xmss/README.md) | 13,137 | 7,940 B | Adder saved 9.79% vs EF Yul (14,563), 26.69% vs sys-asm (17,920) and 94.45% vs Solidity (236,633). | 62 | 2/2 |
-| [Nitro P-384](nitro-p384/README.md) · 5 signatures | 14,557,405 hinted (~2.91M/sig) / 27,183,965 Jacobian (~5.44M/sig) | 4,311 B / 4,929 B | Hinted saved 41.18% vs Base Solidity (24,749,459). Jacobian used 0 B of hints and reduced calldata by 98.15%. | 32 / 33 | 18/18 combined |
+| [Nitro P-384](nitro-p384/README.md) · 5 signatures | 14,555,785 hinted (~2.91M/sig) / 27,183,950 Jacobian (~5.44M/sig) | 4,112 B / 4,896 B | Hinted saved 41.19% vs Base Solidity (24,749,459). Jacobian used 0 B of hints and reduced calldata by 98.15%. | 31 / 32 | 18/18 combined |
 
 <details>
 <summary>Runtime SHA-256 digests for the nine Core ports</summary>
@@ -26,7 +26,7 @@ sizes exclude creation code.
 | --- | --- |
 | Broadcaster | `97030fb1322f7750aa3372b465751e82ecf829ab07315d7fd6cab26f97842fb7` |
 | Falcon-512 | `0ecae535863f9047f147294eea6d81c971cded1e2af1acf41ba186e3bbbd74c1` |
-| Curve StableSwap-NG Math | `5ad6c9063064311150429fd1d71f23b14200d4d5aae6d538b08b80c9cbe94376` |
+| Curve StableSwap-NG Math | `413c7ae2e2e064197771e8316cc113a5de118dae988915af4febef81291858da` |
 | ML-DSA-44 | `7a0d3c7c0beabc64c0d91c1968172a676a498506812fc86f32609ae962532a49` |
 | Lighter · Ethereum | `4a8056fa5d253eb78990f91290aa7bd32c0c4958f2f465840fecf29632992d2d` |
 | Lighter · GitHub | `c00a634b38445c4a175034123042348ab0d3fddda3d54f2a2a607aba4595bc7a` |
@@ -35,8 +35,8 @@ sizes exclude creation code.
 | Airbender · Main | `02a374c1f38a22e3fcb64c42212bc265edf0641b0c20ff14f2c97d886aab0f72` |
 | Airbender · satellite | `1c3baaf4f33bba3658fee685d81ca7b62209643512b40b05b811c2936fb86765` |
 | leanXMSS | `3e5d7a936b816d66e56567bc9073493533ca38a32d7643178aff8363b221e430` |
-| Nitro P-384 · hinted | `f5c3b995ae3deaba4d6324db47800fdcfeadd095dc90c8ef13fb13fe2bcd97c6` |
-| Nitro P-384 · Jacobian | `f3e2ff2436fce8f5268d322768ebf776ff4e29a73e2bdf7eb0a10d1e25dca52e` |
+| Nitro P-384 · hinted | `908de2936306f57e593a18aefe7c2b072fc95abf5f69be05f03c5b7e6c9c3863` |
+| Nitro P-384 · Jacobian | `2f077403e3b855fe9622b513543288c9ebfb227dbd0c74deafa469539d84582e` |
 
 </details>
 
@@ -80,9 +80,9 @@ require separate evidence.
 - **Airbender** uses one 109,268 B registry proof. The wrapped call includes
   the 590 B `IVerificationRegistry` adapter and registry call. Both sit
   outside the raw theorem.
-- **Curve StableSwap-NG Math** uses 32.0–52.3% less gas in Adder than in
+- **Curve StableSwap-NG Math** uses 33.6–52.9% less gas in Adder than in
   Solidity across the nine pool calls. The four `exp` calls cost 1,992 gas
-  in Adder vs 2,368 in Solidity. Adder’s runtime is 255 B smaller.
+  in Adder vs 2,368 in Solidity. Adder’s runtime is 272 B smaller.
 
 ## Reproduction
 

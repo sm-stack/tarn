@@ -702,6 +702,11 @@ private def recordType (env : Environment) (c : Name) : Bool :=
     (env.getModuleIdxFor? c).all fun i =>
       ![`Lean, `Std, `Init, `Adder].contains env.header.moduleNames[i.toNat]!.getRoot
 
+-- Nominal words have one scalar slot, but their constructors and
+-- bounds must be exposed when proving a closed helper against that slot.
+private def frameRecord (env : Environment) (t : Name) : Bool :=
+  recordType env t || t == ``U256 || t == ``Word256
+
 private def recordFields? (t : Expr) : MetaM (Option (Name × Array Expr)) := do
   if t.isAppOf ``CallArray || t.isConstOf `Adder.Prelude.BytesSlice || t.isConstOf `Adder.Surface.BytesSlice then
     return some (t.getAppFn.constName! ++ `mk, #[mkConst ``Nat, mkConst ``Nat])
@@ -3299,7 +3304,7 @@ def inlineLink (rhs primary : Expr) (caller : Name := .anonymous) : MetaM Expr :
     -- A fallible record frame also needs its constructor exposed before
     -- the caller can match a loop over the unpacked slots.
     let record := givesMay info.type &&
-      info.type.getUsedConstants.any (recordType env)
+      info.type.getUsedConstants.any (frameRecord env)
     let localLoop := !adder.closedFrames.get (← getOptions) &&
       info.value.getUsedConstants.contains ``Core.forLoop
     if !record && !localLoop && adder.scalarFrames.get (← getOptions) && plainFn.hasTag env c &&
@@ -3573,6 +3578,10 @@ private def sameBindProof (l r h : Expr) (go : Expr → Expr → Expr → MetaM 
 -- tests. Mirror that distribution on the interpreter side, preserving
 -- the callee's result encoding in the success continuation.
 private partial def linkTests (lhs src : Expr) : MetaM Expr := do
+  if src.isAppOfArity ``Except.bind 5 then
+    let x := src.getArg! 3
+    if x.isAppOfArity ``Pure.pure 4 || x.isAppOfArity ``Except.ok 3 then
+      return ← linkTests lhs (src.appArg!.beta #[x.appArg!])
   let choice := src.isAppOfArity ``_root_.ite 5
   unless choice || src.getAppFn.isFVar || src.isAppOf ``Except.bind do return ← mkEqRefl src
   -- Use the interpreter equations before exposing a choice. Conversion
@@ -3633,6 +3642,9 @@ private partial def linkTests (lhs src : Expr) : MetaM Expr := do
       let h := mkAppN (mkConst ``frameChoice) #[b.getArg! 1,b.getArg! 2,t.getArg! 1,t.getArg! 2,
         t.getArg! 3,t.appArg!,b.appArg!]
       return ← mkEqTrans h (← linkTests (← inferType h).appArg! src)
+    -- A throwing arm has no continuation. Its result type can be a
+    -- nominal word on one side and the frame's scalar slot on the other.
+    if t.isAppOf ``Except.error then return ← mkEqRefl src
     -- Match the retained call once, then link its success continuation.
     if src.isAppOfArity ``Except.bind 5 then
       return ← sameBindProof b src (← mkEqRefl t) (fun _ => linkTests)
@@ -5119,7 +5131,7 @@ def declareArr (name : Name) (say : Option (Name × Name) := none) (as : Option 
         let raw ← liftTermElabM do
           let ty := (← getConstInfo c).type
           let env ← getEnv
-          return !ty.getUsedConstants.any (fun t => recordType env t || t == ``Option || t == ``Bool)
+          return !ty.getUsedConstants.any (fun t => frameRecord env t || t == ``Option || t == ``Bool)
         if raw && (takes.filter (!·)).size == pk.size then
           let helper := mkIdent (`_root_ ++ c)
           let ws := mkIdent `ws

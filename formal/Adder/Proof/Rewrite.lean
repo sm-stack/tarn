@@ -891,14 +891,187 @@ theorem Agree.asksEq (h : Agree μ cd L L' env g ir t n) : ∀ a b, asks t.atN n
   | .ran .. :: _, .nonzero .. :: _, e | .ran .. :: _, .ranIf .. :: _, e
   | .ranIf .. :: _, .nonzero .. :: _, e | .ranIf .. :: _, .ran .. :: _, e => by simp [asks] at e
 
+/-- A failure flag may be the input of ISZERO or the negation of the
+    requirement itself. Only its zero/nonzero status matters. -/
+def negates (c : Ctx) (i x : Nat) : Bool :=
+  isOp c i .iszero [x] || isOp c x .iszero [i]
+
+theorem negates_ok {c : Ctx} {v : Nat → Nat} (h : Values c r v) {i x}
+    (e : negates c i x = true) : v x = 0 ↔ v i ≠ 0 := by
+  rcases Bool.or_eq_true_iff.mp e with e | e <;>
+    simp only [h.eqOp e, List.map, Op.eval] <;> split <;> simp_all
+
+-- A square that fits also guarantees the double fits. Retain the
+-- existing guard when its OR already includes the high half.
+def coversDouble (c : Ctx) (i j : Nat) : Bool :=
+  match get c i, get c j with
+  | some (.op .iszero [a]), some (.op .iszero [b]) =>
+    match get c a, get c b with
+    | some (.op .or [s,_]), some (.op .lt [d,y]) =>
+      match get c s with
+      | some (.op .shr [k,x]) => lit c k == some 128 && x == y && twice c d y
+      | _ => false
+    | _, _ => false
+  | _, _ => false
+
+theorem coversDouble_ok {c : Ctx} {v : Nat → Nat} (h : Values c r v) {i j}
+    (e : coversDouble c i j = true) (hi : v i ≠ 0) : v j ≠ 0 := by
+  unfold coversDouble at e
+  split at e <;> try contradiction
+  rename_i ha hb
+  split at e <;> try contradiction
+  rename_i hor hlt
+  split at e <;> try contradiction
+  rename_i k x hs
+  simp only [Bool.and_eq_true, beq_iff_eq] at e
+  obtain ⟨⟨hk,rfl⟩,hd⟩ := e
+  simp only [h.op ha, h.op hor, List.map, Op.eval] at hi
+  split at hi <;> try contradiction
+  rename_i hz
+  have zero := (Nat.or_eq_zero_iff.mp hz).1
+  simp only [h.op hs, List.map, Op.eval, h.litEq hk, ite_eq_left (show 128 < 256 by decide)] at zero
+  have bound : v x < 2^128 := by
+    have := (Nat.div_lt_iff_lt_mul (show 0 < 2^128 by decide)).mp (show v x / 2^128 < 1 by omega)
+    omega
+  have fit : v x * 2 < W := by unfold W; omega
+  simp [h.op hb, h.op hlt, Op.eval, twice_ok h hd, Nat.mod_eq_of_lt fit] <;> omega
+
+def joined (c : Ctx) (i j w : Nat) : Bool :=
+  (w == i && coversDouble c i j) || match get c w with
+  | some (.op .iszero [z]) =>
+    match get c z with
+    | some (.op .or [a,b]) => negates c i a && negates c j b
+    | _ => false
+  | _ => false
+
+theorem joined_ok {c : Ctx} {v : Nat → Nat} (h : Values c r v) {i j w}
+    (e : joined c i j w = true) : v w ≠ 0 ↔ v i ≠ 0 ∧ v j ≠ 0 := by
+  unfold joined at e
+  rcases Bool.or_eq_true_iff.mp e with e | e
+  · obtain ⟨hw,hc⟩ := Bool.and_eq_true_iff.mp e
+    rw [eq_of_beq hw]
+    exact ⟨fun hi => ⟨hi, coversDouble_ok h hc hi⟩, And.left⟩
+  split at e <;> try contradiction
+  rename_i hw
+  split at e <;> try contradiction
+  rename_i hz
+  obtain ⟨a,b⟩ := Bool.and_eq_true_iff.mp e
+  rw [← negates_ok h a, ← negates_ok h b, h.op hw]
+  simp only [List.map, Op.eval, h.op hz]
+  rw [← Nat.or_eq_zero_iff]
+  split <;> simp_all
+
+/-- Zero advances one requirement. A positive entry proposes a new
+    guard for the next two. Calls (including guarded calls) are barriers. -/
+def joinRun (c : Ctx) : List Nat → List Req → List Req
+  | [], rs => rs
+  | _ :: _, [] => []
+  | 0 :: edits, q :: rs => q :: joinRun c edits rs
+  | (w+1) :: edits, .nonzero i a xs :: .nonzero j b ys :: rs =>
+    if a == b && xs == ys && joined c i j w then
+      joinRun c edits (.nonzero w a xs :: rs)
+    else .nonzero i a xs :: .nonzero j b ys :: rs
+  | _ :: _, rs => rs
+
+theorem joinRun_ok {c : Ctx} {vs : List Nat} (h : Values c r (nth vs))
+    (ar : List (List Nat)) (L : Loops) (g : List Node) (edits : List Nat) (rs : List Req) :
+    firstFailure L g vs ar (joinRun c edits rs) = firstFailure L g vs ar rs := by
+  induction edits generalizing rs with
+  | nil => rfl
+  | cons w edits ih =>
+    unfold joinRun
+    split <;> try rfl
+    · rename_i q qs eq
+      cases eq
+      cases q <;> simp only [firstFailure, ih]
+    · rename_i eq
+      cases eq
+      split
+      · rename_i e
+        simp only [Bool.and_eq_true, beq_iff_eq] at e
+        obtain ⟨⟨rfl,rfl⟩,join⟩ := e
+        rw [ih]
+        have hj := joined_ok h join
+        simp only [firstFailure]
+        split
+        · rename_i hw
+          split
+          · rfl
+          · rename_i hi
+            split
+            · rfl
+            · exact False.elim (hj.mpr ⟨hi, by assumption⟩ hw)
+        · rename_i hw
+          rw [ite_eq_right (hj.mp hw).1, ite_eq_right (hj.mp hw).2]
+      · rfl
+
+-- A nonzero wrapped product proves both factors nonzero even for
+-- unbounded frame inputs. Forget these facts at every call boundary.
+private def factors (c : Ctx) (i : Nat) : List Nat :=
+  match get c i with
+  | some (.op .mul [x,y]) => [x,y]
+  | _ => []
+
+private def prune (c : Ctx) (known : List Nat) : List Req → List Req
+  | [] => []
+  | .nonzero i d xs :: rs =>
+    if known.contains i then prune c known rs
+    else .nonzero i d xs :: prune c (factors c i ++ known) rs
+  | q :: rs => q :: prune c [] rs
+
+private theorem prune_ok {c : Ctx} {vs : List Nat} (h : Values c r (nth vs))
+    (ar : List (List Nat)) (L : Loops) (g : List Node) (rs : List Req)
+    (known : List Nat) (ok : ∀ i ∈ known, nth vs i ≠ 0) :
+    firstFailure L g vs ar (prune c known rs) = firstFailure L g vs ar rs := by
+  induction rs generalizing known with
+  | nil => rfl
+  | cons q rs ih =>
+    have empty := ih [] (by simp)
+    cases q with
+    | ran | ranIf => simp only [prune, firstFailure, empty]
+    | nonzero i d xs =>
+      simp only [prune]
+      split
+      · rename_i hi
+        rw [ih known ok, firstFailure, ite_eq_right (ok i (List.mem_of_elem_eq_true hi))]
+      · simp only [firstFailure]
+        split
+        · rfl
+        · rename_i nz
+          apply ih
+          intro j hj
+          rcases List.mem_append.mp hj with hj | hj
+          · unfold factors at hj
+            split at hj <;> try contradiction
+            rename_i hm
+            simp only [h.op hm, List.map, Op.eval] at nz
+            simp only [List.mem_cons, List.not_mem_nil, or_false] at hj
+            rcases hj with rfl | rfl <;> intro z <;> simp [z] at nz
+          · exact ok j hj
+
+def coalesce (c : Ctx) (edits : List Nat) (rs : List Req) : List Req :=
+  if edits.isEmpty then rs else joinRun c edits (prune c [] rs)
+
+theorem coalesce_ok {c : Ctx} {vs : List Nat} (h : Values c r (nth vs))
+    (ar : List (List Nat)) (L : Loops) (g : List Node) (edits : List Nat) (rs : List Req) :
+    firstFailure L g vs ar (coalesce c edits rs) = firstFailure L g vs ar rs := by
+  unfold coalesce
+  split
+  · rfl
+  · exact (joinRun_ok h ar L g edits _).trans (prune_ok h ar L g rs [] (by simp))
+
 def ends (t : Cert) (n : Nat) (a b : Body) : Bool :=
   decide (b.next = a.next.map t.atN ∧ b.anext = a.anext.map t.atN ∧ b.stop = a.stop.map t.atN) &&
     allBelowB n (a.next ++ a.anext ++ a.stop.toList) && asks t.atN n a.requires b.requires
 
-structure Converts (ls : List Nat) (r : Option Nat) (a b : Body) : Prop where
-  valid : ∃ (t : Cert) (n : Nat), CtxOk a.nodes t.src ∧ CtxOk b.nodes t.dst ∧ Passed t ls r 0 n ∧ ends t n a b = true
+/-- A plain MAP preserves the mapped requirements directly. A JOIN
+    additionally supplies their pre-merge list and a checked edit script. -/
+def Converts (ls : List Nat) (r : Option Nat) (a b : Body)
+    (mappedReqs : List Req := b.requires) (edits : List Nat := []) : Prop :=
+  ∃ (t : Cert) (n : Nat), CtxOk a.nodes t.src ∧ CtxOk b.nodes t.dst ∧ Passed t ls r 0 n ∧
+    ends t n a ⟨b.nodes, b.next, b.anext, mappedReqs, b.stop⟩ = true ∧ coalesce t.dst edits mappedReqs = b.requires
 
-variable {a b : Body}
+variable {a b : Body} {mappedReqs : List Req} {edits : List Nat}
 
 def runBody (μ : Nat) (cd : Call) (L : Loops) (env : Env) (a : Body) :=
   let v := eval μ cd L env a.nodes
@@ -921,11 +1094,15 @@ theorem Agree.run (h : Agree μ cd L L' env a.nodes b.nodes t n) (he : ends t n 
       have hi := h.word (below i (by simp [hx]))
       simp [hi]
 
-theorem Converts.run (e : Converts ls r a b) (hl : Rel ls L L') (hb : Bound r env) :
+theorem Converts.run (e : Converts ls r a b mappedReqs edits) (hl : Rel ls L L') (hb : Bound r env) :
     runBody μ cd L' env b = runBody μ cd L env a := by
-  obtain ⟨t,n,hg,hi,ok,he⟩ := e.valid
+  obtain ⟨t,n,hg,hi,ok,he,hreq⟩ := e
   have h := agree (μ := μ) (cd := cd) hl hg hi hb ok
-  exact h.run he
+  refine Eq.trans ?_ (h.run (b := ⟨b.nodes, b.next, b.anext, mappedReqs, b.stop⟩) he)
+  have hv := values (μ := μ) (cd := cd) (L' := L') (env := env) (r := none) hi (by intro j hj; cases hj)
+  unfold runBody
+  rw [← hreq]
+  exact Prod.ext (coalesce_ok hv _ _ _ _ _) rfl
 
 def boundAt (ls : List Nat) (i : Nat) (a : Body) : Option Nat :=
   if ls.contains i then some a.next.length else none
@@ -944,7 +1121,7 @@ theorem turnOf (eq : runBody μ cd L' (loopEnv a.next.length σ k) b =
   · cases hs
   · simp only [Option.some.inj hs]
 
-theorem Converts.turnEq {i : Nat} (e : Converts ls (boundAt ls i a) a b) (hl : Rel ls L L')
+theorem Converts.turnEq {i : Nat} (e : Converts ls (boundAt ls i a) a b mappedReqs edits) (hl : Rel ls L L')
     (k : Nat) (hk : ls.contains i = true → k < W) (σ : St) :
     turn μ cd L' b k σ = turn μ cd L a k σ := by
   have hb : Bound (boundAt ls i a) (loopEnv a.next.length σ k) := by
@@ -956,7 +1133,7 @@ theorem Converts.turnEq {i : Nat} (e : Converts ls (boundAt ls i a) a b) (hl : R
   have eq := e.run (μ := μ) (cd := cd) hl hb
   exact turnOf eq
 
-theorem Converts.turnsEq {i : Nat} (e : Converts ls (boundAt ls i a) a b) (hl : Rel ls L L') :
+theorem Converts.turnsEq {i : Nat} (e : Converts ls (boundAt ls i a) a b mappedReqs edits) (hl : Rel ls L L') :
     ∀ k σ, (ls.contains i = true → k < W) → turns μ cd L' b k σ = turns μ cd L a k σ
   | 0, _, _ => rfl
   | k+1, σ, hk => by
@@ -972,7 +1149,7 @@ theorem callOf (eq : runBody μ cd L' (callEnv σ) b = runBody μ cd L (callEnv 
     | some d => Ended.failed d
     | none => Ended.done ⟨p.2.1,p.2.2.1⟩) eq
 
-theorem Converts.callEq {i : Nat} (e : Converts ls (boundAt ls i a) a b) (hl : Rel ls L L')
+theorem Converts.callEq {i : Nat} (e : Converts ls (boundAt ls i a) a b mappedReqs edits) (hl : Rel ls L L')
     (σ : St) (hi : ls.contains i = false) : applied μ cd L' b σ = applied μ cd L a σ := by
   have hb : Bound (boundAt ls i a) (callEnv σ) := by unfold boundAt; rw [hi]; simp [Bound]
   have eq := e.run (μ := μ) (cd := cd) hl hb
@@ -985,7 +1162,7 @@ theorem initial (ls : List Nat) (μ : Nat) (cd : Call) (bs ds : List Body) :
   ⟨fun _ _ _ _ => rfl, fun _ _ _ => rfl⟩
 
 theorem Rel.extend (h : Rel ls (loopsBelow μ cd bs n) (loopsBelow μ cd ds n))
-    (ha : bodyAt bs n = some a) (hb : bodyAt ds n = some b) (e : Converts ls (boundAt ls n a) a b) :
+    (ha : bodyAt bs n = some a) (hb : bodyAt ds n = some b) (e : Converts ls (boundAt ls n a) a b mappedReqs edits) :
     Rel ls (loopsBelow μ cd bs (n+1)) (loopsBelow μ cd ds (n+1)) := by
   constructor
   · intro i k σ hk
@@ -1013,7 +1190,7 @@ theorem soundOf {k d : Compiled} (cd : Call) (hm : d.modulus = k.modulus)
 
 theorem sound {k d : Compiled} (cd : Call) (hm : d.modulus = k.modulus)
     (h : Rel ls (loopsOf k.modulus cd k.bodies) (loopsOf k.modulus cd d.bodies))
-    (e : Converts ls none (top k) (top d)) :
+    (e : Converts ls none (top k) (top d) mappedReqs edits) :
     d.outcome cd = k.outcome cd ∧ d.denote cd = k.denote cd := by
   have eq := e.run (cd := cd) (μ := k.modulus) (env := noEnv) h (by simp [Bound])
   exact soundOf cd hm eq
