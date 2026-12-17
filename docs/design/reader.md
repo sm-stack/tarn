@@ -5,6 +5,21 @@ definition into a kernel and constructs an equation relating the two.
 The reader runs during elaboration. The kernel checks its output.
 A successful translation still needs a [bytecode proof](layers.md).
 
+## Reader modules
+
+Import `Adder.Surface.Read` for the commands. Its implementation lives
+under [Read](../../formal/Adder/Surface/Read/). `Base` supplies the reader
+state, slot markers and diagnostics. Three modules build on that layer.
+
+- `Transform` prepares the source and decides whether to keep arrays.
+- `Reify` evaluates Lean terms symbolically and records bindings.
+- `Schedule` rewrites marked array literals using the supplied join policy
+  and callee effects. It has no access to the elaboration state.
+
+`Program` uses one reading to emit the original and scheduled literals.
+`Link` constructs the source and schedule equations. `Driver` declares
+the entry, checks it and composes its outcome theorem.
+
 ## Find the specification
 
 Start with the entry configured in `Adder.toml`.
@@ -204,6 +219,28 @@ For loops over arrays, keep the count, captured values and updated
 arrays separate. The reader can choose a different schedule for
 temporary arrays when it also produces evidence relating the schedules.
 A potentially failing loop requires special care under a choice.
+
+### Removing loop captures
+
+[ApPass](../../formal/Adder/Surface/ApPass.lean) operates on `Ap` values.
+A loop runs its turn in a fresh frame. Only the returned state crosses
+back to the caller. `Ap.thin` removes unused array captures from wide
+loops and redirects reads in the turn. It leaves local slot numbers
+alone. If a write could overwrite the capture interval or a read would
+change meaning, it keeps the original layout.
+
+For an entry with a wide loop, `f.link` relates `f.raw` to the source.
+The scheduler supplies a separate equation if it changes the program.
+The resulting `f.beforeThin` is the input to `Ap.thin`. As with literal
+tables, evaluation proposes a closed value. The kernel checks
+`f.thinEq : f.body = Ap.thin f.beforeThin` by definitional equality.
+Keeping this check separate frees the reduction cache before checking
+the compiled body. The driver uses
+`Ap.thin_sound` once to relate `f.body` to that input for any continuation.
+The theorem concerns `Ap.run`. The reader still proves `Ap.checked` for
+the final body, and bytecode verification remains a separate obligation.
+[ApPassTest](../../formal/Test/ApPassTest.lean) checks layouts and a
+complete `plain_kernel` declaration.
 
 ## Library refinements
 
