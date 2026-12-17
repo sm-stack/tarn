@@ -148,10 +148,10 @@ open Lean Meta Elab Term Command
 
 -- Never inherit a caller's unrestricted transparency or unlimited budget.
 -- Lean counts internal heartbeats in thousandths of an option unit.
-private def limited {α} (mode : TransparencyMode) (act : MetaM α) : MetaM α := do
+private def limited {α} (mode : TransparencyMode) (act : MetaM α) (budget := 200000) : MetaM α := do
   let used ← IO.getNumHeartbeats
   let ctx ← readThe Lean.Core.Context
-  let cap := used - ctx.initHeartbeats + 200000000
+  let cap := used - ctx.initHeartbeats + budget * 1000
   let limit := if ctx.maxHeartbeats == 0 then cap else min cap ctx.maxHeartbeats
   withTheReader Lean.Core.Context (fun c => {c with maxHeartbeats := limit}) do
     let result ← withTransparency mode act
@@ -162,12 +162,13 @@ private def headForm (x : Expr) := limited .default (whnf x)
 private def headFormAll (x : Expr) := limited .all (whnf x)
 private def sameTerm (x y : Expr) := limited .default (isDefEq x y)
 
--- Native kernel reductions have fixed transparency. Charge their work
--- to the same local budget before proceeding to the next reader step.
-private def kernelHead (e : Expr) := limited .all do
+-- Native kernel reductions have fixed transparency. Check the budget on
+-- return. A single reduction of the 36-endpoint SPHINCS program takes
+-- about 238,000 heartbeats on Lean 4.36. Respect tighter caller limits.
+private def kernelHead (e : Expr) := limited .all (budget := 300000) do
   return Lean.Kernel.whnf (← getEnv) (← getLCtx) e
 
-private def kernelSame (x y : Expr) := limited .all do
+private def kernelSame (x y : Expr) := limited .all (budget := 300000) do
   return Lean.Kernel.isDefEqGuarded (← getEnv) (← getLCtx) x y
 
 /-- The operations on words, each with the instruction it is. -/
