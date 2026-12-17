@@ -173,6 +173,10 @@ fn prune_parts(names: &[String]) -> Result<()> {
 }
 
 impl Project {
+    pub(super) fn proof_limit(&self) -> usize {
+        self.proof_split_segments.unwrap_or(24).saturating_mul(2048).clamp(8192, 65536)
+    }
+
     pub(super) fn verify(&self, runs: u64) -> Result<Vec<u8>> {
         self.check_proof(runs, false)
     }
@@ -236,12 +240,10 @@ impl Project {
         };
         // GenArr takes a soft source-byte limit instead of an output path
         // in modules mode. It splits only at declaration boundaries.
-        let limit = threshold
-            .saturating_mul(2048)
-            .clamp(8192, 65536)
-            .to_string();
+        let limit = self.proof_limit();
+        let limit_arg = limit.to_string();
         let output = if mode == "modules" {
-            &limit
+            &limit_arg
         } else if split {
             "Artifact.unsplit"
         } else {
@@ -261,6 +263,7 @@ impl Project {
             r.address()
         )).unwrap_or_default();
         let gen = include_str!("Gen.lean")
+            .replace("@CLAIM@", &include_str!("Claim.lean").replace("@SOURCE@", "`@ENTRY@"))
             .replace("@MODULE@", module)
             .replace("@ENTRY@", entry)
             .replace("@LIB@", lib)
@@ -299,7 +302,23 @@ impl Project {
         if hit {
             println!("Proof generation cache hit");
         } else {
-            lake(&["env", "lean", "Gen.lean"])?;
+            if let Some(pool) = &self.workers {
+                let mode = if bundle.is_some() {
+                    "bundle"
+                } else if mode == "structured" && has("low") {
+                    "array"
+                } else {
+                    mode
+                };
+                worker::Request {
+                    module, entry, base: &base, bundle: bundle.as_ref(), limit,
+                    mode, split, tree, rom: rom.as_ref(),
+                }
+                .generate(pool, Path::new("."), Path::new("."))
+                .map_err(|e| format!("proof generation failed\n{e}"))?;
+            } else {
+                lake(&["env", "lean", "Gen.lean"])?;
+            }
             if tree {
                 split_tree_data()?;
             }

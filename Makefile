@@ -47,7 +47,7 @@ check-bridge:
 	cd bridges/ethlib && lake build
 
 lean:
-	cd formal && lake build Adder Test
+	cd formal && lake build Adder Test adder-gen-worker
 
 # The opcodes `adder pack` reads a code by are the model's.
 rules: build test lean

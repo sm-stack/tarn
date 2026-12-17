@@ -281,7 +281,7 @@ fn core_hashes(core: &Path) -> Result<Vec<(&'static str, String)>> {
 
 impl Project {
     pub(super) fn audit(
-        &self,
+        &mut self,
         supplied: Option<Vec<u8>>,
         supplied_rom: Option<Vec<u8>>,
     ) -> Result<()> {
@@ -292,6 +292,9 @@ impl Project {
         }
         let hashes = core_hashes(&core)?;
         self.ensure_formal()?;
+        if self.workers.is_none() {
+            self.workers = worker::Pool::discover(self)?;
+        }
         let runs = self.optimizer_runs.unwrap_or(200);
         let runtime = format!("out/{}.hex", self.name);
         if !Path::new(&runtime).is_file() {

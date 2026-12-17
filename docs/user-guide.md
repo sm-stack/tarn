@@ -621,6 +621,28 @@ lose on price. Time limits and layout budgets can cause expected skips.
 Use `adder build --strict-trials` or set `ADDER_STRICT_TRIALS=1` to fail
 on internal errors such as a rejected proof, even if another plan works.
 
+`make lean` also builds `formal/.lake/build/bin/adder-gen-worker`. Adder
+uses the executable when present. Set `ADDER_GEN_WORKER=1` to require it
+and build it on demand, or `ADDER_GEN_WORKER=0` to run the generator with
+`lake env lean`. The reader exports the kernel as data once per source
+placement. Each native process handles one request at a time and keeps
+the last decoded kernel. Proof files still go through Lean verification.
+
+The pool starts processes on demand, up to the smallest of `--opt-jobs`,
+`-j` and two. Adder retries a broken connection once and retires a worker
+after a request if its resident memory exceeds `ADDER_GEN_WORKER_RSS_MB`
+(default 1536 MiB). This bounds retained memory between requests. Set
+`ADDER_BUILD_TRACE=1` to see worker PIDs, elapsed time and RSS. Changes to
+the worker binary or the Lean library invalidate cached trials.
+
+To compare proof generation, run `ADDER_GEN_WORKER=1 adder build` in
+`benchmarks/curve-stableswap`, `benchmarks/nitro-p384/test/layout`,
+`benchmarks/nitro-p384/hinted` and `tests/fixtures/control-arrays/bundle`.
+From the repository root run
+`cargo test --release --bin adder worker::tests -- --ignored --nocapture --test-threads=1`.
+The comparison checks all files produced by each bundle trial and reports
+median latency over five runs per generator after one warmup each.
+
 For projects without explicit frames, the optimizer can also share a
 repeated arithmetic helper defined in `src/Main.lean`. For split array
 projects it can inline a leaf in one caller while keeping it shared
