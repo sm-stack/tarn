@@ -59,6 +59,7 @@ const IMPLEMENTED_BY: &str = concat!("implemented", "_by");
 // axiom check. Ignore ordinary string literals, line and nested block comments.
 fn scan(file: &Path, source: &str) -> Result<()> {
     let mut depth = 0;
+    let mut after_hash = false;
     for (line, text) in source.lines().enumerate() {
         let mut quoted = false;
         let mut chars = text.chars().peekable();
@@ -80,8 +81,10 @@ fn scan(file: &Path, source: &str) -> Result<()> {
             } else if ch == '-' && chars.next_if_eq(&'-').is_some() {
                 break;
             } else if ch == '\'' && chars.clone().take(2).eq(['"', '\'']) {
+                after_hash = false;
                 chars.nth(1); // the character literal '"'
             } else if ch == '"' {
+                after_hash = false;
                 quoted = true;
             } else if ch.is_alphanumeric() || ch == '_' {
                 let mut token = ch.to_string();
@@ -90,6 +93,10 @@ fn scan(file: &Path, source: &str) -> Result<()> {
                 {
                     token.push(c);
                 }
+                if after_hash && token == "eval" {
+                    token.insert(0, '#');
+                }
+                after_hash = false;
                 if matches!(
                     token.as_str(),
                     "sorry" | "sorryAx" | "admit" | "axiom" | "native_decide" | "unsafe"
@@ -113,6 +120,12 @@ fn scan(file: &Path, source: &str) -> Result<()> {
                         | "builtin_initialize"
                         | "run_tac"
                         | "command_elab"
+                        | "#eval"
+                        | "term_elab"
+                        | "tactic"
+                        | "declare_syntax_cat"
+                        | "syntax_cat"
+                        | "local_macro"
                 ) {
                     return Err(format!(
                         "{}:{}: prohibited Lean token {token}",
@@ -121,6 +134,8 @@ fn scan(file: &Path, source: &str) -> Result<()> {
                     )
                     .into());
                 }
+            } else if !ch.is_whitespace() {
+                after_hash = ch == '#';
             }
         }
         if quoted {
@@ -217,7 +232,7 @@ pub(super) fn replay(
     }
     // Query the same declarations that leanchecker will replay. Main is
     // embedded in the selected export, so importing Main here would duplicate it.
-    let mut source = imports.clone();
+    let mut source = format!("{imports}#print axioms _root_.Verified.bytecode\n");
     for name in theorems {
         // Project::open validates every component before interpolation.
         source += &format!(
@@ -229,14 +244,15 @@ run_cmd do
 "#
         );
     }
-    let report = if !theorems.is_empty() || !reuse_lib {
-        write_changed("AuditReplay.lean", &source)?;
-        run_command(Command::new("lake").args([
-            "env", "lean", "-o", ".lake/build/lib/lean/AuditReplay.olean", "AuditReplay.lean",
-        ]))?
-    } else {
-        vec![]
-    };
+    write_changed("AuditReplay.lean", &source)?;
+    let report = String::from_utf8(run_command(Command::new("lake").args([
+        "env",
+        "lean",
+        "-o",
+        ".lake/build/lib/lean/AuditReplay.olean",
+        "AuditReplay.lean",
+    ]))?)?;
+    let axioms = bytecode_axioms(&report)?;
     if reuse_lib {
         // Without --fresh, leanchecker replays only named modules. Give
         // it the complete project list, including unused source modules.
@@ -250,11 +266,30 @@ run_cmd do
     } else {
         lake(&["env", "leanchecker", "--fresh", "AuditReplay"])?;
     }
+    println!("  Axioms {axioms} · 2 tamper checks passed · kernel replay passed");
     if !theorems.is_empty() {
         println!("  User theorems");
-        print!("{}", String::from_utf8(report)?);
+        for line in report
+            .lines()
+            .filter(|s| !s.starts_with("'Verified.bytecode' "))
+        {
+            println!("{line}");
+        }
     }
     Ok(())
+}
+
+fn bytecode_axioms(report: &str) -> Result<&str> {
+    let mut claims = report
+        .lines()
+        .filter_map(|s| s.strip_prefix("'Verified.bytecode' "));
+    let axioms = claims
+        .next()
+        .and_then(|s| s.strip_prefix("depends on axioms: "));
+    match axioms {
+        Some(list @ "[propext, Quot.sound]") if claims.next().is_none() => Ok(list),
+        _ => Err(format!("missing or unexpected Verified.bytecode axiom report:\n{report}").into()),
+    }
 }
 
 fn core_hashes(core: &Path) -> Result<Vec<(&'static str, String)>> {
@@ -264,6 +299,7 @@ fn core_hashes(core: &Path) -> Result<Vec<(&'static str, String)>> {
         ("Plain.lean", env!("ADDER_CORE_Plain")),
         ("Evm.lean", env!("ADDER_CORE_Evm")),
         ("Check.lean", env!("ADDER_CORE_Check")),
+        ("Core.lean", env!("ADDER_CORE_Core")),
     ] {
         let source = fs::read(core.join(name))?;
         let actual = format!("{:x}", Sha256::digest(&source));
@@ -291,9 +327,6 @@ impl Project {
             scan(file.strip_prefix("..")?, &fs::read_to_string(file)?)?;
         }
         let hashes = core_hashes(&core)?;
-        // Informational only. The four pinned kernel files remain the trust boundary.
-        let surface = core.join("Core.lean");
-        let combinators = Sha256::digest(fs::read(&surface)?);
         self.ensure_formal()?;
         if self.workers.is_none() {
             self.workers = worker::Pool::discover(self)?;
@@ -332,9 +365,6 @@ impl Project {
         }
         let code = self.check_proof(runs, true)?;
         core_hashes(&core)?;
-        if Sha256::digest(fs::read(&surface)?) != combinators {
-            return Err("Core.lean changed during audit".into());
-        }
         if self.rom("out")? != rom {
             return Err("ROM changed during audit".into());
         }
@@ -372,16 +402,15 @@ impl Project {
         } else {
             println!("  Compiled kernel type checked · fresh replay of all modules");
         }
-        println!("  Axioms [propext, Quot.sound] · 2 tamper checks passed · kernel replay passed");
         println!(
             "  Statement SHA-256 {:x}",
             Sha256::digest(format!("theorem bytecode {claim}").as_bytes())
         );
         println!(
-            "  Clean source scan · {} project files + 4 core files",
-            files.len()
+            "  Clean source scan · {} project files + {} core files",
+            files.len(),
+            hashes.len()
         );
-        println!("  Core.lean SHA-256 {combinators:x} (surface combinators)");
         for (name, hash) in hashes {
             println!("  {name} SHA-256 {hash}");
         }
@@ -405,19 +434,40 @@ mod tests {
     }
 
     #[test]
+    fn replay_requires_the_exact_bytecode_axioms() {
+        let ok = "'Verified.bytecode' depends on axioms: [propext, Quot.sound]";
+        assert_eq!(bytecode_axioms(ok).unwrap(), "[propext, Quot.sound]");
+        assert!(bytecode_axioms(&ok.replace("Verified.bytecode", "Other")).is_err());
+        assert!(bytecode_axioms(&ok.replace("]", ", extra]")).is_err());
+        assert!(bytecode_axioms(&format!("{ok}\n{ok}")).is_err());
+    }
+
+    #[test]
     fn scan_source_tokens() {
         let check = |s: &str| scan(Path::new("src/X.lean"), s);
         check("-- sorry\n/- axiom /- sorry -/ -/\ndef sorryText := \"native_decide\"").unwrap();
         check("/- \" /- a -/\n -- /- b -/ -/\ndef x := '\"'").unwrap();
         assert!(check("/- unclosed").is_err());
+        check("def eval := 1\n#check eval\n#evaluate eval -- #eval").unwrap();
+        assert!(check("#\n eval 1").is_err());
         for token in ["sorry", "axiom", "native_decide", "admit", "unsafe"] {
             let e = check(&format!("/- note -/\nby {token}")).unwrap_err();
             assert!(e.to_string().contains("src/X.lean:2"));
-            check(&format!(r#"def text := "escaped \" /- {token} -/ \\" -- {token}"#)).unwrap();
+            check(&format!(
+                r#"def text := "escaped \" /- {token} -/ \\" -- {token}"#
+            ))
+            .unwrap();
             assert!(check(&format!("def q := '\"'\nexample : False := by {token}")).is_err());
             assert!(check(&format!("def q := \"\n{token}\n\"")).is_err());
         }
         for token in [
+            "#eval",
+            "#   eval",
+            "term_elab",
+            "tactic",
+            "declare_syntax_cat",
+            "syntax_cat",
+            "local_macro",
             "sorryAx",
             "macro_rules",
             "elab",

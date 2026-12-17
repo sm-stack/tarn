@@ -1856,7 +1856,7 @@ revert = ""
             ] {
                 assert!(audit.contains(expected), "{audit}");
             }
-            for file in ["Lang", "Plain", "Evm", "Check"] {
+            for file in ["Lang", "Plain", "Evm", "Check", "Core"] {
                 let hash = Sha256::digest(fs::read(format!("formal/Adder/{file}.lean")).unwrap());
                 assert!(audit.contains(&format!("{file}.lean SHA-256 {hash:x}")));
             }
@@ -2025,8 +2025,11 @@ returns=[5]
             assert!(adder(&dir, &["audit"], false).contains("differs from the generated proof"));
             fs::write(&theorem, original).unwrap();
             let extra = dir.join("src/Unused.lean");
-            fs::write(&extra, "-- note\naxiom unchecked : True\n").unwrap();
-            assert!(adder(&dir, &["audit"], false).contains("src/Unused.lean:2"));
+            for source in ["axiom unchecked : True", "#eval 1", "term_elab"] {
+                fs::write(&extra, format!("-- note\n{source}\n")).unwrap();
+                let error = adder(&dir, &["audit"], false);
+                assert!(error.contains("src/Unused.lean:2: prohibited Lean token"), "{error}");
+            }
             fs::remove_file(extra).unwrap();
             fs::write(&hex, corrupt).unwrap();
             assert!(adder(&dir, &["audit"], false).contains("runtime mismatch at byte 1"));
