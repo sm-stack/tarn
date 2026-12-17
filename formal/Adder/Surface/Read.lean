@@ -160,7 +160,15 @@ private def limited {α} (mode : TransparencyMode) (act : MetaM α) : MetaM α :
 
 private def headForm (x : Expr) := limited .default (whnf x)
 private def headFormAll (x : Expr) := limited .all (whnf x)
-private def sameType (x y : Expr) := limited .default (isDefEq x y)
+private def sameTerm (x y : Expr) := limited .default (isDefEq x y)
+
+-- Native kernel reductions have fixed transparency. Charge their work
+-- to the same local budget before proceeding to the next reader step.
+private def kernelHead (e : Expr) := limited .all do
+  return Lean.Kernel.whnf (← getEnv) (← getLCtx) e
+
+private def kernelSame (x y : Expr) := limited .all do
+  return Lean.Kernel.isDefEqGuarded (← getEnv) (← getLCtx) x y
 
 /-- The operations on words, each with the instruction it is. -/
 def words : List (Name × Name) := [
@@ -589,7 +597,7 @@ private partial def mayLeave (step : Expr) : ReadM Bool := do
 -- Reduce closed data with the kernel, then read constructors using Lean's
 -- typed decoders. In particular a failed check cannot be read as success.
 private def closed (α : Type) [ConfigEval.EvalExpr α] (e : Expr) : MetaM α := do
-  let .ok v := Lean.Kernel.whnf (← getEnv) (← getLCtx) (← instantiateMVars e)
+  let .ok v := ← kernelHead (← instantiateMVars e)
     | throwError "could not reduce closed expression"
   withTransparency .all <| ConfigEval.EvalExpr.evalExpr v
 
@@ -2409,7 +2417,7 @@ partial def preInput (cd : Expr) (raw : Option Expr) (a : Array Expr) : ReadM (B
     return (false, [size,size,size,(← nat #[] a[1]!).1,(← nat #[] a[2]!).1,(← nat #[] a[3]!).1])
   if bs.isAppOfArity ``dataBytes 3 || bs.isAppOfArity ``bytesAt 3 then
     let src := if bs.isAppOf ``dataBytes then cd else mkApp (mkConst ``Call.data) cd
-    unless ← sameType (bs.getArg! 0) src do refuse bs "expected this call's data"
+    unless ← sameTerm (bs.getArg! 0) src do refuse bs "expected this call's data"
     return (true, [(← nat #[] (bs.getArg! 1)).1,(← nat #[] bs.appArg!).1])
   if bs.isAppOfArity ``wordBytes 1 then return (false, [(← nat #[] bs.appArg!).1])
   if bs.isAppOfArity ``List.flatMap 4 && (bs.getArg! 2).isConstOf ``wordBytes then
@@ -3071,7 +3079,7 @@ def inlineLink (rhs primary : Expr) (caller : Name := .anonymous) : MetaM Expr :
       return .visit { expr := b, proof? := some pr }
     if e.isAppOfArity ``Mod.neg 2 || e.isAppOfArity ``fneg 1 then
       let m := if e.isAppOf ``fneg then Lean.mkConst ``P else e.getArg! 0
-      if !m.hasFVar && known m && !(← sameType m primary) then
+      if !m.hasFVar && known m && !(← sameTerm m primary) then
         let neg := mkApp2 (mkConst ``negWord) m e.appArg!
         let ty ← inferType neg
         return ← apply (mkApp neg (← mkDecideProof ty.bindingDomain!))
@@ -3204,28 +3212,25 @@ private def containsLoop (e : Expr) : Bool :=
     order need not be the reader's binding order. Match a ready source
     loop against its frame, then abstract its result in the continuation. -/
 private def sourceLoop (run src : Expr) : MetaM (Option Expr) := do
-  let env ← getEnv
-  let ctx ← getLCtx
-  let same := Lean.Kernel.isDefEqGuarded env ctx
   let choices ← IO.mkRef #[]
   src.forEach fun e => do
     if e.isAppOfArity ``loopId 4 && !e.hasLooseBVars &&
         !containsLoop e.appArg! && !containsLoop (e.getArg! 2) then
-      if same (run.getArg! 1) (← inferType (← encoder (e.getArg! 0))).bindingBody! then
+      if ← kernelSame (run.getArg! 1) (← inferType (← encoder (e.getArg! 0))).bindingBody! then
         choices.modify (·.push e)
   let xs ← choices.get
   if xs.size < 2 then return xs[0]?
   let mut first := none
   for x in xs do
-    unless same (run.getArg! 3) (x.getArg! 2) do continue
+    unless ← kernelSame (run.getArg! 3) (x.getArg! 2) do continue
     let enc ← encoder (x.getArg! 0)
-    unless same run.appArg! (mkApp enc x.appArg!) do continue
+    unless ← kernelSame run.appArg! (mkApp enc x.appArg!) do continue
     if first.isNone then first := some x
     if !containsLoop (x.getArg! 1) then
       let ok ← withLocalDeclD `t (mkConst ``Nat) fun t =>
         withLocalDeclD `s (x.getArg! 0) fun s => do
           let rhs ← mkAppM ``encStep #[enc, mkApp2 (x.getArg! 1) t s]
-          return Lean.Kernel.isDefEqGuarded env (← getLCtx) (mkApp2 (run.getArg! 2) t (mkApp enc s)) rhs
+          kernelSame (mkApp2 (run.getArg! 2) t (mkApp enc s)) rhs
       if ok then return some x
   return first <|> xs[0]?
 
@@ -3265,11 +3270,11 @@ private def resolveFrame (run : Expr) : MetaM Expr := do
   let mut call := run
   while call.isApp && call.getAppNumArgs >= 4 do
     let f := call.appFn!.appFn!.appFn!.appFn!
-    let .ok fn := Lean.Kernel.whnf (← getEnv) (← getLCtx) f | break
+    let .ok fn := ← kernelHead f | break
     unless fn.isLambda do break
     let branch := fn.beta (call.getAppArgs.extract (call.getAppNumArgs - 4) call.getAppNumArgs)
     unless branch.isAppOfArity ``cond 4 do break
-    let .ok d := Lean.Kernel.whnf (← getEnv) (← getLCtx) (branch.getArg! 1) | break
+    let .ok d := ← kernelHead (branch.getArg! 1) | break
     if d.isConstOf ``Bool.true then
       call := branch.getArg! 2
       break
@@ -3291,7 +3296,7 @@ private def decidedSide? (b : Expr) : MetaM (Option (Expr × Expr)) := do
   if p.hasFVar && !p.getUsedConstants.contains ``Option.isSome &&
       !p.getUsedConstants.contains ``Option.some then return none
   let d := b.getArg! 2
-  let .ok v := Lean.Kernel.whnf (← getEnv) (← getLCtx) (mkApp2 (mkConst ``decide) p d)
+  let .ok v := ← kernelHead (mkApp2 (mkConst ``decide) p d)
     | return none
   let yes := v.isConstOf ``Bool.true
   unless yes || v.isConstOf ``Bool.false do return none
@@ -3375,7 +3380,7 @@ private partial def linkTests (lhs src : Expr) : MetaM Expr := do
   if choice && b.isAppOfArity ``_root_.ite 5 then
     if let some (sel, next) ← decidedSide? b then
       return ← mkEqTrans sel (← linkTests next src)
-    unless Lean.Kernel.isDefEqGuarded (← getEnv) (← getLCtx) (b.getArg! 1) (src.getArg! 1) do
+    unless ← kernelSame (b.getArg! 1) (src.getArg! 1) do
       return ← mkEqRefl src
     let yes ← linkTests (b.getArg! 3) (src.getArg! 3)
     let no ← linkTests b.appArg! src.appArg!
@@ -3518,7 +3523,7 @@ partial def linkPure (lhs src : Expr) : MetaM Expr := do
       -- source loop. Stop at loopExc so a recursive callee stays symbolic.
       if op.isAppOf ``Ap.call && next.isAppOf ``Except.bind then
         let call ← if adder.scalarFrames.get (← getOptions) then do
-          let .ok call := Lean.Kernel.whnf (← getEnv) (← getLCtx) next.appFn!.appArg! | throwError "failed to reduce call"
+          let .ok call := ← kernelHead next.appFn!.appArg! | throwError "failed to reduce call"
           pure call
         else withCanUnfoldPred (fun _ c => pure (c.name != ``loopExc)) (headForm next.appFn!.appArg!)
         if call.isAppOf ``Except.ok then
@@ -3558,7 +3563,7 @@ partial def linkPure (lhs src : Expr) : MetaM Expr := do
         let h := mkAppN (mkConst ``frameChoice) #[b.getArg! 1,b.getArg! 2,t.getArg! 1,t.getArg! 2,
           t.getArg! 3,t.appArg!,b.appArg!]
         return ← mkEqTrans h (← linkPure (← inferType h).appArg! src)
-    if let .ok res := Lean.Kernel.whnf (← getEnv) (← getLCtx) run then
+    if let .ok res ← kernelHead run then
       if res.isAppOf ``Except.ok then
         let bind := mkAppN (mkConst ``constBind) #[b.getArg! 1,b.getArg! 2,run,res.appArg!,b.appArg!,← mkEqRefl res]
         return ← mkEqTrans bind (← linkPure (mkApp b.appArg! res.appArg!).headBeta src)
@@ -3574,9 +3579,9 @@ partial def linkPure (lhs src : Expr) : MetaM Expr := do
     let loop := src.getArg! 4
     let t := loop.getArg! 1
     let enc ← encoder t
-    if Lean.Kernel.isDefEqGuarded (← getEnv) (← getLCtx) (run.getArg! 1) (← inferType enc).bindingBody! &&
+    if (← kernelSame (run.getArg! 1) (← inferType enc).bindingBody!) &&
         !containsLoop loop.appArg! && !containsLoop (loop.getArg! 3) &&
-        Lean.Kernel.isDefEqGuarded (← getEnv) (← getLCtx) (run.getArg! 3) (loop.getArg! 3) then
+        (← kernelSame (run.getArg! 3) (loop.getArg! 3)) then
       let lemma := mkAppN (mkConst ``loopExc_link) #[t, run.getArg! 1, src.getArg! 3, enc,
         loop.getArg! 2, run.getArg! 2]
       let prove (l : Expr) (n : Nat) : MetaM Expr := do
@@ -4214,7 +4219,7 @@ private def orientAdds (value : Expr) : MetaM (Expr × Option Expr) := do
     while xs.isAppOfArity ``List.cons 3 do
       let x := xs.getArg! 1
       if x.hasFVar then return .continue
-      let .ok v := Lean.Kernel.whnf (← getEnv) (← getLCtx) x | return .continue
+      let .ok v := ← kernelHead x | return .continue
       let some n := v.rawNatLit? | return .continue
       wide := wide || n ≥ 65536
       xs := xs.appArg!
@@ -4230,7 +4235,7 @@ private def orientAdds (value : Expr) : MetaM (Expr × Option Expr) := do
   let post : Simp.Simproc := fun e => do
     let some pr := addSwap? e | return .continue
     let y := e.getArg! (if e.isAppOf ``waddmod then 1 else e.getAppNumArgs - 1)
-    let .ok v := Lean.Kernel.whnf (← getEnv) (← getLCtx) y | return .continue
+    let .ok v := ← kernelHead y | return .continue
     unless v.rawNatLit?.any (· ≥ 65536) do return .continue
     return .done {expr := (← inferType pr).appArg!, proof? := some pr}
   let ctx ← Simp.mkContext (config := { zeta := false, beta := false, iota := false, proj := false, implicitDefEqProofs := false, maxSteps := 500000 })
@@ -5123,7 +5128,7 @@ private def frameSignature (type : Expr) : MetaM Bool := do
       let t ← headForm result
       if t.isForall || t.hasFVar then return false
       if t.isAppOfArity ``Except 2 then
-        unless ← sameType (t.getArg! 0) (mkApp (mkConst ``List [0]) (mkConst ``Nat)) do return false
+        unless ← sameTerm (t.getArg! 0) (mkApp (mkConst ``List [0]) (mkConst ``Nat)) do return false
       let fields ← kindsOf (if t.isAppOfArity ``Except 2 then t.appArg! else t)
       return !fields.isEmpty
     catch _ => return false
@@ -5475,7 +5480,7 @@ private def witnessFrame (n : Name) : CommandElabM (Option Name) := do
   if (← getEnv).contains link then return some link
   let some (type,value,ty,pf) ← liftTermElabM (forallTelescope info.type fun xs result => do
     let result ← headForm result
-    unless ← sameType result (mkApp (mkConst ``May [0]) (mkConst ``Unit)) do return none
+    unless ← sameTerm result (mkApp (mkConst ``May [0]) (mkConst ``Unit)) do return none
     let lhs := mkAppN (mkConst n) xs
     let h := mkApp (mkConst ``unitWitness) lhs
     let rhs ← eqRhs h
