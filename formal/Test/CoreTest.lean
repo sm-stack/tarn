@@ -1,21 +1,42 @@
 import Adder.CoreSpec
 import Adder.Prelude
 
+open Adder Adder.Core Adder.Surface Std.WP
 
-open Adder Adder.Core Adder.Surface Std.Do
+set_option experimental.vcgen true
 
--- Std.Do's generator is still named mvcgen in 4.36.
-set_option linter.deprecated.syntax false in
 theorem cappedCounter (cap n : Nat) :
-    ⦃⌜True⌝⦄
+    ⦃fun _ => True⦄
     (forLoop n 0 (fun i s => branch (i < cap) (ret (.cont (s+1))) (ret (.brk s))) : View Nat)
-    ⦃⇓ s => ⌜s = min cap n⌝⦄ := by
-  mvcgen invariants
-  | inv1 => fun i s => ⌜s = i ∧ i ≤ cap⌝
-  case vc1 => exact ⟨trivial, Nat.zero_le _⟩
-  all_goals intros; omega
+    ⦃fun s _ => s = min cap n⦄ := by
+  vcgen invariants
+  | inv1 => fun i s _ => s = i ∧ i ≤ cap
+  all_goals omega
 
-#print axioms cappedCounter
+/-- info: 'cappedCounter' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms cappedCounter
+
+-- Stop at the first even count or exhaust the budget.
+def countToEven (n : Nat) : View U256 := adder_do
+  let mut y : U256 := 0
+  for _ in [0:n] do
+    y ← y + 1
+    let r ← y % 2
+    if r.val == 0 then break
+  require! y.val != 0
+  return y
+
+theorem countToEven_spec (n : Nat) :
+    ⦃fun _ => 0 < n⦄ countToEven n ⦃fun y _ => y.val = min n 2⦄ := by
+  unfold countToEven
+  vcgen invariants
+  | inv1 => fun i y _ => y.val = i ∧ i < 2
+  -- Discharge the continuation after break.
+  case' vc5 => vcgen
+  all_goals simp_all [show (1 : U256).val = 1 from rfl, show (2 : U256).val = 2 from rfl] <;> omega
+
+/-- info: 'countToEven_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms countToEven_spec
 
 namespace DirectReader
 
