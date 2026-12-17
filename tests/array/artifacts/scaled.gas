@@ -1,4 +1,4 @@
-gas 281
+gas 295
 memory 3
 grows
 hash 115
@@ -6,4 +6,4 @@ hash 135
 turn 104 96
 revert 10 28 4
 revert 50 40 4
-side 109 0 10
+side 109 0 24

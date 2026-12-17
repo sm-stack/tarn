@@ -81,6 +81,9 @@ impl Key {
         key.file("lake-manifest.json")?;
         let formal = p.formal(Path::new(".."))?;
         key.file(formal.join("lakefile.toml"))?;
+        if let Some(pool) = &p.workers {
+            key.add(&pool.fingerprint);
+        }
         for file in lean_sources(&formal.join("Adder"))? {
             key.file(file)?;
         }
@@ -100,10 +103,10 @@ fn files(dir: &Path) -> Result<Vec<PathBuf>> {
     Ok(paths)
 }
 
-// Only the graph and exact arguments affect a layout. In particular a source
-// edit that leaves the graph unchanged still gets fresh spans and pricing.
-pub(super) fn layout(cmd: &mut Command, cache: bool) -> Result<Vec<u8>> {
-    if !cache {
+// Pin layout witnesses to the same checker and generator as trial exports.
+// Project edits preserving the graph can still reuse the layout.
+pub(super) fn layout(cmd: &mut Command, library: Option<&Key>) -> Result<Vec<u8>> {
+    let Some(library) = library else {
         let result = run_command(cmd);
         // A verifier failure is a compiler bug even when another candidate
         // can be laid out. Never silently treat it as a search refusal.
@@ -113,13 +116,14 @@ pub(super) fn layout(cmd: &mut Command, cache: bool) -> Result<Vec<u8>> {
             }
         }
         return result;
-    }
+    };
     let mut args = cmd.get_args();
     let command = args.next().unwrap();
     debug_assert_eq!(command, "__candidate");
     let graph = args.next().unwrap();
     let out = PathBuf::from(args.next().unwrap());
     let mut key = Key::compiler()?;
+    key.add(library.digest());
     key.add(fs::read(graph)?);
     for arg in args {
         key.add(arg.as_encoded_bytes());

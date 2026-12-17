@@ -20,19 +20,19 @@ instance : Modulus μ := ⟨by decide, by decide⟩
 theorem modulus_ok : Hashes.leaf4.placing.walk.kernel.modulus = μ := by decide +kernel
 
 /-- Bytecode length in bytes. -/
-def codeLen : Nat := 195
+noncomputable def codeLen : Nat := 195
 
 /-- The bytecode as one big-endian number. -/
-def codeNat : Nat :=
+noncomputable def codeNat : Nat :=
   0x5f196004358060e05260243560038116825f52604435839190610027565b602052840160405f205b8161001d5761010052600184018360021c60031691509150815f52606435610054565b602052840160405f205b8161004a5761012052600284018360041c60031691509150815f52608435610081565b602052840160405f205b816100775761014052926003019160061c600316925050805f529060a4356100ae565b602052820160405f205b816100a4576101605260a060e0205f5260205ff3
 
 /-- The deployed bytes. Irreducible so that only the kernel ever expands them. -/
-@[irreducible] def code : List Nat := bytesOf codeLen codeNat
+@[irreducible] noncomputable def code : List Nat := bytesOf codeLen codeNat
 
 /-! The lower check: the code computes the kernel of words. -/
 
 /-- The kernel of words the code was laid out from. -/
-def lowNodes : List Node := [
+noncomputable def lowNodes : List Node := [
   .num 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001,
   .word 4,
   .word 36,
@@ -65,29 +65,29 @@ def lowNodes : List Node := [
   .loop 3 26 [27, 23] [] (.word 1),
   .hash [1, 7, 14, 21, 28] [(0, 32), (0, 32), (0, 32), (0, 32), (0, 32)]]
 
-def lowBody0 : List Node := [.wvar 0, .wvar 1, .num 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001, .hash [1, 0] [(0, 32), (0, 32)]]
+noncomputable def lowBody0 : List Node := [.wvar 0, .wvar 1, .num 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001, .hash [1, 0] [(0, 32), (0, 32)]]
 
-def lowNext0 : List Nat := [3, 1]
+noncomputable def lowNext0 : List Nat := [3, 1]
 
-def lowBody1 : List Node := [.wvar 0, .wvar 1, .num 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001, .hash [1, 0] [(0, 32), (0, 32)]]
+noncomputable def lowBody1 : List Node := [.wvar 0, .wvar 1, .num 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001, .hash [1, 0] [(0, 32), (0, 32)]]
 
-def lowNext1 : List Nat := [3, 1]
+noncomputable def lowNext1 : List Nat := [3, 1]
 
-def lowBody2 : List Node := [.wvar 0, .wvar 1, .num 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001, .hash [1, 0] [(0, 32), (0, 32)]]
+noncomputable def lowBody2 : List Node := [.wvar 0, .wvar 1, .num 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001, .hash [1, 0] [(0, 32), (0, 32)]]
 
-def lowNext2 : List Nat := [3, 1]
+noncomputable def lowNext2 : List Nat := [3, 1]
 
-def lowBody3 : List Node := [.wvar 0, .wvar 1, .num 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001, .hash [1, 0] [(0, 32), (0, 32)]]
+noncomputable def lowBody3 : List Node := [.wvar 0, .wvar 1, .num 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001, .hash [1, 0] [(0, 32), (0, 32)]]
 
-def lowNext3 : List Nat := [3, 1]
+noncomputable def lowNext3 : List Nat := [3, 1]
 
 /-- Its loop bodies. -/
-def lowBodies : List Body := [.plain lowBody0 lowNext0, .plain lowBody1 lowNext1, .plain lowBody2 lowNext2, .plain lowBody3 lowNext3]
+noncomputable def lowBodies : List Body := [.plain lowBody0 lowNext0, .plain lowBody1 lowNext1, .plain lowBody2 lowNext2, .plain lowBody3 lowNext3]
 
-def graphT : Trie Node :=
+noncomputable def graphT : Trie Node :=
   (.node (some (.num 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001)) (.node (some (.word 4)) (.node (some (.num 0x2)) (.node (some (.loop 0 5 [6, 1] [] (.word 0))) (.node (some (.loop 1 12 [13, 10] [] (.word 1))) .nil .nil) (.node (some (.op .add [1, 4])) .nil .nil)) (.node (some (.op .shr [3, 2])) (.node (some (.op .and [18, 4])) .nil .nil) (.node (some (.word 164)) .nil .nil))) (.node (some (.op .and [2, 4])) (.node (some (.num 0x1)) (.node (some (.num 0x4)) .nil .nil) (.node (some (.op .shr [24, 2])) .nil .nil)) (.node (some (.word 100)) (.node (some (.loop 2 19 [20, 16] [] (.word 0))) .nil .nil) (.node (some (.loop 3 26 [27, 23] [] (.word 1))) .nil .nil)))) (.node (some (.word 36)) (.node (some (.num 0x3)) (.node (some (.loop 0 5 [6, 1] [] (.word 1))) (.node (some (.op .add [1, 3])) .nil .nil) (.node (some (.num 0x6)) .nil .nil)) (.node (some (.op .and [11, 4])) (.node (some (.word 132)) .nil .nil) (.node (some (.loop 3 26 [27, 23] [] (.word 0))) .nil .nil))) (.node (some (.word 68)) (.node (some (.op .add [1, 9])) (.node (some (.op .shr [17, 2])) .nil .nil) (.node (some (.op .and [25, 4])) .nil .nil)) (.node (some (.loop 1 12 [13, 10] [] (.word 0))) (.node (some (.loop 2 19 [20, 16] [] (.word 1))) .nil .nil) (.node (some (.hash [1, 7, 14, 21, 28] [(0, 32), (0, 32), (0, 32), (0, 32), (0, 32)])) .nil .nil)))))
 
-def tableT : Trie (Instr × Nat) :=
+noncomputable def tableT : Trie (Instr × Nat) :=
   (.node (some (.push 0x0, 1)) (.node (some (.not, 1)) (.node none (.node none (.node (some (.and, 1)) (.node none (.node (some (.pop, 1)) (.node (some (.push 0x0, 1)) .nil .nil) (.node (some (.push 0x20, 2)) .nil .nil)) (.node none (.node (some (.cdload, 1)) .nil .nil) .nil)) (.node none (.node (some (.add, 1)) (.node (some (.swap 2, 1)) .nil .nil) .nil) (.node (some (.mstore, 1)) (.node (some (.dup 2, 1)) .nil .nil) .nil))) (.node (some (.swap 2, 1)) (.node (some (.jumpdest, 1)) (.node none (.node (some (.push 0x140, 3)) .nil .nil) .nil) (.node none (.node (some (.mstore, 1)) .nil .nil) .nil)) (.node none (.node none (.node (some (.pop, 1)) .nil .nil) .nil) (.node (some (.jumpdest, 1)) (.node (some (.mstore, 1)) .nil .nil) .nil)))) (.node (some (.cdload, 1)) (.node (some (.push 0x44, 2)) (.node (some (.push 0x40, 2)) (.node (some (.push 0x64, 2)) (.node (some (.push 0x77, 3)) .nil .nil) .nil) (.node (some (.push 0x4, 2)) (.node (some (.jump, 1)) .nil .nil) .nil)) (.node (some (.dup 5, 1)) (.node (some (.keccak, 1)) (.node (some (.push 0x3, 2)) .nil .nil) .nil) (.node (some (.push 0x81, 3)) (.node (some (.jumpi, 1)) .nil .nil) .nil))) (.node none (.node none (.node (some (.push 0x20, 2)) (.node (some (.swap 3, 1)) .nil .nil) .nil) (.node (some (.swap 2, 1)) .nil .nil)) (.node (some (.and, 1)) (.node none (.node (some (.mstore, 1)) .nil .nil) .nil) (.node (some (.dup 5, 1)) .nil .nil))))) (.node (some (.dup 1, 1)) (.node (some (.push 0x24, 2)) (.node (some (.push 0x0, 1)) (.node (some (.dup 5, 1)) (.node (some (.push 0x0, 1)) (.node (some (.jumpdest, 1)) .nil .nil) (.node (some (.push 0x0, 1)) .nil .nil)) (.node (some (.add, 1)) .nil .nil)) (.node (some (.push 0x1, 2)) .nil .nil)) (.node (some (.push 0x27, 3)) (.node (some (.push 0x1d, 3)) (.node (some (.jump, 1)) .nil .nil) (.node (some (.swap 2, 1)) (.node (some (.add, 1)) .nil .nil) .nil)) (.node (some (.push 0x3, 2)) (.node (some (.jumpi, 1)) (.node (some (.dup 1, 1)) .nil .nil) .nil) .nil))) (.node none (.node (some (.cdload, 1)) (.node (some (.push 0x0, 1)) (.node (some (.cdload, 1)) .nil .nil) (.node (some (.shr, 1)) (.node (some (.push 0x20, 2)) .nil .nil) .nil)) (.node (some (.dup 4, 1)) (.node (some (.dup 2, 1)) (.node (some (.and, 1)) .nil .nil) .nil) .nil)) (.node (some (.jumpdest, 1)) (.node (some (.push 0x100, 3)) (.node (some (.mstore, 1)) .nil .nil) (.node (some (.dup 2, 1)) (.node (some (.keccak, 1)) .nil .nil) .nil)) (.node (some (.pop, 1)) (.node (some (.mstore, 1)) (.node (some (.push 0xa4, 2)) .nil .nil) .nil) (.node (some (.push 0x40, 2)) (.node (some (.push 0x0, 1)) .nil .nil) .nil)))))) (.node (some (.push 0x4, 2)) (.node (some (.cdload, 1)) (.node (some (.mstore, 1)) (.node (some (.dup 3, 1)) (.node (some (.mstore, 1)) (.node (some (.dup 2, 1)) (.node (some (.keccak, 1)) .nil .nil) .nil) (.node (some (.dup 5, 1)) (.node (some (.push 0xae, 3)) .nil .nil) .nil)) (.node (some (.mstore, 1)) (.node (some (.push 0x40, 2)) (.node (some (.push 0x6, 2)) .nil .nil) .nil) (.node (some (.push 0x84, 2)) (.node (some (.push 0xa4, 3)) .nil .nil) .nil))) (.node (some (.swap 1, 1)) (.node (some (.dup 2, 1)) .nil (.node (some (.and, 1)) (.node (some (.dup 3, 1)) .nil .nil) .nil)) (.node (some (.shr, 1)) (.node none (.node (some (.pop, 1)) .nil .nil) .nil) (.node (some (.push 0x20, 2)) (.node (some (.push 0xa0, 2)) .nil .nil) .nil)))) (.node (some (.push 0x3, 2)) (.node none (.node none .nil (.node none (.node (some (.jumpdest, 1)) .nil .nil) .nil)) (.node (some (.add, 1)) (.node (some (.jumpdest, 1)) .nil .nil) (.node none (.node (some (.push 0x160, 3)) .nil .nil) .nil))) (.node (some (.jump, 1)) (.node (some (.jumpi, 1)) (.node none (.node (some (.push 0x3, 2)) .nil .nil) .nil) (.node (some (.pop, 1)) (.node (some (.push 0x0, 1)) .nil .nil) .nil)) (.node (some (.swap 2, 1)) (.node none (.node (some (.swap 1, 1)) .nil .nil) .nil) (.node (some (.add, 1)) (.node (some (.keccak, 1)) .nil .nil) .nil))))) (.node (some (.push 0xe0, 2)) (.node none (.node (some (.mstore, 1)) (.node (some (.add, 1)) (.node (some (.mstore, 1)) (.node (some (.dup 2, 1)) .nil .nil) (.node (some (.ret, 1)) .nil .nil)) (.node (some (.dup 4, 1)) .nil .nil)) (.node none (.node (some (.push 0x0, 1)) (.node (some (.shr, 1)) .nil .nil) .nil) (.node (some (.cdload, 1)) .nil .nil))) (.node none (.node none (.node (some (.jumpdest, 1)) (.node (some (.mstore, 1)) .nil .nil) .nil) (.node (some (.pop, 1)) (.node (some (.push 0x40, 2)) .nil .nil) .nil)) (.node none (.node (some (.push 0x120, 3)) (.node (some (.push 0x0, 1)) .nil .nil) .nil) (.node (some (.mstore, 1)) (.node (some (.push 0xe0, 2)) .nil .nil) .nil)))) (.node (some (.dup 2, 1)) (.node (some (.dup 4, 1)) (.node (some (.keccak, 1)) (.node (some (.push 0x54, 3)) (.node (some (.jumpi, 1)) .nil .nil) .nil) (.node (some (.push 0x3, 2)) .nil .nil)) (.node (some (.push 0x2, 2)) (.node (some (.push 0x4a, 3)) (.node (some (.swap 3, 1)) .nil .nil) .nil) (.node (some (.jump, 1)) .nil .nil))) (.node (some (.push 0x20, 2)) (.node none (.node (some (.dup 5, 1)) (.node (some (.add, 1)) .nil .nil) .nil) (.node (some (.push 0x0, 1)) (.node (some (.jumpdest, 1)) .nil .nil) .nil)) (.node (some (.swap 2, 1)) (.node (some (.push 0x2, 2)) .nil .nil) (.node none (.node (some (.mstore, 1)) .nil .nil) .nil)))))))
 
 abbrev ctx : Ctx := ⟨graphT, 31, tableT, 195, code, [30]⟩
@@ -101,155 +101,155 @@ theorem code_ok : ctx.code = code := rfl
 theorem ctx_ok : CtxOk lowNodes ctx := ⟨graph_ok, table_ok⟩
 
 /-- What the kernel of words requires, each with the data to revert with. -/
-abbrev reqs : List (Nat × List Nat) := []
+noncomputable abbrev reqs : List (Nat × List Nat) := []
 
-def s : CState := ⟨0, [], []⟩
+noncomputable def s : CState := ⟨0, [], []⟩
 
-def s1 : CState := ⟨39, [.word 68, .is 5, .word 4, .word 36, .word 4, .lit 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff], [⟨.lit 0, 32, .word 4, 0⟩, ⟨.lit 224, 32, .word 4, 0⟩]⟩
+noncomputable def s1 : CState := ⟨39, [.word 68, .is 5, .word 4, .word 36, .word 4, .lit 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff], [⟨.lit 0, 32, .word 4, 0⟩, ⟨.lit 224, 32, .word 4, 0⟩]⟩
 
-def w2 : List Nat := [
+noncomputable def w2 : List Nat := [
   5]
 
-def nodes0 : List Node := [.wvar 0, .wvar 1, .num 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001, .hash [1, 0] [(0, 32), (0, 32)]]
+noncomputable def nodes0 : List Node := [.wvar 0, .wvar 1, .num 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001, .hash [1, 0] [(0, 32), (0, 32)]]
 
-def next0 : List Nat := [3, 1]
+noncomputable def next0 : List Nat := [3, 1]
 
-def bodyT0 : Trie Node :=
+noncomputable def bodyT0 : Trie Node :=
   (.node (some (.wvar 0)) (.node (some (.wvar 1)) (.node (some (.hash [1, 0] [(0, 32), (0, 32)])) .nil .nil) .nil) (.node (some (.num 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001)) .nil .nil))
 
 abbrev inside0 : Ctx := ⟨bodyT0, 4, ctx.table, ctx.stop, ctx.code, []⟩
 
-def s3 : CState := ⟨39, [.word 68, .is 5, .word 4, .word 36, .word 4, .lit 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff], [⟨.lit 0, 32, .word 4, 0⟩, ⟨.lit 224, 32, .word 4, 0⟩]⟩
+noncomputable def s3 : CState := ⟨39, [.word 68, .is 5, .word 4, .word 36, .word 4, .lit 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff], s1.mem⟩
 
-def s4 : CState := ⟨39, [.is 0, .exact 2, .is 1, .word 36, .word 4, .lit 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff], [⟨.lit 0, 32, .is 1, 0⟩, ⟨.lit 224, 32, .is 1, 0⟩]⟩
+noncomputable def s4 : CState := ⟨39, [.is 0, .exact 2, .is 1, .word 36, .word 4, .lit 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff], [⟨.lit 0, 32, .is 1, 0⟩]⟩
 
-def s5 : CState := ⟨29, [.is 0, .pos 2, .is 1, .word 36, .word 4, .lit 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff], [⟨.lit 0, 32, .is 1, 0⟩, ⟨.lit 224, 32, .is 1, 0⟩]⟩
+noncomputable def s5 : CState := ⟨29, [.is 0, .pos 2, .is 1, .word 36, .word 4, .lit 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff], s4.mem⟩
 
-def s6 : CState := ⟨45, [.is 0, .lit 0x0, .is 1, .word 36, .word 4, .lit 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff], [⟨.lit 0, 32, .is 1, 0⟩, ⟨.lit 224, 32, .is 1, 0⟩]⟩
+noncomputable def s6 : CState := ⟨45, [.is 0, .lit 0x0, .is 1, .word 36, .word 4, .lit 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff], s4.mem⟩
 
-def s7 : CState := ⟨45, [.is 7, .lit 0x0, .is 8, .word 36, .word 4, .lit 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff], []⟩
+noncomputable def s7 : CState := ⟨45, [.is 7, .lit 0x0, .is 8, .word 36, .word 4, .lit 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff], []⟩
 
-def mid0 : List Seg := [⟨.lit 0, 32, .word 4, 0⟩, ⟨.lit 224, 32, .word 4, 0⟩]
+noncomputable def mid0 : List Seg := [⟨.lit 0, 32, .word 4, 0⟩]
 
-def s8 : CState := ⟨39, [.is 3, .pred 2, .is 1, .word 36, .word 4, .lit 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff], [⟨.lit 32, 32, .is 0, 0⟩, ⟨.lit 0, 32, .is 1, 0⟩, ⟨.lit 224, 32, .is 1, 0⟩]⟩
+noncomputable def s8 : CState := ⟨39, [.is 3, .pred 2, .is 1, .word 36, .word 4, .lit 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff], [⟨.lit 32, 32, .is 0, 0⟩, ⟨.lit 0, 32, .is 1, 0⟩]⟩
 
-def w9 : List Nat := [
+noncomputable def w9 : List Nat := [
   3, 3]
 
 /-- The stretches of memory the loop on body 0 may write. -/
-def aside0 : Region := [(32, 32)]
+noncomputable def aside0 : Region := [(0, 64)]
 
-def s10 : CState := ⟨45, [.is 7, .lit 0x0, .is 8, .word 36, .word 4, .lit 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff], [⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .word 4, 0⟩, ⟨.lit 224, 32, .word 4, 0⟩]⟩
+noncomputable def s10 : CState := ⟨45, [.is 7, .lit 0x0, .is 8, .word 36, .word 4, .lit 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff], [⟨.gone 0, 64, .lit 0x0, 0⟩, ⟨.lit 0, 32, .word 4, 0⟩, ⟨.lit 224, 32, .word 4, 0⟩]⟩
 
-def s12 : CState := ⟨84, [.word 100, .is 12, .is 10, .word 36, .word 4, .lit 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff], [⟨.lit 0, 32, .is 10, 0⟩, ⟨.lit 256, 32, .is 7, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .word 4, 0⟩, ⟨.lit 224, 32, .word 4, 0⟩]⟩
+noncomputable def s12 : CState := ⟨84, [.word 100, .is 12, .is 10, .word 36, .word 4, .lit 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff], [⟨.lit 0, 32, .is 10, 0⟩, ⟨.lit 256, 32, .is 7, 0⟩, ⟨.gone 0, 64, .lit 0x0, 0⟩, ⟨.lit 224, 32, .word 4, 0⟩]⟩
 
-def w13 : List Nat := [
+noncomputable def w13 : List Nat := [
   10, 11, 12]
 
-def nodes11 : List Node := [.wvar 0, .wvar 1, .num 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001, .hash [1, 0] [(0, 32), (0, 32)]]
+noncomputable def nodes11 : List Node := [.wvar 0, .wvar 1, .num 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001, .hash [1, 0] [(0, 32), (0, 32)]]
 
-def next11 : List Nat := [3, 1]
+noncomputable def next11 : List Nat := [3, 1]
 
-def bodyT11 : Trie Node :=
+noncomputable def bodyT11 : Trie Node :=
   (.node (some (.wvar 0)) (.node (some (.wvar 1)) (.node (some (.hash [1, 0] [(0, 32), (0, 32)])) .nil .nil) .nil) (.node (some (.num 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001)) .nil .nil))
 
 abbrev inside11 : Ctx := ⟨bodyT11, 4, ctx.table, ctx.stop, ctx.code, []⟩
 
-def s14 : CState := ⟨84, [.word 100, .is 12, .is 10, .word 36, .word 4, .lit 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff], [⟨.lit 0, 32, .is 10, 0⟩, ⟨.lit 256, 32, .is 7, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .word 4, 0⟩, ⟨.lit 224, 32, .word 4, 0⟩]⟩
+noncomputable def s14 : CState := ⟨84, [.word 100, .is 12, .is 10, .word 36, .word 4, .lit 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff], s12.mem⟩
 
-def s15 : CState := ⟨84, [.is 0, .exact 2, .is 1, .word 36, .word 4, .lit 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff], [⟨.lit 0, 32, .is 1, 0⟩]⟩
+noncomputable def s15 : CState := ⟨84, [.is 0, .exact 2, .is 1, .word 36, .word 4, .lit 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff], [⟨.lit 0, 32, .is 1, 0⟩]⟩
 
-def s16 : CState := ⟨74, [.is 0, .pos 2, .is 1, .word 36, .word 4, .lit 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff], [⟨.lit 0, 32, .is 1, 0⟩]⟩
+noncomputable def s16 : CState := ⟨74, [.is 0, .pos 2, .is 1, .word 36, .word 4, .lit 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff], s15.mem⟩
 
-def s17 : CState := ⟨90, [.is 0, .lit 0x0, .is 1, .word 36, .word 4, .lit 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff], [⟨.lit 0, 32, .is 1, 0⟩]⟩
+noncomputable def s17 : CState := ⟨90, [.is 0, .lit 0x0, .is 1, .word 36, .word 4, .lit 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff], s15.mem⟩
 
-def s18 : CState := ⟨90, [.is 14, .lit 0x0, .is 15, .word 36, .word 4, .lit 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff], []⟩
+noncomputable def s18 : CState := ⟨90, [.is 14, .lit 0x0, .is 15, .word 36, .word 4, .lit 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff], []⟩
 
-def mid11 : List Seg := [⟨.lit 0, 32, .is 10, 0⟩]
+noncomputable def mid11 : List Seg := [⟨.lit 0, 32, .is 10, 0⟩]
 
-def s19 : CState := ⟨84, [.is 3, .pred 2, .is 1, .word 36, .word 4, .lit 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff], [⟨.lit 32, 32, .is 0, 0⟩, ⟨.lit 0, 32, .is 1, 0⟩]⟩
+noncomputable def s19 : CState := ⟨84, [.is 3, .pred 2, .is 1, .word 36, .word 4, .lit 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff], [⟨.lit 32, 32, .is 0, 0⟩, ⟨.lit 0, 32, .is 1, 0⟩]⟩
 
-def w20 : List Nat := [
+noncomputable def w20 : List Nat := [
   3, 3]
 
 /-- The stretches of memory the loop on body 1 may write. -/
-def aside11 : Region := [(32, 32)]
+noncomputable def aside11 : Region := [(0, 64)]
 
-def s21 : CState := ⟨90, [.is 14, .lit 0x0, .is 15, .word 36, .word 4, .lit 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff], [⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .is 10, 0⟩, ⟨.lit 256, 32, .is 7, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .word 4, 0⟩, ⟨.lit 224, 32, .word 4, 0⟩]⟩
+noncomputable def s21 : CState := ⟨90, [.is 14, .lit 0x0, .is 15, .word 36, .word 4, .lit 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff], [⟨.gone 0, 64, .lit 0x0, 0⟩, ⟨.lit 0, 32, .is 10, 0⟩, ⟨.lit 256, 32, .is 7, 0⟩, ⟨.gone 0, 64, .lit 0x0, 0⟩, ⟨.lit 224, 32, .word 4, 0⟩]⟩
 
-def s23 : CState := ⟨129, [.word 132, .is 19, .is 16, .word 36, .word 4, .lit 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff], [⟨.lit 0, 32, .is 16, 0⟩, ⟨.lit 288, 32, .is 14, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .is 10, 0⟩, ⟨.lit 256, 32, .is 7, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .word 4, 0⟩, ⟨.lit 224, 32, .word 4, 0⟩]⟩
+noncomputable def s23 : CState := ⟨129, [.word 132, .is 19, .is 16, .word 36, .word 4, .lit 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff], [⟨.lit 0, 32, .is 16, 0⟩, ⟨.lit 288, 32, .is 14, 0⟩, ⟨.gone 0, 64, .lit 0x0, 0⟩, ⟨.lit 256, 32, .is 7, 0⟩, ⟨.gone 0, 64, .lit 0x0, 0⟩, ⟨.lit 224, 32, .word 4, 0⟩]⟩
 
-def w24 : List Nat := [
+noncomputable def w24 : List Nat := [
   16, 18, 19]
 
-def nodes22 : List Node := [.wvar 0, .wvar 1, .num 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001, .hash [1, 0] [(0, 32), (0, 32)]]
+noncomputable def nodes22 : List Node := [.wvar 0, .wvar 1, .num 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001, .hash [1, 0] [(0, 32), (0, 32)]]
 
-def next22 : List Nat := [3, 1]
+noncomputable def next22 : List Nat := [3, 1]
 
-def bodyT22 : Trie Node :=
+noncomputable def bodyT22 : Trie Node :=
   (.node (some (.wvar 0)) (.node (some (.wvar 1)) (.node (some (.hash [1, 0] [(0, 32), (0, 32)])) .nil .nil) .nil) (.node (some (.num 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001)) .nil .nil))
 
 abbrev inside22 : Ctx := ⟨bodyT22, 4, ctx.table, ctx.stop, ctx.code, []⟩
 
-def s25 : CState := ⟨129, [.word 132, .is 19, .is 16, .word 36, .word 4, .lit 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff], [⟨.lit 0, 32, .is 16, 0⟩, ⟨.lit 288, 32, .is 14, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .is 10, 0⟩, ⟨.lit 256, 32, .is 7, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .word 4, 0⟩, ⟨.lit 224, 32, .word 4, 0⟩]⟩
+noncomputable def s25 : CState := ⟨129, [.word 132, .is 19, .is 16, .word 36, .word 4, .lit 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff], s23.mem⟩
 
-def s26 : CState := ⟨129, [.is 0, .exact 2, .is 1, .word 36, .word 4, .lit 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff], [⟨.lit 0, 32, .is 1, 0⟩]⟩
+noncomputable def s26 : CState := ⟨129, [.is 0, .exact 2, .is 1, .word 36, .word 4, .lit 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff], [⟨.lit 0, 32, .is 1, 0⟩]⟩
 
-def s27 : CState := ⟨119, [.is 0, .pos 2, .is 1, .word 36, .word 4, .lit 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff], [⟨.lit 0, 32, .is 1, 0⟩]⟩
+noncomputable def s27 : CState := ⟨119, [.is 0, .pos 2, .is 1, .word 36, .word 4, .lit 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff], s26.mem⟩
 
-def s28 : CState := ⟨135, [.is 0, .lit 0x0, .is 1, .word 36, .word 4, .lit 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff], [⟨.lit 0, 32, .is 1, 0⟩]⟩
+noncomputable def s28 : CState := ⟨135, [.is 0, .lit 0x0, .is 1, .word 36, .word 4, .lit 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff], s26.mem⟩
 
-def s29 : CState := ⟨135, [.is 21, .lit 0x0, .is 22, .word 36, .word 4, .lit 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff], []⟩
+noncomputable def s29 : CState := ⟨135, [.is 21, .lit 0x0, .is 22, .word 36, .word 4, .lit 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff], []⟩
 
-def mid22 : List Seg := [⟨.lit 0, 32, .is 16, 0⟩]
+noncomputable def mid22 : List Seg := [⟨.lit 0, 32, .is 16, 0⟩]
 
-def s30 : CState := ⟨129, [.is 3, .pred 2, .is 1, .word 36, .word 4, .lit 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff], [⟨.lit 32, 32, .is 0, 0⟩, ⟨.lit 0, 32, .is 1, 0⟩]⟩
+noncomputable def s30 : CState := ⟨129, [.is 3, .pred 2, .is 1, .word 36, .word 4, .lit 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff], [⟨.lit 32, 32, .is 0, 0⟩, ⟨.lit 0, 32, .is 1, 0⟩]⟩
 
-def w31 : List Nat := [
+noncomputable def w31 : List Nat := [
   3, 3]
 
 /-- The stretches of memory the loop on body 2 may write. -/
-def aside22 : Region := [(32, 32)]
+noncomputable def aside22 : Region := [(0, 64)]
 
-def s32 : CState := ⟨135, [.is 21, .lit 0x0, .is 22, .word 36, .word 4, .lit 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff], [⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .is 16, 0⟩, ⟨.lit 288, 32, .is 14, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .is 10, 0⟩, ⟨.lit 256, 32, .is 7, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .word 4, 0⟩, ⟨.lit 224, 32, .word 4, 0⟩]⟩
+noncomputable def s32 : CState := ⟨135, [.is 21, .lit 0x0, .is 22, .word 36, .word 4, .lit 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff], [⟨.gone 0, 64, .lit 0x0, 0⟩, ⟨.lit 0, 32, .is 16, 0⟩, ⟨.lit 288, 32, .is 14, 0⟩, ⟨.gone 0, 64, .lit 0x0, 0⟩, ⟨.lit 256, 32, .is 7, 0⟩, ⟨.gone 0, 64, .lit 0x0, 0⟩, ⟨.lit 224, 32, .word 4, 0⟩]⟩
 
-def s34 : CState := ⟨174, [.word 164, .is 26, .is 23, .lit 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff], [⟨.lit 0, 32, .is 23, 0⟩, ⟨.lit 320, 32, .is 21, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .is 16, 0⟩, ⟨.lit 288, 32, .is 14, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .is 10, 0⟩, ⟨.lit 256, 32, .is 7, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .word 4, 0⟩, ⟨.lit 224, 32, .word 4, 0⟩]⟩
+noncomputable def s34 : CState := ⟨174, [.word 164, .is 26, .is 23, .lit 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff], [⟨.lit 0, 32, .is 23, 0⟩, ⟨.lit 320, 32, .is 21, 0⟩, ⟨.gone 0, 64, .lit 0x0, 0⟩, ⟨.lit 288, 32, .is 14, 0⟩, ⟨.gone 0, 64, .lit 0x0, 0⟩, ⟨.lit 256, 32, .is 7, 0⟩, ⟨.gone 0, 64, .lit 0x0, 0⟩, ⟨.lit 224, 32, .word 4, 0⟩]⟩
 
-def w35 : List Nat := [
+noncomputable def w35 : List Nat := [
   23, 25, 26]
 
-def nodes33 : List Node := [.wvar 0, .wvar 1, .num 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001, .hash [1, 0] [(0, 32), (0, 32)]]
+noncomputable def nodes33 : List Node := [.wvar 0, .wvar 1, .num 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001, .hash [1, 0] [(0, 32), (0, 32)]]
 
-def next33 : List Nat := [3, 1]
+noncomputable def next33 : List Nat := [3, 1]
 
-def bodyT33 : Trie Node :=
+noncomputable def bodyT33 : Trie Node :=
   (.node (some (.wvar 0)) (.node (some (.wvar 1)) (.node (some (.hash [1, 0] [(0, 32), (0, 32)])) .nil .nil) .nil) (.node (some (.num 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001)) .nil .nil))
 
 abbrev inside33 : Ctx := ⟨bodyT33, 4, ctx.table, ctx.stop, ctx.code, []⟩
 
-def s36 : CState := ⟨174, [.word 164, .is 26, .is 23, .lit 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff], [⟨.lit 0, 32, .is 23, 0⟩, ⟨.lit 320, 32, .is 21, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .is 16, 0⟩, ⟨.lit 288, 32, .is 14, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .is 10, 0⟩, ⟨.lit 256, 32, .is 7, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .word 4, 0⟩, ⟨.lit 224, 32, .word 4, 0⟩]⟩
+noncomputable def s36 : CState := ⟨174, [.word 164, .is 26, .is 23, .lit 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff], s34.mem⟩
 
-def s37 : CState := ⟨174, [.is 0, .exact 2, .is 1, .lit 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff], [⟨.lit 0, 32, .is 1, 0⟩]⟩
+noncomputable def s37 : CState := ⟨174, [.is 0, .exact 2, .is 1, .lit 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff], [⟨.lit 0, 32, .is 1, 0⟩]⟩
 
-def s38 : CState := ⟨164, [.is 0, .pos 2, .is 1, .lit 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff], [⟨.lit 0, 32, .is 1, 0⟩]⟩
+noncomputable def s38 : CState := ⟨164, [.is 0, .pos 2, .is 1, .lit 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff], s37.mem⟩
 
-def s39 : CState := ⟨180, [.is 0, .lit 0x0, .is 1, .lit 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff], [⟨.lit 0, 32, .is 1, 0⟩]⟩
+noncomputable def s39 : CState := ⟨180, [.is 0, .lit 0x0, .is 1, .lit 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff], s37.mem⟩
 
-def s40 : CState := ⟨180, [.is 28, .lit 0x0, .is 29, .lit 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff], []⟩
+noncomputable def s40 : CState := ⟨180, [.is 28, .lit 0x0, .is 29, .lit 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff], []⟩
 
-def mid33 : List Seg := [⟨.lit 0, 32, .is 23, 0⟩]
+noncomputable def mid33 : List Seg := [⟨.lit 0, 32, .is 23, 0⟩]
 
-def s41 : CState := ⟨174, [.is 3, .pred 2, .is 1, .lit 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff], [⟨.lit 32, 32, .is 0, 0⟩, ⟨.lit 0, 32, .is 1, 0⟩]⟩
+noncomputable def s41 : CState := ⟨174, [.is 3, .pred 2, .is 1, .lit 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff], [⟨.lit 32, 32, .is 0, 0⟩, ⟨.lit 0, 32, .is 1, 0⟩]⟩
 
-def w42 : List Nat := [
+noncomputable def w42 : List Nat := [
   3, 3]
 
 /-- The stretches of memory the loop on body 3 may write. -/
-def aside33 : Region := [(32, 32)]
+noncomputable def aside33 : Region := [(0, 64)]
 
-def s43 : CState := ⟨180, [.is 28, .lit 0x0, .is 29, .lit 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff], [⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .is 23, 0⟩, ⟨.lit 320, 32, .is 21, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .is 16, 0⟩, ⟨.lit 288, 32, .is 14, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .is 10, 0⟩, ⟨.lit 256, 32, .is 7, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .word 4, 0⟩, ⟨.lit 224, 32, .word 4, 0⟩]⟩
+noncomputable def s43 : CState := ⟨180, [.is 28, .lit 0x0, .is 29, .lit 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff], [⟨.gone 0, 64, .lit 0x0, 0⟩, ⟨.lit 0, 32, .is 23, 0⟩, ⟨.lit 320, 32, .is 21, 0⟩, ⟨.gone 0, 64, .lit 0x0, 0⟩, ⟨.lit 288, 32, .is 14, 0⟩, ⟨.gone 0, 64, .lit 0x0, 0⟩, ⟨.lit 256, 32, .is 7, 0⟩, ⟨.gone 0, 64, .lit 0x0, 0⟩, ⟨.lit 224, 32, .word 4, 0⟩]⟩
 
-def w45 : List Nat := [
+noncomputable def w45 : List Nat := [
   30, 30]
 
 theorem seg0 : segOk μ ctx 22 s s1 w2 = true := by decide +kernel
@@ -396,20 +396,20 @@ theorem run (cd : Call) :
 
 /-! Loop body 0 of the kernel of words, and body 0 of the source. -/
 
-def srcBody0 : List Node := [.wvar 0, .wvar 1, .hash [1, 0] [(0, 32), (0, 32)]]
+noncomputable def srcBody0 : List Node := [.wvar 0, .wvar 1, .hash [1, 0] [(0, 32), (0, 32)]]
 
-def srcNext0 : List Nat := [2, 1]
+noncomputable def srcNext0 : List Nat := [2, 1]
 
 theorem srcAt0 : bodyAt Hashes.leaf4.placing.walk.kernel.bodies 0 = some (.plain srcBody0 srcNext0) := by decide +kernel
 
-def srcBodyT0 : Trie Node :=
+noncomputable def srcBodyT0 : Trie Node :=
   (.node (some (.wvar 0)) (.node (some (.wvar 1)) .nil .nil) (.node (some (.hash [1, 0] [(0, 32), (0, 32)])) .nil .nil))
 
 abbrev srcB0 : Ctx := ⟨srcBodyT0, 3, .nil, 0, [], []⟩
 
 theorem srcB0_ok : CtxOk srcBody0 srcB0 := ⟨by decide +kernel, by decide⟩
 
-def lowBodyT0 : Trie Node :=
+noncomputable def lowBodyT0 : Trie Node :=
   (.node (some (.wvar 0)) (.node (some (.wvar 1)) (.node (some (.hash [1, 0] [(0, 32), (0, 32)])) .nil .nil) .nil) (.node (some (.num 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001)) .nil .nil))
 
 abbrev lowB0 : Ctx := ⟨lowBodyT0, 4, .nil, 0, [], []⟩
@@ -417,11 +417,11 @@ abbrev lowB0 : Ctx := ⟨lowBodyT0, 4, .nil, 0, [], []⟩
 theorem lowB0_ok : CtxOk lowBody0 lowB0 := ⟨by decide +kernel, by decide⟩
 
 /-- The bound of each component of the state at the head of every turn. -/
-def inv0 : List Nat := [0x10000000000000000000000000000000000000000000000000000000000000000, 0x10000000000000000000000000000000000000000000000000000000000000000]
+noncomputable def inv0 : List Nat := [0x10000000000000000000000000000000000000000000000000000000000000000, 0x10000000000000000000000000000000000000000000000000000000000000000]
 
-abbrev frame0 : Frame := ⟨inv0, [], []⟩
+noncomputable abbrev frame0 : Frame := ⟨inv0, [], []⟩
 
-def bfactT0 : Trie Entry :=
+noncomputable def bfactT0 : Trie Entry :=
   (.node (some (.node ⟨2, .lit 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001, []⟩)) (.node (some (.node ⟨0, .is 0, []⟩)) (.node (some (.node ⟨3, .is 2, [2, 1]⟩)) .nil .nil) .nil) (.node (some (.node ⟨1, .is 1, []⟩)) .nil .nil))
 
 theorem bfacts0_0 : Covered μ frame0 srcB0 lowB0 bfactT0 0 4 :=
@@ -436,20 +436,20 @@ theorem bnext0 : bodyOk μ srcB0 bfactT0 4 inv0 srcNext0 lowNext0 [3, 2] = true 
 
 /-! Loop body 1 of the kernel of words, and body 1 of the source. -/
 
-def srcBody1 : List Node := [.wvar 0, .wvar 1, .hash [1, 0] [(0, 32), (0, 32)]]
+noncomputable def srcBody1 : List Node := [.wvar 0, .wvar 1, .hash [1, 0] [(0, 32), (0, 32)]]
 
-def srcNext1 : List Nat := [2, 1]
+noncomputable def srcNext1 : List Nat := [2, 1]
 
 theorem srcAt1 : bodyAt Hashes.leaf4.placing.walk.kernel.bodies 1 = some (.plain srcBody1 srcNext1) := by decide +kernel
 
-def srcBodyT1 : Trie Node :=
+noncomputable def srcBodyT1 : Trie Node :=
   (.node (some (.wvar 0)) (.node (some (.wvar 1)) .nil .nil) (.node (some (.hash [1, 0] [(0, 32), (0, 32)])) .nil .nil))
 
 abbrev srcB1 : Ctx := ⟨srcBodyT1, 3, .nil, 0, [], []⟩
 
 theorem srcB1_ok : CtxOk srcBody1 srcB1 := ⟨by decide +kernel, by decide⟩
 
-def lowBodyT1 : Trie Node :=
+noncomputable def lowBodyT1 : Trie Node :=
   (.node (some (.wvar 0)) (.node (some (.wvar 1)) (.node (some (.hash [1, 0] [(0, 32), (0, 32)])) .nil .nil) .nil) (.node (some (.num 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001)) .nil .nil))
 
 abbrev lowB1 : Ctx := ⟨lowBodyT1, 4, .nil, 0, [], []⟩
@@ -457,11 +457,11 @@ abbrev lowB1 : Ctx := ⟨lowBodyT1, 4, .nil, 0, [], []⟩
 theorem lowB1_ok : CtxOk lowBody1 lowB1 := ⟨by decide +kernel, by decide⟩
 
 /-- The bound of each component of the state at the head of every turn. -/
-def inv1 : List Nat := [0x10000000000000000000000000000000000000000000000000000000000000000, 0x10000000000000000000000000000000000000000000000000000000000000000]
+noncomputable def inv1 : List Nat := [0x10000000000000000000000000000000000000000000000000000000000000000, 0x10000000000000000000000000000000000000000000000000000000000000000]
 
-abbrev frame1 : Frame := ⟨inv1, [], []⟩
+noncomputable abbrev frame1 : Frame := ⟨inv1, [], []⟩
 
-def bfactT1 : Trie Entry :=
+noncomputable def bfactT1 : Trie Entry :=
   (.node (some (.node ⟨2, .lit 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001, []⟩)) (.node (some (.node ⟨0, .is 0, []⟩)) (.node (some (.node ⟨3, .is 2, [2, 1]⟩)) .nil .nil) .nil) (.node (some (.node ⟨1, .is 1, []⟩)) .nil .nil))
 
 theorem bfacts1_0 : Covered μ frame1 srcB1 lowB1 bfactT1 0 4 :=
@@ -476,20 +476,20 @@ theorem bnext1 : bodyOk μ srcB1 bfactT1 4 inv1 srcNext1 lowNext1 [3, 2] = true 
 
 /-! Loop body 2 of the kernel of words, and body 2 of the source. -/
 
-def srcBody2 : List Node := [.wvar 0, .wvar 1, .hash [1, 0] [(0, 32), (0, 32)]]
+noncomputable def srcBody2 : List Node := [.wvar 0, .wvar 1, .hash [1, 0] [(0, 32), (0, 32)]]
 
-def srcNext2 : List Nat := [2, 1]
+noncomputable def srcNext2 : List Nat := [2, 1]
 
 theorem srcAt2 : bodyAt Hashes.leaf4.placing.walk.kernel.bodies 2 = some (.plain srcBody2 srcNext2) := by decide +kernel
 
-def srcBodyT2 : Trie Node :=
+noncomputable def srcBodyT2 : Trie Node :=
   (.node (some (.wvar 0)) (.node (some (.wvar 1)) .nil .nil) (.node (some (.hash [1, 0] [(0, 32), (0, 32)])) .nil .nil))
 
 abbrev srcB2 : Ctx := ⟨srcBodyT2, 3, .nil, 0, [], []⟩
 
 theorem srcB2_ok : CtxOk srcBody2 srcB2 := ⟨by decide +kernel, by decide⟩
 
-def lowBodyT2 : Trie Node :=
+noncomputable def lowBodyT2 : Trie Node :=
   (.node (some (.wvar 0)) (.node (some (.wvar 1)) (.node (some (.hash [1, 0] [(0, 32), (0, 32)])) .nil .nil) .nil) (.node (some (.num 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001)) .nil .nil))
 
 abbrev lowB2 : Ctx := ⟨lowBodyT2, 4, .nil, 0, [], []⟩
@@ -497,11 +497,11 @@ abbrev lowB2 : Ctx := ⟨lowBodyT2, 4, .nil, 0, [], []⟩
 theorem lowB2_ok : CtxOk lowBody2 lowB2 := ⟨by decide +kernel, by decide⟩
 
 /-- The bound of each component of the state at the head of every turn. -/
-def inv2 : List Nat := [0x10000000000000000000000000000000000000000000000000000000000000000, 0x10000000000000000000000000000000000000000000000000000000000000000]
+noncomputable def inv2 : List Nat := [0x10000000000000000000000000000000000000000000000000000000000000000, 0x10000000000000000000000000000000000000000000000000000000000000000]
 
-abbrev frame2 : Frame := ⟨inv2, [], []⟩
+noncomputable abbrev frame2 : Frame := ⟨inv2, [], []⟩
 
-def bfactT2 : Trie Entry :=
+noncomputable def bfactT2 : Trie Entry :=
   (.node (some (.node ⟨2, .lit 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001, []⟩)) (.node (some (.node ⟨0, .is 0, []⟩)) (.node (some (.node ⟨3, .is 2, [2, 1]⟩)) .nil .nil) .nil) (.node (some (.node ⟨1, .is 1, []⟩)) .nil .nil))
 
 theorem bfacts2_0 : Covered μ frame2 srcB2 lowB2 bfactT2 0 4 :=
@@ -516,20 +516,20 @@ theorem bnext2 : bodyOk μ srcB2 bfactT2 4 inv2 srcNext2 lowNext2 [3, 2] = true 
 
 /-! Loop body 3 of the kernel of words, and body 3 of the source. -/
 
-def srcBody3 : List Node := [.wvar 0, .wvar 1, .hash [1, 0] [(0, 32), (0, 32)]]
+noncomputable def srcBody3 : List Node := [.wvar 0, .wvar 1, .hash [1, 0] [(0, 32), (0, 32)]]
 
-def srcNext3 : List Nat := [2, 1]
+noncomputable def srcNext3 : List Nat := [2, 1]
 
 theorem srcAt3 : bodyAt Hashes.leaf4.placing.walk.kernel.bodies 3 = some (.plain srcBody3 srcNext3) := by decide +kernel
 
-def srcBodyT3 : Trie Node :=
+noncomputable def srcBodyT3 : Trie Node :=
   (.node (some (.wvar 0)) (.node (some (.wvar 1)) .nil .nil) (.node (some (.hash [1, 0] [(0, 32), (0, 32)])) .nil .nil))
 
 abbrev srcB3 : Ctx := ⟨srcBodyT3, 3, .nil, 0, [], []⟩
 
 theorem srcB3_ok : CtxOk srcBody3 srcB3 := ⟨by decide +kernel, by decide⟩
 
-def lowBodyT3 : Trie Node :=
+noncomputable def lowBodyT3 : Trie Node :=
   (.node (some (.wvar 0)) (.node (some (.wvar 1)) (.node (some (.hash [1, 0] [(0, 32), (0, 32)])) .nil .nil) .nil) (.node (some (.num 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001)) .nil .nil))
 
 abbrev lowB3 : Ctx := ⟨lowBodyT3, 4, .nil, 0, [], []⟩
@@ -537,11 +537,11 @@ abbrev lowB3 : Ctx := ⟨lowBodyT3, 4, .nil, 0, [], []⟩
 theorem lowB3_ok : CtxOk lowBody3 lowB3 := ⟨by decide +kernel, by decide⟩
 
 /-- The bound of each component of the state at the head of every turn. -/
-def inv3 : List Nat := [0x10000000000000000000000000000000000000000000000000000000000000000, 0x10000000000000000000000000000000000000000000000000000000000000000]
+noncomputable def inv3 : List Nat := [0x10000000000000000000000000000000000000000000000000000000000000000, 0x10000000000000000000000000000000000000000000000000000000000000000]
 
-abbrev frame3 : Frame := ⟨inv3, [], []⟩
+noncomputable abbrev frame3 : Frame := ⟨inv3, [], []⟩
 
-def bfactT3 : Trie Entry :=
+noncomputable def bfactT3 : Trie Entry :=
   (.node (some (.node ⟨2, .lit 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001, []⟩)) (.node (some (.node ⟨0, .is 0, []⟩)) (.node (some (.node ⟨3, .is 2, [2, 1]⟩)) .nil .nil) .nil) (.node (some (.node ⟨1, .is 1, []⟩)) .nil .nil))
 
 theorem bfacts3_0 : Covered μ frame3 srcB3 lowB3 bfactT3 0 4 :=
@@ -555,7 +555,7 @@ theorem bnext3 : bodyOk μ srcB3 bfactT3 4 inv3 srcNext3 lowNext3 [3, 2] = true 
   decide +kernel
 
 /-- The bounds of each loop body's state, and the source's body it stands for. -/
-abbrev frame : Frame := ⟨[], [(inv0, 0), (inv1, 1), (inv2, 2), (inv3, 3)], []⟩
+noncomputable abbrev frame : Frame := ⟨[], [(inv0, 0), (inv1, 1), (inv2, 2), (inv3, 3)], []⟩
 
 theorem rels0 (cd : Call) : Rels μ cd Hashes.leaf4.placing.walk.kernel.bodies lowBodies frame.invs frame.fns 0 := Rels.zero _ _ _ _ _ _
 
@@ -592,7 +592,7 @@ theorem loops (cd : Call) :
     LoopsRel μ frame.invs frame.fns (loopsOf μ cd lowBodies) (loopsOf μ cd Hashes.leaf4.placing.walk.kernel.bodies) :=
   loops_rel (rels4 cd) rfl rfl (by decide +kernel)
 
-def srcT : Trie Node :=
+noncomputable def srcT : Trie Node :=
   (.node (some (.word 36)) (.node (some (.num 0x3)) (.node (some (.word 4)) (.node (some (.word 4)) (.node (some (.word 100)) (.node (some (.op .add [29, 30])) .nil .nil) .nil) (.node (some (.op .shr [21, 22])) (.node (some (.loop 3 36 [37, 31] [] (.word 1))) .nil .nil) .nil)) (.node (some (.word 36)) (.node (some (.num 0x2)) (.node (some (.num 0x3)) .nil .nil) .nil) (.node (some (.loop 2 25 [26, 20] [] (.word 0))) .nil .nil))) (.node (some (.loop 0 2 [4, 3] [] (.word 0))) (.node (some (.op .add [7, 8])) (.node (some (.loop 1 14 [15, 9] [] (.word 1))) (.node (some (.word 36)) .nil .nil) .nil) (.node (some (.op .and [23, 24])) (.node (some (.hash [40, 5, 16, 27, 38] [(0, 32), (0, 32), (0, 32), (0, 32), (0, 32)])) .nil .nil) .nil)) (.node (some (.num 0x3)) (.node (some (.num 0x4)) (.node (some (.word 164)) .nil .nil) .nil) (.node (some (.word 4)) .nil .nil)))) (.node (some (.op .and [0, 1])) (.node (some (.word 68)) (.node (some (.num 0x1)) (.node (some (.loop 1 14 [15, 9] [] (.word 0))) (.node (some (.num 0x6)) .nil .nil) .nil) (.node (some (.num 0x3)) (.node (some (.word 4)) .nil .nil) .nil)) (.node (some (.op .shr [10, 11])) (.node (some (.op .add [18, 19])) (.node (some (.op .and [34, 35])) .nil .nil) .nil) (.node (some (.loop 2 25 [26, 20] [] (.word 1))) .nil .nil))) (.node (some (.loop 0 2 [4, 3] [] (.word 1))) (.node (some (.num 0x2)) (.node (some (.word 4)) (.node (some (.op .shr [32, 33])) .nil .nil) .nil) (.node (some (.word 132)) .nil .nil)) (.node (some (.op .and [12, 13])) (.node (some (.word 36)) (.node (some (.loop 3 36 [37, 31] [] (.word 0))) .nil .nil) .nil) (.node (some (.num 0x3)) .nil .nil)))))
 
 abbrev src : Ctx := ⟨srcT, 42, .nil, 0, [], []⟩
@@ -600,7 +600,7 @@ abbrev src : Ctx := ⟨srcT, 42, .nil, 0, [], []⟩
 theorem src_ok : CtxOk Hashes.leaf4.placing.walk.kernel.nodes src := ⟨by decide +kernel, by decide⟩
 
 /-- What each node of the kernel of words stands for in the source. -/
-def factT : Trie Entry :=
+noncomputable def factT : Trie Entry :=
   (.node (some (.node ⟨0, .lit 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001, []⟩)) (.node (some (.node ⟨2, .word 36, []⟩)) (.node (some (.node ⟨5, .is 2, [1, 2]⟩)) (.node (some (.node ⟨9, .lit 0x1, []⟩)) (.node (some (.node ⟨17, .lit 0x4, []⟩)) .nil .nil) (.node (some (.node ⟨26, .is 36, [22, 2]⟩)) .nil .nil)) (.node (some (.node ⟨12, .is 14, [10, 2]⟩)) (.node (some (.node ⟨21, .is 27, [17, 18, 14]⟩)) .nil .nil) .nil)) (.node (some (.node ⟨6, .word 68, []⟩)) (.node (some (.node ⟨3, .lit 0x2, []⟩)) (.node (some (.node ⟨19, .is 25, [16, 2]⟩)) .nil .nil) (.node (some (.node ⟨28, .is 38, [23, 24, 20]⟩)) .nil .nil)) (.node (some (.node ⟨14, .is 16, [11, 12, 8]⟩)) (.node (some (.node ⟨24, .lit 0x6, []⟩)) .nil .nil) .nil))) (.node (some (.node ⟨4, .lit 0x3, []⟩)) (.node (some (.node ⟨1, .word 4, []⟩)) (.node (some (.node ⟨10, .is 9, [4, 7]⟩)) (.node (some (.node ⟨18, .is 23, [15, 1]⟩)) .nil .nil) (.node (some (.node ⟨27, .word 164, []⟩)) .nil .nil)) (.node (some (.node ⟨13, .word 100, []⟩)) (.node (some (.node ⟨23, .is 31, [4, 2]⟩)) .nil .nil) .nil)) (.node (some (.node ⟨7, .is 5, [3, 5, 4]⟩)) (.node (some (.node ⟨11, .is 12, [9, 1]⟩)) (.node (some (.node ⟨20, .word 132, []⟩)) .nil .nil) (.node (some (.node ⟨30, .is 41, [4, 6, 13, 19, 25]⟩)) .nil .nil)) (.node (some (.node ⟨16, .is 20, [4, 9]⟩)) (.node (some (.node ⟨25, .is 34, [21, 1]⟩)) .nil .nil) .nil))))
 
 theorem facts0 : Covered μ frame src ctx factT 0 27 :=

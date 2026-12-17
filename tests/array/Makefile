@@ -130,7 +130,7 @@ variants: tools lean
 	  ../out/packed/code.plan ../out/packed/code.low ../out/packed/Proof.lean
 	cd formal && lake env lean ../out/packed/Proof.lean
 	$(EVMRUN) diff baseline/out-r500/Rom.sol/Tariff.json out/packed/code.hex 1 5000 16b51928
-	cd formal && lake build Arr.Optimizations Adder.GenArr
+	cd formal && lake build Arr.Optimizations Adder.Gen.GenArr
 	cd formal && lake env lean --run Optimizations.lean > ../out/updates.graph
 	set -e; for mode in 1 2 3 4 32 34 forward reduce-words; do \
 	  dir=out/updates-$$mode; \

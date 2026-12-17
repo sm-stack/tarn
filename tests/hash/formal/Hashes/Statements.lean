@@ -93,9 +93,9 @@ theorem chain3_bytecode (cd : Call) :
 /-- The bytes compiled from the function `leaf4`: the form the optimizer
     kept, and each of the two forms kept as it is. All three state the
     function as it is written. -/
-def leaf4Code : List Nat := Leaf4Artifact.code
-def leaf4CalledCode : List Nat := Leaf4CalledArtifact.code
-def leaf4WalkCode : List Nat := Leaf4WalkArtifact.code
+noncomputable def leaf4Code : List Nat := Leaf4Artifact.code
+noncomputable def leaf4CalledCode : List Nat := Leaf4CalledArtifact.code
+noncomputable def leaf4WalkCode : List Nat := Leaf4WalkArtifact.code
 
 /-- On every call the code returns `leaf4` of the call and its six
     argument words. -/
@@ -127,7 +127,7 @@ theorem leaf4_walk_bytecode (cd : Call) :
 
 /-- The bytes compiled from the function `hops`, read with `walk` by cases
     of its steps. -/
-def hopsCode : List Nat := HopsArtifact.code
+noncomputable def hopsCode : List Nat := HopsArtifact.code
 
 /-- On every call the code returns `hops` of the call and its four
     argument words: the function as it is written, each walk a loop. -/

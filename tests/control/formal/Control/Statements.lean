@@ -291,7 +291,7 @@ theorem landIn_bytecode (cd : Call) :
     hash function. -/
 
 /-- The bytes compiled from `landWays`. -/
-def landWaysCode : List Nat := LandWaysArtifact.code
+noncomputable def landWaysCode : List Nat := LandWaysArtifact.code
 
 /-- On every call the code returns `landWays` of the call and its three
     argument words. -/

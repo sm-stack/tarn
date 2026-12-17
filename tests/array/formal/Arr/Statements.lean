@@ -71,7 +71,7 @@ example : runMax.kernel.modulus = P := rfl
 example : packRuns.kernel.modulus = P := rfl
 
 /-- The bytes compiled from `sortUnique`. -/
-def sortUniqueCode : List Nat := SortArtifact.code
+noncomputable def sortUniqueCode : List Nat := SortArtifact.code
 
 /-- On every call the code does what `sortUnique` says of the words at 4
     and 36: it reverts with no data where the array's length or the count
@@ -85,7 +85,7 @@ theorem sortUnique_bytecode (cd : Call) : Runs cd sortUniqueCode (.of (sortUniqu
 #print axioms sortUnique_bytecode
 
 /-- The bytes compiled from `layer`. -/
-def layerCode : List Nat := LayerArtifact.code
+noncomputable def layerCode : List Nat := LayerArtifact.code
 
 /-- On every call the code does what `layer` says: the hash of each two
     words kept in a second array, and the hash of that array. -/
@@ -97,7 +97,7 @@ theorem layer_bytecode (cd : Call) : Runs cd layerCode (.of (layer cd (cd 4) (cd
 #print axioms layer_bytecode
 
 /-- The bytes compiled from `batchInv`. -/
-def batchInvCode : List Nat := BatchArtifact.code
+noncomputable def batchInvCode : List Nat := BatchArtifact.code
 
 /-- On every call the code does what `batchInv` says: the products kept,
     one power in a function, and the hash of what the way back leaves. -/
@@ -109,7 +109,7 @@ theorem batchInv_bytecode (cd : Call) : Runs cd batchInvCode (.of (batchInv cd (
 #print axioms batchInv_bytecode
 
 /-- The bytes compiled from `runMax`. -/
-def runMaxCode : List Nat := MaxArtifact.code
+noncomputable def runMaxCode : List Nat := MaxArtifact.code
 
 /-- On every call the code does what `runMax` says: a loop that stops at
     the first zero, a store under a choice in its turn. -/
@@ -121,7 +121,7 @@ theorem runMax_bytecode (cd : Call) : Runs cd runMaxCode (.of (runMax cd (cd 4) 
 #print axioms runMax_bytecode
 
 /-- The bytes compiled from `packRuns`. -/
-def packRunsCode : List Nat := PackArtifact.code
+noncomputable def packRunsCode : List Nat := PackArtifact.code
 
 /-- On every call the code packs equal neighbours and reverts on an
     unpaired zero, including one in the last slot. -/

@@ -16,6 +16,7 @@ mod rom;
 mod spans;
 mod split;
 mod verify;
+mod worker;
 
 use adder::pack::CODE_LIMIT;
 use adder::verify_ir::strict_candidates;
@@ -61,6 +62,8 @@ Low-level commands: lean evm fragment frame-plan mutants inject inline yul pack 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Project {
+    #[serde(skip)]
+    workers: Option<worker::Pool>,
     #[serde(skip)]
     jobs: usize,
     #[serde(skip)]
@@ -525,7 +528,21 @@ roots = {roots}
         };
         let offset = export_offset();
         let main = fs::read_to_string("../src/Main.lean")?;
+        let native = self.workers.is_some() && !check && module == plan.module();
+        let data = if native {
+            include_str!("project/Claim.lean").replace("@SOURCE@", "f")
+        } else {
+            String::new()
+        };
         let src = template
+            .replace("@DATA@", &data)
+            .replace("@EMPTY_DATA@", if native {
+                "IO.FS.writeFile \"@MODULE@.kernel.json\" \"\"\n    IO.FS.writeFile \"@MODULE@.spec\" \"\""
+            } else { "pure ()" })
+            .replace("@SERIALIZE@", if native {
+                r#"IO.FS.writeFile "@MODULE@.kernel.json" (Lean.toJson $kernel).compress"#
+            } else { "pure ()" })
+            .replace("@CODEC@", if native { "import Adder.Gen.KernelJson" } else { "" })
             .replace("@PROJECT_ARRAYS@", if self.build.project_arrays() {
                 "set_option adder.projectArrays true"
             } else {
@@ -662,6 +679,10 @@ roots = {roots}
             for ext in ["graph", "frames", "source"] {
                 sum.file(format!("{module}.{ext}"))?;
             }
+            if self.workers.is_some() {
+                sum.file(format!("{module}.kernel.json"))?;
+                sum.file(format!("{module}.spec"))?;
+            }
             Ok(sum)
         };
         let current = products();
@@ -699,7 +720,7 @@ impl Project {
         Ok(())
     }
 
-    fn ship(&self, fast: bool, runs: u64) -> Result<()> {
+    fn ship(&mut self, fast: bool, runs: u64) -> Result<()> {
         println!("==> check");
         self.check()?;
         println!("==> test");
@@ -808,6 +829,9 @@ fn execute(args: &[String]) -> Result<()> {
         p.opt_jobs = opt_jobs.unwrap_or_else(|| {
             std::thread::available_parallelism().map_or(1, usize::from).min(8)
         });
+        if matches!(cmd.as_str(), "build" | "verify" | "ship" | "test") {
+            p.workers = worker::Pool::discover(&p)?;
+        }
         p.reuse_lib = reuse_lib;
         p.no_cache = no_cache;
         p.strict_trials = strict_trials || env::var("ADDER_STRICT_TRIALS").as_deref() == Ok("1");
@@ -816,7 +840,7 @@ fn execute(args: &[String]) -> Result<()> {
     if cmd == "audit" && rest.len() <= 2 {
         let supplied = rest.first().map(|arg| audit::input(arg)).transpose()?;
         let rom = rest.get(1).map(|arg| audit::input(arg)).transpose()?;
-        let p = open()?;
+        let mut p = open()?;
         return p.audit(supplied, rom).map_err(|e| diag::locate(&p, cmd, e));
     }
     let (mut fast, mut runs) = (false, None);
@@ -867,7 +891,7 @@ fn execute(args: &[String]) -> Result<()> {
     if cmd == "init" || !rest.is_empty() {
         return Err(HELP.into());
     }
-    let p = open()?;
+    let mut p = open()?;
     let runs = runs.or(p.optimizer_runs).unwrap_or(200);
     match cmd.as_str() {
         "inspect" => p.inspect(),

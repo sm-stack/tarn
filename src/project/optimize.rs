@@ -353,7 +353,7 @@ impl<'a> LayoutInputs<'a> {
 
 fn run_layout(
     mut cmd: Command,
-    cache: bool,
+    cache: Option<&cache::Key>,
 ) -> (std::time::Duration, std::result::Result<Vec<u8>, String>) {
     let clock = std::time::Instant::now();
     let result = cache::layout(&mut cmd, cache).map_err(|e| e.to_string());
@@ -870,28 +870,18 @@ impl Project {
         let dir = staging.path().to_str().ok_or("invalid trial directory")?;
         Candidate::publish_plan(&trial.path, dir, &self.name, &plan)?;
         trial.partition.bundle.publish(self, dir, module)?;
-        let check = staging.path().join("CheckLayout.lean");
-        let entry = self.lean_entry(module)?;
-        let links = trial.partition.bundle.lean();
-        let cwd = serde_json::to_string(dir)?;
-        let base = &self.name;
-        let limit = self
-            .proof_split_segments
-            .unwrap_or(24)
-            .saturating_mul(2048)
-            .clamp(8192, 65536);
-        fs::write(
-            &check,
-            format!(
-                r#"import {module}
-import Adder.Gen.GenBundle
-#eval do
-  IO.Process.setCurrentDir {cwd}
-  Adder.Kernel.Gen.bundle {entry}.kernel "{entry}.kernel" "{base}" {links} {limit} "{module}"
-"#
-            ),
-        )?;
-        lake(&["env", "lean", check.to_str().ok_or("invalid check path")?])
+        worker::Request {
+            module,
+            entry: &self.lean_entry(module)?,
+            base: &self.name,
+            bundle: Some(&trial.partition.bundle),
+            limit: self.proof_limit(),
+            mode: "bundle",
+            split: true,
+            tree: false,
+            rom: None,
+        }
+        .trial(self.workers.as_ref(), Path::new("."), staging.path())
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -909,7 +899,9 @@ import Adder.Gen.GenBundle
         let weight = cases.iter().map(|case| u128::from(case.weight())).sum();
         // A split plan's Lean export depends on sources and reader
         // settings (included by trial_export), not gas weights or caps.
-        let mut project = cache::Key::library(self)?;
+        let library = cache::Key::library(self)?;
+        let layout_cache = (!self.no_cache).then_some(&library);
+        let mut project = library.clone();
         project.file(env::current_exe()?)?;
         for path in sources()? {
             project.file(path)?;
@@ -926,7 +918,7 @@ import Adder.Gen.GenBundle
                 // deployment after linking, sharing codegen across runs.
                 .args(["--turns", &MODEL_TURNS.to_string()])
                 .args(flags.split_whitespace());
-            cache::layout(&mut cmd, !self.no_cache)?;
+            cache::layout(&mut cmd, layout_cache)?;
             let path = out.join("code");
             let objects = fs::read(path.with_extension("obj"))?;
             let partition =
@@ -1036,7 +1028,9 @@ import Adder.Gen.GenBundle
                 }
             }
         }
-        lake(&["build", "+Adder.Gen.GenBundle"])?;
+        if self.workers.is_none() {
+            lake(&["build", "+Adder.Gen.GenBundle"])?;
+        }
         let initial_price = trials[0].partition.price;
         loop {
             let index = split_winner(&trials, runs, weight);
@@ -1113,6 +1107,8 @@ import Adder.Gen.GenBundle
     fn compete(&self, fast: bool, runs: u64, dir: &str, stats: &mut Trials) -> Result<Vec<u8>> {
         let start = std::time::Instant::now();
         self.export(&ExportPlan::Spec)?;
+        let library = (!self.no_cache).then(|| cache::Key::library(self)).transpose()?;
+        let layout_cache = library.as_ref();
         let mut forms = vec![ExportPlan::Spec];
         let names = fs::read_to_string("Export.frames")?;
         let diag = env::var("ADDER_OPT_DIAG").as_deref() == Ok("1");
@@ -1142,7 +1138,7 @@ import Adder.Gen.GenBundle
                     .args(BOUNDED_OBJECTS.split_whitespace())
                     .args(extra.split_whitespace());
                 let path = out.join("code");
-                let layout = cache::layout(&mut cmd, !self.no_cache).and_then(|_| {
+                let layout = cache::layout(&mut cmd, layout_cache).and_then(|_| {
                     path.with_extension("obj").exists().then_some(()).ok_or_else(|| refusal("layout", "objects", "no layout object").into())
                 });
                 if stats.record("bounded layout", layout)?.is_none() {
@@ -1414,7 +1410,7 @@ import Adder.Gen.GenBundle
                 // Replay every logical trial, including refusals, in input
                 // order. Its own flags still decide seed and cascade ties.
                 layouts.extend(parallel(self.opt_jobs, pending, |(i, out, command)| {
-                    (i, (out, run_layout(command, !self.no_cache)))
+                    (i, (out, run_layout(command, layout_cache)))
                 }));
                 for (i, base, mode, flags, id) in batch {
                     let (out, (elapsed, result)) = &layouts[&id];
@@ -1690,7 +1686,7 @@ import Adder.Gen.GenBundle
                     if orders {
                         cmd.args(["--frame-order", if wide_switch { "2" } else { "3" }]);
                     }
-                    if let Err(e) = cache::layout(&mut cmd, !self.no_cache) {
+                    if let Err(e) = cache::layout(&mut cmd, layout_cache) {
                         stats.skip("IR layout", e)?;
                         miss("layout-failed");
                         continue;
@@ -1821,7 +1817,7 @@ import Adder.Gen.GenBundle
                         .args(["--simplify", "0", "--land", "0"]);
                     if pre { cmd.args(["--moves", "7"]); }
                     if objects { cmd.args(["--objects", "1"]); }
-                    cache::layout(&mut cmd, !self.no_cache)?;
+                    cache::layout(&mut cmd, layout_cache)?;
                     Ok(out.join("code"))
                 };
                 let path = emit(false)?;

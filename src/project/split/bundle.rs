@@ -289,6 +289,16 @@ impl Bundle {
             println!("  sat_{i} · {calls} STATICCALLs · {gas} gas (call overhead)");
         }
     }
+    pub fn links(&self) -> Vec<serde_json::Value> {
+        self.satellites.iter().map(|m| {
+            // Lean encodes products as nested pairs and addresses exceed u64.
+            let routes = m.routes.iter()
+                .map(|r| (r.id, (r.target, (r.stub, &r.callers))))
+                .collect::<Vec<_>>();
+            serde_json::json!({ "address": m.address, "routes": routes })
+        }).collect()
+    }
+
     pub fn lean(&self) -> String {
         let mut modules = vec![];
         for (i, m) in self.satellites.iter().enumerate() {

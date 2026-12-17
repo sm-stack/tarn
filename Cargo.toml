@@ -38,3 +38,7 @@ path = "src/differential.rs"
 [[test]]
 name = "regression"
 path = "src/regression.rs"
+
+[[test]]
+name = "stress"
+path = "src/stress.rs"

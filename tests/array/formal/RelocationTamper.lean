@@ -388,7 +388,7 @@ private def accept (b : Adder.Kernel.Body) (qs : List Req) :=
 example : accept outer [.ran 3] = true := by decide +kernel
 example : accept outer [] = false := by decide +kernel
 example : accept outer [.ran 4] = false := by decide +kernel
-example : accept {outer with requires := []} [.ran 3] = false := by decide +kernel
+example : accept {outer with «requires» := []} [.ran 3] = false := by decide +kernel
 example : accept {outer with anext := [1]} [.ran 3] = false := by decide +kernel
 /-- info: 'Adder.Kernel.EntryA.after' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in

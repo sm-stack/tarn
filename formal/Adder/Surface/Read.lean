@@ -2443,17 +2443,25 @@ private def guardedCall (effects : Array Bool) (p : Expr) : Bool :=
   (p.find? fun x => x.isAppOfArity ``Ap.call 5 &&
     effects[(x.getArg! 0).rawNatLit?.getD effects.size]?.getD true).isSome
 
-private def guardedJoin (effects : Array Bool) (p : Expr) : Bool := Id.run do
-  if !p.isAppOf ``Ap.join then return false
-  let arrays := (p.getArg! 3).listLit?.get!.2.any (·.isConstOf ``Bool.true)
+register_option adder.directJoins : Bool := {
+  defValue := false
+  descr := "Keep native array joins instead of lowering conditional effects to guarded loops"
+}
+
+private def breakJoin (p : Expr) : Bool :=
   -- A native break already guards the remaining straight-line stores.
   -- Keep its exit edge instead of copying the full state into a new loop.
   let exits (side : Expr) := side.isAppOf ``Ap.ret && side.appArg!.isAppOf ``List.cons &&
     side.appArg!.appFn!.appArg! == valW (mkApp (mkConst ``E.num) (mkRawNatLit 1))
   let rest := p.appArg!
-  let early := rest.isAppOf ``Ap.ret && rest.appArg!.isAppOf ``List.cons &&
+  rest.isAppOf ``Ap.ret && rest.appArg!.isAppOf ``List.cons &&
     var? rest.appArg!.appFn!.appArg!.appArg! == varNo? (p.getArg! 4) &&
     (exits (p.getArg! 1) || exits (p.getArg! 2))
+
+private def guardedJoin (effects : Array Bool) (p : Expr) : Bool := Id.run do
+  if !p.isAppOf ``Ap.join then return false
+  let arrays := (p.getArg! 3).listLit?.get!.2.any (·.isConstOf ``Bool.true)
+  let early := breakJoin p
   for side in [p.getArg! 1, p.getArg! 2] do
     let used := side.getUsedConstants
     if guardedCall effects side || (arrays && ((!early && used.contains ``Ap.arr) || used.contains ``Ap.loop ||
@@ -2674,6 +2682,9 @@ partial def schedule (p : Expr) (base : Nat := 0) (effects : Array Bool := #[]) 
     let start := len 1 + len 3 + len 5 + (if a[4]!.isConstOf ``Bool.true then 1 else 0)
     return mkAppN p.getAppFn (q.getAppArgs.set! 6 (← schedule a[6]! start effects))
   if p.isAppOf ``Ap.join then
+    -- Decide before scheduling nested stores. Turning a store into a loop
+    -- would itself force the enclosing break into another guarded loop.
+    if adder.directJoins.get (← getOptions) || (breakJoin q && !guardedJoin effects q) then return q
     if let some h ← consumerJoin? q then
       if (h.getArg! 1).isAppOf ``Ap.arr then return ← guardArms h base
       return h

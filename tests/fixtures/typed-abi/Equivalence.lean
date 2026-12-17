@@ -3,6 +3,7 @@ import «typed-abi».sum.src.Main
 import «typed-abi».merkle.src.Main
 
 open Adder
+open scoped Adder.Surface.Unchecked
 namespace TypedAbi
 
 theorem sum_eq [c : CallCtx] (xs : CallArray U256) :

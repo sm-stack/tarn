@@ -1862,6 +1862,11 @@ def pendingAllocations (v : View) (s : CState) :=
   (heapAllocations v.nodes).filter fun (r,_) =>
     !(s.mem.any (·.tag == .arr r)) && !(v.prior.any fun (u,_,_) => u.mem.any (·.tag == .arr r))
 
+-- After a frame returns a fresh region, the cursor counts both local
+-- and returned allocations. The root capacity table only counts locals.
+private def View.localHeap (v : View) : Bool :=
+  v.body.isSome || (v.env matches .state _)
+
 def heapOpening (j : Job) (v : View) (s : CState) (finish : Nat) (seed : Option Nat) :
     Except String (Nat × Nat × Nat × CState) := do
   let _ :: _ :: ts := WordCopy.args s.tags seed | throw "missing reserve operands"
@@ -1871,11 +1876,11 @@ def heapOpening (j : Job) (v : View) (s : CState) (finish : Nat) (seed : Option 
   -- reservations use the static table of header/payload pairs.
   -- Local reservations start after the caller's regions. Identify
   -- them by operand and owner rather than a global allocation number.
-  let some (r,x) := (if v.body.isSome then (pendingAllocations v s).find? fun (_,x) =>
+  let some (r,x) := (if v.localHeap then (pendingAllocations v s).find? fun (_,x) =>
       exactIs j.μ v.c ((WordCopy.args s.tags seed).headD .any) x
     else anews[cursor/2]?) | throw s!"no allocation at {s.pc}, operands {stateText {s with tags := s.tags.take 2}}"
   let u : CState := ⟨finish,.addr (cursor+1) :: ts,⟨.region (cursor+1) j.lo,0,.arr r,0⟩ :: s.mem⟩
-  unless (v.body.isSome || cursor%2 == 0) && WordCopy.openOk j.μ v.c cursor j.lo r x s u seed do
+  unless (v.localHeap || cursor%2 == 0) && WordCopy.openOk j.μ v.c cursor j.lo r x s u seed do
     throw s!"cannot bind reserve at {s.pc} to array {r}, cursor {cursor}, operands {stateText {s with mem := [], tags := s.tags.take 2}}"
   return (r,x,cursor,u)
 
@@ -2346,7 +2351,7 @@ def walk (j : Job) (v : View) (facts : Facts) : Nat → Nat → List Nat → Lis
           | .region r _ => max a ((r+1)/2)
           | _ => a) 0
         let anews := heapLengths v.nodes
-        if v.body.isSome then
+        if v.localHeap then
           let pending := (pendingAllocations v s).map Prod.snd
           if let some x := pending.find? (fun x => lengthSlot j.μ v.c (.is x) (s.tags.getD q .any)) then
             let t := {s with tags := s.tags.set q (.is x)}
@@ -2379,7 +2384,7 @@ def walk (j : Job) (v : View) (facts : Facts) : Nat → Nat → List Nat → Lis
             (fun _ => s!"WordCopy.openOk μ {v.name} {cursor} {j.lo} {r} {x} {stateText {s with tags := s.tags.set 0 .any}} {nn}{suffix}")
             (fun _ => WordCopy.openOk j.μ v.c cursor j.lo r x {s with tags := s.tags.set 0 .any} t seed)
         let small ← heapSmall j v facts s name h x
-        let term ← if v.body.isSome then do
+        let term ← if v.localHeap then do
           unless WordCopy.prefixOk cursor j.lo s do throw s!"dangling heap pointer at PC {s.pc}"
           let prefixClaim := fun d => s!"WordCopy.prefixOk {d} {j.lo} {name}"
           addCheck s!"prefix{i}" (prefixClaim cursor)
@@ -3317,6 +3322,16 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
       return pre ++ s!"{block.lemmaName} cd _ _ _ {qT} _ {hi} fun _ h{i} =>\n  {next}"
     let (atJ, nameJ, hJ, _, pre) ← j.walk v facts steps wit s name h
     let cond ← lift (j.node v condP)
+    -- A shortened ISZERO jump consumes the length itself. Recover the
+    -- scalar node from its payload tag before applying shortJump.
+    let (atJ,nameJ,hJ) ← match zeroOf v.c cond, atJ.tags[1]? with
+      | some x, some (Tag.len a) => do
+        if !lengthSlot j.μ v.c (.is x) (.len a) then pure (atJ,nameJ,hJ)
+        else
+          let t := {atJ with tags := atJ.tags.set 1 (.is x)}
+          let (nt,ht) ← lengthView j v atJ t nameJ hJ
+          pure (t,nt,ht)
+      | _, _ => pure (atJ,nameJ,hJ)
     let i ← fresh
     let (sT,sE,nameT,nameE,branch) ← branchProof j v atJ nameJ cond i
     -- Each side to its end; the rest is written once and put after both.
@@ -4248,6 +4263,9 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
       if made != "" then return made ++ (← follow j v facts e (.call f steps wit lands rest) s' name' h')
     -- The JUMP to the function is a step like any other.
     let (before, nameB, hB, _, pre) ← j.walk v facts (steps + 1) wit s name h
+    let v := if v.body.isNone && v.localHeap && liveCursor s.mem < liveCursor before.mem then
+        { v with env := .state hB }
+      else v
     let some fn := j.fns.find? (·.number == f) | throw s!"the plan has no function {f}"
     if before.pc != fn.entry then throw s!"the call of function {f} is at code offset {before.pc}, not at its entry"
     -- A folded base + size can arrive as an entry at index capacity.
@@ -4362,6 +4380,17 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
       let (sL,nameL,hL) ← if fn.results == B.next.length + 2 * B.anext.length then
         retireSuffix j first sL nameL hL
       else pure (sL,nameL,hL)
+      -- A fully unrolled producer may return a literal length. Give
+      -- it its region interpretation before losing the callee's graph.
+      let mut tags := sL.tags
+      for (o,a) in indexed B.anext do
+        let q := B.next.length + 2*a + 1
+        let some (.lit k) := tags[q]? | continue
+        if (outNode (.arr a)).isSome && lenIs j.μ inner.c (.lit k) o then
+          tags := tags.set q (.len o)
+      let left := {sL with tags}
+      let (nameL,hL) ← lengthView j vR sL left nameL hL
+      let sL := left
       -- A literal can itself be a result (e.g. the presence flag of
       -- some). Restore the projection at its own index before falling
       -- back to the tag for an unchanged caller slot.

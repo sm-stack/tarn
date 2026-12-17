@@ -6,8 +6,8 @@ WV 3
 WV 4
 U 1
 AV 0
-U 8
-wmul 1 7
+U 3
+shlby 7 1
 wadd 8 0
 S 0 2
 Z 10

@@ -6,12 +6,13 @@ open Adder
 /-- An empty packet needs no samples. Otherwise check and scale each sample. -/
 def samples (cd : Call) (n : Nat) : May (Array Nat) := do
   let empty := Array.replicate 1 0
-  if n = 0 then return empty
   let mut out := Array.replicate n 0
   for i in [0:n] do
     let x := cd (wadd 36 (wmul 32 i))
     if x = 0 then throw []
     out := out.set! i (wmul x 3)
+  -- The zero-length range never reads calldata or raises a failure.
+  if out.size = 0 then return empty
   return out
 
 def scaled (cd : Call) (n : Nat) : May (List Nat) := do

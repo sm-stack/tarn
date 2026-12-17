@@ -25,11 +25,11 @@ anew 4 1
 anew 0 1
 XL 0 0 a 0 0 | 6 5
 XL 0 0 a 1 0 | 6 5
-Z 0
-alen 8
-harr 8 1 10 32
 alen 7
-harr 7 1 12 32
-T 9 11 13
+Z 9
+alen 8
+harr 8 1 11 32
+harr 7 1 9 32
+T 10 12 13
 O 14
 Q 3

@@ -101,7 +101,7 @@ theorem sixteenBuild_bytecode (cd : Call) :
 
 /-- The bytes compiled from `wide`. They keep some of its words in
     memory, after the word returned. -/
-def wideCode : List Nat := WideArtifact.code
+noncomputable def wideCode : List Nat := WideArtifact.code
 
 /-- On every calldata the code returns the number `wide` gives for the
     two argument words. -/

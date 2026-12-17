@@ -2674,7 +2674,15 @@ def headKeeping (μ : Nat) (c cb : Ctx) (body : Body) (init : List Nat) (size he
       match headFork μ cb size head trial with
       | .ok (taken, _) =>
         match advance μ cb steps 0 taken turnWit with
-        | .at _ back _ => keptAfter trial.mem back.mem all
+        | .at _ back _ =>
+          -- writesIn covers the entire final memory after compaction.
+          -- Unused copies at the head would enlarge the loop region,
+          -- hiding caller values from the continuation of aside_to.
+          let kept := keptAfter trial.mem back.mem all
+          kept.foldl (fun current copy =>
+            let smaller := current.erase copy
+            let state := { plain with mem := smaller.map (·.1) ++ plain.mem }
+            if (turnFrom μ cb size head steps turnWit state).isOk then smaller else current) kept
         | _ => []
       | .error _ => []
     | none => []

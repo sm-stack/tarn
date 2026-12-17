@@ -1,5 +1,6 @@
 import Adder.Surface.PreludeSpans
 import Adder.Surface.Export
+@CODEC@
 @LIBRARY@
 @MAIN@
 @OUTLINE@
@@ -33,6 +34,7 @@ run_cmd do
   unless ← @PREPARE@ do
     IO.FS.writeFile "@MODULE@.frames" ""
     IO.FS.writeFile "@MODULE@.graph" ""
+    @EMPTY_DATA@
     return
   unless (← getEnv).contains (f ++ `kernel) do
     unless ← lowerInputs f do
@@ -55,7 +57,9 @@ run_cmd do
   let paired := Adder.Prelude.pairedReturn (← getEnv)
   let kernel := mkIdent (f ++ `kernel)
   elabCommand (← `(#eval do
+    @SERIALIZE@
     let file ← IO.FS.Handle.mk "@MODULE@.graph" .write
     if $(quote paired) then file.putStrLn "PAIR_RETURN"
     else if $(quote dynamic) then file.putStrLn "DYNAMIC_RETURN"
     IO.withStdout (IO.FS.Stream.ofHandle file) (Adder.exportArrays $kernel)))
+@DATA@
