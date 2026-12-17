@@ -1,7 +1,7 @@
 import Adder.Prelude
 open Adder.Surface
 open Adder.Surface.View
-open scoped Adder.Surface.WordOps
+open Adder.Surface.WordOps
 set_option adder.coreOnly true
 
 @[adder_pure] private abbrev rlpString : Nat := 0x80

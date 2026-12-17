@@ -49,7 +49,8 @@ def scan128 (x : Nat) :=
   let s := if x < 0x100000000000000000000000000000000 then 0 else 128
   Adder.wadd s (scan128 (Adder.wshr s x))
 
-def scan256Entry (x : Nat) : View Nat := Adder.Core.ret (scan256 x)
+def scan256Entry (x : Nat) : View Nat := adder_do
+  return scan256 x
 
 private def Correct (bits : Nat) (scan : Nat → Nat) :=
   ∀ x, x < 2 ^ bits → scan x = if x = 0 then 0 else x.log2 + 1
