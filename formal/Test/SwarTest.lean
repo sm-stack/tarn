@@ -45,7 +45,7 @@ example : mulF256Bitslice ⟨⟨1,1,1,0⟩,1,0,1,0⟩ ⟨⟨1,1,0,0⟩,0,0,0,1�
 section
 open Adder.Prelude
 
-def checked (cd : Call) : May (List Word) := adder_do
+def checked (cd : Call) : May (List Word) := kernel_do
   let mut buf : Array Word := zeros 2
   for i in [0:2] do
     let x := cd (32 * i)
@@ -58,7 +58,7 @@ plain_kernel checked
 
 set_option maxHeartbeats 2000000
 set_option maxRecDepth 65536
-def binary8 (cd : Call) : May (List Word) := adder_do
+def binary8 (cd : Call) : May (List Word) := kernel_do
   let a : Slice8 := ⟨⟨cd 0, cd 32, cd 64, cd 96⟩, cd 128, cd 160, cd 192, cd 224⟩
   let b : Slice8 := ⟨⟨cd 256, cd 288, cd 320, cd 352⟩, cd 384, cd 416, cd 448, cd 480⟩
   let z := mulF256Bitslice a b
@@ -230,20 +230,20 @@ def residue (x : Nat) := wmod x 16
 section
 open Adder.Prelude
 
-def observable (cd : Call) : May (List Word) := adder_do
+def observable (cd : Call) : May (List Word) := kernel_do
   let x := arg0 cd
   require! x <= 15
   return [keccak cd [residue x, xorLanes4 (arg1 cd) (Prelude.argWord cd 2 + 1)],
     residue (wand (cd 100) 15), residue (cd 132)]
 
 -- The same call in a sibling branch must keep the original reduction.
-def scopedGuards (cd : Call) : May (List Word) := adder_do
+def scopedGuards (cd : Call) : May (List Word) := kernel_do
   if cd 4 = 0 then
     require! cd 36 <= 15
     return [residue (cd 36)]
   else return [residue (cd 36)]
 
-def counted (cd : Call) : May (List Word) := adder_do
+def counted (cd : Call) : May (List Word) := kernel_do
   let mut x := residue (wmod (cd 4) 16)
   for _ in [0:cd 36] do
     x := x + 1

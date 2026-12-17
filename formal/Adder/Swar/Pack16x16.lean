@@ -4,7 +4,7 @@ namespace Adder.Swar
 
 def pack16 := pack 16 16
 def unpack16 := lane 16
-def inRange16 (p : Nat) (x : Pack16x16) := inRange 15 16 p x
+@[adder_leaf] def inRange16 (p : Nat) (x : Pack16x16) := inRange 15 16 p x
 
 /-- Deinterleave even and odd lanes, respectively, zero extending each. -/
 def widen (x : Pack16x16) : Pack8x32 × Pack8x32 :=

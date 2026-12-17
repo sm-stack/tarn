@@ -2,19 +2,19 @@ import Adder.Prelude
 open scoped Adder.Surface.Unchecked
 namespace Adder.TypesTest
 
-def pairSingle (x y : U256) : May (U256 × U256) := adder_do return (x + y, y - x)
+def pairSingle (x y : U256) : May (U256 × U256) := kernel_do return (x + y, y - x)
 plain_kernel pairSingle
 
-def isLess (x y : U256) : May Bool := adder_do return decide (x < y)
+def isLess (x y : U256) : May Bool := kernel_do return decide (x < y)
 plain_kernel isLess
 
-def isLe (x y : U256) : May Bool := adder_do return decide (x ≤ y)
+def isLe (x y : U256) : May Bool := kernel_do return decide (x ≤ y)
 plain_kernel isLe
 
-def isAddr (x y : Address) : May Bool := adder_do return x == y
+def isAddr (x y : Address) : May Bool := kernel_do return x == y
 plain_kernel isAddr
 
-def testWord (x y : U256) : May U256 := adder_do
+def testWord (x y : U256) : May U256 := kernel_do
   if x ≤ y then throw []
   return (((x ||| y) &&& (x ^^^ y)) <<< 7) >>> 1
 plain_kernel testWord
@@ -52,11 +52,11 @@ inductive Payload
 | one (x : U256)
 | two (x y : U256)
 
-def tagSingle (x : U256) : May Payload := adder_do
+def tagSingle (x : U256) : May Payload := kernel_do
   return if x < 2 then .empty else if x < 4 then .one x else .two x (x + 1)
 plain_kernel tagSingle
 
-def optSingle (x : U256) : May (Option U256) := adder_do
+def optSingle (x : U256) : May (Option U256) := kernel_do
   if x < 5 then return some x
   return none
 plain_kernel optSingle
@@ -73,7 +73,7 @@ example (_a : Nat) (_b : U256) : True := by
   fail_if_success have _ := _b + (0 : Bytes32)
   trivial
 
-def hashPayload [CallCtx] (x : Nat) : May Bytes32 := adder_do
+def hashPayload [CallCtx] (x : Nat) : May Bytes32 := kernel_do
   let s : Prelude.BytesSlice := ⟨4, wand x 31⟩
   return s.hash
 plain_kernel hashPayload

@@ -136,7 +136,7 @@ private partial def parseBlock (env : Env) (block : DoSeq) (inside : Bool)
       out := out.push (.cond (term s[1][1]) yes no)
     else if s.isOfKind ``doExpr && s[0][0].getAtomVal == "unchecked" then
       if explicitCall then
-        throwErrorAt s "adder_do: in a May or Id kernel use open scoped Adder.Surface.Unchecked"
+        throwErrorAt s "kernel_do: use open scoped Adder.Surface.Unchecked"
       out := out.push (.uncheckedBlock (← parseBlock env ⟨s[0][2]⟩ inside last explicitCall))
     else if last && !inside && s.isOfKind ``doExpr then
       out := out.push (.tailCall (term s[0]))
@@ -194,21 +194,12 @@ scoped instance : Checked.Arithmetic Word where
   mod x y := .ok (x%y)
 end Math
 
-initialize pureHelpers : TagAttribute ←
-  registerTagAttribute `adder_pure "bounded arithmetic helper usable in adder_do"
-
--- Only these primitive heads are opaque leaves. A tagged definition must
--- itself be a closed arithmetic tree. In particular a tag does not admit
--- an unbounded recursion or a call to an arbitrary reduction procedure.
-private def primitive (n : Name) : Bool :=
-  [``Adder.Bytes32.high18, ``Bytes8.zero, ``Bytes7.ofU32, ``Surface.foldRange, ``Surface.mapRange,
-   ``View.byteAt, ``Adder.Prelude.Lane.u64, ``Adder.Prelude.Lane.count, ``Adder.Prelude.Lane.shift,
-   ``Adder.Prelude.PackedSlice.get, ``Adder.Prelude.Fp.madd, `Adder.Swar.BabyBear,
-   ``Adder.Domain.digest, ``Adder.Bytes32, ``Adder.hashTwo, ``ChainCtx, ``CallCtx,
-   `Adder.Swar.Falcon, `Adder.Swar.addMod4, `Adder.Swar.mulScalarMod4, `Adder.Swar.addMod8,
-   `Adder.Swar.mulScalarMod8, `Adder.Swar.mulF16Bitslice, ``_root_.ite, ``Array.size, ``Call.word,
-   ``Bytes18.padded, ``high18, ``high4, ``digest, ``Adder.Prelude.argWord, ``Adder.Word256.read,
-   ``Adder.currentCall, ``Bytes8.counter, ``keyNibble, ``pathBits, ``lane16, ``Adder.wmulmod,
+-- Check tagged arithmetic trees recursively, stopping only at language
+-- primitives and library leaves registered at their definitions.
+private def primitive (env : Environment) (n : Name) : Bool :=
+  leafHelpers.hasTag env n ||
+  [``Surface.foldRange, ``Surface.mapRange, ``View.byteAt, ``ChainCtx, ``CallCtx,
+   ``_root_.ite, ``Array.size, ``Call.word, ``Adder.Word256.read, ``Adder.currentCall, ``Adder.wmulmod,
    ``Adder.waddmod, ``Adder.wclz, ``Adder.wnot, ``stringPayload, ``Adder.wordBytes, ``Adder.sltW,
    ``Adder.sarW, ``Adder.sdivW, ``Option.some, ``Option.none, ``panicPayload, ``Adder.wadd,
    ``Adder.wsub, ``Adder.wmul, ``Adder.wdiv, ``Adder.wmod, ``Adder.wexp, ``Adder.wand, ``Adder.wor,
@@ -216,10 +207,8 @@ private def primitive (n : Name) : Bool :=
    ``Checked.Operand.pack, ``Checked.Operand.val, ``Word256.val, ``IntN.val, ``IntN.ofWord, ``U256.max,
    ``Bool.true, ``Bool.false, ``Bool.not, ``decide, ``LE.le, ``LT.lt, ``BEq.beq, ``bne, ``Bool.toNat,
    ``HShiftLeft.hShiftLeft, ``HShiftRight.hShiftRight, ``HAnd.hAnd, ``HOr.hOr, ``HXor.hXor,
-   `Adder.Swar.MLDSA, `Adder.Swar.join4, `Adder.Swar.inRange16, `Adder.Swar.xorLanes4,
-   `Adder.Surface.ByteSwap.reverse32, `Adder.Surface.ByteSwap.reverse64, `Adder.Surface.ByteSwap.reverse128,
    ``MulMod.mulmod, ``Adder.keccak, ``Adder.keccakOf, ``Adder.keccakBytes, ``Adder.arrBytes, ``Adder.dataBytes,
-   ``GetElem?.getElem!, ``List, ``List.toArray, ``List.cons, ``List.nil, `Adder.Surface.ByteSwap.reverse256,
+   ``GetElem?.getElem!, ``List, ``List.toArray, ``List.cons, ``List.nil,
    ``Prod, ``Nat.add, ``Nat.mul, ``Nat.sub, ``Nat.div, ``Nat.mod,
    ``Nat, ``Bool, ``OfNat.ofNat,
    ``HAdd.hAdd, ``HMul.hMul, ``HSub.hSub, ``HDiv.hDiv, ``HMod.hMod].contains n
@@ -230,7 +219,7 @@ def checkHelper (env : Environment) (n : Name) : Nat → MetaM Unit
     Lean.Core.checkMaxHeartbeats "adder_do"
     if let some (.defnInfo d) := env.find? n then
       if d.hints == .abbrev && d.type.isConstOf ``Nat then return
-    if isStructure env n || primitive n || Read.plainFn.hasTag env n || (env.getProjectionFnInfo? n).isSome then return
+    if isStructure env n || primitive env n || Read.plainFn.hasTag env n || (env.getProjectionFnInfo? n).isSome then return
     if let some (.ctorInfo info) := env.find? n then
       if isStructure env info.induct then return
     -- Lean elaborates tuple lets to generated matchers. Check their bodies
@@ -270,7 +259,7 @@ private def operand (t : Term) (borrow : Bool) (expected : Option Expr := none) 
         let fuel ← IO.mkRef 256
         result ← Meta.transform e (pre := fun x => do
           let some c := x.getAppFn.constName? | return .continue
-          unless pureHelpers.hasTag env c && !primitive c do return .continue
+          unless pureHelpers.hasTag env c && !primitive env c do return .continue
           let left ← fuel.get
           if left == 0 then throwError "adder_do: pure helper expansion budget exceeded"
           fuel.set (left - 1)
@@ -822,24 +811,46 @@ private def indices (e : Expr) : MetaM Expr :=
         mkLambdaFVars args k
     return .done (mkApp x.appFn! turn))
 
-elab:max "adder_do " block:doSeq : term <= expected => do
+elab:max "kernel_do " block:doSeq : term <= expected => do
   let ty ← instantiateMVars expected
   let isId := ty.isAppOf ``Id
-  if isId || ty.isAppOf ``May || ty.isAppOf ``Except then
-    let tree ← parseBlock [] block false true true
-    let e ← elabTermEnsuringType (← lowerExplicit isId #[] tree .final) expected
-    synthesizeSyntheticMVarsNoPostponing
-    return ← indices (← instantiateMVars e)
+  unless isId || ty.isAppOf ``May || ty.isAppOf ``Except do
+    throwError "kernel_do requires a May, Id or Except return type"
+  let tree ← parseBlock [] block false true true
+  let e ← elabTermEnsuringType (← lowerExplicit isId #[] tree .final) expected
+  synthesizeSyntheticMVarsNoPostponing
+  indices (← instantiateMVars e)
+
+-- A mutable binding can take ownership of a parameter only if the
+-- continuation no longer uses it. Check binding identities after elaboration.
+private def reusesArray : Expr → Bool
+  | .letE _ ty value body _ =>
+    ty.isAppOf ``Array && match value.consumeMData with
+      | .fvar id => body.containsFVar id
+      | .bvar i => body.hasLooseBVar (i + 1)
+      | _ => false
+  | _ => false
+
+private def wrappingNatInstances : List Name :=
+  [``View.instAddNat, ``View.instSubNat, ``View.instMulNat, ``View.instDivNat, ``View.instModNat,
+   ``View.instAndOpNat, ``View.instOrOpNat, ``View.instXorOpNat, ``View.instShiftLeftNat,
+   ``View.instShiftRightNat]
+
+elab:max "adder_do " block:doSeq : term <= expected => do
+  unless (← instantiateMVars expected).isAppOf ``View do
+    throwError "adder_do requires a View return type; low-level May/Id kernels use kernel_do"
   let tree ← parseBlock [] block false
   let code ← lowerBlock true #[] tree .final
   let saved := instanceExtension.getState (← getEnv)
-  let math := saved.instanceNames.foldl (fun acc n _ =>
-    if n.getPrefix == `Adder.Surface.View && n.toString.endsWith "Nat" then acc.eraseCore n else acc) saved
+  let math := wrappingNatInstances.foldl Instances.eraseCore saved
   modifyEnv fun e => instanceExtension.modifyState e (fun _ => math)
   try
     let e ← elabTermEnsuringType code expected
     synthesizeSyntheticMVarsNoPostponing
-    return initialState (← instantiateMVars e)
+    let e ← instantiateMVars e
+    if (e.find? reusesArray).isSome then
+      throwError "adder_do: non-linear array alias, use indexing or update the original array"
+    return initialState e
   finally
     modifyEnv fun e => instanceExtension.modifyState e (fun _ => saved)
 

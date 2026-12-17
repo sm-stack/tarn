@@ -26,7 +26,7 @@ def sum (cd : Call) (off : Nat) : Nat :=
   let start := off + Cursor.afterSelector
   sumFrom cd (start + 32) (cd start)
 
-def sumChecked (cd : Call) (off : Nat) : May (List Nat) := adder_do
+def sumChecked (cd : Call) (off : Nat) : May (List Nat) := kernel_do
   let size := dataSize cd
   require! !(callValue cd) && size >= 36 && off < 2 ^ 64
   let start := off + Cursor.afterSelector

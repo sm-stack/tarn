@@ -130,7 +130,7 @@ fn gate(r: &mut Rng) -> Method {
     }
     Method {
         shape: format!("gate(depth {depth}{})", used.iter().map(|u| format!(", {u}")).collect::<String>()),
-        source: format!("@[external] def gate (x y : U256) (a : Address) (b : Bool) : May U256 := adder_do\n{body}\n"),
+        source: format!("@[external] def gate (x y : U256) (a : Address) (b : Bool) : May U256 := kernel_do\n{body}\n"),
         signature: "gate(uint256,uint256,address,bool)",
         calls,
     }
@@ -153,7 +153,7 @@ fn read(r: &mut Rng) -> Method {
     calls.push(Call { args: vec![U256::MAX, U256::ZERO], value: 0, pre: 0 });
     Method {
         shape: format!("read({name})"),
-        source: format!("@[external] def readAt (xs : Array U256) (i : U256) : May U256 := adder_do\n{body}\n"),
+        source: format!("@[external] def readAt (xs : Array U256) (i : U256) : May U256 := kernel_do\n{body}\n"),
         signature: "readAt(uint256[],uint256)",
         calls,
     }
@@ -262,7 +262,7 @@ fn turns(r: &mut Rng) -> Method {
     Method {
         shape: format!("loop({m} turns{})", said.iter().map(|s| format!(", {s}")).collect::<String>()),
         source: format!(
-            "def turns (n : Nat) : May Nat := adder_do\n{body}  return acc\n@[external] def walk (x : U256) : May U256 := adder_do\n  let z ← turns x.val\n  return ⟨Adder.wadd z 0, Nat.mod_lt _ (by decide)⟩\n"
+            "def turns (n : Nat) : May Nat := kernel_do\n{body}  return acc\n@[external] def walk (x : U256) : May U256 := kernel_do\n  let z ← turns x.val\n  return ⟨Adder.wadd z 0, Nat.mod_lt _ (by decide)⟩\n"
         ),
         signature: "walk(uint256)",
         calls,
@@ -301,7 +301,7 @@ fn slice(r: &mut Rng, copy: bool) -> Method {
     let (def, signature) = if copy { ("echo", "echo(bytes,bool)") } else { ("digest", "digest(bytes,bool)") };
     Method {
         shape: format!("{}({name})", if copy { "datacopy" } else { "sha256" }),
-        source: format!("@[external] def {def} [CallCtx] (input : BytesSlice) (b : Bool) : May {returns} := adder_do\n{body}\n"),
+        source: format!("@[external] def {def} [CallCtx] (input : BytesSlice) (b : Bool) : May {returns} := kernel_do\n{body}\n"),
         signature,
         calls,
     }
@@ -333,7 +333,7 @@ fn power(r: &mut Rng) -> Method {
         .collect();
     Method {
         shape: format!("modexp({name})"),
-        source: format!("@[external] def power [CallCtx] (x : U256) (b : Bool) : May U256 := adder_do\n{body}\n"),
+        source: format!("@[external] def power [CallCtx] (x : U256) (b : Bool) : May U256 := kernel_do\n{body}\n"),
         signature: "power(uint256,bool)",
         calls,
     }
@@ -368,7 +368,7 @@ fn branches(r: &mut Rng) -> Method {
     let op = r.of(&["wadd", "wmul", "wxor"]);
     Method {
         shape: format!("five arrays({op} callback, rhs {wide})"),
-        source: format!(r#"def chooseArray (f : Nat → Nat → Nat) (x : Nat) : May Nat := adder_do
+        source: format!(r#"def chooseArray (f : Nat → Nat → Nat) (x : Nat) : May Nat := kernel_do
   let init := Array.replicate 2 (0 : Nat)
   let pair := fun (p q : Nat) => (init.set! 0 p).set! 1 q
   let a := if x = 0 then pair x (Adder.wadd x {k})
@@ -377,7 +377,7 @@ fn branches(r: &mut Rng) -> Method {
            else if x = 3 then pair (Adder.wadd x {k}) x
            else pair (Adder.wadd x {wide}) x
   return f a[0]! a[1]!
-@[external] def choose (x : U256) : May U256 := adder_do
+@[external] def choose (x : U256) : May U256 := kernel_do
   let z ← chooseArray Adder.{op} x.val
   return ⟨Adder.wadd z 0, Nat.mod_lt _ (by decide)⟩
 "#),

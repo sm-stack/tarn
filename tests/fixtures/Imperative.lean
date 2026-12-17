@@ -1,7 +1,7 @@
 import Adder.Prelude
 open Adder.Prelude
 
-def imperative (seed : Word) : May (List Word) := adder_do
+def imperative (seed : Word) : May (List Word) := kernel_do
   let mut xs := zeros 8
   for i in [0:8] do
     xs[i] := seed + i

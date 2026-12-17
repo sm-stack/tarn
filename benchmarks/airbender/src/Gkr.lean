@@ -192,7 +192,7 @@ def checkBase (input : Array Nat) : View (Array Nat) := adder_do
     t ← relations t
     let rhs ← baseGates t input[mixing]
     let mut output := input
-    output[valid] := input[valid] &&& weq rhs input[claim]
+    output[valid] := output[valid] &&& weq rhs output[claim]
     return output
 
 def circuit (input : Array Nat) : View (Array Nat) := adder_do

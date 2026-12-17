@@ -4,7 +4,7 @@ namespace Arr
 open Adder
 
 /-- Prefix totals followed by a compact list of the odd totals. -/
-def oddTotals (cd : Call) : May (List Nat) := adder_do
+def oddTotals (cd : Call) : May (List Nat) := kernel_do
   let mut a := Array.replicate 8 0
   for i in [0:8] do
     a := a.set! i (cd (wadd 4 (wmul 32 i)))
@@ -23,7 +23,7 @@ def oddTotals (cd : Call) : May (List Nat) := adder_do
 
 /-- Apply three rounds of a nonlinear filter to two channels.
     A sentinel stops the current round. -/
-def filterPair (cd : Call) (seed : Nat) : May (List Nat) := adder_do
+def filterPair (cd : Call) (seed : Nat) : May (List Nat) := kernel_do
   let mut a := Array.replicate 8 0
   let mut b := Array.replicate 8 0
   for i in [0:8] do

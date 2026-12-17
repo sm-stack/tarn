@@ -50,7 +50,7 @@ example : (Checked.set #[1,2] 1 3 : May (Array Nat)) = .ok #[1,3] := rfl
 @[plain_fn] def product (n x : Nat) : Nat × Nat :=
   Adder.iterate n (x, 0) fun i (p, last) => (Adder.wmul p x, Adder.wadd i last)
 
-def converge (x : Nat) : May (List Nat) := adder_do
+def converge (x : Nat) : May (List Nat) := kernel_do
   let mut p := x
   for _ in [0:255] do
     let (next, _) := product 3 p

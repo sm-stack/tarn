@@ -14,6 +14,6 @@ def cubeAt (x : Word) : Word :=
   let i := x &&& 255
   cubes[i]! - 2^248 + 3 * i * i + 3 * i + 1
 
-def tablePair (cd : Call) : May (List Word) := adder_do
+def tablePair (cd : Call) : May (List Word) := kernel_do
   let x := cd 0
   return [squareAt x, cubeAt x]

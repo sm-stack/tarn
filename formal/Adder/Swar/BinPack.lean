@@ -114,7 +114,7 @@ theorem bit_shift (a : Slice8) (j : Nat) :
   simp only [atBit, Poly4.atBit, shift, show wxor = fun x y : Nat => x ^^^ y from rfl, Nat.testBit_xor]
 end Poly8
 
-def mulF16Bitslice (a b : Slice4) := Poly4.product wxor wand a b
+@[adder_leaf] def mulF16Bitslice (a b : Slice4) := Poly4.product wxor wand a b
 def mulF256Bitslice (a b : Slice8) := Poly8.product wxor wand a b
 
 theorem mulF16Bitslice_ok (a b : Slice4) (j : Nat) :

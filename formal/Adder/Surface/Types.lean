@@ -1,11 +1,14 @@
 import Adder.Plain
 import Adder.Proof.WordBounds
+import Adder.Surface.Helpers
 
 namespace Adder
 
 /-- The phantom domain distinguishes arithmetic words and digests. -/
 inductive Domain where
   | uint | digest | word
+
+attribute [adder_leaf] Domain.digest
 
 structure Word256 (domain : Domain) where
   val : Nat
@@ -14,7 +17,7 @@ structure Word256 (domain : Domain) where
 abbrev U256 := Word256 .uint
 abbrev Surface.Word := Word256 .word
 def U256.max : U256 := ⟨2^256 - 1, by decide⟩
-abbrev Bytes32 := Word256 .digest
+@[adder_pure] abbrev Bytes32 := Word256 .digest
 
 /-- A signed lane in a 256-bit EVM word. ABI widths are multiples of 8. -/
 structure IntN (bits : Nat) where
@@ -224,7 +227,7 @@ instance [CallCtx] : ChainCtx := ⟨currentCall.chain⟩
 /-- Adapt the oracle to kernel primitives without retaining any caller data. -/
 def oracleCall [ctx : ChainCtx] : Call := ⟨fun _ => 0, 0, 0, ctx.chain⟩
 
-def hashTwo [ChainCtx] (a b : Bytes32) : Bytes32 :=
+@[adder_leaf] def hashTwo [ChainCtx] (a b : Bytes32) : Bytes32 :=
   ⟨keccak oracleCall [a.val, b.val], Nat.mod_lt _ (by decide)⟩
 
 structure CallArray (α : Type) where

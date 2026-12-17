@@ -14,7 +14,7 @@ open Adder Adder.Prelude
   let x := (x + 12) * (x + 13)
   x
 
-def check (cd : Call) : May (List Word) := adder_do
+def check (cd : Call) : May (List Word) := kernel_do
   let mut a := zeros 4
   a[0] := cd 0
   let mut y := a[0]!
