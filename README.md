@@ -47,9 +47,9 @@ with `open scoped Adder.Surface.Unchecked`. Use `Word` for modular kernels.
 [user guide](docs/user-guide.md#choose-a-numeric-type) for checked
 expressions and array access.
 
-## Nine verified Osaka benchmarks
+## Eleven verified Osaka benchmarks
 
-All nine benchmarks passed fresh kernel replay (`leanchecker --fresh`),
+All eleven benchmarks passed fresh kernel replay (`leanchecker --fresh`),
 including both Lighter keys. The last column shows passing Forge tests.
 Execution gas excludes transaction base and calldata charges. Runtime
 sizes exclude creation code.
@@ -65,6 +65,8 @@ sizes exclude creation code.
 | [Ziren STARK](benchmarks/ziren/README.md) · `CompactShrink` | **9,734,019** raw / 10,037,150 Mode 3 | 47,639 B across 3 contracts | OPSuccinct used 10,580,055 gas raw (−8.00% for Adder) and 10,790,610 in Mode 3 (−6.98%). | 286 | 5/5 |
 | [Airbender v3](benchmarks/airbender/README.md) · `ethproofs_soundcalc` | **3,327,543** raw / 3,489,804 wrapped | 42,856 B across 2 contracts | ZKsync’s published Yul verifier used 3,656,477 gas. Adder saved 9.00% raw and 4.56% wrapped. | 125 | 54/54 |
 | [Curve StableSwap-NG Math](benchmarks/curve-stableswap/README.md) · 13 fixtures covering `get_D`, `get_y` and `get_y_D` on 2-, 3- and 4-coin pools plus `exp` | 42,064 total | 3,459 B | Solidity 0.8.30 (`--via-ir`) used 74,150 gas (−43.3% for Adder) and 2,825 B. | 11 | 14/14 (5 × 512 = 2,560 fuzz runs) |
+| [leanXMSS](benchmarks/lean-xmss/README.md) | 13,140 | 7,941 B | Adder saved 9.77% vs EF Yul (14,563), 26.67% vs sys-asm (17,920) and 94.45% vs Solidity (236,633). | 63 | 2/2 |
+| [Nitro P-384](benchmarks/nitro-p384/README.md) · 5 signatures | 14,823,161 hinted (~2.96M/sig) / 27,352,870 Jacobian (~5.47M/sig) | 4,310 B / 4,779 B | Hinted saved 40.11% vs Base Solidity (24,749,459). Jacobian used 0 B of hints and reduced calldata by 98.15%. | 33 / 35 | 18/18 combined |
 
 ### What changes the comparison
 
@@ -254,7 +256,7 @@ Review projects before building them. Lake and Lean elaboration can run code.
 | [src/](src/) | Rust CLI, project driver, optimizer and code generation |
 | [formal/](formal/) | Lean semantics, frontend, checker and soundness proofs |
 | [evmrun/](evmrun/) | Osaka execution and measurement with revm |
-| [benchmarks/](benchmarks/README.md) | Nine verified Osaka benchmarks and reproduction instructions |
+| [benchmarks/](benchmarks/README.md) | Eleven verified Osaka benchmarks and reproduction instructions |
 | [examples/](examples/README.md) | Small contracts and worked kernels |
 | [tests/](tests/) | Six kernel suites and [compiler fixtures](tests/fixtures/README.md) |
 | [docs/](docs/README.md) | User guide and compiler design |
@@ -271,7 +273,7 @@ make -C tests/fixtures bench
 ```
 
 The last command compares graphs, bytes, results and gas for the high-level
-examples after the checks have built them. The nine application benchmarks
+examples after the checks have built them. The eleven application benchmarks
 have separate reproduction instructions.
 
 See [how to add an example](docs/starting-an-example.md) and
