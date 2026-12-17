@@ -3264,6 +3264,9 @@ theorem frameChoice {α β : Type} (p : Prop) [Decidable p] (a b : May α) (k : 
 private theorem resumePure {α β : Type} (x : α) (k : α → May β) :
     Except.bind (pure x : May α) k = k x := rfl
 
+private theorem resumeContext {β : Type} (x : Call) (k : Call → May β) :
+    Except.bind (pure x : May Call) k = k x := rfl
+
 def inlineLink (rhs primary : Expr) (caller : Name := .anonymous) : MetaM Expr := do
   let env ← getEnv
   let mut rules : SimpTheorems := {}
@@ -3272,7 +3275,11 @@ def inlineLink (rhs primary : Expr) (caller : Name := .anonymous) : MetaM Expr :
     rules ← rules.addConst lemma
   if adder.coreOnly.get (← getOptions) || rhs.getUsedConstants.any (fun c => c.getPrefix == `Adder.Core || (env.find? c).any fun info =>
       info.value?.any fun v => v.getUsedConstants.any (·.getPrefix == `Adder.Core)) then
-    for lemma in coreRules ++ [``resumePure, ``flagOff, ``frameBind, ``frameChoice] do
+    -- Closed frames rely on sharing the results of word reads. Substituting
+    -- every read here forces the kernel to expand the entire ABI continuation.
+    -- Only the call itself must be exposed for a fold over calldata.
+    let resume := if adder.closedFrames.get (← getOptions) then ``resumeContext else ``resumePure
+    for lemma in coreRules ++ [resume, ``flagOff, ``frameBind, ``frameChoice] do
       rules ← rules.addConst lemma
   let mut inline : NameSet := {}
   let mut todo := rhs.getUsedConstants

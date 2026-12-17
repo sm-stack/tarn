@@ -357,6 +357,15 @@ def useLast (n : Nat) : View Nat := adder_do
   return p.y
 plain_kernel useLast
 
+-- Closed frames keep individual reads shared. The context itself must
+-- reduce so that the pure fold receives the same call as the entry.
+def contextFold (n : Nat) : View Nat :=
+  Adder.Core.seq (m := View) View.context fun cd =>
+  Adder.Core.seq (m := View) (View.loadWord n) fun x =>
+  Adder.Core.ret (foldRange 0 2 x fun i acc => Adder.wadd acc (cd i))
+set_option adder.closedFrames true in
+plain_kernel contextFold
+
 end CoreFeatures
 
 namespace CoreAbi
