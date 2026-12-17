@@ -43,7 +43,6 @@ make check                             # Rules and examples, separate from check
 make -C tests/do check                 # Lean proofs, tamper rejection, EVM comparison and packaging
 make -C tests/do regen                 # Rebuild the proved artifact
 make -C tests/do proofs                # Rewrite only its Lean proof
-make -C tests/fixtures/legacy/exp64 pack            # Run the Solidity integration test in Forge
 ./target/release/evmrun prof <code> <nwords>   # Gas by opcode
 ./target/release/evmrun split <code> <nwords> <count> [...]   # Where the gas goes: computing, copies needed, SWAP and POP, jumps, calls
 ./target/release/evmrun stretches <code> <calldata> <opcode> <n> ...   # One call's gas cut after the n-th run of an opcode, for each n
@@ -74,9 +73,8 @@ the Rust check (`lift.rs`) runs first.
   checkers and their soundness, the reader of ordinary functions, `Gen`.
 - `src/`: the optimizer, a library plus the `adder` binary.
 - `evmrun/`: a workspace crate over revm (Osaka), library and binary.
-- `examples/` includes calldata, exp64, math, merkle, clz, rom and
-  highlevel. Find the SWAR example in `examples/highlevel/baby` and
-  measurements in `examples/swar`.
+- `examples/` contains clz, highlevel, rom and swar. Find the SWAR example
+  in `examples/highlevel/baby` and measurements in `examples/swar`.
 - `benchmarks/` has 11 benchmarks covering airbender, broadcaster,
   curve-stableswap, falcon512, lean-sphincs-144, lean-sphincs-160,
   lean-xmss, mldsa, nitro-p384, ziren and zklighter.

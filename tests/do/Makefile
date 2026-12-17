@@ -117,8 +117,9 @@ tamper-run: lean
 	grep -q "a REVERT in a turn said to carry other bytes" formal/SumUntilFactsTamper.lean
 	grep -q "a REVERT in a turn on the path where its requirement holds" formal/SumUntilFactsTamper.lean
 
-# The baseline is the example's own code, which its check holds to the
-# library's: the same inputs as there, a value sent among them.
+# For pow, `same` already requires byte-identical runtimes. These runs
+# exercise the EVM runner and input sets (including nonzero value).
+# They provide no independent evidence of pow's mathematical correctness.
 diff: tools
 	mkdir -p out
 	for a in $(EDGES); do for b in $(EDGES); do for c in $(EDGES); do echo "$$a$$b$$c"; done; done; done > out/edges3.txt
