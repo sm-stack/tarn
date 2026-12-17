@@ -11,7 +11,7 @@ list of numbers or an `Outcome`, declares
     f.link     that body is the function, with the
                modulus the function's field arithmetic names
     f.kernel   the kernel its nodes are, of `Kernel.lean`
-    f.ordered  those nodes read only earlier nodes
+    f.checked  the body passes Prog.checked
     f.denote   `f.kernel.denote cd = f (cd 4) (cd 36) …`, or for a function
                that returns an `Outcome`,
     f.outcome  `f.kernel.outcome cd = f (cd 4) (cd 36) …`
@@ -62,8 +62,10 @@ of bytes of words, and `keccak cd [a, b]` is the hash of two words
 
 A function that returns `May (List Nat)` is written with `do`: `throw`
 raises the bytes of a revert, and its theorem is `f.outcome`, of
-`Outcome.of (f (cd 4) …)`. It is read as a `Dp` (`Do.lean`: `f.body`, with
-`f.fits`, that it passes, and `f.expr` the body made of it): `if c then
+`Outcome.of (f (cd 4) …)`. The reader emits an `Ap` in `f.raw` and its
+helper table in `f.rawFns`. Scheduling yields `f.body` and `f.fns`.
+`f.checked` proves `Ap.checked` and `arr_plain` connects the compiled
+kernel to the source via `f.link`. `if c then
 throw data` and `unless c do throw data` are requirements, an `if` that
 assigns or raises on a side is joined before what follows it, which is
 read once, and Nat's `+`, `*` and `-` on numbers not known are the word's
@@ -74,10 +76,7 @@ may return a word or a tuple by cases. A pure choice of words by comparison
 is `choose` of `weq` or `wlt`. The link is by unfolding or, where a helper leaves
 a bind around a loop or choice, by the equations in `inlineLink`.
 
-A function of that kind that keeps an `Array Nat` is read as an `Ap`
-(`DoArr.lean`: `f.body` with `f.fns`, its functions, and `f.checked`),
-and its theorem is `f.outcome` by `arr_plain` (`ArrPlain.lean`). An array
-is made by `Array.replicate n 0`, which the code's checker follows only
+An array is made by `Array.replicate n 0`, which the code's checker follows only
 after `if n ≥ 2 ^ 32 then throw []`, read by `a[i]!` and `a.size`,
 written by `a := a.set! i v`, and hashed by
 `keccakBytes cd (arrBytes a 0 a.size 32)`; it may be a state of a `for`,
@@ -96,10 +95,7 @@ A branch or turn may allocate. For one-sided loops and temporary rows
 the reader can give the kernel a different schedule, with a separate
 proof relating its run to the direct reading. A failing loop must
 be unconditional after scheduling.
-Not read of such a function: field arithmetic,
-Nat arithmetic without a word bound, a `throw` in a kept function,
-a call in a side of an `if`, an array a function takes and does not return, and
-`plain_kernel f called`. A `throw` in a turn of a `for`, under its
+A `throw` in a turn of a `for`, under its
 `if`s or not, is a requirement of the turn's body, asked under the
 tests around it, and the kernel asks that the loop ran (`DoArr.lean`).
 An array loop with no assignments has state `PUnit`. It gives no results,
@@ -107,8 +103,7 @@ so a projection of a carried word names the loop for that requirement.
 
 `adder_do` supplies a Core loop and explicit state. The state is what the body
 assigns; an `if` in the body joins; `i` is the count less the turns left,
-and `n - i` the turns left. A body with `break` or `throw` is read as a
-`fore` (`Do.lean`): each is an end of the turn under the `if`s around it,
+and `n - i` the turns left. A body with `break` or `throw` uses `Ap.loop`. Each is an end of the turn under the `if`s around it,
 and where one side of an `if` ends the turn and the other goes on, what
 follows the `if` is read as that side's. An `if` with a call on each side
 is two calls and a choice of what they give. Nested ranges use separate

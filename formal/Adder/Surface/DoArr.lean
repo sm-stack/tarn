@@ -1,5 +1,5 @@
 /-
-A `do` function that keeps arrays, as the reader writes its body (`Ap`),
+An imperative function, as the reader writes its body (`Ap`),
 what the body means (`Ap.run`, which unfolds to the function's own term)
 and the kernel of `Kernel.lean` it is (`Ap.kernel`). `ArrPlain.lean`
 proves the kernel's outcome is the body's.
@@ -406,8 +406,8 @@ def wcomp (B : Trie Nat) (cnt : Option Nat) (ci ai : Trie Nat) (sz n : Nat) : WO
         rs.nodes ++ (rc.nodes ++ [.hashOf [.arr x rs.at_ rc.at_ w]])⟩
     | none => ⟨false, n, []⟩
   | .nat o a b =>
-    let rc := ecomp (natE o false a b) ci sz n
-    { rc with ok := natOk o false a b B [] && rc.ok }
+    let rc := ecomp (natE o a b) ci sz n
+    { rc with ok := natOk o a b B && rc.ok }
   | .idx x =>
     match ci.get x with
     | some i => ⟨decide (cnt = some x), n + 1, [.wvar sz, .op .sub [i, n]]⟩

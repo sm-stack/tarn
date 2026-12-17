@@ -145,7 +145,11 @@ def inlineLink (rhs primary : Expr) (caller : Name := .anonymous) : MetaM Expr :
       -- Prelude decoders are ordinary May helpers. Distribute their binds
       -- just like user-defined helpers while keeping Plain operations opaque.
       let mod := env.header.moduleNames[i.toNat]!
-      if ![`Adder.Surface.PreludeSpec, `Adder.Prelude, `Adder.Precompiles].contains mod &&
+      -- Imported calldata and arithmetic folds can hide the very countdown
+      -- that the imperative reader has turned into an Ap loop.
+      let countdown := mod.getRoot == `Adder && primary == mkRawNatLit 0 && c != ``iterate &&
+        (env.find? c).any fun info => info.value?.any fun v => v.getUsedConstants.contains ``iterate
+      if !countdown && ![`Adder.Surface.PreludeSpec, `Adder.Prelude, `Adder.Precompiles].contains mod &&
           [`Init, `Std, `Lean, `Adder].contains mod.getRoot then continue
     let some (.defnInfo info) := env.find? c | continue
     if hasSmartUnfoldingDecl env c then continue
@@ -213,6 +217,13 @@ def inlineLink (rhs primary : Expr) (caller : Name := .anonymous) : MetaM Expr :
       let ty ← inferType e
       let pf := mkApp4 (mkConst ``inlineStep [← getLevel ty]) ty e b (← mkEqRefl b)
       return .visit {expr := b, proof? := some pf}
+    if primary == mkRawNatLit 0 && e.isAppOfArity ``iterateBy 5 then
+      return ← byDef (← withTransparency .all (unfoldDefinition e))
+    if e.isAppOfArity ``Surface.foldRange 5 ||
+        (primary == mkRawNatLit 0 && e.isAppOfArity ``iterate 4 && ((e.getArg! 1).hasFVar || !known (e.getArg! 1))) then
+      let lemma := if e.isAppOf ``iterate then ``iterate_range else ``foldRange_core
+      let pr := mkAppN (mkConst lemma) e.getAppArgs
+      return .visit {expr := (← inferType pr).appArg!, proof? := some pr}
     if e.isAppOfArity ``Core.rangeMay 4 || e.isAppOfArity ``Core.rangePure 4 then
       return ← byDef (← withTransparency .all (unfoldDefinition e))
     if e.isAppOfArity ``Core.tableGet 5 then
@@ -546,8 +557,9 @@ partial def linkTurn (goal : MVarId) (fields : List Expr) (cont : Bool := false)
         let x := e.appArg!
         let pr := mkAppN (mkConst ``encTurnBind) #[x.getArg! 2,e.getArg! 0,e.getArg! 1,e.getArg! 2,x.getArg! 4,x.appArg!]
         return .visit {expr := (← inferType pr).appArg!, proof? := some pr}
-      if (e.isAppOfArity ``encStep 4 || e.isAppOfArity ``encTurn 4) && e.appArg!.isAppOfArity ``_root_.ite 5 then
-        let x := e.appArg!
+      -- Inlining a helper can leave source metadata around a turn's final choice.
+      if (e.isAppOfArity ``encStep 4 || e.isAppOfArity ``encTurn 4) && e.appArg!.consumeMData.isAppOfArity ``_root_.ite 5 then
+        let x := e.appArg!.consumeMData
         let lemma := if e.isAppOf ``encStep then ``encStepIf else ``encTurnIf
         let pr := mkAppN (mkConst lemma) #[e.getArg! 0, e.getArg! 1, e.getArg! 2,
           x.getArg! 1, x.getArg! 2, x.getArg! 3, x.appArg!]
@@ -817,7 +829,7 @@ elab "kernel_rfl " n:ident " : " t:term : command => do
         pure ((← headForm ((lhs.getArg! 2).getArg! 2)).isAppOf ``List.cons)
       else pure false
       return (type, ← mkLambdaFVars xs (mkApp2 (mkConst ``Eq.refl [← getLevel α]) α lhs),
-        array, kept, array || lhs.isAppOf ``Dp.run || lhs.isAppOf ``Prog.den || lhs.isAppOf ``Prog.out)
+        array, kept, array || lhs.isAppOf ``Prog.den || lhs.isAppOf ``Prog.out)
   let name := (← getCurrNamespace) ++ n.getId
   if !array || (kept && !adder.scalarFrames.get (← getOptions)) then
     let saved ← get

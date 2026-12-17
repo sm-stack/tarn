@@ -537,7 +537,7 @@ theorem wcomp_ok {sz r : Nat} (hsz : env.word sz = r) (o : WOp) (cnt : Option Na
       rfl
   | nat o a b =>
     simp only [wcomp, Bool.and_eq_true] at hok ⊢
-    rw [WOp.den, ← (natE_den μ cd r hb (fs := []) (by simp [FactsOk]) o false a b hok.1).1]
+    rw [WOp.den, ← (natE_den μ cd r hb o a b hok.1).1]
     exact ecomp_ok hsz _ V A ctx ci hl ht hok.2
   | idx x =>
     simp only [wcomp] at hok ⊢
@@ -1517,7 +1517,7 @@ theorem sound_word (d : Nat) (o : WOp) (rest : Ap) (ih : Sound μ cd Bs F fm res
       subst h
       have ok := hok.1.2
       simp only [wcomp, Bool.and_eq_true] at ok
-      exact (natE_den μ cd r hb (fs := []) (by simp [FactsOk]) o false a b ok.1).2
+      exact (natE_den μ cd r hb o a b ok.1).2
     | idx x =>
       simp only [WOp.hi, Option.some.injEq] at hh
       subst h

@@ -3,14 +3,12 @@
 # arithmetic; and three loops written with `for`, `merkle`'s `verify` and
 # `verifyAt` and `tests/control`'s `roundsPlain`. Each is held to the code
 # it is rewritten from. And loops written here, held to Solidity written
-# here (`baseline/`): four that stop, with `break` and `throw` in a `for`,
-# the kernels that take the checker's rule for a loop whose turn leaves
-# it by itself (`loop_leaves`), `sumOdd` with a branch that joins between
-# its two ways out; and `largest`, whose choice the cost model keeps
-# computed with no branch, the kernel that takes the upper checker's rule
-# for that (`maskOk`).
-# A test of the reader of `do` functions (`formal/Adder/Surface/Do.lean`), not an
-# example.
+# here (baseline/). Four of those loops stop early. The fifth, largest,
+# computes a mask. The rounds field table has an explicit Prog kernel
+# and a proof relating it to its Lean for loop.
+#
+# scalar  Generate two independent Prog proofs, require all six families
+#         of scalar rules and check the corresponding reject mutants.
 #
 # check   Lean proofs, `same`, tamper rejection, the EVM comparison and the
 #         cost model.

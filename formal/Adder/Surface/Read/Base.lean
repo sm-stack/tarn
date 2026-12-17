@@ -110,23 +110,10 @@ inductive Item where
   /-- A call of the function that is body `idx` of the kernel, on these
       `E`s. It binds its results, this many. -/
   | call (idx : Nat) (args : Array Expr) (results : Nat)
-  /-- Nat's own `+`, `*` or `-` of two `E`s, in a `do` function: a binding.
-      `exact` where a requirement before it said the second is no larger. -/
-  | nat (op : Name) (exact : Bool) (a b : Expr)
   /-- `if c then throw data` of a `do` function, `c` a `Cnd`; with
       `orElse`, `if c then ... else throw data`, which `unless` makes. -/
   | throwIf (cnd : Expr) (data : List Nat × List Expr) (orElse : Bool := false)
-  /-- An `if` of a `do` function whose sides go on with the same rest: the
-      `Cnd`, each side a `Dp`, and how many numbers each gives. It binds
-      its test, what the sides bind, and those numbers. -/
-  | join (cnd : Expr) (a b : Expr) (results : Nat)
-  /-- A `for` over a range, of a `do` function: as `loop`, its body a `Dp`. -/
-  | forl (count : Expr) (init : Array Expr) (words : Array Bool) (cw cr : Array Expr) (body : Expr)
-  /-- A `for` that may break or raise: as `forl`, all of its state words.
-      The body gives, before the next state, 1 where it breaks and 0 where
-      it goes on. -/
-  | fore (count : Expr) (init : Array Expr) (cw cr : Array Expr) (body : Expr)
-  /-- Of a function that keeps arrays (`DoArr.lean`), a word's binding
+  /-- Of an imperative function (`DoArr.lean`), a word's binding
       that is no `E`: a `WOp`. -/
   | wop (value : Expr)
   /-- An array's binding, an `AOp`. -/
@@ -270,17 +257,12 @@ structure Reading where
   /-- The functions written out where they are called though marked
       `plain_fn`, each other one kept: a kernel between the two. -/
   place : Array Name := #[]
-  /-- The function returns `May`: its body is a `Dp` (`Do.lean`). -/
-  may : Bool := false
   /-- Where a side of an `if` of a `do` function is read: what was kept
       for later before the side began. The side stops where it calls one. -/
   stops : Option (Array MVarId) := none
-  /-- What the requirements passed so far say, outside every `if`: of two
-      atoms, that the first is not above the second. -/
-  facts : Array (Expr × Expr) := #[]
   /-- Nat's operations read: the number of each one's binding, and how it
       was written. -/
-  natural : Array (Nat × String × Array Name × Name) := #[]
+  natural : Array (Nat × String × Array Name) := #[]
   /-- Source calls currently being unfolded. A returned head may be
       inspected later, after its defining call has already returned. -/
   path : Array Name := #[]
@@ -291,11 +273,8 @@ structure Reading where
   counts : Option Expr := none
   /-- Entry arguments remain calldata words inside a range. -/
   inputs : Array Expr := #[]
-  /-- A turn of a `for` that may break or raise is read: its end says
-      which, before the next state. -/
-  exits : Bool := false
-  /-- The function keeps arrays: its body is an `Ap` (`DoArr.lean`). -/
-  arr : Bool := false
+  /-- The function returns `May` and its body is an `Ap` (`DoArr.lean`). -/
+  imperative : Bool := false
   /-- The arrays not known as the function is read, each a metavariable:
       the variable it is, and the level it was made at. -/
   aatoms : Std.HashMap MVarId (Nat × Nat) := {}
@@ -314,7 +293,7 @@ structure Reading where
   indexed : Bool := false
   /-- Enclosing kept array frame, including its nested loop bodies. -/
   caller : Name := .anonymous
-  /-- The functions kept, of a function that keeps arrays, in the order
+  /-- The functions kept, of an imperative function, in the order
       their bodies were read: the name, the kinds of its parameters and
       of its results, and its body, an `Ap`. -/
   afns : Array (Name × Array Bool × Array Bool × Expr) := #[]
@@ -440,17 +419,8 @@ def usesOp (env : Environment) (step : Expr) (test : Name → Bool) : Bool := Id
     if let some (.defnInfo f) := env.find? n then todo := todo ++ f.value.getUsedConstants
   return false
 
-def raises (env : Environment) (step : Expr) (breaks := false) : Bool :=
-  usesOp env step fun n => [``Except.error, ``MonadExcept.throw, ``throwThe, ``throw].contains n ||
-    (breaks && (n == ``ForInStep.done || n == ``stepOf))
-
-partial def mayLeave (step : Expr) : ReadM Bool := do
-  if raises (← getEnv) step true then return true
-  -- A local step can itself close over another delayed definition.
-  for m in ← getMVars step do
-    if let some (env, e) := (← get).later[m]? then
-      if ← mayLeave (e.instantiateRev env) then return true
-  return false
+def raises (env : Environment) (step : Expr) : Bool :=
+  usesOp env step fun n => [``Except.error, ``MonadExcept.throw, ``throwThe, ``throw].contains n
 
 -- Reduce closed data with the kernel, then read constructors using Lean's
 -- typed decoders. In particular a failed check cannot be read as success.
@@ -479,7 +449,7 @@ def number (e : Expr) : ReadM Nat := do
     produce words, so no residue bound leaks from one field to another. -/
 def wordModulus (m : Nat) : ReadM (Option Nat) := do
   if m == 0 then throwError "the reader cannot read arithmetic modulo 0"
-  if (← get).arr then return some m
+  if (← get).imperative then return some m
   match (← get).modulus with
   | none => modify fun s => { s with modulus := some m }; return none
   | some other => return if m == other then none else some m
@@ -536,36 +506,6 @@ def assembleOnto (items : Array Item) (last : Expr) : MetaM Expr := do
 def assemble (items : Array Item) (outs : List Expr) : MetaM Expr := do
   assembleOnto items (mkApp (mkConst ``Prog.ret) (← mkListLit (mkConst ``E) outs))
 
-/-- The body of a `do` function from its items, in order, and what it
-    gives at its end: the `Dp`. -/
-def assembleDp (items : Array Item) (outs : List Expr) : MetaM Expr := do
-  let mut body := mkApp (mkConst ``Dp.ret) (← mkListLit (mkConst ``E) outs)
-  let nats (l : List Nat) : MetaM Expr := mkListLit (mkConst ``Nat) (l.map mkRawNatLit)
-  for item in items.reverse do
-    body ← match item with
-      | .bind value => pure (mkApp2 (mkConst ``Dp.let_) value body)
-      | .nat op exact a b => pure (mkApp5 (mkConst ``Dp.nat) (mkConst op) (bool exact) a b body)
-      | .throwIf cnd data orElse =>
-        pure (mkApp3 (mkConst (if orElse then ``Dp.need else ``Dp.req)) cnd (← nats data.1) body)
-      | .join cnd a b results => pure (mkApp5 (mkConst ``Dp.join) cnd a b (mkRawNatLit results) body)
-      | .loop count init words cw cr step =>
-        pure (mkAppN (mkConst ``Dp.loop) #[count, ← mkListLit (mkConst ``E) init.toList,
-          ← mkListLit (mkConst ``Bool) (words.toList.map bool), ← mkListLit (mkConst ``E) cw.toList,
-          ← mkListLit (mkConst ``E) cr.toList, step, body])
-      | .forl count init words cw cr step =>
-        pure (mkAppN (mkConst ``Dp.forl) #[count, ← mkListLit (mkConst ``E) init.toList,
-          ← mkListLit (mkConst ``Bool) (words.toList.map bool), ← mkListLit (mkConst ``E) cw.toList,
-          ← mkListLit (mkConst ``E) cr.toList, step, body])
-      | .fore count init cw cr step =>
-        pure (mkAppN (mkConst ``Dp.fore) #[count, ← mkListLit (mkConst ``E) init.toList,
-          ← mkListLit (mkConst ``E) cw.toList, ← mkListLit (mkConst ``E) cr.toList, step, body])
-      | .call idx args results =>
-        pure (mkApp4 (mkConst ``Dp.call) (mkRawNatLit idx) (← mkListLit (mkConst ``E) args.toList)
-          (mkRawNatLit results) body)
-      | .req .. => throwError "A May function cannot use Outcome.require. How to fix: open Adder.Prelude and use `require! flag`, or `if flag = 0 then throw []`."
-      | _ => throwError "the reader met an item of a function that keeps arrays in one that keeps none"
-  return body
-
 -- A flat record uses the same slots as its fields in constructor order.
 -- Only closed, nondependent fields have a fixed layout.
 def recordType (env : Environment) (c : Name) : Bool :=
@@ -597,7 +537,7 @@ def inlineHelper (env : Environment) (c : Name) : Bool := Id.run do
   let some (.defnInfo f) := env.find? c | return false
   return f.type.getUsedConstants.contains ``ForInStep
 
-/-- The kinds of what a function that keeps arrays passes on: a number,
+/-- The kinds of what an imperative function passes on: a number,
     an array of numbers, or a tuple of them. -/
 partial def kindsOf (type : Expr) : MetaM (Array Bool) := do
   let type ← headForm type
@@ -612,7 +552,7 @@ partial def kindsOf (type : Expr) : MetaM (Array Bool) := do
     return #[false] ++ payload
   if let some (_, fields) ← recordFields? type then
     return (← fields.mapM kindsOf).flatten
-  throwError "the reader cannot read {type}: what a function that keeps arrays passes on is a number, {""
+  throwError "the reader cannot read {type}: what an imperative function passes on is a number, {""
     }an array of numbers, or a tuple of them"
 
 /-- Symbolic option after a loop or a join. The flag precedes the payload. -/
@@ -661,7 +601,7 @@ def kindsLit (ks : Array Bool) : MetaM Expr := mkListLit (mkConst ``Bool) (ks.to
 def apRet (vals : Array Expr) : MetaM Expr := do
   return mkApp (mkConst ``Ap.ret) (← mkListLit (mkConst ``Val) vals.toList)
 
-/-- The body of a function that keeps arrays from its items, in order,
+/-- The body of an imperative function from its items, in order,
     the first variable they bind being `start`, and what it ends in: the
     `Ap`. A variable's number is marked (`varNo`). -/
 def assembleAp (items : Array Item) (start : Nat) (last : Expr) : MetaM Expr := do
@@ -690,8 +630,7 @@ def assembleAp (items : Array Item) (start : Nat) (last : Expr) : MetaM Expr := 
       | .acall f args ks a_ =>
         pure (mkAppN (mkConst ``Ap.call) #[mkRawNatLit f, ← mkListLit (mkConst ``Val) args.toList, ← kindsLit ks,
           varNo a_, body])
-      | .nat .. => throwError "This array operation needs word arithmetic. How to fix: import Adder.Prelude and open Adder.Prelude for wrapping +, * and -, or write wadd, wmul and wsub."
-      | _ => throwError "the reader met an item it does not read in a function that keeps arrays"
+      | _ => throwError "expected an Ap binding in an imperative function"
   return body
 
 /-- Nat's own operation a term is, on numbers: `+`, `*` or `-`. -/
@@ -706,14 +645,6 @@ def naturalOp (v : Expr) : Option Name :=
 
 /-- Whether an `E` is a variable, an argument or a number. -/
 def isAtom (e : Expr) : Bool := e.isAppOf ``E.var || e.isAppOf ``E.arg || e.isAppOf ``E.num
-
-/-- What a `Cnd` that did not hold says of two `E`s: the first is not
-    above the second (`Cnd.fails`). -/
-def failed (cnd : Expr) : Option (Expr × Expr) :=
-  let two (c : Expr) : Option (Expr × Expr) :=
-    if c.isAppOfArity ``Cnd.lt 2 || c.isAppOfArity ``Cnd.le 2 then some (c.appFn!.appArg!, c.appArg!) else none
-  if cnd.isAppOfArity ``Cnd.not 1 then two cnd.appArg!
-  else (two cnd).map fun (a, b) => (b, a)
 
 /-- Whether what is kept for later under this type gives a `May`: the
     rest of a `do` function. -/

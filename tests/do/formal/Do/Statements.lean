@@ -12,11 +12,11 @@ bytes raised as the bytes of the revert; the arithmetic on words,
 `iterate`, `dataSize`, `callValue`, the hash, the field arithmetic and
 `entryAt`), Lean's own `do`, `if`, `throw`, `for ... in [0:n]` with
 `let mut` and `break`, and Nat's `+`, `*`, `-`, `<`, `≤`, `=`, and `Evm.lean` with `Call`, `W` and
-`Outcome` from `Lang.lean`. Nothing of the kernel language, of `Do.lean`
+`Outcome` from `Lang.lean`. Nothing of the kernel language, of `DoArr.lean`
 or of the reader: a `+` of the function is Nat's, whatever the code does
 to compute it.
 
-The checker, its soundness proof, `Do.lean` and the generated artifact
+The checker, its soundness proof, `DoArr.lean` and the generated artifact
 files need no review: Lean's kernel checks them.
 
 What these do not say. That the functions are the examples' (`Exp64.powChecked`,
@@ -60,7 +60,7 @@ example : largest.kernel.modulus = P := rfl
 example : sumOdd.kernel.modulus = P := rfl
 
 /-- The bytes compiled from `powChecked`. -/
-def powCode : List Nat := PowArtifact.code
+noncomputable def powCode : List Nat := PowArtifact.code
 
 /-- On every call the code does what `powChecked` does: it returns the
     words the function returns, or reverts with the bytes it raises. -/
@@ -73,7 +73,7 @@ theorem pow_bytecode (cd : Call) :
 #print axioms pow_bytecode
 
 /-- The bytes compiled from `sumChecked`. -/
-def sumCheckedCode : List Nat := SumCheckedArtifact.code
+noncomputable def sumCheckedCode : List Nat := SumCheckedArtifact.code
 
 /-- On every call the code does what `sumChecked` does. -/
 theorem sumChecked_bytecode (cd : Call) : Runs cd sumCheckedCode (.of (sumChecked cd (cd 4))) :=
@@ -108,7 +108,7 @@ theorem verifyAt_bytecode (cd : Call) :
 #print axioms verifyAt_bytecode
 
 /-- The bytes compiled from `rounds`. -/
-def roundsCode : List Nat := RoundsArtifact.code
+noncomputable def roundsCode : List Nat := RoundsArtifact.code
 
 /-- On every call the code does what `rounds` does: it reverts with no data
     where `n` is 17 or more, and else returns what the `for` leaves. -/
@@ -120,7 +120,7 @@ theorem rounds_bytecode (cd : Call) : Runs cd roundsCode (.of (rounds (cd 4) (cd
 #print axioms rounds_bytecode
 
 /-- The bytes compiled from `sumUntil`. -/
-def sumUntilCode : List Nat := SumUntilArtifact.code
+noncomputable def sumUntilCode : List Nat := SumUntilArtifact.code
 
 /-- On every call the code does what `sumUntil` does: it returns the sum
     of the words before the first zero, or reverts with `TooBig`'s four
@@ -135,7 +135,7 @@ theorem sumUntil_bytecode (cd : Call) : Runs cd sumUntilCode (.of (sumUntil cd (
 #print axioms sumUntil_bytecode
 
 /-- The bytes compiled from `firstOver`. -/
-def firstOverCode : List Nat := FirstOverArtifact.code
+noncomputable def firstOverCode : List Nat := FirstOverArtifact.code
 
 /-- On every call the code does what `firstOver` does, a `break` on one
     side of an `if` in its `for`. -/
@@ -147,7 +147,7 @@ theorem firstOver_bytecode (cd : Call) : Runs cd firstOverCode (.of (firstOver c
 #print axioms firstOver_bytecode
 
 /-- The bytes compiled from `mixUntil`. -/
-def mixUntilCode : List Nat := MixUntilArtifact.code
+noncomputable def mixUntilCode : List Nat := MixUntilArtifact.code
 
 /-- On every call the code does what `mixUntil` does, a call of `blend`
     and a hash in each turn of a `for` it may leave. -/
@@ -159,7 +159,7 @@ theorem mixUntil_bytecode (cd : Call) : Runs cd mixUntilCode (.of (mixUntil cd (
 #print axioms mixUntil_bytecode
 
 /-- The bytes compiled from `largest`. -/
-def largestCode : List Nat := LargestArtifact.code
+noncomputable def largestCode : List Nat := LargestArtifact.code
 
 /-- On every call the code does what `largest` does, the choice of each
     turn of its `for` computed with no branch. -/
@@ -171,7 +171,7 @@ theorem largest_bytecode (cd : Call) : Runs cd largestCode (.of (largest cd (cd 
 #print axioms largest_bytecode
 
 /-- The bytes compiled from `sumOdd`. -/
-def sumOddCode : List Nat := SumOddArtifact.code
+noncomputable def sumOddCode : List Nat := SumOddArtifact.code
 
 /-- On every call the code does what `sumOdd` does, a `break` and a
     `throw` inside a side of an `if` in a `for` included. -/

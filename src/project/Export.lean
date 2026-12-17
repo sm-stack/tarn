@@ -45,10 +45,7 @@ run_cmd do
     let f ← liftTermElabM <| sourceEntry f
     -- Follow plain_kernel through frontend lowering before locating frames.
     let f := if (← getEnv).contains (f ++ `lowered) then f ++ `lowered else f
-    if ← liftCoreM <| keepsArrays f then
-      elabCommand (← `(#eval IO.FS.writeFile "@MODULE@.frames" (frame_names% $(mkIdent f))))
-    else
-      elabCommand (← `(#eval IO.FS.writeFile "@MODULE@.frames" (scalar_frame_names% $(mkIdent f))))
+    elabCommand (← `(#eval IO.FS.writeFile "@MODULE@.frames" (frame_names% $(mkIdent f))))
   else
     IO.FS.writeFile "@MODULE@.frames" ""
 

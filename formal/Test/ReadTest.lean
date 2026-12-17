@@ -887,7 +887,7 @@ plain_kernel addUp unrolled 3
 
 /-! ### A function written with `do`
 
-A function that returns `May (List Nat)` is read as a `Dp` (`Do.lean`):
+A function that returns `May (List Nat)` is read as an `Ap` (`DoArr.lean`):
 `throw` under an `if` is a requirement, an `if` that assigns is joined
 before what follows it, and Nat's `+`, `*` and `-` are the word's where a
 bound says so. Its theorem states `Outcome.of` of the function. -/
@@ -909,35 +909,32 @@ example (cd : Call) : guarded.kernel.outcome cd = .of (guarded cd (cd 4) (cd 36)
 #guard_msgs in
 #print axioms guarded.outcome
 
-/-- Which of a body's subtractions are a SUB with no choice, in order. -/
-def exacts : Dp → List Bool
+/-- Distinguish a range index (exact subtraction) from a saturating Nat subtraction. -/
+def exacts : Ap → List Bool
   | .ret _ => []
-  | .let_ _ b | .req _ _ b | .need _ _ b | .loop _ _ _ _ _ _ b | .call _ _ _ b => exacts b
-  | .forl _ _ _ _ _ body b => exacts body ++ exacts b
-  | .fore _ _ _ _ body b => exacts body ++ exacts b
-  | .nat .sub x _ _ b => x :: exacts b
-  | .nat _ _ _ _ b => exacts b
-  | .join _ a b _ rest => exacts a ++ exacts b ++ exacts rest
+  | .word _ (.idx _) b => true :: exacts b
+  | .word _ (.nat .sub _ _) b => false :: exacts b
+  | .word _ _ b | .arr _ _ b | .req _ _ _ _ b | .call _ _ _ _ b => exacts b
+  | .loop _ _ _ _ _ _ body _ b => exacts body ++ exacts b
+  | .join _ a b _ _ rest => exacts a ++ exacts b ++ exacts rest
 
-/-- How many joins a body has, and how many times its rest is there: once. -/
-def joins : Dp → Nat
+def joins : Ap → Nat
   | .ret _ => 0
-  | .let_ _ b | .req _ _ b | .need _ _ b | .loop _ _ _ _ _ _ b | .call _ _ _ b | .nat _ _ _ _ b => joins b
-  | .forl _ _ _ _ _ body b => joins body + joins b
-  | .fore _ _ _ _ body b => joins body + joins b
-  | .join _ a b _ rest => 1 + joins a + joins b + joins rest
+  | .word _ _ b | .arr _ _ b | .req _ _ _ _ b | .call _ _ _ _ b => joins b
+  | .loop _ _ _ _ _ _ body _ b => joins body + joins b
+  | .join _ a b _ _ rest => 1 + joins a + joins b + joins rest
 
 -- With no requirement between them, `x - y` stops at 0 by a choice.
-example : exacts guarded.body = [false] ∧ joins guarded.body = 1 := by decide
+example : exacts guarded.raw = [false] ∧ joins guarded.raw = 1 := by decide
 
-/-- After a requirement that the second is no larger it is a SUB. -/
+/-- The guard makes saturation unreachable. The reader still emits Nat subtraction. -/
 def taken (x y : Nat) : May (List Nat) := kernel_do
   if x < y then throw [3]
   return [x - y]
 
 plain_kernel taken
 
-example : exacts taken.body = [true] := by decide
+example : exacts taken.raw = [false] := by decide
 
 /-- Both sides return, one after a requirement of its own; and an `if`
     inside a side. -/
@@ -953,7 +950,7 @@ def twoEnds (x y : Nat) : May (List Nat) := kernel_do
 
 plain_kernel twoEnds
 
-example : joins twoEnds.body = 2 := by decide
+example : joins twoEnds.raw = 2 := by decide
 
 /-! ### Refused, of a `do` function: an operation no bound holds to a word -/
 
@@ -995,7 +992,7 @@ def twoLengths (x : Nat) : May (List Nat) := kernel_do
     r := wadd r 1
   return [r, r]
 
-/-- error: the reader cannot read an `if` of a `do` function: one side gives 1 numbers to what follows and the other 2 -/
+/-- error: the reader cannot read an `if` of an imperative function: its sides do not give the same numbers and arrays to what follows -/
 #guard_msgs in
 plain_kernel twoLengths
 
@@ -1011,14 +1008,14 @@ plain_kernel boolTest
 def sumInLoop (n : Nat) : May (List Nat) := kernel_do
   return [iterate n 0 fun _ acc => acc + 1]
 
-/-- error: the reader cannot read acc + 1 in a loop's body: Nat's own arithmetic is read outside loops, but for the `i` of a `for i in [0:n]` and `n - i` -/
+/-- error: the reader cannot read `s + 1` in Adder.ReadTest.sumInLoop: no bound says it is the word's operation. A sum or a product must be below 2^256 by what bounds its operands, and what is subtracted from must be: bound them with a requirement before it (`if x ≥ 2 ^ 64 then throw ...`), or write `wadd`, `wmul`, `wsub` -/
 #guard_msgs (whitespace := lax) in
 plain_kernel sumInLoop
 
 /-! ### A `for` over a range
 
 `for i in [0:n]` of a `do` function is `loopExc` of its body (`For.lean`),
-and a `Dp.forl`: the state is what the body assigns, an `if` in it joins,
+and an `Ap.loop`: the state is what the body assigns, an `if` in it joins,
 `i` is the count less the turns left, and `n - i` the turns left. What is
 stated is the function as written. -/
 
@@ -1044,7 +1041,7 @@ example (cd : Call) : squareSum.kernel.outcome cd = .of (squareSum (cd 4)) := sq
 
 -- The index is a SUB with no choice each time it is read: the turns left
 -- do not pass the count.
-example : exacts squareSum.body = [true, true, true] ∧ joins squareSum.body = 1 := by decide
+example : exacts squareSum.raw = [true, true, true] ∧ joins squareSum.raw = 1 := by decide
 
 #guard (match squareSum 5 with | .ok v => v == [30, 2] | .error _ => false)
 #guard (match squareSum (2 ^ 32) with | .ok _ => false | .error e => e == [1])
@@ -1852,13 +1849,14 @@ def viaSum (x : Nat) := unsupportedSum x
 def delayedSum (x : Nat) : May (List Nat) := kernel_do return [viaSum x]
 
 -- Test the actual exception reference, both immediately and when
--- Dp.unfit discovers an unbounded operation after unfolding has finished.
+-- Ap.checked discovers an unbounded operation after unfolding has finished.
 open Lean Elab Command in
 run_cmd do
   let some range ← findDeclarationRanges? ``unsupportedSum | throwError "missing range"
   for entry in [``viaSum, ``delayedSum] do
     try
-      discard <| liftTermElabM (Read.readFunction entry)
+      if entry == ``delayedSum then Read.declareArr entry
+      else discard <| liftTermElabM (Read.readFunction entry)
       throwError "accepted unbounded arithmetic"
     catch e =>
       let .error ref msg := e | throw e
@@ -1958,6 +1956,16 @@ example : placedLoop.fns.length = 2 ∧ hasFrameCall placedLoop.kernel.nodes = t
 
 @[plain_fn] def rightArm (x : Nat) : May Nat := kernel_do
   return wmul x 2
+
+-- A word-only May entry also supports explicit helper placement.
+def calledWord (x : Nat) : May (List Nat) := kernel_do
+  return [← leftArm x]
+
+plain_kernel calledWord called
+plain_kernel calledWord placing leftArm
+example : calledWord.rawFns.length = 1 ∧ calledWord.placing.leftArm.rawFns.length = 0 := by decide +kernel
+example (cd : Call) : calledWord.placing.leftArm.kernel.outcome cd =
+    Outcome.of (calledWord (cd 4)) := calledWord.placing.leftArm.outcome cd
 
 @[plain_fn] def dispatch (x : Nat) : View Nat := adder_do
   if (← View.callValue) == 0 then fun _ => leftArm x else fun _ => rightArm x

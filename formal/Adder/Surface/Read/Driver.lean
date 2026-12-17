@@ -27,14 +27,8 @@ private def deferKernel : CommandElabM Bool := do
     a function of its own. With `say`, a function that `name` is and the
     theorem that it is (`@name = @say`): the theorems then state that
     function, of the kernel read from `name`. -/
-def declare (name : Name) (placed : Bool) (say : Option (Name × Name) := none) (as : Option Name := none)
-    (place : Option Name := none) : CommandElabM Bool := do
-  let (takesCall, arity, kind) ← liftTermElabM <| signature name
-  -- With `place`, under `name.placing.g` for that function `g`, written
-  -- out where it is called while each other one is kept.
-  let under := match place with
-    | some g => as.getD name ++ `placing ++ Name.mkSimple g.getString!
-    | none => if placed then as.getD name ++ `placed else as.getD name
+private def declareProg (name under : Name) (takesCall : Bool) (arity : Nat) (kind : Kind)
+    (placed : Bool) (say : Option (Name × Name)) (place : Option Name) : CommandElabM Bool := do
   let placing := (place.map fun g => #[mkIdent (`_root_ ++ g)]).getD #[]
   let part (suffix : Name) : Ident := mkIdent (`_root_ ++ under ++ suffix)
   let (fn, cd) := (mkIdent (`_root_ ++ name), mkIdent `cd)
@@ -45,18 +39,7 @@ def declare (name : Name) (placed : Bool) (say : Option (Name × Name) := none) 
     if kind == .number then `([$call]) else pure call
   let value ← valueOf fn
   let (read, expr, link, kernel, checked) := (part `read, part `expr, part `link, part `kernel, part `checked)
-  let (body, fns, fits) := (part `body, part `fns, part `fits)
-  if kind == .may then
-    if place.isSome then
-      elabCommand (← `(set_option maxRecDepth 1000000 in
-        def $read : Nat × List (Nat × Nat × Adder.Prog) × Adder.Dp := reify_placing% $fn $placing*))
-    else if placed then
-      elabCommand (← `(set_option maxRecDepth 1000000 in
-        def $read : Nat × List (Nat × Nat × Adder.Prog) × Adder.Dp := reify_may_placed% $fn))
-    else
-      elabCommand (← `(set_option maxRecDepth 1000000 in
-        def $read : Nat × List (Nat × Nat × Adder.Prog) × Adder.Dp := reify_may% $fn))
-  else if place.isSome then
+  if place.isSome then
     elabCommand (← `(set_option maxRecDepth 1000000 in def $read : Nat × Adder.Prog := reify_placing% $fn $placing*))
   else if placed then
     elabCommand (← `(set_option maxRecDepth 1000000 in def $read : Nat × Adder.Prog := reify_placed% $fn))
@@ -64,12 +47,7 @@ def declare (name : Name) (placed : Bool) (say : Option (Name × Name) := none) 
     elabCommand (← `(set_option maxRecDepth 1000000 in def $read : Nat × Adder.Prog := reify% $fn))
   -- What the reader refuses is said once.
   if (← get).messages.hasErrors then return false
-  if kind == .may then
-    elabCommand (← `(def $fns : List (Nat × Nat × Adder.Prog) := ($read).2.1))
-    elabCommand (← `(def $body : Adder.Dp := ($read).2.2))
-    elabCommand (← `(def $expr : Adder.Prog := Adder.Dp.whole $fns $body))
-  else
-    elabCommand (← `(def $expr : Adder.Prog := ($read).2))
+  elabCommand (← `(def $expr : Adder.Prog := ($read).2))
   -- The modulus the reader found, written out from here on.
   let modulus ← liftTermElabM do
     closed Nat (mkProj ``Prod 0 (mkConst (under ++ `read)))
@@ -82,32 +60,16 @@ def declare (name : Name) (placed : Bool) (say : Option (Name × Name) := none) 
     throwError "the reader read {name} as a body that does not pass `Prog.checked` (Expr.lean)"
   if adder.checkOnly.get (← getOptions) then return false
   let meaning ← if kind == .outcome then `(Adder.Prog.out) else `(Adder.Prog.den)
-  if kind == .may then
-    -- The function is its `Dp`, by unfolding; the `Dp` passes; and so it is the body.
-    elabCommand (← `(set_option maxRecDepth 1000000 in
-      kernel_rfl $link : ∀ $cd : Adder.Call,
-        Adder.Dp.run $m $cd $body (Adder.fnsOf $m $cd $fns Adder.noFns) Adder.Trie.nil 0 0 (List Nat)
-          (fun outs c => Except.ok (Adder.denOuts $m $cd outs c 0)) = $value))
-    if (← get).messages.hasErrors then return false
-    elabCommand (← `(set_option maxRecDepth 1000000 in
-      theorem $fits : Adder.Dp.fits true $body Adder.Trie.nil [] 0 = true := by decide +kernel))
-  else
-    elabCommand (← `(set_option maxRecDepth 1000000 in
-      kernel_rfl $link : ∀ $cd : Adder.Call, $meaning $m $cd $expr Adder.noFns Adder.Trie.nil 0 0 = $value))
+  elabCommand (← `(set_option maxRecDepth 1000000 in
+    kernel_rfl $link : ∀ $cd : Adder.Call, $meaning $m $cd $expr Adder.noFns Adder.Trie.nil 0 0 = $value))
   -- Where the kernel did not finish, that is said once.
   if (← get).messages.hasErrors then return false
   elabCommand (← `(def $kernel : Adder.Kernel.Compiled := Adder.Prog.kernel $m $expr))
   elabCommand (← `(set_option maxRecDepth 1000000 in
     theorem $checked : Adder.Prog.checked $m $expr = true := by decide +kernel))
-  let (meant, proved, what) ← if kind == .outcome || kind == .may then pure (← `(Adder.Kernel.Compiled.outcome), ← `(Adder.outcome_plain), part `outcome)
+  let (meant, proved, what) ← if kind == .outcome then pure (← `(Adder.Kernel.Compiled.outcome), ← `(Adder.outcome_plain), part `outcome)
     else pure (← `(Adder.Kernel.Compiled.denote), ← `(Adder.denote_plain), part `denote)
-  -- Of a `do` function the theorem says what a call of it does: `Outcome.of`.
-  let tied ← if kind == .may then
-      `(($proved $m $cd $expr $checked).trans
-        ((Adder.run_whole $m $cd $fns $body $fits).symm.trans (congrArg Adder.Outcome.of ($link $cd))))
-    else `(($proved $m $cd $expr $checked).trans ($link $cd))
-  let outcomeOf (v : Term) : CommandElabM Term := if kind == .may then `(Adder.Outcome.of $v) else pure v
-  let value ← outcomeOf value
+  let tied ← `(($proved $m $cd $expr $checked).trans ($link $cd))
   match say with
   | none =>
     elabCommand (← `(theorem $what ($cd : Adder.Call) : $meant $kernel $cd = $value :=
@@ -115,14 +77,13 @@ def declare (name : Name) (placed : Bool) (say : Option (Name × Name) := none) 
   | some (stated, same) =>
     -- The same of the function it is.
     let g := mkIdent `g
-    let (said, as_) := (← outcomeOf (← valueOf (mkIdent (`_root_ ++ stated))), ← outcomeOf (← valueOf g))
+    let (said, as_) := (← valueOf (mkIdent (`_root_ ++ stated)), ← valueOf g)
     elabCommand (← `(theorem $what ($cd : Adder.Call) : $meant $kernel $cd = $said :=
       Eq.mp (congrArg (fun $g => $meant $kernel $cd = $as_) $(mkIdent (`_root_ ++ same)))
         $tied))
   -- A body with a function of its own starts with one.
   liftTermElabM do
     let body ← headForm (mkProj ``Prod 1 (← headForm (mkConst (under ++ `read))))
-    if kind == .may then return (← headForm (mkProj ``Prod 0 body)).isAppOf ``List.cons
     return body.isAppOf ``Adder.Prog.fn
 
 -- Diagnostic replay only. Count source operations in execution order so
@@ -135,20 +96,20 @@ private def boundName : E → String
   | _ => "computed expression"
 
 private def explainBody (scope : String) (masks : Array (List Bool)) (p : Ap) (top : Bool)
-    (B : Trie Nat) (tp : Nat) : StateT (Nat × Nat) (Except String) (List Bool × Bool) := do
+    (B : Trie Nat) (tp : Nat) : StateT (Nat × Nat) (Except (Option Nat × String)) (List Bool × Bool) := do
   match p with
   | .ret vs => return (fitMask B vs, false)
   | .word d o rest =>
     if let .nat op x y := o then
-      unless natOk op false x y B [] do
+      unless natOk op x y B do
         let kind := match op with | .add => "wadd" | .mul => "wmul" | .sub => "wsub"
-        throw s!"[adder-site {scope} {kind} local] {scope}: unbounded Nat arithmetic at variable #{d}. How to fix: use wrapping word arithmetic (open Adder.Prelude) or bound the operands first."
+        throw (some d, s!"[adder-site {scope} {kind} local] {scope}: unbounded Nat arithmetic at variable #{d}. How to fix: bound the operands first or use `{kind}` for wrapping arithmetic.")
     explainBody scope masks rest top (bput B d (o.hi B)) (d+1)
   | .arr _ op rest =>
     if let .anew len _ := op then
       let i ← modifyGet fun (a,l) => (a, (a+1,l))
       unless hiBelow B len do
-        throw s!"[adder-site {scope} anew {i}] anew length ({boundName len}) is not known below 2^256. How to fix: bind the length as n and write `require! n < 4096` before `let mut a := zeros n` outside branches."
+        throw (none, s!"[adder-site {scope} anew {i}] anew length ({boundName len}) is not known below 2^256. How to fix: bind the length as n and write `require! n < 4096` before `let mut a := zeros n` outside branches.")
     explainBody scope masks rest top B tp
   | .req alt c _ _ rest =>
     let B := if top then learnB (if alt then .not c else c) B tp else B
@@ -163,31 +124,31 @@ private def explainBody (scope : String) (masks : Array (List Bool)) (p : Ap) (t
     let i ← modifyGet fun (a,l) => (l, (a,l+1))
     let site := s!"[adder-site {scope} loop {i}] for loop ({boundName count})"
     if wc && !hiBelow B count then
-      throw s!"{site} needs a count below 2^256. How to fix: write `require! n < 4096` before `for j in [0:n] do` outside branches."
+      throw (none, s!"{site} needs a count below 2^256. How to fix: write `require! n < 4096` before `for j in [0:n] do` outside branches.")
     let cws := cwAll count cw wc
     let on := fitLoop ks init body B cws
     let (_, fails) ← explainBody scope masks body true (captureB B cws ks.length (withFit on ks 0 .nil))
       (ks.length + cws.length + ca.length)
     if fails && !top then
-      throw s!"{site} still has a guarded failure after scheduling."
+      throw (none, s!"{site} still has a guarded failure after scheduling.")
     let (m, f) ← explainBody scope masks rest top (withFit on ks d B) (d + ks.length)
     return (m, fails || f)
   | .call g _ ks d rest =>
     explainBody scope masks rest top (withFit (masks[g]?.getD []) ks d B) (d + ks.length)
 
 /-- Explain a rejected body without changing the acceptance predicate. -/
-def explainApFailure (fns : List (List Bool × Ap)) (p : Ap) : String := Id.run do
+private def failure (fns : List (List Bool × Ap)) (p : Ap) : Option Nat × String := Id.run do
   let mut masks := #[]
   for (pk, body) in fns do
     match (explainBody s!"frame{masks.size}" masks body true (fitBind pk 0 .nil (List.replicate (nF pk) true)) pk.length).run' (0,0) with
-    | .error msg => return msg
+    | .error (_, msg) => return (none, msg)
     | .ok (m,_) => masks := masks.push m
   match (explainBody "entry" masks p true .nil 0).run' (0,0) with
   | .error msg => return msg
-  | .ok _ => return "Unsupported array body. How to fix: use word operations in arrays and return only words."
+  | .ok _ => return (none, "Unsupported imperative body. How to fix: use word operations in arrays and return only words.")
 
-private def failureChars (fns : List (List Bool × Ap)) (p : Ap) : List Nat :=
-  (explainApFailure fns p).toList.map Char.toNat
+def explainApFailure (fns : List (List Bool × Ap)) (p : Ap) : String :=
+  (failure fns p).2
 
 section
 -- Quote the same raw numerals as the reader, including in array indices.
@@ -229,10 +190,12 @@ private structure Emitted where
   framesChanged : Bool
   bodyChanged : Bool
   wide : Bool
+  diagnose : Unit → Option Nat × String
+  natural : Array (Nat × String × Array Name)
 
-private def emitProgram (name shown : Name) : MetaM Emitted := do
+private def emitProgram (name shown : Name) (placed : Bool) (place : Array Name) : MetaM Emitted := do
   checkControl name
-  let p ← readProgram name (arr := true)
+  let p ← readProgram name placed place
   let direct := adder.directJoins.get (← getOptions)
   let raw ← p.literal false direct
   let pair := raw.appArg!
@@ -250,7 +213,7 @@ private def emitProgram (name shown : Name) : MetaM Emitted := do
   let changed := code != pair.appArg!
   if framesChanged then emitValue (shown ++ `fns) (pair.getArg! 0) table
   if changed then emitValue (shown ++ (if wide then `beforeThin else `body)) (mkConst ``Ap) code
-  return ⟨frames,framesChanged,changed,wide⟩
+  return ⟨frames,framesChanged,changed,wide,fun _ => failure fns body,p.natural⟩
 end
 
 theorem scheduleRun (direct effects p q) (e : q = Ap.schedule direct effects 0 p)
@@ -283,15 +246,16 @@ private def checkProgram (shown : Name) : MetaM Bool := do
     if ← closed Bool test then throw e
     return false
 
-/-- Declares, for a function `name` that keeps arrays, what the reader's
+/-- Declares, for an imperative function `name`, what the reader's
     header lists of one, under `as` where given: `read`, `fns`, `body`,
     `link`, `kernel`, `checked` and `outcome`. With `say`, a function
     that `name` is and the theorem that it is: `outcome` states that one. -/
-def declareArr (name : Name) (say : Option (Name × Name) := none) (as : Option Name := none) : CommandElabM Unit := do
+def declareArr (name : Name) (say : Option (Name × Name) := none) (as : Option Name := none)
+    (placed := false) (place : Array Name := #[]) : CommandElabM Unit := do
   let (takesCall, arity, kind) ← liftTermElabM <| signature name
   let shown := as.getD name
   unless kind == .may do
-    throwError "the reader cannot read {shown}: a function that keeps arrays returns `May (List Nat)`"
+    throwError "the reader cannot read {shown}: an imperative function returns `May (List Nat)`"
   let part (suffix : Name) : Ident := mkIdent (`_root_ ++ shown ++ suffix)
   let (fn, cd) := (mkIdent (`_root_ ++ name), mkIdent `cd)
   let args ← (Array.range arity).mapM fun i => `(($cd $(quote (4 + 32 * i))))
@@ -299,8 +263,8 @@ def declareArr (name : Name) (say : Option (Name × Name) := none) (as : Option 
   let value ← `($fn $args*)
   let (read, link, kernel, checked, body, fns) :=
     (part `read, part `link, part `kernel, part `checked, part `body, part `fns)
-  let ⟨frames,framesChanged,changed,wide⟩ ← liftTermElabM <|
-    withAtLeastMaxRecDepth 1000000 (emitProgram name shown)
+  let ⟨frames,framesChanged,changed,wide,diagnose,natural⟩ ← liftTermElabM <|
+    withAtLeastMaxRecDepth 1000000 (emitProgram name shown placed place)
   if (← get).messages.hasErrors then return
   let rawFns := part `rawFns
   let raw := part `raw
@@ -437,11 +401,17 @@ def declareArr (name : Name) (say : Option (Name × Name) := none) (as : Option 
         impl ← `(($sym $cd))
         eqImpl ← `(($lemma $cd))
   unless ← liftTermElabM (checkProgram shown) do
-    let why ← liftTermElabM do
-      let chars := mkApp2 (mkConst ``failureChars) (mkConst (shown ++ `fns)) (mkConst (shown ++ `body))
-      -- A computed diagnostic can exceed the default depth while reducing UTF-8.
-      let codes ← withAtLeastMaxRecDepth 65536 (closed (List Nat) chars)
-      return String.ofList (codes.map Char.ofNat)
+    let (slot,why) := diagnose ()
+    let project := adder.projectSites.get (← getOptions)
+    if let some d := slot then
+      -- Branches and loop bodies can reuse local slot numbers.
+      if let #[(_,text,path)] := natural.filter (·.1 == d) then
+        if project then
+          throw (← liftCoreM <| located path (.error (← getRef) m!"{why}"))
+        let msg := m!"the reader cannot read `{text}` in {name}: no bound says it is the word's operation. {""
+          }A sum or a product must be below 2^256 by what bounds its operands, and what is subtracted from must be: {""
+          }bound them with a requirement before it (`if x ≥ 2 ^ 64 then throw ...`), or write `wadd`, `wmul`, `wsub`"
+        throw (← liftCoreM <| located path (.error (← getRef) msg))
     let names := String.intercalate " " (frames.toList.map fun f => f.1.toString)
     let context := if names.isEmpty then "" else s!" [adder-frames {names}]"
     throwError "Ap.checked refused {shown}. {why}{context}"
@@ -490,6 +460,18 @@ def declareArr (name : Name) (say : Option (Name × Name) := none) (as : Option 
       Eq.mp (congrArg (fun $g => Adder.Kernel.Compiled.outcome $kernel $cd = Adder.Outcome.of ($g $args*))
         $(mkIdent (`_root_ ++ same))) $tied))
 
+-- Imperative functions share the Ap pipeline, even with no array slots.
+-- Pure Prog functions can also request an automatic fully placed variant.
+def declare (name : Name) (placed : Bool) (say : Option (Name × Name) := none) (as : Option Name := none)
+    (place : Option Name := none) : CommandElabM Bool := do
+  let (takesCall, arity, kind) ← liftTermElabM <| signature name
+  let under := match place with
+    | some g => as.getD name ++ `placing ++ Name.mkSimple g.getString!
+    | none => if placed then as.getD name ++ `placed else as.getD name
+  if kind != .may then return ← declareProg name under takesCall arity kind placed say place
+  declareArr name say (some under) placed place.toArray
+  return false
+
 /-- The kernel read from `name` with each function it reaches whose count
     of turns has a bound taken by cases of the count, under `name.upto`,
     stating `name`: whether there is one. Nothing where no function is
@@ -517,11 +499,10 @@ def uptoForm (name : Name) (less : Nat := 0) (limit : Nat := uptoMost) : Command
 
 def declareLowered (source name base : Name) (link : Option Name := none) : CommandElabM Unit := do
   let same := link.getD (base ++ `same)
-  if ← liftCoreM (keepsArrays base) then declareArr base (some (source,same)) (some name)
-  else discard <| declare base false (some (source,same)) (some name)
+  discard <| declare base false (some (source,same)) (some name)
 
 /-- Declares what the reader's header lists, for the function `f`; and
-    where the function calls one kept as a function (`plain_fn`), the same
+    where a pure function calls one kept as a function (`plain_fn`), the same
     under `f.placed` for the kernel with every function written out where
     it is called: both state `f`, and the optimizer keeps the cheaper. -/
 elab "plain_kernel " f:ident : command => do
@@ -534,7 +515,6 @@ elab "plain_kernel " f:ident : command => do
       elabCommand (← `(def $(mkIdent (`_root_ ++ source)) := word_entry% $f))
       if (← get).messages.hasErrors then return
     if let some base ← lowerEntry source then return ← declareLowered source name base
-    if ← liftCoreM (keepsArrays source) then return ← declareArr source none (some name)
     if source != name then
       discard <| declare source false none (some name)
       return
@@ -547,7 +527,8 @@ elab "plain_kernel " f:ident : command => do
         | throwError "adder.unroll needs an iterate step independent of the turns left"
       discard <| declare c false (some (name, c ++ `same)) (some name)
       return
-    let oriented ← (orientLiterals name).run' {}
+    let (_, _, kind) ← liftTermElabM <| signature name
+    let oriented ← if kind == .may then pure none else (orientLiterals name).run' {}
     let base := oriented.getD name
     let link := oriented.map fun n => (name,n ++ `same)
     if ← declare base false link (some name) then
@@ -613,7 +594,8 @@ elab "plain_kernel " f:ident " unrolled " ks:num+ : command => do
   liftTermElabM <| checkControl name
   -- The kernel as written, unless `plain_kernel f` declared it already.
   if !(← getEnv).contains (name ++ `read) then
-    let oriented ← (orientLiterals name).run' {}
+    let (_, _, kind) ← liftTermElabM <| signature name
+    let oriented ← if kind == .may then pure none else (orientLiterals name).run' {}
     let base := oriented.getD name
     let link := oriented.map fun n => (name,n ++ `same)
     if ← declare base false link (some name) then

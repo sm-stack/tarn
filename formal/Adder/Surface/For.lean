@@ -33,6 +33,13 @@ def rangePure {σ : Type} (n : Nat) (init : σ) (step : Nat → σ → Id (ForIn
 
 end Core
 
+/-- A pure countdown inside an imperative function always yields. -/
+theorem iterate_range {σ : Type} (n : Nat) (init : σ) (step : Nat → σ → σ) :
+    iterate n init step = Core.rangePure n init (fun r s => .yield (step r s)) := by
+  induction n generalizing init with
+  | zero => rfl
+  | succ n ih => exact ih (step (n+1) init)
+
 def encStep {σ τ : Type} (enc : σ → τ) : ForInStep σ → Except (List Nat) (ForInStep τ)
   | .done s => .ok (.done (enc s))
   | .yield s => .ok (.yield (enc s))

@@ -20,7 +20,9 @@ namespace Calldata
 
 /-- The words from the one at `first` on, `n` of them, added up within 2^256. -/
 def sumFrom (cd : Call) (first n : Nat) : Nat :=
-  (iterate n (0, first) fun _ ((acc, at_) : Nat × Nat) => (acc + cd at_, at_ + 32)).1
+  (iterate n (0, first) fun _ ((acc, at_) : Nat × Nat) =>
+    let x := cd at_
+    (acc + x, at_ + 32)).1
 
 def sum (cd : Call) (off : Nat) : Nat :=
   let start := off + Cursor.afterSelector

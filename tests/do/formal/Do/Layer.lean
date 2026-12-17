@@ -36,28 +36,26 @@ def layerStep (i nInner foldStep bound degree size : Nat) : May (List Nat) := ke
 plain_kernel layerStep
 
 /-- How many ends a body has: where it returns. -/
-def ends : Dp → Nat
+def ends : Ap → Nat
   | .ret _ => 1
-  | .let_ _ b | .req _ _ b | .need _ _ b | .loop _ _ _ _ _ _ b | .forl _ _ _ _ _ _ b | .call _ _ _ b
-  | .nat _ _ _ _ b | .fore _ _ _ _ _ b => ends b
-  | .join _ _ _ _ rest => ends rest
+  | .word _ _ b | .arr _ _ b | .req _ _ _ _ b | .call _ _ _ _ b
+  | .loop _ _ _ _ _ _ _ _ b | .join _ _ _ _ _ b => ends b
 
-def joins : Dp → Nat
+def joins : Ap → Nat
   | .ret _ => 0
-  | .let_ _ b | .req _ _ b | .need _ _ b | .loop _ _ _ _ _ _ b | .call _ _ _ b | .nat _ _ _ _ b => joins b
-  | .forl _ _ _ _ _ body b => joins body + joins b
-  | .fore _ _ _ _ body b => joins body + joins b
-  | .join _ a b _ rest => 1 + joins a + joins b + joins rest
+  | .word _ _ b | .arr _ _ b | .req _ _ _ _ b | .call _ _ _ _ b => joins b
+  | .loop _ _ _ _ _ _ body _ b => joins body + joins b
+  | .join _ a b _ _ rest => 1 + joins a + joins b + joins rest
 
-def asks : Dp → Nat
+def asks : Ap → Nat
   | .ret _ => 0
-  | .req _ _ b | .need _ _ b => 1 + asks b
-  | .let_ _ b | .loop _ _ _ _ _ _ b | .forl _ _ _ _ _ _ b | .call _ _ _ b | .nat _ _ _ _ b => asks b
-  | .fore _ _ _ _ body b => asks body + asks b
-  | .join _ a b _ rest => asks a + asks b + asks rest
+  | .req _ _ _ _ b => 1 + asks b
+  | .word _ _ b | .arr _ _ b | .call _ _ _ _ b => asks b
+  | .loop _ _ _ _ _ _ body _ b => asks body + asks b
+  | .join _ a b _ _ rest => asks a + asks b + asks rest
 
 /-- One end, one join, and the body's three requirements after the one
     that bounds `i`. -/
-example : ends layerStep.body = 1 ∧ joins layerStep.body = 1 ∧ asks layerStep.body = 4 := by decide
+example : ends layerStep.raw = 1 ∧ joins layerStep.raw = 1 ∧ asks layerStep.raw = 4 := by decide
 
 end Do

@@ -176,56 +176,6 @@ partial def orientLiterals (c : Name) : StateT (NameMap (Option Name)) CommandEl
   modify (·.insert c (some name))
   return some name
 
-/-- Whether `name`, or a function of its user's that it reaches, keeps an
-    array: the reader then reads it as an `Ap` (`DoArr.lean`). -/
-partial def keepsArrays (name : Name) : CoreM Bool := do
-  let env ← getEnv
-  let ours (c : Name) : Bool := plainFn.hasTag env c || match env.getModuleIdxFor? c with
-    | some i => env.header.moduleNames[i.toNat]! == `Adder.Precompiles || ![`Init, `Std, `Lean, `Adder].contains env.header.moduleNames[i.toNat]!.getRoot
-    | none => true
-  let rec go (c : Name) (met : Array Name) : Bool × Array Name := Id.run do
-    let some (.defnInfo info) := env.find? c | return (false, met)
-    let mut met := met
-    if plainFn.hasTag env c then
-      let mut ty := info.type
-      while ty.isForall do
-        if ty.bindingDomain!.isAppOf ``Prod then return (true, met)
-        ty := ty.bindingBody!
-      -- Even a non-throwing View frame returns May. The scalar reader
-      -- only accepts pure word results from kept helpers.
-      if (ty.isAppOf ``May || ty.isAppOf ``Except) || info.type.getUsedConstants.any (fun t =>
-          recordType env t || t == ``Option || t == ``Bool) then return (true, met)
-    let range := fun (x : Expr) => x.isAppOfArity ``Core.rangeMay 4
-    -- Inspect a let-bound count without unfolding its uses inside the turn.
-    if (info.value.find? fun e => e.isLet && (e.letBody!.find? fun x =>
-        range x && x.getArg! 1 == .bvar 0 &&
-          (naturalOp e.letValue! == some ``NOp.sub ||
-            (e.letValue!.nat?.any (· ≥ 64) && !raises env x.appArg! true))).isSome).isSome then
-      return (true, met)
-    let guarded := (info.value.find? fun x => x.isAppOfArity ``_root_.ite 5 && (x.find? range).isSome).isSome
-    if (info.value.find? fun x => range x && (
-        let step := x.appArg!
-        let n := x.getArg! 1
-        let state := (x.getArg! 0).getUsedConstants
-        let lit := n.nat? <|> n.rawNatLit?
-        (lit.any (· ≥ 64) && !raises env step true) ||
-        ((guarded || lit.isSome) && raises env step) ||
-        state.contains ``Option || state.any (recordType env) || naturalOp n == some ``NOp.sub ||
-        (step.find? range).isSome)).isSome then return (true, met)
-    for used in info.value.getUsedConstants do
-      if (used.getPrefix == `Adder.Core && used != ``Core.rangeMay) || used == ``Prelude.checkedElements || used == ``Prelude.checkedSignedElements ||
-          used == ``errorPayload || used == ``Array.replicate || used == ``Array.set! || used == ``Array.size || used == ``arrBytes ||
-          used == ``keccakBytes || used == `Adder.Prelude.BytesSlice.keccak || used == `Adder.Prelude.keccakSlice || isPrecompileCall used ||
-          used == ``List.toArray || used == ``Array.mk || used == ``Array.mkEmpty then
-        return (true, met)
-      if met.contains used || !ours used then continue
-      met := met.push used
-      let (found, more) := go used met
-      if found then return (true, more)
-      met := more
-    return (false, met)
-  return (go name #[name]).1
-
 /-- The functions marked `plain_fn` that `name` reaches, in the order they
     are met: through the definitions it names that are no part of Lean or
     of this library, which the reader would follow. -/
