@@ -3,10 +3,13 @@ import Do.Pow
 import Do.Sum
 import Do.For
 import Do.Stop
+import Do.Scalar
 
 /-- `lake env lean --run Gen.lean <kernel> <generator arguments>`. -/
 def main (args : List String) : IO UInt32 :=
   match args with
+  | "forks" :: rest => Adder.Gen.main Scalar.forksKernel "Scalar.forksKernel" ["Do.Scalar"] rest
+  | "stop" :: rest => Adder.Gen.main Scalar.stopKernel "Scalar.stopKernel" ["Do.Scalar"] rest
   | "pow" :: rest =>
     Adder.Gen.main Do.powChecked.kernel "Do.powChecked.kernel" ["Do.Pow"] rest (some "Do.powChecked.outcome")
   | "sum-checked-by1" :: rest =>
@@ -31,5 +34,5 @@ def main (args : List String) : IO UInt32 :=
   | "sum-odd" :: rest =>
     Adder.Gen.main Do.sumOdd.kernel "Do.sumOdd.kernel" ["Do.Stop"] rest (some "Do.sumOdd.outcome")
   | _ => do
-    IO.eprintln "usage: <kernel> ..., with <kernel> one of: pow, sum-checked-by1, sum-checked-by4, verify, verify-at, rounds, sum-until,\n      first-over, mix-until, largest, sum-odd"
+    IO.eprintln "usage: <kernel> ..., with <kernel> one of: forks, stop, pow, sum-checked-by1, sum-checked-by4, verify, verify-at, rounds, sum-until,\n      first-over, mix-until, largest, sum-odd"
     return 1
