@@ -8,6 +8,17 @@ open Simplify
 def ctx (nodes : List Node) : Ctx :=
   ⟨Gen.ofList nodes, nodes.length, (Gen.tableOf []).1, 0, [], []⟩
 
+-- A fork on a Boolean also settles the complementary frame. A
+-- nonzero word alone cannot justify a single turn.
+private def guardCounts := ctx [.wvar 0, .num 1, .op .lt [0,1], .op .iszero [2],
+  .op .and [0,1], .op .or [2,3], .op .add [0,1], .op .eq [0,7]]
+example : [2,3,4,5].all (isBit guardCounts) = true := by decide +kernel
+example : [0,6,7].any (isBit guardCounts) = false := by decide +kernel
+example : knowsOk guardCounts [(2,true)] 9 3 false = true := by decide +kernel
+example : knowsOk guardCounts [(2,false)] 9 3 true = true := by decide +kernel
+#print axioms singleTurn
+#print axioms skippedTurn
+
 private def squareCtx (shift : Nat) := ctx [
   .wvar 0, .op .mul [0,0], .op .iszero [0], .op .iszero [2],
   .op .div [1,0], .op .eq [4,0], .op .iszero [5], .num shift,

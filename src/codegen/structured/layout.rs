@@ -458,13 +458,14 @@ pub(super) fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: 
         let under: Vec<u32> = (0..turn.rest).map(|i| if turn.p == Some(i) { b.p } else { fresh() }).collect();
         let state: Vec<u32> = (0..size as u32).map(|j| low.ops.iter().position(|op| *op == LOp::Var(j)).map_or_else(&mut fresh, |i| i as u32)).collect();
         let less = fresh();
-        if turn.guard.is_none() {
+        if turn.guard.is_none() && turn.direct_outputs.is_none() {
             tail.push(Op { req: vec![b.ptr, IMM], imms: vec![U256::MAX], commutes: true, result: Some(less), tail: vec![0x01], gas: 3, wit: None, places: vec![], more: vec![], traits: None, call: None });
         }
 
+        let results = turn.direct_outputs.as_ref().unwrap_or(&turn.order);
         let mut next: Vec<u32> = Vec::new();
         for (j, &o) in low.outputs.iter().enumerate() {
-            if !turn.order.contains(&j) {
+            if !results.contains(&j) {
                 next.push(o);
                 continue;
             }
@@ -481,15 +482,15 @@ pub(super) fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: 
             tail.push(Op { req, imms, commutes: false, result: Some(name), tail: vec![], gas: 0, wit: None, places: vec![], more: vec![], traits: None, call: None });
             next.push(name);
         }
-        let lay = |state: &[u32], counter: u32| -> Vec<u32> { under.iter().copied().chain(turn.order.iter().map(|&slot| if slot == size { counter } else { state[slot] })).collect() };
-        frame = Some((lay(&state, b.ptr), lay(&next, less)));
+        let lay = |order: &[usize], state: &[u32], counter: u32| -> Vec<u32> { under.iter().copied().chain(order.iter().map(|&slot| if slot == size { counter } else { state[slot] })).collect() };
+        frame = Some((lay(&turn.order, &state, b.ptr), lay(results, &next, less)));
         // A stop that is the number 0 is no way out: the turn of a loop
         // that only requires, as a reader of a function writes it.
         if !variant.late_stop && low.stop_at.is_some_and(|stop| !matches!(low.ops[stop as usize], LOp::Num(zero) if zero.is_zero())) {
             // A counted loop leaves 0 in its counter slot.
             let zero = fresh();
             let names: Vec<u32> = (0..size).map(|_| fresh()).collect();
-            leaving = Some(Exit { label: 0, layout: lay(&names, zero), names, zero: turn.guard.is_none().then_some(zero) });
+            leaving = Some(Exit { label: 0, layout: lay(results, &names, zero), names, zero: turn.guard.is_none().then_some(zero) });
         }
     } else {
         b.outputs(&mut tail);
@@ -529,7 +530,7 @@ pub(super) fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: 
             continue;
         }
         first.insert(at, l);
-        let branched = needs_turn_layout(&lp.body);
+        let branched = needs_turn_layout(&lp.body) || (places.inner[l].scalar_state && direct::boolean(&low.ops, lp.count.unwrap()));
         if branched && lp.body.ops.iter().enumerate().any(|(id, op)| matches!(op, LOp::Ite(..)) && !lp.body.word[id]) {
             return Err("a branch inside a loop's body is not laid out: there a `choose` between residues may only put in order the two words of a hash, on a comparison, an ISZERO or an AND with 1".into());
         }
@@ -777,6 +778,7 @@ pub(super) fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: 
         compact: variant.compact && frame.is_none() && opt.array_base == 0,
         failure: None,
         position,
+        inverse: &places.inverse,
         p: b.p,
         ops,
         region,

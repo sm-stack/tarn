@@ -95,6 +95,7 @@ mod stack;
 mod guards;
 mod loops;
 mod branches;
+mod direct;
 mod exits;
 mod frames;
 use frames::{gather, strip_frames};
@@ -871,6 +872,7 @@ struct Emitter<'a> {
     delayed: HashMap<usize, Vec<Op>>,
     /// Position, in the kernel's node list or its body's, of the node each value is.
     position: Vec<u32>,
+    inverse: &'a HashMap<u32, u32>,
     shifts: HashMap<(u32, u8), u32>,
     p: u32,
     /// The stack operations of each lowered operation; empty for an `Ite`.
@@ -1051,6 +1053,8 @@ struct TurnFrame {
     order: Vec<usize>,
     /// The instructions of the piece the turn's first operations go on.
     steps: usize,
+    /// A single turn has no counter and can drop dead output columns.
+    direct_outputs: Option<Vec<usize>>,
     table_base: Vec<usize>,
 }
 

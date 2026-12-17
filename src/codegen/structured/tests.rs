@@ -2,6 +2,16 @@ use super::*;
 use super::{variants::focus_loops, peephole::pad_step};
 
 #[test]
+fn direct_turns_require_boolean_counts() {
+    use LOp::*;
+    let ops = [Word(4), Num(U256::ONE), Eq(0,1), Lt(0,1), SLt(0,1), IsZero(2),
+        And(0,1), Or(2,3), And(2,4), Or(0,1), WAdd(2,3), And(0,3)];
+    for id in 0..ops.len() {
+        assert_eq!(direct::boolean(&ops, id as u32), (2..=8).contains(&id));
+    }
+}
+
+#[test]
 fn wide_results_consume_the_pointer_once() {
     use crate::graph::CallInput;
     for (lanes, tail, gas) in [
@@ -857,7 +867,7 @@ fn leaving_preserves_both_spill_maps_for_the_continuing_arm() {
         low: &low, opt: &opt, body_opt: opt, functions: &BTreeMap::new(), inner: &[], numbers: &[],
         memory: 0, nested: vec![], keeps_p: false, sites: vec![], rets: vec![], calls: vec![],
         orient_turns: false, in_body: false, turn: true, focused: false, arrays: false, compact: false,
-        failure: None, minus: None, delayed: HashMap::new(), position: (0..4).collect(),
+        failure: None, minus: None, delayed: HashMap::new(), position: (0..4).collect(), inverse: &HashMap::new(),
         shifts: HashMap::new(), p: 7, ops: vec![vec![]; 4], tables: vec![], shapes: vec![],
         turns: vec![], data: vec![], refs: vec![], region: vec![0; 4], arms: HashMap::from([(3, (1, 2))]),
         pins: HashSet::new(), offsets: HashMap::new(), pairs: HashMap::new(), paths: vec![],

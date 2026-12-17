@@ -597,6 +597,55 @@ theorem aloop_leaves [Modulus μ] {cd : Call} {B : Body} {c : Ctx} (hc : CtxOk B
   := fun r σ m hm => aloop_preserving hc hQ hreq hsize hfork (fun _ => True)
     (fun _ _ _ _ _ => trivial) (fun r σ m _ => hbody r σ m) hstep r σ m hm trivial
 
+/-- A nonzero branch fact alone does not imply a one-turn loop. Check
+    both the producer and its operand indices in the enclosing graph. -/
+theorem booleanCount_one {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx}
+    (hc : CtxOk g c) {x : Nat} (h : isBit c x = true)
+    (hz : Chosen (den μ cd L env g x) true) : den μ cd L env g x = 1 := by
+  change den μ cd L env g x ≠ 0 at hz
+  exact (isBit_sound (μ := μ) (cd := cd) (L := L) (env := env) hc h).resolve_left hz
+
+/-- On the skipped side nothing changes, even for a fallible body. -/
+theorem skippedTurn {cd : Call} {B : Body} {r : Nat} {σ : St} {size : Nat}
+    {E : Env} {s : CState} {m : Machine} {inv : List Bound} {ρ : Nat → Nat}
+    {Q : Machine → Prop} {code : List Nat} (_ : Back cd code Q)
+    (hm : AState μ cd Lb (aenv E size σ r) B.nodes s m)
+    (hi : BoundsHold μ cd Lb (aenv E size σ r) B.nodes ρ inv)
+    (h : Chosen r false)
+    (k : ∀ σ' r' m', turns μ cd Lb B r σ = .done σ' → AState μ cd Lb (aenv E size σ' r') B.nodes s m' →
+      BoundsHold μ cd Lb (aenv E size σ' r') B.nodes ρ inv → Q m') : Q m := by
+  change r = 0 at h
+  subst r
+  exact k σ 0 m rfl hm hi
+
+/-- The branch selected exactly one turn. Its output layout may differ
+    from its input layout because there is no return to the loop head. -/
+theorem singleTurn [Modulus μ] {cd : Call} {B : Body} {c : Ctx} (hc : CtxOk B.nodes c)
+    {Q : Machine → Prop} (_ : Back cd c.code Q) {X : List Nat → Prop} {E : Env}
+    {reqs : List (Nat × List Nat)} (hreq : B.requires = turnReqs reqs (nestedReq B.requires))
+    {size : Nat} {taken exit back : CState} {inv : List Bound} {ρ : Nat → Nat}
+    (hsize : B.next.length = size)
+    (hbody : ∀ (r : Nat) (σ : St) (m : Machine),
+      AState μ cd Lb (aenv E size σ (r + 1)) B.nodes taken m →
+      BoundsHold μ cd Lb (aenv E size σ (r + 1)) B.nodes ρ inv →
+      (∀ m', TurnResult μ cd Lb (aenv E size σ (r + 1)) B reqs none →
+        Stops μ cd Lb (aenv E size σ (r + 1)) B.nodes B.stop false →
+        AState μ cd Lb (aenv E size σ (r + 1)) B.nodes back m' →
+        BoundsHold μ cd Lb (aenv E size (aturn μ cd Lb B size (r + 1) σ) r) B.nodes ρ inv → Q m') →
+      (∀ data, TurnResult μ cd Lb (aenv E size σ (r + 1)) B reqs (some data) → X data) → Q m)
+    (hstep : astepOk μ c B.next B.anext size exit back = true)
+    {n : Nat} {σ : St} {m : Machine}
+    (hm : AState μ cd Lb (aenv E size σ n) B.nodes taken m)
+    (hi : BoundsHold μ cd Lb (aenv E size σ n) B.nodes ρ inv)
+    (hn : n = 1)
+    (k : ∀ σ' r' m', turns μ cd Lb B n σ = .done σ' → AState μ cd Lb (aenv E size σ' r') B.nodes exit m' →
+      BoundsHold μ cd Lb (aenv E size σ' r') B.nodes ρ inv → Q m')
+    (kf : ∀ data, turns μ cd Lb B n σ = .failed data → X data) : Q m := by
+  subst n size
+  refine hbody 0 σ m hm hi (fun m' hh hs hb hi' => ?_) (fun data hf => ?_)
+  · exact k _ 0 m' (turns_go μ cd Lb _ 0 _ _ (aturn_goes hreq hh hs)) (astep_transfer hc hstep hb) hi'
+  · exact kf data (turns_fail μ cd Lb _ 0 _ data (aturn_fails hreq hf))
+
 /-! ### What lies under a loop or a function -/
 
 theorem nth_of_nth? : ∀ (l : List Nat) (i v : Nat), nth? l i = some v → nth l i = v

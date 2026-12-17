@@ -1976,6 +1976,9 @@ inductive Plan where
       itself, and may revert. -/
   | leaves (turn : Plan)
   | guard (test : Nat) (turn : Plan)
+  /-- The surrounding fork settles the count. A taken turn can have
+      different input and output slots. A skipped turn has no code. -/
+  | direct (outputs : List Nat) (turn : Option Plan)
   /-- In such a turn, a JUMPI on node `cond` one side of which leaves the
       loop, the side taken if `taken`: that side's plan, ending in `out`,
       and the rest of the turn. -/
@@ -2058,6 +2061,16 @@ partial def parsePlan (μ : Nat) : List String → Except String (Plan × List S
           return (.require (head.getD 0 0) (head.getD 1 0) wit ((nats l).getD 0 0) rest, after)
         else throw "REQUIRE without REVERT"
       | [] => throw "REQUIRE without REVERT"
+    else if line.startsWith "ONCE " || line.startsWith "SKIP " then do
+      let [b, count, size, steps] := head | throw "invalid guarded turn"
+      let slots :: lines := lines | throw "missing guarded slots"
+      let [input, output] := slots.splitOn ":" | throw "invalid guarded slots"
+      unless input.startsWith "SLOTS" do throw "missing guarded slots"
+      let (turn, lines) ← if line.startsWith "SKIP " then pure (none, lines) else do
+        let (body, lines) ← parsePlan μ lines
+        pure (some body, lines)
+      let (rest, after) ← parsePlan μ lines
+      return (.turns b count size steps wit 0 (nats input) (.direct (nats output) turn) rest, after)
     else if line.startsWith "LOOP" then do
       match lines with
       | l1 :: l2 :: after =>
@@ -2138,7 +2151,7 @@ partial def parsePlan (μ : Nat) : List String → Except String (Plan × List S
         | _ => ([], [])
       let (rest, after) ← parsePlan μ lines
       return (.call (head.getD 0 0) (head.getD 1 0) wit res rest, after)
-    else if line.startsWith "BODY" then
+    else if line.startsWith "BODY" || line.startsWith "DONE " then
       return (.back (head.getD 0 0) wit, lines)
     else if line.startsWith "GUARD" then do
       let [test] := head | throw "GUARD needs a test"
@@ -2264,6 +2277,8 @@ structure Written where
   joins : List String := []
   /-- Where the sides of the branch being followed ended. -/
   ends : List (String × CState) := []
+  /-- Successful invocation proofs in scope at each arm's end. -/
+  armRuns : List (String × List (Nat × String)) := []
   /-- In a function: the writes its pieces added, which its region is to hold. -/
   wrote : List Seg := []
   /-- What a loop's exit forgets of memory is put aside over the loop
@@ -2969,6 +2984,7 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
     | .done n => throw s!"the code returns {n} steps into a turn of a loop"
     | .fail n bad => throw s!"the checker refuses step {n} of a turn, at code offset {bad.pc}"
   | .guard .., _, _, _ => throw "GUARD outside an array loop's head"
+  | .direct .., _, _, _ => throw "direct turn needs the array checker"
   | .leaves .., _, _, _ => throw "LEAVES outside a loop's turn"
   | .leave cond steps wit taken out rest, s, name, h => do
     let some lv := r.leave | throw "LEAVE outside a turn that leaves its loop by itself"

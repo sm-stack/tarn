@@ -228,7 +228,9 @@ impl<'a> Emitter<'a> {
             ("SEG", _) => PlanLine::Seg { steps, witness },
             ("BODY", _) => PlanLine::Body(format!("{steps} : {witness}")),
             ("CALL", Some(id)) => PlanLine::Numbered { head: "CALL", id, rest: format!("{steps} : {witness}{more}") },
-            ("LOOP", Some(id)) => PlanLine::Numbered { head: "LOOP", id, rest: format!("{more} {steps} : {witness}") },
+            ("LOOP" | "ONCE" | "SKIP", Some(id)) => PlanLine::Numbered { head: match head {
+                "ONCE" => "ONCE", "SKIP" => "SKIP", _ => "LOOP"
+            }, id, rest: format!("{more} {steps} : {witness}") },
             _ => PlanLine::Raw(format!("{head} {steps} : {witness}")),
         });
         self.steps = 0;
@@ -532,7 +534,7 @@ impl<'a> Emitter<'a> {
     // Freeze the common prefix and construct a reachable suffix using
     // only POP, SWAP, DUP and immediate loads. Each settled slot stays
     // put, so no search over permutations is necessary.
-    fn permute(&self, start: &[u32], wanted: &[u32], keep: usize, imms: &[U256], places: &[Option<usize>]) -> Option<(u32,Vec<u8>)> {
+    pub(super) fn permute(&self, start: &[u32], wanted: &[u32], keep: usize, imms: &[U256], places: &[Option<usize>]) -> Option<(u32,Vec<u8>)> {
         if start.len().max(wanted.len()) - keep > 17 { return None; }
         let mut stack = start.to_vec();
         let mut bytes = Vec::new();

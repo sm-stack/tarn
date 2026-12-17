@@ -43,9 +43,13 @@ impl<'a> Emitter<'a> {
                 break;
             }
             if let Some(&l) = self.first.get(&id) {
-                at = self.run_with(&std::mem::take(&mut pending), at, need, false, region == 0)?;
-                if region == 0 { self.park(&mut at, need); }
-                at = self.lay_loop(l, region == 0, at, need)?;
+                if let Some(guard) = self.direct_guard(l, place, need, &pending, &at) {
+                    at = self.lay_direct(guard, std::mem::take(&mut pending), at, need)?;
+                } else {
+                    at = self.run_with(&std::mem::take(&mut pending), at, need, false, region == 0)?;
+                    if region == 0 { self.park(&mut at, need); }
+                    at = self.lay_loop(l, region == 0, at, need)?;
+                }
                 if region == 0 { self.park(&mut at, need); }
             }
             if !matches!(self.low.ops[id], LOp::Ite(..)) {

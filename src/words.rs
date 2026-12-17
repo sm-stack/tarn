@@ -265,6 +265,10 @@ pub struct Places {
     /// The checker needs a region plan even if packing the last ROM
     /// read left no memory operation in the live graph.
     pub regions: bool,
+    /// The whole state consists of word columns, with no descriptors.
+    pub scalar_state: bool,
+    /// Witness positions of inverse tests retained only in the checked graph.
+    pub inverse: HashMap<u32, u32>,
     /// Lowered shifts carrying an Off (true) or Size (false) certificate.
     pub offsets: HashMap<u32, bool>,
     /// Displacement from the array base for direct literal accesses.
@@ -531,6 +535,26 @@ fn offsets(shared: &Shared, unit: usize, low: &Lowered) -> HashMap<u32, bool> {
             _ => None,
         }
     }).collect()
+}
+
+/// A single guarded call can jump straight to its continuation. Its
+/// ISZERO may have been pruned while flattening the graph, so give it
+/// a witness position after the ordinary ones. GenArr checks the node.
+fn inverse_tests(shared: &Shared, unit: usize, low: &Lowered, node: &[u32], facts: &mut String) -> HashMap<u32, u32> {
+    let mut inverse = HashMap::new();
+    let Some(kept) = &shared.low else { return inverse };
+    let (g, to) = if unit == 0 { (&kept.graph, &kept.flat) }
+        else { (&kept.bodies[unit-1].graph, &kept.body_flat[unit-1]) };
+    let mut pos = node.iter().copied().max().unwrap_or(0);
+    for c in low.loops.iter().filter_map(|lp| lp.count) {
+        if inverse.contains_key(&c) { continue; }
+        let Some(x) = to.iter().position(|&v| v == low.origin[c as usize]) else { continue };
+        let Some(z) = g.nodes.iter().position(|&op| op == FNode::IsZero(x as u32)) else { continue };
+        pos += 1;
+        *facts += &format!("A {unit} {pos} is {z}\n");
+        inverse.insert(c, pos);
+    }
+    inverse
 }
 
 /// For each position of the lowered kernel, its witness in the copy with arrays.
@@ -897,7 +921,8 @@ pub fn words(source: &FGraph, outputs: &[u32], bodies: &[Body], requires: &[Requ
         facts += &map_lines(kept);
     }
     shared.bounds.iter().for_each(|line| facts += &format!("{line}\n"));
-    Ok(Words { graph, facts, node: node.clone(), places: Places { shifts, regions: !kept.is_empty(), entries: entries(shared, 0, low), offsets: offsets(shared, 0, low), guard: None, node, number: numbers.of.clone(), inner: inside }, notes, low: kept })
+    let inverse = inverse_tests(shared, 0, low, &node, &mut facts);
+    Ok(Words { graph, facts, node: node.clone(), places: Places { shifts, regions: !kept.is_empty(), scalar_state: false, inverse, entries: entries(shared, 0, low), offsets: offsets(shared, 0, low), guard: None, node, number: numbers.of.clone(), inner: inside }, notes, low: kept })
 }
 
 /// A requirement in the graph text: its node, and the bytes it reverts with.
@@ -990,7 +1015,12 @@ fn inner(low: &Lowered, numbers: &Numbers, bodies: &[Body], shared: &Shared, wri
             }
         }
         let guard = shared.guards.get(&number).and_then(|&lt| lp.body.at(lt));
-        out.push(Places { shifts, regions: shared.low.is_some(), entries: entries(shared, number + 1, &lp.body), offsets: offsets(shared, number + 1, &lp.body), guard, node, number: numbers.inner[l].of.clone(), inner: deeper });
+        let scalar_state = shared.low.as_ref().is_some_and(|kept| {
+            let b = &kept.bodies[number];
+            b.anext.is_empty() && b.next.len() == lp.init.len()
+        });
+        let inverse = inverse_tests(shared, number+1, &lp.body, &node, facts);
+        out.push(Places { shifts, regions: shared.low.is_some(), scalar_state, inverse, entries: entries(shared, number + 1, &lp.body), offsets: offsets(shared, number + 1, &lp.body), guard, node, number: numbers.inner[l].of.clone(), inner: deeper });
     }
     Ok(out)
 }
