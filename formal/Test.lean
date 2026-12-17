@@ -1,6 +1,7 @@
 import Test.FrameLengthTest
 import Test.ForwardTest
 import Test.CoreTest
+import Test.NewtonSpecTest
 import Test.StdlibTest
 import Test.AlgebraTest
 import Test.FactsTest

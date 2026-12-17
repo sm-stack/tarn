@@ -11,3 +11,9 @@ roots = ["Test", "Test.IdiomTest", "Test.SignedTest", "Test.SignedArrayTest", "T
 [[lean_exe]]
 name = "adder-gen-worker"
 root = "GenWorker"
+
+# Check the benchmark source itself when building Test.NewtonSpecTest.
+[[lean_lib]]
+name = "CurveSource"
+srcDir = "../benchmarks"
+roots = ["«curve-stableswap».src.Main"]
