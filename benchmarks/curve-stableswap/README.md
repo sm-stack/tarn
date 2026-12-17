@@ -22,13 +22,11 @@ exponential input as two’s complement. Valid negative indices fail the
 unsigned bound against the coin count. Adder emits `view` in its JSON ABI.
 The Solidity reference declares the functions `pure`.
 
-The solvers use `View` loops with wrapping word lanes. In this compiler
-version, a scalar loop under a selector branch cannot throw directly.
-Each loop carries the first panic code to its exit, preserving Solidity’s
-evaluation order. Outside the loops, Lean checks by `rfl` that the two
-constant-payload arithmetic helpers equal `Checked.mul` and `Checked.add`.
-This keeps the scalar lowering path and avoids running other methods’
-loops on an unrelated call.
+The solvers use `adder_do` and lower to `Ap`. In `solveY`, the balance
+loop checks the sum and product as `U256` operations and uses `require!`
+for the denominator. Failure stops the turn immediately. The Newton
+loop checks the high half of `y` before using its square and breaks on
+convergence. Run `adder inspect --expanded` to see the Core operations.
 
 ## Input and failure rules
 
@@ -49,7 +47,7 @@ loops on an unrelated call.
 
 ## Verification boundary
 
-Adder checked 11 proof modules. For every call `cd`, `Verified.bytecode`
+Adder checked 13 proof modules with `Adder.Kernel.GenArr`. For every call `cd`, `Verified.bytecode`
 proves `Adder.Runs cd Verified.code (Adder.Outcome.of (contract.entry cd))`.
 This covers dispatch, decoding, arithmetic, returns and reverts in Adder’s
 gasless EVM model. Agreement with Solidity is tested. The theorem does
@@ -57,21 +55,22 @@ not establish equivalence to an upstream deployment, convergence of the
 real-valued equations, approximation error or sufficient gas.
 
 Runtime SHA-256 is
-`2033af5b31efad01ffdbc1e5360a68fd0299e502c6313f1ae6671c00dd61b786`.
-The audit matched all 3,459 bytes, replayed the import closure with
+`8c75886ddd45c7a643d4e88e69dac3251bbbf010c69773e10747c39c295201e6`.
+The audit matched all 2,596 bytes, replayed the import closure with
 `leanchecker --fresh AuditReplay` and reported exactly `[propext, Quot.sound]`.
 The checker rejected both an empty runtime and one starting with `INVALID`.
 Forge passed 14 tests, including 512 runs each for five fuzz tests.
 
 ## Osaka gas
 
-The 13 equally weighted fixtures use **42,064 gas**, down from **48,570**
-at `021c476` (13.4% less). Solidity via IR uses **74,150 gas**, so Adder saves
-**43.3%** overall. Every fixture improved over the previous Adder runtime.
-The nine pool calls cost 25.0–50.0% less than Solidity.
+The 13 equally weighted fixtures use **39,802 gas**, down from **42,064**
+at `cc0e8c8` (5.38% less). Solidity via IR uses **74,150 gas**, so Adder
+saves **46.3%** overall. All nine pool calls improved and cost 30.6–51.9%
+less than Solidity. The four exponential fixtures are unchanged.
 
 The total includes USDC/USDT, 3pool 90/5/5, 4pool and the first four
 exponential inputs below. The other rows are additional Forge measurements.
+The lower cutoff returns zero and costs 73 more gas than at `cc0e8c8`.
 
 Forge measures callee execution with `lastCallGas`, excluding transaction
 and caller overhead. The reference uses solc 0.8.30 via IR with 10,000
@@ -79,13 +78,13 @@ optimizer runs, targeting Prague. Forge switches execution to Osaka and
 asserts the active fork. Deployment measures the gas delta around `CREATE`
 with creation bytes already in memory, including code deposit.
 
-| Metric | Adder at `021c476` | Current Adder | Solidity |
+| Metric | Adder at `cc0e8c8` | Current Adder | Solidity |
 | --- | ---: | ---: | ---: |
-| Runtime bytes | 3,663 | 3,459 | 2,825 |
-| Deployment gas | 765,574 | 724,724 | 597,800 |
-| Nine pool calls | 46,362 | 40,084 | 71,782 |
-| Four exponential calls | 2,208 | 1,980 | 2,368 |
-| **13 fixtures** | **48,570** | **42,064** | **74,150** |
+| Runtime bytes | 3,459 | 2,596 | 2,825 |
+| Deployment gas | 724,724 | 551,898 | 597,800 |
+| Nine pool calls | 40,084 | 37,822 | 71,782 |
+| Four exponential calls | 1,980 | 1,980 | 2,368 |
+| **13 fixtures** | **42,064** | **39,802** | **74,150** |
 
 Each pool cell shows **previous Adder → current Adder / Solidity** gas.
 These are synthetic pools with 18-decimal balances. The swap adds 10,000
@@ -94,21 +93,21 @@ for the last coin at 99% of D.
 
 | Pool | `get_D` | `get_y` | `get_y_D` |
 | --- | ---: | ---: | ---: |
-| USDC/USDT | 2,149 → 2,126 / 2,833 | 4,191 → 3,421 / 6,565 | 4,126 → 3,341 / 6,415 |
-| stETH/ETH | 5,473 → 5,345 / 7,657 | 4,191 → 3,421 / 6,565 | 4,126 → 3,341 / 6,415 |
-| 3pool balanced | 2,418 → 2,381 / 3,410 | 4,819 → 3,947 / 7,634 | 4,751 → 3,866 / 7,481 |
-| 3pool 90/5/5 | 6,258 → 6,074 / 9,149 | 5,441 → 4,409 / 8,748 | 5,699 → 4,574 / 9,152 |
-| 4pool 40/30/20/10 | 7,043 → 6,803 / 10,556 | 5,763 → 4,709 / 9,260 | 5,692 → 4,627 / 9,104 |
-| 8 coins | 10,183 → 9,719 / 16,184 | 6,695 → 5,633 / 10,751 | 6,602 → 5,537 / 10,583 |
+| USDC/USDT | 2,126 → 1,966 / 2,833 | 3,421 → 3,347 / 6,565 | 3,341 → 3,301 / 6,415 |
+| stETH/ETH | 5,345 → 4,786 / 7,657 | 3,421 → 3,347 / 6,565 | 3,341 → 3,301 / 6,415 |
+| 3pool balanced | 2,381 → 2,191 / 3,410 | 3,947 → 3,841 / 7,634 | 3,866 → 3,795 / 7,481 |
+| 3pool 90/5/5 | 6,074 → 5,440 / 9,149 | 4,409 → 4,245 / 8,748 | 4,574 → 4,401 / 9,152 |
+| 4pool 40/30/20/10 | 6,803 → 6,094 / 10,556 | 4,709 → 4,537 / 9,260 | 4,627 → 4,491 / 9,104 |
+| 8 coins | 9,719 → 8,710 / 16,184 | 5,633 → 5,503 / 10,751 | 5,537 → 5,457 / 10,583 |
 
-| `exp` input (raw signed integer) | Adder at `021c476` | Current Adder | Solidity |
+| `exp` input (raw signed integer) | Adder at `cc0e8c8` | Current Adder | Solidity |
 | --- | ---: | ---: | ---: |
-| −1000000000000000000 | 552 | 495 | 592 |
-| 0 | 552 | 495 | 592 |
-| 1000000000000000000 | 552 | 495 | 592 |
-| 100000000000000000000 | 552 | 495 | 592 |
-| −41446531673892822313 | 189 | 144 | 269 |
-| 135305999368893231588 | 552 | 495 | 592 |
+| −1000000000000000000 | 495 | 495 | 592 |
+| 0 | 495 | 495 | 592 |
+| 1000000000000000000 | 495 | 495 | 592 |
+| 100000000000000000000 | 495 | 495 | 592 |
+| −41446531673892822313 | 144 | 217 | 269 |
+| 135305999368893231588 | 495 | 495 | 592 |
 
 ## Reproduce
 
@@ -122,8 +121,8 @@ export PATH="$PWD/target/release:$PATH"
 cd benchmarks/curve-stableswap
 adder check
 adder test
-adder build -j 2 --opt-jobs 2
-adder inspect
+adder build --strict-trials -j 2 --opt-jobs 2
+adder inspect --expanded
 adder verify -j 2
 adder audit -j 2
 forge test -vv

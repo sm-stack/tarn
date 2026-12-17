@@ -344,6 +344,44 @@ zero result for a zero divisor. For example, `next U256.max` returns zero.
 `stringPayload` encodes Solidity `Error(string)` with a UTF-8 length and
 padding. `evmPanic! code` emits `Panic(uint256)`.
 
+### Write a forward block
+
+Use `adder_do` for a `View` function when you want checked arithmetic in
+a loop. Ordinary Lean `do` keeps its usual elaborator.
+
+```lean
+import Adder.Prelude
+open Adder.Surface
+
+@[external]
+def mulDiv (x y den : U256) : View U256 := adder_do
+  let q ← (x * y) / den
+  return q
+```
+
+On the right of `←`, the elaborator lifts each arithmetic operation on
+`U256` and `IntN` in evaluation order. In `mulDiv`, multiplication overflow
+takes precedence over division by zero. Nested actions in an unselected
+`if` branch or a short-circuited Boolean operand never run. `Nat` keeps
+Lean's natural-number arithmetic even with `Adder.Surface.View` open.
+Compilation still requires bounds for operations that could exceed a word.
+Use `Word` or `let y ← unchecked do return x + 1` for wrapping arithmetic.
+
+Use `let mut`, `for i in [0:n] do`, `if`, `require!` and `break` to express
+control flow. Put `return` in tail position outside loops. The elaborator
+rejects `while`, `try`, assignment to immutable bindings and aliases of
+memory arrays. Allocate with `Array.replicate`, read with `a[i]` and update
+with `a[i] := x`. Both indexing operations check the bound. See the
+[array example](../tests/array/forward/src/Main.lean) and
+[Curve solvers](../benchmarks/curve-stableswap/src/Main.lean).
+
+Mark small pure arithmetic definitions with `@[adder_pure]`. Expansion
+checks the primitive operations and dependencies with a depth limit of
+12 and a budget of 10,000 heartbeats per scalar expression. Use
+`adder inspect --expanded` to see the resulting `Adder.Core` calls.
+For loop proofs, import `Adder.CoreSpec` and supply the invariant to
+`mvcgen` as in [cappedCounter](../formal/Test/CoreTest.lean).
+
 ### Check array indices
 
 ```lean
@@ -494,6 +532,9 @@ field, even when a larger index fits the whole array.
 must fit in 256 bits and the array must have fewer than 2³² entries.
 For a table named `twiddles`, Lean’s kernel checks the generated theorem
 `twiddles_eq` equating the literal array to the original expression.
+It also checks `twiddles_lt`, which proves `twiddles[i]! < bound` for every
+`i < twiddles.size`. The bound is one plus the largest entry, or zero for
+an empty table.
 The [ROM example](../examples/rom/src/Main.lean) uses these powers of
 11²⁴ modulo 12289 and checks each index before lookup. The exponentiations
 do not run on chain.
