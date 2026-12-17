@@ -7,12 +7,12 @@ set_option maxRecDepth 4096
 
 private def call : Call := ⟨fun _ => 0, 0, 0, {hash := fun _ => 7}⟩
 
-def combine [ChainCtx] (x : U256) : Bytes32 := hashTwo (keccakWords [x]) 0
-def digest : View Bytes32 := do
+@[plain_fn] def combine [ChainCtx] (x : U256) : Bytes32 := hashTwo (keccakWords [x]) 0
+def digest : View Bytes32 := adder_do
   let x ← View.wordAt 4
   View.withChain (combine x)
 plain_kernel digest
-example : digest call = .ok 7 := rfl
+example : digest call = .ok 7 := by rfl'
 
 def chained (a b c : U256) : View U256 := checked! (a + b) * c
 plain_kernel chained
@@ -50,7 +50,7 @@ example : (Checked.set #[1,2] 1 3 : May (Array Nat)) = .ok #[1,3] := rfl
 @[plain_fn] def product (n x : Nat) : Nat × Nat :=
   Adder.iterate n (x, 0) fun i (p, last) => (Adder.wmul p x, Adder.wadd i last)
 
-def converge (x : Nat) : May (List Nat) := do
+def converge (x : Nat) : May (List Nat) := adder_do
   let mut p := x
   for _ in [0:255] do
     let (next, _) := product 3 p
@@ -60,7 +60,7 @@ def converge (x : Nat) : May (List Nat) := do
 plain_kernel converge
 
 packedLayout! Packet [a : u16, b : u8] exact
-@[external] def verify (p : Packet) : View Bool := pure (p.a == p.b)
+@[external] def verify (p : Packet) : View Bool := adder_do return p.a == p.b
 run_cmd do discard <| Adder.Prelude.exportContract `SurfaceSafetyTest.router
 plain_kernel router.entry
 example : router.entry call = .error [] := rfl

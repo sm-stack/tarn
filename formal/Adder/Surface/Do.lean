@@ -45,6 +45,7 @@ there, or the test itself) is not used for that side's arithmetic. A
 `for` that assigns nothing is not read.
 -/
 import Adder.Surface.Expr
+import Adder.Surface.For
 import Adder.Surface.PlainProps
 
 namespace Adder
@@ -155,24 +156,6 @@ def Dp.outs : Dp → List E
   | .forl _ _ _ _ _ _ rest => rest.outs
   | .fore _ _ _ _ _ rest => rest.outs
   | .call _ _ _ rest => rest.outs
-
-/-! ### A `for` over a range
-
-`for i in [0:n]` of a `do` function is, by `forIn_range` (`For.lean`),
-`loopExc` of its body: as many turns as `n`, each told how many are left.
-Its state is the variables the body assigns, a number or a tuple of them,
-as `iterate`'s is. -/
-
-/-- A `for`'s turns: `f` on the turns left and the state, until none is
-    left, the body breaks or it raises. -/
-def loopExc {ε : Type} {σ : Type u} (f : Nat → σ → Except ε (ForInStep σ)) : Nat → σ → Except ε σ
-  | 0, s => .ok s
-  | r + 1, s =>
-    match f (r + 1) s with
-    | .error e => .error e
-    | .ok (.done s') => .ok s'
-    | .ok (.yield s') => loopExc f r s'
-
 
 /-- The variables after these bindings. -/
 def binds (μ : Nat) (cd : Call) : List E → Trie Nat → Nat → Nat → Trie Nat

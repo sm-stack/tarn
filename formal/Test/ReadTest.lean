@@ -892,7 +892,7 @@ A function that returns `May (List Nat)` is read as a `Dp` (`Do.lean`):
 before what follows it, and Nat's `+`, `*` and `-` are the word's where a
 bound says so. Its theorem states `Outcome.of` of the function. -/
 
-def guarded (cd : Call) (x y : Nat) : May (List Nat) := do
+def guarded (cd : Call) (x y : Nat) : May (List Nat) := adder_do
   if callValue cd ≠ 0 then throw []
   if x ≥ 2 ^ 64 then throw [1]
   let mut acc := x + 5
@@ -931,7 +931,7 @@ def joins : Dp → Nat
 example : exacts guarded.body = [false] ∧ joins guarded.body = 1 := by decide
 
 /-- After a requirement that the second is no larger it is a SUB. -/
-def taken (x y : Nat) : May (List Nat) := do
+def taken (x y : Nat) : May (List Nat) := adder_do
   if x < y then throw [3]
   return [x - y]
 
@@ -941,7 +941,7 @@ example : exacts taken.body = [true] := by decide
 
 /-- Both sides return, one after a requirement of its own; and an `if`
     inside a side. -/
-def twoEnds (x y : Nat) : May (List Nat) := do
+def twoEnds (x y : Nat) : May (List Nat) := adder_do
   if x = 0 then
     if y = 0 then throw [4]
     return [0]
@@ -957,14 +957,14 @@ example : joins twoEnds.body = 2 := by decide
 
 /-! ### Refused, of a `do` function: an operation no bound holds to a word -/
 
-def looseSum (x y : Nat) : May (List Nat) := do
+def looseSum (x y : Nat) : May (List Nat) := adder_do
   return [x + y]
 
 /-- error: the reader cannot read `x + y` in Adder.ReadTest.looseSum: no bound says it is the word's operation. A sum or a product must be below 2^256 by what bounds its operands, and what is subtracted from must be: bound them with a requirement before it (`if x ≥ 2 ^ 64 then throw ...`), or write `wadd`, `wmul`, `wsub` -/
 #guard_msgs in
 plain_kernel looseSum
 
-def looseProduct (x n : Nat) : May (List Nat) := do
+def looseProduct (x n : Nat) : May (List Nat) := adder_do
   if n ≥ 2 ^ 64 then throw []
   let size := n * 32
   return [size * x]
@@ -974,7 +974,7 @@ def looseProduct (x n : Nat) : May (List Nat) := do
 plain_kernel looseProduct
 
 /-- A bound a side of an `if` learns is not used on that side. -/
-def boundOnSide (x y : Nat) : May (List Nat) := do
+def boundOnSide (x y : Nat) : May (List Nat) := adder_do
   let mut r := y
   if x < 100 then
     r := x * 3
@@ -987,7 +987,7 @@ plain_kernel boundOnSide
 /-! ### Refused, of a `do` function: its shape -/
 
 /-- The two sides return lists of different lengths. -/
-def twoLengths (x : Nat) : May (List Nat) := do
+def twoLengths (x : Nat) : May (List Nat) := adder_do
   let mut r := x
   if wlt x 5 ≠ 0 then
     return [7]
@@ -1000,7 +1000,7 @@ def twoLengths (x : Nat) : May (List Nat) := do
 plain_kernel twoLengths
 
 /-- Boolean equality is read. Nat’s own remainder still needs a match on x. -/
-def boolTest (x : Nat) : May (List Nat) := do
+def boolTest (x : Nat) : May (List Nat) := adder_do
   if x % 2 == 0 then throw []
   return [x]
 
@@ -1008,7 +1008,7 @@ def boolTest (x : Nat) : May (List Nat) := do
 #guard_msgs (whitespace := lax) in
 plain_kernel boolTest
 
-def sumInLoop (n : Nat) : May (List Nat) := do
+def sumInLoop (n : Nat) : May (List Nat) := adder_do
   return [iterate n 0 fun _ acc => acc + 1]
 
 /-- error: the reader cannot read acc + 1 in a loop's body: Nat's own arithmetic is read outside loops, but for the `i` of a `for i in [0:n]` and `n - i` -/
@@ -1024,7 +1024,7 @@ stated is the function as written. -/
 
 /-- A sum of squareSum of `i`, and how many turns were left at the last odd
     `i`: an `if` that assigns, the index, and `n - i`. -/
-def squareSum (n : Nat) : May (List Nat) := do
+def squareSum (n : Nat) : May (List Nat) := adder_do
   if n ≥ 2 ^ 32 then throw [1]
   let mut acc := 0
   let mut seen := 0
@@ -1050,7 +1050,7 @@ example : exacts squareSum.body = [true, true, true] ∧ joins squareSum.body = 
 #guard (match squareSum (2 ^ 32) with | .ok _ => false | .error e => e == [1])
 
 /-- The count with no bound: the index is not known to be the word's SUB. -/
-def looseCount (n : Nat) : May (List Nat) := do
+def looseCount (n : Nat) : May (List Nat) := adder_do
   let mut acc := 0
   for i in [0:n * n] do
     acc := wadd acc i
@@ -1062,7 +1062,7 @@ requirement before it (`if x ≥ 2 ^ 64 then throw ...`), or write `wadd`, `wmul
 #guard_msgs (whitespace := lax) in
 plain_kernel looseCount
 
-def breaks (n x : Nat) : May (List Nat) := do
+def breaks (n x : Nat) : May (List Nat) := adder_do
   let mut acc := 0
   for _ in [0:n] do
     if acc > x then break
@@ -1079,7 +1079,7 @@ plain_kernel breaks
 #guard_msgs in
 #print axioms breaks.outcome
 
-def raisesIn (n x : Nat) : May (List Nat) := do
+def raisesIn (n x : Nat) : May (List Nat) := adder_do
   let mut acc := 0
   for _ in [0:n] do
     if acc > x then throw [7]
@@ -1099,7 +1099,7 @@ plain_kernel raisesIn
 /-- Two errors, one of them on a side of an `if` after a binding, and a
     `break` after an assignment: the first that happens is what the call
     does. -/
-def exitsBoth (n x y : Nat) : May (List Nat) := do
+def exitsBoth (n x y : Nat) : May (List Nat) := adder_do
   let mut acc := 0
   let mut seen := 0
   for i in [0:n] do
@@ -1127,7 +1127,7 @@ plain_kernel exitsBoth
 #guard_msgs in
 #print axioms exitsBoth.outcome
 
-def nestedFor (n m : Nat) : May (List Nat) := do
+def nestedFor (n m : Nat) : May (List Nat) := adder_do
   let mut acc := 0
   for _ in [0:n] do
     for _ in [0:m] do
@@ -1140,7 +1140,7 @@ plain_kernel nestedFor
 #guard_msgs in
 #print axioms nestedFor.outcome
 
-def firstHit (x : Nat) : Nat := Id.run do
+def firstHit (x : Nat) : Nat := Id.run adder_do
   let mut hit := false
   let mut sum := 0
   for i in [0:8] do
@@ -1152,7 +1152,7 @@ def firstHit (x : Nat) : Nat := Id.run do
       sum := wadd sum i
   return sum
 
-def firstResult (x : Nat) : May (List Nat) := do return [firstHit x]
+def firstResult (x : Nat) : May (List Nat) := adder_do return [firstHit x]
 
 plain_kernel firstResult
 /-- info: 'Adder.ReadTest.firstResult.outcome' depends on axioms: [propext, Quot.sound] -/
@@ -1160,7 +1160,7 @@ plain_kernel firstResult
 #print axioms firstResult.outcome
 
 /-- A nested pure range, followed by another using its result. -/
-def passes (x : Nat) : Nat := Id.run do
+def passes (x : Nat) : Nat := Id.run adder_do
   let mut acc := 0
   for i in [0:4] do
     for j in [0:i] do
@@ -1168,14 +1168,14 @@ def passes (x : Nat) : Nat := Id.run do
   for _ in [0:x] do acc := wadd acc x
   return acc
 
-def passesResult (x : Nat) : May (List Nat) := do return [passes x]
+def passesResult (x : Nat) : May (List Nat) := adder_do return [passes x]
 
 plain_kernel passesResult
 /-- info: 'Adder.ReadTest.passesResult.outcome' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms passesResult.outcome
 
-def rows (n x : Nat) : May (List Nat) := do
+def rows (n x : Nat) : May (List Nat) := adder_do
   let mut a := Array.replicate 4 x
   for i in [0:4] do
     for j in [0:4] do
@@ -1194,7 +1194,7 @@ plain_kernel rows
 
 /-- The words of the call in an array, each but the first added to the
     one before it: the last, and the hash of them. -/
-def sums (cd : Call) (_ n : Nat) : May (List Nat) := do
+def sums (cd : Call) (_ n : Nat) : May (List Nat) := adder_do
   if n ≥ 2 ^ 32 then throw []
   let mut a := Array.replicate n 0
   let mut acc := 0
@@ -1216,10 +1216,10 @@ example (cd : Call) : sums.kernel.outcome cd = Outcome.of (sums cd (cd 4) (cd 36
     kernel holds the function to its body without unfolding either (it
     did, counting 2^32 down, while the requirement stood under a `cond`
     and a parameter was bound to a place in a list). -/
-@[plain_fn] def next (a : Nat) : May Nat := do
+@[plain_fn] def next (a : Nat) : May Nat := adder_do
   return wadd a 1
 
-def shifted (cd : Call) (_ n : Nat) : May (List Nat) := do
+def shifted (cd : Call) (_ n : Nat) : May (List Nat) := adder_do
   if n ≥ 2 ^ 32 then throw []
   let mut a := Array.replicate n 0
   a := a.set! 0 n
@@ -1236,13 +1236,13 @@ plain_kernel shifted
 
 /-- A hash of bytes of words in a turn, a count that a shift makes, and
     a `for` whose count is written out, in a function. -/
-@[plain_fn] def spread (a : Array Nat) (word base : Nat) : May (Array Nat) := do
+@[plain_fn] def spread (a : Array Nat) (word base : Nat) : May (Array Nat) := adder_do
   let mut a := a
   for k in [0:8] do
     a := a.set! (wadd base k) (wand (wshr (wmul 32 k) word) 0xffffffff)
   return a
 
-def drawn (cd : Call) (d n len : Nat) : May (List Nat) := do
+def drawn (cd : Call) (d n len : Nat) : May (List Nat) := adder_do
   if len ≥ 2 ^ 32 then throw []
   let mut a := Array.replicate len 0
   for w in [0:wshr 3 (wadd len 7)] do
@@ -1259,7 +1259,7 @@ plain_kernel drawn
     the turn's top and on a side of an `if`: each is a requirement of the
     loop's body, the one on a side asked only where the tests around it
     come out its way (`gcomp`), and the kernel asks that the loop ran. -/
-def filled (cd : Call) (_ n lim : Nat) : May (List Nat) := do
+def filled (cd : Call) (_ n lim : Nat) : May (List Nat) := adder_do
   if n ≥ 2 ^ 32 then throw []
   let mut a := Array.replicate n 0
   let mut acc := 0
@@ -1287,7 +1287,7 @@ example : filled.kernel.bodies.map (·.requires) = [[.nonzero 10 [1] [], .nonzer
     filled.kernel.requires = [.nonzero 4 [] [], .ran 8] := by decide
 
 /-- A `for` whose turn raises runs only on the selected side of an `if`. -/
-def filledIf (cd : Call) (_ n lim : Nat) : May (List Nat) := do
+def filledIf (cd : Call) (_ n lim : Nat) : May (List Nat) := adder_do
   if n ≥ 2 ^ 32 then throw []
   let mut a := Array.replicate n 0
   if lim < 5 then
@@ -1303,12 +1303,12 @@ plain_kernel filledIf
 #print axioms filledIf.outcome
 
 /-- Two independent roots already live when the branch runs. -/
-def pickBuffer (i : Nat) : May (Array Nat) := do
+def pickBuffer (i : Nat) : May (Array Nat) := adder_do
   let a := Array.replicate 2 0
   let b := Array.replicate 3 0
   if i = 1 then return a else return b
 
-def selectBuffer (cd : Call) (i : Nat) : May (List Nat) := do
+def selectBuffer (cd : Call) (i : Nat) : May (List Nat) := adder_do
   let a ← pickBuffer i
   return [keccakBytes cd (arrBytes a 0 a.size 32)]
 
@@ -1323,7 +1323,7 @@ example : (selectBuffer.kernel.nodes.any fun n => match n with
     | _ => false) = false := by decide +kernel
 
 /-- An array made in a loop. -/
-def madeIn (_ : Call) (_ n : Nat) : May (List Nat) := do
+def madeIn (_ : Call) (_ n : Nat) : May (List Nat) := adder_do
   let mut a := Array.replicate n 0
   for i in [0:n] do
     a := Array.replicate i 0
@@ -1337,12 +1337,12 @@ plain_kernel madeIn
 
 /-- A dynamic loop is behind a bind in the caller. Its result cannot be
     computed while the caller is read. -/
-def squareArray (n : Nat) : May (Array Nat) := do
+def squareArray (n : Nat) : May (Array Nat) := adder_do
   let mut a := Array.replicate n 0
   for i in [0:n] do a := a.set! i (wmul i i)
   return a
 
-def squareCount (n : Nat) : May (List Nat) := do
+def squareCount (n : Nat) : May (List Nat) := adder_do
   if n ≥ 2 ^ 32 then throw []
   return [(← squareArray n).size]
 
@@ -1353,13 +1353,13 @@ example (cd : Call) : squareCount.kernel.outcome cd = .of (squareCount (cd 4)) :
 #print axioms squareCount.outcome
 
 /-- The continuation consumes a single word, then a pair. -/
-def price (x : Nat) : May Nat := do
+def price (x : Nat) : May Nat := adder_do
   if x < 10 then return x else return 10
 
-def bounds (x y : Nat) : May (Nat × Nat) := do
+def bounds (x y : Nat) : May (Nat × Nat) := adder_do
   if x < y then return (x, y) else return (y, x)
 
-def priceSpread (x y : Nat) : May (List Nat) := do
+def priceSpread (x y : Nat) : May (List Nat) := adder_do
   let (lo, hi) ← bounds (← price x) y
   return [wsub hi lo]
 
@@ -1371,10 +1371,10 @@ example (cd : Call) : priceSpread.kernel.outcome cd = .of (priceSpread (cd 4) (c
 
 @[plain_fn] def endpoints (x : Nat) : Nat × Nat := (x, wadd x 1)
 
-def bucket (a : Array Nat) (x : Nat) : May (Nat × Nat) := do
+def bucket (a : Array Nat) (x : Nat) : May (Nat × Nat) := adder_do
   if x = 0 then return (0, a.size) else return (a[0]!, x)
 
-def sample (x : Nat) : May (List Nat) := do
+def sample (x : Nat) : May (List Nat) := adder_do
   let a := Array.replicate 2 x
   let (i, j) ← bucket a x
   let (l, h) := endpoints i
@@ -1387,11 +1387,11 @@ example (cd : Call) : sample.kernel.outcome cd = .of (sample (cd 4)) := sample.o
 #print axioms sample.outcome
 
 /-- No mutable state. Failure in the loop precedes the caller's check. -/
-def validate (a : Array Nat) (n : Nat) : May PUnit := do
+def validate (a : Array Nat) (n : Nat) : May PUnit := adder_do
   for i in [0:n] do
     if a[i]! ≥ 100 then throw [7]
 
-def validated (n x : Nat) : May (List Nat) := do
+def validated (n x : Nat) : May (List Nat) := adder_do
   if n ≥ 2 ^ 32 then throw []
   let a := Array.replicate n x
   validate a n
@@ -1406,12 +1406,12 @@ example (cd : Call) : validated.kernel.outcome cd = .of (validated (cd 4) (cd 36
 
 /-- Neither an index nor a word is used by the turn. Its empty state still
     has a break flag, and the kernel must still ask that it ran. -/
-def scan (a : Array Nat) : May PUnit := do
+def scan (a : Array Nat) : May PUnit := adder_do
   for _ in [0:4] do
     if Nat.beq a[0]! 0 then throw [2]
     if a[0]! = 1 then break
 
-def scanned (x : Nat) : May (List Nat) := do
+def scanned (x : Nat) : May (List Nat) := adder_do
   let a := Array.replicate 1 x
   scan a
   return [if x == 1 then 7 else a.size]
@@ -1425,14 +1425,18 @@ example (cd : Call) : scanned.kernel.outcome cd = .of (scanned (cd 4)) := scanne
 example : scanned.kernel.requires = [.ran 5] := by decide +kernel
 
 /-- A return exits the search with a pair. The exhausted loop raises. -/
-def findPair (x n : Nat) : May (Nat × Nat) := do
+def findPair (x n : Nat) : May (Nat × Nat) := adder_do
   let mut a := x
+  let mut hit := n
   for i in [0:n] do
     a := wadd a 3
-    if a < 10 then return (i, a)
-  throw [9]
+    if a < 10 then
+      hit := i
+      break
+  if hit == n then throw [9]
+  return (hit, a)
 
-def searchPair (x n : Nat) : May (List Nat) := do
+def searchPair (x n : Nat) : May (List Nat) := adder_do
   if n > 100 then throw [8]
   let (i, a) ← findPair x n
   return [i, a]
@@ -1442,11 +1446,11 @@ plain_kernel searchPair
 #guard_msgs in
 #print axioms searchPair.outcome
 
-def requireSmall (x : Nat) : May Unit := do
+def requireSmall (x : Nat) : May Unit := adder_do
   if x ≥ 100 then throw [7]
   if x = 0 then return ()
 
-def unitResult (x : Nat) : May (List Nat) := do
+def unitResult (x : Nat) : May (List Nat) := adder_do
   requireSmall x
   return [x]
 
@@ -1456,7 +1460,7 @@ plain_kernel unitResult
 #print axioms unitResult.outcome
 
 /-- Includes reversed and empty intervals, and a second, constant range. -/
-def windowSum (lo hi : Nat) : May (List Nat) := do
+def windowSum (lo hi : Nat) : May (List Nat) := adder_do
   let mut a := 0
   for i in [lo:hi] do
     a := wadd a i
@@ -1471,9 +1475,9 @@ plain_kernel windowSum
 
 def smallerOf (x y : Nat) := if x < y then x else y
 
-def boundedSum (x y : Nat) : May (List Nat) := do
+def boundedSum (x y : Nat) : May (List Nat) := adder_do
   if x ≥ 15 then throw [1]
-  let z := Id.run do
+  let z := Id.run adder_do
     let mut n := 0
     for _ in [0:x] do
       n := wadd n (smallerOf x y)
@@ -1485,11 +1489,11 @@ plain_kernel boundedSum
 #guard_msgs in
 #print axioms boundedSum.outcome
 
-def checkChoice (x : Nat) : May Nat := do
+def checkChoice (x : Nat) : May Nat := adder_do
   if !(decide (x < 8 ∧ x ≠ 0)) then throw []
   return x
 
-def accepted (x : Nat) : May (List Nat) := do
+def accepted (x : Nat) : May (List Nat) := adder_do
   let v ← checkChoice x
   return [v]
 
@@ -1498,7 +1502,7 @@ plain_kernel accepted
 #guard_msgs in
 #print axioms accepted.outcome
 
-def runtimeTable (x i : Nat) : May (List Nat) := do
+def runtimeTable (x i : Nat) : May (List Nat) := adder_do
   let a := #[x, wadd x 3, 4]
   return [a[i]!, a.size]
 
@@ -1509,7 +1513,7 @@ plain_kernel runtimeTable
 
 def cleared (n : Nat) : Array Nat := Array.replicate n 0
 
-def updateZero (x i : Nat) : May (List Nat) := do
+def updateZero (x i : Nat) : May (List Nat) := adder_do
   let a := (cleared 5).set! i x
   return [a[i]!]
 
@@ -1518,7 +1522,7 @@ plain_kernel updateZero
 #guard_msgs in
 #print axioms updateZero.outcome
 
-def prefixed (cd : Call) (x y : Nat) : May (List Nat) := do
+def prefixed (cd : Call) (x y : Nat) : May (List Nat) := adder_do
   return [keccakBytes cd (wordBytes x ++ lowBytes 6 y)]
 
 plain_kernel prefixed
@@ -1526,19 +1530,22 @@ plain_kernel prefixed
 #guard_msgs in
 #print axioms prefixed.outcome
 
-def roll (a times : Nat) : Nat := Id.run do
+def roll (a times : Nat) : Nat := Id.run adder_do
   let mut v := a
   for _ in [1:times] do v := wadd v v
   return v
 
-def firstMatch (x n : Nat) : May Nat := do
+def firstMatch (x n : Nat) : May Nat := adder_do
+  let mut hit := 0
   for i in [0:n] do
-    if i = 0 then continue
-    if roll i 8 < x then continue
-    if roll x n = i then return i
-  return 0
+    if i ≠ 0 then
+      if roll i 8 ≥ x then
+        if roll x n = i then
+          hit := i
+          break
+  return hit
 
-def searchWord (x n : Nat) : May (List Nat) := do
+def searchWord (x n : Nat) : May (List Nat) := adder_do
   let w ← firstMatch x n
   return [w]
 
@@ -1547,7 +1554,7 @@ plain_kernel searchWord
 #guard_msgs in
 #print axioms searchWord.outcome
 
-def sizes (n : Nat) : May (List Nat) := do
+def sizes (n : Nat) : May (List Nat) := adder_do
   let a := Array.replicate (wand n 63) 0
   let m := min (wsub a.size 1) (wand n 31)
   let mut b := Array.replicate a.size 0
@@ -1559,7 +1566,7 @@ plain_kernel sizes
 #guard_msgs in
 #print axioms sizes.outcome
 
-def countedSize (n : Nat) : May (List Nat) := do
+def countedSize (n : Nat) : May (List Nat) := adder_do
   let mut count := 0
   for i in [0:wand n 31] do
     if i < 6 then count := wadd count 1
@@ -1571,7 +1578,7 @@ plain_kernel countedSize
 #guard_msgs in
 #print axioms countedSize.outcome
 
-def halves (n : Nat) : May (List Nat) := do
+def halves (n : Nat) : May (List Nat) := adder_do
   let mut a := Array.replicate (wand n 31) 0
   let mut size := a.size
   for _ in [0:3] do
@@ -1584,7 +1591,7 @@ plain_kernel halves
 #guard_msgs in
 #print axioms halves.outcome
 
-def blocks (cd : Call) (x o n : Nat) : May (List Nat) := do
+def blocks (cd : Call) (x o n : Nat) : May (List Nat) := adder_do
   let bytes := dataBytes cd o n
   return [keccakBytes cd bytes, keccakBytes cd (bytesAt cd.data o 48),
     keccakBytes cd (wordBytes x ++ dataBytes cd o n)]
@@ -1596,7 +1603,7 @@ plain_kernel blocks
 
 -- A captured length crosses two turn frames. The unbounded accumulator
 -- is deliberately stored alongside the bounded length.
-def capturedLength (n x : Nat) : May (List Nat) := do
+def capturedLength (n x : Nat) : May (List Nat) := adder_do
   let a := Array.replicate (wand 31 n) x
   let width := a.size
   let mut size := width
@@ -1613,7 +1620,7 @@ plain_kernel capturedLength
 #guard_msgs in
 #print axioms capturedLength.outcome
 
-def backwards (x y n : Nat) : May (List Nat) := do
+def backwards (x y n : Nat) : May (List Nat) := adder_do
   let a := #[x,y]
   let p := roll a[0]! n
   let q := roll a[1]! n
@@ -1624,13 +1631,13 @@ plain_kernel backwards
 #guard_msgs in
 #print axioms backwards.outcome
 
-def rounds (a : Array Nat) (x : Nat) : Nat := Id.run do
+def rounds (a : Array Nat) (x : Nat) : Nat := Id.run adder_do
   let mut s := x
   for i in [0:255] do
     s := wmulmod (wadd a[wand 1 i]! s) s 65537
   return s
 
-def pipeline (x y : Nat) : May (List Nat) := do
+def pipeline (x y : Nat) : May (List Nat) := adder_do
   let a := #[x,y]
   let p := rounds a x
   let q := rounds a p
@@ -1644,7 +1651,7 @@ plain_kernel pipeline
 
 @[plain_fn] def mixScalar (x y : Nat) := wadd (wmul x x) y
 
-def sharedTurn (x y : Nat) : May (List Nat) := do
+def sharedTurn (x y : Nat) : May (List Nat) := adder_do
   let a := #[x,y]
   let mut acc := y
   for i in [0:4] do
@@ -1661,7 +1668,7 @@ example : sharedTurn.fns.map Prod.fst = [[false, false]] := by decide +kernel
 -- A retained scalar call consumes an expression that itself combines
 -- two independently bound values. Reducing the list lookup after the
 -- bit operation can expand the implementation of Nat.lor.
-def sharedPacked (x y : Nat) : May (List Nat) := do
+def sharedPacked (x y : Nat) : May (List Nat) := adder_do
   let mut a := #[x,y]
   for i in [0:2] do
     let hi := wshl 128 (wmod a[i]! 65537)
@@ -1676,7 +1683,7 @@ plain_kernel sharedPacked
 #print axioms sharedPacked.outcome
 
 -- A mixed plan keeps the setup call shared and expands the loop site.
-def mixedFrame (x y : Nat) : May (List Nat) := do
+def mixedFrame (x y : Nat) : May (List Nat) := adder_do
   let a := #[x,y]
   let mut acc := mixScalar y x
   for i in [0:4] do
@@ -1701,7 +1708,7 @@ section
 open Adder.Prelude
 
 -- The inner return bypasses the outer continuation, including its revert.
-def early (x y : Word) : May (List Word) := do
+def early (x y : Word) : May (List Word) := adder_do
   let mut r := x
   if x == 0 then
     if y == 0 then return [7]
@@ -1713,7 +1720,7 @@ def early (x y : Word) : May (List Word) := do
 plain_kernel early
 
 -- Distinct delayed calls can also end opposite arms.
-def twoTails (x y : Word) : May (List Word) := do
+def twoTails (x y : Word) : May (List Word) := adder_do
   let add := fun z => (pure [z + 4] : May (List Word))
   let mul := fun z => (pure [z * 2] : May (List Word))
   if x == 0 then
@@ -1723,34 +1730,44 @@ def twoTails (x y : Word) : May (List Word) := do
 
 plain_kernel twoTails
 
-@[plain_fn] def advance (stop _i acc : Word) : May (ForInStep Word) := do
-  if acc == stop then return .done (acc + 10)
-  return .yield (acc + 1)
+@[plain_fn] def advance (stop _i acc : Word) : May Word := adder_do
+  if acc == stop then return acc + 10
+  return acc + 1
 
 def delegateTurn (stop i acc : Word) := advance stop i acc
 
-def helperBreak (n stop : Word) : May (List Word) := do
-  let acc ← forIn (m := May) [0:n] 0 (delegateTurn stop)
+def helperBreak (n stop : Word) : May (List Word) := adder_do
+  let mut acc := 0
+  for i in [0:n] do
+    let done := acc
+    acc ← delegateTurn stop i acc
+    if done == stop then break
   return [acc]
 
 plain_kernel helperBreak
 
-def localBreak (stop : Word) : May (List Word) := do
-  let step := fun i x => (pure (if i == stop then ForInStep.done x else .yield (x + 1)) : May _)
-  let acc ← forIn (m := May) [0:5] 0 step
+def localBreak (stop : Word) : May (List Word) := adder_do
+  let step := fun (x : Word) => x + 1
+  let mut acc := 0
+  for i in [0:5] do
+    if i == stop then break
+    acc := step acc
   return [acc]
 
 plain_kernel localBreak
 
-def stopNow (_i x : Word) : May (ForInStep Word) := pure (.done (x + 1))
+def stopNow (_i x : Word) : May Word := pure (x + 1)
 
-def stopImmediately (n : Word) : May (List Word) := do
-  let acc ← forIn (m := May) [0:n] 0 stopNow
+def stopImmediately (n : Word) : May (List Word) := adder_do
+  let mut acc := 0
+  for i in [0:n] do
+    acc ← stopNow i acc
+    break
   return [acc]
 
 plain_kernel stopImmediately
 
-def arrayThrow (x y : Word) : May (List Word) := do
+def arrayThrow (x y : Word) : May (List Word) := adder_do
   let mut a := zeros 2
   if x == 0 then
     let t := y + 1
@@ -1762,7 +1779,7 @@ def arrayThrow (x y : Word) : May (List Word) := do
 
 plain_kernel arrayThrow
 
-def arrayTurnThrow (n stop : Word) : May (List Word) := do
+def arrayTurnThrow (n stop : Word) : May (List Word) := adder_do
   let mut a := zeros 1
   for i in [0:n] do
     if i != stop then a[0] := i
@@ -1775,13 +1792,13 @@ def arrayTurnThrow (n stop : Word) : May (List Word) := do
 plain_kernel arrayTurnThrow
 
 -- Both tests are needed to justify ordinary Nat addition.
-def bothBounds (x y : Word) : May (List Word) := do
+def bothBounds (x y : Word) : May (List Word) := adder_do
   require! (x < 10 && !(y > 7))
   return [HAdd.hAdd x y]
 
 plain_kernel bothBounds
 
-def eitherBound (x y : Word) : May (List Word) := do
+def eitherBound (x y : Word) : May (List Word) := adder_do
   require! x < 10 || y < 8
   return [HAdd.hAdd x y]
 
@@ -1832,7 +1849,7 @@ set_option adder.provenance true
 
 def unsupportedSum (x : Nat) := x + 1
 def viaSum (x : Nat) := unsupportedSum x
-def delayedSum (x : Nat) : May (List Nat) := do return [viaSum x]
+def delayedSum (x : Nat) : May (List Nat) := adder_do return [viaSum x]
 
 -- Test the actual exception reference, both immediately and when
 -- Dp.unfit discovers an unbounded operation after unfolding has finished.
@@ -1850,7 +1867,7 @@ run_cmd do
           text.contains "viaSum → Adder.ReadTest.unsupportedSum" &&
           text.contains s!"ReadTest.lean:{range.selectionRange.pos.line}:4" do throw e
 
-def differentLengths (x : Nat) : May (List Nat) := do
+def differentLengths (x : Nat) : May (List Nat) := adder_do
   let a := if x = 0 then (Array.replicate 2 0).set! 0 x else (Array.replicate 3 0).set! 2 x
   let b := a.set! 1 55
   return [b.size,b[1]!]
@@ -1858,7 +1875,7 @@ def differentLengths (x : Nat) : May (List Nat) := do
 plain_kernel differentLengths
 
 -- A one-sided allocation must keep the other arm when a write follows.
-def oneFreshArm (x : Nat) : May (List Nat) := do
+def oneFreshArm (x : Nat) : May (List Nat) := adder_do
   let a := (Array.replicate 3 0).set! 2 x
   let b := if x = 0 then a else Array.replicate 2 0
   let c := b.set! 1 55
@@ -1866,7 +1883,7 @@ def oneFreshArm (x : Nat) : May (List Nat) := do
 
 plain_kernel oneFreshArm
 
-def readOnlyChoice (x : Nat) : May (List Nat) := do
+def readOnlyChoice (x : Nat) : May (List Nat) := adder_do
   let a := (Array.replicate 3 0).set! 2 x
   let b := (Array.replicate 2 0).set! 0 x
   let c := if x = 0 then a else b
@@ -1891,7 +1908,7 @@ open Adder Adder.ReadTest
 -- kept array frame. Its equation must still link to the source table.
 @[plain_fn] def readMix (a : Array Nat) (x : Nat) := mixScalar x a[0]!
 
-def placed (x y : Nat) : May (List Nat) := do
+def placed (x y : Nat) : May (List Nat) := adder_do
   let a := #[x,y]
   return [mixScalar y x, readMix a x]
 
@@ -1908,7 +1925,7 @@ example : placed.fns.length = 2 ∧ hasFrameCall placed.kernel.nodes = true ∧
 end
 
 -- A closed frame used to try reflexivity on the Option match.
-def power (cd : Call) : May (List Nat) := do
+def power (cd : Call) : May (List Nat) := adder_do
   match modexpWord cd (cd 0) 1 37 with
   | none => throw [42]
   | some w => return [w]
@@ -1922,30 +1939,30 @@ set_option adder.closedFrames true
 set_option adder.scalarFrames true
 open Adder.Surface
 
-@[plain_fn] def loopMix (a : Array Nat) (x : Nat) : May Nat := do
+@[plain_fn] def loopMix (a : Array Nat) (x : Nat) : May Nat := adder_do
   let mut acc := x
   for i in [0:4] do
     acc := mixScalar acc a[wand i 1]!
   return acc
 
-def placedLoop (x y : Nat) : May (List Nat) := do
+def placedLoop (x y : Nat) : May (List Nat) := adder_do
   return [mixScalar y x, ← loopMix #[x,y] x]
 
-set_option adder.inlineFrames "Adder.ReadTest.mixScalar@PlacementTest.loopMix.counted" in
+set_option adder.inlineFrames "Adder.ReadTest.mixScalar@PlacementTest.loopMix" in
 plain_kernel placedLoop
 example : placedLoop.fns.length = 2 ∧ hasFrameCall placedLoop.kernel.nodes = true ∧
     placedLoop.kernel.bodies.any (fun b => hasFrameCall b.nodes) = false := by decide +kernel
 
-@[plain_fn] def leftArm (x : Nat) : May Nat := do
+@[plain_fn] def leftArm (x : Nat) : May Nat := adder_do
   return wadd x 1
 
-@[plain_fn] def rightArm (x : Nat) : May Nat := do
+@[plain_fn] def rightArm (x : Nat) : May Nat := adder_do
   return wmul x 2
 
-@[plain_fn] def dispatch (x : Nat) : View Nat := do
+@[plain_fn] def dispatch (x : Nat) : View Nat := adder_do
   if (← View.callValue) == 0 then fun _ => leftArm x else fun _ => rightArm x
 
-def routed (x : Nat) : View (List Nat) := do
+def routed (x : Nat) : View (List Nat) := adder_do
   return [← dispatch x]
 
 plain_kernel routed
@@ -1965,16 +1982,16 @@ open Adder Adder.Prelude
 set_option adder.scalarFrames true
 set_option adder.kernelSeconds 3
 
-@[plain_fn] def innerStage (a : Array Nat) (x : Nat) : May Nat := do
+@[plain_fn] def innerStage (a : Array Nat) (x : Nat) : May Nat := adder_do
   require! x < 7
   return a[0]! + x
 
-@[plain_fn] def outerStage (a : Array Nat) (x : Nat) : May Nat := do
+@[plain_fn] def outerStage (a : Array Nat) (x : Nat) : May Nat := adder_do
   let y ← innerStage a x
   require! y < 9
   return y + x
 
-def staged (x : Nat) : May (List Nat) := do
+def staged (x : Nat) : May (List Nat) := adder_do
   let a := #[x, x]
   let z ← outerStage a x
   return [z + 1]
@@ -1984,7 +2001,7 @@ plain_kernel staged
 #guard_msgs in #print axioms staged.outcome
 
 def bigP : Nat := 7 * 2^120 + 1
-def wide (x : Nat) : May (List Nat) := do
+def wide (x : Nat) : May (List Nat) := adder_do
   let a := if x = 0 then #[x + bigP, x]
            else if x = 1 then #[x, x + 2]
            else if x = 2 then #[x + 3, x]
@@ -1998,7 +2015,7 @@ plain_kernel wide
 
 -- A retained callee changes the interpreter's continuation. Each
 -- nested array choice must link beneath the caller's bind.
-@[plain_fn] def pickWide (x : Nat) : May Nat := do
+@[plain_fn] def pickWide (x : Nat) : May Nat := adder_do
   let a := if x = 0 then #[x, x + 28]
            else if x = 1 then #[x + 1, x]
            else if x = 2 then #[x, x * 28]
@@ -2006,7 +2023,7 @@ plain_kernel wide
            else #[x + bigP, x]
   return wxor a[0]! a[1]!
 
-def viaFrame (x : Nat) : May (List Nat) := do
+def viaFrame (x : Nat) : May (List Nat) := adder_do
   require! x < 10
   let y ← pickWide x
   return [y + 1]
@@ -2041,15 +2058,15 @@ set_option adder.scalarFrames true
 set_option adder.closedFrames true
 set_option adder.kernelSeconds 3
 
-@[plain_fn] def prepare (a : Array Nat) (x : Nat) : May (Array Nat) := do
+@[plain_fn] def prepare (a : Array Nat) (x : Nat) : May (Array Nat) := adder_do
   return a.set! 0 (x + 1)
 
-@[plain_fn] def checkedStage (a : Array Nat) (x : Nat) : May (Array Nat) := do
+@[plain_fn] def checkedStage (a : Array Nat) (x : Nat) : May (Array Nat) := adder_do
   let b ← prepare a x
   require! b[0]! < 8
   return b
 
-def entry (x : Nat) : May (List Nat) := do
+def entry (x : Nat) : May (List Nat) := adder_do
   require! x < 10
   let b ← checkedStage #[x, x] x
   return [b[0]!]
@@ -2059,13 +2076,13 @@ plain_kernel entry
 #guard_msgs in #print axioms entry.outcome
 
 -- A retained call inside a branch has a genuine success continuation.
-@[plain_fn] def branch (a : Array Nat) (x : Nat) : May Nat := do
+@[plain_fn] def branch (a : Array Nat) (x : Nat) : May Nat := adder_do
   if x = 0 then return x
   let b ← prepare a x
   require! b[0]! < 8
   return b[0]! + x
 
-def viaBranch (x : Nat) : May (List Nat) := do
+def viaBranch (x : Nat) : May (List Nat) := adder_do
   return [← branch #[x] x]
 
 plain_kernel viaBranch
@@ -2102,11 +2119,11 @@ example (x : Nat) (k : Nat → Adder.May Nat) :
 namespace AfterGuardTest
 open Adder Adder.Read
 
-@[plain_fn] def checked (x : Nat) : May Nat := do
+@[plain_fn] def checked (x : Nat) : May Nat := adder_do
   if x = 0 then throw [1]
   return wadd x 1
 
-def entry (x : Nat) : May (List Nat) := do
+def entry (x : Nat) : May (List Nat) := adder_do
   if x = 3 then throw [2]
   let y ← checked x
   return [y]
@@ -2131,21 +2148,21 @@ def runtimePow (x : Nat) : Nat := x ^ 2
 #guard_msgs in
 plain_kernel runtimePow
 
-def laneZero (cd : Call) : May (List Nat) := do
+def laneZero (cd : Call) : May (List Nat) := adder_do
   return [← Precompiles.sliceLimb cd .identity 4 256 0]
 
 /-- error: precompile output lane 0 is outside the supported range 1 to 8 -/
 #guard_msgs in
 plain_kernel laneZero
 
-def laneNine (cd : Call) (x : Nat) : May (List Nat) := do
+def laneNine (cd : Call) (x : Nat) : May (List Nat) := adder_do
   return [← Precompiles.limb cd .identity #[x] 9]
 
 /-- error: precompile output lane 9 is outside the supported range 1 to 8 -/
 #guard_msgs in
 plain_kernel laneNine
 
-def laneEight (cd : Call) : May (List Nat) := do
+def laneEight (cd : Call) : May (List Nat) := adder_do
   return [← Precompiles.sliceLimb cd .identity 4 256 8]
 
 plain_kernel laneEight

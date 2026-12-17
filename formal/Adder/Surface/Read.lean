@@ -104,10 +104,7 @@ tests around it, and the kernel asks that the loop ran (`DoArr.lean`).
 An array loop with no assignments has state `PUnit`. It gives no results,
 so a projection of a carried word names the loop for that requirement.
 
-`for i in [0:n]` in such a function is a loop of the kernel: `counted`
-writes each range as `loopExc` for May or `loopId` for Id
-(`f.counted`, and `f.counted.same` by `forIn_turns` of `For.lean`), that
-one is read, and the theorems state `f`. The state is what the body
+`adder_do` supplies a Core loop and explicit state. The state is what the body
 assigns; an `if` in the body joins; `i` is the count less the turns left,
 and `n - i` the turns left. A body with `break` or `throw` is read as a
 `fore` (`Do.lean`): each is an end of the turn under the `if`s around it,
@@ -467,7 +464,7 @@ private def isContext (t : Expr) := t.isConstOf ``CallCtx || t.isConstOf ``Chain
 
 private def sourceName (n : Name) : Name :=
   match n with
-  | .str p "counted" | .str p "asWords" => if p.isAnonymous then n else sourceName p
+  | .str p "asWords" => if p.isAnonymous then n else sourceName p
   | _ => n
 
 /-- Preserve the innermost user frame even across generated commands.
@@ -1017,7 +1014,7 @@ partial def head (env : Array Expr) (e : Expr) : ReadM Expr := do
     if v.isMVar then head #[] v else return v
   | .letE _ type value body _ =>
     let x ← bind env (type.instantiateRev env) value
-    called x e.letName!
+    called x e.letName!.eraseMacroScopes
     head (env.push x) body
   | .lam .. | .forallE .. | .sort .. | .lit .. => return e.instantiateRev env
   | .proj _ i s =>
@@ -1035,9 +1032,8 @@ partial def head (env : Array Expr) (e : Expr) : ReadM Expr := do
       enter env fn env args 0
     | .lam .. => enter env fn env args 0
     | .const name us =>
-      if adder.coreOnly.get (← getOptions) &&
-          [``Bind.bind, ``ForIn.forIn, ``loopExc, ``loopId].contains name then
-        throwError "adder.coreOnly: forbidden legacy operation {name}"
+      if [``ForIn.forIn, ``loopExc, ``loopId].contains name then
+        throwError "legacy do-loop/ForIn is unsupported, use adder_do"
       if name.getPrefix == `Adder.Core then
         return ← readCore name (args.map (·.instantiateRev env))
       -- A Bool returned by a Core branch is already a word slot. The
@@ -1063,25 +1059,8 @@ partial def head (env : Array Expr) (e : Expr) : ReadM Expr := do
       if (naturalOp e).isSome && !known (e.instantiateRev env) then return e.instantiateRev env
       -- A loop, unless the number of turns is known: then it is written out.
       if name == ``iterate && args.size == 4 && !known (args[1]!.instantiateRev env) then return ← loop env args
-      -- The turns left as `counted` writes them: no more than the count.
+      -- The turns left in a Core turn: no more than the count.
       if name == ``Min.min && args.size == 4 && ((← get).counts.isSome || (← get).arr) then return e.instantiateRev env
-      -- A `for` over a range, which `counted` wrote as `loopExc`.
-      if name == ``loopId && args.size == 4 && (← get).arr then
-        let st ← get
-        let key := (e.instantiateRev env).replace fun x => do
-          if !x.isMVar then none else
-            let (v,_,l) ← st.atoms[x.mvarId!]?
-            return mkApp2 (mkConst `Adder.Read.atomKey) (mkRawNatLit l) v
-        if let some v := (← get).pureLoops[key]? then return v
-        let out := (← aloop env #[args[0]!, args[2]!, args[3]!, args[1]!] (mkApp (mkConst ``List [0]) (mkConst ``Nat))).appArg!
-        if args[0]!.isConstOf ``Nat then modify fun s => {s with pureLoops := s.pureLoops.insert key out}
-        return out
-      if name == ``loopExc && args.size == 5 && (← get).arr then
-        return ← aloop env #[args[1]!, args[3]!, args[4]!, args[2]!] args[0]!
-      -- One that may break or raise is a loop whatever its count.
-      if name == ``loopExc && args.size == 5 then
-        if !known (args[3]!.instantiateRev env) || (← mayLeave (args[2]!.instantiateRev env)) then
-          return ← loop env #[args[1]!, args[3]!, args[4]!, args[2]!] (some args[0]!)
       if name == ``Outcome.require && args.size == 3 then
         let (cond, _) ← nat env args[0]!
         let bytes := args[1]!.instantiateRev env
@@ -1096,6 +1075,10 @@ partial def head (env : Array Expr) (e : Expr) : ReadM Expr := do
         return ← head env args[2]!
       -- A choice between outcomes by what is not known: one by what is
       -- known is Lean's to take, below, whatever it is written with.
+      if name == ``_root_.ite && args.size == 6 && args[0]!.isAppOf ``Surface.View then
+        let cd := args[5]!
+        let ty := mkApp (mkConst ``May [0]) args[0]!.appArg!
+        return ← head env (mkApp5 fn ty args[1]! args[2]! (mkApp args[3]! cd) (mkApp args[4]! cd))
       if name == ``_root_.ite && args.size == 5 && known (args[1]!.instantiateRev env) && !known (e.instantiateRev env) then
         -- Unfolding ite as an ordinary function would bind both arms,
         -- including loops that the constant test discards.
@@ -1210,6 +1193,21 @@ partial def head (env : Array Expr) (e : Expr) : ReadM Expr := do
     to the do reader. Only the operands enter the shared expression reader.
     The result is symbolic, with emitted Ap bindings in Reading.items. -/
 partial def readCore (name : Name) (a : Array Expr) : ReadM Expr := do
+  if name == ``Core.rangeMay || name == ``Core.rangePure then
+    let err := mkApp (mkConst ``List [0]) (mkConst ``Nat)
+    if name == ``Core.rangePure then
+      let st ← get
+      let key := (mkAppN (mkConst name) a).replace fun x => do
+        if !x.isMVar then none else
+          let (v,_,l) ← st.atoms[x.mvarId!]?
+          return mkApp2 (mkConst `Adder.Read.atomKey) (mkRawNatLit l) v
+      if let some v := st.pureLoops[key]? then return v
+      let out := (← aloop #[] a err).appArg!
+      if a[0]!.isConstOf ``Nat then modify fun s => {s with pureLoops := s.pureLoops.insert key out}
+      return out
+    if (← get).arr then return ← aloop #[] a err
+    if !known a[1]! || (← mayLeave a[3]!) then return ← loop #[] a (some err)
+    return ← head #[] (← headFormAll (mkAppN (mkConst name) a))
   let cd := a.back!
   unless some cd == (← get).call && (← get).arr do
     throwError "Core action {name} requires the current Call and Ap reader"
@@ -1653,13 +1651,13 @@ partial def enter (fenv : Array Expr) (f : Expr) (aenv : Array Expr) (args : Arr
   | .mdata _ b => enter fenv b aenv args i
   | .lam _ type body _ =>
     let x ← bind aenv (type.instantiateRev fenv) args[i]!
-    called x f.bindingName!
+    called x f.bindingName!.eraseMacroScopes
     enter (fenv.push x) body aenv args (i + 1)
   | _ =>
     if i + 1 == args.size then
       let x := args[i]!.instantiateRev aenv
       if (← get).call == some x && (f.getAppFn.constName?.any (·.getPrefix == `Adder.Core) ||
-          (adder.coreOnly.get (← getOptions) && f.isLet)) then
+          f.isLet) then
         return ← head #[] (applyCall (f.instantiateRev fenv) x)
     let g ← head fenv f
     unless g.isLambda || g.getAppFn.isConst do refuse g "it is not a function"
@@ -2996,8 +2994,6 @@ def readMay (name : Name) (call : Expr) (lower : Bool) : ReadM Expr := do
     catch e => throwError "the reader could not run `Dp.unfit` on the body of {name}: {e.toMessageData}"
   if let some d := found then
     let (shown,path,op) := ((← get).natural.find? (·.1 == d)).map (·.2) |>.getD (s!"binding {d}",(← get).path,.anonymous)
-    -- A function with a `for` is read from `counted`'s rewriting of it.
-    let name := if name.isStr && name.getString! == "counted" then name.getPrefix else name
     let site ← arithmeticSite path op
     inSource path <| throwError "{site}the reader cannot read `{shown}` in {name}: no bound says it is the word's operation. {""
       }A sum or a product must be below 2^256 by what bounds its operands, and what is subtracted from must be: {""
@@ -3064,33 +3060,24 @@ partial def reached (name : Name) : CoreM (Array Name) := do
     return met
   return go name #[name]
 
-def checkCoreOnly (name : Name) : MetaM Unit := do
-  unless adder.coreOnly.get (← getOptions) do return
+def checkControl (name : Name) : MetaM Unit := do
   let env ← getEnv
   let defs ← reached name
   for n in defs do
     let some (.defnInfo d) := env.find? n | continue
     let used := d.value.getUsedConstants
-    if [``ForIn.forIn, ``Bind.bind, ``loopExc, ``loopId].any used.contains ||
-        (d.type.getForallBody.isAppOf ``Surface.View &&
-          [``Pure.pure, ``MonadExcept.throw, ``MonadExceptOf.throw].any used.contains) then
-      throwError "adder.coreOnly: legacy control flow in '{n}', use adder_do or Adder.Core"
+    if [``ForIn.forIn, ``ForIn'.forIn', ``loopExc, ``loopId].any used.contains then
+      throwError "legacy do-loop/ForIn is unsupported in '{n}', use adder_do"
 
     -- Hand-written Core terms bypass adder_do's operand elaborator.
     -- Check scalar helpers before lowerValue can expand their definitions.
-    if used.any (·.getPrefix == `Adder.Core) then
+    if used.any (fun op => op.getPrefix == `Adder.Core && op != ``Core.rangeMay && op != ``Core.rangePure) then
       for c in used do
         unless defs.contains c do continue
         let some (.defnInfo helper) := env.find? c | continue
         let t := helper.type.getForallBody
         if t.isConstOf ``Nat || t.isConstOf ``Bool then
           Surface.Forward.checkHelper env c 12
-
-def usesCore (name : Name) : CoreM Bool := do
-  let env ← getEnv
-  return (← reached name).any fun c => (env.find? c).any fun
-    | .defnInfo d => d.value.getUsedConstants.any (·.getPrefix == `Adder.Core)
-    | _ => false
 
 private def readWithFrames (name : Name) (placed := false) (place : Array Name := #[]) (arr := false) (lower := false) :
     MetaM (Expr × Array (Name × Array Bool × Array Bool × Expr) × Array (Name × Nat)) := do
@@ -3099,7 +3086,7 @@ private def readWithFrames (name : Name) (placed := false) (place : Array Name :
 
 def readFunction (name : Name) (placed : Bool := false) (place : Array Name := #[]) (arr : Bool := false) (lower : Bool := false) :
     MetaM Expr := do
-  checkCoreOnly name
+  checkControl name
   return (← readWithFrames name placed place arr lower).1
 
 elab "reify% " f:ident : term => do
@@ -3119,7 +3106,7 @@ elab "reify_arr% " f:ident : term => do
   readFunction (← realizeGlobalConstNoOverloadWithInfo f) (arr := true)
 
 /-- Frame names in the same order as the initial array export. Use this
-    on the counted function before applying a placement plan. -/
+    on the lowered function before applying a placement plan. -/
 elab "frame_names% " f:ident : term => do
   let (_,frames,_) ← readWithFrames (← realizeGlobalConstNoOverloadWithInfo f) (arr := true)
   return mkStrLit (String.intercalate "\n" (frames.toList.map fun e => e.1.toString))
@@ -3278,20 +3265,13 @@ private theorem resumeContext {β : Type} (x : Call) (k : Call → May β) :
 def inlineLink (rhs primary : Expr) (caller : Name := .anonymous) : MetaM Expr := do
   let env ← getEnv
   let mut rules : SimpTheorems := {}
-  unless adder.coreOnly.get (← getOptions) do
-    rules ← rules.addConst ``bindOk
-    rules ← rules.addConst ``bindError
-  for lemma in [``hashSuffix, ``bind_assoc, ``pure_bind, ``idBind, ``bindIf, ``pureStepIf, ``Nat.beq_eq, ``Nat.beq_eq_true_eq, ``chooseEq,
+  for lemma in [``Surface.View.runPure, ``Surface.View.runIf, ``Surface.View.runBind, ``Surface.View.runThrow,
+      ``bindOk, ``bindError, ``hashSuffix, ``bind_assoc, ``pure_bind, ``idBind, ``bindIf, ``pureStepIf, ``Nat.beq_eq, ``Nat.beq_eq_true_eq, ``chooseEq,
       ``chooseNe, ``chooseLt, ``chooseLe, ``raiseBind, ``testNot, ``decide_eq_true_eq, ``Bool.not_eq_true, ``decide_eq_false_iff_not] do
     rules ← rules.addConst lemma
-  if adder.coreOnly.get (← getOptions) || rhs.getUsedConstants.any (fun c => c.getPrefix == `Adder.Core || (env.find? c).any fun info =>
-      info.value?.any fun v => v.getUsedConstants.any (·.getPrefix == `Adder.Core)) then
-    -- Preserve sharing in the entry's large ABI continuation. Individual
-    -- Core frame proofs need to expose pure results to align loop turns.
-    let entry := caller.isAnonymous || !adder.coreOnly.get (← getOptions)
-    let resume := if adder.closedFrames.get (← getOptions) && entry then ``resumeContext else ``resumePure
-    for lemma in coreRules ++ [resume, ``flagOff, ``frameBind, ``frameChoice] do
-      rules ← rules.addConst lemma
+  let resume := if adder.closedFrames.get (← getOptions) && caller.isAnonymous then ``resumeContext else ``resumePure
+  for lemma in coreRules ++ [resume, ``flagOff, ``frameBind, ``frameChoice] do
+    rules ← rules.addConst lemma
   let mut inline : NameSet := {}
   let mut todo := rhs.getUsedConstants
   let mut seen : NameSet := {}
@@ -3314,9 +3294,11 @@ def inlineLink (rhs primary : Expr) (caller : Name := .anonymous) : MetaM Expr :
     let structured := info.type.getUsedConstants.any fun n => n == ``Array || n == ``Option
     -- A fallible record frame also needs its constructor exposed before
     -- the caller can match a loop over the unpacked slots.
-    let record := adder.coreOnly.get (← getOptions) && givesMay info.type &&
+    let record := givesMay info.type &&
       info.type.getUsedConstants.any (recordType env)
-    if !record && adder.scalarFrames.get (← getOptions) && plainFn.hasTag env c &&
+    let localLoop := !adder.closedFrames.get (← getOptions) &&
+      info.value.getUsedConstants.contains ``Core.forLoop
+    if !record && !localLoop && adder.scalarFrames.get (← getOptions) && plainFn.hasTag env c &&
         !(structured && info.value.getUsedConstants.any (·.getPrefix == `Adder.Core)) &&
         !inlineHelper env c && !expandAt (← getOptions) c (some 0) caller then
       -- An array choice moves its continuation into each arm. Distribute
@@ -3370,6 +3352,8 @@ def inlineLink (rhs primary : Expr) (caller : Name := .anonymous) : MetaM Expr :
       let ty ← inferType e
       let pf := mkApp4 (mkConst ``inlineStep [← getLevel ty]) ty e b (← mkEqRefl b)
       return .visit {expr := b, proof? := some pf}
+    if e.isAppOfArity ``Core.rangeMay 4 || e.isAppOfArity ``Core.rangePure 4 then
+      return ← byDef (← withTransparency .all (unfoldDefinition e))
     if e.isAppOfArity ``Core.tableGet 5 then
       let a := e.getArg! 2
       if let some (b,h) ← tableCertificate? a then
@@ -3690,7 +3674,7 @@ partial def linkTurn (goal : MVarId) (fields : List Expr) (cont : Bool := false)
       -- Splitting the loop state can resolve an option match. Distribute
       -- its newly exposed tests before matching the continuation.
       let target := rhs.headBeta
-      if target.isAppOfArity ``Except.bind 5 && adder.coreOnly.get (← getOptions) then
+      if target.isAppOfArity ``Except.bind 5 then
         if let some n := (target.getArg! 3).getAppFn.constName? then
           if (← getMatcherInfo? n).isSome then
             let mut rules : SimpTheorems := {}
@@ -3754,7 +3738,7 @@ partial def linkPure (lhs src : Expr) : MetaM Expr := do
     return ← mkEqTrans (← linkPure lhs (← inferType h).appFn!.appArg!) h
   if src.isAppOfArity ``Except.bind 5 then
     let x := src.getArg! 3
-    if x.isAppOf ``Pure.pure || x.isAppOf ``Except.ok then
+    if x.isAppOfArity ``Pure.pure 4 || x.isAppOfArity ``Except.ok 3 then
       return ← linkPure lhs (src.appArg!.beta #[x.appArg!])
   if !containsLoop src && !src.getUsedConstants.contains ``Bind.bind &&
       !src.getUsedConstants.contains ``loopId then return ← linkTests lhs src
@@ -3783,7 +3767,7 @@ partial def linkPure (lhs src : Expr) : MetaM Expr := do
     if a.isAppOf ``Except.ok then
       let eq := mkAppN (mkConst ``constBind) #[src.getArg! 2,src.getArg! 3,src.getArg! 4,a.appArg!,src.appArg!,← mkEqRefl a]
       return ← mkEqTrans (← linkPure lhs (mkApp src.appArg! a.appArg!).headBeta) (← mkEqSymm eq)
-  if src.isAppOfArity ``Bind.bind 6 && ((src.getArg! 4).isAppOf ``Pure.pure || (src.getArg! 4).isAppOf ``Except.ok) then
+  if src.isAppOfArity ``Bind.bind 6 && ((src.getArg! 4).isAppOfArity ``Pure.pure 4 || (src.getArg! 4).isAppOfArity ``Except.ok 3) then
     let a := (src.getArg! 4).appArg!
     let pr ← linkPure lhs (mkApp src.appArg! a).headBeta
     if adder.scalarFrames.get (← getOptions) then
@@ -3842,7 +3826,7 @@ partial def linkPure (lhs src : Expr) : MetaM Expr := do
   unless b.isAppOf ``Except.bind do
     return ← mkEqRefl src
   let run := b.appFn!.appArg!
-  if !run.isAppOfArity ``loopExc 5 && adder.scalarFrames.get (← getOptions) then
+  if !run.isAppOfArity ``loopExc 5 then
     -- Expose a shared helper's loop before matching its continuation.
     let call ← resolveFrame run
     let t ← view call
@@ -4249,7 +4233,12 @@ partial def scheduleProof (l r : Expr) : MetaM Expr := do
     let update (v : Expr) := mkAppN c.getAppFn (c.getAppArgs.set! slot (mkApp put.appFn! v))
     let fn ← withLocalDeclD `v (← inferType val) fun v => mkLambdaFVars #[v] (update v)
     let h := mkAppN (mkConst ``congrArg [1,1]) #[← inferType val,← inferType c,val,put.appArg!,fn,← mkEqRefl witness]
-    return ← finish (← mkEqTrans (← go b (update val)) h)
+    -- Generalize the common store while comparing the rest of the run.
+    -- Otherwise conversion can re-evaluate all preceding arithmetic at each read.
+    let pr ← withLocalDeclD `value (← inferType val) fun v => do
+      let left := mkAppN b.getAppFn (b.getAppArgs.set! slot (mkApp (b.getArg! slot).appFn! v))
+      mkLambdaFVars #[v] (← go left (update v))
+    return ← finish (← mkEqTrans (mkApp pr val) h)
   if b.isAppOf ``_root_.ite then
     let branch := fun (u v : Expr) => if u.isAppOf ``Ap.run then go u v else mkEqRefl u
     return ← finish (← mkCongr (← mkCongrArg b.appFn!.appFn! (← branch (b.getArg! 3) (c.getArg! 3)))
@@ -4444,47 +4433,6 @@ partial def unroll (e : Nat) (c : Name) : StateT (NameMap (Option Name)) Command
   modify (·.insert c (some name))
   return some name
 
-/-- The name of `c` with each `for` as `loopExc`. -/
-def countedName (c : Name) : Name := c ++ `counted
-
-/-- `for i in [0:n]` in a function that raises, as `forIn` has it: what
-    is raised, the state's type, the count, where it starts and the body. -/
-def rangeFor? (x : Expr) : Option (Expr × Expr × Expr × Expr × Expr × Expr) := do
-  _root_.guard (x.isAppOfArity ``ForIn.forIn 8)
-  let args := x.getAppArgs
-  -- What is raised: `May` is `Except (List Nat)`.
-  let raised ← if args[0]!.isConstOf ``Id then some args[0]!
-    else if args[0]!.isAppOfArity ``Except 1 then some args[0]!.appArg!
-    else if args[0]!.isConstOf ``May then some (mkApp (mkConst ``List [0]) (mkConst ``Nat)) else none
-  _root_.guard (args[5]!.isAppOfArity ``Std.Legacy.Range.mk 4)
-  let range := args[5]!.getAppArgs
-  let is (e : Expr) (c : Nat) : Bool := e.nat? == some c || e.rawNatLit? == some c
-  _root_.guard (is range[2]! 1)
-  return (raised, args[4]!, range[0]!, range[1]!, args[6]!, args[7]!)
-
-/-- Stands for a `for`'s `i` while its body is rewritten. -/
-def indexHere : Expr := mkConst `Adder.Read.indexHere
-
-/-- A turn's body under the count's name, the turns left and the state
-    (variables 2, 1 and 0 where `depth` is 0): `n - i` is `min r n`, the
-    turns left, and any other `i` is `n - min r n`. `n` is the count as it
-    is written outside all three. -/
-partial def atTurn (n least : Expr) (e : Expr) (depth : Nat) : Expr :=
-  let nat := Lean.mkConst ``Nat
-  let turn := mkApp4 (mkConst ``Min.min [0]) nat least (.bvar (depth + 1)) (.bvar (depth + 2))
-  if e == indexHere then
-    mkApp6 (mkConst ``HSub.hSub [0, 0, 0]) nat nat nat (mkApp2 (mkConst ``instHSub [0]) nat (mkConst ``instSubNat))
-      (.bvar (depth + 2)) turn
-  else if e.isAppOfArity ``HSub.hSub 6 && e.appArg! == indexHere && e.appFn!.appArg! == n.liftLooseBVars 0 (depth + 3) then turn
-  else match e with
-    | .app f a => .app (atTurn n least f depth) (atTurn n least a depth)
-    | .lam x t b bi => .lam x (atTurn n least t depth) (atTurn n least b (depth + 1)) bi
-    | .forallE x t b bi => .forallE x (atTurn n least t depth) (atTurn n least b (depth + 1)) bi
-    | .letE x t v b nd => .letE x (atTurn n least t depth) (atTurn n least v depth) (atTurn n least b (depth + 1)) nd
-    | .mdata d b => .mdata d (atTurn n least b depth)
-    | .proj s i b => .proj s i (atTurn n least b depth)
-    | _ => e
-
 private theorem wordAddComm (x y : Nat) : wadd x y = wadd y x := by
   unfold wadd
   rw [Nat.add_comm]
@@ -4560,77 +4508,39 @@ private def orientAdds (value : Expr) : MetaM (Expr × Option Expr) := do
   if r.expr == value then return (value, none)
   return (r.expr, some (← mkEqSymm (← r.getProof)))
 
-/-- `c` with each `for` over a range `[0:n]` written as `loopExc` of its
-    body (`forIn_range`), the body's `i` being `n` less the turns left:
-    the definition `c.counted`, with each definition `c` names in the
-    place of its own; and the theorem `c.counted.same : @c.counted = @c`.
-    None where `c` and what it names have no such `for`. The reader reads
-    `c.counted`, and what is stated is `c`. -/
-partial def counted (c : Name) : StateT (NameMap (Option Name)) CommandElabM (Option Name) := do
+
+-- Orient large literals independently of control-flow elaboration. A
+-- helper's replacement is justified once and reused by all its callers.
+private partial def orientLiterals (c : Name) : StateT (NameMap (Option Name)) CommandElabM (Option Name) := do
   if let some found := (← get).find? c then return found
   modify (·.insert c none)
   let env ← getEnv
-  let .defnInfo info := env.find? c |>.getD (.axiomInfo default) | return none
-  if ofLean env c || c == ``iterate || c == ``iterateBy || c == ``loopExc then return none
-  let mut subs : NameMap Name := {}
+  let some (.defnInfo info) := env.find? c | return none
+  if ofLean env c || c == ``iterate || c == ``iterateBy || c.getPrefix == `Adder.Core then return none
+  let mut subs : Array Name := #[]
   for used in info.value.getUsedConstants do
-    if let some by_ ← counted used then subs := subs.insert used by_
-  let nat := Lean.mkConst ``Nat
-  let least ← liftTermElabM <| Meta.synthInstance (mkApp (mkConst ``Min [0]) nat)
-  let value ← liftCoreM <| Core.transform info.value (post := fun x => do
-    if let .const name us := x then
-      if let some by_ := subs.find? name then return .done (mkConst by_ us)
-    if let some (raised, state, lo, hi, start, step) := rangeFor? x then
-      let zero := lo.nat? == some 0 || lo.rawNatLit? == some 0
-      let sub := mkApp4 (mkConst ``HSub.hSub [0,0,0]) nat nat nat (mkApp2 (mkConst ``instHSub [0]) nat (mkConst ``instSubNat))
-      let n := if zero then hi else mkApp2 sub hi lo
-      -- Under the count's name, the turns left and the state: the body
-      -- with `min r n` for `n - i`, and `n - min r n` for any other `i`.
-      let body := (mkApp2 (step.liftLooseBVars 0 3) indexHere (.bvar 0)).headBeta
-      -- Bind the outer index before entering a nested frame. A deferred
-      -- subtraction would otherwise use the inner turn counter.
-      let used := body.getUsedConstants
-      let body := if used.contains `Adder.Read.indexHere &&
-          (!zero || (used.contains ``_root_.ite && (used.contains ``Array.set! || raises env body)) ||
-            used.contains ``loopExc || used.contains ``loopId) then
-        let idx := if zero then atTurn n least indexHere 0 else
-          mkApp2 sub (hi.liftLooseBVars 0 3) (mkApp4 (mkConst ``Min.min [0]) nat least (.bvar 1) (.bvar 2))
-        .letE `i nat idx
-          (mkApp2 (step.liftLooseBVars 0 4) (.bvar 0) (.bvar 1)).headBeta true
-        else atTurn n least body 0
-      let turn := Expr.lam `r nat (.lam `s (state.liftLooseBVars 0 2) body .default) .default
-      -- A helper returning May PUnit can be polymorphic in the state's
-      -- universe. Keep the input universe of the ForIn monad here.
-      let u := x.getAppFn.constLevels![2]!
-      let loop := if raised.isConstOf ``Id then Lean.mkConst ``loopId [u]
-        else mkApp (mkConst ``loopExc [u]) (raised.liftLooseBVars 0 1)
-      return .done (.letE `n nat n
-        (mkApp4 loop (state.liftLooseBVars 0 1) turn (.bvar 0) (start.liftLooseBVars 0 1)) true)
-    return .continue)
+    if let some by_ ← orientLiterals used then subs := subs.push (by_ ++ `same)
+  let (value, link) ← liftTermElabM do
+    let mut rules : SimpTheorems := {}
+    for n in subs do rules ← rules.addConst n (inv := true)
+    if subs.isEmpty then pure (info.value, none)
+    else
+      let ctx ← Simp.mkContext (config := {zeta := false}) (simpTheorems := #[rules])
+      let (r, _) ← Simp.main info.value ctx {} (Simp.mkDefaultMethodsCore #[])
+      pure (r.expr, some (← mkEqSymm (← r.getProof)))
   let (oriented, swap) ← liftTermElabM <| orientAdds value
   if oriented == info.value then return none
-  let name := countedName c
-  unless env.contains name do
-    liftCoreM <| addDecl (.defnDecl { info with name, value := oriented })
+  let name := c ++ `oriented
+  unless (← getEnv).contains name do
+    liftCoreM <| addDecl (.defnDecl {info with name, value := oriented})
     if plainFn.hasTag env c then
       elabCommand (← `(attribute [plain_fn] $(mkIdent (`_root_ ++ name))))
-    -- Check the two transformations separately so the counting proof
-    -- never has to compare a reversed sum by conversion.
-    let base := if swap.isSome && value != info.value then name ++ `beforeSwap else name
-    if value != info.value then
-      if base != name then liftCoreM <| addDecl (.defnDecl { info with name := base, value })
-      let lemmas ← subs.toList.toArray.mapM fun (_, by_) =>
-        `(Lean.Parser.Tactic.simpLemma| $(mkIdent (`_root_ ++ by_ ++ `same)):term)
-      let (new, old) := (mkIdent (`_root_ ++ base), mkIdent (`_root_ ++ c))
-      elabCommand (← `(set_option linter.unusedSimpArgs false in
-        theorem $(mkIdent (`_root_ ++ base ++ `same)) : @$new = @$old := by
-          delta $new $old
-          simp only [Adder.forIn_turns, Adder.forIn_id_turns, Adder.forIn_from, Adder.forIn_id_from, Nat.sub_zero, Adder.sub_turn, $lemmas,*]))
-    if let some pr := swap then
-      let us := info.levelParams.map mkLevelParam
-      let ty ← liftTermElabM <| mkEq (mkConst name us) (mkConst c us)
-      let proof ← if base == name then pure pr else liftTermElabM <| mkEqTrans pr (mkConst (base ++ `same) us)
-      liftCoreM <| addDecl (.thmDecl { name := name ++ `same, levelParams := info.levelParams, type := ty, value := proof })
+    let us := info.levelParams.map mkLevelParam
+    let ty ← liftTermElabM <| mkEq (mkConst name us) (mkConst c us)
+    let proof ← liftTermElabM do
+      let pr ← if let some h := swap then pure h else mkEqRefl value
+      if let some h := link then mkEqTrans pr h else pure pr
+    liftCoreM <| addDecl (.thmDecl {name := name ++ `same, levelParams := info.levelParams, type := ty, value := proof})
   modify (·.insert c (some name))
   return some name
 
@@ -4770,18 +4680,25 @@ partial def keepsArrays (name : Name) : CoreM Bool := do
       -- only accepts pure word results from kept helpers.
       if (ty.isAppOf ``May || ty.isAppOf ``Except) || info.type.getUsedConstants.any (fun t =>
           recordType env t || t == ``Option || t == ``Bool) then return (true, met)
-    let guarded := (info.value.find? fun x => x.isAppOfArity ``_root_.ite 5 &&
-      (x.find? fun y => (rangeFor? y).isSome).isSome).isSome
-    if (info.value.find? fun x => (rangeFor? x).any fun (m, state, lo, hi, _, step) =>
-        -- Keep long literal ranges symbolic, including the proof of one turn.
-        -- A scalar break still needs the counted reader when the body
-        -- calls a kept iterate. Throwing turns select the array reader below.
-        ((hi.nat? <|> hi.rawNatLit?).any (· ≥ 64) && !raises env step true) ||
-        ((guarded || hi.nat?.isSome || hi.rawNatLit?.isSome) && raises env step) ||
-        m.isConstOf ``Id || state.getUsedConstants.contains ``Option || state.getUsedConstants.any (recordType env) ||
-        !(lo.nat? == some 0 || lo.rawNatLit? == some 0) || (step.find? fun y => (rangeFor? y).isSome).isSome).isSome then return (true, met)
+    let range := fun (x : Expr) => x.isAppOfArity ``Core.rangeMay 4
+    -- Inspect a let-bound count without unfolding its uses inside the turn.
+    if (info.value.find? fun e => e.isLet && (e.letBody!.find? fun x =>
+        range x && x.getArg! 1 == .bvar 0 &&
+          (naturalOp e.letValue! == some ``NOp.sub ||
+            (e.letValue!.nat?.any (· ≥ 64) && !raises env x.appArg! true))).isSome).isSome then
+      return (true, met)
+    let guarded := (info.value.find? fun x => x.isAppOfArity ``_root_.ite 5 && (x.find? range).isSome).isSome
+    if (info.value.find? fun x => range x && (
+        let step := x.appArg!
+        let n := x.getArg! 1
+        let state := (x.getArg! 0).getUsedConstants
+        let lit := n.nat? <|> n.rawNatLit?
+        (lit.any (· ≥ 64) && !raises env step true) ||
+        ((guarded || lit.isSome) && raises env step) ||
+        state.contains ``Option || state.any (recordType env) || naturalOp n == some ``NOp.sub ||
+        (step.find? range).isSome)).isSome then return (true, met)
     for used in info.value.getUsedConstants do
-      if used.getPrefix == `Adder.Core || used == ``Prelude.checkedElements || used == ``Prelude.checkedSignedElements ||
+      if (used.getPrefix == `Adder.Core && used != ``Core.rangeMay) || used == ``Prelude.checkedElements || used == ``Prelude.checkedSignedElements ||
           used == ``errorPayload || used == ``Array.replicate || used == ``Array.set! || used == ``Array.size || used == ``arrBytes ||
           used == ``keccakBytes || used == `Adder.Prelude.BytesSlice.keccak || used == `Adder.Prelude.keccakSlice || isPrecompileCall used ||
           used == ``List.toArray || used == ``Array.mk || used == ``Array.mkEmpty then
@@ -5352,20 +5269,6 @@ def declareArr (name : Name) (say : Option (Name × Name) := none) (as : Option 
       Eq.mp (congrArg (fun $g => Adder.Kernel.Compiled.outcome $kernel $cd = Adder.Outcome.of ($g $args*))
         $(mkIdent (`_root_ ++ same))) $tied))
 
-/-- `declareArr`, of the function with each `for` as `loopExc`: under
-    `name` still, and stating `name`. -/
-def declareArrFor (name : Name) : CommandElabM Unit := do
-  match ← (counted name).run' {} with
-  | some c => declareArr c (some (name, c ++ `same)) (some name)
-  | none => declareArr name
-
-/-- `declare`, of the function with each `for` as `loopExc` where it has
-    one: under `name` still, and stating `name`. -/
-def declareFor (name : Name) (placed : Bool) (place : Option Name := none) : CommandElabM Bool := do
-  match ← (counted name).run' {} with
-  | some c => declare c placed (some (name, c ++ `same)) (some name) place
-  | none => declare name placed none none place
-
 /-- The functions marked `plain_fn` that `name` reaches, in the order they
     are met: through the definitions it names that are no part of Lean or
     of this library, which the reader would follow. -/
@@ -5444,7 +5347,7 @@ private def frameSignature (type : Expr) : MetaM Bool := do
       return !fields.isEmpty
     catch _ => return false
 
-/-- Select project helpers before lowering, so generated context and counted
+/-- Select project helpers before lowering, so generated context and lowered
     definitions inherit the same labels as explicitly marked functions. -/
 def discoverFrames (entry : Name) : CommandElabM Unit := do
   let env ← getEnv
@@ -5607,8 +5510,7 @@ partial def upto (c : Name) : StateT (NameMap (Option Name)) CommandElabM (Optio
     by cases is the function then has no proof. Raise `limit` explicitly for
     larger tables when the extra proof and layout work is worthwhile. -/
 def uptoForm (name : Name) (less : Nat := 0) (limit : Nat := uptoMost) : CommandElabM Bool := do
-  let base := (← (counted name).run' {}).getD name
-  let bounds ← liftTermElabM <| countBounds base limit
+  let bounds ← liftTermElabM <| countBounds name limit
   if bounds.isEmpty then return false
   let saved ← get
   for (g, i, n) in bounds.toList do uptoCases g i (n - less)
@@ -5618,15 +5520,10 @@ def uptoForm (name : Name) (less : Nat := 0) (limit : Nat := uptoMost) : Command
     set saved
     let names := bounds.toList.map fun (g, _, n) => m!"{g} at most {n - less}"
     throwError "{name}: a count is not shown to be within its bound ({MessageData.joinSep names ", "}): {why}"
-  let top? ← try (upto base).run' seen catch e => refuse e.toMessageData; pure none
+  let top? ← try (upto name).run' seen catch e => refuse e.toMessageData; pure none
   let some top := top? | set saved; return false
   if (← get).messages.hasErrors then refuse "the proof that it is the function fails"
-  let mut same := top ++ `same
-  if base != name then
-    same := top ++ `says
-    let (t, f) := (mkIdent (`_root_ ++ top), mkIdent (`_root_ ++ name))
-    elabCommand (← `(theorem $(mkIdent (`_root_ ++ same)) : @$t = @$f :=
-      Eq.trans $(mkIdent (`_root_ ++ top ++ `same)) $(mkIdent (`_root_ ++ base ++ `same))))
+  let same := top ++ `same
   discard <| declare top false (some (name, same)) (some (uptoName name))
   return true
 
@@ -5722,6 +5619,10 @@ private partial def decodeStatic (cd t : Expr) (offset : Nat) :
     pos := pos + 32 * (← staticWords field)
   return mkAppN (mkConst ctor) args
 
+def coreView (d : ConstantInfo) : Bool :=
+  d.type.getForallBody.isAppOf ``Surface.View &&
+    d.value?.any fun v => v.getUsedConstants.any (·.getPrefix == `Adder.Core)
+
 private def wordEntry (name : Name) : TermElabM Expr :=
   withLocalDeclD `cd (Lean.mkConst ``Call) fun cd => do
     let mut app := Lean.mkConst name
@@ -5739,7 +5640,8 @@ private def wordEntry (name : Name) : TermElabM Expr :=
       unless t.isConstOf ``Call || isContext t do offset := offset + 32 * (← staticWords t)
       app := mkApp app arg
       ty := ty.bindingBody!.instantiate1 arg
-    if ty.isAppOf ``Surface.View then
+    let view := ty.isAppOf ``Surface.View
+    if view then
       app := mkApp app cd
       ty ← inferType app
     let t ← headForm ty
@@ -5752,7 +5654,7 @@ private def wordEntry (name : Name) : TermElabM Expr :=
         let k ← withLocalDeclD `result result fun x => do
           let out ← mkAppOptM ``Pure.pure #[some m, none, none, some (← words x)]
           mkLambdaFVars #[x] out
-        app ← if ← usesCore name then mkAppM ``Except.bind #[app,k]
+        app ← if coreView (← getConstInfo name) then mkAppM ``Except.bind #[app,k]
           else mkAppOptM ``Bind.bind #[some m, none, none, none, some app, some k]
       else
         app ← withLetDecl `result result app fun x => do mkLetFVars #[x] (← words x)
@@ -5767,7 +5669,7 @@ private def wordEntry (name : Name) : TermElabM Expr :=
         else
           let check := mkApp2 (mkConst ``Prelude.checkedWord) word bound
           let k := mkLambda `_ .default (mkConst ``Nat) app
-          app ← if adder.coreOnly.get (← getOptions) then mkAppM ``Except.bind #[check,k]
+          app ← if coreView (← getConstInfo name) then mkAppM ``Except.bind #[check,k]
             else mkAppOptM ``Bind.bind #[some m, none, none, none, some check, some k]
     mkLambdaFVars #[cd] app
 
@@ -5809,7 +5711,7 @@ private def witnessFrame (n : Name) : CommandElabM (Option Name) := do
   return some link
 
 /-- Proof-producing normalization precedes ordinary counting and unrolling.
-    Skip the pass entirely for legacy entries. -/
+    Skip the pass when no definition needs normalization. -/
 def lowerEntry (source : Name) : CommandElabM (Option Name) := do
   let env ← getEnv
   let all ← liftCoreM <| reached source
@@ -5821,15 +5723,14 @@ def lowerEntry (source : Name) : CommandElabM (Option Name) := do
     let checkOnly := plainFn.hasTag env n && info.type.getForallBody.isAppOf ``May &&
       info.type.getForallBody.appArg!.isConstOf ``Unit
     if checkOnly || isView info.type || (used.contains ``Bool.not && raises env info.value &&
-        (used.contains ``BEq.beq || used.contains ``bne || used.contains ``ForIn.forIn)) then
+        (used.contains ``BEq.beq || used.contains ``bne)) then
       inline := inline.insert n
       continue
     -- An explicit frame encodes Option.some during argument/return
     -- flattening. Leave other normalization triggers intact.
     let taggedFrame := plainFn.hasTag env n && adder.scalarFrames.get (← getOptions) &&
       info.type.getUsedConstants.contains ``Option
-    -- Early returns use an internal Option carried by the array reader.
-    if (used.contains ``ForIn.forIn && !info.type.getUsedConstants.any (fun c => c == ``CallCtx || c == ``ChainCtx)) || (← getMatcherInfo? n).isSome then continue
+    if (← getMatcherInfo? n).isSome then continue
     if used.any fun c => inline.contains c || (needsLower env c && !(taggedFrame && c == ``Option.some)) then
       inline := inline.insert n
   -- A shared dependency can be visited before a second caller in the
@@ -5841,7 +5742,7 @@ def lowerEntry (source : Name) : CommandElabM (Option Name) := do
       if inline.contains n then continue
       let some (.defnInfo info) := env.find? n | continue
       let used := info.value.getUsedConstants
-      if used.any inline.contains && (!used.contains ``ForIn.forIn || usesOp env info.value (· == ``Bool.not)) && (← getMatcherInfo? n).isNone then
+      if used.any inline.contains && (← getMatcherInfo? n).isNone then
         inline := inline.insert n
         changed := true
   unless inline.contains source do return none
@@ -5868,26 +5769,19 @@ def lowerEntry (source : Name) : CommandElabM (Option Name) := do
       let .defnInfo helper ← getConstInfo n | unreachable!
       let ctx := helper.type.isForall && isContext helper.type.bindingDomain!
       let view := isView helper.type
-      let coreView := view && adder.coreOnly.get (← getOptions)
       let (value,proof) ← liftTermElabM do
         -- Keep a Core View partially applied through simplification. An
         -- eta-expanded call can force conversion of a whole closed loop
         -- when checking the equality with the original helper.
-        let rhs ← if coreView then pure helper.value else if view then
-            forallTelescope helper.type fun xs _ => withLocalDeclD `cd (mkConst ``Call) fun cd => do
-              if helper.value.getUsedConstants.any (·.getPrefix == `Adder.Core) then
-                mkLambdaFVars (xs.push cd) (applyCall (helper.value.beta xs) cd)
-              else
-                let f ← preserveLets helper.value
-                mkLambdaFVars (xs.push cd) (f.beta (xs.push cd))
+        let rhs ← if view then pure helper.value
           else if ctx then
             withLocalDeclD `cd (mkConst ``Call) fun cd =>
               mkLambdaFVars #[cd] (helper.value.beta #[contextArg helper.type.bindingDomain! cd])
           else pure helper.value
-        lowerValue rhs inline links ((adder.coreOnly.get (← getOptions) || hasJoin rhs) || (!view && !helper.type.getUsedConstants.contains ``May))
+        lowerValue rhs inline links true
       -- Frame discovery still needs the explicit Call → May signature.
       let type ← liftTermElabM do
-        if coreView then
+        if view then
           forallTelescope helper.type fun xs t => do mkForallFVars xs (← headForm t)
         else inferType value
       liftCoreM <| addDecl (.defnDecl {helper with name, type, value})
@@ -5905,9 +5799,12 @@ def lowerEntry (source : Name) : CommandElabM (Option Name) := do
     links := links.push link
     if let some witness ← witnessFrame name then links := links.push witness
   let .defnInfo info ← getConstInfo source | return none
-  let share := (adder.coreOnly.get (← getOptions) || hasJoin info.value) || links.isEmpty && all.any fun n => (env.find? n).any fun
-    | .defnInfo d => (isView d.type || d.type.getUsedConstants.any (fun c => c == ``CallCtx || c == ``ChainCtx)) && d.value.getUsedConstants.contains ``ForIn.forIn
-    | _ => false
+  -- Retain let bindings across frame boundaries and in View programs.
+  -- Standalone May ranges can simplify aliases before scalar placement.
+  let frames := !links.isEmpty
+  let share := all.any fun n => (env.find? n).any fun d =>
+    d.value?.any fun v => v.getUsedConstants.any fun c =>
+      c.getPrefix == `Adder.Core && (frames || c != ``Core.rangeMay)
   let (value,proof) ← liftTermElabM <| lowerValue info.value inline links share
   if value == info.value then return none
   let name := source ++ `lowered
@@ -5917,20 +5814,9 @@ def lowerEntry (source : Name) : CommandElabM (Option Name) := do
   return some name
 
 def declareLowered (source name base : Name) (link : Option Name := none) : CommandElabM Unit := do
-  let k := adder.unroll.get (← getOptions)
-  let core ← liftCoreM <| usesCore source
-  let next ← if core || adder.coreOnly.get (← getOptions) then pure none else if k == 1 then (counted base).run' {} else do
-    unless 2 ≤ k && 2 ^ k.log2 == k && k.log2 < 256 do throwError "invalid adder.unroll"
-    (unroll k.log2 base).run' {}
-  let mut same := link.getD (base ++ `same)
-  if let some n := next then
-    let proof ← liftTermElabM <| mkEqTrans (mkConst (n ++ `same)) (mkConst same)
-    let type ← liftTermElabM <| inferType proof
-    same := n ++ `original
-    liftCoreM <| addDecl (.thmDecl {name := same, levelParams := [], type, value := proof})
-  let f := next.getD base
-  if core || (← liftCoreM (keepsArrays base)) then declareArr f (some (source,same)) (some name)
-  else discard <| declare f false (some (source,same)) (some name)
+  let same := link.getD (base ++ `same)
+  if ← liftCoreM (keepsArrays base) then declareArr base (some (source,same)) (some name)
+  else discard <| declare base false (some (source,same)) (some name)
 
 /-- Declares what the module's header lists, for the function `f`; and
     where the function calls one kept as a function (`plain_fn`), the same
@@ -5939,25 +5825,17 @@ def declareLowered (source name base : Name) (link : Option Name := none) : Comm
 elab "plain_kernel " f:ident : command => do
   if ← deferKernel then return
   let name ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo f
-  liftTermElabM <| checkCoreOnly name
+  liftTermElabM <| checkControl name
   try
     let source ← liftTermElabM <| sourceEntry name
     if source != name then
       elabCommand (← `(def $(mkIdent (`_root_ ++ source)) := word_entry% $f))
       if (← get).messages.hasErrors then return
     if let some base ← lowerEntry source then return ← declareLowered source name base
-    if adder.coreOnly.get (← getOptions) || (← liftCoreM (usesCore source)) then
-      return ← declareArr source none (some name)
+    if ← liftCoreM (keepsArrays source) then return ← declareArr source none (some name)
     if source != name then
-      let counted? ← (counted source).run' {}
-      let same := counted?.map fun c => (source, c ++ `same)
-      if ← liftCoreM (keepsArrays source) then
-        declareArr (counted?.getD source) same (some name)
-      else
-        discard <| declare (counted?.getD source) false same (some name)
+      discard <| declare source false none (some name)
       return
-    -- A function that keeps arrays has the one kernel.
-    if ← liftCoreM (keepsArrays name) then return ← declareArrFor name
     let k := adder.unroll.get (← getOptions)
     if k != 1 then
       let e := k.log2
@@ -5967,11 +5845,14 @@ elab "plain_kernel " f:ident : command => do
         | throwError "adder.unroll needs an iterate step independent of the turns left"
       discard <| declare c false (some (name, c ++ `same)) (some name)
       return
-    if ← declareFor name false then
+    let oriented ← (orientLiterals name).run' {}
+    let base := oriented.getD name
+    let link := oriented.map fun n => (name,n ++ `same)
+    if ← declare base false link (some name) then
       -- Where the body cannot be read with its functions written out, a loop
       -- then lying inside a loop, there is the one kernel.
       let saved ← get
-      try discard <| declareFor name true catch _ => set saved
+      try discard <| declare base true link (some name) catch _ => set saved
       if (← get).messages.hasErrors then set saved
   catch e => throw (← liftCoreM <| located #[name] e)
 
@@ -5982,8 +5863,8 @@ elab "plain_kernel " f:ident : command => do
 elab "plain_kernel " f:ident &" called" : command => do
   if ← deferKernel then return
   let name ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo f
-  liftTermElabM <| checkCoreOnly name
-  try discard <| declareFor name false
+  liftTermElabM <| checkControl name
+  try discard <| declare name false
   catch e => throw (← liftCoreM <| located #[name] e)
 
 /-- `plain_kernel f placing`: after `plain_kernel f called`, for each
@@ -5998,14 +5879,14 @@ elab "plain_kernel " f:ident &" called" : command => do
 elab "plain_kernel " f:ident &" placing" gs:ident* : command => do
   if ← deferKernel then return
   let name ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo f
-  liftTermElabM <| checkCoreOnly name
+  liftTermElabM <| checkControl name
   let given ← liftCoreM <| gs.mapM fun g => realizeGlobalConstNoOverloadWithInfo g
   let each ← if given.isEmpty then liftCoreM (keptBelow name) else pure given
   if each.isEmpty then throwErrorAt f "{name} reaches no function marked `plain_fn`"
   for g in each do
     let saved ← get
-    -- What `declareFor` answers is whether a function is left, not this.
-    let done ← try discard <| declareFor name false (some g); pure true catch _ => pure false
+    -- What `declare` answers is whether a function is left, not this.
+    let done ← try discard <| declare name false none none (some g); pure true catch _ => pure false
     if !done || (← get).messages.hasErrors then
       set saved
       logInfo m!"{name} with {g} written out where it is called is not read"
@@ -6027,12 +5908,15 @@ elab "plain_kernel " f:ident &" placing" gs:ident* : command => do
 elab "plain_kernel " f:ident " unrolled " ks:num+ : command => do
   if ← deferKernel then return
   let name ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo f
-  liftTermElabM <| checkCoreOnly name
+  liftTermElabM <| checkControl name
   -- The kernel as written, unless `plain_kernel f` declared it already.
   if !(← getEnv).contains (name ++ `read) then
-    if ← declareFor name false then
+    let oriented ← (orientLiterals name).run' {}
+    let base := oriented.getD name
+    let link := oriented.map fun n => (name,n ++ `same)
+    if ← declare base false link (some name) then
       let saved ← get
-      try discard <| declareFor name true catch _ => set saved
+      try discard <| declare base true link (some name) catch _ => set saved
       if (← get).messages.hasErrors then set saved
   for arg in ks do
     let k := arg.getNat

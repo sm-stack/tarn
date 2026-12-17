@@ -1,6 +1,5 @@
 import Adder.Prelude
 
-set_option adder.coreOnly true
 
 namespace Adder.ForwardTest
 open Adder.Surface
@@ -325,12 +324,11 @@ example (cd : Adder.Call) : wrappedWord (Adder.W - 1) cd = .ok 0 := by
   rfl
 
 def folded (x : Nat) : View Nat :=
-  Adder.Core.ret (foldRange 1 4 x fun i acc => Adder.wadd acc i)
+  adder_do return foldRange 1 4 x fun i acc => Adder.wadd acc i
 plain_kernel folded
 example (cd : Adder.Call) : folded 2 cd = .ok 8 := by
   rw [folded, Adder.Ap.coreRet]
   congr 1
-  decide +kernel
 
 -- The result of a retained frame is unpacked into slots before the next
 -- loop. The second loop returns an option whose success arm can revert.
@@ -360,9 +358,10 @@ plain_kernel useLast
 -- Closed frames keep individual reads shared. The context itself must
 -- reduce so that the pure fold receives the same call as the entry.
 def contextFold (n : Nat) : View Nat :=
-  Adder.Core.seq (m := View) View.context fun cd =>
-  Adder.Core.seq (m := View) (View.loadWord n) fun x =>
-  Adder.Core.ret (foldRange 0 2 x fun i acc => Adder.wadd acc (cd i))
+  adder_do
+    let cd ← View.context
+    let x ← View.loadWord n
+    return foldRange 0 2 x fun i acc => Adder.wadd acc (cd i)
 set_option adder.closedFrames true in
 plain_kernel contextFold
 
@@ -481,7 +480,10 @@ example (cd : Adder.Call) : flippedPair 5 cd = .ok (5, 6) := by
   rfl
 
 def tailLoop (x : Nat) : View Nat :=
-  Adder.Core.forLoop x 0 fun i acc => Adder.Core.ret (.cont (Adder.wadd acc i))
+  adder_do
+    let mut acc := 0
+    for i in [0:x] do acc := Adder.wadd acc i
+    return acc
 set_option adder.closedFrames true in
 plain_kernel tailLoop
 

@@ -372,7 +372,9 @@ elab "abi_words% " signature:str x:term:arg : term => do
     mkAppOptM ``Pure.pure #[some m, none, none, some ws]
   if may then
     let k ← withLocalDeclD `result result fun r => do mkLambdaFVars #[r] (← pack r)
-    if Adder.Read.adder.coreOnly.get (← getOptions) then mkAppM ``Except.bind #[v,k]
+    let env ← getEnv
+    if v.getAppFn.constName?.any (fun n => (env.find? n).any Read.coreView) then
+      mkAppM ``Except.bind #[v,k]
     else mkAppOptM ``Bind.bind #[some m, none, none, none, some v, some k]
   else
     withLetDecl `result result v fun r => do mkLetFVars #[r] (← pack r)
@@ -528,7 +530,7 @@ private def handler (cd : Ident) (name : Name) (sig : String) : TermElabM (Term 
   if (← getConstInfo name).type.getForallBody.isAppOf ``Surface.View then app ← `($app $cd)
   let mut body ← `(abi_words% $(quote sig) ($app))
   for (pair, decoder) in decoders.reverse do
-    body ← if Adder.Read.adder.coreOnly.get (← getOptions) then
+    body ← if Read.coreView (← getConstInfo name) then
         `(Except.bind $decoder (fun $pair => $body))
       else `(Bind.bind $decoder (fun $pair => $body))
   return (body, false)
@@ -596,12 +598,10 @@ def lowerInputs (entry : Name) : CommandElabM Bool := do
     Read.declareLowered entry entry base (some link)
   else
     Read.declareLowered entry entry name
-  -- A project names its frames from `entry.lowered` and its counted form,
-  -- as `plain_kernel` leaves them: the same definitions under those names.
-  let final := lowered.getD name
-  for (src, dst) in [(final, entry ++ `lowered), (Read.countedName final, Read.countedName (entry ++ `lowered))] do
-    if let some (.defnInfo d) := (← getEnv).find? src then
-      unless (← getEnv).contains dst do liftCoreM <| addDecl (.defnDecl { d with name := dst })
+  let src := lowered.getD name
+  let dst := entry ++ `lowered
+  if let some (.defnInfo d) := (← getEnv).find? src then
+    unless (← getEnv).contains dst do liftCoreM <| addDecl (.defnDecl { d with name := dst })
   return true
 
 /-- A definition of this file, among those `todo` reaches, that Lean closed
@@ -632,7 +632,7 @@ def exportContract (name : Name) : CommandElabM Name := do
   let mut packed := #[]
   let mut seen := #[]
   for (f,sig) in routes do
-    liftTermElabM <| Read.checkCoreOnly f
+    liftTermElabM <| Read.checkControl f
     let .ok (selector, _, _) := ABI.route sig | throwError "invalid ABI signature {sig}"
     if seen.contains selector then throwError "duplicate selector for {f}"
     seen := seen.push selector
@@ -738,7 +738,7 @@ scoped macro_rules
 
 /-- Initialize a word array via a zero allocation followed by a bounded loop. -/
 scoped macro "Array.fill " n:term:arg v:term:arg : term =>
-  `(Id.run do
+  `(Id.run adder_do
     let count := $n
     let value := $v
     let mut buf := Array.replicate count 0
@@ -754,7 +754,7 @@ scoped macro "returnWords! " n:num a:term:arg : term => do
 
 -- Word-specialized forms. Keep the index loop visible to plain_kernel.
 scoped macro "Array.tabulate " n:term:arg f:term:arg : term =>
-  `(Id.run do
+  `(Id.run adder_do
     let count : Nat := $n
     let fn : Nat → Nat := $f
     let mut buf := zeros count
@@ -773,7 +773,7 @@ scoped macro "Array.zipWith " f:term:arg a:term:arg b:term:arg : term =>
     Array.tabulate n (fun i => ($f : Nat → Nat → Nat) xs[i] ys[i]))
 
 scoped macro "Array.foldl " f:term:arg init:term:arg a:term:arg : term =>
-  `(Id.run do
+  `(Id.run adder_do
     let xs : Array Nat := $a
     let fn : Nat → Nat → Nat := $f
     let mut acc : Nat := $init
@@ -799,7 +799,7 @@ scoped macro "Array.any " a:term:arg p:term:arg : term =>
 /-- Build n words in increasing lane order. The callback must produce a
     value fitting one lane. Larger results spill into the next lane. -/
 scoped macro "PackedBuf.init " width:term:arg n:term:arg f:term:arg : term =>
-  `(show May (Array Nat) from do
+  `(show May (Array Nat) from adder_do
     let w : Lane := $width
     let count : Nat := $n
     let fn : Nat → Nat := $f
