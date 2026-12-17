@@ -3878,7 +3878,12 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
       mutateNats "roundOwes" "a bound kept by a turn said to leave another array" B.anext
         (fun l => roundOwes inner.c K B.next l words vB.bounds whys inv uses) fun l =>
         s!"roundOwes {inner.name} {fs.text} {nums B.next} {l} {words} {vB.bname} {whysText whys} inv{b} {usesList uses}"
-      let term := s!" (round_sound {inner.ok} round{n} {fs.proof} {vB.hb})"
+      -- A side can be settled after a scratch allocation. The invariant
+      -- and progress proofs refer to the layout at the start of the turn.
+      let known := match vB.env with
+        | .scratch entry => (fs.atState entry).proof
+        | _ => fs.proof
+      let term := s!" (round_sound {inner.ok} round{n} {known} {vB.hb})"
       let (some (_, x, y), true) := (guardTest, way == "go") | return term
       let some (_, side, bp) := j.bnd.progress.find? fun (b', side, _) => b' == b && settled fs side
         | throw s!"missing progress bound for body {b}"
@@ -3897,7 +3902,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
         | some (_, nz) => if nz then " on the nonzero side" else " on the zero side"
         | none => ""
       addMutant "BP" ("an unchanged gap" ++ which) (fun _ => text stalled u) (fun _ => check stalled u)
-      pure s!" (And.intro{term} (gapStep_sound (B := lowB{b}) (r := r{i}) (σ := σ{i}) {inner.ok} bp{n} {fs.proof} {vB.hb} gap{i}))"
+      pure s!" (And.intro{term} (gapStep_sound (B := lowB{b}) (r := r{i}) (σ := σ{i}) {inner.ok} bp{n} {known} {vB.hb} gap{i}))"
     let roundOf (vB : View) (fs : Facts) (way : String) (n : Nat) : GenM String := do
       if bnds.isNone then return ""
       if let (some name, true) := (vB.round, way == "go") then return s!" {name}"

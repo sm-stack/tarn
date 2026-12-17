@@ -1,49 +1,50 @@
 import Calls
+set_option adder.coreOnly true
 
 namespace Vk
 
 -- gnark BLS12-381 verification key. The precompiles check base field
 -- coordinates, the curve and subgroup. Scalar arithmetic is modulo r.
-abbrev modulus : Nat := 52435875175126190479447740508185965837690552500527637822603658699938581184513
-abbrev domainSize : Nat := 16777216
-abbrev invDomain : Nat := 52435872049704477179327477441432786514853805468686806749817934143274430234881
-abbrev omega : Nat := 18596002123094854211120822350746157678791770803088570110573239418060655130524
-abbrev coset : Nat := 7
-abbrev commitIndex : Nat := 9306246
-abbrev inputCount : Nat := 1
-abbrev proofSize : Nat := 0x420 + 1 * 0x80
+@[adder_pure] abbrev modulus : Nat := 52435875175126190479447740508185965837690552500527637822603658699938581184513
+@[adder_pure] abbrev domainSize : Nat := 16777216
+@[adder_pure] abbrev invDomain : Nat := 52435872049704477179327477441432786514853805468686806749817934143274430234881
+@[adder_pure] abbrev omega : Nat := 18596002123094854211120822350746157678791770803088570110573239418060655130524
+@[adder_pure] abbrev coset : Nat := 7
+@[adder_pure] abbrev commitIndex : Nat := 9306246
+@[adder_pure] abbrev inputCount : Nat := 1
+@[adder_pure] abbrev proofSize : Nat := 0x420 + 1 * 0x80
 
 -- MarshalSolidity offsets, measured from the first proof byte.
 -- L begins at the proof pointer.
-abbrev right : Nat := 0x60
-abbrev output : Nat := 0xc0
-abbrev h0 : Nat := 0x120
-abbrev h1 : Nat := 0x180
-abbrev h2 : Nat := 0x1e0
-abbrev evalL : Nat := 0x240
-abbrev evalR : Nat := 0x260
-abbrev evalO : Nat := 0x280
-abbrev evalS1 : Nat := 0x2a0
-abbrev evalS2 : Nat := 0x2c0
-abbrev grand : Nat := 0x2e0
-abbrev evalZ : Nat := 0x340
-abbrev opening : Nat := 0x360
-abbrev shifted : Nat := 0x3c0
-abbrev evalQ : Nat := 0x420
-abbrev bsb : Nat := 0x440
+@[adder_pure] abbrev right : Nat := 0x60
+@[adder_pure] abbrev output : Nat := 0xc0
+@[adder_pure] abbrev h0 : Nat := 0x120
+@[adder_pure] abbrev h1 : Nat := 0x180
+@[adder_pure] abbrev h2 : Nat := 0x1e0
+@[adder_pure] abbrev evalL : Nat := 0x240
+@[adder_pure] abbrev evalR : Nat := 0x260
+@[adder_pure] abbrev evalO : Nat := 0x280
+@[adder_pure] abbrev evalS1 : Nat := 0x2a0
+@[adder_pure] abbrev evalS2 : Nat := 0x2c0
+@[adder_pure] abbrev grand : Nat := 0x2e0
+@[adder_pure] abbrev evalZ : Nat := 0x340
+@[adder_pure] abbrev opening : Nat := 0x360
+@[adder_pure] abbrev shifted : Nat := 0x3c0
+@[adder_pure] abbrev evalQ : Nat := 0x420
+@[adder_pure] abbrev bsb : Nat := 0x440
 
 -- Fiat-Shamir labels and expand_message_xmd DST_prime.
-abbrev gammaTag : Nat := 0x67616d6d61
-abbrev betaTag : Nat := 0x62657461
-abbrev alphaTag : Nat := 0x616c706861
-abbrev zetaTag : Nat := 0x7a657461
-abbrev dst : Nat := 0x42534232322d506c6f6e6b0b
-abbrev limbBits : Nat := 128
-abbrev wordBits : Nat := 256
-abbrev wordSize : Nat := 32
-abbrev selector : Nat := 0x7e4f7a8a
-abbrev selectorSize : Nat := 4
-abbrev offsetLimit : Nat := 2^64
+@[adder_pure] abbrev gammaTag : Nat := 0x67616d6d61
+@[adder_pure] abbrev betaTag : Nat := 0x62657461
+@[adder_pure] abbrev alphaTag : Nat := 0x616c706861
+@[adder_pure] abbrev zetaTag : Nat := 0x7a657461
+@[adder_pure] abbrev dst : Nat := 0x42534232322d506c6f6e6b0b
+@[adder_pure] abbrev limbBits : Nat := 128
+@[adder_pure] abbrev wordBits : Nat := 256
+@[adder_pure] abbrev wordSize : Nat := 32
+@[adder_pure] abbrev selector : Nat := 0x7e4f7a8a
+@[adder_pure] abbrev selectorSize : Nat := 4
+@[adder_pure] abbrev offsetLimit : Nat := 0x10000000000000000
 
 abbrev ql : Point := ⟨
   6924668586545654338134124494140503792,
@@ -132,21 +133,21 @@ abbrev srs1Y : Point := ⟨
   51204270973423812518398004156322358794750850543308997890336308944402771637710⟩
 
 -- Transcript lengths in words, excluding each tag.
-abbrev shortTagBits : Nat := 32
-abbrev longTagBits : Nat := 40
-abbrev gammaWords : Nat := 37
-abbrev betaWords : Nat := 1
-abbrev alphaWords : Nat := 7
-abbrev zetaWords : Nat := 10
-abbrev kzgWords : Nat := 30
-abbrev gammaSize := gammaWords * wordSize + longTagBits / 8
-abbrev betaSize := betaWords * wordSize + shortTagBits / 8
-abbrev alphaSize := alphaWords * wordSize + longTagBits / 8
-abbrev zetaSize := zetaWords * wordSize + shortTagBits / 8
-abbrev kzgSize := kzgWords * wordSize + longTagBits / 8
-abbrev xmdInitSize : Nat := 175
-abbrev xmdStepSize : Nat := 45
-abbrev hashFrInit : Nat := (0x003000 * 2^96 + dst) * 2^136
-abbrev hashFrFirst : Nat := (0x01 * 2^96 + dst) * 2^152
-abbrev hashFrSecond : Nat := (0x02 * 2^96 + dst) * 2^152
+@[adder_pure] abbrev shortTagBits : Nat := 32
+@[adder_pure] abbrev longTagBits : Nat := 40
+@[adder_pure] abbrev gammaWords : Nat := 37
+@[adder_pure] abbrev betaWords : Nat := 1
+@[adder_pure] abbrev alphaWords : Nat := 7
+@[adder_pure] abbrev zetaWords : Nat := 10
+@[adder_pure] abbrev kzgWords : Nat := 30
+@[adder_pure] abbrev gammaSize := gammaWords * wordSize + longTagBits / 8
+@[adder_pure] abbrev betaSize := betaWords * wordSize + shortTagBits / 8
+@[adder_pure] abbrev alphaSize := alphaWords * wordSize + longTagBits / 8
+@[adder_pure] abbrev zetaSize := zetaWords * wordSize + shortTagBits / 8
+@[adder_pure] abbrev kzgSize := kzgWords * wordSize + longTagBits / 8
+@[adder_pure] abbrev xmdInitSize : Nat := 175
+@[adder_pure] abbrev xmdStepSize : Nat := 45
+@[adder_pure] abbrev hashFrInit : Nat := (0x003000 * 0x1000000000000000000000000 + dst) * 0x10000000000000000000000000000000000
+@[adder_pure] abbrev hashFrFirst : Nat := (0x01 * 0x1000000000000000000000000 + dst) * 0x100000000000000000000000000000000000000
+@[adder_pure] abbrev hashFrSecond : Nat := (0x02 * 0x1000000000000000000000000 + dst) * 0x100000000000000000000000000000000000000
 end Vk

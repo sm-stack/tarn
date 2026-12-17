@@ -2804,7 +2804,7 @@ fn osaka_clz() {
     let _guard = lake_guard();
     let tmp = tempfile::tempdir().unwrap();
     let fast = osaka_build(tmp.path(), "clz", |_| {});
-    let scan = osaka_build(tmp.path(), "clz", |c| c["entry"] = "scan256".into());
+    let scan = osaka_build(tmp.path(), "clz", |c| c["entry"] = "scan256Entry".into());
     println!(
         "bit length: CLZ {} B, binary search {} B",
         fast.len(),

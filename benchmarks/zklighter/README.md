@@ -4,36 +4,36 @@
 
 ## Osaka results
 
-Each fixed-key verifier uses **354,685 execution gas** per batch and
-**10,419 runtime bytes**. The corresponding Solidity verifier uses 357,074
-gas and 8,073 bytes. Adder saves 2,389 gas per call and adds 2,346 bytes.
+Each fixed-key verifier uses **354,160 execution gas** per batch and
+**10,281 runtime bytes**. The corresponding Solidity verifier uses 357,074
+gas and 8,073 bytes. Adder saves 2,914 gas per call and adds 2,208 bytes.
 Forge's `lastCallGas` excludes base and calldata gas.
 
 | Mainnet batch | Ethereum key | GitHub key | Adder gas per key | Solidity gas per key |
 |---|---|---|---:|---:|
-| [293213](fixtures/batch-293213.bin) | `true` | `false` | 354,685 | 357,074 |
-| [293211](fixtures/batch-293211.bin) | `true` | `false` | 354,685 | 357,074 |
+| [293213](fixtures/batch-293213.bin) | `true` | `false` | 354,160 | 357,074 |
+| [293211](fixtures/batch-293211.bin) | `true` | `false` | 354,160 | 357,074 |
 
 Both implementations returned the same booleans on both proofs. No
 positive fixture is available for the GitHub key. Both batches informed
 layout selection for each key. The optimizer selected the cascade layout
 from eight passing candidates per key. The manifest sets `inline = "never"`
 to skip an optional frame placement that exceeded the 300-second Lean
-kernel limit for both keys. Both runtimes are byte-identical to `021c476`.
+kernel limit for both keys.
 
-The precompile helpers use `revertString!` for standard errors. The modular
+The precompile helpers use `stringPayload` for standard errors. The modular
 exponentiation failure preserves the reference's unusual encoding, which
 writes all 13 bytes of `error mod exp` but declares a length of 12.
 
-Each key passed two Adder tests, inspection, verification of **58 proof
+Each key passed two Adder tests, inspection, verification of **55 proof
 modules** and a fresh `leanchecker --fresh AuditReplay` check. Each audit
 matched the runtime to `Verified.code`, reported only `[propext, Quot.sound]`
 and passed both tamper checks. All 12 shared Forge tests passed.
 
 | Key | Runtime SHA-256 |
 |---|---|
-| Ethereum | `244167dd625ba579c66e6bd62ea39fa2387b58e2ec882dc8061e6f90c60dc9aa` |
-| GitHub | `ee5a4094e7996233bf8d9acec497e773ad873df2fe7438f83488548879fbd6df` |
+| Ethereum | `4a8056fa5d253eb78990f91290aa7bd32c0c4958f2f465840fecf29632992d2d` |
+| GitHub | `c00a634b38445c4a175034123042348ab0d3fddda3d54f2a2a607aba4595bc7a` |
 
 ## Reproduce
 
@@ -47,7 +47,7 @@ export PATH="$PWD/target/release:$PATH"
 cd benchmarks/zklighter
 make CHECK_JOBS=2 reference
 for project in . .adder/mainnet; do
-  (cd "$project" && adder test && adder build -j 2 --opt-jobs 2 && adder inspect &&
+  (cd "$project" && adder test && adder build --strict-trials -j 2 --opt-jobs 2 && adder inspect &&
     adder verify -j 2 && adder audit -j 2) || exit 1
 done
 forge test -vv

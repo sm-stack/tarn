@@ -13,22 +13,22 @@ function verifyP384SignatureWithHints(
 
 ## Osaka measurements
 
-Across the five signatures, **hinted used 40.11% less execution gas than Base** with the same calldata. **Jacobian used 10.52% more execution gas than Base** and reduced total calldata by 98.15%. Jacobian needs no off-chain inverses. The cost tradeoff depends on how the calling application pays for data.
+Across the five signatures, **hinted used 41.18% less execution gas than Base** with the same calldata. **Jacobian used 9.84% more execution gas than Base** and reduced total calldata by 98.15%. Jacobian needs no off-chain inverses. The cost tradeoff depends on how the calling application pays for data.
 
 | Fixture | Base gas | Hinted gas | Jacobian gas | Hint bytes for Base and hinted | Base and hinted calldata bytes | Jacobian calldata bytes |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| ca1 | 4,953,922 | 2,967,397 | 5,507,534 | 27,456 | 27,972 | 516 |
-| ca2 | 4,950,756 | 2,963,941 | 5,356,334 | 27,408 | 27,940 | 516 |
-| ca3 | 4,944,283 | 2,963,941 | 5,499,134 | 27,408 | 27,940 | 516 |
-| leaf | 4,962,119 | 2,970,853 | 5,599,934 | 27,504 | 28,036 | 516 |
-| cose | 4,938,379 | 2,957,029 | 5,389,934 | 27,312 | 27,844 | 516 |
-| **Total** | **24,749,459** | **14,823,161** | **27,352,870** | **137,088** | **139,732** | **2,580** |
+| ca1 | 4,953,922 | 2,914,261 | 5,473,753 | 27,456 | 27,972 | 516 |
+| ca2 | 4,950,756 | 2,910,786 | 5,322,553 | 27,408 | 27,940 | 516 |
+| ca3 | 4,944,283 | 2,910,786 | 5,465,353 | 27,408 | 27,940 | 516 |
+| leaf | 4,962,119 | 2,917,736 | 5,566,153 | 27,504 | 28,036 | 516 |
+| cose | 4,938,379 | 2,903,836 | 5,356,153 | 27,312 | 27,844 | 516 |
+| **Total** | **24,749,459** | **14,557,405** | **27,183,965** | **137,088** | **139,732** | **2,580** |
 
 | Implementation | Runtime bytes | CREATE gas | Adder proof modules |
 | --- | ---: | ---: | ---: |
 | Base Solidity | 7,671 | 1,568,307 | — |
-| Adder hinted | 4,310 | 895,155 | 33 |
-| Adder Jacobian | 4,779 | 989,083 | 35 |
+| Adder hinted | 4,311 | 895,357 | 32 |
+| Adder Jacobian | 4,929 | 1,019,126 | 33 |
 
 Foundry 1.7.1 ran all 18 tests with the Osaka EVM and solc 0.8.34, optimizer enabled at 10,000 runs. The MODEXP test confirms the EIP-7883 minimum charge with a call that fails at 499 gas and succeeds at 500. The execution figures come from `vm.lastCallGas().gasTotalUsed` immediately after each verifier's `STATICCALL`. They exclude transaction overhead, transaction calldata charges and the caller's work. Calldata includes the selector, ABI offsets, lengths and padding. Jacobian's fourth argument has zero payload bytes.
 
@@ -36,8 +36,8 @@ CREATE gas is the harness's `gas()` difference around the opcode with creation c
 
 | Audited runtime | SHA-256 |
 | --- | --- |
-| Hinted | `eaa989bc80b7982b6c8bee78e80f3afa6c4cacf9d1604ff22e14cbb2460b19e2` |
-| Jacobian | `9ee245838bd1a97cbe954f129be54079d1b08568317148d717e03786db46d6ad` |
+| Hinted | `dbb02b405bc1111267d81e4d754f55065da95eec925b9f6604c23a4ce03b2463` |
+| Jacobian | `f3e2ff2436fce8f5268d322768ebf776ff4e29a73e2bdf7eb0a10d1e25dca52e` |
 
 ## What the implementations check
 
@@ -56,9 +56,9 @@ The five real inputs cover three CA signatures, the leaf certificate and the COS
 
 The constructed cases cover both scalar bounds, high S, coordinate bounds, off-curve keys, malformed lengths, short digests, a digest of n, Q = ±G, mixed addition at Q = ±2G, final infinity and a valid x = n + 2. Hint tests check both scalar inverses, a field inverse, truncation, surplus data, stale hints and a congruent inverse represented by n + 1.
 
-## DX-6B frontend and proof scope
+## Frontend and proof scope
 
-Both projects use closed frames with explicit frame lists, flat word arguments and right-associated products at scalar frame boundaries. The shared arithmetic uses wrapping word operations with explicit carries and borrows. Review the wrapping operations and calldata loads in `adder inspect` alongside the length checks. The checked chain oracle supplies MODEXP results.
+Both projects enable `adder.coreOnly` and use closed frames with explicit frame lists, flat word arguments and right-associated products at scalar frame boundaries. The shared arithmetic uses wrapping word operations with explicit carries and borrows. Review the wrapping operations and calldata loads in `adder inspect` alongside the length checks. The checked chain oracle supplies MODEXP results.
 
 The affine implementation uses a zero-or-one iteration loop so infinity and cancellation skip the hint read. Jacobian stores infinity, Q, G and G + Q in a 16-word array. Two scalar bits give a base index of 0, 4, 8 or 12. This keeps the four limb reads together and avoids recomputing a rule-local selection mask for each limb. The reader regression in [ReadTest.lean](../../formal/Test/ReadTest.lean) covers a retained fallible call followed by a guard inside a conditional. Run `make layout` here for the [heap layout regression](test/layout/src/Main.lean). It keeps guards across two MODEXP allocations and checks access to a table returned by a frame.
 
@@ -72,7 +72,7 @@ Use Lean from `formal/lean-toolchain`, the repository's release Adder binary and
 export LEAN_NUM_THREADS=1 CHECK_JOBS=1 CARGO_BUILD_JOBS=1 RAYON_NUM_THREADS=1
 lake -d formal build Adder Test
 cargo build --release
-make -C benchmarks/nitro-p384 check
+ADDER_STRICT_TRIALS=1 make -C benchmarks/nitro-p384 check layout bench
 ```
 
 The Makefile runs each project sequentially through `adder test`, `adder build -j 1 --opt-jobs 1`, `adder inspect`, `adder verify -j 1` and `adder audit -j 1`. Both manifests use bounded layout search with 10,000 optimizer runs. The test command uses a fast build. Foundry deploys the optimized creation code from each project's `.adder/out/`.

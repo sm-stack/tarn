@@ -7,17 +7,32 @@ sizes exclude creation code.
 
 | Benchmark and fixtures | Execution gas | Verified runtime | Comparison | Proof modules | Forge |
 | --- | ---: | ---: | --- | ---: | ---: |
-| [Broadcaster](broadcaster/README.md) · mainnet slot 2 | 205,970 | 3,664 B | Solidity used 796,502 gas (3.87× as much, a 74.1% saving for Adder). Slot 5 used 205,647 gas in Adder. | 60 | 3/3 |
-| [Falcon-512](falcon512/README.md) · ETHFALCON KAT 16 | 830,567 | 4,677 B | The 100 known-answer tests (KATs) averaged 832,155.15 gas. | 10 | 3/3 |
+| [Broadcaster](broadcaster/README.md) · mainnet slot 2 | 191,844 | 3,629 B | Solidity used 796,502 gas (4.15× as much, a 75.9% saving for Adder). Slot 5 used 191,425 gas in Adder. | 35 | 3/3 |
+| [Falcon-512](falcon512/README.md) · ETHFALCON KAT 16 | 827,495 | 4,675 B | The 100 known-answer tests (KATs) averaged 829,083.15 gas. | 10 | 3/3 |
 | [leanSPHINCS-144](lean-sphincs-144/README.md) · `key0_0` | 70,642 | 21,690 B | 13.7% below official Solidity (81,822) and 39 gas below hand-tuned ZeroDev (70,681). The `kat` fixture used 70,629 gas. | 220 | 4/4 |
 | [leanSPHINCS-160](lean-sphincs-160/README.md) · `key0_0` | 79,193 | 24,558 B | Ten valid calls averaged 79,203.9 gas vs 90,019.8 for Solidity (−12.0%). Only 18 B remain under EIP-170. | 190 | 12/12 |
 | [ML-DSA-44](mldsa/README.md) · `seed` | 1,127,041 kernel / 1,133,555 adapted | 19,266 B kernel | Adder used less gas on 100/100 KATs, totaling 161,114,726 gas vs 172,581,722 for Fireblocks (−6.64%). | 39 | 15/15 |
-| [Lighter BLS12-381 PLONK](zklighter/README.md) · batches 293213 and 293211 | 354,685 | 10,419 B | Solidity used 357,074 gas (−0.67% for Adder) and 8,073 B. | 58 per key | 12/12 |
+| [Lighter BLS12-381 PLONK](zklighter/README.md) · batches 293213 and 293211 | 354,160 | 10,281 B | Solidity used 357,074 gas (−0.82% for Adder) and 8,073 B. | 55 per key | 12/12 |
 | [Ziren STARK](ziren/README.md) · `CompactShrink` | **9,734,019** raw / 10,037,150 Mode 3 | 47,639 B across 3 contracts | OPSuccinct used 10,580,055 gas raw (−8.00% for Adder) and 10,790,610 in Mode 3 (−6.98%). | 286 | 5/5 |
 | [Airbender v3](airbender/README.md) · `ethproofs_soundcalc` | **3,327,543** raw / 3,489,804 wrapped | 42,856 B across 2 contracts | ZKsync’s published Yul verifier used 3,656,477 gas. Adder saved 9.00% raw and 4.56% wrapped. | 125 | 54/54 |
 | [Curve StableSwap-NG Math](curve-stableswap/README.md) · 13 fixtures covering `get_D`, `get_y` and `get_y_D` on 2-, 3- and 4-coin pools plus `exp` | 39,292 total | 2,577 B | Solidity 0.8.30 (`--via-ir`) used 74,150 gas (−47.0% for Adder) and 2,825 B. | 13 | 14/14 (5 × 512 = 2,560 fuzz runs) |
-| [leanXMSS](lean-xmss/README.md) | 13,140 | 7,941 B | Adder saved 9.77% vs EF Yul (14,563), 26.67% vs sys-asm (17,920) and 94.45% vs Solidity (236,633). | 63 | 2/2 |
-| [Nitro P-384](nitro-p384/README.md) · 5 signatures | 14,823,161 hinted (~2.96M/sig) / 27,352,870 Jacobian (~5.47M/sig) | 4,310 B / 4,779 B | Hinted saved 40.11% vs Base Solidity (24,749,459). Jacobian used 0 B of hints and reduced calldata by 98.15%. | 33 / 35 | 18/18 combined |
+| [leanXMSS](lean-xmss/README.md) | 13,137 | 7,940 B | Adder saved 9.79% vs EF Yul (14,563), 26.69% vs sys-asm (17,920) and 94.45% vs Solidity (236,633). | 62 | 2/2 |
+| [Nitro P-384](nitro-p384/README.md) · 5 signatures | 14,557,405 hinted (~2.91M/sig) / 27,183,965 Jacobian (~5.44M/sig) | 4,311 B / 4,929 B | Hinted saved 41.18% vs Base Solidity (24,749,459). Jacobian used 0 B of hints and reduced calldata by 98.15%. | 32 / 33 | 18/18 combined |
+
+<details>
+<summary>Runtime SHA-256 digests for the five Core ports</summary>
+
+| Decoded runtime | SHA-256 |
+| --- | --- |
+| Broadcaster | `97030fb1322f7750aa3372b465751e82ecf829ab07315d7fd6cab26f97842fb7` |
+| Falcon-512 | `0ecae535863f9047f147294eea6d81c971cded1e2af1acf41ba186e3bbbd74c1` |
+| Lighter · Ethereum | `4a8056fa5d253eb78990f91290aa7bd32c0c4958f2f465840fecf29632992d2d` |
+| Lighter · GitHub | `c00a634b38445c4a175034123042348ab0d3fddda3d54f2a2a607aba4595bc7a` |
+| leanXMSS | `3e5d7a936b816d66e56567bc9073493533ca38a32d7643178aff8363b221e430` |
+| Nitro P-384 · hinted | `dbb02b405bc1111267d81e4d754f55065da95eec925b9f6604c23a4ce03b2463` |
+| Nitro P-384 · Jacobian | `f3e2ff2436fce8f5268d322768ebf776ff4e29a73e2bdf7eb0a10d1e25dca52e` |
+
+</details>
 
 ## How to read the results
 

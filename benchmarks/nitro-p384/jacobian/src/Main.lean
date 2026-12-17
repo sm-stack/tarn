@@ -1,5 +1,7 @@
 -- SPDX-License-Identifier: MIT
 import Field384
+set_option adder.coreOnly true
+open Adder.Core hiding call
 open Adder.Surface Field384
 open scoped Adder.Surface.WordOps
 set_option adder.closedFrames true
@@ -12,7 +14,7 @@ structure Jacobian where
 def origin : Jacobian := ⟨zero, one, zero⟩
 
 -- dbl-2001-b, a = -3. A zero Z remains zero.
-abbrev XYZ := Nat × Nat × Nat × Nat × Nat × Nat
+@[adder_pure] abbrev XYZ := Nat × Nat × Nat × Nat × Nat × Nat
 
 def unpack (t : XYZ) : Jacobian :=
   let (xh, xl, yh, yl, zh, zl) := t
@@ -56,18 +58,17 @@ def differences (xh xl yh yl zh zl qxh qxl qyh qyl : Nat) : XYZ :=
   (zz.hi, zz.lo, h.hi, h.lo, r.hi, r.lo)
 
 -- madd-2007-bl with a separate tangent case. (0,0) denotes affine infinity.
-def mixed (xh xl yh yl zh zl qxh qxl qyh qyl : Nat) : May XYZ := do
+def mixed (xh xl yh yl zh zl qxh qxl qyh qyl : Nat) : View XYZ :=
   let a : Jacobian := ⟨⟨xh, xl⟩, ⟨yh, yl⟩, ⟨zh, zl⟩⟩
   let q : Point := ⟨⟨qxh, qxl⟩, ⟨qyh, qyl⟩⟩
-  if (isZero q.x &&& isZero q.y) = 1 then return coords a
-  if isZero a.z = 1 then return coords ⟨q.x, q.y, one⟩
-  let (zzh, zzl, dh, dl, rh, rl) := differences xh xl yh yl zh zl qxh qxl qyh qyl
+  branch ((isZero q.x &&& isZero q.y) = 1) (ret (coords a)) <|
+  branch (isZero a.z = 1) (ret (coords ⟨q.x, q.y, one⟩)) <|
+  seq (m := View) (ret (differences xh xl yh yl zh zl qxh qxl qyh qyl)) fun (zzh, zzl, dh, dl, rh, rl) =>
   let h : F := ⟨dh, dl⟩
   let r : F := ⟨rh, rl⟩
-  if isZero h = 1 then
-    if isZero r = 1 then return dbl xh xl yh yl zh zl
-    return coords origin
-  return secant xh xl yh yl zh zl zzh zzl dh dl rh rl
+  branch (isZero h = 1)
+    (branch (isZero r = 1) (ret (dbl xh xl yh yl zh zl)) (ret (coords origin)))
+    (ret (secant xh xl yh yl zh zl zzh zzl dh dl rh rl))
 
 -- Compute the slope inputs separately from the inverse. At Q = -G
 -- the affine sum is infinity, represented by the empty table entry.
@@ -85,46 +86,46 @@ def jointPoint (xh xl nh nl ih il : Nat) : Nat × Nat × Nat × Nat :=
   let y := sub (mul slope (sub g.x x)) g.y
   (x.hi, x.lo, y.hi, y.lo)
 
-def joint [ChainCtx] (xh xl yh yl : Nat) : May (Nat × Nat × Nat × Nat) := do
+def joint (xh xl yh yl : Nat) : View (Nat × Nat × Nat × Nat) :=
   let (opposite, nh, nl, dh, dl) := slopeInputs xh xl yh yl
-  let (ih, il) ← inverse dh dl p.hi p.lo
+  seq (inverse dh dl p.hi p.lo) fun (ih, il) =>
   let (x, y, z, t) := jointPoint xh xl nh nl ih il
   let sum := selectPoint opposite infinity ⟨⟨x, y⟩, ⟨z, t⟩⟩
-  return (sum.x.hi, sum.x.lo, sum.y.hi, sum.y.lo)
+  ret (sum.x.hi, sum.x.lo, sum.y.hi, sum.y.lo)
 
-def bitAt (a : F) (i : Nat) : Limb :=
+@[plain_fn] def bitAt (a : F) (i : Nat) : Limb :=
   ((a.lo >>> i) ||| (a.hi >>> (Adder.wsub i 256))) &&& 1
 
-def shamir (uh ul vh vl qxh qxl qyh qyl bxh bxl byh byl : Nat) : May XYZ := do
+def shamir (uh ul vh vl qxh qxl qyh qyl bxh bxl byh byl : Nat) : View XYZ :=
   let u : F := ⟨uh, ul⟩
   let v : F := ⟨vh, vl⟩
   -- Table indexed by the current pair of scalar bits, four limbs per point.
   let table := #[0, 0, 0, 0, qxh, qxl, qyh, qyl, g.x.hi, g.x.lo, g.y.hi, g.y.lo, bxh, bxl, byh, byl]
-  let mut acc := coords origin
-  for i in [:384] do
+  seq (m := View) (forLoop 384 (coords origin) fun i acc =>
     let (xh, xl, yh, yl, zh, zl) := acc
     let a := unpack (dbl xh xl yh yl zh zl)
     let j := Adder.wsub 383 i
     let gBit := bitAt u j
     let qBit := bitAt v j
     let k := 8 * gBit + 4 * qBit
-    acc ← mixed a.x.hi a.x.lo a.y.hi a.y.lo a.z.hi a.z.lo
-      table[k]! table[k+1]! table[k+2]! table[k+3]!
-  return acc
+    seq (mixed a.x.hi a.x.lo a.y.hi a.y.lo a.z.hi a.z.lo
+      table[k]! table[k+1]! table[k+2]! table[k+3]!) fun next => ret (.cont next)) fun result => ret result
 
-def matchesX (a : Jacobian) (r : F) : Nat :=
+@[plain_fn] def matchesX (a : Jacobian) (r : F) : Nat :=
   let zz := sq a.z
   let alt := plus r n
   Adder.wiszero (isZero a.z) &&& (equal a.x (mul r zz) ||| (below alt p &&& equal a.x (mul alt zz)))
 
 @[external]
-def verifyP384SignatureWithHints [ChainCtx] (hash signature pubKey _inverseHints : BytesSlice) : View Bool := do
-  let (r, s, q) ← inputs signature pubKey
-  if valid r s q == 0 then return false
-  let h ← readHash hash
-  let w ← Checked.lift (inverse s.hi s.lo n.hi n.lo)
-  let u ← Checked.lift (scalarMul h.hi h.lo w.1 w.2)
-  let v ← Checked.lift (scalarMul r.hi r.lo w.1 w.2)
-  let (xh, xl, yh, yl) ← Checked.lift (joint q.x.hi q.x.lo q.y.hi q.y.lo)
-  let a ← Checked.lift (shamir u.1 u.2 v.1 v.2 q.x.hi q.x.lo q.y.hi q.y.lo xh xl yh yl)
-  return matchesX (unpack a) r == 1
+def verifyP384SignatureWithHints (hash signature pubKey _inverseHints : BytesSlice) : View Bool :=
+  seq (inputs signature pubKey) fun (r, s, q) =>
+  branch (valid r s q = 0) (ret false) <|
+  adder_do
+    let h ← readHash hash
+    let w ← inverse s.hi s.lo n.hi n.lo
+    let u ← scalarMul h.hi h.lo w.1 w.2
+    let v ← scalarMul r.hi r.lo w.1 w.2
+    let (xh, xl, yh, yl) ← joint q.x.hi q.x.lo q.y.hi q.y.lo
+    let a ← shamir u.1 u.2 v.1 v.2 q.x.hi q.x.lo q.y.hi q.y.lo xh xl yh yl
+    let (xh, xl, yh, yl, zh, zl) := a
+    if matchesX ⟨⟨xh, xl⟩, ⟨yh, yl⟩, ⟨zh, zl⟩⟩ r == 1 then return true else return false

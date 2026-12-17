@@ -97,28 +97,30 @@ def abiBytes32Array := abiUintArray
 
 -- Validate the parent head before accepting a relative pointer. The
 -- subtraction bounds the addition even for a malicious 256-bit offset.
-def abiPointer (cd : Call) (base slot width : Nat) : May Nat := do
+private def withAbiPointer (cd : Call) (base slot width : Nat) (k : Nat → May α) : May α :=
   let size := dataSize cd
   let rel := cd (wadd base (wmul slot 32))
   let room := wsub size base
   let head := wand (wiszero (wlt size base)) (wlt slot width)
   let aligned := wand (wiszero (wmod rel 32)) (wiszero (wlt (wdiv rel 32) width))
   let valid := wand (wand head aligned) (wiszero (wlt room rel))
-  if valid = 0 then throw []
+  if valid = 0 then .error [] else
   -- An unselected branch may still compute a hash. At the end of the
   -- input there is no length word, so the tail check masks its length.
-  return choose valid (wadd base rel) size
+  k (choose valid (wadd base rel) size)
+
+def abiPointer (cd : Call) (base slot width : Nat) : May Nat :=
+  withAbiPointer cd base slot width Except.ok
 
 def abiTailAt (cd : Call) (base slot : Nat) (capacity : Nat → Nat)
-    (width : Nat := wadd slot 1) : May (Nat × Nat) := do
-  let ptr ← abiPointer cd base slot width
+    (width : Nat := wadd slot 1) : May (Nat × Nat) :=
+  withAbiPointer cd base slot width fun ptr =>
   let size := dataSize cd
   let start := wadd ptr 32
   let len := cd ptr
   let fits := wand (wiszero (wlt (wsub size ptr) 32))
     (wiszero (wlt (capacity (wdiv (wsub size start) 32)) len))
-  if fits = 0 then throw []
-  return (start, wmul len fits)
+  if fits = 0 then .error [] else .ok (start, wmul len fits)
 
 def checkedSlice (n bound : Nat) (ws : List Nat) : May (List Nat) := do
   if wlt n bound = 0 then throw []
@@ -132,9 +134,8 @@ def checkedBool (x : Nat) : May Nat := do
   if wlt x 2 = 0 then throw []
   return x
 
-def checkedWord (x bound : Nat) : May Nat := do
-  if wlt x bound = 0 then throw []
-  return x
+def checkedWord (x bound : Nat) : May Nat :=
+  if wlt x bound = 0 then .error [] else .ok x
 
 -- Bias the signed interval across zero into [0, 2^bits) modulo W.
 -- Keep the constant on the left. Nat.add recurses on its right argument,

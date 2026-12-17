@@ -64,7 +64,8 @@ theorem verifyChecked_eq (cd : Call) (off root leaf : Word) :
 
 theorem baby_eq (cd : Call) : @babyScalar ⟨cd⟩ = compute cd := by
   unfold babyScalar compute
-  simp only [bind_assoc, pure_bind]
+  simp only [Ap.coreSeq, Ap.coreLoop, Ap.coreRet, Ap.resumeOk, Surface.View.runBind,
+    Surface.View.runRange, Surface.View.runPure, Surface.View.context, forIn_turns, pure_bind]
   rfl
 
 def uncheckedSum (cd : Call) (off : Word) :=

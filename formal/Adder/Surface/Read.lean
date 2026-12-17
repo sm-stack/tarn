@@ -1028,6 +1028,11 @@ partial def head (env : Array Expr) (e : Expr) : ReadM Expr := do
     let fn := e.getAppFn
     let args := e.getAppArgs
     match fn with
+    | .letE .. =>
+      -- Keep the Call on a let-bound View so its Core action is saturated.
+      if args.size == 1 && (← get).call == some (args[0]!.instantiateRev env) then
+        return ← head #[] (applyCall (fn.instantiateRev env) (args[0]!.instantiateRev env))
+      enter env fn env args 0
     | .lam .. => enter env fn env args 0
     | .const name us =>
       if adder.coreOnly.get (← getOptions) &&
@@ -1035,6 +1040,11 @@ partial def head (env : Array Expr) (e : Expr) : ReadM Expr := do
         throwError "adder.coreOnly: forbidden legacy operation {name}"
       if name.getPrefix == `Adder.Core then
         return ← readCore name (args.map (·.instantiateRev env))
+      -- A Bool returned by a Core branch is already a word slot. The
+      -- ABI encoder projects it with Bool.toNat after joining the arms.
+      if name == ``Bool.toNat && args.size == 1 && (← get).arr then
+        let flag := args[0]!.instantiateRev env
+        if flag.isMVar && (← get).atoms.contains flag.mvarId! then return flag
       if name == ``tagged || name == ``stepOf || isOperation name then return e.instantiateRev env
       if isPrecompileCall name || name == ``precompileBytes ||
           (name == ``Option.getD && args.size == 3 &&
@@ -3251,15 +3261,36 @@ theorem frameChoice {α β : Type} (p : Prop) [Decidable p] (a b : May α) (k : 
     Except.bind (if p then a else b) k = if p then Except.bind a k else Except.bind b k := by
   split <;> rfl
 
+-- A legacy caller can bind a direct decoder result. Simplify those
+-- constructors just as pure_bind and raiseBind do for pure and throw.
+private theorem bindOk {α β : Type} (x : α) (k : α → May β) :
+    ((Except.ok x : May α) >>= k) = k x := rfl
+
+private theorem bindError {α β : Type} (e : List Nat) (k : α → May β) :
+    ((Except.error e : May α) >>= k) = .error e := rfl
+
+private theorem resumePure {α β : Type} (x : α) (k : α → May β) :
+    Except.bind (pure x : May α) k = k x := rfl
+
+private theorem resumeContext {β : Type} (x : Call) (k : Call → May β) :
+    Except.bind (pure x : May Call) k = k x := rfl
+
 def inlineLink (rhs primary : Expr) (caller : Name := .anonymous) : MetaM Expr := do
   let env ← getEnv
   let mut rules : SimpTheorems := {}
+  unless adder.coreOnly.get (← getOptions) do
+    rules ← rules.addConst ``bindOk
+    rules ← rules.addConst ``bindError
   for lemma in [``hashSuffix, ``bind_assoc, ``pure_bind, ``idBind, ``bindIf, ``pureStepIf, ``Nat.beq_eq, ``Nat.beq_eq_true_eq, ``chooseEq,
       ``chooseNe, ``chooseLt, ``chooseLe, ``raiseBind, ``testNot, ``decide_eq_true_eq, ``Bool.not_eq_true, ``decide_eq_false_iff_not] do
     rules ← rules.addConst lemma
   if adder.coreOnly.get (← getOptions) || rhs.getUsedConstants.any (fun c => c.getPrefix == `Adder.Core || (env.find? c).any fun info =>
       info.value?.any fun v => v.getUsedConstants.any (·.getPrefix == `Adder.Core)) then
-    for lemma in coreRules ++ [``flagOff, ``frameBind, ``frameChoice] do
+    -- Closed frames rely on sharing the results of word reads. Substituting
+    -- every read here forces the kernel to expand the entire ABI continuation.
+    -- Only the call itself must be exposed for a fold over calldata.
+    let resume := if adder.closedFrames.get (← getOptions) then ``resumeContext else ``resumePure
+    for lemma in coreRules ++ [resume, ``flagOff, ``frameBind, ``frameChoice] do
       rules ← rules.addConst lemma
   let mut inline : NameSet := {}
   let mut todo := rhs.getUsedConstants
@@ -3281,7 +3312,11 @@ def inlineLink (rhs primary : Expr) (caller : Name := .anonymous) : MetaM Expr :
     -- the concrete source constructors in the proof of the caller.
     if info.type.isAppOf ``Array && env.contains (c.appendAfter "_lt") then continue
     let structured := info.type.getUsedConstants.any fun n => n == ``Array || n == ``Option
-    if adder.scalarFrames.get (← getOptions) && plainFn.hasTag env c &&
+    -- A fallible record frame also needs its constructor exposed before
+    -- the caller can match a loop over the unpacked slots.
+    let record := adder.coreOnly.get (← getOptions) && givesMay info.type &&
+      info.type.getUsedConstants.any (recordType env)
+    if !record && adder.scalarFrames.get (← getOptions) && plainFn.hasTag env c &&
         !(structured && info.value.getUsedConstants.any (·.getPrefix == `Adder.Core)) &&
         !inlineHelper env c && !expandAt (← getOptions) c (some 0) caller then
       -- An array choice moves its continuation into each arm. Distribute
@@ -3636,7 +3671,20 @@ partial def linkTurn (goal : MVarId) (fields : List Expr) (cont : Bool := false)
   else
     let some (_, lhs, rhs) := (← goal.getType).eq? | throwError "expected a turn equation"
     if cont && (rhs.headBeta.isAppOf ``_root_.ite || rhs.headBeta.isAppOf ``Except.bind || (rhs.headBeta.isAppOfArity ``Bind.bind 6 && (rhs.headBeta.getArg! 4).isAppOf ``loopExc)) then
-      let pr ← linkPure lhs rhs.headBeta
+      -- Splitting the loop state can resolve an option match. Distribute
+      -- its newly exposed tests before matching the continuation.
+      let target := rhs.headBeta
+      if target.isAppOfArity ``Except.bind 5 && adder.coreOnly.get (← getOptions) then
+        if let some n := (target.getArg! 3).getAppFn.constName? then
+          if (← getMatcherInfo? n).isSome then
+            let mut rules : SimpTheorems := {}
+            for lemma in [``frameChoice, ``frameBind, ``Ap.resumeOk, ``Ap.resumeFail, ``resumePure] do
+              rules ← rules.addConst lemma
+            let (r, _) ← Meta.simp target (← Simp.mkContext (simpTheorems := #[rules]))
+            let pr ← mkEqTrans (← linkPure lhs r.expr) (← mkEqSymm (← r.getProof))
+            goal.assign (← cutLink (← goal.getType) pr)
+            return
+      let pr ← linkPure lhs target
       goal.assign (← cutLink (← goal.getType) pr)
       return
     let post : Simp.Simproc := fun e => do
@@ -5776,7 +5824,7 @@ def lowerEntry (source : Name) : CommandElabM (Option Name) := do
             withLocalDeclD `cd (mkConst ``Call) fun cd =>
               mkLambdaFVars #[cd] (helper.value.beta #[contextArg helper.type.bindingDomain! cd])
           else pure helper.value
-        lowerValue rhs inline links ((!adder.coreOnly.get (← getOptions) && hasJoin rhs) || (!view && !helper.type.getUsedConstants.contains ``May))
+        lowerValue rhs inline links ((adder.coreOnly.get (← getOptions) || hasJoin rhs) || (!view && !helper.type.getUsedConstants.contains ``May))
       let type ← liftTermElabM <| inferType value
       liftCoreM <| addDecl (.defnDecl {helper with name, type, value})
       elabCommand (← `(attribute [plain_fn] $(mkIdent (`_root_ ++ name))))
@@ -5793,7 +5841,7 @@ def lowerEntry (source : Name) : CommandElabM (Option Name) := do
     links := links.push link
     if let some witness ← witnessFrame name then links := links.push witness
   let .defnInfo info ← getConstInfo source | return none
-  let share := (!adder.coreOnly.get (← getOptions) && hasJoin info.value) || links.isEmpty && all.any fun n => (env.find? n).any fun
+  let share := (adder.coreOnly.get (← getOptions) || hasJoin info.value) || links.isEmpty && all.any fun n => (env.find? n).any fun
     | .defnInfo d => (isView d.type || d.type.getUsedConstants.any (fun c => c == ``CallCtx || c == ``ChainCtx)) && d.value.getUsedConstants.contains ``ForIn.forIn
     | _ => false
   let (value,proof) ← liftTermElabM <| lowerValue info.value inline links share

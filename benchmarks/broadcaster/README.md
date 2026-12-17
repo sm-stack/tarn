@@ -4,18 +4,20 @@
 
 The verifier checks a block header and two Merkle Patricia trie proofs
 against a trusted block hash. The caller must establish block finality.
-The verified runtime occupies **3,664 bytes**. On [mainnet slot 2](mainnet.json)
-the [Solidity wrapper](Reference.sol) used 3.87× as much execution gas.
+The verified runtime occupies **3,629 bytes**. On [mainnet slot 2](mainnet.json)
+the [Solidity wrapper](Reference.sol) used 4.15× as much execution gas.
 
 | Input | Result | Adder execution gas | Solidity execution gas | Adder transaction gas |
 | --- | ---: | ---: | ---: | ---: |
-| Slot 2 | 18 | **205,970** | 796,502 | 346,026 |
-| Slot 5 | 0 | **205,647** | 777,481 | 347,871 |
+| Slot 2 | 18 | **191,844** | 796,502 | 331,900 |
+| Slot 5 | 0 | **191,425** | 777,481 | 333,649 |
 
-Verification passed for **60 proof modules**. The audit matched the runtime
+Verification passed for **35 proof modules**. The audit matched the runtime
 to `Verified.code`, checked both tamper cases and passed fresh kernel replay
 (`leanchecker --fresh AuditReplay`). The expanded `contract.entry` and the
 proof use `[propext, Quot.sound]`.
+
+Runtime SHA-256 is `97030fb1322f7750aa3372b465751e82ecf829ab07315d7fd6cab26f97842fb7`.
 
 [Forge](test/Broadcaster.t.sol) passed all three tests, including a wrong
 header hash that reverted with `WrongHeader`. Its slot 2 execution log
@@ -37,7 +39,7 @@ cargo build --release --workspace
 export PATH="$PWD/target/release:$PATH"
 cd benchmarks/broadcaster
 adder test
-adder build -j 2
+adder build --strict-trials -j 2 --opt-jobs 2
 adder inspect
 adder verify -j 2
 adder audit -j 2

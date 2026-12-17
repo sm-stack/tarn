@@ -168,6 +168,7 @@ open Adder.Surface
 structure Pair where
   x : Nat
   y : Nat
+  deriving Inhabited
 
 buffer! Scratch [pad : 1, lane : 4]
 table! roots : Array Nat := #[3, 5, 7, 9]
@@ -303,4 +304,84 @@ def useArray (n : Nat) : View Nat := adder_do
 plain_kernel useArray
 example : useArray.rawFns.length = 1 := by decide +kernel
 
+-- WordOps remains wrapping inside a pure expression. A nested action on
+-- the right of && must be short-circuited and its comparison coerced to Bool.
+open scoped Adder.Surface.WordOps in
+def guardedWord (x : Nat) : View Nat := adder_do
+  require! !(x == 0) && (← View.calldataLength) >= 4, stringPayload "bad input"
+  return Adder.wmulmod (x + 1) 3 17
+plain_kernel guardedWord
+
+example (cd : Adder.Call) : guardedWord 0 cd = .error (stringPayload "bad input") := by
+  unfold guardedWord Adder.Core.seq Adder.Core.req Adder.Core.branch Adder.Core.ret
+  rfl
+
+open scoped Adder.Surface.WordOps in
+def wrappedWord (x : Nat) : View Nat := adder_do
+  return if x == 0 then 0 else x + 1
+plain_kernel wrappedWord
+example (cd : Adder.Call) : wrappedWord (Adder.W - 1) cd = .ok 0 := by
+  unfold wrappedWord Adder.Core.ret
+  rfl
+
+def folded (x : Nat) : View Nat :=
+  Adder.Core.ret (foldRange 1 4 x fun i acc => Adder.wadd acc i)
+plain_kernel folded
+example (cd : Adder.Call) : folded 2 cd = .ok 8 := by
+  rw [folded, Adder.Ap.coreRet]
+  congr 1
+  decide +kernel
+
+-- The result of a retained frame is unpacked into slots before the next
+-- loop. The second loop returns an option whose success arm can revert.
+@[plain_fn] def countPair (n : Nat) : View Pair := adder_do
+  let mut x := 0
+  for _ in [0:n] do
+    x := Adder.wadd x 1
+  require! x == n, Missing
+  return Pair.mk x n
+
+def lastPair (n : Nat) : View (Option Pair) := adder_do
+  let p ← countPair n
+  let mut result : Option Pair := none
+  for i in [0:4] do
+    let byte ← View.byteAt i
+    if byte == p.x then
+      result := some (Pair.mk i p.y)
+      break
+  return result
+
+def useLast (n : Nat) : View Nat := adder_do
+  let some p ← lastPair n | revert! Missing
+  require! p.x < p.y, Missing
+  return p.y
+plain_kernel useLast
+
+-- Closed frames keep individual reads shared. The context itself must
+-- reduce so that the pure fold receives the same call as the entry.
+def contextFold (n : Nat) : View Nat :=
+  Adder.Core.seq (m := View) View.context fun cd =>
+  Adder.Core.seq (m := View) (View.loadWord n) fun x =>
+  Adder.Core.ret (foldRange 0 2 x fun i acc => Adder.wadd acc (cd i))
+set_option adder.closedFrames true in
+plain_kernel contextFold
+
 end CoreFeatures
+
+namespace CoreAbi
+open Adder.Surface
+
+-- A pure View read precedes the loop, and the ABI encodes its Boolean result.
+@[external] def containsByte (xs : BytesSlice) : View Bool := adder_do
+  let endPos ← View.calldataLength
+  require! Adder.wadd xs.off xs.len <= endPos
+  let mut found := 0
+  for i in [0:xs.len] do
+    let b ← View.byteAt (Adder.wadd xs.off i)
+    found := Adder.wor found (Adder.weq b 1)
+  return found == 1
+
+run_cmd do discard <| Adder.Prelude.exportContract `CoreAbi.router
+plain_kernel router.entry
+
+end CoreAbi

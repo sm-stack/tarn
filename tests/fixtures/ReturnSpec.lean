@@ -18,7 +18,7 @@ theorem echo_bytes (cd : Call) (off n : Nat) (hs : Prelude.selector cd = 0x624fb
   unfold Prelude.selector at hs
   simp [weq, hs, hv, wiszero, wlt, Nat.not_lt.mpr hd, wand, decoded]
   change result cd (Outcome.of (if wlt n (2^248) = 0 then .error [] else .ok [2,off,n,32,n])) = _
-  rw [wlt, if_pos fit]
+  rw [wlt, ite_eq_left fit]
   rfl
 
 theorem array_words (cd : Call) (off n : Nat) (hs : Prelude.selector cd = 0xdc95fc7e)
@@ -31,7 +31,7 @@ theorem array_words (cd : Call) (off n : Nat) (hs : Prelude.selector cd = 0xdc95
   unfold Prelude.selector at hs
   simp [weq, hs, hv, wiszero, wlt, Nat.not_lt.mpr hd, wand, decoded]
   change result cd (Outcome.of (if wlt n (2^243) = 0 then .error [] else .ok [2,off,wmul n 32,32,n])) = _
-  rw [wlt, if_pos fit, wmul, Nat.mul_comm n, Nat.mod_eq_of_lt (Nat.lt_trans hn (by decide : limit < 2^256))]
+  rw [wlt, ite_eq_left fit, wmul, Nat.mul_comm n, Nat.mod_eq_of_lt (Nat.lt_trans hn (by decide : limit < 2^256))]
   rfl
 
 open Lean in

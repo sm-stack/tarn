@@ -1,6 +1,8 @@
 -- SPDX-License-Identifier: MIT
 import Adder.Prelude
 import Adder.Precompiles
+set_option adder.coreOnly true
+open Adder.Core
 open Adder.Surface
 
 namespace Field384
@@ -26,14 +28,14 @@ def g : Point :=
 def zero : F := ⟨0, 0⟩
 def one : F := ⟨0, 1⟩
 def infinity : Point := ⟨zero, zero⟩
-def isZero (x : F) : Nat := Adder.wiszero (x.hi ||| x.lo)
-def equal (x y : F) : Nat := Adder.weq x.hi y.hi &&& Adder.weq x.lo y.lo
-def below (x y : F) : Nat :=
+@[adder_pure] def isZero (x : F) : Nat := Adder.wiszero (x.hi ||| x.lo)
+@[adder_pure] def equal (x y : F) : Nat := Adder.weq x.hi y.hi &&& Adder.weq x.lo y.lo
+@[adder_pure] def below (x y : F) : Nat :=
   Adder.wlt x.hi y.hi ||| (Adder.weq x.hi y.hi &&& Adder.wlt x.lo y.lo)
 
 -- Only the limb arithmetic wraps. Carry and borrow are explicit.
 
-def carry (a b : Limb) : Limb := Adder.wlt a b
+@[adder_pure] def carry (a b : Limb) : Limb := Adder.wlt a b
 
 def plus (a b : F) : F :=
   let lo := a.lo + b.lo
@@ -104,44 +106,44 @@ def mul (a b : F) := field (mulLimbs a.hi a.lo b.hi b.lo)
 def sq (a : F) : F := mul a a
 
 -- Both MODEXP layouts have a 64-byte output and nine input words.
-def power [ChainCtx] (baseLen expLen a b c d mh ml : Nat) : May (Nat × Nat) := do
+def power (baseLen expLen a b c d mh ml : Nat) : View (Nat × Nat) :=
   let words := #[baseLen, expLen, 64, a, b, c, d, mh, ml]
-  let hi ← Adder.Precompiles.limb Adder.oracleCall .modexp words 1
-  let lo ← Adder.Precompiles.limb Adder.oracleCall .modexp words 2
-  return (hi, lo)
+  seq (m := View) (preArray .modexp words 0 9 1) fun result =>
+  seq (m := View) (expect result []) fun hi =>
+  seq (m := View) (preArray .modexp words 0 9 2) fun result =>
+  seq (m := View) (expect result []) fun lo =>
+  ret (hi, lo)
 
-def scalarMul [ChainCtx] (ah al bh bl : Nat) : May (Nat × Nat) := do
-  let (hi, mid, lo) := wide ah al bh bl
-  let (h, l) ← power 96 32 hi mid lo 1 n.hi n.lo
-  return (h, l)
+def scalarMul (ah al bh bl : Nat) : View (Nat × Nat) :=
+  seq (m := View) (ret (wide ah al bh bl)) fun (hi, mid, lo) =>
+  seq (power 96 32 hi mid lo 1 n.hi n.lo) fun (h, l) => ret (h, l)
 
 -- Fermat, for m = n or p (both have low word > 2).
-def inverse [ChainCtx] (ah al mh ml : Nat) : May (Nat × Nat) := do
-  let (h, l) ← power 64 64 ah al mh (ml - 2) mh ml
-  return (h, l)
+def inverse (ah al mh ml : Nat) : View (Nat × Nat) :=
+  seq (power 64 64 ah al mh (ml - 2) mh ml) fun (h, l) => ret (h, l)
 
-def read384 (off : Nat) : View F := do
-  let top ← View.loadWord off
-  let lo ← View.loadWord (Adder.wadd off 16)
-  return ⟨top >>> 128, lo⟩
+def read384 (off : Nat) : View F :=
+  seq (View.loadWord off) fun top =>
+  seq (View.loadWord (Adder.wadd off 16)) fun lo =>
+  ret (⟨top >>> 128, lo⟩)
 
-def readHash (hash : BytesSlice) : View F := do
-  require! hash.len <= 48, stringPayload "U384: not 384"
+def readHash (hash : BytesSlice) : View F :=
+  seq (m := View) (req (hash.len <= 48) (stringPayload "U384: not 384")) fun _ =>
   -- Load ending at the slice boundary. Mask bytes before the digest.
   let stop := Adder.wadd hash.off hash.len
-  let hi ← View.loadWord (Adder.wsub stop 48)
-  let lo ← View.loadWord (Adder.wsub stop 32)
+  seq (View.loadWord (Adder.wsub stop 48)) fun hi =>
+  seq (View.loadWord (Adder.wsub stop 32)) fun lo =>
   let bits : Limb := hash.len * 8
-  return ⟨(hi >>> 128) &&& ((1 <<< (bits - 256)) - 1) * (1 - carry bits 256),
+  ret ⟨(hi >>> 128) &&& ((1 <<< (bits - 256)) - 1) * (1 - carry bits 256),
           lo &&& ((1 <<< bits) - 1)⟩
 
-def inputs (signature pubKey : BytesSlice) : View (F × F × Point) := do
-  require! signature.len == 96 && pubKey.len == 96, stringPayload "U384: not 768"
-  let r ← read384 signature.off
-  let s ← read384 (Adder.wadd signature.off 48)
-  let x ← read384 pubKey.off
-  let y ← read384 (Adder.wadd pubKey.off 48)
-  return (r, s, ⟨x, y⟩)
+def inputs (signature pubKey : BytesSlice) : View (F × F × Point) :=
+  seq (m := View) (req (signature.len == 96 && pubKey.len == 96) (stringPayload "U384: not 768")) fun _ =>
+  seq (read384 signature.off) fun r =>
+  seq (read384 (Adder.wadd signature.off 48)) fun s =>
+  seq (read384 pubKey.off) fun x =>
+  seq (read384 (Adder.wadd pubKey.off 48)) fun y =>
+  ret (r, s, ⟨x, y⟩)
 
 def selectF (flag : Nat) (x y : F) : F :=
   ⟨Adder.choose flag x.hi y.hi, Adder.choose flag x.lo y.lo⟩
@@ -158,7 +160,7 @@ def validLimbs (rh rl sh sl xh xl yh yl : Nat) : Nat :=
   canonical r n &&& canonical s n &&& canonical q.x p &&& canonical q.y p &&&
     equal (sq q.y) (add (mul q.x (sub (sq q.x) ⟨0, 3⟩)) b)
 
-def valid (r s : F) (q : Point) :=
+@[plain_fn] def valid (r s : F) (q : Point) :=
   validLimbs r.hi r.lo s.hi s.lo q.x.hi q.x.lo q.y.hi q.y.lo
 
 end Field384
