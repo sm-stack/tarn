@@ -5,7 +5,7 @@ open Adder Adder.Prelude
 set_option adder.returnWords 8
 
 @[abi "squares(uint256)(uint256[])"]
-def squares (n : Word) : May (Array Word) := do
+def squares (n : Word) : May (Array Word) := adder_do
   require! (n < 9)
   let n := wand n 15
   let mut out := zeros n
@@ -20,7 +20,7 @@ def taggedBytes (tag : Word) (xs : BytesSlice) := (tag, xs)
 def both (a b : BytesSlice) := (a, b)
 
 @[abi "vector(uint256)(uint256,uint256[])"]
-def vector (x : Word) : May (Word × Array U256) := do
+def vector (x : Word) : May (Word × Array U256) := adder_do
   let mut a := zeros 3
   a[0] := x
   a[1] := x + 1

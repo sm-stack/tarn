@@ -7,7 +7,7 @@ open Adder.Prelude (BytesSlice)
 def next (x : U256) : U256 := x + 1
 
 @[abi "pair(uint256,uint256)(uint256,uint256)"]
-def pair (x y : U256) : May (U256 × U256) := do
+def pair (x y : U256) : May (U256 × U256) := adder_do
   return (x + y, x * y)
 
 @[abi "ping()()"]
@@ -20,5 +20,5 @@ def equal (a b : Bytes32) : Bool := a == b
 def words (xs : CallArray U256) : CallArray U256 := xs
 
 @[abi "echo(bytes)(bytes)"]
-def echo (data : BytesSlice) : May BytesSlice := do
+def echo (data : BytesSlice) : May BytesSlice := adder_do
   return data

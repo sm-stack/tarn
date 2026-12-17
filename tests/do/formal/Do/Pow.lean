@@ -12,7 +12,7 @@ open Adder
 namespace Do
 
 /-- `Exp64.pow`, raising where that one requires. -/
-def pow (x y z : Nat) : May (List Nat) := do
+def pow (x y z : Nat) : May (List Nat) := adder_do
   if z = 0 then throw []
   if x = 0 then
     if y = 0 then throw []
@@ -22,7 +22,7 @@ def pow (x y z : Nat) : May (List Nat) := do
     return [choose (wlt Exp64.mask128 l) 0 (Exp64.pow2 (wand (wsub Exp64.mask128 l) Exp64.mask128))]
 
 /-- `Exp64.powChecked`: `pow` behind solc's decoder. -/
-def powChecked (cd : Call) (x y z : Nat) : May (List Nat) := do
+def powChecked (cd : Call) (x y z : Nat) : May (List Nat) := adder_do
   if callValue cd ≠ 0 then throw []
   if dataSize cd < 100 then throw []
   if x ≥ 2 ^ 128 then throw []

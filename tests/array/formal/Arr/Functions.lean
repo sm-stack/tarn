@@ -28,7 +28,7 @@ open Adder
 
 /-- An entry above `key` moves up one place, from `i` down, until one is
     not above it: the array, and the place left for `key`. -/
-@[plain_fn] def shift (raw : Array Nat) (i key : Nat) : May (Array Nat × Nat) := do
+@[plain_fn] def shift (raw : Array Nat) (i key : Nat) : May (Array Nat × Nat) := adder_do
   let mut raw := raw
   let mut j := i
   for _ in [0:i] do
@@ -39,7 +39,7 @@ open Adder
 
 /-- Sorted, each word kept once: how many, and their hash. The first turn
     of the sort moves nothing. -/
-def sortUnique (cd : Call) (_ n : Nat) : May (List Nat) := do
+def sortUnique (cd : Call) (_ n : Nat) : May (List Nat) := adder_do
   if n ≥ 2 ^ 32 then throw []
   let mut raw := Array.replicate n 0
   for i in [0:n] do
@@ -62,7 +62,7 @@ def sortUnique (cd : Call) (_ n : Nat) : May (List Nat) := do
   return [nUnique, keccakBytes cd (arrBytes pos 0 pos.size 32)]
 
 /-- The hash of each two words, and the hash of those: how many, and it. -/
-def layer (cd : Call) (_ n : Nat) : May (List Nat) := do
+def layer (cd : Call) (_ n : Nat) : May (List Nat) := adder_do
   if n ≥ 2 ^ 32 then throw []
   let mut hs := Array.replicate n 0
   for i in [0:n] do
@@ -75,7 +75,7 @@ def layer (cd : Call) (_ n : Nat) : May (List Nat) := do
   return [m, keccakBytes cd (arrBytes out 0 out.size 32)]
 
 /-- `x` to the power `e` modulo `P`, by the 254 low bits of `e`. -/
-@[plain_fn] def powP (x e : Nat) : May Nat := do
+@[plain_fn] def powP (x e : Nat) : May Nat := adder_do
   let mut b := x
   let mut acc := 1
   let mut e := e
@@ -86,7 +86,7 @@ def layer (cd : Call) (_ n : Nat) : May (List Nat) := do
   return acc
 
 /-- The inverse modulo `P` of each word, by one power: the hash of them. -/
-def batchInv (cd : Call) (_ n : Nat) : May (List Nat) := do
+def batchInv (cd : Call) (_ n : Nat) : May (List Nat) := adder_do
   if n ≥ 2 ^ 32 then throw []
   let mut pre := Array.replicate n 0
   let mut acc := 1
@@ -103,7 +103,7 @@ def batchInv (cd : Call) (_ n : Nat) : May (List Nat) := do
 /-- The largest word so far in the place of each word below it, up to
     the first zero: how many words before it, the largest, and the hash
     of them all. -/
-def runMax (cd : Call) (_ n : Nat) : May (List Nat) := do
+def runMax (cd : Call) (_ n : Nat) : May (List Nat) := adder_do
   if n ≥ 2 ^ 32 then throw []
   let mut a := Array.replicate n 0
   for i in [0:n] do
@@ -119,7 +119,7 @@ def runMax (cd : Call) (_ n : Nat) : May (List Nat) := do
 /-- Pack equal neighbours together, recording each run's width and digest.
     A zero sample is valid only in a pair. Hash both buffers, including
     the unused tail, so a stray write there changes the result too. -/
-def packRuns (cd : Call) (_ n : Nat) : May (List Nat) := do
+def packRuns (cd : Call) (_ n : Nat) : May (List Nat) := adder_do
   if n ≥ 2 ^ 32 then throw []
   let mut samples := Array.replicate n 0
   for i in [0:n] do
@@ -148,7 +148,7 @@ def packRuns (cd : Call) (_ n : Nat) : May (List Nat) := do
 
 /-- A fixed frame of four samples. Return its hash, the packed 16-bit
     endpoints and a checksum of the upper lane and the second sample. -/
-def window (cd : Call) : May (List Nat) := do
+def window (cd : Call) : May (List Nat) := adder_do
   let mut samples := Array.replicate 4 0
   for i in [0:4] do
     samples := samples.set! i (cd (wadd 4 (wmul 32 i)))

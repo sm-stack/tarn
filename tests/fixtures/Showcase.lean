@@ -38,7 +38,7 @@ theorem root_eq (cd : Call) (leaf first n : Word) :
 
 -- Reuse the permissive policy only for direct comparisons with the original
 -- contracts. The public handlers above use the typed ABI decoder.
-def legacy (cd : Call) (head off : Word) (f : ArraySlice → Word) : May (List Word) := do
+def legacy (cd : Call) (head off : Word) (f : ArraySlice → Word) : May (List Word) := adder_do
   let size := dataSize cd
   require! !(callValue cd) && size >= head && off < 2 ^ 64
   let start := off + Cursor.afterSelector
@@ -62,10 +62,8 @@ theorem verifyChecked_eq (cd : Call) (off root leaf : Word) :
   rw [show hashPair cd = Merkle.hashPair cd from funext (fun a => funext (hash_eq cd a))]
   rfl
 
-theorem baby_eq (cd : Call) : @babyScalar ⟨cd⟩ = compute cd := by
-  unfold babyScalar compute
-  simp only [Ap.coreSeq, Ap.coreLoop, Ap.coreRet, Ap.resumeOk, Surface.View.runBind,
-    Surface.View.runRange, Surface.View.runPure, Surface.View.context, forIn_turns, pure_bind]
+theorem baby_eq (cd : Call) : computeScalar cd = compute cd := by
+  unfold computeScalar compute
   rfl
 
 def uncheckedSum (cd : Call) (off : Word) :=
@@ -82,7 +80,7 @@ plain_kernel sumChecked unrolled 4
 plain_kernel verifyChecked unrolled 4
 plain_kernel hashPair
 plain_kernel combine
-plain_kernel babyScalar
+plain_kernel computeScalar
 
 -- Compare what the optimizer receives, including the residual turns.
 example : uncheckedSum.by4.kernel = Calldata.sum.by4.kernel := rfl
@@ -97,7 +95,7 @@ run_cmd do
             ``tab_eq, ``map_eq, ``zip_eq, ``fold_eq, ``all_eq, ``any_eq, ``combine_eq,
             ``sumChecked.by4.outcome, ``verifyChecked.by4.outcome, ``hashPair.denote,
             ``uncheckedSum.by4.denote, ``uncheckedVerify.by4.denote,
-            ``combine.outcome, ``babyScalar.outcome] do
+            ``combine.outcome, ``computeScalar.outcome] do
     for dep in ← collectAxioms n do
       unless [``propext, ``Quot.sound].contains dep do throwError "{n} depends on {dep}"
 

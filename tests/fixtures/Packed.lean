@@ -8,19 +8,20 @@ packedLayout! Packet from 4 [
   version : u8, len : u16, node : bytes 18, owner : bytes 20,
   slice body : len max 64, checksum : u32] exact
 
-def decode : View (List Nat) := do
+def decode : View (List Nat) := adder_do
   let p : Packet ← Packet.read
   return [p.version, p.node, p.owner, p.body, p.len, p.checksum]
 
 -- The same packet, advancing a checked byte cursor at each step.
-def sequential : View (List Nat) := do
+def sequential : View (List Nat) := adder_do
   let (version, pos) ← Cursor.u8 Cursor.afterSelector
   let (len, node) ← Cursor.u16 pos
   let owner ← Cursor.skip node 18
   let pos ← Cursor.skip owner 20
-  let ((body, count), pos) ← Cursor.takeBytes pos len 64
+  let (slice, pos) ← Cursor.takeBytes pos len 64
+  let (body, count) := slice
   let (checksum, pos) ← Cursor.u32 pos
-  Cursor.requireEnd pos
+  require! (← View.calldataLength) == pos
   return [version, node, owner, body, count, checksum]
 
 plain_kernel decode
@@ -34,12 +35,12 @@ private def packet (size len : Nat) : Call :=
 
 set_option maxRecDepth 4096
 
-example : decode (packet 52 3) = .ok [7,7,25,45,3,0x12345678] := rfl
-example : sequential (packet 52 3) = decode (packet 52 3) := rfl
-example : decode (packet 51 3) = .error [] := rfl
-example : decode (packet 53 3) = .error [] := rfl
-example : decode (packet 113 64) = .ok [7,7,25,45,64,0] := rfl
-example : decode (packet 114 65) = .error [] := rfl
-example : sequential (packet 114 65) = .error [] := rfl
+example : decode (packet 52 3) = .ok [7,7,25,45,3,0x12345678] := by rfl'
+example : sequential (packet 52 3) = decode (packet 52 3) := by rfl'
+example : decode (packet 51 3) = .error [] := by rfl'
+example : decode (packet 53 3) = .error [] := by rfl'
+example : decode (packet 113 64) = .ok [7,7,25,45,64,0] := by rfl'
+example : decode (packet 114 65) = .error [] := by rfl'
+example : sequential (packet 114 65) = .error [] := by rfl'
 
 end PackedExample

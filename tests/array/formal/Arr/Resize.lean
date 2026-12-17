@@ -6,7 +6,7 @@ open Adder
 /-- Start with no payload. Each new row has one fewer element than
     the preceding row after the first turn. Read back the full row to
     expose stale words, including after overlap with the previous row. -/
-def compact (cd : Call) (x : Nat) : May (List Nat) := do
+def compact (cd : Call) (x : Nat) : May (List Nat) := adder_do
   let n := wand x 15
   let mut a := Array.replicate 0 0
   for i in [0:n] do

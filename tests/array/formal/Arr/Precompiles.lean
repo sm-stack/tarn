@@ -3,12 +3,12 @@ import Adder.Surface.Read
 namespace Arr
 open Adder
 
-def power (cd : Call) (x e m : Nat) : May (List Nat) := do
+def power (cd : Call) (x e m : Nat) : May (List Nat) := adder_do
   match modexpWord cd x e m with
   | none => throw []
   | some v => return [v]
 
-def sha (cd : Call) (off n : Nat) : May (List Nat) := do
+def sha (cd : Call) (off n : Nat) : May (List Nat) := adder_do
   match precompileWord cd .sha256 (dataBytes cd off (wand n 127)) with
   | none => throw []
   | some v => return [v]

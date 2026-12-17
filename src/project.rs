@@ -929,7 +929,8 @@ fn init_surface_named_routes() {
         "@[external]",
         "(a b : U256) : View U256",
         "require!",
-        "checked! a + b",
+        "adder_do",
+        "let sum ← a + b",
     ] {
         assert!(main.contains(expected), "{main}");
     }

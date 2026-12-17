@@ -34,13 +34,13 @@ open Adder Adder.Surface
 
 buffer! Scratch [cells : 8, last : 1]
 
-@[plain_fn] def makeTable (x : Nat) : Array Nat := Id.run do
+@[plain_fn] def makeTable (x : Nat) : Array Nat := Id.run adder_do
   let mut a := {array}
   for i in [0:4] do
     a := a.set! i (wadd x (wmul {k} i))
   return a
 
-def contract (x z : Nat) : May (List Nat) := do
+def contract (x z : Nat) : May (List Nat) := adder_do
   let first := makeTable x
   let mut a := {array}
   let second := makeTable z

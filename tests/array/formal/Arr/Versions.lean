@@ -4,7 +4,7 @@ namespace Arr
 open Adder
 
 /-- Two fresh buffers of nonincreasing run-time lengths, including zero. -/
-def shrink (cd : Call) (x : Nat) : May (List Nat) := do
+def shrink (cd : Call) (x : Nat) : May (List Nat) := adder_do
   let mut a := (Array.replicate 4 0).set! 0 x
   for i in [0:2] do
     let b := Array.replicate (wand x (wsub 3 i)) 0
@@ -13,11 +13,11 @@ def shrink (cd : Call) (x : Nat) : May (List Nat) := do
 
 /-- Both versions are observable, including writes beyond the end.
     Select an independent array of a different length at run time. -/
-def pickVersion (a b : Array Nat) (flag : Nat) : May (Array Nat × Nat) := do
+def pickVersion (a b : Array Nat) (flag : Nat) : May (Array Nat × Nat) := adder_do
   if flag = 0 then return (a,0)
   return (b,1)
 
-def snapshot (_cd : Call) (x y i flag : Nat) : May (List Nat) := do
+def snapshot (_cd : Call) (x y i flag : Nat) : May (List Nat) := adder_do
   let a := (Array.replicate 3 0).set! 1 x
   let b := a.set! i y
   let other := (Array.replicate 2 0).set! 0 y
@@ -27,14 +27,14 @@ def snapshot (_cd : Call) (x y i flag : Nat) : May (List Nat) := do
 plain_kernel shrink
 plain_kernel snapshot
 
-def bump (a : Array Nat) : Array Nat := Id.run do
+def bump (a : Array Nat) : Array Nat := Id.run adder_do
   let mut b := a
   for j in [0:b.size] do
     b := b.set! j (wadd b[j]! 1)
   return b
 
 /-- Keep a computed array and its changed version alive together. -/
-def forkBuffer (cd : Call) (x y i : Nat) : May (List Nat) := do
+def forkBuffer (cd : Call) (x y i : Nat) : May (List Nat) := adder_do
   let mut a := Array.replicate (wand x 31) 0
   for j in [0:a.size] do
     a := a.set! j (wadd x j)

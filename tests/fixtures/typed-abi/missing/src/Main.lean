@@ -8,5 +8,5 @@ def canonical (x : Word) := x
 theorem canonical_eq (x : Word) (h : LT.lt x 97) : reduce97 x = canonical x :=
   Nat.mod_eq_of_lt h
 
-def target (x : Word) : May Word := do
+def target (x : Word) : May Word := adder_do
   return reduce97 x

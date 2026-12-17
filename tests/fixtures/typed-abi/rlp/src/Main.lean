@@ -25,7 +25,7 @@ def parseShort (s : BytesSlice) : Option RlpItem :=
   else none
 
 @[abi "parse(bytes)(uint256)"]
-def parse (s : BytesSlice) : May Nat := do
+def parse (s : BytesSlice) : May Nat := adder_do
   match parseShort s with
   | none => throw []
   | some item =>
