@@ -131,8 +131,8 @@ and keeps an argument that is a function, or the rest of a body that may
 revert, as it is written until it is used. So its work grows with what it
 reads and not with its square.
 
-Base supports Reify, Schedule and Transform. Program combines the first
-two, Link proves source and schedule equations, and Driver installs the
-commands. Import this facade for the complete reader API.
+Base supports Reify and Transform. Program emits the original literals,
+Link proves the source equations and Driver checks the pure ApPass rewrites
+and installs the commands. Import this facade for the complete reader API.
 -/
 import Adder.Surface.Read.Driver

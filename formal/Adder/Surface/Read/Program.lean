@@ -2,11 +2,16 @@
 Finish symbolic reading, order callees and expose the program and frame reifiers.
 -/
 import Adder.Surface.Read.Reify
-import Adder.Surface.Read.Schedule
+import Adder.Surface.ApPass
 
 namespace Adder.Read
 
 open Lean Meta Elab Term Command
+
+register_option adder.directJoins : Bool := {
+  defValue := false
+  descr := "Keep native array joins instead of lowering conditional effects to guarded loops"
+}
 
 /-- Keep calldata-independent functions ahead of functions which inspect
     the transaction. A non-leaf satellite requires a closed prefix. Both
@@ -45,23 +50,19 @@ structure Program where
 private def plainSlots (e : Expr) := e.replace fun x => (varNo? x).map mkRawNatLit
 
 def Program.literal (p : Program) (lower direct : Bool) : MetaM Expr := do
-  let mut effects := #[]
   let kinds := mkApp (mkConst ``List [0]) (mkConst ``Bool)
   let fnType := mkApp2 (mkConst ``Prod [0, 0]) kinds (mkConst ``Ap)
-  let mut fns := #[]
-  for (_, pks, _, fnBody) in p.frames do
-    let fn := if lower then schedule direct fnBody pks.size effects else fnBody
-    if lower then
-      let used := fn.getUsedConstants
-      effects := effects.push (used.contains ``Ap.req || used.contains ``AOp.anew || guardedCall effects fn)
-    fns := fns.push (mkApp4 (mkConst ``Prod.mk [0, 0]) kinds (mkConst ``Ap) (← kindsLit pks) fn)
-  let body := p.value.appArg!
-  let body := if lower then schedule direct body 0 effects else body
-  let fnList ← mkListLit fnType fns.toList
+  let fns ← p.frames.mapM fun (_, pk, _, fn) => do
+    return mkApp4 (mkConst ``Prod.mk [0, 0]) kinds (mkConst ``Ap) (← kindsLit pk) fn
+  let raw := plainSlots (← mkListLit fnType fns.toList)
+  let entry := plainSlots p.value.appArg!
+  let fnList := if lower then mkApp2 (mkConst ``Ap.scheduleFns) (bool direct) raw else raw
+  let body := if lower then mkApp4 (mkConst ``Ap.schedule) (bool direct)
+    (mkApp (mkConst ``Ap.effectsOf) fnList) (mkRawNatLit 0) entry else entry
   let listType := mkApp (mkConst ``List [0]) fnType
   return mkApp4 (mkConst ``Prod.mk [0, 0]) (mkConst ``Nat) (mkApp2 (mkConst ``Prod [0, 0]) listType (mkConst ``Ap))
     (p.value.getArg! 2)
-    (mkApp4 (mkConst ``Prod.mk [0, 0]) listType (mkConst ``Ap) (plainSlots fnList) (plainSlots body))
+    (mkApp4 (mkConst ``Prod.mk [0, 0]) listType (mkConst ``Ap) fnList body)
 
 /-- Read a function returning `May`. Keep slot markers for the driver,
     or emit the requested literal directly for a public reifier. -/
