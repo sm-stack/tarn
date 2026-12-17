@@ -55,6 +55,16 @@ fn adder_command(dir: &Path, args: &[&str], success: bool) -> String {
 }
 
 #[test]
+fn unknown_subcommand_is_a_usage_error() {
+    let output = Command::new(env!("CARGO_BIN_EXE_adder"))
+        .arg("nonexistent-subcommand")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("usage: adder"));
+}
+
+#[test]
 fn optimizer_jobs_must_be_positive_and_unique() {
     let temp = tempfile::tempdir().unwrap();
     for command in ["build", "verify", "audit"] {
@@ -1856,7 +1866,7 @@ revert = ""
             ] {
                 assert!(audit.contains(expected), "{audit}");
             }
-            for file in ["Lang", "Plain", "Evm", "Check"] {
+            for file in ["Lang", "Plain", "Evm", "Check", "Core"] {
                 let hash = Sha256::digest(fs::read(format!("formal/Adder/{file}.lean")).unwrap());
                 assert!(audit.contains(&format!("{file}.lean SHA-256 {hash:x}")));
             }
@@ -2025,8 +2035,11 @@ returns=[5]
             assert!(adder(&dir, &["audit"], false).contains("differs from the generated proof"));
             fs::write(&theorem, original).unwrap();
             let extra = dir.join("src/Unused.lean");
-            fs::write(&extra, "-- note\naxiom unchecked : True\n").unwrap();
-            assert!(adder(&dir, &["audit"], false).contains("src/Unused.lean:2"));
+            for source in ["axiom unchecked : True", "#eval 1", "term_elab"] {
+                fs::write(&extra, format!("-- note\n{source}\n")).unwrap();
+                let error = adder(&dir, &["audit"], false);
+                assert!(error.contains("src/Unused.lean:2: prohibited Lean token"), "{error}");
+            }
             fs::remove_file(extra).unwrap();
             fs::write(&hex, corrupt).unwrap();
             assert!(adder(&dir, &["audit"], false).contains("runtime mismatch at byte 1"));

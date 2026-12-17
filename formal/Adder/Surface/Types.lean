@@ -53,7 +53,6 @@ def read (cd : Call) (off : Nat) : IntN bits := ⟨cd off, cd.word_lt off⟩
 
 instance (n : Nat) : OfNat (IntN bits) n := ⟨ofWord n⟩
 instance : Inhabited (IntN bits) := ⟨0⟩
-instance : Neg (IntN bits) := ⟨fun x => ofWord (wsub 0 x.val)⟩
 def sar (x : IntN bits) (shift : Nat) : IntN bits :=
   ⟨sarW shift x.val, Kernel.sarW_lt _ x.bound⟩
 instance : HShiftRight (IntN bits) Nat (IntN bits) := ⟨sar⟩
@@ -78,6 +77,7 @@ end IntN
 namespace Surface.Unchecked
 open IntN
 variable {bits : Nat}
+scoped instance : Neg (IntN bits) := ⟨fun x => ofWord (wsub 0 x.val)⟩
 scoped instance : Add (IntN bits) := ⟨fun x y => ofWord (wadd x.val y.val)⟩
 scoped instance : Sub (IntN bits) := ⟨fun x y => ofWord (wsub x.val y.val)⟩
 scoped instance : Mul (IntN bits) := ⟨fun x y => ofWord (wmul x.val y.val)⟩

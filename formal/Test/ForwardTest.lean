@@ -112,6 +112,65 @@ def checkedIf (x : U256) : View U256 := adder_do
   let y ← if x == 0 then x + 1 else x / (← Adder.Core.fail [7])
   return y
 
+def checkA (x : Nat) : View Nat := adder_do
+  require! x == 1, [10]
+  return 11
+
+def checkB (x : Nat) : View Nat := adder_do
+  require! x == 2, [20]
+  return 22
+
+def discardChoice (strict : Bool) (x : Nat) : View Nat := adder_do
+  let _ ← if strict then checkA x else checkB x
+  return 7
+
+def bindChoice (cond : Bool) (x : Nat) : View Nat := adder_do
+  let y ← if cond then checkA x else checkB x
+  return y
+
+-- Exercise the reader and its generated outcome proofs as well.
+def discardEntry (flag x : Nat) : View Nat := adder_do
+  let _ ← if flag == 1 then checkA x else checkB x
+  return 7
+plain_kernel discardEntry
+
+def bindEntry (flag x : Nat) : View Nat := adder_do
+  let y ← if flag == 1 then checkA x else checkB x
+  return y
+plain_kernel bindEntry
+
+def mixedChoice (cond : Bool) (x : U256) : View U256 := adder_do
+  let y ← if cond then x else x + 1
+  return y
+
+def literalChoice (cond : Bool) (x : U256) : View U256 := adder_do
+  let y ← if cond then x + 1 else 0
+  return y
+
+def mayChoice (cond : Bool) (m : May Nat) : View Nat := adder_do
+  let _ ← if cond then m else checkA 1
+  return 7
+
+def indexedAction (xs : Array (View Nat)) : View Nat := adder_do
+  let _ ← xs[0]
+  return 7
+
+def typedAction (x : Nat) : View Nat := adder_do
+  let _ ← (checkA x : View Nat)
+  return x
+
+/-- error: adder_do: only a 'let some' binding supports a fallback after | -/
+#guard_msgs in
+def tupleFallback (p : View (Nat × Nat)) : View Nat := adder_do
+  let (a, b) ← p | revert! [1]
+  return a
+
+/-- error: adder_do: only a 'let some' binding supports a fallback after | -/
+#guard_msgs in
+def constructorFallback (p : View (Nat × Nat)) : View Nat := adder_do
+  let ⟨a, b⟩ ← p | revert! [2]
+  return b
+
 def mid (n : Nat) : View Nat := adder_do
   let mut a := 0
   for i in [0:n] do
@@ -142,6 +201,19 @@ def checkedNeg (x : IntN 8) : View (IntN 8) := adder_do
   let neg ← -x
   return neg
 
+def uncheckedAdd (x y : U256) : View U256 := adder_do
+  unchecked do
+    let z ← x + y
+    return z
+
+def uncheckedNeg (x : IntN 8) : View (IntN 8) := adder_do
+  unchecked do
+    let neg ← -x
+    return neg
+
+def returnNeg (x : IntN 8) : View (IntN 8) := adder_do
+  return -x
+
 plain_kernel mid
 plain_kernel breaksLocal
 
@@ -160,7 +232,50 @@ end Adder.ForwardTest
 
 namespace Adder.ForwardTest
 open Adder.Surface
-example (cd : Call) : checkedNeg (-128) cd = .error (panicPayload 17) := by
+example (cd : Call) : discardChoice true 2 cd = .error [10] := by
+  unfold discardChoice checkA Core.seq Core.req Core.branch
+  rfl
+example (cd : Call) : discardChoice false 1 cd = .error [20] := by
+  unfold discardChoice checkB Core.seq Core.req Core.branch
+  rfl
+example (cd : Call) : discardChoice true 1 cd = .ok 7 := by
+  unfold discardChoice checkA Core.seq Core.req Core.ret Core.branch
+  rfl
+example (cd : Call) : bindChoice true 1 cd = .ok 11 := by
+  unfold bindChoice checkA Core.seq Core.req Core.ret Core.branch
+  rfl
+example (cd : Call) : bindChoice false 2 cd = .ok 22 := by
+  unfold bindChoice checkB Core.seq Core.req Core.ret Core.branch
+  rfl
+example (cd : Call) : bindChoice false 1 cd = .error [20] := by
+  unfold bindChoice checkB Core.seq Core.req Core.branch
+  rfl
+example (cd : Call) : mixedChoice true U256.max cd = .ok U256.max := by
+  unfold mixedChoice Core.seq Core.ret Core.branch
+  rfl
+example (cd : Call) : literalChoice false U256.max cd = .ok 0 := by
+  unfold literalChoice Core.seq Core.ret Core.branch
+  rfl
+example (cd : Call) : mayChoice true (.error [30]) cd = .error [30] := by
+  unfold mayChoice Core.seq Core.call Core.branch
+  rfl
+example (cd : Call) : indexedAction #[checkA 2] cd = .error [10] := by
+  unfold indexedAction checkA Core.seq Core.arrGet Core.req
+  rfl
+example (cd : Call) : typedAction 2 cd = .error [10] := by
+  unfold typedAction checkA Core.seq Core.req
+  rfl
+example (cd : Call) : uncheckedAdd U256.max 1 cd = .ok 0 := by
+  unfold uncheckedAdd Core.seq Core.ret
+  rfl
+private def min8 : IntN 8 := IntN.ofWord 128
+example (cd : Call) : uncheckedNeg min8 cd = .ok min8 := by
+  unfold uncheckedNeg Core.seq Core.ret
+  rfl
+example (cd : Call) : returnNeg min8 cd = .error (panicPayload 0x11) := by
+  unfold returnNeg Core.seq Core.call
+  rfl
+example (cd : Call) : checkedNeg min8 cd = .error (panicPayload 0x11) := by
   unfold checkedNeg Core.seq Core.call
   rfl
 example (cd : Call) : breaksLocal 8 cd = .ok 2 := by
@@ -173,7 +288,7 @@ example (cd : Call) : word ⟨2^256 - 1, by decide⟩ cd = .ok 0 := by
   unfold word Core.seq Core.ret Core.call
   rfl
 example (cd : Call) : math W cd = .ok (W + 2) := by unfold math Core.seq Core.ret Core.call; rfl
-example (cd : Call) : wrap U256.max cd = .ok 0 := by unfold wrap Core.ret; rfl
+example (cd : Call) : wrap U256.max cd = .ok 0 := by unfold wrap Core.seq Core.ret; rfl
 example (cd : Call) : lazyAnd false cd = .ok false := by unfold lazyAnd Core.seq Core.branch Core.ret; rfl
 example (cd : Call) : lazyOr true cd = .ok true := by unfold lazyOr Core.seq Core.branch Core.ret; rfl
 example (cd : Call) : lazyIf false cd = .ok 3 := by unfold lazyIf Core.seq Core.branch Core.ret; rfl

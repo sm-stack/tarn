@@ -17,12 +17,13 @@ it and authorize the reporting adapter. The test registry accepts every mark.
 
 ## Osaka results
 
-Adder uses **3,056,812 gas raw** and **3,219,073 gas wrapped**
-on a single [109,268-byte proof](fixtures/proof.bin). The optimizer used
-this same proof for layout selection. The wrapped path makes the first
-registry mark and saves 437,404 execution gas (11.96%) against the published
-verifier. Wrapped deployment costs 1,438,691 gas more. The raw call omits
-reporting and saves 599,665 gas (16.40%) against the published path.
+With the adapter and first registry mark, Adder uses **3,219,073 gas vs
+3,656,477** for the published verifier (−11.96%, or 437,404 gas saved).
+Both paths report to the same registry. Wrapped deployment costs 1,438,691
+gas more. The raw verifier uses **3,056,812 gas** (−16.40% against the
+published path) because this measurement omits the adapter and registry
+mark. The optimizer chose the layout using the same single
+[109,268-byte proof](fixtures/proof.bin) used for measurement.
 
 The [adapter](adapter/AirbenderAdapter.sol) adds **590 runtime bytes** with
 the current [pins](adapter/Pins.sol), as measured in both the solc 0.8.36
@@ -33,8 +34,8 @@ outside that theorem.
 | Path | Execution gas | Receipt gas | Deploy gas | Runtime bytes | Contracts |
 |---|---:|---:|---:|---:|---:|
 | Published verifier + setup | 3,656,477 | 5,416,633 | 8,115,905 | 37,055 | 2 |
-| **Adder raw** | **3,056,812** | **4,816,968** | **9,365,194** | **43,045** | **2** |
 | **Adder wrapped** | **3,219,073** | **4,979,229** | **9,554,596** | **43,635** | **3** |
+| **Adder raw** | **3,056,812** | **4,816,968** | **9,365,194** | **43,045** | **2** |
 
 The adapter and first registry mark add 162,261 execution gas.
 

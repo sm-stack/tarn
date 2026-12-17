@@ -23,12 +23,12 @@ example : ((0 : U256) - 1 : May U256) = .error (panicPayload 0x11) := rfl
 example : ((9 : U256) / 0 : May U256) = .error (panicPayload 0x12) := rfl
 example : ((9 : U256) % 0 : May U256) = .error (panicPayload 0x12) := rfl
 example : ((127 : IntN 8) + 1 : May (IntN 8)) = .error (panicPayload 0x11) := rfl
-example : ((-128 : IntN 8) - 1 : May (IntN 8)) = .error (panicPayload 0x11) := rfl
+example : ((Adder.IntN.ofWord (Adder.W - 128) : IntN 8) - 1 : May (IntN 8)) = .error (panicPayload 0x11) := rfl
 example : ((64 : IntN 8) * 2 : May (IntN 8)) = .error (panicPayload 0x11) := rfl
-example : ((-7 : I128) / 0 : May I128) = .error (panicPayload 0x12) := rfl
-example : ((-7 : I256) % 0 : May I256) = .error (panicPayload 0x12) := rfl
-example : ((Adder.IntN.ofWord (2^255) : I256) / (-1 : I256) : May I256) = .error (panicPayload 0x11) := rfl
-example : ((-1 : I256) * Adder.IntN.ofWord (2^255) : May I256) = .error (panicPayload 0x11) := rfl
+example : ((Adder.IntN.ofWord (Adder.W - 7) : I128) / 0 : May I128) = .error (panicPayload 0x12) := rfl
+example : ((Adder.IntN.ofWord (Adder.W - 7) : I256) % 0 : May I256) = .error (panicPayload 0x12) := rfl
+example : ((Adder.IntN.ofWord (2^255) : I256) / (Adder.IntN.ofWord (Adder.W - 1) : I256) : May I256) = .error (panicPayload 0x11) := rfl
+example : ((Adder.IntN.ofWord (Adder.W - 1) : I256) * Adder.IntN.ofWord (2^255) : May I256) = .error (panicPayload 0x11) := rfl
 
 def wrap (x y : U256) : View U256 := unchecked do return (x + 1) / y
 plain_kernel wrap

@@ -65,7 +65,7 @@ The following modules answer different review questions.
 but unintended specification. Compare the printed entry with the desired
 ABI, especially value checks, narrowing conversions and dynamic lengths.
 
-`build.rs` pins the sources of Lang, Plain, Evm and Check in the CLI.
+`build.rs` pins the sources of Lang, Plain, Evm, Core and Check in the CLI.
 An audit compares these pins. Surface definitions, user code and the
 selected toolchain still require review. Lake and Lean can execute code
 while preparing a project. Isolate untrusted inputs.

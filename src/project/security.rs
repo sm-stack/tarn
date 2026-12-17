@@ -43,6 +43,7 @@ fn audit_rejects_a_modified_core_in_another_checkout() {
         "Adder/Plain.lean",
         "Adder/Evm.lean",
         "Adder/Check.lean",
+        "Adder/Core.lean",
     ] {
         fs::copy(Path::new("formal").join(path), formal.join(path)).unwrap();
     }
@@ -53,7 +54,7 @@ fn audit_rejects_a_modified_core_in_another_checkout() {
         "name = 'client'\nadder_path = '..'\n",
     )
     .unwrap();
-    for name in ["Evm", "Check"] {
+    for name in ["Evm", "Check", "Core"] {
         let file = formal.join(format!("Adder/{name}.lean"));
         let original = fs::read_to_string(&file).unwrap();
         fs::write(&file, format!("{original}\n-- altered\n")).unwrap();

@@ -57,6 +57,26 @@ private partial def arrowRhs (s : Syntax) : TermElabM Term := withRef s do
     return ← `(if $c then $yes else $no)
   throwError "adder_do: expected an expression after ←"
 
+private def patternNames (lhs : Syntax) : TermElabM Env := do
+  let pat : Term := ⟨lhs⟩
+  let args ← match pat with
+    | `(($first, $others,*)) => pure (#[first] ++ others.getElems)
+    | `(⟨$fields,*⟩) => pure fields.getElems
+    | _ => throwErrorAt lhs "adder_do: expected a tuple or constructor pattern"
+  let mut names := []
+  for x in args do
+    if x.raw.isOfKind ``hole then continue
+    unless x.raw.isIdent do throwErrorAt x "adder_do: expected a pattern variable"
+    let id ← fresh ⟨x.raw⟩
+    names := (x.raw.getId,id,false) :: names
+  return names
+
+private def checkArrow (d lhs : Syntax) (decl : Bool) : TermElabM Unit := do
+  if d[4].getNumArgs != 0 then
+    throwErrorAt d[4][0] "adder_do: only a 'let some' binding supports a fallback after |"
+  if !decl && lhs[1].getAtomVal == "[" then
+    throwErrorAt lhs "adder_do: bind the action before storing its result"
+
 private partial def parseBlock (env : Env) (block : DoSeq) (inside : Bool)
     (tail := true) (explicitCall := false) : TermElabM (List Stmt) := do
   let mut env := env
@@ -75,8 +95,10 @@ private partial def parseBlock (env : Env) (block : DoSeq) (inside : Bool)
       let lhs := if d.isOfKind ``letPatDecl || arrow then d[0] else d[0][0]
       let rhs ← if arrow then arrowRhs d[3] else pure ⟨d[4]⟩
       let v := term rhs.raw
-      if !explicitCall && decl && arrow && lhs.isOfKind ``app && lhs[0].getId == `some &&
-          lhs[1].getNumArgs == 1 && lhs[1][0].isIdent then
+      let expectSome := !explicitCall && decl && arrow && lhs.isOfKind ``app && lhs[0].getId == `some &&
+          lhs[1].getNumArgs == 1 && lhs[1][0].isIdent
+      if !explicitCall && arrow && !expectSome then checkArrow d lhs decl
+      if expectSome then
         let #[alt] := getDoElems ⟨d[4][1]⟩ | throwErrorAt s "adder_do: expected | revert! error"
         let revert := alt.raw[0].getAtomVal == "revert!"
         unless revert || (!inside && tail && alt.raw.isOfKind ``doReturn && alt.raw[1].getNumArgs == 1) do
@@ -93,17 +115,7 @@ private partial def parseBlock (env : Env) (block : DoSeq) (inside : Bool)
       else if explicitCall && decl && (!lhs.isIdent || (arrow && d[4].getNumArgs != 0)) then
         out := out.push (.effect ⟨resolve env s⟩)
       else if decl && !lhs.isIdent then
-        let pat : Term := ⟨lhs⟩
-        let args ← match pat with
-          | `(($first, $others,*)) => pure (#[first] ++ others.getElems)
-          | `(⟨$fields,*⟩) => pure fields.getElems
-          | _ => throwErrorAt lhs "adder_do: expected a tuple or constructor pattern"
-        let mut names := []
-        for x in args do
-          if x.raw.isOfKind ``hole then continue
-          unless x.raw.isIdent do throwErrorAt x "adder_do: expected a pattern variable"
-          let id ← fresh ⟨x.raw⟩
-          names := (x.raw.getId,id,false) :: names
+        let names ← patternNames lhs
         out := out.push (.unpack ⟨resolve names lhs⟩ v arrow)
         env := names ++ env
       else if !decl && lhs[1].getAtomVal == "[" && lhs[0].isIdent then
@@ -345,6 +357,19 @@ private partial def expression (x : Term) : TermElabM PureExpr := withRef x do
   if let `(#[$items,*]) := x then return .collection (← items.getElems.mapM expression) true
   applicationExpr expression x
 
+-- A branch arm, ascription or array read may denote either a value or
+-- an action. Decide after elaboration, including through type aliases.
+elab "adder_as_view% " t:term:arg : term <= ty => do
+  let e ← elabTerm t none
+  let actual ← instantiateMVars (← inferType e)
+  let v ← exprToSyntax e
+  -- Don't unify an untyped numeral with the monad itself.
+  if !actual.isMVar then
+    if ← isDefEq actual (mkApp (mkConst ``View) (← mkFreshTypeMVar)) then return e
+    if ← isDefEq actual (mkApp (mkConst ``May [.zero]) (← mkFreshTypeMVar)) then
+      return ← elabTermEnsuringType (← `(Adder.Core.call (m := View) $v)) ty
+  elabTermEnsuringType (← `(Adder.Core.ret (m := View) $v)) ty
+
 private abbrev Lifts := Array (Ident × Term)
 
 private def chain (xs : Lifts) (k : Term) : TermElabM Term :=
@@ -470,13 +495,27 @@ private partial def emitExpr (safe : Bool) (e : PureExpr) (checked : Bool)
           return ← lifted xs (← `(Adder.Core.tableGet $a $j))
     lifted xs (← `(Adder.Core.arrGet $a $j))
   | .action x =>
-    let (xs, v) ← emitExpr safe x true true
+    -- The primitive checks, cursor and allocation already bind their
+    -- results. Sequence all other actions, even when the value is unused.
+    let (xs, v) ← emitExpr safe x safe true
     match x with
-    | .app f _ => if f.getId == `Array.replicate then return (xs,v) else lifted xs v
-    | .atom .. => lifted xs v
-    | _ => return (xs,v)
+    | .app f args =>
+      if f.getId == `Array.replicate && args.size == 2 then return (xs,v)
+      lifted xs v
+    | .cursor .. => return (xs,v)
+    | .binary .. | .neg .. | .typed .. | .index .. | .wrap .. =>
+      lifted xs (← `(adder_as_view% ($v)))
+    | .atom .. | .choice .. | .proj .. => lifted xs v
+    | _ => throwError "adder_do: unsupported action after ←"
   | .choice p a b =>
     let (xs, c) ← emit p checked
+    if action then
+      -- Sequence each arm locally. In particular a discarded result must
+      -- still run the selected call and propagate its revert.
+      let arm := fun x => do
+        let (ys, v) ← emitExpr safe x checked true
+        chain ys (← `(adder_as_view% ($v)))
+      return (xs, ← `(Adder.Core.branch (m := View) $c $(← arm a) $(← arm b)))
     let (ys, v) ← emit a checked
     let (zs, w) ← emit b checked
     if ys.isEmpty && zs.isEmpty then return (xs, ← `(if $c then $v else $w))
@@ -484,8 +523,8 @@ private partial def emitExpr (safe : Bool) (e : PureExpr) (checked : Bool)
     let no ← chain zs (← `(Adder.Core.ret $w))
     lifted xs (← `(Adder.Core.branch $c $yes $no))
   | .neg x =>
-    let (xs,v) ← emit x checked
-    if checked then
+    let (xs,v) ← emit x safe
+    if safe then
       lifted xs (← `(Adder.Core.call (open scoped Adder.Surface.Forward.Math in
         Checked.Arithmetic.sub 0 $v)))
     else return (xs, ← `(- $v))

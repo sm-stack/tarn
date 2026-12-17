@@ -1,4 +1,10 @@
 import Adder.Prelude
+-- Negation must require an explicit opt-in outside checked syntax.
+open Lean Elab Command in
+run_cmd liftTermElabM do
+  let ty ← Term.elabTerm (← `(Neg (Adder.IntN 8))) none
+  if (← Meta.synthInstance? ty).isSome then throwError "unexpected global wrapping negation"
+
 open scoped Adder.Surface.Unchecked
 
 namespace Adder.SignedTest
@@ -50,6 +56,7 @@ example : Prelude.checkedSigned (W-1) 256 = .ok (W-1) := rfl
 example : Prelude.checkedSigned (W-128) 8 = .ok (W-128) := rfl
 example : Prelude.checkedSigned 128 8 = .error [] := rfl
 example : Prelude.checkedSigned (W-129) 8 = .error [] := rfl
+example : (-(IntN.ofWord 128 : IntN 8)).val = W-128 := by decide +kernel
 example : ((-7 : I256) % 3).val = W-1 := rfl
 example : ((-7 : I128) >>> 1).val = W-4 := rfl
 example : ((-128 : IntN 8) / -1).val = W-128 := by decide +kernel
