@@ -34,7 +34,7 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const DEFAULT_MAX_HEARTBEATS: u64 = 64_000_000;
 
 const HELP: &str = "Usage: adder <command> [options]
-  init <dir> | doctor | check | inspect | profile | verify
+  init <dir> | doctor | check | inspect [--expanded] | profile | verify
   test [--fuzz N]
   build [--fast] [--runs N] [--verify-ir] [--strict-trials]
   ship [--fast] [--runs N]
@@ -728,7 +728,7 @@ impl Project {
         println!("==> build");
         self.build(fast, runs, "out")?;
         println!("==> inspect");
-        self.inspect()?;
+        self.inspect(false)?;
         println!("==> verify");
         self.verify(runs)?;
         println!("==> audit");
@@ -888,13 +888,17 @@ fn execute(args: &[String]) -> Result<()> {
         let p = open()?;
         return p.deploy(p.optimizer_runs.unwrap_or(200), Some(url));
     }
+    let expanded = cmd == "inspect" && rest == ["--expanded"];
+    if expanded {
+        rest = &[];
+    }
     if cmd == "init" || !rest.is_empty() {
         return Err(HELP.into());
     }
     let mut p = open()?;
     let runs = runs.or(p.optimizer_runs).unwrap_or(200);
     match cmd.as_str() {
-        "inspect" => p.inspect(),
+        "inspect" => p.inspect(expanded),
         "check" => p.check(),
         "build" => p.build(fast, runs, "out").map(drop),
         "test" => p.run_tests(runs, fuzz),

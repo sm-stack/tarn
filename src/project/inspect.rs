@@ -14,12 +14,13 @@ fn safety_notes(sites: &str) -> String {
 }
 
 impl Project {
-    pub(super) fn inspect(&self) -> Result<()> {
+    pub(super) fn inspect(&self, expanded: bool) -> Result<()> {
         let module = self.export(&ExportPlan::Spec)?;
         let entry = self.lean_entry(module)?;
         // Follow the original entry, including user-defined route handlers.
         // Printing only the dispatcher can hide the whole method behind a name.
         let source = include_str!("Inspect.lean")
+            .replace("@EXPLICIT@", if expanded { "false" } else { "true" })
             .replace("@MODULE@", module)
             .replace("@ENTRY@", &entry)
             .replace("@OFFSET@", &export_offset().to_string())

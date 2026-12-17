@@ -291,6 +291,9 @@ impl Project {
             scan(file.strip_prefix("..")?, &fs::read_to_string(file)?)?;
         }
         let hashes = core_hashes(&core)?;
+        // Informational only. The four pinned kernel files remain the trust boundary.
+        let surface = core.join("Core.lean");
+        let combinators = Sha256::digest(fs::read(&surface)?);
         self.ensure_formal()?;
         if self.workers.is_none() {
             self.workers = worker::Pool::discover(self)?;
@@ -329,6 +332,9 @@ impl Project {
         }
         let code = self.check_proof(runs, true)?;
         core_hashes(&core)?;
+        if Sha256::digest(fs::read(&surface)?) != combinators {
+            return Err("Core.lean changed during audit".into());
+        }
         if self.rom("out")? != rom {
             return Err("ROM changed during audit".into());
         }
@@ -375,6 +381,7 @@ impl Project {
             "  Clean source scan · {} project files + 4 core files",
             files.len()
         );
+        println!("  Core.lean SHA-256 {combinators:x} (surface combinators)");
         for (name, hash) in hashes {
             println!("  {name} SHA-256 {hash}");
         }

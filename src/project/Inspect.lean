@@ -1,8 +1,8 @@
 import @MODULE@
-set_option pp.explicit true
+set_option pp.explicit @EXPLICIT@
 set_option pp.fullNames true
 set_option pp.notation false
-set_option pp.proofs true
+set_option pp.proofs @EXPLICIT@
 set_option pp.deepTerms true
 set_option pp.maxSteps 10000000
 set_option maxRecDepth 65536
