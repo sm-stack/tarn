@@ -55,6 +55,16 @@ fn adder_command(dir: &Path, args: &[&str], success: bool) -> String {
 }
 
 #[test]
+fn unknown_subcommand_is_a_usage_error() {
+    let output = Command::new(env!("CARGO_BIN_EXE_adder"))
+        .arg("nonexistent-subcommand")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("usage: adder"));
+}
+
+#[test]
 fn optimizer_jobs_must_be_positive_and_unique() {
     let temp = tempfile::tempdir().unwrap();
     for command in ["build", "verify", "audit"] {
