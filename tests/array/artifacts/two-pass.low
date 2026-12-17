@@ -4,15 +4,15 @@ WV 1
 WV 2
 WV 3
 AV 0
-U 2
-D 0 5
-Z 6
 wsub 2 3
+U 2
+D 0 6
+Z 7
 aget 4 1
-wadd 8 9
+wadd 5 9
 aset 4 1 10
 U 0
-Q 7:02
+Q 8:02
 AN 11
 N 0 1 2
 B
@@ -21,17 +21,17 @@ WV 1
 WV 2
 WV 3
 AV 0
-U 8
-D 0 5
-Z 6
 wsub 2 3
+U 8
+D 0 6
+Z 7
 aget 4 1
 U 1
-wadd 8 10
+wadd 5 10
 wadd 11 9
 aset 4 1 12
 U 0
-Q 7:04
+Q 8:04
 AN 13
 N 0 1 2
 B

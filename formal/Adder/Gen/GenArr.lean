@@ -3322,6 +3322,16 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
       return pre ++ s!"{block.lemmaName} cd _ _ _ {qT} _ {hi} fun _ h{i} =>\n  {next}"
     let (atJ, nameJ, hJ, _, pre) ← j.walk v facts steps wit s name h
     let cond ← lift (j.node v condP)
+    -- A shortened ISZERO jump consumes the length itself. Recover the
+    -- scalar node from its payload tag before applying shortJump.
+    let (atJ,nameJ,hJ) ← match zeroOf v.c cond, atJ.tags[1]? with
+      | some x, some (Tag.len a) => do
+        if !lengthSlot j.μ v.c (.is x) (.len a) then pure (atJ,nameJ,hJ)
+        else
+          let t := {atJ with tags := atJ.tags.set 1 (.is x)}
+          let (nt,ht) ← lengthView j v atJ t nameJ hJ
+          pure (t,nt,ht)
+      | _, _ => pure (atJ,nameJ,hJ)
     let i ← fresh
     let (sT,sE,nameT,nameE,branch) ← branchProof j v atJ nameJ cond i
     -- Each side to its end; the rest is written once and put after both.

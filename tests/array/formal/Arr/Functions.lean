@@ -158,6 +158,8 @@ def window (cd : Call) : May (List Nat) := do
   return [keccakBytes cd (arrBytes samples 0 samples.size 32), packed, checksum]
 
 plain_kernel window
+-- Exercise conditional stores directly in the region checker.
+set_option adder.directJoins true in
 plain_kernel sortUnique
 plain_kernel layer
 plain_kernel batchInv

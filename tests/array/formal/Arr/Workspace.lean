@@ -54,6 +54,8 @@ def filterPair (cd : Call) (seed : Nat) : May (List Nat) := do
       j := wadd j 1
   return [acc, sum, peak, energy, a[0]!, b[0]!]
 
+-- Exercise the counted store under a choice directly in the region checker.
+set_option adder.directJoins true in
 plain_kernel oddTotals
 plain_kernel filterPair
 

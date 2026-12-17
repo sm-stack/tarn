@@ -3,7 +3,7 @@ import Adder.Proof.Loop
 import Arr.Precompiles
 import Adder.Proof.ArrLoop
 import Adder.Proof.RefineArr
-import Adder.Proof.Precompile
+import Adder.Proof.WideProof
 
 open Adder hiding Body Compiled Env Loops Node ReadsBelow Step applied bodyAt bodyAt_lt callEnv calledBelow_at calledOf_at den den_add den_call den_const den_eq den_hash den_input den_ite den_keccak den_loop den_mul den_neg den_num den_ofWord den_op den_pick den_read den_size den_value den_var den_wcall den_wloop den_word den_wvar eval evalFrom evalFrom_at evalFrom_prefix evalNode evalNode_congr graphOk graph_node holds_get loopEnv loopsBelow loopsBelow_at loopsOf loopsOf_at noEnv noLoops nodeAt nodeAt_lt outcomeOf turn turns
 open Adder.Kernel
@@ -20,31 +20,31 @@ instance : Modulus μ := ⟨by decide, by decide⟩
 theorem modulus_ok : Arr.power.kernel.modulus = μ := by decide +kernel
 
 /-- Bytecode length in bytes. -/
-def codeLen : Nat := 95
+noncomputable def codeLen : Nat := 95
 
 /-- The bytecode as one big-endian number. -/
-def codeNat : Nat :=
+noncomputable def codeNat : Nat :=
   0x602060443560243560043582828260206020602089908160200152908160400152908160600152908160800152908160a00152908160c0015260c0905f81529060208290918160200160055f19fa905190610058575f5ffd5b5f5260205ff3
 
 /-- The deployed bytes. Irreducible so that only the kernel ever expands them. -/
-@[irreducible] def code : List Nat := bytesOf codeLen codeNat
+@[irreducible] noncomputable def code : List Nat := bytesOf codeLen codeNat
 
 /-! The kernel's nodes and bodies, written out: the checks run against these. -/
 
-def lowNodes : List Node := [
+noncomputable def lowNodes : List Node := [
   .word 4,
   .word 36,
   .word 68,
   .num 0x20,
-  .pre (Adder.Precompile.modexp) true [.word 3 0 32, .word 3 0 32, .word 3 0 32, .word 0 0 32, .word 1 0 32, .word 2 0 32],
-  .pre (Adder.Precompile.modexp) false [.word 3 0 32, .word 3 0 32, .word 3 0 32, .word 0 0 32, .word 1 0 32, .word 2 0 32]]
+  .pre (Adder.Precompile.modexp) true [.word 3 0 32, .word 3 0 32, .word 3 0 32, .word 0 0 32, .word 1 0 32, .word 2 0 32] 0,
+  .pre (Adder.Precompile.modexp) false [.word 3 0 32, .word 3 0 32, .word 3 0 32, .word 0 0 32, .word 1 0 32, .word 2 0 32] 0]
 
-def lowBodies : List Body := []
+noncomputable def lowBodies : List Body := []
 
-def graphT : Trie Node :=
-  (.node (some (.word 4)) (.node (some (.word 36)) (.node (some (.num 0x20)) .nil .nil) (.node (some (.pre (Adder.Precompile.modexp) false [.word 3 0 32, .word 3 0 32, .word 3 0 32, .word 0 0 32, .word 1 0 32, .word 2 0 32])) .nil .nil)) (.node (some (.word 68)) (.node (some (.pre (Adder.Precompile.modexp) true [.word 3 0 32, .word 3 0 32, .word 3 0 32, .word 0 0 32, .word 1 0 32, .word 2 0 32])) .nil .nil) .nil))
+noncomputable def graphT : Trie Node :=
+  (.node (some (.word 4)) (.node (some (.word 36)) (.node (some (.num 0x20)) .nil .nil) (.node (some (.pre (Adder.Precompile.modexp) false [.word 3 0 32, .word 3 0 32, .word 3 0 32, .word 0 0 32, .word 1 0 32, .word 2 0 32] 0)) .nil .nil)) (.node (some (.word 68)) (.node (some (.pre (Adder.Precompile.modexp) true [.word 3 0 32, .word 3 0 32, .word 3 0 32, .word 0 0 32, .word 1 0 32, .word 2 0 32] 0)) .nil .nil) .nil))
 
-def tableT : Trie (Instr × Nat) :=
+noncomputable def tableT : Trie (Instr × Nat) :=
   (.node (some (.push 0x20, 2)) (.node none (.node none (.node (some (.cdload, 1)) (.node none (.node (some (.add, 1)) (.node (some (.swap 1, 1)) .nil .nil) .nil) (.node (some (.push 0xa0, 2)) (.node (some (.mload, 1)) .nil .nil) .nil)) (.node (some (.push 0x20, 2)) (.node (some (.swap 1, 1)) .nil .nil) (.node (some (.add, 1)) (.node (some (.revert, 1)) .nil .nil) .nil))) (.node (some (.dup 3, 1)) (.node none (.node (some (.push 0x60, 2)) (.node (some (.swap 1, 1)) .nil .nil) .nil) (.node (some (.swap 1, 1)) .nil .nil)) (.node (some (.swap 1, 1)) (.node (some (.add, 1)) (.node (some (.push 0x0, 1)) .nil .nil) .nil) (.node (some (.swap 1, 1)) (.node (some (.push 0x20, 2)) .nil .nil) .nil)))) (.node (some (.push 0x24, 2)) (.node none (.node none (.node (some (.swap 1, 1)) .nil .nil) (.node (some (.add, 1)) (.node (some (.push 0x58, 3)) .nil .nil) .nil)) (.node (some (.add, 1)) (.node (some (.push 0x80, 2)) (.node (some (.push 0x5, 2)) .nil .nil) .nil) (.node (some (.push 0xc0, 2)) (.node (some (.push 0x0, 1)) .nil .nil) .nil))) (.node (some (.dup 3, 1)) (.node (some (.swap 1, 1)) (.node (some (.add, 1)) (.node (some (.dup 2, 1)) .nil .nil) .nil) (.node (some (.push 0xc0, 2)) (.node (some (.push 0x0, 1)) .nil .nil) .nil)) (.node (some (.push 0x40, 2)) (.node (some (.swap 1, 1)) (.node (some (.staticcall, 1)) .nil .nil) .nil) (.node (some (.dup 2, 1)) (.node (some (.push 0x0, 1)) .nil .nil) .nil))))) (.node (some (.push 0x44, 2)) (.node (some (.cdload, 1)) (.node (some (.push 0x4, 2)) (.node (some (.push 0x20, 2)) (.node (some (.mstore, 1)) (.node (some (.push 0x20, 2)) .nil .nil) .nil) (.node none (.node (some (.swap 1, 1)) .nil .nil) .nil)) (.node none (.node (some (.dup 2, 1)) (.node (some (.add, 1)) .nil .nil) .nil) (.node (some (.mstore, 1)) (.node (some (.jumpdest, 1)) .nil .nil) .nil))) (.node (some (.dup 3, 1)) (.node (some (.dup 10, 1)) (.node none (.node (some (.swap 2, 1)) .nil .nil) .nil) (.node (some (.dup 2, 1)) (.node (some (.jumpi, 1)) .nil .nil) .nil)) (.node (some (.dup 2, 1)) (.node (some (.mstore, 1)) (.node (some (.not, 1)) .nil .nil) .nil) (.node (some (.push 0x0, 1)) .nil .nil)))) (.node none (.node (some (.cdload, 1)) (.node (some (.push 0x20, 2)) (.node (some (.dup 2, 1)) (.node (some (.dup 3, 1)) .nil .nil) .nil) (.node (some (.mstore, 1)) .nil .nil)) (.node (some (.mstore, 1)) .nil (.node none (.node (some (.mstore, 1)) .nil .nil) .nil))) (.node (some (.push 0x20, 2)) (.node (some (.dup 2, 1)) (.node (some (.mstore, 1)) (.node (some (.push 0x20, 2)) .nil .nil) .nil) (.node none (.node (some (.push 0x0, 1)) .nil .nil) .nil)) (.node none (.node (some (.dup 2, 1)) (.node (some (.swap 1, 1)) .nil .nil) .nil) (.node (some (.mstore, 1)) (.node (some (.ret, 1)) .nil .nil) .nil))))))
 
 abbrev ctx : Ctx := ⟨graphT, 6, tableT, 95, code, [5]⟩
@@ -61,41 +61,41 @@ theorem ctx_ok : CtxOk lowNodes ctx := ⟨graph_ok, table_ok⟩
 abbrev sem (cd : Call) : Loops := loopsOf μ cd lowBodies
 
 /-- How many words each region is: what its array is made with. -/
-def caps (_cd : Call) : Nat → Nat := fun r =>
+noncomputable def caps (_cd : Call) : Nat → Nat := fun r =>
   nth [] r
 
 /-- The regions, one after another from offset 32 on. -/
 abbrev env (cd : Call) : Env := laid 32 (caps cd)
 
 /-- What the kernel asks. -/
-abbrev reqs : List Req := [.nonzero 4 [] []]
+noncomputable abbrev reqs : List Req := [.nonzero 4 [] []]
 
 /-- What the kernel does, with its regions laid. -/
-abbrev goal (cd : Call) : Outcome := outcomeOf μ cd (sem cd) (env cd) lowNodes ctx.outs reqs
+abbrev goal (cd : Call) : Outcome := (outcomeOf μ cd (sem cd) (env cd) lowNodes ctx.outs reqs)
 
-def s : CState := ⟨0, [], []⟩
+noncomputable def s : CState := ⟨0, [], []⟩
 
-def s0 : CState := ⟨0, [], [⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
+noncomputable def s0 : CState := ⟨0, [], [⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
 
-def s1 : CState := ⟨0, [], [⟨.lit 0, 32, .lit 0x0, 0⟩, ⟨.gone 0, 231584178474632390847141970017375815706539969331281128078915168015826259279872, .any, 0⟩]⟩
+noncomputable def s1 : CState := ⟨0, [], [⟨.lit 0, 32, .lit 0x0, 0⟩, ⟨.gone 0, 231584178474632390847141970017375815706539969331281128078915168015826259279872, .any, 0⟩]⟩
 
-def s4 : CState := ⟨21, [.lit 0x20, .lit 0x20, .lit 0x20, .lit 0x20, .word 4, .word 36, .word 68, .word 4, .word 36, .word 68, .lit 0x20], [⟨.lit 0, 32, .lit 0x0, 0⟩, ⟨.gone 0, 231584178474632390847141970017375815706539969331281128078915168015826259279872, .any, 0⟩]⟩
+noncomputable def s4 : CState := ⟨21, [.lit 0x20, .lit 0x20, .lit 0x20, .lit 0x20, .word 4, .word 36, .word 68, .word 4, .word 36, .word 68, .lit 0x20], s1.mem⟩
 
-def w5 : List Nat := [
+noncomputable def w5 : List Nat := [
 ]
 
-def s7 : CState := ⟨81, [.is 4, .is 5, .word 4, .word 36, .word 68, .lit 0x20], [⟨.lit 0, 32, .lit 0x0, 0⟩, ⟨.gone 0, 231584178474632390847141970017375815706539969331281128078915168015826259279872, .any, 0⟩]⟩
+noncomputable def s7 : CState := ⟨81, [.is 4, .is 5, .word 4, .word 36, .word 68, .lit 0x20], s1.mem⟩
 
-def s9 : CState := ⟨84, [.lit 0x58, .is 4, .is 5, .word 4, .word 36, .word 68, .lit 0x20], [⟨.lit 0, 32, .lit 0x0, 0⟩, ⟨.gone 0, 231584178474632390847141970017375815706539969331281128078915168015826259279872, .any, 0⟩]⟩
+noncomputable def s9 : CState := ⟨84, [.lit 0x58, .is 4, .is 5, .word 4, .word 36, .word 68, .lit 0x20], s1.mem⟩
 
-def w10 : List Nat := [
+noncomputable def w10 : List Nat := [
 ]
 
-def s12 : CState := ⟨88, [.is 5, .word 4, .word 36, .word 68, .lit 0x20], [⟨.lit 0, 32, .lit 0x0, 0⟩, ⟨.gone 0, 231584178474632390847141970017375815706539969331281128078915168015826259279872, .any, 0⟩]⟩
+noncomputable def s12 : CState := ⟨88, [.is 5, .word 4, .word 36, .word 68, .lit 0x20], s1.mem⟩
 
-def s13 : CState := ⟨85, [.is 5, .word 4, .word 36, .word 68, .lit 0x20], [⟨.lit 0, 32, .lit 0x0, 0⟩, ⟨.gone 0, 231584178474632390847141970017375815706539969331281128078915168015826259279872, .any, 0⟩]⟩
+noncomputable def s13 : CState := ⟨85, [.is 5, .word 4, .word 36, .word 68, .lit 0x20], s1.mem⟩
 
-def w15 : List Nat := [
+noncomputable def w15 : List Nat := [
 ]
 
 theorem zero : zeroOk s s0 = true := by decide +kernel
@@ -123,45 +123,45 @@ theorem run (cd : Call) : Runs cd ctx.code (goal cd) := by
   aseg_to ctx_ok (back_reaches cd ctx.code (goal cd)) seg3 sealed2 fun _ h3 =>
   PureCall.call_to ctx_ok (back_reaches cd ctx.code (goal cd)) pre6 h3 fun _ h6 =>
   aseg_to ctx_ok (back_reaches cd ctx.code (goal cd)) seg8 h6 fun _ h8 =>
-  aforkVal_to ctx_ok (back_reaches cd ctx.code (goal cd)) fork11 h8
+  aforkVal_to (env := env cd) ctx_ok (back_reaches cd ctx.code (goal cd)) fork11 h8
   (fun c11 _ h11 =>
-  alast_asked ctx_ok last14 h11 (Asked.cons c11 Asked.nil))
+  alast_asked (env := env cd) ctx_ok last14 h11 (Asked.cons c11 Asked.nil))
   (fun f11 _ h11 => revert_in (outcomeOf_refused (Refused.here f11)) (arevert_sound ctx_ok revert11 h11)))
 
 /-! The kernel's nodes and bodies, written out, and where each node is in
 the copy the checks above ran against. -/
 
-def srcNodes : List Node := [
+noncomputable def srcNodes : List Node := [
   .word 4,
   .word 36,
   .word 68,
   .num 0x20,
   .num 0x20,
   .num 0x20,
-  .pre (Adder.Precompile.modexp) true [.word 3 0 32, .word 4 0 32, .word 5 0 32, .word 0 0 32, .word 1 0 32, .word 2 0 32],
+  .pre (Adder.Precompile.modexp) true [.word 3 0 32, .word 4 0 32, .word 5 0 32, .word 0 0 32, .word 1 0 32, .word 2 0 32] 0,
   .num 0x20,
   .num 0x20,
   .num 0x20,
-  .pre (Adder.Precompile.modexp) false [.word 7 0 32, .word 8 0 32, .word 9 0 32, .word 0 0 32, .word 1 0 32, .word 2 0 32]]
+  .pre (Adder.Precompile.modexp) false [.word 7 0 32, .word 8 0 32, .word 9 0 32, .word 0 0 32, .word 1 0 32, .word 2 0 32] 0]
 
-def srcBodies : List Body := []
+noncomputable def srcBodies : List Body := []
 
-def srcT : Trie Node :=
-  (.node (some (.word 4)) (.node (some (.word 36)) (.node (some (.num 0x20)) (.node (some (.num 0x20)) .nil .nil) .nil) (.node (some (.num 0x20)) (.node (some (.num 0x20)) .nil .nil) .nil)) (.node (some (.word 68)) (.node (some (.num 0x20)) (.node (some (.num 0x20)) .nil .nil) .nil) (.node (some (.pre (Adder.Precompile.modexp) true [.word 3 0 32, .word 4 0 32, .word 5 0 32, .word 0 0 32, .word 1 0 32, .word 2 0 32])) (.node (some (.pre (Adder.Precompile.modexp) false [.word 7 0 32, .word 8 0 32, .word 9 0 32, .word 0 0 32, .word 1 0 32, .word 2 0 32])) .nil .nil) .nil)))
+noncomputable def srcT : Trie Node :=
+  (.node (some (.word 4)) (.node (some (.word 36)) (.node (some (.num 0x20)) (.node (some (.num 0x20)) .nil .nil) .nil) (.node (some (.num 0x20)) (.node (some (.num 0x20)) .nil .nil) .nil)) (.node (some (.word 68)) (.node (some (.num 0x20)) (.node (some (.num 0x20)) .nil .nil) .nil) (.node (some (.pre (Adder.Precompile.modexp) true [.word 3 0 32, .word 4 0 32, .word 5 0 32, .word 0 0 32, .word 1 0 32, .word 2 0 32] 0)) (.node (some (.pre (Adder.Precompile.modexp) false [.word 7 0 32, .word 8 0 32, .word 9 0 32, .word 0 0 32, .word 1 0 32, .word 2 0 32] 0)) .nil .nil) .nil)))
 
 abbrev src : Ctx := ⟨srcT, 11, ctx.table, ctx.stop, ctx.code, [10]⟩
 
 theorem src_ok : CtxOk srcNodes src := ⟨by decide +kernel, table_ok⟩
 
 /-- What the kernel asks. -/
-abbrev srcReqs : List Req := [.nonzero 6 [] []]
+noncomputable abbrev srcReqs : List Req := [.nonzero 6 [] []]
 
-def mapT : Trie Nat :=
+noncomputable def mapT : Trie Nat :=
   (.node (some (0)) (.node (some (1)) (.node (some (3)) (.node (some (3)) .nil .nil) .nil) (.node (some (3)) (.node (some (3)) .nil .nil) .nil)) (.node (some (2)) (.node (some (3)) (.node (some (3)) .nil .nil) .nil) (.node (some (4)) (.node (some (5)) .nil .nil) .nil)))
 
 /-- The arrays every turn of each body leaves as they were, and the bodies
     that copy the call's data, each with the offset it copies from. -/
-def keeps : Keeps := ⟨[], [], 0⟩
+noncomputable def keeps : Keeps := ⟨[], [], 0⟩
 
 /-! The upper check: the copy computes the kernel. -/
 

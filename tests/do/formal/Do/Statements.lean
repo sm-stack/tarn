@@ -85,7 +85,7 @@ theorem sumChecked_bytecode (cd : Call) : Runs cd sumCheckedCode (.of (sumChecke
 
 
 /-- The bytes compiled from `verify`. -/
-def verifyCode : List Nat := VerifyArtifact.code
+noncomputable def verifyCode : List Nat := VerifyArtifact.code
 
 /-- On every call the code does what `verify` does, its path walked by a `for`. -/
 theorem verify_bytecode (cd : Call) : Runs cd verifyCode (.of (verify cd (cd 4) (cd 36) (cd 68))) :=
@@ -96,7 +96,7 @@ theorem verify_bytecode (cd : Call) : Runs cd verifyCode (.of (verify cd (cd 4) 
 #print axioms verify_bytecode
 
 /-- The bytes compiled from `verifyAt`. -/
-def verifyAtCode : List Nat := VerifyAtArtifact.code
+noncomputable def verifyAtCode : List Nat := VerifyAtArtifact.code
 
 /-- On every call the code does what `verifyAt` does, an `if` in its `for`. -/
 theorem verifyAt_bytecode (cd : Call) :

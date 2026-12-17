@@ -23,53 +23,53 @@ WV 1
 WV 2
 WV 3
 WV 4
-U 0
 U 1
 AV 0
 AV 1
+aget 6 4
 aget 7 4
-aget 8 4
-Z 9
-wadd 4 6
+Z 8
+wadd 4 5
 U 7
-D 12 13
-aget 7 14
-wmul 0 9
-wadd 1 15
-wadd 16 17
-aget 8 14
-wmul 1 10
-wadd 2 19
-wadd 20 21
-S 18 22
-T 23 18 22
-T 23 22 18
-D 9 6
-E 26 5
-keccak 24 25
-keccak 25 24
-T 27 28 29
-wadd 30 9
-aset 7 4 31
-Z 11
-aite 33 32 7
-wadd 24 10
-aset 8 4 35
-aite 33 36 8
-wadd 0 30
-wadd 1 24
-wmul 18 18
-wadd 3 40
-S 2 25
-T 42 25 2
-T 11 6 5
-T 11 0 38
-T 11 1 39
-T 11 2 43
-T 11 3 41
-T 11 4 12
+D 11 12
+aget 6 13
+wmul 0 8
+wadd 1 14
+wadd 15 16
+aget 7 13
+wmul 1 9
+wadd 2 18
+wadd 19 20
+S 17 21
+T 22 17 21
+T 22 21 17
+D 8 5
+Z 25
+keccak 23 24
+keccak 24 23
+T 26 27 28
+wadd 29 8
+aset 6 4 30
+Z 10
+aite 32 31 6
+wadd 23 9
+aset 7 4 34
+aite 32 35 7
+wadd 0 29
+wadd 1 23
+wmul 17 17
+wadd 3 39
+S 2 24
+T 41 24 2
+U 0
+T 10 5 43
+T 10 0 37
+T 10 1 38
+T 10 2 42
+T 10 3 40
+T 10 4 11
 stop 44
-AN 34 37
+AN 33 36
 N 45 46 47 48 49
 B
 WV 0
