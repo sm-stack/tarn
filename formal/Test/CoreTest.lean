@@ -31,8 +31,6 @@ theorem countToEven_spec (n : Nat) :
   unfold countToEven
   vcgen invariants
   | inv1 => fun i y _ => y.val = i ∧ i < 2
-  -- Discharge the continuation after break.
-  case' vc5 => vcgen
   all_goals simp_all [show (1 : U256).val = 1 from rfl, show (2 : U256).val = 2 from rfl] <;> omega
 
 /-- info: 'countToEven_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/

@@ -1,7 +1,7 @@
 import «curve-stableswap».src.Main
-import Adder.CoreSpec
+import Adder.Spec
 
-open Adder Adder.Surface Std.WP
+open Adder Adder.Surface Adder.Spec Std.WP
 
 set_option experimental.vcgen true
 
@@ -17,18 +17,17 @@ private theorem closeEnough_sound (y prev : U256) (h : (closeEnough y.val prev.v
 /-- Every successful return is the exact, converged result of the final Newton step.
     Arithmetic panics and exhaustion of the iteration budget are permitted. -/
 theorem newton_spec (d coeff linear : U256) :
-    ⦃fun _ => True⦄ newton d coeff linear ⦃fun y _ => ∃ prev : U256,
+    OnSuccess (fun _ => True) (newton d coeff linear) (fun y _ => ∃ prev : U256,
       prev.val * prev.val + coeff.val < 2^256 ∧
       2 * prev.val + linear.val < 2^256 ∧
       d.val < 2 * prev.val + linear.val ∧
       y.val = (prev.val * prev.val + coeff.val) / (2 * prev.val + linear.val - d.val) ∧
-      y.val ≤ prev.val + 1 ∧ prev.val ≤ y.val + 1; fun _ => True⦄ := by
+      y.val ≤ prev.val + 1 ∧ prev.val ≤ y.val + 1) := by
   unfold newton
   vcgen invariants
   | inv1 => fun _ ⟨_, done⟩ _ => done = 0
   case vc1 =>
     -- Break hands the final pair to the require! and return continuation.
-    vcgen
     rename_i prev _ _ _ _ sq hsq num hnum twoY htwo total htotal den hden y hy done hclose _
     refine ⟨prev, ?_, ?_, ?_, ?_, closeEnough_sound y prev hclose⟩
     · rw [← hsq, ← hnum]

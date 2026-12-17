@@ -42,11 +42,29 @@ private theorem pointwise (x : View α) (P : Call → Prop) (Q : α → Call →
   unfold branch
   exact ⟨PartialOrder.rel_refl⟩
 
+/-- A step has two exits. Giving each constructor its own rule lets vcgen
+    continue into the code after a break without stopping at a match. -/
+instance : WP (LoopStep σ) σ (Call → Prop) (σ → Call → Prop) where
+  trans step := ⟨fun next exit => match step with
+    | .cont s => next s
+    | .brk s => exit s⟩
+  trans_monotone step := fun _ _ _ _ hexit hnext => by
+    cases step with
+    | cont s => exact hnext s
+    | brk s => exact hexit s
+
+@[spec] theorem cont_spec (s : σ) (next exit : σ → Call → Prop) :
+    Triple (.cont s : LoopStep σ) (next s) next exit :=
+  ⟨PartialOrder.rel_refl⟩
+
+@[spec] theorem brk_spec (s : σ) (next exit : σ → Call → Prop) :
+    Triple (.brk s : LoopStep σ) (exit s) next exit :=
+  ⟨PartialOrder.rel_refl⟩
+
 @[spec] theorem seqStep_spec (x : View (LoopStep σ)) (k : σ → View (LoopStep σ))
     (Q : LoopStep σ → Call → Prop) :
-    Triple (seqStep x k) (wp x (fun
-      | .cont s => wp (k s) Q E
-      | .brk s => Q (.brk s)) E) Q E := by
+    Triple (seqStep x k) (wp x (fun a =>
+      wp a (fun s => wp (k s) Q E) (fun s => Q (.brk s))) E) Q E := by
   rw [pointwise, seqStep]
   intro cd
   rw [View.runBind]
@@ -61,9 +79,7 @@ private theorem pointwise (x : View α) (P : Call → Prop) (Q : α → Call →
     establish the postcondition immediately. Both paths preserve reverts. -/
 @[spec] theorem forLoop_spec (n : Nat) (init : σ) (step : Nat → σ → View (LoopStep σ))
     (inv : LoopInv σ) (Q : σ → Call → Prop)
-    (turn : ∀ i s, i < n → Triple (step i s) (inv i s) (fun
-      | .cont t => inv (i+1) t
-      | .brk t => Q t) E)
+    (turn : ∀ i s, i < n → Triple (step i s) (inv i s) (fun a => wp a (inv (i+1)) Q) E)
     (finish : ∀ s, inv n s ⊑ Q s) :
     Triple (forLoop n init step) (inv 0 init) Q E := by
   rw [pointwise, forLoop]
