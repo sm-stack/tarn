@@ -372,7 +372,8 @@ elab "abi_words% " signature:str x:term:arg : term => do
     mkAppOptM ``Pure.pure #[some m, none, none, some ws]
   if may then
     let k ← withLocalDeclD `result result fun r => do mkLambdaFVars #[r] (← pack r)
-    mkAppOptM ``Bind.bind #[some m, none, none, none, some v, some k]
+    if Adder.Read.adder.coreOnly.get (← getOptions) then mkAppM ``Except.bind #[v,k]
+    else mkAppOptM ``Bind.bind #[some m, none, none, none, some v, some k]
   else
     withLetDecl `result result v fun r => do mkLetFVars #[r] (← pack r)
 
@@ -527,7 +528,9 @@ private def handler (cd : Ident) (name : Name) (sig : String) : TermElabM (Term 
   if (← getConstInfo name).type.getForallBody.isAppOf ``Surface.View then app ← `($app $cd)
   let mut body ← `(abi_words% $(quote sig) ($app))
   for (pair, decoder) in decoders.reverse do
-    body ← `(Bind.bind $decoder (fun $pair => $body))
+    body ← if Adder.Read.adder.coreOnly.get (← getOptions) then
+        `(Except.bind $decoder (fun $pair => $body))
+      else `(Bind.bind $decoder (fun $pair => $body))
   return (body, false)
 
 -- Reduce projections of ABI tuples and immutable arrays before the ordinary
@@ -629,6 +632,7 @@ def exportContract (name : Name) : CommandElabM Name := do
   let mut packed := #[]
   let mut seen := #[]
   for (f,sig) in routes do
+    liftTermElabM <| Read.checkCoreOnly f
     let .ok (selector, _, _) := ABI.route sig | throwError "invalid ABI signature {sig}"
     if seen.contains selector then throwError "duplicate selector for {f}"
     seen := seen.push selector

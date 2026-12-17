@@ -1,5 +1,7 @@
 import Adder.Prelude
 
+set_option adder.coreOnly true
+
 namespace Adder.ForwardTest
 open Adder.Surface
 open Adder.Surface.View
@@ -112,11 +114,20 @@ def checkedNeg (x : IntN 8) : View (IntN 8) := adder_do
   let neg ← -x
   return neg
 
-def midEntry (cd : Call) : May (List Nat) := do
-  let x ← mid (cd.word 4) cd
-  return [x]
+plain_kernel mid
+plain_kernel breaksLocal
 
-plain_kernel midEntry
+-- Check both boundaries. Normalization must leave the loop and the
+-- mid-turn continuation intact, and the emitted program must loop.
+open Lean Elab Command in
+run_cmd do
+  let .defnInfo d ← getConstInfo ``mid.asWords.lowered | throwError "missing normalized entry"
+  let ops := d.value.getUsedConstants
+  unless ops.contains ``Core.forLoop && ops.contains ``Core.seqStep &&
+      ![``ForIn.forIn, ``Bind.bind, ``loopExc, ``loopId].any ops.contains do
+    throwError "normalization lost direct Core control flow"
+
+example : (match mid.raw with | .loop .. => true | _ => false) = true := by decide +kernel
 end Adder.ForwardTest
 
 namespace Adder.ForwardTest
@@ -125,11 +136,10 @@ example (cd : Call) : checkedNeg (-128) cd = .error (panicPayload 17) := by
   unfold checkedNeg Core.seq Core.call
   rfl
 example (cd : Call) : breaksLocal 8 cd = .ok 2 := by
-  simp only [breaksLocal, Core.runSeq, Core.runLoop, Core.runRet, Core.runSeqStep, Core.runBranch, forIn_range]
-  unfold Core.ret
+  unfold breaksLocal Core.seq Core.forLoop Core.seqStep Core.ret Core.branch
   rfl
 example (cd : Call) : shadow 4 cd = .ok 3 := by
-  simp only [shadow, Core.runSeq, Core.runLoop, Core.runRet, forIn_range]
+  simp only [shadow, Ap.coreSeq, Ap.coreLoop, Ap.coreRet]
   rfl
 example (cd : Call) : word ⟨2^256 - 1, by decide⟩ cd = .ok 0 := by
   unfold word Core.seq Core.ret Core.call
@@ -146,6 +156,6 @@ example (cd : Call) : ordered U256.max 2 0 cd = .error (panicPayload 17) := by
   unfold ordered Core.seq Core.call; rfl
 example (cd : Call) : signed 127 1 cd = .error (panicPayload 17) := by unfold signed Core.seq Core.call; rfl
 example (cd : Call) : mid 8 cd = .ok 3 := by
-  simp only [mid, Core.runSeq, Core.runLoop, Core.runRet, Core.runSeqStep, Core.runBranch, forIn_range]
-  unfold Core.ret; rfl
+  simp only [mid, Ap.coreSeq, Ap.coreLoop, Ap.coreRet, Ap.coreSeqStep, Ap.coreBranch]
+  rfl
 end Adder.ForwardTest
