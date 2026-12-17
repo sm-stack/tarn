@@ -161,7 +161,7 @@ def stageQuery (s : Array Nat)
     (append alpha : Nat) : View (Array Nat) := adder_do
   unchecked do
     let mut output := s
-    output[choose append (powers (2*s[active])+1) highLane] := alpha
+    output[choose append (powers (2*output[active])+1) highLane] := alpha
     return output
 
 def queries (input : Array Nat)
@@ -220,7 +220,7 @@ def internalRound (input : Array Nat)
     let observed ← observe folded oodBits
     let result ← queries observed round folds
     let mut output := result
-    output[valid] := result[valid] &&& weq result[cursor] endByte
+    output[valid] := output[valid] &&& weq output[cursor] endByte
     return output
 
 -- Keep the profile schedule explicit. The last round absorbs coefficients

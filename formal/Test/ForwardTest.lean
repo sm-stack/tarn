@@ -27,6 +27,13 @@ def noExcept : Except (List Nat) Nat := adder_do return 0
 def noUncheckedView : View Nat := kernel_do
   return 0
 
+/-- error: adder_do: non-linear array alias, use indexing or update the original array -/
+#guard_msgs in
+def parameterAlias (a : Array Nat) : View Nat := adder_do
+  let mut buf := a
+  buf[0] := 1
+  return a[0]
+
 /--
 @ +3:11...12
 error: adder_do: non-linear array alias, use indexing or update the original array

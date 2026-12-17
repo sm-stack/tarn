@@ -821,19 +821,36 @@ elab:max "kernel_do " block:doSeq : term <= expected => do
   synthesizeSyntheticMVarsNoPostponing
   indices (← instantiateMVars e)
 
+-- A mutable binding can take ownership of a parameter only if the
+-- continuation no longer uses it. Check binding identities after elaboration.
+private def reusesArray : Expr → Bool
+  | .letE _ ty value body _ =>
+    ty.isAppOf ``Array && match value.consumeMData with
+      | .fvar id => body.containsFVar id
+      | .bvar i => body.hasLooseBVar (i + 1)
+      | _ => false
+  | _ => false
+
+private def wrappingNatInstances : List Name :=
+  [``View.instAddNat, ``View.instSubNat, ``View.instMulNat, ``View.instDivNat, ``View.instModNat,
+   ``View.instAndOpNat, ``View.instOrOpNat, ``View.instXorOpNat, ``View.instShiftLeftNat,
+   ``View.instShiftRightNat]
+
 elab:max "adder_do " block:doSeq : term <= expected => do
   unless (← instantiateMVars expected).isAppOf ``View do
     throwError "adder_do requires a View return type; low-level May/Id kernels use kernel_do"
   let tree ← parseBlock [] block false
   let code ← lowerBlock true #[] tree .final
   let saved := instanceExtension.getState (← getEnv)
-  let math := saved.instanceNames.foldl (fun acc n _ =>
-    if n.getPrefix == `Adder.Surface.View && n.toString.endsWith "Nat" then acc.eraseCore n else acc) saved
+  let math := wrappingNatInstances.foldl Instances.eraseCore saved
   modifyEnv fun e => instanceExtension.modifyState e (fun _ => math)
   try
     let e ← elabTermEnsuringType code expected
     synthesizeSyntheticMVarsNoPostponing
-    return initialState (← instantiateMVars e)
+    let e ← instantiateMVars e
+    if (e.find? reusesArray).isSome then
+      throwError "adder_do: non-linear array alias, use indexing or update the original array"
+    return initialState e
   finally
     modifyEnv fun e => instanceExtension.modifyState e (fun _ => saved)
 
