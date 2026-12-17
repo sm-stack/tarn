@@ -189,34 +189,6 @@ def explainApFailure (fns : List (List Bool × Ap)) (p : Ap) : String := Id.run 
 private def failureChars (fns : List (List Bool × Ap)) (p : Ap) : List Nat :=
   (explainApFailure fns p).toList.map Char.toNat
 
--- Both declarations are closed Prod.mk literals, with explicit types.
--- Reuse the marked body for scheduling instead of reading the source again.
-private def emitLiteral (name : Name) (value : Expr) : MetaM Unit := do
-  let type := mkApp2 (mkConst ``Prod [0,0]) (value.getArg! 0) (value.getArg! 1)
-  let value := ShareCommon.shareCommon value
-  addAndCompile (.defnDecl { name, type, value, levelParams := [], hints := .regular 1, safety := .safe })
-
-private structure Emitted where
-  frames : Array (Name × Array Bool × Array Bool)
-  framesChanged : Bool
-  bodyChanged : Bool
-  wide : Bool
-
-private def emitProgram (name shown : Name) : MetaM Emitted := do
-  checkControl name
-  let p ← readProgram name (arr := true)
-  let direct := adder.directJoins.get (← getOptions)
-  let raw ← p.literal false direct
-  emitLiteral (shown ++ `read) raw
-  let x := raw.appArg!
-  let y ← if needsSchedule x then do
-      let plan := (← p.literal true direct).appArg!
-      if x != plan then emitLiteral (shown ++ `plan) plan
-      pure plan
-    else pure x
-  let frames := p.frames.map fun (name,pk,rk,_) => (name,pk,rk)
-  return ⟨frames, x.getArg! 2 != y.getArg! 2, x.appArg! != y.appArg!, needsThin y.appArg!⟩
-
 section
 -- Quote the same raw numerals as the reader, including in array indices.
 local instance : ToExpr Nat where
@@ -232,22 +204,64 @@ deriving instance Lean.ToExpr for WOp
 deriving instance Lean.ToExpr for AOp
 deriving instance Lean.ToExpr for Ap
 
--- Compile only a closed Ap built from reader literals. Evaluation proposes
--- a result, never a proof. Checking the literal against the pass in its own
--- declaration releases the kernel's reduction cache before Ap.checked.
+private def emitValue (name : Name) (type value : Expr) : MetaM Unit :=
+  addAndCompile (.defnDecl {
+    name, type, value := ShareCommon.shareCommon value,
+    levelParams := [], hints := .regular 1, safety := .safe })
+
+-- Evaluation only proposes a literal. Check each equation separately so
+-- the kernel can release its reduction cache before checking the next pass.
+private def passEq (name : Name) (y x : Expr) : MetaM Unit := do
+  let type ← mkEq y x
+  let value ← mkEqRefl y
+  limited .all (budget := 300000) <| withOptions (Elab.async.set · false) <|
+    addDecl (.thmDecl { name, type, value, levelParams := [] })
+
 private def emitThin (name : Name) : MetaM Unit := do
   let ty := Lean.mkConst ``Ap
   let x := mkApp (mkConst ``Ap.thin) (mkConst (name ++ `beforeThin))
   let p ← unsafe Meta.evalExpr Ap ty x
-  let value := ShareCommon.shareCommon (toExpr p)
-  addAndCompile (.defnDecl {
-    name := name ++ `body, type := ty, value, levelParams := [], hints := .regular 1, safety := .safe })
-  let y := Lean.mkConst (name ++ `body)
-  let type ← mkEq y x
-  let value ← mkEqRefl y
-  limited .all (budget := 300000) <| withOptions (Elab.async.set · false) <|
-    addDecl (.thmDecl { name := name ++ `thinEq, type, value, levelParams := [] })
+  emitValue (name ++ `body) ty (toExpr p)
+  passEq (name ++ `thinEq) (mkConst (name ++ `body)) x
+
+private structure Emitted where
+  frames : Array (Name × Array Bool × Array Bool)
+  framesChanged : Bool
+  bodyChanged : Bool
+  wide : Bool
+
+private def emitProgram (name shown : Name) : MetaM Emitted := do
+  checkControl name
+  let p ← readProgram name (arr := true)
+  let direct := adder.directJoins.get (← getOptions)
+  let raw ← p.literal false direct
+  let pair := raw.appArg!
+  let read := shown ++ `read
+  emitValue read (mkApp2 (mkConst ``Prod [0,0]) (raw.getArg! 0) (raw.getArg! 1)) raw
+  let frames := p.frames.map fun (n,pk,rk,_) => (n,pk,rk)
+  let (fs,entry) ← unsafe Meta.evalExpr (List (List Bool × Ap) × Ap)
+    (raw.getArg! 1) (mkProj ``Prod 1 (mkConst read))
+  let fns := Ap.scheduleFns direct fs
+  let body := Ap.schedule direct (Ap.effectsOf fns) 0 entry
+  let wide := Ap.Schedule.any (fun | .loop _ _ _ _ _ (_::_::_) .. => true | _ => false) body
+  let table := toExpr fns
+  let code := toExpr body
+  let framesChanged := table != pair.getArg! 2
+  let changed := code != pair.appArg!
+  if framesChanged then emitValue (shown ++ `fns) (pair.getArg! 0) table
+  if changed then emitValue (shown ++ (if wide then `beforeThin else `body)) (mkConst ``Ap) code
+  return ⟨frames,framesChanged,changed,wide⟩
 end
+
+theorem scheduleRun (direct effects p q) (e : q = Ap.schedule direct effects 0 p)
+    (μ : Nat) (cd : Call) (F : AFns) :
+    q.run μ cd F .nil .nil 0 (List Nat) (fun vs w _ => .ok (wds μ cd vs w 0)) =
+    p.run μ cd F .nil .nil 0 (List Nat) (fun vs w _ => .ok (wds μ cd vs w 0)) := by
+  rw [e, Ap.schedule_sound _ _ _ _ _ _ _ _ _ _ _ _ (Ap.Schedule.output μ cd 0)]
+
+theorem scheduleFnsRun (direct fs gs) (e : gs = Ap.scheduleFns direct fs) (μ : Nat) (cd : Call) :
+    afnsOf μ cd gs = afnsOf μ cd fs := by
+  rw [e, Ap.scheduleFns_sound]
 
 theorem thinRun (p q : Ap) (e : q = p.thin) (μ : Nat) (cd : Call) (F : AFns) (c : Trie Nat)
     (ac : Trie (Array Nat)) (r : Nat) (α : Type) (K : Ap.Thin.Cont α) :
@@ -290,15 +304,19 @@ def declareArr (name : Name) (say : Option (Name × Name) := none) (as : Option 
   if (← get).messages.hasErrors then return
   let rawFns := part `rawFns
   let raw := part `raw
-  let plan := part `plan
+  let direct := adder.directJoins.get (← getOptions)
   elabCommand (← `(def $rawFns : List (List Bool × Adder.Ap) := ($read).2.1))
   elabCommand (← `(def $raw : Adder.Ap := ($read).2.2))
-  if framesChanged then elabCommand (← `(def $fns := ($plan).1))
+  if framesChanged then
+    liftTermElabM <| passEq (shown ++ `scheduleFnsEq) (mkConst (shown ++ `fns))
+      (mkApp2 (mkConst ``Ap.scheduleFns) (bool direct) (mkConst (shown ++ `rawFns)))
   else elabCommand (← `(def $fns := $rawFns))
-  -- Keep the scheduling equation about the literal program. Thin only
-  -- runs on entries with wide captures, after all scheduling decisions.
   let scheduled : Ident := if wide then part `beforeThin else body
-  if changed then elabCommand (← `(def $scheduled := ($plan).2))
+  if changed then
+    liftTermElabM <| passEq (shown ++ `scheduleEq)
+      (mkConst (shown ++ (if wide then `beforeThin else `body)))
+      (mkApp4 (mkConst ``Ap.schedule) (bool direct)
+        (mkApp (mkConst ``Ap.effectsOf) (mkConst (shown ++ `fns))) (mkRawNatLit 0) (mkConst (shown ++ `raw)))
   else elabCommand (← `(def $scheduled := $raw))
   if wide then liftTermElabM <| withAtLeastMaxRecDepth 1000000 (emitThin shown)
   let modulus ← liftTermElabM do
@@ -442,31 +460,21 @@ def declareArr (name : Name) (say : Option (Name × Name) := none) (as : Option 
         Adder.Ap.run $m $cd $impl $raw Adder.Trie.nil Adder.Trie.nil 0 (List Nat)
           (fun vals c _ => Except.ok (Adder.wds $m $cd vals c 0)) = $value))
   if (← get).messages.hasErrors then return
-  let eq := part `scheduled
-  if changed then
-    let scheduleBudget := Syntax.mkNumLit (toString (max budget 20000000))
-    elabCommand (← `(set_option maxHeartbeats $scheduleBudget in set_option maxRecDepth 1000000 in
-      schedule_eq $eq : ∀ $cd : Adder.Call,
-        Adder.Ap.run $m $cd (Adder.afnsOf $m $cd $rawFns 0 Adder.noAFns) $scheduled Adder.Trie.nil Adder.Trie.nil 0 (List Nat)
-          (fun vals c _ => Except.ok (Adder.wds $m $cd vals c 0)) =
-        Adder.Ap.run $m $cd (Adder.afnsOf $m $cd $rawFns 0 Adder.noAFns) $raw Adder.Trie.nil Adder.Trie.nil 0 (List Nat)
-          (fun vals c _ => Except.ok (Adder.wds $m $cd vals c 0))))
-  if (← get).messages.hasErrors then return
   let linked ← if impl == actual then `(($link $cd)) else
     `((Eq.trans (congrArg (fun F => Adder.Ap.run $m $cd F $raw Adder.Trie.nil Adder.Trie.nil 0 (List Nat)
         (fun vals c _ => Except.ok (Adder.wds $m $cd vals c 0))) (Eq.symm $eqImpl)) ($link $cd)))
-  let same ← if changed then `(($eq $cd).trans $linked) else pure linked
+  let same ← if changed then
+      `((Adder.Read.scheduleRun $(quote direct) (Adder.Ap.effectsOf $fns) $raw $scheduled
+        $(part `scheduleEq) $m $cd (Adder.afnsOf $m $cd $rawFns 0 Adder.noAFns)).trans $linked)
+    else pure linked
   let same ← if wide then
       `((Adder.Read.thinRun $scheduled $body $(part `thinEq) $m $cd (Adder.afnsOf $m $cd $rawFns 0 Adder.noAFns)
           Adder.Trie.nil Adder.Trie.nil 0 (List Nat)
           (fun vals c _ => Except.ok (Adder.wds $m $cd vals c 0))).trans $same)
     else pure same
-  let same ← if framesChanged then do
-      let tables := part `scheduledFrames
-      elabCommand (← `(set_option maxHeartbeats 20000000 in set_option maxRecDepth 1000000 in
-        theorem $tables ($cd : Adder.Call) : Adder.afnsOf $m $cd $fns = Adder.afnsOf $m $cd $rawFns :=
-          schedule_frames%))
-      `((Adder.Read.linkScheduled $m $cd $body $fns $rawFns $value ($tables $cd) $same))
+  let same ← if framesChanged then
+      `((Adder.Read.linkScheduled $m $cd $body $fns $rawFns $value
+        (Adder.Read.scheduleFnsRun $(quote direct) $rawFns $fns $(part `scheduleFnsEq) $m $cd) $same))
     else pure same
   if (← get).messages.hasErrors then return
   let tied ← `((Adder.arr_plain $m $cd $fns $body $checked).trans (congrArg Adder.Outcome.of $same))

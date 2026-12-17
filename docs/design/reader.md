@@ -7,18 +7,24 @@ A successful translation still needs a [bytecode proof](layers.md).
 
 ## Reader modules
 
-Import `Adder.Surface.Read` for the commands. Its implementation lives
-under [Read](../../formal/Adder/Surface/Read/). `Base` supplies the reader
-state, slot markers and diagnostics. Three modules build on that layer.
+Import `Adder.Surface.Read` for the commands. The facade loads six modules
+under [Read](../../formal/Adder/Surface/Read/). The passes live alongside
+the reader in [ApPass](../../formal/Adder/Surface/ApPass.lean).
 
-- `Transform` prepares the source and decides whether to keep arrays.
-- `Reify` evaluates Lean terms symbolically and records bindings.
-- `Schedule` rewrites marked array literals using the supplied join policy
-  and callee effects. It has no access to the elaboration state.
+| Module under `Adder.Surface` | Lines | Responsibility |
+| --- | ---: | --- |
+| `Read` | 138 | Public reader API |
+| `Read.Base` | 855 | Reader state, slot markers and diagnostics |
+| `Read.Transform` | 748 | Source preparation and array selection |
+| `Read.Reify` | 1,726 | Symbolic evaluation and binding assembly |
+| `Read.Program` | 231 | Frame ordering, slot erasure and term reifiers |
+| `Read.Link` | 1,040 | Equations for the source and retained helpers |
+| `Read.Driver` | 636 | Literal checks, commands and outcome theorems |
+| `ApPass` | 2,010 | Pure scheduling, capture thinning and proofs |
 
-`Program` uses one reading to emit the original and scheduled literals.
-`Link` constructs the source and schedule equations. `Driver` declares
-the entry, checks it and composes its outcome theorem.
+`Program` builds the entry and frame table from one reading. It strips slot
+markers before scheduling. The public `scheduled%` reifier applies the same
+pure functions as the driver.
 
 ## Find the specification
 
@@ -215,10 +221,46 @@ path reaching it. A guard inside one branch does not constrain the
 other branch. Array size can survive updates even when the elements
 change. A proof of a valid index can remove a runtime guard.
 
-For loops over arrays, keep the count, captured values and updated
-arrays separate. The reader can choose a different schedule for
-temporary arrays when it also produces evidence relating the schedules.
-A potentially failing loop requires special care under a choice.
+### Scheduling array programs
+
+`Ap.scheduleFns` visits callees before callers. Each scheduled body adds
+one effect flag for requirements, fresh allocations or calls that may have
+either effect. `Ap.schedule` uses these flags to select guards. The proof
+works for any table of flags and any interpretation of calls.
+
+- `Ap.consumerJoin` moves final word reads into both branches of a choice
+  between fresh arrays or a read-only hash choice. Only words cross the join.
+- `Ap.guardArms` uses one zero-or-one-turn loop when an arm already returns
+  the initial state. Otherwise it saves the test and runs complementary
+  loops. An array that supplies state need not also occupy a capture slot.
+- A straight-line turn can reuse a zero buffer of invariant length. The
+  loop carries the buffer in an extra state slot and clears the cells it
+  wrote before returning. The pass rejects a layout if a later binding
+  could change a saved index.
+- `adder.directJoins` keeps joins intact. An early exit that already guards
+  the remaining stores can also keep its original join.
+
+The passes check slot mappings as they go. A nested loop has its own
+numbering and countdown. If the mapping cannot account for a read, the
+pass leaves that rewrite out. `Ap.schedule_sound` preserves `Ap.run` for
+continuations that observe the values returned by the program
+(`Ap.Schedule.Observes`). A continuation that inspects private slots or
+variable numbers could distinguish the two layouts. Entry words, packed
+frame results and the break bit plus loop state all satisfy this condition.
+`Ap.scheduleFns_sound` gives equality of `afnsOf` for all result masks.
+
+`f.link` relates the original entry `f.raw` and its helpers to the source.
+Evaluation proposes literals. For each changed component the kernel checks
+a separate equation by reflexivity, with a budget of 300,000 heartbeats.
+
+| Equation | Checked equality |
+| --- | --- |
+| `f.scheduleFnsEq` | `f.fns = Ap.scheduleFns direct f.rawFns` |
+| `f.scheduleEq` | `q = Ap.schedule direct (Ap.effectsOf f.fns) 0 f.raw` |
+
+Here `q` is `f.beforeThin` for an entry with wide captures and `f.body`
+otherwise. Unchanged components reuse their original definitions. The
+driver composes `scheduleRun` and `scheduleFnsRun` with the source equation.
 
 ### Removing loop captures
 
@@ -229,18 +271,16 @@ loops and redirects reads in the turn. It leaves local slot numbers
 alone. If a write could overwrite the capture interval or a read would
 change meaning, it keeps the original layout.
 
-For an entry with a wide loop, `f.link` relates `f.raw` to the source.
-The scheduler supplies a separate equation if it changes the program.
-The resulting `f.beforeThin` is the input to `Ap.thin`. As with literal
-tables, evaluation proposes a closed value. The kernel checks
+For an entry with a wide loop, the driver runs `Ap.thin` on `f.beforeThin`.
+The kernel checks
 `f.thinEq : f.body = Ap.thin f.beforeThin` by definitional equality.
 Keeping this check separate frees the reduction cache before checking
 the compiled body. The driver uses
 `Ap.thin_sound` once to relate `f.body` to that input for any continuation.
 The theorem concerns `Ap.run`. The reader still proves `Ap.checked` for
 the final body, and bytecode verification remains a separate obligation.
-[ApPassTest](../../formal/Test/ApPassTest.lean) checks layouts and a
-complete `plain_kernel` declaration.
+[ApPassTest](../../formal/Test/ApPassTest.lean) checks the pass layouts, the axioms
+of the soundness theorems and complete `plain_kernel` declarations.
 
 ## Library refinements
 
