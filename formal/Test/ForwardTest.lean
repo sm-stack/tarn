@@ -518,8 +518,16 @@ def flippedPair (x : Nat) : View (Nat × Nat) := adder_do
   else
     checkedPair x 5
 
+open Lean Elab Command in
+run_cmd do
+  for name in [``guardedPair, ``flippedPair] do
+    let .defnInfo d ← getConstInfo name | throwError "missing conditional"
+    let ops := d.value.getUsedConstants
+    unless ops.contains ``Adder.Core.branch && !ops.contains ``Adder.Core.forLoop do
+      throwError "a conditional tail call must elaborate to Core.branch"
+
 example (cd : Adder.Call) : flippedPair 5 cd = .ok (5, 6) := by
-  unfold flippedPair Adder.Core.forLoop
+  unfold flippedPair Adder.Core.branch Adder.Core.ret
   rfl
 
 def tailLoop (x : Nat) : View Nat :=

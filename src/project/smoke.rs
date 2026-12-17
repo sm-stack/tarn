@@ -2543,6 +2543,23 @@ fn fixture(dir: &Path, path: &str, configure: impl FnOnce(&mut toml::Table)) -> 
 
 #[test]
 #[ignore = "requires Lake"]
+fn direct_branches_dispatch_and_skip_fallible_calls() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let name = fixture(dir, "tests/fixtures/direct-branches", |_| {});
+    adder(dir, &["test"], true);
+    adder(dir, &["build", "--strict-trials"], true);
+    let plan = fs::read_to_string(dir.join(format!(".adder/out/{name}.plan"))).unwrap();
+    // Three selectors need two forks. Both the single call and the
+    // two calls sharing a computed argument need one fork each.
+    for (op, count) in [("FORK", 4), ("ONCE", 7), ("SKIP", 7), ("LOOP", 0), ("HEAD", 0)] {
+        assert_eq!(plan.lines().filter(|s| s.split_whitespace().next() == Some(op)).count(), count, "{plan}");
+    }
+    adder(dir, &["verify"], true);
+}
+
+#[test]
+#[ignore = "requires Lake"]
 fn checked_square_preserves_panic_order() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();

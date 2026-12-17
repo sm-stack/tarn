@@ -287,7 +287,7 @@ impl<'a> Emitter<'a> {
         // numbering, and taken in below. With the choices of one test as
         // one branch, where that is laid out and its costlier way is
         // cheaper.
-        let piece = self.turn_piece(&at, l, &shape.order, &rest, &head)?;
+        let piece = self.turn_piece(&at, l, &shape.order, &rest, &head, None)?;
         // A turn that leaves by itself, at the body's own stop.
         let leaves = piece.as_ref().is_some_and(|piece| piece.exit.is_some());
         let (ops, named) = ids.turn_ops(&shape);
@@ -397,7 +397,7 @@ impl<'a> Emitter<'a> {
 
     /// A turn of loop `l` that branches, as a code of its own over `rest`
     /// with its state in `order`; none for a turn in a straight line.
-    fn turn_piece(&self, at: &LiveState, l: usize, order: &[usize], rest: &[u32], head: &Head) -> Result<Option<Piece>, LayoutError> {
+    pub(super) fn turn_piece(&self, at: &LiveState, l: usize, order: &[usize], rest: &[u32], head: &Head, outputs: Option<&[usize]>) -> Result<Option<Piece>, LayoutError> {
         let Some((body, table_base)) = &self.nested[l] else {
             if head.guard.is_some() {
                 return Err("a stop needs a branching turn".into());
@@ -412,7 +412,7 @@ impl<'a> Emitter<'a> {
             if order.contains(&j) || lp.omitted.contains(&j) { return None; }
             Some((body.outputs[j], *at.parked.get(v)?))
         }).collect();
-        let frame = TurnFrame { focused: self.opt.hot_bodies.contains(&(lp.number as usize)), inherited, pool: if self.opt.literal_turns && body.loops.is_empty() { BTreeMap::new() } else { self.pool.clone() }, head_gas: head.gas(), guard: head.guard, rest: rest.len(), p, order: order.to_vec(), steps: 1, table_base: table_base.clone() };
+        let frame = TurnFrame { focused: self.opt.hot_bodies.contains(&(lp.number as usize)), inherited, pool: if self.opt.literal_turns && body.loops.is_empty() { BTreeMap::new() } else { self.pool.clone() }, head_gas: head.gas(), guard: head.guard, rest: rest.len(), p, order: order.to_vec(), steps: usize::from(outputs.is_none()), direct_outputs: outputs.map(<[usize]>::to_vec), table_base: table_base.clone() };
         // A nested loop uses the same state convention as one in the
         // main graph. Its enclosing turn already supplies the stack prefix.
         let shapes = initial_shapes(body, &self.inner[l]);
@@ -445,7 +445,7 @@ impl<'a> Emitter<'a> {
     /// it. `need` is as it stands where the loop starts.
     pub(super) fn turn_of(&self, at: &LiveState, l: usize, shape: &Shape, rest: &[u32], need: &[u32]) -> Result<u32, LayoutError> {
         let head = Head::of(&self.low.loops[l].body, &self.inner[l], &shape.order, self.opt.reduce)?;
-        if let Some(piece) = self.turn_piece(at, l, &shape.order, rest, &head)? {
+        if let Some(piece) = self.turn_piece(at, l, &shape.order, rest, &head, None)? {
             return Ok(piece.cost + head.gas() + 1);
         }
         let (ids, size) = (&self.loops[l], self.low.loops[l].init.len());

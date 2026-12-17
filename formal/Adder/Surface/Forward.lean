@@ -540,21 +540,6 @@ elab "adder_compare% " t:term:arg : term <= ty => do
   else
     elabTermEnsuringType (← `(Adder.Core.ret (m := View) $(← exprToSyntax e))) ty
 
--- Keep the common zero test as one operation. Only use the word
--- primitive when Lean confirms it computes the exact conditional.
-elab "adder_turns% " t:term:arg : term => do
-  let e ← elabTermEnsuringType t (mkConst ``Nat)
-  synthesizeSyntheticMVarsNoPostponing
-  let v := (← instantiateMVars e).consumeMData
-  if v.isAppOfArity ``_root_.ite 5 then
-    let p := (v.getArg! 1).consumeMData
-    if p.isAppOfArity ``Eq 3 && (p.getArg! 0).isConstOf ``Nat then
-      let x := p.getArg! 1
-      if ← isDefEq p.appArg! (mkRawNatLit 0) then
-        let flag := mkApp (mkConst ``Adder.wiszero) x
-        if ← isDefEq flag e then return flag
-  return e
-
 private def lowerValue (safe : Bool) (t : Term) (arrow := false) (result := false)
     (scratch := false) : TermElabM (Lifts × Term) := withRef t do
   let e ← expression t
@@ -677,22 +662,6 @@ private partial def lowerBlock (safe : Bool) (env : Array Ident) (stmts : List S
       (Adder.Core.forLoop $n $(← tuple ids) (fun $i => $step)) $k))
   | .cond p yes no =>
     let (xs,c) ← valueOf p
-    -- A fallible call cannot be executed speculatively. When the other
-    -- arm is a pure value, use it as the initial state of a guarded turn.
-    -- This also preserves the bounds of all returned slots at the join.
-    if rest.isEmpty && safe then
-      if let .final := exit then
-        let (run, skip, flip) := match yes with
-          | [.tailCall _] => (yes,no,false)
-          | _ => (no,yes,true)
-        if let [.tailCall action] := run then
-          if let [.result value] := skip then
-            let (lifts, init) ← lowerValue safe value false true
-            if lifts.isEmpty then
-              let n ← if flip then `(if $c then 0 else 1) else `(if $c then 1 else 0)
-              let call ← blockTerm env [.tailCall action] .final
-              return ← chain xs (← `(Adder.Core.forLoop (m := View) (adder_turns% ($n)) $init fun _ _ =>
-                Adder.Core.seq $call fun v => Adder.Core.ret (.cont v)))
     if rest.isEmpty then
       return ← chain xs (← `(Adder.Core.branch (m := View) $c
         $(← blockTerm env yes exit) $(← blockTerm env no exit)))

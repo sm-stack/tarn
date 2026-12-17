@@ -3172,6 +3172,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
   | .loop b count size steps wit head order turn turnWit rest, s, name, h =>
     follow j v facts e (.turns b count size steps wit head order (.back turn turnWit) rest) s name h
   | .guard .., _, _, _ => throw "GUARD outside an array loop's head"
+  | .direct .., _, _, _ => throw "direct turn outside a loop"
   | .leaves turn, s, name, h => follow j v facts e turn s name h
   | .back steps wit, s, name, h => do
     let some back := e.back | throw "BODY outside a turn of a loop"
@@ -3348,7 +3349,9 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
     -- Each side to its end; the rest is written once and put after both.
     let mark (side : String) : View → Facts → CState → String → String → GenM String := fun vEnd fs s n h => do
       let known := " ".intercalate (fs.pairs.map fun (x, b) => s!"{x} {if b then 1 else 0}")
-      modify fun w => { w with ends := w.ends ++ [(s!"{side}{i}\n{n}\n{h}\n{vEnd.knownAt fs h}\n{known}\n{vEnd.round.getD ""}", s)] }
+      modify fun w => { w with
+        armRuns := (s!"{side}{i}", vEnd.ran) :: w.armRuns
+        ends := w.ends ++ [(s!"{side}{i}\n{n}\n{h}\n{vEnd.knownAt fs h}\n{known}\n{vEnd.round.getD ""}", s)] }
       pure s!"@@{side}{i}@@"
     -- A side starts with what its test tells, and in a turn with the
     -- next turn's bounds where that settles the side they are shown on.
@@ -3406,6 +3409,18 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
     let mut passed := facts
     let mut passT := ""
     let mut passE := ""
+    -- Both paths must account for the same ordered requirements. A
+    -- zero-count proof on one path can meet a completed turn on the other.
+    let runs := (← get).armRuns
+    let mut joinedRuns := v.ran
+    for (x, ht) in (runs.lookup s!"T{i}").getD [] do
+      if (v.ran.lookup x).isSome then continue
+      let some he := (runs.lookup s!"E{i}").getD [] |>.lookup x | continue
+      let n ← fresh
+      passT := passT ++ s!"have ran{n} := {ht};\n  "
+      passE := passE ++ s!"have ran{n} := {he};\n  "
+      joinedRuns := (x, s!"ran{n}") :: joinedRuns
+    let v := { v with ran := joinedRuns }
     for (x, _) in (e.turn.map (·.reqs)).getD (j.k.requires.filterMap fun q => match q with | .nonzero x d _ => some (x,d) | _ => none) do
       if !knowsOk v.c passed.pairs fuel x true && knowsOk v.c KT fuel x true && knowsOk v.c KE fuel x true then
         let n ← fresh
@@ -3614,9 +3629,11 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
           let some z := B.nodes.findIdx? (· == .op .iszero [t]) | throw "missing inverted equality guard"
           pure z
     let witH := guardTest.toList.flatMap fun (t, _, _) => if go then [t] else [t,z]
-    let order := if order.isEmpty && guardTest.isNone then fsize :: List.range fsize else order
+    let direct := turn matches .direct ..
+    let skip := turn matches .direct _ none
+    let order := if order.isEmpty && guardTest.isNone && !direct then fsize :: List.range fsize else order
     let cands := v.nodes.filterMap fun
-      | .loop b' c' init ainit _ => if b' == b then some (c', init, ainit) else none
+      | .loop b' c' init ainit _ => if b' == b && (!direct || c' == count) then some (c', init, ainit) else none
       | _ => none
     -- After peeling an outer loop, several sites can share a body and
     -- count. Rebind lengths to the versions actually in memory first.
@@ -3935,14 +3952,22 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
         pure (some (s!"have rd{i} :={term};\n  ", s!"rd{i}"))
 
     let (atJ, _) ← lift (run j.μ inner.c head hd witH)
-    let some (taken, exit) := (match guardTest with
+    let some (taken, exit) := (if direct then some (hd,hd) else match guardTest with
       | some _ => cforkVal j.μ inner.c z atJ <|> xorJump j.μ inner.c z atJ
       | none => cfork inner.c words atJ)
       | throw s!"no loop head branch at code offset {atJ.pc}: {state atJ}"
     let nameT ← addState taken
     let nameX ← addState exit
     let xorHead := (xorJump j.μ inner.c z atJ).isSome
-    if guardTest.isSome then
+    if direct then
+      let fuel := v.nodes.length + 1
+      unless knowsOk v.c facts.pairs fuel count (!skip) do
+        throw s!"the branch does not settle count {count} for body {b}"
+      addCheck s!"side{i}" s!"knowsOk {v.name} {facts.text} {fuel} {count} {boolText (!skip)}"
+      unless skip do
+        unless isBit v.c count do throw s!"count {count} is not Boolean"
+        addCheck s!"bit{i}" s!"isBit {v.name} {count}"
+    else if guardTest.isSome then
       let check := if xorHead then "headForkOk" else "aforkValOk"
       addCheck s!"fork{i}" s!"{check} μ {inner.name} {head} {nameH} {z} {nameT} {nameX} {nums witH}"
       addMutant "GUARD" "the head branching on another node"
@@ -3983,6 +4008,17 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
       return stateR
     let back : View → Facts → CState → String → String → GenM String := fun vB fs sB nameB hB => do
       let n ← fresh
+      -- No back edge. Check the requested result columns at the actual
+      -- end of the body and keep the caller's saved prefix beneath them.
+      let (hd,nameH) ← match turn with
+        | .direct outputs _ => do
+          let top ← outputs.mapM fun k => do
+            let some x := B.nodes.findIdx? (· == .wvar k) | throw s!"missing word column {k} in body {b}"
+            pure (Tag.is x)
+          let dest := { hd with pc := sB.pc, tags := top ++ hd.tags.drop order.length }
+          modify fun w => { w with ends := (s!"once{i}",dest) :: w.ends }
+          pure (dest, ← addState dest)
+        | _ => pure (hd,nameH)
       -- The end of the turn read as what the body's `next` names, on the
       -- path that came here.
       let tags := (indexed sB.tags).map fun (t, q) =>
@@ -4048,7 +4084,8 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
             (fun _ => s!"(signOf {inner.name} {turnedText fs} {fuel} {st} == some false)")
             (fun _ => signOf inner.c (turned fs) fuel st == some false)
           pure s!"(signOf_sound {inner.ok} {fs.proof} {fuel} {st} goes{n})"
-      pure s!"go{i} _ {← held vB fs n} {goes} {hR}{← roundOf vB fs "go" n}"
+      let bound ← if direct && bnds.isNone then pure " bounds_nil" else roundOf vB fs "go" n
+      pure s!"go{i} _ {← held vB fs n} {goes} {hR}{bound}"
     let out : View → Facts → CState → String → String → GenM String := fun vL fs sL nameL hL => do
       let n ← fresh
       -- A region the way out left as it was, read as what the turn
@@ -4097,7 +4134,13 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
             (fun _ => knowsOk inner.c [(lt, go)] fuel x true)
         pure s!"  first{i} (fun r{i} σ{i} g{i} => {← held inner fs i})\n"
     let start := guardTest.toList.map fun (lt, _, _) => (lt, go, s!"g{i}")
-    let turnTerm ← follow j innerT start { turn := some lv, back := some back, out := some out, round := some sideRound } turn taken nameT s!"t{i}"
+    let body := match turn with | .direct _ (some p) => p | _ => turn
+    let turnTerm ← if skip then pure "" else
+      follow j innerT start { turn := some lv, back := some back, out := some out, round := some sideRound } body taken nameT s!"t{i}"
+    let (exit, nameX) ← if direct && !skip then do
+        let some dest := (← get).ends.lookup s!"once{i}" | throw "missing direct turn result"
+        pure (dest, ← addState dest)
+      else pure (exit,nameX)
     let turnTerm := if j.share && (j.satellite || !j.remotes.isEmpty) then s!"adder_turn% ({turnTerm})"
                     else j.stepProof turnTerm
     -- After the loop: what its state ended as is the kernel's `loop`
@@ -4214,7 +4257,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
         addClaim s!"asked{i}" s!"{v.name}.node {x} = some ({anode node})"
         let ran := s!"(aran_done{v.layoutArg hA} {v.ok} asked{i} ({turned}.trans d{i}))"
         let failed := s!"(afailed_with{v.layoutArg hA} {v.ok} asked{i} ({turned}.trans f{i}))"
-        let propagate ← match e.turn, e.refuse with
+        let propagate ← if skip then pure "" else match e.turn, e.refuse with
           | _, some reject => do
             reject (← orderedTurn v facts (v.nodes.length + 1) parent (some (.inr (x,failed))))
           | none, none => do
@@ -4255,6 +4298,17 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
     -- enclosing frame now so a direct access can reduce (aenv E ..).base.
     let frame := if j.heap then s!" (E := WordCopy.entryLayout {hA})"
       else if turnTerm.contains "litEntry_ok" then s!" (E := entryFrame {hA})" else ""
+    if direct then
+      let args := s!"{frame} (Lb := loopsBelow μ cd lowBodies {b}) (B := lowB{b})"
+      let bounds := if bnds.isNone then "(bounds_nil (ρ := fun _ => 0))" else
+        s!"(entry_bounds{layout} {v.ok} {inner.ok} entryB{i} {v.knownAt facts hA} {v.ctrH} {hb} _)"
+      let entry := s!"(aentry_transfer{layout} {v.ok} {inner.ok} entry{i} {hA}) {bounds}"
+      let side := s!"(knows_sound{v.layoutArg hA} {v.ok} side{i} {v.knownAt facts hA})"
+      let resume := s!"(fun _ _ _ d{i} x{i} xI{i} =>\n  have a{i} := {j.stepProof s!"{exitLemma} {v.ok} {inner.ok} ({turned}.trans d{i}){exitDone} exit{i} {hA} x{i}"};\n  {exitT}{restTerm})"
+      if skip then return pre ++ s!"skippedTurn{args} {qT} {entry} {side}\n  {resume}"
+      return pre ++ s!"singleTurn{args} (X := {X}) {inner.ok} {qT} (reqs := {requirements reqs}) rfl rfl\n" ++
+        s!"  (fun r{i} σ{i} _ t{i} i{i} go{i} {failName} =>\n  {turnTerm})\n" ++
+        s!"  step{i} {entry} (booleanCount_one {v.ok} bit{i} {side})\n  {resume}\n  ({onFail})"
     if bnds.isNone then
       return pre ++
         s!"{ruleA}{frame} (Lb := loopsBelow μ cd lowBodies {b}) (B := lowB{b}) (X := {X}) {inner.ok} {qT}\n" ++
