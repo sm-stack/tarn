@@ -3261,6 +3261,14 @@ theorem frameChoice {α β : Type} (p : Prop) [Decidable p] (a b : May α) (k : 
     Except.bind (if p then a else b) k = if p then Except.bind a k else Except.bind b k := by
   split <;> rfl
 
+-- A legacy caller can bind a direct decoder result. Simplify those
+-- constructors just as pure_bind and raiseBind do for pure and throw.
+private theorem bindOk {α β : Type} (x : α) (k : α → May β) :
+    ((Except.ok x : May α) >>= k) = k x := rfl
+
+private theorem bindError {α β : Type} (e : List Nat) (k : α → May β) :
+    ((Except.error e : May α) >>= k) = .error e := rfl
+
 private theorem resumePure {α β : Type} (x : α) (k : α → May β) :
     Except.bind (pure x : May α) k = k x := rfl
 
@@ -3270,6 +3278,9 @@ private theorem resumeContext {β : Type} (x : Call) (k : Call → May β) :
 def inlineLink (rhs primary : Expr) (caller : Name := .anonymous) : MetaM Expr := do
   let env ← getEnv
   let mut rules : SimpTheorems := {}
+  unless adder.coreOnly.get (← getOptions) do
+    rules ← rules.addConst ``bindOk
+    rules ← rules.addConst ``bindError
   for lemma in [``hashSuffix, ``bind_assoc, ``pure_bind, ``idBind, ``bindIf, ``pureStepIf, ``Nat.beq_eq, ``Nat.beq_eq_true_eq, ``chooseEq,
       ``chooseNe, ``chooseLt, ``chooseLe, ``raiseBind, ``testNot, ``decide_eq_true_eq, ``Bool.not_eq_true, ``decide_eq_false_iff_not] do
     rules ← rules.addConst lemma
