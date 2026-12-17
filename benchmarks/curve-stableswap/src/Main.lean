@@ -16,12 +16,6 @@ open Adder.Surface.WordOps
 @[adder_pure] def closeEnough (a b : Nat) : Nat :=
   Adder.wlt (Adder.choose (Adder.wlt a b) (b - a) (a - b)) 2
 
-@[adder_pure] def mulOverflow (a b : Nat) : Nat :=
-  Adder.wiszero (Adder.wiszero a) &&& Adder.wiszero (Adder.weq (a * b / a) b)
-
-def overflow : List Nat := Adder.selectorBytes 0x4e487b71 ++ Adder.wordBytes 0x11
-def zeroDivisor : List Nat := Adder.selectorBytes 0x4e487b71 ++ Adder.wordBytes 0x12
-
 -- Remco Bloemen's (6,7) approximation, https://xn--2-umb.com/22/exp-ln
 @[adder_pure] def q96Mul (a b : Nat) := Adder.sarW 96 (a * b)
 
@@ -75,47 +69,55 @@ end
 
 set_option adder.closedFrames true
 
-@[plain_fn] def productD (off n d : Nat) : View Nat := adder_do
-  let mut p := d
-  for i in [0:n] do
-    let raw ← View.loadWord (Adder.wadd off (Adder.wmul i 32))
-    require! mulOverflow p d == 0, overflow
-    require! raw != 0, zeroDivisor
-    p := Adder.wdiv (Adder.wmul p d) raw
+section
+open Adder.Surface.WordOps
+
+@[adder_pure] def balanceOffset (off i : Nat) := off + i * 32
+@[adder_pure] def otherCoins (n : Nat) := n - 1
+@[adder_pure] def skipIndex (k target : Nat) := k + Adder.wiszero (Adder.wlt k target)
+
+end
+
+-- n is bounded by maxCoins, so the scale fits in a word.
+def coinScale (n : U256) : View U256 := adder_do
+  return ⟨Adder.wexp n.val n.val, by exact Nat.mod_lt _ (by decide)⟩
+
+def productD (off : Nat) (n d : U256) : View U256 := adder_do
+  let mut p : U256 := d
+  for i in [0:n.val] do
+    let balance ← View.wordAt (balanceOffset off i)
+    let product ← p * d
+    p ← product / balance
   return p
 
-@[plain_fn] def invariant (off ampWord nWord : Nat) : View Nat := adder_do
-  let n : U256 := Checked.Operand.pack nWord
-  let mut sum := 0
-  for i in [0:nWord] do
-    let raw ← View.loadWord (Adder.wadd off (Adder.wmul i 32))
-    let next := Adder.wadd sum raw
-    require! next >= sum, overflow
-    sum := next
-  let count := Adder.choose sum 255 0
-  let amp : U256 := Checked.Operand.pack (Adder.choose sum ampWord 0)
-  let ann ← amp * n
-  let scale := Adder.wexp nWord nWord
-  let mut d := sum
-  let mut done := Adder.wiszero sum
+@[plain_fn] def invariant (off : Nat) (amp n : U256) : View U256 := adder_do
+  let mut sum : U256 := 0
+  for i in [0:n.val] do
+    let balance ← View.wordAt (balanceOffset off i)
+    sum ← sum + balance
+  -- A zero sum returns zero before any amplification arithmetic.
+  let count := Adder.choose sum.val 255 0
+  let active := if sum == 0 then (0 : U256) else amp
+  let ann ← active * n
+  let scale ← coinScale n
+  let mut d : U256 := sum
+  let mut done := Adder.wiszero sum.val
   for _ in [0:count] do
-    let product ← productD off nWord d
-    let p := Adder.wdiv product scale
-    let term := Adder.wdiv (Adder.wmul ann.val sum) 100
-    let top := Adder.wadd term (Adder.wmul p nWord)
-    let num := Adder.wmul top d
-    let less := Adder.wsub ann.val 100
-    let base := Adder.wdiv (Adder.wmul less d) 100
-    let nextN := Adder.wadd nWord 1
-    let den := Adder.wadd base (Adder.wmul nextN p)
-    -- n is at most eight. The larger product (n + 1) * p bounds n * p.
-    let badTop := Adder.wor (mulOverflow ann.val sum) (Adder.wor (Adder.wlt top term) (mulOverflow top d))
-    let badBase := Adder.wor (Adder.wlt ann.val 100) (mulOverflow less d)
-    let badDen := Adder.wor (mulOverflow nextN p) (Adder.wlt den base)
-    require! Adder.wor badTop (Adder.wor badBase badDen) == 0, overflow
-    require! den != 0, zeroDivisor
-    let next := Adder.wdiv num den
-    done := closeEnough next d
+    let product ← productD off n d
+    let p ← product / scale
+    let amplified ← ann * sum
+    let term ← amplified / 100
+    let weighted ← p * n
+    let top ← term + weighted
+    let num ← top * d
+    let less ← ann - 100
+    let scaled ← less * d
+    let base ← scaled / 100
+    let nextN ← n + 1
+    let contribution ← nextN * p
+    let den ← base + contribution
+    let next ← num / den
+    done := closeEnough next.val d.val
     d := next
     if done != 0 then break
   require! done != 0
@@ -123,67 +125,46 @@ set_option adder.closedFrames true
 
 @[external]
 def get_D (xp : CallArray U256) (amp n : U256) : View U256 := adder_do
-  let n := n.val
-  require! xp.len <= maxCoins && n == xp.len
-  return Checked.Operand.pack (← invariant xp.off amp.val n)
+  require! xp.len <= maxCoins && n.val == xp.len
+  return ← invariant xp.off amp n
 
-@[plain_fn] def newton (dw coeff linear : Nat) : View Nat := adder_do
-  let mut y := dw
+def newton (d coeff linear : U256) : View U256 := adder_do
+  let mut y : U256 := d
   let mut done := 0
   for _ in [0:255] do
-    let square := Adder.wmul y y
-    let num := Adder.wadd square coeff
-    let total := Adder.wadd (Adder.wadd y y) linear
-    -- y² fits exactly when the high half is zero. Then 2y fits too.
-    let bad := Adder.wor (Adder.wshr 128 y) (Adder.wor (Adder.wlt num square)
-      (Adder.wor (Adder.wlt total linear) (Adder.wlt total dw)))
-    require! bad == 0, overflow
-    let den := Adder.wsub total dw
-    require! den != 0, zeroDivisor
-    let next := Adder.wdiv num den
-    -- y < 2^128 above. The only possible false positive of this
-    -- modular distance test is y = 0 and next = 2^256 - 1. Then the
-    -- numerator is coeff, bounded by a checked multiple of 100 < max.
-    done := Adder.wlt (Adder.wadd (Adder.wsub next y) 1) 3
+    let sq ← y * y
+    let num ← sq + coeff
+    let twoY ← y + y
+    let total ← twoY + linear
+    let den ← total - d
+    let next ← num / den
+    done := closeEnough next.val y.val
     y := next
     if done != 0 then break
   require! done != 0
   return y
 
 -- Skip the unknown balance. replacement = n keeps every other balance.
-@[plain_fn] def solveY (off nw aw dw target replacement x : Nat) : View Nat := adder_do
-  let n : U256 := Checked.Operand.pack nw
-  let amp : U256 := Checked.Operand.pack aw
+@[plain_fn] def solveY (off : Nat) (n amp d : U256) (target replacement : Nat) (x : U256) : View U256 := adder_do
   let ann ← amp * n
-  let mut sum := 0
-  let d : U256 := Checked.Operand.pack dw
-  let mut c := dw
-  for k in [0:Adder.wsub nw 1] do
-    let i := Adder.wadd k (Adder.wiszero (Adder.wlt k target))
-    let raw ← View.loadWord (Adder.wadd off (Adder.wmul i 32))
-    let balance := Adder.choose (Adder.weq i replacement) x raw
-    let previous : U256 := Checked.Operand.pack sum
-    let coin : U256 := Checked.Operand.pack balance
-    let total ← previous + coin
-    let prev : U256 := Checked.Operand.pack c
-    let product ← prev * d
-    let den := Adder.wmul nw balance
-    -- n is positive by the index guard. Division detects a wrapped product.
-    require! Adder.wdiv den nw == balance, overflow
-    require! den != 0, zeroDivisor
-    c := Adder.wdiv product.val den
-    sum := total.val
-  let cd := Adder.wmul c dw
-  let scaled := Adder.wmul cd 100
-  let an := Adder.wmul ann.val nw
-  let bad := Adder.wor (mulOverflow c dw) (Adder.wiszero (Adder.weq (Adder.wdiv scaled 100) cd))
-  require! Adder.wor bad (Adder.wiszero (Adder.weq (Adder.wdiv an nw) ann.val)) == 0, overflow
-  require! an != 0, zeroDivisor
-  let hund := Adder.wmul dw 100
-  let b := Adder.wadd sum (Adder.wdiv hund ann.val)
-  require! Adder.wor (Adder.wiszero (Adder.weq (Adder.wdiv hund 100) dw)) (Adder.wlt b sum) == 0, overflow
-  let y ← newton dw (Adder.wdiv scaled an) b
-  return y
+  let mut sum : U256 := 0
+  let mut c : U256 := d
+  for k in [0:otherCoins n.val] do
+    let i := skipIndex k target
+    let raw ← View.wordAt (balanceOffset off i)
+    let balance := if i == replacement then x else raw
+    sum ← sum + balance
+    let product ← c * d
+    let den ← n * balance
+    c ← product / den
+  let cd ← c * d
+  let scaled ← cd * 100
+  let an ← ann * n
+  let coeff ← scaled / an
+  let hund ← d * 100
+  let offset ← hund / ann
+  let linear ← sum + offset
+  return ← newton d coeff linear
 
 -- Canonical negative indices have large unsigned values and fail the n bound.
 @[external]
@@ -191,10 +172,10 @@ def get_y (i j : I128) (x : U256) (xp : CallArray U256)
     (amp d n : U256) : View U256 := adder_do
   require! xp.len <= maxCoins && n.val <= xp.len
   require! i.val < n.val && j.val < n.val && i != j
-  return Checked.Operand.pack (← solveY xp.off n.val amp.val d.val j.val i.val x.val)
+  return ← solveY xp.off n amp d j.val i.val x
 
 @[external]
 def get_y_D (amp : U256) (i : I128) (xp : CallArray U256)
     (d n : U256) : View U256 := adder_do
   require! xp.len <= maxCoins && n.val <= xp.len && i.val < n.val
-  return Checked.Operand.pack (← solveY xp.off n.val amp.val d.val i.val n.val 0)
+  return ← solveY xp.off n amp d i.val n.val 0
