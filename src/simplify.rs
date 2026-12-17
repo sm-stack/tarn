@@ -101,7 +101,9 @@ fn unreduced(g: &FGraph, x: u32, m: u32) -> u32 {
         WMul(p, q) => {
             for (test, diff) in [(p, q), (q, p)] {
                 if let (IsZero(z), WSub(n, a)) = (g.nodes[test as usize], g.nodes[diff as usize]) {
-                    if n == m && g.nodes[z as usize] == IsZero(a) { return diff; }
+                    if n == m && is_word_node(g, m) && g.nodes[z as usize] == IsZero(a) {
+                        return diff;
+                    }
                 }
             }
             x
@@ -1093,6 +1095,22 @@ fn rewrite_units(source: &mut Parsed, forward: bool, detach: bool, algebra: Alge
 mod tests {
     use super::*;
     use crate::graph::parse;
+
+    #[test]
+    fn guarded_subtraction_needs_a_word_modulus() {
+        let mut g = FGraph::over(U256::ZERO);
+        let a = g.node(WVar(1));
+        let zero = g.node(IsZero(a));
+        let nonzero = g.node(IsZero(zero));
+        for modulus in [WVar(0), Word(0)] {
+            let m = g.node(modulus);
+            let diff = g.node(WSub(m, a));
+            for (p, q) in [(nonzero, diff), (diff, nonzero)] {
+                let product = g.node(WMul(p, q));
+                assert_eq!(unreduced(&g, product, m), if modulus == WVar(0) { product } else { diff });
+            }
+        }
+    }
 
     #[test]
     fn scalar_layout_shifts_powers_on_either_side() {
