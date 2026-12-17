@@ -643,6 +643,16 @@ From the repository root run
 The comparison checks all files produced by each bundle trial and reports
 median latency over five runs per generator after one warmup each.
 
+`make stress` runs six reproducible contracts with the native generator.
+Use `make stress SEEDS=5` to reproduce one case, `SEEDS=2,5,9` for a list
+or `SEEDS=0..11` for all twelve branch and loop combinations (inclusive).
+Each case runs a strict build and verifies both the winning layout and
+a second layout with explicit optimizer flags. Nested loops and expanded
+reverting branches use split proofs. Seed 0 also compares the winning
+proof byte for byte with `#eval`.
+The Cargo target is `cargo test --release --test stress -- --ignored --nocapture`
+and accepts the same values through `ADDER_STRESS_SEEDS`.
+
 For projects without explicit frames, the optimizer can also share a
 repeated arithmetic helper defined in `src/Main.lean`. For split array
 projects it can inline a leaf in one caller while keeping it shared

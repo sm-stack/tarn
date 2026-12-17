@@ -100,3 +100,8 @@ else
 	@(cd $* && sh -e $(CURDIR)/target/rerun/$(subst /,-,$*).sh) > target/rerun/$(subst /,-,$*).out 2>&1 \
 	  || { echo "failed in $*, the end of target/rerun/$(subst /,-,$*).out:"; tail -10 target/rerun/$(subst /,-,$*).out; exit 1; }
 endif
+
+# Comma-separated seeds, or an inclusive range such as SEEDS=0..31.
+.PHONY: stress
+stress: lean
+	ADDER_STRESS_SEEDS="$(SEEDS)" cargo test --release --test stress -- --ignored --nocapture
