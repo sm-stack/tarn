@@ -11,7 +11,7 @@ abbrev Vec4 := Nat × Nat × Nat × Nat
 def split4 (x : Nat) : Vec4 :=
   (wand x (2^64-1), get4 x 1, get4 x 2, wshr 192 x)
 
-def join4 (v : Vec4) : Nat :=
+@[adder_leaf] def join4 (v : Vec4) : Nat :=
   wadd v.1 (wmul (2^64) (wadd v.2.1 (wmul (2^64) (wadd v.2.2.1 (wmul (2^64) v.2.2.2)))))
 
 /-- Specify operations one lane at a time, with the original wire format. -/
@@ -20,7 +20,7 @@ def zip4 (op : Nat → Nat → Nat) (x y : Nat) :=
   join4 (f 0, f 1, f 2, f 3)
 
 def addLanes4 (p x y : Nat) := zip4 (Mod.add p) x y
-def xorLanes4 (x y : Nat) := zip4 wxor x y
+@[adder_leaf] def xorLanes4 (x y : Nat) := zip4 wxor x y
 
 namespace Proof
 

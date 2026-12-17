@@ -6,10 +6,10 @@ def pack4 := pack 64 4
 def unpack4 := lane 64
 def InRange4 := InRange 64 4
 def inRange4 (p : Nat) (x : Pack4x64) := inRange 63 4 p x
-def addMod4 (p : Nat) (x y : Pack4x64) : Pack4x64 := addMod 63 4 p x y
+@[adder_leaf] def addMod4 (p : Nat) (x y : Pack4x64) : Pack4x64 := addMod 63 4 p x y
 def subMod4 (p : Nat) (x y : Pack4x64) : Pack4x64 := subMod 63 4 p x y
 def mulScalar4 (s : Nat) (x : Pack4x64) : Pack4x64 := wmul x s
-def mulScalarMod4 (p s : Nat) (x : Pack4x64) : Pack4x64 := mulScalarMod 63 4 32 p s x
+@[adder_leaf] def mulScalarMod4 (p s : Nat) (x : Pack4x64) : Pack4x64 := mulScalarMod 63 4 32 p s x
 
 variable {p x y i s : Nat}
 

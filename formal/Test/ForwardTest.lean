@@ -5,6 +5,10 @@ namespace Adder.ForwardTest
 open Adder.Surface
 open Adder.Surface.View
 
+/-- error: adder_leaf is reserved for the Adder library -/
+#guard_msgs in
+@[adder_leaf] def opaqueHelper (n : Nat) := Nat.succ n
+
 /--
 @ +3:11...12
 error: adder_do: non-linear array alias, use indexing or update the original array

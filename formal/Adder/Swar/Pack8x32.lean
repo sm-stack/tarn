@@ -6,10 +6,10 @@ def pack8 := pack 32 8
 def unpack8 := lane 32
 def InRange8 := InRange 32 8
 def inRange8 (p : Nat) (x : Pack8x32) := inRange 31 8 p x
-def addMod8 (p : Nat) (x y : Pack8x32) : Pack8x32 := addMod 31 8 p x y
+@[adder_leaf] def addMod8 (p : Nat) (x y : Pack8x32) : Pack8x32 := addMod 31 8 p x y
 def subMod8 (p : Nat) (x y : Pack8x32) : Pack8x32 := subMod 31 8 p x y
 def mulScalar8 (s : Nat) (x : Pack8x32) : Pack8x32 := wmul x s
-def mulScalarMod8 (p s : Nat) (x : Pack8x32) : Pack8x32 := mulScalarMod 31 8 16 p s x
+@[adder_leaf] def mulScalarMod8 (p s : Nat) (x : Pack8x32) : Pack8x32 := mulScalarMod 31 8 16 p s x
 
 variable {p x y i s : Nat}
 

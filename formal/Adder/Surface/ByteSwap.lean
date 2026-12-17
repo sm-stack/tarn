@@ -15,10 +15,10 @@ private def quads (x : Nat) :=
 private def octets (x : Nat) :=
   swap (quads x) 32 0x00000000ffffffff00000000ffffffff00000000ffffffff00000000ffffffff
 
-def reverse32 (x : Nat) := swap (pairs x) 16 0xffff
-def reverse64 (x : Nat) := swap (quads x) 32 0xffffffff
-def reverse128 (x : Nat) := swap (octets x) 64 0xffffffffffffffff
-def reverse256 (x : Nat) :=
+@[adder_leaf] def reverse32 (x : Nat) := swap (pairs x) 16 0xffff
+@[adder_leaf] def reverse64 (x : Nat) := swap (quads x) 32 0xffffffff
+@[adder_leaf] def reverse128 (x : Nat) := swap (octets x) 64 0xffffffffffffffff
+@[adder_leaf] def reverse256 (x : Nat) :=
   let halves := swap (octets x) 64 0x0000000000000000ffffffffffffffff0000000000000000ffffffffffffffff
   wor (wshl 128 halves) (wshr 128 halves)
 
