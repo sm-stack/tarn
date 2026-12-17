@@ -21,7 +21,7 @@ def InvalidFriConfig : List Nat := selectorBytes 0x5a3fa2b7
 /-- The step of layer `i` of `nInner`, and the degree and the domain's
     size after it. The requirements on the four arguments stand for what
     the verifier's own decoding bounds. -/
-def layerStep (i nInner foldStep bound degree size : Nat) : May (List Nat) := adder_do
+def layerStep (i nInner foldStep bound degree size : Nat) : May (List Nat) := kernel_do
   if i ≥ 2 ^ 8 then throw []
   let mut step := 0
   if i + 1 < nInner then

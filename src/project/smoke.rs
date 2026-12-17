@@ -106,7 +106,7 @@ revert = ""
 import Adder.Surface.Forward
 open Adder
 @[abi "pair(bytes)(uint256)"]
-def pair (cd : Call) (s : Prelude.BytesSlice) : May Nat := adder_do
+def pair (cd : Call) (s : Prelude.BytesSlice) : May Nat := kernel_do
 "#;
     let standard = "  Precompiles.slice cd .bn254Pairing s.off s.len\n";
     let raw = r#"  match precompileWord cd .bn254Pairing (dataBytes cd s.off s.len) with
@@ -255,17 +255,17 @@ fn optimizer_jobs_preserve_release_sha256() {
 const DYNAMIC: &str = r#"import Adder.Prelude
 open Adder.Prelude
 
-def digest (cd : Call) : May (List Word) := adder_do
+def digest (cd : Call) : May (List Word) := kernel_do
   let (off, n) ← abiBytes cd 0
   requireErr! n <= 256, 0x12345678
   return [Adder.keccakBytes cd (calldataSlice cd off n)]
 
-def items (cd : Call) : May (List Word) := adder_do
+def items (cd : Call) : May (List Word) := kernel_do
   let (off, n) ← abiUintArray cd 0
   require! n != 0
   return [cd off / n + cd off % n]
 
-def blocks (cd : Call) : May (List Word) := adder_do
+def blocks (cd : Call) : May (List Word) := kernel_do
   let (off, n) ← abiBytes32Array cd 0
   if n > 0 then return [cd off]
   return [0]
@@ -354,23 +354,23 @@ revert = "12345678"
 const OSAKA: &str = r#"import Adder.Prelude
 open Adder.Prelude
 
-def power (cd : Call) : May (List Word) := adder_do
+def power (cd : Call) : May (List Word) := kernel_do
   require! argWord cd 2 >= 1
   match modexp cd (arg0 cd) (arg1 cd) (argWord cd 2) with
   | none => throw []
   | some v => return [v]
 
-def hashInput (cd : Call) : May (List Word) := adder_do
+def hashInput (cd : Call) : May (List Word) := kernel_do
   match sha256 cd (calldataSlice cd 4 32) with
   | none => throw []
   | some v => return [v]
 
-def recover (cd : Call) : May (List Word) := adder_do
+def recover (cd : Call) : May (List Word) := kernel_do
   match ecrecover cd (arg0 cd) (arg1 cd) (argWord cd 2) (argWord cd 3) with
   | none => throw []
   | some v => return [v]
 
-def checkSig (cd : Call) : May (List Word) := adder_do
+def checkSig (cd : Call) : May (List Word) := kernel_do
   match p256Verify cd (arg0 cd) (arg1 cd) (argWord cd 2) (argWord cd 3) (argWord cd 4) with
   | none => throw []
   | some v => return [v]
@@ -437,7 +437,7 @@ open Adder.Prelude
 
 @[plain_fn] def squarePlus (x y : Word) := x * x + x + y
 
-def add (cd : Call) : May (List Word) := adder_do
+def add (cd : Call) : May (List Word) := kernel_do
   require! matchSelector cd 0x771602f7 2
   let n := arg0 cd
   if n ≥ 8 then throw []
@@ -463,7 +463,7 @@ plain_kernel add
 const CASCADE: &str = r#"import Adder.Prelude
 open Adder.Prelude
 
-def add (cd : Call) : May (List Word) := adder_do
+def add (cd : Call) : May (List Word) := kernel_do
   let mut a := Array.replicate 6 0
   for i in [0:6] do
     a := a.set! i (arg0 cd + i)
@@ -489,7 +489,7 @@ def add (cd : Call) : Outcome :=
 
 const RECORD: &str = r#"import Field
 open Adder.Prelude
-def add (cd : Call) : May (List Word) := adder_do
+def add (cd : Call) : May (List Word) := kernel_do
   require! matchSelector cd 0x771602f7 2
   let n ← checkSize (arg0 cd)
   work n (arg1 cd)
@@ -508,10 +508,10 @@ structure State where
   { s with totals := {sum := s.totals.sum + i, count := s.totals.count + 1},
            buf := s.buf.set! i (bump i) }
 def TooLarge := 0x12345678
-@[plain_fn] def checkSize (n : Word) : May Word := adder_do
+@[plain_fn] def checkSize (n : Word) : May Word := kernel_do
   requireErr! n < 8, TooLarge
   return n
-def work (n x : Word) : May (List Word) := adder_do
+def work (n x : Word) : May (List Word) := kernel_do
   require! n < 8
   let mut st : State := ⟨⟨0,0⟩, Array.replicate n 0⟩
   for i in [0:n] do
@@ -526,7 +526,7 @@ def work (n x : Word) : May (List Word) := adder_do
 const FILL: &str = r#"import Adder.Prelude
 open Adder.Prelude
 
-def add (cd : Call) : May (List Word) := adder_do
+def add (cd : Call) : May (List Word) := kernel_do
   require! matchSelector cd 0x771602f7 2
   let n := arg0 cd
   require! n < 8
@@ -538,7 +538,7 @@ def add (cd : Call) : May (List Word) := adder_do
 const GUARDED: &str = r#"import Adder.Prelude
 open Adder.Prelude
 
-def add (cd : Call) : May (List Word) := adder_do
+def add (cd : Call) : May (List Word) := kernel_do
   require! matchSelector cd 0x771602f7 2
   let n := arg1 cd
   let i := arg0 cd
@@ -590,7 +590,7 @@ fn typed_projects(root: &Path) {
     let mix = r#"import Adder.Prelude
 open Adder.Prelude
 @[abi "mix(uint256 x, uint256 n)(uint256 a, uint256 b)"]
-def mix (x n : Word) : May (Word × Word) := adder_do
+def mix (x n : Word) : May (Word × Word) := kernel_do
   require! n < 8
   let mut a := zeros 9
   for j in [0:n] do
@@ -601,13 +601,13 @@ def mix (x n : Word) : May (Word × Word) := adder_do
 open Adder.Prelude
 error! BadLength()
 @[abi "first(bytes data)(uint256 value)"]
-def first (cd : Call) (s : BytesSlice) : May Word := adder_do
+def first (cd : Call) (s : BytesSlice) : May Word := kernel_do
   requireErr! s.len != 0, BadLength
   return cd.byteAt s.off
 @[abi "digest(bytes data)(bytes32 value)"]
 def digest (cd : Call) (s : BytesSlice) : Word := keccakSlice cd s
 @[abi "items(uint256[] data)(uint256 count)"]
-def items (s : ArraySlice) : May Word := adder_do
+def items (s : ArraySlice) : May Word := kernel_do
   return s.len
 "#;
     for (name, source, tests) in [
@@ -715,7 +715,7 @@ revert = ""
         if name == "mix" {
             let negative = r#"import Adder.Prelude
 open Adder.Prelude
-def contract (cd : Call) : May (List Word) := adder_do
+def contract (cd : Call) : May (List Word) := kernel_do
   let a := zeros 3
   let n := a[arg0 cd]
   let b := zeros n
@@ -753,7 +753,7 @@ def contract (cd : Call) : May (List Word) := adder_do
                 r#"import Adder.Prelude
 open Adder
 
-def contract (x : Nat) : May (List Nat) := adder_do
+def contract (x : Nat) : May (List Nat) := kernel_do
   let n := (Array.replicate 3 0)[x]!
   let mut a := Array.replicate 9 0
   for j in [0:n + 1] do
@@ -779,7 +779,7 @@ structure Result where
   count : Word
   value : Word
 @[abi "length(uint256 len)(uint256 count, uint256 value)"]
-def length (len : Word) : May Result := adder_do
+def length (len : Word) : May Result := kernel_do
   require! len < 4096
   let mut a := zeros len
   a[0] := 3
@@ -795,7 +795,7 @@ def length (len : Word) : May Result := adder_do
                 r#"import Adder.Prelude
 open Adder.Surface
 @[abi "verify(bytes pk, bytes msg, bytes sig)(bool ok)"]
-def verify [CallCtx] (pk msg sig : BytesSlice) : May Bool := adder_do
+def verify [CallCtx] (pk msg sig : BytesSlice) : May Bool := kernel_do
   if pk.len = 0 then throw []
   if sig.len = 0 then throw []
   return Adder.wadd (pk.byteAt 0).val msg.len == (sig.byteAt 0).val
@@ -831,14 +831,14 @@ fn guarded_throwing_frames_and_loops() {
 open Adder Adder.Surface
 set_option adder.closedFrames false
 
-@[plain_fn] def checkedStep (x : Nat) : May Nat := adder_do
+@[plain_fn] def checkedStep (x : Nat) : May Nat := kernel_do
   require! x != 0, panicPayload 0x11
   return wadd x 1
 
-@[plain_fn] def checkOnly (x : Nat) : May Unit := adder_do
+@[plain_fn] def checkOnly (x : Nat) : May Unit := kernel_do
   require! x != 0, [77]
 
-def contract (mode x : Nat) : May (List Nat) := adder_do
+def contract (mode x : Nat) : May (List Nat) := kernel_do
   if mode == 4 then checkOnly x
   if mode == 5 then
     for i in [0:2] do require! x != i
@@ -934,7 +934,7 @@ fn conditional_array_turns() {
         r#"import Adder.Prelude
 open Adder Adder.Prelude
 
-@[plain_fn] def update (x : Nat) : May Nat := adder_do
+@[plain_fn] def update (x : Nat) : May Nat := kernel_do
   let mut a := zeros 3
   let mut y := x
   for i in [0:3] do
@@ -947,7 +947,7 @@ open Adder Adder.Prelude
   if x == 0 then a[2] := 7
   return a[0]! + a[2]! + y
 
-def contract (x : Nat) : May (List Nat) := adder_do
+def contract (x : Nat) : May (List Nat) := kernel_do
   let mut b := zeros 2
   let y ← update x
   if x == 0 then
@@ -995,7 +995,7 @@ fn conditional_array_allocations() {
         r#"import Adder.Prelude
 open Adder Adder.Surface
 
-def allocate (x : Nat) : May (List Nat) := adder_do
+def allocate (x : Nat) : May (List Nat) := kernel_do
   let mut a := Array.replicate 1 0
   if x == 1 then
     a := Array.replicate 3 1
@@ -1047,13 +1047,13 @@ set_option adder.closedFrames true
 
 @[plain_fn] def localWord (cd : Call) : Word := cd 4 + 1
 
-@[plain_fn] def sumPair (p : Array Nat) (n : Word) : May (Nat × Nat) := adder_do
+@[plain_fn] def sumPair (p : Array Nat) (n : Word) : May (Nat × Nat) := kernel_do
   let mut x := 0
   for i in [0:(n &&& 3)] do
     x := x + p[i]!
   return (x,p[1]!)
 
-def check (cd : Call) : May (List Nat) := adder_do
+def check (cd : Call) : May (List Nat) := kernel_do
   let a := localWord cd
   let n := 4
   let mut p := zeros n
@@ -1120,24 +1120,24 @@ set_option adder.closedFrames true
 
 -- Carry bounds through a loop and a nested call while the scratch
 -- layout is active. Only the word result escapes.
-@[plain_fn] def collect (cd : Call) (n : Word) : May Nat := adder_do
+@[plain_fn] def collect (cd : Call) (n : Word) : May Nat := kernel_do
   let mut t := zeros 8
   t[0] := cd 4
   for i in [0:(n &&& 7)] do
     t[i] := cd 4 + i
   return pair t[0]! t[1]!
 
-@[plain_fn] def work (p t : Array Nat) : May (Array Nat) := adder_do
+@[plain_fn] def work (p t : Array Nat) : May (Array Nat) := kernel_do
   let mut t := t
   for i in [0:(p.size &&& 7)] do
     t[i] := p[i]! + 1
   return t
 
-@[plain_fn] def transform (p : Array Nat) : May (Array Nat) := adder_do
+@[plain_fn] def transform (p : Array Nat) : May (Array Nat) := kernel_do
   let t ← work p (zeros 8)
   return p.set! 0 (t[0]! + t[1]!)
 
-def check (cd : Call) : May (List Nat) := adder_do
+def check (cd : Call) : May (List Nat) := kernel_do
   let mut p := zeros 4
   for i in [0:(cd 36 &&& 7)] do
     p[i] := cd 4 + i
@@ -1215,7 +1215,7 @@ fn cold_boundaries() {
             let additions: String = (1..=48).map(|i| format!("  let x := x + {i}\n")).collect();
             format!("def cold (x : Word) : Word :=\n{additions}  x - 1176")
         } else if slice {
-            format!("def cold (cd : Call) (x : Word) : May Word := adder_do\n  return {expr}")
+            format!("def cold (cd : Call) (x : Word) : May Word := kernel_do\n  return {expr}")
         } else {
             format!("def cold (cd : Call) (x : Word) : Word := {expr}")
         };
@@ -1235,7 +1235,7 @@ fn cold_boundaries() {
 open Adder.Prelude
 @[plain_fn] {helper}
 @[abi "add(uint256 a, uint256 b)(uint256 result)"]
-def add {call}(a b : Word) : May Word := adder_do
+def add {call}(a b : Word) : May Word := kernel_do
   require! b < 8
   let mut buf := zeros {size}
   for i in [0:b] do
@@ -1330,7 +1330,7 @@ set_option maxRecDepth 65536
     }
     source.push_str(if array {
         r#"@[abi "add(uint256 a, uint256 b)(uint256 result)"]
-def add (cd : Call) (a b : Word) : May Word := adder_do
+def add (cd : Call) (a b : Word) : May Word := kernel_do
   require! b < 9
   let mut buf := zeros 9
   for i in [0:b] do
@@ -1339,7 +1339,7 @@ def add (cd : Call) (a b : Word) : May Word := adder_do
 "#
     } else {
         r#"@[abi "add(uint256 a, uint256 b)(uint256 result)"]
-def add (a b : Word) : May Word := adder_do
+def add (a b : Word) : May Word := kernel_do
   require! b < 4096
   let mut x := a
   for i in [0:b] do
@@ -1492,7 +1492,7 @@ fn rejection_scan() {
     let source = r#"import Adder.Prelude
 open Adder.Prelude
 
-def scan (cd : Call) : May (List Word) := adder_do
+def scan (cd : Call) : May (List Word) := kernel_do
   let n := arg0 cd
   require! n < 257
   let mut sum := 0
@@ -2043,7 +2043,7 @@ returns=[5]
             assert!(fallback.contains("modelled gas") && !fallback.contains("Measured revm"));
             fs::write(
                 dir.join("src/Main.lean"),
-                "import Adder.Prelude\nopen Adder.Prelude\ndef add (cd : Call) : May (List Word) := adder_do\n  return [missingWord]\n",
+                "import Adder.Prelude\nopen Adder.Prelude\ndef add (cd : Call) : May (List Word) := kernel_do\n  return [missingWord]\n",
             )
             .unwrap();
             let why = adder(&dir, &["build", "--fast"], false);
@@ -2055,17 +2055,17 @@ returns=[5]
 #[test]
 #[ignore = "requires Lake and the pinned Lean toolchain"]
 fn library_refinement() {
-    let bear = r#"def contract (cd : Call) : May (List Word) := adder_do
+    let bear = r#"def contract (cd : Call) : May (List Word) := kernel_do
   let x := cd 4
   let y := cd 36
   require! inRange4 KoalaBear x
   require! inRange4 KoalaBear y
   return [addLanes4 KoalaBear x y]
 "#;
-    let bits = r#"def contract (cd : Call) : May (List Word) := adder_do
+    let bits = r#"def contract (cd : Call) : May (List Word) := kernel_do
   return [xorLanes4 (cd 4) (cd 36)]
 "#;
-    let rounds = r#"def contract (cd : Call) : May (List Word) := adder_do
+    let rounds = r#"def contract (cd : Call) : May (List Word) := kernel_do
   let a := cd 4
   let b := cd 36
   let c := cd 68
@@ -2225,11 +2225,11 @@ fn frontend_control_cursor() {
     };
     build(
         "turns",
-        r#"def advance (stop _i acc : Word) : May Word := adder_do
+        r#"def advance (stop _i acc : Word) : May Word := kernel_do
   if acc == stop then return acc + 10
   return acc + 1
 
-def contract (cd : Call) : May (List Word) := adder_do
+def contract (cd : Call) : May (List Word) := kernel_do
   let n := arg0 cd &&& 7
   let stop := arg1 cd &&& 7
   let mut r := 0
@@ -2275,7 +2275,7 @@ revert = "11223344"
     );
     build(
         "branch",
-        r#"def contract (cd : Call) : May (List Word) := adder_do
+        r#"def contract (cd : Call) : May (List Word) := kernel_do
   let mut a := zeros 2
   if arg0 cd &&& 1 == 0 then
     let t := arg1 cd + 1
@@ -2304,7 +2304,7 @@ returns = [42]
     );
     build(
         "views",
-        r#"def contract (cd : Call) : May (List Word) := adder_do
+        r#"def contract (cd : Call) : May (List Word) := kernel_do
   let (n,pos) ← Cursor.u32 cd Cursor.afterSelector
   let ((off,len),pos) ← Cursor.takeBytes cd pos n 28
   let (count,pos) ← Cursor.readWord cd pos
@@ -2343,7 +2343,7 @@ revert = ""
 "#;
     let order = |parser| {
         format!(
-            r#"def contract (cd : Call) : May (List Word) := adder_do
+            r#"def contract (cd : Call) : May (List Word) := kernel_do
   require! selector cd == 0x12345678
 {parser}
   require! version == 1 && ! (amount == 0)
@@ -2418,7 +2418,7 @@ returns = [3,0,55,44]
     )
     .unwrap();
     fs::write(dir.join("src/Field.lean"), "import Adder.Prelude\n\ndef broken (x : Nat) : Nat :=\n  x + 1\n\ndef middle (x : Nat) := broken x\n").unwrap();
-    fs::write(&main, "import Field\nopen Adder\ndef contract (x : Nat) : May (List Nat) := adder_do\n  return [middle x]\n").unwrap();
+    fs::write(&main, "import Field\nopen Adder\ndef contract (x : Nat) : May (List Nat) := kernel_do\n  return [middle x]\n").unwrap();
     for args in [&["check"][..], &["build", "--fast"]] {
         let error = adder(dir, args, false);
         assert!(!error.contains("LEAN_PATH="), "{error}");
@@ -2435,7 +2435,7 @@ returns = [3,0,55,44]
         &main,
         r#"import Adder.Prelude
 open Adder.Prelude
-def contract (cd : Call) : May (List Word) := adder_do
+def contract (cd : Call) : May (List Word) := kernel_do
   let a := zeros 3
   let n := a[arg0 cd]
   let b := zeros n
@@ -2448,7 +2448,7 @@ def contract (cd : Call) : May (List Word) := adder_do
         &main,
         r#"import Adder.Prelude
 open Adder
-def contract (cd : Call) : May (List Nat) := adder_do
+def contract (cd : Call) : May (List Nat) := kernel_do
   let a := Array.replicate 3 0
   let n := a[cd 4]! + 1
   let b := Array.replicate n 0
@@ -2474,7 +2474,7 @@ def contract (cd : Call) : May (List Nat) := adder_do
         r#"import Adder.Prelude
 open Adder.Prelude
 
-def contract (cd : Call) : May (List Word) := adder_do
+def contract (cd : Call) : May (List Word) := kernel_do
   let a := (zeros 3).set! 2 (argWord cd 2)
   let b := (zeros 2).set! 0 (arg1 cd)
   let c := if arg0 cd != 0 then a else b
@@ -2911,7 +2911,7 @@ open Adder.Prelude
 
 @[plain_fn] def step (x y : Word) : Word := x * x + y
 
-def demo (cd : Call) : May (List Word) := adder_do
+def demo (cd : Call) : May (List Word) := kernel_do
   let mut a := Array.replicate 9 0
   a := a.set! 3 (cd 4)
   for j in [0:(cd 36 &&& 31)] do
@@ -2935,7 +2935,7 @@ def step (x : Word) : Word :=
   let z := (y * y + 987654321) % 65537
   (z * z + 135792468) % 65537
 
-def demo (cd : Call) : May (List Word) := adder_do
+def demo (cd : Call) : May (List Word) := kernel_do
   return [step (cd 4) + step (cd 36) + step (cd 68) + step (cd 100)]
 "#;
     let (expanded, plan) = run(repeated, "", 79300);
@@ -2990,7 +2990,7 @@ open Adder.Prelude
 {}  leaf x
 
 @[abi "add(uint256 a, uint256 b)(uint256 result)"]
-def add (a b : Word) : May Word := adder_do
+def add (a b : Word) : May Word := kernel_do
 {entry}  let x := {first}
 {}  return middle x + b
 "#,
@@ -3123,13 +3123,13 @@ set_option adder.closedFrames true
 @[plain_fn] def leaf (p : Array Nat) : Array Nat :=
   p.set! 0 (p[1]! * 5 + 1)
 
-@[plain_fn] def middle (x : Word) : May Word := adder_do
+@[plain_fn] def middle (x : Word) : May Word := kernel_do
   let mut t := zeros 8
   t[1] := x
   t := leaf t
   return t[0]! + t[1]!
 
-def check (cd : Call) : May (List Nat) := adder_do
+def check (cd : Call) : May (List Nat) := kernel_do
   let mut t := zeros 6
   t[0] := cd 4
   t[1] := cd 36
@@ -3441,7 +3441,7 @@ inline = "never"
 open Adder.Prelude
 @[plain_fn] def square (x : Word) : Word := x * x
 @[plain_fn] def incSquare (x : Word) : Word := square x + 1
-def demo (cd : Call) : May (List Word) := adder_do
+def demo (cd : Call) : May (List Word) := kernel_do
   let mut a := Array.replicate 5 0
   a := a.set! 0 (cd 4)
   return [incSquare a[0]!]
@@ -3664,7 +3664,7 @@ open Adder
 open Adder.Prelude (BytesSlice)
 
 @[abi "trim(bytes)(bytes)"]
-def trim (bs : BytesSlice) : May BytesSlice := adder_do
+def trim (bs : BytesSlice) : May BytesSlice := kernel_do
   if bs.len = 0 then throw []
   let mut sizes := Array.replicate 8 0
   sizes := sizes.set! 1 (wsub bs.len 1)
@@ -3795,7 +3795,7 @@ fn reader_diagnostic_codes() {
         &source,
         r#"import Adder.Prelude
 open Adder.Prelude
-def add (cd : Call) : May (List Word) := adder_do
+def add (cd : Call) : May (List Word) := kernel_do
   match sha256 cd (calldataSlice cd 4 32) with
   | none => return [0]
   | some v => return [v]
@@ -3959,7 +3959,7 @@ import Adder.Precompiles
 open Adder.Surface
 
 @[external]
-def heavy [CallCtx] (x : U256) : May Bytes32 := adder_do
+def heavy [CallCtx] (x : U256) : May Bytes32 := kernel_do
   let h ← sha256Words #[x]
   return Adder.hashTwo h h
 
@@ -4009,7 +4009,7 @@ open Adder Adder.Prelude
 
 @[plain_fn] def wrap (x : Word) : Word := x * 1
 
-def check (cd : Call) : May (List Word) := adder_do
+def check (cd : Call) : May (List Word) := kernel_do
   let mut a := zeros 4
   a[0] := wrap (cd 4)
   return [a[cd 36]! + 0]
@@ -4039,7 +4039,7 @@ fn h1a_strict_candidates_report_the_first_wrong_output() {
     fs::create_dir(dir.join("src")).unwrap();
     fs::write(dir.join("src/Main.lean"), r#"import Adder.Prelude
 open Adder Adder.Prelude
-def check (cd : Call) : May (List Word) := adder_do
+def check (cd : Call) : May (List Word) := kernel_do
   return [cd 0 + 1]
 "#).unwrap();
     fs::write(dir.join("Adder.toml"), format!(r#"name = "wrong"
@@ -4151,7 +4151,7 @@ fn scalar_inline_certificate_binds_actual_arguments() {
         r#"import Adder.Prelude
 open Adder.Prelude
 @[plain_fn] def step (x y : Word) : Word := x * x + y
-def demo (cd : Call) : May (List Word) := adder_do
+def demo (cd : Call) : May (List Word) := kernel_do
   return [step (cd 4) (cd 36) + step (cd 36) (cd 68)]
 "#,
     )
@@ -4205,7 +4205,7 @@ fn prefix_mul_without_frames_or_profile() {
         format!(
             r#"import Adder.Prelude
 open Adder.Prelude
-def demo (cd : Call) : May (List Word) := adder_do
+def demo (cd : Call) : May (List Word) := kernel_do
   let index := 1024 ||| (cd 4 &&& 1023)
   return [{hashes}]
 "#
@@ -4257,7 +4257,7 @@ fn h3_inspect_expanded_entry() {
         r#"import Adder.Precompiles
 import Adder.Surface.Forward
 open Adder.Surface
-@[external] def bump (x : U256) : May U256 := adder_do
+@[external] def bump (x : U256) : May U256 := kernel_do
   require! x.val < 7
   checked! x + 1
 "#,
@@ -4381,12 +4381,12 @@ returns = [5]
         r#"import Adder.Prelude
 open Adder Adder.Prelude
 @[plain_fn] def addTwo (a : Array Nat) (n : Nat) := a.set! 0 (a[0]! + n)
-@[plain_fn] def fresh (n : Nat) : May (Array Nat) := adder_do
+@[plain_fn] def fresh (n : Nat) : May (Array Nat) := kernel_do
   let mut a := Array.replicate 16 (0 : Nat)
   for i in [0:(n &&& 7)] do
     a := a.set! i (n + i)
   return addTwo a 2
-def start (n : Nat) : May (List Nat) := adder_do
+def start (n : Nat) : May (List Nat) := kernel_do
   require! n < 8
   let a ← fresh n
   return [a[0]!]

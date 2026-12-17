@@ -55,7 +55,7 @@ def verify (cd : Call) (off root leaf : Nat) : Nat :=
   let start := off + Cursor.afterSelector
   rootFrom cd leaf (start + 32) (cd start) == root
 
-def verifyChecked (cd : Call) (off root leaf : Nat) : May (List Nat) := adder_do
+def verifyChecked (cd : Call) (off root leaf : Nat) : May (List Nat) := kernel_do
   let size := dataSize cd
   require! !(callValue cd) && size >= 100 && off < 2 ^ 64
   let start := off + Cursor.afterSelector

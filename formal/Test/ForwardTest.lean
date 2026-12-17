@@ -5,9 +5,27 @@ namespace Adder.ForwardTest
 open Adder.Surface
 open Adder.Surface.View
 
+/-- error: adder_do requires a View return type; low-level May/Id kernels use kernel_do -/
+#guard_msgs in
+def noMay : May Nat := adder_do
+  return 0
+
 /-- error: adder_leaf is reserved for the Adder library -/
 #guard_msgs in
 @[adder_leaf] def opaqueHelper (n : Nat) := Nat.succ n
+
+/-- error: adder_do requires a View return type; low-level May/Id kernels use kernel_do -/
+#guard_msgs in
+def noId : Id Nat := adder_do return 0
+
+/-- error: adder_do requires a View return type; low-level May/Id kernels use kernel_do -/
+#guard_msgs in
+def noExcept : Except (List Nat) Nat := adder_do return 0
+
+/-- error: kernel_do requires a May, Id or Except return type -/
+#guard_msgs in
+def noUncheckedView : View Nat := kernel_do
+  return 0
 
 /--
 @ +3:11...12

@@ -40,7 +40,7 @@ end Adder
 namespace Adder
 set_option adder.provenance false
 
-def failOpen (cd : Call) (x : Nat) : May (List Nat) := adder_do
+def failOpen (cd : Call) (x : Nat) : May (List Nat) := kernel_do
   match precompileWord cd .bn254Pairing (wordBytes x) with
   | none => return [0]
   | some v => return [v]
@@ -53,7 +53,7 @@ To accept this risk, match Precompiles.tryWord explicitly. -/
 plain_kernel failOpen
 
 -- An opt-in for one result cannot authorize a later, unmarked lane read.
-def mixedCalls (cd : Call) (x : Nat) : May (List Nat) := adder_do
+def mixedCalls (cd : Call) (x : Nat) : May (List Nat) := kernel_do
   match Precompiles.tryWord cd .sha256 (wordBytes x) with
   | none => return [0]
   | some _ =>
@@ -68,7 +68,7 @@ To accept this risk, match Precompiles.tryWord explicitly. -/
 #guard_msgs (whitespace := lax) in
 plain_kernel mixedCalls
 
-def catchWrapper (cd : Call) : May (List Nat) := adder_do
+def catchWrapper (cd : Call) : May (List Nat) := kernel_do
   match Precompiles.slice cd .bn254Pairing 4 32 with
   | .error _ => return [0]
   | .ok w => return [w]
@@ -80,7 +80,7 @@ To accept this risk, match Precompiles.tryWord explicitly. -/
 #guard_msgs (whitespace := lax) in
 plain_kernel catchWrapper
 
-def fallbackZero (cd : Call) (x : Nat) : May (List Nat) := adder_do
+def fallbackZero (cd : Call) (x : Nat) : May (List Nat) := kernel_do
   return [(modexpWord cd x x x).getD 0]
 
 /-- error: the reader cannot read Option.getD (modexpWord _ _ _ _) 0: match the precompile directly. precompile failure (none) must revert with throw [].
@@ -108,7 +108,7 @@ end Adder.Surface
 namespace Adder
 set_option adder.provenance false
 
-def falseOnFailure (cd : Call) (x : Nat) : May Bool := adder_do
+def falseOnFailure (cd : Call) (x : Nat) : May Bool := kernel_do
   match precompileWord cd .bn254Pairing (wordBytes x) with
   | none => return false
   | some w => return w == 1
@@ -122,7 +122,7 @@ plain_kernel falseOnFailure
 end Adder
 
 namespace Adder
-def prefixHash (cd : Call) (x n : Nat) : May (List Nat) := adder_do
+def prefixHash (cd : Call) (x n : Nat) : May (List Nat) := kernel_do
   return [← Precompiles.arrayBytes cd .sha256 #[x] n]
 
 plain_kernel prefixHash
@@ -132,7 +132,7 @@ private def echoBytes : Call :=
     | .sha256, bs | .identity, bs => some bs
     | _, _ => none }⟩
 
-def tryPair (cd : Call) (x : Nat) : May (List Nat) := adder_do
+def tryPair (cd : Call) (x : Nat) : May (List Nat) := kernel_do
   match Precompiles.tryWord cd .bn254Pairing (wordBytes x) with
   | none => return [0]
   | some w => return [w]

@@ -38,7 +38,7 @@ theorem root_eq (cd : Call) (leaf first n : Word) :
 
 -- Reuse the permissive policy only for direct comparisons with the original
 -- contracts. The public handlers above use the typed ABI decoder.
-def legacy (cd : Call) (head off : Word) (f : ArraySlice → Word) : May (List Word) := adder_do
+def legacy (cd : Call) (head off : Word) (f : ArraySlice → Word) : May (List Word) := kernel_do
   let size := dataSize cd
   require! !(callValue cd) && size >= head && off < 2 ^ 64
   let start := off + Cursor.afterSelector

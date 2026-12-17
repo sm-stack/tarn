@@ -4,7 +4,7 @@ namespace Arr
 open Adder
 
 /-- An empty packet needs no samples. Otherwise check and scale each sample. -/
-def samples (cd : Call) (n : Nat) : May (Array Nat) := adder_do
+def samples (cd : Call) (n : Nat) : May (Array Nat) := kernel_do
   let empty := Array.replicate 1 0
   let mut out := Array.replicate n 0
   for i in [0:n] do
@@ -15,14 +15,14 @@ def samples (cd : Call) (n : Nat) : May (Array Nat) := adder_do
   if out.size = 0 then return empty
   return out
 
-def scaled (cd : Call) (n : Nat) : May (List Nat) := adder_do
+def scaled (cd : Call) (n : Nat) : May (List Nat) := kernel_do
   if n ≥ 9 then throw []
   let a ← samples cd n
   return [keccakBytes cd (arrBytes a 0 a.size 32)]
 
 /-- Each sample contributes only to its own row. The other bucket must
     read as zero even if it held a value on the preceding turn. -/
-def buckets (cd : Call) (n : Nat) : May (List Nat) := adder_do
+def buckets (cd : Call) (n : Nat) : May (List Nat) := kernel_do
   if n ≥ 9 then throw []
   let mut total := 0
   for i in [0:8] do

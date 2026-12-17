@@ -167,7 +167,7 @@ def pow2 (x : Nat) : Nat :=
   r &&& mask128
 
 /-- `pow(x, y, z)`. -/
-def pow (x y z : Nat) : May (List Nat) := adder_do
+def pow (x y z : Nat) : May (List Nat) := kernel_do
   require! z
   if x = 0 then
     require! y
@@ -177,7 +177,7 @@ def pow (x y z : Nat) : May (List Nat) := adder_do
   return [pow2 ((mask128 - l) &&& mask128)]
 
 /-- The decoder accepts trailing bytes and checks each full ABI word before narrowing. -/
-def powChecked (cd : Call) (x y z : Nat) : May (List Nat) := adder_do
+def powChecked (cd : Call) (x y z : Nat) : May (List Nat) := kernel_do
   require! !(callValue cd) && dataSize cd >= 100
   require! x < 2 ^ 128 && y < 2 ^ 128 && z < 2 ^ 128
   pow x y z

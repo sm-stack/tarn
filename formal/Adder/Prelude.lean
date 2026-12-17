@@ -738,7 +738,7 @@ scoped macro_rules
 
 /-- Initialize a word array via a zero allocation followed by a bounded loop. -/
 scoped macro "Array.fill " n:term:arg v:term:arg : term =>
-  `(Id.run adder_do
+  `(Id.run kernel_do
     let count := $n
     let value := $v
     let mut buf := Array.replicate count 0
@@ -754,7 +754,7 @@ scoped macro "returnWords! " n:num a:term:arg : term => do
 
 -- Word-specialized forms. Keep the index loop visible to plain_kernel.
 scoped macro "Array.tabulate " n:term:arg f:term:arg : term =>
-  `(Id.run adder_do
+  `(Id.run kernel_do
     let count : Nat := $n
     let fn : Nat → Nat := $f
     let mut buf := zeros count
@@ -773,7 +773,7 @@ scoped macro "Array.zipWith " f:term:arg a:term:arg b:term:arg : term =>
     Array.tabulate n (fun i => ($f : Nat → Nat → Nat) xs[i] ys[i]))
 
 scoped macro "Array.foldl " f:term:arg init:term:arg a:term:arg : term =>
-  `(Id.run adder_do
+  `(Id.run kernel_do
     let xs : Array Nat := $a
     let fn : Nat → Nat → Nat := $f
     let mut acc : Nat := $init
@@ -799,7 +799,7 @@ scoped macro "Array.any " a:term:arg p:term:arg : term =>
 /-- Build n words in increasing lane order. The callback must produce a
     value fitting one lane. Larger results spill into the next lane. -/
 scoped macro "PackedBuf.init " width:term:arg n:term:arg f:term:arg : term =>
-  `(show May (Array Nat) from adder_do
+  `(show May (Array Nat) from kernel_do
     let w : Lane := $width
     let count : Nat := $n
     let fn : Nat → Nat := $f

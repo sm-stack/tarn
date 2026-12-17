@@ -136,7 +136,7 @@ private partial def parseBlock (env : Env) (block : DoSeq) (inside : Bool)
       out := out.push (.cond (term s[1][1]) yes no)
     else if s.isOfKind ``doExpr && s[0][0].getAtomVal == "unchecked" then
       if explicitCall then
-        throwErrorAt s "adder_do: in a May or Id kernel use open scoped Adder.Surface.Unchecked"
+        throwErrorAt s "kernel_do: use open scoped Adder.Surface.Unchecked"
       out := out.push (.uncheckedBlock (← parseBlock env ⟨s[0][2]⟩ inside last explicitCall))
     else if last && !inside && s.isOfKind ``doExpr then
       out := out.push (.tailCall (term s[0]))
@@ -811,14 +811,19 @@ private def indices (e : Expr) : MetaM Expr :=
         mkLambdaFVars args k
     return .done (mkApp x.appFn! turn))
 
-elab:max "adder_do " block:doSeq : term <= expected => do
+elab:max "kernel_do " block:doSeq : term <= expected => do
   let ty ← instantiateMVars expected
   let isId := ty.isAppOf ``Id
-  if isId || ty.isAppOf ``May || ty.isAppOf ``Except then
-    let tree ← parseBlock [] block false true true
-    let e ← elabTermEnsuringType (← lowerExplicit isId #[] tree .final) expected
-    synthesizeSyntheticMVarsNoPostponing
-    return ← indices (← instantiateMVars e)
+  unless isId || ty.isAppOf ``May || ty.isAppOf ``Except do
+    throwError "kernel_do requires a May, Id or Except return type"
+  let tree ← parseBlock [] block false true true
+  let e ← elabTermEnsuringType (← lowerExplicit isId #[] tree .final) expected
+  synthesizeSyntheticMVarsNoPostponing
+  indices (← instantiateMVars e)
+
+elab:max "adder_do " block:doSeq : term <= expected => do
+  unless (← instantiateMVars expected).isAppOf ``View do
+    throwError "adder_do requires a View return type; low-level May/Id kernels use kernel_do"
   let tree ← parseBlock [] block false
   let code ← lowerBlock true #[] tree .final
   let saved := instanceExtension.getState (← getEnv)

@@ -25,7 +25,7 @@ open Adder Adder.Prelude
   let x := (x + 21) * (x + 22)
   x
 
-def consumer (cd : Call) : May (List Word) := adder_do
+def consumer (cd : Call) : May (List Word) := kernel_do
   let mut a := zeros 2
   let mut b := zeros 3
   a[1] := cd 0

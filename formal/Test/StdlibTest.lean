@@ -20,14 +20,14 @@ example : (Checked.sub 5 5 : May Nat) = .ok 0 := rfl
 example : (Checked.div 17 3 : May Nat) = .ok 5 := rfl
 example : (Checked.mod 17 3 : May Nat) = .ok 2 := rfl
 
-def failWith (code : Nat) : May (List Nat) := adder_do
+def failWith (code : Nat) : May (List Nat) := kernel_do
   if code = 0 then revertString! "invalid"
   evmPanic! code
 plain_kernel failWith
 example : failWith 17 = .error overflow := rfl
 example : failWith 0 = .error (stringPayload "invalid") := rfl
 
-def checkedMath (x y : U256) : May U256 := adder_do
+def checkedMath (x y : U256) : May U256 := kernel_do
   let a ← Checked.add x y
   let b ← Checked.sub a y
   let c ← Checked.mul b y
