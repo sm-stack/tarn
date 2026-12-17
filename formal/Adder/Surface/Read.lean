@@ -146,6 +146,22 @@ namespace Adder.Read
 
 open Lean Meta Elab Term Command
 
+-- Never inherit a caller's unrestricted transparency or unlimited budget.
+-- Lean counts internal heartbeats in thousandths of an option unit.
+private def limited {α} (mode : TransparencyMode) (act : MetaM α) : MetaM α := do
+  let used ← IO.getNumHeartbeats
+  let ctx ← readThe Lean.Core.Context
+  let cap := used - ctx.initHeartbeats + 200000000
+  let limit := if ctx.maxHeartbeats == 0 then cap else min cap ctx.maxHeartbeats
+  withTheReader Lean.Core.Context (fun c => {c with maxHeartbeats := limit}) do
+    let result ← withTransparency mode act
+    Lean.Core.checkMaxHeartbeats "Adder.Read"
+    return result
+
+private def headForm (x : Expr) := limited .default (whnf x)
+private def headFormAll (x : Expr) := limited .all (whnf x)
+private def sameType (x y : Expr) := limited .default (isDefEq x y)
+
 /-- The operations on words, each with the instruction it is. -/
 def words : List (Name × Name) := [
   (``wadd, ``Op.add), (``wmul, ``Op.mul), (``wsub, ``Op.sub), (``wdiv, ``Op.div), (``wmod, ``Op.mod),
@@ -443,11 +459,11 @@ abbrev ReadM := StateRefT Reading MetaM
     weaker test. Calldata inputs are independently checked against cd. -/
 private def sameChain (arg : Expr) : ReadM Bool := do
   let some cd := (← get).call | return false
-  let chain ← withTransparency .all <| whnf (mkApp (mkConst ``Call.chain) arg)
+  let chain ← headFormAll (mkApp (mkConst ``Call.chain) arg)
   -- whnf can leave currentCall behind a stuck projection on the reader's
   -- opaque call variable. Normalize its receiver before comparing.
   let .proj ``Call 3 receiver := chain | return false
-  return (← whnf receiver) == cd
+  return (← headForm receiver) == cd
 
 private def isContext (t : Expr) := t.isConstOf ``CallCtx || t.isConstOf ``ChainCtx
 
@@ -585,7 +601,7 @@ def number (e : Expr) : ReadM Nat := do
     | _, none =>
       try closed Nat e
       catch _ =>
-        let v ← withTransparency .all <| whnf e
+        let v ← headFormAll e
         match v.rawNatLit? with
         | some n => pure n
         | none => refuse e "it is not a number Lean can compute"
@@ -626,10 +642,10 @@ def tuple (xs : Array Expr) : Expr := Id.run do
 
 /-- How many numbers a value of this type is: a number, or a tuple of them. -/
 partial def numbersIn (type : Expr) : MetaM (Option Nat) := do
-  let type ← whnf type
+  let type ← headForm type
   if type.isConstOf ``Nat then return some 1
   if let .app (.app (.const ``Prod _) first) rest := type then
-    if (← whnf first).isConstOf ``Nat then return (← numbersIn rest).map (· + 1)
+    if (← headForm first).isConstOf ``Nat then return (← numbersIn rest).map (· + 1)
   return none
 
 /-- A body from its items, in order, and what it ends in: the `Prog`. -/
@@ -713,7 +729,7 @@ private def inlineHelper (env : Environment) (c : Name) : Bool := Id.run do
 /-- The kinds of what a function that keeps arrays passes on: a number,
     an array of numbers, or a tuple of them. -/
 partial def kindsOf (type : Expr) : MetaM (Array Bool) := do
-  let type ← whnf type
+  let type ← headForm type
   if type.isConstOf ``Nat || type.isConstOf ``Bool || nominal type then return #[false]
   if isArr type then return #[true]
   if type.isConstOf ``PUnit then return #[]
@@ -734,7 +750,7 @@ def tagged {α : Type} (flag : Nat) (value : α) : Option α :=
 
 /-- Reconstruct the source product shape from consecutive slots. -/
 partial def stateValue (type : Expr) (xs : Array Expr) : MetaM Expr := do
-  let t ← whnf type
+  let t ← headForm type
   if nominal t then
     -- As with the value atoms, this is symbolic input to the reader only.
     -- The source link is proved for the actual bounded state by loopExc_link.
@@ -845,7 +861,7 @@ partial def returned (side : Expr) : Nat :=
 /-- The constructor a value is built with, and the value. A known value is
     worked out by Lean first. -/
 def constructed (v : Expr) : ReadM (ConstructorVal × Expr) := do
-  let v ← if v.hasExprMVar then pure v else whnf v
+  let v ← if v.hasExprMVar then pure v else headForm v
   if let .const c _ := v.getAppFn then
     if let some (.ctorInfo info) := (← getEnv).find? c then
       if v.getAppNumArgs == info.numParams + info.numFields then return (info, v)
@@ -855,7 +871,7 @@ def constructed (v : Expr) : ReadM (ConstructorVal × Expr) := do
 def natEq? (p : Expr) : MetaM (Option (Expr × Expr)) := do
   unless p.isAppOfArity ``Eq 3 do return none
   let a := p.getArg! 1
-  if (← whnf (p.getArg! 0)).isConstOf ``Nat then return some (a, p.appArg!)
+  if (← headForm (p.getArg! 0)).isConstOf ``Nat then return some (a, p.appArg!)
   if p.appArg!.isConstOf ``Bool.true &&
       (a.isAppOfArity ``Nat.beq 2 || (a.isAppOfArity ``BEq.beq 4 && (a.getArg! 0).isConstOf ``Nat)) then
     return some (a.appFn!.appArg!, a.appArg!)
@@ -1072,7 +1088,7 @@ partial def head (env : Array Expr) (e : Expr) : ReadM Expr := do
           args[2]!.eta.isAppOf ``Word256.val && (← get).arr then
         return ← arrv env args[3]!
       if name == ``_root_.ite && args.size == 5 && !known (args[1]!.instantiateRev env) then
-        let type ← whnf (args[0]!.instantiateRev env)
+        let type ← headForm (args[0]!.instantiateRev env)
         if type.isConstOf ``Outcome then return ← choice env args
         if type.isAppOf ``Except then return ← mayIf env args
         if type.isAppOf ``ForInStep then return (← mayIf env args).appArg!
@@ -1111,11 +1127,11 @@ partial def head (env : Array Expr) (e : Expr) : ReadM Expr := do
           if p.isAppOfArity ``Eq 3 && (p.getArg! 0).isConstOf ``Bool &&
               p.appArg!.isConstOf ``Bool.true && (p.getArg! 1).isMVar then
             return mkApp3 (mkConst ``choose) (p.getArg! 1) (args[3]!.instantiateRev env) (args[4]!.instantiateRev env)
-          if p.isAppOfArity ``Ne 3 && (← whnf (p.getArg! 0)).isConstOf ``Nat then
+          if p.isAppOfArity ``Ne 3 && (← headForm (p.getArg! 0)).isConstOf ``Nat then
             let c := mkApp2 (mkConst ``weq) (p.getArg! 1) p.appArg!
             return mkApp3 (mkConst ``choose) c (args[4]!.instantiateRev env) (args[3]!.instantiateRev env)
           if [``LT.lt, ``LE.le, ``GT.gt, ``GE.ge].contains (p.getAppFn.constName?.getD .anonymous) && p.getAppNumArgs == 4 &&
-              (← whnf (p.getArg! 0)).isConstOf ``Nat then
+              (← headForm (p.getArg! 0)).isConstOf ``Nat then
             let (x,y) := (p.getArg! 2, p.getArg! 3)
             let rev := p.isAppOf ``GT.gt || p.isAppOf ``LE.le
             let c := mkApp2 (mkConst ``wlt) (if rev then y else x) (if rev then x else y)
@@ -1152,7 +1168,7 @@ partial def head (env : Array Expr) (e : Expr) : ReadM Expr := do
           else enter #[] (info.value.instantiateLevelParams info.levelParams us) #[] args 0
         | .recInfo _ =>
           let app := mkAppN fn args
-          let next ← whnfCore app
+          let next ← limited .default (whnfCore app)
           if next == app then refuse app "it takes apart what is not known"
           head #[] next
         | _ => refuse (mkAppN fn args)
@@ -1195,7 +1211,7 @@ partial def choice (env : Array Expr) (args : Array Expr) : ReadM Expr := do
     else if prop.isAppOfArity ``Not 1 then (true, equation prop.appArg!)
     else (false, equation prop)
   let some (t, zero) := sides | refuse prop how
-  unless (← whnf (← inferType t)).isConstOf ``Nat && known zero do refuse prop how
+  unless (← headForm (← inferType t)).isConstOf ``Nat && known zero do refuse prop how
   unless (← number zero) == 0 do refuse prop how
   let (c, _) ← nat #[] t
   -- The test under a name: each requirement of a side reads it.
@@ -1240,8 +1256,8 @@ partial def stopped (env : Array Expr) (fn : Expr) (args : Array Expr) : ReadM E
   let mut given := #[]
   for arg in args do
     let arg := arg.instantiateRev env
-    if (← whnf (← inferType arg)).isConstOf ``Nat then given := given.push (← atomOf (← nat #[] arg))
-    else if (← get).arr && isArr (← whnf (← inferType arg)) then given := given.push (← arrv #[] arg)
+    if (← headForm (← inferType arg)).isConstOf ``Nat then given := given.push (← atomOf (← nat #[] arg))
+    else if (← get).arr && isArr (← headForm (← inferType arg)) then given := given.push (← arrv #[] arg)
     else given := given.push arg
   return mkAppN fn given
 
@@ -1259,13 +1275,13 @@ partial def atomOf (v : Expr × Bool) : ReadM Expr := do
 partial def test (p : Expr) : ReadM Expr := do
   let how := "a `do` function tests two numbers with `<`, `≤`, `>`, `≥`, `=` or `≠`, and such tests with `¬`, `∨` or `∧`"
   let two (ctor : Name) (a b : Expr) : ReadM Expr := do
-    unless (← whnf (← inferType a)).isConstOf ``Nat do refuse p how
+    unless (← headForm (← inferType a)).isConstOf ``Nat do refuse p how
     return mkApp2 (mkConst ctor) (← nat #[] a).1 (← nat #[] b).1
   let args := p.getAppArgs
   if p.isAppOfArity ``Eq 3 && args[0]!.isConstOf ``Bool && args[2]!.isConstOf ``Bool.true then
     let neg := args[1]!.isAppOf ``Bool.not
     let x := if neg then args[1]!.appArg! else args[1]!
-    let d ← withCanUnfoldPred (fun _ c => pure (c.name != ``Decidable.decide)) (whnf x)
+    let d ← withCanUnfoldPred (fun _ c => pure (c.name != ``Decidable.decide)) (headForm x)
     if d.isAppOfArity ``Decidable.decide 2 then
       let c ← test (d.getArg! 0)
       return if neg then mkApp (mkConst ``Cnd.not) c else c
@@ -1316,7 +1332,7 @@ partial def sideOf (env : Array Expr) (e : Expr) (through : Bool := false) :
   set { outer with items := #[], side := true, stops := some stops }
   let v ← head env e
   -- A side with nothing not known in it is Lean's to work out.
-  let v ← if v.hasExprMVar then pure v else whnf v
+  let v ← if v.hasExprMVar then pure v else headForm v
   let v := turnResult v
   let mut (raised, rest, outs, turn) := (none, none, #[], none)
   if let some data ← thrown v then raised := some data
@@ -1342,7 +1358,7 @@ partial def sideOf (env : Array Expr) (e : Expr) (through : Bool := false) :
         outs := #[valW (mkApp (mkConst ``E.num) (mkRawNatLit (if broke then 1 else 0)))] ++
           (← vals x.appFn!.appArg! #[] x.appArg!)
       else
-        let result ← whnf v.appFn!.appArg!
+        let result ← headForm v.appFn!.appArg!
         if result.isAppOf ``List then outs := (← items x).toArray.map valW
         else outs ← vals result #[] x
   else if v.isAppOfArity ``Except.ok 3 then
@@ -1359,7 +1375,7 @@ partial def sideOf (env : Array Expr) (e : Expr) (through : Bool := false) :
         if (← get).exits then pure (mkApp (mkConst ``E.num) (mkRawNatLit (if broke then 1 else 0)) :: state)
         else if broke then throwError "unexpected break in a non-exiting loop layout"
         else pure state
-      else if (← whnf v.appFn!.appArg!).isAppOf ``List then items x
+      else if (← headForm v.appFn!.appArg!).isAppOf ``List then items x
       else leaves x
     for item in given do
       let atom ← if isAtom item then pure item else do
@@ -1419,7 +1435,7 @@ partial def mayIf (env : Array Expr) (args : Array Expr) : ReadM Expr := do
       let (ib, rb, kb, ob, tb) ← sideOf env args[4]! true
       pure (ia, ra, ka, oa, ta, ib, rb, kb, ob, tb, sb)
     else pure (ia, ra, ka, oa, ta, ib, rb, kb, ob, tb, sb)
-  let result ← whnf (← whnf (args[0]!.instantiateRev env)).appArg!
+  let result ← headForm (← headForm (args[0]!.instantiateRev env)).appArg!
   if (← get).arr then
     -- An array a side gives stands no longer: the one chosen does.
     let given := (oa ++ ob).filterMap fun v => if v.isAppOf ``Val.a then varNo? v.appArg! else none
@@ -1501,7 +1517,7 @@ partial def call (name : Name) (us : List Level) (args : Array Expr) : ReadM (Op
   let (takes, results) ← forallTelescope info.type fun xs result => do
     let mut takes := #[]
     for x in xs do
-      let type ← whnf (← inferType x)
+      let type ← headForm (← inferType x)
       unless type.isConstOf ``Nat || type.isConstOf ``Call do fail "its parameters are not all numbers, or the call"
       takes := takes.push (type.isConstOf ``Call)
     let some results ← numbersIn result | fail "it returns neither a number nor a tuple of numbers"
@@ -1546,12 +1562,12 @@ partial def call (name : Name) (us : List Level) (args : Array Expr) : ReadM (Op
 /-- Check the failure arm before exposing status and data to the kernel program. -/
 partial def preResult (discr failure : Expr) : ReadM Expr := do
   let name := discr.getAppFn.constName?.get!
-  unless name == ``Precompiles.tryWord || (← whnf failure).isAppOf ``Except.error do
+  unless name == ``Precompiles.tryWord || (← headForm failure).isAppOf ``Except.error do
     refuse discr precompileFailure
   let a := discr.getAppArgs
   unless a.size == (if name == ``precompileWord || name == ``Precompiles.tryWord then 3 else 4) && (← sameChain a[0]!) do
     refuse discr "expected the call passed to this function"
-  let p ← if name == ``modexpWord then pure (Lean.mkConst ``Precompile.modexp) else whnf a[1]!
+  let p ← if name == ``modexpWord then pure (Lean.mkConst ``Precompile.modexp) else headForm a[1]!
   unless p.isConst && known p do refuse p "expected a fixed precompile"
   let lane ← if isLane name then number a[3]! else pure 0
   if isLane name && (lane == 0 || lane > 8) then
@@ -1597,7 +1613,7 @@ partial def arm (env : Array Expr) (name : Name) (us : List Level) (info : Match
       let result ← preResult discr failure
       front := front.push result
     else
-      if !known discr && (← whnf (← inferType discr)).isAppOf ``Except then
+      if !known discr && (← headForm (← inferType discr)).isAppOf ``Except then
         checkPrecompileCatch discr
       front := front.push (← if known discr then pure discr else do bind #[] (← inferType discr) discr)
   if info.numDiscrs == 1 && front.back!.isAppOf ``tagged then
@@ -1607,14 +1623,14 @@ partial def arm (env : Array Expr) (name : Name) (us : List Level) (info : Match
     let no := branch (mkApp (mkConst ``Option.none [0]) (x.getArg! 0))
     let yes := branch (mkApp2 (mkConst ``Option.some [0]) (x.getArg! 0) x.appArg!)
     let p := mkApp3 (mkConst ``Eq [1]) (mkConst ``Nat) (x.getArg! 1) (mkRawNatLit 0)
-    if (← whnf (← inferType no)).isConstOf ``Nat then
+    if (← headForm (← inferType no)).isConstOf ``Nat then
       let c := mkApp2 (mkConst ``weq) (x.getArg! 1) (mkRawNatLit 0)
       return mkApp3 (mkConst ``choose) c no yes
     return ← mayIf #[] #[← inferType no, p, mkConst ``True.intro, no, yes]
   let matcher ← instantiateValueLevelParams (← getConstInfo name) us
   let partly := mkAppN matcher front
   let (taken, held) ← forallBoundedTelescope (← inferType partly) (some alts) fun hs _ => do
-    let chosen ← whnf (mkAppN partly hs)
+    let chosen ← headForm (mkAppN partly hs)
     let some taken := hs.findIdx? (· == chosen.getAppFn)
       | refuse front[info.numParams + 1]! "which arm of a match it takes is not known as the function is read"
     return (taken, chosen.getAppArgs)
@@ -1627,7 +1643,7 @@ partial def arm (env : Array Expr) (name : Name) (us : List Level) (info : Match
     read where it is used; and anything else taken apart as far as it is
     built, each number in it under a name. -/
 partial def bind (env : Array Expr) (type : Expr) (e : Expr) : ReadM Expr := do
-  let type ← whnf type
+  let type ← headForm type
   -- Keep the oracle projection opaque until a primitive checks its origin.
   if type.isConstOf ``Chain || type.isConstOf ``ChainCtx then return e.instantiateRev env
   if type.isConstOf ``Nat then return ← named (← nat env e)
@@ -1660,7 +1676,7 @@ partial def bindAll (type : Expr) (args : Array Expr) : ReadM (Array Expr) := do
   let mut type := type
   let mut bound := #[]
   for arg in args do
-    unless type.isForall do type ← whnf type
+    unless type.isForall do type ← headForm type
     let .forallE _ domain rest _ := type | refuse type "it takes no argument"
     let x ← bind #[] domain arg
     bound := bound.push x
@@ -1727,14 +1743,14 @@ partial def natHead (v : Expr) : ReadM (Expr × Bool) := do
   -- What is read of an array the function keeps: a word under a name.
   if (← get).arr then
     if v.isAppOfArity ``GetElem?.getElem! 8 then
-      unless isArr (← whnf (v.getArg! 0)) do refuse v "what is indexed is an array of numbers"
+      unless isArr (← headForm (v.getArg! 0)) do refuse v "what is indexed is an array of numbers"
       let a ← arrNo #[] (v.getArg! 6)
       let i := (← nat #[] (v.getArg! 7)).1
       return (← wbind (mkApp2 (mkConst ``WOp.aget) a i), false)
     if v.isAppOfArity ``Array.size 2 then
       return (← wbind (mkApp (mkConst ``WOp.alen) (← arrNo #[] v.appArg!)), false)
     if v.isAppOfArity ``keccakBytes 2 then
-      unless some (← whnf v.appFn!.appArg!) == (← get).call do refuse v "it is not the call the function is given"
+      unless some (← headForm v.appFn!.appArg!) == (← get).call do refuse v "it is not the call the function is given"
       let raw := v.appArg!
       let pref := raw.isAppOfArity ``HAppend.hAppend 6 && (raw.getArg! 4).isAppOfArity ``wordBytes 1
       let slice := if pref then raw.appArg! else raw
@@ -1787,13 +1803,13 @@ partial def natHead (v : Expr) : ReadM (Expr × Bool) := do
     return (← wbind (mkApp2 (mkConst ``WOp.least) a b), false)
   -- What is read of the call the function is given.
   if v.isAppOfArity ``Call.word 2 then
-    unless some (← whnf v.appFn!.appArg!) == (← get).call do refuse v "it is not the call the function is given"
+    unless some (← headForm v.appFn!.appArg!) == (← get).call do refuse v "it is not the call the function is given"
     let (o, _) ← nat #[] v.appArg!
     -- At an offset that is known, a calldata word like an argument.
     if let some c := num? o then return (mkApp (mkConst ``E.arg) (mkRawNatLit c), false)
     return (mkApp (mkConst ``E.read) o, false)
   if v.isAppOfArity ``dataSize 1 || v.isAppOfArity ``callValue 1 then
-    unless some (← whnf v.appArg!) == (← get).call do refuse v "it is not the call the function is given"
+    unless some (← headForm v.appArg!) == (← get).call do refuse v "it is not the call the function is given"
     return (mkConst (if v.isAppOfArity ``dataSize 1 then ``E.size else ``E.value), false)
   if v.isAppOfArity ``keccak 2 then
     unless ← sameChain (v.getArg! 0) do refuse v "it is not the call the function is given"
@@ -1898,7 +1914,7 @@ partial def arrvHead (v : Expr) : ReadM Expr := do
   -- A closed application can still allocate mutable storage. Stop at
   -- the allocator before considering evaluation as a constant table.
   let v ← if known v && !isArrayOp (v.getAppFn.constName?.getD .anonymous) then
-    withCanUnfoldPred (fun _ c => pure (!isArrayOp c.name)) (whnf v)
+    withCanUnfoldPred (fun _ c => pure (!isArrayOp c.name)) (headForm v)
     else pure v
   let literal (xs : List Nat) : ReadM Expr := do
     if let some (_, a) := (← get).tables.find? (fun t => t.1 == xs) then return a
@@ -1962,7 +1978,7 @@ partial def arrNo (env : Array Expr) (e : Expr) : ReadM Expr := do
 
 /-- Flatten products in projection order. Absent payloads are all zero. -/
 partial def vals (type : Expr) (env : Array Expr) (e : Expr) : ReadM (Array Expr) := do
-  let t ← whnf type
+  let t ← headForm type
   if nominal t then
     let val := mkAppN (mkConst (t.getAppFn.constName! ++ `val)) t.getAppArgs
     return #[valW (← nat #[] (mkApp val (e.instantiateRev env))).1]
@@ -1997,7 +2013,7 @@ partial def vals (type : Expr) (env : Array Expr) (e : Expr) : ReadM (Array Expr
 partial def aloop (env : Array Expr) (args : Array Expr) (raised : Expr) : ReadM Expr := do
   let fail {α : Type} (why : String) : ReadM α := throwError "the reader cannot read a loop: {why}"
   let count := (← nat env args[1]!).1
-  let stateType ← whnf (args[0]!.instantiateRev env)
+  let stateType ← headForm (args[0]!.instantiateRev env)
   let ks ← kindsOf stateType
   let k := ks.size
   let starts ← vals stateType env args[2]!
@@ -2017,7 +2033,7 @@ partial def aloop (env : Array Expr) (args : Array Expr) (raised : Expr) : ReadM
   modify fun s => { s with live := s.live ++ (Array.range kept.size).map (acarriedFrom + ·) }
   let v ← head #[] (mkApp2 (args[3]!.instantiateRev env) (← newAtom turnsLeft false) (← stateValue stateType state))
   -- After the last check, `pure (.yield ())` can be entirely known.
-  let v ← if v.hasExprMVar then pure v else whnf v
+  let v ← if v.hasExprMVar then pure v else headForm v
   let v := turnResult v
   unless v.isAppOfArity ``Except.ok 3 do
     fail "a turn of a `for` ends in the next state or in `break`: this one raises wherever it goes"
@@ -2125,12 +2141,12 @@ partial def acall (name : Name) (us : List Level) (args : Array Expr) : ReadM (O
   let (takes, result) ← forallTelescope info.type fun xs result => do
     let mut takes : Array (Option Expr) := #[]
     for x in xs do
-      let type ← whnf (← inferType x)
+      let type ← headForm (← inferType x)
       if type.isConstOf ``Call then takes := takes.push none
       else takes := takes.push (some type)
-    return (takes, ← whnf result)
+    return (takes, ← headForm result)
   let may := result.isAppOfArity ``Except 2
-  let resultType ← if may then whnf result.appArg! else pure result
+  let resultType ← if may then headForm result.appArg! else pure result
   let rks ← kindsOf resultType
   if args.size < takes.size then return none
   if args.size > takes.size then fail "it is given more than it takes"
@@ -2177,7 +2193,7 @@ partial def acall (name : Name) (us : List Level) (args : Array Expr) : ReadM (O
         more := more.push (← newArr j)
         j := j + 1
       let v ← head #[] (mkAppN (info.value.instantiateLevelParams info.levelParams us) params)
-      let v ← if v.hasExprMVar then pure v else whnf v
+      let v ← if v.hasExprMVar then pure v else headForm v
       if may && !v.isAppOfArity ``Except.ok 3 then fail "its body ends in what it returns: it does not raise"
       let mut outs ← vals resultType #[] (if may then v.appArg! else v)
       for a in more do outs := outs.push (valA (← arrNo #[] a))
@@ -2211,7 +2227,7 @@ partial def acall (name : Name) (us : List Level) (args : Array Expr) : ReadM (O
 
 /-- The numbers of a tuple, however many. -/
 partial def leaves (e : Expr) : ReadM (List Expr) := do
-  let t ← whnf (← inferType e)
+  let t ← headForm (← inferType e)
   if t.isConstOf ``PUnit then return []
   if t.isConstOf ``Nat then return [(← nat #[] e).1]
   -- A typed word is the number it holds, as `vals` has it.
@@ -2239,7 +2255,7 @@ partial def loop (env : Array Expr) (args : Array Expr) (raises : Option Expr :=
   if (← get).level > 0 then fail "it is inside a loop's body: put it in a function the body calls (`plain_fn`)"
   let count := (← nat env args[1]!).1
   -- The state: a number or a tuple of them.
-  let k ← size (← whnf (args[0]!.instantiateRev env)) fail
+  let k ← size (← headForm (args[0]!.instantiateRev env)) fail
   -- Whether a number is field arithmetic the kernel has a node of.
   let arithmetic (v : Expr × Bool) : ReadM Bool := do
     return v.2 && !isCarried v.1 && !v.1.isAppOf ``E.ite && !(← get).chosen.contains v.1 && v.1 != turnsLeft
@@ -2361,14 +2377,14 @@ partial def loop (env : Array Expr) (args : Array Expr) (raises : Option Expr :=
     ended := ended.push (← newAtom (mkApp (mkConst ``E.var) (mkRawNatLit (outer.depth + i))) residue[i]!)
   -- A `for` gives its state to what follows, as a `do` function does.
   if let some raised := raises then
-    return mkApp3 (mkConst ``Except.ok [0, 0]) raised (← whnf (args[0]!.instantiateRev env)) (tuple ended)
+    return mkApp3 (mkConst ``Except.ok [0, 0]) raised (← headForm (args[0]!.instantiateRev env)) (tuple ended)
   return tuple ended
 where
   /-- How many numbers a state of this type is. -/
   size (type : Expr) (fail : String → ReadM Nat) : ReadM Nat := do
     if type.isConstOf ``Nat then return 1
     if let .app (.app (.const ``Prod _) first) rest := type then
-      if (← whnf first).isConstOf ``Nat then return 1 + (← size (← whnf rest) fail)
+      if (← headForm first).isConstOf ``Nat then return 1 + (← size (← headForm rest) fail)
     fail "its state is neither a number nor a tuple of numbers"
 
 /-- The parts of a hash: of each, the word as an `E`, and its first byte
@@ -2393,7 +2409,7 @@ partial def preInput (cd : Expr) (raw : Option Expr) (a : Array Expr) : ReadM (B
     return (false, [size,size,size,(← nat #[] a[1]!).1,(← nat #[] a[2]!).1,(← nat #[] a[3]!).1])
   if bs.isAppOfArity ``dataBytes 3 || bs.isAppOfArity ``bytesAt 3 then
     let src := if bs.isAppOf ``dataBytes then cd else mkApp (mkConst ``Call.data) cd
-    unless ← isDefEq (bs.getArg! 0) src do refuse bs "expected this call's data"
+    unless ← sameType (bs.getArg! 0) src do refuse bs "expected this call's data"
     return (true, [(← nat #[] (bs.getArg! 1)).1,(← nat #[] bs.appArg!).1])
   if bs.isAppOfArity ``wordBytes 1 then return (false, [(← nat #[] bs.appArg!).1])
   if bs.isAppOfArity ``List.flatMap 4 && (bs.getArg! 2).isConstOf ``wordBytes then
@@ -2420,21 +2436,21 @@ inductive Kind where
 def signature (name : Name) : MetaM (Bool × Nat × Kind) := do
   forallTelescope (← getConstInfo name).type fun xs result => do
     let call ← match xs[0]? with
-      | some x => pure ((← whnf (← inferType x)).isConstOf ``Call)
+      | some x => pure ((← headForm (← inferType x)).isConstOf ``Call)
       | none => pure false
     let numbers := if call then xs.extract 1 xs.size else xs
     for x in numbers do
-      unless (← whnf (← inferType x)).isConstOf ``Nat do
+      unless (← headForm (← inferType x)).isConstOf ``Nat do
         throwError "the reader cannot read {name}: its parameter {x} is not a number"
-    let result ← whnf result
+    let result ← headForm result
     if result.isConstOf ``Nat then return (call, numbers.size, .number)
     if result.isConstOf ``Outcome then return (call, numbers.size, .outcome)
     if result.isAppOfArity ``Except 2 then
       let words (t : Expr) : MetaM Bool := do
-        let t ← whnf t
-        return t.isAppOfArity ``List 1 && (← whnf t.appArg!).isConstOf ``Nat
+        let t ← headForm t
+        return t.isAppOfArity ``List 1 && (← headForm t.appArg!).isConstOf ``Nat
       if (← words result.appFn!.appArg!) && (← words result.appArg!) then return (call, numbers.size, .may)
-    if result.isAppOfArity ``List 1 && (← whnf result.appArg!).isConstOf ``Nat then return (call, numbers.size, .list)
+    if result.isAppOfArity ``List 1 && (← headForm result.appArg!).isConstOf ``Nat then return (call, numbers.size, .list)
     throwError "the reader cannot read {name}: it returns neither a number, a list of numbers, an Outcome nor a `May (List Nat)`"
 
 -- A call may hide an allocation or a failing turn several frames deep.
@@ -2635,10 +2651,11 @@ private def guardArms (p : Expr) (base : Nat) : MetaM Expr := do
   let d := (varNo? (p.getArg! 4)).get!
   let flag := mkApp (mkConst ``Cnd.word) (p.getArg! 0)
   let zero := literalWord 0
-  let one := literalWord 1
-  let select := mkApp (mkConst ``E.ite) flag
+  let isZero := mkApp (mkConst ``E.op1) (mkConst ``Op.iszero)
+  let neg := mkApp isZero flag
+  let pos := mkApp isZero neg
   if a.isAppOf ``Ap.ret || b.isAppOf ``Ap.ret then
-    let (skip,arm,n) := if a.isAppOf ``Ap.ret then (a,b,mkApp2 select zero one) else (b,a,mkApp2 select one zero)
+    let (skip,arm,n) := if a.isAppOf ``Ap.ret then (a,b,neg) else (b,a,pos)
     return ← armLoop arm n ks skip.appArg! (roots skip base) base d p.appArg!
   -- Save the Boolean before either arm. The first result becomes the
   -- second loop's initial state, passed through unchanged on a zero count.
@@ -2658,10 +2675,10 @@ private def guardArms (p : Expr) (base : Nat) : MetaM Expr := do
   let last := mid + kinds.size
   let pass := kinds.mapIdx fun i ty => if ty.isConstOf ``Bool.true then valA (varNo (mid+i)) else valW (slotWord (mid+i))
   let rest := renumberFrame (fun i => if i < d then i else last + (i-d)) p.appArg!
-  let second ← armLoop b (mkApp3 (mkConst ``E.ite) (slotWord saved) zero one) ks
+  let second ← armLoop b (mkApp isZero (slotWord saved)) ks
     (← mkListLit (mkConst ``Val) pass.toList) slots base last rest
   let first ← armLoop a (slotWord saved) ks (← mkListLit (mkConst ``Val) seed.toList) slots base mid second
-  let snap := mkApp (mkConst ``WOp.of) (mkApp2 select one zero)
+  let snap := mkApp (mkConst ``WOp.of) pos
   let empty := mkApp (mkConst ``AOp.alit) (← mkListLit (mkConst ``Nat) [])
   return fresh.foldr (fun i q => mkApp3 (mkConst ``Ap.arr) (varNo i) empty q)
     (mkApp3 (mkConst ``Ap.word) (varNo saved) snap first)
@@ -2751,7 +2768,7 @@ private def orderClosed (body : Expr) : ReadM Expr := do
     refuses one of Nat's operations, that is said here, with the operation. -/
 def readMay (name : Name) (call : Expr) (lower : Bool) : ReadM Expr := do
   let v ← head #[] call
-  let v ← if v.hasExprMVar then pure v else whnf v
+  let v ← if v.hasExprMVar then pure v else headForm v
   let v ← if (← get).arr && v.isAppOfArity ``Except.error 3 then do
     let some data ← thrown v | refuse v "expected a revert payload"
     let zero := mkApp (mkConst ``E.num) (mkRawNatLit 0)
@@ -3054,7 +3071,7 @@ def inlineLink (rhs primary : Expr) (caller : Name := .anonymous) : MetaM Expr :
       return .visit { expr := b, proof? := some pr }
     if e.isAppOfArity ``Mod.neg 2 || e.isAppOfArity ``fneg 1 then
       let m := if e.isAppOf ``fneg then Lean.mkConst ``P else e.getArg! 0
-      if !m.hasFVar && known m && !(← isDefEq m primary) then
+      if !m.hasFVar && known m && !(← sameType m primary) then
         let neg := mkApp2 (mkConst ``negWord) m e.appArg!
         let ty ← inferType neg
         return ← apply (mkApp neg (← mkDecideProof ty.bindingDomain!))
@@ -3096,9 +3113,9 @@ def inlineLink (rhs primary : Expr) (caller : Name := .anonymous) : MetaM Expr :
       return .visit {expr := rhs, proof? := some pr}
     if let .letE n ty val body _ := e then
       let val := val.consumeMData
-      if val.isAppOfArity ``_root_.ite 5 && isArr (← whnf ty) then
+      if val.isAppOfArity ``_root_.ite 5 && isArr (← headForm ty) then
         let k := mkLambda n .default ty body
-        let pr := mkApp7 (mkConst ``arrayIf) (← inferType e) (← whnf ty).appArg! (val.getArg! 1) (val.getArg! 2)
+        let pr := mkApp7 (mkConst ``arrayIf) (← inferType e) (← headForm ty).appArg! (val.getArg! 1) (val.getArg! 2)
           (val.getArg! 3) val.appArg! k
         -- Keep a let in each arm. Beta reduction of k would copy an
         -- entire nested choice into every use of the selected array.
@@ -3148,7 +3165,7 @@ theorem encTurnIf {σ τ : Type} (enc : σ → τ) (p : Prop) [Decidable p] (a b
 /-- Source projection for each slot in the flattened state. The default
     values of Nat, Bool, products and options all encode as zero. -/
 partial def encodeFields (s : Expr) : MetaM (Array Expr) := do
-  let t ← whnf (← inferType s)
+  let t ← headForm (← inferType s)
   if t.isConstOf ``PUnit then return #[]
   if limbArray t then
     let val ← withLocalDeclD `x t.appArg! fun x => do
@@ -3270,6 +3287,9 @@ private def selectSide (b : Expr) (yes : Bool) (h : Expr) : MetaM Expr := do
 -- isTrue and isFalse are abbreviations, not constructor heads in Lean 4.36.
 private def decidedSide? (b : Expr) : MetaM (Option (Expr × Expr)) := do
   let p := b.getArg! 1
+  -- A dynamic guard can contain a large arithmetic DAG. Keep it symbolic.
+  if p.hasFVar && !p.getUsedConstants.contains ``Option.isSome &&
+      !p.getUsedConstants.contains ``Option.some then return none
   let d := b.getArg! 2
   let .ok v := Lean.Kernel.whnf (← getEnv) (← getLCtx) (mkApp2 (mkConst ``decide) p d)
     | return none
@@ -3300,7 +3320,7 @@ private partial def linkTests (lhs src : Expr) : MetaM Expr := do
   let a := lhs.headBeta
   if a.isAppOfArity ``Ap.run 9 then
     let args := a.getAppArgs
-    let op ← whnf args[3]!
+    let op ← headForm args[3]!
     if op.isAppOf ``Ap.req then
       let name := if (op.getArg! 0).isConstOf ``Bool.true then ``Ap.run.eq_4 else ``Ap.run.eq_5
       let h := mkAppN (mkConst name) (args[:3].toArray ++ args[4:].toArray ++ op.getAppArgs[1:].toArray)
@@ -3315,7 +3335,7 @@ private partial def linkTests (lhs src : Expr) : MetaM Expr := do
     if let some name := eqn then
       let h := mkAppN (mkConst name) (args[:3].toArray ++ args[4:].toArray ++ op.getAppArgs)
       return ← mkEqTrans h (← linkTests (← inferType h).appArg! src)
-  let view (x : Expr) := withCanUnfoldPred (fun _ c => pure (![ ``Except.bind, ``_root_.ite, ``loopExc ].contains c.name)) (whnf x)
+  let view (x : Expr) := withCanUnfoldPred (fun _ c => pure (![ ``Except.bind, ``_root_.ite, ``loopExc ].contains c.name)) (headForm x)
   let b ← view lhs
   if b.isAppOf ``Except.bind then
     if !choice && !src.isAppOf ``Except.bind then
@@ -3324,7 +3344,7 @@ private partial def linkTests (lhs src : Expr) : MetaM Expr := do
       let identity ← withLocalDeclD `s (b.getArg! 1) fun s => do
         let body ← view (b.appArg!.beta #[s])
         unless body.isAppOfArity ``Except.ok 3 do return false
-        return (← whnf body.appArg!) == s
+        return (← headForm body.appArg!) == s
       if identity then return mkApp2 (mkConst ``bindPure) (b.getArg! 1) (b.getArg! 3)
       return ← mkEqRefl src
     -- Expose a retained callee's join under its bind by congruence.
@@ -3332,7 +3352,7 @@ private partial def linkTests (lhs src : Expr) : MetaM Expr := do
     let run := b.getArg! 3
     if run.isAppOfArity ``Ap.run 9 then
       let args := run.getAppArgs
-      let op ← whnf args[3]!
+      let op ← headForm args[3]!
       if op.isAppOf ``Ap.join then
         let step := mkAppN (mkConst ``Ap.run.eq_6) (args[:3].toArray ++ args[4:].toArray ++ op.getAppArgs)
         let h ← mkCongrFun (← mkCongrArg b.appFn!.appFn! step) b.appArg!
@@ -3383,7 +3403,7 @@ mutual
     state. Push the encoding through the source's choices only. -/
 partial def linkTurn (goal : MVarId) (fields : List Expr) (cont : Bool := false) : MetaM Unit := goal.withContext do
   if let x :: xs := fields then
-    let t ← whnf (← inferType x)
+    let t ← headForm (← inferType x)
     if t.isAppOf ``Prod || t.isConstOf ``Bool || t.isAppOf ``Option || (← recordFields? t).isSome then
       for sub in ← goal.cases x.fvarId! do
         linkTurn sub.mvarId (sub.fields.toList ++ xs.map sub.subst.apply) cont
@@ -3418,7 +3438,7 @@ partial def linkTurn (goal : MVarId) (fields : List Expr) (cont : Bool := false)
     let rhs ← if rhs.isAppOf ``encTurn || rhs.isAppOf ``encStep then do
       -- A kept frame can leave lets around the turn’s final conditional.
       let step ← withCanUnfoldPred (fun _ c => pure (![ ``Bind.bind, ``_root_.ite, ``Pure.pure,
-        ``Except.ok, ``loopExc, ``ForInStep.yield, ``ForInStep.done ].contains c.name)) (whnf rhs.appArg!)
+        ``Except.ok, ``loopExc, ``ForInStep.yield, ``ForInStep.done ].contains c.name)) (headForm rhs.appArg!)
       pure (mkApp rhs.appFn! step.consumeMData)
     else pure rhs
     let (r, _) ← Simp.main rhs ctx {} { methods with post := fun e => do
@@ -3433,15 +3453,15 @@ partial def linkTurn (goal : MVarId) (fields : List Expr) (cont : Bool := false)
     well as the turn equation. -/
 partial def linkPure (lhs src : Expr) : MetaM Expr := do
   let view (x : Expr) := withCanUnfoldPred (fun _ c => pure (c.name != ``Except.bind && c.name != ``_root_.ite &&
-    c.name != ``loopExc)) (whnf x)
+    c.name != ``loopExc)) (headForm x)
   if !containsLoop src && !src.getUsedConstants.contains ``Bind.bind &&
       !src.getUsedConstants.contains ``loopId then return ← linkTests lhs src
   unless src.isAppOf ``Bind.bind || src.isAppOf ``_root_.ite || src.isAppOf ``encStep || src.isAppOf ``encTurn do
-    let v ← withCanUnfoldPred (fun _ c => pure (![ ``Bind.bind, ``_root_.ite, ``loopExc, ``loopId, ``Pure.pure, ``Except.ok ].contains c.name)) (whnf src)
+    let v ← withCanUnfoldPred (fun _ c => pure (![ ``Bind.bind, ``_root_.ite, ``loopExc, ``loopId, ``Pure.pure, ``Except.ok ].contains c.name)) (headForm src)
     if v != src then return ← linkPure lhs v
   if src.isAppOfArity ``Bind.bind 6 && !(src.getArg! 4).isAppOf ``loopExc then
     let x := src.getArg! 4
-    let v ← withCanUnfoldPred (fun _ c => pure (![ ``Bind.bind, ``_root_.ite, ``loopExc, ``loopId, ``Pure.pure, ``Except.ok ].contains c.name)) (whnf x)
+    let v ← withCanUnfoldPred (fun _ c => pure (![ ``Bind.bind, ``_root_.ite, ``loopExc, ``loopId, ``Pure.pure, ``Except.ok ].contains c.name)) (headForm x)
     if v.isAppOfArity ``_root_.ite 5 then
       let h := mkAppN (mkConst ``bindIf) #[src.getArg! 2,src.getArg! 3,src.getArg! 0,src.getArg! 1,
         v.getArg! 1,v.getArg! 2,v.getArg! 3,v.appArg!,src.appArg!]
@@ -3457,7 +3477,7 @@ partial def linkPure (lhs src : Expr) : MetaM Expr := do
       return ← mkEqTrans (← linkPure lhs next) (← mkEqSymm h)
   if src.isAppOfArity ``Bind.bind 6 && (src.getArg! 4).isAppOf ``loopExc && !(src.getArg! 4).hasFVar &&
       !lhs.getUsedConstants.contains ``Ap.loop then
-    let a ← whnf (src.getArg! 4)
+    let a ← headForm (src.getArg! 4)
     if a.isAppOf ``Except.ok then
       let eq := mkAppN (mkConst ``constBind) #[src.getArg! 2,src.getArg! 3,src.getArg! 4,a.appArg!,src.appArg!,← mkEqRefl a]
       return ← mkEqTrans (← linkPure lhs (mkApp src.appArg! a.appArg!).headBeta) (← mkEqSymm eq)
@@ -3475,7 +3495,7 @@ partial def linkPure (lhs src : Expr) : MetaM Expr := do
   -- Asking the kernel to compare a nested join directly with its WHNF
   -- can force evaluation of the arithmetic in the preceding turn.
   let a := lhs.headBeta
-  let a ← if a.isAppOfArity ``Ap.run 9 then pure (mkAppN a.getAppFn (a.getAppArgs.set! 3 (← whnf (a.getArg! 3)))) else pure a
+  let a ← if a.isAppOfArity ``Ap.run 9 then pure (mkAppN a.getAppFn (a.getAppArgs.set! 3 (← headForm (a.getArg! 3)))) else pure a
   if a.isAppOfArity ``Ap.run 9 then
     let args := a.getAppArgs
     let op := args[3]!
@@ -3500,7 +3520,7 @@ partial def linkPure (lhs src : Expr) : MetaM Expr := do
         let call ← if adder.scalarFrames.get (← getOptions) then do
           let .ok call := Lean.Kernel.whnf (← getEnv) (← getLCtx) next.appFn!.appArg! | throwError "failed to reduce call"
           pure call
-        else withCanUnfoldPred (fun _ c => pure (c.name != ``loopExc)) (whnf next.appFn!.appArg!)
+        else withCanUnfoldPred (fun _ c => pure (c.name != ``loopExc)) (headForm next.appFn!.appArg!)
         if call.isAppOf ``Except.ok then
           let step := (mkApp next.appArg! call.appArg!).headBeta
           let rest ← linkPure step src
@@ -3560,7 +3580,7 @@ partial def linkPure (lhs src : Expr) : MetaM Expr := do
       let lemma := mkAppN (mkConst ``loopExc_link) #[t, run.getArg! 1, src.getArg! 3, enc,
         loop.getArg! 2, run.getArg! 2]
       let prove (l : Expr) (n : Nat) : MetaM Expr := do
-        let goal ← mkFreshExprSyntheticOpaqueMVar (← whnf (← inferType l)).bindingDomain!
+        let goal ← mkFreshExprSyntheticOpaqueMVar (← headForm (← inferType l)).bindingDomain!
         let (ids, sub) ← goal.mvarId!.introN n
         linkTurn sub [mkFVar ids.back!] (n == 1)
         return mkApp l (← instantiateMVars goal)
@@ -3572,7 +3592,7 @@ partial def linkPure (lhs src : Expr) : MetaM Expr := do
   let g := run.getArg! 2
   let enc ← encoder (loop.getArg! 0)
   let lemma ← mkAppM ``loopId_link #[enc, f, g]
-  let goal ← mkFreshExprSyntheticOpaqueMVar (← whnf (← inferType lemma)).bindingDomain!
+  let goal ← mkFreshExprSyntheticOpaqueMVar (← headForm (← inferType lemma)).bindingDomain!
   let (ids, turn) ← goal.mvarId!.introN 2
   linkTurn turn [mkFVar ids[1]!]
   let eq := mkApp3 lemma (← instantiateMVars goal) (loop.getArg! 2) loop.appArg!
@@ -3777,7 +3797,7 @@ private def bufferProof (len b c : Expr) (go : Expr → Expr → MetaM Expr) : M
     and lookup still reduce. The proof applies to the actual frame by
     specialization, with no evaluation of preceding arithmetic. -/
 private partial def withFrame (x : Expr) (k : Expr → MetaM Expr) : MetaM Expr := do
-  let t ← whnf x
+  let t ← headForm x
   unless t.isAppOfArity ``Trie.node 4 do return ← k t
   let v := t.getArg! 1
   let build (a : Expr) := withFrame (t.getArg! 2) fun l => withFrame t.appArg! fun r =>
@@ -3788,9 +3808,9 @@ private partial def withFrame (x : Expr) (k : Expr → MetaM Expr) : MetaM Expr 
     return mkApp (← mkLambdaFVars #[y] pf) v.appArg!
 
 theorem takeCount (μ : Nat) (cd : Call) (c : Trie Nat) (r : Nat) (t : Cnd) :
-    E.den μ cd (.ite t.word (.num 1) (.num 0)) c r =
+    E.den μ cd (.op1 .iszero (.op1 .iszero t.word)) c r =
       if t.holds μ cd c r then 1 else 0 := by
-  simp only [E.den, choose, (word_den μ cd c r t).1]
+  simp only [E.den, un, wiszero, (word_den μ cd c r t).1]
   split <;> simp [*]
 
 theorem flipCount (n : Nat) {b : Nat} (h : n = b) :
@@ -3944,7 +3964,7 @@ partial def scheduleProof (l r : Expr) : MetaM Expr := do
   finish (← sameBindProof b c hu (fun _ => go))
 
 private def expandRun (x : Expr) : MetaM (Expr × Expr) := do
-  let y := mkAppN x.getAppFn (x.getAppArgs.set! 3 (← whnf (x.getArg! 3)))
+  let y := mkAppN x.getAppFn (x.getAppArgs.set! 3 (← headForm (x.getArg! 3)))
   withLocalDeclD `body (mkConst ``Ap) fun p => do
     let f ← mkLambdaFVars #[p] (mkAppN x.getAppFn (x.getAppArgs.set! 3 p))
     return (y,mkAppN (mkConst ``congrArg [1,1]) #[mkConst ``Ap,← inferType x,x.getArg! 3,y.getArg! 3,f,← mkEqRefl (y.getArg! 3)])
@@ -4009,7 +4029,7 @@ def linkId (lhs rhs : Expr) (caller : Name := .anonymous) : MetaM Expr := do
   let used := src.getUsedConstants
   unless hasTests || src.getAppFn.isFVar || used.contains ``Bind.bind || used.contains ``Except.bind ||
       used.contains ``loopId || used.contains ``loopExc || used.contains ``Option do return proof
-  let x := mkAppN lhs.getAppFn (lhs.getAppArgs.set! 3 (← whnf (lhs.getArg! 3)))
+  let x := mkAppN lhs.getAppFn (lhs.getAppArgs.set! 3 (← headForm (lhs.getArg! 3)))
   let pr ← abstractFrames x src caller
 
   let eq ← withLocalDeclD `body (mkConst ``Ap) fun p => do
@@ -4030,7 +4050,7 @@ elab "kernel_rfl " n:ident " : " t:term : command => do
       -- A retained helper (Ap.call) still has its source bind outside
       -- the call. Try conversion before distributing it into the callee.
       let kept ← if array && (lhs.getArg! 2).isAppOfArity ``afnsOf 5 then
-        pure ((← whnf ((lhs.getArg! 2).getArg! 2)).isAppOf ``List.cons)
+        pure ((← headForm ((lhs.getArg! 2).getArg! 2)).isAppOf ``List.cons)
       else pure false
       return (type, ← mkLambdaFVars xs (mkApp2 (mkConst ``Eq.refl [← getLevel α]) α lhs),
         array, kept, array || lhs.isAppOf ``Dp.run || lhs.isAppOf ``Prog.den || lhs.isAppOf ``Prog.out)
@@ -4405,8 +4425,8 @@ def declare (name : Name) (placed : Bool) (say : Option (Name × Name) := none) 
         $tied))
   -- A body with a function of its own starts with one.
   liftTermElabM do
-    let body ← whnf (mkProj ``Prod 1 (← whnf (mkConst (under ++ `read))))
-    if kind == .may then return (← whnf (mkProj ``Prod 0 body)).isAppOf ``List.cons
+    let body ← headForm (mkProj ``Prod 1 (← headForm (mkConst (under ++ `read))))
+    if kind == .may then return (← headForm (mkProj ``Prod 0 body)).isAppOf ``List.cons
     return body.isAppOf ``Adder.Prog.fn
 
 /-- Whether `name`, or a function of its user's that it reaches, keeps an
@@ -4439,7 +4459,7 @@ partial def keepsArrays (name : Name) : CoreM Bool := do
         m.isConstOf ``Id || state.getUsedConstants.contains ``Option || state.getUsedConstants.any (recordType env) ||
         !(lo.nat? == some 0 || lo.rawNatLit? == some 0) || (step.find? fun y => (rangeFor? y).isSome).isSome).isSome then return (true, met)
     for used in info.value.getUsedConstants do
-      if used == ``Prelude.checkedElements || used == ``Prelude.checkedSignedElements ||
+      if used.getPrefix == `Adder.Core || used == ``Prelude.checkedElements || used == ``Prelude.checkedSignedElements ||
           used == ``errorPayload || used == ``Array.replicate || used == ``Array.set! || used == ``Array.size || used == ``arrBytes ||
           used == ``keccakBytes || used == `Adder.Prelude.BytesSlice.keccak || used == `Adder.Prelude.keccakSlice || isPrecompileCall used ||
           used == ``List.toArray || used == ``Array.mk || used == ``Array.mkEmpty then
@@ -4575,7 +4595,7 @@ private partial def scheduleFrames (m cd xs ys : Expr) : MetaM Expr := do
 
 elab "schedule_frames% " : term <= expected => do
   let some (_,l,r) := expected.eq? | throwError "expected function table equality"
-  let h ← scheduleFrames (l.getArg! 0) (l.getArg! 1) (← whnf (l.getArg! 2)) (← whnf (r.getArg! 2))
+  let h ← scheduleFrames (l.getArg! 0) (l.getArg! 1) (← headForm (l.getArg! 2)) (← headForm (r.getArg! 2))
   return h
 
 theorem extend_eq (μ : Nat) (cd : Call) (i : Nat) (F : AFns) (entry : List Bool × Ap)
@@ -4620,14 +4640,14 @@ private def scalarLookup (lhs : Expr) : MetaM (Option Expr) := do
   let fn ← expandFrame (mkAppN lhs.getAppFn (args.extract 0 (args.size - 4)))
   let some table := fn.find? (·.isAppOfArity ``afnsOf 5) | return none
   let fs := table.getArg! 2
-  let some (ty, entries) := (← whnf fs).listLit? | return none
+  let some (ty, entries) := (← headForm fs).listLit? | return none
   let i ← closed Nat args[args.size - 4]!
   let some entry := entries[i]? | return none
   withLocalDeclD `program (mkConst ``Ap) fun p => do
     let xs ← mkListLit ty (entries.set i (mkApp entry.appFn! p))
     let table' := fn.replace fun e => if e == fs then some xs else none
     let call := mkAppN table' (args.extract (args.size - 4) args.size)
-    let run ← withCanUnfoldPred (fun _ c => pure (c.name != ``Ap.run)) (whnf call)
+    let run ← withCanUnfoldPred (fun _ c => pure (c.name != ``Ap.run)) (headForm call)
     let h ← cutLink (← mkEq call run) (← mkEqRefl run)
     return some (h.replaceFVar p entry.appArg!)
 
@@ -4644,7 +4664,7 @@ private def linkFrame (lhs src : Expr) (caller : Name := .anonymous) : MetaM Exp
       else scalarLookup lhs
     let run ← match lookup with
       | some h => pure (← inferType h).appArg!
-      | none => withCanUnfoldPred (fun _ c => pure (c.name != ``Ap.run)) (whnf lhs)
+      | none => withCanUnfoldPred (fun _ c => pure (c.name != ``Ap.run)) (headForm lhs)
     if run.isAppOfArity ``Ap.run 9 then
       let ok := src.isAppOf ``Except.ok
       let fn := if ok then src.appArg! else src
@@ -4698,7 +4718,7 @@ theorem frame_eq (F : AFns) (i : Nat) (f : List Nat → May Nat)
 
 private def finishFrame (g : MVarId) : MetaM Unit := g.withContext do
   let some (_,lhs,rhs) := (← g.getType).eq? | throwError "expected frame equation"
-  g.assign (← linkFrame lhs (← whnf rhs))
+  g.assign (← linkFrame lhs (← headForm rhs))
 
 private def closeFrame (g : MVarId) (ws : FVarId) : Nat → MetaM Unit
   | 0 => finishFrame g
@@ -4836,8 +4856,8 @@ def declareArr (name : Name) (say : Option (Name × Name) := none) (as : Option 
         let prev := impl
         let next ← `(($base $cd))
         let (takes,may) ← liftTermElabM <| forallTelescope (← getConstInfo c).type fun xs t => do
-          let kinds ← xs.mapM fun x => do pure ((← whnf (← inferType x)).isConstOf ``Call)
-          return (kinds, (← whnf t).isAppOf ``Except)
+          let kinds ← xs.mapM fun x => do pure ((← headForm (← inferType x)).isConstOf ``Call)
+          return (kinds, (← headForm t).isAppOf ``Except)
         let mut eq ← `(rfl)
         impl := next
         let raw ← liftTermElabM do
@@ -5051,7 +5071,7 @@ elab "plain_bound" : tactic => Lean.Elab.Tactic.withMainContext do
   let (e, n) := (type.appFn!.appArg!, type.appArg!)
   let some (_, b, h) ← bound e | throwError "plain_bound: {e} has no bound the reader knows"
   let within ← mkAppM ``LE.le #[b, n]
-  unless (← whnfD (← mkDecide within)).isConstOf ``Bool.true do
+  unless (← limited .default (whnfD (← mkDecide within))).isConstOf ``Bool.true do
     throwError "plain_bound: {e} is at most {b}, which is not shown to be at most {n}"
   goal.assign (← mkAppM ``Nat.le_trans #[h, ← mkDecideProof within])
 
@@ -5096,14 +5116,14 @@ private def frameSignature (type : Expr) : MetaM Bool := do
   forallTelescope type fun xs result => do
     try
       for x in xs do
-        let t ← whnf (← inferType x)
+        let t ← headForm (← inferType x)
         if t.isForall || t.hasFVar then return false
         unless t.isConstOf ``Call || isContext t do discard <| kindsOf t
       let result := if result.isAppOf ``Surface.View then result.appArg! else result
-      let t ← whnf result
+      let t ← headForm result
       if t.isForall || t.hasFVar then return false
       if t.isAppOfArity ``Except 2 then
-        unless ← isDefEq (t.getArg! 0) (mkApp (mkConst ``List [0]) (mkConst ``Nat)) do return false
+        unless ← sameType (t.getArg! 0) (mkApp (mkConst ``List [0]) (mkConst ``Nat)) do return false
       let fields ← kindsOf (if t.isAppOfArity ``Except 2 then t.appArg! else t)
       return !fields.isEmpty
     catch _ => return false
@@ -5166,7 +5186,7 @@ def discoverFrames (entry : Name) : CommandElabM Unit := do
 def countOf (c : Name) : MetaM (Option Nat) := do
   let some (.defnInfo info) := (← getEnv).find? c | return none
   lambdaTelescope info.value fun xs body => do
-    unless (← whnf (← inferType body)).isConstOf ``Nat do return none
+    unless (← headForm (← inferType body)).isConstOf ``Nat do return none
     let some loop := body.find? fun x => x.isAppOfArity ``iterate 4 && xs.contains (x.getArg! 1)
       | return none
     return xs.findIdx? (· == loop.getArg! 1)
@@ -5307,10 +5327,10 @@ def sourceEntry (name : Name) : MetaM Name := do
   if t.getForallBody.isAppOf ``Surface.View || t.getUsedConstants.any (recordType env) then return name ++ `asWords
   if ← forallTelescope t fun xs r => do
       for x in xs do
-        let a ← whnf (← inferType x)
+        let a ← headForm (← inferType x)
         if nominal a || isContext a || a.isAppOf ``Prod then return true
-      let r ← whnf r
-      if r.isAppOf ``Except then return !(← whnf r.appArg!).isAppOf ``List
+      let r ← headForm r
+      if r.isAppOf ``Except then return !(← headForm r.appArg!).isAppOf ``List
       return nominal r || r.isConstOf ``Bool then
     return name ++ `asWords
   return name
@@ -5319,7 +5339,7 @@ def sourceEntry (name : Name) : MetaM Name := do
     one word. Unused payload slots are zero, including for empty cases.
     Unlike the loop encoder, this needs no Inhabited payload instance. -/
 partial def encodeStatic (s : Expr) : MetaM (Array Expr) := do
-  let t ← whnf (← inferType s)
+  let t ← headForm (← inferType s)
   if t.isConstOf ``Unit || t.isConstOf ``PUnit then return #[]
   if t.isConstOf ``Nat || t.isConstOf ``Bool || nominal t then return ← encodeFields s
   if t.isAppOf ``Prod then
@@ -5358,7 +5378,7 @@ def staticWords (t : Expr) : MetaM Nat :=
 -- argument must be canonical before the handler can run.
 private partial def decodeStatic (cd t : Expr) (offset : Nat) :
     StateT (Array (Expr × Expr)) MetaM Expr := do
-  let t ← whnf t
+  let t ← headForm t
   let word := mkApp2 (mkConst ``Call.word) cd (mkRawNatLit offset)
   if t.isConstOf ``Nat then return word
   if t.isAppOf ``Prod then
@@ -5393,7 +5413,7 @@ private def wordEntry (name : Name) : TermElabM Expr :=
     let mut offset := 4
     let mut checks := #[]
     while ty.isForall do
-      let t ← whnf ty.bindingDomain!
+      let t ← headForm ty.bindingDomain!
       let arg ← if t.isConstOf ``Call then pure cd
         else if isContext t then pure (contextArg t cd)
         else do
@@ -5406,9 +5426,9 @@ private def wordEntry (name : Name) : TermElabM Expr :=
     if ty.isAppOf ``Surface.View then
       app := mkApp app cd
       ty ← inferType app
-    let t ← whnf ty
+    let t ← headForm ty
     let may := t.isAppOfArity ``Except 2
-    let result ← if may then whnf t.appArg! else pure t
+    let result ← if may then headForm t.appArg! else pure t
     if !result.isAppOf ``List && !result.isConstOf ``Outcome then
       let words (x : Expr) := do mkListLit (Lean.mkConst ``Nat) (← encodeStatic x).toList
       if may then
@@ -5454,8 +5474,8 @@ private def witnessFrame (n : Name) : CommandElabM (Option Name) := do
   let link := name ++ `same
   if (← getEnv).contains link then return some link
   let some (type,value,ty,pf) ← liftTermElabM (forallTelescope info.type fun xs result => do
-    let result ← whnf result
-    unless ← isDefEq result (mkApp (mkConst ``May [0]) (mkConst ``Unit)) do return none
+    let result ← headForm result
+    unless ← sameType result (mkApp (mkConst ``May [0]) (mkConst ``Unit)) do return none
     let lhs := mkAppN (mkConst n) xs
     let h := mkApp (mkConst ``unitWitness) lhs
     let rhs ← eqRhs h
@@ -5579,7 +5599,13 @@ def declareLowered (source name base : Name) (link : Option Name := none) : Comm
     same := n ++ `original
     liftCoreM <| addDecl (.thmDecl {name := same, levelParams := [], type, value := proof})
   let f := next.getD base
-  if ← liftCoreM (keepsArrays base) then declareArr f (some (source,same)) (some name)
+  -- Decide from the source before simplification erases the Core heads.
+  let core ← liftCoreM do
+    let env ← getEnv
+    return (← reached source).any fun c => (env.find? c).any fun
+      | .defnInfo d => d.value.getUsedConstants.any (·.getPrefix == `Adder.Core)
+      | _ => false
+  if core || (← liftCoreM (keepsArrays base)) then declareArr f (some (source,same)) (some name)
   else discard <| declare f false (some (source,same)) (some name)
 
 /-- Declares what the module's header lists, for the function `f`; and

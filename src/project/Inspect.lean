@@ -60,7 +60,9 @@ run_cmd do
       if word && (_stx.getAtomVal == "Word" || _stx.getId == `Word || _stx.getId == `Adder.Surface.Word) then
         note "wrapping" "Word" pos
       -- Still visit operands for unchecked reads inside a checked expression.
-      let checked := _checked || _stx[0].getAtomVal == "checked!"
+      let checked := _checked || _stx[0].getAtomVal == "checked!" ||
+        (used.contains `Adder.Core.seq && (_stx.isOfKind ``Parser.Term.doLetArrow ||
+         _stx.isOfKind ``Parser.Term.doReassignArrow || _stx.isOfKind ``Parser.Term.nestedAction))
       if _stx.isOfKind `«term__[_]_!» || _stx.isOfKind ``Adder.Prelude.arrayRead then
         if used.contains `GetElem?.getElem! then note "unchecked" "getElem!" pos
       if _stx.isOfKind ``Adder.Prelude.arrayWrite then note "unchecked" "set!" pos
