@@ -77,9 +77,9 @@ the Rust check (`lift.rs`) runs first.
 - `examples/` includes calldata, exp64, math, merkle, clz, rom and
   highlevel. Find the SWAR example in `examples/highlevel/baby` and
   measurements in `examples/swar`.
-- `benchmarks/` has nine verifiers including lean-sphincs-144
-  (directory `lean-sphincs-144`), lean-sphincs-160, airbender, broadcaster,
-  curve-stableswap, falcon512, mldsa, ziren and zklighter.
+- `benchmarks/` has 11 benchmarks covering airbender, broadcaster,
+  curve-stableswap, falcon512, lean-sphincs-144, lean-sphincs-160,
+  lean-xmss, mldsa, nitro-p384, ziren and zklighter.
 - `tests/` contains straight, control, hash, do, array and meaning rule
   suites plus project fixtures.
 - `bridges/ethlib/` is a separate Osaka refinement package without Mathlib.
@@ -92,14 +92,22 @@ Keep kernel-specific data, baselines and generators with their examples.
 Use `docs/user-guide.md#starting-an-example` for dedicated Lake packages.
 The project CLI reads Lean projects via `Adder.toml` and exports graphs.
 The low-level `adder lean` command accepts graph text directly.
+
+Use `adder_do` for imperative `View` functions. It lowers control flow and
+checked operations to Core. Reserve `kernel_do` for internal low-level
+`May`, `Id` and `Except` kernels in tests and library macros. It preserves
+source arithmetic and uses unchecked array operations.
+
 `calldata_file` in `[[test]]` and `[[bench]]` supplies complete input bytes
 inside the project. Omit selectors, argument lists and function names.
 
 ### Trust Boundary
 
 Read the proposition in `Statements.lean` and follow the definitions it
-uses. For a high-level project, the meaning of the specification includes
-all of the following where used.
+uses. The audit reading list under `formal/Adder/` is `Lang.lean`,
+`Plain.lean`, `Evm.lean` and `Core.lean`. Include `Check.lean` when
+reviewing checker rules. For a high-level project, the meaning of the
+specification includes all of the following where used.
 
 - `src/Main.lean`, its imports, the configured entry and any generated
   `entry`, `asWords` or `response` wrapper determine the function being proved.
@@ -118,15 +126,17 @@ all of the following where used.
   wraps oversized lengths. Paired responses apply it to both slices.
 - `Lang.lean` defines calls, chain inputs, words and outcomes, and also the
   language for kernels written with `Build`. `Plain.lean` gives the ordinary
-  function primitives. `Evm.lean` defines instruction behavior and the
+  function primitives. `Core.lean` defines the operations used by
+  `adder_do`, including checked array access, sequencing and loops.
+  `Evm.lean` defines instruction behavior and the
   `Runs` and `Returns` predicates. The model abstracts hashes and precompiles
   and does not establish gas or physical memory bounds.
 
 `adder audit` pins the sources of `Lang`, `Plain`, `Evm` and `Check` to the
-CLI build. These four hashes cannot establish that the entry, its wrappers
-or its dependencies express the intended specification. Use a trusted
-toolchain and Adder checkout. Run third-party builds in isolation because
-Lake and Lean can execute project code.
+CLI build. Review `Core.lean` separately. These four hashes cannot
+establish that the entry, its wrappers or its dependencies express the
+intended specification. Use a trusted toolchain and Adder checkout. Run
+third-party builds in isolation because Lake and Lean can execute project code.
 
 - A final theorem quantifies over every `cd : Call`. Satellite and ROM
   bundles require the stated `cd.chain.codeAt` equalities on each call.
@@ -151,9 +161,8 @@ Lake and Lean can execute project code.
 - A kernel's modulus is part of what is read: `Compiled.modulus` and its
   default in `Lang.lean`, the `Mod` operations in `Plain.lean`, and the
   `rfl` line in the example's `Statements.lean` that pins it.
-- Treat every edit to `Lang.lean`, `Plain.lean` or `Evm.lean` as a change
-  to what is trusted: say so, and keep the model on the safe side (fail on anything not
-  modelled) rather than guess at behavior.
+- Report every edit to `Lang.lean`, `Plain.lean`, `Evm.lean` or `Core.lean`
+  as a change to what is trusted. Fail on unmodelled behavior.
 - Never weaken `Check.lean` to make an artifact pass. Fix the optimizer or
   the witness.
 - No `sorry`, no `native_decide`, no new axioms. Theorems depend on `propext`
