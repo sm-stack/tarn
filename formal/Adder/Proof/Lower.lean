@@ -1,4 +1,5 @@
 import Lean
+import Adder.Proof.Range
 import Adder.Surface.SurfaceAbi
 import Adder.Surface.For
 import Adder.Surface.CoreRead
@@ -194,6 +195,28 @@ theorem limbGet {d : Domain} (xs : Array (Word256 d)) (i : Nat) :
   · rw [getElem!_neg xs i (by exact h), getElem!_neg (xs.map Word256.val) i (by simpa using h)]
     rfl
 
+/-- Keep the public fold over Lean ranges and lower its step to a countdown. -/
+theorem foldRange_core {α : Type} (lo hi : Nat) (init : α) (step : Nat → α → α) :
+    Surface.foldRange lo hi init step =
+      Core.rangePure (hi - lo) init (fun r a => .yield (step (hi - min r (hi - lo)) a)) := by
+  unfold Surface.foldRange Core.rangePure
+  rw [range_fold]
+  suffices ∀ k i a, lo ≤ i → i + k = max lo hi →
+      (List.range' i k).foldl (fun a j => step j a) a =
+        loopId (fun r s => ForInStep.yield (step (hi - min r (hi - lo)) s)) k a from
+    this (hi-lo) lo init (by omega) (by omega)
+  intro k
+  induction k with
+  | zero => intros; rfl
+  | succ k ih =>
+    intro i a h he
+    rw [List.range'_succ, List.foldl_cons, loopId, show hi - min (k+1) (hi-lo) = i by omega]
+    exact ih (i+1) _ (by omega) (by omega)
+
+/-- info: 'Adder.Read.foldRange_core' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms foldRange_core
+
 /-- Convert a pure, non-breaking range to a countdown. The word
     subtraction is exact on every turn that actually runs. -/
 theorem rangeFold (lo hi init : Nat) (f : Nat → Nat → Nat)
@@ -203,7 +226,8 @@ theorem rangeFold (lo hi init : Nat) (f : Nat → Nat → Nat)
   have sub (r : Nat) (hr : r ≤ hi) : wsub hi r = hi - r := by
     unfold wsub
     rw [Nat.add_sub_assoc hr, Nat.add_mod_left, Nat.mod_eq_of_lt (by omega)]
-  unfold Surface.foldRange Core.rangePure
+  rw [foldRange_core]
+  unfold Core.rangePure
   rw [sub lo hl]
   generalize hn : hi - lo = n
   suffices ∀ k x, k ≤ n → loopId (fun r s => ForInStep.yield (f (hi - min r n) s)) k x =
@@ -342,6 +366,8 @@ def lowerValue (rhs : Expr) (inline : NameSet) (links : Array Name := #[]) (shar
       if e.isAppOfArity ``Surface.foldRange 5 then
         if let some pr ← hashFold? e then
           return .visit {expr := (← inferType pr).appArg!, proof? := some pr}
+        let pr := mkAppN (mkConst ``foldRange_core) e.getAppArgs
+        return .visit {expr := (← inferType pr).appArg!, proof? := some pr}
       if n == ``ForIn.forIn then throwError "legacy do-loop/ForIn is unsupported, use adder_do"
       if e.isAppOfArity ``Core.req 4 && !(e.getArg! 2).isAppOf ``coreFlag then
         let h := mkApp2 (mkConst ``flagReq) (e.getArg! 2) e.appArg!

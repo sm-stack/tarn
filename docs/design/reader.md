@@ -13,14 +13,19 @@ the reader in [ApPass](../../formal/Adder/Surface/ApPass.lean).
 
 | Module under `Adder.Surface` | Lines | Responsibility |
 | --- | ---: | --- |
-| `Read` | 138 | Public reader API |
-| `Read.Base` | 855 | Reader state, slot markers and diagnostics |
-| `Read.Transform` | 748 | Source preparation and array selection |
-| `Read.Reify` | 1,726 | Symbolic evaluation and binding assembly |
-| `Read.Program` | 231 | Frame ordering, slot erasure and term reifiers |
-| `Read.Link` | 1,040 | Equations for the source and retained helpers |
-| `Read.Driver` | 636 | Literal checks, commands and outcome theorems |
+| `Read` | 133 | Public reader API |
+| `Do` | 638 | Conditions, word bounds and their proofs |
+| `Read.Base` | 786 | Reader state, slot markers and diagnostics |
+| `Read.Transform` | 698 | Source preparation, ABI adapters and frame discovery |
+| `Read.Reify` | 1,593 | Symbolic evaluation and binding assembly |
+| `Read.Program` | 194 | Frame ordering, slot erasure and term reifiers |
+| `Read.Link` | 1,052 | Equations for the source and retained helpers |
+| `Read.Driver` | 618 | Literal checks, commands and outcome theorems |
 | `ApPass` | 2,010 | Pure scheduling, capture thinning and proofs |
+
+On the DX-9B base, `Do.lean` had 2,585 lines and the six `Read/`
+modules had 5,236. DX-9C reduces them to 638 and 4,941 lines
+respectively, a net reduction of 2,242 lines across those seven files.
 
 `Program` builds the entry and frame table from one reading. It strips slot
 markers before scheduling. The public `scheduled%` reifier applies the same
@@ -53,7 +58,8 @@ from the one the author intends. Inspection exposes that distinction.
 
 ## The ordinary function path
 
-For a scalar function `f`, `plain_kernel f` produces declarations that
+For a pure function `f` returning a number, a list of numbers or an
+`Outcome`, `plain_kernel f` produces declarations that
 separate reading from the proof about the resulting nodes.
 
 | Declaration | Role |
@@ -62,7 +68,7 @@ separate reading from the proof about the resulting nodes.
 | `f.expr` | First-order bindings, requirements and results |
 | `f.link` | The body agrees with the definition |
 | `f.kernel` | The compiled nodes |
-| `f.ordered` | Dependencies refer to earlier nodes |
+| `f.checked` | The body passes `Prog.checked` |
 | `f.denote` or `f.outcome` | The equation used by the final theorem |
 
 The ordinary word parameters correspond to `cd 4`, `cd 36` and so on.
@@ -98,7 +104,7 @@ Use the appropriate arithmetic for the intended function.
 See [language](language.md) for the model and [checked bounds](ux-surface-dsl.md)
 for facts inferred from guards.
 
-## Iteration
+## Iteration in pure functions
 
 - A loop of such a function is `iterate n init step` (`Plain.lean`): `step`
   applied `n` times, each told how many are left, the first `n` and the
@@ -151,13 +157,15 @@ maximum observed in a workload supplies no evidence for this step.
 ## Shared definitions
 
 `@[plain_fn]` requests a retained helper. The body can be read once
-and each invocation can name its results. On the scalar path,
+and each invocation can name its results. For pure `Prog` kernels,
 `Prog.fn` and `Prog.call` represent this relationship.
 
-An alternative `f.placed.kernel` can expand helpers at their uses.
+For a pure function, an alternative `f.placed.kernel` can expand helpers at their uses.
 Its equation still states the original function.
-`plain_kernel f called` limits the ordinary scalar reading to the
+`plain_kernel f called` limits the reading to the
 called form when expansion is impractical.
+For a word-only `May` entry, use `plain_kernel f called` followed by
+`plain_kernel f placing g` to request a variant that expands just `g`.
 
 Project builds can set `[build].frames`. An explicit list marks named
 definitions. An empty list keeps source annotations without discovery.
@@ -171,12 +179,32 @@ See [calls](calls.md) for argument and result conventions.
 
 ## Statements in do notation
 
-A `May` function can return a result or throw bytes.
-[Do](../../formal/Adder/Surface/Do.lean) represents scalar control flow in `Dp`.
-Its interpretation follows the source, including the continuation
-after each choice. A successful fit check justifies the lower program.
+All imperative entries use [Ap](../../formal/Adder/Surface/DoArr.lean),
+including a `May` function with only word bindings. `View` and `Id`
+frontends lower their actions to Core before the reader builds the same
+program. The result type determines the path. No scan for array usage
+is necessary.
+
+The reader emits `f.rawFns` and `f.raw`. The source equation `f.link`
+refers to this reading. The verified passes produce `f.fns` and `f.body`.
+The kernel checks `Ap.checked` on these definitions, and `arr_plain`
+connects them to the compiled outcome. [Do](../../formal/Adder/Surface/Do.lean)
+contains the shared conditions, arithmetic bounds and soundness lemmas.
+`Core.lean` imports it directly.
+
+The pure expression reader still produces `Prog` for low-level kernels.
+`entryAt` in a turn needs the scalar field table operation in `Prog`.
+The [rounds test](../../tests/do/formal/Do/For.lean) shows how to write
+that kernel directly and prove its outcome agrees with the Lean loop.
+`Build`, `Prog` and the scalar proof generator also support direct tests
+of the checker. Run `make -C tests/do scalar` to generate the table,
+branch and early-exit proofs and check the rejected mutations.
+
+### Control flow in `Ap`
 
 - A guard that throws becomes a requirement.
+- Natural subtraction retains its saturating semantics. The range index
+  has a dedicated exact subtraction because the loop bounds justify it.
 - Two assignments can meet before a common continuation.
 - A side that terminates has no later assignment to perform.
 - A return or throw under a conditional must preserve the selected
@@ -192,6 +220,12 @@ original sequence of statements.
 [For](../../formal/Adder/Surface/For.lean) relates Lean range iteration to
 counted turns. Its proof depends on the implementation of the range
 loop in the pinned Lean v4.36.0 toolchain.
+
+`Surface.foldRange` uses Lean’s range iterator directly. The proof in
+[Range](../../formal/Adder/Proof/Range.lean) relates that iterator to a
+list fold without `Classical.choice`. The reader uses `foldRange_core`
+to rewrite the fold as a countdown. This keeps the public definition
+compatible with the SPHINCS-160 Mathlib bridge.
 
 A unit-step interval `[a:n]` takes `n - a` turns using truncated
 subtraction. An empty or reversed interval executes no body.
@@ -221,7 +255,7 @@ path reaching it. A guard inside one branch does not constrain the
 other branch. Array size can survive updates even when the elements
 change. A proof of a valid index can remove a runtime guard.
 
-### Scheduling array programs
+### Scheduling imperative programs
 
 `Ap.scheduleFns` visits callees before callers. Each scheduled body adds
 one effect flag for requirements, fresh allocations or calls that may have

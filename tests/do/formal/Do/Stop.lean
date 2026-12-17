@@ -1,6 +1,6 @@
 /-
 Loops a turn may leave: a `for` with `break` and with `throw` in its body,
-read by the reader of `do` functions (`formal/Adder/Surface/Do.lean`).
+read by the reader of `do` functions (`formal/Adder/Surface/DoArr.lean`).
 
 - `sumUntil` adds the words of an array up to the first zero word, and
   raises where a word is over a limit: a `break` and a `throw`, each under

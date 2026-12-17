@@ -3,14 +3,12 @@
 # arithmetic; and three loops written with `for`, `merkle`'s `verify` and
 # `verifyAt` and `tests/control`'s `roundsPlain`. Each is held to the code
 # it is rewritten from. And loops written here, held to Solidity written
-# here (`baseline/`): four that stop, with `break` and `throw` in a `for`,
-# the kernels that take the checker's rule for a loop whose turn leaves
-# it by itself (`loop_leaves`), `sumOdd` with a branch that joins between
-# its two ways out; and `largest`, whose choice the cost model keeps
-# computed with no branch, the kernel that takes the upper checker's rule
-# for that (`maskOk`).
-# A test of the reader of `do` functions (`formal/Adder/Surface/Do.lean`), not an
-# example.
+# here (baseline/). Four of those loops stop early. The fifth, largest,
+# computes a mask. The rounds field table has an explicit Prog kernel
+# and a proof relating it to its Lean for loop.
+#
+# scalar  Generate two independent Prog proofs, require all six families
+#         of scalar rules and check the corresponding reject mutants.
 #
 # check   Lean proofs, `same`, tamper rejection, the EVM comparison and the
 #         cost model.
@@ -66,9 +64,9 @@ EDGES   := 0000000000000000000000000000000000000000000000000000000000000000 \
            0000000000000000000000000000000100000000000000000000000000000000 \
            ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
 
-.PHONY: check lean same tamper diff cost regen proofs tools
+.PHONY: check scalar lean same tamper diff cost regen proofs tools
 
-check: lean same tamper diff cost
+check: lean scalar same tamper diff cost
 
 # `tamper` runs `tamper-run` where what it reads has changed.
 include $(ROOT)/tamper.mk
@@ -161,7 +159,7 @@ cost: diff
 regen: tools
 	$(MAKE) -C $(ROOT) lean
 	mkdir -p out
-	cd formal && lake build Do.Pow Do.Sum Do.For Do.Stop
+	cd formal && lake build Do.Pow Do.Sum Do.For Do.Stop Do.Scalar
 	cd formal && for k in pow sum-checked sum-checked-by4 $(FORS) $(STOPS); do $(EXPORT) $$k > ../out/$$k.graph || exit 1; done
 	$(ADDER) lean out/pow.graph artifacts pow
 	$(ADDER) lean out/sum-checked.graph artifacts sum-checked --as by1 --form by4=out/sum-checked-by4.graph --turns 16
@@ -170,7 +168,7 @@ regen: tools
 
 proofs:
 	$(MAKE) -C $(ROOT) lean
-	cd formal && lake build Do.Pow Do.Sum Do.For Do.Stop
+	cd formal && lake build Do.Pow Do.Sum Do.For Do.Stop Do.Scalar
 	cd formal && $(GEN) pow structured Do.PowArtifact ../artifacts/pow.hex ../artifacts/pow.ir ../artifacts/pow.facts ../artifacts/pow.plan Do/PowArtifact.lean
 	cd formal && $(GEN) sum-checked-$$(cat ../artifacts/sum-checked.form) structured Do.SumCheckedArtifact ../artifacts/sum-checked.hex ../artifacts/sum-checked.ir ../artifacts/sum-checked.facts ../artifacts/sum-checked.plan Do/SumCheckedArtifact.lean
 	cd formal && $(GEN) verify structured Do.VerifyArtifact ../artifacts/verify.hex ../artifacts/verify.ir ../artifacts/verify.facts ../artifacts/verify.plan Do/VerifyArtifact.lean
@@ -181,3 +179,23 @@ proofs:
 	cd formal && $(GEN) mix-until structured Do.MixUntilArtifact ../artifacts/mix-until.hex ../artifacts/mix-until.ir ../artifacts/mix-until.facts ../artifacts/mix-until.plan Do/MixUntilArtifact.lean
 	cd formal && $(GEN) largest structured Do.LargestArtifact ../artifacts/largest.hex ../artifacts/largest.ir ../artifacts/largest.facts ../artifacts/largest.plan Do/LargestArtifact.lean
 	cd formal && $(GEN) sum-odd structured Do.SumOddArtifact ../artifacts/sum-odd.hex ../artifacts/sum-odd.ir ../artifacts/sum-odd.facts ../artifacts/sum-odd.plan Do/SumOddArtifact.lean
+
+# Exercise the scalar checker directly, independent of imperative lowering.
+# Regenerate the two proofs here so changes in rule selection fail the test.
+scalar: tools
+	mkdir -p out/scalar
+	cd formal && lake build Do.Scalar Do.Pow Do.Sum Do.For Do.Stop
+	for k in forks stop; do \
+	  (cd formal && $(EXPORT) $$k) > out/scalar/$$k.graph && \
+	  $(ADDER) lean out/scalar/$$k.graph out/scalar $$k >/dev/null || exit 1; \
+	done
+	cd formal && for pair in forks:ForksProof stop:StopProof; do \
+	  k=$${pair%:*}; mod=$${pair#*:}; f=../out/scalar/$$k; \
+	  $(GEN) $$k structured Scalar.$$k $$f.hex $$f.ir $$f.facts $$f.plan ../out/scalar/$$mod.lean && \
+	  lake env lean -R ../out/scalar -o ../out/scalar/$$mod.olean ../out/scalar/$$mod.lean || exit 1; \
+	done
+	for rule in pieceOk tableOk_split bothZero reversedForkOk loop_leaves leaveOk goesOk endsOk \
+	  turnJumpOk turnJump_to forkVal_to asksOk failed_with last_asked refine_asked; do \
+	  grep -qw "$$rule" out/scalar/ForksProof.lean out/scalar/StopProof.lean || { echo "Missing scalar rule $$rule"; exit 1; }; \
+	done
+	cd formal && lake env sh -c 'LEAN_PATH="../out/scalar:$$LEAN_PATH" lean ScalarMutants.lean'

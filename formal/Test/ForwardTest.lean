@@ -356,7 +356,7 @@ def folded (x : Nat) : View Nat :=
   adder_do return foldRange 1 4 x fun i acc => Adder.wadd acc i
 plain_kernel folded
 example (cd : Adder.Call) : folded 2 cd = .ok 8 := by
-  rw [folded, Adder.Ap.coreRet]
+  rw [folded, Adder.Ap.coreRet, Adder.Read.foldRange_core]
   congr 1
 
 -- The result of a retained frame is unpacked into slots before the next

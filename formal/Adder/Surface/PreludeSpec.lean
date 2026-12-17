@@ -383,7 +383,7 @@ def keccak [KeccakPart α] (x : α) : View Bytes32 :=
   fun cd => pure ⟨digest cd x, Nat.mod_lt _ (by decide)⟩
 
 def foldRange (lo hi : Nat) (init : α) (step : Nat → α → α) : α :=
-  Core.rangePure (hi - lo) init fun r a => .yield (step (hi - min r (hi - lo)) a)
+  forIn (m := Id) [lo:hi] init fun i a => ForInStep.yield (step i a)
 
 def mapRange (n : Nat) (f : Nat → α) : Array α :=
   (Read.tabulate f 0 n).toArray

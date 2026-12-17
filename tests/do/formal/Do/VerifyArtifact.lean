@@ -137,16 +137,16 @@ theorem run (cd : Call) :
 
 /-! Loop body 0 of the kernel of words, and body 0 of the source. -/
 
-noncomputable def srcBody0 : List Node := [.wvar 0, .wvar 1, .read 1, .op .lt [2, 0], .ite 3 2 0, .ite 3 0 2, .keccak [4, 5], .num 0x20, .op .add [1, 7]]
+noncomputable def srcBody0 : List Node := [.wvar 0, .wvar 1, .read 1, .op .lt [2, 0], .ite 3 2 0, .ite 3 0 2, .keccak [4, 5], .num 0x20, .op .add [1, 7], .num 0x0]
 
 noncomputable def srcNext0 : List Nat := [6, 8]
 
 theorem srcAt0 : bodyAt Do.verify.kernel.bodies 0 = some (.plain srcBody0 srcNext0) := by decide +kernel
 
 noncomputable def srcBodyT0 : Trie Node :=
-  (.node (some (.wvar 0)) (.node (some (.wvar 1)) (.node (some (.op .lt [2, 0])) (.node (some (.num 0x20)) .nil .nil) .nil) (.node (some (.ite 3 0 2)) .nil .nil)) (.node (some (.read 1)) (.node (some (.ite 3 2 0)) (.node (some (.op .add [1, 7])) .nil .nil) .nil) (.node (some (.keccak [4, 5])) .nil .nil)))
+  (.node (some (.wvar 0)) (.node (some (.wvar 1)) (.node (some (.op .lt [2, 0])) (.node (some (.num 0x20)) .nil .nil) .nil) (.node (some (.ite 3 0 2)) (.node (some (.num 0x0)) .nil .nil) .nil)) (.node (some (.read 1)) (.node (some (.ite 3 2 0)) (.node (some (.op .add [1, 7])) .nil .nil) .nil) (.node (some (.keccak [4, 5])) .nil .nil)))
 
-abbrev srcB0 : Ctx := ⟨srcBodyT0, 9, .nil, 0, [], []⟩
+abbrev srcB0 : Ctx := ⟨srcBodyT0, 10, .nil, 0, [], []⟩
 
 theorem srcB0_ok : CtxOk srcBody0 srcB0 := ⟨by decide +kernel, by decide⟩
 

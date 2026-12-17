@@ -2172,7 +2172,8 @@ returns = [428717762, 643076643, 1071794405, 1500512167]
         if entry == rounds {
             let graph = fs::read_to_string(dir.join(".adder/Refined.graph")).unwrap();
             assert_eq!(graph.lines().filter(|s| *s == "B").count(), 1);
-            assert!(graph.starts_with("B\nWV 0\nWV 1\nwmul 0 1\nN 2 1\n"));
+            // The Ap turn emits a constant zero stop flag before its single multiply.
+            assert!(graph.starts_with("B\nWV 0\nWV 1\nU 0\nwmul 0 1\nN 3 1\n"));
         }
         let marker = dir.join(format!(".adder/out/{name}.refinement"));
         assert_eq!(marker.exists(), refined);
@@ -4107,8 +4108,8 @@ fn h1a_split_pgo_with_hash_feeding_helper() {
     fs::write(dir.join("src/Main.lean"), source).unwrap();
     let mut project: toml::Table = fs::read_to_string(fixture.join("Adder.toml")).unwrap().parse().unwrap();
     project["adder_path"] = root.to_str().unwrap().into();
-    // Scalar entry weighs 147 instructions and the helper another 74.
-    project["build"]["max_proof_weight"] = 165.into();
+    // Keep the word-only Ap entry and helper below the cap separately.
+    project["build"]["max_proof_weight"] = 105.into();
     project["build"].as_table_mut().unwrap().insert("frames".into(), vec!["mix"].into());
     let value = &mut project["test"][0]["returns"][0];
     let input = value.as_str().unwrap().parse::<U256>().unwrap().to_be_bytes::<32>();

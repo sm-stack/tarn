@@ -139,16 +139,16 @@ theorem run (cd : Call) :
 
 /-! Loop body 0 of the kernel of words, and body 0 of the source. -/
 
-noncomputable def srcBody0 : List Node := [.wvar 0, .wvar 1, .wvar 2, .read 2, .num 0x1, .op .and [1, 4], .read 2, .ite 5 6 0, .ite 5 0 3, .keccak [7, 8], .num 0x1, .op .shr [10, 1], .num 0x20, .op .add [2, 12]]
+noncomputable def srcBody0 : List Node := [.wvar 0, .wvar 1, .wvar 2, .read 2, .num 0x1, .op .and [1, 4], .read 2, .ite 5 6 0, .ite 5 0 3, .keccak [7, 8], .num 0x1, .op .shr [10, 1], .num 0x20, .op .add [2, 12], .num 0x0]
 
 noncomputable def srcNext0 : List Nat := [9, 11, 13]
 
 theorem srcAt0 : bodyAt Do.verifyAt.kernel.bodies 0 = some (.plain srcBody0 srcNext0) := by decide +kernel
 
 noncomputable def srcBodyT0 : Trie Node :=
-  (.node (some (.wvar 0)) (.node (some (.wvar 1)) (.node (some (.read 2)) (.node (some (.ite 5 6 0)) .nil .nil) (.node (some (.op .shr [10, 1])) .nil .nil)) (.node (some (.op .and [1, 4])) (.node (some (.keccak [7, 8])) .nil .nil) (.node (some (.op .add [2, 12])) .nil .nil))) (.node (some (.wvar 2)) (.node (some (.num 0x1)) (.node (some (.ite 5 0 3)) .nil .nil) (.node (some (.num 0x20)) .nil .nil)) (.node (some (.read 2)) (.node (some (.num 0x1)) .nil .nil) .nil)))
+  (.node (some (.wvar 0)) (.node (some (.wvar 1)) (.node (some (.read 2)) (.node (some (.ite 5 6 0)) .nil .nil) (.node (some (.op .shr [10, 1])) .nil .nil)) (.node (some (.op .and [1, 4])) (.node (some (.keccak [7, 8])) .nil .nil) (.node (some (.op .add [2, 12])) .nil .nil))) (.node (some (.wvar 2)) (.node (some (.num 0x1)) (.node (some (.ite 5 0 3)) .nil .nil) (.node (some (.num 0x20)) .nil .nil)) (.node (some (.read 2)) (.node (some (.num 0x1)) .nil .nil) (.node (some (.num 0x0)) .nil .nil))))
 
-abbrev srcB0 : Ctx := ⟨srcBodyT0, 14, .nil, 0, [], []⟩
+abbrev srcB0 : Ctx := ⟨srcBodyT0, 15, .nil, 0, [], []⟩
 
 theorem srcB0_ok : CtxOk srcBody0 srcB0 := ⟨by decide +kernel, by decide⟩
 
