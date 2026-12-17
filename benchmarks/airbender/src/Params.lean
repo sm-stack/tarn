@@ -1,5 +1,5 @@
 import Adder.Prelude
-open Adder.Surface Adder.Surface.View
+open Adder.Surface
 open scoped Adder.Surface.WordOps
 open Adder (choose wlt weq wmod)
 
@@ -55,22 +55,20 @@ structure Run where
 
 @[pure] def Run.stop (run : Run) := run.start + ((123*run.lanes + 7) >>> 3)
 
-@[pure] def padded (cd : Call)
-    (run : Run) :=
+@[pure] def padded [CallCtx] (run : Run) :=
   let bits := (5*run.lanes) &&& 7
-  Adder.wiszero ((cd (run.stop-1) >>> 248) &&& ((1 <<< bits)-1))
+  Adder.wiszero ((loadWord (run.stop-1) >>> 248) &&& ((1 <<< bits)-1))
 
 -- Each pair is a big-endian 246-bit window, possibly straddling a byte.
-@[pure] def pair (cd : Call)
-    (base i : Nat) :=
+def decodePair (pos i : Nat) : View (Nat × Nat × Nat) := adder_do
+  -- Bind the caller's cursor before computing the bit offset.
+  let base := pos
   let bit := 246*i
-  let w := cd (base+(bit >>> 3)) >>> (10-(bit &&& 7))
+  let shift := 10-(bit &&& 7)
+  let w := (← View.loadWord (base+(bit >>> 3))) >>> shift
   let a := (w >>> 123) &&& mask
   let b := w &&& mask
-  (a, b, wlt a p &&& wlt b p)
-
-def decodePair (pos i : Nat) : View (Nat × Nat × Nat) := adder_do
-  return pair (← context) pos i
+  return (a, b, wlt a p &&& wlt b p)
 
 -- Reverse bytes within all eight u32 lanes, preserving their order.
 @[pure] def swapLanes (w : Nat) :=

@@ -1,7 +1,7 @@
 /- Hash the fixed transcript prefix, both copies of the public values,
    the root converted to KoalaBear, the chip metadata and the witness. -/
 import Draw
-open Adder.Surface Adder.Surface.View Ziren
+open Adder.Surface Ziren
 open scoped Adder.Surface.WordOps
 open Adder (choose wiszero wmod)
 open E4 FS
@@ -54,8 +54,8 @@ def absorb : View Nat := adder_do
   let (a,b) := reversePair v
   interpolate a b x
 
-@[pure] def block4 (cd : Call) (p : Array Nat) (pos : Nat) :=
-  interpolate (foldPair (cd pos) p[Layer.line]!) (foldPair (cd (pos+32)) p[Layer.line]!) p[Layer.coords 0]!
+@[pure] def block4 [CallCtx] (p : Array Nat) (pos : Nat) :=
+  interpolate (foldPair (loadWord pos) p[Layer.line]!) (foldPair (loadWord (pos+32)) p[Layer.line]!) p[Layer.coords 0]!
 
 @[pure] def term (p : Array Nat) (i j : Nat) :=
   let x := p[Layer.coords 2+j]!
@@ -66,10 +66,9 @@ def absorb : View Nat := adder_do
   let b := mul (term p i 2) (term p i 3)
   mul (mul a b) (mul value (term p i 4))
 
-def mle (p : Array Nat) (start : Nat) : View Nat := adder_do
+def mle (p : Array Nat) (start : Nat) : View Nat := View.withCall <| adder_do
   unchecked do
-    let cd ← context
-    let v := E4.read cd (start+4080)
+    let v := E4.read (start+4080)
     let last := (← View.loadWord (start+4080)) >>> 128
     let repeated := last + (last <<< 128)
     let mut sum := v
@@ -78,7 +77,7 @@ def mle (p : Array Nat) (start : Nat) : View Nat := adder_do
       let diff := ((← View.loadWord pos) ^^^ repeated) ||| ((← View.loadWord (pos+32)) ^^^ repeated) |||
         ((← View.loadWord (pos+64)) ^^^ repeated) ||| ((← View.loadWord (pos+96)) ^^^ repeated)
       if wiszero diff == 0 then
-        let y := interpolate (block4 cd p pos) (block4 cd p (pos+64)) p[Layer.coords 1]
+        let y := interpolate (block4 p pos) (block4 p (pos+64)) p[Layer.coords 1]
         let prod := weighted p i (minus y v)
         sum := plus sum prod
     return sum

@@ -1,5 +1,5 @@
 import Setup
-open Adder.Surface Adder.Surface.View
+open Adder.Surface
 open scoped Adder.Surface.WordOps
 open Adder (choose weq wlt wiszero)
 set_option maxRecDepth 32000
@@ -7,21 +7,19 @@ set_option maxRecDepth 32000
 namespace Airbender
 open State (mem)
 
-@[pure] def register (cd : Call)
-    (i : Nat) := ByteSwap.reverse32 (cd (4*i) >>> 224)
+@[pure] def register [CallCtx] (i : Nat) := ByteSwap.reverse32 (loadWord (4*i) >>> 224)
 
-@[pure] def timestamp (cd : Call)
-    (i : Nat) :=
+@[pure] def timestamp [CallCtx] (i : Nat) :=
   let bit := 38*i
-  let x := cd (128+(bit >>> 3)) >>> (218-(bit &&& 7))
+  let x := loadWord (128+(bit >>> 3)) >>> (218-(bit &&& 7))
   ((x >>> 19) &&& 0x7ffff, x &&& 0x7ffff)
 
 -- Milestones 6 and 7 have respectively two and three set bits.
 -- The fixed compression count contributes two more layers.
-@[pure] def chain (cd : Call) :=
-  let m := register cd 29
-  let depth := 4 + (m &&& 1) + register cd 26 + register cd 27
-  (weq m 6 ||| weq m 7) &&& weq (register cd 28) 2 &&& wlt depth 17
+@[pure] def chain [CallCtx] :=
+  let m := register 29
+  let depth := 4 + (m &&& 1) + register 26 + register 27
+  (weq m 6 ||| weq m 7) &&& weq (register 28) 2 &&& wlt depth 17
 
 -- Three leading zeros align the 357 u32 preimage to 45 words. The
 -- transcript starts 12 bytes into word zero and ends at the memory cap.
@@ -31,13 +29,12 @@ def hashInitial (image : Array Nat) : View Nat := adder_do
       (start := 1) (count := 44) (off := 0) (width := 32)
     return h
 
-def initialSeed : View Nat := adder_do
+def initialSeed : View Nat := View.withCall <| adder_do
   unchecked do
-    let cd ← context
     let mut image := Array.replicate 45 (0 : Nat)
     for i in [0:33] do
-      let (lo, hi) := timestamp cd i
-      let value := choose (weq i 32) finalPc (register cd i)
+      let (lo, hi) := timestamp i
+      let value := choose (weq i 32) finalPc (register i)
       let triple := swapLanes ((value <<< 64) ||| (lo <<< 32) ||| hi)
       let j := 3+3*i
       let k := j >>> 3
@@ -47,20 +44,19 @@ def initialSeed : View Nat := adder_do
     image[12] := image[12] ||| 0x01000000
     for i in [0:16] do
       image[13+i] := capImage[i]
-      image[29+i] := swapLanes (cd (285+25*i) &&& digestMask)
+      image[29+i] := swapLanes (loadWord (285+25*i) &&& digestMask)
     let h ← hashInitial image
     return h
 
 -- Register and PC boundary factors, then the three rational lookup sums.
-def boundaries (s : Array Nat) : View Nat := adder_do
+def boundaries (s : Array Nat) : View Nat := View.withCall <| adder_do
   unchecked do
-    let cd ← context
     let mut reads := 1
     let mut writes := 1
     for i in [0:33] do
       let pc := weq i 32
-      let v := choose pc finalPc (register cd i)
-      let (lo, hi) := timestamp cd i
+      let v := choose pc finalPc (register i)
+      let (lo, hi) := timestamp i
       let base := s[mem 6] + choose pc 2 (s[mem 0]*i)
       reads := mul reads (base + s[mem 2]*lo + s[mem 3]*hi +
         s[mem 4]*(v &&& 65535) + s[mem 5]*(v >>> 16))

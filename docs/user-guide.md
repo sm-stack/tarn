@@ -311,9 +311,12 @@ the amount sent. A raw word load pads missing bytes with zeros. The
 dispatcher checks the head of a typed method for you. Diagnostic `E017`
 points to a read or a view result used in the wrong context.
 
-Existing helpers with `[CallCtx]` also supply `[ChainCtx]` automatically.
-Reserve the full context for compatibility with call-dependent helpers
-such as `CallArray.get`. The intended progression is pure → `View` → `Tx`.
+For packed inputs, `View.loadWord` reads a raw `Nat`. Use `View.keccakNat`
+to hash a list of words and `View.keccakArray xs start count width` to
+hash a range of fixed-width array elements. If a calculation embeds
+call-dependent helpers such as `CallArray.get`, `View.withCall` supplies
+their `[CallCtx]` inside the view. This also supplies `[ChainCtx]`.
+The intended progression is pure → `View` → `Tx`.
 `Tx` is a future stateful stage. Today contracts are stateless.
 
 ### Choose a numeric type

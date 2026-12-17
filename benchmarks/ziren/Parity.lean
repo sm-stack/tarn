@@ -44,6 +44,7 @@ def call (data : ByteArray) : Call := {
 -- Leaf positions depend only on r and j. Use a cheap hash for this second
 -- pass: the real transcript, paths and terminal claim are checked by rounds.
 def compareRows (cd : Call) (s : Array Nat) (r : Nat) : IO Unit := do
+  let read := @E4.read ⟨cd⟩
   let n := if r == 1 then 3 else 4
   let q := #[0,29,21,17,14][r]!
   let dst := #[0,302,362,406,442][r]!
@@ -55,7 +56,7 @@ def compareRows (cd : Call) (s : Array Nat) (r : Nat) : IO Unit := do
     let pos := start+16*width*j
     let mut value := 0
     for k in [0:width] do
-      let v ← checkedProduct s[456+k]! (E4.read cd (pos+16*k))
+      let v ← checkedProduct s[456+k]! (read (pos+16*k))
       value := plus value v
     let folded := if r == 4 then out[dst+j]! >>> 32 else out[dst+q+2+j]!
     unless folded == value do
@@ -124,15 +125,16 @@ def compareTensor (cd : Call) (p : Array Nat) : IO Unit := do
 
 def fixture : IO Unit := do
   let cd := call (← IO.FS.readBinFile ".adder/raw.abi")
+  let read := @E4.read ⟨cd⟩
   chipTranscript cd
   -- entry.digest in the pinned proof/whir-input.json
   let seed := 0x53a345755d11a0a1715c2f36021dc140de7238e91140bf403b6563387281e04b
   let .ok (h,claim,lam,1) := Whir.batch seed cd | throw (IO.userError "batch failed")
   let mut points := Array.replicate 554 0
   for i in [0:32] do
-    points := points.set! (522+i) (Lanes.spread (E4.read cd (80786+16*i)))
+    points := points.set! (522+i) (Lanes.spread (read (80786+16*i)))
   for i in [0:21] do
-    points := points.set! (16+i) (E4.read cd (60138+16*i))
+    points := points.set! (16+i) (read (60138+16*i))
   let .ok s := Whir.rounds points h claim lam cd | throw (IO.userError "rounds failed")
   unless s[520]! == 1 do throw (IO.userError "invalid rounds")
   compareMono cd s

@@ -1,6 +1,6 @@
 import Adder.Prelude
 open Adder.Surface
-open Adder.Surface.View hiding foldRange mapRange
+open scoped Adder.Surface.View
 
 -- The selectorless leanxmss_test wire format. le32 uses ByteSwap.le32.
 packedLayout! Proof [
@@ -38,15 +38,14 @@ def endpoint [ChainCtx] (base counts i value : Nat) : Nat :=
 
 -- Adder accepts up to 64 elements per packed array. Concatenate
 -- two halves in the same Keccak preimage, with no intermediate hash.
-def chains (cd : Call) (base counts pos offset : Nat) :=
-  letI : ChainCtx := ⟨cd.chain⟩
+def chains [CallCtx] (base counts pos offset : Nat) :=
   mapRange 36 fun j =>
     let i := offset + j
-    high18 (endpoint base counts i (cd (pos + 18*i)))
+    high18 (endpoint base counts i (loadWord (pos + 18*i)))
 
-@[internal] def leaf (cd : Call) (base counts pos : Nat) : Nat :=
-  digest cd (base ||| (1 <<< 32), Bytes8.zero,
-    chains cd base counts pos 0, chains cd base counts pos 36)
+@[internal] def leaf [CallCtx] (base counts pos : Nat) : Nat :=
+  digest Adder.oracleCall (base ||| (1 <<< 32), Bytes8.zero,
+    chains base counts pos 0, chains base counts pos 36)
 
 -- Bit i orders the children. The address authenticates level i+1
 -- and the parent index, starting at the least significant bit.
@@ -56,24 +55,22 @@ def parent [ChainCtx] (base index i node sibling : Nat) : Nat :=
   let r := if right then node else sibling
   digest Adder.oracleCall (base, Bytes8.tree (i+1) index, high18 l, high18 r)
 
-@[internal] def climb (cd : Call) (base index pos start : Nat) : Nat :=
-  letI : ChainCtx := ⟨cd.chain⟩
+@[internal] def climb [CallCtx] (base index pos start : Nat) : Nat :=
   foldRange 0 32 start fun i node =>
-    parent base index i node (cd (pos + 18*i))
+    parent base index i node (loadWord (pos + 18*i))
 
 open scoped Adder.Surface.WordOps in
 def verify : View (List Nat) :=
-  Proof.parse fun p => adder_do
-    let cd ← context
-    let root := high18 (cd p.root)
-    let param := high18 (cd p.param)
-    let h := digest cd (high18 (cd p.randomizer), param, root, frame,
-      cd p.message, high4 (cd (p.message + 32)), high4 (p.index <<< 224))
+  Proof.parse fun p => View.withCall <| adder_do
+    let root := high18 (loadWord p.root)
+    let param := high18 (loadWord p.param)
+    let h := keccakPacked (KeccakPart.parts (high18 (loadWord p.randomizer), param, root, frame,
+      loadWord p.message, high4 (loadWord (p.message + 32)), high4 (p.index <<< 224)))
     let digits := h >>> 112
     require! digitSum digits == 147
-    let start := leaf cd (param.padded ||| p.index) (Adder.wnot digits) p.valuesOffset
+    let start := leaf (param.padded ||| p.index) (Adder.wnot digits) p.valuesOffset
     let tree := param.padded ||| (2 <<< 32)
-    let reached := climb cd tree p.index p.siblingsOffset start
+    let reached := climb tree p.index p.siblingsOffset start
     let valid := ((reached ^^^ root.word) >>> 112) == 0
     require! valid
     return [1]

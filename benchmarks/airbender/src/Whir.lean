@@ -1,5 +1,5 @@
 import Fold
-open Adder.Surface Adder.Surface.View
+open Adder.Surface
 open scoped Adder.Surface.WordOps
 open Adder (choose weq wlt wiszero)
 set_option maxRecDepth 32000
@@ -36,33 +36,32 @@ def power (root exponent : Nat) : View Nat := adder_do
   let d := reverseStep c 0xff 8
   (idx >>> coset) ||| ((d >>> (16-coset)) <<< (bits-coset))
 
-@[pure] def parent (cd : Call)
-    (h sibling : Nat) (bit : Nat) :=
+@[pure] def parent [ChainCtx] (h sibling bit : Nat) :=
   let flip := (h ^^^ sibling)*bit
-  Adder.keccak cd [h ^^^ flip, sibling ^^^ flip] &&& digestMask
+  keccakNat [h ^^^ flip, sibling ^^^ flip] &&& digestMask
 
 def climb (pos depth : Nat)
-    (index node : Nat) : View Nat := adder_do
-  let cd ← context
-  let mut h := node &&& digestMask
+    (index node : Nat) : View Nat := View.withCall <| adder_do
+  -- Materialize the masked node before the loop bound.
+  let masked := node &&& digestMask
+  let mut h := masked
   for i in [0:(depth >>> 2)] do
     let start := pos+100*i
     let b := index >>> (4*i)
-    h := parent (cd := cd) (h := h) (sibling := cd start &&& digestMask) (bit := b &&& 1)
-    h := parent (cd := cd) (h := h) (sibling := cd (start+25) &&& digestMask) (bit := (b >>> 1) &&& 1)
-    h := parent (cd := cd) (h := h) (sibling := cd (start+50) &&& digestMask) (bit := (b >>> 2) &&& 1)
-    h := parent (cd := cd) (h := h) (sibling := cd (start+75) &&& digestMask) (bit := (b >>> 3) &&& 1)
+    h := parent h (loadWord start &&& digestMask) (b &&& 1)
+    h := parent h (loadWord (start+25) &&& digestMask) ((b >>> 1) &&& 1)
+    h := parent h (loadWord (start+50) &&& digestMask) ((b >>> 2) &&& 1)
+    h := parent h (loadWord (start+75) &&& digestMask) ((b >>> 3) &&& 1)
   for j in [0:(depth &&& 3)] do
     let i := (depth &&& 28)+j
-    h := parent (cd := cd) (h := h) (sibling := cd (pos+25*i) &&& digestMask) (bit := (index >>> i) &&& 1)
+    h := parent h (loadWord (pos+25*i) &&& digestMask) ((index >>> i) &&& 1)
   return h
 
 -- The first round opens both the witness and the level-9 setup frontier.
 -- Its one coset fold has half-power table [1].
 def initialPath (input : Array Nat)
-    (path j : Nat) : View (Array Nat) := adder_do
+    (path j : Nat) : View (Array Nat) := View.withCall <| adder_do
   unchecked do
-    let cd ← context
     let mut s := input
     let mut ok := s[valid]
     let mut lo := s[lowLane]
@@ -77,12 +76,12 @@ def initialPath (input : Array Nat)
       lo := lo + mul c a
       hi := hi + mul c b
     let run : Run := ⟨s[cursor], 2*n⟩
-    let h := Adder.keccakBytes cd (Adder.arrBytes (a := image) (start := 0) (count := n) (width := 32))
+    let h ← View.keccakArray image 0 n 32
     let depth := 27-5*j
     let top ← climb (pos := run.stop) (depth := depth) (index := path) (node := h)
     let root := s[cap (path >>> 27)]
     let expected := root + j*(frontierNode (path >>> 22)-root)
-    s[valid] := ok &&& padded cd run &&& weq top expected
+    s[valid] := ok &&& padded run &&& weq top expected
     s[cursor] := (Run.mk s[cursor] (2*n)).stop+25*depth
     s[lowLane] := lo
     s[highLane] := hi
@@ -106,7 +105,6 @@ def firstQuery (input : Array Nat)
 def readLeaf (input : Array Nat)
     (path depth : Nat) (n : Nat) : View (Array Nat) := adder_do
   unchecked do
-    let cd ← context
     let mut s := input
     let mut ok := s[valid]
     let mut v := 0
@@ -116,7 +114,7 @@ def readLeaf (input : Array Nat)
       ok := ok &&& canonical
       image[i] := pack a b
       v := v + mul a s[basis (2*i)] + mul b s[basis (2*i)+1]
-    let h := Adder.keccakBytes cd (Adder.arrBytes (a := image) (start := 0) (count := n >>> 1) (width := 32))
+    let h ← View.keccakArray image 0 (n >>> 1) 32
     let run : Run := ⟨s[cursor], n⟩
     let top ← climb (pos := run.stop) (depth := depth) (index := path) (node := h)
     s[valid] := ok &&& weq top s[cap (path >>> depth)]
@@ -167,7 +165,6 @@ def stageQuery (s : Array Nat)
 def queries (input : Array Nat)
     (round n : Nat) : View (Array Nat) := adder_do
   unchecked do
-    let cd ← context
     let mut s := input
     let counts : Array Nat := #[21, 19, 15, 12, 11]
     let widths : Array Nat := #[31, 28, 25, 22, 19]
@@ -180,9 +177,9 @@ def queries (input : Array Nat)
     let mut h := d
     -- Skip the first 32 bits and read crossing windows in little-endian order.
     for i in [0:(((q*bits+287) >>> 8) &&& 3)] do
-      h := Adder.keccak cd [h]
+      h ← View.keccakNat [h]
       s ← drawBlock s i h
-    h := Adder.keccak cd [h]
+    h ← View.keccakNat [h]
     let alpha := challenge h
     let mut coeff := alpha
     let append := wlt round 4

@@ -263,7 +263,7 @@ abbrev BytesArray := CallArray BytesSlice
 
 def wordAt [CallCtx] (pos : Nat) : U256 := Word256.read currentCall pos
 /-- Word operations for packed lanes and array indices in the WordOps scope. -/
-def loadWord [CallCtx] (pos : Nat) : Nat := currentCall pos
+@[pure] def loadWord [CallCtx] (pos : Nat) : Nat := currentCall pos
 def calldataLength [CallCtx] : Nat := dataSize currentCall
 class MulMod (α : Type) where
   mulmod : α → α → α → α
@@ -274,8 +274,10 @@ export MulMod (mulmod)
 export Adder.Word256 (bitNot)
 def leadingZeros (x : Nat) := wclz x
 
+@[adder_leaf] def keccakNat [ChainCtx] (words : List Nat) : Nat := Adder.keccak oracleCall words
+
 /-- Hash big-endian (word, byte offset, byte count) slices in order. -/
-def keccakPacked [ChainCtx] (parts : List (Nat × Nat × Nat)) : Nat :=
+@[adder_leaf] def keccakPacked [ChainCtx] (parts : List (Nat × Nat × Nat)) : Nat :=
   keccakOf oracleCall parts
 
 /-- Follow the header with the same slice of every word in a fixed buffer. -/
@@ -393,6 +395,8 @@ def mapRange (n : Nat) (f : Nat → α) : Array α :=
   (Read.tabulate f 0 n).toArray
 
 namespace View
+/-- Give pure helpers in a View the same calldata as its monadic reads. -/
+def withCall (body : [CallCtx] → View α) : View α := fun cd => @body ⟨cd⟩ cd
 def withChain (f : [ChainCtx] → α) : View α := fun cd => pure (@f ⟨cd.chain⟩)
 def context : View Call := fun cd => pure cd
 def fail {α : Type} (data : List Nat := []) : View α := throw data
@@ -407,6 +411,9 @@ def keccakBytes (off len : Nat) : View Bytes32 :=
   fun cd => pure (@Surface.keccakBytes ⟨cd⟩ off len)
 def keccakWord (x : U256) := keccak x
 def keccakWords (xs : List U256) : View Bytes32 := fun cd => pure (@Surface.keccakWords ⟨cd.chain⟩ xs)
+def keccakNat (words : List Nat) : View Nat := fun cd => pure (Adder.keccak cd words)
+def keccakArray (xs : Array Nat) (start count width : Nat) : View Nat :=
+  fun cd => pure (Adder.keccakBytes cd (arrBytes xs start count width))
 def keccakPacked (parts : List (Nat × Nat × Nat)) : View Nat :=
   fun cd => pure (keccakOf cd parts)
 def keccakPrefixArray (header : List (Nat × Nat × Nat)) (xs : Array Nat) (off width : Nat) : View Nat :=
