@@ -24,10 +24,10 @@ def reverse256 (x : Nat) :=
 
 -- Calldata reads start at an absolute byte offset and use CALLDATALOAD
 -- zero padding. A packed layout checks the enclosing span once.
-def le32 (pos : Nat) : View Nat := do return reverse32 (← readU32 pos)
+def le32 (pos : Nat) : View Nat := fun cd => pure (reverse32 (wshr 224 (cd pos)))
 def be32 (pos : Nat) : View Nat := readU32 pos
-def le64 (pos : Nat) : View Nat := do return reverse64 (wshr 192 (← View.loadWord pos))
-def le128 (pos : Nat) : View Nat := do return reverse128 (wshr 128 (← View.loadWord pos))
+def le64 (pos : Nat) : View Nat := fun cd => pure (reverse64 (wshr 192 (cd pos)))
+def le128 (pos : Nat) : View Nat := fun cd => pure (reverse128 (wshr 128 (cd pos)))
 
 end Adder.Surface.ByteSwap
 

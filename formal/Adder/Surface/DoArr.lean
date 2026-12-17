@@ -484,12 +484,15 @@ def coversFit : List Bool → List Bool → Bool
   | [], _ => true
   | b :: bs, m => (!b || m.headD false) && coversFit bs m.tail
 
-def preservesFit (ks : List Bool) (body : Ap) (m : List Bool) : Bool :=
-  body.fits (false :: ks) (fitBind ks 0 .nil m) ks.length (false :: m)
+-- A scheduled conditional may pass an unchanged word through a capture
+-- instead of a state slot. Use the same capture bounds as body.comp.
+def preservesFit (ks : List Bool) (body : Ap) (B : Trie Nat) (cw : List E) (m : List Bool) : Bool :=
+  let bounds := captureB B cw ks.length (fitBind ks 0 .nil m)
+  body.fits (false :: ks) bounds (ks.length + cw.length) (false :: m)
 
-def fitLoop (ks : List Bool) (init : List Val) (body : Ap) (B : Trie Nat) : List Bool :=
+def fitLoop (ks : List Bool) (init : List Val) (body : Ap) (B : Trie Nat) (cw : List E) : List Bool :=
   let m := fitMask B init
-  if m.contains true && preservesFit ks body m then m else []
+  if m.contains true && preservesFit ks body B cw m then m else []
 
 def withFit (on : List Bool) (ks : List Bool) (d : Nat) (B : Trie Nat) : Trie Nat :=
   if on = [] then B else fitBind ks d B on
@@ -663,7 +666,7 @@ def Ap.comp (fm : FnTable) :
     let pb := bindI ks 0 (List.range' 0 (nF ks)) (List.range' nW (nT ks))
       (puts .nil ks.length (List.range' (nF ks) cws.length),
         puts .nil (ks.length + cws.length) (List.range' (nW + nT ks) ca.length))
-    let fb := body.comp fm [] true (cond wc (some (ks.length + cw.length)) none) (captureB B cws ks.length (withFit (fitLoop ks init body B) ks 0 .nil))
+    let fb := body.comp fm [] true (cond wc (some (ks.length + cw.length)) none) (captureB B cws ks.length (withFit (fitLoop ks init body B cws) ks 0 .nil))
       (ks.length + cws.length + ca.length) nb pb.1 pb.2 nW (nW + nA)
     let bd : Kernel.Body :=
       ⟨prelude nW nA ++ fb.nodes, fb.ws.tail ++ List.range' (nF ks) cws.length,
@@ -673,10 +676,10 @@ def Ap.comp (fm : FnTable) :
     let n4 := n + rc.nodes.length + ri.nodes.length + rw.nodes.length
     let p := bindI ks at_ (List.range' n4 (nF ks)) (List.range' (n4 + nF ks) (nT ks)) (ci, ai)
     let extra := loopWitness ks (Kernel.Node.loop b rc.at_ (ri.ws ++ rw.ws) (ri.as ++ ra.as))
-    let f := rest.comp fm gd top cnt (withFit (fitLoop ks init body B) ks at_ B) (at_ + ks.length) (b + 1) p.1 p.2 sz (n4 + nF ks + nT ks + extra.length)
+    let f := rest.comp fm gd top cnt (withFit (fitLoop ks init body B cws) ks at_ B) (at_ + ks.length) (b + 1) p.1 p.2 sz (n4 + nF ks + nT ks + extra.length)
     let ask : List AReq :=
       cond fb.reqs.isEmpty [] [⟨n4, [], [], some (b, some rc.at_, ri.ws ++ rw.ws, ri.as ++ ra.as)⟩]
-    ⟨decide (tp ≤ at_) && rc.ok && ri.ok && rw.ok && ra.ok && fb.ok && coversFit (fitLoop ks init body B) fb.fit.tail &&
+    ⟨decide (tp ≤ at_) && rc.ok && ri.ok && rw.ok && ra.ok && fb.ok && coversFit (fitLoop ks init body B cws) fb.fit.tail &&
         (ransOk bd.nodes fb.reqs && decide (fb.ws.tail.length = nF ks) && (fb.reqs.isEmpty || (top && gd.isEmpty && decide (0 < nF ks + nT ks + cws.length)))) &&
         decide (kinds init = ks) && decide (kinds body.rets = false :: ks) && (!wc || hiBelow B count) && f.ok,
       rc.nodes ++ (ri.nodes ++ (rw.nodes ++

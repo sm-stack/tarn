@@ -2811,6 +2811,17 @@ def callLengths (μ : Nat) (c : Ctx) (s : CState) (calls : List (List Nat × Lis
     guard (!lenIs μ c (.len x) y && calls.any (fun site => site.2[i]? == some y))
     return (q,y)
 
+/-- A loop inside a frame may forward an array without returning its
+    length again. The stack still names the pre-loop array. Recover the
+    result name while both capacity observations are in the callee view. -/
+def resultLengths (v : View) (s : CState) (results : Nat) (outputs : List Nat) :
+    List (Nat × Tag) :=
+  (indexed (s.tags.take results)).filterMap fun (t,q) => do
+    let .len x := t | none
+    guard (!outputs.any (sameLen v.c x))
+    let y ← outputs.find? fun y => (rebind? v s x y).isSome
+    return (q, .len y)
+
 /-- The array node of a body that starts as array node `b` around it. -/
 def arrIn (B : Body) (ainit : List Nat) (b : Nat) : Option Nat :=
   (ainit.findIdx? (· == b)).bind fun i => B.nodes.findIdx? (· == .avar i)
@@ -4385,6 +4396,11 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
       let (sL,nameL,hL) ← if fn.results == B.next.length + 2 * B.anext.length then
         retireSuffix j first sL nameL hL
       else pure (sL,nameL,hL)
+      let outputs := (indexed B.anext).filterMap fun (o,a) =>
+        if (outNode (.arr a)).isSome then some o else none
+      let targets := resultLengths vR sL fn.results outputs
+      let (sL,nameL,hL) ← if targets.isEmpty then pure (sL,nameL,hL)
+        else payloadView j vR sL nameL hL targets
       -- A fully unrolled producer may return a literal length. Give
       -- it its region interpretation before losing the callee's graph.
       let mut tags := sL.tags

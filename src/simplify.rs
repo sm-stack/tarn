@@ -260,7 +260,9 @@ fn step(g: &mut FGraph, counter: Option<u32>, seen: &[U256], node: FNode, index:
         WAdd(a, b) | WSub(a, b) if is(b, 0) && small(a) => Some(a),
         WSub(a, b) => match (g.nodes[a as usize], g.nodes[b as usize]) {
             // (n - c) - (n - r) = r - c in the word ring.
-            (WSub(n, c), WSub(m, r)) if n == m => Some(g.node(WSub(r, c))),
+            // Simplify.cancel needs both subtrahends below W. In particular
+            // a frame parameter used as a trip count need not prove this.
+            (WSub(n, c), WSub(m, r)) if n == m && small(c) && small(r) => Some(g.node(WSub(r, c))),
             _ => None,
         },
         WMul(a, b) if is(a, 1) && small(b) => Some(b),
@@ -941,6 +943,24 @@ mod tests {
                 let ShlBy(n, x) = p.graph.nodes[p.outputs[0] as usize] else { panic!("missing shift") };
                 assert_eq!(literal(&p.graph, n), Some(U256::from(k)));
                 assert_eq!(p.graph.nodes[x as usize], Word(0));
+            }
+        }
+    }
+
+    #[test]
+    fn reverse_index_requires_a_bounded_counter() {
+        // arity - 1 - i, where i = arity - remaining.
+        let body = "B\nWV 0\nU 1\nWV 1\nwsub 0 1\nwsub 0 2\nwsub 3 4\nN 5\n";
+        for (count, bounded) in [("W 0", true), ("WV 0", false)] {
+            let mut p = parse(&format!("{body}B\n{count}\nWL 0 0 0 0\nN 1\nW 0\nwcall 1 0 0\nO 1\n"));
+            rewrite(&mut p);
+            let b = &p.bodies[0];
+            let nodes = &b.graph.nodes;
+            let WSub(a, c) = nodes[b.next[0] as usize] else { panic!("missing index") };
+            if bounded {
+                assert_eq!((nodes[a as usize], nodes[c as usize]), (WVar(1), Num(U256::ONE)));
+            } else {
+                assert!(matches!((nodes[a as usize], nodes[c as usize]), (WSub(..), WSub(..))));
             }
         }
     }

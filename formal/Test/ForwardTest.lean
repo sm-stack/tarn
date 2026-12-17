@@ -512,3 +512,52 @@ run_cmd do discard <| Adder.Prelude.exportContract `CoreAbi.router
 plain_kernel router.entry
 
 end CoreAbi
+
+namespace ForwardArgs
+open Adder.Surface
+
+@[adder_pure] def square (n : Nat) :=
+  let (x, y) := (n, n)
+  mulmod x y 17
+
+@[plain_fn] def write (a : Array Nat) (value : Nat) : View (Array Nat) := adder_do
+  let mut a := a
+  a[0] := square value
+  return a
+
+buffer! Work [slot : 1]
+
+def named (n : Nat) : View Nat := adder_do
+  let value := n
+  let a ← write (value := value) (a := Work.zeros)
+  let _ ← write (a := a) (value := a[n])
+  return value
+
+plain_kernel named
+
+example (cd : Adder.Call) : named 1 cd = .error (panicPayload 50) := by
+  unfold named write Adder.Core.arrNew Adder.Core.seq Adder.Core.ret Adder.Core.arrGet Adder.Core.arrSet
+  rfl
+end ForwardArgs
+
+namespace ForwardEndian
+open Adder.Surface
+
+def decode : View (List Nat) := adder_do
+  return [← ByteSwap.le32 0, ← ByteSwap.le64 4, ← ByteSwap.le128 12]
+
+plain_kernel decode
+
+end ForwardEndian
+
+namespace CapturedBounds
+open Adder
+
+-- A conditional lowered to a zero-or-one-turn loop can return a captured
+-- word unchanged. Only a capture with a known bound can preserve the mask.
+private def turn : Ap := .ret [.w (.num 0), .w (.var 1)]
+
+example : fitLoop [false] [.w (.num 0)] turn .nil [.arg 4] = [true] := by decide +kernel
+example : fitLoop [false] [.w (.num 0)] turn .nil [.var 0] = [] := by decide +kernel
+
+end CapturedBounds
