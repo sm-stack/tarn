@@ -397,6 +397,19 @@ theorem guardedLength {α : Type} (n cap : Nat) (k : Nat → α) (other : α) :
   · rw [wmod, ite_eq_right (by omega), Nat.mod_eq_of_lt (by omega)]
   · rfl
 
+-- Move the ABI encoder to the return site, where Boolean expressions
+-- are still visible to the flag equations.
+private theorem encodeSeq {α β : Type} (x : Surface.View α) (k : α → Surface.View Bool)
+    (cd : Call) (pack : Bool → May β) :
+    Except.bind (Core.seq x k cd) pack =
+      Core.seq x (fun a c => Except.bind (k a c) pack) cd := by
+  rw [Ap.coreSeq, Ap.coreSeq]
+  cases x cd <;> rfl
+
+private theorem encodeRet {β : Type} (b : Bool) (cd : Call) (pack : Bool → May β) :
+    Except.bind ((Core.ret b : Surface.View Bool) cd) pack = pack b := by
+  rw [Ap.coreRet]; rfl
+
 /-- Normalize only the user definitions on paths to typed operations or
     eliminators. Leave the decoder, word operations and loops opaque. -/
 def lowerValue (rhs : Expr) (inline : NameSet) (links : Array Name := #[]) (share : Bool := false) : MetaM (Expr × Expr) := do
@@ -411,6 +424,9 @@ def lowerValue (rhs : Expr) (inline : NameSet) (links : Array Name := #[]) (shar
       ``Word256.leVal, ``Word256.geVal, ``Word256.gtVal, ``Word256.eqVal, ``bindIf, ``raiseBind, ``pure_bind, ``bind_assoc] do
     if adder.coreOnly.get (← getOptions) && [``Surface.View.runBind, ``Surface.View.runRange].contains lemma then continue
     rules ← rules.addConst lemma
+  if adder.coreOnly.get (← getOptions) then
+    rules ← rules.addConst ``encodeSeq
+    rules ← rules.addConst ``encodeRet
   if !share then rules ← rules.addConst ``Array.size_replicate
   for link in links do rules ← rules.addConst link
   rules ← rules.addConst ``boolDecide (prio := 10)
@@ -419,6 +435,19 @@ def lowerValue (rhs : Expr) (inline : NameSet) (links : Array Name := #[]) (shar
   let methods := Simp.mkDefaultMethodsCore #[]
   let pre : Simp.Simproc := fun e => do
     if let some n := e.getAppFn.constName? then
+      -- Specialize the pure API before unfolding its implementation. The
+      -- rangeFold equation proves the countdown directly for literal bounds.
+      if adder.coreOnly.get (← getOptions) && e.isAppOfArity ``Surface.foldRange 5 &&
+          (e.getArg! 0).isConstOf ``Nat then
+        let lo := e.getArg! 1
+        let hi := e.getArg! 2
+        if let some a := lo.nat? then
+          if let some b := hi.nat? then
+            if a ≤ b && b < 2^256 then
+              let hl ← mkDecideProof (← mkAppM ``LE.le #[lo,hi])
+              let hh ← mkDecideProof (← mkAppM ``LT.lt #[hi, mkNatLit (2^256)])
+              let pr := mkApp6 (mkConst ``rangeFold) lo hi (e.getArg! 3) e.appArg! hl hh
+              return .visit {expr := (← inferType pr).appArg!, proof? := some pr}
       if adder.coreOnly.get (← getOptions) && (n == ``Bind.bind || n == ``ForIn.forIn) then
         throwError "adder.coreOnly: forbidden legacy operation {n}"
       if e.isAppOfArity ``Core.req 4 && !(e.getArg! 2).isAppOf ``coreFlag then

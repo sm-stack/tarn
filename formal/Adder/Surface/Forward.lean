@@ -169,10 +169,11 @@ initialize pureHelpers : TagAttribute ←
 -- itself be a closed arithmetic tree. In particular a tag does not admit
 -- an unbounded recursion or a call to an arbitrary reduction procedure.
 private def primitive (n : Name) : Bool :=
-  [``Adder.wordBytes, ``Adder.sarW, ``Adder.sdivW, ``Option.some, ``Option.none, ``panicPayload, ``Adder.wadd, ``Adder.wsub, ``Adder.wmul, ``Adder.wdiv, ``Adder.wmod, ``Adder.wexp,
+  [``Bytes8.counter, ``keyNibble, ``pathBits, ``lane16, ``Adder.wmulmod, ``Adder.waddmod, ``Adder.wclz, ``Adder.wnot, ``stringPayload,
+   ``Adder.wordBytes, ``Adder.sarW, ``Adder.sdivW, ``Option.some, ``Option.none, ``panicPayload, ``Adder.wadd, ``Adder.wsub, ``Adder.wmul, ``Adder.wdiv, ``Adder.wmod, ``Adder.wexp,
    ``Adder.wand, ``Adder.wor, ``Adder.wxor, ``Adder.wshl, ``Adder.wshr, ``Adder.weq, ``Adder.wlt,
    ``Adder.wiszero, ``Adder.choose, ``Checked.Operand.pack, ``Checked.Operand.val,
-   ``Word256.val, ``IntN.val, ``IntN.ofWord, ``U256.max, ``Bool.true, ``Bool.false,
+   ``Word256.val, ``IntN.val, ``IntN.ofWord, ``U256.max, ``Bool.true, ``Bool.false, ``Bool.not,
    ``Prod, ``Nat.add, ``Nat.mul, ``Nat.sub, ``Nat.div, ``Nat.mod, ``Nat, ``Bool, ``OfNat.ofNat,
    ``HAdd.hAdd, ``HMul.hMul, ``HSub.hSub, ``HDiv.hDiv, ``HMod.hMod].contains n
 
@@ -180,7 +181,7 @@ def checkHelper (env : Environment) (n : Name) : Nat → MetaM Unit
   | 0 => throwError "adder_do: pure helper depth exceeded at '{n}'"
   | fuel+1 => do
     Lean.Core.checkMaxHeartbeats "adder_do"
-    if primitive n || Read.plainFn.hasTag env n || (env.getProjectionFnInfo? n).isSome then return
+    if isStructure env n || primitive n || Read.plainFn.hasTag env n || (env.getProjectionFnInfo? n).isSome then return
     if let some (.ctorInfo info) := env.find? n then
       if isStructure env info.induct then return
     unless pureHelpers.hasTag env n do
@@ -242,7 +243,7 @@ private inductive PureExpr where
 
 private partial def expression (x : Term) : TermElabM PureExpr := withRef x do
   let s := x.raw
-  if s.isIdent || s.isNatLit?.isSome then return .atom x
+  if s.isIdent || s.isNatLit?.isSome || s.isStrLit?.isSome then return .atom x
   if s.isOfKind ``proj then return .proj s (← expression ⟨s[0]⟩)
   if let `(($a, $bs,*)) := x then return .tuple (← (#[a] ++ bs.getElems).mapM expression) false
   if let `(⟨$args,*⟩) := x then return .tuple (← args.getElems.mapM expression) true
@@ -263,6 +264,7 @@ private partial def expression (x : Term) : TermElabM PureExpr := withRef x do
   if s.getNumArgs == 4 && s[1].getAtomVal == "[" then
     unless s[0].isIdent do throwErrorAt s[0] "adder_do: index a named array"
     return .index ⟨s[0]⟩ (← expression ⟨s[2]⟩)
+  if let `(! $a) := x then return .app (mkIdent ``Bool.not) #[← expression a]
   if let `(- $a) := x then return .neg (← expression a)
   if let `(if $p then $a else $b) := x then
     return .choice (← expression p) (← expression a) (← expression b)
@@ -360,6 +362,7 @@ private partial def emit (e : PureExpr) (checked : Bool) (action := false) : Ter
     let (xs, c) ← emit p checked
     let (ys, v) ← emit a checked
     let (zs, w) ← emit b checked
+    if ys.isEmpty && zs.isEmpty then return (xs, ← `(if $c then $v else $w))
     let yes ← chain ys (← `(Adder.Core.ret $v))
     let no ← chain zs (← `(Adder.Core.ret $w))
     lifted xs (← `(Adder.Core.branch $c $yes $no))
@@ -374,7 +377,8 @@ private partial def emit (e : PureExpr) (checked : Bool) (action := false) : Ter
     let (xs,v) ← emit a checked
     let (ys,w) ← emit b checked
     if !ys.isEmpty && (sym == "&&" || sym == "||") then
-      let rhs ← chain ys (← `(Adder.Core.ret $w))
+      let rhs ← chain ys (← `(Adder.Core.branch ($w : Bool)
+        (Adder.Core.ret true) (Adder.Core.ret false)))
       let yes ← if sym == "&&" then pure rhs else `(Adder.Core.ret true)
       let no ← if sym == "||" then pure rhs else `(Adder.Core.ret false)
       return ← lifted xs (← `(Adder.Core.branch $v $yes $no))
@@ -384,7 +388,9 @@ private partial def emit (e : PureExpr) (checked : Bool) (action := false) : Ter
       if let some (_,fn) := ops.find? (·.1 == sym) then
         return ← lifted (xs ++ ys) (← `(Adder.Core.call (open scoped Adder.Surface.Forward.Math in
           $(mkIdent fn) $v $w)))
-    -- Rebuild scoped WordOps notation using the ordinary overloaded operator.
+    -- Preserve explicit wrapping WordOps notation in pure expressions.
+    -- Checked arithmetic above still dispatches on the operand type.
+    if !checked then return (xs ++ ys, ⟨(op.setArg 0 v).setArg 2 w⟩)
     let term ← match sym with
       | "+" => `($v + $w)
       | "-" => `($v - $w)
