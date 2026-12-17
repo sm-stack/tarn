@@ -1656,8 +1656,12 @@ partial def enter (fenv : Array Expr) (f : Expr) (aenv : Array Expr) (args : Arr
   | _ =>
     if i + 1 == args.size then
       let x := args[i]!.instantiateRev aenv
-      if (← get).call == some x && (f.getAppFn.constName?.any (·.getPrefix == `Adder.Core) ||
-          f.isLet) then
+      -- A View tail call needs its Call before we inspect the retained
+      -- frame. Seen partially applied, it looks like a scalar function.
+      let env ← getEnv
+      let direct := f.getAppFn.constName?.any fun n =>
+        n.getPrefix == `Adder.Core || plainFn.hasTag env n
+      if (← get).call == some x && (direct || f.isLet) then
         return ← head #[] (applyCall (f.instantiateRev fenv) x)
     let g ← head fenv f
     unless g.isLambda || g.getAppFn.isConst do refuse g "it is not a function"
@@ -4270,7 +4274,10 @@ partial def scheduleProof (l r : Expr) : MetaM Expr := do
     let a ← eqRhs (unfoldRun l ``Ap.run.eq_6)
     let d ← eqRhs (unfoldRun r ``Ap.run.eq_6)
     return ← mkCongr (← mkCongrArg a.appFn!.appFn! (← mkEqRefl (d.getArg! 3))) (← mkEqRefl d.appArg!)
-  let hu ← if x.isAppOf ``Ap.join then
+  -- Rebuilding identical inputs can force the kernel to reduce the
+  -- whole frame table when checking the continuation.
+  let hu ← if u == v then mkEqRefl u
+    else if x.isAppOf ``Ap.join then
       mkCongr (← mkCongrArg u.appFn!.appFn! (← go (u.getArg! 3) (v.getArg! 3))) (← go u.appArg! v.appArg!)
     else mkEqRefl (mkApp2 u.appFn!.appFn! (← scheduleInput u.appFn!.appArg!) (← scheduleInput u.appArg!))
   finish (← sameBindProof b c hu (fun _ => go))

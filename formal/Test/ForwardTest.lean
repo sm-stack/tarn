@@ -488,6 +488,20 @@ def closedPair (x : Nat) : View (Nat × Nat) := adder_do
 set_option adder.closedFrames true in
 plain_kernel closedPair
 
+-- Both frames must stay visible when a View body is just a tail call.
+@[plain_fn] def tailPair (x : Nat) : View (Nat × Nat) := adder_do
+  checkedPair x 5
+
+def viaTail (x : Nat) : View (Nat × Nat) := adder_do
+  let (a, b) ← tailPair x
+  if a < b then return (a, b)
+  else return (b, a)
+
+set_option adder.closedFrames true in
+plain_kernel viaTail
+
+example : viaTail.fns.length = 2 := by decide +kernel
+
 -- A guarded action must never run on the pure path, in either orientation.
 def guardedPair (x : Nat) : View (Nat × Nat) := adder_do
   if x < 5 then
