@@ -2,6 +2,7 @@ import Adder.Prelude
 open Adder.Surface
 open Adder.Surface.View hiding foldRange mapRange
 
+set_option adder.coreOnly true
 set_option adder.closedFrames true
 
 -- The selectorless leanxmss_test wire format. le32 uses ByteSwap.le32.
@@ -16,7 +17,8 @@ abbrev frame : BytesN 28 :=
 
 -- Pair adjacent base-4 digits, then nibbles. The largest byte sum is
 -- 12 and the largest total is 216, so the product has no byte carries.
-def digitSum (digits : Nat) : Nat :=
+open scoped Adder.Surface.WordOps in
+@[adder_pure] def digitSum (digits : Nat) : Nat :=
   let pairs := 0x333333333333333333333333333333333333
   let nibbles := 0x0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f
   let x := (digits &&& pairs) + ((digits >>> 2) &&& pairs)
@@ -63,16 +65,18 @@ def climb (cd : Call) (base index pos start : Nat) : Nat :=
     parent base index i node (cd (pos + 18*i))
 
 def verify : View (List Nat) :=
-  Proof.parse fun p => do
-    let cd ← context
+  Proof.parse fun p =>
+    Adder.Core.seq (m := View) context fun cd =>
     let root := high18 (cd p.root)
     let param := high18 (cd p.param)
     let h := digest cd (high18 (cd p.randomizer), param, root, frame,
       cd p.message, high4 (cd (p.message + 32)), high4 (p.index <<< 224))
     let digits := h >>> 112
-    require! digitSum digits == 147
+    Adder.Core.seq (m := View) (Adder.Core.req (digitSum digits == 147) []) fun _ =>
     let start := leaf cd (param.padded ||| p.index) (Adder.wnot digits) p.valuesOffset
     let tree := param.padded ||| (2 <<< 32)
     let reached := climb cd tree p.index p.siblingsOffset start
-    require! ((reached ^^^ root.word) >>> 112) == 0
-    return [1]
+    let valid := ((reached ^^^ root.word) >>> 112) == 0
+    adder_do
+      require! valid
+      return [1]
