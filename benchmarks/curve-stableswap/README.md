@@ -22,7 +22,9 @@ exponential input as two’s complement. Valid negative indices fail the
 unsigned bound against the coin count. Adder emits `view` in its JSON ABI.
 The Solidity reference declares the functions `pure`.
 
-The solvers use `adder_do` and lower to `Ap`. In `solveY`, the balance
+The entire contract uses `set_option adder.coreOnly true`. The solvers use
+`adder_do` and the exponential uses explicit `Core.branch` and `Core.ret`.
+The reader translates these operations directly to `Ap`. In `solveY`, the balance
 loop checks the sum and product as `U256` operations and uses `require!`
 for the denominator. Failure stops the turn immediately. The Newton
 loop checks the high half of `y` before using its square and breaks on
@@ -55,17 +57,17 @@ not establish equivalence to an upstream deployment, convergence of the
 real-valued equations, approximation error or sufficient gas.
 
 Runtime SHA-256 is
-`8c75886ddd45c7a643d4e88e69dac3251bbbf010c69773e10747c39c295201e6`.
-The audit matched all 2,596 bytes, replayed the import closure with
+`1f705813faba478cb54685e039b811029f2aede4f76d71df762a732ab395b83a`.
+The audit matched all 2,577 bytes, replayed the import closure with
 `leanchecker --fresh AuditReplay` and reported exactly `[propext, Quot.sound]`.
 The checker rejected both an empty runtime and one starting with `INVALID`.
 Forge passed 14 tests, including 512 runs each for five fuzz tests.
 
 ## Osaka gas
 
-The 13 equally weighted fixtures use **39,802 gas**, down from **42,064**
-at `cc0e8c8` (5.38% less). Solidity via IR uses **74,150 gas**, so Adder
-saves **46.3%** overall. All nine pool calls improved and cost 30.6–51.9%
+The 13 equally weighted fixtures use **39,292 gas**, down from **42,064**
+at `cc0e8c8` (6.59% less). Solidity via IR uses **74,150 gas**, so Adder
+saves **47.0%** overall. All nine pool calls improved and cost 32.1–52.1%
 less than Solidity. The four exponential fixtures are unchanged.
 
 The total includes USDC/USDT, 3pool 90/5/5, 4pool and the first four
@@ -80,11 +82,11 @@ with creation bytes already in memory, including code deposit.
 
 | Metric | Adder at `cc0e8c8` | Current Adder | Solidity |
 | --- | ---: | ---: | ---: |
-| Runtime bytes | 3,459 | 2,596 | 2,825 |
-| Deployment gas | 724,724 | 551,898 | 597,800 |
-| Nine pool calls | 40,084 | 37,822 | 71,782 |
+| Runtime bytes | 3,459 | 2,577 | 2,825 |
+| Deployment gas | 724,724 | 548,089 | 597,800 |
+| Nine pool calls | 40,084 | 37,312 | 71,782 |
 | Four exponential calls | 1,980 | 1,980 | 2,368 |
-| **13 fixtures** | **42,064** | **39,802** | **74,150** |
+| **13 fixtures** | **42,064** | **39,292** | **74,150** |
 
 Each pool cell shows **previous Adder → current Adder / Solidity** gas.
 These are synthetic pools with 18-decimal balances. The swap adds 10,000
@@ -93,12 +95,12 @@ for the last coin at 99% of D.
 
 | Pool | `get_D` | `get_y` | `get_y_D` |
 | --- | ---: | ---: | ---: |
-| USDC/USDT | 2,126 → 1,966 / 2,833 | 3,421 → 3,347 / 6,565 | 3,341 → 3,301 / 6,415 |
-| stETH/ETH | 5,345 → 4,786 / 7,657 | 3,421 → 3,347 / 6,565 | 3,341 → 3,301 / 6,415 |
-| 3pool balanced | 2,381 → 2,191 / 3,410 | 3,947 → 3,841 / 7,634 | 3,866 → 3,795 / 7,481 |
-| 3pool 90/5/5 | 6,074 → 5,440 / 9,149 | 4,409 → 4,245 / 8,748 | 4,574 → 4,401 / 9,152 |
-| 4pool 40/30/20/10 | 6,803 → 6,094 / 10,556 | 4,709 → 4,537 / 9,260 | 4,627 → 4,491 / 9,104 |
-| 8 coins | 9,719 → 8,710 / 16,184 | 5,633 → 5,503 / 10,751 | 5,537 → 5,457 / 10,583 |
+| USDC/USDT | 2,126 → 1,925 / 2,833 | 3,421 → 3,336 / 6,565 | 3,341 → 3,285 / 6,415 |
+| stETH/ETH | 5,345 → 4,619 / 7,657 | 3,421 → 3,336 / 6,565 | 3,341 → 3,285 / 6,415 |
+| 3pool balanced | 2,381 → 2,146 / 3,410 | 3,947 → 3,826 / 7,634 | 3,866 → 3,775 / 7,481 |
+| 3pool 90/5/5 | 6,074 → 5,263 / 9,149 | 4,409 → 4,230 / 8,748 | 4,574 → 4,381 / 9,152 |
+| 4pool 40/30/20/10 | 6,803 → 5,907 / 10,556 | 4,709 → 4,518 / 9,260 | 4,627 → 4,467 / 9,104 |
+| 8 coins | 9,719 → 8,483 / 16,184 | 5,633 → 5,468 / 10,751 | 5,537 → 5,417 / 10,583 |
 
 | `exp` input (raw signed integer) | Adder at `cc0e8c8` | Current Adder | Solidity |
 | --- | ---: | ---: | ---: |
@@ -124,7 +126,7 @@ adder test
 adder build --strict-trials -j 2 --opt-jobs 2
 adder inspect --expanded
 adder verify -j 2
-adder audit -j 2
+adder audit --no-cache -j 2
 forge test -vv
 ```
 

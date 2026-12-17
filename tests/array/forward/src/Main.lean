@@ -1,4 +1,5 @@
 import Adder.Prelude
+set_option adder.coreOnly true
 open Adder.Surface
 
 @[external] def lane (index : U256) : View U256 := adder_do
