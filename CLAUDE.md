@@ -269,8 +269,15 @@ is committed: it pins revm, and the gas figures depend on it.
   code, `evmrun diff` holds every call of a code to the file beside it,
   and each `make cost`, part of `check`, asks for a call on the costlier
   path and a turn of each loop (`docs/design/testing.md`: what is compared).
-- An optimizer change for gas goes in only if, outside the code behind it, an
-  artifact of `examples/` or a held-out function gains and no path gets dearer.
+- An optimizer change for gas goes in only if an artifact of `examples/` or a
+  held-out function outside the motivating case gains and no succeeding
+  execution path gets more expensive.
+- `coalesce` in `src/simplify.rs` may combine adjacent guards with identical
+  revert payloads only within pure arithmetic blocks. Never cross arrays,
+  hashes, precompiles, call boundaries, selector, length or header equality
+  checks, or branches. A failing call may evaluate bounded extra pure
+  arithmetic. Preserve the exact bytes of the first failing guard and keep
+  header checks and checks before expensive operations short-circuiting.
 - One that widens what builds goes in when a held-out function needs it.
 - A `Check.lean` rule needs two unrelated users. No source is rewritten for gas:
   order that changes gas is a defect.
