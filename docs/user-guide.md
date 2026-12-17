@@ -377,10 +377,38 @@ with `a[i] := x`. Both indexing operations check the bound. See the
 
 Mark small pure arithmetic definitions with `@[adder_pure]`. Expansion
 checks the primitive operations and dependencies with a depth limit of
-12 and a budget of 10,000 heartbeats per scalar expression. Use
+12, at most 256 tagged expansions and 10,000 heartbeats per scalar
+expression. Use
 `adder inspect --expanded` to see the resulting `Adder.Core` calls.
 For loop proofs, import `Adder.CoreSpec` and supply the invariant to
 `mvcgen` as in [cappedCounter](../formal/Test/CoreTest.lean).
+
+### Require direct Core compilation
+
+Set `set_option adder.coreOnly true` after imports, before declaring
+`packedLayout!` parsers and entry points. The reader translates each
+`Adder.Core` operation to the array program (`Ap`) and proves the
+interpreter equation against the original function. Reification rejects
+legacy binds and range loops in the entry point or any helper it calls.
+The option defaults to `false` for existing contracts.
+
+A kept `@[plain_fn]` helper may return an array or multiple words. Use
+`let a ← build n` for a `View` result and `let (x, y) := pair n` for a pure
+pair. Mutable tuples and records can cross branches and loop boundaries.
+A `break` skips the remaining statements in the innermost loop.
+Allocate a `buffer!` workspace with `let mut a := Scratch.zeros`. A
+`table!` read such as `let v := roots[i]!` uses `roots_lt` to bound the
+value on success and still checks the index.
+
+Use `Adder.Core.hashData off len` for calldata bytes and
+`Adder.Core.hashArray a start count width` for the low `width` bytes of
+each array word. `hashPrefix` prepends a word to a calldata slice.
+For precompiles, `preData` takes a calldata range, `preArray` takes a
+range of full words and `prePrefix` takes a byte count from the start
+of an array. Lane zero uses the single-word interface. Lanes 1 through 8
+select a word of the returned bytes. Handle failure with
+`let some d ← Adder.Core.preData .sha256 off len 0 | revert! Missing`.
+See the [compiled examples](../formal/Test/ForwardTest.lean).
 
 ### Check array indices
 

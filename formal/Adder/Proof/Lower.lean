@@ -1,7 +1,7 @@
 import Lean
 import Adder.Surface.SurfaceAbi
 import Adder.Surface.For
-import Adder.Proof.CoreLower
+import Adder.Surface.CoreRead
 
 namespace Adder.Read
 
@@ -55,6 +55,10 @@ private theorem repeatGuard {α : Type} (p : Prop) [Decidable p] (x y z : α) :
   split <;> simp_all
 
 open Lean Meta
+
+private def boundedHead (x : Expr) : MetaM Expr := do
+  limited (← getTransparency) (whnf x)
+
 
 /-- Push an eliminator through a constructor choice. The condition is the
     tag. Immediately consumed variants need no materialized tag or padding. -/
@@ -303,16 +307,16 @@ private def hashFold? (e : Expr) : MetaM (Option Expr) := do
   if (e.getArg! 4).isAppOf ``Array && (e.getArg! 4).appArg!.isConstOf ``Nat && step.getUsedConstants.contains ``Array.push &&
       lit lo == some 0 && (lit hi).any (· ≤ 64) then
     return ← withLocalDeclD `i nat fun i => withLocalDeclD `xs (e.getArg! 4) fun xs => do
-      let out ← withTransparency .all (whnf (mkApp2 step i xs))
+      let out ← withTransparency .all (boundedHead (mkApp2 step i xs))
       unless out.isAppOfArity ``ForInStep.yield 2 do return none
-      let push ← withCanUnfoldPred (fun _ c => pure (c.name != ``Array.push)) (whnf out.appArg!)
+      let push ← withCanUnfoldPred (fun _ c => pure (c.name != ``Array.push)) (boundedHead out.appArg!)
       unless push.isAppOfArity ``Array.push 3 && push.appFn!.appArg! == xs &&
           !push.appArg!.containsFVar xs.fvarId! do return none
       let f ← mkLambdaFVars #[i] push.appArg!
       return some (← mkAppM ``pushRange #[hi,start,f])
   unless (e.getArg! 4).isConstOf ``Nat && step.getUsedConstants.contains ``keccakOf do return none
   let some f ← withLocalDeclD `i nat fun i => withLocalDeclD `s nat fun s => do
-    let out ← withTransparency .all (whnf (mkApp2 step i s))
+    let out ← withTransparency .all (boundedHead (mkApp2 step i s))
     unless out.isAppOfArity ``ForInStep.yield 2 do return none
     return some (← mkLambdaFVars #[i,s] out.appArg!)
     | return none
@@ -367,7 +371,7 @@ def preserveLets (rhs : Expr) : MetaM Expr :=
     let .letE n ty v body nd := e | return .continue
     if ty.isForall && !isJoin n then return .done (body.instantiate1 v)
     let (ty,v) := specializeJoin n ty v
-    let t ← whnf (← inferType e)
+    let t ← boundedHead (← inferType e)
     unless t.isForall && t.bindingDomain!.isConstOf ``Adder.Call do return .done (.letE n ty v body nd)
     return .done (.lam `cd (mkConst ``Adder.Call)
       (.letE n (ty.liftLooseBVars 0 1) (v.liftLooseBVars 0 1)
@@ -400,14 +404,12 @@ def lowerValue (rhs : Expr) (inline : NameSet) (links : Array Name := #[]) (shar
   let mut rules : SimpTheorems := {}
   -- Offset the shared guard's extra branch without changing single-route code.
   if (ABI.routes.getState env).size > 1 then rules ← rules.addConst ``chooseZeroOne
-  for lemma in [``Core.runRet, ``Core.runSeq, ``Core.runFail, ``Core.runReq, ``Core.runBranch,
-      ``Core.runSeqStep, ``Core.runLoop, ``Core.runCall, ``Core.runNew, ``Core.runGet, ``Core.runSet,
-      ``Core.runTable, ``Core.runWord, ``Core.runSize, ``Core.runValue, ``Core.runHash, ``Core.runPrecompile,
-      ``ABI.selectWord, ``ABI.selectInt, ``IntN.flag, ``IntN.eqVal, ``IntN.ltVal,
+  for lemma in [``ABI.selectWord, ``ABI.selectInt, ``IntN.flag, ``IntN.eqVal, ``IntN.ltVal,
       ``IntN.leVal, ``IntN.gtVal, ``IntN.geVal, ``Surface.View.runBind, ``Surface.View.runPure, ``Surface.View.runThrow,
       ``Surface.View.runRange, ``Surface.View.runIf, ``List.cons_append, ``List.nil_append, ``limbIf, ``limbGet, ``limbSet, ``limbReplicate, ``limbLiteral, ``List.map_cons, ``List.map_nil, ``natFlag, ``flagAnd, ``flagOr, ``flagNot, ``flagNe, ``addrLt, ``addrLe, ``addrGt, ``addrGe,
       ``Word256.flag, ``Word256.valIf, ``boolEq, ``boolLt, ``boolIf, ``addrFlag, ``fpFlag,
       ``Word256.leVal, ``Word256.geVal, ``Word256.gtVal, ``Word256.eqVal, ``bindIf, ``raiseBind, ``pure_bind, ``bind_assoc] do
+    if adder.coreOnly.get (← getOptions) && [``Surface.View.runBind, ``Surface.View.runRange].contains lemma then continue
     rules ← rules.addConst lemma
   if !share then rules ← rules.addConst ``Array.size_replicate
   for link in links do rules ← rules.addConst link
@@ -417,6 +419,11 @@ def lowerValue (rhs : Expr) (inline : NameSet) (links : Array Name := #[]) (shar
   let methods := Simp.mkDefaultMethodsCore #[]
   let pre : Simp.Simproc := fun e => do
     if let some n := e.getAppFn.constName? then
+      if adder.coreOnly.get (← getOptions) && (n == ``Bind.bind || n == ``ForIn.forIn) then
+        throwError "adder.coreOnly: forbidden legacy operation {n}"
+      if e.isAppOfArity ``Core.req 4 && !(e.getArg! 2).isAppOf ``coreFlag then
+        let h := mkApp2 (mkConst ``flagReq) (e.getArg! 2) e.appArg!
+        return .visit {expr := (← inferType h).appArg!, proof? := some h}
       -- Distribute the consumer before erasing typed limbs. The size
       -- and payload then refer to the very same producer in each arm.
       if (`Adder.Surface).isPrefixOf n && e.isApp then
@@ -436,10 +443,10 @@ def lowerValue (rhs : Expr) (inline : NameSet) (links : Array Name := #[]) (shar
           (e.getAppNumArgs == 6 && [``HAdd.hAdd, ``HSub.hSub, ``HMul.hMul, ``HDiv.hDiv, ``HMod.hMod].contains n &&
            (e.getArg! 2).isAppOf ``May) then
         let v ← withCanUnfoldPred (fun _ c => pure (c.name.getPrefix != `Adder.Surface.Checked ||
-          c.name == ``Surface.Checked.lift || c.name.getString!.startsWith "inst")) (whnf e)
+          c.name == ``Surface.Checked.lift || c.name.getString!.startsWith "inst")) (boundedHead e)
         if v != e then return .visit {expr := v}
       if n == `Adder.Surface.KeccakPart.parts && e.getAppNumArgs == 3 then
-        let v ← withCanUnfoldPred (fun _ c => pure ((`Adder.Surface).isPrefixOf c.name)) (whnf e)
+        let v ← withCanUnfoldPred (fun _ c => pure ((`Adder.Surface).isPrefixOf c.name)) (boundedHead e)
         if v != e then return .visit {expr := v}
       -- A pattern bind may leave the call outside both arms. Push it
       -- inside before lowering their ranges and failure continuations.
@@ -458,9 +465,9 @@ def lowerValue (rhs : Expr) (inline : NameSet) (links : Array Name := #[]) (shar
       -- Ordinary Nat expressions retain Lean's arithmetic and its bounds checks.
       if e.getAppNumArgs == 6 && (e.getArg! 0).isConstOf ``Nat &&
           (e.getArg! 3).getUsedConstants.any (·.getPrefix == ``Surface.View) then
-        let v ← withCanUnfoldPred (fun _ c => pure (c.name.getPrefix != `Adder)) (whnf e)
+        let v ← withCanUnfoldPred (fun _ c => pure (c.name.getPrefix != `Adder)) (boundedHead e)
         if v != e then return .visit {expr := v}
-      if share && inline.contains n then
+      if share && !adder.coreOnly.get (← getOptions) && inline.contains n then
         if let some (.defnInfo d) := env.find? n then
           if d.type.getForallBody.isAppOf ``Surface.View && d.levelParams.isEmpty then
             return .visit {expr := (← preserveLets (← exposeFlags d.value)).beta e.getAppArgs}
@@ -495,7 +502,7 @@ def lowerValue (rhs : Expr) (inline : NameSet) (links : Array Name := #[]) (shar
       let cut ← mkAppM ``Prod.mk #[e.appFn!.appArg!, e.appArg!]
       let mut parts := #[]
       for _ in [:65] do
-        xs ← withTransparency .all (whnf xs)
+        xs ← withTransparency .all (boundedHead xs)
         if xs.isAppOf ``List.nil then
           let ty := mkApp2 (mkConst ``Prod [0,0]) (mkConst ``Nat) (← inferType cut)
           return .done {expr := ← mkListLit ty parts.toList}
@@ -553,12 +560,12 @@ def lowerValue (rhs : Expr) (inline : NameSet) (links : Array Name := #[]) (shar
       let x := e.appArg!
       if !x.isFVar && !x.isAppOf ``CallArray.foldl && !x.isAppOf ``_root_.ite then
         let v ← withCanUnfoldPred (fun _ c => pure (c.name.getRoot != `Adder || c.name.getPrefix == ``Word256 || c.name.getPrefix == ``IntN ||
-          c.name.getPrefix == ``Fp || c.name.getPrefix == ``U256 || c.name.getPrefix == ``Address)) (whnf x)
+          c.name.getPrefix == ``Fp || c.name.getPrefix == ``U256 || c.name.getPrefix == ``Address)) (boundedHead x)
         if v.isAppOf ``Word256.mk || v.isAppOf ``IntN.mk || v.isAppOf ``Fp.mk || v.isAppOf ``Address.mk then
           return .visit { expr := v.appFn!.appArg! }
     if e.isAppOfArity ``LT.lt 4 then
-      unless (← whnf (e.getArg! 0)).isAppOf ``Word256 do return ← methods.post e
-      let d := (← whnf (e.getArg! 0)).appArg!
+      unless (← boundedHead (e.getArg! 0)).isAppOf ``Word256 do return ← methods.post e
+      let d := (← boundedHead (e.getArg! 0)).appArg!
       let val := mkApp (mkConst ``Word256.val) d
       let pr := mkApp2 (mkConst ``flagLt) (mkApp val (e.getArg! 2)) (mkApp val e.appArg!)
       return .visit {expr := (← inferType pr).appArg!, proof? := some pr}
@@ -599,7 +606,7 @@ def lowerValue (rhs : Expr) (inline : NameSet) (links : Array Name := #[]) (shar
                 return mkApp2 x.appFn!.appFn! len x.appArg!)
             let pr ← if strict then do
                 let partialProof := mkAppN (mkConst ``guardedSum) #[e.getArg! 0,n,p.appArg!,size.appArg!,k,e.appArg!]
-                pure <| mkApp partialProof (← mkDecideProof (← whnf (← inferType partialProof)).bindingDomain!)
+                pure <| mkApp partialProof (← mkDecideProof (← boundedHead (← inferType partialProof)).bindingDomain!)
               else pure (mkAppN (mkConst ``guardedLength) #[e.getArg! 0,n,p.appArg!,k,e.appArg!])
             return .visit {expr := (← inferType pr).appArg!, proof? := some pr}
     return .done {expr := e}
@@ -607,14 +614,14 @@ def lowerValue (rhs : Expr) (inline : NameSet) (links : Array Name := #[]) (shar
   -- the head of a May turn. Expose let-bound aliases for the index and
   -- accumulator only in loops that contain an array-size guard.
   let (r, proof) ← if r.expr.getUsedConstants.contains ``ForIn.forIn &&
-      (r.expr.getUsedConstants.contains ``errorPayload || r.expr.getUsedConstants.contains ``Core.LoopStep) then do
+      r.expr.getUsedConstants.contains ``errorPayload then do
     let mut bounds : SimpTheorems := {}
     for thm in [``repeatGuard, ``boundedRead, ``boundedWrite, ``bindIf, ``raiseBind, ``pure_bind, ``bind_assoc, ``Surface.View.runPure] do
       bounds ← bounds.addConst thm
     let opts ← Simp.mkContext (config := {implicitDefEqProofs := false})
       (simpTheorems := #[bounds])
     let strip : Simp.Simproc := fun e => do
-      if e.isAppOfArity ``ForIn.forIn 8 && (e.getUsedConstants.contains ``errorPayload || e.getUsedConstants.contains ``Core.LoopStep) then
+      if e.isAppOfArity ``ForIn.forIn 8 && e.getUsedConstants.contains ``errorPayload then
         let (s, _) ← Simp.main e opts {} methods
         return .done s
       return .continue

@@ -1,5 +1,5 @@
 /- Static workspace layouts over ordinary arrays. No runtime field metadata. -/
-import Adder.Surface.PreludeSpec
+import Adder.Surface.Forward
 import Lean
 
 namespace Adder.Surface
@@ -30,15 +30,15 @@ scoped macro "buffer! " layout:ident "[" fields:bufferField,+ "]" : command => d
     size := max size stop
     let name := member id.getId
     defs := defs.push (← if n.getNat == 1 then
-        `(def $name : Nat := $(quote start))
+        `(@[adder_pure] def $name : Nat := $(quote start))
       else
-        `(def $name (i : Nat) : Nat := Adder.wadd $(quote start) i))
+        `(@[adder_pure] def $name (i : Nat) : Nat := Adder.wadd $(quote start) i))
   if size >= 2^32 then Macro.throwErrorAt layout "buffer must contain fewer than 2^32 words"
   let count := member `size
   let get := member `get
   let set := member `set
   let helpers ← `(
-    def $count : Nat := $(quote size)
+    @[adder_pure] def $count : Nat := $(quote size)
     def $(member `zeros) : Array Nat := Array.replicate $count 0
     def $get (xs : Array Nat) (i : Nat) : Nat := xs[i]!
     def $set (xs : Array Nat) (i x : Nat) : Array Nat := xs.set! i x

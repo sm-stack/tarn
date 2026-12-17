@@ -1,15 +1,18 @@
 import Adder.Surface.Checked
+import Adder.Surface.Do
+import Adder.Kernel
 
 namespace Adder
 open Surface
 
 /-- The fixed operations need only a read-only call, failure and counted
     iteration. A transaction can thread additional effects through its bind. -/
-class MonadAdder (m : Type → Type) extends Monad m, MonadExceptOf (List Nat) m,
-    ForIn m Std.Legacy.Range Nat where
+class MonadAdder (m : Type → Type) extends Monad m, MonadExceptOf (List Nat) m where
+  turns : {σ : Type} → (Nat → σ → m (ForInStep σ)) → Nat → σ → m σ
   readCall : {α : Type} → (Call → α) → m α
 
 instance : MonadAdder View where
+  turns f n init cd := loopExc (fun r s => f r s cd) n init
   readCall f := fun cd => .ok (f cd)
 
 namespace Core
@@ -40,10 +43,10 @@ variable {m : Type → Type} [MonadAdder m] {α β σ : Type}
     | .brk s => pure (.brk s)
 
 @[irreducible] def forLoop (n : Nat) (init : σ) (step : Nat → σ → m (LoopStep σ)) : m σ :=
-  forIn [0:n] init fun i s =>
-    step i s >>= fun
+  MonadAdder.turns (fun r s =>
+    step (n - min r n) s >>= fun
       | .cont t => pure (.yield t)
-      | .brk t => pure (.done t)
+      | .brk t => pure (.done t)) n init
 
 @[irreducible] def call (x : May α) : m α :=
   match x with
@@ -74,6 +77,37 @@ variable {m : Type → Type} [MonadAdder m] {α β σ : Type}
 
 @[irreducible] def precompile (p : Precompile) (words : List Nat) : m (Option Nat) :=
   MonadAdder.readCall (fun cd => precompileWord cd p words)
+
+@[irreducible] def hashData (off len : Nat) : m Nat :=
+  MonadAdder.readCall (fun cd => keccakBytes cd (dataBytes cd off len))
+
+@[irreducible] def hashArray (a : Array Nat) (start count width : Nat) : m Nat :=
+  MonadAdder.readCall (fun cd => keccakBytes cd (arrBytes a start count width))
+
+@[irreducible] def hashPacked (parts : List (Nat × Nat × Nat)) : m Nat :=
+  MonadAdder.readCall (fun cd => keccakOf cd parts)
+
+@[irreducible] def preData (p : Precompile) (off len lane : Nat) : m (Option Nat) :=
+  MonadAdder.readCall (fun cd => Kernel.preAt cd p (dataBytes cd off len) lane)
+
+@[irreducible] def preArray (p : Precompile) (a : Array Nat) (start count lane : Nat) : m (Option Nat) :=
+  MonadAdder.readCall (fun cd => Kernel.preAt cd p (arrBytes a start count 32) lane)
+
+@[irreducible] def expect (x : Option α) (err : List Nat) : m α :=
+  match x with
+  | some a => pure a
+  | none => throw err
+
+@[irreducible] def caseOption (x : Option α) (no : m β) (yes : α → m β) : m β :=
+  match x with
+  | some a => yes a
+  | none => no
+
+@[irreducible] def hashPrefix (x off len : Nat) : m Nat :=
+  MonadAdder.readCall (fun cd => keccakBytes cd (wordBytes x ++ dataBytes cd off len))
+
+@[irreducible] def prePrefix (p : Precompile) (a : Array Nat) (len lane : Nat) : m (Option Nat) :=
+  MonadAdder.readCall (fun cd => Kernel.preAt cd p (prefixBytes a len) lane)
 
 end Core
 end Adder

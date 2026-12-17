@@ -71,7 +71,7 @@ def keccakSlice (cd : Call) (s : BytesSlice) := Adder.keccakBytes cd (Adder.data
 -- Check head and tail independently of any wrapped address. The head
 -- must contain the slot, and the aligned offset must point past that slot
 -- with a full length word remaining. Only a valid offset can reach success.
-private def abiTail (cd : Call) (slot : Nat) (capacity : Nat → Nat) : May (Nat × Nat) := do
+private def abiTail (cd : Call) (slot : Nat) (capacity : Nat → Nat) : May (Nat × Nat) :=
   let size := dataSize cd
   let rel := argWord cd slot
   let head := wand (wiszero (wlt size 36)) (wlt slot (wdiv (wsub size 4) 32))
@@ -85,7 +85,7 @@ private def abiTail (cd : Call) (slot : Nat) (capacity : Nat → Nat) : May (Nat
   if fits = 0 then throw []
   -- Branchless layouts can execute an unselected route's hash too.
   -- Mask invalid lengths even on paths that skip the requirement.
-  return (start, wmul len fits)
+  else .ok (start, wmul len fits)
 
 /-- Absolute byte offset and length. Require the entire padded tail. -/
 def abiBytes (cd : Call) (slot : Nat) : May (Nat × Nat) := abiTail cd slot (fun n => wmul n 32)
@@ -142,10 +142,10 @@ def checkedWord (x bound : Nat) : May Nat := do
 def signedFits (w bits : Nat) : Nat :=
   wlt (wadd (1 <<< (bits - 1)) w) (1 <<< bits)
 
-def checkedSigned (w bits : Nat) : May Nat := do
-  if bits = 256 then return w
-  if signedFits w bits = 0 then throw []
-  return w
+def checkedSigned (w bits : Nat) : May Nat :=
+  if bits = 256 then .ok w
+  else if signedFits w bits = 0 then throw []
+  else .ok w
 
 def checkedSignedElements (cd : Call) (start n bits : Nat) : May Nat := do
   let mut valid := 1

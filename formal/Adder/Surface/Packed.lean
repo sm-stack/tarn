@@ -2,6 +2,7 @@
    View operations appear in a contract. -/
 import Adder.Surface.SurfaceAbi
 import Adder.Surface.ByteSwap
+import Adder.Surface.CoreRead
 
 namespace Adder.Surface
 open Lean
@@ -53,6 +54,11 @@ private def packedWidth (ty : Ident) : MacroM Nat := do
 
 -- Layout declarations are available without opting into wrapping Nat operators.
 
+-- Keep the established reduction behavior for layouts used in legacy code.
+elab "packedBody% " core:term:arg legacy:term:arg : term <= ty => do
+  Lean.Elab.Term.elabTermEnsuringType
+    (if Adder.Read.adder.coreOnly.get (← getOptions) then core else legacy) ty
+
 private def expandLayout (layout : Ident) (start : Option (TSyntax `packedStart))
     (fields : Array (TSyntax `packedField)) (mode : TSyntax `packedEnd)
     (external : Bool) : MacroM Syntax := do
@@ -60,6 +66,9 @@ private def expandLayout (layout : Ident) (start : Option (TSyntax `packedStart)
   let mut values : Array Term := #[]
   let mut scalars : Array Name := #[]
   let mut accessors : Array (TSyntax `command) := #[]
+  let mut direct : Array (Term → MacroM Term) := #[]
+  let guardStep (p : Term) (k : Term) : MacroM Term :=
+    `(Adder.Core.seq (m := View) (Adder.Core.req $p []) fun _ => $k)
   let mut steps : Array (TSyntax `doElem) := #[]
   let (initial, base, limit) ← if let some s := start then do
     let `(packedStart| from $n:num $[+ $x:ident max $b:packedBound]?) := s | Macro.throwUnsupported
@@ -72,6 +81,7 @@ private def expandLayout (layout : Ident) (start : Option (TSyntax `packedStart)
     let (upper, guard) ← packedLimit x limit.get!
     largest := Nat.add largest upper
     dynamic := some x
+    direct := direct.push (guardStep guard)
     steps := steps.push (← `(doElem| require! $guard))
   let position (d : Option Term) (n : Nat) : MacroM Term := do
     match d with
@@ -85,7 +95,10 @@ private def expandLayout (layout : Ident) (start : Option (TSyntax `packedStart)
     let pos ← position dynamic fixed
     match field with
     | `(packedField| nonpayable) =>
-      unless external do steps := steps.push (← `(doElem| require! (← View.callValue) == 0))
+      unless external do
+        direct := direct.push fun k => `(Adder.Core.seq (m := View) Adder.Core.callValue fun v =>
+          Adder.Core.seq (Adder.Core.req (v == 0) []) fun _ => $k)
+        steps := steps.push (← `(doElem| require! (← View.callValue) == 0))
     | `(packedField| rest $id:ident) =>
       names := names.push id
       values := values.push pos
@@ -110,6 +123,7 @@ private def expandLayout (layout : Ident) (start : Option (TSyntax `packedStart)
           Macro.throwErrorAt len "group count must name an earlier scalar"
         let (upper, guard) ← packedLimit len bound
         largest := Nat.add largest (Nat.mul upper width)
+        direct := direct.push (guardStep guard)
         steps := steps.push (← `(doElem| require! $guard))
         let span ← `(Adder.wmul $len $stride)
         dynamic ← match dynamic with
@@ -121,6 +135,7 @@ private def expandLayout (layout : Ident) (start : Option (TSyntax `packedStart)
         Macro.throwErrorAt len "slice length must name an earlier scalar"
       let (upper, guard) ← packedLimit len bound
       largest := Nat.add largest upper
+      direct := direct.push (guardStep guard)
       steps := steps.push (← `(doElem| require! $guard))
       names := names.push id
       values := values.push pos
@@ -139,8 +154,17 @@ private def expandLayout (layout : Ident) (start : Option (TSyntax `packedStart)
         else if ty.getId == `le128 then `(ByteSwap.le128 $pos)
         else if width == 32 then `(View.loadWord $pos)
         else `(do return Adder.wshr $(quote (Nat.sub 256 (Nat.mul 8 width))) (← View.loadWord $pos))
+      direct := direct.push fun k => do
+        let raw ← if width == 32 then `(word) else `(Adder.wshr $(quote (256 - 8 * width)) word)
+        let value ← match ty.getId with
+          | `le32 => `(ByteSwap.reverse32 $raw)
+          | `le64 => `(ByteSwap.reverse64 $raw)
+          | `le128 => `(ByteSwap.reverse128 $raw)
+          | _ => pure raw
+        `(Adder.Core.seq (m := View) (Adder.Core.callWord $pos) fun word => let $id := $value; $k)
       steps := steps.push (← `(doElem| let $id ← ($read:term)))
       if let some x := expected then
+        direct := direct.push (guardStep (← `($id == $x)))
         steps := steps.push (← `(doElem| require! $id == $x))
       names := names.push id
       values := values.push id
@@ -161,6 +185,14 @@ private def expandLayout (layout : Ident) (start : Option (TSyntax `packedStart)
   let read := mkIdentFrom layout (layout.getId ++ `read)
   let mut body ← `(do $check:doElem; k ⟨$values,*⟩)
   for step in steps.reverse do body ← `(do $step:doElem; ($body:term))
+  let cond ← match mode with
+    | `(packedEnd| exact) => `($pos == size)
+    | `(packedEnd| <) => `(decide ($pos < size))
+    | _ => `(decide ($pos <= size))
+  let mut core ← `(Adder.Core.seq (m := View) Adder.Core.callSize fun size =>
+    Adder.Core.seq (Adder.Core.req $cond []) fun _ => k ⟨$values,*⟩)
+  for step in direct.reverse do core ← step core
+  body ← `(packedBody% ($core) ($body))
   if external then
     let parser := mkIdentFrom layout (layout.getId ++ `parseExternal)
     return (← `(@[packed_parser] def $parser {α : Type} (k : $layout → View α) : View α := $body)).raw
@@ -168,7 +200,7 @@ private def expandLayout (layout : Ident) (start : Option (TSyntax `packedStart)
   let decls ← `(structure $layout where
       ($names* : Nat)
     def $parse {α : Type} $[($bases : Nat)]* (k : $layout → View α) : View α := $body
-    def $read $[($bases : Nat)]* : View $layout := $parse $bases* pure)
+    def $read $[($bases : Nat)]* : View $layout := $parse $bases* (packedBody% Adder.Core.ret pure))
   return mkNullNode (#[decls.raw] ++ accessors.map TSyntax.raw)
 
 /-- Declare a structure of Nat values and byte offsets. `Header.read` is a

@@ -1,5 +1,6 @@
 -- SPDX-License-Identifier: MIT
 import Adder.Prelude
+set_option adder.coreOnly true
 open Adder.Surface
 private theorem shiftedProduct_lt (i a b : Nat) :
     Adder.wshr i (Adder.wmul a b) < 2^256 := by
@@ -11,7 +12,7 @@ private theorem shiftedProduct_lt (i a b : Nat) :
 section
 open Adder.Surface.WordOps
 
-def maxCoins : Nat := 8
+@[adder_pure] def maxCoins : Nat := 8
 
 @[adder_pure] def closeEnough (a b : Nat) : Nat :=
   Adder.wlt (Adder.choose (Adder.wlt a b) (b - a) (a - b)) 2
@@ -23,14 +24,14 @@ def overflow : List Nat := Adder.selectorBytes 0x4e487b71 ++ Adder.wordBytes 0x1
 def zeroDivisor : List Nat := Adder.selectorBytes 0x4e487b71 ++ Adder.wordBytes 0x12
 
 -- Remco Bloemen's (6,7) approximation, https://xn--2-umb.com/22/exp-ln
-def q96Mul (a b : Nat) := Adder.sarW 96 (a * b)
+@[adder_pure] def q96Mul (a b : Nat) := Adder.sarW 96 (a * b)
 
-def numerator (r : Nat) : Nat :=
+@[adder_pure] def numerator (r : Nat) : Nat :=
   let t := q96Mul (r + 1346386616545796478920950773328) r + 57155421227552351082224309758442
   let a := q96Mul (t + r - 94201549194550492254356042504812) t + 28719021644029726153956944680412240
   a * r + (4385272521454847904659076985693276 <<< 96)
 
-def denominator (r : Nat) : Nat :=
+@[adder_pure] def denominator (r : Nat) : Nat :=
   let q := r - 2855989394907223263936484059900
   let q := q96Mul q r + 50020603652535783019961831881945
   let q := q96Mul q r - 533845033583426703283633433725380
@@ -40,7 +41,7 @@ def denominator (r : Nat) : Nat :=
 
 -- The input guard bounds |binary| below 2^104 and the unbiased exponent to [-60, 195].
 -- With |r| < 2^95 the signed polynomial products fit in 256 bits.
-def reduceExp (x : Nat) : Nat × Nat :=
+@[adder_pure] def reduceExp (x : Nat) : Nat × Nat :=
   let ln2 := 54916777467707473351141471128
   let binary := Adder.sdivW (x <<< 78) 3814697265625
   -- Bias by 64 whole units before dividing so floor rounds both signs.
@@ -53,17 +54,19 @@ def reduceExp (x : Nat) : Nat × Nat :=
 -- |r| < 2^95. Bounding each Horner step by half the previous
 -- magnitude plus the coefficient gives q > 18*10^33 and
 -- |p| < 21*10^33 * 2^96. In particular the divisor is nonzero.
-def expWad (x : Nat) : Nat :=
-  let (r, k) := reduceExp x
+@[adder_pure] def expWad (x : Nat) : Nat :=
+  let pair := reduceExp x
+  let r := pair.1
+  let k := pair.2
   let ratio := Adder.sdivW (numerator r) (denominator r)
   let factor := 3822833074963236453042738258902158003155416615667
   (ratio * factor) >>> (259 - k)
 
 @[external]
-def exp (x : I256) : View U256 := fun _ => do
-  if x ≤ -41446531673892822313 then return 0
-  if x ≥ 135305999368893231589 then throw []
-  return ⟨expWad x.val, by unfold expWad; exact shiftedProduct_lt _ _ _⟩
+def exp (x : I256) : View U256 :=
+  Adder.Core.branch (Adder.sltW (-41446531673892822313 : I256).val x.val = 0) (Adder.Core.ret 0)
+    (Adder.Core.branch (Adder.sltW x.val (135305999368893231589 : I256).val = 0) (Adder.Core.fail [])
+      (Adder.Core.ret ⟨expWad x.val, by unfold expWad; exact shiftedProduct_lt _ _ _⟩))
 
 end
 
@@ -116,7 +119,7 @@ set_option adder.closedFrames true
   return d
 
 @[external]
-def get_D (xp : CallArray U256) (amp n : U256) : View U256 := do
+def get_D (xp : CallArray U256) (amp n : U256) : View U256 := adder_do
   let n := n.val
   require! xp.len <= maxCoins && n == xp.len
   return Checked.Operand.pack (← invariant xp.off amp.val n)
@@ -182,13 +185,13 @@ def get_D (xp : CallArray U256) (amp n : U256) : View U256 := do
 -- Canonical negative indices have large unsigned values and fail the n bound.
 @[external]
 def get_y (i j : I128) (x : U256) (xp : CallArray U256)
-    (amp d n : U256) : View U256 := do
+    (amp d n : U256) : View U256 := adder_do
   require! xp.len <= maxCoins && n.val <= xp.len
   require! i.val < n.val && j.val < n.val && i != j
   return Checked.Operand.pack (← solveY xp.off n.val amp.val d.val j.val i.val x.val)
 
 @[external]
 def get_y_D (amp : U256) (i : I128) (xp : CallArray U256)
-    (d n : U256) : View U256 := do
+    (d n : U256) : View U256 := adder_do
   require! xp.len <= maxCoins && n.val <= xp.len && i.val < n.val
   return Checked.Operand.pack (← solveY xp.off n.val amp.val d.val i.val n.val 0)

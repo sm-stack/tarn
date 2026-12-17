@@ -1,5 +1,4 @@
 import Adder.Core
-import Adder.Surface.For
 import Std.Tactic.Do
 
 namespace Adder.Core
@@ -86,9 +85,9 @@ private theorem pointwise (x : View α) (P : Assertion Shape) (Q : PostCond α S
     Triple (forLoop n init step) (inv 0 init) Q := by
   rw [pointwise, forLoop]
   intro cd
-  rw [View.runRange, forIn_range]
+  simp only [MonadAdder.turns]
   suffices ∀ k s, k ≤ n → (inv (n-k) s cd).down →
-      (post Q cd (loopExc (fun r t => (step (n-r) t >>= fun
+      (post Q cd (loopExc (fun r t => (step (n-min r n) t >>= fun
         | .cont v => pure (.yield v)
         | .brk v => pure (.done v)) cd) k s)).down from
     by have h := this n init (Nat.le_refl n); rw [Nat.sub_self] at h; exact h
@@ -98,7 +97,7 @@ private theorem pointwise (x : View α) (P : Assertion Shape) (Q : PostCond α S
   | succ k ih =>
     intro s hk hs
     have h := (pointwise ..).mp (turn (n-(k+1)) s (by omega)) cd hs
-    rw [loopExc, View.runBind]
+    rw [loopExc, Nat.min_eq_left hk, View.runBind]
     cases he : step (n-(k+1)) s cd with
     | error => rw [he] at h; exact h
     | ok a =>
@@ -161,6 +160,55 @@ private theorem pointwise (x : View α) (P : Assertion Shape) (Q : PostCond α S
 @[spec] theorem precompile_spec (p : Precompile) (xs : List Nat) (Q : PostCond (Option Nat) Shape) :
     Triple (precompile p xs : View _) (fun cd => Q.1 (precompileWord cd p xs) cd) Q := by
   unfold precompile
+  exact SPred.entails.refl _
+
+@[spec] theorem hashData_spec (off len : Nat) (Q : PostCond Nat Shape) :
+    Triple (hashData off len : View Nat) (fun cd => Q.1 (keccakBytes cd (dataBytes cd off len)) cd) Q := by
+  unfold hashData
+  exact SPred.entails.refl _
+
+@[spec] theorem hashArray_spec (a : Array Nat) (s n w : Nat) (Q : PostCond Nat Shape) :
+    Triple (hashArray a s n w : View Nat) (fun cd => Q.1 (keccakBytes cd (arrBytes a s n w)) cd) Q := by
+  unfold hashArray
+  exact SPred.entails.refl _
+
+@[spec] theorem hashPacked_spec (xs : List (Nat × Nat × Nat)) (Q : PostCond Nat Shape) :
+    Triple (hashPacked xs : View Nat) (fun cd => Q.1 (keccakOf cd xs) cd) Q := by
+  unfold hashPacked
+  exact SPred.entails.refl _
+
+@[spec] theorem preData_spec (p : Precompile) (o n l : Nat) (Q : PostCond (Option Nat) Shape) :
+    Triple (preData p o n l : View _) (fun cd => Q.1 (Kernel.preAt cd p (dataBytes cd o n) l) cd) Q := by
+  unfold preData
+  exact SPred.entails.refl _
+
+@[spec] theorem preArray_spec (p : Precompile) (a : Array Nat) (s n l : Nat) (Q : PostCond (Option Nat) Shape) :
+    Triple (preArray p a s n l : View _) (fun cd => Q.1 (Kernel.preAt cd p (arrBytes a s n 32) l) cd) Q := by
+  unfold preArray
+  exact SPred.entails.refl _
+
+@[spec] theorem expect_spec (x : Option α) (e : List Nat) (Q : PostCond α Shape) :
+    Triple (expect x e : View α) (match x with
+      | some a => Q.1 a
+      | none => fun _ => Q.2.1 e) Q := by
+  cases x <;> rw [expect.eq_def] <;> exact SPred.entails.refl _
+
+@[spec] theorem caseOption_spec (x : Option α) (no : View β) (yes : α → View β)
+    (Q : PostCond β Shape) :
+    Triple (caseOption x no yes) (match x with
+      | some a => wp⟦yes a⟧ Q
+      | none => wp⟦no⟧ Q) Q := by
+  cases x <;> rw [caseOption.eq_def] <;> exact SPred.entails.refl _
+
+@[spec] theorem hashPrefix_spec (x o n : Nat) (Q : PostCond Nat Shape) :
+    Triple (hashPrefix x o n : View Nat)
+      (fun cd => Q.1 (keccakBytes cd (wordBytes x ++ dataBytes cd o n)) cd) Q := by
+  unfold hashPrefix
+  exact SPred.entails.refl _
+
+@[spec] theorem prePrefix_spec (p : Precompile) (a : Array Nat) (n l : Nat) (Q : PostCond (Option Nat) Shape) :
+    Triple (prePrefix p a n l : View _) (fun cd => Q.1 (Kernel.preAt cd p (prefixBytes a n) l) cd) Q := by
+  unfold prePrefix
   exact SPred.entails.refl _
 
 end Adder.Core

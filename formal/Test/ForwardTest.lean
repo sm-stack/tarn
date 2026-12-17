@@ -1,5 +1,7 @@
 import Adder.Prelude
 
+set_option adder.coreOnly true
+
 namespace Adder.ForwardTest
 open Adder.Surface
 open Adder.Surface.View
@@ -112,11 +114,20 @@ def checkedNeg (x : IntN 8) : View (IntN 8) := adder_do
   let neg ← -x
   return neg
 
-def midEntry (cd : Call) : May (List Nat) := do
-  let x ← mid (cd.word 4) cd
-  return [x]
+plain_kernel mid
+plain_kernel breaksLocal
 
-plain_kernel midEntry
+-- Check both boundaries. Normalization must leave the loop and the
+-- mid-turn continuation intact, and the emitted program must loop.
+open Lean Elab Command in
+run_cmd do
+  let .defnInfo d ← getConstInfo ``mid.asWords.lowered | throwError "missing normalized entry"
+  let ops := d.value.getUsedConstants
+  unless ops.contains ``Core.forLoop && ops.contains ``Core.seqStep &&
+      ![``ForIn.forIn, ``Bind.bind, ``loopExc, ``loopId].any ops.contains do
+    throwError "normalization lost direct Core control flow"
+
+example : (match mid.raw with | .loop .. => true | _ => false) = true := by decide +kernel
 end Adder.ForwardTest
 
 namespace Adder.ForwardTest
@@ -125,11 +136,10 @@ example (cd : Call) : checkedNeg (-128) cd = .error (panicPayload 17) := by
   unfold checkedNeg Core.seq Core.call
   rfl
 example (cd : Call) : breaksLocal 8 cd = .ok 2 := by
-  simp only [breaksLocal, Core.runSeq, Core.runLoop, Core.runRet, Core.runSeqStep, Core.runBranch, forIn_range]
-  unfold Core.ret
+  unfold breaksLocal Core.seq Core.forLoop Core.seqStep Core.ret Core.branch
   rfl
 example (cd : Call) : shadow 4 cd = .ok 3 := by
-  simp only [shadow, Core.runSeq, Core.runLoop, Core.runRet, forIn_range]
+  simp only [shadow, Ap.coreSeq, Ap.coreLoop, Ap.coreRet]
   rfl
 example (cd : Call) : word ⟨2^256 - 1, by decide⟩ cd = .ok 0 := by
   unfold word Core.seq Core.ret Core.call
@@ -146,6 +156,151 @@ example (cd : Call) : ordered U256.max 2 0 cd = .error (panicPayload 17) := by
   unfold ordered Core.seq Core.call; rfl
 example (cd : Call) : signed 127 1 cd = .error (panicPayload 17) := by unfold signed Core.seq Core.call; rfl
 example (cd : Call) : mid 8 cd = .ok 3 := by
-  simp only [mid, Core.runSeq, Core.runLoop, Core.runRet, Core.runSeqStep, Core.runBranch, forIn_range]
-  unfold Core.ret; rfl
+  simp only [mid, Ap.coreSeq, Ap.coreLoop, Ap.coreRet, Ap.coreSeqStep, Ap.coreBranch]
+  rfl
 end Adder.ForwardTest
+
+set_option maxHeartbeats 4000000
+set_option maxRecDepth 8192
+set_option adder.scalarFrames true
+namespace CoreFeatures
+open Adder.Surface
+structure Pair where
+  x : Nat
+  y : Nat
+
+buffer! Scratch [pad : 1, lane : 4]
+table! roots : Array Nat := #[3, 5, 7, 9]
+packedLayout! Header [version : u8 == 1, n : u16, slice data : n max 256] exact
+
+@[plain_fn] def pair (i : Nat) : Nat × Nat := (i, Adder.wadd i 1)
+@[plain_fn] def build (n : Nat) : View (Array Nat) := adder_do
+  let mut buf := Scratch.zeros
+  let mut acc := (n, n)
+  for i in [0:4] do
+    for j in [0:3] do
+      if j == n then
+        buf[Scratch.lane i] := Adder.wadd acc.1 n
+        acc := (Adder.wadd i j, Adder.wadd acc.1 i)
+      else
+        buf[Scratch.lane i] := j
+        acc := (Adder.wadd n i, Adder.wadd acc.2 j)
+  return buf
+def frameEntry (n : Nat) : View Nat := adder_do
+  let a ← build n
+  let (x,y) := pair n
+  return Adder.wadd a[x] y
+plain_kernel frameEntry
+
+def tableEntry (n : Nat) : View Nat := adder_do
+  let v := roots[n]!
+  return v + 1
+plain_kernel tableEntry
+-- roots_lt certifies the strict bound 10. The array guard still runs first.
+example : (match tableEntry.raw with
+  | .arr _ _ (.word _ _ (.req true _ _ _ (.word _ (.aget ..)
+      (.word _ (.of (.op2 .mod _ (.num 10))) _)))) => true
+  | _ => false) = true := by decide +kernel
+
+def packedEntry : View Nat := adder_do
+  let h ← Header.read
+  let digest ← Adder.Core.hashData h.data h.n
+  return digest
+plain_kernel packedEntry
+
+def nested (n : Nat) : View Nat := adder_do
+  let mut p : Pair := Pair.mk n n
+  for i in [0:n] do
+    for j in [0:n] do
+      if j == n then
+        p := Pair.mk (Adder.wadd j n) (Adder.wadd i n)
+      else
+        if i == 2 then break
+        p := Pair.mk (Adder.wadd i j) (Adder.wadd j n)
+      if j == 3 then break
+  return p.x
+plain_kernel nested
+
+def Missing : List Nat := [22]
+@[plain_fn] def lookup (n : Nat) : View (Option Pair) := adder_do
+  if n == 0 then return none
+  else return some (Pair.mk n n)
+def optEntry (n : Nat) : View Nat := adder_do
+  let some found ← lookup n | revert! Missing
+  return found.x
+plain_kernel optEntry
+
+def hashes (n : Nat) : View Nat := adder_do
+  let mut a := Array.replicate 6 (0 : Nat)
+  a[0] := n
+  let h ← Adder.Core.hashArray a 0 6 32
+  let h2 ← Adder.Core.hashPacked [(h,0,32), (n,16,16)]
+  let some m ← Adder.Core.preArray .modexp a 0 6 1 | revert! Missing
+  let some d ← Adder.Core.preData .sha256 4 32 0 | revert! Missing
+  let some e ← Adder.Core.precompile .ecRecover (List.flatMap Adder.wordBytes [h, n, m, d]) | revert! Missing
+  let some f ← Adder.Core.preArray .bn254Add a 0 4 2 | revert! Missing
+  return Adder.wadd (Adder.wadd e f) h2
+plain_kernel hashes
+
+example : frameEntry.rawFns.length = 2 := by decide +kernel
+example : optEntry.rawFns.length = 1 := by decide +kernel
+example (cd : Adder.Call) : optEntry 0 cd = .error Missing := by
+  unfold optEntry lookup Adder.Core.seq Adder.Core.expect Adder.Core.branch Adder.Core.ret
+  rfl
+example (cd : Adder.Call) : optEntry 4 cd = .ok 4 := by
+  unfold optEntry lookup Adder.Core.seq Adder.Core.expect Adder.Core.branch Adder.Core.ret
+  rfl
+
+def optional (n : Nat) : View Nat := adder_do
+  let some found ← lookup n | return 0
+  return found.y
+plain_kernel optional
+
+def prefixEntry (n : Nat) : View Nat := adder_do
+  let mut a := Array.replicate 2 (0 : Nat)
+  a[0] := n
+  let h ← Adder.Core.hashPrefix n 4 8
+  let some d ← Adder.Core.prePrefix .sha256 a 33 1 | revert! Missing
+  return Adder.wadd h d
+plain_kernel prefixEntry
+
+@[plain_fn] def lanes (a : Array Nat) (n : Nat) : View (Nat × Nat) := adder_do
+  let x := a[n]
+  return (x, Adder.wadd x 1)
+
+def useLanes (n : Nat) : View Nat := adder_do
+  let a ← build n
+  let (x, y) ← lanes a n
+  return Adder.wadd x y
+plain_kernel useLanes
+example : useLanes.rawFns.length = 2 := by decide +kernel
+
+example (cd : Adder.Call) : tableEntry 2 cd = .ok 8 := by
+  unfold tableEntry Adder.Core.seq Adder.Core.ret Adder.Core.tableGet
+  rfl
+example (cd : Adder.Call) : tableEntry 4 cd = .error (panicPayload 0x32) := by
+  unfold tableEntry Adder.Core.seq Adder.Core.ret Adder.Core.tableGet
+  rfl
+
+def tailBreak (n : Nat) : View Nat := adder_do
+  let mut x := 0
+  for i in [0:n] do
+    if i == 3 then
+      break
+    else
+      x := Adder.wadd x 2
+  return x
+plain_kernel tailBreak
+example (cd : Adder.Call) : tailBreak 6 cd = .ok 6 := by
+  unfold tailBreak Adder.Core.seq Adder.Core.ret Adder.Core.branch Adder.Core.forLoop
+  rfl
+
+
+@[plain_fn] def freshArray (n : Nat) : Array Nat := Array.replicate 4 n
+def useArray (n : Nat) : View Nat := adder_do
+  let a := freshArray n
+  return a[n]
+plain_kernel useArray
+example : useArray.rawFns.length = 1 := by decide +kernel
+
+end CoreFeatures
