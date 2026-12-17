@@ -1,7 +1,6 @@
 /- Hash the fixed transcript prefix, both copies of the public values,
    the root converted to KoalaBear, the chip metadata and the witness. -/
 import Draw
-set_option adder.coreOnly true
 open Adder.Surface Adder.Surface.View Ziren
 open scoped Adder.Surface.WordOps
 open Adder (choose wiszero wmod)

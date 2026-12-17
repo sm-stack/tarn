@@ -35,8 +35,8 @@ Mode 3 totals. The satellite count excludes the wrapper.
 | Before `adder_do` | 9,734,019 / 10,037,150 | 10,408,426 / 10,676,566 | 47,639 / 48,624 | 2 |
 | **Current** | **9,508,168 / 9,811,299** | **10,225,296 / 10,493,436** | **47,046 / 48,031** | **1** |
 
-All 22 source files enable `adder.coreOnly`. The verifier uses `adder_do`
-with literal loop bounds and named [workspace layouts](src/Params.lean).
+The verifier uses `adder_do` with literal loop bounds and named
+[workspace layouts](src/Params.lean).
 The [manifest](Adder.toml) selects which functions share a frame.
 The strict build accepted all 18 trials. The selected bundle uses one fewer
 satellite, saves 225,851 raw gas and reduces runtime size by 593 bytes.

@@ -1,6 +1,5 @@
 /- Draw four extension challenges into two packed words. -/
 import Transcript
-set_option adder.coreOnly true
 open Adder.Surface Adder.Surface.View Ziren
 open scoped Adder.Surface.WordOps
 open FS

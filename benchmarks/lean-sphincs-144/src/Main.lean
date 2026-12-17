@@ -117,8 +117,13 @@ packedLayout! VerifyHead [
 packedLayout! Signature from 4 + offset max < 0x10000000000000000 [
   len : u256, slice data : len max < 0x10000000000000000] <=
 
+def checkSignature (seed root m0 m1 pos : Nat) : View Nat :=
+  fun cd => pure (accepts cd seed root m0 m1 pos)
+
+set_option adder.closedFrames true
+
 def verify (seed root m0 m1 offset : Nat) : View (List Nat) :=
-  VerifyHead.parse fun _ => Signature.parse offset fun sig => do
-    let valid := sig.len == sigBytes && (seed <<< 144) == 0 && (m1 <<< 32) == 0
-    let cd ← context
-    return [if valid then accepts cd seed root m0 m1 sig.data else 0]
+  VerifyHead.parse fun _ => Signature.parse offset fun sig => adder_do
+    let valid := sig.len == sigBytes && (Adder.wshl 144 seed) == 0 && (Adder.wshl 32 m1) == 0
+    if valid then return [← checkSignature seed root m0 m1 sig.data]
+    else return [0]

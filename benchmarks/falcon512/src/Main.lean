@@ -5,7 +5,6 @@ import Tables
 open Adder.Surface Adder.Swar
 open Adder.Surface.View
 open Adder.Surface.WordOps
-set_option adder.coreOnly true
 
 @[adder_pure] private abbrev sigBound : Nat := 34034726
 @[adder_pure] private abbrev rejectBound : Nat := 61445

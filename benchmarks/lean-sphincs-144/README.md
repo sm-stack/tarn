@@ -12,7 +12,7 @@ All 36 endpoint switches use 16-byte strides.
 
 `adder inspect` expands the manifest entry `verify` and its helpers.
 The bytecode theorem relates the runtime to `verify.asWords cd`.
-Verification passed for **220 proof modules** with axioms
+Verification passed for **219 proof modules** with axioms
 `[propext, Quot.sound]`. The audit matched every runtime byte to
 `Verified.code` and passed both tamper checks and fresh kernel replay
 (`leanchecker --fresh AuditReplay`).

@@ -1,5 +1,4 @@
 import Adder.Prelude
-set_option adder.coreOnly true
 -- Derived from KVE2 [28679,33026).
 def bucketSizes : Array Nat := #[
   0xd,

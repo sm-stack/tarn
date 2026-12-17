@@ -1,6 +1,5 @@
 import Decode
 import Shake
-set_option adder.coreOnly true
 open Adder.Surface Adder.Surface.View
 open scoped Adder.Surface.WordOps
 

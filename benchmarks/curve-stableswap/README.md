@@ -22,8 +22,8 @@ exponential input as two’s complement. Valid negative indices fail the
 unsigned bound against the coin count. Adder emits `view` in its JSON ABI.
 The Solidity reference declares the functions `pure`.
 
-The entire contract uses `set_option adder.coreOnly true`. All four methods
-use `adder_do`, including the bound proof in the return value of `exp`.
+All four methods use `adder_do`, including the bound proof in the return
+value of `exp`.
 The reader translates these operations directly to `Ap`. In `solveY`, the balance
 loop checks the sum and product as `U256` operations and uses `require!`
 for the denominator. Failure stops the turn immediately. The Newton

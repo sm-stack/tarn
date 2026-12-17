@@ -1,5 +1,4 @@
 import Params
-set_option adder.coreOnly true
 
 -- FIPS 202, iota, least significant bit first.
 open Adder.Surface in

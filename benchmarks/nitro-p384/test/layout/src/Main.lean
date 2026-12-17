@@ -1,7 +1,6 @@
 -- SPDX-License-Identifier: MIT
 import Adder.Prelude
 import Adder.Precompiles
-set_option adder.coreOnly true
 open Adder.Core hiding call
 open Adder.Surface
 open scoped Adder.Surface.WordOps

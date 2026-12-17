@@ -1,5 +1,4 @@
 import Calls
-set_option adder.coreOnly true
 
 namespace Vk
 

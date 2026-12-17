@@ -1,6 +1,5 @@
 -- SPDX-License-Identifier: MIT
 import Field384
-set_option adder.coreOnly true
 open Adder.Core hiding call
 open Adder.Surface Field384
 open scoped Adder.Surface.WordOps
