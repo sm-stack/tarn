@@ -1,7 +1,9 @@
 import Params
+set_option adder.coreOnly true
 
 -- FIPS 202, iota, least significant bit first.
-abbrev roundConstants : Array Nat := #[
+open Adder.Surface in
+table! roundConstants : Array Nat := #[
     1, 0x8082, 0x800000000000808a, 0x8000000080008000,
     0x808b, 0x80000001, 0x8000000080008081, 0x8000000000008009,
     0x8a, 0x88, 0x80008009, 0x8000000a,
