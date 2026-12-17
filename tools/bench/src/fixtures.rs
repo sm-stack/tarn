@@ -226,7 +226,7 @@ pub fn compare() -> Result {
         ),
         (
             "baby",
-            "compute",
+            "BabyScalar.compute",
             "scalar",
             examples.join("swar/src/BabyScalar.lean"),
             "baby",

@@ -4,7 +4,7 @@ open Adder.Surface Adder.Surface.View Adder.Swar
 
 
 open Adder.Prelude in
-def compute : View (List Nat) := adder_do
+def BabyPacked.compute : View (List Nat) := adder_do
   let cd ← context
   let s := cd 0
   let mut buf := Array.replicate 64 (0 : Nat)

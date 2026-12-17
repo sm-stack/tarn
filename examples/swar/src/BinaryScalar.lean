@@ -8,7 +8,7 @@ open scoped Adder.Surface.WordOps
 @[pure] def xtime (x : Nat) := ((x <<< 1) &&& 15) ^^^ ((x >>> 3) * 3)
 
 
-def compute : View (List Nat) := adder_do
+def BinaryScalar.compute : View (List Nat) := adder_do
   let cd ← View.context
   let n := cd 256
   require! n == 256
