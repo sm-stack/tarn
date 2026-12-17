@@ -89,6 +89,7 @@ example : squares = (Array.range 5).map (fun i => i*i) := squares_eq
 /-- info: 'Adder.StdlibTest.squares_eq' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms squares_eq
+example : ∀ i, i < squares.size → squares[i]! < 17 := squares_lt
 example : squares = #[0,1,4,9,16] := rfl
 def lookup (i : Nat) : May (List Nat) := pure [squares[i]!]
 def literal (i : Nat) : May (List Nat) := pure [(#[0,1,4,9,16] : Array Nat)[i]!]
