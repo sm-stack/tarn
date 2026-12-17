@@ -366,6 +366,125 @@ def contextFold (n : Nat) : View Nat :=
 set_option adder.closedFrames true in
 plain_kernel contextFold
 
+-- A literal is evaluated left to right and shared by every read in a tail call.
+def both (a : Array Nat) : View Nat := adder_do
+  return Adder.wadd a[0] a[1]
+
+def literal (n : Nat) : View Nat := adder_do
+  both #[← View.loadWord n, ← View.loadWord (Adder.wadd n 32)]
+plain_kernel literal
+
+def scratchPair (n : Nat) : View (Array Nat × Nat) := adder_do
+  let mut a := Array.replicate 3 (0 : Nat)
+  let mut total := 0
+  for i in [1:3] do
+    if i == n then
+      a[i] := 7
+    else
+      a[i] := 2
+    total := Adder.wadd total a[i]
+  return (a, total)
+
+structure ScratchResult where
+  words : Array Nat
+  total : Nat
+
+def scratchRecord (n : Nat) : View ScratchResult := adder_do
+  let (a, total) ← scratchPair n
+  return ⟨a, total⟩
+
+def scratchEntry (n : Nat) : View Nat := adder_do
+  let ⟨a, total⟩ ← scratchRecord n
+  return Adder.wadd a[n] total
+plain_kernel scratchEntry
+
+example (cd : Adder.Call) : scratchEntry 1 cd = .ok 16 := by
+  unfold scratchEntry scratchRecord scratchPair Adder.Core.seq Adder.Core.ret Adder.Core.arrNew
+    Adder.Core.forLoop Adder.Core.branch Adder.Core.arrSet Adder.Core.arrGet
+  rfl
+example (cd : Adder.Call) : scratchEntry 3 cd = .error (panicPayload 0x32) := by
+  unfold scratchEntry scratchRecord scratchPair Adder.Core.seq Adder.Core.ret Adder.Core.arrNew
+    Adder.Core.forLoop Adder.Core.branch Adder.Core.arrSet Adder.Core.arrGet
+  rfl
+
+def update (a : Array Nat) : View (Array Nat) := adder_do
+  let mut buf := a
+  unchecked do
+    for i in [0:buf.size] do
+      buf[i] := Adder.wadd buf[i] 1
+    return buf
+
+def updated (n : Nat) : View Nat := adder_do
+  let a ← update #[n, 7]
+  return a[0]
+plain_kernel updated
+
+def scopedBreak (n : Nat) : View Nat := adder_do
+  let mut total := 0
+  for i in [0:5] do
+    unchecked do
+      if i == n then break
+      total := Adder.wadd total i
+    total := Adder.wadd total 10
+  return total
+plain_kernel scopedBreak
+
+example (cd : Adder.Call) : scopedBreak 2 cd = .ok 21 := by
+  unfold scopedBreak Adder.Core.seq Adder.Core.ret Adder.Core.branch Adder.Core.seqStep
+    Adder.Core.forLoop
+  rfl
+
+def writeAt (i : Nat) : View Nat := adder_do
+  let mut xs := #[0, 1]
+  xs[i] := 9
+  return xs[0]
+plain_kernel writeAt
+
+example (cd : Adder.Call) : writeAt 2 cd = .error (panicPayload 0x32) := by
+  unfold writeAt Adder.Core.seq Adder.Core.arrNew Adder.Core.ret Adder.Core.arrSet Adder.Core.arrGet
+  rfl
+
+def bounded (x : U256) : View U256 := adder_do
+  return (⟨x.val, by exact x.bound⟩ : U256)
+
+-- A closed table lookup after a pure frame must preserve the fallible
+-- frame and the identity continuation for its two result slots.
+@[plain_fn] def checkedPair (a b : Nat) : View (Nat × Nat) := adder_do
+  require! a < b
+  return (a, b)
+
+def closedPair (x : Nat) : View (Nat × Nat) := adder_do
+  let (a, b) := pair x
+  checkedPair a b
+
+set_option adder.closedFrames true in
+plain_kernel closedPair
+
+-- A guarded action must never run on the pure path, in either orientation.
+def guardedPair (x : Nat) : View (Nat × Nat) := adder_do
+  if x < 5 then
+    checkedPair x 5
+  else
+    return (x, Adder.wadd x 1)
+
+set_option adder.closedFrames true in
+plain_kernel guardedPair
+
+def flippedPair (x : Nat) : View (Nat × Nat) := adder_do
+  if 4 < x then
+    return (x, Adder.wadd x 1)
+  else
+    checkedPair x 5
+
+example (cd : Adder.Call) : flippedPair 5 cd = .ok (5, 6) := by
+  unfold flippedPair Adder.Core.forLoop
+  rfl
+
+def tailLoop (x : Nat) : View Nat :=
+  Adder.Core.forLoop x 0 fun i acc => Adder.Core.ret (.cont (Adder.wadd acc i))
+set_option adder.closedFrames true in
+plain_kernel tailLoop
+
 end CoreFeatures
 
 namespace CoreAbi
@@ -380,6 +499,14 @@ open Adder.Surface
     let b ← View.byteAt (Adder.wadd xs.off i)
     found := Adder.wor found (Adder.weq b 1)
   return found == 1
+
+-- A leading tuple initializer must leave the first loop visible to
+-- the ABI reader. Word equality should retain its direct encoding.
+@[external] def sameWord (x y : Bytes32) (n : U256) : View Bool := adder_do
+  let mut state := (x, 0)
+  for _ in [0:n.val] do
+    state := (y, Adder.wadd state.2 1)
+  return state.1 == x
 
 run_cmd do discard <| Adder.Prelude.exportContract `CoreAbi.router
 plain_kernel router.entry

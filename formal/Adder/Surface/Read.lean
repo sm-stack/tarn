@@ -3528,6 +3528,18 @@ private def resolveFrame (run : Expr) : MetaM Expr := do
     let .ok fn := ← kernelHead f | break
     unless fn.isLambda do break
     let branch := fn.beta (call.getAppArgs.extract (call.getAppNumArgs - 4) call.getAppNumArgs)
+    -- Closed source tables use propositional equality on the frame
+    -- index, followed by a dependent cast on the result shape.
+    if branch.isAppOfArity ``_root_.ite 5 then
+      let p := branch.getArg! 1
+      if p.hasFVar then break
+      let .ok d := ← kernelHead (mkApp2 (mkConst ``decide) p (branch.getArg! 2)) | break
+      if d.isConstOf ``Bool.true then
+        call := branch.getArg! 3
+        break
+      unless d.isConstOf ``Bool.false do break
+      call := branch.appArg!
+      continue
     unless branch.isAppOfArity ``cond 4 do break
     let .ok d := ← kernelHead (branch.getArg! 1) | break
     if d.isConstOf ``Bool.true then
@@ -3598,15 +3610,6 @@ private partial def linkTests (lhs src : Expr) : MetaM Expr := do
   let view (x : Expr) := withCanUnfoldPred (fun _ c => pure (![ ``Except.bind, ``_root_.ite, ``loopExc ].contains c.name)) (headForm x)
   let b ← view lhs
   if b.isAppOf ``Except.bind then
-    if !choice && !src.isAppOf ``Except.bind then
-      -- Inspect the return on a fresh value, without comparing the entire
-      -- bind against a source term that may contain the whole frame table.
-      let identity ← withLocalDeclD `s (b.getArg! 1) fun s => do
-        let body ← view (b.appArg!.beta #[s])
-        unless body.isAppOfArity ``Except.ok 3 do return false
-        return (← headForm body.appArg!) == s
-      if identity then return mkApp2 (mkConst ``bindPure) (b.getArg! 1) (b.getArg! 3)
-      return ← mkEqRefl src
     -- Expose a retained callee's join under its bind by congruence.
     -- Conversion here can repeatedly reduce the callee's continuation.
     let run := b.getArg! 3
@@ -3618,6 +3621,20 @@ private partial def linkTests (lhs src : Expr) : MetaM Expr := do
         let h ← mkCongrFun (← mkCongrArg b.appFn!.appFn! step) b.appArg!
         return ← mkEqTrans h (← linkTests (← inferType h).appArg! src)
     let t ← view (← resolveFrame b.appFn!.appArg!)
+    -- A closed table can return a pure value before the retained call.
+    -- Only test the identity continuation once that prefix is consumed.
+    if t.isAppOf ``Except.ok then
+      let h := mkAppN (mkConst ``constBind) #[b.getArg! 1,b.getArg! 2,run,t.appArg!,b.appArg!,← mkEqRefl t]
+      return ← mkEqTrans h (← linkTests (b.appArg!.beta #[t.appArg!]) src)
+    if !choice && !src.isAppOf ``Except.bind then
+      -- Inspect the return on a fresh value, without comparing the entire
+      -- bind against a source term that may contain the whole frame table.
+      let identity ← withLocalDeclD `s (b.getArg! 1) fun s => do
+        let body ← view (b.appArg!.beta #[s])
+        unless body.isAppOfArity ``Except.ok 3 do return false
+        return ← kernelSame body.appArg! s
+      if identity then return mkApp2 (mkConst ``bindPure) (b.getArg! 1) (b.getArg! 3)
+      return ← mkEqRefl src
     -- An intermediate stage can itself start by calling a fallible
     -- frame. Expose its first test before distributing the outer bind.
     if t.isAppOfArity ``Except.bind 5 then
@@ -3628,7 +3645,6 @@ private partial def linkTests (lhs src : Expr) : MetaM Expr := do
       let h := mkAppN (mkConst ``frameChoice) #[b.getArg! 1,b.getArg! 2,t.getArg! 1,t.getArg! 2,
         t.getArg! 3,t.appArg!,b.appArg!]
       return ← mkEqTrans h (← linkTests (← inferType h).appArg! src)
-    if t.isAppOf ``Except.ok then return ← linkTests (mkApp b.appArg! t.appArg!) src
     -- Match the retained call once, then link its success continuation.
     if src.isAppOfArity ``Except.bind 5 then
       return ← sameBindProof b src (← mkEqRefl t) (fun _ => linkTests)
@@ -3731,6 +3747,15 @@ partial def linkTurn (goal : MVarId) (fields : List Expr) (cont : Bool := false)
 partial def linkPure (lhs src : Expr) : MetaM Expr := do
   let view (x : Expr) := withCanUnfoldPred (fun _ c => pure (c.name != ``Except.bind && c.name != ``_root_.ite &&
     c.name != ``loopExc)) (headForm x)
+  -- A final loop has no explicit continuation. Give it the identity
+  -- continuation so the same loopExc_link proof covers both positions.
+  if src.isAppOfArity ``loopExc 5 then
+    let h := mkApp2 (mkConst ``bindPure) (src.getArg! 1) src
+    return ← mkEqTrans (← linkPure lhs (← inferType h).appFn!.appArg!) h
+  if src.isAppOfArity ``Except.bind 5 then
+    let x := src.getArg! 3
+    if x.isAppOf ``Pure.pure || x.isAppOf ``Except.ok then
+      return ← linkPure lhs (src.appArg!.beta #[x.appArg!])
   if !containsLoop src && !src.getUsedConstants.contains ``Bind.bind &&
       !src.getUsedConstants.contains ``loopId then return ← linkTests lhs src
   unless src.isAppOf ``Bind.bind || src.isAppOf ``Except.bind || src.isAppOf ``_root_.ite || src.isAppOf ``encStep || src.isAppOf ``encTurn do
@@ -3794,10 +3819,7 @@ partial def linkPure (lhs src : Expr) : MetaM Expr := do
       -- A retained straight-line helper can reduce to ok before the next
       -- source loop. Stop at loopExc so a recursive callee stays symbolic.
       if op.isAppOf ``Ap.call && next.isAppOf ``Except.bind then
-        let call ← if adder.scalarFrames.get (← getOptions) then do
-          let .ok call := ← kernelHead next.appFn!.appArg! | throwError "failed to reduce call"
-          pure call
-        else withCanUnfoldPred (fun _ c => pure (c.name != ``loopExc)) (headForm next.appFn!.appArg!)
+        let call ← view (← resolveFrame next.appFn!.appArg!)
         if call.isAppOf ``Except.ok then
           let step := (mkApp next.appArg! call.appArg!).headBeta
           let rest ← linkPure step src
@@ -3835,10 +3857,9 @@ partial def linkPure (lhs src : Expr) : MetaM Expr := do
         let h := mkAppN (mkConst ``frameChoice) #[b.getArg! 1,b.getArg! 2,t.getArg! 1,t.getArg! 2,
           t.getArg! 3,t.appArg!,b.appArg!]
         return ← mkEqTrans h (← linkPure (← inferType h).appArg! src)
-    if let .ok res ← kernelHead run then
-      if res.isAppOf ``Except.ok then
-        let bind := mkAppN (mkConst ``constBind) #[b.getArg! 1,b.getArg! 2,run,res.appArg!,b.appArg!,← mkEqRefl res]
-        return ← mkEqTrans bind (← linkPure (mkApp b.appArg! res.appArg!).headBeta src)
+    if t.isAppOf ``Except.ok then
+      let bind := mkAppN (mkConst ``constBind) #[b.getArg! 1,b.getArg! 2,run,t.appArg!,b.appArg!,← mkEqRefl t]
+      return ← mkEqTrans bind (← linkPure (b.appArg!.beta #[t.appArg!]) src)
   unless run.isAppOfArity ``loopExc 5 do return ← mkEqRefl src
   let matchArgs (n s : Expr) := do
     let init ← if s.getUsedConstants.contains ``Array.map then do

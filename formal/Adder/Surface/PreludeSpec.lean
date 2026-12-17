@@ -420,8 +420,8 @@ def BytesSlice.readBytes18 (s : BytesSlice) (i : Nat) : View Bytes18 := do
   return ⟨← View.loadWord (wadd s.off i)⟩
 def BytesSlice.readBytes4 (s : BytesSlice) (i : Nat) : View Bytes4 := do
   return ⟨← View.loadWord (wadd s.off i)⟩
-def readU32 (pos : Nat) : View Nat := do return wshr 224 (← View.loadWord pos)
-def readU16 (pos : Nat) : View Nat := do return wshr 240 (← View.loadWord pos)
+def readU32 (pos : Nat) : View Nat := fun cd => pure (wshr 224 (cd pos))
+def readU16 (pos : Nat) : View Nat := fun cd => pure (wshr 240 (cd pos))
 
 end Adder.Surface
 
