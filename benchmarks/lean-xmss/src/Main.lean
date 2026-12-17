@@ -2,8 +2,6 @@ import Adder.Prelude
 open Adder.Surface
 open Adder.Surface.View hiding foldRange mapRange
 
-set_option adder.closedFrames true
-
 -- The selectorless leanxmss_test wire format. le32 uses ByteSwap.le32.
 packedLayout! Proof [
   nonpayable, root : bytes 18, param : bytes 18, message : bytes 36,

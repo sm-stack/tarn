@@ -3,7 +3,6 @@ import Field384
 open Adder.Core hiding call
 open Adder.Surface Field384
 open scoped Adder.Surface.WordOps
-set_option adder.closedFrames true
 
 structure Jacobian where
   x : F

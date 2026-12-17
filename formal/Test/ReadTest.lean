@@ -1911,7 +1911,6 @@ def placed (x y : Nat) : May (List Nat) := kernel_do
   return [mixScalar y x, readMix a x]
 
 section
-set_option adder.closedFrames true
 set_option adder.scalarFrames true
 set_option adder.inlineFrames "Adder.ReadTest.mixScalar@PlacementTest.readMix"
 plain_kernel placed
@@ -1928,12 +1927,10 @@ def power (cd : Call) : May (List Nat) := kernel_do
   | none => throw [42]
   | some w => return [w]
 
-set_option adder.closedFrames true in
 set_option adder.scalarFrames true in
 plain_kernel power
 
 section
-set_option adder.closedFrames true
 set_option adder.scalarFrames true
 open Adder.Surface
 
@@ -2063,7 +2060,6 @@ end LinkScalingTest
 namespace ClosedStageTest
 open Adder Adder.Prelude
 set_option adder.scalarFrames true
-set_option adder.closedFrames true
 set_option adder.kernelSeconds 3
 
 @[internal] def prepare (a : Array Nat) (x : Nat) : May (Array Nat) := kernel_do

@@ -3,7 +3,6 @@ import Field384
 open Adder.Core hiding call
 open Adder.Surface Field384
 open scoped Adder.Surface.WordOps
-set_option adder.closedFrames true
 
 -- Base consumes two inverses of s, then one field inverse per nontrivial
 -- addition or doubling. The cursor counts bytes relative to the hint slice.

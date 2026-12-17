@@ -67,8 +67,6 @@ def exp (x : I256) : View U256 := adder_do
 
 end
 
-set_option adder.closedFrames true
-
 section
 open Adder.Surface.WordOps
 

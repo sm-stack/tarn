@@ -1,8 +1,6 @@
 import Adder.Prelude
 open Adder.Surface
 
-set_option adder.closedFrames true
-
 @[internal] def divide (x y : U256) : View U256 := adder_do
   return ← x / y
 

@@ -391,7 +391,6 @@ def contextFold (n : Nat) : View Nat :=
     let cd ← View.context
     let x ← View.loadWord n
     return foldRange 0 2 x fun i acc => Adder.wadd acc (cd i)
-set_option adder.closedFrames true in
 plain_kernel contextFold
 
 -- A literal is evaluated left to right and shared by every read in a tail call.
@@ -485,7 +484,6 @@ def closedPair (x : Nat) : View (Nat × Nat) := adder_do
   let (a, b) := pair x
   checkedPair a b
 
-set_option adder.closedFrames true in
 plain_kernel closedPair
 
 -- Both frames must stay visible when a View body is just a tail call.
@@ -497,7 +495,6 @@ def viaTail (x : Nat) : View (Nat × Nat) := adder_do
   if a < b then return (a, b)
   else return (b, a)
 
-set_option adder.closedFrames true in
 plain_kernel viaTail
 
 example : viaTail.fns.length = 2 := by decide +kernel
@@ -509,7 +506,6 @@ def guardedPair (x : Nat) : View (Nat × Nat) := adder_do
   else
     return (x, Adder.wadd x 1)
 
-set_option adder.closedFrames true in
 plain_kernel guardedPair
 
 def flippedPair (x : Nat) : View (Nat × Nat) := adder_do
@@ -535,7 +531,6 @@ def tailLoop (x : Nat) : View Nat :=
     let mut acc := 0
     for i in [0:x] do acc := Adder.wadd acc i
     return acc
-set_option adder.closedFrames true in
 plain_kernel tailLoop
 
 end CoreFeatures

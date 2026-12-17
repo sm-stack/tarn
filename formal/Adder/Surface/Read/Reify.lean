@@ -46,7 +46,7 @@ def wordChoice? (e : Expr) : Option Expr := do
   return mkApp3 (mkConst ``chooseFlag) flag x y
 
 register_option adder.closedFrames : Bool := {
-  defValue := false
+  defValue := true
   descr := "Order closed array frames first for satellites and check each source equation separately"
 }
 
@@ -1415,7 +1415,7 @@ partial def acall (name : Name) (us : List Level) (args : Array Expr) : ReadM (O
       let mut outs ← vals resultType #[] (if may then v.appArg! else v)
       for a in more do outs := outs.push (valA (← arrNo #[] a))
       let inner ← get
-      let cut ← if adder.projectArrays.get (← getOptions) && !adder.closedFrames.get (← getOptions) then
+      let cut ← if adder.projectArrays.get (← getOptions) then
           projectArrays inner.afns.size pks inner.items outs
         else pure none
       let (fs,body) ← match cut with

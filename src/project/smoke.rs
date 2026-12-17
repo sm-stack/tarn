@@ -829,7 +829,6 @@ fn guarded_throwing_frames_and_loops() {
         dir.join("src/Main.lean"),
         r#"import Adder.Prelude
 open Adder Adder.Surface
-set_option adder.closedFrames false
 
 @[internal] def checkedStep (x : Nat) : May Nat := kernel_do
   require! x != 0, panicPayload 0x11
@@ -1043,7 +1042,6 @@ fn borrowed_array_results() {
         dir.join("src/Main.lean"),
         r#"import Adder.Prelude
 open Adder Adder.Prelude
-set_option adder.closedFrames true
 
 @[internal] def localWord (cd : Call) : Word := cd 4 + 1
 
@@ -1114,7 +1112,6 @@ fn satellite_with_private_scratch() {
         dir.join("src/Main.lean"),
         r#"import Adder.Prelude
 open Adder Adder.Prelude
-set_option adder.closedFrames true
 
 @[internal] def pair (x y : Word) : Word := x + y
 
@@ -3151,7 +3148,6 @@ fn nested_array_satellites() {
         dir.join("src/Main.lean"),
         r#"import Adder.Prelude
 open Adder Adder.Prelude
-set_option adder.closedFrames true
 
 @[internal] def leaf (p : Array Nat) : Array Nat :=
   p.set! 0 (p[1]! * 5 + 1)

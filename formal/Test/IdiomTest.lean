@@ -4,7 +4,6 @@ namespace IdiomTest
 open Adder Adder.Prelude
 set_option adder.scalarFrames true
 set_option adder.kernelSeconds 2
-set_option adder.closedFrames true
 
 @[internal] def fill (a : Array Nat) (x : Nat) : May (Array Nat) := kernel_do
   let mut a := a

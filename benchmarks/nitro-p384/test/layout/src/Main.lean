@@ -4,7 +4,6 @@ import Adder.Precompiles
 open Adder.Core hiding call
 open Adder.Surface
 open scoped Adder.Surface.WordOps
-set_option adder.closedFrames true
 
 -- Keep guards on both sides of scratch allocation in a fallible frame.
 def checkedWords (x : Nat) : View Nat := adder_do

@@ -302,15 +302,17 @@ def declareArr (name : Name) (say : Option (Name × Name) := none) (as : Option 
           Adder.Read.extendTable $m $cd $impl $index (List.getD $rawFns $index ([], .ret []))))
         let prev := impl
         let next ← `(($base $cd))
-        let (takes,may) ← liftTermElabM <| forallTelescope (← getConstInfo c).type fun xs t => do
-          let kinds ← xs.mapM fun x => do pure ((← headForm (← inferType x)).isConstOf ``Call)
-          return (kinds, (← headForm t).isAppOf ``Except)
+        -- A projected word payload has no source declaration. Keep its
+        -- table entry concrete and check it with its enclosing wrapper.
+        let (takes,may,raw) ← liftTermElabM do
+          let env ← getEnv
+          let some info := env.find? c | return (#[], false, false)
+          let raw := !info.type.getUsedConstants.any (fun t => frameRecord env t || t == ``Option || t == ``Bool)
+          forallTelescope info.type fun xs t => do
+            let kinds ← xs.mapM fun x => do pure ((← headForm (← inferType x)).isConstOf ``Call)
+            return (kinds, (← headForm t).isAppOf ``Except, raw)
         let mut eq ← `(rfl)
         impl := next
-        let raw ← liftTermElabM do
-          let ty := (← getConstInfo c).type
-          let env ← getEnv
-          return !ty.getUsedConstants.any (fun t => frameRecord env t || t == ``Option || t == ``Bool)
         if raw && (takes.filter (!·)).size == pk.size then
           let helper := mkIdent (`_root_ ++ c)
           let ws := mkIdent `ws
