@@ -58,24 +58,19 @@ not establish equivalence to an upstream deployment, convergence of the
 real-valued equations, approximation error or sufficient gas.
 
 Runtime SHA-256 is
-`413c7ae2e2e064197771e8316cc113a5de118dae988915af4febef81291858da`.
-The audit matched all 2,553 bytes, replayed the import closure with
+`e9d5c34a8d87c8f89ca399ba9774816eb1d9098500137ed3beecc932f6ae821a`.
+The audit matched all 2,272 bytes, replayed the import closure with
 `leanchecker --fresh AuditReplay` and reported exactly `[propext, Quot.sound]`.
 The checker rejected both an empty runtime and one starting with `INVALID`.
 Forge passed 14 tests, including 512 runs each for five fuzz tests.
 
 ## Osaka gas
 
-The 13 equally weighted fixtures use **38,139 gas**, down from **38,831**
-at `5c0ed95` (1.78% less). All nine pool calls improved, saving 692 gas
-in total. The four exponential calls are unchanged. Solidity via IR uses
-**74,150 gas**, so Adder saves **48.6%** overall.
-
-The total includes USDC/USDT, 3pool 90/5/5, 4pool and the first four
-exponential inputs below. The other rows are additional Forge measurements.
-Relative to `cc0e8c8`, valid `exp` calls cost 3 extra gas each and the
-lower cutoff costs 76 extra gas. DX-8C5 tracks the known dispatch issue
-with zero- and one-turn loops. The `exp` source is unchanged.
+The 13 equally weighted fixtures use **35,626 gas**, down 2,513 (6.59%)
+from `96ae732`. Adder saves **52.0%** against Solidity via IR. Each selector
+comparison now uses a single conditional jump for the two possible paths.
+The compiler proves which arm runs once and which is skipped, so the runtime
+needs no loop counter for dispatch. The math source is unchanged.
 
 Forge measures callee execution with `lastCallGas`, excluding transaction
 and caller overhead. The reference uses solc 0.8.30 via IR with 10,000
@@ -83,36 +78,44 @@ optimizer runs, targeting Prague. Forge switches execution to Osaka and
 asserts the active fork. Deployment measures the gas delta around `CREATE`
 with creation bytes already in memory, including code deposit.
 
-| Metric | Adder at `5c0ed95` | Current Adder | Solidity |
-| --- | ---: | ---: | ---: |
-| Runtime bytes | 2,570 | 2,553 | 2,825 |
-| Deployment gas | 546,689 | 543,283 | 597,800 |
-| Nine pool calls | 36,839 | 36,147 | 71,782 |
-| Four exponential calls | 1,992 | 1,992 | 2,368 |
-| **13 fixtures** | **38,831** | **38,139** | **74,150** |
+| Metric | `cc0e8c8` | `96ae732` | DX-8C5 | Solidity |
+| --- | ---: | ---: | ---: | ---: |
+| Runtime bytes | 3,459 | 2,553 | 2,272 | 2,825 |
+| Deployment gas | 724,724 | 543,283 | 487,008 | 597,800 |
+| Nine pool calls | 40,084 | 36,147 | 33,990 | 71,782 |
+| Four exponential calls | 1,980 | 1,992 | 1,636 | 2,368 |
+| **13 fixtures** | **42,064** | **38,139** | **35,626** | **74,150** |
 
-Each pool cell shows **`5c0ed95` → current Adder / Solidity** gas.
-These are synthetic pools with 18-decimal balances. The swap adds 10,000
-units to coin zero and solves for the last coin. The withdrawal solves
-for the last coin at 99% of D.
+The synthetic pools use 18-decimal balances. The swap adds 10,000 units
+to coin zero and solves for the last coin. The withdrawal solves for the
+last coin at 99% of D. The total includes the first 13 rows below.
+The last two rows check the exponential boundaries.
+
+| Fixture | `cc0e8c8` | `96ae732` | DX-8C5 | Solidity |
+| --- | ---: | ---: | ---: | ---: |
+| USDC/USDT · `get_D` | 2,126 | 1,880 | 1,698 | 2,833 |
+| USDC/USDT · `get_y` | 3,421 | 3,301 | 3,022 | 6,565 |
+| USDC/USDT · `get_y_D` | 3,341 | 3,221 | 2,963 | 6,415 |
+| 3pool 90/5/5 · `get_D` | 6,074 | 4,942 | 4,760 | 9,149 |
+| 3pool 90/5/5 · `get_y` | 4,409 | 4,180 | 3,901 | 8,748 |
+| 3pool 90/5/5 · `get_y_D` | 4,574 | 4,313 | 4,055 | 9,152 |
+| 4pool 40/30/20/10 · `get_D` | 6,803 | 5,550 | 5,368 | 10,556 |
+| 4pool 40/30/20/10 · `get_y` | 4,709 | 4,420 | 4,141 | 9,260 |
+| 4pool 40/30/20/10 · `get_y_D` | 4,627 | 4,340 | 4,082 | 9,104 |
+| `exp(−1e18)` | 495 | 498 | 409 | 592 |
+| `exp(0)` | 495 | 498 | 409 | 592 |
+| `exp(1e18)` | 495 | 498 | 409 | 592 |
+| `exp(100e18)` | 495 | 498 | 409 | 592 |
+| `exp(−41446531673892822313)` | 144 | 220 | 131 | 269 |
+| `exp(135305999368893231588)` | 495 | 498 | 409 | 592 |
+
+Additional Forge measurements show DX-8C5 / Solidity gas.
 
 | Pool | `get_D` | `get_y` | `get_y_D` |
 | --- | ---: | ---: | ---: |
-| USDC/USDT | 1,927 → 1,880 / 2,833 | 3,330 → 3,301 / 6,565 | 3,271 → 3,221 / 6,415 |
-| stETH/ETH | 4,429 → 4,334 / 7,657 | 3,330 → 3,301 / 6,565 | 3,271 → 3,221 / 6,415 |
-| 3pool balanced | 2,148 → 2,092 / 3,410 | 3,813 → 3,754 / 7,634 | 3,754 → 3,674 / 7,481 |
-| 3pool 90/5/5 | 5,073 → 4,942 / 9,149 | 4,219 → 4,180 / 8,748 | 4,363 → 4,313 / 9,152 |
-| 4pool 40/30/20/10 | 5,717 → 5,550 / 10,556 | 4,499 → 4,420 / 9,260 | 4,440 → 4,340 / 9,104 |
-| 8 coins | 8,293 → 7,982 / 16,184 | 5,416 → 5,167 / 10,751 | 5,357 → 5,087 / 10,583 |
-
-| `exp` input (raw signed integer) | Adder at `cc0e8c8` | Current Adder | Solidity |
-| --- | ---: | ---: | ---: |
-| −1000000000000000000 | 495 | 498 | 592 |
-| 0 | 495 | 498 | 592 |
-| 1000000000000000000 | 495 | 498 | 592 |
-| 100000000000000000000 | 495 | 498 | 592 |
-| −41446531673892822313 | 144 | 220 | 269 |
-| 135305999368893231588 | 495 | 498 | 592 |
+| stETH/ETH | 4,152 / 7,657 | 3,022 / 6,565 | 2,963 / 6,415 |
+| 3pool balanced | 1,910 / 3,410 | 3,475 / 7,634 | 3,416 / 7,481 |
+| 8 coins | 7,800 / 16,184 | 4,888 / 10,751 | 4,829 / 10,583 |
 
 ## Reproduce
 
