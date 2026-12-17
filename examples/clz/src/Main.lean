@@ -1,9 +1,18 @@
-import Adder.Surface.SurfaceAbi
+import Adder.Prelude
 
 open Adder.Surface
+set_option adder.coreOnly true
 
 -- The gas comparison measures a bare entry with no selector check.
 def bitLength (x : U256) : Nat := Adder.wsub 256 (leadingZeros x.val)
+
+def bitLengthEntry (x : U256) : View Nat := adder_do
+  return Adder.wsub 256 (Adder.wclz x.val)
+
+theorem bitLengthEntry_eq (x : U256) (cd : Adder.Call) :
+    bitLengthEntry x cd = .ok (bitLength x) := by
+  rw [bitLengthEntry, Adder.Ap.coreRet]
+  rfl
 
 -- Binary search. Each comparison selects a half and contributes one offset.
 def scan1 (x : Nat) := if x = 0 then 0 else 1
@@ -36,9 +45,11 @@ def scan128 (x : Nat) :=
   let s := if x < 0x10000000000000000 then 0 else 64
   Adder.wadd s (scan64 (Adder.wshr s x))
 
-def scan256 (x : Nat) :=
+@[plain_fn] def scan256 (x : Nat) :=
   let s := if x < 0x100000000000000000000000000000000 then 0 else 128
   Adder.wadd s (scan128 (Adder.wshr s x))
+
+def scan256Entry (x : Nat) : View Nat := Adder.Core.ret (scan256 x)
 
 private def Correct (bits : Nat) (scan : Nat → Nat) :=
   ∀ x, x < 2 ^ bits → scan x = if x = 0 then 0 else x.log2 + 1
