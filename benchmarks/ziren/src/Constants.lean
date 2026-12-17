@@ -1,3 +1,5 @@
+import Adder.Prelude
+set_option adder.coreOnly true
 -- Nonzero coefficients in KVE2 evaluation order.
 def constants : Array Nat := #[
   0x3c8be4ac284fe6760eb1446a77c3ddb06d2f7a944a102746476cc9560a280500,
