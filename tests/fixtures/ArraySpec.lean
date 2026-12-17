@@ -123,10 +123,24 @@ theorem any_eq (xs : Array Nat) (p : Nat → Nat) :
     · have e := ih true
       cases b <;> simpa [wiszero, h, wor] using e
 
+-- The Core loops in the entry are total. Reuse the pure array laws by
+-- identifying their successful turns with the corresponding Id folds.
+private theorem coreTurns {α : Type} (n : Nat) (init : α) (f : Nat → α → α) (cd : Call) :
+    (Core.forLoop (m := Surface.View) n init (fun i x => Core.ret (.cont (f i x)))) cd =
+      .ok (loopId (fun r x => .yield (f (n - min r n) x)) n init) := by
+  rw [Ap.coreLoop]
+  simp only [Ap.coreRet, Ap.resumeOk]
+  suffices ∀ m x, loopExc (ε := List Nat) (fun r a => .ok (.yield (f (n - min r n) a))) m x =
+      .ok (loopId (fun r a => .yield (f (n - min r n) a)) m x) from this n init
+  intro m
+  induction m with
+  | zero => intros; rfl
+  | succ m ih => intro x; exact ih _
+
 -- Connect the specialized comparison flags in the actual entry to the
 -- generic nonzero-predicate laws above.
-theorem combine_eq (seed : Nat) :
-    combine seed =
+theorem combine_eq (seed : Nat) (cd : Call) :
+    combine seed cd =
       (let xs := (List.ofFn (fun i : Fin 8 => wadd seed i)).toArray
        let ys := xs.map (fun x => wmul x 2)
        let zs := Array.zipWith wadd xs ys
@@ -151,6 +165,13 @@ theorem combine_eq (seed : Nat) :
     simp only [flag] at eq
     refine eq.trans ?_
     simp [weq]
+  have tabulate_eq (n : Nat) (f : Nat → Nat) :
+      tabulateWords n f cd = .ok (tab n f) := by
+    simp only [tabulateWords, coreTurns, tab, forIn_id_turns, Read.runId, Read.idBind, Read.pureId]
+  have reduce_eq (f : Nat → Nat → Nat) (a : Nat) (xs : Array Nat) :
+      foldWords f a xs cd = .ok (reduce f a xs) := by
+    simp only [foldWords, coreTurns, reduce, forIn_id_turns, Read.runId, Read.idBind, Read.pureId]
+  simp only [combine, Ap.coreSeq, tabulate_eq, reduce_eq, Ap.resumeOk, Ap.coreRet]
   change (let xs := tab 8 (wadd seed)
           let ys := mapped (fun x => wmul x 2) xs
           let zs := zipped wadd xs ys

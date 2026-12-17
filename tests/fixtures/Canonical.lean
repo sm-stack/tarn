@@ -17,16 +17,16 @@ theorem decode (cd : Call) (off n : Nat) (hoff : off = 32 ∨ off = 96)
     (ho : argWord cd 0 = off) (hn : cd (off + 4) = n)
     (hl : n < 2^64) (h : off + 36 + n * 32 ≤ dataSize cd) :
     abiUintArray cd 0 = .ok (off + 36,n) := by
-  have a : wlt (dataSize cd) 36 = 0 := if_neg (by omega)
+  have a : wlt (dataSize cd) 36 = 0 := ite_eq_right (by omega)
   have b : wlt 0 (wdiv (wsub (dataSize cd) 4) 32) = 1 := by
     rw [sub_size cd 4 (by omega)]
-    exact if_pos (show 0 < (dataSize cd - 4) / 32 by omega)
+    exact ite_eq_left (show 0 < (dataSize cd - 4) / 32 by omega)
   have c : wlt (wsub (dataSize cd) 36) off = 0 := by
     rw [sub_size cd 36 (by omega)]
-    exact if_neg (by omega)
+    exact ite_eq_right (by omega)
   have d : wlt (wdiv (wsub (dataSize cd) (off + 36)) 32) n = 0 := by
     rw [sub_size cd _ (by omega)]
-    exact if_neg (show ¬ (dataSize cd - (off + 36)) / 32 < n by omega)
+    exact ite_eq_right (show ¬ (dataSize cd - (off + 36)) / 32 < n by omega)
   conv => lhs; whnf
   rw [ho, a, b, c, show wadd off 4 = off + 4 from Nat.mod_eq_of_lt (by omega),
       show wadd off 36 = off + 36 from Nat.mod_eq_of_lt (by omega), hn, d]
@@ -36,6 +36,30 @@ theorem decode (cd : Call) (off n : Nat) (hoff : off = 32 ∨ off = 96)
   change (.ok (off + 36, wmul n 1) : May (Nat × Nat)) = _
   rw [wmul, Nat.mul_one, Nat.mod_eq_of_lt (by omega)]
 
+-- Core counts up, while the typed fold counts down. These folds use
+-- only the carried accumulator and byte offset, never the loop counter.
+private theorem foldTurns {α : Type} (n : Nat) (init : α) (f : α → α) (cd : Call) :
+    Core.forLoop (m := Surface.View) n init (fun _ s => Core.ret (.cont (f s))) cd =
+      .ok (iterate n init (fun _ s => f s)) := by
+  rw [Ap.coreLoop]
+  simp only [Ap.coreRet, Ap.resumeOk]
+  induction n generalizing init with
+  | zero => rfl
+  | succ n ih => exact ih (f init)
+
+private theorem sumResult [CallCtx] (xs : CallArray U256) (cd : Call) :
+    Balances.sum xs cd = .ok (_root_.sum xs) := by
+  simp only [Balances.sum, Ap.coreSeq, foldTurns, Ap.resumeOk, Ap.coreRet]
+  rfl
+
+private theorem verifyResult [CallCtx] (xs : CallArray Bytes32) (root leaf : Bytes32) (cd : Call) :
+    MerklePath.verify xs root leaf cd = .ok (_root_.verify xs root leaf) := by
+  simp only [MerklePath.verify, Ap.coreSeq, foldTurns, Ap.resumeOk, Ap.coreRet]
+  have h := iterateBy_eq 2 (by decide) xs.len (leaf, xs.off) MerklePath.step
+  unfold iterateBy at h
+  rw [show 2^2 - 1 = (3 : Nat) by decide] at h
+  exact congrArg (fun s => Except.ok (s.1 == root)) h
+
 theorem canonicalSum (cd : Call) (n : Nat) (hs : Prelude.selector cd = 0x0194db8e)
     (hv : callValue cd = 0) (ho : argWord cd 0 = 32) (hn : cd 36 = n)
     (hl : n < 2^64) (h : 68 + n * 32 ≤ dataSize cd) :
@@ -43,11 +67,12 @@ theorem canonicalSum (cd : Call) (n : Nat) (hs : Prelude.selector cd = 0x0194db8
   have hm : matchSelector cd 0x0194db8e 1 = 1 := by
     simp [matchSelector, weq, hs, hv, wiszero, wlt, show ¬ dataSize cd < 36 by omega]
     rfl
-  rw [TypedSum.entry, hm, if_pos (by decide), decode cd 32 n (.inl rfl) ho hn hl h, ho]
+  rw [TypedSum.entry, hm, ite_eq_left (by decide), decode cd 32 n (.inl rfl) ho hn hl h, ho]
   simp [Calldata.sumChecked, Cursor.afterSelector, hv, wadd, wmul, wiszero, wlt, hn,
     Nat.mod_eq_of_lt (show n * 32 < 2^256 by omega),
     Nat.mod_eq_of_lt (show 68 + n * 32 < 2^256 by omega), hl, Nat.not_lt.mpr h,
     show 67 < dataSize cd by omega, show ¬ dataSize cd < 36 by omega]
+  simp only [sumResult, Functor.map, Except.map]
   exact congrArg (fun x => Except.ok [x]) (@TypedAbi.sum_eq ⟨cd⟩ ⟨68,n⟩)
 
 theorem canonicalVerify (cd : Call) (n : Nat) (hs : Prelude.selector cd = 0x5a9a49c7)
@@ -57,12 +82,13 @@ theorem canonicalVerify (cd : Call) (n : Nat) (hs : Prelude.selector cd = 0x5a9a
   have hm : matchSelector cd 0x5a9a49c7 3 = 1 := by
     simp [matchSelector, weq, hs, hv, wiszero, wlt, show ¬ dataSize cd < 100 by omega]
     rfl
-  rw [TypedVerify.entry, hm, ho, if_pos (by decide), decode cd 96 n (.inr rfl) ho hn hl h,
+  rw [TypedVerify.entry, hm, ho, ite_eq_left (by decide), decode cd 96 n (.inr rfl) ho hn hl h,
     ← verifyChecked_eq]
   simp [verifyChecked, legacy, Cursor.afterSelector, hv, wadd, wmul, wiszero, wlt, hn,
     Nat.mod_eq_of_lt (show n * 32 < 2^256 by omega),
     Nat.mod_eq_of_lt (show 132 + n * 32 < 2^256 by omega), hl, Nat.not_lt.mpr h,
     show 131 < dataSize cd by omega, show ¬ dataSize cd < 100 by omega]
+  simp only [verifyResult, Functor.map, Except.map]
   exact congrArg (fun x => Except.ok [x])
     (@TypedAbi.verify_eq ⟨cd⟩ ⟨132,n⟩ (Word256.read cd 36) (Word256.read cd 68))
 
