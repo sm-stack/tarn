@@ -271,8 +271,12 @@ works for any table of flags and any interpretation of calls.
   loop carries the buffer in an extra state slot and clears the cells it
   wrote before returning. The pass rejects a layout if a later binding
   could change a saved index.
-- `adder.directJoins` keeps joins intact. An early exit that already guards
-  the remaining stores can also keep its original join.
+- An early exit that already guards the remaining stores can keep its
+  original join. The internal test-only option `adder.directJoins` keeps
+  joins intact for exactly two `tests/array` fixtures, `Arr.Functions.sortUnique`
+  and `Arr.Workspace.oddTotals`. They exercise the region checker's
+  conditional-store rules in `Check.lean`. Keep `adder.directJoins` out of
+  user-facing contract options.
 
 The passes check slot mappings as they go. A nested loop has its own
 numbering and countdown. If the mapping cannot account for a read, the

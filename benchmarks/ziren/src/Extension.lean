@@ -1,5 +1,5 @@
 import Params
-open Adder.Surface Adder.Surface.View Ziren
+open Adder.Surface Ziren
 open scoped Adder.Surface.WordOps
 open Adder (wmod)
 
@@ -60,7 +60,7 @@ namespace E4
   let d := swap c 0x0000000000000000ffffffffffffffff0000000000000000ffffffffffffffff 64
   (d >>> 128, d &&& wide)
 
-@[pure] def read (cd : Call) (atByte : Nat) := reverseField (cd atByte >>> 128)
+@[pure] def read [CallCtx] (atByte : Nat) := reverseField (loadWord atByte >>> 128)
 end E4
 
 -- Keep an independent set of arithmetic entry points for the array

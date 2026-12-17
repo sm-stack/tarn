@@ -1,5 +1,5 @@
 import Circuit
-open Adder.Surface Adder.Surface.View
+open Adder.Surface
 open scoped Adder.Surface.WordOps
 open Adder (choose weq wlt wiszero)
 set_option maxRecDepth 32000
@@ -8,12 +8,11 @@ namespace Airbender
 open State (point mem valid seed cursor claim mixing)
 
 def decode (input : Array Nat)
-    (n : Nat) : View (Array Nat) := adder_do
+    (n : Nat) : View (Array Nat) := View.withCall <| adder_do
   unchecked do
-    let cd ← context
     let run : Run := ⟨input[cursor], n⟩
     let mut s := input
-    let mut ok := s[valid] &&& padded cd run
+    let mut ok := s[valid] &&& padded run
     for i in [0:(n >>> 1)] do
       let (a, b, v) ← decodePair s[cursor] i
       ok := ok &&& v
@@ -55,13 +54,12 @@ def oddTranscript (s : Array Nat) : View Nat := adder_do
 def evenTranscript (input : Array Nat)
     (n : Nat) : View Nat := adder_do
   unchecked do
-    let cd ← context
     let len := ((n >>> 1) + 10*weq n 106) &&& 63
     let mut image := Array.replicate 64 (0 : Nat)
     image[0] := input[seed]
     for i in [0:len] do
       image[i+1] := pack input[column n (2*i)] input[column n (2*i+1)]
-    return Adder.keccakBytes cd (Adder.arrBytes (a := image) (start := 0) (count := len+1) (width := 32))
+    View.keccakArray image 0 (len+1) 32
 
 def transcript (input : Array Nat) (n : Nat) : View Nat := adder_do
   let mut d := 0
@@ -72,22 +70,20 @@ def transcript (input : Array Nat) (n : Nat) : View Nat := adder_do
   return d
 
 def absorb (input : Array Nat)
-    (n : Nat) : View (Array Nat) := adder_do
+    (n : Nat) : View (Array Nat) := View.withCall <| adder_do
   unchecked do
-    let cd ← context
     let d ← transcript input n
     let mut output := input
-    output[seed] := Adder.keccak cd [d]
+    output[seed] := keccakNat [d]
     return output
 
-def startGkr (input : Array Nat) : View (Array Nat) := adder_do
+def startGkr (input : Array Nat) : View (Array Nat) := View.withCall <| adder_do
   unchecked do
-    let cd ← context
     let (start, ok) ← work (← initialSeed) 685 20
     let mut s := input
     let mut h := start
     for i in [0:9] do
-      h := Adder.keccak cd [h]
+      h ← View.keccakNat [h]
       s[mem i] := challenge h
     s[seed] := h
     s[valid] := ok
@@ -97,11 +93,11 @@ def startGkr (input : Array Nat) : View (Array Nat) := adder_do
     s[valid] := s[valid] &&& matchesBoundary
     s ← absorb s 40
     let x := challenge s[seed]
-    let hy := Adder.keccak cd [s[seed]]
+    let hy ← View.keccakNat [s[seed]]
     let y := challenge hy
     s[point 0] := x
     s[point 1] := y
-    s[seed] := Adder.keccak cd [hy]
+    s[seed] := keccakNat [hy]
     for i in [0:10] do
       let x := s[point 0]
       let y := s[point 1]
@@ -113,9 +109,8 @@ def startGkr (input : Array Nat) : View (Array Nat) := adder_do
 -- Reconstruct the factored polynomial from the running claim, absorb
 -- the expanded cubic, then replace the old point by its new challenge.
 def sumcheck (input : Array Nat)
-    (rounds arity : Nat) : View (Array Nat) := adder_do
+    (rounds arity : Nat) : View (Array Nat) := View.withCall <| adder_do
   unchecked do
-    let cd ← context
     let mut s := input
     let mut h := s[seed]
     let alpha := challenge h
@@ -123,7 +118,7 @@ def sumcheck (input : Array Nat)
     for i in [0:arity] do
       v := horner alpha v s[arity - 1 - i]
     let run : Run := ⟨s[cursor], 2*rounds⟩
-    let mut ok := s[valid] &&& padded cd run
+    let mut ok := s[valid] &&& padded run
     for i in [0:rounds] do
       let (b, c, canonical) ← decodePair s[cursor] i
       ok := ok &&& canonical
@@ -133,7 +128,7 @@ def sumcheck (input : Array Nat)
       let u := p+2*z-1
       let low := pack (mul t a) (reduce (mul t b + mul u a))
       let high := pack (reduce (mul t c + mul u b)) (mul u c)
-      h := Adder.keccak cd [Adder.keccakOf cd [(h, 0, 32), (low, 0, 32), (high, 0, 32)]]
+      h ← View.keccakNat [keccakPacked [(h, 0, 32), (low, 0, 32), (high, 0, 32)]]
       let r := challenge h
       v := reduce (a + mul r (b + mul r c))
       s[point i] := r
@@ -159,9 +154,8 @@ def linesCheck (s : Array Nat)
       v := horner a v (choose num cross (mul x y))
     return weq (reduce v) s[claim]
 
-def compress (input : Array Nat) : View (Array Nat) := adder_do
+def compress (input : Array Nat) : View (Array Nat) := View.withCall <| adder_do
   unchecked do
-    let cd ← context
     let mut s := input
     for i in [0:20] do
       let k := i+2
@@ -174,7 +168,7 @@ def compress (input : Array Nat) : View (Array Nat) := adder_do
       for j in [0:k] do
         s[point k-j] := s[point k-j-1]
       s ← store s (point 0) (challenge s[seed])
-      s[seed] := Adder.keccak cd [s[seed]]
+      s[seed] := keccakNat [s[seed]]
       for j in [0:10] do
         s[j] := interpolate s[point 0] s[2*j] s[2*j+1]
     return s

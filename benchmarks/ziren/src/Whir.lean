@@ -2,9 +2,9 @@ import Chips
 import Powers
 import Paths
 import Lanes
-open Adder.Surface Adder.Surface.View Ziren
+open Adder.Surface Ziren
 open scoped Adder.Surface.WordOps
-open Adder (choose weq wlt wiszero wmod keccakOf dataBytes)
+open Adder (choose weq wlt wiszero wmod)
 open E4 FS
 set_option maxRecDepth 32000
 
@@ -12,25 +12,23 @@ namespace Whir
 
 @[pure] def ground (h : Nat) := wiszero (h &&& (0xffffff07 <<< 224))
 
-def batch (seed : Nat) : View (Nat × Nat × Nat × Nat) := adder_do
-  let cd ← context
+def batch (seed : Nat) : View (Nat × Nat × Nat × Nat) := View.withCall <| adder_do
   let first ← View.keccakPacked [(seed,0,32),((← View.loadWord batchStart),0,32),((← View.loadWord 81606),0,32),((← View.loadWord 81638),0,32),((← View.loadWord 81670),0,4)]
   let next ← View.keccakPacked [(first,0,32),((← View.loadWord 81674),0,16)]
   let (d,n,x,u) ← squeeze next 7
-  let mut claim := E4.read cd 81670
+  let mut claim := E4.read 81670
   for i in [0:6] do
-    claim := plus (mul x claim) (E4.read cd (81654-16*i))
+    claim := plus (mul x claim) (E4.read (81654-16*i))
   let (h,_l,_discard,v) ← squeeze d n
   return (h,claim,x,ground next &&& u &&& v)
 
-def step (h claim i round : Nat) : View (Nat × Nat × Nat × Nat) := adder_do
-  let cd ← context
+def step (h claim i round : Nat) : View (Nat × Nat × Nat × Nat) := View.withCall <| adder_do
   let pos := choose (wlt i 12) (60538+48*i) (81298+48*(i-12))
   let next ← View.keccakPacked [(h,0,32),((← View.loadWord pos),0,32),((← View.loadWord (pos+32)),0,16),((← View.loadWord (81490+4*(i+round))),0,4)]
   let (d,_n,x,ok) ← squeeze next 7
-  let a := E4.read cd pos
-  let b := E4.read cd (pos+16)
-  let c := E4.read cd (pos+32)
+  let a := E4.read pos
+  let b := E4.read (pos+16)
+  let c := E4.read (pos+32)
   let valid := weq claim (plus (plus a a) (plus b c))
   return (d,plus a (mul x (plus b (mul x c))),x,ok &&& valid &&& ground next)
 
@@ -43,18 +41,17 @@ def finalDigest (h : Nat) : View Nat := adder_do
 
 def paths (r j idx depth : Nat) : View (Nat × Nat) := adder_do
   unchecked do
-    let cd ← context
     let leaves : Array Nat := #[61242,63762,67474,72850,77202]
     let hashes : Array Nat := #[84234,153354,174698,188810,199146]
     let widths : Array Nat := #[56,128,256,256,256]
     let pos := leaves[r] + j*widths[r]
     let start := hashes[r] + j*32*depth*(1+wiszero r)
     let width := choose (wiszero r) 24 widths[r]
-    let node := Adder.keccakBytes cd (dataBytes cd pos (width &&& 511))
+    let node := (← View.keccakBytes pos (width &&& 511)).val
     let root ← climb start depth idx node
     let mut ok := weq root (← View.loadWord (choose (wiszero r) fixedRoot (84074+32*r)))
     if r == 0 then
-      let leaf := Adder.keccakBytes cd (dataBytes cd (pos+24) 32)
+      let leaf := (← View.keccakBytes (pos+24) 32).val
       let second ← climb (start+768) depth idx leaf
       ok := ok &&& weq second (← View.loadWord traceRoot)
     return (pos,ok)
@@ -142,9 +139,8 @@ def queryRow (s : Array Nat) (r pos lam width : Nat) : View Nat := adder_do
       value := v
     return value
 
-def query (input : Array Nat) (r h n dst lam : Nat) : View (Array Nat) := adder_do
+def query (input : Array Nat) (r h n dst lam : Nat) : View (Array Nat) := View.withCall <| adder_do
   unchecked do
-    let cd ← context
     let logs : Array Nat := #[24,23,21,19,17]
     let queries : Array Nat := #[45,29,21,17,14]
     let depth := logs[r]
@@ -166,7 +162,7 @@ def query (input : Array Nat) (r h n dst lam : Nat) : View (Array Nat) := adder_
     let mut left := 7
     for j in [0:q] do
       let refill := wiszero left
-      digest := choose refill (Adder.keccak cd [digest]) digest
+      digest := choose refill (keccakNat [digest]) digest
       left := choose refill 8 left
       let idx := reverseField ((digest <<< (32*(8-left))) >>> 128) &&& ((1 <<< depth)-1)
       left := left-1
@@ -294,9 +290,8 @@ def finishQueries (input : Array Nat) : View (Array Nat) := adder_do
     return s
 
 -- Absorb the two out-of-domain evaluations for a nonterminal round.
-def observeOod (input : Array Nat) (seed folded r ood : Nat) : View (Array Nat) := adder_do
+def observeOod (input : Array Nat) (seed folded r ood : Nat) : View (Array Nat) := View.withCall <| adder_do
   unchecked do
-    let cd ← context
     let mut digest := seed
     let mut valid := 1
     let mut s := input
@@ -308,8 +303,8 @@ def observeOod (input : Array Nat) (seed folded r ood : Nat) : View (Array Nat) 
         left := l
         valid := valid &&& ok
         s[Query.ood (42*r)+21*j+i] := x
-      digest := choose (wiszero j) (keccakOf cd [(digest,0,32),((← View.loadWord ood),0,16)])
-        (keccakOf cd [(digest,0,32),((← View.loadWord (ood+16)),0,16),((← View.loadWord (81490+4*(r+folded))),0,4)])
+      digest := choose (wiszero j) (keccakPacked [(digest,0,32),((← View.loadWord ood),0,16)])
+        (keccakPacked [(digest,0,32),((← View.loadWord (ood+16)),0,16),((← View.loadWord (81490+4*(r+folded))),0,4)])
     s[QueryResult.digest] := digest
     s[QueryResult.valid] := valid
     return s
@@ -320,9 +315,8 @@ def observeOod (input : Array Nat) (seed folded r ood : Nat) : View (Array Nat) 
   (E4.add claim (mul value weight), weight)
 
 -- Each round consumes its part of the folding randomness in order.
-def rounds (input : Array Nat) (h initial lam : Nat) : View (Array Nat) := adder_do
+def rounds (input : Array Nat) (h initial lam : Nat) : View (Array Nat) := View.withCall <| adder_do
   unchecked do
-    let cd ← context
     let mut s := input
     let folds : Array Nat := #[1,3,4,4,4]
     let queries : Array Nat := #[45,29,21,17,14]
@@ -347,7 +341,7 @@ def rounds (input : Array Nat) (h initial lam : Nat) : View (Array Nat) := adder
         let d ← finalDigest digest
         digest := d
       else
-        digest := Adder.keccak cd [digest,(← View.loadWord (84106+32*r))]
+        digest ← View.keccakNat [digest,(← View.loadWord (84106+32*r))]
         s ← observeOod s digest folded r ood
         digest := s[QueryResult.digest]
         valid := valid &&& s[QueryResult.valid]
@@ -362,8 +356,8 @@ def rounds (input : Array Nat) (h initial lam : Nat) : View (Array Nat) := adder
         digest := next
         valid := valid &&& ok
         let mut coeff := 1
-        s[dst+q] := E4.read cd ood
-        s[dst+q+1] := E4.read cd (ood+16)
+        s[dst+q] := E4.read ood
+        s[dst+q+1] := E4.read (ood+16)
         for k in [0:((q+2) &&& 63)] do
           let (sum,weight) := accumulate claim s[dst+q+k] coeff x
           claim := sum

@@ -214,7 +214,7 @@ generated dispatcher (`add.entry` in the starter, `contract.entry` by default). 
 | Layer | Files and physical line counts | What to review |
 | --- | --- | --- |
 | **Core Semantic TCB** (1,529 lines) | [Lang.lean](formal/Adder/Lang.lean) 714, [Plain.lean](formal/Adder/Plain.lean) 245, [Evm.lean](formal/Adder/Evm.lean) 457, [Core.lean](formal/Adder/Core.lean) 113 | Calls, outcomes, Core/source operations and EVM execution |
-| **Surface / ABI Specification Layer** (1,689 lines) | [PreludeSpec.lean](formal/Adder/Surface/PreludeSpec.lean) 465, [Types.lean](formal/Adder/Surface/Types.lean) 274, [Cursor.lean](formal/Adder/Surface/Cursor.lean) 151, [PreludeABI.lean](formal/Adder/Surface/PreludeABI.lean) 148, [DynamicReturn.lean](formal/Adder/Surface/DynamicReturn.lean) 400, [Precompiles.lean](formal/Adder/Precompiles.lean) 251 | Selector dispatch, input checks, typed values, return encoding and precompile behavior |
+| **Surface / ABI Specification Layer** (1,696 lines) | [PreludeSpec.lean](formal/Adder/Surface/PreludeSpec.lean) 472, [Types.lean](formal/Adder/Surface/Types.lean) 274, [Cursor.lean](formal/Adder/Surface/Cursor.lean) 151, [PreludeABI.lean](formal/Adder/Surface/PreludeABI.lean) 148, [DynamicReturn.lean](formal/Adder/Surface/DynamicReturn.lean) 400, [Precompiles.lean](formal/Adder/Precompiles.lean) 251 | Selector dispatch, input checks, typed values, return encoding and precompile behavior |
 
 These are whole-file counts (`wc -l`), including comments, proofs and syntax.
 Adder rejects `STATICCALL` when `addr ≥ 2^160` and requires each `PUSH`

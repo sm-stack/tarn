@@ -8,7 +8,7 @@ import Initial
 import Rounds
 import Sponge
 import Wire
-open Adder.Surface Adder.Surface.View Ziren
+open Adder.Surface Ziren
 open scoped Adder.Surface.WordOps
 open Adder (choose weq wlt wiszero)
 open KB Root FS
@@ -75,22 +75,20 @@ def checkPacket : View Nat := adder_do
   require! tb == Lanes.spread hi
   return 1
 
-def traceValues (input : Array Nat) : View (Array Nat) := adder_do
+def traceValues (input : Array Nat) : View (Array Nat) := View.withCall <| adder_do
   unchecked do
-    let cd ← context
     let mut s := input
     let mut same := 1
     for i in [0:21] do
-      let point := E4.read cd (tracePoint+16*i)
-      same := same &&& weq point (E4.read cd (35142+16*i))
+      let point := E4.read (tracePoint+16*i)
+      same := same &&& weq point (E4.read (35142+16*i))
       s[Bus.trace i] := minus 1 point
     s[Bus.traceOK] := same
     return s
 
 -- Check the fraction sum, then reduce the GKR layers to the two bus claims.
-def checkLayers : View (Nat × Nat) := adder_do
+def checkLayers : View (Nat × Nat) := View.withCall <| adder_do
   unchecked do
-    let cd ← context
     let initial ← absorb
     let (h0,_left0,first,second,ok0) ← draw initial 7
     require! (ok0 &&& wiszero (initial &&& (0xffff3f <<< 232))) != 0
@@ -146,11 +144,11 @@ def checkLayers : View (Nat × Nat) := adder_do
     s[Bus.claims 0] := numer
     s[Bus.claims 1] := denom
     s[Bus.line] := line
-    require! s[Bus.line] == (E4.read cd 35126)
+    require! s[Bus.line] == (E4.read 35126)
     s ← traceValues s
     require! s[Bus.traceOK] != 0
-    s[Bus.trace 1] := minus 1 (E4.read cd tracePoint)
-    s[Bus.trace 0] := minus 1 (E4.read cd 33462)
+    s[Bus.trace 1] := minus 1 (E4.read tracePoint)
+    s[Bus.trace 0] := minus 1 (E4.read 33462)
     s[Bus.complement] := minus 1 s[Bus.line]
 
     let linked ← bus s
@@ -160,9 +158,8 @@ def checkLayers : View (Nat × Nat) := adder_do
     return (roundHash,line)
 
 -- Evaluate the AIR and both jagged sumchecks before entering WHIR.
-def checkOpenings (roundHash line : Nat) : View Nat := adder_do
+def checkOpenings (roundHash line : Nat) : View Nat := View.withCall <| adder_do
   unchecked do
-    let cd ← context
     let chips ← observeChips roundHash 0
     let (h1,l1,alpha,v1) ← squeeze chips 0
     let (h2,l2,beta,v2) ← squeeze h1 l1
@@ -178,11 +175,11 @@ def checkOpenings (roundHash line : Nat) : View Nat := adder_do
     for i in [0:8] do
       let firstOffset := starts[i]
       for j in [0:(sizes[i] &&& 511)] do
-        openings[((firstOffset-openingBase) >>> 4)+j] := E4.read cd (firstOffset+16*j)
+        openings[((firstOffset-openingBase) >>> 4)+j] := E4.read (firstOffset+16*j)
     for i in [0:21] do
-      openings[Openings.trace i] := E4.read cd (33766-16*i)
+      openings[Openings.trace i] := E4.read (33766-16*i)
     for i in [0:8] do
-      openings[Openings.publicValues i] := E4.read cd (publicRoot+4*i) &&& 0xffffffff
+      openings[Openings.publicValues i] := E4.read (publicRoot+4*i) &&& 0xffffffff
     openings[Openings.alpha] := alpha
     openings[Openings.beta] := beta
     openings[Openings.gamma] := gamma
@@ -206,7 +203,7 @@ def checkOpenings (roundHash line : Nat) : View Nat := adder_do
       tensorInput[Tensor.challenge i] := challenge
     require! valid != 0
     for i in [0:51] do
-      tensorInput[Tensor.point i] := E4.read cd (tensorPoint+16*i)
+      tensorInput[Tensor.point i] := E4.read (tensorPoint+16*i)
     let tensor ← PCS.evaluate tensorInput
     let (total,walked) := PCS.answers tensor
     let (sampled,reduced,valid1) ← PCS.samples digest total
@@ -214,25 +211,24 @@ def checkOpenings (roundHash line : Nat) : View Nat := adder_do
     let (claim,seed,valid2) ← reduceSecond sampled
     require! valid2 != 0
     let terminal ← PCS.terminal
-    require! (PCS.closing cd reduced claim walked terminal) != 0
+    require! (PCS.closing reduced claim walked terminal) != 0
 
     return seed
 
 -- verify(bytes,bytes32), raw ZKET packet.
-def verify : View (List Nat) := adder_do
+def verify : View (List Nat) := View.withCall <| adder_do
   unchecked do
     let _ ← checkPacket
     let (roundHash,line) ← checkLayers
     let seed ← checkOpenings roundHash line
-    let cd ← context
     let (wh,initialClaim,lambda,batchOK) ← Whir.batch seed
     require! batchOK != 0
     let mut points := Query.zeros
     -- Reuse the 32 spread coefficients for all 126 Horner evaluations.
     for i in [0:32] do
-      points[Query.coeff i] := Lanes.spread (E4.read cd (finalCoeffs+16*i))
+      points[Query.coeff i] := Lanes.spread (E4.read (finalCoeffs+16*i))
     for i in [0:21] do
-      points[Query.initial i] := E4.read cd (reductionPoint+16*i)
+      points[Query.initial i] := E4.read (reductionPoint+16*i)
     let finalState ← Whir.rounds points wh initialClaim lambda
     require! (finalState[Query.result]) != 0
     return [1]

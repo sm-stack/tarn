@@ -1,5 +1,5 @@
 import Gkr
-open Adder.Surface Adder.Surface.View
+open Adder.Surface
 open scoped Adder.Surface.WordOps
 open Adder (choose weq wlt wiszero)
 set_option maxRecDepth 32000
@@ -10,17 +10,16 @@ open Oracle (coeff powers basis gamma folds cap nextCap)
 
 @[pure] abbrev rootInv : Nat := 0x0521CD7F2760EB0D44309DC8A890B5C2
 
-def handoff (input : Array Nat) : View (Array Nat) := adder_do
+def handoff (input : Array Nat) : View (Array Nat) := View.withCall <| adder_do
   unchecked do
-    let cd ← context
     let mut s := input
     let mut h := s[seed]
     for i in [0:3] do
-      h := Adder.keccak cd [h]
+      h ← View.keccakNat [h]
       s[point 22+i] := challenge h
     let (d, ok) ← work h (whirStart-8) 32
     s[valid] := s[valid] &&& ok
-    h := Adder.keccak cd [d]
+    h ← View.keccakNat [d]
     let mut acc := 0
     let mut coeff := 1
     -- Columns 106..111 are zero padding of the last setup pack.
@@ -34,7 +33,7 @@ def handoff (input : Array Nat) : View (Array Nat) := adder_do
       acc := acc + mul coeff (interpolate s[point 24] u v)
       coeff := mul coeff (challenge h)
     for i in [0:16] do
-      s[cap i] := cd (285+25*i) &&& digestMask
+      s[cap i] := loadWord (285+25*i) &&& digestMask
     s[seed] := h
     s[cursor] := whirStart
     s[weight] := 1
@@ -46,22 +45,21 @@ def handoff (input : Array Nat) : View (Array Nat) := adder_do
 -- Multiply each coefficient into the corresponding prefix weight on
 -- insertion. No separate coefficient vector is needed at the end.
 def foldRound (input : Array Nat)
-    (n difficulty : Nat) : View (Array Nat) := adder_do
+    (n difficulty : Nat) : View (Array Nat) := View.withCall <| adder_do
   unchecked do
-    let cd ← context
     let mut s := input
     let run : Run := ⟨s[cursor], 2*n⟩
-    let mut ok := s[valid] &&& padded cd run
+    let mut ok := s[valid] &&& padded run
     let mut h := s[seed]
     let mut v := s[claim]
     let mut pref := s[weight]
     for j in [0:n] do
       let (c0, c2, canonical) ← decodePair s[cursor] j
       let c1 := reduce (3*p+v-2*c0-c2)
-      let t := Adder.keccakOf cd [(h, 0, 32), (pack c0 c1, 0, 32), (c2, 16, 16)]
+      let t ← View.keccakPacked [(h, 0, 32), (pack c0 c1, 0, 32), (c2, 16, 16)]
       let (d, pass) ← work t ((Run.mk s[cursor] (2*n)).stop+8*j) difficulty
       ok := ok &&& canonical &&& pass
-      h := Adder.keccak cd [d]
+      h ← View.keccakNat [d]
       let a := challenge h
       v := reduce (c0 + mul a (c1 + mul a c2))
       s ← store s (folds j) a
@@ -86,31 +84,29 @@ def foldRound (input : Array Nat)
     return s
 
 def observe (input : Array Nat)
-    (bits : Nat) : View (Array Nat) := adder_do
+    (bits : Nat) : View (Array Nat) := View.withCall <| adder_do
   unchecked do
-    let cd ← context
     let mut s := input
     let mut image := Array.replicate 17 (0 : Nat)
     image[0] := s[seed]
     for i in [0:16] do
-      let d := cd (s[cursor]+25*i) &&& digestMask
+      let d := loadWord (s[cursor]+25*i) &&& digestMask
       s[nextCap i] := d
       image[1+i] := swapLanes d
-    let h := Adder.keccakBytes cd (Adder.arrBytes (a := image) (start := 0) (count := 17) (width := 32))
+    let h ← View.keccakArray image 0 17 32
     let pos := s[cursor]
     let (d, ok) ← work h (pos+400) bits
-    let x := Adder.keccak cd [d]
-    let y := cd (pos+408) >>> 128
+    let x ← View.keccakNat [d]
+    let y := loadWord (pos+408) >>> 128
     s[powers (2*s[active])] := challenge x
     s[delin] := y
     s[valid] := s[valid] &&& ok &&& wlt y p
-    s[seed] := Adder.keccakOf cd [(x, 0, 32), (y, 16, 16)]
+    s[seed] := keccakPacked [(x, 0, 32), (y, 16, 16)]
     s[cursor] := s[cursor]+424
     return s
 
 def coefficients (input : Array Nat) : View (Array Nat) := adder_do
   unchecked do
-    let cd ← context
     let mut s := input
     let mut image := Array.replicate 33 (0 : Nat)
     image[0] := s[seed]
@@ -121,7 +117,7 @@ def coefficients (input : Array Nat) : View (Array Nat) := adder_do
       image[1+i] := pack x y
       s[coeff (2*i)] := x
       s[coeff (2*i+1)] := y
-    let h := Adder.keccakBytes cd (Adder.arrBytes (a := image) (start := 0) (count := 33) (width := 32))
+    let h ← View.keccakArray image 0 33 32
     s[seed] := h
     s[cursor] := s[cursor]+984
     s[valid] := ok

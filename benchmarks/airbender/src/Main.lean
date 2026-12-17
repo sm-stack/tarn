@@ -1,15 +1,14 @@
 import Whir
-open Adder.Surface Adder.Surface.View Airbender
+open Adder.Surface Airbender
 open scoped Adder.Surface.WordOps
 open State (valid cursor)
 set_option maxRecDepth 32000
 
-def verify : View (List Nat) := adder_do
+def verify : View (List Nat) := View.withCall <| adder_do
   unchecked do
-    let cd ← context
     require! (← View.callValue) == 0
-    require! chain cd == 1
-    require! ((cd 284 >>> 248) &&& 3) == 0
+    require! chain == 1
+    require! ((loadWord 284 >>> 248) &&& 3) == 0
     let initial ← startGkr State.zeros
     require! initial[valid] == 1
     let reduced ← compress initial
@@ -23,4 +22,4 @@ def verify : View (List Nat) := adder_do
     require! result[cursor] == (← View.calldataLength)
     require! (← terminal result) == 1
     -- The registry expects the public input first, then the chain hash.
-    return [cd 40, cd 72]
+    return [loadWord 40, loadWord 72]
