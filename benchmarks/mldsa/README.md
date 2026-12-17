@@ -2,34 +2,41 @@
 
 [Lean source](src/Main.lean) · [Manifest](Adder.toml) · [All benchmarks](../README.md)
 
-The verified kernel occupies **19,266 bytes** in one contract. The seed
-call costs **1,133,555 gas** through the [483-byte adapter](AdderVerifier.sol).
+The verified kernel occupies **19,843 bytes** in one contract. The seed
+call costs **1,131,367 gas** through the [483-byte adapter](AdderVerifier.sol).
 Adder used less gas than Fireblocks on all 100 known-answer calls, saving
-11,466,996 gas in total (6.64%). The previous column uses `021c476`.
+11,990,627 gas in total (6.95%). The previous column uses `520a6bb`.
 
 | Forge execution gas | Previous Adder | Adder | Fireblocks |
 | --- | ---: | ---: | ---: |
-| Seed including adapter | 1,136,588 | 1,133,555 | 1,217,945 |
-| KATs 0–24 | 31,457,109 | 31,384,446 | 33,696,923 |
-| KATs 25–49 | 37,385,060 | 37,318,085 | 39,997,393 |
-| KATs 50–74 | 43,305,704 | 43,244,657 | 46,294,257 |
-| KATs 75–99 | 49,222,477 | 49,167,538 | 52,593,149 |
-| **100 calls including adapter** | **161,370,350** | **161,114,726** | **172,581,722** |
+| Seed including adapter | 1,133,555 | 1,131,367 | 1,217,945 |
+| KATs 0–24 | 31,384,446 | 31,310,434 | 33,696,923 |
+| KATs 25–49 | 37,318,085 | 37,206,005 | 39,997,393 |
+| KATs 50–74 | 43,244,657 | 43,094,729 | 46,294,257 |
+| KATs 75–99 | 49,167,538 | 48,979,927 | 52,593,149 |
+| **100 calls including adapter** | **161,114,726** | **160,591,095** | **172,581,722** |
 
-The kernel grew from 19,123 bytes by 143 bytes. Without the adapter, the
-Forge seed fell from 1,130,074 to 1,127,041 gas. In revm, [KAT 11](fixtures/kat11.bin)
-fell from 1,247,827 to 1,244,875 gas and [KAT 43](fixtures/kat43.bin)
-from 1,558,423 to 1,555,819.
+The kernel grew by 577 bytes from 19,266 bytes. Without the adapter, the
+Forge seed fell from 1,127,041 to 1,124,853 gas. In revm, [KAT 11](fixtures/kat11.bin)
+fell from 1,244,875 to 1,241,907 gas and [KAT 43](fixtures/kat43.bin)
+from 1,555,819 to 1,550,892.
 
-SHAKE uses `ByteSwap.reverse256` and the packed roots come from `table!`.
+Runtime SHA-256 is `7a0d3c7c0beabc64c0d91c1968172a676a498506812fc86f32609ae962532a49`.
+
+All imperative functions use `adder_do` with `adder.coreOnly` enabled.
+SHAKE uses `ByteSwap.reverse256`. Both the Keccak round constants and
+packed roots use `table!`, which generates `roundConstants_lt` and `roots_lt`.
+The radix-4 loops compute successive indices by adding the stage stride
+and mask all four indices to expose their eight-bit bounds.
+
 Two specialized operations still pay for themselves. In paired builds on
 KATs 11 and 43, replacing [`reverse5`](src/Decode.lean) with byte swaps
 cost 81,945 and 81,975 extra gas. It reverses four five-byte windows in
-parallel at 51-bit spacing. Removing the six `&&& (N-1)` index masks in
+parallel at 51-bit spacing. In the previous implementation, removing the six `&&& (N-1)` index masks in
 the [radix-4 butterflies](src/Ntt.lean) cost 112,652 extra gas per call
 with the same byte-swap variant. The masks expose the index bounds.
 
-Verification passed for **39 proof modules**. The audit matched the kernel
+Verification passed for **38 proof modules**. The audit matched the kernel
 to `Verified.code`, passed both tamper checks and replayed the full proof
 with `leanchecker --fresh AuditReplay`. The expanded `verify` entry and
 the proof use `[propext, Quot.sound]`. Only the kernel has a compilation

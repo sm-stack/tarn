@@ -22,8 +22,8 @@ exponential input as two’s complement. Valid negative indices fail the
 unsigned bound against the coin count. Adder emits `view` in its JSON ABI.
 The Solidity reference declares the functions `pure`.
 
-The entire contract uses `set_option adder.coreOnly true`. The solvers use
-`adder_do` and the exponential uses explicit `Core.branch` and `Core.ret`.
+The entire contract uses `set_option adder.coreOnly true`. All four methods
+use `adder_do`, including the bound proof in the return value of `exp`.
 The reader translates these operations directly to `Ap`. In `solveY`, the balance
 loop checks the sum and product as `U256` operations and uses `require!`
 for the denominator. Failure stops the turn immediately. The Newton
@@ -49,7 +49,7 @@ convergence. Run `adder inspect --expanded` to see the Core operations.
 
 ## Verification boundary
 
-Adder checked 13 proof modules with `Adder.Kernel.GenArr`. For every call `cd`, `Verified.bytecode`
+Adder checked 12 proof modules with `Adder.Kernel.GenArr`. For every call `cd`, `Verified.bytecode`
 proves `Adder.Runs cd Verified.code (Adder.Outcome.of (contract.entry cd))`.
 This covers dispatch, decoding, arithmetic, returns and reverts in Adder’s
 gasless EVM model. Agreement with Solidity is tested. The theorem does
@@ -57,22 +57,22 @@ not establish equivalence to an upstream deployment, convergence of the
 real-valued equations, approximation error or sufficient gas.
 
 Runtime SHA-256 is
-`1f705813faba478cb54685e039b811029f2aede4f76d71df762a732ab395b83a`.
-The audit matched all 2,577 bytes, replayed the import closure with
+`5ad6c9063064311150429fd1d71f23b14200d4d5aae6d538b08b80c9cbe94376`.
+The audit matched all 2,570 bytes, replayed the import closure with
 `leanchecker --fresh AuditReplay` and reported exactly `[propext, Quot.sound]`.
 The checker rejected both an empty runtime and one starting with `INVALID`.
 Forge passed 14 tests, including 512 runs each for five fuzz tests.
 
 ## Osaka gas
 
-The 13 equally weighted fixtures use **39,292 gas**, down from **42,064**
-at `cc0e8c8` (6.59% less). Solidity via IR uses **74,150 gas**, so Adder
-saves **47.0%** overall. All nine pool calls improved and cost 32.1–52.1%
-less than Solidity. The four exponential fixtures are unchanged.
+The 13 equally weighted fixtures use **38,831 gas**, down from **42,064**
+at `cc0e8c8` (7.69% less). Solidity via IR uses **74,150 gas**, so Adder
+saves **47.6%** overall. All nine pool calls improved and cost 32.0–52.3%
+less than Solidity. The four exponential fixtures cost 3 more gas each.
 
 The total includes USDC/USDT, 3pool 90/5/5, 4pool and the first four
 exponential inputs below. The other rows are additional Forge measurements.
-The lower cutoff returns zero and costs 73 more gas than at `cc0e8c8`.
+The lower cutoff returns zero and costs 76 more gas than at `cc0e8c8`.
 
 Forge measures callee execution with `lastCallGas`, excluding transaction
 and caller overhead. The reference uses solc 0.8.30 via IR with 10,000
@@ -82,11 +82,11 @@ with creation bytes already in memory, including code deposit.
 
 | Metric | Adder at `cc0e8c8` | Current Adder | Solidity |
 | --- | ---: | ---: | ---: |
-| Runtime bytes | 3,459 | 2,577 | 2,825 |
-| Deployment gas | 724,724 | 548,089 | 597,800 |
-| Nine pool calls | 40,084 | 37,312 | 71,782 |
-| Four exponential calls | 1,980 | 1,980 | 2,368 |
-| **13 fixtures** | **42,064** | **39,292** | **74,150** |
+| Runtime bytes | 3,459 | 2,570 | 2,825 |
+| Deployment gas | 724,724 | 546,689 | 597,800 |
+| Nine pool calls | 40,084 | 36,839 | 71,782 |
+| Four exponential calls | 1,980 | 1,992 | 2,368 |
+| **13 fixtures** | **42,064** | **38,831** | **74,150** |
 
 Each pool cell shows **previous Adder → current Adder / Solidity** gas.
 These are synthetic pools with 18-decimal balances. The swap adds 10,000
@@ -95,21 +95,21 @@ for the last coin at 99% of D.
 
 | Pool | `get_D` | `get_y` | `get_y_D` |
 | --- | ---: | ---: | ---: |
-| USDC/USDT | 2,126 → 1,925 / 2,833 | 3,421 → 3,336 / 6,565 | 3,341 → 3,285 / 6,415 |
-| stETH/ETH | 5,345 → 4,619 / 7,657 | 3,421 → 3,336 / 6,565 | 3,341 → 3,285 / 6,415 |
-| 3pool balanced | 2,381 → 2,146 / 3,410 | 3,947 → 3,826 / 7,634 | 3,866 → 3,775 / 7,481 |
-| 3pool 90/5/5 | 6,074 → 5,263 / 9,149 | 4,409 → 4,230 / 8,748 | 4,574 → 4,381 / 9,152 |
-| 4pool 40/30/20/10 | 6,803 → 5,907 / 10,556 | 4,709 → 4,518 / 9,260 | 4,627 → 4,467 / 9,104 |
-| 8 coins | 9,719 → 8,483 / 16,184 | 5,633 → 5,468 / 10,751 | 5,537 → 5,417 / 10,583 |
+| USDC/USDT | 2,126 → 1,927 / 2,833 | 3,421 → 3,330 / 6,565 | 3,341 → 3,271 / 6,415 |
+| stETH/ETH | 5,345 → 4,429 / 7,657 | 3,421 → 3,330 / 6,565 | 3,341 → 3,271 / 6,415 |
+| 3pool balanced | 2,381 → 2,148 / 3,410 | 3,947 → 3,813 / 7,634 | 3,866 → 3,754 / 7,481 |
+| 3pool 90/5/5 | 6,074 → 5,073 / 9,149 | 4,409 → 4,219 / 8,748 | 4,574 → 4,363 / 9,152 |
+| 4pool 40/30/20/10 | 6,803 → 5,717 / 10,556 | 4,709 → 4,499 / 9,260 | 4,627 → 4,440 / 9,104 |
+| 8 coins | 9,719 → 8,293 / 16,184 | 5,633 → 5,416 / 10,751 | 5,537 → 5,357 / 10,583 |
 
 | `exp` input (raw signed integer) | Adder at `cc0e8c8` | Current Adder | Solidity |
 | --- | ---: | ---: | ---: |
-| −1000000000000000000 | 495 | 495 | 592 |
-| 0 | 495 | 495 | 592 |
-| 1000000000000000000 | 495 | 495 | 592 |
-| 100000000000000000000 | 495 | 495 | 592 |
-| −41446531673892822313 | 144 | 217 | 269 |
-| 135305999368893231588 | 495 | 495 | 592 |
+| −1000000000000000000 | 495 | 498 | 592 |
+| 0 | 495 | 498 | 592 |
+| 1000000000000000000 | 495 | 498 | 592 |
+| 100000000000000000000 | 495 | 498 | 592 |
+| −41446531673892822313 | 144 | 220 | 269 |
+| 135305999368893231588 | 495 | 498 | 592 |
 
 ## Reproduce
 
