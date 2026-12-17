@@ -192,7 +192,7 @@ def checkedPair (p : Pair) : May Pair := kernel_do
 
 plain_kernel checkedPair
 
-@[plain_fn] def small (x : Word) : May Word := kernel_do
+@[internal] def small (x : Word) : May Word := kernel_do
   require! x < 5
   return x
 
@@ -458,7 +458,7 @@ structure Span where
   start : Nat
   stop : Nat
 
-@[plain_fn] def checkedSpan [CallCtx] (pos : Nat) : May Span := kernel_do
+@[internal] def checkedSpan [CallCtx] (pos : Nat) : May Span := kernel_do
   let stop := pos + (byteAt pos).val
   require! pos < stop && stop <= calldataSize.val
   return ⟨pos, stop⟩

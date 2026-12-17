@@ -42,7 +42,7 @@ namespace Adder.Prelude
 export Adder (Call May Outcome wclz)
 
 /-- ABI argument i after the four-byte selector, zero padded like CALLDATALOAD. -/
-@[adder_pure] def argWord (cd : Call) (i : Nat) := cd (wadd 4 (wmul 32 i))
+@[pure] def argWord (cd : Call) (i : Nat) := cd (wadd 4 (wmul 32 i))
 def arg0 (cd : Call) := cd 4
 def arg1 (cd : Call) := cd 36
 
@@ -235,6 +235,10 @@ def Adder.U256.clz (x : Adder.U256) : Adder.U256 :=
       split <;> omega
     exact Nat.lt_of_le_of_lt h (by decide)⟩
 
+/-- EVM exponentiation, wrapping modulo 2^256. -/
+@[adder_leaf] def Adder.U256.wexp (base exponent : Adder.U256) : Adder.U256 :=
+  ⟨Adder.wexp base.val exponent.val, Nat.mod_lt _ (by decide)⟩
+
 def Adder.U256.mulmod (a b m : Adder.U256) : Adder.U256 :=
   ⟨Adder.wmulmod a.val b.val m.val, by
     unfold Adder.wmulmod
@@ -248,7 +252,7 @@ namespace Adder.Surface
 export Adder.U256 (clz)
 export Adder (ChainCtx CallCtx hashTwo May U256 I256 I128 IntN Bytes32 Address CallArray)
 namespace U256
-export Adder.U256 (max)
+export Adder.U256 (max wexp)
 end U256
 
 structure BytesSlice where
@@ -344,23 +348,23 @@ structure BytesN (n : Nat) (offset : Nat := 0) where
   word : Nat
   deriving Inhabited
 
-@[adder_pure] abbrev Bytes18 := BytesN 18
+@[pure] abbrev Bytes18 := BytesN 18
 abbrev Bytes8 := BytesN 8
 abbrev Bytes7 := BytesN 7
 abbrev Bytes4 := BytesN 4
 abbrev UInt8 := BytesN 1 31
 
-@[adder_pure] def Bytes8.zero : Bytes8 := ⟨0⟩
+@[pure] def Bytes8.zero : Bytes8 := ⟨0⟩
 def Bytes8.ofU32 (x : Nat) : Bytes8 := ⟨wshl 192 x⟩
 def Bytes8.tree (level index : Nat) : Bytes8 :=
   ⟨wor (wshl 224 level) (wshl (wsub 192 level) index)⟩
-@[adder_pure] def Bytes7.ofU32 (x : Nat) : Bytes7 := ⟨wshl 224 x⟩
+@[pure] def Bytes7.ofU32 (x : Nat) : Bytes7 := ⟨wshl 224 x⟩
 def Bytes4.toNat (x : Bytes4) := wshr 224 x.word
-@[adder_pure] def Bytes18.padded (x : Bytes18) := wshl 112 (wshr 112 x.word)
+@[pure] def Bytes18.padded (x : Bytes18) := wshl 112 (wshr 112 x.word)
 def nibbleAt (x i : Nat) := wand (wshr (wsub 252 (wmul 4 i)) x) 15
 
 def UInt8.ofNat (x : Nat) : UInt8 := ⟨x⟩
-@[adder_pure] def Bytes8.counter (x : Nat) : BytesN 8 24 := ⟨x⟩
+@[pure] def Bytes8.counter (x : Nat) : BytesN 8 24 := ⟨x⟩
 
 /-- Each component contributes big-endian (word, offset, width) cuts. -/
 class KeccakPart (α : Type) where
@@ -377,7 +381,7 @@ instance : KeccakPart _root_.UInt8 := ⟨fun x => [(x.toNat,31,1)]⟩
 instance : KeccakPart (Array (BytesN n off)) :=
   ⟨fun xs => Read.packedPartsOf xs BytesN.word off n⟩
 
-@[adder_pure] def digest [KeccakPart α] (cd : Call) (x : α) := keccakOf cd (KeccakPart.parts x)
+@[pure] def digest [KeccakPart α] (cd : Call) (x : α) := keccakOf cd (KeccakPart.parts x)
 
 def keccak [KeccakPart α] (x : α) : View Bytes32 :=
   fun cd => pure ⟨digest cd x, Nat.mod_lt _ (by decide)⟩
@@ -431,7 +435,7 @@ def readU16 (pos : Nat) : View Nat := fun cd => pure (wshr 240 (cd pos))
 
 end Adder.Surface
 
-@[adder_pure] def Adder.Bytes32.high18 (x : Adder.Bytes32) : Adder.Surface.Bytes18 := ⟨x.val⟩
+@[pure] def Adder.Bytes32.high18 (x : Adder.Bytes32) : Adder.Surface.Bytes18 := ⟨x.val⟩
 
 -- When writing View algorithms on packed Nat lanes and array indices,
 -- use word semantics. U256 and other types keep their own instances.
@@ -450,12 +454,12 @@ end Adder.Surface.View
 
 namespace Adder.Surface
 def bytes32At (pos : Nat) : View Bytes32 := fun cd => pure (Word256.read cd pos)
-@[adder_pure] def lane16 (x : Bytes32) (i : Nat) := wand (wshr (wsub 240 (wmul 16 i)) x.val) 65535
-@[adder_pure] def keyNibble (x : Bytes32) (i : Nat) := wshr 252 (wshl (wmul i 4) x.val)
-@[adder_pure] def pathBits (x : Bytes32) (depth shift : Nat) := wshl shift (wshr shift (wshl (wmul 4 depth) x.val))
+@[pure] def lane16 (x : Bytes32) (i : Nat) := wand (wshr (wsub 240 (wmul 16 i)) x.val) 65535
+@[pure] def keyNibble (x : Bytes32) (i : Nat) := wshr 252 (wshl (wmul i 4) x.val)
+@[pure] def pathBits (x : Bytes32) (depth shift : Nat) := wshl shift (wshr shift (wshl (wmul 4 depth) x.val))
 end Adder.Surface
 
 namespace Adder.Surface
-@[adder_pure] def high18 (x : Nat) : Bytes18 := ⟨x⟩
-@[adder_pure] def high4 (x : Nat) : Bytes4 := ⟨x⟩
+@[pure] def high18 (x : Nat) : Bytes18 := ⟨x⟩
+@[pure] def high4 (x : Nat) : Bytes4 := ⟨x⟩
 end Adder.Surface

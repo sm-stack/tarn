@@ -10,7 +10,7 @@ namespace GKR
 
 -- The twelve mutable header words are separate from the proof.
 -- Offsets are relative to layerStart, including the 384-byte prefix.
-@[adder_pure] def rawAt (cd : Call) (o : Nat) := cd (layerStart+o) >>> 128
+@[pure] def rawAt (cd : Call) (o : Nat) := cd (layerStart+o) >>> 128
 
 -- Recover the omitted linear term from p(0)+p(1)=claim. Absorb the
 -- four coefficients in ascending order and evaluate at the checked point.
@@ -35,7 +35,7 @@ def cubic (h claim pos x raw : Nat) : View (Nat × Nat × Nat) := adder_do
   let v := E4.add c0 (mul x (E4.add c1 (mul x (E4.add c2 (mul x c3)))))
   return (rdigest,v,valid)
 
-@[adder_pure] def factor (x y : Nat) :=
+@[pure] def factor (x y : Nat) :=
   -- Doubling a canonical element still fits each 32-bit lane.
   E4.add (E4.sub (E4.sub 1 x) y) (mul x (y+y))
 
@@ -84,7 +84,7 @@ def checkLayer (p : Array Nat) (pos n num den line h left : Nat) :
   let (next, _, ok) ← reduceLayer p digest pos n claim line target
   return (← View.keccakPacked [(next,0,32),(ab,0,32),(cdPair,0,32)],valid &&& correct &&& ok)
 
-@[plain_fn] def evaluateLine (cd : Call) (pos x : Nat) :=
+@[internal] def evaluateLine (cd : Call) (pos x : Nat) :=
   let (a,b) := reversePair (cd (layerStart+pos))
   plus a (mul x (minus b a))
 
@@ -120,5 +120,5 @@ def verifyRounds (p : Array Nat) : View (Array Nat) := adder_do
     out[Outcome.left] := left
     return out
 
-@[plain_fn] def outcome (p : Array Nat) :=
+@[internal] def outcome (p : Array Nat) :=
   (p[Outcome.valid]!,p[Outcome.numer]!,p[Outcome.denom]!,p[Outcome.line]!,p[Outcome.digest]!)

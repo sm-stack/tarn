@@ -724,7 +724,7 @@ partial def enter (fenv : Array Expr) (f : Expr) (aenv : Array Expr) (args : Arr
     function is given only some of its arguments: then it is written out. -/
 partial def call (name : Name) (us : List Level) (args : Array Expr) : ReadM (Option Expr) := do
   let fail {α : Type} (why : String) : ReadM α :=
-    throwError "the reader cannot read a call of {name}, a function kept as one (`plain_fn`): {why}"
+    throwError "the reader cannot read a call of {name}, a function kept as one (`internal`): {why}"
   let .defnInfo info ← getConstInfo name | fail "it is no definition"
   -- Which parameters are the call, the others being numbers.
   let (takes, results) ← forallTelescope info.type fun xs result => do
@@ -1353,7 +1353,7 @@ partial def ajoin (result cnd : Expr) (sa sb : Nat) (ia : Array Item) (ra : Opti
     kernel. Read each body once per frame shape, including its checks. -/
 partial def acall (name : Name) (us : List Level) (args : Array Expr) : ReadM (Option Expr) := do
   let fail {α : Type} (why : String) : ReadM α :=
-    throwError "the reader cannot read a call of {name}, a function kept as one (`plain_fn`): {why}"
+    throwError "the reader cannot read a call of {name}, a function kept as one (`internal`): {why}"
   let .defnInfo info ← getConstInfo name | fail "it is no definition"
   let (takes, result) ← forallTelescope info.type fun xs result => do
     let mut takes : Array (Option Expr) := #[]
@@ -1454,7 +1454,7 @@ partial def parts (k : Nat) (env : Array Expr) (e : Expr) : ReadM (Array (Expr �
     of its own. List the values it takes from outside the loop. -/
 partial def loop (env : Array Expr) (args : Array Expr) : ReadM Expr := do
   let fail {α : Type} (why : String) : ReadM α := throwError "the reader cannot read a loop: {why}"
-  if (← get).level > 0 then fail "it is inside a loop's body: put it in a function the body calls (`plain_fn`)"
+  if (← get).level > 0 then fail "it is inside a loop's body: put it in a function the body calls (`internal`)"
   let count := (← nat env args[1]!).1
   -- The state: a number or a tuple of them.
   let k ← size (← headForm (args[0]!.instantiateRev env)) fail

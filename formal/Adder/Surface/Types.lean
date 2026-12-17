@@ -17,7 +17,7 @@ structure Word256 (domain : Domain) where
 abbrev U256 := Word256 .uint
 abbrev Surface.Word := Word256 .word
 def U256.max : U256 := ⟨2^256 - 1, by decide⟩
-@[adder_pure] abbrev Bytes32 := Word256 .digest
+@[pure] abbrev Bytes32 := Word256 .digest
 
 /-- A signed lane in a 256-bit EVM word. ABI widths are multiples of 8. -/
 structure IntN (bits : Nat) where

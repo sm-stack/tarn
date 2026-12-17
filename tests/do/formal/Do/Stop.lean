@@ -63,7 +63,7 @@ plain_kernel firstOver
 
 /-- What a turn of `mixUntil` does with a hash: a function of the kernel,
     called. -/
-@[plain_fn] def blend (acc h : Nat) : Nat := wadd (wmul acc 3) h
+@[internal] def blend (acc h : Nat) : Nat := wadd (wmul acc 3) h
 
 /-- `mixUntil(uint256[] xs, uint256 salt)`: the words before the first
     zero, each hashed after `salt` and blended into what the ones before

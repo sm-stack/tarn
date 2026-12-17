@@ -10,7 +10,7 @@ set_option maxRecDepth 32000
 
 namespace Whir
 
-@[adder_pure] def ground (h : Nat) := wiszero (h &&& (0xffffff07 <<< 224))
+@[pure] def ground (h : Nat) := wiszero (h &&& (0xffffff07 <<< 224))
 
 def batch (seed : Nat) : View (Nat × Nat × Nat × Nat) := adder_do
   let cd ← context
@@ -87,9 +87,9 @@ def horner (s : Array Nat) (x : Nat) : View Nat := adder_do
 
 -- Rows of multiplication by a + bX + cX² + dX³, with X⁴ = 3.
 -- Reduce wrapped coefficients now so every matrix entry is below p.
-@[adder_pure] def row (a b c d : Nat) := a + (b <<< 64) + (c <<< 128) + (d <<< 192)
+@[pure] def row (a b c d : Nat) := a + (b <<< 64) + (c <<< 128) + (d <<< 192)
 
-@[plain_fn] def matrix (q : Nat) :=
+@[internal] def matrix (q : Nat) :=
   let a := q &&& 0xffffffff
   let b := (q >>> 32) &&& 0xffffffff
   let c := (q >>> 64) &&& 0xffffffff
@@ -105,12 +105,12 @@ def horner (s : Array Nat) (x : Nat) : View Nat := adder_do
 -- Swapping bytes within each 32-bit field leaves the fields in reverse
 -- lane order. The top lane of the word product is then the dot product:
 -- no lower lane can carry since 4*(p-1)^2 < 2^64.
-@[adder_pure] def spread (x : Nat) :=
+@[pure] def spread (x : Nat) :=
   let (a,b) := splitPair x
   a ||| (b <<< 64)
-@[adder_pure] def dot (x y : Nat) := (x*y) >>> 192
+@[pure] def dot (x y : Nat) := (x*y) >>> 192
 
-@[plain_fn] def unpackPair (x : Nat) :=
+@[internal] def unpackPair (x : Nat) :=
   let y := swap x 0x00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff 8
   let z := swap y 0x0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff 16
   (spread (z >>> 128),spread (z &&& wide))
@@ -185,9 +185,9 @@ def query (input : Array Nat) (r h n dst lam : Nat) : View (Array Nat) := adder_
     return s
 
 -- Independent arithmetic entry points keep this array pass self-contained.
-@[plain_fn] def monoMul (x y : Nat) := E4.product x y
-@[plain_fn] def monoPlus (x y : Nat) := E4.add x y
-@[plain_fn] def monoMinus (x y : Nat) := E4.sub x y
+@[internal] def monoMul (x y : Nat) := E4.product x y
+@[internal] def monoPlus (x y : Nat) := E4.add x y
+@[internal] def monoMinus (x y : Nat) := E4.sub x y
 
 -- Pair consecutive factors (1-a+a*x)(1-b+b*x²). Each coefficient
 -- is canonical. Four products of base-field elements fit a 64-bit lane.
@@ -315,7 +315,7 @@ def observeOod (input : Array Nat) (seed folded r ood : Nat) : View (Array Nat) 
     return s
 
 -- Read the opening before reusing its slot for the next coefficient.
-@[plain_fn] def accumulate (claim value coeff x : Nat) :=
+@[internal] def accumulate (claim value coeff x : Nat) :=
   let weight := mul coeff x
   (E4.add claim (mul value weight), weight)
 

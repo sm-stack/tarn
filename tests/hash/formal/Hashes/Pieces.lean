@@ -90,7 +90,7 @@ def chain3 (cd : Call) (a sigma : Nat) : Nat := step cd a 2 (step cd a 1 (step c
 
 /-- `n` steps of a hash of two words from `value`, under `a`: a function
     that holds a loop. -/
-@[plain_fn] def walk (cd : Call) (a value n : Nat) : Nat :=
+@[internal] def walk (cd : Call) (a value n : Nat) : Nat :=
   iterate n value fun _ v => keccakOf cd [(a, 0, 32), (v, 0, 32)]
 
 /-- `leaf4(uint256 a, uint256 h, bytes32 x0, bytes32 x1, bytes32 x2,

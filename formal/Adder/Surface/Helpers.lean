@@ -6,7 +6,7 @@ namespace Adder.Surface.Forward
 open Lean
 
 initialize pureHelpers : TagAttribute ←
-  registerTagAttribute `adder_pure "bounded arithmetic helper usable in adder_do"
+  registerTagAttribute `pure "bounded arithmetic helper usable in adder_do"
 
 -- Reserve opaque leaves for library operations that the reader handles
 -- directly or whose implementation lies outside the arithmetic grammar.

@@ -16,13 +16,14 @@ def foldWords (f : Nat → Nat → Nat) (a : Nat) (xs : Array Nat) : View Nat :=
       acc := f acc xs[i]
     return acc
 
+open scoped Adder.Surface.WordOps in
 def combine (seed : Nat) : View (Nat × Nat × Nat) := adder_do
   unchecked do
-    let xs ← tabulateWords 8 (Adder.wadd seed)
-    let ys ← tabulateWords xs.size (fun i => Adder.wmul xs[i] 2)
+    let xs ← tabulateWords 8 (fun i => seed + i)
+    let ys ← tabulateWords xs.size (fun i => xs[i] * 2)
     let n := if Adder.wlt xs.size ys.size ≠ 0 then xs.size else ys.size
-    let zs ← tabulateWords n (fun i => Adder.wadd xs[i] ys[i])
-    let total ← foldWords Adder.wadd 0 zs
-    let small ← foldWords (fun acc x => Adder.wand acc (Adder.wlt x 100)) 1 zs
-    let found ← foldWords (fun acc x => Adder.wor acc (Adder.weq x 12)) 0 zs
+    let zs ← tabulateWords n (fun i => xs[i] + ys[i])
+    let total ← foldWords (fun acc x => acc + x) 0 zs
+    let small ← foldWords (fun acc x => acc &&& Adder.wlt x 100) 1 zs
+    let found ← foldWords (fun acc x => acc ||| Adder.weq x 12) 0 zs
     return (total, small, found)

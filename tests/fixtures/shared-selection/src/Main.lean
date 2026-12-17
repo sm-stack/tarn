@@ -3,7 +3,7 @@ import Adder.Prelude
 open Adder.Surface
 open scoped Adder.Surface.WordOps
 
-@[abi "point(uint256,uint256)(uint256)"]
+@[external "point(uint256,uint256)(uint256)"]
 def point (flags x : Nat) : Nat := Id.run kernel_do
   let mut a := Array.replicate 4 0
   for i in [0:32] do

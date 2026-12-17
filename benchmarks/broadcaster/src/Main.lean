@@ -3,17 +3,17 @@ open Adder.Surface
 open Adder.Surface.View
 open Adder.Surface.WordOps
 
-@[adder_pure] private abbrev rlpString : Nat := 0x80
-@[adder_pure] private abbrev rlpSingle : Nat := 0x81
-@[adder_pure] private abbrev rlpHash : Nat := 0xa0
-@[adder_pure] private abbrev rlpList : Nat := 0xc0
-@[adder_pure] private abbrev shortLimit : Nat := 55
-@[adder_pure] private abbrev longStart : Nat := 56
-@[adder_pure] private abbrev branchArity : Nat := 17
-@[adder_pure] private abbrev keyNibbles : Nat := 64
-@[adder_pure] private abbrev accountFields : Nat := 4
-@[adder_pure] private abbrev stateRootIdx : Nat := 3
-@[adder_pure] private abbrev storageRootIdx : Nat := 2
+@[pure] private abbrev rlpString : Nat := 0x80
+@[pure] private abbrev rlpSingle : Nat := 0x81
+@[pure] private abbrev rlpHash : Nat := 0xa0
+@[pure] private abbrev rlpList : Nat := 0xc0
+@[pure] private abbrev shortLimit : Nat := 55
+@[pure] private abbrev longStart : Nat := 56
+@[pure] private abbrev branchArity : Nat := 17
+@[pure] private abbrev keyNibbles : Nat := 64
+@[pure] private abbrev accountFields : Nat := 4
+@[pure] private abbrev stateRootIdx : Nat := 3
+@[pure] private abbrev storageRootIdx : Nat := 2
 
 error! InvalidRlp()
 error! InvalidRoot()

@@ -1,7 +1,7 @@
 import Adder.Surface.Library
 open Adder
 
-@[plain_fn] def mix (x : Nat) :=
+@[internal] def mix (x : Nat) :=
   wxor (wmul x 17) (wshr 8 x)
 
 def target (x y : Nat) := wexp (wadd (mix x) (mix y)) 2

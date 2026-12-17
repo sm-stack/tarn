@@ -7,8 +7,8 @@ open Adder (choose wiszero wmod)
 open E4 FS
 set_option maxRecDepth 32000
 
-@[adder_pure] def felt (v i : Nat) := wmod ((v >>> (32*i)) &&& 0xffffffff) prime
-@[plain_fn] def rootHalf (v : Nat) :=
+@[pure] def felt (v i : Nat) := wmod ((v >>> (32*i)) &&& 0xffffffff) prime
+@[internal] def rootHalf (v : Nat) :=
   let t := reverseField v
   reverseField (felt t 0 + (felt t 1 <<< 32) + (felt t 2 <<< 64) + (felt t 3 <<< 96))
 
@@ -34,7 +34,7 @@ def absorb : View Nat := adder_do
     h ← View.keccakPacked [(h,0,32),(0x6300000074000000000000000000000000000000000000000000000000000000,0,8),((← View.loadWord 44518),0,4)]
     return h
 
-@[plain_fn] def weights (first second : Nat) :=
+@[internal] def weights (first second : Nat) :=
   let x := first &&& wide
   let y := second &&& wide
   let z := first >>> 128
@@ -48,20 +48,20 @@ def absorb : View Nat := adder_do
   let k := mul w f
   (x,minus f k,minus c (mul w c),minus e g,minus b (mul w b),g,k)
 
-@[plain_fn] def interpolate (a b x : Nat) := E4.add a (mul x (E4.sub b a))
+@[internal] def interpolate (a b x : Nat) := E4.add a (mul x (E4.sub b a))
 
-@[plain_fn] def foldPair (v x : Nat) :=
+@[internal] def foldPair (v x : Nat) :=
   let (a,b) := reversePair v
   interpolate a b x
 
-@[adder_pure] def block4 (cd : Call) (p : Array Nat) (pos : Nat) :=
+@[pure] def block4 (cd : Call) (p : Array Nat) (pos : Nat) :=
   interpolate (foldPair (cd pos) p[Layer.line]!) (foldPair (cd (pos+32)) p[Layer.line]!) p[Layer.coords 0]!
 
-@[adder_pure] def term (p : Array Nat) (i j : Nat) :=
+@[pure] def term (p : Array Nat) (i j : Nat) :=
   let x := p[Layer.coords 2+j]!
   choose ((i >>> j) &&& 1) x (minus 1 x)
 
-@[adder_pure] def weighted (p : Array Nat) (i value : Nat) :=
+@[pure] def weighted (p : Array Nat) (i value : Nat) :=
   let a := mul (term p i 0) (term p i 1)
   let b := mul (term p i 2) (term p i 3)
   mul (mul a b) (mul value (term p i 4))

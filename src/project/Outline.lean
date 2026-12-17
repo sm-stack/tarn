@@ -10,4 +10,4 @@ run_cmd do
       unless 1 ≤ xs.size && xs.size ≤ 4 && (← whnf result).isConstOf ``Nat do return false
       xs.allM fun x => do return (← whnf (← inferType x)).isConstOf ``Nat
     if scalar then
-      elabCommand (← `(attribute [plain_fn] $(mkIdent (`_root_ ++ name))))
+      elabCommand (← `(attribute [internal] $(mkIdent (`_root_ ++ name))))

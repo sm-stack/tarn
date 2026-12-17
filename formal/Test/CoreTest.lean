@@ -68,7 +68,7 @@ plain_kernel direct
 
 def unmarked (n : Nat) : Nat := n + 1
 def bypass (n : Nat) : View Nat := Core.ret (unmarked n)
-/-- error: adder_do: unsupported pure helper 'DirectReader.unmarked', mark arithmetic definitions @[adder_pure] -/
+/-- error: adder_do: unsupported pure helper 'DirectReader.unmarked', mark arithmetic definitions @[pure] -/
 #guard_msgs in
 plain_kernel bypass
 

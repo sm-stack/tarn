@@ -29,7 +29,7 @@ def readTable (x : Nat) : View Nat := adder_do
   require! t[0] == x, stringPayload "entry"
   return t[3]
 
-@[abi "checkLayout(uint256)(uint256)"]
+@[external "checkLayout(uint256)(uint256)"]
 def checkLayout (x : Nat) : View Nat := adder_do
   let y ← checkedWords x
   readTable y

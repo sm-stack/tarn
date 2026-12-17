@@ -3,7 +3,7 @@ open Adder.Surface
 
 set_option adder.closedFrames true
 
-@[plain_fn] def divide (x y : U256) : View U256 := adder_do
+@[internal] def divide (x y : U256) : View U256 := adder_do
   return ← x / y
 
 @[external] def conditional (x y : U256) : View U256 := adder_do
@@ -15,7 +15,7 @@ set_option adder.closedFrames true
 @[external] def subtract (x y : U256) : View U256 := adder_do
   return ← x - y
 
-@[plain_fn] def minus (x y : U256) : View U256 := adder_do
+@[internal] def minus (x y : U256) : View U256 := adder_do
   return ← x - y
 
 @[external] def chooseCall (x y : U256) : View U256 := adder_do

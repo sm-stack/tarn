@@ -24,7 +24,7 @@ def parseShort (s : BytesSlice) : Option RlpItem :=
   else if tag < 248 ∧ tail.len = wsub tag 192 then some (.list tail)
   else none
 
-@[abi "parse(bytes)(uint256)"]
+@[external "parse(bytes)(uint256)"]
 def parse (s : BytesSlice) : May Nat := kernel_do
   match parseShort s with
   | none => throw []

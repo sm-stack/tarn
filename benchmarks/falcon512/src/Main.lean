@@ -6,19 +6,19 @@ open Adder.Surface Adder.Swar
 open Adder.Surface.View
 open Adder.Surface.WordOps
 
-@[adder_pure] private abbrev sigBound : Nat := 34034726
-@[adder_pure] private abbrev rejectBound : Nat := 61445
-@[adder_pure] private abbrev invN : Nat := 12265
-@[adder_pure] private abbrev halfQ : Nat := 6144
-@[adder_pure] private abbrev saltBytes : Nat := 40
-@[adder_pure] private abbrev u16Mask : Nat := 0xffff
-@[adder_pure] private abbrev degree : Nat := 512
+@[pure] private abbrev sigBound : Nat := 34034726
+@[pure] private abbrev rejectBound : Nat := 61445
+@[pure] private abbrev invN : Nat := 12265
+@[pure] private abbrev halfQ : Nat := 6144
+@[pure] private abbrev saltBytes : Nat := 40
+@[pure] private abbrev u16Mask : Nat := 0xffff
+@[pure] private abbrev degree : Nat := 512
 
 packedLayout! FalconHeader [
   len : u32, key : bytes 1024, nonpayable, salt : bytes 40,
   slice message : len max < 65536, rest payload] <
 
-@[adder_pure] private abbrev modulus : Nat := 12289
+@[pure] private abbrev modulus : Nat := 12289
 
 -- The stage geometry keeps all four indices inside the 512-word buffer.
 private def forwardStep (input : Array Nat) (j shift : Nat) : View (Array Nat) := adder_do

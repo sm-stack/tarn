@@ -17,13 +17,13 @@ def divide (ah al sh sl ih il : Nat) : View (Nat × Nat) := adder_do
   require! equal (field check) one == 1, stringPayload "bad inverse hint"
   scalarMul ah al ih il
 
-@[adder_pure] abbrev Step := Nat × Nat × Nat × Nat × Nat
+@[pure] abbrev Step := Nat × Nat × Nat × Nat × Nat
 
-@[adder_pure] def stepResult (a : Point) (pos : Nat) : Step := (a.x.hi, a.x.lo, a.y.hi, a.y.lo, pos)
+@[pure] def stepResult (a : Point) (pos : Nat) : Step := (a.x.hi, a.x.lo, a.y.hi, a.y.lo, pos)
 
-@[adder_pure] def absent (a : Point) := isZero a.x &&& isZero a.y
+@[pure] def absent (a : Point) := isZero a.x &&& isZero a.y
 
-@[plain_fn] def finish (xh xl yh yl bxh bxl mh ml : Nat) : Nat × Nat × Nat × Nat :=
+@[internal] def finish (xh xl yh yl bxh bxl mh ml : Nat) : Nat × Nat × Nat × Nat :=
   let ax : F := ⟨xh, xl⟩
   let m : F := ⟨mh, ml⟩
   let x := sub (sub (sq m) ax) ⟨bxh, bxl⟩
@@ -87,7 +87,7 @@ def window (u : F) (j : Nat) : Nat :=
   let bits := (u.lo >>> j) ||| (u.hi >>> (Adder.wsub j 256))
   bits &&& Adder.choose (Adder.weq j 255) 1 7
 
-@[plain_fn] def windowIndex (uh ul vh vl j : Nat) : Nat :=
+@[internal] def windowIndex (uh ul vh vl j : Nat) : Nat :=
   let active := Adder.weq (j % 3) (Adder.wlt 255 j)
   active * (8 * window ⟨uh, ul⟩ j + window ⟨vh, vl⟩ j)
 

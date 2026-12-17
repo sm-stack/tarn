@@ -18,7 +18,7 @@ list of numbers or an `Outcome`, declares
 
 so that a theorem about `f.kernel`'s bytecode becomes one about `f`.
 
-A function marked `@[plain_fn]`, of numbers, that returns a number or a
+A function marked `@[internal]`, of numbers, that returns a number or a
 tuple of numbers, is kept a function of the kernel where `f` or another
 such function calls it: its body is read once, on its own, and each use is
 a call. Its arguments and its results are words. `f` then gets a second
@@ -80,7 +80,7 @@ An array is made by `Array.replicate n 0`, which the code's checker follows only
 after `if n ≥ 2 ^ 32 then throw []`, read by `a[i]!` and `a.size`,
 written by `a := a.set! i v`, and hashed by
 `keccakBytes cd (arrBytes a 0 a.size 32)`; it may be a state of a `for`,
-and an argument and a result of a `@[plain_fn]` function. A closed
+and an argument and a result of an `@[internal]` function. A closed
 literal array is read by value and shared within its scope. It has
 no mutable state to carry. A literal with runtime fields is built by
 writes to a fresh array. A call to `Array.replicate` remains a fresh
@@ -109,7 +109,7 @@ follows the `if` is read as that side's. An `if` with a call on each side
 is two calls and a choice of what they give. Nested ranges use separate
 frames. A pure loop's Boolean fields become words by `loopId_link`.
 
-A function marked `plain_fn` that loops a count given it, where every
+A function marked `internal` that loops a count given it, where every
 place it is called gives a count with a bound the reader knows (a mask, a
 remainder, a number written less such a one; at most `uptoMost`), is
 declared once more by cases of the count, each case the loop written out

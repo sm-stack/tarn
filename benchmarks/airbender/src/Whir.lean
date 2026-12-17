@@ -24,11 +24,11 @@ def power (root exponent : Nat) : View Nat := adder_do
     x := mul w w
   return v
 
-@[adder_pure] def reverseStep (x : Nat)
+@[pure] def reverseStep (x : Nat)
     (m k : Nat) := ((x >>> k) &&& m) ||| ((x &&& m) <<< k)
 
 -- Low coset bits become the most significant path bits in reverse order.
-@[plain_fn] def physical (idx : Nat)
+@[internal] def physical (idx : Nat)
     (bits coset : Nat) :=
   let a := reverseStep idx 0x5555 1
   let b := reverseStep a 0x3333 2
@@ -36,7 +36,7 @@ def power (root exponent : Nat) : View Nat := adder_do
   let d := reverseStep c 0xff 8
   (idx >>> coset) ||| ((d >>> (16-coset)) <<< (bits-coset))
 
-@[adder_pure] def parent (cd : Call)
+@[pure] def parent (cd : Call)
     (h sibling : Nat) (bit : Nat) :=
   let flip := (h ^^^ sibling)*bit
   Adder.keccak cd [h ^^^ flip, sibling ^^^ flip] &&& digestMask

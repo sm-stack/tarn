@@ -74,7 +74,7 @@ def noReturn (n : Nat) : View Nat := adder_do
     return i
   return 0
 
-/-- error: adder_do: unsupported pure helper 'Nat.succ', mark arithmetic definitions @[adder_pure] -/
+/-- error: adder_do: unsupported pure helper 'Nat.succ', mark arithmetic definitions @[pure] -/
 #guard_msgs in
 def noHelper (n : Nat) : View Nat := adder_do
   return Nat.succ n
@@ -202,8 +202,8 @@ buffer! Scratch [pad : 1, lane : 4]
 table! roots : Array Nat := #[3, 5, 7, 9]
 packedLayout! Header [version : u8 == 1, n : u16, slice data : n max 256] exact
 
-@[plain_fn] def pair (i : Nat) : Nat × Nat := (i, Adder.wadd i 1)
-@[plain_fn] def build (n : Nat) : View (Array Nat) := adder_do
+@[internal] def pair (i : Nat) : Nat × Nat := (i, Adder.wadd i 1)
+@[internal] def build (n : Nat) : View (Array Nat) := adder_do
   let mut buf := Scratch.zeros
   let mut acc := (n, n)
   for i in [0:4] do
@@ -251,7 +251,7 @@ def nested (n : Nat) : View Nat := adder_do
 plain_kernel nested
 
 def Missing : List Nat := [22]
-@[plain_fn] def lookup (n : Nat) : View (Option Pair) := adder_do
+@[internal] def lookup (n : Nat) : View (Option Pair) := adder_do
   if n == 0 then return none
   else return some (Pair.mk n n)
 def optEntry (n : Nat) : View Nat := adder_do
@@ -293,7 +293,7 @@ def prefixEntry (n : Nat) : View Nat := adder_do
   return Adder.wadd h d
 plain_kernel prefixEntry
 
-@[plain_fn] def lanes (a : Array Nat) (n : Nat) : View (Nat × Nat) := adder_do
+@[internal] def lanes (a : Array Nat) (n : Nat) : View (Nat × Nat) := adder_do
   let x := a[n]
   return (x, Adder.wadd x 1)
 
@@ -325,7 +325,7 @@ example (cd : Adder.Call) : tailBreak 6 cd = .ok 6 := by
   rfl
 
 
-@[plain_fn] def freshArray (n : Nat) : Array Nat := Array.replicate 4 n
+@[internal] def freshArray (n : Nat) : Array Nat := Array.replicate 4 n
 def useArray (n : Nat) : View Nat := adder_do
   let a := freshArray n
   return a[n]
@@ -361,7 +361,7 @@ example (cd : Adder.Call) : folded 2 cd = .ok 8 := by
 
 -- The result of a retained frame is unpacked into slots before the next
 -- loop. The second loop returns an option whose success arm can revert.
-@[plain_fn] def countPair (n : Nat) : View Pair := adder_do
+@[internal] def countPair (n : Nat) : View Pair := adder_do
   let mut x := 0
   for _ in [0:n] do
     x := Adder.wadd x 1
@@ -477,7 +477,7 @@ def bounded (x : U256) : View U256 := adder_do
 
 -- A closed table lookup after a pure frame must preserve the fallible
 -- frame and the identity continuation for its two result slots.
-@[plain_fn] def checkedPair (a b : Nat) : View (Nat × Nat) := adder_do
+@[internal] def checkedPair (a b : Nat) : View (Nat × Nat) := adder_do
   require! a < b
   return (a, b)
 
@@ -489,7 +489,7 @@ set_option adder.closedFrames true in
 plain_kernel closedPair
 
 -- Both frames must stay visible when a View body is just a tail call.
-@[plain_fn] def tailPair (x : Nat) : View (Nat × Nat) := adder_do
+@[internal] def tailPair (x : Nat) : View (Nat × Nat) := adder_do
   checkedPair x 5
 
 def viaTail (x : Nat) : View (Nat × Nat) := adder_do
@@ -569,11 +569,11 @@ end CoreAbi
 namespace ForwardArgs
 open Adder.Surface
 
-@[adder_pure] def square (n : Nat) :=
+@[pure] def square (n : Nat) :=
   let (x, y) := (n, n)
   mulmod x y 17
 
-@[plain_fn] def write (a : Array Nat) (value : Nat) : View (Array Nat) := adder_do
+@[internal] def write (a : Array Nat) (value : Nat) : View (Array Nat) := adder_do
   let mut a := a
   a[0] := square value
   return a

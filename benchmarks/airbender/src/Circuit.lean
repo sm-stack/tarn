@@ -11,23 +11,23 @@ structure Fraction where
   num : Nat
   den : Nat
 
-@[adder_pure] def merge (a b : Fraction) : Fraction :=
+@[pure] def merge (a b : Fraction) : Fraction :=
   ⟨reduce (a.num*b.den + a.den*b.num), mul a.den b.den⟩
 
-@[adder_pure] def horner (a : Nat)
+@[pure] def horner (a : Nat)
     (acc x : Nat) := mul acc a + x
 
-@[adder_pure] def rational (a acc : Nat)
+@[pure] def rational (a acc : Nat)
     (x : Fraction) := horner a (horner a acc x.den) x.num
 
-@[adder_pure] def aggregate (s : Array Nat)
+@[pure] def aggregate (s : Array Nat)
     (i : Nat) :=
   merge ⟨s[i]!, s[i+1]!⟩ ⟨s[i+2]!, s[i+3]!⟩
 
-@[adder_pure] def unitPair (d : Nat)
+@[pure] def unitPair (d : Nat)
     (x y : Nat) := merge ⟨1, d+x⟩ ⟨1, d+y⟩
 
-@[adder_pure] def extra (s : Array Nat)
+@[pure] def extra (s : Array Nat)
     (i x : Nat) := merge ⟨s[i]!, s[i+1]!⟩ ⟨1, s[delta]!+x⟩
 
 -- Gate order is significant. A rational gate consumes two powers of alpha.
@@ -115,9 +115,9 @@ def vectors (input : Array Nat) : View (Array Nat) := adder_do
 
 -- Reassemble any record spanning a ROM word boundary. The ten buckets
 -- vary in arity, magnitude width and sign. Offsets are local to the table.
-@[plain_fn] def termWord (i : Nat) := terms[i]!
+@[internal] def termWord (i : Nat) := terms[i]!
 
-@[adder_pure] def record (pos : Nat) :=
+@[pure] def record (pos : Nat) :=
   let i := pos >>> 5
   let shift := 8*(pos &&& 31)
   (termWord i <<< shift) ||| (termWord (i+1) >>> (256-shift))
@@ -153,17 +153,17 @@ structure Limbs where
   low : Nat
   high : Nat
 
-@[adder_pure] def memoryHigh (s : Array Nat)
+@[pure] def memoryHigh (s : Array Nat)
     (time value : Limbs) :=
   mul s[mem 2]! time.low + mul s[mem 3]! time.high +
   mul s[mem 4]! value.low + mul s[mem 5]! value.high
 
-@[adder_pure] def memoryLow (s : Array Nat)
+@[pure] def memoryLow (s : Array Nat)
     (space : Nat)
     (addr : Limbs) :=
   s[mem 6]! + space + mul s[mem 0]! addr.low + mul s[mem 1]! addr.high
 
-@[adder_pure] def limbs (s : Array Nat)
+@[pure] def limbs (s : Array Nat)
     (i : Nat) : Limbs := ⟨s[i]!, s[i+1]!⟩
 
 def memoryRows (s : Array Nat) : View (Nat × Nat × Nat × Nat × Nat × Nat × Nat × Nat) := adder_do

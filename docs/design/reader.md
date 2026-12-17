@@ -156,7 +156,7 @@ maximum observed in a workload supplies no evidence for this step.
 
 ## Shared definitions
 
-`@[plain_fn]` requests a retained helper. The body can be read once
+`@[internal]` requests a retained helper. The body can be read once
 and each invocation can name its results. For pure `Prog` kernels,
 `Prog.fn` and `Prog.call` represent this relationship.
 

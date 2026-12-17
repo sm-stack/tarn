@@ -4,102 +4,102 @@ namespace Vk
 
 -- gnark BLS12-381 verification key. The precompiles check base field
 -- coordinates, the curve and subgroup. Scalar arithmetic is modulo r.
-@[adder_pure] abbrev modulus : Nat := 52435875175126190479447740508185965837690552500527637822603658699938581184513
-@[adder_pure] abbrev domainSize : Nat := 16777216
-@[adder_pure] abbrev invDomain : Nat := 52435872049704477179327477441432786514853805468686806749817934143274430234881
-@[adder_pure] abbrev omega : Nat := 18596002123094854211120822350746157678791770803088570110573239418060655130524
-@[adder_pure] abbrev coset : Nat := 7
-@[adder_pure] abbrev commitIndex : Nat := 9306246
-@[adder_pure] abbrev inputCount : Nat := 1
-@[adder_pure] abbrev proofSize : Nat := 0x420 + 1 * 0x80
+@[pure] abbrev modulus : Nat := 52435875175126190479447740508185965837690552500527637822603658699938581184513
+@[pure] abbrev domainSize : Nat := 16777216
+@[pure] abbrev invDomain : Nat := 52435872049704477179327477441432786514853805468686806749817934143274430234881
+@[pure] abbrev omega : Nat := 18596002123094854211120822350746157678791770803088570110573239418060655130524
+@[pure] abbrev coset : Nat := 7
+@[pure] abbrev commitIndex : Nat := 9306246
+@[pure] abbrev inputCount : Nat := 1
+@[pure] abbrev proofSize : Nat := 0x420 + 1 * 0x80
 
 -- MarshalSolidity offsets, measured from the first proof byte.
 -- L begins at the proof pointer.
-@[adder_pure] abbrev right : Nat := 0x60
-@[adder_pure] abbrev output : Nat := 0xc0
-@[adder_pure] abbrev h0 : Nat := 0x120
-@[adder_pure] abbrev h1 : Nat := 0x180
-@[adder_pure] abbrev h2 : Nat := 0x1e0
-@[adder_pure] abbrev evalL : Nat := 0x240
-@[adder_pure] abbrev evalR : Nat := 0x260
-@[adder_pure] abbrev evalO : Nat := 0x280
-@[adder_pure] abbrev evalS1 : Nat := 0x2a0
-@[adder_pure] abbrev evalS2 : Nat := 0x2c0
-@[adder_pure] abbrev grand : Nat := 0x2e0
-@[adder_pure] abbrev evalZ : Nat := 0x340
-@[adder_pure] abbrev opening : Nat := 0x360
-@[adder_pure] abbrev shifted : Nat := 0x3c0
-@[adder_pure] abbrev evalQ : Nat := 0x420
-@[adder_pure] abbrev bsb : Nat := 0x440
+@[pure] abbrev right : Nat := 0x60
+@[pure] abbrev output : Nat := 0xc0
+@[pure] abbrev h0 : Nat := 0x120
+@[pure] abbrev h1 : Nat := 0x180
+@[pure] abbrev h2 : Nat := 0x1e0
+@[pure] abbrev evalL : Nat := 0x240
+@[pure] abbrev evalR : Nat := 0x260
+@[pure] abbrev evalO : Nat := 0x280
+@[pure] abbrev evalS1 : Nat := 0x2a0
+@[pure] abbrev evalS2 : Nat := 0x2c0
+@[pure] abbrev grand : Nat := 0x2e0
+@[pure] abbrev evalZ : Nat := 0x340
+@[pure] abbrev opening : Nat := 0x360
+@[pure] abbrev shifted : Nat := 0x3c0
+@[pure] abbrev evalQ : Nat := 0x420
+@[pure] abbrev bsb : Nat := 0x440
 
 -- Fiat-Shamir labels and expand_message_xmd DST_prime.
-@[adder_pure] abbrev gammaTag : Nat := 0x67616d6d61
-@[adder_pure] abbrev betaTag : Nat := 0x62657461
-@[adder_pure] abbrev alphaTag : Nat := 0x616c706861
-@[adder_pure] abbrev zetaTag : Nat := 0x7a657461
-@[adder_pure] abbrev dst : Nat := 0x42534232322d506c6f6e6b0b
-@[adder_pure] abbrev limbBits : Nat := 128
-@[adder_pure] abbrev wordBits : Nat := 256
-@[adder_pure] abbrev wordSize : Nat := 32
-@[adder_pure] abbrev selector : Nat := 0x7e4f7a8a
-@[adder_pure] abbrev selectorSize : Nat := 4
-@[adder_pure] abbrev offsetLimit : Nat := 0x10000000000000000
+@[pure] abbrev gammaTag : Nat := 0x67616d6d61
+@[pure] abbrev betaTag : Nat := 0x62657461
+@[pure] abbrev alphaTag : Nat := 0x616c706861
+@[pure] abbrev zetaTag : Nat := 0x7a657461
+@[pure] abbrev dst : Nat := 0x42534232322d506c6f6e6b0b
+@[pure] abbrev limbBits : Nat := 128
+@[pure] abbrev wordBits : Nat := 256
+@[pure] abbrev wordSize : Nat := 32
+@[pure] abbrev selector : Nat := 0x7e4f7a8a
+@[pure] abbrev selectorSize : Nat := 4
+@[pure] abbrev offsetLimit : Nat := 0x10000000000000000
 
-@[adder_pure] abbrev ql : Point := ⟨
+@[pure] abbrev ql : Point := ⟨
   6924668586545654338134124494140503792,
   28042926951593191214704797551357709098183755568127304754206506238133374144086,
   9908185859058597174349804242019405506,
   61946589215675640802020188445336271477518316194679866233697516475596048010305⟩
 
-@[adder_pure] abbrev qr : Point := ⟨
+@[pure] abbrev qr : Point := ⟨
   24339099480544833965115097470666103710,
   87831223149073330272013321253034991482709878337999946780717865847552827810161,
   3638813847795742673581949183536371633,
   88298972428311156564819562784365146464389311866453660602352821334440739682150⟩
 
-@[adder_pure] abbrev qm : Point := ⟨
+@[pure] abbrev qm : Point := ⟨
   17019738445400148125396883654098389891,
   34009583489630796434155824607714223911715116156725405589216748011924875150442,
   20215371452559567978333779251182468866,
   95581593635592475154409058218713733045678002746179378687196395750330282063338⟩
 
-@[adder_pure] abbrev qo : Point := ⟨
+@[pure] abbrev qo : Point := ⟨
   3061866069330506205449439896152711726,
   11671033812550037969227017398110539019078178798561274625471025110052785606557,
   3789904415717419941246706409346767499,
   57350459746798370983732971702511026347353446089894671133283543774604371487644⟩
 
-@[adder_pure] abbrev qk : Point := ⟨
+@[pure] abbrev qk : Point := ⟨
   18119079508145640772499366493435407323,
   36918676220756151038367900317829465793485301779902608580797618831205087545728,
   17574546839089828239162076079157337617,
   96935138260507423288786494869969847701666451524460315118314558882333706347979⟩
 
-@[adder_pure] abbrev s1 : Point := ⟨
+@[pure] abbrev s1 : Point := ⟨
   3043839148246639814688089329773138060,
   23615753504349603530992077958141162511422699036554778537445798592858014366160,
   31037092017759471478973714226745696774,
   107902848869947791470097321834205754075239981645189178312789363847169817400687⟩
 
-@[adder_pure] abbrev s2 : Point := ⟨
+@[pure] abbrev s2 : Point := ⟨
   22696421033704964362548113614617192533,
   43993792730478915234936206858893887701890475143699691745519026990855449307831,
   10554093986746064607416363440180693493,
   11803797440539520130098174787286281380376507177221663058233862270016821208616⟩
 
-@[adder_pure] abbrev s3 : Point := ⟨
+@[pure] abbrev s3 : Point := ⟨
   24458975116624002736149257837344352751,
   20653062522322478228133002102416763608303350987178836431754817259743260309884,
   8077779531435570611671555697288811780,
   113274629347672718849423367538999987806509060880207097264807819261423510622217⟩
 
-@[adder_pure] abbrev qcp : Point := ⟨
+@[pure] abbrev qcp : Point := ⟨
   6141565156807168678779288696037662536,
   28063210322666372102898953184329919691191301860120584807498423116065907727538,
   1847273461746004044981884517174454358,
   48022770757771656213294349736408342547614076185869981327718034715868576197098⟩
 
-@[adder_pure] abbrev generator : Point := ⟨
+@[pure] abbrev generator : Point := ⟨
   31827880280837800241567138048534752271,
   88385725958748408079899006800036250932223001591707578097800747617502997169851,
   11568204302792691131076548377920244452,
@@ -107,46 +107,46 @@ namespace Vk
 
 -- Each Fp2 coordinate occupies four EIP-2537 words.
 
-@[adder_pure] abbrev srs0X : Point := ⟨
+@[pure] abbrev srs0X : Point := ⟨
   3045985886519456750490515843806728273,
   89961632905173714226157479458612185649920463576279427516307505038263245192632,
   26419286191256893424348605754143887205,
   40446337346877272185227670183527379362551741423616556919902061939448715946878⟩
 
-@[adder_pure] abbrev srs0Y : Point := ⟨
+@[pure] abbrev srs0Y : Point := ⟨
   17144095208600308495026432580569150746,
   78698209480990513415779284580404715789311803115477290401294577488850054555649,
   8010509799087472606393075511737879449,
   91929332261301883145239454754739358796115486554644188311284324629555800144318⟩
 
-@[adder_pure] abbrev srs1X : Point := ⟨
+@[pure] abbrev srs1X : Point := ⟨
   20998030899671489852142987224860183259,
   82697730904370034512731004568875359904209169745999148054679833088111159822418,
   22846008129095246613173761130329813796,
   103299565304236792705965636142083207890835953817719905177569848854249348204769⟩
 
-@[adder_pure] abbrev srs1Y : Point := ⟨
+@[pure] abbrev srs1Y : Point := ⟨
   28122158656877543785598502694139483611,
   60793454413214007033666193713053810727747493536361389911916287277676140028093,
   14794855874859311117597030453955938589,
   51204270973423812518398004156322358794750850543308997890336308944402771637710⟩
 
 -- Transcript lengths in words, excluding each tag.
-@[adder_pure] abbrev shortTagBits : Nat := 32
-@[adder_pure] abbrev longTagBits : Nat := 40
-@[adder_pure] abbrev gammaWords : Nat := 37
-@[adder_pure] abbrev betaWords : Nat := 1
-@[adder_pure] abbrev alphaWords : Nat := 7
-@[adder_pure] abbrev zetaWords : Nat := 10
-@[adder_pure] abbrev kzgWords : Nat := 30
-@[adder_pure] abbrev gammaSize := gammaWords * wordSize + longTagBits / 8
-@[adder_pure] abbrev betaSize := betaWords * wordSize + shortTagBits / 8
-@[adder_pure] abbrev alphaSize := alphaWords * wordSize + longTagBits / 8
-@[adder_pure] abbrev zetaSize := zetaWords * wordSize + shortTagBits / 8
-@[adder_pure] abbrev kzgSize := kzgWords * wordSize + longTagBits / 8
-@[adder_pure] abbrev xmdInitSize : Nat := 175
-@[adder_pure] abbrev xmdStepSize : Nat := 45
-@[adder_pure] abbrev hashFrInit : Nat := (0x003000 * 0x1000000000000000000000000 + dst) * 0x10000000000000000000000000000000000
-@[adder_pure] abbrev hashFrFirst : Nat := (0x01 * 0x1000000000000000000000000 + dst) * 0x100000000000000000000000000000000000000
-@[adder_pure] abbrev hashFrSecond : Nat := (0x02 * 0x1000000000000000000000000 + dst) * 0x100000000000000000000000000000000000000
+@[pure] abbrev shortTagBits : Nat := 32
+@[pure] abbrev longTagBits : Nat := 40
+@[pure] abbrev gammaWords : Nat := 37
+@[pure] abbrev betaWords : Nat := 1
+@[pure] abbrev alphaWords : Nat := 7
+@[pure] abbrev zetaWords : Nat := 10
+@[pure] abbrev kzgWords : Nat := 30
+@[pure] abbrev gammaSize := gammaWords * wordSize + longTagBits / 8
+@[pure] abbrev betaSize := betaWords * wordSize + shortTagBits / 8
+@[pure] abbrev alphaSize := alphaWords * wordSize + longTagBits / 8
+@[pure] abbrev zetaSize := zetaWords * wordSize + shortTagBits / 8
+@[pure] abbrev kzgSize := kzgWords * wordSize + longTagBits / 8
+@[pure] abbrev xmdInitSize : Nat := 175
+@[pure] abbrev xmdStepSize : Nat := 45
+@[pure] abbrev hashFrInit : Nat := (0x003000 * 0x1000000000000000000000000 + dst) * 0x10000000000000000000000000000000000
+@[pure] abbrev hashFrFirst : Nat := (0x01 * 0x1000000000000000000000000 + dst) * 0x100000000000000000000000000000000000000
+@[pure] abbrev hashFrSecond : Nat := (0x02 * 0x1000000000000000000000000 + dst) * 0x100000000000000000000000000000000000000
 end Vk

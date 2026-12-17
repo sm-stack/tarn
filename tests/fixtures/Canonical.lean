@@ -45,9 +45,10 @@ private theorem foldTurns {α : Type} (n : Nat) (init : α) (f : α → α) :
   | zero => rfl
   | succ n ih => exact ih (f init)
 
-private theorem sumResult [CallCtx] (xs : CallArray U256) (cd : Call) :
-    Balances.sum xs cd = .ok (_root_.sum xs) := by
-  simp only [Balances.sum, Ap.coreSeq, Ap.coreLoop, foldTurns, Ap.resumeOk, Ap.coreRet]
+private theorem sumResult (xs : CallArray U256) (cd : Call) :
+    Balances.sum xs cd = .ok (@_root_.sum ⟨cd⟩ xs) := by
+  have read (pos : Nat) : Surface.View.wordAt pos cd = .ok (Word256.read cd pos) := rfl
+  simp only [Balances.sum, read, Ap.coreSeq, Ap.coreLoop, foldTurns, Ap.resumeOk, Ap.coreRet]
   rfl
 
 private theorem verifyResult [CallCtx] (xs : CallArray Bytes32) (root leaf : Bytes32) (cd : Call) :

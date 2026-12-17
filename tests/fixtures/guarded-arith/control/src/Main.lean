@@ -11,7 +11,7 @@ def refineRoot (y seed : Nat) : May Nat := kernel_do
     z := x
   return z
 
-@[abi "isqrt(uint256)(uint256)"]
+@[external "isqrt(uint256)(uint256)"]
 def isqrt [CallCtx] (y : U256) : May U256 := kernel_do
   if y <= 3 then return if y == 0 then 0 else 1
   -- Start at the next power of two above the root.
@@ -24,7 +24,7 @@ def checkedMul (a b : U256) : May U256 := kernel_do
   require! c / a == b, Adder.wordBytes 0x11
   return c
 
-@[abi "computeSwapOut(uint256,uint256,uint256)(uint256)"]
+@[external "computeSwapOut(uint256,uint256,uint256)(uint256)"]
 def computeSwapOut [CallCtx] (amountIn reserveIn reserveOut : U256) : May U256 := kernel_do
   require! amountIn > 0, Adder.wordBytes 0x30
   require! reserveIn > 0, Adder.wordBytes 0x31

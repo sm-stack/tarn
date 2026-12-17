@@ -27,21 +27,21 @@ def hints : View (Array Nat) := adder_do
       require! (← View.byteAt (start+pos+i)) == 0
     return masks
 
-@[adder_pure] private abbrev lanes : Nat := 1 + (1 <<< 51) + (1 <<< 102) + (1 <<< 153)
-@[adder_pure] private abbrev guardBit : Nat := 1 <<< 19
+@[pure] private abbrev lanes : Nat := 1 + (1 <<< 51) + (1 <<< 102) + (1 <<< 153)
+@[pure] private abbrev guardBit : Nat := 1 <<< 19
 
 -- A five-byte window covers two consecutive 18-bit fields at either
 -- bit offset (0 or 4). Reverse four such windows in parallel.
-@[adder_pure] private def reverse5 (x : Nat) :=
+@[pure] private def reverse5 (x : Nat) :=
   let outer := ((x &&& (lanes*255)) <<< 32) ||| ((x >>> 32) &&& (lanes*255))
   let inner := ((x &&& (lanes*0xff00)) <<< 16) ||| ((x >>> 16) &&& (lanes*0xff00))
   outer ||| inner ||| (x &&& (lanes*0xff0000))
 
 -- Guard bits at both strict norm boundaries in all four lanes.
-@[adder_pure] private def bounds (v : Nat) :=
+@[pure] private def bounds (v : Nat) :=
   (v + lanes*(guardBit-BETA-1)) &&& (lanes*(guardBit+2*GAMMA1-BETA-1) - v)
 
-@[adder_pure] private def coefficient (v pos neg i : Nat) :=
+@[pure] private def coefficient (v pos neg i : Nat) :=
   let x := lanes*(Q+GAMMA1) - v
   let y := ((pos >>> i) &&& 1) + (Q-1) * ((neg >>> i) &&& 1)
   x ||| (y <<< 204)
@@ -65,16 +65,16 @@ def unpack (pos neg : Nat) : View (Array Nat) := adder_do
     return z
 
 -- Shoup field for N⁻¹. The scaled product is below 2Q.
-@[adder_pure] private abbrev invN : Nat := 35888059555733537
-@[adder_pure] private abbrev alpha : Nat := 2*GAMMA2
-@[adder_pure] private abbrev modulus : Nat := (Q-1)/alpha
-@[adder_pure] private abbrev reciprocal : Nat := 11545612  -- ceil(2^41 / alpha)
+@[pure] private abbrev invN : Nat := 35888059555733537
+@[pure] private abbrev alpha : Nat := 2*GAMMA2
+@[pure] private abbrev modulus : Nat := (Q-1)/alpha
+@[pure] private abbrev reciprocal : Nat := 11545612  -- ceil(2^41 / alpha)
 
 -- Algorithms 36 and 40, Decompose and UseHint. Round ties down.
 -- high = 44 wraps to zero, including the special case r = Q-1.
 -- The sign test uses the unwrapped high value. Adding 43 implements
 -- decrement modulo 44 when a hint meets a nonpositive low part.
-@[adder_pure] private def digits (v h : Nat) :=
+@[pure] private def digits (v h : Nat) :=
   let u := mul4 v invN
   let r := u - ((((u + rep4*(0x1000000-Q)) >>> 24) &&& rep4) * Q)
   let high := (((r + rep4*(GAMMA2-1)) * reciprocal) >>> 41) &&& (rep4*63)

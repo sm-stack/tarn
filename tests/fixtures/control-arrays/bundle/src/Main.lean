@@ -1,7 +1,7 @@
 import Adder.Prelude
 open Adder Adder.Prelude
 
-@[plain_fn] def mix (x : Word) : Word :=
+@[internal] def mix (x : Word) : Word :=
   let x := (x + 3) * (x + 4)
   let x := (x + 4) * (x + 5)
   let x := (x + 5) * (x + 6)

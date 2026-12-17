@@ -104,7 +104,7 @@ private def expandLayout (layout : Ident) (start : Option (TSyntax `packedStart)
       let accessor := mkIdentFrom id (layout.getId ++ id.getId)
       names := names.push offset
       values := values.push pos
-      accessors := accessors.push (← `(@[adder_pure] def $accessor (h : $layout) (i : Nat) : Nat :=
+      accessors := accessors.push (← `(@[pure] def $accessor (h : $layout) (i : Nat) : Nat :=
         Adder.wadd ($projection h) (Adder.wmul i $stride)))
       match count with
       | `(packedCount| $n:num) =>

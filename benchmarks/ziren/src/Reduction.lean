@@ -8,7 +8,7 @@ set_option maxRecDepth 32000
 namespace PCS
 
 -- Interpolate p from p(0), p(1), p(2). Half is the inverse of two.
-@[plain_fn] def interpolate (a b c : Nat) :=
+@[internal] def interpolate (a b c : Nat) :=
   let quadratic := minus (mul 1065353217 (plus a c)) b
   (minus (minus b a) quadratic,quadratic)
 
@@ -59,12 +59,12 @@ def reduceSecond (initial : Nat) : View (Nat × Nat × Nat) := adder_do
 
 namespace PCS
 
-@[adder_pure] def pair (a b : Nat) := a + (b <<< 128)
-@[plain_fn] def line (a b t : Nat) := plus a (mul t (minus b a))
+@[pure] def pair (a b : Nat) := a + (b <<< 128)
+@[internal] def line (a b t : Nat) := plus a (mul t (minus b a))
 
 -- Split (1-u,u) by v, then split both halves by w. Merge
 -- coefficients that feed the same state of the jagged recurrence.
-@[plain_fn] def weights (u v w : Nat) :=
+@[internal] def weights (u v w : Nat) :=
   let s := mul u v
   let r := minus v s
   let q := minus u s
@@ -77,7 +77,7 @@ namespace PCS
   let f := plus (minus q h) pw
   (pair e f, pair (minus p pw) h, pair (minus r rw) j)
 
-@[plain_fn] def half (ab cd ef gh ij : Nat) :=
+@[internal] def half (ab cd ef gh ij : Nat) :=
   let a := ab &&& wide
   let b := ab >>> 128
   let c := cd &&& wide
@@ -88,7 +88,7 @@ namespace PCS
 
 -- Distribute interpolation over the two rows instead of expanding
 -- sixteen tensor coefficients. The state is packed as (A,B) and (C,D).
-@[plain_fn] def transition (ab xy u v w t : Nat) :=
+@[internal] def transition (ab xy u v w t : Nat) :=
   let mid := pair (line (ab &&& wide) (xy &&& wide) t) (line (ab >>> 128) (xy >>> 128) t)
   let (ef,gh,ij) := weights u v w
   (half ab mid ef gh ij, half mid xy ef gh ij)
@@ -108,7 +108,7 @@ def terminal : View Nat := adder_do
     xy := second
   return ab &&& wide
 
-@[plain_fn] def closing (cd : Call) (target claim value result : Nat) :=
+@[internal] def closing (cd : Call) (target claim value result : Nat) :=
   let y := E4.read cd 60522
   let u := E4.read cd 60474
   let v := E4.read cd 60490

@@ -32,7 +32,7 @@ def addWithin (decl : Declaration) : CoreM (Option Exception) := do
     if let some e ← caught then
         unless ← late.isSet do return some e
         throwError "Lean's kernel did not finish an equation in {seconds} s {""
-          }(`set_option adder.kernelSeconds`). Try splitting the function into smaller `plain_fn` helpers."
+          }(`set_option adder.kernelSeconds`). Try splitting the function into smaller `internal` helpers."
     return none
   finally
     IO.cancel watch

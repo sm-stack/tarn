@@ -149,7 +149,7 @@ example : Ap.scheduleFns false [([true,false],checked),([true,false],call 0),([t
         (.call 1 [.a 2,.w (.var 1)] [false] 3 (.ret [.w (.num 0),.w (.var 3)]))
         3 (.ret [.w (.var 3)]))] := rfl
 
-@[plain_fn] def updateIf (a : Array Nat) (x : Nat) : May (Array Nat) := kernel_do
+@[internal] def updateIf (a : Array Nat) (x : Nat) : May (Array Nat) := kernel_do
   let mut b := a
   if x < 3 then
     b := b.set! 0 x

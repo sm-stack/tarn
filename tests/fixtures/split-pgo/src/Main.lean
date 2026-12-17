@@ -5,15 +5,15 @@ def checkedStep (x : Word) : May Word := kernel_do
   require! (0 < x)
   return x + 1
 
-@[plain_fn] def rounds (x : Word) : Word := Id.run kernel_do
+@[internal] def rounds (x : Word) : Word := Id.run kernel_do
   let mut y := x
   for _ in [0:4] do
     y := wadd (wmul y 2) 1
   return y
 
-@[plain_fn] def advance (x : Word) : Word := rounds x + 1
+@[internal] def advance (x : Word) : Word := rounds x + 1
 
-@[plain_fn] def finish (x : Word) : Word :=
+@[internal] def finish (x : Word) : Word :=
   let x := (x + 3) * (x + 4)
   let x := (x + 4) * (x + 5)
   let x := (x + 5) * (x + 6)

@@ -7,7 +7,7 @@ set_option maxRecDepth 4096
 
 private def call : Call := ⟨fun _ => 0, 0, 0, {hash := fun _ => 7}⟩
 
-@[plain_fn] def combine [ChainCtx] (x : U256) : Bytes32 := hashTwo (keccakWords [x]) 0
+@[internal] def combine [ChainCtx] (x : U256) : Bytes32 := hashTwo (keccakWords [x]) 0
 def digest : View Bytes32 := adder_do
   let x ← View.wordAt 4
   View.withChain (combine x)
@@ -47,7 +47,7 @@ example : (Checked.set #[1,2] 2 3 : May (Array Nat)) = .error (panicPayload 0x32
 example : (Checked.set #[1,2] 1 3 : May (Array Nat)) = .ok #[1,3] := rfl
 
 -- A long scalar loop with a break and a kept iterate uses the counted reader.
-@[plain_fn] def product (n x : Nat) : Nat × Nat :=
+@[internal] def product (n x : Nat) : Nat × Nat :=
   Adder.iterate n (x, 0) fun i (p, last) => (Adder.wmul p x, Adder.wadd i last)
 
 def converge (x : Nat) : May (List Nat) := kernel_do

@@ -24,7 +24,7 @@ def makeBasis (input : Array Nat) (dst point n : Nat) : View (Array Nat) := adde
 
 -- Accumulate products before the four reductions. Each 128-bit lane
 -- sums at most 565 terms below 2^66, so no carry crosses the midpoint.
-@[adder_pure] def finishDot (ac bd both : Nat) :=
+@[pure] def finishDot (ac bd both : Nat) :=
   let cross := both-ac-bd
   let z0 := wmod ((ac &&& wide) + 3 * (bd >>> 128)) prime
   let z1 := wmod (cross &&& wide) prime
@@ -142,5 +142,5 @@ def evaluate (p : Array Nat) : View (Array Nat) := adder_do
     result[Tensor.walked] := w
     return result
 
-@[plain_fn] def answers (s : Array Nat) := (s[Tensor.total]!,s[Tensor.walked]!)
+@[internal] def answers (s : Array Nat) := (s[Tensor.total]!,s[Tensor.walked]!)
 end PCS

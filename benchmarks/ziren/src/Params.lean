@@ -5,30 +5,30 @@ namespace Ziren
 
 -- The fixed CompactShrink profile. All byte positions include the selector
 -- and ABI head. The payload starts with a 38-byte ZKET header.
-@[adder_pure] abbrev selector : Nat := 0x6b406341
-@[adder_pure] abbrev packetBytes : Nat := 206726
-@[adder_pure] abbrev callBytes : Nat := 206852
-@[adder_pure] abbrev rawHeader : Nat := 0x5a4b45540100
-@[adder_pure] abbrev profileId : Nat := 0x14d76f0a2259c36f3d728075766636989c4a2409390ae2c9e88120f7de0f4066
-@[adder_pure] abbrev programRoot : Nat := 0x2fa594bbc7d900694aff89dd66c288c476a5ab78701899814e1e3f1d1a402c10
-@[adder_pure] abbrev fieldCount : Nat := 20992
-@[adder_pure] abbrev fieldsStart : Nat := 138
-@[adder_pure] abbrev publicRoot : Nat := 1030
-@[adder_pure] abbrev fractionsStart : Nat := 1062
-@[adder_pure] abbrev layerStart : Nat := 8870
-@[adder_pure] abbrev tracePoint : Nat := 33446
-@[adder_pure] abbrev chipStart : Nat := 35478
-@[adder_pure] abbrev combinedClaim : Nat := 44522
-@[adder_pure] abbrev openingBase : Nat := 44538
-@[adder_pure] abbrev firstReduction : Nat := 58986
-@[adder_pure] abbrev reductionPoint : Nat := 60138
-@[adder_pure] abbrev finalCoeffs : Nat := 80786
-@[adder_pure] abbrev batchStart : Nat := 81574
-@[adder_pure] abbrev secondClaim : Nat := 81690
-@[adder_pure] abbrev tensorPoint : Nat := 81706
-@[adder_pure] abbrev secondReduction : Nat := 82506
-@[adder_pure] abbrev traceRoot : Nat := 206762
-@[adder_pure] abbrev fixedRoot : Nat := 206794
+@[pure] abbrev selector : Nat := 0x6b406341
+@[pure] abbrev packetBytes : Nat := 206726
+@[pure] abbrev callBytes : Nat := 206852
+@[pure] abbrev rawHeader : Nat := 0x5a4b45540100
+@[pure] abbrev profileId : Nat := 0x14d76f0a2259c36f3d728075766636989c4a2409390ae2c9e88120f7de0f4066
+@[pure] abbrev programRoot : Nat := 0x2fa594bbc7d900694aff89dd66c288c476a5ab78701899814e1e3f1d1a402c10
+@[pure] abbrev fieldCount : Nat := 20992
+@[pure] abbrev fieldsStart : Nat := 138
+@[pure] abbrev publicRoot : Nat := 1030
+@[pure] abbrev fractionsStart : Nat := 1062
+@[pure] abbrev layerStart : Nat := 8870
+@[pure] abbrev tracePoint : Nat := 33446
+@[pure] abbrev chipStart : Nat := 35478
+@[pure] abbrev combinedClaim : Nat := 44522
+@[pure] abbrev openingBase : Nat := 44538
+@[pure] abbrev firstReduction : Nat := 58986
+@[pure] abbrev reductionPoint : Nat := 60138
+@[pure] abbrev finalCoeffs : Nat := 80786
+@[pure] abbrev batchStart : Nat := 81574
+@[pure] abbrev secondClaim : Nat := 81690
+@[pure] abbrev tensorPoint : Nat := 81706
+@[pure] abbrev secondReduction : Nat := 82506
+@[pure] abbrev traceRoot : Nat := 206762
+@[pure] abbrev fixedRoot : Nat := 206794
 
 -- The layer result overwrites the input header after the final reduction.
 buffer! Layer [

@@ -8,12 +8,12 @@ open Fold Lanes
 open E4 (prime)
 namespace AIR
 -- An aligned window of LE128 openings and a small argument header.
-@[adder_pure] def read (p : Array Nat) (offset : Nat) := p[(offset-openingBase) >>> 4]!
+@[pure] def read (p : Array Nat) (offset : Nat) := p[(offset-openingBase) >>> 4]!
 
 set_option maxRecDepth 32000
 
 -- Each base ALU row contributes five constraints to the Horner chain.
-@[plain_fn] def baseRow (p : Array Nat) (x acc i : Nat) :=
+@[internal] def baseRow (p : Array Nat) (x acc i : Nat) :=
   let pos := 46346+160*i
   let a := read p pos
   let b := read p (pos+16)
@@ -31,21 +31,21 @@ set_option maxRecDepth 32000
   plus (mul t x) (mul d (minus (mul z v) u))
 
 -- Project an extension-ALU operand onto (x^3,x^2,x,1).
-@[plain_fn] def project (p : Array Nat) (x pos : Nat) :=
+@[internal] def project (p : Array Nat) (x pos : Nat) :=
   let a := E4.add (mul x (read p pos)) (read p (pos+16))
   E4.add (mul x (E4.add (mul x a) (read p (pos+32)))) (read p (pos+48))
 
 -- Starting at T^4 u = 3u, descend to T^3 u, T^2 u and T u.
 -- Each step multiplies the projection by x and corrects the
 -- coefficient crossing the boundary by (1 - 3*x^4).
-@[plain_fn] def convolution (p : Array Nat) (x vOff pos base correction : Nat) :=
+@[internal] def convolution (p : Array Nat) (x vOff pos base correction : Nat) :=
   let r := E4.add (mul x (E4.add base (E4.add base base))) (mul correction (read p pos))
   let q := E4.add (mul x r) (mul correction (read p (pos+16)))
   let prod := E4.add (mul x q) (mul correction (read p (pos+32)))
   E4.add (E4.add (mul base (read p (vOff+0))) (mul prod (read p (vOff+16))))
     (E4.add (mul q (read p (vOff+32))) (mul r (read p (vOff+48))))
 
-@[plain_fn] def extRow (p : Array Nat) (x acc i : Nat) :=
+@[internal] def extRow (p : Array Nat) (x acc i : Nat) :=
   let pos := 47618+160*i
   let off := 48210+192*i
   let vOff := off+128
@@ -165,7 +165,7 @@ def dot (p : Array Nat) (x left len right count : Nat) : View Nat := adder_do
     acc := mul x (E4.add acc (read p pos))
   return acc
 
-@[adder_pure] def coord (p : Array Nat) (i : Nat) := read p (openingBase+16*i)
+@[pure] def coord (p : Array Nat) (i : Nat) := read p (openingBase+16*i)
 
 def gates (p : Array Nat) (a b c line : Nat) : View (Nat × Nat) := adder_do
   unchecked do

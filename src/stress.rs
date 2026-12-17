@@ -34,7 +34,7 @@ open Adder Adder.Surface
 
 buffer! Scratch [cells : 8, last : 1]
 
-@[plain_fn] def makeTable (x : Nat) : Array Nat := Id.run kernel_do
+@[internal] def makeTable (x : Nat) : Array Nat := Id.run kernel_do
   let mut a := {array}
   for i in [0:4] do
     a := a.set! i (wadd x (wmul {k} i))
