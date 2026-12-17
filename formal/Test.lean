@@ -1,3 +1,4 @@
+import Test.ApPassTest
 import Test.FrameLengthTest
 import Test.ForwardTest
 import Test.CoreTest
