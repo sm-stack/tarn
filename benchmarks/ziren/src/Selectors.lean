@@ -1,3 +1,5 @@
+import Adder.Prelude
+set_option adder.coreOnly true
 -- Derived from KVE2 [13540,14763).
 def busRows : Array Nat := #[
   0x89e518084721d89800021c6d57869a0000c849d28d88b232,

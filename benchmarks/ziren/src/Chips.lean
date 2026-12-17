@@ -1,51 +1,55 @@
 import Draw
 import Selectors
+set_option adder.coreOnly true
 open Adder.Surface Adder.Surface.View Ziren
+open scoped Adder.Surface.WordOps
 open Adder (choose weq wlt wiszero wdiv)
 open E4 FS
 set_option maxRecDepth 32000
 
 -- A selector holds two opening indices, the chip, and a tag for a
 -- plain, negative, negative sum, two-term or five-term interaction.
-def interaction (state : Array Nat) (s : Nat) : View Nat := do
-  let cd ← context
-  let pos := chipStart+16*(s &&& 1023)
-  let x := E4.read cd pos
-  let tag := (s >>> 23) &&& 3 -- low two bits of the tag
-  let wideRow := (s >>> 25) &&& 1
-  let mut value := x
-  if (wideRow ||| weq tag 3) = 1 then
-    let off := chipStart+16*((s >>> 10) &&& 1023)
-    let base := state[Bus.enabled ((s >>> 20) &&& 7)]!
-    value := plus base (plus (mul state[Bus.first 1]! x) (mul state[Bus.second 1]! (E4.read cd off)))
-    if wideRow = 1 then
-      value := plus value (mul state[Bus.first 2]! (E4.read cd (off+16)))
-      value := plus value (mul state[Bus.second 2]! (E4.read cd (off+32)))
-      value := plus value (mul state[Bus.second 3]! (E4.read cd (off+48)))
-  else
-    if tag = 2 then
-      value := plus (plus x (E4.read cd (pos+16))) (plus (E4.read cd (pos+32)) (E4.read cd (pos+48)))
-    if tag = 0 then
-      value := x
+def interaction (state : Array Nat) (s : Nat) : View Nat := adder_do
+  unchecked do
+    let cd ← context
+    let pos := chipStart+16*(s &&& 1023)
+    let x := E4.read cd pos
+    let tag := (s >>> 23) &&& 3 -- low two bits of the tag
+    let wideRow := (s >>> 25) &&& 1
+    let mut value := x
+    if (wideRow ||| weq tag 3) == 1 then
+      let off := chipStart+16*((s >>> 10) &&& 1023)
+      let base := state[Bus.enabled ((s >>> 20) &&& 7)]
+      value := plus base (plus (mul state[Bus.first 1] x) (mul state[Bus.second 1] (E4.read cd off)))
+      if wideRow == 1 then
+        value := plus value (mul state[Bus.first 2] (E4.read cd (off+16)))
+        value := plus value (mul state[Bus.second 2] (E4.read cd (off+32)))
+        value := plus value (mul state[Bus.second 3] (E4.read cd (off+48)))
     else
-      value := minus 0 value
-  return value
+      if tag == 2 then
+        value := plus (plus x (E4.read cd (pos+16))) (plus (E4.read cd (pos+32)) (E4.read cd (pos+48)))
+      if tag == 0 then
+        value := x
+      else
+        value := minus 0 value
+    return value
 
 -- Generate the two three-coordinate bases and, later, the jagged tensor.
-def basis (input : Array Nat) (dst point n : Nat) : View (Array Nat) := do
-  let mut s := input
-  s := s.set! dst 1
-  for i in [0:n] do
-    let step := 1 <<< i
-    for j in [0:(step &&& 1023)] do
-      let x := s[point+i]!
-      let a := s[dst+j]!
-      let b := mul x a
-      s := s.set! (dst+j) (minus a b)
-      s := s.set! (dst+j+step) b
-  return s
+def basis (input : Array Nat) (dst point n : Nat) : View (Array Nat) := adder_do
+  unchecked do
+    let mut s := input
+    s[dst] := 1
+    for i in [0:n] do
+      let step := 1 <<< i
+      for j in [0:(step &&& 1023)] do
+        let x := s[point+i]
+        let a := s[dst+j]
+        let b := mul x a
+        s[dst+j] := minus a b
+        s[dst+j+step] := b
+    return s
 
-def enable (z mask : Nat) : View Nat := do
+def enable (z mask : Nat) : View Nat := adder_do
   let cd ← context
   let mut v := 1
   for i in [0:21] do
@@ -56,65 +60,69 @@ def enable (z mask : Nat) : View Nat := do
   return plus z (mul (minus 1 z) v)
 
 -- Compute all interactions before overwriting any of their input registers.
-def bus (input : Array Nat) : View (Array Nat) := do
-  let cd ← context
-  let mut s := input
-  let masks := 8917849243776990261243265692976
-  for j in [0:7] do
-    let v ← enable (plus s[Bus.first 0]! s[Bus.second 0]!) ((masks >>> (16*j)) &&& 65535)
-    s := s.set! (Bus.enabled j) v
-  for j in [0:108] do
-    let w := busRows[j >>> 3]! >>> (26*(j &&& 7))
-    let v ← interaction s w
-    s := s.set! (Bus.interactions j) v
-  let starts : Array Nat := #[0,1,2,3,5,7,20,21,38,57,62]
-  let dests : Array Nat := #[1,3,5,7,33,36,53,55,78,98,104]
-  let sizes : Array Nat := #[1,1,1,2,2,13,1,17,19,5,45]
-  for i in [0:11] do
-    for j in [0:(sizes[i]! &&& 63)] do
-      s := s.set! (dests[i]!+j) (s[Bus.interactions starts[i]!+j]!)
-  for j in [0:6] do
-    s := s.set! (Endpoint.pointA 0+j) (E4.read cd (33334+16*j))
-  let a ← basis s (Endpoint.basisA 0) (Endpoint.pointA 0) 3
-  let b ← basis a (Endpoint.basisB 0) (Endpoint.pointB 0) 3
-  -- Restore the fixed program root for the endpoint checks.
-  return b.set! Bus.root programRoot
+def bus (input : Array Nat) : View (Array Nat) := adder_do
+  unchecked do
+    let cd ← context
+    let mut s := input
+    let masks := 8917849243776990261243265692976
+    for j in [0:7] do
+      let v ← enable (plus s[Bus.first 0] s[Bus.second 0]) ((masks >>> (16*j)) &&& 65535)
+      s[Bus.enabled j] := v
+    for j in [0:108] do
+      let w := busRows[j >>> 3] >>> (26*(j &&& 7))
+      let v ← interaction s w
+      s[Bus.interactions j] := v
+    let starts : Array Nat := #[0,1,2,3,5,7,20,21,38,57,62]
+    let dests : Array Nat := #[1,3,5,7,33,36,53,55,78,98,104]
+    let sizes : Array Nat := #[1,1,1,2,2,13,1,17,19,5,45]
+    for i in [0:11] do
+      for j in [0:(sizes[i] &&& 63)] do
+        s[dests[i]+j] := s[Bus.interactions starts[i]+j]
+    for j in [0:6] do
+      s[Endpoint.pointA 0+j] := E4.read cd (33334+16*j)
+    let a ← basis s (Endpoint.basisA 0) (Endpoint.pointA 0) 3
+    let b ← basis a (Endpoint.basisB 0) (Endpoint.pointB 0) 3
+    -- Restore the fixed program root for the endpoint checks.
+    let mut output := b
+    output[Bus.root] := programRoot
+    return output
 
-def endpoints (s : Array Nat) (plane : Nat) : View Nat := do
-  let cd ← context
-  let rows : Array Nat := #[0x40403d3d3b393735,
-    0x5452504e46464343,
-    0x5f5f5c5c59595656,
-    0x808080869666462,
-    0x808080808080808,
-    0x7c7a787608080808,
-    0x8c8a88868482807e,
-    0x2d2a27249492908e,
-    0x42413f3e3c3a3805,
-    0x5553514f25474544,
-    0x22605e5d5b5a5857,
-    0x652e2b2903682663,
-    0x71706f6e6d6c6b6a,
-    0x7d7b797775747372,
-    0x8d8b89878583817f,
-    0x2f2c28210793918f]
-  let mut lo := 0
-  for i in [0:8] do
-    let indices := rows[8*plane+i]!
-    let mut acc := 0
-    for j in [0:8] do
-      let slot := (indices >>> (8*j)) &&& 255
-      acc := plus acc (mul s[slot]! s[Endpoint.basisA j]!)
-    lo := plus lo (mul s[Endpoint.basisB i]! acc)
-  let a := choose plane s[Endpoint.secondValue]! s[Endpoint.common]!
-  let b := choose plane s[Endpoint.firstValue]! s[Endpoint.common]!
-  let u := mul (minus a plane) s[Endpoint.basisA 0]!
-  let v := mul (minus b plane) s[Endpoint.basisA 1]!
-  let hi := plus plane (mul (plus u v) s[Endpoint.basisB 0]!)
-  return weq (plus lo (mul (E4.read cd 33430) (minus hi lo))) s[Bus.claims plane]!
+def endpoints (s : Array Nat) (plane : Nat) : View Nat := adder_do
+  unchecked do
+    let cd ← context
+    let rows : Array Nat := #[0x40403d3d3b393735,
+      0x5452504e46464343,
+      0x5f5f5c5c59595656,
+      0x808080869666462,
+      0x808080808080808,
+      0x7c7a787608080808,
+      0x8c8a88868482807e,
+      0x2d2a27249492908e,
+      0x42413f3e3c3a3805,
+      0x5553514f25474544,
+      0x22605e5d5b5a5857,
+      0x652e2b2903682663,
+      0x71706f6e6d6c6b6a,
+      0x7d7b797775747372,
+      0x8d8b89878583817f,
+      0x2f2c28210793918f]
+    let mut lo := 0
+    for i in [0:8] do
+      let indices := rows[8*plane+i]
+      let mut acc := 0
+      for j in [0:8] do
+        let slot := (indices >>> (8*j)) &&& 255
+        acc := plus acc (mul s[slot] s[Endpoint.basisA j])
+      lo := plus lo (mul s[Endpoint.basisB i] acc)
+    let a := choose plane s[Endpoint.secondValue] s[Endpoint.common]
+    let b := choose plane s[Endpoint.firstValue] s[Endpoint.common]
+    let u := mul (minus a plane) s[Endpoint.basisA 0]
+    let v := mul (minus b plane) s[Endpoint.basisA 1]
+    let hi := plus plane (mul (plus u v) s[Endpoint.basisB 0])
+    return weq (plus lo (mul (E4.read cd 33430) (minus hi lo))) s[Bus.claims plane]
 
 -- Hash consecutive 100-byte blocks wholly inside a single chip vector.
-def chipBlocks (seed start count : Nat) : View Nat := do
+def chipBlocks (seed start count : Nat) : View Nat := adder_do
   let cd ← context
   let mut h := seed
   for i in [0:count] do
@@ -124,7 +132,7 @@ def chipBlocks (seed start count : Nat) : View Nat := do
 
 -- Both streams contain seven chips, each with two LE32 length prefixes.
 -- Only the twelve blocks containing a header need to join byte ranges.
-def observeChips (initial jagged : Nat) : View Nat := do
+def observeChips (initial jagged : Nat) : View Nat := adder_do
   let cd ← context
   let v0 := choose jagged 46298 35670
   let v1 := choose jagged 46938 35478
@@ -163,20 +171,21 @@ def observeChips (initial jagged : Nat) : View Nat := do
   h ← View.keccakPacked [(h,0,32), (cd (v12+112),0,16), (0x05000000 <<< 224,0,4), (cd v13,0,32), (cd (v13+32),0,32), (cd (v13+64),0,16)]
   return h
 
-def combine (x y : Nat) : View Nat := do
-  let cd ← context
-  let sizes : Array Nat := #[52,88,13,12,376,11,13]
-  let mut value := 0
-  let mut start := chipStart
-  for i in [0:7] do
-    let n := sizes[i]!
-    let mut acc := 0
-    for j in [0:((n >>> 1) &&& 255)] do
-      let (a,b) := reversePair (cd (start+16*(n-2)-32*j))
-      acc := mul x (plus acc b)
-      acc := mul x (plus acc a)
-    if (n &&& 1) = 1 then
-      acc := mul x (plus acc (E4.read cd start))
-    value := plus (mul value y) acc
-    start := start+16*n
-  return weq value (E4.read cd combinedClaim)
+def combine (x y : Nat) : View Nat := adder_do
+  unchecked do
+    let cd ← context
+    let sizes : Array Nat := #[52,88,13,12,376,11,13]
+    let mut value := 0
+    let mut start := chipStart
+    for i in [0:7] do
+      let n := sizes[i]
+      let mut acc := 0
+      for j in [0:((n >>> 1) &&& 255)] do
+        let (a,b) := reversePair (cd (start+16*(n-2)-32*j))
+        acc := mul x (plus acc b)
+        acc := mul x (plus acc a)
+      if (n &&& 1) == 1 then
+        acc := mul x (plus acc (E4.read cd start))
+      value := plus (mul value y) acc
+      start := start+16*n
+    return weq value (E4.read cd combinedClaim)

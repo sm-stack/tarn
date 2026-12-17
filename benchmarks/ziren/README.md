@@ -32,36 +32,37 @@ Mode 3 totals. The satellite count excludes the wrapper.
 | Optimized Surface port | 9,994,005 / 10,297,136 | 10,248,344 / 10,516,484 | 46,872 / 47,857 | 2 |
 | Before loop effect analysis | 9,839,824 / 10,142,955 | 10,572,164 / 10,840,304 | 48,392 / 49,377 | 2 |
 | Before source simplification | 9,838,314 / 10,141,445 | 10,570,640 / 10,838,780 | 48,385 / 49,370 | 2 |
-| **Current** | **9,734,019 / 10,037,150** | **10,408,426 / 10,676,566** | **47,639 / 48,624** | **2** |
+| Before `adder_do` | 9,734,019 / 10,037,150 | 10,408,426 / 10,676,566 | 47,639 / 48,624 | 2 |
+| **Current** | **9,508,168 / 9,811,299** | **10,225,296 / 10,493,436** | **47,046 / 48,031** | **1** |
 
-The verifier now uses literal loop bounds and named [workspace layouts](src/Params.lean).
-The [manifest](Adder.toml) selects which functions share a frame. Hot loops
-use small arithmetic operations directly. Compared with the previous
-build, both paths save **104,295 execution gas**, 162,214 deployment gas
-and 746 runtime bytes.
+All 22 source files enable `adder.coreOnly`. The verifier uses `adder_do`
+with literal loop bounds and named [workspace layouts](src/Params.lean).
+The [manifest](Adder.toml) selects which functions share a frame.
+The strict build accepted all 18 trials. The selected bundle uses one fewer
+satellite, saves 225,851 raw gas and reduces runtime size by 593 bytes.
 
-Against OPSuccinct, Adder saves 846,036 gas (8.00%) raw and 753,460 gas (6.98%)
+Against OPSuccinct, Adder saves 1,071,887 gas (10.13%) raw and 979,311 gas (9.08%)
 in Mode 3. Including base and calldata charges, the Anvil receipts show
-**12,929,243 gas raw** and **12,893,370 gas in Mode 3**. Both fit under
+**12,703,392 gas raw** and **12,667,519 gas in Mode 3**. Both fit under
 the Osaka cap.
 
 | Contract | Runtime bytes | Deploy gas | Runtime SHA-256 |
 |---|---:|---:|---|
-| Main | 21,080 | 4,605,750 | `28aa7c19eb7253488cacc0b01aaa1686821b4c13d8a2604ce8e3053566fad115` |
-| sat_0 | 9,835 | 2,149,679 | `c84ac2d8fde03e206b31ba322fe18dcdd10f312c9e8269a78c223d5450b5d34f` |
-| sat_1 | 16,724 | 3,652,997 | `b089c933c7d1f5feb2c875c47e3348cb535266e756435842c2d8d4ad8718fe2c` |
-| ZeroRuns | 985 | 268,140 | `b9856e1d3e4c3528a049e238a0f7052ab7386bb5fea6882248dea0b65ce76f7f` |
+| Main | 24,220 | 5,276,873 | `5bad6bab25864ad9014f69d175f263b53d931b9be49c5b878f6c4db8dee4408f` |
+| sat_0 | 22,826 | 4,948,423 | `7d08b02787cd457e655750792139f3a0b09a0d57d02732542958967674e79335` |
+| ZeroRuns | 985 | 268,140 | `a3429b29df7e5af681a016ffdb8dc0f3a860255d83dd8b0173bb4e1ed328c897` |
 
 All five Forge tests passed. The named gas logs matched the Anvil and
 revm measurements. The Rust harness confirmed 16 raw and eight compressed
 rejections. Native Lean replay also passed the parity and mutation checks.
 
-Verification and `leanchecker --fresh AuditReplay` passed for **286 proof
-modules** with only `[propext, Quot.sound]`. The audit checked both pins
-and both tamper tests.
+Verification and `leanchecker --fresh AuditReplay` passed for **261 proof
+modules** with only `[propext, Quot.sound]`. The audit checked the satellite pin
+and both tamper tests. The audited theorem statement has SHA-256
+`ddcc9d2582a137a07d8483012912710135372a5de2c819ef4186bd386ab00578`.
 
-The constructor checks both satellite code hashes with `EXTCODEHASH`.
-The [Forge test](test/Ziren.t.sol) substitutes each satellite in turn
+The constructor checks the satellite code hash with `EXTCODEHASH`.
+The [Forge test](test/Ziren.t.sol) substitutes the satellite
 and checks that deployment fails.
 
 ## Reproduce
@@ -70,15 +71,16 @@ Use the repository Lean toolchain, release binaries,
 Foundry 1.7.1 and solc 0.8.30. Run from the repository root.
 
 ```sh
-export LEAN_NUM_THREADS=2 CHECK_JOBS=2 CARGO_BUILD_JOBS=2 RAYON_NUM_THREADS=2
+export ELAN_TOOLCHAIN="$(cat formal/lean-toolchain)"
+export LEAN_NUM_THREADS=1 CHECK_JOBS=1 CARGO_BUILD_JOBS=2 RAYON_NUM_THREADS=2
 cargo build --release --workspace
 export PATH="$PWD/target/release:$PATH"
 cd benchmarks/ziren
 adder test
-adder build -j 2 --opt-jobs 2
+adder build --strict-trials -j 1 --opt-jobs 1
 adder inspect
-adder verify -j 2
-adder audit -j 2
+adder verify -j 1
+adder audit -j 1
 forge test -vv
 cargo run --release -p bench -- ziren-measure > .adder/osaka.json
 ```

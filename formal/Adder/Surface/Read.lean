@@ -3286,10 +3286,10 @@ def inlineLink (rhs primary : Expr) (caller : Name := .anonymous) : MetaM Expr :
     rules ← rules.addConst lemma
   if adder.coreOnly.get (← getOptions) || rhs.getUsedConstants.any (fun c => c.getPrefix == `Adder.Core || (env.find? c).any fun info =>
       info.value?.any fun v => v.getUsedConstants.any (·.getPrefix == `Adder.Core)) then
-    -- Closed frames rely on sharing the results of word reads. Substituting
-    -- every read here forces the kernel to expand the entire ABI continuation.
-    -- Only the call itself must be exposed for a fold over calldata.
-    let resume := if adder.closedFrames.get (← getOptions) then ``resumeContext else ``resumePure
+    -- Preserve sharing in the entry's large ABI continuation. Individual
+    -- Core frame proofs need to expose pure results to align loop turns.
+    let entry := caller.isAnonymous || !adder.coreOnly.get (← getOptions)
+    let resume := if adder.closedFrames.get (← getOptions) && entry then ``resumeContext else ``resumePure
     for lemma in coreRules ++ [resume, ``flagOff, ``frameBind, ``frameChoice] do
       rules ← rules.addConst lemma
   let mut inline : NameSet := {}
@@ -4186,6 +4186,18 @@ private def proveGuard (l r : Expr) (go : Expr → Expr → MetaM Expr) : MetaM 
   let pf ← mkEqTrans init pf
   return ← mkEqTrans pf (← mkEqTrans (← sameBindProof mid b (← mkEqRefl choice) (fun _ => go)) (← mkEqSymm joined))
 
+-- Normalize the shape of scheduled inputs before comparing values read from
+-- different frames. Direct conversion compares the entire pair of tries
+-- for every lookup, even when only one captured slot is needed.
+private partial def scheduleInput (e : Expr) : MetaM Expr := do
+  let opaqueOps := [``bin, ``un, ``ter, ``stepOf, ``GetElem?.getElem!, ``Array.set!, ``Array.size,
+    ``WOp.den, ``AOp.den]
+  let v ← withCanUnfoldPred (fun _ c => pure (!opaqueOps.contains c.name)) (headForm e)
+  if v.isAppOf ``GetElem?.getElem! || v.isAppOf ``Prod.mk || v.isAppOf ``List.cons || v.isAppOf ``bin || v.isAppOf ``stepOf then
+    return mkApp2 v.appFn!.appFn! (← scheduleInput v.appFn!.appArg!) (← scheduleInput v.appArg!)
+  if v.isAppOf ``un || v.isAppOf ``Except.ok then return mkApp v.appFn! (← scheduleInput v.appArg!)
+  return v
+
 /-- Compare runs in their actual frames. Renaming and packing reduce by
     conversion. Only changed turns, joins and continuations need proofs. -/
 partial def scheduleProof (l r : Expr) : MetaM Expr := do
@@ -4206,7 +4218,8 @@ partial def scheduleProof (l r : Expr) : MetaM Expr := do
   if x.isAppOf ``Ap.ret then
     let a := unfoldRun l ``Ap.run.eq_1
     let b := unfoldRun r ``Ap.run.eq_1
-    return ← mkEqTrans a (← mkEqSymm b)
+    let v ← scheduleInput (← eqRhs a)
+    return mkAppN (mkConst ``Eq.trans [1]) #[← inferType l, l, v, r, a, ← mkEqSymm b]
   if x.isAppOf ``Ap.arr && y.isAppOf ``Ap.loop then
     let len := (x.getArg! 1).getArg! 0
     let n := mkAppN (mkConst ``E.den) #[l.getArg! 0,l.getArg! 1,len,l.getArg! 4,l.getArg! 6]
@@ -4225,7 +4238,18 @@ partial def scheduleProof (l r : Expr) : MetaM Expr := do
   let b ← eqRhs e
   let c ← eqRhs f
   let finish := fun pf => do mkEqTrans e (← mkEqTrans pf (← mkEqSymm f))
-  if b.isAppOf ``Ap.run then return ← finish (← go b c)
+  if b.isAppOf ``Ap.run then
+    -- Compare each store once. Otherwise conversion of a later lookup
+    -- retries equality of both complete tries at every nested word read.
+    let slot := if x.isAppOf ``Ap.word then 4 else 5
+    let put := c.getArg! slot
+    let val := (b.getArg! slot).appArg!
+    if val == put.appArg! then return ← finish (← go b c)
+    let witness ← scheduleInput ((← unfoldDefinition? val).getD val)
+    let update (v : Expr) := mkAppN c.getAppFn (c.getAppArgs.set! slot (mkApp put.appFn! v))
+    let fn ← withLocalDeclD `v (← inferType val) fun v => mkLambdaFVars #[v] (update v)
+    let h := mkAppN (mkConst ``congrArg [1,1]) #[← inferType val,← inferType c,val,put.appArg!,fn,← mkEqRefl witness]
+    return ← finish (← mkEqTrans (← go b (update val)) h)
   if b.isAppOf ``_root_.ite then
     let branch := fun (u v : Expr) => if u.isAppOf ``Ap.run then go u v else mkEqRefl u
     return ← finish (← mkCongr (← mkCongrArg b.appFn!.appFn! (← branch (b.getArg! 3) (c.getArg! 3)))
@@ -4235,6 +4259,7 @@ partial def scheduleProof (l r : Expr) : MetaM Expr := do
   if x.isAppOf ``Ap.loop then
     let h ← withLocalDeclD `s (b.getArg! 1) fun s => do
       mkLambdaFVars #[s] (← go (b.appArg!.beta #[s]) (c.appArg!.beta #[s]))
+    let reflInput (e : Expr) := do mkEqRefl (← scheduleInput e)
     let hf ← if x.getArg! 6 == y.getArg! 6 then do
       let cap := fun (x : Expr) => (x.getArg! 2).bindingBody!.bindingBody!.getArg! 4
       let capt := fun x => (cap x).appArg!.appArg!
@@ -4242,15 +4267,15 @@ partial def scheduleProof (l r : Expr) : MetaM Expr := do
       let ar := fun x => (capt x).appArg!.appArg!
       let frame := (u.getArg! 2).bindingBody!.bindingBody!.getAppArgs
       pure (mkAppN (mkConst ``sameTurn) #[frame[0]!,frame[1]!,frame[2]!,frame[3]!, (cap u).appArg!.getArg! 0,
-        u.getArg! 3,v.getArg! 3,w u,w v,ar u,ar v,(capt u).appArg!.appFn!.appArg!, ← mkEqRefl (u.getArg! 3),
-        ← mkEqRefl (w u),← mkEqRefl (ar u)])
+        u.getArg! 3,v.getArg! 3,w u,w v,ar u,ar v,(capt u).appArg!.appFn!.appArg!, ← reflInput (u.getArg! 3),
+        ← reflInput (w u),← reflInput (ar u)])
     else
       withLocalDeclD `t (mkConst ``Nat) fun t => withLocalDeclD `s (b.getArg! 1) fun s => do
         let turn ← go ((u.getArg! 2).beta #[t,s]) ((v.getArg! 2).beta #[t,s])
         mkAppM ``funext #[← mkLambdaFVars #[t] (← mkAppM ``funext #[← mkLambdaFVars #[s] turn])]
     return ← finish (mkAppN (mkConst ``sameLoop) #[b.getArg! 1,b.getArg! 2,u.getArg! 2,v.getArg! 2,
       u.getArg! 3,v.getArg! 3,u.appArg!,v.appArg!,b.appArg!,c.appArg!,hf,
-      ← mkEqRefl (u.getArg! 3),← mkEqRefl u.appArg!,h])
+      ← reflInput (u.getArg! 3),← reflInput u.appArg!,h])
   if x.isAppOf ``Ap.join && x.getArg! 3 != y.getArg! 3 then
     -- Only a pure word consumer moves into the arms.
     let a ← eqRhs (unfoldRun l ``Ap.run.eq_6)
@@ -4258,7 +4283,7 @@ partial def scheduleProof (l r : Expr) : MetaM Expr := do
     return ← mkCongr (← mkCongrArg a.appFn!.appFn! (← mkEqRefl (d.getArg! 3))) (← mkEqRefl d.appArg!)
   let hu ← if x.isAppOf ``Ap.join then
       mkCongr (← mkCongrArg u.appFn!.appFn! (← go (u.getArg! 3) (v.getArg! 3))) (← go u.appArg! v.appArg!)
-    else mkEqRefl u
+    else mkEqRefl (mkApp2 u.appFn!.appFn! (← scheduleInput u.appFn!.appArg!) (← scheduleInput u.appArg!))
   finish (← sameBindProof b c hu (fun _ => go))
 
 private def expandRun (x : Expr) : MetaM (Expr × Expr) := do
@@ -5069,7 +5094,7 @@ private def explainBody (scope : String) (masks : Array (List Bool)) (p : Ap) (t
     if wc && !hiBelow B count then
       throw s!"{site} needs a count below 2^256. How to fix: write `require! n < 4096` before `for j in [0:n] do` outside branches."
     let cws := cwAll count cw wc
-    let on := fitLoop ks init body B
+    let on := fitLoop ks init body B cws
     let (_, fails) ← explainBody scope masks body true (captureB B cws ks.length (withFit on ks 0 .nil))
       (ks.length + cws.length + ca.length)
     if fails && !top then
@@ -5092,6 +5117,16 @@ def explainApFailure (fns : List (List Bool × Ap)) (p : Ap) : String := Id.run 
 
 private def failureChars (fns : List (List Bool × Ap)) (p : Ap) : List Nat :=
   (explainApFailure fns p).toList.map Char.toNat
+
+/-- Rewrite the frame table before applying it. Unifying runs of two
+    different tables can evaluate the entire entry during elaboration. -/
+theorem linkScheduled (m : Nat) (cd : Call) (body : Ap) (fns rawFns : List (List Bool × Ap))
+    (v : May (List Nat)) (h : afnsOf m cd fns = afnsOf m cd rawFns)
+    (link : Ap.run m cd (afnsOf m cd rawFns 0 noAFns) body .nil .nil 0 (List Nat)
+      (fun vals c _ => .ok (wds m cd vals c 0)) = v) :
+    Ap.run m cd (afnsOf m cd fns 0 noAFns) body .nil .nil 0 (List Nat)
+      (fun vals c _ => .ok (wds m cd vals c 0)) = v := by
+  rw [h, link]
 
 /-- Declares, for a function `name` that keeps arrays, what the module's
     header lists of one, under `as` where given: `read`, `fns`, `body`,
@@ -5301,9 +5336,9 @@ def declareArr (name : Name) (say : Option (Name × Name) := none) (as : Option 
       elabCommand (← `(set_option maxHeartbeats 20000000 in set_option maxRecDepth 1000000 in
         theorem $tables ($cd : Adder.Call) : Adder.afnsOf $m $cd $fns = Adder.afnsOf $m $cd $rawFns :=
           schedule_frames%))
-      `((congrArg (fun table => Adder.Ap.run $m $cd (table 0 Adder.noAFns) $body Adder.Trie.nil Adder.Trie.nil 0 (List Nat)
-        (fun vals c _ => Except.ok (Adder.wds $m $cd vals c 0))) ($tables $cd)).trans $same)
+      `((Adder.Read.linkScheduled $m $cd $body $fns $rawFns $value ($tables $cd) $same))
     else pure same
+  if (← get).messages.hasErrors then return
   let tied ← `((Adder.arr_plain $m $cd $fns $body $checked).trans (congrArg Adder.Outcome.of $same))
   let what := part `outcome
   match say with
@@ -5833,10 +5868,14 @@ def lowerEntry (source : Name) : CommandElabM (Option Name) := do
       let .defnInfo helper ← getConstInfo n | unreachable!
       let ctx := helper.type.isForall && isContext helper.type.bindingDomain!
       let view := isView helper.type
+      let coreView := view && adder.coreOnly.get (← getOptions)
       let (value,proof) ← liftTermElabM do
-        let rhs ← if view then
+        -- Keep a Core View partially applied through simplification. An
+        -- eta-expanded call can force conversion of a whole closed loop
+        -- when checking the equality with the original helper.
+        let rhs ← if coreView then pure helper.value else if view then
             forallTelescope helper.type fun xs _ => withLocalDeclD `cd (mkConst ``Call) fun cd => do
-              if adder.coreOnly.get (← getOptions) || helper.value.getUsedConstants.any (·.getPrefix == `Adder.Core) then
+              if helper.value.getUsedConstants.any (·.getPrefix == `Adder.Core) then
                 mkLambdaFVars (xs.push cd) (applyCall (helper.value.beta xs) cd)
               else
                 let f ← preserveLets helper.value
@@ -5846,7 +5885,11 @@ def lowerEntry (source : Name) : CommandElabM (Option Name) := do
               mkLambdaFVars #[cd] (helper.value.beta #[contextArg helper.type.bindingDomain! cd])
           else pure helper.value
         lowerValue rhs inline links ((adder.coreOnly.get (← getOptions) || hasJoin rhs) || (!view && !helper.type.getUsedConstants.contains ``May))
-      let type ← liftTermElabM <| inferType value
+      -- Frame discovery still needs the explicit Call → May signature.
+      let type ← liftTermElabM do
+        if coreView then
+          forallTelescope helper.type fun xs t => do mkForallFVars xs (← headForm t)
+        else inferType value
       liftCoreM <| addDecl (.defnDecl {helper with name, type, value})
       elabCommand (← `(attribute [plain_fn] $(mkIdent (`_root_ ++ name))))
       let (type,pr) ← liftTermElabM do

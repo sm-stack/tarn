@@ -33,6 +33,8 @@ private def lookup (env : Env) (id : Syntax) : TermElabM Ident := withRef id do
   return x
 
 private partial def resolve (env : Env) (s : Syntax) : Syntax := Id.run do
+  -- Argument labels belong to the callee, even when a local shadows one.
+  if s.isOfKind ``namedArgument then return s.setArg 3 (resolve env s[3])
   if s.isIdent then
     for (n, id, _) in env do
       if n.isPrefixOf s.getId then
@@ -84,6 +86,9 @@ private partial def parseBlock (env : Env) (block : DoSeq) (inside : Bool)
         env := (x.getId,id,false) :: env
         if d[4][2].getNumArgs != 0 then
           out := out ++ (← parseBlock env ⟨d[4][2][0]⟩ inside tail).toArray
+      else if decl && arrow && lhs.isOfKind ``hole then
+        -- Discard the result but sequence the action, including any failure.
+        out := out.push (.bind (← fresh (mkIdent `_ignored)) none v true false)
       else if decl && !lhs.isIdent then
         let pat : Term := ⟨lhs⟩
         let args ← match pat with
@@ -198,7 +203,10 @@ private def primitive (n : Name) : Bool :=
    ``Bool.true, ``Bool.false, ``Bool.not, ``decide, ``LE.le, ``LT.lt, ``BEq.beq, ``bne, ``Bool.toNat,
    ``HShiftLeft.hShiftLeft, ``HShiftRight.hShiftRight, ``HAnd.hAnd, ``HOr.hOr, ``HXor.hXor,
    `Adder.Swar.MLDSA, `Adder.Swar.join4, `Adder.Swar.inRange16, `Adder.Swar.xorLanes4,
-   `Adder.Surface.ByteSwap.reverse256, ``Prod, ``Nat.add, ``Nat.mul, ``Nat.sub, ``Nat.div, ``Nat.mod,
+   `Adder.Surface.ByteSwap.reverse32, `Adder.Surface.ByteSwap.reverse64, `Adder.Surface.ByteSwap.reverse128,
+   ``MulMod.mulmod, ``Adder.keccak, ``Adder.keccakOf, ``Adder.keccakBytes, ``Adder.arrBytes, ``Adder.dataBytes,
+   ``GetElem?.getElem!, ``List, ``List.toArray, ``List.cons, ``List.nil, `Adder.Surface.ByteSwap.reverse256,
+   ``Prod, ``Nat.add, ``Nat.mul, ``Nat.sub, ``Nat.div, ``Nat.mod,
    ``Nat, ``Bool, ``OfNat.ofNat,
    ``HAdd.hAdd, ``HMul.hMul, ``HSub.hSub, ``HDiv.hDiv, ``HMod.hMod].contains n
 
@@ -209,12 +217,17 @@ def checkHelper (env : Environment) (n : Name) : Nat → MetaM Unit
     if isStructure env n || primitive n || Read.plainFn.hasTag env n || (env.getProjectionFnInfo? n).isSome then return
     if let some (.ctorInfo info) := env.find? n then
       if isStructure env info.induct then return
-    unless pureHelpers.hasTag env n do
+    -- Lean elaborates tuple lets to generated matchers. Check their bodies
+    -- too, allowing only product elimination in addition to the usual leaves.
+    let matcher := isMatcherCore env n
+    unless pureHelpers.hasTag env n || matcher do
       throwError "adder_do: unsupported pure helper '{n}', mark arithmetic definitions @[adder_pure]"
     let some (.defnInfo d) := env.find? n | throwError "adder_do: expected a definition"
     for c in d.value.getUsedConstants do
+      if matcher && c == ``Prod.casesOn then continue
       if let some i := env.getModuleIdxFor? c then
-        if [`Init, `Adder.Surface.Types].any (·.isPrefixOf env.header.moduleNames[i.toNat]!) && (← isInstance c) then continue
+        if [`Init, `Adder.Surface.Types, `Adder.Surface.PreludeSpec].any (·.isPrefixOf env.header.moduleNames[i.toNat]!) &&
+            (← isInstance c) then continue
       checkHelper env c fuel
 
 -- Check before reducing a user's definition. A frame application can
@@ -267,6 +280,7 @@ private inductive PureExpr where
   | proof (t : Term)
   | lambda (ids : Array Ident) (body : PureExpr)
   | words (x : Term)
+  | named (arg : Syntax) (value : PureExpr)
   | app (fn : Ident) (args : Array PureExpr)
   | neg (x : PureExpr)
   | binary (op : Syntax) (left right : PureExpr)
@@ -284,6 +298,7 @@ private def applicationExpr (expression : Term → TermElabM PureExpr) (x : Term
     let #[one] := getDoElems ⟨s[2]⟩ | throwError "adder_do: expected unchecked do return expression"
     unless one.raw.isOfKind ``doReturn do throwError "adder_do: expected unchecked do return expression"
     return .wrap (← expression ⟨one.raw[1][0]⟩)
+  if s.isOfKind ``namedArgument then return .named s (← expression ⟨s[3]⟩)
   if s.isOfKind ``paren then return ← expression ⟨s[1]⟩
   if s.isOfKind ``typeAscription then return .typed (← expression ⟨s[1]⟩) ⟨s[3][0]⟩
   if s.isOfKind ``nestedAction then return .action (← expression (← arrowRhs s[1]))
@@ -396,6 +411,7 @@ private partial def emitExpr (safe : Bool) (e : PureExpr) (checked : Bool)
     -- Bind the literal once before inlining a callee that reads it multiple times.
     if array then return ← lifted xs (← `(Adder.Core.ret #[$vs,*]))
     return (xs, ← `([$vs,*]))
+  | .named .. => throwError "adder_do: named argument outside an application"
   | .app f args =>
     let mut xs := #[]
     let mut vs := #[]
@@ -405,12 +421,20 @@ private partial def emitExpr (safe : Bool) (e : PureExpr) (checked : Bool)
           let (ys,v) ← emit args[1]! checked
           return (ys, ← `(List.flatMap Adder.wordBytes $v))
     let env ← getEnv
-    let borrow := action || (← resolveId? f).any fun e =>
-      e.constName?.any (Read.plainFn.hasTag env)
+    -- Leave overloaded names to application elaboration. The selected
+    -- helper is checked by operand once the argument types are known.
+    let borrow := action || (← resolveGlobalName f.getId).any fun (n, _) =>
+      Read.plainFn.hasTag env n || pureHelpers.hasTag env n || n == ``Adder.arrBytes
+    let argument := fun a => do
+      match a with
+        | .atom x => emitExpr safe (.atom x) checked (result := borrow)
+        | _ => emit a checked
     for a in args do
       let (ys, v) ← match a with
-        | .atom x => if borrow && x.raw.isIdent then pure (#[], ← `(adder_operand% $x)) else emit a checked
-        | _ => emit a checked
+        | .named arg x => do
+          let (ys, v) ← argument x
+          pure (ys, ⟨arg.setArg 3 v⟩)
+        | _ => argument a
       xs := xs ++ ys
       vs := vs.push v
     if f.getId == `Array.replicate && vs.size == 2 then

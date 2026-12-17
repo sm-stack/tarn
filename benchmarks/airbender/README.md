@@ -17,12 +17,12 @@ it and authorize the reporting adapter. The test registry accepts every mark.
 
 ## Osaka results
 
-Adder uses **3,327,543 gas raw** and **3,489,804 gas wrapped**
+Adder uses **3,056,812 gas raw** and **3,219,073 gas wrapped**
 on a single [109,268-byte proof](fixtures/proof.bin). The optimizer used
 this same proof for layout selection. The wrapped path makes the first
-registry mark and saves 166,673 execution gas (4.56%) against the published
-verifier. Wrapped deployment costs 1,395,310 gas more. The raw call omits
-reporting and saves 328,934 gas (9.00%) against the published path.
+registry mark and saves 437,404 execution gas (11.96%) against the published
+verifier. Wrapped deployment costs 1,438,691 gas more. The raw call omits
+reporting and saves 599,665 gas (16.40%) against the published path.
 
 The [adapter](adapter/AirbenderAdapter.sol) adds **590 runtime bytes** with
 the current [pins](adapter/Pins.sol), as measured in both the solc 0.8.36
@@ -38,15 +38,17 @@ outside that theorem.
 | Raw, stack and memory optimizations | 3,474,808 | 5,234,964 | 9,688,188 | 44,575 | 2 |
 | Raw, loop and decoder optimizations | 3,339,460 | 5,099,616 | 9,450,328 | 43,449 | 2 |
 | Raw, before source simplification | 3,340,166 | 5,100,322 | 9,452,008 | 43,457 | 2 |
-| **Raw, current** | **3,327,543** | **5,087,699** | **9,321,753** | **42,856** | **2** |
+| Raw, before `adder_do` | 3,327,543 | 5,087,699 | 9,321,753 | 42,856 | 2 |
+| **Raw, current** | **3,056,812** | **4,816,968** | **9,365,194** | **43,045** | **2** |
 | Wrapped, baseline | 3,625,833 | 5,385,989 | 9,793,349 | 44,762 | 3 |
 | Wrapped, stack and memory optimizations | 3,637,069 | 5,397,225 | 9,877,382 | 45,164 | 3 |
 | Wrapped, loop and decoder optimizations | 3,501,721 | 5,261,877 | 9,639,790 | 44,039 | 3 |
 | Wrapped, before source simplification | 3,502,427 | 5,262,583 | 9,641,410 | 44,047 | 3 |
-| **Wrapped, current** | **3,489,804** | **5,249,960** | **9,511,215** | **43,446** | **3** |
+| Wrapped, before `adder_do` | 3,489,804 | 5,249,960 | 9,511,215 | 43,446 | 3 |
+| **Wrapped, current** | **3,219,073** | **4,979,229** | **9,554,596** | **43,635** | **3** |
 
-Both paths save 12,623 gas per call and 601 runtime bytes compared with
-the previous build on the same fixture. The adapter and first registry mark
+The `adder_do` build saves 270,731 gas per call on both paths and adds 189
+runtime bytes to the previous build. The adapter and first registry mark
 add 162,261 execution gas.
 
 The registry is identical on both reporting paths. Each makes its first
@@ -60,9 +62,9 @@ adapter use creation transactions. Adder uses the CREATE2 proxy at
 |---|---:|---:|
 | GkrWhirVerifier | 20,389 | 4,466,877 |
 | Setup | 16,666 | 3,649,028 |
-| Adder Main | 20,571 | 4,492,288 |
-| Adder satellite | 22,285 | 4,829,465 |
-| AirbenderAdapter | 590 | 189,462 |
+| Adder Main | 20,898 | 4,565,171 |
+| Adder satellite | 22,147 | 4,800,023 |
+| AirbenderAdapter | 590 | 189,402 |
 
 [The Rust measurement](../../tools/bench/src/airbender.rs) subtracts 1,760,156 base and calldata gas from
 each Anvil receipt and checks the result against the Osaka revm profile.
@@ -80,15 +82,15 @@ and `POP`. The `JUMP` row excludes conditional jumps and destinations.
 
 | Operation | Baseline | Stack and memory optimizations | Loop and decoder optimizations | Current |
 |---|---:|---:|---:|---:|
-| Stack shuffling | 1,167,426 | 1,174,384 | 1,108,864 | 1,117,062 |
-| Pushes | 600,653 | 603,752 | 593,070 | 587,030 |
-| `MUL` | 264,955 | 264,955 | 211,245 | 204,620 |
-| `MLOAD` | 80,457 | 81,039 | 80,556 | 80,088 |
-| `MSTORE` | 51,691 | 52,277 | 51,790 | 51,273 |
-| `JUMP` | 95,616 | 95,616 | 71,664 | 68,464 |
+| Stack shuffling | 1,167,426 | 1,174,384 | 1,108,864 | 1,002,401 |
+| Pushes | 600,653 | 603,752 | 593,070 | 517,048 |
+| `MUL` | 264,955 | 264,955 | 211,245 | 208,825 |
+| `MLOAD` | 80,457 | 81,039 | 80,556 | 74,541 |
+| `MSTORE` | 51,691 | 52,277 | 51,790 | 51,618 |
+| `JUMP` | 95,616 | 95,616 | 71,664 | 67,968 |
 
 The current build expands the pair decoder at its four call sites.
-The raw call executes 8,558 unconditional jumps and 40,924 multiplications.
+The raw call executes 8,496 unconditional jumps and 41,765 multiplications.
 The table shows selected operations. Total gas includes memory expansion.
 
 ## Verifier
@@ -142,27 +144,32 @@ at construction and on calls.
 
 ## Verification results
 
-All 125 proof modules passed verification and fresh kernel replay.
+All eight source files enable `adder.coreOnly`. The strict build accepted
+all 34 trials. All 133 proof modules passed verification and fresh kernel replay.
 The automatic split has no explicit proof weight cap. Main has weight
-11,698 and the satellite has weight 1,511. The full manifest includes
-117 Main modules and eight satellite modules.
+12,281 and the satellite has weight 1,515. The full manifest includes
+125 Main modules and eight satellite modules.
 
-`adder audit -j 2` checked the compiled type of `Verified.bytecode`,
-matched the 20,571-byte Main runtime and the 22,285-byte satellite pin,
+`adder audit -j 1` checked the compiled type of `Verified.bytecode`,
+matched the 20,898-byte Main runtime and the 22,147-byte satellite pin,
 and ran `leanchecker --fresh AuditReplay`. Both tamper checks passed.
 The only axioms are `[propext, Quot.sound]`. All 54 Forge tests passed.
-Main's runtime SHA-256 is
-`4047c8ffec79966c5c97b50ba826fcee8349a8592d1c2ddef18218f82695317b`.
+
+| Audited item | SHA-256 |
+|---|---|
+| Main runtime | `02a374c1f38a22e3fcb64c42212bc265edf0641b0c20ff14f2c97d886aab0f72` |
+| Satellite runtime | `1c3baaf4f33bba3658fee685d81ca7b62209643512b40b05b811c2936fb86765` |
+| Theorem statement | `85c7967dee8b063b307993df8268cac8021c0c2cf915b25ab1717848ee8b3890` |
 
 | Check | Wall time (s) | Peak RSS (bytes) | Peak RSS (GiB) | Swaps |
 |---|---:|---:|---:|---:|
-| `adder test` | 69.49 | 1,513,668,608 | 1.410 | 0 |
-| `adder build -j 2 --opt-jobs 2` | 605.83 | 2,618,081,280 | 2.438 | 0 |
-| `adder inspect` | 3.15 | 1,429,405,696 | 1.331 | 0 |
-| `adder verify -j 2` | 418.90 | 2,367,324,160 | 2.205 | 0 |
-| `adder audit -j 2` | 276.41 | 3,790,192,640 | 3.530 | 0 |
-| `forge test -vv` | 1.26 | 75,464,704 | 0.070 | 0 |
-| Anvil measurement | 1.07 | 32,440,320 | 0.030 | 0 |
+| `adder test` | 46.23 | 2,252,619,776 | 2.098 | 0 |
+| `adder build --strict-trials -j 1 --opt-jobs 1` | 828.17 | 2,653,290,496 | 2.471 | 0 |
+| `adder inspect` | 13.71 | 2,254,585,856 | 2.100 | 0 |
+| `adder verify -j 1` | 303.41 | 2,169,438,208 | 2.020 | 0 |
+| `adder audit -j 1` | 238.87 | 3,807,100,928 | 3.546 | 0 |
+| `forge test -vv` | 0.48 | 52,543,488 | 0.049 | 0 |
+| Anvil measurement | 0.81 | 29,605,888 | 0.028 | 0 |
 
 These are single runs on an Apple M4 Pro with 24 GiB RAM, Lean v4.36.0
 and the prebuilt compiler and library. The macOS `/usr/bin/time -l`
@@ -186,15 +193,17 @@ the adapter and registry. The comparison deploys published creation bytes
 (solc 0.8.38, via IR, one optimizer run, Osaka). Start at the Adder root.
 
 ```sh
-export LEAN_NUM_THREADS=2 CHECK_JOBS=2 CARGO_BUILD_JOBS=2 RAYON_NUM_THREADS=2
+export ELAN_TOOLCHAIN="$(cat formal/lean-toolchain)" CARGO_BUILD_JOBS=2 RAYON_NUM_THREADS=2
+export LEAN_NUM_THREADS=2 CHECK_JOBS=2
 cargo build --release --workspace
 export PATH="$PWD/target/release:$PATH"
+export LEAN_NUM_THREADS=1 CHECK_JOBS=1
 cd benchmarks/airbender
 adder test
-adder build -j 2 --opt-jobs 2
+adder build --strict-trials -j 1 --opt-jobs 1
 adder inspect
-adder verify -j 2
-adder audit -j 2
+adder verify -j 1
+adder audit -j 1
 cargo run --release -p bench -- airbender-pins
 git diff --exit-code -- adapter/Pins.sol
 forge test -vv
