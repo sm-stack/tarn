@@ -95,37 +95,54 @@ The generated theorem lives in `.tarn/Statements.lean`:
 Real Tarn projects write their contract test suites and differential fuzz tests
 in Foundry (`forge test`). `tarn export --sol` emits two files under
 `.tarn/out/`: the interface (`ISum.sol`) and the deployment library
-(`SumDeploy.sol`):
+(`SumDeploy.sol`). No `forge-std` install is required:
 
-```sh
-tarn export --sol
-forge test -vv
+:::code-group
+
+```toml [foundry.toml]
+[profile.default]
+solc_version = "0.8.34"
+evm_version = "osaka"
+out = ".tarn/forge/out"
+cache_path = ".tarn/forge/cache"
 ```
 
 ```solidity [test/Sum.t.sol]
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.30;
 
-import "forge-std/Test.sol";
 import {ISum} from "../.tarn/out/ISum.sol";
 import {SumDeploy} from "../.tarn/out/SumDeploy.sol";
 
-contract SumTest is Test {
-    ISum sum;
+contract SumTest {
+    ISum private sum;
 
     function setUp() public {
         sum = SumDeploy.deploy();
     }
 
-    function testAdd() public view {
-        assertEq(sum.add(2, 3), 5);
+    function testAdd() external view {
+        require(sum.add(2, 3) == 5);
     }
 
-    function testOverflowPanics() public {
-        vm.expectRevert(abi.encodeWithSignature("Panic(uint256)", 0x11));
-        sum.add(type(uint256).max, 1);
+    function testOverflowPanics() external view {
+        (bool ok, bytes memory data) = address(sum).staticcall(
+            abi.encodeCall(ISum.add, (type(uint256).max, 1))
+        );
+        require(!ok);
+        require(
+            keccak256(data) ==
+                keccak256(abi.encodeWithSignature("Panic(uint256)", 0x11))
+        );
     }
 }
+```
+
+:::
+
+```sh
+tarn export --sol
+forge test -vv
 ```
 
 You can also run built-in differential fuzzing against the Lean evaluator with

@@ -50,9 +50,10 @@ make -C tests/do proofs                # Rewrite only its Lean proof
 ```
 
 Needs `cargo`, `lake` (Lean 4.36.0) and `forge`; `verbatim` also needs solc
-0.8.34 (`SOLC=<path>`). The entire repository uses Rust, Lean 4 and Foundry
-for the compiler, tests and benchmarks. Keep it free of Python, Node.js and
-JavaScript scripts. Run
+0.8.34 (`SOLC=<path>`). The compiler, tests and benchmarks use Rust, Lean 4
+and Foundry; keep them free of Python, Node.js and JavaScript scripts. (The
+isolated public docs site under `website/` uses Bun for Vocs and is never read
+by compiler builds or `make check`.) Run
 `cargo run --release -p bench -- --help` for measurement and fixture commands.
 Run `make check` before calling a change to
 `formal/`, `src/` or an artifact done. For documentation-only changes, build

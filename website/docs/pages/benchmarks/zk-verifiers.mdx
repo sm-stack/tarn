@@ -16,8 +16,8 @@ separately in Lean.
 
 ## Airbender v3 (vs. Published Generated Yul)
 
-Baseline: [matter-labs/zksync-airbender](https://github.com/matter-labs/zksync-airbender/tree/cd299028a91b37fbe9f875de0986bae94c0990a1/verifier_evm)
-(published **Generated Yul** verifier compiled with `solc --via-ir`, 1 optimizer run).
+Baseline: [matter-labs/zksync-airbender](https://github.com/matter-labs/zksync-airbender/blob/cd299028a91b37fbe9f875de0986bae94c0990a1/verifier_evm/generated_contracts/ethproofs_soundcalc/merged/src/GkrWhirVerifier.sol)
+(`GkrWhirVerifier.sol`: a generated 2,794-line Solidity wrapper whose entire verifier body, lines 252 to 2750, is one `assembly ("memory-safe")` inline Yul block compiled with `solc 0.8.38 --via-ir`, 1 optimizer run).
 
 | Path | Execution gas | Runtime | Contracts |
 | --- | ---: | ---: | ---: |

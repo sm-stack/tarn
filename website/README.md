@@ -30,7 +30,7 @@ language: that block renders without highlighting.
 | `docs/pages/_root.css` | Design tokens (`--tarn-*`) and the Vocs theme mapping |
 | `docs/pages/_slots.tsx` | The site footer |
 | `docs/components/` | React components, each with its CSS module |
-| `docs/components/data/` | Benchmark figures, pinned-file digests, terminal transcripts |
+| `docs/components/data/` | Benchmark figures, pinned TCB file list, terminal transcripts |
 | `docs/shiki/` | The Lean grammar with Tarn's vocabulary, and both code themes |
 | `docs/markdown.ts` | Markdown forms of the components, for `llms.txt` and the `.md` pages |
 | `public/` | Logos, favicon and the social card |
@@ -41,15 +41,9 @@ The numbers on the site are copied from the repository, not computed.
 
 - `docs/components/data/benchmarks.ts` mirrors the tables in `README.md`
   and `benchmarks/README.md`. Change them there first.
-- `docs/components/data/tcb.ts` records the line counts and SHA-256 of
-  `Lang.lean`, `Plain.lean`, `Evm.lean`, `Core.lean` and `Check.lean` at
-  the commit named in `pinnedAt`. Refresh them when any of the five
-  changes:
-
-  ```sh
-  shasum -a 256 formal/Tarn/{Lang,Plain,Evm,Core,Check}.lean
-  wc -l formal/Tarn/{Lang,Plain,Evm,Core,Check}.lean
-  ```
+- `docs/components/data/tcb.ts` lists the five pinned TCB files
+  (`Lang.lean`, `Plain.lean`, `Evm.lean`, `Core.lean` and `Check.lean`)
+  and their roles. Update it if the pinned set changes.
 
 - `docs/components/data/transcripts.ts` follows the CLI's own format
   strings. Lines whose values vary by run are elided, never invented.

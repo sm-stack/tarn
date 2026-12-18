@@ -298,7 +298,7 @@ export const benchmarks: Benchmark[] = [
       'Wrapped -11.96% is the like-for-like figure. Raw -16.40% omits the 590 B registry adapter and first mark.',
       'The adapter sits outside the raw theorem.',
     ],
-    note: 'Beats ZKsync published verifier (generated Yul compiled via solc --via-ir) by 437,404 gas on the wrapped call.',
+    note: 'Beats ZKsync published verifier (GkrWhirVerifier.sol: generated inline Yul in assembly ("memory-safe"), solc 0.8.38 --via-ir, 1 run) by 437,404 gas on the wrapped call.',
     href: '/benchmarks/zk-verifiers',
     source: `${repo}/airbender`,
   },

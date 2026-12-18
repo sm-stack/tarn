@@ -10,7 +10,7 @@
 | `Address` | 160-bit (`val < 2^160`) | `address` | Canonical top 96 zero bits enforced by decoder |
 | `Bool` | `0` or `1` | `bool` | Non-0/1 values revert in decoder |
 | `Bytes32`, `BytesN n` | Fixed bytes (`Word256 .digest` / `n`-byte value) | `bytes32`, `bytes<n>` | Packed hashing takes leading `n` bytes |
-| `Fp p` | Prime field element `< p` | `uint256` | Decoder rejects `>= p`; accept `U256` + `Fp.ofWord` to reduce |
+| `Fp p` | Unsigned value `< p` (modulus `p` need not be prime) | `uint256` | Decoder rejects `>= p`; accept `U256` + `Fp.ofWord` to reduce |
 
 There are **no** `U8`..`U128` or `I8`..`I64` aliases in `Tarn.Surface`; use `U256` (with explicit range checks if needed) and `IntN bits` (e.g., `IntN 8`, `IntN 64`, `I128`, `I256`).
 
