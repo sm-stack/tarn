@@ -143,13 +143,15 @@ Two foundational pieces sit below every compiled theorem:
    proves that successful runs under `Evm.lean` refine an external EVM model
    under explicit gas, stack, and call-depth assumptions. Tarn also tests
    compiled contracts empirically against `revm` and Foundry (`forge test --evm-version osaka`).
-2. **Checking the Lean kernel itself**: `tarn audit` replays the compiled
-   environment from scratch with stock `leanchecker --fresh`. For defense in
-   depth against a bug in a single kernel implementation, pass
-   `tarn audit --checker both` to cross-check `Verified.bytecode` with both
-   stock C++ `leanchecker --fresh` and zkSecurity's independent safe-Rust
-   [`leap-kernel`](https://github.com/zksecurity/leap) (whose typed checking
-   engine has a machine-checked soundness and consistency proof).
+2. **Do not want to trust only one Lean kernel?** By default, `tarn audit`
+   replays the compiled environment from scratch with stock C++
+   `leanchecker --fresh`. If you want defense in depth against a bug in a single
+   kernel implementation, run `tarn audit --checker both` to cross-check
+   `Verified.bytecode` in both stock C++ `leanchecker --fresh` and zkSecurity's
+   independent safe-Rust [`leap-kernel`](https://github.com/zksecurity/leap)
+   (whose typed checking engine has a machine-checked soundness and consistency
+   proof). See [Dual-kernel audit](/verification/auditing#dual-kernel-audit-leap-kernel)
+   for installation and usage.
 
 ## Axiom policy
 
