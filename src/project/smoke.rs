@@ -4762,11 +4762,11 @@ open Tarn.Surface
 @[external] def signed (a b : I128) : View I128 := checked! a / b
 @[external] def readAt (i : U256) : View U256 := tarn_do
   let xs := Array.replicate 4 7
-  return Checked.Operand.pack xs[i.val]!
+  return Checked.Operand.pack (← xs[i.val])
 @[external] def writeAt (i : U256) : View U256 := tarn_do
   let mut xs := Array.replicate 4 7
   xs[i.val] := 9
-  return Checked.Operand.pack xs[0]!
+  return Checked.Operand.pack (← xs[0])
 "#,
         "",
     );
@@ -4813,12 +4813,13 @@ open Tarn.Surface
 @[external] def fill (a : U256) : View U256 := tarn_do
   let mut xs := Array.replicate 8 a.val
   for i in [0:xs.size] do
-    let x := xs[i]!
+    let x ← xs[i]
     xs[i] := Tarn.wadd x i
   unchecked do return Checked.Operand.pack xs[3]!
 "#;
     let code = surface_project(dir, source, "");
-    let raw = source.replace("in [0:xs.size] do", "in [0:xs.size] do unchecked do");
+    let raw = source.replace("in [0:xs.size] do", "in [0:xs.size] do unchecked do")
+        .replace("let x ← xs[i]", "let x := xs[i]");
     assert_eq!(code, surface_project(&dir.join("raw"), &raw, ""));
     let graph = fs::read_to_string(dir.join(".tarn/Export.graph")).unwrap();
     assert!(!graph.contains("4e487b71"), "{graph}");

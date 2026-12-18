@@ -26,9 +26,11 @@ def countToEven (n : Nat) : View U256 := tarn_do
   require! y.val != 0
   return y
 
+run_cmd do discard <| Tarn.Read.StdDo.equation ``countToEven
+
 theorem countToEven_spec (n : Nat) :
     ⦃fun _ => 0 < n⦄ countToEven n ⦃fun y _ => y.val = min n 2⦄ := by
-  unfold countToEven
+  rw [countToEven.stdCore]
   vcgen invariants
   | inv1 => fun i y _ => y.val = i ∧ i < 2
   all_goals simp_all [show (1 : U256).val = 1 from rfl, show (2 : U256).val = 2 from rfl] <;> omega

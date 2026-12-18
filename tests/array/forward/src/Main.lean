@@ -8,4 +8,4 @@ open Tarn.Surface
       a[i] := Tarn.wadd index.val 40
     else
       a[i] := i
-  return Checked.Operand.pack a[index.val]
+  return Checked.Operand.pack (← a[index.val])

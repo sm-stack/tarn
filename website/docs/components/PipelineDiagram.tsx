@@ -75,7 +75,7 @@ const stages: Stage[] = [
     ],
     summary: (
       <>
-        The frontend expands <code>tarn_do</code> into <code>Tarn.Core</code> operations. The reader
+        The reader proves that standard <code>do</code> and its <code>Tarn.Core</code> form agree. It
         builds an array program, <code>Ap</code>, and proves its interpreter equation against the
         function you wrote.
       </>

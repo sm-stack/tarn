@@ -52,6 +52,22 @@ theorem assoc (x : View α) (k : α → View β) (l : β → View γ) :
   simp only [Ap.coreSeq]
   cases x cd <;> rfl
 
+-- Preserve the single continuation shared by two updates. Applying the
+-- continuation to each arm independently can duplicate whole loops.
+theorem joinView (p : Prop) [Decidable p] (x y : α) (k : α → Action β) :
+    run (if p then k x else k y) =
+      Core.seq (Core.branch p (Core.ret x) (Core.ret y)) (fun t => run (k t)) := by
+  unfold Core.branch
+  split <;> rw [seqRet]
+
+theorem joinMay (p : Prop) [Decidable p] (x y : α) (k : α → May β) :
+    (if p then k x else k y) = ((if p then pure x else pure y) >>= k) := by
+  split <;> rfl
+
+theorem joinArray (p : Prop) [Decidable p] (x y : Array α) (k : Array α → May β) :
+    (if p then k x else k y) = (let t := if p then x else y; k t) := by
+  split <;> rfl
+
 theorem callBind (x : May α) (k : α → May β) :
     (Core.call (x >>= k) : View β) = Core.seq (Core.call x) (fun a => Core.call (k a)) := by
   funext cd
@@ -162,11 +178,11 @@ theorem expect (o : Option α) (e : List Nat) (k : α → View β) :
 
 open scoped Surface.StdDo.Explicit in
 theorem rangeMay (r : Std.Legacy.Range) (s : σ) (f : Nat → σ → May (ForInStep σ)) :
-    forIn r s f = Core.rangeMay r.size s (fun i => f (Explicit.index r i)) := rfl
+    forIn r s f = Core.rangeMay r.size s (fun i t => let idx := Explicit.index r i; f idx t) := rfl
 
 open scoped Surface.StdDo.Explicit in
 theorem rangeId (r : Std.Legacy.Range) (s : σ) (f : Nat → σ → Id (ForInStep σ)) :
-    forIn r s f = Core.rangePure r.size s (fun i => f (Explicit.index r i)) := rfl
+    forIn r s f = Core.rangePure r.size s (fun i t => let idx := Explicit.index r i; f idx t) := rfl
 
 theorem indexUnit (a b i : Nat) :
     Explicit.index [a:b] i = b - min i ([a:b] : Std.Legacy.Range).size := by
@@ -216,76 +232,6 @@ theorem setArray (xs : MemArray α) (i : Nat) (v : α) :
   rw [Ap.coreCall, Ap.coreSet]
   unfold MemArray.set Checked.set
   split <;> rfl
-
--- These laws are only for comparing two Core programs. In the reader
--- preserve joins and sharing instead of distributing their continuation.
-theorem seqId (x : View α) : Core.seq x (fun a => Core.ret a) = x := by
-  funext cd
-  simp only [Ap.coreSeq, Ap.coreRet]
-  cases x cd <;> rfl
-
-theorem seqBranch (p : Prop) [Decidable p] (x y : View α) (k : α → View β) :
-    Core.seq (Core.branch p x y) k = Core.branch p (Core.seq x k) (Core.seq y k) := by
-  unfold Core.branch; split <;> rfl
-
-theorem stepBranch (p : Prop) [Decidable p] (x y : View (Core.LoopStep σ))
-    (k : σ → View (Core.LoopStep σ)) :
-    Core.seqStep (Core.branch p x y) k = Core.branch p (Core.seqStep x k) (Core.seqStep y k) := by
-  unfold Core.branch; split <;> rfl
-
-theorem stop (s : σ) (k : σ → View (Core.LoopStep σ)) :
-    Core.seqStep (Core.ret (.brk s)) k = Core.ret (.brk s) := by
-  funext cd; rw [Ap.coreSeqStep, Ap.coreRet]; rfl
-
-theorem resume (s : σ) (k : σ → View (Core.LoopStep σ)) :
-    Core.seqStep (Core.ret (.cont s)) k = k s := by
-  funext cd; rw [Ap.coreSeqStep, Ap.coreRet]; rfl
-
-theorem newArray (n : Nat) (v : α) :
-    (Core.arrNew n v : View _) = Core.ret (Array.replicate n v) := by
-  funext cd; rw [Ap.coreNew, Ap.coreRet]
-
-theorem retBool (b : Bool) :
-    (Core.branch b (Core.ret true) (Core.ret false) : View Bool) = Core.ret b := by
-  cases b <;> unfold Core.branch <;> simp
-
--- Hoisting an infallible call read through a Boolean guard is safe.
--- The analogous rule for an arbitrary View would change failure order.
-theorem branchLength (b : Bool) (k : Nat → View α) (y : View α) :
-    Core.branch b (Core.seq View.calldataLength k) y =
-    Core.seq View.calldataLength (fun n => Core.branch b (k n) y) := by
-  funext cd
-  cases b <;> with_unfolding_all rfl
-
-theorem andBranch (b c : Bool) :
-    (Core.branch b (Core.ret c) (Core.ret false) : View Bool) = Core.ret (b && c) := by
-  cases b <;> with_unfolding_all rfl
-
-theorem stepSeq (x : View α) (k : α → View (Core.LoopStep σ))
-    (l : σ → View (Core.LoopStep σ)) :
-    Core.seqStep (Core.seq x k) l = Core.seq x (fun a => Core.seqStep (k a) l) := by
-  funext cd
-  simp only [Ap.coreSeqStep, Ap.coreSeq]
-  cases x cd <;> rfl
-
-theorem stepFail (e : List Nat) (k : σ → View (Core.LoopStep σ)) :
-    Core.seqStep (Core.fail e) k = Core.fail e := by
-  funext cd; rw [Ap.coreSeqStep, Ap.coreFail]; rfl
-
-theorem mayPure (a : α) (k : α → May β) : (pure a >>= k) = k a := rfl
-
-theorem mayId (x : May α) : (x >>= fun a => pure a) = x := by cases x <;> rfl
-
-theorem mayFail (e : List Nat) (k : α → May β) : (throw e >>= k) = throw e := rfl
-
-theorem mayAssoc (x : May α) (k : α → May β) (l : β → May γ) :
-    ((x >>= k) >>= l) = (x >>= fun a => k a >>= l) := by cases x <;> rfl
-
-theorem mayBranch (p : Prop) [Decidable p] (x y : May α) (k : α → May β) :
-    ((if p then x else y) >>= k) = (if p then x >>= k else y >>= k) := by split <;> rfl
-
-theorem idBranch (p : Prop) [Decidable p] (x y : Id α) (k : α → Id β) :
-    ((if p then x else y) >>= k) = (if p then x >>= k else y >>= k) := by split <;> rfl
 
 theorem indexCancel (i n : Nat) : n - (n - min i n) = min i n :=
   Nat.sub_sub_self (Nat.min_le_right i n)
@@ -418,10 +364,63 @@ private def repack? (e : Expr) (start : Nat) : MetaM (Option Expr) := do
 private def rewriteProof (pf : Expr) : MetaM Simp.Step := do
   return .visit {expr := (← inferType pf).appArg!, proof? := some pf}
 
+private def join? (x : Expr) (view : Bool) : MetaM (Option Expr) := do
+  let .letE _ ty value body _ := x | return none
+  unless value.isLambda && value.bindingBody!.isLambda do return none
+  withLocalDeclD `jp ty fun jp => do
+    let b := (body.instantiate1 jp).consumeMData
+    unless b.isAppOfArity ``_root_.ite 5 do return none
+    let left ← zetaReduce (b.getArg! 3) (zetaDelta := false)
+    let right ← zetaReduce b.appArg! (zetaDelta := false)
+    let n := left.getAppNumArgs
+    unless n ≥ 2 && left.getAppFn == jp && right.getAppFn == jp &&
+        n == right.getAppNumArgs && left.getArg! 0 == right.getArg! 0 do return none
+    let xs := left.getAppArgs.extract 1 n
+    let ys := right.getAppArgs.extract 1 n
+    if (xs ++ ys).any (·.containsFVar jp.fvarId!) then return none
+    if !view && !(← inferType b).isAppOf ``May then return none
+    let k := value.beta #[left.getArg! 0]
+    let p := b.getArg! 1
+    if n == 2 then
+      let a ← inferType xs[0]!
+      let th := if view then ``joinView else if a.isAppOf ``Array then
+        ``joinArray else ``joinMay
+      return some (← mkAppM th #[p, xs[0]!, ys[0]!, k])
+    -- Curried join points pass the changed variables separately. Pack the
+    -- arguments into a single product so the reader retains one continuation.
+    let (l, state) ← mkProdMkN xs .zero
+    let (r, _) ← mkProdMkN ys .zero
+    let cont ← withLocalDeclD `s state fun s => do
+      let mut args := #[]
+      let mut tail := s
+      for _ in [1:xs.size] do
+        args := args.push (← mkAppM ``Prod.fst #[tail])
+        tail ← mkAppM ``Prod.snd #[tail]
+      mkLambdaFVars #[s] (k.beta (args.push tail))
+    return some (← mkAppM (if view then ``joinView else ``joinMay) #[p, l, r, cont])
+
+-- A literal used for mutable scratch storage needs an allocation. The
+-- kernel checks the conversion from the list literal to the initialized buffer.
+private def scratch? (v : Expr) : MetaM (Option Expr) := do
+  unless v.isAppOfArity ``List.toArray 2 do return none
+  let mut xs := v.appArg!
+  unless xs.isAppOfArity ``List.cons 3 do return none
+  let first := xs.getArg! 1
+  let mut rest := #[]
+  xs := xs.appArg!
+  while xs.isAppOfArity ``List.cons 3 do
+    rest := rest.push (xs.getArg! 1)
+    xs := xs.appArg!
+  unless xs.isAppOf ``List.nil do return none
+  let mut a ← mkAppM ``Array.replicate #[mkNatLit (rest.size + 1), first]
+  for x in rest, i in [1:rest.size+1] do
+    a ← mkAppM ``Array.set! #[a, mkNatLit i, x]
+  return some a
+
 /-- Zeta and beta reduce the elaborator's local join points. Rewrite a
     legacy loop before simplifying its children so that its continuation
     can be transported together with the accumulator. -/
-def normalize (v : Expr) (comparison := false) : MetaM Simp.Result := do
+def normalize (v : Expr) : MetaM Simp.Result := do
   let start := (← getLCtx).numIndices
   let mut rules : SimpTheorems := {}
   for th in [``bind, ``bindView, ``indexUnit, ``rangeMay, ``rangeId, ``forRange, ``pureView,
@@ -435,11 +434,7 @@ def normalize (v : Expr) (comparison := false) : MetaM Simp.Result := do
       ``Nat.mul_one, ``Nat.zero_add,
       ``getFin, ``getUSize, ``getArray, ``setArray] do
     rules ← rules.addConst th
-  if comparison then
-    for th in [``seqId, ``seqBranch, ``stepBranch, ``stepSeq, ``stepFail, ``mayPure, ``mayId, ``mayFail,
-        ``mayAssoc, ``mayBranch, ``idBranch, ``stop, ``resume, ``newArray, ``retBool, ``branchLength, ``andBranch, ``Bool.and_true] do
-      rules ← rules.addConst th
-  let ctx ← Simp.mkContext (config := {zeta := comparison, implicitDefEqProofs := false}) (simpTheorems := #[rules])
+  let ctx ← Simp.mkContext (config := {zeta := false, implicitDefEqProofs := false}) (simpTheorems := #[rules])
   let methods := Simp.mkDefaultMethodsCore #[]
   let source := v.getUsedConstants
   let legacy := source.contains ``MProd
@@ -472,7 +467,17 @@ def normalize (v : Expr) (comparison := false) : MetaM Simp.Result := do
           return ← rewriteProof (mkApp lemma h)
       return ← rewriteProof (mkAppN (mkConst ``indexed.eq_def) e.getAppArgs)
     if let .letE _ ty val body _ := e then
-      if source.contains ``run && ty.isConstOf ``Bool then return .visit {expr := body.instantiate1 val}
+      if !source.contains ``run && val.isLambda then
+        if let some pf ← join? e false then return ← rewriteProof pf
+      if val.isAppOf ``Explicit.index then
+        let used := body.getUsedConstants
+        if !(used.contains ``ForIn.forIn || used.contains ``_root_.ite &&
+            (used.contains ``Array.set! || used.contains ``throw)) then
+          return .visit {expr := body.instantiate1 val}
+      if ty.isConstOf ``Bool || val.isLambda || (!legacy && val.isFVar) ||
+          [``Prod.fst, ``Prod.snd, ``MProd.fst, ``MProd.snd, ``Prod.mk, ``List.toArray].any val.isAppOf ||
+          (ty.isAppOf ``Array && (val.isAppOf ``Surface.mapRange || val.getUsedConstants.contains ``Array.push)) then
+        return .visit {expr := body.instantiate1 val}
     -- The Core reader needs literal constants and exposed Boolean guards.
     if let .const c _ := e then
       let env ← getEnv
@@ -485,6 +490,7 @@ def normalize (v : Expr) (comparison := false) : MetaM Simp.Result := do
       return ← rewriteProof (← mkAppM ``mapBranch #[e.getArg! 2, x.getArg! 1, x.getArg! 3, x.getArg! 4])
     if e.isAppOfArity ``run 2 then
       let x := e.appArg!
+      if let some pf ← join? x true then return ← rewriteProof pf
       if x.getAppNumArgs ≥ 2 && x.getAppFn.constName?.any (·.getPrefix == `Tarn.Core) &&
           (x.getArg! 0).isConstOf ``Action then
         let inst ← synthInstance (mkApp (mkConst ``MonadTarn) (mkConst ``View))
@@ -507,6 +513,9 @@ def normalize (v : Expr) (comparison := false) : MetaM Simp.Result := do
     if (e.isAppOfArity ``run 2 || e.isAppOfArity ``finish 4 ||
         e.isAppOfArity ``mapStep 4 || e.isAppOfArity ``encTurn 4) && e.appArg!.isLet then
       let .letE n ty val body nd := e.appArg! | unreachable!
+      if val.isAppOf ``List.toArray && body.getUsedConstants.contains ``MemArray.set then
+        if let some a ← scratch? val then
+          return .visit {expr := .letE n ty a (mkApp e.appFn! body) nd}
       if ty.isConstOf ``Bool then return .visit {expr := mkApp e.appFn! (body.instantiate1 val)}
       if (legacy && !val.isLambda) || val.isApp &&
           ![``OfNat.ofNat, ``Prod.fst, ``Prod.snd, ``MProd.fst, ``MProd.snd].any val.isAppOf then
@@ -520,13 +529,32 @@ def normalize (v : Expr) (comparison := false) : MetaM Simp.Result := do
         c.name.getPrefix != ``Checked.Arithmetic)) (limited .default (whnf e))
       if b != e then return .visit {expr := b}
     methods.pre e
+  -- The range reader identifies the countdown by its binding. Give
+  -- computed bounds one name shared by the range and its min expression.
   let (result, _) ← Simp.main v ctx {} {methods with pre}
+  let expr ← Meta.transform result.expr (post := fun e => do
+    if e.isAppOfArity ``Core.rangeMay 4 || e.isAppOfArity ``Core.rangePure 4 then
+      let count := e.getArg! 1
+      if count.nat?.isNone then
+        let out ← withLocalDeclD `count (mkConst ``Nat) fun n => do
+          let step := e.appArg!.replace fun x => if x == count then some n else none
+          let body := mkApp3 e.appFn!.appFn!.appFn! n (e.getArg! 2) step
+          return Expr.letE `count (mkConst ``Nat) count (body.abstract #[n]) true
+        return .done out
+    return .continue)
+  let result := {result with expr}
   let used := result.expr.getUsedConstants
-  if !comparison && source.contains ``run && (used.contains ``GetElem.getElem || used.contains ``GetElem?.getElem!) then
+  if source.contains ``run && (used.contains ``GetElem.getElem || used.contains ``GetElem?.getElem!) then
     throwError "Tarn: expected a checked array read, use let x ← xs[i] with a Nat index"
   if used.contains ``run || used.contains ``finish || used.contains ``ForIn.forIn then
     throwError "Tarn: could not normalize this do action to Core"
   return result
+
+-- Normalize the focused do expression in a specification or equivalence proof.
+open Elab.Tactic in
+elab "tarn_normalize" : conv => do
+  let r ← normalize (← Conv.getLhs)
+  Conv.updateLhs r.expr (← r.getProof)
 
 -- Each source equation is checked once and can also be used before vcgen.
 def equation (n : Name) : CommandElabM Name := do

@@ -22,7 +22,8 @@ Rust can fail a build, whereas wrong bytecode is rejected by the kernel.
 
 1. **Lean contract.** An `@[external]` function and the dispatcher Tarn
    generates around it. This defines the specification in the final theorem.
-2. **Frontend and single IR.** `tarn_do` expands into `Tarn.Core` operations.
+2. **Frontend and single IR.** Lean elaborates `tarn_do` with standard `do`.
+   The reader proves its normalization to `Tarn.Core` operations.
    All `View` and `May` contracts lower through one imperative IR pipeline
    (`Core -> Ap -> ApPass -> ArrPlain`), and the reader proves the IR
    interpreter equation against your Lean source.

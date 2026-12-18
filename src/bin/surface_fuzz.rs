@@ -346,7 +346,7 @@ fn stages(r: &mut Rng) -> Method {
         shape: format!("nested require(x < {limit}, x != {rejected})"),
         source: format!(r#"@[internal] def innerStage (a : Array Nat) (x : Nat) : View Nat := tarn_do
   require! decide (x < {limit}), []
-  return Tarn.wadd a[0]! x
+  return Tarn.wadd (← a[0]) x
 @[internal] def outerStage (a : Array Nat) (x : Nat) : View Nat := tarn_do
   let y ← innerStage a x
   require! decide (x ≠ {rejected}), []

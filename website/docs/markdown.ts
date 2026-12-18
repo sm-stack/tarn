@@ -111,7 +111,7 @@ const pipeline: MarkdownRenderer = () =>
       [
         paragraph(
           text(
-            'Frontend and single IR (checked in Lean). tarn_do expands into Tarn.Core operations, and the reader proves its array program against the function you wrote.',
+            'Frontend and single IR (checked in Lean). The reader proves that standard do notation agrees with its Tarn.Core form and verifies the array program against your function.',
           ),
         ),
       ],

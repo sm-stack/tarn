@@ -156,10 +156,18 @@ partial def head (env : Array Expr) (e : Expr) : ReadM Expr := do
         throwError "legacy do-loop/ForIn is unsupported, use tarn_do"
       if name.getPrefix == `Tarn.Core then
         return ← readCore name (args.map (·.instantiateRev env))
+      -- A projection of an already packed state needs just its selected
+      -- component. Reading the full pair can carry dead scalars into a loop.
+      if (name == ``Prod.fst || name == ``Prod.snd) && args.size == 3 then
+        let pair := args[2]!.instantiateRev env
+        if pair.isAppOfArity ``Prod.mk 4 then
+          return ← head #[] (pair.getArg! (if name == ``Prod.fst then 2 else 3))
       -- A Bool returned by a Core branch is already a word slot. The
       -- ABI encoder projects it with Bool.toNat after joining the arms.
       if name == ``Bool.toNat && args.size == 1 && (← get).imperative then
-        let flag := args[0]!.instantiateRev env
+        let flag ← if args[0]!.isAppOf ``Prod.fst || args[0]!.isAppOf ``Prod.snd then
+            head env args[0]!
+          else pure (args[0]!.instantiateRev env)
         if flag.isMVar && (← get).atoms.contains flag.mvarId! then return flag
       if name == ``tagged || name == ``stepOf || isOperation name then return e.instantiateRev env
       if isPrecompileCall name || name == ``precompileBytes ||
@@ -279,7 +287,7 @@ partial def head (env : Array Expr) (e : Expr) : ReadM Expr := do
         !(!st.imperative && (localEnv.find? name).any fun info =>
           (info.value?).any (raises localEnv ·))
       inCall name do
-        if shared && !st.placed && !st.place.contains name then
+        if shared && !st.placed && !st.place.contains name && !st.place.contains (frameName name) then
           if st.imperative then
             if let some v ← acall name us args then return v
           else if let some v ← call name us args then return v
@@ -1220,7 +1228,23 @@ partial def vals (type : Expr) (env : Array Expr) (e : Expr) : ReadM (Array Expr
     last of the words where the turn reads its `i`. -/
 partial def aloop (env : Array Expr) (args : Array Expr) (raised : Expr) (coreCall : Option Expr := none) : ReadM Expr := do
   let fail {α : Type} (why : String) : ReadM α := throwError "the reader cannot read a loop: {why}"
-  let count := (← nat env args[1]!).1
+  -- ABI simplification can substitute a calldata load for a range bound.
+  -- Name it before reading the turn so min remaining bound refers to the
+  -- very same atom as the count, including when the load is repeated.
+  let bound := args[1]!.instantiateRev env
+  let (count, field) ← nat #[] bound
+  let mut step := args[3]!.instantiateRev env
+  if coreCall.isNone && !bound.isMVar && !known bound then
+    let atom ← newAtom count field
+    step := step.replace fun e => if e == bound then some atom else none
+  -- Arguments of an ABI method were evaluated before its loop. Once the
+  -- method is inlined, keep those invariant loads in the enclosing frame.
+  if coreCall.isNone then
+    while let some x := step.find? (fun e =>
+        e.isAppOfArity ``Prelude.argWord 2 && !e.hasLooseBVars) do
+      let (v, f) ← nat #[] x
+      let atom ← newAtom v f
+      step := step.replace fun e => if e == x then some atom else none
   let stateType ← headForm (args[0]!.instantiateRev env)
   let ks ← kindsOf stateType
   let k := ks.size
@@ -1239,7 +1263,6 @@ partial def aloop (env : Array Expr) (args : Array Expr) (raised : Expr) (coreCa
   for i in [:k] do
     state := state.push (← if ks[i]! then newArr i else newAtom (mkApp (mkConst ``E.var) (mkRawNatLit i)) false)
   modify fun s => { s with live := s.live ++ (Array.range kept.size).map (acarriedFrom + ·) }
-  let step := args[3]!.instantiateRev env
   let input ← stateValue stateType state
   let v ← match coreCall with
     | none => head #[] (mkApp2 step (← newAtom turnsLeft false) input)

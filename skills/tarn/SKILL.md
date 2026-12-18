@@ -68,8 +68,10 @@ def add (a b : U256) : View U256 := tarn_do
   - `@[internal]`: keeps a helper as a shared frame (and satellite split candidate).
   - `@[pure]`: marks a small pure helper for `tarn_do` expansion.
 - **Bindings & control flow**:
-  - `let x ← expr` sequences a `View`/`May` action (including checked `+`, `-`, `*`, `/`, `%`, unary `-` on `IntN`, `xs.get i`).
+  - `let x ← expr` sequences a `View`/`May` action (including checked `+`, `-`, `*`, `/`, `%`, `xs[i]` for memory, `xs.get i` for calldata).
   - `let x := expr` binds a pure value (`let mut` for loop state).
+  - Keep `&&` and `||` pure. Guard actions with an explicit `if`. Use `let y ← Checked.Arithmetic.sub 0 x` for checked negation.
+  - Inside `unchecked do`, use `let y := x + z` for wrapping arithmetic. Checked code rejects `xs[i]!` and implicit reads.
   - Bounded `for i in [lo:hi] do ...` loops with `break`; `while`, `try`, and memory array aliasing are rejected.
   - `return` is only allowed in tail position outside loops.
   - Only `let some x ← ... | revert! ...` supports a `|` fallback.

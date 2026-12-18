@@ -16,7 +16,7 @@ and the Solidity interface, so they cannot drift apart.
 | --- | --- |
 | `@[external]` | Expose a method through the Solidity dispatcher. Tarn infers its signature from the Lean types. |
 | `@[internal]` | Keep a helper as a separate function that callers can share. |
-| `@[pure]` | Let `tarn_do` expand a small arithmetic helper and check its dependencies. |
+| `@[pure]` | Mark a small arithmetic helper so `tarn_do` can check its dependencies. |
 
 ## Several methods in one runtime
 

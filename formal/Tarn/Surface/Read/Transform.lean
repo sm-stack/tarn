@@ -604,7 +604,9 @@ def lowerEntry (source : Name) : CommandElabM (Option Name) := do
   for n in all.reverse do
     let some (.defnInfo info) := env.find? n | continue
     let used := info.value.getUsedConstants
-    if (isView info.type && used.contains ``Surface.StdDo.run) ||
+    -- A refined or ABI-wrapped entry can inline a View into Call → May α.
+    -- The run marker survives even when the result type no longer says View.
+    if used.contains ``Surface.StdDo.run ||
         used.contains ``Surface.StdDo.Explicit.rangeMay || used.contains ``Surface.StdDo.Explicit.rangeId then
       inline := inline.insert n
       standard := standard.insert n
@@ -642,7 +644,8 @@ def lowerEntry (source : Name) : CommandElabM (Option Name) := do
   let mut pending := all.filter fun n => plainFn.hasTag env n &&
     (env.find? n).any fun info => isView info.type || (info.type.isForall &&
       (isContext info.type.bindingDomain! || inline.contains n))
-  if !pending.isEmpty then
+  let frames := !pending.isEmpty
+  if frames then
     links := #[``selectNonzero]
   -- Replace inline do definitions by their proved Core forms. Retained
   -- frames use the same equation locally when building their body below.
@@ -697,11 +700,16 @@ def lowerEntry (source : Name) : CommandElabM (Option Name) := do
     if let some witness ← witnessFrame name then links := links.push witness
   let .defnInfo info ← getConstInfo source | return none
   -- Retain let bindings across frame boundaries and in View programs.
-  -- Standalone May ranges can simplify aliases before scalar placement.
-  let frames := !links.isEmpty
-  let share := !standard.isEmpty || all.any fun n => (env.find? n).any fun d =>
+  -- Keep computed array lengths shared with the corresponding loop bound.
+  -- Equations for inline range notation are not shared frames. Preserve
+  -- the scalar ABI path's zeta reduction even when it calls a May loop.
+  let dispatcher := (ABI.routes.getState env).any fun route => all.contains route.1
+  let arrayResult := standard.any fun n => (env.find? n).any fun d =>
+    d.type.getForallBody.getUsedConstants.contains ``Array
+  let share := (!standard.isEmpty && (frames || arrayResult || !dispatcher)) ||
+    all.any fun n => (env.find? n).any fun d =>
     d.value?.any fun v => v.getUsedConstants.any fun c =>
-      c.getPrefix == `Tarn.Core && (frames || c != ``Core.rangeMay)
+      c == ``Surface.StdDo.run || c.getPrefix == `Tarn.Core && (frames || c != ``Core.rangeMay)
   let body := if standard.contains source then Lean.mkConst source else info.value
   let (value,proof) ← liftTermElabM <| lowerValue body inline links share
   if value == info.value then return none

@@ -57,6 +57,8 @@ def filterPair (cd : Call) (seed : Nat) : May (List Nat) := kernel_do
 -- Exercise the counted store under a choice directly in the region checker.
 set_option tarn.directJoins true in
 plain_kernel oddTotals
+-- Include the checked normalization of the nested loop and its six-field state.
+set_option maxHeartbeats 1000000 in
 plain_kernel filterPair
 
 /-- info: 'Arr.oddTotals.outcome' depends on axioms: [propext, Quot.sound] -/

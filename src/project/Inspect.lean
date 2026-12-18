@@ -51,7 +51,7 @@ run_cmd do
         | .str ns id => [`Tarn.Word256, `Tarn.Address, `Tarn.Surface.View, `Tarn.Surface.Unchecked].contains ns &&
             (id.startsWith ("inst" ++ inst) || id.startsWith ("instH" ++ inst))
         | _ => false
-    let rec visit (_stx : Syntax) (_checked : Bool) : IO Unit := do
+    let rec visit (_stx : Syntax) (_checked _raw : Bool) : IO Unit := do
       let some pos := _stx.getPos? | return
       let note (kind op : String) (p : String.Pos.Raw) := do
         let at_ := map.toPosition p
@@ -60,12 +60,17 @@ run_cmd do
       if word && (_stx.getAtomVal == "Word" || _stx.getId == `Word || _stx.getId == `Tarn.Surface.Word) then
         note "wrapping" "Word" pos
       -- Still visit operands for unchecked reads inside a checked expression.
+      let raw := _raw || _stx[0].getAtomVal == "unchecked"
+      let view := used.contains `Tarn.Surface.StdDo.run
       let checked := _checked || _stx[0].getAtomVal == "checked!" ||
-        (used.contains `Tarn.Core.seq && (_stx.isOfKind ``Parser.Term.doLetArrow ||
+        ((view || used.contains `Tarn.Core.seq) && !raw && (_stx.isOfKind ``Parser.Term.doLetArrow ||
          _stx.isOfKind ``Parser.Term.doReassignArrow || _stx.isOfKind ``Parser.Term.nestedAction))
       if _stx.isOfKind `«term__[_]_!» || _stx.isOfKind ``Tarn.Prelude.arrayRead then
-        if used.contains `GetElem?.getElem! then note "unchecked" "getElem!" pos
-      if _stx.isOfKind ``Tarn.Prelude.arrayWrite then note "unchecked" "set!" pos
+        if used.contains `GetElem?.getElem! || used.contains `Tarn.Surface.StdDo.uncheckedRead then
+          note "unchecked" "getElem!" pos
+      if raw && _stx.isOfKind `«term__[_]» && used.contains `Tarn.Surface.StdDo.uncheckedRead then
+        note "unchecked" "getElem!" pos
+      if (!view || raw) && _stx.isOfKind ``Tarn.Prelude.arrayWrite then note "unchecked" "set!" pos
       if let .str _ id := _stx.getId then
         if ["wadd","wsub","wmul","wdiv","wmod"].contains id && used.contains (`Tarn ++ id.toName) then
           note "wrapping" id pos
@@ -83,6 +88,6 @@ run_cmd do
           -- Exclude ordinary Nat arithmetic and field operations.
           if wrapping inst then
             note "wrapping" op (_stx[1].getPos?.getD pos)
-      for child in _stx.getArgs do visit child checked
-    visit syntaxTree false
+      for child in _stx.getArgs do visit child checked raw
+    visit syntaxTree false false
   IO.FS.writeFile "Inspect.safety" (String.join (← notes.get).toList)

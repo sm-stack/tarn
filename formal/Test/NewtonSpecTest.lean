@@ -5,27 +5,11 @@ open Tarn Tarn.Surface Tarn.Spec Std.WP
 
 set_option experimental.vcgen true
 
--- Keep both elaborations independent of the unchanged benchmark source.
-set_option backward.do.legacy false in
-def stdNewton (d coeff linear : U256) : View U256 := tarn_do_std
-  let mut y : U256 := d
-  let mut done := 0
-  for _ in [0:255] do
-    let sq ← y * y
-    let num ← sq + coeff
-    let twoY ← y + y
-    let total ← twoY + linear
-    let den ← total - d
-    let next ← num / den
-    done := closeEnough next.val y.val
-    y := next
-    if done != 0 then break
-  require! done != 0
-  return y
-plain_kernel stdNewton
+-- Prove the specification of the imported benchmark itself.
+plain_kernel newton
 
 set_option backward.do.legacy true in
-def legacyNewton (d coeff linear : U256) : View U256 := tarn_do_std
+def legacyNewton (d coeff linear : U256) : View U256 := tarn_do
   let mut y : U256 := d
   let mut done := 0
   for _ in [0:255] do
@@ -42,15 +26,15 @@ def legacyNewton (d coeff linear : U256) : View U256 := tarn_do_std
   return y
 plain_kernel legacyNewton
 
-example : legacyNewton = stdNewton := by rw [legacyNewton.stdCore, stdNewton.stdCore]
-example : legacyNewton.raw = stdNewton.raw := by rfl
+example : legacyNewton = newton := by rw [legacyNewton.stdCore, newton.stdCore]
+example : legacyNewton.raw = newton.raw := by rfl
 
-/-- info: 'stdNewton.stdCore' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms stdNewton.stdCore
+/-- info: 'newton.stdCore' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms newton.stdCore
 /-- info: 'legacyNewton.stdCore' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms legacyNewton.stdCore
-/-- info: 'stdNewton.outcome' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms stdNewton.outcome
+/-- info: 'newton.outcome' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms newton.outcome
 /-- info: 'legacyNewton.outcome' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms legacyNewton.outcome
 
@@ -66,13 +50,13 @@ private theorem closeEnough_sound (y prev : U256) (h : (closeEnough y.val prev.v
 /-- Every successful return is the exact, converged result of the final Newton step.
     Arithmetic panics and exhaustion of the iteration budget are permitted. -/
 theorem newton_spec (d coeff linear : U256) :
-    OnSuccess (fun _ => True) (stdNewton d coeff linear) (fun y _ => ∃ prev : U256,
+    OnSuccess (fun _ => True) (newton d coeff linear) (fun y _ => ∃ prev : U256,
       prev.val * prev.val + coeff.val < 2^256 ∧
       2 * prev.val + linear.val < 2^256 ∧
       d.val < 2 * prev.val + linear.val ∧
       y.val = (prev.val * prev.val + coeff.val) / (2 * prev.val + linear.val - d.val) ∧
       y.val ≤ prev.val + 1 ∧ prev.val ≤ y.val + 1) := by
-  rw [stdNewton.stdCore]
+  rw [newton.stdCore]
   vcgen invariants
   | inv1 => fun _ ⟨_, done⟩ _ => done = 0
   case vc1 =>

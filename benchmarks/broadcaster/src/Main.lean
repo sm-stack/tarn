@@ -108,7 +108,8 @@ def compact (pos start stop : Nat) (key : Bytes32) (depth count : Nat) : View Pa
   let shift := 256 - 4 * n
   let bits := (← View.loadWord (Tarn.wsub stop 32)) <<< shift
   let wanted := pathBits key depth shift
-  let valid := (← View.byteAt pos) < rlpList && stop > start && flag < 4 &&
+  let tagAtPos ← View.byteAt pos
+  let valid := tagAtPos < rlpList && stop > start && flag < 4 &&
     (odd == 1 || (head &&& 15) == 0) && n <= keyNibbles - depth &&
     (if flag >= 2 then depth + n == keyNibbles else n != 0)
   require! count == branchArity || valid, InvalidPath
@@ -153,7 +154,8 @@ def walk (proof : BytesSlice) (key root : Bytes32) : View (Option Frame) := tarn
     let child := if branch then scan.selected else first.stop
     let target ← item child last
     let tag ← View.byteAt child
-    let leaf := (← View.byteAt first.start) >= 32 && !branch
+    let firstByte ← View.byteAt first.start
+    let leaf := firstByte >= 32 && !branch
     require! !branch || depth < keyNibbles, InvalidPath
     -- An empty edge or a mismatched compact path proves absence.
     let absent := (branch && tag == rlpString) || (!branch && path.bits != path.wanted)

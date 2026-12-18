@@ -25,7 +25,7 @@ export const pinnedFiles: PinnedFile[] = [
   },
   {
     file: 'Core.lean',
-    role: 'Operations that tarn_do expands to',
+    role: 'Operations used by the proved normalization',
     layer: 'core',
   },
   {
@@ -50,7 +50,7 @@ export const outside: Outside[] = [
   },
   {
     name: 'Macros and elaborators',
-    where: 'Prelude.lean · Forward.lean',
+    where: 'Prelude.lean · Forward.lean · StdDo.lean',
     why: 'Their output is the expanded entry. Read it with tarn inspect --expanded.',
   },
   {

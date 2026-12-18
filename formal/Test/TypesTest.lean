@@ -9,12 +9,12 @@ def readAt (xs : CallArray U256) (i : Nat) : View U256 := tarn_do
 
 example (xs : CallArray U256) (i : Nat) (cd : Call) (h : i < xs.len) :
     readAt xs i cd = .ok (Word256.read cd (wadd xs.off (wmul 32 i))) := by
-  simp only [readAt, Core.seq, Core.ret, CallArray.get, h, ↓reduceIte]
+  simp only [readAt, CallArray.get, h, ↓reduceIte]
   rfl
 
 example (xs : CallArray U256) (cd : Call) :
     readAt xs xs.len cd = .error (panicPayload 0x32) := by
-  simp only [readAt, Core.seq, Core.ret, CallArray.get, Nat.lt_irrefl, ↓reduceIte]
+  simp only [readAt, CallArray.get, Nat.lt_irrefl, ↓reduceIte]
   rfl
 
 def pairSingle (x y : U256) : May (U256 × U256) := kernel_do return (x + y, y - x)

@@ -8,7 +8,7 @@ namespace StdDoTest
 
 set_option backward.do.legacy false
 
-def nested (x y den : U256) : View U256 := tarn_do_std
+def nested (x y den : U256) : View U256 := tarn_do
   let q ← (x * y) / den
   return q
 
@@ -31,14 +31,14 @@ example (cd : Call) : nested ⟨2^255, by decide⟩ 2 0 cd = .error (panicPayloa
   rfl
 
 set_option backward.do.legacy true in
-def step (y coeff linear d : U256) : View U256 := tarn_do_std
+def step (y coeff linear d : U256) : View U256 := tarn_do
   let next ← (y * y + coeff) / (y + y + linear - d)
   return next
 
 plain_kernel step
 
 -- Exercise all five operators with a checked left, right or both operands.
-def mixed (x y : U256) : View U256 := tarn_do_std
+def mixed (x y : U256) : View U256 := tarn_do
   let a ← ((((x + y + x) - y) * x) / y) % x
   let b ← y + (x - (y * (x / (y % (x + y)))))
   return ← ((((a + x) + (b + y)) - (x * y)) * (x + y)) / (x + y) % (y + a)
@@ -46,16 +46,16 @@ def mixed (x y : U256) : View U256 := tarn_do_std
 plain_kernel mixed
 
 -- Keep a checked helper as a separate frame and lift its result.
-@[internal] def remainder (x y : U256) : View U256 := tarn_do_std
+@[internal] def remainder (x y : U256) : View U256 := tarn_do
   return ← (x + y) % (x - y)
 
-def caller (x y : U256) : View U256 := tarn_do_std
+def caller (x y : U256) : View U256 := tarn_do
   let z ← remainder x y
   return ← z + (x * y)
 
 plain_kernel caller
 
-def wrap (x y : U256) : View U256 := tarn_do_std
+def wrap (x y : U256) : View U256 := tarn_do
   unchecked do
     return x + y
 
@@ -65,7 +65,7 @@ example (cd : Call) : wrap ⟨2^255, by decide⟩ ⟨2^255, by decide⟩ cd = .o
   simp only [wrap.stdCore, Ap.coreRet]
   rfl
 
-def update (i j : Nat) : View Nat := tarn_do_std
+def update (i j : Nat) : View Nat := tarn_do
   let mut xs : MemArray Nat := Array.replicate 4 0
   xs ← xs.set i 7
   return ← xs[j]
@@ -84,8 +84,8 @@ example (cd : Call) : update 1 4 cd = .error (panicPayload 0x32) := by
   simp only [update.stdCore, Ap.coreSeq, Ap.coreSet, Ap.coreGet]
   rfl
 
--- Opting in must not authorize other ForIn instances.
-def arrayLoop (x : Nat) : View Nat := tarn_do_std
+-- Only the registered ranges have reader equations.
+def arrayLoop (x : Nat) : View Nat := tarn_do
   let mut y := x
   for i in #[1, 2, 3] do y := wadd y i
   return y
@@ -99,7 +99,7 @@ plain_kernel arrayLoop
 error: Tarn: unbounded loops are unsupported, use a bounded for loop
 -/
 #guard_msgs (positions := true) in
-example (n : Nat) : View Nat := tarn_do_std
+example (n : Nat) : View Nat := tarn_do
   while n != 0 do
     break
   return n
@@ -109,24 +109,100 @@ example (n : Nat) : View Nat := tarn_do_std
 error: Tarn: panicking indexing is unsupported, use let x ← xs[i]
 -/
 #guard_msgs (positions := true) in
-example (xs : Array U256) (i : Nat) : View U256 := tarn_do_std
+example (xs : Array U256) (i : Nat) : View U256 := tarn_do
   return xs[i]!
 
 -- Even a bounds proof cannot make an ordinary read pure.
 /--
 @ +2:9...14
-error: Type mismatch
-  xs[i]
-has type
-  May α
-but is expected to have type
-  α
+error: Tarn: checked indexing requires an explicit bind, use let x ← xs[i]
 -/
 #guard_msgs (positions := true) in
-example (xs : Array α) (i : Nat) (h : i < xs.size) : View α := tarn_do_std
+example (xs : Array α) (i : Nat) (h : i < xs.size) : View α := tarn_do
   return xs[i]
 
-def write (i : Nat) : View Nat := tarn_do_std
+/--
+@ +2:15...30
+error: Tarn: effects inside && or || can change evaluation order, use an explicit if
+-/
+#guard_msgs (positions := true) in
+example (p : Bool) : View Bool := tarn_do
+  return p && (← Core.fail [7])
+
+/--
+@ +2:10...17
+error: Tarn: effects inside && or || can change evaluation order, use an explicit if
+-/
+#guard_msgs (positions := true) in
+example (x y : U256) : View Bool := tarn_do
+  return (← x + y) == 0 || true
+
+/--
+@ +2:18...23
+error: Tarn: effects inside && or || can change evaluation order, use an explicit if
+-/
+#guard_msgs (positions := true) in
+example (x y : U256) : View Bool := tarn_do
+  return true && (x + y == 0)
+
+/--
+@ +2:10...15
+error: Tarn: discarding an array element does not run its action, bind it first and run it explicitly
+-/
+#guard_msgs (positions := true) in
+example (xs : Array (View Nat)) : View Nat := tarn_do
+  let _ ← xs[0]
+  return 7
+
+/-- error: Tarn: discarding an array element does not run its action, bind it first and run it explicitly -/
+#guard_msgs in
+example (xs : Array (May Nat)) : View Nat := tarn_do
+  let _action ← xs[0]
+  return 7
+
+/-- error: tarn_do: non-linear array alias, use indexing or update the original array -/
+#guard_msgs in
+example (xs : Array Nat) : View Nat := tarn_do
+  unchecked do
+    let ys := xs
+    return ys[0]
+
+-- Type abbreviations and transparent wrappers cannot hide an alias or action.
+abbrev Pending := View Nat
+
+/-- error: Tarn: discarding an array element does not run its action, bind it first and run it explicitly -/
+#guard_msgs in
+example (xs : Array Pending) : View Nat := tarn_do
+  let _pending ← xs[0]
+  return 7
+
+/-- error: tarn_do: non-linear array alias, use indexing or update the original array -/
+#guard_msgs in
+example (xs : MemArray Nat) : View Nat := tarn_do
+  let mut buf := xs
+  buf[0] := 1
+  return ← xs[0]
+
+/-- error: tarn_do: non-linear array alias, use indexing or update the original array -/
+#guard_msgs in
+example (xs : Array Nat) : View Nat := tarn_do
+  let ys := id xs
+  return ← ys[0]
+
+-- Pure arithmetic in a Boolean operand needs no explicit branch.
+example (x : Nat) : View Bool := tarn_do
+  return x == 0 || x + 1 == 2
+
+/--
+@ +2:10...12
+error: Tarn: checked unary minus requires an explicit bind, use ← Checked.Arithmetic.sub 0 x
+-/
+#guard_msgs (positions := true) in
+example (x : IntN 8) : View (IntN 8) := tarn_do
+  let y ← -x
+  return y
+
+def write (i : Nat) : View Nat := tarn_do
   let mut xs := Array.replicate 4 1
   xs[i] := 0
   return ← xs[i]
@@ -138,7 +214,7 @@ plain_kernel write
 error: Tarn: unbounded loops are unsupported, use a bounded for loop
 -/
 #guard_msgs (positions := true) in
-example : View Nat := tarn_do_std
+example : View Nat := tarn_do
   repeat
     break
   return 0
@@ -148,13 +224,13 @@ example : View Nat := tarn_do_std
 error: Tarn: try is unsupported, reverts must propagate
 -/
 #guard_msgs (positions := true) in
-example : View Nat := tarn_do_std
+example : View Nat := tarn_do
   try return 0 catch _ => return 1
 
 -- Both elaborators must preserve a three-field state across a nested
 -- break, including a nonzero offset and a stride.
 set_option backward.do.legacy false in
-def strides (n : Nat) : View Nat := tarn_do_std
+def strides (n : Nat) : View Nat := tarn_do
   let mut z := n
   let mut a := 1
   let mut b := 2
@@ -168,7 +244,7 @@ def strides (n : Nat) : View Nat := tarn_do_std
 plain_kernel strides
 
 set_option backward.do.legacy true in
-def stridesOld (n : Nat) : View Nat := tarn_do_std
+def stridesOld (n : Nat) : View Nat := tarn_do
   let mut z := n
   let mut a := 1
   let mut b := 2
@@ -186,13 +262,13 @@ example : strides = stridesOld := by rw [strides.stdCore, stridesOld.stdCore]
 /-- info: 'StdDoTest.stridesOld.outcome' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms stridesOld.outcome
 
-def noState (n : Nat) : View Nat := tarn_do_std
+def noState (n : Nat) : View Nat := tarn_do
   for i in [0:4] do
     require! i != n, [123]
   return n
 plain_kernel noState
 
-def memory (n : Nat) : View Nat := tarn_do_std
+def memory (n : Nat) : View Nat := tarn_do
   let mut xs := Array.replicate 4 0
   for i in [0:4] do
     unchecked do
@@ -206,7 +282,7 @@ example (cd : Call) : memory 0 cd = .ok 0 := by with_unfolding_all rfl
 example (cd : Call) : memory 1 cd = .ok 2 := by with_unfolding_all rfl
 example (cd : Call) : write 4 cd = .error (panicPayload 0x32) := by with_unfolding_all rfl
 
-def tuple (n : Nat) : View Nat := tarn_do_std
+def tuple (n : Nat) : View Nat := tarn_do
   let (a, b) ← pure (n, wadd n 1)
   let some z ← pure (some b) | revert! [2]
   let _ ← View.loadWord 4
@@ -214,7 +290,7 @@ def tuple (n : Nat) : View Nat := tarn_do_std
   return z
 plain_kernel tuple
 
-def fallback (o : Option Nat) : View Nat := tarn_do_std
+def fallback (o : Option Nat) : View Nat := tarn_do
   let some x ← pure o | return 10
   match some x with
   | some y => return y
@@ -226,7 +302,7 @@ example (cd : Call) : fallback none cd = .ok 10 := by with_unfolding_all rfl
 example (cd : Call) : fallback (some 3) cd = .ok 3 := by with_unfolding_all rfl
 
 set_option backward.do.legacy true in
-def explicit (n : Nat) : May (List Nat) := kernel_do_std
+def explicit (n : Nat) : May (List Nat) := kernel_do
   let mut z := n
   let mut a := 0
   let mut b := n
@@ -238,7 +314,7 @@ def explicit (n : Nat) : May (List Nat) := kernel_do_std
 plain_kernel explicit
 
 set_option backward.do.legacy true in
-def sumId (n : Nat) : Nat := Id.run kernel_do_std
+def sumId (n : Nat) : Nat := Id.run kernel_do
   let mut z := n
   let mut a := 0
   for i in [0:4] do
@@ -246,7 +322,7 @@ def sumId (n : Nat) : Nat := Id.run kernel_do_std
     a := wadd a z
   return wadd z a
 
-def runId (n : Nat) : May (List Nat) := kernel_do_std
+def runId (n : Nat) : May (List Nat) := kernel_do
   return [sumId n]
 plain_kernel runId
 
@@ -255,13 +331,13 @@ plain_kernel runId
 
 -- In legacy do a term-level unchecked block must have a local return.
 set_option backward.do.legacy true in
-def wrapTerm (x : U256) : View U256 := tarn_do_std
+def wrapTerm (x : U256) : View U256 := tarn_do
   let n ← unchecked do return x + 1
   return n
 example (cd : Call) : wrapTerm U256.max cd = .ok 0 := by with_unfolding_all rfl
 
 set_option backward.do.legacy true in
-def lowStride (n : Nat) : May (List Nat) := kernel_do_std
+def lowStride (n : Nat) : May (List Nat) := kernel_do
   let mut z := n
   for i in [2:7:2] do
     z := wadd z i
@@ -269,22 +345,34 @@ def lowStride (n : Nat) : May (List Nat) := kernel_do_std
 plain_kernel lowStride
 example : lowStride 1 = .ok [13] := by with_unfolding_all rfl
 
-set_option backward.do.legacy true in
-def early (n : Nat) : View Nat := tarn_do_std
-  let mut y := 1
-  for i in [0:8] do
-    if i == n then return y
-    y := wadd y 2
-  return 8
-plain_kernel early
-example (cd : Call) : early 3 cd = .ok 7 := by with_unfolding_all rfl
+-- Refinement can inline a View into an entry with an explicit Call.
+def appliedLoop (cd : Call) (n : Nat) : May (List Nat) :=
+  (tarn_do
+    let mut x := n
+    for i in [0:4] do x := wadd x i
+    return [x] : View (List Nat)) cd
+plain_kernel appliedLoop
+/-- info: 'StdDoTest.appliedLoop.outcome' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms appliedLoop.outcome
 
-def matchProd (x : Nat) : View Nat := tarn_do_std
+-- Range indices are natural numbers even beyond the largest word.
+def offset (lo hi : Nat) : View Nat := tarn_do
+  let mut v := 0
+  for i in [lo:hi] do v := i
+  return v
+
+open Lean Elab Command in
+run_cmd do discard <| Tarn.Read.StdDo.equation ``offset
+example (cd : Call) : offset (2^256) (2^256 + 1) cd = .ok (2^256) := by
+  rw [offset.stdCore]
+  with_unfolding_all rfl
+
+def matchProd (x : Nat) : View Nat := tarn_do
   match (x, x) with
   | (a, b) => return wadd a b
 plain_kernel matchProd
 
--- Check all normalization lemmas, including those used only in differential mode.
+-- Check every normalization lemma, including both elaborators.
 open Lean in
 run_cmd do
   for (name, d) in (← getEnv).constants do

@@ -8,7 +8,7 @@ showAskAi: false
 
 ## Local arrays
 
-Allocate with `Array.replicate`, read with `a[i]!` and update with
+Allocate with `Array.replicate`, read with `let x ← a[i]` and update with
 `a[i] := x`. In a `View` block, `tarn_do` checks both indexing operations.
 
 ```lean
@@ -18,14 +18,15 @@ open Tarn.Surface
 def fill (seed : Nat) : View Nat := tarn_do
   let mut xs := Array.replicate 8 seed
   for i in [0:xs.size] do
-    let x := xs[i]!
+    let x ← xs[i]
     xs[i] := Tarn.wadd x i
-  return xs[3]!
+  return ← xs[3]
 ```
 
 An out-of-range index reverts with `Panic(0x32)`. The compiler can erase
 the checks in a loop over `[0:xs.size]` when the loop preserves the size.
-Only use `unchecked do` when you have an independent bound.
+Checked code rejects `xs[i]!` and implicit reads such as `let x := xs[i]`.
+Use pure reads inside `unchecked do` only with an independent bound.
 
 Outside `tarn_do`, use `Checked.get xs i` and `Checked.set xs i x` in `View`
 or `May`. Keep the updated array that `set` returns.
@@ -116,7 +117,7 @@ must fit in 256 bits. Lean's kernel checks two generated theorems:
 - `twiddles_lt` proves `twiddles[i]! < bound` for every valid index.
 
 The exponentiations do not run on chain, and a read such as
-`let v := roots[i]!` uses the bound theorem on success while still checking
+`let v ← Tarn.Core.tableGet roots i` uses the bound theorem on success while still checking
 the index.
 
 ## Moving tables out of the runtime

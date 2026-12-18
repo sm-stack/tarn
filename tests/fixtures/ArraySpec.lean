@@ -16,7 +16,7 @@ end
 
 theorem tab_eq (n : Nat) (f : Nat → Nat) :
     tab n f = (List.ofFn (fun i : Fin n => f i)).toArray := by
-  unfold tab
+  conv => lhs; unfold tab; tarn_normalize
   simp only [Core.rangePure, Read.runId, Read.idBind, Read.pureId]
   suffices ∀ k (xs : Array Nat), k ≤ n → xs.size = n →
       (∀ i, i < n - k → xs[i]! = f i) →
@@ -71,7 +71,7 @@ theorem fold_eq (f : Nat → Nat → Nat) (a : Nat) (xs : Array Nat) :
     apply List.ext_getElem (by simp)
     intro i h _
     simp [getElem!_pos xs i (by simpa using h)]
-  unfold reduce
+  conv => lhs; unfold reduce; tarn_normalize
   simp only [Core.rangePure, Read.runId, Read.idBind, Read.pureId]
   rw [values, List.foldl_map]
   suffices ∀ k acc, k ≤ xs.size →
@@ -165,13 +165,20 @@ theorem combine_eq (seed : Nat) (cd : Call) :
     simp [weq]
   have tabulate_eq (n : Nat) (f : Nat → Nat) :
       tabulateWords n f cd = .ok (tab n f) := by
-    simp only [tabulateWords, Ap.coreSeq, Ap.coreNew, Ap.coreLoop, Ap.coreRet, Ap.resumeOk, tab, Core.rangePure, Read.runId, Read.idBind, Read.pureId]
+    unfold tab
+    conv => lhs; arg 0; unfold tabulateWords; tarn_normalize
+    conv => rhs; tarn_normalize
+    simp only [Ap.coreSeq, Ap.coreLoop, Ap.coreRet, Ap.resumeOk, Core.rangePure, Read.runId, Read.idBind, Read.pureId]
     rw [coreTurns n (Array.replicate n 0) (fun i xs => xs.set! i (f i)), Ap.resumeOk]
   have reduce_eq (f : Nat → Nat → Nat) (a : Nat) (xs : Array Nat) :
       foldWords f a xs cd = .ok (reduce f a xs) := by
-    simp only [foldWords, Ap.coreSeq, Ap.coreLoop, Ap.coreRet, Ap.resumeOk, reduce, Core.rangePure, Read.runId, Read.idBind, Read.pureId]
+    unfold foldWords reduce
+    conv => lhs; tarn_normalize
+    conv => rhs; tarn_normalize
+    simp only [Surface.StdDo.uncheckedRead, Ap.coreSeq, Ap.coreLoop, Ap.coreRet, Ap.resumeOk, Core.rangePure, Read.runId, Read.idBind, Read.pureId]
     rw [coreTurns xs.size a (fun i acc => f acc xs[i]!), Ap.resumeOk]
-  simp only [combine, Ap.coreSeq, tabulate_eq, reduce_eq, Ap.resumeOk, Ap.coreRet]
+  conv => lhs; unfold combine; tarn_normalize
+  simp only [Ap.coreSeq, tabulate_eq, reduce_eq, Ap.resumeOk, Ap.coreRet]
   change (let xs := tab 8 (wadd seed)
           let ys := mapped (fun x => wmul x 2) xs
           let zs := zipped wadd xs ys

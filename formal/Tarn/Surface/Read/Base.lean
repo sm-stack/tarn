@@ -89,13 +89,20 @@ register_option tarn.inlineFrames : String := {
   descr := "comma-separated scalar frame names, optionally qualified by @minimumLoopDepth or @caller"
 }
 
+-- Normalizing an explicit kernel can introduce a specialized frame too.
+-- Placement plans and exported names refer to the source declaration.
+def frameName : Name → Name
+  | .str p "withCall" => if p.isAnonymous then `withCall else p
+  | n => n
+
 def expandAt (opts : Options) (c : Name) (depth : Option Nat) (caller : Name := .anonymous) : Bool :=
   tarn.scalarFrames.get opts && ((tarn.inlineFrames.get opts).splitOn ",").any fun entry =>
     match entry.splitOn "@" with
-    | [n] => n == c.toString
-    | [n,d] => n == c.toString && (match d.toNat? with
+    | [n] => n == c.toString || n == (frameName c).toString
+    | [n,d] => (n == c.toString || n == (frameName c).toString) && (match d.toNat? with
       | some minDepth => depth.all (minDepth ≤ ·)
-      | none => !caller.isAnonymous && d == caller.toString)
+      | none => !caller.isAnonymous && (d == caller.toString ||
+        d == (frameName caller).toString))
     | _ => false
 
 /-- One step of a body. -/
@@ -776,7 +783,7 @@ def checkControl (name : Name) : MetaM Unit := do
     if foreignLoop || [``ForIn'.forIn', ``loopExc, ``loopId].any used.contains then
       throwError "legacy do-loop/ForIn is unsupported in '{n}', use tarn_do"
 
-    -- Hand-written Core terms and Lean do bypass tarn_do's operand elaborator.
+    -- Hand-written Core terms can bypass the surface helper checks.
     -- Check scalar helpers before lowerValue can expand their definitions.
     if stdDo || used.any (fun op =>
         op.getPrefix == `Tarn.Core && op != ``Core.rangeMay && op != ``Core.rangePure) then

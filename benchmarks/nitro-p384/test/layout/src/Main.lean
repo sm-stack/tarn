@@ -25,8 +25,8 @@ def makeTable (x : Nat) : View (Array Nat) := tarn_do
 def readTable (x : Nat) : View Nat := tarn_do
   require! x < 17, stringPayload "range"
   let t ← makeTable x
-  require! t[0] == x, stringPayload "entry"
-  return t[3]
+  require! (← t[0]) == x, stringPayload "entry"
+  return ← t[3]
 
 @[external "checkLayout(uint256)(uint256)"]
 def checkLayout (x : Nat) : View Nat := tarn_do

@@ -95,7 +95,8 @@ theorem rounds.outcome (cd : Call) :
     rounds.kernel.outcome cd = Outcome.of (rounds (cd 4) (cd 36)) := by
   rw [rounds.kernel, outcome_plain P cd _ (by decide +kernel)]
   change Outcome.require (wlt (cd 36) 17) [] (.returns [iterate (cd 36) (felt (cd 4)) step]) = _
-  unfold rounds Outcome.require wlt
+  conv => rhs; arg 1; unfold rounds; tarn_normalize
+  unfold Outcome.require wlt
   by_cases h : cd 36 < 17
   · simp only [h, ite_true, show ¬ cd 36 ≥ 17 from Nat.not_le_of_lt h, ite_false]
     have turns (k y : Nat) (hk : k ≤ cd 36) :

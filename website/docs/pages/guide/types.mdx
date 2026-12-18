@@ -50,7 +50,7 @@ for `I128`; setting only the low 128 bits fails decoding.
   operate on signed values. `.val` exposes the unsigned, sign-extended word.
 - Checked arithmetic respects the declared width. Adding one to 127
   succeeds on `I128` and panics on `IntN 8`.
-- Dividing the minimum value by −1, or negating it with `let y ← -x`,
+- Dividing the minimum value by −1, or negating it with `let y ← Checked.Arithmetic.sub 0 x`,
   raises `Panic(0x11)`.
 
 ## Wrapping on purpose
