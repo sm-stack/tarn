@@ -1,6 +1,6 @@
 ---
 title: Current Limits & Roadmap
-description: Current stateless scope, theorem boundaries, and planned support for stateful Tx, Glamsterdam, and Frame transactions.
+description: Current stateless scope, theorem boundaries, and planned support for stateful Tx, Glamsterdam, and Hegota Frame transactions (EIP-8141).
 showAskAi: false
 ---
 
@@ -32,8 +32,8 @@ model:
 - **Pinned code.** Bundle and external ROM theorems assume exact bytes at each
   pinned address.
 - **Specification intent.** `Verified.bytecode` proves bytecode matches your
-  Lean entry, not that your entry matches an informal protocol. Use
-  [`Tarn.Spec`](/verification/tarn-spec) to prove source invariants.
+  Lean entry. Use [`Tarn.Spec`](/verification/tarn-spec) to prove higher-level
+  protocol properties.
 
 :::danger[EIP-150 63/64 rule]
 Failed precompiles or satellites revert by default. If you opt into local
@@ -45,21 +45,21 @@ input by forwarding too little gas.
 
 | Limit | Value |
 | --- | --- |
-| Contract size | 24,576 B (EIP-170); larger contracts split into pinned satellites (up to 8, or 12 at ≥1,000 runs) |
+| Contract size | 24,576 B (EIP-170); larger contracts split into pinned satellites (up to 8, or 12 at >=1,000 runs) |
 | Creation code | Uses `PUSH0` (Shanghai+) |
 | Lean toolchain | Pinned to Lean 4.36.0 |
 
 ## Roadmap
 
-The surface progression is pure → `View` → `Tx`, alongside upcoming EVM
+The surface progression is pure -> `View` -> `Tx`, alongside upcoming Ethereum
 protocol upgrades:
 
 | Milestone | Scope | Status |
 | --- | --- | --- |
 | Pure functions & `View` | Stateless math kernels, ZK/PQC verifiers, `Tarn.Spec` | Available today |
-| **`Tx` (stateful contracts)** | Verified storage (`SLOAD`/`SSTORE`), events, `msg.sender`, external calls (`state_before`/`state_after` manifest hooks already reserved) | Planned |
-| **Glamsterdam** | Target fork update — updated EVM semantics, opcodes, and gas/optimizer model for Glamsterdam | Planned |
-| **Frame transactions** | First-class compilation and verification support for native Frame transactions (account-abstraction validation & execution frames) | Planned |
+| **`Tx` (stateful contracts)** | Verified storage (`SLOAD`/`SSTORE`), events, `msg.sender`, external calls (`state_before`/`state_after` manifest hooks reserved) | Planned |
+| **Glamsterdam** | Updated EVM semantics, opcodes, and optimizer cost model for the Glamsterdam fork | Planned |
+| **Frame transactions (Hegota / EIP-8141)** | First-class compilation and verification for native Frame transactions targeting Hegota, including EIP-8141 opcodes | Planned |
 
 :::note
 No release dates are attached to planned items. Populating `state_before` or

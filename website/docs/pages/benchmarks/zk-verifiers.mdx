@@ -1,5 +1,5 @@
 ---
-title: ZK Verifiers — Airbender & Ziren
+title: ZK Verifiers (Airbender & Ziren)
 description: Multi-megagas STARK and PLONK verifiers beating published hand-tuned Yul and Solidity baselines.
 showAskAi: false
 ---
@@ -9,12 +9,12 @@ import { BenchmarkChart } from '../../components/BenchmarkChart'
 # ZK Verifiers [Beating published hand-tuned Yul and Solidity verifiers]
 
 Both STARK verifiers exceed EIP-170's 24,576 B single-contract cap and split
-automatically into a Main contract plus one pinned satellite—each proved
+automatically into a Main contract plus one pinned satellite, each proved
 separately in Lean.
 
 <BenchmarkChart initial="zk" />
 
-## Airbender v3 — vs. hand-tuned Yul
+## Airbender v3 (vs. Hand-tuned Yul)
 
 Baseline: [matter-labs/zksync-airbender](https://github.com/matter-labs/zksync-airbender/tree/cd299028a91b37fbe9f875de0986bae94c0990a1/verifier_evm)
 (published **Hand-tuned Yul** verifier).
@@ -22,32 +22,35 @@ Baseline: [matter-labs/zksync-airbender](https://github.com/matter-labs/zksync-a
 | Path | Execution gas | Runtime | Contracts |
 | --- | ---: | ---: | ---: |
 | Published Yul verifier + setup | 3,656,477 | 37,055 B | 2 |
-| **Tarn wrapped** (like-for-like) | **3,219,073 (−11.96%)** | 43,635 B | 3 |
-| Tarn raw (no adapter / mark) | 3,056,812 (−16.40%) | 43,045 B | 2 |
+| **Tarn wrapped** (like-for-like) | **3,219,073 (-11.96%)** | 43,635 B | 3 |
+| Tarn raw (no adapter / mark) | 3,056,812 (-16.40%) | 43,045 B | 2 |
 
-- **Primary comparison**: wrapped **−11.96%** (includes the 590 B registry adapter and first mark, which sit outside the raw theorem).
-- **Tradeoff**: wrapped deployment costs 1,438,691 more gas than the published pair.
-- **Evidence**: 133 proof modules, 54/54 Forge tests.
+- Primary comparison is wrapped (**-11.96%**), which includes the 590 B registry
+  adapter and first mark (outside the raw theorem).
+- Tradeoff: wrapped deployment costs 1,438,691 more gas than the published pair.
+- Evidence: 133 proof modules, 54/54 Forge tests.
 
-## Ziren STARK — vs. OPSuccinct Solidity
+## Ziren STARK (vs. OPSuccinct Solidity)
 
 Baseline: [ProjectZKM/OPSuccinct](https://github.com/ProjectZKM/OPSuccinct/tree/f7fcb145efb4602369ab3a2282e166612286e3f9/contracts/ziren-shrink-verifier)
-(**Solidity**, 48 satellites).
+(Solidity, 48 satellites).
 
 | Implementation | Execution gas (raw / Mode 3) | Deploy gas (raw) | Runtime | Satellites |
 | --- | ---: | ---: | ---: | ---: |
 | OPSuccinct (Solidity) | 10,580,055 / 10,790,610 | 144,547,894 | 658,679 B | 48 |
 | **Tarn** | **9,508,168 / 9,811,299** | **10,225,296** | **47,046 / 48,031 B** | **1** |
 
-- Saves **1,071,887 gas (−10.13%)** raw and **979,311 gas (−9.08%)** in Mode 3, while cutting deploy gas **14×**.
-- **Evidence**: 261 proof modules, 5/5 Forge tests, 24 rejection checks.
+- Saves **1,071,887 gas (-10.13%)** raw and **979,311 gas (-9.08%)** in Mode 3,
+  while cutting deploy gas **14×**.
+- Evidence: 261 proof modules, 5/5 Forge tests, 24 rejection checks.
 
-## Lighter BLS12-381 PLONK — vs. Solidity
+## Lighter BLS12-381 PLONK (vs. Solidity)
 
-Baseline: [elliottech/lighter-contracts](https://github.com/elliottech/lighter-contracts) (**Solidity**).
+Baseline: [elliottech/lighter-contracts](https://github.com/elliottech/lighter-contracts) (Solidity).
 
-- **354,160 gas** vs **357,074 gas** (−0.82%), runtime 10,281 B vs 8,073 B.
-- Precompiles consume 95.2% of total execution gas, leaving little non-precompile overhead to optimize.
+- **354,160 gas** vs **357,074 gas** (-0.82%), runtime 10,281 B vs 8,073 B.
+- Precompiles consume 95.2% of total execution gas, leaving little non-precompile
+  overhead to optimize.
 
 Sources:
 [airbender](https://github.com/sm-stack/tarn/tree/main/benchmarks/airbender) ·

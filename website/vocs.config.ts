@@ -8,7 +8,7 @@ const repo = 'https://github.com/sm-stack/tarn'
 export default defineConfig({
   title: 'Tarn',
   titleTemplate: '%s · Tarn',
-  description: 'Formally verified Lean 4 to EVM compiler — easy to prove, over 2× cheaper than Solidity, and leaner than hand-tuned Yul.',
+  description: 'Formally verified Lean 4 to EVM compiler. Easy to prove, over 2× cheaper than Solidity, and leaner than hand-tuned Yul.',
 
   // Pages, components and styles live under `docs/`. Vocs serves static
   // assets from `public/` beside this file.
@@ -74,8 +74,8 @@ export default defineConfig({
             path === '/reference/limits',
         ),
     },
-    { text: 'Verification', link: '/verification/how-it-works', match: '/verification' },
     { text: 'Benchmarks', link: '/benchmarks/overview', match: '/benchmarks' },
+    { text: 'Verification', link: '/verification/how-it-works', match: '/verification' },
     { text: 'CLI', link: '/reference/cli', match: '/reference/cli' },
   ],
 
@@ -89,14 +89,13 @@ export default defineConfig({
       ],
     },
     {
-      text: 'Language Guide',
+      text: 'Benchmarks',
       items: [
-        { text: 'tarn_do Imperative DSL', link: '/guide/tarn-do' },
-        { text: 'Numeric Types & Checked Arithmetic', link: '/guide/types' },
-        { text: 'Attributes & Strict ABI', link: '/guide/attributes-and-abi' },
-        { text: 'Arrays, Tables & Buffers', link: '/guide/arrays-and-tables' },
-        { text: 'Precompiles', link: '/guide/precompiles' },
-        { text: 'Low-Level Binary Verifiers', link: '/guide/verifiers' },
+        { text: 'Overview & Methodology', link: '/benchmarks/overview' },
+        { text: 'Post-Quantum Verifiers', link: '/benchmarks/pqc-and-crypto' },
+        { text: 'ZK Verifiers (Airbender & Ziren)', link: '/benchmarks/zk-verifiers' },
+        { text: 'DeFi (Curve StableSwap-NG)', link: '/benchmarks/curve-stableswap' },
+        { text: 'Storage Proof & ECDSA', link: '/benchmarks/storage-and-ecdsa' },
       ],
     },
     {
@@ -109,12 +108,14 @@ export default defineConfig({
       ],
     },
     {
-      text: 'Benchmarks',
+      text: 'Language Guide',
       items: [
-        { text: 'Overview & Methodology', link: '/benchmarks/overview' },
-        { text: 'DeFi — Curve StableSwap-NG', link: '/benchmarks/curve-stableswap' },
-        { text: 'ZK Verifiers — Airbender & Ziren', link: '/benchmarks/zk-verifiers' },
-        { text: 'Post-Quantum & Crypto Verifiers', link: '/benchmarks/pqc-and-crypto' },
+        { text: 'tarn_do Imperative DSL', link: '/guide/tarn-do' },
+        { text: 'Numeric Types & Checked Arithmetic', link: '/guide/types' },
+        { text: 'Attributes & Strict ABI', link: '/guide/attributes-and-abi' },
+        { text: 'Arrays, Tables & Buffers', link: '/guide/arrays-and-tables' },
+        { text: 'Precompiles', link: '/guide/precompiles' },
+        { text: 'Low-Level Binary Verifiers', link: '/guide/verifiers' },
       ],
     },
     {

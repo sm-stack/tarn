@@ -11,8 +11,7 @@
   font-size: 14px;
 }
 .root th, .root td { padding: 10px 10px; }
-.root th, .root td:nth-child(2) { font-family: var(--vocs-font-family-mono); }
-.root th { font-weight: 550; color: var(--tarn-ink); }
+.root th { font-family: var(--vocs-font-family-mono); font-weight: 550; color: var(--tarn-ink); }
 .root thead th {
   font-size: 11px;
   font-weight: 500;
@@ -21,11 +20,11 @@
   color: var(--tarn-soft);
   letter-spacing: 0.055em;
 }
-.root tr > :nth-child(2) { text-align: right; white-space: nowrap; }
+.root tbody th { width: 160px; white-space: nowrap; }
 .root tbody tr { border-top: 1px solid var(--tarn-rule); }
 .root [data-layer=checker] { border-color: var(--tarn-rule-dark); }
 .root [data-layer=checker] th { color: var(--tarn-accent); }
-.root td:nth-child(3) { color: var(--tarn-soft); }
+.root tbody td { color: var(--tarn-soft); }
 
 .outside { margin-top: 18px; font-size: 14px; }
 .outside summary {
@@ -55,5 +54,6 @@
 
 @container audit (max-width: 600px) {
   .root th, .root td { padding-inline: 6px; font-size: 13px; }
+  .root tbody th { width: auto; }
   .outside dl > div { grid-template-columns: 1fr; gap: 4px; }
 }

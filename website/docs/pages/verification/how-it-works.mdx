@@ -1,6 +1,6 @@
 ---
 title: How Translation Validation Works
-description: The optimizer proposes bytes and a witness. A checker proved sound in Lean accepts or refuses them inside the kernel.
+description: The optimizer proposes bytecode and a witness. A checker proved sound in Lean accepts or rejects them inside the kernel.
 showAskAi: false
 ---
 
@@ -8,92 +8,77 @@ import { PipelineDiagram } from '../../components/PipelineDiagram'
 
 # How Translation Validation Works [An untrusted optimizer, checked on every build]
 
-Most verified compilers prove the compiler correct once. Tarn does not. It
-validates each translation: every build produces evidence for its own
-output, and Lean's kernel checks that evidence before a theorem exists.
+Instead of proving the entire optimizing compiler once, Tarn validates each
+build individually. Every compilation outputs bytecode together with a witness,
+and Lean's kernel checks that witness before producing a theorem.
 
-The consequence is practical. The optimizer can search aggressively, change
-weekly and contain bugs. None of that can produce a theorem about the wrong
-bytes.
+Because the optimizer sits outside the trust boundary, it can search
+aggressively and evolve quickly without risking unsound certificates. A bug in
+Rust can fail a build, whereas wrong bytecode is rejected by the kernel.
 
 ## The pipeline
 
 <PipelineDiagram />
 
 1. **Lean contract.** An `@[external]` function and the dispatcher Tarn
-   generates around it. This is the specification the theorem refers to.
-2. **Frontend and single IR.** The frontend expands `tarn_do` into
-   `Tarn.Core` operations. All `View` and `May` contracts lower through one
-   imperative IR pipeline (`Core → Ap → ApPass → ArrPlain`), and the reader
-   proves the IR interpreter equation against the Lean function you wrote.
-3. **Rust optimizer.** It lowers the kernel graph, searches stack layouts
-   and emits the runtime bytes with a witness. It is untrusted.
-4. **Core Semantic TCB.** A checker written in Lean, proved sound once,
-   checks the witness against the bytes under `decide +kernel`. The
-   semantics it refers to are the pinned files.
+   generates around it. This defines the specification in the final theorem.
+2. **Frontend and single IR.** `tarn_do` expands into `Tarn.Core` operations.
+   All `View` and `May` contracts lower through one imperative IR pipeline
+   (`Core -> Ap -> ApPass -> ArrPlain`), and the reader proves the IR
+   interpreter equation against your Lean source.
+3. **Rust optimizer.** Lowers the kernel graph, searches stack layouts, and
+   emits runtime bytes plus a witness. Untrusted.
+4. **Core Semantic TCB.** A checker written in Lean and proved sound once
+   validates the witness against the bytecode under `decide +kernel`.
 
-## Two questions, two checks
+## Lower and upper checks
 
-There are two questions for every compiled artifact.
+Each build discharges two obligations that meet at the concrete intermediate
+representation:
 
-| Check | Question | Where it lives |
+| Check | Obligation | Module |
 | --- | --- | --- |
-| Lower | Does the selected bytecode implement the lowered computation? | `Check.lean`, proved by `Proof/Sound.lean` |
-| Upper | Does that computation implement the source kernel? | `Proof/Refine.lean`, `Proof/RefineArr.lean` |
+| Lower | The emitted bytecode implements the lowered kernel computation | `Check.lean`, proved by `Proof/Sound.lean` |
+| Upper | The lowered kernel computation implements the source IR | `Proof/Refine.lean`, `Proof/RefineArr.lean` |
 
-The proofs meet at a concrete intermediate representation. Scalar code uses
-a kernel of words: calldata words, numbers and the EVM's own instructions.
-Array code uses an array-aware copy of the source.
+### Symbolic tag execution (lower check)
 
-### The lower check
+The checker steps through EVM instructions over symbolic **tags** describing
+each stack word as a literal or a bounded kernel node. Whenever an instruction
+computes a node, the witness identifies it and the checker verifies the step by
+local lookup.
 
-The checker evaluates instructions over **tags**. A tag describes a word on
-the stack as a literal or as the value of a kernel node within a bound.
-When an instruction computes a node, the witness names it, and the checker
-only confirms that claim against the node's definition. Each step is a
-local lookup, which is what makes it feasible inside the kernel.
+### Fact certificates (upper check)
 
-### The upper check
-
-The certificate is a numbered list of **facts**. A fact says how one node of
-the lowered kernel stands for the source. Each fact names the earlier facts
-it rests on and must follow from them by one local rule, so facts are
-checked one at a time, in any number of pieces.
+The upper certificate is a numbered sequence of **facts** linking lowered
+kernel nodes back to source expressions. Each fact cites earlier facts and
+follows from one local rule, allowing independent parallel verification.
 
 ## Control flow
 
-A run is never checked as one computation. It is cut into segments between
-checker states, and the segments are joined by rules that are themselves
-proved: sequencing, forks, loops, reverts and calls. A loop is checked by
-an invariant over its state, covering zero iterations and early exit, never
-by a representative trip count.
+Programs are partitioned into segments connected by proved control-flow rules
+for sequencing, forks, loops, reverts, and calls. Loops are validated with an
+invariant over loop state that covers zero iterations and early exits.
 
-## What the kernel finally accepts
+## The final theorem
 
-The generated `.tarn/Statements.lean` assembles the checks into one theorem.
+`.tarn/Statements.lean` combines the checked segments into one theorem:
 
 ```lean
 theorem bytecode (cd : Tarn.Call) :
     Tarn.Runs cd code (Tarn.Outcome.of (add.entry cd))
 ```
 
-`tarn verify` then does two more things. It checks that the theorem depends
-on exactly `[propext, Quot.sound]`, and it submits two altered runtimes to
-the same checker and requires both to be refused.
+`tarn verify` confirms that `Verified.bytecode` uses exactly
+`[propext, Quot.sound]` and rejects two tampered runtimes.
 
-## What can still go wrong
+## Scope limits
 
-Translation validation narrows trust. It does not remove it.
-
-- **The specification can be wrong.** A correct computation can sit behind
-  an unintended ABI wrapper. Read `tarn inspect`, and prove properties with
-  [`Tarn.Spec`](/verification/tarn-spec).
-- **The model is gasless.** `Evm.lean` omits gas accounting. Gas
-  sufficiency, physical memory bounds and the EVM stack limit are outside
-  the theorem.
-- **Hashes and precompiles are parameters.** The theorem holds for any hash
-  function the chain supplies. That KECCAK256 on a real chain matches the
-  model is checked empirically, by running each artifact in revm.
-- **The semantics must be read.** The theorem is only as meaningful as the
-  definitions it mentions. That is the subject of
+- **Specification review**: check the generated ABI wrapper with `tarn inspect`
+  and prove source properties with [`Tarn.Spec`](/verification/tarn-spec).
+- **Gasless model**: `Evm.lean` omits gas accounting, physical memory limits,
+  and the 1,024-word EVM stack cap.
+- **Chain oracles**: hashes and precompiles are modeled as abstract chain
+  parameters and tested empirically against revm and Forge.
+- **Core semantics**: review the definitions in
   [TCB & Axiom Policy](/verification/tcb-and-axioms).

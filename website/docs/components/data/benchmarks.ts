@@ -4,7 +4,7 @@
 // Execution gas excludes transaction base and calldata charges. Runtime
 // sizes exclude creation code.
 
-export type Category = 'defi' | 'zk' | 'pq' | 'storage'
+export type Category = 'pq' | 'zk' | 'defi' | 'storage' | 'ecdsa'
 
 export type BaselineKind =
   | 'Solidity'
@@ -15,16 +15,18 @@ export type BaselineKind =
 
 export const categories: { id: Category | 'all'; label: string }[] = [
   { id: 'all', label: 'All' },
-  { id: 'defi', label: 'DeFi' },
-  { id: 'zk', label: 'ZK' },
   { id: 'pq', label: 'Post-Quantum' },
-  { id: 'storage', label: 'Storage & ECDSA' },
+  { id: 'zk', label: 'ZK' },
+  { id: 'defi', label: 'DeFi' },
+  { id: 'storage', label: 'Storage Proof' },
+  { id: 'ecdsa', label: 'ECDSA' },
 ]
 
 export type Baseline = {
   name: string
   kind: BaselineKind
-  gas: number
+  /** Omitted when upstream repo is pinned for vectors/spec without a full-verifier gas measurement. */
+  gas?: number
   repoUrl?: string
   repoLabel?: string
 }
@@ -33,11 +35,10 @@ export type Measurement = {
   /** What was measured, when a benchmark reports more than one figure. */
   label: string
   tarn: number
-  /** Absent when the README records no baseline for this figure. */
   baseline?: Baseline
   /** Signed percentage against the baseline, as stated in the README. */
   delta?: string
-  /** True when Tarn uses more gas than the baseline. */
+  /** True when Tarn uses more gas than an apples-to-apples baseline. */
   dearer?: boolean
 }
 
@@ -62,181 +63,6 @@ const repo = 'https://github.com/sm-stack/tarn/tree/main/benchmarks'
 
 export const benchmarks: Benchmark[] = [
   {
-    id: 'curve-stableswap',
-    name: 'Curve StableSwap-NG',
-    fixture: '13 fixtures · get_D, get_y, get_y_D (2/3/4-coin) + exp',
-    category: 'defi',
-    measurements: [
-      {
-        label: '13 fixtures, total',
-        tarn: 35_626,
-        baseline: {
-          name: 'Solidity 0.8.30',
-          kind: 'Solidity --via-ir',
-          gas: 74_150,
-          repoUrl: 'https://github.com/curvefi/stableswap-ng/tree/3332cd44656ec64b3c048885e1dd71955254b262',
-          repoLabel: 'curvefi/stableswap-ng',
-        },
-        delta: '−52.0%',
-      },
-      {
-        label: 'Nine pool calls',
-        tarn: 33_990,
-        baseline: {
-          name: 'Solidity 0.8.30',
-          kind: 'Solidity --via-ir',
-          gas: 71_782,
-          repoUrl: 'https://github.com/curvefi/stableswap-ng/tree/3332cd44656ec64b3c048885e1dd71955254b262',
-          repoLabel: 'curvefi/stableswap-ng',
-        },
-        delta: '−40.1% to −55.7%',
-      },
-      {
-        label: 'Four exp calls',
-        tarn: 1_636,
-        baseline: {
-          name: 'Solidity 0.8.30',
-          kind: 'Solidity --via-ir',
-          gas: 2_368,
-        },
-        delta: '−30.9%',
-      },
-    ],
-    runtime: '2,272 B (Solidity 2,825 B)',
-    proofModules: '11',
-    forge: '14/14 · 2,560 fuzz runs',
-    tradeoffs: [],
-    note: 'Over 2× cheaper than solc 0.8.30 --via-ir (10k runs) in a 553 B smaller runtime. Agreement with Solidity is tested; convergence of real-valued equations is outside the theorem.',
-    href: '/benchmarks/curve-stableswap',
-    source: `${repo}/curve-stableswap`,
-  },
-  {
-    id: 'broadcaster',
-    name: 'Broadcaster',
-    fixture: 'Mainnet slot 2 · block header + 2 MPT storage proofs',
-    category: 'storage',
-    measurements: [
-      {
-        label: 'Mainnet slot 2',
-        tarn: 191_844,
-        baseline: {
-          name: 'Broadcaster',
-          kind: 'Solidity',
-          gas: 796_502,
-          repoUrl: 'https://github.com/openintentsframework/broadcaster',
-          repoLabel: 'openintentsframework/broadcaster',
-        },
-        delta: '−75.9%',
-      },
-      {
-        label: 'Mainnet slot 5',
-        tarn: 191_425,
-        baseline: {
-          name: 'Broadcaster',
-          kind: 'Solidity',
-          gas: 777_481,
-          repoUrl: 'https://github.com/openintentsframework/broadcaster',
-          repoLabel: 'openintentsframework/broadcaster',
-        },
-        delta: '−75.4%',
-      },
-    ],
-    runtime: '3,629 B',
-    proofModules: '35',
-    forge: '3/3 · 45 vectors',
-    tradeoffs: [
-      'Five expected differences vs Solidity: one inline proof Tarn accepts, four malformed inputs Tarn rejects.',
-    ],
-    note: '4.15× cheaper than Solidity on mainnet slot 2.',
-    href: '/benchmarks/pqc-and-crypto',
-    source: `${repo}/broadcaster`,
-  },
-  {
-    id: 'airbender',
-    name: 'Airbender v3',
-    fixture: 'ethproofs_soundcalc · 109,268 B STARK proof',
-    category: 'zk',
-    measurements: [
-      {
-        label: 'Wrapped call',
-        tarn: 3_219_073,
-        baseline: {
-          name: 'ZKsync Airbender',
-          kind: 'Hand-tuned Yul',
-          gas: 3_656_477,
-          repoUrl:
-            'https://github.com/matter-labs/zksync-airbender/tree/cd299028a91b37fbe9f875de0986bae94c0990a1/verifier_evm',
-          repoLabel: 'matter-labs/zksync-airbender',
-        },
-        delta: '−11.96%',
-      },
-      {
-        label: 'Raw call',
-        tarn: 3_056_812,
-        baseline: {
-          name: 'ZKsync Airbender',
-          kind: 'Hand-tuned Yul',
-          gas: 3_656_477,
-          repoUrl:
-            'https://github.com/matter-labs/zksync-airbender/tree/cd299028a91b37fbe9f875de0986bae94c0990a1/verifier_evm',
-          repoLabel: 'matter-labs/zksync-airbender',
-        },
-        delta: '−16.40%',
-      },
-    ],
-    runtime: '43,045 B (2 contracts) · 43,635 B wrapped',
-    proofModules: '133',
-    forge: '54/54',
-    tradeoffs: [
-      'Wrapped −11.96% is the like-for-like figure. Raw −16.40% omits the 590 B registry adapter and first mark.',
-      'The adapter sits outside the raw theorem.',
-    ],
-    note: 'Beats ZKsync’s published hand-tuned Yul verifier by 437,404 gas on the wrapped call.',
-    href: '/benchmarks/zk-verifiers',
-    source: `${repo}/airbender`,
-  },
-  {
-    id: 'ziren',
-    name: 'Ziren STARK',
-    fixture: 'CompactShrink · 206 KB STARK proof (raw & Mode 3)',
-    category: 'zk',
-    measurements: [
-      {
-        label: 'Raw',
-        tarn: 9_508_168,
-        baseline: {
-          name: 'OPSuccinct',
-          kind: 'Solidity',
-          gas: 10_580_055,
-          repoUrl:
-            'https://github.com/ProjectZKM/OPSuccinct/tree/f7fcb145efb4602369ab3a2282e166612286e3f9/contracts/ziren-shrink-verifier',
-          repoLabel: 'ProjectZKM/OPSuccinct',
-        },
-        delta: '−10.13%',
-      },
-      {
-        label: 'Mode 3',
-        tarn: 9_811_299,
-        baseline: {
-          name: 'OPSuccinct',
-          kind: 'Solidity',
-          gas: 10_790_610,
-          repoUrl:
-            'https://github.com/ProjectZKM/OPSuccinct/tree/f7fcb145efb4602369ab3a2282e166612286e3f9/contracts/ziren-shrink-verifier',
-          repoLabel: 'ProjectZKM/OPSuccinct',
-        },
-        delta: '−9.08%',
-      },
-    ],
-    runtime: '47,046 B (2 contracts) vs 658,679 B (49 contracts)',
-    proofModules: '261',
-    forge: '5/5',
-    tradeoffs: ['The 985 B Mode 3 wrapper sits outside the raw theorem.'],
-    note: 'Saves 1.07M execution gas and cuts deployment gas 14× (10.2M vs 144.5M).',
-    href: '/benchmarks/zk-verifiers',
-    source: `${repo}/ziren`,
-  },
-  {
     id: 'lean-xmss',
     name: 'leanXMSS',
     fixture: 'leanVM known-answer vector (selectorless)',
@@ -253,7 +79,7 @@ export const benchmarks: Benchmark[] = [
             'https://github.com/ethereum/leanxmss-evm-verifier/tree/b3aedfbdd0dce6d40bcbd21a1e9099ae4c3c941f',
           repoLabel: 'ethereum/leanxmss-evm-verifier',
         },
-        delta: '−9.79%',
+        delta: '-9.79%',
       },
       {
         label: 'vs sys-asm (geas)',
@@ -266,7 +92,7 @@ export const benchmarks: Benchmark[] = [
             'https://github.com/ethereum/sys-asm/tree/05c1c31bc179e5a3ce42b95cb5cd75745129d3a2',
           repoLabel: 'ethereum/sys-asm',
         },
-        delta: '−26.69%',
+        delta: '-26.69%',
       },
       {
         label: 'vs Solidity loops',
@@ -279,14 +105,16 @@ export const benchmarks: Benchmark[] = [
             'https://github.com/ethereum/leanxmss-evm-verifier/tree/b3aedfbdd0dce6d40bcbd21a1e9099ae4c3c941f',
           repoLabel: 'ethereum/leanxmss-evm-verifier',
         },
-        delta: '−94.45%',
+        delta: '-94.45%',
       },
     ],
     runtime: '7,940 B (sys-asm 702 B · Yul 10,536 B)',
     proofModules: '62',
     forge: '2/2',
-    tradeoffs: ['Larger runtime (7,940 B) than hand-written sys-asm (702 B) and Solidity loops (2,724 B).'],
-    note: 'Beats generated Yul (−9.79%), hand-written geas assembly (−26.69%), and Solidity loops (−94.45%).',
+    tradeoffs: [
+      'Larger runtime (7,940 B) than hand-written sys-asm (702 B) and Solidity loops (2,724 B).',
+    ],
+    note: 'Beats generated Yul (-9.79%), hand-written geas assembly (-26.69%), and Solidity loops (-94.45%).',
     href: '/benchmarks/pqc-and-crypto',
     source: `${repo}/lean-xmss`,
   },
@@ -306,7 +134,7 @@ export const benchmarks: Benchmark[] = [
           repoUrl: 'https://github.com/ethereum/lean-sphincs',
           repoLabel: 'ethereum/lean-sphincs',
         },
-        delta: '−13.7%',
+        delta: '-13.7%',
       },
       {
         label: 'key0_0 vs ZeroDev',
@@ -316,13 +144,15 @@ export const benchmarks: Benchmark[] = [
           kind: 'Hand-written asm',
           gas: 70_681,
         },
-        delta: '−39 gas',
+        delta: '-39 gas',
       },
     ],
     runtime: '21,690 B',
     proofModules: '219',
     forge: '4/4',
-    tradeoffs: ['ZeroDev comparison applies to valid key0_0; malformed inputs can change the ranking.'],
+    tradeoffs: [
+      'ZeroDev comparison applies to valid key0_0; malformed inputs can change the ranking.',
+    ],
     note: 'Beats the official Solidity verifier by 13.7% and edges out hand-tuned ZeroDev assembly by 39 gas.',
     href: '/benchmarks/pqc-and-crypto',
     source: `${repo}/lean-sphincs-144`,
@@ -344,7 +174,7 @@ export const benchmarks: Benchmark[] = [
             'https://github.com/ethereum/lean-sphincs/tree/27c690a43fef4df2077002ab50bbbd0fd5c79f49',
           repoLabel: 'ethereum/lean-sphincs',
         },
-        delta: '−12.0%',
+        delta: '-12.0%',
       },
       { label: 'key0_0', tarn: 79_193 },
     ],
@@ -376,7 +206,7 @@ export const benchmarks: Benchmark[] = [
             'https://github.com/fireblocks-labs/evm-ml-dsa-verifier/tree/cca262b537a5ac2ee55efb427e5c61de0308e566',
           repoLabel: 'fireblocks-labs/evm-ml-dsa-verifier',
         },
-        delta: '−6.95%',
+        delta: '-6.95%',
       },
       {
         label: 'Seed call, adapted',
@@ -389,7 +219,7 @@ export const benchmarks: Benchmark[] = [
             'https://github.com/fireblocks-labs/evm-ml-dsa-verifier/tree/cca262b537a5ac2ee55efb427e5c61de0308e566',
           repoLabel: 'fireblocks-labs/evm-ml-dsa-verifier',
         },
-        delta: '−7.11%',
+        delta: '-7.11%',
       },
       { label: 'Seed call, kernel only', tarn: 1_124_853 },
     ],
@@ -400,6 +230,119 @@ export const benchmarks: Benchmark[] = [
     note: 'Faster than Fireblocks on 100/100 KATs (mean 1,605,911 vs 1,725,817 gas; 160.59M vs 172.58M total).',
     href: '/benchmarks/pqc-and-crypto',
     source: `${repo}/mldsa`,
+  },
+  {
+    id: 'falcon512',
+    name: 'Falcon-512',
+    fixture: 'ETHFALCON KAT 16 · Keccak-CTR',
+    category: 'pq',
+    measurements: [
+      {
+        label: 'KAT 16',
+        tarn: 827_495,
+        baseline: {
+          name: 'ZKNOX ETHFALCON',
+          kind: 'Solidity',
+          repoUrl: 'https://github.com/ZKNoxHQ/ETHFALCON/tree/70ba38a006fd1d4b7cb916cdc6cc13b898fe02a3',
+          repoLabel: 'ZKNoxHQ/ETHFALCON',
+        },
+      },
+      { label: '100 KATs, mean', tarn: 829_083 },
+    ],
+    runtime: '4,675 B',
+    proofModules: '10',
+    forge: '3/3 · 5,000 diff cases',
+    tradeoffs: [
+      'Upstream ZKNoxHQ/ETHFALCON supplies the KATs and Keccak-CTR spec; full-verifier Solidity gas is not measured in this repository.',
+    ],
+    note: 'Prepared NTT key, ZKNOX Keccak-CTR variant; all 512 noncanonical keys reverted.',
+    href: '/benchmarks/pqc-and-crypto',
+    source: `${repo}/falcon512`,
+  },
+  {
+    id: 'airbender',
+    name: 'Airbender v3',
+    fixture: 'ethproofs_soundcalc · 109,268 B STARK proof',
+    category: 'zk',
+    measurements: [
+      {
+        label: 'Wrapped call',
+        tarn: 3_219_073,
+        baseline: {
+          name: 'ZKsync Airbender',
+          kind: 'Hand-tuned Yul',
+          gas: 3_656_477,
+          repoUrl:
+            'https://github.com/matter-labs/zksync-airbender/tree/cd299028a91b37fbe9f875de0986bae94c0990a1/verifier_evm',
+          repoLabel: 'matter-labs/zksync-airbender',
+        },
+        delta: '-11.96%',
+      },
+      {
+        label: 'Raw call',
+        tarn: 3_056_812,
+        baseline: {
+          name: 'ZKsync Airbender',
+          kind: 'Hand-tuned Yul',
+          gas: 3_656_477,
+          repoUrl:
+            'https://github.com/matter-labs/zksync-airbender/tree/cd299028a91b37fbe9f875de0986bae94c0990a1/verifier_evm',
+          repoLabel: 'matter-labs/zksync-airbender',
+        },
+        delta: '-16.40%',
+      },
+    ],
+    runtime: '43,045 B (2 contracts) · 43,635 B wrapped',
+    proofModules: '133',
+    forge: '54/54',
+    tradeoffs: [
+      'Wrapped -11.96% is the like-for-like figure. Raw -16.40% omits the 590 B registry adapter and first mark.',
+      'The adapter sits outside the raw theorem.',
+    ],
+    note: 'Beats ZKsync published hand-tuned Yul verifier by 437,404 gas on the wrapped call.',
+    href: '/benchmarks/zk-verifiers',
+    source: `${repo}/airbender`,
+  },
+  {
+    id: 'ziren',
+    name: 'Ziren STARK',
+    fixture: 'CompactShrink · 206 KB STARK proof (raw & Mode 3)',
+    category: 'zk',
+    measurements: [
+      {
+        label: 'Raw',
+        tarn: 9_508_168,
+        baseline: {
+          name: 'OPSuccinct',
+          kind: 'Solidity',
+          gas: 10_580_055,
+          repoUrl:
+            'https://github.com/ProjectZKM/OPSuccinct/tree/f7fcb145efb4602369ab3a2282e166612286e3f9/contracts/ziren-shrink-verifier',
+          repoLabel: 'ProjectZKM/OPSuccinct',
+        },
+        delta: '-10.13%',
+      },
+      {
+        label: 'Mode 3',
+        tarn: 9_811_299,
+        baseline: {
+          name: 'OPSuccinct',
+          kind: 'Solidity',
+          gas: 10_790_610,
+          repoUrl:
+            'https://github.com/ProjectZKM/OPSuccinct/tree/f7fcb145efb4602369ab3a2282e166612286e3f9/contracts/ziren-shrink-verifier',
+          repoLabel: 'ProjectZKM/OPSuccinct',
+        },
+        delta: '-9.08%',
+      },
+    ],
+    runtime: '47,046 B (2 contracts) vs 658,679 B (49 contracts)',
+    proofModules: '261',
+    forge: '5/5',
+    tradeoffs: ['The 985 B Mode 3 wrapper sits outside the raw theorem.'],
+    note: 'Saves 1.07M execution gas and cuts deployment gas 14× (10.2M vs 144.5M).',
+    href: '/benchmarks/zk-verifiers',
+    source: `${repo}/ziren`,
   },
   {
     id: 'zklighter',
@@ -417,7 +360,7 @@ export const benchmarks: Benchmark[] = [
           repoUrl: 'https://github.com/elliottech/lighter-contracts',
           repoLabel: 'elliottech/lighter-contracts',
         },
-        delta: '−0.82%',
+        delta: '-0.82%',
       },
     ],
     runtime: '10,281 B (Solidity 8,073 B)',
@@ -431,10 +374,102 @@ export const benchmarks: Benchmark[] = [
     source: `${repo}/zklighter`,
   },
   {
+    id: 'curve-stableswap',
+    name: 'Curve StableSwap-NG',
+    fixture: '13 fixtures · get_D, get_y, get_y_D (2/3/4-coin) + exp',
+    category: 'defi',
+    measurements: [
+      {
+        label: '13 fixtures, total',
+        tarn: 35_626,
+        baseline: {
+          name: 'Solidity 0.8.30',
+          kind: 'Solidity --via-ir',
+          gas: 74_150,
+          repoUrl:
+            'https://github.com/curvefi/stableswap-ng/tree/3332cd44656ec64b3c048885e1dd71955254b262',
+          repoLabel: 'curvefi/stableswap-ng',
+        },
+        delta: '-52.0%',
+      },
+      {
+        label: 'Nine pool calls',
+        tarn: 33_990,
+        baseline: {
+          name: 'Solidity 0.8.30',
+          kind: 'Solidity --via-ir',
+          gas: 71_782,
+          repoUrl:
+            'https://github.com/curvefi/stableswap-ng/tree/3332cd44656ec64b3c048885e1dd71955254b262',
+          repoLabel: 'curvefi/stableswap-ng',
+        },
+        delta: '-40.1% to -55.7%',
+      },
+      {
+        label: 'Four exp calls',
+        tarn: 1_636,
+        baseline: {
+          name: 'Solidity 0.8.30',
+          kind: 'Solidity --via-ir',
+          gas: 2_368,
+        },
+        delta: '-30.9%',
+      },
+    ],
+    runtime: '2,272 B (Solidity 2,825 B)',
+    proofModules: '11',
+    forge: '14/14 · 2,560 fuzz runs',
+    tradeoffs: [],
+    note: 'Over 2× cheaper than solc 0.8.30 --via-ir (10k runs) in a 553 B smaller runtime. Agreement with Solidity is tested; convergence of real-valued equations is outside the theorem.',
+    href: '/benchmarks/curve-stableswap',
+    source: `${repo}/curve-stableswap`,
+  },
+  {
+    id: 'broadcaster',
+    name: 'Broadcaster',
+    fixture: 'Mainnet slot 2 · block header + 2 MPT storage proofs',
+    category: 'storage',
+    measurements: [
+      {
+        label: 'Mainnet slot 2',
+        tarn: 191_844,
+        baseline: {
+          name: 'Broadcaster',
+          kind: 'Solidity',
+          gas: 796_502,
+          repoUrl: 'https://github.com/openintentsframework/broadcaster',
+          repoLabel: 'openintentsframework/broadcaster',
+        },
+        delta: '-75.9%',
+      },
+      {
+        label: 'Mainnet slot 5',
+        tarn: 191_425,
+        baseline: {
+          name: 'Broadcaster',
+          kind: 'Solidity',
+          gas: 777_481,
+          repoUrl: 'https://github.com/openintentsframework/broadcaster',
+          repoLabel: 'openintentsframework/broadcaster',
+        },
+        delta: '-75.4%',
+      },
+    ],
+    runtime: '3,629 B',
+    proofModules: '35',
+    forge: '3/3 · 45 vectors',
+    tradeoffs: [
+      'Five expected differences vs Solidity: one inline proof Tarn accepts, four malformed inputs Tarn rejects.',
+    ],
+    note: '4.15× cheaper than Solidity on mainnet slot 2.',
+    href: '/benchmarks/storage-and-ecdsa',
+    source: `${repo}/broadcaster`,
+  },
+  {
     id: 'nitro-p384',
     name: 'Nitro P-384',
     fixture: '5 signatures · ECDSA over P-384',
-    category: 'storage',
+    category: 'ecdsa',
     measurements: [
       {
         label: 'Hinted (5 sigs)',
@@ -447,49 +482,22 @@ export const benchmarks: Benchmark[] = [
             'https://github.com/base/nitro-validator/blob/0ea0d12366b4fa44f9e07e4755f2ad36561cb674/src/P384Verifier.sol',
           repoLabel: 'base/nitro-validator',
         },
-        delta: '−43.97%',
+        delta: '-43.97%',
       },
       {
-        label: 'Jacobian (5 sigs)',
+        label: 'Jacobian, hintless (5 sigs)',
         tarn: 27_183_950,
-        baseline: {
-          name: 'Base P384Verifier',
-          kind: 'Solidity',
-          gas: 24_749_459,
-          repoUrl:
-            'https://github.com/base/nitro-validator/blob/0ea0d12366b4fa44f9e07e4755f2ad36561cb674/src/P384Verifier.sol',
-          repoLabel: 'base/nitro-validator',
-        },
-        delta: '+9.84%',
-        dearer: true,
       },
     ],
     runtime: '4,017 B hinted · 4,896 B Jacobian',
     proofModules: '33 hinted · 32 Jacobian',
     forge: '18/18',
     tradeoffs: [
-      'Jacobian needs no hints (−98.15% calldata) at +9.84% execution gas vs Base.',
+      'Hintless Jacobian is a separate mechanism (2,580 B calldata vs 139,732 B hinted, -98.15% calldata) with no hintless Solidity baseline in Base.',
     ],
-    note: 'Two Tarn variants for one ABI: hinted cuts gas 44%; Jacobian eliminates off-chain hints.',
-    href: '/benchmarks/pqc-and-crypto',
+    note: 'Hinted Tarn cuts Base P384Verifier gas by 43.97%. Tarn also ships a hintless Jacobian verifier that eliminates off-chain inverse hints.',
+    href: '/benchmarks/storage-and-ecdsa',
     source: `${repo}/nitro-p384`,
-  },
-  {
-    id: 'falcon512',
-    name: 'Falcon-512',
-    fixture: 'ETHFALCON KAT 16 · Keccak-CTR',
-    category: 'pq',
-    measurements: [
-      { label: 'KAT 16', tarn: 827_495 },
-      { label: '100 KATs, mean', tarn: 829_083 },
-    ],
-    runtime: '4,675 B',
-    proofModules: '10',
-    forge: '3/3 · 5,000 diff cases',
-    tradeoffs: ['No baseline recorded in the repository.'],
-    note: 'Prepared NTT key, Keccak-CTR hash-to-point; all 512 noncanonical keys reverted.',
-    href: '/benchmarks/pqc-and-crypto',
-    source: `${repo}/falcon512`,
   },
 ]
 

@@ -148,9 +148,9 @@ const benchmarkChart: MarkdownRenderer<{ initial?: string; moreHref?: string }> 
     b.measurements.map((m) => [
       `${b.name} · ${m.label}`,
       m.baseline ? `${m.baseline.name} (${m.baseline.kind})` : 'None recorded',
-      m.baseline ? formatGas(m.baseline.gas) : '—',
+      m.baseline?.gas !== undefined ? formatGas(m.baseline.gas) : '-',
       formatGas(m.tarn),
-      m.delta ?? '—',
+      m.delta ?? '-',
       b.runtime,
     ]),
   )
@@ -173,7 +173,7 @@ const benchmarkChart: MarkdownRenderer<{ initial?: string; moreHref?: string }> 
 const tcbCard: MarkdownRenderer = () =>
   nodes(
     paragraph(
-      text('Four files define the Core Semantic TCB. The fifth, '),
+      text('Four core semantic files (~1,500 lines total) define calls, outcomes, and EVM execution. The fifth, '),
       code('Check.lean'),
       text(', contains the checker proved sound against those definitions. '),
       code('tarn audit'),
@@ -182,8 +182,8 @@ const tcbCard: MarkdownRenderer = () =>
       text('.'),
     ),
     table(
-      ['Pinned file', 'Lines', 'Role'],
-      pinnedFiles.map((f) => [code(f.file), String(f.lines), f.role]),
+      ['Pinned file', 'Role'],
+      pinnedFiles.map((f) => [code(f.file), f.role]),
     ),
     heading(3, 'Outside the trust boundary'),
     paragraph(

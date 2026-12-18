@@ -1,4 +1,10 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32" role="img" aria-label="Tarn">
-  <style>path{fill:#125b6e}@media (prefers-color-scheme:dark){path{fill:#6cb8ca}}</style>
-  <path fill="#125b6e" d="M1 2h30v6H1zM1 10h30l-6 6h-6v14h-6V16H7z"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none">
+  <style>
+    .l{fill:#38bdf8}.r{fill:#0284c7}.a{fill:#0284c7}.b{fill:#38bdf8}
+    @media (prefers-color-scheme:dark){.l{fill:#bae6fd}.r{fill:#38bdf8}.a{fill:#0ea5e9}.b{fill:#0284c7}}
+  </style>
+  <path class="l" d="M16 1 2.07 14.5H16Z"/>
+  <path class="r" d="M16 1l13.93 13.5H16Z"/>
+  <path class="a" d="M2.07 17.5h27.86l-5.16 5H7.23Z"/>
+  <path class="b" d="M10.84 26h10.32L16 31Z"/>
 </svg>

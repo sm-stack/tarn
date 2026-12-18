@@ -6,21 +6,21 @@ showAskAi: false
 
 # Overview [Easy to prove. Faster than Solidity and hand-tuned Yul.]
 
-**Tarn** is an optimizing Lean 4 to EVM compiler built around three facts:
+**Tarn** is an optimizing Lean 4 to EVM compiler built around three properties:
 
-1. **Formal verification without the pain.** Write ordinary imperative Lean 4
+1. **Formal verification without friction.** Write ordinary imperative Lean 4
    with `tarn_do`. Every build emits a Lean theorem (`Verified.bytecode`)
    proving the runtime bytes match your source for every call. Prove
-   high-level contract invariants in ~20 lines with [`Tarn.Spec`](/verification/tarn-spec)
-   and lift them straight to EVM execution.
+   high-level contract invariants with [`Tarn.Spec`](/verification/tarn-spec)
+   and lift them directly to EVM execution.
 2. **Over 2× cheaper than standard Solidity.** On [Curve StableSwap-NG](/benchmarks/curve-stableswap)
    pool math, Tarn uses **35,626 gas** vs **74,150 gas** for `solc 0.8.30 --via-ir`
-   (−52.0%, 553 B smaller). On [Broadcaster](/benchmarks/pqc-and-crypto)
-   storage proofs, Tarn is **4.15× cheaper** (−75.9%).
+   (-52.0%, 553 B smaller). On [Broadcaster](/benchmarks/storage-and-ecdsa)
+   storage proofs, Tarn is **4.15× cheaper** (-75.9%).
 3. **Leaner than hand-squeezed Yul and assembly.** Tarn beats ZKsync's
    published hand-tuned Yul verifier on [Airbender](/benchmarks/zk-verifiers)
-   (−11.96% wrapped), beats Ethereum Foundation's generated Yul (−9.79%) and
-   hand-written `sys-asm` (−26.69%) on [leanXMSS](/benchmarks/pqc-and-crypto),
+   (-11.96% wrapped), beats Ethereum Foundation's generated Yul (-9.79%) and
+   hand-written `sys-asm` (-26.69%) on [leanXMSS](/benchmarks/pqc-and-crypto),
    and edges out ZeroDev's hand-tuned assembly on leanSPHINCS-144.
 
 ## How it works
@@ -28,22 +28,22 @@ showAskAi: false
 An untrusted Rust optimizer searches stack layouts, loop schedules, and guard
 merges against your benchmark calls. It hands the candidate runtime and a
 witness to a small checker proved sound once in Lean. Lean's kernel checks the
-witness with `decide +kernel` and exact axioms `[propext, Quot.sound]`—zero
-`sorry`, zero `native_decide`, zero `solc` in the trust chain.
+witness with `decide +kernel` and exact axioms `[propext, Quot.sound]`, with
+zero `sorry`, zero `native_decide`, and zero `solc` in the trust chain.
 
 ## Current scope
 
-Tarn compiles **stateless `View` contracts** today: DeFi math kernels, ZK
-verifiers, signature verifiers, and storage-proof verifiers. Storage
-(`SLOAD`/`SSTORE`), events, `msg.sender`, and external `CALL` remain in the
-calling contract.
+Tarn compiles **stateless `View` contracts** today: post-quantum signature
+verifiers, ZK verifiers, DeFi math kernels, storage-proof verifiers, and ECDSA
+verifiers. Storage (`SLOAD`/`SSTORE`), events, `msg.sender`, and external
+`CALL` stay in the calling contract.
 
-Stateful `Tx` contracts, **Glamsterdam**, and **Frame transactions** are on
-the [roadmap](/reference/limits#roadmap).
+Stateful `Tx` contracts, **Glamsterdam**, and **Hegota Frame transactions
+(EIP-8141)** are on the [roadmap](/reference/limits#roadmap).
 
 ## Next steps
 
-- [Installation](/getting-started/installation) — build `tarn` and run `tarn doctor`
-- [Quickstart](/getting-started/quickstart) — from `tarn init` to `tarn ship`
-- [Benchmarks](/benchmarks/overview) — all 11 runtimes vs Solidity, Yul, and assembly baselines
-- [Proving Contract Specs](/verification/tarn-spec) — prove source properties and lift to bytecode
+- [Benchmarks](/benchmarks/overview): all 11 runtimes vs Solidity, Yul, and assembly baselines
+- [Installation](/getting-started/installation): build `tarn` and run `tarn doctor`
+- [Quickstart](/getting-started/quickstart): from `tarn init` to `tarn ship` and Forge testing
+- [Proving Contract Specs](/verification/tarn-spec): compose `Verified.bytecode` with `leanSPHINCS-160` and `Tarn.Spec`

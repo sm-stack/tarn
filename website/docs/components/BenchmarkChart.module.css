@@ -102,7 +102,7 @@
 }
 .none, .noBar { color: var(--tarn-soft); font-size: 12px; }
 
-.graphCol { width: 138px; }
+.graphCol { width: 112px; }
 .barWrap { padding-block: 4px; }
 .barTrack {
   position: relative;
@@ -167,12 +167,12 @@
 }
 .footer p { max-width: 82ch; }
 
-@container gas (max-width: 920px) {
+@container gas (max-width: 660px) {
   .graphCol { display: none; }
   .toolbar { margin-bottom: 14px; }
   .filters { gap: 2px 18px; }
 }
-@container gas (max-width: 720px) {
+@container gas (max-width: 580px) {
   .reference { display: none; }
   .compactKind { display: inline; }
   .details { grid-template-columns: 1fr; }

@@ -1,19 +1,59 @@
 ---
 title: Proving Contract Specs with Tarn.Spec
-description: State and prove properties of a Tarn entry, then lift them to the deployed bytes.
+description: Compose Verified.bytecode with real specifications like leanSPHINCS-160 and prove Tarn contract invariants with vcgen.
 showAskAi: false
 ---
 
-# Proving Contract Specs with `Tarn.Spec` [From "the bytes match the source" to "the bytes are right"]
+# Proving Contract Specs with `Tarn.Spec` [From verified bytes to verified protocols]
 
-`Verified.bytecode` says the runtime implements your Lean entry. It says
-nothing about whether the entry is the contract you meant to write.
-`Tarn.Spec` closes that gap: you prove a property of the entry in Lean, and
-one lemma carries it to the bytes.
+`Verified.bytecode` guarantees that the deployed runtime implements your Lean
+entry on every call. To prove what the entry itself guarantees, you prove a
+property of the Lean source and compose it with `Verified.bytecode` to obtain a
+theorem directly about EVM execution.
 
-## Set up a proof file
+## End-to-end example: `leanSPHINCS-160` soundness bridge
 
-Keep proofs in a separate file from the contract.
+The repository's [leanSPHINCS-160 bridge](https://github.com/sm-stack/tarn/blob/main/benchmarks/lean-sphincs-160/bridge/Bridge.lean)
+connects the compiled 24,558 B EVM runtime directly to the upstream
+[ethereum/lean-sphincs](https://github.com/ethereum/lean-sphincs/tree/27c690a43fef4df2077002ab50bbbd0fd5c79f49)
+specification and its Mathlib cryptographic security theorems:
+
+```lean
+-- From benchmarks/lean-sphincs-160/bridge/Bridge.lean
+theorem bytecode_returns_one_implies_spec_true (cd : Call) (oracle : Matches cd)
+    (ok : Runs cd Verified.code (Outcome.of (.ok [1]))) :
+    ValidABI cd ∧ run concrete (Spec.verify (publicKey cd) (payload cd) (signature cd)) = true := by
+  have out := (Verified.bytecode cd).unique ok
+  change Outcome.of (contract.entry cd) = Outcome.returns [1] at out
+  have entry : contract.entry cd = .ok [1] := by
+    cases h : contract.entry cd <;> simp [h, Outcome.of] at out ⊢
+    exact out
+  obtain ⟨abi, accepted⟩ := decode_success cd entry
+  rw [accepts_equiv_upstream cd oracle abi.offset abi.root, Bool.toNat_eq_one] at accepted
+  exact ⟨abi, accepted⟩
+```
+
+For any call with matching hash oracles, if the compiled EVM bytecode returns
+`1`, then the calldata is a valid ABI encoding and the upstream `lean-sphincs`
+verifier accepts the signature. In the same bridge file, `Bridge.lean` ties
+that verifier directly to upstream `leanSphincs.correctness` and
+`leanSphincs.unforgeabilityStandardUsers`, giving an unbroken chain from EVM
+bytecode to post-quantum security bounds.
+
+For canonical calls, `bytecode_equiv_upstream` establishes full equivalence in
+both directions:
+
+```lean
+theorem bytecode_equiv_upstream (cd : Call) (abi : Canonical cd) (oracle : Matches cd) :
+    Runs cd Verified.code (Outcome.of (.ok [(run concrete
+      (Spec.verify (publicKey cd) (payload cd) (signature cd))).toNat]))
+```
+
+## Proving `tarn_do` contracts with `Tarn.Spec` and `vcgen`
+
+For imperative `tarn_do` functions, `Tarn.Spec` provides weakest-precondition
+predicates and one-line bytecode lift lemmas. Keep proofs in a separate file
+from the contract:
 
 ```lean
 import Tarn.Spec
@@ -22,56 +62,26 @@ open Tarn Tarn.Surface Tarn.Spec Std.WP
 set_option experimental.vcgen true
 ```
 
-The `experimental.vcgen` option is required on Lean 4.36. Because it sits
-behind an experimental flag, upgrading the Lean toolchain later may require
-updating `Tarn.Spec` proof scripts; generated `Verified.bytecode` proofs do
-not use `vcgen`.
-
-## Five kinds of claim
-
-Each claim applies to calls satisfying a precondition `P cd`.
+### Five predicates
 
 | Claim | Meaning |
 | --- | --- |
-| `OnSuccess P x Q` | If the call returns, `Q result cd` holds. A function that always reverts satisfies it. |
-| `Succeeds P x Q` | The call returns, and `Q result cd` holds. |
+| `OnSuccess P x Q` | If the call returns, `Q result cd` holds (reverts allowed). |
+| `Succeeds P x Q` | The call returns and `Q result cd` holds (`Succeeds.onSuccess` weakens it to `OnSuccess`). |
 | `Refines P x spec` | If the call returns, the result equals `spec cd`. |
-| `RefinesTotal P x spec` | The call returns, and the result equals `spec cd`. |
-| `RevertsWhen P x` | The call reverts. An optional predicate `E` constrains the revert payload. |
+| `RefinesTotal P x spec` | The call returns and equals `spec cd`. |
+| `RevertsWhen P x E` | The call reverts with payload satisfying optional `E`. |
 
-`Succeeds.onSuccess` weakens any total `Succeeds` claim into `OnSuccess`.
-
-:::warning[Partial versus total]
-`OnSuccess` and `Refines` allow an unconditional revert. If "it never
-reverts on valid input" matters, state `Succeeds` or `RefinesTotal`.
+:::warning[Partial vs. total correctness]
+`OnSuccess` and `Refines` hold even for a function that always reverts. Use
+`Succeeds` or `RefinesTotal` when valid inputs must succeed.
 :::
 
-## Prove a claim
+### Single-shot loop proofs (`CurveStableSwap.newton`)
 
-`vcgen` generates the verification conditions for Core operations in one
-pass.
-
-```lean
-theorem succeeds (ok : Bool) : Succeeds (fun _ => ok = true)
-    (Core.seq (Core.req ok [42]) (fun _ => Core.ret 7) : View Nat)
-    (fun n _ => n = 7) := by
-  vcgen
-  simp_all
-
-example : RevertsWhen (fun _ => True) (Core.fail [42] : View Nat) (· = [42]) := by
-  vcgen
-```
-
-For a loop, supply `vcgen invariants` with a predicate over the index, the
-loop state and the call. A `break` hands its state directly into the
-post-loop continuation so a single `vcgen` call closes both.
-
-### Real-world walkthrough: Curve StableSwap Newton loop
-
-Here is the actual verified property for Curve StableSwap-NG's `newton`
-solver from `formal/Test/NewtonSpecTest.lean`. A single `vcgen invariants`
-call discharges the bounded 255-iteration loop, the `break` path, the
-checked arithmetic bounds, and the exhaustion `require!`:
+From `formal/Test/NewtonSpecTest.lean`, one `vcgen invariants` call discharges
+the 255-iteration Newton loop, early `break`, checked-arithmetic bounds, and
+exhaustion `require!`:
 
 ```lean
 theorem newton_spec (d coeff linear : U256) :
@@ -85,7 +95,6 @@ theorem newton_spec (d coeff linear : U256) :
   vcgen invariants
   | inv1 => fun _ ⟨_, done⟩ _ => done = 0
   case vc1 =>
-    -- Break hands the final pair to the require! and return continuation.
     rename_i prev _ _ _ _ sq hsq num hnum twoY htwo total htotal den hden y hy done hclose _
     refine ⟨prev, ?_, ?_, ?_, ?_, closeEnough_sound y prev hclose⟩
     · rw [← hsq, ← hnum]; exact num.bound
@@ -95,79 +104,42 @@ theorem newton_spec (d coeff linear : U256) :
   case vc2 =>
     rename_i h; simpa using h
   case vc3 =>
-    -- Exhaustion leaves done zero, so the final require! must revert.
     simp_all
 ```
 
-Read the scope carefully: `newton_spec` proves a **one-step** postcondition
-on successful returns (exact integer final step, no-overflow bounds, and
-`|y - prev| ≤ 1`). It permits arithmetic panics and iteration-budget
-exhaustion, and makes no claim that `y` solves the real-valued invariant
-equation.
+Scope note: `newton_spec` proves the exact integer final step, no-overflow
+bounds, and `|y - prev| <= 1` on success. It allows arithmetic panics and
+iteration exhaustion, and makes no claim about real-valued root convergence.
 
-## Lift it to the bytecode
+### Three bytecode lift lemmas
 
-Given the generated theorem, three lemmas turn a claim about the entry into
-a claim about EVM execution:
+Given `bytecode : ∀ cd, Runs cd code (Outcome.of (entry cd))`:
 
 ```lean
 -- h : Succeeds P contract.entry Q
--- h.runs Verified.bytecode cd hp :
---   ∃ res, Tarn.Returns cd Verified.code res ∧ Q res cd
+-- h.runs Verified.bytecode cd hp : ∃ res, Tarn.Returns cd Verified.code res ∧ Q res cd
 
 -- h : OnSuccess P contract.entry Q
 -- h.returns Verified.bytecode cd hp res run : Q res cd
---   where run : Tarn.Returns cd Verified.code res
 
 -- h : RevertsWhen P contract.entry E
--- h.runs Verified.bytecode cd hp :
---   ∃ e, Tarn.Runs cd Verified.code (.reverts e) ∧ E e
+-- h.runs Verified.bytecode cd hp : ∃ e, Tarn.Runs cd Verified.code (.reverts e) ∧ E e
 ```
 
-A complete, small example from the repository's tests:
+For satellite-pinned theorems, supply the code assumptions before applying a
+lift. For an `entry.response` theorem, connect it to `Outcome.of` first.
 
-```lean
-theorem echoTotal : RefinesTotal (fun cd => cd 0 < W) entry (fun cd => [cd 0]) := by
-  rw [RefinesTotal, Succeeds, Triple.iff]
-  intro cd h
-  change [cd 0 % W] = [cd 0]
-  rw [Nat.mod_eq_of_lt h]
+## Checking user theorems in `ship` and `audit`
 
-theorem evm_echo_total (cd : Call) (h : cd 0 < W) :
-    ∃ res, Returns cd code res ∧ res = [cd 0] :=
-  echoTotal.runs bytecode cd h
-```
-
-The second theorem mentions only the call, the code and the EVM. The Lean
-entry has dropped out of the statement.
-
-:::note
-`Succeeds.runs`, `OnSuccess.returns` and `RevertsWhen.runs` apply to theorems
-of the form `∀ cd, Runs cd code (Outcome.of (entry cd))`. For a
-satellite-pinned theorem, supply the code assumptions first. For an
-`entry.response` theorem, first prove the connection to the required outcome.
-:::
-
-## Show the proofs in `ship` and `audit`
-
-List public theorem names at the top of `Tarn.toml`, before any tables.
+List theorem names at the top of `Tarn.toml` (above any `[build]` or `[[bench]]` table):
 
 ```toml [Tarn.toml]
-theorems = ["scan_correct", "same_length"]
+theorems = ["newton_spec"]
 ```
 
-`tarn ship` and `tarn audit` then check that each name is a theorem and
-print its transitive axiom report after kernel replay.
-
-## What these proofs rest on
-
-- **Axioms.** `Tarn.Spec` proofs, including lifted theorems, depend on
-  `[propext, Classical.choice, Quot.sound]`. The extra axiom comes from
-  Lean's `Std.WP`. `Verified.bytecode` itself stays at
-  `[propext, Quot.sound]`.
-- **Scope.** Listing a theorem does not make it a premise of
-  `Verified.bytecode` or extend the compiler's equivalence claim.
-- **The statement is yours.** A proved property is exactly as strong as the
-  predicate you wrote. The repository's Newton-step example proves the exact
-  final integer step, no-overflow bounds and the stopping condition on
-  success. It makes no claim of global convergence to a real-valued root.
+`tarn ship` and `tarn audit` verify each listed theorem and print its
+transitive axioms after kernel replay. `Tarn.Spec` proofs depend on
+`[propext, Classical.choice, Quot.sound]` via `Std.WP`, while
+`Verified.bytecode` remains on `[propext, Quot.sound]`. On Lean 4.36, `vcgen`
+requires `set_option experimental.vcgen true` and may need adjustments across
+future Lean upgrades.

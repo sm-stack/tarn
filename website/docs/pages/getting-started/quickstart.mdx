@@ -1,14 +1,13 @@
 ---
 title: Quickstart
-description: Create a Tarn project, run tarn ship and read the theorem it returns.
+description: Create a Tarn project, run tarn ship, test in Foundry, and audit deployed bytecode.
 showAskAi: false
 ---
 
 # Quickstart [From `tarn init` to a kernel-checked runtime]
 
-This page takes the starter project from an empty directory to an audited
-runtime. It assumes `tarn` is on your `PATH`
-([Installation](/getting-started/installation)).
+This page takes a contract from an empty directory to an audited EVM runtime.
+It assumes `tarn` is on your `PATH` ([Installation](/getting-started/installation)).
 
 ## Create a project
 
@@ -17,7 +16,8 @@ tarn init sum
 cd sum
 ```
 
-`tarn init` writes two files. You edit these and nothing else.
+`tarn init` writes `src/Main.lean` and `Tarn.toml`. You commit these two paths;
+everything under `.tarn/` is generated.
 
 :::code-group
 
@@ -38,23 +38,15 @@ entry = "add"
 optimizer_runs = 200
 tarn_path = ".."
 
-[[test]]
-name = "two plus three"
-fn = "add"
-args = [2, 3]
-returns = [5]
-
-[[test]]
-name = "short call"
-fn = "add"
-revert = ""
+[[bench]]
+name = "typical add"
+calldata_file = "fixtures/add.bin"
 ```
 
 :::
 
-`View U256` means the function can read the current call, return one
-unsigned word or revert. Bind a computation with `←` and a pure value
-with `:=`.
+`View U256` means the function can read calldata, return one unsigned word, or
+revert. Bind checked actions with `←` and pure values with `:=`.
 
 ## Ship it
 
@@ -62,91 +54,84 @@ with `:=`.
 tarn ship
 ```
 
-`tarn ship` runs six stages in order and stops at the first failure.
+`tarn ship` runs six stages in order and stops at the first failure:
 
-| Stage | What to look for |
+| Stage | What it checks |
 | --- | --- |
-| `check` | The entry elaborates and stays inside the supported subset. |
-| `test` | Two passing calls in revm, using a fast build. |
-| `build` | The selected release runtime and its deployed size. |
-| `inspect` | The expanded entry, safety notes and axioms. |
-| `verify` | The theorem, the runtime digest and the rejection of two altered runtimes. |
-| `audit` | A byte comparison, a type check of the compiled theorem and a fresh kernel replay. |
+| `check` | Elaborates the entry and validates the supported subset. |
+| `test` | Runs configured revm checks on a fast build. |
+| `build` | Searches layouts against your `[[bench]]` fixtures and selects the cheapest runtime. |
+| `inspect` | Prints the expanded Core entry, ABI, safety notes, and axioms. |
+| `verify` | Checks `Verified.bytecode` and confirms two altered runtimes are rejected. |
+| `audit` | Compares bytes against `Verified.code` and replays all modules with `leanchecker --fresh`. |
 
-The first run downloads the Lean toolchain if needed and builds the library,
-which can take a few minutes. Use `tarn ship --fast` for a smaller layout
-search while iterating.
-
-The audit stage ends with a line of this shape.
+Use `tarn ship --fast` for a smaller layout search while iterating.
 
 ```console
   Axioms [propext, Quot.sound] · 2 tamper checks passed · kernel replay passed
 ```
 
-## Read the result
-
-The generated statement lives in `.tarn/Statements.lean`. For the starter it
-proves the following for every call.
+The generated theorem lives in `.tarn/Statements.lean`:
 
 ```lean
 ∀ cd : Tarn.Call, Tarn.Runs cd Verified.code (Tarn.Outcome.of (add.entry cd))
 ```
 
-`add.entry` is the generated dispatcher: selector check, value check,
-argument decoding, your function and return encoding. Run
-`tarn inspect --expanded` to read it as Core operations.
+## Test with Foundry (Forge)
 
-## Test a boundary
-
-Append a case to `Tarn.toml` and run `tarn test`.
-
-```toml [Tarn.toml]
-[[test]]
-name = "addition overflow"
-fn = "add"
-args = ["0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff", 1]
-revert = "0x4e487b710000000000000000000000000000000000000000000000000000000000000011"
-```
-
-The expected revert is Solidity's `Panic(0x11)`. Then compare the Lean
-definition with the runtime on generated inputs.
-
-```sh
-tarn test --fuzz 128
-```
-
-## Measure gas
-
-```sh
-tarn profile
-```
-
-The profiler runs the selected runtime against your cases in revm and
-reports execution gas per input, by opcode class and per loop. Figures
-exclude the transaction's intrinsic gas.
-
-## Deploy and audit
-
-Use `.tarn/out/sum.creation.hex` to deploy, or generate a standalone
-Solidity file for Foundry.
+Real Tarn projects write their contract test suites and differential fuzz tests
+in Foundry (`forge test`). Export a standalone Solidity wrapper from your
+verified runtime:
 
 ```sh
 tarn export --sol
+forge test -vv
 ```
 
-For a deployed contract, fetch its runtime and hand it to the auditor.
+```solidity [test/Sum.t.sol]
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.30;
+
+import "forge-std/Test.sol";
+import {ISum, SumDeploy} from "../.tarn/out/Sum.sol";
+
+contract SumTest is Test {
+    ISum sum;
+
+    function setUp() public {
+        sum = ISum(SumDeploy.deploy());
+    }
+
+    function testAdd() public view {
+        assertEq(sum.add(2, 3), 5);
+    }
+
+    function testOverflowPanics() public {
+        vm.expectRevert(abi.encodeWithSignature("Panic(uint256)", 0x11));
+        sum.add(type(uint256).max, 1);
+    }
+}
+```
+
+You can also run built-in differential fuzzing against the Lean evaluator with
+`tarn test --fuzz 128`, and measure execution gas by opcode class and loop with
+`tarn profile`.
+
+## Deploy and audit on chain
+
+Fetch the deployed runtime bytes and hand them to `tarn audit`:
 
 ```sh
 cast code "$ADDRESS" --rpc-url "$RPC_URL" > deployed.hex
 tarn audit deployed.hex
 ```
 
-A single differing byte fails the audit with its offset. See
+A single differing byte fails the audit with its exact offset. See
 [Auditing Deployed Bytecode](/verification/auditing).
 
-## Where to go next
+## Next
 
-- [tarn_do Imperative DSL](/guide/tarn-do): loops, branches and early exits.
-- [Numeric Types & Checked Arithmetic](/guide/types): what reverts and what wraps.
-- [How Translation Validation Works](/verification/how-it-works): why the result can be trusted.
-- [CLI Commands](/reference/cli): every command and flag.
+- [Benchmarks](/benchmarks/overview): all 11 verified runtimes and upstream baselines
+- [tarn_do Imperative DSL](/guide/tarn-do): loops, branches, and early exits
+- [Proving Contract Specs](/verification/tarn-spec): compose `Verified.bytecode` with Lean proofs
+- [CLI Commands](/reference/cli): every command and flag

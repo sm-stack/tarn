@@ -1,12 +1,12 @@
 ---
-title: DeFi — Curve StableSwap-NG
+title: DeFi (Curve StableSwap-NG)
 description: Four checked-arithmetic pool-math functions running over 2× cheaper than solc 0.8.30 --via-ir.
 showAskAi: false
 ---
 
 import { BenchmarkChart } from '../../components/BenchmarkChart'
 
-# DeFi — Curve StableSwap-NG [Over 2× cheaper than `solc --via-ir`]
+# DeFi: Curve StableSwap-NG [Over 2× cheaper than `solc --via-ir`]
 
 Four Curve StableSwap-NG math functions (`get_D`, `get_y`, `get_y_D`, `exp`)
 compiled from checked `U256` Lean 4 into one **2,272 B** verified runtime.
@@ -19,11 +19,11 @@ Compared against a `solc 0.8.30 --via-ir` (10,000 runs) port of
 
 | Metric | Tarn | Solidity 0.8.30 (`--via-ir`) | Delta |
 | --- | ---: | ---: | ---: |
-| Runtime bytes | **2,272** | 2,825 | −553 B |
-| Deployment gas | **487,008** | 597,800 | −18.5% |
-| Nine pool calls (`2`/`3`/`4`-coin) | **33,990** | 71,782 | −52.6% |
-| Four `exp` calls | **1,636** | 2,368 | −30.9% |
-| **Total (13 fixtures)** | **35,626** | **74,150** | **−52.0%** |
+| Runtime bytes | **2,272** | 2,825 | -553 B |
+| Deployment gas | **487,008** | 597,800 | -18.5% |
+| Nine pool calls (2/3/4-coin) | **33,990** | 71,782 | -52.6% |
+| Four `exp` calls | **1,636** | 2,368 | -30.9% |
+| **Total (13 fixtures)** | **35,626** | **74,150** | **-52.0%** |
 
 | Fixture | Tarn | Solidity (`--via-ir`) |
 | --- | ---: | ---: |
@@ -41,8 +41,8 @@ exact first-failure revert bytes), and emits single-jump selector dispatch.
 ## Verification & testing
 
 - **11 proof modules**, fresh `leanchecker --fresh` replay, axioms `[propext, Quot.sound]`.
-- **14/14 Forge tests** + 5 × 512 = 2,560 fuzz runs matching exact return and revert bytes.
-- See [`Tarn.Spec`](/verification/tarn-spec) for the 20-line `vcgen` proof of the `newton` loop.
+- **14/14 Forge tests** plus 5 × 512 = 2,560 fuzz runs matching exact return and revert bytes.
+- See [Proving Contract Specs](/verification/tarn-spec) for the 20-line `vcgen` proof of the `newton` loop.
 
 Source: [benchmarks/curve-stableswap](https://github.com/sm-stack/tarn/tree/main/benchmarks/curve-stableswap) ·
 Upstream reference: [curvefi/stableswap-ng](https://github.com/curvefi/stableswap-ng/tree/3332cd44656ec64b3c048885e1dd71955254b262).

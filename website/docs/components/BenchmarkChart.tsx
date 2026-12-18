@@ -253,11 +253,11 @@ function kindCategory(kind: string): 'yul' | 'sol' {
 }
 
 function GasBar({ measurement: m }: { measurement: Measurement }) {
-  if (!m.baseline) {
-    return <span className={styles.noBar}>—</span>
+  if (!m.baseline || m.baseline.gas === undefined) {
+    return <span className={styles.noBar}>-</span>
   }
   const ratio = m.tarn / m.baseline.gas
-  // Scale so 100% baseline sits at 85% track width, leaving headroom for +9.84% (110%).
+  // Scale so 100% baseline sits at 85% track width, leaving headroom if any build exceeds baseline.
   const basePos = 85
   const tarnWidth = Math.min(100, Math.max(6, Math.round(ratio * basePos)))
   return (
@@ -281,10 +281,12 @@ function GasBar({ measurement: m }: { measurement: Measurement }) {
 function Gas({ measurement: m }: { measurement: Measurement }) {
   return (
     <>
-      <td className={styles.number}>{m.baseline ? formatGas(m.baseline.gas) : '—'}</td>
+      <td className={styles.number}>
+        {m.baseline?.gas !== undefined ? formatGas(m.baseline.gas) : '-'}
+      </td>
       <td className={styles.number}>{formatGas(m.tarn)}</td>
       <td className={styles.number} data-cost={m.dearer}>
-        {m.delta ?? '—'}
+        {m.delta ?? '-'}
       </td>
     </>
   )

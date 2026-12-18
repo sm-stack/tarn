@@ -1,8 +1,7 @@
-// The five files `tarn audit` pins, with whole-file line counts (`wc -l`).
+// The five files `tarn audit` pins.
 
 export type PinnedFile = {
   file: string
-  lines: number
   role: string
   /** Core Semantic TCB, or the proved checker pinned beside it. */
   layer: 'core' | 'checker'
@@ -11,31 +10,26 @@ export type PinnedFile = {
 export const pinnedFiles: PinnedFile[] = [
   {
     file: 'Lang.lean',
-    lines: 714,
     role: 'Calls, chain inputs, words and outcomes',
     layer: 'core',
   },
   {
     file: 'Plain.lean',
-    lines: 245,
     role: 'Primitives of ordinary Lean functions',
     layer: 'core',
   },
   {
     file: 'Evm.lean',
-    lines: 457,
     role: 'Instruction behavior, Runs and Returns',
     layer: 'core',
   },
   {
     file: 'Core.lean',
-    lines: 113,
     role: 'Operations that tarn_do expands to',
     layer: 'core',
   },
   {
     file: 'Check.lean',
-    lines: 1475,
     role: 'The checker, proved sound once',
     layer: 'checker',
   },

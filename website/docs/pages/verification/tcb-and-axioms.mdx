@@ -12,27 +12,22 @@ import { TcbCard } from '../../components/TcbCard'
 
 <TcbCard />
 
-To understand what `Verified.bytecode` states for an `@[external]` contract,
-review two concise layers:
+Understanding `Verified.bytecode` for an `@[external]` contract requires
+reviewing two layers:
 
-| Layer | Files | Lines | Covers |
-| --- | --- | ---: | --- |
-| **Core Semantic TCB** | `Lang.lean`, `Plain.lean`, `Evm.lean`, `Core.lean` | 1,529 | Calls, outcomes, Core ops, EVM semantics |
-| **Surface / ABI layer** | `PreludeSpec.lean`, `Types.lean`, `Cursor.lean`, `PreludeABI.lean`, `DynamicReturn.lean`, `Precompiles.lean` | 1,697 | Dispatch, strict ABI decoding, types, returns, precompiles |
-
-Also review `View.lean` (37 lines) and `Checked.lean` (158 lines) for `View`
-and checked arithmetic / `CallArray.get`. Line counts are whole-file `wc -l`.
+| Layer | Files | Size | Covers |
+| --- | --- | --- | --- |
+| **Core Semantic TCB** | `Lang.lean`, `Plain.lean`, `Evm.lean`, `Core.lean` | ~1,500 lines | Calls, outcomes, Core ops, EVM semantics |
+| **Surface & ABI layer** | `PreludeSpec.lean`, `Types.lean`, `Cursor.lean`, `PreludeABI.lean`, `DynamicReturn.lean`, `Precompiles.lean`, `View.lean`, `Checked.lean` | ~1,900 lines | Dispatch, strict ABI decoding, checked arithmetic, returns, precompiles |
 
 :::warning[Read your expanded entry]
-Pinning the core files cannot show that your contract expresses the intended
-protocol. Inspect the generated dispatcher and guards with
-`tarn inspect --expanded`.
+Pinning the core files only fixes the semantics of the compiler. Inspect the
+generated dispatcher and guards for your contract with `tarn inspect --expanded`.
 :::
 
 ## Axiom policy
 
-Every generated `Verified.bytecode` theorem must depend on **only** two Lean
-axioms:
+Every generated `Verified.bytecode` theorem must depend on only two Lean axioms:
 
 ```lean
 /-- info: 'Verified.bytecode' depends on axioms: [propext, Quot.sound] -/
@@ -54,7 +49,7 @@ import `Tarn.Spec`.
 
 ## Model boundaries
 
-- `STATICCALL` rejects addresses ≥ 2¹⁶⁰; `PUSH` immediates must be < 256.
+- `STATICCALL` rejects addresses >= 2^160; `PUSH` immediates must be < 256.
 - Status `0` from precompiles or satellites reverts unless `Precompiles.tryWord` is used.
 - Bundle and external ROM theorems quantify over every call under pinned code assumptions.
-- An independent bridge package proves refinement against an external EVM model for successful runs (checked separately; not part of `Verified.bytecode`).
+- An independent bridge package proves refinement against an external EVM model for successful runs (checked separately outside `Verified.bytecode`).
