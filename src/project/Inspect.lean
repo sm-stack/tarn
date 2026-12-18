@@ -70,9 +70,9 @@ run_cmd do
         if ["wadd","wsub","wmul","wdiv","wmod"].contains id && used.contains (`Tarn ++ id.toName) then
           note "wrapping" id pos
         if ["getElem!", "set!", "loadWord", "wordAt", "byteAt", "bytes32At", "readByte",
-            "readBytes4", "readBytes18", "readScalar", "get"].contains id || id.startsWith "readU" then
+            "readBytes4", "readBytes18", "readScalar", "get", "getUnchecked"].contains id || id.startsWith "readU" then
           if used.any (fun c => c == .str c.getPrefix id &&
-              ([`GetElem?.getElem!, `Array.set!, `Tarn.CallArray.get,
+              ([`GetElem?.getElem!, `Array.set!, `Tarn.CallArray.getUnchecked,
                 `Tarn.Prelude.ArraySlice.get, `Tarn.Prelude.PackedSlice.get].contains c ||
                (id != "get" && c.getRoot == `Tarn))) then
             note "unchecked" id pos

@@ -8,7 +8,7 @@ structure Proof where
 
 @[external "inspect((bytes header,bytes[] nodes) proof)(bytes32)"]
 def inspect [CallCtx] (proof : Proof) : May Bytes32 := kernel_do
-  let node ← proof.nodes.get 0
+  let node ← proof.nodes.getUnchecked 0
   let first := byteAt proof.header.off
   let valid : Bool := first == 1 && !(node.len == 0 || proof.header.len == 0)
   require! valid, InvalidNode 0 node.keccak
@@ -16,14 +16,14 @@ def inspect [CallCtx] (proof : Proof) : May Bytes32 := kernel_do
 
 @[external "nodeAt(bytes[],uint256)(bytes32)"]
 def nodeAt [CallCtx] (nodes : BytesArray) (i : U256) : May Bytes32 := kernel_do
-  let node ← nodes.get i.val
+  let node ← nodes.getUnchecked i.val
   return node.keccak
 
 @[external "row(uint256[][])(uint256)"]
 def row [CallCtx] (rows : CallArray (CallArray U256)) : May U256 := kernel_do
-  let xs ← rows.get 0
+  let xs ← rows.getUnchecked 0
   require! xs.len > 0
-  return xs.get 0
+  return xs.getUnchecked 0
 
 open scoped Tarn.Surface.Unchecked in
 @[external "count(uint256)(uint256)"]

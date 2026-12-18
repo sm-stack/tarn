@@ -279,6 +279,33 @@ and [Solidity tests](../tests/fixtures/nested-calldata/test/Proof.t.sol).
 For `Fp p` inputs the decoder rejects values at least `p`. To reduce a full
 word deliberately, accept `U256` and call `Fp.ofWord` on its value.
 
+Tarn’s ABI decoder is stricter than `solc` for dynamic inputs. It rejects
+unaligned offsets and unpadded `bytes` tails. Each dynamic offset must be
+a multiple of 32 relative to its enclosing ABI base and point beyond the
+head. The input must include the length word and enough trailing padding
+to fill the last 32-byte word. For example, a five-byte payload needs
+27 more bytes of padding.
+
+### Read a calldata array
+
+`CallArray.get` returns a checked `View β`, where `β` is the element
+reader’s result type. Bind it directly in `tarn_do` with a zero-based
+`Nat` index. If `i ≥ xs.len`, the view reverts with Solidity `Panic(0x32)`,
+even when more calldata follows the array.
+
+```lean
+import Tarn.Prelude
+open Tarn.Surface
+
+def readAt (xs : CallArray U256) (i : Nat) : View U256 := tarn_do
+  let x ← xs.get i
+  return x
+```
+
+`CallArray.getUnchecked` requires `[CallCtx]` and returns the raw reader
+result without checking the index. Use it only when you have established
+`i < xs.len`. A raw word read can return unrelated calldata or zero.
+
 ### Mix static and dynamic results
 
 Methods returning fixed words can share a runtime with methods returning
@@ -320,7 +347,7 @@ points to a read or a view result used in the wrong context.
 For packed inputs, `View.loadWord` reads a raw `Nat`. Use `View.keccakNat`
 to hash a list of words and `View.keccakArray xs start count width` to
 hash a range of fixed-width array elements. If a calculation embeds
-call-dependent helpers such as `CallArray.get`, `View.withCall` supplies
+call-dependent helpers such as `CallArray.getUnchecked`, `View.withCall` supplies
 their `[CallCtx]` inside the view. This also supplies `[ChainCtx]`.
 The intended progression is pure → `View` → `Tx`.
 `Tx` is a future stateful stage. Today contracts are stateless.

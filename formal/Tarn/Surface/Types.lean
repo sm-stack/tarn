@@ -246,7 +246,8 @@ instance : Reader (Word256 d) (Word256 d) :=
 instance {bits : Nat} : Reader (IntN bits) (IntN bits) :=
   ⟨fun ctx xs i => IntN.read ctx.cd (wadd xs.off (wmul 32 i))⟩
 
-def get {α β : Type} [Reader α β] (xs : CallArray α) (i : Nat) : β :=
+/-- Raw calldata read without an index check. The caller must ensure `i < xs.len`. -/
+def getUnchecked {α β : Type} [Reader α β] (xs : CallArray α) (i : Nat) : β :=
   Reader.read (inferInstance : CallCtx) xs i
 
 def foldl (xs : CallArray (Word256 d)) (init : Word256 d)
