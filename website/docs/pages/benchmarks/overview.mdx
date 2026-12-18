@@ -1,12 +1,12 @@
 ---
 title: Benchmarks
-description: Eleven verified runtimes compared against Solidity, hand-tuned Yul, and assembly baselines, with upstream repo links.
+description: Eleven verified runtimes compared against Solidity, generated Yul, and hand-written assembly baselines, with upstream repo links.
 showAskAi: false
 ---
 
 import { BenchmarkChart } from '../../components/BenchmarkChart'
 
-# Overview & Methodology [Over 2× cheaper than Solidity. Leaner than hand-tuned Yul.]
+# Overview & Methodology [Over 2× cheaper than Solidity. Cheaper than Yul and hand-written asm.]
 
 Every benchmark below is a real cryptographic verifier or DeFi math kernel
 compiled from Lean 4 by Tarn, replayed with `leanchecker --fresh`, and measured
@@ -21,15 +21,14 @@ against the upstream implementation it replaces.
   (-94.45%). leanSPHINCS-144 beats Solidity by 13.7% and edges out ZeroDev
   hand-tuned assembly. ML-DSA-44 beats Fireblocks on 100 of 100 KATs (mean
   1,605,911 vs 1,725,817 gas).
-- **Beats hand-tuned ZK Yul**: [Airbender v3](/benchmarks/zk-verifiers) beats
-  ZKsync's published Yul verifier by -11.96% (wrapped); Ziren cuts execution
-  gas by -10.13% and deploy gas by 14×.
+- **Beats published ZK verifiers**: [Airbender v3](/benchmarks/zk-verifiers)
+  beats ZKsync's published verifier (generated Yul via `solc --via-ir`) by
+  -11.96% (wrapped); Ziren cuts execution gas by -10.13% and deploy gas by 14×.
 - **Over 2× cheaper than standard Solidity**: [Curve StableSwap-NG](/benchmarks/curve-stableswap)
   uses 35,626 gas vs 74,150 for `solc 0.8.30 --via-ir` (-52.0%);
   [Broadcaster](/benchmarks/storage-and-ecdsa) storage proofs are 4.15× cheaper (-75.9%).
 - **Upstream links included**: click any baseline name to inspect its source
-  repo and see whether it is Solidity, generated Yul, hand-tuned Yul, or
-  hand-written assembly.
+  repo and see whether it is Solidity, generated Yul, or hand-written assembly.
 
 ## Tradeoffs
 

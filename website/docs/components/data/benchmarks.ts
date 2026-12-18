@@ -9,7 +9,6 @@ export type Category = 'pq' | 'zk' | 'defi' | 'storage' | 'ecdsa'
 export type BaselineKind =
   | 'Solidity'
   | 'Solidity --via-ir'
-  | 'Hand-tuned Yul'
   | 'Generated Yul'
   | 'Hand-written asm'
 
@@ -270,7 +269,7 @@ export const benchmarks: Benchmark[] = [
         tarn: 3_219_073,
         baseline: {
           name: 'ZKsync Airbender',
-          kind: 'Hand-tuned Yul',
+          kind: 'Generated Yul',
           gas: 3_656_477,
           repoUrl:
             'https://github.com/matter-labs/zksync-airbender/tree/cd299028a91b37fbe9f875de0986bae94c0990a1/verifier_evm',
@@ -283,7 +282,7 @@ export const benchmarks: Benchmark[] = [
         tarn: 3_056_812,
         baseline: {
           name: 'ZKsync Airbender',
-          kind: 'Hand-tuned Yul',
+          kind: 'Generated Yul',
           gas: 3_656_477,
           repoUrl:
             'https://github.com/matter-labs/zksync-airbender/tree/cd299028a91b37fbe9f875de0986bae94c0990a1/verifier_evm',
@@ -299,7 +298,7 @@ export const benchmarks: Benchmark[] = [
       'Wrapped -11.96% is the like-for-like figure. Raw -16.40% omits the 590 B registry adapter and first mark.',
       'The adapter sits outside the raw theorem.',
     ],
-    note: 'Beats ZKsync published hand-tuned Yul verifier by 437,404 gas on the wrapped call.',
+    note: 'Beats ZKsync published verifier (generated Yul compiled via solc --via-ir) by 437,404 gas on the wrapped call.',
     href: '/benchmarks/zk-verifiers',
     source: `${repo}/airbender`,
   },

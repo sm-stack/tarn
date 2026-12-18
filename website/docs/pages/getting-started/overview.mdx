@@ -1,10 +1,10 @@
 ---
 title: Overview
-description: Easy to prove in Lean 4, over 2× cheaper than standard Solidity, and leaner than hand-tuned Yul.
+description: Easy to prove in Lean 4, over 2× cheaper than standard Solidity, and cheaper than generated Yul and hand-written assembly.
 showAskAi: false
 ---
 
-# Overview [Easy to prove. Faster than Solidity and hand-tuned Yul.]
+# Overview [Easy to prove. Cheaper than Solidity, Yul, and hand-written asm.]
 
 **Tarn** is an optimizing Lean 4 to EVM compiler built around three properties:
 
@@ -17,11 +17,12 @@ showAskAi: false
    pool math, Tarn uses **35,626 gas** vs **74,150 gas** for `solc 0.8.30 --via-ir`
    (-52.0%, 553 B smaller). On [Broadcaster](/benchmarks/storage-and-ecdsa)
    storage proofs, Tarn is **4.15× cheaper** (-75.9%).
-3. **Leaner than hand-squeezed Yul and assembly.** Tarn beats ZKsync's
-   published hand-tuned Yul verifier on [Airbender](/benchmarks/zk-verifiers)
-   (-11.96% wrapped), beats Ethereum Foundation's generated Yul (-9.79%) and
-   hand-written `sys-asm` (-26.69%) on [leanXMSS](/benchmarks/pqc-and-crypto),
-   and edges out ZeroDev's hand-tuned assembly on leanSPHINCS-144.
+3. **Cheaper than generated Yul and hand-written assembly.** Tarn beats
+   Ethereum Foundation's generated Yul (-9.79%) and hand-written `sys-asm`
+   (-26.69%) on [leanXMSS](/benchmarks/pqc-and-crypto), beats ZKsync's
+   published verifier (generated Yul compiled via `solc --via-ir`) on
+   [Airbender](/benchmarks/zk-verifiers) (-11.96% wrapped), and edges out
+   ZeroDev's hand-tuned assembly on leanSPHINCS-144.
 
 ## How it works
 

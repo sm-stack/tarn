@@ -24,7 +24,7 @@ export function Masthead() {
         <div className={styles.intro}>
           <h1>Tarn</h1>
           <p className={styles.lead}>
-            Easy to prove. Over 2× cheaper than Solidity. Leaner than hand-tuned Yul.
+            Easy to prove. Over 2× cheaper than Solidity. Cheaper than Yul and hand-written asm.
           </p>
           <p className={styles.abstract}>
             An optimizing Lean 4 to EVM compiler. Write imperative <code>tarn_do</code>, get

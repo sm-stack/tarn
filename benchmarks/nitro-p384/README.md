@@ -13,7 +13,7 @@ function verifyP384SignatureWithHints(
 
 ## Osaka measurements
 
-Across the five signatures, **hinted used 43.97% less execution gas than Base** with the same calldata. **Jacobian used 9.84% more execution gas than Base** and reduced total calldata by 98.15%. Jacobian needs no off-chain inverses. The cost tradeoff depends on how the calling application pays for data.
+Across the five signatures, **hinted used 43.97% less execution gas than Base** with the same calldata (13,866,000 vs 24,749,459). **Jacobian** is a separate hintless mechanism (no hintless baseline in Base): it runs in 27,183,950 execution gas while eliminating off-chain inverse hints and cutting total calldata by 98.15% (2,580 B vs 139,732 B). The cost tradeoff depends on how the calling application pays for data.
 
 | Fixture | Base gas | Hinted gas | Jacobian gas | Hint bytes for Base and hinted | Base and hinted calldata bytes | Jacobian calldata bytes |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |

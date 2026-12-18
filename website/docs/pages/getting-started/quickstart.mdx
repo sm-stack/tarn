@@ -36,14 +36,27 @@ def add (a b : U256) : View U256 := tarn_do
 name = "sum"
 entry = "add"
 optimizer_runs = 200
-tarn_path = ".."
+tarn_path = "/absolute/path/to/tarn"
 
-[[bench]]
-name = "typical add"
-calldata_file = "fixtures/add.bin"
+[[test]]
+name = "two plus three"
+fn = "add"
+args = [2, 3]
+returns = [5]
+
+[[test]]
+name = "short call"
+fn = "add"
+revert = ""
 ```
 
 :::
+
+`tarn init` writes an absolute `tarn_path` pointing to your Tarn checkout and
+two starter `[[test]]` smoke checks so `tarn test` works immediately. For
+production contracts, add `[[bench]]` fixtures (`calldata_file = "fixtures/..."`)
+for profile-guided layout optimization and write full contract test suites in
+Foundry (`forge test`) below.
 
 `View U256` means the function can read calldata, return one unsigned word, or
 revert. Bind checked actions with `←` and pure values with `:=`.
@@ -80,8 +93,9 @@ The generated theorem lives in `.tarn/Statements.lean`:
 ## Test with Foundry (Forge)
 
 Real Tarn projects write their contract test suites and differential fuzz tests
-in Foundry (`forge test`). Export a standalone Solidity wrapper from your
-verified runtime:
+in Foundry (`forge test`). `tarn export --sol` emits two files under
+`.tarn/out/`: the interface (`ISum.sol`) and the deployment library
+(`SumDeploy.sol`):
 
 ```sh
 tarn export --sol
@@ -93,13 +107,14 @@ forge test -vv
 pragma solidity ^0.8.30;
 
 import "forge-std/Test.sol";
-import {ISum, SumDeploy} from "../.tarn/out/Sum.sol";
+import {ISum} from "../.tarn/out/ISum.sol";
+import {SumDeploy} from "../.tarn/out/SumDeploy.sol";
 
 contract SumTest is Test {
     ISum sum;
 
     function setUp() public {
-        sum = ISum(SumDeploy.deploy());
+        sum = SumDeploy.deploy();
     }
 
     function testAdd() public view {

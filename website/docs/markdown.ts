@@ -50,7 +50,7 @@ const nodes = (...xs: object[]) => xs as Nodes
 const masthead: MarkdownRenderer = () =>
   nodes(
     heading(1, 'Tarn'),
-    paragraph(text('Easy to prove. Over 2× cheaper than Solidity. Leaner than hand-tuned Yul.')),
+    paragraph(text('Easy to prove. Over 2× cheaper than Solidity. Cheaper than Yul and hand-written asm.')),
     paragraph(
       text(
         'An optimizing Lean 4 to EVM compiler. Write imperative tarn_do, get profile-guided bytecode and a kernel-checked theorem proving exact equivalence for every call.',

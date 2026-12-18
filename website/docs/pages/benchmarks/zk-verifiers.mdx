@@ -1,12 +1,12 @@
 ---
 title: ZK Verifiers (Airbender & Ziren)
-description: Multi-megagas STARK and PLONK verifiers beating published hand-tuned Yul and Solidity baselines.
+description: Multi-megagas STARK and PLONK verifiers beating published generated Yul and Solidity baselines.
 showAskAi: false
 ---
 
 import { BenchmarkChart } from '../../components/BenchmarkChart'
 
-# ZK Verifiers [Beating published hand-tuned Yul and Solidity verifiers]
+# ZK Verifiers [Beating published generated Yul and Solidity verifiers]
 
 Both STARK verifiers exceed EIP-170's 24,576 B single-contract cap and split
 automatically into a Main contract plus one pinned satellite, each proved
@@ -14,10 +14,10 @@ separately in Lean.
 
 <BenchmarkChart initial="zk" />
 
-## Airbender v3 (vs. Hand-tuned Yul)
+## Airbender v3 (vs. Published Generated Yul)
 
 Baseline: [matter-labs/zksync-airbender](https://github.com/matter-labs/zksync-airbender/tree/cd299028a91b37fbe9f875de0986bae94c0990a1/verifier_evm)
-(published **Hand-tuned Yul** verifier).
+(published **Generated Yul** verifier compiled with `solc --via-ir`, 1 optimizer run).
 
 | Path | Execution gas | Runtime | Contracts |
 | --- | ---: | ---: | ---: |

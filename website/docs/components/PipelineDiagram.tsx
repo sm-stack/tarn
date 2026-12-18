@@ -101,7 +101,7 @@ const stages: Stage[] = [
       <>Profile-guided layout</>,
       <>Beam stack scheduling</>,
       <>
-        <code>DUPN</code> · <code>SWAPN</code> · <code>CLZ</code> · direct <code>JUMPI</code>
+        <code>CLZ</code> · <code>PUSH0</code> · direct <code>JUMPI</code>
       </>,
     ],
     summary: (
@@ -117,8 +117,8 @@ const stages: Stage[] = [
       </>,
       <>A beam search over stack layouts picks the DUP, SWAP and PUSH sequences.</>,
       <>
-        Newer opcodes are used where they are cheaper: <code>DUPN</code>, <code>SWAPN</code> and{' '}
-        <code>CLZ</code>.
+        Uses <code>CLZ</code> and direct conditional jumps where they are cheaper than standard
+        sequences.
       </>,
     ],
     emits: 'bytes + witness',

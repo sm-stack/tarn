@@ -8,7 +8,7 @@ const repo = 'https://github.com/sm-stack/tarn'
 export default defineConfig({
   title: 'Tarn',
   titleTemplate: '%s · Tarn',
-  description: 'Formally verified Lean 4 to EVM compiler. Easy to prove, over 2× cheaper than Solidity, and leaner than hand-tuned Yul.',
+  description: 'Formally verified Lean 4 to EVM compiler. Easy to prove, over 2× cheaper than Solidity, and cheaper than Yul and hand-written asm.',
 
   // Pages, components and styles live under `docs/`. Vocs serves static
   // assets from `public/` beside this file.
