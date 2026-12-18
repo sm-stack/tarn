@@ -1,0 +1,93 @@
+---
+title: Numeric Types & Checked Arithmetic
+description: U256, IntN, Word and Nat, and exactly when an operation reverts, wraps or needs a proof.
+---
+
+# Numeric Types & Checked Arithmetic [What reverts, what wraps, what needs a proof]
+
+The type of a value decides what its arithmetic means. Pick the type from
+the behavior you want at the boundary.
+
+## Choose a numeric type
+
+| Type | Meaning |
+| --- | --- |
+| `U256`, `I128`, `I256` | Checked contract arithmetic. Overflow or underflow reverts with Solidity `Panic(0x11)`. Division or remainder by zero reverts with `Panic(0x12)`. |
+| `IntN n` | A Solidity `intN`, for widths from 8 through 256 in multiples of eight. `I128` and `I256` are aliases. |
+| `Tarn.Surface.Word` | A wrapping unsigned 256-bit lane. Use it for modular algorithms, shifts and bit masks. Division and remainder by zero give zero. |
+| `Nat` | Lean natural numbers. Subtraction saturates at zero. Runtime arithmetic needs a proof that the EVM operation agrees. |
+
+With `open Tarn.Surface`, `Nat` keeps its mathematical meaning.
+
+## Checked by default
+
+```lean
+import Tarn.Prelude
+open Tarn.Surface
+
+@[external]
+def scale (a b c : U256) : View U256 := tarn_do
+  require! c != 0, stringPayload "empty group"
+  let product ← (a + b) * c
+  return product
+
+def difference (x y : U256) : May U256 := x - y
+```
+
+A single binary operator on typed inputs already returns `May`. For a
+larger expression outside `tarn_do`, use `checked!`: it lifts `+`, `-`, `*`,
+`/`, `%` and unary minus into binds and propagates the first panic. The
+named helpers `Checked.add`, `sub`, `mul`, `div` and `mod` also accept
+word-valued `Nat` inputs.
+
+## Signed integers
+
+The decoder checks sign extension. Minus one occupies 32 bytes of `ff` even
+for `I128`; setting only the low 128 bits fails decoding.
+
+- Signed comparisons, division, remainder and arithmetic right shifts
+  operate on signed values. `.val` exposes the unsigned, sign-extended word.
+- Checked arithmetic respects the declared width. Adding one to 127
+  succeeds on `I128` and panics on `IntN 8`.
+- Dividing the minimum value by −1, or negating it with `let y ← -x`,
+  raises `Panic(0x11)`.
+
+## Wrapping on purpose
+
+```lean
+def next (x : U256) : View U256 := tarn_do
+  unchecked do return x + 1
+```
+
+Use `unchecked do` locally, or `open scoped Tarn.Surface.Unchecked` for a
+whole kernel. Both opt into wrapping operators, including the EVM zero
+result for a zero divisor. `next U256.max` returns zero. Signed results wrap
+to the lane width and sign-extend back to 256 bits, so negating the minimum
+returns the minimum.
+
+:::tip
+Reach for `Word` when the algorithm is modular by design: hashing lanes,
+limb arithmetic, bit packing. Reach for `unchecked do` when a bound you can
+state makes one checked operation redundant.
+:::
+
+## ABI types
+
+| Lean | Solidity | Boundary to check |
+| --- | --- | --- |
+| `U256`, `Bytes32` | `uint256`, `bytes32` | Arithmetic and digests have distinct types |
+| `Address`, `Bool` | `address`, `bool` | The decoder checks canonical values |
+| `BytesSlice` | `bytes` | `off` is absolute and `len` counts bytes |
+| `CallArray U256`, `CallArray Bytes32` | `uint256[]`, `bytes32[]` | `len` counts elements |
+| `Unit`, `U256 × Bool` | No result, two results | A static record returns one tuple in field order |
+
+For `Fp p` inputs the decoder rejects values of at least `p`. To reduce a
+full word deliberately, accept `U256` and call `Fp.ofWord` on its value.
+
+## Reviewing wrapping code
+
+`tarn inspect` lists every `unchecked do`, wrapping `Word` use, wrapping
+operator and unchecked read under **Safety notes (unchecked & wrapping)**.
+For each one, establish a bound or confirm that the protocol requires
+modular arithmetic, and test the boundary on both sides. An empty list does
+not establish safety.

@@ -1,0 +1,487 @@
+.page {
+  --measure: 1120px;
+  display: flex;
+  flex-direction: column;
+  gap: 96px;
+  width: 100%;
+  max-width: var(--measure);
+  margin: 0 auto;
+  padding: 0 0 72px;
+  color: var(--tarn-text);
+}
+
+.page code {
+  font-family: var(--vocs-font-family-mono);
+  font-size: 0.86em;
+}
+
+/* Hero */
+
+.hero {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 56px 0 0;
+  margin-bottom: -40px;
+  text-align: center;
+}
+
+/* Ripples under the mark: a few hairlines that fade out, as on water. */
+.waterline {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 300px;
+  background: repeating-linear-gradient(
+    180deg,
+    transparent 0 21px,
+    var(--tarn-hairline) 21px 22px
+  );
+  mask-image: radial-gradient(ellipse 46% 78% at 50% 26%, #000 0%, transparent 72%);
+  opacity: 0.9;
+  pointer-events: none;
+}
+
+.mark {
+  position: relative;
+  width: 60px;
+  height: 60px;
+  filter: drop-shadow(0 10px 28px light-dark(rgb(2 132 199 / 22%), rgb(56 189 248 / 26%)));
+}
+
+.eyebrow {
+  position: relative;
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin: 28px 0 0;
+  padding: 5px 12px;
+  border: 1px solid var(--tarn-hairline-strong);
+  border-radius: 999px;
+  background: var(--tarn-surface);
+  font-family: var(--vocs-font-family-mono);
+  font-size: 12px;
+  color: var(--tarn-text-soft);
+}
+
+.eyebrow svg {
+  width: 18px;
+  height: 9px;
+  color: var(--tarn-ice);
+}
+
+.eyebrow i {
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: var(--tarn-text-faint);
+}
+
+.headline {
+  position: relative;
+  max-width: 17em;
+  margin: 22px 0 0;
+  font-size: clamp(2.25rem, 5.2vw, 3.75rem);
+  font-weight: 640;
+  line-height: 1.06;
+  letter-spacing: -0.038em;
+  color: var(--tarn-ink);
+  text-wrap: balance;
+}
+
+.headline em {
+  font-style: normal;
+  color: var(--tarn-ice);
+}
+
+.subtitle {
+  position: relative;
+  max-width: 44rem;
+  margin: 22px 0 0;
+  font-size: clamp(1.02rem, 1.5vw, 1.1875rem);
+  line-height: 1.6;
+  color: var(--tarn-text-soft);
+  text-wrap: pretty;
+}
+
+.actions {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 32px;
+}
+
+.primary,
+.secondary,
+.ghost {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 42px;
+  padding: 0 18px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  font-size: 14.5px;
+  font-weight: 560;
+  text-decoration: none;
+  transition:
+    background-color 140ms,
+    border-color 140ms,
+    color 140ms,
+    transform 140ms;
+}
+
+.primary {
+  background: light-dark(#0c1620, #e8f4fb);
+  color: light-dark(#ffffff, #06121c);
+}
+
+.primary:hover {
+  background: light-dark(#0369a1, #7dd3fc);
+}
+
+.primary svg {
+  width: 15px;
+  height: 15px;
+  transition: transform 140ms;
+}
+
+.primary:hover svg {
+  transform: translateX(2px);
+}
+
+.secondary {
+  border-color: var(--tarn-hairline-strong);
+  background: var(--tarn-surface);
+  color: var(--tarn-ink);
+}
+
+.secondary:hover {
+  border-color: var(--tarn-ice);
+  color: var(--tarn-ice-strong);
+}
+
+.ghost {
+  padding: 0 12px;
+  color: var(--tarn-text-soft);
+}
+
+.ghost:hover {
+  color: var(--tarn-ink);
+}
+
+.primary:focus-visible,
+.secondary:focus-visible,
+.ghost:focus-visible,
+.value:focus-visible,
+.scopeLink:focus-visible {
+  outline: 2px solid var(--tarn-ice);
+  outline-offset: 3px;
+}
+
+/* Figures */
+
+.figures {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  margin: -48px 0 0;
+  border-block: 1px solid var(--tarn-hairline);
+}
+
+.figure {
+  padding: 22px 24px 22px 0;
+}
+
+.figure + .figure {
+  padding-left: 24px;
+  border-left: 1px solid var(--tarn-hairline);
+}
+
+.figure dt {
+  font-family: var(--vocs-font-family-mono);
+  font-size: 1.75rem;
+  font-weight: 560;
+  letter-spacing: -0.03em;
+  line-height: 1.1;
+  color: var(--tarn-ink);
+}
+
+.figure dd {
+  margin: 8px 0 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--tarn-text-soft);
+}
+
+/* Value cards */
+
+.values {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--tarn-hairline);
+  border-radius: var(--tarn-radius);
+  background: var(--tarn-hairline);
+  overflow: hidden;
+}
+
+.value {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  height: 100%;
+  padding: 26px 26px 24px;
+  background: var(--tarn-surface);
+  color: inherit;
+  text-decoration: none;
+  transition: background-color 160ms;
+}
+
+.value:hover {
+  background: var(--tarn-surface-raised);
+}
+
+.valueIcon {
+  width: 24px;
+  height: 24px;
+  margin-bottom: 8px;
+  color: var(--tarn-ice);
+}
+
+.valueTitle {
+  font-size: 17px;
+  font-weight: 620;
+  letter-spacing: -0.016em;
+  color: var(--tarn-ink);
+}
+
+.valueBody {
+  font-size: 14.5px;
+  line-height: 1.6;
+  color: var(--tarn-text-soft);
+}
+
+.valueCta {
+  margin-top: auto;
+  padding-top: 10px;
+  font-size: 13.5px;
+  font-weight: 560;
+  color: var(--tarn-ice-strong);
+}
+
+.valueCta span {
+  display: inline-block;
+  transition: transform 140ms;
+}
+
+.value:hover .valueCta span {
+  transform: translateX(3px);
+}
+
+/* Sections */
+
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+}
+
+.sectionHead {
+  max-width: 46rem;
+}
+
+.kicker {
+  margin: 0;
+  font-family: var(--vocs-font-family-mono);
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--tarn-ice);
+}
+
+.sectionTitle {
+  margin: 10px 0 0;
+  font-size: clamp(1.6rem, 3vw, 2.125rem);
+  font-weight: 640;
+  line-height: 1.12;
+  letter-spacing: -0.03em;
+  color: var(--tarn-ink);
+  text-wrap: balance;
+}
+
+.sectionLede {
+  margin: 12px 0 0;
+  font-size: 16px;
+  line-height: 1.6;
+  color: var(--tarn-text-soft);
+  text-wrap: pretty;
+}
+
+/* Install steps */
+
+.steps {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: step;
+  border: 1px solid var(--tarn-hairline);
+  border-radius: var(--tarn-radius);
+  background: var(--tarn-surface);
+  overflow: hidden;
+}
+
+.step {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 8fr);
+  gap: 24px;
+  padding: 22px;
+  counter-increment: step;
+}
+
+.step + .step {
+  border-top: 1px solid var(--tarn-hairline);
+}
+
+.stepText h3 {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  margin: 0;
+  font-size: 15.5px;
+  font-weight: 620;
+  letter-spacing: -0.012em;
+  color: var(--tarn-ink);
+}
+
+.stepText h3::before {
+  font-family: var(--vocs-font-family-mono);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--tarn-ice);
+  content: '0' counter(step);
+}
+
+.stepText p {
+  margin: 8px 0 0 30px;
+  font-size: 13.5px;
+  line-height: 1.6;
+  color: var(--tarn-text-soft);
+}
+
+.stepCode {
+  min-width: 0;
+}
+
+/* Vocs gives code blocks a vertical margin for prose. Not wanted here. */
+.stepCode > * {
+  margin-block: 0 !important;
+}
+
+/* Scope note */
+
+.scope {
+  display: grid;
+  grid-template-columns: minmax(0, 16rem) minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 16px 32px;
+  padding: 24px 26px;
+  border: 1px dashed var(--tarn-hairline-strong);
+  border-radius: var(--tarn-radius);
+}
+
+.scope h2 {
+  margin: 0;
+  font-size: 15.5px;
+  font-weight: 620;
+  letter-spacing: -0.012em;
+  color: var(--tarn-ink);
+}
+
+.scope p {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.65;
+  color: var(--tarn-text-soft);
+}
+
+.scopeLink {
+  font-size: 13.5px;
+  font-weight: 560;
+  color: var(--tarn-ice-strong);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.scopeLink:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+@media (width < 900px) {
+  .page {
+    gap: 72px;
+  }
+
+  .figures {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .figure:nth-child(3) {
+    padding-left: 0;
+    border-left: 0;
+  }
+
+  .figure:nth-child(n + 3) {
+    border-top: 1px solid var(--tarn-hairline);
+  }
+
+  .step,
+  .scope {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .stepText p {
+    margin-left: 0;
+  }
+}
+
+@media (width < 620px) {
+  .hero {
+    padding-top: 32px;
+  }
+
+  /* The pill holds one line: drop its second clause on a phone. */
+  .eyebrow i,
+  .eyebrow i + span {
+    display: none;
+  }
+
+  .values {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .figure dt {
+    font-size: 1.5rem;
+  }
+
+  .actions {
+    width: 100%;
+  }
+
+  .primary,
+  .secondary {
+    flex: 1 1 auto;
+    justify-content: center;
+  }
+}

@@ -1,0 +1,112 @@
+---
+title: Auditing Deployed Bytecode
+description: Compare the bytes at an address with the proved runtime, replay the proof and read the certificate.
+---
+
+# Auditing Deployed Bytecode [Is the contract at this address the one that was proved?]
+
+A proof about bytes on your disk is only useful if the same bytes are on
+chain. `tarn audit` connects the two: it compares supplied runtime bytes
+with `Verified.code`, regenerates the proof and replays it with Lean's
+independent checker.
+
+## Run an audit
+
+Start from reviewed sources, pinned dependencies and a clean build
+directory.
+
+```sh
+tarn doctor
+tarn build
+tarn verify
+tarn audit
+cast code "$ADDRESS" --rpc-url "$RPC_URL" > deployed.hex
+tarn audit deployed.hex
+```
+
+Without an argument, Tarn audits `.tarn/out/<name>.hex`. You can also pass
+the `0x` string directly: `tarn audit "$(cat deployed.hex)"`.
+
+:::warning[Audit the right bytes]
+Use the runtime at the address of interest. Creation code includes a
+constructor, and a proxy's runtime differs from its implementation. Use the
+implementation address when a proxy delegates execution.
+:::
+
+## What a pass means
+
+A successful audit has done all of the following.
+
+1. Compared the decoded bytes and their SHA-256 with the length and literal
+   in `Verified.code`.
+2. Regenerated the proof and checked `.tarn/Statements.lean` again, even on
+   a warm build.
+3. Type checked the compiled theorem and replayed the import closure with
+   `leanchecker --fresh`.
+4. Queried `#print axioms` for `Verified.bytecode` and required exactly
+   `[propext, Quot.sound]`.
+5. Submitted two altered runtimes and confirmed both are refused.
+
+## Read the certificate
+
+This is the shape of the output for the Curve StableSwap benchmark. The
+runtime size and digest are the ones recorded for that benchmark.
+
+```console
+$ tarn audit
+  Axioms [propext, Quot.sound] · 2 tamper checks passed · kernel replay passed
+Audit passed · CurveStableSwap · 2272 B identical to Verified.code
+  Supplied & proved runtime SHA-256 e9d5c34a8d87c8f89ca399ba9774816eb1d9098500137ed3beecc932f6ae821a
+  Verified.bytecode (cd : Tarn.Call) : Tarn.Runs cd code (Tarn.Outcome.of (contract.entry cd))
+  Compiled kernel type checked · fresh replay of all modules
+  ...
+  Lang.lean SHA-256 cc48aebc1561d30274e63674942fce87774c0c8b1307a6474739c4b1fa72d075
+  Plain.lean SHA-256 1c694ae5f86abb853177c517d12cf27ce1cbabae52908541661e92f51e0f1a09
+  Evm.lean SHA-256 4f74e252f2e270bd8111d60d78a3c84af0fd0cdba358f954d6a095ceccbf766f
+  Check.lean SHA-256 44af97142eb43edb1f25cd621c3b0496d695b012b0a0915c80e275952476dd3b
+  Core.lean SHA-256 2eb6f8e38bc0f9c5c969ce563df9c9358839d43ae4da6aeda1885655fa175709
+```
+
+The transcript is abridged: the omitted lines carry the statement's own
+SHA-256 and the result of the source scan. The five file digests are from
+commit `08287ae`, and they change whenever those files change.
+
+| Line | What to do with it |
+| --- | --- |
+| Runtime SHA-256 | Record it. The theorem names the code by reference. |
+| `Verified.bytecode …` | Read the statement. Confirm the entry is the one you reviewed. |
+| Statement SHA-256 | Covers the theorem header from `theorem bytecode` up to, excluding, `:= by`. Record it with the runtime digest. |
+| Five file digests | Compare with the checkout you reviewed. See [TCB & Axiom Policy](/verification/tcb-and-axioms). |
+
+## When it fails
+
+A single differing byte causes a nonzero exit with its zero-based offset,
+both byte values and both digests. Check the address, chain, block, build
+settings and source revision. The supplied bytes never replace the local
+runtime.
+
+If you rebuilt the project on purpose, inspect any changed statement and
+run `tarn verify` before auditing again.
+
+## Bundles and external ROM
+
+- **Bundles.** Each satellite has its own proof, and the theorem for Main
+  assumes the exact satellite bytes at each listed address. An audit checks
+  the local satellites. For a live deployment, also compare `cast code` at
+  every satellite address in the manifest with its local runtime, at the
+  same block.
+- **External ROM.** Fetch both runtimes at the same block and run
+  `tarn audit deployed.hex deployed.rom.hex`.
+- **Delegated accounts.** Under EIP-7702 a pinned address can point to
+  delegated code. Verify the effective target, or exclude delegated accounts
+  from your deployment assumptions.
+
+## What an audit does not establish
+
+- It works offline, on local files and supplied bytes. Fetching the right
+  bytes from the right chain and block is your step.
+- It trusts your toolchain and the Tarn library you selected. Lean
+  elaboration and Lake can execute project code, so review a project before
+  building it.
+- It does not show that the entry expresses the intended protocol, or that
+  a call has enough gas.

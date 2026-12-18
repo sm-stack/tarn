@@ -1,0 +1,110 @@
+---
+title: Arrays, Tables & Buffers
+description: Bounds-checked arrays, calldata arrays, named scratch layouts with buffer! and compile-time tables with table!.
+---
+
+# Arrays, Tables & Buffers [Checked indices, named scratch space, precomputed ROM]
+
+## Local arrays
+
+Allocate with `Array.replicate`, read with `a[i]!` and update with
+`a[i] := x`. In a `View` block, `tarn_do` checks both indexing operations.
+
+```lean
+import Tarn.Prelude
+open Tarn.Surface
+
+def fill (seed : Nat) : View Nat := tarn_do
+  let mut xs := Array.replicate 8 seed
+  for i in [0:xs.size] do
+    let x := xs[i]!
+    xs[i] := Tarn.wadd x i
+  return xs[3]!
+```
+
+An out-of-range index reverts with `Panic(0x32)`. The compiler can erase
+the checks in a loop over `[0:xs.size]` when the loop preserves the size.
+Only use `unchecked do` when you have an independent bound.
+
+Outside `tarn_do`, use `Checked.get xs i` and `Checked.set xs i x` in `View`
+or `May`. Keep the updated array that `set` returns.
+
+## Calldata arrays
+
+```lean
+@[external]
+def readAt (xs : Array U256) (i : U256) : View U256 :=
+  Checked.get xs i.val
+```
+
+An immutable `Array U256` or `Array Bytes32` parameter exposes a dynamic ABI
+array. Size and index observations become calldata reads, so nothing is
+copied to memory. ABI array arguments are immutable.
+
+For a dynamic `uint256[]` containing 2, 3 and 5, the test arguments are
+`[32, 3, 2, 3, 5]`: the byte offset, the length, then the elements.
+
+## Hashing
+
+```lean
+@[external]
+def commitment (owner : Address) (data : BytesSlice) : View Bytes32 := tarn_do
+  require! data.len >= 18
+  let tag ← data.readBytes18 0
+  keccak (owner, tag)
+```
+
+This hashes 20 address bytes followed by 18 payload bytes. A `U256` or
+`Bytes32` contributes 32 bytes and `BytesN n` takes the leading `n` bytes.
+Fixed arrays of up to 64 parts pack in index order.
+
+:::warning[Check lengths before reading]
+Slice offsets are relative to the slice. Loads can reach beyond the slice,
+and calldata reads past the end yield zeros.
+:::
+
+## Named scratch space with `buffer!`
+
+```lean
+buffer! State [valid : 1, point : 4, cache : 128]
+
+def mark : Array Nat := State.set State.zeros State.valid 1
+```
+
+`buffer!` assigns word offsets in one flat array. Here `State.size` is 133
+and `State.point 3` is slot 4. Pin a field with `cache : 128 @ 8` when a
+protocol requires an offset. Tarn rejects overlaps and zero widths. Inside
+`tarn_do`, allocate a workspace with `let mut a := Scratch.zeros`.
+
+The caller must still keep indices within each field, even when a larger
+index fits the whole array.
+
+## Compile-time tables with `table!`
+
+```lean
+table! twiddles : Array Nat :=
+  (Array.range 256).map fun i => (11^24 % 12289)^i % 12289
+```
+
+`table!` evaluates a closed array expression at elaboration time. Entries
+must fit in 256 bits. Lean's kernel checks two generated theorems:
+
+- `twiddles_eq` equates the literal array to the original expression.
+- `twiddles_lt` proves `twiddles[i]! < bound` for every valid index.
+
+The exponentiations do not run on chain, and a read such as
+`let v := roots[i]!` uses the bound theorem on success while still checking
+the index.
+
+## Moving tables out of the runtime
+
+Set `external_rom = true` under `[build]` to move packed literal lookups
+from inline `CODECOPY` to `EXTCODECOPY` against a separate data contract.
+This saves main runtime space at the cost of a cold account access on the
+first lookup.
+
+:::info
+The bytecode theorem then assumes the exact ROM bytes at the address printed
+by `tarn build`. Audit both runtimes at the same block with
+`tarn audit deployed.hex deployed.rom.hex`.
+:::

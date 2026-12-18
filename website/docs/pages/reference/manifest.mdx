@@ -1,0 +1,137 @@
+---
+title: Tarn.toml Manifest
+description: Every field of a Tarn project manifest, from the entry point to tests, benches and build settings.
+---
+
+# `Tarn.toml` Manifest [One file for the entry, the tests and the build]
+
+A project is a `Tarn.toml` and a `src/` directory. Commit both. Everything
+under `.tarn/` is generated.
+
+```toml [Tarn.toml]
+name = "sum"
+entry = "add"
+optimizer_runs = 200
+tarn_path = ".."
+
+[[test]]
+name = "two plus three"
+fn = "add"
+args = [2, 3]
+returns = [5]
+
+[[test]]
+name = "short call"
+fn = "add"
+revert = ""
+```
+
+Unknown fields are rejected.
+
+:::warning[Order matters]
+TOML assigns keys to the most recent table. Put every top-level field above
+the first `[build]`, `[[test]]` or `[[bench]]`.
+:::
+
+## Project fields
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `name` | string | Project name. Names the output files. Required. |
+| `entry` | string | The Lean entry. Omit it to let the CLI generate the dispatcher `contract.entry` from your `@[external]` methods. |
+| `optimizer_runs` | integer | Expected calls per deployment, weighing code size against execution gas. Default 200. |
+| `tarn_path` | path | A local Tarn checkout, pointing at the repository root |
+| `tarn_git`, `tarn_rev` | string | A pinned Tarn revision, in place of `tarn_path` |
+| `theorems` | list | Public theorem names to check and report in `ship` and `audit` |
+| `signatures` | list | Client metadata and `fn` routing for a raw entry. Does not enforce dispatch. |
+| `bounded_layout` | bool | Fixes the initial loop order and narrows the layout search for large nested loops |
+| `proof_split_segments` | integer | Splits Lean proof files sooner than the default of 24 plan segments |
+| `max_heartbeats` | integer | Lean elaboration budget. Default 64,000,000. |
+| `kernel_seconds` | integer | Time limit per kernel equation. Default 30. |
+
+## `[[test]]`
+
+A test is one call and exactly one expected result.
+
+| Field | Meaning |
+| --- | --- |
+| `name` | Shown in the report |
+| `fn` | Selects a method by name. Tarn prefixes its selector to the arguments. |
+| `selector` | A four-byte selector as hex, in place of `fn` |
+| `args` | Arguments as 32-byte big-endian words. Use quoted decimal or `0x` strings for large values. |
+| `value` | Wei to send with the call |
+| `calldata_file` | Complete input bytes from a project-relative file, in place of `fn` and `args` |
+| `returns` | Expected result, as a list of words |
+| `revert` | Expected revert data, as hex. `""` expects empty data. |
+
+```toml
+[[test]]
+name = "addition overflow"
+fn = "add"
+args = ["0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff", 1]
+revert = "0x4e487b710000000000000000000000000000000000000000000000000000000000000011"
+```
+
+An unexpected status or payload fails the command.
+
+### Complete calldata
+
+```toml
+[[test]]
+name = "recorded add"
+calldata_file = "add.hex"
+returns = [5]
+```
+
+The resolved path must stay inside the project. Use `.bin` for exact bytes
+or `.hex` for trimmed hex with an optional `0x` prefix. Omit `args`,
+`selector`, `fn` and `call` when a file is given.
+
+## `[[bench]]`
+
+A bench has the same fields as a test, plus a weight. Benches define the
+workload the optimizer ranks layouts against.
+
+```toml
+[[bench]]
+name = "frequent add"
+calldata_file = "add.hex"
+weight = 4
+returns = [5]
+```
+
+| Field | Meaning |
+| --- | --- |
+| `weight` | Relative frequency of this call. Default 1. |
+
+A bench without an expected answer requires success and accepts any
+returned bytes. When no bench is present, Tarn uses the tests that expect
+success.
+
+## `[build]`
+
+| Field | Values | Meaning |
+| --- | --- | --- |
+| `frames` | `"auto"`, a list of names, `[]` | Helpers to keep as shared functions. `[]` relies on `@[internal]` alone. |
+| `inline` | `"auto"`, `"never"` | Whether the optimizer may inline a frame |
+| `split` | `"auto"`, `"never"` | Whether a contract may be partitioned across satellites |
+| `max_contracts` | integer | Upper bound on contracts in a bundle, including Main |
+| `max_module_bytes` | integer | Byte cap per module, at most 24,576 |
+| `max_proof_weight` | integer | Proof budget per module, in decoded instructions |
+| `external_rom` | bool | Moves packed literal tables to a separate data contract |
+
+```toml
+[build]
+split = "auto"
+max_contracts = 5
+frames = ["Sphincs.wots", "Sphincs.forest"]
+```
+
+Writing `split = "auto"` enables `frames = "auto"` when `frames` is omitted.
+`external_rom` requires one main runtime without satellites.
+
+## Reserved fields
+
+`state_before` and `state_after` on a case are reserved for stateful
+execution. Omit them. A populated field fails in stateless mode, so a test
+cannot silently skip a state assertion.

@@ -1,0 +1,184 @@
+---
+title: CLI Commands
+description: Every tarn command, its flags and the environment variables that shape a build.
+---
+
+# CLI Commands [The `tarn` binary, command by command]
+
+Run `tarn` beside a project's `Tarn.toml`. Generated files go under `.tarn/`.
+
+```text
+Usage: tarn <command> [options]
+  init <dir> | doctor | check | inspect [--expanded] | profile | verify
+  test [--fuzz N]
+  build [--fast] [--runs N] [--verify-ir] [--strict-trials]
+  ship [--fast] [--runs N]
+  audit [file|0xHEX [rom-file|0xHEX]]
+  export --sol | deploy [--rpc-url URL --broadcast]
+```
+
+## The everyday loop
+
+| Command | What it does |
+| --- | --- |
+| `tarn init <dir>` | Creates `Tarn.toml` and `src/Main.lean` |
+| `tarn doctor` | Checks tools, the pinned Lean version and the Tarn library |
+| `tarn check` | Elaborates the entry and checks the supported subset, without generating bytecode or proofs |
+| `tarn test` | Builds with `--fast` and runs `[[test]]` cases in revm |
+| `tarn build` | Selects the cheapest deployable runtime |
+| `tarn verify` | Checks the current runtime against the Lean entry, building if it is missing |
+| `tarn ship` | Runs check, test, build, inspect, verify and audit in order |
+
+## Commands
+
+### `tarn init`
+
+```sh
+tarn init sum
+```
+
+Writes a starter contract and a manifest with two tests.
+
+### `tarn doctor`
+
+Reports elan, Lean, Lake, Cargo, optional Forge and the resolved Tarn
+library. Exits nonzero on a missing required tool, a mismatched Lean
+version or an unresolved library.
+
+### `tarn check`
+
+Elaborates the entry and loads the fixtures without generating bytecode.
+Use it as the fast first step on a large project.
+
+### `tarn test`
+
+```sh
+tarn test
+tarn test --fuzz 128
+```
+
+Runs each `[[test]]` case in revm under Osaka rules, using a fast build
+under `.tarn/test/`. Your selected build in `.tarn/out/` stays intact.
+
+`--fuzz N` runs your cases first, then compares the status and all output
+bytes of `N` generated calls against the original Lean definition. Inputs
+use a fixed seed, and a mismatch prints replayable calldata.
+
+### `tarn build`
+
+```sh
+tarn build
+tarn build --fast
+tarn build --runs 1000
+```
+
+| Flag | Effect |
+| --- | --- |
+| `--fast` | Small layout search for development. Skips the gas competition. |
+| `--runs N` | Changes the layout search for one build. The default is 200. |
+| `--strict-trials` | Fails on an internal error in any optimization trial |
+| `--verify-ir` | Runs the compiler's structural and semantic IR checks at each stage boundary. A development aid for the untrusted optimizer, not part of the proof. |
+
+With tests or benches in the manifest, Tarn runs each eligible candidate in
+revm and ranks by measured, weighted execution gas, breaking ties by
+runtime length. A wrong result, unexpected revert or halt disqualifies a
+candidate. Without a workload, the ranking uses
+`200 × runtime bytes + optimizer_runs × estimated execution gas`.
+
+Outputs, for a project named `sum`:
+
+| File | Purpose |
+| --- | --- |
+| `.tarn/out/sum.hex` | Runtime bytes covered by the theorem |
+| `.tarn/out/sum.creation.hex` | Creation code for deployment |
+| `.tarn/out/sum.abi.json` | ABI for callers |
+| `.tarn/Statements.lean` | Generated proof statement |
+
+### `tarn inspect`
+
+```sh
+tarn inspect
+tarn inspect --expanded
+```
+
+Prints the expanded Lean entry, its dependencies, axioms, ABI and safety
+notes. `--expanded` shows the Core operations with implicit arguments and
+proofs hidden.
+
+### `tarn profile`
+
+Measures the selected runtime across your cases: execution gas per input,
+gas by class (copies, control, memory, calls, hash, compute), the five most
+expensive opcodes, each loop with its source line, and code size by frame.
+
+### `tarn verify`
+
+Checks the **existing** output against the current source. Prints the
+theorem and the runtime's SHA-256, checks the axiom list
+`[propext, Quot.sound]`, and requires two altered runtimes to be refused.
+
+### `tarn audit`
+
+```sh
+tarn audit
+tarn audit deployed.hex
+tarn audit deployed.hex deployed.rom.hex
+```
+
+Rechecks the proof and compares runtime bytes with `Verified.code`. See
+[Auditing Deployed Bytecode](/verification/auditing).
+
+### `tarn ship`
+
+```sh
+tarn ship
+tarn ship --fast
+```
+
+Runs `check`, `test`, `build`, `inspect`, `verify` and `audit` in order,
+stopping at the first failure. Deployment is a separate step.
+
+### `tarn export`
+
+```sh
+tarn export --sol
+```
+
+Verifies the current runtime, then writes a standalone Solidity deployment
+contract. A new build removes the old export, so export again after
+rebuilding.
+
+### `tarn deploy`
+
+```sh
+tarn deploy
+tarn deploy --rpc-url "$RPC_URL" --broadcast
+```
+
+Verifies the selected output and runs the CREATE2 deployment script in
+Forge. Without flags it is a local simulation.
+
+## Global options
+
+| Option | Effect |
+| --- | --- |
+| `-j N` | Bounds concurrent Lean jobs |
+| `--opt-jobs N` | Bounds Rust candidate workers |
+| `--strict-trials` | Fails a build on internal errors in optimization trials |
+| `--no-cache` | Bypasses Tarn caches for build, verify or audit |
+
+## Environment variables
+
+| Variable | Effect |
+| --- | --- |
+| `LEAN_NUM_THREADS`, `CHECK_JOBS` | Bound Lean's parallelism |
+| `CARGO_BUILD_JOBS`, `RAYON_NUM_THREADS` | Bound Rust's parallelism |
+| `TARN_BUILD_TRACE=1` | Prints profile counts, the inline plan and each passing candidate |
+| `TARN_STRICT_TRIALS=1` | Same as `--strict-trials` |
+| `TARN_GEN_WORKER=1` or `0` | Requires, or disables, the native proof generator |
+
+## Low-level commands
+
+`lean`, `evm`, `fragment`, `frame-plan`, `mutants`, `inject`, `inline`,
+`yul`, `pack` and `opcodes` drive individual compiler stages and the
+checker's attack tests. They are for compiler development.

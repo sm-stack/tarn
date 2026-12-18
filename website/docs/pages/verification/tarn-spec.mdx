@@ -1,0 +1,123 @@
+---
+title: Proving Contract Specs with Tarn.Spec
+description: State and prove properties of a Tarn entry, then lift them to the deployed bytes.
+---
+
+# Proving Contract Specs with `Tarn.Spec` [From "the bytes match the source" to "the bytes are right"]
+
+`Verified.bytecode` says the runtime implements your Lean entry. It says
+nothing about whether the entry is the contract you meant to write.
+`Tarn.Spec` closes that gap: you prove a property of the entry in Lean, and
+one lemma carries it to the bytes.
+
+## Set up a proof file
+
+Keep proofs in a separate file from the contract.
+
+```lean
+import Tarn.Spec
+
+open Tarn Tarn.Surface Tarn.Spec Std.WP
+set_option experimental.vcgen true
+```
+
+The `vcgen` option is needed on Lean 4.36.
+
+## Five kinds of claim
+
+Each claim applies to calls satisfying a precondition `P cd`.
+
+| Claim | Meaning |
+| --- | --- |
+| `OnSuccess P x Q` | If the call returns, `Q result cd` holds. A function that always reverts satisfies it. |
+| `Succeeds P x Q` | The call returns, and `Q result cd` holds. |
+| `Refines P x spec` | If the call returns, the result equals `spec cd`. |
+| `RefinesTotal P x spec` | The call returns, and the result equals `spec cd`. |
+| `RevertsWhen P x` | The call reverts. An optional predicate constrains the payload. |
+
+:::warning[Partial versus total]
+`OnSuccess` and `Refines` allow an unconditional revert. If "it never
+reverts on valid input" matters, state `Succeeds` or `RefinesTotal`.
+:::
+
+## Prove a claim
+
+`vcgen` generates the verification conditions for Core operations.
+
+```lean
+theorem succeeds (ok : Bool) : Succeeds (fun _ => ok = true)
+    (Core.seq (Core.req ok [42]) (fun _ => Core.ret 7) : View Nat)
+    (fun n _ => n = 7) := by
+  vcgen
+  simp_all
+
+example : RevertsWhen (fun _ => True) (Core.fail [42] : View Nat) (· = [42]) := by
+  vcgen
+```
+
+For a loop, supply `vcgen invariants` with a predicate over the index, the
+loop state and the call. A `break` continues directly into the code after
+the loop.
+
+## Lift it to the bytecode
+
+Given the generated theorem, two lemmas turn a claim about the entry into a
+claim about EVM execution.
+
+```lean
+-- h : Succeeds P contract.entry Q
+-- h.runs Verified.bytecode cd hp :
+--   ∃ res, Tarn.Returns cd Verified.code res ∧ Q res cd
+
+-- h : OnSuccess P contract.entry Q
+-- h.returns Verified.bytecode cd hp res run : Q res cd
+--   where run : Tarn.Returns cd Verified.code res
+```
+
+A complete, small example from the repository's tests:
+
+```lean
+theorem echoTotal : RefinesTotal (fun cd => cd 0 < W) entry (fun cd => [cd 0]) := by
+  rw [RefinesTotal, Succeeds, Triple.iff]
+  intro cd h
+  change [cd 0 % W] = [cd 0]
+  rw [Nat.mod_eq_of_lt h]
+
+theorem evm_echo_total (cd : Call) (h : cd 0 < W) :
+    ∃ res, Returns cd code res ∧ res = [cd 0] :=
+  echoTotal.runs bytecode cd h
+```
+
+The second theorem mentions only the call, the code and the EVM. The Lean
+entry has dropped out of the statement.
+
+:::note
+`Succeeds.runs` and `OnSuccess.returns` apply to theorems of the form
+`∀ cd, Runs cd code (Outcome.of (entry cd))`. For a satellite-pinned
+theorem, supply the code assumptions first. For an `entry.response`
+theorem, first prove the connection to the required outcome.
+:::
+
+## Show the proofs in `ship` and `audit`
+
+List public theorem names at the top of `Tarn.toml`, before any tables.
+
+```toml [Tarn.toml]
+theorems = ["scan_correct", "same_length"]
+```
+
+`tarn ship` and `tarn audit` then check that each name is a theorem and
+print its transitive axiom report after kernel replay.
+
+## What these proofs rest on
+
+- **Axioms.** `Tarn.Spec` proofs, including lifted theorems, depend on
+  `[propext, Classical.choice, Quot.sound]`. The extra axiom comes from
+  Lean's `Std.WP`. `Verified.bytecode` itself stays at
+  `[propext, Quot.sound]`.
+- **Scope.** Listing a theorem does not make it a premise of
+  `Verified.bytecode` or extend the compiler's equivalence claim.
+- **The statement is yours.** A proved property is exactly as strong as the
+  predicate you wrote. The repository's Newton-step example proves the exact
+  final integer step, no-overflow bounds and the stopping condition on
+  success. It makes no claim of global convergence to a real-valued root.
