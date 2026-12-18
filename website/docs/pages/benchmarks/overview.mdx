@@ -6,7 +6,7 @@ showAskAi: false
 
 import { BenchmarkChart } from '../../components/BenchmarkChart'
 
-# Overview & Methodology [Over 2× cheaper than Solidity. Cheaper than Yul and hand-written asm.]
+# Overview & Methodology [Cheaper than Solidity, generated Yul, and hand-written asm.]
 
 Every benchmark below is a real cryptographic verifier or DeFi math kernel
 compiled from Lean 4 by Tarn, replayed with `leanchecker --fresh`, and measured
@@ -24,9 +24,11 @@ against the upstream implementation it replaces.
 - **Beats published ZK verifiers**: [Airbender v3](/benchmarks/zk-verifiers)
   beats ZKsync's published verifier (generated Yul via `solc --via-ir`) by
   -11.96% (wrapped); Ziren cuts execution gas by -10.13% and deploy gas by 14×.
-- **Over 2× cheaper than standard Solidity**: [Curve StableSwap-NG](/benchmarks/curve-stableswap)
-  uses 35,626 gas vs 74,150 for `solc 0.8.30 --via-ir` (-52.0%);
-  [Broadcaster](/benchmarks/storage-and-ecdsa) storage proofs are 4.15× cheaper (-75.9%).
+- **Storage Proof, DeFi & ECDSA**: [Broadcaster](/benchmarks/storage-and-ecdsa)
+  storage proofs are 4.15× cheaper than Solidity (-75.9%),
+  [Curve StableSwap-NG](/benchmarks/curve-stableswap) cuts `solc 0.8.30 --via-ir`
+  gas by -52.0%, and [Nitro P-384](/benchmarks/storage-and-ecdsa) hinted saves
+  -43.97% vs Base Solidity.
 - **Upstream links included**: click any baseline name to inspect its source
   repo and see whether it is Solidity, generated Yul, or hand-written assembly.
 

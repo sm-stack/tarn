@@ -1,28 +1,33 @@
 ---
 title: Overview
-description: Easy to prove in Lean 4, over 2× cheaper than standard Solidity, and cheaper than generated Yul and hand-written assembly.
+description: Formally verified Lean 4 to EVM compiler. Easy to prove, and cheaper than Solidity, generated Yul, and hand-written assembly.
 showAskAi: false
 ---
 
 # Overview [Easy to prove. Cheaper than Solidity, Yul, and hand-written asm.]
 
-**Tarn** is an optimizing Lean 4 to EVM compiler built around three properties:
+**Tarn** is an optimizing Lean 4 to EVM compiler built around two goals:
+straightforward formal verification and lower execution gas than existing EVM
+toolchains.
 
-1. **Formal verification without friction.** Write ordinary imperative Lean 4
-   with `tarn_do`. Every build emits a Lean theorem (`Verified.bytecode`)
-   proving the runtime bytes match your source for every call. Prove
-   high-level contract invariants with [`Tarn.Spec`](/verification/tarn-spec)
-   and lift them directly to EVM execution.
-2. **Over 2× cheaper than standard Solidity.** On [Curve StableSwap-NG](/benchmarks/curve-stableswap)
-   pool math, Tarn uses **35,626 gas** vs **74,150 gas** for `solc 0.8.30 --via-ir`
-   (-52.0%, 553 B smaller). On [Broadcaster](/benchmarks/storage-and-ecdsa)
-   storage proofs, Tarn is **4.15× cheaper** (-75.9%).
-3. **Cheaper than generated Yul and hand-written assembly.** Tarn beats
-   Ethereum Foundation's generated Yul (-9.79%) and hand-written `sys-asm`
-   (-26.69%) on [leanXMSS](/benchmarks/pqc-and-crypto), beats ZKsync's
-   published verifier (generated Yul compiled via `solc --via-ir`) on
-   [Airbender](/benchmarks/zk-verifiers) (-11.96% wrapped), and edges out
-   ZeroDev's hand-tuned assembly on leanSPHINCS-144.
+1. **Formal verification without friction.** Write imperative Lean 4 with
+   `tarn_do`. Every build emits `Verified.bytecode`, proving that the runtime
+   bytes match your source on every call. Compose `Verified.bytecode` with
+   protocol proofs (like the `leanSPHINCS-160` soundness bridge) or prove
+   invariants directly with [`Tarn.Spec`](/verification/tarn-spec).
+2. **Lower gas across real verifiers and kernels.**
+   - **Post-Quantum**: [leanXMSS](/benchmarks/pqc-and-crypto) beats EF
+     generated Yul (-9.79%), hand-written `sys-asm` (-26.69%), and Solidity
+     loops (-94.45%); leanSPHINCS-144/160 beat Solidity by 12% to 13.7% (and
+     ZeroDev assembly on `key0_0`); ML-DSA-44 beats Fireblocks on 100/100 KATs
+     (-6.95% mean).
+   - **ZK**: [Airbender v3](/benchmarks/zk-verifiers) beats ZKsync's published
+     verifier (-11.96% wrapped); Ziren cuts execution gas by -10.13% and deploy
+     gas by 14×.
+   - **Storage Proofs, DeFi & ECDSA**: [Broadcaster](/benchmarks/storage-and-ecdsa)
+     is 4.15× cheaper than Solidity (-75.9%), [Curve StableSwap-NG](/benchmarks/curve-stableswap)
+     is 2.08× cheaper than `solc --via-ir` (-52.0%), and [Nitro P-384](/benchmarks/storage-and-ecdsa)
+     hinted cuts Base Solidity by 43.97%.
 
 ## How it works
 
@@ -44,7 +49,7 @@ Stateful `Tx` contracts, **Glamsterdam**, and **Hegota Frame transactions
 
 ## Next steps
 
-- [Benchmarks](/benchmarks/overview): all 11 runtimes vs Solidity, Yul, and assembly baselines
-- [Installation](/getting-started/installation): build `tarn` and run `tarn doctor`
-- [Quickstart](/getting-started/quickstart): from `tarn init` to `tarn ship` and Forge testing
+- [Benchmarks](/benchmarks/overview): all 11 runtimes vs Solidity, generated Yul, and hand-written assembly
+- [Installation](/getting-started/installation): build `tarn` and install the Claude/Codex skill
+- [Quickstart](/getting-started/quickstart): from `tarn init` to `tarn ship` and Foundry tests
 - [Proving Contract Specs](/verification/tarn-spec): compose `Verified.bytecode` with `leanSPHINCS-160` and `Tarn.Spec`
