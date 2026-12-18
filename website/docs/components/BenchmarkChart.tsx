@@ -147,7 +147,7 @@ function Row({
               )}
             </button>
             <span className={styles.subLabel}>
-              {m.label}
+              {b.role} · {m.label}
               {m.baseline && (
                 <span className={styles.compactKind}> · {m.baseline.kind}</span>
               )}
@@ -182,6 +182,7 @@ function Row({
           <div className={styles.details}>
             <div>
               <strong>{b.fixture}</strong>
+              <p>{b.summary}</p>
               <p>{b.note}</p>
               {b.tradeoffs.map((note) => (
                 <p key={note} className={styles.tradeoff}>

@@ -10,6 +10,7 @@ export type BaselineKind =
   | 'Solidity'
   | 'Solidity --via-ir'
   | 'Generated Yul'
+  | 'Hand-tuned Yul'
   | 'Hand-written asm'
 
 export const categories: { id: Category | 'all'; label: string }[] = [
@@ -44,6 +45,10 @@ export type Measurement = {
 export type Benchmark = {
   id: string
   name: string
+  /** Short 3-6 word role shown directly under the benchmark name. */
+  role: string
+  /** One-sentence explanation of what the contract computes and where it is used. */
+  summary: string
   fixture: string
   category: Category
   /** The first measurement is the headline comparison. */
@@ -64,6 +69,9 @@ export const benchmarks: Benchmark[] = [
   {
     id: 'lean-xmss',
     name: 'leanXMSS',
+    role: 'EIP-8483 hash signature',
+    summary:
+      'Stateful hash-based signature verifier (WOTS+ hash chains and Merkle path) from Ethereum Foundation post-quantum consensus research.',
     fixture: 'leanVM known-answer vector (selectorless)',
     category: 'pq',
     measurements: [
@@ -120,6 +128,9 @@ export const benchmarks: Benchmark[] = [
   {
     id: 'lean-sphincs-144',
     name: 'leanSPHINCS-144',
+    role: 'Stateless hash signature (18 B)',
+    summary:
+      'Stateless hash-based signature verifier (18-byte nodes) for post-quantum Ethereum account abstraction and wallet verification.',
     fixture: 'key0_0 · 18-byte nodes',
     category: 'pq',
     measurements: [
@@ -159,6 +170,9 @@ export const benchmarks: Benchmark[] = [
   {
     id: 'lean-sphincs-160',
     name: 'leanSPHINCS-160',
+    role: 'Stateless hash signature (20 B)',
+    summary:
+      'Stateless hash-based signature verifier (20-byte nodes, 17 FORS trees, WOTS+C, 3-layer hypertree) bridged to upstream cryptographic security proofs.',
     fixture: '10 valid calls · 37 vectors · 552k mutations',
     category: 'pq',
     measurements: [
@@ -191,6 +205,9 @@ export const benchmarks: Benchmark[] = [
   {
     id: 'mldsa',
     name: 'ML-DSA-44',
+    role: 'NIST FIPS 204 lattice signature',
+    summary:
+      'Post-quantum lattice signature verifier (Dilithium-2 parameter set): NTT polynomial arithmetic, hint unpacking, and commitment norm checks.',
     fixture: '100 known-answer tests · prepared key',
     category: 'pq',
     measurements: [
@@ -233,34 +250,53 @@ export const benchmarks: Benchmark[] = [
   {
     id: 'falcon512',
     name: 'Falcon-512',
-    fixture: 'ETHFALCON KAT 16 · Keccak-CTR',
+    role: 'ETHFALCON lattice signature',
+    summary:
+      'Compressed NTRU/NTT lattice signature verifier with a prepared NTT key and EVM-friendly Keccak-CTR hash-to-point.',
+    fixture: 'ETHFALCON 100 KATs & KAT 16 · Keccak-CTR',
     category: 'pq',
     measurements: [
+      {
+        label: '100 KATs, mean',
+        tarn: 829_083,
+        baseline: {
+          name: 'ZKNOX ETHFALCON',
+          kind: 'Hand-tuned Yul',
+          gas: 1_337_449,
+          repoUrl: 'https://github.com/ZKNoxHQ/ETHFALCON/tree/70ba38a006fd1d4b7cb916cdc6cc13b898fe02a3',
+          repoLabel: 'ZKNoxHQ/ETHFALCON',
+        },
+        delta: '-38.01%',
+      },
       {
         label: 'KAT 16',
         tarn: 827_495,
         baseline: {
           name: 'ZKNOX ETHFALCON',
-          kind: 'Solidity',
+          kind: 'Hand-tuned Yul',
+          gas: 1_335_452,
           repoUrl: 'https://github.com/ZKNoxHQ/ETHFALCON/tree/70ba38a006fd1d4b7cb916cdc6cc13b898fe02a3',
           repoLabel: 'ZKNoxHQ/ETHFALCON',
         },
+        delta: '-38.04%',
       },
-      { label: '100 KATs, mean', tarn: 829_083 },
     ],
-    runtime: '4,675 B',
+    runtime: '4,675 B (ZKNOX 7,136 B)',
     proofModules: '10',
     forge: '3/3 · 5,000 diff cases',
     tradeoffs: [
-      'Upstream ZKNoxHQ/ETHFALCON supplies the KATs and Keccak-CTR spec; full-verifier Solidity gas is not measured in this repository.',
+      'Encoding difference: Tarn takes selectorless packed calldata and decompresses s2 on-chain, whereas ZKNOX_ethfalcon.verify uses Solidity ABI with pre-decompressed s2 words.',
     ],
-    note: 'Prepared NTT key, ZKNOX Keccak-CTR variant; all 512 noncanonical keys reverted.',
+    note: 'Beats ZKNOX hand-tuned inline-Yul ETHFALCON (solc 0.8.25, 10k runs, Osaka) by 38.01% across 100 KATs while also decompressing signatures on-chain and cutting runtime size by 2,461 B.',
     href: '/benchmarks/pqc-and-crypto',
     source: `${repo}/falcon512`,
   },
   {
     id: 'airbender',
     name: 'Airbender v3',
+    role: 'ZKsync GKR+WHIR STARK',
+    summary:
+      'ZKsync RISC-V zkVM L1 verifier: checks a 109 KB compressed GKR + WHIR STARK proof and returns (publicInput, auxInput).',
     fixture: 'ethproofs_soundcalc · 109,268 B STARK proof',
     category: 'zk',
     measurements: [
@@ -305,6 +341,9 @@ export const benchmarks: Benchmark[] = [
   {
     id: 'ziren',
     name: 'Ziren STARK',
+    role: 'KoalaBear CompactShrink STARK',
+    summary:
+      'ZKM / OPSuccinct zkVM verifier over KoalaBear quartic extension: checks Poseidon2 digest binding, GKR layers, AIR, jagged PCS, and WHIR openings.',
     fixture: 'CompactShrink · 206 KB STARK proof (raw & Mode 3)',
     category: 'zk',
     measurements: [
@@ -346,6 +385,9 @@ export const benchmarks: Benchmark[] = [
   {
     id: 'zklighter',
     name: 'Lighter PLONK',
+    role: 'BLS12-381 PLONK batch verifier',
+    summary:
+      'Fixed-key BLS12-381 PLONK batch proof verifier for the Lighter rollup, dominated by EIP-2537 elliptic-curve precompiles.',
     fixture: 'Batches 293213 & 293211 · BLS12-381',
     category: 'zk',
     measurements: [
@@ -375,6 +417,9 @@ export const benchmarks: Benchmark[] = [
   {
     id: 'curve-stableswap',
     name: 'Curve StableSwap-NG',
+    role: 'AMM pool math (4 functions)',
+    summary:
+      'Four checked AMM math functions in one runtime: get_D (invariant), get_y (swap output), get_y_D (withdrawal balance), and fixed-point exp.',
     fixture: '13 fixtures · get_D, get_y, get_y_D (2/3/4-coin) + exp',
     category: 'defi',
     measurements: [
@@ -426,6 +471,9 @@ export const benchmarks: Benchmark[] = [
   {
     id: 'broadcaster',
     name: 'Broadcaster',
+    role: 'Cross-chain MPT storage proof',
+    summary:
+      'Open Intents cross-chain storage verifier (getSlotFromBlockHeader): checks an RLP block header against a trusted hash, then verifies account and storage MPT proofs.',
     fixture: 'Mainnet slot 2 · block header + 2 MPT storage proofs',
     category: 'storage',
     measurements: [
@@ -467,6 +515,9 @@ export const benchmarks: Benchmark[] = [
   {
     id: 'nitro-p384',
     name: 'Nitro P-384',
+    role: 'AWS Nitro TEE P-384 ECDSA',
+    summary:
+      'Single-call secp384r1 (P-384) ECDSA signature verifier (verifyP384SignatureWithHints) used in Base AWS Nitro Enclave TEE attestation.',
     fixture: '5 signatures · ECDSA over P-384',
     category: 'ecdsa',
     measurements: [

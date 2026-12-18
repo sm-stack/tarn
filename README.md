@@ -60,7 +60,7 @@ sizes exclude creation code.
 | Benchmark and fixtures | Execution gas | Verified runtime | Comparison | Proof modules | Forge |
 | --- | ---: | ---: | --- | ---: | ---: |
 | [Broadcaster](benchmarks/broadcaster/README.md) · mainnet slot 2 | 191,844 | 3,629 B | Solidity used 796,502 gas (4.15× as much, a 75.9% saving for Tarn). Slot 5 used 191,425 gas in Tarn. | 35 | 3/3 |
-| [Falcon-512](benchmarks/falcon512/README.md) · ETHFALCON KAT 16 | 827,495 | 4,675 B | The 100 known-answer tests (KATs) averaged 829,083.15 gas. | 10 | 3/3 |
+| [Falcon-512](benchmarks/falcon512/README.md) · ETHFALCON 100 KATs / KAT 16 | 829,083 mean / 827,495 KAT 16 | 4,675 B | ZKNOX `ZKNOX_ethfalcon.sol` (Solidity + hand-tuned Yul, `solc 0.8.25`, 10k runs, Osaka) used 1,337,449 mean (−38.01% for Tarn) and 1,335,452 on KAT 16 (−38.04%) in 7,136 B. Tarn uses packed calldata and decompresses `s2` on-chain; ZKNOX uses Solidity ABI with pre-decompressed `s2`. | 10 | 3/3 |
 | [leanSPHINCS-144](benchmarks/lean-sphincs-144/README.md) · `key0_0` | 70,642 | 21,690 B | 13.7% below official Solidity (81,822) and 39 gas below hand-tuned ZeroDev (70,681). The `kat` fixture used 70,629 gas. | 219 | 4/4 |
 | [leanSPHINCS-160](benchmarks/lean-sphincs-160/README.md) · `key0_0` | 79,193 | 24,558 B | Ten valid calls averaged 79,203.9 gas vs 90,019.8 for Solidity (−12.0%). Solidity rejected bad checksums more cheaply by exiting early. Only 18 B remain under EIP-170. | 190 | 12/12 |
 | [ML-DSA-44](benchmarks/mldsa/README.md) · `seed` | 1,124,853 kernel / 1,131,367 adapted | 19,843 B kernel | Tarn used less gas on 100/100 KATs, totaling 160,591,095 gas vs 172,581,722 for Fireblocks (−6.95%). | 38 | 15/15 |

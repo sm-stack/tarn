@@ -8,10 +8,15 @@ import { BenchmarkChart } from '../../components/BenchmarkChart'
 
 # DeFi: Curve StableSwap-NG [Over 2× cheaper than `solc --via-ir`]
 
-Four Curve StableSwap-NG math functions (`get_D`, `get_y`, `get_y_D`, `exp`)
-compiled from checked `U256` Lean 4 into one **2,272 B** verified runtime.
-Compared against a `solc 0.8.30 --via-ir` (10,000 runs) port of
-[curvefi/stableswap-ng](https://github.com/curvefi/stableswap-ng/tree/3332cd44656ec64b3c048885e1dd71955254b262).
+**What it does:** Compiles the four core pure-math routines of Curve
+StableSwap-NG AMM pools from checked `U256` Lean 4 into one **2,272 B** verified
+runtime, compared against a `solc 0.8.30 --via-ir` (10,000 runs) port of
+[curvefi/stableswap-ng](https://github.com/curvefi/stableswap-ng/tree/3332cd44656ec64b3c048885e1dd71955254b262):
+
+- `get_D`: solves the StableSwap invariant `D` for a 2-, 3-, or 4-coin pool via Newton iteration.
+- `get_y`: computes the new reserve of output token `j` after swapping into token `i`.
+- `get_y_D`: computes the reserve of token `i` for a target invariant `D` (used in single-sided withdrawals).
+- `exp`: evaluates fixed-point `e^x` (Remco Bloemen's algorithm) used for dynamic fee and EMA oracle decay.
 
 <BenchmarkChart initial="defi" />
 

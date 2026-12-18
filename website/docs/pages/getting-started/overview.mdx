@@ -20,7 +20,8 @@ toolchains.
      generated Yul (-9.79%), hand-written `sys-asm` (-26.69%), and Solidity
      loops (-94.45%); leanSPHINCS-144/160 beat Solidity by 12% to 13.7% (and
      ZeroDev assembly on `key0_0`); ML-DSA-44 beats Fireblocks on 100/100 KATs
-     (-6.95% mean).
+     (-6.95% mean); Falcon-512 beats ZKNOX hand-tuned Yul `ETHFALCON` by
+     -38.01% across 100 KATs while also decompressing signatures on-chain.
    - **ZK**: [Airbender v3](/benchmarks/zk-verifiers) beats ZKsync's published
      verifier (-11.96% wrapped); Ziren cuts execution gas by -10.13% and deploy
      gas by 14×.

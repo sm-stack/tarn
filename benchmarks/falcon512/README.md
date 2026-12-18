@@ -3,7 +3,15 @@
 [Lean source](src/Main.lean) · [Manifest](Tarn.toml) · [All benchmarks](../README.md)
 
 The ETHFALCON variant checks compressed signatures with a prepared NTT
-key. KAT 16 costs **827,495 gas** in **4,675 bytes**. Its Keccak-CTR
+key. KAT 16 costs **827,495 gas** in **4,675 bytes** (mean **829,083.15 gas**
+across all 100 KATs). Against upstream `ZKNoxHQ/ETHFALCON` (`ZKNOX_ethfalcon.sol`
+at `70ba38a0`, Solidity + hand-tuned inline Yul compiled with `solc 0.8.25`,
+10,000 optimizer runs, measured on Osaka via `forge test --evm-version osaka`),
+`ZKNOX_ethfalcon.verify` uses **1,335,452 gas** on KAT 16 (−38.04% for Tarn),
+**1,337,449 gas** mean across all 100 KATs (total 133,744,932; −38.01% for Tarn),
+and **7,136 bytes** runtime. Note that `ZKNOX_ethfalcon.verify` uses Solidity
+ABI with pre-decompressed `s2` words, while Tarn takes selectorless packed
+calldata and decompresses the signature on-chain. Its Keccak-CTR
 hash-to-point operation is incompatible with standard SHAKE-256 signatures.
 Callers must authenticate the key and bind the message to its domain.
 

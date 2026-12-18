@@ -10,6 +10,13 @@ import { BenchmarkChart } from '../../components/BenchmarkChart'
 
 ## Storage Proof: Broadcaster
 
+**What it does:** Implements `getSlotFromBlockHeader` for the Open Intents
+Framework cross-chain messaging stack. Given a trusted block hash, an RLP-encoded
+block header, a contract address, a storage slot key, and two Merkle Patricia
+Trie (MPT) proofs (account proof and storage proof), it hashes and parses the
+header, walks both tries, and returns the verified 32-byte storage value from the
+source chain.
+
 Upstream: [openintentsframework/broadcaster](https://github.com/openintentsframework/broadcaster) (Solidity).
 
 <BenchmarkChart initial="storage" />
@@ -21,6 +28,12 @@ Upstream: [openintentsframework/broadcaster](https://github.com/openintentsframe
   inline proof only Tarn accepts, 4 malformed encodings Tarn rejects).
 
 ## ECDSA: Nitro P-384
+
+**What it does:** Implements `verifyP384SignatureWithHints` (and a hintless
+Jacobian counterpart) for `secp384r1` (NIST P-384) ECDSA signature verification,
+the curve used in AWS Nitro Enclave TEE attestation chains verified on-chain by
+Base. The kernel checks a single P-384 signature per call; message hashing and
+X.509 certificate chain parsing sit outside this benchmark.
 
 Upstream: [base/nitro-validator](https://github.com/base/nitro-validator/blob/0ea0d12366b4fa44f9e07e4755f2ad36561cb674/src/P384Verifier.sol) (Solidity).
 

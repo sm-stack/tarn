@@ -146,7 +146,7 @@ const benchmarkChart: MarkdownRenderer<{ initial?: string; moreHref?: string }> 
     : benchmarks
   const rows = shown.flatMap((b) =>
     b.measurements.map((m) => [
-      `${b.name} · ${m.label}`,
+      `${b.name} (${b.role}) · ${m.label}`,
       m.baseline ? `${m.baseline.name} (${m.baseline.kind})` : 'None recorded',
       m.baseline?.gas !== undefined ? formatGas(m.baseline.gas) : '-',
       formatGas(m.tarn),

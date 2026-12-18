@@ -1,6 +1,6 @@
 ---
 title: Post-Quantum Verifiers
-description: Hash-based and lattice signature verifiers with upstream repo links and explicit tradeoffs.
+description: Hash-based and lattice signature verifiers with upstream repo links, contract context, and explicit tradeoffs.
 showAskAi: false
 ---
 
@@ -17,6 +17,12 @@ leanSPHINCS-160, ML-DSA-44, and Falcon-512.
 
 ### leanXMSS (vs. Generated Yul, Hand-written `sys-asm`, Solidity)
 
+**What it does:** Implements the [EIP-8483](https://eips.ethereum.org/EIPS/eip-8483)
+stateful hash-based signature verifier from Ethereum Foundation post-quantum
+consensus research. Given selectorless calldata containing a message, public key
+root, WOTS+ hash chains, and a Merkle authentication path, it reconstructs the
+root and returns whether the signature is valid.
+
 Upstreams: [ethereum/leanxmss-evm-verifier](https://github.com/ethereum/leanxmss-evm-verifier/tree/b3aedfbdd0dce6d40bcbd21a1e9099ae4c3c941f)
 and [ethereum/sys-asm](https://github.com/ethereum/sys-asm/tree/05c1c31bc179e5a3ce42b95cb5cd75745129d3a2).
 
@@ -32,6 +38,13 @@ Tarn uses the least gas of all four, trading runtime size (7,940 B) against
 
 ### leanSPHINCS-144 & leanSPHINCS-160
 
+**What they do:** Stateless hash-based signature verifiers (`verify(bytes32,bytes32,bytes32,bytes32,bytes)`)
+designed for post-quantum Ethereum account abstraction and smart wallets, where
+signers cannot safely track one-time state across transactions.
+`leanSPHINCS-144` uses 18-byte hash nodes; `leanSPHINCS-160` uses 20-byte nodes,
+17 FORS trees of height 10, WOTS+C (40 base-16 digits), and a 3-layer hypertree
+(heights 5, 5, and 20).
+
 Upstream: [ethereum/lean-sphincs](https://github.com/ethereum/lean-sphincs/tree/27c690a43fef4df2077002ab50bbbd0fd5c79f49) (Solidity).
 
 - **leanSPHINCS-144** (`key0_0`): **70,642 gas** vs **81,822** official Solidity
@@ -46,6 +59,11 @@ Upstream: [ethereum/lean-sphincs](https://github.com/ethereum/lean-sphincs/tree/
 
 ### ML-DSA-44 (100-KAT mean vs. Fireblocks Solidity)
 
+**What it does:** Verifies NIST FIPS 204 (Dilithium-2 parameter set) post-quantum
+lattice signatures against a prepared public key. The contract performs NTT
+polynomial arithmetic, matrix-vector multiplication, hint unpacking, infinity-norm
+bounds checks, and commitment hash verification.
+
 Upstream: [fireblocks-labs/evm-ml-dsa-verifier](https://github.com/fireblocks-labs/evm-ml-dsa-verifier/tree/cca262b537a5ac2ee55efb427e5c61de0308e566) (Solidity).
 
 | Workload | Tarn (adapted) | Fireblocks (Solidity) | Delta |
@@ -56,13 +74,30 @@ Upstream: [fireblocks-labs/evm-ml-dsa-verifier](https://github.com/fireblocks-la
 Tarn beat Fireblocks on **100 of 100** known-answer tests (19,843 B kernel plus
 a 483 B Solidity adapter outside the theorem).
 
-### Falcon-512 (ZKNOX ETHFALCON Keccak-CTR)
+### Falcon-512 (vs. ZKNOX Hand-tuned Yul `ETHFALCON`)
 
-Upstream: [ZKNoxHQ/ETHFALCON](https://github.com/ZKNoxHQ/ETHFALCON/tree/70ba38a006fd1d4b7cb916cdc6cc13b898fe02a3) (Solidity).
+**What it does:** Verifies compressed Falcon-512 lattice signatures over
+`Z_12289[X] / (X^512 + 1)` using a prepared NTT public key and ZKNOX's
+EVM-friendly Keccak-CTR hash-to-point construction (distinct from standard
+SHAKE-256). Tarn decodes the compressed signature polynomial on-chain, hashes
+the salt and message to a target polynomial, checks the NTT relation, and bounds
+the squared norm (`<= 34,034,726`).
 
-- **827,495 gas** on KAT 16 (**829,083** mean across 100 KATs), **4,675 B**
-  runtime, 5,000 differential cases, all 512 noncanonical keys reverted.
-- Uses the pinned ZKNOX ETHFALCON KATs and Keccak-CTR hash-to-point variant.
-  Full-verifier Solidity gas is not recorded in this repository.
+Upstream: [ZKNoxHQ/ETHFALCON](https://github.com/ZKNoxHQ/ETHFALCON/tree/70ba38a006fd1d4b7cb916cdc6cc13b898fe02a3)
+(`ZKNOX_ethfalcon.sol`: Solidity with hand-tuned `assembly ("memory-safe")` inline
+Yul across core, NTT, and hash-to-point, compiled with `solc 0.8.25`, 10,000
+optimizer runs, measured on Osaka via `forge test --evm-version osaka`).
+
+| Workload | Tarn (Verified Lean 4) | ZKNOX `ETHFALCON` (Hand-tuned Yul) | Delta |
+| --- | ---: | ---: | ---: |
+| **100 KATs, mean per call** | **829,083** | 1,337,449 | **-38.01%** |
+| KAT 16 | **827,495** | 1,335,452 | **-38.04%** |
+| Runtime size | **4,675 B** | 7,136 B | **-2,461 B** |
+
+- **Encoding difference**: `ZKNOX_ethfalcon.verify` uses standard Solidity ABI
+  and takes already-decompressed `s2` words, while Tarn takes selectorless packed
+  calldata and performs signature decompression on-chain.
+- **Verification**: 10 proof modules, 5,000 differential cases, all 512
+  noncanonical keys reverted.
 
 Sources: [benchmarks/](https://github.com/sm-stack/tarn/tree/main/benchmarks).

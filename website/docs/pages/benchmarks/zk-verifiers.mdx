@@ -16,6 +16,12 @@ separately in Lean.
 
 ## Airbender v3 (vs. Published Generated Yul)
 
+**What it does:** Verifies ZKsync Airbender's `ethproofs_soundcalc` L1 STARK
+proof (109,268 B compressed calldata) for a RISC-V zkVM execution (`finalPc =
+278032`). It decodes the packed proof stream, runs the GKR sumcheck and lookup
+identities, verifies the WHIR proximity openings over the Proth-120 field, and
+returns `(publicInput, auxInput)` to the verification registry.
+
 Baseline: [matter-labs/zksync-airbender](https://github.com/matter-labs/zksync-airbender/blob/cd299028a91b37fbe9f875de0986bae94c0990a1/verifier_evm/generated_contracts/ethproofs_soundcalc/merged/src/GkrWhirVerifier.sol)
 (`GkrWhirVerifier.sol`: a generated 2,794-line Solidity wrapper whose entire verifier body, lines 252 to 2750, is one `assembly ("memory-safe")` inline Yul block compiled with `solc 0.8.38 --via-ir`, 1 optimizer run).
 
@@ -32,6 +38,13 @@ Baseline: [matter-labs/zksync-airbender](https://github.com/matter-labs/zksync-a
 
 ## Ziren STARK (vs. OPSuccinct Solidity)
 
+**What it does:** Implements `verify(bytes,bytes32)` for ZKM / OPSuccinct's
+`CompactShrink` zkVM STARK verifier (206 KB proof). Over the KoalaBear quartic
+extension field (`X⁴ - 3`), it checks wire framing and field bounds, binds the
+public output digest with Poseidon2, verifies the GKR layers, evaluates the AIR
+and jagged PCS claims, and checks the WHIR openings. Tarn packs what OPSuccinct
+spreads across 49 Solidity contracts into just 2 contracts.
+
 Baseline: [ProjectZKM/OPSuccinct](https://github.com/ProjectZKM/OPSuccinct/tree/f7fcb145efb4602369ab3a2282e166612286e3f9/contracts/ziren-shrink-verifier)
 (Solidity, 48 satellites).
 
@@ -45,6 +58,12 @@ Baseline: [ProjectZKM/OPSuccinct](https://github.com/ProjectZKM/OPSuccinct/tree/
 - Evidence: 261 proof modules, 5/5 Forge tests, 24 rejection checks.
 
 ## Lighter BLS12-381 PLONK (vs. Solidity)
+
+**What it does:** Fixed-key BLS12-381 PLONK verifier used by the Lighter
+perpetual-DEX rollup to validate L2 state-transition batches (measured on mainnet
+batches 293211 and 293213 for both Ethereum and GitHub keys). It derives
+Fiat-Shamir transcript challenges, performs scalar field checks, and dispatches
+MSM and pairing checks to EIP-2537 BLS12-381 precompiles.
 
 Baseline: [elliottech/lighter-contracts](https://github.com/elliottech/lighter-contracts) (Solidity).
 
