@@ -1,7 +1,7 @@
 import Params
-open Adder.Surface Ziren
-open scoped Adder.Surface.WordOps
-open Adder (wmod)
+open Tarn.Surface Ziren
+open scoped Tarn.Surface.WordOps
+open Tarn (wmod)
 
 namespace E4
 

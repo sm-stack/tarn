@@ -29,8 +29,8 @@ fn contract(seed: u64) -> String {
     let n = 2 + seed % 3;
     let k = seed.wrapping_mul(17) % 127 + 1;
     format!(
-        r#"import Adder.Prelude
-open Adder Adder.Surface
+        r#"import Tarn.Prelude
+open Tarn Tarn.Surface
 
 buffer! Scratch [cells : 8, last : 1]
 
@@ -56,9 +56,9 @@ def contract (x z : Nat) : May (List Nat) := kernel_do
 }
 
 fn run_with_worker(dir: &Path, args: &[&str], worker: &str) -> String {
-    let out = Command::new(env!("CARGO_BIN_EXE_adder"))
-        .env("ADDER_GEN_WORKER", worker)
-        .env("ADDER_BUILD_TRACE", "1")
+    let out = Command::new(env!("CARGO_BIN_EXE_tarn"))
+        .env("TARN_GEN_WORKER", worker)
+        .env("TARN_BUILD_TRACE", "1")
         .current_dir(dir)
         .args(args)
         .output()
@@ -87,10 +87,10 @@ fn check(seed: u64) {
     fs::create_dir(dir.join("src")).unwrap();
     fs::write(dir.join("src/Main.lean"), source).unwrap();
     fs::write(
-        dir.join("Adder.toml"),
+        dir.join("Tarn.toml"),
         format!(
             r#"name = "stress"
-adder_path = "{}"
+tarn_path = "{}"
 {}[build]
 inline = "never"
 "#,
@@ -111,21 +111,21 @@ inline = "never"
     let verify = || {
         let log = run(dir, &["verify", "--no-cache", "-j", "2"]);
         assert!(
-            log.contains("adder-gen-worker pid=") && log.contains("Verified stress"),
+            log.contains("tarn-gen-worker pid=") && log.contains("Verified stress"),
             "{log}"
         );
     };
     verify();
     // Force a second layout even if it lost the gas competition. Verify
     // against the same original kernel, with just this layout's witnesses.
-    let work = dir.join(".adder");
+    let work = dir.join(".tarn");
     if seed == 0 {
         // A standalone parity check with no prebuilt benchmark dependency.
         let proof = work.join("Artifact.lean");
         let native = fs::read(&proof).unwrap();
         let log = run_with_worker(dir, &["verify", "--no-cache", "-j", "2"], "0");
         assert!(
-            log.contains("Verified stress") && !log.contains("adder-gen-worker pid="),
+            log.contains("Verified stress") && !log.contains("tarn-gen-worker pid="),
             "{log}"
         );
         assert!(
@@ -176,7 +176,7 @@ inline = "never"
 #[test]
 #[ignore = "requires the pinned Lean toolchain and native generator"]
 fn combinations() {
-    let seeds = env::var("ADDER_STRESS_SEEDS").unwrap_or_default();
+    let seeds = env::var("TARN_STRESS_SEEDS").unwrap_or_default();
     let seeds = if seeds.is_empty() {
         "0,1,2,3,5,10"
     } else {

@@ -248,7 +248,7 @@ fn check(world: &World, cd: &[u8], expected: bool) -> u64 {
 
 fn measure(name: &str, data: &[u8], gas: u64) {
     let calldata: u64 = data.iter().map(|x| if *x == 0 { 4 } else { 16 }).sum();
-    fs::write(format!(".adder/{name}.gas"), gas.to_string()).unwrap();
+    fs::write(format!(".tarn/{name}.gas"), gas.to_string()).unwrap();
     println!(
         "{name} bytes={} execution={gas} calldata={calldata} tx={}",
         data.len(),
@@ -259,8 +259,8 @@ fn measure(name: &str, data: &[u8], gas: u64) {
 fn main() {
     check_transform();
     let cases = kats(&std::env::args().nth(1).expect("KAT file"));
-    let code = load_code(".adder/out/falcon512.hex");
-    let init = load_code(".adder/out/falcon512.creation.hex");
+    let code = load_code(".tarn/out/falcon512.hex");
+    let init = load_code(".tarn/out/falcon512.creation.hex");
     assert!(code.len() <= 24576);
     let mut world = World::new(&code);
     let deployed = world.create(&[0; 32], &init).unwrap();
@@ -273,7 +273,7 @@ fn main() {
         if i == 0 || i == 16 {
             println!("KAT {i} norm={}", norm(cd).unwrap());
             measure(&format!("kat{i}"), cd, g);
-            fs::write(format!(".adder/kat{i}.hex"), to_hex(cd)).unwrap();
+            fs::write(format!(".tarn/kat{i}.hex"), to_hex(cd)).unwrap();
         }
     }
     println!(
@@ -286,7 +286,7 @@ fn main() {
         let cd = boundary(n);
         assert_eq!(norm(&cd), Some(n));
         measure(&format!("norm{n}"), &cd, check(&world, &cd, n <= BETA));
-        fs::write(format!(".adder/norm{n}.hex"), to_hex(&cd)).unwrap();
+        fs::write(format!(".tarn/norm{n}.hex"), to_hex(&cd)).unwrap();
     }
 
     // Exercise every input position of the fused EVM transform. A monomial

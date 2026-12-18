@@ -6,10 +6,10 @@ check:
 	cd ../.. && cargo test --release --test project highlevel_returns -- --ignored --exact --nocapture
 	cd ../.. && cargo test --release --test project region_return -- --ignored --exact --nocapture
 	cd ../.. && cargo test --release --test project mixed_static_returns -- --ignored --exact --nocapture
-	cd nested-calldata && ../../../target/release/adder test
-	cd nested-calldata && ../../../target/release/adder build --fast
-	cd nested-calldata && ../../../target/release/adder verify -j 2
-	cd nested-calldata && ../../../target/release/adder audit -j 2
+	cd nested-calldata && ../../../target/release/tarn test
+	cd nested-calldata && ../../../target/release/tarn build --fast
+	cd nested-calldata && ../../../target/release/tarn verify -j 2
+	cd nested-calldata && ../../../target/release/tarn audit -j 2
 	cd nested-calldata && forge test
 
 .PHONY: bench
@@ -18,5 +18,5 @@ bench:
 
 .PHONY: roundtrip
 roundtrip:
-	cd mixed-returns && ../../../target/release/adder build --fast
+	cd mixed-returns && ../../../target/release/tarn build --fast
 	cargo run --release -p bench -- fixtures-roundtrip

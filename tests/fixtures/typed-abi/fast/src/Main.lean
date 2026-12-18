@@ -1,5 +1,5 @@
-import Adder.Surface.Library
-open Adder
+import Tarn.Surface.Library
+open Tarn
 
 @[internal] def mix (x : Nat) :=
   wxor (wmul x 17) (wshr 8 x)

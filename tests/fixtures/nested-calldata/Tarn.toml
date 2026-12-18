@@ -1,0 +1,63 @@
+name = "proof"
+tarn_path = "../../.."
+max_heartbeats = 8000000
+
+[[test]]
+name = "nested words"
+selector = "98edae77"
+args = [32,1,32,1,42]
+returns = [42]
+
+[[test]]
+name = "proof header"
+selector = "d15fcc5e"
+args = [32, 64, 128, 1, "0x0100000000000000000000000000000000000000000000000000000000000000", 1, 32, 2, "0x1234000000000000000000000000000000000000000000000000000000000000"]
+returns = ["0x56570de287d73cd1cb6092bb8fdee6173974955fdef345ae579ee9f475ea7432"]
+
+[[test]]
+name = "invalid header"
+selector = "d15fcc5e"
+args = [32, 64, 128, 1, 0, 1, 32, 2, "0x1234000000000000000000000000000000000000000000000000000000000000"]
+revert = "6dc30f14000000000000000000000000000000000000000000000000000000000000000056570de287d73cd1cb6092bb8fdee6173974955fdef345ae579ee9f475ea7432"
+
+[[test]]
+name = "second node"
+selector = "48af56e1"
+args = [64, 1, 2, 64, 96, 0, 2, "0x1234000000000000000000000000000000000000000000000000000000000000"]
+returns = ["0x56570de287d73cd1cb6092bb8fdee6173974955fdef345ae579ee9f475ea7432"]
+
+[[test]]
+name = "inside head"
+selector = "48af56e1"
+args = [64, 0, 1, 0]
+revert = ""
+
+[[test]]
+name = "truncated row"
+selector = "98edae77"
+args = [32, 1, 32, 2, 42]
+revert = ""
+
+[[test]]
+name = "counted reads"
+selector = "3b3546c8"
+args = [0]
+returns = [382]
+
+[[test]]
+name = "out of range index"
+selector = "48af56e1"
+args = [64, 1, 1, 32, 0]
+revert = ""
+
+[[test]]
+name = "misaligned node"
+selector = "48af56e1"
+args = [64, 0, 1, 33, 0, 0]
+revert = ""
+
+[[test]]
+name = "lazy unselected node"
+selector = "48af56e1"
+args = [64, 0, 2, 64, 0, 2, "0x1234000000000000000000000000000000000000000000000000000000000000"]
+returns = ["0x56570de287d73cd1cb6092bb8fdee6173974955fdef345ae579ee9f475ea7432"]

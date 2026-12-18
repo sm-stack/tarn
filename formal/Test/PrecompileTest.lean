@@ -1,9 +1,9 @@
-import Adder.Precompiles
-import Adder.Surface.Read
-import Adder.Proof.Precompile
-import Adder.Surface.Export
+import Tarn.Precompiles
+import Tarn.Surface.Read
+import Tarn.Proof.Precompile
+import Tarn.Surface.Export
 
-namespace Adder
+namespace Tarn
 open Kernel
 
 example : opInstr 0x5a = none := by decide +kernel
@@ -32,13 +32,13 @@ example : (List.range 5).map (copyBytes [257,2] 1 3 (fun _ => 9)) = [9,1,2,9,9] 
 example : (List.range 5).map (copyBytes [257,2] 1 1 (fun _ => 9)) = [9,1,9,9,9] := by
   decide +kernel
 
-/-- info: 'Adder.Kernel.PureCall.call_to' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.Kernel.PureCall.call_to' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms PureCall.call_to
-end Adder
+end Tarn
 
-namespace Adder
-set_option adder.provenance false
+namespace Tarn
+set_option tarn.provenance false
 
 def failOpen (cd : Call) (x : Nat) : May (List Nat) := kernel_do
   match precompileWord cd .bn254Pairing (wordBytes x) with
@@ -88,9 +88,9 @@ EIP-150 forwards at most 63/64 of available gas, so a caller can force subcall O
 To accept this risk, match Precompiles.tryWord explicitly. -/
 #guard_msgs (whitespace := lax) in
 plain_kernel fallbackZero
-end Adder
+end Tarn
 
-namespace Adder.Surface
+namespace Tarn.Surface
 private abbrev mock (out : Option (List Nat)) : CallCtx :=
   ⟨⟨fun _ => 0, 0, 0, { hash := fun _ => 0, precompile := fun _ _ => out }⟩⟩
 
@@ -103,10 +103,10 @@ example : verifyMock (some []) = .ok false := by rfl
 example : verifyMock (some (wordBytes 2)) = .ok false := by rfl
 example : verifyMock (some (wordBytes 1)) = .ok true := by rfl
 example : (letI := mock (some []); ecrecover 0 0 0 0) = .error [] := by rfl
-end Adder.Surface
+end Tarn.Surface
 
-namespace Adder
-set_option adder.provenance false
+namespace Tarn
+set_option tarn.provenance false
 
 def falseOnFailure (cd : Call) (x : Nat) : May Bool := kernel_do
   match precompileWord cd .bn254Pairing (wordBytes x) with
@@ -119,9 +119,9 @@ EIP-150 forwards at most 63/64 of available gas, so a caller can force subcall O
 To accept this risk, match Precompiles.tryWord explicitly. -/
 #guard_msgs (whitespace := lax) in
 plain_kernel falseOnFailure
-end Adder
+end Tarn
 
-namespace Adder
+namespace Tarn
 def prefixHash (cd : Call) (x n : Nat) : May (List Nat) := kernel_do
   return [← Precompiles.arrayBytes cd .sha256 #[x] n]
 
@@ -146,11 +146,11 @@ example : prefixHash echoBytes 42 0 = .ok [0] := by rfl
 example : Precompiles.limbBytes echoBytes .identity #[42, 0xabcd * 2^240] 33 2 =
     .ok (0xab * 2^248) := by rfl
 example : Precompiles.arrayBytes echoBytes .modexp #[42] 3 [7] = .error [7] := by rfl
-end Adder
+end Tarn
 
-namespace Adder.Surface
+namespace Tarn.Surface
 set_option maxRecDepth 4096
-set_option adder.provenance false
+set_option tarn.provenance false
 
 private def addMock (n : Nat) : May G1 :=
   letI := mock (some (List.replicate n 0))
@@ -188,11 +188,11 @@ plain_kernel variableLimbs
 
 def variableSlice [CallCtx] (n : Nat) : May G1 := modexp512 ⟨4,n⟩
 plain_kernel variableSlice
-end Adder.Surface
+end Tarn.Surface
 
-namespace Adder
+namespace Tarn
 example : Precompiles.limb echoBytes .identity #[1] 0 = .error [] := rfl
 example : Precompiles.limbBytes echoBytes .identity #[] 0 9 [7] = .error [7] := rfl
 example : Precompiles.sliceLimb echoBytes .identity 0 0 9 = .error [] := rfl
 example : Precompiles.preWordAt echoBytes .identity [] 8 = some 0 := rfl
-end Adder
+end Tarn

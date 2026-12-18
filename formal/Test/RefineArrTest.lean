@@ -12,10 +12,10 @@ join into a theorem that the copy does what the kernel does, and that a
 wrong copy or certificate is refused, not that the optimizer writes
 either.
 -/
-import Adder.Gen.Gen
-import Adder.Proof.RefineArr
+import Tarn.Gen.Gen
+import Tarn.Proof.RefineArr
 
-namespace Adder.Kernel.RefineArrTest
+namespace Tarn.Kernel.RefineArrTest
 
 noncomputable section
 
@@ -84,7 +84,7 @@ theorem merged (cd : Call) :
     outcomeOf μ cd noLoops noEnv lowNodes [11] [] = outcomeOf μ cd noLoops noEnv srcNodes [11] [] :=
   arr_refine src_ok low_ok (loopsKeep_none cd none_) (covA_of up) outs_up [] [] rfl
 
-/-- info: 'Adder.Kernel.RefineArrTest.merged' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.Kernel.RefineArrTest.merged' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms merged
 
@@ -177,7 +177,7 @@ theorem kept (cd : Call) :
       outcomeOf μ cd (loopsOf μ cd [sumB]) noEnv readSrc [7] [] :=
   arr_refine rsrc_ok rlow_ok (loopsOf_same rfl (entries cd)).2 (covA_of rup) routs [] [] rfl
 
-/-- info: 'Adder.Kernel.RefineArrTest.kept' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.Kernel.RefineArrTest.kept' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms kept
 
@@ -241,7 +241,7 @@ theorem swapped (cd : Call) :
     outcomeOf μ cd noLoops noEnv swapLow [8] [] = outcomeOf μ cd noLoops noEnv swapSrc [7] [] :=
   arr_refine ssrc_ok slow_ok (loopsKeep_none cd none_) (covA_of sup) souts [] [] rfl
 
-/-- info: 'Adder.Kernel.RefineArrTest.swapped' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.Kernel.RefineArrTest.swapped' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms swapped
 
@@ -319,7 +319,7 @@ theorem copiedOnce (cd : Call) :
       outcomeOf μ cd (loopsOf μ cd [copyB]) noEnv copySrc [5] [] :=
   arr_refine csrc_ok clow_ok (loopsOf_same rfl (centries cd)).2 (covA_of cup) couts [] [] rfl
 
-/-- info: 'Adder.Kernel.RefineArrTest.copiedOnce' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.Kernel.RefineArrTest.copiedOnce' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms copiedOnce
 
@@ -376,4 +376,4 @@ example : Simplify.step lanes (some 0) 13 .add [13,14] = true := by decide +kern
 
 end
 
-end Adder.Kernel.RefineArrTest
+end Tarn.Kernel.RefineArrTest

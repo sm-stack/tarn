@@ -1,7 +1,7 @@
-import Adder.Prelude
+import Tarn.Prelude
 
-namespace Adder.StdlibTest
-open Adder.Surface
+namespace Tarn.StdlibTest
+open Tarn.Surface
 
 set_option maxRecDepth 4096
 
@@ -34,7 +34,7 @@ def checkedMath (x y : U256) : May U256 := kernel_do
   Checked.div c y
 plain_kernel checkedMath
 
-def checks (x y : Nat) : View (List Nat) := adder_do
+def checks (x y : Nat) : View (List Nat) := tarn_do
   if y == 0 then evmPanic! 0x12
   let z := wmod x y
   if z = 2 then evmPanic! 0x11
@@ -74,12 +74,12 @@ buffer! Bad [a : 4294967295, b : 1]
 #guard_msgs in
 buffer! Bad [a : 0]
 
-def workspace (i x : Nat) : View (List Nat) := adder_do
+def workspace (i x : Nat) : View (List Nat) := tarn_do
   let a ← State.write State.zeros (State.point i) x
   return [← State.read a (State.point 2)]
 plain_kernel workspace
 
-def direct (i x : Nat) : View (List Nat) := adder_do
+def direct (i x : Nat) : View (List Nat) := tarn_do
   let mut a := Array.replicate 133 0
   unchecked do
     a[wadd 1 i] := x
@@ -89,7 +89,7 @@ example : workspace.kernel = direct.kernel := rfl
 
 table! squares : Array Nat := (Array.range 5).map (fun i => i*i)
 example : squares = (Array.range 5).map (fun i => i*i) := squares_eq
-/-- info: 'Adder.StdlibTest.squares_eq' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.StdlibTest.squares_eq' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms squares_eq
 example : ∀ i, i < squares.size → squares[i]! < 17 := squares_lt
@@ -104,11 +104,11 @@ example : lookup.kernel = literal.kernel := rfl
 #guard_msgs in
 table! invalid : Array Nat := #[2^256]
 
-open Adder.Surface.View
+open Tarn.Surface.View
 packedLayout! Header [n : u8, group keys : 2 * 4, group rows : n max 3 * 16,
   tag : le32, tail : be32] exact
 
-def unpack : View (List Nat) := Header.parse fun h => adder_do
+def unpack : View (List Nat) := Header.parse fun h => tarn_do
   return [h.keys 1, h.rows 0, h.tag, h.tail, ← le32 (h.keys 1), ← le128 (h.rows 0)]
 plain_kernel unpack
 
@@ -134,7 +134,7 @@ packedLayout! Bad [n : u256, group rows : n max
 -- specifications, including guard order and the trailing-byte policy.
 packedLayout! FalconHeader [len : u32, key : bytes 1024, nonpayable, salt : bytes 40,
   slice message : len max < 65536, rest payload] <
-example (k : FalconHeader → View α) : FalconHeader.parse k = (adder_do
+example (k : FalconHeader → View α) : FalconHeader.parse k = (tarn_do
     let len := wshr 224 (← View.loadWord 0)
     require! (← View.callValue) == 0
     require! len < 65536
@@ -142,7 +142,7 @@ example (k : FalconHeader → View α) : FalconHeader.parse k = (adder_do
     k ⟨len, 4, 1028, 1068, wadd 1068 len⟩) := by rfl'
 
 packedLayout! VerifyHead [nonpayable, tag : u32 == 0xf2fd7e98, args : bytes 160] <=
-example (k : VerifyHead → View α) : VerifyHead.parse k = (adder_do
+example (k : VerifyHead → View α) : VerifyHead.parse k = (tarn_do
     require! (← View.callValue) == 0
     let tag := wshr 224 (← View.loadWord 0)
     require! tag == 0xf2fd7e98
@@ -151,30 +151,30 @@ example (k : VerifyHead → View α) : VerifyHead.parse k = (adder_do
 
 packedLayout! Signature from 4 + offset max < 0x10000000000000000
   [len : u256, slice data : len max < 0x10000000000000000] <=
-example (offset : Nat) (k : Signature → View α) : Signature.parse offset k = (adder_do
+example (offset : Nat) (k : Signature → View α) : Signature.parse offset k = (tarn_do
     require! offset < 0x10000000000000000
     let len ← View.loadWord (wadd offset 4)
     require! len < 0x10000000000000000
     require! wadd (wadd offset len) 36 <= (← View.calldataLength)
     k ⟨len, wadd offset 36⟩) := by rfl'
 
-end Adder.StdlibTest
+end Tarn.StdlibTest
 
 -- Exercise direct returns as well as operations bound inside a do block.
-namespace Adder.CheckedTest
-open Adder.Surface
+namespace Tarn.CheckedTest
+open Tarn.Surface
 @[external] def product (a b : U256) : May U256 := Checked.mul a b
 @[external] def quotient (a b : U256) : View U256 := Checked.div a b
-run_cmd do discard <| Prelude.exportContract `Adder.CheckedTest.router
+run_cmd do discard <| Prelude.exportContract `Tarn.CheckedTest.router
 plain_kernel router.entry
-end Adder.CheckedTest
+end Tarn.CheckedTest
 
 namespace LibraryFrameTest
-open Adder Adder.Surface
-attribute [internal] Adder.Surface.ByteSwap.reverse32
-def swapped : View (List Nat) := adder_do
+open Tarn Tarn.Surface
+attribute [internal] Tarn.Surface.ByteSwap.reverse32
+def swapped : View (List Nat) := tarn_do
   return [ByteSwap.reverse32 (← View.loadWord 0)]
-set_option adder.scalarFrames true in
+set_option tarn.scalarFrames true in
 plain_kernel swapped
 example : swapped.fns.length = 1 := by decide +kernel
 end LibraryFrameTest

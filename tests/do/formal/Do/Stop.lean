@@ -1,6 +1,6 @@
 /-
 Loops a turn may leave: a `for` with `break` and with `throw` in its body,
-read by the reader of `do` functions (`formal/Adder/Surface/DoArr.lean`).
+read by the reader of `do` functions (`formal/Tarn/Surface/DoArr.lean`).
 
 - `sumUntil` adds the words of an array up to the first zero word, and
   raises where a word is over a limit: a `break` and a `throw`, each under
@@ -21,9 +21,9 @@ read by the reader of `do` functions (`formal/Adder/Surface/DoArr.lean`).
 What it does not do: a loop in a loop, a turn that raises two errors (the
 library's test has one, `ReadTest.lean`).
 -/
-import Adder.Surface.Read
+import Tarn.Surface.Read
 
-open Adder
+open Tarn
 
 namespace Do
 

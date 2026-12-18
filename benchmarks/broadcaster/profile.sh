@@ -3,10 +3,10 @@ set -eu
 root=$(cd ../.. && pwd)
 dir=$(mktemp -d "${TMPDIR:-/tmp}/broadcaster-profile.XXXXXX")
 trap 'rm -rf "$dir"' EXIT
-mkdir -p "$dir/.adder"
+mkdir -p "$dir/.tarn"
 cp -R src fixtures "$dir/"
-cp .adder/shallow.bin .adder/embedded.bin "$dir/fixtures/"
-cp -R .adder/out "$dir/.adder/"
-sed "s|^adder_path = .*|adder_path = \"$root\"|" Adder.toml .adder/profile.toml > "$dir/Adder.toml"
+cp .tarn/shallow.bin .tarn/embedded.bin "$dir/fixtures/"
+cp -R .tarn/out "$dir/.tarn/"
+sed "s|^tarn_path = .*|tarn_path = \"$root\"|" Tarn.toml .tarn/profile.toml > "$dir/Tarn.toml"
 cd "$dir"
-"$root/target/release/adder" profile
+"$root/target/release/tarn" profile

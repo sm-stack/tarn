@@ -1,14 +1,14 @@
 import Chips
 import Monomials
-open Adder.Surface Adder.Surface.View Ziren
-open scoped Adder.Surface.WordOps
-open Adder (choose weq wlt wmod wdiv)
+open Tarn.Surface Tarn.Surface.View Ziren
+open scoped Tarn.Surface.WordOps
+open Tarn (choose weq wlt wmod wdiv)
 open E4 FS
 set_option maxRecDepth 32000
 
 namespace PCS
 
-def makeBasis (input : Array Nat) (dst point n : Nat) : View (Array Nat) := adder_do
+def makeBasis (input : Array Nat) (dst point n : Nat) : View (Array Nat) := tarn_do
   unchecked do
     let mut s := input
     s[dst] := 1
@@ -33,7 +33,7 @@ def makeBasis (input : Array Nat) (dst point n : Nat) : View (Array Nat) := adde
   z0 + (z1 <<< 32) + (z2 <<< 64) + (z3 <<< 96)
 
 -- The two halves of the tensor use 163 and 402 openings. Skip slot 163.
-def tensor (p scratch : Array Nat) : View (Array Nat) := adder_do
+def tensor (p scratch : Array Nat) : View (Array Nat) := tarn_do
   unchecked do
     -- Slots 0..9 hold challenges, 10..577 hold tensor weights.
     -- The join tables end at 1113, followed by the 51 point values.
@@ -75,7 +75,7 @@ def tensor (p scratch : Array Nat) : View (Array Nat) := adder_do
     s[Joined.total] := finishDot ac bd both
     return s
 
-def tables (input : Array Nat) : View (Array Nat) := adder_do
+def tables (input : Array Nat) : View (Array Nat) := tarn_do
   unchecked do
     let mut s := input
     let sizes : Array Nat := #[56,176,136,80]
@@ -96,7 +96,7 @@ def tables (input : Array Nat) : View (Array Nat) := adder_do
 -- The first makeBasis index is common to a whole bucket. Seven
 -- remaining selectors fit in a word, with ten bits for the weight
 -- and eight for each of the other three indices.
-def bucket (s : Array Nat) (start count : Nat) : View Nat := adder_do
+def bucket (s : Array Nat) (start count : Nat) : View Nat := tarn_do
   unchecked do
     let mut ac := 0
     let mut bd := 0
@@ -116,7 +116,7 @@ def bucket (s : Array Nat) (start count : Nat) : View Nat := adder_do
       both := both + mulmod (a+b) (c+d) modulus
     return finishDot ac bd both
 
-def walk (input : Array Nat) : View (Nat × Nat) := adder_do
+def walk (input : Array Nat) : View (Nat × Nat) := tarn_do
   unchecked do
     let s ← tables input
     let mut acc := 0
@@ -133,7 +133,7 @@ def walk (input : Array Nat) : View (Nat × Nat) := adder_do
     -- tables preserves the tensor sum in slot 9.
     return (s[Joined.total], acc)
 
-def evaluate (p : Array Nat) : View (Array Nat) := adder_do
+def evaluate (p : Array Nat) : View (Array Nat) := tarn_do
   unchecked do
     let t ← tensor p Scratch.zeros
     let (v,w) ← walk t

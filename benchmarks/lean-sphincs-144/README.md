@@ -1,6 +1,6 @@
 # leanSPHINCS-144 signatures
 
-[Lean source](src/Main.lean) · [Manifest](Adder.toml) · [All benchmarks](../README.md)
+[Lean source](src/Main.lean) · [Manifest](Tarn.toml) · [All benchmarks](../README.md)
 
 This variant uses 18-byte nodes. For 20-byte nodes, see
 [leanSPHINCS-160](../lean-sphincs-160/README.md).
@@ -10,7 +10,7 @@ and **70,629 gas** on `kat`. On `key0_0` that is 13.7% below the official
 Solidity verifier (81,822 gas) and 39 gas below ZeroDev (70,681 gas).
 All 36 endpoint switches use 16-byte strides.
 
-`adder inspect` expands the manifest entry `verify` and its helpers.
+`tarn inspect` expands the manifest entry `verify` and its helpers.
 The bytecode theorem relates the runtime to `verify.asWords cd`.
 Verification passed for **219 proof modules** with axioms
 `[propext, Quot.sound]`. The audit matched every runtime byte to
@@ -27,14 +27,14 @@ the following commands.
 
 ```sh
 export LEAN_NUM_THREADS=2 CHECK_JOBS=2 CARGO_BUILD_JOBS=2
-(cd formal && lake build Adder)
+(cd formal && lake build Tarn)
 cargo build --release --workspace
 export PATH="$PWD/target/release:$PATH"
 cd benchmarks/lean-sphincs-144
-ADDER_OPT_DIAG=1 adder build -j 2
-adder inspect
-adder verify -j 2
-adder audit -j 2
+TARN_OPT_DIAG=1 tarn build -j 2
+tarn inspect
+tarn verify -j 2
+tarn audit -j 2
 forge test -vv
 ```
 
@@ -46,8 +46,8 @@ the test harness.
 
 ## Mixed inputs
 
-On a separate corpus of valid and malformed calls, the 22,675-byte Adder
+On a separate corpus of valid and malformed calls, the 22,675-byte Tarn
 runtime matched the official Solidity verifier on 696/696 outcomes, including
-12 reverts. Adder averaged 72,577 gas versus 59,409 for Solidity. These
+12 reverts. Tarn averaged 72,577 gas versus 59,409 for Solidity. These
 results apply only to that runtime. The external corpus is outside the
 checked-in tests for the 21,690-byte runtime.

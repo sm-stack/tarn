@@ -1,0 +1,28 @@
+name = "tails"
+tarn_path = "../../.."
+max_heartbeats = 24000000
+kernel_seconds = 120
+
+[[test]]
+name = "three squares"
+selector = "1d1d15d4"
+args = [3]
+returns = [32, 3, 0, 1, 4]
+
+[[test]]
+name = "empty squares"
+selector = "1d1d15d4"
+args = [0]
+returns = [32, 0]
+
+[[test]]
+name = "two empty byte strings"
+selector = "86dd551f"
+args = [64, 96, 0, 0]
+returns = [64, 96, 0, 0]
+
+[[test]]
+name = "tag and array"
+selector = "a626d4f7"
+args = [17]
+returns = [17, 64, 3, 17, 18, 19]

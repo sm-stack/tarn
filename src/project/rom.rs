@@ -18,7 +18,7 @@ impl Rom {
         if code.len() < 2 || code[0] != 0 {
             return Err("expected STOP followed by ROM data".into());
         }
-        let init = adder::pack::init_code(&code)?;
+        let init = tarn::pack::init_code(&code)?;
         Ok(Some(Self { code, init }))
     }
 
@@ -35,7 +35,7 @@ impl Project {
     pub(super) fn rom(&self, dir: &str) -> Result<Option<Rom>> {
         let rom = Rom::load(&Path::new(dir).join(&self.name))?;
         if rom.is_some() != self.build.external_rom {
-            return Err("external_rom setting and ROM artifact disagree. Run adder build".into());
+            return Err("external_rom setting and ROM artifact disagree. Run tarn build".into());
         }
         Ok(rom)
     }

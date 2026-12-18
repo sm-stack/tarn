@@ -17,7 +17,7 @@ pub(super) use bundle::clear;
 #[cfg(test)]
 mod tests;
 
-use adder::pack::init_code;
+use tarn::pack::init_code;
 use evmrun::{create2_address, keccak, to_hex, PROXY};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -455,7 +455,7 @@ impl Graph {
     fn hot_frames(&self, ranked: &[usize]) -> Vec<usize> {
         ranked
             .iter()
-            .take(adder::codegen::Options::default().hot_frames.len())
+            .take(tarn::codegen::Options::default().hot_frames.len())
             .map(|&i| if i == 0 { usize::MAX } else { self.nodes[i].id })
             .collect()
     }
@@ -696,7 +696,7 @@ pub(super) fn partition(
     let gas = g.profile(&bundle, &workload)?;
     let ranked = g.ranked(&gas);
     let hot = g.hot_frames(&ranked);
-    let expand = if path.with_extension("low").exists() && adder::simplify::eligible(&graph) {
+    let expand = if path.with_extension("low").exists() && tarn::simplify::eligible(&graph) {
         g.loop_batches(&graph, &bundle, &ranked)
     } else {
         vec![]

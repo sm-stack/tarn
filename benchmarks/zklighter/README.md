@@ -1,15 +1,15 @@
 # Lighter BLS12-381 PLONK
 
-[Lean source](src/Main.lean) · [Manifest](Adder.toml) · [All benchmarks](../README.md)
+[Lean source](src/Main.lean) · [Manifest](Tarn.toml) · [All benchmarks](../README.md)
 
 ## Osaka results
 
 Each fixed-key verifier uses **354,160 execution gas** per batch and
 **10,281 runtime bytes**. The corresponding Solidity verifier uses 357,074
-gas and 8,073 bytes. Adder saves 2,914 gas per call and adds 2,208 bytes.
+gas and 8,073 bytes. Tarn saves 2,914 gas per call and adds 2,208 bytes.
 Forge's `lastCallGas` excludes base and calldata gas.
 
-| Mainnet batch | Ethereum key | GitHub key | Adder gas per key | Solidity gas per key |
+| Mainnet batch | Ethereum key | GitHub key | Tarn gas per key | Solidity gas per key |
 |---|---|---|---:|---:|
 | [293213](fixtures/batch-293213.bin) | `true` | `false` | 354,160 | 357,074 |
 | [293211](fixtures/batch-293211.bin) | `true` | `false` | 354,160 | 357,074 |
@@ -25,7 +25,7 @@ The precompile helpers use `stringPayload` for standard errors. The modular
 exponentiation failure preserves the reference's unusual encoding, which
 writes all 13 bytes of `error mod exp` but declares a length of 12.
 
-Each key passed two Adder tests, inspection, verification of **55 proof
+Each key passed two Tarn tests, inspection, verification of **55 proof
 modules** and a fresh `leanchecker --fresh AuditReplay` check. Each audit
 matched the runtime to `Verified.code`, reported only `[propext, Quot.sound]`
 and passed both tamper checks. All 12 shared Forge tests passed.
@@ -46,9 +46,9 @@ cargo build --release --workspace
 export PATH="$PWD/target/release:$PATH"
 cd benchmarks/zklighter
 make CHECK_JOBS=2 reference
-for project in . .adder/mainnet; do
-  (cd "$project" && adder test && adder build --strict-trials -j 2 --opt-jobs 2 && adder inspect &&
-    adder verify -j 2 && adder audit -j 2) || exit 1
+for project in . .tarn/mainnet; do
+  (cd "$project" && tarn test && tarn build --strict-trials -j 2 --opt-jobs 2 && tarn inspect &&
+    tarn verify -j 2 && tarn audit -j 2) || exit 1
 done
 forge test -vv
 ```

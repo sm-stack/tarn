@@ -11,10 +11,10 @@ a call, and reverts as it does, with no data: that no value is sent, that
 the data holds the argument word, that the array's start and length are
 below 2^64, and that the data holds the length and every element.
 -/
-import Adder.Prelude
+import Tarn.Prelude
 
-open Adder
-open scoped Adder.Prelude
+open Tarn
+open scoped Tarn.Prelude
 
 namespace Calldata
 

@@ -4,12 +4,12 @@ evm_version = "osaka"
 via_ir = true
 optimizer = true
 optimizer_runs = 10000
-out = ".adder/forge-out"
-cache_path = ".adder/forge-cache"
-gas_reports = ["MLDSA44Verifier", "AdderVerifier"]
+out = ".tarn/forge-out"
+cache_path = ".tarn/forge-cache"
+gas_reports = ["MLDSA44Verifier", "TarnVerifier"]
 fs_permissions = [
   { access = "read", path = "./fixtures" },
   { access = "read", path = "./fireblocks/f1600_170.hex" },
   { access = "read", path = "./test/vectors" },
-  { access = "read", path = "./.adder/out" }
+  { access = "read", path = "./.tarn/out" }
 ]

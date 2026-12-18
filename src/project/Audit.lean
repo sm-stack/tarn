@@ -5,36 +5,36 @@ import @MODULE@
 open Lean Meta in
 run_meta do
   let src ← getEnv
-  if src.contains `Verified.Adder.Runs || src.contains `Verified.Adder.Returns then
-    throwError "reserved Verified.Adder namespace shadows the audit claim"
+  if src.contains `Verified.Tarn.Runs || src.contains `Verified.Tarn.Returns then
+    throwError "reserved Verified.Tarn namespace shadows the audit claim"
   let configured := "@ENTRY@".toName
-  let entry := if (Adder.ABI.routes.getState src).isEmpty then configured else configured ++ `entry
-  let f ← Adder.Read.sourceEntry entry
-  let (call, n, kind) ← Adder.Read.signature f
-  let dynamic := (Adder.Prelude.returnSlots src).isSome
+  let entry := if (Tarn.ABI.routes.getState src).isEmpty then configured else configured ++ `entry
+  let f ← Tarn.Read.sourceEntry entry
+  let (call, n, kind) ← Tarn.Read.signature f
+  let dynamic := (Tarn.Prelude.returnSlots src).isSome
   let compiled ← Lean.importModules #[{ module := `Statements }] {}
   let some (.thmInfo thm) := compiled.find? `Verified.bytecode
     | throwError "missing compiled Verified.bytecode theorem"
   let equal := Lean.Kernel.isDefEqGuarded compiled {}
-  let literal := fun len num => mkApp2 (mkConst `Adder.bytesOf) (mkRawNatLit len) (mkRawNatLit num)
+  let literal := fun len num => mkApp2 (mkConst `Tarn.bytesOf) (mkRawNatLit len) (mkRawNatLit num)
   unless equal (mkConst `Verified.code) (literal @LENGTH@ 0x@HEX@) do
     throwError "compiled Verified.code differs from supplied bytes"
   let pins : List (Nat × Nat × Nat) := [@PINS@]
-  let expected ← withLocalDeclD `cd (mkConst `Adder.Call) fun cd => do
+  let expected ← withLocalDeclD `cd (mkConst `Tarn.Call) fun cd => do
     let mut value := mkConst f
     if call then value := mkApp value cd
     for i in [:n] do
-      value := mkApp value (mkApp2 (mkConst `Adder.Call.word) cd (mkRawNatLit (4 + 32*i)))
+      value := mkApp value (mkApp2 (mkConst `Tarn.Call.word) cd (mkRawNatLit (4 + 32*i)))
     let (claim, result) ← if dynamic then
-        pure (`Adder.Runs, mkApp (mkConst (f ++ `response)) cd)
+        pure (`Tarn.Runs, mkApp (mkConst (f ++ `response)) cd)
       else match kind with
-        | .number => pure (`Adder.Returns, ← mkListLit (mkConst `Nat) [value])
-        | .list => pure (`Adder.Returns, value)
-        | .outcome => pure (`Adder.Runs, value)
-        | .may => pure (`Adder.Runs, mkApp (mkConst `Adder.Outcome.of) value)
+        | .number => pure (`Tarn.Returns, ← mkListLit (mkConst `Nat) [value])
+        | .list => pure (`Tarn.Returns, value)
+        | .outcome => pure (`Tarn.Runs, value)
+        | .may => pure (`Tarn.Runs, mkApp (mkConst `Tarn.Outcome.of) value)
     let mut goal := mkApp3 (mkConst claim) cd (mkConst `Verified.code) result
     for (addr, len, num) in pins.reverse do
-      let atAddr := mkApp2 (mkConst `Adder.Chain.codeAt) (mkApp (mkConst `Adder.Call.chain) cd) (mkRawNatLit addr)
+      let atAddr := mkApp2 (mkConst `Tarn.Chain.codeAt) (mkApp (mkConst `Tarn.Call.chain) cd) (mkRawNatLit addr)
       goal := ← mkArrow (← mkEq atAddr (literal len num)) goal
     mkForallFVars #[cd] goal
   unless thm.levelParams.isEmpty && equal thm.type expected do

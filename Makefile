@@ -5,7 +5,7 @@
 #         written to take a rule of the checker or a path of the optimizer.
 # check   rules, then every example's own check.
 # rerun   every graph laid out again by the optimizer as it is, each by
-#         the lines of its directory's `regen` that run `adder lean`, and
+#         the lines of its directory's `regen` that run `tarn lean`, and
 #         any artifact that differs said. Needs the graphs a `regen` left
 #         under `out/`. A directory with no such line has nothing the
 #         optimizer lays out (`tests/meaning`). `DIRS="tests/do tests/hash"`
@@ -37,7 +37,7 @@ test:
 
 # Prebuild shared imports. The example Makefiles run the three full suites by name.
 check-smoke: lean
-	ADDER_STRICT_TRIALS=1 LEAN_NUM_THREADS=2 CHECK_JOBS=2 CARGO_BUILD_JOBS=2 RAYON_NUM_THREADS=2 cargo test --release --test project -- --ignored --test-threads=4 --skip highlevel_frontend --skip osaka_clz --skip osaka_rom
+	TARN_STRICT_TRIALS=1 LEAN_NUM_THREADS=2 CHECK_JOBS=2 CARGO_BUILD_JOBS=2 RAYON_NUM_THREADS=2 cargo test --release --test project -- --ignored --test-threads=4 --skip highlevel_frontend --skip osaka_clz --skip osaka_rom
 
 check-bridge:
 	@if [ ! -d bridges/ethlib/.upstream ]; then \
@@ -47,11 +47,11 @@ check-bridge:
 	cd bridges/ethlib && lake build
 
 lean:
-	cd formal && lake build Adder Test adder-gen-worker
+	cd formal && lake build Tarn Test tarn-gen-worker
 
-# The opcodes `adder pack` reads a code by are the model's.
+# The opcodes `tarn pack` reads a code by are the model's.
 rules: build test lean
-	./target/release/adder opcodes > target/opcodes.txt
+	./target/release/tarn opcodes > target/opcodes.txt
 	cd formal && lake env lean --run scripts/Opcodes.lean | diff ../target/opcodes.txt -
 	@$(MAKE) -j$(CHECK_JOBS) $(addprefix check@,$(TESTS))
 
@@ -91,12 +91,12 @@ rerun: build
 # new, not yet committed, is none that differs.
 $(addprefix rerun@,$(ALL)): rerun@%:
 ifneq ($(dry_run),)
-	@$(MAKE) -j1 -n -C $* regen 2>/dev/null | grep -E 'adder lean|^rm -f artifacts/' || true
+	@$(MAKE) -j1 -n -C $* regen 2>/dev/null | grep -E 'tarn lean|^rm -f artifacts/' || true
 else
 	@mkdir -p target/rerun
 	@$(MAKE) -j1 -n -C $* regen 2>/dev/null | sed -e ':a' -e '/\$$/N; s/\\n//; ta' \
-	  | grep -E 'adder lean|^rm -f artifacts/' > target/rerun/$(subst /,-,$*).sh; true
-	@echo "$*: $$(grep -c 'adder lean' target/rerun/$(subst /,-,$*).sh) lines of the optimizer"
+	  | grep -E 'tarn lean|^rm -f artifacts/' > target/rerun/$(subst /,-,$*).sh; true
+	@echo "$*: $$(grep -c 'tarn lean' target/rerun/$(subst /,-,$*).sh) lines of the optimizer"
 	@(cd $* && sh -e $(CURDIR)/target/rerun/$(subst /,-,$*).sh) > target/rerun/$(subst /,-,$*).out 2>&1 \
 	  || { echo "failed in $*, the end of target/rerun/$(subst /,-,$*).out:"; tail -10 target/rerun/$(subst /,-,$*).out; exit 1; }
 endif
@@ -104,4 +104,4 @@ endif
 # Comma-separated seeds, or an inclusive range such as SEEDS=0..31.
 .PHONY: stress
 stress: lean
-	ADDER_STRESS_SEEDS="$(SEEDS)" cargo test --release --test stress -- --ignored --nocapture
+	TARN_STRESS_SEEDS="$(SEEDS)" cargo test --release --test stress -- --ignored --nocapture

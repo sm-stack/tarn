@@ -1,6 +1,6 @@
 import Tables
-open Adder.Surface Adder.Surface.View
-open scoped Adder.Surface.WordOps
+open Tarn.Surface Tarn.Surface.View
+open scoped Tarn.Surface.WordOps
 
 -- Forward lanes are z₀..z₃ and c, inverse lanes are the four output rows.
 @[pure] abbrev rep5 : Nat := 1 + (1 <<< 51) + (1 <<< 102) + (1 <<< 153) + (1 <<< 204)
@@ -30,7 +30,7 @@ open scoped Adder.Surface.WordOps
 -- two zero bits at shift to find the first of four butterfly indices.
 -- Thus i+3*d ≤ 255 in both transforms. Making the eight-bit range
 -- explicit lets the layout pass prove the read and write bounds.
-def forward (input : Array Nat) : View (Array Nat) := adder_do
+def forward (input : Array Nat) : View (Array Nat) := tarn_do
   unchecked do
     let mut p := input
     for stage in [0:4] do
@@ -58,7 +58,7 @@ def forward (input : Array Nat) : View (Array Nat) := adder_do
 
 -- Each row uses four ExpandA polynomials and NTT(2^D * t1) from the
 -- authenticated prepared key. A multiple of Q prevents subtraction wrap.
-private def dot (a t v : Nat) : View Nat := adder_do
+private def dot (a t v : Nat) : View Nat := tarn_do
   let mask := 0x3ffffff
   let z0 := v &&& mask
   let z1 := (v >>> 51) &&& mask
@@ -69,7 +69,7 @@ private def dot (a t v : Nat) : View Nat := adder_do
   let hi := (← readU32 (a+2*polyBytes))*z2 + (← readU32 (a+3*polyBytes))*z3
   return (lo + hi + Q * (1 <<< 28) - (← readU32 t)*c) % Q
 
-def matrix (input : Array Nat) : View (Array Nat) := adder_do
+def matrix (input : Array Nat) : View (Array Nat) := tarn_do
   unchecked do
     let mut p := input
     for i in [0:N] do
@@ -87,7 +87,7 @@ def matrix (input : Array Nat) : View (Array Nat) := adder_do
 
 -- Algorithm 42, Gentleman-Sande in reverse order. Swap the children
 -- and reverse each difference to absorb the minus sign in the root.
-def inverse (input : Array Nat) : View (Array Nat) := adder_do
+def inverse (input : Array Nat) : View (Array Nat) := tarn_do
   unchecked do
     let mut p := input
     for stage in [0:4] do

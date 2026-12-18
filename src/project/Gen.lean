@@ -2,7 +2,7 @@ import @MODULE@
 import @LIB@
 
 -- Derive the source claim afresh from the entry checked by the reader.
-open Lean Elab Command Adder.Read in
+open Lean Elab Command Tarn.Read in
 run_cmd do
 @CLAIM@
 

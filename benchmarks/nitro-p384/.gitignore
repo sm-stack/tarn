@@ -1,4 +1,4 @@
-.adder/
+.tarn/
 .upstream/
 cache/
 lib/
@@ -6,4 +6,4 @@ out/
 *.py
 *.mjs
 *.cjs
-.adder-test.log
+.tarn-test.log

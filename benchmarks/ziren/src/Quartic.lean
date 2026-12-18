@@ -1,13 +1,13 @@
 import Transcript
-open Adder.Surface Ziren
-open scoped Adder.Surface.WordOps
-open Adder (choose weq)
+open Tarn.Surface Ziren
+open scoped Tarn.Surface.WordOps
+open Tarn (choose weq)
 open E4 FS
 set_option maxRecDepth 32000
 
 -- Recover the omitted coefficient of each degree-four polynomial.
 -- Points appear in reverse sampling order in the proof.
-def quartic (initial target : Nat) : View Nat := View.withCall <| adder_do
+def quartic (initial target : Nat) : View Nat := View.withCall <| tarn_do
   unchecked do
     let mut h := initial
     let mut claim := E4.read combinedClaim

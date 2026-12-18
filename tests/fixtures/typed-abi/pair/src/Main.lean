@@ -1,6 +1,6 @@
-import Adder.Prelude
-open scoped Adder.Surface.Unchecked
-open Adder
+import Tarn.Prelude
+open scoped Tarn.Surface.Unchecked
+open Tarn
 
 structure Totals where
   sum : U256

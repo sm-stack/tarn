@@ -271,7 +271,7 @@ fn hotspot(gas: &BTreeMap<&str, u128>, total: u128) -> Option<String> {
 impl Project {
     pub(super) fn profile(&self, runs: u64) -> Result<()> {
         if self.test.is_empty() && self.bench.is_empty() && !Path::new("out/bundle.json").exists() {
-            return Err("add a [[test]] case to Adder.toml".into());
+            return Err("add a [[test]] case to Tarn.toml".into());
         }
         let base = Path::new("out").join(&self.name);
         let hex = base.with_extension("hex");
@@ -285,10 +285,10 @@ impl Project {
         let spans = fs::read_to_string(base.with_extension("spans")).unwrap_or_default();
         if let Some(key) = spans.lines().next() {
             if key != spans::fingerprint(&self.entry, &code)? {
-                return Err("source or runtime changed. Run adder build before profiling".into());
+                return Err("source or runtime changed. Run tarn build before profiling".into());
             }
         }
-        println!("Profile {} · .adder/out/{}.hex", self.name, self.name);
+        println!("Profile {} · .tarn/out/{}.hex", self.name, self.name);
         println!(
             "  Runtime {} B · EIP-170 headroom {} B",
             code.len(),
@@ -455,7 +455,7 @@ mod tests {
         let code = [0x60, 3, 0x56, 0x5b, 0];
         let s = sample(&path, &code, &[case], CODE_LIMIT).unwrap();
         assert_eq!(s.cascade, [1]);
-        let graph = adder::graph::parse("B\nWV 0\nZ 0\nN 1\nB\nWV 0\nwcall 0 0 0\nN 1\nW 4\nW 36\nwcall 1 0 0\nwcall 1 0 1\nO 2 3\n");
+        let graph = tarn::graph::parse("B\nWV 0\nZ 0\nN 1\nB\nWV 0\nwcall 0 0 0\nN 1\nW 4\nW 36\nwcall 1 0 0\nwcall 1 0 1\nO 2 3\n");
         let plan = |budget| {
             crate::frame_plan::guided(
                 &graph,

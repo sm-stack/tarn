@@ -1,7 +1,7 @@
-import Adder.Prelude
-open scoped Adder.Surface.Unchecked
-open Adder
-open Adder.Prelude (BytesSlice)
+import Tarn.Prelude
+open scoped Tarn.Surface.Unchecked
+open Tarn
+open Tarn.Prelude (BytesSlice)
 
 @[external "next(uint256)(uint256)"]
 def next (x : U256) : U256 := x + 1

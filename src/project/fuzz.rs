@@ -1,11 +1,11 @@
-//! `adder test --fuzz N`: generated calls, the Lean source as the oracle,
-//! and revm on the fast runtime and on the one `adder build` left in
+//! `tarn test --fuzz N`: generated calls, the Lean source as the oracle,
+//! and revm on the fast runtime and on the one `tarn build` left in
 //! `out/`, where it is of the sources as they are. A call sends value on some cases. A precompile has no
 //! meaning in the local oracle: a call whose source asks for none is held
 //! to the oracle and to making no STATICCALL to one, and a call that asks
 //! for one is held to the two runtimes agreeing. It proves nothing.
 use super::*;
-use adder::pack::{Signature, Type};
+use tarn::pack::{Signature, Type};
 use ruint::aliases::U256;
 use std::fmt::Write;
 
@@ -237,7 +237,7 @@ impl Project {
         Ok(Runtime { label, worlds, spans: spans.into(), gas: [vec![], vec![]] })
     }
 
-    /// The runtime of `adder build`, where `out/` holds one built from
+    /// The runtime of `tarn build`, where `out/` holds one built from
     /// the sources as they are.
     fn built(&self) -> Result<Option<Runtime>> {
         let base = Path::new("out").join(&self.name);
@@ -247,7 +247,7 @@ impl Project {
         let code = bytes(hex.trim())?;
         let spans = fs::read_to_string(base.with_extension("spans")).unwrap_or_default();
         if spans.lines().next().is_some_and(|key| spans::fingerprint(&self.entry, &code).map_or(true, |now| now != key)) {
-            println!("  out · skipped, the source changed since adder build");
+            println!("  out · skipped, the source changed since tarn build");
             return Ok(None);
         }
         Ok(Some(self.runtime("out", "out", &code, &spans)?))
@@ -270,7 +270,7 @@ impl Project {
         }
         let (mut results, mut need) = (vec![], 0);
         for line in log.lines() {
-            if line == "adder-pre" {
+            if line == "tarn-pre" {
                 need += 1;
             } else if let Some(row) = line.strip_prefix("oracle ") {
                 let mut row = row.split_whitespace();
@@ -425,7 +425,7 @@ impl Project {
         if asked > 0 {
             println!(
                 "  precompiles · {asked} calls ask for one: {} · {} ask for none: held to Lean, no STATICCALL made",
-                if both { "the fast runtime and out/ agree" } else { "run for halts only, adder build adds the comparison" },
+                if both { "the fast runtime and out/ agree" } else { "run for halts only, tarn build adds the comparison" },
                 n - asked
             );
         }

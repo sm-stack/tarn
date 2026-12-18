@@ -1,7 +1,7 @@
-import Adder.Surface.Read
+import Tarn.Surface.Read
 
 namespace Arr
-open Adder
+open Tarn
 
 /-- Start with no payload. Each new row has one fewer element than
     the preceding row after the first turn. Read back the full row to

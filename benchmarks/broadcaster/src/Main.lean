@@ -1,7 +1,7 @@
-import Adder.Prelude
-open Adder.Surface
-open Adder.Surface.View
-open Adder.Surface.WordOps
+import Tarn.Prelude
+open Tarn.Surface
+open Tarn.Surface.View
+open Tarn.Surface.WordOps
 
 @[pure] private abbrev rlpString : Nat := 0x80
 @[pure] private abbrev rlpSingle : Nat := 0x81
@@ -31,7 +31,7 @@ structure Frame where
 
 -- All positions are absolute. Reject nonminimal lengths and single-byte
 -- strings that should have been encoded as their payload.
-def decodeItem (pos limit : Nat) : View Frame := adder_do
+def decodeItem (pos limit : Nat) : View Frame := tarn_do
   -- The tag distinguishes a raw byte, string or list.
   let tag ← View.byteAt pos
   let base := if tag < rlpList then rlpString else rlpList
@@ -58,7 +58,7 @@ structure Scan where
 
 -- Branches contain sixteen references and an empty value. Accounts
 -- contain two canonical scalars followed by two hashes.
-def fields (start limit index capacity : Nat) : View Scan := adder_do
+def fields (start limit index capacity : Nat) : View Scan := tarn_do
   let mut pos := start
   let mut count := 0
   let mut selected := start
@@ -84,14 +84,14 @@ def fields (start limit index capacity : Nat) : View Scan := adder_do
   require! pos == limit, InvalidRlp
   return ⟨count, selected⟩
 
-def rootAt (pos limit index capacity : Nat) : View Bytes32 := adder_do
+def rootAt (pos limit index capacity : Nat) : View Bytes32 := tarn_do
   let frame ← decodeItem pos limit
   let tagByte ← View.byteAt pos
   require! frame.stop == limit && tagByte >= rlpList, InvalidRoot
   let scan ← fields frame.start limit index capacity
   let tagByte ← View.byteAt scan.selected
   require! scan.count >= accountFields && tagByte == rlpHash, InvalidRoot
-  return ← bytes32At (Adder.wadd scan.selected 1)
+  return ← bytes32At (Tarn.wadd scan.selected 1)
 
 structure Path where
   length : Nat
@@ -100,13 +100,13 @@ structure Path where
 
 -- Compact paths have a flag nibble and, for even lengths, zero padding.
 -- Only two-field nodes carry paths. Branches consume one nibble directly.
-def compact (pos start stop : Nat) (key : Bytes32) (depth count : Nat) : View Path := adder_do
+def compact (pos start stop : Nat) (key : Bytes32) (depth count : Nat) : View Path := tarn_do
   let head ← View.byteAt start
   let flag := head >>> 4
   let odd := flag &&& 1
   let n := 2 * (stop - start) + odd - 2
   let shift := 256 - 4 * n
-  let bits := (← View.loadWord (Adder.wsub stop 32)) <<< shift
+  let bits := (← View.loadWord (Tarn.wsub stop 32)) <<< shift
   let wanted := pathBits key depth shift
   let valid := (← View.byteAt pos) < rlpList && stop > start && flag < 4 &&
     (odd == 1 || (head &&& 15) == 0) && n <= keyNibbles - depth &&
@@ -116,7 +116,7 @@ def compact (pos start stop : Nat) (key : Bytes32) (depth count : Nat) : View Pa
 
 -- Proof strings wrap encoded nodes. Once the list ends, follow any
 -- remaining embedded children in place.
-def walk (proof : BytesSlice) (key root : Bytes32) : View (Option Frame) := adder_do
+def walk (proof : BytesSlice) (key root : Bytes32) : View (Option Frame) := tarn_do
   let limit := proof.off + proof.len
   let outer ← item proof.off limit
   let tagByte ← View.byteAt proof.off
@@ -174,9 +174,9 @@ def walk (proof : BytesSlice) (key root : Bytes32) : View (Option Frame) := adde
 
 @[external]
 def getSlotFromBlockHeader (expected : Bytes32) (header : BytesSlice)
-    (account : Address) (slot : U256) (accounts storage : BytesSlice) : View Bytes32 := adder_do
+    (account : Address) (slot : U256) (accounts storage : BytesSlice) : View Bytes32 := tarn_do
   require! (← View.keccakBytes header.off header.len) == expected, WrongHeader
-  let state ← rootAt header.off (Adder.wadd header.off header.len) stateRootIdx 32
+  let state ← rootAt header.off (Tarn.wadd header.off header.len) stateRootIdx 32
   let accountKey ← keccak account
   let some found ← walk accounts accountKey state | revert! MissingAccount
   let trie ← rootAt found.start found.stop storageRootIdx accountFields

@@ -6,7 +6,7 @@ What to read. Each theorem states an ordinary Lean function that returns
 `Exp64.log2`, `Exp64.pow2` and `Calldata.sumFrom` which they call, in the
 examples; `Do/For.lean`, with `Merkle.hashPair` and
 `Control.roundConstants`; `Do/Stop.lean`), what they are written with
-(`formal/Adder/Plain.lean`: `May`, which is `Except (List Nat)`, and
+(`formal/Tarn/Plain.lean`: `May`, which is `Except (List Nat)`, and
 `Outcome.of`, which reads a value returned as the words returned and the
 bytes raised as the bytes of the revert; the arithmetic on words,
 `iterate`, `dataSize`, `callValue`, the hash, the field arithmetic and
@@ -28,7 +28,7 @@ bytes and by runs, and no theorem here states it. That `sumUntil`,
 laid out is not compared. The hash is a parameter
 (`Chain`): nothing here is about Keccak-256. The model has no gas.
 -/
-import Adder.Proof.Sound
+import Tarn.Proof.Sound
 import Do.Pow
 import Do.PowArtifact
 import Do.Sum
@@ -44,7 +44,7 @@ import Do.MixUntilArtifact
 import Do.LargestArtifact
 import Do.SumOddArtifact
 
-open Adder
+open Tarn
 
 namespace Do
 

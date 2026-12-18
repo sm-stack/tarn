@@ -968,7 +968,7 @@ pub(super) fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: 
             let at = e.run(&prologue, LiveState { stack: vec![], cost: init, ..initial }, &mut need)?;
             let at = e.region(0, at, &mut need, tail, None)?;
             let end = if opt.dynamic_return {
-                // Adder.Kernel.DynamicReturn.check verifies the entire suffix.
+                // Tarn.Kernel.DynamicReturn.check verifies the entire suffix.
                 // END_DYNAMIC counts only the preceding ordinary instructions.
                 let descriptor = if opt.pair_return { 7 } else { 3 };
                 let slots = low.outputs.len().checked_sub(descriptor).ok_or("missing return descriptor")?;

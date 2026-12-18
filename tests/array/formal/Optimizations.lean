@@ -1,11 +1,11 @@
-import Adder.Surface.Export
-import Adder.Gen.GenArr
-import Adder.Proof.Rewrite
+import Tarn.Surface.Export
+import Tarn.Gen.GenArr
+import Tarn.Proof.Rewrite
 import Arr.Optimizations
 
-open Adder Adder.Kernel Adder.Kernel.Simplify
+open Tarn Tarn.Kernel Tarn.Kernel.Simplify
 
-private def ctx (xs : List Adder.Kernel.Node) : Ctx := ⟨Gen.ofList xs,xs.length,.nil,0,[],[]⟩
+private def ctx (xs : List Tarn.Kernel.Node) : Ctx := ⟨Gen.ofList xs,xs.length,.nil,0,[],[]⟩
 
 -- The lookup needs both the right contents and the right upper bound.
 private def lookupCtx (bits mask : Nat) := ctx [
@@ -22,6 +22,6 @@ example : writer stores 1 32 4 = none := by decide +kernel
 
 def main (args : List String) : IO UInt32 := do
   if args.isEmpty then
-    Adder.exportArrays Arr.updates.kernel
+    Tarn.exportArrays Arr.updates.kernel
     return 0
   GenArr.main Arr.updates.kernel "Arr.updates.kernel" ["Arr.Optimizations"] args

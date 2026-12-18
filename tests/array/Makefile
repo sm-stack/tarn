@@ -17,7 +17,7 @@
 # a choice of arrays over a choice, and an array read by its old name
 # after a loop that only reads it.
 # A test of the reader of such functions (`DoArr.lean`, `ArrPlain.lean`),
-# of the rules for regions (`formal/Adder/Proof/Region.lean`, `ArrLoop.lean`,
+# of the rules for regions (`formal/Tarn/Proof/Region.lean`, `ArrLoop.lean`,
 # `carr` in `Check.lean`), of the bounds an entry is read or written
 # under with no test of its index (`Facts.lean`, found by `src/bounds.rs`),
 # of the upper check of a kernel that keeps arrays (`RefineArr.lean`) and
@@ -29,7 +29,7 @@
 # proofs  rewrite only the Lean files that prove them.
 
 ROOT    := ../..
-ADDER   := $(ROOT)/target/release/adder
+TARN   := $(ROOT)/target/release/tarn
 EVMRUN  := $(ROOT)/target/release/evmrun
 CALLS   := $(ROOT)/target/release/array-rs
 GEN     := lake env lean --run Gen.lean
@@ -112,9 +112,9 @@ check: lean tamper diff cost rom nested slices workspace scoped precompiles vers
 # generation of the region proof for the winning nested-loop schedule.
 .PHONY: optimization
 optimization: tools variants
-	cd optimization && ../$(ADDER) build
-	grep -q 'pairStep' optimization/.adder/out/mix.frames
-	cd optimization && ../$(ADDER) verify
+	cd optimization && ../$(TARN) build
+	grep -q 'pairStep' optimization/.tarn/out/mix.frames
+	cd optimization && ../$(TARN) verify
 
 # Force each rewrite even when another candidate would win on gas.
 # Rebuild the proof against the original kernel and execute the result.
@@ -123,19 +123,19 @@ variants: tools lean
 	mkdir -p out
 	# Packing the only live ROM must still produce a region certificate.
 	cd formal && $(EXPORT) tariff > ../out/tariff.graph
-	$(ADDER) __candidate out/tariff.graph out/packed --reduce-words 1
+	$(TARN) __candidate out/tariff.graph out/packed --reduce-words 1
 	grep -q '^REGIONS ' out/packed/code.plan
 	test "$$(grep -c '^rom ' out/packed/code.ir)" = 0
 	cd formal && $(GEN) tariff structured Packed ../out/packed/code.hex ../out/packed/code.facts \
 	  ../out/packed/code.plan ../out/packed/code.low ../out/packed/Proof.lean
 	cd formal && lake env lean ../out/packed/Proof.lean
 	$(EVMRUN) diff baseline/out-r500/Rom.sol/Tariff.json out/packed/code.hex 1 5000 16b51928
-	cd formal && lake build Arr.Optimizations Adder.Gen.GenArr
+	cd formal && lake build Arr.Optimizations Tarn.Gen.GenArr
 	cd formal && lake env lean --run Optimizations.lean > ../out/updates.graph
 	set -e; for mode in 1 2 3 4 32 34 forward reduce-words; do \
 	  dir=out/updates-$$mode; \
 	  case $$mode in [1-4]|32|34) flags="--expand $$mode";; *) flags="--$$mode 1";; esac; \
-	  $(ADDER) __candidate out/updates.graph $$dir --runs 200 --turns 8 --hot 1 \
+	  $(TARN) __candidate out/updates.graph $$dir --runs 200 --turns 8 --hot 1 \
 	    --stride-bounds 1 --hot-body 0 --word-bounds 1 --static-entries 1 $$flags; \
 	  case $$mode in \
 	    32|34) grep -q '^THEN$$' $$dir/code.rewrite && grep -Eq "^SITE [0-9]+ $${mode#3} 4$$" $$dir/code.rewrite;; \
@@ -237,11 +237,11 @@ regen: tools
 	mkdir -p out
 	cd formal && lake build Arr.Functions Arr.Rom Arr.Nested Arr.Slices Arr.Workspace Arr.Scoped Arr.Precompiles Arr.Versions Arr.Resize
 	cd formal && for k in $(KERNELS) compact; do $(EXPORT) $$k > ../out/$$k.graph || exit 1; done
-	for k in $(SINGLE); do $(ADDER) lean out/$$k.graph artifacts $$k || exit 1; done
-	for k in $(NESTED); do $(ADDER) lean out/$$k.graph artifacts $$k --shapes 0 --beam 3 --again 0 || exit 1; done
-	$(ADDER) lean out/filter-pair.graph artifacts filter-pair --shapes 0 --beam 4 --again 0 --moves 3 --swap 6 --places 16 --turn-jumps 1 --hot 1
-	$(ADDER) lean out/odd-totals.graph artifacts odd-totals --shapes 0 --beam 10 --again 1 --swap 6
-	$(ADDER) lean out/compact.graph artifacts compact --shapes 0 --beam 3 --again 0 --swap 6 --places 9
+	for k in $(SINGLE); do $(TARN) lean out/$$k.graph artifacts $$k || exit 1; done
+	for k in $(NESTED); do $(TARN) lean out/$$k.graph artifacts $$k --shapes 0 --beam 3 --again 0 || exit 1; done
+	$(TARN) lean out/filter-pair.graph artifacts filter-pair --shapes 0 --beam 4 --again 0 --moves 3 --swap 6 --places 16 --turn-jumps 1 --hot 1
+	$(TARN) lean out/odd-totals.graph artifacts odd-totals --shapes 0 --beam 10 --again 1 --swap 6
+	$(TARN) lean out/compact.graph artifacts compact --shapes 0 --beam 3 --again 0 --swap 6 --places 9
 	$(MAKE) proofs
 
 proofs:
@@ -314,7 +314,7 @@ scoped: tools
 	# On either side of the join only the selected region is hashed.
 	# Use a fresh layout so a change in scheduling is exercised by check.
 	cd formal && $(EXPORT) scaled > ../out/scaled.graph
-	$(ADDER) lean out/scaled.graph out scaled --shapes 0 --again 0 --beam 3
+	$(TARN) lean out/scaled.graph out scaled --shapes 0 --again 0 --beam 3
 	for n in 0 2; do \
 	  data=$$(printf 'f8db3cf2%064x%064x%064x' $$n 4 5); \
 	  $(EVMRUN) trace out/scaled.hex $$data > out/scaled-$$n.trace || exit 1; \

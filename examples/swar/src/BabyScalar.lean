@@ -1,11 +1,11 @@
-import Adder.Prelude
-import Adder.Swar
-open Adder.Surface Adder.Swar
-open scoped Adder.Surface.View
+import Tarn.Prelude
+import Tarn.Swar
+open Tarn.Surface Tarn.Swar
+open scoped Tarn.Surface.View
 
 
-open Adder.Prelude in
-def BabyScalar.compute : View (List Nat) := View.withCall <| adder_do
+open Tarn.Prelude in
+def BabyScalar.compute : View (List Nat) := View.withCall <| tarn_do
   let s ← View.loadWord 0
   let mut buf := Array.replicate 64 (0 : Nat)
   unchecked do

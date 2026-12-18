@@ -41,7 +41,7 @@ pub fn sphincs(up: &Path, generator: Generator) -> Result {
 }
 
 pub fn roundtrip() -> Result {
-    let world = World::new(&hex(&read("mixed-returns/.adder/out/mixed.hex")?));
+    let world = World::new(&hex(&read("mixed-returns/.tarn/out/mixed.hex")?));
     let call = |sig: &str, args: &[&str], expected: &str| -> Result {
         let data = output(Command::new("cast").args(["calldata", sig]).args(args))?;
         let result = world.call(&hex(&data));
@@ -133,7 +133,7 @@ pub fn compare() -> Result {
     let out = scratch.path();
     let examples = root().join("examples");
     let showcase = examples.join("highlevel");
-    let adder = root().join("target/release/adder");
+    let tarn = root().join("target/release/tarn");
     output(
         Command::new("lake")
             .args(["env", "lean", "--run", "Bench.lean"])
@@ -150,7 +150,7 @@ pub fn compare() -> Result {
         "manual",
         "inputs",
     ] {
-        let mut build = Command::new(&adder);
+        let mut build = Command::new(&tarn);
         build
             .arg("lean")
             .arg(out.join(format!("{name}.graph")))
@@ -184,13 +184,13 @@ pub fn compare() -> Result {
     }
     compare_calls(
         &runtime("sum-checked"),
-        &showcase.join(".adder/out/sum.hex"),
+        &showcase.join(".tarn/out/sum.hex"),
         &sums,
         |_| 62,
     )?;
     compare_calls(
         &runtime("verify-checked"),
-        &showcase.join("merklePath/.adder/out/verify.hex"),
+        &showcase.join("merklePath/.tarn/out/verify.hex"),
         &paths,
         // The project decoder costs 91 extra gas. Each four-sibling group
         // saves a swap, while each remaining sibling needs one extra swap.
@@ -200,10 +200,10 @@ pub fn compare() -> Result {
         ("", "sum", "sum", &sums),
         ("merklePath", "merkle", "verify", &paths),
     ] {
-        let a = showcase.join(sub).join(".adder");
+        let a = showcase.join(sub).join(".tarn");
         let project = Path::new("typed-abi").join(typed);
-        output(Command::new(&adder).current_dir(&project).arg("build"))?;
-        let b = project.join(".adder");
+        output(Command::new(&tarn).current_dir(&project).arg("build"))?;
+        let b = project.join(".tarn");
         identical(&a.join("Export.graph"), &b.join("Export.graph"))?;
         let file = format!("out/{name}.hex");
         identical(&a.join(&file), &b.join(&file))?;
@@ -236,17 +236,17 @@ pub fn compare() -> Result {
         let project = out.join(baseline);
         fs::create_dir_all(project.join("src"))?;
         let mut manifest: toml::Value =
-            toml::from_str(&read(showcase.join(sub).join("Adder.toml"))?)?;
-        manifest["adder_path"] = toml::Value::String(root().display().to_string());
+            toml::from_str(&read(showcase.join(sub).join("Tarn.toml"))?)?;
+        manifest["tarn_path"] = toml::Value::String(root().display().to_string());
         manifest["entry"] = toml::Value::String(entry.into());
-        fs::write(project.join("Adder.toml"), toml::to_string(&manifest)?)?;
+        fs::write(project.join("Tarn.toml"), toml::to_string(&manifest)?)?;
         fs::copy(source, project.join("src/Main.lean"))?;
-        output(Command::new(&adder).current_dir(&project).arg("build"))?;
+        output(Command::new(&tarn).current_dir(&project).arg("build"))?;
         identical(
-            &project.join(".adder/Export.graph"),
+            &project.join(".tarn/Export.graph"),
             &out.join(format!("{baseline}.graph")),
         )?;
-        let file = format!(".adder/out/{name}.hex");
+        let file = format!(".tarn/out/{name}.hex");
         let a = project.join(&file);
         let b = showcase.join(sub).join(file);
         identical(&a, &b)?;

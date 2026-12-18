@@ -7,10 +7,10 @@
     | .number => s!"Returns [{value}]"
     | .list => s!"Returns ({value})"
     | .outcome => s!"Runs ({value})"
-    | .may => s!"Runs (_root_.Adder.Outcome.of ({value}))"
+    | .may => s!"Runs (_root_.Tarn.Outcome.of ({value}))"
   let env ← getEnv
-  let claim := if Adder.Prelude.pairedReturn env then
+  let claim := if Tarn.Prelude.pairedReturn env then
     s!"Pair (_root_.{f}.response cd)"
-  else if (Adder.Prelude.returnSlots env).isSome then
+  else if (Tarn.Prelude.returnSlots env).isSome then
     s!"Dynamic (_root_.{f}.response cd)" else claim
   IO.FS.writeFile "@MODULE@.spec" claim

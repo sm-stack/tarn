@@ -2,7 +2,7 @@ name = "control"
 defaultTargets = ["Control"]
 
 [[require]]
-name = "adder"
+name = "tarn"
 path = "../../../formal"
 
 [[lean_lib]]

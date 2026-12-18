@@ -1,6 +1,6 @@
-import Adder.Prelude
+import Tarn.Prelude
 
-namespace Adder.SurfaceAbiTest
+namespace Tarn.SurfaceAbiTest
 
 structure Receipt where
   owner : Address
@@ -10,7 +10,7 @@ def submit [CallCtx] (_ : Surface.BytesSlice) (_ : Array Bytes32) (n : U256)
     (pair : Address × Bool) : May (Receipt × U256) :=
   pure (⟨pair.1, pair.2⟩, n)
 
-def commitment (owner : Address) (data : Surface.BytesSlice) : Surface.View Bytes32 := adder_do
+def commitment (owner : Address) (data : Surface.BytesSlice) : Surface.View Bytes32 := tarn_do
   let tag ← data.readBytes18 0
   Surface.keccak (owner, tag)
 
@@ -37,10 +37,10 @@ run_cmd do
 #guard_msgs in
 @[external] def ambiguous (x : Nat) : U256 := .ofNat x
 
-end Adder.SurfaceAbiTest
+end Tarn.SurfaceAbiTest
 
-namespace Adder.SurfaceAbiTest.Packed
-open Adder.Surface Adder.Surface.View
+namespace Tarn.SurfaceAbiTest.Packed
+open Tarn.Surface Tarn.Surface.View
 
 set_option maxRecDepth 4096
 
@@ -56,7 +56,7 @@ packedLayout! Bounded [n : u16, nonpayable, slice body : n max < 256, rest tail]
 
 -- This also pins the single combined length check and the guard order.
 set_option maxHeartbeats 2000000 in
-example : Bounded.read = (adder_do
+example : Bounded.read = (tarn_do
     let n := wshr 240 (← View.loadWord 0)
     require! (← View.callValue) == 0
     require! n < 256
@@ -109,4 +109,4 @@ packedLayout! Invalid [n : u256,
   slice x : n max 0x8000000000000000000000000000000000000000000000000000000000000000,
   slice y : n max 0x8000000000000000000000000000000000000000000000000000000000000000] <=
 
-end Adder.SurfaceAbiTest.Packed
+end Tarn.SurfaceAbiTest.Packed

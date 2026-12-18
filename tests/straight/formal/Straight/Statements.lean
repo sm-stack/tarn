@@ -7,7 +7,7 @@ is meant to be used.
 `wide_bytecode` state ordinary Lean functions. To read them takes the
 functions (`Straight/Mix.lean`, `Straight/Sixteen.lean`,
 `Straight/Wide.lean`), the arithmetic they are
-written with (`formal/Adder/Plain.lean`, and `P` in `Lang.lean`),
+written with (`formal/Tarn/Plain.lean`, and `P` in `Lang.lean`),
 `List.foldl`, and `Evm.lean` with `Call` and `W`: nothing of the kernel
 language.
 
@@ -18,7 +18,7 @@ language.
 The checker, its soundness proof and the generated artifact files need no
 review: Lean's kernel checks them.
 -/
-import Adder.Proof.Sound
+import Tarn.Proof.Sound
 import Straight.Mix
 import Straight.MixArtifact
 import Straight.Sixteen
@@ -28,7 +28,7 @@ import Straight.SixteenBuildArtifact
 import Straight.Wide
 import Straight.WideArtifact
 
-open Adder
+open Tarn
 
 namespace Straight
 

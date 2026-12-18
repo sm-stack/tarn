@@ -1,14 +1,14 @@
-import Adder.Proof.Simplify
+import Tarn.Proof.Simplify
 import Address
 
-open leanSphincs.Spec Adder Adder.Surface
+open leanSphincs.Spec Tarn Tarn.Surface
 -- Relate the EVM's path decisions and shared hash chains to byte-list folds.
 namespace Bridge
 
 set_option maxHeartbeats 1200000
 
 section
-open Adder.Surface.View
+open Tarn.Surface.View
 theorem opAdd (x y : Nat) : x + y = wadd x y := rfl
 theorem opMul (x y : Nat) : x * y = wmul x y := rfl
 theorem opSub (x y : Nat) : x - y = wsub x y := rfl
@@ -82,7 +82,7 @@ theorem climb_eq (cd : Call) (hc : Matches cd)
     simp only [b, ite_true, ite_false, read_high _ _ (by decide : 20 ≤ 32),
       compress, addr, adrs, headBytes, List.append_assoc]
 
-theorem remaining (d i : Nat) (hd : d < Adder.W) (hi : i < 40) :
+theorem remaining (d i : Nat) (hd : d < Tarn.W) (hi : i < 40) :
     wand (wshr (252 - 4*i) (wnot d)) 15 = 15 - digit d i := by
   have h := Kernel.Simplify.complement_extract (s := 252 - 4*i) (k := 4) hd (by omega)
   simp only [Kernel.Simplify.clip, Nat.shiftRight_eq_div_pow,
@@ -97,12 +97,12 @@ def part (cd : Call) (seed : Nat) (a : Loc)
     (value := slice (dataOf cd) (pos+4+20*i) 20)
 
 theorem cascade_eq (cd : Call) (seed address : Nat)
-    (pos digits i : Nat) (bound : digits < Adder.W) (hi : i < 40) :
+    (pos digits i : Nat) (bound : digits < Tarn.W) (hi : i < 40) :
     endpoint (cd := cd) (seed := seed) (address := address) (pos := pos)
       (counts := wnot digits) (shift := 252 - 4*i) =
     foldRange (lo := digit digits i) (hi := 15) (init := cd pos)
       (step := fun j h => digest cd (node seed, (⟨address⟩ : BytesN 21),
-        Adder.Surface.UInt8.ofNat j, node h)) := by
+        Tarn.Surface.UInt8.ofNat j, node h)) := by
   have hd : digit digits i < 16 := Nat.mod_lt _ (by decide)
   rw [endpoint, fold_eq]
   simp only [opAnd, opShr, remaining digits i bound hi]
@@ -111,7 +111,7 @@ theorem cascade_eq (cd : Call) (seed address : Nat)
 
 theorem end_eq (cd : Call) (hc : Matches cd)
     (seed : Nat) (a : Loc) (ha : Small a)
-    (pos d i : Nat) (hd : d < Adder.W) (hi : i < 40) :
+    (pos d i : Nat) (hd : d < Tarn.W) (hi : i < 40) :
     high 20 (endpoint (cd := cd) (seed := seed)
       (pos := pos+4+20*i) (counts := wnot d) (shift := 252 - 4*i)
       (address := wor (keyed a) (wshl 112 i))) =

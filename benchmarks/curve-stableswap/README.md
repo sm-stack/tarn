@@ -1,6 +1,6 @@
 # Curve StableSwap-NG Math
 
-[Lean contract](src/Main.lean) · [Manifest](Adder.toml) · [Solidity reference](test/Reference.sol) · [Forge tests](test/CurveStableSwap.t.sol)
+[Lean contract](src/Main.lean) · [Manifest](Tarn.toml) · [Solidity reference](test/Reference.sol) · [Forge tests](test/CurveStableSwap.t.sol)
 
 This benchmark implements four pure calculations in one Osaka runtime.
 The specification target is [Curve StableSwap-NG at
@@ -16,19 +16,19 @@ No Curve or Snekmate Vyper source is included. See [LICENSE](LICENSE).
 | `get_y_D(uint256,int128,uint256[],uint256,uint256)` | `0x7982c340` | Remaining balance at a target invariant |
 | `exp(int256)` | `0xe46751e3` | Natural exponential in 18-decimal fixed point |
 
-Each `@[external]` method returns `View U256`. Adder derives the four
+Each `@[external]` method returns `View U256`. Tarn derives the four
 selectors, enforces sign extension for `I128` and interprets the `I256`
 exponential input as two’s complement. Valid negative indices fail the
-unsigned bound against the coin count. Adder emits `view` in its JSON ABI.
+unsigned bound against the coin count. Tarn emits `view` in its JSON ABI.
 The Solidity reference declares the functions `pure`.
 
-All four methods use `adder_do`, including the bound proof in the return
+All four methods use `tarn_do`, including the bound proof in the return
 value of `exp`.
 The pool loops use checked `U256` arithmetic for sums, products, differences
 and quotients. The compiler tests the high 128 bits of the square operand
 for overflow and combines adjacent checks with identical panic data.
 This can do extra arithmetic on a failing path. The first failure still
-determines the exact revert bytes. Run `adder inspect --expanded` to see
+determines the exact revert bytes. Run `tarn inspect --expanded` to see
 the Core operations.
 
 ## Input and failure rules
@@ -50,9 +50,9 @@ the Core operations.
 
 ## Verification boundary
 
-Adder checked 11 proof modules with `Adder.Kernel.GenArr`. For every call `cd`, `Verified.bytecode`
-proves `Adder.Runs cd Verified.code (Adder.Outcome.of (contract.entry cd))`.
-This covers dispatch, decoding, arithmetic, returns and reverts in Adder’s
+Tarn checked 11 proof modules with `Tarn.Kernel.GenArr`. For every call `cd`, `Verified.bytecode`
+proves `Tarn.Runs cd Verified.code (Tarn.Outcome.of (contract.entry cd))`.
+This covers dispatch, decoding, arithmetic, returns and reverts in Tarn’s
 gasless EVM model. Agreement with Solidity is tested. The theorem does
 not establish equivalence to an upstream deployment, convergence of the
 real-valued equations, approximation error or sufficient gas.
@@ -76,7 +76,7 @@ optimizer runs, targeting Prague. Forge switches execution to Osaka and
 asserts the active fork. Deployment measures the gas delta around `CREATE`
 with creation bytes already in memory, including code deposit.
 
-| Metric | Adder | Solidity |
+| Metric | Tarn | Solidity |
 | --- | ---: | ---: |
 | Runtime bytes | 2,272 | 2,825 |
 | Deployment gas | 487,008 | 597,800 |
@@ -89,7 +89,7 @@ to coin zero and solves for the last coin. The withdrawal solves for the
 last coin at 99% of D. The total includes the first 13 rows below.
 The last two rows check the exponential boundaries.
 
-| Fixture | Adder | Solidity |
+| Fixture | Tarn | Solidity |
 | --- | ---: | ---: |
 | USDC/USDT · `get_D` | 1,698 | 2,833 |
 | USDC/USDT · `get_y` | 3,022 | 6,565 |
@@ -107,7 +107,7 @@ The last two rows check the exponential boundaries.
 | `exp(−41446531673892822313)` | 131 | 269 |
 | `exp(135305999368893231588)` | 409 | 592 |
 
-Additional Forge measurements show Adder / Solidity gas.
+Additional Forge measurements show Tarn / Solidity gas.
 
 | Pool | `get_D` | `get_y` | `get_y_D` |
 | --- | ---: | ---: | ---: |
@@ -125,16 +125,16 @@ export LEAN_NUM_THREADS=2 CHECK_JOBS=2 CARGO_BUILD_JOBS=2 RAYON_NUM_THREADS=2
 cargo build --release --workspace
 export PATH="$PWD/target/release:$PATH"
 cd benchmarks/curve-stableswap
-adder check
-adder test
-adder build --strict-trials -j 2 --opt-jobs 2
-adder inspect --expanded
-adder verify -j 2
-adder audit --no-cache -j 2
+tarn check
+tarn test
+tarn build --strict-trials -j 2 --opt-jobs 2
+tarn inspect --expanded
+tarn verify -j 2
+tarn audit --no-cache -j 2
 forge test -vv
 ```
 
-`adder test` compares the 13 binary calldata fixtures with the Lean entry.
-For a fast iteration, use `ADDER_FAST=true forge test` immediately after
-`adder test`. The default Forge run deploys the release creation code and
+`tarn test` compares the 13 binary calldata fixtures with the Lean entry.
+For a fast iteration, use `TARN_FAST=true forge test` immediately after
+`tarn test`. The default Forge run deploys the release creation code and
 checks the installed runtime against the bytecode file.

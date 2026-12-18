@@ -2,13 +2,13 @@
 Check scheduling and capture layouts independently of code generation,
 then exercise the reader and the kernel-checked literal equations.
 -/
-import Adder.Prelude
+import Tarn.Prelude
 
-namespace Adder.ApPassTest
+namespace Tarn.ApPassTest
 
-/-- info: 'Adder.Ap.thin_sound' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.Ap.thin_sound' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
-#print axioms Adder.Ap.thin_sound
+#print axioms Tarn.Ap.thin_sound
 
 private def loop (body : Ap) (rest : Ap := .ret []) : Ap :=
   .loop (.num 3) [false] [.w (.num 0)] [.num 2] true [10,11,12] body 13 rest
@@ -59,27 +59,27 @@ example : captures total.beforeThin = [1, 2] := rfl
 example : captures total.body = [2] := rfl
 example : total.body = total.beforeThin.thin := total.thinEq
 
-/-- info: 'Adder.ApPassTest.total.outcome' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.ApPassTest.total.outcome' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms total.outcome
 
-/-- info: 'Adder.Ap.guardArms_sound' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms Adder.Ap.guardArms_sound
-/-- info: 'Adder.Ap.consumerJoin_sound' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms Adder.Ap.consumerJoin_sound
-/-- info: 'Adder.Ap.schedule_sound' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms Adder.Ap.schedule_sound
-/-- info: 'Adder.Ap.scheduleFns_sound' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms Adder.Ap.scheduleFns_sound
+/-- info: 'Tarn.Ap.guardArms_sound' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Tarn.Ap.guardArms_sound
+/-- info: 'Tarn.Ap.consumerJoin_sound' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Tarn.Ap.consumerJoin_sound
+/-- info: 'Tarn.Ap.schedule_sound' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Tarn.Ap.schedule_sound
+/-- info: 'Tarn.Ap.scheduleFns_sound' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Tarn.Ap.scheduleFns_sound
 
-/-- info: 'Adder.Ap.Schedule.Buffer.liftEq' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms Adder.Ap.Schedule.Buffer.liftEq
-/-- info: 'Adder.Ap.scheduleFrom_sound' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms Adder.Ap.scheduleFrom_sound
-/-- info: 'Adder.Read.scheduleRun' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms Adder.Read.scheduleRun
-/-- info: 'Adder.Read.scheduleFnsRun' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms Adder.Read.scheduleFnsRun
+/-- info: 'Tarn.Ap.Schedule.Buffer.liftEq' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Tarn.Ap.Schedule.Buffer.liftEq
+/-- info: 'Tarn.Ap.scheduleFrom_sound' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Tarn.Ap.scheduleFrom_sound
+/-- info: 'Tarn.Read.scheduleRun' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Tarn.Read.scheduleRun
+/-- info: 'Tarn.Read.scheduleFnsRun' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Tarn.Read.scheduleFnsRun
 
 private def test : Cnd := .lt (.var 1) (.num 3)
 private def update : Ap := .arr 2 (.aset 0 (.num 0) (.var 1)) (.ret [.a 2])
@@ -172,7 +172,7 @@ example : hasLoop guarded.raw = false := rfl
 example : hasLoop guarded.body = true := rfl
 example : guarded.fns.any (fun fn => hasLoop fn.2) = true := rfl
 
-/-- info: 'Adder.ApPassTest.guarded.outcome' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.ApPassTest.guarded.outcome' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms guarded.outcome
 
-end Adder.ApPassTest
+end Tarn.ApPassTest

@@ -12,7 +12,7 @@
 //! returned, or `revert`. An array may start past the words before it and
 //! be followed by more data: both are still what Solidity accepts.
 
-use adder::field::P;
+use tarn::field::P;
 use ruint::aliases::U256;
 
 struct Rng(u64);

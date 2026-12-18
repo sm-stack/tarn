@@ -65,7 +65,7 @@ pub(super) fn cause(out: &evmrun::Outcome, spans: &str) -> String {
     }
 }
 
-// Read once, before entering .adder. Trials and cache keys use the same snapshot.
+// Read once, before entering .tarn. Trials and cache keys use the same snapshot.
 fn read_calldata(root: &Path, path: &Path) -> Result<Vec<u8>> {
     if path.is_absolute() {
         return Err("expected a project-relative path inside the project".into());
@@ -432,7 +432,7 @@ mod tests {
         let mut cases = p.selected();
         assert_eq!(cases.len(), 1);
         assert_eq!(cases[0].cost(10), 70);
-        let sig = adder::pack::Signature::parse("pair(uint256,uint256)(uint256,uint256)").unwrap();
+        let sig = tarn::pack::Signature::parse("pair(uint256,uint256)(uint256,uint256)").unwrap();
         let abi = deploy::abi_json(&[sig]);
         assert!(resolve(&mut cases.clone(), &[]).is_err());
         assert!(resolve(&mut cases.clone(), &[abi[0].clone(), abi[0].clone()]).is_err());

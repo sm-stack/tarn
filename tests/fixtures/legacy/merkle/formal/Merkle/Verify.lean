@@ -21,10 +21,10 @@ Which of two words is hashed first is written with `choose`, on a word
 that is 0 or 1: the compiler then stores one word where that bit says and
 takes no branch.
 -/
-import Adder.Prelude
+import Tarn.Prelude
 
-open Adder
-open scoped Adder.Prelude
+open Tarn
+open scoped Tarn.Prelude
 
 namespace Merkle
 

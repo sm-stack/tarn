@@ -1,12 +1,12 @@
 -- SPDX-License-Identifier: MIT
-import Adder.Prelude
-import Adder.Precompiles
-open Adder.Core
-open Adder.Surface
+import Tarn.Prelude
+import Tarn.Precompiles
+open Tarn.Core
+open Tarn.Surface
 
 namespace Field384
 @[pure] abbrev Limb := Nat
-open scoped Adder.Surface.WordOps
+open scoped Tarn.Surface.WordOps
 
 /-- Big endian 128 + 256 bits. Field operations return canonical residues. -/
 structure F where
@@ -27,14 +27,14 @@ def b : F := ⟨0xb3312fa7e23ee7e4988e056be3f82d19, 0x181d9c6efe8141120314088f50
 @[pure] def zero : F := ⟨0, 0⟩
 @[pure] def one : F := ⟨0, 1⟩
 @[pure] def infinity : Point := ⟨zero, zero⟩
-@[pure] def isZero (x : F) : Nat := Adder.wiszero (x.hi ||| x.lo)
-@[pure] def equal (x y : F) : Nat := Adder.weq x.hi y.hi &&& Adder.weq x.lo y.lo
+@[pure] def isZero (x : F) : Nat := Tarn.wiszero (x.hi ||| x.lo)
+@[pure] def equal (x y : F) : Nat := Tarn.weq x.hi y.hi &&& Tarn.weq x.lo y.lo
 @[pure] def below (x y : F) : Nat :=
-  Adder.wlt x.hi y.hi ||| (Adder.weq x.hi y.hi &&& Adder.wlt x.lo y.lo)
+  Tarn.wlt x.hi y.hi ||| (Tarn.weq x.hi y.hi &&& Tarn.wlt x.lo y.lo)
 
 -- Only the limb arithmetic wraps. Carry and borrow are explicit.
 
-@[pure] def carry (a b : Limb) : Limb := Adder.wlt a b
+@[pure] def carry (a b : Limb) : Limb := Tarn.wlt a b
 
 @[pure] def plus (a b : F) : F :=
   let lo := a.lo + b.lo
@@ -69,7 +69,7 @@ def normalize (a : F) : F :=
 
 -- Recover the high word of a 512-bit product by CRT mod 2^256 and 2^256-1.
 def high (a b lo : Limb) : Limb :=
-  let m := Adder.wmulmod a b 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+  let m := Tarn.wmulmod a b 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
   m - lo - carry m lo
 
 @[internal] def wide (ah al bh bl : Nat) : Nat × Nat × Nat :=
@@ -105,50 +105,50 @@ def solinas (hi mid lo : Limb) : F :=
 @[pure] def sq (a : F) : F := mul a a
 
 -- Both MODEXP layouts have a 64-byte output and nine input words.
-def power (baseLen expLen a b c d mh ml : Nat) : View (Nat × Nat) := adder_do
+def power (baseLen expLen a b c d mh ml : Nat) : View (Nat × Nat) := tarn_do
   let words := #[baseLen, expLen, 64, a, b, c, d, mh, ml]
   let some hi ← preArray .modexp words 0 9 1 | revert! []
   let some lo ← preArray .modexp words 0 9 2 | revert! []
   return (hi, lo)
 
-def scalarMul (ah al bh bl : Nat) : View (Nat × Nat) := adder_do
+def scalarMul (ah al bh bl : Nat) : View (Nat × Nat) := tarn_do
   let (hi, mid, lo) := wide ah al bh bl
   power 96 32 hi mid lo 1 n.hi n.lo
 
 -- Fermat, for m = n or p (both have low word > 2).
-def inverse (ah al mh ml : Nat) : View (Nat × Nat) := adder_do
+def inverse (ah al mh ml : Nat) : View (Nat × Nat) := tarn_do
   power 64 64 ah al mh (ml - 2) mh ml
 
-def read384 (off : Nat) : View F := adder_do
+def read384 (off : Nat) : View F := tarn_do
   let top ← View.loadWord off
-  let lo ← View.loadWord (Adder.wadd off 16)
+  let lo ← View.loadWord (Tarn.wadd off 16)
   return ⟨top >>> 128, lo⟩
 
-def readHash (hash : BytesSlice) : View F := adder_do
+def readHash (hash : BytesSlice) : View F := tarn_do
   require! hash.len <= 48, stringPayload "U384: not 384"
   -- Load ending at the slice boundary. Mask bytes before the digest.
-  let stop := Adder.wadd hash.off hash.len
-  let hi ← View.loadWord (Adder.wsub stop 48)
-  let lo ← View.loadWord (Adder.wsub stop 32)
+  let stop := Tarn.wadd hash.off hash.len
+  let hi ← View.loadWord (Tarn.wsub stop 48)
+  let lo ← View.loadWord (Tarn.wsub stop 32)
   let bits : Limb := hash.len * 8
   return ⟨(hi >>> 128) &&& ((1 <<< (bits - 256)) - 1) * (1 - carry bits 256),
           lo &&& ((1 <<< bits) - 1)⟩
 
-def inputs (signature pubKey : BytesSlice) : View (F × F × Point) := adder_do
+def inputs (signature pubKey : BytesSlice) : View (F × F × Point) := tarn_do
   require! signature.len == 96 && pubKey.len == 96, stringPayload "U384: not 768"
   let r ← read384 signature.off
-  let s ← read384 (Adder.wadd signature.off 48)
+  let s ← read384 (Tarn.wadd signature.off 48)
   let x ← read384 pubKey.off
-  let y ← read384 (Adder.wadd pubKey.off 48)
+  let y ← read384 (Tarn.wadd pubKey.off 48)
   return (r, s, ⟨x, y⟩)
 
 @[pure] def selectF (flag : Nat) (x y : F) : F :=
-  ⟨Adder.choose flag x.hi y.hi, Adder.choose flag x.lo y.lo⟩
+  ⟨Tarn.choose flag x.hi y.hi, Tarn.choose flag x.lo y.lo⟩
 
 @[pure] def selectPoint (flag : Nat) (x y : Point) : Point :=
   ⟨selectF flag x.x y.x, selectF flag x.y y.y⟩
 
-def canonical (x m : F) := Adder.wiszero (isZero x) &&& below x m
+def canonical (x m : F) := Tarn.wiszero (isZero x) &&& below x m
 
 def validLimbs (rh rl sh sl xh xl yh yl : Nat) : Nat :=
   let r : F := ⟨rh, rl⟩

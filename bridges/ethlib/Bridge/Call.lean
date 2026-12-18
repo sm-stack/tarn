@@ -1,7 +1,7 @@
 import Bridge.Loop
 
 namespace Osaka
-open EthLib.Base EthLib.Execution.Evm Adder
+open EthLib.Base EthLib.Execution.Evm Tarn
 
 theorem grant_eq (requested left memory extra : Nat) (paid : extra + memory ≤ left) :
     (messageCallGas .fusaka 0 requested left memory extra).subCall =

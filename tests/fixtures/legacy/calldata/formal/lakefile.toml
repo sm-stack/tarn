@@ -2,7 +2,7 @@ name = "calldata"
 defaultTargets = ["Calldata"]
 
 [[require]]
-name = "adder"
+name = "tarn"
 path = "../../../../../formal"
 
 [[lean_lib]]

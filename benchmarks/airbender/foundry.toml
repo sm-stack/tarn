@@ -8,9 +8,9 @@ optimizer = true
 optimizer_runs = 10000
 bytecode_hash = "none"
 cbor_metadata = false
-out = ".adder/forge-out"
-cache_path = ".adder/forge-cache"
+out = ".tarn/forge-out"
+cache_path = ".tarn/forge-cache"
 fs_permissions = [
   { access = "read", path = "./fixtures" },
-  { access = "read", path = "./.adder/out" },
+  { access = "read", path = "./.tarn/out" },
 ]

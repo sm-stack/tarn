@@ -2,7 +2,7 @@
 pragma solidity 0.8.39;
 
 import {LeanSphincs} from "./LeanSphincs.sol";
-import {Sphincs160Deploy} from "../.adder/out/Sphincs160Deploy.sol";
+import {Sphincs160Deploy} from "../.tarn/out/Sphincs160Deploy.sol";
 
 interface Vm {
     struct Gas {
@@ -20,7 +20,7 @@ contract LeanSphincs160Test {
     event log_named_uint(string key, uint256 value);
     Vm constant vm = Vm(address(uint160(uint256(keccak256("hevm cheat code")))));
     address immutable sol = address(new LeanSphincs());
-    address immutable adder = address(Sphincs160Deploy.deploy());
+    address immutable tarn = address(Sphincs160Deploy.deploy());
     uint256 constant SIZE = 6980;
     uint256 constant SIG = 6772;
 
@@ -50,24 +50,24 @@ contract LeanSphincs160Test {
 
     function both(bytes memory cd, bool expected) internal view {
         check(sol, cd, expected);
-        check(adder, cd, expected);
+        check(tarn, cd, expected);
     }
 
     function testVectors() public {
         emit log_named_uint("Solidity bytes", sol.code.length);
-        emit log_named_uint("Adder bytes", adder.code.length);
-        require(adder.code.length > 0 && adder.code.length < 24576);
+        emit log_named_uint("Tarn bytes", tarn.code.length);
+        require(tarn.code.length > 0 && tarn.code.length < 24576);
         // Ten positives, then six bad sums and 21 bad roots.
         bytes memory all = vm.readFileBinary("test/vectors.bin");
         for (uint256 i; i < 37; ++i) {
             bytes memory cd = vector(all, i);
             check(sol, cd, i < 10);
             uint256 baseline = vm.lastCallGas().gasTotalUsed;
-            check(adder, cd, i < 10);
+            check(tarn, cd, i < 10);
             uint256 used = vm.lastCallGas().gasTotalUsed;
             emit log_named_uint("Vector", i);
             emit log_named_uint("Solidity gas", baseline);
-            emit log_named_uint("Adder gas", used);
+            emit log_named_uint("Tarn gas", used);
             if (i < 10) require(used < baseline, "valid signature gas regression");
         }
     }
@@ -149,7 +149,7 @@ contract LeanSphincs160Test {
                 uint256 size = sizes[j];
                 assembly ("memory-safe") { mstore(cd, size) }
                 (bool a, bytes memory x) = sol.staticcall(cd);
-                (bool b, bytes memory y) = adder.staticcall(cd);
+                (bool b, bytes memory y) = tarn.staticcall(cd);
                 require(!a && !b && x.length == 0 && y.length == 0, "expected empty revert");
             }
         }

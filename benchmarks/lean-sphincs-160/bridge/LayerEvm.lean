@@ -1,6 +1,6 @@
 import RecoverEvm
 
-open leanSphincs.Spec Adder Adder.Surface
+open leanSphincs.Spec Tarn Tarn.Surface
 -- A layer first recovers the one-time public key and then authenticates it.
 namespace Bridge
 

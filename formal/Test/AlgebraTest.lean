@@ -1,9 +1,9 @@
-import Adder.Gen.GenArr
-import Adder.Gen.Gen
-import Adder.Proof.Rewrite
-import Adder.Proof.PackLow
+import Tarn.Gen.GenArr
+import Tarn.Gen.Gen
+import Tarn.Proof.Rewrite
+import Tarn.Proof.PackLow
 
-namespace Adder.Kernel.AlgebraTest
+namespace Tarn.Kernel.AlgebraTest
 open Simplify
 def ctx (nodes : List Node) : Ctx :=
   ⟨Gen.ofList nodes, nodes.length, (Gen.tableOf []).1, 0, [], []⟩
@@ -117,7 +117,7 @@ private def stackAfter (code : List Nat) (initial : List Nat) : Option (List Nat
   let rec go : Nat → Machine → Option (List Nat)
     | 0, m => if m.pc == code.length then some m.stack else none
     | n+1, m => if m.pc == code.length then some m.stack else
-      match Adder.step cd code m with
+      match Tarn.step cd code m with
       | .next next => go n next
       | _ => none
   go code.length ⟨0,initial,fun _ => 0⟩
@@ -197,4 +197,4 @@ example : samePrefix (reuse 4 1 4 65) 7 12 13 = false := by decide +kernel
 
 example : stackAfter [0x91,3,0x90,0x95,0x90] [1,2,3,4,5,6,7,8] =
     stackAfter [0x96,0x91,3] [1,2,3,4,5,6,7,8] := by decide +kernel
-end Adder.Kernel.AlgebraTest
+end Tarn.Kernel.AlgebraTest

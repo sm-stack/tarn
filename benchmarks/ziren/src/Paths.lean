@@ -1,11 +1,11 @@
 import Params
-open Adder.Surface Ziren
-open scoped Adder.Surface.WordOps
+open Tarn.Surface Ziren
+open scoped Tarn.Surface.WordOps
 set_option maxRecDepth 32000
 
 -- The caller hashes the raw leaf. Each bit of the query index orders
 -- the next pair, reading full-width siblings from leaf to root.
-def climb (start depth index node : Nat) : View Nat := adder_do
+def climb (start depth index node : Nat) : View Nat := tarn_do
   let mut h := node
   for i in [0:(depth >>> 2)] do
     let pos := start + 128*i

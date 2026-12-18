@@ -1,6 +1,6 @@
 # Yul verbatim fragments
 
-`adder fragment` emits a stack operation for standalone Yul.
+`tarn fragment` emits a stack operation for standalone Yul.
 The independent Rust lifter checks the emitted arithmetic.
 There is no Lean bytecode theorem for this path.
 
@@ -14,9 +14,9 @@ and the continuation after the computation.
 [main.rs](../../src/main.rs) exposes three operations.
 
 ```text
-adder fragment <graph> <outdir> <name> [search]
-adder inline <ir.yul> <function-prefix> <fragment.hex> <out.yul>
-adder yul <in.yul> <out.hex>
+tarn fragment <graph> <outdir> <name> [search]
+tarn inline <ir.yul> <function-prefix> <fragment.hex> <out.yul>
+tarn yul <in.yul> <out.hex>
 ```
 
 The first writes `<name>.frag.hex` and a wrapper `<name>.yul`.

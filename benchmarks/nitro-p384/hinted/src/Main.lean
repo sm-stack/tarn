@@ -1,17 +1,17 @@
 -- SPDX-License-Identifier: MIT
 import Field384
-open Adder.Core hiding call
-open Adder.Surface Field384
-open scoped Adder.Surface.WordOps
+open Tarn.Core hiding call
+open Tarn.Surface Field384
+open scoped Tarn.Surface.WordOps
 
 -- Base consumes two inverses of s, then one field inverse per nontrivial
 -- addition or doubling. The cursor counts bytes relative to the hint slice.
-def nextHint (off len pos : Nat) : View (Nat × Nat) := adder_do
+def nextHint (off len pos : Nat) : View (Nat × Nat) := tarn_do
   require! pos + 48 <= len, stringPayload "inverse hint underflow"
   let value ← read384 (off + pos)
   return pair value
 
-def divide (ah al sh sl ih il : Nat) : View (Nat × Nat) := adder_do
+def divide (ah al sh sl ih il : Nat) : View (Nat × Nat) := tarn_do
   let check ← scalarMul sh sl ih il
   require! equal (field check) one == 1, stringPayload "bad inverse hint"
   scalarMul ah al ih il
@@ -29,7 +29,7 @@ def divide (ah al sh sl ih il : Nat) : View (Nat × Nat) := adder_do
   let y := sub (mul m (sub ax x)) ⟨yh, yl⟩
   (x.hi, x.lo, y.hi, y.lo)
 
-def finite (off len pos xh xl yh yl bxh bxl byh byl : Nat) : View Step := adder_do
+def finite (off len pos xh xl yh yl bxh bxl byh byl : Nat) : View Step := tarn_do
   let a : Point := ⟨⟨xh, xl⟩, ⟨yh, yl⟩⟩
   let b : Point := ⟨⟨bxh, bxl⟩, ⟨byh, byl⟩⟩
   let same := equal a.x b.x
@@ -42,22 +42,22 @@ def finite (off len pos xh xl yh yl bxh bxl byh byl : Nat) : View Step := adder_
   let (nxh, nxl, nyh, nyl) := finish xh xl yh yl bxh bxl m.hi m.lo
   return (nxh, nxl, nyh, nyl, pos + 48)
 
-def affine (off len pos xh xl yh yl bxh bxl byh byl : Nat) : View Step := adder_do
+def affine (off len pos xh xl yh yl bxh bxl byh byl : Nat) : View Step := tarn_do
   let a : Point := ⟨⟨xh, xl⟩, ⟨yh, yl⟩⟩
   let b : Point := ⟨⟨bxh, bxl⟩, ⟨byh, byl⟩⟩
   let left := absent a
   let right := absent b
-  let cancel := equal a.x b.x &&& (Adder.wiszero (equal a.y b.y) ||| isZero a.y)
+  let cancel := equal a.x b.x &&& (Tarn.wiszero (equal a.y b.y) ||| isZero a.y)
   if (left ||| right ||| cancel) = 0 then
     finite off len pos xh xl yh yl bxh bxl byh byl
   else
     return stepResult (selectPoint left b (selectPoint right a infinity)) pos
 
-def advance (off len pos : Nat) (a b : Point) : View Step := adder_do
+def advance (off len pos : Nat) (a b : Point) : View Step := tarn_do
   affine off len pos a.x.hi a.x.lo a.y.hi a.y.lo b.x.hi b.x.lo b.y.hi b.y.lo
 
 -- Row i, column j holds iG+jQ. Operand order fixes the sign of every hint.
-def precompute (off len xh xl yh yl : Nat) : View (Array Nat × Nat) := adder_do
+def precompute (off len xh xl yh yl : Nat) : View (Array Nat × Nat) := tarn_do
   let q : Point := ⟨⟨xh, xl⟩, ⟨yh, yl⟩⟩
   let mut table := Array.replicate 256 0
   let mut pos := 96
@@ -69,7 +69,7 @@ def precompute (off len xh xl yh yl : Nat) : View (Array Nat × Nat) := adder_do
     for j in [0:62] do
       let k := j + 2
       let step := if k < 8 then 1 else 8
-      let base := selectPoint (Adder.wlt k 8) q g
+      let base := selectPoint (Tarn.wlt k 8) q g
       let i := 4 * (k - step)
       let a : Point := ⟨⟨table[i], table[i+1]⟩, ⟨table[i+2], table[i+3]⟩⟩
       let (x0, x1, y0, y1, cursor) ← advance off len pos a base
@@ -83,15 +83,15 @@ def precompute (off len xh xl yh yl : Nat) : View (Array Nat × Nat) := adder_do
 -- The Solidity schedule treats the high and low words separately. The high
 -- word has leading zero bits. Bit 255 starts its own one-bit window.
 def window (u : F) (j : Nat) : Nat :=
-  let bits := (u.lo >>> j) ||| (u.hi >>> (Adder.wsub j 256))
-  bits &&& Adder.choose (Adder.weq j 255) 1 7
+  let bits := (u.lo >>> j) ||| (u.hi >>> (Tarn.wsub j 256))
+  bits &&& Tarn.choose (Tarn.weq j 255) 1 7
 
 @[internal] def windowIndex (uh ul vh vl j : Nat) : Nat :=
-  let active := Adder.weq (j % 3) (Adder.wlt 255 j)
+  let active := Tarn.weq (j % 3) (Tarn.wlt 255 j)
   active * (8 * window ⟨uh, ul⟩ j + window ⟨vh, vl⟩ j)
 
 def walk (off len uh ul vh vl : Nat) (table : Array Nat) (pos : Nat) :
-    View (Nat × Nat × Nat) := adder_do
+    View (Nat × Nat × Nat) := tarn_do
   let mut acc := stepResult infinity pos
   unchecked do
     for i in [0:384] do
@@ -104,14 +104,14 @@ def walk (off len uh ul vh vl : Nat) (table : Array Nat) (pos : Nat) :
     let (xh, xl, _, _, cursor) := acc
     return (xh, xl, cursor)
 
-def doubleScalar (off len uh ul vh vl qx ql qy qt : Nat) : View (Nat × Nat) := adder_do
+def doubleScalar (off len uh ul vh vl qx ql qy qt : Nat) : View (Nat × Nat) := tarn_do
   let (table, pos) ← precompute off len qx ql qy qt
   let (xh, xl, cursor) ← walk off len uh ul vh vl table pos
   require! cursor == len, stringPayload "unused inverse hints"
   return (xh, xl)
 
 @[external]
-def verifyP384SignatureWithHints (hash signature pubKey inverseHints : BytesSlice) : View Bool := adder_do
+def verifyP384SignatureWithHints (hash signature pubKey inverseHints : BytesSlice) : View Bool := tarn_do
   let (r, s, q) ← inputs signature pubKey
   let off := inverseHints.off
   let len := inverseHints.len

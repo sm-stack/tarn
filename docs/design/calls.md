@@ -29,7 +29,7 @@ turn. A project can also compare placements with the helper expanded.
 
 ## The local convention
 
-[Call](../../formal/Adder/Proof/Call.lean) establishes the following contract.
+[Call](../../formal/Tarn/Proof/Call.lean) establishes the following contract.
 
 A function is a body of the kernel, and its code is laid out once. A call
 puts the arguments and a return address on the stack and jumps to its
@@ -120,8 +120,8 @@ output. Reusing the same buffer requires a liveness argument.
 
 For a staged transfer, check the length prefix, word alignment,
 source and destination bounds and the restoring permutation.
-[GenHandoff](../../formal/Adder/Gen/GenHandoff.lean) handles operations
-between transfers. [ArrLoop](../../formal/Adder/Proof/ArrLoop.lean) handles
+[GenHandoff](../../formal/Tarn/Gen/GenHandoff.lean) handles operations
+between transfers. [ArrLoop](../../formal/Tarn/Proof/ArrLoop.lean) handles
 the transition between array views and the accompanying bounds.
 
 ## Satellite endpoints
@@ -147,7 +147,7 @@ The premises name exact code bytes for dependencies at execution time.
 
 ## Precompile calls
 
-[Precompiles](../../formal/Adder/Precompiles.lean) exposes wrappers
+[Precompiles](../../formal/Tarn/Precompiles.lean) exposes wrappers
 for the [recognized operations](language.md#precompiles).
 Check input representation and output width before reading a limb.
 A successful call returning zero and a failed call are distinct.

@@ -1,4 +1,4 @@
-# Generate the Adder cases and a sequential stream for Forge from the same pin.
+# Generate the Tarn cases and a sequential stream for Forge from the same pin.
 require 'json'
 require 'yaml'
 
@@ -16,7 +16,7 @@ raise 'unexpected corpus' unless cases.size == 733 && cases.count { |c| c['suite
 raise 'unexpected leanVM case' unless paths.first == 'leanvm/xmss/verify/verify_valid'
 raise 'unexpected leaf cases' unless paths[134, 2] == %w[verify/valid/leaf_00000000 verify/valid/leaf_ffffffff]
 
-manifest = File.read('Adder.toml.in')
+manifest = File.read('Tarn.toml.in')
 File.open('.upstream/vectors.bin', 'wb') do |out|
   # u16 big-endian length, one-byte result, then raw key || message || signature.
   # Each PoP also carries the registration result and BLS key for recomputing M.
@@ -54,4 +54,4 @@ File.open('.upstream/vectors.bin', 'wb') do |out|
     out << [e.fetch('registers') ? 1 : 0].pack('C') << bls
   end
 end
-File.write('Adder.toml', manifest)
+File.write('Tarn.toml', manifest)

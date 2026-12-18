@@ -29,7 +29,7 @@ contract NitroP384Test {
     address jacobian;
 
     function initCode(string memory name) internal view returns (bytes memory) {
-        string memory path = string.concat(name, "/.adder/out/", name, ".creation.hex");
+        string memory path = string.concat(name, "/.tarn/out/", name, ".creation.hex");
         return vm.parseBytes(string.concat("0x", vm.readFile(path)));
     }
 

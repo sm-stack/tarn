@@ -1,5 +1,5 @@
-import Adder.Prelude
-open Adder Adder.Prelude
+import Tarn.Prelude
+open Tarn Tarn.Prelude
 def branchless (cd : Call) : May (List Word) := kernel_do
   let mut acc := cd 0
   for i in [0:(cd 64 &&& 255)] do

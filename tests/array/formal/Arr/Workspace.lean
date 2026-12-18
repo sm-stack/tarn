@@ -1,7 +1,7 @@
-import Adder.Surface.Read
+import Tarn.Surface.Read
 
 namespace Arr
-open Adder
+open Tarn
 
 /-- Prefix totals followed by a compact list of the odd totals. -/
 def oddTotals (cd : Call) : May (List Nat) := kernel_do
@@ -55,7 +55,7 @@ def filterPair (cd : Call) (seed : Nat) : May (List Nat) := kernel_do
   return [acc, sum, peak, energy, a[0]!, b[0]!]
 
 -- Exercise the counted store under a choice directly in the region checker.
-set_option adder.directJoins true in
+set_option tarn.directJoins true in
 plain_kernel oddTotals
 plain_kernel filterPair
 

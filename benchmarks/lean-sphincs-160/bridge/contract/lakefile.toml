@@ -4,18 +4,18 @@ name = "contract"
 defaultTargets = ["VerifiedContract"]
 
 [[require]]
-name = "adder"
+name = "tarn"
 path = "../../../../formal"
 
 [[lean_lib]]
 name = "Sources"
 srcDir = "../../src"
 roots = ["Params"]
-leanOptions = { maxHeartbeats = 64000000, maxRecDepth = 65536, weak.adder.kernelSeconds = 300, weak.adder.projectSites = true }
+leanOptions = { maxHeartbeats = 64000000, maxRecDepth = 65536, weak.tarn.kernelSeconds = 300, weak.tarn.projectSites = true }
 
 [[lean_lib]]
 name = "VerifiedContract"
-srcDir = "../../.adder"
+srcDir = "../../.tarn"
 roots = []
 globs = [
   "Export", "Artifact", "Statements",
@@ -58,4 +58,4 @@ globs = [
   "ArtifactPart181", "ArtifactPart182", "ArtifactPart183", "ArtifactPart184", "ArtifactPart185",
   "ArtifactPart186", "ArtifactPart187", "ArtifactPart188", "ArtifactPart189",
 ]
-leanOptions = { maxHeartbeats = 64000000, maxRecDepth = 65536, weak.adder.kernelSeconds = 300, weak.adder.projectSites = true }
+leanOptions = { maxHeartbeats = 64000000, maxRecDepth = 65536, weak.tarn.kernelSeconds = 300, weak.tarn.projectSites = true }

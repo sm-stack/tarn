@@ -1,5 +1,5 @@
 //! End-to-end negative tests run by make test.
-use super::{adder_command as adder, LAKE};
+use super::{tarn_command as tarn, LAKE};
 use evmrun::{create2_address, from_hex, keccak, to_hex, World, PROXY};
 use std::{fs, path::Path};
 
@@ -8,7 +8,7 @@ fn audit_rejects_hidden_tokens_and_shadow_declarations() {
     let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join("shadow");
-    adder(tmp.path(), &["init", "shadow"], true);
+    tarn(tmp.path(), &["init", "shadow"], true);
     let main = dir.join("src/Main.lean");
     let good = fs::read_to_string(&main).unwrap();
     let hole = concat!("sor", "ry");
@@ -19,10 +19,10 @@ fn audit_rejects_hidden_tokens_and_shadow_declarations() {
         (format!("set_option debug.{option} true").as_str(), format!("token {option}").as_str()),
         ("macro_rules", "token macro_rules"),
         ("run_cmd pure ()", "token run_cmd"),
-        ("namespace Verified\nnamespace Adder\ndef Runs (_ : _root_.Adder.Call) (_ : List Nat) (_ : _root_.Adder.Outcome) : Prop := True\nend Adder\nend Verified", "reserved Verified.Adder"),
+        ("namespace Verified\nnamespace Tarn\ndef Runs (_ : _root_.Tarn.Call) (_ : List Nat) (_ : _root_.Tarn.Outcome) : Prop := True\nend Tarn\nend Verified", "reserved Verified.Tarn"),
     ] {
         fs::write(&main, format!("{good}\n{source}\n")).unwrap();
-        let log = adder(&dir, &["audit"], false);
+        let log = tarn(&dir, &["audit"], false);
         assert!(log.contains(diagnostic), "{log}");
     }
 }
@@ -33,32 +33,32 @@ fn audit_rejects_a_modified_core_in_another_checkout() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
     let formal = root.join("formal");
-    fs::create_dir_all(formal.join("Adder/Surface")).unwrap();
+    fs::create_dir_all(formal.join("Tarn/Surface")).unwrap();
     for path in [
         "lean-toolchain",
         "lakefile.toml",
-        "Adder/Prelude.lean",
-        "Adder/Surface/PreludeSpec.lean",
-        "Adder/Lang.lean",
-        "Adder/Plain.lean",
-        "Adder/Evm.lean",
-        "Adder/Check.lean",
-        "Adder/Core.lean",
+        "Tarn/Prelude.lean",
+        "Tarn/Surface/PreludeSpec.lean",
+        "Tarn/Lang.lean",
+        "Tarn/Plain.lean",
+        "Tarn/Evm.lean",
+        "Tarn/Check.lean",
+        "Tarn/Core.lean",
     ] {
         fs::copy(Path::new("formal").join(path), formal.join(path)).unwrap();
     }
-    adder(root, &["init", "client"], true);
+    tarn(root, &["init", "client"], true);
     let dir = root.join("client");
     fs::write(
-        dir.join("Adder.toml"),
-        "name = 'client'\nadder_path = '..'\n",
+        dir.join("Tarn.toml"),
+        "name = 'client'\ntarn_path = '..'\n",
     )
     .unwrap();
     for name in ["Evm", "Check", "Core"] {
-        let file = formal.join(format!("Adder/{name}.lean"));
+        let file = formal.join(format!("Tarn/{name}.lean"));
         let original = fs::read_to_string(&file).unwrap();
         fs::write(&file, format!("{original}\n-- altered\n")).unwrap();
-        let log = adder(&dir, &["audit"], false);
+        let log = tarn(&dir, &["audit"], false);
         assert!(
             log.contains("[E015]") && log.contains(&format!("core hash mismatch for {name}.lean")),
             "{log}"
@@ -71,13 +71,13 @@ fn build_example(dir: &Path, example: &str) {
     let src = Path::new(example);
     fs::create_dir(dir.join("src")).unwrap();
     fs::copy(src.join("src/Main.lean"), dir.join("src/Main.lean")).unwrap();
-    let mut config = fs::read_to_string(src.join("Adder.toml"))
+    let mut config = fs::read_to_string(src.join("Tarn.toml"))
         .unwrap()
         .parse::<toml::Table>()
         .unwrap();
-    config["adder_path"] = env!("CARGO_MANIFEST_DIR").into();
-    fs::write(dir.join("Adder.toml"), toml::to_string(&config).unwrap()).unwrap();
-    adder(dir, &["build", "--fast"], true);
+    config["tarn_path"] = env!("CARGO_MANIFEST_DIR").into();
+    fs::write(dir.join("Tarn.toml"), toml::to_string(&config).unwrap()).unwrap();
+    tarn(dir, &["build", "--fast"], true);
 }
 
 #[test]
@@ -85,7 +85,7 @@ fn main_requires_the_pinned_rom_at_creation() {
     let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
     let tmp = tempfile::tempdir().unwrap();
     build_example(tmp.path(), "examples/rom");
-    let out = tmp.path().join(".adder/out");
+    let out = tmp.path().join(".tarn/out");
     let read = |file: &str| from_hex(fs::read_to_string(out.join(file)).unwrap().trim());
     let main = read("twiddle.creation.hex");
     let rom = read("twiddle.rom.creation.hex");
@@ -106,8 +106,8 @@ fn satellite_deployment_and_failure_trace() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
     build_example(dir, "tests/fixtures/control-arrays/bundle");
-    adder(dir, &["verify"], true);
-    let out = dir.join(".adder/out");
+    tarn(dir, &["verify"], true);
+    let out = dir.join(".tarn/out");
     let read = |file: &str| from_hex(fs::read_to_string(out.join(file)).unwrap().trim());
     let salt = [0; 32];
     let mut code = read("check.hex");
@@ -132,7 +132,7 @@ fn satellite_deployment_and_failure_trace() {
     assert_eq!(actual.gas, baseline.gas);
     let path = out.join("sat_0.hex");
     fs::write(&path, to_hex(&sat[1..])).unwrap();
-    let log = adder(dir, &["audit"], false);
+    let log = tarn(dir, &["audit"], false);
     assert!(log.contains("satellite code hash changed"), "{log}");
     fs::write(path, to_hex(&sat)).unwrap();
 
@@ -153,7 +153,7 @@ fn satellite_deployment_and_failure_trace() {
     fs::write(manifest, serde_json::to_vec(&bundle).unwrap()).unwrap();
     fs::write(out.join("check.hex"), to_hex(&code)).unwrap();
     fs::write(out.join("check.creation.hex"), to_hex(&init)).unwrap();
-    let log = adder(dir, &["verify"], false);
+    let log = tarn(dir, &["verify"], false);
     assert!(log.contains("trace") && log.contains("revert"), "{log}");
 }
 
@@ -161,11 +161,11 @@ fn satellite_deployment_and_failure_trace() {
 fn audit_checks_the_compiled_type_even_with_identical_source() {
     let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
     let tmp = tempfile::tempdir().unwrap();
-    adder(tmp.path(), &["init", "compiled"], true);
+    tarn(tmp.path(), &["init", "compiled"], true);
     let dir = tmp.path().join("compiled");
-    adder(&dir, &["build", "--fast"], true);
-    adder(&dir, &["verify"], true);
-    let work = dir.join(".adder");
+    tarn(&dir, &["build", "--fast"], true);
+    tarn(&dir, &["verify"], true);
+    let work = dir.join(".tarn");
     let source = work.join("Statements.lean");
     let original = fs::read_to_string(&source).unwrap();
     let (header, _) = original.split_once("theorem bytecode ").unwrap();
@@ -187,6 +187,6 @@ fn audit_checks_the_compiled_type_even_with_identical_source() {
         .unwrap();
     assert!(status.success());
     fs::write(&source, original).unwrap();
-    let log = adder(&dir, &["audit"], false);
+    let log = tarn(&dir, &["audit"], false);
     assert!(log.contains("wrong kernel type"), "{log}");
 }

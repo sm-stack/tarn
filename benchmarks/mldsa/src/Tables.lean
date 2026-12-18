@@ -1,7 +1,7 @@
 import Params
 
 -- FIPS 202, iota, least significant bit first.
-open Adder.Surface in
+open Tarn.Surface in
 table! roundConstants : Array Nat := #[
     1, 0x8082, 0x800000000000808a, 0x8000000080008000,
     0x808b, 0x80000001, 0x8000000080008081, 0x8000000000008009,
@@ -12,7 +12,7 @@ table! roundConstants : Array Nat := #[
 
 -- Parents at each radix-4 stage are 1, 4…7, 16…31 and 64…127.
 -- Each 55-bit field packs a root and its 32-bit Shoup reciprocal.
-open Adder.Surface in
+open Tarn.Surface in
 table! roots : Array Nat := Id.run do
   let field := fun (j : Nat) =>
     let exponent := (List.range 8).foldl (fun acc k => 2*acc + ((j >>> k) &&& 1)) 0

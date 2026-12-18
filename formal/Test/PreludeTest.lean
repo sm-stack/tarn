@@ -1,7 +1,7 @@
-import Adder.Prelude
-import Adder.Surface.PreludeSpans
+import Tarn.Prelude
+import Tarn.Surface.PreludeSpans
 
-namespace Adder.PreludeTest
+namespace Tarn.PreludeTest
 
 example : wclz 0 = 256 := by decide +kernel
 example : wclz 1 = 255 := by decide +kernel
@@ -60,7 +60,7 @@ private def branchedLoop : Ap :=
 #guard !(Ap.checked [] branchedLoop)
 #guard (Read.explainApFailure [] branchedLoop).contains "still has a guarded failure after scheduling"
 
-open Adder.Prelude
+open Tarn.Prelude
 
 error! BadLength()
 example : BadLength = 0x5aed9cff := rfl
@@ -100,7 +100,7 @@ def routed (cd : Call) : May (List Word) :=
 
 plain_kernel routed
 
-/-- info: 'Adder.PreludeTest.routed.outcome' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.PreludeTest.routed.outcome' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms routed.outcome
 
@@ -178,7 +178,7 @@ def testFill (cd : Call) : May (List Word) := kernel_do
 
 plain_kernel testFill
 
-/-- info: 'Adder.PreludeTest.scan.outcome' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.PreludeTest.scan.outcome' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms scan.outcome
 
@@ -216,19 +216,19 @@ plain_kernel withTuple
 -- No record allocation or projection survives in the compiled program.
 example : withRecord.raw = withTuple.raw := rfl
 
-/-- info: 'Adder.PreludeTest.withRecord.outcome' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.PreludeTest.withRecord.outcome' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms withRecord.outcome
 
-end Adder.PreludeTest
+end Tarn.PreludeTest
 
 -- Importing the Prelude alone must preserve Nat subtraction.
 example : (0 : Nat) - 1 = 0 := rfl
 example : (true && !false || false) = true := rfl
 
-namespace Adder.PreludeTest
+namespace Tarn.PreludeTest
 section
-open Adder.Prelude
+open Tarn.Prelude
 
 example (b : Bool) : (if !b then 1 else 0) = (if b then 0 else 1) := by cases b <;> rfl
 example (b : Bool) : (b && !b) = false := by cases b <;> rfl
@@ -329,7 +329,7 @@ run_cmd do
       unless dep == ``propext || dep == ``Quot.sound do throwError "{n} depends on {dep}"
 
 section
-open Adder.Prelude
+open Tarn.Prelude
 set_option maxHeartbeats 2000000
 set_option maxRecDepth 4096
 
@@ -392,13 +392,13 @@ example : Fp.madd 7 3 5 2 = 3 := rfl
 
 end
 
-end Adder.PreludeTest
+end Tarn.PreludeTest
 
-open scoped Adder.Surface.Unchecked
+open scoped Tarn.Surface.Unchecked
 
 namespace SurfaceTest
 set_option maxRecDepth 8192
-open Adder.Surface
+open Tarn.Surface
 def flags (x y : U256) : May Bool := kernel_do
   let valid : Bool := x < y && y >= 1 && x != 0
   if !valid || x == y then throw []
@@ -450,9 +450,9 @@ plain_kernel slices
 end SurfaceTest
 
 namespace ContextFrames
-open Adder.Surface
-open scoped Adder.Surface.WordOps
-set_option adder.scalarFrames true
+open Tarn.Surface
+open scoped Tarn.Surface.WordOps
+set_option tarn.scalarFrames true
 
 structure Span where
   start : Nat
@@ -476,7 +476,7 @@ plain_kernel sum
 end ContextFrames
 
 namespace PackedTest
-open Adder.Surface
+open Tarn.Surface
 
 def arithmetic (x y z : U256) : May U256 := kernel_do
   return bitNot (mulmod x y z) + clz x
@@ -484,7 +484,7 @@ plain_kernel arithmetic
 example : mulmod (5 : U256) 4 0 = 0 := by decide +kernel
 example : (bitNot (0 : U256)).val = 2^256 - 1 := by decide +kernel
 
-open scoped Adder.Surface.WordOps
+open scoped Tarn.Surface.WordOps
 
 def packed [CallCtx] (x : Nat) : May (List Nat) := kernel_do
   let words := Id.run kernel_do
@@ -497,7 +497,7 @@ plain_kernel packed
 example [CallCtx] (x : Nat) : packed x =
     .ok [keccakPacked [(x,1,5),(7,31,1),(x+0,0,18),(x+1,0,18),(x+2,0,18)]] := by
   unfold packed Id.run
-  simp only [Adder.Core.rangePure, Adder.Read.idBind, Adder.Read.pureId]
+  simp only [Tarn.Core.rangePure, Tarn.Read.idBind, Tarn.Read.pureId]
   rfl
 
 def slices [CallCtx] (x : Nat) : May (List Nat) := kernel_do
@@ -530,28 +530,28 @@ end PackedTest
 
 
 namespace SurfaceExamples
-open Adder.Surface
+open Tarn.Surface
 
-def arithmetic (x y : U256) : View U256 := adder_do
+def arithmetic (x y : U256) : View U256 := tarn_do
   require! x < y && x <= 255 && x != 0
   let z := ((x + 1 - y) * 3 / 2) % 11
   return (((z <<< 1) >>> 1) &&& 15) ||| (y ^^^ 42)
 
 plain_kernel arithmetic
 
-def mixed (x : Bytes32) (a : Address) : View Bytes32 := adder_do
+def mixed (x : Bytes32) (a : Address) : View Bytes32 := tarn_do
   require! a != 0 && x == 0
   let parts := mapRange 2 fun _ => x.high18
   keccak (a, x, Bytes8.zero, Bytes7.ofU32 3, parts)
 
 plain_kernel mixed
 
-def count : View (List Nat) := adder_do
+def count : View (List Nat) := tarn_do
   let xs ← View.mapRange 4 fun i => View.byteAt i
   let mut n := 0
   for i in [0:4] do
     require! xs[i]! < 128
-    n := Adder.wadd n xs[i]!
+    n := Tarn.wadd n xs[i]!
   return [n]
 
 plain_kernel count
@@ -559,13 +559,13 @@ plain_kernel count
 #guard foldRange 2 5 1 (fun i n => n+i) == 10
 #guard mapRange 3 (fun i => i*i) == #[0,1,4]
 
-def lookup : View (List Nat) := adder_do
+def lookup : View (List Nat) := tarn_do
   let x ← View.byteAt 1
-  let a := mapRange 4 fun i => Adder.wadd i x
-  return [a[2]!, foldRange 0 4 0 fun i s => Adder.wadd s i]
+  let a := mapRange 4 fun i => Tarn.wadd i x
+  return [a[2]!, foldRange 0 4 0 fun i s => Tarn.wadd s i]
 plain_kernel lookup
 
-def hashSlice : View Bytes32 := adder_do
+def hashSlice : View Bytes32 := tarn_do
   let s : BytesSlice := ⟨4,22⟩
   let a ← s.readBytes18 0
   let b ← s.readBytes4 18
@@ -575,8 +575,8 @@ example (cd : Call) : (View.fail [42] : View Nat) cd = .error [42] := rfl
 
 example (a : Address) (x : Bytes32) (step : Nat) :
     KeccakPart.parts (a, x, x.high18, Bytes8.zero, Bytes7.ofU32 2,
-      Adder.Surface.UInt8.ofNat step, #[x.high18, x.high18]) =
-    [(a.val,12,20), (x.val,0,32), (x.val,0,18), (0,0,8), (Adder.wshl 224 2,0,7),
+      Tarn.Surface.UInt8.ofNat step, #[x.high18, x.high18]) =
+    [(a.val,12,20), (x.val,0,32), (x.val,0,18), (0,0,8), (Tarn.wshl 224 2,0,7),
       (step,31,1), (x.val,0,18), (x.val,0,18)] := rfl
 
 end SurfaceExamples

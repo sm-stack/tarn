@@ -1,5 +1,5 @@
-import Adder.Precompiles
-open Adder.Surface
+import Tarn.Precompiles
+open Tarn.Surface
 
 @[external "hashInput(bytes)(bytes32)"]
 def hashInput [CallCtx] (b : BytesSlice) : May Bytes32 := sha256 b

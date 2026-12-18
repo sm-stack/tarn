@@ -96,7 +96,7 @@ fn library(name: &str, main: &[u8], dependencies: &[&[u8]]) -> Result<String> {
         assembly {{
             deployed := create(0, add(init, 32), mload(init))
         }}
-        require(deployed != address(0), "Adder CREATE failed");
+        require(deployed != address(0), "Tarn CREATE failed");
         return I{name}(deployed);
     }}
 }}
@@ -118,9 +118,9 @@ library {name}Deploy {{
         at = address(uint160(uint256(keccak256(abi.encodePacked(hex"ff", PROXY, bytes32(0), keccak256(init))))));
         if (at.code.length == 0) {{
             (bool ok,) = PROXY.call(abi.encodePacked(bytes32(0), init));
-            require(ok, "Adder CREATE2 failed");
+            require(ok, "Tarn CREATE2 failed");
         }}
-        require(at.codehash == expected, "Adder runtime mismatch");
+        require(at.codehash == expected, "Tarn runtime mismatch");
     }}
 
     function deploy() internal returns (I{name}) {{

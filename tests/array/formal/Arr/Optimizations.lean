@@ -1,7 +1,7 @@
-import Adder.Surface.Read
+import Tarn.Surface.Read
 
 namespace Arr
-open Adder
+open Tarn
 
 -- Keep the array too large for scalar replacement. Its second store
 -- reads through a loop parameter. Only the lookup is invariant.

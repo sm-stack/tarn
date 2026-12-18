@@ -1,8 +1,8 @@
-import Adder.Prelude
-open scoped Adder.Surface.Unchecked
-open Adder
+import Tarn.Prelude
+open scoped Tarn.Surface.Unchecked
+open Tarn
 
-set_option adder.unroll 4
+set_option tarn.unroll 4
 namespace TypedAbi
 variable [CallCtx]
 @[external "sum(uint256[])(uint256)"]

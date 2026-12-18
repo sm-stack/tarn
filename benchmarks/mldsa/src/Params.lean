@@ -1,8 +1,8 @@
-import Adder.Swar
+import Tarn.Swar
 
 /- FIPS 204, Table 1 and Algorithms 26–29. Byte offsets refer to the
    payload after the prepared key contract's leading STOP byte. -/
-@[pure] abbrev Q : Nat := Adder.Swar.MLDSA
+@[pure] abbrev Q : Nat := Tarn.Swar.MLDSA
 @[pure] abbrev N : Nat := 256
 @[pure] abbrev K : Nat := 4
 @[pure] abbrev L : Nat := 4

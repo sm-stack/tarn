@@ -1,15 +1,15 @@
-name = "adder"
-defaultTargets = ["Adder"]
+name = "tarn"
+defaultTargets = ["Tarn"]
 
 [[lean_lib]]
-name = "Adder"
+name = "Tarn"
 
 [[lean_lib]]
 name = "Test"
 roots = ["Test", "Test.IdiomTest", "Test.SignedTest", "Test.SignedArrayTest", "Test.StdlibTest"]
 
 [[lean_exe]]
-name = "adder-gen-worker"
+name = "tarn-gen-worker"
 root = "GenWorker"
 
 # Check the benchmark source itself when building Test.NewtonSpecTest.

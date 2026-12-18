@@ -54,7 +54,7 @@ contract AirbenderTest {
     }
 
     function install(string memory name, address expected) internal {
-        string memory path = string.concat(".adder/out/", name);
+        string memory path = string.concat(".tarn/out/", name);
         bytes memory init = vm.parseBytes(string.concat("0x", vm.readFile(string.concat(path, ".creation.hex"))));
         (bool ok, bytes memory ret) = PROXY.call(bytes.concat(bytes32(0), init));
         require(ok && keccak256(ret) == keccak256(abi.encodePacked(expected)), "wrong CREATE2 address");
@@ -72,7 +72,7 @@ contract AirbenderTest {
             hex"7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe03601600081602082378035828234f58015156039578182fd5b8082525050506014600cf3";
         if (PROXY.code.length == 0) vm.etch(PROXY, proxy);
         require(PROXY.codehash == keccak256(proxy));
-        string memory bundle = vm.readFile(".adder/out/bundle.json");
+        string memory bundle = vm.readFile(".tarn/out/bundle.json");
         for (uint256 i;; ++i) {
             string memory key = string.concat(".satellites[", vm.toString(i), "]");
             if (!vm.keyExistsJson(bundle, key)) break;
@@ -120,12 +120,12 @@ contract AirbenderTest {
     }
 
     function testCanonicalRaw() public {
-        accept(Pins.MAIN, "Adder raw");
+        accept(Pins.MAIN, "Tarn raw");
         require(registry.count() == 0);
     }
 
     function testCanonicalWrapped() public {
-        bytes memory actual = accept(wrapped, "Adder with registry");
+        bytes memory actual = accept(wrapped, "Tarn with registry");
         checkMark(registry, wrapped, actual);
     }
 

@@ -1,8 +1,8 @@
 /- Read-only tables. The two outcome theorems cover the reader. -/
-import Adder.Surface.Read
+import Tarn.Surface.Read
 
 namespace Arr
-open Adder
+open Tarn
 
 /-- Select a rate by the low three bits and return two fixed fees
     and the number of fee classes. Only the rates need a runtime table. -/

@@ -1,7 +1,7 @@
 UPSTREAM := https://github.com/ethereum/leanxmss-evm-verifier
 REV := b3aedfbdd0dce6d40bcbd21a1e9099ae4c3c941f
 REPO ?= .upstream/repo
-ADDER := ../../target/release/adder
+TARN := ../../target/release/tarn
 export LEAN_NUM_THREADS := 2
 export CHECK_JOBS := 2
 export CARGO_BUILD_JOBS := 2
@@ -16,13 +16,13 @@ fetch:
 	ruby fixtures.rb
 
 fast: fetch
-	$(ADDER) test
+	$(TARN) test
 	XMSS_DIR=test forge test -vv
 
 gate: fetch
-	$(ADDER) test
-	$(ADDER) build -j 2 --opt-jobs 2
-	$(ADDER) inspect
-	$(ADDER) verify -j 2
-	$(ADDER) audit -j 2
+	$(TARN) test
+	$(TARN) build -j 2 --opt-jobs 2
+	$(TARN) inspect
+	$(TARN) verify -j 2
+	$(TARN) audit -j 2
 	forge test -vv

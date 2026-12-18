@@ -8,14 +8,14 @@ import Initial
 import Rounds
 import Sponge
 import Wire
-open Adder.Surface Ziren
-open scoped Adder.Surface.WordOps
-open Adder (choose weq wlt wiszero)
+open Tarn.Surface Ziren
+open scoped Tarn.Surface.WordOps
+open Tarn (choose weq wlt wiszero)
 open KB Root FS
 open E4 (wide reverseField plus mul minus)
 set_option maxRecDepth 32000
 
-def fieldFlags : View Nat := adder_do
+def fieldFlags : View Nat := tarn_do
   let mut bad := 0
   for i in [0:(fieldCount / 32)] do
     let pos := fieldsStart + 128*i
@@ -25,7 +25,7 @@ def fieldFlags : View Nat := adder_do
   return bad
 
 -- Bind the public output and all profile-specific fixed openings.
-def checkPacket : View Nat := adder_do
+def checkPacket : View Nat := tarn_do
   require! (← View.callValue) == 0
   require! (← readU32 0) == selector
   require! (← View.loadWord 4) == 64
@@ -75,7 +75,7 @@ def checkPacket : View Nat := adder_do
   require! tb == Lanes.spread hi
   return 1
 
-def traceValues (input : Array Nat) : View (Array Nat) := View.withCall <| adder_do
+def traceValues (input : Array Nat) : View (Array Nat) := View.withCall <| tarn_do
   unchecked do
     let mut s := input
     let mut same := 1
@@ -87,7 +87,7 @@ def traceValues (input : Array Nat) : View (Array Nat) := View.withCall <| adder
     return s
 
 -- Check the fraction sum, then reduce the GKR layers to the two bus claims.
-def checkLayers : View (Nat × Nat) := View.withCall <| adder_do
+def checkLayers : View (Nat × Nat) := View.withCall <| tarn_do
   unchecked do
     let initial ← absorb
     let (h0,_left0,first,second,ok0) ← draw initial 7
@@ -158,7 +158,7 @@ def checkLayers : View (Nat × Nat) := View.withCall <| adder_do
     return (roundHash,line)
 
 -- Evaluate the AIR and both jagged sumchecks before entering WHIR.
-def checkOpenings (roundHash line : Nat) : View Nat := View.withCall <| adder_do
+def checkOpenings (roundHash line : Nat) : View Nat := View.withCall <| tarn_do
   unchecked do
     let chips ← observeChips roundHash 0
     let (h1,l1,alpha,v1) ← squeeze chips 0
@@ -216,7 +216,7 @@ def checkOpenings (roundHash line : Nat) : View Nat := View.withCall <| adder_do
     return seed
 
 -- verify(bytes,bytes32), raw ZKET packet.
-def verify : View (List Nat) := View.withCall <| adder_do
+def verify : View (List Nat) := View.withCall <| tarn_do
   unchecked do
     let _ ← checkPacket
     let (roundHash,line) ← checkLayers

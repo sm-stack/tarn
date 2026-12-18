@@ -1,0 +1,44 @@
+name = "verify"
+tarn_path = "../../../.."
+
+[[test]]
+name = "empty path"
+selector = "5a9a49c7"
+args = [96, 7, 7, 0]
+returns = [1]
+
+[[test]]
+name = "truncated path"
+selector = "5a9a49c7"
+args = [96, 7, 7, 1]
+revert = ""
+
+[[test]]
+name = "three siblings"
+selector = "5a9a49c7"
+args = [96, 0, 9, 3, 0, 1, 2]
+returns = [0]
+
+[[test]]
+name = "seven siblings"
+selector = "5a9a49c7"
+args = [96, "0x909f33725691976e3859bf5d0b18e23987e98a0b880807860721cb2682f7119c", 9, 7, 0, 1, 2, 3, 4, 5, 6]
+returns = [1]
+
+# Favor short proofs. With equal weights the longer paths save a few gas
+# at the cost of a larger runtime and a slower empty proof.
+[[bench]]
+name = "empty path"
+fn = "verify"
+args = [96, 7, 7, 0]
+weight = 4
+
+[[bench]]
+name = "three siblings"
+fn = "verify"
+args = [96, 0, 9, 3, 0, 1, 2]
+
+[[bench]]
+name = "seven siblings"
+fn = "verify"
+args = [96, "0x909f33725691976e3859bf5d0b18e23987e98a0b880807860721cb2682f7119c", 9, 7, 0, 1, 2, 3, 4, 5, 6]

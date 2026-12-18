@@ -1,6 +1,6 @@
-import Adder.Prelude
-open Adder Adder.Prelude
-set_option adder.returnWords 10
+import Tarn.Prelude
+open Tarn Tarn.Prelude
+set_option tarn.returnWords 10
 abbrev Payload := Array Word
 
 @[external "squares(uint256)(uint256[])"]

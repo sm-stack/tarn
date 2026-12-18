@@ -1,8 +1,8 @@
-import Adder.Proof.SatelliteArray
-import Adder.Proof.HeapRegion
-import Adder.Gen.Gen
+import Tarn.Proof.SatelliteArray
+import Tarn.Proof.HeapRegion
+import Tarn.Gen.Gen
 
-namespace Adder.Kernel
+namespace Tarn.Kernel
 
 -- Mask high address bits, copy from offset one and pad beyond the code.
 private def external : Call :=
@@ -14,10 +14,10 @@ example : (match step external [0x3c] ⟨0,[2^160+257,1,1,3],fun _ => 7⟩ with
 example : (List.range 5).map (copyMem id 1 0 4) = [0,0,1,2,3] := by decide +kernel
 example : (List.range 5).map (copyMem id 0 1 4) = [1,2,3,4,4] := by decide +kernel
 
-/-- info: 'Adder.Kernel.turnJump_to' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.Kernel.turnJump_to' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms turnJump_to
-/-- info: 'Adder.Kernel.Snapshot.bulk_to' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.Kernel.Snapshot.bulk_to' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms Snapshot.bulk_to
 
@@ -79,19 +79,19 @@ private def sharedChain (width : Nat) :=
 example : sharedChain 32 = [42,45,7] := by decide +kernel
 example : sharedChain 31 ≠ [42,45,7] := by decide +kernel
 
-/-- info: 'Adder.Kernel.satellite_sound' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.Kernel.satellite_sound' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms satellite_sound
-end Adder.Kernel
+end Tarn.Kernel
 
-/-- info: 'Adder.Kernel.Dense.stub' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.Kernel.Dense.stub' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
-#print axioms Adder.Kernel.Dense.stub
-/-- info: 'Adder.Kernel.Dense.frame' depends on axioms: [propext, Quot.sound] -/
+#print axioms Tarn.Kernel.Dense.stub
+/-- info: 'Tarn.Kernel.Dense.frame' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
-#print axioms Adder.Kernel.Dense.frame
+#print axioms Tarn.Kernel.Dense.frame
 
-namespace Adder.Kernel.Dense
+namespace Tarn.Kernel.Dense
 
 -- Scratch behind the satellite input can be opened in a nested loop.
 -- The generator needs adjacency by reduction, even for symbolic slots.
@@ -153,35 +153,35 @@ example : safeBelow [.plain window [2]] 1 masked = true := by decide +kernel
 example : safeBelow [.plain window [2]] 1 [.call 0 [] [] (.word 0)] = false :=
   by decide +kernel
 
-/-- info: 'Adder.Kernel.Dense.sameEval' depends on axioms: [propext] -/
+/-- info: 'Tarn.Kernel.Dense.sameEval' depends on axioms: [propext] -/
 #guard_msgs in
 #print axioms sameEval
 
-/-- info: 'Adder.Kernel.Dense.windowEval' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.Kernel.Dense.windowEval' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms windowEval
 
-/-- info: 'Adder.Kernel.Dense.stubArr' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.Kernel.Dense.stubArr' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms stubArr
 
-/-- info: 'Adder.Kernel.Dense.arrayFrame' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.Kernel.Dense.arrayFrame' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms arrayFrame
 
-/-- info: 'Adder.Kernel.Dense.packArray' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.Kernel.Dense.packArray' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms packArray
 
-/-- info: 'Adder.Kernel.Dense.packetWords' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.Kernel.Dense.packetWords' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms packetWords
 
-/-- info: 'Adder.Kernel.Dense.stubArray' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.Kernel.Dense.stubArray' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms stubArray
 
-/-- info: 'Adder.Kernel.Dense.finishArray' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.Kernel.Dense.finishArray' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms finishArray
-end Adder.Kernel.Dense
+end Tarn.Kernel.Dense

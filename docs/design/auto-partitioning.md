@@ -58,7 +58,7 @@ call has a known CREATE2 destination. It rechecks the final runtime sizes.
    Map `(contract address, jump PC)` back to the original call site.
    Re-score with `max(measured calls, floor)` and the largest observed
    array length. Re-run the search and consider the original candidates
-   under the new costs. `adder profile` warns about selected cuts that no
+   under the new costs. `tarn profile` warns about selected cuts that no
    manifest case exercised.
 5. Run finalists against the workload. The bundle objective includes
    deployment gas plus `optimizer_runs` times weighted mean execution gas.
@@ -102,25 +102,25 @@ still uses the normal Solidity selector.
   window at its original byte offsets, rounding its end up to a whole word.
   Dynamic offsets and slices that overlap the prefix remain local.
 
-Main is `.adder/out/<name>.hex`. Satellite files use `sat_N.hex`; each runtime
+Main is `.tarn/out/<name>.hex`. Satellite files use `sat_N.hex`; each runtime
 has a matching creation file and plan. `bundle.json` records frame membership,
-routes, sizes, weights, Keccak-256 digests and addresses. Adder derives each
+routes, sizes, weights, Keccak-256 digests and addresses. Tarn derives each
 satellite address from the standard CREATE2 proxy, a zero salt and the hash
 of the exact creation code. It then links those addresses into their callers.
 
 `Deploy.s.sol` reads the creation files through Forge, checks the proxy and
 init-code hashes, deploys satellites before Main and checks each runtime's
 `EXTCODEHASH`. Already deployed identical modules can be reused. Plain
-`adder deploy` verifies and simulates locally. Broadcasting requires
+`tarn deploy` verifies and simulates locally. Broadcasting requires
 `--rpc-url URL --broadcast` and a configured Foundry signer. Check the code
 at all recorded addresses when auditing an actual chain. The optional hex
-argument of `adder audit` supplies Main. The satellites come from local files.
+argument of `tarn audit` supplies Main. The satellites come from local files.
 
 ## Proof boundary
 
 The model uses a default-empty `Chain.codeAt` in
-[Lang](../../formal/Adder/Lang.lean) and a nested `STATICCALL` step in
-[Evm](../../formal/Adder/Evm.lean). The existing Osaka precompile lookup
+[Lang](../../formal/Tarn/Lang.lean) and a nested `STATICCALL` step in
+[Evm](../../formal/Tarn/Evm.lean). The existing Osaka precompile lookup
 takes priority, including addresses 11 through 17 and 256. Empty code still
 fails outside the precompile cases. The nested call has zero value, fresh
 stack and memory, bounded input bytes and the same chain. Both recursive
@@ -129,10 +129,10 @@ bytes and push one and zero respectively. A failed execution propagates
 failure. The model remains stateless and does not bound gas, physical memory
 or EVM call depth.
 
-[Check](../../formal/Adder/Check.lean) compares endpoint code, address, ID
-and both word widths. [Sound](../../formal/Adder/Proof/Sound.lean) proves
+[Check](../../formal/Tarn/Check.lean) compares endpoint code, address, ID
+and both word widths. [Sound](../../formal/Tarn/Proof/Sound.lean) proves
 `satellite_sound` by increasing the callee and continuation fuel witnesses
-to their sum. [Satellite](../../formal/Adder/Proof/Satellite.lean) proves dense
+to their sum. [Satellite](../../formal/Tarn/Proof/Satellite.lean) proves dense
 packing, dispatch, exact result width, preservation outside scratch and the
 local frame convention over arbitrary hidden stack tails. The compiler,
 partition choices, reported hashes and generated proof text are untrusted.
@@ -151,7 +151,7 @@ prefix and proves equality over the copied window. Leaf functions ignore
 unrelated earlier bodies. A function containing calls or loops conservatively
 requires all earlier bodies to be calldata-independent.
 `Dense.stubArr` restores the full memory view outside scratch.
-[SatelliteArray](../../formal/Adder/Proof/SatelliteArray.lean) proves packing,
+[SatelliteArray](../../formal/Tarn/Proof/SatelliteArray.lean) proves packing,
 unpacking, exact length, and preservation of every neighboring region
 when `copyBytes` updates the destination.
 
@@ -165,10 +165,10 @@ original source. For a two-satellite ABI entry the public statement is
 equivalent to the following, with concrete addresses in the generated file.
 
 ```lean
-∀ cd : Adder.Call,
+∀ cd : Tarn.Call,
   cd.chain.codeAt addr0 = ArtifactSat0.code →
   cd.chain.codeAt addr1 = ArtifactSat1.code →
-  Adder.Runs cd Verified.code (Adder.Outcome.of (add.entry cd))
+  Tarn.Runs cd Verified.code (Tarn.Outcome.of (add.entry cd))
 ```
 
 These are exact code equalities. The proof assumes neither hash injectivity

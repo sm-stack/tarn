@@ -9,5 +9,5 @@ cbor_metadata = false
 libs = []
 fs_permissions = [
     { access = "read", path = "./.upstream" },
-    { access = "read", path = "./.adder" }
+    { access = "read", path = "./.tarn" }
 ]

@@ -1,7 +1,7 @@
 import Paths
 import Sum
 
-open leanSphincs.Spec Adder Adder.Surface
+open leanSphincs.Spec Tarn Tarn.Surface
 -- Prove the packed checksum, WOTS+C leaf and FORS forest agree with the
 -- byte-list calculations used to evaluate the oracle program.
 namespace Bridge
@@ -42,7 +42,7 @@ variable (cd : Call) (hc : Matches cd)
 include hc
 
 theorem wots_leaf (seed : Nat) (a : Loc) (ha : Small a)
-    (d pos : Nat) (hd : d < Adder.W) (hp : pos < 2^80) :
+    (d pos : Nat) (hd : d < Tarn.W) (hp : pos < 2^80) :
     high 20 (wotsLeaf (cd := cd) (seed := seed) (base := keyed a) (d := d) (pos := pos)) =
       recovered (seed := high 20 seed) (a := a) (data := dataOf cd) (pos := pos) (d := d) := by
   have first (k : Nat) (hk : k < 40) :
@@ -88,7 +88,7 @@ theorem wots_eq (seed : Nat) (a : Loc) (ha : Small a)
     let d := encoded (seed := high 20 seed) (a := a) (msg := high 20 msg) (counter := slice (dataOf cd) pos 4)
     (high 20 r.1, r.2) =
       (recovered (seed := high 20 seed) (a := a) (data := dataOf cd) (pos := pos) (d := d), digitSum d) := by
-  have small (x : Bytes) : toNat (hash x) < Adder.W := by
+  have small (x : Bytes) : toNat (hash x) < Tarn.W := by
     have h := bound (hash x)
     rw [hash_length] at h
     exact h

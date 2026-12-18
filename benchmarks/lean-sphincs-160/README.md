@@ -1,6 +1,6 @@
 # leanSPHINCS-160 on Osaka
 
-This single Adder contract implements the verifier from
+This single Tarn contract implements the verifier from
 [ethereum/lean-sphincs at 27c690a](https://github.com/ethereum/lean-sphincs/tree/27c690a43fef4df2077002ab50bbbd0fd5c79f49).
 It uses 20-byte nodes, 17 FORS trees of height 10, WOTS+C with 40 base-16 digits
 summing to 375, and hypertree heights 5, 5 and 20 from the bottom up.
@@ -31,17 +31,17 @@ and all 40 WOTS+C chains fit in one 24,558-byte runtime. That leaves
 
 | Build | Runtime bytes | EIP-170 headroom | `key0_0` gas | Valid range (10) | Valid mean |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Adder, jump table | 14,916 | 9,660 | 87,422 | 87,381–87,566 | 87,470.5 |
-| Adder, split guard | 24,272 | 304 | 85,001 | 84,956–85,265 | 85,099.3 |
-| **Adder, fully inlined chains (current)** | **24,558** | **18** | **79,193** | **79,163–79,241** | **79,203.9** |
+| Tarn, jump table | 14,916 | 9,660 | 87,422 | 87,381–87,566 | 87,470.5 |
+| Tarn, split guard | 24,272 | 304 | 85,001 | 84,956–85,265 | 85,099.3 |
+| **Tarn, fully inlined chains (current)** | **24,558** | **18** | **79,193** | **79,163–79,241** | **79,203.9** |
 | Upstream Solidity | 11,918 | 12,658 | 89,958 | 89,954–90,091 | 90,019.8 |
 
 On `key0_0`, the current build saves 8,229 gas over the jump table build,
 5,808 over the split guard build and 10,765 over Solidity. Across ten
-valid signatures, Adder saves 10,758–10,879 gas per call over Solidity,
+valid signatures, Tarn saves 10,758–10,879 gas per call over Solidity,
 averaging 10,815.9 gas (12.0%).
 
-| Rejection case | Current Adder | Solidity |
+| Rejection case | Current Tarn | Solidity |
 | --- | ---: | ---: |
 | Wrong sum (6) | 79,147–79,276 | 25,049–67,257 |
 | Wrong root (21) | 79,159–79,241 | 89,787–90,223 |
@@ -49,8 +49,8 @@ averaging 10,815.9 gas (12.0%).
 Foundry's `lastCallGas` measures callee execution on identical calls,
 excluding transaction and calldata charges. The split guard comparison uses
 `evmrun prof` on the same fixtures. Solidity can exit early on a bad checksum.
-Adder computes all three layers before checking the sums. The Solidity build
-uses 0.8.39 via IR with 1,000,000 optimizer runs. Adder uses 10,000 runs.
+Tarn computes all three layers before checking the sums. The Solidity build
+uses 0.8.39 via IR with 1,000,000 optimizer runs. Tarn uses 10,000 runs.
 
 A second build also used 79,193 gas on `key0_0` and produced the same
 24,558 bytes. The ten valid signatures again averaged 79,203.9 gas.
@@ -101,36 +101,36 @@ Both fast-layout revm cases and all 12 Forge tests passed. The 37 calls
 matched the pinned upstream fixtures, and all 552,000 single-bit mutations
 were rejected by both verifiers.
 
-`adder verify -j 2` checked 190 proof modules and both tamper tests.
-`adder audit -j 2` matched all 24,558 bytes to `Verified.code` and ran
+`tarn verify -j 2` checked 190 proof modules and both tamper tests.
+`tarn audit -j 2` matched all 24,558 bytes to `Verified.code` and ran
 `leanchecker --fresh AuditReplay` with only `[propext, Quot.sound]`.
 
 The [Mathlib bridge](#optional-lean-bridge) rebuilt successfully against
-the Adder library on `main`. Its graph and frame list matched the exports
-in `.adder/` byte for byte. All six `#guard_msgs` axiom checks passed for
+the Tarn library on `main`. Its graph and frame list matched the exports
+in `.tarn/` byte for byte. All six `#guard_msgs` axiom checks passed for
 the three upstream theorems, `Verified.bytecode` and the two bytecode
 theorems in [Bridge.lean](bridge/Bridge.lean).
 
 ## Reproduce
 
 From this directory, use Lean 4.36.0 and Foundry with the repository's
-`adder` and `evmrun` on PATH.
+`tarn` and `evmrun` on PATH.
 
 ```sh
 export LEAN_NUM_THREADS=2 CHECK_JOBS=2 CARGO_BUILD_JOBS=2
-adder test
-adder build -j 2 --opt-jobs 2
-adder inspect
-adder verify -j 2
-adder audit -j 2
+tarn test
+tarn build -j 2 --opt-jobs 2
+tarn inspect
+tarn verify -j 2
+tarn audit -j 2
 RAYON_NUM_THREADS=2 forge test -vv
-evmrun prof .adder/out/sphincs160.hex "cd:$(head -c 6980 test/vectors.bin | xxd -p | tr -d '\n')"
+evmrun prof .tarn/out/sphincs160.hex "cd:$(head -c 6980 test/vectors.bin | xxd -p | tr -d '\n')"
 ```
 
 The optimizer profiles two [calls](fixtures/) from `test/vectors.bin`,
 the valid `key0_0` signature and the invalid `sum_below_layer0` signature.
-Foundry deploys the generated `.adder/out/Sphincs160Deploy.sol` and the
-unmodified upstream Solidity source side by side. Adder's audit checks the
+Foundry deploys the generated `.tarn/out/Sphincs160Deploy.sol` and the
+unmodified upstream Solidity source side by side. Tarn's audit checks the
 compiled statement, two negative proof tests and a fresh kernel replay.
 The contract package has no dependency on the optional bridge.
 
@@ -155,7 +155,7 @@ comparison run
 
 ## Optional Lean bridge
 
-Run these commands after `adder verify` with the same environment as above.
+Run these commands after `tarn verify` with the same environment as above.
 The build imports upstream's `Statements.Correctness` and `Statements.Security`.
 On a cold checkout, first run `lake exe cache get` inside `bridge`.
 
@@ -164,19 +164,19 @@ cd bridge
 lake build
 ```
 
-The Lake package imports Adder from `../../../formal` and the pinned upstream
+The Lake package imports Tarn from `../../../formal` and the pinned upstream
 `formal` package. Its checked-in manifest pins the transitive dependencies.
 [The contract wrapper](bridge/contract/lakefile.toml) reads the generated
-`Export`, `Artifact` and `Statements` sources directly from `../.adder`
+`Export`, `Artifact` and `Statements` sources directly from `../.tarn`
 relative to the bridge directory. It lists exact module names so Lake leaves
 `Statements.Correctness` and `Statements.Security` to upstream. If regenerating
 a different runtime changes the proof part count, match the wrapper's
-`ArtifactPart` entries to the names in `.adder/Artifact.modules` before rebuilding.
+`ArtifactPart` entries to the names in `.tarn/Artifact.modules` before rebuilding.
 
 ### What the bridge proves
 
 [Bridge.lean](bridge/Bridge.lean) connects the generated `Verified.bytecode`
-to upstream's executable verifier. In Adder's EVM semantics, every successful
+to upstream's executable verifier. In Tarn's EVM semantics, every successful
 return of one implies both the ABI checks and acceptance by upstream.
 
 ```lean

@@ -2,7 +2,7 @@ import Main
 
 -- Test the state predicate independently of Fiat–Shamir. Mutating a valid
 -- proof would also invalidate its transcript, including for allowed states.
-private def checkChain (cd : Adder.Call) : IO Unit := do
+private def checkChain (cd : Tarn.Call) : IO Unit := do
   for (milestones, limit) in [(6, 12), (7, 11)] do
     for extra in [0:2] do
       let byte (i : Nat) :=
@@ -22,11 +22,11 @@ private def checkChain (cd : Adder.Call) : IO Unit := do
 def main : IO Unit := do
   let data ← IO.FS.readBinFile "../fixtures/proof.bin"
   let mark ← IO.FS.readBinFile "../fixtures/mark.bin"
-  let call : Adder.Call := {
+  let call : Tarn.Call := {
     data := fun i => (data[i]?.getD 0).toNat
     size := data.size
     value := 0
-    chain := { hash := Adder.ABI.keccak256 }
+    chain := { hash := Tarn.ABI.keccak256 }
   }
   checkChain call
   let .ok [a,b] := verify call | throw (IO.userError "canonical proof rejected")

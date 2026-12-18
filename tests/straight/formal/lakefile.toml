@@ -2,7 +2,7 @@ name = "straight"
 defaultTargets = ["Straight"]
 
 [[require]]
-name = "adder"
+name = "tarn"
 path = "../../../formal"
 
 [[lean_lib]]

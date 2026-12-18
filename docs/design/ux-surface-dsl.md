@@ -4,9 +4,9 @@ The [starter](../../src/project/Main.lean) is a complete
 nonpayable contract. The [user guide](../user-guide.md) includes a
 two-route example, slices, errors and an array loop.
 
-[PreludeSpec](../../formal/Adder/Surface/PreludeSpec.lean) contains the ordinary
-definitions used by generated code. [Prelude](../../formal/Adder/Prelude.lean)
-provides syntax and elaboration. Inspect the result with `adder inspect`.
+[PreludeSpec](../../formal/Tarn/Surface/PreludeSpec.lean) contains the ordinary
+definitions used by generated code. [Prelude](../../formal/Tarn/Prelude.lean)
+provides syntax and elaboration. Inspect the result with `tarn inspect`.
 See [reader](reader.md) for the source equation and [language](language.md)
 for precompile failure and word semantics.
 
@@ -20,7 +20,7 @@ for precompile failure and word semantics.
    types. The project driver independently checks selectors and head widths.
 2. The generated Export or Planned module calls `exportContract`. Without
    annotations it returns the manifest entry unchanged. Otherwise it
-   generates a transparent `<entry>.entry : Adder.Call → Adder.May (List Nat)`.
+   generates a transparent `<entry>.entry : Tarn.Call → Tarn.May (List Nat)`.
    The manifest entry defaults to `contract`. The wrapper rejects duplicate
    selectors and checks each result against its own signature.
 3. `dispatchMay!` checks the selector, call value and minimum head length.
@@ -42,18 +42,18 @@ for precompile failure and word semantics.
    Lean checks the following proposition, including malformed calls.
 
 ```lean
-∀ cd : Adder.Call, Adder.Runs cd Verified.code (Adder.Outcome.of (add.entry cd))
+∀ cd : Tarn.Call, Tarn.Runs cd Verified.code (Tarn.Outcome.of (add.entry cd))
 ```
 
 The proof relates the concrete runtime to the generated Lean entry under
-Adder's EVM model. The ABI description and its agreement with the
+Tarn's EVM model. The ABI description and its agreement with the
 author's intended interface are reviewable separately. Fuzzing uses the
 same entry and tests the encoding against revm. The Solidity constructor
 returns the verified runtime.
 
 ## Scoped syntax
 
-Opening `Adder.Prelude` enables `zeros n`, `a[i] := v` and indexing without
+Opening `Tarn.Prelude` enables `zeros n`, `a[i] := v` and indexing without
 a bound proof for `Array Nat`. These elaborate to the existing replicate,
 set! and getElem! operations. For other collections the elaborator calls
 ordinary `getElem` with Lean's index tactic. The contract model reads zero

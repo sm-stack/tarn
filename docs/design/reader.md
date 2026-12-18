@@ -1,17 +1,17 @@
 # Reading a Lean function
 
-[Read.lean](../../formal/Adder/Surface/Read.lean) translates a supported Lean
+[Read.lean](../../formal/Tarn/Surface/Read.lean) translates a supported Lean
 definition into a kernel and constructs an equation relating the two.
 The reader runs during elaboration. The kernel checks its output.
 A successful translation still needs a [bytecode proof](layers.md).
 
 ## Reader modules
 
-Import `Adder.Surface.Read` for the commands. The facade loads six modules
-under [Read](../../formal/Adder/Surface/Read/). The passes live alongside
-the reader in [ApPass](../../formal/Adder/Surface/ApPass.lean).
+Import `Tarn.Surface.Read` for the commands. The facade loads six modules
+under [Read](../../formal/Tarn/Surface/Read/). The passes live alongside
+the reader in [ApPass](../../formal/Tarn/Surface/ApPass.lean).
 
-| Module under `Adder.Surface` | Lines | Responsibility |
+| Module under `Tarn.Surface` | Lines | Responsibility |
 | --- | ---: | --- |
 | `Read` | 133 | Public reader API |
 | `Do` | 638 | Conditions, word bounds and their proofs |
@@ -33,8 +33,8 @@ pure functions as the driver.
 
 ## Find the specification
 
-Start with the entry configured in `Adder.toml`.
-Run `adder inspect` in the project. It selects the specification export,
+Start with the entry configured in `Tarn.toml`.
+Run `tarn inspect` in the project. It selects the specification export,
 prints the entry type, definition and axioms, lists canonical signatures
 and selectors, and prints definitions reached from the entry.
 
@@ -47,8 +47,8 @@ Review all of the following before comparing a generated graph.
 5. What does each handler do on a failed precompile?
 6. How does a successful result become return bytes?
 
-[PreludeSpec](../../formal/Adder/Surface/PreludeSpec.lean) defines runtime
-operations. [Prelude](../../formal/Adder/Prelude.lean) supplies syntax and
+[PreludeSpec](../../formal/Tarn/Surface/PreludeSpec.lean) defines runtime
+operations. [Prelude](../../formal/Tarn/Prelude.lean) supplies syntax and
 entry generation. Read the generated code against `Types`, `View`,
 `Cursor`, `PreludeABI` and `DynamicReturn` where applicable.
 
@@ -80,7 +80,7 @@ projected and a fold over a list of constants can be expanded.
 An input word remains symbolic. The reader represents its consumers
 as operations on earlier bindings.
 
-A variable in [Expr](../../formal/Adder/Surface/Expr.lean) names its binding
+A variable in [Expr](../../formal/Tarn/Surface/Expr.lean) names its binding
 by number. A trie provides lookup without traversing the prefix of a
 large program. `denote_plain` and `outcome_plain` connect this
 representation to the corresponding kernel semantics.
@@ -134,7 +134,7 @@ for facts inferred from guards.
   else (`cw`). The remaining count is an exact word.
 
 For `entryAt table r` the in-range index is `r - 1`.
-Use `entryAt_of_le` in [PlainProps](../../formal/Adder/Surface/PlainProps.lean)
+Use `entryAt_of_le` in [PlainProps](../../formal/Tarn/Surface/PlainProps.lean)
 when deriving the indexed form. Preserve the distinction between
 a countdown and an increasing source index.
 
@@ -179,7 +179,7 @@ See [calls](calls.md) for argument and result conventions.
 
 ## Statements in do notation
 
-All imperative entries use [Ap](../../formal/Adder/Surface/DoArr.lean),
+All imperative entries use [Ap](../../formal/Tarn/Surface/DoArr.lean),
 including a `May` function with only word bindings. `View` and `Id`
 frontends lower their actions to Core before the reader builds the same
 program. The result type determines the path. No scan for array usage
@@ -188,7 +188,7 @@ is necessary.
 The reader emits `f.rawFns` and `f.raw`. The source equation `f.link`
 refers to this reading. The verified passes produce `f.fns` and `f.body`.
 The kernel checks `Ap.checked` on these definitions, and `arr_plain`
-connects them to the compiled outcome. [Do](../../formal/Adder/Surface/Do.lean)
+connects them to the compiled outcome. [Do](../../formal/Tarn/Surface/Do.lean)
 contains the shared conditions, arithmetic bounds and soundness lemmas.
 `Core.lean` imports it directly.
 
@@ -217,12 +217,12 @@ original sequence of statements.
 
 ## Range loops
 
-[For](../../formal/Adder/Surface/For.lean) relates Lean range iteration to
+[For](../../formal/Tarn/Surface/For.lean) relates Lean range iteration to
 counted turns. Its proof depends on the implementation of the range
 loop in the pinned Lean v4.36.0 toolchain.
 
 `Surface.foldRange` uses Lean’s range iterator directly. The proof in
-[Range](../../formal/Adder/Proof/Range.lean) relates that iterator to a
+[Range](../../formal/Tarn/Proof/Range.lean) relates that iterator to a
 list fold without `Classical.choice`. The reader uses `foldRange_core`
 to rewrite the fold as a countdown. This keeps the public definition
 compatible with the SPHINCS-160 Mathlib bridge.
@@ -239,8 +239,8 @@ See [control flow](control-flow.md) for the corresponding continuations.
 
 ## Arrays
 
-[DoArr](../../formal/Adder/Surface/DoArr.lean) gives an array program `Ap` its
-meaning. [ArrPlain](../../formal/Adder/Surface/ArrPlain.lean) connects its result
+[DoArr](../../formal/Tarn/Surface/DoArr.lean) gives an array program `Ap` its
+meaning. [ArrPlain](../../formal/Tarn/Surface/ArrPlain.lean) connects its result
 to the kernel. A logical array remains an ordinary Lean array.
 Physical addresses enter later in [memory layout](memory.md).
 
@@ -272,10 +272,10 @@ works for any table of flags and any interpretation of calls.
   wrote before returning. The pass rejects a layout if a later binding
   could change a saved index.
 - An early exit that already guards the remaining stores can keep its
-  original join. The internal test-only option `adder.directJoins` keeps
+  original join. The internal test-only option `tarn.directJoins` keeps
   joins intact for exactly two `tests/array` fixtures, `Arr.Functions.sortUnique`
   and `Arr.Workspace.oddTotals`. They exercise the region checker's
-  conditional-store rules in `Check.lean`. Keep `adder.directJoins` out of
+  conditional-store rules in `Check.lean`. Keep `tarn.directJoins` out of
   user-facing contract options.
 
 The passes check slot mappings as they go. A nested loop has its own
@@ -302,7 +302,7 @@ driver composes `scheduleRun` and `scheduleFnsRun` with the source equation.
 
 ### Removing loop captures
 
-[ApPass](../../formal/Adder/Surface/ApPass.lean) operates on `Ap` values.
+[ApPass](../../formal/Tarn/Surface/ApPass.lean) operates on `Ap` values.
 A loop runs its turn in a fresh frame. Only the returned state crosses
 back to the caller. `Ap.thin` removes unused array captures from wide
 loops and redirects reads in the turn. It leaves local slot numbers
@@ -322,7 +322,7 @@ of the soundness theorems and complete `plain_kernel` declarations.
 
 ## Library refinements
 
-[Library](../../formal/Adder/Surface/Library.lean) uses a dedicated set of
+[Library](../../formal/Tarn/Surface/Library.lean) uses a dedicated set of
 equations and discharge facts. It submits the proposed replacement
 and equality together. An implementation that requires reduced inputs
 must obtain those bounds before the equation can apply.
@@ -336,7 +336,7 @@ The public statement must keep the specification entry.
 
 Inspect the first unsupported expression or failed check.
 A position reconstructed from an expanded term can refer to the
-handler, a helper or its call site. Compare `adder inspect` with the
+handler, a helper or its call site. Compare `tarn inspect` with the
 original file before changing a guard.
 
 | Symptom | First check |

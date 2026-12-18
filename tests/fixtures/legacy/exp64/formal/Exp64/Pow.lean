@@ -9,10 +9,10 @@ order.
 `pow(uint128,uint128,uint128)`: no value, 96 bytes of arguments, each
 below 2^128. That the result is x^(y/z) times anything is not proved here.
 -/
-import Adder.Prelude
+import Tarn.Prelude
 
-open Adder
-open scoped Adder.Prelude
+open Tarn
+open scoped Tarn.Prelude
 
 namespace Exp64
 

@@ -1,8 +1,8 @@
-import Adder.Prelude
-open scoped Adder.Surface.Unchecked
-open Adder
+import Tarn.Prelude
+open scoped Tarn.Surface.Unchecked
+open Tarn
 
-open scoped Adder.Prelude in
+open scoped Tarn.Prelude in
 error! InvalidProof()
 
 @[external "increment(uint256)(uint256)"]

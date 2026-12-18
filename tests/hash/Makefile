@@ -28,7 +28,7 @@
 # gas     a level, a step and the loop beside the verifier's statements.
 
 ROOT    := ../..
-ADDER   := $(ROOT)/target/release/adder
+TARN   := $(ROOT)/target/release/tarn
 EVMRUN  := $(ROOT)/target/release/evmrun
 INPUTS  := $(ROOT)/target/release/hash-rs
 OUT     := baseline/out-r200/Pieces.sol
@@ -111,7 +111,7 @@ diff: tools harness
 	for k in $(LEAVES); do $(EVMRUN) diff $(OUT4)/Leaf4.json artifacts/$$k.hex 6 5000 $(LEAF4) || exit 1; done
 	$(EVMRUN) diff $(OUTH)/Hops.json artifacts/hops.hex 4 5000 $(HOPS)
 
-# The optimizer's cost model beside revm. `adder` writes beside each code what
+# The optimizer's cost model beside revm. `tarn` writes beside each code what
 # its model says a call costs (`<name>.gas`), and `diff` holds each call of a
 # code to it at the price of the way the call took, a revert and every turn of
 # a loop among them. Here some call must also return on the costlier path,
@@ -154,16 +154,16 @@ regen: tools
 	cd formal && lake build Hashes.Pieces
 	cd formal && for k in $(KERNELS); do $(EXPORT) $$k > ../out/$$k.graph || exit 1; done
 	cd formal && for k in $(LOOPS); do for f in by4 by8; do $(EXPORT) $$k-$$f > ../out/$$k-$$f.graph || exit 1; done; done
-	for k in $(filter-out $(LOOPS),$(KERNELS)); do $(ADDER) lean out/$$k.graph artifacts $$k || exit 1; done
-	for k in $(LOOPS); do $(ADDER) lean out/$$k.graph artifacts $$k --as by1 --form by4=out/$$k-by4.graph --form by8=out/$$k-by8.graph --turns $(TURNS) || exit 1; done
+	for k in $(filter-out $(LOOPS),$(KERNELS)); do $(TARN) lean out/$$k.graph artifacts $$k || exit 1; done
+	for k in $(LOOPS); do $(TARN) lean out/$$k.graph artifacts $$k --as by1 --form by4=out/$$k-by4.graph --form by8=out/$$k-by8.graph --turns $(TURNS) || exit 1; done
 	# `leaf4` with `walk` called and with it written out where it is called:
 	# the cheaper is kept (`leaf4.form`), and each is kept as it is too.
 	cd formal && for k in leaf4 leaf4-walk; do $(EXPORT) $$k > ../out/$$k.graph || exit 1; done
-	$(ADDER) lean out/leaf4.graph artifacts leaf4 --as called --form walk=out/leaf4-walk.graph
-	$(ADDER) lean out/leaf4.graph artifacts leaf4-called
-	$(ADDER) lean out/leaf4-walk.graph artifacts leaf4-walk
+	$(TARN) lean out/leaf4.graph artifacts leaf4 --as called --form walk=out/leaf4-walk.graph
+	$(TARN) lean out/leaf4.graph artifacts leaf4-called
+	$(TARN) lean out/leaf4-walk.graph artifacts leaf4-walk
 	cd formal && $(EXPORT) hops > ../out/hops.graph
-	$(ADDER) lean out/hops.graph artifacts hops
+	$(TARN) lean out/hops.graph artifacts hops
 	$(MAKE) proofs
 
 proofs:

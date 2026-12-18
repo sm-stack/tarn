@@ -29,11 +29,11 @@ contract CurveStableSwapTest {
     int256 constant HIGH = 135305999368893231589;
     event log_named_uint(string key, uint256 value);
 
-    address adder;
+    address tarn;
     address baseline;
 
     function artifact(string memory path) private view returns (bytes memory) {
-        return vm.parseBytes(string.concat("0x", vm.readFile(string.concat(".adder/", path, ".hex"))));
+        return vm.parseBytes(string.concat("0x", vm.readFile(string.concat(".tarn/", path, ".hex"))));
     }
 
     function deploy(bytes memory init) private returns (address target, uint256 gasUsed) {
@@ -51,26 +51,26 @@ contract CurveStableSwapTest {
         vm.setEvmVersion("osaka");
         vm.deal(address(this), 1 ether);
         (baseline,) = deploy(type(Reference).creationCode);
-        if (vm.envOr("ADDER_FAST", false)) {
-            adder = address(0xADD3);
-            vm.etch(adder, artifact("test/CurveStableSwap"));
+        if (vm.envOr("TARN_FAST", false)) {
+            tarn = address(0xADD3);
+            vm.etch(tarn, artifact("test/CurveStableSwap"));
         } else {
-            (adder,) = deploy(artifact("out/CurveStableSwap.creation"));
-            require(adder.codehash == keccak256(artifact("out/CurveStableSwap")), "runtime mismatch");
+            (tarn,) = deploy(artifact("out/CurveStableSwap.creation"));
+            require(tarn.codehash == keccak256(artifact("out/CurveStableSwap")), "runtime mismatch");
         }
-        require(adder.code.length > 0);
+        require(tarn.code.length > 0);
     }
 
     function testDeployment() public {
-        if (vm.envOr("ADDER_FAST", false)) {
-            require(adder.codehash == keccak256(artifact("test/CurveStableSwap")));
+        if (vm.envOr("TARN_FAST", false)) {
+            require(tarn.codehash == keccak256(artifact("test/CurveStableSwap")));
             return;
         }
         (, uint256 leanCost) = deploy(artifact("out/CurveStableSwap.creation"));
         (, uint256 solCost) = deploy(type(Reference).creationCode);
-        emit log_named_uint("Adder bytes", adder.code.length);
+        emit log_named_uint("Tarn bytes", tarn.code.length);
         emit log_named_uint("Solidity bytes", baseline.code.length);
-        emit log_named_uint("Adder CREATE", leanCost);
+        emit log_named_uint("Tarn CREATE", leanCost);
         emit log_named_uint("Solidity CREATE", solCost);
     }
 
@@ -87,7 +87,7 @@ contract CurveStableSwapTest {
 
     function compare(bytes memory input) private view returns (bool, bytes memory) {
         (bool ok, bytes memory data) = baseline.staticcall(input);
-        (bool success, bytes memory actual) = adder.staticcall(input);
+        (bool success, bytes memory actual) = tarn.staticcall(input);
         require(ok == success, "status mismatch");
         require(keccak256(actual) == keccak256(data), "result or revert data mismatch");
         return (ok, data);
@@ -108,10 +108,10 @@ contract CurveStableSwapTest {
     function measure(string memory label, bytes memory input) private returns (uint256) {
         (bool ok, bytes memory data) = baseline.staticcall(input);
         uint256 solGas = vm.lastCallGas().gasTotalUsed;
-        (bool success, bytes memory actual) = adder.staticcall(input);
+        (bool success, bytes memory actual) = tarn.staticcall(input);
         uint256 leanGas = vm.lastCallGas().gasTotalUsed;
         require(ok && success && data.length == 32 && keccak256(actual) == keccak256(data), label);
-        emit log_named_uint(string.concat(label, " Adder"), leanGas);
+        emit log_named_uint(string.concat(label, " Tarn"), leanGas);
         emit log_named_uint(string.concat(label, " Solidity"), solGas);
         return abi.decode(data, (uint256));
     }
@@ -227,7 +227,7 @@ contract CurveStableSwapTest {
         rejected(abi.encodeWithSelector(Reference.get_y_D.selector, 20000, dirty, xp, 2000, 2), 0);
         bytes memory data = abi.encodeCall(Reference.get_D, (xp, 20000, 2));
         (bool ok, bytes memory a) = baseline.call{value: 1}(data);
-        (bool success, bytes memory b) = adder.call{value: 1}(data);
+        (bool success, bytes memory b) = tarn.call{value: 1}(data);
         require(!ok && !success && a.length == 0 && b.length == 0);
         assembly ("memory-safe") {
             mstore(data, sub(mload(data), 1))

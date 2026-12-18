@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 pragma solidity ^0.8.20;
 
-import {IProof} from "../.adder/out/IProof.sol";
-import {ProofDeploy} from "../.adder/out/ProofDeploy.sol";
+import {IProof} from "../.tarn/out/IProof.sol";
+import {ProofDeploy} from "../.tarn/out/ProofDeploy.sol";
 
 interface Vm {
     function expectRevert(bytes calldata reason) external;

@@ -1,8 +1,8 @@
 # Benchmark 10 · leanXMSS
 
-[Lean verifier](src/Main.lean) · [Differential tests](test/LeanXmss.t.sol) · [Build settings](Adder.toml.in) · [EIP-8483](https://eips.ethereum.org/EIPS/eip-8483)
+[Lean verifier](src/Main.lean) · [Differential tests](test/LeanXmss.t.sol) · [Build settings](Tarn.toml.in) · [EIP-8483](https://eips.ethereum.org/EIPS/eip-8483)
 
-Adder verifies the leanVM known-answer vector in **13,137 gas** on Osaka.
+Tarn verifies the leanVM known-answer vector in **13,137 gas** on Osaka.
 That saves 223,496 gas (94.45%) over the Solidity loops, 1,426 (9.79%)
 over generated Yul and 4,783 (26.69%) over sys-asm. The hand-written
 geas implementation has the smallest runtime at 702 bytes.
@@ -13,11 +13,11 @@ All four runtimes receive identical, selectorless calldata. Execution gas
 comes from Forge's `lastCallGas().gasTotalUsed` inside the callee, excluding
 transaction, calldata and caller costs. The three columns use upstream's
 `verify_valid` (index `0xa5c37e19`), `leaf_00000000` and `leaf_ffffffff`.
-Adder priced these three inputs equally during optimization.
+Tarn priced these three inputs equally during optimization.
 
 | Runtime | leanVM | Leaf 0 | Last leaf | Bytes | CREATE gas |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Adder | 13,137 | 13,189 | 13,092 | 7,940 | 1,622,129 |
+| Tarn | 13,137 | 13,189 | 13,092 | 7,940 | 1,622,129 |
 | LeanXmssReference.sol (loops) | 236,633 | 236,616 | 236,648 | 2,724 | 577,518 |
 | LeanXmss.sol (generated Yul) | 14,563 | 14,414 | 14,708 | 10,536 | 2,142,068 |
 | sys-asm (geas) | 17,920 | 17,940 | 17,915 | 702 | 172,594 |
@@ -27,7 +27,7 @@ registration checks. Rejection costs depend on where verification stops.
 
 | Runtime | 234 accepted | 528 rejected |
 | --- | ---: | ---: |
-| Adder | 3,076,885 | 4,433,142 |
+| Tarn | 3,076,885 | 4,433,142 |
 | LeanXmssReference.sol | 55,371,259 | 124,945,883 |
 | LeanXmss.sol | 3,404,274 | 4,976,909 |
 | sys-asm | 4,198,188 | 6,017,883 |
@@ -71,7 +71,7 @@ change that total. WOTS+C reads 72 big-endian two-bit digits from an
 `72 × 3 − 147 = 69` steps. A valid proof uses 103 hashes including the
 message digest, one leaf and 32 parents in a single tree.
 
-Adder passed all 762 inputs across 12 leanVM cases, 721 additional cases and 29
+Tarn passed all 762 inputs across 12 leanVM cases, 721 additional cases and 29
 proofs of possession (PoPs). The first 733 have 210 accepts. Of the 29
 PoPs, 24 verify over the supplied message. Forge also recomputes each
 registration message from the domain, chain ID 31337, BLS key and XMSS
@@ -82,10 +82,10 @@ signature verification, excluding registration state and transaction handling.
 
 ## Proof scope
 
-Adder verified **62 proof modules** and passed two tamper checks. The
+Tarn verified **62 proof modules** and passed two tamper checks. The
 audit replayed every module in a fresh kernel and confirmed that all
 7,940 runtime bytes matched `Verified.code`. The theorem
-`∀ cd, Adder.Runs cd Verified.code (Adder.Outcome.of (verify.asWords cd))`
+`∀ cd, Tarn.Runs cd Verified.code (Tarn.Outcome.of (verify.asWords cd))`
 establishes agreement between the bytecode and the elaborated Lean entry.
 The only axioms are `[propext, Quot.sound]`. Agreement with the upstream
 scheme is tested differentially. There is no formal equivalence proof
@@ -99,7 +99,7 @@ Decoded runtime SHA-256
 - `Proof.parse` uses `packedLayout!` with `exact` and `le32` (ByteSwap).
   The Core-only `View (List Nat)` entry preserves byte offset zero.
   `@[external]` would add a selector.
-- Pure chain and parent helpers use `[ChainCtx]` with `digest Adder.oracleCall`.
+- Pure chain and parent helpers use `[ChainCtx]` with `digest Tarn.oracleCall`.
   The View scope gives Nat word semantics for packed hashing, the parallel
   digit sum and fixed-width offsets. The indices are bounded by the layout
   and constant iteration ranges. Each digit-sum byte is at most 12 and
@@ -113,21 +113,21 @@ Decoded runtime SHA-256
 
 ## Reproduce
 
-Use the release build of Adder and its Lean library from this checkout,
+Use the release build of Tarn and its Lean library from this checkout,
 Git, tar, Ruby with JSON and YAML, and Foundry (tested with Forge 1.7.1).
 From this directory run the following commands.
 
 ```sh
 make fetch
 make fast   # optional development pass
-ADDER_STRICT_TRIALS=1 make gate
+TARN_STRICT_TRIALS=1 make gate
 ```
 
 `make fetch` extracts pinned inputs and baselines into ignored `.upstream/`.
 [fixtures.rb](fixtures.rb) checks the case list against the YAML files
-and generates the ignored `Adder.toml`, per-case inputs and Forge stream.
+and generates the ignored `Tarn.toml`, per-case inputs and Forge stream.
 The [Makefile](Makefile) sets all four concurrency limits to two.
-`make gate` runs `adder test`, `adder build -j 2 --opt-jobs 2`,
-`adder inspect`, `adder verify -j 2`, `adder audit -j 2` and
+`make gate` runs `tarn test`, `tarn build -j 2 --opt-jobs 2`,
+`tarn inspect`, `tarn verify -j 2`, `tarn audit -j 2` and
 `forge test -vv` in order. Use the named gas logs, since Forge test totals
 include the harness.

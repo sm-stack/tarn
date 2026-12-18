@@ -1,0 +1,57 @@
+name = "CurveStableSwap"
+tarn_path = "../.."
+bounded_layout = true
+kernel_seconds = 120
+optimizer_runs = 10000
+
+[[bench]]
+name = "d2"
+calldata_file = "fixtures/d2.bin"
+
+[[bench]]
+name = "swap2"
+calldata_file = "fixtures/swap2.bin"
+
+[[bench]]
+name = "withdraw2"
+calldata_file = "fixtures/withdraw2.bin"
+
+[[bench]]
+name = "d3"
+calldata_file = "fixtures/d3.bin"
+
+[[bench]]
+name = "swap3"
+calldata_file = "fixtures/swap3.bin"
+
+[[bench]]
+name = "withdraw3"
+calldata_file = "fixtures/withdraw3.bin"
+
+[[bench]]
+name = "d4"
+calldata_file = "fixtures/d4.bin"
+
+[[bench]]
+name = "swap4"
+calldata_file = "fixtures/swap4.bin"
+
+[[bench]]
+name = "withdraw4"
+calldata_file = "fixtures/withdraw4.bin"
+
+[[bench]]
+name = "exp-1"
+calldata_file = "fixtures/exp-1.bin"
+
+[[bench]]
+name = "exp0"
+calldata_file = "fixtures/exp0.bin"
+
+[[bench]]
+name = "exp1"
+calldata_file = "fixtures/exp1.bin"
+
+[[bench]]
+name = "exp100"
+calldata_file = "fixtures/exp100.bin"

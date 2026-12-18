@@ -49,11 +49,11 @@ def unpack (b : ByteArray) : Option ByteArray := do
   return raw ++ ByteArray.mk (Array.replicate (Ziren.callBytes-endPos) 0)
 
 def check (data : ByteArray) (accept : Bool) : IO Unit := do
-  let cd : Adder.Call := {
+  let cd : Tarn.Call := {
     data := fun i => (data[i]?.getD 0).toNat
     size := data.size
     value := 0
-    chain := { hash := Adder.ABI.keccak256 }
+    chain := { hash := Tarn.ABI.keccak256 }
   }
   match verify cd, accept with
   | .ok [1], true | .error [], false => pure ()
@@ -62,7 +62,7 @@ def check (data : ByteArray) (accept : Bool) : IO Unit := do
 def flip (data : ByteArray) (pos : Nat) := data.set! pos (data[pos]! ^^^ 1)
 
 def fixture : IO Unit := do
-  let raw ← IO.FS.readBinFile ".adder/raw.abi"
+  let raw ← IO.FS.readBinFile ".tarn/raw.abi"
   let encoded ← IO.FS.readBinFile "test/mode3.abi"
   unless unpack encoded == some raw do throw (IO.userError "Mode 3 round trip failed")
   check raw true

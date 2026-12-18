@@ -10,10 +10,10 @@ through a function. `picked` branches, and `hashed` writes memory.
 `inPlace` of a kernel is the same computation with each function written
 out where it is called, as a kernel with no call.
 -/
-import Adder.Proof.Build
+import Tarn.Proof.Build
 import Control.Rounds
 
-open Adder
+open Tarn
 
 namespace Control
 

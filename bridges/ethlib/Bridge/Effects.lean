@@ -1,7 +1,7 @@
 import Bridge.Step
 
 namespace Osaka
-open EthLib.Base EthLib.Execution.Evm Adder GasCosts
+open EthLib.Base EthLib.Execution.Evm Tarn GasCosts
 variable {cd : Call} {e : Frame}
 
 theorem asGrow (m : ByteArray) (rs) :

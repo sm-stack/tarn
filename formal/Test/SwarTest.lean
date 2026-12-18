@@ -1,6 +1,6 @@
-import Adder.Swar
+import Tarn.Swar
 
-namespace Adder.SwarTest
+namespace Tarn.SwarTest
 open Swar
 
 -- The top bit of a lane must be checked before the biased addition.
@@ -43,7 +43,7 @@ example : mulF256Bitslice ⟨⟨1,1,1,0⟩,1,0,1,0⟩ ⟨⟨1,1,0,0⟩,0,0,0,1�
     ⟨⟨1,0,0,0⟩,0,0,1,1⟩ := by decide +kernel
 
 section
-open Adder.Prelude
+open Tarn.Prelude
 
 def checked (cd : Call) : May (List Word) := kernel_do
   let mut buf : Array Word := zeros 2
@@ -66,169 +66,169 @@ def binary8 (cd : Call) : May (List Word) := kernel_do
 plain_kernel binary8
 end
 
-/-- info: 'Adder.SwarTest.binary8.outcome' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.SwarTest.binary8.outcome' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms binary8.outcome
 
-/-- info: 'Adder.SwarTest.checked.outcome' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.SwarTest.checked.outcome' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms checked.outcome
 
-/-- info: 'Adder.Swar.addBin_ok' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.Swar.addBin_ok' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
-#print axioms Adder.Swar.addBin_ok
+#print axioms Tarn.Swar.addBin_ok
 
-/-- info: 'Adder.Swar.getNibble_ok' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.Swar.getNibble_ok' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
-#print axioms Adder.Swar.getNibble_ok
+#print axioms Tarn.Swar.getNibble_ok
 
-/-- info: 'Adder.Swar.splatNibble_ok' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.Swar.splatNibble_ok' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
-#print axioms Adder.Swar.splatNibble_ok
+#print axioms Tarn.Swar.splatNibble_ok
 
-/-- info: 'Adder.Swar.mulF16Bitslice_ok' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.Swar.mulF16Bitslice_ok' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
-#print axioms Adder.Swar.mulF16Bitslice_ok
+#print axioms Tarn.Swar.mulF16Bitslice_ok
 
-/-- info: 'Adder.Swar.mulF256Bitslice_ok' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.Swar.mulF256Bitslice_ok' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
-#print axioms Adder.Swar.mulF256Bitslice_ok
+#print axioms Tarn.Swar.mulF256Bitslice_ok
 
-/-- info: 'Adder.Swar.bswap16x16_ok' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.Swar.bswap16x16_ok' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
-#print axioms Adder.Swar.bswap16x16_ok
+#print axioms Tarn.Swar.bswap16x16_ok
 
-/-- info: 'Adder.Swar.bswap8x32_ok' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.Swar.bswap8x32_ok' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
-#print axioms Adder.Swar.bswap8x32_ok
+#print axioms Tarn.Swar.bswap8x32_ok
 
-/-- info: 'Adder.Swar.bswap4x64_ok' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.Swar.bswap4x64_ok' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
-#print axioms Adder.Swar.bswap4x64_ok
+#print axioms Tarn.Swar.bswap4x64_ok
 
-/-- info: 'Adder.Swar.unpack_pack16' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.Swar.unpack_pack16' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
-#print axioms Adder.Swar.unpack_pack16
+#print axioms Tarn.Swar.unpack_pack16
 
-/-- info: 'Adder.Swar.inRange16_iff' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.Swar.inRange16_iff' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
-#print axioms Adder.Swar.inRange16_iff
+#print axioms Tarn.Swar.inRange16_iff
 
-/-- info: 'Adder.Swar.mask16_ok' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.Swar.mask16_ok' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
-#print axioms Adder.Swar.mask16_ok
+#print axioms Tarn.Swar.mask16_ok
 
-/-- info: 'Adder.Swar.widen_ok' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.Swar.widen_ok' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
-#print axioms Adder.Swar.widen_ok
+#print axioms Tarn.Swar.widen_ok
 
-/-- info: 'Adder.Swar.narrow_ok' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.Swar.narrow_ok' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
-#print axioms Adder.Swar.narrow_ok
+#print axioms Tarn.Swar.narrow_ok
 
-/-- info: 'Adder.Swar.narrow_widen' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.Swar.narrow_widen' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
-#print axioms Adder.Swar.narrow_widen
+#print axioms Tarn.Swar.narrow_widen
 
-/-- info: 'Adder.Swar.add16_ok' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.Swar.add16_ok' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
-#print axioms Adder.Swar.add16_ok
+#print axioms Tarn.Swar.add16_ok
 
-/-- info: 'Adder.Swar.unpack_pack4' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.Swar.unpack_pack4' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
-#print axioms Adder.Swar.unpack_pack4
+#print axioms Tarn.Swar.unpack_pack4
 
-/-- info: 'Adder.Swar.inRange4_iff' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.Swar.inRange4_iff' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
-#print axioms Adder.Swar.inRange4_iff
+#print axioms Tarn.Swar.inRange4_iff
 
-/-- info: 'Adder.Swar.addMod4_ok' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.Swar.addMod4_ok' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
-#print axioms Adder.Swar.addMod4_ok
+#print axioms Tarn.Swar.addMod4_ok
 
-/-- info: 'Adder.Swar.subMod4_ok' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.Swar.subMod4_ok' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
-#print axioms Adder.Swar.subMod4_ok
+#print axioms Tarn.Swar.subMod4_ok
 
-/-- info: 'Adder.Swar.mulScalar4_ok' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.Swar.mulScalar4_ok' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
-#print axioms Adder.Swar.mulScalar4_ok
+#print axioms Tarn.Swar.mulScalar4_ok
 
-/-- info: 'Adder.Swar.mulScalarMod4_ok' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.Swar.mulScalarMod4_ok' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
-#print axioms Adder.Swar.mulScalarMod4_ok
+#print axioms Tarn.Swar.mulScalarMod4_ok
 
-/-- info: 'Adder.Swar.get4_ok' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.Swar.get4_ok' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
-#print axioms Adder.Swar.get4_ok
+#print axioms Tarn.Swar.get4_ok
 
-/-- info: 'Adder.Swar.set4_ok' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.Swar.set4_ok' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
-#print axioms Adder.Swar.set4_ok
+#print axioms Tarn.Swar.set4_ok
 
-/-- info: 'Adder.Swar.unpack_pack8' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.Swar.unpack_pack8' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
-#print axioms Adder.Swar.unpack_pack8
+#print axioms Tarn.Swar.unpack_pack8
 
-/-- info: 'Adder.Swar.inRange8_iff' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.Swar.inRange8_iff' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
-#print axioms Adder.Swar.inRange8_iff
+#print axioms Tarn.Swar.inRange8_iff
 
-/-- info: 'Adder.Swar.addMod8_ok' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.Swar.addMod8_ok' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
-#print axioms Adder.Swar.addMod8_ok
+#print axioms Tarn.Swar.addMod8_ok
 
-/-- info: 'Adder.Swar.subMod8_ok' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.Swar.subMod8_ok' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
-#print axioms Adder.Swar.subMod8_ok
+#print axioms Tarn.Swar.subMod8_ok
 
-/-- info: 'Adder.Swar.mulScalar8_ok' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.Swar.mulScalar8_ok' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
-#print axioms Adder.Swar.mulScalar8_ok
+#print axioms Tarn.Swar.mulScalar8_ok
 
-/-- info: 'Adder.Swar.mulScalarMod8_ok' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.Swar.mulScalarMod8_ok' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
-#print axioms Adder.Swar.mulScalarMod8_ok
+#print axioms Tarn.Swar.mulScalarMod8_ok
 
-/-- info: 'Adder.Swar.broadcast_ok' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.Swar.broadcast_ok' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
-#print axioms Adder.Swar.broadcast_ok
+#print axioms Tarn.Swar.broadcast_ok
 
-/-- info: 'Adder.Swar.inRange_ok' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.Swar.inRange_ok' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
-#print axioms Adder.Swar.inRange_ok
+#print axioms Tarn.Swar.inRange_ok
 
-/-- info: 'Adder.Swar.mulAdd4_ok' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.Swar.mulAdd4_ok' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
-#print axioms Adder.Swar.mulAdd4_ok
+#print axioms Tarn.Swar.mulAdd4_ok
 
-/-- info: 'Adder.Swar.mulAdd8_ok' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.Swar.mulAdd8_ok' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
-#print axioms Adder.Swar.mulAdd8_ok
+#print axioms Tarn.Swar.mulAdd8_ok
 
 -- Fail the build if any SWAR proof acquires an extra dependency.
 open Lean in
 run_cmd do
   for (name, info) in (← getEnv).constants do
-    if ((`Adder.Swar).isPrefixOf name || (`Adder.Library).isPrefixOf name) && info.isTheorem then
+    if ((`Tarn.Swar).isPrefixOf name || (`Tarn.Library).isPrefixOf name) && info.isTheorem then
       for ax in ← collectAxioms name do
         unless ax == ``propext || ax == ``Quot.sound do
           throwError "{name} depends on {ax}"
 
-end Adder.SwarTest
+end Tarn.SwarTest
 
-namespace Adder.LibraryTest
+namespace Tarn.LibraryTest
 open Swar
 set_option maxHeartbeats 2000000
 set_option maxRecDepth 65536
 
 def residue (x : Nat) := wmod x 16
 
-@[local adder_refine ←] theorem residue_eq {x : Nat} (h : x ≤ 15 ∧ x < 2^256) : x = residue x := by
+@[local tarn_refine ←] theorem residue_eq {x : Nat} (h : x ≤ 15 ∧ x < 2^256) : x = residue x := by
   exact (Nat.mod_eq_of_lt (show x < 16 by omega)).symm
 
 section
-open Adder.Prelude
+open Tarn.Prelude
 
 def observable (cd : Call) : May (List Word) := kernel_do
   let x := arg0 cd
@@ -250,7 +250,7 @@ def counted (cd : Call) : May (List Word) := kernel_do
   return [x]
 
 run_cmd do
-  for n in [`Adder.LibraryTest.observable, `Adder.LibraryTest.scopedGuards, `Adder.LibraryTest.counted] do
+  for n in [`Tarn.LibraryTest.observable, `Tarn.LibraryTest.scopedGuards, `Tarn.LibraryTest.counted] do
     unless ← Library.refineEntry n do throwError "no library equation applied to {n}"
 
 example (cd : Call) : observable.refined cd = (do
@@ -274,4 +274,4 @@ run_cmd do
       unless dep == ``propext || dep == ``Quot.sound do
         throwError "{n} depends on {dep}"
 
-end Adder.LibraryTest
+end Tarn.LibraryTest

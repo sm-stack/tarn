@@ -1,0 +1,17 @@
+name = "fast"
+entry = "target"
+tarn_path = "../../../.."
+[build]
+inline = "never"
+
+[[test]]
+name = "small"
+selector = "00000000"
+args = [1, 2]
+returns = [2601]
+
+[[test]]
+name = "high byte"
+selector = "00000000"
+args = [256, 0]
+returns = [18948609]

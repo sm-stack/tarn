@@ -24,7 +24,7 @@
 # proofs  rewrite only the Lean files that prove them.
 
 ROOT    := ../..
-ADDER   := $(ROOT)/target/release/adder
+TARN   := $(ROOT)/target/release/tarn
 EVMRUN  := $(ROOT)/target/release/evmrun
 INPUTS  := $(ROOT)/target/release/calldata-rs
 EXP64   := $(ROOT)/tests/fixtures/legacy/exp64
@@ -87,7 +87,7 @@ same:
 	cmp artifacts/rounds.gas $(CONTROL)/artifacts/rounds-plain.gas
 	mkdir -p out/same
 	cd formal && for k in verify verify-at; do $(EXPORT) as-written-$$k > ../out/as-written-$$k.graph || exit 1; done
-	for k in verify verify-at; do $(ADDER) lean out/as-written-$$k.graph out/same $$k > /dev/null || exit 1; done
+	for k in verify verify-at; do $(TARN) lean out/as-written-$$k.graph out/same $$k > /dev/null || exit 1; done
 	for k in verify verify-at; do cmp artifacts/$$k.hex out/same/$$k.hex || exit 1; cmp artifacts/$$k.gas out/same/$$k.gas || exit 1; done
 
 # Each corrupted artifact must be refused: the code by the lower check, the
@@ -162,9 +162,9 @@ regen: tools
 	mkdir -p out
 	cd formal && lake build Do.Pow Do.Sum Do.For Do.Stop Do.Scalar
 	cd formal && for k in pow sum-checked sum-checked-by4 $(FORS) $(STOPS); do $(EXPORT) $$k > ../out/$$k.graph || exit 1; done
-	$(ADDER) lean out/pow.graph artifacts pow
-	$(ADDER) lean out/sum-checked.graph artifacts sum-checked --as by1 --form by4=out/sum-checked-by4.graph --turns 16
-	for k in $(FORS) $(STOPS); do $(ADDER) lean out/$$k.graph artifacts $$k || exit 1; done
+	$(TARN) lean out/pow.graph artifacts pow
+	$(TARN) lean out/sum-checked.graph artifacts sum-checked --as by1 --form by4=out/sum-checked-by4.graph --turns 16
+	for k in $(FORS) $(STOPS); do $(TARN) lean out/$$k.graph artifacts $$k || exit 1; done
 	$(MAKE) proofs
 
 proofs:
@@ -188,7 +188,7 @@ scalar: tools
 	cd formal && lake build Do.Scalar Do.Pow Do.Sum Do.For Do.Stop
 	for k in forks stop; do \
 	  (cd formal && $(EXPORT) $$k) > out/scalar/$$k.graph && \
-	  $(ADDER) lean out/scalar/$$k.graph out/scalar $$k >/dev/null || exit 1; \
+	  $(TARN) lean out/scalar/$$k.graph out/scalar $$k >/dev/null || exit 1; \
 	done
 	cd formal && for pair in forks:ForksProof stop:StopProof; do \
 	  k=$${pair%:*}; mod=$${pair#*:}; f=../out/scalar/$$k; \

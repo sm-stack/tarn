@@ -1,6 +1,6 @@
-import Adder.Gen.GenArr
+import Tarn.Gen.GenArr
 
-namespace Adder.Kernel.FrameLengthTest
+namespace Tarn.Kernel.FrameLengthTest
 open GenArr
 
 -- A conditional call is a guarded turn. Its callee forwards the result
@@ -30,4 +30,4 @@ private def hashCtx : Ctx := ⟨Gen.ofList [.num 0, .hash [0] [(0,32)]], 2, .nil
 example : Simplify.matchesNode hashCtx none 1 (.op .or [1,0]) (.hash [0] [(0,32)]) = true := by
   decide +kernel
 
-end Adder.Kernel.FrameLengthTest
+end Tarn.Kernel.FrameLengthTest

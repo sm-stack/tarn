@@ -1,8 +1,8 @@
 //! Plan individual word call sites from linked code and a workload.
 //! For unsupported graphs the source planner retains the original
 //! frame-level expansion budget and reader proof.
-use adder::graph::{FNode, Parsed};
-use adder::simplify::Site;
+use tarn::graph::{FNode, Parsed};
+use tarn::simplify::Site;
 use std::collections::BTreeMap;
 
 /// Repeated arithmetic in local, unannotated definitions can make the
@@ -259,7 +259,7 @@ mod tests {
 
     #[test]
     fn measured_calls_price_word_tuples_and_skip_cold_frames() {
-        let g = adder::graph::parse("B\nWV 0\nread 0\nN 1\nB\nWV 0\nxor 0 0\nN 0 1\nW 4\nwcall 0 0 0\nwcall 1 0 0\nwcall 1 1 0\nO 1 2 3\n");
+        let g = tarn::graph::parse("B\nWV 0\nread 0\nN 1\nB\nWV 0\nxor 0 0\nN 0 1\nW 4\nwcall 0 0 0\nwcall 1 0 0\nwcall 1 1 0\nO 1 2 3\n");
         let choose = |a, b, budget| {
             guided(
                 &g,
@@ -279,7 +279,7 @@ mod tests {
 
     #[test]
     fn expansion_is_bounded_even_with_room_for_all_bytes() {
-        let mut g = adder::graph::parse("B\nWV 0\nwmul 0 0\nN 1\nW 4\nwcall 0 0 0\nO 1\n");
+        let mut g = tarn::graph::parse("B\nWV 0\nwmul 0 0\nN 1\nW 4\nwcall 0 0 0\nO 1\n");
         g.bodies[0]
             .graph
             .nodes
@@ -290,14 +290,14 @@ mod tests {
 
     #[test]
     fn measured_leaf_recovers_the_removed_copy() {
-        let g = adder::graph::parse("B\nWV 0\nwmul 0 0\nwadd 1 0\nN 2\nW 4\nwcall 0 0 0\nO 1\n");
+        let g = tarn::graph::parse("B\nWV 0\nwmul 0 0\nwadd 1 0\nN 2\nW 4\nwcall 0 0 0\nO 1\n");
         assert_eq!(plan(&g, &["poly"], 4, 1), "");
         assert_eq!(guided(&g, &["poly"], 4, 1, Some(&BTreeMap::from([(0, 2)])), &[]), "poly");
     }
 
     #[test]
     fn deep_sites_first() {
-        let g = adder::graph::parse("B\nWV 0\nwmul 0 0\nN 1\nB\nWV 0\nwcall 0 0 0\nN 1\nU 3\nwcall 0 0 0\nWL 1 0 0 1\nO 2\n");
+        let g = tarn::graph::parse("B\nWV 0\nwmul 0 0\nN 1\nB\nWV 0\nwcall 0 0 0\nN 1\nU 3\nwcall 0 0 0\nWL 1 0 0 1\nO 2\n");
         assert_eq!(plan(&g, &["square"], 3, 8), "");
         assert_eq!(plan(&g, &["square"], 4, 8), "square@1");
         assert_eq!(plan(&g, &["square"], 8, 8), "square");
@@ -385,7 +385,7 @@ pub fn site_jumps(
     plan: &str,
     facts: &str,
     relocations: &[(usize, usize)],
-) -> BTreeMap<usize, adder::simplify::Site> {
+) -> BTreeMap<usize, tarn::simplify::Site> {
     let mut bodies = Vec::new();
     let mut results = BTreeMap::new();
     let mut unit = 0;
@@ -507,7 +507,7 @@ pub fn backend_plans(
     limit: usize,
     calls: &BTreeMap<usize, u64>,
     entries: u64,
-    site_hits: &BTreeMap<adder::simplify::Site, u64>,
+    site_hits: &BTreeMap<tarn::simplify::Site, u64>,
 ) -> (Vec<Vec<Site>>, Option<Stream>) {
     let bodies: Vec<usize> = facts
         .lines()
@@ -592,7 +592,7 @@ pub fn backend_plans(
         if !visited.insert(u) { return None; }
         let (g, out) = if u == 0 { (&graph.graph, &graph.outputs) }
             else { let b = &graph.bodies[u-1]; (&b.graph, &b.next) };
-        let sites: Vec<_> = adder::simplify::hash_suffix(g, out, &graph.bodies)
+        let sites: Vec<_> = tarn::simplify::hash_suffix(g, out, &graph.bodies)
             .into_iter().map(|i| (u, i))
             .take_while(|s| hot.contains(s)).collect();
         if sites.len() < 2 { return None; }
@@ -637,7 +637,7 @@ pub fn backend_plans(
 
 #[test]
 fn backend_budget_uses_linked_sizes_and_caller_counts() {
-    let p = adder::graph::parse("B\nWV 0\nU 1\nwadd 0 1\nN 2\nB\nWV 0\nwcall 0 0 0\nN 1\nW 4\nW 36\nwcall 0 0 0\nwcall 0 0 1\nwcall 1 0 0\nO 2 3 4\n");
+    let p = tarn::graph::parse("B\nWV 0\nU 1\nwadd 0 1\nN 2\nB\nWV 0\nwcall 0 0 0\nN 1\nW 4\nW 36\nwcall 0 0 0\nwcall 0 0 1\nwcall 1 0 0\nO 2 3 4\n");
     let (plans, _) = backend_plans(
         &p,
         "FN 0 30\nFN 1 60\n",
@@ -691,7 +691,7 @@ fn backend_budget_uses_linked_sizes_and_caller_counts() {
 
 #[test]
 fn refine_complete_hash_producers_from_the_end() {
-    let p = adder::graph::parse("B\nWV 0\nWV 1\nN 0 1\nW 0\nW 32\nwcall 0 0 0 1\nwcall 0 1 0 1\nwcall 0 0 1 0\nwcall 0 1 1 0\nhash 2:0:20 3:0:20 4:0:20 5:0:20\nO 6\n");
+    let p = tarn::graph::parse("B\nWV 0\nWV 1\nN 0 1\nW 0\nW 32\nwcall 0 0 0 1\nwcall 0 1 0 1\nwcall 0 0 1 0\nwcall 0 1 1 0\nhash 2:0:20 3:0:20 4:0:20 5:0:20\nO 6\n");
     let (plans, stream) = backend_plans(
         &p, "FN 0 60\n", "B 0\n", 100, 145, &BTreeMap::new(), 1, &BTreeMap::new(),
     );

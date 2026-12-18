@@ -2,8 +2,8 @@
    A table word holds g^(j * 8^i) for j = 0,...,7 in 32-bit lanes,
    where g = 3^((p-1)/2^24) and p = 0x7f000001. -/
 import Params
-open Adder.Surface Adder.Surface.View Ziren
-open scoped Adder.Surface.WordOps
+open Tarn.Surface Tarn.Surface.View Ziren
+open scoped Tarn.Surface.WordOps
 set_option maxRecDepth 32000
 
 @[pure] def digit (table index : Nat) := (table >>> (32 * (index &&& 7))) &&& 0xffffffff

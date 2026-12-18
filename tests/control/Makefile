@@ -7,7 +7,7 @@
 #         (part of `check`).
 
 ROOT    := ../..
-ADDER   := $(ROOT)/target/release/adder
+TARN   := $(ROOT)/target/release/tarn
 EVMRUN  := $(ROOT)/target/release/evmrun
 OUT     := baseline/out-r500/Control.sol
 GEN     := lake env lean --run Gen.lean
@@ -192,7 +192,7 @@ tamper-run: lean
 	cd formal && $(GEN) bit-pairs tamper-calls Control.BitPairsCallsTamper ../artifacts/bit-pairs.hex ../artifacts/bit-pairs.ir ../artifacts/bit-pairs.plan BitPairsCallsTamper.lean slots
 	cd formal && lake env lean BitPairsFactsTamper.lean && lake env lean BitPairsCallsTamper.lean
 
-# The optimizer's cost model beside revm. `adder` writes beside each code what
+# The optimizer's cost model beside revm. `tarn` writes beside each code what
 # its model says a call costs (`<name>.gas`), and `diff` holds each call of a
 # code to it at the price of the way the call took, a revert and every turn of
 # a loop among them. Here some call must also return on the costlier path,
@@ -242,7 +242,7 @@ diff: tools harness
 	# source wrote the same steps.
 	mkdir -p out/same
 	cd formal && $(EXPORT) rounds > ../out/rounds.graph
-	$(ADDER) lean out/rounds.graph out/same rounds > /dev/null
+	$(TARN) lean out/rounds.graph out/same rounds > /dev/null
 	cmp out/same/rounds.hex artifacts/rounds-plain.hex
 	# Another modulus: up to the eight turns the table has, then counts that
 	# must revert. The eighth turn reads the constant above the modulus.
@@ -324,15 +324,15 @@ regen: tools
 	mkdir -p out
 	cd formal && lake build Control.Rounds Control.GoldRounds Control.Plain Control.Calls
 	cd formal && for k in gold-rounds rounds-plain tower two-powers-plain two-powers-plain-placed two-picks two-ways-plain skip-way-plain hash-rounds two-hashes land-then land-in land-ways pick-pair pick-apart blend-twice blend-hint late-sum late-sum-placed ask-twice side-ask pick-word bit-pairs; do $(EXPORT) $$k > ../out/$$k.graph || exit 1; done
-	for k in gold-rounds rounds-plain tower two-picks two-ways-plain skip-way-plain hash-rounds two-hashes land-then land-in land-ways pick-pair pick-apart ask-twice side-ask pick-word bit-pairs; do $(ADDER) lean out/$$k.graph artifacts $$k || exit 1; done
+	for k in gold-rounds rounds-plain tower two-picks two-ways-plain skip-way-plain hash-rounds two-hashes land-then land-in land-ways pick-pair pick-apart ask-twice side-ask pick-word bit-pairs; do $(TARN) lean out/$$k.graph artifacts $$k || exit 1; done
 	# A plain function that calls functions has two kernels, one with them
 	# called and one with them in place: the optimizer keeps the cheaper, and
 	# `two-powers-plain.form` says which, for the proof to be written against.
-	$(ADDER) lean out/two-powers-plain.graph artifacts two-powers-plain --placed out/two-powers-plain-placed.graph
+	$(TARN) lean out/two-powers-plain.graph artifacts two-powers-plain --placed out/two-powers-plain-placed.graph
 	# A kernel with a second graph of the function it calls, a hint: the
 	# function is laid out as that graph computes it where that is cheaper
 	# and a certificate is found.
-	$(ADDER) lean out/blend-twice.graph artifacts blend-twice --hint out/blend-hint.graph
+	$(TARN) lean out/blend-twice.graph artifacts blend-twice --hint out/blend-hint.graph
 	# A kernel no copy of which is laid out in the order as written, in
 	# either form: both are laid out again with each operation where it is
 	# first needed, and the cheaper kept (`late-sum.form`). Then the form
@@ -340,8 +340,8 @@ regen: tools
 	# made where its results are needed. The depth of swap is asked for:
 	# the search with swaps to any depth would lay a copy out, and the
 	# order by need is tried only where none is.
-	$(ADDER) lean out/late-sum.graph artifacts late-sum --placed out/late-sum-placed.graph --swap 6
-	$(ADDER) lean out/late-sum.graph artifacts late-sum-called --swap 6
+	$(TARN) lean out/late-sum.graph artifacts late-sum --placed out/late-sum-placed.graph --swap 6
+	$(TARN) lean out/late-sum.graph artifacts late-sum-called --swap 6
 	$(MAKE) proofs
 
 # Each kernel with functions laid out both ways, with its functions called
@@ -352,7 +352,7 @@ forms: tools
 	mkdir -p out/forms
 	cd formal && lake build Control.Calls
 	cd formal && for k in tower two-picks tower-flat two-picks-flat; do $(EXPORT) $$k > ../out/$$k.graph || exit 1; done
-	for k in tower two-picks; do $(ADDER) lean out/$$k.graph out/forms $$k --placed out/$$k-flat.graph || exit 1; done
+	for k in tower two-picks; do $(TARN) lean out/$$k.graph out/forms $$k --placed out/$$k-flat.graph || exit 1; done
 
 proofs:
 	$(MAKE) -C $(ROOT) lean

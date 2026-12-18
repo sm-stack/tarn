@@ -30,9 +30,9 @@ loop is in a function that may write at an address; with `walk` written
 out where it is called (`leaf4.placing.walk`) the kernel's own code has
 four loops, and an end stored before a loop is read after it.
 -/
-import Adder.Surface.Read
+import Tarn.Surface.Read
 
-open Adder
+open Tarn
 
 namespace Hashes
 
@@ -120,7 +120,7 @@ plain_kernel leaf4 placing
 -- those places, and nothing is declared.
 /-- error: Hashes.hops: a count is not shown to be within its bound (Hashes.walk at most 4): the proof that it is the function fails -/
 #guard_msgs in
-run_cmd discard <| Adder.Read.uptoForm ``hops (less := 1)
+run_cmd discard <| Tarn.Read.uptoForm ``hops (less := 1)
 
 -- With `walk` by cases of its steps, none to five (`hops.upto`): no loop
 -- is left, and the cases are entered by a table.

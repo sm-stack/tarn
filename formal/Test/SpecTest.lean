@@ -1,6 +1,6 @@
-import Adder.Spec
+import Tarn.Spec
 
-open Adder Adder.Surface Adder.Spec Std.WP
+open Tarn Tarn.Surface Tarn.Spec Std.WP
 set_option experimental.vcgen true
 
 namespace SpecTest
@@ -11,7 +11,7 @@ def entry : View (List Nat) := fun cd => .ok [cd 0 % W]
 
 theorem bytecode (cd : Call) : Runs cd code (Outcome.of (entry cd)) := by
   refine ⟨7, ?_⟩
-  change some (Outcome.returns [Adder.loadWord (storeWord (fun _ => 0) 0 (cd 0)) 0]) = some (.returns [cd 0 % W])
+  change some (Outcome.returns [Tarn.loadWord (storeWord (fun _ => 0) 0 (cd 0)) 0]) = some (.returns [cd 0 % W])
   rw [Kernel.loadWord_store_same]
 
 /-- info: 'SpecTest.bytecode' depends on axioms: [propext, Quot.sound] -/

@@ -17,7 +17,7 @@ struct Ratchet {
 }
 
 fn run(dir: &Path, args: &[&str]) -> String {
-    let result = Command::new(env!("CARGO_BIN_EXE_adder"))
+    let result = Command::new(env!("CARGO_BIN_EXE_tarn"))
         .current_dir(dir)
         .args(args)
         .output()
@@ -36,15 +36,15 @@ fn fixture(dir: &Path, name: &str) {
     let example = root.join(name);
     fs::create_dir_all(dir.join("src")).unwrap();
     fs::copy(example.join("src/Main.lean"), dir.join("src/Main.lean")).unwrap();
-    let mut config = fs::read_to_string(example.join("Adder.toml"))
+    let mut config = fs::read_to_string(example.join("Tarn.toml"))
         .unwrap()
         .parse::<toml::Table>()
         .unwrap();
     // Profile all correctness inputs, including negative cases, even for
     // examples that use a separate workload for optimized builds.
     config.remove("bench");
-    config["adder_path"] = root.to_str().unwrap().into();
-    fs::write(dir.join("Adder.toml"), toml::to_string(&config).unwrap()).unwrap();
+    config["tarn_path"] = root.to_str().unwrap().into();
+    fs::write(dir.join("Tarn.toml"), toml::to_string(&config).unwrap()).unwrap();
 }
 
 fn forge(dir: &Path) {
@@ -127,7 +127,7 @@ fn pgo_selection() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
     fixture(dir, "tests/fixtures/typed-abi/pair");
-    let path = dir.join("Adder.toml");
+    let path = dir.join("Tarn.toml");
     let mut text = fs::read_to_string(&path)
         .unwrap()
         .replace("selector = \"9280bddf\"", "fn = \"pair\"");
@@ -185,12 +185,12 @@ fn computed_returns_and_shared_records() {
         fixture(dir, name);
         if name.ends_with("/affine") {
             run(dir, &["build", "--verify-ir", "-j", "1"]);
-            let facts = fs::read_to_string(dir.join(".adder/out/affine.facts")).unwrap();
+            let facts = fs::read_to_string(dir.join(".tarn/out/affine.facts")).unwrap();
             assert!(facts.contains("shlBound:"), "{facts}");
         } else if name.ends_with("/bundle") {
             let log = run(dir, &["build", "--verify-ir", "-j", "1"]);
             assert!(log.contains("Improved bundle") && log.contains("Main + 1 satellites"), "{log}");
-            let edits = fs::read_to_string(dir.join(".adder/out/check.rewrite")).unwrap();
+            let edits = fs::read_to_string(dir.join(".tarn/out/check.rewrite")).unwrap();
             assert!(edits.lines().any(|l| l.starts_with("SITE ")));
         } else {
             run(dir, &["build", "--fast", "--verify-ir", "-j", "1"]);
@@ -202,12 +202,12 @@ fn computed_returns_and_shared_records() {
             assert!(report.contains("1 STATICCALLs"));
         } else if name.ends_with("live") {
             let entry = name.rsplit('/').next().unwrap();
-            let plan = fs::read_to_string(dir.join(format!(".adder/out/{entry}.plan"))).unwrap();
+            let plan = fs::read_to_string(dir.join(format!(".tarn/out/{entry}.plan"))).unwrap();
             for op in ["LEAVE ", "REVERT ", "FORK ", "JOIN "] {
                 assert!(plan.contains(op), "{plan}");
             }
         } else if name.ends_with("/branchless") {
-            let plan = fs::read_to_string(dir.join(".adder/out/branchless.plan")).unwrap();
+            let plan = fs::read_to_string(dir.join(".tarn/out/branchless.plan")).unwrap();
             assert!(plan.contains("LOOP ") && !plan.contains("FORK "), "{plan}");
             let manual = tempfile::tempdir().unwrap();
             fixture(manual.path(), name);
@@ -217,23 +217,23 @@ fn computed_returns_and_shared_records() {
             assert_ne!(body, explicit);
             fs::write(src, explicit).unwrap();
             run(manual.path(), &["build", "--fast", "--verify-ir", "-j", "1"]);
-            let runtime = ".adder/out/branchless.hex";
+            let runtime = ".tarn/out/branchless.hex";
             assert_eq!(
                 fs::read(dir.join(runtime)).unwrap(),
                 fs::read(manual.path().join(runtime)).unwrap()
             );
         } else if name.ends_with("/flags") {
-            let plan = fs::read_to_string(dir.join(".adder/out/flags.plan")).unwrap();
+            let plan = fs::read_to_string(dir.join(".tarn/out/flags.plan")).unwrap();
             assert_eq!(plan.matches("FN ").count(), 1, "{plan}");
             assert_eq!(plan.matches("CALL ").count(), 2, "{plan}");
         } else if name.ends_with("frames") {
-            let plan = fs::read_to_string(dir.join(".adder/out/frames.plan")).unwrap();
+            let plan = fs::read_to_string(dir.join(".tarn/out/frames.plan")).unwrap();
             assert_eq!(plan.matches("FN ").count(), 1);
             assert_eq!(plan.matches("CALL ").count(), 2);
             assert_eq!(plan.split_once("FN ").unwrap().1.matches("REVERT ").count(), 2);
         } else if name.ends_with("stress") {
             let entry = name.rsplit('/').next().unwrap();
-            let plan = fs::read_to_string(dir.join(format!(".adder/out/{entry}.plan"))).unwrap();
+            let plan = fs::read_to_string(dir.join(format!(".tarn/out/{entry}.plan"))).unwrap();
             assert_eq!(plan.matches("FN ").count(), 2);
             assert_eq!(plan.matches("CALL ").count(), 4);
             assert!(plan.contains("FORK ") && plan.contains("JOIN "));
@@ -266,7 +266,7 @@ fn entry_edit_reuses_satellite_proofs() {
     fixture(dir, "tests/fixtures/control-arrays/bundle");
     // The two mutations deliberately change the result. Keep the pricing
     // input but allow the result to vary as the entry changes.
-    let path = dir.join("Adder.toml");
+    let path = dir.join("Tarn.toml");
     let mut config = fs::read_to_string(&path)
         .unwrap()
         .parse::<toml::Table>()
@@ -284,13 +284,13 @@ fn entry_edit_reuses_satellite_proofs() {
         let log = run(dir, &["verify", "-j", "1"]);
         assert!(log.contains("2 tamper checks passed"), "{log}");
         let object = |name: &str| {
-            let file = dir.join(format!(".adder/.lake/build/lib/lean/{name}.olean"));
+            let file = dir.join(format!(".tarn/.lake/build/lib/lean/{name}.olean"));
             (
                 file.metadata().unwrap().modified().unwrap(),
                 fs::read(file).unwrap(),
             )
         };
-        let manifest = fs::read_to_string(dir.join(".adder/Artifact.modules")).unwrap();
+        let manifest = fs::read_to_string(dir.join(".tarn/Artifact.modules")).unwrap();
         let satellites = manifest
             .lines()
             .filter(|s| s.starts_with("ArtifactSat"))
@@ -321,7 +321,7 @@ fn shared_word_selections_keep_masks_local() {
     assert!(log.contains("0 internal errors"), "{log}");
     run(dir, &["verify", "-j", "1"]);
     // A branch-only layout would miss the original failure entirely.
-    let selections: usize = fs::read_dir(dir.join(".adder"))
+    let selections: usize = fs::read_dir(dir.join(".tarn"))
         .unwrap()
         .map(|entry| entry.unwrap().path())
         .filter(|p| p.file_name().unwrap().to_string_lossy().starts_with("Artifact")
@@ -339,7 +339,7 @@ fn checked_multiply_does_not_leak_into_sibling_selector() {
         let dir = tmp.path();
         fixture(dir, &format!("tests/fixtures/guarded-arith/{name}"));
         run(dir, &["build", "--fast", "--verify-ir", "-j", "1"]);
-        let code = evmrun::from_hex(&fs::read_to_string(dir.join(".adder/out/benchmath.hex")).unwrap());
+        let code = evmrun::from_hex(&fs::read_to_string(dir.join(".tarn/out/benchmath.hex")).unwrap());
         let world = evmrun::World::new(&code);
         let mut root = evmrun::from_hex("56464884");
         root.extend([0; 32]);

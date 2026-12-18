@@ -1,14 +1,14 @@
 import Fold
-open Adder.Surface
-open scoped Adder.Surface.WordOps
-open Adder (choose weq wlt wiszero)
+open Tarn.Surface
+open scoped Tarn.Surface.WordOps
+open Tarn (choose weq wlt wiszero)
 set_option maxRecDepth 32000
 
 namespace Airbender
 open State (valid seed cursor claim active delin lowLane highLane)
 open Oracle (powers basis gamma folds cap nextCap draws leaf leafX)
 
-def power (root exponent : Nat) : View Nat := adder_do
+def power (root exponent : Nat) : View Nat := tarn_do
   let mut x := root
   let mut v := 1
   for i in [0:8] do
@@ -41,7 +41,7 @@ def power (root exponent : Nat) : View Nat := adder_do
   keccakNat [h ^^^ flip, sibling ^^^ flip] &&& digestMask
 
 def climb (pos depth : Nat)
-    (index node : Nat) : View Nat := View.withCall <| adder_do
+    (index node : Nat) : View Nat := View.withCall <| tarn_do
   -- Materialize the masked node before the loop bound.
   let masked := node &&& digestMask
   let mut h := masked
@@ -60,7 +60,7 @@ def climb (pos depth : Nat)
 -- The first round opens both the witness and the level-9 setup frontier.
 -- Its one coset fold has half-power table [1].
 def initialPath (input : Array Nat)
-    (path j : Nat) : View (Array Nat) := View.withCall <| adder_do
+    (path j : Nat) : View (Array Nat) := View.withCall <| tarn_do
   unchecked do
     let mut s := input
     let mut ok := s[valid]
@@ -88,7 +88,7 @@ def initialPath (input : Array Nat)
     return s
 
 def firstQuery (input : Array Nat)
-    (idx path : Nat) : View (Array Nat) := adder_do
+    (idx path : Nat) : View (Array Nat) := tarn_do
   unchecked do
     let mut s := input
     s[lowLane] := 0
@@ -103,7 +103,7 @@ def firstQuery (input : Array Nat)
     return s
 
 def readLeaf (input : Array Nat)
-    (path depth : Nat) (n : Nat) : View (Array Nat) := adder_do
+    (path depth : Nat) (n : Nat) : View (Array Nat) := tarn_do
   unchecked do
     let mut s := input
     let mut ok := s[valid]
@@ -124,7 +124,7 @@ def readLeaf (input : Array Nat)
 
 -- Keep the sampled index live independently of the mutable leaf workspace.
 def openQuery (input : Array Nat)
-    (idx : Nat) (round n : Nat) : View (Array Nat) := adder_do
+    (idx : Nat) (round n : Nat) : View (Array Nat) := tarn_do
   unchecked do
     let mut s := input
     let widths : Array Nat := #[31, 28, 25, 22, 19]
@@ -147,7 +147,7 @@ def openQuery (input : Array Nat)
     return s
 
 def drawBlock (input : Array Nat)
-    (i h : Nat) : View (Array Nat) := adder_do
+    (i h : Nat) : View (Array Nat) := tarn_do
   unchecked do
     let mut s := input
     let w := swapLanes h
@@ -156,14 +156,14 @@ def drawBlock (input : Array Nat)
     return s
 
 def stageQuery (s : Array Nat)
-    (append alpha : Nat) : View (Array Nat) := adder_do
+    (append alpha : Nat) : View (Array Nat) := tarn_do
   unchecked do
     let mut output := s
     output[choose append (powers (2*output[active])+1) highLane] := alpha
     return output
 
 def queries (input : Array Nat)
-    (round n : Nat) : View (Array Nat) := adder_do
+    (round n : Nat) : View (Array Nat) := tarn_do
   unchecked do
     let mut s := input
     let counts : Array Nat := #[21, 19, 15, 12, 11]
@@ -211,7 +211,7 @@ def queries (input : Array Nat)
 def internalRound (input : Array Nat)
     (round folds : Nat)
     (foldBits oodBits : Nat)
-    (endByte : Nat) : View (Array Nat) := adder_do
+    (endByte : Nat) : View (Array Nat) := tarn_do
   unchecked do
     let folded ← foldRound input folds foldBits
     let observed ← observe folded oodBits
@@ -222,7 +222,7 @@ def internalRound (input : Array Nat)
 
 -- Keep the profile schedule explicit. The last round absorbs coefficients
 -- in place of a new cap, then checks its leaves against that polynomial.
-def whir (input : Array Nat) : View (Array Nat) := adder_do
+def whir (input : Array Nat) : View (Array Nat) := tarn_do
   unchecked do
     let mut s := input
     s ← internalRound (input := s) (round := 0) (folds := 1) (foldBits := 28)

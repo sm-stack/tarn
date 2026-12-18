@@ -1,7 +1,7 @@
-import Adder.Surface.Read
+import Tarn.Surface.Read
 
 namespace Arr
-open Adder
+open Tarn
 
 def power (cd : Call) (x e m : Nat) : May (List Nat) := kernel_do
   match modexpWord cd x e m with

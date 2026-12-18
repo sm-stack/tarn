@@ -1,30 +1,30 @@
-//! adder: compile a kernel graph to EVM bytecode and check the bytes against it.
+//! tarn: compile a kernel graph to EVM bytecode and check the bytes against it.
 //!
 //! For structured kernels, --hot 1 prices runtime gas over --runs calls
 //! (default 500) and --turns trips per loop (default 8), plus 200 gas per
 //! deployed byte. It permits individual paths to get more expensive.
 //!
-//! A graph is the text `formal/Adder/Surface/Export.lean` prints.
+//! A graph is the text `formal/Tarn/Surface/Export.lean` prints.
 //!
-//!   adder lean <graph> <outdir> <name> [search]       bytecode inside the subset Lean models, straight-line
+//!   tarn lean <graph> <outdir> <name> [search]       bytecode inside the subset Lean models, straight-line
 //!                                                     and looped, each with its witness; for a kernel
 //!                                                     that branches or loops on an input, one build with
 //!                                                     a plan of its pieces
-//!   adder evm <graph> <outdir> <name> [search]        cheapest bytecode, straight-line and looped; no Lean proof
-//!   adder fragment <graph> <outdir> <name> [search]   body of a Yul `verbatim` and a wrapper object; no Lean proof
-//!   adder mutants <graph> <hexfile> <count> <outdir>  flip bytes; keep what the checker accepts
-//!   adder inject <graph> <count> <outdir>             break the compiler; keep what the checker accepts
+//!   tarn evm <graph> <outdir> <name> [search]        cheapest bytecode, straight-line and looped; no Lean proof
+//!   tarn fragment <graph> <outdir> <name> [search]   body of a Yul `verbatim` and a wrapper object; no Lean proof
+//!   tarn mutants <graph> <hexfile> <count> <outdir>  flip bytes; keep what the checker accepts
+//!   tarn inject <graph> <count> <outdir>             break the compiler; keep what the checker accepts
 //!
-//!   adder inline <ir.yul> <function prefix> <fragment.hex> <out.yul>
+//!   tarn inline <ir.yul> <function prefix> <fragment.hex> <out.yul>
 //!                                                     replace one function body in solc's IR by a `verbatim`
-//!   adder yul <in.yul> <out.hex>                        compile a Yul object with $SOLC to runtime hex
-//!   adder pack <code.hex> <signatures> <Name> <outdir> <codehash> <address> [--theorem <name>] [--statements <file>]
+//!   tarn yul <in.yul> <out.hex>                        compile a Yul object with $SOLC to runtime hex
+//!   tarn pack <code.hex> <signatures> <Name> <outdir> <codehash> <address> [--theorem <name>] [--statements <file>]
 //!                                                     a code made ready for a Solidity project, as
 //!                                                     a tree to copy into one: src/I<Name>.sol (an
 //!                                                     interface, the address, the hash and a check of
 //!                                                     it), test/<Name>.t.sol and
 //!                                                     script/Deploy<Name>.s.sol for forge, and under
-//!                                                     adder/ the code and its init code. A signature is
+//!                                                     tarn/ the code and its init code. A signature is
 //!                                                     `name(type [name], ...)(type, ...)`: one, or for a
 //!                                                     contract behind a dispatcher one for each
 //!                                                     function, `;` between, in the order of the
@@ -33,19 +33,19 @@
 //!                                                     `evmrun deploy` printed. Refuses a code of more
 //!                                                     than 24,576 bytes, and a signature whose head is
 //!                                                     not the words its function takes from a call
-//!   adder opcodes                                     the opcodes `adder pack` reads a code by, for
+//!   tarn opcodes                                     the opcodes `tarn pack` reads a code by, for
 //!                                                     `make rules` to hold to the model's
 //!
-//! `adder lean ... --form <label>=<graph>`, as many times as there are forms,
+//! `tarn lean ... --form <label>=<graph>`, as many times as there are forms,
 //! takes other graphs of the same kernel, each read from a function that is
 //! the same function (its loops taken several turns at a time, say), lays
 //! each out and keeps the cheapest by gas at `--turns` turns of each loop
 //! over `--runs` calls plus 200 a byte; `<name>.form` then says which, the
 //! first graph's label being what `--as` gives.
-//! `adder lean ... --placed <graph>` takes a second graph, the same kernel
+//! `tarn lean ... --placed <graph>` takes a second graph, the same kernel
 //! with its functions written in place where they are called, lays out both
 //! and keeps the cheaper; `<name>.form` then says `called` or `placed`.
-//! `adder lean ... --hint <graph>` takes a second graph of a kernel that is
+//! `tarn lean ... --hint <graph>` takes a second graph of a kernel that is
 //! field arithmetic in a straight line: the same function computed another
 //! way, written by anyone. It is trusted for nothing. Its build is kept in
 //! the place of the kernel's own only where a certificate is found that its
@@ -94,22 +94,22 @@
 //! when --places is nonzero. All three are opt-in.
 //! --bounded-joins 1 skips the permutation search for structured joins
 //! above seven slots, using direct swaps or the existing spill fallback.
-//! For shared scalar frames, run `adder frame-plan graph names budget
+//! For shared scalar frames, run `tarn frame-plan graph names budget
 //! --hot 1` on the initial export with names from Lean's frame_names%.
-//! Re-export with adder.inlineFrames set to the resulting placement list.
+//! Re-export with tarn.inlineFrames set to the resulting placement list.
 //! Budget is the estimated number of additional bytes for expansion.
 mod frame_plan;
 mod project;
 
-use adder::codegen;
-use adder::graph::{parse, parse_contract, Parsed};
-use adder::hint;
-use adder::lift;
-use adder::lower::{self, LOp};
-use adder::pack;
-use adder::period;
-use adder::words::{words, AtOnce, Shared};
-use adder::yul;
+use tarn::codegen;
+use tarn::graph::{parse, parse_contract, Parsed};
+use tarn::hint;
+use tarn::lift;
+use tarn::lower::{self, LOp};
+use tarn::pack;
+use tarn::period;
+use tarn::words::{words, AtOnce, Shared};
+use tarn::yul;
 use std::time::Instant;
 
 // Keep standalone CLI messages readable. Only the optimizer's child
@@ -145,7 +145,7 @@ fn from_hex(text: &str) -> Vec<u8> {
 
 fn read_graph(path: &str) -> Parsed {
     let text = std::fs::read_to_string(path).expect("read graph");
-    assert!(!text.starts_with("X "), "this is a contract of several functions, which only `adder lean` compiles");
+    assert!(!text.starts_with("X "), "this is a contract of several functions, which only `tarn lean` compiles");
     parse(&text)
 }
 
@@ -153,7 +153,7 @@ fn read_graph(path: &str) -> Parsed {
 /// compiling another function.
 fn read_total(path: &str) -> Parsed {
     let parsed = read_graph(path);
-    assert!(parsed.requires.is_empty(), "this kernel has requirements, which only `adder lean` compiles");
+    assert!(parsed.requires.is_empty(), "this kernel has requirements, which only `tarn lean` compiles");
     parsed
 }
 
@@ -304,18 +304,18 @@ impl Kernel {
     }
 
     fn try_of(source: Parsed, Copies { share, fold, stops, simplify, satellites, specialize, hot, word_bounds, stride_bounds, forward, .. }: Copies) -> Result<Kernel, String> {
-        if cfg!(test) || adder::verify_ir::enabled() {
-            adder::verify_ir::parsed(&source).expect("invalid IR before sharing");
+        if cfg!(test) || tarn::verify_ir::enabled() {
+            tarn::verify_ir::parsed(&source).expect("invalid IR before sharing");
         }
-        let arrays = adder::graph::has_payloads(&source.requires, &source.bodies) || source.graph.needs_regions(&source.bodies);
+        let arrays = tarn::graph::has_payloads(&source.requires, &source.bodies) || source.graph.needs_regions(&source.bodies);
         let (share, fold) = (share || arrays, fold && !arrays);
         let local_words = share && hot && !arrays;
         let copy_with = |share: bool, fold: AtOnce, split_reads: bool| {
-            Shared::with_required(&source.graph, &source.outputs, &source.bodies, &source.requires, share, fold, adder::arrays::Options { stops, simplify, satellites, specialize, split_reads, hot: hot && (share || local_words), word_bounds, stride_bounds, forward }, &source.ran)
+            Shared::with_required(&source.graph, &source.outputs, &source.bodies, &source.requires, share, fold, tarn::arrays::Options { stops, simplify, satellites, specialize, split_reads, hot: hot && (share || local_words), word_bounds, stride_bounds, forward }, &source.ran)
         };
         let copy = |share, fold| copy_with(share, fold, false);
         let mut copies = vec![Copy { how: if share { "shared" } else { "as written" }, share, at_once: false, hinted: false, shared: copy(share, AtOnce::Nowhere)? }];
-        let differs = |copy: &Shared, nodes: &[adder::graph::FNode], bodies: &[adder::graph::Body]| {
+        let differs = |copy: &Shared, nodes: &[tarn::graph::FNode], bodies: &[tarn::graph::Body]| {
             copy.graph.nodes != nodes || copy.bodies.iter().zip(bodies).any(|(copied, other)| copied.graph.nodes != other.graph.nodes)
         };
         let changed = differs(&copies[0].shared, &source.graph.nodes, &source.bodies);
@@ -347,7 +347,7 @@ impl Kernel {
         Ok(Kernel { source, copies, split })
     }
 
-    fn words(&self, shared: &Shared, low: &lower::Lowered) -> Result<adder::words::Words, String> {
+    fn words(&self, shared: &Shared, low: &lower::Lowered) -> Result<tarn::words::Words, String> {
         words(&self.source.graph, &self.source.outputs, &self.source.bodies, &self.source.requires, &self.source.ran, shared, low)
     }
 
@@ -371,8 +371,8 @@ impl Kernel {
         let mut functions: Vec<usize> = graphs.flat_map(|g| g.loops.iter().filter(|l| l.count.is_none()).map(|l| l.body as usize)).collect();
         functions.sort();
         functions.dedup();
-        let fits = |body: &adder::graph::Body| {
-            use adder::graph::FNode::*;
+        let fits = |body: &tarn::graph::Body| {
+            use tarn::graph::FNode::*;
             let arithmetic = body.graph.nodes.iter().all(|node| matches!(node, WVar(_) | Var(_) | OfWord(_) | Const(_) | Add(..) | Mul(..) | Neg(_)));
             let arguments = body.graph.nodes.iter().filter_map(|node| match node {
                 WVar(j) | Var(j) => Some(*j as usize + 1),
@@ -383,11 +383,11 @@ impl Kernel {
         // The graph as a body: each calldata word is the argument of its
         // place, a word read as a field element where the function takes
         // it as a word.
-        let body_of = |share: bool, body: &adder::graph::Body| {
-            use adder::graph::FNode;
+        let body_of = |share: bool, body: &tarn::graph::Body| {
+            use tarn::graph::FNode;
             let copy = Shared::of(&other.graph, &other.outputs, &[], &[], share, AtOnce::Nowhere).expect("a graph without arrays");
             let words = body.params(other.inputs.len());
-            let mut graph = adder::graph::FGraph::over(source.graph.modulus);
+            let mut graph = tarn::graph::FGraph::over(source.graph.modulus);
             let arguments: Vec<u32> = (0..other.inputs.len())
                 .map(|j| match words[j] {
                     true => {
@@ -405,7 +405,7 @@ impl Kernel {
                 };
                 to.push(at);
             }
-            adder::graph::Body::plain(graph, copy.outputs.iter().map(|&o| to[o as usize]).collect())
+            tarn::graph::Body::plain(graph, copy.outputs.iter().map(|&o| to[o as usize]).collect())
         };
         let mut more = Vec::new();
         for number in functions.into_iter().filter(|&number| fits(&source.bodies[number])) {
@@ -430,13 +430,13 @@ impl Kernel {
     /// Where no copy is laid out, all once more by need (`by_need`): only
     /// then, so that a kernel that was laid out is laid out as it was, and
     /// only where a stretch failed that it would try in another order.
-    fn structured(&self, opt: &codegen::Options, base: usize, label: &str) -> (codegen::Structured, adder::words::Words) {
+    fn structured(&self, opt: &codegen::Options, base: usize, label: &str) -> (codegen::Structured, tarn::words::Words) {
         self.try_structured(opt, base, label).unwrap_or_else(|| {
             refuse_layout("schedule", format!("{label}: no copy of the kernel could be laid out"))
         })
     }
 
-    fn try_structured(&self, opt: &codegen::Options, base: usize, label: &str) -> Option<(codegen::Structured, adder::words::Words)> {
+    fn try_structured(&self, opt: &codegen::Options, base: usize, label: &str) -> Option<(codegen::Structured, tarn::words::Words)> {
         let again = || {
             println!("  [{label}] no copy laid out: again, with each operation where it is first needed");
             self.laid_out(&by_need(opt), base, label)
@@ -446,7 +446,7 @@ impl Kernel {
     }
 
     /// The same, or nothing where no copy can be laid out.
-    fn laid_out(&self, opt: &codegen::Options, base: usize, label: &str) -> Option<(codegen::Structured, adder::words::Words)> {
+    fn laid_out(&self, opt: &codegen::Options, base: usize, label: &str) -> Option<(codegen::Structured, tarn::words::Words)> {
         let price = |built: &codegen::Structured| layout_price(built, opt);
         let mut lowered = Vec::new();
         let mut best: Option<(codegen::Structured, usize)> = None;
@@ -457,7 +457,7 @@ impl Kernel {
         // the copy again with the choice a branch of the turn and not a
         // mask: one more way to lay the copy out, taken where no way
         // through is dearer. The dearest way through a turn is its price.
-        let chooses = |shared: &Shared| shared.bodies.iter().any(|body| body.graph.nodes.iter().any(|node| matches!(node, adder::graph::FNode::Ite(..))));
+        let chooses = |shared: &Shared| shared.bodies.iter().any(|body| body.graph.nodes.iter().any(|node| matches!(node, tarn::graph::FNode::Ite(..))));
         let forms: Vec<(usize, bool)> = self.copies.iter().enumerate().flat_map(|(at, copy)| [(at, false), (at, true)].into_iter().filter(move |&(_, jumps)| if jumps { chooses(&copy.shared) } else { !opt.turn_jumps || !chooses(&copy.shared) })).collect();
         for &(at, jumps) in &forms {
             let Copy { how, share, at_once, hinted, shared } = &self.copies[at];
@@ -503,7 +503,7 @@ impl Kernel {
                 low.ops.iter().any(|op| matches!(op, lower::LOp::Select(..)))
                     || low.loops.iter().any(|lp| has_select(&lp.body))
             }
-            let same = |mask: &Option<(lower::Lowered, adder::words::Words, u64)>| {
+            let same = |mask: &Option<(lower::Lowered, tarn::words::Words, u64)>| {
                 mask.as_ref().is_some_and(|(prior, w, _)| w.graph == words.graph && !has_select(prior))
             };
             if jumps && lowered.last().is_some_and(same) {
@@ -623,7 +623,7 @@ impl Kernel {
                 let take = if opt.hot {
                     new.prefer(&built, opt)
                 } else {
-                    size <= old_size && ((size <= adder::pack::CODE_LIMIT && old_size > adder::pack::CODE_LIMIT)
+                    size <= old_size && ((size <= tarn::pack::CODE_LIMIT && old_size > tarn::pack::CODE_LIMIT)
                         || new.improves(&built)
                         || fixed.is_some_and(|n| new.improves_fixed(&built, n)))
                 };
@@ -807,7 +807,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
     // cheaper is kept by the measure of every other choice here: gas over
     // the calls expected plus 200 a byte. `<name>.form` says which.
     if !forms.is_empty() {
-        let mut best: Option<(u128, String, codegen::Structured, adder::words::Words)> = None;
+        let mut best: Option<(u128, String, codegen::Structured, tarn::words::Words)> = None;
         for (label, graph) in std::iter::once((first.to_string(), path.to_string())).chain(forms.iter().cloned()) {
             println!("{name}: as {label}");
             // A form other than the kernel as written has a limit on the
@@ -816,8 +816,8 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
             match Kernel::of(read_graph(&graph), share).laid_out(&limited, 0, &label) {
                 // Nor is one whose code no contract may hold (EIP-170),
                 // where it is not the kernel as written.
-                Some((built, _)) if label != first && built.linked().len() > adder::pack::CODE_LIMIT => {
-                    println!("  [forms] {label}: {} B, past the {} a contract may hold", built.linked().len(), adder::pack::CODE_LIMIT);
+                Some((built, _)) if label != first && built.linked().len() > tarn::pack::CODE_LIMIT => {
+                    println!("  [forms] {label}: {} B, past the {} a contract may hold", built.linked().len(), tarn::pack::CODE_LIMIT);
                 }
                 Some((built, lowered)) => {
                     let price = cost(built.gas_at, built.linked().len(), opt.runs);
@@ -843,7 +843,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
         return;
     }
     if let Some(placed) = placed {
-        let price = |built: &Option<(codegen::Structured, adder::words::Words)>| built.as_ref().map(|(built, _)| cost(built.gas, built.linked().len(), opt.runs));
+        let price = |built: &Option<(codegen::Structured, tarn::words::Words)>| built.as_ref().map(|(built, _)| cost(built.gas, built.linked().len(), opt.runs));
         println!("{name}: with its functions called");
         codegen::order_untried();
         let mut called = Kernel::of(read_graph(path), share).laid_out(opt, 0, "called");
@@ -854,7 +854,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
             called = Kernel::of(read_graph(path), share).laid_out(&by_need(opt), 0, "called");
             flat = Kernel::of(read_graph(placed), share).laid_out(&by_need(opt), 0, "in place");
         }
-        let tell = |built: &Option<(codegen::Structured, adder::words::Words)>| match built {
+        let tell = |built: &Option<(codegen::Structured, tarn::words::Words)>| match built {
             Some((built, _)) => format!("{} B, modelled gas {}, cost {}", built.linked().len(), built.gas, cost(built.gas, built.linked().len(), opt.runs)),
             None => "not laid out".to_string(),
         };
@@ -884,31 +884,31 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
     let mut unrolled = None;
     if share.simplify && source.graph.loops.len() == 1 && source.graph.has_arrays() {
         let mut flat = read_graph(path);
-        if let Some((n, proof)) = adder::simplify::unroll_fixed(&mut flat, opt.cascade && opt.hot) {
+        if let Some((n, proof)) = tarn::simplify::unroll_fixed(&mut flat, opt.cascade && opt.hot) {
             unrolled = Some((flat, n, proof));
         }
     }
     let mut alternative = None;
-    if share.products > 0 && share.simplify && adder::simplify::eligible(&source) {
-        let proof = adder::simplify::products(&mut source, share.products == 2);
+    if share.products > 0 && share.simplify && tarn::simplify::eligible(&source) {
+        let proof = tarn::simplify::products(&mut source, share.products == 2);
         if !proof.is_empty() { std::fs::write(&sidecar, proof).expect("write"); }
     } else if share.simplify && share.factor {
-        let proof = adder::simplify::factor(&mut source);
+        let proof = tarn::simplify::factor(&mut source);
         if !proof.is_empty() { std::fs::write(&sidecar, proof).expect("write"); }
-    } else if share.simplify && adder::simplify::eligible(&source) {
-        let arrays = adder::graph::has_payloads(&source.requires, &source.bodies) || source.graph.needs_regions(&source.bodies);
+    } else if share.simplify && tarn::simplify::eligible(&source) {
+        let arrays = tarn::graph::has_payloads(&source.requires, &source.bodies) || source.graph.needs_regions(&source.bodies);
         let mut candidate = read_graph(path);
-        let expand = if opt.objects { adder::simplify::expand_selected } else { adder::simplify::expand };
+        let expand = if opt.objects { tarn::simplify::expand_selected } else { tarn::simplify::expand };
         let mut witness = expand(&mut candidate, share.expand, &opt.hot_bodies, share.budget).unwrap_or_default();
         if !witness.is_empty() { unrolled = None; }
         let expanded = !witness.is_empty();
-        witness += &adder::simplify::rewrite_inner(&mut candidate, false, false, adder::simplify::Algebra {
+        witness += &tarn::simplify::rewrite_inner(&mut candidate, false, false, tarn::simplify::Algebra {
             reduce: expanded || share.algebra.reduce, ..share.algebra
         });
         if arrays && !opt.objects && !expanded && std::iter::once(&source.graph).chain(source.bodies.iter().map(|b| &b.graph))
-            .any(|g| g.nodes.iter().any(|n| matches!(n, adder::graph::FNode::ANew(..)))) {
+            .any(|g| g.nodes.iter().any(|n| matches!(n, tarn::graph::FNode::ANew(..)))) {
             let mut other = read_graph(path);
-            let proof = adder::simplify::rewrite_inner(&mut other, true, false, share.algebra);
+            let proof = tarn::simplify::rewrite_inner(&mut other, true, false, share.algebra);
             if proof != witness { scalar = Some((other, proof)); }
         }
         if !witness.is_empty() {
@@ -929,10 +929,10 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
             let retry = || {
                 if !share.simplify { return None; }
                 let mut copy = read_graph(path);
-                if !copy.graph.has_arrays() || copy.graph.loops.is_empty() || !adder::simplify::eligible(&copy) {
+                if !copy.graph.has_arrays() || copy.graph.loops.is_empty() || !tarn::simplify::eligible(&copy) {
                     return None;
                 }
-                let proof = adder::simplify::rewrite_inner(&mut copy, false, true, share.algebra);
+                let proof = tarn::simplify::rewrite_inner(&mut copy, false, true, share.algebra);
                 Kernel::try_of(copy, share).inspect_err(|e| eprintln!("detached layout: {e}")).ok().map(|k| (k, proof))
             };
             if let Some((k, proof)) = retry() {
@@ -986,7 +986,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
                     // as one fixed trip. Compare the straight expansion
                     // against just one turn of the dynamic layout.
                     let removes_copy = kernel.copies[0].shared.bodies.iter().any(|b|
-                        b.graph.nodes.iter().any(|op| matches!(op, adder::graph::FNode::Reserve(..))))
+                        b.graph.nodes.iter().any(|op| matches!(op, tarn::graph::FNode::Reserve(..))))
                         && new.loops_at.is_empty() && new.linked().len() <= built.linked().len()
                         && new.gas < built.gas;
                     // With an exact trip count there is no reason to use
@@ -1035,7 +1035,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
             }
             return;
         }
-        if opt.hot && code.len() > adder::pack::CODE_LIMIT {
+        if opt.hot && code.len() > tarn::pack::CODE_LIMIT {
             refuse_layout("EIP-170", format!("hot layout exceeds EIP-170 ({} bytes)", code.len()))
         }
         if share.save_cost {
@@ -1196,7 +1196,7 @@ struct Copies {
     expand: u32,
     budget: usize,
     forward: bool,
-    algebra: adder::simplify::Algebra,
+    algebra: tarn::simplify::Algebra,
     word_bounds: bool,
     stride_bounds: bool,
     hot: bool,
@@ -1228,8 +1228,8 @@ fn pack_code(hexfile: &str, signatures: &str, name: &str, outdir: &str, hash: &s
         (format!("src/I{name}.sol"), interface),
         (format!("test/{name}.t.sol"), pack::forge_test(name, &functions)),
         (format!("script/Deploy{name}.s.sol"), pack::forge_script(name)),
-        (format!("adder/{name}.hex"), format!("0x{}\n", to_hex(&code))),
-        (format!("adder/{name}.init.hex"), format!("0x{}\n", to_hex(&init))),
+        (format!("tarn/{name}.hex"), format!("0x{}\n", to_hex(&code))),
+        (format!("tarn/{name}.init.hex"), format!("0x{}\n", to_hex(&init))),
     ];
     let (fork, ..) = pack::needs(&code);
     let selectors: Vec<&str> = functions.iter().filter_map(|f| f.selector.as_deref()).collect();
@@ -1261,7 +1261,7 @@ fn sharing(args: &[String]) -> Copies {
         expand: flag(args, "--expand").and_then(|x| x.parse().ok()).unwrap_or(0),
         budget: flag(args, "--budget").and_then(|x| x.parse().ok()).unwrap_or(pack::CODE_LIMIT),
         forward: on("--forward"),
-        algebra: adder::simplify::Algebra { objects: on("--objects"), lanes: on("--lanes"), lazy_mod: on("--lazy-mod"), reduce: on("--reduce-words") },
+        algebra: tarn::simplify::Algebra { objects: on("--objects"), lanes: on("--lanes"), lazy_mod: on("--lazy-mod"), reduce: on("--reduce-words") },
         word_bounds: on("--word-bounds"),
         stride_bounds: on("--stride-bounds"),
         hot: !expanding_bundle && (on("--hot") || args.chunks(2).any(|pair| pair[0]=="--hot-frame")),
@@ -1358,7 +1358,7 @@ fn main() {
     if args.iter().any(|s| s == "--verify-ir") {
         args.retain(|s| s != "--verify-ir");
         // Inherited by every layout candidate, before any workers start.
-        std::env::set_var("ADDER_VERIFY_IR", "1");
+        std::env::set_var("TARN_VERIFY_IR", "1");
     }
     let count = |i: usize| args[i].parse::<usize>().expect("count");
     match args.get(1).map(String::as_str) {
@@ -1386,7 +1386,7 @@ fn main() {
         Some("opcodes") => print!("{}", pack::opcodes()),
         Some("pack") => pack_code(&args[2], &args[3], &args[4], &args[5], &args[6], &args[7], &args[8..]),
         _ => {
-            eprintln!("usage: adder doctor|audit|init|check|inspect|ship|build|export|test|profile|verify|lean|evm|fragment|mutants|inject|inline|yul|pack|opcodes ...; see the top of src/main.rs");
+            eprintln!("usage: tarn doctor|audit|init|check|inspect|ship|build|export|test|profile|verify|lean|evm|fragment|mutants|inject|inline|yul|pack|opcodes ...; see the top of src/main.rs");
             std::process::exit(2);
         }
     }
@@ -1409,7 +1409,7 @@ fn rewrites_are_on_unless_disabled() {
 
 #[test]
 fn a_required_loop_with_discarded_results_still_executes() {
-    let src = adder::graph::parse("B\nWV 0\nQ 0:01\nN 0\nW 4\nW 36\nWL 0 0 0 1\nO 0\nQ ran:2\n");
+    let src = tarn::graph::parse("B\nWV 0\nQ 0:01\nN 0\nW 4\nW 36\nWL 0 0 0 1\nO 0\nQ ran:2\n");
     let k = Kernel::try_of(src, sharing(&[])).unwrap();
     let (built, _) = k.try_structured(&codegen::Options { shapes: false, ..Default::default() }, 0, "test").unwrap();
     assert!(built.plan.iter().any(|s| s.starts_with("LOOP ")));
@@ -1418,7 +1418,7 @@ fn a_required_loop_with_discarded_results_still_executes() {
 
 #[test]
 fn discarded_validation_precedes_a_failing_array_loop() {
-    let src = adder::graph::parse(
+    let src = tarn::graph::parse(
         "B\nWV 0\nQ 0:01\nN 0\nB\nWV 0\nAV 0\nU 0\naset 1 2 0\nQ 0:02\nAN 3\nN 0\n\
          W 4\nW 36\nU 2\nWL 0 2 0 0\nU 0\nanew 2 4\nXL 1 2 a 0 1 | 5\naget 6 4\nO 7\nQ ran:3 ran:6\n"
     );
@@ -1430,7 +1430,7 @@ fn discarded_validation_precedes_a_failing_array_loop() {
 
 #[test]
 fn counted_return_checks_capacity_before_scaling() {
-    let src = adder::graph::parse("W 4\nW 36\nW 68\nO 0 1 2\n");
+    let src = tarn::graph::parse("W 4\nW 36\nW 68\nO 0 1 2\n");
     let k = Kernel::try_of(src, sharing(&[])).unwrap();
     let opts = codegen::Options { counted_return: true, shapes: false, ..Default::default() };
     let (built, _) = k.try_structured(&opts, 0, "test").unwrap();
@@ -1440,7 +1440,7 @@ fn counted_return_checks_capacity_before_scaling() {
 
 #[test]
 fn dynamic_return_copies_only_live_bytes() {
-    let graph = adder::graph::parse("W 4\nW 36\nW 68\nW 100\nW 132\nO 0 1 2 3 4\n");
+    let graph = tarn::graph::parse("W 4\nW 36\nW 68\nW 100\nW 132\nO 0 1 2 3 4\n");
     let k = Kernel::try_of(graph, sharing(&[])).unwrap();
     let opts = codegen::Options { dynamic_return: true, shapes: false, ..Default::default() };
     let (built, _) = k.try_structured(&opts, 0, "test").unwrap();

@@ -36,7 +36,7 @@ contract ZirenTest {
     uint256 wrapperGas;
 
     function artifact(string memory name) internal view returns (bytes memory) {
-        return vm.parseBytes(string.concat("0x", vm.readFile(string.concat(".adder/out/", name, ".hex"))));
+        return vm.parseBytes(string.concat("0x", vm.readFile(string.concat(".tarn/out/", name, ".hex"))));
     }
 
     function rawCall() internal view returns (bytes memory) {
@@ -75,12 +75,12 @@ contract ZirenTest {
     }
 
     function deployBundle() external {
-        // Same preinstalled deterministic deployer as Anvil and Adder.
+        // Same preinstalled deterministic deployer as Anvil and Tarn.
         bytes memory proxy =
             hex"7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe03601600081602082378035828234f58015156039578182fd5b8082525050506014600cf3";
         if (PROXY.code.length == 0) vm.etch(PROXY, proxy);
         require(PROXY.codehash == keccak256(proxy));
-        string memory bundle = vm.readFile(".adder/out/bundle.json");
+        string memory bundle = vm.readFile(".tarn/out/bundle.json");
         for (uint256 i;; ++i) {
             string memory key = string.concat(".satellites[", vm.toString(i), "]");
             if (!vm.keyExistsJson(bundle, key)) break;

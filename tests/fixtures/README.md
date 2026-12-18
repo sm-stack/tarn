@@ -1,6 +1,6 @@
 # Compiler regression fixtures
 
-These projects share the checkout's Adder library. Their paths have the same
+These projects share the checkout's Tarn library. Their paths have the same
 depth as the public [high-level examples](../../examples/highlevel/).
 The Lake package here imports those examples and the calldata and Merkle
 packages for equivalence proofs.

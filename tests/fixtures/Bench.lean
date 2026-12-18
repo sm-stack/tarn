@@ -1,8 +1,8 @@
 import Showcase
 import Imperative
-import Adder.Surface.Export
+import Tarn.Surface.Export
 
-open Adder HighLevel
+open Tarn HighLevel
 set_option maxHeartbeats 12000000
 set_option maxRecDepth 8192
 
@@ -10,7 +10,7 @@ plain_kernel imperative
 plain_kernel BabyScalar.compute
 
 namespace Compare
-open Adder.Prelude
+open Tarn.Prelude
 
 def minimum (a b : Word) := if b < a then b else a
 def manual (a b : Word) := choose (b < a) b a

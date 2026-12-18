@@ -6,7 +6,7 @@ is meant to be used.
 What to read: the kernels written with `Build` (`Control/GoldRounds.lean`,
 whose modulus is another: `modulo` in `Build.lean` names it, and
 `Control/Calls.lean`, whose kernels call functions), and in the compiler's
-`formal/Adder`, `Lang.lean` (what a kernel means) and `Evm.lean` (what the
+`formal/Tarn`, `Lang.lean` (what a kernel means) and `Evm.lean` (what the
 opcodes do, and what `Returns` says). The checker, its soundness proof and the
 generated artifact files need no review: Lean's kernel checks them.
 
@@ -18,12 +18,12 @@ generated artifact files need no review: Lean's kernel checks them.
 `bitPairs_bytecode` state
 ordinary Lean functions. To read them takes the functions (`Control/Plain.lean`, with the constants of
 `Control/Rounds.lean`), what they are written with
-(`formal/Adder/Plain.lean`: the arithmetic, `iterate`, `entryAt` and
+(`formal/Tarn/Plain.lean`: the arithmetic, `iterate`, `entryAt` and
 `keccakOf`; and `P`, `maskFor`, `Outcome` and `Chain` in `Lang.lean`), and
 `Evm.lean` with `Call` and `W`: nothing of the kernel language, and no
 loop of it.
 -/
-import Adder.Proof.Sound
+import Tarn.Proof.Sound
 import Control.Rounds
 import Control.GoldRounds
 import Control.GoldRoundsArtifact
@@ -50,7 +50,7 @@ import Control.SideAskArtifact
 import Control.PickWordArtifact
 import Control.BitPairsArtifact
 
-open Adder
+open Tarn
 
 namespace Control
 

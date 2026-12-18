@@ -183,7 +183,7 @@ impl Signature {
 /// The offsets of the calldata words a kernel of words reads at a literal
 /// offset, and the number of words it returns: `W <offset>` and the last
 /// `O ...` among the lines of one function (`functions` below) of the file
-/// `adder lean` writes beside a code.
+/// `tarn lean` writes beside a code.
 pub fn reads(kernel: &str) -> (BTreeSet<usize>, Option<usize>) {
     let mut offsets = BTreeSet::new();
     let mut returned = None;
@@ -495,7 +495,7 @@ pub fn interface(name: &str, functions: &[Function], code: &[u8], known: &Known)
     let mut text = String::new();
     text += HEAD;
     text.push('\n');
-    text += &wrapped(&format!("A code compiled from Lean, as a contract of its own: {} bytes, in `adder/{name}.hex`.", code.len()), "/// ");
+    text += &wrapped(&format!("A code compiled from Lean, as a contract of its own: {} bytes, in `tarn/{name}.hex`.", code.len()), "/// ");
     text += "///\n";
     text += &wrapped(
         &format!(
@@ -544,12 +544,12 @@ pub fn interface(name: &str, functions: &[Function], code: &[u8], known: &Known)
     text += "}\n\n";
     text += &wrapped(
         &format!(
-            "Where the init code `adder/{name}.init.hex` puts the code when it is sent to the deterministic deployment proxy (0x4e59b44847b379578588920cA78FbF26c0B4956C) with a salt of zero: the same address on every chain that has the proxy."
+            "Where the init code `tarn/{name}.init.hex` puts the code when it is sent to the deterministic deployment proxy (0x4e59b44847b379578588920cA78FbF26c0B4956C) with a salt of zero: the same address on every chain that has the proxy."
         ),
         "// ",
     );
     text += &format!("address constant {upper} = {};\n\n", known.address);
-    text += &wrapped(&format!("The Keccak-256 of the code, `adder/{name}.hex`."), "// ");
+    text += &wrapped(&format!("The Keccak-256 of the code, `tarn/{name}.hex`."), "// ");
     text += &format!("bytes32 constant {upper}_CODEHASH = {};\n\n", known.hash);
     text += &format!("error {name}CodeMismatch(address at, bytes32 found);\n\n");
     text += &wrapped(
@@ -576,7 +576,7 @@ const PROXY: &str = "    address private constant PROXY = 0x4e59b44847b379578588
 ";
 
 const HEAD: &str = "// SPDX-License-Identifier: MIT
-// Written by `adder pack`. Do not edit: run it again.
+// Written by `tarn pack`. Do not edit: run it again.
 pragma solidity ^0.8.4;
 ";
 
@@ -603,7 +603,7 @@ abstract contract <Name>Deployed {
 
     function deploy<Name>() internal returns (address at) {
         require(PROXY.codehash == PROXY_CODEHASH, "the deployment proxy is not at its address");
-        (bool made, bytes memory answer) = PROXY.call(bytes.concat(bytes32(0), file<Name>("adder/<Name>.init.hex")));
+        (bool made, bytes memory answer) = PROXY.call(bytes.concat(bytes32(0), file<Name>("tarn/<Name>.init.hex")));
         require(made && answer.length == 20, "the proxy made no contract");
         // The answer is 20 bytes: the cast drops none.
         // forge-lint: disable-next-line(unsafe-typecast)
@@ -628,7 +628,7 @@ contract <Name>Test is <Name>Deployed {
         address at = deploy<Name>();
 
         require(at == <NAME>, "the init code goes to another address");
-        require(keccak256(at.code) == keccak256(file<Name>("adder/<Name>.hex")), "the code there is not the file's");
+        require(keccak256(at.code) == keccak256(file<Name>("tarn/<Name>.hex")), "the code there is not the file's");
         require(at.codehash == <NAME>_CODEHASH, "the code there has another hash");
         check<Name>();
     }
@@ -685,7 +685,7 @@ contract Deploy<Name> {
     function run() external {
         if (<NAME>.code.length == 0) {
             require(PROXY.codehash == PROXY_CODEHASH, "the deployment proxy is not at its address on this chain");
-            bytes memory init = file("adder/<Name>.init.hex");
+            bytes memory init = file("tarn/<Name>.init.hex");
             VM.startBroadcast();
             (bool made, bytes memory answer) = PROXY.call(bytes.concat(bytes32(0), init));
             VM.stopBroadcast();
@@ -695,7 +695,7 @@ contract Deploy<Name> {
             require(address(bytes20(answer)) == <NAME>, "the init code goes to another address");
         }
         check<Name>();
-        require(keccak256(<NAME>.code) == keccak256(file("adder/<Name>.hex")), "the code at the address is not the file's");
+        require(keccak256(<NAME>.code) == keccak256(file("tarn/<Name>.hex")), "the code at the address is not the file's");
     }
 }
 "#;
@@ -881,7 +881,7 @@ mod tests {
         assert!(text.contains("        uint256 root;\n        uint8[] memory path;\n        bytes32[2] memory pair;\n"));
         assert!(text.contains("        IImtVerify(IMT_VERIFY).verify(root, path, pair);\n"));
         assert!(text.contains("contract ImtVerifyTest is ImtVerifyDeployed {"));
-        assert!(text.contains("fileImtVerify(\"adder/ImtVerify.init.hex\")"));
+        assert!(text.contains("fileImtVerify(\"tarn/ImtVerify.init.hex\")"));
         assert!(!text.contains("selector"));
         assert!(!text.contains('<'));
     }
@@ -976,7 +976,7 @@ mod tests {
 
         assert!(!before.contains("VM.startBroadcast();"));
         assert!(after.contains("VM.startBroadcast();"));
-        assert!(after.contains("file(\"adder/TwoWords.init.hex\")"));
+        assert!(after.contains("file(\"tarn/TwoWords.init.hex\")"));
         assert!(!text.contains("<Name>") && !text.contains("<NAME>") && !text.contains("<proxy>"));
     }
 

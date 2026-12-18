@@ -18,7 +18,7 @@
 # proofs  rewrite only the Lean files that prove them.
 
 ROOT    := ../..
-ADDER   := $(ROOT)/target/release/adder
+TARN   := $(ROOT)/target/release/tarn
 EVMRUN  := $(ROOT)/target/release/evmrun
 OUT     := baseline/out-r500/Straight.sol
 GEN     := lake env lean --run Gen.lean
@@ -76,7 +76,7 @@ diff: tools harness
 	# builds only while they are.
 	cmp artifacts/sixteen.hex artifacts/sixteen-build.hex
 
-# The optimizer's cost model beside revm. `adder` writes beside each code what
+# The optimizer's cost model beside revm. `tarn` writes beside each code what
 # its model says a call costs (`<name>.gas`), and `diff` holds each call of a
 # code to it at the price of the way the call took, a revert and every turn of
 # a loop among them. Here some call must also return on the costlier path,
@@ -92,7 +92,7 @@ regen: tools
 	mkdir -p out
 	cd formal && lake build Straight.Mix Straight.Sixteen Straight.Wide
 	cd formal && for k in mix sixteen sixteen-build wide; do $(EXPORT) $$k > ../out/$$k.graph || exit 1; done
-	for k in mix sixteen sixteen-build wide; do $(ADDER) lean out/$$k.graph artifacts $$k || exit 1; done
+	for k in mix sixteen sixteen-build wide; do $(TARN) lean out/$$k.graph artifacts $$k || exit 1; done
 	# The loop is kept once, from the function.
 	rm -f artifacts/sixteen-build-loop.*
 	$(MAKE) proofs

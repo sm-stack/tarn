@@ -1,8 +1,8 @@
 import LayerEvm
 
-open leanSphincs leanSphincs.Spec Adder Adder.Surface
+open leanSphincs leanSphincs.Spec Tarn Tarn.Surface
 
--- Adder generates this wrapper for a Surface entry with five word arguments.
+-- Tarn generates this wrapper for a Surface entry with five word arguments.
 abbrev contract.entry := verify.asWords
 
 namespace Bridge
@@ -87,7 +87,7 @@ theorem decode (cd : Call) (h : Canonical cd) :
       (m0 := cd.word 68) (m1 := cd.word 100) (pos := 196)] := by
   unfold contract.entry verify.asWords
   rw [h.offset]
-  have value : (@Adder.Surface.callValue ⟨cd⟩ == 0) = true := by
+  have value : (@Tarn.Surface.callValue ⟨cd⟩ == 0) = true := by
     change decide (cd.value % 2^256 = 0) = true
     rw [h.value]
     decide
@@ -106,7 +106,7 @@ theorem decode (cd : Call) (h : Canonical cd) :
 def sigStart (cd : Call) := cd.word 132 + 36
 
 structure ValidABI (cd : Call) : Prop where
-  value : Adder.callValue cd = 0
+  value : Tarn.callValue cd = 0
   selector : wshr 224 (cd.word 0) = S160.selector
   head : 164 ≤ dataSize cd
   offset : cd.word 132 < 2^64

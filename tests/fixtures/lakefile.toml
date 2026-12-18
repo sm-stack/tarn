@@ -2,7 +2,7 @@ name = "highlevel"
 defaultTargets = ["Showcase"]
 
 [[require]]
-name = "adder"
+name = "tarn"
 path = "../../formal"
 
 [[require]]

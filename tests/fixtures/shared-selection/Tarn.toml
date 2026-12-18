@@ -1,0 +1,3 @@
+name = "SharedSelection"
+tarn_path = "../../.."
+bounded_layout = true

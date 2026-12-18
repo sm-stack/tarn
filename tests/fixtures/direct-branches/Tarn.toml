@@ -1,0 +1,44 @@
+name = "branches"
+tarn_path = "../../.."
+
+[[test]]
+name = "selected call"
+fn = "conditional"
+args = [8, 2]
+returns = [4]
+
+[[test]]
+name = "skipped division by zero"
+fn = "conditional"
+args = [10, 0]
+returns = [10]
+
+[[test]]
+name = "selected division by zero"
+fn = "conditional"
+args = [9, 0]
+revert = "4e487b710000000000000000000000000000000000000000000000000000000000000012"
+
+[[test]]
+name = "other selector"
+fn = "subtract"
+args = [8, 3]
+returns = [5]
+
+[[test]]
+name = "underflow on other selector"
+fn = "subtract"
+args = [1, 2]
+revert = "4e487b710000000000000000000000000000000000000000000000000000000000000011"
+
+[[test]]
+name = "first arm"
+fn = "chooseCall"
+args = [8, 2]
+returns = [5]
+
+[[test]]
+name = "last arm"
+fn = "chooseCall"
+args = [10, 0]
+returns = [0]

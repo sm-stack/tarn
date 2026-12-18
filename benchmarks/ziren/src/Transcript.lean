@@ -1,14 +1,14 @@
 import Extension
-open Adder.Surface Ziren
-open scoped Adder.Surface.WordOps
-open Adder (weq wlt wiszero)
+open Tarn.Surface Ziren
+open scoped Tarn.Surface.WordOps
+open Tarn (weq wlt wiszero)
 open E4
 
 namespace FS
 
 -- No observations are pending at a sample boundary here. A new 64-byte
 -- observation first discards unused words, then starts a fresh squeeze.
-def squeeze (digest left : Nat) : View (Nat × Nat × Nat × Nat) := adder_do
+def squeeze (digest left : Nat) : View (Nat × Nat × Nat × Nat) := tarn_do
   let candidates := reverseField ((digest <<< (32*(8-left))) >>> 128) &&& 0x7fffffff7fffffff7fffffff7fffffff
   let fast := (wiszero (wlt left 4)) &&& wiszero (flags candidates)
   let mut d := digest

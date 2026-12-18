@@ -1,10 +1,10 @@
-import Adder.Proof.PrefixMul
-import Adder.Proof.Relations
+import Tarn.Proof.PrefixMul
+import Tarn.Proof.Relations
 
 /-! Two word identities expressed as proof-layer relations. Neither test
     installs a checker rule. -/
 
-namespace Adder.RelationsTest
+namespace Tarn.RelationsTest
 
 /-- The first twelve bytes discard the cross term. The graph supplies x
     by masking an arbitrary input down to at most 32 bits. -/
@@ -30,10 +30,10 @@ theorem wayStride (x shift d mask : Nat) (hd : d ≤ shift) :
   rw [Kernel.Simplify.clip_right, Nat.sub_add_cancel hd]
   rfl
 
-/-- info: 'Adder.RelationsTest.prefixMul' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.RelationsTest.prefixMul' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms prefixMul
 
-/-- info: 'Adder.RelationsTest.wayStride' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.RelationsTest.wayStride' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms wayStride
 
-end Adder.RelationsTest
+end Tarn.RelationsTest

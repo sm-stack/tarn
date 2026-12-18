@@ -8,11 +8,11 @@ use std::collections::HashMap;
 type Check = Result<(), String>;
 
 pub fn enabled() -> bool {
-    cfg!(any(test, debug_assertions)) || std::env::var_os("ADDER_VERIFY_IR").is_some() || strict_candidates()
+    cfg!(any(test, debug_assertions)) || std::env::var_os("TARN_VERIFY_IR").is_some() || strict_candidates()
 }
 
 pub fn strict_candidates() -> bool {
-    std::env::var_os("ADDER_STRICT_CANDIDATES").as_deref() == Some("1".as_ref())
+    std::env::var_os("TARN_STRICT_CANDIDATES").as_deref() == Some("1".as_ref())
 }
 
 /// A proposed layout may be impossible for this stack or ABI. Once

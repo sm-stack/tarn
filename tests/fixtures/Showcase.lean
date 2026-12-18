@@ -8,7 +8,7 @@ import BabyScalar
 import Calldata.Sum
 import Merkle.Verify
 
-open Adder Adder.Prelude
+open Tarn Tarn.Prelude
 namespace HighLevel
 
 set_option maxHeartbeats 12000000

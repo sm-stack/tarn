@@ -19,12 +19,12 @@ tells of the node under it (`flip_known`) on three nodes.
 Not tested here: bounds into a function and back (`enter_bounds`,
 `back_bounds`) and a region read again on a path (`aread_regions`).
 -/
-import Adder.Gen.Gen
-import Adder.Proof.PrefixMul
-import Adder.Proof.ArrLoop
-import Adder.Proof.Rom
+import Tarn.Gen.Gen
+import Tarn.Proof.PrefixMul
+import Tarn.Proof.ArrLoop
+import Tarn.Proof.Rom
 
-namespace Adder.Kernel.FactsTest
+namespace Tarn.Kernel.FactsTest
 
 noncomputable section
 
@@ -242,7 +242,7 @@ theorem run (cd : Call) : Runs cd ctx.code (goal cd) := by
       (fun _ _ => trivial))
   (fun fA _ hF => revert_in (outcomeOf_refused (Refused.here fA)) (arevert_sound ctx_ok revert hF)))
 
-/-- info: 'Adder.Kernel.FactsTest.run' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.Kernel.FactsTest.run' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms run
 
@@ -561,4 +561,4 @@ example : taggedSlice 160 (2^224) (2^32) 11 = false := by decide +kernel
 example : taggedSlice 160 (2^224) 255 12 = false := by decide +kernel
 #print axioms PrefixMul.run_den
 
-end Adder.Kernel.FactsTest
+end Tarn.Kernel.FactsTest

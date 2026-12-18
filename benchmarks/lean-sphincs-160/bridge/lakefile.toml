@@ -2,7 +2,7 @@ name = "sphincsBridge"
 defaultTargets = ["Bridge"]
 
 [[require]]
-name = "adder"
+name = "tarn"
 path = "../../../formal"
 
 [[require]]

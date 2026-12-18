@@ -1,0 +1,39 @@
+name = "hinted"
+tarn_path = "../../.."
+optimizer_runs = 10000
+bounded_layout = true
+kernel_seconds = 10
+proof_split_segments = 16
+
+[build]
+frames = [
+  "Field384.addLimbs", "Field384.subLimbs", "Field384.wide", "Field384.mulLimbs",
+  "Field384.validLimbs", "Field384.power", "Field384.scalarMul",
+  "nextHint", "finish", "finite", "affine", "precompute", "windowIndex", "walk", "doubleScalar", "divide",
+]
+inline = "never"
+
+[[test]]
+name = "ca1"
+calldata_file = "fixtures/ca1.bin"
+returns = [1]
+
+[[test]]
+name = "ca2"
+calldata_file = "fixtures/ca2.bin"
+returns = [1]
+
+[[test]]
+name = "ca3"
+calldata_file = "fixtures/ca3.bin"
+returns = [1]
+
+[[test]]
+name = "leaf"
+calldata_file = "fixtures/leaf.bin"
+returns = [1]
+
+[[test]]
+name = "cose"
+calldata_file = "fixtures/cose.bin"
+returns = [1]

@@ -1,5 +1,5 @@
 use super::*;
-use adder::pack::{init_code, Param, Signature};
+use tarn::pack::{init_code, Param, Signature};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
@@ -57,7 +57,7 @@ pub(super) fn selector(sig: &Signature) -> [u8; 4] {
 fn params(ps: &[Param]) -> Vec<serde_json::Value> {
     ps.iter()
         .map(|p| {
-            use adder::pack::Type;
+            use tarn::pack::Type;
             let mut base = &p.ty;
             while let Type::Array(inner, _) = base { base = inner; }
             let ty = p.ty.text();
@@ -155,14 +155,14 @@ impl Project {
     pub(super) fn solidity(&self, runs: u64) -> Result<()> {
         let code = self.verify(runs)?;
         if self.build.external_rom || split::Bundle::load("out", &code)?.is_some() {
-            return Err("use .adder/out/Deploy.s.sol to deploy the complete bundle".into());
+            return Err("use .tarn/out/Deploy.s.sol to deploy the complete bundle".into());
         }
         let base = Path::new("out").join(&self.name);
         let module = ExportPlan::load(&base)?.module();
         let signatures = self.abi(module)?;
         self.artifacts(module, &code, &signatures, &[])?;
         if signatures.is_empty() {
-            return Err("set signatures in Adder.toml or annotate dispatch! routes to generate a Solidity interface".into());
+            return Err("set signatures in Tarn.toml or annotate dispatch! routes to generate a Solidity interface".into());
         }
         let name = foundry::contract_name(&self.name);
         let mut methods = String::new();
@@ -201,7 +201,7 @@ contract {name} {{
             entry = self.lean_entry(module)?
         );
         fs::write(base.with_extension("sol"), sol)?;
-        println!("Exported I{name} and {name} · .adder/out/{}.sol", self.name);
+        println!("Exported I{name} and {name} · .tarn/out/{}.sol", self.name);
         Ok(())
     }
 }

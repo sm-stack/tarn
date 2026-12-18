@@ -1,11 +1,11 @@
 import combinators.src.Main
 
 namespace HighLevel
-open Adder
+open Tarn
 
 -- State the specifications outside the operator scope.
 section
-open Adder.Prelude
+open Tarn.Prelude
 def tab (n : Nat) (f : Nat → Nat) := Array.tabulate n f
 def mapped (f : Nat → Nat) (xs : Array Nat) := Array.map f xs
 def zipped (f : Nat → Nat → Nat) (xs ys : Array Nat) := Array.zipWith f xs ys

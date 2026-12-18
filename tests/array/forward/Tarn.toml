@@ -1,0 +1,20 @@
+name = "ForwardArray"
+tarn_path = "../../.."
+
+[[test]]
+name = "replaced middle lane"
+fn = "lane"
+args = [2]
+returns = [42]
+
+[[test]]
+name = "ordinary lane"
+fn = "lane"
+args = [3]
+returns = [3]
+
+[[test]]
+name = "out of bounds"
+fn = "lane"
+args = [4]
+revert = "4e487b710000000000000000000000000000000000000000000000000000000000000032"

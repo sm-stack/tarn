@@ -3,13 +3,13 @@
 The [default entry](src/Main.lean) imports [BinaryPacked](src/BinaryPacked.lean).
 It multiplies 256 pairs of GF(16) elements in parallel. Each of the four
 words for an operand holds one bit from every element. The ninth word
-gives the lane count. The [manifest](Adder.toml) checks polynomial reduction
+gives the lane count. The [manifest](Tarn.toml) checks polynomial reduction
 and rejection of a wrong lane count.
 
-After [building Adder](../README.md), run the example from the repository root.
+After [building Tarn](../README.md), run the example from the repository root.
 
 ```sh
-(cd examples/swar && adder test)
+(cd examples/swar && tarn test)
 ```
 
 ## Compare all six kernels

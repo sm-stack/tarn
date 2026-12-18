@@ -6,28 +6,28 @@ bytes, runtime bytes and the ABI distinct throughout release review.
 
 ## Project outputs
 
-Run these commands from the directory containing `Adder.toml`.
+Run these commands from the directory containing `Tarn.toml`.
 
 ```sh
-adder inspect
-adder test
-adder build
-adder verify
-adder export --sol
-adder audit
+tarn inspect
+tarn test
+tarn build
+tarn verify
+tarn export --sol
+tarn audit
 ```
 
-Use `adder deploy` for deployment workflows, including bundles.
+Use `tarn deploy` for deployment workflows, including bundles.
 Check the [user guide](../user-guide.md#deploy-from-foundry) for
 the corresponding Solidity caller.
 
 | Output | Use |
 | --- | --- |
-| `.adder/out/<name>.hex` | Runtime for execution and byte comparison |
-| `.adder/out/<name>.creation.hex` | Creation transaction data |
+| `.tarn/out/<name>.hex` | Runtime for execution and byte comparison |
+| `.tarn/out/<name>.creation.hex` | Creation transaction data |
 | JSON ABI | Selector, argument and result descriptions |
-| `.adder/out/<name>.sol` | Standalone Solidity export for a single runtime |
-| `.adder/Statements.lean` | The final Lean statement |
+| `.tarn/out/<name>.sol` | Standalone Solidity export for a single runtime |
+| `.tarn/Statements.lean` | The final Lean statement |
 | `bundle.json` | Linked modules, routes, digests and addresses |
 
 A new build can invalidate a Solidity export.
@@ -97,7 +97,7 @@ zero salt and creation bytes. The ROM has its own code identity.
 Fetch both contracts at the same block and supply both runtime files.
 
 ```sh
-adder audit deployed.hex deployed.rom.hex
+tarn audit deployed.hex deployed.rom.hex
 ```
 
 The [ROM example](../../examples/rom) exercises lookup and deployment.
@@ -111,19 +111,19 @@ Deploy dependencies before callers and check the generated route order.
 A repeated deployment may reuse an identical runtime.
 
 The deployment script checks the proxy, creation inputs and code
-hashes. Plain `adder deploy` performs a local simulation.
+hashes. Plain `tarn deploy` performs a local simulation.
 Broadcasting needs an explicit request, RPC endpoint and signer.
 Check the selected account and chain before broadcasting.
 
 The theorem assumes exact code at the dependency addresses on every
 call. A deployment-time check observes one point in time.
 For a chain audit, compare every satellite at the same block.
-The supplied runtime argument to `adder audit` covers Main.
+The supplied runtime argument to `tarn audit` covers Main.
 The local satellite files still need comparison to the chain.
 
 ## Dedicated examples
 
-The graph-oriented `adder pack` command accepts a runtime, signatures,
+The graph-oriented `tarn pack` command accepts a runtime, signatures,
 name, output directory, code hash and address. It can include theorem
 and statement information. See [exp64](../../tests/fixtures/legacy/exp64) for the
 Forge integration and [the guide](../user-guide.md#starting-an-example)

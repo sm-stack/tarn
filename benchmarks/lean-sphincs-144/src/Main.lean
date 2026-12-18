@@ -1,6 +1,6 @@
-import Adder.Prelude
-open Adder.Surface
-open Adder.Surface.View hiding foldRange mapRange
+import Tarn.Prelude
+open Tarn.Surface
+open Tarn.Surface.View hiding foldRange mapRange
 
 section
 
@@ -79,7 +79,7 @@ def endpoint (base pos digits i : Nat) : Nat :=
   let start := cd (pos + (4 + 18*i))
   let addr := Bytes7.ofU32 i
   foldRange (nibbleAt digits i) 15 start fun step value =>
-    digest cd (base, addr, Adder.Surface.UInt8.ofNat step, high18 value)
+    digest cd (base, addr, Tarn.Surface.UInt8.ofNat step, high18 value)
 
 def wots (base msg pos : Nat) : Nat × Nat :=
   let d := digest cd (base ||| messageTag, Bytes8.zero, high18 msg, high4 (cd pos))
@@ -121,7 +121,7 @@ def checkSignature (seed root m0 m1 pos : Nat) : View Nat :=
   fun cd => pure (accepts cd seed root m0 m1 pos)
 
 def verify (seed root m0 m1 offset : Nat) : View (List Nat) :=
-  VerifyHead.parse fun _ => Signature.parse offset fun sig => adder_do
-    let valid := sig.len == sigBytes && (Adder.wshl 144 seed) == 0 && (Adder.wshl 32 m1) == 0
+  VerifyHead.parse fun _ => Signature.parse offset fun sig => tarn_do
+    let valid := sig.len == sigBytes && (Tarn.wshl 144 seed) == 0 && (Tarn.wshl 32 m1) == 0
     if valid then return [← checkSignature seed root m0 m1 sig.data]
     else return [0]

@@ -362,7 +362,7 @@ fn tests_counted_apart_give_the_answer_of_the_walk() {
     assert!(answers.iter().filter(|(_, walked, alone)| !*walked && *alone > 0).count() > 100);
 }
 
-/// A kernel's text lowered and laid out as `adder lean` does its shared
+/// A kernel's text lowered and laid out as `tarn lean` does its shared
 /// copy: what was lowered, the kernel of words and the code.
 fn laid(text: &str) -> (Lowered, crate::words::Words, Structured) {
     laid_with_stops(text, true)

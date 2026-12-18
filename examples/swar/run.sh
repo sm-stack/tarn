@@ -35,10 +35,10 @@ for name in BabyScalar BabyPacked FalconScalar FalconPacked BinaryScalar BinaryP
     dir="$work/$name"
     mkdir -p "$dir/src"
     cp "examples/swar/src/$name.lean" "$dir/src/Main.lean"
-    cat > "$dir/Adder.toml" <<MANIFEST
+    cat > "$dir/Tarn.toml" <<MANIFEST
 name = "bench"
 entry = "$name.compute"
-adder_path = "$PWD"
+tarn_path = "$PWD"
 kernel_seconds = 120
 MANIFEST
     pushd "$dir" >/dev/null
@@ -46,9 +46,9 @@ MANIFEST
         echo "$name $action"
         args=("$action")
         if [[ $action == build ]]; then args+=(--fast); fi
-        if [[ $action == audit ]]; then args+=(.adder/out/bench.hex); fi
+        if [[ $action == audit ]]; then args+=(.tarn/out/bench.hex); fi
         log="$work/$name.$action"
-        guard /usr/bin/time -l adder "${args[@]}" > "$log" 2>&1 || {
+        guard /usr/bin/time -l tarn "${args[@]}" > "$log" 2>&1 || {
             cat "$log" >&2
             exit 1
         }

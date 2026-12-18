@@ -1,13 +1,13 @@
 # Compiler architecture
 
-Adder compiles a Lean function to an Osaka runtime.
+Tarn compiles a Lean function to an Osaka runtime.
 A successful verification relates those exact bytes to the elaborated
 entry for every modeled call. Start with the [user guide](../user-guide.md)
 to build a project. Read the statement before interpreting its scope.
 
 ## Trace a project
 
-1. The project driver reads `Adder.toml`, resolves the library and prepares
+1. The project driver reads `Tarn.toml`, resolves the library and prepares
    a project-local Lake workspace. The toolchain is Lean v4.36.0.
 2. [Export.lean](../../src/project/Export.lean) imports the user's module,
    applies frame policy and asks the frontend for the external entry.
@@ -25,14 +25,14 @@ to build a project. Read the statement before interpreting its scope.
    bytes. Deployment adds obligations about the actual chain.
 
 The graph commands also work independently. A worked example can export
-a named kernel, invoke `adder lean` directly and provide its own statements.
+a named kernel, invoke `tarn lean` directly and provide its own statements.
 This route is useful for comparing representations of the same function.
 
 ## Repository map
 
 | Location | Responsibility |
 | --- | --- |
-| [formal/Adder](../../formal/Adder) | Semantics, frontend, checker, proofs and generators |
+| [formal/Tarn](../../formal/Tarn) | Semantics, frontend, checker, proofs and generators |
 | [src](../../src) | Graph transformations, layout and CLI |
 | [src/project](../../src/project) | Manifest, Lake workspace, proof orchestration and deployment |
 | [evmrun](../../evmrun) | Osaka revm execution, measurement and differential tests |
@@ -52,7 +52,7 @@ The following modules answer different review questions.
 
 | Question | Source |
 | --- | --- |
-| Which entry, imports and handlers participate? | Project manifest, user modules and `adder inspect` |
+| Which entry, imports and handlers participate? | Project manifest, user modules and `tarn inspect` |
 | What does a surface operation compute? | `PreludeSpec`, `Types`, `View`, `Cursor` |
 | What input checks run? | Expanded wrapper and `PreludeABI` |
 | What output reaches the caller? | Entry, `asWords` or `response`, `DynamicReturn` |
@@ -93,14 +93,14 @@ revm checks model agreement on selected inputs.
 
 The [bridge guide](../../bridges/ethlib/README.md) specifies the upstream
 pin, build and theorem signatures. Its Lake package builds separately
-without Mathlib. It relates Adder to EthLib at `Fork.fusaka`.
+without Mathlib. It relates Tarn to EthLib at `Fork.fusaka`.
 
 - With matching inputs and `Paid`, forward refinement covers the halt,
   error and output bytes, including a revert.
 - With `Discipline`, a successful Osaka run and a verified word entry,
   `verified_bytecode` identifies a successful Lean answer at the given gas.
 - Reflection of arbitrary successful code additionally needs `Covered`.
-  Osaka can execute instructions outside the Adder decoder.
+  Osaka can execute instructions outside the Tarn decoder.
 
 The bridge inherits `Classical.choice` from EthLib alongside `propext`
 and `Quot.sound`. Its results concern execution starting at a frame.

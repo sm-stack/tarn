@@ -1,7 +1,7 @@
-import Adder.Surface.Read
+import Tarn.Surface.Read
 
 namespace Arr
-open Adder
+open Tarn
 
 /-- An empty packet needs no samples. Otherwise check and scale each sample. -/
 def samples (cd : Call) (n : Nat) : May (Array Nat) := kernel_do

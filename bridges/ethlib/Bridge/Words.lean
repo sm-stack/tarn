@@ -1,9 +1,9 @@
-import Adder.Evm
-import Adder.Plain
+import Tarn.Evm
+import Tarn.Plain
 import EthLib.Execution.Evm.Call.MessageCall
 
 namespace Osaka
-open EthLib.Base EthLib.Execution.Evm Adder
+open EthLib.Base EthLib.Execution.Evm Tarn
 
 theorem sub_eq (a b : U256) : (sub a b).toNat = (a.toNat + W - b.toNat) % W := by
   rw [sub, BitVec.toNat_sub, W]

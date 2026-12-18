@@ -1,8 +1,8 @@
 import Transcript
 
-open Adder.Surface Ziren
-open scoped Adder.Surface.WordOps
-open Adder (choose weq wlt wiszero)
+open Tarn.Surface Ziren
+open scoped Tarn.Surface.WordOps
+open Tarn (choose weq wlt wiszero)
 open E4 FS
 set_option maxRecDepth 32000
 
@@ -14,7 +14,7 @@ namespace GKR
 
 -- Recover the omitted linear term from p(0)+p(1)=claim. Absorb the
 -- four coefficients in ascending order and evaluate at the checked point.
-def cubic (h claim pos x raw : Nat) : View (Nat × Nat × Nat) := View.withCall <| adder_do
+def cubic (h claim pos x raw : Nat) : View (Nat × Nat × Nat) := View.withCall <| tarn_do
   let low := rawAt pos
   let c0 := reverseField low
   let high := loadWord (layerStart+pos+16)
@@ -41,7 +41,7 @@ def cubic (h claim pos x raw : Nat) : View (Nat × Nat × Nat) := View.withCall 
 -- The header supplies the first eight coordinates. Each later point
 -- inserts the line challenge before the first trace variable. The previous
 -- and current point are adjacent to their own cubic coefficient lists.
-def reduceLayer (p : Array Nat) (h pos n claim line target : Nat) : View (Nat × Nat × Nat) := View.withCall <| adder_do
+def reduceLayer (p : Array Nat) (h pos n claim line target : Nat) : View (Nat × Nat × Nat) := View.withCall <| tarn_do
   unchecked do
     let mut digest := h
     let mut v := claim
@@ -69,7 +69,7 @@ end GKR
 open GKR
 
 def checkLayer (p : Array Nat) (pos n num den line h left : Nat) :
-    View (Nat × Nat) := View.withCall <| adder_do
+    View (Nat × Nat) := View.withCall <| tarn_do
   let (digest, _, lam, valid) ← squeeze h left
   let claim := read (layerStart+pos+64)
   let correct := weq claim (plus (mul lam num) den)
@@ -87,7 +87,7 @@ def checkLayer (p : Array Nat) (pos n num den line h left : Nat) :
 
 -- Header contains both MLEs, coordinate zero, digest, unread word count
 -- and coordinates one through seven. Layer zero consumes that point.
-def verifyRounds (p : Array Nat) : View (Array Nat) := View.withCall <| adder_do
+def verifyRounds (p : Array Nat) : View (Array Nat) := View.withCall <| tarn_do
   unchecked do
     let mut num := p[Layer.numer]
     let mut den := p[Layer.denom]

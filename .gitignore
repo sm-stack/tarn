@@ -23,5 +23,5 @@
 /.context/
 .DS_Store
 
-# Adder project builds
-.adder/
+# Tarn project builds
+.tarn/

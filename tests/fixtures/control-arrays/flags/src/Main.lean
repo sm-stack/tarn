@@ -1,5 +1,5 @@
-import Adder.Prelude
-open Adder Adder.Prelude
+import Tarn.Prelude
+open Tarn Tarn.Prelude
 @[internal] def adjust (ok : Bool) (v : Option Word) : May (Option Word) := kernel_do
   let x := v.getD 0
   require! (x < 256)

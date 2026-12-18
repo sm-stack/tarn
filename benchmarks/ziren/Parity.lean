@@ -1,11 +1,11 @@
 import Whir
 import Jagged
-open Adder E4
+open Tarn E4
 
 -- Differential checks for the native replay executable.
 namespace Parity
 
-open Adder.Surface.View in
+open Tarn.Surface.View in
 def legacy (x y : Nat) : Nat × Bool :=
   let (a,b) := splitPair x
   let (c,d) := splitPair y
@@ -38,7 +38,7 @@ def call (data : ByteArray) : Call := {
   data := fun i => (data[i]?.getD 0).toNat
   size := data.size
   value := 0
-  chain := { hash := Adder.ABI.keccak256 }
+  chain := { hash := Tarn.ABI.keccak256 }
 }
 
 -- Leaf positions depend only on r and j. Use a cheap hash for this second
@@ -124,7 +124,7 @@ def compareTensor (cd : Call) (p : Array Nat) : IO Unit := do
   unless i == 566 && s[9]! == total do throw (IO.userError "tensor sum mismatch")
 
 def fixture : IO Unit := do
-  let cd := call (← IO.FS.readBinFile ".adder/raw.abi")
+  let cd := call (← IO.FS.readBinFile ".tarn/raw.abi")
   let read := @E4.read ⟨cd⟩
   chipTranscript cd
   -- entry.digest in the pinned proof/whir-input.json

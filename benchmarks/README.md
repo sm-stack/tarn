@@ -7,16 +7,16 @@ sizes exclude creation code.
 
 | Benchmark and fixtures | Execution gas | Verified runtime | Comparison | Proof modules | Forge |
 | --- | ---: | ---: | --- | ---: | ---: |
-| [Broadcaster](broadcaster/README.md) · mainnet slot 2 | 191,844 | 3,629 B | Solidity used 796,502 gas (4.15× as much, a 75.9% saving for Adder). Slot 5 used 191,425 gas in Adder. | 35 | 3/3 |
+| [Broadcaster](broadcaster/README.md) · mainnet slot 2 | 191,844 | 3,629 B | Solidity used 796,502 gas (4.15× as much, a 75.9% saving for Tarn). Slot 5 used 191,425 gas in Tarn. | 35 | 3/3 |
 | [Falcon-512](falcon512/README.md) · ETHFALCON KAT 16 | 827,495 | 4,675 B | The 100 known-answer tests (KATs) averaged 829,083.15 gas. | 10 | 3/3 |
 | [leanSPHINCS-144](lean-sphincs-144/README.md) · `key0_0` | 70,642 | 21,690 B | 13.7% below official Solidity (81,822) and 39 gas below hand-tuned ZeroDev (70,681). The `kat` fixture used 70,629 gas. | 219 | 4/4 |
 | [leanSPHINCS-160](lean-sphincs-160/README.md) · `key0_0` | 79,193 | 24,558 B | Ten valid calls averaged 79,203.9 gas vs 90,019.8 for Solidity (−12.0%). Only 18 B remain under EIP-170. | 190 | 12/12 |
-| [ML-DSA-44](mldsa/README.md) · `seed` | 1,124,853 kernel / 1,131,367 adapted | 19,843 B kernel | Adder used less gas on 100/100 KATs, totaling 160,591,095 gas vs 172,581,722 for Fireblocks (−6.95%). | 38 | 15/15 |
-| [Lighter BLS12-381 PLONK](zklighter/README.md) · batches 293213 and 293211 | 354,160 | 10,281 B | Solidity used 357,074 gas (−0.82% for Adder) and 8,073 B. | 55 per key | 12/12 |
-| [Ziren STARK](ziren/README.md) · `CompactShrink` | **9,508,168** raw / 9,811,299 Mode 3 | 47,046 B across 2 contracts | OPSuccinct used 10,580,055 gas raw (−10.13% for Adder) and 10,790,610 in Mode 3 (−9.08%). | 261 | 5/5 |
+| [ML-DSA-44](mldsa/README.md) · `seed` | 1,124,853 kernel / 1,131,367 adapted | 19,843 B kernel | Tarn used less gas on 100/100 KATs, totaling 160,591,095 gas vs 172,581,722 for Fireblocks (−6.95%). | 38 | 15/15 |
+| [Lighter BLS12-381 PLONK](zklighter/README.md) · batches 293213 and 293211 | 354,160 | 10,281 B | Solidity used 357,074 gas (−0.82% for Tarn) and 8,073 B. | 55 per key | 12/12 |
+| [Ziren STARK](ziren/README.md) · `CompactShrink` | **9,508,168** raw / 9,811,299 Mode 3 | 47,046 B across 2 contracts | OPSuccinct used 10,580,055 gas raw (−10.13% for Tarn) and 10,790,610 in Mode 3 (−9.08%). | 261 | 5/5 |
 | [Airbender v3](airbender/README.md) · `ethproofs_soundcalc` | **3,219,073** wrapped / 3,056,812 raw | 43,045 B across 2 contracts (raw) | The wrapped call used 3,219,073 gas vs 3,656,477 for ZKsync’s published Yul verifier (−11.96%). The raw figure (−16.40%) omits the adapter and first registry mark. | 133 | 54/54 |
-| [Curve StableSwap-NG Math](curve-stableswap/README.md) · 13 fixtures covering `get_D`, `get_y` and `get_y_D` on 2-, 3- and 4-coin pools plus `exp` | 35,626 total | 2,272 B | Solidity 0.8.30 (`--via-ir`) used 74,150 gas (−52.0% for Adder) and 2,825 B. | 11 | 14/14 (5 × 512 = 2,560 fuzz runs) |
-| [leanXMSS](lean-xmss/README.md) | 13,137 | 7,940 B | Adder saved 9.79% vs EF Yul (14,563), 26.69% vs sys-asm (17,920) and 94.45% vs Solidity (236,633). Its 7,940 B runtime exceeds sys-asm (702 B) and Solidity (2,724 B). | 62 | 2/2 |
+| [Curve StableSwap-NG Math](curve-stableswap/README.md) · 13 fixtures covering `get_D`, `get_y` and `get_y_D` on 2-, 3- and 4-coin pools plus `exp` | 35,626 total | 2,272 B | Solidity 0.8.30 (`--via-ir`) used 74,150 gas (−52.0% for Tarn) and 2,825 B. | 11 | 14/14 (5 × 512 = 2,560 fuzz runs) |
+| [leanXMSS](lean-xmss/README.md) | 13,137 | 7,940 B | Tarn saved 9.79% vs EF Yul (14,563), 26.69% vs sys-asm (17,920) and 94.45% vs Solidity (236,633). Its 7,940 B runtime exceeds sys-asm (702 B) and Solidity (2,724 B). | 62 | 2/2 |
 | [Nitro P-384](nitro-p384/README.md) · 5 signatures | 13,866,000 hinted (~2.77M/sig) / 27,183,950 Jacobian (~5.44M/sig) | 4,017 B / 4,896 B | Hinted saved 43.97% vs Base Solidity (24,749,459). Jacobian needs no hints and trades higher execution gas (+9.84% vs Base) for less calldata (−98.15%). | 33 / 32 | 18/18 combined |
 
 <details>
@@ -63,26 +63,26 @@ require separate evidence.
   requires canonical calls.
 - **ML-DSA-44** includes a separate 483 B Solidity adapter in the adapted
   seed and KAT comparisons. The adapter lies outside the theorem. With it,
-  Adder saved 86,578 gas on the seed call against Fireblocks (1,217,945 gas)
+  Tarn saved 86,578 gas on the seed call against Fireblocks (1,217,945 gas)
   and 11,990,627 gas across the 100 KATs. Both implementations use prepared
   keys. Measurements exclude registration, key preparation and deployment.
 - **Lighter** spends 95.2% of execution gas on precompiles for batch 293213.
   Both proofs pass with the Ethereum mainnet key and fail with the GitHub
   key, matching the corresponding Solidity builds.
 - **Ziren** compiles directly from the checked-in Lean source.
-  Both encodings use the same 206 KB proof. Adder saved 1,071,887 gas raw
+  Both encodings use the same 206 KB proof. Tarn saved 1,071,887 gas raw
   and 979,311 gas in Mode 3 against OPSuccinct. Mode 3 includes the 985 B
   ZeroRuns Solidity wrapper, bringing the total to 48,031 B. The wrapper
   lies outside the raw theorem. Including base and calldata charges, Anvil
   receipts show 12,703,392 gas raw and 12,667,519 in Mode 3. Raw deployment
-  costs 10,225,296 gas for Adder vs 144,547,894 for OPSuccinct, which
+  costs 10,225,296 gas for Tarn vs 144,547,894 for OPSuccinct, which
   uses 48 satellites (658,679 B including the main contract).
 - **Airbender** uses one 109,268 B registry proof. The wrapped call includes
   the 590 B `IVerificationRegistry` adapter (43,635 B total runtime) and
   the first registry mark. Both sit outside the raw theorem.
-- **Curve StableSwap-NG Math** uses 40.1–55.7% less gas in Adder than in
+- **Curve StableSwap-NG Math** uses 40.1–55.7% less gas in Tarn than in
   Solidity across the nine pool calls (33,990 vs 71,782 gas). The four `exp`
-  calls cost 1,636 gas in Adder vs 2,368 in Solidity. Adder’s runtime is
+  calls cost 1,636 gas in Tarn vs 2,368 in Solidity. Tarn’s runtime is
   553 B smaller (2,272 B vs 2,825 B).
 
 ## Reproduction
@@ -99,12 +99,12 @@ export PATH="$PWD/target/release:$PATH"
 ```
 
 Each tracked manifest describes one application. To load its fixtures
-and check its Lean entry without generating bytecode, use `adder check`.
+and check its Lean entry without generating bytecode, use `tarn check`.
 Large entries can take several minutes to elaborate.
 
 ```sh
-git ls-files 'benchmarks/*/Adder.toml' | while read -r manifest; do
-  (cd "$(dirname "$manifest")" && adder check) || exit 1
+git ls-files 'benchmarks/*/Tarn.toml' | while read -r manifest; do
+  (cd "$(dirname "$manifest")" && tarn check) || exit 1
 done
 ```
 
@@ -114,14 +114,14 @@ after the common setup, run
 
 ```sh
 cd benchmarks/falcon512
-adder build -j 2 --opt-jobs 2
-adder profile
+tarn build -j 2 --opt-jobs 2
+tarn profile
 forge test -vv --gas-report
 ```
 
 Each `[[bench]]` points to a complete binary call via `calldata_file`.
-`adder build` uses these inputs for profile-guided layout selection and
-`adder profile` measures the selected runtime. Foundry runs the functional
+`tarn build` uses these inputs for profile-guided layout selection and
+`tarn profile` measures the selected runtime. Foundry runs the functional
 and mutation tests in `test/`. Compare runtime hashes before using the
 recorded figures for a new build. The compiler and profiling inputs can
 both change the selected layout.

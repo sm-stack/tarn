@@ -21,7 +21,7 @@
    "configFile": "lakefile.toml"},
   {"type": "path",
    "scope": "",
-   "name": "adder",
+   "name": "tarn",
    "manifestFile": "lake-manifest.json",
    "inherited": false,
    "dir": "../../../formal",

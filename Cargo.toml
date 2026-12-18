@@ -1,11 +1,19 @@
 [package]
-name = "adder"
+name = "tarn-lang"
 version = "0.0.0"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 # `tests/` holds kernels, each a directory like an example: no Rust test
 # of this crate lives there.
 autotests = false
+
+[lib]
+name = "tarn"
+path = "src/lib.rs"
+
+[[bin]]
+name = "tarn"
+path = "src/main.rs"
 
 [dependencies]
 evmrun = { path = "evmrun" }

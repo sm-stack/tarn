@@ -1,10 +1,10 @@
 import Params
-open Adder.Surface
-open Adder.Surface.View hiding foldRange mapRange
+open Tarn.Surface
+open Tarn.Surface.View hiding foldRange mapRange
 open S160
 
 -- Check each frame against its source before composing the calls.
-set_option adder.closedFrames true
+set_option tarn.closedFrames true
 
 def node (x : Nat) : BytesN 20 := ⟨x⟩
 def header (a : S160.Address) (tag : Nat) : BytesN 14 := ⟨a.base ||| (tag <<< 176)⟩
@@ -49,7 +49,7 @@ def endpoint (cd : Call) (seed address : Nat)
   let start := cd pos
   let steps := (counts >>> shift) &&& 15
   let step := fun j h => digest cd (node seed, (⟨address⟩ : BytesN 21),
-    Adder.Surface.UInt8.ofNat j, node h)
+    Tarn.Surface.UInt8.ofNat j, node h)
   let finish14 := fun x => step 14 x
   let finish13 := fun x => finish14 (step 13 x)
   let finish12 := fun x => finish13 (step 12 x)
@@ -89,7 +89,7 @@ def chainPair (cd : Call) (seed a1 : Nat)
 def wotsLeaf (cd : Call) (seed base : Nat)
     (d pos : Nat) : Nat :=
   let pkHeader := header ⟨seed,base⟩ 1
-  let counts := Adder.wnot d
+  let counts := Tarn.wnot d
   -- The high eight bytes are zero. This shift witnesses the last stride.
   let suffix : Bytes8 := ⟨counts >>> 92⟩
   -- Each pair starts just past the counter and the preceding k nodes.

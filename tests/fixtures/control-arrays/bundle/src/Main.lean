@@ -1,5 +1,5 @@
-import Adder.Prelude
-open Adder Adder.Prelude
+import Tarn.Prelude
+open Tarn Tarn.Prelude
 
 @[internal] def mix (x : Word) : Word :=
   let x := (x + 3) * (x + 4)

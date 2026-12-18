@@ -1,5 +1,5 @@
-import Adder.Surface.Library
-open Adder Adder.Prelude
+import Tarn.Surface.Library
+open Tarn Tarn.Prelude
 
 def reduce97 (x : Word) := wmod x 97
 def canonical (x : Word) := x

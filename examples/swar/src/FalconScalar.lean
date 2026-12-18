@@ -1,10 +1,10 @@
-import Adder.Prelude
-import Adder.Swar
-open Adder.Surface Adder.Surface.View Adder.Swar
+import Tarn.Prelude
+import Tarn.Swar
+open Tarn.Surface Tarn.Surface.View Tarn.Swar
 
 
-open Adder.Prelude in
-def FalconScalar.compute : View (List Nat) := adder_do
+open Tarn.Prelude in
+def FalconScalar.compute : View (List Nat) := tarn_do
   let s ← View.loadWord 0
   let mut buf := Array.replicate 32 (0 : Nat)
   unchecked do

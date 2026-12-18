@@ -2,7 +2,7 @@
 pragma solidity ^0.8.25;
 
 import {MLDSA44Verifier} from "../fireblocks/MLDSA44Verifier.sol";
-import {AdderVerifier} from "../AdderVerifier.sol";
+import {TarnVerifier} from "../TarnVerifier.sol";
 
 interface Vm {
     struct Gas {
@@ -29,7 +29,7 @@ contract MlDsaTest {
     uint256 constant SIG = 2420;
     uint256 constant HINT = 2336;
     MLDSA44Verifier fireblocks;
-    AdderVerifier adder;
+    TarnVerifier tarn;
     address kernel;
     address helper;
     address seedKey;
@@ -60,15 +60,15 @@ contract MlDsaTest {
     function setUp() public {
         helper = deployCode(readHex("fireblocks/f1600_170.hex"));
         fireblocks = new MLDSA44Verifier(helper);
-        kernel = deploy(readHex(".adder/out/mldsa.creation.hex"));
-        require(kernel.codehash == keccak256(readHex(".adder/out/mldsa.hex")), "wrong kernel");
-        adder = new AdderVerifier(kernel);
+        kernel = deploy(readHex(".tarn/out/mldsa.creation.hex"));
+        require(kernel.codehash == keccak256(readHex(".tarn/out/mldsa.hex")), "wrong kernel");
+        tarn = new TarnVerifier(kernel);
         (seedKey, message, signature) = this.split(vm.readFileBinary("test/vectors/seed.bin"));
     }
 
     function parity(address pk, bytes memory msg_, bytes memory sig, bool expected) internal view {
         require(fireblocks.verify(pk, msg_, sig) == expected, "Fireblocks verdict");
-        require(adder.verify(pk, msg_, sig) == expected, "Adder verdict");
+        require(tarn.verify(pk, msg_, sig) == expected, "Tarn verdict");
     }
 
     function check(bytes memory data, bool expected) internal {
@@ -86,16 +86,16 @@ contract MlDsaTest {
         emit log_named_uint("Key bytes", pk.code.length);
         emit log_named_uint("Fireblocks helper bytes", helper.code.length);
         emit log_named_uint("Fireblocks verifier bytes", address(fireblocks).code.length);
-        emit log_named_uint("Adder kernel bytes", kernel.code.length);
-        emit log_named_uint("Adder adapter bytes", address(adder).code.length);
+        emit log_named_uint("Tarn kernel bytes", kernel.code.length);
+        emit log_named_uint("Tarn adapter bytes", address(tarn).code.length);
         require(fireblocks.verify(pk, msg_, sig), "Fireblocks seed");
         emit log_named_uint("Fireblocks execution gas", vm.lastCallGas().gasTotalUsed);
-        require(adder.verify(pk, msg_, sig), "Adder seed");
-        emit log_named_uint("Adder execution gas including adapter", vm.lastCallGas().gasTotalUsed);
+        require(tarn.verify(pk, msg_, sig), "Tarn seed");
+        emit log_named_uint("Tarn execution gas including adapter", vm.lastCallGas().gasTotalUsed);
         bytes memory raw = vm.readFileBinary("test/vectors/seed.bin");
         (bool ok, bytes memory result) = kernel.staticcall(raw);
         require(ok && abi.decode(result, (bool)), "raw seed");
-        emit log_named_uint("Adder kernel execution gas", vm.lastCallGas().gasTotalUsed);
+        emit log_named_uint("Tarn kernel execution gas", vm.lastCallGas().gasTotalUsed);
     }
 
     function testManifestKats() public {
@@ -118,7 +118,7 @@ contract MlDsaTest {
         bytes memory sig = signature;
         require(!fireblocks.verify(seedKey, m, sig));
         baseline = vm.lastCallGas().gasTotalUsed;
-        require(!adder.verify(seedKey, m, sig));
+        require(!tarn.verify(seedKey, m, sig));
         candidate = vm.lastCallGas().gasTotalUsed;
     }
 
@@ -133,7 +133,7 @@ contract MlDsaTest {
         (uint256 f1, uint256 a1) = messageGas(69);
         (uint256 f2, uint256 a2) = messageGas(70);
         emit log_named_uint("Fireblocks extra message block", f2 - f1);
-        emit log_named_uint("Adder extra message block", a2 - a1);
+        emit log_named_uint("Tarn extra message block", a2 - a1);
     }
 
     // Confirm a decode guard fired. A final digest mismatch also rejects
@@ -214,7 +214,7 @@ contract MlDsaTest {
 
         // A replacement kernel returning true must fail the adapter's pin.
         vm.etch(kernel, hex"60015f5260205ff3");
-        (bool ok,) = address(adder).staticcall(abi.encodeCall(adder.verify, (seedKey, message, signature)));
+        (bool ok,) = address(tarn).staticcall(abi.encodeCall(tarn.verify, (seedKey, message, signature)));
         require(!ok, "missed kernel substitution");
     }
 
@@ -232,7 +232,7 @@ contract MlDsaTest {
             offset += length;
             require(fireblocks.verify(pk, msg_, sig) == expected, "Fireblocks corpus");
             uint256 f = vm.lastCallGas().gasTotalUsed;
-            require(adder.verify(pk, msg_, sig) == expected, "Adder corpus");
+            require(tarn.verify(pk, msg_, sig) == expected, "Tarn corpus");
             uint256 a = vm.lastCallGas().gasTotalUsed;
             baseline += f;
             candidate += a;
@@ -241,8 +241,8 @@ contract MlDsaTest {
         require(offset == data.length, "trailing data");
         if (expected) {
             emit log_named_uint("Fireblocks 25 KATs", baseline);
-            emit log_named_uint("Adder 25 KATs including adapter", candidate);
-            emit log_named_uint("KATs cheaper with Adder", wins);
+            emit log_named_uint("Tarn 25 KATs including adapter", candidate);
+            emit log_named_uint("KATs cheaper with Tarn", wins);
         }
     }
 

@@ -1,8 +1,0 @@
-name = "memory"
-adder_path = "../../../.."
-
-[[test]]
-name = "hash a live array"
-selector = "971a87ce"
-args = [3, 7]
-returns = ["0x6b0e4bcd4368ba74e6a99ee69334c2593bcae1170d77048854d228664218c56b"]

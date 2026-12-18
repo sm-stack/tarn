@@ -3,7 +3,7 @@ use super::*;
 pub(super) type Relocations = (usize, Vec<usize>, Vec<(usize, usize)>, Vec<(usize, usize)>);
 // Array frame names enumerate definitions. The graph also numbers
 // counted loop bodies, which have no entry in that list.
-pub(in crate::project) fn array_names<'a>(graph: &adder::graph::Parsed, names: &[&'a str]) -> Vec<&'a str> {
+pub(in crate::project) fn array_names<'a>(graph: &tarn::graph::Parsed, names: &[&'a str]) -> Vec<&'a str> {
     let calls: BTreeSet<_> = std::iter::once(&graph.graph)
         .chain(graph.bodies.iter().map(|b| &b.graph))
         .flat_map(|g| &g.loops)
@@ -21,8 +21,8 @@ pub(in crate::project) fn array_names<'a>(graph: &adder::graph::Parsed, names: &
 
 // Mirror Dense.safeBelow. A frame may receive its own checked window,
 // but all projections reached from it must be independent of calldata.
-pub(super) fn indirect_reads(graph: &adder::graph::Parsed, source: &[usize]) -> Option<Vec<bool>> {
-    use adder::graph::FNode::*;
+pub(super) fn indirect_reads(graph: &tarn::graph::Parsed, source: &[usize]) -> Option<Vec<bool>> {
+    use tarn::graph::FNode::*;
     let mut closed = BTreeSet::new();
     let mut local = Vec::new();
     for &b in source {
@@ -30,7 +30,7 @@ pub(super) fn indirect_reads(graph: &adder::graph::Parsed, source: &[usize]) -> 
         let indirect = body.loops.iter().any(|lp| !closed.contains(&(lp.body as usize)));
         local.push(indirect);
         if !indirect && !body.nodes.iter().any(|n| matches!(n,
-            Word(..) | Input(..) | Read(..) | Size | Value | Pre(_, _, adder::graph::CallInput::Calldata, ..)
+            Word(..) | Input(..) | Read(..) | Size | Value | Pre(_, _, tarn::graph::CallInput::Calldata, ..)
                 | HashData(..) | ACopy(..)
         )) {
             closed.insert(b);
@@ -44,7 +44,7 @@ pub(super) fn frames(
     code: &[u8],
     names: &str,
     settings: &Settings,
-    graph: &adder::graph::Parsed,
+    graph: &tarn::graph::Parsed,
     runs: u64,
 ) -> Result<Graph> {
     let no_cut = || {
@@ -195,7 +195,7 @@ pub(super) fn frames(
             {
                 continue;
             }
-            let bounds = adder::arrays::allocation_bounds(unit, &graph.bodies, requires);
+            let bounds = tarn::arrays::allocation_bounds(unit, &graph.bodies, requires);
             for lp in unit.loops.iter().filter(|lp| lp.count.is_none()) {
                 if let [x] = lp.ainit[..] {
                     let words = bounds[x as usize].unwrap_or(256) as usize;
@@ -212,7 +212,7 @@ pub(super) fn frames(
         let body = &graph.bodies[source[f.id]];
         // A direct REVERT must unwind this contract with its original bytes.
         f.local |= !body.requires.is_empty() || !body.ran.is_empty();
-        use adder::graph::FNode::*;
+        use tarn::graph::FNode::*;
         let literal = |x: u32| match body.graph.nodes[x as usize] {
             Num(k) => usize::try_from(k).ok(),
             _ => None,
@@ -224,7 +224,7 @@ pub(super) fn frames(
                     f.local = true;
                     break;
                 }
-                Pre(_, _, adder::graph::CallInput::Calldata, xs, _) => xs.words(),
+                Pre(_, _, tarn::graph::CallInput::Calldata, xs, _) => xs.words(),
                 HashData(o, n, _) => vec![o, n],
                 _ => continue,
             };
@@ -302,7 +302,7 @@ pub(super) fn frames(
                     .graph
                     .nodes
                     .iter()
-                    .any(|n| matches!(n, adder::graph::FNode::AVar(_)));
+                    .any(|n| matches!(n, tarn::graph::FNode::AVar(_)));
         }
     }
     Ok(Graph {

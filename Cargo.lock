@@ -3,21 +3,6 @@
 version = 4
 
 [[package]]
-name = "adder"
-version = "0.0.0"
-dependencies = [
- "evmrun",
- "hashbrown 0.17.2",
- "ruint",
- "rustc-hash",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tempfile",
- "toml",
-]
-
-[[package]]
 name = "ahash"
 version = "0.8.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -885,8 +870,8 @@ dependencies = [
 name = "calldata-rs"
 version = "0.0.0"
 dependencies = [
- "adder",
  "ruint",
+ "tarn-lang",
 ]
 
 [[package]]
@@ -3114,6 +3099,21 @@ name = "tap"
 version = "1.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "55937e1799185b12863d447f42597ed69d9928686b8d88a1df17376a097d8369"
+
+[[package]]
+name = "tarn-lang"
+version = "0.0.0"
+dependencies = [
+ "evmrun",
+ "hashbrown 0.17.2",
+ "ruint",
+ "rustc-hash",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "toml",
+]
 
 [[package]]
 name = "tempfile"

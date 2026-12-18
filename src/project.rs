@@ -1,4 +1,4 @@
-//! The two-file project interface. All relative build paths below are inside .adder.
+//! The two-file project interface. All relative build paths below are inside .tarn.
 mod audit;
 mod cache;
 mod cases;
@@ -18,8 +18,8 @@ mod split;
 mod verify;
 mod worker;
 
-use adder::pack::CODE_LIMIT;
-use adder::verify_ir::strict_candidates;
+use tarn::pack::CODE_LIMIT;
+use tarn::verify_ir::strict_candidates;
 use cases::Case;
 use rom::Rom;
 use serde::Deserialize;
@@ -33,7 +33,7 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 const DEFAULT_MAX_HEARTBEATS: u64 = 64_000_000;
 
-const HELP: &str = "Usage: adder <command> [options]
+const HELP: &str = "Usage: tarn <command> [options]
   init <dir> | doctor | check | inspect [--expanded] | profile | verify
   test [--fuzz N]
   build [--fast] [--runs N] [--verify-ir] [--strict-trials]
@@ -44,14 +44,14 @@ const HELP: &str = "Usage: adder <command> [options]
   -j N     Bound concurrent Lean jobs (default CHECK_JOBS or min(CPUs, max(2, RAM GiB / 3)), fallback up to four)
   --opt-jobs N  Bound Rust candidate workers (default available CPUs, up to eight)
   --strict-trials  Fail build on internal errors in optimization trials
-  --no-cache  Bypass Adder caches for build, verify or audit
+  --no-cache  Bypass Tarn caches for build, verify or audit
   deploy   Verify and run the CREATE2 deployment script in Forge (local simulation)
-  doctor   Check tools, pinned Lean version and Adder library
+  doctor   Check tools, pinned Lean version and Tarn library
   check    Elaborate the entry and check the supported subset without generating bytecode or proofs
   inspect  Print the expanded Lean entry, its dependencies, axioms, ABI and safety notes
   audit    Recheck the proof and compare deployed runtime bytes with Verified.code
   ship     Run check, test, build, inspect, verify and audit in order
-  init     Create Adder.toml and src/Main.lean
+  init     Create Tarn.toml and src/Main.lean
   build    Select the cheapest deployable runtime, or compile quickly with --fast
   test     Build with --fast and run [[test]] cases, or check [[bench]] inputs against Lean
   export   Verify and write a standalone Solidity deployment contract with --sol
@@ -79,9 +79,9 @@ struct Project {
     entry: String,
     max_heartbeats: Option<u64>,
     kernel_seconds: Option<u64>,
-    adder_path: Option<PathBuf>,
-    adder_git: Option<String>,
-    adder_rev: Option<String>,
+    tarn_path: Option<PathBuf>,
+    tarn_git: Option<String>,
+    tarn_rev: Option<String>,
     optimizer_runs: Option<u64>,
     #[serde(default)]
     bounded_layout: bool,
@@ -136,7 +136,7 @@ impl ExportPlan {
         let marker = base.with_extension("refinement");
         if marker.try_exists()? {
             if !frames.is_empty() || fs::read_to_string(marker)? != "library-v1\n" {
-                return Err("invalid refinement plan. Run adder build".into());
+                return Err("invalid refinement plan. Run tarn build".into());
             }
             Ok(Self::Refined)
         } else {
@@ -197,8 +197,8 @@ fn valid_name(name: &str) -> bool {
 }
 
 fn init(dir: &Path) -> Result<()> {
-    if dir.join("Adder.toml").exists() || dir.join("src/Main.lean").exists() {
-        return Err("Adder.toml or src/Main.lean already exists".into());
+    if dir.join("Tarn.toml").exists() || dir.join("src/Main.lean").exists() {
+        return Err("Tarn.toml or src/Main.lean already exists".into());
     }
     fs::create_dir_all(dir.join("src"))?;
     let path = dir.canonicalize()?;
@@ -212,7 +212,7 @@ fn init(dir: &Path) -> Result<()> {
         r#"name = "{name}"
 entry = "add"
 optimizer_runs = 200
-adder_path = {}
+tarn_path = {}
 
 [[test]]
 name = "two plus three"
@@ -227,10 +227,10 @@ revert = ""
 "#,
         toml::Value::String(root.into())
     );
-    fs::write(dir.join("Adder.toml"), config)?;
+    fs::write(dir.join("Tarn.toml"), config)?;
     fs::write(dir.join("src/Main.lean"), include_str!("project/Main.lean"))?;
     println!(
-        "Created {name} in {}\n  cd {} && adder test",
+        "Created {name} in {}\n  cd {} && tarn test",
         dir.display(),
         dir.display()
     );
@@ -269,7 +269,7 @@ fn run_command(cmd: &mut Command) -> Result<Vec<u8>> {
     if !out.status.success() {
         if cmd.get_args().next() == Some("__candidate".as_ref()) {
             let stderr = String::from_utf8_lossy(&out.stderr);
-            if fatal_candidate(out.status.code(), &stderr, strict_candidates(), adder::verify_ir::enabled()) {
+            if fatal_candidate(out.status.code(), &stderr, strict_candidates(), tarn::verify_ir::enabled()) {
                 panic!("optimizer candidate failed ({}) {cmd:?}\n{stderr}", out.status);
             }
         }
@@ -395,13 +395,13 @@ impl Project {
     }
 
     fn open() -> Result<Self> {
-        let config = fs::read_to_string(if Path::new("Adder.toml").exists() {
-            "Adder.toml"
+        let config = fs::read_to_string(if Path::new("Tarn.toml").exists() {
+            "Tarn.toml"
         } else {
-            "adder.toml"
+            "tarn.toml"
         })
         .map_err(|e| {
-            format!("cannot read Adder.toml ({e}). Run adder init <dir> to start a project")
+            format!("cannot read Tarn.toml ({e}). Run tarn init <dir> to start a project")
         })?;
         let mut p: Self = toml::from_str(&config)?;
         p.validate_cases()?;
@@ -426,8 +426,8 @@ impl Project {
             return Err("missing src/Main.lean".into());
         }
         p.formal(Path::new("."))?;
-        fs::create_dir_all(".adder")?;
-        env::set_current_dir(".adder")?;
+        fs::create_dir_all(".tarn")?;
+        env::set_current_dir(".tarn")?;
         write_changed(".gitignore", "*\n")?;
         if p.proof_split_segments == Some(0) {
             return Err("proof_split_segments must be positive".into());
@@ -463,7 +463,7 @@ impl Project {
         }
         let modules = toml::Value::Array(modules);
         let options = format!(
-            r#"leanOptions = {{ maxHeartbeats = {}, maxRecDepth = 65536, weak.adder.kernelSeconds = {}, weak.adder.projectSites = true }}"#,
+            r#"leanOptions = {{ maxHeartbeats = {}, maxRecDepth = 65536, weak.tarn.kernelSeconds = {}, weak.tarn.projectSites = true }}"#,
             self.max_heartbeats.unwrap_or(DEFAULT_MAX_HEARTBEATS),
             self.kernel_seconds.unwrap_or(30)
         );
@@ -515,14 +515,14 @@ roots = {roots}
         // for the embedded source back to the file the user edits.
         // Older pinned libraries need no refinement support for a plain export.
         let (library, prepare) = match plan {
-            ExportPlan::Refined => ("import Adder.Surface.Library", "Adder.Library.refineEntry f"),
+            ExportPlan::Refined => ("import Tarn.Surface.Library", "Tarn.Library.refineEntry f"),
             _ => ("", "pure true"),
         };
         let template = include_str!("project/Export.lean");
         let check = plan == &ExportPlan::Check;
         let (reader, output) = template.split_once("-- @OUTPUT@").unwrap();
         let template = if check {
-            reader.replace("@CHECK@", "set_option adder.checkOnly true")
+            reader.replace("@CHECK@", "set_option tarn.checkOnly true")
         } else {
             reader.replace("@CHECK@", "") + output
         };
@@ -542,9 +542,9 @@ roots = {roots}
             .replace("@SERIALIZE@", if native {
                 r#"IO.FS.writeFile "@MODULE@.kernel.json" (Lean.toJson $kernel).compress"#
             } else { "pure ()" })
-            .replace("@CODEC@", if native { "import Adder.Gen.KernelJson" } else { "" })
+            .replace("@CODEC@", if native { "import Tarn.Gen.KernelJson" } else { "" })
             .replace("@PROJECT_ARRAYS@", if self.build.project_arrays() {
-                "set_option adder.projectArrays true"
+                "set_option tarn.projectArrays true"
             } else {
                 ""
             })
@@ -596,14 +596,14 @@ roots = {roots}
             lake(&[
                 "env",
                 "lean",
-                "-Dweak.adder.projectSites=true",
+                "-Dweak.tarn.projectSites=true",
                 "-DmaxRecDepth=65536",
                 &format!(
                     "-DmaxHeartbeats={}",
                     self.max_heartbeats.unwrap_or(DEFAULT_MAX_HEARTBEATS)
                 ),
                 &format!(
-                    "-Dweak.adder.kernelSeconds={}",
+                    "-Dweak.tarn.kernelSeconds={}",
                     self.kernel_seconds.unwrap_or(30)
                 ),
                 &file,
@@ -689,7 +689,7 @@ roots = {roots}
         if current.is_err()
             || (stamp.exists() && !current.as_ref().is_ok_and(|k| k.matches(&stamp)))
         {
-            lake(&["env", "lean", "-Dweak.adder.projectSites=true", &file])?;
+            lake(&["env", "lean", "-Dweak.tarn.projectSites=true", &file])?;
             products()?.save(&stamp)?;
         } else if !stamp.exists() {
             current?.save(&stamp)?;
@@ -743,7 +743,7 @@ impl Project {
         let spans = fs::read_to_string(format!("test/{}.spans", self.name))?;
         if tests.is_empty() && fuzz.is_none() {
             if self.bench.is_empty() {
-                return Err("add a [[test]] case to Adder.toml".into());
+                return Err("add a [[test]] case to Tarn.toml".into());
             }
             println!("Checking benchmark inputs against declared results or Lean");
             tests = self.benchmark_tests(&code)?;
@@ -834,7 +834,7 @@ fn execute(args: &[String]) -> Result<()> {
         }
         p.reuse_lib = reuse_lib;
         p.no_cache = no_cache;
-        p.strict_trials = strict_trials || env::var("ADDER_STRICT_TRIALS").as_deref() == Ok("1");
+        p.strict_trials = strict_trials || env::var("TARN_STRICT_TRIALS").as_deref() == Ok("1");
         Ok(p)
     };
     if cmd == "audit" && rest.len() <= 2 {
@@ -914,7 +914,7 @@ fn execute(args: &[String]) -> Result<()> {
 
 pub fn run(args: &[String]) {
     if let Err(e) = execute(args) {
-        eprintln!("adder: {}", diag::render(&e.to_string()));
+        eprintln!("tarn: {}", diag::render(&e.to_string()));
         std::process::exit(1);
     }
 }
@@ -925,20 +925,20 @@ fn init_surface_named_routes() {
     init(dir.path()).unwrap();
     let main = fs::read_to_string(dir.path().join("src/Main.lean")).unwrap();
     for expected in [
-        "open Adder.Surface",
+        "open Tarn.Surface",
         "@[external]",
         "(a b : U256) : View U256",
         "require!",
-        "adder_do",
+        "tarn_do",
         "let sum ← a + b",
     ] {
         assert!(main.contains(expected), "{main}");
     }
-    assert!(main.starts_with("import Adder.Prelude\nopen Adder.Surface\n"));
-    let manifest = fs::read_to_string(dir.path().join("Adder.toml")).unwrap();
+    assert!(main.starts_with("import Tarn.Prelude\nopen Tarn.Surface\n"));
+    let manifest = fs::read_to_string(dir.path().join("Tarn.toml")).unwrap();
     assert!(!manifest.contains("selector") && !manifest.contains("771602f7"));
     let mut p: Project = toml::from_str(&manifest).unwrap();
-    let sig = adder::pack::Signature::parse("add(uint256,uint256)(uint256)").unwrap();
+    let sig = tarn::pack::Signature::parse("add(uint256,uint256)(uint256)").unwrap();
     cases::resolve(&mut p.test, &deploy::abi_json(&[sig])).unwrap();
     let routes: Vec<_> = p.test.iter().map(|c| c.route().unwrap()).collect();
     let add = evmrun::from_hex("771602f7");

@@ -1563,7 +1563,7 @@
       "contract_count": 61,
       "runtime_bytes": 93447,
       "deploy": 23569414,
-      "adder_leaf_calls": 804
+      "tarn_leaf_calls": 804
     },
     "zero": {
       "abi": 181636,
@@ -1582,7 +1582,7 @@
       "contract_count": 61,
       "runtime_bytes": 93447,
       "deploy": 23569414,
-      "adder_leaf_calls": 804
+      "tarn_leaf_calls": 804
     }
   }
 }

@@ -1,13 +1,13 @@
 # ML-DSA-44 against Fireblocks
 
-[Lean source](src/Main.lean) · [Manifest](Adder.toml) · [All benchmarks](../README.md)
+[Lean source](src/Main.lean) · [Manifest](Tarn.toml) · [All benchmarks](../README.md)
 
 The verified kernel occupies **19,843 bytes** in one contract. The seed
-call costs **1,131,367 gas** through the [483-byte adapter](AdderVerifier.sol).
-Adder used less gas than Fireblocks on all 100 known-answer calls, saving
+call costs **1,131,367 gas** through the [483-byte adapter](TarnVerifier.sol).
+Tarn used less gas than Fireblocks on all 100 known-answer calls, saving
 11,990,627 gas in total (6.95%).
 
-| Forge execution gas | Adder | Fireblocks |
+| Forge execution gas | Tarn | Fireblocks |
 | --- | ---: | ---: |
 | Seed including adapter | 1,131,367 | 1,217,945 |
 | KATs 0–24 | 31,310,434 | 33,696,923 |
@@ -22,7 +22,7 @@ Without the adapter, the Forge seed call uses **1,124,853 gas**. In revm,
 
 Runtime SHA-256 is `7a0d3c7c0beabc64c0d91c1968172a676a498506812fc86f32609ae962532a49`.
 
-All imperative functions use `adder_do`.
+All imperative functions use `tarn_do`.
 SHAKE uses `ByteSwap.reverse256`. Both the Keccak round constants and
 packed roots use `table!`, which generates `roundConstants_lt` and `roots_lt`.
 The radix-4 loops compute successive indices by adding the stage stride
@@ -41,7 +41,7 @@ key contract. Measurements exclude registration, key preparation and deployment.
 
 ## Reproduce
 
-The [manifest](Adder.toml) inlines `commitment` to match the measured
+The [manifest](Tarn.toml) inlines `commitment` to match the measured
 kernel and avoid high memory use during export.
 
 Run from the repository root with Rust, elan and Foundry installed.
@@ -51,11 +51,11 @@ export LEAN_NUM_THREADS=2 CHECK_JOBS=2 CARGO_BUILD_JOBS=2 RAYON_NUM_THREADS=2
 cargo build --release --workspace
 export PATH="$PWD/target/release:$PATH"
 cd benchmarks/mldsa
-adder test
-ADDER_OPT_DIAG=1 ADDER_BUILD_TRACE=1 adder build -j 2 --opt-jobs 2
-adder inspect
-adder verify -j 2
-adder audit -j 2
+tarn test
+TARN_OPT_DIAG=1 TARN_BUILD_TRACE=1 tarn build -j 2 --opt-jobs 2
+tarn inspect
+tarn verify -j 2
+tarn audit -j 2
 forge test -vv
 ```
 

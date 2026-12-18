@@ -1,8 +1,8 @@
 -- SPDX-License-Identifier: MIT
 import Field384
-open Adder.Core hiding call
-open Adder.Surface Field384
-open scoped Adder.Surface.WordOps
+open Tarn.Core hiding call
+open Tarn.Surface Field384
+open scoped Tarn.Surface.WordOps
 
 structure Jacobian where
   x : F
@@ -52,7 +52,7 @@ structure Jacobian where
   (zz.hi, zz.lo, h.hi, h.lo, r.hi, r.lo)
 
 -- madd-2007-bl with a separate tangent case. (0,0) denotes affine infinity.
-def mixed (xh xl yh yl zh zl qxh qxl qyh qyl : Nat) : View XYZ := adder_do
+def mixed (xh xl yh yl zh zl qxh qxl qyh qyl : Nat) : View XYZ := tarn_do
   let a : Jacobian := ⟨⟨xh, xl⟩, ⟨yh, yl⟩, ⟨zh, zl⟩⟩
   let q : Point := ⟨⟨qxh, qxl⟩, ⟨qyh, qyl⟩⟩
   if (isZero q.x &&& isZero q.y) = 1 then return coords a
@@ -73,7 +73,7 @@ def mixed (xh xl yh yl zh zl qxh qxl qyh qyl : Nat) : View XYZ := adder_do
 @[internal] def slopeInputs (xh xl yh yl : Nat) : Nat × Nat × Nat × Nat × Nat :=
   let q : Point := ⟨⟨xh, xl⟩, ⟨yh, yl⟩⟩
   let same := equal q.x g.x
-  let opposite := same &&& Adder.wiszero (equal q.y g.y)
+  let opposite := same &&& Tarn.wiszero (equal q.y g.y)
   let num := selectF same (triple (sub (sq q.x) one)) (sub q.y g.y)
   let den := selectF same (twice q.y) (sub q.x g.x)
   (opposite, num.hi, num.lo, den.hi, den.lo)
@@ -84,7 +84,7 @@ def mixed (xh xl yh yl zh zl qxh qxl qyh qyl : Nat) : View XYZ := adder_do
   let y := sub (mul slope (sub g.x x)) g.y
   (x.hi, x.lo, y.hi, y.lo)
 
-def joint (xh xl yh yl : Nat) : View (Nat × Nat × Nat × Nat) := adder_do
+def joint (xh xl yh yl : Nat) : View (Nat × Nat × Nat × Nat) := tarn_do
   let (opposite, nh, nl, dh, dl) := slopeInputs xh xl yh yl
   let (ih, il) ← inverse dh dl p.hi p.lo
   let (x, y, z, t) := jointPoint xh xl nh nl ih il
@@ -92,9 +92,9 @@ def joint (xh xl yh yl : Nat) : View (Nat × Nat × Nat × Nat) := adder_do
   return (sum.x.hi, sum.x.lo, sum.y.hi, sum.y.lo)
 
 @[internal] def bitAt (a : F) (i : Nat) : Limb :=
-  ((a.lo >>> i) ||| (a.hi >>> (Adder.wsub i 256))) &&& 1
+  ((a.lo >>> i) ||| (a.hi >>> (Tarn.wsub i 256))) &&& 1
 
-def shamir (uh ul vh vl qxh qxl qyh qyl bxh bxl byh byl : Nat) : View XYZ := adder_do
+def shamir (uh ul vh vl qxh qxl qyh qyl bxh bxl byh byl : Nat) : View XYZ := tarn_do
   let u : F := ⟨uh, ul⟩
   let v : F := ⟨vh, vl⟩
   -- Table indexed by the current pair of scalar bits, four limbs per point.
@@ -113,10 +113,10 @@ def shamir (uh ul vh vl qxh qxl qyh qyl bxh bxl byh byl : Nat) : View XYZ := add
 @[internal] def matchesX (a : Jacobian) (r : F) : Nat :=
   let zz := sq a.z
   let alt := plus r n
-  Adder.wiszero (isZero a.z) &&& (equal a.x (mul r zz) ||| (below alt p &&& equal a.x (mul alt zz)))
+  Tarn.wiszero (isZero a.z) &&& (equal a.x (mul r zz) ||| (below alt p &&& equal a.x (mul alt zz)))
 
 @[external]
-def verifyP384SignatureWithHints (hash signature pubKey _inverseHints : BytesSlice) : View Bool := adder_do
+def verifyP384SignatureWithHints (hash signature pubKey _inverseHints : BytesSlice) : View Bool := tarn_do
   let (r, s, q) ← inputs signature pubKey
   if valid r s q = 0 then return false
   else

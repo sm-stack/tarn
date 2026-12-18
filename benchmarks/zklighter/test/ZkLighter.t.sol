@@ -24,10 +24,10 @@ contract ZkLighterTest {
     uint256 constant INPUT = 1316;
     bytes4 constant SELECTOR = bytes4(keccak256("Verify(bytes,uint256[])"));
 
-    address immutable pinned = deploy(".adder/reference/ZkLighterVerifier.bin");
-    address immutable deployedKey = deploy(".adder/reference/mainnet/ZkLighterVerifier.bin");
-    address immutable adder = deploy(".adder/out/zklighter.creation.hex");
-    address immutable adderMainnet = deploy(".adder/mainnet/.adder/out/zklighter.creation.hex");
+    address immutable pinned = deploy(".tarn/reference/ZkLighterVerifier.bin");
+    address immutable deployedKey = deploy(".tarn/reference/mainnet/ZkLighterVerifier.bin");
+    address immutable tarn = deploy(".tarn/out/zklighter.creation.hex");
+    address immutable tarnMainnet = deploy(".tarn/mainnet/.tarn/out/zklighter.creation.hex");
 
     function deploy(string memory path) private returns (address target) {
         bytes memory init = vm.parseBytes(string.concat("0x", vm.readFile(path)));
@@ -57,9 +57,9 @@ contract ZkLighterTest {
 
     function all(bytes memory data, bool success, bytes memory expected) private view {
         check(pinned, data, success, expected);
-        check(adder, data, success, expected);
+        check(tarn, data, success, expected);
         check(deployedKey, data, success, expected);
-        check(adderMainnet, data, success, expected);
+        check(tarnMainnet, data, success, expected);
     }
 
     function failure(bytes memory data, string memory reason) private view {
@@ -75,16 +75,16 @@ contract ZkLighterTest {
 
     function compare(bytes memory data) private {
         measure(pinned, data, false, "GitHub Solidity gas");
-        measure(adder, data, false, "GitHub Adder gas");
+        measure(tarn, data, false, "GitHub Tarn gas");
         measure(deployedKey, data, true, "Mainnet Solidity gas");
-        measure(adderMainnet, data, true, "Mainnet Adder gas");
+        measure(tarnMainnet, data, true, "Mainnet Tarn gas");
     }
 
     function testBatch293213() public {
         emit log_named_uint("GitHub Solidity bytes", pinned.code.length);
-        emit log_named_uint("GitHub Adder bytes", adder.code.length);
+        emit log_named_uint("GitHub Tarn bytes", tarn.code.length);
         emit log_named_uint("Mainnet Solidity bytes", deployedKey.code.length);
-        emit log_named_uint("Mainnet Adder bytes", adderMainnet.code.length);
+        emit log_named_uint("Mainnet Tarn bytes", tarnMainnet.code.length);
         compare(input());
     }
 
@@ -192,7 +192,7 @@ contract ZkLighterTest {
 
     function testNonpayable() public {
         bytes memory data = input();
-        address[4] memory targets = [pinned, adder, deployedKey, adderMainnet];
+        address[4] memory targets = [pinned, tarn, deployedKey, tarnMainnet];
         for (uint256 i; i < targets.length; ++i) {
             (bool ok, bytes memory out) = targets[i].call{value: 1}(data);
             require(!ok && out.length == 0);

@@ -12,4 +12,4 @@ for i in {1..50}; do
 done
 kill -0 "$pid"
 cargo run --release -p bench -- broadcaster-measure
-(cd "${TMPDIR:-/tmp}/adder-bench/broadcaster-forge" && forge test --use 0.8.30)
+(cd "${TMPDIR:-/tmp}/tarn-bench/broadcaster-forge" && forge test --use 0.8.30)

@@ -1,11 +1,11 @@
 import Ntt
 import Keccak
-open Adder.Surface Adder.Surface.View
-open scoped Adder.Surface.WordOps
+open Tarn.Surface Tarn.Surface.View
+open scoped Tarn.Surface.WordOps
 
 -- HintBitUnpack, Algorithm 21. Check the cumulative weight, strict
 -- ordering in each row, and zero padding after the last used index.
-def hints : View (Array Nat) := adder_do
+def hints : View (Array Nat) := tarn_do
   unchecked do
     let start := keyBytes + hintOffset
     let mut masks := Array.replicate K 0
@@ -47,7 +47,7 @@ def hints : View (Array Nat) := adder_do
   x ||| (y <<< 204)
 
 -- Algorithm 27. Decode two coefficients per polynomial per iteration.
-def unpack (pos neg : Nat) : View (Array Nat) := adder_do
+def unpack (pos neg : Nat) : View (Array Nat) := tarn_do
   unchecked do
     let mut z := Array.replicate N 0
     for j in [0:N/2] do
@@ -84,7 +84,7 @@ def unpack (pos neg : Nat) : View (Array Nat) := adder_do
 
 -- Algorithm 28, w1Encode. Transpose each group of 32 coefficients
 -- into four row-major triples of SHAKE lanes.
-def encode (mu : Lanes) (masks p scratch : Array Nat) : View (Array Nat) := adder_do
+def encode (mu : Lanes) (masks p scratch : Array Nat) : View (Array Nat) := tarn_do
   unchecked do
     -- Reuse the sampler buffer. Its first 17 lanes are overwritten below.
     let mut buf := scratch

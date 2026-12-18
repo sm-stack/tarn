@@ -1,0 +1,17 @@
+name = "mix"
+entry = "mix"
+signatures = ["mix(uint256,uint256)(uint256,uint256)"]
+tarn_path = "../../.."
+bounded_layout = true
+
+[[test]]
+name = "mix 7 and 11"
+selector = "b4bb58fb"
+args = [7, 11]
+returns = [21564295091, 10782148495]
+
+[[test]]
+name = "mix 0 and 0"
+selector = "b4bb58fb"
+args = [0, 0]
+returns = [1386808388, 693404734]

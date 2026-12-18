@@ -1,6 +1,6 @@
-# Adder
+# Tarn
 
-Adder is an optimizing compiler from Lean 4 to Osaka EVM bytecode.
+Tarn is an optimizing compiler from Lean 4 to Osaka EVM bytecode.
 Write a stateless function, compile it, and get a Lean theorem that the
 exact runtime bytes implement your function for every modeled call.
 
@@ -9,17 +9,17 @@ exact runtime bytes implement your function for every modeled call.
 [Documentation](docs/README.md)
 
 ```lean
-import Adder.Prelude
-open Adder.Surface
+import Tarn.Prelude
+open Tarn.Surface
 
 @[external]
-def add (a b : U256) : View U256 := adder_do
+def add (a b : U256) : View U256 := tarn_do
   require! b != 0, stringPayload "zero increment"
   let sum ← a + b
   return sum
 ```
 
-Adder infers `add(uint256,uint256)` from the declaration. It checks the
+Tarn infers `add(uint256,uint256)` from the declaration. It checks the
 selector and call value, decodes the arguments and encodes the result.
 Short calls, unknown selectors and nonzero call values revert. The starter
 also rejects a zero increment and checks for overflow. The proof covers
@@ -27,7 +27,7 @@ each of these paths.
 
 ## Where it fits
 
-Adder is a language for verified stateless components, including verifiers
+Tarn is a language for verified stateless components, including verifiers
 and math kernels that other contracts call.
 Examples include signature verification, storage proofs, Merkle paths and
 fixed-point arithmetic. A project can expose several entry points.
@@ -37,15 +37,15 @@ fixed-point arithmetic. A project can expose several entry points.
 - Hash packed data, call supported precompiles and return custom errors.
 - Deploy one runtime or split a large verifier across pinned contracts.
 
-Adder currently targets stateless/view contracts. It does not yet support
+Tarn currently targets stateless/view contracts. It does not yet support
 contract storage (`SLOAD`/`SSTORE`), transient storage, events (`LOG*`),
 `msg.sender` or state-modifying external `CALL`. Keep state transitions,
 access control and protocol integration in the calling application.
 
-In `Adder.Surface`, binary arithmetic on `U256`, `I128` and `I256` checks
+In `Tarn.Surface`, binary arithmetic on `U256`, `I128` and `I256` checks
 for overflow and division by zero. On `IntN 8`, `127 + 1` reverts with
 `Panic(0x11)` by default. It wraps to `-128` inside `unchecked do` or
-with `open scoped Adder.Surface.Unchecked`. Use `Word` for modular kernels.
+with `open scoped Tarn.Surface.Unchecked`. Use `Word` for modular kernels.
 `Nat` retains Lean’s mathematical semantics. See the
 [user guide](docs/user-guide.md#choose-a-numeric-type) for checked
 expressions and array access.
@@ -59,16 +59,16 @@ sizes exclude creation code.
 
 | Benchmark and fixtures | Execution gas | Verified runtime | Comparison | Proof modules | Forge |
 | --- | ---: | ---: | --- | ---: | ---: |
-| [Broadcaster](benchmarks/broadcaster/README.md) · mainnet slot 2 | 191,844 | 3,629 B | Solidity used 796,502 gas (4.15× as much, a 75.9% saving for Adder). Slot 5 used 191,425 gas in Adder. | 35 | 3/3 |
+| [Broadcaster](benchmarks/broadcaster/README.md) · mainnet slot 2 | 191,844 | 3,629 B | Solidity used 796,502 gas (4.15× as much, a 75.9% saving for Tarn). Slot 5 used 191,425 gas in Tarn. | 35 | 3/3 |
 | [Falcon-512](benchmarks/falcon512/README.md) · ETHFALCON KAT 16 | 827,495 | 4,675 B | The 100 known-answer tests (KATs) averaged 829,083.15 gas. | 10 | 3/3 |
 | [leanSPHINCS-144](benchmarks/lean-sphincs-144/README.md) · `key0_0` | 70,642 | 21,690 B | 13.7% below official Solidity (81,822) and 39 gas below hand-tuned ZeroDev (70,681). The `kat` fixture used 70,629 gas. | 219 | 4/4 |
 | [leanSPHINCS-160](benchmarks/lean-sphincs-160/README.md) · `key0_0` | 79,193 | 24,558 B | Ten valid calls averaged 79,203.9 gas vs 90,019.8 for Solidity (−12.0%). Only 18 B remain under EIP-170. | 190 | 12/12 |
-| [ML-DSA-44](benchmarks/mldsa/README.md) · `seed` | 1,124,853 kernel / 1,131,367 adapted | 19,843 B kernel | Adder used less gas on 100/100 KATs, totaling 160,591,095 gas vs 172,581,722 for Fireblocks (−6.95%). | 38 | 15/15 |
-| [Lighter BLS12-381 PLONK](benchmarks/zklighter/README.md) · batches 293213 and 293211 | 354,160 | 10,281 B | Solidity used 357,074 gas (−0.82% for Adder) and 8,073 B. | 55 per key | 12/12 |
-| [Ziren STARK](benchmarks/ziren/README.md) · `CompactShrink` | **9,508,168** raw / 9,811,299 Mode 3 | 47,046 B across 2 contracts | OPSuccinct used 10,580,055 gas raw (−10.13% for Adder) and 10,790,610 in Mode 3 (−9.08%). | 261 | 5/5 |
+| [ML-DSA-44](benchmarks/mldsa/README.md) · `seed` | 1,124,853 kernel / 1,131,367 adapted | 19,843 B kernel | Tarn used less gas on 100/100 KATs, totaling 160,591,095 gas vs 172,581,722 for Fireblocks (−6.95%). | 38 | 15/15 |
+| [Lighter BLS12-381 PLONK](benchmarks/zklighter/README.md) · batches 293213 and 293211 | 354,160 | 10,281 B | Solidity used 357,074 gas (−0.82% for Tarn) and 8,073 B. | 55 per key | 12/12 |
+| [Ziren STARK](benchmarks/ziren/README.md) · `CompactShrink` | **9,508,168** raw / 9,811,299 Mode 3 | 47,046 B across 2 contracts | OPSuccinct used 10,580,055 gas raw (−10.13% for Tarn) and 10,790,610 in Mode 3 (−9.08%). | 261 | 5/5 |
 | [Airbender v3](benchmarks/airbender/README.md) · `ethproofs_soundcalc` | **3,219,073** wrapped / 3,056,812 raw | 43,045 B across 2 contracts (raw) | The wrapped call used 3,219,073 gas vs 3,656,477 for ZKsync’s published Yul verifier (−11.96%). The raw figure (−16.40%) omits the adapter and first registry mark. | 133 | 54/54 |
-| [Curve StableSwap-NG Math](benchmarks/curve-stableswap/README.md) · 13 fixtures covering `get_D`, `get_y` and `get_y_D` on 2-, 3- and 4-coin pools plus `exp` | 35,626 total | 2,272 B | Solidity 0.8.30 (`--via-ir`) used 74,150 gas (−52.0% for Adder) and 2,825 B. | 11 | 14/14 (5 × 512 = 2,560 fuzz runs) |
-| [leanXMSS](benchmarks/lean-xmss/README.md) | 13,137 | 7,940 B | Adder saved 9.79% vs EF Yul (14,563), 26.69% vs sys-asm (17,920) and 94.45% vs Solidity (236,633). Its 7,940 B runtime exceeds sys-asm (702 B) and Solidity (2,724 B). | 62 | 2/2 |
+| [Curve StableSwap-NG Math](benchmarks/curve-stableswap/README.md) · 13 fixtures covering `get_D`, `get_y` and `get_y_D` on 2-, 3- and 4-coin pools plus `exp` | 35,626 total | 2,272 B | Solidity 0.8.30 (`--via-ir`) used 74,150 gas (−52.0% for Tarn) and 2,825 B. | 11 | 14/14 (5 × 512 = 2,560 fuzz runs) |
+| [leanXMSS](benchmarks/lean-xmss/README.md) | 13,137 | 7,940 B | Tarn saved 9.79% vs EF Yul (14,563), 26.69% vs sys-asm (17,920) and 94.45% vs Solidity (236,633). Its 7,940 B runtime exceeds sys-asm (702 B) and Solidity (2,724 B). | 62 | 2/2 |
 | [Nitro P-384](benchmarks/nitro-p384/README.md) · 5 signatures | 13,866,000 hinted (~2.77M/sig) / 27,183,950 Jacobian (~5.44M/sig) | 4,017 B / 4,896 B | Hinted saved 43.97% vs Base Solidity (24,749,459). Jacobian needs no hints and trades higher execution gas (+9.84% vs Base) for less calldata (−98.15%). | 33 / 32 | 18/18 combined |
 
 <details>
@@ -115,26 +115,26 @@ require separate evidence.
   requires canonical calls.
 - **ML-DSA-44** includes a separate 483 B Solidity adapter in the adapted
   seed and KAT comparisons. The adapter lies outside the theorem. With it,
-  Adder saved 86,578 gas on the seed call against Fireblocks (1,217,945 gas)
+  Tarn saved 86,578 gas on the seed call against Fireblocks (1,217,945 gas)
   and 11,990,627 gas across the 100 KATs. Both implementations use prepared
   keys. Measurements exclude registration, key preparation and deployment.
 - **Lighter** spends 95.2% of execution gas on precompiles for batch 293213.
   Both proofs pass with the Ethereum mainnet key and fail with the GitHub
   key, matching the corresponding Solidity builds.
 - **Ziren** compiles directly from the checked-in Lean source.
-  Both encodings use the same 206 KB proof. Adder saved 1,071,887 gas raw
+  Both encodings use the same 206 KB proof. Tarn saved 1,071,887 gas raw
   and 979,311 gas in Mode 3 against OPSuccinct. Mode 3 includes the 985 B
   ZeroRuns Solidity wrapper, bringing the total to 48,031 B. The wrapper
   lies outside the raw theorem. Including base and calldata charges, Anvil
   receipts show 12,703,392 gas raw and 12,667,519 in Mode 3. Raw deployment
-  costs 10,225,296 gas for Adder vs 144,547,894 for OPSuccinct, which
+  costs 10,225,296 gas for Tarn vs 144,547,894 for OPSuccinct, which
   uses 48 satellites (658,679 B including the main contract).
 - **Airbender** uses one 109,268 B registry proof. The wrapped call includes
   the 590 B `IVerificationRegistry` adapter (43,635 B total runtime) and
   the first registry mark. Both sit outside the raw theorem.
-- **Curve StableSwap-NG Math** uses 40.1–55.7% less gas in Adder than in
+- **Curve StableSwap-NG Math** uses 40.1–55.7% less gas in Tarn than in
   Solidity across the nine pool calls (33,990 vs 71,782 gas). The four `exp`
-  calls cost 1,636 gas in Adder vs 2,368 in Solidity. Adder’s runtime is
+  calls cost 1,636 gas in Tarn vs 2,368 in Solidity. Tarn’s runtime is
   553 B smaller (2,272 B vs 2,825 B).
 
 See the [comparison and reproduction guide](benchmarks/README.md) for
@@ -150,63 +150,63 @@ From the repository root, build the CLI and create a project named `sum`.
 
 ```sh
 export LEAN_NUM_THREADS=2 CHECK_JOBS=2 CARGO_BUILD_JOBS=2 RAYON_NUM_THREADS=2
-cargo build --release -p adder
+cargo build --release -p tarn-lang
 export PATH="$PWD/target/release:$PATH"
-adder doctor
+tarn doctor
 make lean
-adder init sum
+tarn init sum
 cd sum
 ```
 
 The starter contains the `add` function above in `src/Main.lean`.
-Its `Adder.toml` defines a successful call and a short call that must revert.
+Its `Tarn.toml` defines a successful call and a short call that must revert.
 
 ```sh
-adder ship
-adder profile
+tarn ship
+tarn profile
 ```
 
-`adder ship` runs check, test, build, inspect, verify and audit in order.
+`tarn ship` runs check, test, build, inspect, verify and audit in order.
 List [user theorems](docs/user-guide.md#include-application-proofs-in-ship-and-audit)
-in `Adder.toml` to see their axioms after replay.
+in `Tarn.toml` to see their axioms after replay.
 
 | Command | What to look for |
 | --- | --- |
-| `adder test` | Two passing calls in revm using a fast build. |
-| `adder build` | The selected release runtime and its deployed size. |
-| `adder profile` | Execution gas per input for the selected runtime. |
-| `adder inspect` | The expanded entry, safety notes and axioms. Use `--expanded` to read the Core operations with implicit arguments and proofs hidden. |
-| `adder verify` | The theorem, runtime digest and rejection of two altered runtimes. |
-| `adder audit` | A byte comparison, compiled theorem type check and fresh kernel replay. |
+| `tarn test` | Two passing calls in revm using a fast build. |
+| `tarn build` | The selected release runtime and its deployed size. |
+| `tarn profile` | Execution gas per input for the selected runtime. |
+| `tarn inspect` | The expanded entry, safety notes and axioms. Use `--expanded` to read the Core operations with implicit arguments and proofs hidden. |
+| `tarn verify` | The theorem, runtime digest and rejection of two altered runtimes. |
+| `tarn audit` | A byte comparison, compiled theorem type check and fresh kernel replay. |
 
 ### Output forms
 
-The generated project lives under `.adder/`. Edit the source and manifest
+The generated project lives under `.tarn/`. Edit the source and manifest
 and rebuild after changes. Keep the proof inputs with the selected runtime.
 
 | File | Purpose |
 | --- | --- |
-| `.adder/out/sum.hex` | Runtime bytes covered by the theorem |
-| `.adder/out/sum.creation.hex` | Creation code for deployment |
-| `.adder/out/sum.abi.json` | ABI for callers |
-| `.adder/Statements.lean` | Generated proof statement |
+| `.tarn/out/sum.hex` | Runtime bytes covered by the theorem |
+| `.tarn/out/sum.creation.hex` | Creation code for deployment |
+| `.tarn/out/sum.abi.json` | ABI for callers |
+| `.tarn/Statements.lean` | Generated proof statement |
 
-Run `adder export --sol` to generate a standalone Solidity integration file.
+Run `tarn export --sol` to generate a standalone Solidity integration file.
 For a deployed contract, retrieve its runtime and pass it to the auditor.
 
 ```sh
 cast code "$ADDRESS" --rpc-url "$RPC_URL" > deployed.hex
-adder audit deployed.hex
+tarn audit deployed.hex
 ```
 
 Use the implementation address when a proxy delegates execution. For a
 bundle, also [check each satellite](docs/user-guide.md#build-and-deploy-a-bundle)
-at the same block. Adder audits local files and supplied bytes offline.
+at the same block. Tarn audits local files and supplied bytes offline.
 
 ## How it is trusted
 
 The Rust optimizer searches for inexpensive layouts. Lean checks a witness
-for the chosen bytes using a [proved checker](formal/Adder/Check.lean).
+for the chosen bytes using a [proved checker](formal/Tarn/Check.lean).
 A compiler bug can prevent a proof from succeeding. The optimizer has no
 authority to certify its own output.
 
@@ -215,23 +215,23 @@ generated dispatcher (`add.entry` in the starter, `contract.entry` by default). 
 
 | Layer | Files and physical line counts | What to review |
 | --- | --- | --- |
-| **Core Semantic TCB** (1,529 lines) | [Lang.lean](formal/Adder/Lang.lean) 714, [Plain.lean](formal/Adder/Plain.lean) 245, [Evm.lean](formal/Adder/Evm.lean) 457, [Core.lean](formal/Adder/Core.lean) 113 | Calls, outcomes, Core/source operations and EVM execution |
-| **Surface / ABI Specification Layer** (1,696 lines) | [PreludeSpec.lean](formal/Adder/Surface/PreludeSpec.lean) 472, [Types.lean](formal/Adder/Surface/Types.lean) 274, [Cursor.lean](formal/Adder/Surface/Cursor.lean) 151, [PreludeABI.lean](formal/Adder/Surface/PreludeABI.lean) 148, [DynamicReturn.lean](formal/Adder/Surface/DynamicReturn.lean) 400, [Precompiles.lean](formal/Adder/Precompiles.lean) 251 | Selector dispatch, input checks, typed values, return encoding and precompile behavior |
+| **Core Semantic TCB** (1,529 lines) | [Lang.lean](formal/Tarn/Lang.lean) 714, [Plain.lean](formal/Tarn/Plain.lean) 245, [Evm.lean](formal/Tarn/Evm.lean) 457, [Core.lean](formal/Tarn/Core.lean) 113 | Calls, outcomes, Core/source operations and EVM execution |
+| **Surface / ABI Specification Layer** (1,696 lines) | [PreludeSpec.lean](formal/Tarn/Surface/PreludeSpec.lean) 472, [Types.lean](formal/Tarn/Surface/Types.lean) 274, [Cursor.lean](formal/Tarn/Surface/Cursor.lean) 151, [PreludeABI.lean](formal/Tarn/Surface/PreludeABI.lean) 148, [DynamicReturn.lean](formal/Tarn/Surface/DynamicReturn.lean) 400, [Precompiles.lean](formal/Tarn/Precompiles.lean) 251 | Selector dispatch, input checks, typed values, return encoding and precompile behavior |
 
 These are whole-file counts (`wc -l`), including comments, proofs and syntax.
-Adder rejects `STATICCALL` when `addr ≥ 2^160` and requires each `PUSH`
+Tarn rejects `STATICCALL` when `addr ≥ 2^160` and requires each `PUSH`
 immediate byte to be `< 256`. `Precompiles.lean` has no direct or
 transitive dependency on `Kernel.lean`.
 
-Review the definitions your entry uses, including [View.lean](formal/Adder/Surface/View.lean)
+Review the definitions your entry uses, including [View.lean](formal/Tarn/Surface/View.lean)
 (37 additional lines) for `View` handlers and
-[Checked.lean](formal/Adder/Surface/Checked.lean) (152 additional lines)
+[Checked.lean](formal/Tarn/Surface/Checked.lean) (152 additional lines)
 for arithmetic and bounds checks. The macros and elaborators in
-[Prelude.lean](formal/Adder/Prelude.lean) and
-[Forward.lean](formal/Adder/Surface/Forward.lean) sit outside the Core
-Semantic TCB. Use `adder inspect --expanded` to review the generated
-dispatcher and `adder_do` operations. Prove application properties with
-[`Adder.Spec`](formal/Adder/Spec.lean).
+[Prelude.lean](formal/Tarn/Prelude.lean) and
+[Forward.lean](formal/Tarn/Surface/Forward.lean) sit outside the Core
+Semantic TCB. Use `tarn inspect --expanded` to review the generated
+dispatcher and `tarn_do` operations. Prove application properties with
+[`Tarn.Spec`](formal/Tarn/Spec.lean).
 
 Lean's kernel, the selected toolchain and the reviewed definitions matter.
 The verified path uses no `native_decide`. The compilation theorem’s allowed axioms are
@@ -241,10 +241,10 @@ base** for the runtime. Review Solidity callers and adapters separately.
 For the starter, `Verified.bytecode` states the following proposition.
 
 ```lean
-∀ cd : Adder.Call, Adder.Runs cd Verified.code (Adder.Outcome.of (add.entry cd))
+∀ cd : Tarn.Call, Tarn.Runs cd Verified.code (Tarn.Outcome.of (add.entry cd))
 ```
 
-`Adder.Spec`’s `Succeeds.runs` and `OnSuccess.returns` apply directly to this
+`Tarn.Spec`’s `Succeeds.runs` and `OnSuccess.returns` apply directly to this
 `Runs cd code (Outcome.of (entry cd))` form. A theorem with satellite pins
 or an `entry.response` result needs a separate argument first.
 
@@ -254,12 +254,12 @@ inspect the statement and compare the runtime and core file digests.
 
 ### Limits
 
-The theorem relates the runtime to the Lean entry under Adder's EVM model.
+The theorem relates the runtime to the Lean entry under Tarn's EVM model.
 You still need to establish that the source implements the intended protocol.
 Hashes and precompiles come from the modeled chain. External code dependencies
 require the specified bytes at the specified addresses.
 
-Adder proves **gasless functional equivalence**. `Evm.lean` omits gas
+Tarn proves **gasless functional equivalence**. `Evm.lean` omits gas
 accounting to keep the core small. Gas sufficiency, physical memory bounds
 and the EVM stack limit sit outside the theorem.
 
@@ -313,5 +313,5 @@ See [how to add an example](docs/starting-an-example.md) and
 
 ## License
 
-Adder is available under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE),
+Tarn is available under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE),
 at your option. See [NOTICE](NOTICE) for attribution.
