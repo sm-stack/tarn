@@ -1,48 +1,25 @@
-/* The site footer: mark, licence line and a link to the source. */
-
 .footer {
   display: flex;
+  align-items: center;
   flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 20px;
-  margin-top: 48px;
-  padding: 20px 0 8px;
-  border-top: 1px solid var(--tarn-hairline);
-  color: var(--tarn-text-faint);
+  gap: 16px 28px;
+  border-top: 1px solid var(--tarn-rule-dark);
+  padding: 24px 0;
+  color: var(--tarn-soft);
   font-size: 13px;
-  line-height: 1.5;
+  line-height: 1.55;
 }
-
 .brand {
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  gap: 8px;
-  color: var(--tarn-text-soft);
-  font-weight: 600;
-  letter-spacing: -0.01em;
+  gap: 5px;
+  color: var(--tarn-ink);
+  letter-spacing: -0.04em;
+  font-size: 20px;
+  font-weight: 650;
 }
-
-.mark {
-  width: 16px;
-  height: 16px;
-}
-
-.license {
-  flex: 1 1 260px;
-}
-
-.footer a {
-  color: var(--tarn-text-soft);
-  text-decoration: none;
-  border-bottom: 1px solid var(--tarn-hairline-strong);
-  transition: color 120ms ease, border-color 120ms ease;
-}
-
-.footer a:hover {
-  color: var(--tarn-ice);
-  border-color: var(--tarn-ice-line);
-}
-
-.source {
-  margin-left: auto;
+.license { flex: 1 1 260px; }
+.source { margin-left: auto; }
+@media (max-width: 540px) {
+  .license { order: 1; flex-basis: 100%; }
 }

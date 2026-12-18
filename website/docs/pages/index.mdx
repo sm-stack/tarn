@@ -1,57 +1,53 @@
 ---
 title: Tarn
-description: Formally verified optimizing Lean 4 to EVM compiler. Every build returns the runtime and a Lean theorem that those exact bytes implement your function.
+description: A formally verified optimizing compiler from Lean 4 to EVM bytecode. Each build pairs a runtime with a Lean theorem about those exact bytes.
 layout: minimal
 content:
   width: full
 outline: false
+showSidebar: true
 showAskAi: false
 ---
 
 import { BenchmarkChart } from '../components/BenchmarkChart'
-import { HeroTerminal } from '../components/HeroTerminal'
-import { Figures, Hero, LandingPage, Scope, Section, Step, Steps, Values } from '../components/Landing'
+import { LandingPage, Masthead, Chapter, Steps, Step, Transcripts } from '../components/Landing'
 import { PipelineDiagram } from '../components/PipelineDiagram'
+import { TcbCard } from '../components/TcbCard'
 
 <LandingPage>
 
-<Hero />
+<Masthead />
 
-<HeroTerminal />
+<BenchmarkChart moreHref="/benchmarks/overview" />
 
-<Figures />
+<Chapter title="Translation validation" href="/verification/how-it-works" link="Verification guide">
 
-<Section
-  kicker="Why Tarn"
-  title="A compiler you do not have to trust"
-  lede="The optimizer is free to be clever, because it is never believed. What you review is a Lean function and a short, pinned semantics."
->
-  <Values />
-</Section>
+The Rust optimizer searches for a low-cost layout using your calls. It
+submits the runtime and a witness to a checker proved sound in Lean.
+Select a stage to inspect what the kernel checks.
 
-<Section
-  kicker="Pipeline"
-  title="From a Lean function to a theorem about bytes"
-  lede="Four stages, and only the first and the last ask for your trust. Select a stage to see what it does and what it cannot do."
->
-  <PipelineDiagram />
-</Section>
+<PipelineDiagram />
 
-<Section
-  kicker="Benchmarks"
-  title="Measured against the code that ships"
-  lede="Eleven verified verifiers and math kernels, each beside its recorded baseline. Tradeoffs stay on the row they belong to."
->
-  <BenchmarkChart moreHref="/benchmarks/overview" />
-</Section>
+Tarn targets stateless and view contracts, including verifiers and math
+kernels. The theorem covers returns and reverts under a gasless EVM model.
+[Gas sufficiency and memory bounds](/reference/limits) require separate
+evidence. To prove a property of the source and carry it through to the
+deployed bytes, use [`Tarn.Spec` and `vcgen`](/verification/tarn-spec).
 
-<Section
-  kicker="Quick install"
-  title="From clone to a kernel-checked runtime"
-  lede="You need Rust with Cargo and elan. elan fetches the pinned Lean 4.36.0 toolchain on the first build."
->
-  <Steps>
-    <Step title="Build the CLI" note="The compiler is one binary, `tarn`. `tarn doctor` checks your tools and the pinned Lean version.">
+</Chapter>
+
+<Chapter title="Trusted computing base" href="/verification/tcb-and-axioms" link="TCB & axiom policy">
+
+<TcbCard />
+
+</Chapter>
+
+<Chapter title="Build and audit" href="/getting-started/installation" link="Installation guide">
+
+Install Rust with Cargo and elan. On the first build, elan fetches the pinned Lean 4.36.0 toolchain.
+
+<Steps>
+  <Step title="Build the CLI" note="The compiler is one binary, `tarn`. Run `tarn doctor` to check your tools and the pinned Lean version.">
 
 ```sh
 git clone https://github.com/sm-stack/tarn && cd tarn
@@ -60,33 +56,34 @@ export PATH="$PWD/target/release:$PATH"
 tarn doctor
 ```
 
-    </Step>
-    <Step title="Create a project" note="`tarn init` writes `src/Main.lean` and a `Tarn.toml` with two tests.">
+  </Step>
+  <Step title="Create a project" note="`tarn init` writes `src/Main.lean` and a `Tarn.toml` with two tests.">
 
 ```sh
 tarn init sum
 cd sum
 ```
 
-    </Step>
-    <Step title="Ship it" note="Runs check, test, build, inspect, verify and audit in order, and stops at the first failure.">
+  </Step>
+  <Step title="Verify the runtime" note="Run check, test, build, inspect, verify and audit in order. The command stops at the first failure.">
 
 ```sh
 tarn ship
 ```
 
-    </Step>
-    <Step title="Audit what is deployed" note="Compares the bytes at an address with `Verified.code` and replays the proof.">
+  </Step>
+  <Step title="Audit deployed bytecode" note="Compare the bytes at an address with `Verified.code` and replay the proof.">
 
 ```sh
 cast code "$ADDRESS" --rpc-url "$RPC_URL" > deployed.hex
 tarn audit deployed.hex
 ```
 
-    </Step>
-  </Steps>
-</Section>
+  </Step>
+</Steps>
 
-<Scope />
+<Transcripts />
+
+</Chapter>
 
 </LandingPage>

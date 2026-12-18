@@ -9,7 +9,7 @@ export function Footer() {
   return (
     <div className={styles.footer} data-tarn>
       <span className={styles.brand}>
-        <TarnMark className={styles.mark} />
+        <TarnMark />
         Tarn
       </span>
       <span className={styles.license}>

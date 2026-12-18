@@ -1,143 +1,315 @@
-/*
- * Tarn's theme: basalt and glacial ice in dark mode, mineral snow in light.
- *
- * This file sets the Vocs tokens and the `--tarn-*` tokens that the
- * components under `docs/components` read. Component layout lives in
- * each component's CSS module, not here. Every color is a `light-dark()`
- * pair, so it follows the theme toggle without a second rule set.
- */
-
-@import '@fontsource-variable/inter/wght.css';
+@import '@fontsource-variable/inter/standard.css';
 @import '@fontsource-variable/jetbrains-mono/wght.css';
 
 :root {
-  /* Typography */
-  --vocs-font-family:
-    'Inter Variable', 'Inter', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
-  --vocs-font-family-mono:
-    'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  --vocs-font-family: 'Inter Variable', 'Helvetica Neue', system-ui, sans-serif;
+  --vocs-font-family-mono: 'JetBrains Mono Variable', ui-monospace, Menlo, monospace;
+  --tarn-bg: light-dark(#faf9f6, #111110);
+  --tarn-sheet: light-dark(#f3f1ec, #1b1b19);
+  --tarn-ink: light-dark(#141413, #ecebe6);
+  --tarn-text: light-dark(#353530, #d4d2ca);
+  --tarn-soft: light-dark(#67665e, #aaa89e);
+  --tarn-rule: light-dark(#d6d4cb, #383834);
+  --tarn-rule-dark: light-dark(#a5a399, #67665e);
+  --tarn-accent: var(--vocs-color-accent);
+  --tarn-tint: color-mix(in srgb, var(--tarn-accent) 8%, var(--tarn-bg));
+  --tarn-width: 1160px;
+  --tarn-margin: max(5vw, (100vw - var(--tarn-width)) / 2);
 
-  /* Palette: rock, ice and slate */
-  --tarn-bg: light-dark(#f6f8fa, #090d11);
-  --tarn-surface: light-dark(#ffffff, #0f151c);
-  --tarn-surface-sunken: light-dark(#f1f4f7, #0b1015);
-  --tarn-surface-raised: light-dark(#ffffff, #131b24);
-  --tarn-hairline: light-dark(#dfe5ec, #1b2530);
-  --tarn-hairline-strong: light-dark(#cbd5df, #283646);
-  --tarn-ink: light-dark(#0c1620, #f1f5f9);
-  --tarn-text: light-dark(#27374a, #c6d1dc);
-  --tarn-text-soft: light-dark(#526274, #94a3b8);
-  --tarn-text-faint: light-dark(#7d8b9a, #64748b);
-
-  --tarn-ice: light-dark(#0284c7, #38bdf8);
-  --tarn-ice-strong: light-dark(#0369a1, #7dd3fc);
-  --tarn-ice-wash: light-dark(rgb(2 132 199 / 7%), rgb(56 189 248 / 8%));
-  --tarn-ice-line: light-dark(rgb(2 132 199 / 28%), rgb(56 189 248 / 30%));
-  --tarn-teal: light-dark(#0f766e, #5eead4);
-  --tarn-teal-wash: light-dark(rgb(15 118 110 / 7%), rgb(94 234 212 / 8%));
-  --tarn-teal-line: light-dark(rgb(15 118 110 / 28%), rgb(94 234 212 / 28%));
-  --tarn-slate: light-dark(#64748b, #94a3b8);
-  --tarn-amber: light-dark(#a16207, #e3b55f);
-  --tarn-amber-wash: light-dark(rgb(161 98 7 / 7%), rgb(227 181 95 / 8%));
-  --tarn-amber-line: light-dark(rgb(161 98 7 / 30%), rgb(227 181 95 / 30%));
-
-  --tarn-radius: 10px;
-  --tarn-radius-sm: 6px;
-  --tarn-shadow: light-dark(
-    0 1px 2px rgb(15 30 45 / 4%), 0 12px 32px -12px rgb(15 30 45 / 12%),
-    0 1px 0 rgb(255 255 255 / 2%) inset, 0 24px 48px -24px rgb(0 0 0 / 70%)
-  );
-
-  /* Vocs tokens */
   --vocs-background-color-primary: var(--tarn-bg);
-  --vocs-background-color-surface: var(--tarn-surface);
-  --vocs-background-color-surfaceMuted: var(--tarn-surface-sunken);
-  --vocs-background-color-surfaceTint: light-dark(#f1f4f7, #141c26);
-
+  --vocs-background-color-surface: var(--tarn-bg);
+  --vocs-background-color-surfaceMuted: var(--tarn-sheet);
+  --vocs-background-color-surfaceTint: var(--tarn-sheet);
+  --vocs-background-color-code-block: var(--tarn-sheet);
+  --vocs-background-color-inline-code: light-dark(#eeece6, #252521);
+  --vocs-background-color-code-highlighted: var(--tarn-tint);
+  --vocs-background-color-blockquote: var(--tarn-sheet);
+  --vocs-border-color-code-highlighted: var(--tarn-accent);
+  --vocs-border-color-primary: var(--tarn-rule);
+  --vocs-border-color-secondary: var(--tarn-rule);
   --vocs-text-color-primary: var(--tarn-text);
-  --vocs-text-color-secondary: var(--tarn-text-soft);
-  --vocs-text-color-muted: var(--tarn-text-faint);
+  --vocs-text-color-secondary: var(--tarn-soft);
+  --vocs-text-color-muted: var(--tarn-soft);
   --vocs-text-color-heading: var(--tarn-ink);
-  --vocs-text-color-link: var(--tarn-ice-strong);
-  --vocs-text-color-link-hover: light-dark(#075985, #bae6fd);
-  --vocs-text-color-quote: var(--tarn-text-soft);
+  --vocs-text-color-link: var(--tarn-accent);
+  --vocs-text-color-link-hover: var(--tarn-ink);
+  --vocs-text-color-quote: var(--tarn-soft);
+  --vocs-color-blue: var(--tarn-ink);
+  --vocs-color-green: var(--tarn-ink);
+  --vocs-color-iris: var(--tarn-ink);
+  --vocs-color-yellow: var(--tarn-accent);
+  --vocs-color-red: var(--tarn-accent);
 
-  --vocs-border-color-primary: var(--tarn-hairline);
-  --vocs-border-color-secondary: light-dark(#e8edf2, #151e28);
-
-  --vocs-background-color-code-block: light-dark(#f4f7fa, #0c1218);
-  --vocs-background-color-inline-code: light-dark(#edf1f5, #141d27);
-  --vocs-background-color-code-highlighted: light-dark(#e6edf4, #16212d);
-  --vocs-border-color-code-highlighted: var(--tarn-ice-line);
-  --vocs-background-color-blockquote: var(--tarn-surface-sunken);
-
-  /* Callouts lean on the palette rather than the default hues. */
-  --vocs-color-blue: light-dark(#0284c7, #38bdf8);
-  --vocs-color-green: light-dark(#0f766e, #5eead4);
-  --vocs-color-iris: light-dark(#0e7490, #22d3ee);
-  --vocs-color-yellow: light-dark(#a16207, #e3b55f);
-  --vocs-color-red: light-dark(#b42318, #f58a8a);
-
-  /* Scale */
-  --vocs-text-h1: 2.125rem;
-  --vocs-text-h2: 1.4375rem;
-  --vocs-text-h3: 1.1875rem;
+  --vocs-text-h1: clamp(2rem, 3.6vw, 2.875rem);
+  --vocs-text-h2: 1.625rem;
+  --vocs-text-h3: 1.215rem;
   --vocs-text-code-block: 0.8125rem;
   --vocs-text-inline-code: 0.86em;
-  --vocs-leading-code: 1.7em;
-  --vocs-spacing-sidebar: 292px;
-}
+  --vocs-leading-code: 1.72em;
+  --vocs-leading-h1: 1.06;
+  --vocs-leading-h2: 1.2;
+  --vocs-leading-h3: 1.3;
+  --vocs-leading-p: 1.68;
+  --vocs-leading-table: 1.5;
+  --vocs-spacing-sidebar: 288px;
+  --vocs-spacing-content: 810px;
+  --vocs-spacing-topNav: 68px;
+  --vocs-spacing-code-block-px: 1.125rem;
 
-:root {
-  font-feature-settings:
-    'calt' 1,
-    'cv11' 1,
-    'ss03' 1;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
 }
 
 ::selection {
-  background: light-dark(rgb(2 132 199 / 18%), rgb(56 189 248 / 26%));
+  background: color-mix(in srgb, var(--tarn-accent) 22%, transparent);
 }
 
-/* Headings: tight tracking, the way the wordmark is set. */
-.vocs\:prose h1,
-[data-v-main] h1 {
-  letter-spacing: -0.028em;
-  font-weight: 640;
-}
-
-[data-v-main] h2 {
-  letter-spacing: -0.02em;
-  font-weight: 620;
-}
-
-[data-v-main] h3,
-[data-v-main] h4 {
-  letter-spacing: -0.012em;
-  font-weight: 600;
-}
-
-/* Code: ligatures off, so `!=`, `<-` and `:=` stay as typed. */
-code,
-pre,
-kbd {
+code, pre, kbd {
+  font-family: var(--vocs-font-family-mono);
   font-variant-ligatures: none;
-  font-feature-settings:
-    'calt' 0,
-    'liga' 0,
-    'zero' 1;
+  font-feature-settings: 'calt' 0, 'liga' 0, 'zero' 1;
+  letter-spacing: normal;
 }
 
-/* Tables read as ledgers: mono figures, hairline rules. */
-[data-v-main] table {
-  font-variant-numeric: tabular-nums;
+[data-tarn] :not(.shiki) > code { padding-inline: 0; }
+:where([data-tarn] :not(pre)) > code { font-size: 0.89em; }
+
+[data-tarn] a {
+  color: var(--tarn-ink);
+  text-decoration: underline;
+  text-decoration-color: var(--tarn-rule-dark);
+  text-underline-offset: 4px;
+}
+[data-tarn] a:hover, a[data-v]:hover {
+  color: var(--tarn-accent);
+  text-decoration-color: currentColor;
 }
 
-/*
- * Vocs pads every `code` outside a highlighted block by the block's own
- * inline padding. The components mark their roots with `data-tarn` so
- * that inline code inside them sits flush with the text around it.
- */
-[data-tarn] :not(.shiki) > code {
+[data-tarn-copy] {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  color: var(--tarn-soft);
+  cursor: pointer;
+}
+[data-tarn-copy]:hover { color: var(--tarn-accent); }
+[data-tarn-copy] span { position: absolute; }
+[data-tarn-copy] span:not(:empty) {
+  z-index: 1;
+  right: 0;
+  bottom: 100%;
+  background: var(--tarn-ink);
+  color: var(--tarn-bg);
+  font: 12px/1.5 var(--vocs-font-family-mono);
+  padding: 3px 8px;
+  white-space: nowrap;
+}
+
+/* Keep the native Vocs search, theme selector and mobile menu in one masthead. */
+[data-v-gutter-logo], [data-v-gutter-top] {
+  border-bottom: 1px solid var(--tarn-rule);
+}
+[data-v-logo-image] { max-height: 31px; }
+[data-v-gutter-top-left] { align-items: center; margin-left: 0; }
+[data-v-gutter-top-left] button {
+  border-radius: 2px;
+  height: 34px;
+  font-size: 13px;
+  background: var(--tarn-sheet);
+}
+[data-v-gutter-top-left] button:hover { border-color: var(--tarn-rule-dark); }
+[data-v-gutter-top-left] button > div:last-child > div {
+  background: transparent;
+  border: none;
+}
+[data-v-gutter-top] nav a {
   padding-inline: 0;
+  margin-right: clamp(18px, 2.3vw, 34px);
+  font-size: 14px;
+  font-weight: 510;
+  color: var(--tarn-ink);
+}
+[data-v-gutter-top] nav a:is(:hover, [data-v-active=true]) { color: var(--tarn-accent); }
+[data-v-socials] a { color: var(--tarn-ink); }
+[aria-label="Theme selection"] { background: var(--tarn-sheet); border-radius: 2px; }
+[aria-label="Theme selection"] [role=radio] { border-radius: 1px; }
+[aria-label="Theme selection"] [data-checked] { background: var(--tarn-bg); color: var(--tarn-accent); }
+
+@media (min-width: 1080px) {
+  [data-layout] {
+    --nav-edge: calc(var(--vocs-spacing-gutter) - var(--vocs-spacing-sidebar) + var(--vocs-spacing-sidebar-px));
+  }
+  [data-layout="minimal"] { --nav-edge: var(--tarn-margin); }
+  [data-layout="minimal"] [data-v-gutter-logo] {
+    width: calc(var(--nav-edge) + 132px);
+    justify-content: start;
+    padding-left: var(--nav-edge);
+  }
+  [data-layout="minimal"] [data-v-gutter-logo] > [data-v-logo] {
+    width: auto;
+    padding-inline: 0;
+  }
+  [data-layout="minimal"] > [data-v-gutter-top] {
+    left: calc(var(--nav-edge) + 132px);
+    width: calc(100% - var(--nav-edge) - 132px);
+    padding-left: 0;
+    padding-right: 0;
+  }
+  [data-layout="minimal"] [data-v-main] { margin: 0; }
+  /* The minimal layout enables Vocs’ sidebar for its theme and GitHub controls only. */
+  [data-layout="minimal"] [data-v-surface-bg],
+  [data-layout="minimal"] [data-v-sidebar-container] > :not([data-v-sidebar-footer]),
+  [data-v-sidebar-footer-curtain] { display: none; }
+  [data-layout="minimal"] [data-v-gutter-left] { width: 0; height: 0; }
+  [data-v-gutter-left] { z-index: 21; }
+  [data-v-sidebar-footer] {
+    position: fixed;
+    top: 0;
+    right: var(--nav-edge);
+    height: var(--vocs-spacing-topNav);
+    display: flex;
+  }
+  [data-v-sidebar-footer-content] { gap: 16px; padding: 0; background: transparent; }
+  [data-v-gutter-top] nav { order: -1; padding: 0; }
+  [data-layout="full"] > [data-v-gutter-top] {
+    padding-left: var(--vocs-spacing-content-px);
+    padding-right: 0;
+  }
+  [data-v-sidebar] > [data-v-gutter-top] [data-v-gutter-top-left] {
+    position: absolute;
+    right: calc(var(--nav-edge) + 158px);
+    margin: 0;
+  }
+  [data-v-gutter-top-left] > div:last-child { width: clamp(160px, 16vw, 214px); }
+}
+
+@media (max-width: 1079px) {
+  [data-v-gutter-top] { padding-inline: 5vw; }
+  [data-v-gutter-top] > div:last-child { padding: 0; }
+  [data-v-gutter-top-left] { gap: 16px; }
+  [data-v-gutter-top-left] > div:first-of-type { display: none; }
+  :root { --vocs-spacing-topNav: 56px; }
+}
+@media (max-width: 747px) {
+  :root { --vocs-spacing-topNav: 48px; --vocs-spacing-code-block-px: 1rem; }
+  [data-v-logo-image] { max-height: 25px; }
+}
+
+[data-layout="minimal"] article[data-v-content] { margin: 0; padding: 0; }
+[data-layout="minimal"] [data-v-footer] { margin: auto; padding-inline: var(--tarn-margin); }
+[data-layout] > [data-v-main] { padding-bottom: 0; }
+
+/* Manual */
+[data-v-gutter-logo] { z-index: 22; background: var(--tarn-bg); }
+[data-v-surface-bg], [data-v-outline-mobile] { border-radius: 0; border-top: 0; }
+[data-v-sidebar-container] { font-size: 14px; }
+[data-v-sidebar-item] {
+  border-radius: 0;
+  padding-block: 7px;
+  line-height: 1.4;
+  color: var(--tarn-soft);
+}
+[data-v-sidebar-item] > span { white-space: normal; }
+[data-v-sidebar-item]:hover { color: var(--tarn-ink); }
+[data-v-sidebar-item][data-active] {
+  background: transparent;
+  box-shadow: inset 2px 0 var(--tarn-accent);
+  font-weight: 550;
+  color: var(--tarn-accent) !important;
+}
+[data-v-sidebar-section-header], [data-v-outline-nav] > div:first-child {
+  font: 600 11px/1.5 var(--vocs-font-family-mono);
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--tarn-ink);
+}
+[data-v-outline-nav] > div:first-child svg { display: none; }
+[data-v-outline-nav] { max-width: 240px; }
+[data-v-outline-popup], [data-v-pagination] a, [data-v-mobile-nav] button,
+[role=dialog], [role=dialog] [role=option] { border-radius: 2px; }
+[data-v-mobile-nav] { max-width: 100%; }
+[data-v-step-title]::before {
+  border-radius: 0;
+  background: var(--tarn-sheet);
+  color: var(--tarn-accent);
+  font-family: var(--vocs-font-family-mono);
+}
+h1[data-v], h2[data-v], h3[data-v], h4[data-v] {
+  font-weight: 565;
+  letter-spacing: -0.028em;
+  text-wrap: pretty;
+  overflow-wrap: anywhere;
+}
+hgroup[data-v] { border-color: var(--tarn-rule-dark); }
+hgroup[data-v] p { margin-top: 12px; font-weight: 420; }
+p[data-v], li[data-v] { overflow-wrap: anywhere; }
+a[data-v]:not(.heading-anchor) { display: inline; text-underline-offset: 3px; }
+a[data-v]:hover { color: var(--tarn-ink); text-decoration-style: solid; }
+:not(pre) > code[data-v] {
+  padding: 0.08em 0.23em;
+  border: 0;
+  border-radius: 1px;
+}
+[data-v-code-header], pre[data-v] { border-radius: 0; }
+[data-v-code-title], [data-v-code-group-tab] {
+  font: 500 12px var(--vocs-font-family-mono);
+  letter-spacing: normal;
+}
+[data-v-code-title] { color: var(--tarn-ink); }
+[data-v-code-title]::before {
+  content: '';
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin: 0 10px 1px 3px;
+  background: var(--tarn-accent);
+}
+div[data-v-table-wrapper] {
+  margin-inline: 0;
+  border: none;
+  border-block: 1px solid var(--tarn-rule-dark);
+  border-radius: 0;
+}
+table[data-v] th {
+  font: 550 12px/1.5 var(--vocs-font-family-mono);
+  color: var(--tarn-ink);
+  background: var(--tarn-sheet);
+}
+table[data-v] td {
+  vertical-align: top;
+  padding-block: 10px;
+  min-width: 7em;
+}
+table[data-v] td[align=right] {
+  font: 13px/1.6 var(--vocs-font-family-mono);
+  white-space: nowrap;
+  min-width: 0;
+}
+table[data-v] tr:last-child td { border: 0; }
+table[data-v] td code { overflow-wrap: anywhere; }
+aside[data-v-callout] {
+  border: none;
+  border-radius: 0;
+  border-inline-start: 2px solid var(--tarn-rule-dark);
+  background: var(--tarn-sheet);
+  color: var(--tarn-text);
+  padding: 16px 18px;
+  margin-inline: 0;
+  line-height: 1.6;
+}
+aside[data-v-callout]:is([data-v-context=warning], [data-v-context=danger]) {
+  border-color: var(--tarn-accent);
+  background: var(--tarn-tint);
+}
+[data-v-callout-icon] { color: var(--tarn-ink); }
+aside:is([data-v-context=warning], [data-v-context=danger]) [data-v-callout-icon] {
+  color: var(--tarn-accent);
+}
+
+@media (min-width: 1080px) and (max-width: 1199px) {
+  [data-layout="full"] nav a[data-v-active] { margin-right: 16px; }
+  [data-layout="full"] [data-v-gutter-top-left] > div:last-child { width: 148px; }
 }
