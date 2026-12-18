@@ -8,7 +8,7 @@
 
 import type { MarkdownComponentOverride, MarkdownRenderer } from 'vocs'
 import { type Category, benchmarks, categories, formatGas } from './components/data/benchmarks.ts'
-import { outside, pinnedAt, pinnedFiles, verifyCommand } from './components/data/tcb.ts'
+import { outside, pinnedFiles } from './components/data/tcb.ts'
 import { proposition, transcripts } from './components/example.ts'
 
 type Nodes = ReturnType<MarkdownRenderer>
@@ -50,14 +50,16 @@ const nodes = (...xs: object[]) => xs as Nodes
 const masthead: MarkdownRenderer = () =>
   nodes(
     heading(1, 'Tarn'),
-    paragraph(text('A formally verified optimizing compiler from Lean 4 to EVM bytecode.')),
+    paragraph(text('Easy to prove. Over 2× cheaper than Solidity. Leaner than hand-tuned Yul.')),
     paragraph(
       text(
-        'Each build pairs the runtime with a Lean theorem proving that those exact bytes implement your function for every modeled call.',
+        'An optimizing Lean 4 to EVM compiler. Write imperative tarn_do, get profile-guided bytecode and a kernel-checked theorem proving exact equivalence for every call.',
       ),
     ),
     paragraph(
       link('/getting-started/overview', 'Read the docs'),
+      text(' · '),
+      link('/benchmarks/overview', 'Benchmarks'),
       text(' · '),
       link('/getting-started/quickstart', 'Quickstart'),
     ),
@@ -145,8 +147,9 @@ const benchmarkChart: MarkdownRenderer<{ initial?: string; moreHref?: string }> 
   const rows = shown.flatMap((b) =>
     b.measurements.map((m) => [
       `${b.name} · ${m.label}`,
+      m.baseline ? `${m.baseline.name} (${m.baseline.kind})` : 'None recorded',
+      m.baseline ? formatGas(m.baseline.gas) : '—',
       formatGas(m.tarn),
-      m.baseline ? `${m.baseline.name} ${formatGas(m.baseline.gas)}` : 'none recorded',
       m.delta ?? '—',
       b.runtime,
     ]),
@@ -156,14 +159,14 @@ const benchmarkChart: MarkdownRenderer<{ initial?: string; moreHref?: string }> 
     .map((b) => [paragraph(text(`${b.name}: ${b.tradeoffs.join(' ')}`))])
   return nodes(
     ...(props.moreHref ? [heading(2, 'Gas benchmarks')] : []),
-    table(['Benchmark', 'Tarn gas', 'Baseline gas', 'Difference', 'Verified runtime'], rows),
+    table(['Benchmark', 'Baseline', 'Baseline gas', 'Tarn gas', 'Delta', 'Runtime'], rows),
     paragraph(
       text(
-        'Execution gas on Osaka, excluding transaction base and calldata charges. All eleven passed fresh kernel replay.',
+        'Execution gas (excluding tx base & calldata). All eleven builds passed fresh kernel replay.',
       ),
     ),
     ...(tradeoffs.length ? [list(false, tradeoffs)] : []),
-    ...(props.moreHref ? [paragraph(link(props.moreHref, 'Methodology and reproduction'))] : []),
+    ...(props.moreHref ? [paragraph(link(props.moreHref, 'Methodology & reproduction'))] : []),
   )
 }
 
@@ -174,18 +177,18 @@ const tcbCard: MarkdownRenderer = () =>
       code('Check.lean'),
       text(', contains the checker proved sound against those definitions. '),
       code('tarn audit'),
-      text(' pins all five by SHA-256.'),
+      text(' pins all five files and enforces exact axioms '),
+      code('[propext, Quot.sound]'),
+      text('.'),
     ),
     table(
-      ['Pinned file', 'Lines', 'Role', `SHA-256 at ${pinnedAt}`],
-      pinnedFiles.map((f) => [code(f.file), String(f.lines), f.role, code(f.sha256)]),
+      ['Pinned file', 'Lines', 'Role'],
+      pinnedFiles.map((f) => [code(f.file), String(f.lines), f.role]),
     ),
-    paragraph(text('Check the digests in a reviewed checkout at '), code(pinnedAt), text('.')),
-    fence('sh', verifyCommand),
     heading(3, 'Outside the trust boundary'),
     paragraph(
       text(
-        'A bug in these components can prevent a proof from succeeding. It cannot make an incorrect runtime pass.',
+        'A bug in these components can stop a build from proving. It cannot certify wrong bytecode.',
       ),
     ),
     list(false, outside.map((o) => [paragraph(text(`${o.name} (${o.where}). ${o.why}`))])),

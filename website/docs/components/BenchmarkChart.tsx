@@ -1,6 +1,6 @@
 'use client'
 
-import { useId, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import { Link } from 'vocs'
 import styles from './BenchmarkChart.module.css'
 import {
@@ -28,6 +28,14 @@ export function BenchmarkChart({
 }) {
   const [filter, setFilter] = useState<Filter>(initial)
   const [open, setOpen] = useState<string | null>(null)
+
+  // Keep category synchronized across Vocs client-side route transitions
+  // between /benchmarks/overview, /curve-stableswap, /zk-verifiers, and /pqc-and-crypto.
+  useEffect(() => {
+    setFilter(initial)
+    setOpen(null)
+  }, [initial])
+
   const rows = benchmarks.filter((b) => filter === 'all' || b.category === filter)
 
   return (
@@ -63,11 +71,11 @@ export function BenchmarkChart({
         <thead>
           <tr>
             <th scope="col">Benchmark</th>
-            <th scope="col" className={styles.workload}>
-              Workload
-            </th>
             <th scope="col" className={styles.reference}>
-              Reference
+              Baseline
+            </th>
+            <th scope="col" className={styles.graphCol}>
+              Tarn vs. baseline
             </th>
             <th scope="col">
               Baseline<span> gas</span>
@@ -75,7 +83,7 @@ export function BenchmarkChart({
             <th scope="col">
               Tarn<span> gas</span>
             </th>
-            <th scope="col">Change</th>
+            <th scope="col">Delta</th>
           </tr>
         </thead>
         {rows.map((b) => (
@@ -90,11 +98,10 @@ export function BenchmarkChart({
 
       <footer className={styles.footer}>
         <p>
-          Execution gas on Osaka excludes transaction base and calldata charges. All eleven builds
-          passed fresh kernel replay with <code>leanchecker --fresh</code>. Select a benchmark for
-          fixtures, variants and tradeoffs.
+          Execution gas (excluding tx base &amp; calldata). Bar scale normalized to baseline = 100%.
+          Click any row for variants, tradeoffs, and links to source and upstream baseline repos.
         </p>
-        {moreHref && <Link to={moreHref}>Methodology and reproduction</Link>}
+        {moreHref && <Link to={moreHref}>Methodology &amp; reproduction</Link>}
       </footer>
     </section>
   )
@@ -111,14 +118,20 @@ function Row({
 }) {
   const id = useId()
   const [head, ...rest] = b.measurements
-  // Keep cost increases alongside the primary comparison even when collapsed.
   const visible = [head, ...rest.filter((m) => m.dearer)]
   const variants = rest.filter((m) => !m.dearer)
 
   return (
     <tbody data-open={open}>
       {visible.map((m) => (
-        <tr key={m.label} className={styles.row}>
+        <tr
+          key={m.label}
+          className={styles.row}
+          onClick={(e) => {
+            if ((e.target as HTMLElement).closest('a, button')) return
+            onToggle()
+          }}
+        >
           <th scope="row">
             <button
               type="button"
@@ -130,15 +143,37 @@ function Row({
               <span aria-hidden>{open ? '−' : '+'}</span>
               {b.name}
               {visible.length > 1 && (
-                <span className={styles.variant}> · {m.label.split(' · ')[0]}</span>
+                <span className={styles.variant}> · {m.label.split(' (')[0]}</span>
               )}
             </button>
-            <span className={styles.compact}>
-              {m.baseline ? `vs. ${m.baseline.name}` : 'No baseline recorded'}
+            <span className={styles.subLabel}>
+              {m.label}
+              {m.baseline && (
+                <span className={styles.compactKind}> · {m.baseline.kind}</span>
+              )}
             </span>
           </th>
-          <td className={styles.workload}>{m.label}</td>
-          <td className={styles.reference}>{m.baseline?.name ?? 'None recorded'}</td>
+          <td className={styles.reference}>
+            {m.baseline ? (
+              <div className={styles.refCell}>
+                {m.baseline.repoUrl ? (
+                  <a href={m.baseline.repoUrl} target="_blank" rel="noreferrer">
+                    {m.baseline.name} ↗
+                  </a>
+                ) : (
+                  <span>{m.baseline.name}</span>
+                )}
+                <span className={styles.kindTag} data-kind={kindCategory(m.baseline.kind)}>
+                  {m.baseline.kind}
+                </span>
+              </div>
+            ) : (
+              <span className={styles.none}>No baseline</span>
+            )}
+          </td>
+          <td className={styles.graphCol}>
+            <GasBar measurement={m} />
+          </td>
           <Gas measurement={m} />
         </tr>
       ))}
@@ -149,16 +184,23 @@ function Row({
               <strong>{b.fixture}</strong>
               <p>{b.note}</p>
               {b.tradeoffs.map((note) => (
-                <p key={note}>{note}</p>
+                <p key={note} className={styles.tradeoff}>
+                  {note}
+                </p>
               ))}
               <div className={styles.links}>
-                <Link to={b.href}>Analysis</Link>
-                <Link to={b.source}>Source and fixtures ↗</Link>
+                <Link to={b.href}>Full analysis</Link>
+                <a href={b.source} target="_blank" rel="noreferrer">
+                  Tarn source ↗
+                </a>
+                {head.baseline?.repoUrl && (
+                  <a href={head.baseline.repoUrl} target="_blank" rel="noreferrer">
+                    Upstream baseline ({head.baseline.repoLabel ?? head.baseline.name}) ↗
+                  </a>
+                )}
               </div>
             </div>
             <dl>
-              <dt>Workload</dt>
-              <dd>{visible.map((m) => m.label).join(' / ')}</dd>
               <dt>Runtime</dt>
               <dd>{b.runtime}</dd>
               <dt>Proof modules</dt>
@@ -174,7 +216,7 @@ function Row({
                   <th scope="col">Variant</th>
                   <th scope="col">Baseline</th>
                   <th scope="col">Tarn</th>
-                  <th scope="col">Change</th>
+                  <th scope="col">Delta</th>
                 </tr>
               </thead>
               <tbody>
@@ -182,7 +224,17 @@ function Row({
                   <tr key={m.label}>
                     <th scope="row">
                       {m.label}
-                      {m.baseline && <small>vs. {m.baseline.name}</small>}
+                      {m.baseline && (
+                        <small>
+                          {m.baseline.repoUrl ? (
+                            <a href={m.baseline.repoUrl} target="_blank" rel="noreferrer">
+                              {m.baseline.name} ({m.baseline.kind}) ↗
+                            </a>
+                          ) : (
+                            `${m.baseline.name} (${m.baseline.kind})`
+                          )}
+                        </small>
+                      )}
                     </th>
                     <Gas measurement={m} />
                   </tr>
@@ -193,6 +245,36 @@ function Row({
         </td>
       </tr>
     </tbody>
+  )
+}
+
+function kindCategory(kind: string): 'yul' | 'sol' {
+  return kind.includes('Yul') || kind.includes('asm') ? 'yul' : 'sol'
+}
+
+function GasBar({ measurement: m }: { measurement: Measurement }) {
+  if (!m.baseline) {
+    return <span className={styles.noBar}>—</span>
+  }
+  const ratio = m.tarn / m.baseline.gas
+  // Scale so 100% baseline sits at 85% track width, leaving headroom for +9.84% (110%).
+  const basePos = 85
+  const tarnWidth = Math.min(100, Math.max(6, Math.round(ratio * basePos)))
+  return (
+    <div
+      className={styles.barWrap}
+      title={`Tarn uses ${(ratio * 100).toFixed(1)}% of ${m.baseline.name} execution gas`}
+      aria-hidden="true"
+    >
+      <div className={styles.barTrack}>
+        <span className={styles.baseMark} style={{ left: `${basePos}%` }} />
+        <span
+          className={styles.barFill}
+          data-cost={m.dearer}
+          style={{ width: `${tarnWidth}%` }}
+        />
+      </div>
+    </div>
   )
 }
 

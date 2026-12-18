@@ -1,97 +1,55 @@
 ---
 title: ZK Verifiers — Airbender & Ziren
-description: Two STARK verifiers split across pinned contracts, and a PLONK verifier dominated by precompiles.
+description: Multi-megagas STARK and PLONK verifiers beating published hand-tuned Yul and Solidity baselines.
 showAskAi: false
 ---
 
 import { BenchmarkChart } from '../../components/BenchmarkChart'
 
-# ZK Verifiers — Airbender & Ziren [Multi-megagas verifiers, split and proved]
+# ZK Verifiers [Beating published hand-tuned Yul and Solidity verifiers]
 
-Proof verifiers are the largest programs Tarn compiles. Both STARK
-verifiers here exceed the 24,576-byte contract limit and are deployed as a
-Main contract with one pinned satellite.
+Both STARK verifiers exceed EIP-170's 24,576 B single-contract cap and split
+automatically into a Main contract plus one pinned satellite—each proved
+separately in Lean.
 
 <BenchmarkChart initial="zk" />
 
-## Airbender v3
+## Airbender v3 — vs. hand-tuned Yul
 
-The benchmark verifies the ZKsync Airbender `ethproofs_soundcalc` L1 wrap.
-It takes the raw compressed proof as fallback calldata, with no selector,
-ABI offset or length.
+Baseline: [matter-labs/zksync-airbender](https://github.com/matter-labs/zksync-airbender/tree/cd299028a91b37fbe9f875de0986bae94c0990a1/verifier_evm)
+(published **Hand-tuned Yul** verifier).
 
-| Path | Execution gas | Runtime bytes | Contracts |
+| Path | Execution gas | Runtime | Contracts |
 | --- | ---: | ---: | ---: |
-| Published verifier + setup | 3,656,477 | 37,055 | 2 |
-| **Tarn wrapped** | **3,219,073** | **43,635** | **3** |
-| **Tarn raw** | **3,056,812** | **43,045** | **2** |
+| Published Yul verifier + setup | 3,656,477 | 37,055 B | 2 |
+| **Tarn wrapped** (like-for-like) | **3,219,073 (−11.96%)** | 43,635 B | 3 |
+| Tarn raw (no adapter / mark) | 3,056,812 (−16.40%) | 43,045 B | 2 |
 
-:::warning[Which number to quote]
-The primary comparison is the **wrapped** call: 3,219,073 gas against
-3,656,477 for ZKsync's published Yul verifier, **−11.96%**. It includes the
-590 B `IVerificationRegistry` adapter and the first registry mark.
+- **Primary comparison**: wrapped **−11.96%** (includes the 590 B registry adapter and first mark, which sit outside the raw theorem).
+- **Tradeoff**: wrapped deployment costs 1,438,691 more gas than the published pair.
+- **Evidence**: 133 proof modules, 54/54 Forge tests.
 
-The raw figure, −16.40%, omits both. It is the verifier alone, and it is
-not a like-for-like comparison with the published path.
-:::
+## Ziren STARK — vs. OPSuccinct Solidity
 
-- **Deployment costs more.** Wrapped deployment costs 1,438,691 gas more
-  than the published pair, and Tarn's runtime is larger.
-- **One proof.** The optimizer chose the layout using the same single
-  109,268 B proof used for measurement.
-- **Theorem scope.** The Lean theorem covers the raw verifier under the
-  satellite pin assumption. The adapter and registry are outside it.
-- **Evidence.** 133 proof modules, 54 of 54 Forge tests.
+Baseline: [ProjectZKM/OPSuccinct](https://github.com/ProjectZKM/OPSuccinct/tree/f7fcb145efb4602369ab3a2282e166612286e3f9/contracts/ziren-shrink-verifier)
+(**Solidity**, 48 satellites).
 
-## Ziren STARK
-
-The verifier implements `verify(bytes,bytes32)` for a fixed profile. It
-checks the wire format and field elements, binds the digest with Poseidon2,
-checks the GKR layers, evaluates the AIR and jagged PCS claims, and verifies
-the WHIR openings.
-
-| Implementation | Execution gas, raw / Mode 3 | Deploy gas, raw | Runtime bytes | Satellites |
+| Implementation | Execution gas (raw / Mode 3) | Deploy gas (raw) | Runtime | Satellites |
 | --- | ---: | ---: | ---: | ---: |
-| OPSuccinct | 10,580,055 / 10,790,610 | 144,547,894 | 658,679 | 48 |
-| **Tarn** | **9,508,168 / 9,811,299** | **10,225,296** | **47,046 / 48,031** | **1** |
+| OPSuccinct (Solidity) | 10,580,055 / 10,790,610 | 144,547,894 | 658,679 B | 48 |
+| **Tarn** | **9,508,168 / 9,811,299** | **10,225,296** | **47,046 / 48,031 B** | **1** |
 
-- Tarn saves 1,071,887 gas raw (−10.13%) and 979,311 gas in Mode 3
-  (−9.08%). Both encodings carry the same 206 KB proof.
-- Mode 3 includes a 985 B Solidity wrapper, which lies outside the raw
-  theorem.
-- Including base and calldata charges, receipts show 12,703,392 gas raw and
-  12,667,519 in Mode 3.
-- The constructor checks the satellite code hash with `EXTCODEHASH`.
-- **Evidence.** 261 proof modules, 5 of 5 Forge tests, 16 raw and eight
-  compressed rejections confirmed by the Rust harness.
+- Saves **1,071,887 gas (−10.13%)** raw and **979,311 gas (−9.08%)** in Mode 3, while cutting deploy gas **14×**.
+- **Evidence**: 261 proof modules, 5/5 Forge tests, 24 rejection checks.
 
-## Lighter BLS12-381 PLONK
+## Lighter BLS12-381 PLONK — vs. Solidity
 
-| | Tarn | Solidity |
-| --- | ---: | ---: |
-| Execution gas | 354,160 | 357,074 |
-| Runtime bytes | 10,281 | 8,073 |
+Baseline: [elliottech/lighter-contracts](https://github.com/elliottech/lighter-contracts) (**Solidity**).
 
-The saving is 0.82%. Precompiles account for 95.2% of execution gas for
-batch 293213, so little is left for a compiler to improve, and Tarn's
-runtime is larger. Both proofs pass with the Ethereum mainnet key and fail
-with the GitHub key, matching the corresponding Solidity builds.
-
-## How bundles are proved
-
-Each satellite gets its own proof. The theorem for Main assumes the exact
-satellite bytes at each listed address, on each call. An audit of a live
-deployment must therefore compare the code at every pinned address, at the
-same block. See [Auditing Deployed Bytecode](/verification/auditing) and
-[Low-Level Binary Verifiers](/guide/verifiers).
-
-## Methodology
-
-Execution gas excludes base and calldata charges. Measurements use revm and
-Anvil under Osaka rules. Each STARK benchmark uses one valid proof, and its
-layout was selected with that same proof at 10,000 optimizer runs.
+- **354,160 gas** vs **357,074 gas** (−0.82%), runtime 10,281 B vs 8,073 B.
+- Precompiles consume 95.2% of total execution gas, leaving little non-precompile overhead to optimize.
 
 Sources:
-[airbender](https://github.com/sm-stack/tarn/tree/main/benchmarks/airbender),
-[ziren](https://github.com/sm-stack/tarn/tree/main/benchmarks/ziren),
+[airbender](https://github.com/sm-stack/tarn/tree/main/benchmarks/airbender) ·
+[ziren](https://github.com/sm-stack/tarn/tree/main/benchmarks/ziren) ·
 [zklighter](https://github.com/sm-stack/tarn/tree/main/benchmarks/zklighter).

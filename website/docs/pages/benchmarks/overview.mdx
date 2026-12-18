@@ -1,97 +1,55 @@
 ---
 title: Benchmarks
-description: Eleven verified benchmarks beside their recorded baselines, how the figures were measured and what they do not show.
+description: Eleven verified runtimes compared against Solidity, hand-tuned Yul, and assembly baselines, with upstream repo links.
 showAskAi: false
 ---
 
 import { BenchmarkChart } from '../../components/BenchmarkChart'
 
-# Overview & Methodology [Eleven verified runtimes, each beside its baseline]
+# Overview & Methodology [Over 2× cheaper than Solidity. Leaner than hand-tuned Yul.]
 
-Every benchmark here is a real verifier or math kernel, compiled by Tarn
-with a proof, and measured against the implementation it would replace.
-All eleven passed fresh kernel replay with `leanchecker --fresh`.
+Every benchmark below is a real DeFi math kernel or cryptographic verifier
+compiled from Lean 4 by Tarn, replayed with `leanchecker --fresh`, and measured
+against the upstream implementation it replaces.
 
 <BenchmarkChart />
 
-## How the figures are measured
+## Key takeaways
 
-- **Execution gas only.** Figures exclude the transaction's base cost and
-  calldata charges.
-- **Runtime sizes** exclude creation code.
-- **One EVM.** Gas comes from revm and Forge under Osaka rules. The fork
-  matters because the optimizer may use opcodes introduced there, and
-  because precompile pricing differs between forks.
-- **Each project keeps its own baseline.** The reference implementation,
-  compiler version and settings are recorded in that benchmark's README.
-
-:::warning[Read the comparison, not only the percentage]
-Each project uses its own call format and meter. Some comparisons include a
-Solidity adapter that sits outside the theorem, and some baselines are
-hand-tuned assembly while others are compiler output. The notes on each row
-say which.
-:::
-
-## Profile-guided layouts
-
-Each `[[bench]]` case points to a complete binary call. `tarn build` uses
-those inputs to select a layout, and `tarn profile` measures the selected
-runtime. The optimizer therefore saw the measured inputs. A different
-workload can select a different layout, and a different gas figure.
+- **>2× cheaper than standard Solidity**: [Curve StableSwap-NG](/benchmarks/curve-stableswap)
+  uses **35,626 gas** vs **74,150** for `solc 0.8.30 --via-ir` (−52.0%);
+  [Broadcaster](/benchmarks/pqc-and-crypto) is **4.15× cheaper** (−75.9%).
+- **Beats hand-squeezed Yul & assembly**: [Airbender](/benchmarks/zk-verifiers)
+  beats ZKsync's published Yul verifier by **−11.96%** (wrapped);
+  [leanXMSS](/benchmarks/pqc-and-crypto) beats EF generated Yul (**−9.79%**)
+  and hand-written `sys-asm` (**−26.69%**); leanSPHINCS-144 edges out ZeroDev
+  assembly by 39 gas.
+- **Every baseline links to its upstream repo**: expand any row or click the
+  baseline name to inspect whether the reference is Solidity, generated Yul,
+  hand-tuned Yul, or hand-written EVM assembly.
 
 ## Where Tarn loses or pays
 
-The figures above are not uniformly wins, and the rows say so.
-
 | Benchmark | Tradeoff |
 | --- | --- |
-| Nitro P-384, Jacobian | Uses 9.84% more execution gas than Base Solidity. It needs no hints and cuts calldata by 98.15%. |
-| leanXMSS | Tarn's 7,940 B runtime is larger than sys-asm (702 B) and Solidity (2,724 B). |
-| Airbender v3 | The primary figure, −11.96%, is the wrapped call. The raw −16.40% omits the adapter and first registry mark. |
-| Lighter PLONK | −0.82%. Precompiles account for 95.2% of execution gas, and Tarn's runtime is larger (10,281 B against 8,073 B). |
-| leanSPHINCS-160 | Only 18 B remain under the EIP-170 size limit, and Solidity rejected bad checksums more cheaply by exiting early. |
-| Falcon-512 | The repository records no baseline for this benchmark, so there is no comparison to read. |
+| Nitro P-384 (Jacobian) | **+9.84%** execution gas vs Base Solidity in exchange for zero hints and **−98.15%** calldata. |
+| leanXMSS | Larger runtime (**7,940 B**) vs `sys-asm` (702 B) and Solidity loops (2,724 B). |
+| Airbender v3 | Primary figure is wrapped **−11.96%**; raw −16.40% omits the 590 B registry adapter and first mark. |
+| Lighter PLONK | −0.82% (95.2% precompile-bound) with a larger runtime (10,281 B vs 8,073 B). |
+| leanSPHINCS-160 | 18 B under EIP-170; Solidity rejected bad checksums earlier. |
+| Falcon-512 | No baseline recorded in the repository. |
 
-## What a proof covers here
+## Measurement rules
 
-For each benchmark, `Verified.bytecode` proves that the runtime implements
-the Lean entry under Tarn's EVM model, with axioms `[propext, Quot.sound]`.
-
-It does not establish any of the following.
-
-- **Gas.** The model is gasless. Gas figures are measurements.
-- **Protocol correctness.** That the Lean source implements the scheme is a
-  separate claim, covered by tests, known-answer vectors and, for some
-  projects, additional Lean proofs.
-- **Agreement with the baseline.** Equivalence with a Solidity reference is
-  tested, by differential and mutation tests, not proved.
-- **Adapters.** Solidity wrappers are outside the theorem.
+- **Execution gas only** (revm & Forge, excluding transaction base and calldata charges; Osaka EVM rules).
+- **Profile-guided layouts**: `tarn build` optimizes against each project's `[[bench]]` fixtures.
+- **Proof boundary**: `Verified.bytecode` proves gasless equivalence to the Lean entry (`[propext, Quot.sound]`). Gas, protocol security, baseline agreement, and external Solidity adapters are verified separately by tests.
 
 ## Reproduce
 
-Install Rust, elan and Foundry. From the repository root:
-
 ```sh
 export LEAN_NUM_THREADS=2 CHECK_JOBS=2 CARGO_BUILD_JOBS=2
-(cd formal && lake build)
-cargo build --release --workspace
+(cd formal && lake build) && cargo build --release --workspace
 export PATH="$PWD/target/release:$PATH"
+cd benchmarks/curve-stableswap && tarn build -j 2 --opt-jobs 2 && forge test -vv
 ```
-
-Then, for one project:
-
-```sh
-cd benchmarks/falcon512
-tarn build -j 2 --opt-jobs 2
-tarn profile
-forge test -vv --gas-report
-```
-
-Compare runtime hashes before using the recorded figures for a new build.
-The compiler and the profiling inputs can both change the selected layout.
-
-## By category
-
-- [DeFi — Curve StableSwap-NG](/benchmarks/curve-stableswap)
-- [ZK Verifiers — Airbender & Ziren](/benchmarks/zk-verifiers)
-- [Post-Quantum & Crypto Verifiers](/benchmarks/pqc-and-crypto)

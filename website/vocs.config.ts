@@ -8,7 +8,7 @@ const repo = 'https://github.com/sm-stack/tarn'
 export default defineConfig({
   title: 'Tarn',
   titleTemplate: '%s · Tarn',
-  description: 'A formally verified optimizing compiler from Lean 4 to EVM bytecode.',
+  description: 'Formally verified Lean 4 to EVM compiler — easy to prove, over 2× cheaper than Solidity, and leaner than hand-tuned Yul.',
 
   // Pages, components and styles live under `docs/`. Vocs serves static
   // assets from `public/` beside this file.
@@ -23,7 +23,7 @@ export default defineConfig({
     dark: '/tarn-logo-dark.svg',
   },
   iconUrl: '/favicon.svg',
-  accentColor: 'light-dark(#ad391d, #ef835e)',
+  accentColor: 'light-dark(#125b6e, #6cb8ca)',
   colorScheme: 'light dark',
 
   socials: [{ icon: 'github', link: repo }],

@@ -131,16 +131,32 @@
 
 .landscape {
   margin: clamp(24px, 2.4vw, 44px) calc(-1 * var(--tarn-margin)) 0;
-  height: clamp(136px, 13vw, 248px);
+  height: clamp(148px, 14vw, 232px);
   position: relative;
   border-bottom: 1px solid var(--tarn-rule-dark);
+  overflow: hidden;
+  background: linear-gradient(
+    to bottom,
+    transparent 0%,
+    transparent 70%,
+    color-mix(in srgb, var(--tarn-accent) 7%, var(--tarn-bg)) 70%,
+    color-mix(in srgb, var(--tarn-accent) 12%, var(--tarn-bg)) 100%
+  );
 }
 
-.landscape::before {
-  content: '';
+.ridge {
   position: absolute;
-  inset: 0;
+  inset: 0 0 30% 0;
   background: var(--tarn-ink);
+  mask: url('/range.webp') center bottom / 100% 100% no-repeat;
+}
+
+.reflection {
+  position: absolute;
+  inset: 70% 0 0 0;
+  background: var(--tarn-accent);
+  opacity: 0.24;
+  transform: scaleY(-1);
   mask: url('/range.webp') center bottom / 100% 100% no-repeat;
 }
 
@@ -253,7 +269,7 @@
   .lead { margin: 20px 0 12px; }
   .abstract { font-size: 16px; }
   .listing pre { font-size: 13px; }
-  .landscape::before { mask-size: auto 100%; mask-position: 64% 100%; }
+  .ridge, .reflection { mask-size: auto 100%; mask-position: 64% 100%; }
   .landscape svg { display: none; }
   .page [data-tarn-title]::before { margin-right: 10px; font-size: 11px; }
 }

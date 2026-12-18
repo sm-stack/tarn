@@ -1,6 +1,6 @@
 ---
 title: Tarn
-description: A formally verified optimizing compiler from Lean 4 to EVM bytecode. Each build pairs a runtime with a Lean theorem about those exact bytes.
+description: Formally verified Lean 4 to EVM compiler — easy to prove, over 2× cheaper than Solidity, and leaner than hand-tuned Yul.
 layout: minimal
 content:
   width: full
@@ -10,7 +10,7 @@ showAskAi: false
 ---
 
 import { BenchmarkChart } from '../components/BenchmarkChart'
-import { LandingPage, Masthead, Chapter, Steps, Step, Transcripts } from '../components/Landing'
+import { LandingPage, Masthead, Chapter, Steps, Step } from '../components/Landing'
 import { PipelineDiagram } from '../components/PipelineDiagram'
 import { TcbCard } from '../components/TcbCard'
 
@@ -22,17 +22,17 @@ import { TcbCard } from '../components/TcbCard'
 
 <Chapter title="Translation validation" href="/verification/how-it-works" link="Verification guide">
 
-The Rust optimizer searches for a low-cost layout using your calls. It
-submits the runtime and a witness to a checker proved sound in Lean.
-Select a stage to inspect what the kernel checks.
+Write imperative Lean 4 (`tarn_do`). An untrusted Rust optimizer searches for a
+low-gas layout and submits the bytecode plus a witness to a checker proved sound
+once in Lean. Need contract-level invariants? Prove them in ~20 lines with
+[`Tarn.Spec` and `vcgen`](/verification/tarn-spec) and lift straight to
+`Verified.code`.
 
 <PipelineDiagram />
 
-Tarn targets stateless and view contracts, including verifiers and math
-kernels. The theorem covers returns and reverts under a gasless EVM model.
-[Gas sufficiency and memory bounds](/reference/limits) require separate
-evidence. To prove a property of the source and carry it through to the
-deployed bytes, use [`Tarn.Spec` and `vcgen`](/verification/tarn-spec).
+Today Tarn compiles stateless `View` contracts (math kernels and verifiers).
+Stateful `Tx` contracts, **Glamsterdam**, and **Frame transactions** are on the
+[roadmap](/reference/limits#roadmap).
 
 </Chapter>
 
@@ -42,12 +42,12 @@ deployed bytes, use [`Tarn.Spec` and `vcgen`](/verification/tarn-spec).
 
 </Chapter>
 
-<Chapter title="Build and audit" href="/getting-started/installation" link="Installation guide">
+<Chapter title="Quickstart" href="/getting-started/installation" link="Installation guide">
 
-Install Rust with Cargo and elan. On the first build, elan fetches the pinned Lean 4.36.0 toolchain.
+Requires Rust (Cargo) and `elan` (auto-fetches Lean 4.36.0).
 
 <Steps>
-  <Step title="Build the CLI" note="The compiler is one binary, `tarn`. Run `tarn doctor` to check your tools and the pinned Lean version.">
+  <Step title="Build the CLI" note="Compile `tarn` and check your environment with `tarn doctor`.">
 
 ```sh
 git clone https://github.com/sm-stack/tarn && cd tarn
@@ -57,22 +57,15 @@ tarn doctor
 ```
 
   </Step>
-  <Step title="Create a project" note="`tarn init` writes `src/Main.lean` and a `Tarn.toml` with two tests.">
+  <Step title="Create and ship" note="`tarn ship` runs check, test, build, inspect, verify and fresh-kernel audit in order.">
 
 ```sh
-tarn init sum
-cd sum
-```
-
-  </Step>
-  <Step title="Verify the runtime" note="Run check, test, build, inspect, verify and audit in order. The command stops at the first failure.">
-
-```sh
+tarn init sum && cd sum
 tarn ship
 ```
 
   </Step>
-  <Step title="Audit deployed bytecode" note="Compare the bytes at an address with `Verified.code` and replay the proof.">
+  <Step title="Audit on-chain bytes" note="Fetch deployed runtime code and verify it matches `Verified.code` byte for byte.">
 
 ```sh
 cast code "$ADDRESS" --rpc-url "$RPC_URL" > deployed.hex
@@ -81,8 +74,6 @@ tarn audit deployed.hex
 
   </Step>
 </Steps>
-
-<Transcripts />
 
 </Chapter>
 

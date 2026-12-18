@@ -9,8 +9,6 @@
 // CLI prints with values that vary by run (timings, gas per test) are
 // left out and marked with an `elide` line rather than filled in.
 
-import { pinnedFiles } from './tcb.ts'
-
 export type Tone = 'plain' | 'dim' | 'ok' | 'accent' | 'stage' | 'prompt'
 export type Line = { tone?: Tone; parts: (string | [text: string, tone: Tone])[] } | 'elide'
 
@@ -29,14 +27,6 @@ export type Example = {
 }
 
 const axioms: [string, Tone] = ['[propext, Quot.sound]', 'accent']
-
-// `tarn audit` prints the pinned files in this order.
-const auditOrder = ['Lang.lean', 'Plain.lean', 'Evm.lean', 'Check.lean', 'Core.lean']
-const hashLines: Line[] = auditOrder.map((name) => {
-  const file = pinnedFiles.find((f) => f.file === name)
-  if (!file) throw new Error(`no digest recorded for ${name}`)
-  return { tone: 'dim', parts: [`  ${name} SHA-256 ${file.sha256}`] }
-})
 
 export const examples: Example[] = [
   {
@@ -111,22 +101,13 @@ def add (a b : U256) : View U256 := tarn_do
       },
       { parts: [['Audit passed', 'ok'], ' · CurveStableSwap · 2272 B identical to Verified.code'] },
       {
-        tone: 'dim',
-        parts: [
-          '  Supplied & proved runtime SHA-256 e9d5c34a8d87c8f89ca399ba9774816eb1d9098500137ed3beecc932f6ae821a',
-        ],
-      },
-      {
         parts: [
           '  Verified.bytecode (cd : Tarn.Call) : Tarn.Runs cd code (Tarn.Outcome.of (contract.entry cd))',
         ],
       },
       { parts: ['  Compiled kernel type checked · fresh replay of all modules'] },
-      'elide',
-      ...hashLines,
     ],
     note: 'A helper of the invariant solver: checked U256 multiplication and division in a loop over calldata words. The benchmark runtime is 2,272 B.',
-    caption:
-      'Abridged. The runtime size and digest are those recorded for this benchmark. The five file digests are from commit 08287ae.',
+    caption: 'Abridged output from auditing the 2,272 B Curve StableSwap-NG runtime.',
   },
 ]

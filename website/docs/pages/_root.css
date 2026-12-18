@@ -4,15 +4,17 @@
 :root {
   --vocs-font-family: 'Inter Variable', 'Helvetica Neue', system-ui, sans-serif;
   --vocs-font-family-mono: 'JetBrains Mono Variable', ui-monospace, Menlo, monospace;
-  --tarn-bg: light-dark(#faf9f6, #111110);
-  --tarn-sheet: light-dark(#f3f1ec, #1b1b19);
-  --tarn-ink: light-dark(#141413, #ecebe6);
-  --tarn-text: light-dark(#353530, #d4d2ca);
-  --tarn-soft: light-dark(#67665e, #aaa89e);
-  --tarn-rule: light-dark(#d6d4cb, #383834);
-  --tarn-rule-dark: light-dark(#a5a399, #67665e);
+  --tarn-bg: light-dark(#f8f9f8, #0e1315);
+  --tarn-sheet: light-dark(#eff2f1, #161e21);
+  --tarn-ink: light-dark(#11181a, #e6eff1);
+  --tarn-text: light-dark(#283438, #c8d6da);
+  --tarn-soft: light-dark(#5a696e, #8ca0a6);
+  --tarn-rule: light-dark(#d2dcde, #273439);
+  --tarn-rule-dark: light-dark(#8fa1a6, #50646b);
   --tarn-accent: var(--vocs-color-accent);
+  --tarn-warn: light-dark(#a63a28, #e07a66);
   --tarn-tint: color-mix(in srgb, var(--tarn-accent) 8%, var(--tarn-bg));
+  --tarn-warn-tint: color-mix(in srgb, var(--tarn-warn) 7%, var(--tarn-bg));
   --tarn-width: 1160px;
   --tarn-margin: max(5vw, (100vw - var(--tarn-width)) / 2);
 
@@ -21,7 +23,7 @@
   --vocs-background-color-surfaceMuted: var(--tarn-sheet);
   --vocs-background-color-surfaceTint: var(--tarn-sheet);
   --vocs-background-color-code-block: var(--tarn-sheet);
-  --vocs-background-color-inline-code: light-dark(#eeece6, #252521);
+  --vocs-background-color-inline-code: light-dark(#e7ecec, #1d272b);
   --vocs-background-color-code-highlighted: var(--tarn-tint);
   --vocs-background-color-blockquote: var(--tarn-sheet);
   --vocs-border-color-code-highlighted: var(--tarn-accent);
@@ -37,8 +39,8 @@
   --vocs-color-blue: var(--tarn-ink);
   --vocs-color-green: var(--tarn-ink);
   --vocs-color-iris: var(--tarn-ink);
-  --vocs-color-yellow: var(--tarn-accent);
-  --vocs-color-red: var(--tarn-accent);
+  --vocs-color-yellow: var(--tarn-warn);
+  --vocs-color-red: var(--tarn-warn);
 
   --vocs-text-h1: clamp(2rem, 3.6vw, 2.875rem);
   --vocs-text-h2: 1.625rem;
@@ -301,12 +303,12 @@ aside[data-v-callout] {
   line-height: 1.6;
 }
 aside[data-v-callout]:is([data-v-context=warning], [data-v-context=danger]) {
-  border-color: var(--tarn-accent);
-  background: var(--tarn-tint);
+  border-color: var(--tarn-warn);
+  background: var(--tarn-warn-tint);
 }
 [data-v-callout-icon] { color: var(--tarn-ink); }
 aside:is([data-v-context=warning], [data-v-context=danger]) [data-v-callout-icon] {
-  color: var(--tarn-accent);
+  color: var(--tarn-warn);
 }
 
 @media (min-width: 1080px) and (max-width: 1199px) {

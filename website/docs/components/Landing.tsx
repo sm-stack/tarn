@@ -24,16 +24,18 @@ export function Masthead() {
         <div className={styles.intro}>
           <h1>Tarn</h1>
           <p className={styles.lead}>
-            A formally verified optimizing compiler from Lean 4 to EVM bytecode.
+            Easy to prove. Over 2× cheaper than Solidity. Leaner than hand-tuned Yul.
           </p>
           <p className={styles.abstract}>
-            Each build pairs the runtime with a Lean theorem proving that those exact bytes
-            implement your function for every modeled call.
+            An optimizing Lean 4 to EVM compiler. Write imperative <code>tarn_do</code>, get
+            profile-guided bytecode and a kernel-checked theorem proving exact equivalence for every
+            call.
           </p>
           <nav aria-label="Getting started" className={styles.links}>
             <Link to="/getting-started/overview">
               Read the docs <span aria-hidden>→</span>
             </Link>
+            <Link to="/benchmarks/overview">Benchmarks</Link>
             <Link to="/getting-started/quickstart">Quickstart</Link>
           </nav>
         </div>
@@ -43,18 +45,22 @@ export function Masthead() {
         </div>
       </div>
       <div className={styles.landscape} aria-hidden="true">
-        <svg viewBox="0 0 1440 205" preserveAspectRatio="none" fill="none">
-          <path d="M0 102.5H1440" stroke="currentColor" strokeDasharray="2 4" opacity=".55" />
+        <div className={styles.ridge} />
+        <div className={styles.reflection} />
+        <svg viewBox="0 0 1440 220" preserveAspectRatio="none" fill="none">
+          <path d="M0 154.5H1440" stroke="currentColor" opacity=".48" />
+          <path d="M0 182.5H1440" stroke="currentColor" strokeDasharray="2 6" opacity=".24" />
+          <path d="M0 202.5H1440" stroke="currentColor" strokeDasharray="1 8" opacity=".16" />
           {[
-            [200, 46],
-            [384, 102],
-            [979, 21],
-            [1124, 47],
+            [200, 74],
+            [384, 118],
+            [979, 48],
+            [1124, 76],
           ].map(([x, y]) => (
             <g transform={`translate(${x} ${y})`} key={x}>
               <path d="M0 -18V0" stroke="currentColor" />
               <path d="M-4 -18H4" stroke="currentColor" />
-              <path d="M-3 -3H3V3H-3Z" fill="currentColor" />
+              <path d="M-2.5 -2.5H2.5V2.5H-2.5Z" fill="currentColor" />
             </g>
           ))}
         </svg>

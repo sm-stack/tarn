@@ -145,7 +145,7 @@ const stages: Stage[] = [
     ),
     points: [
       <>
-        <code>tarn audit</code> pins the SHA-256 of all five files to the CLI build.
+        <code>tarn audit</code> pins all five files to the CLI build automatically.
       </>,
       <>
         The compilation theorem depends on exactly <code>[propext, Quot.sound]</code>. No{' '}

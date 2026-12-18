@@ -1,16 +1,16 @@
 .root {
   container: audit / inline-size;
-  line-height: 1.65;
+  line-height: 1.6;
 }
-.root p { max-width: 80ch; }
+.root p { max-width: 76ch; }
 .root table {
   width: 100%;
-  margin-block: 24px;
+  margin-block: 20px;
   border-block: 1px solid var(--tarn-rule-dark);
   text-align: left;
   font-size: 14px;
 }
-.root th, .root td { padding: 12px 10px; }
+.root th, .root td { padding: 10px 10px; }
 .root th, .root td:nth-child(2) { font-family: var(--vocs-font-family-mono); }
 .root th { font-weight: 550; color: var(--tarn-ink); }
 .root thead th {
@@ -21,33 +21,13 @@
   color: var(--tarn-soft);
   letter-spacing: 0.055em;
 }
-.root thead span { text-transform: none; letter-spacing: 0; }
-.root tr > :nth-child(2) { text-align: right; }
+.root tr > :nth-child(2) { text-align: right; white-space: nowrap; }
 .root tbody tr { border-top: 1px solid var(--tarn-rule); }
 .root [data-layer=checker] { border-color: var(--tarn-rule-dark); }
 .root [data-layer=checker] th { color: var(--tarn-accent); }
 .root td:nth-child(3) { color: var(--tarn-soft); }
-.root td:last-child { width: 292px; }
-.digest, .command {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 10px;
-}
-.digest code {
-  font-size: 12px;
-  overflow-wrap: anywhere;
-  user-select: all;
-  letter-spacing: 0.012em;
-}
-.command {
-  margin-top: 16px;
-  background: var(--tarn-sheet);
-  padding: 10px 10px 10px 18px;
-  font-size: 15px;
-  overflow-wrap: anywhere;
-}
-.outside { margin-top: 24px; font-size: 14px; }
+
+.outside { margin-top: 18px; font-size: 14px; }
 .outside summary {
   cursor: pointer;
   color: var(--tarn-ink);
@@ -73,25 +53,7 @@
 .outside dt { font-weight: 550; color: var(--tarn-ink); }
 .outside code { color: var(--tarn-soft); font-weight: 400; }
 
-@container audit (min-width: 990px) {
-  .root td:last-child { width: 558px; }
-}
-@container audit (max-width: 989px) {
+@container audit (max-width: 600px) {
   .root th, .root td { padding-inline: 6px; font-size: 13px; }
-  .digest code { max-width: 33ch; }
-}
-@container audit (max-width: 654px) {
-  .root table, .root thead, .root tbody { display: block; }
-  .root tr {
-    display: grid;
-    grid-template-columns: 1fr auto;
-    row-gap: 4px;
-    padding-block: 12px;
-  }
-  .root th, .root td { padding: 0; }
-  .root tr > :nth-child(n+3), .root td:last-child { grid-column: 1 / -1; width: 100%; }
-  .root thead tr { background: var(--tarn-sheet); padding-inline: 8px; }
-  .root thead th:nth-child(3) { display: none; }
-  .digest code { font-size: min(12px, 4.28cqi); }
   .outside dl > div { grid-template-columns: 1fr; gap: 4px; }
 }

@@ -1,4 +1,4 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32" role="img" aria-label="Tarn">
-  <style>path{fill:#bd3a19}@media (prefers-color-scheme:dark){path{fill:#ef835e}}</style>
-  <path fill="#bd3a19" d="M1 2h30v6H1zM1 10h30l-6 6h-6v14h-6V16H7z"/>
+  <style>path{fill:#125b6e}@media (prefers-color-scheme:dark){path{fill:#6cb8ca}}</style>
+  <path fill="#125b6e" d="M1 2h30v6H1zM1 10h30l-6 6h-6v14h-6V16H7z"/>
 </svg>

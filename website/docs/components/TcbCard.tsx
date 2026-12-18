@@ -1,5 +1,4 @@
-import { CopyButton } from './CopyButton'
-import { outside, pinnedAt, pinnedFiles, verifyCommand } from './data/tcb'
+import { outside, pinnedFiles } from './data/tcb'
 import styles from './TcbCard.module.css'
 
 const coreLines = pinnedFiles.filter((f) => f.layer === 'core').reduce((sum, f) => sum + f.lines, 0)
@@ -8,19 +7,16 @@ export function TcbCard() {
   return (
     <section className={styles.root} data-tarn aria-label="Trusted computing base">
       <p>
-        Four files define the Core Semantic TCB ({coreLines.toLocaleString('en-US')} lines). The
-        fifth, <code>Check.lean</code>, contains the checker proved sound against those definitions.{' '}
-        <code>tarn audit</code> pins all five by SHA-256.
+        Four files define the Core Semantic TCB ({coreLines.toLocaleString('en-US')} lines), and{' '}
+        <code>Check.lean</code> is the checker proved sound against them. <code>tarn audit</code>{' '}
+        pins all five files and requires exact axioms <code>[propext, Quot.sound]</code>.
       </p>
-      <table aria-label={`File digests at commit ${pinnedAt}`}>
+      <table aria-label="Pinned TCB files">
         <thead>
           <tr>
             <th scope="col">File</th>
             <th scope="col">Lines</th>
             <th scope="col">Role</th>
-            <th scope="col">
-              SHA-256 <span>at {pinnedAt}</span>
-            </th>
           </tr>
         </thead>
         <tbody>
@@ -29,34 +25,15 @@ export function TcbCard() {
               <th scope="row">{f.file}</th>
               <td>{f.lines.toLocaleString('en-US')}</td>
               <td>{f.role}</td>
-              <td>
-                <div className={styles.digest}>
-                  <code>
-                    {f.sha256.slice(0, 32)}
-                    <wbr />
-                    {f.sha256.slice(32)}
-                  </code>
-                  <CopyButton value={f.sha256} label={`Copy SHA-256 of ${f.file}`} />
-                </div>
-              </td>
             </tr>
           ))}
         </tbody>
       </table>
 
-      <p>
-        Run this in a reviewed checkout at <code>{pinnedAt}</code> and compare the output with the
-        five digests in the audit report.
-      </p>
-      <div className={styles.command}>
-        <code>{verifyCommand}</code>
-        <CopyButton value={verifyCommand} label="Copy command" />
-      </div>
       <details className={styles.outside}>
         <summary>Outside the trust boundary</summary>
         <p>
-          A bug in these components can prevent a proof from succeeding. It cannot make an incorrect
-          runtime pass.
+          A bug in these components can stop a build from proving. It cannot certify wrong bytecode.
         </p>
         <dl>
           {outside.map((o) => (

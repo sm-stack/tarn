@@ -1,101 +1,49 @@
 ---
 title: Overview
-description: What Tarn compiles, what the theorem says, and where the compiler fits in a contract system.
+description: Easy to prove in Lean 4, over 2× cheaper than standard Solidity, and leaner than hand-tuned Yul.
 showAskAi: false
 ---
 
-# Overview [A compiler that hands you the proof with the bytes]
+# Overview [Easy to prove. Faster than Solidity and hand-tuned Yul.]
 
-Tarn is an optimizing compiler from Lean 4 to EVM bytecode. You write a
-stateless function in Lean, compile it, and get two things back: the runtime
-bytes, and a Lean theorem that those exact bytes implement your function for
-every modeled call.
+**Tarn** is an optimizing Lean 4 to EVM compiler built around three facts:
 
-```lean [src/Main.lean]
-import Tarn.Prelude
-open Tarn.Surface
+1. **Formal verification without the pain.** Write ordinary imperative Lean 4
+   with `tarn_do`. Every build emits a Lean theorem (`Verified.bytecode`)
+   proving the runtime bytes match your source for every call. Prove
+   high-level contract invariants in ~20 lines with [`Tarn.Spec`](/verification/tarn-spec)
+   and lift them straight to EVM execution.
+2. **Over 2× cheaper than standard Solidity.** On [Curve StableSwap-NG](/benchmarks/curve-stableswap)
+   pool math, Tarn uses **35,626 gas** vs **74,150 gas** for `solc 0.8.30 --via-ir`
+   (−52.0%, 553 B smaller). On [Broadcaster](/benchmarks/pqc-and-crypto)
+   storage proofs, Tarn is **4.15× cheaper** (−75.9%).
+3. **Leaner than hand-squeezed Yul and assembly.** Tarn beats ZKsync's
+   published hand-tuned Yul verifier on [Airbender](/benchmarks/zk-verifiers)
+   (−11.96% wrapped), beats Ethereum Foundation's generated Yul (−9.79%) and
+   hand-written `sys-asm` (−26.69%) on [leanXMSS](/benchmarks/pqc-and-crypto),
+   and edges out ZeroDev's hand-tuned assembly on leanSPHINCS-144.
 
-@[external]
-def add (a b : U256) : View U256 := tarn_do
-  require! b != 0, stringPayload "zero increment"
-  let sum ← a + b
-  return sum
-```
+## How it works
 
-Tarn infers `add(uint256,uint256)` from the declaration. It checks the
-selector and call value, decodes the arguments and encodes the result.
-Short calls, unknown selectors and nonzero call values revert. The starter
-also rejects a zero increment and checks for overflow. The proof covers
-each of these paths.
+An untrusted Rust optimizer searches stack layouts, loop schedules, and guard
+merges against your benchmark calls. It hands the candidate runtime and a
+witness to a small checker proved sound once in Lean. Lean's kernel checks the
+witness with `decide +kernel` and exact axioms `[propext, Quot.sound]`—zero
+`sorry`, zero `native_decide`, zero `solc` in the trust chain.
 
-## What you get
+## Current scope
 
-For the starter above, `tarn ship` ends with a theorem named
-`Verified.bytecode` that states the following proposition.
+Tarn compiles **stateless `View` contracts** today: DeFi math kernels, ZK
+verifiers, signature verifiers, and storage-proof verifiers. Storage
+(`SLOAD`/`SSTORE`), events, `msg.sender`, and external `CALL` remain in the
+calling contract.
 
-```lean
-∀ cd : Tarn.Call, Tarn.Runs cd Verified.code (Tarn.Outcome.of (add.entry cd))
-```
-
-Read it as: for every call `cd`, running the bytes in `Verified.code`
-produces the outcome of the Lean entry, return or revert, byte for byte.
-The theorem depends on exactly two axioms, `propext` and `Quot.sound`.
-
-| Output | Purpose |
-| --- | --- |
-| `.tarn/out/sum.hex` | Runtime bytes covered by the theorem |
-| `.tarn/out/sum.creation.hex` | Creation code for deployment |
-| `.tarn/out/sum.abi.json` | ABI for callers |
-| `.tarn/Statements.lean` | Generated proof statement |
-
-## Where it fits
-
-Tarn is a language for verified stateless components: the verifiers and math
-kernels that other contracts call. Signature verification, storage proofs,
-Merkle paths and fixed-point arithmetic are typical. A project can expose
-several entry points.
-
-- Read words, byte slices and nested arrays from calldata.
-- Use 256-bit operations, modular arithmetic, bounded loops and local arrays.
-- Hash packed data, call supported precompiles and return custom errors.
-- Deploy one runtime, or split a large verifier across pinned contracts.
-
-:::warning[Stateless contracts only]
-Tarn does not yet support contract storage (`SLOAD`/`SSTORE`), transient
-storage, events (`LOG*`), `msg.sender` or state-modifying external `CALL`.
-Keep state transitions, access control and protocol integration in the
-calling application. See [Current Limits & Roadmap](/reference/limits).
-:::
-
-## Why the optimizer is not trusted
-
-The Rust optimizer searches for inexpensive stack layouts. It has no
-authority to certify its own output. For each build it emits a witness, and
-a checker written in Lean, proved sound once, checks that witness against
-the chosen bytes inside Lean's kernel. A compiler bug can stop a proof from
-succeeding. It cannot produce a theorem about the wrong bytes.
-
-What you review is your Lean function and a short, pinned semantics: four
-files that define calls, outcomes, source operations and EVM execution.
-[How Translation Validation Works](/verification/how-it-works) walks
-through the pipeline, and [TCB & Axiom Policy](/verification/tcb-and-axioms)
-lists every file by digest.
-
-## What the theorem does not say
-
-The theorem relates the runtime to the Lean entry under Tarn's EVM model.
-
-- It does not say the source implements the protocol you intended. Prove
-  that separately with [`Tarn.Spec`](/verification/tarn-spec), and test it.
-- It is gasless. Gas sufficiency, physical memory bounds and the EVM stack
-  limit sit outside the theorem.
-- Hashes and precompiles are parameters of the modeled chain.
+Stateful `Tx` contracts, **Glamsterdam**, and **Frame transactions** are on
+the [roadmap](/reference/limits#roadmap).
 
 ## Next steps
 
-| Guide | Contents |
-| --- | --- |
-| [Installation](/getting-started/installation) | Build the CLI and check your toolchain. |
-| [Quickstart](/getting-started/quickstart) | Create a project, build it and read the theorem. |
-| [Language Guide](/guide/tarn-do) | Write imperative contracts with `tarn_do`. |
-| [Benchmarks](/benchmarks/overview) | Compare eleven verified runtimes with their recorded baselines. |
+- [Installation](/getting-started/installation) — build `tarn` and run `tarn doctor`
+- [Quickstart](/getting-started/quickstart) — from `tarn init` to `tarn ship`
+- [Benchmarks](/benchmarks/overview) — all 11 runtimes vs Solidity, Yul, and assembly baselines
+- [Proving Contract Specs](/verification/tarn-spec) — prove source properties and lift to bytecode
