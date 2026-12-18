@@ -8,6 +8,7 @@ import Tarn.Surface.For
 import Tarn.Surface.PlainProps
 import Tarn.Surface.ArrPlain
 import Tarn.Proof.Lower
+import Tarn.Surface.Read.StdDo
 import Tarn.Surface.Forward
 import Tarn.Precompiles
 
@@ -765,12 +766,18 @@ def checkControl (name : Name) : MetaM Unit := do
   for n in defs do
     let some (.defnInfo d) := env.find? n | continue
     let used := d.value.getUsedConstants
-    if [``ForIn.forIn, ``ForIn'.forIn', ``loopExc, ``loopId].any used.contains then
+    -- Only the Action range instance has a proved route to Core.forLoop.
+    let stdDo := used.contains ``Surface.StdDo.run
+    let foreignLoop := used.contains ``ForIn.forIn && (!stdDo ||
+      (d.value.find? fun e => e.isAppOfArity ``ForIn.forIn 4 &&
+        !e.appArg!.isConstOf ``Surface.StdDo.range).isSome)
+    if foreignLoop || [``ForIn'.forIn', ``loopExc, ``loopId].any used.contains then
       throwError "legacy do-loop/ForIn is unsupported in '{n}', use tarn_do"
 
-    -- Hand-written Core terms bypass tarn_do's operand elaborator.
+    -- Hand-written Core terms and Lean do bypass tarn_do's operand elaborator.
     -- Check scalar helpers before lowerValue can expand their definitions.
-    if used.any (fun op => op.getPrefix == `Tarn.Core && op != ``Core.rangeMay && op != ``Core.rangePure) then
+    if stdDo || used.any (fun op =>
+        op.getPrefix == `Tarn.Core && op != ``Core.rangeMay && op != ``Core.rangePure) then
       for c in used do
         unless defs.contains c do continue
         let some (.defnInfo helper) := env.find? c | continue
