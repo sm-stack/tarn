@@ -1,6 +1,7 @@
 ---
 title: Post-Quantum & Crypto Verifiers
 description: Hash-based and lattice signature verifiers, storage proofs and P-384 ECDSA, with their tradeoffs stated.
+showAskAi: false
 ---
 
 import { BenchmarkChart } from '../../components/BenchmarkChart'
@@ -63,7 +64,7 @@ measurements exclude registration, key preparation and deployment.
 
 827,495 gas for ETHFALCON KAT 16, in a 4,675 B runtime. The 100 known-answer
 tests averaged 829,083.15 gas. The repository records no baseline for this
-benchmark, so the chart shows no comparison. Its Keccak-CTR hash-to-point
+benchmark, so the table shows no comparison. Its Keccak-CTR hash-to-point
 is incompatible with standard SHAKE-256 signatures. The verifier uses a prepared key and
 ETHFALCON's Keccak-CTR variant. Coverage includes 5,000 differential cases,
 and all 512 noncanonical keys reverted.

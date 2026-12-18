@@ -1,23 +1,6 @@
 .mark {
-  display: block;
-}
-
-.lit {
-  fill: light-dark(#38bdf8, #bae6fd);
-}
-
-.shade {
-  fill: light-dark(#0284c7, #38bdf8);
-}
-
-.ripple1 {
-  fill: light-dark(#0284c7, #0ea5e9);
-}
-
-.ripple2 {
-  fill: light-dark(#38bdf8, #0284c7);
-}
-
-.ripple3 {
-  fill: light-dark(#bae6fd, #075985);
+  width: 22px;
+  height: 22px;
+  mask: url('/tarn-mark-light.svg') center / contain no-repeat;
+  background: var(--tarn-accent);
 }

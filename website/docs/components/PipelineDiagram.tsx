@@ -6,20 +6,17 @@
 // of the design: a search finds the bytes, and a proved checker in Lean
 // decides whether they are accepted.
 
-import { type ReactNode, useState } from 'react'
+import { type ReactNode, useId, useState } from 'react'
 import styles from './PipelineDiagram.module.css'
-
-type Trust = 'yours' | 'checked' | 'untrusted' | 'pinned'
 
 type Stage = {
   id: string
-  step: string
   title: string
-  trust: Trust
+  node: string
   trustLabel: string
   /** Shown beside the title. */
   count?: string
-  /** Shown on the card. */
+  /** References for the selected stage. */
   parts: ReactNode[]
   /** Shown in the detail panel. */
   summary: ReactNode
@@ -31,10 +28,9 @@ type Stage = {
 const stages: Stage[] = [
   {
     id: 'source',
-    step: '01',
     title: 'Lean contract',
-    trust: 'yours',
-    trustLabel: 'You write and review',
+    node: 'Lean contract',
+    trustLabel: 'Specification',
     parts: [
       <code key="a">import Tarn.Prelude</code>,
       <>
@@ -46,8 +42,8 @@ const stages: Stage[] = [
     ],
     summary: (
       <>
-        A contract is an ordinary Lean function that returns a <code>View</code>. The theorem at
-        the end of the pipeline is stated about this function, so it is the specification.
+        A contract is an ordinary Lean function that returns a <code>View</code>. The theorem at the
+        end of the pipeline is stated about this function, so it is the specification.
       </>
     ),
     points: [
@@ -56,18 +52,17 @@ const stages: Stage[] = [
         <code>U256</code> arithmetic.
       </>,
       <>
-        <code>Tarn.Spec</code> proves properties of the same function, such as{' '}
-        <code>Succeeds</code> or <code>Refines</code>.
+        <code>Tarn.Spec</code> proves properties of the same function, such as <code>Succeeds</code>{' '}
+        or <code>Refines</code>.
       </>,
       <>Whether the function implements your protocol is yours to establish.</>,
     ],
-    emits: 'elaborated entry',
+    emits: 'entry',
   },
   {
     id: 'frontend',
-    step: '02',
     title: 'Frontend and single IR',
-    trust: 'checked',
+    node: 'Frontend + IR',
     trustLabel: 'Checked in Lean',
     parts: [
       <>
@@ -99,9 +94,8 @@ const stages: Stage[] = [
   },
   {
     id: 'optimizer',
-    step: '03',
     title: 'Rust optimizer',
-    trust: 'untrusted',
+    node: 'Rust optimizer',
     trustLabel: 'Untrusted',
     parts: [
       <>Profile-guided layout</>,
@@ -112,9 +106,8 @@ const stages: Stage[] = [
     ],
     summary: (
       <>
-        The optimizer searches for a cheap layout and emits bytecode with a witness. It has no
-        authority to certify its own output: a bug here can stop a proof from succeeding, and
-        nothing more.
+        The optimizer searches for a cheap layout and emits bytecode with a witness. A bug here can
+        prevent a proof from succeeding. Only the Lean kernel can certify the result.
       </>
     ),
     points: [
@@ -132,11 +125,10 @@ const stages: Stage[] = [
   },
   {
     id: 'kernel',
-    step: '04',
     title: 'Core Semantic TCB',
-    trust: 'pinned',
-    trustLabel: 'Pinned trust boundary',
-    count: '5 files',
+    node: 'Lean kernel',
+    trustLabel: 'Pinned checker',
+    count: '4 files + checker',
     parts: [
       <>
         <code>Evm</code> · <code>Lang</code> · <code>Plain</code> · <code>Core</code> ·{' '}
@@ -166,88 +158,74 @@ const stages: Stage[] = [
 
 export function PipelineDiagram() {
   const [active, setActive] = useState('optimizer')
-  const stage = stages.find((s) => s.id === active) ?? stages[0]!
+  const stage = stages.find((s) => s.id === active)!
+  const id = useId()
 
   return (
     <figure className={styles.root} data-tarn>
-      <div className={styles.track} role="tablist" aria-label="Compilation pipeline">
+      <div className={styles.diagram} role="group" aria-label="Inspect a translation stage">
+        <div className={styles.refinement}>
+          <span>IR refinement proof</span>
+          <Arrow />
+        </div>
         {stages.map((s) => (
-          <button
-            key={s.id}
-            type="button"
-            role="tab"
-            id={`pipeline-tab-${s.id}`}
-            aria-selected={s.id === active}
-            aria-controls="pipeline-panel"
-            className={styles.stage}
-            data-trust={s.trust}
-            onClick={() => setActive(s.id)}
-            onMouseEnter={() => setActive(s.id)}
-            onFocus={() => setActive(s.id)}
-          >
-            <span className={styles.stageHead}>
-              <span className={styles.badge}>{s.trustLabel}</span>
-              <span className={styles.step}>{s.step}</span>
-            </span>
-            <span className={styles.title}>
-              {s.title}
-              {s.count && <span className={styles.count}>{s.count}</span>}
-            </span>
-            <span className={styles.parts}>
-              {s.parts.map((p, i) => (
-                // biome-ignore lint/suspicious/noArrayIndexKey: fixed list
-                <span key={i} className={styles.part}>
-                  {p}
-                </span>
-              ))}
-            </span>
+          <div className={styles.stage} key={s.id}>
+            <button
+              type="button"
+              data-stage={s.id}
+              aria-pressed={s.id === active}
+              aria-controls={id}
+              onClick={() => setActive(s.id)}
+            >
+              {s.node}
+              <span>{s.trustLabel}</span>
+            </button>
             {s.emits && (
-              <>
-                <span className={styles.emits}>
-                  <span className={styles.emitsWord}>emits</span> {s.emits}
-                </span>
-                <svg className={styles.arrow} viewBox="0 0 24 12" aria-hidden="true">
-                  <path d="M0 6h21m-5-4.5L21 6l-5 4.5" fill="none" stroke="currentColor" />
-                </svg>
-              </>
+              <div className={styles.edge}>
+                <span>{s.emits}</span>
+                <Arrow />
+              </div>
             )}
-            {!s.emits && (
-              <span className={styles.emits}>
-                <span className={styles.emitsWord}>proves</span> Verified.bytecode
-              </span>
-            )}
-          </button>
+          </div>
         ))}
+        <div className={styles.equivalence}>
+          <span>Verified.bytecode</span>
+        </div>
       </div>
 
-      <div
-        id="pipeline-panel"
-        role="tabpanel"
-        aria-labelledby={`pipeline-tab-${stage.id}`}
-        className={styles.panel}
-        data-trust={stage.trust}
-      >
-        <p className={styles.summary}>{stage.summary}</p>
-        <ul className={styles.points}>
+      <div id={id} className={styles.panel} aria-live="polite">
+        <div>
+          <strong>
+            {stage.title}
+            {stage.count && ` · ${stage.count}`}
+          </strong>
+          <p>{stage.summary}</p>
+        </div>
+        <ul>
           {stage.points.map((p, i) => (
-            // biome-ignore lint/suspicious/noArrayIndexKey: fixed list
             <li key={i}>{p}</li>
           ))}
         </ul>
+        <div className={styles.parts}>
+          {stage.parts.map((p, i) => (
+            <span key={i}>{p}</span>
+          ))}
+        </div>
       </div>
-
       <figcaption className={styles.result}>
-        <span className={styles.resultLabel}>
-          <svg viewBox="0 0 16 16" aria-hidden="true">
-            <path d="m3.5 8.5 3 3 6-7" fill="none" stroke="currentColor" strokeWidth="1.6" />
-          </svg>
-          Verified.bytecode
+        <code>∀ cd, Tarn.Runs cd Verified.code (Tarn.Outcome.of (entry cd))</code>
+        <span>
+          Axioms <code>[propext, Quot.sound]</code>
         </span>
-        <code className={styles.theorem}>
-          ∀ cd, Tarn.Runs cd Verified.code (Tarn.Outcome.of (entry cd))
-        </code>
-        <span className={styles.axioms}>[propext, Quot.sound]</span>
       </figcaption>
     </figure>
+  )
+}
+
+function Arrow() {
+  return (
+    <svg aria-hidden="true" width="8" height="10" viewBox="0 0 8 10" fill="currentColor">
+      <path d="M0 0 8 5 0 10Z" />
+    </svg>
   )
 }

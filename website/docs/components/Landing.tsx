@@ -1,14 +1,12 @@
-// Building blocks of the landing page: the hero, the figure strip, the
-// value cards and the section frame around the interactive components.
-// They hold layout and copy only. Anything with state lives in its own
-// client component, so these render on the server.
-
 import type { ReactNode } from 'react'
+import { createHighlighterCore } from 'shiki/core'
+import { createJavaScriptRegexEngine } from 'shiki/engine/javascript'
 import { Link } from 'vocs'
+import { leanTarn } from '../shiki/lean-tarn'
+import { tarnDark, tarnLight } from '../shiki/themes'
+import { CopyButton } from './CopyButton'
+import { proposition, transcripts } from './example'
 import styles from './Landing.module.css'
-import { TarnMark } from './TarnMark'
-
-const repo = 'https://github.com/sm-stack/tarn'
 
 export function LandingPage({ children }: { children: ReactNode }) {
   return (
@@ -18,217 +16,136 @@ export function LandingPage({ children }: { children: ReactNode }) {
   )
 }
 
-export function Hero() {
+export function Masthead() {
+  const starter = transcripts[0]!
   return (
-    <header className={styles.hero}>
-      <div className={styles.waterline} aria-hidden="true" />
-      <TarnMark className={styles.mark} />
-      <p className={styles.eyebrow}>
-        <span>Lean 4</span>
-        <svg viewBox="0 0 24 12" aria-hidden="true">
-          <path d="M0 6h21m-5-4.5L21 6l-5 4.5" fill="none" stroke="currentColor" />
+    <header className={styles.masthead}>
+      <div className={styles.spread}>
+        <div className={styles.intro}>
+          <h1>Tarn</h1>
+          <p className={styles.lead}>
+            A formally verified optimizing compiler from Lean 4 to EVM bytecode.
+          </p>
+          <p className={styles.abstract}>
+            Each build pairs the runtime with a Lean theorem proving that those exact bytes
+            implement your function for every modeled call.
+          </p>
+          <nav aria-label="Getting started" className={styles.links}>
+            <Link to="/getting-started/overview">
+              Read the docs <span aria-hidden>→</span>
+            </Link>
+            <Link to="/getting-started/quickstart">Quickstart</Link>
+          </nav>
+        </div>
+        <div className={styles.listing}>
+          <Listing title={starter.file} kind="Lean 4" value={starter.source} />
+          <Listing title="Verified.bytecode" kind="Theorem" value={proposition} />
+        </div>
+      </div>
+      <div className={styles.landscape} aria-hidden="true">
+        <svg viewBox="0 0 1440 205" preserveAspectRatio="none" fill="none">
+          <path d="M0 102.5H1440" stroke="currentColor" strokeDasharray="2 4" opacity=".55" />
+          {[
+            [200, 46],
+            [384, 102],
+            [979, 21],
+            [1124, 47],
+          ].map(([x, y]) => (
+            <g transform={`translate(${x} ${y})`} key={x}>
+              <path d="M0 -18V0" stroke="currentColor" />
+              <path d="M-4 -18H4" stroke="currentColor" />
+              <path d="M-3 -3H3V3H-3Z" fill="currentColor" />
+            </g>
+          ))}
         </svg>
-        <span>EVM bytecode</span>
-        <i />
-        <span>translation validated</span>
-      </p>
-      <h1 className={styles.headline}>
-        Optimized EVM bytecode,
-        <br />
-        <em>proved</em> against your Lean source.
-      </h1>
-      <p className={styles.subtitle}>
-        Tarn is a formally verified optimizing compiler from Lean 4 to EVM bytecode. Every build
-        returns the runtime and a Lean theorem that those exact bytes implement your function, for
-        every call.
-      </p>
-      <div className={styles.actions}>
-        <Link to="/getting-started/overview" className={styles.primary}>
-          Get Started
-          <svg viewBox="0 0 16 16" aria-hidden="true">
-            <path d="M3 8h9m-3.5-3.5L12 8l-3.5 3.5" fill="none" stroke="currentColor" strokeWidth="1.5" />
-          </svg>
-        </Link>
-        <Link to="/benchmarks/overview" className={styles.secondary}>
-          Explore Benchmarks
-        </Link>
-        <a href={repo} className={styles.ghost} target="_blank" rel="noreferrer">
-          GitHub ↗
-        </a>
       </div>
     </header>
   )
 }
 
-const figures: { value: string; label: ReactNode }[] = [
-  {
-    value: '−52.0%',
-    label: (
-      <>
-        gas against Solidity <code>--via-ir</code> on Curve StableSwap-NG math
-      </>
-    ),
-  },
-  { value: '11', label: <>verified benchmarks, each replayed by a fresh kernel</> },
-  {
-    value: '5',
-    label: (
-      <>
-        files pinned by <code>tarn audit</code>, 1,529 lines of core semantics
-      </>
-    ),
-  },
-  {
-    value: '2',
-    label: (
-      <>
-        axioms in the compilation theorem: <code>propext</code>, <code>Quot.sound</code>
-      </>
-    ),
-  },
-]
+// Render both listings at build time with the same grammar as the manual.
+const highlighter = createHighlighterCore({
+  themes: [tarnDark, tarnLight],
+  langs: [leanTarn],
+  engine: createJavaScriptRegexEngine(),
+})
 
-export function Figures() {
+async function Listing({ title, kind, value }: { title: string; kind: string; value: string }) {
+  const { tokens } = (await highlighter).codeToTokens(value, {
+    lang: 'lean',
+    themes: { light: 'tarn-light', dark: 'tarn-dark' },
+    defaultColor: 'light-dark()',
+  })
   return (
-    <dl className={styles.figures}>
-      {figures.map((f) => (
-        <div key={f.value} className={styles.figure}>
-          <dt>{f.value}</dt>
-          <dd>{f.label}</dd>
-        </div>
-      ))}
-    </dl>
-  )
-}
-
-const values: { title: string; body: ReactNode; to: string; cta: string; icon: ReactNode }[] = [
-  {
-    title: 'Cheaper than solc --via-ir',
-    body: (
-      <>
-        Curve StableSwap-NG math runs in 35,626 gas against 74,150 for Solidity 0.8.30 via-IR, in
-        a runtime 553 B smaller. The optimizer searches layouts against your own calls.
-      </>
-    ),
-    to: '/benchmarks/curve-stableswap',
-    cta: 'See the comparison',
-    icon: <path d="M3 17.5h18M6 14V9m4 5V5m4 9v-3m4 3V7" />,
-  },
-  {
-    title: 'Untrusted optimizer, pinned 5-file TCB',
-    body: (
-      <>
-        A Rust search picks the bytes. A checker written in Lean and proved sound once decides
-        whether they are accepted. <code>tarn audit</code> pins five files by SHA-256.
-      </>
-    ),
-    to: '/verification/tcb-and-axioms',
-    cta: 'Read the trust boundary',
-    icon: <path d="M12 3 4.5 6v5.5c0 4.2 3 7.6 7.5 9.5 4.5-1.9 7.5-5.3 7.5-9.5V6L12 3Zm-3 9 2.2 2.2L15.5 10" />,
-  },
-  {
-    title: 'Full-stack proofs with Tarn.Spec',
-    body: (
-      <>
-        Prove a property of your contract with <code>vcgen</code>, then carry it to the deployed
-        bytes through <code>Verified.bytecode</code>. Source to runtime, one theorem chain.
-      </>
-    ),
-    to: '/verification/tarn-spec',
-    cta: 'Prove a contract spec',
-    icon: <path d="M5 5h9l5 5v9H5V5Zm9 0v5h5M8.5 14.5l2 2 4-4.5" />,
-  },
-  {
-    title: 'Real production benchmarks',
-    body: (
-      <>
-        Eleven verifiers and math kernels: Curve StableSwap-NG, Airbender, Ziren, ML-DSA-44,
-        Falcon-512, leanSPHINCS and P-384. The losing paths are listed beside the winning ones.
-      </>
-    ),
-    to: '/benchmarks/overview',
-    cta: 'Browse all eleven',
-    icon: <path d="M4 7.5 12 4l8 3.5-8 3.5-8-3.5Zm0 4.5 8 3.5 8-3.5M4 16.5 12 20l8-3.5" />,
-  },
-]
-
-export function Values() {
-  return (
-    <ul className={styles.values}>
-      {values.map((v) => (
-        <li key={v.title}>
-          <Link to={v.to} className={styles.value}>
-            <svg className={styles.valueIcon} viewBox="0 0 24 24" aria-hidden="true">
-              <g fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round">
-                {v.icon}
-              </g>
-            </svg>
-            <span className={styles.valueTitle}>{v.title}</span>
-            <span className={styles.valueBody}>{v.body}</span>
-            <span className={styles.valueCta}>
-              {v.cta} <span aria-hidden="true">→</span>
+    <figure>
+      <figcaption>
+        <span className={styles.file}>{title}</span>
+        <span className={styles.kind}>{kind}</span>
+        <CopyButton label={`Copy ${title}`} value={value} />
+      </figcaption>
+      <pre>
+        <code>
+          {tokens.map((line, i) => (
+            <span className={styles.line} key={i}>
+              {line.map((token) => (
+                <span key={token.offset} style={{ color: token.htmlStyle?.color }}>
+                  {token.content}
+                </span>
+              ))}
+              {'\n'}
             </span>
-          </Link>
-        </li>
-      ))}
-    </ul>
+          ))}
+        </code>
+      </pre>
+    </figure>
   )
 }
 
-export function Section(props: {
-  kicker: string
-  title: ReactNode
-  lede?: ReactNode
-  children: ReactNode
-}) {
-  const { kicker, title, lede, children } = props
+export function Chapter(props: { title: string; href: string; link: string; children: ReactNode }) {
   return (
-    <section className={styles.section}>
-      <header className={styles.sectionHead}>
-        <p className={styles.kicker}>{kicker}</p>
-        <h2 className={styles.sectionTitle}>{title}</h2>
-        {lede && <p className={styles.sectionLede}>{lede}</p>}
+    <section className={styles.chapter}>
+      <header>
+        <h2 data-tarn-title>{props.title}</h2>
+        <Link to={props.href}>{props.link}</Link>
       </header>
-      {children}
+      {props.children}
     </section>
   )
 }
 
-/** Numbered install steps. Each child is a step holding a code fence. */
 export function Steps({ children }: { children: ReactNode }) {
   return <ol className={styles.steps}>{children}</ol>
 }
 
-/** `note` is plain text, so the Markdown export can read it. Backticks
-    mark code, as they do in prose. */
-export function Step(props: { title: string; note?: string; children: ReactNode }) {
+export function Step(props: { title: string; note: string; children: ReactNode }) {
   const { title, note, children } = props
   return (
-    <li className={styles.step}>
-      <div className={styles.stepText}>
+    <li>
+      <div>
         <h3>{title}</h3>
-        {note && (
-          <p>{note.split('`').map((part, i) => (i % 2 ? <code key={i}>{part}</code> : part))}</p>
-        )}
+        <p>{note.split('`').map((part, i) => (i % 2 ? <code key={i}>{part}</code> : part))}</p>
       </div>
-      <div className={styles.stepCode}>{children}</div>
+      {children}
     </li>
   )
 }
 
-export function Scope() {
-  return (
-    <aside className={styles.scope}>
-      <h2>What the theorem covers</h2>
-      <p>
-        Tarn targets stateless and view contracts today: verifiers and math kernels that other
-        contracts call. The theorem is functional equivalence between the runtime and your Lean
-        entry under a gasless EVM model. Gas sufficiency, memory bounds and whether the source
-        implements your protocol need separate evidence.
-      </p>
-      <Link to="/reference/limits" className={styles.scopeLink}>
-        Current limits and roadmap <span aria-hidden="true">→</span>
-      </Link>
-    </aside>
-  )
+export function Transcripts() {
+  return transcripts.map((example) => (
+    <details className={styles.transcript} key={example.id}>
+      <summary>
+        <code>{example.command}</code> <span>{example.cwd}</span>
+      </summary>
+      <p>{example.note}</p>
+      {example.id !== 'starter' && (
+        <pre>
+          <code>{example.source}</code>
+        </pre>
+      )}
+      <pre>
+        <code>{example.output}</code>
+      </pre>
+      <p>{example.caption}</p>
+    </details>
+  ))
 }

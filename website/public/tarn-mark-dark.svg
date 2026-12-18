@@ -1,7 +1,3 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32" fill="none" role="img" aria-label="Tarn">
-  <path d="M16 2 4.39 14.5H16Z" fill="#bae6fd"/>
-  <path d="M16 2l11.61 12.5H16Z" fill="#38bdf8"/>
-  <path d="M4.39 17.5h23.22l-2.79 3H7.18Z" fill="#0ea5e9"/>
-  <path d="M9.04 22.5h13.92l-2.32 2.5h-9.28Z" fill="#0284c7"/>
-  <path d="M13.21 27h5.58L16 30Z" fill="#075985"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32" role="img" aria-label="Tarn">
+  <path fill="#ef835e" d="M1 2h30v6H1zM1 10h30l-6 6h-6v14h-6V16H7z"/>
 </svg>

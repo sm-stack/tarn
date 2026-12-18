@@ -8,8 +8,8 @@
 
 import type { MarkdownComponentOverride, MarkdownRenderer } from 'vocs'
 import { type Category, benchmarks, categories, formatGas } from './components/data/benchmarks.ts'
-import { pinnedAt, pinnedFiles, verifyCommand } from './components/data/tcb.ts'
-import { examples } from './components/data/transcripts.ts'
+import { outside, pinnedAt, pinnedFiles, verifyCommand } from './components/data/tcb.ts'
+import { proposition, transcripts } from './components/example.ts'
 
 type Nodes = ReturnType<MarkdownRenderer>
 
@@ -47,89 +47,41 @@ const table = (head: string[], rows: (string | object)[][]) => ({
 
 const nodes = (...xs: object[]) => xs as Nodes
 
-const hero: MarkdownRenderer = () =>
+const masthead: MarkdownRenderer = () =>
   nodes(
-    paragraph(text('Optimized EVM bytecode, proved against your Lean source.')),
+    heading(1, 'Tarn'),
+    paragraph(text('A formally verified optimizing compiler from Lean 4 to EVM bytecode.')),
     paragraph(
       text(
-        'Tarn is a formally verified optimizing compiler from Lean 4 to EVM bytecode. Every build returns the runtime and a Lean theorem that those exact bytes implement your function, for every call.',
+        'Each build pairs the runtime with a Lean theorem proving that those exact bytes implement your function for every modeled call.',
       ),
     ),
     paragraph(
-      link('/getting-started/overview', 'Get Started'),
+      link('/getting-started/overview', 'Read the docs'),
       text(' · '),
-      link('/benchmarks/overview', 'Explore Benchmarks'),
+      link('/getting-started/quickstart', 'Quickstart'),
     ),
+    fence('lean', transcripts[0]!.source),
+    paragraph(code('Verified.bytecode')),
+    fence('lean', proposition),
   )
 
-const heroTerminal: MarkdownRenderer = () => {
-  const starter = examples[0]
-  if (!starter) return nodes()
-  return nodes(
-    fence('lean', starter.source),
-    paragraph(text(starter.note)),
-    paragraph(
-      code('tarn ship'),
-      text(' runs check, test, build, inspect, verify and audit. It ends with '),
-      code('Axioms [propext, Quot.sound] · 2 tamper checks passed · kernel replay passed'),
-      text('.'),
-    ),
-  )
-}
-
-const figures: MarkdownRenderer = () =>
+const transcriptList: MarkdownRenderer = () =>
   nodes(
-    list(false, [
-      [paragraph(text('−52.0% gas against Solidity via-IR on Curve StableSwap-NG math.'))],
-      [paragraph(text('11 verified benchmarks, each replayed by a fresh kernel.'))],
-      [paragraph(text('5 files pinned by tarn audit, 1,529 lines of core semantics.'))],
-      [paragraph(text('2 axioms in the compilation theorem: propext and Quot.sound.'))],
+    ...transcripts.flatMap((e) => [
+      heading(3, `${e.command} · ${e.cwd}`),
+      paragraph(text(e.note)),
+      ...(e.id === 'starter' ? [] : [fence('lean', e.source)]),
+      fence('console', e.output),
+      paragraph(text(e.caption)),
     ]),
   )
 
-const values: MarkdownRenderer = () =>
+const chapter: MarkdownRenderer<{ title: string; href: string; link: string }> = (props, context) =>
   nodes(
-    list(false, [
-      [
-        paragraph(
-          link('/benchmarks/curve-stableswap', 'Cheaper than solc --via-ir'),
-          text(
-            '. Curve StableSwap-NG math runs in 35,626 gas against 74,150 for Solidity 0.8.30 via-IR, in a runtime 553 B smaller.',
-          ),
-        ),
-      ],
-      [
-        paragraph(
-          link('/verification/tcb-and-axioms', 'Untrusted optimizer, pinned 5-file TCB'),
-          text(
-            '. A Rust search picks the bytes. A checker written in Lean and proved sound once decides whether they are accepted.',
-          ),
-        ),
-      ],
-      [
-        paragraph(
-          link('/verification/tarn-spec', 'Full-stack proofs with Tarn.Spec'),
-          text(
-            '. Prove a property of your contract, then carry it to the deployed bytes through Verified.bytecode.',
-          ),
-        ),
-      ],
-      [
-        paragraph(
-          link('/benchmarks/overview', 'Real production benchmarks'),
-          text(
-            '. Eleven verifiers and math kernels, with the losing paths listed beside the winning ones.',
-          ),
-        ),
-      ],
-    ]),
-  )
-
-const section: MarkdownRenderer<{ title?: string; lede?: string }> = (props, context) =>
-  nodes(
-    ...(props.title ? [heading(2, props.title)] : []),
-    ...(props.lede ? [paragraph(text(props.lede))] : []),
+    heading(2, props.title),
     ...context.renderChildren(),
+    paragraph(link(props.href, props.link)),
   )
 
 // A step's note marks code with backticks, as the component reads it.
@@ -143,18 +95,6 @@ const step: MarkdownRenderer<{ title?: string; note?: string }> = (props, contex
   )
 
 const children: MarkdownRenderer = (_props, context) => context.renderChildren()
-
-const scope: MarkdownRenderer = () =>
-  nodes(
-    heading(2, 'What the theorem covers'),
-    paragraph(
-      text(
-        'Tarn targets stateless and view contracts today: verifiers and math kernels that other contracts call. The theorem is functional equivalence between the runtime and your Lean entry under a gasless EVM model. Gas sufficiency, memory bounds and whether the source implements your protocol need separate evidence. See ',
-      ),
-      link('/reference/limits', 'Current Limits & Roadmap'),
-      text('.'),
-    ),
-  )
 
 const pipeline: MarkdownRenderer = () =>
   nodes(
@@ -183,13 +123,13 @@ const pipeline: MarkdownRenderer = () =>
       [
         paragraph(
           text(
-            "Core Semantic TCB (pinned trust boundary, 5 files). A checker proved sound once checks the witness for the chosen bytes, evaluated by Lean's kernel.",
+            "Four files define the Core Semantic TCB. The audit pins those files and the checker. A checker proved sound once checks the witness for the chosen bytes, evaluated by Lean's kernel.",
           ),
         ),
       ],
     ]),
     paragraph(
-      text('Result: '),
+      text('The result is '),
       code('Verified.bytecode : ∀ cd, Tarn.Runs cd Verified.code (Tarn.Outcome.of (entry cd))'),
       text(', with axioms '),
       code('[propext, Quot.sound]'),
@@ -197,12 +137,14 @@ const pipeline: MarkdownRenderer = () =>
     ),
   )
 
-const benchmarkChart: MarkdownRenderer<{ initial?: string }> = (props) => {
+const benchmarkChart: MarkdownRenderer<{ initial?: string; moreHref?: string }> = (props) => {
   const known = categories.some((c) => c.id === props.initial && c.id !== 'all')
-  const shown = known ? benchmarks.filter((b) => b.category === (props.initial as Category)) : benchmarks
+  const shown = known
+    ? benchmarks.filter((b) => b.category === (props.initial as Category))
+    : benchmarks
   const rows = shown.flatMap((b) =>
-    b.measurements.map((m, i) => [
-      i === 0 ? b.name : `${b.name} · ${m.label}`,
+    b.measurements.map((m) => [
+      `${b.name} · ${m.label}`,
       formatGas(m.tarn),
       m.baseline ? `${m.baseline.name} ${formatGas(m.baseline.gas)}` : 'none recorded',
       m.delta ?? '—',
@@ -213,41 +155,51 @@ const benchmarkChart: MarkdownRenderer<{ initial?: string }> = (props) => {
     .filter((b) => b.tradeoffs.length > 0)
     .map((b) => [paragraph(text(`${b.name}: ${b.tradeoffs.join(' ')}`))])
   return nodes(
+    ...(props.moreHref ? [heading(2, 'Gas benchmarks')] : []),
     table(['Benchmark', 'Tarn gas', 'Baseline gas', 'Difference', 'Verified runtime'], rows),
     paragraph(
-      text('Execution gas on Osaka, excluding transaction base and calldata charges. Tradeoffs:'),
+      text(
+        'Execution gas on Osaka, excluding transaction base and calldata charges. All eleven passed fresh kernel replay.',
+      ),
     ),
-    list(false, tradeoffs),
+    ...(tradeoffs.length ? [list(false, tradeoffs)] : []),
+    ...(props.moreHref ? [paragraph(link(props.moreHref, 'Methodology and reproduction'))] : []),
   )
 }
 
 const tcbCard: MarkdownRenderer = () =>
   nodes(
+    paragraph(
+      text('Four files define the Core Semantic TCB. The fifth, '),
+      code('Check.lean'),
+      text(', contains the checker proved sound against those definitions. '),
+      code('tarn audit'),
+      text(' pins all five by SHA-256.'),
+    ),
     table(
       ['Pinned file', 'Lines', 'Role', `SHA-256 at ${pinnedAt}`],
       pinnedFiles.map((f) => [code(f.file), String(f.lines), f.role, code(f.sha256)]),
     ),
-    paragraph(text('Check the digests in a reviewed checkout:')),
+    paragraph(text('Check the digests in a reviewed checkout at '), code(pinnedAt), text('.')),
     fence('sh', verifyCommand),
+    heading(3, 'Outside the trust boundary'),
     paragraph(
       text(
-        'Outside the boundary: the Rust optimizer, the proof generator, macros and elaborators, and solc. A bug in any of these can stop a proof from succeeding. It cannot make a wrong runtime pass.',
+        'A bug in these components can prevent a proof from succeeding. It cannot make an incorrect runtime pass.',
       ),
     ),
+    list(false, outside.map((o) => [paragraph(text(`${o.name} (${o.where}). ${o.why}`))])),
   )
 
 const landing = './docs/components/Landing.tsx'
 
 export const markdownComponents: MarkdownComponentOverride[] = [
   { module: landing, export: 'LandingPage', render: children },
-  { module: landing, export: 'Hero', render: hero },
-  { module: landing, export: 'Figures', render: figures },
-  { module: landing, export: 'Values', render: values },
-  { module: landing, export: 'Section', render: section as MarkdownRenderer },
+  { module: landing, export: 'Masthead', render: masthead },
+  { module: landing, export: 'Chapter', render: chapter as MarkdownRenderer },
+  { module: landing, export: 'Transcripts', render: transcriptList },
   { module: landing, export: 'Steps', render: children },
   { module: landing, export: 'Step', render: step as MarkdownRenderer },
-  { module: landing, export: 'Scope', render: scope },
-  { module: './docs/components/HeroTerminal.tsx', export: 'HeroTerminal', render: heroTerminal },
   { module: './docs/components/PipelineDiagram.tsx', export: 'PipelineDiagram', render: pipeline },
   {
     module: './docs/components/BenchmarkChart.tsx',

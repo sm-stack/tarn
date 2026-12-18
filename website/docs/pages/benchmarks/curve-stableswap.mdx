@@ -1,6 +1,7 @@
 ---
 title: DeFi — Curve StableSwap-NG
 description: Four pool-math functions in one verified runtime, 52.0% below Solidity via-IR on thirteen fixtures.
+showAskAi: false
 ---
 
 import { BenchmarkChart } from '../../components/BenchmarkChart'
@@ -48,7 +49,8 @@ Snekmate Vyper source is included.
 | Four exponential calls | 1,636 | 2,368 |
 | **13 fixtures** | **35,626** | **74,150** |
 
-Across the nine pool calls Tarn uses 40.1–55.7% less gas.
+Across the nine pool calls Tarn uses 40.1–55.7% less gas. The Tarn runtime
+is 553 bytes smaller than the Solidity via-IR build.
 
 | Fixture | Tarn | Solidity |
 | --- | ---: | ---: |
