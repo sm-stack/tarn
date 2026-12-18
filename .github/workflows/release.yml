@@ -147,5 +147,6 @@ jobs:
         with:
           tag_name: ${{ needs.verify.outputs.tag }}
           target_commitish: ${{ needs.verify.outputs.sha }}
+          prerelease: ${{ contains(needs.verify.outputs.tag, '-') }}
           generate_release_notes: true
           files: release-assets/*

@@ -4,20 +4,36 @@ description: Build the tarn CLI from source, check the pinned Lean toolchain and
 showAskAi: false
 ---
 
-# Installation [Build the CLI and check your tools]
+# Installation [Install the CLI and check your tools]
 
-Tarn is built from source. The compiler is one binary, `tarn`, and the Lean
-library it checks against lives in the same repository under `formal/`.
+Install the `tarn` binary from a prebuilt GitHub Release tarball or build it
+from source. Prebuilt binaries embed the pinned `tarn_git` and `tarn_rev`
+coordinates so `tarn init` works in any standalone directory without cloning
+this repository first.
 
 ## Requirements
 
 | Tool | Needed for | Notes |
 | --- | --- | --- |
-| Rust with Cargo | Building `tarn` | Stable toolchain |
 | [elan](https://github.com/leanprover/elan) | Lean and Lake | Fetches the pinned Lean 4.36.0 on first use |
+| Rust with Cargo | Building from source only | Stable toolchain (not needed for prebuilt tarballs) |
 | [Foundry](https://getfoundry.sh/) | Optional | Forge tests, `tarn deploy`, `cast code` for audits |
 
-## Build the CLI
+## Option A: Prebuilt binary
+
+Download the tarball for your platform (`x86_64-unknown-linux-gnu`,
+`aarch64-unknown-linux-gnu`, or `aarch64-apple-darwin`) from
+[GitHub Releases](https://github.com/sm-stack/tarn/releases), verify against
+`SHA256SUMS.txt` (and GitHub build provenance attestation), and place `tarn` on
+your `PATH`:
+
+```sh
+tar -xzf tarn-v0.1.0-beta.1-aarch64-apple-darwin.tar.gz
+mv tarn ~/.local/bin/tarn
+tarn doctor
+```
+
+## Option B: Build from source
 
 ::::steps
 
