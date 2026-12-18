@@ -1,0 +1,105 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  rust:
+    name: Rust workspace build & tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build and test Rust workspace
+        run: cargo test --release --workspace
+
+  lean-check:
+    name: Lean kernel & full make check
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      LEAN_NUM_THREADS: 2
+      CHECK_JOBS: 2
+      CARGO_BUILD_JOBS: 2
+      RAYON_NUM_THREADS: 2
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Cache elan and Lean build artifacts
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.elan
+            formal/.lake/build
+          key: lean-${{ runner.os }}-${{ hashFiles('formal/lean-toolchain', 'formal/lakefile.toml', 'formal/Tarn/**/*.lean') }}
+          restore-keys: |
+            lean-${{ runner.os }}-${{ hashFiles('formal/lean-toolchain', 'formal/lakefile.toml') }}-
+            lean-${{ runner.os }}-
+
+      - name: Install elan and pinned Lean toolchain
+        run: |
+          if ! command -v elan >/dev/null 2>&1; then
+            curl -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh \
+              | sh -s -- -y --no-modify-path --default-toolchain none
+          fi
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+          "$HOME/.elan/bin/elan" toolchain install "$(cat formal/lean-toolchain)"
+
+      - name: Guard formal/Tarn against forbidden constructs
+        run: |
+          if git grep -nE '\b(sorry|native_decide)\b|^axiom\b' -- formal/Tarn/; then
+            echo "Forbidden proof construct found in formal/Tarn/" >&2
+            exit 1
+          fi
+
+      - name: Run full make check
+        run: make check
+
+  website-and-skills:
+    name: Website build & skill manifest validation
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+
+      - name: Validate Claude & Codex skill manifests
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            for (const p of [".claude-plugin/marketplace.json", ".claude-plugin/plugin.json"]) {
+              JSON.parse(fs.readFileSync(p, "utf8"));
+            }
+            const skill = fs.readFileSync("skills/tarn/SKILL.md", "utf8");
+            if (!skill.startsWith("---\nname: tarn\n")) throw new Error("Invalid SKILL.md frontmatter");
+            const openai = fs.readFileSync("skills/tarn/agents/openai.yaml", "utf8");
+            if (!openai.includes("display_name:")) throw new Error("Invalid openai.yaml");
+            console.log("Skill manifests valid.");
+          '
+
+      - name: Check docs hygiene
+        run: |
+          if git grep -in '\badder' -- website/ skills/; then
+            echo "Found legacy name reference in website/ or skills/" >&2
+            exit 1
+          fi
+
+      - name: Install, typecheck, and build Vocs site
+        working-directory: website
+        run: |
+          bun install --frozen-lockfile
+          bunx tsc --noEmit
+          bun run build

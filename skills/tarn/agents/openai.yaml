@@ -1,0 +1,4 @@
+interface:
+  display_name: "Tarn (Verified Lean 4 to EVM)"
+  short_description: "Write, optimize, verify, and audit Lean 4 EVM contracts with Tarn."
+  default_prompt: "Use $tarn to write, optimize, verify, or prove specifications for this Tarn Lean 4 EVM contract."

@@ -1,0 +1,65 @@
+name: Nightly Smoke & Audit
+
+on:
+  schedule:
+    - cron: '0 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly-smoke
+  cancel-in-progress: true
+
+jobs:
+  smoke-and-curve:
+    name: Strict smoke suite & Curve audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      LEAN_NUM_THREADS: 2
+      CHECK_JOBS: 2
+      CARGO_BUILD_JOBS: 2
+      RAYON_NUM_THREADS: 2
+      TARN_STRICT_TRIALS: 1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Cache elan and Lean build artifacts
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.elan
+            formal/.lake/build
+          key: nightly-lean-${{ runner.os }}-${{ hashFiles('formal/lean-toolchain', 'formal/lakefile.toml', 'formal/Tarn/**/*.lean') }}
+          restore-keys: |
+            nightly-lean-${{ runner.os }}-
+
+      - name: Install elan and pinned Lean toolchain
+        run: |
+          if ! command -v elan >/dev/null 2>&1; then
+            curl -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh \
+              | sh -s -- -y --no-modify-path --default-toolchain none
+          fi
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+          "$HOME/.elan/bin/elan" toolchain install "$(cat formal/lean-toolchain)"
+
+      - name: Build Tarn CLI and Lean library
+        run: |
+          make build
+          make lean
+
+      - name: Run strict smoke suite
+        run: make check-smoke
+
+      - name: Build and audit Curve StableSwap-NG benchmark
+        working-directory: benchmarks/curve-stableswap
+        run: |
+          export PATH="$GITHUB_WORKSPACE/target/release:$PATH"
+          tarn check
+          tarn build --strict-trials -j 2 --opt-jobs 2
+          tarn verify -j 2
+          tarn audit --no-cache -j 2

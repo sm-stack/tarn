@@ -13,6 +13,7 @@ export default defineConfig({
   // Pages, components and styles live under `docs/`. Vocs serves static
   // assets from `public/` beside this file.
   srcDir: 'docs',
+  basePath: process.env.DOCS_BASE_PATH || undefined,
   // Plain HTML output for any static host. The social card is a file for
   // the same reason: this strategy has no `/api/og` endpoint.
   renderStrategy: 'full-static',

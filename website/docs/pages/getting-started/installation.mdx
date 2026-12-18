@@ -90,6 +90,23 @@ Lean elaboration and Lake can execute project code. Review a third-party
 project before building it, and run untrusted builds in isolation.
 :::
 
+## AI Agent Skills (Claude Code & Codex)
+
+Install the official Tarn skill so Claude Code, OpenAI Codex, or Cursor can
+write `tarn_do` contracts, prove `Tarn.Spec` invariants, and run `tarn audit`:
+
+```sh
+# Universal installer (Claude Code, Codex, Cursor, etc.)
+npx skills add sm-stack/tarn
+```
+
+Or install directly in Claude Code as a plugin:
+
+```text
+/plugin marketplace add sm-stack/tarn
+/plugin install tarn@tarn
+```
+
 ## Next
 
 Continue with the [Quickstart](/getting-started/quickstart) to create and

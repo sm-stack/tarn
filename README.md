@@ -292,6 +292,8 @@ Review projects before building them. Lake and Lean elaboration can run code.
 | [examples/](examples/README.md) | Small contracts and worked kernels |
 | [tests/](tests/) | Six kernel suites and [compiler fixtures](tests/fixtures/README.md) |
 | [docs/](docs/README.md) | User guide and compiler design |
+| [website/](website/) | Public Vocs documentation site |
+| [skills/tarn/](skills/tarn/SKILL.md) | Agent skill for Claude Code, Codex, and open agents |
 
 ## Run
 
@@ -310,6 +312,23 @@ have separate reproduction instructions.
 
 See [how to add an example](docs/starting-an-example.md) and
 [browse the examples](examples/README.md).
+
+## AI Agent Skills (Claude Code & Codex)
+
+Install the Tarn skill so coding agents can write `tarn_do` contracts, debug
+layouts, write `Tarn.Spec` proofs, and audit bytecode:
+
+```sh
+# Universal installer (Claude Code, OpenAI Codex, Cursor, etc.)
+npx skills add sm-stack/tarn
+```
+
+Or install directly inside Claude Code as a plugin:
+
+```text
+/plugin marketplace add sm-stack/tarn
+/plugin install tarn@tarn
+```
 
 ## License
 

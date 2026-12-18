@@ -1,0 +1,22 @@
+{
+  "name": "tarn",
+  "owner": {
+    "name": "sm-stack",
+    "url": "https://github.com/sm-stack/tarn"
+  },
+  "metadata": {
+    "description": "Official Claude Code plugin for Tarn, the formally verified optimizing Lean 4 to EVM compiler.",
+    "version": "0.1.0"
+  },
+  "plugins": [
+    {
+      "name": "tarn",
+      "source": "./",
+      "description": "Write, optimize, verify, audit, and prove specifications for Tarn Lean 4 EVM contracts.",
+      "version": "0.1.0",
+      "license": "MIT OR Apache-2.0",
+      "keywords": ["tarn", "lean4", "evm", "ethereum", "formal-verification", "compiler"],
+      "skills": ["./skills/tarn"]
+    }
+  ]
+}
