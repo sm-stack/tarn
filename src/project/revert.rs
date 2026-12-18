@@ -1,7 +1,7 @@
 //! Test-time decoding only. Keep the raw bytes and actual REVERT PC even
 //! when metadata is absent, ambiguous or inconsistent with the payload.
 use super::*;
-use adder::pack::Signature;
+use tarn::pack::Signature;
 use ruint::aliases::U256;
 
 pub(super) fn errors(source: &str) -> Result<Vec<Signature>> {

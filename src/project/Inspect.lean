@@ -15,12 +15,12 @@ set_option maxHeartbeats @HEARTBEATS@
 -- including sites eliminated by inlining or constant folding.
 open Lean Elab Command in
 run_cmd do
-  activateScoped `Adder.Prelude
-  activateScoped `Adder.Surface
+  activateScoped `Tarn.Prelude
+  activateScoped `Tarn.Surface
   let env ← getEnv
   let mut maps : Std.HashMap String FileMap := {}
   let notes ← IO.mkRef #[]
-  for n in ← liftCoreM <| Adder.Read.reached `@ENTRY@ do
+  for n in ← liftCoreM <| Tarn.Read.reached `@ENTRY@ do
     let some (.defnInfo info) := env.find? n | continue
     if n != `@ENTRY@ then
       elabCommand (← `(#print $(mkIdent (`_root_ ++ n))))
@@ -44,11 +44,11 @@ run_cmd do
     let (syntaxTree, _, _) := Parser.parseCommand ctx {env, options := ← getOptions}
       {pos := map.ofPosition start} {}
     let used := info.value.getUsedConstants
-    let word := info.type.getUsedConstants.contains ``Adder.Surface.Word ||
-      used.contains ``Adder.Surface.Word || used.contains ``Adder.Domain.word
-    let wrapping (inst : String) := used.contains (`Adder ++ ("w" ++ inst.toLower).toName) ||
+    let word := info.type.getUsedConstants.contains ``Tarn.Surface.Word ||
+      used.contains ``Tarn.Surface.Word || used.contains ``Tarn.Domain.word
+    let wrapping (inst : String) := used.contains (`Tarn ++ ("w" ++ inst.toLower).toName) ||
       used.any fun c => match c with
-        | .str ns id => [`Adder.Word256, `Adder.Address, `Adder.Surface.View, `Adder.Surface.Unchecked].contains ns &&
+        | .str ns id => [`Tarn.Word256, `Tarn.Address, `Tarn.Surface.View, `Tarn.Surface.Unchecked].contains ns &&
             (id.startsWith ("inst" ++ inst) || id.startsWith ("instH" ++ inst))
         | _ => false
     let rec visit (_stx : Syntax) (_checked : Bool) : IO Unit := do
@@ -57,24 +57,24 @@ run_cmd do
         let at_ := map.toPosition p
         notes.modify (·.push s!"{path}:{at_.line}:{at_.column}  {kind} {op} in {n}\n")
       if _stx.getAtomVal == "unchecked" then note "unchecked" "do" pos
-      if word && (_stx.getAtomVal == "Word" || _stx.getId == `Word || _stx.getId == `Adder.Surface.Word) then
+      if word && (_stx.getAtomVal == "Word" || _stx.getId == `Word || _stx.getId == `Tarn.Surface.Word) then
         note "wrapping" "Word" pos
       -- Still visit operands for unchecked reads inside a checked expression.
       let checked := _checked || _stx[0].getAtomVal == "checked!" ||
-        (used.contains `Adder.Core.seq && (_stx.isOfKind ``Parser.Term.doLetArrow ||
+        (used.contains `Tarn.Core.seq && (_stx.isOfKind ``Parser.Term.doLetArrow ||
          _stx.isOfKind ``Parser.Term.doReassignArrow || _stx.isOfKind ``Parser.Term.nestedAction))
-      if _stx.isOfKind `«term__[_]_!» || _stx.isOfKind ``Adder.Prelude.arrayRead then
+      if _stx.isOfKind `«term__[_]_!» || _stx.isOfKind ``Tarn.Prelude.arrayRead then
         if used.contains `GetElem?.getElem! then note "unchecked" "getElem!" pos
-      if _stx.isOfKind ``Adder.Prelude.arrayWrite then note "unchecked" "set!" pos
+      if _stx.isOfKind ``Tarn.Prelude.arrayWrite then note "unchecked" "set!" pos
       if let .str _ id := _stx.getId then
-        if ["wadd","wsub","wmul","wdiv","wmod"].contains id && used.contains (`Adder ++ id.toName) then
+        if ["wadd","wsub","wmul","wdiv","wmod"].contains id && used.contains (`Tarn ++ id.toName) then
           note "wrapping" id pos
         if ["getElem!", "set!", "loadWord", "wordAt", "byteAt", "bytes32At", "readByte",
             "readBytes4", "readBytes18", "readScalar", "get"].contains id || id.startsWith "readU" then
           if used.any (fun c => c == .str c.getPrefix id &&
-              ([`GetElem?.getElem!, `Array.set!, `Adder.CallArray.get,
-                `Adder.Prelude.ArraySlice.get, `Adder.Prelude.PackedSlice.get].contains c ||
-               (id != "get" && c.getRoot == `Adder))) then
+              ([`GetElem?.getElem!, `Array.set!, `Tarn.CallArray.get,
+                `Tarn.Prelude.ArraySlice.get, `Tarn.Prelude.PackedSlice.get].contains c ||
+               (id != "get" && c.getRoot == `Tarn))) then
             note "unchecked" id pos
       if !checked && _stx.getNumArgs == 3 then
         let op := _stx[1].getAtomVal

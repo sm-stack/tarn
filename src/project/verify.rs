@@ -29,7 +29,7 @@ fn artifact_names(split: bool) -> Result<Vec<String>> {
 // A private subtree and its root form one blank-line-delimited group.
 fn split_tree_data() -> Result<()> {
     const LIMIT: usize = 86_016;
-    const START: &str = "Adder.Kernel.aden\n\n";
+    const START: &str = "Tarn.Kernel.aden\n\n";
     const END: &str = "end\nend Artifact\n";
     let names = artifact_names(true)?;
     let mut next = names.len();
@@ -214,14 +214,14 @@ impl Project {
         let tree = bundle.is_none() && !has("low") && (segments > 200 || len > 8192);
         let split = tree || bundle.is_some() || segments >= threshold || len >= 4096;
         let (generator, mode, files) = match (has("wit"), has("plan"), has("low")) {
-            (true, false, false) => ("Adder.Gen", "artifact", "hex ir facts wit"),
-            (false, true, false) => ("Adder.Gen", "structured", "hex ir facts plan"),
+            (true, false, false) => ("Tarn.Gen", "artifact", "hex ir facts wit"),
+            (false, true, false) => ("Tarn.Gen", "structured", "hex ir facts plan"),
             (false, true, true) => (
-                "Adder.Kernel.GenArr",
+                "Tarn.Kernel.GenArr",
                 if split { "modules" } else { "structured" },
                 "hex facts plan low",
             ),
-            _ => return Err("missing or inconsistent proof files. Run adder build".into()),
+            _ => return Err("missing or inconsistent proof files. Run tarn build".into()),
         };
         let entry = &self.lean_entry(module)?;
         let inputs = files
@@ -230,13 +230,13 @@ impl Project {
             .collect::<Vec<_>>()
             .join(", ");
         let lib = if bundle.is_some() {
-            "Adder.Gen.GenBundle"
+            "Tarn.Gen.GenBundle"
         } else if tree {
-            "Adder.Gen.GenTree"
+            "Tarn.Gen.GenTree"
         } else if has("low") || split {
-            "Adder.Gen.GenArr"
+            "Tarn.Gen.GenArr"
         } else {
-            "Adder.Gen.Gen"
+            "Tarn.Gen.Gen"
         };
         // GenArr takes a soft source-byte limit instead of an output path
         // in modules mode. It splits only at declaration boundaries.
@@ -252,14 +252,14 @@ impl Project {
         // Scalar generators emit the same header and declaration boundaries.
         // Share GenArr's splitter while retaining Gen's witness/rewrite handling.
         let post = if tree {
-            format!("  Adder.Kernel.Gen.writeTreeModules \"Artifact\" (← IO.FS.readFile \"Artifact.unsplit\") {limit}")
+            format!("  Tarn.Kernel.Gen.writeTreeModules \"Artifact\" (← IO.FS.readFile \"Artifact.unsplit\") {limit}")
         } else if split && !has("low") {
-            format!("  Adder.Kernel.GenArr.writeModules \"Artifact\" (← IO.FS.readFile \"Artifact.unsplit\") {limit}")
+            format!("  Tarn.Kernel.GenArr.writeModules \"Artifact\" (← IO.FS.readFile \"Artifact.unsplit\") {limit}")
         } else {
             String::new()
         };
         let rom_arg = rom.as_ref().map(|r| format!(
-            r#" (rom := some (0x{}, Adder.Kernel.Gen.fromHex (← IO.FS.readFile "{base}.rom.hex")))"#,
+            r#" (rom := some (0x{}, Tarn.Kernel.Gen.fromHex (← IO.FS.readFile "{base}.rom.hex")))"#,
             r.address()
         )).unwrap_or_default();
         let gen = include_str!("Gen.lean")
@@ -275,13 +275,13 @@ impl Project {
             .replace("@INPUTS@", &inputs);
         let gen = if let Some(b) = &bundle {
             let header = gen.split_once("#eval do").unwrap().0;
-            format!("{header}#eval Adder.Kernel.Gen.bundle {entry}.kernel \"{entry}.kernel\" \"{base}\" {} {limit} \"{module}\"\n", b.lean())
+            format!("{header}#eval Tarn.Kernel.Gen.bundle {entry}.kernel \"{entry}.kernel\" \"{base}\" {} {limit} \"{module}\"\n", b.lean())
         } else {
             gen
         };
         write_changed("Gen.lean", &gen)?;
         if has("rewrite") && fs::read_to_string(format!("{base}.rewrite"))?.starts_with("EDIT ") {
-            lake(&["build", &format!("+{lib}"), "+Adder.Proof.PrefixMul"])?;
+            lake(&["build", &format!("+{lib}"), "+Tarn.Proof.PrefixMul"])?;
         } else {
             lake(&["build", &format!("+{lib}")])?;
         }
@@ -351,7 +351,7 @@ impl Project {
         let (pins, instance) = if let Some(r) = &rom {
             (
                 format!(
-                    " (pinRom : cd.chain.codeAt 0x{} = _root_.Adder.bytesOf {} 0x{})",
+                    " (pinRom : cd.chain.codeAt 0x{} = _root_.Tarn.bytesOf {} 0x{})",
                     r.address(),
                     r.code.len(),
                     evmrun::to_hex(&r.code)
@@ -363,9 +363,9 @@ impl Project {
         };
         let kernel = format!("(_root_.{entry}.kernel.{meaning} cd)");
         let kernel = if paired {
-            format!("(_root_.Adder.Kernel.DynamicReturn.Pair.result cd {kernel})")
+            format!("(_root_.Tarn.Kernel.DynamicReturn.Pair.result cd {kernel})")
         } else if dynamic {
-            format!("(_root_.Adder.Kernel.DynamicReturn.result cd {kernel})")
+            format!("(_root_.Tarn.Kernel.DynamicReturn.result cd {kernel})")
         } else {
             kernel
         };
@@ -381,10 +381,10 @@ namespace Verified
 set_option maxRecDepth 65536
 set_option maxHeartbeats 4000000
 
-@[irreducible] def code : _root_.List _root_.Nat := _root_.Adder.bytesOf {len} 0x{hex}
+@[irreducible] def code : _root_.List _root_.Nat := _root_.Tarn.bytesOf {len} 0x{hex}
 
-theorem bytecode (cd : _root_.Adder.Call){pins} : _root_.Adder.{claim} cd code {value} := by
-{instance}  have h : _root_.Adder.{claim} cd _root_.Artifact.code {kernel} := _root_.Artifact.{lemma} cd
+theorem bytecode (cd : _root_.Tarn.Call){pins} : _root_.Tarn.{claim} cd code {value} := by
+{instance}  have h : _root_.Tarn.{claim} cd _root_.Artifact.code {kernel} := _root_.Artifact.{lemma} cd
   have same : _root_.Artifact.code = code := by
     unfold _root_.Artifact.code code
     rfl
@@ -397,9 +397,9 @@ theorem bytecode (cd : _root_.Adder.Call){pins} : _root_.Adder.{claim} cd code {
 
 -- The instruction table used in the proof must refuse both a truncated
 -- runtime and one whose first opcode has been replaced by INVALID.
-example : _root_.Adder.Kernel.tableOk _root_.Artifact.ctx.table _root_.Artifact.ctx.stop [] 0 0 = false := by
+example : _root_.Tarn.Kernel.tableOk _root_.Artifact.ctx.table _root_.Artifact.ctx.stop [] 0 0 = false := by
   decide +kernel
-example : _root_.Adder.Kernel.tableOk _root_.Artifact.ctx.table _root_.Artifact.ctx.stop (0xfe :: code.tail) 0 0 = false := by
+example : _root_.Tarn.Kernel.tableOk _root_.Artifact.ctx.table _root_.Artifact.ctx.stop (0xfe :: code.tail) 0 0 = false := by
   decide +kernel
 
 end Verified
@@ -409,7 +409,7 @@ end Verified
             && Path::new("Statements.lean").exists()
             && fs::read_to_string("Statements.lean")? != statements
         {
-            return Err("Statements.lean differs from the generated proof. Inspect the changes and run adder verify to regenerate it".into());
+            return Err("Statements.lean differs from the generated proof. Inspect the changes and run tarn verify to regenerate it".into());
         }
         write_changed("Statements.lean", &statements)?;
         let pending = if split && (!hit || artifacts.iter().any(|name| !olean(name).is_file())) {
@@ -459,16 +459,16 @@ end Verified
             return Ok(code);
         }
         if bundle.is_some() {
-            println!("Verified {} · Adder.Gen.GenBundle (compositional)", self.name);
+            println!("Verified {} · Tarn.Gen.GenBundle (compositional)", self.name);
         } else {
             println!("Verified {} · {generator} ({mode})", self.name);
         }
         let pins = pins.replace("_root_.", "");
         let value = value.replace("_root_.", "");
-        println!("  ∀ cd{pins}, Adder.{claim} cd Verified.code {value}");
+        println!("  ∀ cd{pins}, Tarn.{claim} cd Verified.code {value}");
         println!("  Axioms [propext, Quot.sound] · 2 tamper checks passed");
         println!("  Runtime SHA-256 {:x}", Sha256::digest(&code));
-        println!("  .adder/Statements.lean");
+        println!("  .tarn/Statements.lean");
         Ok(code)
     }
 }

@@ -1,5 +1,5 @@
-import Adder.Precompiles
-open Adder.Surface
+import Tarn.Precompiles
+open Tarn.Surface
 
 @[external "shaPair(uint256,uint256)(bytes32)"]
 def shaPair [CallCtx] (x y : U256) : May Bytes32 := kernel_do

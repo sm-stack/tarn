@@ -1,10 +1,10 @@
 /- Draw four extension challenges into two packed words. -/
 import Transcript
-open Adder.Surface Adder.Surface.View Ziren
-open scoped Adder.Surface.WordOps
+open Tarn.Surface Tarn.Surface.View Ziren
+open scoped Tarn.Surface.WordOps
 open FS
 
-def draw (digest unread : Nat) : View (Nat × Nat × Nat × Nat × Nat) := adder_do
+def draw (digest unread : Nat) : View (Nat × Nat × Nat × Nat × Nat) := tarn_do
   unchecked do
     let mut h := digest
     let mut left := unread

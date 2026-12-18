@@ -23,7 +23,7 @@ impl Graph {
     #[cfg(test)]
     pub(super) fn expansion_plans(
         &self,
-        source: &adder::graph::Parsed,
+        source: &tarn::graph::Parsed,
         bundle: &Bundle,
         settings: &Settings,
         measured: bool,
@@ -35,7 +35,7 @@ impl Graph {
 
     pub(super) fn expansions(
         &self,
-        source: &adder::graph::Parsed,
+        source: &tarn::graph::Parsed,
         bundle: &Bundle,
         settings: &Settings,
         measured: bool,
@@ -77,7 +77,7 @@ impl Graph {
                 match b.graph.loops.as_slice() {
                     [] if f.local && b.requires.len() == 1 && b.requires[0].1.is_empty() => {}
                     [lp] if b.requires.is_empty() && lp.ainit.is_empty() && lp.init.len() <= 4 => {
-                        let Some(adder::graph::FNode::Num(n)) =
+                        let Some(tarn::graph::FNode::Num(n)) =
                             lp.count.map(|x| b.graph.nodes[x as usize])
                         else {
                             continue;
@@ -235,7 +235,7 @@ pub(in crate::project) struct Batch {
 impl Graph {
     pub(super) fn loop_batches(
         &self,
-        source: &adder::graph::Parsed,
+        source: &tarn::graph::Parsed,
         bundle: &Bundle,
         ranked: &[usize],
     ) -> Vec<Batch> {
@@ -284,7 +284,7 @@ impl Graph {
             .filter(|&id| room[&id] >= 6 * source.bodies[id].graph.nodes.len() && seen.insert(id))
             .take(8)
             .collect();
-        let slots = adder::codegen::Options::default().hot_bodies.len();
+        let slots = tarn::codegen::Options::default().hot_bodies.len();
         ids.chunks(slots)
             .map(|chunk| Batch {
                 bodies: chunk.to_vec(),

@@ -1,8 +1,8 @@
-import Adder.Prelude
-open Adder Adder.Prelude
+import Tarn.Prelude
+open Tarn Tarn.Prelude
 
 -- The widest computed array below: results longer than this revert.
-set_option adder.returnWords 8
+set_option tarn.returnWords 8
 
 @[external "squares(uint256)(uint256[])"]
 def squares (n : Word) : May (Array Word) := kernel_do

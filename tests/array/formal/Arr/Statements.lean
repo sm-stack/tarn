@@ -8,7 +8,7 @@ What to read. Each theorem states an ordinary Lean function that returns
 for `digest` and `tagged`, `Arr/Workspace.lean` for `filterPair` and `oddTotals`,
 `Arr/Scoped.lean` for `scaled` and `buckets`, and `Arr/Precompiles.lean`
 for `power` and `sha`), what they are
-written with (`formal/Adder/Plain.lean`: `May`, which is
+written with (`formal/Tarn/Plain.lean`: `May`, which is
 `Except (List Nat)`, and `Outcome.of`, which reads a value returned as
 the words returned and the bytes raised as the bytes of the revert; the
 arithmetic on words, `keccak`, `keccakBytes` and `arrBytes`, the bytes a
@@ -32,7 +32,7 @@ precompiles. The proofs assume no properties of their implementations. The model
 gas, and its memory is as large as an address: that the code's regions
 fit a real call's memory is not said.
 -/
-import Adder.Proof.Sound
+import Tarn.Proof.Sound
 import Arr.Functions
 import Arr.Rom
 import Arr.SortArtifact
@@ -59,7 +59,7 @@ import Arr.ShrinkArtifact
 import Arr.SnapshotArtifact
 import Arr.ForkBufferArtifact
 
-open Adder
+open Tarn
 
 namespace Arr
 

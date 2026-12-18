@@ -1,0 +1,16 @@
+name = "combine"
+entry = "combine"
+signatures = ["combine(uint256)(uint256,uint256,uint256)"]
+tarn_path = "../../.."
+
+[[test]]
+name = "hit"
+fn = "combine"
+args = [1]
+returns = [108, 1, 1]
+
+[[test]]
+name = "miss"
+fn = "combine"
+args = [100]
+returns = [2484, 0, 0]

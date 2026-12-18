@@ -1,7 +1,7 @@
 # Calls, words and outcomes
 
-The [model](../../formal/Adder/Lang.lean) gives meaning to the inputs
-and results of a kernel. [Plain](../../formal/Adder/Plain.lean) supplies
+The [model](../../formal/Tarn/Lang.lean) gives meaning to the inputs
+and results of a kernel. [Plain](../../formal/Tarn/Plain.lean) supplies
 ordinary functions over these values. The [reader](reader.md) translates
 a supported function and proves the corresponding equation.
 
@@ -84,7 +84,7 @@ Calldata windows and array prefixes also need the correct byte length.
 ## Precompiles
 
 `Precompile.ofAddr` recognizes the ten standard addresses below plus
-the Osaka extensions. [Precompiles.lean](../../formal/Adder/Precompiles.lean)
+the Osaka extensions. [Precompiles.lean](../../formal/Tarn/Precompiles.lean)
 defines wrappers and the explicit failure-policy escape hatch.
 
 | Address | Operation |

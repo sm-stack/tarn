@@ -1,0 +1,10 @@
+name = "ripemd"
+tarn_path = "../../../.."
+
+[[test]]
+name = "RIPEMD160 abc"
+selector = "cc94c6b0"
+args = [32, 3,
+    "0x6162630000000000000000000000000000000000000000000000000000000000"
+]
+returns = ["0x8eb208f7e05d987a9b044a8e98c6b087f15a0bfc"]

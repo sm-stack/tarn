@@ -3,15 +3,15 @@ Tests of `Read.lean`: what the reader makes of a function, and what it
 refuses. What it reads wrongly Lean's kernel refuses for it, in `f.link`;
 these are the cases where it must say so itself, and say why.
 -/
-import Adder.Prelude
-import Adder.Proof.Call
-import Adder.Proof.WideBlock
+import Tarn.Prelude
+import Tarn.Proof.Call
+import Tarn.Proof.WideBlock
 import Test.PrecompileTest
 
-namespace Adder.ReadTest
+namespace Tarn.ReadTest
 
 -- Keep the message-only regression cases independent of line numbers.
-set_option adder.provenance false
+set_option tarn.provenance false
 
 /-! ### Read -/
 
@@ -202,7 +202,7 @@ def mixedResidues (x y : Nat) : Nat :=
   let a := Mod.mul 17 x y
   Mod.add 17 a (Mod.neg 19 (Mod.of 19 y))
 
-set_option adder.deferKernel true in
+set_option tarn.deferKernel true in
 plain_kernel mixedResidues
 
 example : mixedResidues.kernel.modulus = 17 := rfl
@@ -347,13 +347,13 @@ plain_kernel bytesUnknown
 
 def notNumber (x : Nat) (_b : Bool) : Nat := x
 
-/-- error: the reader cannot read Adder.ReadTest.notNumber: its parameter _b is not a number -/
+/-- error: the reader cannot read Tarn.ReadTest.notNumber: its parameter _b is not a number -/
 #guard_msgs in
 plain_kernel notNumber
 
 def pair (x : Nat) : Nat × Nat := (x, x)
 
-/-- error: the reader cannot read Adder.ReadTest.pair: it returns neither a number, a list of numbers, an Outcome nor a `May (List Nat)` -/
+/-- error: the reader cannot read Tarn.ReadTest.pair: it returns neither a number, a list of numbers, an Outcome nor a `May (List Nat)` -/
 #guard_msgs in
 plain_kernel pair
 
@@ -682,7 +682,7 @@ plain_kernel otherCall
 /-- Reorient the constants exposed by the literal fold before linking. -/
 def constantSecond (x : Nat) : Nat := [2 ^ 200, 2 ^ 201].foldl (fun acc c => fadd (fmul acc x) c) 5
 
-set_option adder.kernelSeconds 2 in
+set_option tarn.kernelSeconds 2 in
 plain_kernel constantSecond
 
 /-- The same with the constant first is read at once. -/
@@ -701,7 +701,7 @@ def subFlag (a b : Nat) : Outcome := subFlagged true a b fun r => .returns [r]
 
 plain_kernel subFlag
 
-/-- info: 'Adder.ReadTest.subFlag.outcome' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.ReadTest.subFlag.outcome' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms subFlag.outcome
 
 /-- A large right operand under a requirement in a helper. -/
@@ -710,7 +710,7 @@ def addFlagged (up : Bool) (a : Nat) (rest : Nat → Outcome) : Outcome :=
 
 def addFlag (a : Nat) : Outcome := addFlagged true a fun r => .returns [r]
 
-set_option adder.kernelSeconds 1 in
+set_option tarn.kernelSeconds 1 in
 plain_kernel addFlag
 
 /-- With the literal first it is read. -/
@@ -765,7 +765,7 @@ plain_kernel sqTwiceCalled called
 example : sqTwiceCalled.expr = sqTwice.expr := rfl
 example (cd : Call) : sqTwiceCalled.kernel.denote cd = [sqTwiceCalled (cd 4) (cd 36)] := sqTwiceCalled.denote cd
 
-/-- error: Unknown constant `Adder.ReadTest.sqTwiceCalled.placed.kernel` -/
+/-- error: Unknown constant `Tarn.ReadTest.sqTwiceCalled.placed.kernel` -/
 #guard_msgs in
 #check sqTwiceCalled.placed.kernel
 
@@ -832,7 +832,7 @@ example : usesCall.expr =
 /-- Given a call that is not the kernel's own. -/
 def usesOtherCall (cd : Call) (x : Nat) : Nat := ofCall { cd with size := 0 } x
 
-/-- error: the reader cannot read a call of Adder.ReadTest.ofCall, a function kept as one (`internal`): it is given a call that is not the one the function is given -/
+/-- error: the reader cannot read a call of Tarn.ReadTest.ofCall, a function kept as one (`internal`): it is given a call that is not the one the function is given -/
 #guard_msgs in
 plain_kernel usesOtherCall
 
@@ -842,7 +842,7 @@ plain_kernel usesOtherCall
 
 def usesRecursion (x n : Nat) : Nat := countDown n x
 
-/-- error: the reader cannot read a call of Adder.ReadTest.countDown, a function kept as one (`internal`): it is defined by recursion -/
+/-- error: the reader cannot read a call of Tarn.ReadTest.countDown, a function kept as one (`internal`): it is defined by recursion -/
 #guard_msgs in
 plain_kernel usesRecursion
 
@@ -850,7 +850,7 @@ plain_kernel usesRecursion
 
 def usesAsks (x : Nat) : Outcome := asks (wadd x 1)
 
-/-- error: the reader cannot read a call of Adder.ReadTest.asks, a function kept as one (`internal`): it returns neither a number nor a tuple of numbers -/
+/-- error: the reader cannot read a call of Tarn.ReadTest.asks, a function kept as one (`internal`): it returns neither a number nor a tuple of numbers -/
 #guard_msgs in
 plain_kernel usesAsks
 
@@ -877,7 +877,7 @@ example : addUp.kernel.bodies.length = 1 ∧ addUp.by4.kernel.bodies.length = 2 
     taken several at a time: each turn is told another number. -/
 def byTable (x n : Nat) : Nat := iterate n (felt x) fun r acc => fadd (entryAt [3, 5, 7] r) acc
 
-/-- error: Adder.ReadTest.byTable has no loop to unroll: none whose count is not written and whose step does not read the turns left -/
+/-- error: Tarn.ReadTest.byTable has no loop to unroll: none whose count is not written and whose step does not read the turns left -/
 #guard_msgs in
 plain_kernel byTable unrolled 4
 
@@ -905,7 +905,7 @@ plain_kernel guarded
 
 example (cd : Call) : guarded.kernel.outcome cd = .of (guarded cd (cd 4) (cd 36)) := guarded.outcome cd
 
-/-- info: 'Adder.ReadTest.guarded.outcome' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.ReadTest.guarded.outcome' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms guarded.outcome
 
@@ -957,7 +957,7 @@ example : joins twoEnds.raw = 2 := by decide
 def looseSum (x y : Nat) : May (List Nat) := kernel_do
   return [x + y]
 
-/-- error: the reader cannot read `x + y` in Adder.ReadTest.looseSum: no bound says it is the word's operation. A sum or a product must be below 2^256 by what bounds its operands, and what is subtracted from must be: bound them with a requirement before it (`if x ≥ 2 ^ 64 then throw ...`), or write `wadd`, `wmul`, `wsub` -/
+/-- error: the reader cannot read `x + y` in Tarn.ReadTest.looseSum: no bound says it is the word's operation. A sum or a product must be below 2^256 by what bounds its operands, and what is subtracted from must be: bound them with a requirement before it (`if x ≥ 2 ^ 64 then throw ...`), or write `wadd`, `wmul`, `wsub` -/
 #guard_msgs in
 plain_kernel looseSum
 
@@ -966,7 +966,7 @@ def looseProduct (x n : Nat) : May (List Nat) := kernel_do
   let size := n * 32
   return [size * x]
 
-/-- error: the reader cannot read `size * x` in Adder.ReadTest.looseProduct: no bound says it is the word's operation. A sum or a product must be below 2^256 by what bounds its operands, and what is subtracted from must be: bound them with a requirement before it (`if x ≥ 2 ^ 64 then throw ...`), or write `wadd`, `wmul`, `wsub` -/
+/-- error: the reader cannot read `size * x` in Tarn.ReadTest.looseProduct: no bound says it is the word's operation. A sum or a product must be below 2^256 by what bounds its operands, and what is subtracted from must be: bound them with a requirement before it (`if x ≥ 2 ^ 64 then throw ...`), or write `wadd`, `wmul`, `wsub` -/
 #guard_msgs in
 plain_kernel looseProduct
 
@@ -977,7 +977,7 @@ def boundOnSide (x y : Nat) : May (List Nat) := kernel_do
     r := x * 3
   return [r]
 
-/-- error: the reader cannot read `x * 3` in Adder.ReadTest.boundOnSide: no bound says it is the word's operation. A sum or a product must be below 2^256 by what bounds its operands, and what is subtracted from must be: bound them with a requirement before it (`if x ≥ 2 ^ 64 then throw ...`), or write `wadd`, `wmul`, `wsub` -/
+/-- error: the reader cannot read `x * 3` in Tarn.ReadTest.boundOnSide: no bound says it is the word's operation. A sum or a product must be below 2^256 by what bounds its operands, and what is subtracted from must be: bound them with a requirement before it (`if x ≥ 2 ^ 64 then throw ...`), or write `wadd`, `wmul`, `wsub` -/
 #guard_msgs in
 plain_kernel boundOnSide
 
@@ -1008,7 +1008,7 @@ plain_kernel boolTest
 def sumInLoop (n : Nat) : May (List Nat) := kernel_do
   return [iterate n 0 fun _ acc => acc + 1]
 
-/-- error: the reader cannot read `s + 1` in Adder.ReadTest.sumInLoop: no bound says it is the word's operation. A sum or a product must be below 2^256 by what bounds its operands, and what is subtracted from must be: bound them with a requirement before it (`if x ≥ 2 ^ 64 then throw ...`), or write `wadd`, `wmul`, `wsub` -/
+/-- error: the reader cannot read `s + 1` in Tarn.ReadTest.sumInLoop: no bound says it is the word's operation. A sum or a product must be below 2^256 by what bounds its operands, and what is subtracted from must be: bound them with a requirement before it (`if x ≥ 2 ^ 64 then throw ...`), or write `wadd`, `wmul`, `wsub` -/
 #guard_msgs (whitespace := lax) in
 plain_kernel sumInLoop
 
@@ -1035,7 +1035,7 @@ plain_kernel squareSum
 
 example (cd : Call) : squareSum.kernel.outcome cd = .of (squareSum (cd 4)) := squareSum.outcome cd
 
-/-- info: 'Adder.ReadTest.squareSum.outcome' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.ReadTest.squareSum.outcome' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms squareSum.outcome
 
@@ -1053,7 +1053,7 @@ def looseCount (n : Nat) : May (List Nat) := kernel_do
     acc := wadd acc i
   return [acc]
 
-/-- error: the reader cannot read `n * n` in Adder.ReadTest.looseCount: no bound says it is the word's operation. A sum or a
+/-- error: the reader cannot read `n * n` in Tarn.ReadTest.looseCount: no bound says it is the word's operation. A sum or a
 product must be below 2^256 by what bounds its operands, and what is subtracted from must be: bound them with a
 requirement before it (`if x ≥ 2 ^ 64 then throw ...`), or write `wadd`, `wmul`, `wsub` -/
 #guard_msgs (whitespace := lax) in
@@ -1072,7 +1072,7 @@ plain_kernel breaks
 #guard (match breaks 10 3 with | .ok l => l == [4] | .error _ => false)
 #guard (match breaks 2 3 with | .ok l => l == [2] | .error _ => false)
 
-/-- info: 'Adder.ReadTest.breaks.outcome' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.ReadTest.breaks.outcome' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms breaks.outcome
 
@@ -1089,7 +1089,7 @@ plain_kernel raisesIn
 #guard (match raisesIn 10 3 with | .ok _ => false | .error e => e == [7])
 #guard (match raisesIn 3 3 with | .ok l => l == [3] | .error _ => false)
 
-/-- info: 'Adder.ReadTest.raisesIn.outcome' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.ReadTest.raisesIn.outcome' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms raisesIn.outcome
 
@@ -1120,7 +1120,7 @@ plain_kernel exitsBoth
 #guard (match exitsBoth 40 1000 90 with | .error e => e == [8, 9] | .ok _ => false)
 #guard (match exitsBoth 60 1000 49 with | .ok l => l == [50, 2] | .error _ => false)
 
-/-- info: 'Adder.ReadTest.exitsBoth.outcome' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.ReadTest.exitsBoth.outcome' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms exitsBoth.outcome
 
@@ -1133,7 +1133,7 @@ def nestedFor (n m : Nat) : May (List Nat) := kernel_do
 
 plain_kernel nestedFor
 
-/-- info: 'Adder.ReadTest.nestedFor.outcome' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.ReadTest.nestedFor.outcome' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms nestedFor.outcome
 
@@ -1152,7 +1152,7 @@ def firstHit (x : Nat) : Nat := Id.run kernel_do
 def firstResult (x : Nat) : May (List Nat) := kernel_do return [firstHit x]
 
 plain_kernel firstResult
-/-- info: 'Adder.ReadTest.firstResult.outcome' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.ReadTest.firstResult.outcome' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms firstResult.outcome
 
@@ -1168,7 +1168,7 @@ def passes (x : Nat) : Nat := Id.run kernel_do
 def passesResult (x : Nat) : May (List Nat) := kernel_do return [passes x]
 
 plain_kernel passesResult
-/-- info: 'Adder.ReadTest.passesResult.outcome' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.ReadTest.passesResult.outcome' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms passesResult.outcome
 
@@ -1183,7 +1183,7 @@ def rows (n x : Nat) : May (List Nat) := kernel_do
   return [a[0]!, a[3]!]
 
 plain_kernel rows
-/-- info: 'Adder.ReadTest.rows.outcome' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.ReadTest.rows.outcome' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms rows.outcome
 
@@ -1205,7 +1205,7 @@ plain_kernel sums
 example (cd : Call) : sums.kernel.outcome cd = Outcome.of (sums cd (cd 4) (cd 36)) :=
   sums.outcome cd
 
-/-- info: 'Adder.ReadTest.sums.outcome' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.ReadTest.sums.outcome' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms sums.outcome
 
@@ -1224,10 +1224,10 @@ def shifted (cd : Call) (_ n : Nat) : May (List Nat) := kernel_do
   let x ← next (wshl 32 (cd 100))
   return [x, a.size]
 
-set_option adder.kernelSeconds 20 in
+set_option tarn.kernelSeconds 20 in
 plain_kernel shifted
 
-/-- info: 'Adder.ReadTest.shifted.outcome' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.ReadTest.shifted.outcome' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms shifted.outcome
 
@@ -1248,7 +1248,7 @@ def drawn (cd : Call) (d n len : Nat) : May (List Nat) := kernel_do
 
 plain_kernel drawn
 
-/-- info: 'Adder.ReadTest.drawn.outcome' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.ReadTest.drawn.outcome' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms drawn.outcome
 
@@ -1276,7 +1276,7 @@ plain_kernel filled
 example (cd : Call) : filled.kernel.outcome cd = Outcome.of (filled cd (cd 4) (cd 36) (cd 68)) :=
   filled.outcome cd
 
-/-- info: 'Adder.ReadTest.filled.outcome' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.ReadTest.filled.outcome' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms filled.outcome
 
@@ -1295,7 +1295,7 @@ def filledIf (cd : Call) (_ n lim : Nat) : May (List Nat) := kernel_do
 
 plain_kernel filledIf
 
-/-- info: 'Adder.ReadTest.filledIf.outcome' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.ReadTest.filledIf.outcome' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms filledIf.outcome
 
@@ -1311,7 +1311,7 @@ def selectBuffer (cd : Call) (i : Nat) : May (List Nat) := kernel_do
 
 plain_kernel selectBuffer
 
-/-- info: 'Adder.ReadTest.selectBuffer.outcome' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.ReadTest.selectBuffer.outcome' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms selectBuffer.outcome
 
@@ -1328,7 +1328,7 @@ def madeIn (_ : Call) (_ n : Nat) : May (List Nat) := kernel_do
 
 plain_kernel madeIn
 
-/-- info: 'Adder.ReadTest.madeIn.outcome' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.ReadTest.madeIn.outcome' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms madeIn.outcome
 
@@ -1345,7 +1345,7 @@ def squareCount (n : Nat) : May (List Nat) := kernel_do
 
 plain_kernel squareCount
 example (cd : Call) : squareCount.kernel.outcome cd = .of (squareCount (cd 4)) := squareCount.outcome cd
-/-- info: 'Adder.ReadTest.squareCount.outcome' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.ReadTest.squareCount.outcome' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms squareCount.outcome
 
@@ -1362,7 +1362,7 @@ def priceSpread (x y : Nat) : May (List Nat) := kernel_do
 
 plain_kernel priceSpread
 example (cd : Call) : priceSpread.kernel.outcome cd = .of (priceSpread (cd 4) (cd 36)) := priceSpread.outcome cd
-/-- info: 'Adder.ReadTest.priceSpread.outcome' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.ReadTest.priceSpread.outcome' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms priceSpread.outcome
 
@@ -1379,7 +1379,7 @@ def sample (x : Nat) : May (List Nat) := kernel_do
 
 plain_kernel sample
 example (cd : Call) : sample.kernel.outcome cd = .of (sample (cd 4)) := sample.outcome cd
-/-- info: 'Adder.ReadTest.sample.outcome' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.ReadTest.sample.outcome' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms sample.outcome
 
@@ -1397,7 +1397,7 @@ def validated (n x : Nat) : May (List Nat) := kernel_do
 
 plain_kernel validated
 example (cd : Call) : validated.kernel.outcome cd = .of (validated (cd 4) (cd 36)) := validated.outcome cd
-/-- info: 'Adder.ReadTest.validated.outcome' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.ReadTest.validated.outcome' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms validated.outcome
 
@@ -1415,7 +1415,7 @@ def scanned (x : Nat) : May (List Nat) := kernel_do
 
 plain_kernel scanned
 example (cd : Call) : scanned.kernel.outcome cd = .of (scanned (cd 4)) := scanned.outcome cd
-/-- info: 'Adder.ReadTest.scanned.outcome' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.ReadTest.scanned.outcome' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms scanned.outcome
 
@@ -1439,7 +1439,7 @@ def searchPair (x n : Nat) : May (List Nat) := kernel_do
   return [i, a]
 
 plain_kernel searchPair
-/-- info: 'Adder.ReadTest.searchPair.outcome' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.ReadTest.searchPair.outcome' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms searchPair.outcome
 
@@ -1452,7 +1452,7 @@ def unitResult (x : Nat) : May (List Nat) := kernel_do
   return [x]
 
 plain_kernel unitResult
-/-- info: 'Adder.ReadTest.unitResult.outcome' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.ReadTest.unitResult.outcome' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms unitResult.outcome
 
@@ -1466,7 +1466,7 @@ def windowSum (lo hi : Nat) : May (List Nat) := kernel_do
   return [a]
 
 plain_kernel windowSum
-/-- info: 'Adder.ReadTest.windowSum.outcome' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.ReadTest.windowSum.outcome' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms windowSum.outcome
 
@@ -1482,7 +1482,7 @@ def boundedSum (x y : Nat) : May (List Nat) := kernel_do
   return [z, if x ≤ y then y else x]
 
 plain_kernel boundedSum
-/-- info: 'Adder.ReadTest.boundedSum.outcome' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.ReadTest.boundedSum.outcome' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms boundedSum.outcome
 
@@ -1495,7 +1495,7 @@ def accepted (x : Nat) : May (List Nat) := kernel_do
   return [v]
 
 plain_kernel accepted
-/-- info: 'Adder.ReadTest.accepted.outcome' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.ReadTest.accepted.outcome' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms accepted.outcome
 
@@ -1504,7 +1504,7 @@ def runtimeTable (x i : Nat) : May (List Nat) := kernel_do
   return [a[i]!, a.size]
 
 plain_kernel runtimeTable
-/-- info: 'Adder.ReadTest.runtimeTable.outcome' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.ReadTest.runtimeTable.outcome' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms runtimeTable.outcome
 
@@ -1515,7 +1515,7 @@ def updateZero (x i : Nat) : May (List Nat) := kernel_do
   return [a[i]!]
 
 plain_kernel updateZero
-/-- info: 'Adder.ReadTest.updateZero.outcome' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.ReadTest.updateZero.outcome' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms updateZero.outcome
 
@@ -1523,7 +1523,7 @@ def prefixed (cd : Call) (x y : Nat) : May (List Nat) := kernel_do
   return [keccakBytes cd (wordBytes x ++ lowBytes 6 y)]
 
 plain_kernel prefixed
-/-- info: 'Adder.ReadTest.prefixed.outcome' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.ReadTest.prefixed.outcome' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms prefixed.outcome
 
@@ -1547,7 +1547,7 @@ def searchWord (x n : Nat) : May (List Nat) := kernel_do
   return [w]
 
 plain_kernel searchWord
-/-- info: 'Adder.ReadTest.searchWord.outcome' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.ReadTest.searchWord.outcome' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms searchWord.outcome
 
@@ -1559,7 +1559,7 @@ def sizes (n : Nat) : May (List Nat) := kernel_do
   return [b.size, b[0]!]
 
 plain_kernel sizes
-/-- info: 'Adder.ReadTest.sizes.outcome' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.ReadTest.sizes.outcome' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms sizes.outcome
 
@@ -1571,7 +1571,7 @@ def countedSize (n : Nat) : May (List Nat) := kernel_do
   return [a.size]
 
 plain_kernel countedSize
-/-- info: 'Adder.ReadTest.countedSize.outcome' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.ReadTest.countedSize.outcome' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms countedSize.outcome
 
@@ -1584,7 +1584,7 @@ def halves (n : Nat) : May (List Nat) := kernel_do
   return [a[0]!]
 
 plain_kernel halves
-/-- info: 'Adder.ReadTest.halves.outcome' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.ReadTest.halves.outcome' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms halves.outcome
 
@@ -1594,7 +1594,7 @@ def blocks (cd : Call) (x o n : Nat) : May (List Nat) := kernel_do
     keccakBytes cd (wordBytes x ++ dataBytes cd o n)]
 
 plain_kernel blocks
-/-- info: 'Adder.ReadTest.blocks.outcome' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.ReadTest.blocks.outcome' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms blocks.outcome
 
@@ -1613,7 +1613,7 @@ def capturedLength (n x : Nat) : May (List Nat) := kernel_do
   return [acc,b.size]
 
 plain_kernel capturedLength
-/-- info: 'Adder.ReadTest.capturedLength.outcome' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.ReadTest.capturedLength.outcome' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms capturedLength.outcome
 
@@ -1624,7 +1624,7 @@ def backwards (x y n : Nat) : May (List Nat) := kernel_do
   return [wsub q p, p]
 
 plain_kernel backwards
-/-- info: 'Adder.ReadTest.backwards.outcome' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.ReadTest.backwards.outcome' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms backwards.outcome
 
@@ -1642,7 +1642,7 @@ def pipeline (x y : Nat) : May (List Nat) := kernel_do
   return [rounds a r, r, q, p]
 
 plain_kernel pipeline
-/-- info: 'Adder.ReadTest.pipeline.outcome' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.ReadTest.pipeline.outcome' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms pipeline.outcome
 
@@ -1655,10 +1655,10 @@ def sharedTurn (x y : Nat) : May (List Nat) := kernel_do
     acc := mixScalar acc a[wand 1 i]!
   return [acc, a[0]!]
 
-set_option adder.scalarFrames true in
+set_option tarn.scalarFrames true in
 plain_kernel sharedTurn
 example : sharedTurn.fns.map Prod.fst = [[false, false]] := by decide +kernel
-/-- info: 'Adder.ReadTest.sharedTurn.outcome' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.ReadTest.sharedTurn.outcome' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms sharedTurn.outcome
 
@@ -1673,9 +1673,9 @@ def sharedPacked (x y : Nat) : May (List Nat) := kernel_do
     a := a.set! i (mixScalar y (mixScalar (wor hi lo) x))
   return [a[0]!, a[1]!]
 
-set_option adder.scalarFrames true in
+set_option tarn.scalarFrames true in
 plain_kernel sharedPacked
-/-- info: 'Adder.ReadTest.sharedPacked.outcome' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.ReadTest.sharedPacked.outcome' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms sharedPacked.outcome
 
@@ -1688,21 +1688,21 @@ def mixedFrame (x y : Nat) : May (List Nat) := kernel_do
   return [acc, a[0]!]
 
 section
-set_option adder.scalarFrames true
-set_option adder.inlineFrames "Adder.ReadTest.mixScalar@1"
+set_option tarn.scalarFrames true
+set_option tarn.inlineFrames "Tarn.ReadTest.mixScalar@1"
 plain_kernel mixedFrame
 example : mixedFrame.fns.map Prod.fst = [[false, false]] := by decide +kernel
 private def hasFrameCall (ns : List Kernel.Node) : Bool :=
   ns.any fun n => match n with | .call .. => true | _ => false
 example : hasFrameCall mixedFrame.kernel.nodes = true ∧
     mixedFrame.kernel.bodies.any (fun b => hasFrameCall b.nodes) = false := by decide +kernel
-/-- info: 'Adder.ReadTest.mixedFrame.outcome' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.ReadTest.mixedFrame.outcome' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms mixedFrame.outcome
 end
 
 section
-open Adder.Prelude
+open Tarn.Prelude
 
 -- The inner return bypasses the outer continuation, including its revert.
 def early (x y : Word) : May (List Word) := kernel_do
@@ -1799,7 +1799,7 @@ def eitherBound (x y : Word) : May (List Word) := kernel_do
   require! x < 10 || y < 8
   return [HAdd.hAdd x y]
 
-/-- error: the reader cannot read `x + y` in Adder.ReadTest.eitherBound: no bound says it is the word's operation. A sum or a product must be below 2^256 by what bounds its operands, and what is subtracted from must be: bound them with a requirement before it (`if x ≥ 2 ^ 64 then throw ...`), or write `wadd`, `wmul`, `wsub` -/
+/-- error: the reader cannot read `x + y` in Tarn.ReadTest.eitherBound: no bound says it is the word's operation. A sum or a product must be below 2^256 by what bounds its operands, and what is subtracted from must be: bound them with a requirement before it (`if x ≥ 2 ^ 64 then throw ...`), or write `wadd`, `wmul`, `wsub` -/
 #guard_msgs in
 plain_kernel eitherBound
 
@@ -1842,7 +1842,7 @@ run_cmd do
     for dep in ← collectAxioms n do
       unless dep == ``propext || dep == ``Quot.sound do throwError "{n} depends on {dep}"
 
-set_option adder.provenance true
+set_option tarn.provenance true
 
 def unsupportedSum (x : Nat) := x + 1
 def viaSum (x : Nat) := unsupportedSum x
@@ -1862,7 +1862,7 @@ run_cmd do
       let .error ref msg := e | throw e
       let text ← msg.toString
       unless ref.getPos? == some ((← getFileMap).ofPosition range.selectionRange.pos) &&
-          text.contains "viaSum → Adder.ReadTest.unsupportedSum" &&
+          text.contains "viaSum → Tarn.ReadTest.unsupportedSum" &&
           text.contains s!"ReadTest.lean:{range.selectionRange.pos.line}:4" do throw e
 
 def differentLengths (x : Nat) : May (List Nat) := kernel_do
@@ -1896,11 +1896,11 @@ run_cmd do
     for dep in ← collectAxioms n do
       unless dep == ``propext || dep == ``Quot.sound do throwError "{n} depends on {dep}"
 
-end Adder.ReadTest
+end Tarn.ReadTest
 
--- As in a client project, exposeHelpers unfolds definitions outside Adder.
+-- As in a client project, exposeHelpers unfolds definitions outside Tarn.
 namespace PlacementTest
-open Adder Adder.ReadTest
+open Tarn Tarn.ReadTest
 
 -- The same leaf stays shared in the entry but is concrete inside a
 -- kept array frame. Its equation must still link to the source table.
@@ -1911,8 +1911,8 @@ def placed (x y : Nat) : May (List Nat) := kernel_do
   return [mixScalar y x, readMix a x]
 
 section
-set_option adder.scalarFrames true
-set_option adder.inlineFrames "Adder.ReadTest.mixScalar@PlacementTest.readMix"
+set_option tarn.scalarFrames true
+set_option tarn.inlineFrames "Tarn.ReadTest.mixScalar@PlacementTest.readMix"
 plain_kernel placed
 example : placed.fns.length = 2 ∧ hasFrameCall placed.kernel.nodes = true ∧
     placed.kernel.bodies.any (fun b => hasFrameCall b.nodes) = false := by decide +kernel
@@ -1927,12 +1927,12 @@ def power (cd : Call) : May (List Nat) := kernel_do
   | none => throw [42]
   | some w => return [w]
 
-set_option adder.scalarFrames true in
+set_option tarn.scalarFrames true in
 plain_kernel power
 
 section
-set_option adder.scalarFrames true
-open Adder.Surface
+set_option tarn.scalarFrames true
+open Tarn.Surface
 
 @[internal] def loopMix (a : Array Nat) (x : Nat) : May Nat := kernel_do
   let mut acc := x
@@ -1943,7 +1943,7 @@ open Adder.Surface
 def placedLoop (x y : Nat) : May (List Nat) := kernel_do
   return [mixScalar y x, ← loopMix #[x,y] x]
 
-set_option adder.inlineFrames "Adder.ReadTest.mixScalar@PlacementTest.loopMix" in
+set_option tarn.inlineFrames "Tarn.ReadTest.mixScalar@PlacementTest.loopMix" in
 plain_kernel placedLoop
 example : placedLoop.fns.length = 2 ∧ hasFrameCall placedLoop.kernel.nodes = true ∧
     placedLoop.kernel.bodies.any (fun b => hasFrameCall b.nodes) = false := by decide +kernel
@@ -1964,10 +1964,10 @@ example : calledWord.rawFns.length = 1 ∧ calledWord.placing.leftArm.rawFns.len
 example (cd : Call) : calledWord.placing.leftArm.kernel.outcome cd =
     Outcome.of (calledWord (cd 4)) := calledWord.placing.leftArm.outcome cd
 
-@[internal] def dispatch (x : Nat) : View Nat := adder_do
+@[internal] def dispatch (x : Nat) : View Nat := tarn_do
   if (← View.callValue) == 0 then fun _ => leftArm x else fun _ => rightArm x
 
-def routed (x : Nat) : View (List Nat) := adder_do
+def routed (x : Nat) : View (List Nat) := tarn_do
   return [← dispatch x]
 
 plain_kernel routed
@@ -1983,9 +1983,9 @@ end
 end PlacementTest
 
 namespace LinkScalingTest
-open Adder Adder.Prelude
-set_option adder.scalarFrames true
-set_option adder.kernelSeconds 3
+open Tarn Tarn.Prelude
+set_option tarn.scalarFrames true
+set_option tarn.kernelSeconds 3
 
 @[internal] def innerStage (a : Array Nat) (x : Nat) : May Nat := kernel_do
   require! x < 7
@@ -2039,10 +2039,10 @@ plain_kernel viaFrame
 
 -- Array loads now have a word bound. Check the diagnostics separately
 -- on bodies that actually lack a bound for the length or count.
-#guard (Adder.Read.explainApFailure [] (.arr 1 (.anew (.var 0) (.num 0)) (.ret []))).contains
-  "[adder-site entry anew 0] anew length (variable #0) is not known below 2^256"
-#guard (Adder.Read.explainApFailure [] (.loop (.var 0) [] [] [] true [] (.ret []) 1 (.ret []))).contains
-  "[adder-site entry loop 0] for loop (variable #0) needs a count below 2^256"
+#guard (Tarn.Read.explainApFailure [] (.arr 1 (.anew (.var 0) (.num 0)) (.ret []))).contains
+  "[tarn-site entry anew 0] anew length (variable #0) is not known below 2^256"
+#guard (Tarn.Read.explainApFailure [] (.loop (.var 0) [] [] [] true [] (.ret []) 1 (.ret []))).contains
+  "[tarn-site entry loop 0] for loop (variable #0) needs a count below 2^256"
 
 -- This callback is big enough to qualify for outlining by size.
 def endpoint (f : Nat → Nat) (x : Nat) : Nat :=
@@ -2051,16 +2051,16 @@ def dispatch (x : Nat) := endpoint (fun y => y + x) x
 
 /-- info: auto frames: leaving LinkScalingTest.endpoint inline (unsupported frame signature) -/
 #guard_msgs in
-run_cmd Adder.Read.discoverFrames ``dispatch
+run_cmd Tarn.Read.discoverFrames ``dispatch
 plain_kernel dispatch
 end LinkScalingTest
 
 -- With closed frames the first bind in a fallible stage can refer to a
 -- retained helper. Its body stays abstract while the entry is checked.
 namespace ClosedStageTest
-open Adder Adder.Prelude
-set_option adder.scalarFrames true
-set_option adder.kernelSeconds 3
+open Tarn Tarn.Prelude
+set_option tarn.scalarFrames true
+set_option tarn.kernelSeconds 3
 
 @[internal] def prepare (a : Array Nat) (x : Nat) : May (Array Nat) := kernel_do
   return a.set! 0 (x + 1)
@@ -2103,25 +2103,25 @@ example (x : Nat) (f g : Nat → May Nat) :
   run_tac
     let goal ← getMainGoal
     let some (_, lhs, rhs) := (← goal.getType).eq? | failure
-    goal.assign (← Adder.Read.linkPure lhs rhs)
+    goal.assign (← Tarn.Read.linkPure lhs rhs)
 end ClosedStageTest
 
 -- After splitting an Option loop state, only the interpreter still tests
 -- its tag. The next source test must match the inner branch before the bind.
 open Lean Elab Tactic in
-example (x : Nat) (k : Nat → Adder.May Nat) :
+example (x : Nat) (k : Nat → Tarn.May Nat) :
     (if (some x).isSome.toNat = 0 then Except.error [1]
      else if x = 0 then (pure x >>= k) else Except.error [2]) =
     (if x = 0 then (pure x >>= k) else Except.error [2]) := by
   run_tac
     let goal ← getMainGoal
     let some (_, lhs, rhs) := (← goal.getType).eq? | failure
-    goal.assign (← Adder.Read.linkPure lhs rhs)
+    goal.assign (← Tarn.Read.linkPure lhs rhs)
 
 -- A guard ends before the next call. The array reader can keep the
 -- fallible frame there, while the scalar reader must inline its checks.
 namespace AfterGuardTest
-open Adder Adder.Read
+open Tarn Tarn.Read
 
 @[internal] def checked (x : Nat) : May Nat := kernel_do
   if x = 0 then throw [1]
@@ -2136,8 +2136,8 @@ def entry (x : Nat) : May (List Nat) := kernel_do
 plain_kernel entry
 end AfterGuardTest
 
-namespace Adder.ReadTest
-set_option adder.provenance false
+namespace Tarn.ReadTest
+set_option tarn.provenance false
 
 def oversizedLiteral : Nat :=
   115792089237316195423570985008687907853269984665640564039457584007913129639936
@@ -2178,9 +2178,9 @@ example (cd : Call) (a : Nat) (high : a ≥ 2^160) :
 example : decode [0x61, 255, 256] = none := rfl
 example : decode [0x61, 255, 255] = some (.push 65535, 3) := rfl
 
-end Adder.ReadTest
+end Tarn.ReadTest
 
-namespace Adder.ReadTest
+namespace Tarn.ReadTest
 set_option maxRecDepth 4096
 private def input (args : List Nat) : Call :=
   let bytes := selectorBytes 0x8a50fecb ++ args.flatMap wordBytes
@@ -2234,15 +2234,15 @@ def combine (x y : Fp 97) : May (Fp 97) := pure (x * y + x - y)
 @[external "raw(bytes32,uint256)(uint256)"]
 def raw (x y : Nat) := wadd x y
 
-run_cmd do discard <| Prelude.exportContract `Adder.ReadTest.router
+run_cmd do discard <| Prelude.exportContract `Tarn.ReadTest.router
 example : router.entry (input [2,5]) = .ok [7] := rfl
 example : router.entry (input [97,5]) = .error [] := rfl
 example : router.entry (input [2,99]) = .error [] := rfl
 plain_kernel router.entry
 
-end Adder.ReadTest
+end Tarn.ReadTest
 
-namespace Adder.ReadTest
+namespace Tarn.ReadTest
 -- Check bool results nested in static tuples too.
 /-- error: an ABI bool result requires a Lean Bool -/
 #guard_msgs in
@@ -2263,4 +2263,4 @@ run_cmd do
             ``Read.preWordAt_eq, ``Surface.checkedG2.outcome, ``Surface.variablePair.outcome] do
     for dep in ← collectAxioms n do
       unless [``propext, ``Quot.sound].contains dep do throwError "{n} depends on {dep}"
-end Adder.ReadTest
+end Tarn.ReadTest

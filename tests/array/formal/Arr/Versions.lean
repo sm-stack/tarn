@@ -1,7 +1,7 @@
-import Adder.Surface.Read
+import Tarn.Surface.Read
 
 namespace Arr
-open Adder
+open Tarn
 
 /-- Two fresh buffers of nonincreasing run-time lengths, including zero. -/
 def shrink (cd : Call) (x : Nat) : May (List Nat) := kernel_do

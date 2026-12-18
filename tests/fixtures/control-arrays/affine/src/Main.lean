@@ -1,5 +1,5 @@
-import Adder.Prelude
-open Adder Adder.Prelude
+import Tarn.Prelude
+open Tarn Tarn.Prelude
 def affine (cd : Call) : May (List Word) := kernel_do
   let a := zeros 512
   let mut acc := cd 32

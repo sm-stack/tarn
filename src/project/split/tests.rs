@@ -30,7 +30,7 @@ fn array_stub_round_trips_payload() {
 
 #[test]
 fn only_reachable_calldata_taints_a_caller() {
-    let graph = adder::graph::parse("B\nW 0\nN 0\nB\nU 1\nN 0\nB\nxcall 1 w 0 |\nN 0\nB\nxcall 0 w 0 |\nN 0\nB\nxcall 3 w 0 |\nN 0\nU 0\nO 0\n");
+    let graph = tarn::graph::parse("B\nW 0\nN 0\nB\nU 1\nN 0\nB\nxcall 1 w 0 |\nN 0\nB\nxcall 0 w 0 |\nN 0\nB\nxcall 3 w 0 |\nN 0\nU 0\nO 0\n");
     assert_eq!(indirect_reads(&graph, &[0, 1, 2, 3, 4]).unwrap(), [false, false, false, true, true]);
 }
 
@@ -46,7 +46,7 @@ fn a_full_main_preserves_satellite_headroom() {
 
 #[test]
 fn array_frame_names_skip_counted_bodies() {
-    let graph = adder::graph::parse("B\nWV 0\nN 0\nB\nAV 0\nU 0\naget 0 1\nN 2 1\nU 2\nU 0\nanew 0 1\nxcall 1 w 0 | 2\nO 3\n");
+    let graph = tarn::graph::parse("B\nWV 0\nN 0\nB\nAV 0\nU 0\naget 0 1\nN 2 1\nU 2\nU 0\nanew 0 1\nxcall 1 w 0 | 2\nO 3\n");
     assert_eq!(array_names(&graph, &["read"]), ["-", "read"]);
 }
 
@@ -131,8 +131,8 @@ fn deployment_must_be_recovered_over_the_expected_calls() {
 
 #[test]
 fn placement_expands_across_bins_up_to_the_contract_budget() {
-    use adder::graph::FNode;
-    let mut src = adder::graph::parse("B\nWV 0\nwmul 0 0\nN 1\nW 4\nwcall 0 0 0\nO 1\n");
+    use tarn::graph::FNode;
+    let mut src = tarn::graph::parse("B\nWV 0\nwmul 0 0\nN 1\nW 4\nwcall 0 0 0\nO 1\n");
     let mut g = star(500, 50);
     g.nodes[1].id = 0;
     for (e, (from, hits)) in g.edges.iter_mut().zip([(2, 50), (2, 30), (3, 0)]) {
@@ -490,7 +490,7 @@ fn profiled_turns_use_all_batches_and_tightest_owner() {
     // Repeated names must not confuse ownership. The middle body lives
     // in two frames and is constrained by the smaller satellite slack.
     let mut source =
-        adder::graph::parse("B\nWV 0\nU 1\nwadd 0 1\nN 2\nW 4\nU 4\nWL 0 1 0 0\nO 2\n");
+        tarn::graph::parse("B\nWV 0\nU 1\nwadd 0 1\nN 2\nW 4\nU 4\nWL 0 1 0 0\nO 2\n");
     let body = source.bodies[0].clone();
     let mut g = star(CODE_LIMIT, 100);
     g.nodes.truncate(2);
@@ -547,7 +547,7 @@ fn profiled_turns_use_all_batches_and_tightest_owner() {
 
 #[test]
 fn small_guard_and_counted_helper_require_a_bounded_source_trial() {
-    let mut source = adder::graph::parse(
+    let mut source = tarn::graph::parse(
         "B\nWV 0\nU 1\nwadd 0 1\nN 2\nB\nWV 0\nU 4\nWL 0 1 0 0\nN 2\nW 4\nwcall 1 0 0\nO 1\n",
     );
     let mut g = star(400, 40);
@@ -567,7 +567,7 @@ fn small_guard_and_counted_helper_require_a_bounded_source_trial() {
         monolithic_bytes: 500,
         warnings: vec![],
     };
-    let plans = |g: &Graph, source: &adder::graph::Parsed, bundle: &Bundle| {
+    let plans = |g: &Graph, source: &tarn::graph::Parsed, bundle: &Bundle| {
         g.expansion_plans(source, bundle, &Settings::default(), true)
     };
     assert_eq!(plans(&g, &source, &bundle), ["f1@f2"]);
@@ -700,7 +700,7 @@ fn scalar_stubs_check_the_entire_caller_before_emitting() {
 fn scalar_frame_headers_preserve_hash_landing_and_caller_bound() {
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join("code");
-    let graph = adder::graph::parse("B\nWV 0\nN 0\nW 0\nwcall 0 0 0\nO 1\n");
+    let graph = tarn::graph::parse("B\nWV 0\nN 0\nW 0\nwcall 0 0 0\nO 1\n");
     let read = || frames(&path, &[0x5b; 8], "mix", &Settings::default(), &graph, 200);
     fs::write(path.with_extension("reloc"), "[8,[],[[1,0]],[]]").unwrap();
     fs::write(path.with_extension("facts"), "B 0\n").unwrap();

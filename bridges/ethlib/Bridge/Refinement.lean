@@ -1,7 +1,7 @@
 import Bridge.Boundary
 
 namespace Osaka
-open EthLib.Base EthLib.Execution.Evm Adder
+open EthLib.Base EthLib.Execution.Evm Tarn
 open EthLib.Execution.State (TransactionState)
 
 def fresh : Machine := ⟨0, [], fun _ => 0⟩
@@ -26,7 +26,7 @@ inductive Simulation (cd : Call) (e : Frame) (i : Instr) (n : Nat) (r : Result) 
 
 theorem single_step {cd : Call} {e : Frame} {r : Result} {i : Instr} {n : Nat}
     (h : StateRel (view e) e) (env : Inputs cd e) (acc : i = .extcodecopy → Accounts cd e)
-    (dec : decode (Adder.drop e.pc (bytes e.code)) = some (i,n))
+    (dec : decode (Tarn.drop e.pc (bytes e.code)) = some (i,n))
     (metered : EthLib.Execution.Evm.step .fusaka e = .ok r) :
     Simulation cd e i n r := by
   obtain ⟨op,tr,eq⟩ := decode_eq e dec
@@ -55,8 +55,8 @@ theorem simulate (matchingEnv : Matching ch root result mode)
   | succ fuel ih =>
     have live := rel.running
     obtain ⟨acc,targets⟩ := matchingEnv vis live goal
-    rw [exec, Adder.step] at model
-    cases dec : decode (Adder.drop e.pc (bytes e.code)) with
+    rw [exec, Tarn.step] at model
+    cases dec : decode (Tarn.drop e.pc (bytes e.code)) with
     | none => simp only [view, dec] at model; cases model
     | some pair =>
       obtain ⟨i,n⟩ := pair

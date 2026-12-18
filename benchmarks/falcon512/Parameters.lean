@@ -18,7 +18,7 @@ def mirrors (s : Nat) : Bool :=
   (List.range m).all fun g => z (m+g) * z (2*m-1-g) % 12289 == 12288
 
 theorem constants :
-    Adder.Swar.Falcon = 12289 ∧ 49^512 % 12289 = 12288 ∧
+    Tarn.Swar.Falcon = 12289 ∧ 49^512 % 12289 = 12288 ∧
     49^1024 % 12289 = 1 ∧ 512 * 12265 % 12289 = 1 ∧
     (List.range 9).all mirrors = true ∧
     pairs.toList = (List.range 128).map (fun i =>

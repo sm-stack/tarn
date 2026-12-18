@@ -9,11 +9,11 @@ each run. So the refusal is held here to kernels written in that language:
 it takes the four as they are, and refuses each one whose loop can fail
 once its questions are taken out, with the sentence `Gen` would print.
 -/
-import Adder.Gen.Gen
+import Tarn.Gen.Gen
 import Meaning.Four
 
 namespace Meaning
-open Adder.Kernel.Gen (asked)
+open Tarn.Kernel.Gen (asked)
 
 def refused : Except String Unit → Option String
   | .ok _ => none

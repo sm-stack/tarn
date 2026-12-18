@@ -1,5 +1,5 @@
-import Adder.Prelude
-open Adder.Surface
+import Tarn.Prelude
+open Tarn.Surface
 error! InvalidNode(uint256 index, bytes32 got)
 
 structure Proof where
@@ -25,7 +25,7 @@ def row [CallCtx] (rows : CallArray (CallArray U256)) : May U256 := kernel_do
   require! xs.len > 0
   return xs.get 0
 
-open scoped Adder.Surface.Unchecked in
+open scoped Tarn.Surface.Unchecked in
 @[external "count(uint256)(uint256)"]
 def count [CallCtx] (seed : U256) : May U256 := kernel_do
   let mut n := seed

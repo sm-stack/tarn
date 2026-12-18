@@ -1,26 +1,26 @@
 import Bridge.Refinement
 
 namespace Osaka
-open EthLib.Base EthLib.Execution.Evm Adder
+open EthLib.Base EthLib.Execution.Evm Tarn
 
--- These are the syntactic restrictions imposed by Adder.decode and
--- Adder.execI on the successful paths. No Adder execution is assumed.
+-- These are the syntactic restrictions imposed by Tarn.decode and
+-- Tarn.execI on the successful paths. No Tarn execution is assumed.
 def Covered (ch : Chain) (root result : Frame) : Prop :=
   ∀ ⦃e z⦄, Visit root result e z → e.running = true → z.error = none →
-    (∃ i n, decode (Adder.drop e.pc (bytes e.code)) = some (i,n)) ∧
+    (∃ i n, decode (Tarn.drop e.pc (bytes e.code)) = some (i,n)) ∧
     (AtCall e → ∀ a : Args, e.stack.val = a.stack →
       a.gas.toNat = W - 1 ∧ a.addr.toNat < 2^160 ∧
       (Precompile.ofAddr a.addr.toNat = none → (ch.codeAt a.addr.toNat).isEmpty = false))
 
--- The fuel argument is a height bound for the Adder evaluation tree.
--- As in Adder/Proof/Sound.lean, raise two independent witnesses to their sum.
+-- The fuel argument is a height bound for the Tarn evaluation tree.
+-- As in Tarn/Proof/Sound.lean, raise two independent witnesses to their sum.
 theorem exec_more (cd : Call) (code : List Nat) : ∀ (fuel k : Nat) (m : Machine) (out : Outcome),
     exec cd code fuel m = some out → exec cd code (fuel + k) m = some out
   | 0, _, _, _, h => by simp [exec] at h
   | fuel + 1, k, m, out, h => by
       rw [show fuel + 1 + k = fuel + k + 1 by omega]
       simp only [exec] at h ⊢
-      cases hs : Adder.step cd code m with
+      cases hs : Tarn.step cd code m with
       | next m' => rw [hs] at h; simpa [hs] using exec_more cd code fuel k m' out h
       | invoke input target resume =>
         rw [hs] at h
@@ -66,7 +66,7 @@ theorem call_reaches {cd : Call} {e c child : Frame} {msg : Msg} {k : Resume} {a
         copyBytes l o (min n l.length) m = copyBytes l o n m := by
       unfold copyBytes; rw [Nat.min_assoc, Nat.min_self]
     refine ⟨fuel+1,?_⟩
-    rw [exec, Adder.step, pc, dec]
+    rw [exec, Tarn.step, pc, dec]
     simp only [execI, view, p.stack, Args.stack, List.map_cons, gas, ne_eq, not_true_eq_false,
       ↓reduceIte, ite_eq_right (Nat.not_le.mpr low), hp, oracle, Option.isNone_none, cap]
     simp only [Args.after, status, good] at tail
@@ -79,7 +79,7 @@ theorem call_reaches {cd : Call} {e c child : Frame} {msg : Msg} {k : Resume} {a
     unfold Args.after status at ht
     rw [err,output] at ht
     refine ⟨sub+fuel+1,?_⟩
-    rw [exec, Adder.step, pc, dec]
+    rw [exec, Tarn.step, pc, dec]
     unfold Args.input at hs
     simp only [execI, view, p.stack, Args.stack, List.map_cons, gas, ne_eq, not_true_eq_false,
       ↓reduceIte, ite_eq_right (Nat.not_le.mpr low), hp, nonempty hp, Bool.false_eq_true, hs]
@@ -111,14 +111,14 @@ theorem reflect_run {ch : Chain} {root result : Frame}
       | @done out _ hout =>
         rw [stopped tail hout.halted]
         refine ⟨out, ⟨1,?_⟩, hout⟩
-        rw [exec, Adder.step, pc, dec]
+        rw [exec, Tarn.step, pc, dec]
         simp only [hx]
       | next nextRel same msg =>
         have hm := nextRel.machine
         obtain ⟨out,⟨fuel,hr⟩,ho⟩ := reflect_run matchingEnv guarded covered chain
           (env.move msg) (hm ▸ nextRel) (.next vis live hs tail) tail success
         refine ⟨out,⟨fuel+1,?_⟩,ho⟩
-        rw [exec, Adder.step, pc, dec]
+        rw [exec, Tarn.step, pc, dec]
         simp only [hx,hm]
         rwa [same] at hr
   | @child c msg k child f hs body back tail =>

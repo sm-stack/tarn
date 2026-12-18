@@ -58,10 +58,10 @@ impl Key {
 
     pub fn project(p: &Project) -> Result<Self> {
         let mut key = Self::compiler()?;
-        key.file(if Path::new("../Adder.toml").exists() {
-            "../Adder.toml"
+        key.file(if Path::new("../Tarn.toml").exists() {
+            "../Tarn.toml"
         } else {
-            "../adder.toml"
+            "../tarn.toml"
         })?;
         for case in p.test.iter().chain(&p.bench) {
             if let Some(data) = &case.calldata {
@@ -84,7 +84,7 @@ impl Key {
         if let Some(pool) = &p.workers {
             key.add(&pool.fingerprint);
         }
-        for file in lean_sources(&formal.join("Adder"))? {
+        for file in lean_sources(&formal.join("Tarn"))? {
             key.file(file)?;
         }
         Ok(key)
@@ -110,7 +110,7 @@ pub(super) fn layout(cmd: &mut Command, library: Option<&Key>) -> Result<Vec<u8>
         let result = run_command(cmd);
         // A verifier failure is a compiler bug even when another candidate
         // can be laid out. Never silently treat it as a search refusal.
-        if adder::verify_ir::enabled() {
+        if tarn::verify_ir::enabled() {
             if let Err(e) = &result {
                 assert!(!e.to_string().contains("invalid IR "), "{e}");
             }

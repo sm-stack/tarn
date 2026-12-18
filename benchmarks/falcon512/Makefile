@@ -5,8 +5,8 @@ export CHECK_JOBS := 1
 export CARGO_BUILD_JOBS := 2
 ROOT := ../..
 BIN := $(ROOT)/target/release
-ADDER := $(BIN)/adder
-BENCH := $(or $(TMPDIR),/tmp)/adder-bench
+TARN := $(BIN)/tarn
+BENCH := $(or $(TMPDIR),/tmp)/tarn-bench
 ETH ?= $(BENCH)/ethfalcon-p1
 UPSTREAM := https://raw.githubusercontent.com/ZKNoxHQ/ETHFALCON/70ba38a006fd1d4b7cb916cdc6cc13b898fe02a3
 ROM := $(BENCH)/falcon512-rom
@@ -31,29 +31,29 @@ fetch:
 	cd "$(ETH)" && shasum -a 256 -c "$(CURDIR)/upstream.sha256"
 
 verify:
-	$(ADDER) check
-	$(ADDER) build $(BUILD_FLAGS)
-	$(ADDER) profile
-	$(ADDER) verify
-	cd .adder && lake env lean -R .. -o .lake/build/lib/lean/Parameters.olean ../Parameters.lean
-	cd .adder && lake env leanchecker Parameters
+	$(TARN) check
+	$(TARN) build $(BUILD_FLAGS)
+	$(TARN) profile
+	$(TARN) verify
+	cd .tarn && lake env lean -R .. -o .lake/build/lib/lean/Parameters.olean ../Parameters.lean
+	cd .tarn && lake env leanchecker Parameters
 
 vectors:
 	cd "$(ETH)" && shasum -a 256 -c "$(CURDIR)/upstream.sha256"
 	rustc --edition=2021 -O -L dependency=$(BIN)/deps \
-		--extern evmrun=$(BIN)/libevmrun.rlib vectors.rs -o .adder/vectors
-	.adder/vectors "$(ETH)/test/ethfalcon512-KAT.rsp"
-	cd .adder && lake env lean ../Replay.lean
+		--extern evmrun=$(BIN)/libevmrun.rlib vectors.rs -o .tarn/vectors
+	.tarn/vectors "$(ETH)/test/ethfalcon512-KAT.rsp"
+	cd .tarn && lake env lean ../Replay.lean
 	cargo run --release -p bench -- falcon-measure
 
 audit:
-	$(ADDER) audit .adder/deployed.hex
-	cd $(ROOT)/formal && lake env leanchecker Adder.GenArr
+	$(TARN) audit .tarn/deployed.hex
+	cd $(ROOT)/formal && lake env leanchecker Tarn.GenArr
 
 tamper:
 	@set -e; for file in short flip; do \
-		if $(ADDER) audit .adder/$$file.hex > .adder/$$file.log 2>&1; then exit 1; fi; \
-		grep 'runtime mismatch at byte' .adder/$$file.log; \
+		if $(TARN) audit .tarn/$$file.hex > .tarn/$$file.log 2>&1; then exit 1; fi; \
+		grep 'runtime mismatch at byte' .tarn/$$file.log; \
 	done
 
 shake:
@@ -64,6 +64,6 @@ rom:
 	mkdir -p "$(ROM)/src" "$(ROM)/fixtures"
 	cp fixtures/kat16.bin "$(ROM)/fixtures/"
 	cp src/Main.lean src/Tables.lean "$(ROM)/src/"
-	sed "s|^adder_path = .*|adder_path = \"$(abspath $(ROOT))\"|" Adder.toml > "$(ROM)/Adder.toml"
-	printf '\n[build]\nexternal_rom = true\n' >> "$(ROM)/Adder.toml"
-	cd "$(ROM)" && "$(abspath $(ADDER))" build --fast && "$(abspath $(ADDER))" profile
+	sed "s|^tarn_path = .*|tarn_path = \"$(abspath $(ROOT))\"|" Tarn.toml > "$(ROM)/Tarn.toml"
+	printf '\n[build]\nexternal_rom = true\n' >> "$(ROM)/Tarn.toml"
+	cd "$(ROM)" && "$(abspath $(TARN))" build --fast && "$(abspath $(TARN))" profile

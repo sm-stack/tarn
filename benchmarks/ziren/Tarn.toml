@@ -1,0 +1,46 @@
+name = "ziren"
+entry = "verify"
+tarn_path = "../.."
+optimizer_runs = 10000
+proof_split_segments = 32
+kernel_seconds = 45
+bounded_layout = true
+
+[build]
+# Keep the hot arithmetic at its call sites and share the remaining frames.
+inline = "never"
+split = "auto"
+max_contracts = 5
+frames = [
+  "fieldFlags", "traceValues",
+  "AIR.baseRow", "AIR.project", "AIR.convolution", "AIR.extRow",
+  "AIR.permutation", "AIR.constantPart", "AIR.dot", "AIR.gates", "AIR.residual", "AIR.select",
+  "AIR.evaluate",
+  "interaction", "basis", "enable", "bus", "endpoints", "chipBlocks", "observeChips",
+  "combine",
+  "draw",
+  "E4.plus", "E4.minus", "E4.mul", "E4.reverseField", "E4.reversePair", "Fold.plus",
+  "Fold.minus", "Fold.mul",
+  "rootHalf", "absorb", "weights", "interpolate", "foldPair", "mle",
+  "PCS.makeBasis", "PCS.tensor", "PCS.tables", "PCS.bucket", "PCS.walk", "PCS.evaluate",
+  "PCS.answers",
+  "Lanes.cube",
+  "climb",
+  "KB.full", "KB.diagonal",
+  "KB.permute",
+  "power",
+  "quartic",
+  "PCS.interpolate", "PCS.samples", "reduceSecond", "PCS.line", "PCS.weights", "PCS.half",
+  "PCS.transition", "PCS.terminal", "PCS.closing",
+  "GKR.cubic", "GKR.reduceLayer", "checkLayer", "evaluateLine", "verifyRounds", "outcome",
+  "FS.squeeze",
+  "Whir.batch", "Whir.step", "Whir.finalDigest", "Whir.paths", "Whir.initialRow",
+  "Whir.horner", "Whir.matrix", "Whir.unpackPair", "Whir.foldRow", "Whir.queryRow",
+  "Whir.query", "Whir.pairWeights", "Whir.monoMul", "Whir.monoPlus", "Whir.monoMinus",
+  "Whir.mono", "Whir.finishQueries", "Whir.observeOod", "Whir.accumulate", "Whir.rounds",
+  "Whir.affine", "Whir.aggregate",
+]
+
+[[bench]]
+name = "CompactShrink"
+calldata_file = "fixtures/compact-shrink.bin"

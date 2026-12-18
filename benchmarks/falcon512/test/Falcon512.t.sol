@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.34;
 
-import {Falcon512Deploy} from "../.adder/out/Falcon512Deploy.sol";
+import {Falcon512Deploy} from "../.tarn/out/Falcon512Deploy.sol";
 
 interface Vm {
     struct Gas {

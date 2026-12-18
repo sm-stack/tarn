@@ -1,9 +1,9 @@
 import Constants
 import Lanes
 import Poseidon
-open Adder.Surface Adder.Surface.View Ziren
-open scoped Adder.Surface.WordOps
-open Adder (choose weq wlt wiszero)
+open Tarn.Surface Tarn.Surface.View Ziren
+open scoped Tarn.Surface.WordOps
+open Tarn (choose weq wlt wiszero)
 open Fold Lanes
 open E4 (prime)
 namespace AIR
@@ -68,7 +68,7 @@ set_option maxRecDepth 32000
 
 -- M4 followed by column diffusion. Slots 16..31 hold the mixed rows.
 -- Aggregate all external residuals before the internal rounds.
-def permutation (p : Array Nat) (x : Nat) : View Nat := adder_do
+def permutation (p : Array Nat) (x : Nat) : View Nat := tarn_do
   unchecked do
     let mut t := Array.replicate 32 (0 : Nat)
     for i in [0:4] do
@@ -137,7 +137,7 @@ def permutation (p : Array Nat) (x : Nat) : View Nat := adder_do
 -- The fixed polynomial has eight blocks of sixteen nonzero coefficients
 -- followed by sixteen zeros each. Then come twenty single coefficients
 -- alternating with zero, and a final fifteen zeros.
-def constantPart (x : Nat) : View Nat := adder_do
+def constantPart (x : Nat) : View Nat := tarn_do
   unchecked do
     let x2 := mul x x
     let x4 := mul x2 x2
@@ -156,7 +156,7 @@ def constantPart (x : Nat) : View Nat := adder_do
     return mul (mul (mul (mul b x8) x4) x2) x
 
 -- Dot two contiguous stretches of LE128 openings with positive powers.
-def dot (p : Array Nat) (x left len right count : Nat) : View Nat := adder_do
+def dot (p : Array Nat) (x left len right count : Nat) : View Nat := tarn_do
   let mut acc := 0
   -- The rewrite proof for count-1-j needs a word bound on the loop counter.
   for j in [0:(count &&& 511)] do
@@ -167,7 +167,7 @@ def dot (p : Array Nat) (x left len right count : Nat) : View Nat := adder_do
 
 @[pure] def coord (p : Array Nat) (i : Nat) := read p (openingBase+16*i)
 
-def gates (p : Array Nat) (a b c line : Nat) : View (Nat × Nat) := adder_do
+def gates (p : Array Nat) (a b c line : Nat) : View (Nat × Nat) := tarn_do
   unchecked do
     let mut eq := 1
     for i in [0:22] do
@@ -186,7 +186,7 @@ def gates (p : Array Nat) (a b c line : Nat) : View (Nat × Nat) := adder_do
     let t := plus (mul c (plus base u)) (plus ext v)
     return (eq,mul eq (plus (mul c (plus (mul c t) w)) z))
 
-def residual (p : Array Nat) (a b c eq prev : Nat) : View Nat := adder_do
+def residual (p : Array Nat) (a b c eq prev : Nat) : View Nat := tarn_do
   let result ← permutation p a
   let fixed ← constantPart a
   let t := coord p 14
@@ -199,7 +199,7 @@ def residual (p : Array Nat) (a b c eq prev : Nat) : View Nat := adder_do
   let value ← dot p b 51482 327 50698 376
   return plus (mul c prev) (mul eq (plus value (minus result (mul fixed factor))))
 
-def select (p : Array Nat) (a b c eq prev : Nat) : View Nat := adder_do
+def select (p : Array Nat) (a b c eq prev : Nat) : View Nat := tarn_do
   unchecked do
     let opening := read p 57314
     let mut value := 0
@@ -218,7 +218,7 @@ def select (p : Array Nat) (a b c eq prev : Nat) : View Nat := adder_do
     let acc := plus (mul c prev) (mul eq (plus value first))
     return plus (mul c acc) (mul eq (plus (plus v (mul a u)) second))
 
-def evaluate (p : Array Nat) : View (Array Nat) := adder_do
+def evaluate (p : Array Nat) : View (Array Nat) := tarn_do
   unchecked do
     let a := p[Openings.alpha]
     let b := p[Openings.beta]

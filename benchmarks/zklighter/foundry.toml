@@ -2,6 +2,6 @@
 solc_version = "0.8.34"
 evm_version = "osaka"
 optimizer = true
-out = ".adder/forge-out"
-cache_path = ".adder/forge-cache"
-fs_permissions = [{ access = "read", path = "./fixtures" }, { access = "read", path = "./.adder" }]
+out = ".tarn/forge-out"
+cache_path = ".tarn/forge-cache"
+fs_permissions = [{ access = "read", path = "./fixtures" }, { access = "read", path = "./.tarn" }]

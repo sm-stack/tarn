@@ -6,10 +6,10 @@ into its region at once. No optimizer wrote them and
 no upper check follows: what is tested is that the rules join into a
 theorem about a call, not that any code the optimizer writes passes.
 -/
-import Adder.Gen.Gen
-import Adder.Proof.ArrLoop
+import Tarn.Gen.Gen
+import Tarn.Proof.ArrLoop
 
-namespace Adder.Kernel.RegionTest
+namespace Tarn.Kernel.RegionTest
 
 
 noncomputable section
@@ -376,19 +376,19 @@ theorem unsized_refused : crefusedAt cctx 7 [1, 6] = true := by decide +kernel
     its size: the SHL. -/
 theorem missized_refused : crefusedAt (copyOf wide) 9 [1, 3] = true := by decide +kernel
 
-/-- info: 'Adder.Kernel.RegionTest.copyRunSized' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.Kernel.RegionTest.copyRunSized' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms copyRunSized
 
-/-- info: 'Adder.Kernel.RegionTest.copyRun' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.Kernel.RegionTest.copyRun' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms copyRun
 
-/-- info: 'Adder.Kernel.RegionTest.run' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.Kernel.RegionTest.run' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms run
 
-/-- info: 'Adder.Kernel.RegionTest.fillRun' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.Kernel.RegionTest.fillRun' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms fillRun
 
@@ -471,8 +471,8 @@ example : compact 1 [firstWord, Seg.word 1 (.is 1), ⟨.lit 4, 28, .is 2, 0⟩, 
     [firstWord, Seg.word 1 (.is 1)] := by decide +kernel
 example : writesIn [(32,32)] [] ⟨0,[],[firstWord]⟩ ⟨1,[],[Seg.word 0 (.is 2)]⟩ = false := by decide +kernel
 
-end Adder.Kernel.RegionTest
+end Tarn.Kernel.RegionTest
 
-/-- info: 'Adder.Kernel.floop_layout' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.Kernel.floop_layout' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
-#print axioms Adder.Kernel.floop_layout
+#print axioms Tarn.Kernel.floop_layout

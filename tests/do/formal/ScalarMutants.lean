@@ -1,7 +1,7 @@
 import ForksProof
 import StopProof
 
-open Adder Adder.Kernel
+open Tarn Tarn.Kernel
 
 namespace Scalar.forks
 

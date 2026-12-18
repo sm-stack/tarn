@@ -1,6 +1,6 @@
 [profile.default]
 src = "test"
-skip = ["test/layout/.adder/**"]
+skip = ["test/layout/.tarn/**"]
 solc_version = "0.8.34"
 evm_version = "osaka"
 optimizer = true
@@ -12,4 +12,4 @@ fs_permissions = [
 ]
 
 [fmt]
-ignore = ["test/layout/.adder/**"]
+ignore = ["test/layout/.tarn/**"]

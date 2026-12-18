@@ -27,17 +27,17 @@ fn lake_guard() -> std::sync::MutexGuard<'static, ()> {
     LAKE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-fn adder(dir: &Path, args: &[&str], success: bool) -> String {
+fn tarn(dir: &Path, args: &[&str], success: bool) -> String {
     if success && args.first() == Some(&"audit") {
         let mut args = args.to_vec();
         args.push("--test-reuse-lib");
-        return adder_command(dir, &args, success);
+        return tarn_command(dir, &args, success);
     }
-    adder_command(dir, args, success)
+    tarn_command(dir, args, success)
 }
 
-fn adder_command(dir: &Path, args: &[&str], success: bool) -> String {
-    let output = Command::new(env!("CARGO_BIN_EXE_adder"))
+fn tarn_command(dir: &Path, args: &[&str], success: bool) -> String {
+    let output = Command::new(env!("CARGO_BIN_EXE_tarn"))
         .current_dir(dir)
         .args(args)
         .output()
@@ -56,12 +56,12 @@ fn adder_command(dir: &Path, args: &[&str], success: bool) -> String {
 
 #[test]
 fn unknown_subcommand_is_a_usage_error() {
-    let output = Command::new(env!("CARGO_BIN_EXE_adder"))
+    let output = Command::new(env!("CARGO_BIN_EXE_tarn"))
         .arg("nonexistent-subcommand")
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(2));
-    assert!(String::from_utf8_lossy(&output.stderr).contains("usage: adder"));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("usage: tarn"));
 }
 
 #[test]
@@ -69,13 +69,13 @@ fn optimizer_jobs_must_be_positive_and_unique() {
     let temp = tempfile::tempdir().unwrap();
     for command in ["build", "verify", "audit"] {
         for value in ["0", "-1", "invalid"] {
-            let log = adder(temp.path(), &[command, "--opt-jobs", value], false);
+            let log = tarn(temp.path(), &[command, "--opt-jobs", value], false);
             assert!(
                 log.contains("--opt-jobs expects a positive integer"),
                 "{log}"
             );
         }
-        let log = adder(
+        let log = tarn(
             temp.path(),
             &[command, "--opt-jobs", "1", "--opt-jobs", "2"],
             false,
@@ -94,7 +94,7 @@ fn precompile_failure_policy_is_local_to_each_call() {
     let selector = evmrun::to_hex(&evmrun::keccak(b"pair(bytes)")[..4]);
     let manifest = format!(
         r#"name = "pairing"
-adder_path = "{}"
+tarn_path = "{}"
 
 [[test]]
 name = "empty pairing succeeds"
@@ -110,11 +110,11 @@ revert = ""
 "#,
         env!("CARGO_MANIFEST_DIR")
     );
-    let config = dir.join("Adder.toml");
+    let config = dir.join("Tarn.toml");
     fs::write(&config, &manifest).unwrap();
-    let header = r#"import Adder.Precompiles
-import Adder.Surface.Forward
-open Adder
+    let header = r#"import Tarn.Precompiles
+import Tarn.Surface.Forward
+open Tarn
 @[external "pair(bytes)(uint256)"]
 def pair (cd : Call) (s : Prelude.BytesSlice) : May Nat := kernel_do
 "#;
@@ -125,15 +125,15 @@ def pair (cd : Call) (s : Prelude.BytesSlice) : May Nat := kernel_do
 "#;
     let opted_in = raw.replace("precompileWord", "Precompiles.tryWord");
     let verify = || {
-        adder(dir, &["build"], true);
-        adder(dir, &["test"], true);
-        adder(dir, &["verify"], true);
+        tarn(dir, &["build"], true);
+        tarn(dir, &["test"], true);
+        tarn(dir, &["verify"], true);
     };
     fs::write(&source, format!("{header}{standard}")).unwrap();
     verify();
 
     fs::write(&source, format!("{header}{raw}")).unwrap();
-    let log = adder(dir, &["build"], false);
+    let log = tarn(dir, &["build"], false);
     for part in ["[E004]", "63/64", "OOG", "throw []", "Precompiles.tryWord"] {
         assert!(log.contains(part), "{log}");
     }
@@ -151,9 +151,9 @@ fn precompiles_run_only_in_the_selected_method() {
     fs::create_dir(dir.join("src")).unwrap();
     fs::write(
         dir.join("src/Main.lean"),
-        r#"import Adder.Prelude
-import Adder.Precompiles
-open Adder.Surface
+        r#"import Tarn.Prelude
+import Tarn.Precompiles
+open Tarn.Surface
 
 @[external]
 def power [CallCtx] (x y m : U256) : May G1 :=
@@ -171,10 +171,10 @@ def digest [CallCtx] (x n : U256) : May Bytes32 :=
     .unwrap();
     let root = std::env::current_dir().unwrap();
     fs::write(
-        dir.join("Adder.toml"),
+        dir.join("Tarn.toml"),
         format!(
             r#"name = "methods"
-adder_path = "{}"
+tarn_path = "{}"
 
 [[test]]
 name = "sha abc"
@@ -198,9 +198,9 @@ returns = [1]
         ),
     )
     .unwrap();
-    adder(dir, &["build", "-j", "1", "--opt-jobs", "2"], true);
-    adder(dir, &["test"], true);
-    adder(dir, &["verify", "-j", "1", "--opt-jobs", "2"], true);
+    tarn(dir, &["build", "-j", "1", "--opt-jobs", "2"], true);
+    tarn(dir, &["test"], true);
+    tarn(dir, &["verify", "-j", "1", "--opt-jobs", "2"], true);
 
     // "abc" is an invalid pairing coordinate. A speculative call can
     // consume nearly all forwarded gas even if digest still returns.
@@ -208,7 +208,7 @@ returns = [1]
     data.resize(68, 0);
     data[67] = 3;
     for mode in ["test", "out"] {
-        let hex = fs::read_to_string(dir.join(format!(".adder/{mode}/methods.hex"))).unwrap();
+        let hex = fs::read_to_string(dir.join(format!(".tarn/{mode}/methods.hex"))).unwrap();
         let world = evmrun::World::new(&evmrun::from_hex(hex.trim()));
         let (out, trace) = world.profile(&data);
         assert_eq!(out.error, None);
@@ -219,12 +219,12 @@ returns = [1]
 
     // Also exercise raw Option results and the two known signature vectors.
     let config = format!(
-        "name='methods'\nentry='add'\nadder_path='{}'\n{OSAKA_CASES}",
+        "name='methods'\nentry='add'\ntarn_path='{}'\n{OSAKA_CASES}",
         root.display()
     );
-    fs::write(dir.join("Adder.toml"), config).unwrap();
+    fs::write(dir.join("Tarn.toml"), config).unwrap();
     fs::write(dir.join("src/Main.lean"), OSAKA).unwrap();
-    adder(dir, &["test"], true);
+    tarn(dir, &["test"], true);
 }
 
 #[test]
@@ -236,24 +236,24 @@ fn optimizer_jobs_preserve_release_sha256() {
     let dir = temp.path();
     fs::create_dir(dir.join("src")).unwrap();
     fs::copy(fixture.join("src/Main.lean"), dir.join("src/Main.lean")).unwrap();
-    let mut manifest: toml::Table = fs::read_to_string(fixture.join("Adder.toml"))
+    let mut manifest: toml::Table = fs::read_to_string(fixture.join("Tarn.toml"))
         .unwrap()
         .parse()
         .unwrap();
     manifest.insert(
-        "adder_path".into(),
+        "tarn_path".into(),
         toml::Value::String(root.to_str().unwrap().into()),
     );
-    fs::write(dir.join("Adder.toml"), toml::to_string(&manifest).unwrap()).unwrap();
+    fs::write(dir.join("Tarn.toml"), toml::to_string(&manifest).unwrap()).unwrap();
     let build = |jobs: &str| {
-        let log = adder(
+        let log = tarn(
             dir,
             &["build", "-j", "1", "--opt-jobs", jobs, "--no-cache"],
             true,
         );
         assert!(log.contains("passing candidates") && !log.contains("cache hit"));
         ["benchmath.hex", "benchmath.creation.hex"].map(|name| {
-            let hex = fs::read_to_string(dir.join(".adder/out").join(name)).unwrap();
+            let hex = fs::read_to_string(dir.join(".tarn/out").join(name)).unwrap();
             let bytes = evmrun::from_hex(hex.trim());
             assert!(!bytes.is_empty());
             Sha256::digest(bytes)
@@ -262,13 +262,13 @@ fn optimizer_jobs_preserve_release_sha256() {
     assert_eq!(build("1"), build("4"));
 }
 
-const DYNAMIC: &str = r#"import Adder.Prelude
-open Adder.Prelude
+const DYNAMIC: &str = r#"import Tarn.Prelude
+open Tarn.Prelude
 
 def digest (cd : Call) : May (List Word) := kernel_do
   let (off, n) ← abiBytes cd 0
   requireErr! n <= 256, 0x12345678
-  return [Adder.keccakBytes cd (calldataSlice cd off n)]
+  return [Tarn.keccakBytes cd (calldataSlice cd off n)]
 
 def items (cd : Call) : May (List Word) := kernel_do
   let (off, n) ← abiUintArray cd 0
@@ -361,8 +361,8 @@ args = [32, 257, 0, 0, 0, 0, 0, 0, 0, 0, 0]
 revert = "12345678"
 "#;
 
-const OSAKA: &str = r#"import Adder.Prelude
-open Adder.Prelude
+const OSAKA: &str = r#"import Tarn.Prelude
+open Tarn.Prelude
 
 def power (cd : Call) : May (List Word) := kernel_do
   require! argWord cd 2 >= 1
@@ -442,8 +442,8 @@ args = [
 returns = [1]
 "#;
 
-const ARRAY: &str = r#"import Adder.Prelude
-open Adder.Prelude
+const ARRAY: &str = r#"import Tarn.Prelude
+open Tarn.Prelude
 
 @[internal] def squarePlus (x y : Word) := x * x + x + y
 
@@ -457,21 +457,21 @@ def add (cd : Call) : May (List Word) := kernel_do
   return [a[1]!]
 "#;
 
-const MIXED: &str = r#"import Adder.Prelude
-open Adder.Prelude
+const MIXED: &str = r#"import Tarn.Prelude
+open Tarn.Prelude
 
 def add (x y : Word) : Word :=
-  Adder.Mod.add 17 (Adder.Mod.of 19 x)
-    (Adder.Mod.neg 19 (Adder.Mod.mul 19 18 y))
+  Tarn.Mod.add 17 (Tarn.Mod.of 19 x)
+    (Tarn.Mod.neg 19 (Tarn.Mod.mul 19 18 y))
 
-set_option adder.deferKernel true in
+set_option tarn.deferKernel true in
 plain_kernel add
 "#;
 
 // Six fixed turns exceed the base unroll limit of four. Only cascade
 // can produce this straight-line rewrite and the associated proof.
-const CASCADE: &str = r#"import Adder.Prelude
-open Adder.Prelude
+const CASCADE: &str = r#"import Tarn.Prelude
+open Tarn.Prelude
 
 def add (cd : Call) : May (List Word) := kernel_do
   let mut a := Array.replicate 6 0
@@ -480,14 +480,14 @@ def add (cd : Call) : May (List Word) := kernel_do
   return [a[3]!]
 "#;
 
-const FIELD: &str = r#"import Adder.Prelude
-open Adder.Prelude
-def Field.sum (a b : U256) : Word := Adder.fadd a b
+const FIELD: &str = r#"import Tarn.Prelude
+open Tarn.Prelude
+def Field.sum (a b : U256) : Word := Tarn.fadd a b
 plain_kernel Field.sum
 "#;
 
-const ROUTER: &str = r#"import Adder.Prelude
-open Adder.Prelude
+const ROUTER: &str = r#"import Tarn.Prelude
+open Tarn.Prelude
 
 def add (cd : Call) : Outcome :=
   dispatch! cd [
@@ -498,15 +498,15 @@ def add (cd : Call) : Outcome :=
 "#;
 
 const RECORD: &str = r#"import Field
-open Adder.Prelude
+open Tarn.Prelude
 def add (cd : Call) : May (List Word) := kernel_do
   require! matchSelector cd 0x771602f7 2
   let n ← checkSize (arg0 cd)
   work n (arg1 cd)
 "#;
 
-const HELPERS: &str = r#"import Adder.Prelude
-open Adder.Prelude
+const HELPERS: &str = r#"import Tarn.Prelude
+open Tarn.Prelude
 structure Totals where
   sum : Word
   count : Nat
@@ -533,8 +533,8 @@ def work (n x : Word) : May (List Word) := kernel_do
   return [acc - st.totals.sum * n - n * n]
 "#;
 
-const FILL: &str = r#"import Adder.Prelude
-open Adder.Prelude
+const FILL: &str = r#"import Tarn.Prelude
+open Tarn.Prelude
 
 def add (cd : Call) : May (List Word) := kernel_do
   require! matchSelector cd 0x771602f7 2
@@ -545,8 +545,8 @@ def add (cd : Call) : May (List Word) := kernel_do
   return [a[1]!]
 "#;
 
-const GUARDED: &str = r#"import Adder.Prelude
-open Adder.Prelude
+const GUARDED: &str = r#"import Tarn.Prelude
+open Tarn.Prelude
 
 def add (cd : Call) : May (List Word) := kernel_do
   require! matchSelector cd 0x771602f7 2
@@ -562,7 +562,7 @@ fn forge_router(dir: &Path) {
     let foundry = dir.join("foundry");
     fs::create_dir_all(foundry.join("test")).unwrap();
     fs::copy(
-        dir.join(".adder/out/router.sol"),
+        dir.join(".tarn/out/router.sol"),
         foundry.join("test/Router.sol"),
     )
     .unwrap();
@@ -597,8 +597,8 @@ contract RouterTest {
 }
 
 fn typed_projects(root: &Path) {
-    let mix = r#"import Adder.Prelude
-open Adder.Prelude
+    let mix = r#"import Tarn.Prelude
+open Tarn.Prelude
 @[external "mix(uint256 x, uint256 n)(uint256 a, uint256 b)"]
 def mix (x n : Word) : May (Word × Word) := kernel_do
   require! n < 8
@@ -607,8 +607,8 @@ def mix (x n : Word) : May (Word × Word) := kernel_do
     a[j] := x + j
   return (a[0], a[1])
 "#;
-    let routes = r#"import Adder.Prelude
-open Adder.Prelude
+    let routes = r#"import Tarn.Prelude
+open Tarn.Prelude
 error! BadLength()
 @[external "first(bytes data)(uint256 value)"]
 def first (cd : Call) (s : BytesSlice) : May Word := kernel_do
@@ -678,9 +678,9 @@ revert = ""
 "#,
         ),
     ] {
-        adder(root, &["init", name], true);
+        tarn(root, &["init", name], true);
         let dir = root.join(name);
-        let manifest = dir.join("Adder.toml");
+        let manifest = dir.join("Tarn.toml");
         let mut config = fs::read_to_string(&manifest).unwrap();
         config.truncate(config.find("[[test]]").unwrap());
         assert!(!config.contains("signatures"));
@@ -691,26 +691,26 @@ revert = ""
         fs::write(manifest, config + tests).unwrap();
         let main = dir.join("src/Main.lean");
         fs::write(&main, source).unwrap();
-        let run = |args: &[&str]| adder(&dir, args, true);
+        let run = |args: &[&str]| tarn(&dir, args, true);
         run(&["check"]);
         let log = run(&["test"]);
-        assert!(!dir.join(".adder/out/bundle.json").exists());
-        let lake = fs::read_to_string(dir.join(".adder/lakefile.toml")).unwrap();
+        assert!(!dir.join(".tarn/out/bundle.json").exists());
+        let lake = fs::read_to_string(dir.join(".tarn/lakefile.toml")).unwrap();
         assert!(
-            lake.contains("maxHeartbeats = 2200000") && lake.contains("adder.kernelSeconds = 35")
+            lake.contains("maxHeartbeats = 2200000") && lake.contains("tarn.kernelSeconds = 35")
         );
         run(&["build", "--fast"]);
         let profile = run(&["profile"]);
         let proof = run(&["verify"]);
-        assert!(proof.contains("Adder.Outcome.of (contract.entry cd)"));
-        assert!(!dir.join(".adder/out/bundle.json").exists());
+        assert!(proof.contains("Tarn.Outcome.of (contract.entry cd)"));
+        assert!(!dir.join(".tarn/out/bundle.json").exists());
         if name == "routes" {
             assert!(
                 log.contains("revert 0x5aed9cff at src/Main.lean:6"),
                 "{log}"
             );
             run(&["export", "--sol"]);
-            let sol = fs::read_to_string(dir.join(".adder/out/routes.sol")).unwrap();
+            let sol = fs::read_to_string(dir.join(".tarn/out/routes.sol")).unwrap();
             for method in [
                 "first(bytes calldata",
                 "digest(bytes calldata",
@@ -723,8 +723,8 @@ revert = ""
         }
         assert!(run(&["audit"]).contains("[propext, Quot.sound]"));
         if name == "mix" {
-            let negative = r#"import Adder.Prelude
-open Adder.Prelude
+            let negative = r#"import Tarn.Prelude
+open Tarn.Prelude
 def contract (cd : Call) : May (List Word) := kernel_do
   let a := zeros 3
   let n := a[arg0 cd]
@@ -734,7 +734,7 @@ def contract (cd : Call) : May (List Word) := kernel_do
             fs::write(&main, negative).unwrap();
             // An array load fits a word, but allocation needs the tighter layout bound.
             run(&["check"]);
-            let why = adder(&dir, &["build", "--fast"], false);
+            let why = tarn(&dir, &["build", "--fast"], false);
             for msg in [
                 "[E006]",
                 "src/Main.lean:6",
@@ -760,8 +760,8 @@ def contract (cd : Call) : May (List Word) := kernel_do
             // Ordinary Nat addition can overflow even when the load itself fits.
             fs::write(
                 &main,
-                r#"import Adder.Prelude
-open Adder
+                r#"import Tarn.Prelude
+open Tarn
 
 def contract (x : Nat) : May (List Nat) := kernel_do
   let n := (Array.replicate 3 0)[x]!
@@ -772,7 +772,7 @@ def contract (x : Nat) : May (List Nat) := kernel_do
 "#,
             )
             .unwrap();
-            let why = adder(&dir, &["build", "--fast"], false);
+            let why = tarn(&dir, &["build", "--fast"], false);
             for msg in [
                 "src/Main.lean:7",
                 "for j in [0:n + 1]",
@@ -783,8 +783,8 @@ def contract (x : Nat) : May (List Nat) := kernel_do
             }
             fs::write(
                 &main,
-                r#"import Adder.Prelude
-open Adder.Prelude
+                r#"import Tarn.Prelude
+open Tarn.Prelude
 structure Result where
   count : Word
   value : Word
@@ -802,27 +802,27 @@ def length (len : Word) : May Result := kernel_do
         } else {
             fs::write(
                 dir.join("src/Extra.lean"),
-                r#"import Adder.Prelude
-open Adder.Surface
+                r#"import Tarn.Prelude
+open Tarn.Surface
 @[external "verify(bytes pk, bytes msg, bytes sig)(bool ok)"]
 def verify [CallCtx] (pk msg sig : BytesSlice) : May Bool := kernel_do
   if pk.len = 0 then throw []
   if sig.len = 0 then throw []
-  return Adder.wadd (pk.byteAt 0).val msg.len == (sig.byteAt 0).val
+  return Tarn.wadd (pk.byteAt 0).val msg.len == (sig.byteAt 0).val
 "#,
             )
             .unwrap();
             fs::write(&main, "import Extra\n").unwrap();
             run(&["build", "--fast"]);
             run(&["verify"]);
-            let spans = fs::read_to_string(dir.join(".adder/Export.source")).unwrap();
+            let spans = fs::read_to_string(dir.join(".tarn/Export.source")).unwrap();
             assert!(spans.contains("abi src/Extra.lean:3"), "{spans}");
             fs::write(
                 &main,
                 routes.replace("uint256 count)", "uint256 count, uint256 other)"),
             )
             .unwrap();
-            let why = adder(&dir, &["build", "--fast"], false);
+            let why = tarn(&dir, &["build", "--fast"], false);
             assert!(why.contains("[E003]") && why.contains("ABI declares 2 result words")
                 && why.contains("function returns 1 word"), "{why}");
         }
@@ -837,8 +837,8 @@ fn guarded_throwing_frames_and_loops() {
     fs::create_dir(dir.join("src")).unwrap();
     fs::write(
         dir.join("src/Main.lean"),
-        r#"import Adder.Prelude
-open Adder Adder.Surface
+        r#"import Tarn.Prelude
+open Tarn Tarn.Surface
 
 @[internal] def checkedStep (x : Nat) : May Nat := kernel_do
   require! x != 0, panicPayload 0x11
@@ -868,10 +868,10 @@ def contract (mode x : Nat) : May (List Nat) := kernel_do
     )
     .unwrap();
     fs::write(
-        dir.join("Adder.toml"),
+        dir.join("Tarn.toml"),
         format!(
             r#"name = "guards"
-adder_path = "{}"
+tarn_path = "{}"
 [[test]]
 name = "top-level check-only frame fails"
 selector = "00000000"
@@ -922,14 +922,14 @@ revert = "07"
         ),
     )
     .unwrap();
-    adder(dir, &["build", "--fast"], true);
-    let frames = fs::read_to_string(dir.join(".adder/Export.frames")).unwrap();
+    tarn(dir, &["build", "--fast"], true);
+    let frames = fs::read_to_string(dir.join(".tarn/Export.frames")).unwrap();
     assert!(
         frames.contains("checkedStep") && frames.contains("checkOnly"),
         "{frames}"
     );
-    assert!(adder(dir, &["test"], true).contains("9 passed"));
-    assert!(adder_command(dir, &["audit"], true).contains("kernel replay passed"));
+    assert!(tarn(dir, &["test"], true).contains("9 passed"));
+    assert!(tarn_command(dir, &["audit"], true).contains("kernel replay passed"));
 }
 
 #[test]
@@ -940,8 +940,8 @@ fn conditional_array_turns() {
     fs::create_dir(dir.join("src")).unwrap();
     fs::write(
         dir.join("src/Main.lean"),
-        r#"import Adder.Prelude
-open Adder Adder.Prelude
+        r#"import Tarn.Prelude
+open Tarn Tarn.Prelude
 
 @[internal] def update (x : Nat) : May Nat := kernel_do
   let mut a := zeros 3
@@ -969,10 +969,10 @@ def contract (x : Nat) : May (List Nat) := kernel_do
     )
     .unwrap();
     fs::write(
-        dir.join("Adder.toml"),
+        dir.join("Tarn.toml"),
         format!(
             r#"name = "turns"
-adder_path = "{}"
+tarn_path = "{}"
 [[test]]
 name = "first arm changes the condition"
 selector = "00000000"
@@ -988,9 +988,9 @@ returns = [0,9]
         ),
     )
     .unwrap();
-    adder(dir, &["build", "--fast", "--verify-ir"], true);
-    assert!(adder(dir, &["test"], true).contains("2 passed"));
-    adder(dir, &["audit"], true);
+    tarn(dir, &["build", "--fast", "--verify-ir"], true);
+    assert!(tarn(dir, &["test"], true).contains("2 passed"));
+    tarn(dir, &["audit"], true);
 }
 
 #[test]
@@ -1001,8 +1001,8 @@ fn conditional_array_allocations() {
     fs::create_dir(dir.join("src")).unwrap();
     fs::write(
         dir.join("src/Main.lean"),
-        r#"import Adder.Prelude
-open Adder Adder.Surface
+        r#"import Tarn.Prelude
+open Tarn Tarn.Surface
 
 def allocate (x : Nat) : May (List Nat) := kernel_do
   let mut a := Array.replicate 1 0
@@ -1015,11 +1015,11 @@ def allocate (x : Nat) : May (List Nat) := kernel_do
     )
     .unwrap();
     fs::write(
-        dir.join("Adder.toml"),
+        dir.join("Tarn.toml"),
         format!(
             r#"name = "allocation"
 entry = "allocate"
-adder_path = "{}"
+tarn_path = "{}"
 [[test]]
 name = "three ones"
 selector = "00000000"
@@ -1035,9 +1035,9 @@ returns = [2, 2]
         ),
     )
     .unwrap();
-    adder(dir, &["build", "--fast", "--verify-ir"], true);
-    assert!(adder(dir, &["test"], true).contains("2 passed"));
-    adder(dir, &["audit"], true);
+    tarn(dir, &["build", "--fast", "--verify-ir"], true);
+    assert!(tarn(dir, &["test"], true).contains("2 passed"));
+    tarn(dir, &["audit"], true);
 }
 
 // A closed function declared after a calldata reader moves before it.
@@ -1050,8 +1050,8 @@ fn borrowed_array_results() {
     fs::create_dir(dir.join("src")).unwrap();
     fs::write(
         dir.join("src/Main.lean"),
-        r#"import Adder.Prelude
-open Adder Adder.Prelude
+        r#"import Tarn.Prelude
+open Tarn Tarn.Prelude
 
 @[internal] def localWord (cd : Call) : Word := cd 4 + 1
 
@@ -1074,11 +1074,11 @@ def check (cd : Call) : May (List Nat) := kernel_do
     )
     .unwrap();
     fs::write(
-        dir.join("adder.toml"),
+        dir.join("tarn.toml"),
         format!(
             r#"name = "check"
 entry = "check"
-adder_path = "{}"
+tarn_path = "{}"
 [[test]]
 name = "borrow"
 selector = "01020304"
@@ -1089,15 +1089,15 @@ returns = [12,7,5,33,21]
         ),
     )
     .unwrap();
-    adder(dir, &["build", "--fast"], true);
-    adder(dir, &["profile"], true);
-    let frames = fs::read_to_string(dir.join(".adder/Export.frames")).unwrap();
+    tarn(dir, &["build", "--fast"], true);
+    tarn(dir, &["profile"], true);
+    let frames = fs::read_to_string(dir.join(".tarn/Export.frames")).unwrap();
     assert_eq!(frames, "sumPair\nlocalWord");
-    assert!(adder(dir, &["verify"], true).contains("[propext, Quot.sound]"));
+    assert!(tarn(dir, &["verify"], true).contains("[propext, Quot.sound]"));
 
     // Relocation can give two reads of the same graph node distinct ROM
     // offsets. Duplicate the image and repoint just the first PUSH2.
-    let path = dir.join(".adder/out/check.hex");
+    let path = dir.join(".tarn/out/check.hex");
     let hex = fs::read_to_string(&path).unwrap();
     let table = "050b151b212a587f";
     let code = hex.trim().strip_suffix(table).unwrap();
@@ -1106,7 +1106,7 @@ returns = [12,7,5,33,21]
     assert_eq!(code.matches(&old).count(), 2);
     let relocated = code.replacen(&old, &new, 1);
     fs::write(path, format!("{relocated}{table}{table}")).unwrap();
-    assert!(adder(dir, &["verify"], true).contains("[propext, Quot.sound]"));
+    assert!(tarn(dir, &["verify"], true).contains("[propext, Quot.sound]"));
 }
 
 // The caller keeps the payload region, but drops its header from the
@@ -1120,8 +1120,8 @@ fn satellite_with_private_scratch() {
     fs::create_dir(dir.join("src")).unwrap();
     fs::write(
         dir.join("src/Main.lean"),
-        r#"import Adder.Prelude
-open Adder Adder.Prelude
+        r#"import Tarn.Prelude
+open Tarn Tarn.Prelude
 
 @[internal] def pair (x y : Word) : Word := x + y
 
@@ -1155,11 +1155,11 @@ def check (cd : Call) : May (List Nat) := kernel_do
     )
     .unwrap();
     fs::write(
-        dir.join("adder.toml"),
+        dir.join("tarn.toml"),
         format!(
             r#"name = "check"
 entry = "check"
-adder_path = "{}"
+tarn_path = "{}"
 [build]
 split = "auto"
 max_proof_weight = 200
@@ -1173,11 +1173,11 @@ returns = [11,5,9]
         ),
     )
     .unwrap();
-    assert!(adder(dir, &["build", "--fast"], true).contains("sat_0"));
-    assert!(adder(dir, &["profile"], true).contains("1 STATICCALL"));
-    let proof = adder(dir, &["verify"], true);
+    assert!(tarn(dir, &["build", "--fast"], true).contains("sat_0"));
+    assert!(tarn(dir, &["profile"], true).contains("1 STATICCALL"));
+    let proof = tarn(dir, &["verify"], true);
     assert!(proof.contains("codeAt") && proof.contains("[propext, Quot.sound]"));
-    assert!(adder(dir, &["audit"], true).contains("kernel replay passed"));
+    assert!(tarn(dir, &["audit"], true).contains("kernel replay passed"));
 }
 
 // Force a cut by proof weight. The call reads the second live word and
@@ -1190,25 +1190,25 @@ fn cold_boundaries() {
         ("power", "modexp cd x 5 17", "7"),
         (
             "digest",
-            "sha256 cd (Adder.wordBytes x)",
+            "sha256 cd (Tarn.wordBytes x)",
             "0xd9147961436944f43cd99d28b2bbddbf452ef872b30c8279e255e7daafc7f948",
         ),
         ("recover", "ecrecover cd x 0 0 0", "2"),
         ("pverify", "p256Verify cd x 0 0 0 0", "2"),
         (
             "slice",
-            "Adder.keccakBytes cd (calldataSlice cd 68 32) + x",
+            "Tarn.keccakBytes cd (calldataSlice cd 68 32) + x",
             "0xbeced09521047d05b8960b7e7bcc1d1292cf3e4b2a6b63f48335cbde5f7545d7",
         ),
         (
             "masked",
-            "Adder.keccakBytes cd (calldataSlice cd 68 (x &&& 31)) + x",
+            "Tarn.keccakBytes cd (calldataSlice cd 68 (x &&& 31)) + x",
             "0x800d501693feda2226878e1ec7869eef8919dbc5bd10c2bcd031b94d73492865",
         ),
         ("transform", "", "15"),
         ("fixed", "", "15"),
     ] {
-        adder(temp.path(), &["init", name], true);
+        tarn(temp.path(), &["init", name], true);
         let dir = temp.path().join(name);
         let array = matches!(name, "transform" | "fixed");
         let slice = matches!(name, "slice" | "masked");
@@ -1238,8 +1238,8 @@ fn cold_boundaries() {
             "return cold cd buf[1] + buf[0]".to_owned()
         };
         let source = format!(
-            r#"import Adder.Prelude
-open Adder.Prelude
+            r#"import Tarn.Prelude
+open Tarn.Prelude
 @[internal] {helper}
 @[external "add(uint256 a, uint256 b)(uint256 result)"]
 def add {call}(a b : Word) : May Word := kernel_do
@@ -1251,7 +1251,7 @@ def add {call}(a b : Word) : May Word := kernel_do
 "#
         );
         fs::write(dir.join("src/Main.lean"), source).unwrap();
-        let manifest = dir.join("Adder.toml");
+        let manifest = dir.join("Tarn.toml");
         let mut text = fs::read_to_string(&manifest).unwrap();
         text.truncate(text.find("[[test]]").unwrap());
         let weight = if precompile { 200 } else if name == "transform" { 100 } else { 90 };
@@ -1283,18 +1283,18 @@ returns = [0]
             );
         }
         fs::write(&manifest, &text).unwrap();
-        assert!(adder(&dir, &["build", "--fast"], true).contains("sat_0"));
-        let profile = adder(&dir, &["profile"], true);
+        assert!(tarn(&dir, &["build", "--fast"], true).contains("sat_0"));
+        let profile = tarn(&dir, &["profile"], true);
         assert!(profile.contains("2600 gas (call overhead)"));
-        let proof = adder(&dir, &["verify"], true);
+        let proof = tarn(&dir, &["verify"], true);
         assert!(proof.contains("codeAt") && proof.contains("[propext, Quot.sound]"));
         if name == "power" {
             let missed = text
                 .replace("2,7", "2,8")
                 .replace("returns = [\"7\"]", "revert = \"\"");
             fs::write(&manifest, missed).unwrap();
-            adder(&dir, &["build", "--fast"], true);
-            assert!(adder(&dir, &["profile"], true).contains("unexecuted cut Main → cold"));
+            tarn(&dir, &["build", "--fast"], true);
+            assert!(tarn(&dir, &["profile"], true).contains("unexecuted cut Main → cold"));
         }
     }
 }
@@ -1302,15 +1302,15 @@ returns = [0]
 // Hundreds of distinct PUSH32 constants keep the unsplit layout above
 // EIP-170 even with the optimizer enabled. The hot loop is in the ABI entry.
 fn auto_partition(root: &Path, name: &str) {
-    adder(root, &["init", name], true);
+    tarn(root, &["init", name], true);
     let dir = root.join(name);
     let array = name == "arrayhash";
     // Stress large relocations once. Use a low byte cap for the array/hash
     // proof so the verifier need not replay thousands of identical steps.
     let (stages, width) = if array { (6, 9) } else { (34, 58) };
     let mut source = String::from(
-        r#"import Adder.Prelude
-open Adder.Prelude
+        r#"import Tarn.Prelude
+open Tarn.Prelude
 set_option maxHeartbeats 12000000
 set_option maxRecDepth 65536
 "#,
@@ -1330,7 +1330,7 @@ set_option maxRecDepth 65536
             ));
         }
         source.push_str(if array {
-            "  Adder.keccak cd [x]\n"
+            "  Tarn.keccak cd [x]\n"
         } else {
             "  x\n"
         });
@@ -1369,7 +1369,7 @@ def add (a b : Word) : May Word := kernel_do
         "0xe5d29a04a3c9846564df12e843c89f12c27dfd7b68388b1e8cbd3793bbda620e"
     };
     let cap = if array { "max_module_bytes = 1100" } else { "" };
-    let manifest = dir.join("Adder.toml");
+    let manifest = dir.join("Tarn.toml");
     let mut text = fs::read_to_string(&manifest).unwrap();
     text.truncate(text.find("[[test]]").unwrap());
     text.push_str(&format!(
@@ -1389,17 +1389,17 @@ returns = ["{expected}"]
     ));
     if !array {
         fs::write(&manifest, text.replace("\"auto\"", "\"never\"")).unwrap();
-        assert!(adder(&dir, &["build", "--fast"], false).contains("EIP-170"));
+        assert!(tarn(&dir, &["build", "--fast"], false).contains("EIP-170"));
     }
     fs::write(&manifest, text).unwrap();
     let build = if array {
-        adder(&dir, &["build"], true)
+        tarn(&dir, &["build"], true)
     } else {
-        adder(&dir, &["build", "--fast"], true)
+        tarn(&dir, &["build", "--fast"], true)
     };
     assert!(build.contains("PGO"));
     assert!(build.matches("Cut estimate ").count() >= 3, "{build}");
-    let work = dir.join(".adder");
+    let work = dir.join(".tarn");
     let out = work.join("out");
     let bundle: serde_json::Value =
         serde_json::from_slice(&fs::read(out.join("bundle.json")).unwrap()).unwrap();
@@ -1419,24 +1419,24 @@ returns = ["{expected}"]
     for module in sats.iter().chain([&bundle["main"]]) {
         assert!(module["bytes"].as_u64().unwrap() <= limit);
     }
-    let profile = adder(&dir, &["profile"], true);
+    let profile = tarn(&dir, &["profile"], true);
     assert!(profile.contains("STATICCALLs"));
     // Keep full large-bundle replay available for stress runs.
-    if array || std::env::var_os("ADDER_SMOKE_LARGE_PROOF").is_some() {
-        let audit = adder(&dir, &["audit"], true);
-        assert!(audit.contains("codeAt") && audit.contains("Adder.Outcome.of (add.entry cd)"));
+    if array || std::env::var_os("TARN_SMOKE_LARGE_PROOF").is_some() {
+        let audit = tarn(&dir, &["audit"], true);
+        assert!(audit.contains("codeAt") && audit.contains("Tarn.Outcome.of (add.entry cd)"));
         assert!(audit.contains("kernel replay passed"));
         let sat = out.join("sat_0.hex");
         let original = fs::read_to_string(&sat).unwrap();
         fs::write(&sat, format!("fe{}", &original[2..])).unwrap();
-        assert!(adder(&dir, &["audit"], false).contains("satellite code hash changed"));
+        assert!(tarn(&dir, &["audit"], false).contains("satellite code hash changed"));
         fs::write(sat, original).unwrap();
     }
 
     // Run the original Lean function and the generated deployment script
     // independently, comparing each to the manifest answer.
     let eval = if array {
-        "add ⟨fun _ => 0,0,0,{hash := Adder.ABI.keccak256}⟩ 2 8"
+        "add ⟨fun _ => 0,0,0,{hash := Tarn.ABI.keccak256}⟩ 2 8"
     } else {
         "add 2 8"
     };
@@ -1496,8 +1496,8 @@ fn rejection_scan() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     fs::create_dir(dir.join("src")).unwrap();
-    let source = r#"import Adder.Prelude
-open Adder.Prelude
+    let source = r#"import Tarn.Prelude
+open Tarn.Prelude
 
 def scan (cd : Call) : May (List Word) := kernel_do
   let n := arg0 cd
@@ -1513,7 +1513,7 @@ def scan (cd : Call) : May (List Word) := kernel_do
     let manifest = format!(
         r#"name = "scan"
 entry = "scan"
-adder_path = "{}"
+tarn_path = "{}"
 [[test]]
 name = "all"
 selector = "00000000"
@@ -1542,12 +1542,12 @@ revert = "42"
             (source.to_owned(), manifest.clone())
         };
         fs::write(dir.join("src/Main.lean"), program).unwrap();
-        fs::write(dir.join("Adder.toml"), cases).unwrap();
-        adder(dir, &["build"], true);
-        adder(dir, &["verify"], true);
-        let proof = fs::read_to_string(dir.join(".adder/Artifact.lean")).unwrap();
+        fs::write(dir.join("Tarn.toml"), cases).unwrap();
+        tarn(dir, &["build"], true);
+        tarn(dir, &["verify"], true);
+        let proof = fs::read_to_string(dir.join(".tarn/Artifact.lean")).unwrap();
         assert!(proof.contains("turnJump_to"));
-        adder(dir, &["audit", ".adder/out/scan.hex"], true);
+        tarn(dir, &["audit", ".tarn/out/scan.hex"], true);
     }
 }
 
@@ -1593,12 +1593,12 @@ mod projects {
 
     fn check(name: &str, source: &str, proof: &str) {
         let temp = tempfile::tempdir().unwrap();
-        adder(temp.path(), &["init", name], true);
+        tarn(temp.path(), &["init", name], true);
         let dir = temp.path().join(name);
-        let run = |args: &[&str]| adder(&dir, args, true);
+        let run = |args: &[&str]| tarn(&dir, args, true);
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
-        adder(temp.path(), &["init", name], false);
-        let manifest = dir.join("Adder.toml");
+        tarn(temp.path(), &["init", name], false);
+        let manifest = dir.join("Tarn.toml");
         let mut cases = fs::read_to_string(&manifest).unwrap();
         // These replacements for the starter have no ABI to resolve by name.
         if matches!(name, "field" | "array" | "guard") {
@@ -1647,7 +1647,7 @@ revert = ""
                 "Lake",
                 "cargo",
                 "forge",
-                "Adder library",
+                "Tarn library",
             ] {
                 assert!(status.contains(check), "{status}");
             }
@@ -1719,18 +1719,18 @@ revert = ""
         };
         let built = run(&["build"]);
         assert!(built.contains(expected));
-        let base = dir.join(".adder/out").join(name);
+        let base = dir.join(".tarn/out").join(name);
         assert!(base.with_extension(proof).exists());
         if name == "array" {
             let frames = fs::read_to_string(base.with_extension("frames")).unwrap();
             // The measured placement prices all calls of a frame together.
             assert_eq!(frames, "squarePlus");
-            let graph = fs::read_to_string(dir.join(".adder/Planned.graph")).unwrap();
+            let graph = fs::read_to_string(dir.join(".tarn/Planned.graph")).unwrap();
             assert!(!graph.contains("wcall"));
         }
         let hex = base.with_extension("hex");
         let runtime = fs::read_to_string(&hex).unwrap();
-        assert!(!dir.join(".adder/out/bundle.json").exists());
+        assert!(!dir.join(".tarn/out/bundle.json").exists());
         let tests = if name == "dynamic" {
             let log = run(&["test", "--fuzz", "96"]);
             assert!(log.contains("96 passed · Lean vs revm"));
@@ -1847,12 +1847,12 @@ revert = ""
         assert!(certificate.contains("[propext, Quot.sound]"));
         assert!(certificate.contains("2 tamper checks passed"));
         if name == "router" {
-            let parts = fs::read_to_string(dir.join(".adder/Artifact.modules")).unwrap();
+            let parts = fs::read_to_string(dir.join(".tarn/Artifact.modules")).unwrap();
             assert!(parts.lines().count() > 1);
         }
         if matches!(name, "router" | "field" | "dynamic") {
             let audit = match name {
-                "router" => run(&["audit", ".adder/out/router.hex"]),
+                "router" => run(&["audit", ".tarn/out/router.hex"]),
                 "field" => run(&["audit", &format!("0x{runtime}")]),
                 _ => run(&["audit"]),
             };
@@ -1867,7 +1867,7 @@ revert = ""
                 assert!(audit.contains(expected), "{audit}");
             }
             for file in ["Lang", "Plain", "Evm", "Check", "Core"] {
-                let hash = Sha256::digest(fs::read(format!("formal/Adder/{file}.lean")).unwrap());
+                let hash = Sha256::digest(fs::read(format!("formal/Tarn/{file}.lean")).unwrap());
                 assert!(audit.contains(&format!("{file}.lean SHA-256 {hash:x}")));
             }
         }
@@ -1927,16 +1927,16 @@ returns=[2]
                 HELPERS.replace("0x12345678", "0x12345679"),
             )
             .unwrap();
-            assert!(adder(&dir, &["profile"], false).contains("source or runtime changed"));
-            assert!(adder(&dir, &["test"], false).contains("0x12345679 at src/Field.lean:15"));
+            assert!(tarn(&dir, &["profile"], false).contains("source or runtime changed"));
+            assert!(tarn(&dir, &["test"], false).contains("0x12345679 at src/Field.lean:15"));
         }
         if name == "array" {
             assert!(certificate.contains("GenArr (modules)"));
-            let parts = fs::read_to_string(dir.join(".adder/Artifact.modules")).unwrap();
+            let parts = fs::read_to_string(dir.join(".tarn/Artifact.modules")).unwrap();
             assert!(parts.lines().count() > 1);
             for part in parts.lines() {
                 assert!(dir
-                    .join(format!(".adder/.lake/build/lib/lean/{part}.olean"))
+                    .join(format!(".tarn/.lake/build/lib/lean/{part}.olean"))
                     .exists());
             }
             fs::write(
@@ -1944,8 +1944,8 @@ returns=[2]
                 ARRAY.replace("  if n ≥ 8 then throw []\n", ""),
             )
             .unwrap();
-            assert!(adder(&dir, &["profile"], false).contains("source or runtime changed"));
-            let diagnostic = adder(&dir, &["build", "--fast"], false);
+            assert!(tarn(&dir, &["profile"], false).contains("source or runtime changed"));
+            let diagnostic = tarn(&dir, &["build", "--fast"], false);
             assert!(
                 diagnostic.contains("src/Main.lean:9")
                     && diagnostic.contains("require! n < 4294967296"),
@@ -2003,7 +2003,7 @@ returns=[5]
                 .starts_with("UNROLL\n"));
             run(&["verify"]);
             assert!(
-                fs::read_to_string(dir.join(".adder/Artifact.modules"))
+                fs::read_to_string(dir.join(".tarn/Artifact.modules"))
                     .unwrap()
                     .lines()
                     .count()
@@ -2013,50 +2013,50 @@ returns=[5]
         }
         if name == "router" {
             run(&["export", "--sol"]);
-            assert!(!dir.join(".adder/out/bundle.json").exists());
+            assert!(!dir.join(".tarn/out/bundle.json").exists());
             forge_router(&dir);
             let mut flipped = evmrun::from_hex(&runtime);
             flipped[1] ^= 1;
             let corrupt = evmrun::to_hex(&flipped);
             fs::write(dir.join("deployed.hex"), &corrupt).unwrap();
             for input in ["deployed.hex", &format!("0x{corrupt}")] {
-                let error = adder(&dir, &["audit", input], false);
+                let error = tarn(&dir, &["audit", input], false);
                 assert!(
                     error.contains("runtime mismatch at byte 1") && !error.contains("Audit passed"),
                     "{error}"
                 );
             }
             assert_eq!(fs::read_to_string(&hex).unwrap(), runtime);
-            let theorem = dir.join(".adder/Statements.lean");
+            let theorem = dir.join(".tarn/Statements.lean");
             let original = fs::read_to_string(&theorem).unwrap();
             fs::write(&theorem, original.replace(&runtime, &corrupt)).unwrap();
-            assert!(adder(&dir, &["audit"], false).contains("runtime mismatch at byte 1"));
+            assert!(tarn(&dir, &["audit"], false).contains("runtime mismatch at byte 1"));
             fs::write(&theorem, original.replace("#print axioms bytecode", "")).unwrap();
-            assert!(adder(&dir, &["audit"], false).contains("differs from the generated proof"));
+            assert!(tarn(&dir, &["audit"], false).contains("differs from the generated proof"));
             fs::write(&theorem, original).unwrap();
             let extra = dir.join("src/Unused.lean");
             for source in ["axiom unchecked : True", "#eval 1", "term_elab"] {
                 fs::write(&extra, format!("-- note\n{source}\n")).unwrap();
-                let error = adder(&dir, &["audit"], false);
+                let error = tarn(&dir, &["audit"], false);
                 assert!(error.contains("src/Unused.lean:2: prohibited Lean token"), "{error}");
             }
             fs::remove_file(extra).unwrap();
             fs::write(&hex, corrupt).unwrap();
-            assert!(adder(&dir, &["audit"], false).contains("runtime mismatch at byte 1"));
-            assert!(!adder(&dir, &["verify"], false).contains("Verified router"));
+            assert!(tarn(&dir, &["audit"], false).contains("runtime mismatch at byte 1"));
+            assert!(!tarn(&dir, &["verify"], false).contains("Verified router"));
             assert!(run(&["build", "--runs", "0"]).contains("0 runs"));
             fs::write(&manifest, cases.replace("returns = [5]", "returns = [6]")).unwrap();
-            assert!(adder(&dir, &["test"], false).contains("FAIL"));
-            assert!(adder(&dir, &["build"], false).contains("two plus three"));
+            assert!(tarn(&dir, &["test"], false).contains("FAIL"));
+            assert!(tarn(&dir, &["build"], false).contains("two plus three"));
             fs::write(&manifest, cases.split("[[test]]").next().unwrap()).unwrap();
             let fallback = run(&["build"]);
             assert!(fallback.contains("modelled gas") && !fallback.contains("Measured revm"));
             fs::write(
                 dir.join("src/Main.lean"),
-                "import Adder.Prelude\nopen Adder.Prelude\ndef add (cd : Call) : May (List Word) := kernel_do\n  return [missingWord]\n",
+                "import Tarn.Prelude\nopen Tarn.Prelude\ndef add (cd : Call) : May (List Word) := kernel_do\n  return [missingWord]\n",
             )
             .unwrap();
-            let why = adder(&dir, &["build", "--fast"], false);
+            let why = tarn(&dir, &["build", "--fast"], false);
             assert!(why.contains("src/Main.lean:4:10:") && why.contains("missingWord"), "{why}");
         }
     }
@@ -2157,14 +2157,14 @@ returns = [428717762, 643076643, 1071794405, 1500512167]
         let temp = tempfile::tempdir().unwrap();
         let dir = temp.path();
         fs::create_dir(dir.join("src")).unwrap();
-        let source = format!("import Adder.Swar\nopen Adder.Prelude Adder.Swar\n{entry}");
+        let source = format!("import Tarn.Swar\nopen Tarn.Prelude Tarn.Swar\n{entry}");
         fs::write(dir.join("src/Main.lean"), &source).unwrap();
         let manifest = format!(
-            "name = \"{name}\"\nadder_path = \"{}\"\n[build]\nrefine = true\n{cases}",
+            "name = \"{name}\"\ntarn_path = \"{}\"\n[build]\nrefine = true\n{cases}",
             env!("CARGO_MANIFEST_DIR")
         );
-        fs::write(dir.join("Adder.toml"), manifest).unwrap();
-        let build = adder(dir, &["build"], true);
+        fs::write(dir.join("Tarn.toml"), manifest).unwrap();
+        let build = tarn(dir, &["build"], true);
         let check_score = |label: &str, (gas, bytes): (u64, usize)| {
             let prefix = format!("{label} · ");
             let (cost, size) = build.lines()
@@ -2180,18 +2180,18 @@ returns = [428717762, 643076643, 1071794405, 1500512167]
             assert!(build.contains("no applicable library equations"), "{build}");
         }
         if entry == rounds {
-            let graph = fs::read_to_string(dir.join(".adder/Refined.graph")).unwrap();
+            let graph = fs::read_to_string(dir.join(".tarn/Refined.graph")).unwrap();
             assert_eq!(graph.lines().filter(|s| *s == "B").count(), 1);
             // The Ap turn emits a constant zero stop flag before its single multiply.
             assert!(graph.starts_with("B\nWV 0\nWV 1\nU 0\nwmul 0 1\nN 3 1\n"));
         }
-        let marker = dir.join(format!(".adder/out/{name}.refinement"));
+        let marker = dir.join(format!(".tarn/out/{name}.refinement"));
         assert_eq!(marker.exists(), refined);
-        let verify = adder(dir, &["verify"], true);
+        let verify = tarn(dir, &["verify"], true);
         assert!(
-            verify.contains("∀ cd, Adder.Runs cd Verified.code (Adder.Outcome.of (contract cd))")
+            verify.contains("∀ cd, Tarn.Runs cd Verified.code (Tarn.Outcome.of (contract cd))")
         );
-        let audit = adder(dir, &["audit"], true);
+        let audit = tarn(dir, &["audit"], true);
         assert!(audit.contains(
             "Axioms [propext, Quot.sound] · 2 tamper checks passed · kernel replay passed"
         ));
@@ -2200,10 +2200,10 @@ returns = [428717762, 643076643, 1071794405, 1500512167]
             source
         );
         if name == "bits" {
-            assert!(adder(dir, &["audit", "0xfe"], false).contains("runtime mismatch"));
+            assert!(tarn(dir, &["audit", "0xfe"], false).contains("runtime mismatch"));
             fs::write(&marker, "unexpected").unwrap();
-            assert!(adder(dir, &["verify"], false).contains("invalid refinement plan"));
-            let fast = adder(dir, &["build", "--fast"], true);
+            assert!(tarn(dir, &["verify"], false).contains("invalid refinement plan"));
+            let fast = tarn(dir, &["build", "--fast"], true);
             assert!(!marker.exists() && !fast.contains("Selected library"));
         }
     }
@@ -2216,23 +2216,23 @@ fn frontend_control_cursor() {
         let temp = tempfile::tempdir().unwrap();
         let dir = temp.path();
         fs::create_dir(dir.join("src")).unwrap();
-        let source = format!("import Adder.Prelude\nopen Adder.Prelude\n{entry}");
+        let source = format!("import Tarn.Prelude\nopen Tarn.Prelude\n{entry}");
         fs::write(dir.join("src/Main.lean"), source).unwrap();
         let manifest = format!(
-            "name = \"{name}\"\nadder_path = \"{}\"\n{cases}",
+            "name = \"{name}\"\ntarn_path = \"{}\"\n{cases}",
             env!("CARGO_MANIFEST_DIR")
         );
-        fs::write(dir.join("Adder.toml"), manifest).unwrap();
-        adder(dir, &["check"], true);
-        adder(dir, &["build"], true);
-        let log = adder(dir, &["test", "--fuzz", "64"], true);
+        fs::write(dir.join("Tarn.toml"), manifest).unwrap();
+        tarn(dir, &["check"], true);
+        tarn(dir, &["build"], true);
+        let log = tarn(dir, &["test", "--fuzz", "64"], true);
         assert!(log.contains("PASS") && log.contains("64 passed · Lean vs revm"));
-        assert!(adder(dir, &["verify"], true).contains("∀ cd, Adder.Runs cd Verified.code"));
+        assert!(tarn(dir, &["verify"], true).contains("∀ cd, Tarn.Runs cd Verified.code"));
         // Audit replays Export, every Artifact module and Statements with leanchecker.
-        assert!(adder(dir, &["audit"], true).contains(
+        assert!(tarn(dir, &["audit"], true).contains(
             "Axioms [propext, Quot.sound] · 2 tamper checks passed · kernel replay passed"
         ));
-        evmrun::from_hex(&fs::read_to_string(dir.join(format!(".adder/out/{name}.hex"))).unwrap())
+        evmrun::from_hex(&fs::read_to_string(dir.join(format!(".tarn/out/{name}.hex"))).unwrap())
     };
     build(
         "turns",
@@ -2370,7 +2370,7 @@ revert = ""
     let manual = build(
         "manual",
         &order(
-            r#"  if Adder.dataSize cd ≠ 68 then throw []
+            r#"  if Tarn.dataSize cd ≠ 68 then throw []
   let version := cd 4 >>> 224
   let market := cd 8 >>> 224
   let expiry := cd 12 >>> 192
@@ -2409,10 +2409,10 @@ fn reader_check_and_array_join() {
     fs::create_dir(dir.join("src")).unwrap();
     let main = dir.join("src/Main.lean");
     fs::write(
-        dir.join("Adder.toml"),
+        dir.join("Tarn.toml"),
         format!(
             r#"name = "join"
-adder_path = "{}"
+tarn_path = "{}"
 [[test]]
 name = "short"
 selector = "00000000"
@@ -2428,10 +2428,10 @@ returns = [3,0,55,44]
         ),
     )
     .unwrap();
-    fs::write(dir.join("src/Field.lean"), "import Adder.Prelude\n\ndef broken (x : Nat) : Nat :=\n  x + 1\n\ndef middle (x : Nat) := broken x\n").unwrap();
-    fs::write(&main, "import Field\nopen Adder\ndef contract (x : Nat) : May (List Nat) := kernel_do\n  return [middle x]\n").unwrap();
+    fs::write(dir.join("src/Field.lean"), "import Tarn.Prelude\n\ndef broken (x : Nat) : Nat :=\n  x + 1\n\ndef middle (x : Nat) := broken x\n").unwrap();
+    fs::write(&main, "import Field\nopen Tarn\ndef contract (x : Nat) : May (List Nat) := kernel_do\n  return [middle x]\n").unwrap();
     for args in [&["check"][..], &["build", "--fast"]] {
-        let error = adder(dir, args, false);
+        let error = tarn(dir, args, false);
         assert!(!error.contains("LEAN_PATH="), "{error}");
         for part in [
             "contract → middle → broken",
@@ -2444,8 +2444,8 @@ returns = [3,0,55,44]
     }
     fs::write(
         &main,
-        r#"import Adder.Prelude
-open Adder.Prelude
+        r#"import Tarn.Prelude
+open Tarn.Prelude
 def contract (cd : Call) : May (List Word) := kernel_do
   let a := zeros 3
   let n := a[arg0 cd]
@@ -2454,11 +2454,11 @@ def contract (cd : Call) : May (List Word) := kernel_do
 "#,
     )
     .unwrap();
-    assert!(adder(dir, &["check"], true).contains("Checked join"));
+    assert!(tarn(dir, &["check"], true).contains("Checked join"));
     fs::write(
         &main,
-        r#"import Adder.Prelude
-open Adder
+        r#"import Tarn.Prelude
+open Tarn
 def contract (cd : Call) : May (List Nat) := kernel_do
   let a := Array.replicate 3 0
   let n := a[cd 4]! + 1
@@ -2467,9 +2467,9 @@ def contract (cd : Call) : May (List Nat) := kernel_do
 "#,
     )
     .unwrap();
-    let error = adder(dir, &["check"], false);
+    let error = tarn(dir, &["check"], false);
     assert!(
-        !error.contains(".adder/src/") && !error.contains("LEAN_PATH="),
+        !error.contains(".tarn/src/") && !error.contains("LEAN_PATH="),
         "{error}"
     );
     for part in [
@@ -2482,8 +2482,8 @@ def contract (cd : Call) : May (List Nat) := kernel_do
     }
     fs::write(
         &main,
-        r#"import Adder.Prelude
-open Adder.Prelude
+        r#"import Tarn.Prelude
+open Tarn.Prelude
 
 def contract (cd : Call) : May (List Word) := kernel_do
   let a := (zeros 3).set! 2 (argWord cd 2)
@@ -2495,7 +2495,7 @@ def contract (cd : Call) : May (List Word) := kernel_do
     )
     .unwrap();
     for _ in 0..2 {
-        assert!(adder(dir, &["check"], true).contains("Checked join"));
+        assert!(tarn(dir, &["check"], true).contains("Checked join"));
         for file in [
             "out",
             "DryRun.graph",
@@ -2503,13 +2503,13 @@ def contract (cd : Call) : May (List Word) := kernel_do
             "Artifact.lean",
             "Statements.lean",
         ] {
-            assert!(!dir.join(".adder").join(file).exists(), "{file}");
+            assert!(!dir.join(".tarn").join(file).exists(), "{file}");
         }
     }
-    adder(dir, &["build"], true);
+    tarn(dir, &["build"], true);
     // `test` fuzzes the fast layout. Exercise the optimized bytes we
     // actually audit on both sides, including the short out-of-bounds read.
-    let runtime = fs::read_to_string(dir.join(".adder/out/join.hex")).unwrap();
+    let runtime = fs::read_to_string(dir.join(".tarn/out/join.hex")).unwrap();
     let code = evmrun::from_hex(&runtime);
     let world = evmrun::World::new(&code);
     for (flag, len, first, last, gas) in [(0, 2, 33, 0, 518), (1, 3, 0, 44, 527)] {
@@ -2520,10 +2520,10 @@ def contract (cd : Call) : May (List Word) := kernel_do
         assert_eq!(out.output, evmrun::from_hex(&expected));
         assert!(out.gas <= gas && code.len() <= 175, "{} gas, {} B", out.gas, code.len());
     }
-    let log = adder(dir, &["test", "--fuzz", "64"], true);
+    let log = tarn(dir, &["test", "--fuzz", "64"], true);
     assert!(log.contains("64 passed · Lean vs revm"));
-    assert!(adder(dir, &["verify"], true).contains("∀ cd, Adder.Runs cd Verified.code"));
-    let proof = fs::read_to_string(dir.join(".adder/Artifact.lean")).unwrap();
+    assert!(tarn(dir, &["verify"], true).contains("∀ cd, Tarn.Runs cd Verified.code"));
+    let proof = fs::read_to_string(dir.join(".tarn/Artifact.lean")).unwrap();
     for rule in [
         "ArrayJoin.count_to",
         "WordCopy.open_checked",
@@ -2531,9 +2531,9 @@ def contract (cd : Call) : May (List Word) := kernel_do
     ] {
         assert!(proof.contains(rule), "{rule}");
     }
-    assert!(adder(dir, &["audit"], true)
+    assert!(tarn(dir, &["audit"], true)
         .contains("Axioms [propext, Quot.sound] · 2 tamper checks passed · kernel replay passed"));
-    assert!(adder(dir, &["audit", "0xfe"], false).contains("mismatch"));
+    assert!(tarn(dir, &["audit", "0xfe"], false).contains("mismatch"));
 }
 
 // Keep mutable Lake outputs local even when several tests use the same fixture.
@@ -2542,13 +2542,13 @@ fn fixture(dir: &Path, path: &str, configure: impl FnOnce(&mut toml::Table)) -> 
     let src = root.join(path);
     fs::create_dir_all(dir.join("src")).unwrap();
     fs::copy(src.join("src/Main.lean"), dir.join("src/Main.lean")).unwrap();
-    let mut config = fs::read_to_string(src.join("Adder.toml"))
+    let mut config = fs::read_to_string(src.join("Tarn.toml"))
         .unwrap()
         .parse::<toml::Table>()
         .unwrap();
-    config["adder_path"] = root.to_str().unwrap().into();
+    config["tarn_path"] = root.to_str().unwrap().into();
     configure(&mut config);
-    fs::write(dir.join("Adder.toml"), toml::to_string(&config).unwrap()).unwrap();
+    fs::write(dir.join("Tarn.toml"), toml::to_string(&config).unwrap()).unwrap();
     config["name"].as_str().unwrap().to_owned()
 }
 
@@ -2558,15 +2558,15 @@ fn direct_branches_dispatch_and_skip_fallible_calls() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     let name = fixture(dir, "tests/fixtures/direct-branches", |_| {});
-    adder(dir, &["test"], true);
-    adder(dir, &["build", "--strict-trials"], true);
-    let plan = fs::read_to_string(dir.join(format!(".adder/out/{name}.plan"))).unwrap();
+    tarn(dir, &["test"], true);
+    tarn(dir, &["build", "--strict-trials"], true);
+    let plan = fs::read_to_string(dir.join(format!(".tarn/out/{name}.plan"))).unwrap();
     // Three selectors need two forks. Both the single call and the
     // two calls sharing a computed argument need one fork each.
     for (op, count) in [("FORK", 4), ("ONCE", 7), ("SKIP", 7), ("LOOP", 0), ("HEAD", 0)] {
         assert_eq!(plan.lines().filter(|s| s.split_whitespace().next() == Some(op)).count(), count, "{plan}");
     }
-    adder(dir, &["verify"], true);
+    tarn(dir, &["verify"], true);
 }
 
 #[test]
@@ -2575,13 +2575,13 @@ fn checked_square_preserves_panic_order() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     let name = fixture(dir, "tests/fixtures/checked-square", |_| {});
-    adder(dir, &["test"], true);
-    adder(dir, &["build", "--strict-trials"], true);
-    let witness = fs::read_to_string(dir.join(format!(".adder/out/{name}.rewrite"))).unwrap();
+    tarn(dir, &["test"], true);
+    tarn(dir, &["build", "--strict-trials"], true);
+    let witness = fs::read_to_string(dir.join(format!(".tarn/out/{name}.rewrite"))).unwrap();
     for op in ["shrby ", "JOIN "] {
         assert!(witness.lines().any(|line| line.starts_with(op)), "{witness}");
     }
-    adder(dir, &["verify"], true);
+    tarn(dir, &["verify"], true);
 }
 
 #[test]
@@ -2596,9 +2596,9 @@ fn fast_build_streams_all_36_sphincs_endpoints() {
     for file in ["key0_0.bin", "kat.bin"] {
         fs::copy(fixtures.join(file), dir.join("fixtures").join(file)).unwrap();
     }
-    adder(dir, &["test"], true);
-    adder(dir, &["build", "--fast"], true);
-    let base = dir.join(".adder/out").join(name);
+    tarn(dir, &["test"], true);
+    tarn(dir, &["build", "--fast"], true);
+    let base = dir.join(".tarn/out").join(name);
     let model = fs::read_to_string(base.with_extension("gas")).unwrap();
     let ways: Vec<_> = model.lines().filter(|s| s.starts_with("ways ")).collect();
     assert_eq!(ways.len(), 36);
@@ -2620,15 +2620,15 @@ fn fast_build_streams_all_36_sphincs_endpoints() {
 // The example Makefiles invoke the full differential tests by exact name.
 fn osaka_build(dir: &Path, example: &str, configure: impl FnOnce(&mut toml::Table)) -> Vec<u8> {
     let name = fixture(dir, &format!("examples/{example}"), configure);
-    adder(dir, &["build"], true);
-    adder(dir, &["verify"], true);
-    let main = format!(".adder/out/{name}.hex");
-    let rom = format!(".adder/out/{name}.rom.hex");
+    tarn(dir, &["build"], true);
+    tarn(dir, &["verify"], true);
+    let main = format!(".tarn/out/{name}.hex");
+    let rom = format!(".tarn/out/{name}.rom.hex");
     let mut args = vec!["audit", main.as_str()];
     if dir.join(&rom).exists() {
         args.push(&rom);
     }
-    assert!(adder(dir, &args, true).contains("kernel replay passed"));
+    assert!(tarn(dir, &args, true).contains("kernel replay passed"));
     evmrun::from_hex(&fs::read_to_string(dir.join(main)).unwrap())
 }
 
@@ -2699,8 +2699,8 @@ fn osaka_features() {
         let temp = tempfile::tempdir().unwrap();
         let dir = temp.path();
         let name = fixture(dir, &format!("examples/{example}"), |_| {});
-        adder(dir, &["build", "--fast"], true);
-        let out = dir.join(".adder/out");
+        tarn(dir, &["build", "--fast"], true);
+        let out = dir.join(".tarn/out");
         let hex = out.join(format!("{name}.hex"));
         let code = evmrun::from_hex(&fs::read_to_string(&hex).unwrap());
         let mut world = evmrun::World::new(&code);
@@ -2716,7 +2716,7 @@ fn osaka_features() {
                 world.profile(&calldata(&[U256::ZERO, U256::ONE, U256::ZERO, U256::ONE]));
             assert!(result.error.is_none() && !result.reverted);
             assert_eq!(trace.ops["EXTCODECOPY"].1, 2);
-            let log = adder(dir, &["audit", hex.to_str().unwrap(), "0xfe"], false);
+            let log = tarn(dir, &["audit", hex.to_str().unwrap(), "0xfe"], false);
             assert!(log.contains("ROM mismatch"), "{log}");
         }
     }
@@ -2729,11 +2729,11 @@ fn osaka_rom() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
     let external = osaka_build(dir, "rom", |_| {});
-    adder(dir, &["test"], true);
-    adder(dir, &["profile"], true);
+    tarn(dir, &["test"], true);
+    tarn(dir, &["profile"], true);
     let read = |ext: &str| {
         evmrun::from_hex(
-            &fs::read_to_string(dir.join(format!(".adder/out/twiddle.{ext}"))).unwrap(),
+            &fs::read_to_string(dir.join(format!(".tarn/out/twiddle.{ext}"))).unwrap(),
         )
     };
     let mut rom = read("rom.hex");
@@ -2743,9 +2743,9 @@ fn osaka_rom() {
     assert_eq!(deployed.code, rom);
     assert_eq!(rom.len(), 513);
     assert_eq!(rom[0], 0);
-    let statement = fs::read_to_string(dir.join(".adder/Statements.lean")).unwrap();
+    let statement = fs::read_to_string(dir.join(".tarn/Statements.lean")).unwrap();
     assert!(statement.contains(&format!(
-        "cd.chain.codeAt 0x{} = _root_.Adder.bytesOf 513 0x{}",
+        "cd.chain.codeAt 0x{} = _root_.Tarn.bytesOf 513 0x{}",
         evmrun::to_hex(deployed.at.as_slice()),
         evmrun::to_hex(&rom)
     )));
@@ -2758,25 +2758,25 @@ fn osaka_rom() {
     assert_ne!(tampered.call(&first).output, world.call(&first).output);
     let bad = evmrun::to_hex(&rom);
     fs::write(dir.join("bad.hex"), &bad).unwrap();
-    let msg = adder(dir, &["audit", ".adder/out/twiddle.hex", "bad.hex"], false);
+    let msg = tarn(dir, &["audit", ".tarn/out/twiddle.hex", "bad.hex"], false);
     assert!(msg.contains("ROM mismatch"), "{msg}");
-    fs::write(dir.join(".adder/out/twiddle.rom.hex"), bad).unwrap();
-    let msg = adder(dir, &["verify"], false);
+    fs::write(dir.join(".tarn/out/twiddle.rom.hex"), bad).unwrap();
+    let msg = tarn(dir, &["verify"], false);
     assert!(msg.contains("proof generation failed"), "{msg}");
 
     // Even a consistent new CREATE2 address must still match the Lean literal.
-    let init = adder::pack::init_code(&rom).unwrap();
+    let init = tarn::pack::init_code(&rom).unwrap();
     let addr = evmrun::create2_address(evmrun::PROXY, &[0; 32], &init);
     let relinked = evmrun::to_hex(&external).replace(
         &evmrun::to_hex(deployed.at.as_slice()),
         &evmrun::to_hex(addr.as_slice()),
     );
-    fs::write(dir.join(".adder/out/twiddle.hex"), relinked).unwrap();
-    let msg = adder(dir, &["verify"], false);
+    fs::write(dir.join(".tarn/out/twiddle.hex"), relinked).unwrap();
+    let msg = tarn(dir, &["verify"], false);
     assert!(msg.contains("bad packed table"), "{msg}");
 
     let inline = osaka_build(dir, "rom", |c| c["build"]["external_rom"] = false.into());
-    assert!(!dir.join(".adder/out/twiddle.rom.creation.hex").exists());
+    assert!(!dir.join(".tarn/out/twiddle.rom.creation.hex").exists());
     assert!(external.len() < inline.len());
     let local = evmrun::World::new(&inline);
     println!(
@@ -2918,11 +2918,11 @@ fn automatic_frame_placement() {
     let run = |source: &str, settings: &str, answer: u64| {
         fs::write(dir.join("src/Main.lean"), source).unwrap();
         fs::write(
-            dir.join("adder.toml"),
+            dir.join("tarn.toml"),
             format!(
                 r#"name = "demo"
 entry = "demo"
-adder_path = "{}"
+tarn_path = "{}"
 [build]
 {settings}
 [[test]]
@@ -2935,8 +2935,8 @@ returns = [{answer}]
             ),
         )
         .unwrap();
-        adder(dir, &["build"], true);
-        let log = adder(dir, &["profile"], true);
+        tarn(dir, &["build"], true);
+        let log = tarn(dir, &["profile"], true);
         let gas: u64 = log
             .split_once("Total gas ")
             .unwrap()
@@ -2946,11 +2946,11 @@ returns = [{answer}]
             .unwrap()
             .parse()
             .unwrap();
-        let plan = fs::read_to_string(dir.join(".adder/out/demo.frames")).unwrap();
+        let plan = fs::read_to_string(dir.join(".tarn/out/demo.frames")).unwrap();
         (gas, plan)
     };
-    let hot = r#"import Adder.Prelude
-open Adder.Prelude
+    let hot = r#"import Tarn.Prelude
+open Tarn.Prelude
 
 @[internal] def step (x y : Word) : Word := x * x + y
 
@@ -2968,10 +2968,10 @@ def demo (cd : Call) : May (List Word) := kernel_do
     let (auto, plan) = run(hot, "", answer);
     assert_eq!(plan, "step");
     assert!(auto < baseline && auto <= plain);
-    assert!(adder(dir, &["verify"], true).contains("[propext, Quot.sound]"));
+    assert!(tarn(dir, &["verify"], true).contains("[propext, Quot.sound]"));
 
-    let repeated = r#"import Adder.Prelude
-open Adder.Prelude
+    let repeated = r#"import Tarn.Prelude
+open Tarn.Prelude
 
 def step (x : Word) : Word :=
   let y := (x * x + 123456789) % 65537
@@ -2986,8 +2986,8 @@ def demo (cd : Call) : May (List Word) := kernel_do
     let (shared, plan) = run(repeated, "max_module_bytes = 120", 79300);
     assert_eq!(plan, "+step");
     assert!(expanded < shared);
-    assert!(adder(dir, &["verify"], true).contains("[propext, Quot.sound]"));
-    assert!(adder(dir, &["audit"], true).contains("kernel replay passed"));
+    assert!(tarn(dir, &["verify"], true).contains("[propext, Quot.sound]"));
+    assert!(tarn(dir, &["audit"], true).contains("kernel replay passed"));
 }
 
 // A scalar chain forces two ordered satellites. With an array live, a
@@ -2995,7 +2995,7 @@ def demo (cd : Call) : May (List Word) := kernel_do
 fn nested_bundle(array: bool) {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
-    adder(root, &["init", "nested"], true);
+    tarn(root, &["init", "nested"], true);
     let dir = root.join("nested");
     let block = |i| {
         (i..i + 9)
@@ -3026,8 +3026,8 @@ fn nested_bundle(array: bool) {
     fs::write(
         dir.join("src/Main.lean"),
         format!(
-            r#"import Adder.Prelude
-open Adder.Prelude
+            r#"import Tarn.Prelude
+open Tarn.Prelude
 {leaf}
 @[internal] def middle (x : Word) : Word :=
 {}  leaf x
@@ -3042,7 +3042,7 @@ def add (a b : Word) : May Word := kernel_do
         ),
     )
     .unwrap();
-    let manifest = dir.join("Adder.toml");
+    let manifest = dir.join("Tarn.toml");
     let mut text = fs::read_to_string(&manifest).unwrap();
     text.truncate(text.find("[[test]]").unwrap());
     text.push_str(&format!(
@@ -3070,8 +3070,8 @@ returns = ["{answer}"]
             format!(
                 r#"// SPDX-License-Identifier: UNLICENSED
 pragma solidity ^0.8.20;
-import {{INested}} from "../.adder/out/INested.sol";
-import {{NestedDeploy}} from "../.adder/out/NestedDeploy.sol";
+import {{INested}} from "../.tarn/out/INested.sol";
+import {{NestedDeploy}} from "../.tarn/out/NestedDeploy.sol";
 
 contract NestedTest {{
     function testBundle() public {{
@@ -3089,8 +3089,8 @@ contract NestedTest {{
 }
 
 fn check_nested(dir: &Path, shared: bool, forge: bool) {
-    adder(dir, &["build"], true);
-    let out = dir.join(".adder/out");
+    tarn(dir, &["build"], true);
+    let out = dir.join(".tarn/out");
     let bundle: serde_json::Value =
         serde_json::from_slice(&fs::read(out.join("bundle.json")).unwrap()).unwrap();
     let sats = bundle["satellites"].as_array().unwrap();
@@ -3109,7 +3109,7 @@ fn check_nested(dir: &Path, shared: bool, forge: bool) {
         );
         print!("{log}");
     }
-    let profile = adder(dir, &["profile"], true);
+    let profile = tarn(dir, &["profile"], true);
     for i in 0..sats.len() {
         assert!(
             profile.contains(&format!("sat_{i} · 1 STATICCALLs")),
@@ -3133,12 +3133,12 @@ fn check_nested(dir: &Path, shared: bool, forge: bool) {
         let script = fs::read_to_string(out.join("Deploy.s.sol")).unwrap();
         assert!(script.find("sat_1.creation").unwrap() < script.find("sat_0.creation").unwrap());
     }
-    let audit = adder(dir, &["audit"], true);
+    let audit = tarn(dir, &["audit"], true);
     assert!(audit.contains("[propext, Quot.sound]") && audit.contains("kernel replay passed"));
     let path = out.join(format!("sat_{}.hex", sats.len() - 1));
     let bytes = fs::read_to_string(&path).unwrap();
     fs::write(path, format!("fe{}", &bytes[2..])).unwrap();
-    assert!(adder(dir, &["audit"], false).contains("satellite code hash changed"));
+    assert!(tarn(dir, &["audit"], false).contains("satellite code hash changed"));
 }
 
 #[test]
@@ -3159,8 +3159,8 @@ fn nested_array_satellites() {
     fs::create_dir(dir.join("src")).unwrap();
     fs::write(
         dir.join("src/Main.lean"),
-        r#"import Adder.Prelude
-open Adder Adder.Prelude
+        r#"import Tarn.Prelude
+open Tarn Tarn.Prelude
 
 @[internal] def leaf (p : Array Nat) : Array Nat :=
   p.set! 0 (p[1]! * 5 + 1)
@@ -3181,11 +3181,11 @@ def check (cd : Call) : May (List Nat) := kernel_do
     )
     .unwrap();
     fs::write(
-        dir.join("adder.toml"),
+        dir.join("tarn.toml"),
         format!(
             r#"name = "check"
 entry = "check"
-adder_path = "{}"
+tarn_path = "{}"
 [build]
 inline = "never"
 max_proof_weight = 65
@@ -3210,29 +3210,29 @@ fn highlevel_frontend() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/highlevel");
     for subdir in ["", "merklePath", "combinators", "baby", "refinement"] {
         let dir = root.join(subdir);
-        adder(&dir, &["check"], true);
-        adder(&dir, &["test"], true);
+        tarn(&dir, &["check"], true);
+        tarn(&dir, &["test"], true);
         // These assertions inspect fresh trial diagnostics on repeated runs too.
         let build = if subdir == "baby" {
-            adder(&dir, &["build", "--no-cache"], true)
+            tarn(&dir, &["build", "--no-cache"], true)
         } else {
-            adder(&dir, &["build"], true)
+            tarn(&dir, &["build"], true)
         };
         if subdir == "baby" {
             // Arbitrary calldata has no field or scalar range guarantees.
             assert!(build.contains("no applicable library equations"), "{build}");
-            assert!(!dir.join(".adder/out/baby.refinement").exists());
+            assert!(!dir.join(".tarn/out/baby.refinement").exists());
         }
         if subdir == "refinement" {
-            assert!(dir.join(".adder/out/binary.refinement").exists(), "{build}");
+            assert!(dir.join(".tarn/out/binary.refinement").exists(), "{build}");
         }
         if subdir != "refinement" {
             let name = format!("examples/highlevel/{subdir}");
-            optimized_budget(name.trim_end_matches('/'), &adder(&dir, &["profile"], true));
+            optimized_budget(name.trim_end_matches('/'), &tarn(&dir, &["profile"], true));
         }
         // Refresh the proof when a previous run built different bytes.
-        adder(&dir, &["verify"], true);
-        let audit = adder(&dir, &["audit"], true);
+        tarn(&dir, &["verify"], true);
+        let audit = tarn(&dir, &["audit"], true);
         assert!(audit.contains("Axioms [propext, Quot.sound]"), "{audit}");
         assert!(audit.contains("kernel replay passed"), "{audit}");
     }
@@ -3246,11 +3246,11 @@ fn canonical_abi_words() {
     fs::create_dir(dir.join("src")).unwrap();
     let source = dir.join("src/Main.lean");
     fs::write(
-        dir.join("Adder.toml"),
+        dir.join("Tarn.toml"),
         format!(
             r#"name = "canonical"
 entry = "accept"
-adder_path = "{}"
+tarn_path = "{}"
 
 [[test]]
 name = "largest canonical inputs"
@@ -3274,15 +3274,15 @@ revert = ""
         ),
     )
     .unwrap();
-    let header = "import Adder.Prelude\nopen Adder\n";
+    let header = "import Tarn.Prelude\nopen Tarn\n";
     fs::write(
         &source,
         format!("{header}def accept (_ : Address) (x : Fp 97) := x\n"),
     )
     .unwrap();
-    adder(dir, &["test"], true);
-    adder(dir, &["build", "--fast"], true);
-    adder(dir, &["verify"], true);
+    tarn(dir, &["test"], true);
+    tarn(dir, &["build", "--fast"], true);
+    tarn(dir, &["verify"], true);
 
     for (signature, diagnostic) in [
         ("accept(uint8)(uint256)", "Nat parameters only support uint256 or bytes32"),
@@ -3293,7 +3293,7 @@ revert = ""
             format!("{header}@[external \"{signature}\"] def accept (x : Nat) := x\n"),
         )
         .unwrap();
-        let log = adder(dir, &["build", "--fast"], false);
+        let log = tarn(dir, &["build", "--fast"], false);
         assert!(log.contains(diagnostic), "{log}");
     }
 }
@@ -3316,11 +3316,11 @@ fn highlevel_types() {
         let temp = tempfile::tempdir().unwrap();
         let dir = temp.path();
         fixture(dir, &format!("{root}/{name}"), |_| {});
-        adder(dir, &["check"], true);
-        adder(dir, &["test"], true);
-        let build = adder(dir, &["build"], true);
-        let profile = adder(dir, &["profile"], true);
-        let audit = adder(dir, &["audit"], true);
+        tarn(dir, &["check"], true);
+        tarn(dir, &["test"], true);
+        let build = tarn(dir, &["build"], true);
+        let profile = tarn(dir, &["profile"], true);
+        let audit = tarn(dir, &["audit"], true);
         assert!(audit.contains("Axioms [propext, Quot.sound]"), "{audit}");
         assert!(audit.contains("kernel replay passed"), "{audit}");
         if name == "pair" {
@@ -3330,7 +3330,7 @@ fn highlevel_types() {
             "standalone" => assert!(audit.contains("(next.asWords cd)"), "{audit}"),
             "fast" | "guarded" => {
                 assert!(build.contains("Selected library"), "{build}");
-                assert!(dir.join(format!(".adder/out/{name}.refinement")).exists());
+                assert!(dir.join(format!(".tarn/out/{name}.refinement")).exists());
                 if name == "fast" {
                     assert!(audit.contains("[target (cd 4) (cd 36)]"), "{audit}");
                     assert!(
@@ -3341,7 +3341,7 @@ fn highlevel_types() {
             }
             "missing" => {
                 assert!(build.contains("no applicable library equations"), "{build}");
-                assert!(!dir.join(".adder/out/missing.refinement").exists());
+                assert!(!dir.join(".tarn/out/missing.refinement").exists());
             }
             _ => (),
         }
@@ -3356,13 +3356,13 @@ fn cached_build_and_proof_replay() {
     fs::create_dir(dir.join("src")).unwrap();
     let source = dir.join("src/Main.lean");
     fs::write(&source, ARRAY).unwrap();
-    let config = dir.join("Adder.toml");
+    let config = dir.join("Tarn.toml");
     let manifest = format!(
-        "name = \"array\"\nentry = \"add\"\nadder_path = \"{}\"\nproof_split_segments = 1\n",
+        "name = \"array\"\nentry = \"add\"\ntarn_path = \"{}\"\nproof_split_segments = 1\n",
         env!("CARGO_MANIFEST_DIR")
     );
     fs::write(&config, &manifest).unwrap();
-    let build = || adder(dir, &["build", "--fast", "-j", "2"], true).contains("cache hit");
+    let build = || tarn(dir, &["build", "--fast", "-j", "2"], true).contains("cache hit");
     assert!(!build());
     let clock = std::time::Instant::now();
     assert!(build());
@@ -3371,14 +3371,14 @@ fn cached_build_and_proof_replay() {
     assert!(!build());
     fs::write(&config, format!("{manifest}optimizer_runs = 42\n")).unwrap();
     assert!(!build());
-    assert!(!adder(dir, &["build", "--fast", "--runs", "43"], true).contains("cache hit"));
-    let work = dir.join(".adder");
+    assert!(!tarn(dir, &["build", "--fast", "--runs", "43"], true).contains("cache hit"));
+    let work = dir.join(".tarn");
     let runtime = work.join("out/array.hex");
     let bytes = fs::read_to_string(&runtime).unwrap();
     fs::write(&runtime, "00").unwrap();
     assert!(!build());
     assert_eq!(fs::read_to_string(&runtime).unwrap(), bytes);
-    let verify = || adder(dir, &["verify", "-j", "2"], true).contains("generation cache hit");
+    let verify = || tarn(dir, &["verify", "-j", "2"], true).contains("generation cache hit");
     assert!(!verify());
     let manifest = work.join("Artifact.modules");
     let modules = fs::read_to_string(&manifest).unwrap();
@@ -3403,14 +3403,14 @@ fn cached_build_and_proof_replay() {
     assert_eq!(fs::read_to_string(&part).unwrap(), data);
     assert_eq!(fs::read_to_string(&manifest).unwrap(), modules);
     assert!(!stale.exists());
-    let audit = adder(dir, &["audit", "-j", "2"], true);
+    let audit = tarn(dir, &["audit", "-j", "2"], true);
     assert!(audit.contains("generation cache hit") && audit.contains("kernel replay passed"));
     for code in [
         bytes[..bytes.len() - 2].to_string(),
         format!("fe{}", &bytes[2..]),
     ] {
         assert!(
-            adder(dir, &["audit", &format!("0x{code}"), "-j", "2"], false)
+            tarn(dir, &["audit", &format!("0x{code}"), "-j", "2"], false)
                 .contains("runtime mismatch")
         );
     }
@@ -3421,14 +3421,14 @@ fn cached_build_and_proof_replay() {
 fn proof_shards_are_siblings() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
-    adder(dir, &["init", "dag"], true);
+    tarn(dir, &["init", "dag"], true);
     let root = dir.join("dag");
-    adder(&root, &["build", "--fast"], true);
-    let work = root.join(".adder");
+    tarn(&root, &["build", "--fast"], true);
+    let work = root.join(".tarn");
     fs::write(
         work.join("Split.lean"),
-        r#"import Adder.Gen.GenArr
-open Adder.Kernel
+        r#"import Tarn.Gen.GenArr
+open Tarn.Kernel
 #eval do
   let header := Gen.header ⟨"", [], "Probe"⟩ []
   let data := "noncomputable def w : Nat := 1\n\n"
@@ -3439,7 +3439,7 @@ open Adder.Kernel
     )
     .unwrap();
     for args in [
-        vec!["build", "+Adder.Gen.GenArr"],
+        vec!["build", "+Tarn.Gen.GenArr"],
         vec!["env", "lean", "Split.lean"],
     ] {
         assert!(Command::new("lake")
@@ -3465,10 +3465,10 @@ fn scalar_chain_kernel_replay() {
     let root = temp.path();
     fs::create_dir(root.join("src")).unwrap();
     fs::write(
-        root.join("Adder.toml"),
+        root.join("Tarn.toml"),
         format!(
             r#"name = "chain"
-adder_path = "{}"
+tarn_path = "{}"
 entry = "demo"
 [build]
 inline = "never"
@@ -3479,8 +3479,8 @@ inline = "never"
     .unwrap();
     fs::write(
         root.join("src/Main.lean"),
-        r#"import Adder.Prelude
-open Adder.Prelude
+        r#"import Tarn.Prelude
+open Tarn.Prelude
 @[internal] def square (x : Word) : Word := x * x
 @[internal] def incSquare (x : Word) : Word := square x + 1
 def demo (cd : Call) : May (List Word) := kernel_do
@@ -3490,10 +3490,10 @@ def demo (cd : Call) : May (List Word) := kernel_do
 "#,
     )
     .unwrap();
-    adder(root, &["build", "--fast"], true);
-    let dir = root.join(".adder");
+    tarn(root, &["build", "--fast"], true);
+    let dir = root.join(".tarn");
     let build = |mode| {
-        adder(
+        tarn(
             &dir,
             &[
                 "lean",
@@ -3536,10 +3536,10 @@ def demo (cd : Call) : May (List Word) := kernel_do
     assert!(build("1") < old);
     fs::write(
         dir.join("Trial.lean"),
-        r#"import Adder.Gen.GenArr
+        r#"import Tarn.Gen.GenArr
 import Export
 def main (args : List String) : IO UInt32 :=
-  Adder.Kernel.GenArr.main demo.kernel "demo.kernel" ["Export"] args
+  Tarn.Kernel.GenArr.main demo.kernel "demo.kernel" ["Export"] args
 "#,
     )
     .unwrap();
@@ -3606,7 +3606,7 @@ fn highlevel_returns() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     fixture(dir, "tests/fixtures/mixed-returns", |_| {});
-    let run = |args: &[&str]| adder(dir, args, true);
+    let run = |args: &[&str]| tarn(dir, args, true);
     run(&["check"]);
     run(&["test", "--fuzz", "60"]);
     run(&["build", "-j", "1"]);
@@ -3616,7 +3616,7 @@ fn highlevel_returns() {
     assert!(audit
         .contains("Axioms [propext, Quot.sound] · 2 tamper checks passed · kernel replay passed"));
     run(&["export", "--sol"]);
-    let base = dir.join(".adder/out/mixed");
+    let base = dir.join(".tarn/out/mixed");
     let abi: serde_json::Value =
         serde_json::from_slice(&fs::read(base.with_extension("abi.json")).unwrap()).unwrap();
     let routes = abi.as_array().unwrap();
@@ -3662,7 +3662,7 @@ fn highlevel_returns() {
     }
     for (offset, altered) in damaged_exits(&code) {
         let supplied = format!("0x{altered}");
-        let msg = adder(dir, &["audit", &supplied], false);
+        let msg = tarn(dir, &["audit", &supplied], false);
         assert!(
             msg.contains(&format!("runtime mismatch at byte {offset}")),
             "{msg}"
@@ -3677,10 +3677,10 @@ fn region_return() {
     let dir = temp.path();
     fs::create_dir(dir.join("src")).unwrap();
     fs::write(
-        dir.join("Adder.toml"),
+        dir.join("Tarn.toml"),
         format!(
             r#"name = "slice"
-adder_path = "{}"
+tarn_path = "{}"
 
 [[test]]
 name = "drop the first byte"
@@ -3701,9 +3701,9 @@ revert = ""
     // A region supplies the slice length, forcing the array proof generator.
     fs::write(
         dir.join("src/Main.lean"),
-        r#"import Adder.Prelude
-open Adder
-open Adder.Prelude (BytesSlice)
+        r#"import Tarn.Prelude
+open Tarn
+open Tarn.Prelude (BytesSlice)
 
 @[external "trim(bytes)(bytes)"]
 def trim (bs : BytesSlice) : May BytesSlice := kernel_do
@@ -3714,17 +3714,17 @@ def trim (bs : BytesSlice) : May BytesSlice := kernel_do
 "#,
     )
     .unwrap();
-    adder(dir, &["test"], true);
-    adder(dir, &["build", "--fast"], true);
-    assert!(adder(dir, &["verify"], true).contains("Adder.Kernel.GenArr"));
-    assert!(adder(dir, &["audit"], true).contains("kernel replay passed"));
+    tarn(dir, &["test"], true);
+    tarn(dir, &["build", "--fast"], true);
+    assert!(tarn(dir, &["verify"], true).contains("Tarn.Kernel.GenArr"));
+    assert!(tarn(dir, &["audit"], true).contains("kernel replay passed"));
 
     // Force proof generation to check each damaged exit against the same kernel.
-    let path = dir.join(".adder/out/slice.hex");
+    let path = dir.join(".tarn/out/slice.hex");
     let code = evmrun::from_hex(&fs::read_to_string(&path).unwrap());
     for (_, altered) in damaged_exits(&code) {
         fs::write(&path, altered).unwrap();
-        let msg = adder(dir, &["verify"], false);
+        let msg = tarn(dir, &["verify"], false);
         assert!(msg.contains("invalid dynamic return"), "{msg}");
     }
 }
@@ -3736,10 +3736,10 @@ fn mixed_static_returns() {
     let dir = temp.path();
     fs::create_dir(dir.join("src")).unwrap();
     fs::write(
-        dir.join("Adder.toml"),
+        dir.join("Tarn.toml"),
         format!(
             r#"name = "mixed"
-adder_path = "{}"
+tarn_path = "{}"
 
 [[test]]
 name = "empty"
@@ -3759,9 +3759,9 @@ returns = [7,8,9]
     .unwrap();
     fs::write(
         dir.join("src/Main.lean"),
-        r#"import Adder.Prelude
-open Adder
-open scoped Adder.Surface.Unchecked
+        r#"import Tarn.Prelude
+open Tarn
+open scoped Tarn.Surface.Unchecked
 @[external "ping()()"]
 def ping : May Unit := pure ()
 @[external "next(uint256)(uint256,uint256,uint256)"]
@@ -3769,10 +3769,10 @@ def next (x : U256) := (x, x + 1, x + 2)
 "#,
     )
     .unwrap();
-    adder(dir, &["test"], true);
-    adder(dir, &["build", "--fast"], true);
-    adder(dir, &["verify"], true);
-    assert!(adder(dir, &["audit"], true).contains("kernel replay passed"));
+    tarn(dir, &["test"], true);
+    tarn(dir, &["build", "--fast"], true);
+    tarn(dir, &["verify"], true);
+    assert!(tarn(dir, &["audit"], true).contains("kernel replay passed"));
 }
 
 #[test]
@@ -3783,15 +3783,15 @@ fn test_decodes_expected_and_unexpected_reverts() {
     let example = Path::new("tests/fixtures/nested-calldata");
     fs::create_dir(dir.join("src")).unwrap();
     fs::copy(example.join("src/Main.lean"), dir.join("src/Main.lean")).unwrap();
-    let path = dir.join("Adder.toml");
-    let manifest = fs::read_to_string(example.join("Adder.toml"))
+    let path = dir.join("Tarn.toml");
+    let manifest = fs::read_to_string(example.join("Tarn.toml"))
         .unwrap()
         .replace("../../..", env!("CARGO_MANIFEST_DIR"))
         .replace("selector = \"d15fcc5e\"", "fn = \"inspect\"");
     fs::write(&path, &manifest).unwrap();
-    let pass = adder(dir, &["test"], true);
+    let pass = tarn(dir, &["test"], true);
     assert!(pass.contains("require! at src/Main.lean:25"), "{pass}");
-    let runtime = dir.join(".adder/test/proof.hex");
+    let runtime = dir.join(".tarn/test/proof.hex");
     let before = fs::read(&runtime).unwrap();
     let changed = manifest
         .lines()
@@ -3805,7 +3805,7 @@ fn test_decodes_expected_and_unexpected_reverts() {
         .collect::<Vec<_>>()
         .join("\n");
     fs::write(path, changed).unwrap();
-    let fail = adder(dir, &["test"], false);
+    let fail = tarn(dir, &["test"], false);
     assert!(fail.contains("FAIL  invalid header"), "{fail}");
     assert_eq!(before, fs::read(runtime).unwrap());
     for log in [pass, fail] {
@@ -3827,16 +3827,16 @@ fn test_decodes_expected_and_unexpected_reverts() {
 fn reader_diagnostic_codes() {
     let _guard = lake_guard();
     let tmp = tempfile::tempdir().unwrap();
-    adder(tmp.path(), &["init", "client"], true);
+    tarn(tmp.path(), &["init", "client"], true);
     let dir = tmp.path().join("client");
     let source = dir.join("src/Main.lean");
-    fs::write(&source, "import Adder.Prelude\ndef helper (x : Nat) := x\n").unwrap();
-    let log = adder(&dir, &["check"], false);
+    fs::write(&source, "import Tarn.Prelude\ndef helper (x : Nat) := x\n").unwrap();
+    let log = tarn(&dir, &["check"], false);
     assert!(log.contains("[E002]") && log.contains("@[external]"), "{log}");
     fs::write(
         &source,
-        r#"import Adder.Prelude
-open Adder.Prelude
+        r#"import Tarn.Prelude
+open Tarn.Prelude
 def add (cd : Call) : May (List Word) := kernel_do
   match sha256 cd (calldataSlice cd 4 32) with
   | none => return [0]
@@ -3844,7 +3844,7 @@ def add (cd : Call) : May (List Word) := kernel_do
 "#,
     )
     .unwrap();
-    let log = adder(&dir, &["check"], false);
+    let log = tarn(&dir, &["check"], false);
     for part in ["[E004]", "src/Main.lean:3:4", "none", "throw []"] {
         assert!(log.contains(part), "{log}");
     }
@@ -3855,9 +3855,9 @@ fn migrated_benchmarks() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     for name in ["broadcaster", "falcon512", "lean-sphincs-144"] {
         let dir = root.join("benchmarks").join(name);
-        let manifest = fs::read_to_string(dir.join("Adder.toml")).unwrap();
+        let manifest = fs::read_to_string(dir.join("Tarn.toml")).unwrap();
         let config = manifest.parse::<toml::Table>().unwrap();
-        assert_eq!(dir.join(config["adder_path"].as_str().unwrap()).canonicalize().unwrap(), root);
+        assert_eq!(dir.join(config["tarn_path"].as_str().unwrap()).canonicalize().unwrap(), root);
         let main = fs::read_to_string(dir.join("src/Main.lean")).unwrap();
         for pattern in ["[CallCtx]", ".val", "open scoped", "@[internal]", "Id.run do"] {
             assert!(!main.contains(pattern), "{name} contains {pattern}");
@@ -3875,43 +3875,43 @@ fn view_frames() {
     let dir = tempfile::tempdir().unwrap();
     let dir = dir.path();
     fs::create_dir(dir.join("src")).unwrap();
-    fs::write(dir.join("src/Helpers.lean"), r#"import Adder.Prelude
-open Adder.Surface
+    fs::write(dir.join("src/Helpers.lean"), r#"import Tarn.Prelude
+open Tarn.Surface
 namespace Example
-open Adder.Surface.View in
+open Tarn.Surface.View in
 def twice (x : Nat) := x + x
 def read (i : Nat) : View Nat := View.byteAt i
-@[internal] def legacy (x : Nat) := Adder.wadd (twice x) 1
+@[internal] def legacy (x : Nat) := Tarn.wadd (twice x) 1
 end Example
 "#).unwrap();
     fs::write(dir.join("src/Main.lean"), r#"import Helpers
-open Adder.Surface
-def contract : View (List Nat) := adder_do
+open Tarn.Surface
+def contract : View (List Nat) := tarn_do
   return [Example.legacy (← Example.read 0)]
 "#).unwrap();
     let check = |frame: &str, success| {
-        fs::write(dir.join("Adder.toml"), format!(
-            "name = 'views'\nadder_path = '{}'\n[build]\nframes = ['{frame}', 'Example.legacy', 'Example.twice']\n",
+        fs::write(dir.join("Tarn.toml"), format!(
+            "name = 'views'\ntarn_path = '{}'\n[build]\nframes = ['{frame}', 'Example.legacy', 'Example.twice']\n",
             env!("CARGO_MANIFEST_DIR")
         )).unwrap();
-        adder(dir, &["check"], success)
+        tarn(dir, &["check"], success)
     };
     assert!(check("bad..name", false).contains("build.frames"));
     assert!(check("Example.unknown", false).contains("unknown definition"));
     check("Example.read", true);
-    adder(dir, &["build", "--fast"], true);
-    let frames = fs::read_to_string(dir.join(".adder/Export.frames")).unwrap();
+    tarn(dir, &["build", "--fast"], true);
+    let frames = fs::read_to_string(dir.join(".tarn/Export.frames")).unwrap();
     for name in ["Example.read", "Example.legacy", "Example.twice"] {
         assert!(frames.contains(name), "{frames}");
     }
     // Discovery crosses the import, preserves the source annotation
     // and leaves the tiny single-use arithmetic helper inline.
-    fs::write(dir.join("Adder.toml"), format!(
-        "name = 'views'\nadder_path = '{}'\n[build]\nframes = 'auto'\n",
+    fs::write(dir.join("Tarn.toml"), format!(
+        "name = 'views'\ntarn_path = '{}'\n[build]\nframes = 'auto'\n",
         env!("CARGO_MANIFEST_DIR")
     )).unwrap();
-    adder(dir, &["build", "--fast"], true);
-    let frames = fs::read_to_string(dir.join(".adder/Export.frames")).unwrap();
+    tarn(dir, &["build", "--fast"], true);
+    let frames = fs::read_to_string(dir.join(".tarn/Export.frames")).unwrap();
     assert!(frames.contains("Example.read"), "{frames}");
     assert!(frames.contains("Example.legacy"), "{frames}");
     assert!(!frames.contains("Example.twice"), "{frames}");
@@ -3933,15 +3933,15 @@ fn split_pgo_replays_and_pins_each_winner() {
         let dir = temp.path();
         fs::create_dir(dir.join("src")).unwrap();
         fs::copy(source.join("src/Main.lean"), dir.join("src/Main.lean")).unwrap();
-        let mut project: toml::Table = fs::read_to_string(source.join("Adder.toml"))
+        let mut project: toml::Table = fs::read_to_string(source.join("Tarn.toml"))
             .unwrap()
             .parse()
             .unwrap();
-        project["adder_path"] = root.to_str().unwrap().into();
-        fs::write(dir.join("Adder.toml"), toml::to_string(&project).unwrap()).unwrap();
-        let out = dir.join(".adder/out");
+        project["tarn_path"] = root.to_str().unwrap().into();
+        fs::write(dir.join("Tarn.toml"), toml::to_string(&project).unwrap()).unwrap();
+        let out = dir.join(".tarn/out");
         let build = |jobs: &str| {
-            let log = adder(dir, &["build", "--verify-ir", "--no-cache", "--opt-jobs", jobs], true);
+            let log = tarn(dir, &["build", "--verify-ir", "--no-cache", "--opt-jobs", jobs], true);
             assert!(
                 log.contains("Split PGO") && log.contains("Main + 1 satellites"),
                 "{log}"
@@ -3954,18 +3954,18 @@ fn split_pgo_replays_and_pins_each_winner() {
         };
         let manifest = build("1");
         if name == "inlining" {
-            let names = fs::read_to_string(dir.join(".adder/Export.frames")).unwrap();
+            let names = fs::read_to_string(dir.join(".tarn/Export.frames")).unwrap();
             assert_eq!(names.lines().collect::<Vec<_>>(), ["squareAt", "cubeAt"]);
             project["build"]
                 .as_table_mut()
                 .unwrap()
                 .insert("frames".into(), "auto".into());
-            fs::write(dir.join("Adder.toml"), toml::to_string(&project).unwrap()).unwrap();
+            fs::write(dir.join("Tarn.toml"), toml::to_string(&project).unwrap()).unwrap();
             assert_eq!(manifest, build("2"));
         }
         if name == "split-pgo" {
             assert_eq!(manifest, build("4"));
-            let log = adder(dir, &["profile"], true);
+            let log = tarn(dir, &["profile"], true);
             assert!(
                 log.contains("gas (revert)") && log.contains("advance · 16 entries"),
                 "{log}"
@@ -3996,20 +3996,20 @@ fn h1a_guarded_hash_after_precompile() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     fs::create_dir(dir.join("src")).unwrap();
-    fs::write(dir.join("src/Main.lean"), r#"import Adder.Prelude
-import Adder.Precompiles
-open Adder.Surface
+    fs::write(dir.join("src/Main.lean"), r#"import Tarn.Prelude
+import Tarn.Precompiles
+open Tarn.Surface
 
 @[external]
 def heavy [CallCtx] (x : U256) : May Bytes32 := kernel_do
   let h ← sha256Words #[x]
-  return Adder.hashTwo h h
+  return Tarn.hashTwo h h
 
 @[external]
 def plus [CallCtx] (x : U256) : May U256 := checked! x + 1
 "#).unwrap();
-    fs::write(dir.join("Adder.toml"), format!(r#"name = "guards"
-adder_path = "{}"
+    fs::write(dir.join("Tarn.toml"), format!(r#"name = "guards"
+tarn_path = "{}"
 
 [[test]]
 name = "plus"
@@ -4017,9 +4017,9 @@ selector = "0x95270080"
 args = [41]
 returns = [42]
 "#, env!("CARGO_MANIFEST_DIR"))).unwrap();
-    adder(dir, &["build", "--opt-jobs", "2"], true);
-    adder(dir, &["verify"], true);
-    let hex = fs::read_to_string(dir.join(".adder/out/guards.hex")).unwrap();
+    tarn(dir, &["build", "--opt-jobs", "2"], true);
+    tarn(dir, &["verify"], true);
+    let hex = fs::read_to_string(dir.join(".tarn/out/guards.hex")).unwrap();
     let world = evmrun::World::new(&evmrun::from_hex(hex.trim()));
     let mut data = evmrun::from_hex("95270080");
     data.extend(U256::from(41).to_be_bytes::<32>());
@@ -4046,8 +4046,8 @@ fn h1a_array_and_parameter_wraps() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     fs::create_dir(dir.join("src")).unwrap();
-    fs::write(dir.join("src/Main.lean"), r#"import Adder.Prelude
-open Adder Adder.Prelude
+    fs::write(dir.join("src/Main.lean"), r#"import Tarn.Prelude
+open Tarn Tarn.Prelude
 
 @[internal] def wrap (x : Word) : Word := x * 1
 
@@ -4056,9 +4056,9 @@ def check (cd : Call) : May (List Word) := kernel_do
   a[0] := wrap (cd 4)
   return [a[cd 36]! + 0]
 "#).unwrap();
-    fs::write(dir.join("Adder.toml"), format!(r#"name = "wraps"
+    fs::write(dir.join("Tarn.toml"), format!(r#"name = "wraps"
 entry = "check"
-adder_path = "{}"
+tarn_path = "{}"
 [build]
 frames = ["wrap"]
 [[test]]
@@ -4067,10 +4067,10 @@ selector = "01020304"
 args = [17,0]
 returns = [17]
 "#, env!("CARGO_MANIFEST_DIR"))).unwrap();
-    adder(dir, &["build", "--opt-jobs", "2"], true);
-    let cached = adder(dir, &["build", "--verify-ir"], true);
+    tarn(dir, &["build", "--opt-jobs", "2"], true);
+    let cached = tarn(dir, &["build", "--verify-ir"], true);
     assert!(cached.contains("cache hit"), "{cached}");
-    adder(dir, &["verify"], true);
+    tarn(dir, &["verify"], true);
 }
 
 #[test]
@@ -4079,22 +4079,22 @@ fn h1a_strict_candidates_report_the_first_wrong_output() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     fs::create_dir(dir.join("src")).unwrap();
-    fs::write(dir.join("src/Main.lean"), r#"import Adder.Prelude
-open Adder Adder.Prelude
+    fs::write(dir.join("src/Main.lean"), r#"import Tarn.Prelude
+open Tarn Tarn.Prelude
 def check (cd : Call) : May (List Word) := kernel_do
   return [cd 0 + 1]
 "#).unwrap();
-    fs::write(dir.join("Adder.toml"), format!(r#"name = "wrong"
+    fs::write(dir.join("Tarn.toml"), format!(r#"name = "wrong"
 entry = "check"
-adder_path = "{}"
+tarn_path = "{}"
 [[test]]
 name = "deliberately wrong"
 args = [1]
 returns = [3]
 "#, env!("CARGO_MANIFEST_DIR"))).unwrap();
     for mode in [&[][..], &["--fast"][..]] {
-        let out = Command::new(env!("CARGO_BIN_EXE_adder"))
-            .env("ADDER_STRICT_CANDIDATES", "1").current_dir(dir)
+        let out = Command::new(env!("CARGO_BIN_EXE_tarn"))
+            .env("TARN_STRICT_CANDIDATES", "1").current_dir(dir)
             .args(["build", "--opt-jobs", "1"]).args(mode).output().unwrap();
         let error = String::from_utf8_lossy(&out.stderr);
         assert!(!out.status.success());
@@ -4113,27 +4113,27 @@ fn h1a_split_pgo_with_hash_feeding_helper() {
     fs::create_dir(dir.join("src")).unwrap();
     let source = fs::read_to_string(fixture.join("src/Main.lean")).unwrap()
         .replace("let mut a := zeros 4\n  a[0] := cd 0\n  let mut y := a[0]!", "let mut y := cd 0")
-        .replace("[mix y, y]", "[Adder.keccakOf cd [(mix y, 0, 32)], y]");
+        .replace("[mix y, y]", "[Tarn.keccakOf cd [(mix y, 0, 32)], y]");
     fs::write(dir.join("src/Main.lean"), source).unwrap();
-    let mut project: toml::Table = fs::read_to_string(fixture.join("Adder.toml")).unwrap().parse().unwrap();
-    project["adder_path"] = root.to_str().unwrap().into();
+    let mut project: toml::Table = fs::read_to_string(fixture.join("Tarn.toml")).unwrap().parse().unwrap();
+    project["tarn_path"] = root.to_str().unwrap().into();
     // Keep the word-only Ap entry and helper below the cap separately.
     project["build"]["max_proof_weight"] = 105.into();
     project["build"].as_table_mut().unwrap().insert("frames".into(), vec!["mix"].into());
     let value = &mut project["test"][0]["returns"][0];
     let input = value.as_str().unwrap().parse::<U256>().unwrap().to_be_bytes::<32>();
     *value = U256::from_be_bytes(evmrun::keccak(&input)).to_string().into();
-    fs::write(dir.join("Adder.toml"), toml::to_string(&project).unwrap()).unwrap();
-    let log = adder(dir, &["build", "--opt-jobs", "1"], true);
+    fs::write(dir.join("Tarn.toml"), toml::to_string(&project).unwrap()).unwrap();
+    let log = tarn(dir, &["build", "--opt-jobs", "1"], true);
     assert!(log.contains("Split PGO") && log.contains("Main + 1 satellites"), "{log}");
     assert!(!log.contains("invalid FN header"), "{log}");
     // The same graph can produce an extended header in a single contract.
-    let trial = dir.join(".adder/landed");
+    let trial = dir.join(".tarn/landed");
     fs::create_dir(&trial).unwrap();
-    adder(&dir.join(".adder"), &["__candidate", "Export.graph", "landed", "--land", "1", "--simplify", "0"], true);
+    tarn(&dir.join(".tarn"), &["__candidate", "Export.graph", "landed", "--land", "1", "--simplify", "0"], true);
     let plan = fs::read_to_string(trial.join("code.plan")).unwrap();
     assert!(plan.lines().any(|l| l.starts_with("FN ") && l.split_whitespace().count() == 8), "{plan}");
-    adder(dir, &["verify"], true);
+    tarn(dir, &["verify"], true);
 }
 
 #[test]
@@ -4158,9 +4158,9 @@ fn bounded_continuation_proofs() {
     // make lean builds both imports before any smoke worker starts.
     let writer = tmp.path().join("Writer.lean");
     let proof = tmp.path().join("ChunkTest.lean");
-    fs::write(&writer, r#"import Adder.Gen.GenArr
-import Adder.Proof.PrefixMul
-open Adder.Kernel.GenArr Adder.Kernel.Simplify
+    fs::write(&writer, r#"import Tarn.Gen.GenArr
+import Tarn.Proof.PrefixMul
+open Tarn.Kernel.GenArr Tarn.Kernel.Simplify
 #print axioms Sync.inlineCall
 #print axioms clonedRange
 #print axioms Sync.copyRange
@@ -4168,15 +4168,15 @@ open Adder.Kernel.GenArr Adder.Kernel.Simplify
 #print axioms imagePacked
 #eval do
   let steps := String.join ((List.range 1500).map fun i =>
-    s!"have h{i} := adder_step% (Eq.refl f);\n  Eq.trans h{i} <| id <|\n  ")
+    s!"have h{i} := tarn_step% (Eq.refl f);\n  Eq.trans h{i} <| id <|\n  ")
   let goal := "∀ (f : Nat → Prop), f = f"
   let (pr,done) := chunkProof "step" goal (steps ++ "Eq.trans h0 (funext fun _ => propext Iff.rfl)")
-  IO.FS.writeFile "@PATH@" s!"import Adder.Gen.GenArr\nnamespace ChunkTest\nset_option maxRecDepth 32768\nset_option maxHeartbeats 4000000\n{pr}theorem done : {goal} := {done}\n#print axioms done\nend ChunkTest\n"
+  IO.FS.writeFile "@PATH@" s!"import Tarn.Gen.GenArr\nnamespace ChunkTest\nset_option maxRecDepth 32768\nset_option maxHeartbeats 4000000\n{pr}theorem done : {goal} := {done}\n#print axioms done\nend ChunkTest\n"
 "#.replace("@PATH@", proof.to_str().unwrap())).unwrap();
     let deps = run(&["env", "lean", writer.to_str().unwrap()]);
     assert_eq!(deps.matches("[propext, Quot.sound]").count(), 5, "{deps}");
     let generated = fs::read_to_string(&proof).unwrap();
-    assert!(generated.matches("adder_chunk ").count() >= 10);
+    assert!(generated.matches("tarn_chunk ").count() >= 10);
     assert!(generated.split("\n\n").all(|d| d.len() < 16384));
     let log = run(&["env", "lean", proof.to_str().unwrap()]);
     assert!(log.contains("[propext, Quot.sound]"), "{log}");
@@ -4190,8 +4190,8 @@ fn scalar_inline_certificate_binds_actual_arguments() {
     fs::create_dir(dir.join("src")).unwrap();
     fs::write(
         dir.join("src/Main.lean"),
-        r#"import Adder.Prelude
-open Adder.Prelude
+        r#"import Tarn.Prelude
+open Tarn.Prelude
 @[internal] def step (x y : Word) : Word := x * x + y
 def demo (cd : Call) : May (List Word) := kernel_do
   return [step (cd 4) (cd 36) + step (cd 36) (cd 68)]
@@ -4199,11 +4199,11 @@ def demo (cd : Call) : May (List Word) := kernel_do
     )
     .unwrap();
     fs::write(
-        dir.join("Adder.toml"),
+        dir.join("Tarn.toml"),
         format!(
             r#"name = "demo"
 entry = "demo"
-adder_path = "{}"
+tarn_path = "{}"
 optimizer_runs = 10000
 [[test]]
 name = "step"
@@ -4215,16 +4215,16 @@ returns = [46]
         ),
     )
     .unwrap();
-    adder(dir, &["build", "--verify-ir"], true);
-    let path = dir.join(".adder/out/demo.rewrite");
+    tarn(dir, &["build", "--verify-ir"], true);
+    let path = dir.join(".tarn/out/demo.rewrite");
     let witness = fs::read_to_string(&path).unwrap();
     assert_eq!(witness.matches("STATE ").count(), 2, "{witness}");
-    assert!(!dir.join(".adder/Planned.lean").exists());
-    assert!(adder(dir, &["verify"], true).contains("[propext, Quot.sound]"));
+    assert!(!dir.join(".tarn/Planned.lean").exists());
+    assert!(tarn(dir, &["verify"], true).contains("[propext, Quot.sound]"));
     let bad = witness.replacen("STATE 0 1", "STATE 1 1", 1);
     assert_ne!(witness, bad);
     fs::write(path, bad).unwrap();
-    let err = adder(dir, &["verify"], false);
+    let err = tarn(dir, &["verify"], false);
     assert!(err.contains("Simplify.cloned"), "{err}");
 }
 
@@ -4238,15 +4238,15 @@ fn prefix_mul_without_frames_or_profile() {
         .map(|i: usize| {
             let tag = U256::from(i) << 224;
             let shift = 192 - i;
-            format!("Adder.keccakOf cd [(({tag} ||| (index <<< {shift})), 0, 8)]")
+            format!("Tarn.keccakOf cd [(({tag} ||| (index <<< {shift})), 0, 8)]")
         })
         .collect::<Vec<_>>()
         .join(",\n    ");
     fs::write(
         root.join("src/Main.lean"),
         format!(
-            r#"import Adder.Prelude
-open Adder.Prelude
+            r#"import Tarn.Prelude
+open Tarn.Prelude
 def demo (cd : Call) : May (List Word) := kernel_do
   let index := 1024 ||| (cd 4 &&& 1023)
   return [{hashes}]
@@ -4255,11 +4255,11 @@ def demo (cd : Call) : May (List Word) := kernel_do
     )
     .unwrap();
     fs::write(
-        root.join("Adder.toml"),
+        root.join("Tarn.toml"),
         format!(
             r#"name = "demo"
 entry = "demo"
-adder_path = "{}"
+tarn_path = "{}"
 optimizer_runs = 10000
 [build]
 inline = "never"
@@ -4268,8 +4268,8 @@ inline = "never"
         ),
     )
     .unwrap();
-    adder(root, &["build", "--verify-ir"], true);
-    let witness = fs::read_to_string(root.join(".adder/out/demo.rewrite")).unwrap();
+    tarn(root, &["build", "--verify-ir"], true);
+    let witness = fs::read_to_string(root.join(".tarn/out/demo.rewrite")).unwrap();
     assert_eq!(
         witness
             .lines()
@@ -4277,7 +4277,7 @@ inline = "never"
             .count(),
         6
     );
-    assert!(adder(root, &["verify"], true).contains("[propext, Quot.sound]"));
+    assert!(tarn(root, &["verify"], true).contains("[propext, Quot.sound]"));
 }
 
 #[test]
@@ -4287,32 +4287,32 @@ fn h3_inspect_expanded_entry() {
     let dir = temp.path();
     fs::create_dir(dir.join("src")).unwrap();
     fs::write(
-        dir.join("Adder.toml"),
+        dir.join("Tarn.toml"),
         format!(
-            "name='sample'\nadder_path='{}'\n",
+            "name='sample'\ntarn_path='{}'\n",
             env!("CARGO_MANIFEST_DIR")
         ),
     )
     .unwrap();
     fs::write(
         dir.join("src/Main.lean"),
-        r#"import Adder.Precompiles
-import Adder.Surface.Forward
-open Adder.Surface
+        r#"import Tarn.Precompiles
+import Tarn.Surface.Forward
+open Tarn.Surface
 @[external] def bump (x : U256) : May U256 := kernel_do
   require! x.val < 7
   checked! x + 1
 "#,
     )
     .unwrap();
-    let out = adder(dir, &["inspect"], true);
+    let out = tarn(dir, &["inspect"], true);
     for detail in [
         "bump(uint256) → (uint256)",
-        "def contract.entry : Adder.Call → Adder.May (List Nat)",
+        "def contract.entry : Tarn.Call → Tarn.May (List Nat)",
         "'contract.entry' depends on axioms: [propext, Quot.sound]",
         "def bump",
-        "@Adder.Word256.read",
-        "Adder.Prelude.matchSelector",
+        "@Tarn.Word256.read",
+        "Tarn.Prelude.matchSelector",
         "PreludeSpec",
     ] {
         assert!(out.contains(detail), "{out}");
@@ -4326,10 +4326,10 @@ open Adder.Surface
 #[ignore = "requires Lake"]
 fn h3_calldata_files_for_tests_and_benchmarks() {
     let temp = tempfile::tempdir().unwrap();
-    adder(temp.path(), &["init", "starter"], true);
+    tarn(temp.path(), &["init", "starter"], true);
     let dir = temp.path().join("starter");
     fs::create_dir(dir.join("fixtures")).unwrap();
-    let manifest = dir.join("Adder.toml");
+    let manifest = dir.join("Tarn.toml");
     let mut config = fs::read_to_string(&manifest).unwrap();
     config.truncate(config.find("[[test]]").unwrap());
     for (ext, x) in [("hex", 2), ("bin", 4)] {
@@ -4349,18 +4349,18 @@ fn h3_calldata_files_for_tests_and_benchmarks() {
         }
     }
     fs::write(&manifest, &config).unwrap();
-    let tests = adder(&dir, &["test"], true);
+    let tests = tarn(&dir, &["test"], true);
     assert!(
         tests.contains("PASS  test-hex") && tests.contains("PASS  test-bin"),
         "{tests}"
     );
-    let build = adder(&dir, &["build"], true);
+    let build = tarn(&dir, &["build"], true);
     assert!(build.contains("2 weighted benchmarks"), "{build}");
     fs::write(dir.join("fixtures/add.bin"), [0; 4]).unwrap();
-    let log = adder(&dir, &["build"], false);
+    let log = tarn(&dir, &["build"], false);
     assert!(log.contains("expected return"), "{log}");
     fs::write(&manifest, config + "args=[]\n").unwrap();
-    let log = adder(&dir, &["test"], false);
+    let log = tarn(&dir, &["test"], false);
     assert!(
         log.contains("E012") && log.contains("calldata_file"),
         "{log}"
@@ -4379,11 +4379,11 @@ fn h3_static_split_without_workload() {
         dir.join("src/Main.lean"),
     )
     .unwrap();
-    fs::write(dir.join("Adder.toml"), format!(
-        "name='pair'\nentry='tablePair'\nadder_path='{}'\nmax_heartbeats=32000000\n[build]\nsplit='auto'\n",
+    fs::write(dir.join("Tarn.toml"), format!(
+        "name='pair'\nentry='tablePair'\ntarn_path='{}'\nmax_heartbeats=32000000\n[build]\nsplit='auto'\n",
         root.display()
     )).unwrap();
-    let log = adder(dir, &["build", "--opt-jobs", "2"], true);
+    let log = tarn(dir, &["build", "--opt-jobs", "2"], true);
     assert!(
         log.contains("Split static") && log.contains("Main + 1 satellites"),
         "{log}"
@@ -4392,7 +4392,7 @@ fn h3_static_split_without_workload() {
         !log.contains("0 distinct layouts") && !log.contains("Skipping split layout"),
         "{log}"
     );
-    adder(dir, &["verify"], true);
+    tarn(dir, &["verify"], true);
 }
 
 #[test]
@@ -4402,11 +4402,11 @@ fn h3_returned_allocation_from_callee() {
     let dir = temp.path();
     fs::create_dir(dir.join("src")).unwrap();
     fs::write(
-        dir.join("Adder.toml"),
+        dir.join("Tarn.toml"),
         format!(
             r#"name = "alloc"
 entry = "start"
-adder_path = "{}"
+tarn_path = "{}"
 proof_split_segments = 2
 [[test]]
 name = "first"
@@ -4420,8 +4420,8 @@ returns = [5]
     .unwrap();
     fs::write(
         dir.join("src/Main.lean"),
-        r#"import Adder.Prelude
-open Adder Adder.Prelude
+        r#"import Tarn.Prelude
+open Tarn Tarn.Prelude
 @[internal] def addTwo (a : Array Nat) (n : Nat) := a.set! 0 (a[0]! + n)
 @[internal] def fresh (n : Nat) : May (Array Nat) := kernel_do
   let mut a := Array.replicate 16 (0 : Nat)
@@ -4435,9 +4435,9 @@ def start (n : Nat) : May (List Nat) := kernel_do
 "#,
     )
     .unwrap();
-    adder(dir, &["test"], true);
-    adder(dir, &["build", "--fast"], true);
-    let log = adder(dir, &["verify"], true);
+    tarn(dir, &["test"], true);
+    tarn(dir, &["build", "--fast"], true);
+    let log = tarn(dir, &["verify"], true);
     assert!(log.contains("Axioms [propext, Quot.sound]"), "{log}");
 }
 
@@ -4445,17 +4445,17 @@ def start (n : Nat) : May (List Nat) := kernel_do
 #[ignore = "requires Lake and fresh kernel replay"]
 fn init_ship_pipeline() {
     let temp = tempfile::tempdir().unwrap();
-    adder(temp.path(), &["init", "starter"], true);
+    tarn(temp.path(), &["init", "starter"], true);
     let dir = temp.path().join("starter");
     fs::write(
         dir.join("src/Proof.lean"),
-        "import Adder.Prelude\ntheorem Proof.identity (a : Nat) : a = a := rfl\n",
+        "import Tarn.Prelude\ntheorem Proof.identity (a : Nat) : a = a := rfl\n",
     )
     .unwrap();
-    let config = dir.join("Adder.toml");
+    let config = dir.join("Tarn.toml");
     let manifest = fs::read_to_string(&config).unwrap();
     fs::write(&config, format!("theorems = [\"Proof.identity\"]\n{manifest}")).unwrap();
-    let out = adder(&dir, &["ship", "--fast", "--runs", "0"], true);
+    let out = tarn(&dir, &["ship", "--fast", "--runs", "0"], true);
     let stages: Vec<_> = out.lines().filter_map(|s| s.strip_prefix("==> ")).collect();
     assert_eq!(
         stages,
@@ -4474,12 +4474,12 @@ fn init_ship_pipeline() {
     ] {
         assert!(out.contains(expected), "{out}");
     }
-    let file = dir.join("Adder.toml");
+    let file = dir.join("Tarn.toml");
     let bad = fs::read_to_string(&file)
         .unwrap()
         .replace("returns = [5]", "returns = [6]");
     fs::write(file, bad).unwrap();
-    let failed = adder(&dir, &["ship"], false);
+    let failed = tarn(&dir, &["ship"], false);
     assert!(
         failed.contains("FAIL  two plus three") && !failed.contains("==> build"),
         "{failed}"
@@ -4491,19 +4491,19 @@ fn init_ship_pipeline() {
 fn inspect_safety_reached_helpers_and_empty_entry() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
-    adder(dir, &["init", "."], true);
+    tarn(dir, &["init", "."], true);
     fs::write(
         dir.join("src/Helper.lean"),
-        r#"import Adder.Prelude
-open Adder.Surface
-open scoped Adder.Surface.View
-def packed (i : Nat) : View Nat := adder_do
+        r#"import Tarn.Prelude
+open Tarn.Surface
+open scoped Tarn.Surface.View
+def packed (i : Nat) : View Nat := tarn_do
   let x ← View.loadWord 4
   let y ← readU32 36
   let z ← readU16 36
   let mut a := Array.replicate 4 0
   unchecked do a[i] := x
-  unchecked do return Adder.wmul (Adder.wadd a[i]! y) z
+  unchecked do return Tarn.wmul (Tarn.wadd a[i]! y) z
 def unused (x : U256) := x + 99
 "#,
     )
@@ -4512,18 +4512,18 @@ def unused (x : U256) := x + 99
     fs::write(
         &main,
         r#"import Helper
-open Adder.Surface
-@[external] def add (a b : U256) : View U256 := adder_do
+open Tarn.Surface
+@[external] def add (a b : U256) : View U256 := tarn_do
   let w : Word := ⟨a.val, a.bound⟩
   let n ← packed w.val
-  let m := Adder.wmod (Adder.wdiv (Adder.wsub (Adder.wmul (Adder.wadd n 1) 2) 3) 4) 5
+  let m := Tarn.wmod (Tarn.wdiv (Tarn.wsub (Tarn.wmul (Tarn.wadd n 1) 2) 3) 4) 5
   if m == 3 then revert! []
   unchecked do
     return ((a + b - b) * a / b % a) -- readU16, set!, +
 "#,
     )
     .unwrap();
-    let out = adder(dir, &["inspect"], true);
+    let out = tarn(dir, &["inspect"], true);
     let notes = out
         .split_once("Safety notes (unchecked & wrapping)")
         .unwrap()
@@ -4556,10 +4556,10 @@ open Adder.Surface
     assert_eq!(notes.trim().lines().count(), 21, "{notes}");
     fs::write(
         &main,
-        "import Helper\nopen Adder.Surface\n@[external] def add (a : U256) : View U256 := pure a\n",
+        "import Helper\nopen Tarn.Surface\n@[external] def add (a : U256) : View U256 := pure a\n",
     )
     .unwrap();
-    let empty = adder(dir, &["inspect"], true);
+    let empty = tarn(dir, &["inspect"], true);
     assert!(
         empty.contains("Safety notes (unchecked & wrapping)\n  none\n"),
         "{empty}"
@@ -4571,17 +4571,17 @@ open Adder.Surface
 fn diag_imported_expression_and_main_offset() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
-    adder(dir, &["init", "."], true);
+    tarn(dir, &["init", "."], true);
     let lib = dir.join("src/Math.lean");
-    fs::write(&lib, "import Adder.Surface.SurfaceAbi\nopen Adder.Surface\ndef helper (x : U256) :=\n  x + missing\n").unwrap();
-    fs::write(dir.join("src/Main.lean"), "import Math\nopen Adder.Surface\n@[external] def add (a : U256) : View U256 := pure (helper a)\n").unwrap();
-    let log = adder(dir, &["check"], false);
+    fs::write(&lib, "import Tarn.Surface.SurfaceAbi\nopen Tarn.Surface\ndef helper (x : U256) :=\n  x + missing\n").unwrap();
+    fs::write(dir.join("src/Main.lean"), "import Math\nopen Tarn.Surface\n@[external] def add (a : U256) : View U256 := pure (helper a)\n").unwrap();
+    let log = tarn(dir, &["check"], false);
     assert!(
         log.contains("[E001]") && log.contains("src/Math.lean:4:6 | x + missing"),
         "{log}"
     );
-    fs::write(&lib, "import Adder.Surface.SurfaceAbi\n").unwrap();
-    let log = adder(dir, &["check"], false);
+    fs::write(&lib, "import Tarn.Surface.SurfaceAbi\n").unwrap();
+    let log = tarn(dir, &["check"], false);
     assert!(
         log.contains("[E001]")
             && log.contains("src/Main.lean:3:")
@@ -4598,7 +4598,7 @@ fn init_bootstraps_missing_library_build_once() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     let formal = dir.join("formal");
-    fs::create_dir_all(formal.join("Adder/Surface")).unwrap();
+    fs::create_dir_all(formal.join("Tarn/Surface")).unwrap();
     fs::write(
         formal.join("lean-toolchain"),
         include_str!("../../formal/lean-toolchain"),
@@ -4606,35 +4606,35 @@ fn init_bootstraps_missing_library_build_once() {
     .unwrap();
     fs::write(
         formal.join("lakefile.toml"),
-        "name = \"adder\"\ndefaultTargets = [\"Adder\"]\n[[lean_lib]]\nname = \"Adder\"\n",
+        "name = \"tarn\"\ndefaultTargets = [\"Tarn\"]\n[[lean_lib]]\nname = \"Tarn\"\n",
     )
     .unwrap();
     for path in [
-        "Adder.lean",
-        "Adder/Prelude.lean",
-        "Adder/Surface/PreludeSpec.lean",
+        "Tarn.lean",
+        "Tarn/Prelude.lean",
+        "Tarn/Surface/PreludeSpec.lean",
     ] {
         fs::write(formal.join(path), "").unwrap();
     }
-    adder(dir, &["init", "starter"], true);
+    tarn(dir, &["init", "starter"], true);
     let project = dir.join("starter");
     fs::write(
-        project.join("Adder.toml"),
-        "name='starter'\nadder_path='..'\n",
+        project.join("Tarn.toml"),
+        "name='starter'\ntarn_path='..'\n",
     )
     .unwrap();
     // The real export will fail because this fixture has no reader.
-    let first = adder(&project, &["check"], false);
+    let first = tarn(&project, &["check"], false);
     assert!(
-        first.contains("Building Adder library")
-            && formal.join(".lake/build/lib/lean/Adder.olean").exists(),
+        first.contains("Building Tarn library")
+            && formal.join(".lake/build/lib/lean/Tarn.olean").exists(),
         "{first}"
     );
     let sentinel = formal.join(".lake/build/sentinel");
     fs::write(&sentinel, "keep").unwrap();
-    let second = adder(&project, &["check"], false);
+    let second = tarn(&project, &["check"], false);
     assert!(
-        !second.contains("Building Adder library") && sentinel.exists(),
+        !second.contains("Building Tarn library") && sentinel.exists(),
         "{second}"
     );
 }
@@ -4643,15 +4643,15 @@ fn surface_project(dir: &Path, source: &str, config: &str) -> Vec<u8> {
     fs::create_dir_all(dir.join("src")).unwrap();
     fs::write(dir.join("src/Main.lean"), source).unwrap();
     fs::write(
-        dir.join("Adder.toml"),
+        dir.join("Tarn.toml"),
         format!(
-            "name = \"surface\"\nadder_path = \"{}\"\n{config}",
+            "name = \"surface\"\ntarn_path = \"{}\"\n{config}",
             env!("CARGO_MANIFEST_DIR")
         ),
     )
     .unwrap();
-    adder(dir, &["build", "--fast"], true);
-    evmrun::from_hex(fs::read_to_string(dir.join(".adder/out/surface.hex")).unwrap().trim())
+    tarn(dir, &["build", "--fast"], true);
+    evmrun::from_hex(fs::read_to_string(dir.join(".tarn/out/surface.hex")).unwrap().trim())
 }
 
 #[test]
@@ -4661,21 +4661,21 @@ fn dx6b_packed_external() {
     let dir = temp.path();
     let code = surface_project(
         dir,
-        r#"import Adder.Prelude
-open Adder.Surface
+        r#"import Tarn.Prelude
+open Tarn.Surface
 packedLayout! Packet [a : u16, b : u8] exact
-@[external] def verify (p : Packet) : View Bool := adder_do return p.a == p.b
+@[external] def verify (p : Packet) : View Bool := tarn_do return p.a == p.b
 "#,
         "",
     );
     let manual = surface_project(
         &dir.join("manual"),
-        r#"import Adder.Prelude
-open Adder.Surface
-open scoped Adder.Surface.View
+        r#"import Tarn.Prelude
+open Tarn.Surface
+open scoped Tarn.Surface.View
 packedLayout! Packet from 4 [a : u16, b : u8] exact
-def readPacket : View Bool := Packet.parse fun p => adder_do return p.a == p.b
-def check : View Bool := adder_do
+def readPacket : View Bool := Packet.parse fun p => tarn_do return p.a == p.b
+def check : View Bool := tarn_do
   require! (← readU32 0) == 0x8e760afe
   require! (← View.callValue) == 0
   readPacket
@@ -4701,7 +4701,7 @@ def check : View Bool := adder_do
         let out = evmrun::World::new(&code).sending(value).call(&evmrun::from_hex(input));
         assert!(out.reverted && out.output.is_empty(), "{input}");
     }
-    let log = adder_command(dir, &["audit"], true);
+    let log = tarn_command(dir, &["audit"], true);
     assert!(log.contains("fresh replay of all modules"), "{log}");
 }
 
@@ -4712,17 +4712,17 @@ fn dx6b_checked_ops() {
     let dir = temp.path();
     let code = surface_project(
         dir,
-        r#"import Adder.Prelude
-open Adder.Surface
+        r#"import Tarn.Prelude
+open Tarn.Surface
 @[external] def chain (a b c : U256) : View U256 := checked! (a + b) * c
 @[external] def sub (a b : U256) : May U256 := a - b
 @[external] def divide (a b : U256) : View U256 := checked! a / b
 @[external] def modulo (a b : U256) : May U256 := a % b
 @[external] def signed (a b : I128) : View I128 := checked! a / b
-@[external] def readAt (i : U256) : View U256 := adder_do
+@[external] def readAt (i : U256) : View U256 := tarn_do
   let xs := Array.replicate 4 7
   return Checked.Operand.pack xs[i.val]!
-@[external] def writeAt (i : U256) : View U256 := adder_do
+@[external] def writeAt (i : U256) : View U256 := tarn_do
   let mut xs := Array.replicate 4 7
   xs[i.val] := 9
   return Checked.Operand.pack xs[0]!
@@ -4765,21 +4765,21 @@ open Adder.Surface
 fn dx6b_loop_and_unchecked() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
-    let source = r#"import Adder.Prelude
-open Adder.Surface
-@[external] def increment (a b : U256) : View U256 := adder_do
+    let source = r#"import Tarn.Prelude
+open Tarn.Surface
+@[external] def increment (a b : U256) : View U256 := tarn_do
   unchecked do return (a + 1) / b
-@[external] def fill (a : U256) : View U256 := adder_do
+@[external] def fill (a : U256) : View U256 := tarn_do
   let mut xs := Array.replicate 8 a.val
   for i in [0:xs.size] do
     let x := xs[i]!
-    xs[i] := Adder.wadd x i
+    xs[i] := Tarn.wadd x i
   unchecked do return Checked.Operand.pack xs[3]!
 "#;
     let code = surface_project(dir, source, "");
     let raw = source.replace("in [0:xs.size] do", "in [0:xs.size] do unchecked do");
     assert_eq!(code, surface_project(&dir.join("raw"), &raw, ""));
-    let graph = fs::read_to_string(dir.join(".adder/Export.graph")).unwrap();
+    let graph = fs::read_to_string(dir.join(".tarn/Export.graph")).unwrap();
     assert!(!graph.contains("4e487b71"), "{graph}");
     let world = evmrun::World::new(&code);
     for (sig, args, expected) in [
@@ -4800,14 +4800,14 @@ open Adder.Surface
 fn dx6b_effects() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
-    adder(dir, &["init", "."], true);
+    tarn(dir, &["init", "."], true);
     for read in ["wordAt 4", "View.wordAt 4"] {
         fs::write(
             dir.join("src/Main.lean"),
-            format!("import Adder.Prelude\nopen Adder.Surface\ndef bad [ChainCtx] : U256 := {read}\n@[external] def add (x : U256) := x\n"),
+            format!("import Tarn.Prelude\nopen Tarn.Surface\ndef bad [ChainCtx] : U256 := {read}\n@[external] def add (x : U256) := x\n"),
         )
         .unwrap();
-        let err = adder(dir, &["check"], false);
+        let err = tarn(dir, &["check"], false);
         assert!(err.contains("[E017] src/Main.lean:3:29") && err.contains("Stage violation"), "{err}");
     }
 }

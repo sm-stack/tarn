@@ -1,7 +1,7 @@
 import Bridge.Bytes
 
 namespace Osaka
-open EthLib.Base EthLib.Execution.Evm Adder
+open EthLib.Base EthLib.Execution.Evm Tarn
 
 def width (b : Nat) := if 95 ≤ b ∧ b ≤ 127 then b - 95 else 0
 

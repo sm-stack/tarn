@@ -2,7 +2,7 @@ use super::*;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Condvar, Mutex};
 
-const TRIAL_PREFIX: &str = "ADDER_TRIAL_DIAG:";
+const TRIAL_PREFIX: &str = "TARN_TRIAL_DIAG:";
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd)]
 #[serde(rename_all = "snake_case")]
@@ -227,7 +227,7 @@ const MODEL_TURNS: u64 = 8;
 // Outer loop totals include their children. Rank leaf loops only, by
 // measured gas or, without tests, by nesting depth. Source IDs change
 // on re-export, so do this independently for each form.
-fn hot_bodies(graph: &adder::graph::Parsed, sample: Option<&profile::Sample>) -> Vec<usize> {
+fn hot_bodies(graph: &tarn::graph::Parsed, sample: Option<&profile::Sample>) -> Vec<usize> {
     let mut depth = vec![0u64; graph.bodies.len()];
     let mut ranked = vec![];
     for i in (0..=graph.bodies.len()).rev() {
@@ -253,9 +253,9 @@ fn hot_bodies(graph: &adder::graph::Parsed, sample: Option<&profile::Sample>) ->
 
 // Fully unrolling an array builder can expose fixed entries even when
 // the profile preferred dynamic addressing for the original loop.
-fn exposes_stores(before: &adder::graph::Parsed, after: &adder::graph::Parsed) -> bool {
-    let stores = |g: &adder::graph::FGraph| {
-        g.nodes.iter().filter(|n| matches!(n, adder::graph::FNode::ASet(..))).count()
+fn exposes_stores(before: &tarn::graph::Parsed, after: &tarn::graph::Parsed) -> bool {
+    let stores = |g: &tarn::graph::FGraph| {
+        g.nodes.iter().filter(|n| matches!(n, tarn::graph::FNode::ASet(..))).count()
     };
     stores(&after.graph) > stores(&before.graph)
         || before.bodies.iter().zip(&after.bodies).any(|(a,b)| stores(&b.graph) > stores(&a.graph))
@@ -280,27 +280,27 @@ fn searches(bounded: bool) -> impl Iterator<Item = &'static str> {
 // with the remaining options, retaining equality checks on hash collisions.
 #[derive(PartialEq, Eq, Hash)]
 struct LayoutKey {
-    options: adder::codegen::Options,
+    options: tarn::codegen::Options,
     copies: crate::Copies,
     rewrite: Arc<[String]>,
 }
 
 struct LayoutInputs<'a> {
-    graph: &'a adder::graph::Parsed,
+    graph: &'a tarn::graph::Parsed,
     regions: bool,
     counted: bool,
     eligible: bool,
-    rewrites: HashMap<adder::simplify::Algebra, Arc<[String]>>,
+    rewrites: HashMap<tarn::simplify::Algebra, Arc<[String]>>,
 }
 
 impl<'a> LayoutInputs<'a> {
-    fn new(graph: &'a adder::graph::Parsed, counted: bool) -> Self {
+    fn new(graph: &'a tarn::graph::Parsed, counted: bool) -> Self {
         Self {
             graph,
-            regions: adder::graph::has_payloads(&graph.requires, &graph.bodies)
+            regions: tarn::graph::has_payloads(&graph.requires, &graph.bodies)
                 || graph.graph.needs_regions(&graph.bodies),
             counted,
-            eligible: adder::simplify::eligible(graph),
+            eligible: tarn::simplify::eligible(graph),
             rewrites: HashMap::new(),
         }
     }
@@ -312,19 +312,19 @@ impl<'a> LayoutInputs<'a> {
         if !self.eligible || !copies.simplify {
             copies.algebra = Default::default();
         } else if copies.products > 0 {
-            rewrite = vec![adder::simplify::products(&mut self.graph.clone(), copies.products == 2)].into();
+            rewrite = vec![tarn::simplify::products(&mut self.graph.clone(), copies.products == 2)].into();
             copies.products = 0;
         } else if copies.expand == 0 {
             // As in lean(), include every possible alternative and retry.
             // Expanded trials retain the full edit, budget and algebra.
             rewrite = self.rewrites.entry(copies.algebra).or_insert_with(|| {
-                let run = |forward, detach| adder::simplify::rewrite_inner(
+                let run = |forward, detach| tarn::simplify::rewrite_inner(
                     &mut self.graph.clone(), forward, detach, copies.algebra,
                 );
                 let mut proofs = vec![run(false, false)];
                 if self.regions && std::iter::once(&self.graph.graph)
                     .chain(self.graph.bodies.iter().map(|b| &b.graph))
-                    .any(|g| g.nodes.iter().any(|n| matches!(n, adder::graph::FNode::ANew(..))))
+                    .any(|g| g.nodes.iter().any(|n| matches!(n, tarn::graph::FNode::ANew(..))))
                 {
                     proofs.push(run(true, false));
                 }
@@ -405,11 +405,11 @@ fn frame_cost(code: &[u8], cases: &[Case]) -> Result<FrameCost> {
 // which may be shared by sites on different branches of the caller.
 fn backend_trials(
     c: &Candidate,
-    graph: &adder::graph::Parsed,
+    graph: &tarn::graph::Parsed,
     sample: &profile::Sample,
     workload: &[Case],
     trace: bool,
-) -> Result<(Vec<Vec<adder::simplify::Site>>, Option<crate::frame_plan::Stream>)> {
+) -> Result<(Vec<Vec<tarn::simplify::Site>>, Option<crate::frame_plan::Stream>)> {
     let plan = fs::read_to_string(c.path.with_extension("plan"))?;
     let facts = fs::read_to_string(c.path.with_extension("facts"))?;
     let reloc = c.path.with_extension("reloc");
@@ -774,7 +774,7 @@ fn split_winner(trials: &[SplitCandidate], runs: u64, weight: u128) -> usize {
 // scratch cursor of a leaf can prevent a profitable cut.
 const WIDE_OBJECTS: &str = "--beam 6 --moves 4 --places 32 --lanes 1 --deep-hot 1";
 
-fn split_layouts(graph: &adder::graph::Parsed, p: &split::Partition, runs: u64) -> Vec<String> {
+fn split_layouts(graph: &tarn::graph::Parsed, p: &split::Partition, runs: u64) -> Vec<String> {
     let units = || std::iter::once(&graph.graph).chain(graph.bodies.iter().map(|b| &b.graph));
     let counted = units().any(|g| g.loops.iter().any(|l| l.count.is_some()));
     let mut inputs = LayoutInputs::new(graph, counted);
@@ -817,7 +817,7 @@ fn split_layouts(graph: &adder::graph::Parsed, p: &split::Partition, runs: u64) 
     if units().any(|g| {
         g.nodes
             .iter()
-            .any(|n| matches!(n, adder::graph::FNode::ASet(..)))
+            .any(|n| matches!(n, tarn::graph::FNode::ASet(..)))
     }) {
         add(
             "--beam 4 --moves 4 --lanes 1 --lazy-mod 1 --forward 1 --static-entries 1",
@@ -829,7 +829,7 @@ fn split_layouts(graph: &adder::graph::Parsed, p: &split::Partition, runs: u64) 
     let mut combined = true;
     for batch in &p.expand {
         for edit in [1, 4, 2] {
-            if adder::simplify::expand_selected(
+            if tarn::simplify::expand_selected(
                 &mut graph.clone(),
                 edit,
                 &batch.bodies,
@@ -911,7 +911,7 @@ impl Project {
         let trial = |placement: &str, module: &str, flags: &str| -> Result<SplitCandidate> {
             let out = tempfile::tempdir_in(tmp)?.keep();
             let mut cmd = Command::new(env::current_exe()?);
-            cmd.env("ADDER_VERIFY_IR", "1")
+            cmd.env("TARN_VERIFY_IR", "1")
                 .args(["__candidate", &format!("{module}.graph")])
                 .arg(&out)
                 // Relocatable objects are scheduled by gas alone. Price
@@ -1029,7 +1029,7 @@ impl Project {
             }
         }
         if self.workers.is_none() {
-            lake(&["build", "+Adder.Gen.GenBundle"])?;
+            lake(&["build", "+Tarn.Gen.GenBundle"])?;
         }
         let initial_price = trials[0].partition.price;
         loop {
@@ -1089,12 +1089,12 @@ impl Project {
         if products().is_ok_and(|sum| sum.matches(&stamp)) {
             let code = bytes(fs::read_to_string(base.with_extension("hex"))?.trim())?;
             println!(
-                "Built {} (cache hit, {} B) · .adder/out/{}.hex",
+                "Built {} (cache hit, {} B) · .tarn/out/{}.hex",
                 self.name,
                 code.len(),
                 self.name
             );
-            if env::var("ADDER_OPT_DIAG").as_deref() == Ok("1") || env::var_os("ADDER_BUILD_TRACE").is_some() {
+            if env::var("TARN_OPT_DIAG").as_deref() == Ok("1") || env::var_os("TARN_BUILD_TRACE").is_some() {
                 profile::dispatch(&fs::read_to_string(base.with_extension("gas")).unwrap_or_default());
             }
             return Ok(code);
@@ -1111,8 +1111,8 @@ impl Project {
         let layout_cache = library.as_ref();
         let mut forms = vec![ExportPlan::Spec];
         let names = fs::read_to_string("Export.frames")?;
-        let diag = env::var("ADDER_OPT_DIAG").as_deref() == Ok("1");
-        let trace = env::var_os("ADDER_BUILD_TRACE").is_some();
+        let diag = env::var("TARN_OPT_DIAG").as_deref() == Ok("1");
+        let trace = env::var_os("TARN_BUILD_TRACE").is_some();
         let auto_inline = !fast && self.build.auto_inline();
 
         // Low-level compilation may exit on a layout failure. Run each
@@ -1131,7 +1131,7 @@ impl Project {
             while let Some((label, extra)) = seeds.pop() {
                 let out = tmp.path().join(label);
                 let mut cmd = Command::new(env::current_exe()?);
-                cmd.env("ADDER_VERIFY_IR", "1")
+                cmd.env("TARN_VERIFY_IR", "1")
                     .args(["__candidate", "Export.graph"])
                     .arg(&out)
                     .args(["--turns", &MODEL_TURNS.to_string()])
@@ -1215,7 +1215,7 @@ impl Project {
                 .any(|g| {
                     g.nodes
                         .iter()
-                        .filter(|n| matches!(n, adder::graph::FNode::Pre(..)))
+                        .filter(|n| matches!(n, tarn::graph::FNode::Pre(..)))
                         .count()
                         > 2
                 });
@@ -1239,10 +1239,10 @@ impl Project {
             let mut static_unroll = None;
             let scalar_frames = measured && !self.build.external_rom && !self.bounded_layout
                 && loops.is_empty() && !graph.graph.needs_regions(&graph.bodies);
-            let factor = !self.bounded_layout && !self.build.external_rom && loops.is_empty() && adder::simplify::can_factor(&graph);
+            let factor = !self.bounded_layout && !self.build.external_rom && loops.is_empty() && tarn::simplify::can_factor(&graph);
             // A hash fed by more simultaneous branches than DUP16 can
             // reach needs streamed stores even in the development layout.
-            let wide_switch = factor && adder::simplify::streams_switches(&graph);
+            let wide_switch = factor && tarn::simplify::streams_switches(&graph);
             let orders = scalar_frames && graph.bodies.len() >= 2;
             let mut normal = None;
             let mut packed = None;
@@ -1250,7 +1250,7 @@ impl Project {
             // Bounded split builds run these on their relocatable objects.
             let products = measured && !self.bounded_layout && inputs.eligible
                 && loops.iter().any(|lp| graph.bodies[lp.body as usize].graph.nodes.iter()
-                    .any(|op| matches!(op, adder::graph::FNode::WMul(..))));
+                    .any(|op| matches!(op, tarn::graph::FNode::WMul(..))));
             let mut trials = searches(self.bounded_layout)
                 .chain(["--hot 1 --products 1", "--hot 1 --products 2"].into_iter().filter(|_| products))
                 .chain([PACKED, FACTORED].into_iter().filter(|_| factor))
@@ -1296,7 +1296,7 @@ impl Project {
                         };
                         flags = extra;
                     } else if mode != 0 {
-                        if seed.0 == u128::MAX || !adder::simplify::eligible(&graph) {
+                        if seed.0 == u128::MAX || !tarn::simplify::eligible(&graph) {
                             continue;
                         }
                         let budget = INLINE_LIMIT.saturating_sub(seed.1);
@@ -1305,7 +1305,7 @@ impl Project {
                                 .chain(graph.bodies.iter().map(|b| &b.graph))
                                 .flat_map(|g| &g.nodes)
                         };
-                        use adder::graph::FNode::*;
+                        use tarn::graph::FNode::*;
                         // At most one extra layout. Only compose edits that
                         // individually saved gas on this form and seed.
                         let edit = if mode == 7 {
@@ -1331,7 +1331,7 @@ impl Project {
                             1..=4 | 32 | 34 if !loops.is_empty() => {
                                 let hot = hot_bodies(&graph, sample.as_ref());
                                 let mut expanded = graph.clone();
-                                if adder::simplify::expand(&mut expanded, edit, &hot, budget)
+                                if tarn::simplify::expand(&mut expanded, edit, &hot, budget)
                                     .is_none()
                                 {
                                     continue;
@@ -1358,7 +1358,7 @@ impl Project {
                     }
                     let out = tmp.path().join(format!("{module}-{i}"));
                     let mut cmd = Command::new(env::current_exe()?);
-                    cmd.env("ADDER_VERIFY_IR", "1").arg("__candidate")
+                    cmd.env("TARN_VERIFY_IR", "1").arg("__candidate")
                         .arg(format!("{module}.graph"))
                         .arg(&out)
                         .args([
@@ -1596,7 +1596,7 @@ impl Project {
                 && !fast
                 && !self.build.external_rom
                 && !self.bounded_layout
-                && adder::simplify::backend_supported(&graph)
+                && tarn::simplify::backend_supported(&graph)
                 && !fs::read_to_string("Export.graph")?
                     .lines()
                     .any(|s| s.starts_with("DYNAMIC_RETURN") || s.starts_with("PAIR_RETURN"));
@@ -1651,7 +1651,7 @@ impl Project {
                         miss("unprofitable-prefix");
                         continue;
                     }
-                    let Some((text, proof, specialize)) = adder::simplify::inline_layout(&graph, sites, true)
+                    let Some((text, proof, specialize)) = tarn::simplify::inline_layout(&graph, sites, true)
                     else {
                         miss("no-applicable-edit");
                         continue;
@@ -1660,7 +1660,7 @@ impl Project {
                     let out = tmp.path().join(format!("inline-{i}"));
                     fs::write(&input, text)?;
                     let mut cmd = Command::new(env::current_exe()?);
-                    cmd.env("ADDER_VERIFY_IR", "1")
+                    cmd.env("TARN_VERIFY_IR", "1")
                         .arg("__candidate")
                         .arg(&input)
                         .arg(&out)
@@ -1804,14 +1804,14 @@ impl Project {
                 // Modexp consumes six packed operands plus the scratch pointer.
                 let pre = std::iter::once(&graph.graph)
                     .chain(graph.bodies.iter().map(|b| &b.graph))
-                    .any(|g| g.nodes.iter().any(|n| matches!(n, adder::graph::FNode::Pre(..))));
+                    .any(|g| g.nodes.iter().any(|n| matches!(n, tarn::graph::FNode::Pre(..))));
                 // Try the no-inlining form before adding any scratch parameters.
                 // The second pass keeps source frame IDs and local PCs even
                 // when a proof budget forced a cut below the protocol limit.
                 let emit = |objects: bool| -> Result<PathBuf> {
                     let out = tmp.path().join(if objects { "objects" } else { "frames" });
                     let mut cmd = Command::new(env::current_exe()?);
-                    cmd.env("ADDER_VERIFY_IR", "1").args(["__candidate", "Export.graph"])
+                    cmd.env("TARN_VERIFY_IR", "1").args(["__candidate", "Export.graph"])
                         .arg(&out)
                         .args(DEV[1].split_whitespace())
                         .args(["--simplify", "0", "--land", "0"]);
@@ -1893,7 +1893,7 @@ impl Project {
                 self.main_script(&best.code, Some(&rom))?;
             }
             println!(
-                "  .adder/out/{}.abi.json · .adder/out/{}.creation.hex",
+                "  .tarn/out/{}.abi.json · .tarn/out/{}.creation.hex",
                 self.name, self.name
             );
         }
@@ -1932,7 +1932,7 @@ impl Project {
                 workload.len()
             );
         }
-        println!("  .adder/{dir}/{}.hex", self.name);
+        println!("  .tarn/{dir}/{}.hex", self.name);
         Ok(best.code)
     }
 }
@@ -1942,7 +1942,7 @@ mod tests {
     use super::*;
 
     const KERNEL_LIMIT: &str =
-        "Planned.lean:311:0: error: Lean's kernel did not finish an equation in 3 s (`set_option adder.kernelSeconds`)";
+        "Planned.lean:311:0: error: Lean's kernel did not finish an equation in 3 s (`set_option tarn.kernelSeconds`)";
 
     #[test]
     fn inline_timeout_preserves_callers_and_recovers_successful_subsets() {
@@ -2068,7 +2068,7 @@ mod tests {
     #[test]
     fn trial_json_survives_lean_locations_and_preserves_context() {
         let log = r#"lake env lean CheckLayout.lean failed
-CheckLayout.lean:3:0: error: ADDER_TRIAL_DIAG:{"stage":"GenArr","rule":"Select.run","node":18,"segment":72,"kind":"internal","detail":"bad \"word\"\nlayout budget exceeded"}
+CheckLayout.lean:3:0: error: TARN_TRIAL_DIAG:{"stage":"GenArr","rule":"Select.run","node":18,"segment":72,"kind":"internal","detail":"bad \"word\"\nlayout budget exceeded"}
 error: build failed"#;
         let mut trials = Trials { strict: true, ..Default::default() };
         let err = trials.skip("bundle proof", log).unwrap_err().to_string();
@@ -2089,11 +2089,11 @@ error: build failed"#;
     fn malformed_or_unrecognized_trial_messages_fail_closed() {
         for raw in [
             "layout budget exceeded", "precondition not met", "no layout",
-            "ADDER_TRIAL_DIAG:{", "ADDER_TRIAL_DIAG:{}",
-            r#"ADDER_TRIAL_DIAG:{"kind":"other","stage":"Gen","rule":"step","detail":"timeout"}"#,
-            r#"ADDER_TRIAL_DIAG:{"kind":"expected","stage":"","rule":"step","detail":"timeout"}"#,
-            r#"ADDER_TRIAL_DIAG:{"kind":"expected","stage":"Gen","rule":"step","node":-1,"detail":"timeout"}"#,
-            "error: unexpected text ADDER_TRIAL_DIAG:{}",
+            "TARN_TRIAL_DIAG:{", "TARN_TRIAL_DIAG:{}",
+            r#"TARN_TRIAL_DIAG:{"kind":"other","stage":"Gen","rule":"step","detail":"timeout"}"#,
+            r#"TARN_TRIAL_DIAG:{"kind":"expected","stage":"","rule":"step","detail":"timeout"}"#,
+            r#"TARN_TRIAL_DIAG:{"kind":"expected","stage":"Gen","rule":"step","node":-1,"detail":"timeout"}"#,
+            "error: unexpected text TARN_TRIAL_DIAG:{}",
         ] {
             assert_eq!(classify_trial(raw).kind, TrialFailure::Internal, "{raw}");
         }
@@ -2101,16 +2101,16 @@ error: build failed"#;
 
     #[test]
     fn mixed_trial_messages_prioritize_errors_then_kernel_retries() {
-        let timeout = r#"ADDER_TRIAL_DIAG:{"kind":"kernel_timeout","stage":"Gen","rule":"equation","node":null,"segment":null,"detail":"limit"}"#;
+        let timeout = r#"TARN_TRIAL_DIAG:{"kind":"kernel_timeout","stage":"Gen","rule":"equation","node":null,"segment":null,"detail":"limit"}"#;
         let expected = refusal("layout", "size", "too large");
-        let internal = r#"ADDER_TRIAL_DIAG:{"kind":"internal","stage":"Gen","rule":"check","detail":"timeout"}"#;
+        let internal = r#"TARN_TRIAL_DIAG:{"kind":"internal","stage":"Gen","rule":"check","detail":"timeout"}"#;
         for (a, b, kind) in [
             (timeout, expected.as_str(), TrialFailure::KernelTimeout),
             (KERNEL_LIMIT, &expected, TrialFailure::KernelTimeout),
             (internal, timeout, TrialFailure::Internal),
             (internal, &expected, TrialFailure::Internal),
             ("error: (kernel) bad proof", &expected, TrialFailure::Internal),
-            ("ADDER_TRIAL_DIAG:bad", timeout, TrialFailure::Internal),
+            ("TARN_TRIAL_DIAG:bad", timeout, TrialFailure::Internal),
             ("stack overflow", timeout, TrialFailure::Internal),
             ("out of memory", &expected, TrialFailure::Internal),
         ] {
@@ -2144,14 +2144,14 @@ error: build failed"#;
         assert_eq!((opt.beam, opt.max_moves, opt.places), (6, 4, 32));
         assert!(opt.objects && opt.bounded_joins && opt.deep_hot && !opt.land);
         assert_eq!(opt.hot_frames, std::array::from_fn(Some));
-        let graph = adder::graph::parse("W 4\nU 1\nwadd 0 1\nO 2\n");
+        let graph = tarn::graph::parse("W 4\nU 1\nwadd 0 1\nO 2\n");
         let mut inputs = LayoutInputs::new(&graph, false);
         assert!(inputs.key(&args) != inputs.key(&args[..args.len() - 2]));
     }
 
     #[test]
     fn duplicate_layouts_compare_ir_and_effective_options() {
-        let graph = adder::graph::parse("W 4\nU 1\nwadd 0 1\nO 2\n");
+        let graph = tarn::graph::parse("W 4\nU 1\nwadd 0 1\nO 2\n");
         let mut inputs = LayoutInputs::new(&graph, false);
         let mut key = |s: &str| inputs.key(&s.split_whitespace().map(str::to_owned).collect::<Vec<_>>());
         let hot = key("--hot 1");
@@ -2160,7 +2160,7 @@ error: build failed"#;
         for extra in ["--pin", "--cascade", "--beam", "--read-schedule", "--external-rom", "--expand"] {
             assert!(hot != key(&format!("--hot 1 {extra} 1")), "{extra}");
         }
-        let graph = adder::graph::parse("B\nAV 0\nU 1\naset 0 1 1\nAN 2\nN\nU 4\nU 0\nanew 0 1\nXL 0 0 a 0 | 2\naget 3 1\nO 4\n");
+        let graph = tarn::graph::parse("B\nAV 0\nU 1\naset 0 1 1\nAN 2\nN\nU 4\nU 0\nanew 0 1\nXL 0 0 a 0 | 2\naget 3 1\nO 4\n");
         let mut inputs = LayoutInputs::new(&graph, true);
         let plain = inputs.key(&[]);
         for flag in ["--stride-bounds", "--word-bounds", "--align-turns", "--keep-spills", "--static-entries"] {
@@ -2170,7 +2170,7 @@ error: build failed"#;
 
     #[test]
     fn different_rewrite_certificates_are_distinct() {
-        let graph = adder::graph::parse("W 0\nW 32\nU ff\nD 0 2\nD 1 2\nU 61\nwmulmod 3 4 5\nwmulmod 4 4 5\nwaddmod 6 7 5\nO 8\n");
+        let graph = tarn::graph::parse("W 0\nW 32\nU ff\nD 0 2\nD 1 2\nU 61\nwmulmod 3 4 5\nwmulmod 4 4 5\nwaddmod 6 7 5\nO 8\n");
         let mut inputs = LayoutInputs::new(&graph, false);
         let plain = inputs.key(&[]);
         let delayed = inputs.key(&["--lazy-mod".into(), "1".into()]);
@@ -2196,10 +2196,10 @@ error: build failed"#;
 
     #[test]
     fn unrolling_an_array_builder_exposes_stores() {
-        let g = adder::graph::parse("B\nAV 0\nU 1\naset 0 1 1\nAN 2\nN\nU 4\nU 0\nanew 0 1\nXL 0 0 a 0 | 2\naget 3 1\nO 4\n");
+        let g = tarn::graph::parse("B\nAV 0\nU 1\naset 0 1 1\nAN 2\nN\nU 4\nU 0\nanew 0 1\nXL 0 0 a 0 | 2\naget 3 1\nO 4\n");
         let mut unrolled = g.clone();
         assert!(!exposes_stores(&g, &unrolled));
-        adder::simplify::expand(&mut unrolled, 1, &[], 1000).unwrap();
+        tarn::simplify::expand(&mut unrolled, 1, &[], 1000).unwrap();
         assert!(exposes_stores(&g, &unrolled));
     }
 
@@ -2255,7 +2255,7 @@ error: build failed"#;
 
     #[test]
     fn inner_turns_do_not_compete_with_inclusive_parent_totals() {
-        let graph = adder::graph::parse("B\nWV 0\nN 0\nB\nWV 0\nWL 0 0 0 0\nN 1\nB\nWV 0\nN 0\nW 4\nWL 1 0 0 0\nWL 2 0 0 1\nO 2\n");
+        let graph = tarn::graph::parse("B\nWV 0\nN 0\nB\nWV 0\nWL 0 0 0 0\nN 1\nB\nWV 0\nN 0\nW 4\nWL 1 0 0 0\nWL 2 0 0 1\nO 2\n");
         assert_eq!(hot_bodies(&graph, None), [0, 2]);
         let sample = profile::Sample {
             gas: [(0, 20), (1, 500), (2, 80)].into(),

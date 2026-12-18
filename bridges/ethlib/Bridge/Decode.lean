@@ -1,7 +1,7 @@
 import Bridge.Jump
 
 namespace Osaka
-open EthLib.Base EthLib.Execution.Evm Adder
+open EthLib.Base EthLib.Execution.Evm Tarn
 abbrev Opcode := EthLib.Execution.Evm.Op
 abbrev Frame := Evm .fusaka Nat
 abbrev Result := StepResult .fusaka Nat
@@ -67,10 +67,10 @@ theorem table : ∀ i : Fin 256,
     else op.bind fixed = opInstr i.val := by
   decide +kernel
 
-theorem drop_eq (l : List Nat) (n : Nat) : Adder.drop n l = l.drop n := by
+theorem drop_eq (l : List Nat) (n : Nat) : Tarn.drop n l = l.drop n := by
   induction n generalizing l with
   | zero => rfl
-  | succ n ih => cases l <;> simp [Adder.drop, ih]
+  | succ n ih => cases l <;> simp [Tarn.drop, ih]
 
 theorem split_eq (l : List Nat) (n : Nat) {h t : List Nat} (hs : splitN n l = some (h,t)) :
     n ≤ l.length ∧ h = l.take n := by
@@ -96,7 +96,7 @@ def dispatch (op : Opcode) (e : Frame) : Except EvmError Result :=
     | none => .error (.unspecifiedOpcode op.toByte)
 
 theorem decode_eq (e : Frame) {i : Instr} {n : Nat}
-    (h : decode (Adder.drop e.pc (bytes e.code)) = some (i,n)) :
+    (h : decode (Tarn.drop e.pc (bytes e.code)) = some (i,n)) :
     ∃ op, translate e op = some (i,n) ∧ EthLib.Execution.Evm.step .fusaka e = dispatch op e := by
   rw [drop_eq] at h
   by_cases hp : e.pc < e.code.size

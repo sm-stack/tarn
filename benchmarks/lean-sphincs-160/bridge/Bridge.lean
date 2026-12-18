@@ -4,7 +4,7 @@ import Statements.Security
 import Proof.Spec.BridgeVerify
 import Entry
 
-open leanSphincs Adder
+open leanSphincs Tarn
 -- Only the evaluation of verification is specialized to a concrete permutation.
 -- The upstream security bounds quantify over the random permutation game.
 namespace Bridge

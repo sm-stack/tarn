@@ -1,5 +1,5 @@
-import Adder.Prelude
-open Adder.Prelude
+import Tarn.Prelude
+open Tarn.Prelude
 
 def imperative (seed : Word) : May (List Word) := kernel_do
   let mut xs := zeros 8

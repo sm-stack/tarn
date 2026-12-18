@@ -1,0 +1,24 @@
+name = "xmss"
+entry = "verify"
+tarn_path = "../.."
+kernel_seconds = 300
+max_heartbeats = 64000000
+optimizer_runs = 1000000
+
+[build]
+frames = ["leaf", "climb"]
+
+[[bench]]
+name = "leanVM"
+calldata_file = ".upstream/inputs/0.bin"
+returns = [1]
+
+[[bench]]
+name = "leaf zero"
+calldata_file = ".upstream/inputs/134.bin"
+returns = [1]
+
+[[bench]]
+name = "last leaf"
+calldata_file = ".upstream/inputs/135.bin"
+returns = [1]

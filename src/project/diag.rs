@@ -88,23 +88,23 @@ impl<'a> Diag<'a> {
             "missing proof dependency",
             "Verified.code literal",
         ]) {
-            ("E015", ".adder", "Compare the source, pinned library and runtime with a trusted copy before rebuilding and running adder audit.")
+            ("E015", ".tarn", "Compare the source, pinned library and runtime with a trusted copy before rebuilding and running tarn audit.")
         } else if has(&[
             "prohibited Lean token",
-            "reserved Verified.Adder",
+            "reserved Verified.Tarn",
             "multiline string",
             "unterminated block comment",
         ]) {
             (
                 "E014",
                 "src",
-                "Remove the flagged declaration or token and rerun adder audit.",
+                "Remove the flagged declaration or token and rerun tarn audit.",
             )
         } else if (has(&["failed to synthesize", "synthInstanceFailed"]) && has(&["CallCtx"]))
-            || has(&["MonadLiftT View", "MonadLiftT Adder.Surface.View"])
+            || has(&["MonadLiftT View", "MonadLiftT Tarn.Surface.View"])
             || (has(&["Type mismatch", "Application type mismatch"])
-                && has(&["has type\n  View ", "has type\n  Adder.Surface.View "])
-                && !has(&["expected to have type\n  View ", "expected to have type\n  Adder.Surface.View "]))
+                && has(&["has type\n  View ", "has type\n  Tarn.Surface.View "])
+                && !has(&["expected to have type\n  View ", "expected to have type\n  Tarn.Surface.View "]))
         {
             (
                 "E017",
@@ -126,7 +126,7 @@ impl<'a> Diag<'a> {
             "include ABI signatures",
             "unknown ABI function",
         ]) {
-            ("E002", "src/Main.lean", "Add @[external] to the entry function or set entry in Adder.toml to an existing Lean definition.")
+            ("E002", "src/Main.lean", "Add @[external] to the entry function or set entry in Tarn.toml to an existing Lean definition.")
         } else if has(&[
             "ABI parameters",
             "ABI signature",
@@ -186,7 +186,7 @@ impl<'a> Diag<'a> {
             (
                 "E009",
                 "src/Main.lean",
-                "Try adder build --runs 0 or split the contract.",
+                "Try tarn build --runs 0 or split the contract.",
             )
         } else if has(&["cannot read a loop", "inside a loop's body", "nested loop"]) {
             (
@@ -201,20 +201,20 @@ impl<'a> Diag<'a> {
                 "Use word operations and literals in the range 0 through 2^256 - 1.",
             )
         } else if has(&[
-            "adder_path",
-            "adder_rev",
+            "tarn_path",
+            "tarn_rev",
             "cannot run \"lake\"",
-            "different Adder package",
+            "different Tarn package",
             "lean-toolchain",
         ]) {
             (
                 "E013",
-                "Adder.toml",
-                "Check the Adder dependency and install the pinned Lean toolchain with elan.",
+                "Tarn.toml",
+                "Check the Tarn dependency and install the pinned Lean toolchain with elan.",
             )
         } else if has(&[
             "TOML parse error",
-            "cannot read Adder.toml",
+            "cannot read Tarn.toml",
             "entry must be",
             "theorems must contain",
             "must be empty in stateless mode",
@@ -231,8 +231,8 @@ impl<'a> Diag<'a> {
         ]) {
             (
                 "E012",
-                "Adder.toml",
-                "Check the project files and test fields against an adder init project.",
+                "Tarn.toml",
+                "Check the project files and test fields against a tarn init project.",
             )
         } else if has(&[
             "While reading ",
@@ -242,7 +242,7 @@ impl<'a> Diag<'a> {
             "A May function",
         ]) || at.is_some()
         {
-            ("E001", "src/Main.lean", "Use a supported Adder.Surface construct and run adder check to isolate the failing expression.")
+            ("E001", "src/Main.lean", "Use a supported Tarn.Surface construct and run tarn check to isolate the failing expression.")
         } else if has(&[
             "proof files",
             "cannot read runtime",
@@ -253,7 +253,7 @@ impl<'a> Diag<'a> {
             "build\" \"+Statements",
             "unverified artifact",
         ]) {
-            ("E016", ".adder", "Run adder build and adder verify, then audit the resulting runtime before deployment.")
+            ("E016", ".tarn", "Run tarn build and tarn verify, then audit the resulting runtime before deployment.")
         } else {
             return None;
         };
@@ -449,7 +449,7 @@ mod tests {
             "the reader cannot read a loop",
             "Nat's own arithmetic",
             "TOML parse error at line 2",
-            "check adder_path in Adder.toml",
+            "check tarn_path in Tarn.toml",
             "src/A.lean:2: prohibited Lean token",
             "core hash mismatch for Check.lean",
             "missing or inconsistent proof files",
@@ -467,6 +467,6 @@ mod tests {
         let d = Diag::classify(msg).unwrap();
         assert_eq!(d.location, "src/Math.lean:12:4");
         assert_eq!(d.to_string(), format!("[E008] {msg}"));
-        assert!(Diag::classify("Usage: adder").is_none());
+        assert!(Diag::classify("Usage: tarn").is_none());
     }
 }

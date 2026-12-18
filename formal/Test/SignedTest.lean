@@ -1,14 +1,14 @@
-import Adder.Prelude
+import Tarn.Prelude
 -- Negation must require an explicit opt-in outside checked syntax.
 open Lean Elab Command in
 run_cmd liftTermElabM do
-  let ty ← Term.elabTerm (← `(Neg (Adder.IntN 8))) none
+  let ty ← Term.elabTerm (← `(Neg (Tarn.IntN 8))) none
   if (← Meta.synthInstance? ty).isSome then throwError "unexpected global wrapping negation"
 
-open scoped Adder.Surface.Unchecked
+open scoped Tarn.Surface.Unchecked
 
-namespace Adder.SignedTest
-open Adder.Surface
+namespace Tarn.SignedTest
+open Tarn.Surface
 
 set_option maxRecDepth 4096
 
@@ -32,7 +32,7 @@ error! Negative(int128 small, int256 large)
 def lanes (a b : IntN 8) := (a % b, decide (a > b))
 plain_kernel lanes
 
-run_cmd do discard <| Prelude.exportContract `Adder.SignedTest.router
+run_cmd do discard <| Prelude.exportContract `Tarn.SignedTest.router
 plain_kernel router.entry
 
 private def response (cd : Call) : Bool × List Nat :=
@@ -66,4 +66,4 @@ example : ((127 : IntN 8) + 1).val = W-128 := by decide +kernel
 #guard_msgs in
 @[external] def bad (x : IntN 12) := x
 
-end Adder.SignedTest
+end Tarn.SignedTest

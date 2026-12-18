@@ -3,9 +3,9 @@ defaultTargets = ["AxiomsCheck"]
 
 # Use the original sources and keep their build products local.
 [[lean_lib]]
-name = "Adder"
+name = "Tarn"
 srcDir = "../../formal"
-roots = ["Adder.Lang", "Adder.Plain", "Adder.Evm"]
+roots = ["Tarn.Lang", "Tarn.Plain", "Tarn.Evm"]
 
 [[lean_lib]]
 name = "EthLib"

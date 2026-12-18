@@ -1,10 +1,10 @@
 /- Resident, data-only proof writer. No project module is loaded here.
    Statements and the generated modules are still checked by Lake. -/
-import Adder.Gen.KernelJson
-import Adder.Gen.GenBundle
-import Adder.Gen.GenTree
+import Tarn.Gen.KernelJson
+import Tarn.Gen.GenBundle
+import Tarn.Gen.GenTree
 
-open Lean Adder Adder.Kernel
+open Lean Tarn Tarn.Kernel
 
 private structure Link where
   address : String
@@ -48,7 +48,7 @@ private def generate (r : Request) (k : Kernel.Compiled) : IO UInt32 := do
        if r.mode == "modules" then toString r.limit else output] (rom := rom)
   unless r.mode == "artifact" || r.mode == "structured" do
     throw (IO.userError "unknown generator mode")
-  let status ← Adder.Gen.main k r.term [r.module]
+  let status ← Tarn.Gen.main k r.term [r.module]
     [r.mode, "Artifact", file "hex", file "ir", file "facts",
      file (if r.mode == "artifact" then "wit" else "plan"), output] (tree := r.tree)
   if status == 0 && r.split then
@@ -78,7 +78,7 @@ private def reply (line : String) (cache : IO.Ref (Option (String × Kernel.Comp
       IO.Process.setCurrentDir original
   catch err =>
     let message := Kernel.Gen.trialError "GenWorker" "request" err.toString
-    let diag := (Json.parse (message.drop "ADDER_TRIAL_DIAG:".length).toString).toOption.getD
+    let diag := (Json.parse (message.drop "TARN_TRIAL_DIAG:".length).toString).toOption.getD
       (Json.mkObj [("kind", .str "internal"), ("stage", .str "GenWorker"),
         ("rule", .str "diagnostic"), ("detail", .str message)])
     return Json.mkObj [("ok", .bool false), ("diag", diag)]

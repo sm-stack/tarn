@@ -1,7 +1,7 @@
-# Adder examples
+# Tarn examples
 
 Start with [a sum over calldata](highlevel/src/Main.lean). The `@[external]`
-entry folds a Solidity `uint256[]` into one word. Its [manifest](highlevel/Adder.toml)
+entry folds a Solidity `uint256[]` into one word. Its [manifest](highlevel/Tarn.toml)
 calls `sum` by name and checks both a three-element sum and a malformed offset.
 
 From the repository root with Rust and [elan](https://github.com/leanprover/elan)
@@ -12,7 +12,7 @@ export LEAN_NUM_THREADS=2 CHECK_JOBS=2 CARGO_BUILD_JOBS=2
 (cd formal && lake build)
 cargo build --release --workspace
 export PATH="$PWD/target/release:$PATH"
-(cd examples/highlevel && adder test)
+(cd examples/highlevel && tarn test)
 ```
 
 ## Choose an example
@@ -24,14 +24,14 @@ export PATH="$PWD/target/release:$PATH"
 | [ROM](rom/src/Main.lean) | Checked indices and modular products with a constant table in a separate runtime |
 | [SWAR](swar/README.md) | Scalar and packed arithmetic for BabyBear, Falcon and binary fields |
 
-Run `adder test` in any directory containing an `Adder.toml` to compile the
-fast layout and run the example cases in revm. Run `adder build` there for
-the optimized runtime in `.adder/out/`.
+Run `tarn test` in any directory containing a `Tarn.toml` to compile the
+fast layout and run the example cases in revm. Run `tarn build` there for
+the optimized runtime in `.tarn/out/`.
 
 ## More high-level contracts
 
 Each of these projects has its own manifest. For example, run
-`(cd examples/highlevel/merklePath && adder test)` from the root.
+`(cd examples/highlevel/merklePath && tarn test)` from the root.
 
 - [Merkle path](highlevel/merklePath/src/Main.lean) orders each pair before hashing.
 - [Array combinators](highlevel/combinators/src/Main.lean) compose array operations.

@@ -1,11 +1,11 @@
 import «mixed-returns».src.Main
 
 -- Generate the same dispatcher that the project verifies.
-run_cmd do discard <| Adder.Prelude.exportContract `Mixed
+run_cmd do discard <| Tarn.Prelude.exportContract `Mixed
 
 namespace Mixed
-open Adder Kernel Kernel.DynamicReturn
-open Adder.Prelude (abiBytes abiUintArray)
+open Tarn Kernel Kernel.DynamicReturn
+open Tarn.Prelude (abiBytes abiUintArray)
 
 theorem echo_bytes (cd : Call) (off n : Nat) (hs : Prelude.selector cd = 0x624fbfdc)
     (hv : callValue cd = 0) (hd : 36 ≤ dataSize cd)

@@ -2,7 +2,7 @@ name = "exp64"
 defaultTargets = ["Exp64"]
 
 [[require]]
-name = "adder"
+name = "tarn"
 path = "../../../../../formal"
 
 [[lean_lib]]

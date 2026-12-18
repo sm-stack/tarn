@@ -8,9 +8,9 @@ No artifact is kept of `rounds` and nothing is proved of its code: the
 function is proved as `roundsPlain` (`Plain.lean`), and each check lays
 `rounds` out again and compares the bytes with that artifact's.
 -/
-import Adder.Proof.Build
+import Tarn.Proof.Build
 
-open Adder
+open Tarn
 
 namespace Control
 

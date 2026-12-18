@@ -1,7 +1,7 @@
-import Adder.Prelude
-open Adder
+import Tarn.Prelude
+open Tarn
 
-set_option adder.unroll 4
+set_option tarn.unroll 4
 namespace TypedAbi
 variable [CallCtx]
 

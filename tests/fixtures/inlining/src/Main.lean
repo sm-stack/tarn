@@ -1,5 +1,5 @@
-import Adder.Prelude
-open Adder Adder.Prelude
+import Tarn.Prelude
+open Tarn Tarn.Prelude
 
 -- Two independent lookup tables cross EIP-170 together. Each lookup
 -- consumes a word, so the linker can keep either table in a satellite.

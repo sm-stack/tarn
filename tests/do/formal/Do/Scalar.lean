@@ -1,6 +1,6 @@
 import Exp64.Pow
 
-open Adder
+open Tarn
 namespace Scalar
 
 -- Two independent failures and enough conditional arithmetic to split

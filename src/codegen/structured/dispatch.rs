@@ -7,7 +7,7 @@ pub(super) const STRIDE: usize = 1 << crate::lower::STRIDE_BITS;
 
 impl Switch {
     pub(super) fn diagnostic(&self, mode: &str, reason: &str) {
-        if std::env::var("ADDER_OPT_DIAG").as_deref() == Ok("1") {
+        if std::env::var("TARN_OPT_DIAG").as_deref() == Ok("1") {
             println!("opt switch={} mode={mode} reason={reason}", self.sel);
         }
     }

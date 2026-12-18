@@ -6,10 +6,10 @@ builds the kernel as a loop of a fixed number of turns too.
 Written twice: `sixteen`, an ordinary function, and `sixteenBuild`, with
 `Build`. The two are laid out to the same bytes.
 -/
-import Adder.Surface.Read
-import Adder.Proof.Build
+import Tarn.Surface.Read
+import Tarn.Proof.Build
 
-open Adder
+open Tarn
 
 namespace Straight
 

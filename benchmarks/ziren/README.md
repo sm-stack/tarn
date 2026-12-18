@@ -1,6 +1,6 @@
 # Ziren CompactShrink
 
-[Lean source](src/Main.lean) · [Manifest](Adder.toml) · [All benchmarks](../README.md)
+[Lean source](src/Main.lean) · [Manifest](Tarn.toml) · [All benchmarks](../README.md)
 
 The verifier implements `verify(bytes,bytes32)` for the fixed
 [ZKET profile](src/Params.lean). It returns one word equal to 1 on success
@@ -17,20 +17,20 @@ route counts and mutation names.
 
 These measurements use **one valid CompactShrink proof**. Raw and Mode 3
 encode that same proof. The optimizer used the raw call for layout selection
-at 10,000 runs. The table shows raw / Mode 3, including ZeroRuns in Adder's
+at 10,000 runs. The table shows raw / Mode 3, including ZeroRuns in Tarn's
 Mode 3 totals. The satellite count excludes the wrapper.
 
 | Implementation | Execution gas | Deploy gas | Runtime bytes | Satellites |
 |---|---:|---:|---:|---:|
 | OPSuccinct | 10,580,055 / 10,790,610 | 144,547,894 / 144,547,894 | 658,679 / 658,679 | 48 |
-| **Adder** | **9,508,168 / 9,811,299** | **10,225,296 / 10,493,436** | **47,046 / 48,031** | **1** |
+| **Tarn** | **9,508,168 / 9,811,299** | **10,225,296 / 10,493,436** | **47,046 / 48,031** | **1** |
 
-The verifier uses `adder_do` with literal loop bounds and named
+The verifier uses `tarn_do` with literal loop bounds and named
 [workspace layouts](src/Params.lean).
-The [manifest](Adder.toml) selects which functions share a frame.
+The [manifest](Tarn.toml) selects which functions share a frame.
 The strict build accepted all 18 trials.
 
-Against OPSuccinct, Adder saves 1,071,887 gas (10.13%) raw and 979,311 gas (9.08%)
+Against OPSuccinct, Tarn saves 1,071,887 gas (10.13%) raw and 979,311 gas (9.08%)
 in Mode 3. Including base and calldata charges, the Anvil receipts show
 **12,703,392 gas raw** and **12,667,519 gas in Mode 3**. Both fit under
 the Osaka cap.
@@ -65,22 +65,22 @@ export LEAN_NUM_THREADS=1 CHECK_JOBS=1 CARGO_BUILD_JOBS=2 RAYON_NUM_THREADS=2
 cargo build --release --workspace
 export PATH="$PWD/target/release:$PATH"
 cd benchmarks/ziren
-adder test
-adder build --strict-trials -j 1 --opt-jobs 1
-adder inspect
-adder verify -j 1
-adder audit -j 1
+tarn test
+tarn build --strict-trials -j 1 --opt-jobs 1
+tarn inspect
+tarn verify -j 1
+tarn audit -j 1
 forge test -vv
-cargo run --release -p bench -- ziren-measure > .adder/osaka.json
+cargo run --release -p bench -- ziren-measure > .tarn/osaka.json
 ```
 
 The measurement checks both ABI hashes and copies the raw call to
-`.adder/raw.abi`. For an additional independent replay, run `lake exe replay`
+`.tarn/raw.abi`. For an additional independent replay, run `lake exe replay`
 after measurement. The native Lean executable imports Main directly.
 Run `cargo run --release -p bench -- check-integrity ziren` to check the bundle.
 Verification, audit and the 24 EVM mutation checks use the release bundle
-in `.adder/out`. Forge deploys the generated
-creation code via the deterministic deployer and checks every Adder runtime.
+in `.tarn/out`. Forge deploys the generated
+creation code via the deterministic deployer and checks every Tarn runtime.
 The separate Mode 3 wrapper expands the packet and calls Main.
 Use the named gas logs for this fixture. Forge's test totals include file
 parsing, fixture checks and repeated calls. The Rust harness starts its
@@ -89,7 +89,7 @@ transaction receipts with the release revm opcode trace.
 
 ## Inputs and coverage
 
-- [Adder.toml](Adder.toml) profiles the [206,852-byte ABI call](fixtures/compact-shrink.bin)
+- [Tarn.toml](Tarn.toml) profiles the [206,852-byte ABI call](fixtures/compact-shrink.bin)
   including its selector. Forge checks the missing-packet rejection.
   The 206,726-byte packet has
   SHA-256 `3c1956176355f969d4be61c99d43448a4e3b957f7b3677d545c88c99f2c264aa`.

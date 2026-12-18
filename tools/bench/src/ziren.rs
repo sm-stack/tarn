@@ -81,13 +81,13 @@ pub fn measure(fixtures_only: bool) -> Result {
         "test/mode3.abi",
         "f953e380eb33c96d1150cf29bda5145f3765d16a1a002eee77d7958f95ff02af",
     )?;
-    fs::create_dir_all(".adder")?;
-    fs::write(".adder/raw.abi", &raw)?;
+    fs::create_dir_all(".tarn")?;
+    fs::write(".tarn/raw.abi", &raw)?;
     if fixtures_only {
         return Ok(());
     }
     let chain = Chain::new(None)?;
-    let bundle = load(".adder/out/bundle.json")?;
+    let bundle = load(".tarn/out/bundle.json")?;
     let modules = chain.bundle("ziren", &bundle)?;
     let main = &modules[0].1.address;
     let mut report = json!({"node":chain.rpc("web3_clientVersion",json!([]))?,

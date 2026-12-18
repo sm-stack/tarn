@@ -40,7 +40,7 @@
 //!                                                             code's own functions there and back
 //!   evmrun cost <code> <gas file> <nwords> <count> [...]      the optimizer's cost model beside the
 //!                                                             runs `diff` would make with the same
-//!                                                             arguments. <gas file> is what `adder`
+//!                                                             arguments. <gas file> is what `tarn`
 //!                                                             wrote beside the code: `gas <n>`, the
 //!                                                             costlier path with one turn of each
 //!                                                             loop; `memory <n>`, what of it memory

@@ -5,9 +5,9 @@
 //! gives. Every code must do what the interpreter says, so any two flag
 //! choices agree. Nothing here checks a Lean proof. A kernel the optimizer
 //! refuses compares nothing and is counted. Reproduce with
-//! ADDER_FUZZ_START=<seed> ADDER_FUZZ_SEEDS=1 cargo test --release --test differential
-//! and run longer with ADDER_FUZZ_BUDGET=<seconds>, ADDER_FUZZ_PAIRS=<flag
-//! pairs a seed> and ADDER_FUZZ_LIMIT=<seconds a build>; ADDER_FUZZ_KEEP=<dir>
+//! TARN_FUZZ_START=<seed> TARN_FUZZ_SEEDS=1 cargo test --release --test differential
+//! and run longer with TARN_FUZZ_BUDGET=<seconds>, TARN_FUZZ_PAIRS=<flag
+//! pairs a seed> and TARN_FUZZ_LIMIT=<seconds a build>; TARN_FUZZ_KEEP=<dir>
 //! keeps the graph of each seed that fails, panics or is refused aloud.
 use ruint::aliases::U256;
 use sha2::{Digest, Sha256};
@@ -1253,9 +1253,9 @@ fn interpreter_follows_the_kernel() {
     assert_eq!(p.text(), "B\nWV 0\nWV 1\nU 2\nE 1 2\nwadd 0 1\nstop 3\nN 4\nB\nWV 0\nU 3\nS 0 1\nQ 2:abcd0001:0\nN 0\nW 0\nU 4\nWL 0 1 0 0\nwcall 1 0 0\nO 2\nQ ran:3\n");
 }
 
-/// With `ADDER_FUZZ_KEEP=<dir>`, the graph of a seed that panics or differs.
+/// With `TARN_FUZZ_KEEP=<dir>`, the graph of a seed that panics or differs.
 fn keep(seed: u64, text: &str) {
-    if let Some(dir) = env::var_os("ADDER_FUZZ_KEEP") {
+    if let Some(dir) = env::var_os("TARN_FUZZ_KEEP") {
         fs::create_dir_all(&dir).unwrap();
         fs::write(std::path::Path::new(&dir).join(format!("seed-{seed}.graph")), text).unwrap();
     }
@@ -1276,13 +1276,13 @@ struct Tally {
 #[test]
 fn differential() {
     let count = |name, default| env::var(name).map_or(default, |s| s.parse::<u64>().unwrap());
-    let start = count("ADDER_FUZZ_START", 0);
-    let n = count("ADDER_FUZZ_SEEDS", 100);
-    let pairs = count("ADDER_FUZZ_PAIRS", 3) as usize;
-    let limit = count("ADDER_FUZZ_LIMIT", 8);
+    let start = count("TARN_FUZZ_START", 0);
+    let n = count("TARN_FUZZ_SEEDS", 100);
+    let pairs = count("TARN_FUZZ_PAIRS", 3) as usize;
+    let limit = count("TARN_FUZZ_LIMIT", 8);
     // A build is a search of seconds: the run starts no seed past its
     // budget, so that the default stays near a minute.
-    let budget = count("ADDER_FUZZ_BUDGET", 60);
+    let budget = count("TARN_FUZZ_BUDGET", 60);
     assert!(n > 0);
     let tmp = tempfile::tempdir().unwrap();
     let began = std::time::Instant::now();
@@ -1299,8 +1299,8 @@ fn differential() {
         let before = seen.clone();
         let p = generate(&mut r, &mut seen);
         let text = p.text();
-        let parsed = adder::graph::parse(&text);
-        adder::verify_ir::parsed(&parsed).unwrap_or_else(|e| panic!("seed {seed}: {e}\n{text}"));
+        let parsed = tarn::graph::parse(&text);
+        tarn::verify_ir::parsed(&parsed).unwrap_or_else(|e| panic!("seed {seed}: {e}\n{text}"));
         fs::write(tmp.path().join("input.graph"), &text).unwrap();
         // Two words, a small index, and two more for what reads further.
         let call = |words: &[U256]| words.iter().flat_map(|x| x.to_be_bytes::<32>()).collect::<Vec<u8>>();
@@ -1323,7 +1323,7 @@ fn differential() {
         }
         for (at, flags) in flags.iter().enumerate() {
             let log = tmp.path().join("log");
-            let mut child = Command::new(env!("CARGO_BIN_EXE_adder"))
+            let mut child = Command::new(env!("CARGO_BIN_EXE_tarn"))
                 .current_dir(tmp.path())
                 .args(["lean", "input.graph", ".", "result", "--verify-ir"])
                 .args(flags.split_whitespace())
@@ -1354,7 +1354,7 @@ fn differential() {
                     let said = log.lines().skip_while(|l| !l.contains("panicked")).nth(1).unwrap_or("");
                     tally.panics.push(format!("seed {seed} [{flags}] {why} {said}"));
                     keep(seed, &text);
-                } else if env::var_os("ADDER_FUZZ_VERBOSE").is_some() {
+                } else if env::var_os("TARN_FUZZ_VERBOSE").is_some() {
                     println!("seed {seed} [{flags}] refused: {why}");
                     keep(seed, &text);
                 }

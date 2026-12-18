@@ -1,9 +1,9 @@
 import Bridge.Memory
 
 namespace Osaka
-open EthLib.Base EthLib.Execution.Evm Adder
+open EthLib.Base EthLib.Execution.Evm Tarn
 
--- These elementary round-trip lemmas follow Adder/Proof/Sound.lean so the bridge
+-- These elementary round-trip lemmas follow Tarn/Proof/Sound.lean so the bridge
 -- can depend on the three source modules alone.
 theorem beNat_append (l : List Nat) (b : Nat) : ∀ acc, beNat (l ++ [b]) acc = beNat l acc * 256 + b := by
   induction l with
@@ -39,7 +39,7 @@ theorem bytesOf_beNat (l : List Nat) (h : ∀ b ∈ l, b < 256) : bytesOf l.leng
   simp only [List.length_reverse, List.reverse_reverse] at this
   simp [bytesOf, this]
 
-theorem bytesAt_word (f : Nat → Nat) (o : Nat) : bytesAt f o 32 = bytesOf 32 (Adder.loadWord f o) := by
+theorem bytesAt_word (f : Nat → Nat) (o : Nat) : bytesAt f o 32 = bytesOf 32 (Tarn.loadWord f o) := by
   have := bytesOf_beNat (bytesAt f o 32) (fun b hb => bytesAt_lt f 32 o b hb)
   rw [len_at] at this
   exact this.symm
@@ -67,14 +67,14 @@ theorem read_eq (b : ByteArray) (h : b.size ≤ 32) :
   rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt bound, ofBE_eq]; rfl
 
 theorem load_eq (b : ByteArray) (o : Nat) :
-    (EthLib.Execution.Evm.loadWord b o 32).toNat = Adder.loadWord (mem b) o := by
-  unfold EthLib.Execution.Evm.loadWord Adder.loadWord bufferRead
+    (EthLib.Execution.Evm.loadWord b o 32).toNat = Tarn.loadWord (mem b) o := by
+  unfold EthLib.Execution.Evm.loadWord Tarn.loadWord bufferRead
   rw [read_eq _ (by rw [← length_bytes, padded, len_at]; exact Nat.le_refl _), padded]
 
 theorem load_slice {b : ByteArray} {o : Nat} (h : Fits b o 32) :
     (EthLib.Execution.Evm.loadWord (memoryReadBytes b o 32) 0 32).toNat =
-      Adder.loadWord (mem b) o := by
-  rw [load_eq, Adder.loadWord, Adder.loadWord]
+      Tarn.loadWord (mem b) o := by
+  rw [load_eq, Tarn.loadWord, Tarn.loadWord]
   congr 1
   apply List.ext_getElem?
   intro i

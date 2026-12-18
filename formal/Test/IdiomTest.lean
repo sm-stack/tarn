@@ -1,9 +1,9 @@
-import Adder.Prelude
+import Tarn.Prelude
 
 namespace IdiomTest
-open Adder Adder.Prelude
-set_option adder.scalarFrames true
-set_option adder.kernelSeconds 2
+open Tarn Tarn.Prelude
+set_option tarn.scalarFrames true
+set_option tarn.kernelSeconds 2
 
 @[internal] def fill (a : Array Nat) (x : Nat) : May (Array Nat) := kernel_do
   let mut a := a
@@ -36,7 +36,7 @@ plain_kernel direct
 def scalar (x : Nat) : May (List Nat) := kernel_do
   return [total x]
 
-set_option adder.closedFrames false in
+set_option tarn.closedFrames false in
 plain_kernel scalar
 example : scalar.fns.length = 1 := by decide +kernel
 
@@ -59,7 +59,7 @@ example : writeBoth.kernel.bodies.length = 2 := by decide +kernel
 #guard BEq.beq (writeBoth 1).toOption (some [0, 22, 8])
 
 section
-open Adder.Surface
+open Tarn.Surface
 
 @[internal] def scratch (x : Nat) : May Nat := kernel_do
   let mut a := zeros 4
@@ -153,10 +153,10 @@ plain_kernel tailOne
 end IdiomTest
 
 namespace GuardTest
-open Adder Adder.Surface
-set_option adder.scalarFrames true
-set_option adder.closedFrames false
-set_option adder.kernelSeconds 2
+open Tarn Tarn.Surface
+set_option tarn.scalarFrames true
+set_option tarn.closedFrames false
+set_option tarn.kernelSeconds 2
 
 def branches (x : Nat) : May (List Nat) := kernel_do
   let mut a := Array.replicate 2 0
@@ -202,7 +202,7 @@ def checkNested (x : Nat) : May (List Nat) := kernel_do
   return [y]
 plain_kernel checkNested
 
-@[internal] def updateAndRead (x : Nat) : View Nat := adder_do
+@[internal] def updateAndRead (x : Nat) : View Nat := tarn_do
   let mut a := Array.replicate 2 0
   if x == 0 then
     unchecked do a[0] := 3
@@ -210,7 +210,7 @@ plain_kernel checkNested
     unchecked do a[1] := 4
   for i in [0:2] do unchecked do a[i] := wadd a[i]! 1
   unchecked do return a[0]!
-def viaView (x : Nat) : View (List Nat) := adder_do
+def viaView (x : Nat) : View (List Nat) := tarn_do
   return [← updateAndRead x]
 plain_kernel viaView
 

@@ -1,12 +1,12 @@
-# Adder and Osaka frame refinement
+# Tarn and Osaka frame refinement
 
-This Lean 4.36.0 package relates the unmodified Adder bytecode interpreter to
+This Lean 4.36.0 package relates the unmodified Tarn bytecode interpreter to
 [ethereum/EthLib at 8af1eef8b3de9fdff4fffbb64de9d969cf6f5b9e](https://github.com/ethereum/EthLib/tree/8af1eef8b3de9fdff4fffbb64de9d969cf6f5b9e)
 at `Fork.fusaka`. Import `Bridge` and use the `Osaka` namespace.
 
 **The unrestricted reverse implication is false.** With six gas, Osaka executes
 `58 5f 5f f3` (PC, PUSH0, PUSH0, RETURN) and returns zero bytes without a call.
-Adder cannot decode PC. `Examples.coverage_needed` proves both facts against the
+Tarn cannot decode PC. `Examples.coverage_needed` proves both facts against the
 interpreters. For verified bytecode, use `verified_bytecode` directly. It needs no
 separate instruction coverage proof.
 
@@ -22,7 +22,7 @@ bridges/ethlib/fetch.sh && LEAN_NUM_THREADS=2 make check-bridge
 The fetch script creates a shallow sparse checkout in `.upstream/`, checks
 the remote, verifies HEAD against `ethlib.pin` and compares toolchains. Lake builds the
 import closure of the executable spec from that checkout. It reads just
-`Adder.Lang`, `Adder.Plain` and `Adder.Evm` from `../../formal` as a local source
+`Tarn.Lang`, `Tarn.Plain` and `Tarn.Evm` from `../../formal` as a local source
 library. All build products live under the bridge's `.lake/`. The manifest has
 no package dependencies. Neither Mathlib nor VCVio is needed.
 
@@ -43,9 +43,9 @@ All statements below take the actual initial frame gas `g : Nat`. See
 
 | Theorem | Additional evidence | Conclusion |
 | --- | --- | --- |
-| `runs_refines_ethlib_fusaka` | Adder `Runs`, exact matching and `Paid` | Same halt, error and bytes, including REVERT data |
-| `successful_run_agrees` | Adder `Runs`, successful Osaka result and `Discipline` | Exact output agreement for arbitrary gas |
-| `successful_run_reflects` | Successful Osaka result, `Discipline` and `Covered` | Constructs an Adder run with the same output, including raw bytes |
+| `runs_refines_ethlib_fusaka` | Tarn `Runs`, exact matching and `Paid` | Same halt, error and bytes, including REVERT data |
+| `successful_run_agrees` | Tarn `Runs`, successful Osaka result and `Discipline` | Exact output agreement for arbitrary gas |
+| `successful_run_reflects` | Successful Osaka result, `Discipline` and `Covered` | Constructs a Tarn run with the same output, including raw bytes |
 | `no_oog_forgery_under_arbitrary_gas` | As above, plus output length divisible by 32 | `Runs cd code (.returns (words z.output))` |
 | `verified_bytecode` | `∀ cd, Runs cd code (Outcome.of (entry cd))`, successful Osaka result and `Discipline` | Some `ws` satisfies `entry cd = .ok ws`, `Runs cd code (.returns ws)` and `bytes z.output = wordsBytes ws` |
 
@@ -56,16 +56,16 @@ All statements below take the actual initial frame gas `g : Nat`. See
   with the official single-counter `Nat` meter. A run must produce a frame.
   Transaction validation, top-level precompile selection and transaction state
   equivalence are outside the statement.
-- `StateRel` identifies `Adder.Machine` with the running frame's PC, top-first
+- `StateRel` identifies `Tarn.Machine` with the running frame's PC, top-first
   unsigned stack and memory extended by zeros. It requires a clean error field,
   whole-word memory size and the actual jump flags. `Inputs` fixes total
   zero-padded calldata, size, value and Keccak modulo 2^256. Code is the byte
   list of the frame.
 - [Matching](Bridge/Boundary.lean) checks environment reads at execution
   suffixes, including nested frames. EXTCODECOPY uses the low 160 bits.
-  Adder rejects STATICCALL operands at or above 2^160. Osaka masks them
+  Tarn rejects STATICCALL operands at or above 2^160. Osaka masks them
   and can resolve delegated code or remap precompiles. The selected ordinary code or
-  enabled precompile must agree. Adder's abstract precompile function must
+  enabled precompile must agree. Tarn's abstract precompile function must
   match the real result for the input. Exact mode includes failures. Success
   mode requires matching only in successful invocations and for successful
   children. No ordinary child outcome is assumed.
@@ -78,10 +78,10 @@ All statements below take the actual initial frame gas `g : Nat`. See
   No lower bound on gas and no success assumption on subcalls is needed.
 - [Covered](Bridge/Reverse.lean) requires decoding only on successful paths,
   all-ones STATICCALL gas operands, 160-bit addresses and nonempty ordinary targets. It assumes
-  no Adder run. Adder omits STOP, fall-through, SIGNEXTEND, EXTCODEHASH and
+  no Tarn run. Tarn omits STOP, fall-through, SIGNEXTEND, EXTCODEHASH and
   INVALID, and rejects short PUSH data and non-byte immediates. Osaka zero-pads
   short PUSH data. Its code already consists of bytes. For a
-  non-word-sized RETURN Adder uses `.raw`.
+  non-word-sized RETURN Tarn uses `.raw`.
 
 ## Proof route
 
@@ -93,6 +93,6 @@ grants the smaller of the request and `left - left / 64`. Memory costs
 `3*w + w^2 / 512` for `w` rounded-up words, charged by difference.
 A failed child pushes zero, including on out-of-gas. The discipline therefore
 rules out that continuation in a successful parent. [Loop](Bridge/Loop.lean)
-unfolds EthLib's own interpreter. Forward simulation inducts on Adder fuel.
+unfolds EthLib's own interpreter. Forward simulation inducts on Tarn fuel.
 Reverse simulation inducts on EthLib's decreasing measure and combines the
 child and continuation fuel witnesses.

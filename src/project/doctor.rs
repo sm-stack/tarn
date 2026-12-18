@@ -1,37 +1,37 @@
 use super::*;
 
 const PIN: &str = include_str!("../../formal/lean-toolchain");
-const GIT_FORMAL: &str = ".adder/.lake/packages/adder/formal";
+const GIT_FORMAL: &str = ".tarn/.lake/packages/tarn/formal";
 
 impl Project {
     pub(super) fn ensure_formal(&self) -> Result<()> {
         let dir = self.formal(Path::new(".."))?;
         if !dir.join(".lake/build").try_exists()? {
-            println!("Building Adder library in {}", dir.display());
+            println!("Building Tarn library in {}", dir.display());
             // Inherit the caller's LEAN_NUM_THREADS and the library's toolchain.
             run_command(Command::new("lake").current_dir(dir).arg("build"))?;
         }
         Ok(())
     }
 
-    // root is the directory containing Adder.toml, including after chdir.
+    // root is the directory containing Tarn.toml, including after chdir.
     pub(super) fn formal(&self, root: &Path) -> Result<PathBuf> {
-        match (&self.adder_path, &self.adder_git, &self.adder_rev) {
+        match (&self.tarn_path, &self.tarn_git, &self.tarn_rev) {
             (Some(path), None, None) if !path.as_os_str().is_empty() => root
                 .join(path)
                 .join("formal")
                 .canonicalize()
-                .map_err(|e| format!("check adder_path in Adder.toml ({e})").into()),
+                .map_err(|e| format!("check tarn_path in Tarn.toml ({e})").into()),
             (None, Some(url), Some(rev)) if !url.trim().is_empty() && !rev.trim().is_empty() => {
                 Ok(root.join(GIT_FORMAL))
             }
-            _ => Err("set either adder_path or both adder_git and adder_rev in Adder.toml".into()),
+            _ => Err("set either tarn_path or both tarn_git and tarn_rev in Tarn.toml".into()),
         }
     }
 
     pub(super) fn dependency(&self, root: &Path) -> Result<String> {
         let dir = self.formal(root)?;
-        let spec = match (&self.adder_git, &self.adder_rev) {
+        let spec = match (&self.tarn_git, &self.tarn_rev) {
             (Some(url), Some(rev)) => format!(
                 "git = {}\nrev = {}\nsubDir = \"formal\"",
                 toml::Value::String(url.clone()),
@@ -39,27 +39,27 @@ impl Project {
             ),
             _ => format!(
                 "path = {}",
-                toml::Value::String(dir.to_str().ok_or("adder_path must be UTF-8")?.into())
+                toml::Value::String(dir.to_str().ok_or("tarn_path must be UTF-8")?.into())
             ),
         };
-        Ok(format!("[[require]]\nname = \"adder\"\n{spec}"))
+        Ok(format!("[[require]]\nname = \"tarn\"\n{spec}"))
     }
 
     // Consult Lake's own resolution, including after an interrupted update.
     fn resolved(&self, root: &Path) -> Result<bool> {
         let dir = self.formal(root)?;
-        let manifest = root.join(".adder/lake-manifest.json");
+        let manifest = root.join(".tarn/lake-manifest.json");
         if !dir.is_dir() || !manifest.is_file() {
             return Ok(false);
         }
         let lock: serde_json::Value = serde_json::from_slice(&fs::read(manifest)?)?;
         let Some(pkg) = lock["packages"]
             .as_array()
-            .and_then(|pkgs| pkgs.iter().find(|p| p["name"] == "adder"))
+            .and_then(|pkgs| pkgs.iter().find(|p| p["name"] == "tarn"))
         else {
             return Ok(false);
         };
-        Ok(match (&self.adder_git, &self.adder_rev) {
+        Ok(match (&self.tarn_git, &self.tarn_rev) {
             (Some(url), Some(rev)) => {
                 pkg["type"] == "git"
                     && pkg["url"] == *url
@@ -75,7 +75,7 @@ impl Project {
         let root = Path::new("..");
         let dir = self.formal(root)?;
         // Bootstrap Git dependencies with the CLI pin before Lake can read theirs.
-        let pin = if self.adder_git.is_some() {
+        let pin = if self.tarn_git.is_some() {
             PIN.to_owned()
         } else {
             library(&dir)?
@@ -85,13 +85,13 @@ impl Project {
         if !self.resolved(root)? {
             lake(&["update"])?;
             if !self.resolved(root)? {
-                return Err("Lake resolved a different Adder package. Check Adder.toml and .adder/lake-manifest.json".into());
+                return Err("Lake resolved a different Tarn package. Check Tarn.toml and .tarn/lake-manifest.json".into());
             }
         }
         let actual = library(&dir)?;
         if actual.trim() != pin.trim() {
             return Err(format!(
-                "adder_rev requires {}. Use a matching Adder CLI ({}) or adder_path",
+                "tarn_rev requires {}. Use a matching Tarn CLI ({}) or tarn_path",
                 actual.trim(),
                 pin.trim()
             )
@@ -104,13 +104,13 @@ impl Project {
 fn library(dir: &Path) -> Result<String> {
     for file in [
         "lakefile.toml",
-        "Adder/Prelude.lean",
-        "Adder/Surface/PreludeSpec.lean",
+        "Tarn/Prelude.lean",
+        "Tarn/Surface/PreludeSpec.lean",
         "lean-toolchain",
     ] {
         if !dir.join(file).is_file() {
             return Err(format!(
-                "missing {}. Check adder_path or run adder build to fetch adder_git",
+                "missing {}. Check tarn_path or run tarn build to fetch tarn_git",
                 dir.join(file).display()
             )
             .into());
@@ -120,10 +120,10 @@ fn library(dir: &Path) -> Result<String> {
 }
 
 fn locate() -> Result<PathBuf> {
-    if Path::new("Adder.toml").exists() {
-        let project: Project = toml::from_str(&fs::read_to_string("Adder.toml")?)?;
-        if project.adder_git.is_some() && !project.resolved(Path::new("."))? {
-            return Err("Git dependency unresolved. Run adder build to fetch adder_rev".into());
+    if Path::new("Tarn.toml").exists() {
+        let project: Project = toml::from_str(&fs::read_to_string("Tarn.toml")?)?;
+        if project.tarn_git.is_some() && !project.resolved(Path::new("."))? {
+            return Err("Git dependency unresolved. Run tarn build to fetch tarn_rev".into());
         }
         project.formal(Path::new("."))
     } else {
@@ -135,12 +135,12 @@ pub(super) fn run() -> Result<()> {
     let mut failed = false;
     let (cwd, pin) = match locate().and_then(|dir| Ok((dir.clone(), library(&dir)?))) {
         Ok((dir, pin)) => {
-            println!("  OK  Adder library {}", dir.display());
+            println!("  OK  Tarn library {}", dir.display());
             (dir, pin)
         }
         Err(e) => {
             failed = true;
-            println!("  FAIL  Adder library — {e}");
+            println!("  FAIL  Tarn library — {e}");
             (env::current_dir()?, PIN.to_owned())
         }
     };
@@ -191,7 +191,7 @@ pub(super) fn run() -> Result<()> {
         }
     }
     if failed {
-        Err("resolve the checks above and rerun adder doctor".into())
+        Err("resolve the checks above and rerun tarn doctor".into())
     } else {
         Ok(())
     }
@@ -203,19 +203,19 @@ mod tests {
 
     #[test]
     fn git_package_lakefile() {
-        let config = "name = 'sum'\nentry = 'add'\nadder_git = 'https://example.org/adder.git'\nadder_rev = 'v1.2.3'";
+        let config = "name = 'sum'\nentry = 'add'\ntarn_git = 'https://example.org/tarn.git'\ntarn_rev = 'v1.2.3'";
         let p: Project = toml::from_str(config).unwrap();
         let generated = p.dependency(Path::new(".")).unwrap();
         let lake: toml::Value = toml::from_str(&generated).unwrap();
         let dep = &lake["require"][0];
-        assert_eq!(dep["name"].as_str(), Some("adder"));
-        assert_eq!(dep["git"].as_str(), p.adder_git.as_deref());
-        assert_eq!(dep["rev"].as_str(), p.adder_rev.as_deref());
+        assert_eq!(dep["name"].as_str(), Some("tarn"));
+        assert_eq!(dep["git"].as_str(), p.tarn_git.as_deref());
+        assert_eq!(dep["rev"].as_str(), p.tarn_rev.as_deref());
         assert_eq!(dep["subDir"].as_str(), Some("formal"));
         assert!(dep.get("path").is_none());
         for bad in [
-            config.replace("adder_rev = 'v1.2.3'", ""),
-            format!("{config}\nadder_path = '.'"),
+            config.replace("tarn_rev = 'v1.2.3'", ""),
+            format!("{config}\ntarn_path = '.'"),
         ] {
             assert!(toml::from_str::<Project>(&bad)
                 .unwrap()

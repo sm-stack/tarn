@@ -34,7 +34,7 @@ pub fn execution(data: &[u8], gas: u64) -> u64 {
 }
 
 pub fn fixture(digest: &str) -> Result<Vec<u8>> {
-    let config: toml::Value = toml::from_str(&read("Adder.toml")?)?;
+    let config: toml::Value = toml::from_str(&read("Tarn.toml")?)?;
     pinned(
         config["bench"][0]["calldata_file"]
             .as_str()
@@ -44,7 +44,7 @@ pub fn fixture(digest: &str) -> Result<Vec<u8>> {
 }
 
 pub fn creation(name: &str) -> Result<Vec<u8>> {
-    let artifact = load(format!(".adder/forge-out/{name}.sol/{name}.json"))?;
+    let artifact = load(format!(".tarn/forge-out/{name}.sol/{name}.json"))?;
     Ok(hex(string(&artifact["bytecode"]["object"])))
 }
 
@@ -181,7 +181,7 @@ impl Chain {
         );
         let mut deployed = Vec::new();
         for (label, part) in modules.into_iter().rev() {
-            let path = format!(".adder/out/{label}");
+            let path = format!(".tarn/out/{label}");
             let receipt = self.create2(&hex(&read(format!("{path}.creation.hex"))?))?;
             assert_eq!(receipt.address, format!("0x{}", string(&part["address"])));
             let code = self.code(&receipt.address)?;

@@ -1,7 +1,7 @@
-import Adder.Gen.GenTree
+import Tarn.Gen.GenTree
 import Lean.Elab.Command
 
-namespace Adder.Kernel.Gen
+namespace Tarn.Kernel.Gen
 
 -- PUSH0 / POP pairs, then return zero bytes. Each instruction occupies
 -- one table position, so the cases straddle the 512-node boundary.
@@ -26,4 +26,4 @@ run_cmd do
   for line in tree.splitOn "\n" do
     if (line.splitOn "(.node ").length > 513 then throwError "oversized trie literal"
 
-end Adder.Kernel.Gen
+end Tarn.Kernel.Gen

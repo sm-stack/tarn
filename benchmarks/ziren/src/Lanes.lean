@@ -1,7 +1,7 @@
 import Extension
-open Adder.Surface Adder.Surface.View Ziren
-open scoped Adder.Surface.WordOps
-open Adder (wmod)
+open Tarn.Surface Tarn.Surface.View Ziren
+open scoped Tarn.Surface.WordOps
+open Tarn (wmod)
 open E4
 
 namespace Lanes

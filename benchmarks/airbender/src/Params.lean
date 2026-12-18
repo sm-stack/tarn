@@ -1,7 +1,7 @@
-import Adder.Prelude
-open Adder.Surface
-open scoped Adder.Surface.WordOps
-open Adder (choose wlt weq wmod)
+import Tarn.Prelude
+open Tarn.Surface
+open scoped Tarn.Surface.WordOps
+open Tarn (choose wlt weq wmod)
 
 namespace Airbender
 
@@ -33,7 +33,7 @@ buffer! Oracle [
 
 -- Mark a completed update at the boundary of a counted loop.
 def store (s : Array Nat)
-    (i value : Nat) : View (Array Nat) := adder_do
+    (i value : Nat) : View (Array Nat) := tarn_do
   unchecked do
     let mut output := s
     output[i] := value
@@ -57,10 +57,10 @@ structure Run where
 
 @[pure] def padded [CallCtx] (run : Run) :=
   let bits := (5*run.lanes) &&& 7
-  Adder.wiszero ((loadWord (run.stop-1) >>> 248) &&& ((1 <<< bits)-1))
+  Tarn.wiszero ((loadWord (run.stop-1) >>> 248) &&& ((1 <<< bits)-1))
 
 -- Each pair is a big-endian 246-bit window, possibly straddling a byte.
-def decodePair (pos i : Nat) : View (Nat × Nat × Nat) := adder_do
+def decodePair (pos i : Nat) : View (Nat × Nat × Nat) := tarn_do
   -- Bind the caller's cursor before computing the bit offset.
   let base := pos
   let bit := 246*i
@@ -78,8 +78,8 @@ def decodePair (pos i : Nat) : View (Nat × Nat × Nat) := adder_do
   ((t >>> 16) &&& b) ||| ((t &&& b) <<< 16)
 
 def work (h : Nat)
-    (pos bits : Nat) : View (Nat × Nat) := adder_do
+    (pos bits : Nat) : View (Nat × Nat) := tarn_do
   let d ← View.keccakPrefixSlice h ⟨pos, 8⟩
-  return (d, Adder.wiszero (d >>> (256-bits)))
+  return (d, Tarn.wiszero (d >>> (256-bits)))
 
 end Airbender

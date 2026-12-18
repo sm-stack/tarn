@@ -1,5 +1,5 @@
-import Adder.Prelude
-open Adder Adder.Prelude
+import Tarn.Prelude
+open Tarn Tarn.Prelude
 
 def checkedStep (x : Word) : May Word := kernel_do
   require! (0 < x)

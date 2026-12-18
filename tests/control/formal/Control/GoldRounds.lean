@@ -10,9 +10,9 @@ its residue. The last constant here is above the modulus, so the kernel
 holds 4 for it, and the Solidity, which adds the constant as it is written,
 agrees only if that residue was taken modulo this prime.
 -/
-import Adder.Proof.Build
+import Tarn.Proof.Build
 
-open Adder
+open Tarn
 
 namespace Control
 

@@ -1,9 +1,9 @@
 /- Hash the fixed transcript prefix, both copies of the public values,
    the root converted to KoalaBear, the chip metadata and the witness. -/
 import Draw
-open Adder.Surface Ziren
-open scoped Adder.Surface.WordOps
-open Adder (choose wiszero wmod)
+open Tarn.Surface Ziren
+open scoped Tarn.Surface.WordOps
+open Tarn (choose wiszero wmod)
 open E4 FS
 set_option maxRecDepth 32000
 
@@ -12,7 +12,7 @@ set_option maxRecDepth 32000
   let t := reverseField v
   reverseField (felt t 0 + (felt t 1 <<< 32) + (felt t 2 <<< 64) + (felt t 3 <<< 96))
 
-def absorb : View Nat := adder_do
+def absorb : View Nat := tarn_do
   unchecked do
     let top ← View.keccakPacked [(0x7a6972656e2d6b656363616b2d726f6f742d66656c74732d7631000000000000,0,26),((← View.loadWord traceRoot),0,32)]
     let root := (rootHalf (top >>> 128) <<< 128) + rootHalf (top &&& wide)
@@ -66,7 +66,7 @@ def absorb : View Nat := adder_do
   let b := mul (term p i 2) (term p i 3)
   mul (mul a b) (mul value (term p i 4))
 
-def mle (p : Array Nat) (start : Nat) : View Nat := View.withCall <| adder_do
+def mle (p : Array Nat) (start : Nat) : View Nat := View.withCall <| tarn_do
   unchecked do
     let v := E4.read (start+4080)
     let last := (← View.loadWord (start+4080)) >>> 128

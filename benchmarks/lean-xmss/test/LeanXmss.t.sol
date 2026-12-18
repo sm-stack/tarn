@@ -76,14 +76,14 @@ contract LeanXmssTest {
     function setUp() public {
         require(keccak256(bytes(vm.getEvmVersion())) == keccak256("osaka"));
         string memory dir = vm.envOr("XMSS_DIR", string("out"));
-        (targets[0], costs[0]) = deploy(runtime(string.concat(".adder/", dir, "/xmss.hex")));
+        (targets[0], costs[0]) = deploy(runtime(string.concat(".tarn/", dir, "/xmss.hex")));
         (targets[1], costs[1]) = deploy(type(Reference).runtimeCode);
         (targets[2], costs[2]) = deploy(type(Unrolled).runtimeCode);
         (targets[3], costs[3]) = deploy(runtime(".upstream/contracts/test/sys-asm/leanxmss_test/main.hex"));
     }
 
     function name(uint256 i) private pure returns (string memory) {
-        return ["Adder", "Reference", "Unrolled", "sys-asm"][i];
+        return ["Tarn", "Reference", "Unrolled", "sys-asm"][i];
     }
 
     function testDeployment() public {

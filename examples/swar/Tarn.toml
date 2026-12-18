@@ -1,0 +1,14 @@
+name = "binary"
+entry = "BinaryPacked.compute"
+tarn_path = "../.."
+
+# The first bit of each plane encodes one element. In GF(16), 8 × 2 = 3.
+[[test]]
+name = "reduce modulo x^4 + x + 1"
+args = [0, 0, 0, 1, 0, 1, 0, 0, 256]
+returns = [1, 1, 0, 0]
+
+[[test]]
+name = "wrong lane count"
+args = [0, 0, 0, 1, 0, 1, 0, 0, 255]
+revert = ""

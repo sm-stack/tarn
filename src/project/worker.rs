@@ -41,17 +41,17 @@ impl Worker {
         self.child
             .stdin
             .as_mut()
-            .ok_or("adder-gen-worker input closed")?
+            .ok_or("tarn-gen-worker input closed")?
             .write_all(line)?;
         let mut reply = String::new();
         if self.output.read_line(&mut reply)? == 0 {
-            return Err("adder-gen-worker closed its output".into());
+            return Err("tarn-gen-worker closed its output".into());
         }
         let reply: Value = serde_json::from_str(&reply)?;
         match reply["ok"].as_bool() {
             Some(true) => Ok(reply),
             Some(false) if reply["diag"].is_object() => Ok(reply),
-            _ => Err("invalid adder-gen-worker reply".into()),
+            _ => Err("invalid tarn-gen-worker reply".into()),
         }
     }
 
@@ -70,12 +70,12 @@ impl Pool {
         Self::from_library(
             &p.formal(Path::new(".."))?,
             p.opt_jobs.min(p.jobs).min(2),
-            &env::var("ADDER_GEN_WORKER").unwrap_or_default(),
+            &env::var("TARN_GEN_WORKER").unwrap_or_default(),
         )
     }
 
     fn from_library(formal: &Path, jobs: usize, enabled: &str) -> Result<Option<Self>> {
-        let binary = formal.join(".lake/build/bin/adder-gen-worker");
+        let binary = formal.join(".lake/build/bin/tarn-gen-worker");
         if enabled == "0" || (!binary.is_file() && enabled != "1") {
             return Ok(None);
         }
@@ -85,7 +85,7 @@ impl Pool {
         if run_command(Command::new("lake").current_dir(formal).args([
             "--no-build",
             "build",
-            "adder-gen-worker",
+            "tarn-gen-worker",
         ]))
         .is_err()
         {
@@ -94,17 +94,17 @@ impl Pool {
                 .create(true)
                 .truncate(false)
                 .write(true)
-                .open(formal.join(".lake/adder-gen-worker.lock"))?;
+                .open(formal.join(".lake/tarn-gen-worker.lock"))?;
             lock.lock()?;
             run_command(
                 Command::new("lake")
                     .current_dir(formal)
-                    .args(["build", "adder-gen-worker"]),
+                    .args(["build", "tarn-gen-worker"]),
             )?;
         }
         let mut key = cache::Key::default();
         key.file(&binary)?;
-        let cap_mib = env::var("ADDER_GEN_WORKER_RSS_MB")
+        let cap_mib = env::var("TARN_GEN_WORKER_RSS_MB")
             .unwrap_or_else(|_| "1536".into())
             .parse::<u64>()?;
         Ok(Some(Self {
@@ -135,9 +135,9 @@ impl Pool {
                 match worker.exchange(&line) {
                     Ok(reply) => {
                         let rss = worker.rss_kib();
-                        if env::var_os("ADDER_BUILD_TRACE").is_some() {
+                        if env::var_os("TARN_BUILD_TRACE").is_some() {
                             eprintln!(
-                                "adder-gen-worker pid={} {:?} rss={rss:?} KiB",
+                                "tarn-gen-worker pid={} {:?} rss={rss:?} KiB",
                                 worker.child.id(),
                                 start.elapsed()
                             );
@@ -148,14 +148,14 @@ impl Pool {
                         if reply["ok"] == true {
                             return Ok(());
                         }
-                        return Err(format!("ADDER_TRIAL_DIAG:{}", reply["diag"]).into());
+                        return Err(format!("TARN_TRIAL_DIAG:{}", reply["diag"]).into());
                     }
                     Err(e) => {
                         slot = None;
                         if attempt == 1 {
                             return Err(e);
                         }
-                        eprintln!("Restarting adder-gen-worker after {e}");
+                        eprintln!("Restarting tarn-gen-worker after {e}");
                     }
                 }
             }
@@ -208,10 +208,10 @@ impl Request<'_> {
             &check,
             format!(
                 r#"import {module}
-import Adder.Gen.GenBundle
+import Tarn.Gen.GenBundle
 #eval do
   IO.Process.setCurrentDir {cwd}
-  Adder.Kernel.Gen.bundle {entry}.kernel "{entry}.kernel" "{base}" {links} {limit} "{module}"
+  Tarn.Kernel.Gen.bundle {entry}.kernel "{entry}.kernel" "{base}" {links} {limit} "{module}"
 "#
             ),
         )?;
@@ -239,7 +239,7 @@ mod tests {
         pool.cap_kib = u64::MAX;
         let refused = |pool: &Pool| {
             let error = pool.send(&json!({})).unwrap_err().to_string();
-            assert!(error.starts_with("ADDER_TRIAL_DIAG:"), "{error}");
+            assert!(error.starts_with("TARN_TRIAL_DIAG:"), "{error}");
         };
         let pid = |pool: &Pool| pool.slots.lock().unwrap()[0].as_ref().unwrap().child.id();
         refused(&pool);
@@ -260,7 +260,7 @@ mod tests {
         Ok(())
     }
 
-    // Run after building each fixture with ADDER_GEN_WORKER=1. Both arms
+    // Run after building each fixture with TARN_GEN_WORKER=1. Both arms
     // consume the same exported kernel and witnesses, in fresh directories.
     #[test]
     #[ignore = "requires built benchmark and bundle projects"]
@@ -278,8 +278,8 @@ mod tests {
             "tests/fixtures/control-arrays/bundle",
         ] {
             let dir = root.join(path);
-            let p: Project = toml::from_str(&fs::read_to_string(dir.join("Adder.toml"))?)?;
-            let work = dir.join(".adder");
+            let p: Project = toml::from_str(&fs::read_to_string(dir.join("Tarn.toml"))?)?;
+            let work = dir.join(".tarn");
             let base = work.join("out").join(&p.name);
             let manifest = work.join("out/bundle.json");
             let bundle = manifest

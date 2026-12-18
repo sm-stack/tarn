@@ -1,6 +1,6 @@
 # 11. Nitro P-384 signature verification
 
-This benchmark compares Base's [P384Verifier.sol](https://github.com/base/nitro-validator/blob/0ea0d12366b4fa44f9e07e4755f2ad36561cb674/src/P384Verifier.sol) with two Adder implementations of the same ABI. It measures one ECDSA verification at a time. Hashing the message, parsing certificates and checking the attestation chain are outside the benchmark.
+This benchmark compares Base's [P384Verifier.sol](https://github.com/base/nitro-validator/blob/0ea0d12366b4fa44f9e07e4755f2ad36561cb674/src/P384Verifier.sol) with two Tarn implementations of the same ABI. It measures one ECDSA verification at a time. Hashing the message, parsing certificates and checking the attestation chain are outside the benchmark.
 
 ```solidity
 function verifyP384SignatureWithHints(
@@ -24,15 +24,15 @@ Across the five signatures, **hinted used 43.97% less execution gas than Base** 
 | cose | 4,938,379 | 2,766,072 | 5,356,150 | 27,312 | 27,844 | 516 |
 | **Total** | **24,749,459** | **13,866,000** | **27,183,950** | **137,088** | **139,732** | **2,580** |
 
-| Implementation | Runtime bytes | CREATE gas | Adder proof modules |
+| Implementation | Runtime bytes | CREATE gas | Tarn proof modules |
 | --- | ---: | ---: | ---: |
 | Base Solidity | 7,671 | 1,568,307 | — |
-| Adder hinted | 4,017 | 836,479 | 33 |
-| Adder Jacobian | 4,896 | 1,012,511 | 32 |
+| Tarn hinted | 4,017 | 836,479 | 33 |
+| Tarn Jacobian | 4,896 | 1,012,511 | 32 |
 
 Foundry 1.7.1 ran all 18 tests with the Osaka EVM and solc 0.8.34, optimizer enabled at 10,000 runs. The MODEXP test confirms the EIP-7883 minimum charge with a call that fails at 499 gas and succeeds at 500. The execution figures come from `vm.lastCallGas().gasTotalUsed` immediately after each verifier's `STATICCALL`. They exclude transaction overhead, transaction calldata charges and the caller's work. Calldata includes the selector, ABI offsets, lengths and padding. Jacobian's fourth argument has zero payload bytes.
 
-CREATE gas is the harness's `gas()` difference around the opcode with creation code already in memory. It includes initialization, code deposit and local measurement overhead. Runtime size comes from the deployed contract. Both Adder builds passed all five revm tests, inspection, verification and fresh kernel replay. Each audit matched every runtime byte to `Verified.code`, reported only `[propext, Quot.sound]` and passed both tamper checks.
+CREATE gas is the harness's `gas()` difference around the opcode with creation code already in memory. It includes initialization, code deposit and local measurement overhead. Runtime size comes from the deployed contract. Both Tarn builds passed all five revm tests, inspection, verification and fresh kernel replay. Each audit matched every runtime byte to `Verified.code`, reported only `[propext, Quot.sound]` and passed both tamper checks.
 
 | Audited runtime | SHA-256 |
 | --- | --- |
@@ -59,24 +59,24 @@ The constructed cases cover both scalar bounds, high S, coordinate bounds, off-c
 
 ## Frontend and proof scope
 
-Both projects use closed frames with explicit frame lists, flat word arguments and right-associated products at scalar frame boundaries. The shared arithmetic uses wrapping word operations with explicit carries and borrows. Review the wrapping operations and calldata loads in `adder inspect` alongside the length checks. The checked chain oracle supplies MODEXP results.
+Both projects use closed frames with explicit frame lists, flat word arguments and right-associated products at scalar frame boundaries. The shared arithmetic uses wrapping word operations with explicit carries and borrows. Review the wrapping operations and calldata loads in `tarn inspect` alongside the length checks. The checked chain oracle supplies MODEXP results.
 
-The affine implementation branches in `adder_do` so infinity and cancellation skip the hint read. The compiler emits one conditional jump for the complementary guards. Jacobian stores infinity, Q, G and G + Q in a 16-word array. Two scalar bits give a base index of 0, 4, 8 or 12. This keeps the four limb reads together and avoids recomputing a rule-local selection mask for each limb. The reader regression in [ReadTest.lean](../../formal/Test/ReadTest.lean) covers a retained fallible call followed by a guard inside a conditional. Run `make layout` here for the [heap layout regression](test/layout/src/Main.lean). It keeps guards across two MODEXP allocations and checks access to a table returned by a frame.
+The affine implementation branches in `tarn_do` so infinity and cancellation skip the hint read. The compiler emits one conditional jump for the complementary guards. Jacobian stores infinity, Q, G and G + Q in a 16-word array. Two scalar bits give a base index of 0, 4, 8 or 12. This keeps the four limb reads together and avoids recomputing a rule-local selection mask for each limb. The reader regression in [ReadTest.lean](../../formal/Test/ReadTest.lean) covers a retained fallible call followed by a guard inside a conditional. Run `make layout` here for the [heap layout regression](test/layout/src/Main.lean). It keeps guards across two MODEXP allocations and checks access to a table returned by a frame.
 
-`Verified.bytecode` relates each literal optimized runtime to its Lean entry in Adder's EVM model. The model relies on the chain for precompiles and does not bound gas or physical memory. Mathematical correctness of the ECDSA formulas and equivalence to Base's Solidity are separate questions. The differential tests provide evidence on the inputs above.
+`Verified.bytecode` relates each literal optimized runtime to its Lean entry in Tarn's EVM model. The model relies on the chain for precompiles and does not bound gas or physical memory. Mathematical correctness of the ECDSA formulas and equivalence to Base's Solidity are separate questions. The differential tests provide evidence on the inputs above.
 
 ## Reproduce
 
-Use Lean from `formal/lean-toolchain`, the repository's release Adder binary and Foundry. From the repository root run
+Use Lean from `formal/lean-toolchain`, the repository's release Tarn binary and Foundry. From the repository root run
 
 ```sh
 export LEAN_NUM_THREADS=1 CHECK_JOBS=1 CARGO_BUILD_JOBS=1 RAYON_NUM_THREADS=1
-lake -d formal build Adder Test
+lake -d formal build Tarn Test
 cargo build --release
-ADDER_STRICT_TRIALS=1 make -C benchmarks/nitro-p384 check layout bench
-(cd benchmarks/nitro-p384/test/layout && ../../../../target/release/adder audit --no-cache -j 1)
+TARN_STRICT_TRIALS=1 make -C benchmarks/nitro-p384 check layout bench
+(cd benchmarks/nitro-p384/test/layout && ../../../../target/release/tarn audit --no-cache -j 1)
 ```
 
-The Makefile runs each project sequentially through `adder test`, `adder build -j 1 --opt-jobs 1`, `adder inspect`, `adder verify -j 1` and `adder audit -j 1`. Both manifests use bounded layout search with 10,000 optimizer runs. The test command uses a fast build. Foundry deploys the optimized creation code from each project's `.adder/out/`.
+The Makefile runs each project sequentially through `tarn test`, `tarn build -j 1 --opt-jobs 1`, `tarn inspect`, `tarn verify -j 1` and `tarn audit -j 1`. Both manifests use bounded layout search with 10,000 optimizer runs. The test command uses a fast build. Foundry deploys the optimized creation code from each project's `.tarn/out/`.
 
 `make bench` in this directory repeats just the comparison with existing builds. It checks the SHA-256 digests in [upstream.sha256](upstream.sha256) and fetches missing reference files at Base revision `0ea0d12366b4fa44f9e07e4755f2ad36561cb674`. See [LICENSE-UPSTREAM](LICENSE-UPSTREAM) for the Base and Solarity terms.

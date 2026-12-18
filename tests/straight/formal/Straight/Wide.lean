@@ -12,9 +12,9 @@ What it does not do: anything else. Words, not residues, so that the
 code is the structured kernel's (the straight-line emitter of field
 arithmetic keeps only constants in memory).
 -/
-import Adder.Surface.Read
+import Tarn.Surface.Read
 
-open Adder
+open Tarn
 
 namespace Straight
 

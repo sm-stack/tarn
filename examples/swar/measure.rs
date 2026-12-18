@@ -73,7 +73,7 @@ fn main() {
     let root = env::args().nth(1).unwrap();
     for name in ["Baby", "Falcon", "Binary"] {
         let codes = ["Scalar", "Packed"]
-            .map(|mode| load_code(&format!("{root}/{name}{mode}/.adder/out/bench.hex")));
+            .map(|mode| load_code(&format!("{root}/{name}{mode}/.tarn/out/bench.hex")));
         let worlds = codes.each_ref().map(|code| World::new(code));
         for trial in 0..16 {
             let (input, expected) = match name {

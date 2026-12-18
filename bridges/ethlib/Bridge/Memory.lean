@@ -1,7 +1,7 @@
 import Bridge.Words
 
 namespace Osaka
-open EthLib.Base EthLib.Execution.Evm Adder
+open EthLib.Base EthLib.Execution.Evm Tarn
 
 def bytes (b : ByteArray) := b.data.toList.map UInt8.toNat
 def mem (b : ByteArray) (i : Nat) := (bytes b).getD i 0

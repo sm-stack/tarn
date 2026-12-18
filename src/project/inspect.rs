@@ -32,7 +32,7 @@ impl Project {
         let output = run_command(Command::new("lake").args(["env", "lean", "Inspect.lean"]))?;
         println!("Entry {entry}");
         for sig in self.abi(module)? {
-            let types = |ps: &[adder::pack::Param]| {
+            let types = |ps: &[tarn::pack::Param]| {
                 ps.iter().map(|p| p.ty.text()).collect::<Vec<_>>().join(",")
             };
             println!(

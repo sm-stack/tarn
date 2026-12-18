@@ -1,18 +1,18 @@
-import Adder.Prelude
-open Adder.Surface
+import Tarn.Prelude
+open Tarn.Surface
 
 section
-open scoped Adder.Surface.WordOps
+open scoped Tarn.Surface.WordOps
 
 -- The gas comparison measures a bare entry with no selector check.
 def bitLength (x : U256) : Nat := 256 - leadingZeros x.val
 
-def bitLengthEntry (x : U256) : View Nat := adder_do
-  return 256 - Adder.wclz x.val
+def bitLengthEntry (x : U256) : View Nat := tarn_do
+  return 256 - Tarn.wclz x.val
 
-theorem bitLengthEntry_eq (x : U256) (cd : Adder.Call) :
+theorem bitLengthEntry_eq (x : U256) (cd : Tarn.Call) :
     bitLengthEntry x cd = .ok (bitLength x) := by
-  rw [bitLengthEntry, Adder.Ap.coreRet]
+  rw [bitLengthEntry, Tarn.Ap.coreRet]
   rfl
 
 -- Binary search. Each comparison selects a half and contributes one offset.
@@ -50,7 +50,7 @@ def scan128 (x : Nat) :=
   let s := if x < 0x100000000000000000000000000000000 then 0 else 128
   s + scan128 (x >>> s)
 
-def scan256Entry (x : Nat) : View Nat := adder_do
+def scan256Entry (x : Nat) : View Nat := tarn_do
   return scan256 x
 
 end
@@ -61,12 +61,12 @@ private def Correct (bits : Nat) (scan : Nat → Nat) :=
 private theorem half {k : Nat} {scan : Nat → Nat} (hk : k ≤ 128) (prev : Correct k scan) :
     Correct (k + k) (fun x =>
       let s := if x < 2 ^ k then 0 else k
-      Adder.wadd s (scan (Adder.wshr s x))) := by
+      Tarn.wadd s (scan (Tarn.wshr s x))) := by
   intro x hx
   have bound : 256 < 2 ^ 256 := by decide
   by_cases h : x < 2 ^ k
-  · simp only [ite_eq_left h, Adder.wshr, Nat.zero_lt_succ, ↓reduceIte, Nat.pow_zero,
-      Nat.div_one, prev x h, Adder.wadd, Nat.zero_add]
+  · simp only [ite_eq_left h, Tarn.wshr, Nat.zero_lt_succ, ↓reduceIte, Nat.pow_zero,
+      Nat.div_one, prev x h, Tarn.wadd, Nat.zero_add]
     apply Nat.mod_eq_of_lt
     split
     · omega
@@ -81,13 +81,13 @@ private theorem half {k : Nat} {scan : Nat → Nat} (hk : k ≤ 128) (prev : Cor
       apply (Nat.log2_eq_iff nz).mpr
       rw [Nat.pow_add, Nat.add_right_comm _ k 1, Nat.pow_add _ (_ + 1)]
       exact ⟨(Nat.le_div_iff_mul_le p).mp lo, (Nat.div_lt_iff_lt_mul p).mp hi⟩
-    simp only [ite_eq_right h, Adder.wshr, ite_eq_left (by omega : k < 256), prev _ small,
-      ite_eq_right (by omega : x / 2 ^ k ≠ 0), ite_eq_right nz, Adder.wadd]
+    simp only [ite_eq_right h, Tarn.wshr, ite_eq_left (by omega : k < 256), prev _ small,
+      ite_eq_right (by omega : x / 2 ^ k ≠ 0), ite_eq_right nz, Tarn.wadd]
     have := (Nat.log2_lt nz).mpr hx
     rw [Nat.mod_eq_of_lt (by omega)]
     omega
 
-theorem scan_correct (x : Nat) (hx : x < Adder.W) :
+theorem scan_correct (x : Nat) (hx : x < Tarn.W) :
     scan256 x = if x = 0 then 0 else x.log2 + 1 := by
   have base : Correct 1 scan1 := by
     intro x h
@@ -102,9 +102,9 @@ theorem scan_correct (x : Nat) (hx : x < Adder.W) :
   have h128 := half (k := 64) (by decide) h64
   exact half (k := 128) (by decide) h128 x hx
 
-theorem same_length (x : Nat) (hx : x < Adder.W) : bitLength ⟨x, hx⟩ = scan256 x := by
+theorem same_length (x : Nat) (hx : x < Tarn.W) : bitLength ⟨x, hx⟩ = scan256 x := by
   rw [scan_correct x hx]
-  unfold bitLength leadingZeros Adder.wclz Adder.clzW Adder.wsub
+  unfold bitLength leadingZeros Tarn.wclz Tarn.clzW Tarn.wsub
   dsimp only
   rw [Nat.mod_eq_of_lt hx]
   by_cases h : x = 0

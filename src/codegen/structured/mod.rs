@@ -664,7 +664,7 @@ pub fn try_link(mut code: Vec<u8>, parts: &[(usize, &Structured)]) -> Result<Vec
 /// would overflow a shared data offset.
 pub fn link(code: Vec<u8>, parts: &[(usize, &Structured)]) -> Vec<u8> {
     try_link(code, parts).unwrap_or_else(|why| {
-        eprintln!("adder: linking failed: {why}");
+        eprintln!("tarn: linking failed: {why}");
         std::process::exit(1)
     })
 }

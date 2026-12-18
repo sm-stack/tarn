@@ -16,7 +16,7 @@ pub(super) fn input(arg: &str) -> Result<Vec<u8>> {
 fn literal(statement: &str) -> Result<Vec<u8>> {
     let mut defs = statement.lines().filter_map(|line| {
         line.strip_prefix(
-            "@[irreducible] def code : _root_.List _root_.Nat := _root_.Adder.bytesOf ",
+            "@[irreducible] def code : _root_.List _root_.Nat := _root_.Tarn.bytesOf ",
         )
     });
     let (len, hex) = defs
@@ -295,11 +295,11 @@ fn bytecode_axioms(report: &str) -> Result<&str> {
 fn core_hashes(core: &Path) -> Result<Vec<(&'static str, String)>> {
     let mut hashes = Vec::new();
     for (name, expected) in [
-        ("Lang.lean", env!("ADDER_CORE_Lang")),
-        ("Plain.lean", env!("ADDER_CORE_Plain")),
-        ("Evm.lean", env!("ADDER_CORE_Evm")),
-        ("Check.lean", env!("ADDER_CORE_Check")),
-        ("Core.lean", env!("ADDER_CORE_Core")),
+        ("Lang.lean", env!("TARN_CORE_Lang")),
+        ("Plain.lean", env!("TARN_CORE_Plain")),
+        ("Evm.lean", env!("TARN_CORE_Evm")),
+        ("Check.lean", env!("TARN_CORE_Check")),
+        ("Core.lean", env!("TARN_CORE_Core")),
     ] {
         let source = fs::read(core.join(name))?;
         let actual = format!("{:x}", Sha256::digest(&source));
@@ -321,7 +321,7 @@ impl Project {
         supplied: Option<Vec<u8>>,
         supplied_rom: Option<Vec<u8>>,
     ) -> Result<()> {
-        let core = self.formal(Path::new(".."))?.join("Adder");
+        let core = self.formal(Path::new(".."))?.join("Tarn");
         let files = sources()?;
         for file in &files {
             scan(file.strip_prefix("..")?, &fs::read_to_string(file)?)?;
@@ -359,7 +359,7 @@ impl Project {
             )
             .map_err(|e| {
                 format!(
-                    "{e}\nIf you rebuilt the project, run adder verify to refresh Statements.lean."
+                    "{e}\nIf you rebuilt the project, run tarn verify to refresh Statements.lean."
                 )
             })?;
         }
@@ -490,7 +490,7 @@ mod tests {
 
     #[test]
     fn literal_includes_leading_zeroes_and_exact_size() {
-        let prefix = "@[irreducible] def code : _root_.List _root_.Nat := _root_.Adder.bytesOf ";
+        let prefix = "@[irreducible] def code : _root_.List _root_.Nat := _root_.Tarn.bytesOf ";
         assert_eq!(literal(&format!("{prefix}2 0x0001")).unwrap(), [0, 1]);
         assert!(literal(&format!("{prefix}1 0x0001")).is_err());
         assert!(compare(&[0, 1], &[0, 1, 0])

@@ -1,6 +1,6 @@
 # Falcon-512 with Keccak-CTR
 
-[Lean source](src/Main.lean) · [Manifest](Adder.toml) · [All benchmarks](../README.md)
+[Lean source](src/Main.lean) · [Manifest](Tarn.toml) · [All benchmarks](../README.md)
 
 The ETHFALCON variant checks compressed signatures with a prepared NTT
 key. KAT 16 costs **827,495 gas** in **4,675 bytes**. Its Keccak-CTR
@@ -36,15 +36,15 @@ the following commands.
 
 ```sh
 export LEAN_NUM_THREADS=2 CHECK_JOBS=2 CARGO_BUILD_JOBS=2
-(cd formal && lake build Adder)
+(cd formal && lake build Tarn)
 cargo build --release --workspace
 export PATH="$PWD/target/release:$PATH"
 cd benchmarks/falcon512
-adder test
-adder build --strict-trials -j 2
-adder inspect
-adder verify -j 2
-adder audit -j 2
+tarn test
+tarn build --strict-trials -j 2
+tarn inspect
+tarn verify -j 2
+tarn audit -j 2
 forge test -vv
 make CHECK_JOBS=2 fetch
 make CHECK_JOBS=2 vectors

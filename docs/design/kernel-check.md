@@ -14,11 +14,11 @@ and route proofs. Preserve all inputs of the selected build together.
 
 | Generator | Role |
 | --- | --- |
-| [Gen](../../formal/Adder/Gen/Gen.lean) | Data declarations, instruction tables, segments and scalar facts |
-| [GenArr](../../formal/Adder/Gen/GenArr.lean) | Array views, path bounds and lowering |
-| [GenTree](../../formal/Adder/Gen/GenTree.lean) | Large scalar proof dependencies |
-| [GenBundle](../../formal/Adder/Gen/GenBundle.lean) | Linked endpoints and Main |
-| [GenHandoff](../../formal/Adder/Gen/GenHandoff.lean) | Continuations between array transfers |
+| [Gen](../../formal/Tarn/Gen/Gen.lean) | Data declarations, instruction tables, segments and scalar facts |
+| [GenArr](../../formal/Tarn/Gen/GenArr.lean) | Array views, path bounds and lowering |
+| [GenTree](../../formal/Tarn/Gen/GenTree.lean) | Large scalar proof dependencies |
+| [GenBundle](../../formal/Tarn/Gen/GenBundle.lean) | Linked endpoints and Main |
+| [GenHandoff](../../formal/Tarn/Gen/GenHandoff.lean) | Continuations between array transfers |
 
 Read [layers](layers.md) for the logical separation between execution
 and refinement. Module splitting only changes the organization of the
@@ -82,7 +82,7 @@ A wave of independent checks can import a common parent.
 Transport lemmas depend on the checks they use.
 
 A large continuation can have thousands of nested binders.
-[TurnProof](../../formal/Adder/Proof/TurnProof.lean) limits elaboration
+[TurnProof](../../formal/Tarn/Proof/TurnProof.lean) limits elaboration
 information retained for intermediate contexts.
 An elaboration optimization must leave the same proof obligations.
 

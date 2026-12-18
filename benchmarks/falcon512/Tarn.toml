@@ -1,0 +1,10 @@
+name = "falcon512"
+entry = "verify"
+tarn_path = "../.."
+kernel_seconds = 120
+max_heartbeats = 16000000
+bounded_layout = true
+
+[[bench]]
+name = "ETHFALCON KAT 16"
+calldata_file = "fixtures/kat16.bin"

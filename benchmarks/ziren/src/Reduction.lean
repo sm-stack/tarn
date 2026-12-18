@@ -1,7 +1,7 @@
 import Transcript
-open Adder.Surface Ziren
-open scoped Adder.Surface.WordOps
-open Adder (choose weq wlt wiszero)
+open Tarn.Surface Ziren
+open scoped Tarn.Surface.WordOps
+open Tarn (choose weq wlt wiszero)
 open E4 FS
 set_option maxRecDepth 32000
 
@@ -12,7 +12,7 @@ namespace PCS
   let quadratic := minus (mul 1065353217 (plus a c)) b
   (minus (minus b a) quadratic,quadratic)
 
-def samples (initial target : Nat) : View (Nat × Nat × Nat) := View.withCall <| adder_do
+def samples (initial target : Nat) : View (Nat × Nat × Nat) := View.withCall <| tarn_do
   let mut digest := initial
   let mut claim := target
   let mut valid := 1
@@ -34,7 +34,7 @@ end PCS
 
 -- The second reduction observes its initial claim before its first
 -- polynomial. The remaining 49 rounds each absorb only 48 bytes.
-def reduceSecond (initial : Nat) : View (Nat × Nat × Nat) := View.withCall <| adder_do
+def reduceSecond (initial : Nat) : View (Nat × Nat × Nat) := View.withCall <| tarn_do
   let mut digest := initial
   let mut claim := E4.read secondClaim
   let mut left := 0
@@ -91,7 +91,7 @@ namespace PCS
   let (ef,gh,ij) := weights u v w
   (half ab mid ef gh ij, half mid xy ef gh ij)
 
-def terminal : View Nat := View.withCall <| adder_do
+def terminal : View Nat := View.withCall <| tarn_do
   let initial := minus 1 (E4.read tensorPoint)
   let mut ab := mul initial (E4.read 82106)
   let mut xy := initial

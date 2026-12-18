@@ -1,14 +1,14 @@
 import Circuit
-open Adder.Surface
-open scoped Adder.Surface.WordOps
-open Adder (choose weq wlt wiszero)
+open Tarn.Surface
+open scoped Tarn.Surface.WordOps
+open Tarn (choose weq wlt wiszero)
 set_option maxRecDepth 32000
 
 namespace Airbender
 open State (point mem valid seed cursor claim mixing)
 
 def decode (input : Array Nat)
-    (n : Nat) : View (Array Nat) := View.withCall <| adder_do
+    (n : Nat) : View (Array Nat) := View.withCall <| tarn_do
   unchecked do
     let run : Run := ⟨input[cursor], n⟩
     let mut s := input
@@ -35,7 +35,7 @@ def decode (input : Array Nat)
     1, 4, 12, 13, 96, 97, 98, 99, 100, 101, 102, 103, 104, 105]
   choose (weq n 106) last[i]! i
 
-def oddTranscript (s : Array Nat) : View Nat := adder_do
+def oddTranscript (s : Array Nat) : View Nat := tarn_do
   unchecked do
     let order : Array Nat := #[
       0, 1, 2, 3, 4, 5, 6, 7, 48, 49, 50, 51, 52, 53, 54, 55,
@@ -52,7 +52,7 @@ def oddTranscript (s : Array Nat) : View Nat := adder_do
     return h
 
 def evenTranscript (input : Array Nat)
-    (n : Nat) : View Nat := adder_do
+    (n : Nat) : View Nat := tarn_do
   unchecked do
     let len := ((n >>> 1) + 10*weq n 106) &&& 63
     let mut image := Array.replicate 64 (0 : Nat)
@@ -61,7 +61,7 @@ def evenTranscript (input : Array Nat)
       image[i+1] := pack input[column n (2*i)] input[column n (2*i+1)]
     View.keccakArray image 0 (len+1) 32
 
-def transcript (input : Array Nat) (n : Nat) : View Nat := adder_do
+def transcript (input : Array Nat) (n : Nat) : View Nat := tarn_do
   let mut d := 0
   if n == 74 then
     d ← oddTranscript input
@@ -70,14 +70,14 @@ def transcript (input : Array Nat) (n : Nat) : View Nat := adder_do
   return d
 
 def absorb (input : Array Nat)
-    (n : Nat) : View (Array Nat) := View.withCall <| adder_do
+    (n : Nat) : View (Array Nat) := View.withCall <| tarn_do
   unchecked do
     let d ← transcript input n
     let mut output := input
     output[seed] := keccakNat [d]
     return output
 
-def startGkr (input : Array Nat) : View (Array Nat) := View.withCall <| adder_do
+def startGkr (input : Array Nat) : View (Array Nat) := View.withCall <| tarn_do
   unchecked do
     let (start, ok) ← work (← initialSeed) 685 20
     let mut s := input
@@ -109,7 +109,7 @@ def startGkr (input : Array Nat) : View (Array Nat) := View.withCall <| adder_do
 -- Reconstruct the factored polynomial from the running claim, absorb
 -- the expanded cubic, then replace the old point by its new challenge.
 def sumcheck (input : Array Nat)
-    (rounds arity : Nat) : View (Array Nat) := View.withCall <| adder_do
+    (rounds arity : Nat) : View (Array Nat) := View.withCall <| tarn_do
   unchecked do
     let mut s := input
     let mut h := s[seed]
@@ -140,7 +140,7 @@ def sumcheck (input : Array Nat)
     return s
 
 def linesCheck (s : Array Nat)
-    (k a : Nat) : View Nat := adder_do
+    (k a : Nat) : View Nat := tarn_do
   unchecked do
     let mut v := 0
     for i in [0:10] do
@@ -154,7 +154,7 @@ def linesCheck (s : Array Nat)
       v := horner a v (choose num cross (mul x y))
     return weq (reduce v) s[claim]
 
-def compress (input : Array Nat) : View (Array Nat) := View.withCall <| adder_do
+def compress (input : Array Nat) : View (Array Nat) := View.withCall <| tarn_do
   unchecked do
     let mut s := input
     for i in [0:20] do
@@ -175,7 +175,7 @@ def compress (input : Array Nat) : View (Array Nat) := View.withCall <| adder_do
 
 -- The last layer needs only the columns, derived values and challenges. Keep the
 -- gate workspace private and transfer just the validity bit.
-def checkBase (input : Array Nat) : View (Array Nat) := adder_do
+def checkBase (input : Array Nat) : View (Array Nat) := tarn_do
   unchecked do
     let mut t := State.zeros
     for i in [0:132] do
@@ -189,7 +189,7 @@ def checkBase (input : Array Nat) : View (Array Nat) := adder_do
     output[valid] := output[valid] &&& weq rhs output[claim]
     return output
 
-def circuit (input : Array Nat) : View (Array Nat) := adder_do
+def circuit (input : Array Nat) : View (Array Nat) := tarn_do
   unchecked do
     let mut s := input
     let arities : Array Nat := #[10, 12, 18, 26, 74, 106]

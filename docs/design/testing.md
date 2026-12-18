@@ -63,7 +63,7 @@ The typed, mixed-return and region fixtures still exercise CLI behavior.
 
 Each worker owns its temporary project, manifest, generated modules,
 case files, output bytes and Forge project. A fixture copied into a
-temporary directory needs a resolved `adder_path`. Copy additional
+temporary directory needs a resolved `tarn_path`. Copy additional
 source modules and data files if a fixture begins to use them.
 
 Treat the imported formal build as read-only during a smoke run.
@@ -135,7 +135,7 @@ preserved regions, route counts and damaged dependencies.
 `split_pgo_replays_and_pins_each_winner` checks the selected linked files.
 A split without manifest cases must also work using static costs.
 
-Keep CLI coverage for `adder inspect`, `calldata_file` in tests and
+Keep CLI coverage for `tarn inspect`, `calldata_file` in tests and
 benchmarks, a returned allocation and a prefix product without explicit
 frames or a profile. The `h1a_` cases include resource wraparound,
 precompile and hash ordering, wrong answers and split helper placement.
@@ -147,7 +147,7 @@ Exercise each failure policy where it occurs. A use of
 Test a successful empty result separately from a failing call.
 Check the trace when the selected method should make no precompile call.
 
-`adder test --fuzz N` generates reproducible calldata, including malformed
+`tarn test --fuzz N` generates reproducible calldata, including malformed
 ABI heads, dynamic offsets and calls with value.
 When the source requests no precompile, compare the Lean result and
 all output bytes and check for unexpected precompile execution.
@@ -170,7 +170,7 @@ An instruction mutation needs a correct table for the changed code
 when the intended check concerns execution. Otherwise failure can
 occur at decoding before the rule is reached.
 
-`adder mutants` and `adder inject` exercise the independent Rust check.
+`tarn mutants` and `tarn inject` exercise the independent Rust check.
 The Lean generator can change code, facts or call evidence.
 See [the worked example guide](../user-guide.md#starting-an-example)
 for the Makefile targets and generator inputs.
@@ -217,7 +217,7 @@ See [the manifest example](../user-guide.md#load-complete-calldata).
 
 ## Large replay
 
-Set `ADDER_SMOKE_LARGE_PROOF=1` for an exact `large_project` run to
+Set `TARN_SMOKE_LARGE_PROOF=1` for an exact `large_project` run to
 also replay the full scalar stress bundle and reject a corrupted module.
 The default suite checks the same audit assertions on the smaller
 array/hash partition and nested contracts.

@@ -1,6 +1,6 @@
-import Adder.Prelude
-open Adder.Surface
-open scoped Adder.Surface.View
+import Tarn.Prelude
+open Tarn.Surface
+open scoped Tarn.Surface.View
 
 -- The selectorless leanxmss_test wire format. le32 uses ByteSwap.le32.
 packedLayout! Proof [
@@ -14,7 +14,7 @@ packedLayout! Proof [
 
 -- Pair adjacent base-4 digits, then nibbles. The largest byte sum is
 -- 12 and the largest total is 216, so the product has no byte carries.
-open scoped Adder.Surface.WordOps in
+open scoped Tarn.Surface.WordOps in
 @[pure] def digitSum (digits : Nat) : Nat :=
   let pairs := 0x333333333333333333333333333333333333
   let nibbles := 0x0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f
@@ -29,14 +29,14 @@ open scoped Adder.Surface.WordOps in
 def endpoint [ChainCtx] (base counts i value : Nat) : Nat :=
   let steps := (counts >>> (142 - 2*i)) &&& 3
   let step := fun j v =>
-    digest Adder.oracleCall (base, Bytes7.ofU32 i, Adder.Surface.UInt8.ofNat j, high18 v)
+    digest Tarn.oracleCall (base, Bytes7.ofU32 i, Tarn.Surface.UInt8.ofNat j, high18 v)
   let last := fun v => step 2 v
   let two := fun v => last (step 1 v)
   if steps = 0 then value else
   if steps = 1 then last value else
   if steps = 2 then two value else two (step 0 value)
 
--- Adder accepts up to 64 elements per packed array. Concatenate
+-- Tarn accepts up to 64 elements per packed array. Concatenate
 -- two halves in the same Keccak preimage, with no intermediate hash.
 def chains [CallCtx] (base counts pos offset : Nat) :=
   mapRange 36 fun j =>
@@ -44,7 +44,7 @@ def chains [CallCtx] (base counts pos offset : Nat) :=
     high18 (endpoint base counts i (loadWord (pos + 18*i)))
 
 @[internal] def leaf [CallCtx] (base counts pos : Nat) : Nat :=
-  digest Adder.oracleCall (base ||| (1 <<< 32), Bytes8.zero,
+  digest Tarn.oracleCall (base ||| (1 <<< 32), Bytes8.zero,
     chains base counts pos 0, chains base counts pos 36)
 
 -- Bit i orders the children. The address authenticates level i+1
@@ -53,22 +53,22 @@ def parent [ChainCtx] (base index i node sibling : Nat) : Nat :=
   let right := (index &&& (1 <<< i)) != 0
   let l := if right then sibling else node
   let r := if right then node else sibling
-  digest Adder.oracleCall (base, Bytes8.tree (i+1) index, high18 l, high18 r)
+  digest Tarn.oracleCall (base, Bytes8.tree (i+1) index, high18 l, high18 r)
 
 @[internal] def climb [CallCtx] (base index pos start : Nat) : Nat :=
   foldRange 0 32 start fun i node =>
     parent base index i node (loadWord (pos + 18*i))
 
-open scoped Adder.Surface.WordOps in
+open scoped Tarn.Surface.WordOps in
 def verify : View (List Nat) :=
-  Proof.parse fun p => View.withCall <| adder_do
+  Proof.parse fun p => View.withCall <| tarn_do
     let root := high18 (loadWord p.root)
     let param := high18 (loadWord p.param)
     let h := keccakPacked (KeccakPart.parts (high18 (loadWord p.randomizer), param, root, frame,
       loadWord p.message, high4 (loadWord (p.message + 32)), high4 (p.index <<< 224)))
     let digits := h >>> 112
     require! digitSum digits == 147
-    let start := leaf (param.padded ||| p.index) (Adder.wnot digits) p.valuesOffset
+    let start := leaf (param.padded ||| p.index) (Tarn.wnot digits) p.valuesOffset
     let tree := param.padded ||| (2 <<< 32)
     let reached := climb tree p.index p.siblingsOffset start
     let valid := ((reached ^^^ root.word) >>> 112) == 0

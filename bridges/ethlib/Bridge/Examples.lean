@@ -1,7 +1,7 @@
 import Bridge
 
 namespace Osaka.Examples
-open EthLib.Execution.Evm Adder
+open EthLib.Execution.Evm Tarn
 open EthLib.Execution.State (TransactionState)
 
 private theorem advance_run {e f : Frame} {b : Nat} (h : e.gas ≤ b) (live : e.running = true)
@@ -78,7 +78,7 @@ theorem coverage_needed (msg : Msg) (s : TransactionState) (u : Substate) (cd : 
   · rintro y ⟨_|fuel,h⟩
     · cases h
     · rw [exec] at h
-      have fail : Adder.step cd (bytes exampleCode) fresh = .fail := rfl
+      have fail : Tarn.step cd (bytes exampleCode) fresh = .fail := rfl
       unfold fresh at fail
       rw [fail] at h
       cases h
@@ -123,11 +123,11 @@ theorem high_address (cd : Call) (addr : Nat) (high : addr ≥ 2^160) :
   · simp [execI, high]
   · decide +kernel
 
--- Adder has no corresponding transition at these Osaka instructions.
+-- Tarn has no corresponding transition at these Osaka instructions.
 theorem missing_steps (cd : Call) (e : Frame) (hp : e.pc < e.code.size)
     (op : e.code[e.pc] = 0x00 ∨ e.code[e.pc] = 0x0b ∨ e.code[e.pc] = 0x3f ∨
       e.code[e.pc] = 0xfe) :
-    Adder.step cd (bytes e.code) (view e) = .fail ∧
+    Tarn.step cd (bytes e.code) (view e) = .fail ∧
     EthLib.Execution.Evm.step .fusaka e =
       (if e.code[e.pc] = 0x00 then StepResult.next <$> stopStep e
        else if e.code[e.pc] = 0x0b then
@@ -135,20 +135,20 @@ theorem missing_steps (cd : Call) (e : Frame) (hp : e.pc < e.code.size)
        else if e.code[e.pc] = 0x3f then StepResult.next <$> extcodehashStep e
        else .error (.invalidOpcode 0xfe)) := by
   have pc : (view e).pc = e.pc := rfl
-  rw [Adder.step,pc,drop_eq,front _ hp]
+  rw [Tarn.step,pc,drop_eq,front _ hp]
   simp only [EthLib.Execution.Evm.step, stepWith, dite_eq_left hp]
   rcases op with h | h | h | h <;> rw [h] <;> exact ⟨rfl,rfl⟩
 
 theorem fallthrough (cd : Call) (e : Frame) (hp : e.code.size ≤ e.pc) :
-    Adder.step cd (bytes e.code) (view e) = .fail ∧
+    Tarn.step cd (bytes e.code) (view e) = .fail ∧
     EthLib.Execution.Evm.step .fusaka e = (StepResult.next <$> stopStep e) := by
   have pc : (view e).pc = e.pc := rfl
-  rw [Adder.step,pc,drop_eq,List.drop_eq_nil_of_le (by simpa)]
+  rw [Tarn.step,pc,drop_eq,List.drop_eq_nil_of_le (by simpa)]
   simp only [EthLib.Execution.Evm.step, stepWith, dite_eq_right (Nat.not_lt.mpr hp)]
   exact ⟨rfl,rfl⟩
 
 -- Compile the zero-output graph (a single line "O") with
--- adder lean empty.graph out empty. The checked runtime is 5f5ff3.
+-- tarn lean empty.graph out empty. The checked runtime is 5f5ff3.
 def emptyCode : ByteArray := ⟨#[0x5f, 0x5f, 0xf3]⟩
 def emptyEntry (_ : Call) : May (List Nat) := .ok []
 
@@ -172,7 +172,7 @@ private theorem input_ok (m : Msg) (s : TransactionState) (u : Substate) (g : Na
 private inductive LocalRun : Frame → Prop where
   | halt {e} (h : e.running = false) : LocalRun e
   | next {e f} (step : EthLib.Execution.Evm.step .fusaka e = .ok (.next f))
-      (localOp : ∀ n, decode (Adder.drop e.pc (bytes e.code)) ≠ some (.extcodecopy,n))
+      (localOp : ∀ n, decode (Tarn.drop e.pc (bytes e.code)) ≠ some (.extcodecopy,n))
       (noCall : ¬ AtCall e) (tail : LocalRun f) : LocalRun e
 
 private theorem LocalRun.reachable {root result e z : Frame} (run : LocalRun root)
@@ -221,7 +221,7 @@ theorem verified_empty (msg : Msg) (s : TransactionState) (u : Substate) :
     (advance_run (b := 4) (Nat.zero_le _) rfl cz).trans (end_run (Nat.zero_le _) rfl)
   have trace : LocalRun a := by
     refine .next ab ?_ ?_ (.next bc ?_ ?_ (.next cz ?_ ?_ (.halt rfl)))
-    all_goals simp [AtCall, c, b, a, start, startFrame, emptyCode, m, bytes, Adder.drop, decode, opInstr, splitN]
+    all_goals simp [AtCall, c, b, a, start, startFrame, emptyCode, m, bytes, Tarn.drop, decode, opInstr, splitN]
   have matchesEnv : Matching (inputOf m).chain a z false := by
     intro e t vis live _
     cases trace.reachable vis with

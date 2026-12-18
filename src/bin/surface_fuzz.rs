@@ -2,8 +2,8 @@
 //! several `@[external]` methods: nested branches over typed inputs, a loop
 //! that breaks, requires and throws over a mutable array, `@[internal]`
 //! frames, a table, and precompiles under a condition beside the rest. Each
-//! contract goes through `adder check`, both builds, `adder test --fuzz`
-//! and, where asked, `adder verify`. revm then runs the fast and the
+//! contract goes through `tarn check`, both builds, `tarn test --fuzz`
+//! and, where asked, `tarn verify`. revm then runs the fast and the
 //! optimized runtime on edge inputs: they must agree, call a precompile
 //! only where the source asks for one, and the optimized one must not cost
 //! a quarter more. A failure names its stage, its seed and the shape of
@@ -165,8 +165,8 @@ fn table(r: &mut Rng) -> Method {
     let entries = (0..n).map(|_| r.pick(65536).to_string()).collect::<Vec<_>>().join(", ");
     let mask = n - 1;
     let (name, body) = match r.pick(2) {
-        0 => ("one", format!("Adder.wadd table[Adder.wand i.val {mask}]! {k}")),
-        _ => ("two", format!("Adder.wadd (Adder.wxor table[Adder.wand i.val {mask}]! table[Adder.wand (Adder.wshr 8 i.val) {mask}]!) 0")),
+        0 => ("one", format!("Tarn.wadd table[Tarn.wand i.val {mask}]! {k}")),
+        _ => ("two", format!("Tarn.wadd (Tarn.wxor table[Tarn.wand i.val {mask}]! table[Tarn.wand (Tarn.wshr 8 i.val) {mask}]!) 0")),
     };
     let calls = [U256::ZERO, U256::ONE, word(mask as u64), word(n as u64), word(0x1234), U256::MAX]
         .into_iter()
@@ -185,13 +185,13 @@ fn table(r: &mut Rng) -> Method {
 
 fn frame(r: &mut Rng) -> Method {
     let k = 2 + r.pick(29);
-    let mix = r.of(&["Adder.wadd (Adder.wmul a K) b", "Adder.wxor (Adder.wadd a b) (Adder.wmul b K)", "Adder.wsub (Adder.wmul a a) (Adder.wand b K)"]);
+    let mix = r.of(&["Tarn.wadd (Tarn.wmul a K) b", "Tarn.wxor (Tarn.wadd a b) (Tarn.wmul b K)", "Tarn.wsub (Tarn.wmul a a) (Tarn.wand b K)"]);
     let mix = mix.replace('K', &k.to_string());
     let (name, more, body) = match r.pick(4) {
-        0 => ("twice", "", "Adder.wadd (mix x.val y.val) (mix y.val x.val)".to_string()),
+        0 => ("twice", "", "Tarn.wadd (mix x.val y.val) (mix y.val x.val)".to_string()),
         1 => ("nested", "", "mix (mix x.val y.val) x.val".to_string()),
-        2 => ("frame in a frame", "@[internal] def twice (a : Nat) := mix (mix a a) a\n", "Adder.wadd (twice x.val) (mix y.val x.val)".to_string()),
-        _ => ("product", "", format!("Adder.wmul (mix x.val {k}) (mix y.val x.val)")),
+        2 => ("frame in a frame", "@[internal] def twice (a : Nat) := mix (mix a a) a\n", "Tarn.wadd (twice x.val) (mix y.val x.val)".to_string()),
+        _ => ("product", "", format!("Tarn.wmul (mix x.val {k}) (mix y.val x.val)")),
     };
     let (z, o) = (U256::ZERO, U256::ONE);
     let calls = [(z, z), (o, z), (U256::MAX, o), (word(5), U256::MAX), (U256::MAX, U256::MAX), (word(0xabcdef), word(77))]
@@ -203,7 +203,7 @@ fn frame(r: &mut Rng) -> Method {
         shape: format!("frame({name})"),
         source: format!(
             // The sum with 0 is a word whatever `mix` ends in.
-            "@[internal] def mix (a b : Nat) := {mix}\n{more}@[external] def framed (x : U256) (y : Bytes32) : U256 :=\n  ⟨Adder.wadd ({body}) 0, Nat.mod_lt _ (by decide)⟩\n"
+            "@[internal] def mix (a b : Nat) := {mix}\n{more}@[external] def framed (x : U256) (y : Bytes32) : U256 :=\n  ⟨Tarn.wadd ({body}) 0, Nat.mod_lt _ (by decide)⟩\n"
         ),
         signature: "framed(uint256,bytes32)",
         calls,
@@ -245,13 +245,13 @@ fn turns(r: &mut Rng) -> Method {
     if array {
         if guarded {
             said.push("set under a condition");
-            body += &format!("    if i < n then xs := xs.set! i (Adder.wadd n {k})\n");
+            body += &format!("    if i < n then xs := xs.set! i (Tarn.wadd n {k})\n");
         } else {
-            body += "    xs := xs.set! i (Adder.wadd n i)\n";
+            body += "    xs := xs.set! i (Tarn.wadd n i)\n";
         }
-        body += "    acc := Adder.wadd acc xs[i]!\n";
+        body += "    acc := Tarn.wadd acc xs[i]!\n";
     } else {
-        body += &format!("    acc := Adder.wadd (Adder.wmul acc {k}) i\n");
+        body += &format!("    acc := Tarn.wadd (Tarn.wmul acc {k}) i\n");
     }
     let calls = (0..8)
         .map(word)
@@ -262,7 +262,7 @@ fn turns(r: &mut Rng) -> Method {
     Method {
         shape: format!("loop({m} turns{})", said.iter().map(|s| format!(", {s}")).collect::<String>()),
         source: format!(
-            "def turns (n : Nat) : May Nat := kernel_do\n{body}  return acc\n@[external] def walk (x : U256) : May U256 := kernel_do\n  let z ← turns x.val\n  return ⟨Adder.wadd z 0, Nat.mod_lt _ (by decide)⟩\n"
+            "def turns (n : Nat) : May Nat := kernel_do\n{body}  return acc\n@[external] def walk (x : U256) : May U256 := kernel_do\n  let z ← turns x.val\n  return ⟨Tarn.wadd z 0, Nat.mod_lt _ (by decide)⟩\n"
         ),
         signature: "walk(uint256)",
         calls,
@@ -344,17 +344,17 @@ fn stages(r: &mut Rng) -> Method {
     let rejected = 1 + r.pick(4) as u64;
     Method {
         shape: format!("nested require(x < {limit}, x != {rejected})"),
-        source: format!(r#"@[internal] def innerStage (a : Array Nat) (x : Nat) : View Nat := adder_do
+        source: format!(r#"@[internal] def innerStage (a : Array Nat) (x : Nat) : View Nat := tarn_do
   require! decide (x < {limit}), []
-  return Adder.wadd a[0]! x
-@[internal] def outerStage (a : Array Nat) (x : Nat) : View Nat := adder_do
+  return Tarn.wadd a[0]! x
+@[internal] def outerStage (a : Array Nat) (x : Nat) : View Nat := tarn_do
   let y ← innerStage a x
   require! decide (x ≠ {rejected}), []
-  return Adder.wadd y x
-@[external] def staged (x : U256) : View U256 := adder_do
+  return Tarn.wadd y x
+@[external] def staged (x : U256) : View U256 := tarn_do
   let a := #[x.val, x.val]
   let z ← outerStage a x.val
-  return ⟨Adder.wadd z 1, by exact Nat.mod_lt _ (by decide)⟩
+  return ⟨Tarn.wadd z 1, by exact Nat.mod_lt _ (by decide)⟩
 "#),
         signature: "staged(uint256)",
         calls: [0, rejected, limit - 1, limit].into_iter().map(word).chain([U256::MAX])
@@ -371,15 +371,15 @@ fn branches(r: &mut Rng) -> Method {
         source: format!(r#"def chooseArray (f : Nat → Nat → Nat) (x : Nat) : May Nat := kernel_do
   let init := Array.replicate 2 (0 : Nat)
   let pair := fun (p q : Nat) => (init.set! 0 p).set! 1 q
-  let a := if x = 0 then pair x (Adder.wadd x {k})
-           else if x = 1 then pair (Adder.wadd x 1) x
-           else if x = 2 then pair x (Adder.wmul x {k})
-           else if x = 3 then pair (Adder.wadd x {k}) x
-           else pair (Adder.wadd x {wide}) x
+  let a := if x = 0 then pair x (Tarn.wadd x {k})
+           else if x = 1 then pair (Tarn.wadd x 1) x
+           else if x = 2 then pair x (Tarn.wmul x {k})
+           else if x = 3 then pair (Tarn.wadd x {k}) x
+           else pair (Tarn.wadd x {wide}) x
   return f a[0]! a[1]!
 @[external] def choose (x : U256) : May U256 := kernel_do
-  let z ← chooseArray Adder.{op} x.val
-  return ⟨Adder.wadd z 0, Nat.mod_lt _ (by decide)⟩
+  let z ← chooseArray Tarn.{op} x.val
+  return ⟨Tarn.wadd z 0, Nat.mod_lt _ (by decide)⟩
 "#),
         signature: "choose(uint256)",
         calls: (0..5).map(word).chain([U256::MAX])
@@ -426,7 +426,7 @@ fn generate(seed: u64, frontend: bool) -> (String, Vec<Method>) {
     } else {
         mixed(seed, rng)
     };
-    let mut src = String::from("import Adder.Precompiles\nimport Adder.Surface.Forward\nopen Adder.Surface\nopen scoped Adder.Surface.Unchecked\n\n");
+    let mut src = String::from("import Tarn.Precompiles\nimport Tarn.Surface.Forward\nopen Tarn.Surface\nopen scoped Tarn.Surface.Unchecked\n\n");
     for m in &methods {
         src += &m.source;
         src.push('\n');
@@ -441,7 +441,7 @@ fn shapes(methods: &[Method]) -> String {
 /// What a stage past its time says first in its log.
 const TIMEOUT: &str = "no end within";
 
-/// Runs `adder` in a project and gives its log; an error holds the log.
+/// Runs `tarn` in a project and gives its log; an error holds the log.
 /// The run is a process group of its own: past its time the whole group
 /// is killed, so that no `lake` or `lean` it started goes on alone.
 fn execute(bin: &Path, dir: &Path, args: &[&str], seconds: u64) -> std::result::Result<String, String> {
@@ -480,7 +480,7 @@ fn execute(bin: &Path, dir: &Path, args: &[&str], seconds: u64) -> std::result::
 /// Lean failed, the reason is the line after it, or Lean's own error.
 fn why(log: &str) -> String {
     let lines: Vec<&str> = log.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
-    let at = lines.iter().position(|l| l.contains("[E") || l.contains("error:") || l.contains("adder:") || l.contains("panicked")).unwrap_or(0);
+    let at = lines.iter().position(|l| l.contains("[E") || l.contains("error:") || l.contains("tarn:") || l.contains("panicked")).unwrap_or(0);
     let mut said: String = lines.get(at).copied().unwrap_or("no message").into();
     if said.contains("\"lake\"") {
         let reason = match lines.get(at + 1) {
@@ -508,7 +508,7 @@ struct Options {
     verify: u64,
     fuzz: u64,
     keep: Option<std::path::PathBuf>,
-    /// Seconds a stage may take, and `adder verify`.
+    /// Seconds a stage may take, and `tarn verify`.
     stage: u64,
     proof: u64,
 }
@@ -542,14 +542,14 @@ fn run(bin: &Path, root: &Path, seed: u64, options: &Options, verified: &mut u64
     // Discovery must leave its higher-order signature inline.
     let frames = if options.frontend { "[build]\nframes = \"auto\"\n" } else { "" };
     fs::write(
-        dir.join("Adder.toml"),
+        dir.join("Tarn.toml"),
         format!(
-            "name = \"sample\"\nadder_path = {}\nbounded_layout = true\nmax_heartbeats = 24000000\nkernel_seconds = 120\n{frames}",
+            "name = \"sample\"\ntarn_path = {}\nbounded_layout = true\nmax_heartbeats = 24000000\nkernel_seconds = 120\n{frames}",
             toml::Value::String(root.display().to_string())
         ),
     )?;
     let mut failures: Vec<Failure> = vec![];
-    let runtime = || fs::read_to_string(dir.join(".adder/out/sample.hex")).map(|s| evmrun::from_hex(s.trim()));
+    let runtime = || fs::read_to_string(dir.join(".tarn/out/sample.hex")).map(|s| evmrun::from_hex(s.trim()));
     // Without both runtimes there is nothing to compare: the seed ends.
     let mut codes = vec![];
     for (stage, args) in [("check", vec!["check"]), ("build --fast", vec!["build", "--fast"]), ("build", vec!["build", "--opt-jobs", "2"])] {
@@ -665,15 +665,15 @@ fn main() -> Result<()> {
         }
     }
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let bin = env::current_exe()?.with_file_name("adder");
+    let bin = env::current_exe()?.with_file_name("tarn");
     if !bin.exists() {
         let mut cmd = Command::new("cargo");
-        cmd.current_dir(root).args(["build", "--bin", "adder"]);
+        cmd.current_dir(root).args(["build", "--bin", "tarn"]);
         if !cfg!(debug_assertions) {
             cmd.arg("--release");
         }
         if !cmd.status()?.success() {
-            return Err("adder build failed".into());
+            return Err("tarn build failed".into());
         }
     }
     let (mut failed, mut verified) = (0, 0);
@@ -705,7 +705,7 @@ fn main() -> Result<()> {
             kinds.entry((stage, kind(&what))).or_default().push(seed);
         }
     }
-    println!("{seeds} seeds, {failed} failed, {verified} taken to adder verify");
+    println!("{seeds} seeds, {failed} failed, {verified} taken to tarn verify");
     for ((stage, kind), seeds) in &kinds {
         println!("  {stage} · seeds {seeds:?} · {kind}");
     }

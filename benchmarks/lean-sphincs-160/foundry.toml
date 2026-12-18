@@ -4,8 +4,8 @@ evm_version = "osaka"
 optimizer = true
 optimizer_runs = 1000000
 via_ir = true
-out = ".adder/forge-out"
-cache_path = ".adder/forge-cache"
+out = ".tarn/forge-out"
+cache_path = ".tarn/forge-cache"
 isolate = false
 gas_limit = "18446744073709551615"
 fs_permissions = [{ access = "read", path = "./test" }]

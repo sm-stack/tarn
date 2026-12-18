@@ -1,7 +1,7 @@
 use super::*;
 
 fn expect(dir: &Path, args: &[&str], message: Option<&str>) -> Result {
-    let out = Command::new(root().join("target/release/adder"))
+    let out = Command::new(root().join("target/release/tarn"))
         .current_dir(dir)
         .args(args)
         .output()?;
@@ -24,7 +24,7 @@ pub fn check(project: &str) -> Result {
     let tmp = tempfile::tempdir()?;
     let dir = tmp.path();
     if project == "broadcaster" {
-        let code = hex(&read(".adder/out/broadcaster.hex")?);
+        let code = hex(&read(".tarn/out/broadcaster.hex")?);
         for target in [0x20, 0x35, 0x57] {
             let mut pc = 0;
             while code.get(pc) != Some(&target) {
@@ -48,13 +48,13 @@ pub fn check(project: &str) -> Result {
         }
         return Ok(());
     }
-    let config = read("Adder.toml")?.replacen("\"../..\"", &serde_json::to_string(root())?, 1);
-    fs::write(dir.join("Adder.toml"), config)?;
-    for sub in ["src", "fixtures", ".adder/out"] {
+    let config = read("Tarn.toml")?.replacen("\"../..\"", &serde_json::to_string(root())?, 1);
+    fs::write(dir.join("Tarn.toml"), config)?;
+    for sub in ["src", "fixtures", ".tarn/out"] {
         copy_tree(Path::new(sub), &dir.join(sub))?;
     }
-    fs::copy(".adder/Statements.lean", dir.join(".adder/Statements.lean"))?;
-    let out = dir.join(".adder/out");
+    fs::copy(".tarn/Statements.lean", dir.join(".tarn/Statements.lean"))?;
+    let out = dir.join(".tarn/out");
     let manifest = out.join("bundle.json");
     let original = read(&manifest)?;
     let bundle: Value = serde_json::from_str(&original)?;
@@ -110,7 +110,7 @@ pub fn check(project: &str) -> Result {
     profile(None)?;
     expect(
         dir,
-        &["audit", "-j", "2", ".adder/out/sat_0.hex"],
+        &["audit", "-j", "2", ".tarn/out/sat_0.hex"],
         Some("runtime mismatch at byte"),
     )
 }

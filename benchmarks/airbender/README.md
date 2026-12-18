@@ -1,6 +1,6 @@
-# Airbender v3 on Adder
+# Airbender v3 on Tarn
 
-[Lean entry](src/Main.lean) · [Build configuration](Adder.toml) · [Differential tests](test/Airbender.t.sol)
+[Lean entry](src/Main.lean) · [Build configuration](Tarn.toml) · [Differential tests](test/Airbender.t.sol)
 
 This benchmark verifies the ZKsync Airbender `ethproofs_soundcalc` L1 wrap
 for final PC 278032. It takes the raw compressed proof as fallback calldata,
@@ -17,7 +17,7 @@ it and authorize the reporting adapter. The test registry accepts every mark.
 
 ## Osaka results
 
-With the adapter and first registry mark, Adder uses **3,219,073 gas vs
+With the adapter and first registry mark, Tarn uses **3,219,073 gas vs
 3,656,477** for the published verifier (−11.96%, or 437,404 gas saved).
 Both paths report to the same registry. Wrapped deployment costs 1,438,691
 gas more. The raw verifier uses **3,056,812 gas** (−16.40% against the
@@ -34,8 +34,8 @@ outside that theorem.
 | Path | Execution gas | Receipt gas | Deploy gas | Runtime bytes | Contracts |
 |---|---:|---:|---:|---:|---:|
 | Published verifier + setup | 3,656,477 | 5,416,633 | 8,115,905 | 37,055 | 2 |
-| **Adder wrapped** | **3,219,073** | **4,979,229** | **9,554,596** | **43,635** | **3** |
-| **Adder raw** | **3,056,812** | **4,816,968** | **9,365,194** | **43,045** | **2** |
+| **Tarn wrapped** | **3,219,073** | **4,979,229** | **9,554,596** | **43,635** | **3** |
+| **Tarn raw** | **3,056,812** | **4,816,968** | **9,365,194** | **43,045** | **2** |
 
 The adapter and first registry mark add 162,261 execution gas.
 
@@ -43,15 +43,15 @@ The registry is identical on both reporting paths. Each makes its first
 mark in a fresh instance, including five storage writes and one event.
 The registry and the preinstalled deterministic deployer are excluded
 from size, deployment and contract counts. The published pair and the
-adapter use creation transactions. Adder uses the CREATE2 proxy at
+adapter use creation transactions. Tarn uses the CREATE2 proxy at
 `0x4e59b44847b379578588920cA78FbF26c0B4956C` with salt zero.
 
 | Current deployment | Runtime bytes | Deploy gas |
 |---|---:|---:|
 | GkrWhirVerifier | 20,389 | 4,466,877 |
 | Setup | 16,666 | 3,649,028 |
-| Adder Main | 20,898 | 4,565,171 |
-| Adder satellite | 22,147 | 4,800,023 |
+| Tarn Main | 20,898 | 4,565,171 |
+| Tarn satellite | 22,147 | 4,800,023 |
 | AirbenderAdapter | 590 | 189,402 |
 
 [The Rust measurement](../../tools/bench/src/airbender.rs) subtracts 1,760,156 base and calldata gas from
@@ -138,7 +138,7 @@ The automatic split has no explicit proof weight cap. Main has weight
 12,281 and the satellite has weight 1,515. The full manifest includes
 125 Main modules and eight satellite modules.
 
-`adder audit -j 1` checked the compiled type of `Verified.bytecode`,
+`tarn audit -j 1` checked the compiled type of `Verified.bytecode`,
 matched the 20,898-byte Main runtime and the 22,147-byte satellite pin,
 and ran `leanchecker --fresh AuditReplay`. Both tamper checks passed.
 The only axioms are `[propext, Quot.sound]`. All 54 Forge tests passed.
@@ -151,11 +151,11 @@ The only axioms are `[propext, Quot.sound]`. All 54 Forge tests passed.
 
 | Check | Wall time (s) | Peak RSS (bytes) | Peak RSS (GiB) | Swaps |
 |---|---:|---:|---:|---:|
-| `adder test` | 46.23 | 2,252,619,776 | 2.098 | 0 |
-| `adder build --strict-trials -j 1 --opt-jobs 1` | 828.17 | 2,653,290,496 | 2.471 | 0 |
-| `adder inspect` | 13.71 | 2,254,585,856 | 2.100 | 0 |
-| `adder verify -j 1` | 303.41 | 2,169,438,208 | 2.020 | 0 |
-| `adder audit -j 1` | 238.87 | 3,807,100,928 | 3.546 | 0 |
+| `tarn test` | 46.23 | 2,252,619,776 | 2.098 | 0 |
+| `tarn build --strict-trials -j 1 --opt-jobs 1` | 828.17 | 2,653,290,496 | 2.471 | 0 |
+| `tarn inspect` | 13.71 | 2,254,585,856 | 2.100 | 0 |
+| `tarn verify -j 1` | 303.41 | 2,169,438,208 | 2.020 | 0 |
+| `tarn audit -j 1` | 238.87 | 3,807,100,928 | 3.546 | 0 |
 | `forge test -vv` | 0.48 | 52,543,488 | 0.049 | 0 |
 | Anvil measurement | 0.81 | 29,605,888 | 0.028 | 0 |
 
@@ -178,7 +178,7 @@ See [the upstream license](fixtures/LICENSE-MIT).
 
 Use Lean v4.36.0, Rust, Foundry 1.7.1 and solc 0.8.36 for
 the adapter and registry. The comparison deploys published creation bytes
-(solc 0.8.38, via IR, one optimizer run, Osaka). Start at the Adder root.
+(solc 0.8.38, via IR, one optimizer run, Osaka). Start at the Tarn root.
 
 ```sh
 export ELAN_TOOLCHAIN="$(cat formal/lean-toolchain)" CARGO_BUILD_JOBS=2 RAYON_NUM_THREADS=2
@@ -187,11 +187,11 @@ cargo build --release --workspace
 export PATH="$PWD/target/release:$PATH"
 export LEAN_NUM_THREADS=1 CHECK_JOBS=1
 cd benchmarks/airbender
-adder test
-adder build --strict-trials -j 1 --opt-jobs 1
-adder inspect
-adder verify -j 1
-adder audit -j 1
+tarn test
+tarn build --strict-trials -j 1 --opt-jobs 1
+tarn inspect
+tarn verify -j 1
+tarn audit -j 1
 cargo run --release -p bench -- airbender-pins
 git diff --exit-code -- adapter/Pins.sol
 forge test -vv
@@ -199,12 +199,12 @@ cargo run --release -p bench -- airbender-measure
 ```
 
 The Rust helper saves the three `evmrun prof` reports in
-`.adder/measure/{published,raw,wrapped}.txt`. To repeat the raw profile
+`.tarn/measure/{published,raw,wrapped}.txt`. To repeat the raw profile
 for this two-contract bundle, run
 
 ```sh
 sat=$(sed -n 's/.*SAT_0 = address(bytes20(hex"\([0-9a-f]*\)")).*/\1/p' adapter/Pins.sol)
-evmrun prof .adder/out/airbender.hex file:.adder/measure/proof.hex "0x$sat=.adder/out/sat_0.hex"
+evmrun prof .tarn/out/airbender.hex file:.tarn/measure/proof.hex "0x$sat=.tarn/out/sat_0.hex"
 ```
 
 Foundry checks empty input and the proof extended with 12 zero bytes.
@@ -216,7 +216,7 @@ the source modules, run the following from this benchmark directory.
 
 ```sh
 (
-  cd .adder
+  cd .tarn
   mkdir -p replay
   lake env lean -R ../src -o replay/Main.olean ../src/Main.lean
   lake env sh -c 'export LEAN_PATH="replay:$LEAN_PATH"; lean --run ../test/Replay.lean'

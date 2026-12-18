@@ -1,14 +1,14 @@
-import Adder.Prelude
-open Adder.Surface Adder.Surface.View
+import Tarn.Prelude
+open Tarn.Surface Tarn.Surface.View
 
-open scoped Adder.Surface.WordOps
+open scoped Tarn.Surface.WordOps
 
 @[pure] def bitAt (x i : Nat) := (x >>> i) &&& 1
 
 @[pure] def xtime (x : Nat) := ((x <<< 1) &&& 15) ^^^ ((x >>> 3) * 3)
 
 
-def BinaryScalar.compute : View (List Nat) := adder_do
+def BinaryScalar.compute : View (List Nat) := tarn_do
   let n ← View.loadWord 256
   require! n == 256
   let mut z0 := 0

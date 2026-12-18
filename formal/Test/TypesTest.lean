@@ -1,6 +1,6 @@
-import Adder.Prelude
-open scoped Adder.Surface.Unchecked
-namespace Adder.TypesTest
+import Tarn.Prelude
+open scoped Tarn.Surface.Unchecked
+namespace Tarn.TypesTest
 
 def pairSingle (x y : U256) : May (U256 × U256) := kernel_do return (x + y, y - x)
 plain_kernel pairSingle
@@ -86,4 +86,4 @@ run_cmd do
     for dep in ← collectAxioms n do
       unless [``propext, ``Quot.sound].contains dep do throwError "{n} depends on {dep}"
 
-end Adder.TypesTest
+end Tarn.TypesTest

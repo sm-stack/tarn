@@ -1,10 +1,10 @@
 /- Falcon-512 verification with ZKNOX Keccak-CTR and a prepared public key.
    The caller must authenticate the key and bind the message. -/
-import Adder.Swar
+import Tarn.Swar
 import Tables
-open Adder.Surface Adder.Swar
-open Adder.Surface.View
-open Adder.Surface.WordOps
+open Tarn.Surface Tarn.Swar
+open Tarn.Surface.View
+open Tarn.Surface.WordOps
 
 @[pure] private abbrev sigBound : Nat := 34034726
 @[pure] private abbrev rejectBound : Nat := 61445
@@ -21,7 +21,7 @@ packedLayout! FalconHeader [
 @[pure] private abbrev modulus : Nat := 12289
 
 -- The stage geometry keeps all four indices inside the 512-word buffer.
-private def forwardStep (input : Array Nat) (j shift : Nat) : View (Array Nat) := adder_do
+private def forwardStep (input : Array Nat) (j shift : Nat) : View (Array Nat) := tarn_do
   let mut a := input
   unchecked do
     let d := 1 <<< shift
@@ -36,17 +36,17 @@ private def forwardStep (input : Array Nat) (j shift : Nat) : View (Array Nat) :
     let e := c + d
     let u := a[i]
     let v := a[b]
-    let w := Adder.wmulmod a[c] z modulus
-    let x := Adder.wmulmod a[e] z modulus
-    let p := Adder.wmulmod (v+x) l modulus
-    let q := Adder.wmulmod (v+modulus-x) r modulus
+    let w := Tarn.wmulmod a[c] z modulus
+    let x := Tarn.wmulmod a[e] z modulus
+    let p := Tarn.wmulmod (v+x) l modulus
+    let q := Tarn.wmulmod (v+modulus-x) r modulus
     a[i] := (u+w+p) % modulus
     a[b] := (u+w+modulus-p) % modulus
     a[c] := (u+modulus-w+q) % modulus
     a[e] := (u+2*modulus-w-q) % modulus
     return a
 
-private def inverseStep (input : Array Nat) (j shift : Nat) : View (Array Nat) := adder_do
+private def inverseStep (input : Array Nat) (j shift : Nat) : View (Array Nat) := tarn_do
   let mut a := input
   unchecked do
     let d := 1 <<< shift
@@ -63,18 +63,18 @@ private def inverseStep (input : Array Nat) (j shift : Nat) : View (Array Nat) :
     let v := a[b]
     let w := a[c]
     let x := a[e]
-    let p := Adder.wmulmod (v+modulus-u) l modulus
-    let q := Adder.wmulmod (x+modulus-w) r modulus
+    let p := Tarn.wmulmod (v+modulus-u) l modulus
+    let q := Tarn.wmulmod (x+modulus-w) r modulus
     a[i] := (u+v+w+x) % modulus
     a[b] := (p+q) % modulus
-    a[c] := Adder.wmulmod (w+x+2*modulus-u-v) z modulus
-    a[e] := Adder.wmulmod (q+modulus-p) z modulus
+    a[c] := Tarn.wmulmod (w+x+2*modulus-u-v) z modulus
+    a[e] := Tarn.wmulmod (q+modulus-p) z modulus
     return a
 
-private def verifyBody (len key salt payload : Nat) : View (List Nat) := adder_do
+private def verifyBody (len key salt payload : Nat) : View (List Nat) := tarn_do
   -- Check each packed group before decoding.
   for i in [0:32] do
-    let packed ← View.loadWord (Adder.wadd key (Adder.wmul 32 i))
+    let packed ← View.loadWord (Tarn.wadd key (Tarn.wmul 32 i))
     let valid := inRange16 modulus packed
     require! valid != 0
 
@@ -84,8 +84,8 @@ private def verifyBody (len key salt payload : Nat) : View (List Nat) := adder_d
     let mut bit := payload * 8
     let mut norm := 0
     for i in [0:degree] do
-      let x := (← View.loadWord (Adder.wshr 3 bit)) <<< (bit &&& 7)
-      let hi := Adder.wclz (x <<< 8)
+      let x := (← View.loadWord (Tarn.wshr 3 bit)) <<< (bit &&& 7)
+      let hi := Tarn.wclz (x <<< 8)
       require! hi < 16
       let mag := (hi <<< 7) + ((x <<< 1) >>> 249)
       let negative := (x >>> 255) != 0
@@ -94,7 +94,7 @@ private def verifyBody (len key salt payload : Nat) : View (List Nat) := adder_d
       norm := norm + mag * mag
       a[i] := if negative then modulus - mag else mag
     require! ((bit + 7) >>> 3) == (← View.calldataLength)
-    require! ((← View.loadWord (Adder.wshr 3 bit)) <<< (bit &&& 7)) == 0
+    require! ((← View.loadWord (Tarn.wshr 3 bit)) <<< (bit &&& 7)) == 0
     require! norm <= sigBound
 
     -- Two Cooley-Tukey stages per pass. Insert two zero bits at
@@ -110,11 +110,11 @@ private def verifyBody (len key salt payload : Nat) : View (List Nat) := adder_d
       let i := j*2
       let t := lastStage[j]
       let u := a[i]
-      let v := Adder.wmulmod a[i + 1] (t &&& u16Mask) modulus
-      let p := Adder.wmulmod (u+v) (Adder.wshr 240 (← View.loadWord (Adder.wadd key (Adder.wmul 2 i)))) modulus
-      let q := Adder.wmulmod (u+modulus-v) (Adder.wshr 240 (← View.loadWord (Adder.wadd (Adder.wadd key (Adder.wmul 2 i)) 2))) modulus
+      let v := Tarn.wmulmod a[i + 1] (t &&& u16Mask) modulus
+      let p := Tarn.wmulmod (u+v) (Tarn.wshr 240 (← View.loadWord (Tarn.wadd key (Tarn.wmul 2 i)))) modulus
+      let q := Tarn.wmulmod (u+modulus-v) (Tarn.wshr 240 (← View.loadWord (Tarn.wadd (Tarn.wadd key (Tarn.wmul 2 i)) 2))) modulus
       a[i] := (p+q) % modulus
-      a[i + 1] := Adder.wmulmod (q+modulus-p) (t >>> 16) modulus
+      a[i + 1] := Tarn.wmulmod (q+modulus-p) (t >>> 16) modulus
 
     -- Paired Gentleman-Sande stages in reverse order. Mirror each
     -- stage (exponents sum to 512), swap children and reverse each
@@ -125,7 +125,7 @@ private def verifyBody (len key salt payload : Nat) : View (List Nat) := adder_d
         a ← inverseStep a j shift
 
     -- Consume accepted samples in order, folding inverse scaling into s1.
-    let seed ← View.keccakBytes salt (Adder.wadd saltBytes len)
+    let seed ← View.keccakBytes salt (Tarn.wadd saltBytes len)
     let mut used := 0
     for counter in [0:64] do
       let digest ← keccak (seed, Bytes8.counter counter)
@@ -133,7 +133,7 @@ private def verifyBody (len key salt payload : Nat) : View (List Nat) := adder_d
         if used >= degree then break
         let x := lane16 digest j
         if x < rejectBound then
-          let prod := Adder.wmulmod a[used] invN modulus
+          let prod := Tarn.wmulmod a[used] invN modulus
           let r := (x + modulus - prod) % modulus
           let s := if r > halfQ then modulus-r else r
           norm := norm + s*s

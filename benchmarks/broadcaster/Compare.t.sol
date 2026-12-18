@@ -11,7 +11,7 @@ contract Compare {
 
     function testVectors() external {
         vm.etch(address(0x1001), vm.readFileBinary("solidity.bin"));
-        vm.etch(address(0x1002), vm.readFileBinary("adder.bin"));
+        vm.etch(address(0x1002), vm.readFileBinary("tarn.bin"));
         (bytes[] memory inputs, bytes[] memory sol, bytes[] memory lean) =
             abi.decode(vm.readFileBinary("vectors.bin"), (bytes[], bytes[], bytes[]));
         require(inputs.length > 0);

@@ -1,23 +1,23 @@
 -- SPDX-License-Identifier: MIT
-import Adder.Prelude
-open Adder.Surface
+import Tarn.Prelude
+open Tarn.Surface
 private theorem shiftedProduct_lt (i a b : Nat) :
-    Adder.wshr i (Adder.wmul a b) < 2^256 := by
-  unfold Adder.wshr
+    Tarn.wshr i (Tarn.wmul a b) < 2^256 := by
+  unfold Tarn.wshr
   split
   · exact Nat.lt_of_le_of_lt (Nat.div_le_self _ _) (Nat.mod_lt _ (by decide))
   · decide
 
 section
-open Adder.Surface.WordOps
+open Tarn.Surface.WordOps
 
 @[pure] def maxCoins : Nat := 8
 
 @[pure] def closeEnough (a b : Nat) : Nat :=
-  Adder.wlt (Adder.choose (Adder.wlt a b) (b - a) (a - b)) 2
+  Tarn.wlt (Tarn.choose (Tarn.wlt a b) (b - a) (a - b)) 2
 
 -- Remco Bloemen's (6,7) approximation, https://xn--2-umb.com/22/exp-ln
-@[pure] def q96Mul (a b : Nat) := Adder.sarW 96 (a * b)
+@[pure] def q96Mul (a b : Nat) := Tarn.sarW 96 (a * b)
 
 @[pure] def numerator (r : Nat) : Nat :=
   let t := q96Mul (r + 1346386616545796478920950773328) r + 57155421227552351082224309758442
@@ -36,7 +36,7 @@ open Adder.Surface.WordOps
 -- With |r| < 2^95 the signed polynomial products fit in 256 bits.
 @[pure] def reduceExp (x : Nat) : Nat × Nat :=
   let ln2 := 54916777467707473351141471128
-  let binary := Adder.sdivW (x <<< 78) 3814697265625
+  let binary := Tarn.sdivW (x <<< 78) 3814697265625
   -- Bias by 64 whole units before dividing so floor rounds both signs.
   -- ln2 is even and less than 2^96, so adjacent numerators are more
   -- than one Q96 unit apart and the half-unit tie is exact.
@@ -51,16 +51,16 @@ open Adder.Surface.WordOps
   let pair := reduceExp x
   let r := pair.1
   let k := pair.2
-  let ratio := Adder.sdivW (numerator r) (denominator r)
+  let ratio := Tarn.sdivW (numerator r) (denominator r)
   let factor := 3822833074963236453042738258902158003155416615667
   (ratio * factor) >>> (259 - k)
 
 @[external]
-def exp (x : I256) : View U256 := adder_do
-  if Adder.sltW (Adder.wsub 0 41446531673892822313) x.val = 0 then
+def exp (x : I256) : View U256 := tarn_do
+  if Tarn.sltW (Tarn.wsub 0 41446531673892822313) x.val = 0 then
     return 0
   else
-    if Adder.sltW x.val (135305999368893231589 : I256).val = 0 then
+    if Tarn.sltW x.val (135305999368893231589 : I256).val = 0 then
       revert! []
     else
       return ⟨expWad x.val, by exact shiftedProduct_lt _ _ _⟩
@@ -68,19 +68,19 @@ def exp (x : I256) : View U256 := adder_do
 end
 
 section
-open Adder.Surface.WordOps
+open Tarn.Surface.WordOps
 
 @[pure] def balanceOffset (off i : Nat) := off + i * 32
 @[pure] def otherCoins (n : Nat) := n - 1
-@[pure] def skipIndex (k target : Nat) := k + Adder.wiszero (Adder.wlt k target)
+@[pure] def skipIndex (k target : Nat) := k + Tarn.wiszero (Tarn.wlt k target)
 
 end
 
 -- n is bounded by maxCoins, so the scale fits in a word.
-def coinScale (n : U256) : View U256 := adder_do
+def coinScale (n : U256) : View U256 := tarn_do
   return U256.wexp n n
 
-def productD (off : Nat) (n d : U256) : View U256 := adder_do
+def productD (off : Nat) (n d : U256) : View U256 := tarn_do
   let mut p : U256 := d
   for i in [0:n.val] do
     let balance ← View.wordAt (balanceOffset off i)
@@ -88,18 +88,18 @@ def productD (off : Nat) (n d : U256) : View U256 := adder_do
     p ← product / balance
   return p
 
-@[internal] def invariant (off : Nat) (amp n : U256) : View U256 := adder_do
+@[internal] def invariant (off : Nat) (amp n : U256) : View U256 := tarn_do
   let mut sum : U256 := 0
   for i in [0:n.val] do
     let balance ← View.wordAt (balanceOffset off i)
     sum ← sum + balance
   -- A zero sum returns zero before any amplification arithmetic.
-  let count := Adder.choose sum.val 255 0
+  let count := Tarn.choose sum.val 255 0
   let active := if sum == 0 then (0 : U256) else amp
   let ann ← active * n
   let scale ← coinScale n
   let mut d : U256 := sum
-  let mut done := Adder.wiszero sum.val
+  let mut done := Tarn.wiszero sum.val
   for _ in [0:count] do
     let product ← productD off n d
     let p ← product / scale
@@ -122,11 +122,11 @@ def productD (off : Nat) (n d : U256) : View U256 := adder_do
   return d
 
 @[external]
-def get_D (xp : CallArray U256) (amp n : U256) : View U256 := adder_do
+def get_D (xp : CallArray U256) (amp n : U256) : View U256 := tarn_do
   require! xp.len <= maxCoins && n.val == xp.len
   return ← invariant xp.off amp n
 
-def newton (d coeff linear : U256) : View U256 := adder_do
+def newton (d coeff linear : U256) : View U256 := tarn_do
   let mut y : U256 := d
   let mut done := 0
   for _ in [0:255] do
@@ -143,7 +143,7 @@ def newton (d coeff linear : U256) : View U256 := adder_do
   return y
 
 -- Skip the unknown balance. replacement = n keeps every other balance.
-@[internal] def solveY (off : Nat) (n amp d : U256) (target replacement : Nat) (x : U256) : View U256 := adder_do
+@[internal] def solveY (off : Nat) (n amp d : U256) (target replacement : Nat) (x : U256) : View U256 := tarn_do
   let ann ← amp * n
   let mut sum : U256 := 0
   let mut c : U256 := d
@@ -167,13 +167,13 @@ def newton (d coeff linear : U256) : View U256 := adder_do
 -- Canonical negative indices have large unsigned values and fail the n bound.
 @[external]
 def get_y (i j : I128) (x : U256) (xp : CallArray U256)
-    (amp d n : U256) : View U256 := adder_do
+    (amp d n : U256) : View U256 := tarn_do
   require! xp.len <= maxCoins && n.val <= xp.len
   require! i.val < n.val && j.val < n.val && i != j
   return ← solveY xp.off n amp d j.val i.val x
 
 @[external]
 def get_y_D (amp : U256) (i : I128) (xp : CallArray U256)
-    (d n : U256) : View U256 := adder_do
+    (d n : U256) : View U256 := tarn_do
   require! xp.len <= maxCoins && n.val <= xp.len && i.val < n.val
   return ← solveY xp.off n amp d i.val n.val 0

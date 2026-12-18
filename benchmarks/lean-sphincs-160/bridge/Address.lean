@@ -1,6 +1,6 @@
 import Packing
 
-open leanSphincs.Spec Adder Adder.Surface
+open leanSphincs.Spec Tarn Tarn.Surface
 -- The first 14 bytes identify the keypair. A WOTS address packs another seven
 -- bytes before the step byte, while a tree address ends in two 32-bit fields.
 namespace Bridge
@@ -81,9 +81,9 @@ theorem chain_header (a : Loc) (ha : Small a) (i : Nat) (hi : i < 40) :
     omega
 
 theorem chain_suffix (i j : Nat) (hi : i < 40) (hj : j < 15) :
-    input (Bytes7.ofU32 i) ++ input (Adder.Surface.UInt8.ofNat j) = be 4 i ++ be 4 j := by
-  have last : input (Adder.Surface.UInt8.ofNat j) = (be 32 j).drop 31 := by
-    simp [input, KeccakPart.parts, Adder.Surface.UInt8.ofNat,
+    input (Bytes7.ofU32 i) ++ input (Tarn.Surface.UInt8.ofNat j) = be 4 i ++ be 4 j := by
+  have last : input (Tarn.Surface.UInt8.ofNat j) = (be 32 j).drop 31 := by
+    simp [input, KeccakPart.parts, Tarn.Surface.UInt8.ofNat,
       List.take_of_length_le, be_length]
   rw [Bytes7.ofU32, input_high, last]
   apply be_inj

@@ -4,8 +4,8 @@ import «typed-abi».Equivalence
 
 namespace HighLevel
 
-open Adder
-open Adder.Prelude (matchSelector argWord abiUintArray)
+open Tarn
+open Tarn.Prelude (matchSelector argWord abiUintArray)
 
 private theorem sub_size (cd : Call) (x : Nat) (h : x ≤ dataSize cd) :
     wsub (dataSize cd) x = dataSize cd - x := by

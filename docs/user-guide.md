@@ -1,57 +1,57 @@
 # From a Lean contract to audited EVM bytecode
 
-Adder is a language for verified stateless components. Use it to write a
+Tarn is a language for verified stateless components. Use it to write a
 verifier or math kernel and prove that its EVM runtime implements the Lean
-function. Adder currently targets stateless/view contracts. It does not
+function. Tarn currently targets stateless/view contracts. It does not
 yet support contract storage (`SLOAD`/`SSTORE`), transient storage, events
 (`LOG*`), `msg.sender` or state-modifying external `CALL`. Keep state changes
 and access control in the caller.
 
 ## Five-minute quickstart
 
-Write each Solidity method as a Lean function in `Adder.Surface`. Mark it
+Write each Solidity method as a Lean function in `Tarn.Surface`. Mark it
 `@[external]` and return a `View`. Here is the entire `src/Main.lean` that
-`adder init sum` creates.
+`tarn init sum` creates.
 
 ```lean
-import Adder.Prelude
-open Adder.Surface
+import Tarn.Prelude
+open Tarn.Surface
 
 @[external]
-def add (a b : U256) : View U256 := adder_do
+def add (a b : U256) : View U256 := tarn_do
   require! b != 0, stringPayload "zero increment"
   let sum ← a + b
   return sum
 ```
 
 With Rust, Cargo and [elan](https://github.com/leanprover/elan) installed,
-run the following from the Adder checkout.
+run the following from the Tarn checkout.
 
 ```sh
-cargo build --release -p adder
+cargo build --release -p tarn-lang
 export PATH="$PWD/target/release:$PATH"
-adder doctor
-adder init sum
+tarn doctor
+tarn init sum
 cd sum
-adder ship
-adder profile
+tarn ship
+tarn profile
 ```
 
-Adder builds the required Lean libraries in `formal/` automatically through
+Tarn builds the required Lean libraries in `formal/` automatically through
 Lake. The first toolchain download and build can take a few minutes.
-`adder ship` runs `check`, `test`, `build`, `inspect`, `verify` and `audit`
+`tarn ship` runs `check`, `test`, `build`, `inspect`, `verify` and `audit`
 in order. It stops on failure and leaves the artifacts locally. Deployment
-is a separate step. Use `adder ship --fast` for a smaller layout search.
+is a separate step. Use `tarn ship --fast` for a smaller layout search.
 
 Check that both tests pass, the audit matches the runtime to `Verified.code`
-and kernel replay succeeds. Use `.adder/out/sum.creation.hex` to deploy and
-`.adder/out/sum.hex` to [check the installed code](#audit-a-deployment).
-Run `adder export --sol` to produce `.adder/out/sum.sol` for Foundry.
+and kernel replay succeeds. Use `.tarn/out/sum.creation.hex` to deploy and
+`.tarn/out/sum.hex` to [check the installed code](#audit-a-deployment).
+Run `tarn export --sol` to produce `.tarn/out/sum.sol` for Foundry.
 
 ## Check your tools
 
-Run `adder doctor` from the checkout or a project directory. It reports
-elan, Lean, Lake, Cargo, optional Forge and the resolved Adder library.
+Run `tarn doctor` from the checkout or a project directory. It reports
+elan, Lean, Lake, Cargo, optional Forge and the resolved Tarn library.
 A missing required tool, mismatched Lean version or unresolved library
 causes a nonzero exit. If Lean differs from the project's pin, run
 `elan toolchain install leanprover/lean4:v4.36.0` for this release, put
@@ -60,26 +60,26 @@ Forge is only needed to run Foundry tests.
 
 ## Edit two files
 
-Edit `src/Main.lean` and `Adder.toml`. The starter's `add` function takes
+Edit `src/Main.lean` and `Tarn.toml`. The starter's `add` function takes
 two unsigned 256-bit words. `View U256` means it can read the current call,
 return one unsigned word or revert. All helpers in a `View` computation see
 the same call. This example rejects a zero increment with a custom
 message and reverts on overflow. Bind a computation with `←` and a pure value with `:=`.
 
-Adder derives `add(uint256,uint256)` from the Lean declaration. The wrapper
+Tarn derives `add(uint256,uint256)` from the Lean declaration. The wrapper
 checks the selector, zero call value and a complete two-word head. Short
 calls, unknown selectors and value transfers revert with empty data.
 Trailing bytes are allowed. The same signature supplies the JSON ABI,
 test routing, fuzz inputs and Solidity interface.
 
-The starter manifest below uses a relative `adder_path` for a project
-immediately inside the checkout. `adder init` writes the checkout path for you.
+The starter manifest below uses a relative `tarn_path` for a project
+immediately inside the checkout. `tarn init` writes the checkout path for you.
 
 ```toml
 name = "sum"
 entry = "add"
 optimizer_runs = 200
-adder_path = ".."
+tarn_path = ".."
 
 [[test]]
 name = "two plus three"
@@ -93,34 +93,34 @@ fn = "add"
 revert = ""
 ```
 
-Run the CLI beside the manifest. Adder generates a Lake package, compiler
-graph, proof inputs and statements under `.adder/`. The default limits are
+Run the CLI beside the manifest. Tarn generates a Lake package, compiler
+graph, proof inputs and statements under `.tarn/`. The default limits are
 64,000,000 heartbeats, a recursion depth of 65,536 and 30 seconds per kernel
 equation. Override `max_heartbeats` or `kernel_seconds` above the first table
 only when needed. Omitting `entry` lets the CLI name the generated dispatcher
 `contract.entry`.
 
-### Use Adder from another repository
+### Use Tarn from another repository
 
-You can run `adder init` anywhere. To make a project portable, replace
-`adder_path` above the first `[[test]]` with these two fields. Substitute
+You can run `tarn init` anywhere. To make a project portable, replace
+`tarn_path` above the first `[[test]]` with these two fields. Substitute
 a published commit that matches your CLI and toolchain.
 
 ```toml
-adder_git = "https://github.com/sm-stack/Adder.git"
-adder_rev = "<full commit SHA>"
+tarn_git = "https://github.com/sm-stack/Tarn.git"
+tarn_rev = "<full commit SHA>"
 ```
 
-Run `adder build` once to fetch the dependency, then `adder doctor`.
+Run `tarn build` once to fetch the dependency, then `tarn doctor`.
 Lake uses the repository's `formal` subdirectory and records its revision
-in `.adder/lake-manifest.json`. The CLI bootstraps the download with its
-own Lean pin. With a local checkout, `adder_path` points to the repository
-root and the checkout supplies the pin. Commit `Adder.toml` and `src/`.
-Build output stays under `.adder/`.
+in `.tarn/lake-manifest.json`. The CLI bootstraps the download with its
+own Lean pin. With a local checkout, `tarn_path` points to the repository
+root and the checkout supplies the pin. Commit `Tarn.toml` and `src/`.
+Build output stays under `.tarn/`.
 
 ## Test a boundary
 
-Append this case to `Adder.toml` and run `adder test` again.
+Append this case to `Tarn.toml` and run `tarn test` again.
 
 ```toml
 [[test]]
@@ -130,15 +130,15 @@ args = ["0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff", 1]
 revert = "0x4e487b710000000000000000000000000000000000000000000000000000000000000011"
 ```
 
-The `fn` field selects a method by name. Adder prefixes its selector to
+The `fn` field selects a method by name. Tarn prefixes its selector to
 the arguments, encoded as 32-byte big-endian words. Use quoted decimal
 or `0x` strings for large values. Set `value = 1` to send one wei. Give exactly one expected result,
 either `returns` as a list of words or `revert` as hex bytes. An unexpected
 status or payload fails the command.
 
-`adder test` builds fast code under `.adder/test/` and runs it in revm
+`tarn test` builds fast code under `.tarn/test/` and runs it in revm
 under Osaka rules. Each gas figure excludes intrinsic transaction gas.
-Your selected build in `.adder/out/` stays intact.
+Your selected build in `.tarn/out/` stays intact.
 
 The optional case fields `state_before` and `state_after` are reserved for
 stateful execution. Omit them or use `{}` or `[]`. Populated fields fail
@@ -172,16 +172,16 @@ requires success but accepts any returned bytes.
 
 ### Compare Lean and revm
 
-`adder test --fuzz 128` runs your examples first, then compares the status
+`tarn test --fuzz 128` runs your examples first, then compares the status
 and all output bytes of 128 calls against the original Lean definition.
-Inputs use a fixed seed. Adder cycles through ABI signatures, trying all-zero,
+Inputs use a fixed seed. Tarn cycles through ABI signatures, trying all-zero,
 all-one and maximum words, empty, short and wrong-selector calls, then random
 words and small first arguments. Allow at least eight cases per signature to
 reach the random inputs. Without signatures it uses your test selectors and
 argument counts. Some calls send value. A mismatch prints replayable calldata.
 The report separates execution gas for returns and reverts.
 
-For `bytes`, `uint256[]` and `bytes32[]`, Adder generates ABI offsets,
+For `bytes`, `uint256[]` and `bytes32[]`, Tarn generates ABI offsets,
 lengths and padded tails. The first seven calls per dynamic signature use
 lengths 0, 1, 31, 32, 33, 64 and 65. The next eight probe bad offsets,
 an oversized length, missing or incorrect selectors and a truncated tail.
@@ -190,8 +190,8 @@ Without signatures only the head words can be inferred.
 
 The Lean evaluator computes Ethereum Keccak-256 locally. When a source
 call requests a precompile, the local oracle cannot supply its answer.
-Adder checks for halts and compares the fast runtime with a current build
-in `.adder/out/` when available. Keep explicit known-answer tests for these calls.
+Tarn checks for halts and compares the fast runtime with a current build
+in `.tarn/out/` when available. Keep explicit known-answer tests for these calls.
 Bound user-controlled loops and allocations before executing them. A revm
 halt fails the run.
 
@@ -199,9 +199,9 @@ halt fails the run.
 
 | Attribute | When to use it |
 | --- | --- |
-| `@[external]` | Expose a method through the Solidity dispatcher. Adder infers its signature from the Lean types. |
+| `@[external]` | Expose a method through the Solidity dispatcher. Tarn infers its signature from the Lean types. |
 | `@[internal]` | Keep a helper as a separate function that callers can share. |
-| `@[pure]` | Let `adder_do` expand a small arithmetic helper and check its dependencies. |
+| `@[pure]` | Let `tarn_do` expand a small arithmetic helper and check its dependencies. |
 
 ## Infer a Solidity interface
 
@@ -211,24 +211,24 @@ definition. This also works for raw `Nat` parameters encoded as `uint256`
 or `bytes32`. Use the corresponding typed parameters for addresses,
 booleans and signed integers.
 
-Omit `entry` in `Adder.toml` and keep one `@[external]` declaration for
+Omit `entry` in `Tarn.toml` and keep one `@[external]` declaration for
 each method. Replace the starter source with the following.
 
 ```lean
-import Adder.Prelude
-open Adder.Surface
+import Tarn.Prelude
+open Tarn.Surface
 
 @[external]
-def add (a b : U256) : View U256 := adder_do
+def add (a b : U256) : View U256 := tarn_do
   let sum ← a + b
   return sum
 
 @[external]
-def less (a b : I128) : View Bool := adder_do
+def less (a b : I128) : View Bool := tarn_do
   return decide (a < b)
 ```
 
-By default the unqualified Lean names give the Solidity names. Adder dispatches both
+By default the unqualified Lean names give the Solidity names. Tarn dispatches both
 selectors in one runtime. A leading `[ChainCtx]` or legacy `[CallCtx]`
 is supplied by the dispatcher and adds no ABI argument. Keep the two `add` tests
 and append a signed case.
@@ -251,11 +251,11 @@ Signed comparisons, division, remainder and arithmetic right shifts operate
 on signed values. The `.val` projection exposes the unsigned, sign-extended
 word. Checked arithmetic respects the declared width. For example, adding
 one to 127 succeeds on `I128` and panics on `IntN 8`. Dividing the minimum
-value by −1 or negating it with `let y ← -x` in `adder_do` also raises
+value by −1 or negating it with `let y ← -x` in `tarn_do` also raises
 `Panic(0x11)`. In `unchecked do`, signed results wrap to the lane width
 and sign-extend back to 256 bits, so negating the minimum returns the
 minimum. Outside checked syntax, unary minus on `IntN` requires the
-`Adder.Surface.Unchecked` scope.
+`Tarn.Surface.Unchecked` scope.
 
 The [StableSwap contract](../benchmarks/curve-stableswap/src/Main.lean)
 uses signed indices and a signed exponential argument alongside unsigned
@@ -299,14 +299,14 @@ one field, `chain`. It cannot supply the current calldata, size or value.
 A pure calculation that can fail can return `May α`.
 
 ```lean
-import Adder.Prelude
-open Adder.Surface
+import Tarn.Prelude
+open Tarn.Surface
 
 def combine [ChainCtx] (x : U256) : Bytes32 := hashTwo (keccakWords [x]) 0
 
 def combineHere (x : U256) : View Bytes32 := View.withChain (combine x)
 
-def digest : View Bytes32 := adder_do
+def digest : View Bytes32 := tarn_do
   let x ← View.wordAt 4
   combineHere x
 ```
@@ -330,39 +330,39 @@ The intended progression is pure → `View` → `Tx`.
 | Type | Meaning |
 | --- | --- |
 | `U256`, `I128`, `I256` | Checked contract arithmetic. Overflow or underflow reverts with Solidity `Panic(0x11)`. Division or remainder by zero reverts with `Panic(0x12)`. |
-| `Adder.Surface.Word` | A wrapping unsigned 256-bit lane. Use it for modular algorithms, shifts and bit masks. Division and remainder by zero give zero. |
+| `Tarn.Surface.Word` | A wrapping unsigned 256-bit lane. Use it for modular algorithms, shifts and bit masks. Division and remainder by zero give zero. |
 | `Nat` | Lean natural numbers. Subtraction saturates at zero. Runtime arithmetic needs a proof that the EVM operation agrees. |
 
-With `open Adder.Surface`, `Nat` retains its mathematical meaning. The
-older `open Adder.Surface.View` and `open scoped Adder.Surface.View`
+With `open Tarn.Surface`, `Nat` retains its mathematical meaning. The
+older `open Tarn.Surface.View` and `open scoped Tarn.Surface.View`
 also opt into wrapping `Nat` lane operators. Use qualified names such
-as `View.wordAt` to avoid opting in. The low-level `Adder.Prelude`
+as `View.wordAt` to avoid opting in. The low-level `Tarn.Prelude`
 dialect remains available for existing kernels.
 
 ### Checked arithmetic and failures
 
 ```lean
-import Adder.Prelude
-open Adder.Surface
+import Tarn.Prelude
+open Tarn.Surface
 
 @[external]
-def scale (a b c : U256) : View U256 := adder_do
+def scale (a b c : U256) : View U256 := tarn_do
   require! c != 0, stringPayload "empty group"
   let product ← (a + b) * c
   return product
 
 def difference (x y : U256) : May U256 := x - y
 
-def next (x : U256) : View U256 := adder_do
+def next (x : U256) : View U256 := tarn_do
   unchecked do return x + 1
 ```
 
 Use `checked!` for an arithmetic expression in `May` or `View`. It lifts
 `+`, `-`, `*`, `/`, `%` and unary minus into binds and propagates the first
-panic. Inside `adder_do`, write `let z ← (a + b) * c`. A single
+panic. Inside `tarn_do`, write `let z ← (a + b) * c`. A single
 binary operator on typed inputs already returns `May`. The named helpers
 `Checked.add`, `sub`, `mul`, `div` and `mod` also accept word-valued `Nat`
-inputs. Use `unchecked do` locally or `open scoped Adder.Surface.Unchecked`
+inputs. Use `unchecked do` locally or `open scoped Tarn.Surface.Unchecked`
 for a whole kernel. Both opt into wrapping operators, including the EVM
 zero result for a zero divisor. For example, `next U256.max` returns zero.
 
@@ -373,15 +373,15 @@ padding. `evmPanic! code` emits `Panic(uint256)`.
 
 ### Write a forward block
 
-Use `adder_do` for imperative `View` functions. It checks arithmetic on
+Use `tarn_do` for imperative `View` functions. It checks arithmetic on
 typed words bound with `←`, including operations inside loops.
 
 ```lean
-import Adder.Prelude
-open Adder.Surface
+import Tarn.Prelude
+open Tarn.Surface
 
 @[external]
-def mulDiv (x y den : U256) : View U256 := adder_do
+def mulDiv (x y den : U256) : View U256 := tarn_do
   let q ← (x * y) / den
   return q
 ```
@@ -390,13 +390,13 @@ On the right of `←`, the elaborator lifts each arithmetic operation on
 `U256` and `IntN` in evaluation order. In `mulDiv`, multiplication overflow
 takes precedence over division by zero. Nested actions in an unselected
 `if` branch or a short-circuited Boolean operand never run. `Nat` keeps
-Lean's natural-number arithmetic even with `Adder.Surface.View` open.
+Lean's natural-number arithmetic even with `Tarn.Surface.View` open.
 Compilation still requires bounds for operations that could exceed a word.
 Inside an `unchecked do` block, both `let z ← a + b` and `let z := a + b`
 wrap on typed words. The same rule applies to unary minus. Calls bound
 with `←` still run and propagate reverts. After leaving the block, `←`
-checks arithmetic again. Opening `Adder.Surface.Unchecked` alone enables
-wrapping Lean operators but does not turn off `adder_do`’s explicit checks.
+checks arithmetic again. Opening `Tarn.Surface.Unchecked` alone enables
+wrapping Lean operators but does not turn off `tarn_do`’s explicit checks.
 
 For `let y ← if cond then f x else g x`, only the selected action runs.
 Its revert propagates even with `let _ ← …`. The `| revert!` fallback is
@@ -414,12 +414,12 @@ Mark small pure arithmetic definitions with `@[pure]`. Expansion
 checks the primitive operations and dependencies with a depth limit of
 12, at most 256 tagged expansions and 10,000 heartbeats per scalar
 expression. Use
-`adder inspect --expanded` to see the resulting `Adder.Core` calls.
+`tarn inspect --expanded` to see the resulting `Tarn.Core` calls.
 
 ### Prove a property of a contract
 
-In a separate proof file, import the contract and `Adder.Spec`, open
-`Adder.Spec Std.WP` and enable `set_option experimental.vcgen true` on
+In a separate proof file, import the contract and `Tarn.Spec`, open
+`Tarn.Spec Std.WP` and enable `set_option experimental.vcgen true` on
 Lean 4.36. Each claim applies to calls satisfying `P cd`.
 
 * `OnSuccess P x Q` proves `Q result cd` on success. Even a function that
@@ -441,36 +441,36 @@ a positive denominator and the stopping condition `|y - prev| ≤ 1`.
 The proof allows reverts and makes no claim of global convergence to a
 real-valued root.
 
-`Adder.Spec`’s `OnSuccess.returns` and `Succeeds.runs` take a theorem of
+`Tarn.Spec`’s `OnSuccess.returns` and `Succeeds.runs` take a theorem of
 the form `∀ cd, Runs cd code (Outcome.of (entry cd))`. For satellite-pinned
 theorems, first supply the required code assumptions. For `entry.response`
 theorems, first prove the connection to the required outcome.
 
 Given `h : OnSuccess P contract.entry Q` and the generated bytecode
 theorem, `h.returns Verified.bytecode cd hp res run` proves `Q res cd`
-from `hp : P cd` and `run : Adder.Returns cd Verified.code res`.
+from `hp : P cd` and `run : Tarn.Returns cd Verified.code res`.
 The same lemma applies to `Refines`.
 
 With `h : Succeeds P contract.entry Q`, use
 `h.runs Verified.bytecode cd hp` to obtain
-`∃ res, Adder.Returns cd Verified.code res ∧ Q res cd`.
+`∃ res, Tarn.Returns cd Verified.code res ∧ Q res cd`.
 [The echo example](../formal/Test/SpecTest.lean) uses `Succeeds.runs` for
 `RefinesTotal`, so the result equals `spec cd`. For `RevertsWhen`, the
 corresponding `.runs` gives a reverting execution and its payload predicate.
 
 `Verified.bytecode` uses only `[propext, Quot.sound]`. The optional
-`Adder.Spec` proofs, including lifted theorems, inherit `Classical.choice`
+`Tarn.Spec` proofs, including lifted theorems, inherit `Classical.choice`
 from the `Std.WP` instance for `ReaderT`. Generated bytecode proofs do
-not import `Adder.Spec` or `Adder.CoreSpec`.
+not import `Tarn.Spec` or `Tarn.CoreSpec`.
 
 ### How imperative code compiles
 
-Use `adder_do` for imperative `View` functions. The frontend translates
-branches, assignments and loops to `Adder.Core` operations by default.
+Use `tarn_do` for imperative `View` functions. The frontend translates
+branches, assignments and loops to `Tarn.Core` operations by default.
 The reader builds an array program (`Ap`) and proves its interpreter
 equation against the original function. No compiler option is needed.
 A straight-line `do` can still sequence reads and return a value. For
-a range loop in an entry point or helper, use `adder_do`.
+a range loop in an entry point or helper, use `tarn_do`.
 
 An `@[internal]` helper may return an array or multiple words. Use
 `let a ← build n` for a `View` result and `let (x, y) := pair n` for a pure
@@ -480,31 +480,31 @@ Allocate a `buffer!` workspace with `let mut a := Scratch.zeros`. A
 `table!` read such as `let v := roots[i]!` uses `roots_lt` to bound the
 value on success and still checks the index.
 
-Use `Adder.Core.hashData off len` for calldata bytes and
-`Adder.Core.hashArray a start count width` for the low `width` bytes of
+Use `Tarn.Core.hashData off len` for calldata bytes and
+`Tarn.Core.hashArray a start count width` for the low `width` bytes of
 each array word. `hashPrefix` prepends a word to a calldata slice.
 For precompiles, `preData` takes a calldata range, `preArray` takes a
 range of full words and `prePrefix` takes a byte count from the start
 of an array. Lane zero uses the single-word interface. Lanes 1 through 8
 select a word of the returned bytes. Handle failure with
-`let some d ← Adder.Core.preData .sha256 off len 0 | revert! Missing`.
+`let some d ← Tarn.Core.preData .sha256 off len 0 | revert! Missing`.
 See the [compiled examples](../formal/Test/ForwardTest.lean).
 
 ### Check array indices
 
 ```lean
-import Adder.Prelude
-open Adder.Surface
+import Tarn.Prelude
+open Tarn.Surface
 
 @[external]
 def readAt (xs : Array U256) (i : U256) : View U256 :=
   Checked.get xs i.val
 
-def fill (seed : Nat) : View Nat := adder_do
+def fill (seed : Nat) : View Nat := tarn_do
   let mut xs := Array.replicate 8 seed
   for i in [0:xs.size] do
     let x := xs[i]!
-    xs[i] := Adder.wadd x i
+    xs[i] := Tarn.wadd x i
   return xs[3]!
 ```
 
@@ -512,7 +512,7 @@ Use `Checked.get xs i` and `Checked.set xs i x` in `View` or `May`. Both
 check `i < xs.size` and revert with `Panic(0x32)` on failure. Keep the
 updated array returned by `set`. ABI array arguments are immutable.
 The compiler can erase the checks in a loop over `[0:xs.size]` when the
-loop preserves the size. In a `View` block, `adder_do` checks `xs[i]!` and
+loop preserves the size. In a `View` block, `tarn_do` checks `xs[i]!` and
 `xs[i] := x` by default. Only use `unchecked do` when you have an
 independent bound.
 
@@ -524,11 +524,11 @@ offset and the second is the length.
 ### Hash calldata
 
 ```lean
-import Adder.Prelude
-open Adder.Surface
+import Tarn.Prelude
+open Tarn.Surface
 
 @[external]
-def commitment (owner : Address) (data : BytesSlice) : View Bytes32 := adder_do
+def commitment (owner : Address) (data : BytesSlice) : View Bytes32 := tarn_do
   require! data.len >= 18
   let tag ← data.readBytes18 0
   keccak (owner, tag)
@@ -546,8 +546,8 @@ Use the same `@[external]` attribute with a single packed structure and a
 `View` result. Omit `entry` from the manifest.
 
 ```lean
-import Adder.Prelude
-open Adder.Surface
+import Tarn.Prelude
+open Tarn.Surface
 
 packedLayout! Packet [a : u16, b : u8] exact
 
@@ -565,15 +565,15 @@ instead and test complete packets with `calldata_file`. Use the default
 layout start or `from 4` for this interface. Standalone `Packet.parse`
 and `Packet.read` still start at the declared offset, zero by default.
 For protocols with a different header, name a raw `View` entry in
-`Adder.toml` and enforce its own value, selector and size rules.
+`Tarn.toml` and enforce its own value, selector and size rules.
 
 ### Walk a packet with Cursor
 
 ```lean
-import Adder.Prelude
-open Adder.Surface Adder.Surface.View
+import Tarn.Prelude
+open Tarn.Surface Tarn.Surface.View
 
-def packet : View (List Nat) := adder_do
+def packet : View (List Nat) := tarn_do
   let (count, pos) ← Cursor.u16 0
   let (slice, pos) ← Cursor.takeBytes pos count 1024
   let (off, len) := slice
@@ -593,13 +593,13 @@ limit are in 32-byte words. The returned offset and next position stay in bytes.
 ### Describe repeating groups
 
 ```lean
-import Adder.Prelude
-open Adder.Surface Adder.Surface.View
+import Tarn.Prelude
+open Tarn.Surface Tarn.Surface.View
 
 packedLayout! Header [n : u8, group keys : 2 * 4, group rows : n max 3 * 16,
   tag : le32, tail : be32] exact
 
-def firstRow : View (List Nat) := Header.parse fun h => adder_do
+def firstRow : View (List Nat) := Header.parse fun h => tarn_do
   require! h.n > 0
   return [← le32 (h.keys 1), ← le128 (h.rows 0), h.tag, h.tail]
 ```
@@ -618,8 +618,8 @@ zero padding. Use a layout or a cursor to establish the span first.
 ## Name scratch space and generate tables
 
 ```lean
-import Adder.Prelude
-open Adder.Surface
+import Tarn.Prelude
+open Tarn.Surface
 
 buffer! State [valid : 1, point : 4, cache : 128]
 
@@ -631,7 +631,7 @@ table! twiddles : Array Nat :=
 
 `buffer!` assigns word offsets in one flat array. `State.size` is 133 and
 `State.point 3` is slot 4. `State.get mark State.valid` returns 1. Pin a field
-with `cache : 128 @ 8` when a protocol requires an offset. Adder rejects
+with `cache : 128 @ 8` when a protocol requires an offset. Tarn rejects
 overlaps and zero widths. The caller must still keep indices within each
 field, even when a larger index fits the whole array.
 
@@ -649,8 +649,8 @@ do not run on chain.
 ## Call an Osaka precompile
 
 ```lean
-import Adder.Precompiles
-open Adder.Surface
+import Tarn.Precompiles
+open Tarn.Surface
 
 @[external]
 def power [ChainCtx] (a b m : U256) : May U256 :=
@@ -681,7 +681,7 @@ answers on the target chain and check these assumptions when reviewing calls.
 - **Fixed-size results.** On Osaka, the fixed-width BN254, BLS12-381,
   KZG and BLAKE2F precompiles always return their full, nonempty output
   on success (`status = 1`). The abstract `Chain.precompile` oracle in
-  `Lang.lean` imposes no `RETURNDATASIZE` constraint. Adder right-pads
+  `Lang.lean` imposes no `RETURNDATASIZE` constraint. Tarn right-pads
   short successful results with zeros, including `some []`. An all-zero
   point can represent the point at infinity, so its coordinates cannot
   tell you whether the call failed. Check status and verify that the
@@ -699,7 +699,7 @@ answers on the target chain and check these assumptions when reviewing calls.
 
 ## Share helpers across call sites
 
-Set `frames = "auto"` under `[build]` in `Adder.toml` to discover reusable
+Set `frames = "auto"` under `[build]` in `Tarn.toml` to discover reusable
 and larger helpers reachable from the entry, including imported helpers.
 You can also list qualified Lean names explicitly.
 
@@ -715,8 +715,8 @@ Use `frames = []` to rely on source annotations alone.
 
 ## Profile gas and code size
 
-Run `adder build` followed by `adder profile`. The profiler executes
-`.adder/out/<name>.hex` against the selected workload in revm and checks each
+Run `tarn build` followed by `tarn profile`. The profiler executes
+`.tarn/out/<name>.hex` against the selected workload in revm and checks each
 expected return or revert. A missing runtime triggers a build. After
 editing the source, rebuild so the `.spans` file matches your code.
 
@@ -733,7 +733,7 @@ range. Rebuild after changing any module under `src/`.
 
 ## Review what the compiler sees
 
-Run `adder inspect` after changing a handler, an imported helper or a
+Run `tarn inspect` after changing a handler, an imported helper or a
 macro. Compare the printed ABI with the interface your callers use.
 Read the expanded entry and its dependencies, including generated guards
 and return encoders. Check the reported axioms.
@@ -749,45 +749,45 @@ the behavior of the expanded program, including mistakes in that program.
 
 ## Choose and verify a runtime
 
-During development, `adder build --fast` uses a small search and retries
-with more stack moves if needed. Run `adder build` again before release.
+During development, `tarn build --fast` uses a small search and retries
+with more stack moves if needed. Run `tarn build` again before release.
 It compares the fast and baseline layouts with several optimization passes.
-With tests, Adder profiles the first passing structured layout. It counts
+With tests, Tarn profiles the first passing structured layout. It counts
 calls to shared functions and measures gas in completed loop iterations.
 It uses the remaining runtime space to try inlining frequently called
 helpers, including helpers that return several words. Both the original
 and expanded forms compete. When multiple loops include a state of at
-least five slots, Adder keeps the initial source order and narrows the
+least five slots, Tarn keeps the initial source order and narrows the
 search. Up to three hot inner loops get extra work to avoid copying
 values at their last use. With no tests, nesting depth guides that choice.
-Set `ADDER_BUILD_TRACE=1` to see profile counts, the proposed inline plan
+Set `TARN_BUILD_TRACE=1` to see profile counts, the proposed inline plan
 and the size, price and elapsed time of each passing candidate.
 
 The trial summary counts attempted and accepted optimization stages,
 expected skips and internal compiler errors. An accepted trial can still
 lose on price. Time limits and layout budgets can cause expected skips.
-Use `adder build --strict-trials` or set `ADDER_STRICT_TRIALS=1` to fail
+Use `tarn build --strict-trials` or set `TARN_STRICT_TRIALS=1` to fail
 on internal errors such as a rejected proof, even if another plan works.
 
-`make lean` also builds `formal/.lake/build/bin/adder-gen-worker`. Adder
-uses the executable when present. Set `ADDER_GEN_WORKER=1` to require it
-and build it on demand, or `ADDER_GEN_WORKER=0` to run the generator with
+`make lean` also builds `formal/.lake/build/bin/tarn-gen-worker`. Tarn
+uses the executable when present. Set `TARN_GEN_WORKER=1` to require it
+and build it on demand, or `TARN_GEN_WORKER=0` to run the generator with
 `lake env lean`. The reader exports the kernel as data once per source
 placement. Each native process handles one request at a time and keeps
 the last decoded kernel. Proof files still go through Lean verification.
 
 The pool starts processes on demand, up to the smallest of `--opt-jobs`,
-`-j` and two. Adder retries a broken connection once and retires a worker
-after a request if its resident memory exceeds `ADDER_GEN_WORKER_RSS_MB`
+`-j` and two. Tarn retries a broken connection once and retires a worker
+after a request if its resident memory exceeds `TARN_GEN_WORKER_RSS_MB`
 (default 1536 MiB). This bounds retained memory between requests. Set
-`ADDER_BUILD_TRACE=1` to see worker PIDs, elapsed time and RSS. Changes to
+`TARN_BUILD_TRACE=1` to see worker PIDs, elapsed time and RSS. Changes to
 the worker binary or the Lean library invalidate cached trials.
 
-To compare proof generation, run `ADDER_GEN_WORKER=1 adder build` in
+To compare proof generation, run `TARN_GEN_WORKER=1 tarn build` in
 `benchmarks/curve-stableswap`, `benchmarks/nitro-p384/test/layout`,
 `benchmarks/nitro-p384/hinted` and `tests/fixtures/control-arrays/bundle`.
 From the repository root run
-`cargo test --release --bin adder worker::tests -- --ignored --nocapture --test-threads=1`.
+`cargo test --release --bin tarn worker::tests -- --ignored --nocapture --test-threads=1`.
 The comparison checks all files produced by each bundle trial and reports
 median latency over five runs per generator after one warmup each.
 
@@ -799,34 +799,34 @@ a second layout with explicit optimizer flags. Nested loops and expanded
 reverting branches use split proofs. Seed 0 also compares the winning
 proof byte for byte with `#eval`.
 The Cargo target is `cargo test --release --test stress -- --ignored --nocapture`
-and accepts the same values through `ADDER_STRESS_SEEDS`.
+and accepts the same values through `TARN_STRESS_SEEDS`.
 
 For projects without explicit frames, the optimizer can also share a
 repeated arithmetic helper defined in `src/Main.lean`. For split array
 projects it can inline a leaf in one caller while keeping it shared
-elsewhere. `adder profile` reports exclusive gas by linked frame, including
+elsewhere. `tarn profile` reports exclusive gas by linked frame, including
 dispatch and call stubs. Set `inline = "never"` under `[build]` to disable
 the alternative source placements.
 
 Single-contract candidates must be nonempty and fit the EIP-170 limit of
-24,576 bytes. If none fits, Adder tries [partitioning](#build-and-deploy-a-bundle). When `Adder.toml` contains tests, Adder runs each eligible candidate
+24,576 bytes. If none fits, Tarn tries [partitioning](#build-and-deploy-a-bundle). When `Tarn.toml` contains tests, Tarn runs each eligible candidate
 in revm. A wrong result, unexpected revert or halt disqualifies that
 candidate. Single-runtime competition minimizes weighted execution gas,
 breaking ties by runtime length. Explicit `[[bench]]` cases determine the
-workload. Otherwise Adder uses tests expecting success, or all tests if
-every case expects a revert. `adder profile` reports the measured workload. Fast builds skip this competition.
+workload. Otherwise Tarn uses tests expecting success, or all tests if
+every case expects a revert. `tarn profile` reports the measured workload. Fast builds skip this competition.
 
 Without a workload, the ranking uses
 `200 × runtime bytes + optimizer_runs × estimated execution gas`, with
 eight trips per structured loop. Cascade must strictly improve this cost.
 The summary shows the model for one turn per loop. The default is 200
-runs. `adder build --runs 1000` changes the layout search for one build.
+runs. `tarn build --runs 1000` changes the layout search for one build.
 With no tests, `--runs 0` ranks by size alone. Builds with tests still
 rank the resulting layouts by measured gas. Multiple precompile calls
 use a narrower search to limit memory use.
 
 For large nested loops, set `bounded_layout = true` above the first
-`[[test]]` in `Adder.toml`. This fixes the initial loop order, limits
+`[[test]]` in `Tarn.toml`. This fixes the initial loop order, limits
 permutation searches at wide joins and enables spills for deep operands,
 including in fast builds. The scheduler restores loop order by following
 permutation cycles through the top stack slot. On long hot paths it also
@@ -837,22 +837,22 @@ literal pushes in loops and immediate array offsets. Bounded search
 can reduce build time or find a layout where the default fails. It may
 miss a cheaper layout. The same revm ranking and proof checks apply.
 
-After changing the source, run `adder test`, `adder build`, then
-`adder verify`. Verification checks the **existing** output against the
-current source and builds if the hex file is missing. Adder selects the
+After changing the source, run `tarn test`, `tarn build`, then
+`tarn verify`. Verification checks the **existing** output against the
+current source and builds if the hex file is missing. Tarn selects the
 straight-line witness, structured plan or array lowering proof and runs
-Lake on `.adder/Statements.lean`. The theorem `Verified.bytecode` states
+Lake on `.tarn/Statements.lean`. The theorem `Verified.bytecode` states
 `Runs` or `Returns` for every call. For the starter it proves
-`∀ cd : Adder.Call, Adder.Runs cd Verified.code (Adder.Outcome.of (add.entry cd))`,
+`∀ cd : Tarn.Call, Tarn.Runs cd Verified.code (Tarn.Outcome.of (add.entry cd))`,
 including dispatch and decoding. Lean checks the exact axiom list
 `[propext, Quot.sound]` and rejects two altered runtimes against the
 instruction table. The printed SHA-256 hashes the decoded runtime bytes.
 
 If the build reports `Selected cascade`, keep the generated rewrite witness
-with the other proof inputs. The same `adder verify` command handles it.
-Adder splits scalar and array proofs at 24 plan segments or 4,096 runtime
+with the other proof inputs. The same `tarn verify` command handles it.
+Tarn splits scalar and array proofs at 24 plan segments or 4,096 runtime
 bytes. To split sooner, set
-`proof_split_segments = 8` above the first `[[test]]` in `Adder.toml`.
+`proof_split_segments = 8` above the first `[[test]]` in `Tarn.toml`.
 The generator splits at declaration boundaries. The final theorem, axiom
 check and tamper checks stay the same.
 
@@ -870,18 +870,18 @@ For `@[external]`, inspect the generated entry and the handlers
 it calls. Compare selectors, decoding checks and return encoding with the
 intended ABI. The [two layers of the specification](../README.md#how-it-is-trusted)
 include the core semantics and the surface definitions used by the entry.
-The macros and elaborators in [Forward.lean](../formal/Adder/Surface/Forward.lean)
+The macros and elaborators in [Forward.lean](../formal/Tarn/Surface/Forward.lean)
 sit outside the Core Semantic TCB. Review their output with
-`adder inspect --expanded` or prove properties of the entry with `Adder.Spec`.
+`tarn inspect --expanded` or prove properties of the entry with `Tarn.Spec`.
 The audit pins the four Core Semantic TCB files and `Check.lean`. Review
 the surface library revision separately.
 
 ## Deploy from Foundry
 
-`adder build` writes the runtime, creation code and standard JSON ABI under
-`.adder/out/`. `@[external]` supplies the method signatures and return types.
+`tarn build` writes the runtime, creation code and standard JSON ABI under
+`.tarn/out/`. `@[external]` supplies the method signatures and return types.
 
-`adder export --sol` verifies the current runtime, then writes a standalone
+`tarn export --sol` verifies the current runtime, then writes a standalone
 Solidity file with the Lean entry, theorem and SHA-256. For the starter
 project, copy `sum.sol` into your Foundry source directory. A new build
 removes the old Solidity export, so export again after rebuilding.
@@ -905,26 +905,26 @@ and every opcode used by the runtime.
 
 ## Move constant tables out of the main runtime
 
-Set `external_rom = true` under `[build]` in `Adder.toml` to move packed literal
+Set `external_rom = true` under `[build]` in `Tarn.toml` to move packed literal
 array lookups from inline CODECOPY to EXTCODECOPY. This saves main runtime
 space at the cost of a cold account access on the first lookup. It requires
-a live lookup and one main runtime without satellites. Use `adder deploy`
+a live lookup and one main runtime without satellites. Use `tarn deploy`
 to install the data contract and main runtime together.
 
 The bytecode theorem assumes the exact ROM bytes at the address printed
-by `adder build`. To audit a deployment, fetch both runtimes at the same
-block and run `adder audit deployed.hex deployed.rom.hex`. See the
+by `tarn build`. To audit a deployment, fetch both runtimes at the same
+block and run `tarn audit deployed.hex deployed.rom.hex`. See the
 [ROM example](../examples/rom/src/Main.lean) for a table lookup.
 
 ## Build and deploy a bundle
 
 With the default settings, a contract that fits in 24,576 bytes stays in one
-piece. If no single layout fits, Adder looks for functions marked
+piece. If no single layout fits, Tarn looks for functions marked
 `@[internal]` that can run in separate contracts. Calls from your client
 still use the original Solidity ABI on Main.
 
-These settings are optional. Put them in their own table in `Adder.toml`
-(or `adder.toml`), after the top-level project settings.
+These settings are optional. Put them in their own table in `Tarn.toml`
+(or `tarn.toml`), after the top-level project settings.
 
 ```toml
 [build]
@@ -964,29 +964,29 @@ a length bounded by a literal mask, such as `calldataSlice cd 68 (x &&& 31)`.
 The maximum end offset is 65,504. Keep dynamic offset decoding, validation
 and resizing in Main. The planner keeps loop-nested array and slice calls local.
 
-Include representative `[[test]]` cases. Adder uses their call counts,
+Include representative `[[test]]` cases. Tarn uses their call counts,
 then runs the best cuts for each layout in revm. It may duplicate a
 small shared leaf to turn external calls into local jumps. Satellites can
 call later satellites in the manifest. Deployment starts at the end of
-that list and finishes with Main. Adder ranks passing bundles by CREATE2
+that list and finishes with Main. Tarn ranks passing bundles by CREATE2
 deployment gas plus `optimizer_runs` times the weighted mean execution gas.
 Without a workload it estimates execution from the call graph.
-Run `adder profile` to see module sizes, calls and gas. An **unexecuted cut** warning means the tests missed that call site.
+Run `tarn profile` to see module sizes, calls and gas. An **unexecuted cut** warning means the tests missed that call site.
 Add a case that reaches it to measure its cost.
 
-`adder build` writes Main to `.adder/out/<name>.hex`. A bundle also has
+`tarn build` writes Main to `.tarn/out/<name>.hex`. A bundle also has
 `sat_0.hex` and subsequent satellite files, creation code, `bundle.json`
-and `Deploy.s.sol`. Keep these files together. Run `adder verify` and
-`adder audit` as usual. Each satellite gets its own proof. The theorem for
+and `Deploy.s.sol`. Keep these files together. Run `tarn verify` and
+`tarn audit` as usual. Each satellite gets its own proof. The theorem for
 Main assumes the exact satellite bytes at each listed address. An audit
 checks the local satellites even when you supply Main's runtime as an
 argument. To check a live deployment, also compare `cast code` at every
 satellite address in the manifest with its local runtime.
 
-`adder deploy` verifies the selected output and simulates deployment in
+`tarn deploy` verifies the selected output and simulates deployment in
 Forge. For a bundle use this script in place of `export --sol`. For a real
 deployment, configure a Foundry signer such as `ETH_KEYSTORE_ACCOUNT` and
-run `adder deploy --rpc-url "$RPC_URL" --broadcast`. The chain must have
+run `tarn deploy --rpc-url "$RPC_URL" --broadcast`. The chain must have
 the standard deterministic deployment proxy. The script checks the proxy,
 creation bytes and deployed code hashes and reuses matching contracts.
 
@@ -995,14 +995,14 @@ proof assumptions and reproducible benchmarks.
 
 ## Include application proofs in ship and audit
 
-List public Lean theorem names at the top of `Adder.toml`, before any
-tables. The [CLZ example](../examples/clz/Adder.toml) uses
+List public Lean theorem names at the top of `Tarn.toml`, before any
+tables. The [CLZ example](../examples/clz/Tarn.toml) uses
 
 ```toml
 theorems = ["scan_correct", "same_length"]
 ```
 
-`adder ship` and `adder audit` build the project modules under `src/`,
+`tarn ship` and `tarn audit` build the project modules under `src/`,
 check that each listed declaration is a theorem and print its transitive
 `#print axioms` report after kernel replay. Use qualified names for
 namespaced declarations. Keep shared definitions in an imported module
@@ -1021,23 +1021,23 @@ Review the project before running it. Lean elaboration and Lake can execute
 project code. The audit trusts your toolchain and the library you select.
 
 ```sh
-adder doctor
-adder build
-adder verify
-adder audit
+tarn doctor
+tarn build
+tarn verify
+tarn audit
 cast code "$ADDRESS" --rpc-url "$RPC_URL" > deployed.hex
-adder audit deployed.hex
-adder audit "$(cat deployed.hex)"
+tarn audit deployed.hex
+tarn audit "$(cat deployed.hex)"
 ```
 
-Without an argument, Adder reads `.adder/out/<name>.hex`. Supply a file of
+Without an argument, Tarn reads `.tarn/out/<name>.hex`. Supply a file of
 hex digits with an optional `0x` prefix or pass the `0x` string directly.
 Use the runtime at the address of interest. Creation code includes a
 constructor, and a proxy's runtime typically differs from its implementation.
 
 A successful audit compares decoded bytes and SHA-256 with the length and
 literal in `Verified.code`. It regenerates the proof, checks
-`.adder/Statements.lean` again even on a warm build, and replays the
+`.tarn/Statements.lean` again even on a warm build, and replays the
 entry and generated proof modules with Lean's `leanchecker`. The certificate
 shows the `Verified.bytecode` statement, the exact axiom list
 `[propext, Quot.sound]`, both tamper checks, and SHA-256 for each of
@@ -1055,7 +1055,7 @@ requires exactly `[propext, Quot.sound]`.
 A single differing byte causes a nonzero exit with its zero-based offset,
 both byte values and both digests. Check the address, chain, block, build
 settings and source revision. If you've intentionally rebuilt the project,
-inspect any changed statement and run `adder verify` to refresh it before
+inspect any changed statement and run `tarn verify` to refresh it before
 auditing again. The supplied bytes never replace the local runtime.
 
 A normal audit checks the compiled theorem type and uses
@@ -1065,17 +1065,17 @@ the examples. Smoke audits reuse the prebuilt library.
 
 ## Starting an example
 
-Start with `adder init` and change one handler and its `fn` tests together.
+Start with `tarn init` and change one handler and its `fn` tests together.
 For a fold over a dynamic input, see [sum](../examples/highlevel/src/Main.lean).
 For several methods sharing one runtime, see [StableSwap](../benchmarks/curve-stableswap/).
 For paired scalar and packed implementations, see [SWAR](../examples/swar/).
-Run `adder ship` and compare `adder profile` on the same calls before
+Run `tarn ship` and compare `tarn profile` on the same calls before
 and after an optimization. Keep a separate implementation or known answers
 to test the algorithm itself.
 
 ## Low-level Prelude
 
-Existing kernels may import `Adder.Prelude` and open `Adder.Prelude`.
+Existing kernels may import `Tarn.Prelude` and open `Tarn.Prelude`.
 They use `Word` for a 256-bit lane and often take a `Call` explicitly.
 `dispatch!` routes manually specified signatures to pure handlers and
 `dispatchMay!` supports handlers that can revert. Use `@[external]` for typed ABI methods.
@@ -1088,11 +1088,11 @@ This distinction matters for [CLZ](../examples/clz/src/Main.lean) and
 arbitrary four-byte prefixes.
 
 The CLI normally generates `plain_kernel`. When maintaining a manual
-declaration, `set_option adder.deferKernel true in` before `plain_kernel f`
+declaration, `set_option tarn.deferKernel true in` before `plain_kernel f`
 skips generation in the editor. Turn it off to reference `f.kernel` there.
 Command-line builds still check the equation.
 
 ## License
 
 Choose either the [MIT license](../LICENSE-MIT) or the
-[Apache License, Version 2.0](../LICENSE-APACHE) for Adder.
+[Apache License, Version 2.0](../LICENSE-APACHE) for Tarn.

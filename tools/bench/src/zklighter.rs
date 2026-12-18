@@ -16,7 +16,7 @@ fn constant<'a>(source: &'a str, name: &str) -> &'a str {
 }
 
 pub fn mainnet() -> Result {
-    let dir = Path::new(".adder/reference");
+    let dir = Path::new(".tarn/reference");
     let git = read(dir.join("contracts/ZkLighterVerifier.sol"))?;
     assert_eq!(
         sha(git.as_bytes()),
@@ -44,7 +44,7 @@ pub fn mainnet() -> Result {
         "unexpected Solidity changes"
     );
     fs::write(dir.join("contracts/Mainnet.sol"), eth)?;
-    let project = Path::new(".adder/mainnet");
+    let project = Path::new(".tarn/mainnet");
     fs::create_dir_all(project.join("src"))?;
     for file in ["src/Main.lean", "src/Calls.lean"] {
         fs::copy(file, project.join(file))?;
@@ -52,8 +52,8 @@ pub fn mainnet() -> Result {
     fs::write(project.join("src/Constants.lean"), lean)?;
     copy_tree(Path::new("fixtures"), &project.join("fixtures"))?;
     let config =
-        read("Adder.toml")?.replace("adder_path = \"../..\"", "adder_path = \"../../../..\"");
-    Ok(fs::write(project.join("Adder.toml"), config)?)
+        read("Tarn.toml")?.replace("tarn_path = \"../..\"", "tarn_path = \"../../../..\"");
+    Ok(fs::write(project.join("Tarn.toml"), config)?)
 }
 
 fn calls(trace: &str) -> Vec<(&str, Vec<u8>)> {
@@ -88,12 +88,12 @@ pub fn traces() -> Result {
             "expected fourteen traced calls per verifier"
         );
         for pair in calls.chunks_exact(28) {
-            let (reference, adder) = pair.split_at(14);
+            let (reference, tarn) = pair.split_at(14);
             assert_eq!(
                 reference.iter().map(|(_, b)| b.len()).collect::<Vec<_>>(),
                 [1189, 36, 229, 324, 175, 45, 45, 1760, 965, 1120, 448, 800, 320, 768]
             );
-            assert!(reference == adder, "precompile input mismatch for {batch}");
+            assert!(reference == tarn, "precompile input mismatch for {batch}");
         }
         println!("Matched both keys for batch {batch}");
     }

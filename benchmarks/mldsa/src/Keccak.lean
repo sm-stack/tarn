@@ -1,12 +1,12 @@
 import Tables
-open Adder.Surface Adder.Surface.View
-open scoped Adder.Surface.WordOps
+open Tarn.Surface Tarn.Surface.View
+open scoped Tarn.Surface.WordOps
 
 @[pure] private abbrev highMask := laneMask <<< 128
 @[pure] private abbrev bothRows : Nat := 1 + (1 <<< 128)
 @[pure] private abbrev duplicate : Nat := 1 + (1 <<< 64)
 
-@[pure] private def chi (x y z : Nat) := x ^^^ (Adder.wnot y &&& z)
+@[pure] private def chi (x y z : Nat) := x ^^^ (Tarn.wnot y &&& z)
 
 -- Rows 0/1 and 2/3 share a word by column. The intervening 64-bit
 -- gaps let multiplication by 2^64 + 1 duplicate both lanes at once.
@@ -99,7 +99,7 @@ structure Lanes where
 
 -- Pair adjacent rounds explicitly so all three permutations share
 -- the same loop shape and the same order of round constants.
-def rounds (input : Lanes) : View Lanes := adder_do
+def rounds (input : Lanes) : View Lanes := tarn_do
   let mut s := input
   -- Each pair reads two consecutive entries of the 24-word table.
   unchecked do

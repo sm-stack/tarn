@@ -1,19 +1,19 @@
-import Adder.Surface.PreludeSpans
-import Adder.Surface.Export
+import Tarn.Surface.PreludeSpans
+import Tarn.Surface.Export
 @CODEC@
 @LIBRARY@
 @MAIN@
 @OUTLINE@
 set_option maxHeartbeats @HEARTBEATS@
 set_option maxRecDepth 65536
-set_option adder.kernelSeconds @SECONDS@
+set_option tarn.kernelSeconds @SECONDS@
 set_option Elab.inServer false
-set_option adder.scalarFrames true
+set_option tarn.scalarFrames true
 @PROJECT_ARRAYS@
-set_option adder.inlineFrames @PLAN@
+set_option tarn.inlineFrames @PLAN@
 @CHECK@
 
-open Lean Elab Command Adder.Read Adder.Prelude in
+open Lean Elab Command Tarn.Read Tarn.Prelude in
 run_cmd do
   let policy := json% @FRAMES@
   let .ok names := (fromJson? policy : Except String (Option (List String)))
@@ -27,10 +27,10 @@ run_cmd do
   let f ← exportContract `@ENTRY@
   if names.isNone then
     -- Resolve only on demand so explicit lists still work with older libraries.
-    let discover := mkIdent `Adder.Read.discoverFrames
+    let discover := mkIdent `Tarn.Read.discoverFrames
     elabCommand (← `(run_cmd ($discover:ident $(quote f))))
   if (← get).messages.hasErrors then return
-  Adder.Project.writeSpans f @OFFSET@ "@MODULE@.source"
+  Tarn.Project.writeSpans f @OFFSET@ "@MODULE@.source"
   unless ← @PREPARE@ do
     IO.FS.writeFile "@MODULE@.frames" ""
     IO.FS.writeFile "@MODULE@.graph" ""
@@ -49,13 +49,13 @@ run_cmd do
   else
     IO.FS.writeFile "@MODULE@.frames" ""
 
-  let dynamic := (Adder.Prelude.returnSlots (← getEnv)).isSome
-  let paired := Adder.Prelude.pairedReturn (← getEnv)
+  let dynamic := (Tarn.Prelude.returnSlots (← getEnv)).isSome
+  let paired := Tarn.Prelude.pairedReturn (← getEnv)
   let kernel := mkIdent (f ++ `kernel)
   elabCommand (← `(#eval do
     @SERIALIZE@
     let file ← IO.FS.Handle.mk "@MODULE@.graph" .write
     if $(quote paired) then file.putStrLn "PAIR_RETURN"
     else if $(quote dynamic) then file.putStrLn "DYNAMIC_RETURN"
-    IO.withStdout (IO.FS.Stream.ofHandle file) (Adder.exportArrays $kernel)))
+    IO.withStdout (IO.FS.Stream.ofHandle file) (Tarn.exportArrays $kernel)))
 @DATA@

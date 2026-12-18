@@ -1,5 +1,5 @@
-import Adder.Prelude
-open Adder Adder.Prelude
+import Tarn.Prelude
+open Tarn Tarn.Prelude
 
 def heaplive (cd : Call) : May (List Word) := kernel_do
   let mut x0 := cd 32

@@ -1,7 +1,7 @@
-import Adder.CoreSpec
-import Adder.Prelude
+import Tarn.CoreSpec
+import Tarn.Prelude
 
-open Adder Adder.Core Adder.Surface Std.WP
+open Tarn Tarn.Core Tarn.Surface Std.WP
 
 set_option experimental.vcgen true
 
@@ -17,7 +17,7 @@ theorem cappedCounter (cap n : Nat) :
 #guard_msgs in #print axioms cappedCounter
 
 -- Stop at the first even count or exhaust the budget.
-def countToEven (n : Nat) : View U256 := adder_do
+def countToEven (n : Nat) : View U256 := tarn_do
   let mut y : U256 := 0
   for _ in [0:n] do
     y ← y + 1
@@ -43,7 +43,7 @@ def legacy (n : Nat) : View Nat := do
   for i in [0:n] do sum := wadd sum i
   return sum
 
-/-- error: legacy do-loop/ForIn is unsupported in 'DirectReader.legacy', use adder_do -/
+/-- error: legacy do-loop/ForIn is unsupported in 'DirectReader.legacy', use tarn_do -/
 #guard_msgs in
 plain_kernel legacy
 
@@ -66,7 +66,7 @@ plain_kernel direct
 
 def unmarked (n : Nat) : Nat := n + 1
 def bypass (n : Nat) : View Nat := Core.ret (unmarked n)
-/-- error: adder_do: unsupported pure helper 'DirectReader.unmarked', mark arithmetic definitions @[pure] -/
+/-- error: tarn_do: unsupported pure helper 'DirectReader.unmarked', mark arithmetic definitions @[pure] -/
 #guard_msgs in
 plain_kernel bypass
 

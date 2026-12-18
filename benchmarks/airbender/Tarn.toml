@@ -1,0 +1,34 @@
+name = "airbender"
+entry = "verify"
+tarn_path = "../.."
+optimizer_runs = 10000
+proof_split_segments = 32
+kernel_seconds = 120
+bounded_layout = true
+
+[build]
+split = "auto"
+max_contracts = 5
+frames = [
+  "Airbender.store", "Airbender.drawBlock", "Airbender.initialPath",
+  "Airbender.startGkr", "Airbender.circuit",
+  "Airbender.layer1", "Airbender.layer2", "Airbender.layer3", "Airbender.layer4",
+  "Airbender.physical",
+  "Airbender.frontierNode", "Airbender.hashInitial", "Airbender.oddTranscript",
+  "Airbender.evenTranscript", "Airbender.stageQuery", "Airbender.initialSeed",
+  "Airbender.work", "Airbender.boundaries",
+  "Airbender.upper", "Airbender.vectors", "Airbender.checkBase", "Airbender.termWord",
+  "Airbender.memoryRows", "Airbender.baseCache", "Airbender.virtuals", "Airbender.relations",
+  "Airbender.baseGates",
+  "Airbender.decode", "Airbender.transcript", "Airbender.absorb", "Airbender.sumcheck",
+  "Airbender.linesCheck", "Airbender.compress",
+  "Airbender.handoff", "Airbender.foldRound", "Airbender.observe", "Airbender.coefficients",
+  "Airbender.monomial", "Airbender.terminal",
+  "Airbender.power", "Airbender.climb", "Airbender.firstQuery", "Airbender.readLeaf",
+  "Airbender.openQuery", "Airbender.queries",
+  "Airbender.internalRound", "Airbender.whir",
+]
+
+[[bench]]
+name = "Registry proof"
+calldata_file = "fixtures/proof.bin"

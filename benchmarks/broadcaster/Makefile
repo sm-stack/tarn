@@ -3,8 +3,8 @@ export LEAN_NUM_THREADS := 2
 export CHECK_JOBS := 1
 export CARGO_BUILD_JOBS := 2
 ROOT := ../..
-ADDER := $(ROOT)/target/release/adder
-BENCH := $(or $(TMPDIR),/tmp)/adder-bench
+TARN := $(ROOT)/target/release/tarn
+BENCH := $(or $(TMPDIR),/tmp)/tarn-bench
 UP := $(BENCH)/broadcaster-upstream
 REV := 5963b463446797461491b3262172f91e4214c11c
 .NOTPARALLEL:
@@ -22,18 +22,18 @@ reference:
 	cd "$(UP)" && forge build Reference.sol --evm-version osaka --out out-osaka --cache-path cache-osaka
 
 build:
-	$(ADDER) build -j 2
+	$(TARN) build -j 2
 
 verify:
-	$(ADDER) verify -j 2
+	$(TARN) verify -j 2
 
 audit:
-	$(ADDER) audit -j 2
+	$(TARN) audit -j 2
 	cargo run --release -p bench -- check-integrity broadcaster
 
 vectors:
 	cargo run --release -p bench -- broadcaster-vectors
-	cd .adder && lake env lean ../Replay.lean
+	cd .tarn && lake env lean ../Replay.lean
 
 bench:
 	bash bench.sh

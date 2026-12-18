@@ -11,10 +11,10 @@ The others are functions that call functions (`@[internal]`), chains of
 tests of one word, functions that write their results where a hash
 takes them, and a value and a condition chosen by one test.
 -/
-import Adder.Surface.Read
+import Tarn.Surface.Read
 import Control.Rounds
 
-open Adder
+open Tarn
 
 namespace Control
 
@@ -185,7 +185,7 @@ plain_kernel pickApart
 
 /-! ### A function computed as a second graph says
 
-`adder lean --hint` takes a second graph of a function the kernel calls:
+`tarn lean --hint` takes a second graph of a function the kernel calls:
 the same function computed another way (`docs/design/layers.md`).
 `blend` applies two matrices one after the other; the graph is of
 `blendHint`, their product applied once. Nothing is stated of

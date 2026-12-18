@@ -1,14 +1,14 @@
-import Adder.Proof.PackLow
-import Adder.Proof.Carried
-import Adder.Gen.GenHandoff
-import Adder.Proof.PrefixHash
-import Adder.Proof.Rewrite
-import Adder.Proof.Select
-import Adder.Proof.HeapRegion
-import Adder.Proof.CountedReturn
+import Tarn.Proof.PackLow
+import Tarn.Proof.Carried
+import Tarn.Gen.GenHandoff
+import Tarn.Proof.PrefixHash
+import Tarn.Proof.Rewrite
+import Tarn.Proof.Select
+import Tarn.Proof.HeapRegion
+import Tarn.Proof.CountedReturn
 import Arr.CompactArtifact
 
-open Adder Adder.Kernel Adder.Kernel.WordCopy Arr.CompactArtifact
+open Tarn Tarn.Kernel Tarn.Kernel.WordCopy Arr.CompactArtifact
 
 -- Check instruction boundaries too. Each mutant changes one byte of
 -- the production runtime, then the decoder rebuilds the table from it.
@@ -235,7 +235,7 @@ example : extentPow (powerCtx 32 1 1) 4 3 = false := by decide +kernel
 #print axioms extentPow_ok
 
 private def storeJoin (flag offset yes no : Nat) : Bool :=
-  let ns : List Adder.Kernel.Node := [.word 4,.num flag,.num 0,.num 3,.anew 3 2,
+  let ns : List Tarn.Kernel.Node := [.word 4,.num flag,.num 0,.num 3,.anew 3 2,
     .anew 3 1,.aite 1 4 5,.aset 6 offset 1,.aset 4 2 3,.ite 0 yes no]
   Simplify.version ⟨Gen.ofList ns,10,.nil,0,[],[]⟩ (.aite 0 7 8) (.aset 4 2 9)
 example : storeJoin 1 2 1 3 = true := by decide +kernel
@@ -259,7 +259,7 @@ example : seedOk (setN seeded 20 0x50) = false := by decide +kernel
 -- A prefix hash uses the exact array and clamps the requested count.
 private def prefixBytes := bytesOf 14 0x81811090820302900360051b9020
 private def prefixOkAt (bs : List Nat) (x j : Nat) : Bool :=
-  let g : List Adder.Kernel.Node := [.avar 0,.num 0,.word 4,.hashOf [.arr 0 1 2 32]]
+  let g : List Tarn.Kernel.Node := [.avar 0,.num 0,.word 4,.hashOf [.arr 0 1 2 32]]
   let c : Ctx := ⟨Gen.ofList g,4,(Gen.tableOf bs).1,bs.length,bs,[]⟩
   let s : CState := ⟨0,[.is x,.len 0,.addr j],[⟨.region 1 128,0,.arr 0,0⟩]⟩
   PrefixHash.check 17 c 3 0 1 2 1 128 s {s with pc := 14, tags := [.is 3]}
@@ -375,24 +375,24 @@ example : retire 2 96 (localState 2) (localState 2) = false := by decide +kernel
 -- Trace a retained projection through a total loop and a fallible
 -- one. A test on a different invocation cannot justify this read.
 namespace ProjectionChecks
-private def inner : Adder.Kernel.Body :=
+private def inner : Tarn.Kernel.Body :=
   ⟨[.avar 0,.word 4],[],[0],[.nonzero 1 [] []],none⟩
-private def pass : Adder.Kernel.Body := ⟨[.avar 0],[],[0],[],none⟩
-private def outer : Adder.Kernel.Body :=
+private def pass : Tarn.Kernel.Body := ⟨[.avar 0],[],[0],[],none⟩
+private def outer : Tarn.Kernel.Body :=
   ⟨[.avar 0,.num 3,.loop 0 1 [] [0] (.arr 0),.loop 1 1 [] [2] (.arr 0)],[],[3],[.ran 2],none⟩
-private def g : List Adder.Kernel.Node :=
+private def g : List Tarn.Kernel.Node :=
   [.avar 0,.num 2,.num 3,.loop 2 1 [] [0] (.arr 0),.loop 2 2 [] [0] (.word 0)]
 private def c : Ctx := ⟨Gen.ofList g,5,.nil,0,[],[]⟩
-private def accept (b : Adder.Kernel.Body) (qs : List Req) :=
+private def accept (b : Tarn.Kernel.Body) (qs : List Req) :=
   rootsOk [inner,pass,b] g c ⟨[],[],3⟩ ⟨[[],[],[0]],[],3⟩ 4 qs
 example : accept outer [.ran 3] = true := by decide +kernel
 example : accept outer [] = false := by decide +kernel
 example : accept outer [.ran 4] = false := by decide +kernel
 example : accept {outer with «requires» := []} [.ran 3] = false := by decide +kernel
 example : accept {outer with anext := [1]} [.ran 3] = false := by decide +kernel
-/-- info: 'Adder.Kernel.EntryA.after' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.Kernel.EntryA.after' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
-#print axioms Adder.Kernel.EntryA.after
+#print axioms Tarn.Kernel.EntryA.after
 end ProjectionChecks
 
 -- Only fresh, ordered regions may be used for a downward transfer.
@@ -407,14 +407,14 @@ example : sources live 96 4 [(4,10),(4,10)] = false := by decide +kernel
 example : sources live 96 4 [(4,10),(6,11)] = false := by decide +kernel
 example : sources live 96 4 [(4,11),(8,10)] = false := by decide +kernel
 example : sources live 128 4 [(4,10),(8,11)] = false := by decide +kernel
-#print axioms Adder.Kernel.WordCopy.sources_ok
+#print axioms Tarn.Kernel.WordCopy.sources_ok
 end SourceChecks
 
 -- A capped table stride multiplied by a tally of a shrinking column.
 namespace CarriedChecks
-private def tally : Adder.Kernel.Body :=
+private def tally : Tarn.Kernel.Body :=
   ⟨[.wvar 0,.num 1,.op .add [0,1],.ite 1 2 0],[3],[],[],none⟩
-private def loop : Adder.Kernel.Body :=
+private def loop : Tarn.Kernel.Body :=
   ⟨[.num 0,.num 1,.num 3,.avar 0,.alen 3,.loop 0 4 [0] [] (.word 0),
     .anew 5 0,.wvar 0,.op .lt [7,2],.ite 8 7 2,.op .shl [9,1],.alen 6,
     .op .mul [10,11]],[7],[6],[],none⟩
@@ -431,7 +431,7 @@ example : tableSmall [{tally with next := [2]},loop] 1 loop.nodes c 12 0 17 3 = 
 #print axioms startsSmall_ok
 #print axioms shrinks_ok
 #print axioms tableSmall_ok
-#print axioms Adder.Kernel.aloop_preserving
+#print axioms Tarn.Kernel.aloop_preserving
 end CarriedChecks
 
 -- Two payloads after three prefix regions, followed by the new cursor.
@@ -446,8 +446,8 @@ example : schedule {resume with tags := resume.tags.set 0 (.addr 2)} = false := 
 example : schedule {resume with tags := resume.tags.set 4 (.addr 3)} = false := by decide +kernel
 example : schedule {resume with mem := resume.mem.take 2} = false := by decide +kernel
 example : schedule {resume with mem := segments 128 2 [1,2]} = false := by decide +kernel
-#print axioms Adder.Kernel.WordCopy.packedSuffix
-#print axioms Adder.Kernel.WordCopy.cleanTail
+#print axioms Tarn.Kernel.WordCopy.packedSuffix
+#print axioms Tarn.Kernel.WordCopy.cleanTail
 end SuffixChecks
 
 -- Parked pointers into the moved suffix must be discarded. The old
@@ -464,10 +464,10 @@ example : test [(1,0)] [(32,.addr 2)] = false := by decide +kernel
 example : fixedOk P c [] [8] 0 128 3 63 old [] [(32,.addr 1)] = false := by decide +kernel
 example : fixedOk P c [] [8] 0 128 3 96 old [] [(64,.addr 4)] = false := by decide +kernel
 example : fixedOk P c [] [8] 0 128 1 64 old [(1,0)] [] = false := by decide +kernel
-#print axioms Adder.Kernel.WordCopy.fixedPrefix
+#print axioms Tarn.Kernel.WordCopy.fixedPrefix
 end FixedChecks
 
-#print axioms Adder.Kernel.WordCopy.relocating
+#print axioms Tarn.Kernel.WordCopy.relocating
 
 -- A packed hash has two independent immediates for the width, plus
 -- two jumps and a final shuffle that positions the length for KECCAK.
@@ -492,7 +492,7 @@ example : test (ops.set 30 0x50) = false := by decide +kernel
 example : test (ops.set 33 26) = false := by decide +kernel
 example : test (ops.set 41 0x93) = false := by decide +kernel
 example : test (ops.set 42 0x01) = false := by decide +kernel
-#print axioms Adder.Kernel.PackLow.hashBack
+#print axioms Tarn.Kernel.PackLow.hashBack
 end PackChecks
 
 -- The low words are protected up to the spill window. Scratch must
@@ -509,7 +509,7 @@ example : test 64 3 128 = false := by decide +kernel
 example : test 64 2 160 = false := by decide +kernel
 example : PackLow.frameOk before after keep [(64,.is 2)] 64 2 128 = false := by decide +kernel
 example : PackLow.frameOk before after (keep.take 2) [(64,.is 3)] 64 2 128 = false := by decide +kernel
-#print axioms Adder.Kernel.PackLow.reframe
-#print axioms Adder.Kernel.WordCopy.Buffer.stepRow
-#print axioms Adder.Kernel.WordCopy.moving_pack
+#print axioms Tarn.Kernel.PackLow.reframe
+#print axioms Tarn.Kernel.WordCopy.Buffer.stepRow
+#print axioms Tarn.Kernel.WordCopy.moving_pack
 end PackFrame

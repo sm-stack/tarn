@@ -3,7 +3,7 @@ name = "ziren"
 defaultTargets = ["replay"]
 
 [[require]]
-name = "adder"
+name = "tarn"
 path = "../../formal"
 
 [[lean_lib]]

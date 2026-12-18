@@ -18,7 +18,7 @@ replaced by a proof from the sources. It is here as the one use of
 -/
 import Straight.Statements
 
-open Adder
+open Tarn
 
 namespace Straight
 

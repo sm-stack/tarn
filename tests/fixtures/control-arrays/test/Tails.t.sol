@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 pragma solidity ^0.8.20;
 
-import {ITails} from "../.adder/out/ITails.sol";
-import {TailsDeploy} from "../.adder/out/TailsDeploy.sol";
+import {ITails} from "../.tarn/out/ITails.sol";
+import {TailsDeploy} from "../.tarn/out/TailsDeploy.sol";
 
 contract TailsTest {
     ITails private target;

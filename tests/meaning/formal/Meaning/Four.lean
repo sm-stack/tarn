@@ -15,12 +15,12 @@ positions.
 A sample is not a proof that a function is its kernel: that is the
 reader's, when there is one.
 -/
-import Adder.Kernel
-import Adder.Surface.Forward
+import Tarn.Kernel
+import Tarn.Surface.Forward
 
 namespace Meaning
-open Adder hiding Node Body Compiled
-open Adder.Kernel (Node Body Compiled Req Part Out)
+open Tarn hiding Node Body Compiled
+open Tarn.Kernel (Node Body Compiled Req Part Out)
 /-! ### As a person would write them -/
 
 def RPowOverflow : List Nat := selectorBytes 0x49f7642b

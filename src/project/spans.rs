@@ -2,7 +2,7 @@
 //! Lean records syntax in evaluation order within each declaration and
 //! loop. Match by operation within that scope, before sharing or rewriting.
 use super::*;
-use adder::graph::{FGraph, FNode, Parsed};
+use tarn::graph::{FGraph, FNode, Parsed};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::fmt::Write;
@@ -98,7 +98,7 @@ pub(super) fn located_refusal(log: &str) -> Option<String> {
 // A reader refusal predates the graph. Resolve its occurrence against
 // parsed syntax, following inlined helpers and entering loop bodies.
 pub(super) fn reader_diagnostic(text: &str, entry: &str, log: &str) -> Option<String> {
-    let (_, tail) = log.split_once("[adder-site ")?;
+    let (_, tail) = log.split_once("[tarn-site ")?;
     let (tag, _) = tail.split_once(']')?;
     let fields: Vec<_> = tag.split_whitespace().collect();
     let [scope, kind, index] = fields[..] else {
@@ -112,7 +112,7 @@ pub(super) fn reader_diagnostic(text: &str, entry: &str, log: &str) -> Option<St
         }
     }
     let names = log
-        .split_once("[adder-frames ")
+        .split_once("[tarn-frames ")
         .and_then(|(_, s)| s.split_once(']'))
         .map_or("", |p| p.0);
     let frames: Vec<_> = names
@@ -127,8 +127,8 @@ pub(super) fn reader_diagnostic(text: &str, entry: &str, log: &str) -> Option<St
     } else {
         *frames.get(scope.strip_prefix("frame")?.parse::<usize>().ok()?)?
     };
-    let marker = format!("[adder-site {tag}]");
-    let clean = log.replace(&format!(" [adder-frames {names}]"), "");
+    let marker = format!("[tarn-site {tag}]");
+    let clean = log.replace(&format!(" [tarn-frames {names}]"), "");
     let sites = trace_rows(&raw, &frames, root, &format!("site.{kind}"), true);
     let site = if unique {
         let mut local = sites
@@ -325,7 +325,7 @@ pub(super) fn diagnostic(module: &str, entry: &str, error: &str) -> String {
     let (why, hint) = if error.contains("exceeds EIP-170") {
         (
             "The runtime exceeds the EIP-170 size limit.",
-            "Try `adder build --runs 0` to favor smaller code or split the contract.",
+            "Try `tarn build --runs 0` to favor smaller code or split the contract.",
         )
     } else if error.contains("below 2^32") {
         (
@@ -340,7 +340,7 @@ pub(super) fn diagnostic(module: &str, entry: &str, error: &str) -> String {
     } else if error.contains("not the number 0") {
         (
             "This allocation needs zero-initialized memory.",
-            "Open Adder.Prelude and use `Array.fill n value` for a nonzero fill.",
+            "Open Tarn.Prelude and use `Array.fill n value` for a nonzero fill.",
         )
     } else if error.contains("stack window") {
         ("Too many inputs to a precompile.", diag::STACK_HINT)
@@ -637,7 +637,7 @@ mod tests {
     fn array_length_and_loop_refusals_keep_the_source_site() {
         let source = "contract site.anew src/Main.lean:6:11 contract\ncontract site.loop src/Main.lean:7:3 contract\n";
         for (kind, pos) in [("anew", "6:11"), ("loop", "7:3")] {
-            let msg = format!("[adder-site entry {kind} 0] missing bound");
+            let msg = format!("[tarn-site entry {kind} 0] missing bound");
             let detail = reader_diagnostic(source, "contract", &msg).unwrap();
             assert!(detail.starts_with(&format!("src/Main.lean:{pos} in contract")));
             assert!(detail.ends_with("missing bound"));
@@ -654,7 +654,7 @@ mod tests {
             ("entry loop 1", "src/Main.lean:11"),
             ("frame0 loop 0", "src/Lib.lean:7"),
         ] {
-            let msg = format!("[adder-site {site}] failed [adder-frames kept.counted]");
+            let msg = format!("[tarn-site {site}] failed [tarn-frames kept.counted]");
             assert_eq!(
                 reader_diagnostic(source, "f", &msg).unwrap(),
                 format!("{expected}: failed")
@@ -667,7 +667,7 @@ mod tests {
         let source =
             "helper site.wadd src/Lib.lean:4:3 helper\nhelper site.wadd src/Lib.lean:5:3 helper\n";
         let msg =
-            "While reading f → helper at src/Lib.lean:3:4\n[adder-site helper wadd unique] failed";
+            "While reading f → helper at src/Lib.lean:3:4\n[tarn-site helper wadd unique] failed";
         assert_eq!(
             reader_diagnostic(source, "f", msg).unwrap(),
             "While reading f → helper at src/Lib.lean:3:4\nfailed"
@@ -677,13 +677,13 @@ mod tests {
     #[test]
     fn array_arithmetic_uses_the_single_site_in_an_inlined_helper() {
         let source = "f apply src/Main.lean:3 helper\nhelper site.wmul src/Lib.lean:5:3 helper\n";
-        let msg = "[adder-site entry wmul local] unbounded Nat arithmetic";
+        let msg = "[tarn-site entry wmul local] unbounded Nat arithmetic";
         assert_eq!(
             reader_diagnostic(source, "f", msg).unwrap(),
             "src/Lib.lean:5:3 in helper: unbounded Nat arithmetic"
         );
         assert_eq!(
-            reader_diagnostic("", "f", "[adder-site entry anew 0] failed").unwrap(),
+            reader_diagnostic("", "f", "[tarn-site entry anew 0] failed").unwrap(),
             "failed"
         );
     }

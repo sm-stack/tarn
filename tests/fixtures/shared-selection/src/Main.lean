@@ -1,7 +1,7 @@
 /- Select four limbs on the same nested tests in an array loop. -/
-import Adder.Prelude
-open Adder.Surface
-open scoped Adder.Surface.WordOps
+import Tarn.Prelude
+open Tarn.Surface
+open scoped Tarn.Surface.WordOps
 
 @[external "point(uint256,uint256)(uint256)"]
 def point (flags x : Nat) : Nat := Id.run kernel_do
@@ -9,10 +9,10 @@ def point (flags x : Nat) : Nat := Id.run kernel_do
   for i in [0:32] do
     let c := (flags >>> i) &&& 1
     let d := (x >>> i) &&& 1
-    let p := Adder.choose c x i
-    let q := Adder.choose d p x
-    let r := Adder.choose c q i
-    let s := Adder.choose d r p
+    let p := Tarn.choose c x i
+    let q := Tarn.choose d p x
+    let r := Tarn.choose c q i
+    let s := Tarn.choose d r p
     a := a.set! 0 p
     a := a.set! 1 q
     a := a.set! 2 r

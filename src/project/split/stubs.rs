@@ -63,7 +63,7 @@ pub(super) fn stub(code: &mut Vec<u8>, f: &Frame, addr: &[u8]) -> Result<usize> 
     }
     if f.landing.is_some() { return Err(refusal("split", "stub", "hash landing requires a local frame").into()); }
     if f.lo.is_none() {
-        adder::verify_ir::split_scratch(f.caller_end, SCRATCH)?;
+        tarn::verify_ir::split_scratch(f.caller_end, SCRATCH)?;
     }
     if f.transform {
         return array_stub(code, f.id, addr);

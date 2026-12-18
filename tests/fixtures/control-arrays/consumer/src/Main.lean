@@ -1,5 +1,5 @@
-import Adder.Prelude
-open Adder Adder.Prelude
+import Tarn.Prelude
+open Tarn Tarn.Prelude
 
 @[internal] def combine (a b : Array Word) (scale : Word) : Word :=
   let x := a[1]! + b[0]! * scale

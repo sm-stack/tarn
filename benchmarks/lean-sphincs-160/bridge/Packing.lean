@@ -1,8 +1,8 @@
 import Export
 import Concrete
 
-open leanSphincs.Spec Adder Adder.Surface
--- Translate Adder's left-aligned words and slices to upstream big-endian bytes.
+open leanSphincs.Spec Tarn Tarn.Surface
+-- Translate Tarn's left-aligned words and slices to upstream big-endian bytes.
 namespace Bridge
 
 def dataOf (cd : Call) : Data := fun i => (cd.data i).toUInt8
@@ -34,7 +34,7 @@ theorem read_word (cd : Call) (pos : Nat) :
   have aux (xs : Bytes) (a : Nat) : beNat (xs.map UInt8.toNat) a =
       xs.foldl (fun k b => 256*k+b.toNat) a := by
     induction xs generalizing a <;> simp [beNat, *, Nat.mul_comm]
-  rw [Call.word, Adder.loadWord, data_slice, aux]
+  rw [Call.word, Tarn.loadWord, data_slice, aux]
   rfl
 
 theorem read_high (cd : Call) (pos : Nat) {n : Nat} (hn : n ≤ 32) :
@@ -69,7 +69,7 @@ theorem input_map (n : Nat) (f : Nat → Nat) :
     List.flatMap_def, Function.comp_def, node, high]
 
 theorem hash_input (cd : Call) (hc : Matches cd) [KeccakPart α] (x : α) :
-    Adder.Surface.digest cd x = toNat (hash (input x)) := by
+    Tarn.Surface.digest cd x = toNat (hash (input x)) := by
   have cuts (l : List (Nat × Nat × Nat)) :
       (cutBytes (l.map Prod.fst) (l.map Prod.snd)).map Nat.toUInt8 =
         l.flatMap fun p => ((be 32 p.1).drop p.2.1).take p.2.2 := by
@@ -78,7 +78,7 @@ theorem hash_input (cd : Call) (hc : Matches cd) [KeccakPart α] (x : α) :
     | cons p l ih =>
       simp only [List.map_cons, cutBytes, List.map_append, List.map_take, List.map_drop,
         word_be, ih, List.flatMap_cons]
-  unfold Adder.Surface.digest keccakOf Call.hashParts
+  unfold Tarn.Surface.digest keccakOf Call.hashParts
   rw [hc, cuts]
   apply Nat.mod_eq_of_lt
   have h := bound (hash (input x))
@@ -86,7 +86,7 @@ theorem hash_input (cd : Call) (hc : Matches cd) [KeccakPart α] (x : α) :
   exact h
 
 theorem hash_node (cd : Call) (hc : Matches cd) [KeccakPart α] (x : α) :
-    high 20 (Adder.Surface.digest cd x) = (hash (input x)).take 20 := by
+    high 20 (Tarn.Surface.digest cd x) = (hash (input x)).take 20 := by
   rw [hash_input cd hc, high, ← hash_length (input x), roundtrip]
 
 theorem fold_eq (lo hi : Nat) (v : Nat) (step : Nat → Nat → Nat) :

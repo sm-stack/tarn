@@ -2,8 +2,8 @@ import Showcase
 import «typed-abi».sum.src.Main
 import «typed-abi».merkle.src.Main
 
-open Adder
-open scoped Adder.Surface.Unchecked
+open Tarn
+open scoped Tarn.Surface.Unchecked
 namespace TypedAbi
 
 theorem sum_eq [c : CallCtx] (xs : CallArray U256) :

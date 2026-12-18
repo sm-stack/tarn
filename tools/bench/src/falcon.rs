@@ -3,13 +3,13 @@ use chain::Chain;
 use shake::{ExtendableOutput, Shake256, Update, XofReader};
 
 fn sample() -> Result<Vec<u8>> {
-    Ok(hex(&read(".adder/kat0.hex")?)[1028..1101].to_vec())
+    Ok(hex(&read(".tarn/kat0.hex")?)[1028..1101].to_vec())
 }
 
 fn check_gas(name: &str, data: &[u8], gas: u64) -> Result {
     let exec = chain::execution(data, gas);
     if name != "SHAKE probe deployment" {
-        let expected = read(format!(".adder/{name}.gas"))?.trim().parse::<u64>()?;
+        let expected = read(format!(".tarn/{name}.gas"))?.trim().parse::<u64>()?;
         assert_eq!(exec, expected, "revm vs Anvil for {name}");
     }
     println!(
@@ -83,22 +83,22 @@ fn probe(chain: &Chain, up: &Path) -> Result {
 }
 
 pub fn measure(up: Option<&Path>) -> Result {
-    assert!(fs::read("fixtures/kat16.bin")? == hex(&read(".adder/kat16.hex")?));
+    assert!(fs::read("fixtures/kat16.bin")? == hex(&read(".tarn/kat16.hex")?));
     let chain = Chain::new(None)?;
     let addr = deploy(
         &chain,
-        &hex(&read(".adder/out/falcon512.creation.hex")?),
+        &hex(&read(".tarn/out/falcon512.creation.hex")?),
         "CREATE2",
     )?;
     println!("Verifier {addr}");
     let mut code = chain.code(&addr)?;
-    assert!(code == hex(&read(".adder/out/falcon512.hex")?));
-    fs::write(".adder/deployed.hex", to_hex(&code))?;
-    fs::write(".adder/short.hex", to_hex(&code[..code.len() - 1]))?;
+    assert!(code == hex(&read(".tarn/out/falcon512.hex")?));
+    fs::write(".tarn/deployed.hex", to_hex(&code))?;
+    fs::write(".tarn/short.hex", to_hex(&code[..code.len() - 1]))?;
     *code.last_mut().unwrap() ^= 1;
-    fs::write(".adder/flip.hex", to_hex(&code))?;
+    fs::write(".tarn/flip.hex", to_hex(&code))?;
     for name in ["kat0", "kat16", "norm34034726", "norm34034727"] {
-        let data = hex(&read(format!(".adder/{name}.hex"))?);
+        let data = hex(&read(format!(".tarn/{name}.hex"))?);
         assert_eq!(
             chain.call(&addr, &data)?,
             Some(word(usize::from(name != "norm34034727")).to_vec())

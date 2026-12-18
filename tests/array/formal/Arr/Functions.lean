@@ -21,10 +21,10 @@ nothing. The arithmetic is on words (`wadd`, `wsub`, `wmul`), but for the
 What this file does not do: say what the code is. That is
 `Statements.lean`.
 -/
-import Adder.Surface.Read
+import Tarn.Surface.Read
 
 namespace Arr
-open Adder
+open Tarn
 
 /-- An entry above `key` moves up one place, from `i` down, until one is
     not above it: the array, and the place left for `key`. -/
@@ -159,7 +159,7 @@ def window (cd : Call) : May (List Nat) := kernel_do
 
 plain_kernel window
 -- Exercise conditional stores directly in the region checker.
-set_option adder.directJoins true in
+set_option tarn.directJoins true in
 plain_kernel sortUnique
 plain_kernel layer
 plain_kernel batchInv

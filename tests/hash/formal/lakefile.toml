@@ -2,7 +2,7 @@ name = "hash"
 defaultTargets = ["Hashes"]
 
 [[require]]
-name = "adder"
+name = "tarn"
 path = "../../../formal"
 
 [[lean_lib]]

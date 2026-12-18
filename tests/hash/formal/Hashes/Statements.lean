@@ -8,7 +8,7 @@ by cases of its steps: the theorem states `hops` as written, a loop each.
 
 What to read. Each theorem states an ordinary Lean function: the function
 (`Hashes/Pieces.lean`), what it is written with (the arithmetic on words,
-`iterate`, `choose` and `keccakOf` in `formal/Adder/Plain.lean`; `Call`,
+`iterate`, `choose` and `keccakOf` in `formal/Tarn/Plain.lean`; `Call`,
 `Chain` and, for which bytes a hash takes, `cutBytes` in `Lang.lean`), and
 `Evm.lean` with `W`. Nothing of the kernel language. The
 checker, its soundness proof and the generated artifact files need no
@@ -26,7 +26,7 @@ on prefix words whose last byte is 1, as a chain's at step 0 is. A path is
 read from calldata as the EVM reads it, with nothing checked of the call.
 The model has no gas.
 -/
-import Adder.Proof.Sound
+import Tarn.Proof.Sound
 import Hashes.Pieces
 import Hashes.ClimbArtifact
 import Hashes.Climb8Artifact
@@ -36,7 +36,7 @@ import Hashes.Leaf4CalledArtifact
 import Hashes.Leaf4WalkArtifact
 import Hashes.HopsArtifact
 
-open Adder
+open Tarn
 
 namespace Hashes
 

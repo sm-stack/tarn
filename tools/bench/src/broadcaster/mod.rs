@@ -4,7 +4,7 @@ use super::*;
 use alloy_rlp::{Header, PayloadView};
 
 fn dir() -> PathBuf {
-    env::temp_dir().join("adder-bench")
+    env::temp_dir().join("tarn-bench")
 }
 
 fn upstream() -> PathBuf {
@@ -151,8 +151,8 @@ pub fn vectors() -> Result {
         fs::read("fixtures/mainnet-slot-2.bin")? == hex(string(&case("mainnet-slot-2")["data"])),
         "mainnet fixture differs"
     );
-    fs::create_dir_all(".adder")?;
-    fs::write(".adder/vectors.json", serde_json::to_vec(&cases)?)?;
+    fs::create_dir_all(".tarn")?;
+    fs::write(".tarn/vectors.json", serde_json::to_vec(&cases)?)?;
     let replay = cases
         .iter()
         .map(|v| {
@@ -165,17 +165,17 @@ pub fn vectors() -> Result {
         })
         .collect::<Vec<_>>()
         .join("\n");
-    fs::write(".adder/replay.txt", replay)?;
+    fs::write(".tarn/replay.txt", replay)?;
     let mut profile = String::new();
     for name in ["shallow", "embedded"] {
         let v = case(name);
-        fs::write(format!(".adder/{name}.bin"), hex(string(&v["data"])))?;
+        fs::write(format!(".tarn/{name}.bin"), hex(string(&v["data"])))?;
         profile += &format!(
             "\n[[bench]]\nname = \"{name}\"\ncalldata_file = \"fixtures/{name}.bin\"\nreturns = [{}]\n",
             v["expected"]
         );
     }
-    Ok(fs::write(".adder/profile.toml", profile)?)
+    Ok(fs::write(".tarn/profile.toml", profile)?)
 }
 
 fn forge_input(cases: &[Value]) -> Vec<u8> {
@@ -205,7 +205,7 @@ pub fn measure() -> Result {
             "Solidity executable differs across targets"
         );
     }
-    let cases = load(".adder/vectors.json")?;
+    let cases = load(".tarn/vectors.json")?;
     let cases = array(&cases);
     assert_eq!(cases.len(), 45);
     let forge = dir().join("broadcaster-forge");
@@ -224,7 +224,7 @@ fs_permissions = [{access="read",path="./"}]
     for (name, artifact) in [
         ("solidity", Some(reference)),
         ("osaka", Some(osaka)),
-        ("adder", None),
+        ("tarn", None),
     ] {
         let (init, code) = if let Some(v) = artifact {
             (
@@ -233,8 +233,8 @@ fs_permissions = [{access="read",path="./"}]
             )
         } else {
             (
-                hex(&read(".adder/out/broadcaster.creation.hex")?),
-                hex(&read(".adder/out/broadcaster.hex")?),
+                hex(&read(".tarn/out/broadcaster.creation.hex")?),
+                hex(&read(".tarn/out/broadcaster.hex")?),
             )
         };
         let receipt = chain.create2(&init)?;
@@ -243,7 +243,7 @@ fs_permissions = [{access="read",path="./"}]
             "{name} runtime mismatch"
         );
         println!("{name} {} {}", code.len(), receipt.gas);
-        fs::write(format!(".adder/{name}.runtime.hex"), to_hex(&code))?;
+        fs::write(format!(".tarn/{name}.runtime.hex"), to_hex(&code))?;
         if name != "osaka" {
             fs::write(forge.join(format!("{name}.bin")), &code)?;
         }
@@ -255,7 +255,7 @@ fs_permissions = [{access="read",path="./"}]
         let mut row = json!({"name":v["name"],"depth":v["depth"]});
         for (name, to, world) in &targets {
             let actual = chain.call(to, &data)?;
-            let want = &v[if *name == "adder" {
+            let want = &v[if *name == "tarn" {
                 "expected"
             } else {
                 "solidity"
@@ -278,7 +278,7 @@ fs_permissions = [{access="read",path="./"}]
             row[name] = json!({"exec":exec,"tx":tx,"actual":value});
         }
         assert_eq!(row["solidity"], row["osaka"]);
-        let (s, a) = (&row["solidity"], &row["adder"]);
+        let (s, a) = (&row["solidity"], &row["tarn"]);
         let verdict = if s["actual"] == a["actual"] {
             "agree"
         } else {
@@ -296,7 +296,7 @@ fs_permissions = [{access="read",path="./"}]
         rows.push(row);
     }
     Ok(fs::write(
-        ".adder/receipts.json",
+        ".tarn/receipts.json",
         serde_json::to_vec_pretty(&rows)?,
     )?)
 }

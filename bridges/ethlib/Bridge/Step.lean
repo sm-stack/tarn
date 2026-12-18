@@ -1,7 +1,7 @@
 import Bridge.Decode
 
 namespace Osaka
-open EthLib.Base EthLib.Execution.Evm Adder
+open EthLib.Base EthLib.Execution.Evm Tarn
 
 def view (e : Frame) : Machine := ⟨e.pc, e.stack.val.map BitVec.toNat, mem e.memory⟩
 
@@ -38,7 +38,7 @@ theorem words_eq {b : ByteArray} {m : Nat → Nat} {o n : Nat}
     | succ k ih =>
       rw [readWords, readWords, ih (i+32) (by omega), Nat.add_assoc]
       apply congrArg (fun x => x :: readWords m (o+(i+32)) k)
-      unfold Adder.loadWord
+      unfold Tarn.loadWord
       apply congrArg (fun l => beNat l 0)
       apply List.ext_getElem?
       intro j
@@ -162,7 +162,7 @@ theorem dup_sim (h : StateRel (view e) e) (i : Fin 16) :
       bindIf, bindDif, bindOk, bindErr, Pure.pure, Except.pure, hi] at hr
     repeat' first | (split at hr) | (cases hr; done)
     cases hr
-    simp only [view, execI, Adder.dupN, Nat.add_sub_cancel, nth_map, hi, Option.map_some]
+    simp only [view, execI, Tarn.dupN, Nat.add_sub_cancel, nth_map, hi, Option.map_some]
     exact .next ⟨rfl,h.running,h.clean,h.aligned,h.flags⟩ rfl rfl
 
 theorem swap_sim (h : StateRel (view e) e) (i : Fin 16) :
@@ -177,7 +177,7 @@ theorem swap_sim (h : StateRel (view e) e) (i : Fin 16) :
   split at hr
   · cases hr
   cases hi : s[i.val]? <;> rw [hi] at hr <;> cases hr
-  simp only [view, execI, List.map_cons, Adder.swapN, Nat.add_sub_cancel, nth_map, hi,
+  simp only [view, execI, List.map_cons, Tarn.swapN, Nat.add_sub_cancel, nth_map, hi,
     Option.map_some, set_map]
   exact .next ⟨rfl,h.running,h.clean,h.aligned,h.flags⟩ rfl rfl
 

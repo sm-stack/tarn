@@ -1,7 +1,7 @@
 import Gkr
-open Adder.Surface
-open scoped Adder.Surface.WordOps
-open Adder (choose weq wlt wiszero)
+open Tarn.Surface
+open scoped Tarn.Surface.WordOps
+open Tarn (choose weq wlt wiszero)
 set_option maxRecDepth 32000
 
 namespace Airbender
@@ -10,7 +10,7 @@ open Oracle (coeff powers basis gamma folds cap nextCap)
 
 @[pure] abbrev rootInv : Nat := 0x0521CD7F2760EB0D44309DC8A890B5C2
 
-def handoff (input : Array Nat) : View (Array Nat) := View.withCall <| adder_do
+def handoff (input : Array Nat) : View (Array Nat) := View.withCall <| tarn_do
   unchecked do
     let mut s := input
     let mut h := s[seed]
@@ -45,7 +45,7 @@ def handoff (input : Array Nat) : View (Array Nat) := View.withCall <| adder_do
 -- Multiply each coefficient into the corresponding prefix weight on
 -- insertion. No separate coefficient vector is needed at the end.
 def foldRound (input : Array Nat)
-    (n difficulty : Nat) : View (Array Nat) := View.withCall <| adder_do
+    (n difficulty : Nat) : View (Array Nat) := View.withCall <| tarn_do
   unchecked do
     let mut s := input
     let run : Run := ⟨s[cursor], 2*n⟩
@@ -84,7 +84,7 @@ def foldRound (input : Array Nat)
     return s
 
 def observe (input : Array Nat)
-    (bits : Nat) : View (Array Nat) := View.withCall <| adder_do
+    (bits : Nat) : View (Array Nat) := View.withCall <| tarn_do
   unchecked do
     let mut s := input
     let mut image := Array.replicate 17 (0 : Nat)
@@ -105,7 +105,7 @@ def observe (input : Array Nat)
     s[cursor] := s[cursor]+424
     return s
 
-def coefficients (input : Array Nat) : View (Array Nat) := adder_do
+def coefficients (input : Array Nat) : View (Array Nat) := tarn_do
   unchecked do
     let mut s := input
     let mut image := Array.replicate 33 (0 : Nat)
@@ -124,7 +124,7 @@ def coefficients (input : Array Nat) : View (Array Nat) := adder_do
     return s
 
 def monomial (s : Array Nat)
-    (x : Nat) : View Nat := adder_do
+    (x : Nat) : View Nat := tarn_do
   unchecked do
     let mut v := 0
     for i in [0:8] do
@@ -141,7 +141,7 @@ def monomial (s : Array Nat)
 
 -- Evaluate the final polynomial at the accumulated powers. Fold its
 -- coefficients in place at the six remaining GKR coordinates.
-def terminal (input : Array Nat) : View Nat := adder_do
+def terminal (input : Array Nat) : View Nat := tarn_do
   unchecked do
     let mut s := input
     let mut total := 0

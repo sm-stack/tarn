@@ -2,11 +2,11 @@
 Two calldata words moved down by one word, with a real back edge,
 overlapping ranges and a return through the caller's continuation.
 -/
-import Adder.Proof.HeapCall
-import Adder.Proof.Reopen
-import Adder.Gen.Gen
+import Tarn.Proof.HeapCall
+import Tarn.Proof.Reopen
+import Tarn.Gen.Gen
 
-namespace Adder.Kernel.WordCopy.Test
+namespace Tarn.Kernel.WordCopy.Test
 
 def code := bytesOf 85
   0x60405f6102403760406102406102206014601b565b6040610220f35b926101c0526101e05261020052610200516101c05101610200516101e05103610200515b8051828201526020018083141561003f5750505056
@@ -55,13 +55,13 @@ theorem relocate (cd : Call) : Runs cd code (.returns [cd 0,cd 32]) := by
       .cons (t := [64]) (n := m) (fun _ _ => rfl) <|
       .cons (t := [544,64]) (n := m) (fun _ _ => rfl) .nil
   refine finish.back checked hq (pc := 20) (pc' := 26) (by decide +kernel) (reaches_done ?_)
-  change Adder.Step.done (.returns (readWords m 544 2)) = _
+  change Tarn.Step.done (.returns (readWords m 544 2)) = _
   rw [hm]
-  change Adder.Step.done (.returns [loadWord (input cd) (576+0),loadWord (input cd) (576+32)]) = _
+  change Tarn.Step.done (.returns [loadWord (input cd) (576+0),loadWord (input cd) (576+32)]) = _
   unfold input
   rw [wordAt cd 576 0 (by decide), wordAt cd 576 32 (by decide)]
 
-/-- info: 'Adder.Kernel.WordCopy.Test.relocate' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.Kernel.WordCopy.Test.relocate' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms relocate
 
@@ -159,10 +159,10 @@ theorem pack (cd : Call) : Runs cd packCode (.returns [2,cd 0,cd 32]) := by
       .cons (t := [608,96]) (n := u) (fun _ _ => rfl) .nil
   refine finish.back valid hq (pc := 53) (pc' := 59) (by decide +kernel) (reaches_done ?_)
   rw [step, show decode (drop 59 packCode) = some (.ret,1) by decide +kernel]
-  change Adder.Step.done (.returns (readWords u 608 3)) = _
+  change Tarn.Step.done (.returns (readWords u 608 3)) = _
   rw [hu.words,data]
 
-/-- info: 'Adder.Kernel.WordCopy.Test.pack' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.Kernel.WordCopy.Test.pack' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms pack
 
@@ -174,26 +174,26 @@ example : downward 544 [544,576] [[1],[]] = false := by decide +kernel
 example : downward 544 [544,W-32] [[1],[]] = false := by decide +kernel
 example : downward 544 [544] [[1],[]] = false := by decide +kernel
 
-/-- info: 'Adder.Kernel.WordCopy.slide_turn' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.Kernel.WordCopy.slide_turn' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms slide_turn
 
-end Adder.Kernel.WordCopy.Test
+end Tarn.Kernel.WordCopy.Test
 
 
-namespace Adder.Kernel.WordCopy
-/-- info: 'Adder.Kernel.WordCopy.compact' depends on axioms: [propext, Quot.sound] -/
+namespace Tarn.Kernel.WordCopy
+/-- info: 'Tarn.Kernel.WordCopy.compact' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms compact
-/-- info: 'Adder.Kernel.WordCopy.save_call' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.Kernel.WordCopy.save_call' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms save_call
-/-- info: 'Adder.Kernel.WordCopy.restore_call' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.Kernel.WordCopy.restore_call' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms restore_call
-end Adder.Kernel.WordCopy
+end Tarn.Kernel.WordCopy
 
-namespace Adder.Kernel.WordCopy
+namespace Tarn.Kernel.WordCopy
 
 /-- A zero-length payload consumes a header. The following payload moves
     on a change of order, and its previous base is no longer valid. -/
@@ -203,13 +203,13 @@ example (e : Env) (lo a b : Nat) :
     ¬ Shape (layout lo [[a,b],[]] e) 0 [[],[a,b]] := by
   simp [Shape,layout,withRegs,laid,layBase,caps,nth,Nat.add_assoc]
 
-/-- info: 'Adder.Kernel.WordCopy.reclaim_state' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.Kernel.WordCopy.reclaim_state' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms reclaim_state
 
-end Adder.Kernel.WordCopy
+end Tarn.Kernel.WordCopy
 
-namespace Adder.Kernel.WordCopy.Test
+namespace Tarn.Kernel.WordCopy.Test
 
 private def swap : Ctx :=
   ⟨Gen.ofList [.avar 0, .avar 1, .num 0, .anew 2 2],4,.nil,0,[],[]⟩
@@ -224,8 +224,8 @@ example : handoff swap [1,0] [0] = false := by decide +kernel
 example : handoff swap [1,0] [0,3] = false := by decide +kernel
 example : descriptors [77] 544 [[],[3,4],[1]] = [576,0,608,2,704,1,77] := by decide +kernel
 
-/-- info: 'Adder.Kernel.WordCopy.reclaim_turn' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.Kernel.WordCopy.reclaim_turn' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms reclaim_turn
 
-end Adder.Kernel.WordCopy.Test
+end Tarn.Kernel.WordCopy.Test

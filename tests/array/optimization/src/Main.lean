@@ -1,6 +1,6 @@
-import Adder.Prelude
+import Tarn.Prelude
 
-open Adder.Prelude
+open Tarn.Prelude
 
 @[internal] def pairStep (x y : Word) : Word × Word :=
   (x ^^^ y, (x >>> 1) ||| y)

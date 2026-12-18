@@ -1,14 +1,14 @@
 import Draw
 import Selectors
-open Adder.Surface Ziren
-open scoped Adder.Surface.WordOps
-open Adder (choose weq wlt wiszero wdiv)
+open Tarn.Surface Ziren
+open scoped Tarn.Surface.WordOps
+open Tarn (choose weq wlt wiszero wdiv)
 open E4 FS
 set_option maxRecDepth 32000
 
 -- A selector holds two opening indices, the chip, and a tag for a
 -- plain, negative, negative sum, two-term or five-term interaction.
-def interaction (state : Array Nat) (s : Nat) : View Nat := View.withCall <| adder_do
+def interaction (state : Array Nat) (s : Nat) : View Nat := View.withCall <| tarn_do
   unchecked do
     let pos := chipStart+16*(s &&& 1023)
     let x := E4.read pos
@@ -33,7 +33,7 @@ def interaction (state : Array Nat) (s : Nat) : View Nat := View.withCall <| add
     return value
 
 -- Generate the two three-coordinate bases and, later, the jagged tensor.
-def basis (input : Array Nat) (dst point n : Nat) : View (Array Nat) := adder_do
+def basis (input : Array Nat) (dst point n : Nat) : View (Array Nat) := tarn_do
   unchecked do
     let mut s := input
     s[dst] := 1
@@ -47,7 +47,7 @@ def basis (input : Array Nat) (dst point n : Nat) : View (Array Nat) := adder_do
         s[dst+j+step] := b
     return s
 
-def enable (z mask : Nat) : View Nat := View.withCall <| adder_do
+def enable (z mask : Nat) : View Nat := View.withCall <| tarn_do
   let mut v := 1
   for i in [0:21] do
     let x := E4.read (tracePoint+16*i)
@@ -57,7 +57,7 @@ def enable (z mask : Nat) : View Nat := View.withCall <| adder_do
   return plus z (mul (minus 1 z) v)
 
 -- Compute all interactions before overwriting any of their input registers.
-def bus (input : Array Nat) : View (Array Nat) := View.withCall <| adder_do
+def bus (input : Array Nat) : View (Array Nat) := View.withCall <| tarn_do
   unchecked do
     let mut s := input
     let masks := 8917849243776990261243265692976
@@ -83,7 +83,7 @@ def bus (input : Array Nat) : View (Array Nat) := View.withCall <| adder_do
     output[Bus.root] := programRoot
     return output
 
-def endpoints (s : Array Nat) (plane : Nat) : View Nat := View.withCall <| adder_do
+def endpoints (s : Array Nat) (plane : Nat) : View Nat := View.withCall <| tarn_do
   unchecked do
     let rows : Array Nat := #[0x40403d3d3b393735,
       0x5452504e46464343,
@@ -117,7 +117,7 @@ def endpoints (s : Array Nat) (plane : Nat) : View Nat := View.withCall <| adder
     return weq (plus lo (mul (E4.read 33430) (minus hi lo))) s[Bus.claims plane]
 
 -- Hash consecutive 100-byte blocks wholly inside a single chip vector.
-def chipBlocks (seed start count : Nat) : View Nat := View.withCall <| adder_do
+def chipBlocks (seed start count : Nat) : View Nat := View.withCall <| tarn_do
   let mut h := seed
   for i in [0:count] do
     let p := start+100*i
@@ -126,7 +126,7 @@ def chipBlocks (seed start count : Nat) : View Nat := View.withCall <| adder_do
 
 -- Both streams contain seven chips, each with two LE32 length prefixes.
 -- Only the twelve blocks containing a header need to join byte ranges.
-def observeChips (initial jagged : Nat) : View Nat := View.withCall <| adder_do
+def observeChips (initial jagged : Nat) : View Nat := View.withCall <| tarn_do
   let v0 := choose jagged 46298 35670
   let v1 := choose jagged 46938 35478
   let v2 := choose jagged 47570 37078
@@ -164,7 +164,7 @@ def observeChips (initial jagged : Nat) : View Nat := View.withCall <| adder_do
   h ← View.keccakPacked [(h,0,32), (loadWord (v12+112),0,16), (0x05000000 <<< 224,0,4), (loadWord v13,0,32), (loadWord (v13+32),0,32), (loadWord (v13+64),0,16)]
   return h
 
-def combine (x y : Nat) : View Nat := View.withCall <| adder_do
+def combine (x y : Nat) : View Nat := View.withCall <| tarn_do
   unchecked do
     let sizes : Array Nat := #[52,88,13,12,376,11,13]
     let mut value := 0

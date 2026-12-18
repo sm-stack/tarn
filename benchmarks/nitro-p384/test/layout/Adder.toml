@@ -1,8 +1,0 @@
-name = "layout"
-adder_path = "../../../.."
-bounded_layout = true
-proof_split_segments = 8
-
-[build]
-frames = ["checkedWords", "makeTable", "readTable"]
-inline = "never"

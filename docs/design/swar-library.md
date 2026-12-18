@@ -1,8 +1,8 @@
-# Adder.Swar
+# Tarn.Swar
 
 A single EVM word can hold four 64-bit coefficients, eight 32-bit
 coefficients, sixteen 16-bit coefficients or one bit of each of 256
-binary-field elements. The library uses ordinary Adder word operations.
+binary-field elements. The library uses ordinary Tarn word operations.
 `Pack4x64`, `Pack8x32`, `Pack16x16` and `Bin256` abbreviate `Nat`, the type
 of `Word` in the Prelude. Packed words go directly into `Array Word`.
 The representation needs no conversion code or separate runtime tags.
@@ -10,8 +10,8 @@ The representation needs no conversion code or separate runtime tags.
 ## Use in a contract
 
 ```lean
-import Adder.Swar
-open Adder.Prelude Adder.Swar
+import Tarn.Swar
+open Tarn.Prelude Tarn.Swar
 
 def scaleAndAdd (cd : Call) : May (List Word) := do
   let s := cd 0
@@ -26,7 +26,7 @@ def scaleAndAdd (cd : Call) : May (List Word) := do
   return [buf[0], buf[1]]
 ```
 
-This manual entry takes five raw calldata words. Adder zero pads short
+This manual entry takes five raw calldata words. Tarn zero pads short
 reads. Add a length check if the wire format requires all five words.
 An ABI entry can use the same helpers on decoded arguments.
 [The reader tests](../../formal/Test/SwarTest.lean) exercise `plain_kernel`,
@@ -36,7 +36,7 @@ including a checked array loop and an eight-plane product.
 
 Lane zero is the least significant lane, so it is last in a big-endian
 calldata word. For width `b`, lane `i` is `(x / 2^(b*i)) % 2^b` in natural
-number arithmetic. In a proof, open `Adder.Swar` and keep the Prelude's
+number arithmetic. In a proof, open `Tarn.Swar` and keep the Prelude's
 scoped EVM operators out of scope.
 
 | Operation | Meaning and preconditions |
@@ -73,7 +73,7 @@ modular proofs use bounds alone, so they also apply to composite moduli.
 
 ## Why the parallel operations work
 
-[Core](../../formal/Adder/Swar/Core.lean) defines a radix expansion and
+[Core](../../formal/Tarn/Swar/Core.lean) defines a radix expansion and
 proves that packing and projecting are inverse on bounded inputs.
 Word addition and multiplication distribute across that expansion when
 each resulting digit fits. Subtraction requires a lower bound on every
@@ -89,7 +89,7 @@ marks a digit at least `p`. The first test catches malicious high bits
 that would otherwise be lost. `InRange4 p x` and `InRange8 p x` are the
 corresponding Lean propositions.
 
-[Modular](../../formal/Adder/Swar/Modular.lean) corrects candidates
+[Modular](../../formal/Tarn/Swar/Modular.lean) corrects candidates
 `0 ≤ t < 2p ≤ G` with the same bias. A shift and a mask collect the
 guard bits into lane-wise zeros and ones. Multiplying by `p` and
 subtracting conditionally removes one modulus without a branch.
@@ -115,7 +115,7 @@ correction arithmetic.
 
 ### Binary fields
 
-[BinPack](../../formal/Adder/Swar/BinPack.lean) represents a polynomial
+[BinPack](../../formal/Tarn/Swar/BinPack.lean) represents a polynomial
 by its coefficients from lowest to highest degree. Bit `j` across all
 planes is element `j`. A nibble-packed word instead holds 64 adjacent
 digits and must be transposed before use as bit planes.
@@ -136,7 +136,7 @@ and AND. Thus the same polynomial evaluation runs independently on all
 ## Proof boundary
 
 The public `*_ok`, `unpack_pack*` and `inRange*_iff` theorems in the
-[SWAR modules](../../formal/Adder/Swar) give lane or bit equations,
+[SWAR modules](../../formal/Tarn/Swar) give lane or bit equations,
 including `set4_ok` for unmodified lanes and `narrow_widen` for the exact
 round trip. `inRange_ok` proves the nonzero test used by `require!`.
 `mulAdd4_ok` and `mulAdd8_ok` prove the composed lane equation
@@ -159,6 +159,6 @@ the first example.
 See [examples/swar](../../examples/swar) for paired workloads.
 Check the lane count, operation and input bounds before comparing gas.
 The [BabyBear example](../../examples/highlevel/baby/src/Main.lean)
-shows the wire format. Run `adder inspect` in the project to review which
+shows the wire format. Run `tarn inspect` in the project to review which
 range checks are actually in the entry. A proof about reduced lanes
 requires evidence for those bounds on every accepted input.

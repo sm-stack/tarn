@@ -1,4 +1,4 @@
-# Adder documentation
+# Tarn documentation
 
 [User guide](user-guide.md) · [Examples](../examples/README.md) · [Osaka benchmarks](../benchmarks/README.md)
 
@@ -10,7 +10,7 @@
 - [Add a worked example](user-guide.md#starting-an-example) to the compiler test suite.
 
 - [Load complete calldata](user-guide.md#load-complete-calldata) for tests and benchmarks.
-- Review the expanded entry with `adder inspect` and read the
+- Review the expanded entry with `tarn inspect` and read the
   [precompile failure policy](user-guide.md#call-an-osaka-precompile).
 - Check [the EthLib bridge](../bridges/ethlib/README.md) for Osaka frame refinement.
 

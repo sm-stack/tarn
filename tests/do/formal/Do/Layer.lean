@@ -9,9 +9,9 @@ The body has four `if`s. Read with what follows an `if` once for each side
 it would be ten ways to its end; here it is one join, three requirements
 and one end (`ends`, `joins` below).
 -/
-import Adder.Surface.Read
+import Tarn.Surface.Read
 
-open Adder
+open Tarn
 
 namespace Do
 

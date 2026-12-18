@@ -28,8 +28,8 @@ layout can refer to a different node even at the same numeric position.
 
 ## Scalar lower check
 
-[Check](../../formal/Adder/Check.lean) evaluates instructions over tags.
-[Sound](../../formal/Adder/Proof/Sound.lean) proves the connection to execution.
+[Check](../../formal/Tarn/Check.lean) evaluates instructions over tags.
+[Sound](../../formal/Tarn/Proof/Sound.lean) proves the connection to execution.
 
 A tag describes a word as
 a literal or the value of a kernel node within a bound. An instruction that
@@ -116,7 +116,7 @@ The relation must cover zero iterations and early termination too.
 
 ## Array lowering
 
-[GenArr](../../formal/Adder/Gen/GenArr.lean) uses a different intermediate
+[GenArr](../../formal/Tarn/Gen/GenArr.lean) uses a different intermediate
 representation.
 
 The generated file's checks are two layers: those of `Region.lean`
@@ -124,7 +124,7 @@ and `ArrLoop.lean`, of the code against the copy, and those of
 `RefineArr.lean`, of the copy against the kernel. There is no kernel of
 words between.
 
-[RefineArr](../../formal/Adder/Proof/RefineArr.lean) maps positions between
+[RefineArr](../../formal/Tarn/Proof/RefineArr.lean) maps positions between
 the two kernels.
 
 The two are kernels of `Kernel.lean` over the same bodies by number. The
@@ -151,12 +151,12 @@ node of the copy. Further cases include the following.
 
 ## Bounds and rewrites
 
-The bounds in [Facts](../../formal/Adder/Proof/Facts.lean) justify operations
+The bounds in [Facts](../../formal/Tarn/Proof/Facts.lean) justify operations
 such as an array load with its index test removed. The optimizer can
 search for a certificate. Lean checks its premises on the current path.
 A proof that assumes a fact from a different branch is invalid.
 
-[Rewrite](../../formal/Adder/Proof/Rewrite.lean) checks a graph transformation
+[Rewrite](../../formal/Tarn/Proof/Rewrite.lean) checks a graph transformation
 before lowering. Each mapped position must preserve the observed value
 and failure. An assumption on a loop counter needs a checked loop entry.
 Inlining also needs the actual arguments of the specific call.
@@ -174,5 +174,5 @@ stack order. Each step establishes a different relationship.
 - A correct computation can implement an unintended ABI wrapper.
 
 Use [kernel checking](kernel-check.md) to locate a failed declaration.
-Use `adder inspect` to review the original entry and [testing](testing.md)
+Use `tarn inspect` to review the original entry and [testing](testing.md)
 to choose a targeted counterexample.

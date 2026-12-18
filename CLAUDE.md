@@ -33,7 +33,7 @@ copy and `RefineArr`. The Yul fragment path has only a Rust check.
 ## Commands
 
 ```bash
-adder inspect                          # Expanded entry, selectors, axioms and reachable helpers
+tarn inspect                          # Expanded entry, selectors, axioms and reachable helpers
 make build                             # Optimizer, EVM runner, example crates
 make test                              # Rust unit tests
 make lean                              # Checker and its soundness proof
@@ -69,9 +69,9 @@ writes the artifact file) -> one `decide +kernel` per segment and per 400 facts 
 `last_sound` and `refine_outcome`. For field arithmetic in a straight line
 the Rust check (`lift.rs`) runs first.
 
-- `formal/Adder/`: the Lean library: the language, the EVM model, the two
+- `formal/Tarn/`: the Lean library: the language, the EVM model, the two
   checkers and their soundness, the reader of ordinary functions, `Gen`.
-- `src/`: the optimizer, a library plus the `adder` binary.
+- `src/`: the optimizer, a library plus the `tarn` binary.
 - `evmrun/`: a workspace crate over revm (Osaka), library and binary.
 - `examples/` contains clz, highlevel, rom and swar. Find the SWAR example
   in `examples/highlevel/baby` and measurements in `examples/swar`.
@@ -88,16 +88,16 @@ the Rust check (`lift.rs`) runs first.
 
 Keep kernel-specific data, baselines and generators with their examples.
 Use `docs/user-guide.md#starting-an-example` for dedicated Lake packages.
-The project CLI reads Lean projects via `Adder.toml` and exports graphs.
-The low-level `adder lean` command accepts graph text directly.
+The project CLI reads Lean projects via `Tarn.toml` and exports graphs.
+The low-level `tarn lean` command accepts graph text directly.
 
-Start contracts with `import Adder.Prelude` and `open Adder.Surface`.
+Start contracts with `import Tarn.Prelude` and `open Tarn.Surface`.
 Mark Solidity methods `@[external]` for inference or give a signature
 such as `@[external "add(uint256,uint256)(uint256)"]`. Mark shared
 helpers `@[internal]` and small arithmetic helpers `@[pure]`. Declare
 custom errors with `error!`. Closed frames are enabled by default.
 
-Keep `Adder.Spec` in separate user proof files. On Lean 4.36, enable
+Keep `Tarn.Spec` in separate user proof files. On Lean 4.36, enable
 `set_option experimental.vcgen true` to use `vcgen`. For calls satisfying
 `P`, `OnSuccess P x Q` and `Refines P x spec` allow even an unconditional
 revert. `Succeeds P x Q` requires a return satisfying `Q`, and
@@ -111,7 +111,7 @@ On success, `newton_spec` proves the exact final Newton step
 a positive denominator and the stopping condition `|y - prev| ≤ 1`.
 Global convergence to a real-valued root is outside its scope.
 
-Use `adder_do` for imperative `View` functions. It lowers control flow and
+Use `tarn_do` for imperative `View` functions. It lowers control flow and
 checked operations to Core. Reserve `kernel_do` for internal low-level
 `May`, `Id` and `Except` kernels in tests and library macros. It preserves
 source arithmetic and uses unchecked array operations.
@@ -122,7 +122,7 @@ inside the project. Omit selectors, argument lists and function names.
 ### Trust Boundary
 
 Read the proposition in `Statements.lean` and follow the definitions it
-uses. The audit reading list under `formal/Adder/` is `Lang.lean`,
+uses. The audit reading list under `formal/Tarn/` is `Lang.lean`,
 `Plain.lean`, `Evm.lean` and `Core.lean`. Include `Check.lean` when
 reviewing checker rules. For a high-level project, the meaning of the
 specification includes all of the following where used.
@@ -145,15 +145,15 @@ specification includes all of the following where used.
 - `Lang.lean` defines calls, chain inputs, words and outcomes, and also the
   language for kernels written with `Build`. `Plain.lean` gives the ordinary
   function primitives. `Core.lean` defines the operations used by
-  `adder_do`, including checked array access, sequencing and loops.
+  `tarn_do`, including checked array access, sequencing and loops.
   `Evm.lean` defines instruction behavior and the
   `Runs` and `Returns` predicates. The model abstracts hashes and precompiles
   and does not establish gas or physical memory bounds.
 
-`adder audit` pins the sources of `Lang`, `Plain`, `Evm`, `Core` and `Check`
+`tarn audit` pins the sources of `Lang`, `Plain`, `Evm`, `Core` and `Check`
 to the CLI build. These five hashes cannot
 establish that the entry, its wrappers or its dependencies express the
-intended specification. Use a trusted toolchain and Adder checkout. Run
+intended specification. Use a trusted toolchain and Tarn checkout. Run
 third-party builds in isolation because Lake and Lean can execute project code.
 
 - A final theorem quantifies over every `cd : Call`. Satellite and ROM
@@ -185,7 +185,7 @@ third-party builds in isolation because Lake and Lean can execute project code.
   the witness.
 - No `sorry`, no `native_decide`, no new axioms. Compiler proofs, including
   `Verified.bytecode`, depend only on `[propext, Quot.sound]`. User proofs
-  in `Adder.Spec`, including lifted theorems, inherit `Classical.choice`
+  in `Tarn.Spec`, including lifted theorems, inherit `Classical.choice`
   from `Std.WP`. Pin each final theorem with `#guard_msgs` over `#print axioms`.
 - Lean core only: no Mathlib and no other dependency in `formal/`.
 - Nothing in `src/` is trusted, so it needs no proof, but `lift.rs` shares no
@@ -221,7 +221,7 @@ measured: `docs/design/kernel-check.md`.
 
 Never hand-edit a file that says "Generated ... Do not edit": the example's
 `Consts.lean`, `Artifact.lean`, `LoopArtifact.lean`, `consts.rs` and the
-`*Tamper.lean` files. Change the generator (`Adder.Gen`, or the example
+`*Tamper.lean` files. Change the generator (`Tarn.Gen`, or the example
 crate's `consts`) and rerun `make regen`, `make tamper` or `make consts`. Commit a derived file only when `make check` reads it and rebuilding it is
 slow: the bytecode, the witness and what the cost model says of the code
 (`<name>.gas`) under `examples/*/artifacts/` (three minutes of
@@ -251,7 +251,7 @@ is committed: it pins revm, and the gas figures depend on it.
   example's crate writes inputs of each kind with the answer expected, and
   `evmrun diff` runs them first (`in:<file>`). `cap:` keeps an input small
   and `bits:` gives it every size in turn.
-- Test the checkers by attack: `adder mutants` and `adder inject` for the
+- Test the checkers by attack: `tarn mutants` and `tarn inject` for the
   Rust check, `Gen.mutants` for the Lean one. A new checker rule needs a
   mutant that it refuses, and a kernel under `tests/` or `examples/` whose
   artifact passes through it: where only an example does, removing or
@@ -263,7 +263,7 @@ is committed: it pins revm, and the gas figures depend on it.
   runs, and the graph command takes the same number as `--runs` (500 unless given): a
   byte of code costs 200 gas once, spread over that many calls. The cost model in `codegen.rs` must agree with the measured gas; when
   it does not, the model is wrong.
-- That agreement is checked: `adder lean` writes `<name>.gas` beside each
+- That agreement is checked: `tarn lean` writes `<name>.gas` beside each
   code, `evmrun diff` holds every call of a code to the file beside it,
   and each `make cost`, part of `check`, asks for a call on the costlier
   path and a turn of each loop (`docs/design/testing.md`: what is compared).

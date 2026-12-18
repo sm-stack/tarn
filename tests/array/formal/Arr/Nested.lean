@@ -1,7 +1,7 @@
-import Adder.Surface.Read
+import Tarn.Surface.Read
 
 namespace Arr
-open Adder
+open Tarn
 
 /-- Distribute each payment over all earlier buckets. The inner
     range is empty for the first payment. -/

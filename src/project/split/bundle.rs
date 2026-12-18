@@ -75,7 +75,7 @@ impl Bundle {
             if Path::new(dir).join("sat_0.plan").exists()
                 && !Path::new(dir).join("sat_0.frames").exists()
             {
-                return Err("missing bundle.json. Run adder build".into());
+                return Err("missing bundle.json. Run tarn build".into());
             }
             return Ok(None);
         }

@@ -1,10 +1,10 @@
 import Whir
-open Adder.Surface Airbender
-open scoped Adder.Surface.WordOps
+open Tarn.Surface Airbender
+open scoped Tarn.Surface.WordOps
 open State (valid cursor)
 set_option maxRecDepth 32000
 
-def verify : View (List Nat) := View.withCall <| adder_do
+def verify : View (List Nat) := View.withCall <| tarn_do
   unchecked do
     require! (← View.callValue) == 0
     require! chain == 1

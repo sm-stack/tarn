@@ -204,7 +204,7 @@ Bundle competition also accounts for deployment across modules.
 
 A passing candidate must keep its own graph, proof inputs and linked
 dependencies. Copying only the cheapest hex file can leave a stale
-plan or rewrite. Use `adder verify` and `adder audit` on the winner.
+plan or rewrite. Use `tarn verify` and `tarn audit` on the winner.
 
 ## Investigating a regression
 
@@ -212,7 +212,7 @@ plan or rewrite. Use `adder verify` and `adder audit` on the winner.
 2. Compare fast and release outputs on the same input.
 3. Check whether the chosen graph, frames or contract count changed.
 4. Separate opcode cost, copies, jumps and memory growth.
-5. Locate the responsible branch, turn or call in `adder profile`.
+5. Locate the responsible branch, turn or call in `tarn profile`.
 6. Check the other paths, especially reverts and zero-trip loops.
 7. When output should be unchanged, compare actual bytes and hashes.
 
