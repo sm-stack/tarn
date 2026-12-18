@@ -22,6 +22,12 @@ scoped macro "requireErr! " flag:term ", " err:term : doElem =>
 scoped macro "evmPanic! " code:term : doElem =>
   `(doElem| revert! (panicPayload $code))
 
+/-- Check the logical element count before reading from the view's calldata. -/
+def _root_.Tarn.CallArray.get {α β : Type} [CallArray.Reader α β]
+    (xs : CallArray α) (i : Nat) : View β := View.withCall do
+  if i < xs.len then return xs.getUnchecked i
+  else evmPanic! 0x32
+
 -- Materialize static strings before the reader visits the contract.
 
 open Lean in

@@ -4706,6 +4706,47 @@ def check : View Bool := tarn_do
 }
 
 #[test]
+fn checked_calldata_index() {
+    let _guard = lake_guard();
+    let temp = tempfile::tempdir().unwrap();
+    let code = surface_project(
+        temp.path(),
+        r#"import Tarn.Prelude
+open Tarn.Surface
+@[external] def readAt (xs : CallArray U256) (i : U256) : View U256 := tarn_do
+  let x ← xs.get i.val
+  return x
+"#,
+        "",
+    );
+    let world = evmrun::World::new(&code);
+    let read = |i| {
+        // The extra word is present in calldata but outside the two-element array.
+        let mut data = calldata(&[
+            U256::from(64),
+            i,
+            U256::from(2),
+            U256::from(7),
+            U256::from(42),
+            U256::from(99),
+        ]);
+        data[..4].copy_from_slice(&evmrun::keccak(b"readAt(uint256[],uint256)")[..4]);
+        world.call(&data)
+    };
+    let out = read(U256::ONE);
+    assert!(out.error.is_none() && !out.reverted);
+    assert_eq!(out.output, U256::from(42).to_be_bytes::<32>());
+    for i in [U256::from(2), U256::MAX] {
+        let out = read(i);
+        assert!(out.reverted);
+        assert_eq!(
+            out.output,
+            evmrun::from_hex(&format!("4e487b71{:064x}", 0x32))
+        );
+    }
+}
+
+#[test]
 #[ignore = "requires Lake"]
 fn dx6b_checked_ops() {
     let temp = tempfile::tempdir().unwrap();

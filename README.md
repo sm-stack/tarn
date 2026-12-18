@@ -62,7 +62,7 @@ sizes exclude creation code.
 | [Broadcaster](benchmarks/broadcaster/README.md) · mainnet slot 2 | 191,844 | 3,629 B | Solidity used 796,502 gas (4.15× as much, a 75.9% saving for Tarn). Slot 5 used 191,425 gas in Tarn. | 35 | 3/3 |
 | [Falcon-512](benchmarks/falcon512/README.md) · ETHFALCON KAT 16 | 827,495 | 4,675 B | The 100 known-answer tests (KATs) averaged 829,083.15 gas. | 10 | 3/3 |
 | [leanSPHINCS-144](benchmarks/lean-sphincs-144/README.md) · `key0_0` | 70,642 | 21,690 B | 13.7% below official Solidity (81,822) and 39 gas below hand-tuned ZeroDev (70,681). The `kat` fixture used 70,629 gas. | 219 | 4/4 |
-| [leanSPHINCS-160](benchmarks/lean-sphincs-160/README.md) · `key0_0` | 79,193 | 24,558 B | Ten valid calls averaged 79,203.9 gas vs 90,019.8 for Solidity (−12.0%). Only 18 B remain under EIP-170. | 190 | 12/12 |
+| [leanSPHINCS-160](benchmarks/lean-sphincs-160/README.md) · `key0_0` | 79,193 | 24,558 B | Ten valid calls averaged 79,203.9 gas vs 90,019.8 for Solidity (−12.0%). Solidity rejected bad checksums more cheaply by exiting early. Only 18 B remain under EIP-170. | 190 | 12/12 |
 | [ML-DSA-44](benchmarks/mldsa/README.md) · `seed` | 1,124,853 kernel / 1,131,367 adapted | 19,843 B kernel | Tarn used less gas on 100/100 KATs, totaling 160,591,095 gas vs 172,581,722 for Fireblocks (−6.95%). | 38 | 15/15 |
 | [Lighter BLS12-381 PLONK](benchmarks/zklighter/README.md) · batches 293213 and 293211 | 354,160 | 10,281 B | Solidity used 357,074 gas (−0.82% for Tarn) and 8,073 B. | 55 per key | 12/12 |
 | [Ziren STARK](benchmarks/ziren/README.md) · `CompactShrink` | **9,508,168** raw / 9,811,299 Mode 3 | 47,046 B across 2 contracts | OPSuccinct used 10,580,055 gas raw (−10.13% for Tarn) and 10,790,610 in Mode 3 (−9.08%). | 261 | 5/5 |
@@ -216,7 +216,7 @@ generated dispatcher (`add.entry` in the starter, `contract.entry` by default). 
 | Layer | Files and physical line counts | What to review |
 | --- | --- | --- |
 | **Core Semantic TCB** (1,529 lines) | [Lang.lean](formal/Tarn/Lang.lean) 714, [Plain.lean](formal/Tarn/Plain.lean) 245, [Evm.lean](formal/Tarn/Evm.lean) 457, [Core.lean](formal/Tarn/Core.lean) 113 | Calls, outcomes, Core/source operations and EVM execution |
-| **Surface / ABI Specification Layer** (1,696 lines) | [PreludeSpec.lean](formal/Tarn/Surface/PreludeSpec.lean) 472, [Types.lean](formal/Tarn/Surface/Types.lean) 274, [Cursor.lean](formal/Tarn/Surface/Cursor.lean) 151, [PreludeABI.lean](formal/Tarn/Surface/PreludeABI.lean) 148, [DynamicReturn.lean](formal/Tarn/Surface/DynamicReturn.lean) 400, [Precompiles.lean](formal/Tarn/Precompiles.lean) 251 | Selector dispatch, input checks, typed values, return encoding and precompile behavior |
+| **Surface / ABI Specification Layer** (1,697 lines) | [PreludeSpec.lean](formal/Tarn/Surface/PreludeSpec.lean) 472, [Types.lean](formal/Tarn/Surface/Types.lean) 275, [Cursor.lean](formal/Tarn/Surface/Cursor.lean) 151, [PreludeABI.lean](formal/Tarn/Surface/PreludeABI.lean) 148, [DynamicReturn.lean](formal/Tarn/Surface/DynamicReturn.lean) 400, [Precompiles.lean](formal/Tarn/Precompiles.lean) 251 | Selector dispatch, input checks, typed values, return encoding and precompile behavior |
 
 These are whole-file counts (`wc -l`), including comments, proofs and syntax.
 Tarn rejects `STATICCALL` when `addr ≥ 2^160` and requires each `PUSH`
@@ -225,7 +225,7 @@ transitive dependency on `Kernel.lean`.
 
 Review the definitions your entry uses, including [View.lean](formal/Tarn/Surface/View.lean)
 (37 additional lines) for `View` handlers and
-[Checked.lean](formal/Tarn/Surface/Checked.lean) (152 additional lines)
+[Checked.lean](formal/Tarn/Surface/Checked.lean) (158 additional lines)
 for arithmetic and bounds checks. The macros and elaborators in
 [Prelude.lean](formal/Tarn/Prelude.lean) and
 [Forward.lean](formal/Tarn/Surface/Forward.lean) sit outside the Core

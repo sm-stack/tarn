@@ -836,6 +836,9 @@ fn main() {
         }
         Some("deploy") => deploy(&args[2], &args[3..]),
         Some("call") => println!("{}", describe(&world(&args[2], &args[4..]).call(&from_hex(&args[3])))),
-        _ => eprintln!("usage: evmrun prof <code> <nwords>|cd:<calldata hex>|file:<hex file> [<address>=<code> ...] | diff <codeA> <codeB> <nwords> <count> [<selector>] [<address>=<code> ...] [cap:<word>:<n> ...] [bits:<word> ...] [in:<file>] | gas|call <code> <calldata hex> [<address>=<code> ...] | split <code> <nwords> <count> [...] | cost <code> <gas file> <nwords> <count> [...] | trace <code> <calldata hex> | stretches <code> <calldata hex> <opcode> <n> ... | deploy <code> [init:<file>] [at:<address>]"),
+        _ => {
+            eprintln!("usage: evmrun prof <code> <nwords>|cd:<calldata hex>|file:<hex file> [<address>=<code> ...] | diff <codeA> <codeB> <nwords> <count> [<selector>] [<address>=<code> ...] [cap:<word>:<n> ...] [bits:<word> ...] [in:<file>] | gas|call <code> <calldata hex> [<address>=<code> ...] | split <code> <nwords> <count> [...] | cost <code> <gas file> <nwords> <count> [...] | trace <code> <calldata hex> | stretches <code> <calldata hex> <opcode> <n> ... | deploy <code> [init:<file>] [at:<address>]");
+            std::process::exit(2);
+        }
     }
 }
