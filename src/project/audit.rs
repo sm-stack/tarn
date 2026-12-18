@@ -2,6 +2,35 @@
 //! reported by the compiler is evidence for the theorem's code literal.
 use super::*;
 use sha2::{Digest, Sha256};
+use std::io::Write;
+use std::process::Stdio;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Checker {
+    #[default]
+    Leanchecker,
+    Leap,
+    Both,
+}
+
+impl Checker {
+    pub(super) fn parse(value: &str) -> Result<Self> {
+        match value {
+            "leanchecker" => Ok(Self::Leanchecker),
+            "leap" => Ok(Self::Leap),
+            "both" => Ok(Self::Both),
+            _ => Err("--checker expects leanchecker, leap or both".into()),
+        }
+    }
+
+    fn uses_leanchecker(self) -> bool {
+        matches!(self, Self::Leanchecker | Self::Both)
+    }
+
+    fn uses_leap(self) -> bool {
+        matches!(self, Self::Leap | Self::Both)
+    }
+}
 
 pub(super) fn input(arg: &str) -> Result<Vec<u8>> {
     if arg.starts_with("0x") {
@@ -205,6 +234,8 @@ pub(super) fn replay(
     module: &str,
     artifacts: &[String],
     reuse_lib: bool,
+    checker: Checker,
+    jobs: usize,
     theorems: &[String],
 ) -> Result<()> {
     let mut imports = format!("import {module}\nimport Statements\n");
@@ -253,20 +284,43 @@ run_cmd do
         "AuditReplay.lean",
     ]))?)?;
     let axioms = bytecode_axioms(&report)?;
-    if reuse_lib {
-        // Without --fresh, leanchecker replays only named modules. Give
-        // it the complete project list, including unused source modules.
-        let mut args = vec!["env", "leanchecker"];
-        args.extend(
-            imports
-                .lines()
-                .map(|line| line.strip_prefix("import ").unwrap()),
-        );
-        lake(&args)?;
-    } else {
-        lake(&["env", "leanchecker", "--fresh", "AuditReplay"])?;
+    if checker.uses_leanchecker() {
+        if reuse_lib {
+            // Without --fresh, leanchecker replays only named modules. Give
+            // it the complete project list, including unused source modules.
+            let mut args = vec!["env", "leanchecker"];
+            args.extend(
+                imports
+                    .lines()
+                    .map(|line| line.strip_prefix("import ").unwrap()),
+            );
+            lake(&args)?;
+        } else {
+            lake(&["env", "leanchecker", "--fresh", "AuditReplay"])?;
+        }
     }
-    println!("  Axioms {axioms} · 2 tamper checks passed · kernel replay passed");
+    let leap_note = if checker.uses_leap() {
+        Some(replay_leap(jobs, theorems)?)
+    } else {
+        None
+    };
+    match checker {
+        Checker::Leanchecker => {
+            println!("  Axioms {axioms} · 2 tamper checks passed · kernel replay passed");
+        }
+        Checker::Leap => {
+            println!(
+                "  Axioms {axioms} · 2 tamper checks passed · leap-kernel replay passed ({})",
+                leap_note.as_deref().unwrap_or("ok")
+            );
+        }
+        Checker::Both => {
+            println!(
+                "  Axioms {axioms} · 2 tamper checks passed · dual-kernel replay passed (leanchecker + leap-kernel: {})",
+                leap_note.as_deref().unwrap_or("ok")
+            );
+        }
+    }
     if !theorems.is_empty() {
         println!("  User theorems");
         for line in report
@@ -277,6 +331,115 @@ run_cmd do
         }
     }
     Ok(())
+}
+
+fn leap_kernel_bin() -> String {
+    env::var("TARN_LEAP_KERNEL")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "leap-kernel".to_owned())
+}
+
+fn validate_ndjson_export(ndjson: &[u8], stderr: &str, targets: &[String]) -> Result<()> {
+    if stderr.contains("PANIC") {
+        return Err(format!("leanexport reported a panic:\n{stderr}").into());
+    }
+    if ndjson.is_empty() {
+        return Err("leanexport produced an empty export".into());
+    }
+    let text = std::str::from_utf8(ndjson)
+        .map_err(|e| format!("leanexport output is not valid UTF-8: {e}"))?;
+    let mut lines = text.lines();
+    let Some(header) = lines.next() else {
+        return Err("leanexport produced no header line".into());
+    };
+    if !header.contains("\"meta\"") {
+        return Err(format!("unexpected leanexport header: {header}").into());
+    }
+    if !text.contains("\"thm\"") {
+        return Err("leanexport output contains no theorem declarations".into());
+    }
+    for target in targets {
+        for part in target.split('.') {
+            let needle = format!("\"str\":\"{part}\"");
+            if !text.contains(&needle) {
+                return Err(format!(
+                    "leanexport output is missing declaration component '{part}' for '{target}'"
+                )
+                .into());
+            }
+        }
+    }
+    Ok(())
+}
+
+fn run_leap_kernel_file(bin: &str, export_path: &Path, jobs: usize) -> Result<String> {
+    let file = fs::File::open(export_path)?;
+    let mut cmd = Command::new(bin);
+    cmd.stdin(Stdio::from(file))
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    if env::var_os("KERNEL_THREADS").is_none() {
+        cmd.env("KERNEL_THREADS", jobs.max(1).to_string());
+    }
+    let output = cmd.output().map_err(|e| {
+        format!(
+            "cannot run leap-kernel ({bin}): {e}. Build leap-kernel from https://github.com/zksecurity/leap (kernel/) and add it to PATH, or set TARN_LEAP_KERNEL"
+        )
+    })?;
+    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+    let stdout = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    let detail = if !stderr.is_empty() {
+        stderr.clone()
+    } else {
+        stdout
+    };
+    match output.status.code() {
+        Some(0) => {
+            let summary = stderr
+                .lines()
+                .last()
+                .filter(|l| !l.trim().is_empty())
+                .unwrap_or("accepted")
+                .to_owned();
+            Ok(summary)
+        }
+        Some(1) => Err(format!("leap-kernel rejected AuditReplay:\n{detail}").into()),
+        Some(2) => {
+            Err(format!("leap-kernel declined AuditReplay (unsupported construct):\n{detail}").into())
+        }
+        code => Err(format!(
+            "leap-kernel failed (exit {}):\n{detail}",
+            code.map_or_else(|| "signal".to_owned(), |c| c.to_string())
+        )
+        .into()),
+    }
+}
+
+fn replay_leap(jobs: usize, theorems: &[String]) -> Result<String> {
+    let bin = leap_kernel_bin();
+    let mut targets = vec!["Verified.bytecode".to_owned()];
+    targets.extend(theorems.iter().cloned());
+
+    let mut args = vec!["env", "leanexport", "AuditReplay", "--"];
+    args.extend(targets.iter().map(String::as_str));
+    let export = Command::new("lake").args(&args).output().map_err(|e| {
+        format!("cannot run `lake env leanexport`: {e}")
+    })?;
+    let stderr = String::from_utf8_lossy(&export.stderr);
+    if !export.status.success() {
+        return Err(format!("lake env leanexport failed:\n{stderr}").into());
+    }
+    validate_ndjson_export(&export.stdout, &stderr, &targets)?;
+
+    let export_path = Path::new("AuditReplay.ndjson");
+    {
+        let mut f = fs::File::create(export_path)?;
+        f.write_all(&export.stdout)?;
+    }
+    let result = run_leap_kernel_file(&bin, export_path, jobs);
+    let _ = fs::remove_file(export_path);
+    result
 }
 
 fn bytecode_axioms(report: &str) -> Result<&str> {
@@ -397,10 +560,22 @@ impl Project {
             Sha256::digest(&proved)
         );
         println!("  Verified.bytecode {}", claim.replace("_root_.", ""));
-        if self.reuse_lib {
-            println!("  Compiled kernel type checked · test replay of project modules only (library reused)");
-        } else {
-            println!("  Compiled kernel type checked · fresh replay of all modules");
+        match (self.checker, self.reuse_lib) {
+            (Checker::Leanchecker, true) => {
+                println!("  Compiled kernel type checked · test replay of project modules only (library reused)");
+            }
+            (Checker::Leanchecker, false) => {
+                println!("  Compiled kernel type checked · fresh replay of all modules");
+            }
+            (Checker::Leap, _) => {
+                println!("  Compiled kernel type checked · leap-kernel replay of Verified.bytecode export");
+            }
+            (Checker::Both, true) => {
+                println!("  Compiled kernel type checked · leanchecker (library reused) + leap-kernel dual replay");
+            }
+            (Checker::Both, false) => {
+                println!("  Compiled kernel type checked · fresh leanchecker + leap-kernel dual replay");
+            }
         }
         println!(
             "  Statement SHA-256 {:x}",
@@ -497,5 +672,82 @@ mod tests {
             .unwrap_err()
             .to_string()
             .contains("byte 2"));
+    }
+
+    #[test]
+    fn checker_option_parses_all_variants() {
+        assert_eq!(Checker::parse("leanchecker").unwrap(), Checker::Leanchecker);
+        assert_eq!(Checker::parse("leap").unwrap(), Checker::Leap);
+        assert_eq!(Checker::parse("both").unwrap(), Checker::Both);
+        assert!(Checker::parse("unknown").is_err());
+    }
+
+    #[test]
+    fn ndjson_export_validation_catches_panics_and_missing_targets() {
+        let targets = vec!["Verified.bytecode".to_owned()];
+        let valid = concat!(
+            "{\"meta\":{\"exporter\":{\"name\":\"lean4export\"}}}\n",
+            "{\"in\":1,\"str\":{\"pre\":0,\"str\":\"Verified\"}}\n",
+            "{\"in\":2,\"str\":{\"pre\":1,\"str\":\"bytecode\"}}\n",
+            "{\"thm\":{\"name\":2,\"type\":0,\"value\":0,\"levelParams\":[]}}\n"
+        );
+        validate_ndjson_export(valid.as_bytes(), "", &targets).unwrap();
+        assert!(validate_ndjson_export(valid.as_bytes(), "PANIC at LeanExport", &targets).is_err());
+        assert!(validate_ndjson_export(b"", "", &targets).is_err());
+        assert!(validate_ndjson_export(b"{\"in\":1}\n", "", &targets).is_err());
+        assert!(validate_ndjson_export(
+            valid.replace("\"thm\"", "\"def\"").as_bytes(),
+            "",
+            &targets
+        )
+        .is_err());
+        assert!(validate_ndjson_export(
+            valid.as_bytes(),
+            "",
+            &["Verified.bytecode".to_owned(), "Missing.spec".to_owned()]
+        )
+        .is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn leap_kernel_runner_handles_verdicts_and_missing_binary() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let export = dir.path().join("AuditReplay.ndjson");
+        fs::write(&export, "{\"meta\":{}}\n").unwrap();
+
+        let make_script = |name: &str, body: &str| {
+            let path = dir.path().join(name);
+            fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+            path.to_str().unwrap().to_owned()
+        };
+
+        let ok_bin = make_script(
+            "ok-leap",
+            "cat >/dev/null; echo 'checked 42 declaration groups (2 threads configured)' >&2; exit 0",
+        );
+        let summary = run_leap_kernel_file(&ok_bin, &export, 2).unwrap();
+        assert!(summary.contains("checked 42 declaration groups"), "{summary}");
+
+        let reject_bin = make_script("reject-leap", "echo 'bad proof' >&2; exit 1");
+        let err = run_leap_kernel_file(&reject_bin, &export, 2)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("rejected") && err.contains("bad proof"), "{err}");
+
+        let decline_bin = make_script("decline-leap", "echo 'unsupported' >&2; exit 2");
+        let err = run_leap_kernel_file(&decline_bin, &export, 2)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("declined") && err.contains("unsupported"), "{err}");
+
+        let missing = dir.path().join("does-not-exist").to_str().unwrap().to_owned();
+        let err = run_leap_kernel_file(&missing, &export, 2)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("TARN_LEAP_KERNEL"), "{err}");
     }
 }

@@ -1,6 +1,6 @@
 ---
 title: TCB & Axiom Policy
-description: The five files inside the trust boundary, what stays outside, and the exact axioms allowed.
+description: What you must read and trust to accept Verified.bytecode, why the checker and lowering stay outside the TCB, and the exact axioms allowed.
 showAskAi: false
 ---
 
@@ -8,22 +8,148 @@ import { TcbCard } from '../../components/TcbCard'
 
 # TCB & Axiom Policy [What you read, and what you ignore]
 
-## Trust boundary
+When you accept a Tarn build, you are accepting one Lean theorem:
+
+```lean
+theorem Verified.bytecode (cd : Tarn.Call) :
+    Tarn.Runs cd Verified.code (Tarn.Outcome.of (entry cd))
+```
+
+A Trusted Computing Base (TCB) audit asks a concrete question: **what definitions
+must you read and trust to know this theorem means what you think it means?**
 
 <TcbCard />
 
+## Inside the semantic TCB
+
 Understanding `Verified.bytecode` for an `@[external]` contract requires
-reviewing two layers:
+reviewing two layers on top of the Lean kernel itself:
 
-| Layer | Files | Size | Covers |
+| Layer | Files | Approximate size | Role |
 | --- | --- | --- | --- |
-| **Core Semantic TCB** | `Lang.lean`, `Plain.lean`, `Evm.lean`, `Core.lean` | ~1,500 lines | Calls, outcomes, Core ops, EVM semantics |
-| **Surface & ABI layer** | `PreludeSpec.lean`, `Types.lean`, `Cursor.lean`, `PreludeABI.lean`, `DynamicReturn.lean`, `Precompiles.lean`, `View.lean`, `Checked.lean` | ~1,900 lines | Dispatch, strict ABI decoding, checked arithmetic, returns, precompiles |
+| **Core Semantic TCB** | `Lang.lean`, `Plain.lean`, `Evm.lean`, `Core.lean` | ~1,500 lines total | Calls, outcomes, Core combinators, EVM semantics |
+| **Surface & ABI library** | `PreludeSpec.lean`, `Types.lean`, `Cursor.lean`, `PreludeABI.lean`, `DynamicReturn.lean`, `Precompiles.lean`, `View.lean`, `Checked.lean`, `StdDo.lean` | ~2,200 lines total | Dispatch, strict ABI decoding, checked arithmetic, returns, precompiles, `do` instances |
 
-:::warning[Read your expanded entry]
-Pinning the core files only fixes the semantics of the compiler. Inspect the
-generated dispatcher and guards for your contract with `tarn inspect --expanded`.
+### What each Core Semantic TCB file defines
+
+- **`Lang.lean`**: The vocabulary shared by specifications and bytecode:
+  `Call` (calldata, value, chain oracle for `keccak`, precompiles, and `codeAt`),
+  256-bit word operations (`Op`, `W = 2^256`), and `Outcome` (`returns`, `raw`,
+  `reverts`).
+- **`Plain.lean`**: Ordinary pure Lean primitives (`May α`, wrapping word
+  arithmetic, `keccakOf`, panic payloads) used by contracts and proofs.
+- **`Evm.lean`**: Operational semantics of EVM bytecode (`Instr`, `Machine`,
+  `execI`, and `Runs`). This defines what `Verified.code` actually executes.
+- **`Core.lean`**: The compact imperative combinator interface (`Core.seq`,
+  `Core.ret`, `Core.fail`, `Core.branch`, `Core.forLoop`, `Core.arrGet`,
+  `Core.arrSet`) targeted by proved normalization.
+
+## Why the checker and proofs sit outside the TCB
+
+A common question from auditors is why `Check.lean` and `Sound.lean` are outside
+the semantic TCB even though they verify the bytecode.
+
+Tarn uses **proof by reflection**:
+
+1. `Check.lean` defines a decidable function `check src code witness : Bool`.
+2. `Sound.lean` proves once, inside Lean's kernel, that a `true` result implies
+   full EVM equivalence for every call:
+   ```lean
+   theorem check_sound :
+       check src code witness = true →
+         ∀ cd, Tarn.Runs cd code (Tarn.Outcome.of (src cd))
+   ```
+3. Each build discharges `check src Verified.code witness = true` inside the
+   kernel with `decide +kernel` and applies `check_sound`.
+
+Two failure modes auditors ask about are both blocked by the kernel:
+
+- **What if `Check.lean` has a bug and returns `true` for wrong bytecode?**
+  Then `Sound.lean` cannot prove `check_sound`. A buggy checker can only fail
+  to compile `Sound.lean` or reject valid witnesses; it can never forge a proof
+  of `Verified.bytecode`.
+- **What if `check_sound` itself has a weak statement or misses a case?**
+  You do not have to read `check_sound` to trust `Verified.bytecode`. The type
+  of `Verified.bytecode` mentions only `Tarn.Call`, `Tarn.Runs`, `Verified.code`,
+  `Tarn.Outcome.of`, and `entry`. If `check_sound` had an extra precondition or
+  a weaker conclusion, `Verified.bytecode` would fail to type-check when
+  `leanchecker --fresh` replays it.
+
+`tarn audit` still pins `Check.lean` alongside the four core semantic files so
+auditors get a deterministic five-file digest, while semantic soundness depends
+only on the four core files and the Lean kernel.
+
+## Why frontend lowering also sits outside the TCB
+
+Inside `tarn_do`, Tarn does not rewrite loops, mutable variables, or control
+flow with an unverified macro:
+
+- `StdDo.lean` and `Forward.lean` run a syntax-only linter (rejecting `while`,
+  `try`, `xs[i]!`, array aliasing, and effectful expressions inside `&&`/`||`),
+  open scoped checked arithmetic and array instances, and hand the unmodified
+  `do` block to **Lean's standard `do` elaborator**.
+- `Read/StdDo.lean` normalizes the elaborated `do` term into `Tarn.Core` by
+  **proving a kernel-checked equality theorem (`f.stdCore`)** on every build.
+- A bug in `Read/StdDo.lean`, `Read/Transform.lean`, or `Read/Reify.lean` can
+  fail a build, whereas it cannot silently change the meaning of your contract.
+
+The Surface & ABI library (`Types.lean`, `Checked.lean`, `Cursor.lean`,
+`PreludeABI.lean`, `Precompiles.lean`, `StdDo.lean`) remains part of what you
+review at Level 1 simply because your contract directly calls those library
+definitions.
+
+:::warning[Inspect your expanded entry]
+Pinning the core files fixes compiler semantics. Review the generated
+dispatcher, ABI guards, and checked operations for your contract with
+`tarn inspect --expanded`.
 :::
+
+## Two levels of assurance
+
+Depending on whether you stop at compiler correctness or attach a protocol
+specification, your trust boundary shrinks further:
+
+| Level | Final theorem | What you trust |
+| --- | --- | --- |
+| **Level 1: Compiler equivalence** (`Verified.bytecode`) | `∀ cd, Tarn.Runs cd code (Outcome.of (entry cd))` | Lean kernel + Core Semantic TCB (4 files) + Surface & ABI library + your contract `entry` |
+| **Level 2: Protocol spec** (`Tarn.Spec` + bridge, e.g. `leanSPHINCS-160/Bridge.lean`) | `∀ cd, Tarn.Runs cd code (spec cd)` | Lean kernel + `Lang.lean`/`Evm.lean` + your independent mathematical `spec` |
+
+At Level 2, when your theorem connects `Verified.code` directly to an
+independent mathematical specification, even `StdDo.lean`, `Checked.lean`,
+`Types.lean`, `Cursor.lean`, `PreludeABI.lean`, and `Precompiles.lean` drop out
+of the TCB. Any bug in those library files would break the proof connecting the
+contract to `spec`.
+
+## Everything outside the TCB
+
+You never need to read or trust any of the following to accept a proof:
+
+- **Rust optimizer and layout search** (`src/`): emits candidate bytecode and
+  witnesses; every candidate is checked from scratch by Lean.
+- **Proof generators** (`formal/Tarn/Gen/`, `tarn-gen-worker`): emit proof
+  terms; every proof term is type-checked by the kernel.
+- **Symbolic checker and soundness proofs** (`Check.lean`, `Proof/Sound.lean`,
+  `Proof/Refine.lean`, `Proof/RefineArr.lean`): verified by the kernel.
+- **Frontend normalizer and reader** (`Read/StdDo.lean`, `Read/`): produces
+  kernel-checked equality proofs against your source definition.
+- **`solc`**: zero involvement in compilation or verification.
+
+## Trusting `Evm.lean` and the Lean kernel
+
+Two foundational pieces sit below every compiled theorem:
+
+1. **Matching real Ethereum (`Evm.lean`)**: An independent refinement bridge
+   package (`bridges/ethlib`, checked separately outside `Verified.bytecode`)
+   proves that successful runs under `Evm.lean` refine an external EVM model
+   under explicit gas, stack, and call-depth assumptions. Tarn also tests
+   compiled contracts empirically against `revm` and Foundry (`forge test --evm-version osaka`).
+2. **Checking the Lean kernel itself**: `tarn audit` replays the compiled
+   environment from scratch with stock `leanchecker --fresh`. For defense in
+   depth against a bug in a single kernel implementation, pass
+   `tarn audit --checker both` to cross-check `Verified.bytecode` with both
+   stock C++ `leanchecker --fresh` and zkSecurity's independent safe-Rust
+   [`leap-kernel`](https://github.com/zksecurity/leap) (whose typed checking
+   engine has a machine-checked soundness and consistency proof).
 
 ## Axiom policy
 
@@ -36,10 +162,11 @@ Every generated `Verified.bytecode` theorem must depend on only two Lean axioms:
 ```
 
 - Zero `sorry`, zero `native_decide` (every check uses `decide +kernel`), zero
-  `Classical.choice` in compiler proofs.
+  `Classical.choice` in compiler and normalization proofs.
 - `formal/` depends on Lean core only.
 - `tarn verify` and `tarn audit` verify the compiled axiom list and scan project
-  and core sources for prohibited tokens (`sorry`, `axiom`, `#eval`, `term_elab`, `tactic`).
+  and core sources for prohibited tokens (`sorry`, `axiom`, `#eval`,
+  `term_elab`, `tactic`).
 
 :::info[User specs with `Tarn.Spec`]
 Source-level proofs built with [`Tarn.Spec`](/verification/tarn-spec) inherit
@@ -49,7 +176,13 @@ import `Tarn.Spec`.
 
 ## Model boundaries
 
-- `STATICCALL` rejects addresses >= 2^160; `PUSH` immediates must be < 256.
-- Status `0` from precompiles or satellites reverts unless `Precompiles.tryWord` is used.
-- Bundle and external ROM theorems quantify over every call under pinned code assumptions.
-- An independent bridge package proves refinement against an external EVM model for successful runs (checked separately outside `Verified.bytecode`).
+- **Gasless model**: `Evm.lean` omits gas accounting, physical memory limits,
+  and the 1,024-word EVM stack cap. Proofs state equivalence whenever execution
+  does not run out of gas or hit stack limits.
+- **Call rules**: `STATICCALL` rejects addresses `>= 2^160`; `PUSH` immediates
+  must be `< 256`; status `0` from precompiles or satellites reverts unless
+  `Precompiles.tryWord` is used.
+- **Chain oracles**: `keccak` and precompiles are modeled as abstract chain
+  parameters in `Call.chain` and tested against `revm` and Forge.
+- **Bundles and external ROM**: theorems quantify over every call under pinned
+  code assumptions for the satellite or ROM addresses.

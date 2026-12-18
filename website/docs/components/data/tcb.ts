@@ -49,9 +49,14 @@ export const outside: Outside[] = [
     why: 'Whatever it writes, the kernel checks.',
   },
   {
-    name: 'Macros and elaborators',
+    name: 'Frontend normalizer',
+    where: 'Read/StdDo.lean · Read/',
+    why: 'Proves a kernel-checked equality (f.stdCore) from Lean standard do to Tarn.Core.',
+  },
+  {
+    name: 'Macros and linter',
     where: 'Prelude.lean · Forward.lean · StdDo.lean',
-    why: 'Their output is the expanded entry. Read it with tarn inspect --expanded.',
+    why: 'Lints forbidden syntax and delegates control flow to Lean standard do. Inspect with tarn inspect --expanded.',
   },
   {
     name: 'solc',

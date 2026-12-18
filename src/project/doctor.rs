@@ -201,6 +201,21 @@ pub(super) fn run() -> Result<()> {
             }
         }
     }
+    let leap_bin = env::var("TARN_LEAP_KERNEL")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "leap-kernel".to_owned());
+    match Command::new(&leap_bin)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+    {
+        Ok(_) => println!("  OK  leap-kernel ({leap_bin}, optional dual-kernel audit)"),
+        Err(_) => println!(
+            "  --  leap-kernel (optional for `tarn audit --checker leap|both`, build from https://github.com/zksecurity/leap kernel/)"
+        ),
+    }
     if failed {
         Err("resolve the checks above and rerun tarn doctor".into())
     } else {

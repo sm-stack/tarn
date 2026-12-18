@@ -36,7 +36,7 @@ tarn build          # profile-guided layout search against [[bench]] or [[test]]
 tarn profile        # gas breakdown per call, opcode class, loop, and frame size
 tarn inspect        # prints ABI, expanded Core entry (--expanded), safety notes, axioms
 tarn verify         # checks .tarn/out/<name>.hex + 2 tamper rejections
-tarn audit          # compares bytes, verifies axioms, replays with leanchecker --fresh
+tarn audit          # compares bytes, verifies axioms, replays with leanchecker --fresh (--checker leap|both adds leap-kernel)
 tarn ship           # runs check -> test -> build -> inspect -> verify -> audit in order
 tarn export --sol   # emits .tarn/out/I<Name>.sol and .tarn/out/<Name>Deploy.sol for Forge
 forge test -vv      # run full Solidity/Foundry unit, differential, and fuzz tests

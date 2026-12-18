@@ -21,6 +21,30 @@ tarn audit deployed.hex
 Without an argument, `tarn audit` checks `.tarn/out/<name>.hex`. Use the
 **runtime** code at the target address (for proxies, fetch the implementation).
 
+## Dual-kernel audit (`leap-kernel`)
+
+By default `tarn audit` replays the proof with stock C++ `leanchecker --fresh`.
+To cross-check the proof in a second, independent kernel implementation, pass
+`--checker both` (or `--checker leap` for `leap-kernel` alone):
+
+```sh
+tarn audit --checker both deployed.hex
+tarn audit --checker leap deployed.hex
+```
+
+Tarn exports the transitive closure of `Verified.bytecode` (and any configured
+`theorems`) using Lean 4.36's built-in `leanexport` and pipes the NDJSON stream
+into [`leap-kernel`](https://github.com/zksecurity/leap), an independent
+safe-Rust Lean 4 kernel with a machine-checked soundness and consistency proof
+for its typed checking engine. Build `leap-kernel` from `zksecurity/leap`
+(`kernel/`) and place it on `PATH`, or point `TARN_LEAP_KERNEL` to the binary.
+
+:::info[Scope note on `leap-kernel`]
+`leap-kernel` proves soundness and consistency for its Rust checking engine;
+its standalone NDJSON parser sits outside that proof. Using `--checker both`
+requires both stock `leanchecker --fresh` and `leap-kernel` to accept the proof.
+:::
+
 ## What a pass guarantees
 
 1. **Exact byte match** between the supplied runtime and `Verified.code` (a
