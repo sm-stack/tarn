@@ -1,0 +1,92 @@
+---
+title: Tarn
+description: Formally verified optimizing Lean 4 to EVM compiler. Every build returns the runtime and a Lean theorem that those exact bytes implement your function.
+layout: minimal
+content:
+  width: full
+outline: false
+showAskAi: false
+---
+
+import { BenchmarkChart } from '../components/BenchmarkChart'
+import { HeroTerminal } from '../components/HeroTerminal'
+import { Figures, Hero, LandingPage, Scope, Section, Step, Steps, Values } from '../components/Landing'
+import { PipelineDiagram } from '../components/PipelineDiagram'
+
+<LandingPage>
+
+<Hero />
+
+<HeroTerminal />
+
+<Figures />
+
+<Section
+  kicker="Why Tarn"
+  title="A compiler you do not have to trust"
+  lede="The optimizer is free to be clever, because it is never believed. What you review is a Lean function and a short, pinned semantics."
+>
+  <Values />
+</Section>
+
+<Section
+  kicker="Pipeline"
+  title="From a Lean function to a theorem about bytes"
+  lede="Four stages, and only the first and the last ask for your trust. Select a stage to see what it does and what it cannot do."
+>
+  <PipelineDiagram />
+</Section>
+
+<Section
+  kicker="Benchmarks"
+  title="Measured against the code that ships"
+  lede="Eleven verified verifiers and math kernels, each beside its recorded baseline. Tradeoffs stay on the row they belong to."
+>
+  <BenchmarkChart moreHref="/benchmarks/overview" />
+</Section>
+
+<Section
+  kicker="Quick install"
+  title="From clone to a kernel-checked runtime"
+  lede="You need Rust with Cargo and elan. elan fetches the pinned Lean 4.36.0 toolchain on the first build."
+>
+  <Steps>
+    <Step title="Build the CLI" note="The compiler is one binary, `tarn`. `tarn doctor` checks your tools and the pinned Lean version.">
+
+```sh
+git clone https://github.com/sm-stack/tarn && cd tarn
+cargo build --release -p tarn-lang
+export PATH="$PWD/target/release:$PATH"
+tarn doctor
+```
+
+    </Step>
+    <Step title="Create a project" note="`tarn init` writes `src/Main.lean` and a `Tarn.toml` with two tests.">
+
+```sh
+tarn init sum
+cd sum
+```
+
+    </Step>
+    <Step title="Ship it" note="Runs check, test, build, inspect, verify and audit in order, and stops at the first failure.">
+
+```sh
+tarn ship
+```
+
+    </Step>
+    <Step title="Audit what is deployed" note="Compares the bytes at an address with `Verified.code` and replays the proof.">
+
+```sh
+cast code "$ADDRESS" --rpc-url "$RPC_URL" > deployed.hex
+tarn audit deployed.hex
+```
+
+    </Step>
+  </Steps>
+</Section>
+
+<Scope />
+
+</LandingPage>

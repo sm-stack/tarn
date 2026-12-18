@@ -1,0 +1,10 @@
+node_modules/
+docs/dist/
+dist/
+.vocs/
+.vercel/
+*.tsbuildinfo
+.DS_Store
+
+# Written by Vocs on each dev and build run.
+docs/pages.gen.ts

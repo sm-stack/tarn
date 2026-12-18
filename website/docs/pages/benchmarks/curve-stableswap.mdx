@@ -1,0 +1,119 @@
+---
+title: DeFi — Curve StableSwap-NG
+description: Four pool-math functions in one verified runtime, 52.0% below Solidity via-IR on thirteen fixtures.
+---
+
+import { BenchmarkChart } from '../../components/BenchmarkChart'
+
+# DeFi — Curve StableSwap-NG [Pool math in checked `U256`, 52.0% below via-IR]
+
+This benchmark implements four calculations from Curve StableSwap-NG in one
+runtime: the invariant, both balance solvers and a fixed-point exponential.
+
+<BenchmarkChart initial="defi" />
+
+## What is compiled
+
+| Function | Selector | Result |
+| --- | --- | --- |
+| `get_y(int128,int128,uint256,uint256[],uint256,uint256,uint256)` | `0xaa3ded9b` | Output coin balance after replacing the input balance |
+| `get_D(uint256[],uint256,uint256)` | `0x50e7277d` | Invariant of the supplied balances |
+| `get_y_D(uint256,int128,uint256[],uint256,uint256)` | `0x7982c340` | Remaining balance at a target invariant |
+| `exp(int256)` | `0xe46751e3` | Natural exponential in 18-decimal fixed point |
+
+Each `@[external]` method returns `View U256` and is written with
+`tarn_do`. The pool loops use checked `U256` arithmetic for sums, products,
+differences and quotients.
+
+```lean
+def productD (off : Nat) (n d : U256) : View U256 := tarn_do
+  let mut p : U256 := d
+  for i in [0:n.val] do
+    let balance ← View.wordAt (balanceOffset off i)
+    let product ← p * d
+    p ← product / balance
+  return p
+```
+
+Both implementations were written from the math specification. No Curve or
+Snekmate Vyper source is included.
+
+## Results
+
+| Metric | Tarn | Solidity 0.8.30 via-IR |
+| --- | ---: | ---: |
+| Runtime bytes | 2,272 | 2,825 |
+| Deployment gas | 487,008 | 597,800 |
+| Nine pool calls | 33,990 | 71,782 |
+| Four exponential calls | 1,636 | 2,368 |
+| **13 fixtures** | **35,626** | **74,150** |
+
+Across the nine pool calls Tarn uses 40.1–55.7% less gas.
+
+| Fixture | Tarn | Solidity |
+| --- | ---: | ---: |
+| USDC/USDT · `get_D` | 1,698 | 2,833 |
+| USDC/USDT · `get_y` | 3,022 | 6,565 |
+| USDC/USDT · `get_y_D` | 2,963 | 6,415 |
+| 3pool 90/5/5 · `get_D` | 4,760 | 9,149 |
+| 3pool 90/5/5 · `get_y` | 3,901 | 8,748 |
+| 3pool 90/5/5 · `get_y_D` | 4,055 | 9,152 |
+| 4pool 40/30/20/10 · `get_D` | 5,368 | 10,556 |
+| 4pool 40/30/20/10 · `get_y` | 4,141 | 9,260 |
+| 4pool 40/30/20/10 · `get_y_D` | 4,082 | 9,104 |
+| `exp`, four inputs, each | 409 | 592 |
+
+## Methodology
+
+- The 13 fixtures are equally weighted.
+- Forge measures callee execution with `lastCallGas`, excluding transaction
+  and caller overhead.
+- The reference uses solc 0.8.30 via IR with 10,000 optimizer runs,
+  targeting Prague. Forge switches execution to Osaka and asserts the
+  active fork.
+- Forge compares exact return and revert bytes, including 512 runs for each
+  of five fuzz tests.
+
+## Where the gas goes
+
+The compiler tests the high 128 bits of the square operand for overflow and
+combines adjacent checks that carry identical panic data. Each selector
+comparison emits a single conditional jump.
+
+:::info
+Combining checks can do extra arithmetic on a failing path. The first
+failure still determines the exact revert bytes.
+:::
+
+## Verification boundary
+
+Tarn checked 11 proof modules. For every call, `Verified.bytecode` proves
+`Tarn.Runs cd Verified.code (Tarn.Outcome.of (contract.entry cd))`. This
+covers dispatch, decoding, arithmetic, returns and reverts in Tarn's gasless
+EVM model.
+
+The audit matched all 2,272 bytes, replayed the import closure with
+`leanchecker --fresh` and reported exactly `[propext, Quot.sound]`.
+
+```text [Runtime SHA-256]
+e9d5c34a8d87c8f89ca399ba9774816eb1d9098500137ed3beecc932f6ae821a
+```
+
+The theorem does not establish equivalence to an upstream deployment,
+convergence of the real-valued equations, approximation error or sufficient
+gas. Agreement with the Solidity reference is tested.
+
+## Reproduce
+
+```sh
+cd benchmarks/curve-stableswap
+tarn check
+tarn test
+tarn build --strict-trials -j 2 --opt-jobs 2
+tarn inspect --expanded
+tarn verify -j 2
+tarn audit --no-cache -j 2
+forge test -vv
+```
+
+Source: [benchmarks/curve-stableswap](https://github.com/sm-stack/tarn/tree/main/benchmarks/curve-stableswap).

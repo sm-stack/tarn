@@ -1,0 +1,95 @@
+---
+title: Precompiles
+description: Calling EVM precompiles from Tarn, what the model assumes about them and how failure is handled.
+---
+
+# Precompiles [Typed calls, with failure that reverts by default]
+
+A precompile call in Tarn is a typed Lean function. The compiler emits the
+`STATICCALL`, checks its status and decodes the result.
+
+```lean
+import Tarn.Precompiles
+open Tarn.Surface
+
+@[external]
+def power [ChainCtx] (a b m : U256) : May U256 :=
+  modexp a b m
+```
+
+`[ChainCtx]` supplies the chain oracle. Helpers that consume calldata slices
+also need access to the call.
+
+## Supported precompiles
+
+The model's `Precompile.ofAddr` covers eighteen addresses.
+
+| Address | Precompile | Typed helpers |
+| --- | --- | --- |
+| `0x01` | ECRECOVER | `ecrecover` |
+| `0x02` | SHA-256 | `sha256`, `sha256Bytes`, `sha256Words` |
+| `0x03` | RIPEMD-160 | `ripemd160`, `ripemd160Bytes` |
+| `0x04` | Identity | `datacopy`, `identityWord` |
+| `0x05` | MODEXP | `modexp`, `modexpLimbs`, `modexp512`, `modexpBytes` |
+| `0x06`–`0x08` | BN254 add, mul, pairing | `bn254Add`, `bn254Mul`, `bn254Pairing` |
+| `0x09` | BLAKE2F | `blake2f`, `blake2fBytes` |
+| `0x0a` | KZG point evaluation | `kzgPointEval`, `kzgPointEvalWords` |
+| `0x0b`–`0x11` | BLS12-381, seven operations | `bls12G1Add`, `bls12G1MSM`, `bls12G2Add`, `bls12G2MSM`, `bls12Pairing`, `bls12MapFpToG1`, `bls12MapFp2ToG2` |
+| `0x100` | P256VERIFY | `p256Verify` |
+
+:::note[Fork availability]
+Tarn targets the Osaka fork. The BLS12-381 precompiles arrived with Prague
+and P256VERIFY at `0x100` with Osaka. Verify that your target chain
+implements each precompile you call.
+:::
+
+## Failure reverts
+
+In the model, a `STATICCALL` sets status 1 when the precompile returns
+successfully and status 0 when it fails. Generated code enforces
+**status 0 ⇒ REVERT** by default.
+
+`Precompiles.tryWord` explicitly opts one call into handling that failure
+locally.
+
+:::danger[A fallback can run on valid input]
+EIP-150 forwards roughly 63/64 of the remaining gas. A caller can force the
+`none` arm of `tryWord` on valid input by leaving the child too little gas.
+Revert on failure unless the fallback is safe in that case too.
+:::
+
+## What the theorem assumes
+
+Hashes and precompiles are parameters of the modeled chain (`Chain` in
+`Lang.lean`). The theorem says your runtime calls the precompile with the
+right bytes and uses its answer as the source does. It says nothing about
+what SHA-256 or a pairing computes. Keep known-answer tests for these calls;
+the Lean evaluator behind `tarn test --fuzz` cannot supply a precompile's
+answer.
+
+## Things to check when reviewing a call
+
+- **Input lengths.** `sha256Bytes xs n` hashes the first
+  `min n (32 * xs.size)` bytes. Reject oversized requests yourself if
+  truncation would change the message.
+- **MODEXP headers.** `modexp` sets all three operand lengths to 32 bytes.
+  For `modexpLimbs`, `modexp512` and `modexpBytes`, you supply the EIP-198
+  header. Check it against the actual payload: missing input reads as zeros
+  and extra bytes are ignored.
+- **Short results.** Tarn right-pads short successful results with zeros.
+  An all-zero point can be the point at infinity, so coordinates alone
+  cannot tell you whether a call failed. Check status.
+- **Delegated accounts.** Under EIP-7702 a pinned address can point to
+  delegated code. Verify the effective target, or exclude delegated accounts
+  from the deployment assumptions.
+
+## Lower-level access
+
+Inside `tarn_do`, `Tarn.Core.preData` takes a calldata range, `preArray` a
+range of full words and `prePrefix` a byte count from the start of an array.
+Lane zero uses the single-word interface, and lanes 1 through 8 select a
+word of the returned bytes.
+
+```lean
+let some d ← Tarn.Core.preData .sha256 off len 0 | revert! Missing
+```

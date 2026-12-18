@@ -1,0 +1,91 @@
+---
+title: Current Limits & Roadmap
+description: What Tarn does not support, what its theorem leaves out and what is planned.
+---
+
+# Current Limits & Roadmap [What Tarn does not do, stated plainly]
+
+A verified compiler is only useful if you know where its guarantees stop.
+This page collects the limits in one place.
+
+## Language limits
+
+Tarn targets stateless, view-style contracts.
+
+| Not supported yet | Use instead |
+| --- | --- |
+| Contract storage (`SLOAD`, `SSTORE`) | Keep state in the calling contract |
+| Transient storage | Keep it in the caller |
+| Events (`LOG*`) | Emit from the caller |
+| `msg.sender` | Do access control in the caller |
+| State-modifying external `CALL` | Only `STATICCALL` to precompiles and pinned satellites |
+
+Inside `tarn_do`, the elaborator rejects `while`, `try`, assignment to
+immutable bindings and aliases of memory arrays. Loops are bounded range
+loops, and `return` sits in tail position outside loops.
+
+## Limits of the theorem
+
+`Verified.bytecode` proves gasless functional equivalence between the
+runtime and your Lean entry, under Tarn's EVM model.
+
+- **No gas.** `Evm.lean` omits gas accounting to keep the core small. Gas
+  sufficiency is outside the theorem.
+- **No physical bounds.** Memory bounds and the EVM stack limit of 1,024 are
+  outside the theorem.
+- **Abstract hashes and precompiles.** They are parameters of the modeled
+  chain. The theorem says nothing about Keccak-256 or a pairing itself.
+  Agreement with a real chain is checked by running each artifact in revm.
+- **Pinned code.** A bundle or external ROM theorem assumes the stated
+  bytes at the stated addresses.
+- **Your specification.** The theorem cannot tell you that the Lean source
+  implements the protocol you intended.
+
+:::danger[The 63/64 rule]
+In the gasless model, a failed precompile or reverting satellite sets status
+0, and generated code reverts. On chain, EIP-150 can leave the caller enough
+gas to continue after a callee runs out. A call that opts into local failure
+handling with `Precompiles.tryWord` can take its fallback on valid input if
+the caller supplies too little gas.
+:::
+
+## Platform limits
+
+| Limit | Value |
+| --- | --- |
+| Target fork | Osaka. The runtime may use opcodes that older forks lack. |
+| Contract size | 24,576 bytes per contract (EIP-170). Larger programs split into a bundle. |
+| Bundle size | Up to eight contracts, or twelve when `optimizer_runs` is at least 1,000 |
+| Creation code | Uses `PUSH0`, so the chain must support Shanghai or later |
+| Lean toolchain | Pinned to Lean 4.36.0 |
+| Bundle deployment | Needs the standard deterministic deployment proxy on the chain |
+
+## Practical limits
+
+- **Build time.** Kernel checking is slow by nature. Large verifiers take
+  minutes to elaborate and longer to prove. Use `tarn build --fast` and
+  `tarn test` while iterating.
+- **Profile dependence.** The selected layout depends on your `[[test]]`
+  and `[[bench]]` inputs. A different workload can give a different runtime
+  and a different gas figure.
+- **Code size.** Optimizing for execution gas can cost bytes. See the
+  leanXMSS tradeoff in the [benchmarks](/benchmarks/pqc-and-crypto).
+- **Builds run code.** Lean elaboration and Lake can execute project code.
+  Build third-party projects in isolation.
+
+## Roadmap
+
+The intended progression of the surface language is pure → `View` → `Tx`.
+
+| Stage | Status |
+| --- | --- |
+| Pure functions and `View` | Available today |
+| `Tx`: stateful contracts | Planned. Not available. |
+
+The manifest already reserves `state_before` and `state_after` on test
+cases for stateful execution. Populating them fails today.
+
+:::note
+This page describes the compiler as of the documented revision. No dates
+are attached to planned work.
+:::

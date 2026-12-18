@@ -1,0 +1,113 @@
+---
+title: Attributes & Strict ABI
+description: How @[external], @[internal] and @[pure] shape the dispatcher, and what the generated ABI wrapper checks.
+---
+
+# Attributes & Strict ABI [One declaration, one checked wire format]
+
+Tarn derives the Solidity interface from your Lean declarations. The same
+signature supplies the dispatcher, the JSON ABI, test routing, fuzz inputs
+and the Solidity interface, so they cannot drift apart.
+
+## Function attributes
+
+| Attribute | When to use it |
+| --- | --- |
+| `@[external]` | Expose a method through the Solidity dispatcher. Tarn infers its signature from the Lean types. |
+| `@[internal]` | Keep a helper as a separate function that callers can share. |
+| `@[pure]` | Let `tarn_do` expand a small arithmetic helper and check its dependencies. |
+
+## Several methods in one runtime
+
+Omit `entry` in `Tarn.toml` and keep one `@[external]` declaration per
+method. The CLI names the generated dispatcher `contract.entry`.
+
+```lean
+import Tarn.Prelude
+open Tarn.Surface
+
+@[external]
+def add (a b : U256) : View U256 := tarn_do
+  let sum ← a + b
+  return sum
+
+@[external]
+def less (a b : I128) : View Bool := tarn_do
+  return decide (a < b)
+```
+
+By default the unqualified Lean names give the Solidity names. To state the
+wire signature yourself, pass it to the attribute.
+
+```lean
+@[external "add(uint256 a, uint256 b)(uint256 result)"]
+```
+
+## What the dispatcher enforces
+
+The generated wrapper is part of the proved entry. For a typed method it
+checks the following.
+
+- **Selector.** An unknown selector reverts with empty data.
+- **Call value.** A nonzero value reverts.
+- **Head length.** A short call reverts. Trailing bytes are allowed.
+- **Canonical values.** `Address`, `Bool` and `IntN` arguments must be
+  canonically encoded. A badly sign-extended `I128` fails decoding.
+- **Dynamic arguments.** The wrapper decodes ABI offsets and lengths for
+  `bytes` and array arguments. Read the exact guards in `tarn inspect`.
+
+:::info
+"Strict" means these checks are not conventions of a caller library. They
+are instructions in the runtime, and `Verified.bytecode` covers every one of
+the reverting paths.
+:::
+
+## Context a helper may use
+
+Give each helper the least context it needs.
+
+| Shape | Can use |
+| --- | --- |
+| Pure function | Its arguments only |
+| `[ChainCtx]` | The chain oracle, for hashing or a precompile |
+| `View α` | The current call: calldata, size and value |
+
+A leading `[ChainCtx]` is supplied by the dispatcher and adds no ABI
+argument.
+
+```lean
+def combine [ChainCtx] (x : U256) : Bytes32 := hashTwo (keccakWords [x]) 0
+
+def combineHere (x : U256) : View Bytes32 := View.withChain (combine x)
+```
+
+## Returning dynamic data
+
+Methods returning fixed words can share a runtime with methods returning
+calldata slices. A single `BytesSlice` or `CallArray U256` result can refer
+to the original calldata, and the encoder supplies the ABI offset, length
+and padding.
+
+## Sharing helpers across call sites
+
+Set `frames = "auto"` under `[build]` to discover reusable helpers reachable
+from the entry, or list qualified names. This has the same effect as marking
+each helper `@[internal]`.
+
+```toml [Tarn.toml]
+[build]
+frames = ["Sphincs.wots", "Sphincs.forest"]
+```
+
+The optimizer may still inline a frame. Set `inline = "never"` to keep the
+shared layout. See the [`Tarn.toml` Manifest](/reference/manifest).
+
+## Check what was generated
+
+```sh
+tarn inspect
+```
+
+Compare the printed ABI with the interface your callers use, and read the
+expanded entry with its guards and return encoders. A correct computation
+behind an unintended ABI wrapper is still a wrong contract.

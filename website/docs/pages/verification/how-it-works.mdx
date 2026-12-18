@@ -1,0 +1,97 @@
+---
+title: How Translation Validation Works
+description: The optimizer proposes bytes and a witness. A checker proved sound in Lean accepts or refuses them inside the kernel.
+---
+
+import { PipelineDiagram } from '../../components/PipelineDiagram'
+
+# How Translation Validation Works [An untrusted optimizer, checked on every build]
+
+Most verified compilers prove the compiler correct once. Tarn does not. It
+validates each translation: every build produces evidence for its own
+output, and Lean's kernel checks that evidence before a theorem exists.
+
+The consequence is practical. The optimizer can search aggressively, change
+weekly and contain bugs. None of that can produce a theorem about the wrong
+bytes.
+
+## The pipeline
+
+<PipelineDiagram />
+
+1. **Lean contract.** An `@[external]` function and the dispatcher Tarn
+   generates around it. This is the specification the theorem refers to.
+2. **Frontend and single IR.** The frontend expands `tarn_do` into
+   `Tarn.Core` operations. The reader builds an array program and proves
+   its interpreter equation against the function you wrote.
+3. **Rust optimizer.** It lowers the kernel graph, searches stack layouts
+   and emits the runtime bytes with a witness. It is untrusted.
+4. **Core Semantic TCB.** A checker written in Lean, proved sound once,
+   checks the witness against the bytes under `decide +kernel`. The
+   semantics it refers to are the pinned files.
+
+## Two questions, two checks
+
+There are two questions for every compiled artifact.
+
+| Check | Question | Where it lives |
+| --- | --- | --- |
+| Lower | Does the selected bytecode implement the lowered computation? | `Check.lean`, proved by `Proof/Sound.lean` |
+| Upper | Does that computation implement the source kernel? | `Proof/Refine.lean`, `Proof/RefineArr.lean` |
+
+The proofs meet at a concrete intermediate representation. Scalar code uses
+a kernel of words: calldata words, numbers and the EVM's own instructions.
+Array code uses an array-aware copy of the source.
+
+### The lower check
+
+The checker evaluates instructions over **tags**. A tag describes a word on
+the stack as a literal or as the value of a kernel node within a bound.
+When an instruction computes a node, the witness names it, and the checker
+only confirms that claim against the node's definition. Each step is a
+local lookup, which is what makes it feasible inside the kernel.
+
+### The upper check
+
+The certificate is a numbered list of **facts**. A fact says how one node of
+the lowered kernel stands for the source. Each fact names the earlier facts
+it rests on and must follow from them by one local rule, so facts are
+checked one at a time, in any number of pieces.
+
+## Control flow
+
+A run is never checked as one computation. It is cut into segments between
+checker states, and the segments are joined by rules that are themselves
+proved: sequencing, forks, loops, reverts and calls. A loop is checked by
+an invariant over its state, covering zero iterations and early exit, never
+by a representative trip count.
+
+## What the kernel finally accepts
+
+The generated `.tarn/Statements.lean` assembles the checks into one theorem.
+
+```lean
+theorem bytecode (cd : Tarn.Call) :
+    Tarn.Runs cd code (Tarn.Outcome.of (add.entry cd))
+```
+
+`tarn verify` then does two more things. It checks that the theorem depends
+on exactly `[propext, Quot.sound]`, and it submits two altered runtimes to
+the same checker and requires both to be refused.
+
+## What can still go wrong
+
+Translation validation narrows trust. It does not remove it.
+
+- **The specification can be wrong.** A correct computation can sit behind
+  an unintended ABI wrapper. Read `tarn inspect`, and prove properties with
+  [`Tarn.Spec`](/verification/tarn-spec).
+- **The model is gasless.** `Evm.lean` omits gas accounting. Gas
+  sufficiency, physical memory bounds and the EVM stack limit are outside
+  the theorem.
+- **Hashes and precompiles are parameters.** The theorem holds for any hash
+  function the chain supplies. That KECCAK256 on a real chain matches the
+  model is checked empirically, by running each artifact in revm.
+- **The semantics must be read.** The theorem is only as meaningful as the
+  definitions it mentions. That is the subject of
+  [TCB & Axiom Policy](/verification/tcb-and-axioms).

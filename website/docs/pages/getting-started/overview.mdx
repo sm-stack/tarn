@@ -1,0 +1,122 @@
+---
+title: Overview
+description: What Tarn compiles, what the theorem says, and where the compiler fits in a contract system.
+---
+
+import { Card, Cards } from 'vocs'
+
+# Overview [A compiler that hands you the proof with the bytes]
+
+Tarn is an optimizing compiler from Lean 4 to EVM bytecode. You write a
+stateless function in Lean, compile it, and get two things back: the runtime
+bytes, and a Lean theorem that those exact bytes implement your function for
+every modeled call.
+
+```lean [src/Main.lean]
+import Tarn.Prelude
+open Tarn.Surface
+
+@[external]
+def add (a b : U256) : View U256 := tarn_do
+  require! b != 0, stringPayload "zero increment"
+  let sum ← a + b
+  return sum
+```
+
+Tarn infers `add(uint256,uint256)` from the declaration. It checks the
+selector and call value, decodes the arguments and encodes the result.
+Short calls, unknown selectors and nonzero call values revert. The starter
+also rejects a zero increment and checks for overflow. The proof covers
+each of these paths.
+
+## What you get
+
+For the starter above, `tarn ship` ends with a theorem named
+`Verified.bytecode` that states the following proposition.
+
+```lean
+∀ cd : Tarn.Call, Tarn.Runs cd Verified.code (Tarn.Outcome.of (add.entry cd))
+```
+
+Read it as: for every call `cd`, running the bytes in `Verified.code`
+produces the outcome of the Lean entry, return or revert, byte for byte.
+The theorem depends on exactly two axioms, `propext` and `Quot.sound`.
+
+| Output | Purpose |
+| --- | --- |
+| `.tarn/out/sum.hex` | Runtime bytes covered by the theorem |
+| `.tarn/out/sum.creation.hex` | Creation code for deployment |
+| `.tarn/out/sum.abi.json` | ABI for callers |
+| `.tarn/Statements.lean` | Generated proof statement |
+
+## Where it fits
+
+Tarn is a language for verified stateless components: the verifiers and math
+kernels that other contracts call. Signature verification, storage proofs,
+Merkle paths and fixed-point arithmetic are typical. A project can expose
+several entry points.
+
+- Read words, byte slices and nested arrays from calldata.
+- Use 256-bit operations, modular arithmetic, bounded loops and local arrays.
+- Hash packed data, call supported precompiles and return custom errors.
+- Deploy one runtime, or split a large verifier across pinned contracts.
+
+:::warning[Stateless contracts only]
+Tarn does not yet support contract storage (`SLOAD`/`SSTORE`), transient
+storage, events (`LOG*`), `msg.sender` or state-modifying external `CALL`.
+Keep state transitions, access control and protocol integration in the
+calling application. See [Current Limits & Roadmap](/reference/limits).
+:::
+
+## Why the optimizer is not trusted
+
+The Rust optimizer searches for inexpensive stack layouts. It has no
+authority to certify its own output. For each build it emits a witness, and
+a checker written in Lean, proved sound once, checks that witness against
+the chosen bytes inside Lean's kernel. A compiler bug can stop a proof from
+succeeding. It cannot produce a theorem about the wrong bytes.
+
+What you review is your Lean function and a short, pinned semantics: four
+files that define calls, outcomes, source operations and EVM execution.
+[How Translation Validation Works](/verification/how-it-works) walks
+through the pipeline, and [TCB & Axiom Policy](/verification/tcb-and-axioms)
+lists every file by digest.
+
+## What the theorem does not say
+
+The theorem relates the runtime to the Lean entry under Tarn's EVM model.
+
+- It does not say the source implements the protocol you intended. Prove
+  that separately with [`Tarn.Spec`](/verification/tarn-spec), and test it.
+- It is gasless. Gas sufficiency, physical memory bounds and the EVM stack
+  limit sit outside the theorem.
+- Hashes and precompiles are parameters of the modeled chain.
+
+## Next steps
+
+<Cards>
+  <Card
+    title="Installation"
+    description="Build the CLI and check your toolchain."
+    icon="download"
+    to="/getting-started/installation"
+  />
+  <Card
+    title="Quickstart"
+    description="Create a project, ship it, read the theorem."
+    icon="terminal"
+    to="/getting-started/quickstart"
+  />
+  <Card
+    title="Language Guide"
+    description="Write imperative contracts with tarn_do."
+    icon="book-open"
+    to="/guide/tarn-do"
+  />
+  <Card
+    title="Benchmarks"
+    description="Eleven verified runtimes beside their baselines."
+    icon="chart-column"
+    to="/benchmarks/overview"
+  />
+</Cards>

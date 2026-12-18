@@ -1,0 +1,95 @@
+---
+title: Installation
+description: Build the tarn CLI from source, check the pinned Lean toolchain and point a project at the Tarn library.
+---
+
+# Installation [Build the CLI and check your tools]
+
+Tarn is built from source. The compiler is one binary, `tarn`, and the Lean
+library it checks against lives in the same repository under `formal/`.
+
+## Requirements
+
+| Tool | Needed for | Notes |
+| --- | --- | --- |
+| Rust with Cargo | Building `tarn` | Stable toolchain |
+| [elan](https://github.com/leanprover/elan) | Lean and Lake | Fetches the pinned Lean 4.36.0 on first use |
+| [Foundry](https://getfoundry.sh/) | Optional | Forge tests, `tarn deploy`, `cast code` for audits |
+
+## Build the CLI
+
+::::steps
+
+### Clone and build
+
+```sh
+git clone https://github.com/sm-stack/tarn
+cd tarn
+cargo build --release -p tarn-lang
+export PATH="$PWD/target/release:$PATH"
+```
+
+### Check your tools
+
+```sh
+tarn doctor
+```
+
+`tarn doctor` reports elan, Lean, Lake, Cargo, optional Forge and the
+resolved Tarn library. A missing required tool, a mismatched Lean version or
+an unresolved library causes a nonzero exit.
+
+### Build the Lean library (optional)
+
+```sh
+make lean
+```
+
+Tarn builds the Lean libraries it needs through Lake on the first project
+build, so this step is optional. Running it up front moves the wait, and it
+also builds the native proof generator that later builds reuse.
+
+::::
+
+:::tip[Bound the build on a laptop]
+Lean and the optimizer both run in parallel. To keep memory in check, set
+thread limits before building.
+
+```sh
+export LEAN_NUM_THREADS=2 CHECK_JOBS=2 CARGO_BUILD_JOBS=2 RAYON_NUM_THREADS=2
+```
+:::
+
+## Fix a toolchain mismatch
+
+If `tarn doctor` reports a Lean version other than the project's pin:
+
+1. Run `elan toolchain install leanprover/lean4:v4.36.0`.
+2. Put `~/.elan/bin` first on `PATH`.
+3. Check for an `ELAN_TOOLCHAIN` override in your environment.
+
+## Use Tarn from another repository
+
+`tarn init` works anywhere and writes a `tarn_path` that points at your
+checkout. To make a project portable, replace `tarn_path` in `Tarn.toml`
+with a pinned revision.
+
+```toml [Tarn.toml]
+tarn_git = "https://github.com/sm-stack/tarn.git"
+tarn_rev = "<full commit SHA>"
+```
+
+Run `tarn build` once to fetch the dependency, then `tarn doctor`. Lake uses
+the repository's `formal` subdirectory and records its revision in
+`.tarn/lake-manifest.json`. Commit `Tarn.toml` and `src/`. Build output
+stays under `.tarn/`.
+
+:::warning[Builds run code]
+Lean elaboration and Lake can execute project code. Review a third-party
+project before building it, and run untrusted builds in isolation.
+:::
+
+## Next
+
+Continue with the [Quickstart](/getting-started/quickstart) to create and
+ship a first project.

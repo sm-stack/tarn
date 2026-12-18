@@ -1,0 +1,143 @@
+/*
+ * Tarn's theme: basalt and glacial ice in dark mode, mineral snow in light.
+ *
+ * This file sets the Vocs tokens and the `--tarn-*` tokens that the
+ * components under `docs/components` read. Component layout lives in
+ * each component's CSS module, not here. Every color is a `light-dark()`
+ * pair, so it follows the theme toggle without a second rule set.
+ */
+
+@import '@fontsource-variable/inter/wght.css';
+@import '@fontsource-variable/jetbrains-mono/wght.css';
+
+:root {
+  /* Typography */
+  --vocs-font-family:
+    'Inter Variable', 'Inter', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --vocs-font-family-mono:
+    'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+
+  /* Palette: rock, ice and slate */
+  --tarn-bg: light-dark(#f6f8fa, #090d11);
+  --tarn-surface: light-dark(#ffffff, #0f151c);
+  --tarn-surface-sunken: light-dark(#f1f4f7, #0b1015);
+  --tarn-surface-raised: light-dark(#ffffff, #131b24);
+  --tarn-hairline: light-dark(#dfe5ec, #1b2530);
+  --tarn-hairline-strong: light-dark(#cbd5df, #283646);
+  --tarn-ink: light-dark(#0c1620, #f1f5f9);
+  --tarn-text: light-dark(#27374a, #c6d1dc);
+  --tarn-text-soft: light-dark(#526274, #94a3b8);
+  --tarn-text-faint: light-dark(#7d8b9a, #64748b);
+
+  --tarn-ice: light-dark(#0284c7, #38bdf8);
+  --tarn-ice-strong: light-dark(#0369a1, #7dd3fc);
+  --tarn-ice-wash: light-dark(rgb(2 132 199 / 7%), rgb(56 189 248 / 8%));
+  --tarn-ice-line: light-dark(rgb(2 132 199 / 28%), rgb(56 189 248 / 30%));
+  --tarn-teal: light-dark(#0f766e, #5eead4);
+  --tarn-teal-wash: light-dark(rgb(15 118 110 / 7%), rgb(94 234 212 / 8%));
+  --tarn-teal-line: light-dark(rgb(15 118 110 / 28%), rgb(94 234 212 / 28%));
+  --tarn-slate: light-dark(#64748b, #94a3b8);
+  --tarn-amber: light-dark(#a16207, #e3b55f);
+  --tarn-amber-wash: light-dark(rgb(161 98 7 / 7%), rgb(227 181 95 / 8%));
+  --tarn-amber-line: light-dark(rgb(161 98 7 / 30%), rgb(227 181 95 / 30%));
+
+  --tarn-radius: 10px;
+  --tarn-radius-sm: 6px;
+  --tarn-shadow: light-dark(
+    0 1px 2px rgb(15 30 45 / 4%), 0 12px 32px -12px rgb(15 30 45 / 12%),
+    0 1px 0 rgb(255 255 255 / 2%) inset, 0 24px 48px -24px rgb(0 0 0 / 70%)
+  );
+
+  /* Vocs tokens */
+  --vocs-background-color-primary: var(--tarn-bg);
+  --vocs-background-color-surface: var(--tarn-surface);
+  --vocs-background-color-surfaceMuted: var(--tarn-surface-sunken);
+  --vocs-background-color-surfaceTint: light-dark(#f1f4f7, #141c26);
+
+  --vocs-text-color-primary: var(--tarn-text);
+  --vocs-text-color-secondary: var(--tarn-text-soft);
+  --vocs-text-color-muted: var(--tarn-text-faint);
+  --vocs-text-color-heading: var(--tarn-ink);
+  --vocs-text-color-link: var(--tarn-ice-strong);
+  --vocs-text-color-link-hover: light-dark(#075985, #bae6fd);
+  --vocs-text-color-quote: var(--tarn-text-soft);
+
+  --vocs-border-color-primary: var(--tarn-hairline);
+  --vocs-border-color-secondary: light-dark(#e8edf2, #151e28);
+
+  --vocs-background-color-code-block: light-dark(#f4f7fa, #0c1218);
+  --vocs-background-color-inline-code: light-dark(#edf1f5, #141d27);
+  --vocs-background-color-code-highlighted: light-dark(#e6edf4, #16212d);
+  --vocs-border-color-code-highlighted: var(--tarn-ice-line);
+  --vocs-background-color-blockquote: var(--tarn-surface-sunken);
+
+  /* Callouts lean on the palette rather than the default hues. */
+  --vocs-color-blue: light-dark(#0284c7, #38bdf8);
+  --vocs-color-green: light-dark(#0f766e, #5eead4);
+  --vocs-color-iris: light-dark(#0e7490, #22d3ee);
+  --vocs-color-yellow: light-dark(#a16207, #e3b55f);
+  --vocs-color-red: light-dark(#b42318, #f58a8a);
+
+  /* Scale */
+  --vocs-text-h1: 2.125rem;
+  --vocs-text-h2: 1.4375rem;
+  --vocs-text-h3: 1.1875rem;
+  --vocs-text-code-block: 0.8125rem;
+  --vocs-text-inline-code: 0.86em;
+  --vocs-leading-code: 1.7em;
+  --vocs-spacing-sidebar: 292px;
+}
+
+:root {
+  font-feature-settings:
+    'calt' 1,
+    'cv11' 1,
+    'ss03' 1;
+}
+
+::selection {
+  background: light-dark(rgb(2 132 199 / 18%), rgb(56 189 248 / 26%));
+}
+
+/* Headings: tight tracking, the way the wordmark is set. */
+.vocs\:prose h1,
+[data-v-main] h1 {
+  letter-spacing: -0.028em;
+  font-weight: 640;
+}
+
+[data-v-main] h2 {
+  letter-spacing: -0.02em;
+  font-weight: 620;
+}
+
+[data-v-main] h3,
+[data-v-main] h4 {
+  letter-spacing: -0.012em;
+  font-weight: 600;
+}
+
+/* Code: ligatures off, so `!=`, `<-` and `:=` stay as typed. */
+code,
+pre,
+kbd {
+  font-variant-ligatures: none;
+  font-feature-settings:
+    'calt' 0,
+    'liga' 0,
+    'zero' 1;
+}
+
+/* Tables read as ledgers: mono figures, hairline rules. */
+[data-v-main] table {
+  font-variant-numeric: tabular-nums;
+}
+
+/*
+ * Vocs pads every `code` outside a highlighted block by the block's own
+ * inline padding. The components mark their roots with `data-tarn` so
+ * that inline code inside them sits flush with the text around it.
+ */
+[data-tarn] :not(.shiki) > code {
+  padding-inline: 0;
+}

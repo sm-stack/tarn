@@ -1,0 +1,140 @@
+---
+title: tarn_do Imperative DSL
+description: Write imperative View functions with checked arithmetic, loops, branches and early exits.
+---
+
+# `tarn_do` Imperative DSL [Loops, branches and reverts in a `View`]
+
+`tarn_do` is how you write a contract method. It reads like Lean's `do`
+notation, checks arithmetic on typed words, and lowers control flow to
+`Tarn.Core` operations that the compiler and the proof both follow.
+
+```lean
+import Tarn.Prelude
+open Tarn.Surface
+
+@[external]
+def mulDiv (x y den : U256) : View U256 := tarn_do
+  let q ← (x * y) / den
+  return q
+```
+
+## `View`, `←` and `:=`
+
+A method returns `View α`, defined as `Call → May α`: it can read the
+current call, return a value or revert. Every helper in a `View` computation
+sees the same call.
+
+- `let x ← e` binds a computation. Arithmetic on the right of `←` is checked.
+- `let x := e` binds a pure value.
+
+On the right of `←`, the elaborator lifts each arithmetic operation on
+`U256` and `IntN` in evaluation order. In `mulDiv`, multiplication overflow
+takes precedence over division by zero.
+
+## Failing
+
+```lean
+@[external]
+def scale (a b c : U256) : View U256 := tarn_do
+  require! c != 0, stringPayload "empty group"
+  let product ← (a + b) * c
+  return product
+```
+
+| Form | Effect |
+| --- | --- |
+| `require! cond, err` | Reverts with the byte list `err` if the condition fails |
+| `require! cond` | Reverts with empty data |
+| `revert! err` | Reverts unconditionally |
+| `stringPayload "msg"` | Encodes Solidity `Error(string)` |
+| `evmPanic! code` | Emits Solidity `Panic(uint256)` |
+
+Declare a custom Solidity error with `error!` and raise it by name.
+
+```lean
+error! InvalidNode(uint256 index, bytes32 got)
+
+-- inside a tarn_do block
+require! valid, InvalidNode 0 node.keccak
+```
+
+## Control flow
+
+Use `let mut`, `for i in [0:n] do`, `if`, `require!` and `break`.
+
+```lean
+def productD (off : Nat) (n d : U256) : View U256 := tarn_do
+  let mut p : U256 := d
+  for i in [0:n.val] do
+    let balance ← View.wordAt (balanceOffset off i)
+    let product ← p * d
+    p ← product / balance
+  return p
+```
+
+This helper is from the
+[Curve StableSwap benchmark](/benchmarks/curve-stableswap). A few rules
+keep the compiled shape predictable.
+
+- Put `return` in tail position, outside loops.
+- A `break` skips the remaining statements of the innermost loop and
+  continues directly after it.
+- For `let y ← if cond then f x else g x`, only the selected action runs.
+  Nested actions in an unselected branch or a short-circuited Boolean
+  operand never run.
+- Mutable tuples and records can cross branches and loop boundaries.
+- The elaborator rejects `while`, `try`, assignment to immutable bindings
+  and aliases of memory arrays.
+
+The `| revert!` fallback is supported on `let some y ← …` and rejected on
+tuple and constructor patterns.
+
+## Opting out of checks
+
+```lean
+def next (x : U256) : View U256 := tarn_do
+  unchecked do return x + 1
+```
+
+Inside `unchecked do`, both `let z ← a + b` and `let z := a + b` wrap on
+typed words. Calls bound with `←` still run and propagate reverts. After
+leaving the block, `←` checks arithmetic again.
+
+:::warning
+Every `unchecked do` shows up in the **Safety notes** of `tarn inspect`.
+The proof preserves the behavior of the program you wrote, including a
+wrapping operation you did not mean.
+:::
+
+## Helpers and attributes
+
+| Attribute | When to use it |
+| --- | --- |
+| `@[external]` | Expose a method through the Solidity dispatcher |
+| `@[internal]` | Keep a helper as a separate function that callers can share |
+| `@[pure]` | Let `tarn_do` expand a small arithmetic helper and check its dependencies |
+
+An `@[internal]` helper may return an array or several words. Use
+`let a ← build n` for a `View` result and `let (x, y) := pair n` for a pure
+pair. See [Attributes & Strict ABI](/guide/attributes-and-abi).
+
+## How it compiles
+
+The frontend translates branches, assignments and loops to `Tarn.Core`
+operations. The reader builds an array program and proves its interpreter
+equation against your original function, so the theorem is about the
+function as written. No compiler option is needed.
+
+```sh
+tarn inspect --expanded
+```
+
+This prints the expanded entry as Core operations, with implicit arguments
+and proofs hidden.
+
+:::note[`kernel_do`]
+`kernel_do` is the low-level block for internal `May`, `Id` and `Except`
+kernels in tests and library macros. It preserves source arithmetic and
+uses unchecked array operations. Use `tarn_do` for contract code.
+:::
