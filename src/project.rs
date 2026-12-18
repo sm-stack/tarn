@@ -38,13 +38,14 @@ const HELP: &str = "Usage: tarn <command> [options]
   test [--fuzz N]
   build [--fast] [--runs N] [--verify-ir] [--strict-trials]
   ship [--fast] [--runs N]
-  audit [file|0xHEX [rom-file|0xHEX]]
+  audit [--checker leanchecker|leap|both] [file|0xHEX [rom-file|0xHEX]]
   export --sol | deploy [--rpc-url URL --broadcast]
 
   -j N     Bound concurrent Lean jobs (default CHECK_JOBS or min(CPUs, max(2, RAM GiB / 3)), fallback up to four)
   --opt-jobs N  Bound Rust candidate workers (default available CPUs, up to eight)
   --strict-trials  Fail build on internal errors in optimization trials
   --no-cache  Bypass Tarn caches for build, verify or audit
+  --checker   Kernel checker for audit: leanchecker (default), leap, or both
   deploy   Verify and run the CREATE2 deployment script in Forge (local simulation)
   doctor   Check tools, pinned Lean version and Tarn library
   check    Elaborate the entry and check the supported subset without generating bytecode or proofs
@@ -74,6 +75,8 @@ struct Project {
     strict_trials: bool,
     #[serde(skip)]
     reuse_lib: bool,
+    #[serde(skip)]
+    checker: audit::Checker,
     name: String,
     #[serde(default = "default_entry")]
     entry: String,
@@ -814,6 +817,7 @@ fn execute(args: &[String]) -> Result<()> {
     let mut no_cache = false;
     let mut strict_trials = false;
     let mut reuse_lib = false;
+    let mut checker = None;
     let mut positional = vec![];
     if matches!(cmd.as_str(), "build" | "verify" | "audit") {
         while let Some((arg, more)) = rest.split_first() {
@@ -831,6 +835,16 @@ fn execute(args: &[String]) -> Result<()> {
                 }
                 "--strict-trials" if cmd == "build" && !strict_trials => strict_trials = true,
                 "--no-cache" if !no_cache => no_cache = true,
+                "--checker" if cmd == "audit" => {
+                    if checker.is_some() {
+                        return Err("duplicate --checker".into());
+                    }
+                    let (value, more) = rest
+                        .split_first()
+                        .ok_or("--checker expects leanchecker, leap or both")?;
+                    checker = Some(audit::Checker::parse(value)?);
+                    rest = more;
+                }
                 // Internal regression harness only. No ambient configuration
                 // (environment, manifest or cache) can select this mode.
                 "--test-reuse-lib" if cmd == "audit" && !reuse_lib => reuse_lib = true,
@@ -859,6 +873,7 @@ fn execute(args: &[String]) -> Result<()> {
             p.workers = worker::Pool::discover(&p)?;
         }
         p.reuse_lib = reuse_lib;
+        p.checker = checker.unwrap_or_default();
         p.no_cache = no_cache;
         p.strict_trials = strict_trials || env::var("TARN_STRICT_TRIALS").as_deref() == Ok("1");
         Ok(p)
@@ -1010,4 +1025,24 @@ fn init_library_config_uses_release_pin_when_local_formal_missing() {
         release,
         "tarn_git = \"https://github.com/sm-stack/tarn.git\"\ntarn_rev = \"deadbeef\""
     );
+}
+
+#[test]
+fn audit_checker_invalid_options() {
+    assert!(HELP.contains("audit [--checker leanchecker|leap|both]"));
+    for options in [
+        "--checker",
+        "--checker bogus",
+        "--checker leap --checker both",
+    ] {
+        let args = format!("audit {options}")
+            .split_whitespace()
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        let err = execute(&args).unwrap_err().to_string();
+        assert!(
+            err.contains("--checker") || err.contains("duplicate --checker"),
+            "{err}"
+        );
+    }
 }

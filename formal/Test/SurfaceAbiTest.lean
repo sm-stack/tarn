@@ -61,7 +61,9 @@ example : Bounded.read = (tarn_do
     require! (← View.callValue) == 0
     require! n < 256
     require! wadd 2 n < (← View.calldataLength)
-    return ⟨n, 2, wadd 2 n⟩ : View Bounded) := by rfl'
+    return ⟨n, 2, wadd 2 n⟩ : View Bounded) := by
+  conv => rhs; tarn_normalize
+  rfl'
 example : Bounded.read (blank 2) = .error [] := by rfl'
 example : Bounded.read (blank 3) = .ok ⟨0,2,2⟩ := by rfl'
 example : Bounded.read {blank 3 with value := 1} = .error [] := by rfl'

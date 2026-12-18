@@ -410,7 +410,7 @@ def declareArr (name : Name) (say : Option (Name × Name) := none) (as : Option 
       if let #[(_,text,path)] := natural.filter (·.1 == d) then
         if project then
           throw (← liftCoreM <| located path (.error (← getRef) m!"{why}"))
-        let msg := m!"the reader cannot read `{text}` in {name}: no bound says it is the word's operation. {""
+        let msg := m!"the reader cannot read `{text}` in {shown}: no bound says it is the word's operation. {""
           }A sum or a product must be below 2^256 by what bounds its operands, and what is subtracted from must be: {""
           }bound them with a requirement before it (`if x ≥ 2 ^ 64 then throw ...`), or write `wadd`, `wmul`, `wsub`"
         throw (← liftCoreM <| located path (.error (← getRef) msg))

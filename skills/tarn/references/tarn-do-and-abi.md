@@ -20,12 +20,14 @@ Wrapping arithmetic is available via:
 - `open scoped Tarn.Surface.Unchecked`, or
 - explicit `Tarn.wadd`, `Tarn.wsub`, `Tarn.wmul`, `Tarn.wdiv`, `Tarn.wmod`.
 
+Use `let x := a + b` for wrapping arithmetic inside `unchecked do`. Checked negation uses `let y ← Checked.Arithmetic.sub 0 x`. Guard actions with an explicit `if` and keep both operands of `&&` and `||` pure.
+
 Only use wrapping math or unchecked reads when the bound is established independently.
 
 ## Arrays, Calldata Arrays & Strict ABI
 
 ### Memory arrays
-- Allocate with `let mut a := Array.replicate N init`, read `a[i]!`, update `a[i] := x`.
+- Allocate with `let mut a := Array.replicate N init`, read `let x ← a[i]`, update `a[i] := x`.
 - Inside `tarn_do` (`View`), indexing is bounds-checked (`Panic(0x32)`). Memory array aliasing is rejected.
 
 ### `CallArray.get` vs `CallArray.getUnchecked`

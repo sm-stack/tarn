@@ -101,7 +101,7 @@ tests around it, and the kernel asks that the loop ran (`DoArr.lean`).
 An array loop with no assignments has state `PUnit`. It gives no results,
 so a projection of a carried word names the loop for that requirement.
 
-`tarn_do` supplies a Core loop and explicit state. The state is what the body
+The reader normalizes standard `do` to a Core loop with explicit state. The state is what the body
 assigns; an `if` in the body joins; `i` is the count less the turns left,
 and `n - i` the turns left. A body with `break` or `throw` uses `Ap.loop`. Each is an end of the turn under the `if`s around it,
 and where one side of an `if` ends the turn and the other goes on, what

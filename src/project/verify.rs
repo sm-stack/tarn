@@ -440,7 +440,14 @@ end Verified
                 return Err("proof manifest changed during verification".into());
             }
             audit::check_type(module, &self.entry, &code, rom.as_ref(), bundle.as_ref())?;
-            audit::replay(module, &artifacts, self.reuse_lib, &self.theorems)?;
+            audit::replay(
+                module,
+                &artifacts,
+                self.reuse_lib,
+                self.checker,
+                self.jobs,
+                &self.theorems,
+            )?;
             if ExportPlan::load(Path::new(&base))? != plan {
                 return Err("export plan changed during audit".into());
             }

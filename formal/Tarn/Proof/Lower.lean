@@ -135,6 +135,12 @@ private def eraseFold (fold : Expr) (ctx : Simp.Context) (methods : Simp.Methods
 -- A negated word flag needs only ISZERO, even inside a selector branch.
 theorem chooseZeroOne (x : Nat) : choose x (0 % 2^256) (1 % 2^256) = wiszero x := rfl
 
+-- The low-level word comparison notation tests a flag against zero.
+-- Drop the extra inversion when turning that test into a selection.
+private theorem chooseFlag (x a b : Nat) :
+    (if x ≠ 0 then a else b) = choose x a b := by
+  by_cases h : x = 0 <;> simp [choose, h]
+
 theorem chooseEq (x y a b : Nat) :
     (if x = y then a else b) = choose (weq x y) a b := by
   by_cases h : x = y <;> simp [choose, weq, h]
@@ -337,6 +343,54 @@ private theorem encodeRet {β : Type} (b : Bool) (cd : Call) (pack : Bool → Ma
     Except.bind ((Core.ret b : Surface.View Bool) cd) pack = pack b := by
   rw [Ap.coreRet]; rfl
 
+-- A guarded update can rejoin a pure update before their shared tail.
+-- Keep the guard inside its selected branch and the tail outside both.
+private theorem joinGuarded {α β : Type} (p q : Prop) [Decidable p] [Decidable q]
+    (a b : α) (data : List Nat) (k : α → May β) :
+    (if p then k a else if q then throw data else k b) =
+    ((if p then pure a else if q then throw data else pure b) >>= k) := by
+  split
+  · rfl
+  · split <;> rfl
+
+private theorem joinGuardedLeft {α β : Type} (p q : Prop) [Decidable p] [Decidable q]
+    (a b : α) (data : List Nat) (k : α → May β) :
+    (if p then if q then throw data else k a else k b) =
+    ((if p then if q then throw data else pure a else pure b) >>= k) := by
+  split
+  · split <;> rfl
+  · rfl
+
+private def joinGuarded? (e : Expr) : MetaM (Option Expr) := do
+  unless e.isAppOfArity ``_root_.ite 5 && (e.getArg! 0).isAppOf ``May do return none
+  -- The unchanged arm has no let for the carried variable. Recover it
+  -- by matching that arm against the continuation of the update.
+  let left := (e.getArg! 3).consumeMData
+  if left.isAppOfArity ``_root_.ite 5 && (left.getArg! 3).isAppOf ``throw then
+    let .letE n ty a k _ := left.appArg!.consumeMData | return none
+    return ← withNewMCtxDepth do
+      let b ← mkFreshExprMVar ty
+      unless ← withReducible <| isDefEq (k.instantiate1 b) e.appArg! do return none
+      let b ← instantiateMVars b
+      if b.hasExprMVar then return none
+      return some (← mkAppM ``joinGuardedLeft #[e.getArg! 1, left.getArg! 1, a, b,
+        (left.getArg! 3).appArg!, mkLambda n .default ty k])
+  let .letE n ty a k _ := (e.getArg! 3).consumeMData | return none
+  let other := e.appArg!.consumeMData
+  unless other.isAppOfArity ``_root_.ite 5 && (other.getArg! 3).isAppOf ``throw do return none
+  let .letE _ ty' b k' _ := other.appArg!.consumeMData | return none
+  let proof := fun x y cont => mkAppM ``joinGuarded #[e.getArg! 1, other.getArg! 1, x, y,
+    (other.getArg! 3).appArg!, cont]
+  if ty == ty' && k == k' then return some (← proof a b (mkLambda n .default ty k))
+  -- Simp can inline the scalar into both a store and the yielded state.
+  unless a.isAppOf ``Array.set! && b.isApp && a.appFn! == b.appFn! do return none
+  let x := a.appArg!
+  let y := b.appArg!
+  let cont ← withLocalDeclD `v (← inferType x) fun v =>
+    mkLambdaFVars #[v] ((e.getArg! 3).replace fun t => if t == x then some v else none)
+  unless cont.beta #[y] == other.appArg! do return none
+  return some (← proof x y cont)
+
 /-- Normalize only the user definitions on paths to typed operations or
     eliminators. Leave the decoder, word operations and loops opaque. -/
 def lowerValue (rhs : Expr) (inline : NameSet) (links : Array Name := #[]) (share : Bool := false) : MetaM (Expr × Expr) := do
@@ -421,6 +475,16 @@ def lowerValue (rhs : Expr) (inline : NameSet) (links : Array Name := #[]) (shar
           return .visit {expr := ← if share then exposeFlags b else pure b}
     methods.pre e
   let post : Simp.Simproc := fun e => do
+    -- A normalized join returns the changed variables in each arm.
+    -- Distributing its continuation would duplicate every later update.
+    if e.isAppOfArity ``Bind.bind 6 && (e.getArg! 0).isConstOf ``May then
+      let x := e.getArg! 4
+      let pureArm := fun (a : Expr) => a.isAppOf ``Pure.pure ||
+        (a.isAppOfArity ``_root_.ite 5 && (a.getArg! 3).isAppOf ``throw && a.appArg!.isAppOf ``Pure.pure)
+      if x.isAppOfArity ``_root_.ite 5 && pureArm (x.getArg! 3) && pureArm x.appArg! then
+        return .done {expr := e}
+    if let some pr ← joinGuarded? e then
+      return .done {expr := (← inferType pr).appArg!, proof? := some pr}
     -- A polymorphic checked helper may leave the call applied to the
     -- entire choice, with the result type hidden behind a reducible alias.
     if e.isAppOfArity ``_root_.ite 6 && (e.getArg! 0).isAppOf ``Surface.View then
@@ -468,6 +532,9 @@ def lowerValue (rhs : Expr) (inline : NameSet) (links : Array Name := #[]) (shar
         if op == ``Ne && b.nat? == some 0 && (e.getArg! 3).consumeMData.isAppOf ``keccak &&
             e.appArg!.consumeMData.isAppOf ``keccak then
           return .done {expr := e}
+        if op == ``Ne && b.nat? == some 0 && a.isAppOf ``wlt then
+          let pr := mkApp3 (mkConst ``chooseFlag) a (e.getArg! 3) e.appArg!
+          return .visit {expr := (← inferType pr).appArg!, proof? := some pr}
         let rev := op == ``GT.gt || op == ``GE.ge
         let lemma := if op == ``Eq then ``chooseEq else if op == ``Ne then ``chooseNe
           else if op == ``LT.lt || op == ``GT.gt then ``chooseLt else ``chooseLe

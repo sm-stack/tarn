@@ -12,8 +12,7 @@ def bitLengthEntry (x : U256) : View Nat := tarn_do
 
 theorem bitLengthEntry_eq (x : U256) (cd : Tarn.Call) :
     bitLengthEntry x cd = .ok (bitLength x) := by
-  rw [bitLengthEntry, Tarn.Ap.coreRet]
-  rfl
+  with_unfolding_all rfl
 
 -- Binary search. Each comparison selects a half and contributes one offset.
 def scan1 (x : Nat) := if x = 0 then 0 else 1

@@ -14,7 +14,7 @@ Usage: tarn <command> [options]
   test [--fuzz N]
   build [--fast] [--runs N] [--verify-ir] [--strict-trials]
   ship [--fast] [--runs N]
-  audit [file|0xHEX [rom-file|0xHEX]]
+  audit [--checker leanchecker|leap|both] [file|0xHEX [rom-file|0xHEX]]
   export --sol | deploy [--rpc-url URL --broadcast]
 ```
 
@@ -124,9 +124,12 @@ theorem and the runtime's SHA-256, checks the axiom list
 tarn audit
 tarn audit deployed.hex
 tarn audit deployed.hex deployed.rom.hex
+tarn audit --checker both deployed.hex
 ```
 
-Rechecks the proof and compares runtime bytes with `Verified.code`. See
+Rechecks the proof and compares runtime bytes with `Verified.code`. Use
+`--checker leanchecker` (default), `--checker leap`, or `--checker both` for
+dual-kernel replay with `leap-kernel`. See
 [Auditing Deployed Bytecode](/verification/auditing).
 
 ### `tarn ship`
@@ -177,6 +180,7 @@ Forge. Without flags it is a local simulation.
 | `TARN_BUILD_TRACE=1` | Prints profile counts, the inline plan and each passing candidate |
 | `TARN_STRICT_TRIALS=1` | Same as `--strict-trials` |
 | `TARN_GEN_WORKER=1` or `0` | Requires, or disables, the native proof generator |
+| `TARN_LEAP_KERNEL` | Path to the `leap-kernel` binary used by `tarn audit --checker leap|both` |
 
 ## Low-level commands
 

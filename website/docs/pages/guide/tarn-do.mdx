@@ -6,9 +6,8 @@ showAskAi: false
 
 # `tarn_do` Imperative DSL [Loops, branches and reverts in a `View`]
 
-`tarn_do` is how you write a contract method. It reads like Lean's `do`
-notation, checks arithmetic on typed words, and lowers control flow to
-`Tarn.Core` operations that the compiler and the proof both follow.
+`tarn_do` is how you write a contract method. It uses Lean's standard
+`do` elaborator with checked arithmetic instances for typed words.
 
 ```lean
 import Tarn.Prelude
@@ -29,8 +28,8 @@ sees the same call.
 - `let x ← e` binds a computation. Arithmetic on the right of `←` is checked.
 - `let x := e` binds a pure value.
 
-On the right of `←`, the elaborator lifts each arithmetic operation on
-`U256` and `IntN` in evaluation order. In `mulDiv`, multiplication overflow
+Checked arithmetic instances sequence nested operations on `U256` and
+`IntN` from left to right. In `mulDiv`, multiplication overflow
 takes precedence over division by zero.
 
 ## Failing
@@ -82,8 +81,8 @@ keep the compiled shape predictable.
 - A `break` skips the remaining statements of the innermost loop and
   continues directly after it.
 - For `let y ← if cond then f x else g x`, only the selected action runs.
-  Nested actions in an unselected branch or a short-circuited Boolean
-  operand never run.
+- Keep both operands of `&&` and `||` pure. Guard actions and checked
+  arithmetic with an explicit `if` statement.
 - Mutable tuples and records can cross branches and loop boundaries.
 - The elaborator rejects `while`, `try`, assignment to immutable bindings
   and aliases of memory arrays.
@@ -98,9 +97,9 @@ def next (x : U256) : View U256 := tarn_do
   unchecked do return x + 1
 ```
 
-Inside `unchecked do`, both `let z ← a + b` and `let z := a + b` wrap on
-typed words. Calls bound with `←` still run and propagate reverts. After
-leaving the block, `←` checks arithmetic again.
+Inside `unchecked do`, use `let z := a + b` or `let z := -a` for wrapping
+arithmetic. Calls bound with `←` still run and propagate reverts. For
+checked negation use `let z ← Checked.Arithmetic.sub 0 a`.
 
 :::warning
 Every `unchecked do` shows up in the **Safety notes** of `tarn inspect`.
@@ -114,7 +113,7 @@ wrapping operation you did not mean.
 | --- | --- |
 | `@[external]` | Expose a method through the Solidity dispatcher |
 | `@[internal]` | Keep a helper as a separate function that callers can share |
-| `@[pure]` | Let `tarn_do` expand a small arithmetic helper and check its dependencies |
+| `@[pure]` | Mark a small arithmetic helper so `tarn_do` can check its dependencies |
 
 An `@[internal]` helper may return an array or several words. Use
 `let a ← build n` for a `View` result and `let (x, y) := pair n` for a pure
@@ -122,8 +121,8 @@ pair. See [Attributes & Strict ABI](/guide/attributes-and-abi).
 
 ## How it compiles
 
-The frontend translates branches, assignments and loops to `Tarn.Core`
-operations. The reader builds an array program and proves its interpreter
+The reader proves that the elaborated `do` block equals its normalization
+into `Tarn.Core` operations. It builds an array program and proves its interpreter
 equation against your original function, so the theorem is about the
 function as written. No compiler option is needed.
 
@@ -131,7 +130,7 @@ function as written. No compiler option is needed.
 tarn inspect --expanded
 ```
 
-This prints the expanded entry as Core operations, with implicit arguments
+This prints the elaborated Lean definitions, with implicit arguments
 and proofs hidden.
 
 :::note[`kernel_do`]

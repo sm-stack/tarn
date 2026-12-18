@@ -5,6 +5,39 @@ open Tarn Tarn.Surface Tarn.Spec Std.WP
 
 set_option experimental.vcgen true
 
+-- Prove the specification of the imported benchmark itself.
+plain_kernel newton
+
+set_option backward.do.legacy true in
+def legacyNewton (d coeff linear : U256) : View U256 := tarn_do
+  let mut y : U256 := d
+  let mut done := 0
+  for _ in [0:255] do
+    let sq ← y * y
+    let num ← sq + coeff
+    let twoY ← y + y
+    let total ← twoY + linear
+    let den ← total - d
+    let next ← num / den
+    done := closeEnough next.val y.val
+    y := next
+    if done != 0 then break
+  require! done != 0
+  return y
+plain_kernel legacyNewton
+
+example : legacyNewton = newton := by rw [legacyNewton.stdCore, newton.stdCore]
+example : legacyNewton.raw = newton.raw := by rfl
+
+/-- info: 'newton.stdCore' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms newton.stdCore
+/-- info: 'legacyNewton.stdCore' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms legacyNewton.stdCore
+/-- info: 'newton.outcome' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms newton.outcome
+/-- info: 'legacyNewton.outcome' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms legacyNewton.outcome
+
 -- The selected subtraction is always in the non-wrapping direction.
 private theorem closeEnough_sound (y prev : U256) (h : (closeEnough y.val prev.val != 0) = true) :
     y.val ≤ prev.val + 1 ∧ prev.val ≤ y.val + 1 := by
@@ -23,12 +56,13 @@ theorem newton_spec (d coeff linear : U256) :
       d.val < 2 * prev.val + linear.val ∧
       y.val = (prev.val * prev.val + coeff.val) / (2 * prev.val + linear.val - d.val) ∧
       y.val ≤ prev.val + 1 ∧ prev.val ≤ y.val + 1) := by
-  unfold newton
+  rw [newton.stdCore]
   vcgen invariants
   | inv1 => fun _ ⟨_, done⟩ _ => done = 0
   case vc1 =>
     -- Break hands the final pair to the require! and return continuation.
-    rename_i prev _ _ _ _ sq hsq num hnum twoY htwo total htotal den hden y hy done hclose _
+    rename_i prev _ _ _ _ sq hsq num hnum twoY htwo total htotal den hden y hy hclose _
+    dsimp only at hsq htwo hclose ⊢
     refine ⟨prev, ?_, ?_, ?_, ?_, closeEnough_sound y prev hclose⟩
     · rw [← hsq, ← hnum]
       exact num.bound

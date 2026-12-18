@@ -40,7 +40,7 @@ Given `bytecode : ∀ cd, Runs cd code (Outcome.of (entry cd))`:
 - `h.runs bytecode` (`RevertsWhen` -> `∃ e, Runs cd code (.reverts e) ∧ E e`)
 
 ### Single-shot loop verification
-Supply `vcgen invariants` with a predicate over the loop index, loop state, and call. Early `break` passes its state directly to post-loop `require!` and `return` in one `vcgen` pass (see `formal/Test/NewtonSpecTest.lean`).
+Run `plain_kernel f` once for the definition and rewrite with `rw [f.stdCore]` before loop verification. Supply `vcgen invariants` with a predicate over the loop index, loop state, and call. Early `break` passes its state directly to post-loop `require!` and `return` in one `vcgen` pass (see `formal/Test/NewtonSpecTest.lean`).
 
 Add `theorems = ["my_spec"]` at the top of `Tarn.toml` so `tarn ship` and `tarn audit` check the theorem and report its transitive axioms (`[propext, Classical.choice, Quot.sound]` via `Std.WP`).
 

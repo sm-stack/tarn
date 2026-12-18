@@ -9,6 +9,7 @@ Compile-checked mirror of the Lean snippets published in:
 - `skills/tarn/references/verification-and-spec.md`
 - `website/docs/pages/getting-started/quickstart.mdx`
 - `website/docs/pages/guide/types.mdx`
+- `website/docs/pages/guide/arrays-and-tables.mdx`
 
 Keeping these in `Test` ensures `make lean` fails immediately if any
 documented surface type, macro, attribute, or `Tarn.Spec` API drifts.
@@ -36,6 +37,17 @@ def difference (x y : U256) : May U256 := x - y
 
 def next (x : U256) : View U256 := tarn_do
   unchecked do return x + 1
+
+def negate (x : I128) : View I128 := tarn_do
+  let y ← Checked.Arithmetic.sub 0 x
+  return y
+
+def fill (seed : Nat) : View Nat := tarn_do
+  let mut xs := Array.replicate 8 seed
+  for i in [0:xs.size] do
+    let x ← xs[i]
+    xs[i] := Tarn.wadd x i
+  return ← xs[3]
 
 -- Skill reference: tarn-do-and-abi.md surface types & CallArray.get
 def surfaceTypesCheck

@@ -84,6 +84,8 @@ the 255-iteration Newton loop, early `break`, checked-arithmetic bounds, and
 exhaustion `require!`:
 
 ```lean
+plain_kernel newton
+
 theorem newton_spec (d coeff linear : U256) :
     OnSuccess (fun _ => True) (newton d coeff linear) (fun y _ => ∃ prev : U256,
       prev.val * prev.val + coeff.val < 2^256 ∧
@@ -91,11 +93,12 @@ theorem newton_spec (d coeff linear : U256) :
       d.val < 2 * prev.val + linear.val ∧
       y.val = (prev.val * prev.val + coeff.val) / (2 * prev.val + linear.val - d.val) ∧
       y.val ≤ prev.val + 1 ∧ prev.val ≤ y.val + 1) := by
-  unfold newton
+  rw [newton.stdCore]
   vcgen invariants
   | inv1 => fun _ ⟨_, done⟩ _ => done = 0
   case vc1 =>
-    rename_i prev _ _ _ _ sq hsq num hnum twoY htwo total htotal den hden y hy done hclose _
+    rename_i prev _ _ _ _ sq hsq num hnum twoY htwo total htotal den hden y hy hclose _
+    dsimp only at hsq htwo hclose ⊢
     refine ⟨prev, ?_, ?_, ?_, ?_, closeEnough_sound y prev hclose⟩
     · rw [← hsq, ← hnum]; exact num.bound
     · rw [Nat.two_mul, ← htwo, ← htotal]; exact total.bound

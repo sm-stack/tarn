@@ -201,7 +201,7 @@ halt fails the run.
 | --- | --- |
 | `@[external]` | Expose a method through the Solidity dispatcher. Tarn infers its signature from the Lean types. |
 | `@[internal]` | Keep a helper as a separate function that callers can share. |
-| `@[pure]` | Let `tarn_do` expand a small arithmetic helper and check its dependencies. |
+| `@[pure]` | Mark a small arithmetic helper so `tarn_do` can check its dependencies. |
 
 ## Infer a Solidity interface
 
@@ -251,7 +251,7 @@ Signed comparisons, division, remainder and arithmetic right shifts operate
 on signed values. The `.val` projection exposes the unsigned, sign-extended
 word. Checked arithmetic respects the declared width. For example, adding
 one to 127 succeeds on `I128` and panics on `IntN 8`. Dividing the minimum
-value by −1 or negating it with `let y ← -x` in `tarn_do` also raises
+value by −1 or negating it with `let y ← Checked.Arithmetic.sub 0 x` in `tarn_do` also raises
 `Panic(0x11)`. In `unchecked do`, signed results wrap to the lane width
 and sign-extend back to 256 bits, so negating the minimum returns the
 minimum. Outside checked syntax, unary minus on `IntN` requires the
@@ -413,17 +413,16 @@ def mulDiv (x y den : U256) : View U256 := tarn_do
   return q
 ```
 
-On the right of `←`, the elaborator lifts each arithmetic operation on
+On the right of `←`, checked instances sequence arithmetic operations on
 `U256` and `IntN` in evaluation order. In `mulDiv`, multiplication overflow
-takes precedence over division by zero. Nested actions in an unselected
-`if` branch or a short-circuited Boolean operand never run. `Nat` keeps
+takes precedence over division by zero. Keep both operands of `&&` and `||`
+pure. Use an explicit `if` statement to guard an action or checked operation. `Nat` keeps
 Lean's natural-number arithmetic even with `Tarn.Surface.View` open.
 Compilation still requires bounds for operations that could exceed a word.
-Inside an `unchecked do` block, both `let z ← a + b` and `let z := a + b`
-wrap on typed words. The same rule applies to unary minus. Calls bound
-with `←` still run and propagate reverts. After leaving the block, `←`
-checks arithmetic again. Opening `Tarn.Surface.Unchecked` alone enables
-wrapping Lean operators but does not turn off `tarn_do`’s explicit checks.
+Inside `unchecked do`, use pure bindings such as `let z := a + b` or
+`let z := -a` for wrapping arithmetic. Reserve `←` for actions, which
+still propagate reverts. For checked negation use
+`let z ← Checked.Arithmetic.sub 0 a`.
 
 For `let y ← if cond then f x else g x`, only the selected action runs.
 Its revert propagates even with `let _ ← …`. The `| revert!` fallback is
@@ -432,16 +431,14 @@ supported on `let some y ← …` and rejected on tuple and constructor patterns
 Use `let mut`, `for i in [0:n] do`, `if`, `require!` and `break` to express
 control flow. Put `return` in tail position outside loops. The elaborator
 rejects `while`, `try`, assignment to immutable bindings and aliases of
-memory arrays. Allocate with `Array.replicate`, read with `a[i]!` and update
+memory arrays. Allocate with `Array.replicate`, read with `let x ← a[i]` and update
 with `a[i] := x`. Both indexing operations check the bound. See the
 [array example](../tests/array/forward/src/Main.lean) and
 [Curve solvers](../benchmarks/curve-stableswap/src/Main.lean).
 
 Mark small pure arithmetic definitions with `@[pure]`. Expansion
 checks the primitive operations and dependencies with a depth limit of
-12, at most 256 tagged expansions and 10,000 heartbeats per scalar
-expression. Use
-`tarn inspect --expanded` to see the resulting `Tarn.Core` calls.
+12. Use `tarn inspect --expanded` to see the elaborated Lean definitions.
 
 ### Prove a property of a contract
 
@@ -459,7 +456,8 @@ Lean 4.36. Each claim applies to calls satisfying `P cd`.
 * `RevertsWhen P x` requires a revert. Supply a predicate such as
   `(· = [42])` as the last argument to check the payload.
 
-For a loop, supply `vcgen invariants` with a predicate over the index,
+For a loop, run `plain_kernel f` once and rewrite with `rw [f.stdCore]`.
+Supply `vcgen invariants` with a predicate over the index,
 loop state and call. A `break` continues directly into the code after
 the loop. On success, [`newton_spec`](../formal/Test/NewtonSpecTest.lean)
 proves the exact final integer step
@@ -492,8 +490,9 @@ not import `Tarn.Spec` or `Tarn.CoreSpec`.
 
 ### How imperative code compiles
 
-Use `tarn_do` for imperative `View` functions. The frontend translates
-branches, assignments and loops to `Tarn.Core` operations by default.
+Use `tarn_do` for imperative `View` functions. Lean elaborates branches,
+assignments and loops with standard `do`. The reader proves that the
+result equals its normalization into `Tarn.Core` operations.
 The reader builds an array program (`Ap`) and proves its interpreter
 equation against the original function. No compiler option is needed.
 A straight-line `do` can still sequence reads and return a value. For
@@ -504,7 +503,7 @@ An `@[internal]` helper may return an array or multiple words. Use
 pair. Mutable tuples and records can cross branches and loop boundaries.
 A `break` skips the remaining statements in the innermost loop.
 Allocate a `buffer!` workspace with `let mut a := Scratch.zeros`. A
-`table!` read such as `let v := roots[i]!` uses `roots_lt` to bound the
+`table!` read such as `let v ← Tarn.Core.tableGet roots i` uses `roots_lt` to bound the
 value on success and still checks the index.
 
 Use `Tarn.Core.hashData off len` for calldata bytes and
@@ -530,17 +529,17 @@ def readAt (xs : Array U256) (i : U256) : View U256 :=
 def fill (seed : Nat) : View Nat := tarn_do
   let mut xs := Array.replicate 8 seed
   for i in [0:xs.size] do
-    let x := xs[i]!
+    let x ← xs[i]
     xs[i] := Tarn.wadd x i
-  return xs[3]!
+  return ← xs[3]
 ```
 
 Use `Checked.get xs i` and `Checked.set xs i x` in `View` or `May`. Both
 check `i < xs.size` and revert with `Panic(0x32)` on failure. Keep the
 updated array returned by `set`. ABI array arguments are immutable.
 The compiler can erase the checks in a loop over `[0:xs.size]` when the
-loop preserves the size. In a `View` block, `tarn_do` checks `xs[i]!` and
-`xs[i] := x` by default. Only use `unchecked do` when you have an
+loop preserves the size. In a `View` block, `tarn_do` checks `let x ← xs[i]` and
+`xs[i] := x`. It rejects `xs[i]!` and implicit reads such as `let x := xs[i]`. Only use `unchecked do` when you have an
 independent bound.
 
 The [sum example](../examples/highlevel/src/Main.lean) deliberately wraps
@@ -898,7 +897,7 @@ it calls. Compare selectors, decoding checks and return encoding with the
 intended ABI. The [two layers of the specification](../README.md#how-it-is-trusted)
 include the core semantics and the surface definitions used by the entry.
 The macros and elaborators in [Forward.lean](../formal/Tarn/Surface/Forward.lean)
-sit outside the Core Semantic TCB. Review their output with
+and [StdDo.lean](../formal/Tarn/Surface/StdDo.lean) sit outside the Core Semantic TCB. Review their output with
 `tarn inspect --expanded` or prove properties of the entry with `Tarn.Spec`.
 The audit pins the four Core Semantic TCB files and `Check.lean`. Review
 the surface library revision separately.

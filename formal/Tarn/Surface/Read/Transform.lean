@@ -503,7 +503,8 @@ private partial def decodeStatic (cd t : Expr) (offset : Nat) :
 
 def coreView (d : ConstantInfo) : Bool :=
   d.type.getForallBody.isAppOf ``Surface.View &&
-    d.value?.any fun v => v.getUsedConstants.any (·.getPrefix == `Tarn.Core)
+    d.value?.any fun v => v.getUsedConstants.any fun c =>
+      c == ``Surface.StdDo.run || c.getPrefix == `Tarn.Core
 
 private def wordEntry (name : Name) : TermElabM Expr :=
   withLocalDeclD `cd (Lean.mkConst ``Call) fun cd => do
@@ -598,10 +599,17 @@ def lowerEntry (source : Name) : CommandElabM (Option Name) := do
   let env ← getEnv
   let all ← liftCoreM <| reached source
   let mut inline : NameSet := {}
+  let mut standard : NameSet := {}
   let isView (t : Expr) := t.getForallBody.isAppOf ``Surface.View
   for n in all.reverse do
     let some (.defnInfo info) := env.find? n | continue
     let used := info.value.getUsedConstants
+    -- A refined or ABI-wrapped entry can inline a View into Call → May α.
+    -- The run marker survives even when the result type no longer says View.
+    if used.contains ``Surface.StdDo.run ||
+        used.contains ``Surface.StdDo.Explicit.rangeMay || used.contains ``Surface.StdDo.Explicit.rangeId then
+      inline := inline.insert n
+      standard := standard.insert n
     let checkOnly := plainFn.hasTag env n && info.type.getForallBody.isAppOf ``May &&
       info.type.getForallBody.appArg!.isConstOf ``Unit
     if checkOnly || isView info.type || (used.contains ``Bool.not && raises env info.value &&
@@ -636,8 +644,15 @@ def lowerEntry (source : Name) : CommandElabM (Option Name) := do
   let mut pending := all.filter fun n => plainFn.hasTag env n &&
     (env.find? n).any fun info => isView info.type || (info.type.isForall &&
       (isContext info.type.bindingDomain! || inline.contains n))
-  if !pending.isEmpty then
+  let frames := !pending.isEmpty
+  if frames then
     links := #[``selectNonzero]
+  -- Replace inline do definitions by their proved Core forms. Retained
+  -- frames use the same equation locally when building their body below.
+  for n in standard do
+    unless pending.contains n do
+      inline := inline.erase n
+      links := links.push (← StdDo.equation n)
   let mut reachedNames : NameMap (Array Name) := {}
   for n in pending do reachedNames := reachedNames.insert n (← liftCoreM <| reached n)
   while !pending.isEmpty do
@@ -651,16 +666,19 @@ def lowerEntry (source : Name) : CommandElabM (Option Name) := do
       let .defnInfo helper ← getConstInfo n | unreachable!
       let ctx := helper.type.isForall && isContext helper.type.bindingDomain!
       let view := isView helper.type
+      let mut rules := links
+      if standard.contains n then rules := rules.push (← StdDo.equation n)
       let (value,proof) ← liftTermElabM do
         -- Keep a Core View partially applied through simplification. An
         -- eta-expanded call can force conversion of a whole closed loop
         -- when checking the equality with the original helper.
-        let rhs ← if view then pure helper.value
+        let rhs ← if standard.contains n then pure (Lean.mkConst n)
+          else if view then pure helper.value
           else if ctx then
             withLocalDeclD `cd (mkConst ``Call) fun cd =>
               mkLambdaFVars #[cd] (helper.value.beta #[contextArg helper.type.bindingDomain! cd])
           else pure helper.value
-        lowerValue rhs inline links true
+        lowerValue rhs inline rules true
       -- Frame discovery still needs the explicit Call → May signature.
       let type ← liftTermElabM do
         if view then
@@ -682,12 +700,18 @@ def lowerEntry (source : Name) : CommandElabM (Option Name) := do
     if let some witness ← witnessFrame name then links := links.push witness
   let .defnInfo info ← getConstInfo source | return none
   -- Retain let bindings across frame boundaries and in View programs.
-  -- Standalone May ranges can simplify aliases before scalar placement.
-  let frames := !links.isEmpty
-  let share := all.any fun n => (env.find? n).any fun d =>
+  -- Keep computed array lengths shared with the corresponding loop bound.
+  -- Equations for inline range notation are not shared frames. Preserve
+  -- the scalar ABI path's zeta reduction even when it calls a May loop.
+  let dispatcher := (ABI.routes.getState env).any fun route => all.contains route.1
+  let arrayResult := standard.any fun n => (env.find? n).any fun d =>
+    d.type.getForallBody.getUsedConstants.contains ``Array
+  let share := (!standard.isEmpty && (frames || arrayResult || !dispatcher)) ||
+    all.any fun n => (env.find? n).any fun d =>
     d.value?.any fun v => v.getUsedConstants.any fun c =>
-      c.getPrefix == `Tarn.Core && (frames || c != ``Core.rangeMay)
-  let (value,proof) ← liftTermElabM <| lowerValue info.value inline links share
+      c == ``Surface.StdDo.run || c.getPrefix == `Tarn.Core && (frames || c != ``Core.rangeMay)
+  let body := if standard.contains source then Lean.mkConst source else info.value
+  let (value,proof) ← liftTermElabM <| lowerValue body inline links share
   if value == info.value then return none
   let name := source ++ `lowered
   liftCoreM <| addDecl (.defnDecl {info with name, value})

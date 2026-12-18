@@ -36,7 +36,7 @@ tarn build          # profile-guided layout search against [[bench]] or [[test]]
 tarn profile        # gas breakdown per call, opcode class, loop, and frame size
 tarn inspect        # prints ABI, expanded Core entry (--expanded), safety notes, axioms
 tarn verify         # checks .tarn/out/<name>.hex + 2 tamper rejections
-tarn audit          # compares bytes, verifies axioms, replays with leanchecker --fresh
+tarn audit          # compares bytes, verifies axioms, replays with leanchecker --fresh (--checker leap|both adds leap-kernel)
 tarn ship           # runs check -> test -> build -> inspect -> verify -> audit in order
 tarn export --sol   # emits .tarn/out/I<Name>.sol and .tarn/out/<Name>Deploy.sol for Forge
 forge test -vv      # run full Solidity/Foundry unit, differential, and fuzz tests
@@ -68,8 +68,10 @@ def add (a b : U256) : View U256 := tarn_do
   - `@[internal]`: keeps a helper as a shared frame (and satellite split candidate).
   - `@[pure]`: marks a small pure helper for `tarn_do` expansion.
 - **Bindings & control flow**:
-  - `let x ← expr` sequences a `View`/`May` action (including checked `+`, `-`, `*`, `/`, `%`, unary `-` on `IntN`, `xs.get i`).
+  - `let x ← expr` sequences a `View`/`May` action (including checked `+`, `-`, `*`, `/`, `%`, `xs[i]` for memory, `xs.get i` for calldata).
   - `let x := expr` binds a pure value (`let mut` for loop state).
+  - Keep `&&` and `||` pure. Guard actions with an explicit `if`. Use `let y ← Checked.Arithmetic.sub 0 x` for checked negation.
+  - Inside `unchecked do`, use `let y := x + z` for wrapping arithmetic. Checked code rejects `xs[i]!` and implicit reads.
   - Bounded `for i in [lo:hi] do ...` loops with `break`; `while`, `try`, and memory array aliasing are rejected.
   - `return` is only allowed in tail position outside loops.
   - Only `let some x ← ... | revert! ...` supports a `|` fallback.

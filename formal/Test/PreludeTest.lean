@@ -375,17 +375,11 @@ plain_kernel byHand
 
 example : selected.expr = direct.expr := rfl
 example : ordered.expr = byHand.expr := rfl
-example : shortZip 2 = .ok [2,5,8] := by
-  simp only [shortZip, Core.rangePure]
-  rfl
+example : shortZip 2 = .ok [2,5,8] := rfl
 example : predicates (blank 0) 0 = [0,1,0] := rfl
 example : predicates (blank 0) 2 = [0,1,0] := rfl
-example : Array.all #[2,4] (fun x => x) = 1 := by
-  simp only [Core.rangePure]
-  rfl
-example : Array.any #[0,2] (fun x => x) = 1 := by
-  simp only [Core.rangePure]
-  rfl
+example : Array.all #[2,4] (fun x => x) = 1 := rfl
+example : Array.any #[0,2] (fun x => x) = 1 := rfl
 example : returnWords! 0 (zeros 0) = [] := rfl
 example : Fp.mul 7 3 5 = 1 := rfl
 example : Fp.madd 7 3 5 2 = 3 := rfl
@@ -497,7 +491,7 @@ plain_kernel packed
 example [CallCtx] (x : Nat) : packed x =
     .ok [keccakPacked [(x,1,5),(7,31,1),(x+0,0,18),(x+1,0,18),(x+2,0,18)]] := by
   unfold packed Id.run
-  simp only [Tarn.Core.rangePure, Tarn.Read.idBind, Tarn.Read.pureId]
+  simp only [Tarn.Read.idBind, Tarn.Read.pureId]
   rfl
 
 def slices [CallCtx] (x : Nat) : May (List Nat) := kernel_do
@@ -550,8 +544,8 @@ def count : View (List Nat) := tarn_do
   let xs ← View.mapRange 4 fun i => View.byteAt i
   let mut n := 0
   for i in [0:4] do
-    require! xs[i]! < 128
-    n := Tarn.wadd n xs[i]!
+    require! (← xs[i]) < 128
+    n := Tarn.wadd n (← xs[i])
   return [n]
 
 plain_kernel count
@@ -562,7 +556,7 @@ plain_kernel count
 def lookup : View (List Nat) := tarn_do
   let x ← View.byteAt 1
   let a := mapRange 4 fun i => Tarn.wadd i x
-  return [a[2]!, foldRange 0 4 0 fun i s => Tarn.wadd s i]
+  return [← a[2], foldRange 0 4 0 fun i s => Tarn.wadd s i]
 plain_kernel lookup
 
 def hashSlice : View Bytes32 := tarn_do

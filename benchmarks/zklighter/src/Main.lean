@@ -264,7 +264,8 @@ def pairCheck (d q : Point) : View Nat := tarn_do
 def Verify : View (List Nat) := tarn_do
   let size ← View.calldataLength
   let first ← View.loadWord 0
-  require! (← View.callValue) == 0 && Tarn.wshr 224 first == selector && size >= selectorSize + 2*wordSize
+  let value ← View.callValue
+  require! value == 0 && Tarn.wshr 224 first == selector && size >= selectorSize + 2*wordSize
   let po ← View.loadWord selectorSize
   let io ← View.loadWord (Tarn.wadd selectorSize wordSize)
   let proof := selectorSize + po + wordSize

@@ -139,7 +139,9 @@ example (k : FalconHeader → View α) : FalconHeader.parse k = (tarn_do
     require! (← View.callValue) == 0
     require! len < 65536
     require! wadd 1068 len < (← View.calldataLength)
-    k ⟨len, 4, 1028, 1068, wadd 1068 len⟩) := by rfl'
+    k ⟨len, 4, 1028, 1068, wadd 1068 len⟩) := by
+  conv => rhs; tarn_normalize
+  rfl'
 
 packedLayout! VerifyHead [nonpayable, tag : u32 == 0xf2fd7e98, args : bytes 160] <=
 example (k : VerifyHead → View α) : VerifyHead.parse k = (tarn_do
@@ -147,7 +149,9 @@ example (k : VerifyHead → View α) : VerifyHead.parse k = (tarn_do
     let tag := wshr 224 (← View.loadWord 0)
     require! tag == 0xf2fd7e98
     require! 164 <= (← View.calldataLength)
-    k ⟨tag, 4⟩) := by rfl'
+    k ⟨tag, 4⟩) := by
+  conv => rhs; tarn_normalize
+  rfl'
 
 packedLayout! Signature from 4 + offset max < 0x10000000000000000
   [len : u256, slice data : len max < 0x10000000000000000] <=
@@ -156,7 +160,9 @@ example (offset : Nat) (k : Signature → View α) : Signature.parse offset k = 
     let len ← View.loadWord (wadd offset 4)
     require! len < 0x10000000000000000
     require! wadd (wadd offset len) 36 <= (← View.calldataLength)
-    k ⟨len, wadd offset 36⟩) := by rfl'
+    k ⟨len, wadd offset 36⟩) := by
+  conv => rhs; tarn_normalize
+  rfl'
 
 end Tarn.StdlibTest
 

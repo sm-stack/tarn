@@ -48,12 +48,14 @@ private theorem foldTurns {α : Type} (n : Nat) (init : α) (f : α → α) :
 private theorem sumResult (xs : CallArray U256) (cd : Call) :
     Balances.sum xs cd = .ok (@_root_.sum ⟨cd⟩ xs) := by
   have read (pos : Nat) : Surface.View.wordAt pos cd = .ok (Word256.read cd pos) := rfl
-  simp only [Balances.sum, read, Ap.coreSeq, Ap.coreLoop, foldTurns, Ap.resumeOk, Ap.coreRet]
+  conv => lhs; arg 0; unfold Balances.sum; tarn_normalize
+  simp only [read, Ap.coreSeq, Ap.coreLoop, foldTurns, Ap.resumeOk, Ap.coreRet]
   rfl
 
 private theorem verifyResult [CallCtx] (xs : CallArray Bytes32) (root leaf : Bytes32) (cd : Call) :
     MerklePath.verify xs root leaf cd = .ok (_root_.verify xs root leaf) := by
-  simp only [MerklePath.verify, Ap.coreSeq, Ap.coreLoop, foldTurns, Ap.resumeOk, Ap.coreRet]
+  conv => lhs; arg 0; unfold MerklePath.verify; tarn_normalize
+  simp only [Ap.coreSeq, Ap.coreLoop, foldTurns, Ap.resumeOk, Ap.coreRet]
   have h := iterateBy_eq 2 (by decide) xs.len (leaf, xs.off) MerklePath.step
   unfold iterateBy at h
   rw [show 2^2 - 1 = (3 : Nat) by decide] at h

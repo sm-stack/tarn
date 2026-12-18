@@ -8,6 +8,7 @@ import Tarn.Surface.For
 import Tarn.Surface.PlainProps
 import Tarn.Surface.ArrPlain
 import Tarn.Proof.Lower
+import Tarn.Surface.Read.StdDo
 import Tarn.Surface.Forward
 import Tarn.Precompiles
 
@@ -88,13 +89,20 @@ register_option tarn.inlineFrames : String := {
   descr := "comma-separated scalar frame names, optionally qualified by @minimumLoopDepth or @caller"
 }
 
+-- Normalizing an explicit kernel can introduce a specialized frame too.
+-- Placement plans and exported names refer to the source declaration.
+def frameName : Name → Name
+  | .str p "withCall" => if p.isAnonymous then `withCall else p
+  | n => n
+
 def expandAt (opts : Options) (c : Name) (depth : Option Nat) (caller : Name := .anonymous) : Bool :=
   tarn.scalarFrames.get opts && ((tarn.inlineFrames.get opts).splitOn ",").any fun entry =>
     match entry.splitOn "@" with
-    | [n] => n == c.toString
-    | [n,d] => n == c.toString && (match d.toNat? with
+    | [n] => n == c.toString || n == (frameName c).toString
+    | [n,d] => (n == c.toString || n == (frameName c).toString) && (match d.toNat? with
       | some minDepth => depth.all (minDepth ≤ ·)
-      | none => !caller.isAnonymous && d == caller.toString)
+      | none => !caller.isAnonymous && (d == caller.toString ||
+        d == (frameName caller).toString))
     | _ => false
 
 /-- One step of a body. -/
@@ -765,12 +773,20 @@ def checkControl (name : Name) : MetaM Unit := do
   for n in defs do
     let some (.defnInfo d) := env.find? n | continue
     let used := d.value.getUsedConstants
-    if [``ForIn.forIn, ``ForIn'.forIn', ``loopExc, ``loopId].any used.contains then
+    -- Only instances with proved normalization rules may introduce forIn.
+    let stdDo := used.contains ``Surface.StdDo.run
+    let ranges := [``Surface.StdDo.Explicit.rangeMay, ``Surface.StdDo.Explicit.rangeId]
+    let allowed := if stdDo then ``Surface.StdDo.range :: ranges else ranges
+    let foreignLoop := used.contains ``ForIn.forIn &&
+      (d.value.find? fun e => e.isAppOfArity ``ForIn.forIn 4 &&
+        !allowed.any e.appArg!.isConstOf).isSome
+    if foreignLoop || [``ForIn'.forIn', ``loopExc, ``loopId].any used.contains then
       throwError "legacy do-loop/ForIn is unsupported in '{n}', use tarn_do"
 
-    -- Hand-written Core terms bypass tarn_do's operand elaborator.
+    -- Hand-written Core terms can bypass the surface helper checks.
     -- Check scalar helpers before lowerValue can expand their definitions.
-    if used.any (fun op => op.getPrefix == `Tarn.Core && op != ``Core.rangeMay && op != ``Core.rangePure) then
+    if stdDo || used.any (fun op =>
+        op.getPrefix == `Tarn.Core && op != ``Core.rangeMay && op != ``Core.rangePure) then
       for c in used do
         unless defs.contains c do continue
         let some (.defnInfo helper) := env.find? c | continue

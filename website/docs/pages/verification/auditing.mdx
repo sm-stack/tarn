@@ -21,6 +21,59 @@ tarn audit deployed.hex
 Without an argument, `tarn audit` checks `.tarn/out/<name>.hex`. Use the
 **runtime** code at the target address (for proxies, fetch the implementation).
 
+## Dual-kernel audit (`leap-kernel`)
+
+By default `tarn audit` replays the proof with stock C++ `leanchecker --fresh`.
+If you do not want to trust a single Lean kernel implementation, install
+zkSecurity's independent safe-Rust
+[`leap-kernel`](https://github.com/zksecurity/leap) (whose typed checking engine
+has a machine-checked soundness and consistency proof) and run `tarn audit` with
+`--checker both` or `--checker leap`.
+
+### 1. Install `leap-kernel`
+
+Requires Rust 1.88+ (works on both macOS and Linux):
+
+```sh
+cargo install --git https://github.com/zksecurity/leap --locked leap-kernel
+tarn doctor
+```
+
+`tarn doctor` confirms detection with:
+
+```console
+  OK  leap-kernel (leap-kernel, optional dual-kernel audit)
+```
+
+If `leap-kernel` is not on your `PATH`, point `TARN_LEAP_KERNEL` to the binary.
+
+### 2. Run dual-kernel or `leap`-only audit
+
+```sh
+# Cross-check with both stock leanchecker --fresh and leap-kernel
+tarn audit --checker both deployed.hex
+
+# Fast standalone replay with leap-kernel only
+tarn audit --checker leap deployed.hex
+```
+
+Tarn exports the transitive closure of `Verified.bytecode` (and any configured
+`theorems`) using Lean 4.36's built-in `leanexport` and feeds the NDJSON stream
+directly to `leap-kernel`:
+
+```console
+$ tarn audit --checker both deployed.hex
+  Axioms [propext, Quot.sound] · 2 tamper checks passed · dual-kernel replay passed (leanchecker + leap-kernel: checked 6673 declaration groups (2 threads configured))
+Audit passed · mycontract · 130 B identical to Verified.code
+  Compiled kernel type checked · fresh leanchecker + leap-kernel dual replay
+```
+
+:::info[Scope note on `leap-kernel`]
+`leap-kernel` proves soundness and consistency for its Rust checking engine;
+its standalone NDJSON parser sits outside that proof. Using `--checker both`
+requires both stock `leanchecker --fresh` and `leap-kernel` to accept the proof.
+:::
+
 ## What a pass guarantees
 
 1. **Exact byte match** between the supplied runtime and `Verified.code` (a

@@ -32,7 +32,7 @@ def noUncheckedView : View Nat := kernel_do
 def parameterAlias (a : Array Nat) : View Nat := tarn_do
   let mut buf := a
   buf[0] := 1
-  return a[0]
+  return ← a[0]
 
 /--
 @ +3:11...12
@@ -43,23 +43,24 @@ def alias : View Nat := tarn_do
   let mut a := Array.replicate 3 (0 : Nat)
   let b := a
   a[0] := 1
-  return b[0]
+  return ← b[0]
 
-/-- error: tarn_do: cannot assign to immutable variable 'n' -/
+/-- error: Variable `n` cannot be mutated. Only variables declared using `let mut` can be mutated.
+      If you did not intend to mutate but define `n`, consider using `let n` instead -/
 #guard_msgs in
 def immutable (n : Nat) : View Nat := tarn_do
   let n := n
   n := 1
   return n
 
-/-- error: tarn_do: unsupported statement 'while' -/
+/-- error: Tarn: unbounded loops are unsupported, use a bounded for loop -/
 #guard_msgs in
 def noWhile (n : Nat) : View Nat := tarn_do
   while n > 0 do
     break
   return n
 
-/-- error: tarn_do: unsupported statement 'try' -/
+/-- error: Tarn: try is unsupported, reverts must propagate -/
 #guard_msgs in
 def noTry (n : Nat) : View Nat := tarn_do
   try
@@ -83,8 +84,8 @@ def shadow (n : Nat) : View Nat := tarn_do
   let mut z := 0
   for i in [0:n] do
     z := i
-    let mut z := 10
-    z := Tarn.wadd z 1
+    let mut inner := 10
+    inner := Tarn.wadd inner 1
   return z
 
 def word (x : Surface.Word) : View Surface.Word := tarn_do
@@ -100,13 +101,13 @@ def wrap (x : U256) : View U256 := tarn_do
   return n
 
 def lazyAnd (x : Bool) : View Bool := tarn_do
-  return x && (← Tarn.Core.fail (panicPayload 17))
+  if x then revert! (panicPayload 17) else return false
 
 def lazyOr (x : Bool) : View Bool := tarn_do
-  return x || (← Tarn.Core.fail (panicPayload 17))
+  if x then return true else revert! (panicPayload 17)
 
 def lazyIf (x : Bool) : View Nat := tarn_do
-  return if x then (← Tarn.Core.fail (panicPayload 17)) else 3
+  if x then revert! (panicPayload 17) else return 3
 
 def checkedIf (x : U256) : View U256 := tarn_do
   let y ← if x == 0 then x + 1 else x / (← Tarn.Core.fail [7])
@@ -140,11 +141,11 @@ def bindEntry (flag x : Nat) : View Nat := tarn_do
 plain_kernel bindEntry
 
 def mixedChoice (cond : Bool) (x : U256) : View U256 := tarn_do
-  let y ← if cond then x else x + 1
+  let y ← if cond then pure x else x + 1
   return y
 
 def literalChoice (cond : Bool) (x : U256) : View U256 := tarn_do
-  let y ← if cond then x + 1 else 0
+  let y ← if cond then x + 1 else pure (0 : U256)
   return y
 
 def mayChoice (cond : Bool) (m : May Nat) : View Nat := tarn_do
@@ -152,7 +153,8 @@ def mayChoice (cond : Bool) (m : May Nat) : View Nat := tarn_do
   return 7
 
 def indexedAction (xs : Array (View Nat)) : View Nat := tarn_do
-  let _ ← xs[0]
+  let action ← xs[0]
+  let _ ← action
   return 7
 
 def typedAction (x : Nat) : View Nat := tarn_do
@@ -198,21 +200,21 @@ def breaksLocal (n : Nat) : View Nat := tarn_do
   return sum
 
 def checkedNeg (x : IntN 8) : View (IntN 8) := tarn_do
-  let neg ← -x
+  let neg ← Checked.Arithmetic.sub 0 x
   return neg
 
 def uncheckedAdd (x y : U256) : View U256 := tarn_do
   unchecked do
-    let z ← x + y
+    let z := x + y
     return z
 
 def uncheckedNeg (x : IntN 8) : View (IntN 8) := tarn_do
   unchecked do
-    let neg ← -x
+    let neg := -x
     return neg
 
 def returnNeg (x : IntN 8) : View (IntN 8) := tarn_do
-  return -x
+  return ← Checked.Arithmetic.sub 0 x
 
 plain_kernel mid
 plain_kernel breaksLocal
@@ -223,7 +225,7 @@ open Lean Elab Command in
 run_cmd do
   let .defnInfo d ← getConstInfo ``mid.asWords.lowered | throwError "missing normalized entry"
   let ops := d.value.getUsedConstants
-  unless ops.contains ``Core.forLoop && ops.contains ``Core.seqStep &&
+  unless ops.contains ``Core.forLoop && ops.contains ``Core.branch &&
       ![``ForIn.forIn, ``Bind.bind, ``loopExc, ``loopId].any ops.contains do
     throwError "normalization lost direct Core control flow"
 
@@ -233,74 +235,54 @@ end Tarn.ForwardTest
 namespace Tarn.ForwardTest
 open Tarn.Surface
 example (cd : Call) : discardChoice true 2 cd = .error [10] := by
-  unfold discardChoice checkA Core.seq Core.req Core.branch
-  rfl
+  with_unfolding_all rfl
 example (cd : Call) : discardChoice false 1 cd = .error [20] := by
-  unfold discardChoice checkB Core.seq Core.req Core.branch
-  rfl
+  with_unfolding_all rfl
 example (cd : Call) : discardChoice true 1 cd = .ok 7 := by
-  unfold discardChoice checkA Core.seq Core.req Core.ret Core.branch
-  rfl
+  with_unfolding_all rfl
 example (cd : Call) : bindChoice true 1 cd = .ok 11 := by
-  unfold bindChoice checkA Core.seq Core.req Core.ret Core.branch
-  rfl
+  with_unfolding_all rfl
 example (cd : Call) : bindChoice false 2 cd = .ok 22 := by
-  unfold bindChoice checkB Core.seq Core.req Core.ret Core.branch
-  rfl
+  with_unfolding_all rfl
 example (cd : Call) : bindChoice false 1 cd = .error [20] := by
-  unfold bindChoice checkB Core.seq Core.req Core.branch
-  rfl
+  with_unfolding_all rfl
 example (cd : Call) : mixedChoice true U256.max cd = .ok U256.max := by
-  unfold mixedChoice Core.seq Core.ret Core.branch
-  rfl
+  with_unfolding_all rfl
 example (cd : Call) : literalChoice false U256.max cd = .ok 0 := by
-  unfold literalChoice Core.seq Core.ret Core.branch
-  rfl
+  with_unfolding_all rfl
 example (cd : Call) : mayChoice true (.error [30]) cd = .error [30] := by
-  unfold mayChoice Core.seq Core.call Core.branch
-  rfl
+  with_unfolding_all rfl
 example (cd : Call) : indexedAction #[checkA 2] cd = .error [10] := by
-  unfold indexedAction checkA Core.seq Core.arrGet Core.req
-  rfl
+  with_unfolding_all rfl
 example (cd : Call) : typedAction 2 cd = .error [10] := by
-  unfold typedAction checkA Core.seq Core.req
-  rfl
+  with_unfolding_all rfl
 example (cd : Call) : uncheckedAdd U256.max 1 cd = .ok 0 := by
-  unfold uncheckedAdd Core.seq Core.ret
-  rfl
+  with_unfolding_all rfl
 private def min8 : IntN 8 := IntN.ofWord 128
 example (cd : Call) : uncheckedNeg min8 cd = .ok min8 := by
-  unfold uncheckedNeg Core.seq Core.ret
-  rfl
+  with_unfolding_all rfl
 example (cd : Call) : returnNeg min8 cd = .error (panicPayload 0x11) := by
-  unfold returnNeg Core.seq Core.call
-  rfl
+  with_unfolding_all rfl
 example (cd : Call) : checkedNeg min8 cd = .error (panicPayload 0x11) := by
-  unfold checkedNeg Core.seq Core.call
-  rfl
+  with_unfolding_all rfl
 example (cd : Call) : breaksLocal 8 cd = .ok 2 := by
-  unfold breaksLocal Core.seq Core.forLoop Core.seqStep Core.ret Core.branch
-  rfl
+  with_unfolding_all rfl
 example (cd : Call) : shadow 4 cd = .ok 3 := by
-  simp only [shadow, Ap.coreSeq, Ap.coreLoop, Ap.coreRet]
-  rfl
+  with_unfolding_all rfl
 example (cd : Call) : word ⟨2^256 - 1, by decide⟩ cd = .ok 0 := by
-  unfold word Core.seq Core.ret Core.call
-  rfl
-example (cd : Call) : math W cd = .ok (W + 2) := by unfold math Core.seq Core.ret Core.call; rfl
-example (cd : Call) : wrap U256.max cd = .ok 0 := by unfold wrap Core.seq Core.ret; rfl
-example (cd : Call) : lazyAnd false cd = .ok false := by unfold lazyAnd Core.seq Core.branch Core.ret; rfl
-example (cd : Call) : lazyOr true cd = .ok true := by unfold lazyOr Core.seq Core.branch Core.ret; rfl
-example (cd : Call) : lazyIf false cd = .ok 3 := by unfold lazyIf Core.seq Core.branch Core.ret; rfl
+  with_unfolding_all rfl
+example (cd : Call) : math W cd = .ok (W + 2) := by with_unfolding_all rfl
+example (cd : Call) : wrap U256.max cd = .ok 0 := by with_unfolding_all rfl
+example (cd : Call) : lazyAnd false cd = .ok false := by with_unfolding_all rfl
+example (cd : Call) : lazyOr true cd = .ok true := by with_unfolding_all rfl
+example (cd : Call) : lazyIf false cd = .ok 3 := by with_unfolding_all rfl
 example (cd : Call) : checkedIf 0 cd = .ok 1 := by
-  unfold checkedIf Core.seq Core.branch Core.ret Core.call
-  rfl
+  with_unfolding_all rfl
 example (cd : Call) : ordered U256.max 2 0 cd = .error (panicPayload 17) := by
-  unfold ordered Core.seq Core.call; rfl
-example (cd : Call) : signed 127 1 cd = .error (panicPayload 17) := by unfold signed Core.seq Core.call; rfl
+  with_unfolding_all rfl
+example (cd : Call) : signed 127 1 cd = .error (panicPayload 17) := by with_unfolding_all rfl
 example (cd : Call) : mid 8 cd = .ok 3 := by
-  simp only [mid, Ap.coreSeq, Ap.coreLoop, Ap.coreRet, Ap.coreSeqStep, Ap.coreBranch]
-  rfl
+  with_unfolding_all rfl
 end Tarn.ForwardTest
 
 set_option maxHeartbeats 4000000
@@ -333,11 +315,11 @@ packedLayout! Header [version : u8 == 1, n : u16, slice data : n max 256] exact
 def frameEntry (n : Nat) : View Nat := tarn_do
   let a ← build n
   let (x,y) := pair n
-  return Tarn.wadd a[x] y
+  return Tarn.wadd (← a[x]) y
 plain_kernel frameEntry
 
 def tableEntry (n : Nat) : View Nat := tarn_do
-  let v := roots[n]!
+  let v ← Tarn.Core.tableGet roots n
   return v + 1
 plain_kernel tableEntry
 -- roots_lt certifies the strict bound 10. The array guard still runs first.
@@ -389,11 +371,9 @@ plain_kernel hashes
 example : frameEntry.rawFns.length = 2 := by decide +kernel
 example : optEntry.rawFns.length = 1 := by decide +kernel
 example (cd : Tarn.Call) : optEntry 0 cd = .error Missing := by
-  unfold optEntry lookup Tarn.Core.seq Tarn.Core.expect Tarn.Core.branch Tarn.Core.ret
-  rfl
+  with_unfolding_all rfl
 example (cd : Tarn.Call) : optEntry 4 cd = .ok 4 := by
-  unfold optEntry lookup Tarn.Core.seq Tarn.Core.expect Tarn.Core.branch Tarn.Core.ret
-  rfl
+  with_unfolding_all rfl
 
 def optional (n : Nat) : View Nat := tarn_do
   let some found ← lookup n | return 0
@@ -409,7 +389,7 @@ def prefixEntry (n : Nat) : View Nat := tarn_do
 plain_kernel prefixEntry
 
 @[internal] def lanes (a : Array Nat) (n : Nat) : View (Nat × Nat) := tarn_do
-  let x := a[n]
+  let x ← a[n]
   return (x, Tarn.wadd x 1)
 
 def useLanes (n : Nat) : View Nat := tarn_do
@@ -420,11 +400,9 @@ plain_kernel useLanes
 example : useLanes.rawFns.length = 2 := by decide +kernel
 
 example (cd : Tarn.Call) : tableEntry 2 cd = .ok 8 := by
-  unfold tableEntry Tarn.Core.seq Tarn.Core.ret Tarn.Core.tableGet
-  rfl
+  with_unfolding_all rfl
 example (cd : Tarn.Call) : tableEntry 4 cd = .error (panicPayload 0x32) := by
-  unfold tableEntry Tarn.Core.seq Tarn.Core.ret Tarn.Core.tableGet
-  rfl
+  with_unfolding_all rfl
 
 def tailBreak (n : Nat) : View Nat := tarn_do
   let mut x := 0
@@ -436,42 +414,39 @@ def tailBreak (n : Nat) : View Nat := tarn_do
   return x
 plain_kernel tailBreak
 example (cd : Tarn.Call) : tailBreak 6 cd = .ok 6 := by
-  unfold tailBreak Tarn.Core.seq Tarn.Core.ret Tarn.Core.branch Tarn.Core.forLoop
-  rfl
+  with_unfolding_all rfl
 
 
 @[internal] def freshArray (n : Nat) : Array Nat := Array.replicate 4 n
 def useArray (n : Nat) : View Nat := tarn_do
   let a := freshArray n
-  return a[n]
+  return ← a[n]
 plain_kernel useArray
 example : useArray.rawFns.length = 1 := by decide +kernel
 
--- WordOps remains wrapping inside a pure expression. A nested action on
--- the right of && must be short-circuited and its comparison coerced to Bool.
+-- Keep the calldata read inside the successful branch.
 open scoped Tarn.Surface.WordOps in
 def guardedWord (x : Nat) : View Nat := tarn_do
-  require! !(x == 0) && (← View.calldataLength) >= 4, stringPayload "bad input"
+  if x == 0 then revert! (stringPayload "bad input")
+  require! (← View.calldataLength) >= 4, stringPayload "bad input"
   return Tarn.wmulmod (x + 1) 3 17
 plain_kernel guardedWord
 
 example (cd : Tarn.Call) : guardedWord 0 cd = .error (stringPayload "bad input") := by
-  unfold guardedWord Tarn.Core.seq Tarn.Core.req Tarn.Core.branch Tarn.Core.ret
-  rfl
+  with_unfolding_all rfl
 
 open scoped Tarn.Surface.WordOps in
 def wrappedWord (x : Nat) : View Nat := tarn_do
   return if x == 0 then 0 else x + 1
 plain_kernel wrappedWord
 example (cd : Tarn.Call) : wrappedWord (Tarn.W - 1) cd = .ok 0 := by
-  unfold wrappedWord Tarn.Core.ret
-  rfl
+  with_unfolding_all rfl
 
 def folded (x : Nat) : View Nat :=
   tarn_do return foldRange 1 4 x fun i acc => Tarn.wadd acc i
 plain_kernel folded
 example (cd : Tarn.Call) : folded 2 cd = .ok 8 := by
-  rw [folded, Tarn.Ap.coreRet, Tarn.Read.foldRange_core]
+  simp only [folded.stdCore, Tarn.Ap.coreRet, Tarn.Read.foldRange_core]
   congr 1
 
 -- The result of a retained frame is unpacked into slots before the next
@@ -510,7 +485,7 @@ plain_kernel contextFold
 
 -- A literal is evaluated left to right and shared by every read in a tail call.
 def both (a : Array Nat) : View Nat := tarn_do
-  return Tarn.wadd a[0] a[1]
+  return Tarn.wadd (← a[0]) (← a[1])
 
 def literal (n : Nat) : View Nat := tarn_do
   both #[← View.loadWord n, ← View.loadWord (Tarn.wadd n 32)]
@@ -524,7 +499,7 @@ def scratchPair (n : Nat) : View (Array Nat × Nat) := tarn_do
       a[i] := 7
     else
       a[i] := 2
-    total := Tarn.wadd total a[i]
+    total := Tarn.wadd total (← a[i])
   return (a, total)
 
 structure ScratchResult where
@@ -537,17 +512,13 @@ def scratchRecord (n : Nat) : View ScratchResult := tarn_do
 
 def scratchEntry (n : Nat) : View Nat := tarn_do
   let ⟨a, total⟩ ← scratchRecord n
-  return Tarn.wadd a[n] total
+  return Tarn.wadd (← a[n]) total
 plain_kernel scratchEntry
 
 example (cd : Tarn.Call) : scratchEntry 1 cd = .ok 16 := by
-  unfold scratchEntry scratchRecord scratchPair Tarn.Core.seq Tarn.Core.ret Tarn.Core.arrNew
-    Tarn.Core.forLoop Tarn.Core.branch Tarn.Core.arrSet Tarn.Core.arrGet
-  rfl
+  with_unfolding_all rfl
 example (cd : Tarn.Call) : scratchEntry 3 cd = .error (panicPayload 0x32) := by
-  unfold scratchEntry scratchRecord scratchPair Tarn.Core.seq Tarn.Core.ret Tarn.Core.arrNew
-    Tarn.Core.forLoop Tarn.Core.branch Tarn.Core.arrSet Tarn.Core.arrGet
-  rfl
+  with_unfolding_all rfl
 
 def update (a : Array Nat) : View (Array Nat) := tarn_do
   let mut buf := a
@@ -558,7 +529,7 @@ def update (a : Array Nat) : View (Array Nat) := tarn_do
 
 def updated (n : Nat) : View Nat := tarn_do
   let a ← update #[n, 7]
-  return a[0]
+  return ← a[0]
 plain_kernel updated
 
 def scopedBreak (n : Nat) : View Nat := tarn_do
@@ -572,19 +543,16 @@ def scopedBreak (n : Nat) : View Nat := tarn_do
 plain_kernel scopedBreak
 
 example (cd : Tarn.Call) : scopedBreak 2 cd = .ok 21 := by
-  unfold scopedBreak Tarn.Core.seq Tarn.Core.ret Tarn.Core.branch Tarn.Core.seqStep
-    Tarn.Core.forLoop
-  rfl
+  with_unfolding_all rfl
 
 def writeAt (i : Nat) : View Nat := tarn_do
   let mut xs := #[0, 1]
   xs[i] := 9
-  return xs[0]
+  return ← xs[0]
 plain_kernel writeAt
 
 example (cd : Tarn.Call) : writeAt 2 cd = .error (panicPayload 0x32) := by
-  unfold writeAt Tarn.Core.seq Tarn.Core.arrNew Tarn.Core.ret Tarn.Core.arrSet Tarn.Core.arrGet
-  rfl
+  with_unfolding_all rfl
 
 def bounded (x : U256) : View U256 := tarn_do
   return (⟨x.val, by exact x.bound⟩ : U256)
@@ -632,14 +600,13 @@ def flippedPair (x : Nat) : View (Nat × Nat) := tarn_do
 open Lean Elab Command in
 run_cmd do
   for name in [``guardedPair, ``flippedPair] do
-    let .defnInfo d ← getConstInfo name | throwError "missing conditional"
-    let ops := d.value.getUsedConstants
+    let d ← getConstInfo (← Tarn.Read.StdDo.equation name)
+    let ops := d.type.appArg!.getUsedConstants
     unless ops.contains ``Tarn.Core.branch && !ops.contains ``Tarn.Core.forLoop do
       throwError "a conditional tail call must elaborate to Core.branch"
 
 example (cd : Tarn.Call) : flippedPair 5 cd = .ok (5, 6) := by
-  unfold flippedPair Tarn.Core.branch Tarn.Core.ret
-  rfl
+  with_unfolding_all rfl
 
 def tailLoop (x : Nat) : View Nat :=
   tarn_do
@@ -693,14 +660,13 @@ buffer! Work [slot : 1]
 def named (n : Nat) : View Nat := tarn_do
   let value := n
   let a ← write (value := value) (a := Work.zeros)
-  let _ ← write (a := a) (value := a[n])
+  let _ ← write (a := a) (value := (← a[n]))
   return value
 
 plain_kernel named
 
 example (cd : Tarn.Call) : named 1 cd = .error (panicPayload 50) := by
-  unfold named write Tarn.Core.arrNew Tarn.Core.seq Tarn.Core.ret Tarn.Core.arrGet Tarn.Core.arrSet
-  rfl
+  with_unfolding_all rfl
 end ForwardArgs
 
 namespace ForwardEndian

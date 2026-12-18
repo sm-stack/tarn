@@ -156,7 +156,7 @@ elab "reify_arr% " f:ident : term => do
 elab "frame_names% " f:ident : term => do
   let p ← readProgram (← realizeGlobalConstNoOverloadWithInfo f)
   if p.scalar.isEmpty then
-    return mkStrLit (String.intercalate "\n" (p.frames.toList.map fun e => e.1.toString))
+    return mkStrLit (String.intercalate "\n" (p.frames.toList.map fun e => (frameName e.1).toString))
   -- Pure Prog functions and loops share a numbering space.
   let frames := p.scalar
   let mut names := #[]
