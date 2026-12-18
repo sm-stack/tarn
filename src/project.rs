@@ -390,9 +390,9 @@ fn parallel<T: Send, U: Send>(jobs: usize, tasks: Vec<T>, run: impl Fn(T) -> U +
 
 fn lake(args: &[&str]) -> Result<()> {
     // Lean 4.36 can crash in findOLean when concurrent replay tasks
-    // release shared import regions on macOS. Keep every named check,
-    // but isolate their lifetimes. Full --fresh replay is unchanged.
-    #[cfg(target_os = "macos")]
+    // release shared import regions (observed on both macOS and Linux).
+    // Keep every named check, but isolate their lifetimes. Full --fresh
+    // replay takes a single module and is unchanged.
     if let ["env", "leanchecker", modules @ ..] = args {
         if modules.len() > 1 && modules.iter().all(|m| !m.starts_with('-')) {
             for module in modules {
