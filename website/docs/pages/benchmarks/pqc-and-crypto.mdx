@@ -25,7 +25,8 @@ and **Storage & ECDSA**.
 - Against hand-tuned ZeroDev code, leanSPHINCS-144 is 39 gas lower (70,642
   against 70,681). That comparison applies to the valid `key0_0` call, and
   malformed inputs can change the ranking.
-- The 160 runtime leaves only 18 B under the EIP-170 limit.
+- The 160 runtime leaves only 18 B under the EIP-170 limit, and Solidity
+  rejected bad checksums more cheaply by exiting early.
 - leanSPHINCS-160 covers 37 vectors and 552,000 single-bit mutations. A
   separate soundness bridge proves that, for every call with matching
   oracles, returning one implies valid ABI input and upstream acceptance.

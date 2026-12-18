@@ -21,7 +21,10 @@ open Tarn Tarn.Surface Tarn.Spec Std.WP
 set_option experimental.vcgen true
 ```
 
-The `vcgen` option is needed on Lean 4.36.
+The `experimental.vcgen` option is required on Lean 4.36. Because it sits
+behind an experimental flag, upgrading the Lean toolchain later may require
+updating `Tarn.Spec` proof scripts; generated `Verified.bytecode` proofs do
+not use `vcgen`.
 
 ## Five kinds of claim
 
@@ -33,7 +36,9 @@ Each claim applies to calls satisfying a precondition `P cd`.
 | `Succeeds P x Q` | The call returns, and `Q result cd` holds. |
 | `Refines P x spec` | If the call returns, the result equals `spec cd`. |
 | `RefinesTotal P x spec` | The call returns, and the result equals `spec cd`. |
-| `RevertsWhen P x` | The call reverts. An optional predicate constrains the payload. |
+| `RevertsWhen P x` | The call reverts. An optional predicate `E` constrains the revert payload. |
+
+`Succeeds.onSuccess` weakens any total `Succeeds` claim into `OnSuccess`.
 
 :::warning[Partial versus total]
 `OnSuccess` and `Refines` allow an unconditional revert. If "it never
@@ -42,7 +47,8 @@ reverts on valid input" matters, state `Succeeds` or `RefinesTotal`.
 
 ## Prove a claim
 
-`vcgen` generates the verification conditions for Core operations.
+`vcgen` generates the verification conditions for Core operations in one
+pass.
 
 ```lean
 theorem succeeds (ok : Bool) : Succeeds (fun _ => ok = true)
@@ -56,13 +62,52 @@ example : RevertsWhen (fun _ => True) (Core.fail [42] : View Nat) (· = [42]) :=
 ```
 
 For a loop, supply `vcgen invariants` with a predicate over the index, the
-loop state and the call. A `break` continues directly into the code after
-the loop.
+loop state and the call. A `break` hands its state directly into the
+post-loop continuation so a single `vcgen` call closes both.
+
+### Real-world walkthrough: Curve StableSwap Newton loop
+
+Here is the actual verified property for Curve StableSwap-NG's `newton`
+solver from `formal/Test/NewtonSpecTest.lean`. A single `vcgen invariants`
+call discharges the bounded 255-iteration loop, the `break` path, the
+checked arithmetic bounds, and the exhaustion `require!`:
+
+```lean
+theorem newton_spec (d coeff linear : U256) :
+    OnSuccess (fun _ => True) (newton d coeff linear) (fun y _ => ∃ prev : U256,
+      prev.val * prev.val + coeff.val < 2^256 ∧
+      2 * prev.val + linear.val < 2^256 ∧
+      d.val < 2 * prev.val + linear.val ∧
+      y.val = (prev.val * prev.val + coeff.val) / (2 * prev.val + linear.val - d.val) ∧
+      y.val ≤ prev.val + 1 ∧ prev.val ≤ y.val + 1) := by
+  unfold newton
+  vcgen invariants
+  | inv1 => fun _ ⟨_, done⟩ _ => done = 0
+  case vc1 =>
+    -- Break hands the final pair to the require! and return continuation.
+    rename_i prev _ _ _ _ sq hsq num hnum twoY htwo total htotal den hden y hy done hclose _
+    refine ⟨prev, ?_, ?_, ?_, ?_, closeEnough_sound y prev hclose⟩
+    · rw [← hsq, ← hnum]; exact num.bound
+    · rw [Nat.two_mul, ← htwo, ← htotal]; exact total.bound
+    · omega
+    · rw [Nat.two_mul, ← htwo, ← htotal, ← hsq, ← hnum, ← hden.2, hy.2]
+  case vc2 =>
+    rename_i h; simpa using h
+  case vc3 =>
+    -- Exhaustion leaves done zero, so the final require! must revert.
+    simp_all
+```
+
+Read the scope carefully: `newton_spec` proves a **one-step** postcondition
+on successful returns (exact integer final step, no-overflow bounds, and
+`|y - prev| ≤ 1`). It permits arithmetic panics and iteration-budget
+exhaustion, and makes no claim that `y` solves the real-valued invariant
+equation.
 
 ## Lift it to the bytecode
 
-Given the generated theorem, two lemmas turn a claim about the entry into a
-claim about EVM execution.
+Given the generated theorem, three lemmas turn a claim about the entry into
+a claim about EVM execution:
 
 ```lean
 -- h : Succeeds P contract.entry Q
@@ -72,6 +117,10 @@ claim about EVM execution.
 -- h : OnSuccess P contract.entry Q
 -- h.returns Verified.bytecode cd hp res run : Q res cd
 --   where run : Tarn.Returns cd Verified.code res
+
+-- h : RevertsWhen P contract.entry E
+-- h.runs Verified.bytecode cd hp :
+--   ∃ e, Tarn.Runs cd Verified.code (.reverts e) ∧ E e
 ```
 
 A complete, small example from the repository's tests:
@@ -92,10 +141,10 @@ The second theorem mentions only the call, the code and the EVM. The Lean
 entry has dropped out of the statement.
 
 :::note
-`Succeeds.runs` and `OnSuccess.returns` apply to theorems of the form
-`∀ cd, Runs cd code (Outcome.of (entry cd))`. For a satellite-pinned
-theorem, supply the code assumptions first. For an `entry.response`
-theorem, first prove the connection to the required outcome.
+`Succeeds.runs`, `OnSuccess.returns` and `RevertsWhen.runs` apply to theorems
+of the form `∀ cd, Runs cd code (Outcome.of (entry cd))`. For a
+satellite-pinned theorem, supply the code assumptions first. For an
+`entry.response` theorem, first prove the connection to the required outcome.
 :::
 
 ## Show the proofs in `ship` and `audit`

@@ -22,8 +22,9 @@ bytes.
 1. **Lean contract.** An `@[external]` function and the dispatcher Tarn
    generates around it. This is the specification the theorem refers to.
 2. **Frontend and single IR.** The frontend expands `tarn_do` into
-   `Tarn.Core` operations. The reader builds an array program and proves
-   its interpreter equation against the function you wrote.
+   `Tarn.Core` operations. All `View` and `May` contracts lower through one
+   imperative IR pipeline (`Core → Ap → ApPass → ArrPlain`), and the reader
+   proves the IR interpreter equation against the Lean function you wrote.
 3. **Rust optimizer.** It lowers the kernel graph, searches stack layouts
    and emits the runtime bytes with a witness. It is untrusted.
 4. **Core Semantic TCB.** A checker written in Lean, proved sound once,

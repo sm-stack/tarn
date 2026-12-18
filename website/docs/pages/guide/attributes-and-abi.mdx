@@ -51,10 +51,26 @@ checks the following.
 - **Selector.** An unknown selector reverts with empty data.
 - **Call value.** A nonzero value reverts.
 - **Head length.** A short call reverts. Trailing bytes are allowed.
-- **Canonical values.** `Address`, `Bool` and `IntN` arguments must be
-  canonically encoded. A badly sign-extended `I128` fails decoding.
+- **Canonical values.** `Address`, `Bool`, `IntN` and `Fp p` arguments must
+  be canonically encoded. A badly sign-extended `I128` or an `Fp p` value
+  at least `p` fails decoding. (To reduce a full word deliberately, accept
+  `U256` and call `Fp.ofWord`.)
 - **Dynamic arguments.** The wrapper decodes ABI offsets and lengths for
   `bytes` and array arguments. Read the exact guards in `tarn inspect`.
+
+### Stricter than `solc`
+
+Tarn's ABI decoder is stricter than `solc` on dynamic inputs:
+
+- **Aligned offsets.** Every dynamic offset must be a multiple of 32 relative
+  to its enclosing ABI base and must point past the head.
+- **Padded `bytes` tails.** Dynamic `bytes` payloads must include the length
+  word and enough trailing padding bytes to fill the final 32-byte word. For
+  example, a 5-byte payload requires 27 trailing padding bytes.
+
+Standard ABI encoders (`abi.encode`, `ethers`, `viem`, `cast abi-encode`)
+satisfy both rules, while hand-crafted short or unaligned payloads that
+`solc` silently accepts are rejected by Tarn.
 
 :::info
 "Strict" means these checks are not conventions of a caller library. They

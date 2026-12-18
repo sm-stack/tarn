@@ -23,9 +23,11 @@ because every generated proof runs through it.
 | Layer | Files | Lines | What to review |
 | --- | --- | ---: | --- |
 | **Core Semantic TCB** | `Lang.lean`, `Plain.lean`, `Evm.lean`, `Core.lean` | 1,529 | Calls, outcomes, Core and source operations, EVM execution |
-| **Surface / ABI layer** | `PreludeSpec.lean`, `Types.lean`, `Cursor.lean`, `PreludeABI.lean`, `DynamicReturn.lean`, `Precompiles.lean` | 1,696 | Selector dispatch, input checks, typed values, return encoding, precompile behavior |
+| **Surface / ABI layer** | `PreludeSpec.lean`, `Types.lean`, `Cursor.lean`, `PreludeABI.lean`, `DynamicReturn.lean`, `Precompiles.lean` | 1,697 | Selector dispatch, input checks, typed values, return encoding, precompile behavior |
 
-Line counts are whole-file counts, including comments and proofs.
+Line counts are whole-file counts (`wc -l`), including comments and proofs.
+Also review `View.lean` (37 lines) for `View` handlers and `Checked.lean`
+(158 lines) for checked arithmetic and `CallArray.get` bounds checks.
 
 :::warning[The digests pin five files, not your specification]
 The five hashes cannot establish that your entry, its wrappers or its

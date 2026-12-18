@@ -205,7 +205,10 @@ export const benchmarks: Benchmark[] = [
     runtime: '24,558 B',
     proofModules: '190',
     forge: '12/12',
-    tradeoffs: ['Only 18 B remain under the EIP-170 limit of 24,576 B.'],
+    tradeoffs: [
+      'Only 18 B remain under the EIP-170 limit of 24,576 B.',
+      'Solidity rejected bad checksums more cheaply by exiting early.',
+    ],
     note: 'A soundness bridge proves that returning one implies valid ABI input and upstream acceptance for calls with matching oracles.',
     href: '/benchmarks/pqc-and-crypto',
     source: `${repo}/lean-sphincs-160`,

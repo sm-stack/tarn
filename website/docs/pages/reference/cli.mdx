@@ -182,3 +182,9 @@ Forge. Without flags it is a local simulation.
 `lean`, `evm`, `fragment`, `frame-plan`, `mutants`, `inject`, `inline`,
 `yul`, `pack` and `opcodes` drive individual compiler stages and the
 checker's attack tests. They are for compiler development.
+
+## Exit codes
+
+Both `tarn` and the internal `evmrun` helper exit `0` on success, `1` on
+runtime, verification or audit failures, and `2` on unknown subcommands or
+invalid CLI usage.

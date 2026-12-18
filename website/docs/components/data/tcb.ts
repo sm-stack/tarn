@@ -5,7 +5,7 @@
 // pinned file changes: recompute them with the command in `verifyCommand`
 // and update this file in the same change.
 
-export const pinnedAt = '08287ae'
+export const pinnedAt = '817e09e'
 
 export type PinnedFile = {
   file: string
