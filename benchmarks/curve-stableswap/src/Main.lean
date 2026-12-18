@@ -126,7 +126,7 @@ def get_D (xp : CallArray U256) (amp n : U256) : View U256 := tarn_do
   require! xp.len <= maxCoins && n.val == xp.len
   return ← invariant xp.off amp n
 
-def newton (d coeff linear : U256) : View U256 := tarn_do_std
+def newton (d coeff linear : U256) : View U256 := tarn_do
   let mut y : U256 := d
   let mut done := 0
   for _ in [0:255] do

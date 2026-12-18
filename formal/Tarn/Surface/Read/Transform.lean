@@ -604,7 +604,9 @@ def lowerEntry (source : Name) : CommandElabM (Option Name) := do
   for n in all.reverse do
     let some (.defnInfo info) := env.find? n | continue
     let used := info.value.getUsedConstants
-    if isView info.type && used.contains ``Surface.StdDo.run then
+    if (isView info.type && used.contains ``Surface.StdDo.run) ||
+        used.contains ``Surface.StdDo.Explicit.rangeMay || used.contains ``Surface.StdDo.Explicit.rangeId then
+      inline := inline.insert n
       standard := standard.insert n
     let checkOnly := plainFn.hasTag env n && info.type.getForallBody.isAppOf ``May &&
       info.type.getForallBody.appArg!.isConstOf ``Unit
@@ -700,7 +702,8 @@ def lowerEntry (source : Name) : CommandElabM (Option Name) := do
   let share := !standard.isEmpty || all.any fun n => (env.find? n).any fun d =>
     d.value?.any fun v => v.getUsedConstants.any fun c =>
       c.getPrefix == `Tarn.Core && (frames || c != ``Core.rangeMay)
-  let (value,proof) ← liftTermElabM <| lowerValue info.value inline links share
+  let body := if standard.contains source then Lean.mkConst source else info.value
+  let (value,proof) ← liftTermElabM <| lowerValue body inline links share
   if value == info.value then return none
   let name := source ++ `lowered
   liftCoreM <| addDecl (.defnDecl {info with name, value})

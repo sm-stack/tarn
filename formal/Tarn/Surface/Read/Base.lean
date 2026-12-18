@@ -766,11 +766,13 @@ def checkControl (name : Name) : MetaM Unit := do
   for n in defs do
     let some (.defnInfo d) := env.find? n | continue
     let used := d.value.getUsedConstants
-    -- Only the Action range instance has a proved route to Core.forLoop.
+    -- Only instances with proved normalization rules may introduce forIn.
     let stdDo := used.contains ``Surface.StdDo.run
-    let foreignLoop := used.contains ``ForIn.forIn && (!stdDo ||
+    let ranges := [``Surface.StdDo.Explicit.rangeMay, ``Surface.StdDo.Explicit.rangeId]
+    let allowed := if stdDo then ``Surface.StdDo.range :: ranges else ranges
+    let foreignLoop := used.contains ``ForIn.forIn &&
       (d.value.find? fun e => e.isAppOfArity ``ForIn.forIn 4 &&
-        !e.appArg!.isConstOf ``Surface.StdDo.range).isSome)
+        !allowed.any e.appArg!.isConstOf).isSome
     if foreignLoop || [``ForIn'.forIn', ``loopExc, ``loopId].any used.contains then
       throwError "legacy do-loop/ForIn is unsupported in '{n}', use tarn_do"
 

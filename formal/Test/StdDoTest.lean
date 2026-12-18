@@ -126,15 +126,12 @@ but is expected to have type
 example (xs : Array α) (i : Nat) (h : i < xs.size) : View α := tarn_do_std
   return xs[i]
 
-/--
-@ +3:2...12
-error: Tarn: use xs ← xs.set i v with a MemArray for a checked write
--/
-#guard_msgs (positions := true) in
-example (xs : Array U256) (i : Nat) : View U256 := tarn_do_std
-  let mut xs := xs
+def write (i : Nat) : View Nat := tarn_do_std
+  let mut xs := Array.replicate 4 1
   xs[i] := 0
   return ← xs[i]
+
+plain_kernel write
 
 /--
 @ +2:2...8
@@ -153,5 +150,147 @@ error: Tarn: try is unsupported, reverts must propagate
 #guard_msgs (positions := true) in
 example : View Nat := tarn_do_std
   try return 0 catch _ => return 1
+
+-- Both elaborators must preserve a three-field state across a nested
+-- break, including a nonzero offset and a stride.
+set_option backward.do.legacy false in
+def strides (n : Nat) : View Nat := tarn_do_std
+  let mut z := n
+  let mut a := 1
+  let mut b := 2
+  for i in [1:7:2] do
+    for j in [1:3] do
+      if i == n then break
+      z := wadd z j
+      a := wadd a i
+      b := wadd b a
+  return wadd z (wadd a b)
+plain_kernel strides
+
+set_option backward.do.legacy true in
+def stridesOld (n : Nat) : View Nat := tarn_do_std
+  let mut z := n
+  let mut a := 1
+  let mut b := 2
+  for i in [1:7:2] do
+    for j in [1:3] do
+      if i == n then break
+      z := wadd z j
+      a := wadd a i
+      b := wadd b a
+  return wadd z (wadd a b)
+plain_kernel stridesOld
+
+example : strides = stridesOld := by rw [strides.stdCore, stridesOld.stdCore]
+
+/-- info: 'StdDoTest.stridesOld.outcome' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms stridesOld.outcome
+
+def noState (n : Nat) : View Nat := tarn_do_std
+  for i in [0:4] do
+    require! i != n, [123]
+  return n
+plain_kernel noState
+
+def memory (n : Nat) : View Nat := tarn_do_std
+  let mut xs := Array.replicate 4 0
+  for i in [0:4] do
+    unchecked do
+      xs[i] := wadd n i
+      if i == n then break
+  unchecked do
+    return xs[1]
+plain_kernel memory
+
+example (cd : Call) : memory 0 cd = .ok 0 := by with_unfolding_all rfl
+example (cd : Call) : memory 1 cd = .ok 2 := by with_unfolding_all rfl
+example (cd : Call) : write 4 cd = .error (panicPayload 0x32) := by with_unfolding_all rfl
+
+def tuple (n : Nat) : View Nat := tarn_do_std
+  let (a, b) ← pure (n, wadd n 1)
+  let some z ← pure (some b) | revert! [2]
+  let _ ← View.loadWord 4
+  if z == 3 then return a
+  return z
+plain_kernel tuple
+
+def fallback (o : Option Nat) : View Nat := tarn_do_std
+  let some x ← pure o | return 10
+  match some x with
+  | some y => return y
+  | none => revert! [1]
+
+open Lean Elab Command in
+run_cmd do discard <| Tarn.Read.StdDo.equation ``fallback
+example (cd : Call) : fallback none cd = .ok 10 := by with_unfolding_all rfl
+example (cd : Call) : fallback (some 3) cd = .ok 3 := by with_unfolding_all rfl
+
+set_option backward.do.legacy true in
+def explicit (n : Nat) : May (List Nat) := kernel_do_std
+  let mut z := n
+  let mut a := 0
+  let mut b := n
+  for i in [0:4] do
+    z := wadd z i
+    a := wadd a z
+    b := wadd b a
+  return [z, a, b]
+plain_kernel explicit
+
+set_option backward.do.legacy true in
+def sumId (n : Nat) : Nat := Id.run kernel_do_std
+  let mut z := n
+  let mut a := 0
+  for i in [0:4] do
+    z := wadd z i
+    a := wadd a z
+  return wadd z a
+
+def runId (n : Nat) : May (List Nat) := kernel_do_std
+  return [sumId n]
+plain_kernel runId
+
+/-- info: 'StdDoTest.runId.outcome' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms runId.outcome
+
+-- In legacy do a term-level unchecked block must have a local return.
+set_option backward.do.legacy true in
+def wrapTerm (x : U256) : View U256 := tarn_do_std
+  let n ← unchecked do return x + 1
+  return n
+example (cd : Call) : wrapTerm U256.max cd = .ok 0 := by with_unfolding_all rfl
+
+set_option backward.do.legacy true in
+def lowStride (n : Nat) : May (List Nat) := kernel_do_std
+  let mut z := n
+  for i in [2:7:2] do
+    z := wadd z i
+  return [z]
+plain_kernel lowStride
+example : lowStride 1 = .ok [13] := by with_unfolding_all rfl
+
+set_option backward.do.legacy true in
+def early (n : Nat) : View Nat := tarn_do_std
+  let mut y := 1
+  for i in [0:8] do
+    if i == n then return y
+    y := wadd y 2
+  return 8
+plain_kernel early
+example (cd : Call) : early 3 cd = .ok 7 := by with_unfolding_all rfl
+
+def matchProd (x : Nat) : View Nat := tarn_do_std
+  match (x, x) with
+  | (a, b) => return wadd a b
+plain_kernel matchProd
+
+-- Check all normalization lemmas, including those used only in differential mode.
+open Lean in
+run_cmd do
+  for (name, d) in (← getEnv).constants do
+    if (`Tarn.Read.StdDo).isPrefixOf name && d.isTheorem then
+      let deps ← collectAxioms name
+      unless deps.all (#[``propext, ``Quot.sound].contains ·) do
+        throwError "{name} depends on {deps}"
 
 end StdDoTest

@@ -81,27 +81,116 @@ theorem finishYield (pack : σ → τ) (s : σ) :
 theorem finishFail (pack : σ → τ) (e : List Nat) :
     finish pack (Core.fail e) = Core.fail e := by unfold finish; rw [seqFail]
 
-theorem forRange (r : Std.Legacy.Range) (s : σ) (f : Nat → σ → Action (ForInStep σ)) :
-    run (forIn r s f) = Core.forLoop r.size s (fun i t =>
-      finish id (run (f (r.start + i * r.step) t))) := rfl
+-- Keep the mathematical Nat index for unbounded endpoints. When the stop
+-- fits a word, the proof below licenses wrapping EVM arithmetic even when
+-- the downstream reader cannot infer a stride-dependent bound on i.
+def indexed (r : Std.Legacy.Range) (s : σ) (f : Nat → σ → View (Core.LoopStep σ)) : View σ :=
+  Core.forLoop r.size s (fun i => f (r.start + i * r.step))
 
--- The legacy elaborator accumulates the two mutable variables in reverse
--- order. Transport the entire loop, including its early exits and errors.
-theorem legacy (r : Std.Legacy.Range) (s : MProd α β)
-    (f : Nat → MProd α β → Action (ForInStep (MProd α β))) (k : MProd α β → View γ) :
-    Core.seq (run (forIn r s f)) k =
-    Core.seq (Core.forLoop r.size (s.snd, s.fst) (fun i t =>
-      finish (fun v : MProd α β => (v.snd, v.fst)) (run (f (r.start + i * r.step) ⟨t.2, t.1⟩))))
-      (fun t => k ⟨t.2, t.1⟩) := by
+private theorem turnsCongr (f g : Nat → σ → May (ForInStep σ)) (limit : Nat)
+    (eq : ∀ i, 0 < i → i ≤ limit → ∀ t, f i t = g i t) :
+    ∀ n, n ≤ limit → ∀ s, loopExc f n s = loopExc g n s
+  | 0, _, _ => rfl
+  | n+1, h, s => by
+    rw [loopExc, loopExc, eq _ (Nat.succ_pos _) h]
+    cases g (n+1) s with
+    | error => rfl
+    | ok step =>
+      cases step with
+      | done => rfl
+      | yield y => exact turnsCongr f g limit eq n (Nat.le_of_succ_le h) y
+
+theorem wordIndex (r : Std.Legacy.Range) (s : σ) (f : Nat → σ → View (Core.LoopStep σ))
+    (bound : r.stop ≤ 2^256) :
+    indexed r s f = Core.forLoop r.size s (fun i => f (wadd r.start (wmul i r.step))) := by
   funext cd
-  rw [forRange, Ap.coreSeq, Ap.coreSeq, Ap.coreLoop, Ap.coreLoop]
+  rw [indexed, Ap.coreLoop, Ap.coreLoop]
+  refine turnsCongr _ _ r.size ?_ _ (Nat.le_refl _) _
+  intro i pos hi t
+  have h : r.size - min i r.size < r.size := by
+    rw [Nat.min_eq_left hi]
+    exact Nat.sub_lt (Nat.lt_of_lt_of_le pos hi) pos
+  generalize r.size - min i r.size = j at *
+  unfold Std.Legacy.Range.size at h
+  have hh := Nat.le_trans (Nat.mul_le_mul_right r.step (Nat.succ_le_of_lt h))
+    (Nat.div_mul_le_self _ _)
+  rw [Nat.succ_mul] at hh
+  have lt := Nat.lt_of_add_lt_add_right (Nat.lt_of_le_of_lt hh
+    (Nat.sub_lt (Nat.lt_of_lt_of_le r.step_pos (Nat.le_add_left _ _)) Nat.zero_lt_one))
+  have h₁ := Nat.lt_of_lt_of_le (Nat.lt_sub_iff_add_lt.mp lt) bound
+  rw [Nat.add_comm] at h₁
+  have h₂ := Nat.lt_of_le_of_lt (Nat.le_add_left _ _) h₁
+  simp only [wmul, wadd, Nat.mod_eq_of_lt h₂, Nat.mod_eq_of_lt h₁]
+
+theorem mulOne (i : Nat) : wmul i 1 = i % 2^256 := by simp [wmul]
+
+theorem addMod (a i : Nat) : wadd a (i % 2^256) = wadd a i := by
+  unfold wadd
+  rw [Nat.add_mod_mod]
+
+theorem forRange (r : Std.Legacy.Range) (s : σ) (f : Nat → σ → Action (ForInStep σ)) :
+    run (forIn r s f) = indexed r s (fun i t =>
+      finish id (run (f i t))) := rfl
+
+-- A continuation following a loop observes only its decoded state. Lean's
+-- legacy elaborator orders mutable variables by name, not declaration.
+theorem transport (pack : σ → τ) (unpack : τ → σ) (inv : ∀ s, unpack (pack s) = s)
+    (r : Std.Legacy.Range) (s : σ) (f : Nat → σ → Action (ForInStep σ)) (k : σ → View γ) :
+    Core.seq (run (forIn r s f)) k =
+    Core.seq (indexed r (pack s) (fun i t =>
+      finish pack (run (f i (unpack t)))))
+      (fun t => k (unpack t)) := by
+  funext cd
+  rw [forRange, indexed, indexed, Ap.coreSeq, Ap.coreSeq, Ap.coreLoop, Ap.coreLoop]
   symm
-  refine loopExc_link (fun v : MProd α β => (v.snd, v.fst)) _ _ ?_ _ _ (fun _ => rfl) _ s
+  refine loopExc_link pack _ _ ?_ _ _ (fun s => by rw [inv]) _ s
   intro i t
-  simp only [finish, Ap.coreSeq, Ap.coreRet]
+  simp only [inv, finish, Ap.coreSeq, Ap.coreRet]
   cases run (f (r.start + (r.size - min i r.size) * r.step) t) cd with
   | error => rfl
   | ok step => cases step <;> rfl
+
+theorem splitOption (o : Option α) (k : Option α → Action β) :
+    run (k o) = Core.caseOption o (run (k none)) (fun v => run (k (some v))) := by
+  cases o <;> unfold Core.caseOption <;> rfl
+
+theorem expect (o : Option α) (e : List Nat) (k : α → View β) :
+    Core.caseOption o (Core.fail e) k = Core.seq (Core.expect o e) k := by
+  cases o <;> unfold Core.caseOption Core.expect
+  · unfold Core.seq Core.fail; rfl
+  · unfold Core.seq; rfl
+
+open scoped Surface.StdDo.Explicit in
+theorem rangeMay (r : Std.Legacy.Range) (s : σ) (f : Nat → σ → May (ForInStep σ)) :
+    forIn r s f = Core.rangeMay r.size s (fun i => f (Explicit.index r i)) := rfl
+
+open scoped Surface.StdDo.Explicit in
+theorem rangeId (r : Std.Legacy.Range) (s : σ) (f : Nat → σ → Id (ForInStep σ)) :
+    forIn r s f = Core.rangePure r.size s (fun i => f (Explicit.index r i)) := rfl
+
+theorem indexUnit (a b i : Nat) :
+    Explicit.index [a:b] i = b - min i ([a:b] : Std.Legacy.Range).size := by
+  simp [Explicit.index]
+
+theorem indexStride (r : Std.Legacy.Range) (i : Nat) (h : r.step ≠ 1) :
+    Explicit.index r i = r.start + (r.size - min i r.size) * r.step := by
+  simp [Explicit.index, h]
+
+-- A low-level turn takes a countdown including, at the type level, zero.
+-- A bound on the one-past-end index suffices even for that unused input.
+theorem indexStrideWord (r : Std.Legacy.Range) (i : Nat) (h : r.step ≠ 1)
+    (bound : r.start + r.size * r.step < 2^256) :
+    Explicit.index r i = wadd r.start (wmul (r.size - min i r.size) r.step) := by
+  have h₁ := Nat.lt_of_le_of_lt (Nat.add_le_add_left
+    (Nat.mul_le_mul_right r.step (Nat.sub_le r.size (min i r.size))) r.start) bound
+  have h₂ := Nat.lt_of_le_of_lt (Nat.le_add_left _ _) h₁
+  simp only [indexStride _ _ h, wmul, wadd, Nat.mod_eq_of_lt h₂, Nat.mod_eq_of_lt h₁]
+
+theorem sizeOffset (a b : Nat) : ([a:b] : Std.Legacy.Range).size = b - a := by
+  simp [Std.Legacy.Range.size]
+
+theorem sizeStride (a b step : Nat) (h : 0 < step) :
+    (Std.Legacy.Range.mk a b step h).size = (b - a + step - 1) / step := rfl
 
 theorem sizeRange (n : Nat) : ([0:n] : Std.Legacy.Range).size = n := by
   simp [Std.Legacy.Range.size]
@@ -128,45 +217,314 @@ theorem setArray (xs : MemArray α) (i : Nat) (v : α) :
   unfold MemArray.set Checked.set
   split <;> rfl
 
+-- These laws are only for comparing two Core programs. In the reader
+-- preserve joins and sharing instead of distributing their continuation.
+theorem seqId (x : View α) : Core.seq x (fun a => Core.ret a) = x := by
+  funext cd
+  simp only [Ap.coreSeq, Ap.coreRet]
+  cases x cd <;> rfl
+
+theorem seqBranch (p : Prop) [Decidable p] (x y : View α) (k : α → View β) :
+    Core.seq (Core.branch p x y) k = Core.branch p (Core.seq x k) (Core.seq y k) := by
+  unfold Core.branch; split <;> rfl
+
+theorem stepBranch (p : Prop) [Decidable p] (x y : View (Core.LoopStep σ))
+    (k : σ → View (Core.LoopStep σ)) :
+    Core.seqStep (Core.branch p x y) k = Core.branch p (Core.seqStep x k) (Core.seqStep y k) := by
+  unfold Core.branch; split <;> rfl
+
+theorem stop (s : σ) (k : σ → View (Core.LoopStep σ)) :
+    Core.seqStep (Core.ret (.brk s)) k = Core.ret (.brk s) := by
+  funext cd; rw [Ap.coreSeqStep, Ap.coreRet]; rfl
+
+theorem resume (s : σ) (k : σ → View (Core.LoopStep σ)) :
+    Core.seqStep (Core.ret (.cont s)) k = k s := by
+  funext cd; rw [Ap.coreSeqStep, Ap.coreRet]; rfl
+
+theorem newArray (n : Nat) (v : α) :
+    (Core.arrNew n v : View _) = Core.ret (Array.replicate n v) := by
+  funext cd; rw [Ap.coreNew, Ap.coreRet]
+
+theorem retBool (b : Bool) :
+    (Core.branch b (Core.ret true) (Core.ret false) : View Bool) = Core.ret b := by
+  cases b <;> unfold Core.branch <;> simp
+
+-- Hoisting an infallible call read through a Boolean guard is safe.
+-- The analogous rule for an arbitrary View would change failure order.
+theorem branchLength (b : Bool) (k : Nat → View α) (y : View α) :
+    Core.branch b (Core.seq View.calldataLength k) y =
+    Core.seq View.calldataLength (fun n => Core.branch b (k n) y) := by
+  funext cd
+  cases b <;> with_unfolding_all rfl
+
+theorem andBranch (b c : Bool) :
+    (Core.branch b (Core.ret c) (Core.ret false) : View Bool) = Core.ret (b && c) := by
+  cases b <;> with_unfolding_all rfl
+
+theorem stepSeq (x : View α) (k : α → View (Core.LoopStep σ))
+    (l : σ → View (Core.LoopStep σ)) :
+    Core.seqStep (Core.seq x k) l = Core.seq x (fun a => Core.seqStep (k a) l) := by
+  funext cd
+  simp only [Ap.coreSeqStep, Ap.coreSeq]
+  cases x cd <;> rfl
+
+theorem stepFail (e : List Nat) (k : σ → View (Core.LoopStep σ)) :
+    Core.seqStep (Core.fail e) k = Core.fail e := by
+  funext cd; rw [Ap.coreSeqStep, Ap.coreFail]; rfl
+
+theorem mayPure (a : α) (k : α → May β) : (pure a >>= k) = k a := rfl
+
+theorem mayId (x : May α) : (x >>= fun a => pure a) = x := by cases x <;> rfl
+
+theorem mayFail (e : List Nat) (k : α → May β) : (throw e >>= k) = throw e := rfl
+
+theorem mayAssoc (x : May α) (k : α → May β) (l : β → May γ) :
+    ((x >>= k) >>= l) = (x >>= fun a => k a >>= l) := by cases x <;> rfl
+
+theorem mayBranch (p : Prop) [Decidable p] (x y : May α) (k : α → May β) :
+    ((if p then x else y) >>= k) = (if p then x >>= k else y >>= k) := by split <;> rfl
+
+theorem idBranch (p : Prop) [Decidable p] (x y : Id α) (k : α → Id β) :
+    ((if p then x else y) >>= k) = (if p then x >>= k else y >>= k) := by split <;> rfl
+
+theorem indexCancel (i n : Nat) : n - (n - min i n) = min i n :=
+  Nat.sub_sub_self (Nat.min_le_right i n)
+
+open scoped Surface.StdDo.Explicit in
+theorem transportMay (pack : σ → τ) (unpack : τ → σ) (inv : ∀ s, unpack (pack s) = s)
+    (r : Std.Legacy.Range) (s : σ) (f : Nat → σ → May (ForInStep σ)) (k : σ → May γ) :
+    (forIn r s f >>= k) =
+    (Core.rangeMay r.size (pack s) (fun i t => encTurn pack (f (Explicit.index r i) (unpack t)))
+      >>= fun t => k (unpack t)) := by
+  symm
+  rw [rangeMay]
+  exact loopExc_link pack _ _ (fun i s => by simp only [inv]) _ _ (fun s => by rw [inv]) _ s
+
+def mapStep (pack : σ → τ) : ForInStep σ → ForInStep τ
+  | .done s => .done (pack s)
+  | .yield s => .yield (pack s)
+
+open scoped Surface.StdDo.Explicit in
+theorem transportId (pack : σ → τ) (unpack : τ → σ) (inv : ∀ s, unpack (pack s) = s)
+    (r : Std.Legacy.Range) (s : σ) (f : Nat → σ → Id (ForInStep σ)) (k : σ → Id γ) :
+    (forIn r s f >>= k) =
+    (Core.rangePure r.size (pack s) (fun i t => mapStep pack (f (Explicit.index r i) (unpack t)))
+      >>= fun t => k (unpack t)) := by
+  let step := fun i => f (Explicit.index r i)
+  let encoded := fun i t => mapStep pack (step i (unpack t))
+  have link (n : Nat) (x : σ) : loopId encoded n (pack x) = pack (loopId step n x) := by
+    induction n generalizing x with
+    | zero => rfl
+    | succ n ih =>
+      rw [loopId, loopId, show encoded (n+1) (pack x) = mapStep pack (step (n+1) x) by
+        simp only [encoded, inv]]
+      cases step (n+1) x with
+      | done => rfl
+      | yield y => exact ih y
+  change k (loopId step r.size s) = k (unpack (loopId encoded r.size (pack s)))
+  rw [link, inv]
+
+theorem encBind (pack : σ → τ) (x : May α) (k : α → May (ForInStep σ)) :
+    encTurn pack (x >>= k) = (x >>= fun a => encTurn pack (k a)) := by cases x <;> rfl
+
+theorem encPure (pack : σ → τ) (step : ForInStep σ) :
+    encTurn pack (pure step) = pure (mapStep pack step) := by cases step <;> rfl
+
+theorem encFail (pack : σ → τ) (e : List Nat) :
+    encTurn pack (throw e) = throw e := rfl
+
+theorem encBranch (pack : σ → τ) (p : Prop) [Decidable p] (x y : May (ForInStep σ)) :
+    encTurn pack (if p then x else y) = if p then encTurn pack x else encTurn pack y := by
+  split <;> rfl
+
+theorem mapBranch (pack : σ → τ) (p : Prop) [Decidable p] (x y : Id (ForInStep σ)) :
+    mapStep pack (if p then x else y) = if p then mapStep pack x else mapStep pack y := by
+  split <;> rfl
+
+theorem mapBind (pack : σ → τ) (x : Id α) (k : α → Id (ForInStep σ)) :
+    mapStep pack (Bind.bind (m := Id) x k) =
+      Bind.bind (m := Id) x (fun a => pure (mapStep pack (k a))) := rfl
+
+theorem mapPure (pack : σ → τ) (s : ForInStep σ) :
+    mapStep pack (pure (f := Id) s) = mapStep pack s := rfl
+
 open Lean Meta Elab Command
+
+-- Only the right spine created by the elaborator is part of the encoding.
+-- A mutable variable can itself contain an ordinary pair.
+private def repack? (e : Expr) (start : Nat) : MetaM (Option Expr) := do
+  let view := e.isAppOfArity ``Core.seq 6
+  unless view || e.isAppOfArity ``Bind.bind 6 do return none
+  let lhs := e.getArg! 4
+  if view && !lhs.isAppOfArity ``run 2 then return none
+  let loop := if view then lhs.appArg! else lhs
+  unless loop.isAppOfArity ``ForIn.forIn 8 do return none
+  let inst := loop.getArg! 3
+  let rule ← if view && inst.isConstOf ``Surface.StdDo.range then pure ``transport
+    else if inst.isConstOf ``Explicit.rangeMay then pure ``transportMay
+    else if inst.isConstOf ``Explicit.rangeId then pure ``transportId
+    else return none
+  let s := loop.getArg! 6
+
+  let mut t := s
+  let mut fields := #[]
+  while t.isAppOfArity ``MProd.mk 4 do
+    fields := fields.push (t.getArg! 2)
+    t := t.appArg!
+  if fields.isEmpty then return none
+  fields := fields.push t
+  let ctx ← getLCtx
+  -- A nested loop rebinds the same variables in MProd order. Look up
+  -- their first local binding to recover the outer declaration order.
+  -- After a preceding loop the initializer can be a projection. Recover
+  -- its name from the unpacking lets in the turn (fst, tail, fst, ...).
+  -- This is a layout heuristic only. The inverse proof is independent of
+  -- the chosen permutation and is checked for each application.
+  let mut names := #[]
+  let mut body := loop.appArg!.getLambdaBody.consumeMData
+  while body.isLet && names.size < 2 * fields.size - 2 do
+    names := names.push body.letName!
+    body := body.letBody!.consumeMData
+  let rank := fun (i : Nat) => Id.run do
+    let x := fields[i]!
+    let name := if x.isFVar then (ctx.get! x.fvarId!).userName
+      else names[min (2*i) (2*fields.size-3)]?.getD .anonymous
+    for d in ctx do
+      if d.index >= start && d.userName == name then return d.index
+    return ctx.numIndices
+  let order := (Array.range fields.size).insertionSort (fun i j => rank i < rank j)
+  let ty := loop.getArg! 4
+  let (pack,target,inv) ← withLocalDeclD `s ty fun v => do
+    let mut parts := #[]
+    let mut tail := v
+    for _ in [1:fields.size] do
+      parts := parts.push (← mkAppM ``MProd.fst #[tail])
+      tail ← mkAppM ``MProd.snd #[tail]
+    parts := parts.push tail
+    let (tuple,target) ← mkProdMkN (order.map (parts[·]!)) .zero
+    return (← mkLambdaFVars #[v] tuple, target, ← mkLambdaFVars #[v] (← mkEqRefl v))
+  let unpack ← withLocalDeclD `t target fun v => do
+    let mut parts := fields
+    let mut tail := v
+    for i in order.pop do
+      parts := parts.set! i (← mkAppM ``Prod.fst #[tail])
+      tail ← mkAppM ``Prod.snd #[tail]
+    parts := parts.set! order.back! tail
+    let mut out := parts.back!
+    for a in parts.pop.reverse do out ← mkAppM ``MProd.mk #[a,out]
+    mkLambdaFVars #[v] out
+  return some (← mkAppM rule #[pack, unpack, inv, loop.getArg! 5, s, loop.appArg!, e.appArg!])
+
+private def rewriteProof (pf : Expr) : MetaM Simp.Step := do
+  return .visit {expr := (← inferType pf).appArg!, proof? := some pf}
 
 /-- Zeta and beta reduce the elaborator's local join points. Rewrite a
     legacy loop before simplifying its children so that its continuation
     can be transported together with the accumulator. -/
-def normalize (v : Expr) : MetaM Simp.Result := do
+def normalize (v : Expr) (comparison := false) : MetaM Simp.Result := do
+  let start := (← getLCtx).numIndices
   let mut rules : SimpTheorems := {}
-  for th in [``bind, ``bindView, ``legacy, ``forRange, ``pureView,
+  for th in [``bind, ``bindView, ``indexUnit, ``rangeMay, ``rangeId, ``forRange, ``pureView,
       ``lift, ``liftView, ``fail, ``branch] do
     rules ← rules.addConst th (post := false)
   for th in [``runView, ``guard, ``seqRet, ``seqFail, ``assoc, ``callBind,
       ``finishSeq, ``finishBranch, ``finishFail, ``finishDone, ``finishYield,
-      ``id_eq, ``sizeRange, ``Nat.mul_one, ``Nat.zero_add,
+      ``encBind, ``encPure, ``encFail, ``encBranch, ``mapBranch, ``mapBind, ``mapPure, ``mapStep.eq_1, ``mapStep.eq_2,
+      ``mulOne, ``addMod, ``expect, ``id_eq, ``Explicit.index.eq_def, ``indexCancel,
+      ``sizeRange, ``sizeOffset, ``sizeStride, ``Nat.sub_zero, ``Nat.add_sub_cancel, ``Nat.div_one,
+      ``Nat.mul_one, ``Nat.zero_add,
       ``getFin, ``getUSize, ``getArray, ``setArray] do
     rules ← rules.addConst th
-  let ctx ← Simp.mkContext (config := {zeta := false, implicitDefEqProofs := false}) (simpTheorems := #[rules])
+  if comparison then
+    for th in [``seqId, ``seqBranch, ``stepBranch, ``stepSeq, ``stepFail, ``mayPure, ``mayId, ``mayFail,
+        ``mayAssoc, ``mayBranch, ``idBranch, ``stop, ``resume, ``newArray, ``retBool, ``branchLength, ``andBranch, ``Bool.and_true] do
+      rules ← rules.addConst th
+  let ctx ← Simp.mkContext (config := {zeta := comparison, implicitDefEqProofs := false}) (simpTheorems := #[rules])
   let methods := Simp.mkDefaultMethodsCore #[]
+  let source := v.getUsedConstants
+  let legacy := source.contains ``MProd
   let pre : Simp.Simproc := fun e => do
+    -- The reader recognizes min remaining count by the count atom.
+    -- Give closed ranges the same numeral in the loop and its index.
+    if !source.contains ``run && e.isAppOfArity ``Std.Legacy.Range.size 1 then
+      let r := e.appArg!
+      if r.isAppOfArity ``Std.Legacy.Range.mk 4 then
+        if let (some a, some b, some step) := ((r.getArg! 0).nat?, (r.getArg! 1).nat?, (r.getArg! 2).nat?) then
+          return .visit {expr := mkNatLit ((b - a + step - 1) / step)}
+    if e.isAppOfArity ``Explicit.index 2 then
+      let r := e.getArg! 0
+      if r.isAppOfArity ``Std.Legacy.Range.mk 4 && (r.getArg! 2).nat?.any (· != 1) then
+        if let some a := (r.getArg! 0).nat? then
+          if let some b := (r.getArg! 1).nat? then
+            if max a b + (r.getArg! 2).nat?.getD 0 < 2^256 then
+              let lemma := mkAppN (mkConst ``indexStrideWord) e.getAppArgs
+              let lemma := mkApp lemma (← mkDecideProof (← inferType lemma).bindingDomain!)
+              return ← rewriteProof (mkApp lemma (← mkDecideProof (← inferType lemma).bindingDomain!))
+        let lemma := mkAppN (mkConst ``indexStride) e.getAppArgs
+        return ← rewriteProof (mkApp lemma (← mkDecideProof (← inferType lemma).bindingDomain!))
+    if e.isAppOfArity ``indexed 4 then
+      let r := e.getArg! 1
+      if r.isAppOfArity ``Std.Legacy.Range.mk 4 && !((r.getArg! 0).nat? == some 0 && (r.getArg! 2).nat? == some 1) then
+        let stop ← whnf (r.getArg! 1)
+        if stop.nat?.any (· ≤ 2^256) then
+          let lemma := mkAppN (mkConst ``wordIndex) e.getAppArgs
+          let h ← mkDecideProof (← inferType lemma).bindingDomain!
+          return ← rewriteProof (mkApp lemma h)
+      return ← rewriteProof (mkAppN (mkConst ``indexed.eq_def) e.getAppArgs)
+    if let .letE _ ty val body _ := e then
+      if source.contains ``run && ty.isConstOf ``Bool then return .visit {expr := body.instantiate1 val}
+    -- The Core reader needs literal constants and exposed Boolean guards.
+    if let .const c _ := e then
+      let env ← getEnv
+      if Surface.Forward.pureHelpers.hasTag env c then
+        if let some (.defnInfo d) := env.find? c then
+          if d.type.isConstOf ``Nat && d.value.nat?.isSome then return .visit {expr := d.value}
+    if let some pf ← repack? e start then return ← rewriteProof pf
+    if e.isAppOfArity ``mapStep 4 && e.appArg!.isAppOfArity ``_root_.ite 5 then
+      let x := e.appArg!
+      return ← rewriteProof (← mkAppM ``mapBranch #[e.getArg! 2, x.getArg! 1, x.getArg! 3, x.getArg! 4])
+    if e.isAppOfArity ``run 2 then
+      let x := e.appArg!
+      if x.getAppNumArgs ≥ 2 && x.getAppFn.constName?.any (·.getPrefix == `Tarn.Core) &&
+          (x.getArg! 0).isConstOf ``Action then
+        let inst ← synthInstance (mkApp (mkConst ``MonadTarn) (mkConst ``View))
+        return .visit {expr := mkAppN x.getAppFn ((x.getAppArgs.set! 0 (mkConst ``View)).set! 1 inst)}
+      if x.isAppOfArity ``Bind.bind 6 && (x.getArg! 0).isConstOf ``Action then
+        return ← rewriteProof (← mkAppM ``bind #[x.getArg! 4, x.getArg! 5])
+      if x.isAppOfArity ``_root_.ite 5 then
+        return ← rewriteProof (← mkAppM ``branch #[x.getArg! 1, x.getArg! 3, x.getArg! 4])
+      if let some m ← matchMatcherApp? x then
+        if let some b ← reduceRecMatcher? x then return .visit {expr := mkApp e.appFn! b}
+        if let #[d] := m.discrs then
+          let ty ← inferType d
+          if ty.isAppOf ``Option then
+            let k ← withLocalDeclD `o ty fun v => mkLambdaFVars #[v] {m with discrs := #[v]}.toExpr
+            return ← rewriteProof (← mkAppM ``splitOption #[d,k])
+      if !x.isLet && (← inferType x).isAppOf ``View then return .visit {expr := x}
     -- Float shared computations out of the wrappers by conversion. Reduce
     -- aliases, tuple projections and join points without duplicating a call
     -- such as closeEnough in the condition and both loop exits.
-    if (e.isAppOfArity ``run 2 || e.isAppOfArity ``finish 4) && e.appArg!.isLet then
+    if (e.isAppOfArity ``run 2 || e.isAppOfArity ``finish 4 ||
+        e.isAppOfArity ``mapStep 4 || e.isAppOfArity ``encTurn 4) && e.appArg!.isLet then
       let .letE n ty val body nd := e.appArg! | unreachable!
-      if val.isApp && ![``OfNat.ofNat, ``Prod.fst, ``Prod.snd, ``MProd.fst, ``MProd.snd].any val.isAppOf then
+      if ty.isConstOf ``Bool then return .visit {expr := mkApp e.appFn! (body.instantiate1 val)}
+      if (legacy && !val.isLambda) || val.isApp &&
+          ![``OfNat.ofNat, ``Prod.fst, ``Prod.snd, ``MProd.fst, ``MProd.snd].any val.isAppOf then
         return .visit {expr := .letE n ty val (mkApp e.appFn! body) nd}
       return .visit {expr := mkApp e.appFn! (body.instantiate1 val)}
     -- Expose the instance projection by conversion. Stop at May binds
     -- and scalar operations so callBind sequences failures left to right.
-    if e.getAppNumArgs == 6 && (e.getArg! 2).isAppOf ``May &&
+    if e.getAppNumArgs == 6 && ((e.getArg! 2).isAppOf ``May || (e.getArg! 2).isAppOf ``Action) &&
         [``HAdd.hAdd, ``HSub.hSub, ``HMul.hMul, ``HDiv.hDiv, ``HMod.hMod].any e.isAppOf then
-      let b ← withCanUnfoldPred (fun _ c => pure (c.name != ``Bind.bind &&
+      let b ← withCanUnfoldPred (fun _ c => pure (c.name != ``Bind.bind && c.name != ``liftM &&
         c.name.getPrefix != ``Checked.Arithmetic)) (limited .default (whnf e))
       if b != e then return .visit {expr := b}
     methods.pre e
   let (result, _) ← Simp.main v ctx {} {methods with pre}
   let used := result.expr.getUsedConstants
-  if used.contains ``GetElem.getElem || used.contains ``GetElem?.getElem! then
+  if !comparison && source.contains ``run && (used.contains ``GetElem.getElem || used.contains ``GetElem?.getElem!) then
     throwError "Tarn: expected a checked array read, use let x ← xs[i] with a Nat index"
-  if used.contains ``run || used.contains ``finish then
+  if used.contains ``run || used.contains ``finish || used.contains ``ForIn.forIn then
     throwError "Tarn: could not normalize this do action to Core"
   return result
 
@@ -174,7 +532,7 @@ def normalize (v : Expr) : MetaM Simp.Result := do
 def equation (n : Name) : CommandElabM Name := do
   let name := n ++ `stdCore
   if (← getEnv).contains name then return name
-  let .defnInfo d ← getConstInfo n | throwError "expected a View definition"
+  let .defnInfo d ← getConstInfo n | throwError "expected a definition"
   let (type, value) ← liftTermElabM do
     let result ← normalize d.value
     let type ← mkEq (mkConst n (d.levelParams.map mkLevelParam)) result.expr

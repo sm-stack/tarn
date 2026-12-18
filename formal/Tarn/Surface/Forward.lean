@@ -1,4 +1,5 @@
 import Tarn.Core
+import Tarn.Surface.Read.StdDoDiff
 import Tarn.Surface.SurfaceAbi
 
 namespace Tarn.Surface.Forward
@@ -189,22 +190,6 @@ private partial def breaks (xs : List Stmt) : Bool :=
     | .uncheckedBlock body => breaks body
     | .cond _ a b => breaks a || breaks b
     | _ => false
-
--- Only in the generated arithmetic application. There is no new HAdd.
-namespace Math
-scoped instance : Checked.Arithmetic Nat where
-  add x y := .ok (x+y)
-  sub x y := .ok (x-y)
-  mul x y := .ok (x*y)
-  div x y := .ok (x/y)
-  mod x y := .ok (x%y)
-scoped instance : Checked.Arithmetic Word where
-  add x y := .ok (x+y)
-  sub x y := .ok (x-y)
-  mul x y := .ok (x*y)
-  div x y := .ok (x/y)
-  mod x y := .ok (x%y)
-end Math
 
 -- Check tagged arithmetic trees recursively, stopping only at language
 -- primitives and library leaves registered at their definitions.
@@ -819,15 +804,18 @@ private def indices (e : Expr) : MetaM Expr :=
         mkLambdaFVars args k
     return .done (mkApp x.appFn! turn))
 
-elab:max "kernel_do " block:doSeq : term <= expected => do
-  let ty ← instantiateMVars expected
-  let isId := ty.isAppOf ``Id
-  unless isId || ty.isAppOf ``May || ty.isAppOf ``Except do
-    throwError "kernel_do requires a May, Id or Except return type"
-  let tree ← parseBlock [] block false true true
-  let e ← elabTermEnsuringType (← lowerExplicit isId #[] tree .final) expected
-  synthesizeSyntheticMVarsNoPostponing
-  indices (← instantiateMVars e)
+elab:max "kernel_do " block:doSeq : term <= expected =>
+  Read.StdDo.Diff.check block expected true do
+    let ty ← instantiateMVars expected
+    let isId := ty.isAppOf ``Id
+    unless isId || ty.isAppOf ``May || ty.isAppOf ``Except do
+      throwError "kernel_do requires a May, Id or Except return type"
+    let tree ← parseBlock [] block false true true
+    let e ← elabTermEnsuringType (← lowerExplicit isId #[] tree .final) expected
+    synthesizeSyntheticMVarsNoPostponing
+    let raw ← instantiateMVars e
+    let value ← indices raw
+    return (value, tarn.stdDoDiff.get (← getOptions) && value != raw)
 
 -- A mutable binding can take ownership of a parameter only if the
 -- continuation no longer uses it. Check binding identities after elaboration.
@@ -839,27 +827,23 @@ private def reusesArray : Expr → Bool
       | _ => false
   | _ => false
 
-private def wrappingNatInstances : List Name :=
-  [``View.instAddNat, ``View.instSubNat, ``View.instMulNat, ``View.instDivNat, ``View.instModNat,
-   ``View.instAndOpNat, ``View.instOrOpNat, ``View.instXorOpNat, ``View.instShiftLeftNat,
-   ``View.instShiftRightNat]
-
-elab:max "tarn_do " block:doSeq : term <= expected => do
-  unless (← instantiateMVars expected).isAppOf ``View do
-    throwError "tarn_do requires a View return type; low-level May/Id kernels use kernel_do"
-  let tree ← parseBlock [] block false
-  let code ← lowerBlock true #[] tree .final
-  let saved := instanceExtension.getState (← getEnv)
-  let math := wrappingNatInstances.foldl Instances.eraseCore saved
-  modifyEnv fun e => instanceExtension.modifyState e (fun _ => math)
-  try
-    let e ← elabTermEnsuringType code expected
-    synthesizeSyntheticMVarsNoPostponing
-    let e ← instantiateMVars e
-    if (e.find? reusesArray).isSome then
-      throwError "tarn_do: non-linear array alias, use indexing or update the original array"
-    return initialState e
-  finally
-    modifyEnv fun e => instanceExtension.modifyState e (fun _ => saved)
+elab:max "tarn_do " block:doSeq : term <= expected =>
+  Read.StdDo.Diff.check block expected false do
+    unless (← instantiateMVars expected).isAppOf ``View do
+      throwError "tarn_do requires a View return type; low-level May/Id kernels use kernel_do"
+    let tree ← parseBlock [] block false
+    let code ← lowerBlock true #[] tree .final
+    let saved := instanceExtension.getState (← getEnv)
+    let math := StdDo.wrappingNatInstances.foldl Instances.eraseCore saved
+    modifyEnv fun e => instanceExtension.modifyState e (fun _ => math)
+    try
+      let e ← elabTermEnsuringType code expected
+      synthesizeSyntheticMVarsNoPostponing
+      let e ← instantiateMVars e
+      if (e.find? reusesArray).isSome then
+        throwError "tarn_do: non-linear array alias, use indexing or update the original array"
+      return (initialState e, false)
+    finally
+      modifyEnv fun e => instanceExtension.modifyState e (fun _ => saved)
 
 end Tarn.Surface.Forward
