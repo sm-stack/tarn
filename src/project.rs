@@ -196,6 +196,26 @@ fn valid_name(name: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
 }
 
+fn init_library_config(
+    manifest_dir: &str,
+    has_local_formal: bool,
+    release_git: Option<&str>,
+    release_rev: Option<&str>,
+) -> String {
+    if !has_local_formal {
+        if let (Some(git), Some(rev)) = (release_git, release_rev) {
+            if !git.is_empty() && !rev.is_empty() {
+                return format!(
+                    "tarn_git = {}\ntarn_rev = {}",
+                    toml::Value::String(git.into()),
+                    toml::Value::String(rev.into())
+                );
+            }
+        }
+    }
+    format!("tarn_path = {}", toml::Value::String(manifest_dir.into()))
+}
+
 fn init(dir: &Path) -> Result<()> {
     if dir.join("Tarn.toml").exists() || dir.join("src/Main.lean").exists() {
         return Err("Tarn.toml or src/Main.lean already exists".into());
@@ -208,11 +228,18 @@ fn init(dir: &Path) -> Result<()> {
         .filter(|s| valid_name(s))
         .unwrap_or("contract");
     let root = env!("CARGO_MANIFEST_DIR");
+    let has_local = Path::new(root).join("formal/lakefile.toml").is_file();
+    let library = init_library_config(
+        root,
+        has_local,
+        option_env!("TARN_RELEASE_GIT"),
+        option_env!("TARN_RELEASE_REV"),
+    );
     let config = format!(
         r#"name = "{name}"
 entry = "add"
 optimizer_runs = 200
-tarn_path = {}
+{library}
 
 [[test]]
 name = "two plus three"
@@ -224,8 +251,7 @@ returns = [5]
 name = "short call"
 fn = "add"
 revert = ""
-"#,
-        toml::Value::String(root.into())
+"#
     );
     fs::write(dir.join("Tarn.toml"), config)?;
     fs::write(dir.join("src/Main.lean"), include_str!("project/Main.lean"))?;
@@ -962,4 +988,26 @@ fn ship_usage_and_invalid_options() {
         let err = execute(&args).unwrap_err().to_string();
         assert!(err == HELP || err.contains("--runs expects"), "{err}");
     }
+}
+
+#[test]
+fn init_library_config_uses_release_pin_when_local_formal_missing() {
+    let local = init_library_config(
+        "/repo",
+        true,
+        Some("https://github.com/sm-stack/tarn.git"),
+        Some("deadbeef"),
+    );
+    assert_eq!(local, "tarn_path = \"/repo\"");
+
+    let release = init_library_config(
+        "/runner/work/tarn",
+        false,
+        Some("https://github.com/sm-stack/tarn.git"),
+        Some("deadbeef"),
+    );
+    assert_eq!(
+        release,
+        "tarn_git = \"https://github.com/sm-stack/tarn.git\"\ntarn_rev = \"deadbeef\""
+    );
 }

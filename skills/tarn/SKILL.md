@@ -1,6 +1,6 @@
 ---
 name: tarn
-description: Write, compile, verify, audit, and prove functional specs for stateless EVM smart contracts in Lean 4 using Tarn (`tarn_do`, `Tarn.Prelude`, `Tarn.Spec`, `Tarn.toml`, Foundry `forge test`, and the `tarn` CLI). Use whenever a task involves authoring Tarn contracts, optimizing EVM gas via Tarn layouts, diagnosing `tarn` build/verify/audit issues, or proving contract specifications with `Tarn.Spec`.
+description: Write, compile, verify, audit, and prove functional specs for stateless EVM smart contracts in Lean 4 using Tarn (`tarn_do`, `Tarn.Prelude`, `Tarn.Spec`, `Tarn.toml`, `tarn test`, Foundry `forge test`, and the `tarn` CLI). Use whenever a task involves authoring Tarn contracts, optimizing EVM gas via Tarn layouts, diagnosing `tarn` build/verify/audit issues, or proving contract specifications with `Tarn.Spec`.
 ---
 
 # Tarn — Verified Lean 4 to EVM Compiler
@@ -11,21 +11,35 @@ inside Lean 4's kernel via translation validation. Compiled bytecode theorems
 depend strictly on `[propext, Quot.sound]` (zero `sorry`, zero `native_decide`,
 zero `solc` in the trust chain).
 
+## Installation
+
+If `tarn` is not on `PATH`:
+- Download a prebuilt release tarball from `https://github.com/sm-stack/tarn/releases` (Linux x86_64/aarch64, macOS Apple Silicon) and put `tarn` on `PATH`, **or** build from source:
+  ```sh
+  git clone https://github.com/sm-stack/tarn && cd tarn
+  cargo build --release -p tarn-lang
+  export PATH="$PWD/target/release:$PATH"
+  ```
+- Install [elan](https://github.com/leanprover/elan) (auto-fetches pinned Lean 4.36.0) and optional [Foundry](https://getfoundry.sh/) (`forge`, `cast`).
+- Run `tarn doctor` to verify tools and library resolution.
+
 ## Quick Workflow
 
-A Tarn project commits only `Tarn.toml` and `src/` (`.tarn/` is generated).
+A Tarn project commits only `Tarn.toml` and `src/` (everything under `.tarn/` is generated).
 
 ```sh
 tarn init mycontract && cd mycontract
-tarn doctor       # checks elan, Lean 4.36.0, Lake, Cargo, Foundry, Tarn lib
-tarn check        # fast elaboration + subset check (no bytecode or proof)
-tarn build        # profile-guided layout search against [[bench]] fixtures
-tarn inspect      # prints ABI, expanded Core entry (--expanded), safety notes, axioms
-tarn verify       # checks .tarn/out/<name>.hex + 2 tamper rejections
-tarn audit        # compares bytes, verifies axioms, replays with leanchecker --fresh
-tarn ship         # runs check -> test -> build -> inspect -> verify -> audit in order
-tarn export --sol # writes standalone Solidity deployment wrapper for Foundry
-forge test -vv    # run full Solidity/Foundry unit, differential, and fuzz tests
+tarn doctor         # checks elan, Lean 4.36.0, Lake, Cargo, Foundry, Tarn lib
+tarn check          # fast elaboration + subset check (no bytecode or proof)
+tarn test           # fast build + [[test]] cases in revm (--fuzz N compares against Lean)
+tarn build          # profile-guided layout search against [[bench]] or [[test]] fixtures
+tarn profile        # gas breakdown per call, opcode class, loop, and frame size
+tarn inspect        # prints ABI, expanded Core entry (--expanded), safety notes, axioms
+tarn verify         # checks .tarn/out/<name>.hex + 2 tamper rejections
+tarn audit          # compares bytes, verifies axioms, replays with leanchecker --fresh
+tarn ship           # runs check -> test -> build -> inspect -> verify -> audit in order
+tarn export --sol   # emits .tarn/out/I<Name>.sol and .tarn/out/<Name>Deploy.sol for Forge
+forge test -vv      # run full Solidity/Foundry unit, differential, and fuzz tests
 ```
 
 - Use `--fast` while iterating (`tarn build --fast`, `tarn ship --fast`).
@@ -56,32 +70,42 @@ def add (a b : U256) : View U256 := tarn_do
 - **Bindings & control flow**:
   - `let x ← expr` sequences a `View`/`May` action (including checked `+`, `-`, `*`, `/`, `%`, unary `-` on `IntN`, `xs.get i`).
   - `let x := expr` binds a pure value (`let mut` for loop state).
-  - Bounded `for i in [lo:hi] do ...` loops with `break`; `while`, `try`, array aliasing, and non-tail `return` outside loops are rejected.
+  - Bounded `for i in [lo:hi] do ...` loops with `break`; `while`, `try`, and memory array aliasing are rejected.
+  - `return` is only allowed in tail position outside loops.
   - Only `let some x ← ... | revert! ...` supports a `|` fallback.
-- **Checked by default**:
-  - `U256` and `IntN bits` arithmetic reverts on overflow/underflow (including `-MIN`, `MIN / -1`) with `Panic(0x11)`, div/mod by zero with `Panic(0x12)`, and array out-of-bounds with `Panic(0x32)`.
+- **Numeric types & arithmetic**:
+  - Real surface numeric types: `U256`, `Surface.Word`, `I128`, `I256`, `IntN bits` (signed lane, multiple of 8), `Address`, `Bool`, `Bytes32`, `BytesN n`, `Fp p`.
+  - `U256` and `IntN bits` are **checked by default**: overflow/underflow (including `-MIN`, `MIN / -1`) reverts with `Panic(0x11)`, div/mod by zero with `Panic(0x12)`, and array out-of-bounds with `Panic(0x32)`.
   - `CallArray.get` returns checked `View β` (`Panic(0x32)` on `i ≥ xs.len`); `CallArray.getUnchecked` requires `[CallCtx]` via `View.withCall` and skips bounds checking.
-  - Opt into wrapping math only via `unchecked do ...` or `Tarn.wadd`/`wsub`/`wmul`/`wdiv`/`wmod`.
+  - Wrapping arithmetic is available via `Surface.Word` (wrapping by default), `unchecked do ...`, `open scoped Tarn.Surface.Unchecked`, or explicit `Tarn.wadd`/`wsub`/`wmul`/`wdiv`/`wmod`.
 - **Strict ABI decoder (stricter than `solc`)**: rejects nonzero `msg.value`, unknown selectors, non-canonical `Address`/`Bool`/`IntN`, `Fp p ≥ p`, unaligned dynamic offsets, and unpadded dynamic `bytes` tails.
 
 ## `Tarn.toml` & Testing Conventions
 
 Place all top-level keys (`name`, `entry`, `optimizer_runs`, `tarn_path` or
 `tarn_git`+`tarn_rev`, `theorems`, `bounded_layout`, `proof_split_segments`)
-**above** the first `[build]` or `[[bench]]` table.
+**above** the first `[build]`, `[[test]]`, or `[[bench]]` table.
 
-- Use `[[bench]]` with `calldata_file = "fixtures/....bin"` to drive profile-guided layout optimization.
-- Use `tarn export --sol` + Foundry (`forge test`) for contract test suites, fuzzing, and differential checks against Solidity/Yul baselines.
+- **Built-in revm tests (`[[test]]`)**: `tarn init` writes starter `[[test]]` cases (`fn`, `args`, `returns`, `revert`, or `calldata_file`) run by `tarn test` and `tarn test --fuzz N`.
+- **Profile-guided optimization (`[[bench]]`)**: use `[[bench]]` with `calldata_file = "fixtures/....bin"` (and optional `weight`) to drive `tarn build` layout selection and `tarn profile`.
+- **Foundry tests**: run `tarn export --sol` (emits `.tarn/out/I<Name>.sol` and `.tarn/out/<Name>Deploy.sol`) and test with `forge test` for full unit, differential, and fuzz suites.
 - For contracts exceeding 24,576 B (EIP-170), set `[build] split = "auto"` and mark cold stages `@[internal]`.
+
+## Do Not
+
+- **Never** weaken a contract spec to `OnSuccess` or `Refines` just to make a proof pass when valid inputs must succeed (`OnSuccess` and `Refines` hold vacuously for a function that always reverts; use `Succeeds` or `RefinesTotal`).
+- **Never** add artificial calldata preconditions to a theorem just to force a proof through.
+- **Never** use `unchecked do`, `open scoped Tarn.Surface.Unchecked`, or `CallArray.getUnchecked` merely to silence a checked-arithmetic or bounds panic without proving the bound.
+- **Never** hand-edit generated files under `.tarn/`.
+- **Never** add `sorry`, `axiom`, `native_decide`, or `Classical.choice` to compilation proofs, and never casually edit the 5 pinned core files (`formal/Tarn/{Lang,Plain,Evm,Core,Check}.lean`).
 
 ## Current Scope & Trust Boundary
 
 - **Stateless `View` today**: storage (`SLOAD`/`SSTORE`), transient storage, events (`LOG*`), `msg.sender`, and state-modifying external `CALL` stay in the calling contract. (Stateful `Tx`, Glamsterdam, and Hegota EIP-8141 Frame transactions are on the roadmap.)
 - **Gasless model**: `Evm.lean` omits gas accounting, physical memory limits, and the 1,024-word stack limit; hashes and precompiles are abstract `Chain` parameters verified against revm/Forge.
-- **Core TCB**: Never modify `formal/Tarn/{Lang,Plain,Evm,Core,Check}.lean` casually (`tarn audit` pins all five files).
 
 ## Deeper References
 
 Load these files only when needed:
-- `references/tarn-do-and-abi.md`: numeric types, `CallArray`, strict ABI rules, `packedLayout!`, `Cursor`, `buffer!`, `table!`, precompiles.
+- `references/tarn-do-and-abi.md`: exact surface types, `CallArray`, strict ABI rules, `packedLayout!`, `Cursor`, `buffer!`, `table!`, precompiles.
 - `references/verification-and-spec.md`: `Tarn.Spec` predicates & bytecode lifts, `vcgen` loop proofs, `leanSPHINCS-160` bridge pattern, Foundry tests, and live `tarn audit`.

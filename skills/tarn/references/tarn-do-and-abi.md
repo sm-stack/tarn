@@ -1,23 +1,32 @@
 # Tarn Language, Types, ABI & Verifier Primitives
 
-## Numeric Types & Checked Arithmetic
+## Surface Types & Arithmetic (`formal/Tarn/Surface/Types.lean`)
 
-| Type | Width / Domain | ABI Type | Notes |
+| Type | Width / Domain | ABI Type | Arithmetic |
 | --- | --- | --- | --- |
-| `U256`, `U8`..`U128` | Unsigned | `uint256`, `uint8`..`uint128` | Checked `+ - * / %` (`Panic(0x11)` / `Panic(0x12)`) |
-| `I8`..`I256` (`IntN bits`) | Signed two's complement | `int8`..`int256` | Checked including `-MIN` and `MIN / -1` (`Panic(0x11)`) |
-| `Address` | 160-bit | `address` | Canonical top 96 zero bits enforced by decoder |
-| `Bool` | 0 or 1 | `bool` | Non-0/1 values revert in decoder |
-| `Bytes32`, `BytesN n` | Fixed bytes | `bytes32`, `bytesN` | Packed hashing takes leading `n` bytes |
-| `Fp p` | Field element `< p` | `uint256` | Decoder rejects `>= p`; use `U256` + `Fp.ofWord` to reduce |
+| `U256` | Unsigned 256-bit (`Word256 .uint`) | `uint256` | Checked `+ - * / %` (`Panic(0x11)` / `Panic(0x12)`) |
+| `Surface.Word` | Unsigned 256-bit (`Word256 .word`) | `uint256` | Wrapping modular arithmetic by default |
+| `I128`, `I256`, `IntN bits` | Signed two's complement (multiple-of-8 ABI lane) | `int128`, `int256`, `int<bits>` | Checked including `-MIN` and `MIN / -1` (`Panic(0x11)`) |
+| `Address` | 160-bit (`val < 2^160`) | `address` | Canonical top 96 zero bits enforced by decoder |
+| `Bool` | `0` or `1` | `bool` | Non-0/1 values revert in decoder |
+| `Bytes32`, `BytesN n` | Fixed bytes (`Word256 .digest` / `n`-byte value) | `bytes32`, `bytes<n>` | Packed hashing takes leading `n` bytes |
+| `Fp p` | Prime field element `< p` | `uint256` | Decoder rejects `>= p`; accept `U256` + `Fp.ofWord` to reduce |
 
-Opt into wrapping arithmetic only inside `unchecked do ...` (opens `scoped Tarn.Surface.Unchecked`) or via `Tarn.wadd`, `Tarn.wsub`, `Tarn.wmul`, `Tarn.wdiv`, `Tarn.wmod`.
+There are **no** `U8`..`U128` or `I8`..`I64` aliases in `Tarn.Surface`; use `U256` (with explicit range checks if needed) and `IntN bits` (e.g., `IntN 8`, `IntN 64`, `I128`, `I256`).
+
+Wrapping arithmetic is available via:
+- `Surface.Word` (wrapping by default),
+- `unchecked do ...` (scoped inside a block),
+- `open scoped Tarn.Surface.Unchecked`, or
+- explicit `Tarn.wadd`, `Tarn.wsub`, `Tarn.wmul`, `Tarn.wdiv`, `Tarn.wmod`.
+
+Only use wrapping math or unchecked reads when the bound is established independently.
 
 ## Arrays, Calldata Arrays & Strict ABI
 
 ### Memory arrays
 - Allocate with `let mut a := Array.replicate N init`, read `a[i]!`, update `a[i] := x`.
-- Inside `tarn_do` (`View`), indexing is bounds-checked (`Panic(0x32)`). No aliasing of memory arrays.
+- Inside `tarn_do` (`View`), indexing is bounds-checked (`Panic(0x32)`). Memory array aliasing is rejected.
 
 ### `CallArray.get` vs `CallArray.getUnchecked`
 ```lean

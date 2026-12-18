@@ -25,10 +25,13 @@ set_option experimental.vcgen true
 ```
 
 ### Five predicates
-- `OnSuccess P x Q`: partial correctness (reverts allowed)
-- `Succeeds P x Q`: total correctness (must return and satisfy `Q`; `Succeeds.onSuccess` weakens to `OnSuccess`)
-- `Refines P x spec` / `RefinesTotal P x spec`: agreement with pure reference function `spec : Call -> α`
-- `RevertsWhen P x (E := fun _ => True)`: mandatory revert with optional payload predicate `E`
+- `OnSuccess P x Q`: partial correctness (if the call returns, `Q` holds; reverts are allowed).
+- `Succeeds P x Q`: total correctness (the call must return and satisfy `Q`; `Succeeds.onSuccess` weakens to `OnSuccess`).
+- `Refines P x spec`: partial agreement with pure reference function `spec : Call -> α` (reverts allowed).
+- `RefinesTotal P x spec`: total agreement with `spec` (must return and equal `spec cd`).
+- `RevertsWhen P x (E := fun _ => True)`: mandatory revert with optional payload predicate `E`.
+
+> **Critical pitfall**: `OnSuccess` and `Refines` are vacuously satisfied by a function that **always reverts**. Never switch a spec from `Succeeds`/`RefinesTotal` to `OnSuccess`/`Refines` just to get a proof to pass when valid inputs are required to return.
 
 ### Three EVM bytecode lift lemmas
 Given `bytecode : ∀ cd, Runs cd code (Outcome.of (entry cd))`:
@@ -41,17 +44,30 @@ Supply `vcgen invariants` with a predicate over the loop index, loop state, and 
 
 Add `theorems = ["my_spec"]` at the top of `Tarn.toml` so `tarn ship` and `tarn audit` check the theorem and report its transitive axioms (`[propext, Classical.choice, Quot.sound]` via `Std.WP`).
 
-## 3. Foundry Testing Workflow
+## 3. Built-in `tarn test` & Foundry Testing Workflow
 
-Export the verified runtime and test with Forge:
+`tarn init` writes `[[test]]` cases in `Tarn.toml`:
+```toml
+[[test]]
+name = "two plus three"
+fn = "add"
+args = [2, 3]
+returns = [5]
 
+[[test]]
+name = "short call"
+fn = "add"
+revert = ""
+```
+Run `tarn test` (or `tarn test --fuzz 128` to differentially fuzz against the Lean evaluator) and `tarn profile` to inspect per-call and per-loop gas.
+
+For production contracts, export the verified runtime and run Foundry (`forge test`):
 ```sh
 tarn build
-tarn export --sol
+tarn export --sol   # emits .tarn/out/I<Name>.sol and .tarn/out/<Name>Deploy.sol
 forge test -vv
 ```
-
-Use Forge for unit tests, revert payload assertions (`Panic(0x11)`/`0x12`/`0x32`), differential tests against Solidity/Yul references, and fuzz suites. Use `[[bench]]` with `calldata_file = "fixtures/....bin"` in `Tarn.toml` for profile-guided optimization.
+Import both generated files in Solidity tests (`import {ISum} from "../.tarn/out/ISum.sol";` and `import {SumDeploy} from "../.tarn/out/SumDeploy.sol";`, then `sum = SumDeploy.deploy();`).
 
 ## 4. Auditing Deployed Bytecode
 

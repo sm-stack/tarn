@@ -133,10 +133,21 @@ fn locate() -> Result<PathBuf> {
 
 pub(super) fn run() -> Result<()> {
     let mut failed = false;
+    let in_project = Path::new("Tarn.toml").exists();
+    let release_pin = (!in_project)
+        .then(|| option_env!("TARN_RELEASE_GIT").zip(option_env!("TARN_RELEASE_REV")))
+        .flatten()
+        .filter(|(g, r)| !g.is_empty() && !r.is_empty());
     let (cwd, pin) = match locate().and_then(|dir| Ok((dir.clone(), library(&dir)?))) {
         Ok((dir, pin)) => {
             println!("  OK  Tarn library {}", dir.display());
             (dir, pin)
+        }
+        Err(_) if release_pin.is_some() => {
+            let (git, rev) = release_pin.unwrap();
+            let short = &rev[..rev.len().min(12)];
+            println!("  OK  Tarn library release pin {short} ({git})");
+            (env::current_dir()?, PIN.to_owned())
         }
         Err(e) => {
             failed = true;
