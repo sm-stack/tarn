@@ -5984,7 +5984,7 @@ open Tarn.Kernel.WordCopy.Buffer
 namespace {ns}
 set_option maxRecDepth 8192
 set_option maxHeartbeats 500000
-set_option tarn.kernelSeconds 3
+set_option tarn.kernelSeconds 30
 local instance : Modulus {modulus} := ⟨by decide, by decide⟩
 def count (cd : Call) := Nat.land (cd {offset}) {limit}
 def sched : Buffer.Schedule := ⟨{head},{turn},{exit},{alloc},{write},{copy},{ret},

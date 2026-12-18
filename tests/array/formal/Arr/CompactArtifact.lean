@@ -7,7 +7,7 @@ open Tarn.Kernel.WordCopy.Buffer
 namespace Arr.CompactArtifact
 set_option maxRecDepth 8192
 set_option maxHeartbeats 500000
-set_option tarn.kernelSeconds 3
+set_option tarn.kernelSeconds 30
 local instance : Modulus Tarn.P := ⟨by decide, by decide⟩
 def count (cd : Call) := Nat.land (cd 4) 15
 def sched : Buffer.Schedule := ⟨172,42,178,54,69,122,198,

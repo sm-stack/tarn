@@ -24,9 +24,9 @@ jobs:
       tag: ${{ steps.rev.outputs.tag }}
     env:
       LEAN_NUM_THREADS: 2
-      CHECK_JOBS: 2
-      CARGO_BUILD_JOBS: 2
-      RAYON_NUM_THREADS: 2
+      CHECK_JOBS: 4
+      CARGO_BUILD_JOBS: 4
+      RAYON_NUM_THREADS: 4
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -50,8 +50,9 @@ jobs:
           path: |
             ~/.elan
             formal/.lake/build
-          key: lean-${{ runner.os }}-${{ hashFiles('formal/lean-toolchain', 'formal/lakefile.toml', 'formal/Tarn/**/*.lean') }}
+          key: lean-${{ runner.os }}-${{ hashFiles('formal/lean-toolchain', 'formal/lakefile.toml', 'formal/Tarn/**/*.lean', 'formal/Test/**/*.lean', 'formal/Test.lean') }}
           restore-keys: |
+            lean-${{ runner.os }}-${{ hashFiles('formal/lean-toolchain', 'formal/lakefile.toml') }}-
             lean-${{ runner.os }}-
 
       - name: Install elan (pinned) and Lean toolchain
