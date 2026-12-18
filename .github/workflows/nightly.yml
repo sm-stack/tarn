@@ -13,8 +13,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  smoke-and-curve:
-    name: Strict smoke suite & Curve audit
+  smoke-and-tarn-git:
+    name: Strict smoke suite & tarn_git end-to-end check
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:
@@ -28,6 +28,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1
+        with:
+          version: v1.7.1
 
       - name: Cache elan and Lean build artifacts
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
@@ -54,14 +56,80 @@ jobs:
           make lean
 
       - name: Run strict smoke suite
-        run: make check-smoke
+        run: /usr/bin/time -v make check-smoke
 
-      - name: Build and audit Curve StableSwap-NG benchmark
-        working-directory: benchmarks/curve-stableswap
+      - name: Verify tarn_git + tarn_rev end-to-end project build
+        env:
+          REPO_SHA: ${{ github.sha }}
+        run: |
+          export PATH="$GITHUB_WORKSPACE/target/release:$PATH"
+          WORK="$(mktemp -d)"
+          trap 'rm -rf "$WORK"' EXIT
+          tarn init "$WORK/gitproj"
+          sed -i.bak \
+            "s|^tarn_path = .*|tarn_git = \"file://$GITHUB_WORKSPACE\"\ntarn_rev = \"$REPO_SHA\"|" \
+            "$WORK/gitproj/Tarn.toml"
+          rm -f "$WORK/gitproj/Tarn.toml.bak"
+          cd "$WORK/gitproj"
+          tarn check
+          tarn test
+
+  benchmarks:
+    name: Audit benchmark (${{ matrix.bench }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        bench:
+          - curve-stableswap
+          - broadcaster
+          - falcon512
+    env:
+      LEAN_NUM_THREADS: 2
+      CHECK_JOBS: 2
+      CARGO_BUILD_JOBS: 2
+      RAYON_NUM_THREADS: 2
+      TARN_STRICT_TRIALS: 1
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1
+        with:
+          version: v1.7.1
+
+      - name: Cache elan and Lean build artifacts
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.elan
+            formal/.lake/build
+          key: nightly-lean-${{ runner.os }}-${{ hashFiles('formal/lean-toolchain', 'formal/lakefile.toml', 'formal/Tarn/**/*.lean') }}
+          restore-keys: |
+            nightly-lean-${{ runner.os }}-
+
+      - name: Install elan (pinned) and Lean toolchain
+        run: |
+          if ! command -v elan >/dev/null 2>&1; then
+            curl -sSf https://raw.githubusercontent.com/leanprover/elan/58e8d545e33641f66dbcbd22c4283109e71757be/elan-init.sh \
+              | sh -s -- -y --no-modify-path --default-toolchain none
+          fi
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+          "$HOME/.elan/bin/elan" toolchain install "$(cat formal/lean-toolchain)"
+
+      - name: Build Tarn CLI and Lean library
+        run: |
+          make build
+          make lean
+
+      - name: Build, verify, audit, and Forge-test ${{ matrix.bench }}
+        working-directory: benchmarks/${{ matrix.bench }}
         run: |
           export PATH="$GITHUB_WORKSPACE/target/release:$PATH"
           tarn check
           tarn build --strict-trials -j 2 --opt-jobs 2
           tarn verify -j 2
           tarn audit --no-cache -j 2
+          tarn export --sol
           forge test -vv

@@ -26,14 +26,16 @@ jobs:
         with:
           fetch-depth: 0
       - id: filter
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
-          if [ "${{ github.event_name }}" != "pull_request" ]; then
+          if [ "$EVENT_NAME" != "pull_request" ]; then
             echo "compiler=true" >> "$GITHUB_OUTPUT"
             echo "website=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          BASE="${{ github.event.pull_request.base.sha }}"
-          CHANGED=$(git diff --name-only "$BASE"...HEAD)
+          CHANGED=$(git diff --name-only "$BASE_SHA"...HEAD)
           if echo "$CHANGED" | grep -qvE '^(website/|skills/|\.claude-plugin/|README\.md$|AGENTS\.md$|docs/|\.github/workflows/docs\.yml$)'; then
             echo "compiler=true" >> "$GITHUB_OUTPUT"
           else
@@ -74,6 +76,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1
+        with:
+          version: v1.7.1
 
       - name: Cache elan and Lean build artifacts
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
@@ -97,14 +101,14 @@ jobs:
 
       - name: Guard Lean sources against forbidden constructs
         run: |
-          if git grep -nE '\b(sorry|native_decide)\b|^axiom\b' -- \
-            'formal/Tarn/*.lean' 'formal/Tarn/**/*.lean' 'tests/**/*.lean' 'examples/**/*.lean' 'benchmarks/**/*.lean'; then
+          if git grep -nE '\b(sorry|native_decide)\b|^[[:space:]]*(private[[:space:]]+)?axiom\b' -- \
+            'formal/Tarn/*.lean' 'formal/Tarn/**/*.lean' 'formal/Test/**/*.lean' 'tests/**/*.lean' 'examples/**/*.lean' 'benchmarks/**/*.lean'; then
             echo "Forbidden proof construct found in Lean sources" >&2
             exit 1
           fi
 
-      - name: Run full make check
-        run: make check
+      - name: Run full make check (with wall-clock and peak RSS telemetry)
+        run: /usr/bin/time -v make check
 
   website-and-skills:
     name: Website build & skill validation

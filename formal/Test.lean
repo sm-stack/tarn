@@ -1,4 +1,5 @@
 import Test.ApPassTest
+import Test.DocSnippets
 import Test.FrameLengthTest
 import Test.ForwardTest
 import Test.CoreTest
