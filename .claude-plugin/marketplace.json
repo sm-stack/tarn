@@ -5,7 +5,7 @@
     "url": "https://github.com/sm-stack/tarn"
   },
   "metadata": {
-    "description": "Official Claude Code plugin for Tarn, the formally verified optimizing Lean 4 to EVM compiler.",
+    "description": "Official Claude Code plugin for Tarn, a formally verified EVM compiler producing optimized bytecode.",
     "version": "0.1.0"
   },
   "plugins": [

@@ -27,9 +27,8 @@ export function Masthead() {
             Easy to prove. Cheaper than Solidity, generated Yul, and hand-written asm.
           </p>
           <p className={styles.abstract}>
-            An optimizing Lean 4 to EVM compiler. Write imperative <code>tarn_do</code>, get
-            profile-guided bytecode and a kernel-checked theorem proving exact equivalence for every
-            call.
+            Verified, optimized EVM bytecode. Write imperative <code>tarn_do</code> and get
+            profile-guided bytecode with a kernel-checked theorem for every call.
           </p>
           <nav aria-label="Getting started" className={styles.links}>
             <Link to="/getting-started/overview">

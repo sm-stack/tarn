@@ -53,7 +53,7 @@ const masthead: MarkdownRenderer = () =>
     paragraph(text('Easy to prove. Cheaper than Solidity, generated Yul, and hand-written asm.')),
     paragraph(
       text(
-        'An optimizing Lean 4 to EVM compiler. Write imperative tarn_do, get profile-guided bytecode and a kernel-checked theorem proving exact equivalence for every call.',
+        'Verified, optimized EVM bytecode. Write imperative tarn_do and get profile-guided bytecode with a kernel-checked theorem for every call.',
       ),
     ),
     paragraph(
