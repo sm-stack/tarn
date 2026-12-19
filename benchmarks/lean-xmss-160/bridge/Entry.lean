@@ -77,13 +77,14 @@ theorem run_leaf (cd : Call) (hc : Matches cd) :
     run concrete (wotsPkFromSig (high 20 (cd 132)) (high 20 (cd 152)) (index cd)
       (payload cd) (slice (dataOf cd) 328 20) (slice (dataOf cd) 348 1600)) =
     if digitSum (messageDigest cd) = 160 then
-      some (high 20 (leaf cd (cd 132) (index cd) (messageDigest cd))) else none := by
+      some (high 20 (leaf cd (cd 132) (wshl 144 (index cd)) (wnot (messageDigest cd)) 348)) else none := by
   have he := index_lt cd
+  have hd : messageDigest cd < 2^256 := Nat.mod_lt _ (by decide)
   rw [wotsPkFromSig, run_bind, run_digits cd hc, digitSum_eq]
   by_cases ht : total (messageDigest cd) = 160 <;>
     simp only [T, total, ne_eq] at ht ⊢ <;> simp only [ht, not_true_eq_false, not_false_eq_true, ite_false, ite_true]
   · rw [run_bind, run_mapM, run_map, run_th, N, chunks_slice chunks_ok _ 348 20 80 (by decide),
-      zip_indices, List.map_map, leaf_eq cd hc _ _ he]
+      zip_indices, List.map_map, leaf_eq cd hc _ _ he _ hd]
     simp only [Function.comp_def, Spec.W, Nat.reduceSub]
     congr 5
   · exact run_pure _ _
@@ -97,7 +98,7 @@ theorem root_eq (x r : Nat) (hx : x < 2^256) (hr : r < 2^256) :
     high_number, high_number, Nat.mod_eq_of_lt hx, Nat.mod_eq_of_lt hr]
   rfl
 
-theorem climb_lt (cd : Call) (seed e v : Nat) : _root_.climb cd seed e v < 2^256 := by
+theorem climb_lt (cd : Call) (seed e v : Nat) : _root_.climb cd seed e 1948 v < 2^256 := by
   rw [_root_.climb, fold_eq, show List.range' 0 (32-0) = List.range 31 ++ [31] by decide,
     List.foldl_append, List.foldl_cons, List.foldl_nil]
   exact Nat.mod_lt _ (by decide)
@@ -119,7 +120,7 @@ theorem accepts_equiv_upstream (cd : Call) (hc : Matches cd) :
     take_slice _ _ (by decide), drop_slice _ _ (by decide), take_slice _ _ (by decide),
     run_leaf cd hc, accepts]
   split
-  · simp only [run_bind, run_pure, opShr]
+  · simp only [run_bind, run_pure, opShr, opShl]
     rw [drop_slice _ _ (by decide), chunks_slice chunks_ok _ 1948 20 32 (by decide),
       ← climb_eq cd hc _ _ he, root_eq _ _ (climb_lt ..) (word_lt cd _)]
     rfl

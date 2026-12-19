@@ -75,13 +75,18 @@ contract LeanXmssTest {
     }
 
     function check(uint256 row, bytes memory data, bool expected) private {
+        uint256 tarnGas;
         for (uint256 i; i < 2; ++i) {
             (bool ok, bytes memory result) = targets[i].staticcall(data);
             uint256 used = vm.lastCallGas().gasTotalUsed;
             if (!ok || result.length != 32 || abi.decode(result, (bool)) != expected) {
                 revert Disagreement(row, i);
             }
-            if (expected) emit log_named_uint(string.concat(name(i), " vector ", vm.toString(row)), used);
+            if (expected) {
+                emit log_named_uint(string.concat(name(i), " vector ", vm.toString(row)), used);
+                if (i == 0) tarnGas = used;
+                else require(tarnGas < used && tarnGas < 19_635, "Tarn gas regression");
+            }
         }
     }
 
@@ -94,11 +99,11 @@ contract LeanXmssTest {
     function testTampering() public {
         bytes memory data = vector(0);
         for (uint256 j; j < 2344; ++j) {
-            uint256 at = j < 40 ? 132 + j : j < 80 ? 228 + j - 40 : 324 + j - 80;
+            uint256 offset = j < 40 ? 132 + j : j < 80 ? 228 + j - 40 : 324 + j - 80;
             bytes1 bit = bytes1(uint8(1 << (j % 8)));
-            data[at] ^= bit;
+            data[offset] ^= bit;
             check(j, data, false);
-            data[at] ^= bit;
+            data[offset] ^= bit;
         }
     }
 

@@ -38,7 +38,7 @@ runtime sizes exclude creation code.
 
 | Benchmark | Domain | Tarn gas | Baseline | Delta | Runtime |
 | --- | --- | ---: | --- | ---: | ---: |
-| [leanXMSS-160](benchmarks/lean-xmss-160/README.md) | Post-Quantum | **26,153** | Upstream Geas (19,635 on `key0_0`) | **+33.20%** | 4,625 B |
+| [leanXMSS-160](benchmarks/lean-xmss-160/README.md) | Post-Quantum | **14,785** | Upstream Geas (19,635 on `key0_0`) | **-24.70%** | 8,653 B |
 | [leanSPHINCS-144](benchmarks/lean-sphincs-144/README.md) | Post-Quantum | **70,642** | Official Solidity (81,822) · ZeroDev asm (70,681) | **-13.7% / -39 gas** | 21,690 B |
 | [leanSPHINCS-160](benchmarks/lean-sphincs-160/README.md) | Post-Quantum | **79,204** | Upstream Solidity (90,020, 10-call mean) | **-12.0%** | 24,558 B |
 | [ML-DSA-44](benchmarks/mldsa/README.md) | Post-Quantum | **1,605,911** | Fireblocks Solidity (1,725,817, 100-KAT mean) | **-6.95%** | 19,843 B |

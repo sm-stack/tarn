@@ -16,7 +16,7 @@ sizes exclude creation code.
 | [Ziren STARK](ziren/README.md) · `CompactShrink` | **9,542,016** raw / 9,845,147 Mode 3 | 48,233 B across 3 contracts | OPSuccinct used 10,580,055 gas raw (−9.81% for Tarn) and 10,790,610 in Mode 3 (−8.76%). | 257 | 5/5 |
 | [Airbender v3](airbender/README.md) · `ethproofs_soundcalc` | **3,218,268** wrapped / 3,056,007 raw | 43,734 B across 2 contracts (raw) | The wrapped call used 3,218,268 gas vs 3,656,477 for ZKsync’s published verifier (generated Yul via `solc --via-ir`, −11.98%). The raw figure (−16.42%) omits the adapter and first registry mark. | 153 | 54/54 |
 | [Curve StableSwap-NG Math](curve-stableswap/README.md) · 13 fixtures covering `get_D`, `get_y` and `get_y_D` on 2-, 3- and 4-coin pools plus `exp` | 35,626 total | 2,272 B | Solidity 0.8.30 (`--via-ir`) used 74,150 gas (−52.0% for Tarn) and 2,825 B. | 11 | 14/14 (5 × 512 = 2,560 fuzz runs) |
-| [leanXMSS-160](lean-xmss-160/README.md) · `key0_0` | 26,153 | 4,625 B | Geas used 19,635 gas in 780 B. On six valid calls Tarn used 156,688 gas vs 117,872 (+32.93%). | 16 | 4/4 |
+| [leanXMSS-160](lean-xmss-160/README.md) · `key0_0` | 14,785 | 8,653 B | Tarn saved 24.70% against Geas (19,635 gas in 780 B). On six valid calls Tarn used 88,435 gas vs 117,872 (−24.97%). | 67 | 4/4 |
 | [Nitro P-384](nitro-p384/README.md) · 5 signatures | 13,866,000 hinted (~2.77M/sig) / 27,183,950 Jacobian (~5.44M/sig) | 4,017 B / 4,896 B | Hinted saved 43.97% vs Base Solidity (24,749,459). Jacobian is a separate hintless mechanism (2,580 B calldata, −98.15% vs hinted; no hintless baseline in Base). | 33 / 32 | 18/18 combined |
 
 <details>
@@ -35,7 +35,7 @@ sizes exclude creation code.
 | Ziren · sat_1 | `bc1073ea37dbd807a75a5e61532bad2a6a4ed891dd90a1f6ab77f27887ab2540` |
 | Airbender · Main | `99135a2aefb6e6ca5086f92117b49d15e70a6128ff9d5a941c968c038d380495` |
 | Airbender · satellite | `5694fe1e3841d3e00b5d4f9885200a3555f0e5f141d73882c220a7188ba09419` |
-| leanXMSS-160 | `e7e5146b10742cc194b345d29c92ef91f0aa150551e8012a10d1d7f401e7dcba` |
+| leanXMSS-160 | `fd5127abd44d341169d37439ea311185cd3d609d4727441f5ab1eeb67a2b891c` |
 | Nitro P-384 · hinted | `dcf29960018f03a96d5eab70885f567f0be061b992f8e71936b072c98f740bc0` |
 | Nitro P-384 · Jacobian | `2f077403e3b855fe9622b513543288c9ebfb227dbd0c74deafa469539d84582e` |
 
@@ -63,7 +63,9 @@ require separate evidence.
   implies valid ABI input and upstream acceptance. Exact boolean equivalence
   requires canonical calls.
 - **leanXMSS-160** uses the same three dynamic ABI arguments as upstream
-  Geas. Its [bridge](lean-xmss-160/bridge/Bridge.lean) proves exact results
+  Geas. Inlining 80 chains saves execution gas on every valid fixture.
+  CREATE costs 1,764,927 gas for Tarn and 188,217 for Geas.
+  Its [bridge](lean-xmss-160/bridge/Bridge.lean) proves exact results
   on canonical calls and recovers the ABI and upstream acceptance from any
   return of one, assuming matching Keccak. Signers must track leaf use.
 - **ML-DSA-44** includes a separate 483 B Solidity adapter in the adapted

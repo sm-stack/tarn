@@ -77,7 +77,7 @@ export const benchmarks: Benchmark[] = [
     measurements: [
       {
         label: 'vs upstream Geas',
-        tarn: 26_153,
+        tarn: 14_785,
         baseline: {
           name: 'leanXMSS Geas',
           kind: 'Hand-written asm',
@@ -86,15 +86,14 @@ export const benchmarks: Benchmark[] = [
             'https://github.com/ethereum/lean-xmss/tree/3b90ffe0b12ca3686240cb4024d1c30a3e7bc345/evm',
           repoLabel: 'ethereum/lean-xmss',
         },
-        delta: '+33.20%',
-        dearer: true,
+        delta: '-24.70%',
       },
     ],
-    runtime: '4,625 B (Geas 780 B)',
-    proofModules: '16',
+    runtime: '8,653 B (Geas 780 B)',
+    proofModules: '67',
     forge: '4/4',
     tradeoffs: [
-      'Tarn uses 32.93% more gas across six valid calls. Signers must never reuse a leaf index.',
+      'Tarn saves 24.97% across six valid calls. CREATE costs 1,764,927 gas vs 188,217 for Geas.',
     ],
     note: 'The bridge proves that a return of one implies valid ABI and upstream acceptance under matching Keccak.',
     href: '/benchmarks/lean-xmss-160',

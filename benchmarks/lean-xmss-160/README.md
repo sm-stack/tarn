@@ -10,26 +10,34 @@ addresses and WOTS+C with 80 base-4 digits and target sum 160.
 
 ## Osaka measurements
 
-Tarn uses **26,153 gas** on `key0_0`, 6,518 more than Geas (+33.20%).
-The optimizer used rows 0 and 2. The six accepted calls cost 32.93% more
-in total. Forge reports callee execution through `vm.lastCallGas()`,
+Tarn uses **14,785 gas** on `key0_0`, 4,850 less than Geas (24.70%).
+The optimizer used rows 0 and 2. Tarn saves 29,437 gas (24.97%) across
+all six accepted calls. Forge reports callee execution through `vm.lastCallGas()`,
 excluding transaction, calldata and caller overhead. Upstream's [roughly 19.8k gas](https://github.com/ethereum/lean-xmss/tree/3b90ffe0b12ca3686240cb4024d1c30a3e7bc345#readme)
 is a warm call on Prague, including caller overhead.
 
 | Upstream vector | Tarn gas | Geas gas |
 | --- | ---: | ---: |
-| `key0_0` | 26,153 | 19,635 |
-| `key0_1` | 26,124 | 19,637 |
-| `key1_2` | 26,067 | 19,657 |
-| `key1_3` | 26,095 | 19,632 |
-| `key2_4` | 26,161 | 19,678 |
-| `second_randomizer` | 26,088 | 19,633 |
-| **Total** | **156,688** | **117,872** |
+| `key0_0` | 14,785 | 19,635 |
+| `key0_1` | 14,772 | 19,637 |
+| `key1_2` | 14,692 | 19,657 |
+| `key1_3` | 14,706 | 19,632 |
+| `key2_4` | 14,774 | 19,678 |
+| `second_randomizer` | 14,706 | 19,633 |
+| **Total** | **88,435** | **117,872** |
 
 | Runtime | Bytes | CREATE gas | SHA-256 of runtime bytes |
 | --- | ---: | ---: | --- |
-| Tarn | 4,625 | 958,217 | `e7e5146b10742cc194b345d29c92ef91f0aa150551e8012a10d1d7f401e7dcba` |
+| Tarn | 8,653 | 1,764,927 | `fd5127abd44d341169d37439ea311185cd3d609d4727441f5ab1eeb67a2b891c` |
 | Geas | 780 | 188,217 | `2ec3a8ce3312f84dc8423cda392df95d0b92a5129d6b686b343648a8a626883d` |
+
+The verifier shifts the leaf index and complements the digest once.
+Each two-bit digit now gives the remaining chain length directly.
+Inlining `endpoint` specializes all 80 shifts and address suffixes.
+Passing the start offsets to `leaf` and `climb` keeps calldata reads
+near their uses and avoids spilling the authentication path to memory.
+`tarn profile` reports 80 stride-16 switches and 15,923 bytes of EIP-170
+headroom. The larger runtime raises deployment cost.
 
 Both deployments use the same 10-byte init program. The harness checks
 the deployed code hash and the Osaka CREATE formula, including initcode
@@ -40,6 +48,8 @@ for the surrounding instructions emitted by solc 0.8.38.
 (6 true and 27 false). The harness also flips one bit at each of the
 2,344 payload byte positions of row 0 in isolation. Both runtimes return
 false on every mutation and revert without data on 16 malformed calls.
+For each accepted vector the suite requires Tarn to beat both the
+corresponding Geas measurement and 19,635 gas.
 
 ## Canonical Solidity ABI
 
@@ -65,8 +75,9 @@ root yields the 32-byte word zero. A match yields one.
 
 [Sum](bridge/Sum.lean) proves that the parallel masks, additions and
 multiplication in `digitSum` sum exactly the first 80 base-4 digits.
-[Paths](bridge/Paths.lean) proves chain completion, leaf hashing and all
-32 Merkle steps. [Entry](bridge/Entry.lean) relates those operations and
+[Paths](bridge/Paths.lean) proves that each complemented digit is exactly
+`3 - digit`, then proves chain completion, leaf hashing and all 32 Merkle
+steps. [Entry](bridge/Entry.lean) relates those operations and
 the target-sum check to `leanXMSS.Spec.verify`. [ABI](bridge/ABI.lean)
 characterizes every successful return and identifies the verifier of the
 upstream scheme.
@@ -101,6 +112,7 @@ make fetch
 tarn check
 tarn test
 tarn build -j 2 --opt-jobs 2
+tarn profile
 tarn verify -j 2
 tarn audit -j 2
 tarn audit --checker both -j 2  # requires leap-kernel

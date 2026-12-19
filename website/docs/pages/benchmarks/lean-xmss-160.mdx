@@ -6,20 +6,27 @@ showAskAi: false
 
 # leanXMSS-160
 
-On `key0_0`, Tarn uses **26,153 gas** and upstream Geas uses **19,635 gas**.
-Across six valid signatures the totals are 156,688 and 117,872 gas, a
-32.93% premium for Tarn. Both runtimes take the same 2,596-byte calldata.
+On `key0_0`, Tarn uses **14,785 gas** and upstream Geas uses **19,635 gas**.
+Tarn saves **24.70%** on that call and **24.97%** across all six valid
+signatures (88,435 vs 117,872 gas). Both runtimes take the same 2,596-byte calldata.
 
 | Osaka measure | Tarn | Geas |
 | --- | ---: | ---: |
-| Valid call range | 26,067 to 26,161 | 19,632 to 19,678 |
-| Runtime bytes | 4,625 | 780 |
-| CREATE gas | 958,217 | 188,217 |
+| Valid call range | 14,692 to 14,785 | 19,632 to 19,678 |
+| Runtime bytes | 8,653 | 780 |
+| CREATE gas | 1,764,927 | 188,217 |
 
 Foundry measures callee execution without transaction or caller overhead.
 Both deployments use the same ten-byte initialization program. The two
 implementations agree on 33 upstream vectors, 2,344 single-bit mutations
 and 16 malformed calls. See the [measurements and hashes](https://github.com/sm-stack/tarn/tree/main/benchmarks/lean-xmss-160).
+
+## Runtime SHA-256
+
+| Runtime | Digest of decoded bytes |
+| --- | --- |
+| Tarn | `fd5127abd44d341169d37439ea311185cd3d609d4727441f5ab1eeb67a2b891c` |
+| Geas | `2ec3a8ce3312f84dc8423cda392df95d0b92a5129d6b686b343648a8a626883d` |
 
 ## From calldata to a boolean
 
@@ -29,6 +36,11 @@ revert. It sums 80 base-4 digits in parallel within one word. A sum other
 than 160 returns false. Otherwise it completes the WOTS+C chains, compresses
 the 80 endpoints into a leaf and climbs 32 Merkle levels using FIPS 205
 addresses. The result is true exactly when the root matches.
+
+Tarn inlines all 80 chains. Each chain reads a two-bit digit from the
+complemented digest to select its remaining hash steps. The verifier
+computes the shared address prefix once. This saves gas on each valid
+call and increases the size and deployment cost of the runtime.
 
 The [Level 2 proof](https://github.com/sm-stack/tarn/blob/main/benchmarks/lean-xmss-160/bridge/Bridge.lean)
 uses the [pinned Lean verifier](https://github.com/ethereum/lean-xmss/tree/3b90ffe0b12ca3686240cb4024d1c30a3e7bc345/formal).

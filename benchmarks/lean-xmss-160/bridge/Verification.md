@@ -6,24 +6,29 @@ dependencies and previously compiled modules.
 
 | Command | Seconds |
 | --- | ---: |
-| `tarn test` | 1.967 |
-| `tarn build -j 2 --opt-jobs 2` | 561.822 |
-| `tarn verify -j 2` | 51.861 |
-| `tarn audit -j 2` | 112.619 |
-| `tarn audit --checker both -j 2` | 120.727 |
-| `lake build` | 17.939 |
-| `lake env leanchecker --fresh Bridge` | 400.21 |
+| `tarn test` | 0.842 |
+| `tarn build -j 2 --opt-jobs 2` | 17.535 |
+| `tarn profile` | 0.005 |
+| `tarn verify -j 2` | 609.440 |
+| `tarn audit -j 2 --checker both` | 921.828 |
+| `forge test -j 2 -vv` | 0.319 |
+| `lake build` | 493.18 |
+| `lake env leanchecker --fresh Bridge` | 1112.46 |
 
-Tarn accepted 17 of 18 optimization trials with one expected skip.
-All 16 proof modules and both tamper checks passed. The bridge's exported
+Tarn accepted 9 of 11 optimization trials with two expected layout skips
+and no internal errors. The profile reports 80 stride-16 switches.
+All 67 proof modules and both tamper checks passed. The bridge's exported
 graph and frame list matched the contract exports byte for byte.
-The dual replay used
-Lean's checker and leap-kernel, which checked 8,228 declaration groups.
-The audited statement SHA-256 is
+The dual replay used Lean's fresh checker and leap-kernel, which checked
+12,314 declaration groups. All 8,653 bytes matched `Verified.code`.
+
+The runtime SHA-256 is
+`fd5127abd44d341169d37439ea311185cd3d609d4727441f5ab1eeb67a2b891c`.
+The audited theorem statement SHA-256 is
 `77b92a89b71890826b02b8d43daa40bc96b99870f4d96fb367c601bd51dbde06`.
 See the [runtime measurements and security assumptions](../README.md).
 
-## All 84 local theorems
+## All 85 local theorems
 
 | Module | Theorems |
 | --- | --- |
@@ -34,7 +39,7 @@ See the [runtime measurements and security assumptions](../README.md).
 | [Layout](Layout.lean) | `slice_length`, `slice_add`, `take_slice`, `drop_slice`, `flatten_slices`, `chunks_slice`, `zip_indices` |
 | [Oracle](Oracle.lean) | `run_pure`, `run_bind`, `run_map`, `run_mapM`, `run_fold`, `absorb`, `run_hash`, `hash_length`, `concrete_forward` |
 | [Packing](Packing.lean) | `word_be`, `data_slice`, `read_word`, `read_high`, `input_pair`, `input_high`, `input_node`, `input_nat`, `input_map`, `hash_input`, `hash_node`, `fold_eq`, `high_len`, `high_number`, `mask`, `opAdd`, `opMul`, `opSub`, `opShl`, `opShr`, `opAnd`, `opOr` |
-| [Paths](Paths.lean) | `join`, `header_eq`, `zero_suffix`, `chain_suffix`, `tree_suffix`, `fold_high`, `bit_zero`, `run_th`, `endpoint_eq`, `leaf_eq`, `climb_eq` |
+| [Paths](Paths.lean) | `join`, `header_eq`, `zero_suffix`, `chain_suffix`, `tree_suffix`, `fold_high`, `bit_zero`, `run_th`, `complement_digit`, `endpoint_eq`, `leaf_eq`, `climb_eq` |
 | [Sum](Sum.lean) | `digit_sum`, `and_step`, `mask_pair`, `lane_step`, `lane_bounds`, `horizontal`, `fast_sum`, `digitSum_eq` |
 
 ## Lean output
@@ -116,6 +121,7 @@ which accounts for Lean's `_stdin` prefix.
 'Bridge.fold_high' depends on axioms: [propext]
 'Bridge.bit_zero' depends on axioms: [propext, Classical.choice, Quot.sound]
 'Bridge.run_th' depends on axioms: [propext, Quot.sound]
+'Bridge.complement_digit' depends on axioms: [propext, Classical.choice, Quot.sound]
 'Bridge.endpoint_eq' depends on axioms: [propext, Classical.choice, Quot.sound]
 'Bridge.leaf_eq' depends on axioms: [propext, Classical.choice, Quot.sound]
 'Bridge.climb_eq' depends on axioms: [propext, Classical.choice, Quot.sound]

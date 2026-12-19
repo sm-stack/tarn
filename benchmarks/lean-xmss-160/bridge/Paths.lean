@@ -84,23 +84,42 @@ theorem run_th (p a x : Bytes) :
   rw [th, run_map, run_hash concrete concrete_forward]
   rfl
 
+-- Split the word at the low edge of digit i. The quotient of the
+-- complemented word ends in the base-4 complement of that digit.
+theorem complement_digit (d i : Nat) (hd : d < 2^256) (hi : i < 80) :
+    digit (wnot d) i = 3 - digit d i := by
+  let x := 2^(256 - 2*(i+1))
+  have hx : 0 < x := by unfold x; positivity
+  have split : 2^256 = x * (4 * 2^(2*i)) := by
+    unfold x
+    rw [show (4:Nat) = 2^2 by decide, ← pow_add, ← pow_add,
+      show 256 - 2*(i+1) + (2 + 2*i) = 256 by omega]
+  rw [split] at hd
+  have lt : d / x < 4 * 2^(2*i) := (Nat.div_lt_iff_lt_mul hx).mpr (by rwa [Nat.mul_comm])
+  change (2^256 - 1 - d) / x % 4 = 3 - d / x % 4
+  rw [split, Nat.sub_sub, Nat.add_comm 1 d, Nat.mul_sub_div _ _ _ hd]
+  omega
+
 variable (cd : Call) (hc : Matches cd) (seed e : Nat) (he : e < 2^32)
 include hc he
 
-theorem endpoint_eq (d i : Nat) (hi : i < 80) :
-    high 20 (endpoint cd seed e d i) =
+theorem endpoint_eq (d i : Nat) (hd : d < 2^256) (hi : i < 80) :
+    high 20 (endpoint cd seed (wshl 144 e) (wnot d) 348 i) =
       run concrete (Spec.chain (high 20 seed) e i (slice (dataOf cd) (348+20*i) 20)
         (digit d i) 3) := by
-  have cascade : endpoint cd seed e d i =
+  have cascade : endpoint cd seed (wshl 144 e) (wnot d) 348 i =
       foldRange (digit d i) 3 (cd (348+20*i)) (fun j h =>
         digest cd (node seed, header 0 e, Bytes7.ofU32 i, Tarn.Surface.UInt8.ofNat j, node h)) := by
-    have shift : wand (wshr (wsub 254 (wmul 2 i)) d) 3 = digit d i := by
+    have shift : wand (wshr (wsub 254 (wmul 2 i)) (wnot d)) 3 = digit (wnot d) i := by
       rw [show wsub 254 (wmul 2 i) = 256-2*(i+1) by unfold wsub wmul; omega,
         wshr, ite_eq_left (by omega)]
       exact mask _ 2
-    have hd : digit d i < 4 := Nat.mod_lt _ (by decide)
+    have addr : (⟨wshl 144 e⟩ : BytesN 14) = header 0 e := by
+      change _ = (⟨0 ||| wshl 144 e⟩ : BytesN 14)
+      rw [Nat.zero_or]
+    have bound : digit d i < 4 := Nat.mod_lt _ (by decide)
     rw [endpoint, fold_eq]
-    simp only [opAdd, opMul, opSub, opShr, opAnd, shift,
+    simp only [opAdd, opMul, opSub, opShr, opAnd, shift, complement_digit d i hd hi, addr,
       show wadd 348 (wmul 20 i) = 348+20*i by unfold wadd wmul; omega]
     generalize digit d i = k at *
     interval_cases k <;> rfl
@@ -113,30 +132,32 @@ theorem endpoint_eq (d i : Nat) (hi : i < 80) :
   rw [← List.append_assoc (input (Bytes7.ofU32 i)), chain_suffix i j hi hj']
   simp only [List.append_assoc]
 
-theorem leaf_eq (d : Nat) :
-    high 20 (leaf cd seed e d) =
+theorem leaf_eq (d : Nat) (hd : d < 2^256) :
+    high 20 (leaf cd seed (wshl 144 e) (wnot d) 348) =
     (hash (high 20 seed ++ adrs WOTS_PK e ++
       ((List.range 80).map (fun i => run concrete (Spec.chain (high 20 seed) e i
         (slice (dataOf cd) (348+20*i) 20) (digit d i) 3))).flatten)).take 20 := by
   rw [leaf, hash_node cd hc]
-  simp only [input_pair, input_node, input_map, opAdd, header_eq _ _ (by decide : 1 < 256) he,
+  simp only [input_pair, input_node, input_map, opAdd, opShl, opOr,
+    show (⟨wor (wshl 176 1) (wshl 144 e)⟩ : BytesN 14) = header 1 e by rfl,
+    header_eq _ _ (by decide : 1 < 256) he,
     zero_suffix]
   have split80 : List.range 80 = List.range 40 ++ (List.range 40).map (40+·) :=
     @List.range_add 40 40
   rw [split80, List.map_append, List.map_map, List.flatten_append]
   have lo := List.map_congr_left (l := List.range 40)
-    (fun i hi => endpoint_eq cd hc seed e he d i (by have := List.mem_range.mp hi; omega))
+    (fun i hi => endpoint_eq cd hc seed e he d i hd (by have := List.mem_range.mp hi; omega))
   have upper (i : Nat) (hi : i ∈ List.range 40) :
-      high 20 (endpoint cd seed e d (wadd 40 i)) =
+      high 20 (endpoint cd seed (wshl 144 e) (wnot d) 348 (wadd 40 i)) =
       run concrete (Spec.chain (high 20 seed) e (40+i)
         (slice (dataOf cd) (348+20*(40+i)) 20) (digit d (40+i)) 3) := by
     have := List.mem_range.mp hi
-    rw [show wadd 40 i = 40+i by unfold wadd; omega, endpoint_eq cd hc seed e he d _ (by omega)]
+    rw [show wadd 40 i = 40+i by unfold wadd; omega, endpoint_eq cd hc seed e he d _ hd (by omega)]
   rw [lo, List.map_congr_left upper]
   simp only [Function.comp_def, WOTS_PK, adrs, List.append_assoc]
 
 theorem climb_eq (start : Nat) :
-    high 20 (_root_.climb cd seed e start) =
+    high 20 (_root_.climb cd seed e 1948 start) =
     run concrete (Spec.climb (treeNode (high 20 seed)) (high 20 start) e
       ((List.range 32).map fun i => slice (dataOf cd) (1948+20*i) 20)) := by
   rw [_root_.climb, fold_eq, Nat.sub_zero, ← List.range_eq_range', Spec.climb,

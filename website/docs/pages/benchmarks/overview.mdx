@@ -16,7 +16,7 @@ against the upstream implementation it replaces.
 
 ## Key takeaways
 
-- [leanXMSS-160](/benchmarks/lean-xmss-160) uses 26,153 gas on `key0_0`
+- [leanXMSS-160](/benchmarks/lean-xmss-160) uses 14,785 gas on `key0_0`
   against 19,635 for upstream Geas. Both agree on all 33 vectors.
   leanSPHINCS-144 beats Solidity by 13.7% and edges out ZeroDev
   hand-tuned assembly. ML-DSA-44 beats Fireblocks on 100 of 100 KATs (mean
@@ -38,7 +38,7 @@ against the upstream implementation it replaces.
 
 | Benchmark | Tradeoff |
 | --- | --- |
-| leanXMSS-160 | Tarn uses 4,625 B vs 780 B for Geas and 32.93% more gas across six valid calls. |
+| leanXMSS-160 | Tarn uses 8,653 B vs 780 B for Geas and 24.97% less gas across six valid calls. |
 | leanSPHINCS-160 | 18 B under EIP-170; Solidity rejected bad checksums earlier by exiting early. |
 | Falcon-512 | Encoding difference: Tarn takes packed calldata and decompresses `s2` on-chain; `ZKNOX_ethfalcon.verify` uses Solidity ABI with pre-decompressed `s2` words. |
 | Airbender v3 | The wrapped call saves 11.98%. The raw call saves 16.42% and omits the 590 B registry adapter and first mark. |

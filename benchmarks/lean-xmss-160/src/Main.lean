@@ -19,26 +19,27 @@ def digitSum (digestWord : Nat) : Nat :=
 -- ADRSc starts with nine zero bytes, a tag and the big-endian leaf index.
 def header (tag e : Nat) : BytesN 14 := ⟨(tag <<< 176) ||| (e <<< 144)⟩
 
-def endpoint (cd : Call) (seed e d i : Nat) : Nat :=
-  let start := cd (348 + 20*i)
-  let digit := (d >>> (254 - 2*i)) &&& 3
-  let step := fun j h => digest cd (node seed, header 0 e, Bytes7.ofU32 i,
+-- Complementing the digest makes each digit the number of remaining steps.
+def endpoint (cd : Call) (seed addr counts pos i : Nat) : Nat :=
+  let start := cd (pos + 20*i)
+  let steps := (counts >>> (254 - 2*i)) &&& 3
+  let step := fun j h => digest cd (node seed, (⟨addr⟩ : BytesN 14), Bytes7.ofU32 i,
     Tarn.Surface.UInt8.ofNat j, node h)
   let last := fun h => step 2 h
   let two := fun h => last (step 1 h)
-  if digit = 3 then start else
-  if digit = 2 then last start else
-  if digit = 1 then two start else two (step 0 start)
+  if steps = 0 then start else
+  if steps = 1 then last start else
+  if steps = 2 then two start else two (step 0 start)
 
 -- Two packed arrays share a single 1,642-byte hash preimage.
-def leaf (cd : Call) (seed e d : Nat) : Nat :=
-  let lo := mapRange 40 fun i => node (endpoint cd seed e d i)
-  let hi := mapRange 40 fun i => node (endpoint cd seed e d (40+i))
-  digest cd (node seed, header 1 e, Bytes8.zero, lo, hi)
+def leaf (cd : Call) (seed addr counts pos : Nat) : Nat :=
+  let lo := mapRange 40 fun i => node (endpoint cd seed addr counts pos i)
+  let hi := mapRange 40 fun i => node (endpoint cd seed addr counts pos (40+i))
+  digest cd (node seed, (⟨(1 <<< 176) ||| addr⟩ : BytesN 14), Bytes8.zero, lo, hi)
 
-def climb (cd : Call) (seed e start : Nat) : Nat :=
+def climb (cd : Call) (seed e pos start : Nat) : Nat :=
   foldRange 0 32 start fun i h =>
-    let sibling := cd (1948 + 20*i)
+    let sibling := cd (pos + 20*i)
     let right := (e &&& (1 <<< i)) != 0
     digest cd (node seed, header 2 0, Bytes8.tree (i+1) e,
       node (if right then sibling else h), node (if right then h else sibling))
@@ -56,7 +57,7 @@ def accepts (cd : Call) : Nat :=
   if digitSum d = 160 then
     let e := cd 324 >>> 224
     let seed := cd 132
-    let top := climb cd seed e (leaf cd seed e d)
+    let top := climb cd seed e 1948 (leaf cd seed (e <<< 144) (Tarn.wnot d) 348)
     ((top >>> 96) == (cd 152 >>> 96)).toNat
   else 0
 
