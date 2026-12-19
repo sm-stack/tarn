@@ -166,6 +166,32 @@ impl<'a> Builder<'a> {
             | LOp::Word(_)
             | LOp::Num(_) => {}
 
+            LOp::Effect(op, xs, _) => {
+                use crate::graph::Effect::*;
+                let mut args = xs.words();
+                match op {
+                    Caller | Address => self.emit(ops, &[], false, false, r,
+                        if op == Caller { 0x33 } else { 0x30 }, 2, None),
+                    SLoad | TLoad => self.emit(ops, &args, false, false, r,
+                        if op == SLoad { 0x54 } else { 0x5c }, 100, None),
+                    SStore | TStore => {
+                        args.reverse();
+                        self.emit(ops, &args, false, false, None,
+                            if op == SStore { 0x55 } else { 0x5d }, 100, None);
+                    }
+                    Log => {
+                        self.emit(ops, &args[..1], false, false, None, 0x52, 3, Some(U256::ZERO));
+                        let n = args.len() - 1;
+                        args[1..].reverse();
+                        self.emit(ops, &args[1..], false, false, None, 0, 636 + 375 * n as u32, None);
+                        ops.last_mut().unwrap().tail = vec![0x60, 32, 0x5f, 0xa0 + n as u8];
+                    }
+                    Finish | Check | Panic => {
+                        self.emit(ops, &args, false, false, (op == Finish).then_some(id as u32), 0, 0, None);
+                        ops.last_mut().unwrap().tail.clear();
+                    }
+                }
+            }
             LOp::Read(a) => self.emit(ops, &[a], false, false, r, 0x35, 3, None),
             // Each word stored at its place from offset 0, an operation each
             // (`stores`). Then the length and the offset, and KECCAK256: an
@@ -317,6 +343,9 @@ impl<'a> Builder<'a> {
                 });
             }
             LOp::Shr(k, a) => self.emit(ops, &[a], false, false, r, 0x1c, 3, Some(U256::from(k))),
+            // Preserve operand orientation in ordered traces.
+            LOp::Eq(a, b) if self.ordered => self.emit(ops, &[b, a], false, false, r, 0x14, 3, None),
+            LOp::WAdd(a, b) if self.ordered => self.emit(ops, &[b, a], false, false, r, 0x01, 3, None),
             LOp::Eq(a, b) => self.emit(ops, &[a, b], false, true, r, 0x14, 3, None),
             // LT asks whether the top is below the one under it.
             LOp::Lt(a, b) => self.emit(ops, &[b, a], false, false, r, 0x10, 3, None),
@@ -654,13 +683,14 @@ impl<'a> Builder<'a> {
             }
         }
         for instruction in &mut ops[before..] {
-            if instruction.result == r {
+            if instruction.result == r || matches!(op, LOp::Effect(..)) {
                 instruction.traits = Some(op.traits());
             }
         }
         // The checker takes a node for each of these: an addition or a product,
         // and the reduction of a raw calldata word.
         let asks = match self.low.ops[id] {
+            LOp::Effect(..) => false,
             LOp::Add(..) | LOp::AddMod(..) | LOp::MulMod(..) | LOp::Mul(..) | LOp::Shl(1, _) => {
                 true
             }

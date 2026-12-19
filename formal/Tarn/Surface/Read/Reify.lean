@@ -152,6 +152,9 @@ partial def head (env : Array Expr) (e : Expr) : ReadM Expr := do
       enter env fn env args 0
     | .lam .. => enter env fn env args 0
     | .const name us =>
+      if let some inspect := (← get).action? then
+        if let some action ← inspect (e.instantiateRev env) then
+          return ← readAction action
       if [``ForIn.forIn, ``loopExc, ``loopId].contains name then
         throwError "legacy do-loop/ForIn is unsupported, use tarn_do"
       if name.getPrefix == `Tarn.Core then
@@ -321,6 +324,46 @@ partial def head (env : Array Expr) (e : Expr) : ReadM Expr := do
           return ← enter kept term env args 0
       unless f.isLambda || f.getAppFn.isConst do refuse (mkAppN f (args.map (·.instantiateRev env)))
       head #[] (mkAppN f (args.map (·.instantiateRev env)))
+
+/-- Lower one opt-in ordered action using the ordinary scalar and join rules. -/
+partial def readAction (action : ActionHead) : ReadM Expr := do
+  let err := mkApp (mkConst ``List [0]) (mkConst ``Nat)
+  let number (i : Nat) := mkApp (mkConst ``E.num) (mkRawNatLit i)
+  let operand (v : Expr) : ReadM Expr := do return (← nat #[] v).1
+  let bindWord (e : Expr) := wbind (mkApp (mkConst ``WOp.of) e)
+  let guard (c : Expr) (bs : List Nat) (rev := false) : ReadM Unit :=
+    modify fun s => { s with items := s.items.push (.throwIf c (bs, []) rev) }
+  match action with
+  | .unfold body => head #[] body
+  | .result v => return mkApp3 (mkConst ``Except.ok [0,0]) err err v
+  | .fail bs => return mkApp3 (mkConst ``Except.error [0,0]) err err bs
+  | .branch args => mayIf #[] (args.set! 0 (mkApp2 (mkConst ``Except [0,0]) err err)) true
+  | .guard p k =>
+    guard (← test p) [] true
+    head #[] (k.beta #[mkConst ``Unit.unit])
+  | .bind op args k =>
+    let x ← if op == ``E.arg then
+        bindWord (mkApp (mkConst op) (mkRawNatLit (← closed Nat args[0]!)))
+      else if op == ``E.value || op == ``E.size then bindWord (mkConst op)
+      else if op == ``E.hash2 then do
+        let mut slot ← operand args[0]!
+        for key in args[1:] do
+          slot ← bindWord (mkApp2 (mkConst op) (← operand key) slot)
+        pure slot
+      else if op == ``Op.shr then
+        bindWord (mkApp3 (mkConst ``E.op2) (mkConst op) (number 224) (← operand args[0]!))
+      else if op == ``Op.add || op == ``Op.sub then do
+        let a ← operand args[0]!
+        let b ← operand args[1]!
+        let overflow (x y : Expr) := guard (mkApp2 (mkConst ``Cnd.lt) x y) (Surface.panicPayload 0x11)
+        if op == ``Op.sub then overflow a b
+        let z ← bindWord (mkApp3 (mkConst ``E.op2) (mkConst op) a b)
+        if op == ``Op.add then overflow z a
+        pure z
+      else do
+        let xs ← args.mapM operand
+        wbind (mkApp2 (mkConst ``WOp.effect) (mkConst op) (← mkListLit (mkConst ``E) xs.toList))
+    head #[] (k.beta #[← newAtom x false])
 
 /-- Read a saturated Core action. No action is reduced by delta or passed
     to the do reader. Only the operands enter the shared expression reader.
@@ -1345,7 +1388,8 @@ partial def ajoin (result cnd : Expr) (sa sb : Nat) (ia : Array Item) (ra : Opti
   for j in [:ks.size] do
     -- A number both sides give is that number: whether a turn breaks,
     -- where neither side does, stays the 0 that says no turn may.
-    let same := ra.isNone && rb.isNone && (num? oa[j]!.appArg!).isSome &&
+    -- An ordered join always passes its output through the checked frame.
+    let same := (← get).action?.isNone && ra.isNone && rb.isNone && (num? oa[j]!.appArg!).isSome &&
       num? oa[j]!.appArg! == num? ob[j]!.appArg!
     chosen := chosen.push (← if ks[j]! then newArr (db + j)
       else newAtom (if same then oa[j]!.appArg! else mkApp (mkConst ``E.var) (mkRawNatLit (db + j))) false)

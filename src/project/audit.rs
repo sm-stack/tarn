@@ -456,14 +456,22 @@ fn bytecode_axioms(report: &str) -> Result<&str> {
 }
 
 fn core_hashes(core: &Path) -> Result<Vec<(&'static str, String)>> {
-    let mut hashes = Vec::new();
-    for (name, expected) in [
+    verify_pins(core, [
         ("Lang.lean", env!("TARN_CORE_Lang")),
         ("Plain.lean", env!("TARN_CORE_Plain")),
         ("Evm.lean", env!("TARN_CORE_Evm")),
         ("Check.lean", env!("TARN_CORE_Check")),
         ("Core.lean", env!("TARN_CORE_Core")),
-    ] {
+    ], true)
+}
+
+fn verify_pins(
+    core: &Path,
+    pins: impl IntoIterator<Item = (&'static str, &'static str)>,
+    scan_sources: bool,
+) -> Result<Vec<(&'static str, String)>> {
+    let mut hashes = Vec::new();
+    for (name, expected) in pins {
         let source = fs::read(core.join(name))?;
         let actual = format!("{:x}", Sha256::digest(&source));
         if actual != expected {
@@ -472,10 +480,55 @@ fn core_hashes(core: &Path) -> Result<Vec<(&'static str, String)>> {
             )
             .into());
         }
-        scan(Path::new(name), std::str::from_utf8(&source)?)?;
+        if scan_sources {
+            scan(Path::new(name), std::str::from_utf8(&source)?)?;
+        }
         hashes.push((name, actual));
     }
     Ok(hashes)
+}
+
+// Standalone ordered Tx package. Reuse the pinned-core, source hygiene,
+// literal, byte comparison and fresh replay checks. The terminal claim is
+// over TxCall and Own, so the ordinary stateless type probe cannot apply.
+pub(super) fn tx(entry: &str, runtime: &str) -> Result<()> {
+    if !entry.split('.').all(valid_name) {
+        return Err("invalid Tx entry name".into());
+    }
+    let supplied = input(runtime)?;
+    let witness = fs::read_to_string("Witness.lean")?;
+    compare(&supplied, &literal(&witness)?)?;
+    for path in ["Main.lean", "Witness.lean", "Statements.lean"] {
+        scan(Path::new(path), &fs::read_to_string(path)?)?;
+    }
+    let paths = run_command(Command::new("lake").args(["env", "printenv", "LEAN_SRC_PATH"]))?;
+    let core = env::split_paths(String::from_utf8(paths)?.trim())
+        .map(|p| p.join("Tarn"))
+        .find(|p| p.join("TxProto/Machine.lean").is_file())
+        .ok_or("cannot locate TxProto in the Lake source path")?;
+    let mut pins = core_hashes(&core)?;
+    // Checked.lean contains the reviewed surface macros. The project
+    // source scanner forbids user macros, so compare those files by SHA.
+    let tx = env!("TARN_TX_PINS").split(',').map(|pin| pin.split_once('=').unwrap());
+    pins.extend(verify_pins(&core, tx, false)?);
+    lake(&["build", "Statements"])?;
+    let probe = include_str!("TxAudit.lean")
+        .replace("@ENTRY@", entry)
+        .replace("@LENGTH@", &supplied.len().to_string())
+        .replace("@HEX@", &evmrun::to_hex(&supplied));
+    write_changed(".lake/TxAudit.lean", &probe)?;
+    let report = run_command(Command::new("lake").args(["env", "lean", ".lake/TxAudit.lean"]))?;
+    let report = String::from_utf8(report)?;
+    let claim = report.lines().find(|s| s.starts_with("Verified.bytecode Tx kernel type checked "))
+        .ok_or("missing Tx kernel type check")?;
+    lake(&["env", "leanchecker", "--fresh", "Statements"])?;
+    for (name, digest) in &pins {
+        println!("  {name} SHA-256 {digest}");
+    }
+    println!("  {claim}");
+    println!("  {} B · SHA-256 {:x} · {} core pins · fresh Tx replay passed",
+        supplied.len(), Sha256::digest(&supplied), pins.len());
+    Ok(())
 }
 
 impl Project {

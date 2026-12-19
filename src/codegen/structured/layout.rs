@@ -775,6 +775,7 @@ pub(super) fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: 
         focused: turn.is_some_and(|t| t.focused),
         arrays: opt.array_base > 0,
         minus, delayed: HashMap::new(),
+        ordered: b.ordered,
         compact: variant.compact && frame.is_none() && opt.array_base == 0,
         failure: None,
         position,

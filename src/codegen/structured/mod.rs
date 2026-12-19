@@ -495,6 +495,19 @@ impl Mark {
 }
 
 impl Structured {
+    /// Resolve a terminal JOIN against the winning layout. END counts
+    /// instructions from its JUMPDEST, including the destination itself.
+    pub fn terminal_join(&self) -> Option<(usize, usize)> {
+        let [.., join, end] = &self.plan[..] else { return None };
+        if !join.starts_with("JOIN ") { return None; }
+        let steps = end.strip_prefix("END ")?.split_whitespace().next()?.parse().ok()?;
+        self.jumps.iter().find_map(|&at| {
+            let pc = usize::from(u16::from_be_bytes([self.code[at], self.code[at + 1]]));
+            (self.code.get(pc) == Some(&0x5b) && instructions(&self.code[pc..]) == steps)
+                .then_some((pc, steps))
+        })
+    }
+
     /// Each turn includes its nested loops once. Charge the extra trips
     /// at the frequency of the containing loops. BODY records are in
     /// postorder, as are turn costs. Shared copy routines have no BODY.
@@ -866,6 +879,7 @@ struct Emitter<'a> {
     /// Whether the kernel keeps arrays (`dropping_first`).
     arrays: bool,
     compact: bool,
+    ordered: bool,
     failure: Option<usize>,
     /// Loop-invariant -1 and the single-use calldata loads deferred to entry.
     minus: Option<u32>,

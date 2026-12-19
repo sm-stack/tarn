@@ -225,7 +225,18 @@ partial def reflag (word : Nat → Bool) (e : Expr) : Expr :=
     else args
   mkAppN e.getAppFn args
 
+/-- An opt-in action frontend peels one elaborated bind. The reader owns
+    scalar slots, guards, arm scopes, joins and the continuation. -/
+inductive ActionHead where
+  | bind (op : Name) (args : Array Expr) (k : Expr)
+  | guard (test k : Expr)
+  | branch (args : Array Expr)
+  | result (value : Expr)
+  | fail (data : Expr)
+  | unfold (body : Expr)
+
 structure Reading where
+  action? : Option (Expr → MetaM (Option ActionHead)) := none
   /-- The body so far. -/
   items : Array Item := #[]
   /-- A repeated pure scalar fold denotes one result within a frame.

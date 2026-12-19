@@ -186,7 +186,7 @@ def isAction (type : Expr) : MetaM Bool := withReducible do
   let ty ← whnf type
   if ty.isForall && ty.bindingDomain!.isConstOf ``Call then
     return (← whnf ty.bindingBody!).isAppOf ``Except
-  return ty.isAppOf ``Action || ty.isAppOf ``Except
+  return ty.isAppOf ``Action || ty.isAppOf ``Except || ty.isAppOf `Tarn.TxProto.Tx
 
 open Elab Term Meta in
 elab "std_scalar% " t:term:arg : term => do
@@ -328,6 +328,11 @@ macro "std_view% " body:doSeq : term => do
   lint body
   let body : DoSeq := ⟨← accesses body⟩
   `(open scoped Tarn.Surface.StdDo Tarn.Surface.Forward.Math in std_action% (run (do $body)))
+
+macro "std_tx% " body:doSeq : term => do
+  lint body
+  let body : DoSeq := ⟨← accesses body⟩
+  `(open scoped Tarn.Surface.Forward.Math in std_action% (do $body))
 
 macro:max "std_kernel% " body:doSeq : term => do
   lint body true true

@@ -55,6 +55,17 @@ impl<'a> Emitter<'a> {
             if !matches!(self.low.ops[id], LOp::Ite(..)) {
                 self.held_here(id, &at)?;
                 pending.extend(self.ops[id].iter().cloned());
+                use crate::graph::Effect::{Check, Panic};
+                if let LOp::Effect(op @ (Check | Panic), ..) = self.low.ops[id] {
+                    at = self.run_with(&std::mem::take(&mut pending), at, need, false, region == 0)?;
+                    let mut data = Vec::new();
+                    if op == Panic {
+                        data.extend([0x4e, 0x48, 0x7b, 0x71]);
+                        data.resize(36, 0);
+                        data[35] = 0x11;
+                    }
+                    at = self.guard_exit(id, &data, None, at, need, false)?;
+                }
                 at = self.due(region, Some(place), &mut pending, at, need)?;
                 continue;
             }
@@ -205,7 +216,7 @@ impl<'a> Emitter<'a> {
                 }
             }
         }
-        let can_flip = !self.shared.contains_key(&id) && join.into.is_none() && self.weight(other) <= self.weight(taken) && !self.opt.fall_cheap;
+        let can_flip = !self.ordered && !self.shared.contains_key(&id) && join.into.is_none() && self.weight(other) <= self.weight(taken) && !self.opt.fall_cheap;
         let reverse = self.compact && falls && join.meet.is_none() && can_flip
             && need[c as usize] == 1 && matches!(self.low.ops[c as usize], LOp::IsZero(_))
             && pending.last().is_some_and(|op| op.result == Some(c) && op.tail == [0x15]);
@@ -265,7 +276,9 @@ impl<'a> Emitter<'a> {
         // Each choice's value on a side takes the choice's name.
         let ends = |e: &Self, went: bool| chosen.iter().flat_map(|&(choice, x, y)| e.arm_end(choice, if went { x } else { y })).chain(tail.iter().cloned()).collect::<Vec<Op>>();
         let (heavy, light) = (self.weight(other), self.weight(taken));
-        let apart = entered.is_none() && if self.opt.fall_cheap { heavy < light } else { heavy > light };
+        // Ordered certificates cut at a common terminal JUMPDEST. Keep
+        // both arms before it, with the reader's original polarity.
+        let apart = !self.ordered && entered.is_none() && if self.opt.fall_cheap { heavy < light } else { heavy > light };
         // Two opposite choices on values already on the stack are just
         // a conditional exchange. Let the true path keep the incoming
         // layout. The false path executes one SWAP before the join.

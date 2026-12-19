@@ -18,7 +18,9 @@
 # those already started, with the end of its log.
 
 EXAMPLES := $(patsubst %/Makefile,%,$(wildcard examples/*/Makefile))
-TESTS    := $(filter-out tests/fixtures,$(patsubst %/Makefile,%,$(wildcard tests/*/Makefile)))
+# Require the ordered pipeline even if its Makefile is accidentally removed.
+TX_TESTS := tests/tx
+TESTS    := $(filter-out tests/fixtures $(TX_TESTS),$(patsubst %/Makefile,%,$(wildcard tests/*/Makefile))) $(TX_TESTS)
 ALL      := $(TESTS) $(EXAMPLES)
 
 CHECK_JOBS ?= 2

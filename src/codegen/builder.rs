@@ -7,6 +7,7 @@ use std::collections::{HashMap, HashSet};
 /// Turns lowered nodes into stack operations. Ids past the lowered nodes name
 /// p, the loop's table pointer, and that pointer after its increment.
 pub(super) struct Builder<'a> {
+    pub(super) ordered: bool,
     pub(super) low: &'a Lowered,
     pub(super) uses: Vec<u32>,
     pub(super) p: u32,
@@ -100,6 +101,7 @@ impl<'a> Builder<'a> {
             }
         }
         Builder {
+            ordered: low.ops.iter().any(|op| matches!(op, LOp::Effect(..))),
             low,
             uses,
             p: n as u32,

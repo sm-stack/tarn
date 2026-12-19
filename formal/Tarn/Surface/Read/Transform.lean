@@ -719,4 +719,13 @@ def lowerEntry (source : Name) : CommandElabM (Option Name) := do
   liftCoreM <| addDecl (.thmDecl {name := name ++ `same, levelParams := [], type, value := proof})
   return some name
 
+/-- Expose a named, saturated action without reducing its monad instance.
+    In particular, preserve the bind spine and the arms of a tail call. -/
+def actionBody? (monad : Name) (e : Expr) : MetaM (Option Expr) := do
+  let .const n [] := e.getAppFn | return none
+  let some (.defnInfo info) := (← getEnv).find? n | return none
+  unless info.type.getForallBody.isAppOf monad && info.type.getNumHeadForalls == e.getAppNumArgs do
+    return none
+  return some (info.value.beta e.getAppArgs)
+
 end Tarn.Read

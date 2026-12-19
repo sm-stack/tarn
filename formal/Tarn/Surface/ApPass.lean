@@ -604,6 +604,7 @@ theorem Agree.test (h : Agree m x y s r) (t : Cnd) (ok : (testRefs t).all m.know
     | simp_all only
 
 def wordRefs : WOp → List (Option Nat)
+  | .effect _ args => args.flatMap refs
   | .of e | .aget _ e | .bpre _ _ _ e _ | .pre _ _ _ e _ => refs e
   | .alen _ => []
   | .least e f | .nat _ e f | .apre _ _ _ e f _ | .ahash _ e f _ | .dhash e f none =>
@@ -612,6 +613,7 @@ def wordRefs : WOp → List (Option Nat)
   | .idx i => [some i,none]
 
 def Map.op (m : Map) : WOp → WOp
+  | .effect op args => .effect op (args.map m.expr)
   | .of e => .of (m.expr e)
   | .aget i e => .aget (m.ai i) (m.expr e)
   | .alen i => .alen (m.ai i)
@@ -629,6 +631,7 @@ def Map.okW (m : Map) (o : WOp) := (wordRefs o).all m.knows && (Thin.readW o).al
 theorem Agree.op (h : Agree m x y s r) (o : WOp) (ok : m.okW o) :
     (m.op o).den μ cd x.1 x.2 s = o.den μ cd y.1 y.2 r := by
   cases o
+  case effect => rfl
   case dhash g =>
     cases g <;> simp only [Map.okW,wordRefs,List.all_append,Bool.and_eq_true] at ok
     · simp only [Map.op,Option.map_none,WOp.den,(h.expr μ cd _ ok.1.1).1,(h.expr μ cd _ ok.1.2).1]

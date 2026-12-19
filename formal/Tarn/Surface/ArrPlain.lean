@@ -421,6 +421,7 @@ theorem wcomp_ok {sz r : Nat} (hsz : env.word sz = r) (o : WOp) (cnt : Option Na
     (hat : ATied A ac ai) (hc : CntInv cnt tp ctx r) {B : Trie Nat} (hb : Inv B tp ctx) (hok : (wcomp B cnt ci ai sz V.length o).ok = true) :
     Has (ev (wcomp B cnt ci ai sz V.length o).nodes V A).1 (wcomp B cnt ci ai sz V.length o).at_ (o.den μ cd ctx ac r) := by
   cases o with
+  | effect => cases hok
   | of e => exact ecomp_ok hsz e V A ctx ci hl ht hok
   | aget a i =>
     simp only [wcomp] at hok ⊢
@@ -1471,6 +1472,7 @@ theorem sound_word (d : Nat) (o : WOp) (rest : Ap) (ih : Sound μ cd Bs F fm res
   have hv : ∀ h, o.hi B = some h → o.den μ cd ctx ac r ≤ h := by
     intro h hh
     cases o with
+    | effect => cases hh
     | of e => exact hi_sound μ cd r hb e h hh
     | aget a i =>
       simp only [WOp.hi, Option.some.injEq] at hh

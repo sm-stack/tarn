@@ -29,9 +29,16 @@ inductive Val where
   | w (e : E)
   | a (j : Nat)
 
+/-- Ordered primitives are available only to a stateful interpreter.
+    LOG takes the data word followed by zero to four topics. -/
+inductive Effect where
+  | caller | address | sload | sstore | tload | tstore | log
+  deriving DecidableEq
+
 /-- What a word is bound to. `idx x` is the `i` of a `for` whose count is
     variable `x`: the count less the turns left. -/
 inductive WOp where
+  | effect (op : Effect) (args : List E)
   | of (e : E)
   | aget (a : Nat) (i : E)
   | alen (a : Nat)
@@ -92,6 +99,7 @@ def aputs (t : Trie (Array Nat)) : Nat → List (Array Nat) → Trie (Array Nat)
   | d, v :: vs => aputs (t.put (d + 1) d v) (d + 1) vs
 
 def WOp.den (μ : Nat) (cd : Call) : WOp → Trie Nat → Trie (Array Nat) → Nat → Nat
+  | .effect .., _, _, _ => 0 -- wcomp refuses this case
   | .of e, c, _, r => e.den μ cd c r
   | .aget a i, c, ac, r => (aval ac a)[i.den μ cd c r]!
   | .alen a, _, ac, _ => (aval ac a).size
@@ -361,6 +369,7 @@ def vcomp : List Val → Trie Nat → Trie Nat → Nat → Nat → VC
 /-- A word's binding as nodes. The `i` of a `for` is read where `cnt`
     names the variable that holds its count. -/
 def wcomp (B : Trie Nat) (cnt : Option Nat) (ci ai : Trie Nat) (sz n : Nat) : WOp → EC
+  | .effect .. => ⟨false, n, []⟩
   | .of e => ecomp e ci sz n
   | .aget a i =>
     let ri := ecomp i ci sz n
@@ -438,6 +447,7 @@ def acomp (_top : Bool) (B : Trie Nat) (ci ai : Trie Nat) (sz n : Nat) : AOp →
     | none => ⟨false, n, []⟩
 
 def WOp.hi (B : Trie Nat) : WOp → Option Nat
+  | .effect .. => none
   | .of e => e.hi B
   | .least a b => hiMin (a.hi B) (b.hi B)
   | .nat o a b => some (natHi o a b B)

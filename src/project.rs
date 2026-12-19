@@ -806,6 +806,12 @@ fn execute(args: &[String]) -> Result<()> {
         println!("{HELP}");
         return Ok(());
     }
+    if cmd == "audit" && rest.first().is_some_and(|s| s == "--tx") {
+        let [_, entry, runtime] = rest else {
+            return Err("expected audit --tx <entry> <runtime.hex>".into());
+        };
+        return audit::tx(entry, runtime);
+    }
     if cmd == "init" && rest.len() == 1 {
         return init(Path::new(&rest[0]));
     }
