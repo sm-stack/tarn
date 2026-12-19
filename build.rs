@@ -79,6 +79,14 @@ fn main() {
             "TxProto/Actions",
             "a1e22e961a909f5d761be0f226176d29197fb0f491e6db1cfcc2b86c8baac7d2",
         ),
+        (
+            "Surface/PreludeABI",
+            "f3171d3891b74aa76c6c01a1bb3173e4065fb02978abe15f54ae7a378c2ef7dd",
+        ),
+        (
+            "TxProto/Schema",
+            "0e55cea244d41da12be00e99aee545726e8c6fb723e9f75c0da67ef1d3d5d6cf",
+        ),
     ];
     for (name, expected) in core.into_iter().chain(tx) {
         let path = format!("formal/Tarn/{name}.lean");

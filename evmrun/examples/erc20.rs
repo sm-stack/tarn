@@ -1,0 +1,486 @@
+//! Stateful Osaka differential runner. Invoke via tests/erc20/Makefile after
+//! regenerating the checked runtime. Only the optional comparison needs solc.
+use evmrun::{keccak, load_code, to_hex, World, TARGET};
+use revm::context::result::ExecutionResult;
+use revm::primitives::{address, Address, Bytes, Log, U256};
+use serde_json::{json, Value};
+use std::{collections::BTreeMap, fs};
+
+const PEOPLE: [Address; 4] = [
+    address!("f39fd6e51aad88f6f4ce6ab8827279cfffb92266"),
+    address!("70997970c51812dc3a010c7d01b50e0d17dc79c8"),
+    address!("3c44cdddb6a900fa2b585dd299e03d12fa4293bc"),
+    address!("90f79bf6eb2c4f870365e785982e1f101e93b906"),
+];
+const UNIT: U256 = U256::from_limbs([1_000_000_000_000_000_000, 0, 0, 0]);
+const SEED: u64 = 0x20a11;
+const COUNT: usize = 5000;
+const ZERO: U256 = U256::ZERO;
+const ONE: U256 = U256::ONE;
+const MAX: U256 = U256::MAX;
+
+#[derive(Clone, Copy, Debug)]
+enum Call {
+    Init(Address, U256),
+    Supply,
+    Balance(Address),
+    Allowance(Address, Address),
+    Transfer(Address, U256),
+    Approve(Address, U256),
+    Spend(Address, Address, U256),
+}
+use Call::*;
+
+fn word(a: Address) -> U256 {
+    U256::from_be_bytes(a.into_word().0)
+}
+
+impl Call {
+    fn encode(self) -> Vec<u8> {
+        let (signature, args) = match self {
+            Init(a, n) => ("initialize(address,uint256)", vec![word(a), n]),
+            Supply => ("totalSupply()", vec![]),
+            Balance(a) => ("balanceOf(address)", vec![word(a)]),
+            Allowance(a, b) => ("allowance(address,address)", vec![word(a), word(b)]),
+            Transfer(b, n) => ("transfer(address,uint256)", vec![word(b), n]),
+            Approve(b, n) => ("approve(address,uint256)", vec![word(b), n]),
+            Spend(a, b, n) => (
+                "transferFrom(address,address,uint256)",
+                vec![word(a), word(b), n],
+            ),
+        };
+        let mut bytes = keccak(signature.as_bytes())[..4].to_vec();
+        for arg in args {
+            bytes.extend(arg.to_be_bytes::<32>());
+        }
+        bytes
+    }
+}
+
+#[derive(Debug, Clone)]
+struct Tx {
+    label: &'static str,
+    from: Address,
+    call: Option<Call>, // None for deliberately malformed ABI vectors
+    value: U256,
+    data: Vec<u8>,
+}
+
+fn tx(label: &'static str, from: Address, call: Call) -> Tx {
+    Tx {
+        label,
+        from,
+        call: Some(call),
+        value: ZERO,
+        data: call.encode(),
+    }
+}
+
+fn invalid(label: &'static str, from: Address, data: Vec<u8>) -> Tx {
+    Tx {
+        label,
+        from,
+        call: None,
+        value: ZERO,
+        data,
+    }
+}
+
+#[derive(Default)]
+struct Model {
+    initialized: bool,
+    supply: U256,
+    balances: BTreeMap<Address, U256>,
+    allowances: BTreeMap<(Address, Address), U256>,
+}
+
+#[derive(Debug)]
+enum Failure {
+    Reject,
+    Arithmetic,
+}
+use Failure::*;
+
+type Expected = Result<(U256, Option<Log>), Failure>;
+
+fn event(signature: &str, from: Address, to: Address, amount: U256) -> Expected {
+    let topics = vec![
+        keccak(signature.as_bytes()).into(),
+        from.into_word(),
+        to.into_word(),
+    ];
+    let data = Bytes::from(amount.to_be_bytes::<32>());
+    Ok((ONE, Some(Log::new(TARGET, topics, data).unwrap())))
+}
+
+impl Model {
+    fn balance(&self, a: Address) -> U256 {
+        self.balances.get(&a).copied().unwrap_or_default()
+    }
+
+    fn limit(&self, a: Address, b: Address) -> U256 {
+        self.allowances.get(&(a, b)).copied().unwrap_or_default()
+    }
+
+    // Validate all arithmetic before committing anything. The EVM instead
+    // writes the allowance and debit eagerly and must roll them back on error.
+    fn apply(&mut self, t: &Tx) -> Expected {
+        if t.value != ZERO {
+            return Err(Reject);
+        }
+        let caller = t.from;
+        let (src, dst, n) = match t.call.ok_or(Reject)? {
+            Init(owner, n) => {
+                if self.initialized {
+                    return Err(Reject);
+                }
+                self.initialized = true;
+                self.supply = n;
+                self.balances.insert(owner, n);
+                (Address::ZERO, owner, n)
+            }
+            Supply => return Ok((self.supply, None)),
+            Balance(a) => return Ok((self.balance(a), None)),
+            Allowance(a, b) => return Ok((self.limit(a, b), None)),
+            Approve(b, n) => {
+                self.allowances.insert((caller, b), n);
+                return event("Approval(address,address,uint256)", caller, b, n);
+            }
+            op @ (Transfer(b, n) | Spend(_, b, n)) => {
+                let a = if let Spend(a, _, _) = op { a } else { caller };
+                let delegated = matches!(op, Spend(..));
+                let limit = self.limit(a, caller);
+                if delegated && limit < n || self.balance(a) < n {
+                    return Err(Arithmetic);
+                }
+                if a != b {
+                    let credit = self.balance(b).checked_add(n).ok_or(Arithmetic)?;
+                    self.balances.insert(a, self.balance(a) - n);
+                    self.balances.insert(b, credit);
+                }
+                if delegated && limit != MAX {
+                    self.allowances.insert((a, caller), limit - n);
+                }
+                (a, b, n)
+            }
+        };
+        event("Transfer(address,address,uint256)", src, dst, n)
+    }
+
+    // Equality of the complete sparse maps checks zeros as well as all
+    // populated words and catches stray writes outside the modeled keys.
+    fn storage(&self, solady: bool) -> BTreeMap<U256, U256> {
+        let mut slots = BTreeMap::new();
+        let mut put = |k, v| {
+            if v != ZERO {
+                assert_eq!(slots.insert(k, v), None);
+            }
+        };
+        put(
+            if solady {
+                U256::from(0x05345cdf77eb68f44c_u128)
+            } else {
+                ZERO
+            },
+            self.supply,
+        );
+        put(
+            if solady { ZERO } else { ONE },
+            U256::from(self.initialized),
+        );
+        for (&a, &v) in &self.balances {
+            put(
+                if solady {
+                    seeded(a, 0x87a211a2, None)
+                } else {
+                    slot(a, U256::from(2))
+                },
+                v,
+            );
+        }
+        for (&(a, b), &v) in &self.allowances {
+            put(
+                if solady {
+                    seeded(a, 0x7f5e9f20, Some(b))
+                } else {
+                    slot(b, slot(a, U256::from(3)))
+                },
+                v,
+            );
+        }
+        slots
+    }
+}
+
+fn slot(a: Address, base: U256) -> U256 {
+    U256::from_be_bytes(keccak(
+        &[a.into_word().0, base.to_be_bytes::<32>()].concat(),
+    ))
+}
+
+fn seeded(a: Address, seed: u32, b: Option<Address>) -> U256 {
+    let mut data = a.as_slice().to_vec();
+    data.extend([0; 8]);
+    data.extend(seed.to_be_bytes());
+    if let Some(b) = b {
+        data.extend(b.as_slice());
+    }
+    U256::from_be_bytes(keccak(&data))
+}
+
+fn world(code: &[u8]) -> World {
+    let mut w = World::new(code);
+    for a in PEOPLE {
+        w.fund(a, UNIT);
+    }
+    w
+}
+
+fn run(w: &mut World, t: &Tx, expected: &Expected, model: &Model, solady: bool) -> Value {
+    let (result, profile) = w.transact(t.from, t.value, &t.data);
+    match (&result, expected) {
+        (ExecutionResult::Success { .. }, Ok((n, log))) => {
+            assert_eq!(
+                result.output().unwrap().as_ref(),
+                n.to_be_bytes::<32>(),
+                "{t:?}"
+            );
+            assert_eq!(result.logs(), log.as_slice(), "{t:?}");
+        }
+        (ExecutionResult::Revert { output, .. }, Err(error)) => {
+            assert!(result.logs().is_empty(), "{t:?}");
+            // Solady has different custom errors.
+            if !solady {
+                let mut payload = vec![];
+                if matches!(error, Arithmetic) {
+                    payload.extend(&keccak(b"Panic(uint256)")[..4]);
+                    payload.extend(U256::from(17).to_be_bytes::<32>());
+                }
+                assert_eq!(output.as_ref(), payload, "{t:?}");
+            }
+        }
+        _ => panic!("{t:?} expected {expected:?}, got {result:?}"),
+    }
+    assert_eq!(w.storage(TARGET), model.storage(solady), "{t:?}");
+    let mut floor = 0;
+    let mut overhead = 0;
+    for (_, op, gas) in profile.steps {
+        match op {
+            0x54 | 0x55 | 0xa0..=0xa4 => floor += gas,
+            _ => overhead += gas,
+        }
+    }
+    json!({"gasUsed":result.tx_gas_used(),"floor":floor,"overhead":overhead})
+}
+
+// Same order, accounts and inputs for both runtimes. Each row commits.
+fn cases() -> Vec<Tx> {
+    let [a, b, c, d] = PEOPLE;
+    let supply = UNIT * U256::from(1000);
+    let transfer = Transfer(b, UNIT);
+    let mut high = transfer.encode();
+    high[15] = 1;
+    let mut short = transfer.encode();
+    short.pop();
+    vec![
+        tx("initialize", a, Init(a, supply)),
+        tx("repeat-init", b, Init(b, ONE)),
+        tx("totalSupply", a, Supply),
+        tx("transfer-new", a, transfer),
+        tx("transfer-existing", a, transfer),
+        tx("transfer-self", a, Transfer(a, UNIT)),
+        tx("transfer-zero", a, Transfer(b, ZERO)),
+        tx("balanceOf", a, Balance(b)),
+        tx("approve-new", a, Approve(c, UNIT * U256::from(8))),
+        tx("approve-existing", a, Approve(c, UNIT * U256::from(10))),
+        tx("allowance", a, Allowance(a, c)),
+        tx("transferFrom-finite", c, Spend(a, b, UNIT)),
+        tx("low-allowance", c, Spend(a, b, UNIT * U256::from(10))),
+        tx("approve-max", a, Approve(c, MAX)),
+        tx("transferFrom-infinite", c, Spend(a, b, UNIT)),
+        tx("low-balance", b, Transfer(a, supply)),
+        tx("approve-unfunded", d, Approve(c, UNIT)),
+        tx("rollback-allowance", c, Spend(d, b, UNIT)),
+        tx("approve-clear", d, Approve(c, ZERO)),
+        tx("transferFrom-self", c, Spend(a, a, UNIT)),
+        tx("transferFrom-new", c, Spend(a, d, UNIT)),
+        tx("transfer-empty-sender", d, Transfer(a, UNIT)),
+        invalid("unknown", a, vec![0xde, 0xad, 0xbe, 0xef]),
+        Tx {
+            value: ONE,
+            ..tx("nonpayable", a, transfer)
+        },
+        invalid("high-address", a, high),
+        invalid("short", a, short),
+    ]
+}
+
+// Before initialization, so that its one-shot guard cannot hide a bad decoder.
+// Zero-value spends also succeed with no prior balance or approval.
+fn abi_cases() -> Vec<Tx> {
+    let [a, b, ..] = PEOPLE;
+    let mut cases = vec![];
+    for (call, addresses) in [
+        (Init(a, ONE), 1),
+        (Supply, 0),
+        (Balance(a), 1),
+        (Allowance(a, b), 2),
+        (Transfer(b, ZERO), 1),
+        (Approve(b, ONE), 1),
+        (Spend(a, b, ZERO), 2),
+    ] {
+        let data = call.encode();
+        cases.push(Tx {
+            value: ONE,
+            ..tx("payment", a, call)
+        });
+        cases.push(invalid("short", a, data[..data.len() - 1].to_vec()));
+        cases.push(invalid("trailing", a, [&data[..], &[0]].concat()));
+        for i in 0..addresses {
+            let mut bad = data.clone();
+            bad[4 + i * 32] = 0x80;
+            cases.push(invalid("high-address", a, bad));
+        }
+    }
+    cases
+}
+
+fn random_call(seed: &mut u64, m: &Model) -> Tx {
+    let mut draw = || {
+        *seed ^= *seed << 13;
+        *seed ^= *seed >> 7;
+        *seed ^= *seed << 17;
+        *seed
+    };
+    let who = |n: u64| PEOPLE[n as usize % PEOPLE.len()];
+    let sender = who(draw());
+    let kind = draw() % 12;
+    let src = if kind < 4 { sender } else { who(draw()) };
+    let dst = match draw() % 10 {
+        0 => Address::ZERO,
+        1 => src,
+        _ => who(draw()),
+    };
+    let n = match draw() % 9 {
+        0 => ZERO,
+        1 => ONE,
+        2 => UNIT,
+        3 => MAX,
+        4 => m.balance(src),
+        5 => m.balance(src) + ONE,
+        6 => m.limit(src, sender),
+        7 => U256::from_limbs([draw(), draw(), draw(), draw()]),
+        _ => U256::from(draw()),
+    };
+    let call = match kind {
+        0..=3 => Transfer(dst, n),
+        4..=6 => Spend(src, dst, n),
+        7..=8 => Approve(dst, n),
+        9 => Balance(dst),
+        10 => Allowance(src, dst),
+        _ => Supply,
+    };
+    tx("random", sender, call)
+}
+
+fn differential(code: &[u8]) {
+    let mut w = world(code);
+    let mut model = Model::default();
+    let mut seed = SEED;
+    let directed = abi_cases().into_iter().chain(cases()).collect::<Vec<_>>();
+    let (mut ok, mut arithmetic, mut logs) = (0, 0, 0);
+    for i in 0..COUNT {
+        let t = directed
+            .get(i)
+            .cloned()
+            .unwrap_or_else(|| random_call(&mut seed, &model));
+        let expected = model.apply(&t);
+        run(&mut w, &t, &expected, &model, false);
+        ok += usize::from(expected.is_ok());
+        arithmetic += usize::from(matches!(expected, Err(Arithmetic)));
+        logs += usize::from(matches!(expected, Ok((_, Some(_)))));
+        assert_eq!(model.balances.values().copied().sum::<U256>(), model.supply);
+    }
+    println!("{COUNT} sequential Osaka tx, {} directed, {} random (seed {SEED:#x}), {ok} success, {} revert ({arithmetic} panics), {logs} logs",directed.len(),COUNT-directed.len(),COUNT-ok);
+    // A credit overflow cannot arise with conserved, word-sized supply.
+    // Probe it separately, without resetting or perturbing the 5,000-tx chain.
+    let [a, b, ..] = PEOPLE;
+    model.balances.insert(a, ONE);
+    model.balances.insert(b, MAX);
+    w.set_storage(TARGET, slot(a, U256::from(2)), ONE);
+    w.set_storage(TARGET, slot(b, U256::from(2)), MAX);
+    let t = tx("credit-overflow", a, Transfer(b, ONE));
+    let expected = model.apply(&t);
+    assert!(matches!(expected, Err(Arithmetic)));
+    run(&mut w, &t, &expected, &model, false);
+    println!(
+        "Additional inconsistent-state overflow probe reverted with Panic(0x11), debit rolled back"
+    );
+}
+
+fn artifact(name: &str) -> Value {
+    let file = format!("out/reference/out/Reference.sol/{name}.json");
+    serde_json::from_str(&fs::read_to_string(file).unwrap()).unwrap()
+}
+
+fn compare(code: &[u8]) {
+    let probe = artifact("LayoutProbe");
+    let layout = &probe["storageLayout"];
+    let fields: Vec<_> = layout["storage"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|field| {
+            let ty = &layout["types"][field["type"].as_str().unwrap()];
+            let slot = field["slot"].as_str().unwrap().parse::<usize>().unwrap();
+            json!({
+                "slot":slot, "name":field["label"], "offset":field["offset"],
+                "type":ty["label"].as_str().unwrap().replace(' ', ""),
+                "bytes":ty["numberOfBytes"].as_str().unwrap().parse::<usize>().unwrap(),
+                "mappingBase":(ty["encoding"]=="mapping").then_some(slot)
+            })
+        })
+        .collect();
+    let lock: Value =
+        serde_json::from_str(&fs::read_to_string("storage.lock.json").unwrap()).unwrap();
+    assert_eq!(lock, json!({"version":1,"fields":fields}));
+    let reference = artifact("Reference");
+    let other = evmrun::from_hex(reference["deployedBytecode"]["object"].as_str().unwrap());
+    println!(
+        "Tarn {} B, Solady {} B ({} selectors), solc layout matches",
+        code.len(),
+        other.len(),
+        reference["methodIdentifiers"].as_object().unwrap().len()
+    );
+    let (mut tarn, mut solady) = (world(code), world(&other));
+    let mut model = Model::default();
+    let mut rows = vec![];
+    for t in cases() {
+        let expected = model.apply(&t);
+        let x = run(&mut tarn, &t, &expected, &model, false);
+        let y = run(&mut solady, &t, &expected, &model, true);
+        assert_eq!(x["floor"], y["floor"], "{}", t.label);
+        println!(
+            "| {} | {} | {} | {} | {} | {} |",
+            t.label, x["gasUsed"], y["gasUsed"], x["floor"], x["overhead"], y["overhead"]
+        );
+        rows.push(
+            json!({"case":t.label, "from":t.from.to_string(),"data":format!("0x{}",to_hex(&t.data)),
+            "value":format!("{:#x}",t.value),"success":expected.is_ok(),"tarn":x,"solady":y}),
+        );
+    }
+    fs::write("out/gas.json", serde_json::to_string_pretty(&rows).unwrap()).unwrap();
+    let [a, b, ..] = PEOPLE;
+    let mut trailing = Transfer(b, UNIT).encode();
+    trailing.push(0);
+    assert!(solady.transact(a, ZERO, &trailing).0.is_success());
+}
+
+fn main() {
+    let code = load_code("formal/Witness.hex");
+    match std::env::args().nth(1).as_deref() {
+        None => differential(&code),
+        Some("--solady") => compare(&code),
+        _ => panic!("expected no arguments or --solady"),
+    }
+}
