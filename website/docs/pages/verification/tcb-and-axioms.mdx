@@ -85,8 +85,10 @@ Inside `tarn_do`, Tarn does not rewrite loops, mutable variables, or control
 flow with an unverified macro:
 
 - `StdDo.lean` and `Forward.lean` run a syntax-only linter (rejecting `while`,
-  `try`, `xs[i]!`, array aliasing, and effectful expressions inside `&&`/`||`),
-  open scoped checked arithmetic and array instances, and hand the unmodified
+  `try`, `xs[i]!`, array aliasing, `:=` bindings on checked actions, and
+  effectful right-hand operands of `&&`/`||`), desugar array indexing and
+  `unchecked do` notation while leaving loops, bindings, and control flow
+  untouched, open scoped checked arithmetic and array instances, and hand the
   `do` block to **Lean's standard `do` elaborator**.
 - `Read/StdDo.lean` normalizes the elaborated `do` term into `Tarn.Core` by
   **proving a kernel-checked equality theorem (`f.stdCore`)** on every build.

@@ -112,10 +112,14 @@ On success, `newton_spec` proves the exact final Newton step
 a positive denominator and the stopping condition `|y - prev| ≤ 1`.
 Global convergence to a real-valued root is outside its scope.
 
-Use `tarn_do` for imperative `View` functions. It lowers control flow and
-checked operations to Core. Reserve `kernel_do` for internal low-level
-`May`, `Id` and `Except` kernels in tests and library macros. It preserves
-source arithmetic and uses unchecked array operations.
+Use `tarn_do` for imperative `View` functions. `StdDo.lean` and `Forward.lean`
+lint unsupported syntax, desugar array indexing and `unchecked do`, open scoped
+checked instances, and delegate control flow and bindings to Lean's standard
+`do` elaborator; `Read/StdDo.lean` then proves a kernel-checked equality
+theorem (`f.stdCore`) normalizing the elaborated term to Core. Reserve
+`kernel_do` for internal low-level `May`, `Id` and `Except` kernels in tests
+and library macros. It preserves source arithmetic and uses unchecked array
+operations.
 
 `calldata_file` in `[[test]]` and `[[bench]]` supplies complete input bytes
 inside the project. Omit selectors, argument lists and function names.
