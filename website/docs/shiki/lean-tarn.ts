@@ -42,7 +42,7 @@ const types = [
   'Address',
   'BytesSlice',
   'CallArray',
-  'View',
+  'Pure',
   'May',
   'Fp',
   'ChainCtx',

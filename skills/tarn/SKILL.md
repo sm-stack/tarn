@@ -56,7 +56,7 @@ import Tarn.Prelude
 open Tarn.Surface
 
 @[external]
-def add (a b : U256) : View U256 := tarn_do
+def add (a b : U256) : Pure U256 := tarn_do
   require! b != 0, stringPayload "zero increment"
   let sum ← a + b
   return sum
@@ -68,7 +68,7 @@ def add (a b : U256) : View U256 := tarn_do
   - `@[internal]`: keeps a helper as a shared frame (and satellite split candidate).
 - Write pure arithmetic helpers as ordinary Lean definitions. Tarn checks their dependencies and inlines them automatically.
 - **Bindings & control flow**:
-  - `let x ← expr` sequences a `View`/`May` action (including checked `+`, `-`, `*`, `/`, `%`, `xs[i]` for memory, `xs.get i` for calldata).
+  - `let x ← expr` sequences a `Pure`/`May` action (including checked `+`, `-`, `*`, `/`, `%`, `xs[i]` for memory, `xs.get i` for calldata).
   - `let x := expr` binds a pure value (`let mut` for loop state).
   - Keep the right-hand operand of `&&` and `||` pure; guard right-hand actions with an explicit `if`. Use `let y ← Checked.Arithmetic.sub 0 x` for checked negation.
   - Inside `unchecked do`, use `let y := x + z` for wrapping arithmetic. Checked code rejects `xs[i]!` and implicit reads.
@@ -78,7 +78,7 @@ def add (a b : U256) : View U256 := tarn_do
 - **Numeric types & arithmetic**:
   - Real surface numeric types: `U256`, `Surface.Word`, `I128`, `I256`, `IntN bits` (signed lane, multiple of 8), `Address`, `Bool`, `Bytes32`, `BytesN n`, `Fp p`.
   - `U256` and `IntN bits` are **checked by default**: overflow/underflow (including `-MIN`, `MIN / -1`) reverts with `Panic(0x11)`, div/mod by zero with `Panic(0x12)`, and array out-of-bounds with `Panic(0x32)`.
-  - `CallArray.get` returns checked `View β` (`Panic(0x32)` on `i ≥ xs.len`); `CallArray.getUnchecked` requires `[CallCtx]` via `View.withCall` and skips bounds checking.
+  - `CallArray.get` returns checked `Pure β` (`Panic(0x32)` on `i ≥ xs.len`); `CallArray.getUnchecked` requires `[CallCtx]` via `Pure.withCall` and skips bounds checking.
   - Wrapping arithmetic is available via `Surface.Word` (wrapping by default), `unchecked do ...`, `open scoped Tarn.Surface.Unchecked`, or explicit `Tarn.wadd`/`wsub`/`wmul`/`wdiv`/`wmod`.
 - **Strict ABI decoder (stricter than `solc`)**: rejects nonzero `msg.value`, unknown selectors, non-canonical `Address`/`Bool`/`IntN`, `Fp p ≥ p`, unaligned dynamic offsets, and unpadded dynamic `bytes` tails.
 
@@ -103,7 +103,7 @@ Place all top-level keys (`name`, `entry`, `optimizer_runs`, `tarn_path` or
 
 ## Current Scope & Trust Boundary
 
-- **Stateless `View` today**: storage (`SLOAD`/`SSTORE`), transient storage, events (`LOG*`), `msg.sender`, and state-modifying external `CALL` stay in the calling contract. (Stateful `Tx`, Glamsterdam, and Hegota EIP-8141 Frame transactions are on the roadmap.)
+- **Stateless `Pure` today**: storage (`SLOAD`/`SSTORE`), storage-reading `View` methods, transient storage, events (`LOG*`), `msg.sender`, and state-modifying external `CALL` stay in the calling contract. (Stateful `View`/`Tx`, Glamsterdam, and Hegota EIP-8141 Frame transactions are on the roadmap.)
 - **Gasless model**: `Evm.lean` omits gas accounting, physical memory limits, and the 1,024-word stack limit; hashes and precompiles are abstract `Chain` parameters verified against revm/Forge.
 
 ## Deeper References

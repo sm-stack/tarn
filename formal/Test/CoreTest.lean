@@ -7,7 +7,7 @@ set_option experimental.vcgen true
 
 theorem cappedCounter (cap n : Nat) :
     ⦃fun _ => True⦄
-    (forLoop n 0 (fun i s => branch (i < cap) (ret (.cont (s+1))) (ret (.brk s))) : View Nat)
+    (forLoop n 0 (fun i s => branch (i < cap) (ret (.cont (s+1))) (ret (.brk s))) : Pure Nat)
     ⦃fun s _ => s = min cap n⦄ := by
   vcgen invariants
   | inv1 => fun i s _ => s = i ∧ i ≤ cap
@@ -17,7 +17,7 @@ theorem cappedCounter (cap n : Nat) :
 #guard_msgs in #print axioms cappedCounter
 
 -- Stop at the first even count or exhaust the budget.
-def countToEven (n : Nat) : View U256 := tarn_do
+def countToEven (n : Nat) : Pure U256 := tarn_do
   let mut y : U256 := 0
   for _ in [0:n] do
     y ← y + 1
@@ -40,7 +40,7 @@ theorem countToEven_spec (n : Nat) :
 
 namespace DirectReader
 
-def legacy (n : Nat) : View Nat := do
+def legacy (n : Nat) : Pure Nat := do
   let mut sum := 0
   for i in [0:n] do sum := wadd sum i
   return sum
@@ -49,15 +49,15 @@ def legacy (n : Nat) : View Nat := do
 #guard_msgs in
 plain_kernel legacy
 
-def legacyBind (n : Nat) : View Nat := do
+def legacyBind (n : Nat) : Pure Nat := do
   let word ← Core.callWord n
   return wadd word 1
 
-def mixed (n : Nat) : View Nat := Core.seq (legacyBind n) Core.ret
+def mixed (n : Nat) : Pure Nat := Core.seq (legacyBind n) Core.ret
 
 plain_kernel mixed
 
-def direct (n : Nat) : View Nat :=
+def direct (n : Nat) : Pure Nat :=
   Core.seq Core.callSize fun size =>
   Core.seq Core.callValue fun value =>
   Core.seq (Core.callWord n) fun word =>
@@ -67,16 +67,16 @@ plain_kernel direct
 #print axioms direct.outcome
 
 def increment (n : Nat) : Nat := wadd n 1
-def ordinary (n : Nat) : View Nat := Core.ret (increment n)
+def ordinary (n : Nat) : Pure Nat := Core.ret (increment n)
 plain_kernel ordinary
 
 def unsupported (n : Nat) : Nat := Nat.succ n
-def bypass (n : Nat) : View Nat := Core.ret (unsupported n)
+def bypass (n : Nat) : Pure Nat := Core.ret (unsupported n)
 /-- error: tarn_do: 'DirectReader.unsupported' uses unsupported pure helper 'Nat.succ' -/
 #guard_msgs in
 plain_kernel bypass
 
-def sequence (n : Nat) : View Nat :=
+def sequence (n : Nat) : Pure Nat :=
   Core.seq (Core.call (.ok n)) fun x =>
     Core.seq (Core.req (x != 0) [9]) fun _ => Core.ret x
 

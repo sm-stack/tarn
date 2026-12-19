@@ -1,5 +1,5 @@
 /- Packed big-endian calldata. Only the generated structure and ordinary
-   View operations appear in a contract. -/
+   Pure operations appear in a contract. -/
 import Tarn.Surface.SurfaceAbi
 import Tarn.Surface.ByteSwap
 import Tarn.Surface.CoreRead
@@ -64,7 +64,7 @@ private def expandLayout (layout : Ident) (start : Option (TSyntax `packedStart)
   let mut accessors : Array (TSyntax `command) := #[]
   let mut direct : Array (Term → MacroM Term) := #[]
   let guardStep (p : Term) (k : Term) : MacroM Term :=
-    `(Tarn.Core.seq (m := View) (Tarn.Core.req $p []) fun _ => $k)
+    `(Tarn.Core.seq (m := Pure) (Tarn.Core.req $p []) fun _ => $k)
   let (initial, base, limit) ← if let some s := start then do
     let `(packedStart| from $n:num $[+ $x:ident max $b:packedBound]?) := s | Macro.throwUnsupported
     pure (n.getNat, x, b)
@@ -90,7 +90,7 @@ private def expandLayout (layout : Ident) (start : Option (TSyntax `packedStart)
     match field with
     | `(packedField| nonpayable) =>
       unless external do
-        direct := direct.push fun k => `(Tarn.Core.seq (m := View) Tarn.Core.callValue fun v =>
+        direct := direct.push fun k => `(Tarn.Core.seq (m := Pure) Tarn.Core.callValue fun v =>
           Tarn.Core.seq (Tarn.Core.req (v == 0) []) fun _ => $k)
     | `(packedField| rest $id:ident) =>
       names := names.push id
@@ -147,7 +147,7 @@ private def expandLayout (layout : Ident) (start : Option (TSyntax `packedStart)
           | `le64 => `(ByteSwap.reverse64 $raw)
           | `le128 => `(ByteSwap.reverse128 $raw)
           | _ => pure raw
-        `(Tarn.Core.seq (m := View) (Tarn.Core.callWord $pos) fun word => let $id := $value; $k)
+        `(Tarn.Core.seq (m := Pure) (Tarn.Core.callWord $pos) fun word => let $id := $value; $k)
       if let some x := expected then
         direct := direct.push (guardStep (← `($id == $x)))
       names := names.push id
@@ -167,21 +167,21 @@ private def expandLayout (layout : Ident) (start : Option (TSyntax `packedStart)
     | `(packedEnd| exact) => `($pos == size)
     | `(packedEnd| <) => `(decide ($pos < size))
     | _ => `(decide ($pos <= size))
-  let mut core ← `(Tarn.Core.seq (m := View) Tarn.Core.callSize fun size =>
+  let mut core ← `(Tarn.Core.seq (m := Pure) Tarn.Core.callSize fun size =>
     Tarn.Core.seq (Tarn.Core.req $cond []) fun _ => k ⟨$values,*⟩)
   for step in direct.reverse do core ← step core
   if external then
     let parser := mkIdentFrom layout (layout.getId ++ `parseExternal)
-    return (← `(@[packed_parser] def $parser {α : Type} (k : $layout → View α) : View α := $core)).raw
+    return (← `(@[packed_parser] def $parser {α : Type} (k : $layout → Pure α) : Pure α := $core)).raw
   let bases := base.toArray
   let decls ← `(structure $layout where
       ($names* : Nat)
-    def $parse {α : Type} $[($bases : Nat)]* (k : $layout → View α) : View α := $core
-    def $read $[($bases : Nat)]* : View $layout := $parse $bases* Tarn.Core.ret)
+    def $parse {α : Type} $[($bases : Nat)]* (k : $layout → Pure α) : Pure α := $core
+    def $read $[($bases : Nat)]* : Pure $layout := $parse $bases* Tarn.Core.ret)
   return mkNullNode (#[decls.raw] ++ accessors.map TSyntax.raw)
 
 /-- Declare a structure of Nat values and byte offsets. `Header.read` is a
-    View. `Header.parse k` places the continuation directly after the guards.
+    Pure. `Header.parse k` places the continuation directly after the guards.
 
     packedLayout! Header [len : u16, nonpayable, key : bytes 20,
       slice body : len max 1024, rest trailer] <

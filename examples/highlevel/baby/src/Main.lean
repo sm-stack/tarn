@@ -4,8 +4,8 @@ open Tarn.Surface Tarn.Swar
 
 -- Pack four lanes per word. Each turn updates one lane of the output.
 open Tarn.Prelude in
-def computeScalar : View (List Nat) := View.withCall <| tarn_do
-  let s ← View.loadWord 0
+def computeScalar : Pure (List Nat) := Pure.withCall <| tarn_do
+  let s ← Pure.loadWord 0
   let a : PackedSlice := ⟨.u64, 1⟩
   let b : PackedSlice := ⟨.u64, 1 + 64⟩
   let w := Lane.u64

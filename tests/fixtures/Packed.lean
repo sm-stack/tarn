@@ -1,19 +1,19 @@
 import Tarn.Prelude
 
 namespace PackedExample
-open Tarn.Surface Tarn.Surface.View
+open Tarn.Surface Tarn.Surface.Pure
 
 -- The scalar fields are values. The opaque fields are byte offsets.
 packedLayout! Packet from 4 [
   version : u8, len : u16, node : bytes 18, owner : bytes 20,
   slice body : len max 64, checksum : u32] exact
 
-def decode : View (List Nat) := tarn_do
+def decode : Pure (List Nat) := tarn_do
   let p : Packet ← Packet.read
   return [p.version, p.node, p.owner, p.body, p.len, p.checksum]
 
 -- The same packet, advancing a checked byte cursor at each step.
-def sequential : View (List Nat) := tarn_do
+def sequential : Pure (List Nat) := tarn_do
   let (version, pos) ← Cursor.u8 Cursor.afterSelector
   let (len, node) ← Cursor.u16 pos
   let owner ← Cursor.skip node 18
@@ -21,7 +21,7 @@ def sequential : View (List Nat) := tarn_do
   let (slice, pos) ← Cursor.takeBytes pos len 64
   let (body, count) := slice
   let (checksum, pos) ← Cursor.u32 pos
-  require! (← View.calldataLength) == pos
+  require! (← Pure.calldataLength) == pos
   return [version, node, owner, body, count, checksum]
 
 plain_kernel decode

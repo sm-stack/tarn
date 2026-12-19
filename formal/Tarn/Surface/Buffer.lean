@@ -42,8 +42,8 @@ scoped macro "buffer! " layout:ident "[" fields:bufferField,+ "]" : command => d
     def $(member `zeros) : Array Nat := Array.replicate $count 0
     def $get (xs : Array Nat) (i : Nat) : Nat := xs[i]!
     def $set (xs : Array Nat) (i x : Nat) : Array Nat := xs.set! i x
-    def $(member `read) (xs : Array Nat) (i : Nat) : View Nat := pure ($get xs i)
-    def $(member `write) (xs : Array Nat) (i x : Nat) : View (Array Nat) := pure ($set xs i x))
+    def $(member `read) (xs : Array Nat) (i : Nat) : Pure Nat := pure ($get xs i)
+    def $(member `write) (xs : Array Nat) (i x : Nat) : Pure (Array Nat) := pure ($set xs i x))
   return ⟨mkNullNode ((defs.map TSyntax.raw).push helpers.raw)⟩
 
 end Tarn.Surface

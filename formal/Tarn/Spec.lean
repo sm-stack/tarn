@@ -8,30 +8,30 @@ open Surface Std.WP
 variable {α : Type}
 
 /-- Every successful call satisfying P establishes Q. Reverts are permitted. -/
-abbrev OnSuccess (P : Call → Prop) (x : View α) (Q : α → Call → Prop) : Prop :=
+abbrev OnSuccess (P : Call → Prop) (x : Pure α) (Q : α → Call → Prop) : Prop :=
   Triple x P Q (fun _ => True)
 
 /-- Every call satisfying P must return a result satisfying Q. -/
-abbrev Succeeds (P : Call → Prop) (x : View α) (Q : α → Call → Prop) : Prop :=
+abbrev Succeeds (P : Call → Prop) (x : Pure α) (Q : α → Call → Prop) : Prop :=
   Triple x P Q (fun _ => False)
 
-theorem Succeeds.onSuccess {P : Call → Prop} {x : View α} {Q : α → Call → Prop}
+theorem Succeeds.onSuccess {P : Call → Prop} {x : Pure α} {Q : α → Call → Prop}
     (h : Succeeds P x Q) : OnSuccess P x Q :=
   ⟨WP.wp_monotone_epost_le x Q _ _ (fun _ _ => trivial) h.le_wp⟩
 
 /-- Calls satisfying P must revert, optionally with a specified payload. -/
-abbrev RevertsWhen (P : Call → Prop) (x : View α) (E : List Nat → Prop := fun _ => True) : Prop :=
+abbrev RevertsWhen (P : Call → Prop) (x : Pure α) (E : List Nat → Prop := fun _ => True) : Prop :=
   Triple x P (fun _ _ => False) E
 
 /-- Successful calls agree with a pure reference function. -/
-abbrev Refines (P : Call → Prop) (x : View α) (spec : Call → α) : Prop :=
+abbrev Refines (P : Call → Prop) (x : Pure α) (spec : Call → α) : Prop :=
   OnSuccess P x (fun r cd => r = spec cd)
 
 /-- Every call satisfying P must return the reference result. -/
-abbrev RefinesTotal (P : Call → Prop) (x : View α) (spec : Call → α) : Prop :=
+abbrev RefinesTotal (P : Call → Prop) (x : Pure α) (spec : Call → α) : Prop :=
   Succeeds P x (fun r cd => r = spec cd)
 
-variable {P : Call → Prop} {entry : View (List Nat)} {code : List Nat}
+variable {P : Call → Prop} {entry : Pure (List Nat)} {code : List Nat}
 
 /-- Lift a source postcondition to any successful execution of the verified runtime. -/
 theorem OnSuccess.returns {Q : List Nat → Call → Prop}

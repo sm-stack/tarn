@@ -1,6 +1,6 @@
 import Params
 
-open Tarn.Surface Tarn.Surface.View Ziren
+open Tarn.Surface Tarn.Surface.Pure Ziren
 open scoped Tarn.Surface.WordOps
 open Tarn (wmod wand)
 set_option maxRecDepth 16000
@@ -68,7 +68,7 @@ def outer : Array Nat := #[
   0x000000005856ef92000000002e08a886000000004f59931a000000002fe5b139,
   0x0000000005050d3f000000005b383b200000000067cf3f6b0000000069a2a252]
 def inner : Array Nat := #[1196780786, 36046858, 1374600958, 1747514347, 766236642, 1648402910, 1418914503, 1286942262, 859661334, 1548195514, 104929687, 61203351, 1502431934, 130182653, 1175952680, 1564209905, 1165280628, 1170945922, 792169465, 2066954820]
-def full (a b c d start : Nat) : View (Nat × Nat × Nat × Nat) := tarn_do
+def full (a b c d start : Nat) : Pure (Nat × Nat × Nat × Nat) := tarn_do
   unchecked do
     let mut x := a
     let mut y := b
@@ -97,7 +97,7 @@ def scale2 (x s : Nat) :=
 def scale3 (x s : Nat) :=
   row (wmod (lane x 0 * 8323072 + s) prime) (wmod (lane x 1 * 266338304 + s) prime) (wmod (lane x 2 * 133169152 + s) prime) (wmod (lane x 3 * 127 + s) prime)
 
-def permute (a b c d : Nat) : View (Nat × Nat × Nat × Nat) := tarn_do
+def permute (a b c d : Nat) : Pure (Nat × Nat × Nat × Nat) := tarn_do
   unchecked do
     let (u,v,t,r) := mix a b c d
     let (x0,y0,z0,w0) ← full u v t r 0

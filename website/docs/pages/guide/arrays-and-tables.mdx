@@ -9,13 +9,13 @@ showAskAi: false
 ## Local arrays
 
 Allocate with `Array.replicate`, read with `let x ← a[i]` and update with
-`a[i] := x`. In a `View` block, `tarn_do` checks both indexing operations.
+`a[i] := x`. In a `Pure` block, `tarn_do` checks both indexing operations.
 
 ```lean
 import Tarn.Prelude
 open Tarn.Surface
 
-def fill (seed : Nat) : View Nat := tarn_do
+def fill (seed : Nat) : Pure Nat := tarn_do
   let mut xs := Array.replicate 8 seed
   for i in [0:xs.size] do
     let x ← xs[i]
@@ -28,14 +28,14 @@ the checks in a loop over `[0:xs.size]` when the loop preserves the size.
 Checked code rejects `xs[i]!` and implicit reads such as `let x := xs[i]`.
 Use pure reads inside `unchecked do` only with an independent bound.
 
-Outside `tarn_do`, use `Checked.get xs i` and `Checked.set xs i x` in `View`
+Outside `tarn_do`, use `Checked.get xs i` and `Checked.set xs i x` in `Pure`
 or `May`. Keep the updated array that `set` returns.
 
 ## Calldata arrays
 
 ```lean
 @[external]
-def readAt (xs : Array U256) (i : U256) : View U256 :=
+def readAt (xs : Array U256) (i : U256) : Pure U256 :=
   Checked.get xs i.val
 ```
 
@@ -49,7 +49,7 @@ For a dynamic `uint256[]` containing 2, 3 and 5, the test arguments are
 ### `CallArray.get` vs `CallArray.getUnchecked`
 
 When working with a `CallArray α` slice directly, `CallArray.get` returns a
-checked `View β` (where `β` is the element reader's result type). Bind it in
+checked `Pure β` (where `β` is the element reader's result type). Bind it in
 `tarn_do` with a zero-based `Nat` index. If `i ≥ xs.len`, it reverts with
 Solidity `Panic(0x32)`, even when more calldata follows the array.
 
@@ -57,13 +57,13 @@ Solidity `Panic(0x32)`, even when more calldata follows the array.
 import Tarn.Prelude
 open Tarn.Surface
 
-def readCallAt (xs : CallArray U256) (i : Nat) : View U256 := tarn_do
+def readCallAt (xs : CallArray U256) (i : Nat) : Pure U256 := tarn_do
   let x ← xs.get i
   return x
 ```
 
-`CallArray.getUnchecked` requires `[CallCtx]` (supplied inside a `View` via
-`View.withCall`) and returns the raw word read without checking `i < xs.len`.
+`CallArray.getUnchecked` requires `[CallCtx]` (supplied inside a `Pure` via
+`Pure.withCall`) and returns the raw word read without checking `i < xs.len`.
 Use it only when an earlier guard or loop bound already establishes
 `i < xs.len`: a raw out-of-range read can return unrelated trailing calldata
 or zeros.
@@ -72,7 +72,7 @@ or zeros.
 
 ```lean
 @[external]
-def commitment (owner : Address) (data : BytesSlice) : View Bytes32 := tarn_do
+def commitment (owner : Address) (data : BytesSlice) : Pure Bytes32 := tarn_do
   require! data.len >= 18
   let tag ← data.readBytes18 0
   keccak (owner, tag)

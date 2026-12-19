@@ -51,13 +51,13 @@ input by forwarding too little gas.
 
 ## Roadmap
 
-The surface progression is pure -> `View` -> `Tx`, alongside upcoming Ethereum
+The surface progression is `Pure` -> `View` -> `Tx`, alongside upcoming Ethereum
 protocol upgrades:
 
 | Milestone | Scope | Status |
 | --- | --- | --- |
-| Pure functions & `View` | Stateless math kernels, ZK/PQC verifiers, `Tarn.Spec` | Available today |
-| **`Tx` (stateful contracts)** | Verified storage (`SLOAD`/`SSTORE`), events, `msg.sender`, external calls (`state_before`/`state_after` manifest hooks reserved) | Planned |
+| Stateless `Pure` contracts | Stateless math kernels, ZK/PQC verifiers, `Tarn.Spec` | Available today |
+| **`View` & `Tx` (stateful contracts)** | Verified storage (`SLOAD`/`SSTORE`), events, `msg.sender`, external calls (`state_before`/`state_after` manifest hooks reserved) | Planned |
 | **Glamsterdam** | Updated EVM semantics, opcodes, and optimizer cost model for the Glamsterdam fork | Planned |
 | **Frame transactions (Hegota / EIP-8141)** | First-class compilation and verification for native Frame transactions targeting Hegota, including EIP-8141 opcodes | Planned |
 

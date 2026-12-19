@@ -23,13 +23,13 @@ def chain [CallCtx] :=
 
 -- Three leading zeros align the 357 u32 preimage to 45 words. The
 -- transcript starts 12 bytes into word zero and ends at the memory cap.
-def hashInitial (image : Array Nat) : View Nat := tarn_do
+def hashInitial (image : Array Nat) : Pure Nat := tarn_do
   unchecked do
-    let h ← View.keccakPrefixRange (header := [(image[0], 12, 20)]) (xs := image)
+    let h ← Pure.keccakPrefixRange (header := [(image[0], 12, 20)]) (xs := image)
       (start := 1) (count := 44) (off := 0) (width := 32)
     return h
 
-def initialSeed : View Nat := View.withCall <| tarn_do
+def initialSeed : Pure Nat := Pure.withCall <| tarn_do
   unchecked do
     let mut image := Array.replicate 45 (0 : Nat)
     for i in [0:33] do
@@ -49,7 +49,7 @@ def initialSeed : View Nat := View.withCall <| tarn_do
     return h
 
 -- Register and PC boundary factors, then the three rational lookup sums.
-def boundaries (s : Array Nat) : View Nat := View.withCall <| tarn_do
+def boundaries (s : Array Nat) : Pure Nat := Pure.withCall <| tarn_do
   unchecked do
     let mut reads := 1
     let mut writes := 1

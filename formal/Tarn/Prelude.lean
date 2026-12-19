@@ -263,7 +263,7 @@ private def outputWidth (payloadSlots : Nat) : MetaM (Option Nat) := do
     let .ok (_,outs) := ABI.types sig | continue
     unless outs.any (·.endsWith "[]") do continue
     let heap ← forallTelescope (← getConstInfo f).type fun _ result => do
-      let t ← whnf (if result.isAppOf ``Surface.View then mkApp (mkConst ``May [0]) result.appArg! else result)
+      let t ← whnf (if result.isAppOf ``Surface.Pure then mkApp (mkConst ``May [0]) result.appArg! else result)
       let mut t ← if t.isAppOfArity ``Except 2 then whnf t.appArg! else pure t
       for i in [:outs.size] do
         let last := i+1 == outs.size
@@ -371,7 +371,7 @@ elab "abi_words% " signature:str x:term:arg : term => do
     checkBoolWords outs values
     let values := values.toList
     let ws ← list (if slots.isSome then header (lit n) (lit 0) (lit 0) ++ values ++ pad n else values)
-    mkAppOptM ``Pure.pure #[some m, none, none, some ws]
+    mkAppOptM ``_root_.Pure.pure #[some m, none, none, some ws]
   if may then
     let k ← withLocalDeclD `result result fun r => do mkLambdaFVars #[r] (← pack r)
     let env ← getEnv
@@ -491,8 +491,8 @@ private def handler (cd : Ident) (name : Name) (sig : String) : TermElabM (Term 
   else if call then app ← `($app $cd)
   if let some t := params[call.toNat]? then
     if let some parser := ABI.packedParser? (← getEnv) t then
-      unless inputs == #["bytes"] && (← getConstInfo name).type.getForallBody.isAppOf ``Surface.View do
-        throwError "{name}: packed layouts require a single bytes selector and a View result"
+      unless inputs == #["bytes"] && (← getConstInfo name).type.getForallBody.isAppOf ``Surface.Pure do
+        throwError "{name}: packed layouts require a single bytes selector and a Pure result"
       return (← `(abi_words% $(quote sig) ($(mkIdent (`_root_ ++ parser)) $app $cd)), true)
   let mut decoders : Array (Ident × Term) := #[]
   let mut index := 0
@@ -529,7 +529,7 @@ private def handler (cd : Ident) (name : Name) (sig : String) : TermElabM (Term 
       `(argWord $cd $slot)
     index := index + headWords #[ty]
     app ← `($app $arg)
-  if (← getConstInfo name).type.getForallBody.isAppOf ``Surface.View then app ← `($app $cd)
+  if (← getConstInfo name).type.getForallBody.isAppOf ``Surface.Pure then app ← `($app $cd)
   let mut body ← `(abi_words% $(quote sig) ($app))
   for (pair, decoder) in decoders.reverse do
     body ← if Read.coreView (← getConstInfo name) then

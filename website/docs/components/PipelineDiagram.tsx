@@ -42,7 +42,7 @@ const stages: Stage[] = [
     ],
     summary: (
       <>
-        A contract is an ordinary Lean function that returns a <code>View</code>. The theorem at the
+        A contract is an ordinary Lean function that returns a <code>Pure</code>. The theorem at the
         end of the pipeline is stated about this function, so it is the specification.
       </>
     ),

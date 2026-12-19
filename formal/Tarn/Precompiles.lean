@@ -139,21 +139,21 @@ private def pointG2 [ChainCtx] (p : Precompile) (xs : Array Nat) : May BlsG2 := 
   let e ← Precompiles.limb oracleCall p xs 8
   return (a, (word b, word c), word d, word e)
 
-namespace View
+namespace Pure
 
 /-- Raw word buffers for WordOps code with protocol-specific revert data. -/
-def sha256Bytes (xs : Array Nat) (byteLen : Nat) (failure : List Nat := []) : View Nat :=
+def sha256Bytes (xs : Array Nat) (byteLen : Nat) (failure : List Nat := []) : Pure Nat :=
   fun cd => Precompiles.arrayBytes cd .sha256 xs byteLen failure
 
-def bls12PairingWords (xs : Array Nat) (failure : List Nat := []) : View Nat := fun cd => do
+def bls12PairingWords (xs : Array Nat) (failure : List Nat := []) : Pure Nat := fun cd => do
   match precompileWord cd .bls12Pairing (arrBytes xs 0 xs.size 32) with
   | none => throw failure
   | some w => return w
 
-end View
+end Pure
 
 def sha256Bytes [ChainCtx] (xs : Array U256) (byteLen : Nat) : May Bytes32 := do
-  let w ← View.sha256Bytes (xs.map Word256.val) byteLen [] oracleCall
+  let w ← Pure.sha256Bytes (xs.map Word256.val) byteLen [] oracleCall
   return ⟨wadd w 0, Nat.mod_lt _ (by decide)⟩
 
 def ripemd160Bytes [ChainCtx] (xs : Array U256) (byteLen : Nat) : May U256 := do
@@ -175,7 +175,7 @@ def modexpBytes [ChainCtx] (xs : Array U256) (byteLen : Nat) : May G1 :=
   pairBytes .modexp (xs.map Word256.val) byteLen
 
 def bls12PairingWords [ChainCtx] (xs : Array U256) : May Bool := do
-  let w ← View.bls12PairingWords (xs.map Word256.val) [] oracleCall
+  let w ← Pure.bls12PairingWords (xs.map Word256.val) [] oracleCall
   return w == 1
 
 def kzgPointEvalWords [ChainCtx] (xs : Array U256) : May G1 := do
@@ -183,16 +183,16 @@ def kzgPointEvalWords [ChainCtx] (xs : Array U256) : May G1 := do
   if words.size ≠ 6 then throw []
   point .kzgPointEval words
 
-namespace View
-def ripemd160Bytes (xs : Array U256) (byteLen : Nat) : View U256 :=
+namespace Pure
+def ripemd160Bytes (xs : Array U256) (byteLen : Nat) : Pure U256 :=
   fun cd => @Surface.ripemd160Bytes ⟨cd.chain⟩ xs byteLen
-def blake2fBytes (xs : Array U256) : View G1 :=
+def blake2fBytes (xs : Array U256) : Pure G1 :=
   fun cd => @Surface.blake2fBytes ⟨cd.chain⟩ xs
-def modexpBytes (xs : Array U256) (byteLen : Nat) : View G1 :=
+def modexpBytes (xs : Array U256) (byteLen : Nat) : Pure G1 :=
   fun cd => @Surface.modexpBytes ⟨cd.chain⟩ xs byteLen
-def kzgPointEvalWords (xs : Array U256) : View G1 :=
+def kzgPointEvalWords (xs : Array U256) : Pure G1 :=
   fun cd => @Surface.kzgPointEvalWords ⟨cd.chain⟩ xs
-end View
+end Pure
 
 def sha256Words [ChainCtx] (xs : Array U256) : May Bytes32 := do
   let w ← Precompiles.array oracleCall .sha256 (xs.map Word256.val)

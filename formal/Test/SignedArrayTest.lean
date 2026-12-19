@@ -6,7 +6,7 @@ open Tarn.Surface
 set_option maxRecDepth 4096
 
 @[external] def first (xs : Array I128) : I128 := xs[0]?.getD 0
-@[external] def firstWide (xs : CallArray I256) : View I256 :=
+@[external] def firstWide (xs : CallArray I256) : Pure I256 :=
   if xs.len = 0 then pure 0 else xs.get 0
 
 run_cmd do

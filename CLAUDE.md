@@ -113,7 +113,7 @@ On success, `newton_spec` proves the exact final Newton step
 a positive denominator and the stopping condition `|y - prev| ≤ 1`.
 Global convergence to a real-valued root is outside its scope.
 
-Use `tarn_do` for imperative `View` functions. `StdDo.lean` and `Forward.lean`
+Use `tarn_do` for imperative `Pure` functions. `StdDo.lean` and `Forward.lean`
 lint unsupported syntax, desugar array indexing and `unchecked do`, open scoped
 checked instances, and delegate control flow and bindings to Lean's standard
 `do` elaborator; `Read/StdDo.lean` then proves a kernel-checked equality
@@ -135,7 +135,7 @@ specification includes all of the following where used.
 
 - `src/Main.lean`, its imports, the configured entry and any generated
   `entry`, `asWords` or `response` wrapper determine the function being proved.
-- `PreludeSpec.lean`, `Types.lean`, `View.lean` and `Cursor.lean` cover word
+- `PreludeSpec.lean`, `Types.lean`, `Pure.lean` and `Cursor.lean` cover word
   operations, type conversions, slices and calldata reads. Review the ABI
   layout in `PreludeABI.lean` and the expanded entry for selectors, argument
   decoding, value checks and reverts. `Prelude.lean` contains the frontend.
@@ -304,10 +304,10 @@ is committed: it pins revm, and the gas figures depend on it.
 - No `Co-Authored-By` line, and no mention of AI tools in commits or PRs.
 - Commit at the end of each stage of work without asking, once `make check`
   passes. Push, and open or edit a PR, only when asked.
-- The repository is private, and holds code of others: the baselines under
-  `examples/*/baseline/` and `tests/hash/baseline/` (each with its licence in
-  `docs/design/architecture.md`). Ask before anything that would make them
-  public.
+- The repository is public (with `v0.1.0-beta.1` released). Keep third-party
+  baselines under `examples/*/baseline/` and `tests/hash/baseline/` properly
+  attributed with their licences in `docs/design/architecture.md`, and never
+  commit secrets or private artifacts.
 
 ## Code Style
 

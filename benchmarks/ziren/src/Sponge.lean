@@ -1,6 +1,6 @@
 import Poseidon
 
-open Tarn.Surface Tarn.Surface.View Ziren
+open Tarn.Surface Tarn.Surface.Pure Ziren
 open scoped Tarn.Surface.WordOps
 open KB
 

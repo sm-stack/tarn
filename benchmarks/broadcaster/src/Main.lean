@@ -1,6 +1,6 @@
 import Tarn.Prelude
 open Tarn.Surface
-open Tarn.Surface.View
+open Tarn.Surface.Pure
 open Tarn.Surface.WordOps
 
 private abbrev rlpString : Nat := 0x80
@@ -31,18 +31,18 @@ structure Frame where
 
 -- All positions are absolute. Reject nonminimal lengths and single-byte
 -- strings that should have been encoded as their payload.
-def decodeItem (pos limit : Nat) : View Frame := tarn_do
+def decodeItem (pos limit : Nat) : Pure Frame := tarn_do
   -- The tag distinguishes a raw byte, string or list.
-  let tag ← View.byteAt pos
+  let tag ← Pure.byteAt pos
   let base := if tag < rlpList then rlpString else rlpList
   let short := tag - base
   let width := short - shortLimit
   let next := pos + 1
   -- Long forms store the payload length in the next width bytes.
-  let longLen := (← View.loadWord next) >>> (256 - 8 * width)
+  let longLen := (← Pure.loadWord next) >>> (256 - 8 * width)
   let start := if tag < rlpString then pos else if short < longStart then next else next + width
   let size := if tag < rlpString then 1 else if short < longStart then short else longLen
-  let first ← View.byteAt next
+  let first ← Pure.byteAt next
   -- Reject a redundant wrapper, a leading zero or an unnecessary long form.
   let canonical := tag < rlpString || (if short < longStart then tag != rlpSingle || first >= rlpString
     else first != 0 && longLen >= longStart)
@@ -58,19 +58,19 @@ structure Scan where
 
 -- Branches contain sixteen references and an empty value. Accounts
 -- contain two canonical scalars followed by two hashes.
-def fields (start limit index capacity : Nat) : View Scan := tarn_do
+def fields (start limit index capacity : Nat) : Pure Scan := tarn_do
   let mut pos := start
   let mut count := 0
   let mut selected := start
   for _ in [0:capacity] do
     if pos == limit then break
     let frame ← decodeItem pos limit
-    let tag ← View.byteAt pos
+    let tag ← Pure.byteAt pos
     -- A child is empty, a hash or an embedded node shorter than a hash.
     let reference := tag == rlpString || (count < 16 &&
       (tag == rlpHash || (tag >= rlpList && frame.stop - pos < 32)))
     -- Nonce and balance use minimal big-endian integers. Zero is empty.
-    let leading ← View.byteAt frame.start
+    let leading ← Pure.byteAt frame.start
     let scalar := tag < rlpList && frame.stop - frame.start <= 32 &&
       (frame.start == frame.stop || leading != 0)
     let account := if count < 2 then scalar else tag == rlpHash
@@ -84,12 +84,12 @@ def fields (start limit index capacity : Nat) : View Scan := tarn_do
   require! pos == limit, InvalidRlp
   return ⟨count, selected⟩
 
-def rootAt (pos limit index capacity : Nat) : View Bytes32 := tarn_do
+def rootAt (pos limit index capacity : Nat) : Pure Bytes32 := tarn_do
   let frame ← decodeItem pos limit
-  let tagByte ← View.byteAt pos
+  let tagByte ← Pure.byteAt pos
   require! frame.stop == limit && tagByte >= rlpList, InvalidRoot
   let scan ← fields frame.start limit index capacity
-  let tagByte ← View.byteAt scan.selected
+  let tagByte ← Pure.byteAt scan.selected
   require! scan.count >= accountFields && tagByte == rlpHash, InvalidRoot
   return ← bytes32At (Tarn.wadd scan.selected 1)
 
@@ -100,15 +100,15 @@ structure Path where
 
 -- Compact paths have a flag nibble and, for even lengths, zero padding.
 -- Only two-field nodes carry paths. Branches consume one nibble directly.
-def compact (pos start stop : Nat) (key : Bytes32) (depth count : Nat) : View Path := tarn_do
-  let head ← View.byteAt start
+def compact (pos start stop : Nat) (key : Bytes32) (depth count : Nat) : Pure Path := tarn_do
+  let head ← Pure.byteAt start
   let flag := head >>> 4
   let odd := flag &&& 1
   let n := 2 * (stop - start) + odd - 2
   let shift := 256 - 4 * n
-  let bits := (← View.loadWord (Tarn.wsub stop 32)) <<< shift
+  let bits := (← Pure.loadWord (Tarn.wsub stop 32)) <<< shift
   let wanted := pathBits key depth shift
-  let tagAtPos ← View.byteAt pos
+  let tagAtPos ← Pure.byteAt pos
   let valid := tagAtPos < rlpList && stop > start && flag < 4 &&
     (odd == 1 || (head &&& 15) == 0) && n <= keyNibbles - depth &&
     (if flag >= 2 then depth + n == keyNibbles else n != 0)
@@ -117,10 +117,10 @@ def compact (pos start stop : Nat) (key : Bytes32) (depth count : Nat) : View Pa
 
 -- Proof strings wrap encoded nodes. Once the list ends, follow any
 -- remaining embedded children in place.
-def walk (proof : BytesSlice) (key root : Bytes32) : View (Option Frame) := tarn_do
+def walk (proof : BytesSlice) (key root : Bytes32) : Pure (Option Frame) := tarn_do
   let limit := proof.off + proof.len
   let outer ← item proof.off limit
-  let tagByte ← View.byteAt proof.off
+  let tagByte ← Pure.byteAt proof.off
   require! outer.stop == limit && tagByte >= rlpList, InvalidProof
   let mut cursor := outer.start
   let mut depth := 0
@@ -133,15 +133,15 @@ def walk (proof : BytesSlice) (key root : Bytes32) : View (Option Frame) := tarn
     let wrapper ← item (if direct then embedded else cursor) limit
     let pos := if direct then embedded else wrapper.start
     let last := wrapper.stop
-    let tagByte ← View.byteAt cursor
+    let tagByte ← Pure.byteAt cursor
     require! direct || tagByte < rlpList, InvalidProof
     -- Authenticate the encoded node before interpreting its fields.
     let size := last - pos
     require! depth == 0 || (if size < 32 then embedded != 0 else embedded == 0), WrongNode
-    require! (← View.keccakBytes pos size) == expected, WrongNode
+    require! (← Pure.keccakBytes pos size) == expected, WrongNode
     cursor := if direct then cursor else last
     let node ← item pos last
-    let tagByte ← View.byteAt pos
+    let tagByte ← Pure.byteAt pos
     require! node.stop == last && tagByte >= rlpList, InvalidProof
     -- A branch selects by key nibble. Extensions and leaves have two fields.
     let nibble := keyNibble key depth
@@ -153,8 +153,8 @@ def walk (proof : BytesSlice) (key root : Bytes32) : View (Option Frame) := tarn
     let path ← compact node.start first.start first.stop key depth scan.count
     let child := if branch then scan.selected else first.stop
     let target ← item child last
-    let tag ← View.byteAt child
-    let firstByte ← View.byteAt first.start
+    let tag ← Pure.byteAt child
+    let firstByte ← Pure.byteAt first.start
     let leaf := firstByte >= 32 && !branch
     require! !branch || depth < keyNibbles, InvalidPath
     -- An empty edge or a mismatched compact path proves absence.
@@ -168,7 +168,7 @@ def walk (proof : BytesSlice) (key root : Bytes32) : View (Option Frame) := tarn
       break
     -- Carry the child commitment forward and consume the matched nibbles.
     embedded := if small then child else 0
-    let digest ← View.keccakBytes child inlineSize
+    let digest ← Pure.keccakBytes child inlineSize
     let stored ← bytes32At target.start
     expected := if small then digest else stored
     depth := depth + (if branch then 1 else path.length)
@@ -176,17 +176,17 @@ def walk (proof : BytesSlice) (key root : Bytes32) : View (Option Frame) := tarn
 
 @[external]
 def getSlotFromBlockHeader (expected : Bytes32) (header : BytesSlice)
-    (account : Address) (slot : U256) (accounts storage : BytesSlice) : View Bytes32 := tarn_do
-  require! (← View.keccakBytes header.off header.len) == expected, WrongHeader
+    (account : Address) (slot : U256) (accounts storage : BytesSlice) : Pure Bytes32 := tarn_do
+  require! (← Pure.keccakBytes header.off header.len) == expected, WrongHeader
   let state ← rootAt header.off (Tarn.wadd header.off header.len) stateRootIdx 32
   let accountKey ← keccak account
   let some found ← walk accounts accountKey state | revert! MissingAccount
   let trie ← rootAt found.start found.stop storageRootIdx accountFields
   let some range ← walk storage (← keccak slot) trie | return 0
   let value ← decodeItem range.start range.stop
-  let tagByte ← View.byteAt range.start
+  let tagByte ← Pure.byteAt range.start
   require! value.stop == range.stop && tagByte < rlpList, InvalidValue
   let size := range.stop - value.start
-  let tagByte ← View.byteAt value.start
+  let tagByte ← Pure.byteAt value.start
   require! size <= 32 && (size == 0 || tagByte != 0), InvalidValue
-  return ← View.readScalar value.start size
+  return ← Pure.readScalar value.start size

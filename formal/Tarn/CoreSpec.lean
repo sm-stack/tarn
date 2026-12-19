@@ -7,37 +7,37 @@ open Surface Std.WP Lean.Order
 variable {α β σ : Type} {E : List Nat → Prop}
 
 /-- A view reads one immutable call. A revert carries its original payload. -/
-instance : WP (View α) α (Call → Prop) (List Nat → Prop) :=
+instance : WP (Pure α) α (Call → Prop) (List Nat → Prop) :=
   inferInstanceAs (WP (ReaderT Call May α) _ _ _)
 
-private theorem pointwise (x : View α) (P : Call → Prop) (Q : α → Call → Prop) :
+private theorem pointwise (x : Pure α) (P : Call → Prop) (Q : α → Call → Prop) :
     Triple x P Q E ↔ ∀ cd, P cd → wp (x cd) (fun a => Q a cd) E :=
   Triple.iff
 
 @[spec] theorem ret_spec (a : α) (Q : α → Call → Prop) :
-    Triple (ret a : View α) (Q a) Q E := by
+    Triple (ret a : Pure α) (Q a) Q E := by
   unfold ret
   exact ⟨PartialOrder.rel_refl⟩
 
 @[spec] theorem fail_spec (e : List Nat) (Q : α → Call → Prop) :
-    Triple (fail e : View α) (fun _ => E e) Q E := by
+    Triple (fail e : Pure α) (fun _ => E e) Q E := by
   unfold fail
   exact ⟨PartialOrder.rel_refl⟩
 
-@[spec] theorem seq_spec (x : View α) (k : α → View β) (Q : β → Call → Prop) :
+@[spec] theorem seq_spec (x : Pure α) (k : α → Pure β) (Q : β → Call → Prop) :
     Triple (seq x k) (wp x (fun a => wp (k a) Q E) E) Q E := by
   rw [pointwise, seq]
   intro cd
-  rw [View.runBind]
+  rw [Pure.runBind]
   change wp (x cd) _ E → _
   cases x cd <;> exact id
 
 @[spec] theorem req_spec (ok : Bool) (e : List Nat) (Q : Unit → Call → Prop) :
-    Triple (req ok e : View Unit) (wp (if !ok then fail e else ret () : View Unit) Q E) Q E := by
+    Triple (req ok e : Pure Unit) (wp (if !ok then fail e else ret () : Pure Unit) Q E) Q E := by
   unfold req fail ret
   exact ⟨PartialOrder.rel_refl⟩
 
-@[spec] theorem branch_spec (p : Prop) [Decidable p] (x y : View α) (Q : α → Call → Prop) :
+@[spec] theorem branch_spec (p : Prop) [Decidable p] (x y : Pure α) (Q : α → Call → Prop) :
     Triple (branch p x y) (wp (if p then x else y) Q E) Q E := by
   unfold branch
   exact ⟨PartialOrder.rel_refl⟩
@@ -61,13 +61,13 @@ instance : WP (LoopStep σ) σ (Call → Prop) (σ → Call → Prop) where
     Triple (.brk s : LoopStep σ) (exit s) next exit :=
   ⟨PartialOrder.rel_refl⟩
 
-@[spec] theorem seqStep_spec (x : View (LoopStep σ)) (k : σ → View (LoopStep σ))
+@[spec] theorem seqStep_spec (x : Pure (LoopStep σ)) (k : σ → Pure (LoopStep σ))
     (Q : LoopStep σ → Call → Prop) :
     Triple (seqStep x k) (wp x (fun a =>
       wp a (fun s => wp (k s) Q E) (fun s => Q (.brk s))) E) Q E := by
   rw [pointwise, seqStep]
   intro cd
-  rw [View.runBind]
+  rw [Pure.runBind]
   change wp (x cd) _ E → _
   cases x cd with
   | error => exact id
@@ -77,7 +77,7 @@ instance : WP (LoopStep σ) σ (Call → Prop) (σ → Call → Prop) where
 
 /-- Continue re-establishes the invariant at the next index. A break must
     establish the postcondition immediately. Both paths preserve reverts. -/
-@[spec] theorem forLoop_spec (n : Nat) (init : σ) (step : Nat → σ → View (LoopStep σ))
+@[spec] theorem forLoop_spec (n : Nat) (init : σ) (step : Nat → σ → Pure (LoopStep σ))
     (inv : LoopInv σ) (Q : σ → Call → Prop)
     (turn : ∀ i s, i < n → Triple (step i s) (inv i s) (fun a => wp a (inv (i+1)) Q) E)
     (finish : ∀ s, inv n s ⊑ Q s) :
@@ -96,7 +96,7 @@ instance : WP (LoopStep σ) σ (Call → Prop) (σ → Call → Prop) where
   | succ k ih =>
     intro s hk hs
     have h := (pointwise ..).mp (turn (n-(k+1)) s (by omega)) cd hs
-    rw [loopExc, Nat.min_eq_left hk, View.runBind]
+    rw [loopExc, Nat.min_eq_left hk, Pure.runBind]
     cases he : step (n-(k+1)) s cd with
     | error => rw [he] at h; exact h
     | ok a =>
@@ -109,7 +109,7 @@ instance : WP (LoopStep σ) σ (Call → Prop) (σ → Call → Prop) where
         exact h
 
 @[spec] theorem call_spec (x : May α) (Q : α → Call → Prop) :
-    Triple (call x : View α) (fun cd => wp x (fun a => Q a cd) E) Q E := by
+    Triple (call x : Pure α) (fun cd => wp x (fun a => Q a cd) E) Q E := by
   rw [pointwise, call.eq_def]
   cases x <;> exact fun _ => id
 
@@ -122,98 +122,98 @@ instance : WP (LoopStep σ) σ (Call → Prop) (σ → Call → Prop) where
   ⟨PartialOrder.rel_refl⟩
 
 @[spec] theorem arrNew_spec (n : Nat) (v : α) (Q : Array α → Call → Prop) :
-    Triple (arrNew n v : View _) (Q (Array.replicate n v)) Q E := by
+    Triple (arrNew n v : Surface.Pure _) (Q (Array.replicate n v)) Q E := by
   unfold arrNew
   exact ⟨PartialOrder.rel_refl⟩
 
 @[spec] theorem arrGet_spec [Inhabited α] (a : Array α) (i : Nat) (Q : α → Call → Prop) :
-    Triple (arrGet a i : View _)
-      (wp (if i < a.size then ret a[i]! else fail (panicPayload 0x32) : View α) Q E) Q E := by
+    Triple (arrGet a i : Surface.Pure _)
+      (wp (if i < a.size then ret a[i]! else fail (panicPayload 0x32) : Pure α) Q E) Q E := by
   unfold arrGet Checked.get ret fail
   exact ⟨PartialOrder.rel_refl⟩
 
 @[spec] theorem arrSet_spec (a : Array α) (i : Nat) (v : α) (Q : Array α → Call → Prop) :
-    Triple (arrSet a i v : View _)
-      (wp (if i < a.size then ret (a.set! i v) else fail (panicPayload 0x32) : View (Array α)) Q E) Q E := by
+    Triple (arrSet a i v : Surface.Pure _)
+      (wp (if i < a.size then ret (a.set! i v) else fail (panicPayload 0x32) : Pure (Array α)) Q E) Q E := by
   unfold arrSet Checked.set ret fail
   exact ⟨PartialOrder.rel_refl⟩
 
 @[spec] theorem tableGet_spec (a : Array Nat) (i : Nat) (Q : Nat → Call → Prop) :
-    Triple (tableGet a i : View _)
-      (wp (if i < a.size then ret a[i]! else fail (panicPayload 0x32) : View Nat) Q E) Q E := by
+    Triple (tableGet a i : Surface.Pure _)
+      (wp (if i < a.size then ret a[i]! else fail (panicPayload 0x32) : Pure Nat) Q E) Q E := by
   unfold tableGet Checked.get ret fail
   exact ⟨PartialOrder.rel_refl⟩
 
 @[spec] theorem callWord_spec (off : Nat) (Q : Nat → Call → Prop) :
-    Triple (callWord off : View Nat) (fun cd => Q (cd.word off) cd) Q E := by
+    Triple (callWord off : Pure Nat) (fun cd => Q (cd.word off) cd) Q E := by
   unfold callWord
   exact ⟨PartialOrder.rel_refl⟩
 
 @[spec] theorem callSize_spec (Q : Nat → Call → Prop) :
-    Triple (callSize : View Nat) (fun cd => Q (dataSize cd) cd) Q E := by
+    Triple (callSize : Pure Nat) (fun cd => Q (dataSize cd) cd) Q E := by
   unfold callSize
   exact ⟨PartialOrder.rel_refl⟩
 
 @[spec] theorem callValue_spec (Q : Nat → Call → Prop) :
-    Triple (callValue : View Nat) (fun cd => Q (Tarn.callValue cd) cd) Q E := by
+    Triple (callValue : Pure Nat) (fun cd => Q (Tarn.callValue cd) cd) Q E := by
   unfold callValue
   exact ⟨PartialOrder.rel_refl⟩
 
 @[spec] theorem hash_spec (xs : List Nat) (Q : Nat → Call → Prop) :
-    Triple (hash xs : View Nat) (fun cd => Q (keccak cd xs) cd) Q E := by
+    Triple (hash xs : Pure Nat) (fun cd => Q (keccak cd xs) cd) Q E := by
   unfold hash
   exact ⟨PartialOrder.rel_refl⟩
 
 @[spec] theorem precompile_spec (p : Precompile) (xs : List Nat) (Q : Option Nat → Call → Prop) :
-    Triple (precompile p xs : View _) (fun cd => Q (precompileWord cd p xs) cd) Q E := by
+    Triple (precompile p xs : Surface.Pure _) (fun cd => Q (precompileWord cd p xs) cd) Q E := by
   unfold precompile
   exact ⟨PartialOrder.rel_refl⟩
 
 @[spec] theorem hashData_spec (off len : Nat) (Q : Nat → Call → Prop) :
-    Triple (hashData off len : View Nat) (fun cd => Q (keccakBytes cd (dataBytes cd off len)) cd) Q E := by
+    Triple (hashData off len : Pure Nat) (fun cd => Q (keccakBytes cd (dataBytes cd off len)) cd) Q E := by
   unfold hashData
   exact ⟨PartialOrder.rel_refl⟩
 
 @[spec] theorem hashArray_spec (a : Array Nat) (s n w : Nat) (Q : Nat → Call → Prop) :
-    Triple (hashArray a s n w : View Nat) (fun cd => Q (keccakBytes cd (arrBytes a s n w)) cd) Q E := by
+    Triple (hashArray a s n w : Pure Nat) (fun cd => Q (keccakBytes cd (arrBytes a s n w)) cd) Q E := by
   unfold hashArray
   exact ⟨PartialOrder.rel_refl⟩
 
 @[spec] theorem hashPacked_spec (xs : List (Nat × Nat × Nat)) (Q : Nat → Call → Prop) :
-    Triple (hashPacked xs : View Nat) (fun cd => Q (keccakOf cd xs) cd) Q E := by
+    Triple (hashPacked xs : Pure Nat) (fun cd => Q (keccakOf cd xs) cd) Q E := by
   unfold hashPacked
   exact ⟨PartialOrder.rel_refl⟩
 
 @[spec] theorem preData_spec (p : Precompile) (o n l : Nat) (Q : Option Nat → Call → Prop) :
-    Triple (preData p o n l : View _) (fun cd => Q (Kernel.preAt cd p (dataBytes cd o n) l) cd) Q E := by
+    Triple (preData p o n l : Surface.Pure _) (fun cd => Q (Kernel.preAt cd p (dataBytes cd o n) l) cd) Q E := by
   unfold preData
   exact ⟨PartialOrder.rel_refl⟩
 
 @[spec] theorem preArray_spec (p : Precompile) (a : Array Nat) (s n l : Nat) (Q : Option Nat → Call → Prop) :
-    Triple (preArray p a s n l : View _) (fun cd => Q (Kernel.preAt cd p (arrBytes a s n 32) l) cd) Q E := by
+    Triple (preArray p a s n l : Surface.Pure _) (fun cd => Q (Kernel.preAt cd p (arrBytes a s n 32) l) cd) Q E := by
   unfold preArray
   exact ⟨PartialOrder.rel_refl⟩
 
 @[spec] theorem expect_spec (x : Option α) (e : List Nat) (Q : α → Call → Prop) :
-    Triple (expect x e : View α)
-      (wp (match x with | some a => ret a | none => fail e : View α) Q E) Q E := by
+    Triple (expect x e : Pure α)
+      (wp (match x with | some a => ret a | none => fail e : Pure α) Q E) Q E := by
   unfold expect ret fail
   cases x <;> exact ⟨PartialOrder.rel_refl⟩
 
-@[spec] theorem caseOption_spec (x : Option α) (no : View β) (yes : α → View β)
+@[spec] theorem caseOption_spec (x : Option α) (no : Pure β) (yes : α → Pure β)
     (Q : β → Call → Prop) :
     Triple (caseOption x no yes) (wp (match x with | some a => yes a | none => no) Q E) Q E := by
   unfold caseOption
   cases x <;> exact ⟨PartialOrder.rel_refl⟩
 
 @[spec] theorem hashPrefix_spec (x o n : Nat) (Q : Nat → Call → Prop) :
-    Triple (hashPrefix x o n : View Nat)
+    Triple (hashPrefix x o n : Pure Nat)
       (fun cd => Q (keccakBytes cd (wordBytes x ++ dataBytes cd o n)) cd) Q E := by
   unfold hashPrefix
   exact ⟨PartialOrder.rel_refl⟩
 
 @[spec] theorem prePrefix_spec (p : Precompile) (a : Array Nat) (n l : Nat) (Q : Option Nat → Call → Prop) :
-    Triple (prePrefix p a n l : View _) (fun cd => Q (Kernel.preAt cd p (prefixBytes a n) l) cd) Q E := by
+    Triple (prePrefix p a n l : Surface.Pure _) (fun cd => Q (Kernel.preAt cd p (prefixBytes a n) l) cd) Q E := by
   unfold prePrefix
   exact ⟨PartialOrder.rel_refl⟩
 

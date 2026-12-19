@@ -22,7 +22,7 @@ fn main() {
         ),
         (
             "Core",
-            "2eb6f8e38bc0f9c5c969ce563df9c9358839d43ae4da6aeda1885655fa175709",
+            "3cb6bdda07db1a0bf721350a00cb57c4c277c7aef1dcddc4ed05e1a85ce649fe",
         ),
     ] {
         let path = format!("formal/Tarn/{name}.lean");

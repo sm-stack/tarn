@@ -17,7 +17,7 @@ import Tarn.Prelude
 open Tarn.Surface
 
 @[external]
-def add (a b : U256) : View U256 := tarn_do
+def add (a b : U256) : Pure U256 := tarn_do
   require! b != 0, stringPayload "zero increment"
   let sum ← a + b
   return sum
@@ -89,11 +89,12 @@ and on-chain `tarn audit deployed.hex`.
   the chosen bytes inside Lean's kernel. `tarn audit` pins the five core files
   (`Lang`, `Plain`, `Evm`, `Core`, `Check`), checks `[propext, Quot.sound]`, and
   replays with `leanchecker --fresh`.
-- **Current scope**: stateless `View` contracts today (verifiers, math kernels,
+- **Current scope**: stateless `Pure` contracts today (verifiers, math kernels,
   precompiles, multi-contract satellite splits). Contract storage (`SLOAD`/
-  `SSTORE`), events (`LOG*`), `msg.sender`, and state-modifying `CALL` are not
-  yet supported; stateful `Tx`, Glamsterdam, and Hegota EIP-8141 Frame
-  transactions are on the [roadmap](https://sm-stack.github.io/tarn/reference/roadmap).
+  `SSTORE`), storage-reading `View` methods, events (`LOG*`), `msg.sender`, and
+  state-modifying `CALL` are not yet supported; stateful `View`/`Tx`,
+  Glamsterdam, and Hegota EIP-8141 Frame transactions are on the
+  [roadmap](https://sm-stack.github.io/tarn/reference/roadmap).
 - **Model boundaries**: `Verified.bytecode` proves gasless functional
   equivalence under `Evm.lean`. Gas sufficiency, physical memory limits, the
   1,024-word stack limit, and EIP-150 63/64 `STATICCALL` gas forwarding sit

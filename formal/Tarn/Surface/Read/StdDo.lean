@@ -11,10 +11,10 @@ variable {α β γ σ τ : Type}
 theorem bind (x : Action α) (k : α → Action β) :
     run (x >>= k) = Core.seq (run x) (fun a => run (k a)) := rfl
 
--- A View helper is already definitionally an Action. Lean inserts no lift.
-theorem runView (x : View α) : run x = x := rfl
+-- A Pure helper is already definitionally an Action. Lean inserts no lift.
+theorem runView (x : Pure α) : run x = x := rfl
 
-theorem bindView (x : View α) (k : α → Action β) :
+theorem bindView (x : Pure α) (k : α → Action β) :
     run (Bind.bind (m := Action) x k) = Core.seq x (fun a => run (k a)) := rfl
 
 theorem pureView (a : α) : run (pure a) = Core.ret a := rfl
@@ -27,13 +27,13 @@ theorem msndMk (a : α) (b : β) : (MProd.mk a b).2 = b := rfl
 -- Nat comparisons such as Nat.beq recurse on their arguments. Keep them in a
 -- Core branch so the reader sees the equality before Bool.toNat unfolds.
 theorem retBool (b : Bool) :
-    (Core.ret b : View Bool) = Core.branch (b = true) (Core.ret true) (Core.ret false) := by
+    (Core.ret b : Pure Bool) = Core.branch (b = true) (Core.ret true) (Core.ret false) := by
   unfold Core.branch
   cases b <;> rfl
 
 theorem lift (x : May α) : run (liftM x) = Core.call x := rfl
 
-theorem liftView (x : View α) : run (liftM x) = x := rfl
+theorem liftView (x : Pure α) : run (liftM x) = x := rfl
 
 theorem fail (e : List Nat) : run (throw e : Action α) = Core.fail e := rfl
 
@@ -42,23 +42,23 @@ theorem branch (p : Prop) [Decidable p] (x y : Action α) :
   unfold Core.branch
   split <;> rfl
 
-theorem guard (b : Bool) (e : List Nat) (y : View α) :
+theorem guard (b : Bool) (e : List Nat) (y : Pure α) :
     Core.branch (!b) (Core.fail e) y = Core.seq (Core.req b e) (fun _ => y) := by
   funext cd
   rw [Ap.coreBranch, Ap.coreSeq, Ap.coreReq, Ap.coreFail]
   split <;> rfl
 
-theorem seqRet (a : α) (k : α → View β) : Core.seq (Core.ret a) k = k a := by
+theorem seqRet (a : α) (k : α → Pure β) : Core.seq (Core.ret a) k = k a := by
   funext cd
   rw [Ap.coreSeq, Ap.coreRet]
   rfl
 
-theorem seqFail (e : List Nat) (k : α → View β) : Core.seq (Core.fail e) k = Core.fail e := by
+theorem seqFail (e : List Nat) (k : α → Pure β) : Core.seq (Core.fail e) k = Core.fail e := by
   funext cd
   rw [Ap.coreSeq, Ap.coreFail, Ap.coreFail]
   rfl
 
-theorem assoc (x : View α) (k : α → View β) (l : β → View γ) :
+theorem assoc (x : Pure α) (k : α → Pure β) (l : β → Pure γ) :
     Core.seq (Core.seq x k) l = Core.seq x (fun a => Core.seq (k a) l) := by
   funext cd
   simp only [Ap.coreSeq]
@@ -81,17 +81,17 @@ theorem joinArray (p : Prop) [Decidable p] (x y : Array α) (k : Array α → Ma
   split <;> rfl
 
 theorem callBind (x : May α) (k : α → May β) :
-    (Core.call (x >>= k) : View β) = Core.seq (Core.call x) (fun a => Core.call (k a)) := by
+    (Core.call (x >>= k) : Pure β) = Core.seq (Core.call x) (fun a => Core.call (k a)) := by
   funext cd
   simp only [Ap.coreSeq, Ap.coreCall]
   rfl
 
-theorem finishSeq (pack : σ → τ) (x : View α) (k : α → View (ForInStep σ)) :
+theorem finishSeq (pack : σ → τ) (x : Pure α) (k : α → Pure (ForInStep σ)) :
     finish pack (Core.seq x k) = Core.seq x (fun a => finish pack (k a)) := by
   unfold finish
   rw [assoc]
 
-theorem finishBranch (pack : σ → τ) (p : Prop) [Decidable p] (x y : View (ForInStep σ)) :
+theorem finishBranch (pack : σ → τ) (p : Prop) [Decidable p] (x y : Pure (ForInStep σ)) :
     finish pack (Core.branch p x y) = Core.branch p (finish pack x) (finish pack y) := by
   unfold Core.branch
   split <;> rfl
@@ -112,7 +112,7 @@ theorem finishFail (pack : σ → τ) (e : List Nat) :
 -- Keep the mathematical Nat index for unbounded endpoints. When the stop
 -- fits a word, the proof below licenses wrapping EVM arithmetic even when
 -- the downstream reader cannot infer a stride-dependent bound on i.
-def indexed (r : Std.Legacy.Range) (s : σ) (f : Nat → σ → View (Core.LoopStep σ)) : View σ :=
+def indexed (r : Std.Legacy.Range) (s : σ) (f : Nat → σ → Pure (Core.LoopStep σ)) : Pure σ :=
   Core.forLoop r.size s (fun i => f (r.start + i * r.step))
 
 private theorem turnsCongr (f g : Nat → σ → May (ForInStep σ)) (limit : Nat)
@@ -128,7 +128,7 @@ private theorem turnsCongr (f g : Nat → σ → May (ForInStep σ)) (limit : Na
       | done => rfl
       | yield y => exact turnsCongr f g limit eq n (Nat.le_of_succ_le h) y
 
-theorem wordIndex (r : Std.Legacy.Range) (s : σ) (f : Nat → σ → View (Core.LoopStep σ))
+theorem wordIndex (r : Std.Legacy.Range) (s : σ) (f : Nat → σ → Pure (Core.LoopStep σ))
     (bound : r.stop ≤ 2^256) :
     indexed r s f = Core.forLoop r.size s (fun i => f (wadd r.start (wmul i r.step))) := by
   funext cd
@@ -163,7 +163,7 @@ theorem forRange (r : Std.Legacy.Range) (s : σ) (f : Nat → σ → Action (For
 -- A continuation following a loop observes only its decoded state. Lean's
 -- legacy elaborator orders mutable variables by name, not declaration.
 theorem transport (pack : σ → τ) (unpack : τ → σ) (inv : ∀ s, unpack (pack s) = s)
-    (r : Std.Legacy.Range) (s : σ) (f : Nat → σ → Action (ForInStep σ)) (k : σ → View γ) :
+    (r : Std.Legacy.Range) (s : σ) (f : Nat → σ → Action (ForInStep σ)) (k : σ → Pure γ) :
     Core.seq (run (forIn r s f)) k =
     Core.seq (indexed r (pack s) (fun i t =>
       finish pack (run (f i (unpack t)))))
@@ -182,7 +182,7 @@ theorem splitOption (o : Option α) (k : Option α → Action β) :
     run (k o) = Core.caseOption o (run (k none)) (fun v => run (k (some v))) := by
   cases o <;> unfold Core.caseOption <;> rfl
 
-theorem expect (o : Option α) (e : List Nat) (k : α → View β) :
+theorem expect (o : Option α) (e : List Nat) (k : α → Pure β) :
     Core.caseOption o (Core.fail e) k = Core.seq (Core.expect o e) k := by
   cases o <;> unfold Core.caseOption Core.expect
   · unfold Core.seq Core.fail; rfl
@@ -228,7 +228,7 @@ theorem getFin (xs : Array α) (i : Fin n) : xs[i] = xs[i.val] := rfl
 theorem getUSize (xs : Array α) (i : USize) : xs[i] = xs[i.toNat] := rfl
 
 theorem getArray [Inhabited α] (xs : Array α) (i : Nat) :
-    (Core.call xs[i] : View α) = Core.arrGet xs i := by
+    (Core.call xs[i] : Pure α) = Core.arrGet xs i := by
   funext cd
   rw [Ap.coreCall, Ap.coreGet]
   simp only [getElem]
@@ -239,7 +239,7 @@ theorem getArray [Inhabited α] (xs : Array α) (i : Nat) :
   · rfl
 
 theorem setArray (xs : MemArray α) (i : Nat) (v : α) :
-    (Core.call (xs.set i v) : View (MemArray α)) = Core.arrSet xs i v := by
+    (Core.call (xs.set i v) : Pure (MemArray α)) = Core.arrSet xs i v := by
   funext cd
   rw [Ap.coreCall, Ap.coreSet]
   unfold MemArray.set Checked.set
@@ -505,8 +505,8 @@ def normalize (v : Expr) : MetaM Simp.Result := do
       if let some pf ← join? x true then return ← rewriteProof pf
       if x.getAppNumArgs ≥ 2 && x.getAppFn.constName?.any (·.getPrefix == `Tarn.Core) &&
           (x.getArg! 0).isConstOf ``Action then
-        let inst ← synthInstance (mkApp (mkConst ``MonadTarn) (mkConst ``View))
-        return .visit {expr := mkAppN x.getAppFn ((x.getAppArgs.set! 0 (mkConst ``View)).set! 1 inst)}
+        let inst ← synthInstance (mkApp (mkConst ``MonadTarn) (mkConst ``Surface.Pure))
+        return .visit {expr := mkAppN x.getAppFn ((x.getAppArgs.set! 0 (mkConst ``Surface.Pure)).set! 1 inst)}
       if x.isAppOfArity ``Bind.bind 6 && (x.getArg! 0).isConstOf ``Action then
         return ← rewriteProof (← mkAppM ``bind #[x.getArg! 4, x.getArg! 5])
       if x.isAppOfArity ``_root_.ite 5 then
@@ -518,8 +518,8 @@ def normalize (v : Expr) : MetaM Simp.Result := do
           if ty.isAppOf ``Option then
             let k ← withLocalDeclD `o ty fun v => mkLambdaFVars #[v] {m with discrs := #[v]}.toExpr
             return ← rewriteProof (← mkAppM ``splitOption #[d,k])
-      if !x.isLet && (← inferType x).isAppOf ``View then return .visit {expr := x}
-    if e.isAppOfArity ``Core.ret 4 && (e.getArg! 0).isConstOf ``View &&
+      if !x.isLet && (← inferType x).isAppOf ``Surface.Pure then return .visit {expr := x}
+    if e.isAppOfArity ``Core.ret 4 && (e.getArg! 0).isConstOf ``Surface.Pure &&
         (e.getArg! 2).isConstOf ``Bool then
       let b := (e.getArg! 3).consumeMData
       let isNatCmp ← if b.isAppOfArity ``Nat.beq 2 || b.isAppOfArity ``Nat.ble 2 || b.isAppOfArity ``Nat.blt 2 then

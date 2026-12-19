@@ -24,16 +24,16 @@ private def octets (x : Nat) :=
 
 -- Calldata reads start at an absolute byte offset and use CALLDATALOAD
 -- zero padding. A packed layout checks the enclosing span once.
-def le32 (pos : Nat) : View Nat := fun cd => pure (reverse32 (wshr 224 (cd pos)))
-def be32 (pos : Nat) : View Nat := readU32 pos
-def le64 (pos : Nat) : View Nat := fun cd => pure (reverse64 (wshr 192 (cd pos)))
-def le128 (pos : Nat) : View Nat := fun cd => pure (reverse128 (wshr 128 (cd pos)))
+def le32 (pos : Nat) : Pure Nat := fun cd => pure (reverse32 (wshr 224 (cd pos)))
+def be32 (pos : Nat) : Pure Nat := readU32 pos
+def le64 (pos : Nat) : Pure Nat := fun cd => pure (reverse64 (wshr 192 (cd pos)))
+def le128 (pos : Nat) : Pure Nat := fun cd => pure (reverse128 (wshr 128 (cd pos)))
 
 end Tarn.Surface.ByteSwap
 
 namespace Tarn.Surface
 export ByteSwap (reverse32 reverse64 reverse128 reverse256 le32 le64 le128 be32)
-namespace View
+namespace Pure
 export ByteSwap (reverse32 reverse64 reverse128 reverse256 le32 le64 le128 be32)
-end View
+end Pure
 end Tarn.Surface

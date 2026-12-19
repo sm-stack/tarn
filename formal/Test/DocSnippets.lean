@@ -21,28 +21,28 @@ open Tarn.Surface
 
 -- Quickstart & SKILL.md entry snippet
 @[external]
-def add (a b : U256) : View U256 := tarn_do
+def add (a b : U256) : Pure U256 := tarn_do
   require! b != 0, stringPayload "zero increment"
   let sum ← a + b
   return sum
 
 -- Guide: types.mdx snippets
 @[external]
-def scale (a b c : U256) : View U256 := tarn_do
+def scale (a b c : U256) : Pure U256 := tarn_do
   require! c != 0, stringPayload "empty group"
   let product ← (a + b) * c
   return product
 
 def difference (x y : U256) : May U256 := x - y
 
-def next (x : U256) : View U256 := tarn_do
+def next (x : U256) : Pure U256 := tarn_do
   unchecked do return x + 1
 
-def negate (x : I128) : View I128 := tarn_do
+def negate (x : I128) : Pure I128 := tarn_do
   let y ← Checked.Arithmetic.sub 0 x
   return y
 
-def fill (seed : Nat) : View Nat := tarn_do
+def fill (seed : Nat) : Pure Nat := tarn_do
   let mut xs := Array.replicate 8 seed
   for i in [0:xs.size] do
     let x ← xs[i]
@@ -55,7 +55,7 @@ def surfaceTypesCheck
     (_addr : Address) (_b : Bool) (_b32 : Bytes32) (_b4 : BytesN 4) (_fp : Fp 17)
     : Unit := ()
 
-def readCallAt (xs : CallArray U256) (i : Nat) : View U256 := tarn_do
+def readCallAt (xs : CallArray U256) (i : Nat) : Pure U256 := tarn_do
   let x ← xs.get i
   return x
 

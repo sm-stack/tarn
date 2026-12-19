@@ -38,7 +38,7 @@ export const examples: Example[] = [
 open Tarn.Surface
 
 @[external]
-def add (a b : U256) : View U256 := tarn_do
+def add (a b : U256) : Pure U256 := tarn_do
   require! b != 0, stringPayload "zero increment"
   let sum ← a + b
   return sum`,
@@ -78,10 +78,10 @@ def add (a b : U256) : View U256 := tarn_do
     tab: 'CurveStableSwap',
     tag: 'Benchmark',
     file: 'src/Main.lean · excerpt',
-    source: `def productD (off : Nat) (n d : U256) : View U256 := tarn_do
+    source: `def productD (off : Nat) (n d : U256) : Pure U256 := tarn_do
   let mut p : U256 := d
   for i in [0:n.val] do
-    let balance ← View.wordAt (balanceOffset off i)
+    let balance ← Pure.wordAt (balanceOffset off i)
     let product ← p * d
     p ← product / balance
   return p`,

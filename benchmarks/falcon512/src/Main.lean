@@ -3,7 +3,7 @@
 import Tarn.Swar
 import Tables
 open Tarn.Surface Tarn.Swar
-open Tarn.Surface.View
+open Tarn.Surface.Pure
 open Tarn.Surface.WordOps
 
 private abbrev sigBound : Nat := 34034726
@@ -21,7 +21,7 @@ packedLayout! FalconHeader [
 private abbrev modulus : Nat := 12289
 
 -- The stage geometry keeps all four indices inside the 512-word buffer.
-private def forwardStep (input : Array Nat) (j shift : Nat) : View (Array Nat) := tarn_do
+private def forwardStep (input : Array Nat) (j shift : Nat) : Pure (Array Nat) := tarn_do
   let mut a := input
   unchecked do
     let d := 1 <<< shift
@@ -46,7 +46,7 @@ private def forwardStep (input : Array Nat) (j shift : Nat) : View (Array Nat) :
     a[e] := (u+2*modulus-w-q) % modulus
     return a
 
-private def inverseStep (input : Array Nat) (j shift : Nat) : View (Array Nat) := tarn_do
+private def inverseStep (input : Array Nat) (j shift : Nat) : Pure (Array Nat) := tarn_do
   let mut a := input
   unchecked do
     let d := 1 <<< shift
@@ -71,10 +71,10 @@ private def inverseStep (input : Array Nat) (j shift : Nat) : View (Array Nat) :
     a[e] := Tarn.wmulmod (q+modulus-p) z modulus
     return a
 
-private def verifyBody (len key salt payload : Nat) : View (List Nat) := tarn_do
+private def verifyBody (len key salt payload : Nat) : Pure (List Nat) := tarn_do
   -- Check each packed group before decoding.
   for i in [0:32] do
-    let packed ← View.loadWord (Tarn.wadd key (Tarn.wmul 32 i))
+    let packed ← Pure.loadWord (Tarn.wadd key (Tarn.wmul 32 i))
     let valid := inRange16 modulus packed
     require! valid != 0
 
@@ -84,7 +84,7 @@ private def verifyBody (len key salt payload : Nat) : View (List Nat) := tarn_do
     let mut bit := payload * 8
     let mut norm := 0
     for i in [0:degree] do
-      let x := (← View.loadWord (Tarn.wshr 3 bit)) <<< (bit &&& 7)
+      let x := (← Pure.loadWord (Tarn.wshr 3 bit)) <<< (bit &&& 7)
       let hi := Tarn.wclz (x <<< 8)
       require! hi < 16
       let mag := (hi <<< 7) + ((x <<< 1) >>> 249)
@@ -93,8 +93,8 @@ private def verifyBody (len key salt payload : Nat) : View (List Nat) := tarn_do
       bit := bit + 9 + hi
       norm := norm + mag * mag
       a[i] := if negative then modulus - mag else mag
-    require! ((bit + 7) >>> 3) == (← View.calldataLength)
-    require! ((← View.loadWord (Tarn.wshr 3 bit)) <<< (bit &&& 7)) == 0
+    require! ((bit + 7) >>> 3) == (← Pure.calldataLength)
+    require! ((← Pure.loadWord (Tarn.wshr 3 bit)) <<< (bit &&& 7)) == 0
     require! norm <= sigBound
 
     -- Two Cooley-Tukey stages per pass. Insert two zero bits at
@@ -111,8 +111,8 @@ private def verifyBody (len key salt payload : Nat) : View (List Nat) := tarn_do
       let t := lastStage[j]
       let u := a[i]
       let v := Tarn.wmulmod a[i + 1] (t &&& u16Mask) modulus
-      let p := Tarn.wmulmod (u+v) (Tarn.wshr 240 (← View.loadWord (Tarn.wadd key (Tarn.wmul 2 i)))) modulus
-      let q := Tarn.wmulmod (u+modulus-v) (Tarn.wshr 240 (← View.loadWord (Tarn.wadd (Tarn.wadd key (Tarn.wmul 2 i)) 2))) modulus
+      let p := Tarn.wmulmod (u+v) (Tarn.wshr 240 (← Pure.loadWord (Tarn.wadd key (Tarn.wmul 2 i)))) modulus
+      let q := Tarn.wmulmod (u+modulus-v) (Tarn.wshr 240 (← Pure.loadWord (Tarn.wadd (Tarn.wadd key (Tarn.wmul 2 i)) 2))) modulus
       a[i] := (p+q) % modulus
       a[i + 1] := Tarn.wmulmod (q+modulus-p) (t >>> 16) modulus
 
@@ -125,7 +125,7 @@ private def verifyBody (len key salt payload : Nat) : View (List Nat) := tarn_do
         a ← inverseStep a j shift
 
     -- Consume accepted samples in order, folding inverse scaling into s1.
-    let seed ← View.keccakBytes salt (Tarn.wadd saltBytes len)
+    let seed ← Pure.keccakBytes salt (Tarn.wadd saltBytes len)
     let mut used := 0
     for counter in [0:64] do
       let digest ← keccak (seed, Bytes8.counter counter)
@@ -144,5 +144,5 @@ private def verifyBody (len key salt payload : Nat) : View (List Nat) := tarn_do
 
 /-- A prepared public key, salt and length-prefixed message followed by
     the minimal Falcon compressed coefficient stream. -/
-def verify : View (List Nat) :=
+def verify : Pure (List Nat) :=
   FalconHeader.parse fun h => verifyBody h.len h.key h.salt h.payload

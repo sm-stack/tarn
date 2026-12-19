@@ -12,7 +12,7 @@ def roundConstant (v z b c : Nat) := p + v - mul z (b+c)
 def roundEval (r a b c : Nat) := reduce (a + mul r (b + mul r c))
 
 def decode (input : Array Nat)
-    (n : Nat) : View (Array Nat) := View.withCall <| tarn_do
+    (n : Nat) : Pure (Array Nat) := Pure.withCall <| tarn_do
   unchecked do
     let run : Run := ⟨input[cursor], n⟩
     let mut s := input
@@ -39,7 +39,7 @@ def column (n i : Nat) :=
     1, 4, 12, 13, 96, 97, 98, 99, 100, 101, 102, 103, 104, 105]
   choose (weq n 106) last[i]! i
 
-def oddTranscript (s : Array Nat) : View Nat := tarn_do
+def oddTranscript (s : Array Nat) : Pure Nat := tarn_do
   unchecked do
     let order : Array Nat := #[
       0, 1, 2, 3, 4, 5, 6, 7, 48, 49, 50, 51, 52, 53, 54, 55,
@@ -51,21 +51,21 @@ def oddTranscript (s : Array Nat) : View Nat := tarn_do
     image[0] := pack s[seed] s[0]
     for i in [0:39] do
       image[1+i] := pack s[order[1+2*i]] s[order[2+2*i]]
-    let h ← View.keccakPrefixRange (header := [(s[seed], 0, 16)]) (xs := image)
+    let h ← Pure.keccakPrefixRange (header := [(s[seed], 0, 16)]) (xs := image)
       (start := 0) (count := 40) (off := 0) (width := 32)
     return h
 
 def evenTranscript (input : Array Nat)
-    (n : Nat) : View Nat := tarn_do
+    (n : Nat) : Pure Nat := tarn_do
   unchecked do
     let len := ((n >>> 1) + 10*weq n 106) &&& 63
     let mut image := Array.replicate 64 (0 : Nat)
     image[0] := input[seed]
     for i in [0:len] do
       image[i+1] := pack input[column n (2*i)] input[column n (2*i+1)]
-    View.keccakArray image 0 (len+1) 32
+    Pure.keccakArray image 0 (len+1) 32
 
-def transcript (input : Array Nat) (n : Nat) : View Nat := tarn_do
+def transcript (input : Array Nat) (n : Nat) : Pure Nat := tarn_do
   let mut d := 0
   if n == 74 then
     d ← oddTranscript input
@@ -74,20 +74,20 @@ def transcript (input : Array Nat) (n : Nat) : View Nat := tarn_do
   return d
 
 def absorb (input : Array Nat)
-    (n : Nat) : View (Array Nat) := View.withCall <| tarn_do
+    (n : Nat) : Pure (Array Nat) := Pure.withCall <| tarn_do
   unchecked do
     let d ← transcript input n
     let mut output := input
     output[seed] := keccakNat [d]
     return output
 
-def startGkr (input : Array Nat) : View (Array Nat) := View.withCall <| tarn_do
+def startGkr (input : Array Nat) : Pure (Array Nat) := Pure.withCall <| tarn_do
   unchecked do
     let (start, ok) ← work (← initialSeed) 685 20
     let mut s := input
     let mut h := start
     for i in [0:9] do
-      h ← View.keccakNat [h]
+      h ← Pure.keccakNat [h]
       s[mem i] := challenge h
     s[seed] := h
     s[valid] := ok
@@ -97,7 +97,7 @@ def startGkr (input : Array Nat) : View (Array Nat) := View.withCall <| tarn_do
     s[valid] := s[valid] &&& matchesBoundary
     s ← absorb s 40
     let x := challenge s[seed]
-    let hy ← View.keccakNat [s[seed]]
+    let hy ← Pure.keccakNat [s[seed]]
     let y := challenge hy
     s[point 0] := x
     s[point 1] := y
@@ -113,7 +113,7 @@ def startGkr (input : Array Nat) : View (Array Nat) := View.withCall <| tarn_do
 -- Reconstruct the factored polynomial from the running claim, absorb
 -- the expanded cubic, then replace the old point by its new challenge.
 def sumcheck (input : Array Nat)
-    (rounds arity : Nat) : View (Array Nat) := View.withCall <| tarn_do
+    (rounds arity : Nat) : Pure (Array Nat) := Pure.withCall <| tarn_do
   unchecked do
     let mut s := input
     let mut h := s[seed]
@@ -132,7 +132,7 @@ def sumcheck (input : Array Nat)
       let u := p+2*z-1
       let low := pack (mul t a) (reduce (mul t b + mul u a))
       let high := pack (reduce (mul t c + mul u b)) (mul u c)
-      h ← View.keccakNat [keccakPacked [(h, 0, 32), (low, 0, 32), (high, 0, 32)]]
+      h ← Pure.keccakNat [keccakPacked [(h, 0, 32), (low, 0, 32), (high, 0, 32)]]
       let r := challenge h
       v := roundEval r a b c
       s[point i] := r
@@ -144,7 +144,7 @@ def sumcheck (input : Array Nat)
     return s
 
 def linesCheck (s : Array Nat)
-    (k a : Nat) : View Nat := tarn_do
+    (k a : Nat) : Pure Nat := tarn_do
   unchecked do
     let mut v := 0
     for i in [0:10] do
@@ -158,7 +158,7 @@ def linesCheck (s : Array Nat)
       v := horner a v (choose num cross (mul x y))
     return weq (reduce v) s[claim]
 
-def compress (input : Array Nat) : View (Array Nat) := View.withCall <| tarn_do
+def compress (input : Array Nat) : Pure (Array Nat) := Pure.withCall <| tarn_do
   unchecked do
     let mut s := input
     for i in [0:20] do
@@ -179,7 +179,7 @@ def compress (input : Array Nat) : View (Array Nat) := View.withCall <| tarn_do
 
 -- The last layer needs only the columns, derived values and challenges. Keep the
 -- gate workspace private and transfer just the validity bit.
-def checkBase (input : Array Nat) : View (Array Nat) := tarn_do
+def checkBase (input : Array Nat) : Pure (Array Nat) := tarn_do
   unchecked do
     let mut t := State.zeros
     for i in [0:132] do
@@ -193,7 +193,7 @@ def checkBase (input : Array Nat) : View (Array Nat) := tarn_do
     output[valid] := output[valid] &&& weq rhs output[claim]
     return output
 
-def circuit (input : Array Nat) : View (Array Nat) := tarn_do
+def circuit (input : Array Nat) : Pure (Array Nat) := tarn_do
   unchecked do
     let mut s := input
     let arities : Array Nat := #[10, 12, 18, 26, 74, 106]

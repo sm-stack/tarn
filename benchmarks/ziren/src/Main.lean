@@ -15,43 +15,43 @@ open KB Root FS
 open E4 (wide reverseField plus mul minus)
 set_option maxRecDepth 32000
 
-def fieldFlags : View Nat := tarn_do
+def fieldFlags : Pure Nat := tarn_do
   let mut bad := 0
   for i in [0:(fieldCount / 32)] do
     let pos := fieldsStart + 128*i
-    let a := Wire.flags (← View.loadWord pos) ||| Wire.flags (← View.loadWord (pos+32))
-    let b := Wire.flags (← View.loadWord (pos+64)) ||| Wire.flags (← View.loadWord (pos+96))
+    let a := Wire.flags (← Pure.loadWord pos) ||| Wire.flags (← Pure.loadWord (pos+32))
+    let b := Wire.flags (← Pure.loadWord (pos+64)) ||| Wire.flags (← Pure.loadWord (pos+96))
     bad := bad ||| a ||| b
   return bad
 
 -- Bind the public output and all profile-specific fixed openings.
-def checkPacket : View Nat := tarn_do
-  require! (← View.callValue) == 0
+def checkPacket : Pure Nat := tarn_do
+  require! (← Pure.callValue) == 0
   require! (← readU32 0) == selector
-  require! (← View.loadWord 4) == 64
-  require! (← View.loadWord 68) == packetBytes
-  require! (← View.calldataLength) == callBytes
-  require! ((← View.loadWord 100) >>> 208) == rawHeader
-  require! (← View.loadWord 106) == profileId
+  require! (← Pure.loadWord 4) == 64
+  require! (← Pure.loadWord 68) == packetBytes
+  require! (← Pure.calldataLength) == callBytes
+  require! ((← Pure.loadWord 100) >>> 208) == rawHeader
+  require! (← Pure.loadWord 106) == profileId
   let bad ← fieldFlags
   require! (bad &&& Wire.signs) == 0
-  require! (← View.keccakBytes 898 64) == 0x39467d6cd70e975f7d4c1862dd1429e41572471cd9703cccc8868c1b4e994ec4
-  require! ((← View.loadWord 1018) >>> 160) == 0x010000000100000000000000
-  require! (← View.keccakBytes 47130 368) == 0xb97c88192800f6fbd17c734b953a3927b77e3fe307e3961a28586c32abadc7da
-  require! (← View.keccakBytes 48978 368) == 0x1471841b3952f5130cdba91cd15ebbdd4e3466c90cb95b2274aec732a0ead326
-  require! (← View.keccakBytes 49626 368) == 0x636ba408847747caf382c248f1e5cb63c87084c88dad054fe5242a874431ac8c
-  require! (← View.keccakBytes 50258 368) == 0xcf12bcc0ee97bdae8e3a9fc771ac425119f4282a8db61e3260e43667c2119ff2
-  require! (← View.keccakBytes 56714 368) == 0xbeeac65e3b829569eb1f0b266c423e88e6ae84977e3db8684e653bd49689065b
-  require! (← View.keccakBytes 57330 368) == 0x3253bf75d9bd3d974fbc3fb7b83d578c76d623eef7866e0496124ae2ab8b6937
-  require! (← View.keccakBytes 57978 368) == 0x465748873f7ee95369ed8db340077de92d4c8e5a808b4ff9e4e7a18c3dd1834d
+  require! (← Pure.keccakBytes 898 64) == 0x39467d6cd70e975f7d4c1862dd1429e41572471cd9703cccc8868c1b4e994ec4
+  require! ((← Pure.loadWord 1018) >>> 160) == 0x010000000100000000000000
+  require! (← Pure.keccakBytes 47130 368) == 0xb97c88192800f6fbd17c734b953a3927b77e3fe307e3961a28586c32abadc7da
+  require! (← Pure.keccakBytes 48978 368) == 0x1471841b3952f5130cdba91cd15ebbdd4e3466c90cb95b2274aec732a0ead326
+  require! (← Pure.keccakBytes 49626 368) == 0x636ba408847747caf382c248f1e5cb63c87084c88dad054fe5242a874431ac8c
+  require! (← Pure.keccakBytes 50258 368) == 0xcf12bcc0ee97bdae8e3a9fc771ac425119f4282a8db61e3260e43667c2119ff2
+  require! (← Pure.keccakBytes 56714 368) == 0xbeeac65e3b829569eb1f0b266c423e88e6ae84977e3db8684e653bd49689065b
+  require! (← Pure.keccakBytes 57330 368) == 0x3253bf75d9bd3d974fbc3fb7b83d578c76d623eef7866e0496124ae2ab8b6937
+  require! (← Pure.keccakBytes 57978 368) == 0x465748873f7ee95369ed8db340077de92d4c8e5a808b4ff9e4e7a18c3dd1834d
   let mut zeroVectors := 1
   for i in [0:7] do
-    let digest ← View.keccakBytes (58434+72*i) 56
+    let digest ← Pure.keccakBytes (58434+72*i) 56
     if digest != 0x3fae2acf4380513466bbd1d95e9f73cf1959b5129e29bf3aff3031899676a198 then zeroVectors := 0
   require! zeroVectors != 0
   let mut matchesBytes := 1
   for i in [0:32] do
-    matchesBytes := matchesBytes &&& weq ((← View.loadWord (fieldsStart+4*i)) >>> 224) (((← View.loadWord (36+i)) >>> 248) <<< 24)
+    matchesBytes := matchesBytes &&& weq ((← Pure.loadWord (fieldsStart+4*i)) >>> 224) (((← Pure.loadWord (36+i)) >>> 248) <<< 24)
   require! matchesBytes != 0
   -- The first block is the approved application digest. Four output blocks
   -- follow, then exit code and seven root elements, then the last root word.
@@ -60,7 +60,7 @@ def checkPacket : View Nat := tarn_do
   let mut capA := 0x6f5c5ce8000000005a2c8d840000000033f568ca000000001241f9a3
   let mut capB := 0x385301f4000000002c55036e0000000050a53e14000000006553ff43
   for i in [0:6] do
-    let block ← View.loadWord (36+8*i)
+    let block ← Pure.loadWord (36+8*i)
     let a := choose (wlt i 4) (unpack block)
       (choose (weq i 4) 0x23a32a6900000000311183fa000000003d69ca410000000000000000 (821896009 + (ta >>> 64 <<< 64)))
     let b := choose (wlt i 4) (unpack (block <<< 32))
@@ -70,12 +70,12 @@ def checkPacket : View Nat := tarn_do
     tb := y
     capA := z
     capB := w
-  let (lo, hi) := E4.reversePair (← View.loadWord publicRoot)
+  let (lo, hi) := E4.reversePair (← Pure.loadWord publicRoot)
   require! ta == Lanes.spread lo
   require! tb == Lanes.spread hi
   return 1
 
-def traceValues (input : Array Nat) : View (Array Nat) := View.withCall <| tarn_do
+def traceValues (input : Array Nat) : Pure (Array Nat) := Pure.withCall <| tarn_do
   unchecked do
     let mut s := input
     let mut same := 1
@@ -87,7 +87,7 @@ def traceValues (input : Array Nat) : View (Array Nat) := View.withCall <| tarn_
     return s
 
 -- Check the fraction sum, then reduce the GKR layers to the two bus claims.
-def checkLayers : View (Nat × Nat) := View.withCall <| tarn_do
+def checkLayers : Pure (Nat × Nat) := Pure.withCall <| tarn_do
   unchecked do
     let initial ← absorb
     let (h0,_left0,first,second,ok0) ← draw initial 7
@@ -96,8 +96,8 @@ def checkLayers : View (Nat × Nat) := View.withCall <| tarn_do
     let mut num := 0
     let mut den := 1
     for i in [0:256] do
-      let left := (← View.loadWord (fractionsStart+16*i)) >>> 128
-      let right := (← View.loadWord (fractionsStart+4096+16*i)) >>> 128
+      let left := (← Pure.loadWord (fractionsStart+16*i)) >>> 128
+      let right := (← Pure.loadWord (fractionsStart+4096+16*i)) >>> 128
       -- Skip the neutral pair only after checking both raw LE encodings.
       if (wiszero left &&& weq right (1 <<< 120)) == 0 then
         let a := reverseField left
@@ -109,8 +109,8 @@ def checkLayers : View (Nat × Nat) := View.withCall <| tarn_do
     let mut h := h0
     for i in [0:81] do
       let p := fractionsStart + 100*i
-      h ← View.keccakPacked [(h,0,32),((← View.loadWord p),0,32),((← View.loadWord (p+32)),0,32),((← View.loadWord (p+64)),0,32),((← View.loadWord (p+96)),0,4)]
-    h ← View.keccakPacked [(h,0,32),((← View.loadWord 9162),0,32),((← View.loadWord 9194),0,32),((← View.loadWord 9226),0,28)]
+      h ← Pure.keccakPacked [(h,0,32),((← Pure.loadWord p),0,32),((← Pure.loadWord (p+32)),0,32),((← Pure.loadWord (p+64)),0,32),((← Pure.loadWord (p+96)),0,4)]
+    h ← Pure.keccakPacked [(h,0,32),((← Pure.loadWord 9162),0,32),((← Pure.loadWord 9194),0,32),((← Pure.loadWord 9226),0,28)]
     let (d1,n1,a,b,ok1) ← draw h 8
     let (d2,n2,c,d,ok2) ← draw d1 n1
     require! (ok1 &&& ok2) != 0
@@ -158,7 +158,7 @@ def checkLayers : View (Nat × Nat) := View.withCall <| tarn_do
     return (roundHash,line)
 
 -- Evaluate the AIR and both jagged sumchecks before entering WHIR.
-def checkOpenings (roundHash line : Nat) : View Nat := View.withCall <| tarn_do
+def checkOpenings (roundHash line : Nat) : Pure Nat := Pure.withCall <| tarn_do
   unchecked do
     let chips ← observeChips roundHash 0
     let (h1,l1,alpha,v1) ← squeeze chips 0
@@ -188,7 +188,7 @@ def checkOpenings (roundHash line : Nat) : View Nat := View.withCall <| tarn_do
     let target := evaluated[Openings.target]
     let quart ← quartic h3 target
     require! quart != 0
-    require! (← View.loadWord fixedRoot) == programRoot
+    require! (← Pure.loadWord fixedRoot) == programRoot
 
     let jagged ← observeChips quart 1
     let mut tensorInput := evaluated
@@ -216,7 +216,7 @@ def checkOpenings (roundHash line : Nat) : View Nat := View.withCall <| tarn_do
     return seed
 
 -- verify(bytes,bytes32), raw ZKET packet.
-def verify : View (List Nat) := View.withCall <| tarn_do
+def verify : Pure (List Nat) := Pure.withCall <| tarn_do
   unchecked do
     let _ ← checkPacket
     let (roundHash,line) ← checkLayers

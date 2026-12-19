@@ -8,7 +8,7 @@ namespace FS
 
 -- No observations are pending at a sample boundary here. A new 64-byte
 -- observation first discards unused words, then starts a fresh squeeze.
-def squeeze (digest left : Nat) : View (Nat × Nat × Nat × Nat) := tarn_do
+def squeeze (digest left : Nat) : Pure (Nat × Nat × Nat × Nat) := tarn_do
   let candidates := reverseField ((digest <<< (32*(8-left))) >>> 128) &&& 0x7fffffff7fffffff7fffffff7fffffff
   let fast := (wiszero (wlt left 4)) &&& wiszero (flags candidates)
   let mut d := digest
@@ -19,7 +19,7 @@ def squeeze (digest left : Nat) : View (Nat × Nat × Nat × Nat) := tarn_do
   for _ in [0:((64*(1-fast)) &&& 127)] do
     if bits == 128 then break
     if n == 0 then
-      d ← View.keccakNat [d]
+      d ← Pure.keccakNat [d]
       n := 8
     let x := reverseField ((d <<< (32*(8-n))) >>> 128) &&& 0x7fffffff
     n := n - 1

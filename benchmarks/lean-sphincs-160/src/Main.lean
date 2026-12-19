@@ -1,6 +1,6 @@
 import Params
 open Tarn.Surface
-open Tarn.Surface.View hiding foldRange mapRange
+open Tarn.Surface.Pure hiding foldRange mapRange
 open S160
 
 -- Check each frame against its source before composing the calls.
@@ -175,7 +175,7 @@ def accepts (cd : Call) (seed root : Nat)
   (s0 == target && s1 == target && s2 == target && ((r2 >>> 96) <<< 96) == pk.root).toNat
 
 def verify (seed root : Nat) (m0 m1 : Nat)
-    (offset : Nat) : View (List Nat) := do
+    (offset : Nat) : Pure (List Nat) := do
   let size ← calldataLength
   require! (← callValue) == 0
   require! (← readU32 0) == selector

@@ -3,7 +3,7 @@ import Tarn.Swar
 open Tarn.Surface Tarn.Swar
 
 open Tarn.Prelude in
-def binary : View (List Nat) := View.withCall <| tarn_do
+def binary : Pure (List Nat) := Pure.withCall <| tarn_do
   let mut out := Array.replicate 4 0
   unchecked do
     for i in [0:4] do

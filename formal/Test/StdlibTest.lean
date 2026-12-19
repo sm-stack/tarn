@@ -34,7 +34,7 @@ def checkedMath (x y : U256) : May U256 := kernel_do
   Checked.div c y
 plain_kernel checkedMath
 
-def checks (x y : Nat) : View (List Nat) := tarn_do
+def checks (x y : Nat) : Pure (List Nat) := tarn_do
   if y == 0 then evmPanic! 0x12
   let z := wmod x y
   if z = 2 then evmPanic! 0x11
@@ -74,12 +74,12 @@ buffer! Bad [a : 4294967295, b : 1]
 #guard_msgs in
 buffer! Bad [a : 0]
 
-def workspace (i x : Nat) : View (List Nat) := tarn_do
+def workspace (i x : Nat) : Pure (List Nat) := tarn_do
   let a ← State.write State.zeros (State.point i) x
   return [← State.read a (State.point 2)]
 plain_kernel workspace
 
-def direct (i x : Nat) : View (List Nat) := tarn_do
+def direct (i x : Nat) : Pure (List Nat) := tarn_do
   let mut a := Array.replicate 133 0
   unchecked do
     a[wadd 1 i] := x
@@ -104,11 +104,11 @@ example : lookup.kernel = literal.kernel := rfl
 #guard_msgs in
 table! invalid : Array Nat := #[2^256]
 
-open Tarn.Surface.View
+open Tarn.Surface.Pure
 packedLayout! Header [n : u8, group keys : 2 * 4, group rows : n max 3 * 16,
   tag : le32, tail : be32] exact
 
-def unpack : View (List Nat) := Header.parse fun h => tarn_do
+def unpack : Pure (List Nat) := Header.parse fun h => tarn_do
   return [h.keys 1, h.rows 0, h.tag, h.tail, ← le32 (h.keys 1), ← le128 (h.rows 0)]
 plain_kernel unpack
 
@@ -134,32 +134,32 @@ packedLayout! Bad [n : u256, group rows : n max
 -- specifications, including guard order and the trailing-byte policy.
 packedLayout! FalconHeader [len : u32, key : bytes 1024, nonpayable, salt : bytes 40,
   slice message : len max < 65536, rest payload] <
-example (k : FalconHeader → View α) : FalconHeader.parse k = (tarn_do
-    let len := wshr 224 (← View.loadWord 0)
-    require! (← View.callValue) == 0
+example {α : Type} (k : FalconHeader → Pure α) : FalconHeader.parse k = (tarn_do
+    let len := wshr 224 (← Pure.loadWord 0)
+    require! (← Pure.callValue) == 0
     require! len < 65536
-    require! wadd 1068 len < (← View.calldataLength)
+    require! wadd 1068 len < (← Pure.calldataLength)
     k ⟨len, 4, 1028, 1068, wadd 1068 len⟩) := by
   conv => rhs; tarn_normalize
   rfl'
 
 packedLayout! VerifyHead [nonpayable, tag : u32 == 0xf2fd7e98, args : bytes 160] <=
-example (k : VerifyHead → View α) : VerifyHead.parse k = (tarn_do
-    require! (← View.callValue) == 0
-    let tag := wshr 224 (← View.loadWord 0)
+example {α : Type} (k : VerifyHead → Pure α) : VerifyHead.parse k = (tarn_do
+    require! (← Pure.callValue) == 0
+    let tag := wshr 224 (← Pure.loadWord 0)
     require! tag == 0xf2fd7e98
-    require! 164 <= (← View.calldataLength)
+    require! 164 <= (← Pure.calldataLength)
     k ⟨tag, 4⟩) := by
   conv => rhs; tarn_normalize
   rfl'
 
 packedLayout! Signature from 4 + offset max < 0x10000000000000000
   [len : u256, slice data : len max < 0x10000000000000000] <=
-example (offset : Nat) (k : Signature → View α) : Signature.parse offset k = (tarn_do
+example {α : Type} (offset : Nat) (k : Signature → Pure α) : Signature.parse offset k = (tarn_do
     require! offset < 0x10000000000000000
-    let len ← View.loadWord (wadd offset 4)
+    let len ← Pure.loadWord (wadd offset 4)
     require! len < 0x10000000000000000
-    require! wadd (wadd offset len) 36 <= (← View.calldataLength)
+    require! wadd (wadd offset len) 36 <= (← Pure.calldataLength)
     k ⟨len, wadd offset 36⟩) := by
   conv => rhs; tarn_normalize
   rfl'
@@ -170,7 +170,7 @@ end Tarn.StdlibTest
 namespace Tarn.CheckedTest
 open Tarn.Surface
 @[external] def product (a b : U256) : May U256 := Checked.mul a b
-@[external] def quotient (a b : U256) : View U256 := Checked.div a b
+@[external] def quotient (a b : U256) : Pure U256 := Checked.div a b
 run_cmd do discard <| Prelude.exportContract `Tarn.CheckedTest.router
 plain_kernel router.entry
 end Tarn.CheckedTest
@@ -178,8 +178,8 @@ end Tarn.CheckedTest
 namespace LibraryFrameTest
 open Tarn Tarn.Surface
 attribute [internal] Tarn.Surface.ByteSwap.reverse32
-def swapped : View (List Nat) := tarn_do
-  return [ByteSwap.reverse32 (← View.loadWord 0)]
+def swapped : Pure (List Nat) := tarn_do
+  return [ByteSwap.reverse32 (← Pure.loadWord 0)]
 set_option tarn.scalarFrames true in
 plain_kernel swapped
 example : swapped.fns.length = 1 := by decide +kernel

@@ -52,7 +52,7 @@ def coords (a : Jacobian) : XYZ := (a.x.hi, a.x.lo, a.y.hi, a.y.lo, a.z.hi, a.z.
   (zz.hi, zz.lo, h.hi, h.lo, r.hi, r.lo)
 
 -- madd-2007-bl with a separate tangent case. (0,0) denotes affine infinity.
-def mixed (xh xl yh yl zh zl qxh qxl qyh qyl : Nat) : View XYZ := tarn_do
+def mixed (xh xl yh yl zh zl qxh qxl qyh qyl : Nat) : Pure XYZ := tarn_do
   let a : Jacobian := ⟨⟨xh, xl⟩, ⟨yh, yl⟩, ⟨zh, zl⟩⟩
   let q : Point := ⟨⟨qxh, qxl⟩, ⟨qyh, qyl⟩⟩
   if (isZero q.x &&& isZero q.y) = 1 then return coords a
@@ -84,7 +84,7 @@ def mixed (xh xl yh yl zh zl qxh qxl qyh qyl : Nat) : View XYZ := tarn_do
   let y := sub (mul slope (sub g.x x)) g.y
   (x.hi, x.lo, y.hi, y.lo)
 
-def joint (xh xl yh yl : Nat) : View (Nat × Nat × Nat × Nat) := tarn_do
+def joint (xh xl yh yl : Nat) : Pure (Nat × Nat × Nat × Nat) := tarn_do
   let (opposite, nh, nl, dh, dl) := slopeInputs xh xl yh yl
   let (ih, il) ← inverse dh dl p.hi p.lo
   let (x, y, z, t) := jointPoint xh xl nh nl ih il
@@ -94,7 +94,7 @@ def joint (xh xl yh yl : Nat) : View (Nat × Nat × Nat × Nat) := tarn_do
 @[internal] def bitAt (a : F) (i : Nat) : Limb :=
   ((a.lo >>> i) ||| (a.hi >>> (Tarn.wsub i 256))) &&& 1
 
-def shamir (uh ul vh vl qxh qxl qyh qyl bxh bxl byh byl : Nat) : View XYZ := tarn_do
+def shamir (uh ul vh vl qxh qxl qyh qyl bxh bxl byh byl : Nat) : Pure XYZ := tarn_do
   let u : F := ⟨uh, ul⟩
   let v : F := ⟨vh, vl⟩
   -- Table indexed by the current pair of scalar bits, four limbs per point.
@@ -116,7 +116,7 @@ def shamir (uh ul vh vl qxh qxl qyh qyl bxh bxl byh byl : Nat) : View XYZ := tar
   Tarn.wiszero (isZero a.z) &&& (equal a.x (mul r zz) ||| (below alt p &&& equal a.x (mul alt zz)))
 
 @[external]
-def verifyP384SignatureWithHints (hash signature pubKey _inverseHints : BytesSlice) : View Bool := tarn_do
+def verifyP384SignatureWithHints (hash signature pubKey _inverseHints : BytesSlice) : Pure Bool := tarn_do
   let (r, s, q) ← inputs signature pubKey
   if valid r s q = 0 then return false
   else

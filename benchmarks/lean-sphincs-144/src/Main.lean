@@ -1,6 +1,6 @@
 import Tarn.Prelude
 open Tarn.Surface
-open Tarn.Surface.View hiding foldRange mapRange
+open Tarn.Surface.Pure hiding foldRange mapRange
 
 section
 
@@ -117,10 +117,10 @@ packedLayout! VerifyHead [
 packedLayout! Signature from 4 + offset max < 0x10000000000000000 [
   len : u256, slice data : len max < 0x10000000000000000] <=
 
-def checkSignature (seed root m0 m1 pos : Nat) : View Nat :=
+def checkSignature (seed root m0 m1 pos : Nat) : Pure Nat :=
   fun cd => pure (accepts cd seed root m0 m1 pos)
 
-def verify (seed root m0 m1 offset : Nat) : View (List Nat) :=
+def verify (seed root m0 m1 offset : Nat) : Pure (List Nat) :=
   VerifyHead.parse fun _ => Signature.parse offset fun sig => tarn_do
     let valid := sig.len == sigBytes && (Tarn.wshl 144 seed) == 0 && (Tarn.wshl 32 m1) == 0
     if valid then return [← checkSignature seed root m0 m1 sig.data]

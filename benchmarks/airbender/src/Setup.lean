@@ -1,5 +1,5 @@
 import Params
-open Tarn.Surface Tarn.Surface.View
+open Tarn.Surface Tarn.Surface.Pure
 open scoped Tarn.Surface.WordOps
 namespace Airbender
 

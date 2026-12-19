@@ -13,16 +13,16 @@ abbrev rootInv : Nat := 0x0521CD7F2760EB0D44309DC8A890B5C2
 -- The accumulator is reduced only after all fourteen columns.
 def batchStep (acc coeff value : Nat) := acc + mul coeff value
 
-def handoff (input : Array Nat) : View (Array Nat) := View.withCall <| tarn_do
+def handoff (input : Array Nat) : Pure (Array Nat) := Pure.withCall <| tarn_do
   unchecked do
     let mut s := input
     let mut h := s[seed]
     for i in [0:3] do
-      h ← View.keccakNat [h]
+      h ← Pure.keccakNat [h]
       s[point 22+i] := challenge h
     let (d, ok) ← work h (whirStart-8) 32
     s[valid] := s[valid] &&& ok
-    h ← View.keccakNat [d]
+    h ← Pure.keccakNat [d]
     let mut acc := 0
     let mut coeff := 1
     -- Columns 106..111 are zero padding of the last setup pack.
@@ -48,7 +48,7 @@ def eqFactor (a z : Nat) := reduce (p+1-a + mul (p+2*a-1) z)
 -- Multiply each coefficient into the corresponding prefix weight on
 -- insertion. No separate coefficient vector is needed at the end.
 def foldRound (input : Array Nat)
-    (n difficulty : Nat) : View (Array Nat) := View.withCall <| tarn_do
+    (n difficulty : Nat) : Pure (Array Nat) := Pure.withCall <| tarn_do
   unchecked do
     let mut s := input
     let run : Run := ⟨s[cursor], 2*n⟩
@@ -59,10 +59,10 @@ def foldRound (input : Array Nat)
     for j in [0:n] do
       let (c0, c2, canonical) ← decodePair s[cursor] j
       let c1 := reduce (3*p+v-2*c0-c2)
-      let t ← View.keccakPacked [(h, 0, 32), (pack c0 c1, 0, 32), (c2, 16, 16)]
+      let t ← Pure.keccakPacked [(h, 0, 32), (pack c0 c1, 0, 32), (c2, 16, 16)]
       let (d, pass) ← work t ((Run.mk s[cursor] (2*n)).stop+8*j) difficulty
       ok := ok &&& canonical &&& pass
-      h ← View.keccakNat [d]
+      h ← Pure.keccakNat [d]
       let a := challenge h
       v := reduce (c0 + mul a (c1 + mul a c2))
       s ← store s (folds j) a
@@ -87,7 +87,7 @@ def foldRound (input : Array Nat)
     return s
 
 def observe (input : Array Nat)
-    (bits : Nat) : View (Array Nat) := View.withCall <| tarn_do
+    (bits : Nat) : Pure (Array Nat) := Pure.withCall <| tarn_do
   unchecked do
     let mut s := input
     let mut image := Array.replicate 17 (0 : Nat)
@@ -96,10 +96,10 @@ def observe (input : Array Nat)
       let d := loadWord (s[cursor]+25*i) &&& digestMask
       s[nextCap i] := d
       image[1+i] := swapLanes d
-    let h ← View.keccakArray image 0 17 32
+    let h ← Pure.keccakArray image 0 17 32
     let pos := s[cursor]
     let (d, ok) ← work h (pos+400) bits
-    let x ← View.keccakNat [d]
+    let x ← Pure.keccakNat [d]
     let y := loadWord (pos+408) >>> 128
     s[powers (2*s[active])] := challenge x
     s[delin] := y
@@ -108,7 +108,7 @@ def observe (input : Array Nat)
     s[cursor] := s[cursor]+424
     return s
 
-def coefficients (input : Array Nat) : View (Array Nat) := tarn_do
+def coefficients (input : Array Nat) : Pure (Array Nat) := tarn_do
   unchecked do
     let mut s := input
     let mut image := Array.replicate 33 (0 : Nat)
@@ -120,14 +120,14 @@ def coefficients (input : Array Nat) : View (Array Nat) := tarn_do
       image[1+i] := pack x y
       s[coeff (2*i)] := x
       s[coeff (2*i+1)] := y
-    let h ← View.keccakArray image 0 33 32
+    let h ← Pure.keccakArray image 0 33 32
     s[seed] := h
     s[cursor] := s[cursor]+984
     s[valid] := ok
     return s
 
 def monomial (s : Array Nat)
-    (x : Nat) : View Nat := tarn_do
+    (x : Nat) : Pure Nat := tarn_do
   unchecked do
     let mut v := 0
     for i in [0:8] do
@@ -144,7 +144,7 @@ def monomial (s : Array Nat)
 
 -- Evaluate the final polynomial at the accumulated powers. Fold its
 -- coefficients in place at the six remaining GKR coordinates.
-def terminal (input : Array Nat) : View Nat := tarn_do
+def terminal (input : Array Nat) : Pure Nat := tarn_do
   unchecked do
     let mut s := input
     let mut total := 0

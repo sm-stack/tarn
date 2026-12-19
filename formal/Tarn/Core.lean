@@ -11,7 +11,7 @@ class MonadTarn (m : Type → Type) extends Monad m, MonadExceptOf (List Nat) m 
   turns : {σ : Type} → (Nat → σ → m (ForInStep σ)) → Nat → σ → m σ
   readCall : {α : Type} → (Call → α) → m α
 
-instance : MonadTarn View where
+instance : MonadTarn Pure where
   turns f n init cd := loopExc (fun r s => f r s cd) n init
   readCall f := fun cd => .ok (f cd)
 

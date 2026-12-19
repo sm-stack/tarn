@@ -24,7 +24,7 @@ scoped macro "evmPanic! " code:term : doElem =>
 
 /-- Check the logical element count before reading from the view's calldata. -/
 def _root_.Tarn.CallArray.get {α β : Type} [CallArray.Reader α β]
-    (xs : CallArray α) (i : Nat) : View β := View.withCall do
+    (xs : CallArray α) (i : Nat) : Pure β := Pure.withCall do
   if i < xs.len then return xs.getUnchecked i
   else evmPanic! 0x32
 
@@ -126,7 +126,7 @@ instance : Arithmetic (IntN bits) := ⟨signedAdd, signedSub, signedMul, signedD
 
 end Checked
 
-instance : MonadLift May View := ⟨fun x _ => x⟩
+instance : MonadLift May Pure := ⟨fun x _ => x⟩
 
 @[default_instance 110] instance (priority := 900) [Checked.Arithmetic α] : HAdd α α (May α) := ⟨Checked.Arithmetic.add⟩
 @[default_instance 110] instance (priority := 900) [Checked.Arithmetic α] : HSub α α (May α) := ⟨Checked.Arithmetic.sub⟩

@@ -13,7 +13,7 @@ def MerklePath.step [CallCtx] (state : Bytes32 × Nat) : Bytes32 × Nat :=
 
 -- Process four siblings at a time, then finish the remaining zero to three.
 @[external]
-def MerklePath.verify [CallCtx] (proof : CallArray Bytes32) (root leaf : Bytes32) : View Bool := tarn_do
+def MerklePath.verify [CallCtx] (proof : CallArray Bytes32) (root leaf : Bytes32) : Pure Bool := tarn_do
   let mut s := (leaf, proof.off)
   for _ in [0:Tarn.wshr 2 proof.len] do
     s := step s

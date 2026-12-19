@@ -202,7 +202,7 @@ def checkNested (x : Nat) : May (List Nat) := kernel_do
   return [y]
 plain_kernel checkNested
 
-@[internal] def updateAndRead (x : Nat) : View Nat := tarn_do
+@[internal] def updateAndRead (x : Nat) : Pure Nat := tarn_do
   let mut a := Array.replicate 2 0
   if x == 0 then
     unchecked do a[0] := 3
@@ -210,7 +210,7 @@ plain_kernel checkNested
     unchecked do a[1] := 4
   for i in [0:2] do unchecked do a[i] := wadd a[i]! 1
   unchecked do return a[0]!
-def viaView (x : Nat) : View (List Nat) := tarn_do
+def viaView (x : Nat) : Pure (List Nat) := tarn_do
   return [← updateAndRead x]
 plain_kernel viaView
 
@@ -220,7 +220,7 @@ example : checkScalar 0 = .error (panicPayload 0x11) := rfl
 #guard (checkNested 1).toOption == none
 #guard (checkNested 2).toOption == some [4]
 
--- Both writes feed the very same continuation in the retained View.
+-- Both writes feed the very same continuation in the retained Pure.
 example : (match viaView.rawFns with
   | [(_, .arr _ _ (.join _ (.arr ..) (.arr ..) [true] _ (.loop ..)))] => true
   | _ => false) = true := by decide +kernel

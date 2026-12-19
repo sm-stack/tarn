@@ -16,7 +16,7 @@ def step (r i : ℕ) (regs : Registers) : Registers :=
   let t := regs.1.set! (Oracle.gamma i) regs.2.2
   (t, batchStep regs.2.1 regs.2.2 (columnValue t i), mul regs.2.2 r)
 
-def wordLoop (s : Array ℕ) (r : ℕ) : View Registers :=
+def wordLoop (s : Array ℕ) (r : ℕ) : Pure Registers :=
   StdDo.run (forIn [:14] (s, 0, 1) fun i regs => pure (.yield (step r i regs)))
 
 theorem loop_eq (s : Array ℕ) (r : ℕ) :
@@ -38,17 +38,17 @@ theorem loop_eq (s : Array ℕ) (r : ℕ) :
 
 section
 open scoped Tarn.Surface.WordOps
-def handoffLoop (batch : Array Nat → Nat → View Registers)
-    (input : Array Nat) : View (Array Nat) := View.withCall <| tarn_do
+def handoffLoop (batch : Array Nat → Nat → Pure Registers)
+    (input : Array Nat) : Pure (Array Nat) := Pure.withCall <| tarn_do
   unchecked do
     let mut s := input
     let mut h := s[seed]
     for i in [0:3] do
-      h ← View.keccakNat [h]
+      h ← Pure.keccakNat [h]
       s[point 22+i] := challenge h
     let (d, ok) ← work h (whirStart-8) 32
     s[valid] := s[valid] &&& ok
-    h ← View.keccakNat [d]
+    h ← Pure.keccakNat [d]
     let pair ← batch s (challenge h)
     s := pair.1
     for i in [0:16] do
@@ -63,12 +63,12 @@ end
 theorem handoff_loop : handoff = handoffLoop wordLoop := rfl
 
 noncomputable def arkLoop {n : ℕ} (w : Fin 14 → EvaluableWeight F n)
-    (s : Array ℕ) (r : ℕ) : View Registers :=
+    (s : Array ℕ) (r : ℕ) : Pure Registers :=
   pure ((prefixState s r 14).1, (LinearClaim.combine (powers r) (claims s r w)).value.val,
     (prefixState s r 14).2)
 
 private theorem bind_pure {α β : Type} (x : α) (k : α → StdDo.Action β) :
-    @Bind.bind StdDo.Action _ α β (pure x : View α) k = k x := by
+    @Bind.bind StdDo.Action _ α β (pure x : Pure α) k = k x := by
   with_unfolding_all rfl
 
 theorem handoff_eq {n : ℕ} (w : Fin 14 → EvaluableWeight F n) :

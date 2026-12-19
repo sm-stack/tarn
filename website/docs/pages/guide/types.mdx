@@ -27,7 +27,7 @@ import Tarn.Prelude
 open Tarn.Surface
 
 @[external]
-def scale (a b c : U256) : View U256 := tarn_do
+def scale (a b c : U256) : Pure U256 := tarn_do
   require! c != 0, stringPayload "empty group"
   let product ← (a + b) * c
   return product
@@ -56,7 +56,7 @@ for `I128`; setting only the low 128 bits fails decoding.
 ## Wrapping on purpose
 
 ```lean
-def next (x : U256) : View U256 := tarn_do
+def next (x : U256) : Pure U256 := tarn_do
   unchecked do return x + 1
 ```
 

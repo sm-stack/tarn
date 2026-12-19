@@ -2,7 +2,7 @@
    A table word holds g^(j * 8^i) for j = 0,...,7 in 32-bit lanes,
    where g = 3^((p-1)/2^24) and p = 0x7f000001. -/
 import Params
-open Tarn.Surface Tarn.Surface.View Ziren
+open Tarn.Surface Tarn.Surface.Pure Ziren
 open scoped Tarn.Surface.WordOps
 set_option maxRecDepth 32000
 

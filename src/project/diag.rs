@@ -101,15 +101,27 @@ impl<'a> Diag<'a> {
                 "Remove the flagged declaration or token and rerun tarn audit.",
             )
         } else if (has(&["failed to synthesize", "synthInstanceFailed"]) && has(&["CallCtx"]))
-            || has(&["MonadLiftT View", "MonadLiftT Tarn.Surface.View"])
+            || has(&[
+                "MonadLiftT Pure",
+                "MonadLiftT Surface.Pure",
+                "MonadLiftT Tarn.Surface.Pure",
+            ])
             || (has(&["Type mismatch", "Application type mismatch"])
-                && has(&["has type\n  View ", "has type\n  Tarn.Surface.View "])
-                && !has(&["expected to have type\n  View ", "expected to have type\n  Tarn.Surface.View "]))
+                && has(&[
+                    "has type\n  Pure ",
+                    "has type\n  Surface.Pure ",
+                    "has type\n  Tarn.Surface.Pure ",
+                ])
+                && !has(&[
+                    "expected to have type\n  Pure ",
+                    "expected to have type\n  Surface.Pure ",
+                    "expected to have type\n  Tarn.Surface.Pure ",
+                ]))
         {
             (
                 "E017",
                 "src/Main.lean",
-                "Stage violation. Pure helpers may use [ChainCtx] for oracles only. Return View and bind calldata reads with let x ← View.wordAt offset.",
+                "Stage violation. Pure helpers may use [ChainCtx] for oracles only. Return Pure and bind calldata reads with let x ← Pure.wordAt offset.",
             )
         } else if has(&["precompile failure", "revert on none"]) {
             (

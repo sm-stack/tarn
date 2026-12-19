@@ -26,7 +26,7 @@ import Tarn.Prelude
 open Tarn.Surface
 
 @[external]
-def add (a b : U256) : View U256 := tarn_do
+def add (a b : U256) : Pure U256 := tarn_do
   require! b != 0, stringPayload "zero increment"
   let sum ← a + b
   return sum
@@ -58,7 +58,7 @@ production contracts, add `[[bench]]` fixtures (`calldata_file = "fixtures/..."`
 for profile-guided layout optimization and write full contract test suites in
 Foundry (`forge test`) below.
 
-`View U256` means the function can read calldata, return one unsigned word, or
+`Pure U256` means the function can read calldata, return one unsigned word, or
 revert. Bind checked actions with `←` and pure values with `:=`.
 
 ## Ship it

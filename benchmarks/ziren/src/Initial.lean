@@ -12,26 +12,26 @@ def felt (v i : Nat) := wmod ((v >>> (32*i)) &&& 0xffffffff) prime
   let t := reverseField v
   reverseField (felt t 0 + (felt t 1 <<< 32) + (felt t 2 <<< 64) + (felt t 3 <<< 96))
 
-def absorb : View Nat := tarn_do
+def absorb : Pure Nat := tarn_do
   unchecked do
-    let top ← View.keccakPacked [(0x7a6972656e2d6b656363616b2d726f6f742d66656c74732d7631000000000000,0,26),((← View.loadWord traceRoot),0,32)]
+    let top ← Pure.keccakPacked [(0x7a6972656e2d6b656363616b2d726f6f742d66656c74732d7631000000000000,0,26),((← Pure.loadWord traceRoot),0,32)]
     let root := (rootHalf (top >>> 128) <<< 128) + rootHalf (top &&& wide)
-    let mut h ← View.keccakPacked [(0xaab045590d8f17d8b08601933d4a2e2c8bea0d11d115b9fd7d283c13135070ad,0,32),(programRoot,0,32),(0x000000002bb1ff257dc3125f620c1877aab94f0432b3364812c80d316804835a,0,32),(0x29ce9d5f9a0164054344750ff8675f081e3c444504101f385f2a6c3f00000000,0,32),((← View.loadWord fieldsStart),0,4)]
+    let mut h ← Pure.keccakPacked [(0xaab045590d8f17d8b08601933d4a2e2c8bea0d11d115b9fd7d283c13135070ad,0,32),(programRoot,0,32),(0x000000002bb1ff257dc3125f620c1877aab94f0432b3364812c80d316804835a,0,32),(0x29ce9d5f9a0164054344750ff8675f081e3c444504101f385f2a6c3f00000000,0,32),((← Pure.loadWord fieldsStart),0,4)]
     for i in [0:9] do
       let p := 142+100*i
-      h ← View.keccakPacked [(h,0,32),((← View.loadWord p),0,32),((← View.loadWord (p+32)),0,32),((← View.loadWord (p+64)),0,32),((← View.loadWord (p+96)),0,4)]
-    h ← View.keccakPacked [(h,0,32),((← View.loadWord 1042),0,20),((← View.loadWord fieldsStart),0,32),((← View.loadWord 170),0,32),((← View.loadWord 202),0,16)]
+      h ← Pure.keccakPacked [(h,0,32),((← Pure.loadWord p),0,32),((← Pure.loadWord (p+32)),0,32),((← Pure.loadWord (p+64)),0,32),((← Pure.loadWord (p+96)),0,4)]
+    h ← Pure.keccakPacked [(h,0,32),((← Pure.loadWord 1042),0,20),((← Pure.loadWord fieldsStart),0,32),((← Pure.loadWord 170),0,32),((← Pure.loadWord 202),0,16)]
     for i in [0:8] do
       let p := 218+100*i
-      h ← View.keccakPacked [(h,0,32),((← View.loadWord p),0,32),((← View.loadWord (p+32)),0,32),((← View.loadWord (p+64)),0,32),((← View.loadWord (p+96)),0,4)]
-    h ← View.keccakPacked [(h,0,32),((← View.loadWord 1018),0,32),((← View.loadWord 1050),0,12),(root,0,32),(0x07000000a0940000070000004200000061000000730000000000000000000000,0,24)]
+      h ← Pure.keccakPacked [(h,0,32),((← Pure.loadWord p),0,32),((← Pure.loadWord (p+32)),0,32),((← Pure.loadWord (p+64)),0,32),((← Pure.loadWord (p+96)),0,4)]
+    h ← Pure.keccakPacked [(h,0,32),((← Pure.loadWord 1018),0,32),((← Pure.loadWord 1050),0,12),(root,0,32),(0x07000000a0940000070000004200000061000000730000000000000000000000,0,24)]
     let t0 : Array Nat := #[0x65000000410000006c00000075000000401e0100060000004500000078000000,0x60b30000090000004d000000650000006d0000006f0000007200000079000000,0x6500000044000000650000006700000033000000100000000c00000050000000]
     let t1 : Array Nat := #[0x74000000410000006c00000075000000e00000000b0000004d00000065000000,0x560000006100000072000000601f000011000000500000006f00000073000000,0x75000000620000006c000000690000006300000056000000610000006c000000]
     let t2 : Array Nat := #[0x6d0000006f0000007200000079000000430000006f0000006e00000073000000,0x6500000069000000640000006f0000006e000000320000005700000069000000,0x750000006500000073000000606a00000600000053000000650000006c000000]
     let ends : Array Nat := #[0x74000000,0x64000000,0x65000000]
     for i in [0:3] do
-      h ← View.keccakPacked [(h,0,32),(t0[i],0,32),(t1[i],0,32),(t2[i],0,32),(ends[i],28,4)]
-    h ← View.keccakPacked [(h,0,32),(0x6300000074000000000000000000000000000000000000000000000000000000,0,8),((← View.loadWord 44518),0,4)]
+      h ← Pure.keccakPacked [(h,0,32),(t0[i],0,32),(t1[i],0,32),(t2[i],0,32),(ends[i],28,4)]
+    h ← Pure.keccakPacked [(h,0,32),(0x6300000074000000000000000000000000000000000000000000000000000000,0,8),((← Pure.loadWord 44518),0,4)]
     return h
 
 @[internal] def weights (first second : Nat) :=
@@ -66,16 +66,16 @@ def weighted (p : Array Nat) (i value : Nat) :=
   let b := mul (term p i 2) (term p i 3)
   mul (mul a b) (mul value (term p i 4))
 
-def mle (p : Array Nat) (start : Nat) : View Nat := View.withCall <| tarn_do
+def mle (p : Array Nat) (start : Nat) : Pure Nat := Pure.withCall <| tarn_do
   unchecked do
     let v := E4.read (start+4080)
-    let last := (← View.loadWord (start+4080)) >>> 128
+    let last := (← Pure.loadWord (start+4080)) >>> 128
     let repeated := last + (last <<< 128)
     let mut sum := v
     for i in [0:32] do
       let pos := start + 128*i
-      let diff := ((← View.loadWord pos) ^^^ repeated) ||| ((← View.loadWord (pos+32)) ^^^ repeated) |||
-        ((← View.loadWord (pos+64)) ^^^ repeated) ||| ((← View.loadWord (pos+96)) ^^^ repeated)
+      let diff := ((← Pure.loadWord pos) ^^^ repeated) ||| ((← Pure.loadWord (pos+32)) ^^^ repeated) |||
+        ((← Pure.loadWord (pos+64)) ^^^ repeated) ||| ((← Pure.loadWord (pos+96)) ^^^ repeated)
       if wiszero diff == 0 then
         let y := interpolate (block4 p pos) (block4 p (pos+64)) p[Layer.coords 1]
         let prod := weighted p i (minus y v)

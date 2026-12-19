@@ -2,7 +2,7 @@
    the one-use policy for leaf indices are outside this entry. -/
 import Tarn.Prelude
 open Tarn.Surface
-open Tarn.Surface.View hiding foldRange mapRange
+open Tarn.Surface.Pure hiding foldRange mapRange
 
 def node (x : Nat) : BytesN 20 := ⟨x⟩
 
@@ -61,7 +61,7 @@ def accepts (cd : Call) : Nat :=
     ((top >>> 96) == (cd 152 >>> 96)).toNat
   else 0
 
-def verify : View (List Nat) := do
+def verify : Pure (List Nat) := do
   require! (← callValue) == 0
   require! (← calldataLength) == 2596
   require! (← readU32 0) == 0xde8f50a1
