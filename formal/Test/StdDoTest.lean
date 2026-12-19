@@ -417,20 +417,29 @@ def natBeqReturn (x : Nat) : View Bool := tarn_do
 plain_kernel natBeqReturn
 
 -- Pure := bindings must not silently capture checked actions as delayed thunks.
-/-- error: Tarn: '_z' binds a checked operation or action with ':=', use '←' instead -/
-#guard_msgs in
+/--
+@ +2:12...17
+error: Tarn: '_z' binds a checked operation or action with ':=', use '←' instead
+-/
+#guard_msgs (positions := true) in
 example (x y : U256) : View U256 := tarn_do
   let _z := x + y
   return x
 
-/-- error: Tarn: '_z' binds a checked operation or action with ':=', use '←' instead -/
-#guard_msgs in
+/--
+@ +2:12...17
+error: Tarn: '_z' binds a checked operation or action with ':=', use '←' instead
+-/
+#guard_msgs (positions := true) in
 example (x : U256) : View U256 := tarn_do
   let _z := x + 1
   return x
 
-/-- error: Tarn: '_z' binds a checked operation or action with ':=', use '←' instead -/
-#guard_msgs in
+/--
+@ +2:16...21
+error: Tarn: '_z' binds a checked operation or action with ':=', use '←' instead
+-/
+#guard_msgs (positions := true) in
 example (x y : U256) : View U256 := tarn_do
   let mut _z := x + y
   return x

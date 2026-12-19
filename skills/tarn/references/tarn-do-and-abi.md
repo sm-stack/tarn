@@ -20,7 +20,7 @@ Wrapping arithmetic is available via:
 - `open scoped Tarn.Surface.Unchecked`, or
 - explicit `Tarn.wadd`, `Tarn.wsub`, `Tarn.wmul`, `Tarn.wdiv`, `Tarn.wmod`.
 
-Use `let x := a + b` for wrapping arithmetic inside `unchecked do`. Checked negation uses `let y ← Checked.Arithmetic.sub 0 x`. Guard actions with an explicit `if` and keep both operands of `&&` and `||` pure.
+Use `let x := a + b` for wrapping arithmetic inside `unchecked do`. Checked negation uses `let y ← Checked.Arithmetic.sub 0 x`. Keep the right-hand operand of `&&` and `||` pure and guard right-hand actions with an explicit `if`.
 
 Only use wrapping math or unchecked reads when the bound is established independently.
 

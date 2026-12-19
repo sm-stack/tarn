@@ -47,13 +47,25 @@ def checkHelper (env : Environment) (n : Name) : Nat → MetaM Unit
             (← isInstance c) then continue
       checkHelper env c fuel
 
+private partial def findLet? (s : Syntax) (name : Name) : Option Syntax :=
+  if s.isOfKind ``doLet then
+    let d := s[3][0]
+    if d.isOfKind ``letIdDecl && d[0][0].getId.eraseMacroScopes == name then some d[4]
+    else s.getArgs.findSome? (findLet? · name)
+  else
+    s.getArgs.findSome? (findLet? · name)
+
 -- A mutable binding can take ownership of a parameter only if the
 -- continuation no longer uses it. Check binding identities after elaboration.
-private def checkArrays (term : Expr) : MetaM Unit := term.forEach fun e => do
+private def checkArrays (block : Syntax) (term : Expr) : MetaM Unit := term.forEach fun e => do
   if let .letE n ty value body _ := e then
     if !n.hasMacroScopes && !ty.hasLooseBVars then
       if ← StdDo.isAction ty then
-        throwError "Tarn: '{n}' binds a checked operation or action with ':=', use '←' instead"
+        let msg := m!"Tarn: '{n}' binds a checked operation or action with ':=', use '←' instead"
+        if let some ref := findLet? block n then
+          throwErrorAt ref msg
+        else
+          throwError msg
     -- Strip identity applications without unfolding user definitions or
     -- evaluating the array. The term can still contain bound variables.
     let mut v := value.consumeMData
@@ -80,7 +92,7 @@ elab:max "tarn_do " block:doSeq : term <= expected => do
   let e ← elabTermEnsuringType t expected
   synthesizeSyntheticMVarsNoPostponing
   let e ← instantiateMVars e
-  checkArrays e
+  checkArrays block e
   let env ← getEnv
   for c in e.getUsedConstants do
     let some info := env.find? c | continue
