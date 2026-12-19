@@ -372,6 +372,25 @@ def matchProd (x : Nat) : View Nat := tarn_do
   | (a, b) => return wadd a b
 plain_kernel matchProd
 
+-- Element type abbreviations such as Field384.Limb := Nat stay readable as arrays.
+abbrev Limb := Nat
+def limbArrayRead (x : Nat) : View Limb := tarn_do
+  let mut table := Array.replicate 4 0
+  let mut pos := 0
+  unchecked do
+    table[0] := x
+    for _ in [0:1] do
+      let v : Limb := table[0]
+      pos := wadd pos v
+    return pos
+plain_kernel limbArrayRead
+
+-- Nat comparisons returned as Bool stay in a Core branch before Bool.toNat reduces.
+def natBeqReturn (x : Nat) : View Bool := tarn_do
+  if x = 0 then return false
+  else return x == 1
+plain_kernel natBeqReturn
+
 -- Check every normalization lemma, including both elaborators.
 open Lean in
 run_cmd do

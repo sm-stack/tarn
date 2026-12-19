@@ -238,7 +238,7 @@ def inlineLink (rhs primary : Expr) (caller : Name := .anonymous) (closedCaller 
       return .visit {expr := rhs, proof? := some pr}
     if let .letE n ty val body _ := e then
       let val := val.consumeMData
-      if val.isAppOfArity ``_root_.ite 5 && isArr (← headForm ty) then
+      if val.isAppOfArity ``_root_.ite 5 && (← isArrM ty) then
         let k := mkLambda n .default ty body
         let pr := mkApp7 (mkConst ``arrayIf) (← inferType e) (← headForm ty).appArg! (val.getArg! 1) (val.getArg! 2)
           (val.getArg! 3) val.appArg! k
