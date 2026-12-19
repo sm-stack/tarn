@@ -123,6 +123,25 @@ jobs:
       - name: Run full make check (with wall-clock and peak RSS telemetry)
         run: /usr/bin/time -v make check
 
+      - name: Check all benchmark frontends (tarn check)
+        run: |
+          for dir in \
+            benchmarks/airbender \
+            benchmarks/broadcaster \
+            benchmarks/curve-stableswap \
+            benchmarks/falcon512 \
+            benchmarks/lean-sphincs-144 \
+            benchmarks/lean-sphincs-160 \
+            benchmarks/mldsa \
+            benchmarks/nitro-p384/hinted \
+            benchmarks/nitro-p384/jacobian \
+            benchmarks/nitro-p384/test/layout \
+            benchmarks/ziren \
+            benchmarks/zklighter; do
+            echo "=== tarn check: $dir ==="
+            (cd "$dir" && "$GITHUB_WORKSPACE/target/release/tarn" check)
+          done
+
   website-and-skills:
     name: Website build & skill validation
     needs: changes

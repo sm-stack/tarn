@@ -19,6 +19,18 @@ theorem bindView (x : View α) (k : α → Action β) :
 
 theorem pureView (a : α) : run (pure a) = Core.ret a := rfl
 
+theorem fstMk (a : α) (b : β) : (a, b).1 = a := rfl
+theorem sndMk (a : α) (b : β) : (a, b).2 = b := rfl
+theorem mfstMk (a : α) (b : β) : (MProd.mk a b).1 = a := rfl
+theorem msndMk (a : α) (b : β) : (MProd.mk a b).2 = b := rfl
+
+-- Nat comparisons such as Nat.beq recurse on their arguments. Keep them in a
+-- Core branch so the reader sees the equality before Bool.toNat unfolds.
+theorem retBool (b : Bool) :
+    (Core.ret b : View Bool) = Core.branch (b = true) (Core.ret true) (Core.ret false) := by
+  unfold Core.branch
+  cases b <;> rfl
+
 theorem lift (x : May α) : run (liftM x) = Core.call x := rfl
 
 theorem liftView (x : View α) : run (liftM x) = x := rfl
@@ -432,6 +444,7 @@ def normalize (v : Expr) : MetaM Simp.Result := do
       ``mulOne, ``addMod, ``expect, ``id_eq, ``Explicit.index.eq_def, ``indexCancel,
       ``sizeRange, ``sizeOffset, ``sizeStride, ``Nat.sub_zero, ``Nat.add_sub_cancel, ``Nat.div_one,
       ``Nat.mul_one, ``Nat.zero_add,
+      ``fstMk, ``sndMk, ``mfstMk, ``msndMk,
       ``getFin, ``getUSize, ``getArray, ``setArray] do
     rules ← rules.addConst th
   let ctx ← Simp.mkContext (config := {zeta := false, implicitDefEqProofs := false}) (simpTheorems := #[rules])
@@ -507,6 +520,16 @@ def normalize (v : Expr) : MetaM Simp.Result := do
             let k ← withLocalDeclD `o ty fun v => mkLambdaFVars #[v] {m with discrs := #[v]}.toExpr
             return ← rewriteProof (← mkAppM ``splitOption #[d,k])
       if !x.isLet && (← inferType x).isAppOf ``View then return .visit {expr := x}
+    if e.isAppOfArity ``Core.ret 4 && (e.getArg! 0).isConstOf ``View &&
+        (e.getArg! 2).isConstOf ``Bool then
+      let b := (e.getArg! 3).consumeMData
+      let isNatCmp ← if b.isAppOfArity ``Nat.beq 2 || b.isAppOfArity ``Nat.ble 2 || b.isAppOfArity ``Nat.blt 2 then
+          pure true
+        else if b.isAppOfArity ``BEq.beq 4 || b.isAppOfArity ``bne 4 then
+          pure ((← whnf (b.getArg! 0)).isConstOf ``Nat)
+        else pure false
+      if isNatCmp then
+        return ← rewriteProof (mkApp (mkConst ``retBool) b)
     -- Float shared computations out of the wrappers by conversion. Reduce
     -- aliases, tuple projections and join points without duplicating a call
     -- such as closeEnough in the condition and both loop exits.
