@@ -38,7 +38,7 @@ runtime sizes exclude creation code.
 
 | Benchmark | Domain | Tarn gas | Baseline | Delta | Runtime |
 | --- | --- | ---: | --- | ---: | ---: |
-| [leanXMSS](benchmarks/lean-xmss/README.md) | Post-Quantum | **13,137** | EF Yul (14,563) · `sys-asm` (17,920) · Sol (236,633) | **-9.79% / -26.69% / -94.45%** | 7,940 B |
+| [leanXMSS-160](benchmarks/lean-xmss-160/README.md) | Post-Quantum | **26,153** | Upstream Geas (19,635 on `key0_0`) | **+33.20%** | 4,625 B |
 | [leanSPHINCS-144](benchmarks/lean-sphincs-144/README.md) | Post-Quantum | **70,642** | Official Solidity (81,822) · ZeroDev asm (70,681) | **-13.7% / -39 gas** | 21,690 B |
 | [leanSPHINCS-160](benchmarks/lean-sphincs-160/README.md) | Post-Quantum | **79,204** | Upstream Solidity (90,020, 10-call mean) | **-12.0%** | 24,558 B |
 | [ML-DSA-44](benchmarks/mldsa/README.md) | Post-Quantum | **1,605,911** | Fireblocks Solidity (1,725,817, 100-KAT mean) | **-6.95%** | 19,843 B |
@@ -50,8 +50,8 @@ runtime sizes exclude creation code.
 | [Broadcaster](benchmarks/broadcaster/README.md) | Storage Proof | **191,844** | Open Intents Solidity (796,502, mainnet slot 2) | **-75.9% (4.15×)** | 3,629 B |
 | [Nitro P-384](benchmarks/nitro-p384/README.md) | ECDSA | **13,866,000** | Base Solidity hinted (24,749,459, 5 sigs) · hintless Jacobian: 27,183,950 (-98.15% calldata) | **-43.97%** | 4,017 B / 4,896 B |
 
-Full methodology, encoding notes, tradeoffs (such as `leanXMSS` runtime size vs
-`sys-asm`, `Airbender` wrapped vs raw, and `Falcon-512` on-chain decompression),
+Full methodology, encoding notes, tradeoffs (such as `leanXMSS-160` vs upstream
+Geas, `Airbender` wrapped vs raw, and `Falcon-512` on-chain decompression),
 SHA-256 digests, and reproduction commands live in
 [benchmarks/README.md](benchmarks/README.md) and the
 [Benchmark Docs](https://sm-stack.github.io/tarn/benchmarks/overview).

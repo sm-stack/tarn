@@ -67,63 +67,38 @@ const repo = 'https://github.com/sm-stack/tarn/tree/main/benchmarks'
 
 export const benchmarks: Benchmark[] = [
   {
-    id: 'lean-xmss',
-    name: 'leanXMSS',
-    role: 'EIP-8483 hash signature',
+    id: 'lean-xmss-160',
+    name: 'leanXMSS-160',
+    role: 'Stateful hash signature (20 B)',
     summary:
-      'Stateful hash-based signature verifier (WOTS+ hash chains and Merkle path) from Ethereum Foundation post-quantum consensus research.',
-    fixture: 'leanVM known-answer vector (selectorless)',
+      'Checks 80 WOTS+C chains and a 32-level Merkle path against the ethereum/lean-xmss specification.',
+    fixture: 'key0_0, canonical Solidity ABI',
     category: 'pq',
     measurements: [
       {
-        label: 'vs EF generated Yul',
-        tarn: 13_137,
+        label: 'vs upstream Geas',
+        tarn: 26_153,
         baseline: {
-          name: 'EF LeanXmss.sol',
-          kind: 'Generated Yul',
-          gas: 14_563,
-          repoUrl:
-            'https://github.com/ethereum/leanxmss-evm-verifier/tree/b3aedfbdd0dce6d40bcbd21a1e9099ae4c3c941f',
-          repoLabel: 'ethereum/leanxmss-evm-verifier',
-        },
-        delta: '-9.79%',
-      },
-      {
-        label: 'vs sys-asm (geas)',
-        tarn: 13_137,
-        baseline: {
-          name: 'sys-asm',
+          name: 'leanXMSS Geas',
           kind: 'Hand-written asm',
-          gas: 17_920,
+          gas: 19_635,
           repoUrl:
-            'https://github.com/ethereum/sys-asm/tree/05c1c31bc179e5a3ce42b95cb5cd75745129d3a2',
-          repoLabel: 'ethereum/sys-asm',
+            'https://github.com/ethereum/lean-xmss/tree/3b90ffe0b12ca3686240cb4024d1c30a3e7bc345/evm',
+          repoLabel: 'ethereum/lean-xmss',
         },
-        delta: '-26.69%',
-      },
-      {
-        label: 'vs Solidity loops',
-        tarn: 13_137,
-        baseline: {
-          name: 'EF Solidity',
-          kind: 'Solidity',
-          gas: 236_633,
-          repoUrl:
-            'https://github.com/ethereum/leanxmss-evm-verifier/tree/b3aedfbdd0dce6d40bcbd21a1e9099ae4c3c941f',
-          repoLabel: 'ethereum/leanxmss-evm-verifier',
-        },
-        delta: '-94.45%',
+        delta: '+33.20%',
+        dearer: true,
       },
     ],
-    runtime: '7,940 B (sys-asm 702 B · Yul 10,536 B)',
-    proofModules: '62',
-    forge: '2/2',
+    runtime: '4,625 B (Geas 780 B)',
+    proofModules: '16',
+    forge: '4/4',
     tradeoffs: [
-      'Larger runtime (7,940 B) than hand-written sys-asm (702 B) and Solidity loops (2,724 B).',
+      'Tarn uses 32.93% more gas across six valid calls. Signers must never reuse a leaf index.',
     ],
-    note: 'Beats generated Yul (-9.79%), hand-written geas assembly (-26.69%), and Solidity loops (-94.45%).',
-    href: '/benchmarks/pqc-and-crypto',
-    source: `${repo}/lean-xmss`,
+    note: 'The bridge proves that a return of one implies valid ABI and upstream acceptance under matching Keccak.',
+    href: '/benchmarks/lean-xmss-160',
+    source: `${repo}/lean-xmss-160`,
   },
   {
     id: 'lean-sphincs-144',
@@ -335,7 +310,7 @@ export const benchmarks: Benchmark[] = [
       'The adapter sits outside the raw theorem.',
     ],
     note: 'Beats ZKsync published verifier (GkrWhirVerifier.sol: generated inline Yul in assembly ("memory-safe"), solc 0.8.38 --via-ir, 1 run) by 438,209 gas on the wrapped call.',
-    href: '/benchmarks/zk-verifiers',
+    href: '/benchmarks/airbender',
     source: `${repo}/airbender`,
   },
   {

@@ -253,14 +253,20 @@ function kindCategory(kind: string): 'yul' | 'sol' {
   return kind.includes('Yul') || kind.includes('asm') ? 'yul' : 'sol'
 }
 
+// Keep one scale across filters, including runs above baseline such as leanXMSS-160.
+const basePos = 100 / Math.max(
+  1,
+  ...benchmarks.flatMap((b) =>
+    b.measurements.map((m) => (m.baseline?.gas ? m.tarn / m.baseline.gas : 0)),
+  ),
+)
+
 function GasBar({ measurement: m }: { measurement: Measurement }) {
   if (!m.baseline || m.baseline.gas === undefined) {
     return <span className={styles.noBar}>-</span>
   }
   const ratio = m.tarn / m.baseline.gas
-  // Scale so 100% baseline sits at 85% track width, leaving headroom if any build exceeds baseline.
-  const basePos = 85
-  const tarnWidth = Math.min(100, Math.max(6, Math.round(ratio * basePos)))
+  const tarnWidth = ratio * basePos
   return (
     <div
       className={styles.barWrap}

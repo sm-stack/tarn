@@ -15,13 +15,13 @@ toolchains.
    bytes match your source on every call. Compose `Verified.bytecode` with
    protocol proofs (like the `leanSPHINCS-160` soundness bridge) or prove
    invariants directly with [`Tarn.Spec`](/verification/tarn-spec).
-2. **Lower gas across real verifiers and kernels.**
-   - **Post-Quantum**: [leanXMSS](/benchmarks/pqc-and-crypto) beats EF
-     generated Yul (-9.79%), hand-written `sys-asm` (-26.69%), and Solidity
-     loops (-94.45%); leanSPHINCS-144/160 beat Solidity by 12% to 13.7% (and
-     ZeroDev assembly on `key0_0`); ML-DSA-44 beats Fireblocks on 100/100 KATs
-     (-6.95% mean); Falcon-512 beats ZKNOX hand-tuned Yul `ETHFALCON` by
-     -38.01% across 100 KATs while also decompressing signatures on-chain.
+2. **Measured gas across real verifiers and kernels.**
+   - [leanXMSS-160](/benchmarks/lean-xmss-160) connects bytecode to
+     Ethereum's Lean verifier and costs 33.20% more gas than Geas on
+     `key0_0`. Both leanSPHINCS variants use 12% to 13.7% less gas than
+     Solidity. ML-DSA-44 beats Fireblocks on all 100 KATs (6.95% mean
+     savings). Falcon-512 uses 38.01% less gas than ZKNOX's `ETHFALCON`
+     across 100 KATs while also decompressing signatures on-chain.
    - **ZK**: [Airbender v3](/benchmarks/zk-verifiers) uses 11.98% less gas than ZKsync's
      published verifier on the wrapped call. Ziren saves 9.81% on raw execution
      gas and 92.71% on raw deployment gas compared with OPSuccinct.
