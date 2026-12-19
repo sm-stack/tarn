@@ -3,17 +3,17 @@ open Tarn.Surface
 open Tarn.Surface.View
 open Tarn.Surface.WordOps
 
-@[pure] private abbrev rlpString : Nat := 0x80
-@[pure] private abbrev rlpSingle : Nat := 0x81
-@[pure] private abbrev rlpHash : Nat := 0xa0
-@[pure] private abbrev rlpList : Nat := 0xc0
-@[pure] private abbrev shortLimit : Nat := 55
-@[pure] private abbrev longStart : Nat := 56
-@[pure] private abbrev branchArity : Nat := 17
-@[pure] private abbrev keyNibbles : Nat := 64
-@[pure] private abbrev accountFields : Nat := 4
-@[pure] private abbrev stateRootIdx : Nat := 3
-@[pure] private abbrev storageRootIdx : Nat := 2
+private abbrev rlpString : Nat := 0x80
+private abbrev rlpSingle : Nat := 0x81
+private abbrev rlpHash : Nat := 0xa0
+private abbrev rlpList : Nat := 0xc0
+private abbrev shortLimit : Nat := 55
+private abbrev longStart : Nat := 56
+private abbrev branchArity : Nat := 17
+private abbrev keyNibbles : Nat := 64
+private abbrev accountFields : Nat := 4
+private abbrev stateRootIdx : Nat := 3
+private abbrev storageRootIdx : Nat := 2
 
 error! InvalidRlp()
 error! InvalidRoot()

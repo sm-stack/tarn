@@ -10,7 +10,7 @@ set_option maxRecDepth 32000
 
 namespace Whir
 
-@[pure] def ground (h : Nat) := wiszero (h &&& (0xffffff07 <<< 224))
+def ground (h : Nat) := wiszero (h &&& (0xffffff07 <<< 224))
 
 def batch (seed : Nat) : View (Nat × Nat × Nat × Nat) := View.withCall <| tarn_do
   let first ← View.keccakPacked [(seed,0,32),((← View.loadWord batchStart),0,32),((← View.loadWord 81606),0,32),((← View.loadWord 81638),0,32),((← View.loadWord 81670),0,4)]
@@ -84,7 +84,7 @@ def horner (s : Array Nat) (x : Nat) : View Nat := tarn_do
 
 -- Rows of multiplication by a + bX + cX² + dX³, with X⁴ = 3.
 -- Reduce wrapped coefficients now so every matrix entry is below p.
-@[pure] def row (a b c d : Nat) := a + (b <<< 64) + (c <<< 128) + (d <<< 192)
+def row (a b c d : Nat) := a + (b <<< 64) + (c <<< 128) + (d <<< 192)
 
 @[internal] def matrix (q : Nat) :=
   let a := q &&& 0xffffffff
@@ -102,10 +102,10 @@ def horner (s : Array Nat) (x : Nat) : View Nat := tarn_do
 -- Swapping bytes within each 32-bit field leaves the fields in reverse
 -- lane order. The top lane of the word product is then the dot product:
 -- no lower lane can carry since 4*(p-1)^2 < 2^64.
-@[pure] def spread (x : Nat) :=
+def spread (x : Nat) :=
   let (a,b) := splitPair x
   a ||| (b <<< 64)
-@[pure] def dot (x y : Nat) := (x*y) >>> 192
+def dot (x y : Nat) := (x*y) >>> 192
 
 @[internal] def unpackPair (x : Nat) :=
   let y := swap x 0x00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff 8

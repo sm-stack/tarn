@@ -95,7 +95,8 @@ The low-level `tarn lean` command accepts graph text directly.
 Start contracts with `import Tarn.Prelude` and `open Tarn.Surface`.
 Mark Solidity methods `@[external]` for inference or give a signature
 such as `@[external "add(uint256,uint256)(uint256)"]`. Mark shared
-helpers `@[internal]` and small arithmetic helpers `@[pure]`. Declare
+helpers `@[internal]`. These are the two public function attributes.
+Tarn checks and inlines ordinary pure Lean helpers automatically. Declare
 custom errors with `error!`. Closed frames are enabled by default.
 
 Keep `Tarn.Spec` in separate user proof files. On Lean 4.36, enable

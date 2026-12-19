@@ -1,6 +1,6 @@
 ---
 title: Attributes & Strict ABI
-description: How @[external], @[internal] and @[pure] shape the dispatcher, and what the generated ABI wrapper checks.
+description: When to use @[external] and @[internal], and what the generated ABI wrapper checks.
 showAskAi: false
 ---
 
@@ -12,11 +12,13 @@ and the Solidity interface, so they cannot drift apart.
 
 ## Function attributes
 
+Tarn has two public function attributes. Ordinary pure Lean helpers need
+neither. Tarn checks their dependencies and inlines them automatically.
+
 | Attribute | When to use it |
 | --- | --- |
 | `@[external]` | Expose a method through the Solidity dispatcher. Tarn infers its signature from the Lean types. |
 | `@[internal]` | Keep a helper as a separate function that callers can share. |
-| `@[pure]` | Mark a small arithmetic helper so `tarn_do` can check its dependencies. |
 
 ## Several methods in one runtime
 

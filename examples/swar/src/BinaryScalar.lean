@@ -3,9 +3,9 @@ open Tarn.Surface Tarn.Surface.View
 
 open scoped Tarn.Surface.WordOps
 
-@[pure] def bitAt (x i : Nat) := (x >>> i) &&& 1
+def bitAt (x i : Nat) := (x >>> i) &&& 1
 
-@[pure] def xtime (x : Nat) := ((x <<< 1) &&& 15) ^^^ ((x >>> 3) * 3)
+def xtime (x : Nat) := ((x <<< 1) &&& 15) ^^^ ((x >>> 3) * 3)
 
 
 def BinaryScalar.compute : View (List Nat) := tarn_do

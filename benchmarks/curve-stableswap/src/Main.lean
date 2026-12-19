@@ -11,20 +11,20 @@ private theorem shiftedProduct_lt (i a b : Nat) :
 section
 open Tarn.Surface.WordOps
 
-@[pure] def maxCoins : Nat := 8
+def maxCoins : Nat := 8
 
-@[pure] def closeEnough (a b : Nat) : Nat :=
+def closeEnough (a b : Nat) : Nat :=
   Tarn.wlt (Tarn.choose (Tarn.wlt a b) (b - a) (a - b)) 2
 
 -- Remco Bloemen's (6,7) approximation, https://xn--2-umb.com/22/exp-ln
-@[pure] def q96Mul (a b : Nat) := Tarn.sarW 96 (a * b)
+def q96Mul (a b : Nat) := Tarn.sarW 96 (a * b)
 
-@[pure] def numerator (r : Nat) : Nat :=
+def numerator (r : Nat) : Nat :=
   let t := q96Mul (r + 1346386616545796478920950773328) r + 57155421227552351082224309758442
   let a := q96Mul (t + r - 94201549194550492254356042504812) t + 28719021644029726153956944680412240
   a * r + (4385272521454847904659076985693276 <<< 96)
 
-@[pure] def denominator (r : Nat) : Nat :=
+def denominator (r : Nat) : Nat :=
   let q := r - 2855989394907223263936484059900
   let q := q96Mul q r + 50020603652535783019961831881945
   let q := q96Mul q r - 533845033583426703283633433725380
@@ -34,7 +34,7 @@ open Tarn.Surface.WordOps
 
 -- The input guard bounds |binary| below 2^104 and the unbiased exponent to [-60, 195].
 -- With |r| < 2^95 the signed polynomial products fit in 256 bits.
-@[pure] def reduceExp (x : Nat) : Nat × Nat :=
+def reduceExp (x : Nat) : Nat × Nat :=
   let ln2 := 54916777467707473351141471128
   let binary := Tarn.sdivW (x <<< 78) 3814697265625
   -- Bias by 64 whole units before dividing so floor rounds both signs.
@@ -47,7 +47,7 @@ open Tarn.Surface.WordOps
 -- |r| < 2^95. Bounding each Horner step by half the previous
 -- magnitude plus the coefficient gives q > 18*10^33 and
 -- |p| < 21*10^33 * 2^96. In particular the divisor is nonzero.
-@[pure] def expWad (x : Nat) : Nat :=
+def expWad (x : Nat) : Nat :=
   let pair := reduceExp x
   let r := pair.1
   let k := pair.2
@@ -70,9 +70,9 @@ end
 section
 open Tarn.Surface.WordOps
 
-@[pure] def balanceOffset (off i : Nat) := off + i * 32
-@[pure] def otherCoins (n : Nat) := n - 1
-@[pure] def skipIndex (k target : Nat) := k + Tarn.wiszero (Tarn.wlt k target)
+def balanceOffset (off i : Nat) := off + i * 32
+def otherCoins (n : Nat) := n - 1
+def skipIndex (k target : Nat) := k + Tarn.wiszero (Tarn.wlt k target)
 
 end
 

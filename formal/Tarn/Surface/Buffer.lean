@@ -30,17 +30,17 @@ scoped macro "buffer! " layout:ident "[" fields:bufferField,+ "]" : command => d
     size := max size stop
     let name := member id.getId
     defs := defs.push (← if n.getNat == 1 then
-        `(@[pure] def $name : Nat := $(quote start))
+        `(def $name : Nat := $(quote start))
       else
-        `(@[pure] def $name (i : Nat) : Nat := Tarn.wadd $(quote start) i))
+        `(def $name (i : Nat) : Nat := Tarn.wadd $(quote start) i))
   if size >= 2^32 then Macro.throwErrorAt layout "buffer must contain fewer than 2^32 words"
   let count := member `size
   let get := member `get
   let set := member `set
   let helpers ← `(
-    @[pure] def $count : Nat := $(quote size)
+    def $count : Nat := $(quote size)
     def $(member `zeros) : Array Nat := Array.replicate $count 0
-    @[pure] def $get (xs : Array Nat) (i : Nat) : Nat := xs[i]!
+    def $get (xs : Array Nat) (i : Nat) : Nat := xs[i]!
     def $set (xs : Array Nat) (i x : Nat) : Array Nat := xs.set! i x
     def $(member `read) (xs : Array Nat) (i : Nat) : View Nat := pure ($get xs i)
     def $(member `write) (xs : Array Nat) (i x : Nat) : View (Array Nat) := pure ($set xs i x))

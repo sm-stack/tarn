@@ -1,13 +1,13 @@
 import Tarn.Prelude
 open Tarn.Surface
 
-@[pure] def hashPair [ChainCtx] (a b : Bytes32) : Bytes32 :=
+def hashPair [ChainCtx] (a b : Bytes32) : Bytes32 :=
   if b < a then Tarn.hashTwo b a else Tarn.hashTwo a b
 
 def verify [CallCtx] (proof : CallArray Bytes32) (root leaf : Bytes32) : Bool :=
   proof.foldl leaf hashPair == root
 
-@[pure] def MerklePath.step [CallCtx] (state : Bytes32 × Nat) : Bytes32 × Nat :=
+def MerklePath.step [CallCtx] (state : Bytes32 × Nat) : Bytes32 × Nat :=
   let x : Bytes32 := Tarn.Word256.read Tarn.currentCall state.2
   (hashPair state.1 x, Tarn.wadd state.2 32)
 

@@ -6,7 +6,7 @@ import Tarn.Surface.SurfaceAbi
 namespace Tarn.Surface.Forward
 open Lean Elab Term Meta Parser.Term
 
--- Check tagged arithmetic trees recursively, stopping only at language
+-- Check arithmetic trees recursively, stopping only at language
 -- primitives and library leaves registered at their definitions.
 private def primitive (env : Environment) (n : Name) : Bool :=
   leafHelpers.hasTag env n ||
@@ -25,27 +25,59 @@ private def primitive (env : Environment) (n : Name) : Bool :=
    ``Nat, ``Bool, ``OfNat.ofNat,
    ``HAdd.hAdd, ``HMul.hMul, ``HSub.hSub, ``HDiv.hDiv, ``HMod.hMod].contains n
 
-def checkHelper (env : Environment) (n : Name) : Nat → MetaM Unit
-  | 0 => throwError "tarn_do: pure helper depth exceeded at '{n}'"
+private def definingModule? (env : Environment) (n : Name) : Option Name :=
+  (env.getModuleIdxFor? n).map fun i => env.header.moduleNames[i.toNat]!
+
+private def callChain (path : List Name) : MessageData :=
+  MessageData.joinSep (path.reverse.map fun c => m!"'{c}'") " → "
+
+-- Share the visited set across all roots of one check. Only safe definitions
+-- have bodies we can inline. Stop at unsupported Lean operations before
+-- descending into their implementation details.
+def checkHelper (env : Environment) (n : Name) (path : List Name) :
+    Nat → StateT NameSet MetaM Unit
+  | 0 => throwError "tarn_do: pure helper depth exceeded at {callChain (n :: path)}"
   | fuel+1 => do
+    if (← get).contains n then return
+    modify (·.insert n)
     Lean.Core.checkMaxHeartbeats "tarn_do"
-    if let some (.defnInfo d) := env.find? n then
-      if d.hints == .abbrev && d.type.isConstOf ``Nat then return
-    if isStructure env n || primitive env n || Read.plainFn.hasTag env n || (env.getProjectionFnInfo? n).isSome then return
-    if let some (.ctorInfo info) := env.find? n then
-      if isStructure env info.induct then return
-    -- Lean elaborates tuple lets to generated matchers. Check their bodies
-    -- too, allowing only product elimination in addition to the usual leaves.
+    if isStructure env n || primitive env n || Read.plainFn.hasTag env n ||
+        (env.getProjectionFnInfo? n).isSome then return
+    let info := env.find? n
+    if let some (.ctorInfo ctor) := info then
+      if isStructure env ctor.induct then return
+    let mod := definingModule? env n
+    if let some m := mod then
+      if [`Init, `Tarn.Surface.Types, `Tarn.Surface.PreludeSpec].any (·.isPrefixOf m) &&
+          (← isInstance n) then return
+    let unsupported :=
+      if path.isEmpty then m!"tarn_do: unsupported pure helper '{n}'"
+      else m!"tarn_do: {callChain path} uses unsupported pure helper '{n}'"
+    let some (.defnInfo d) := info | throwError unsupported
+    if d.safety != .safe || mod.any (fun m => [`Init, `Std, `Lean].contains m.getRoot) then
+      throwError unsupported
+    -- Tuple lets use generated matchers. Allow product elimination only
+    -- inside those matchers, checking all their other dependencies.
     let matcher := isMatcherCore env n
-    unless pureHelpers.hasTag env n || matcher do
-      throwError "tarn_do: unsupported pure helper '{n}', mark arithmetic definitions @[pure]"
-    let some (.defnInfo d) := env.find? n | throwError "tarn_do: expected a definition"
     for c in d.value.getUsedConstants do
       if matcher && c == ``Prod.casesOn then continue
-      if let some i := env.getModuleIdxFor? c then
-        if [`Init, `Tarn.Surface.Types, `Tarn.Surface.PreludeSpec].any (·.isPrefixOf env.header.moduleNames[i.toNat]!) &&
-            (← isInstance c) then continue
-      checkHelper env c fuel
+      checkHelper env c (n :: path) fuel
+
+-- Select arithmetic roots at the surface and in hand-written Core terms.
+-- A single traversal covers all helpers referenced by the same caller.
+def checkHelpers (env : Environment) (roots : Array Name) : MetaM Unit := do
+  let check : StateT NameSet MetaM Unit := do
+    for c in roots do
+      let some info := env.find? c | continue
+      let ty := info.type.getForallBody
+      -- Resolve aliases such as a named limb width or a tuple of words.
+      let result ← if ty.isConst then withReducible (whnf ty) else pure ty
+      let some head := result.getAppFn.constName? | continue
+      let record := isStructure env head && !isClass env head &&
+        !(definingModule? env head).any (fun m => [`Init, `Std, `Lean, `Tarn].contains m.getRoot)
+      if [``Nat, ``Bool, ``Prod, ``BytesN].contains head || record then
+        checkHelper env c [] 64
+  check.run' {}
 
 private partial def findLet? (s : Syntax) (name : Name) : Option Syntax :=
   if s.isOfKind ``doLet then
@@ -93,12 +125,7 @@ elab:max "tarn_do " block:doSeq : term <= expected => do
   synthesizeSyntheticMVarsNoPostponing
   let e ← instantiateMVars e
   checkArrays block e
-  let env ← getEnv
-  for c in e.getUsedConstants do
-    let some info := env.find? c | continue
-    let result := info.type.getForallBody
-    if result.isConstOf ``Nat || result.isConstOf ``Bool || pureHelpers.hasTag env c then
-      checkHelper env c 12
+  checkHelpers (← getEnv) e.getUsedConstants
   return e
 
 elab:max "kernel_do " block:doSeq : term <= expected => do

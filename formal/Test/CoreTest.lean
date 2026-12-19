@@ -66,9 +66,13 @@ def direct (n : Nat) : View Nat :=
 plain_kernel direct
 #print axioms direct.outcome
 
-def unmarked (n : Nat) : Nat := n + 1
-def bypass (n : Nat) : View Nat := Core.ret (unmarked n)
-/-- error: tarn_do: unsupported pure helper 'DirectReader.unmarked', mark arithmetic definitions @[pure] -/
+def increment (n : Nat) : Nat := wadd n 1
+def ordinary (n : Nat) : View Nat := Core.ret (increment n)
+plain_kernel ordinary
+
+def unsupported (n : Nat) : Nat := Nat.succ n
+def bypass (n : Nat) : View Nat := Core.ret (unsupported n)
+/-- error: tarn_do: 'DirectReader.unsupported' uses unsupported pure helper 'Nat.succ' -/
 #guard_msgs in
 plain_kernel bypass
 

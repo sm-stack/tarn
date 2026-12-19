@@ -4,7 +4,7 @@ open Tarn.Surface Tarn.Surface.View
 open scoped Tarn.Surface.WordOps
 
 -- Convert four little-endian SHAKE lanes back to a calldata word.
-@[pure] def commitment (a b c d : Nat) : Nat :=
+def commitment (a b c d : Nat) : Nat :=
   ByteSwap.reverse256 (Tarn.Swar.join4 (a &&& laneMask, b &&& laneMask, c &&& laneMask, d &&& laneMask))
 
 /-- Pure ML-DSA-44 with empty context, FIPS 204 Algorithms 3 and 8.

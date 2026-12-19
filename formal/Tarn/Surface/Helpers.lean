@@ -5,8 +5,9 @@ import Lean.Attributes
 namespace Tarn.Surface.Forward
 open Lean
 
+-- Deprecated no-op kept so existing contracts still elaborate.
 initialize pureHelpers : TagAttribute ←
-  registerTagAttribute `pure "bounded arithmetic helper usable in tarn_do"
+  registerTagAttribute `pure "deprecated, pure helpers are checked automatically"
 
 -- Reserve opaque leaves for library operations that the reader handles
 -- directly or whose implementation lies outside the arithmetic grammar.

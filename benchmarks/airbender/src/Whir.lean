@@ -24,7 +24,7 @@ def power (root exponent : Nat) : View Nat := tarn_do
     x := mul w w
   return v
 
-@[pure] def reverseStep (x : Nat)
+def reverseStep (x : Nat)
     (m k : Nat) := ((x >>> k) &&& m) ||| ((x &&& m) <<< k)
 
 -- Low coset bits become the most significant path bits in reverse order.
@@ -36,7 +36,7 @@ def power (root exponent : Nat) : View Nat := tarn_do
   let d := reverseStep c 0xff 8
   (idx >>> coset) ||| ((d >>> (16-coset)) <<< (bits-coset))
 
-@[pure] def parent [ChainCtx] (h sibling bit : Nat) :=
+def parent [ChainCtx] (h sibling bit : Nat) :=
   let flip := (h ^^^ sibling)*bit
   keccakNat [h ^^^ flip, sibling ^^^ flip] &&& digestMask
 

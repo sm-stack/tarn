@@ -7,16 +7,16 @@ set_option maxRecDepth 32000
 namespace Airbender
 open State (mem)
 
-@[pure] def register [CallCtx] (i : Nat) := ByteSwap.reverse32 (loadWord (4*i) >>> 224)
+def register [CallCtx] (i : Nat) := ByteSwap.reverse32 (loadWord (4*i) >>> 224)
 
-@[pure] def timestamp [CallCtx] (i : Nat) :=
+def timestamp [CallCtx] (i : Nat) :=
   let bit := 38*i
   let x := loadWord (128+(bit >>> 3)) >>> (218-(bit &&& 7))
   ((x >>> 19) &&& 0x7ffff, x &&& 0x7ffff)
 
 -- Milestones 6 and 7 have respectively two and three set bits.
 -- The fixed compression count contributes two more layers.
-@[pure] def chain [CallCtx] :=
+def chain [CallCtx] :=
   let m := register 29
   let depth := 4 + (m &&& 1) + register 26 + register 27
   (weq m 6 ||| weq m 7) &&& weq (register 28) 2 &&& wlt depth 17

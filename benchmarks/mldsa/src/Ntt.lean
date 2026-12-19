@@ -3,25 +3,25 @@ open Tarn.Surface Tarn.Surface.View
 open scoped Tarn.Surface.WordOps
 
 -- Forward lanes are z₀..z₃ and c, inverse lanes are the four output rows.
-@[pure] abbrev rep5 : Nat := 1 + (1 <<< 51) + (1 <<< 102) + (1 <<< 153) + (1 <<< 204)
-@[pure] abbrev rep4 : Nat := 1 + (1 <<< 64) + (1 <<< 128) + (1 <<< 192)
-@[pure] private abbrev rootMask : Nat := 0x7fffff
-@[pure] private abbrev fieldBits : Nat := 55
-@[pure] private abbrev bias : Nat := rep5 * (3 * Q)
+abbrev rep5 : Nat := 1 + (1 <<< 51) + (1 <<< 102) + (1 <<< 153) + (1 <<< 204)
+abbrev rep4 : Nat := 1 + (1 <<< 64) + (1 <<< 128) + (1 <<< 192)
+private abbrev rootMask : Nat := 0x7fffff
+private abbrev fieldBits : Nat := 55
+private abbrev bias : Nat := rep5 * (3 * Q)
 
 -- Shoup multiplication. Truncating the reciprocal to 25 bits keeps both
 -- products in 51 bits for x < 8Q. The result is below 3Q per lane.
-@[pure] private def mul5 (x root : Nat) :=
+private def mul5 (x root : Nat) :=
   let w := root &&& rootMask
   let t := (root >>> 30) &&& 0x1ffffff
   x*w - ((((x*t) >>> 25) &&& (rep5*0x3ffffff))*Q)
 
 -- Fold the unmultiplied inputs below 1.01Q before each pair of layers.
-@[pure] private def fold5 (x : Nat) := x - ((x >>> 23) &&& (rep5*7))*Q
+private def fold5 (x : Nat) := x - ((x >>> 23) &&& (rep5*7))*Q
 
 -- Inverse biased differences are below 256Q. A 32-bit reciprocal
 -- gives a result below 2Q, including for the final 1/N scaling.
-@[pure] def mul4 (x root : Nat) :=
+def mul4 (x root : Nat) :=
   let w := root &&& rootMask
   let t := (root >>> 23) &&& 0xffffffff
   x*w - ((((x*t) >>> 32) &&& (rep4*0xffffffff))*Q)

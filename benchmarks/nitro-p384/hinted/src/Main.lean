@@ -16,11 +16,11 @@ def divide (ah al sh sl ih il : Nat) : View (Nat × Nat) := tarn_do
   require! equal (field check) one == 1, stringPayload "bad inverse hint"
   scalarMul ah al ih il
 
-@[pure] abbrev Step := Nat × Nat × Nat × Nat × Nat
+abbrev Step := Nat × Nat × Nat × Nat × Nat
 
-@[pure] def stepResult (a : Point) (pos : Nat) : Step := (a.x.hi, a.x.lo, a.y.hi, a.y.lo, pos)
+def stepResult (a : Point) (pos : Nat) : Step := (a.x.hi, a.x.lo, a.y.hi, a.y.lo, pos)
 
-@[pure] def absent (a : Point) := isZero a.x &&& isZero a.y
+def absent (a : Point) := isZero a.x &&& isZero a.y
 
 @[internal] def finish (xh xl yh yl bxh bxl mh ml : Nat) : Nat × Nat × Nat × Nat :=
   let ax : F := ⟨xh, xl⟩

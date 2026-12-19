@@ -9,12 +9,12 @@ structure Jacobian where
   y : F
   z : F
 
-@[pure] def origin : Jacobian := ⟨zero, one, zero⟩
+def origin : Jacobian := ⟨zero, one, zero⟩
 
 -- dbl-2001-b, a = -3. A zero Z remains zero.
-@[pure] abbrev XYZ := Nat × Nat × Nat × Nat × Nat × Nat
+abbrev XYZ := Nat × Nat × Nat × Nat × Nat × Nat
 
-@[pure] def coords (a : Jacobian) : XYZ := (a.x.hi, a.x.lo, a.y.hi, a.y.lo, a.z.hi, a.z.lo)
+def coords (a : Jacobian) : XYZ := (a.x.hi, a.x.lo, a.y.hi, a.y.lo, a.z.hi, a.z.lo)
 
 @[internal] def dbl (xh xl yh yl zh zl : Nat) : XYZ :=
   let a : Jacobian := ⟨⟨xh, xl⟩, ⟨yh, yl⟩, ⟨zh, zl⟩⟩

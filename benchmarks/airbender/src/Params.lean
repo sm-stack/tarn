@@ -5,12 +5,12 @@ open Tarn (choose wlt weq wmod)
 
 namespace Airbender
 
-@[pure] abbrev p : Nat := 0x7000000000000000000000000000001
-@[pure] abbrev mask : Nat := 0x7ffffffffffffffffffffffffffffff
-@[pure] abbrev digestMask : Nat := 0xffffffffffffffffffffffffffffffffffffffffffffffffff00000000000000
-@[pure] abbrev finalPc : Nat := 278032
-@[pure] abbrev proofBytes : Nat := 109268
-@[pure] abbrev whirStart : Nat := 21571
+abbrev p : Nat := 0x7000000000000000000000000000001
+abbrev mask : Nat := 0x7ffffffffffffffffffffffffffffff
+abbrev digestMask : Nat := 0xffffffffffffffffffffffffffffffffffffffffffffffffff00000000000000
+abbrev finalPc : Nat := 278032
+abbrev proofBytes : Nat := 109268
+abbrev whirStart : Nat := 21571
 
 -- Circuit columns include six padding words. The point survives the handoff
 -- to WHIR. The last two of the nine memory challenges are beta and delta.
@@ -28,8 +28,8 @@ buffer! Oracle [
   leaf : 1, leafX : 1
 ]
 
-@[pure] def beta := State.mem 7
-@[pure] def delta := State.mem 8
+def beta := State.mem 7
+def delta := State.mem 8
 
 -- Mark a completed update at the boundary of a counted loop.
 def store (s : Array Nat)
@@ -39,23 +39,23 @@ def store (s : Array Nat)
     output[i] := value
     return output
 
-@[pure] def mul (x y : Nat) := mulmod x y p
+def mul (x y : Nat) := mulmod x y p
 
-@[pure] def reduce (x : Nat) := wmod x p
+def reduce (x : Nat) := wmod x p
 
-@[pure] def challenge (h : Nat) := reduce (h >>> 128)
+def challenge (h : Nat) := reduce (h >>> 128)
 
-@[pure] def interpolate (x a b : Nat) := reduce (a + mul x (p+b-a))
+def interpolate (x a b : Nat) := reduce (a + mul x (p+b-a))
 
-@[pure] def pack (a b : Nat) := (a <<< 128) ||| b
+def pack (a b : Nat) := (a <<< 128) ||| b
 
 structure Run where
   start : Nat
   lanes : Nat
 
-@[pure] def Run.stop (run : Run) := run.start + ((123*run.lanes + 7) >>> 3)
+def Run.stop (run : Run) := run.start + ((123*run.lanes + 7) >>> 3)
 
-@[pure] def padded [CallCtx] (run : Run) :=
+def padded [CallCtx] (run : Run) :=
   let bits := (5*run.lanes) &&& 7
   Tarn.wiszero ((loadWord (run.stop-1) >>> 248) &&& ((1 <<< bits)-1))
 
@@ -71,7 +71,7 @@ def decodePair (pos i : Nat) : View (Nat × Nat × Nat) := tarn_do
   return (a, b, wlt a p &&& wlt b p)
 
 -- Reverse bytes within all eight u32 lanes, preserving their order.
-@[pure] def swapLanes (w : Nat) :=
+def swapLanes (w : Nat) :=
   let a := 0x00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff
   let b := 0x0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff
   let t := ((w >>> 8) &&& a) ||| ((w &&& a) <<< 8)

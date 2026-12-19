@@ -7,21 +7,21 @@ set_option maxRecDepth 16000
 
 namespace KB
 
-@[pure] abbrev prime : Nat := 2130706433
-@[pure] def lane (x i : Nat) := wand (x >>> (64 * i)) 0xffffffffffffffff
-@[pure] def row (a b c d : Nat) := a + (b <<< 64) + (c <<< 128) + (d <<< 192)
-@[pure] def sum4 (x : Nat) := (x * 0x1000000000000000100000000000000010000000000000001) >>> 192
-@[pure] def cube (x : Nat) := wmod (x * x * x) prime
+abbrev prime : Nat := 2130706433
+def lane (x i : Nat) := wand (x >>> (64 * i)) 0xffffffffffffffff
+def row (a b c d : Nat) := a + (b <<< 64) + (c <<< 128) + (d <<< 192)
+def sum4 (x : Nat) := (x * 0x1000000000000000100000000000000010000000000000001) >>> 192
+def cube (x : Nat) := wmod (x * x * x) prime
 
 -- Four independent 64-bit lanes. The input to M4 has each lane below p.
 -- After the cross-row sum every lane is below 35p, so the next cube fits.
 -- Cyclic convolution in base 2^64. The modulus wraps the high product
 -- into the low lanes, and all four sums are below 7p.
-@[pure] def m4 (x : Nat) :=
+def m4 (x : Nat) :=
   mulmod x 0x3000000000000000100000000000000010000000000000002
     0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
 
-@[pure] def mix (a b c d : Nat) :=
+def mix (a b c d : Nat) :=
   let x := m4 a
   let y := m4 b
   let z := m4 c
@@ -29,7 +29,7 @@ namespace KB
   let s := x + y + z + w
   (x + s, y + s, z + s, w + s)
 
-@[pure] def sbox (x k : Nat) :=
+def sbox (x k : Nat) :=
   let y := x + k
   row (cube (lane y 0)) (cube (lane y 1)) (cube (lane y 2)) (cube (lane y 3))
 
@@ -84,17 +84,17 @@ def full (a b c d start : Nat) : View (Nat × Nat × Nat × Nat) := tarn_do
       w := d'
     return (x,y,z,w)
 
-@[pure] def dot (x k s i : Nat) := wmod (lane x i * lane k i + s) prime
+def dot (x k s i : Nat) := wmod (lane x i * lane k i + s) prime
 @[internal] def diagonal (x k s : Nat) :=
   row (dot x k s 0) (dot x k s 1) (dot x k s 2) (dot x k s 3)
 
-@[pure] def scale0 (x s : Nat) :=
+def scale0 (x s : Nat) :=
   row (wmod (lane x 0 * 2130706431 + s) prime) (wmod (lane x 1 * 1 + s) prime) (wmod (lane x 2 * 2 + s) prime) (wmod (lane x 3 * 1065353217 + s) prime)
-@[pure] def scale1 (x s : Nat) :=
+def scale1 (x s : Nat) :=
   row (wmod (lane x 0 * 3 + s) prime) (wmod (lane x 1 * 4 + s) prime) (wmod (lane x 2 * 1065353216 + s) prime) (wmod (lane x 3 * 2130706430 + s) prime)
-@[pure] def scale2 (x s : Nat) :=
+def scale2 (x s : Nat) :=
   row (wmod (lane x 0 * 2130706429 + s) prime) (wmod (lane x 1 * 2122383361 + s) prime) (wmod (lane x 2 * 1864368129 + s) prime) (wmod (lane x 3 * 2130706306 + s) prime)
-@[pure] def scale3 (x s : Nat) :=
+def scale3 (x s : Nat) :=
   row (wmod (lane x 0 * 8323072 + s) prime) (wmod (lane x 1 * 266338304 + s) prime) (wmod (lane x 2 * 133169152 + s) prime) (wmod (lane x 3 * 127 + s) prime)
 
 def permute (a b c d : Nat) : View (Nat × Nat × Nat × Nat) := tarn_do
