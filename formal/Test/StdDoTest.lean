@@ -129,13 +129,38 @@ error: Tarn: effects inside && or || can change evaluation order, use an explici
 example (p : Bool) : View Bool := tarn_do
   return p && (← Core.fail [7])
 
+-- An effectful left operand runs unconditionally before short-circuiting.
+def shortLhsOr (x y : U256) (p : Nat) : View Bool := tarn_do
+  return (← x + y) == 0 || p == 1
+plain_kernel shortLhsOr
+
+example (cd : Call) : shortLhsOr ⟨2^255, by decide⟩ ⟨2^255, by decide⟩ 1 cd = .error (panicPayload 0x11) := by
+  simp only [shortLhsOr.stdCore, Ap.coreSeq, Ap.coreCall, Ap.coreRet]
+  rfl
+
+def shortLhsAnd (x y : U256) (p : Nat) : View Bool := tarn_do
+  return (← x + y) == 0 && p == 1
+plain_kernel shortLhsAnd
+
+example (cd : Call) : shortLhsAnd ⟨2^255, by decide⟩ ⟨2^255, by decide⟩ 0 cd = .error (panicPayload 0x11) := by
+  simp only [shortLhsAnd.stdCore, Ap.coreSeq, Ap.coreCall, Ap.coreRet]
+  rfl
+
 /--
-@ +2:10...17
+@ +2:18...25
 error: Tarn: effects inside && or || can change evaluation order, use an explicit if
 -/
 #guard_msgs (positions := true) in
 example (x y : U256) : View Bool := tarn_do
-  return (← x + y) == 0 || true
+  return true || (← x + y) == 0
+
+/--
+@ +2:16...23
+error: Tarn: effects inside && or || can change evaluation order, use an explicit if
+-/
+#guard_msgs (positions := true) in
+example (x y : U256) (p q : Bool) : View Bool := tarn_do
+  return p && ((← x + y) == 0 && q)
 
 /--
 @ +2:18...23
@@ -390,6 +415,55 @@ def natBeqReturn (x : Nat) : View Bool := tarn_do
   if x = 0 then return false
   else return x == 1
 plain_kernel natBeqReturn
+
+-- Pure := bindings must not silently capture checked actions as delayed thunks.
+/-- error: Tarn: '_z' binds a checked operation or action with ':=', use '←' instead -/
+#guard_msgs in
+example (x y : U256) : View U256 := tarn_do
+  let _z := x + y
+  return x
+
+/-- error: Tarn: '_z' binds a checked operation or action with ':=', use '←' instead -/
+#guard_msgs in
+example (x : U256) : View U256 := tarn_do
+  let _z := x + 1
+  return x
+
+/-- error: Tarn: '_z' binds a checked operation or action with ':=', use '←' instead -/
+#guard_msgs in
+example (x y : U256) : View U256 := tarn_do
+  let mut _z := x + y
+  return x
+
+-- Nested ← inside := executes the action, so the binding itself stays pure.
+def nestedPureLet (x y : U256) : View Nat := tarn_do
+  let z := wadd (← x + y).val 1
+  return z
+plain_kernel nestedPureLet
+
+set_option backward.do.legacy true in
+def nestedPureLetLegacy (x y : U256) : View Nat := tarn_do
+  let z := wadd (← x + y).val 1
+  return z
+plain_kernel nestedPureLetLegacy
+
+-- Reset synthInstanceCache across View's wrapping Nat (+) removal/restoration.
+section NatCache
+open Tarn.Surface.View
+
+def wrappingBefore (a b : Nat) : Nat := a + b
+
+def mathInside (a b : Nat) : View Nat := tarn_do
+  let s := a + b
+  return s
+
+def wrappingAfter (a b : Nat) : Nat := a + b
+
+example : wrappingBefore (2^255) (2^255) = 0 := by rfl
+example (cd : Call) : mathInside (2^255) (2^255) cd = .ok (2^256) := by
+  with_unfolding_all rfl
+example : wrappingAfter (2^255) (2^255) = 0 := by rfl
+end NatCache
 
 -- Check every normalization lemma, including both elaborators.
 open Lean in

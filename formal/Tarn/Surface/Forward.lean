@@ -50,7 +50,10 @@ def checkHelper (env : Environment) (n : Name) : Nat → MetaM Unit
 -- A mutable binding can take ownership of a parameter only if the
 -- continuation no longer uses it. Check binding identities after elaboration.
 private def checkArrays (term : Expr) : MetaM Unit := term.forEach fun e => do
-  if let .letE _ ty value body _ := e then
+  if let .letE n ty value body _ := e then
+    if !n.hasMacroScopes && !ty.hasLooseBVars then
+      if ← StdDo.isAction ty then
+        throwError "Tarn: '{n}' binds a checked operation or action with ':=', use '←' instead"
     -- Strip identity applications without unfolding user definitions or
     -- evaluating the array. The term can still contain bound variables.
     let mut v := value.consumeMData

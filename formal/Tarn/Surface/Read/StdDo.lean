@@ -569,8 +569,16 @@ def normalize (v : Expr) : MetaM Simp.Result := do
   let used := result.expr.getUsedConstants
   if source.contains ``run && (used.contains ``GetElem.getElem || used.contains ``GetElem?.getElem!) then
     throwError "Tarn: expected a checked array read, use let x ← xs[i] with a Nat index"
-  if used.contains ``run || used.contains ``finish || used.contains ``ForIn.forIn then
-    throwError "Tarn: could not normalize this do action to Core"
+  let residual := [``run, ``finish, ``ForIn.forIn].filter used.contains
+  if !residual.isEmpty then
+    let sampleRef ← IO.mkRef (none : Option MessageData)
+    Meta.forEachExpr result.expr fun e => do
+      if (← sampleRef.get).isNone && residual.any e.isAppOf then
+        sampleRef.set (some (← addMessageContext m!"{e}"))
+    let detail := match ← sampleRef.get with
+      | some msg => m!"\nremaining term:\n{msg}"
+      | none => m!""
+    throwError "Tarn: could not normalize this do action to Core (remaining: {residual}){detail}"
   return result
 
 -- Normalize the focused do expression in a specification or equivalence proof.
@@ -585,7 +593,10 @@ def equation (n : Name) : CommandElabM Name := do
   if (← getEnv).contains name then return name
   let .defnInfo d ← getConstInfo n | throwError "expected a definition"
   let (type, value) ← liftTermElabM do
-    let result ← normalize d.value
+    let result ← try
+      normalize d.value
+    catch e =>
+      throwError "in '{n}': {e.toMessageData}"
     let type ← mkEq (mkConst n (d.levelParams.map mkLevelParam)) result.expr
     return (type, ← result.getProof)
   liftCoreM <| addDecl (.thmDecl {name, levelParams := d.levelParams, type, value})
