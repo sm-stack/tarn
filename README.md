@@ -43,8 +43,8 @@ runtime sizes exclude creation code.
 | [leanSPHINCS-160](benchmarks/lean-sphincs-160/README.md) | Post-Quantum | **79,204** | Upstream Solidity (90,020, 10-call mean) | **-12.0%** | 24,558 B |
 | [ML-DSA-44](benchmarks/mldsa/README.md) | Post-Quantum | **1,605,911** | Fireblocks Solidity (1,725,817, 100-KAT mean) | **-6.95%** | 19,843 B |
 | [Falcon-512](benchmarks/falcon512/README.md) | Post-Quantum | **829,083** | ZKNOX `ETHFALCON` hand-tuned Yul (1,337,449, 100-KAT mean) | **-38.01%** | 4,675 B |
-| [Airbender v3](benchmarks/airbender/README.md) | ZK (STARK) | **3,219,073** | ZKsync published generated Yul (3,656,477, wrapped) | **-11.96%** | 43,635 B (3) |
-| [Ziren STARK](benchmarks/ziren/README.md) | ZK (STARK) | **9,508,168** | OPSuccinct Solidity (10,580,055 raw · 14× smaller deploy) | **-10.13%** | 47,046 B (2) |
+| [Airbender v3](benchmarks/airbender/README.md) | ZK (STARK) | **3,218,268** | ZKsync published generated Yul (3,656,477, wrapped) | **-11.98%** | 44,324 B (3) |
+| [Ziren STARK](benchmarks/ziren/README.md) | ZK (STARK) | **9,542,016** | OPSuccinct Solidity (10,580,055 raw · 13.7× smaller deploy) | **-9.81%** | 48,233 B (3) |
 | [Lighter PLONK](benchmarks/zklighter/README.md) | ZK (PLONK) | **354,160** | Lighter Solidity (357,074 · 95.2% precompile-bound) | **-0.82%** | 10,281 B |
 | [Curve StableSwap-NG](benchmarks/curve-stableswap/README.md) | DeFi | **35,626** | `solc 0.8.30 --via-ir` (74,150 across 13 fixtures) | **-52.0%** | 2,272 B |
 | [Broadcaster](benchmarks/broadcaster/README.md) | Storage Proof | **191,844** | Open Intents Solidity (796,502, mainnet slot 2) | **-75.9% (4.15×)** | 3,629 B |

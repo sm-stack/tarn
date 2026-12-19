@@ -22,9 +22,9 @@ toolchains.
      ZeroDev assembly on `key0_0`); ML-DSA-44 beats Fireblocks on 100/100 KATs
      (-6.95% mean); Falcon-512 beats ZKNOX hand-tuned Yul `ETHFALCON` by
      -38.01% across 100 KATs while also decompressing signatures on-chain.
-   - **ZK**: [Airbender v3](/benchmarks/zk-verifiers) beats ZKsync's published
-     verifier (-11.96% wrapped); Ziren cuts execution gas by -10.13% and deploy
-     gas by 14×.
+   - **ZK**: [Airbender v3](/benchmarks/zk-verifiers) uses 11.98% less gas than ZKsync's
+     published verifier on the wrapped call. Ziren saves 9.81% on raw execution
+     gas and 92.71% on raw deployment gas compared with OPSuccinct.
    - **Storage Proofs, DeFi & ECDSA**: [Broadcaster](/benchmarks/storage-and-ecdsa)
      is 4.15× cheaper than Solidity (-75.9%), [Curve StableSwap-NG](/benchmarks/curve-stableswap)
      is 2.08× cheaper than `solc --via-ir` (-52.0%), and [Nitro P-384](/benchmarks/storage-and-ecdsa)

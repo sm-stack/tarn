@@ -17,10 +17,10 @@ it and authorize the reporting adapter. The test registry accepts every mark.
 
 ## Osaka results
 
-With the adapter and first registry mark, Tarn uses **3,219,073 gas vs
-3,656,477** for the published verifier (−11.96%, or 437,404 gas saved).
-Both paths report to the same registry. Wrapped deployment costs 1,438,691
-gas more. The raw verifier uses **3,056,812 gas** (−16.40% against the
+With the adapter and first registry mark, Tarn uses **3,218,268 gas vs
+3,656,477** for the published verifier (−11.98%, or 438,209 gas saved).
+Both paths report to the same registry. Wrapped deployment costs 1,587,924
+gas more. The raw verifier uses **3,056,007 gas** (−16.42% against the
 published path) because this measurement omits the adapter and registry
 mark. The optimizer chose the layout using the same single
 [109,268-byte proof](fixtures/proof.bin) used for measurement.
@@ -34,8 +34,8 @@ outside that theorem.
 | Path | Execution gas | Receipt gas | Deploy gas | Runtime bytes | Contracts |
 |---|---:|---:|---:|---:|---:|
 | Published verifier + setup | 3,656,477 | 5,416,633 | 8,115,905 | 37,055 | 2 |
-| **Tarn wrapped** | **3,219,073** | **4,979,229** | **9,554,596** | **43,635** | **3** |
-| **Tarn raw** | **3,056,812** | **4,816,968** | **9,365,194** | **43,045** | **2** |
+| **Tarn wrapped** | **3,218,268** | **4,978,424** | **9,703,829** | **44,324** | **3** |
+| **Tarn raw** | **3,056,007** | **4,816,163** | **9,514,391** | **43,734** | **2** |
 
 The adapter and first registry mark add 162,261 execution gas.
 
@@ -50,9 +50,9 @@ adapter use creation transactions. Tarn uses the CREATE2 proxy at
 |---|---:|---:|
 | GkrWhirVerifier | 20,389 | 4,466,877 |
 | Setup | 16,666 | 3,649,028 |
-| Tarn Main | 20,898 | 4,565,171 |
-| Tarn satellite | 22,147 | 4,800,023 |
-| AirbenderAdapter | 590 | 189,402 |
+| Tarn Main | 21,581 | 4,713,072 |
+| Tarn satellite | 22,153 | 4,801,319 |
+| AirbenderAdapter | 590 | 189,438 |
 
 [The Rust measurement](../../tools/bench/src/airbender.rs) subtracts 1,760,156 base and calldata gas from
 each Anvil receipt and checks the result against the Osaka revm profile.
@@ -70,15 +70,15 @@ and `POP`. The `JUMP` row excludes conditional jumps and destinations.
 
 | Operation | Gas |
 |---|---:|
-| Stack shuffling | 1,002,401 |
-| Pushes | 517,048 |
+| Stack shuffling | 1,001,549 |
+| Pushes | 517,013 |
 | `MUL` | 208,825 |
-| `MLOAD` | 74,541 |
-| `MSTORE` | 51,618 |
-| `JUMP` | 67,968 |
+| `MLOAD` | 74,379 |
+| `MSTORE` | 51,464 |
+| `JUMP` | 68,000 |
 
 The current build expands the pair decoder at its four call sites.
-The raw call executes 8,496 unconditional jumps and 41,765 multiplications.
+The raw call executes 8,500 unconditional jumps and 41,765 multiplications.
 The table shows selected operations. Total gas includes memory expansion.
 
 ## Verifier
@@ -132,38 +132,38 @@ at construction and on calls.
 
 ## Verification results
 
-The strict build accepted all 34 trials. All 133 proof modules passed
+The strict build accepted all 33 trials. All 153 proof modules passed
 verification and fresh kernel replay.
 The automatic split has no explicit proof weight cap. Main has weight
-12,281 and the satellite has weight 1,515. The full manifest includes
-125 Main modules and eight satellite modules.
+12,656 and the satellite has weight 1,519. The full manifest includes
+145 Main modules and eight satellite modules.
 
-`tarn audit -j 1` checked the compiled type of `Verified.bytecode`,
-matched the 20,898-byte Main runtime and the 22,147-byte satellite pin,
+`tarn audit -j 2` checked the compiled type of `Verified.bytecode`,
+matched the 21,581-byte Main runtime and the 22,153-byte satellite pin,
 and ran `leanchecker --fresh AuditReplay`. Both tamper checks passed.
 The only axioms are `[propext, Quot.sound]`. All 54 Forge tests passed.
 
 | Audited item | SHA-256 |
 |---|---|
-| Main runtime | `02a374c1f38a22e3fcb64c42212bc265edf0641b0c20ff14f2c97d886aab0f72` |
-| Satellite runtime | `1c3baaf4f33bba3658fee685d81ca7b62209643512b40b05b811c2936fb86765` |
-| Theorem statement | `85c7967dee8b063b307993df8268cac8021c0c2cf915b25ab1717848ee8b3890` |
+| Main runtime | `99135a2aefb6e6ca5086f92117b49d15e70a6128ff9d5a941c968c038d380495` |
+| Satellite runtime | `5694fe1e3841d3e00b5d4f9885200a3555f0e5f141d73882c220a7188ba09419` |
+| Theorem statement | `18cae61fdfb801752fb6cf49dcb1e590e332dd645c12d6e0a3cfb04aa5a582d0` |
 
-| Check | Wall time (s) | Peak RSS (bytes) | Peak RSS (GiB) | Swaps |
-|---|---:|---:|---:|---:|
-| `tarn test` | 46.23 | 2,252,619,776 | 2.098 | 0 |
-| `tarn build --strict-trials -j 1 --opt-jobs 1` | 828.17 | 2,653,290,496 | 2.471 | 0 |
-| `tarn inspect` | 13.71 | 2,254,585,856 | 2.100 | 0 |
-| `tarn verify -j 1` | 303.41 | 2,169,438,208 | 2.020 | 0 |
-| `tarn audit -j 1` | 238.87 | 3,807,100,928 | 3.546 | 0 |
-| `forge test -vv` | 0.48 | 52,543,488 | 0.049 | 0 |
-| Anvil measurement | 0.81 | 29,605,888 | 0.028 | 0 |
+| Check | Wall time (s) |
+|---|---:|
+| `tarn test` | 46.70 |
+| `tarn build --strict-trials -j 2 --opt-jobs 2` | 569.83 |
+| `tarn inspect` | 10.70 |
+| `tarn verify -j 2` | 333.37 |
+| `tarn audit -j 2` | 304.02 |
+| `tarn profile` | 0.04 |
+| `forge test -j 2 -vv` | 1.38 |
+| Anvil measurement | 1.07 |
 
 These are single runs on an Apple M4 Pro with 24 GiB RAM, Lean v4.36.0
-and the prebuilt compiler and library. The macOS `/usr/bin/time -l`
-maximum RSS is a per-process high-water mark. Concurrent workers can
-use more in total. Verification used the incremental Lake build. Audit
-reused generated files and replayed the entire import closure from scratch.
+and the prebuilt compiler and library. Verification used the incremental
+Lake build. Audit reused generated files and replayed the entire import
+closure from scratch.
 
 ## Provenance
 
@@ -185,16 +185,16 @@ export ELAN_TOOLCHAIN="$(cat formal/lean-toolchain)" CARGO_BUILD_JOBS=2 RAYON_NU
 export LEAN_NUM_THREADS=2 CHECK_JOBS=2
 cargo build --release --workspace
 export PATH="$PWD/target/release:$PATH"
-export LEAN_NUM_THREADS=1 CHECK_JOBS=1
 cd benchmarks/airbender
 tarn test
-tarn build --strict-trials -j 1 --opt-jobs 1
+tarn build --strict-trials -j 2 --opt-jobs 2
 tarn inspect
-tarn verify -j 1
-tarn audit -j 1
+tarn verify -j 2
+tarn audit -j 2
 cargo run --release -p bench -- airbender-pins
 git diff --exit-code -- adapter/Pins.sol
-forge test -vv
+tarn profile
+forge test -j 2 -vv
 cargo run --release -p bench -- airbender-measure
 ```
 
