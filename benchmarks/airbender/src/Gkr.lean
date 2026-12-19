@@ -7,6 +7,10 @@ set_option maxRecDepth 32000
 namespace Airbender
 open State (point mem valid seed cursor claim mixing)
 
+-- Gruen's omitted coefficient and evaluation of the decoded quadratic.
+def roundConstant (v z b c : Nat) := p + v - mul z (b+c)
+def roundEval (r a b c : Nat) := reduce (a + mul r (b + mul r c))
+
 def decode (input : Array Nat)
     (n : Nat) : View (Array Nat) := View.withCall <| tarn_do
   unchecked do
@@ -123,14 +127,14 @@ def sumcheck (input : Array Nat)
       let (b, c, canonical) ← decodePair s[cursor] i
       ok := ok &&& canonical
       let z := s[point i]
-      let a := p + v - mul z (b+c)
+      let a := roundConstant v z b c
       let t := p+1-z
       let u := p+2*z-1
       let low := pack (mul t a) (reduce (mul t b + mul u a))
       let high := pack (reduce (mul t c + mul u b)) (mul u c)
       h ← View.keccakNat [keccakPacked [(h, 0, 32), (low, 0, 32), (high, 0, 32)]]
       let r := challenge h
-      v := reduce (a + mul r (b + mul r c))
+      v := roundEval r a b c
       s[point i] := r
     s[mixing] := challenge s[seed]
     s[claim] := v

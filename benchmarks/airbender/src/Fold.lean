@@ -10,6 +10,9 @@ open Oracle (coeff powers basis gamma folds cap nextCap)
 
 abbrev rootInv : Nat := 0x0521CD7F2760EB0D44309DC8A890B5C2
 
+-- The accumulator is reduced only after all fourteen columns.
+def batchStep (acc coeff value : Nat) := acc + mul coeff value
+
 def handoff (input : Array Nat) : View (Array Nat) := View.withCall <| tarn_do
   unchecked do
     let mut s := input
@@ -30,7 +33,7 @@ def handoff (input : Array Nat) : View (Array Nat) := View.withCall <| tarn_do
       let y := s[point 23]
       let u := interpolate y (interpolate x s[j] s[j+1]) (interpolate x s[j+2] s[j+3])
       let v := interpolate y (interpolate x s[j+4] s[j+5]) (interpolate x s[j+6] s[j+7])
-      acc := acc + mul coeff (interpolate s[point 24] u v)
+      acc := batchStep acc coeff (interpolate s[point 24] u v)
       coeff := mul coeff (challenge h)
     for i in [0:16] do
       s[cap i] := loadWord (285+25*i) &&& digestMask
