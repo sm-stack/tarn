@@ -5,7 +5,7 @@ open Tarn.Core
 open Tarn.Surface
 
 namespace Field384
-@[pure] abbrev Limb := Nat
+abbrev Limb := Nat
 open scoped Tarn.Surface.WordOps
 
 /-- Big endian 128 + 256 bits. Field operations return canonical residues. -/
@@ -17,26 +17,26 @@ structure Point where
   x : F
   y : F
 
-@[pure] def mask : Limb := 0xffffffffffffffffffffffffffffffff
-@[pure] def p : F := ⟨mask, 0xfffffffffffffffffffffffffffffffeffffffff0000000000000000ffffffff⟩
-@[pure] def n : F := ⟨mask, 0xffffffffffffffffc7634d81f4372ddf581a0db248b0a77aecec196accc52973⟩
+def mask : Limb := 0xffffffffffffffffffffffffffffffff
+def p : F := ⟨mask, 0xfffffffffffffffffffffffffffffffeffffffff0000000000000000ffffffff⟩
+def n : F := ⟨mask, 0xffffffffffffffffc7634d81f4372ddf581a0db248b0a77aecec196accc52973⟩
 def b : F := ⟨0xb3312fa7e23ee7e4988e056be3f82d19, 0x181d9c6efe8141120314088f5013875ac656398d8a2ed19d2a85c8edd3ec2aef⟩
-@[pure] def g : Point :=
+def g : Point :=
   ⟨⟨0xaa87ca22be8b05378eb1c71ef320ad74, 0x6e1d3b628ba79b9859f741e082542a385502f25dbf55296c3a545e3872760ab7⟩,
    ⟨0x3617de4a96262c6f5d9e98bf9292dc29, 0xf8f41dbd289a147ce9da3113b5f0b8c00a60b1ce1d7e819d7a431d7c90ea0e5f⟩⟩
-@[pure] def zero : F := ⟨0, 0⟩
-@[pure] def one : F := ⟨0, 1⟩
-@[pure] def infinity : Point := ⟨zero, zero⟩
-@[pure] def isZero (x : F) : Nat := Tarn.wiszero (x.hi ||| x.lo)
-@[pure] def equal (x y : F) : Nat := Tarn.weq x.hi y.hi &&& Tarn.weq x.lo y.lo
-@[pure] def below (x y : F) : Nat :=
+def zero : F := ⟨0, 0⟩
+def one : F := ⟨0, 1⟩
+def infinity : Point := ⟨zero, zero⟩
+def isZero (x : F) : Nat := Tarn.wiszero (x.hi ||| x.lo)
+def equal (x y : F) : Nat := Tarn.weq x.hi y.hi &&& Tarn.weq x.lo y.lo
+def below (x y : F) : Nat :=
   Tarn.wlt x.hi y.hi ||| (Tarn.weq x.hi y.hi &&& Tarn.wlt x.lo y.lo)
 
 -- Only the limb arithmetic wraps. Carry and borrow are explicit.
 
-@[pure] def carry (a b : Limb) : Limb := Tarn.wlt a b
+def carry (a b : Limb) : Limb := Tarn.wlt a b
 
-@[pure] def plus (a b : F) : F :=
+def plus (a b : F) : F :=
   let lo := a.lo + b.lo
   ⟨a.hi + b.hi + carry lo a.lo, lo⟩
 
@@ -50,22 +50,22 @@ def normalize (a : F) : F :=
   ⟨(a.hi + k * carry t.lo a.lo) &&& mask, a.lo + k * 0x100000000ffffffffffffffff00000001⟩
 
 -- Closed frames use a flat list of arguments and right-associated results.
-@[pure] def pair (a : F) := (a.hi, a.lo)
-@[pure] def field (a : Nat × Nat) : F := ⟨a.1, a.2⟩
+def pair (a : F) := (a.hi, a.lo)
+def field (a : Nat × Nat) : F := ⟨a.1, a.2⟩
 
 @[internal] def addLimbs (ah al bh bl : Nat) : Nat × Nat :=
   pair (normalize (plus ⟨ah, al⟩ ⟨bh, bl⟩))
 
-@[pure] def add (a b : F) := field (addLimbs a.hi a.lo b.hi b.lo)
+def add (a b : F) := field (addLimbs a.hi a.lo b.hi b.lo)
 
 @[internal] def subLimbs (ah al bh bl : Nat) : Nat × Nat :=
   let t := minus ⟨ah, al⟩ ⟨bh, bl⟩
   pair (minus ⟨t.hi &&& mask, t.lo⟩ ⟨0, (t.hi >>> 255) * 0x100000000ffffffffffffffff00000001⟩)
 
-@[pure] def sub (a b : F) := field (subLimbs a.hi a.lo b.hi b.lo)
+def sub (a b : F) := field (subLimbs a.hi a.lo b.hi b.lo)
 
-@[pure] def twice (a : F) : F := add a a
-@[pure] def triple (a : F) : F := add (twice a) a
+def twice (a : F) : F := add a a
+def triple (a : F) : F := add (twice a) a
 
 -- Recover the high word of a 512-bit product by CRT mod 2^256 and 2^256-1.
 def high (a b lo : Limb) : Limb :=
@@ -100,9 +100,9 @@ def solinas (hi mid lo : Limb) : F :=
   let (hi, mid, lo) := wide ah al bh bl
   pair (solinas hi mid lo)
 
-@[pure] def mul (a b : F) := field (mulLimbs a.hi a.lo b.hi b.lo)
+def mul (a b : F) := field (mulLimbs a.hi a.lo b.hi b.lo)
 
-@[pure] def sq (a : F) : F := mul a a
+def sq (a : F) : F := mul a a
 
 -- Both MODEXP layouts have a 64-byte output and nine input words.
 def power (baseLen expLen a b c d mh ml : Nat) : View (Nat × Nat) := tarn_do
@@ -142,10 +142,10 @@ def inputs (signature pubKey : BytesSlice) : View (F × F × Point) := tarn_do
   let y ← read384 (Tarn.wadd pubKey.off 48)
   return (r, s, ⟨x, y⟩)
 
-@[pure] def selectF (flag : Nat) (x y : F) : F :=
+def selectF (flag : Nat) (x y : F) : F :=
   ⟨Tarn.choose flag x.hi y.hi, Tarn.choose flag x.lo y.lo⟩
 
-@[pure] def selectPoint (flag : Nat) (x y : Point) : Point :=
+def selectPoint (flag : Nat) (x y : Point) : Point :=
   ⟨selectF flag x.x y.x, selectF flag x.y y.y⟩
 
 def canonical (x m : F) := Tarn.wiszero (isZero x) &&& below x m

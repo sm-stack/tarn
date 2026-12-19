@@ -75,10 +75,74 @@ def noReturn (n : Nat) : View Nat := tarn_do
     return i
   return 0
 
-/-- error: tarn_do: unsupported pure helper 'Nat.succ', mark arithmetic definitions @[pure] -/
+/-- error: tarn_do: unsupported pure helper 'Nat.succ' -/
 #guard_msgs in
 def noHelper (n : Nat) : View Nat := tarn_do
   return Nat.succ n
+
+def sum (n : Nat) := List.foldl Nat.add n [1, 2]
+def outer (n : Nat) := wadd (sum n) 1
+
+/-- error: tarn_do: 'Tarn.ForwardTest.outer' → 'Tarn.ForwardTest.sum' uses unsupported pure helper 'List.foldl' -/
+#guard_msgs in
+def noFold (n : Nat) : View Nat := tarn_do
+  return outer n
+
+opaque hidden (n : Nat) : Nat := n
+
+def throughOpaque (n : Nat) := hidden n
+
+/-- error: tarn_do: 'Tarn.ForwardTest.throughOpaque' uses unsupported pure helper 'Tarn.ForwardTest.hidden' -/
+#guard_msgs in
+def noOpaque (n : Nat) : View Nat := tarn_do
+  return throughOpaque n
+
+partial def partialHelper (n : Nat) : Nat := partialHelper n
+
+/-- error: tarn_do: unsupported pure helper 'Tarn.ForwardTest.partialHelper' -/
+#guard_msgs in
+def noPartial (n : Nat) : View Nat := tarn_do
+  return partialHelper n
+
+noncomputable def byRecursor (n : Nat) := Nat.rec (motive := fun _ => Nat) 0 (fun _ x => x) n
+
+/-- error: tarn_do: 'Tarn.ForwardTest.byRecursor' uses unsupported pure helper 'Nat.rec' -/
+#guard_msgs in
+def noRecursor (n : Nat) : View Nat := tarn_do
+  return byRecursor n
+
+abbrev badConstant : Nat := Nat.succ 0
+
+/-- error: tarn_do: 'Tarn.ForwardTest.badConstant' uses unsupported pure helper 'Nat.succ' -/
+#guard_msgs in
+def noAbbrevBypass : View Nat := tarn_do
+  return badConstant
+
+structure Payload where
+  value : Nat
+
+def badRecord (n : Nat) : Payload := ⟨Nat.succ n⟩
+
+/-- error: tarn_do: 'Tarn.ForwardTest.badRecord' uses unsupported pure helper 'Nat.succ' -/
+#guard_msgs in
+def noRecordBypass (n : Nat) : View Nat := tarn_do
+  return (badRecord n).value
+
+def shared (n : Nat) := wadd n 1
+def left (n : Nat) := wmul (shared n) 2
+def right (n : Nat) := shared n
+
+-- Only a cache hit can check the second path with two units of fuel.
+#guard_msgs in
+run_meta do
+  let env ← Lean.getEnv
+  let (_, seen) ← (Forward.checkHelper env ``left [] 64).run {}
+  unless seen.contains ``shared do throwError "missing shared helper"
+  (Forward.checkHelper env ``right [] 2).run' seen
+
+def diamond (n : Nat) : View Nat := tarn_do
+  return wadd (left n) (right n)
+plain_kernel diamond
 
 def shadow (n : Nat) : View Nat := tarn_do
   let mut z := 0
@@ -646,7 +710,7 @@ end CoreAbi
 namespace ForwardArgs
 open Tarn.Surface
 
-@[pure] def square (n : Nat) :=
+def square (n : Nat) :=
   let (x, y) := (n, n)
   mulmod x y 17
 

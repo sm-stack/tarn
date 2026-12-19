@@ -11,23 +11,23 @@ structure Fraction where
   num : Nat
   den : Nat
 
-@[pure] def merge (a b : Fraction) : Fraction :=
+def merge (a b : Fraction) : Fraction :=
   ⟨reduce (a.num*b.den + a.den*b.num), mul a.den b.den⟩
 
-@[pure] def horner (a : Nat)
+def horner (a : Nat)
     (acc x : Nat) := mul acc a + x
 
-@[pure] def rational (a acc : Nat)
+def rational (a acc : Nat)
     (x : Fraction) := horner a (horner a acc x.den) x.num
 
-@[pure] def aggregate (s : Array Nat)
+def aggregate (s : Array Nat)
     (i : Nat) :=
   merge ⟨s[i]!, s[i+1]!⟩ ⟨s[i+2]!, s[i+3]!⟩
 
-@[pure] def unitPair (d : Nat)
+def unitPair (d : Nat)
     (x y : Nat) := merge ⟨1, d+x⟩ ⟨1, d+y⟩
 
-@[pure] def extra (s : Array Nat)
+def extra (s : Array Nat)
     (i x : Nat) := merge ⟨s[i]!, s[i+1]!⟩ ⟨1, s[delta]!+x⟩
 
 -- Gate order is significant. A rational gate consumes two powers of alpha.
@@ -117,7 +117,7 @@ def vectors (input : Array Nat) : View (Array Nat) := tarn_do
 -- vary in arity, magnitude width and sign. Offsets are local to the table.
 @[internal] def termWord (i : Nat) := terms[i]!
 
-@[pure] def record (pos : Nat) :=
+def record (pos : Nat) :=
   let i := pos >>> 5
   let shift := 8*(pos &&& 31)
   (termWord i <<< shift) ||| (termWord (i+1) >>> (256-shift))
@@ -153,17 +153,17 @@ structure Limbs where
   low : Nat
   high : Nat
 
-@[pure] def memoryHigh (s : Array Nat)
+def memoryHigh (s : Array Nat)
     (time value : Limbs) :=
   mul s[mem 2]! time.low + mul s[mem 3]! time.high +
   mul s[mem 4]! value.low + mul s[mem 5]! value.high
 
-@[pure] def memoryLow (s : Array Nat)
+def memoryLow (s : Array Nat)
     (space : Nat)
     (addr : Limbs) :=
   s[mem 6]! + space + mul s[mem 0]! addr.low + mul s[mem 1]! addr.high
 
-@[pure] def limbs (s : Array Nat)
+def limbs (s : Array Nat)
     (i : Nat) : Limbs := ⟨s[i]!, s[i+1]!⟩
 
 def memoryRows (s : Array Nat) : View (Nat × Nat × Nat × Nat × Nat × Nat × Nat × Nat) := tarn_do

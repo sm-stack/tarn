@@ -8,7 +8,7 @@ open Fold Lanes
 open E4 (prime)
 namespace AIR
 -- An aligned window of LE128 openings and a small argument header.
-@[pure] def read (p : Array Nat) (offset : Nat) := p[(offset-openingBase) >>> 4]!
+def read (p : Array Nat) (offset : Nat) := p[(offset-openingBase) >>> 4]!
 
 set_option maxRecDepth 32000
 
@@ -165,7 +165,7 @@ def dot (p : Array Nat) (x left len right count : Nat) : View Nat := tarn_do
     acc := mul x (E4.add acc (read p pos))
   return acc
 
-@[pure] def coord (p : Array Nat) (i : Nat) := read p (openingBase+16*i)
+def coord (p : Array Nat) (i : Nat) := read p (openingBase+16*i)
 
 def gates (p : Array Nat) (a b c line : Nat) : View (Nat × Nat) := tarn_do
   unchecked do

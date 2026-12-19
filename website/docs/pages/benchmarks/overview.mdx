@@ -23,9 +23,9 @@ against the upstream implementation it replaces.
   1,605,911 vs 1,725,817 gas). Falcon-512 beats ZKNOX hand-tuned inline-Yul
   `ETHFALCON` by -38.01% across 100 KATs (829,083 vs 1,337,449 gas) while also
   decompressing signatures on-chain.
-- **Beats published ZK verifiers**: [Airbender v3](/benchmarks/zk-verifiers)
-  beats ZKsync's published verifier (generated Yul via `solc --via-ir`) by
-  -11.96% (wrapped); Ziren cuts execution gas by -10.13% and deploy gas by 14×.
+- [Airbender v3](/benchmarks/zk-verifiers) uses 11.98% less gas than ZKsync's
+  published verifier on the wrapped call. Ziren uses 9.81% less gas than
+  OPSuccinct on the raw call and costs 13.7× less to deploy.
 - **Storage Proof, DeFi & ECDSA**: [Broadcaster](/benchmarks/storage-and-ecdsa)
   storage proofs are 4.15× cheaper than Solidity (-75.9%),
   [Curve StableSwap-NG](/benchmarks/curve-stableswap) cuts `solc 0.8.30 --via-ir`
@@ -41,7 +41,7 @@ against the upstream implementation it replaces.
 | leanXMSS | Larger runtime (7,940 B) than `sys-asm` (702 B) and Solidity loops (2,724 B). |
 | leanSPHINCS-160 | 18 B under EIP-170; Solidity rejected bad checksums earlier by exiting early. |
 | Falcon-512 | Encoding difference: Tarn takes packed calldata and decompresses `s2` on-chain; `ZKNOX_ethfalcon.verify` uses Solidity ABI with pre-decompressed `s2` words. |
-| Airbender v3 | Primary comparison is wrapped (-11.96%); raw (-16.40%) omits the 590 B registry adapter and first mark. |
+| Airbender v3 | The wrapped call saves 11.98%. The raw call saves 16.42% and omits the 590 B registry adapter and first mark. |
 | Lighter PLONK | -0.82% (95.2% precompile-bound) with a larger runtime (10,281 B vs 8,073 B). |
 
 ## Measurement rules

@@ -23,36 +23,58 @@ Mode 3 totals. The satellite count excludes the wrapper.
 | Implementation | Execution gas | Deploy gas | Runtime bytes | Satellites |
 |---|---:|---:|---:|---:|
 | OPSuccinct | 10,580,055 / 10,790,610 | 144,547,894 / 144,547,894 | 658,679 / 658,679 | 48 |
-| **Tarn** | **9,508,168 / 9,811,299** | **10,225,296 / 10,493,436** | **47,046 / 48,031** | **1** |
+| **Tarn** | **9,542,016 / 9,845,147** | **10,536,722 / 10,804,862** | **48,233 / 49,218** | **2** |
 
 The verifier uses `tarn_do` with literal loop bounds and named
 [workspace layouts](src/Params.lean).
 The [manifest](Tarn.toml) selects which functions share a frame.
-The strict build accepted all 18 trials.
+The strict build accepted all 17 trials.
 
-Against OPSuccinct, Tarn saves 1,071,887 gas (10.13%) raw and 979,311 gas (9.08%)
+Compared with the [previous single-satellite measurement](https://github.com/sm-stack/tarn/blob/5dc8aa9/benchmarks/ziren/osaka.json),
+the two-satellite bundle adds 1,187 runtime bytes, 311,426 deployment gas
+and 33,848 execution gas in either encoding. The raw profile shows nine
+satellite calls, up from eight, and 30,225 more gas in the Copies category.
+
+Against OPSuccinct, Tarn saves 1,038,039 gas (9.81%) raw and 945,463 gas (8.76%)
 in Mode 3. Including base and calldata charges, the Anvil receipts show
-**12,703,392 gas raw** and **12,667,519 gas in Mode 3**. Both fit under
+**12,737,240 gas raw** and **12,701,367 gas in Mode 3**. Both fit under
 the Osaka cap.
 
 | Contract | Runtime bytes | Deploy gas | Runtime SHA-256 |
 |---|---:|---:|---|
-| Main | 24,220 | 5,276,873 | `5bad6bab25864ad9014f69d175f263b53d931b9be49c5b878f6c4db8dee4408f` |
-| sat_0 | 22,826 | 4,948,423 | `7d08b02787cd457e655750792139f3a0b09a0d57d02732542958967674e79335` |
-| ZeroRuns | 985 | 268,140 | `a3429b29df7e5af681a016ffdb8dc0f3a860255d83dd8b0173bb4e1ed328c897` |
+| Main | 21,667 | 4,732,488 | `9b6fce513e75ae96e7642c55dffca09f2a2804232ac6bd5cd1ce847d5be695e3` |
+| sat_0 | 9,858 | 2,154,669 | `f5c9f580ba7b89193240235b8c98c93ae1fda169b4837b230ee68230a70add3e` |
+| sat_1 | 16,708 | 3,649,565 | `bc1073ea37dbd807a75a5e61532bad2a6a4ed891dd90a1f6ab77f27887ab2540` |
+| ZeroRuns | 985 | 268,140 | `2d4ba7631a677041830ba003231845583a7269cef658f542d45d5f0820cc2449` |
 
 All five Forge tests passed. The named gas logs matched the Anvil and
 revm measurements. The Rust harness confirmed 16 raw and eight compressed
 rejections. Native Lean replay also passed the parity and mutation checks.
 
-Verification and `leanchecker --fresh AuditReplay` passed for **261 proof
-modules** with only `[propext, Quot.sound]`. The audit checked the satellite pin
+Verification and `leanchecker --fresh AuditReplay` passed for **257 proof
+modules** with only `[propext, Quot.sound]`. The audit checked both satellite pins
 and both tamper tests. The audited theorem statement has SHA-256
-`ddcc9d2582a137a07d8483012912710135372a5de2c819ef4186bd386ab00578`.
+`9d8d4712026660f035a5fa0046932d60af5d26f67b92f6c86a36f10de92e7b9e`.
 
-The constructor checks the satellite code hash with `EXTCODEHASH`.
-The [Forge test](test/Ziren.t.sol) substitutes the satellite
+The constructor checks each satellite code hash with `EXTCODEHASH`.
+The [Forge test](test/Ziren.t.sol) substitutes each satellite in turn
 and checks that deployment fails.
+
+| Check | Wall time (s) |
+|---|---:|
+| `tarn test` | 87.61 |
+| `tarn build --strict-trials -j 2 --opt-jobs 2` | 264.67 |
+| `tarn inspect` | 39.77 |
+| `tarn verify -j 2` | 547.32 |
+| `tarn audit -j 2` | 390.30 |
+| `tarn profile` | 0.13 |
+| `forge test -j 2 -vv` | 0.89 |
+| Anvil measurement | 1.98 |
+| `lake exe replay` | 33.47 |
+
+Each command ran once on an Apple M4 Pro with 24 GiB RAM, Lean v4.36.0
+and the prebuilt compiler and library. Audit reused the generated files
+and replayed the import closure from scratch.
 
 ## Reproduce
 
@@ -61,16 +83,17 @@ Foundry 1.7.1 and solc 0.8.30. Run from the repository root.
 
 ```sh
 export ELAN_TOOLCHAIN="$(cat formal/lean-toolchain)"
-export LEAN_NUM_THREADS=1 CHECK_JOBS=1 CARGO_BUILD_JOBS=2 RAYON_NUM_THREADS=2
+export LEAN_NUM_THREADS=2 CHECK_JOBS=2 CARGO_BUILD_JOBS=2 RAYON_NUM_THREADS=2
 cargo build --release --workspace
 export PATH="$PWD/target/release:$PATH"
 cd benchmarks/ziren
 tarn test
-tarn build --strict-trials -j 1 --opt-jobs 1
+tarn build --strict-trials -j 2 --opt-jobs 2
 tarn inspect
-tarn verify -j 1
-tarn audit -j 1
-forge test -vv
+tarn verify -j 2
+tarn audit -j 2
+tarn profile
+forge test -j 2 -vv
 cargo run --release -p bench -- ziren-measure > .tarn/osaka.json
 ```
 

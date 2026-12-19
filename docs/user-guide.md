@@ -197,11 +197,13 @@ halt fails the run.
 
 ## Choose a function attribute
 
+Tarn has two public function attributes. Ordinary pure Lean helpers need
+neither. Tarn checks their dependencies and inlines them automatically.
+
 | Attribute | When to use it |
 | --- | --- |
 | `@[external]` | Expose a method through the Solidity dispatcher. Tarn infers its signature from the Lean types. |
 | `@[internal]` | Keep a helper as a separate function that callers can share. |
-| `@[pure]` | Mark a small arithmetic helper so `tarn_do` can check its dependencies. |
 
 ## Infer a Solidity interface
 
@@ -436,9 +438,10 @@ with `a[i] := x`. Both indexing operations check the bound. See the
 [array example](../tests/array/forward/src/Main.lean) and
 [Curve solvers](../benchmarks/curve-stableswap/src/Main.lean).
 
-Mark small pure arithmetic definitions with `@[pure]`. Expansion
-checks the primitive operations and dependencies with a depth limit of
-12. Use `tarn inspect --expanded` to see the elaborated Lean definitions.
+Write arithmetic helpers as ordinary Lean definitions. If a helper calls
+an unsupported operation such as `List.foldl`, `tarn_do` reports the call
+chain leading to it. Use `tarn inspect --expanded` to see the elaborated
+Lean definitions.
 
 ### Prove a property of a contract
 

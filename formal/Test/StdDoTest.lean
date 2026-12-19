@@ -8,6 +8,33 @@ namespace StdDoTest
 
 set_option backward.do.legacy false
 
+def literal : Nat := 17
+unsafe def unsafeLiteral : Nat := 29
+
+/-- error: tarn_do: unsupported pure helper 'StdDoTest.unsafeLiteral' -/
+#guard_msgs in
+run_meta do
+  Forward.checkHelpers (← Lean.getEnv) #[``unsafeLiteral]
+
+#guard_msgs in
+run_meta do
+  let folded ← Read.StdDo.normalize (Lean.mkConst ``literal)
+  unless folded.expr.nat? == some 17 do throwError "expected a literal Nat"
+  let unsafeResult ← Read.StdDo.normalize (Lean.mkConst ``unsafeLiteral)
+  unless unsafeResult.expr.isConstOf ``unsafeLiteral do throwError "unexpected unsafe literal"
+  let symbolic ← Read.StdDo.normalize (Lean.mkConst ``W)
+  unless symbolic.expr.isConstOf ``W do throwError "unexpected expansion of W"
+
+def addLiteral (n : Nat) := wadd n literal
+
+def useLiteral (n : Nat) : View Nat := tarn_do
+  return addLiteral n
+
+plain_kernel useLiteral
+
+/-- info: 'StdDoTest.useLiteral.outcome' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms useLiteral.outcome
+
 def nested (x y den : U256) : View U256 := tarn_do
   let q ← (x * y) / den
   return q

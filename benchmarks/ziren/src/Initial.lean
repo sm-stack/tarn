@@ -7,7 +7,7 @@ open Tarn (choose wiszero wmod)
 open E4 FS
 set_option maxRecDepth 32000
 
-@[pure] def felt (v i : Nat) := wmod ((v >>> (32*i)) &&& 0xffffffff) prime
+def felt (v i : Nat) := wmod ((v >>> (32*i)) &&& 0xffffffff) prime
 @[internal] def rootHalf (v : Nat) :=
   let t := reverseField v
   reverseField (felt t 0 + (felt t 1 <<< 32) + (felt t 2 <<< 64) + (felt t 3 <<< 96))
@@ -54,14 +54,14 @@ def absorb : View Nat := tarn_do
   let (a,b) := reversePair v
   interpolate a b x
 
-@[pure] def block4 [CallCtx] (p : Array Nat) (pos : Nat) :=
+def block4 [CallCtx] (p : Array Nat) (pos : Nat) :=
   interpolate (foldPair (loadWord pos) p[Layer.line]!) (foldPair (loadWord (pos+32)) p[Layer.line]!) p[Layer.coords 0]!
 
-@[pure] def term (p : Array Nat) (i j : Nat) :=
+def term (p : Array Nat) (i j : Nat) :=
   let x := p[Layer.coords 2+j]!
   choose ((i >>> j) &&& 1) x (minus 1 x)
 
-@[pure] def weighted (p : Array Nat) (i value : Nat) :=
+def weighted (p : Array Nat) (i value : Nat) :=
   let a := mul (term p i 0) (term p i 1)
   let b := mul (term p i 2) (term p i 3)
   mul (mul a b) (mul value (term p i 4))

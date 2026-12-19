@@ -11,11 +11,11 @@ private def checkChain (cd : Tarn.Call) : IO Unit := do
         else if i == 108 then 1
         else cd.data i
       let changed := { cd with data := byte }
-      unless Airbender.chain changed == 1 - extra do
+      unless @Airbender.chain ⟨changed⟩ == 1 - extra do
         throw (IO.userError "wrong chain depth boundary")
   for (offset, value) in [(116, 5), (116, 8), (112, 1), (112, 3), (111, 1)] do
     let changed := { cd with data := fun i => if i == offset then value else cd.data i }
-    unless Airbender.chain changed == 0 do
+    unless @Airbender.chain ⟨changed⟩ == 0 do
       throw (IO.userError "invalid chain state accepted")
 
 -- Replay the exact fallback payload without padding it to ABI words.

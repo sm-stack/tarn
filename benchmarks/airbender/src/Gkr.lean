@@ -23,7 +23,7 @@ def decode (input : Array Nat)
     return s
 
 -- ROM permutations for the two circuit layers with extra cache entries.
-@[pure] def column (n i : Nat) :=
+def column (n i : Nat) :=
   let last : Array Nat := #[
     38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53,
     54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69,

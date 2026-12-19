@@ -24,7 +24,7 @@ def makeBasis (input : Array Nat) (dst point n : Nat) : View (Array Nat) := tarn
 
 -- Accumulate products before the four reductions. Each 128-bit lane
 -- sums at most 565 terms below 2^66, so no carry crosses the midpoint.
-@[pure] def finishDot (ac bd both : Nat) :=
+def finishDot (ac bd both : Nat) :=
   let cross := both-ac-bd
   let z0 := wmod ((ac &&& wide) + 3 * (bd >>> 128)) prime
   let z1 := wmod (cross &&& wide) prime

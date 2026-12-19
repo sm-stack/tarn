@@ -9,8 +9,8 @@ import { BenchmarkChart } from '../../components/BenchmarkChart'
 # ZK Verifiers [Beating published generated Yul and Solidity verifiers]
 
 Both STARK verifiers exceed EIP-170's 24,576 B single-contract cap and split
-automatically into a Main contract plus one pinned satellite, each proved
-separately in Lean.
+automatically. Airbender uses one pinned satellite and Ziren uses two.
+Lean verifies Main and each satellite separately.
 
 <BenchmarkChart initial="zk" />
 
@@ -25,16 +25,16 @@ returns `(publicInput, auxInput)` to the verification registry.
 Baseline: [matter-labs/zksync-airbender](https://github.com/matter-labs/zksync-airbender/blob/cd299028a91b37fbe9f875de0986bae94c0990a1/verifier_evm/generated_contracts/ethproofs_soundcalc/merged/src/GkrWhirVerifier.sol)
 (`GkrWhirVerifier.sol`: a generated 2,794-line Solidity wrapper whose entire verifier body, lines 252 to 2750, is one `assembly ("memory-safe")` inline Yul block compiled with `solc 0.8.38 --via-ir`, 1 optimizer run).
 
-| Path | Execution gas | Runtime | Contracts |
-| --- | ---: | ---: | ---: |
-| Published Yul verifier + setup | 3,656,477 | 37,055 B | 2 |
-| **Tarn wrapped** (like-for-like) | **3,219,073 (-11.96%)** | 43,635 B | 3 |
-| Tarn raw (no adapter / mark) | 3,056,812 (-16.40%) | 43,045 B | 2 |
+| Path | Execution gas | Deploy gas | Runtime | Contracts |
+| --- | ---: | ---: | ---: | ---: |
+| Published Yul verifier + setup | 3,656,477 | 8,115,905 | 37,055 B | 2 |
+| **Tarn wrapped** (like-for-like) | **3,218,268 (-11.98%)** | 9,703,829 | 44,324 B | 3 |
+| Tarn raw (no adapter / mark) | 3,056,007 (-16.42%) | 9,514,391 | 43,734 B | 2 |
 
-- Primary comparison is wrapped (**-11.96%**), which includes the 590 B registry
+- Primary comparison is wrapped (**-11.98%**), which includes the 590 B registry
   adapter and first mark (outside the raw theorem).
-- Tradeoff: wrapped deployment costs 1,438,691 more gas than the published pair.
-- Evidence: 133 proof modules, 54/54 Forge tests.
+- Wrapped deployment costs 1,587,924 more gas than the published pair.
+- [Audit hashes and timings](https://github.com/sm-stack/tarn/tree/main/benchmarks/airbender#verification-results) cover 153 proof modules. All 54 Forge tests passed.
 
 ## Ziren STARK (vs. OPSuccinct Solidity)
 
@@ -43,19 +43,21 @@ Baseline: [matter-labs/zksync-airbender](https://github.com/matter-labs/zksync-a
 extension field (`X⁴ - 3`), it checks wire framing and field bounds, binds the
 public output digest with Poseidon2, verifies the GKR layers, evaluates the AIR
 and jagged PCS claims, and checks the WHIR openings. Tarn packs what OPSuccinct
-spreads across 49 Solidity contracts into just 2 contracts.
+spreads across 49 Solidity contracts into 3 contracts.
 
 Baseline: [ProjectZKM/OPSuccinct](https://github.com/ProjectZKM/OPSuccinct/tree/f7fcb145efb4602369ab3a2282e166612286e3f9/contracts/ziren-shrink-verifier)
 (Solidity, 48 satellites).
 
-| Implementation | Execution gas (raw / Mode 3) | Deploy gas (raw) | Runtime | Satellites |
+| Implementation | Execution gas (raw / Mode 3) | Deploy gas (raw / Mode 3) | Runtime | Satellites |
 | --- | ---: | ---: | ---: | ---: |
-| OPSuccinct (Solidity) | 10,580,055 / 10,790,610 | 144,547,894 | 658,679 B | 48 |
-| **Tarn** | **9,508,168 / 9,811,299** | **10,225,296** | **47,046 / 48,031 B** | **1** |
+| OPSuccinct (Solidity) | 10,580,055 / 10,790,610 | 144,547,894 / 144,547,894 | 658,679 B | 48 |
+| **Tarn** | **9,542,016 / 9,845,147** | **10,536,722 / 10,804,862** | **48,233 / 49,218 B** | **2** |
 
-- Saves **1,071,887 gas (-10.13%)** raw and **979,311 gas (-9.08%)** in Mode 3,
-  while cutting deploy gas **14×**.
-- Evidence: 261 proof modules, 5/5 Forge tests, 24 rejection checks.
+- Tarn saves **1,038,039 gas (9.81%)** raw and **945,463 gas (8.76%)** in Mode 3.
+  OPSuccinct uses **13.7×** as much gas to deploy as the raw Tarn bundle.
+- [Audit hashes and timings](https://github.com/sm-stack/tarn/tree/main/benchmarks/ziren#osaka-results) cover 257 proof modules. All 5 Forge tests and 24 rejection checks passed.
+- The two-satellite build uses 33,848 more execution gas per encoding than the
+  previous single-satellite build.
 
 ## Lighter BLS12-381 PLONK (vs. Solidity)
 

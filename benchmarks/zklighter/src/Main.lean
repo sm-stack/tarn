@@ -3,9 +3,9 @@ open Tarn.Core hiding call
 open Tarn.Surface Tarn.Surface.View Vk
 open scoped Tarn.Surface.WordOps
 
-@[pure] def add (a b : Nat) := Tarn.waddmod a b modulus
-@[pure] def mul (a b : Nat) := Tarn.wmulmod a b modulus
-@[pure] def neg (a : Nat) := modulus - a
+def add (a b : Nat) := Tarn.waddmod a b modulus
+def mul (a b : Nat) := Tarn.wmulmod a b modulus
+def neg (a : Nat) := modulus - a
 
 -- gnark serializes G1 in three words. Split the middle word at the
 -- coordinate boundary to get the four padded EIP-2537 words.
@@ -14,7 +14,7 @@ structure Packed where
   b : Nat
   c : Nat
 
-@[pure] def Point.pack (p : Point) : Packed :=
+def Point.pack (p : Point) : Packed :=
   ⟨(p.xh <<< limbBits) ||| (p.xl >>> limbBits), (p.xl <<< limbBits) ||| p.yh, p.yl⟩
 
 def packedAt (pos : Nat) : View Packed := tarn_do
@@ -30,8 +30,8 @@ def pointAt (pos : Nat) : View Point := tarn_do
 
 -- Carry the last four or five bytes across each word boundary. The
 -- precompile takes exactly the tagged length, excluding trailing zeros.
-@[pure] def join5 (x y : Nat) := (x <<< (wordBits - longTagBits)) ||| (y >>> longTagBits)
-@[pure] def join4 (x y : Nat) := (x <<< (wordBits - shortTagBits)) ||| (y >>> shortTagBits)
+def join5 (x y : Nat) := (x <<< (wordBits - longTagBits)) ||| (y >>> longTagBits)
+def join4 (x y : Nat) := (x <<< (wordBits - shortTagBits)) ||| (y >>> shortTagBits)
 
 def hashTranscript (xs : Array Nat) (n : Nat) : View Nat := tarn_do
   let some value ← prePrefix .sha256 xs n 1 | revert! stringPayload "error verify"
@@ -196,7 +196,7 @@ def deriveKzg (proof zeta value : Nat) (linear : Point) (e : Evaluations) : View
   return (g % modulus)
 
 -- Fold the claims and commitments with the same successive powers.
-@[pure] def foldValue (value g : Nat) (e : Evaluations) :=
+def foldValue (value g : Nat) (e : Evaluations) :=
   let acc := add e.sigma2 (mul g e.q)
   let acc := add e.sigma1 (mul g acc)
   let acc := add e.o (mul g acc)

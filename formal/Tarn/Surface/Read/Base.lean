@@ -776,6 +776,7 @@ partial def reached (name : Name) : CoreM (Array Name) := do
 def checkControl (name : Name) : MetaM Unit := do
   let env ← getEnv
   let defs ← reached name
+  let mut roots := #[]
   for n in defs do
     let some (.defnInfo d) := env.find? n | continue
     let used := d.value.getUsedConstants
@@ -793,12 +794,8 @@ def checkControl (name : Name) : MetaM Unit := do
     -- Check scalar helpers before lowerValue can expand their definitions.
     if stdDo || used.any (fun op =>
         op.getPrefix == `Tarn.Core && op != ``Core.rangeMay && op != ``Core.rangePure) then
-      for c in used do
-        unless defs.contains c do continue
-        let some (.defnInfo helper) := env.find? c | continue
-        let t := helper.type.getForallBody
-        if t.isConstOf ``Nat || t.isConstOf ``Bool then
-          Surface.Forward.checkHelper env c 12
+      roots := roots ++ used.filter defs.contains
+  Surface.Forward.checkHelpers env roots
 
 def eqRhs (pf : Expr) : MetaM Expr := do
   let e := (← inferType pf).appArg!

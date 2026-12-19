@@ -8,7 +8,7 @@ namespace Airbender
 open State (point valid seed cursor claim weight active coord delin)
 open Oracle (coeff powers basis gamma folds cap nextCap)
 
-@[pure] abbrev rootInv : Nat := 0x0521CD7F2760EB0D44309DC8A890B5C2
+abbrev rootInv : Nat := 0x0521CD7F2760EB0D44309DC8A890B5C2
 
 def handoff (input : Array Nat) : View (Array Nat) := View.withCall <| tarn_do
   unchecked do
@@ -40,7 +40,7 @@ def handoff (input : Array Nat) : View (Array Nat) := View.withCall <| tarn_do
     s[claim] := reduce acc
     return s
 
-@[pure] def eqFactor (a z : Nat) := reduce (p+1-a + mul (p+2*a-1) z)
+def eqFactor (a z : Nat) := reduce (p+1-a + mul (p+2*a-1) z)
 
 -- Multiply each coefficient into the corresponding prefix weight on
 -- insertion. No separate coefficient vector is needed at the end.

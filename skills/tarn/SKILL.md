@@ -63,10 +63,10 @@ def add (a b : U256) : View U256 := tarn_do
 ```
 
 ### Key Rules
-- **3 public attributes only**:
+- **Two public function attributes**
   - `@[external]` (or `@[external "sig(...)"]`): Solidity ABI method. Omit `entry` in `Tarn.toml` to auto-generate multi-method `contract.entry`.
   - `@[internal]`: keeps a helper as a shared frame (and satellite split candidate).
-  - `@[pure]`: marks a small pure helper for `tarn_do` expansion.
+- Write pure arithmetic helpers as ordinary Lean definitions. Tarn checks their dependencies and inlines them automatically.
 - **Bindings & control flow**:
   - `let x ← expr` sequences a `View`/`May` action (including checked `+`, `-`, `*`, `/`, `%`, `xs[i]` for memory, `xs.get i` for calldata).
   - `let x := expr` binds a pure value (`let mut` for loop state).

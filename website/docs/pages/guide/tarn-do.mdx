@@ -110,11 +110,14 @@ wrapping operation you did not mean.
 
 ## Helpers and attributes
 
+Write pure arithmetic helpers as ordinary Lean definitions. Tarn checks
+and inlines them automatically. Use the two public function attributes
+to expose a method or share a helper.
+
 | Attribute | When to use it |
 | --- | --- |
 | `@[external]` | Expose a method through the Solidity dispatcher |
 | `@[internal]` | Keep a helper as a separate function that callers can share |
-| `@[pure]` | Mark a small arithmetic helper so `tarn_do` can check its dependencies |
 
 An `@[internal]` helper may return an array or several words. Use
 `let a ← build n` for a `View` result and `let (x, y) := pair n` for a pure

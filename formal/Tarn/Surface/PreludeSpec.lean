@@ -42,7 +42,7 @@ namespace Tarn.Prelude
 export Tarn (Call May Outcome wclz)
 
 /-- ABI argument i after the four-byte selector, zero padded like CALLDATALOAD. -/
-@[pure] def argWord (cd : Call) (i : Nat) := cd (wadd 4 (wmul 32 i))
+def argWord (cd : Call) (i : Nat) := cd (wadd 4 (wmul 32 i))
 def arg0 (cd : Call) := cd 4
 def arg1 (cd : Call) := cd 36
 
@@ -263,7 +263,7 @@ abbrev BytesArray := CallArray BytesSlice
 
 def wordAt [CallCtx] (pos : Nat) : U256 := Word256.read currentCall pos
 /-- Word operations for packed lanes and array indices in the WordOps scope. -/
-@[pure] def loadWord [CallCtx] (pos : Nat) : Nat := currentCall pos
+def loadWord [CallCtx] (pos : Nat) : Nat := currentCall pos
 def calldataLength [CallCtx] : Nat := dataSize currentCall
 class MulMod (α : Type) where
   mulmod : α → α → α → α
@@ -350,23 +350,23 @@ structure BytesN (n : Nat) (offset : Nat := 0) where
   word : Nat
   deriving Inhabited
 
-@[pure] abbrev Bytes18 := BytesN 18
+abbrev Bytes18 := BytesN 18
 abbrev Bytes8 := BytesN 8
 abbrev Bytes7 := BytesN 7
 abbrev Bytes4 := BytesN 4
 abbrev UInt8 := BytesN 1 31
 
-@[pure] def Bytes8.zero : Bytes8 := ⟨0⟩
+def Bytes8.zero : Bytes8 := ⟨0⟩
 def Bytes8.ofU32 (x : Nat) : Bytes8 := ⟨wshl 192 x⟩
 def Bytes8.tree (level index : Nat) : Bytes8 :=
   ⟨wor (wshl 224 level) (wshl (wsub 192 level) index)⟩
-@[pure] def Bytes7.ofU32 (x : Nat) : Bytes7 := ⟨wshl 224 x⟩
+def Bytes7.ofU32 (x : Nat) : Bytes7 := ⟨wshl 224 x⟩
 def Bytes4.toNat (x : Bytes4) := wshr 224 x.word
-@[pure] def Bytes18.padded (x : Bytes18) := wshl 112 (wshr 112 x.word)
+def Bytes18.padded (x : Bytes18) := wshl 112 (wshr 112 x.word)
 def nibbleAt (x i : Nat) := wand (wshr (wsub 252 (wmul 4 i)) x) 15
 
 def UInt8.ofNat (x : Nat) : UInt8 := ⟨x⟩
-@[pure] def Bytes8.counter (x : Nat) : BytesN 8 24 := ⟨x⟩
+def Bytes8.counter (x : Nat) : BytesN 8 24 := ⟨x⟩
 
 /-- Each component contributes big-endian (word, offset, width) cuts. -/
 class KeccakPart (α : Type) where
@@ -383,7 +383,7 @@ instance : KeccakPart _root_.UInt8 := ⟨fun x => [(x.toNat,31,1)]⟩
 instance : KeccakPart (Array (BytesN n off)) :=
   ⟨fun xs => Read.packedPartsOf xs BytesN.word off n⟩
 
-@[pure] def digest [KeccakPart α] (cd : Call) (x : α) := keccakOf cd (KeccakPart.parts x)
+def digest [KeccakPart α] (cd : Call) (x : α) := keccakOf cd (KeccakPart.parts x)
 
 def keccak [KeccakPart α] (x : α) : View Bytes32 :=
   fun cd => pure ⟨digest cd x, Nat.mod_lt _ (by decide)⟩
@@ -442,7 +442,7 @@ def readU16 (pos : Nat) : View Nat := fun cd => pure (wshr 240 (cd pos))
 
 end Tarn.Surface
 
-@[pure] def Tarn.Bytes32.high18 (x : Tarn.Bytes32) : Tarn.Surface.Bytes18 := ⟨x.val⟩
+def Tarn.Bytes32.high18 (x : Tarn.Bytes32) : Tarn.Surface.Bytes18 := ⟨x.val⟩
 
 -- When writing View algorithms on packed Nat lanes and array indices,
 -- use word semantics. U256 and other types keep their own instances.
@@ -461,12 +461,12 @@ end Tarn.Surface.View
 
 namespace Tarn.Surface
 def bytes32At (pos : Nat) : View Bytes32 := fun cd => pure (Word256.read cd pos)
-@[pure] def lane16 (x : Bytes32) (i : Nat) := wand (wshr (wsub 240 (wmul 16 i)) x.val) 65535
-@[pure] def keyNibble (x : Bytes32) (i : Nat) := wshr 252 (wshl (wmul i 4) x.val)
-@[pure] def pathBits (x : Bytes32) (depth shift : Nat) := wshl shift (wshr shift (wshl (wmul 4 depth) x.val))
+def lane16 (x : Bytes32) (i : Nat) := wand (wshr (wsub 240 (wmul 16 i)) x.val) 65535
+def keyNibble (x : Bytes32) (i : Nat) := wshr 252 (wshl (wmul i 4) x.val)
+def pathBits (x : Bytes32) (depth shift : Nat) := wshl shift (wshr shift (wshl (wmul 4 depth) x.val))
 end Tarn.Surface
 
 namespace Tarn.Surface
-@[pure] def high18 (x : Nat) : Bytes18 := ⟨x⟩
-@[pure] def high4 (x : Nat) : Bytes4 := ⟨x⟩
+def high18 (x : Nat) : Bytes18 := ⟨x⟩
+def high4 (x : Nat) : Bytes4 := ⟨x⟩
 end Tarn.Surface

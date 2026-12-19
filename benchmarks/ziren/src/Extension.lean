@@ -5,29 +5,29 @@ open Tarn (wmod)
 
 namespace E4
 
-@[pure] abbrev prime : Nat := 0x7f000001
-@[pure] abbrev bias : Nat := 0x7f0000017f0000017f0000017f000001
-@[pure] abbrev wide : Nat := 0xffffffffffffffffffffffffffffffff
-@[pure] abbrev high : Nat := 0x80000000800000008000000080000000
+abbrev prime : Nat := 0x7f000001
+abbrev bias : Nat := 0x7f0000017f0000017f0000017f000001
+abbrev wide : Nat := 0xffffffffffffffffffffffffffffffff
+abbrev high : Nat := 0x80000000800000008000000080000000
 
 -- Each lane of a sum or biased difference is below 2p. Adding 2^31-p
 -- therefore cannot overflow a lane. The high bits select subtractions.
-@[pure] def flags (x : Nat) := (0x00ffffff00ffffff00ffffff00ffffff + x) &&& high
-@[pure] def reduce (x : Nat) := x - (flags x >>> 31) * prime
+def flags (x : Nat) := (0x00ffffff00ffffff00ffffff00ffffff + x) &&& high
+def reduce (x : Nat) := x - (flags x >>> 31) * prime
 -- Use the arithmetic directly inside hot loops. The other callers share frames.
-@[pure] def add (x y : Nat) := reduce (x + y)
-@[pure] def sub (x y : Nat) := reduce (bias + x - y)
+def add (x y : Nat) := reduce (x + y)
+def sub (x y : Nat) := reduce (bias + x - y)
 @[internal] def plus (x y : Nat) := add x y
 @[internal] def minus (x y : Nat) := sub x y
 
 -- KoalaBear[X]/(X^4-3) as a quadratic tower. Even and odd parts have
 -- 128-bit lanes, so the component products fit without cross-lane carries.
-@[pure] def splitPair (x : Nat) :=
+def splitPair (x : Nat) :=
   let t := x ||| (x <<< 64)
   let mask := 0xffffffff000000000000000000000000ffffffff
   (t &&& mask, (t >>> 32) &&& mask)
 
-@[pure] def product (x y : Nat) :=
+def product (x y : Nat) :=
   let (a,b) := splitPair x
   let (c,d) := splitPair y
   let modulus := 0xfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffd
@@ -50,7 +50,7 @@ namespace E4
 -- Give the shared byte reversal a single frame across all field reads.
 @[internal] def reverseField (x : Nat) := ByteSwap.reverse128 x
 
-@[pure] def swap (x mask n : Nat) := ((x &&& mask) <<< n) ||| ((x >>> n) &&& mask)
+def swap (x mask n : Nat) := ((x &&& mask) <<< n) ||| ((x >>> n) &&& mask)
 
 -- Reverse two adjacent extension values with one network of byte swaps.
 @[internal] def reversePair (x : Nat) :=
@@ -60,7 +60,7 @@ namespace E4
   let d := swap c 0x0000000000000000ffffffffffffffff0000000000000000ffffffffffffffff 64
   (d >>> 128, d &&& wide)
 
-@[pure] def read [CallCtx] (atByte : Nat) := reverseField (loadWord atByte >>> 128)
+def read [CallCtx] (atByte : Nat) := reverseField (loadWord atByte >>> 128)
 end E4
 
 -- Keep an independent set of arithmetic entry points for the array

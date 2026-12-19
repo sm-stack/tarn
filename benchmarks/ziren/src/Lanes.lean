@@ -5,16 +5,16 @@ open Tarn (wmod)
 open E4
 
 namespace Lanes
-@[pure] def spread (x : Nat) :=
+def spread (x : Nat) :=
   let v := ((x &&& 0xffffffffffffffff0000000000000000) <<< 64) ||| (x &&& 0xffffffffffffffff)
   ((v &&& 0xffffffff000000000000000000000000ffffffff00000000) <<< 32) |||
     (v &&& 0xffffffff000000000000000000000000ffffffff)
 
-@[pure] def lane (x i : Nat) := wmod ((x >>> (64*i)) &&& 0xffffffffffffffff) prime
-@[pure] def pack (x : Nat) :=
+def lane (x i : Nat) := wmod ((x >>> (64*i)) &&& 0xffffffffffffffff) prime
+def pack (x : Nat) :=
   lane x 0 + (lane x 1 <<< 32) + (lane x 2 <<< 64) + (lane x 3 <<< 96)
 
-@[pure] def normalize (x : Nat) :=
+def normalize (x : Nat) :=
   lane x 0 + (lane x 1 <<< 64) + (lane x 2 <<< 128) + (lane x 3 <<< 192)
 
 

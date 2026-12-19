@@ -6,19 +6,19 @@ open Tarn.Surface Tarn.Swar
 open Tarn.Surface.View
 open Tarn.Surface.WordOps
 
-@[pure] private abbrev sigBound : Nat := 34034726
-@[pure] private abbrev rejectBound : Nat := 61445
-@[pure] private abbrev invN : Nat := 12265
-@[pure] private abbrev halfQ : Nat := 6144
-@[pure] private abbrev saltBytes : Nat := 40
-@[pure] private abbrev u16Mask : Nat := 0xffff
-@[pure] private abbrev degree : Nat := 512
+private abbrev sigBound : Nat := 34034726
+private abbrev rejectBound : Nat := 61445
+private abbrev invN : Nat := 12265
+private abbrev halfQ : Nat := 6144
+private abbrev saltBytes : Nat := 40
+private abbrev u16Mask : Nat := 0xffff
+private abbrev degree : Nat := 512
 
 packedLayout! FalconHeader [
   len : u32, key : bytes 1024, nonpayable, salt : bytes 40,
   slice message : len max < 65536, rest payload] <
 
-@[pure] private abbrev modulus : Nat := 12289
+private abbrev modulus : Nat := 12289
 
 -- The stage geometry keeps all four indices inside the 512-word buffer.
 private def forwardStep (input : Array Nat) (j shift : Nat) : View (Array Nat) := tarn_do

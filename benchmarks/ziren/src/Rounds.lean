@@ -10,7 +10,7 @@ namespace GKR
 
 -- The twelve mutable header words are separate from the proof.
 -- Offsets are relative to layerStart, including the 384-byte prefix.
-@[pure] def rawAt [CallCtx] (o : Nat) := loadWord (layerStart+o) >>> 128
+def rawAt [CallCtx] (o : Nat) := loadWord (layerStart+o) >>> 128
 
 -- Recover the omitted linear term from p(0)+p(1)=claim. Absorb the
 -- four coefficients in ascending order and evaluate at the checked point.
@@ -34,7 +34,7 @@ def cubic (h claim pos x raw : Nat) : View (Nat × Nat × Nat) := View.withCall 
   let v := E4.add c0 (mul x (E4.add c1 (mul x (E4.add c2 (mul x c3)))))
   return (rdigest,v,valid)
 
-@[pure] def factor (x y : Nat) :=
+def factor (x y : Nat) :=
   -- Doubling a canonical element still fits each 32-bit lane.
   E4.add (E4.sub (E4.sub 1 x) y) (mul x (y+y))
 

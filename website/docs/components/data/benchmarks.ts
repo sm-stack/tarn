@@ -302,7 +302,7 @@ export const benchmarks: Benchmark[] = [
     measurements: [
       {
         label: 'Wrapped call',
-        tarn: 3_219_073,
+        tarn: 3_218_268,
         baseline: {
           name: 'ZKsync Airbender',
           kind: 'Generated Yul',
@@ -311,11 +311,11 @@ export const benchmarks: Benchmark[] = [
             'https://github.com/matter-labs/zksync-airbender/tree/cd299028a91b37fbe9f875de0986bae94c0990a1/verifier_evm',
           repoLabel: 'matter-labs/zksync-airbender',
         },
-        delta: '-11.96%',
+        delta: '-11.98%',
       },
       {
         label: 'Raw call',
-        tarn: 3_056_812,
+        tarn: 3_056_007,
         baseline: {
           name: 'ZKsync Airbender',
           kind: 'Generated Yul',
@@ -324,17 +324,17 @@ export const benchmarks: Benchmark[] = [
             'https://github.com/matter-labs/zksync-airbender/tree/cd299028a91b37fbe9f875de0986bae94c0990a1/verifier_evm',
           repoLabel: 'matter-labs/zksync-airbender',
         },
-        delta: '-16.40%',
+        delta: '-16.42%',
       },
     ],
-    runtime: '43,045 B (2 contracts) · 43,635 B wrapped',
-    proofModules: '133',
+    runtime: '43,734 B (2 contracts) · 44,324 B wrapped',
+    proofModules: '153',
     forge: '54/54',
     tradeoffs: [
-      'Wrapped -11.96% is the like-for-like figure. Raw -16.40% omits the 590 B registry adapter and first mark.',
+      'Wrapped -11.98% is the like-for-like figure. Raw -16.42% omits the 590 B registry adapter and first mark.',
       'The adapter sits outside the raw theorem.',
     ],
-    note: 'Beats ZKsync published verifier (GkrWhirVerifier.sol: generated inline Yul in assembly ("memory-safe"), solc 0.8.38 --via-ir, 1 run) by 437,404 gas on the wrapped call.',
+    note: 'Beats ZKsync published verifier (GkrWhirVerifier.sol: generated inline Yul in assembly ("memory-safe"), solc 0.8.38 --via-ir, 1 run) by 438,209 gas on the wrapped call.',
     href: '/benchmarks/zk-verifiers',
     source: `${repo}/airbender`,
   },
@@ -349,7 +349,7 @@ export const benchmarks: Benchmark[] = [
     measurements: [
       {
         label: 'Raw',
-        tarn: 9_508_168,
+        tarn: 9_542_016,
         baseline: {
           name: 'OPSuccinct',
           kind: 'Solidity',
@@ -358,11 +358,11 @@ export const benchmarks: Benchmark[] = [
             'https://github.com/ProjectZKM/OPSuccinct/tree/f7fcb145efb4602369ab3a2282e166612286e3f9/contracts/ziren-shrink-verifier',
           repoLabel: 'ProjectZKM/OPSuccinct',
         },
-        delta: '-10.13%',
+        delta: '-9.81%',
       },
       {
         label: 'Mode 3',
-        tarn: 9_811_299,
+        tarn: 9_845_147,
         baseline: {
           name: 'OPSuccinct',
           kind: 'Solidity',
@@ -371,14 +371,14 @@ export const benchmarks: Benchmark[] = [
             'https://github.com/ProjectZKM/OPSuccinct/tree/f7fcb145efb4602369ab3a2282e166612286e3f9/contracts/ziren-shrink-verifier',
           repoLabel: 'ProjectZKM/OPSuccinct',
         },
-        delta: '-9.08%',
+        delta: '-8.76%',
       },
     ],
-    runtime: '47,046 B (2 contracts) vs 658,679 B (49 contracts)',
-    proofModules: '261',
+    runtime: '48,233 B (3 contracts) · 49,218 B in Mode 3 vs 658,679 B (49 contracts)',
+    proofModules: '257',
     forge: '5/5',
     tradeoffs: ['The 985 B Mode 3 wrapper sits outside the raw theorem.'],
-    note: 'Saves 1.07M execution gas and cuts deployment gas 14× (10.2M vs 144.5M).',
+    note: 'The raw call saves 1,038,039 gas. OPSuccinct uses 13.7× as much deployment gas (144.5M vs 10.5M).',
     href: '/benchmarks/zk-verifiers',
     source: `${repo}/ziren`,
   },

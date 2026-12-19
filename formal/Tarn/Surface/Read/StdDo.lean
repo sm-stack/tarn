@@ -493,10 +493,9 @@ def normalize (v : Expr) : MetaM Simp.Result := do
         return .visit {expr := body.instantiate1 val}
     -- The Core reader needs literal constants and exposed Boolean guards.
     if let .const c _ := e then
-      let env ← getEnv
-      if Surface.Forward.pureHelpers.hasTag env c then
-        if let some (.defnInfo d) := env.find? c then
-          if d.type.isConstOf ``Nat && d.value.nat?.isSome then return .visit {expr := d.value}
+      if let some (.defnInfo d) := (← getEnv).find? c then
+        if d.safety == .safe && d.type.isConstOf ``Nat && d.value.nat?.isSome then
+          return .visit {expr := d.value}
     if let some pf ← repack? e start then return ← rewriteProof pf
     if e.isAppOfArity ``mapStep 4 && e.appArg!.isAppOfArity ``_root_.ite 5 then
       let x := e.appArg!

@@ -6,7 +6,7 @@ import Lean
 namespace Tarn.Cursor
 
 /-- Initial byte position after a four-byte selector. -/
-@[pure] def afterSelector : Nat := 4
+def afterSelector : Nat := 4
 
 end Tarn.Cursor
 

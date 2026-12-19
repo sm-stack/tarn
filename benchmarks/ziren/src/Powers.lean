@@ -6,7 +6,7 @@ open Tarn.Surface Tarn.Surface.View Ziren
 open scoped Tarn.Surface.WordOps
 set_option maxRecDepth 32000
 
-@[pure] def digit (table index : Nat) := (table >>> (32 * (index &&& 7))) &&& 0xffffffff
+def digit (table index : Nat) := (table >>> (32 * (index &&& 7))) &&& 0xffffffff
 
 @[internal] def power (index shift : Nat) :=
   let x := index <<< shift

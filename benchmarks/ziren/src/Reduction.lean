@@ -57,7 +57,7 @@ def reduceSecond (initial : Nat) : View (Nat × Nat × Nat) := View.withCall <| 
 
 namespace PCS
 
-@[pure] def pair (a b : Nat) := a + (b <<< 128)
+def pair (a b : Nat) := a + (b <<< 128)
 @[internal] def line (a b t : Nat) := plus a (mul t (minus b a))
 
 -- Split (1-u,u) by v, then split both halves by w. Merge
