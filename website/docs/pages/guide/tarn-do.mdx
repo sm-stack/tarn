@@ -81,8 +81,9 @@ keep the compiled shape predictable.
 - A `break` skips the remaining statements of the innermost loop and
   continues directly after it.
 - For `let y ← if cond then f x else g x`, only the selected action runs.
-- Keep both operands of `&&` and `||` pure. Guard actions and checked
-  arithmetic with an explicit `if` statement.
+- Keep the right-hand operand of `&&` and `||` pure so short-circuiting does
+  not reorder effects. Guard right-hand actions and checked arithmetic with an
+  explicit `if` statement.
 - Mutable tuples and records can cross branches and loop boundaries.
 - The elaborator rejects `while`, `try`, assignment to immutable bindings
   and aliases of memory arrays.

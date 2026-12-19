@@ -209,7 +209,6 @@ elab "std_discard% " t:term:arg : term => do
 
 private partial def lint (s : Syntax) (raw := false) (kernel := false)
     (loop := false) (short := false) (bound := false) : MacroM Unit := do
-  let short := short || shortCircuit s
   if short && (s.isOfKind ``nestedAction || s[0].getAtomVal == "checked!") then
     Macro.throwErrorAt s shortMessage
   if !kernel && loop && s.isOfKind ``doReturn then
@@ -241,6 +240,10 @@ private partial def lint (s : Syntax) (raw := false) (kernel := false)
     let d := if s.isOfKind ``doLetArrow then s[3] else s[0]
     lint d[3] raw kernel loop short true
     lint d[4] raw kernel loop short
+    return
+  if shortCircuit s then
+    lint s[0] raw kernel loop short
+    lint s[2] raw kernel loop true
     return
   let bind := s.isOfKind ``nestedAction || (bound &&
     (s.isOfKind ``doExpr || s.isOfKind ``paren || s.isOfKind ``typeAscription))
@@ -289,8 +292,11 @@ private partial def accesses (s : Syntax) (raw := false) (wrap := false)
       if wrap then return (← `(uncheckedRead $a $i)).raw
       return (← `(getElem! $a $i)).raw
   let discardRead := !raw && ((discarded && !s.isOfKind ``nestedAction) || (s.isOfKind ``doLetArrow && s[3][0].isOfKind ``hole))
-  let args ← s.getArgs.mapM fun arg =>
-    accesses arg (raw || isUnchecked s) (wrap || isUnchecked s) (short || shortCircuit s) discardRead
+  let isShort := shortCircuit s
+  let mut args := Array.mkEmpty s.getNumArgs
+  for i in [:s.getNumArgs] do
+    args := args.push (← accesses s[i] (raw || isUnchecked s) (wrap || isUnchecked s)
+      (short || (isShort && i == 2)) discardRead)
   let result := s.setArgs args
   if short && !raw && s.getKind.getPrefix.isAnonymous && ["+", "-", "*", "/", "%"].contains s[1].getAtomVal then
     let t : Term := ⟨result⟩
@@ -311,10 +317,12 @@ elab "std_action% " t:term:arg : term <= expected => do
   let saved := Meta.instanceExtension.getState (← getEnv)
   let math := wrappingNatInstances.foldl Meta.Instances.eraseCore saved
   modifyEnv fun e => Meta.instanceExtension.modifyState e (fun _ => math)
+  Meta.resetSynthInstanceCache
   try
     Elab.Term.elabTermAndSynthesize t expected
   finally
     modifyEnv fun e => Meta.instanceExtension.modifyState e (fun _ => saved)
+    Meta.resetSynthInstanceCache
 
 macro "std_view% " body:doSeq : term => do
   lint body
