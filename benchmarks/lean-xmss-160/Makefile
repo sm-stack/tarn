@@ -1,5 +1,5 @@
-UPSTREAM := https://github.com/ethereum/leanxmss-evm-verifier
-REV := b3aedfbdd0dce6d40bcbd21a1e9099ae4c3c941f
+UPSTREAM := https://github.com/ethereum/lean-xmss
+REV := 3b90ffe0b12ca3686240cb4024d1c30a3e7bc345
 REPO ?= .upstream/repo
 TARN := ../../target/release/tarn
 export LEAN_NUM_THREADS := 2
@@ -12,12 +12,12 @@ fetch:
 	@test -d $(REPO)/.git || git init -q $(REPO)
 	@git -C $(REPO) cat-file -e $(REV)^{commit} 2>/dev/null || git -C $(REPO) fetch --depth=1 $(UPSTREAM) $(REV)
 	@mkdir -p .upstream/inputs
-	git -C $(REPO) archive $(REV) vectors contracts/src/LeanXmss.sol contracts/test/helpers/LeanXmssReference.sol contracts/test/sys-asm/leanxmss_test/main.hex | tar -x -C .upstream
+	git -C $(REPO) archive $(REV) evm/test/LeanXmss.t.sol evm/bytecode/leanxmss.hex | tar -x -C .upstream
 	ruby fixtures.rb
 
 fast: fetch
 	$(TARN) test
-	XMSS_DIR=test forge test -vv
+	XMSS_DIR=test forge test -j 2 -vv
 
 gate: fetch
 	$(TARN) test
@@ -25,4 +25,4 @@ gate: fetch
 	$(TARN) inspect
 	$(TARN) verify -j 2
 	$(TARN) audit -j 2
-	forge test -vv
+	forge test -j 2 -vv

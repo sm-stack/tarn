@@ -1,0 +1,19 @@
+name = "xmss160"
+entry = "verify"
+tarn_path = "../.."
+kernel_seconds = 300
+max_heartbeats = 64000000
+optimizer_runs = 1000000
+
+[build]
+frames = ["endpoint", "leaf", "climb"]
+
+[[bench]]
+name = "leaf zero"
+calldata_file = ".upstream/inputs/0.bin"
+returns = [1]
+
+[[bench]]
+name = "last leaf"
+calldata_file = ".upstream/inputs/2.bin"
+returns = [1]

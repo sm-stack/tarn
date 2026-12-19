@@ -1,0 +1,23 @@
+# Compiled.lean links to Tarn’s generated Statements.lean. The upstream
+# Statements directory must own that module prefix during fresh replay.
+name = "contract"
+defaultTargets = ["VerifiedContract"]
+
+[[require]]
+name = "tarn"
+path = "../../../../formal"
+
+[[lean_lib]]
+name = "VerifiedContract"
+srcDir = "../../.tarn"
+roots = []
+globs = [
+  "Export", "Artifact",
+  "ArtifactPart0", "ArtifactPart1", "ArtifactPart2", "ArtifactPart3", "ArtifactPart4",
+  "ArtifactPart5", "ArtifactPart6", "ArtifactPart7", "ArtifactPart8", "ArtifactPart9",
+  "ArtifactPart10", "ArtifactPart11", "ArtifactPart12", "ArtifactPart13", "ArtifactPart14",
+]
+leanOptions = { maxHeartbeats = 64000000, maxRecDepth = 65536, weak.tarn.kernelSeconds = 300, weak.tarn.projectSites = true }
+
+[[lean_lib]]
+name = "Compiled"
