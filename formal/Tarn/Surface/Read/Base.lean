@@ -183,6 +183,12 @@ def limbArray (type : Expr) : Bool :=
 def isArr (type : Expr) : Bool :=
   type.isAppOfArity ``Array 1 && type.appArg!.isConstOf ``Nat || limbArray type
 
+def isArrM (type : Expr) : MetaM Bool := do
+  let t ← headForm type
+  unless t.isAppOfArity ``Array 1 do return false
+  let elem ← headForm t.appArg!
+  return elem.isConstOf ``Nat || uintLimb elem
+
 /-- What a function does with an array it keeps: read as it stands. -/
 def isArrayOp (name : Name) : Bool :=
   name == ``Array.replicate || name == ``Array.set! || name == ``GetElem?.getElem! || name == ``Array.size
@@ -550,7 +556,7 @@ def inlineHelper (env : Environment) (c : Name) : Bool := Id.run do
 partial def kindsOf (type : Expr) : MetaM (Array Bool) := do
   let type ← headForm type
   if type.isConstOf ``Nat || type.isConstOf ``Bool || nominal type then return #[false]
-  if isArr type then return #[true]
+  if ← isArrM type then return #[true]
   if type.isConstOf ``PUnit then return #[]
   if let .app (.app (.const ``Prod _) first) rest := type then
     return (← kindsOf first) ++ (← kindsOf rest)

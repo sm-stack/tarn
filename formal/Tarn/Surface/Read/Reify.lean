@@ -227,7 +227,7 @@ partial def head (env : Array Expr) (e : Expr) : ReadM Expr := do
         if type.isConstOf ``Outcome then return ← choice env args
         if type.isAppOf ``Except then return ← mayIf env args
         if type.isAppOf ``ForInStep then return (← mayIf env args).appArg!
-        if (← get).imperative && isArr type then
+        if (← get).imperative && (← isArrM type) then
           let err := mkApp (mkConst ``List [0]) (mkConst ``Nat)
           let ok := mkApp2 (mkConst ``Except.ok [0,0]) err type
           let ty := mkApp2 (mkConst ``Except [0,0]) err type
@@ -543,7 +543,7 @@ partial def stopped (env : Array Expr) (fn : Expr) (args : Array Expr) : ReadM E
   for arg in args do
     let arg := arg.instantiateRev env
     if (← headForm (← inferType arg)).isConstOf ``Nat then given := given.push (← atomOf (← nat #[] arg))
-    else if (← get).imperative && isArr (← headForm (← inferType arg)) then given := given.push (← arrv #[] arg)
+    else if (← get).imperative && (← isArrM (← inferType arg)) then given := given.push (← arrv #[] arg)
     else given := given.push arg
   return mkAppN fn given
 
@@ -872,7 +872,7 @@ partial def bind (env : Array Expr) (type : Expr) (e : Expr) : ReadM Expr := do
   -- Keep the oracle projection opaque until a primitive checks its origin.
   if type.isConstOf ``Chain || type.isConstOf ``ChainCtx then return e.instantiateRev env
   if type.isConstOf ``Nat then return ← named (← nat env e)
-  if (← get).imperative && isArr type then return ← arrv env e
+  if (← get).imperative && (← isArrM type) then return ← arrv env e
   -- Byte slices are consumed by the hash. Binding their list elements
   -- here would expand the division in wordBytes or project Call.data.
   if (← get).imperative && type.isAppOf ``List then
@@ -959,7 +959,7 @@ partial def natHead (v : Expr) : ReadM (Expr × Bool) := do
       return (← wbind (mkApp (mkConst ``WOp.idx) (varNo ((var? a).getD 0))), false)
   if (← get).imperative then
     if v.isAppOfArity ``GetElem?.getElem! 8 then
-      unless isArr (← headForm (v.getArg! 0)) do refuse v "what is indexed is an array of numbers"
+      unless ← isArrM (v.getArg! 0) do refuse v "what is indexed is an array of numbers"
       let a ← arrNo #[] (v.getArg! 6)
       let i := (← nat #[] (v.getArg! 7)).1
       return (← wbind (mkApp2 (mkConst ``WOp.aget) a i), false)
@@ -1199,7 +1199,7 @@ partial def vals (type : Expr) (env : Array Expr) (e : Expr) : ReadM (Array Expr
     let val := mkAppN (mkConst (t.getAppFn.constName! ++ `val)) t.getAppArgs
     return #[valW (← nat #[] (mkApp val (e.instantiateRev env))).1]
   if t.isConstOf ``PUnit then return #[]
-  if isArr t then return #[valA (← arrNo env e)]
+  if ← isArrM t then return #[valA (← arrNo env e)]
   if t.isAppOf ``Prod then
     let (info, v) ← constructed (← head env e)
     unless info.name == ``Prod.mk do refuse v "expected a tuple"
