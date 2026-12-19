@@ -125,6 +125,7 @@ jobs:
 
       - name: Check all benchmark frontends (tarn check)
         run: |
+          make -C benchmarks/lean-xmss-160 fetch
           for dir in \
             benchmarks/airbender \
             benchmarks/broadcaster \
@@ -132,6 +133,7 @@ jobs:
             benchmarks/falcon512 \
             benchmarks/lean-sphincs-144 \
             benchmarks/lean-sphincs-160 \
+            benchmarks/lean-xmss-160 \
             benchmarks/mldsa \
             benchmarks/nitro-p384/hinted \
             benchmarks/nitro-p384/jacobian \

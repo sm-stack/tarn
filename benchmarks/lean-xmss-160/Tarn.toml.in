@@ -1,4 +1,4 @@
-name = "xmss"
+name = "xmss160"
 entry = "verify"
 tarn_path = "../.."
 kernel_seconds = 300
@@ -9,16 +9,11 @@ optimizer_runs = 1000000
 frames = ["leaf", "climb"]
 
 [[bench]]
-name = "leanVM"
+name = "leaf zero"
 calldata_file = ".upstream/inputs/0.bin"
 returns = [1]
 
 [[bench]]
-name = "leaf zero"
-calldata_file = ".upstream/inputs/134.bin"
-returns = [1]
-
-[[bench]]
 name = "last leaf"
-calldata_file = ".upstream/inputs/135.bin"
+calldata_file = ".upstream/inputs/2.bin"
 returns = [1]

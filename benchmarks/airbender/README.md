@@ -130,6 +130,20 @@ nonces, paths, coefficients and input lengths. Other tests corrupt the PC,
 frontier, cap and gate table in deployed code and exercise adapter pins
 at construction and on calls.
 
+## Level 2 component bridge
+
+The [ArkLib bridge](bridge/README.md) proves field correspondence with
+`ZMod p`, scalar WHIR folding, 14-column linear claim batching, equality
+weights and a quadratic sumcheck round. Under the satellite pin,
+`AirBridge.bytecode_with_arklib_batch` expresses the raw program's result
+using ArkLib's combined claim value in the actual handoff.
+
+The Keccak Fiat-Shamir transcript, Merkle cap wire format and RISC-V
+circuit wiring remain at the Airbender spec layer. ArkLib's protocol
+soundness results retain their own hypotheses. End-to-end soundness of
+the deployed verifier remains open. See the [verification record](bridge/Verification.md)
+for the bridge build, theorem inventory and axiom reports.
+
 ## Verification results
 
 The strict build accepted all 33 trials. All 153 proof modules passed
@@ -149,7 +163,7 @@ The only axioms are `[propext, Quot.sound]`. All 54 Forge tests passed.
 | Satellite runtime | `5694fe1e3841d3e00b5d4f9885200a3555f0e5f141d73882c220a7188ba09419` |
 | Theorem statement | `18cae61fdfb801752fb6cf49dcb1e590e332dd645c12d6e0a3cfb04aa5a582d0` |
 
-| Check | Wall time (s) |
+| Original benchmark run | Wall time (s) |
 |---|---:|
 | `tarn test` | 46.70 |
 | `tarn build --strict-trials -j 2 --opt-jobs 2` | 569.83 |

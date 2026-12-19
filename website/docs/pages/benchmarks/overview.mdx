@@ -6,7 +6,7 @@ showAskAi: false
 
 import { BenchmarkChart } from '../../components/BenchmarkChart'
 
-# Overview & Methodology [Cheaper than Solidity, generated Yul, and hand-written asm.]
+# Overview & Methodology [Gas, runtime size and proof scope]
 
 Every benchmark below is a real cryptographic verifier or DeFi math kernel
 compiled from Lean 4 by Tarn, replayed with `leanchecker --fresh`, and measured
@@ -16,9 +16,9 @@ against the upstream implementation it replaces.
 
 ## Key takeaways
 
-- **Post-Quantum first**: [leanXMSS](/benchmarks/pqc-and-crypto) beats EF
-  generated Yul (-9.79%), hand-written `sys-asm` (-26.69%), and Solidity loops
-  (-94.45%). leanSPHINCS-144 beats Solidity by 13.7% and edges out ZeroDev
+- [leanXMSS-160](/benchmarks/lean-xmss-160) uses 14,785 gas on `key0_0`
+  against 19,635 for upstream Geas. Both agree on all 33 vectors.
+  leanSPHINCS-144 beats Solidity by 13.7% and edges out ZeroDev
   hand-tuned assembly. ML-DSA-44 beats Fireblocks on 100 of 100 KATs (mean
   1,605,911 vs 1,725,817 gas). Falcon-512 beats ZKNOX hand-tuned inline-Yul
   `ETHFALCON` by -38.01% across 100 KATs (829,083 vs 1,337,449 gas) while also
@@ -38,7 +38,7 @@ against the upstream implementation it replaces.
 
 | Benchmark | Tradeoff |
 | --- | --- |
-| leanXMSS | Larger runtime (7,940 B) than `sys-asm` (702 B) and Solidity loops (2,724 B). |
+| leanXMSS-160 | Tarn uses 8,653 B vs 780 B for Geas and 24.97% less gas across six valid calls. |
 | leanSPHINCS-160 | 18 B under EIP-170; Solidity rejected bad checksums earlier by exiting early. |
 | Falcon-512 | Encoding difference: Tarn takes packed calldata and decompresses `s2` on-chain; `ZKNOX_ethfalcon.verify` uses Solidity ABI with pre-decompressed `s2` words. |
 | Airbender v3 | The wrapped call saves 11.98%. The raw call saves 16.42% and omits the 590 B registry adapter and first mark. |
@@ -51,13 +51,14 @@ against the upstream implementation it replaces.
 - **Profile-guided layouts**: `tarn build` optimizes against each project's
   `[[bench]]` fixtures.
 - **Proof boundary**: `Verified.bytecode` proves gasless equivalence to the
-  Lean entry (`[propext, Quot.sound]`). Gas, protocol security, baseline
-  agreement, and external Solidity adapters are verified separately by tests.
+  Lean entry (`[propext, Quot.sound]`). [Level 2 bridges](/verification/tcb-and-axioms)
+  connect selected runtimes to independent specifications. Tests measure gas
+  and check agreement with baselines and external adapters.
 
 ## Reproduce
 
 ```sh
-export LEAN_NUM_THREADS=2 CHECK_JOBS=2 CARGO_BUILD_JOBS=2
+export LEAN_NUM_THREADS=2 CHECK_JOBS=2 CARGO_BUILD_JOBS=2 RAYON_NUM_THREADS=2
 (cd formal && lake build) && cargo build --release --workspace
 export PATH="$PWD/target/release:$PATH"
 cd benchmarks/curve-stableswap && tarn build -j 2 --opt-jobs 2 && forge test -vv

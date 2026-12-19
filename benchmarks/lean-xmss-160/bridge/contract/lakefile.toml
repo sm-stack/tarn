@@ -1,0 +1,34 @@
+# Compiled.lean links to Tarn’s generated Statements.lean. The upstream
+# Statements directory must own that module prefix during fresh replay.
+name = "contract"
+defaultTargets = ["VerifiedContract"]
+
+[[require]]
+name = "tarn"
+path = "../../../../formal"
+
+[[lean_lib]]
+name = "VerifiedContract"
+srcDir = "../../.tarn"
+roots = []
+globs = [
+  "Export", "Artifact",
+  "ArtifactPart0", "ArtifactPart1", "ArtifactPart2", "ArtifactPart3", "ArtifactPart4",
+  "ArtifactPart5", "ArtifactPart6", "ArtifactPart7", "ArtifactPart8", "ArtifactPart9",
+  "ArtifactPart10", "ArtifactPart11", "ArtifactPart12", "ArtifactPart13", "ArtifactPart14",
+  "ArtifactPart15", "ArtifactPart16", "ArtifactPart17", "ArtifactPart18", "ArtifactPart19",
+  "ArtifactPart20", "ArtifactPart21", "ArtifactPart22", "ArtifactPart23", "ArtifactPart24",
+  "ArtifactPart25", "ArtifactPart26", "ArtifactPart27", "ArtifactPart28", "ArtifactPart29",
+  "ArtifactPart30", "ArtifactPart31", "ArtifactPart32", "ArtifactPart33", "ArtifactPart34",
+  "ArtifactPart35", "ArtifactPart36", "ArtifactPart37", "ArtifactPart38", "ArtifactPart39",
+  "ArtifactPart40", "ArtifactPart41", "ArtifactPart43", "ArtifactPart44", "ArtifactPart45",
+  "ArtifactPart46", "ArtifactPart47", "ArtifactPart48", "ArtifactPart49", "ArtifactPart50",
+  "ArtifactPart51", "ArtifactPart52", "ArtifactPart53", "ArtifactPart54", "ArtifactPart55",
+  "ArtifactPart56", "ArtifactPart57", "ArtifactPart58", "ArtifactPart59", "ArtifactPart60",
+  "ArtifactPart61", "ArtifactPart62", "ArtifactPart63", "ArtifactPart64", "ArtifactPart65",
+  "ArtifactPart66",
+]
+leanOptions = { maxHeartbeats = 64000000, maxRecDepth = 65536, weak.tarn.kernelSeconds = 300, weak.tarn.projectSites = true }
+
+[[lean_lib]]
+name = "Compiled"

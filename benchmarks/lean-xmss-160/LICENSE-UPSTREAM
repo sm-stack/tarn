@@ -1,12 +1,6 @@
-ethereum/leanxmss-evm-verifier
-https://github.com/ethereum/leanxmss-evm-verifier/tree/b3aedfbdd0dce6d40bcbd21a1e9099ae4c3c941f
+MIT License
 
-The notice on LeanXmss.sol and LeanXmssReference.sol is reproduced verbatim.
-
-// SPDX-License-Identifier: MIT
-
-This revision has no separate license file or copyright line in either
-source. The standard MIT permission and warranty terms follow.
+Copyright (c) 2026
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

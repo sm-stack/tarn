@@ -1,0 +1,20 @@
+name = "leanxmssBridge"
+defaultTargets = ["Bridge"]
+
+[[require]]
+name = "tarn"
+path = "../../../formal"
+
+[[require]]
+name = "leanxmss"
+git = "https://github.com/ethereum/lean-xmss.git"
+rev = "3b90ffe0b12ca3686240cb4024d1c30a3e7bc345"
+subDir = "formal"
+
+[[require]]
+name = "contract"
+path = "contract"
+
+[[lean_lib]]
+name = "Bridge"
+roots = ["Oracle", "Encoding", "Layout", "Packing", "Sum", "Paths", "Entry", "ABI", "Bridge"]

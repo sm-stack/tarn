@@ -122,6 +122,21 @@ independent mathematical specification, even `StdDo.lean`, `Checked.lean`,
 of the TCB. Any bug in those library files would break the proof connecting the
 contract to `spec`.
 
+### Level 2 coverage by benchmark
+
+Each bridge builds separately. Both the compiler and its generated
+`Verified.bytecode` theorem stay on `[propext, Quot.sound]`. The mathematical
+bridges and upstream security results can also use `Classical.choice`.
+
+| Project | What the bridge proves | Remaining assumptions |
+| --- | --- | --- |
+| [lean-sphincs-160](https://github.com/sm-stack/tarn/blob/main/benchmarks/lean-sphincs-160/bridge/Bridge.lean) | Canonical calls agree with upstream. Returning one implies valid ABI and acceptance. | Matching oracles and the upstream security model |
+| [lean-xmss-160](/benchmarks/lean-xmss-160) | Exact canonical verification and the return-of-one implication for every modeled call | Matching Keccak for evaluation, a random permutation and one-use signing indices for the security bound |
+| [airbender](/benchmarks/airbender) | ArkLib component identities and equivalent raw bytecode execution with ArkLib claim batching | Satellite pin, Airbender transcript, Merkle cap format and RISC-V circuit wiring |
+
+The Airbender theorem keeps the surrounding Lean program in its statement.
+Its component proofs leave full protocol soundness open.
+
 ## Everything outside the TCB
 
 You never need to read or trust any of the following to accept a proof:

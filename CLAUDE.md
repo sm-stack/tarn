@@ -78,7 +78,7 @@ the Rust check (`lift.rs`) runs first.
   in `examples/highlevel/baby` and measurements in `examples/swar`.
 - `benchmarks/` has 11 benchmarks covering airbender, broadcaster,
   curve-stableswap, falcon512, lean-sphincs-144, lean-sphincs-160,
-  lean-xmss, mldsa, nitro-p384, ziren and zklighter.
+  lean-xmss-160, mldsa, nitro-p384, ziren and zklighter.
 - `tests/` contains straight, control, hash, do, array and meaning rule
   suites plus project fixtures.
 - `bridges/ethlib/` is a separate Osaka refinement package without Mathlib.
