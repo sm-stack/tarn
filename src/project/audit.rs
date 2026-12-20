@@ -183,6 +183,11 @@ fn scan(file: &Path, source: &str) -> Result<()> {
                         | "delab"
                         | "app_delab"
                         | "app_unexpander"
+                        | "formatter"
+                        | "parenthesizer"
+                        | "category_parenthesizer"
+                        | "combinator_formatter"
+                        | "combinator_parenthesizer"
                 ) {
                     return Err(format!(
                         "{}:{}: prohibited Lean token {token}",
@@ -700,6 +705,11 @@ mod tests {
             "delab",
             "app_delab",
             "app_unexpander",
+            "formatter",
+            "parenthesizer",
+            "category_parenthesizer",
+            "combinator_formatter",
+            "combinator_parenthesizer",
         ] {
             let e = check(&format!("/- note -/\nby {token}")).unwrap_err();
             assert!(e.to_string().contains("src/X.lean:2"));

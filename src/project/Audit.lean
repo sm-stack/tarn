@@ -1,4 +1,6 @@
 import @MODULE@
+set_option maxRecDepth 65536
+set_option maxHeartbeats 64000000
 
 -- Derive the proposition from the source module alone. Read the compiled
 -- proof as data, without loading any of its elaborator extensions.
@@ -46,6 +48,7 @@ run_meta do
     |>.setBool `pp.proofs true
     |>.setBool `pp.privateNames true
     |>.setBool `pp.universes true
+    |>.setBool `pp.piBinderNames true
     |>.setBool `pp.deepTerms true
     |>.set `pp.maxSteps (10000000 : Nat)
   withOptions (fun _ => opts) do
@@ -89,20 +92,20 @@ run_meta do
       | none =>
         throwError "missing project declaration in audit statement: {n}"
     let mut out := "-- Expanded audit statement for Verified.bytecode\n"
-    out := out ++ s!"theorem Verified.bytecode : {(← Meta.ppExpr expected).pretty 100}\n"
+    out := out ++ s!"theorem Verified.bytecode : {(← Lean.PrettyPrinter.ppExpr expected).pretty 100}\n"
     for n in order do
       match src.find? n with
       | some (.defnInfo info) =>
-        let ty ← Meta.ppExpr info.type
-        let val ← Meta.ppExpr info.value
+        let ty ← Lean.PrettyPrinter.ppExpr info.type
+        let val ← Lean.PrettyPrinter.ppExpr info.value
         out := out ++ s!"\ndef {n} : {ty.pretty 100} :=\n  {val.pretty 100}\n"
       | some (.inductInfo info) =>
-        let ty ← Meta.ppExpr info.type
+        let ty ← Lean.PrettyPrinter.ppExpr info.type
         out := out ++ s!"\ninductive {n} : {ty.pretty 100}\n"
         for ctor in info.ctors do
           let some (.ctorInfo ci) := src.find? ctor
             | throwError "missing constructor in audit statement: {ctor}"
-          let cty ← Meta.ppExpr ci.type
+          let cty ← Lean.PrettyPrinter.ppExpr ci.type
           out := out ++ s!"  | {ctor} : {cty.pretty 100}\n"
       | _ =>
         throwError "unexpected declaration in audit statement output: {n}"

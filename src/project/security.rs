@@ -22,6 +22,8 @@ fn audit_rejects_hidden_tokens_and_shadow_declarations() {
         ("@[delab app.add] def fake := 0", "token delab"),
         ("@[app_delab add] def fake := 0", "token app_delab"),
         ("@[app_unexpander add] def fake := 0", "token app_unexpander"),
+        ("@[formatter Lean.Parser.Term.app] def fake := 0", "token formatter"),
+        ("@[parenthesizer Lean.Parser.Term.app] def fake := 0", "token parenthesizer"),
         ("namespace Verified\nnamespace Tarn\ndef Runs (_ : _root_.Tarn.Call) (_ : List Nat) (_ : _root_.Tarn.Outcome) : Prop := True\nend Tarn\nend Verified", "reserved Verified.Tarn"),
     ] {
         fs::write(&main, format!("{good}\n{source}\n")).unwrap();
@@ -219,7 +221,7 @@ def delta (m : Mode) : U256 :=
   | .keep => 0
   | .bump => 1
 
-@[external]
+@[external "a(uint256)(uint256)"]
 def compute (a : U256) : Pure U256 := tarn_do
   let y ← a + delta .bump
   return y
@@ -257,8 +259,8 @@ def compute (a : U256) : Pure U256 := tarn_do
     assert!(bad_log.contains("expanded statement SHA-256 mismatch"), "{bad_log}");
     assert!(!bad_log.contains("Audit passed"), "{bad_log}");
 
-    // Renaming the @[external] function changes the selector and breaks the old pin.
-    fs::write(&main, source.replace("def compute ", "def compute2 ")).unwrap();
+    // Changing only the @[external] ABI signature changes the selector and breaks the old pin.
+    fs::write(&main, source.replace("\"a(uint256)(uint256)\"", "\"b(uint256)(uint256)\"")).unwrap();
     tarn(&dir, &["build", "--fast"], true);
     tarn(&dir, &["verify"], true);
     let drifted = tarn(
