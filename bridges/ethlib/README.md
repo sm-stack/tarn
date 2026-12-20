@@ -121,6 +121,8 @@ program returning true. These wrappers do not establish frame success.
 
 ## Level 3 EthLib execution
 
+The [SPHINCS-160 composition](../../benchmarks/lean-sphincs-160/README.md#level-3-ethlib-execution) proves canonical output equivalence and general acceptance for successful frames.
+
 The optional [XMSS composition](../../benchmarks/lean-xmss-160/bridge/Composition.lean)
 uses the strict scan on the generated runtime. Its separate benchmark
 package imports lean-xmss, VCVio and Mathlib. See the
