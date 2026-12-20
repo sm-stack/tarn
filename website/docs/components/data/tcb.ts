@@ -54,9 +54,9 @@ export const outside: Outside[] = [
     why: 'Proves a kernel-checked equality (f.stdCore) from Lean standard do to Tarn.Core.',
   },
   {
-    name: 'Macros, ABI Keccak, and linter',
-    where: 'Prelude.lean · PreludeABI.lean · Forward.lean · StdDo.lean',
-    why: 'Computes 4-byte selectors at macro time, lints forbidden syntax, and delegates control flow to Lean standard do. Inspect with tarn inspect --expanded.',
+    name: 'Syntax-only linter',
+    where: 'Forward.lean · StdDo.lean (lint)',
+    why: 'Rejects forbidden syntax before elaboration. For macro rewrites (PreludeABI route, Prelude wrappers, StdDo accesses/std_action%), inspect the expanded entry with tarn inspect --expanded.',
   },
   {
     name: 'solc',

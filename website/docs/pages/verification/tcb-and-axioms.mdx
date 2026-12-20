@@ -22,18 +22,17 @@ must you read and trust to know this theorem means what you think it means?**
 
 ## Inside the semantic TCB
 
-Understanding `Verified.bytecode` for a high-level `@[external]` contract
-requires reviewing two layers on top of the Lean kernel itself (note that only
-definitions reachable from the final theorem statement matter):
+Classifying files purely as "TCB" or "non-TCB" blurs an important distinction:
+some frontend code never appears in the final theorem statement, yet it decides
+how raw source text in `Main.lean` expands into the entry term that the theorem
+proves about. For a high-level `@[external]` contract, split the surface and
+core files into **three categories**:
 
-| Layer | Files | Semantic slice | Role |
-| --- | --- | --- | --- |
-| **Core Semantic TCB** | `Evm.lean`, `Lang.lean`, `Plain.lean`, `Core.lean` | ~965 lines for high-level contracts (~1,529 total across the four files) | EVM semantics (`Evm.lean` 457), calls/outcomes/signed ops (`Lang.lean` ~150; remaining ~560 lines of graph IR and lemmas only enter TCB for low-level `Build` kernels), pure primitives (`Plain.lean` 245), `Core` combinators (`Core.lean` 113) |
-| **Surface & ABI library** *(selective: only what your contract calls)* | `Pure.lean`, `Types.lean`, `Checked.lean`, `PreludeSpec.lean`, `Cursor.lean`, `Precompiles.lean`, `DynamicReturn.lean`, `StdDo.lean` | Up to ~1,528 lines (often much less per contract) | `Pure` monad (37), checked word/field types (275), panics & checked ops (158), calldata/keccak helpers (472), optional `Cursor` (152) and `Precompiles` (251), `DynamicReturn.result`/`Pair.result` (~25, only for dynamic-slice returns; the other ~375 lines are proofs), `StdDo` instances (~153; the other ~180 lines are syntax linting and macros) |
-
-`PreludeABI.lean` (148 lines) computes 4-byte selectors with executable Keccak
-during macro expansion only. Generated entries contain literal selector numbers
-and never call `PreludeABI` at runtime, so it stays outside the semantic TCB.
+| Category | Files / slices | When you must read it |
+| --- | --- | --- |
+| **1. Definitions reachable from the theorem statement** | `Evm.lean` (457), `Lang.lean` (~150 statement lines: `Call`, `Chain`, `Outcome`, `Precompile`, signed ops), `Plain.lean` (245), `Core.lean` (113); plus whichever of `Pure.lean` (37), `Types.lean` (275), `Checked.lean` (158), `PreludeSpec.lean` (472), `Cursor.lean` (152), `Precompiles.lean` (251) the contract uses; `StdDo.lean` lines 1 to 151 (`Action` & arithmetic/loop instances); `DynamicReturn.lean` lines 16 to 27 & 263 to 271 (`result` / `Pair.result`, only for dynamic-slice returns) | Always, for Level 1 (`Verified.bytecode`). At Level 2 (complete independent `Spec`), `Plain`, `Core`, and Surface drop out and are replaced by the spec's own calldata decoders and predicates. |
+| **2. Elaboration rewrites (trusted only when reading raw `Main.lean`)** | `PreludeABI.lean` (`route`: computes selectors, word counts, and ABI arg offsets), `Prelude.lean` (`@[external]` wrapper generation), `StdDo.lean` (`accesses` array/unchecked rewrites and `std_action%` instance swap) | Only if you read unexpanded `Main.lean` source text. **If you inspect the expanded entry with `tarn inspect --expanded`, you can skip this entire category.** |
+| **3. Proofs and syntax-only linters** | `Check.lean` (1,475), `Sound.lean`, `Lang.lean` internal graph IR & lemmas (~560 lines; only in TCB for low-level `Build` kernels), `DynamicReturn.lean` proofs (~375 lines), `StdDo.lean` `lint`, `Forward.lean`, `Read/` normalizer, `Gen/`, Rust optimizer | Never required for soundness. A bug here can reject a valid build; it cannot forge `Verified.bytecode`. |
 
 ### What each Core Semantic TCB file defines
 
@@ -105,14 +104,16 @@ flow with an unverified macro:
 - A bug in `Read/StdDo.lean`, `Read/Transform.lean`, or `Read/Reify.lean` can
   fail a build, whereas it cannot silently change the meaning of your contract.
 
-The semantic definitions in the Surface & ABI library (`Pure.lean`,
-`Types.lean`, `Checked.lean`, `PreludeSpec.lean`, optional `Cursor.lean` and
-`Precompiles.lean`, the ~25-line `result` definitions of `DynamicReturn.lean`
-when returning dynamic slices, and the `do` instances in `StdDo.lean`) remain
-part of what you review at Level 1 simply because your contract directly calls
-those library definitions. `PreludeABI.lean` (compile-time selector Keccak) and
-the proof/linter halves of `DynamicReturn.lean` (~375 lines) and `StdDo.lean`
-(~180 lines) do not enter the theorem statement.
+The definitions in Category 1 (`Pure.lean`, `Types.lean`, `Checked.lean`,
+`PreludeSpec.lean`, optional `Cursor.lean` and `Precompiles.lean`, the ~25-line
+`result` definitions of `DynamicReturn.lean` for dynamic-slice returns, and
+lines 1 to 151 of `StdDo.lean`) remain reachable from `Verified.bytecode` at
+Level 1 because `entry` references them directly. Category 2 (`PreludeABI.lean`
+`route`, `Prelude.lean` wrapper generation, and `StdDo.lean` `accesses` /
+`std_action%`) determines how raw `Main.lean` text expands into `entry`; review
+the expanded entry with `tarn inspect --expanded` to avoid trusting Category 2.
+Category 3 (`DynamicReturn.lean` proofs and `StdDo.lean` `lint`) never affects
+soundness.
 
 :::warning[Inspect your expanded entry]
 Pinning the core files fixes compiler semantics. Review the generated
@@ -132,10 +133,12 @@ auditor must read changes cleanly:
 | **Level 2: Protocol spec** (`Tarn.Spec` + bridge, e.g. `lean-xmss-160`, `lean-sphincs-160`) | `∀ cd, Matches cd → Tarn.Runs cd code (.returns [1]) → ValidABI cd ∧ Spec.verify ... = true` | Everything in Level 1 plus `Plain.lean`, `Core.lean`, and the entire Surface & ABI library (`entry` disappears from the statement) | Lean kernel (plus `Classical.choice` if used by the spec), `Evm.lean`, `Call`/`Chain`/`Outcome`, the bridge's calldata decoder and oracle predicates (`Matches`, `ValidABI`, `publicKey`, etc.), and the independent mathematical `Spec` |
 | **Level 3: External EVM bridge** (`bridges/ethlib` composed with Level 2) | EthLib frame execution on `Verified.code` implies `Spec` | Everything in Level 2 plus `Evm.lean`'s instruction semantics | Lean kernel (`Classical.choice` included), EthLib EVM semantics, the bridge boundary definitions (`Inputs`, `Matching`, `Discipline`, `Executes`), `Call`/`Chain`, calldata decoders, and the protocol `Spec` |
 
-At Level 2, any bug in `Plain.lean`, `Core.lean`, `StdDo.lean`, `Checked.lean`,
-`Types.lean`, `Cursor.lean`, `Precompiles.lean`, or `DynamicReturn.lean` would
-break the proof connecting `entry` to `Spec`, so none of those files need to be
-trusted to accept the final theorem.
+At Level 2, when the independent specification covers every behavior of interest
+(for example, `lean-xmss-160`'s `decode` characterizes acceptance as an iff),
+`Plain.lean`, `Core.lean`, and the Surface library drop out of the statement and
+are replaced by the spec's own calldata decoders and predicates (`ValidABI`,
+`publicKey`, `Matches`). Any paths not covered by a partial spec still require
+reading `entry`.
 
 At Level 3, replacing `Evm.lean` with EthLib does **not** shrink TCB line count:
 EthLib is substantially larger than 457-line `Evm.lean` and pulls in
@@ -178,9 +181,11 @@ You never need to read or trust any of the following to accept a proof:
   terms; every proof term is type-checked by the kernel.
 - **Symbolic checker and soundness proofs** (`Check.lean`, `Proof/Sound.lean`,
   `Proof/Refine.lean`, `Proof/RefineArr.lean`): verified by the kernel.
-- **Compile-time ABI Keccak and syntax linter** (`PreludeABI.lean`,
-  `Forward.lean`, and the ~180-line linter/macro half of `StdDo.lean`): expand
-  selectors and reject forbidden syntax before kernel verification.
+- **Syntax-only linters** (`Forward.lean`, `StdDo.lean` `lint`): only reject
+  unsupported constructs before elaboration. (By contrast, `PreludeABI.lean`
+  `route`, `Prelude.lean` wrapper generation, and `StdDo.lean` `accesses` /
+  `std_action%` shape the expanded `entry`; skip trusting them by reviewing
+  `tarn inspect --expanded`.)
 - **Frontend normalizer and reader** (`Read/StdDo.lean`, `Read/`): produces
   kernel-checked equality proofs against your source definition.
 - **`solc`**: zero involvement in compilation or verification.
