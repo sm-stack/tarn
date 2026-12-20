@@ -122,3 +122,43 @@ theorem frame_acceptance
 
 end Fusaka
 end Bridge
+
+-- Build-time audit only. Start at the statement, never the proof. Follow
+-- definitions across package boundaries, including opaque bodies and the
+-- declarations generated for inductive families.
+open Lean in
+set_option maxHeartbeats 4000000 in
+run_meta do
+  let target := ``Bridge.Fusaka.frame_acceptance
+  let mut pending := (← getConstInfo target).type.getUsedConstants
+  let mut seen : NameSet := {}
+  while !pending.isEmpty do
+    let n := pending.back!
+    pending := pending.pop
+    if seen.contains n then continue
+    seen := seen.insert n
+    let root := (privateToUserName n).getRoot
+    if root == `Tarn || root == `Verified then
+      throwError "{target} statement depends on forbidden constant {n}"
+    let info ← getConstInfo n
+    pending := pending ++ info.type.getUsedConstants
+    match info with
+    | .thmInfo _ => pure ()
+    | .inductInfo i =>
+      pending := pending ++ i.all.toArray ++ i.ctors.toArray
+      pending := pending.push (mkRecName i.name)
+    | .ctorInfo c => pending := pending.push c.induct
+    | .recInfo r =>
+      pending := pending ++ r.all.toArray
+      for rule in r.rules do
+        pending := (pending.push rule.ctor) ++ rule.rhs.getUsedConstants
+    | _ =>
+      if let some value := info.value? (allowOpaque := true) then
+        pending := pending ++ value.getUsedConstants
+
+-- Cross-check the EXTCODEHASH of the generated runtime, excluding init code.
+/-- info: true -/
+#guard_msgs in
+#eval (EthLib.Execution.Evm.keccak
+  ⟨(Bridge.Fusaka.runtime.map Nat.toUInt8).toArray⟩).toNat ==
+  0x8d9411f823e5d0470107e3d2280b11fb0775e8d8304a6dad81a506a50154c4d9

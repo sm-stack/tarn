@@ -144,7 +144,21 @@ checked against the code being executed.
 
 ### Statement boundary
 
-Each theorem has **40 local definition lines**. Count physical declaration
+Each theorem has **40 local definition lines**. The external trusted
+computing base includes the [EthLib interpreter at 8af1eef](https://github.com/ethereum/EthLib/tree/8af1eef8b3de9fdff4fffbb64de9d969cf6f5b9e),
+the [ethereum/lean-xmss Spec at 3b90ffe](https://github.com/ethereum/lean-xmss/tree/3b90ffe0b12ca3686240cb4024d1c30a3e7bc345),
+the VCVio and Mathlib definitions reached by that Spec, the Lean 4 kernel
+and `[propext, Classical.choice, Quot.sound]`.
+
+**The implication is one-way.** For the specified runtime, returning 1
+without error implies canonical ABI checks and upstream `Spec.verify = true`.
+Passing revm and Foundry vectors provide evidence of non-vacuity. We have
+no Lean proof yet that EthLib returns 1 on valid signatures.
+`Osaka.Executes` is a bridge definition for EVM frame execution after
+message setup. The bridge has yet to connect this starting frame to
+EthLib's top-level `processMessage` or full transaction entry.
+
+Count physical declaration
 spans including type aliases and bodies, excluding preceding documentation,
 imports, blank separators, proofs and external dependencies (Lean, EthLib,
 leanXMSS and its libraries). The first four rows are shared, totaling 32.
@@ -172,20 +186,34 @@ as described in the benchmark reproduction steps, run from the repository root.
 export LEAN_NUM_THREADS=2 CHECK_JOBS=2 CARGO_BUILD_JOBS=2 RAYON_NUM_THREADS=2
 export PATH="$HOME/.elan/bin:$HOME/.cargo/bin:$HOME/.foundry/bin:$PATH"
 bridges/ethlib/fetch.sh
-cd benchmarks/lean-xmss-160/bridge
-lake build
-lake build Composition
-lake env lean Composition.lean
-lake env leanchecker --fresh Composition
+make -C benchmarks/lean-xmss-160 check-composition
 ```
+
+The target runs `lake build Composition` and
+`lake env leanchecker --fresh Composition` in `bridge/` with two Lean
+threads. Run it explicitly. Neither `make check`, `make check-bridge`
+nor CI runs Composition. The CI frontend check for this benchmark runs
+`tarn check` only.
+
+The build checks the 8,653-byte length and scans the transitive dependencies
+of the type of `frame_acceptance`. It rejects any `Tarn` or `Verified`
+constant, following types, non-theorem bodies and inductive declarations
+across packages. Theorem proofs are outside this statement check.
+
+EthLib's evaluated Keccak-256 of the runtime must equal
+`0x8d9411f823e5d0470107e3d2280b11fb0775e8d8304a6dad81a506a50154c4d9`.
+Compare this with EXTCODEHASH at the intended address. The reference
+comes from the generated runtime, without init code. Reproduce it from
+the benchmark directory with `cast keccak "0x$(cat .tarn/out/xmss160.hex)"`.
+This build-time cross-check does not attest to any deployment.
 
 The optional target shares Level 2's Tarn dependency. The default build
 continues to work without an EthLib checkout. The standalone Osaka package
 keeps separate Lake outputs.
 
 On Lean 4.36.0, both builds passed (7,530 and 7,886 jobs), all nine
-composition guards passed, and `lake env leanchecker --fresh Composition`
-exited 0 in 18 min 47 s. The standalone Osaka build passed all 39 guards
+axiom guards, the statement dependency guard and the runtime hash check passed, and `lake env leanchecker --fresh Composition`
+exited 0. The standalone Osaka build passed all 39 guards
 and `lake env leanchecker --fresh AxiomsCheck` exited 0.
 The composition guards check these
 `#print axioms` results.
