@@ -18,6 +18,15 @@ run_cmd do
   activateScoped `Tarn.Prelude
   activateScoped `Tarn.Surface
   let env ← getEnv
+  let mut handlers := #[]
+  for (handler, sig) in Tarn.ABI.routes.getState env do
+    let .ok (id, _, _) := Tarn.ABI.route sig | throwError "invalid signature {sig}"
+    let packed ← liftTermElabM <| Lean.Meta.forallTelescope (← getConstInfo handler).type fun xs _ =>
+      xs.anyM fun x => do
+        let t ← Lean.Meta.whnf (← Lean.Meta.inferType x)
+        return (Tarn.ABI.packedParser? env t).isSome
+    handlers := handlers.push (id, handler.toString, packed)
+  IO.FS.writeFile "Inspect.routes" (toJson handlers).compress
   let mut maps : Std.HashMap String FileMap := {}
   let notes ← IO.mkRef #[]
   for n in ← liftCoreM <| Tarn.Read.reached `@ENTRY@ do

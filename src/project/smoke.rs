@@ -703,6 +703,12 @@ revert = ""
         let profile = run(&["profile"]);
         let proof = run(&["verify"]);
         assert!(proof.contains("Tarn.Outcome.of (contract.entry cd)"));
+        let statements = fs::read_to_string(dir.join(".tarn/Statements.lean")).unwrap();
+        assert!(statements.contains("theorem encodedCall"), "{statements}");
+        assert!(
+            statements.contains("layoutsOK _root_.contract.entry.methods = true := by decide +kernel"),
+            "{statements}"
+        );
         assert!(!dir.join(".tarn/out/bundle.json").exists());
         if name == "routes" {
             assert!(
@@ -4307,12 +4313,14 @@ open Tarn.Surface
     .unwrap();
     let out = tarn(dir, &["inspect"], true);
     for detail in [
-        "bump(uint256) → (uint256)",
+        "ABI routing table",
+        "bump  bump(uint256) → (uint256)  1",
+        "slot 0 (byte 4)  arg1 uint256  inline",
         "def contract.entry : Tarn.Call → Tarn.May (List Nat)",
         "'contract.entry' depends on axioms: [propext, Quot.sound]",
         "def bump",
-        "@Tarn.Word256.read",
-        "Tarn.Prelude.matchSelector",
+        "Tarn.ABI.dispatch",
+        "Tarn.ABI.AbiParam.uint256",
         "PreludeSpec",
     ] {
         assert!(out.contains(detail), "{out}");

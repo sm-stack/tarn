@@ -11,7 +11,7 @@ import Tarn.Surface.Checked
 import Tarn.Surface.Buffer
 import Tarn.Surface.Table
 import Tarn.Surface.SurfaceAbi
-import Tarn.DynamicReturnDef
+import Tarn.Surface.Dispatch
 
 namespace Tarn.ABI
 open Lean Meta
@@ -381,13 +381,19 @@ elab "abi_words% " signature:str x:term:arg : term => do
   else
     withLetDecl `result result v fun r => do mkLetFVars #[r] (← pack r)
 
-private partial def decodeInput (cd : Ident) (base slot width : Term) (ty : String) (t : Expr) :
+-- A descriptor supplies the top-level pointer or slice. Nested fields
+-- are relative to that pointer and use the same typed adapter in both forms.
+private partial def decodeInput (cd : Ident) (base slot width : Term) (ty : String) (t : Expr)
+    (provided : Option Term := none) :
     StateT (Array (Ident × Term)) TermElabM Term := do
   let t ← whnf t
   let bindDecoder (v : Term) := do
     let id := mkIdent (Name.mkSimple s!"decoded{(← get).size}")
     modify (·.push (id,v))
     return id
+  let outer (v : Term) := do
+    if let some x := provided then return x
+    return (← bindDecoder v)
   if t.isConstOf ``Nat then
     ABI.checkNatInput ty
     return ← `($cd (Tarn.wadd $base (Tarn.wmul $slot 32)))
@@ -405,7 +411,7 @@ private partial def decodeInput (cd : Ident) (base slot width : Term) (ty : Stri
       for arg in t.getAppArgs do fields := fields.bindingBody!.instantiate1 arg
     let mut result : Term := mkIdent (`_root_ ++ ctor)
     let .ok (_,dynamic) := ABI.layout ty | throwError "invalid ABI type {ty}"
-    let ptr ← if dynamic then bindDecoder (← `(abiPointer $cd $base $slot $width))
+    let ptr ← if let some x := provided then pure x else if dynamic then bindDecoder (← `(abiPointer $cd $base $slot $width))
       else pure (← `(Tarn.wadd $base (Tarn.wmul $slot 32)))
     let mut offset := 0
     for f in fs do
@@ -420,7 +426,7 @@ private partial def decodeInput (cd : Ident) (base slot width : Term) (ty : Stri
     unless t.isAppOf ``Array || t.isAppOf ``CallArray do throwError "{ty} does not match {t}"
     unless ← isDefEq t.appArg! (mkApp (mkConst ``IntN) (mkRawNatLit bits)) do
       throwError "{ty} does not match {t}"
-    let p ← bindDecoder (← `(abiTailAt $cd $base $slot (fun n => n) $width))
+    let p ← outer (← `(abiTailAt $cd $base $slot (fun n => n) $width))
     let len ← if bits < 256 then do
       let checked ← bindDecoder (← `(checkedSignedElements $cd $p.1 $p.2 $(quote bits)))
       pure (checked : Term)
@@ -431,7 +437,7 @@ private partial def decodeInput (cd : Ident) (base slot width : Term) (ty : Stri
   if t.isAppOf ``Array && ty.endsWith "[]" then
     let .ok (stride,false) := ABI.layout (ty.dropEnd 2).toString | throwError "unsupported nested ABI array {ty}"
     unless stride == 1 do throwError "expected one word per ABI array element"
-    let p ← bindDecoder (← `(abiTailAt $cd $base $slot (fun n => n) $width))
+    let p ← outer (← `(abiTailAt $cd $base $slot (fun n => n) $width))
     let len ← if ty == "bool[]" || ty == "address[]" then do
       let bound := if ty == "bool[]" then 2 else (1 <<< 160 : Nat)
       let checked ← bindDecoder (← `(checkedElements $cd $p.1 $p.2 $(quote bound)))
@@ -456,7 +462,7 @@ private partial def decodeInput (cd : Ident) (base slot width : Term) (ty : Stri
       | _ => throwError "unsupported array {ty}") none
     unless ← isDefEq t expected do throwError "expected {expected} for {ty}"
     let cap ← if ty == "bytes" then `(fun n => Tarn.wmul n 32) else `(fun n => n)
-    let p ← bindDecoder (← `(abiTailAt $cd $base $slot $cap $width))
+    let p ← outer (← `(abiTailAt $cd $base $slot $cap $width))
     if ty == "bytes" then return ← `(Tarn.Surface.BytesSlice.mk $p.1 $p.2)
     return ← `(Tarn.CallArray.mk $p.1 $p.2)
   let off ← `(Tarn.wadd $base (Tarn.wmul $slot 32))
@@ -476,7 +482,47 @@ private partial def decodeInput (cd : Ident) (base slot width : Term) (ty : Stri
     throwError "unsupported tuple field {ty} for {t}"
   return ← `(Tarn.Word256.read $cd $off)
 
-private def handler (cd : Ident) (name : Name) (sig : String) : TermElabM (Term × Bool) := do
+-- The specialization below already checks argument types against the
+-- signature. Keep only the information needed by the fixed interpreter.
+private partial def wireType (ty : String) : TermElabM Term := do
+  if ty.endsWith "[]" then
+    return ← `(SolidityABI.AbiType.dynArray $(← wireType (ty.dropEnd 2).toString))
+  if ty.startsWith "(" then
+    let .ok fs := ABI.fields ((ty.drop 1).dropEnd 1).toString | throwError "invalid tuple"
+    let fields ← fs.mapM wireType
+    return ← `(SolidityABI.AbiType.tuple [$fields,*])
+  if let some bits := ABI.signedBits? ty then return ← `(SolidityABI.AbiType.int $(quote bits))
+  match ty with
+  | "bool" => `(SolidityABI.AbiType.bool)
+  | "address" => `(SolidityABI.AbiType.address)
+  | "uint256" => `(SolidityABI.AbiType.uint256)
+  | "bytes32" => `(SolidityABI.AbiType.bytes32)
+  | "bytes" => `(SolidityABI.AbiType.bytes)
+  | _ => throwError "unsupported ABI field {ty}"
+
+private def param (ty : String) (t : Expr) (legacy : Bool) : TermElabM Term := do
+  if ty.startsWith "(" then
+    let .ok (words,dyn) := ABI.layout ty | throwError "invalid tuple"
+    let .ok fs := ABI.fields ((ty.drop 1).dropEnd 1).toString | throwError "invalid tuple"
+    let fields ← fs.mapM wireType
+    return ← `(Tarn.ABI.AbiParam.tuple [$fields,*] $(quote words) $(quote dyn))
+  if ty == "bytes" then return ← `(Tarn.ABI.AbiParam.tail none $(quote legacy))
+  if ty.endsWith "[]" then
+    let elem ← wireType (ty.dropEnd 2).toString
+    return ← `(Tarn.ABI.AbiParam.tail (some $elem) $(quote legacy))
+  if t.isConstOf ``Nat then return ← `(Tarn.ABI.AbiParam.nat $(quote (ty == "bytes32")))
+  if t.isAppOf ``Tarn.Fp then
+    let some p ← getNatValue? (← whnf t.appArg!) | throwError "expected constant modulus"
+    return ← `(Tarn.ABI.AbiParam.field $(quote p))
+  if let some bits := ABI.signedBits? ty then return ← `(Tarn.ABI.AbiParam.int $(quote bits))
+  match ty with
+  | "bool" => `(Tarn.ABI.AbiParam.bool)
+  | "address" => `(Tarn.ABI.AbiParam.address)
+  | "uint256" => `(Tarn.ABI.AbiParam.uint256)
+  | "bytes32" => `(Tarn.ABI.AbiParam.bytes32)
+  | _ => throwError "unsupported ABI type {ty}"
+
+private def handler (cd : Ident) (name : Name) (sig : String) : TermElabM (Term × Bool × Option Term) := do
   let .ok (inputs, outputs) := ABI.types sig | throwError "invalid ABI signature {sig}"
   if outputs.any (fun t => (t.contains '[' || t == "string") && !dynamicField t) then
     throwError "{name}: unsupported dynamic ABI result"
@@ -493,16 +539,36 @@ private def handler (cd : Ident) (name : Name) (sig : String) : TermElabM (Term 
     if let some parser := ABI.packedParser? (← getEnv) t then
       unless inputs == #["bytes"] && (← getConstInfo name).type.getForallBody.isAppOf ``Surface.Pure do
         throwError "{name}: packed layouts require a single bytes selector and a Pure result"
-      return (← `(abi_words% $(quote sig) ($(mkIdent (`_root_ ++ parser)) $app $cd)), true)
+      return (← `(abi_words% $(quote sig) ($(mkIdent (`_root_ ++ parser)) $app $cd)), true, none)
+  let args := mkIdent `args
+  let mut xs : Term := args
+  let mut typedApp := app
+  let mut ps := #[]
+  let mut adapters := #[]
+  let mut nested := #[]
   let mut decoders : Array (Ident × Term) := #[]
   let mut index := 0
   for i in [:inputs.size] do
     let t := params[i + call.toNat]!
     let ty := inputs[i]!
     let slot := quote index
+    let supplied ← `(Prod.fst $xs)
+    xs ← `(Prod.snd $xs)
+    let mut typedArg := supplied
+    let mut legacy := false
     let arg ← if t.isAppOf ``IntN || (signedArray? ty).isSome || t.isConstOf ``Bool || t.isConstOf ``Address || t.isAppOf ``Tarn.Fp || t.isAppOf ``Array || ty.startsWith "(" || ty == "bytes[]" || ty == "uint256[][]" || t.isConstOf ``Surface.BytesSlice then do
       let (arg,ds) ← (decodeInput cd (quote 4) slot (quote (headWords inputs)) ty t).run decoders
-      decoders := ds
+      let .ok (_,dyn) := ABI.layout ty | throwError "invalid ABI type {ty}"
+      if dyn || ty.startsWith "(" then
+        -- Check all top-level slots first, then construct nested values.
+        let n := decoders.size + dyn.toNat
+        nested := nested ++ (ds[n:].toArray.map Prod.fst)
+        decoders := ds
+        let (x,checks) ← (decodeInput cd (quote 4) slot (quote (headWords inputs)) ty t
+          (some supplied)).run adapters
+        typedArg := x
+        adapters := checks
+      else decoders := ds
       pure arg
     else if ty == "bytes" || ty == "uint256[]" || ty == "bytes32[]" then do
       let bytes := ty == "bytes"
@@ -515,6 +581,10 @@ private def handler (cd : Ident) (name : Name) (sig : String) : TermElabM (Term 
       let pair := mkIdent (Name.mkSimple s!"slice{i}")
       let decoder ← if bytes then `(abiBytes $cd $slot) else `(abiUintArray $cd $slot)
       decoders := decoders.push (pair, decoder)
+      legacy := true
+      typedArg ← if typed then `(Tarn.CallArray.mk $supplied.1 $supplied.2)
+        else if bytes then `(BytesSlice.mk $supplied.1 $supplied.2)
+        else `(ArraySlice.mk $supplied.1 $supplied.2)
       if typed then `(Tarn.CallArray.mk $pair.1 $pair.2)
       else if bytes then `(BytesSlice.mk $pair.1 $pair.2) else `(ArraySlice.mk $pair.1 $pair.2)
     else if t.isAppOf ``Word256 then do
@@ -529,13 +599,24 @@ private def handler (cd : Ident) (name : Name) (sig : String) : TermElabM (Term 
       `(argWord $cd $slot)
     index := index + headWords #[ty]
     app ← `($app $arg)
-  if (← getConstInfo name).type.getForallBody.isAppOf ``Surface.Pure then app ← `($app $cd)
+    ps := ps.push (← param ty t legacy)
+    typedApp ← `($typedApp $typedArg)
+  if (← getConstInfo name).type.getForallBody.isAppOf ``Surface.Pure then
+    app ← `($app $cd)
+    typedApp ← `($typedApp $cd)
   let mut body ← `(abi_words% $(quote sig) ($app))
-  for (pair, decoder) in decoders.reverse do
+  let (outer,inner) := decoders.partition fun d => !nested.contains d.1
+  for (pair, decoder) in (outer ++ inner).reverse do
     body ← if Read.coreView (← getConstInfo name) then
         `(Except.bind $decoder (fun $pair => $body))
       else `(Bind.bind $decoder (fun $pair => $body))
-  return (body, false)
+  let mut invoke ← `(abi_words% $(quote sig) ($typedApp))
+  for (pair, decoder) in adapters.reverse do
+    invoke ← `(Except.bind $decoder (fun $pair => $invoke))
+  let .ok (id, _, _) := ABI.route sig | throwError "invalid ABI signature {sig}"
+  let method ← `(Tarn.ABI.Method.mk $(quote id) [$ps,*]
+    (fun $cd $args => $invoke))
+  return (body, false, some method)
 
 -- Reduce projections of ABI tuples and immutable arrays before the ordinary
 -- reader pass. The composed equality keeps the original dispatcher
@@ -543,7 +624,8 @@ private def handler (cd : Ident) (name : Name) (sig : String) : TermElabM (Term 
 def lowerInputs (entry : Name) : CommandElabM Bool := do
   let routes := ABI.routes.getState (← getEnv)
   if routes.isEmpty then return false
-  let .defnInfo info ← getConstInfo entry | return false
+  let spec := Read.specialization (← getEnv) entry
+  let .defnInfo info ← getConstInfo spec | return false
   let tuples := routes.filterMap fun (n, sig) => do
     let (ins, _) ← (ABI.types sig).toOption
     if ins.contains "bool" || ins.any (fun t => t.startsWith "(" && (ABI.layout t).toOption.any fun v => !v.2) then some n else none
@@ -586,6 +668,8 @@ def lowerInputs (entry : Name) : CommandElabM Bool := do
     if r.expr.getUsedConstants.contains ``ABI.tabulate then
       throwError "unsupported ABI array operation. Use size, indexing or CallArray"
     return (r.expr, ← mkEqSymm (← r.getProof))
+  let proof ← if spec == entry then pure proof else
+    liftTermElabM <| mkEqTrans proof (mkConst (spec ++ `same))
   let name := entry ++ `abiReads
   liftCoreM <| addDecl (.defnDecl { info with name, value })
   let type ← liftTermElabM <| mkEq (mkConst name) (mkConst entry)
@@ -631,6 +715,7 @@ def exportContract (name : Name) : CommandElabM Name := do
   let entry := name ++ `entry
   let cd := mkIdent `cd
   let mut items := #[]
+  let mut methods := #[]
   let mut packed := #[]
   let mut seen := #[]
   for (f,sig) in routes do
@@ -638,7 +723,8 @@ def exportContract (name : Name) : CommandElabM Name := do
     let .ok (selector, _, _) := ABI.route sig | throwError "invalid ABI signature {sig}"
     if seen.contains selector then throwError "duplicate selector for {f}"
     seen := seen.push selector
-    let (body, isPacked) ← liftTermElabM <| handler cd f sig
+    let (body, isPacked, method) ← liftTermElabM <| handler cd f sig
+    if let some m := method then methods := methods.push m
     if isPacked then packed := packed.push (selector, body)
     else items := items.push (← `(($(quote sig), $body)))
   -- Packed parsers already include the four selector bytes in their one
@@ -647,8 +733,19 @@ def exportContract (name : Name) : CommandElabM Name := do
   for (id, body) in packed.reverse do
     dispatch ← `(if Tarn.weq (selector $cd) $(quote id) ≠ 0 then
       (if Tarn.callValue $cd = 0 then $body else throw []) else $dispatch)
-  elabCommand (← `(def $(mkIdent (`_root_ ++ entry)) ($cd : Tarn.Call) : Tarn.May (List Nat) :=
-    $dispatch))
+  let define (n : Name) (rhs : Term) := do
+    elabCommand (← `(def $(mkIdent (`_root_ ++ n)) ($cd : Tarn.Call) : Tarn.May (List Nat) := $rhs))
+  if methods.size == routes.size then
+    let table := mkIdent (`_root_ ++ entry ++ `methods)
+    elabCommand (← `(def $table : List Tarn.ABI.Method := [$methods,*]))
+    define entry (← `(Tarn.ABI.dispatch $table $cd))
+    let spec := entry ++ `specialized
+    define spec dispatch
+    -- Check the entire specialization by conversion, before normalization.
+    let type ← liftTermElabM <| mkEq (mkConst spec) (mkConst entry)
+    let value ← liftTermElabM <| mkEqRefl (mkConst spec)
+    liftCoreM <| addDecl (.thmDecl {name := spec ++ `same, levelParams := [], type, value})
+  else define entry dispatch
   if (returnSlots (← getEnv)).isSome then
     let decode := if pairedReturn (← getEnv) then ``Tarn.Kernel.DynamicReturn.Pair.result else ``Tarn.Kernel.DynamicReturn.result
     elabCommand (← `(def $(mkIdent (`_root_ ++ entry ++ `response)) ($cd : Tarn.Call) :=

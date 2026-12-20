@@ -1,8 +1,85 @@
 //! Print declarations from the same elaborated module used for verification.
 use super::*;
+use std::fmt::Write;
+use tarn::pack::{Param, Signature};
+
+enum RouteSource {
+    External,
+    Inline,
+    Manifest,
+}
+
+fn routing_table(
+    entry: &str,
+    signatures: &[Signature],
+    handlers: &[(u32, (String, bool))],
+    source: RouteSource,
+) -> Result<String> {
+    let mut table = String::from("ABI routing table\n");
+    if signatures.is_empty() {
+        table.push_str("  none\n");
+        return Ok(table);
+    }
+    if matches!(source, RouteSource::Manifest) {
+        table.push_str("  Tarn.toml metadata only. The entry controls dispatch.\n");
+    }
+    table.push_str("  Selector    Lean handler  Solidity signature  Head words\n");
+    let types = |ps: &[Param]| ps.iter().map(|p| p.ty.text()).collect::<Vec<_>>().join(",");
+    for sig in signatures {
+        let selector = deploy::selector(sig);
+        let (handler, packed) = match handlers.iter().find(|(id, _)| id.to_be_bytes() == selector) {
+            Some((_, (name, packed))) => (name.as_str(), *packed),
+            None if matches!(source, RouteSource::Manifest | RouteSource::Inline) => (entry, false),
+            None => {
+                return Err(format!(
+                    "no Lean route for selector 0x{} ({}({}))",
+                    evmrun::to_hex(&selector),
+                    sig.name,
+                    types(&sig.inputs)
+                )
+                .into());
+            }
+        };
+        writeln!(
+            table,
+            "  0x{}  {handler}  {}({}) → ({})  {}",
+            evmrun::to_hex(&selector),
+            sig.name,
+            types(&sig.inputs),
+            types(&sig.outputs),
+            if packed {
+                "packed payload".into()
+            } else {
+                sig.head_words().to_string()
+            }
+        )
+        .unwrap();
+        if packed {
+            continue;
+        }
+        let mut slot = 0;
+        for (i, param) in sig.inputs.iter().enumerate() {
+            let width = param.ty.head_words();
+            let layout = if param.ty.dynamic() {
+                "offset relative to byte 4".to_owned()
+            } else {
+                format!("inline, {width} word(s)")
+            };
+            writeln!(
+                table,
+                "    slot {slot} (byte {})  arg{} {}  {layout}",
+                4 + slot * 32,
+                i + 1,
+                param.ty.text()
+            )
+            .unwrap();
+            slot += width;
+        }
+    }
+    Ok(table)
+}
 
 fn safety_notes(sites: &str) -> String {
-    use std::fmt::Write;
     let mut report = String::from("Safety notes (unchecked & wrapping)\n");
     if sites.trim().is_empty() {
         report.push_str("  none\n");
@@ -26,27 +103,37 @@ impl Project {
             .replace("@OFFSET@", &export_offset().to_string())
             .replace(
                 "@HEARTBEATS@",
-                &self.max_heartbeats.unwrap_or(DEFAULT_MAX_HEARTBEATS).to_string(),
+                &self
+                    .max_heartbeats
+                    .unwrap_or(DEFAULT_MAX_HEARTBEATS)
+                    .to_string(),
             );
         write_changed("Inspect.lean", &source)?;
         let output = run_command(Command::new("lake").args(["env", "lean", "Inspect.lean"]))?;
         println!("Entry {entry}");
-        for sig in self.abi(module)? {
-            let types = |ps: &[tarn::pack::Param]| {
-                ps.iter().map(|p| p.ty.text()).collect::<Vec<_>>().join(",")
-            };
-            println!(
-                "  0x{}  {}({}) → ({})",
-                evmrun::to_hex(&deploy::selector(&sig)),
-                sig.name,
-                types(&sig.inputs),
-                types(&sig.outputs)
-            );
-        }
+        let handlers: Vec<(u32, (String, bool))> =
+            serde_json::from_slice(&fs::read("Inspect.routes")?)?;
+        let spans = fs::read_to_string(format!("{module}.source"))?;
+        let source = if !handlers.is_empty() || spans.lines().any(|line| line.ends_with(" wrapper"))
+        {
+            RouteSource::External
+        } else if spans
+            .lines()
+            .any(|line| line.split_whitespace().nth(1) == Some("abi"))
+        {
+            // dispatch! and dispatchMay! have inline arms, no separate Lean handlers.
+            RouteSource::Inline
+        } else {
+            RouteSource::Manifest
+        };
+        print!(
+            "{}",
+            routing_table(&entry, &self.abi(module)?, &handlers, source)?
+        );
         println!("{}", safety_notes(&fs::read_to_string("Inspect.safety")?));
         println!("Surface specification boundary");
         println!("  Review the entry and its helpers below against the imported Lean definitions");
-        println!("  in PreludeSpec, Types, Cursor, PreludeABI, DynamicReturnDef and Precompiles.");
+        println!("  in Dispatch, SolidityABI, PreludeSpec, Types, Cursor, PreludeABI, DynamicReturnDef and Precompiles.");
         println!(
             "  Verification targets the elaborated entry. Prelude macros generate that entry.\n"
         );
@@ -67,4 +154,33 @@ fn inspect_safety_lists_distinct_sites_and_explicit_none() {
         safety_notes(""),
         "Safety notes (unchecked & wrapping)\n  none\n"
     );
+}
+
+#[test]
+fn manifest_layout_counts_inline_tuple_and_offset_slots() {
+    let sig = Signature::parse("run((uint256,bool),bytes,bytes32[])(bool)").unwrap();
+    let table = routing_table("App.run", &[sig], &[], RouteSource::Manifest).unwrap();
+    assert!(table.contains("metadata only"));
+    assert!(table.contains("App.run  run((uint256,bool),bytes,bytes32[]) → (bool)  4"));
+    assert!(table.contains("slot 2 (byte 68)  arg2 bytes  offset relative to byte 4"));
+    assert!(table.contains("slot 3 (byte 100)  arg3 bytes32[]  offset relative to byte 4"));
+}
+
+#[test]
+fn external_selector_must_match_a_lean_route() {
+    let sig = Signature::parse("transfer(address,uint256)(bool)").unwrap();
+    let routes = [(0xdeadbeef, ("unexpected".into(), false))];
+    let err = routing_table("App.run", &[sig], &routes, RouteSource::External).unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        "no Lean route for selector 0xa9059cbb (transfer(address,uint256))"
+    );
+}
+
+#[test]
+fn inline_dispatch_uses_entry_without_manifest_label() {
+    let sig = Signature::parse("add(uint256,uint256)(uint256)").unwrap();
+    let table = routing_table("App.run", &[sig], &[], RouteSource::Inline).unwrap();
+    assert!(table.contains("App.run  add(uint256,uint256)"));
+    assert!(!table.contains("metadata only"));
 }

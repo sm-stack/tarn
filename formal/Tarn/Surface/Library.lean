@@ -118,7 +118,8 @@ def refineEntry (name : Name) : CommandElabM Bool := do
   let source ← liftTermElabM <| Read.sourceEntry name
   if source != name then
     elabCommand (← `(def $(mkIdent (`_root_ ++ source)) := word_entry% $(mkIdent (`_root_ ++ name))))
-  let some (.defnInfo info) := (← getEnv).find? source | return false
+  let spec := Read.specialization (← getEnv) source
+  let some (.defnInfo info) := (← getEnv).find? spec | return false
   let fast := name ++ `refined
   let some (value, proof) ← liftTermElabM (do
     let mut rs ← (← getSimpExtension? `tarn_refine).get!.getTheorems

@@ -593,11 +593,20 @@ private def witnessFrame (n : Name) : CommandElabM (Option Name) := do
   liftCoreM <| addDecl (.thmDecl {name := link,levelParams := [],type := ty,value := pf})
   return some link
 
+-- The specialized dispatcher has the old, first-order shape. Only use
+-- it when export supplied the kernel-checked equality to this entry.
+def specialization (env : Environment) (source : Name) : Name :=
+  let spec := source ++ `specialized
+  if (env.find? (spec ++ `same)).any fun d =>
+      d.type.eq?.any fun (_, lhs, rhs) => lhs.isConstOf spec && rhs.isConstOf source
+  then spec else source
+
 /-- Proof-producing normalization precedes ordinary counting and unrolling.
     Skip the pass when no definition needs normalization. -/
 def lowerEntry (source : Name) : CommandElabM (Option Name) := do
   let env ← getEnv
-  let all ← liftCoreM <| reached source
+  let spec := specialization env source
+  let all ← liftCoreM <| reached spec
   let mut inline : NameSet := {}
   let mut standard : NameSet := {}
   let isView (t : Expr) := t.getForallBody.isAppOf ``Surface.Pure
@@ -635,7 +644,7 @@ def lowerEntry (source : Name) : CommandElabM (Option Name) := do
       if used.any inline.contains && (← getMatcherInfo? n).isNone then
         inline := inline.insert n
         changed := true
-  unless inline.contains source do return none
+  unless inline.contains spec do return if spec == source then none else some spec
   -- Specialize implicit contexts to the single runtime call before frame
   -- discovery. Pure frames using Surface operators also need their own
   -- proof, or normalization inlines them into every caller.
@@ -705,7 +714,7 @@ def lowerEntry (source : Name) : CommandElabM (Option Name) := do
     links := links.push link
     if frame then
       if let some witness ← witnessFrame name then links := links.push witness
-  let .defnInfo info ← getConstInfo source | return none
+  let .defnInfo info ← getConstInfo spec | return none
   -- Retain let bindings across frame boundaries and in Pure programs.
   -- Keep computed array lengths shared with the corresponding loop bound.
   -- Equations for inline range notation are not shared frames. Preserve
@@ -717,9 +726,11 @@ def lowerEntry (source : Name) : CommandElabM (Option Name) := do
     all.any fun n => (env.find? n).any fun d =>
     d.value?.any fun v => v.getUsedConstants.any fun c =>
       c == ``Surface.StdDo.run || c.getPrefix == `Tarn.Core && (frames || c != ``Core.rangeMay)
-  let body := if standard.contains source then Lean.mkConst source else info.value
+  let body := if standard.contains spec then Lean.mkConst spec else info.value
   let (value,proof) ← liftTermElabM <| lowerValue body inline links share
-  if value == info.value then return none
+  if value == info.value then return if spec == source then none else some spec
+  let proof ← if spec == source then pure proof else
+    liftTermElabM <| mkEqTrans proof (mkConst (spec ++ `same))
   let name := source ++ `lowered
   liftCoreM <| addDecl (.defnDecl {info with name, value})
   let type ← liftTermElabM <| mkEq (mkConst name) (mkConst source)

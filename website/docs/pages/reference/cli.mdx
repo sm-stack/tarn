@@ -14,7 +14,7 @@ Usage: tarn <command> [options]
   test [--fuzz N]
   build [--fast] [--runs N] [--verify-ir] [--strict-trials]
   ship [--fast] [--runs N]
-  audit [--checker leanchecker|leap|both] [--statement-sha256 HEX] [file|0xHEX [rom-file|0xHEX]]
+  audit [--checker leanchecker|leap|both] [file|0xHEX [rom-file|0xHEX]]
   export --sol | deploy [--rpc-url URL --broadcast]
 ```
 
@@ -102,9 +102,16 @@ tarn inspect
 tarn inspect --expanded
 ```
 
-Prints the expanded Lean entry, its dependencies, axioms, ABI and safety
-notes. `--expanded` shows the Core operations with implicit arguments and
-proofs hidden.
+The ABI routing table lists selectors, Lean handlers, canonical input and
+output signatures, and the head size in words. Each argument shows its
+zero-based slot and absolute byte position. A dynamic offset counts bytes
+from byte 4, after the selector. A static tuple can occupy multiple slots.
+For `@[external]` methods, inspection fails if a selector computed in Rust
+has no matching Lean route. For manifest-only `Tarn.toml` signatures, the table describes metadata and names the
+configured entry. Review its dispatch logic separately.
+
+The expanded Lean entry, reachable handlers, axioms and safety notes follow.
+`--expanded` hides implicit arguments and proofs.
 
 ### `tarn profile`
 
@@ -118,6 +125,11 @@ Checks the **existing** output against the current source. Prints the
 theorem and the runtime's SHA-256, checks the axiom list
 `[propext, Quot.sound]`, and requires two altered runtimes to be refused.
 
+For a standard `@[external]` table, verification also generates
+[`Verified.encodedCall`](/verification/tarn-spec#canonical-calls-at-level-1)
+in `.tarn/Statements.lean`. It connects a canonical call to the selected
+handler and its return encoding.
+
 ### `tarn audit`
 
 ```sh
@@ -125,18 +137,12 @@ tarn audit
 tarn audit deployed.hex
 tarn audit deployed.hex deployed.rom.hex
 tarn audit --checker both deployed.hex
-tarn audit --statement-sha256 <SHA256> deployed.hex
 ```
 
-Rechecks the proof, writes the fully explicit elaborated statement and entry to
-`.tarn/out/<name>.statement.txt`, and compares runtime bytes with
-`Verified.code`. Use `--checker leanchecker` (default), `--checker leap`, or
-`--checker both` for dual-kernel replay with `leap-kernel`. Pass
-`--statement-sha256 <HEX>` on the CLI to pin the elaborated statement digest
-against a reviewed `.statement.txt` (relative to the pinned Lean toolchain and
-Tarn checkout); `statement_sha256 = "<HEX>"` in `Tarn.toml` is for owner drift
-detection while third-party auditors should pass `--statement-sha256` on the
-CLI. See [Auditing Deployed Bytecode](/verification/auditing).
+Checks 27 library pins, rechecks the compiled theorem and compares runtime
+bytes with `Verified.code`. Use `--checker leanchecker` (default), `--checker leap`,
+or `--checker both` for dual-kernel replay with `leap-kernel`.
+See [Auditing Deployed Bytecode](/verification/auditing).
 
 ### `tarn ship`
 

@@ -1,8 +1,8 @@
 # Strict Solidity ABI
 
-[SolidityABI.lean](SolidityABI.lean) is the entire shared codec specification
+[SolidityABI.lean](../../formal/Tarn/SolidityABI.lean) is the shared codec specification
 (148 physical lines, including comments and blanks). It uses only implicit
-Lean 4.36.0 core imports. The package has no external dependencies.
+Lean 4.36.0 core imports. This package imports it through a local Tarn dependency and re-exports it as `SolidityABI`.
 [Proofs.lean](SolidityABI/Proofs.lean) contains the proofs and regression checks.
 
 ## Representation

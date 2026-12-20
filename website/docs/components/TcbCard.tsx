@@ -7,7 +7,7 @@ export function TcbCard() {
       <p>
         Four core semantic files (1,000 lines total) define calls, outcomes, pure primitives, and
         EVM execution, plus 49-line <code>DynamicReturnDef.lean</code> for dynamic-slice returns.{' '}
-        <code>tarn audit</code> pins all seven core, IR, and checker files and enforces exact axioms{' '}
+        <code>tarn audit</code> checks {pinnedFiles.length} file hashes, including the ABI interpreter, Solidity codec and Surface macros audited once per version, and enforces exact axioms{' '}
         <code>[propext, Quot.sound]</code>.
       </p>
       <table aria-label="Pinned TCB files">

@@ -1,4 +1,7 @@
 //! End-to-end negative tests run by make test.
+#[path = "pins.rs"]
+mod pins;
+
 use super::{tarn_command as tarn, LAKE};
 use evmrun::{create2_address, from_hex, keccak, to_hex, World, PROXY};
 use std::{fs, path::Path};
@@ -33,35 +36,78 @@ fn audit_rejects_hidden_tokens_and_shadow_declarations() {
 }
 
 #[test]
-fn audit_rejects_a_modified_core_in_another_checkout() {
+fn prelude_frontend_extensions_are_pinned() {
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    let output = std::process::Command::new("lean")
+        .current_dir("formal")
+        .args(["--run", "../src/project/PreludeImports.lean"])
+        .output()
+        .unwrap();
+    let imports = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        output.status.success(),
+        "{imports}{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    // Exercise both direct and transitive edges, including a module with only attributes.
+    for expected in ["Surface/Forward", "Surface/Helpers"] {
+        assert!(
+            imports.lines().any(|name| name == expected),
+            "missing {expected}"
+        );
+    }
+    for name in imports.lines() {
+        // Proof production is exempt, but imports through it are still visited.
+        if ["Surface/Read/", "Proof/", "Gen/"]
+            .iter()
+            .any(|dir| name.starts_with(dir))
+            || pins::all().any(|&(stem, _)| stem == name)
+        {
+            continue;
+        }
+        let path = format!("formal/Tarn/{name}.lean");
+        let source = fs::read_to_string(&path).unwrap();
+        // Conservative tripwire, including scoped declarations and attributes.
+        // Mentions in comments or strings also require review.
+        for token in source.split(|c: char| !c.is_alphanumeric() && c != '_') {
+            assert!(
+                !matches!(
+                    token,
+                    "syntax"
+                        | "declare_syntax_cat"
+                        | "macro"
+                        | "macro_rules"
+                        | "elab"
+                        | "elab_rules"
+                        | "term_elab"
+                        | "command_elab"
+                        | "initialize"
+                        | "builtin_initialize"
+                ),
+                "unpinned {token} in {path}"
+            );
+        }
+    }
+}
+
+#[test]
+fn audit_rejects_each_modified_pin_in_another_checkout() {
     let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
     let formal = root.join("formal");
     fs::create_dir_all(formal.join("Tarn/Surface")).unwrap();
-    for path in [
-        "lean-toolchain",
-        "lakefile.toml",
-        "Tarn/Prelude.lean",
-        "Tarn/Surface/PreludeSpec.lean",
-        "Tarn/Lang.lean",
-        "Tarn/Plain.lean",
-        "Tarn/Evm.lean",
-        "Tarn/Check.lean",
-        "Tarn/Core.lean",
-        "Tarn/DynamicReturnDef.lean",
-        "Tarn/IR.lean",
-    ] {
+    for &(name, _) in pins::all() {
+        let path = format!("Tarn/{name}.lean");
+        fs::copy(Path::new("formal").join(&path), formal.join(path)).unwrap();
+    }
+    for path in ["lean-toolchain", "lakefile.toml"] {
         fs::copy(Path::new("formal").join(path), formal.join(path)).unwrap();
     }
     tarn(root, &["init", "client"], true);
     let dir = root.join("client");
-    fs::write(
-        dir.join("Tarn.toml"),
-        "name = 'client'\ntarn_path = '..'\n",
-    )
-    .unwrap();
-    for name in ["Evm", "Check", "Core"] {
+    fs::write(dir.join("Tarn.toml"), "name = 'client'\ntarn_path = '..'\n").unwrap();
+    for &(name, _) in pins::all() {
         let file = formal.join(format!("Tarn/{name}.lean"));
         let original = fs::read_to_string(&file).unwrap();
         fs::write(&file, format!("{original}\n-- altered\n")).unwrap();
@@ -199,82 +245,17 @@ fn audit_checks_the_compiled_type_even_with_identical_source() {
 }
 
 #[test]
-fn audit_pins_expanded_statement_tracks_inductives_and_rejects_reserved_roots() {
+fn audit_rejects_reserved_roots() {
     let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join("pin");
     tarn(tmp.path(), &["init", "pin"], true);
-    let main = dir.join("src/Main.lean");
-    let repo_root = std::env::current_dir().unwrap();
-    fs::write(
-        dir.join("Tarn.toml"),
-        format!("name = 'pin'\ntarn_path = '{}'\n", repo_root.display()),
-    )
-    .unwrap();
-    let source = r#"import Tarn.Prelude
-open Tarn.Surface
-
-inductive Mode where
-  | keep
-  | bump
-
-def delta (m : Mode) : U256 :=
-  match m with
-  | .keep => 0
-  | .bump => 1
-
-@[external "a(uint256)(uint256)"]
-def compute (a : U256) : Pure U256 := tarn_do
-  let y ← a + delta .bump
-  return y
-"#;
-    fs::write(&main, source).unwrap();
-    tarn(&dir, &["build", "--fast"], true);
-    tarn(&dir, &["verify"], true);
-    let log = tarn(&dir, &["audit", "--test-reuse-lib"], true);
-    assert!(log.contains("out/pin.statement.txt, not pinned"), "{log}");
-    assert!(!dir.join(".tarn/AuditStatement.txt").exists());
-    let stmt_path = dir.join(".tarn/out/pin.statement.txt");
-    let stmt = fs::read_to_string(&stmt_path).unwrap();
-    assert!(stmt.contains("inductive Mode"), "{stmt}");
-    assert!(stmt.contains("Mode.keep") && stmt.contains("Mode.bump"), "{stmt}");
-    assert!(stmt.contains("Tarn.Surface.Checked.instArithmeticU256"), "{stmt}");
-    assert!(!stmt.contains('⋯'), "{stmt}");
-    let pin = log
-        .lines()
-        .find_map(|l| l.trim().strip_prefix("Expanded statement SHA-256 "))
-        .and_then(|s| s.split_whitespace().next())
-        .unwrap()
-        .to_owned();
-    let pinned_log = tarn(
-        &dir,
-        &["audit", "--test-reuse-lib", "--statement-sha256", &pin],
-        true,
-    );
-    assert!(pinned_log.contains("out/pin.statement.txt, pinned"), "{pinned_log}");
-    let wrong = "0".repeat(64);
-    let bad_log = tarn(
-        &dir,
-        &["audit", "--test-reuse-lib", "--statement-sha256", &wrong],
-        false,
-    );
-    assert!(bad_log.contains("expanded statement SHA-256 mismatch"), "{bad_log}");
-    assert!(!bad_log.contains("Audit passed"), "{bad_log}");
-
-    // Changing only the @[external] ABI signature changes the selector and breaks the old pin.
-    fs::write(&main, source.replace("\"a(uint256)(uint256)\"", "\"b(uint256)(uint256)\"")).unwrap();
-    tarn(&dir, &["build", "--fast"], true);
-    tarn(&dir, &["verify"], true);
-    let drifted = tarn(
-        &dir,
-        &["audit", "--test-reuse-lib", "--statement-sha256", &pin],
-        false,
-    );
-    assert!(drifted.contains("expanded statement SHA-256 mismatch"), "{drifted}");
-
     // Reserved root module names under src/ must be rejected before audit proceeds.
     fs::create_dir_all(dir.join("src/Tarn")).unwrap();
     fs::write(dir.join("src/Tarn/Sneaky.lean"), "def x := 1\n").unwrap();
     let reserved = tarn(&dir, &["audit", "--test-reuse-lib"], false);
-    assert!(reserved.contains("reserved root module name Tarn"), "{reserved}");
+    assert!(
+        reserved.contains("reserved root module name Tarn"),
+        "{reserved}"
+    );
 }

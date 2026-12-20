@@ -73,6 +73,7 @@ Create, compile, verify, and audit a project:
 
 ```sh
 tarn init sum && cd sum
+tarn inspect       # review selectors, handlers, head words and dynamic offsets
 tarn ship          # check -> test -> build -> inspect -> verify -> audit
 tarn export --sol  # emits .tarn/out/ISum.sol and .tarn/out/SumDeploy.sol
 forge test -vv
@@ -86,12 +87,15 @@ and on-chain `tarn audit deployed.hex`.
 
 - **Translation validation**: an untrusted Rust optimizer searches layouts and
   emits a witness; a sound checker in Lean (`formal/Tarn/Check.lean`) verifies
-  the chosen bytes inside Lean's kernel. `tarn audit` pins the core/IR/checker
-  files (`Lang`, `Plain`, `Evm`, `Core`, `DynamicReturnDef`, `IR`, `Check`),
-  checks `[propext, Quot.sound]`,
-  exports and optionally pins the explicit elaborated statement
-  (`--statement-sha256`), and replays with `leanchecker --fresh` (plus optional
+  the chosen bytes inside Lean's kernel. `tarn audit` checks 27 SHA-256 pins including the
+  [Surface library and macros](CLAUDE.md#trust-boundary) audited once per
+  version, checks `[propext, Quot.sound]`, and replays with
+  `leanchecker --fresh` (plus optional
   `--checker both` dual-kernel replay with `leap-kernel`).
+- For standard `@[external]` contracts, `tarn inspect` shows the routing
+  table used by [`Tarn.ABI.dispatch`](formal/Tarn/Surface/Dispatch.lean).
+  `tarn verify` generates `Verified.encodedCall` to relate a canonical
+  [Solidity ABI](formal/Tarn/SolidityABI.lean) call to the selected handler.
 - **Level 3 zero-compiler-TCB composition**: on `lean-xmss-160`,
   [Composition.lean](benchmarks/lean-xmss-160/bridge/Composition.lean) composes
   Ethereum's [EthLib](bridges/ethlib/README.md) frame execution with the shared

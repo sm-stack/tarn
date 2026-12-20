@@ -12,10 +12,9 @@ property of the Lean source and compose it with `Verified.bytecode` to obtain a
 theorem directly about EVM execution.
 
 :::tip[Why every audited contract should attach a spec]
-At Level 1 (`Verified.bytecode` alone), auditing the elaborated entry means
-reading `.tarn/out/<name>.statement.txt` (which expands every typeclass
-instance and ABI check explicitly) plus the Surface definitions your contract
-calls. Attaching a concise functional specification drops the implementation
+At Level 1, review the entry and reachable handlers with `tarn inspect`.
+The 27 file pins cover shared definitions and Category 2 library macros
+(audited once per version). Attaching a concise functional specification drops the implementation
 and Surface library out of the theorem statement, leaving only a short spec
 statement (and at Level 3, the shared 148-line `SolidityABI` codec plus EthLib).
 :::
@@ -58,12 +57,57 @@ theorem bytecode_equiv_upstream (cd : Call) (abi : Canonical cd) (oracle : Match
       (Spec.verify (publicKey cd) (payload cd) (signature cd))).toNat]))
 ```
 
+## Canonical calls at Level 1
+
+For standard `@[external]` methods the generated entry calls
+`Tarn.ABI.dispatch` on `contract.entry.methods`. The table records selectors,
+parameter layouts and typed handlers. The contract selects a single return
+encoding for the table. The reader uses a
+first-order specialization only after the kernel checks its equality to
+the entry. Custom packed parsers keep their own wire format.
+
+`tarn verify` also generates `Verified.encodedCall` for these tables. It
+specializes `Tarn.ABI.runs_encodeCall` to `Verified.code` and proves selector
+uniqueness. A separate `decide +kernel` check of `layoutsOK` runs for every
+table before the theorem. Each parameter must have a codec with matching
+dynamic status and a byte width equal to 32 times its positive head word
+count. A mismatch fails verification even if nobody supplies a concrete call.
+
+Supply a method in the table, its `Canonical` arguments and the
+chain (including any code pins). The input is a zero-value
+`SolidityABI.encodeCall`. The result is the handler applied to `decodeArgs`,
+with the contract's word, slice or pair return encoding. The proof covers
+reverts too. `Canonical` requires successful encoding, a call size below
+2^256, matching layouts, aligned bodies and type-specific bounds, including
+the field modulus. Dynamic views start just after the encoded length word.
+`Canonical.layout` proves that each body in calldata contains exactly the
+bytes written by the codec, including padding. For concrete arguments,
+`by decide +kernel` can prove `Canonical` directly.
+
+For arbitrary successful calls, `Tarn.ABI.dispatch_sound` recovers the
+selected method, selector equality, zero call value, enough bytes for the
+full method head, word and slice reads, and the handler result.
+Trailing bytes or noncanonical offsets can still be accepted. A strict
+`decodeCall` conclusion needs separate canonicality checks.
+
+The structural induction over `List AbiParam` lives in
+[`AbiDispatch.lean`](https://github.com/sm-stack/tarn/blob/main/formal/Tarn/Proof/AbiDispatch.lean).
+Check the generated theorem in `.tarn/Statements.lean` with
+`#print axioms Verified.encodedCall`. It uses only `[propext, Quot.sound]`.
+
 ## Level 3 composition: EthLib + shared `SolidityABI` (`leanXMSS-160`)
+
+For standard tables, `Osaka.callFree_dispatch_agrees` combines canonical
+input dispatch with `Osaka.callFree_abi_agrees`. Supply a successful call-free
+EthLib execution, matching code and zero value, plus a proof that the
+handler payload equals a well-formed encoded output. The conclusion gives
+both the output bytes and their strict tuple decode. This step inherits
+EthLib's assumptions.
 
 To remove `Evm.lean`, `Lang.lean`, `Verified.*`, and per-contract ABI decoders
 from the final statement altogether, compose your Level 2 theorem with
 [`bridges/ethlib`](https://github.com/sm-stack/tarn/blob/main/bridges/ethlib/Bridge/ABI.lean)
-and the standalone 148-line [`bridges/abi/SolidityABI.lean`](https://github.com/sm-stack/tarn/blob/main/bridges/abi/SolidityABI.lean)
+and the standalone 148-line [`formal/Tarn/SolidityABI.lean`](https://github.com/sm-stack/tarn/blob/main/formal/Tarn/SolidityABI.lean)
 codec. On `lean-xmss-160`, [`Composition.lean`](https://github.com/sm-stack/tarn/blob/main/benchmarks/lean-xmss-160/bridge/Composition.lean)
 reduces the entire verification statement to seven lines:
 

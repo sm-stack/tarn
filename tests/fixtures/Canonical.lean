@@ -68,7 +68,7 @@ theorem canonicalSum (cd : Call) (n : Nat) (hs : Prelude.selector cd = 0x0194db8
   have hm : matchSelector cd 0x0194db8e 1 = 1 := by
     simp [matchSelector, weq, hs, hv, wiszero, wlt, show ¬ dataSize cd < 36 by omega]
     rfl
-  rw [TypedSum.entry, hm, ite_eq_left (by decide), decode cd 32 n (.inl rfl) ho hn hl h, ho]
+  rw [← TypedSum.entry.specialized.same, TypedSum.entry.specialized, hm, ite_eq_left (by decide), decode cd 32 n (.inl rfl) ho hn hl h, ho]
   simp [Calldata.sumChecked, Cursor.afterSelector, hv, wadd, wmul, wiszero, wlt, hn,
     Nat.mod_eq_of_lt (show n * 32 < 2^256 by omega),
     Nat.mod_eq_of_lt (show 68 + n * 32 < 2^256 by omega), hl, Nat.not_lt.mpr h,
@@ -83,7 +83,7 @@ theorem canonicalVerify (cd : Call) (n : Nat) (hs : Prelude.selector cd = 0x5a9a
   have hm : matchSelector cd 0x5a9a49c7 3 = 1 := by
     simp [matchSelector, weq, hs, hv, wiszero, wlt, show ¬ dataSize cd < 100 by omega]
     rfl
-  rw [TypedVerify.entry, hm, ho, ite_eq_left (by decide), decode cd 96 n (.inr rfl) ho hn hl h,
+  rw [← TypedVerify.entry.specialized.same, TypedVerify.entry.specialized, hm, ho, ite_eq_left (by decide), decode cd 96 n (.inr rfl) ho hn hl h,
     ← verifyChecked_eq]
   simp [verifyChecked, legacy, Cursor.afterSelector, hv, wadd, wmul, wiszero, wlt, hn,
     Nat.mod_eq_of_lt (show n * 32 < 2^256 by omega),

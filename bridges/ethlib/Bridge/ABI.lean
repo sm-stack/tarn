@@ -1,4 +1,5 @@
 import Bridge.CallFree
+import Tarn.Proof.AbiDispatch
 import SolidityABI.Proofs
 
 namespace Osaka
@@ -70,5 +71,27 @@ theorem callFree_returns_abi
       rw [aligned_words,Nat.mul_mod_right]
   rw [same.aligned success aligned,output] at model
   exact ⟨model, output.symm ▸ decodeTuple_encodeTuple wf⟩
+
+/-- Specialize the external EVM bridge to a canonical nonpayable call.
+    The output schema and values are supplied by the handler proof. -/
+theorem callFree_dispatch_agrees {ms : List ABI.Method} {m : ABI.Method}
+    {args : List AbiValue} {enc : ABI.ReturnEncoding}
+    (localCode : callFree true code 0 = true)
+    (model : Runs (inputOf msg) code (enc.apply (inputOf msg) (ABI.dispatch ms (inputOf msg))))
+    (distinct : ABI.Distinct ms) (mem : m ∈ ms) (valid : ABI.Canonical m args)
+    (input : msg.data = encodeCall m.selector (ABI.abiTypes m.params) args)
+    (value : msg.value.toNat = 0)
+    (eth : Executes msg s u g z) (hc : code = bytes msg.code) (success : z.error = none)
+    (wf : WellFormed ts vs)
+    (encoded : payload (enc.apply (inputOf msg)
+      (m.handler (inputOf msg) (ABI.decodeArgs m.params args))) = bytes (encodeTuple ts vs)) :
+    z.output = encodeTuple ts vs ∧ decodeTuple ts z.output = some vs := by
+  have eq : inputOf msg = m.input ethChain args := by
+    unfold inputOf
+    rw [input,value]
+    rfl
+  rw [eq] at model encoded
+  exact callFree_abi_agrees localCode (eq.symm ▸ ABI.runs_encodeCall distinct mem valid
+    ethChain model) eth hc success wf (eq.symm ▸ encoded)
 
 end Osaka

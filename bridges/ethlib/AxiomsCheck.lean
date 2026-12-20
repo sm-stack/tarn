@@ -172,6 +172,10 @@ open Osaka
 #guard_msgs in
 #print axioms callFree_abi_agrees
 
+/-- info: 'Osaka.callFree_dispatch_agrees' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms callFree_dispatch_agrees
+
 /-- info: 'Osaka.callFree_returns_abi' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms callFree_returns_abi
@@ -179,3 +183,7 @@ open Osaka
 /-- info: 'Osaka.Examples.returns_bool' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Examples.returns_bool
+
+/-- info: 'Osaka.Examples.dispatch_seven' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Examples.dispatch_seven

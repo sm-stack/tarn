@@ -1,0 +1,120 @@
+//! Reviewed files relative to formal/Tarn. Shared by the build and audit.
+
+pub const CORE: &[(&str, &str)] = &[
+    (
+        "Lang",
+        "4cb3ca0742a657c9a628b09c0f22695c02879e537c1bc3aa68b406a9907576ea",
+    ),
+    (
+        "Plain",
+        "a05764acaf374f76e1338038bef023cf31a53783720ab44f64f7bc8b7eb26dbd",
+    ),
+    (
+        "Evm",
+        "4f74e252f2e270bd8111d60d78a3c84af0fd0cdba358f954d6a095ceccbf766f",
+    ),
+    (
+        "Check",
+        "44af97142eb43edb1f25cd621c3b0496d695b012b0a0915c80e275952476dd3b",
+    ),
+    (
+        "Core",
+        "385f3b51434c044f15eec26e92759508576ce86c973f1c93a5b97bebc2c05112",
+    ),
+    (
+        "DynamicReturnDef",
+        "bd3db4ee04b39b02d24947eb7891a1ef5f7dda503c25f43b73302d1b787d04c1",
+    ),
+    (
+        "IR",
+        "ce755626f5125cc20052302dc30dcbe65291c952d2b60ad8db96f7918144beaf",
+    ),
+];
+
+// These files implement the elaborators prohibited in user source.
+pub const SURFACE: &[(&str, &str)] = &[
+    (
+        "Prelude",
+        "6b6b3f4efdc8cebd6cd4f0f32da2933c1d1b4054f925a6f793c024a039018c03",
+    ),
+    (
+        "Precompiles",
+        "f7d6c234e36744d63ab2c06b51d50e19fd6e25c966a58bb8a7bcdc1ede85624e",
+    ),
+    (
+        "Surface/Pure",
+        "a4c019948d813958bf844cf8185df20f68534453e814d7ddfdbf9fa2c4e0b9d3",
+    ),
+    (
+        "Surface/Types",
+        "2fec4dd72a6deeb0f4c45dbb9ff427191092578e2078c52841aa9b2923063c95",
+    ),
+    (
+        "Surface/Checked",
+        "c206cd66f4d43d2e0ac5773dbecaef887a462744ffdac32414f13f8fa92ec929",
+    ),
+    (
+        "Surface/Do",
+        "3a165a1d6583635176e6b4ad7a1ffc5649ebe8b60c4deaf7c06615325331a1a9",
+    ),
+    (
+        "Surface/For",
+        "4fb1b19ebf0be8be7e2d6355d95f4d07bccb45c34edede60fd679dd22ff8c907",
+    ),
+    (
+        "Surface/PreludeSpec",
+        "2b727e8ef807c1d62c0e441eecddcb316f0569da1c0f114d51cb0e27f0680c02",
+    ),
+    (
+        "Surface/PreludeABI",
+        "f3171d3891b74aa76c6c01a1bb3173e4065fb02978abe15f54ae7a378c2ef7dd",
+    ),
+    (
+        "Surface/SurfaceAbi",
+        "b5b22057365fca2d4f709d74a8c2dcc59de560c1714cff234e58ce28951393d8",
+    ),
+    (
+        "Surface/Cursor",
+        "9cb103a9e4e313d51a7a685bc671434beedad02026c33261646ca1aaacc32183",
+    ),
+    (
+        "Surface/StdDo",
+        "2801d88c5b44c3cff7f259b1008ad073c893111af69ce3525c133ad138650b0f",
+    ),
+    (
+        "Surface/Dispatch",
+        "9b8fcea76b5c951f67de39b7fb09ce1b0f8a1e1eeacf7552f91da13a69e47278",
+    ),
+    (
+        "SolidityABI",
+        "c09206f41062816c04091e7eb2ca74967e9230b4f026cbe0b68dd2a7740f5424",
+    ),
+    (
+        "Surface/Forward",
+        "798f9d90119b81be6fa1addeb5c6c978d2b21587f39f63ab49e1b97eb512a8fd",
+    ),
+    (
+        "Surface/Packed",
+        "6674c48cd540b324fb16ab20fb429b96d79661842f74709154b4a436aa95b26b",
+    ),
+    (
+        "Surface/Buffer",
+        "99560d2d8130aa8d0061511ad63b4f0034b7b4699d1ca9a4411353ef70fcf82f",
+    ),
+    (
+        "Surface/Table",
+        "ef027697c23a3f948cdf4ab2f5ec3f9f094d331930fc108e668421a86207a7fd",
+    ),
+    (
+        "Surface/Helpers",
+        "eb700be02d7046d99e731cfb40d8d218c372ac96859337989a210505ec15e861",
+    ),
+    (
+        "Surface/ByteSwap",
+        "11d2850b406c24438eff0e042f20e5a4d864dfe8e22dab81a16728a5ea4ce740",
+    ),
+];
+
+pub fn all() -> impl Iterator<Item = &'static (&'static str, &'static str)> {
+    CORE.iter().chain(SURFACE)
+}

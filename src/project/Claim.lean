@@ -13,4 +13,7 @@
     s!"Pair (_root_.{f}.response cd)"
   else if (Tarn.Prelude.returnSlots env).isSome then
     s!"Dynamic (_root_.{f}.response cd)" else claim
-  IO.FS.writeFile "@MODULE@.spec" claim
+  let table := f ++ `methods
+  let fixed := (env.find? f).any fun info => info.value?.any fun v =>
+    v.getUsedConstants.contains `Tarn.ABI.dispatch && v.getUsedConstants.contains table
+  IO.FS.writeFile "@MODULE@.spec" (if fixed then "Dispatch " ++ claim else claim)
