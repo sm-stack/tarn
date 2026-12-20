@@ -39,4 +39,24 @@ run_meta do
     mkForallFVars #[cd] goal
   unless thm.levelParams.isEmpty && equal thm.type expected do
     throwError "compiled Verified.bytecode has the wrong kernel type"
+  let opts := (← getOptions)
+    |>.setBool `pp.fullNames true
+    |>.setBool `pp.notation false
+    |>.setBool `pp.explicit true
+    |>.setBool `pp.proofs true
+    |>.setBool `pp.deepTerms true
+    |>.set `pp.maxSteps (10000000 : Nat)
+  withOptions (fun _ => opts) do
+    let mut out := "-- Expanded audit statement for Verified.bytecode\n"
+    out := out ++ s!"theorem Verified.bytecode : {(← Meta.ppExpr expected).pretty 100}\n"
+    let mut defs ← Tarn.Read.reached f
+    if dynamic then
+      for n in ← Tarn.Read.reached (f ++ `response) do
+        unless defs.contains n do defs := defs.push n
+    for n in defs do
+      let some (.defnInfo info) := src.find? n | continue
+      let ty ← Meta.ppExpr info.type
+      let val ← Meta.ppExpr info.value
+      out := out ++ s!"\ndef {n} : {ty.pretty 100} :=\n  {val.pretty 100}\n"
+    IO.FS.writeFile "AuditStatement.txt" out
   IO.println "Verified.bytecode kernel type checked"

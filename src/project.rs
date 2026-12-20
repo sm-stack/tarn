@@ -38,7 +38,7 @@ const HELP: &str = "Usage: tarn <command> [options]
   test [--fuzz N]
   build [--fast] [--runs N] [--verify-ir] [--strict-trials]
   ship [--fast] [--runs N]
-  audit [--checker leanchecker|leap|both] [file|0xHEX [rom-file|0xHEX]]
+  audit [--checker leanchecker|leap|both] [--statement-sha256 HEX] [file|0xHEX [rom-file|0xHEX]]
   export --sol | deploy [--rpc-url URL --broadcast]
 
   -j N     Bound concurrent Lean jobs (default CHECK_JOBS or min(CPUs, max(2, RAM GiB / 3)), fallback up to four)
@@ -46,6 +46,7 @@ const HELP: &str = "Usage: tarn <command> [options]
   --strict-trials  Fail build on internal errors in optimization trials
   --no-cache  Bypass Tarn caches for build, verify or audit
   --checker   Kernel checker for audit: leanchecker (default), leap, or both
+  --statement-sha256 HEX  Require the elaborated audit statement SHA-256 to match HEX
   deploy   Verify and run the CREATE2 deployment script in Forge (local simulation)
   doctor   Check tools, pinned Lean version and Tarn library
   check    Elaborate the entry and check the supported subset without generating bytecode or proofs
@@ -99,6 +100,8 @@ struct Project {
     signatures: Vec<String>,
     #[serde(default)]
     theorems: Vec<String>,
+    #[serde(default)]
+    statement_sha256: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -818,6 +821,7 @@ fn execute(args: &[String]) -> Result<()> {
     let mut strict_trials = false;
     let mut reuse_lib = false;
     let mut checker = None;
+    let mut statement_pin = None;
     let mut positional = vec![];
     if matches!(cmd.as_str(), "build" | "verify" | "audit") {
         while let Some((arg, more)) = rest.split_first() {
@@ -843,6 +847,16 @@ fn execute(args: &[String]) -> Result<()> {
                         .split_first()
                         .ok_or("--checker expects leanchecker, leap or both")?;
                     checker = Some(audit::Checker::parse(value)?);
+                    rest = more;
+                }
+                "--statement-sha256" if cmd == "audit" => {
+                    if statement_pin.is_some() {
+                        return Err("duplicate --statement-sha256".into());
+                    }
+                    let (value, more) = rest
+                        .split_first()
+                        .ok_or("--statement-sha256 expects a 64-character hex SHA-256 digest")?;
+                    statement_pin = Some(audit::parse_sha256("--statement-sha256", value)?);
                     rest = more;
                 }
                 // Internal regression harness only. No ambient configuration
@@ -874,6 +888,20 @@ fn execute(args: &[String]) -> Result<()> {
         }
         p.reuse_lib = reuse_lib;
         p.checker = checker.unwrap_or_default();
+        if let Some(pin) = statement_pin.as_deref() {
+            if let Some(manifest_pin) = p.statement_sha256.as_deref() {
+                let normalized = audit::parse_sha256("statement_sha256", manifest_pin)?;
+                if normalized != pin {
+                    return Err(format!(
+                        "--statement-sha256 ({pin}) conflicts with Tarn.toml statement_sha256 ({normalized})"
+                    )
+                    .into());
+                }
+            }
+            p.statement_sha256 = Some(pin.to_owned());
+        } else if let Some(manifest_pin) = p.statement_sha256.as_deref() {
+            p.statement_sha256 = Some(audit::parse_sha256("statement_sha256", manifest_pin)?);
+        }
         p.no_cache = no_cache;
         p.strict_trials = strict_trials || env::var("TARN_STRICT_TRIALS").as_deref() == Ok("1");
         Ok(p)
@@ -1042,6 +1070,22 @@ fn audit_checker_invalid_options() {
         let err = execute(&args).unwrap_err().to_string();
         assert!(
             err.contains("--checker") || err.contains("duplicate --checker"),
+            "{err}"
+        );
+    }
+    let valid = "a".repeat(64);
+    for options in [
+        "--statement-sha256".to_owned(),
+        "--statement-sha256 deadbeef".to_owned(),
+        format!("--statement-sha256 {valid} --statement-sha256 {valid}"),
+    ] {
+        let args = format!("audit {options}")
+            .split_whitespace()
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        let err = execute(&args).unwrap_err().to_string();
+        assert!(
+            err.contains("--statement-sha256") || err.contains("duplicate --statement-sha256"),
             "{err}"
         );
     }

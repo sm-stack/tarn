@@ -32,6 +32,31 @@ impl Checker {
     }
 }
 
+pub(super) fn parse_sha256(flag: &str, value: &str) -> Result<String> {
+    let hex = value.strip_prefix("0x").unwrap_or(value);
+    if hex.len() != 64 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(format!("{flag} expects a 64-character hex SHA-256 digest").into());
+    }
+    Ok(hex.to_ascii_lowercase())
+}
+
+fn verify_statement_pin(expanded: &[u8], expected: Option<&str>, out_path: &str) -> Result<String> {
+    if expanded.is_empty() {
+        return Err("Audit.lean produced an empty expanded statement".into());
+    }
+    let actual = format!("{:x}", Sha256::digest(expanded));
+    if let Some(pin) = expected {
+        let pin = parse_sha256("statement_sha256", pin)?;
+        if actual != pin {
+            return Err(format!(
+                "expanded statement SHA-256 mismatch ({out_path}): expected {pin}, got {actual}"
+            )
+            .into());
+        }
+    }
+    Ok(actual)
+}
+
 pub(super) fn input(arg: &str) -> Result<Vec<u8>> {
     if arg.starts_with("0x") {
         bytes(arg)
@@ -550,6 +575,15 @@ impl Project {
                     .and_then(|s| s.strip_suffix(" := by"))
             })
             .ok_or("missing Verified.bytecode statement")?;
+        let expanded = fs::read("AuditStatement.txt")
+            .map_err(|e| format!("missing expanded audit statement AuditStatement.txt: {e}"))?;
+        let statement_path = format!("out/{}.statement.txt", self.name);
+        write_changed(&statement_path, std::str::from_utf8(&expanded)?)?;
+        let expanded_sha = verify_statement_pin(
+            &expanded,
+            self.statement_sha256.as_deref(),
+            &statement_path,
+        )?;
         println!(
             "Audit passed · {} · {} B identical to Verified.code",
             self.name,
@@ -582,6 +616,9 @@ impl Project {
             Sha256::digest(format!("theorem bytecode {claim}").as_bytes())
         );
         println!(
+            "  Expanded statement SHA-256 {expanded_sha} ({statement_path})"
+        );
+        println!(
             "  Clean source scan · {} project files + {} core files",
             files.len(),
             hashes.len()
@@ -596,6 +633,26 @@ impl Project {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn statement_pin_validates_format_and_digest() {
+        let body = b"theorem Verified.bytecode : True\n";
+        let digest = verify_statement_pin(body, None, "out/x.statement.txt").unwrap();
+        assert_eq!(digest.len(), 64);
+        assert_eq!(
+            verify_statement_pin(body, Some(&digest.to_uppercase()), "out/x.statement.txt").unwrap(),
+            digest
+        );
+        assert_eq!(
+            verify_statement_pin(body, Some(&format!("0x{digest}")), "out/x.statement.txt").unwrap(),
+            digest
+        );
+        let wrong = "0".repeat(64);
+        assert!(verify_statement_pin(body, Some(&wrong), "out/x.statement.txt").is_err());
+        assert!(verify_statement_pin(b"", None, "out/x.statement.txt").is_err());
+        assert!(parse_sha256("--statement-sha256", "abcd").is_err());
+        assert!(parse_sha256("--statement-sha256", &"z".repeat(64)).is_err());
+    }
 
     #[test]
     fn every_byte_and_truncation_is_compared() {
