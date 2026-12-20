@@ -1,6 +1,6 @@
 /- Runtime definitions used by contract entries. The syntax and entry
    generator live in Tarn.Prelude. May comes from Tarn.Plain. -/
-import Tarn.Surface.View
+import Tarn.Surface.Pure
 import Tarn.Surface.For
 
 def Tarn.prefixBytes (xs : Array Nat) (byteLen : Nat) : List Nat :=
@@ -385,7 +385,7 @@ instance : KeccakPart (Array (BytesN n off)) :=
 
 def digest [KeccakPart α] (cd : Call) (x : α) := keccakOf cd (KeccakPart.parts x)
 
-def keccak [KeccakPart α] (x : α) : View Bytes32 :=
+def keccak [KeccakPart α] (x : α) : Pure Bytes32 :=
   fun cd => pure ⟨digest cd x, Nat.mod_lt _ (by decide)⟩
 
 def foldRange (lo hi : Nat) (init : α) (step : Nat → α → α) : α :=
@@ -394,59 +394,59 @@ def foldRange (lo hi : Nat) (init : α) (step : Nat → α → α) : α :=
 def mapRange (n : Nat) (f : Nat → α) : Array α :=
   (Read.tabulate f 0 n).toArray
 
-namespace View
-/-- Give pure helpers in a View the same calldata as its monadic reads. -/
-def withCall (body : [CallCtx] → View α) : View α := fun cd => @body ⟨cd⟩ cd
-def withChain (f : [ChainCtx] → α) : View α := fun cd => pure (@f ⟨cd.chain⟩)
-def context : View Call := fun cd => pure cd
-def fail {α : Type} (data : List Nat := []) : View α := throw data
-def loadWord (pos : Nat) : View Nat := fun cd => pure (cd pos)
-def wordAt (pos : Nat) : View U256 := fun cd => pure (Word256.read cd pos)
-def byteAt (pos : Nat) : View Nat := fun cd => pure (cd.byteAt pos)
-def callValue : View U256 := fun cd => pure (@Surface.callValue ⟨cd⟩)
-def calldataLength : View Nat := fun cd => pure (dataSize cd)
-def readScalar (start size : Nat) : View Bytes32 :=
+namespace Pure
+/-- Give pure helpers in a Pure the same calldata as its monadic reads. -/
+def withCall (body : [CallCtx] → Pure α) : Pure α := fun cd => @body ⟨cd⟩ cd
+def withChain (f : [ChainCtx] → α) : Pure α := fun cd => pure (@f ⟨cd.chain⟩)
+def context : Pure Call := fun cd => pure cd
+def fail {α : Type} (data : List Nat := []) : Pure α := throw data
+def loadWord (pos : Nat) : Pure Nat := fun cd => pure (cd pos)
+def wordAt (pos : Nat) : Pure U256 := fun cd => pure (Word256.read cd pos)
+def byteAt (pos : Nat) : Pure Nat := fun cd => pure (cd.byteAt pos)
+def callValue : Pure U256 := fun cd => pure (@Surface.callValue ⟨cd⟩)
+def calldataLength : Pure Nat := fun cd => pure (dataSize cd)
+def readScalar (start size : Nat) : Pure Bytes32 :=
   fun cd => pure (@Surface.readScalar ⟨cd⟩ start size)
-def keccakBytes (off len : Nat) : View Bytes32 :=
+def keccakBytes (off len : Nat) : Pure Bytes32 :=
   fun cd => pure (@Surface.keccakBytes ⟨cd⟩ off len)
 def keccakWord (x : U256) := keccak x
-def keccakWords (xs : List U256) : View Bytes32 := fun cd => pure (@Surface.keccakWords ⟨cd.chain⟩ xs)
-def keccakNat (words : List Nat) : View Nat := fun cd => pure (Tarn.keccak cd words)
-def keccakArray (xs : Array Nat) (start count width : Nat) : View Nat :=
+def keccakWords (xs : List U256) : Pure Bytes32 := fun cd => pure (@Surface.keccakWords ⟨cd.chain⟩ xs)
+def keccakNat (words : List Nat) : Pure Nat := fun cd => pure (Tarn.keccak cd words)
+def keccakArray (xs : Array Nat) (start count width : Nat) : Pure Nat :=
   fun cd => pure (Tarn.keccakBytes cd (arrBytes xs start count width))
-def keccakPacked (parts : List (Nat × Nat × Nat)) : View Nat :=
+def keccakPacked (parts : List (Nat × Nat × Nat)) : Pure Nat :=
   fun cd => pure (keccakOf cd parts)
-def keccakPrefixArray (header : List (Nat × Nat × Nat)) (xs : Array Nat) (off width : Nat) : View Nat :=
+def keccakPrefixArray (header : List (Nat × Nat × Nat)) (xs : Array Nat) (off width : Nat) : Pure Nat :=
   fun cd => pure (@Surface.keccakPrefixArray ⟨cd.chain⟩ header xs off width)
-def keccakPrefixRange (header : List (Nat × Nat × Nat)) (xs : Array Nat) (start count off width : Nat) : View Nat :=
+def keccakPrefixRange (header : List (Nat × Nat × Nat)) (xs : Array Nat) (start count off width : Nat) : Pure Nat :=
   fun cd => pure (@Surface.keccakPrefixRange ⟨cd.chain⟩ header xs start count off width)
-def keccakPrefixSlice (word : Nat) (s : BytesSlice) : View Nat :=
+def keccakPrefixSlice (word : Nat) (s : BytesSlice) : Pure Nat :=
   fun cd => pure (@Surface.keccakPrefixSlice ⟨cd⟩ word s)
 
-def foldRange (lo hi : Nat) (init : α) (step : Nat → α → View α) : View α :=
+def foldRange (lo hi : Nat) (init : α) (step : Nat → α → Pure α) : Pure α :=
   fun cd =>
     let count := hi - lo
     Core.rangeMay count init fun r a => do return .yield (← step (hi - min r count) a cd)
 
-def mapRange [Inhabited α] (n : Nat) (f : Nat → View α) : View (Array α) :=
+def mapRange [Inhabited α] (n : Nat) (f : Nat → Pure α) : Pure (Array α) :=
   foldRange 0 n (Array.replicate n default) fun i xs => do return xs.set! i (← f i)
 
-end View
+end Pure
 
-def BytesSlice.readBytes18 (s : BytesSlice) (i : Nat) : View Bytes18 := do
-  return ⟨← View.loadWord (wadd s.off i)⟩
-def BytesSlice.readBytes4 (s : BytesSlice) (i : Nat) : View Bytes4 := do
-  return ⟨← View.loadWord (wadd s.off i)⟩
-def readU32 (pos : Nat) : View Nat := fun cd => pure (wshr 224 (cd pos))
-def readU16 (pos : Nat) : View Nat := fun cd => pure (wshr 240 (cd pos))
+def BytesSlice.readBytes18 (s : BytesSlice) (i : Nat) : Pure Bytes18 := do
+  return ⟨← Pure.loadWord (wadd s.off i)⟩
+def BytesSlice.readBytes4 (s : BytesSlice) (i : Nat) : Pure Bytes4 := do
+  return ⟨← Pure.loadWord (wadd s.off i)⟩
+def readU32 (pos : Nat) : Pure Nat := fun cd => pure (wshr 224 (cd pos))
+def readU16 (pos : Nat) : Pure Nat := fun cd => pure (wshr 240 (cd pos))
 
 end Tarn.Surface
 
 def Tarn.Bytes32.high18 (x : Tarn.Bytes32) : Tarn.Surface.Bytes18 := ⟨x.val⟩
 
--- When writing View algorithms on packed Nat lanes and array indices,
+-- When writing Pure algorithms on packed Nat lanes and array indices,
 -- use word semantics. U256 and other types keep their own instances.
-namespace Tarn.Surface.View
+namespace Tarn.Surface.Pure
 scoped instance (priority := high) : Add Nat := ⟨wadd⟩
 scoped instance (priority := high) : Sub Nat := ⟨wsub⟩
 scoped instance (priority := high) : Mul Nat := ⟨wmul⟩
@@ -457,10 +457,10 @@ scoped instance (priority := high) : OrOp Nat := ⟨wor⟩
 scoped instance (priority := high) : XorOp Nat := ⟨wxor⟩
 scoped instance (priority := high) : ShiftLeft Nat := ⟨fun x i => wshl i x⟩
 scoped instance (priority := high) : ShiftRight Nat := ⟨fun x i => wshr i x⟩
-end Tarn.Surface.View
+end Tarn.Surface.Pure
 
 namespace Tarn.Surface
-def bytes32At (pos : Nat) : View Bytes32 := fun cd => pure (Word256.read cd pos)
+def bytes32At (pos : Nat) : Pure Bytes32 := fun cd => pure (Word256.read cd pos)
 def lane16 (x : Bytes32) (i : Nat) := wand (wshr (wsub 240 (wmul 16 i)) x.val) 65535
 def keyNibble (x : Bytes32) (i : Nat) := wshr 252 (wshl (wmul i 4) x.val)
 def pathBits (x : Bytes32) (depth shift : Nat) := wshl shift (wshr shift (wshl (wmul 4 depth) x.val))

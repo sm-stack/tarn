@@ -3,7 +3,7 @@ open scoped Tarn.Surface.Unchecked
 namespace Tarn.TypesTest
 open Tarn.Surface
 
-def readAt (xs : CallArray U256) (i : Nat) : View U256 := tarn_do
+def readAt (xs : CallArray U256) (i : Nat) : Pure U256 := tarn_do
   let x ← xs.get i
   return x
 

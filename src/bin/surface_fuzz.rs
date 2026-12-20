@@ -344,14 +344,14 @@ fn stages(r: &mut Rng) -> Method {
     let rejected = 1 + r.pick(4) as u64;
     Method {
         shape: format!("nested require(x < {limit}, x != {rejected})"),
-        source: format!(r#"@[internal] def innerStage (a : Array Nat) (x : Nat) : View Nat := tarn_do
+        source: format!(r#"@[internal] def innerStage (a : Array Nat) (x : Nat) : Pure Nat := tarn_do
   require! decide (x < {limit}), []
   return Tarn.wadd (← a[0]) x
-@[internal] def outerStage (a : Array Nat) (x : Nat) : View Nat := tarn_do
+@[internal] def outerStage (a : Array Nat) (x : Nat) : Pure Nat := tarn_do
   let y ← innerStage a x
   require! decide (x ≠ {rejected}), []
   return Tarn.wadd y x
-@[external] def staged (x : U256) : View U256 := tarn_do
+@[external] def staged (x : U256) : Pure U256 := tarn_do
   let a := #[x.val, x.val]
   let z ← outerStage a x.val
   return ⟨Tarn.wadd z 1, by exact Nat.mod_lt _ (by decide)⟩

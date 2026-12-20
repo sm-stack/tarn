@@ -24,7 +24,7 @@ Rust can fail a build, whereas wrong bytecode is rejected by the kernel.
    generates around it. This defines the specification in the final theorem.
 2. **Frontend and single IR.** Lean elaborates `tarn_do` with standard `do`.
    The reader proves its normalization to `Tarn.Core` operations.
-   All `View` and `May` contracts lower through one imperative IR pipeline
+   All `Pure` and `May` contracts lower through one imperative IR pipeline
    (`Core -> Ap -> ApPass -> ArrPlain`), and the reader proves the IR
    interpreter equation against your Lean source.
 3. **Rust optimizer.** Lowers the kernel graph, searches stack layouts, and

@@ -7,7 +7,7 @@ open scoped Tarn.Surface.WordOps
 -- The gas comparison measures a bare entry with no selector check.
 def bitLength (x : U256) : Nat := 256 - leadingZeros x.val
 
-def bitLengthEntry (x : U256) : View Nat := tarn_do
+def bitLengthEntry (x : U256) : Pure Nat := tarn_do
   return 256 - Tarn.wclz x.val
 
 theorem bitLengthEntry_eq (x : U256) (cd : Tarn.Call) :
@@ -49,7 +49,7 @@ def scan128 (x : Nat) :=
   let s := if x < 0x100000000000000000000000000000000 then 0 else 128
   s + scan128 (x >>> s)
 
-def scan256Entry (x : Nat) : View Nat := tarn_do
+def scan256Entry (x : Nat) : Pure Nat := tarn_do
   return scan256 x
 
 end

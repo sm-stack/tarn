@@ -968,7 +968,7 @@ fn init_surface_named_routes() {
     for expected in [
         "open Tarn.Surface",
         "@[external]",
-        "(a b : U256) : View U256",
+        "(a b : U256) : Pure U256",
         "require!",
         "tarn_do",
         "let sum ← a + b",

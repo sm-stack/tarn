@@ -8,7 +8,7 @@ namespace Bridge
 set_option maxHeartbeats 1200000
 
 section
-open Tarn.Surface.View
+open Tarn.Surface.Pure
 theorem opAdd (x y : Nat) : x + y = wadd x y := rfl
 theorem opMul (x y : Nat) : x * y = wmul x y := rfl
 theorem opSub (x y : Nat) : x - y = wsub x y := rfl

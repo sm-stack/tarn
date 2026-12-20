@@ -103,7 +103,7 @@ theorem requireEnd_revert (cd : Call) (pos : Nat) (h : dataSize cd ≠ pos) :
 
 end Tarn.Cursor
 
-namespace Tarn.Surface.View
+namespace Tarn.Surface.Pure
 
 scoped notation "Cursor.afterSelector" => Tarn.Cursor.afterSelector
 
@@ -111,18 +111,18 @@ scoped notation "Cursor.afterSelector" => Tarn.Cursor.afterSelector
 -- when a cursor is applied to a partially evaluated Core continuation.
 open scoped Tarn.Prelude in
 scoped macro "Cursor.remaining" : term =>
-  `(fun (pos : Nat) => (fun cd => Cursor.remaining cd pos : View Nat))
+  `(fun (pos : Nat) => (fun cd => Cursor.remaining cd pos : Pure Nat))
 
 open scoped Tarn.Prelude in
 scoped macro "Cursor.skip" : term =>
-  `(fun (pos len : Nat) => (fun cd => Cursor.skip cd pos len : View Nat))
+  `(fun (pos len : Nat) => (fun cd => Cursor.skip cd pos len : Pure Nat))
 
 -- Reuse the count-before-scaling checks and zero-length failure mask.
 open Lean in
 private def take (width : Nat) : MacroM Term := do
   let read ← Tarn.Prelude.view width
   `(fun (pos count limit : Nat) =>
-    (fun cd => $read cd pos count limit : View ((Nat × Nat) × Nat)))
+    (fun cd => $read cd pos count limit : Pure ((Nat × Nat) × Nat)))
 
 scoped macro "Cursor.takeBytes" : term => take 1
 scoped macro "Cursor.takeWords" : term => take 32
@@ -134,7 +134,7 @@ private def scalar (width : Nat) : MacroM Term := do
   `(fun (pos : Nat) => (fun cd => do
     let next ← Cursor.skip pos $(quote width) cd
     let word := cd pos
-    return ($value, next) : View (Nat × Nat)))
+    return ($value, next) : Pure (Nat × Nat)))
 
 scoped macro "Cursor.u8" : term => scalar 1
 scoped macro "Cursor.u16" : term => scalar 2
@@ -147,6 +147,6 @@ scoped notation "Cursor.bytes32" => Cursor.u256
 
 open scoped Tarn.Prelude in
 scoped macro "Cursor.requireEnd" : term =>
-  `(fun (pos : Nat) => (fun cd => Cursor.requireEnd cd pos : View Unit))
+  `(fun (pos : Nat) => (fun cd => Cursor.requireEnd cd pos : Pure Unit))
 
-end Tarn.Surface.View
+end Tarn.Surface.Pure

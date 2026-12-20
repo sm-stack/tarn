@@ -1,5 +1,5 @@
 import Tables
-open Tarn.Surface Tarn.Surface.View
+open Tarn.Surface Tarn.Surface.Pure
 open scoped Tarn.Surface.WordOps
 
 private abbrev highMask := laneMask <<< 128
@@ -99,7 +99,7 @@ private def keccakRound (s : Lanes) (rc : Nat) : Lanes :=
 
 -- Pair adjacent rounds explicitly so all three permutations share
 -- the same loop shape and the same order of round constants.
-def rounds (input : Lanes) : View Lanes := tarn_do
+def rounds (input : Lanes) : Pure Lanes := tarn_do
   let mut s := input
   -- Each pair reads two consecutive entries of the 24-word table.
   unchecked do

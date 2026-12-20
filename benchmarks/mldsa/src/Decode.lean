@@ -1,30 +1,30 @@
 import Ntt
 import Keccak
-open Tarn.Surface Tarn.Surface.View
+open Tarn.Surface Tarn.Surface.Pure
 open scoped Tarn.Surface.WordOps
 
 -- HintBitUnpack, Algorithm 21. Check the cumulative weight, strict
 -- ordering in each row, and zero padding after the last used index.
-def hints : View (Array Nat) := tarn_do
+def hints : Pure (Array Nat) := tarn_do
   unchecked do
     let start := keyBytes + hintOffset
     let mut masks := Array.replicate K 0
     let mut pos := 0
     for row in [0:K] do
-      let stop ← View.byteAt (start+OMEGA+row)
+      let stop ← Pure.byteAt (start+OMEGA+row)
       require! stop <= OMEGA
       require! pos <= stop
       let mut prev := 0
       let mut mask := 0
       for j in [0:stop-pos] do
-        let k ← View.byteAt (start+pos+j)
+        let k ← Pure.byteAt (start+pos+j)
         require! prev <= k
         prev := k+1
         mask := mask ||| (1 <<< k)
       masks[row] := mask
       pos := stop
     for i in [0:OMEGA-pos] do
-      require! (← View.byteAt (start+pos+i)) == 0
+      require! (← Pure.byteAt (start+pos+i)) == 0
     return masks
 
 private abbrev lanes : Nat := 1 + (1 <<< 51) + (1 <<< 102) + (1 <<< 153)
@@ -47,15 +47,15 @@ private def coefficient (v pos neg i : Nat) :=
   x ||| (y <<< 204)
 
 -- Algorithm 27. Decode two coefficients per polynomial per iteration.
-def unpack (pos neg : Nat) : View (Array Nat) := tarn_do
+def unpack (pos neg : Nat) : Pure (Array Nat) := tarn_do
   unchecked do
     let mut z := Array.replicate N 0
     for j in [0:N/2] do
       let i := 2*j
       let offset := zBits*i
       let ptr := keyBytes + challengeBytes + (offset >>> 3)
-      let a := ((← View.loadWord ptr) >>> 216) ||| (((← View.loadWord (ptr+zBytes)) >>> 216) <<< 51)
-      let b := ((← View.loadWord (ptr+2*zBytes)) >>> 216) ||| (((← View.loadWord (ptr+3*zBytes)) >>> 216) <<< 51)
+      let a := ((← Pure.loadWord ptr) >>> 216) ||| (((← Pure.loadWord (ptr+zBytes)) >>> 216) <<< 51)
+      let b := ((← Pure.loadWord (ptr+2*zBytes)) >>> 216) ||| (((← Pure.loadWord (ptr+3*zBytes)) >>> 216) <<< 51)
       let raw := reverse5 (a ||| (b <<< 102)) >>> (offset &&& 7)
       let u := raw &&& (lanes*(2*GAMMA1-1))
       let v := (raw >>> zBits) &&& (lanes*(2*GAMMA1-1))
@@ -84,7 +84,7 @@ private def digits (v h : Nat) :=
 
 -- Algorithm 28, w1Encode. Transpose each group of 32 coefficients
 -- into four row-major triples of SHAKE lanes.
-def encode (mu : Lanes) (masks p scratch : Array Nat) : View (Array Nat) := tarn_do
+def encode (mu : Lanes) (masks p scratch : Array Nat) : Pure (Array Nat) := tarn_do
   unchecked do
     -- Reuse the sampler buffer. Its first 17 lanes are overwritten below.
     let mut buf := scratch

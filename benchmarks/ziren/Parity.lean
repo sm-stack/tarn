@@ -5,7 +5,7 @@ open Tarn E4
 -- Differential checks for the native replay executable.
 namespace Parity
 
-open Tarn.Surface.View in
+open Tarn.Surface.Pure in
 def legacy (x y : Nat) : Nat × Bool :=
   let (a,b) := splitPair x
   let (c,d) := splitPair y

@@ -28,15 +28,15 @@ Only use wrapping math or unchecked reads when the bound is established independ
 
 ### Memory arrays
 - Allocate with `let mut a := Array.replicate N init`, read `let x ← a[i]`, update `a[i] := x`.
-- Inside `tarn_do` (`View`), indexing is bounds-checked (`Panic(0x32)`). Memory array aliasing is rejected.
+- Inside `tarn_do` (`Pure`), indexing is bounds-checked (`Panic(0x32)`). Memory array aliasing is rejected.
 
 ### `CallArray.get` vs `CallArray.getUnchecked`
 ```lean
-def readCallAt (xs : CallArray U256) (i : Nat) : View U256 := tarn_do
-  let x ← xs.get i   -- checked View U256, reverts Panic(0x32) if i >= xs.len
+def readCallAt (xs : CallArray U256) (i : Nat) : Pure U256 := tarn_do
+  let x ← xs.get i   -- checked Pure U256, reverts Panic(0x32) if i >= xs.len
   return x
 ```
-- `CallArray.getUnchecked` requires `[CallCtx]` (supplied via `View.withCall`) and performs a raw calldata word read without bounds checks. Use only when `i < xs.len` is already established.
+- `CallArray.getUnchecked` requires `[CallCtx]` (supplied via `Pure.withCall`) and performs a raw calldata word read without bounds checks. Use only when `i < xs.len` is already established.
 
 ### Strict ABI Decoder (stricter than `solc`)
 - Rejects nonzero `msg.value`, unknown selectors, and truncated heads.

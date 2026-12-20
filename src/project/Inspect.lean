@@ -48,7 +48,7 @@ run_cmd do
       used.contains ``Tarn.Surface.Word || used.contains ``Tarn.Domain.word
     let wrapping (inst : String) := used.contains (`Tarn ++ ("w" ++ inst.toLower).toName) ||
       used.any fun c => match c with
-        | .str ns id => [`Tarn.Word256, `Tarn.Address, `Tarn.Surface.View, `Tarn.Surface.Unchecked].contains ns &&
+        | .str ns id => [`Tarn.Word256, `Tarn.Address, `Tarn.Surface.Pure, `Tarn.Surface.Unchecked].contains ns &&
             (id.startsWith ("inst" ++ inst) || id.startsWith ("instH" ++ inst))
         | _ => false
     let rec visit (_stx : Syntax) (_checked _raw : Bool) : IO Unit := do

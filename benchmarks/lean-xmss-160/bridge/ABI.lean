@@ -15,7 +15,7 @@ def ValidABI (cd : Call) : Prop :=
   (wshr 64 (cd.word 172) = 0 ∧ wshr 64 (cd.word 268) = 0) ∧ wshr 192 (cd.word 2588) = 0
 
 private theorem revert_view (cd : Call) :
-    (throw [] : View Unit) cd = .error [] := rfl
+    (throw [] : Pure Unit) cd = .error [] := rfl
 
 private theorem pass {p : Prop} [Decidable p] {x : May (List Nat)} {ys : List Nat} :
     (if p then Except.error [] else x) = .ok ys ↔ ¬ p ∧ x = .ok ys := by
@@ -24,8 +24,8 @@ private theorem pass {p : Prop} [Decidable p] {x : May (List Nat)} {ys : List Na
 theorem decode (cd : Call) (ys : List Nat) :
     _root_.verify cd = .ok ys ↔ ValidABI cd ∧ [accepts cd] = ys := by
   have value : (@Tarn.Surface.callValue ⟨cd⟩ == 0) = decide (Tarn.callValue cd = 0) := rfl
-  simp only [_root_.verify, bind, pure, Except.bind, Except.pure, View.calldataLength,
-    View.callValue, readU32, View.context, value, opShr, ite_apply, revert_view, pass,
+  simp only [_root_.verify, bind, pure, Except.bind, Except.pure, Pure.calldataLength,
+    Pure.callValue, readU32, Pure.context, value, opShr, ite_apply, revert_view, pass,
     Bool.not_eq_true', decide_eq_true_eq, Bool.eq_false_iff, not_not,
     Bool.and_eq_true, beq_iff_eq, Except.ok.injEq, ValidABI, and_assoc]
 

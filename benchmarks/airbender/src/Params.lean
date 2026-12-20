@@ -33,7 +33,7 @@ def delta := State.mem 8
 
 -- Mark a completed update at the boundary of a counted loop.
 def store (s : Array Nat)
-    (i value : Nat) : View (Array Nat) := tarn_do
+    (i value : Nat) : Pure (Array Nat) := tarn_do
   unchecked do
     let mut output := s
     output[i] := value
@@ -60,12 +60,12 @@ def padded [CallCtx] (run : Run) :=
   Tarn.wiszero ((loadWord (run.stop-1) >>> 248) &&& ((1 <<< bits)-1))
 
 -- Each pair is a big-endian 246-bit window, possibly straddling a byte.
-def decodePair (pos i : Nat) : View (Nat × Nat × Nat) := tarn_do
+def decodePair (pos i : Nat) : Pure (Nat × Nat × Nat) := tarn_do
   -- Bind the caller's cursor before computing the bit offset.
   let base := pos
   let bit := 246*i
   let shift := 10-(bit &&& 7)
-  let w := (← View.loadWord (base+(bit >>> 3))) >>> shift
+  let w := (← Pure.loadWord (base+(bit >>> 3))) >>> shift
   let a := (w >>> 123) &&& mask
   let b := w &&& mask
   return (a, b, wlt a p &&& wlt b p)
@@ -78,8 +78,8 @@ def swapLanes (w : Nat) :=
   ((t >>> 16) &&& b) ||| ((t &&& b) <<< 16)
 
 def work (h : Nat)
-    (pos bits : Nat) : View (Nat × Nat) := tarn_do
-  let d ← View.keccakPrefixSlice h ⟨pos, 8⟩
+    (pos bits : Nat) : Pure (Nat × Nat) := tarn_do
+  let d ← Pure.keccakPrefixSlice h ⟨pos, 8⟩
   return (d, Tarn.wiszero (d >>> (256-bits)))
 
 end Airbender

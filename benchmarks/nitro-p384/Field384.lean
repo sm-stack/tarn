@@ -105,36 +105,36 @@ def mul (a b : F) := field (mulLimbs a.hi a.lo b.hi b.lo)
 def sq (a : F) : F := mul a a
 
 -- Both MODEXP layouts have a 64-byte output and nine input words.
-def power (baseLen expLen a b c d mh ml : Nat) : View (Nat × Nat) := tarn_do
+def power (baseLen expLen a b c d mh ml : Nat) : Pure (Nat × Nat) := tarn_do
   let words := #[baseLen, expLen, 64, a, b, c, d, mh, ml]
   let some hi ← preArray .modexp words 0 9 1 | revert! []
   let some lo ← preArray .modexp words 0 9 2 | revert! []
   return (hi, lo)
 
-def scalarMul (ah al bh bl : Nat) : View (Nat × Nat) := tarn_do
+def scalarMul (ah al bh bl : Nat) : Pure (Nat × Nat) := tarn_do
   let (hi, mid, lo) := wide ah al bh bl
   power 96 32 hi mid lo 1 n.hi n.lo
 
 -- Fermat, for m = n or p (both have low word > 2).
-def inverse (ah al mh ml : Nat) : View (Nat × Nat) := tarn_do
+def inverse (ah al mh ml : Nat) : Pure (Nat × Nat) := tarn_do
   power 64 64 ah al mh (ml - 2) mh ml
 
-def read384 (off : Nat) : View F := tarn_do
-  let top ← View.loadWord off
-  let lo ← View.loadWord (Tarn.wadd off 16)
+def read384 (off : Nat) : Pure F := tarn_do
+  let top ← Pure.loadWord off
+  let lo ← Pure.loadWord (Tarn.wadd off 16)
   return ⟨top >>> 128, lo⟩
 
-def readHash (hash : BytesSlice) : View F := tarn_do
+def readHash (hash : BytesSlice) : Pure F := tarn_do
   require! hash.len <= 48, stringPayload "U384: not 384"
   -- Load ending at the slice boundary. Mask bytes before the digest.
   let stop := Tarn.wadd hash.off hash.len
-  let hi ← View.loadWord (Tarn.wsub stop 48)
-  let lo ← View.loadWord (Tarn.wsub stop 32)
+  let hi ← Pure.loadWord (Tarn.wsub stop 48)
+  let lo ← Pure.loadWord (Tarn.wsub stop 32)
   let bits : Limb := hash.len * 8
   return ⟨(hi >>> 128) &&& ((1 <<< (bits - 256)) - 1) * (1 - carry bits 256),
           lo &&& ((1 <<< bits) - 1)⟩
 
-def inputs (signature pubKey : BytesSlice) : View (F × F × Point) := tarn_do
+def inputs (signature pubKey : BytesSlice) : Pure (F × F × Point) := tarn_do
   require! signature.len == 96 && pubKey.len == 96, stringPayload "U384: not 768"
   let r ← read384 signature.off
   let s ← read384 (Tarn.wadd signature.off 48)

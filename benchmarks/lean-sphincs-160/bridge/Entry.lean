@@ -92,7 +92,7 @@ theorem decode (cd : Call) (h : Canonical cd) :
     rw [h.value]
     decide
   simp only [_root_.verify, bind, pure, Except.bind, Except.pure,
-    View.calldataLength, View.callValue, readU32, View.loadWord, View.context,
+    Pure.calldataLength, Pure.callValue, readU32, Pure.loadWord, Pure.context,
     Bool.not_true, Bool.false_eq_true, ite_false, beq_self_eq_true, dataSize, h.size, value, h.selector, opAdd, opShl, h.seed, h.tail,
     show wadd 160 4 = 164 by decide, h.length, show S160.sigBytes = 6772 by decide,
     show 6980 % 2^256 = 6980 by decide, show decide (6980 ≥ 164) = true by decide,
@@ -128,7 +128,7 @@ theorem accepted_root (cd : Call) (seed root m0 m1 pos : Nat)
   exact (congrArg (fun x => wshl 96 (wshr 96 x)) ok.2.symm).trans ((pad _).trans ok.2)
 
 private theorem revert_view (cd : Call) :
-    (throw [] : View Unit) cd = .error [] := rfl
+    (throw [] : Pure Unit) cd = .error [] := rfl
 
 private theorem pass {p : Prop} [Decidable p] {x : May (List Nat)} :
     (if p then Except.error [] else x) = .ok [1] ↔ ¬ p ∧ x = .ok [1] := by
@@ -138,7 +138,7 @@ theorem decode_success (cd : Call) (ok : contract.entry cd = .ok [1]) :
     ValidABI cd ∧ accepts cd (cd.word 4) (cd.word 36) (cd.word 68) (cd.word 100)
       (sigStart cd) = 1 := by
   simp only [contract.entry, verify.asWords, _root_.verify, bind, pure, Except.bind, Except.pure,
-    View.calldataLength, View.callValue, readU32, View.loadWord, View.context,
+    Pure.calldataLength, Pure.callValue, readU32, Pure.loadWord, Pure.context,
     revert_view, pass, not_not, Except.ok.injEq, List.cons.injEq, and_true, opAdd, opShl,
     ite_apply, Bool.not_eq_true', beq_eq_false_iff_ne, decide_eq_false_iff_not] at ok
   obtain ⟨hv, hs, hh, ho, hw, _, hb, ok⟩ := ok

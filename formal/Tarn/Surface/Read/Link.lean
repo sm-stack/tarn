@@ -126,7 +126,7 @@ private theorem resumeContext {β : Type} (x : Call) (k : Call → May β) :
 def inlineLink (rhs primary : Expr) (caller : Name := .anonymous) (closedCaller := false) : MetaM Expr := do
   let env ← getEnv
   let mut rules : SimpTheorems := {}
-  for lemma in [``Surface.View.runPure, ``Surface.View.runIf, ``Surface.View.runBind, ``Surface.View.runThrow,
+  for lemma in [``Surface.Pure.runPure, ``Surface.Pure.runIf, ``Surface.Pure.runBind, ``Surface.Pure.runThrow,
       ``bindOk, ``bindError, ``hashSuffix, ``bind_assoc, ``pure_bind, ``idBind, ``bindIf, ``pureStepIf, ``Nat.beq_eq, ``Nat.beq_eq_true_eq, ``chooseEq,
       ``chooseNe, ``chooseLt, ``chooseLe, ``raiseBind, ``testNot, ``decide_eq_true_eq, ``Bool.not_eq_true, ``decide_eq_false_iff_not] do
     rules ← rules.addConst lemma
@@ -187,7 +187,7 @@ def inlineLink (rhs primary : Expr) (caller : Name := .anonymous) (closedCaller 
         let ty ← inferType neg
         return ← apply (mkApp neg (← mkDecideProof ty.bindingDomain!))
     if e.isAppOfArity ``Id.run 2 then return ← apply (mkApp2 (mkConst ``runId) (e.getArg! 0) e.appArg!)
-    if e.isAppOfArity ``Pure.pure 4 && (e.getArg! 0).isConstOf ``Id then
+    if e.isAppOfArity ``_root_.Pure.pure 4 && (e.getArg! 0).isConstOf ``Id then
       return ← apply (mkApp2 (mkConst ``pureId) (e.getArg! 2) e.appArg!)
     if e.isAppOfArity ``Bind.bind 6 then
       let x := e.getArg! 4
@@ -421,7 +421,7 @@ private def sameBindProof (l r h : Expr) (go : Expr → Expr → Expr → MetaM 
 private partial def linkTests (lhs src : Expr) : MetaM Expr := do
   if src.isAppOfArity ``Except.bind 5 then
     let x := src.getArg! 3
-    if x.isAppOfArity ``Pure.pure 4 || x.isAppOfArity ``Except.ok 3 then
+    if x.isAppOfArity ``_root_.Pure.pure 4 || x.isAppOfArity ``Except.ok 3 then
       return ← linkTests lhs (src.appArg!.beta #[x.appArg!])
   let choice := src.isAppOfArity ``_root_.ite 5
   unless choice || src.getAppFn.isFVar || src.isAppOf ``Except.bind do return ← mkEqRefl src
@@ -545,7 +545,7 @@ partial def linkTurn (goal : MVarId) (fields : List Expr) (cont : Bool := false)
       goal.assign (← cutLink (← goal.getType) pr)
       return
     let post : Simp.Simproc := fun e => do
-      if e.isAppOfArity ``encTurn 4 && (e.appArg!.isAppOfArity ``Pure.pure 4 || e.appArg!.isAppOfArity ``Except.ok 3) then
+      if e.isAppOfArity ``encTurn 4 && (e.appArg!.isAppOfArity ``_root_.Pure.pure 4 || e.appArg!.isAppOfArity ``Except.ok 3) then
         let x := e.appArg!.appArg!
         if x.isAppOf ``ForInStep.yield || x.isAppOf ``ForInStep.done then
           let lemma := if x.isAppOf ``ForInStep.yield then ``encYield else ``encDone
@@ -572,7 +572,7 @@ partial def linkTurn (goal : MVarId) (fields : List Expr) (cont : Bool := false)
     let methods := Simp.mkDefaultMethodsCore #[]
     let rhs ← if rhs.isAppOf ``encTurn || rhs.isAppOf ``encStep then do
       -- A kept frame can leave lets around the turn’s final conditional.
-      let step ← withCanUnfoldPred (fun _ c => pure (![ ``Bind.bind, ``Except.bind, ``_root_.ite, ``Pure.pure,
+      let step ← withCanUnfoldPred (fun _ c => pure (![ ``Bind.bind, ``Except.bind, ``_root_.ite, ``_root_.Pure.pure,
         ``Except.ok, ``loopExc, ``ForInStep.yield, ``ForInStep.done ].contains c.name)) (headForm rhs.appArg!)
       pure (mkApp rhs.appFn! step.consumeMData)
     else pure rhs
@@ -596,16 +596,16 @@ partial def linkPure (lhs src : Expr) : MetaM Expr := do
     return ← mkEqTrans (← linkPure lhs (← inferType h).appFn!.appArg!) h
   if src.isAppOfArity ``Except.bind 5 then
     let x := src.getArg! 3
-    if x.isAppOfArity ``Pure.pure 4 || x.isAppOfArity ``Except.ok 3 then
+    if x.isAppOfArity ``_root_.Pure.pure 4 || x.isAppOfArity ``Except.ok 3 then
       return ← linkPure lhs (src.appArg!.beta #[x.appArg!])
   if !containsLoop src && !src.getUsedConstants.contains ``Bind.bind &&
       !src.getUsedConstants.contains ``loopId then return ← linkTests lhs src
   unless src.isAppOf ``Bind.bind || src.isAppOf ``Except.bind || src.isAppOf ``_root_.ite || src.isAppOf ``encStep || src.isAppOf ``encTurn do
-    let v ← withCanUnfoldPred (fun _ c => pure (![ ``Bind.bind, ``_root_.ite, ``loopExc, ``loopId, ``Pure.pure, ``Except.ok ].contains c.name)) (headForm src)
+    let v ← withCanUnfoldPred (fun _ c => pure (![ ``Bind.bind, ``_root_.ite, ``loopExc, ``loopId, ``_root_.Pure.pure, ``Except.ok ].contains c.name)) (headForm src)
     if v != src then return ← linkPure lhs v
   if src.isAppOfArity ``Bind.bind 6 && !(src.getArg! 4).isAppOf ``loopExc then
     let x := src.getArg! 4
-    let v ← withCanUnfoldPred (fun _ c => pure (![ ``Bind.bind, ``_root_.ite, ``loopExc, ``loopId, ``Pure.pure, ``Except.ok ].contains c.name)) (headForm x)
+    let v ← withCanUnfoldPred (fun _ c => pure (![ ``Bind.bind, ``_root_.ite, ``loopExc, ``loopId, ``_root_.Pure.pure, ``Except.ok ].contains c.name)) (headForm x)
     if v.isAppOfArity ``_root_.ite 5 then
       let h := mkAppN (mkConst ``bindIf) #[src.getArg! 2,src.getArg! 3,src.getArg! 0,src.getArg! 1,
         v.getArg! 1,v.getArg! 2,v.getArg! 3,v.appArg!,src.appArg!]
@@ -625,7 +625,7 @@ partial def linkPure (lhs src : Expr) : MetaM Expr := do
     if a.isAppOf ``Except.ok then
       let eq := mkAppN (mkConst ``constBind) #[src.getArg! 2,src.getArg! 3,src.getArg! 4,a.appArg!,src.appArg!,← mkEqRefl a]
       return ← mkEqTrans (← linkPure lhs (mkApp src.appArg! a.appArg!).headBeta) (← mkEqSymm eq)
-  if src.isAppOfArity ``Bind.bind 6 && ((src.getArg! 4).isAppOfArity ``Pure.pure 4 || (src.getArg! 4).isAppOfArity ``Except.ok 3) then
+  if src.isAppOfArity ``Bind.bind 6 && ((src.getArg! 4).isAppOfArity ``_root_.Pure.pure 4 || (src.getArg! 4).isAppOfArity ``Except.ok 3) then
     let a := (src.getArg! 4).appArg!
     let pr ← linkPure lhs (mkApp src.appArg! a).headBeta
     if tarn.scalarFrames.get (← getOptions) then

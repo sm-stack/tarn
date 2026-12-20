@@ -1,6 +1,6 @@
 import Decode
 import Shake
-open Tarn.Surface Tarn.Surface.View
+open Tarn.Surface Tarn.Surface.Pure
 open scoped Tarn.Surface.WordOps
 
 -- Convert four little-endian SHAKE lanes back to a calldata word.
@@ -11,9 +11,9 @@ def commitment (a b c d : Nat) : Nat :=
     Calldata is the authenticated Fireblocks payload (tr, t1Hat, AHat),
     followed by sigEncode and the raw message. The caller checks the blob
     and signature lengths before concatenation. Only a true return accepts. -/
-def verify : View (List Nat) := tarn_do
-  require! (← View.callValue) == 0
-  let size ← View.calldataLength
+def verify : Pure (List Nat) := tarn_do
+  require! (← Pure.callValue) == 0
+  let size ← Pure.calldataLength
   require! size >= messageOffset
   -- Decode hints and c̃, sample the challenge, unpack z and check its norm.
   let h ← hints
@@ -28,4 +28,4 @@ def verify : View (List Nat) := tarn_do
   let preimage ← encode mu h w scratch
   let digest ← finalHash preimage
   let expected := commitment digest.a0 digest.a1 digest.a2 digest.a3
-  return [(expected == (← View.loadWord keyBytes)).toNat]
+  return [(expected == (← Pure.loadWord keyBytes)).toNat]

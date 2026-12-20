@@ -53,7 +53,7 @@ The following modules answer different review questions.
 | Question | Source |
 | --- | --- |
 | Which entry, imports and handlers participate? | Project manifest, user modules and `tarn inspect` |
-| What does a surface operation compute? | `PreludeSpec`, `Types`, `View`, `Cursor` |
+| What does a surface operation compute? | `PreludeSpec`, `Types`, `Pure`, `Cursor` |
 | What input checks run? | Expanded wrapper and `PreludeABI` |
 | What output reaches the caller? | Entry, `asWords` or `response`, `DynamicReturn` |
 | Can subcall failure be accepted? | `Precompiles` and each explicit `tryWord` |

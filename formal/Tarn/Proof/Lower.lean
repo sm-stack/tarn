@@ -28,7 +28,7 @@ private theorem boundedTurns {σ : Type} (n : Nat) (f g : Nat → σ → May (Fo
 -- loop's index are in bounds. Keep the Core loop for the action reader.
 private theorem boundedUpdate {α : Type} [Inhabited α] (xs : Array α)
     (f : Nat → Array α → α → α) :
-    Core.forLoop (m := Surface.View) xs.size xs (fun i a =>
+    Core.forLoop (m := Surface.Pure) xs.size xs (fun i a =>
       Core.seq (Core.arrGet a i) fun x =>
         Core.seq (Core.arrSet a i (f i a x)) fun b => Core.ret (.cont b)) =
     Core.forLoop xs.size xs (fun i a => Core.ret (.cont (a.set! i (f i a a[i]!)))) := by
@@ -332,7 +332,7 @@ theorem guardedLength {α : Type} (n cap : Nat) (k : Nat → α) (other : α) :
 
 -- Move the ABI encoder to the return site, where Boolean expressions
 -- are still visible to the flag equations.
-private theorem encodeSeq {α β : Type} (x : Surface.View α) (k : α → Surface.View Bool)
+private theorem encodeSeq {α β : Type} (x : Surface.Pure α) (k : α → Surface.Pure Bool)
     (cd : Call) (pack : Bool → May β) :
     Except.bind (Core.seq x k cd) pack =
       Core.seq x (fun a c => Except.bind (k a c) pack) cd := by
@@ -340,7 +340,7 @@ private theorem encodeSeq {α β : Type} (x : Surface.View α) (k : α → Surfa
   cases x cd <;> rfl
 
 private theorem encodeRet {β : Type} (b : Bool) (cd : Call) (pack : Bool → May β) :
-    Except.bind ((Core.ret b : Surface.View Bool) cd) pack = pack b := by
+    Except.bind ((Core.ret b : Surface.Pure Bool) cd) pack = pack b := by
   rw [Ap.coreRet]; rfl
 
 -- A guarded update can rejoin a pure update before their shared tail.
@@ -399,8 +399,8 @@ def lowerValue (rhs : Expr) (inline : NameSet) (links : Array Name := #[]) (shar
   -- Offset the shared guard's extra branch without changing single-route code.
   if (ABI.routes.getState env).size > 1 then rules ← rules.addConst ``chooseZeroOne
   for lemma in [``ABI.selectWord, ``ABI.selectInt, ``IntN.flag, ``IntN.eqVal, ``IntN.ltVal,
-      ``IntN.leVal, ``IntN.gtVal, ``IntN.geVal, ``Surface.View.runBind, ``Surface.View.runPure, ``Surface.View.runThrow,
-      ``Surface.View.runIf, ``List.cons_append, ``List.nil_append, ``limbIf, ``limbGet, ``limbSet, ``limbReplicate, ``limbLiteral, ``List.map_cons, ``List.map_nil, ``natFlag, ``flagAnd, ``flagOr, ``flagNot, ``flagNe, ``addrLt, ``addrLe, ``addrGt, ``addrGe,
+      ``IntN.leVal, ``IntN.gtVal, ``IntN.geVal, ``Surface.Pure.runBind, ``Surface.Pure.runPure, ``Surface.Pure.runThrow,
+      ``Surface.Pure.runIf, ``List.cons_append, ``List.nil_append, ``limbIf, ``limbGet, ``limbSet, ``limbReplicate, ``limbLiteral, ``List.map_cons, ``List.map_nil, ``natFlag, ``flagAnd, ``flagOr, ``flagNot, ``flagNe, ``addrLt, ``addrLe, ``addrGt, ``addrGe,
       ``Word256.flag, ``Word256.valIf, ``boolEq, ``boolLt, ``boolIf, ``addrFlag, ``fpFlag,
       ``Word256.leVal, ``Word256.geVal, ``Word256.gtVal, ``Word256.eqVal, ``bindIf, ``raiseBind, ``pure_bind, ``bind_assoc] do
     rules ← rules.addConst lemma
@@ -438,7 +438,7 @@ def lowerValue (rhs : Expr) (inline : NameSet) (links : Array Name := #[]) (shar
       if e.isAppOfArity ``Inhabited.default 2 && (e.getArg! 0).isConstOf ``Nat then
         if ← withTransparency .all (isDefEq e (mkNatLit 0)) then
           return .done {expr := mkNatLit 0}
-      if n == ``Surface.View || n.getPrefix == ``Surface.View.runOption || ((`Tarn.Surface).isPrefixOf n && n.getString!.startsWith "inst") then
+      if n == ``Surface.Pure || n.getPrefix == ``Surface.Pure.runOption || ((`Tarn.Surface).isPrefixOf n && n.getString!.startsWith "inst") then
         return ← methods.pre e
       -- Expose checked arithmetic before simplifying its bind continuation.
       if n.getPrefix == ``Surface.Checked.Arithmetic || n == ``Surface.Checked.lift ||
@@ -454,19 +454,19 @@ def lowerValue (rhs : Expr) (inline : NameSet) (links : Array Name := #[]) (shar
       -- inside before lowering their ranges and failure continuations.
       if let some info ← getMatcherInfo? n then
         if info.numDiscrs == 1 && e.getAppNumArgs == info.numParams + info.altInfos.size + 3 &&
-            (e.getArg! info.numParams).isLambda && (e.getArg! info.numParams).bindingBody!.isAppOf ``Surface.View then
+            (e.getArg! info.numParams).isLambda && (e.getArg! info.numParams).bindingBody!.isAppOf ``Surface.Pure then
           let i := info.numParams + 1
           let x := e.getArg! i
           let t ← inferType x
           if t.isAppOf ``Option && !x.isAppOf ``Option.some && !x.isAppOf ``Option.none then
             let f ← withLocalDeclD `v t fun v =>
               mkLambdaFVars #[v] (mkAppN e.getAppFn (e.appFn!.getAppArgs.set! i v))
-            let pr ← mkAppM ``Surface.View.runOption #[x,f,e.appArg!]
+            let pr ← mkAppM ``Surface.Pure.runOption #[x,f,e.appArg!]
             return .visit {expr := (← inferType pr).appArg!, proof? := some pr}
       -- Unfold only the packed-lane instances selected by the source.
       -- Ordinary Nat expressions retain Lean's arithmetic and its bounds checks.
       if e.getAppNumArgs == 6 && (e.getArg! 0).isConstOf ``Nat &&
-          (e.getArg! 3).getUsedConstants.any (·.getPrefix == ``Surface.View) then
+          (e.getArg! 3).getUsedConstants.any (·.getPrefix == ``Surface.Pure) then
         let v ← withCanUnfoldPred (fun _ c => pure (c.name.getPrefix != `Tarn)) (boundedHead e)
         if v != e then return .visit {expr := v}
       if inline.contains n || n == ``CallArray.get || n == ``CallArray.Reader.read || ((`Tarn.Surface).isPrefixOf n && !plainFn.hasTag env n) || n == ``currentCall || n == ``hashTwo || n == ``Word256.read || n == ``IntN.read || n == `Tarn.Bytes32.high18 ||
@@ -479,19 +479,19 @@ def lowerValue (rhs : Expr) (inline : NameSet) (links : Array Name := #[]) (shar
     -- Distributing its continuation would duplicate every later update.
     if e.isAppOfArity ``Bind.bind 6 && (e.getArg! 0).isConstOf ``May then
       let x := e.getArg! 4
-      let pureArm := fun (a : Expr) => a.isAppOf ``Pure.pure ||
-        (a.isAppOfArity ``_root_.ite 5 && (a.getArg! 3).isAppOf ``throw && a.appArg!.isAppOf ``Pure.pure)
+      let pureArm := fun (a : Expr) => a.isAppOf ``_root_.Pure.pure ||
+        (a.isAppOfArity ``_root_.ite 5 && (a.getArg! 3).isAppOf ``throw && a.appArg!.isAppOf ``_root_.Pure.pure)
       if x.isAppOfArity ``_root_.ite 5 && pureArm (x.getArg! 3) && pureArm x.appArg! then
         return .done {expr := e}
     if let some pr ← joinGuarded? e then
       return .done {expr := (← inferType pr).appArg!, proof? := some pr}
     -- A polymorphic checked helper may leave the call applied to the
     -- entire choice, with the result type hidden behind a reducible alias.
-    if e.isAppOfArity ``_root_.ite 6 && (e.getArg! 0).isAppOf ``Surface.View then
-      let pr ← mkAppM ``Surface.View.runIf #[e.getArg! 1, e.getArg! 3, e.getArg! 4, e.appArg!]
+    if e.isAppOfArity ``_root_.ite 6 && (e.getArg! 0).isAppOf ``Surface.Pure then
+      let pr ← mkAppM ``Surface.Pure.runIf #[e.getArg! 1, e.getArg! 3, e.getArg! 4, e.appArg!]
       return .visit {expr := (← inferType pr).appArg!, proof? := some pr}
-    -- Keep a digest outside the inner loop when a View bind becomes pure.
-    if share && e.isAppOfArity ``Bind.bind 6 && (e.getArg! 4).isAppOfArity ``Pure.pure 4 &&
+    -- Keep a digest outside the inner loop when a Pure bind becomes pure.
+    if share && e.isAppOfArity ``Bind.bind 6 && (e.getArg! 4).isAppOfArity ``_root_.Pure.pure 4 &&
         e.appArg!.isLambda then
       let v := (e.getArg! 4).appArg!
       if v.isAppOf ``Word256.mk then
@@ -626,7 +626,7 @@ def lowerValue (rhs : Expr) (inline : NameSet) (links : Array Name := #[]) (shar
 
 def needsLower (env : Environment) (n : Name) : Bool :=
   [``Tarn.U256, ``Tarn.IntN, ``Tarn.I256, ``Tarn.I128, ``Tarn.Bytes32, ``Tarn.Word256, ``Tarn.Address, ``Tarn.Fp,
-   ``Tarn.Surface.View, ``Tarn.ChainCtx, ``Tarn.CallCtx, ``Bool.and, ``Bool.or, ``Bool.toNat, ``Option.some].contains n ||
+   ``Tarn.Surface.Pure, ``Tarn.ChainCtx, ``Tarn.CallCtx, ``Bool.and, ``Bool.or, ``Bool.toNat, ``Option.some].contains n ||
   (`Tarn.Surface).isPrefixOf n || (n != ``Option && variant env n)
 
 end Tarn.Read

@@ -104,7 +104,7 @@ const pipeline: MarkdownRenderer = () =>
       [
         paragraph(
           text(
-            'Lean contract (you write and review). An ordinary Lean function that returns a View. The theorem is stated about this function.',
+            'Lean contract (you write and review). An ordinary Lean function that returns a Pure. The theorem is stated about this function.',
           ),
         ),
       ],

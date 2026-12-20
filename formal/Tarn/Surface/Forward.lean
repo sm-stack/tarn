@@ -10,7 +10,7 @@ open Lean Elab Term Meta Parser.Term
 -- primitives and library leaves registered at their definitions.
 private def primitive (env : Environment) (n : Name) : Bool :=
   leafHelpers.hasTag env n ||
-  [``Surface.foldRange, ``Surface.mapRange, ``View.byteAt, ``ChainCtx, ``CallCtx,
+  [``Surface.foldRange, ``Surface.mapRange, ``Surface.Pure.byteAt, ``ChainCtx, ``CallCtx,
    ``_root_.ite, ``Array.size, ``Call.word, ``Tarn.dataSize, ``Tarn.Word256.read, ``Tarn.currentCall, ``Tarn.wmulmod,
    ``Tarn.waddmod, ``Tarn.wclz, ``Tarn.wnot, ``stringPayload, ``Tarn.wordBytes, ``Tarn.sltW,
    ``Tarn.sarW, ``Tarn.sdivW, ``Option.some, ``Option.none, ``panicPayload, ``Tarn.wadd,
@@ -118,8 +118,8 @@ private def checkArrays (block : Syntax) (term : Expr) : MetaM Unit := term.forE
     if ← StdDo.isAction (e.getArg! 2) then throwError StdDo.discardMessage
 
 elab:max "tarn_do " block:doSeq : term <= expected => do
-  unless (← instantiateMVars expected).isAppOf ``View do
-    throwError "tarn_do requires a View return type; low-level May/Id kernels use kernel_do"
+  unless (← instantiateMVars expected).isAppOf ``Surface.Pure do
+    throwError "tarn_do requires a Pure return type; low-level May/Id kernels use kernel_do"
   let t ← `(std_view% $block)
   let e ← elabTermEnsuringType t expected
   synthesizeSyntheticMVarsNoPostponing

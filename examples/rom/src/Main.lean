@@ -6,12 +6,12 @@ table! twiddles : Array Nat :=
   (Array.range 256).map fun i => (11^24 % 12289)^i % 12289
 
 -- Both indices are checked by products before either lookup.
-private def product (i x : Nat) : View Nat := tarn_do
+private def product (i x : Nat) : Pure Nat := tarn_do
   unchecked do
     return mulmod x twiddles[i] 12289
 
 -- The ROM comparison also sends arbitrary four-byte prefixes.
-def products (i x j y : Nat) : View (Nat × Nat) := tarn_do
+def products (i x j y : Nat) : Pure (Nat × Nat) := tarn_do
   require! i < 256
   require! j < 256
   return (← product i x, ← product j y)

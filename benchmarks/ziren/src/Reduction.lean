@@ -12,7 +12,7 @@ namespace PCS
   let quadratic := minus (mul 1065353217 (plus a c)) b
   (minus (minus b a) quadratic,quadratic)
 
-def samples (initial target : Nat) : View (Nat × Nat × Nat) := View.withCall <| tarn_do
+def samples (initial target : Nat) : Pure (Nat × Nat × Nat) := Pure.withCall <| tarn_do
   let mut digest := initial
   let mut claim := target
   let mut valid := 1
@@ -22,8 +22,8 @@ def samples (initial target : Nat) : View (Nat × Nat × Nat) := View.withCall <
     let b := E4.read (pos+16)
     let c := E4.read (pos+32)
     let (linear,quadratic) := interpolate a b c
-    let pair := (((← View.loadWord pos) >>> 128) <<< 128) ||| reverseField linear
-    let h ← View.keccakPacked [(digest,0,32),(pair,0,32),(reverseField quadratic,16,16)]
+    let pair := (((← Pure.loadWord pos) >>> 128) <<< 128) ||| reverseField linear
+    let h ← Pure.keccakPacked [(digest,0,32),(pair,0,32),(reverseField quadratic,16,16)]
     let (d,_n,x,ok) ← squeeze h 8
     valid := valid &&& ok &&& weq claim (plus a b) &&& weq x (E4.read (reductionPoint+16*i))
     claim := plus a (mul x (plus linear (mul x quadratic)))
@@ -34,7 +34,7 @@ end PCS
 
 -- The second reduction observes its initial claim before its first
 -- polynomial. The remaining 49 rounds each absorb only 48 bytes.
-def reduceSecond (initial : Nat) : View (Nat × Nat × Nat) := View.withCall <| tarn_do
+def reduceSecond (initial : Nat) : Pure (Nat × Nat × Nat) := Pure.withCall <| tarn_do
   let mut digest := initial
   let mut claim := E4.read secondClaim
   let mut left := 0
@@ -44,10 +44,10 @@ def reduceSecond (initial : Nat) : View (Nat × Nat × Nat) := View.withCall <| 
     let a := E4.read pos
     let c := E4.read (pos+16)
     let b := minus (minus claim (plus a a)) c
-    let pair := (((← View.loadWord pos) >>> 128) <<< 128) ||| reverseField b
+    let pair := (((← Pure.loadWord pos) >>> 128) <<< 128) ||| reverseField b
     let h := choose (wiszero i)
-        (keccakPacked [(digest,0,32),((← View.loadWord secondClaim),0,16),(pair,0,32),((← View.loadWord (pos+16)),0,16)])
-        (keccakPacked [(digest,0,32),(pair,0,32),((← View.loadWord (pos+16)),0,16)])
+        (keccakPacked [(digest,0,32),((← Pure.loadWord secondClaim),0,16),(pair,0,32),((← Pure.loadWord (pos+16)),0,16)])
+        (keccakPacked [(digest,0,32),(pair,0,32),((← Pure.loadWord (pos+16)),0,16)])
     let (d,n,x,ok) ← squeeze h 8
     accepted := accepted &&& ok &&& weq x (E4.read (82490-16*i))
     claim := plus a (mul x (plus b (mul x c)))
@@ -91,7 +91,7 @@ def pair (a b : Nat) := a + (b <<< 128)
   let (ef,gh,ij) := weights u v w
   (half ab mid ef gh ij, half mid xy ef gh ij)
 
-def terminal : View Nat := View.withCall <| tarn_do
+def terminal : Pure Nat := Pure.withCall <| tarn_do
   let initial := minus 1 (E4.read tensorPoint)
   let mut ab := mul initial (E4.read 82106)
   let mut xy := initial

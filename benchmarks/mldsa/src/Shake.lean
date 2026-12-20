@@ -1,5 +1,5 @@
 import Keccak
-open Tarn.Surface Tarn.Surface.View
+open Tarn.Surface Tarn.Surface.Pure
 open scoped Tarn.Surface.WordOps
 
 -- The message ends at calldataLength. The load already zero-pads, so
@@ -8,7 +8,7 @@ private def padded (x off size : Nat) :=
   x ||| (shakeDomain <<< ((off+31-size)*8))
 
 -- SHAKE256(tr || 00 00 || M, 64). Clear the two domain bytes before M.
-def messageHash (len : Nat) : View Lanes := tarn_do
+def messageHash (len : Nat) : Pure Lanes := tarn_do
   let header := trBytes+2
   let size := len+header
   let last := size / rate
@@ -17,12 +17,12 @@ def messageHash (len : Nat) : View Lanes := tarn_do
     let off := rate*b
     let ptr := messageOffset+off-header
     let first := (b == 0).toNat
-    let a := ByteSwap.reverse256 ((← View.loadWord 0)*first + padded (← View.loadWord ptr) off size * (1-first))
-    let b1 := ByteSwap.reverse256 ((← View.loadWord 32)*first + padded (← View.loadWord (ptr+32)) (off+32) size * (1-first))
+    let a := ByteSwap.reverse256 ((← Pure.loadWord 0)*first + padded (← Pure.loadWord ptr) off size * (1-first))
+    let b1 := ByteSwap.reverse256 ((← Pure.loadWord 32)*first + padded (← Pure.loadWord (ptr+32)) (off+32) size * (1-first))
     let domain := Tarn.wnot ((first*65535) <<< 240)
-    let c := ByteSwap.reverse256 (padded ((← View.loadWord (ptr+64)) &&& domain) (off+64) size)
-    let d := ByteSwap.reverse256 (padded (← View.loadWord (ptr+96)) (off+96) size)
-    let lastLane := (ByteSwap.reverse256 (padded (← View.loadWord (ptr+128)) (off+128) size) &&& laneMask) ^^^ ((b == last).toNat <<< 63)
+    let c := ByteSwap.reverse256 (padded ((← Pure.loadWord (ptr+64)) &&& domain) (off+64) size)
+    let d := ByteSwap.reverse256 (padded (← Pure.loadWord (ptr+96)) (off+96) size)
+    let lastLane := (ByteSwap.reverse256 (padded (← Pure.loadWord (ptr+128)) (off+128) size) &&& laneMask) ^^^ ((b == last).toNat <<< 63)
     s ← rounds (absorb s
       (a &&& laneMask) ((a >>> 64) &&& laneMask) ((a >>> 128) &&& laneMask) (a >>> 192)
       (b1 &&& laneMask) ((b1 >>> 64) &&& laneMask) ((b1 >>> 128) &&& laneMask) (b1 >>> 192)
@@ -40,9 +40,9 @@ private def moveBit (v bit i set : Nat) :=
 
 -- Algorithm 29, SampleInBall. Squeeze more blocks on demand. Even one
 -- round per block would exhaust transaction gas before the loop bound.
-def challenge : View (Nat × Nat × Array Nat) := tarn_do
+def challenge : Pure (Nat × Nat × Array Nat) := tarn_do
   unchecked do
-    let commitment := ByteSwap.reverse256 (← View.loadWord keyBytes)
+    let commitment := ByteSwap.reverse256 (← Pure.loadWord keyBytes)
     let a := commitment >>> 192
     let b := (commitment >>> 128) &&& laneMask
     let c := (commitment >>> 64) &&& laneMask
@@ -91,7 +91,7 @@ def challenge : View (Nat × Nat × Array Nat) := tarn_do
 
 -- SHAKE256(mu || w1Encode(w1), 32). The encoder supplies complete
 -- padded rate blocks in little-endian lane order.
-def finalHash (buf : Array Nat) : View Lanes := tarn_do
+def finalHash (buf : Array Nat) : Pure Lanes := tarn_do
   unchecked do
     let mut s := zeroState
     for b in [0:finalBlocks] do

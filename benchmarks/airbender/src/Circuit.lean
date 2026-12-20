@@ -1,5 +1,5 @@
 import Transcript
-open Tarn.Surface Tarn.Surface.View
+open Tarn.Surface Tarn.Surface.Pure
 open scoped Tarn.Surface.WordOps
 open Tarn (choose weq wlt wiszero)
 set_option maxRecDepth 32000
@@ -32,7 +32,7 @@ def extra (s : Array Nat)
 
 -- Gate order is significant. A rational gate consumes two powers of alpha.
 def layer4 (s : Array Nat)
-    (a : Nat) : View Nat := tarn_do
+    (a : Nat) : Pure Nat := tarn_do
   unchecked do
     let mut v := 0
     let order : Array Nat := #[11, 10, 7, 6, 5, 4, 9, 8]
@@ -42,7 +42,7 @@ def layer4 (s : Array Nat)
     return reduce v
 
 def layer3 (s : Array Nat)
-    (a : Nat) : View Nat := tarn_do
+    (a : Nat) : Pure Nat := tarn_do
   unchecked do
     let mut v := 0
     v := horner a (horner a s[17] s[16]) s[1]
@@ -54,7 +54,7 @@ def layer3 (s : Array Nat)
     return reduce v
 
 def layer2 (s : Array Nat)
-    (a : Nat) : View Nat := tarn_do
+    (a : Nat) : Pure Nat := tarn_do
   unchecked do
     let mut v := 0
     v := horner a (horner a s[25] s[24]) s[19]
@@ -67,7 +67,7 @@ def layer2 (s : Array Nat)
     return reduce v
 
 def layer1 (s : Array Nat)
-    (a : Nat) : View Nat := tarn_do
+    (a : Nat) : Pure Nat := tarn_do
   unchecked do
     let mut v := 0
     v := horner a s[5] s[6]
@@ -86,7 +86,7 @@ def layer1 (s : Array Nat)
     return reduce v
 
 def upper (s : Array Nat)
-    (layer a : Nat) : View Nat := tarn_do
+    (layer a : Nat) : Pure Nat := tarn_do
   let mut v := 0
   -- The circuit calls these four layers in descending order.
   if wlt 2 layer == 1 then
@@ -101,7 +101,7 @@ def upper (s : Array Nat)
       v ← layer1 s a
   return v
 
-def vectors (input : Array Nat) : View (Array Nat) := tarn_do
+def vectors (input : Array Nat) : Pure (Array Nat) := tarn_do
   unchecked do
     let mut s := input
     for i in [0:5] do
@@ -122,7 +122,7 @@ def record (pos : Nat) :=
   let shift := 8*(pos &&& 31)
   (termWord i <<< shift) ||| (termWord (i+1) >>> (256-shift))
 
-def relations (input : Array Nat) : View (Array Nat) := tarn_do
+def relations (input : Array Nat) : Pure (Array Nat) := tarn_do
   unchecked do
     let mut s := input
     s[gates 29] := 0x380000000000000000000000000
@@ -166,7 +166,7 @@ def memoryLow (s : Array Nat)
 def limbs (s : Array Nat)
     (i : Nat) : Limbs := ⟨s[i]!, s[i+1]!⟩
 
-def memoryRows (s : Array Nat) : View (Nat × Nat × Nat × Nat × Nat × Nat × Nat × Nat) := tarn_do
+def memoryRows (s : Array Nat) : Pure (Nat × Nat × Nat × Nat × Nat × Nat × Nat × Nat) := tarn_do
   unchecked do
     let a := memoryLow s 0 ⟨s[4], 0⟩
     let b := memoryLow s s[9] (limbs s 10)
@@ -183,7 +183,7 @@ def memoryRows (s : Array Nat) : View (Nat × Nat × Nat × Nat × Nat × Nat ×
     let v7 := (pc + memoryHigh s (limbs s 28) (limbs s 26))
     return (v0, v1, v2, v3, v4, v5, v6, v7)
 
-def baseCache (input : Array Nat) : View (Array Nat) := tarn_do
+def baseCache (input : Array Nat) : Pure (Array Nat) := tarn_do
   unchecked do
     let (v0, v1, v2, v3, v4, v5, v6, v7) ← memoryRows input
     let mut s := input
@@ -197,7 +197,7 @@ def baseCache (input : Array Nat) : View (Array Nat) := tarn_do
     s[cache 7] := reduce v7
     return s
 
-def virtuals (input : Array Nat) : View (Array Nat) := tarn_do
+def virtuals (input : Array Nat) : Pure (Array Nat) := tarn_do
   unchecked do
     let mut s := input
     let starts : Array Nat := #[0, 5, 12]
@@ -242,7 +242,7 @@ def virtuals (input : Array Nat) : View (Array Nat) := tarn_do
     return s
 
 def baseGates (s : Array Nat)
-    (a : Nat) : View Nat := tarn_do
+    (a : Nat) : Pure Nat := tarn_do
   unchecked do
     let mut v := 0
     for i in [0:79] do

@@ -4,9 +4,9 @@ open scoped Tarn.Surface.WordOps
 open State (valid cursor)
 set_option maxRecDepth 32000
 
-def verify : View (List Nat) := View.withCall <| tarn_do
+def verify : Pure (List Nat) := Pure.withCall <| tarn_do
   unchecked do
-    require! (← View.callValue) == 0
+    require! (← Pure.callValue) == 0
     require! chain == 1
     require! ((loadWord 284 >>> 248) &&& 3) == 0
     let initial ← startGkr State.zeros
@@ -19,7 +19,7 @@ def verify : View (List Nat) := View.withCall <| tarn_do
     require! batch[valid] == 1
     let result ← whir batch
     require! result[valid] == 1
-    require! result[cursor] == (← View.calldataLength)
+    require! result[cursor] == (← Pure.calldataLength)
     require! (← terminal result) == 1
     -- The registry expects the public input first, then the chain hash.
     return [loadWord 40, loadWord 72]

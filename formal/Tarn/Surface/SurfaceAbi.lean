@@ -72,12 +72,12 @@ def inferSignature (decl : Name) : MetaM String := do
       let ty ← whnf t
       if i == 0 && (ty.isConstOf ``Call || ty.isConstOf ``CallCtx || ty.isConstOf ``ChainCtx) then continue
       if (packedParser? (← getEnv) ty).isSome then
-        unless xs.size == i + 1 && ins.isEmpty && result.isAppOf ``Surface.View do
-          throwError "a packed layout must be the sole payload of a View entry"
+        unless xs.size == i + 1 && ins.isEmpty && result.isAppOf ``Surface.Pure do
+          throwError "a packed layout must be the sole payload of a Pure entry"
         -- The selector names a byte payload. Its wire format is the layout.
         ins := ins.push "bytes"
       else ins := ins.push (← canonical t)
-    let mut t ← whnf (if result.isAppOf ``Surface.View then mkApp (mkConst ``May [0]) result.appArg! else result)
+    let mut t ← whnf (if result.isAppOf ``Surface.Pure then mkApp (mkConst ``May [0]) result.appArg! else result)
     if t.isAppOfArity ``Except 2 then
       unless ← isDefEq (t.getArg! 0) (mkApp (mkConst ``List [0]) (mkConst ``Nat)) do unsupported result
       t ← whnf t.appArg!

@@ -22,7 +22,7 @@ def loopId {σ : Type u} (f : Nat → σ → ForInStep σ) : Nat → σ → σ
     | .yield s' => loopId f k s'
 
 -- The low-level May and Id frontends have no implicit Call. Their Core
--- turns carry the same countdown as the View interpreter.
+-- turns carry the same countdown as the Pure interpreter.
 namespace Core
 
 def rangeMay {σ : Type} (n : Nat) (init : σ) (step : Nat → σ → May (ForInStep σ)) : May σ :=

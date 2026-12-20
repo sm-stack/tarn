@@ -2,14 +2,14 @@ import Tarn.Prelude
 open Tarn.Surface
 
 -- Build each word from its index and reduce the result in increasing order.
-def tabulateWords (n : Nat) (f : Nat → Nat) : View (Array Nat) := tarn_do
+def tabulateWords (n : Nat) (f : Nat → Nat) : Pure (Array Nat) := tarn_do
   let mut xs := Array.replicate n 0
   unchecked do
     for i in [0:n] do
       xs[i] := f i
     return xs
 
-def foldWords (f : Nat → Nat → Nat) (a : Nat) (xs : Array Nat) : View Nat := tarn_do
+def foldWords (f : Nat → Nat → Nat) (a : Nat) (xs : Array Nat) : Pure Nat := tarn_do
   let mut acc := a
   unchecked do
     for i in [0:xs.size] do
@@ -17,7 +17,7 @@ def foldWords (f : Nat → Nat → Nat) (a : Nat) (xs : Array Nat) : View Nat :=
     return acc
 
 open scoped Tarn.Surface.WordOps in
-def combine (seed : Nat) : View (Nat × Nat × Nat) := tarn_do
+def combine (seed : Nat) : Pure (Nat × Nat × Nat) := tarn_do
   unchecked do
     let xs ← tabulateWords 8 (fun i => seed + i)
     let ys ← tabulateWords xs.size (fun i => xs[i] * 2)

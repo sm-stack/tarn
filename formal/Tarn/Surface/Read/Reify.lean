@@ -146,7 +146,7 @@ partial def head (env : Array Expr) (e : Expr) : ReadM Expr := do
     let args := e.getAppArgs
     match fn with
     | .letE .. =>
-      -- Keep the Call on a let-bound View so its Core action is saturated.
+      -- Keep the Call on a let-bound Pure so its Core action is saturated.
       if args.size == 1 && (← get).call == some (args[0]!.instantiateRev env) then
         return ← head #[] (applyCall (fn.instantiateRev env) (args[0]!.instantiateRev env))
       enter env fn env args 0
@@ -209,7 +209,7 @@ partial def head (env : Array Expr) (e : Expr) : ReadM Expr := do
         return ← head env args[2]!
       -- A choice between outcomes by what is not known: one by what is
       -- known is Lean's to take, below, whatever it is written with.
-      if name == ``_root_.ite && args.size == 6 && args[0]!.isAppOf ``Surface.View then
+      if name == ``_root_.ite && args.size == 6 && args[0]!.isAppOf ``Surface.Pure then
         let cd := args[5]!
         let ty := mkApp (mkConst ``May [0]) args[0]!.appArg!
         return ← head env (mkApp5 fn ty args[1]! args[2]! (mkApp args[3]! cd) (mkApp args[4]! cd))
@@ -713,7 +713,7 @@ partial def enter (fenv : Array Expr) (f : Expr) (aenv : Array Expr) (args : Arr
   | _ =>
     if i + 1 == args.size then
       let x := args[i]!.instantiateRev aenv
-      -- A View tail call needs its Call before we inspect the retained
+      -- A Pure tail call needs its Call before we inspect the retained
       -- frame. Seen partially applied, it looks like a scalar function.
       let env ← getEnv
       let direct := f.getAppFn.constName?.any fun n =>

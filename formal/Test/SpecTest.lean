@@ -7,7 +7,7 @@ namespace SpecTest
 
 -- Load the first calldata word, store it at offset zero and return 32 bytes.
 def code : List Nat := [0x5f, 0x35, 0x5f, 0x52, 0x60, 32, 0x5f, 0xf3]
-def entry : View (List Nat) := fun cd => .ok [cd 0 % W]
+def entry : Pure (List Nat) := fun cd => .ok [cd 0 % W]
 
 theorem bytecode (cd : Call) : Runs cd code (Outcome.of (entry cd)) := by
   refine ⟨7, ?_⟩
@@ -47,18 +47,18 @@ theorem evm_echo (cd : Call) (h : cd 0 < W) (res : List Nat) (run : Returns cd c
 #guard_msgs in
 #print axioms evm_echo
 
-example : RevertsWhen (fun _ => True) (Core.fail [42] : View Nat) (· = [42]) := by
+example : RevertsWhen (fun _ => True) (Core.fail [42] : Pure Nat) (· = [42]) := by
   vcgen
 
-example : OnSuccess (fun _ => True) (Core.ret 7 : View Nat) (fun n _ => n = 7) := by
+example : OnSuccess (fun _ => True) (Core.ret 7 : Pure Nat) (fun n _ => n = 7) := by
   vcgen
 
 -- Even a trivial postcondition cannot admit a revert on a valid call.
-example (cd : Call) : ¬ Succeeds (· = cd) (fun _ => .error [42] : View Nat) (fun _ _ => True) :=
+example (cd : Call) : ¬ Succeeds (· = cd) (fun _ => .error [42] : Pure Nat) (fun _ _ => True) :=
   fun h => h.le_wp cd rfl
 
 theorem succeeds (ok : Bool) : Succeeds (fun _ => ok = true)
-    (Core.seq (Core.req ok [42]) (fun _ => Core.ret 7) : View Nat) (fun n _ => n = 7) := by
+    (Core.seq (Core.req ok [42]) (fun _ => Core.ret 7) : Pure Nat) (fun n _ => n = 7) := by
   vcgen
   simp_all
 
@@ -67,7 +67,7 @@ theorem succeeds (ok : Bool) : Succeeds (fun _ => ok = true)
 #print axioms succeeds
 
 theorem refinesTotal (n : Nat) :
-    RefinesTotal (fun _ => True) (Core.ret n : View Nat) (fun _ => n) := by
+    RefinesTotal (fun _ => True) (Core.ret n : Pure Nat) (fun _ => n) := by
   vcgen
 
 /-- info: 'SpecTest.refinesTotal' depends on axioms: [propext, Classical.choice, Quot.sound] -/

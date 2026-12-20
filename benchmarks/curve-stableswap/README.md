@@ -16,7 +16,7 @@ No Curve or Snekmate Vyper source is included. See [LICENSE](LICENSE).
 | `get_y_D(uint256,int128,uint256[],uint256,uint256)` | `0x7982c340` | Remaining balance at a target invariant |
 | `exp(int256)` | `0xe46751e3` | Natural exponential in 18-decimal fixed point |
 
-Each `@[external]` method returns `View U256`. Tarn derives the four
+Each `@[external]` method returns `Pure U256`. Tarn derives the four
 selectors, enforces sign extension for `I128` and interprets the `I256`
 exponential input as two’s complement. Valid negative indices fail the
 unsigned bound against the coin count. Tarn emits `view` in its JSON ABI.

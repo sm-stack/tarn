@@ -14,14 +14,14 @@ def rawAt [CallCtx] (o : Nat) := loadWord (layerStart+o) >>> 128
 
 -- Recover the omitted linear term from p(0)+p(1)=claim. Absorb the
 -- four coefficients in ascending order and evaluate at the checked point.
-def cubic (h claim pos x raw : Nat) : View (Nat × Nat × Nat) := View.withCall <| tarn_do
+def cubic (h claim pos x raw : Nat) : Pure (Nat × Nat × Nat) := Pure.withCall <| tarn_do
   let low := rawAt pos
   let c0 := reverseField low
   let high := loadWord (layerStart+pos+16)
   let (c2,c3) := reversePair high
   let c1 := E4.sub (E4.sub claim (E4.add c0 c0)) (E4.add c2 c3)
   let joined := (low <<< 128) ||| reverseField c1
-  let next ← View.keccakPacked [(h,0,32),(joined,0,32),(high,0,32)]
+  let next ← Pure.keccakPacked [(h,0,32),(joined,0,32),(high,0,32)]
   -- The caller validated every field before dispatch. When the masked
   -- initial draw equals those canonical LE bytes, no rejection occurred.
   let mut rdigest := next
@@ -41,7 +41,7 @@ def factor (x y : Nat) :=
 -- The header supplies the first eight coordinates. Each later point
 -- inserts the line challenge before the first trace variable. The previous
 -- and current point are adjacent to their own cubic coefficient lists.
-def reduceLayer (p : Array Nat) (h pos n claim line target : Nat) : View (Nat × Nat × Nat) := View.withCall <| tarn_do
+def reduceLayer (p : Array Nat) (h pos n claim line target : Nat) : Pure (Nat × Nat × Nat) := Pure.withCall <| tarn_do
   unchecked do
     let mut digest := h
     let mut v := claim
@@ -69,7 +69,7 @@ end GKR
 open GKR
 
 def checkLayer (p : Array Nat) (pos n num den line h left : Nat) :
-    View (Nat × Nat) := View.withCall <| tarn_do
+    Pure (Nat × Nat) := Pure.withCall <| tarn_do
   let (digest, _, lam, valid) ← squeeze h left
   let claim := read (layerStart+pos+64)
   let correct := weq claim (plus (mul lam num) den)
@@ -79,7 +79,7 @@ def checkLayer (p : Array Nat) (pos n num den line h left : Nat) :
   let (c,d) := reversePair cdPair
   let target := plus (mul lam (plus (mul a d) (mul b c))) (mul c d)
   let (next, _, ok) ← reduceLayer p digest pos n claim line target
-  return (← View.keccakPacked [(next,0,32),(ab,0,32),(cdPair,0,32)],valid &&& correct &&& ok)
+  return (← Pure.keccakPacked [(next,0,32),(ab,0,32),(cdPair,0,32)],valid &&& correct &&& ok)
 
 @[internal] def evaluateLine [CallCtx] (pos x : Nat) :=
   let (a,b) := reversePair (loadWord (layerStart+pos))
@@ -87,7 +87,7 @@ def checkLayer (p : Array Nat) (pos n num den line h left : Nat) :
 
 -- Header contains both MLEs, coordinate zero, digest, unread word count
 -- and coordinates one through seven. Layer zero consumes that point.
-def verifyRounds (p : Array Nat) : View (Array Nat) := View.withCall <| tarn_do
+def verifyRounds (p : Array Nat) : Pure (Array Nat) := Pure.withCall <| tarn_do
   unchecked do
     let mut num := p[Layer.numer]
     let mut den := p[Layer.denom]

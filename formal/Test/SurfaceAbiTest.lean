@@ -10,7 +10,7 @@ def submit [CallCtx] (_ : Surface.BytesSlice) (_ : Array Bytes32) (n : U256)
     (pair : Address × Bool) : May (Receipt × U256) :=
   pure (⟨pair.1, pair.2⟩, n)
 
-def commitment (owner : Address) (data : Surface.BytesSlice) : Surface.View Bytes32 := tarn_do
+def commitment (owner : Address) (data : Surface.BytesSlice) : Surface.Pure Bytes32 := tarn_do
   let tag ← data.readBytes18 0
   Surface.keccak (owner, tag)
 
@@ -40,7 +40,7 @@ run_cmd do
 end Tarn.SurfaceAbiTest
 
 namespace Tarn.SurfaceAbiTest.Packed
-open Tarn.Surface Tarn.Surface.View
+open Tarn.Surface Tarn.Surface.Pure
 
 set_option maxRecDepth 4096
 
@@ -57,11 +57,11 @@ packedLayout! Bounded [n : u16, nonpayable, slice body : n max < 256, rest tail]
 -- This also pins the single combined length check and the guard order.
 set_option maxHeartbeats 2000000 in
 example : Bounded.read = (tarn_do
-    let n := wshr 240 (← View.loadWord 0)
-    require! (← View.callValue) == 0
+    let n := wshr 240 (← Pure.loadWord 0)
+    require! (← Pure.callValue) == 0
     require! n < 256
-    require! wadd 2 n < (← View.calldataLength)
-    return ⟨n, 2, wadd 2 n⟩ : View Bounded) := by
+    require! wadd 2 n < (← Pure.calldataLength)
+    return ⟨n, 2, wadd 2 n⟩ : Pure Bounded) := by
   conv => rhs; tarn_normalize
   rfl'
 example : Bounded.read (blank 2) = .error [] := by rfl'

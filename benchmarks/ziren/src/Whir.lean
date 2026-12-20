@@ -12,9 +12,9 @@ namespace Whir
 
 def ground (h : Nat) := wiszero (h &&& (0xffffff07 <<< 224))
 
-def batch (seed : Nat) : View (Nat × Nat × Nat × Nat) := View.withCall <| tarn_do
-  let first ← View.keccakPacked [(seed,0,32),((← View.loadWord batchStart),0,32),((← View.loadWord 81606),0,32),((← View.loadWord 81638),0,32),((← View.loadWord 81670),0,4)]
-  let next ← View.keccakPacked [(first,0,32),((← View.loadWord 81674),0,16)]
+def batch (seed : Nat) : Pure (Nat × Nat × Nat × Nat) := Pure.withCall <| tarn_do
+  let first ← Pure.keccakPacked [(seed,0,32),((← Pure.loadWord batchStart),0,32),((← Pure.loadWord 81606),0,32),((← Pure.loadWord 81638),0,32),((← Pure.loadWord 81670),0,4)]
+  let next ← Pure.keccakPacked [(first,0,32),((← Pure.loadWord 81674),0,16)]
   let (d,n,x,u) ← squeeze next 7
   let mut claim := E4.read 81670
   for i in [0:6] do
@@ -22,9 +22,9 @@ def batch (seed : Nat) : View (Nat × Nat × Nat × Nat) := View.withCall <| tar
   let (h,_l,_discard,v) ← squeeze d n
   return (h,claim,x,ground next &&& u &&& v)
 
-def step (h claim i round : Nat) : View (Nat × Nat × Nat × Nat) := View.withCall <| tarn_do
+def step (h claim i round : Nat) : Pure (Nat × Nat × Nat × Nat) := Pure.withCall <| tarn_do
   let pos := choose (wlt i 12) (60538+48*i) (81298+48*(i-12))
-  let next ← View.keccakPacked [(h,0,32),((← View.loadWord pos),0,32),((← View.loadWord (pos+32)),0,16),((← View.loadWord (81490+4*(i+round))),0,4)]
+  let next ← Pure.keccakPacked [(h,0,32),((← Pure.loadWord pos),0,32),((← Pure.loadWord (pos+32)),0,16),((← Pure.loadWord (81490+4*(i+round))),0,4)]
   let (d,_n,x,ok) ← squeeze next 7
   let a := E4.read pos
   let b := E4.read (pos+16)
@@ -32,14 +32,14 @@ def step (h claim i round : Nat) : View (Nat × Nat × Nat × Nat) := View.withC
   let valid := weq claim (plus (plus a a) (plus b c))
   return (d,plus a (mul x (plus b (mul x c))),x,ok &&& valid &&& ground next)
 
-def finalDigest (h : Nat) : View Nat := tarn_do
+def finalDigest (h : Nat) : Pure Nat := tarn_do
   let mut digest := h
   for i in [0:5] do
     let p := finalCoeffs+100*i
-    digest ← View.keccakPacked [(digest,0,32),((← View.loadWord p),0,32),((← View.loadWord (p+32)),0,32),((← View.loadWord (p+64)),0,32),((← View.loadWord (p+96)),0,4)]
-  View.keccakPacked [(digest,0,32),((← View.loadWord 81286),0,12),((← View.loadWord 81570),0,4)]
+    digest ← Pure.keccakPacked [(digest,0,32),((← Pure.loadWord p),0,32),((← Pure.loadWord (p+32)),0,32),((← Pure.loadWord (p+64)),0,32),((← Pure.loadWord (p+96)),0,4)]
+  Pure.keccakPacked [(digest,0,32),((← Pure.loadWord 81286),0,12),((← Pure.loadWord 81570),0,4)]
 
-def paths (r j idx depth : Nat) : View (Nat × Nat) := tarn_do
+def paths (r j idx depth : Nat) : Pure (Nat × Nat) := tarn_do
   unchecked do
     let leaves : Array Nat := #[61242,63762,67474,72850,77202]
     let hashes : Array Nat := #[84234,153354,174698,188810,199146]
@@ -47,17 +47,17 @@ def paths (r j idx depth : Nat) : View (Nat × Nat) := tarn_do
     let pos := leaves[r] + j*widths[r]
     let start := hashes[r] + j*32*depth*(1+wiszero r)
     let width := choose (wiszero r) 24 widths[r]
-    let node := (← View.keccakBytes pos (width &&& 511)).val
+    let node := (← Pure.keccakBytes pos (width &&& 511)).val
     let root ← climb start depth idx node
-    let mut ok := weq root (← View.loadWord (choose (wiszero r) fixedRoot (84074+32*r)))
+    let mut ok := weq root (← Pure.loadWord (choose (wiszero r) fixedRoot (84074+32*r)))
     if r == 0 then
-      let leaf := (← View.keccakBytes (pos+24) 32).val
+      let leaf := (← Pure.keccakBytes (pos+24) 32).val
       let second ← climb (start+768) depth idx leaf
-      ok := ok &&& weq second (← View.loadWord traceRoot)
+      ok := ok &&& weq second (← Pure.loadWord traceRoot)
     return (pos,ok)
 
 -- The first two stripes hold seven pairs of base field elements.
-def initialRow (pos x lam : Nat) : View Nat := tarn_do
+def initialRow (pos x lam : Nat) : Pure Nat := tarn_do
   let mut value := 0
   for j in [0:7] do
     let pair ← ByteSwap.le64 (pos+8*(6-j))
@@ -67,7 +67,7 @@ def initialRow (pos x lam : Nat) : View Nat := tarn_do
   return value
 
 -- The coefficients occupy little-endian extension slots, low degree first.
-def horner (s : Array Nat) (x : Nat) : View Nat := tarn_do
+def horner (s : Array Nat) (x : Nat) : Pure Nat := tarn_do
   unchecked do
     let mut acc := 0
     let x2 := mulmod x x prime
@@ -112,7 +112,7 @@ def dot (x y : Nat) := (x*y) >>> 192
   let z := swap y 0x0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff 16
   (spread (z >>> 128),spread (z &&& wide))
 
-def foldRow (weights : Array Nat) (start width : Nat) : View Nat := tarn_do
+def foldRow (weights : Array Nat) (start width : Nat) : Pure Nat := tarn_do
   unchecked do
     let mut a := 0
     let mut b := 0
@@ -120,7 +120,7 @@ def foldRow (weights : Array Nat) (start width : Nat) : View Nat := tarn_do
     let mut d := 0
     for i in [0:(width >>> 1)] do
       let pos := Query.matrix (8*i)
-      let x ← View.loadWord (start+32*i)
+      let x ← Pure.loadWord (start+32*i)
       let (u,v) := unpackPair x
       a := a + dot u weights[pos+0] + dot v weights[pos+4]
       b := b + dot u weights[pos+1] + dot v weights[pos+5]
@@ -128,7 +128,7 @@ def foldRow (weights : Array Nat) (start width : Nat) : View Nat := tarn_do
       d := d + dot u weights[pos+3] + dot v weights[pos+7]
     return wmod a prime + (wmod b prime <<< 32) + (wmod c prime <<< 64) + (wmod d prime <<< 96)
 
-def queryRow (s : Array Nat) (r pos lam width : Nat) : View Nat := tarn_do
+def queryRow (s : Array Nat) (r pos lam width : Nat) : Pure Nat := tarn_do
   unchecked do
     let mut value := 0
     if r == 0 then
@@ -139,7 +139,7 @@ def queryRow (s : Array Nat) (r pos lam width : Nat) : View Nat := tarn_do
       value := v
     return value
 
-def query (input : Array Nat) (r h n dst lam : Nat) : View (Array Nat) := View.withCall <| tarn_do
+def query (input : Array Nat) (r h n dst lam : Nat) : Pure (Array Nat) := Pure.withCall <| tarn_do
   unchecked do
     let logs : Array Nat := #[24,23,21,19,17]
     let queries : Array Nat := #[45,29,21,17,14]
@@ -188,7 +188,7 @@ def query (input : Array Nat) (r h n dst lam : Nat) : View (Array Nat) := View.w
 -- Pair consecutive factors (1-a+a*x)(1-b+b*x²). Each coefficient
 -- is canonical. Four products of base-field elements fit a 64-bit lane.
 -- All rounds use suffixes of the same seven pairs, starting at slot 2.
-def pairWeights (input : Array Nat) : View (Array Nat) := tarn_do
+def pairWeights (input : Array Nat) : Pure (Array Nat) := tarn_do
   unchecked do
     let mut s := Array.replicate 28 (0 : Nat)
     for i in [0:7] do
@@ -204,7 +204,7 @@ def pairWeights (input : Array Nat) : View (Array Nat) := tarn_do
       s[pos+3] := Lanes.spread ab
     return s
 
-def mono (s weights : Array Nat) (dst q k : Nat) : View Nat := tarn_do
+def mono (s weights : Array Nat) (dst q k : Nat) : Pure Nat := tarn_do
   unchecked do
     let mut total := 0
     for j in [0:q] do
@@ -226,7 +226,7 @@ def mono (s weights : Array Nat) (dst q k : Nat) : View Nat := tarn_do
       total := E4.add total (monoMul factor value)
     return total
 
-def affine (s coeffs : Array Nat) (pos scale k : Nat) : View Nat := tarn_do
+def affine (s coeffs : Array Nat) (pos scale k : Nat) : Pure Nat := tarn_do
   unchecked do
     let mut factor := scale
     for i in [0:k] do
@@ -245,7 +245,7 @@ def affine (s coeffs : Array Nat) (pos scale k : Nat) : View Nat := tarn_do
         v[j] := E4.add a (monoMul t (E4.sub v[2*j+1] a))
     return monoMul factor v[0]
 
-def aggregate (s : Array Nat) : View Nat := tarn_do
+def aggregate (s : Array Nat) : Pure Nat := tarn_do
   unchecked do
     -- All nine affine folds use the same compact coefficients.
     let mut coeffs := Array.replicate 32 (0 : Nat)
@@ -268,7 +268,7 @@ def aggregate (s : Array Nat) : View Nat := tarn_do
 
 -- All 126 Horner evaluations use just the query state. Check the last
 -- 14 folds and reuse the expired matrices for the four monomial sums.
-def finishQueries (input : Array Nat) : View (Array Nat) := tarn_do
+def finishQueries (input : Array Nat) : Pure (Array Nat) := tarn_do
   unchecked do
     let mut s := input
     let mut valid := 1
@@ -290,7 +290,7 @@ def finishQueries (input : Array Nat) : View (Array Nat) := tarn_do
     return s
 
 -- Absorb the two out-of-domain evaluations for a nonterminal round.
-def observeOod (input : Array Nat) (seed folded r ood : Nat) : View (Array Nat) := View.withCall <| tarn_do
+def observeOod (input : Array Nat) (seed folded r ood : Nat) : Pure (Array Nat) := Pure.withCall <| tarn_do
   unchecked do
     let mut digest := seed
     let mut valid := 1
@@ -303,8 +303,8 @@ def observeOod (input : Array Nat) (seed folded r ood : Nat) : View (Array Nat) 
         left := l
         valid := valid &&& ok
         s[Query.ood (42*r)+21*j+i] := x
-      digest := choose (wiszero j) (keccakPacked [(digest,0,32),((← View.loadWord ood),0,16)])
-        (keccakPacked [(digest,0,32),((← View.loadWord (ood+16)),0,16),((← View.loadWord (81490+4*(r+folded))),0,4)])
+      digest := choose (wiszero j) (keccakPacked [(digest,0,32),((← Pure.loadWord ood),0,16)])
+        (keccakPacked [(digest,0,32),((← Pure.loadWord (ood+16)),0,16),((← Pure.loadWord (81490+4*(r+folded))),0,4)])
     s[QueryResult.digest] := digest
     s[QueryResult.valid] := valid
     return s
@@ -315,7 +315,7 @@ def observeOod (input : Array Nat) (seed folded r ood : Nat) : View (Array Nat) 
   (E4.add claim (mul value weight), weight)
 
 -- Each round consumes its part of the folding randomness in order.
-def rounds (input : Array Nat) (h initial lam : Nat) : View (Array Nat) := View.withCall <| tarn_do
+def rounds (input : Array Nat) (h initial lam : Nat) : Pure (Array Nat) := Pure.withCall <| tarn_do
   unchecked do
     let mut s := input
     let folds : Array Nat := #[1,3,4,4,4]
@@ -341,7 +341,7 @@ def rounds (input : Array Nat) (h initial lam : Nat) : View (Array Nat) := View.
         let d ← finalDigest digest
         digest := d
       else
-        digest ← View.keccakNat [digest,(← View.loadWord (84106+32*r))]
+        digest ← Pure.keccakNat [digest,(← Pure.loadWord (84106+32*r))]
         s ← observeOod s digest folded r ood
         digest := s[QueryResult.digest]
         valid := valid &&& s[QueryResult.valid]

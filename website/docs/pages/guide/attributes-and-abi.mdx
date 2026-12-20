@@ -30,12 +30,12 @@ import Tarn.Prelude
 open Tarn.Surface
 
 @[external]
-def add (a b : U256) : View U256 := tarn_do
+def add (a b : U256) : Pure U256 := tarn_do
   let sum ← a + b
   return sum
 
 @[external]
-def less (a b : I128) : View Bool := tarn_do
+def less (a b : I128) : Pure Bool := tarn_do
   return decide (a < b)
 ```
 
@@ -89,7 +89,7 @@ Give each helper the least context it needs.
 | --- | --- |
 | Pure function | Its arguments only |
 | `[ChainCtx]` | The chain oracle, for hashing or a precompile |
-| `View α` | The current call: calldata, size and value |
+| `Pure α` | The current call: calldata, size and value |
 
 A leading `[ChainCtx]` is supplied by the dispatcher and adds no ABI
 argument.
@@ -97,7 +97,7 @@ argument.
 ```lean
 def combine [ChainCtx] (x : U256) : Bytes32 := hashTwo (keccakWords [x]) 0
 
-def combineHere (x : U256) : View Bytes32 := View.withChain (combine x)
+def combineHere (x : U256) : Pure Bytes32 := Pure.withChain (combine x)
 ```
 
 ## Returning dynamic data

@@ -110,7 +110,7 @@ theorem mask (a n : Nat) : wand a (2^n-1) = a % 2^n :=
   Nat.and_two_pow_sub_one_eq_mod a n
 
 section
-open Tarn.Surface.View
+open Tarn.Surface.Pure
 theorem opAdd (x y : Nat) : x + y = wadd x y := rfl
 theorem opMul (x y : Nat) : x * y = wmul x y := rfl
 theorem opSub (x y : Nat) : x - y = wsub x y := rfl

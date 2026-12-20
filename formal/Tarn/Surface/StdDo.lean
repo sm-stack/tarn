@@ -27,37 +27,37 @@ def MemArray.set (xs : MemArray α) (i : Nat) (v : α) : May (MemArray α) :=
 
 namespace StdDo
 
-/-- Keep the expected monad semireducible. Unfolding View to a function
+/-- Keep the expected monad semireducible. Unfolding Pure to a function
     too early loses monadic lifts and legacy forIn inference in Lean 4.36. -/
-def Action (α : Type) := View α
+def Action (α : Type) := Pure α
 
-def run (x : Action α) : View α := x
+def run (x : Action α) : Pure α := x
 
 instance : Monad Action where
-  pure x := Core.ret (m := View) x
-  bind x k := Core.seq (m := View) x k
+  pure x := Core.ret (m := Pure) x
+  bind x k := Core.seq (m := Pure) x k
 
 instance : MonadExceptOf (List Nat) Action where
-  throw e := Core.fail (m := View) e
-  tryCatch x k := tryCatch (m := View) x k
+  throw e := Core.fail (m := Pure) e
+  tryCatch x k := tryCatch (m := Pure) x k
 
 instance : MonadTarn Action where
-  turns f n s := MonadTarn.turns (m := View) f n s
-  readCall f := MonadTarn.readCall (m := View) f
+  turns f n s := MonadTarn.turns (m := Pure) f n s
+  readCall f := MonadTarn.readCall (m := Pure) f
 
 instance : MonadLift May Action where
-  monadLift x := Core.call (m := View) x
+  monadLift x := Core.call (m := Pure) x
 
-instance : MonadLift View Action where
+instance : MonadLift Pure Action where
   monadLift x := x
 
-def finish {σ τ : Type} (pack : σ → τ) (x : View (ForInStep σ)) : View (Core.LoopStep τ) :=
+def finish {σ τ : Type} (pack : σ → τ) (x : Pure (ForInStep σ)) : Pure (Core.LoopStep τ) :=
   Core.seq x fun t => Core.ret (match t with
     | .done s => .brk (pack s)
     | .yield s => .cont (pack s))
 
 instance range : ForIn Action Std.Legacy.Range Nat where
-  forIn r init f := Core.forLoop (m := View) r.size init fun i s =>
+  forIn r init f := Core.forLoop (m := Pure) r.size init fun i s =>
     finish id (run (f (r.start + i * r.step) s))
 
 -- No Inhabited premise. Otherwise polymorphic code could silently fall
@@ -180,7 +180,7 @@ elab "std_alias% " t:term:arg : term <= expected => do
     throwErrorAt t "tarn_do: non-linear array alias, use indexing or update the original array"
   return e
 
--- Unfold type abbreviations too. A View reduces to Call → May α.
+-- Unfold type abbreviations too. A Pure reduces to Call → May α.
 open Meta in
 def isAction (type : Expr) : MetaM Bool := withReducible do
   let ty ← whnf type
@@ -308,9 +308,9 @@ private partial def accesses (s : Syntax) (raw := false) (wrap := false)
   return result
 
 def wrappingNatInstances : List Name :=
-  [``View.instAddNat, ``View.instSubNat, ``View.instMulNat, ``View.instDivNat, ``View.instModNat,
-   ``View.instAndOpNat, ``View.instOrOpNat, ``View.instXorOpNat, ``View.instShiftLeftNat,
-   ``View.instShiftRightNat]
+  [``Surface.Pure.instAddNat, ``Surface.Pure.instSubNat, ``Surface.Pure.instMulNat, ``Surface.Pure.instDivNat, ``Surface.Pure.instModNat,
+   ``Surface.Pure.instAndOpNat, ``Surface.Pure.instOrOpNat, ``Surface.Pure.instXorOpNat, ``Surface.Pure.instShiftLeftNat,
+   ``Surface.Pure.instShiftRightNat]
 
 -- Resolve delayed numeral constraints while the scoped instances are active.
 elab "std_action% " t:term:arg : term <= expected => do

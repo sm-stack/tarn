@@ -526,22 +526,22 @@ end PackedTest
 namespace SurfaceExamples
 open Tarn.Surface
 
-def arithmetic (x y : U256) : View U256 := tarn_do
+def arithmetic (x y : U256) : Pure U256 := tarn_do
   require! x < y && x <= 255 && x != 0
   let z := ((x + 1 - y) * 3 / 2) % 11
   return (((z <<< 1) >>> 1) &&& 15) ||| (y ^^^ 42)
 
 plain_kernel arithmetic
 
-def mixed (x : Bytes32) (a : Address) : View Bytes32 := tarn_do
+def mixed (x : Bytes32) (a : Address) : Pure Bytes32 := tarn_do
   require! a != 0 && x == 0
   let parts := mapRange 2 fun _ => x.high18
   keccak (a, x, Bytes8.zero, Bytes7.ofU32 3, parts)
 
 plain_kernel mixed
 
-def count : View (List Nat) := tarn_do
-  let xs ← View.mapRange 4 fun i => View.byteAt i
+def count : Pure (List Nat) := tarn_do
+  let xs ← Pure.mapRange 4 fun i => Pure.byteAt i
   let mut n := 0
   for i in [0:4] do
     require! (← xs[i]) < 128
@@ -553,19 +553,19 @@ plain_kernel count
 #guard foldRange 2 5 1 (fun i n => n+i) == 10
 #guard mapRange 3 (fun i => i*i) == #[0,1,4]
 
-def lookup : View (List Nat) := tarn_do
-  let x ← View.byteAt 1
+def lookup : Pure (List Nat) := tarn_do
+  let x ← Pure.byteAt 1
   let a := mapRange 4 fun i => Tarn.wadd i x
   return [← a[2], foldRange 0 4 0 fun i s => Tarn.wadd s i]
 plain_kernel lookup
 
-def hashSlice : View Bytes32 := tarn_do
+def hashSlice : Pure Bytes32 := tarn_do
   let s : BytesSlice := ⟨4,22⟩
   let a ← s.readBytes18 0
   let b ← s.readBytes4 18
   keccak (a,b,(7 : _root_.UInt8))
 plain_kernel hashSlice
-example (cd : Call) : (View.fail [42] : View Nat) cd = .error [42] := rfl
+example (cd : Call) : (Pure.fail [42] : Pure Nat) cd = .error [42] := rfl
 
 example (a : Address) (x : Bytes32) (step : Nat) :
     KeccakPart.parts (a, x, x.high18, Bytes8.zero, Bytes7.ofU32 2,

@@ -238,14 +238,14 @@ private def frameStats (body : Expr) : CoreM FrameStats := do
   return ← stats.get
 
 private def frameSignature (type : Expr) : MetaM Bool := do
-  unless type.isForall || type.isAppOf ``Surface.View do return false
+  unless type.isForall || type.isAppOf ``Surface.Pure do return false
   forallTelescope type fun xs result => do
     try
       for x in xs do
         let t ← headForm (← inferType x)
         if t.isForall || t.hasFVar then return false
         unless t.isConstOf ``Call || isContext t do discard <| kindsOf t
-      let result := if result.isAppOf ``Surface.View then result.appArg! else result
+      let result := if result.isAppOf ``Surface.Pure then result.appArg! else result
       let t ← headForm result
       if t.isForall || t.hasFVar then return false
       if t.isAppOfArity ``Except 2 then
@@ -287,7 +287,7 @@ def discoverFrames (entry : Name) : CommandElabM Unit := do
     let indirect := helpers.size ≥ 2 && parents.any fun c => parentSize c ≥ 32
     let array := d.type.getUsedConstants.contains ``Array
     let tuple := d.type.getForallBody.isAppOf ``Prod
-    let view := d.type.getForallBody.isAppOf ``Surface.View
+    let view := d.type.getForallBody.isAppOf ``Surface.Pure
     let projection := array && tuple
     -- Leave single-use, argument-free entry steps in Main. A table
     -- lookup or an array projection can move much more than its own
@@ -419,7 +419,7 @@ private def contextArg (ty cd : Expr) : Expr :=
 def sourceEntry (name : Name) : MetaM Name := do
   let env ← getEnv
   let t := (← getConstInfo name).type
-  if t.getForallBody.isAppOf ``Surface.View || t.getUsedConstants.any (recordType env) then return name ++ `asWords
+  if t.getForallBody.isAppOf ``Surface.Pure || t.getUsedConstants.any (recordType env) then return name ++ `asWords
   if ← forallTelescope t fun xs r => do
       for x in xs do
         let a ← headForm (← inferType x)
@@ -502,7 +502,7 @@ private partial def decodeStatic (cd t : Expr) (offset : Nat) :
   return mkAppN (mkConst ctor) args
 
 def coreView (d : ConstantInfo) : Bool :=
-  d.type.getForallBody.isAppOf ``Surface.View &&
+  d.type.getForallBody.isAppOf ``Surface.Pure &&
     d.value?.any fun v => v.getUsedConstants.any fun c =>
       c == ``Surface.StdDo.run || c.getPrefix == `Tarn.Core
 
@@ -523,7 +523,7 @@ private def wordEntry (name : Name) : TermElabM Expr :=
       unless t.isConstOf ``Call || isContext t do offset := offset + 32 * (← staticWords t)
       app := mkApp app arg
       ty := ty.bindingBody!.instantiate1 arg
-    let view := ty.isAppOf ``Surface.View
+    let view := ty.isAppOf ``Surface.Pure
     if view then
       app := mkApp app cd
       ty ← inferType app
@@ -535,7 +535,7 @@ private def wordEntry (name : Name) : TermElabM Expr :=
       if may then
         let m := t.appFn!
         let k ← withLocalDeclD `result result fun x => do
-          let out ← mkAppOptM ``Pure.pure #[some m, none, none, some (← words x)]
+          let out ← mkAppOptM ``_root_.Pure.pure #[some m, none, none, some (← words x)]
           mkLambdaFVars #[x] out
         app ← if coreView (← getConstInfo name) then mkAppM ``Except.bind #[app,k]
           else mkAppOptM ``Bind.bind #[some m, none, none, none, some app, some k]
@@ -544,7 +544,7 @@ private def wordEntry (name : Name) : TermElabM Expr :=
     if !checks.isEmpty then
       let m := mkApp (mkConst ``Except [0,0]) (mkApp (mkConst ``List [0]) (mkConst ``Nat))
       if !may && !result.isConstOf ``Outcome then
-        app ← mkAppOptM ``Pure.pure #[some m, none, none, some app]
+        app ← mkAppOptM ``_root_.Pure.pure #[some m, none, none, some app]
       for (word,bound) in checks.reverse do
         if result.isConstOf ``Outcome then
           let valid := mkApp2 (mkConst ``wlt) word bound
@@ -600,12 +600,12 @@ def lowerEntry (source : Name) : CommandElabM (Option Name) := do
   let all ← liftCoreM <| reached source
   let mut inline : NameSet := {}
   let mut standard : NameSet := {}
-  let isView (t : Expr) := t.getForallBody.isAppOf ``Surface.View
+  let isView (t : Expr) := t.getForallBody.isAppOf ``Surface.Pure
   for n in all.reverse do
     let some (.defnInfo info) := env.find? n | continue
     let used := info.value.getUsedConstants
-    -- A refined or ABI-wrapped entry can inline a View into Call → May α.
-    -- The run marker survives even when the result type no longer says View.
+    -- A refined or ABI-wrapped entry can inline a Pure into Call → May α.
+    -- The run marker survives even when the result type no longer says Pure.
     if used.contains ``Surface.StdDo.run ||
         used.contains ``Surface.StdDo.Explicit.rangeMay || used.contains ``Surface.StdDo.Explicit.rangeId then
       inline := inline.insert n
@@ -669,7 +669,7 @@ def lowerEntry (source : Name) : CommandElabM (Option Name) := do
       let mut rules := links
       if standard.contains n then rules := rules.push (← StdDo.equation n)
       let (value,proof) ← liftTermElabM do
-        -- Keep a Core View partially applied through simplification. An
+        -- Keep a Core Pure partially applied through simplification. An
         -- eta-expanded call can force conversion of a whole closed loop
         -- when checking the equality with the original helper.
         let rhs ← if standard.contains n then pure (Lean.mkConst n)
@@ -699,7 +699,7 @@ def lowerEntry (source : Name) : CommandElabM (Option Name) := do
     links := links.push link
     if let some witness ← witnessFrame name then links := links.push witness
   let .defnInfo info ← getConstInfo source | return none
-  -- Retain let bindings across frame boundaries and in View programs.
+  -- Retain let bindings across frame boundaries and in Pure programs.
   -- Keep computed array lengths shared with the corresponding loop bound.
   -- Equations for inline range notation are not shared frames. Preserve
   -- the scalar ABI path's zeta reduction even when it calls a May loop.

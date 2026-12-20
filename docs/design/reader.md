@@ -49,7 +49,7 @@ Review all of the following before comparing a generated graph.
 
 [PreludeSpec](../../formal/Tarn/Surface/PreludeSpec.lean) defines runtime
 operations. [Prelude](../../formal/Tarn/Prelude.lean) supplies syntax and
-entry generation. Read the generated code against `Types`, `View`,
+entry generation. Read the generated code against `Types`, `Pure`,
 `Cursor`, `PreludeABI` and `DynamicReturn` where applicable.
 
 The imported definitions give meaning to the elaborated terms.
@@ -180,7 +180,7 @@ See [calls](calls.md) for argument and result conventions.
 ## Statements in do notation
 
 All imperative entries use [Ap](../../formal/Tarn/Surface/DoArr.lean),
-including a `May` function with only word bindings. `View` and `Id`
+including a `May` function with only word bindings. `Pure` and `Id`
 frontends lower their actions to Core before the reader builds the same
 program. The result type determines the path. No scan for array usage
 is necessary.

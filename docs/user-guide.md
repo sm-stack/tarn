@@ -10,7 +10,7 @@ and access control in the caller.
 ## Five-minute quickstart
 
 Write each Solidity method as a Lean function in `Tarn.Surface`. Mark it
-`@[external]` and return a `View`. Here is the entire `src/Main.lean` that
+`@[external]` and return a `Pure`. Here is the entire `src/Main.lean` that
 `tarn init sum` creates.
 
 ```lean
@@ -18,7 +18,7 @@ import Tarn.Prelude
 open Tarn.Surface
 
 @[external]
-def add (a b : U256) : View U256 := tarn_do
+def add (a b : U256) : Pure U256 := tarn_do
   require! b != 0, stringPayload "zero increment"
   let sum ← a + b
   return sum
@@ -61,8 +61,8 @@ Forge is only needed to run Foundry tests.
 ## Edit two files
 
 Edit `src/Main.lean` and `Tarn.toml`. The starter's `add` function takes
-two unsigned 256-bit words. `View U256` means it can read the current call,
-return one unsigned word or revert. All helpers in a `View` computation see
+two unsigned 256-bit words. `Pure U256` means it can read the current call,
+return one unsigned word or revert. All helpers in a `Pure` computation see
 the same call. This example rejects a zero increment with a custom
 message and reverts on overflow. Bind a computation with `←` and a pure value with `:=`.
 
@@ -221,12 +221,12 @@ import Tarn.Prelude
 open Tarn.Surface
 
 @[external]
-def add (a b : U256) : View U256 := tarn_do
+def add (a b : U256) : Pure U256 := tarn_do
   let sum ← a + b
   return sum
 
 @[external]
-def less (a b : I128) : View Bool := tarn_do
+def less (a b : I128) : Pure Bool := tarn_do
   return decide (a < b)
 ```
 
@@ -290,16 +290,16 @@ to fill the last 32-byte word. For example, a five-byte payload needs
 
 ### Read a calldata array
 
-`CallArray.get` returns a checked `View β`, where `β` is the element
+`CallArray.get` returns a checked `Pure β`, where `β` is the element
 reader’s result type. Bind it directly in `tarn_do` with a zero-based
-`Nat` index. If `i ≥ xs.len`, the view reverts with Solidity `Panic(0x32)`,
+`Nat` index. If `i ≥ xs.len`, it reverts with Solidity `Panic(0x32)`,
 even when more calldata follows the array.
 
 ```lean
 import Tarn.Prelude
 open Tarn.Surface
 
-def readAt (xs : CallArray U256) (i : Nat) : View U256 := tarn_do
+def readAt (xs : CallArray U256) (i : Nat) : Pure U256 := tarn_do
   let x ← xs.get i
   return x
 ```
@@ -333,26 +333,26 @@ open Tarn.Surface
 
 def combine [ChainCtx] (x : U256) : Bytes32 := hashTwo (keccakWords [x]) 0
 
-def combineHere (x : U256) : View Bytes32 := View.withChain (combine x)
+def combineHere (x : U256) : Pure Bytes32 := Pure.withChain (combine x)
 
-def digest : View Bytes32 := tarn_do
-  let x ← View.wordAt 4
+def digest : Pure Bytes32 := tarn_do
+  let x ← Pure.wordAt 4
   combineHere x
 ```
 
-Move reads into `View α`, defined as `Call → May α`. Bind each read with
-`←`. Use `View.calldataLength` for the byte count and `View.callValue` for
+Move reads into `Pure α`, defined as `Call → May α`. Bind each read with
+`←`. Use `Pure.calldataLength` for the byte count and `Pure.callValue` for
 the amount sent. A raw word load pads missing bytes with zeros. The
 dispatcher checks the head of a typed method for you. Diagnostic `E017`
-points to a read or a view result used in the wrong context.
+points to a read or a `Pure` result used in the wrong context.
 
-For packed inputs, `View.loadWord` reads a raw `Nat`. Use `View.keccakNat`
-to hash a list of words and `View.keccakArray xs start count width` to
+For packed inputs, `Pure.loadWord` reads a raw `Nat`. Use `Pure.keccakNat`
+to hash a list of words and `Pure.keccakArray xs start count width` to
 hash a range of fixed-width array elements. If a calculation embeds
-call-dependent helpers such as `CallArray.getUnchecked`, `View.withCall` supplies
-their `[CallCtx]` inside the view. This also supplies `[ChainCtx]`.
-The intended progression is pure → `View` → `Tx`.
-`Tx` is a future stateful stage. Today contracts are stateless.
+call-dependent helpers such as `CallArray.getUnchecked`, `Pure.withCall` supplies
+their `[CallCtx]` inside the `Pure` block. This also supplies `[ChainCtx]`.
+The intended progression is `Pure` → `View` → `Tx`.
+`View` (storage reads) and `Tx` (state changes) are future stateful stages. Today contracts are stateless `Pure`.
 
 ### Choose a numeric type
 
@@ -363,9 +363,9 @@ The intended progression is pure → `View` → `Tx`.
 | `Nat` | Lean natural numbers. Subtraction saturates at zero. Runtime arithmetic needs a proof that the EVM operation agrees. |
 
 With `open Tarn.Surface`, `Nat` retains its mathematical meaning. The
-older `open Tarn.Surface.View` and `open scoped Tarn.Surface.View`
+older `open Tarn.Surface.Pure` and `open scoped Tarn.Surface.Pure`
 also opt into wrapping `Nat` lane operators. Use qualified names such
-as `View.wordAt` to avoid opting in. The low-level `Tarn.Prelude`
+as `Pure.wordAt` to avoid opting in. The low-level `Tarn.Prelude`
 dialect remains available for existing kernels.
 
 ### Checked arithmetic and failures
@@ -375,18 +375,18 @@ import Tarn.Prelude
 open Tarn.Surface
 
 @[external]
-def scale (a b c : U256) : View U256 := tarn_do
+def scale (a b c : U256) : Pure U256 := tarn_do
   require! c != 0, stringPayload "empty group"
   let product ← (a + b) * c
   return product
 
 def difference (x y : U256) : May U256 := x - y
 
-def next (x : U256) : View U256 := tarn_do
+def next (x : U256) : Pure U256 := tarn_do
   unchecked do return x + 1
 ```
 
-Use `checked!` for an arithmetic expression in `May` or `View`. It lifts
+Use `checked!` for an arithmetic expression in `May` or `Pure`. It lifts
 `+`, `-`, `*`, `/`, `%` and unary minus into binds and propagates the first
 panic. Inside `tarn_do`, write `let z ← (a + b) * c`. A single
 binary operator on typed inputs already returns `May`. The named helpers
@@ -402,7 +402,7 @@ padding. `evmPanic! code` emits `Panic(uint256)`.
 
 ### Write a forward block
 
-Use `tarn_do` for imperative `View` functions. It checks arithmetic on
+Use `tarn_do` for imperative `Pure` functions. It checks arithmetic on
 typed words bound with `←`, including operations inside loops.
 
 ```lean
@@ -410,7 +410,7 @@ import Tarn.Prelude
 open Tarn.Surface
 
 @[external]
-def mulDiv (x y den : U256) : View U256 := tarn_do
+def mulDiv (x y den : U256) : Pure U256 := tarn_do
   let q ← (x * y) / den
   return q
 ```
@@ -419,7 +419,7 @@ On the right of `←`, checked instances sequence arithmetic operations on
 `U256` and `IntN` in evaluation order. In `mulDiv`, multiplication overflow
 takes precedence over division by zero. Keep both operands of `&&` and `||`
 pure. Use an explicit `if` statement to guard an action or checked operation. `Nat` keeps
-Lean's natural-number arithmetic even with `Tarn.Surface.View` open.
+Lean's natural-number arithmetic even with `Tarn.Surface.Pure` open.
 Compilation still requires bounds for operations that could exceed a word.
 Inside `unchecked do`, use pure bindings such as `let z := a + b` or
 `let z := -a` for wrapping arithmetic. Reserve `←` for actions, which
@@ -493,7 +493,7 @@ not import `Tarn.Spec` or `Tarn.CoreSpec`.
 
 ### How imperative code compiles
 
-Use `tarn_do` for imperative `View` functions. Lean elaborates branches,
+Use `tarn_do` for imperative `Pure` functions. Lean elaborates branches,
 assignments and loops with standard `do`. The reader proves that the
 result equals its normalization into `Tarn.Core` operations.
 The reader builds an array program (`Ap`) and proves its interpreter
@@ -502,7 +502,7 @@ A straight-line `do` can still sequence reads and return a value. For
 a range loop in an entry point or helper, use `tarn_do`.
 
 An `@[internal]` helper may return an array or multiple words. Use
-`let a ← build n` for a `View` result and `let (x, y) := pair n` for a pure
+`let a ← build n` for a `Pure` result and `let (x, y) := pair n` for a pure
 pair. Mutable tuples and records can cross branches and loop boundaries.
 A `break` skips the remaining statements in the innermost loop.
 Allocate a `buffer!` workspace with `let mut a := Scratch.zeros`. A
@@ -526,10 +526,10 @@ import Tarn.Prelude
 open Tarn.Surface
 
 @[external]
-def readAt (xs : Array U256) (i : U256) : View U256 :=
+def readAt (xs : Array U256) (i : U256) : Pure U256 :=
   Checked.get xs i.val
 
-def fill (seed : Nat) : View Nat := tarn_do
+def fill (seed : Nat) : Pure Nat := tarn_do
   let mut xs := Array.replicate 8 seed
   for i in [0:xs.size] do
     let x ← xs[i]
@@ -537,11 +537,11 @@ def fill (seed : Nat) : View Nat := tarn_do
   return ← xs[3]
 ```
 
-Use `Checked.get xs i` and `Checked.set xs i x` in `View` or `May`. Both
+Use `Checked.get xs i` and `Checked.set xs i x` in `Pure` or `May`. Both
 check `i < xs.size` and revert with `Panic(0x32)` on failure. Keep the
 updated array returned by `set`. ABI array arguments are immutable.
 The compiler can erase the checks in a loop over `[0:xs.size]` when the
-loop preserves the size. In a `View` block, `tarn_do` checks `let x ← xs[i]` and
+loop preserves the size. In a `Pure` block, `tarn_do` checks `let x ← xs[i]` and
 `xs[i] := x`. It rejects `xs[i]!` and implicit reads such as `let x := xs[i]`. Only use `unchecked do` when you have an
 independent bound.
 
@@ -557,7 +557,7 @@ import Tarn.Prelude
 open Tarn.Surface
 
 @[external]
-def commitment (owner : Address) (data : BytesSlice) : View Bytes32 := tarn_do
+def commitment (owner : Address) (data : BytesSlice) : Pure Bytes32 := tarn_do
   require! data.len >= 18
   let tag ← data.readBytes18 0
   keccak (owner, tag)
@@ -572,7 +572,7 @@ Fixed arrays of up to 64 parts pack in index order.
 ## Parse packed calldata
 
 Use the same `@[external]` attribute with a single packed structure and a
-`View` result. Omit `entry` from the manifest.
+`Pure` result. Omit `entry` from the manifest.
 
 ```lean
 import Tarn.Prelude
@@ -580,7 +580,7 @@ open Tarn.Surface
 
 packedLayout! Packet [a : u16, b : u8] exact
 
-@[external] def verify (p : Packet) : View Bool := pure (p.a == p.b)
+@[external] def verify (p : Packet) : Pure Bool := pure (p.a == p.b)
 ```
 
 The selector is the first four bytes of Keccak-256 of `verify(bytes)`.
@@ -593,20 +593,20 @@ An ABI encoder would insert an offset, length and padding. Send raw bytes
 instead and test complete packets with `calldata_file`. Use the default
 layout start or `from 4` for this interface. Standalone `Packet.parse`
 and `Packet.read` still start at the declared offset, zero by default.
-For protocols with a different header, name a raw `View` entry in
+For protocols with a different header, name a raw `Pure` entry in
 `Tarn.toml` and enforce its own value, selector and size rules.
 
 ### Walk a packet with Cursor
 
 ```lean
 import Tarn.Prelude
-open Tarn.Surface Tarn.Surface.View
+open Tarn.Surface Tarn.Surface.Pure
 
-def packet : View (List Nat) := tarn_do
+def packet : Pure (List Nat) := tarn_do
   let (count, pos) ← Cursor.u16 0
   let (slice, pos) ← Cursor.takeBytes pos count 1024
   let (off, len) := slice
-  require! (← View.calldataLength) == pos
+  require! (← Pure.calldataLength) == pos
   return [off, len]
 ```
 
@@ -623,12 +623,12 @@ limit are in 32-byte words. The returned offset and next position stay in bytes.
 
 ```lean
 import Tarn.Prelude
-open Tarn.Surface Tarn.Surface.View
+open Tarn.Surface Tarn.Surface.Pure
 
 packedLayout! Header [n : u8, group keys : 2 * 4, group rows : n max 3 * 16,
   tag : le32, tail : be32] exact
 
-def firstRow : View (List Nat) := Header.parse fun h => tarn_do
+def firstRow : Pure (List Nat) := Header.parse fun h => tarn_do
   require! h.n > 0
   return [← le32 (h.keys 1), ← le128 (h.rows 0), h.tag, h.tail]
 ```

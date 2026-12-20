@@ -9,7 +9,7 @@ set_option experimental.vcgen true
 plain_kernel newton
 
 set_option backward.do.legacy true in
-def legacyNewton (d coeff linear : U256) : View U256 := tarn_do
+def legacyNewton (d coeff linear : U256) : Pure U256 := tarn_do
   let mut y : U256 := d
   let mut done := 0
   for _ in [0:255] do

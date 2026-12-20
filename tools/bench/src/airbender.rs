@@ -28,7 +28,7 @@ fn literals(setup: &Value) -> String {
     let code = hex(string(&setup["contract"]["initcode"]));
     let mut lean = String::from(
         "import Params
-open Tarn.Surface Tarn.Surface.View
+open Tarn.Surface Tarn.Surface.Pure
 open scoped Tarn.Surface.WordOps
 namespace Airbender
 

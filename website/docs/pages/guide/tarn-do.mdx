@@ -1,10 +1,10 @@
 ---
 title: tarn_do Imperative DSL
-description: Write imperative View functions with checked arithmetic, loops, branches and early exits.
+description: Write imperative Pure functions with checked arithmetic, loops, branches and early exits.
 showAskAi: false
 ---
 
-# `tarn_do` Imperative DSL [Loops, branches and reverts in a `View`]
+# `tarn_do` Imperative DSL [Loops, branches and reverts in a `Pure`]
 
 `tarn_do` is how you write a contract method. It uses Lean's standard
 `do` elaborator with checked arithmetic instances for typed words.
@@ -14,15 +14,15 @@ import Tarn.Prelude
 open Tarn.Surface
 
 @[external]
-def mulDiv (x y den : U256) : View U256 := tarn_do
+def mulDiv (x y den : U256) : Pure U256 := tarn_do
   let q ← (x * y) / den
   return q
 ```
 
-## `View`, `←` and `:=`
+## `Pure`, `←` and `:=`
 
-A method returns `View α`, defined as `Call → May α`: it can read the
-current call, return a value or revert. Every helper in a `View` computation
+A method returns `Pure α`, defined as `Call → May α`: it can read the
+current call, return a value or revert. Every helper in a `Pure` computation
 sees the same call.
 
 - `let x ← e` binds a computation. Arithmetic on the right of `←` is checked.
@@ -36,7 +36,7 @@ takes precedence over division by zero.
 
 ```lean
 @[external]
-def scale (a b c : U256) : View U256 := tarn_do
+def scale (a b c : U256) : Pure U256 := tarn_do
   require! c != 0, stringPayload "empty group"
   let product ← (a + b) * c
   return product
@@ -64,10 +64,10 @@ require! valid, InvalidNode 0 node.keccak
 Use `let mut`, `for i in [0:n] do`, `if`, `require!` and `break`.
 
 ```lean
-def productD (off : Nat) (n d : U256) : View U256 := tarn_do
+def productD (off : Nat) (n d : U256) : Pure U256 := tarn_do
   let mut p : U256 := d
   for i in [0:n.val] do
-    let balance ← View.wordAt (balanceOffset off i)
+    let balance ← Pure.wordAt (balanceOffset off i)
     let product ← p * d
     p ← product / balance
   return p
@@ -94,7 +94,7 @@ tuple and constructor patterns.
 ## Opting out of checks
 
 ```lean
-def next (x : U256) : View U256 := tarn_do
+def next (x : U256) : Pure U256 := tarn_do
   unchecked do return x + 1
 ```
 
@@ -120,7 +120,7 @@ to expose a method or share a helper.
 | `@[internal]` | Keep a helper as a separate function that callers can share |
 
 An `@[internal]` helper may return an array or several words. Use
-`let a ← build n` for a `View` result and `let (x, y) := pair n` for a pure
+`let a ← build n` for a `Pure` result and `let (x, y) := pair n` for a pure
 pair. See [Attributes & Strict ABI](/guide/attributes-and-abi).
 
 ## How it compiles

@@ -11,9 +11,9 @@ namespace AirBridge
 section
 open scoped Tarn.Surface.WordOps
 open State (valid cursor)
-def verifyWith (batcher : Array Nat → View (Array Nat)) : View (List Nat) := View.withCall <| tarn_do
+def verifyWith (batcher : Array Nat → Pure (Array Nat)) : Pure (List Nat) := Pure.withCall <| tarn_do
   unchecked do
-    require! (← View.callValue) == 0
+    require! (← Pure.callValue) == 0
     require! chain == 1
     require! ((loadWord 284 >>> 248) &&& 3) == 0
     let initial ← startGkr State.zeros
@@ -26,7 +26,7 @@ def verifyWith (batcher : Array Nat → View (Array Nat)) : View (List Nat) := V
     require! batch[valid] == 1
     let result ← whir batch
     require! result[valid] == 1
-    require! result[cursor] == (← View.calldataLength)
+    require! result[cursor] == (← Pure.calldataLength)
     require! (← terminal result) == 1
     return [loadWord 40, loadWord 72]
 end

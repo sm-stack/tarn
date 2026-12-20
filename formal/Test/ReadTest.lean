@@ -1964,10 +1964,10 @@ example : calledWord.rawFns.length = 1 ∧ calledWord.placing.leftArm.rawFns.len
 example (cd : Call) : calledWord.placing.leftArm.kernel.outcome cd =
     Outcome.of (calledWord (cd 4)) := calledWord.placing.leftArm.outcome cd
 
-@[internal] def dispatch (x : Nat) : View Nat := tarn_do
-  if (← View.callValue) == 0 then fun _ => leftArm x else fun _ => rightArm x
+@[internal] def dispatch (x : Nat) : Pure Nat := tarn_do
+  if (← Pure.callValue) == 0 then fun _ => leftArm x else fun _ => rightArm x
 
-def routed (x : Nat) : View (List Nat) := tarn_do
+def routed (x : Nat) : Pure (List Nat) := tarn_do
   return [← dispatch x]
 
 plain_kernel routed

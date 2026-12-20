@@ -3878,15 +3878,15 @@ fn view_frames() {
     fs::write(dir.join("src/Helpers.lean"), r#"import Tarn.Prelude
 open Tarn.Surface
 namespace Example
-open Tarn.Surface.View in
+open Tarn.Surface.Pure in
 def twice (x : Nat) := x + x
-def read (i : Nat) : View Nat := View.byteAt i
+def read (i : Nat) : Pure Nat := Pure.byteAt i
 @[internal] def legacy (x : Nat) := Tarn.wadd (twice x) 1
 end Example
 "#).unwrap();
     fs::write(dir.join("src/Main.lean"), r#"import Helpers
 open Tarn.Surface
-def contract : View (List Nat) := tarn_do
+def contract : Pure (List Nat) := tarn_do
   return [Example.legacy (← Example.read 0)]
 "#).unwrap();
     let check = |frame: &str, success| {
@@ -4496,9 +4496,9 @@ fn inspect_safety_reached_helpers_and_empty_entry() {
         dir.join("src/Helper.lean"),
         r#"import Tarn.Prelude
 open Tarn.Surface
-open scoped Tarn.Surface.View
-def packed (i : Nat) : View Nat := tarn_do
-  let x ← View.loadWord 4
+open scoped Tarn.Surface.Pure
+def packed (i : Nat) : Pure Nat := tarn_do
+  let x ← Pure.loadWord 4
   let y ← readU32 36
   let z ← readU16 36
   let mut a := Array.replicate 4 0
@@ -4513,7 +4513,7 @@ def unused (x : U256) := x + 99
         &main,
         r#"import Helper
 open Tarn.Surface
-@[external] def add (a b : U256) : View U256 := tarn_do
+@[external] def add (a b : U256) : Pure U256 := tarn_do
   let w : Word := ⟨a.val, a.bound⟩
   let n ← packed w.val
   let m := Tarn.wmod (Tarn.wdiv (Tarn.wsub (Tarn.wmul (Tarn.wadd n 1) 2) 3) 4) 5
@@ -4556,7 +4556,7 @@ open Tarn.Surface
     assert_eq!(notes.trim().lines().count(), 21, "{notes}");
     fs::write(
         &main,
-        "import Helper\nopen Tarn.Surface\n@[external] def add (a : U256) : View U256 := pure a\n",
+        "import Helper\nopen Tarn.Surface\n@[external] def add (a : U256) : Pure U256 := pure a\n",
     )
     .unwrap();
     let empty = tarn(dir, &["inspect"], true);
@@ -4574,7 +4574,7 @@ fn diag_imported_expression_and_main_offset() {
     tarn(dir, &["init", "."], true);
     let lib = dir.join("src/Math.lean");
     fs::write(&lib, "import Tarn.Surface.SurfaceAbi\nopen Tarn.Surface\ndef helper (x : U256) :=\n  x + missing\n").unwrap();
-    fs::write(dir.join("src/Main.lean"), "import Math\nopen Tarn.Surface\n@[external] def add (a : U256) : View U256 := pure (helper a)\n").unwrap();
+    fs::write(dir.join("src/Main.lean"), "import Math\nopen Tarn.Surface\n@[external] def add (a : U256) : Pure U256 := pure (helper a)\n").unwrap();
     let log = tarn(dir, &["check"], false);
     assert!(
         log.contains("[E001]") && log.contains("src/Math.lean:4:6 | x + missing"),
@@ -4664,7 +4664,7 @@ fn dx6b_packed_external() {
         r#"import Tarn.Prelude
 open Tarn.Surface
 packedLayout! Packet [a : u16, b : u8] exact
-@[external] def verify (p : Packet) : View Bool := tarn_do return p.a == p.b
+@[external] def verify (p : Packet) : Pure Bool := tarn_do return p.a == p.b
 "#,
         "",
     );
@@ -4672,12 +4672,12 @@ packedLayout! Packet [a : u16, b : u8] exact
         &dir.join("manual"),
         r#"import Tarn.Prelude
 open Tarn.Surface
-open scoped Tarn.Surface.View
+open scoped Tarn.Surface.Pure
 packedLayout! Packet from 4 [a : u16, b : u8] exact
-def readPacket : View Bool := Packet.parse fun p => tarn_do return p.a == p.b
-def check : View Bool := tarn_do
+def readPacket : Pure Bool := Packet.parse fun p => tarn_do return p.a == p.b
+def check : Pure Bool := tarn_do
   require! (← readU32 0) == 0x8e760afe
-  require! (← View.callValue) == 0
+  require! (← Pure.callValue) == 0
   readPacket
 "#,
         "entry = \"check\"",
@@ -4713,7 +4713,7 @@ fn checked_calldata_index() {
         temp.path(),
         r#"import Tarn.Prelude
 open Tarn.Surface
-@[external] def readAt (xs : CallArray U256) (i : U256) : View U256 := tarn_do
+@[external] def readAt (xs : CallArray U256) (i : U256) : Pure U256 := tarn_do
   let x ← xs.get i.val
   return x
 "#,
@@ -4755,15 +4755,15 @@ fn dx6b_checked_ops() {
         dir,
         r#"import Tarn.Prelude
 open Tarn.Surface
-@[external] def chain (a b c : U256) : View U256 := checked! (a + b) * c
+@[external] def chain (a b c : U256) : Pure U256 := checked! (a + b) * c
 @[external] def sub (a b : U256) : May U256 := a - b
-@[external] def divide (a b : U256) : View U256 := checked! a / b
+@[external] def divide (a b : U256) : Pure U256 := checked! a / b
 @[external] def modulo (a b : U256) : May U256 := a % b
-@[external] def signed (a b : I128) : View I128 := checked! a / b
-@[external] def readAt (i : U256) : View U256 := tarn_do
+@[external] def signed (a b : I128) : Pure I128 := checked! a / b
+@[external] def readAt (i : U256) : Pure U256 := tarn_do
   let xs := Array.replicate 4 7
   return Checked.Operand.pack (← xs[i.val])
-@[external] def writeAt (i : U256) : View U256 := tarn_do
+@[external] def writeAt (i : U256) : Pure U256 := tarn_do
   let mut xs := Array.replicate 4 7
   xs[i.val] := 9
   return Checked.Operand.pack (← xs[0])
@@ -4808,9 +4808,9 @@ fn dx6b_loop_and_unchecked() {
     let dir = tmp.path();
     let source = r#"import Tarn.Prelude
 open Tarn.Surface
-@[external] def increment (a b : U256) : View U256 := tarn_do
+@[external] def increment (a b : U256) : Pure U256 := tarn_do
   unchecked do return (a + 1) / b
-@[external] def fill (a : U256) : View U256 := tarn_do
+@[external] def fill (a : U256) : Pure U256 := tarn_do
   let mut xs := Array.replicate 8 a.val
   for i in [0:xs.size] do
     let x ← xs[i]
@@ -4843,7 +4843,7 @@ fn dx6b_effects() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
     tarn(dir, &["init", "."], true);
-    for read in ["wordAt 4", "View.wordAt 4"] {
+    for read in ["wordAt 4", "Pure.wordAt 4"] {
         fs::write(
             dir.join("src/Main.lean"),
             format!("import Tarn.Prelude\nopen Tarn.Surface\ndef bad [ChainCtx] : U256 := {read}\n@[external] def add (x : U256) := x\n"),

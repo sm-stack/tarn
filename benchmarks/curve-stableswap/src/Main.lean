@@ -56,7 +56,7 @@ def expWad (x : Nat) : Nat :=
   (ratio * factor) >>> (259 - k)
 
 @[external]
-def exp (x : I256) : View U256 := tarn_do
+def exp (x : I256) : Pure U256 := tarn_do
   if Tarn.sltW (Tarn.wsub 0 41446531673892822313) x.val = 0 then
     return 0
   else
@@ -77,21 +77,21 @@ def skipIndex (k target : Nat) := k + Tarn.wiszero (Tarn.wlt k target)
 end
 
 -- n is bounded by maxCoins, so the scale fits in a word.
-def coinScale (n : U256) : View U256 := tarn_do
+def coinScale (n : U256) : Pure U256 := tarn_do
   return U256.wexp n n
 
-def productD (off : Nat) (n d : U256) : View U256 := tarn_do
+def productD (off : Nat) (n d : U256) : Pure U256 := tarn_do
   let mut p : U256 := d
   for i in [0:n.val] do
-    let balance ← View.wordAt (balanceOffset off i)
+    let balance ← Pure.wordAt (balanceOffset off i)
     let product ← p * d
     p ← product / balance
   return p
 
-@[internal] def invariant (off : Nat) (amp n : U256) : View U256 := tarn_do
+@[internal] def invariant (off : Nat) (amp n : U256) : Pure U256 := tarn_do
   let mut sum : U256 := 0
   for i in [0:n.val] do
-    let balance ← View.wordAt (balanceOffset off i)
+    let balance ← Pure.wordAt (balanceOffset off i)
     sum ← sum + balance
   -- A zero sum returns zero before any amplification arithmetic.
   let count := Tarn.choose sum.val 255 0
@@ -122,11 +122,11 @@ def productD (off : Nat) (n d : U256) : View U256 := tarn_do
   return d
 
 @[external]
-def get_D (xp : CallArray U256) (amp n : U256) : View U256 := tarn_do
+def get_D (xp : CallArray U256) (amp n : U256) : Pure U256 := tarn_do
   require! xp.len <= maxCoins && n.val == xp.len
   return ← invariant xp.off amp n
 
-def newton (d coeff linear : U256) : View U256 := tarn_do
+def newton (d coeff linear : U256) : Pure U256 := tarn_do
   let mut y : U256 := d
   let mut done := 0
   for _ in [0:255] do
@@ -143,13 +143,13 @@ def newton (d coeff linear : U256) : View U256 := tarn_do
   return y
 
 -- Skip the unknown balance. replacement = n keeps every other balance.
-@[internal] def solveY (off : Nat) (n amp d : U256) (target replacement : Nat) (x : U256) : View U256 := tarn_do
+@[internal] def solveY (off : Nat) (n amp d : U256) (target replacement : Nat) (x : U256) : Pure U256 := tarn_do
   let ann ← amp * n
   let mut sum : U256 := 0
   let mut c : U256 := d
   for k in [0:otherCoins n.val] do
     let i := skipIndex k target
-    let raw ← View.wordAt (balanceOffset off i)
+    let raw ← Pure.wordAt (balanceOffset off i)
     let balance := if i == replacement then x else raw
     sum ← sum + balance
     let product ← c * d
@@ -167,13 +167,13 @@ def newton (d coeff linear : U256) : View U256 := tarn_do
 -- Canonical negative indices have large unsigned values and fail the n bound.
 @[external]
 def get_y (i j : I128) (x : U256) (xp : CallArray U256)
-    (amp d n : U256) : View U256 := tarn_do
+    (amp d n : U256) : Pure U256 := tarn_do
   require! xp.len <= maxCoins && n.val <= xp.len
   require! i.val < n.val && j.val < n.val && i != j
   return ← solveY xp.off n amp d j.val i.val x
 
 @[external]
 def get_y_D (amp : U256) (i : I128) (xp : CallArray U256)
-    (d n : U256) : View U256 := tarn_do
+    (d n : U256) : Pure U256 := tarn_do
   require! xp.len <= maxCoins && n.val <= xp.len && i.val < n.val
   return ← solveY xp.off n amp d i.val n.val 0

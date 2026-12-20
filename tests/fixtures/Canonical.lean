@@ -47,7 +47,7 @@ private theorem foldTurns {α : Type} (n : Nat) (init : α) (f : α → α) :
 
 private theorem sumResult (xs : CallArray U256) (cd : Call) :
     Balances.sum xs cd = .ok (@_root_.sum ⟨cd⟩ xs) := by
-  have read (pos : Nat) : Surface.View.wordAt pos cd = .ok (Word256.read cd pos) := rfl
+  have read (pos : Nat) : Surface.Pure.wordAt pos cd = .ok (Word256.read cd pos) := rfl
   conv => lhs; arg 0; unfold Balances.sum; tarn_normalize
   simp only [read, Ap.coreSeq, Ap.coreLoop, foldTurns, Ap.resumeOk, Ap.coreRet]
   rfl
