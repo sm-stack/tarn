@@ -45,6 +45,8 @@ export const pinnedFiles: PinnedFile[] = [
   },
   { file: 'Prelude.lean', role: 'External wrappers and library macros', layer: 'surface' },
   { file: 'Precompiles.lean', role: 'Precompile calls and failure policy', layer: 'surface' },
+  { file: 'SolidityABI.lean', role: 'Canonical Solidity ABI codec', layer: 'surface' },
+  { file: 'Surface/Dispatch.lean', role: 'Typed method tables and fixed ABI interpreter', layer: 'surface' },
   { file: 'Surface/Pure.lean', role: 'Pure call semantics', layer: 'surface' },
   { file: 'Surface/Types.lean', role: 'Word and slice types', layer: 'surface' },
   { file: 'Surface/Checked.lean', role: 'Checked arithmetic', layer: 'surface' },

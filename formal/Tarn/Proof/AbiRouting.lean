@@ -1,0 +1,189 @@
+/- Routing lemmas independent of canonical encoding. -/
+import Tarn.Surface.Dispatch
+
+namespace Tarn.ABI
+open Prelude
+
+private theorem single_ok {cd : Call} {m : Method}
+    (sel : selector cd = m.selector.toNat) (val : callValue cd = 0)
+    (size : 4 + 32 * width m.params ≤ dataSize cd)
+    (good : ∀ b ∈ overlaps cd (width m.params) m.params 0, b = 0) :
+    single cd m = m.invoke cd := by
+  have valid : matchSelector cd m.selector.toNat (width m.params) = 1 := by
+    simp only [matchSelector,weq,sel,val,wiszero,wlt,ite_eq_left,ite_eq_right (Nat.not_lt.mpr size)]
+    rfl
+  have all (l : List Nat) (h : ∀ b ∈ l, b = 0) :
+      l.foldl (fun a b => wand a (wiszero b)) 1 = 1 := by
+    induction l with
+    | nil => rfl
+    | cons b l ih =>
+      rw [List.foldl_cons,h b (by simp),show wand 1 (wiszero 0) = 1 from rfl]
+      exact ih fun x hx => h x (by simp [hx])
+  simp [single,valid,all _ good]
+
+private theorem arm_ok {cd : Call} {m : Method} (n : Nat)
+    (size : 4 + 32 * width m.params ≤ dataSize cd)
+    (good : ∀ b ∈ overlaps cd (width m.params) m.params 0, b = 0) :
+    arm cd n m = m.invoke cd := by
+  have all (l : List Nat) (h : ∀ b ∈ l, b = 0) : l.foldl wor 0 = 0 := by
+    induction l with
+    | nil => rfl
+    | cons b l ih =>
+      rw [List.foldl_cons,h b (by simp),show wor 0 0 = 0 from rfl]
+      exact ih fun x hx => h x (by simp [hx])
+  unfold arm
+  dsimp only
+  generalize hx : overlaps .. ++ _ = l
+  have zero : ∀ b ∈ l, b = 0 := by
+    rw [← hx]
+    intro b hb
+    rcases List.mem_append.mp hb with h|h
+    · exact good b h
+    · split at h <;> simp [wlt,Nat.not_lt.mpr size] at h
+      exact h
+  cases l with
+  | nil => rfl
+  | cons x l =>
+    simp only [List.forall_mem_cons] at zero
+    simp [zero.1,all _ zero.2]
+
+def Distinct (ms : List Method) := ms.Pairwise fun a b => a.selector ≠ b.selector
+
+private theorem select_ok {ms : List Method} {cd : Call} {m : Method} (n : Nat)
+    (distinct : Distinct ms) (mem : m ∈ ms) (sel : selector cd = m.selector.toNat) :
+    dispatchList cd n ms = arm cd n m := by
+  induction ms with
+  | nil => cases mem
+  | cons a ms ih =>
+    have h := List.pairwise_cons.mp distinct
+    rw [dispatchList,sel]
+    rcases List.mem_cons.mp mem with rfl|mem
+    · simp [weq]
+    · have ne : m.selector.toNat ≠ a.selector.toNat :=
+        fun e => h.1 m mem (BitVec.eq_of_toNat_eq e.symm)
+      simp [weq,ne,ih h.2 mem]
+
+private theorem minimum_le (ms : List Method) (n : Nat) {m : Method}
+    (h : m ∈ ms ∨ n ≤ width m.params) :
+    (ms.map (width ·.params)).foldl min n ≤ width m.params := by
+  induction ms generalizing n with
+  | nil => simpa using h
+  | cons a ms ih =>
+    simp only [List.map_cons,List.foldl_cons]
+    apply ih
+    rcases h with h|h
+    · rcases List.mem_cons.mp h with rfl|h
+      · exact .inr (Nat.min_le_right ..)
+      exact .inl h
+    exact .inr (Nat.le_trans (Nat.min_le_left ..) h)
+
+theorem dispatch_hit {ms : List Method} {cd : Call} {m : Method}
+    (distinct : Distinct ms) (mem : m ∈ ms) (sel : selector cd = m.selector.toNat)
+    (val : callValue cd = 0) (size : 4 + 32 * width m.params ≤ dataSize cd)
+    (good : ∀ b ∈ overlaps cd (width m.params) m.params 0, b = 0) :
+    dispatch ms cd = m.invoke cd := by
+  match ms with
+  | [] => cases mem
+  | [a] =>
+    obtain rfl := List.mem_singleton.mp mem
+    exact single_ok sel val size good
+  | a :: b :: ms =>
+    have h := minimum_le (b :: ms) (width a.params) (m := m)
+      (by rcases List.mem_cons.mp mem with rfl|h; exact .inr (Nat.le_refl _); exact .inl h)
+    let n := ((b :: ms).map (width ·.params)).foldl min (width a.params)
+    have hs : 4 + 32*n ≤ dataSize cd := by unfold n; omega
+    have ht : 4 ≤ dataSize cd := by omega
+    rw [dispatch]
+    change (if n = 0 then _ else _) = _
+    unfold n at hs
+    simp only [val,wlt,ite_eq_right (Nat.not_lt.mpr hs),ite_eq_right (Nat.not_lt.mpr ht),
+      select_ok _ distinct mem sel,arm_ok _ size good]
+    split <;> rfl
+
+-- On arbitrary calldata the decoder can accept padding or trailing bytes.
+-- Describe the actual word and slice reads, without requiring re-encoding.
+inductive Decodes (cd : Call) (w : Nat) : (ps : List AbiParam) → Nat → ParamsType ps → Prop
+  | nil (i) : Decodes cd w [] i ()
+  | cons {p ps i} {x : AbiParam.Value p} {xs : ParamsType ps}
+      (head : ∀ k, readParam cd w i p k = k x)
+      (rest : Decodes cd w ps (i+p.width) xs) :
+      Decodes cd w (p :: ps) i (x,xs)
+
+private theorem param_cases (cd w i p) :
+    (∃ err, ∀ k, readParam cd w i p k = .error err) ∨
+    ∃ x, ∀ k, readParam cd w i p k = k x := by
+  cases p
+  case tuple ts n d => cases d <;> simp only [readParam] <;> cases abiPointer cd 4 i w
+    <;> first | exact .inl ⟨_, fun k => rfl⟩ | exact .inr ⟨_, fun k => rfl⟩
+  all_goals simp only [readParam]
+  case int bits =>
+    by_cases h : bits < 256 <;> simp only [h,ite_true,ite_false]
+      <;> cases checkedSigned (cd (wadd 4 (wmul i 32))) bits
+      <;> first | exact .inl ⟨_, fun k => rfl⟩ | exact .inr ⟨_, fun k => rfl⟩
+  case tail e l => cases readTail cd w i e.isNone l
+    <;> first | exact .inl ⟨_, fun k => rfl⟩ | exact .inr ⟨_, fun k => rfl⟩
+  case address => cases checkedAddress (argWord cd i)
+    <;> first | exact .inl ⟨_, fun k => rfl⟩ | exact .inr ⟨_, fun k => rfl⟩
+  case bool => cases checkedBool (argWord cd i)
+    <;> first | exact .inl ⟨_, fun k => rfl⟩ | exact .inr ⟨_, fun k => rfl⟩
+  case field p _ => cases checkedWord (argWord cd i) p
+    <;> first | exact .inl ⟨_, fun k => rfl⟩ | exact .inr ⟨_, fun k => rfl⟩
+  all_goals exact .inr ⟨_, fun k => rfl⟩
+
+private theorem reads_sound {cd w ps i k out}
+    (h : readParams cd w ps i k = .ok out) :
+    ∃ xs, Decodes cd w ps i xs ∧ k xs = .ok out := by
+  induction ps generalizing i with
+  | nil => exact ⟨(),.nil i,h⟩
+  | cons p ps ih =>
+    rw [readParams] at h
+    rcases param_cases cd w i p with ⟨_,e⟩|⟨x,e⟩
+    · rw [e] at h; contradiction
+    rw [e] at h
+    obtain ⟨xs,dec,ok⟩ := ih h
+    exact ⟨(x,xs),.cons e dec,ok⟩
+
+def Via (cd : Call) (m : Method) (out : List Nat) : Prop :=
+  selector cd = m.selector.toNat ∧
+  ∃ xs, Decodes cd (width m.params) m.params 0 xs ∧ m.handler cd xs = .ok out
+
+private theorem list_sound {cd n ms out} (h : dispatchList cd n ms = .ok out) :
+    ∃ m ∈ ms, Via cd m out := by
+  induction ms with
+  | nil => cases h
+  | cons m ms ih =>
+    rw [dispatchList] at h
+    split at h
+    · rename_i sel
+      refine ⟨m,by simp,by simpa [weq] using sel, reads_sound ?_⟩
+      unfold arm at h
+      dsimp only at h
+      split at h
+      · exact h
+      split at h <;> first | contradiction | exact h
+    obtain ⟨m',mem,via⟩ := ih h
+    exact ⟨m',List.mem_cons_of_mem _ mem,via⟩
+
+theorem dispatch_sound {cd ms out} (h : dispatch ms cd = .ok out) :
+    ∃ m ∈ ms, Via cd m out := by
+  match ms with
+  | [] => cases h
+  | [m] =>
+    rw [dispatch,single] at h
+    split at h
+    · rename_i flag
+      refine ⟨m,by simp,?_,reads_sound h⟩
+      apply Decidable.byContradiction
+      intro ne
+      have zero (l : List Nat) : l.foldl (fun a b => wand a (wiszero b)) 0 = 0 := by
+        induction l with
+        | nil => rfl
+        | cons b l ih => rw [List.foldl_cons,show wand 0 _ = 0 from Nat.zero_and _, ih]
+      apply flag
+      rw [matchSelector,weq,ite_eq_right ne,show ∀ n, wand 0 n = 0 from fun _ => Nat.zero_and _,zero]
+    contradiction
+  | a :: b :: ms =>
+    rw [dispatch] at h
+    split at h <;> split at h <;> first | contradiction | exact list_sound h
+
+end Tarn.ABI

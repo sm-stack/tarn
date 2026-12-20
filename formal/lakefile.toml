@@ -6,7 +6,7 @@ name = "Tarn"
 
 [[lean_lib]]
 name = "Test"
-roots = ["Test", "Test.IdiomTest", "Test.SignedTest", "Test.SignedArrayTest", "Test.StdlibTest"]
+roots = ["Test", "Test.IdiomTest", "Test.SignedTest", "Test.SignedArrayTest", "Test.DispatchTest", "Test.StdlibTest"]
 
 [[lean_exe]]
 name = "tarn-gen-worker"

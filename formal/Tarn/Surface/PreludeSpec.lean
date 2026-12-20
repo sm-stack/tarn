@@ -72,7 +72,7 @@ def keccakSlice (cd : Call) (s : BytesSlice) := Tarn.keccakBytes cd (Tarn.dataBy
 -- Check head and tail independently of any wrapped address. The head
 -- must contain the slot, and the aligned offset must point past that slot
 -- with a full length word remaining. Only a valid offset can reach success.
-private def abiTail (cd : Call) (slot : Nat) (capacity : Nat → Nat) : May (Nat × Nat) :=
+def abiTail (cd : Call) (slot : Nat) (capacity : Nat → Nat) : May (Nat × Nat) :=
   let size := dataSize cd
   let rel := argWord cd slot
   let head := wand (wiszero (wlt size 36)) (wlt slot (wdiv (wsub size 4) 32))
@@ -98,7 +98,7 @@ def abiBytes32Array := abiUintArray
 
 -- Validate the parent head before accepting a relative pointer. The
 -- subtraction bounds the addition even for a malicious 256-bit offset.
-private def withAbiPointer (cd : Call) (base slot width : Nat) (k : Nat → May α) : May α :=
+def withAbiPointer (cd : Call) (base slot width : Nat) (k : Nat → May α) : May α :=
   let size := dataSize cd
   let rel := cd (wadd base (wmul slot 32))
   let room := wsub size base

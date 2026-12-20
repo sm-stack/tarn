@@ -1,11 +1,9 @@
 name = "osakaBridge"
 defaultTargets = ["AxiomsCheck"]
 
-# Use the original sources and keep their build products local.
-[[lean_lib]]
-name = "Tarn"
-srcDir = "../../formal"
-roots = ["Tarn.Lang", "Tarn.Plain", "Tarn.Evm"]
+[[require]]
+name = "tarn"
+path = "../../formal"
 
 [[lean_lib]]
 name = "EthLib"

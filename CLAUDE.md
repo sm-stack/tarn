@@ -33,7 +33,7 @@ copy and `RefineArr`. The Yul fragment path has only a Rust check.
 ## Commands
 
 ```bash
-tarn inspect                          # Expanded entry, selectors, axioms and reachable helpers
+tarn inspect                          # ABI routing table, head slots, entry, axioms and helpers
 make build                             # Optimizer, EVM runner, example crates
 make test                              # Rust unit tests
 make lean                              # Checker and its soundness proof
@@ -160,16 +160,44 @@ uses. For a high-level project, divide the reading list into three categories:
      proofs, 372 lines), `StdDo.lean` `lint`, `Forward.lean`, `Read/`
      normalizer, `Gen/`, and the Rust optimizer.
 
-`tarn audit` checks 19 SHA-256 pins under `formal/Tarn/`. It also scans
+`tarn audit` checks 21 SHA-256 pins under `formal/Tarn/`. It also scans
 project sources and the seven core, IR and checker files (`Lang`, `Plain`,
 `Evm`, `Core`, `DynamicReturnDef`, `IR`, `Check`) for prohibited tokens.
 The remaining files use exact hashes alone because the library defines
-elaborators. They are `Prelude`, `Precompiles` and the following modules in
+elaborators. They are `Prelude`, `Precompiles`, `SolidityABI` and these modules in
 `Surface/` – `Pure`, `Types`, `Checked`, `Do`, `For`, `PreludeSpec`, `PreludeABI`,
-`SurfaceAbi`, `Cursor` and `StdDo`. These hashes cannot
+`SurfaceAbi`, `Cursor`, `StdDo` and `Dispatch`. These hashes cannot
 establish that the entry, its wrappers or its dependencies express the
 intended specification. Use a trusted toolchain and Tarn checkout. Run
 third-party builds in isolation because Lake and Lean can execute project code.
+
+For standard `@[external]` methods the generated entry calls
+`Tarn.ABI.dispatch` on `contract.entry.methods`. The table records selectors,
+parameter layouts, return encoding and typed handlers. The reader uses a
+first-order specialization only after the kernel checks its equality to
+the entry. Custom packed parsers keep their own wire format.
+
+`tarn verify` also generates `Verified.encodedCall` for these tables. It
+specializes `Tarn.ABI.runs_encodeCall` to `Verified.code` and proves selector
+uniqueness. Supply a method in the table, its `Canonical` arguments and the
+chain (including any code pins). The input is a zero-value
+`SolidityABI.encodeCall`. The result is the handler applied to `decodeArgs`,
+with the contract's word, slice or pair return encoding. The proof covers
+reverts too. `Canonical` requires successful encoding, a call size below
+2^256, matching layouts, aligned bodies and type-specific bounds, including
+the field modulus. Dynamic views start just after the encoded length word.
+`Canonical.layout` proves that each body in calldata contains exactly the
+bytes written by the codec, including padding. For concrete arguments,
+`by decide +kernel` can prove `Canonical` directly.
+
+For arbitrary successful calls, `Tarn.ABI.dispatch_sound` recovers the
+selected method, selector equality, word and slice reads and handler result.
+Trailing bytes or noncanonical offsets can still be accepted. A strict
+`decodeCall` conclusion needs separate canonicality checks.
+
+At Level 3, `Osaka.callFree_dispatch_agrees` combines the input theorem with
+`Osaka.callFree_abi_agrees` for successful call-free frames and canonical
+handler output. The EthLib layer retains its own assumptions.
 
 - A final theorem quantifies over every `cd : Call`. Satellite and ROM
   bundles require the stated `cd.chain.codeAt` equalities on each call.

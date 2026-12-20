@@ -703,6 +703,8 @@ revert = ""
         let profile = run(&["profile"]);
         let proof = run(&["verify"]);
         assert!(proof.contains("Tarn.Outcome.of (contract.entry cd)"));
+        let statements = fs::read_to_string(dir.join(".tarn/Statements.lean")).unwrap();
+        assert!(statements.contains("theorem encodedCall"), "{statements}");
         assert!(!dir.join(".tarn/out/bundle.json").exists());
         if name == "routes" {
             assert!(

@@ -46,6 +46,11 @@ above the first `[build]`, `[[bench]]`, or `[[test]]` section.
 | `max_heartbeats` | integer | Lean elaboration budget (default 64,000,000) |
 | `kernel_seconds` | integer | Time limit per kernel equation (default 30) |
 
+The 21 [library pins](/verification/auditing#library-pins) are built into
+Tarn. Projects migrating from v0.1.0-beta.1 should remove the old expanded
+statement digest from their manifest. Use `tarn inspect` to check the ABI
+routing table against your intended interface.
+
 ## `[[bench]]` (profile-guided optimization)
 
 `[[bench]]` entries supply the workload that `tarn build` uses to rank layouts

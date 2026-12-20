@@ -35,7 +35,7 @@ pub const CORE: &[(&str, &str)] = &[
 pub const SURFACE: &[(&str, &str)] = &[
     (
         "Prelude",
-        "1af5f95953408f303ca4d7dfbcdbd417691a723deae5f866e2f7c2e320dd39ac",
+        "5e9e2989181c733fdd857f318fc645451b425589cbba3daa6cde107a3489e90d",
     ),
     (
         "Precompiles",
@@ -63,7 +63,7 @@ pub const SURFACE: &[(&str, &str)] = &[
     ),
     (
         "Surface/PreludeSpec",
-        "796c9e7a82e69edb0632c2a484fbfd6a7c89696f7a018124be374efb4a8b5165",
+        "2b727e8ef807c1d62c0e441eecddcb316f0569da1c0f114d51cb0e27f0680c02",
     ),
     (
         "Surface/PreludeABI",
@@ -83,6 +83,10 @@ pub const SURFACE: &[(&str, &str)] = &[
     ),
     (
         "Surface/Dispatch",
-        "348b81ae3721dfb1fe270fa0fec0596716f9db6b472e5013e3897dafaa55df29",
+        "d584285f31576c538993c984bfb232fddec23d5b812328c6fe52d68e02da70f9",
+    ),
+    (
+        "SolidityABI",
+        "7ecd6d4fcd98c8c274a43d735842d34ab68c1c879488c9ab8527333ff48c5173",
     ),
 ];

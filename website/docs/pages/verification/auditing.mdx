@@ -24,13 +24,18 @@ Without an argument, `tarn audit` checks `.tarn/out/<name>.hex`. Use the
 
 ## Library pins
 
-`tarn audit` checks 19 SHA-256 pins under `formal/Tarn/`. It also scans
+`tarn audit` checks 21 SHA-256 pins under `formal/Tarn/`. It also scans
 project sources and the seven core, IR and checker files (`Lang`, `Plain`,
 `Evm`, `Core`, `DynamicReturnDef`, `IR`, `Check`) for prohibited tokens.
 The remaining files use exact hashes alone because the library defines
-elaborators. They are `Prelude`, `Precompiles` and the following modules in
+elaborators. They are `Prelude`, `Precompiles`, `SolidityABI` and these modules in
 `Surface/` – `Pure`, `Types`, `Checked`, `Do`, `For`, `PreludeSpec`, `PreludeABI`,
-`SurfaceAbi`, `Cursor` and `StdDo`.
+`SurfaceAbi`, `Cursor`, `StdDo` and `Dispatch`.
+
+Use the `tarn inspect` ABI routing table to compare the selector, method,
+signature and calldata slots with the intended interface. For standard
+`@[external]` routes, check the fixed `Tarn.ABI.dispatch` table and
+[canonical call theorem](/verification/tarn-spec#canonical-calls-at-level-1).
 
 Category 2 covers pinned library macros (audited once). Review the checked
 arithmetic and ABI macros again when their hashes change. Review your own
@@ -102,7 +107,7 @@ requires both stock `leanchecker --fresh` and `leap-kernel` to accept the proof.
    through `leanchecker --fresh`.
 3. **Strict axiom check** confirming `#print axioms Verified.bytecode` returns
    exactly `[propext, Quot.sound]`.
-4. **Library integrity and source checks** covering all 19 pins,
+4. **Library integrity and source checks** covering all 21 pins,
    rejecting reserved module roots (`Init`, `Std`, `Lean`, `Tarn`),
    and scanning for prohibited tokens (`sorry`, `axiom`, `#eval`, `term_elab`,
    `tactic`, `delab`, `formatter`, `parenthesizer`).

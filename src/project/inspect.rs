@@ -109,7 +109,7 @@ impl Project {
         println!("{}", safety_notes(&fs::read_to_string("Inspect.safety")?));
         println!("Surface specification boundary");
         println!("  Review the entry and its helpers below against the imported Lean definitions");
-        println!("  in PreludeSpec, Types, Cursor, PreludeABI, DynamicReturnDef and Precompiles.");
+        println!("  in Dispatch, SolidityABI, PreludeSpec, Types, Cursor, PreludeABI, DynamicReturnDef and Precompiles.");
         println!(
             "  Verification targets the elaborated entry. Prelude macros generate that entry.\n"
         );

@@ -21,15 +21,14 @@ bridges/ethlib/fetch.sh && LEAN_NUM_THREADS=2 make check-bridge
 
 The fetch script creates a shallow sparse checkout in `.upstream/`, checks
 the remote, verifies HEAD against `ethlib.pin` and compares toolchains. Lake builds the
-import closure of the executable spec from that checkout. It reads just
-`Tarn.Lang`, `Tarn.Plain` and `Tarn.Evm` from `../../formal` as a local source
-library. It also loads the local [ABI codec](../abi/README.md) and its proofs.
-All build products live under the bridge's `.lake/`. The manifest has
-no package dependencies. This standalone package needs neither Mathlib nor VCVio.
+import closure of the executable spec from that checkout. It imports Tarn through the local `../../formal` package and uses the
+[shared codec](../abi/README.md) for ABI proofs. `Osaka.callFree_dispatch_agrees`
+connects canonical inputs and the checked handler result to the output of
+a successful call-free EthLib frame. This standalone package needs neither Mathlib nor VCVio.
 
 `make check-bridge` fails if `.upstream/` is missing. Otherwise it runs
 `lake build` in `bridges/ethlib/`, including [regression tests](Bridge/Examples.lean)
-and [44 axiom checks](AxiomsCheck.lean) using `#guard_msgs`. The offline
+and [45 axiom checks](AxiomsCheck.lean) using `#guard_msgs`. The offline
 `make check` target runs separately. To repeat just the axiom checks after
 building, run `lake env lean AxiomsCheck.lean` from `bridges/ethlib/`.
 The main theorems depend on

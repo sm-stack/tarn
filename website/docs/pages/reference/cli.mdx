@@ -102,9 +102,15 @@ tarn inspect
 tarn inspect --expanded
 ```
 
-Prints the expanded Lean entry, its dependencies, axioms, ABI and safety
-notes. `--expanded` shows the Core operations with implicit arguments and
-proofs hidden.
+The ABI routing table lists selectors, Lean handlers, canonical input and
+output signatures, and the head size in words. Each argument shows its
+zero-based slot and absolute byte position. A dynamic offset counts bytes
+from byte 4, after the selector. A static tuple can occupy multiple slots.
+For `Tarn.toml` signatures, the table describes metadata and names the
+configured entry. Review its dispatch logic separately.
+
+The expanded Lean entry, reachable handlers, axioms and safety notes follow.
+`--expanded` hides implicit arguments and proofs.
 
 ### `tarn profile`
 
@@ -118,6 +124,11 @@ Checks the **existing** output against the current source. Prints the
 theorem and the runtime's SHA-256, checks the axiom list
 `[propext, Quot.sound]`, and requires two altered runtimes to be refused.
 
+For a standard `@[external]` table, verification also generates
+[`Verified.encodedCall`](/verification/tarn-spec#canonical-calls-at-level-1)
+in `.tarn/Statements.lean`. It connects a canonical call to the selected
+handler and its return encoding.
+
 ### `tarn audit`
 
 ```sh
@@ -127,7 +138,7 @@ tarn audit deployed.hex deployed.rom.hex
 tarn audit --checker both deployed.hex
 ```
 
-Checks 19 library pins, rechecks the compiled theorem and compares runtime
+Checks 21 library pins, rechecks the compiled theorem and compares runtime
 bytes with `Verified.code`. Use `--checker leanchecker` (default), `--checker leap`,
 or `--checker both` for dual-kernel replay with `leap-kernel`.
 See [Auditing Deployed Bytecode](/verification/auditing).

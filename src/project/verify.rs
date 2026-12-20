@@ -337,6 +337,8 @@ impl Project {
         self.configure()?;
 
         let spec = fs::read_to_string(format!("{module}.spec"))?;
+        let dispatch = spec.strip_prefix("Dispatch ");
+        let spec = dispatch.unwrap_or(&spec);
         let (claim, value) = spec.split_once(' ').ok_or("missing Lean statement")?;
         let paired = claim == "Pair";
         let dynamic = paired || claim == "Dynamic";
@@ -369,9 +371,44 @@ impl Project {
         } else {
             kernel
         };
+        // Specialize the shared theorem to this table. ROM and satellite
+        // hypotheses are exactly the ones required by bytecode on this chain.
+        let (import, encoded) = if dispatch.is_some() {
+            let enc = if paired {
+                "pair"
+            } else if dynamic {
+                "slice"
+            } else {
+                "words"
+            };
+            let assumptions = pins.replace("cd.chain", "chain");
+            let encoded = format!(
+                r#"
+open _root_.Tarn.ABI in
+theorem encodedCall (m : Method) (mem : m ∈ _root_.{entry}.methods)
+    (vs : List _root_.SolidityABI.AbiValue) (ok : Canonical m vs)
+    (chain : _root_.Tarn.Chain){assumptions} :
+    _root_.Tarn.Runs (m.input chain vs) code
+      (ReturnEncoding.apply (m.input chain vs)
+        (m.handler (m.input chain vs) (decodeArgs m.params vs)) .{enc}) := by
+  have distinct : Distinct _root_.{entry}.methods :=
+    List.pairwise_map.mp (show (_root_.{entry}.methods.map Method.selector).Nodup by decide +kernel)
+  apply runs_encodeCall (enc := .{enc}) distinct mem ok chain
+  apply bytecode
+  all_goals assumption
+
+/-- info: 'Verified.encodedCall' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms encodedCall
+"#
+            );
+            ("import Tarn.Proof.AbiDispatch\n", encoded)
+        } else {
+            ("", String::new())
+        };
         let statements = format!(
             r#"import Artifact
-
+{import}
 -- Review src/Main.lean and its imports, Prelude/Surface, Types, Cursor, ABI routing
 -- and DynamicReturn (slice length n % 2^248), plus Lang, Plain and Evm.
 -- The codeAt hypotheses pin external runtimes for the duration of each call.
@@ -394,7 +431,7 @@ theorem bytecode (cd : _root_.Tarn.Call){pins} : _root_.Tarn.{claim} cd code {va
 /-- info: 'Verified.bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms bytecode
-
+{encoded}
 -- The instruction table used in the proof must refuse both a truncated
 -- runtime and one whose first opcode has been replaced by INVALID.
 example : _root_.Tarn.Kernel.tableOk _root_.Artifact.ctx.table _root_.Artifact.ctx.stop [] 0 0 = false := by
