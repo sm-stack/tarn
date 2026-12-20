@@ -94,8 +94,6 @@ export default defineConfig({
       items: [
         { text: 'Overview & Methodology', link: '/benchmarks/overview' },
         { text: 'Post-Quantum Verifiers', link: '/benchmarks/pqc-and-crypto' },
-        { text: 'leanXMSS-160', link: '/benchmarks/lean-xmss-160' },
-        { text: 'Airbender and ArkLib', link: '/benchmarks/airbender' },
         { text: 'ZK Verifiers (Airbender & Ziren)', link: '/benchmarks/zk-verifiers' },
         { text: 'DeFi (Curve StableSwap-NG)', link: '/benchmarks/curve-stableswap' },
         { text: 'Storage Proof & ECDSA', link: '/benchmarks/storage-and-ecdsa' },
@@ -107,6 +105,7 @@ export default defineConfig({
         { text: 'How Translation Validation Works', link: '/verification/how-it-works' },
         { text: 'TCB & Axiom Policy', link: '/verification/tcb-and-axioms' },
         { text: 'Proving Contract Specs with Tarn.Spec', link: '/verification/tarn-spec' },
+        { text: 'Verified Bridges', link: '/verification/bridges' },
         { text: 'Auditing Deployed Bytecode', link: '/verification/auditing' },
       ],
     },

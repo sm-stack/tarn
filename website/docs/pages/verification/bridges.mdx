@@ -1,0 +1,83 @@
+---
+title: Verified Bridges
+description: Production Level 2 and Level 3 formal bridges connecting compiled Tarn EVM bytecode to upstream protocol specifications and EthLib.
+showAskAi: false
+---
+
+# Verified Bridges [End-to-end protocol & EthLib proofs]
+
+Beyond Level 1 compiler equivalence (`Verified.bytecode`), three production benchmarks ship
+separate Lean bridges connecting compiled EVM runtimes to upstream mathematical specifications.
+Two of them (`leanSPHINCS-160` and `leanXMSS-160`) compose all the way to **Level 3** (external
+[EthLib](https://github.com/ethereum/EthLib/tree/8af1eef8b3de9fdff4fffbb64de9d969cf6f5b9e)
+EVM execution + Tarn's standalone 148-line
+[`SolidityABI.lean`](https://github.com/sm-stack/tarn/blob/main/formal/Tarn/SolidityABI.lean),
+with **0 `Tarn.*` or `Verified.*` constants** in the final theorem statements).
+
+| Bridge | Runtime | Level 2 (Tarn EVM -> Upstream Spec) | Level 3 (EthLib + `SolidityABI` -> Upstream Spec) |
+| --- | ---: | --- | --- |
+| **[leanSPHINCS-160](#leansphincs-160)** | 24,558 B | Exact canonical equivalence + general return-of-1 acceptance + Mathlib security theorems | Two-way `frame_canonical_equiv` (`0` and `1`), `frame_acceptance_canonical`, and general `frame_acceptance` |
+| **[leanXMSS-160](#leanxmss-160)** | 8,653 B | Exact canonical equivalence + general return-of-1 acceptance | `frame_acceptance` (returning `1` implies strict `SolidityABI.decodeCall` + `Spec.verify = true`) |
+| **[Airbender & ArkLib](#airbender--arklib)** | 43,734 B | Field, WHIR folding/batching, and sumcheck identities linked to ArkLib | Not yet composed at Level 3 |
+
+## `leanSPHINCS-160`
+
+Connects the 24,558-byte EVM runtime for `verify(bytes32,bytes32,bytes32,bytes32,bytes)` to
+upstream [ethereum/lean-sphincs](https://github.com/ethereum/lean-sphincs/tree/27c690a43fef4df2077002ab50bbbd0fd5c79f49)
+(`Spec.verify`, `correctness`, and `unforgeabilityStandardUsers`).
+
+- **Level 2**: [`Functional.lean`](https://github.com/sm-stack/tarn/blob/main/benchmarks/lean-sphincs-160/bridge/Functional.lean) proves `bytecode_equiv_upstream` (canonical calls) and `bytecode_returns_one_implies_spec_true` (arbitrary calls); [`Bridge.lean`](https://github.com/sm-stack/tarn/blob/main/benchmarks/lean-sphincs-160/bridge/Bridge.lean) ties the verifier to upstream Mathlib security bounds.
+- **Level 3**: [`Composition.lean`](https://github.com/sm-stack/tarn/blob/main/benchmarks/lean-sphincs-160/bridge/Composition.lean) proves three EthLib frame theorems under `Osaka.Executes`:
+  - `frame_canonical_equiv`: for canonical `SolidityABI.encodeCall` inputs, the output equals `encodeTuple [.uint 256] [.num decision.toNat]` (covering both `0` and `1`).
+  - `frame_acceptance_canonical`: under strict `SolidityABI.decodeCall`, returning `1` is equivalent to `Spec.verify = true`.
+  - `frame_acceptance`: for any successful frame returning `1` (including relocated or unaligned dynamic offsets and trailing bytes), `msg.value = 0`, the signature slice is in bounds, and `Spec.verify = true`.
+- **Statement boundary**: 148 shared lines of `SolidityABI.lean` + 27 local bridge/runtime lines (175 local lines total), plus EthLib (`8af1eef`), `ethereum/lean-sphincs` (`27c690a`), VCVio/Mathlib, and the Lean 4 kernel (`[propext, Classical.choice, Quot.sound]`). A build-time `run_meta` guard rejects any `Tarn.*` or `Verified.*` constant in all three theorem statements.
+- **On-chain cross-checks**: build-time guards check runtime `EXTCODEHASH` (`0x3bb9abcd61620f4989e9ec7f60ce6c40412b0eb01c631c7bd2dad713b533927f`) and selector `0xf2fd7e98` against EthLib Keccak.
+- **Scope & reproduction**: assumes a successful frame (`z.error = none`), starts at post-setup frame execution (`Osaka.Executes`, not full transaction `processMessage`), and does not prove gas sufficiency. Run:
+
+```sh
+bridges/ethlib/fetch.sh
+make -C benchmarks/lean-sphincs-160 check-composition
+```
+
+## `leanXMSS-160`
+
+Connects the 8,653-byte EVM runtime for `verify(bytes,bytes,bytes)` to upstream
+[ethereum/lean-xmss](https://github.com/ethereum/lean-xmss/tree/3b90ffe0b12ca3686240cb4024d1c30a3e7bc345/formal)
+(`Spec.verify`). See [Post-Quantum Verifiers](/benchmarks/pqc-and-crypto#leanxmss-160) for Osaka gas comparisons against Geas.
+
+- **Level 2**: [`Bridge.lean`](https://github.com/sm-stack/tarn/blob/main/benchmarks/lean-xmss-160/bridge/Bridge.lean) proves `bytecode_equiv_upstream` (canonical calls) and `bytecode_returns_one_implies_spec_true` (all calls).
+- **Level 3**: [`Composition.lean`](https://github.com/sm-stack/tarn/blob/main/benchmarks/lean-xmss-160/bridge/Composition.lean) proves `Bridge.Fusaka.frame_acceptance` and `frame_acceptance_encoded`:
+  - `Bridge.runtime_local` proves all 8,653 bytes are call-free (skipping `PUSH` immediates), discharging `Inputs`, `Matching`, and `Discipline`.
+  - `Bridge.KeccakEquiv.digest` proves EthLib `keccak256` equals `ethereum/lean-xmss` `Keccak.keccak256` on arbitrary `ByteArray` inputs.
+  - Any successful EthLib frame returning `1` implies `msg.value = 0`, strict `SolidityABI.decodeCall 0xde8f50a1 [.bytes, .bytes, .bytes] msg.data = some [.bytes pk, .bytes payload, .bytes sig]` (lengths 40, 40, 2,264), and `Spec.verify = true`.
+- **Statement boundary**: 148 shared lines of `SolidityABI.lean` + 27 local bridge/runtime lines (175 local lines total), plus EthLib (`8af1eef`), `ethereum/lean-xmss` (`3b90ffe`), VCVio/Mathlib, and the Lean 4 kernel (`[propext, Classical.choice, Quot.sound]`). A build-time `run_meta` guard rejects any `Tarn.*`, `Verified.*`, or per-contract ABI constant.
+- **On-chain cross-checks**: runtime `EXTCODEHASH` (`0x8d9411f823e5d0470107e3d2280b11fb0775e8d8304a6dad81a506a50154c4d9`) and selector `0xde8f50a1`.
+- **Security assumptions & scope**: upstream proves 159-bit single-user SUF-CMA in the random permutation model (signers must never reuse a leaf index; the stateless verifier cannot enforce stateful leaf tracking, and concrete execution does not prove Keccak is a random permutation). `frame_acceptance` is one-way (backed by revm/Foundry vectors), assumes `msg.data.size < 2^256`, and starts at `Osaka.Executes`. Run:
+
+```sh
+bridges/ethlib/fetch.sh
+make -C benchmarks/lean-xmss-160 check-composition
+```
+
+## `Airbender & ArkLib`
+
+The [component bridge](https://github.com/sm-stack/tarn/tree/main/benchmarks/airbender/bridge)
+connects the raw Airbender v3 STARK verifier (43,734 B across 2 contracts) to
+[ArkLib](https://github.com/Verified-zkEVM/ArkLib/tree/08dd9464aa25b80202f875de0986bae94c0990a1/ArkLib/ProofSystem).
+Its strongest execution theorem (`AirBridge.bytecode_with_arklib_batch`) replaces the 14-column
+handoff loop with ArkLib's linear claim combination while preserving the result of the compiled
+program.
+
+| Component | Checked identity |
+| --- | --- |
+| Field | A Lucas certificate proves `p = 7 * 2^120 + 1` is prime; word multiplication and reduction agree with `ZMod p`. |
+| Scalar folding | `interpolate r a b` computes `(1 - r) * a + r * b` for canonical endpoints, matching the WHIR scalar fold. |
+| Claim batching | The accumulator over powers `0..13` with delayed reduction matches `Whir.LinearClaim.combine`. |
+| Equality weight | `eqFactor` matches the one-coordinate WHIR equality kernel and `Sumcheck.Summand.eqFactored`. |
+| Sumcheck | Given canonical claim and coefficients, the omitted constant, weighted check, and next claim agree with ArkLib's quadratic round. |
+
+**Scope limits**: `AirBridge.bytecode_with_arklib_batch` is a partial Level 2 component proof. It
+retains the satellite code pin and leaves the Keccak Fiat-Shamir transcript, Merkle cap encoding,
+RISC-V circuit wiring, and the 590 B wrapped registry adapter outside the ArkLib theorem. See
+[ZK Verifiers](/benchmarks/zk-verifiers) for Osaka gas measurements.
