@@ -35,6 +35,10 @@ plain_kernel lanes
 run_cmd do discard <| Prelude.exportContract `Tarn.SignedTest.router
 plain_kernel router.entry
 
+/-- info: 'Tarn.SignedTest.router.entry.specialized.same' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms router.entry.specialized.same
+
 private def response (cd : Call) : Bool × List Nat :=
   match router.entry cd with
   | .ok words => (true, words)

@@ -4313,8 +4313,8 @@ open Tarn.Surface
         "def contract.entry : Tarn.Call → Tarn.May (List Nat)",
         "'contract.entry' depends on axioms: [propext, Quot.sound]",
         "def bump",
-        "@Tarn.Word256.read",
-        "Tarn.Prelude.matchSelector",
+        "Tarn.ABI.dispatch",
+        "Tarn.ABI.AbiParam.uint256",
         "PreludeSpec",
     ] {
         assert!(out.contains(detail), "{out}");
