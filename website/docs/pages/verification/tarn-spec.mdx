@@ -1,167 +1,138 @@
 ---
 title: Proving Contract Specs with Tarn.Spec
-description: Compose Verified.bytecode with real specifications like leanSPHINCS-160 and prove Tarn contract invariants with vcgen.
+description: Why attaching a spec eliminates frontend TCB, how to write a Tarn.Spec proof step by step, and how Level 1 encodedCall and Level 3 EthLib composition fit together.
 showAskAi: false
 ---
 
-# Proving Contract Specs with `Tarn.Spec` [From verified bytes to verified protocols]
+# Proving Contract Specs with `Tarn.Spec` [Drop the implementation out of the TCB]
 
-`Verified.bytecode` guarantees that the deployed runtime implements your Lean
-entry on every call. To prove what the entry itself guarantees, you prove a
-property of the Lean source and compose it with `Verified.bytecode` to obtain a
-theorem directly about EVM execution.
+At **Level 1** (`tarn build` + `tarn verify`), Tarn proves two theorems automatically on `[propext, Quot.sound]`:
 
-:::tip[Why every audited contract should attach a spec]
-At Level 1, review the entry and reachable handlers with `tarn inspect`.
-The 27 file pins cover shared definitions and Category 2 library macros
-(audited once per version). Attaching a concise functional specification drops the implementation
-and Surface library out of the theorem statement, leaving only a short spec
-statement (and at Level 3, the shared 148-line `SolidityABI` codec plus EthLib).
-:::
+1. `Verified.bytecode`: the deployed EVM bytes match your Lean `entry` on every call.
+2. `Verified.encodedCall` (for `@[external]` contracts): any zero-value canonical `SolidityABI.encodeCall` call executes your `handler` directly.
 
-## End-to-end example: `leanSPHINCS-160` soundness bridge
+Because `Verified.bytecode` and `Verified.encodedCall` still mention your Lean `handler`, an auditor at Level 1 must still read your `Main.lean` body and the pinned `tarn_do` library definitions (`U256`, checked arithmetic, `Cursor`) that it uses.
 
-The repository's [leanSPHINCS-160 functional bridge](https://github.com/sm-stack/tarn/blob/main/benchmarks/lean-sphincs-160/bridge/Functional.lean)
-connects the compiled 24,558 B EVM runtime directly to the upstream
-[ethereum/lean-sphincs](https://github.com/ethereum/lean-sphincs/tree/27c690a43fef4df2077002ab50bbbd0fd5c79f49)
-specification (while [Bridge.lean](https://github.com/sm-stack/tarn/blob/main/benchmarks/lean-sphincs-160/bridge/Bridge.lean) connects the upstream Mathlib security theorems and [Composition.lean](https://github.com/sm-stack/tarn/blob/main/benchmarks/lean-sphincs-160/bridge/Composition.lean) composes with EthLib):
+**Attach a Level 2 spec in a separate file, and both disappear from the theorem statement.** You prove your `handler` matches a pure mathematical function (over `Nat`, `ByteArray`, or an upstream protocol `Spec`) and compose it with `Verified.bytecode` or `Verified.encodedCall`:
+
+- **0 lines of `tarn_do` Surface library in the final theorem.**
+- **0 lines of `Main.lean` implementation in the final theorem.**
+- **0 lines of hand-written ABI glue** for canonical `@[external]` calls, because `Verified.encodedCall` already connects `SolidityABI.encodeCall` to your handler.
+
+## Step-by-step: writing your first spec
+
+Keep your contract and its specification in **separate files** so `Verified.bytecode` and `Verified.encodedCall` never pull `Tarn.Spec` (`Classical.choice`) into their axioms.
+
+### 1. Write the contract (`src/Main.lean`)
 
 ```lean
--- From benchmarks/lean-sphincs-160/bridge/Functional.lean
-theorem bytecode_returns_one_implies_spec_true (cd : Call) (oracle : Matches cd)
-    (ok : Runs cd Verified.code (Outcome.of (.ok [1]))) :
-    ValidABI cd ∧ run concrete (Spec.verify (publicKey cd) (payload cd) (signature cd)) = true := by
-  have out := (Verified.bytecode cd).unique ok
-  change Outcome.of (contract.entry cd) = Outcome.returns [1] at out
-  have entry : contract.entry cd = .ok [1] := by
-    cases h : contract.entry cd <;> simp [h, Outcome.of] at out ⊢
-    exact out
-  obtain ⟨abi, accepted⟩ := decode_success cd entry
-  rw [accepts_equiv_upstream cd oracle abi.offset abi.root, Bool.toNat_eq_one] at accepted
-  exact ⟨abi, accepted⟩
+import Tarn.Prelude
+open Tarn.Surface
+
+@[external "safeAdd(uint256,uint256)(uint256)"]
+def safeAdd (a b : U256) : Pure U256 := tarn_do
+  let sum ← a + b      -- checked addition: reverts with Panic(0x11) on overflow
+  return sum
 ```
 
-For any call with matching hash oracles, if the compiled EVM bytecode returns
-`1`, then the calldata is a valid ABI encoding and the upstream `lean-sphincs`
-verifier accepts the signature. In the same bridge file, `Bridge.lean` ties
-that verifier directly to upstream `leanSphincs.correctness` and
-`leanSphincs.unforgeabilityStandardUsers`, giving an unbroken chain from EVM
-bytecode to post-quantum security bounds.
+Build and verify the contract (`tarn build && tarn verify`). For standard `@[external]` contracts, Tarn generates both `Verified.bytecode` and `Verified.encodedCall` in `.tarn/Statements.lean`, and `tarn inspect` prints the ABI routing table.
 
-For canonical calls, `bytecode_equiv_upstream` establishes full equivalence in
-both directions:
+### 2. Write the pure mathematical spec (`src/Spec.lean`)
+
+In `src/Spec.lean`, state the contract behavior using ordinary Lean types (`Nat`), with **no `tarn_do` or `U256` in the spec function**:
 
 ```lean
-theorem bytecode_equiv_upstream (cd : Call) (abi : Canonical cd) (oracle : Matches cd) :
-    Runs cd Verified.code (Outcome.of (.ok [(run concrete
-      (Spec.verify (publicKey cd) (payload cd) (signature cd))).toNat]))
-```
-
-## Canonical calls at Level 1
-
-For standard `@[external]` methods the generated entry calls
-`Tarn.ABI.dispatch` on `contract.entry.methods`. The table records selectors,
-parameter layouts and typed handlers. The contract selects a single return
-encoding for the table. The reader uses a
-first-order specialization only after the kernel checks its equality to
-the entry. Custom packed parsers keep their own wire format.
-
-`tarn verify` also generates `Verified.encodedCall` for these tables. It
-specializes `Tarn.ABI.runs_encodeCall` to `Verified.code` and proves selector
-uniqueness. A separate `decide +kernel` check of `layoutsOK` runs for every
-table before the theorem. Each parameter must have a codec with matching
-dynamic status and a byte width equal to 32 times its positive head word
-count. A mismatch fails verification even if nobody supplies a concrete call.
-
-Supply a method in the table, its `Canonical` arguments and the
-chain (including any code pins). The input is a zero-value
-`SolidityABI.encodeCall`. The result is the handler applied to `decodeArgs`,
-with the contract's word, slice or pair return encoding. The proof covers
-reverts too. `Canonical` requires successful encoding, a call size below
-2^256, matching layouts, aligned bodies and type-specific bounds, including
-the field modulus. Dynamic views start just after the encoded length word.
-`Canonical.layout` proves that each body in calldata contains exactly the
-bytes written by the codec, including padding. For concrete arguments,
-`by decide +kernel` can prove `Canonical` directly.
-
-For arbitrary successful calls, `Tarn.ABI.dispatch_sound` recovers the
-selected method, selector equality, zero call value, enough bytes for the
-full method head, word and slice reads, and the handler result.
-Trailing bytes or noncanonical offsets can still be accepted. A strict
-`decodeCall` conclusion needs separate canonicality checks.
-
-The structural induction over `List AbiParam` lives in
-[`AbiDispatch.lean`](https://github.com/sm-stack/tarn/blob/main/formal/Tarn/Proof/AbiDispatch.lean).
-Check the generated theorem in `.tarn/Statements.lean` with
-`#print axioms Verified.encodedCall`. It uses only `[propext, Quot.sound]`.
-
-## Level 3 composition: EthLib + shared `SolidityABI` (`leanXMSS-160`)
-
-For standard tables, `Osaka.callFree_dispatch_agrees` combines canonical
-input dispatch with `Osaka.callFree_abi_agrees`. Supply a successful call-free
-EthLib execution, matching code and zero value, plus a proof that the
-handler payload equals a well-formed encoded output. The conclusion gives
-both the output bytes and their strict tuple decode. This step inherits
-EthLib's assumptions.
-
-To remove `Evm.lean`, `Lang.lean`, `Verified.*`, and per-contract ABI decoders
-from the final statement altogether, compose your Level 2 theorem with
-[`bridges/ethlib`](https://github.com/sm-stack/tarn/blob/main/bridges/ethlib/Bridge/ABI.lean)
-and the standalone 148-line [`formal/Tarn/SolidityABI.lean`](https://github.com/sm-stack/tarn/blob/main/formal/Tarn/SolidityABI.lean)
-codec. On `lean-xmss-160`, [`Composition.lean`](https://github.com/sm-stack/tarn/blob/main/benchmarks/lean-xmss-160/bridge/Composition.lean)
-reduces the entire verification statement to seven lines:
-
-```lean
-theorem frame_acceptance
-    (eth : Osaka.Executes msg s u g z) (code : runtime = Osaka.bytes msg.code)
-    (sizeBound : msg.data.size < 2^256) (success : z.error = none)
-    (one : z.output = encodeTuple [.uint 256] [.num 1]) :
-    msg.value.toNat = 0 ∧ ∃ pk payload sig : ByteArray,
-      decodeCall 0xde8f50a1 [.bytes,.bytes,.bytes] msg.data =
-        some [.bytes pk,.bytes payload,.bytes sig] ∧
-      pk.size = 40 ∧ payload.size = 40 ∧ sig.size = 2264 ∧
-      run concrete (Spec.verify pk.data.toList payload.data.toList sig.data.toList) = true
-```
-
-For general call-free contracts (whose ABI guards are less strict than XMSS),
-use `Osaka.callFree_abi_agrees` with `msg.data = SolidityABI.encodeCall ...` in
-the hypothesis rather than `decodeCall ... = some` in the conclusion. See
-[TCB & Axiom Policy](/verification/tcb-and-axioms#three-levels-of-assurance)
-for exact statement boundaries and caveats.
-
-## Proving `tarn_do` contracts with `Tarn.Spec` and `vcgen`
-
-For imperative `tarn_do` functions, `Tarn.Spec` provides weakest-precondition
-predicates and one-line bytecode lift lemmas. Keep proofs in a separate file
-from the contract:
-
-```lean
+import «mycontract».src.Main
 import Tarn.Spec
 
 open Tarn Tarn.Surface Tarn.Spec Std.WP
 set_option experimental.vcgen true
+
+-- Pure mathematical specification (Lean core only, no Tarn frontend types)
+def addSpec (a b : Nat) : Nat := a + b
+
+-- Generate the kernel-checked core equation `safeAdd.stdCore`
+plain_kernel safeAdd
 ```
+
+### 3. Prove your handler matches the spec
+
+Use `Tarn.Spec` predicates (`Succeeds`, `OnSuccess`, `Refines`, `RefinesTotal`, `RevertsWhen`) and `vcgen`:
+
+```lean
+-- When a + b fits in 256 bits, safeAdd must succeed and return a + b.
+theorem safeAdd_succeeds (a b : U256) (hfit : a.val + b.val < 2^256) :
+    Succeeds (fun _ => True) (safeAdd a b) (fun out _ => out.val = addSpec a.val b.val) := by
+  rw [safeAdd.stdCore]
+  vcgen
+  -- `vcgen` exposes the checked-addition bound obligation; `hfit` discharges it.
+  simp_all [addSpec]
+
+-- On overflow (a + b >= 2^256), safeAdd must revert with Solidity Panic(0x11).
+theorem safeAdd_reverts (a b : U256) (hov : 2^256 ≤ a.val + b.val) :
+    RevertsWhen (fun _ => True) (safeAdd a b) (fun err => err = Tarn.Panic.overflow) := by
+  rw [safeAdd.stdCore]
+  vcgen
+  simp_all
+```
+
+### 4. Lift the proof to EVM bytecode
+
+Compose your source-level proof with `Verified.bytecode` (via the three one-line lift lemmas) or with `Verified.encodedCall` (for canonical `SolidityABI.encodeCall` inputs):
+
+- **Option A: Lift over `Verified.bytecode`** (works for any contract, including custom packed calldata):
+
+  ```lean
+  -- h : Succeeds P contract.entry Q
+  -- h.runs Verified.bytecode cd hp :
+  --   ∃ res, Tarn.Returns cd Verified.code res ∧ Q res cd
+
+  -- h : OnSuccess P contract.entry Q
+  -- h.returns Verified.bytecode cd hp res run : Q res cd
+
+  -- h : RevertsWhen P contract.entry E
+  -- h.runs Verified.bytecode cd hp :
+  --   ∃ e, Tarn.Runs cd Verified.code (.reverts e) ∧ E e
+  ```
+
+- **Option B: Compose with auto-generated `Verified.encodedCall`** (zero ABI glue for `@[external]` contracts):
+
+  `Verified.encodedCall` gives `Tarn.Runs (m.input chain vs) Verified.code (ReturnEncoding.apply ... (m.handler ... (decodeArgs m.params vs)) .words)` for any method `m ∈ contract.entry.methods` and `ok : Canonical m vs` (for concrete values, `by decide +kernel` proves `Canonical`). Rewrite the handler result using your `safeAdd_succeeds` / `safeAdd_reverts` proof, and the final theorem states directly:
+
+  > For any canonical `SolidityABI.encodeCall` of `safeAdd(a, b)` with `a + b < 2^256`, executing `Verified.code` returns `[a + b]`.
+
+  Neither `safeAdd`, `tarn_do`, nor `Checked` remains in the final statement.
+
+### 5. Register in `Tarn.toml` and run `tarn ship` / `tarn audit`
+
+List your theorem names at the top of `Tarn.toml` (above any `[build]` or `[[bench]]` table):
+
+```toml [Tarn.toml]
+theorems = ["safeAdd_succeeds", "safeAdd_reverts"]
+```
+
+`tarn ship` and `tarn audit` replay every listed theorem in a fresh Lean kernel (`leanchecker --fresh`) and print its exact transitive axioms (`[propext, Classical.choice, Quot.sound]` via `Std.WP`, while `Verified.bytecode` and `Verified.encodedCall` stay strictly on `[propext, Quot.sound]`).
+
+## `Tarn.Spec` reference
 
 ### Five predicates
 
 | Claim | Meaning |
 | --- | --- |
 | `OnSuccess P x Q` | If the call returns, `Q result cd` holds (reverts allowed). |
-| `Succeeds P x Q` | The call returns and `Q result cd` holds (`Succeeds.onSuccess` weakens it to `OnSuccess`). |
+| `Succeeds P x Q` | The call must return and `Q result cd` holds (`Succeeds.onSuccess` weakens it to `OnSuccess`). |
 | `Refines P x spec` | If the call returns, the result equals `spec cd`. |
-| `RefinesTotal P x spec` | The call returns and equals `spec cd`. |
-| `RevertsWhen P x E` | The call reverts with payload satisfying optional `E`. |
+| `RefinesTotal P x spec` | The call must return and equal `spec cd`. |
+| `RevertsWhen P x E` | The call must revert with a payload satisfying optional `E`. |
 
 :::warning[Partial vs. total correctness]
 `OnSuccess` and `Refines` hold even for a function that always reverts. Use
-`Succeeds` or `RefinesTotal` when valid inputs must succeed.
+`Succeeds` or `RefinesTotal` whenever valid inputs must succeed.
 :::
 
-### Single-shot loop proofs (`CurveStableSwap.newton`)
+### Real loop proof: `CurveStableSwap.newton`
 
-From `formal/Test/NewtonSpecTest.lean`, one `vcgen invariants` call discharges
-the 255-iteration Newton loop, early `break`, checked-arithmetic bounds, and
-exhaustion `require!`:
+From [`formal/Test/NewtonSpecTest.lean`](https://github.com/sm-stack/tarn/blob/main/formal/Test/NewtonSpecTest.lean), a single `vcgen invariants` call discharges a 255-iteration Newton loop with early `break`, checked-arithmetic bounds, and exhaustion `require!`:
 
 ```lean
 plain_kernel newton
@@ -190,39 +161,63 @@ theorem newton_spec (d coeff linear : U256) :
     simp_all
 ```
 
-Scope note: `newton_spec` proves the exact integer final step, no-overflow
-bounds, and `|y - prev| <= 1` on success. It allows arithmetic panics and
-iteration exhaustion, and makes no claim about real-valued root convergence.
+Scope note: `newton_spec` proves the exact integer final step, no-overflow bounds, and `|y - prev| <= 1` on success. It permits arithmetic panics and iteration exhaustion, and makes no claim about real-valued root convergence.
 
-### Three bytecode lift lemmas
+On Lean 4.36, `vcgen` requires `set_option experimental.vcgen true` and may need adjustments across future Lean upgrades. For satellite-pinned theorems, supply the code assumptions before applying a lift. For an `entry.response` theorem, connect it to `Outcome.of` first.
 
-Given `bytecode : ∀ cd, Runs cd code (Outcome.of (entry cd))`:
+## Canonical calls at Level 1
+
+For standard `@[external]` contracts, Tarn compiles the entrypoint to a fixed interpreter `Tarn.ABI.dispatch contract.entry.methods cd` (custom packed parsers keep their own wire format). The reader specializes it to first-order form only after the kernel checks `Eq.refl` against `entry`, keeping generated bytecode identical.
+
+`tarn verify` emits two automatic checks plus `Verified.encodedCall` in `.tarn/Statements.lean`:
+
+1. **`layoutsOK contract.entry.methods = true` (`decide +kernel`)**: verifies every parameter has a matching `SolidityABI.codec` (same `dynamic` flag, byte width equal to `32 * headWords`, positive width). Any layout mismatch fails verification instead of making `Canonical` vacuous.
+2. **Selector uniqueness (`Nodup`, `decide +kernel`)**: proves all method selectors in the dispatch table are distinct.
+3. **`Verified.encodedCall` (`[propext, Quot.sound]`)**: specializes `Tarn.ABI.runs_encodeCall` (proved once by structural induction on `List AbiParam` in [`Proof/AbiDispatch.lean`](https://github.com/sm-stack/tarn/blob/main/formal/Tarn/Proof/AbiDispatch.lean)) to `Verified.code`. Covers both returns and reverts on canonical zero-value `SolidityABI.encodeCall` calls.
+
+For arbitrary (possibly non-canonical) successful calls, `Tarn.ABI.dispatch_sound` recovers the selected method, selector equality, `callValue cd = 0`, the minimum head byte length (`4 + 32 * width <= dataSize cd`), decoded argument reads, and the handler result. Note that `dispatch_sound` allows non-canonical offsets and trailing bytes unless your contract or spec checks strict `SolidityABI.decodeCall` separately.
+
+## Going to Level 3: EthLib + shared `SolidityABI`
+
+Level 2 removes the frontend and `Main.lean` from the TCB, leaving `Evm.lean`. To remove `Evm.lean`, `Lang.lean`, and `Verified.*` too, compose your Level 2 theorem with [`bridges/ethlib/Bridge/ABI.lean`](https://github.com/sm-stack/tarn/blob/main/bridges/ethlib/Bridge/ABI.lean) (`Osaka.callFree_dispatch_agrees` for `@[external]` tables, or `Osaka.callFree_abi_agrees` / `callFree_returns_abi` for custom entry points) and the shared 148-line [`formal/Tarn/SolidityABI.lean`](https://github.com/sm-stack/tarn/blob/main/formal/Tarn/SolidityABI.lean).
+
+Both post-quantum hash-based verifiers in this repository are proved end-to-end at Level 3 with a build-time `run_meta` guard confirming **0 `Tarn.*` or `Verified.*` constants** in the final statement closure:
+
+### Production example 1: `leanSPHINCS-160` (24,558 B, two-way equivalence + general acceptance)
+
+- **Level 2** ([`benchmarks/lean-sphincs-160/bridge/Functional.lean`](https://github.com/sm-stack/tarn/blob/main/benchmarks/lean-sphincs-160/bridge/Functional.lean)): proves `bytecode_equiv_upstream` (canonical calls) and `bytecode_returns_one_implies_spec_true` (all calls), while [`Bridge.lean`](https://github.com/sm-stack/tarn/blob/main/benchmarks/lean-sphincs-160/bridge/Bridge.lean) connects to upstream Mathlib `leanSphincs.correctness` and `unforgeabilityStandardUsers`.
+- **Level 3** ([`benchmarks/lean-sphincs-160/bridge/Composition.lean`](https://github.com/sm-stack/tarn/blob/main/benchmarks/lean-sphincs-160/bridge/Composition.lean)): proves exact two-way output equality (`0` and `1`) for canonical calls (`frame_canonical_equiv`), strict `decodeCall` iff (`frame_acceptance_canonical`), and general acceptance even for relocated/unaligned signatures (`frame_acceptance`):
 
 ```lean
--- h : Succeeds P contract.entry Q
--- h.runs Verified.bytecode cd hp : ∃ res, Tarn.Returns cd Verified.code res ∧ Q res cd
-
--- h : OnSuccess P contract.entry Q
--- h.returns Verified.bytecode cd hp res run : Q res cd
-
--- h : RevertsWhen P contract.entry E
--- h.runs Verified.bytecode cd hp : ∃ e, Tarn.Runs cd Verified.code (.reverts e) ∧ E e
+-- From benchmarks/lean-sphincs-160/bridge/Composition.lean
+theorem frame_canonical_equiv
+    (eth : Osaka.Executes msg s u g z) (code : runtime = Osaka.bytes msg.code)
+    (value : msg.value.toNat = 0) (success : z.error = none)
+    (seed root m₀ m₁ : List UInt8) (sig : ByteArray)
+    (hs : seed.length = 20) (hr : root.length = 20) (hm : m₀.length = 32)
+    (ht : m₁.length = 8) (hl : sig.size = 6772)
+    (enc : msg.data = encodeCall 0xf2fd7e98 [.bytes32,.bytes32,.bytes32,.bytes32,.bytes]
+      [.bytes (pack (seed ++ pad 20)),.bytes (pack (root ++ pad 20)),
+       .bytes (pack m₀),.bytes (pack (m₁ ++ pad 8)),.bytes sig]) :
+    z.output = encodeTuple [.uint 256]
+      [.num (run concrete (Spec.verify (seed ++ root) (m₀ ++ m₁) sig.data.toList)).toNat]
 ```
 
-For satellite-pinned theorems, supply the code assumptions before applying a
-lift. For an `entry.response` theorem, connect it to `Outcome.of` first.
+### Production example 2: `leanXMSS-160` (19,144 B, strict `decodeCall` acceptance)
 
-## Checking user theorems in `ship` and `audit`
+- **Level 3** ([`benchmarks/lean-xmss-160/bridge/Composition.lean`](https://github.com/sm-stack/tarn/blob/main/benchmarks/lean-xmss-160/bridge/Composition.lean)): proves that any successful EthLib frame returning `1` implies strict `SolidityABI.decodeCall` and upstream `ethereum/lean-xmss` `Spec.verify = true`:
 
-List theorem names at the top of `Tarn.toml` (above any `[build]` or `[[bench]]` table):
-
-```toml [Tarn.toml]
-theorems = ["newton_spec"]
+```lean
+-- From benchmarks/lean-xmss-160/bridge/Composition.lean
+theorem frame_acceptance
+    (eth : Osaka.Executes msg s u g z) (code : runtime = Osaka.bytes msg.code)
+    (sizeBound : msg.data.size < 2^256) (success : z.error = none)
+    (one : z.output = encodeTuple [.uint 256] [.num 1]) :
+    msg.value.toNat = 0 ∧ ∃ pk payload sig : ByteArray,
+      decodeCall 0xde8f50a1 [.bytes,.bytes,.bytes] msg.data =
+        some [.bytes pk,.bytes payload,.bytes sig] ∧
+      pk.size = 40 ∧ payload.size = 40 ∧ sig.size = 2264 ∧
+      run concrete (Spec.verify pk.data.toList payload.data.toList sig.data.toList) = true
 ```
 
-`tarn ship` and `tarn audit` verify each listed theorem and print its
-transitive axioms after kernel replay. `Tarn.Spec` proofs depend on
-`[propext, Classical.choice, Quot.sound]` via `Std.WP`, while
-`Verified.bytecode` remains on `[propext, Quot.sound]`. On Lean 4.36, `vcgen`
-requires `set_option experimental.vcgen true` and may need adjustments across
-future Lean upgrades.
+See [TCB & Axiom Policy](/verification/tcb-and-axioms#verified-level-2--level-3-benchmarks-today) for exact line counts, external dependencies, and scope caveats.
