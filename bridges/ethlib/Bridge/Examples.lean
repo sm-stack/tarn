@@ -234,4 +234,26 @@ theorem returns_bool {msg : Msg} {s : TransactionState} {u : Substate} {g : Nat}
   exact callFree_abi_agrees (out := .returns [1]) (by decide +kernel)
     ⟨6,rfl⟩ eth code success rfl rfl
 
+-- A nonpayable method that accepts only the word 7 and returns no data.
+private def acceptSeven : ABI.Method :=
+  ⟨0x12345678, [.uint256], fun _ args => if args.1.val = 7 then .ok [] else .error []⟩
+
+open SolidityABI in
+theorem dispatch_seven (msg : Msg) (s : TransactionState) (u : Substate) :
+    let m := {msg with code := emptyCode, value := 0, data := encodeCall acceptSeven.selector [.uint256] [.num 7]}
+    ∃ z, Executes m s u 4 z ∧ z.error = none ∧
+      z.output = encodeTuple [] [] ∧ decodeTuple [] z.output = some [] := by
+  intro m
+  obtain ⟨z,eth,success,_⟩ := verified_empty m s u
+  refine ⟨z,eth,success,?_⟩
+  have distinct : ABI.Distinct [acceptSeven] := by simp [ABI.Distinct]
+  have valid : ABI.Canonical acceptSeven [.num 7] := by decide +kernel
+  have model : Runs (inputOf m) (bytes emptyCode) (Outcome.of (ABI.dispatch [acceptSeven] (inputOf m))) := by
+    change Runs _ _ (Outcome.of (ABI.dispatch _ (acceptSeven.input ethChain [.num 7])))
+    rw [ABI.dispatch_encodeCall distinct (by simp) valid]
+    exact emptyBytecode (inputOf m)
+  exact callFree_dispatch_agrees (msg := m) (code := [0x5f,0x5f,0xf3])
+    (ms := [acceptSeven]) (m := acceptSeven) (args := [.num 7]) (enc := .words)
+    (by decide +kernel) model distinct (by simp) valid rfl rfl eth rfl success rfl rfl
+
 end Osaka.Examples

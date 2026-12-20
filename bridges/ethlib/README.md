@@ -24,11 +24,13 @@ the remote, verifies HEAD against `ethlib.pin` and compares toolchains. Lake bui
 import closure of the executable spec from that checkout. It imports Tarn through the local `../../formal` package and uses the
 [shared codec](../abi/README.md) for ABI proofs. `Osaka.callFree_dispatch_agrees`
 connects canonical inputs and the checked handler result to the output of
-a successful call-free EthLib frame. This standalone package needs neither Mathlib nor VCVio.
+a successful call-free EthLib frame. [The dispatch example](Bridge/Examples.lean)
+constructs a successful four-gas frame for a method accepting the word 7
+and proves its empty return decodes correctly. This standalone package needs neither Mathlib nor VCVio.
 
 `make check-bridge` fails if `.upstream/` is missing. Otherwise it runs
 `lake build` in `bridges/ethlib/`, including [regression tests](Bridge/Examples.lean)
-and [45 axiom checks](AxiomsCheck.lean) using `#guard_msgs`. The offline
+and [46 axiom checks](AxiomsCheck.lean) using `#guard_msgs`. The offline
 `make check` target runs separately. To repeat just the axiom checks after
 building, run `lake env lean AxiomsCheck.lean` from `bridges/ethlib/`.
 The main theorems depend on

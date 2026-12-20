@@ -183,3 +183,7 @@ open Osaka
 /-- info: 'Osaka.Examples.returns_bool' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Examples.returns_bool
+
+/-- info: 'Osaka.Examples.dispatch_seven' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Examples.dispatch_seven
