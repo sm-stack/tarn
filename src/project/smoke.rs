@@ -4307,7 +4307,9 @@ open Tarn.Surface
     .unwrap();
     let out = tarn(dir, &["inspect"], true);
     for detail in [
-        "bump(uint256) → (uint256)",
+        "ABI routing table",
+        "bump  bump(uint256) → (uint256)  1",
+        "slot 0 (byte 4)  arg1 uint256  inline",
         "def contract.entry : Tarn.Call → Tarn.May (List Nat)",
         "'contract.entry' depends on axioms: [propext, Quot.sound]",
         "def bump",
