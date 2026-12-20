@@ -5,12 +5,12 @@ export function TcbCard() {
   return (
     <section className={styles.root} data-tarn aria-label="Trusted computing base">
       <p>
-        Zero compiler or optimizer code sits in the TCB. At Level 1, four core semantic files
-        (1,000 lines total) define EVM execution and pure primitives, plus 148-line{' '}
-        <code>SolidityABI.lean</code> for canonical ABI calls and 49-line{' '}
-        <code>DynamicReturnDef.lean</code> when returning dynamic slices. Attach a{' '}
-        <code>Tarn.Spec</code> (Level 2) to drop the frontend library out of the theorem, or
-        compose with EthLib (Level 3) to drop <code>Evm.lean</code> too.
+        Zero compiler, optimizer, or checker code sits in the TCB. At Level 1, four core semantic
+        files (1,000 lines) define EVM execution and pure primitives, alongside 148-line{' '}
+        <code>SolidityABI.lean</code> for canonical calls and optional 49-line{' '}
+        <code>DynamicReturnDef.lean</code>. Attach a <code>Tarn.Spec</code> (Level 2) to drop the
+        frontend library and <code>Main.lean</code>, or compose with EthLib (Level 3) to drop{' '}
+        <code>Evm.lean</code> too.
       </p>
       <table aria-label="Core semantic TCB files">
         <thead>
@@ -30,14 +30,17 @@ export function TcbCard() {
       </table>
 
       <details className={styles.outside}>
-        <summary>All {pinnedFiles.length} SHA-256 pinned files checked by tarn audit</summary>
+        <summary>
+          All {pinnedFiles.length} SHA-256 integrity pins checked by tarn audit (pinning is not TCB)
+        </summary>
         <p>
-          <code>tarn audit</code> pins all {pinnedFiles.length} files under{' '}
-          <code>formal/Tarn/</code> (7 core/IR/checker files with token scanning plus 20 pinned
-          Surface and ABI stdlib files audited once per version) and enforces exact axioms{' '}
-          <code>[propext, Quot.sound]</code>.
+          For supply-chain tamper detection, <code>tarn audit</code> pins {pinnedFiles.length} files
+          under <code>formal/Tarn/</code> and enforces exact axioms{' '}
+          <code>[propext, Quot.sound]</code>. This list includes <code>Check.lean</code> and{' '}
+          <code>IR.lean</code> for build integrity even though <code>Check.lean</code> sits outside
+          the semantic TCB, plus the 20 Surface and ABI library files audited once per Tarn release.
         </p>
-        <table aria-label="All pinned files">
+        <table aria-label="All SHA-256 pinned files">
           <thead>
             <tr>
               <th scope="col">File</th>

@@ -1,4 +1,4 @@
-// Core semantic definitions and the full 27-file SHA-256 pin list checked by `tarn audit`.
+// Core semantic definitions and the full 27-file SHA-256 integrity pin list checked by `tarn audit`.
 
 export type PinnedFile = {
   file: string
@@ -6,7 +6,7 @@ export type PinnedFile = {
   layer: 'core' | 'abi' | 'checker' | 'surface'
 }
 
-/** Visible summary table: core semantics (1,000 lines) + dynamic return def + shared ABI codec. */
+/** Semantic TCB files for Level 1 high-level contracts (1,000 core lines + optional 49 + 148 ABI). */
 export const coreFiles: PinnedFile[] = [
   {
     file: 'Evm.lean',
@@ -25,32 +25,32 @@ export const coreFiles: PinnedFile[] = [
   },
   {
     file: 'Core.lean',
-    role: 'Imperative core combinators targeted by normalization (113 lines; no IR imports)',
+    role: 'Imperative core combinators targeted by normalization (113 lines)',
     layer: 'core',
   },
   {
     file: 'DynamicReturnDef.lean',
-    role: 'Dynamic-slice return encoding result / Pair.result, only when used (49 lines)',
+    role: 'Dynamic-slice return encoding, only when used (49 lines)',
     layer: 'core',
   },
   {
     file: 'SolidityABI.lean',
-    role: 'Standalone canonical Solidity ABI encoder and decoder, zero imports (148 lines)',
+    role: 'Standalone canonical Solidity ABI codec, zero imports (148 lines)',
     layer: 'abi',
   },
 ]
 
-/** Full 27-file list pinned by SHA-256 in `tarn audit` (7 Core/IR/Checker + 20 Surface/ABI). */
+/** All 27 files pinned by SHA-256 in `tarn audit` for supply-chain integrity (pinning != TCB). */
 export const pinnedFiles: PinnedFile[] = [
   ...coreFiles.slice(0, 5),
   {
     file: 'IR.lean',
-    role: 'Internal graph IR, only in TCB for low-level Build kernels (552 lines)',
+    role: 'Graph IR; outside high-level TCB, used only by low-level Build kernels (552 lines)',
     layer: 'checker',
   },
   {
     file: 'Check.lean',
-    role: 'Symbolic bytecode checker, proved sound once in Sound.lean (1,475 lines)',
+    role: 'Bytecode checker, proved sound once in Sound.lean; outside TCB, pinned for integrity (1,475 lines)',
     layer: 'checker',
   },
   coreFiles[5],
@@ -85,12 +85,12 @@ export const outside: Outside[] = [
   {
     name: 'Rust optimizer',
     where: 'src/',
-    why: 'Searches for low-gas layouts and emits candidate bytecode plus a witness. The kernel accepts or rejects it.',
+    why: 'Searches for low-gas layouts and emits candidate bytecode plus a witness. Lean checks every build.',
   },
   {
     name: 'Bytecode checker & proof generator',
     where: 'Check.lean · Gen/',
-    why: 'Check.lean is proved sound once in Sound.lean; every generated proof is type-checked from scratch by Lean.',
+    why: 'Check.lean is proved sound once in Sound.lean; every generated proof is replayed from scratch by the kernel.',
   },
   {
     name: 'Frontend normalizer',
@@ -100,7 +100,7 @@ export const outside: Outside[] = [
   {
     name: 'Syntax-only linters',
     where: 'Forward.lean · StdDo.lean',
-    why: 'Only reject unsupported constructs before elaboration. They cannot alter a valid proof.',
+    why: 'Only reject unsupported constructs before elaboration. They cannot forge a proof.',
   },
   {
     name: 'solc',

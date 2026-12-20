@@ -17,11 +17,23 @@ leanSPHINCS-160, ML-DSA-44, and Falcon-512.
 
 ### leanXMSS-160
 
-The [leanXMSS-160 verifier](/benchmarks/lean-xmss-160) takes the same
-Solidity ABI as upstream Geas. The Lean bridge covers the digest, WOTS+C
-chains, leaf compression and 32 Merkle levels. On `key0_0`, Tarn uses
-**14,785 gas** and Geas uses **19,635 gas**. Signing requires one-time
-leaf indices.
+`verify(bytes,bytes,bytes)` takes a 40-byte public key, 40-byte message, and
+2,264-byte signature (2,596-byte calldata, identical ABI to upstream Geas).
+Tarn inlines all 80 WOTS+C chains and shares the address prefix once, trading
+larger runtime bytes for lower execution gas. Both implementations agree on 33
+upstream vectors, 2,344 single-bit mutations, and 16 malformed calls.
+
+| Osaka measure | Tarn | Geas | Delta |
+| --- | ---: | ---: | ---: |
+| `key0_0` gas | **14,785** | 19,635 | **-24.70%** |
+| 6 valid calls (total) | **88,435** | 117,872 | **-24.97%** |
+| Valid call range | 14,692 to 14,785 | 19,632 to 19,678 | |
+| Runtime bytes | 8,653 B | 780 B | |
+| CREATE gas | 1,764,927 | 188,217 | |
+
+Signing requires one-time leaf indices. See
+[Verified Bridges](/verification/bridges#leanxmss-160) for its Level 2 and
+Level 3 EthLib proofs and runtime SHA-256 digests.
 
 ### leanSPHINCS-144 & leanSPHINCS-160
 

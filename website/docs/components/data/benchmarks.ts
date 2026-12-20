@@ -96,7 +96,7 @@ export const benchmarks: Benchmark[] = [
       'Tarn saves 24.97% across six valid calls. CREATE costs 1,764,927 gas vs 188,217 for Geas.',
     ],
     note: 'Level 3 composition proves EthLib frame execution returning one implies strict shared SolidityABI decoding and upstream acceptance.',
-    href: '/benchmarks/lean-xmss-160',
+    href: '/benchmarks/pqc-and-crypto',
     source: `${repo}/lean-xmss-160`,
   },
   {
@@ -172,7 +172,7 @@ export const benchmarks: Benchmark[] = [
       'Only 18 B remain under EIP-170 (24,576 B).',
       'Solidity rejected bad checksums more cheaply by exiting early.',
     ],
-    note: 'Includes a Lean soundness bridge tying returning 1 to upstream cryptographic acceptance.',
+    note: 'Level 2 and Level 3 bridges prove EthLib frame execution agrees with upstream lean-sphincs and its Mathlib security theorems.',
     href: '/benchmarks/pqc-and-crypto',
     source: `${repo}/lean-sphincs-160`,
   },
@@ -309,7 +309,7 @@ export const benchmarks: Benchmark[] = [
       'The adapter sits outside the raw theorem.',
     ],
     note: 'Beats ZKsync published verifier (GkrWhirVerifier.sol: generated inline Yul in assembly ("memory-safe"), solc 0.8.38 --via-ir, 1 run) by 438,209 gas on the wrapped call.',
-    href: '/benchmarks/airbender',
+    href: '/benchmarks/zk-verifiers',
     source: `${repo}/airbender`,
   },
   {

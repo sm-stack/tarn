@@ -203,7 +203,7 @@ theorem frame_canonical_equiv
       [.num (run concrete (Spec.verify (seed ++ root) (m₀ ++ m₁) sig.data.toList)).toNat]
 ```
 
-### Production example 2: `leanXMSS-160` (19,144 B, strict `decodeCall` acceptance)
+### Production example 2: `leanXMSS-160` (8,653 B, strict `decodeCall` acceptance)
 
 - **Level 3** ([`benchmarks/lean-xmss-160/bridge/Composition.lean`](https://github.com/sm-stack/tarn/blob/main/benchmarks/lean-xmss-160/bridge/Composition.lean)): proves that any successful EthLib frame returning `1` implies strict `SolidityABI.decodeCall` and upstream `ethereum/lean-xmss` `Spec.verify = true`:
 
@@ -220,4 +220,4 @@ theorem frame_acceptance
       run concrete (Spec.verify pk.data.toList payload.data.toList sig.data.toList) = true
 ```
 
-See [TCB & Axiom Policy](/verification/tcb-and-axioms#verified-level-2--level-3-benchmarks-today) for exact line counts, external dependencies, and scope caveats.
+See [TCB & Axiom Policy](/verification/tcb-and-axioms#level-3-compose-with-ethlib) for exact line counts, external dependencies, and scope caveats.

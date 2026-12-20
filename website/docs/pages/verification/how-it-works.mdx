@@ -29,8 +29,8 @@ Rust can fail a build, whereas wrong bytecode is rejected by the kernel.
    interpreter equation against your Lean source.
 3. **Rust optimizer.** Lowers the kernel graph, searches stack layouts, and
    emits runtime bytes plus a witness. Untrusted.
-4. **Core Semantic TCB.** A checker written in Lean and proved sound once
-   validates the witness against the bytecode under `decide +kernel`.
+4. **Verified checker & Lean kernel.** A checker written in Lean and proved sound once
+   validates the witness against the bytecode under `decide +kernel`, outside the TCB.
 
 ## Lower and upper checks
 
