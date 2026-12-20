@@ -5,7 +5,7 @@ defaultTargets = ["AxiomsCheck"]
 [[lean_lib]]
 name = "Tarn"
 srcDir = "../../formal"
-roots = ["Tarn.Lang", "Tarn.Plain", "Tarn.Evm"]
+roots = ["Tarn"]
 
 [[lean_lib]]
 name = "EthLib"
@@ -19,3 +19,11 @@ allowNonModules = true
 
 [[lean_lib]]
 name = "AxiomsCheck"
+
+[[lean_lib]]
+name = "Token"
+srcDir = "../../tests/erc20/formal"
+roots = ["Main", "Statements", "Spec"]
+
+[[lean_lib]]
+name = "Witness"

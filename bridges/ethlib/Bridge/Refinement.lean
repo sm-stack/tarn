@@ -18,7 +18,7 @@ theorem Inputs.move {cd : Call} {e f : Frame} (h : Inputs cd e)
 
 inductive Simulation (cd : Call) (e : Frame) (i : Instr) (n : Nat) (r : Result) : Prop where
   | localStep {f} (eq : r = .next f)
-      (effect : Ordinary e (execI cd (bytes e.code) i (e.pc+n) (view e)) f)
+      (effect : Ordinary e (execI cd (bytes e.code) i (e.pc+n) (view e)) f) (noncall : i ≠ .staticcall)
   | call (tag : i = .staticcall) (width : n = 1) (step : callStep .staticcall e = .ok r)
       (child : ∀ ⦃c msg k⦄, r = .child c msg k → ∃ a, Prepared e c msg k a)
       (direct : ∀ ⦃f⦄, r = .next f →
@@ -37,11 +37,11 @@ theorem single_step {cd : Call} {e : Frame} {r : Result} {i : Instr} {n : Nat}
     exact .call rfl rfl metered (fun _ _ _ eq => prepare (metered.trans (congrArg _ eq)))
       (fun _ eq => direct_call (metered.trans (congrArg _ eq)))
   obtain ⟨_,hr,hs⟩ := dispatch_sim h env acc tr metered hi
-  exact .localStep hr hs
+  exact .localStep hr hs hi
 
 variable {root result : Frame} {ch : Chain} {mode : Bool}
 
-theorem simulate (matchingEnv : Matching ch root result mode)
+theorem simulate_effects (matchingEnv : Matching ch root result mode)
     (paid : mode = true → Paid root result)
     (guarded : mode = false → Discipline root result)
     (fuel : Nat) {cd : Call} {e z : Frame} {out : Outcome}
@@ -49,7 +49,7 @@ theorem simulate (matchingEnv : Matching ch root result mode)
     (rel : StateRel (view e) e) (vis : Visit root result e z)
     (loop : RunsFrame e z) (goal : mode = true ∨ z.error = none)
     (model : exec cd (bytes e.code) fuel (view e) = some out) :
-    SameOutcome out z := by
+    SameOutcome out z ∧ effects z = effects e := by
   induction fuel generalizing cd e z out with
   | zero => cases model
   | succ fuel ih =>
@@ -83,13 +83,14 @@ theorem simulate (matchingEnv : Matching ch root result mode)
           cases eq
           generalize hx : execI cd (bytes e.code) i (e.pc+n) (view e) = action at effect model
           cases effect with
-          | done hout =>
+          | done hout keep =>
             cases model
             rw [stopped tail hout.halted]
-            exact hout
-          | next nextRel same msg =>
+            exact ⟨hout,congrArg Prod.fst keep⟩
+          | next nextRel same msg keep =>
             have hm := nextRel.machine
             rw [hm, ← same] at model
+            rw [← show effects f = effects e from congrArg Prod.fst keep]
             exact ih chain (env.move msg) (hm ▸ nextRel) (.next vis live hs tail) tail goal model
       | @child c msg k child f hs body back tail =>
         cases single_step rel env (fun eq => acc cd chain n (eq ▸ dec)) dec hs with
@@ -107,17 +108,31 @@ theorem simulate (matchingEnv : Matching ch root result mode)
           have cont := from_child rel p body target (fuel := fuel) (out := out) (by
             intro hp y childModel
             simp only [Target, hp] at target
-            obtain ⟨sub, subLoop, err, output⟩ := child_loop body (by rw [p.target]; rfl) p.zero target.1
+            obtain ⟨sub, subLoop, err, output, kept⟩ := child_loop body (by rw [p.target]; rfl) p.zero target.1
             have subRel : StateRel fresh (initial c msg) := start_rel ..
             change exec _ _ _ fresh = some y at childModel
             rw [target.2, subRel.machine] at childModel
             have same := ih (cd := a.input e cd.chain) chain (input_matches rel env p)
               (subRel.machine ▸ subRel) (.enter vis live hs body target.1 subLoop err output)
               subLoop (by rwa [← err]) childModel
-            exact ⟨err.trans same.error, (congrArg bytes output).trans same.output⟩) model
+            exact ⟨err.trans same.1.error, (congrArg bytes output).trans same.1.output,
+              kept same.2⟩) model
           obtain ⟨nextRel,code,message⟩ := resume_sim rel p back
+          obtain ⟨cont,safe⟩ := cont
+          rw [← (resume_effects p back safe).1]
           rw [nextRel.machine, ← code] at cont
           exact ih chain (env.move message) (nextRel.machine ▸ nextRel)
             (.resume vis live hs body back tail) tail goal cont
+
+theorem simulate (matchingEnv : Matching ch root result mode)
+    (paid : mode = true → Paid root result)
+    (guarded : mode = false → Discipline root result)
+    (fuel : Nat) {cd : Call} {e z : Frame} {out : Outcome}
+    (chain : cd.chain = ch) (env : Inputs cd e)
+    (rel : StateRel (view e) e) (vis : Visit root result e z)
+    (loop : RunsFrame e z) (goal : mode = true ∨ z.error = none)
+    (model : exec cd (bytes e.code) fuel (view e) = some out) :
+    SameOutcome out z :=
+  (simulate_effects matchingEnv paid guarded fuel chain env rel vis loop goal model).1
 
 end Osaka

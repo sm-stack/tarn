@@ -29,21 +29,21 @@ def core (e : Frame) :=
   (e.pc, e.stack.val, e.memory, e.running, e.error, e.validJumpDestinations, e.code, e.message)
 
 private theorem access_core {e f : Frame} {addr : Address} {known : Nat} {callee : Callee}
-    (h : accessDelegation e addr known = .ok (callee,f)) : core f = core e ∧ f.gas = e.gas := by
+    (h : accessDelegation e addr known = .ok (callee,f)) : core f = core e ∧ f.gas = e.gas ∧ effects f = effects e := by
   obtain ⟨code, -, h⟩ := bind_ok_iff.mp h
   dsimp only at h
   split at h
   · obtain ⟨_, -, h⟩ := bind_ok_iff.mp h
     obtain ⟨_, -, h⟩ := bind_ok_iff.mp h
-    cases h; exact ⟨rfl,rfl⟩
-  · cases h; exact ⟨rfl,rfl⟩
+    cases h; exact ⟨rfl,rfl,rfl⟩
+  · cases h; exact ⟨rfl,rfl,rfl⟩
 
 private theorem pay_core {e f : Frame} {args : CallOperands} {mc ec nc sub : Nat}
-    (h : payCall .staticcall args mc ec nc e = .ok (sub,f)) : core f = core e := by
+    (h : payCall .staticcall args mc ec nc e = .ok (sub,f)) : core f = core e ∧ effects f = effects e := by
   rcases payCall_steps h with ⟨⟨_,hk⟩,_⟩ | ⟨_,h,_⟩
   · cases hk
   · obtain ⟨_,_,h⟩ := bind_ok_iff.mp h
-    cases h; rfl
+    cases h; exact ⟨rfl,rfl⟩
 
 theorem paid_grant {e f : Frame} {args : CallOperands} {mc ec nc sub left : Nat}
     (h : payCall .staticcall args mc ec nc e = .ok (sub,f)) (zero : args.value = 0)
@@ -77,6 +77,7 @@ structure Prepared (e c : Frame) (msg : Msg) (resume : Resume) (a : Args) : Prop
     let memory := (extendMemory e.memory.size [(a.src,a.len),(a.dst,a.cap)]).cost
     let left := e.gas - memory - extra
     extra + memory ≤ e.gas ∧ msg.gas = min a.gas.toNat (left - left/64)
+  unchanged : effects c = effects e
   back : ∃ fee, resume = resumeCall .fusaka c fee a.dst a.cap
 
 private theorem noSkip {c : Frame} {msg : Msg} {resume : Resume}
@@ -100,8 +101,9 @@ theorem prepare {e c : Frame} {msg : Msg} {resume : Resume}
   case inr => cases bad
   obtain ⟨⟨grant,e3⟩, pay, h⟩ := bind_ok_iff.mp h
   have hac := access_core access
-  have hc : core e3 = core e1 := (pay_core pay).trans hac.1
-  have gasEq : e2.gas = e1.gas := hac.2
+  have hc : core e3 = core e1 := (pay_core pay).1.trans hac.1
+  have keep : effects e3 = effects e1 := (pay_core pay).2.trans hac.2.2
+  have gasEq : e2.gas = e1.gas := hac.2.1
   clear access hac
   unfold finishCall finishCallUsing at h
   dsimp only at h
@@ -115,7 +117,7 @@ theorem prepare {e c : Frame} {msg : Msg} {resume : Resume}
   cases h
   rcases e with ⟨p, ⟨_|⟨g,_|⟨addr,_|⟨x,_|⟨y,_|⟨d,_|⟨n,s⟩⟩⟩⟩⟩⟩,hs⟩,m,k,j,gas,r,msg,o,t,a,u,z⟩
   all_goals cases pop
-  refine ⟨⟨g,addr,x,y,d,n,s⟩, rfl, ?_, rfl, rfl, rfl, rfl, ?_, _, rfl⟩
+  refine ⟨⟨g,addr,x,y,d,n,s⟩, rfl, ?_, rfl, rfl, rfl, rfl, ?_, keep, _, rfl⟩
   case refine_2 =>
     exact ⟨callee.accessCost,paid_grant pay rfl gasEq⟩
   simp only [core, Prod.mk.injEq] at hc
@@ -203,6 +205,24 @@ theorem resume_sim (h : StateRel (view e) e) (p : Prepared e c msg resume a)
   · simp only [Args.after, view, pc', stack', List.map_cons, mm', wr, mem_grow]
   · rw [mm', sz]; exact hg.1
   · rw [flags',code',h.flags]
+
+theorem resume_effects (p : Prepared e c msg resume a) (back : resume child = .ok f)
+    (safe : effects child = effects (initial c msg)) :
+    effects f = effects e ∧ f.returnData = child.output := by
+  obtain ⟨fee,rfl⟩ := p.back
+  rw [← p.unchanged]
+  cases he : child.error.isNone <;>
+    simp only [resumeCall, incorporateChild, he, Bool.false_eq_true, ↓reduceIte,
+      refillStateGas, pushWord, Stack.push, bindDif, bindOk, bindErr, Pure.pure,
+      Except.pure] at back <;> split at back <;> cases back
+  · simp only [effects, Prod.mk.injEq] at safe
+    exact ⟨Prod.ext safe.1 (Prod.ext safe.2.1 (Prod.ext safe.2.2.1
+      (Prod.ext safe.2.2.2.1 (Prod.ext safe.2.2.2.2.1 rfl)))),rfl⟩
+  simp only [effects, Prod.mk.injEq] at safe
+  obtain ⟨hp,hs,hc,ht,ha,hl⟩ := safe
+  change child.substate.logs = #[] at hl
+  simp only [effects,advance,hp,hs,hc,ht,ha,hl,Array.append_empty]
+  exact ⟨rfl,trivial⟩
 
 theorem failed_resume (p : Prepared e c msg resume a) (back : resume child = .ok f)
     (failed : child.error ≠ none) : f.stack.val.head? = some 0 := by

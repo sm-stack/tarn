@@ -20,7 +20,7 @@ theorem pop_sim (h : StateRel (view e) e) :
     bindIf, bindOk, bindErr, Pure.pure, Except.pure] at hr
   repeat' first | (split at hr) | (cases hr; done)
   all_goals cases hr
-  exact .next ⟨rfl,h.running,h.clean,h.aligned,h.flags⟩ rfl rfl
+  exact .next ⟨rfl,h.running,h.clean,h.aligned,h.flags⟩ rfl rfl rfl
 
 theorem jumpdest_sim (h : StateRel (view e) e) :
     Sim cd e .jumpdest 1 (jumpdestStep) := by
@@ -30,7 +30,7 @@ theorem jumpdest_sim (h : StateRel (view e) e) :
     bindIf, bindOk, bindErr, Pure.pure, Except.pure] at hr
   repeat' first | (split at hr) | (cases hr; done)
   all_goals cases hr
-  exact .next ⟨rfl,h.running,h.clean,h.aligned,h.flags⟩ rfl rfl
+  exact .next ⟨rfl,h.running,h.clean,h.aligned,h.flags⟩ rfl rfl rfl
 
 theorem callvalue_sim (h : StateRel (view e) e) (env : Inputs cd e) :
     Sim cd e .callvalue 1 (readFrame OPCODE_CALLVALUE fun e => e.message.value) := by
@@ -40,7 +40,7 @@ theorem callvalue_sim (h : StateRel (view e) e) (env : Inputs cd e) :
     bindIf, bindOk, bindErr, Pure.pure, Except.pure] at hr
   repeat' first | (split at hr) | (cases hr; done)
   all_goals cases hr
-  refine .next ⟨?_,h.running,h.clean,h.aligned,h.flags⟩ rfl rfl
+  refine .next ⟨?_,h.running,h.clean,h.aligned,h.flags⟩ rfl rfl rfl
   simp only [view, advance, List.map_cons, env.value, W, Nat.mod_eq_of_lt msg.value.isLt]
 
 theorem cdsize_sim (h : StateRel (view e) e) (env : Inputs cd e) :
@@ -51,7 +51,7 @@ theorem cdsize_sim (h : StateRel (view e) e) (env : Inputs cd e) :
     bindIf, bindOk, bindErr, Pure.pure, Except.pure] at hr
   repeat' first | (split at hr) | (cases hr; done)
   all_goals cases hr
-  refine .next ⟨?_,h.running,h.clean,h.aligned,h.flags⟩ rfl rfl
+  refine .next ⟨?_,h.running,h.clean,h.aligned,h.flags⟩ rfl rfl rfl
   simp only [view, advance, List.map_cons, env.size, W, BitVec.toNat_ofNat]
 
 theorem cdload_sim (h : StateRel (view e) e) (env : Inputs cd e) :
@@ -63,7 +63,7 @@ theorem cdload_sim (h : StateRel (view e) e) (env : Inputs cd e) :
     bindIf, bindOk, bindErr, Pure.pure, Except.pure] at hr
   repeat' first | (split at hr) | (cases hr; done)
   all_goals cases hr
-  refine .next ⟨?_,h.running,h.clean,h.aligned,h.flags⟩ rfl rfl
+  refine .next ⟨?_,h.running,h.clean,h.aligned,h.flags⟩ rfl rfl rfl
   simp only [view, advance, List.map_cons, Call.word, env.data, load_eq]
 
 theorem jump_sim (h : StateRel (view e) e) :
@@ -80,7 +80,7 @@ theorem jump_sim (h : StateRel (view e) e) :
     simp only [view, execI, List.map_cons, dest_eq, ← flags]
     clear flags
     simp only [*, ↓reduceIte]
-    exact .next ⟨rfl,h.running,h.clean,h.aligned,h.flags⟩ rfl rfl
+    exact .next ⟨rfl,h.running,h.clean,h.aligned,h.flags⟩ rfl rfl rfl
 
 theorem jumpi_sim (h : StateRel (view e) e) :
     Sim cd e .jumpi 1 (jumpiStep) := by
@@ -97,7 +97,7 @@ theorem jumpi_sim (h : StateRel (view e) e) :
     simp only [view, execI, List.map_cons, dest_eq, ← flags, zero_iff]
     clear flags
     simp only [*, ↓reduceIte]
-    exact .next ⟨rfl,h.running,h.clean,h.aligned,h.flags⟩ rfl rfl
+    exact .next ⟨rfl,h.running,h.clean,h.aligned,h.flags⟩ rfl rfl rfl
 
 theorem mload_sim (h : StateRel (view e) e) :
     Sim cd e .mload 1 (mloadStep) := by
@@ -110,7 +110,7 @@ theorem mload_sim (h : StateRel (view e) e) :
   all_goals cases hr
   have hg := growth m [(x,32)] h.aligned
   have fit : Fits (grow m [(x,32)]) x.toNat 32 := hg.2 (x,32) (by simp)
-  refine .next ⟨?_,h.running,h.clean,hg.1,h.flags⟩ rfl rfl
+  refine .next ⟨?_,h.running,h.clean,hg.1,h.flags⟩ rfl rfl rfl
   simp only [view, List.map_cons, advance, asGrow, load_slice fit, mem_grow]
 
 theorem mstore_sim (h : StateRel (view e) e) :
@@ -126,7 +126,7 @@ theorem mstore_sim (h : StateRel (view e) e) :
   have hg := growth m [(x,32)] h.aligned
   have fit : Fits (grow m [(x,32)]) x.toNat 32 := hg.2 (x,32) (by simp)
   obtain ⟨sz,wr⟩ := store_eq fit y
-  refine .next ⟨?_,h.running,h.clean,sz.symm ▸ hg.1,h.flags⟩ rfl rfl
+  refine .next ⟨?_,h.running,h.clean,sz.symm ▸ hg.1,h.flags⟩ rfl rfl rfl
   simp only [view, advance, List.map_cons, asGrow, wr, mem_grow]
 
 theorem mstore8_sim (h : StateRel (view e) e) :
@@ -142,7 +142,7 @@ theorem mstore8_sim (h : StateRel (view e) e) :
   have hg := growth m [(x,1)] h.aligned
   have fit : Fits (grow m [(x,1)]) x.toNat 1 := hg.2 (x,1) (by simp)
   obtain ⟨sz,wr⟩ := store8_eq fit y
-  refine .next ⟨?_,h.running,h.clean,sz.symm ▸ hg.1,h.flags⟩ rfl rfl
+  refine .next ⟨?_,h.running,h.clean,sz.symm ▸ hg.1,h.flags⟩ rfl rfl rfl
   simp only [view, advance, List.map_cons, asGrow, wr, mem_grow]
 
 theorem mcopy_sim (h : StateRel (view e) e) :
@@ -158,7 +158,7 @@ theorem mcopy_sim (h : StateRel (view e) e) :
   all_goals cases hr
   have hg := growth m [(y,w),(x,w)] h.aligned
   obtain ⟨sz,wr⟩ := copy_eq (hg.2 (x,w) (by simp)) (slice (hg.2 (y,w) (by simp)))
-  refine .next ⟨?_,h.running,h.clean,sz.symm ▸ hg.1,h.flags⟩ rfl rfl
+  refine .next ⟨?_,h.running,h.clean,sz.symm ▸ hg.1,h.flags⟩ rfl rfl rfl
   simp only [view, advance, List.map_cons, asGrow, wr, mem_grow]
   rfl
 
@@ -176,7 +176,7 @@ theorem codecopy_sim (h : StateRel (view e) e) :
   have hg := growth m [(x,w)] h.aligned
   have fit := hg.2 (x,w) (by simp)
   obtain ⟨sz,wr⟩ := copy_eq fit (padded k y.toNat w.toNat)
-  refine .next ⟨?_,h.running,h.clean,sz.symm ▸ hg.1,h.flags⟩ rfl rfl
+  refine .next ⟨?_,h.running,h.clean,sz.symm ▸ hg.1,h.flags⟩ rfl rfl rfl
   simp only [view, advance, List.map_cons, asGrow, wr, mem_grow]
   unfold copyCode
   simp only [asMem, mem_mod]
@@ -195,7 +195,7 @@ theorem cdcopy_sim (h : StateRel (view e) e) (env : Inputs cd e) :
   have hg := growth m [(x,w)] h.aligned
   have fit := hg.2 (x,w) (by simp)
   obtain ⟨sz,wr⟩ := copy_eq fit (padded msg.data y.toNat w.toNat)
-  refine .next ⟨?_,h.running,h.clean,sz.symm ▸ hg.1,h.flags⟩ rfl rfl
+  refine .next ⟨?_,h.running,h.clean,sz.symm ▸ hg.1,h.flags⟩ rfl rfl rfl
   simp only [view, advance, List.map_cons, asGrow, wr, mem_grow, env.data]
   unfold copyData
   simp only [mem_mod]
@@ -214,7 +214,7 @@ theorem keccak_sim (h : StateRel (view e) e) (env : Inputs cd e) :
   have fit := hg.2 (x,y) (by simp)
   have hh := env.hash (b := memoryReadBytes (grow m [(x,y)]) x.toNat y.toNat)
   rw [slice fit, mem_grow] at hh
-  refine .next ⟨?_,h.running,h.clean,hg.1,h.flags⟩ rfl rfl
+  refine .next ⟨?_,h.running,h.clean,hg.1,h.flags⟩ rfl rfl rfl
   simp only [view, List.map_cons, advance, asGrow, hh, mem_grow]
 
 theorem ret_sim (h : StateRel (view e) e) :
@@ -236,10 +236,10 @@ theorem ret_sim (h : StateRel (view e) e) :
   · rename_i ha
     have hw := bytesAt_words (mem m) (y.toNat / 32) x.toNat
     rw [show 32 * (y.toNat / 32) = y.toNat by omega] at hw
-    exact .done ⟨rfl,h.clean,eq.trans hw,fun _ _ => congrArg Outcome.returns (words_eq eq).symm⟩
+    exact .done ⟨rfl,h.clean,eq.trans hw,fun _ _ => congrArg Outcome.returns (words_eq eq).symm⟩ rfl
   · have size := congrArg List.length eq
     rw [length_bytes,len_at] at size
-    refine .done ⟨rfl,h.clean,eq,?_⟩
+    refine .done ⟨rfl,h.clean,eq,?_⟩ rfl
     intro _ aligned
     change (memoryReadBytes (grow m [(x,y)]) x.toNat y.toNat).size % 32 = 0 at aligned
     rw [size] at aligned
@@ -260,7 +260,7 @@ theorem revert_sim (h : StateRel (view e) e) :
   have eq := slice fit
   rw [mem_grow] at eq
   simp only [view, execI, List.map_cons]
-  exact .done ⟨rfl,rfl,eq,fun h => by cases h⟩
+  exact .done ⟨rfl,rfl,eq,fun h => by cases h⟩ rfl
 
 
 def Accounts (cd : Call) (e : Frame) : Prop :=
@@ -287,7 +287,7 @@ theorem extcodecopy_sim (h : StateRel (view e) e) (accounts : Accounts cd e) :
   have eq := accounts v b rfl hb
   have hg := growth m [(x,w)] h.aligned
   obtain ⟨sz,wr⟩ := copy_eq (hg.2 (x,w) (by simp)) (padded b y.toNat w.toNat)
-  refine .next ⟨?_,h.running,h.clean,sz.symm ▸ hg.1,h.flags⟩ rfl rfl
+  refine .next ⟨?_,h.running,h.clean,sz.symm ▸ hg.1,h.flags⟩ rfl rfl rfl
   simp only [view, advance, recordAccountRead, List.map_cons, asGrow, wr, mem_grow, eq]
   unfold copyCode
   simp only [asMem, mem_mod]

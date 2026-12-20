@@ -57,10 +57,18 @@ structure SameOutcome (out : Outcome) (e : Frame) : Prop where
   output : bytes e.output = payload out
   aligned : e.error = none → e.output.size % 32 = 0 → out = .returns (words e.output)
 
+-- Keep the observable world across ordinary instructions, allowing access
+-- accounting and changes to gas, memory and the stack.
+def effects (e : Frame) :=
+  (e.state.parent, e.state.storageWrites, e.state.storageClears,
+   e.state.transientStorage, e.state.accountWrites, e.substate.logs)
+
+def snapshot (e : Frame) := (effects e, e.returnData)
+
 inductive Ordinary (e : Frame) : Step → Frame → Prop where
-  | next {m f} (rel : StateRel m f) (code : f.code = e.code) (msg : f.message = e.message) :
+  | next {m f} (rel : StateRel m f) (code : f.code = e.code) (msg : f.message = e.message) (keep : snapshot f = snapshot e) :
     Ordinary e (.next m) f
-  | done {out f} (eq : SameOutcome out f) : Ordinary e (.done out) f
+  | done {out f} (eq : SameOutcome out f) (keep : snapshot f = snapshot e) : Ordinary e (.done out) f
 
 def Sim (cd : Call) (e : Frame) (i : Instr) (n : Nat)
     (run : Frame → Except EvmError Frame) :=
@@ -92,7 +100,7 @@ theorem unary (h : StateRel (view e) e) (i : Instr) (c : Nat) (fn : U256 → U25
   all_goals
     cases hr
     simp only [view, List.map_cons, eval]
-    exact .next ⟨rfl,h.running,h.clean,h.aligned,h.flags⟩ rfl rfl
+    exact .next ⟨rfl,h.running,h.clean,h.aligned,h.flags⟩ rfl rfl rfl
 
 theorem binary (h : StateRel (view e) e) (i : Instr) (c : Nat) (fn : U256 → U256 → U256)
     (eval : ∀ (x y : U256) s p m, execI cd (bytes e.code) i (p+1) ⟨p,x.toNat :: y.toNat :: s,m⟩ =
@@ -108,7 +116,7 @@ theorem binary (h : StateRel (view e) e) (i : Instr) (c : Nat) (fn : U256 → U2
   all_goals
     cases hr
     simp only [view, List.map_cons, eval]
-    exact .next ⟨rfl,h.running,h.clean,h.aligned,h.flags⟩ rfl rfl
+    exact .next ⟨rfl,h.running,h.clean,h.aligned,h.flags⟩ rfl rfl rfl
 
 theorem ternary (h : StateRel (view e) e) (i : Instr) (c : Nat) (fn : U256 → U256 → U256 → U256)
     (eval : ∀ (x y w : U256) s p m, execI cd (bytes e.code) i (p+1) ⟨p,x.toNat :: y.toNat :: w.toNat :: s,m⟩ =
@@ -125,7 +133,7 @@ theorem ternary (h : StateRel (view e) e) (i : Instr) (c : Nat) (fn : U256 → U
   all_goals
     cases hr
     simp only [view, List.map_cons, eval]
-    exact .next ⟨rfl,h.running,h.clean,h.aligned,h.flags⟩ rfl rfl
+    exact .next ⟨rfl,h.running,h.clean,h.aligned,h.flags⟩ rfl rfl rfl
 
 
 theorem exp_sim (h : StateRel (view e) e) :
@@ -138,7 +146,7 @@ theorem exp_sim (h : StateRel (view e) e) :
     bindIf, bindDif, bindOk, bindErr, Pure.pure, Except.pure] at hr
   repeat' first | (split at hr) | (cases hr; done)
   cases hr
-  refine .next ⟨?_,h.running,h.clean,h.aligned,h.flags⟩ rfl rfl
+  refine .next ⟨?_,h.running,h.clean,h.aligned,h.flags⟩ rfl rfl rfl
   simp [advance, view, exp, Nat.powMod_def, W]
 
 theorem nth_map (l : List U256) (n : Nat) :
@@ -163,7 +171,7 @@ theorem dup_sim (h : StateRel (view e) e) (i : Fin 16) :
     repeat' first | (split at hr) | (cases hr; done)
     cases hr
     simp only [view, execI, Tarn.dupN, Nat.add_sub_cancel, nth_map, hi, Option.map_some]
-    exact .next ⟨rfl,h.running,h.clean,h.aligned,h.flags⟩ rfl rfl
+    exact .next ⟨rfl,h.running,h.clean,h.aligned,h.flags⟩ rfl rfl rfl
 
 theorem swap_sim (h : StateRel (view e) e) (i : Fin 16) :
     Sim cd e (.swap (i.val+1)) 1 (EthLib.Execution.Evm.swapN i) := by
@@ -179,7 +187,7 @@ theorem swap_sim (h : StateRel (view e) e) (i : Fin 16) :
   cases hi : s[i.val]? <;> rw [hi] at hr <;> cases hr
   simp only [view, execI, List.map_cons, Tarn.swapN, Nat.add_sub_cancel, nth_map, hi,
     Option.map_some, set_map]
-  exact .next ⟨rfl,h.running,h.clean,h.aligned,h.flags⟩ rfl rfl
+  exact .next ⟨rfl,h.running,h.clean,h.aligned,h.flags⟩ rfl rfl rfl
 
 theorem push_sim (h : StateRel (view e) e) (i : Fin 33) :
     Sim cd e (.push (pushData e.code e.pc i.val).toNat) (1+i.val) (pushN i) := by
@@ -188,6 +196,6 @@ theorem push_sim (h : StateRel (view e) e) (i : Fin 33) :
     bindIf, bindDif, bindOk, bindErr, Pure.pure, Except.pure] at hr
   repeat' first | (split at hr) | (cases hr; done)
   all_goals cases hr
-  all_goals exact .next ⟨rfl,h.running,h.clean,h.aligned,h.flags⟩ rfl rfl
+  all_goals exact .next ⟨rfl,h.running,h.clean,h.aligned,h.flags⟩ rfl rfl rfl
 
 end Osaka

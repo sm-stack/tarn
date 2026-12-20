@@ -144,7 +144,7 @@ theorem reflect_run {ch : Chain} {root result : Frame}
       refine ⟨out,call_reaches rel dec p body target good gas low nonempty ?_ cont,ho⟩
       intro hp
       simp only [Target,hp] at target
-      obtain ⟨sub, subLoop, err, output⟩ := child_loop body (by rw [p.target]; rfl) p.zero target.1
+      obtain ⟨sub, subLoop, err, output,_⟩ := child_loop body (by rw [p.target]; rfl) p.zero target.1
       have subRel : StateRel fresh (initial c msg) := start_rel ..
       obtain ⟨y,hr,hy⟩ := reflect_run matchingEnv guarded covered
         (cd := a.input e cd.chain) chain (input_matches rel env p)
