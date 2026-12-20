@@ -1,6 +1,6 @@
 import Tarn.Surface.Checked
 import Tarn.Surface.Do
-import Tarn.Kernel
+import Tarn.Plain
 
 namespace Tarn
 open Surface

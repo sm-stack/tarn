@@ -41,7 +41,7 @@ open Tarn
 namespace Hashes
 
 /-! The modulus of each kernel here is `P`, the one a kernel has when it
-    names none (`Compiled` in `Lang.lean`); none of them reduces by it. -/
+    names none (`Compiled` in `IR.lean`); none of them reduces by it. -/
 
 example : climb.kernel.modulus = P := rfl
 example : climb8.kernel.modulus = P := rfl

@@ -1,4 +1,5 @@
 import Tarn.Lang
+import Tarn.IR
 import Tarn.Evm
 import Tarn.Trie
 import Tarn.Check

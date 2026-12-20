@@ -49,6 +49,8 @@ fn audit_rejects_a_modified_core_in_another_checkout() {
         "Tarn/Evm.lean",
         "Tarn/Check.lean",
         "Tarn/Core.lean",
+        "Tarn/DynamicReturnDef.lean",
+        "Tarn/IR.lean",
     ] {
         fs::copy(Path::new("formal").join(path), formal.join(path)).unwrap();
     }

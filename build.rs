@@ -6,11 +6,11 @@ fn main() {
     for (name, expected) in [
         (
             "Lang",
-            "cc48aebc1561d30274e63674942fce87774c0c8b1307a6474739c4b1fa72d075",
+            "4cb3ca0742a657c9a628b09c0f22695c02879e537c1bc3aa68b406a9907576ea",
         ),
         (
             "Plain",
-            "1c694ae5f86abb853177c517d12cf27ce1cbabae52908541661e92f51e0f1a09",
+            "a05764acaf374f76e1338038bef023cf31a53783720ab44f64f7bc8b7eb26dbd",
         ),
         (
             "Evm",
@@ -22,7 +22,15 @@ fn main() {
         ),
         (
             "Core",
-            "3cb6bdda07db1a0bf721350a00cb57c4c277c7aef1dcddc4ed05e1a85ce649fe",
+            "385f3b51434c044f15eec26e92759508576ce86c973f1c93a5b97bebc2c05112",
+        ),
+        (
+            "DynamicReturnDef",
+            "bd3db4ee04b39b02d24947eb7891a1ef5f7dda503c25f43b73302d1b787d04c1",
+        ),
+        (
+            "IR",
+            "ce755626f5125cc20052302dc30dcbe65291c952d2b60ad8db96f7918144beaf",
         ),
     ] {
         let path = format!("formal/Tarn/{name}.lean");

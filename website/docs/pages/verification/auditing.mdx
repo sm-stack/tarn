@@ -112,10 +112,11 @@ requires both stock `leanchecker --fresh` and `leap-kernel` to accept the proof.
    through `leanchecker --fresh`.
 3. **Strict axiom check** confirming `#print axioms Verified.bytecode` returns
    exactly `[propext, Quot.sound]`.
-4. **Core file pin check and token scan** verifying the five TCB/checker files,
-   rejecting reserved module roots (`Init`, `Std`, `Lean`, `Tarn`), and scanning
-   for prohibited tokens (`sorry`, `axiom`, `#eval`, `term_elab`, `tactic`,
-   `delab`, `formatter`, `parenthesizer`).
+4. **Core file pin check and token scan** verifying the seven pinned core, IR,
+   and checker files (`Lang`, `Plain`, `Evm`, `Core`, `DynamicReturnDef`, `IR`,
+   `Check`), rejecting reserved module roots (`Init`, `Std`, `Lean`, `Tarn`),
+   and scanning for prohibited tokens (`sorry`, `axiom`, `#eval`, `term_elab`,
+   `tactic`, `delab`, `formatter`, `parenthesizer`).
 5. **Two tamper rejections** confirming the checker refuses altered runtimes.
 6. **Elaborated statement export and optional SHA-256 pin** writing
    `.tarn/out/<name>.statement.txt` fail-closed and verifying `--statement-sha256`

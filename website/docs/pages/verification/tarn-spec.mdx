@@ -11,6 +11,15 @@ entry on every call. To prove what the entry itself guarantees, you prove a
 property of the Lean source and compose it with `Verified.bytecode` to obtain a
 theorem directly about EVM execution.
 
+:::tip[Why every audited contract should attach a spec]
+At Level 1 (`Verified.bytecode` alone), auditing the elaborated entry means
+reading `.tarn/out/<name>.statement.txt` (which expands every typeclass
+instance and ABI check explicitly) plus the Surface definitions your contract
+calls. Attaching a concise functional specification drops the implementation
+and Surface library out of the theorem statement, leaving only a short spec
+statement (and at Level 3, the shared 148-line `SolidityABI` codec plus EthLib).
+:::
+
 ## End-to-end example: `leanSPHINCS-160` soundness bridge
 
 The repository's [leanSPHINCS-160 bridge](https://github.com/sm-stack/tarn/blob/main/benchmarks/lean-sphincs-160/bridge/Bridge.lean)
@@ -48,6 +57,33 @@ theorem bytecode_equiv_upstream (cd : Call) (abi : Canonical cd) (oracle : Match
     Runs cd Verified.code (Outcome.of (.ok [(run concrete
       (Spec.verify (publicKey cd) (payload cd) (signature cd))).toNat]))
 ```
+
+## Level 3 composition: EthLib + shared `SolidityABI` (`leanXMSS-160`)
+
+To remove `Evm.lean`, `Lang.lean`, `Verified.*`, and per-contract ABI decoders
+from the final statement altogether, compose your Level 2 theorem with
+[`bridges/ethlib`](https://github.com/sm-stack/tarn/blob/main/bridges/ethlib/Bridge/ABI.lean)
+and the standalone 148-line [`bridges/abi/SolidityABI.lean`](https://github.com/sm-stack/tarn/blob/main/bridges/abi/SolidityABI.lean)
+codec. On `lean-xmss-160`, [`Composition.lean`](https://github.com/sm-stack/tarn/blob/main/benchmarks/lean-xmss-160/bridge/Composition.lean)
+reduces the entire verification statement to seven lines:
+
+```lean
+theorem frame_acceptance
+    (eth : Osaka.Executes msg s u g z) (code : runtime = Osaka.bytes msg.code)
+    (sizeBound : msg.data.size < 2^256) (success : z.error = none)
+    (one : z.output = encodeTuple [.uint 256] [.num 1]) :
+    msg.value.toNat = 0 ∧ ∃ pk payload sig : ByteArray,
+      decodeCall 0xde8f50a1 [.bytes,.bytes,.bytes] msg.data =
+        some [.bytes pk,.bytes payload,.bytes sig] ∧
+      pk.size = 40 ∧ payload.size = 40 ∧ sig.size = 2264 ∧
+      run concrete (Spec.verify pk.data.toList payload.data.toList sig.data.toList) = true
+```
+
+For general call-free contracts (whose ABI guards are less strict than XMSS),
+use `Osaka.callFree_abi_agrees` with `msg.data = SolidityABI.encodeCall ...` in
+the hypothesis rather than `decodeCall ... = some` in the conclusion. See
+[TCB & Axiom Policy](/verification/tcb-and-axioms#three-levels-of-assurance)
+for exact statement boundaries and caveats.
 
 ## Proving `tarn_do` contracts with `Tarn.Spec` and `vcgen`
 

@@ -496,6 +496,8 @@ fn core_hashes(core: &Path) -> Result<Vec<(&'static str, String)>> {
         ("Evm.lean", env!("TARN_CORE_Evm")),
         ("Check.lean", env!("TARN_CORE_Check")),
         ("Core.lean", env!("TARN_CORE_Core")),
+        ("DynamicReturnDef.lean", env!("TARN_CORE_DynamicReturnDef")),
+        ("IR.lean", env!("TARN_CORE_IR")),
     ] {
         let source = fs::read(core.join(name))?;
         let actual = format!("{:x}", Sha256::digest(&source));

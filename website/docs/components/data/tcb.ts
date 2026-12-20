@@ -1,36 +1,46 @@
-// The five files `tarn audit` pins.
+// The seven files `tarn audit` pins.
 
 export type PinnedFile = {
   file: string
   role: string
-  /** Core Semantic TCB, or the proved checker pinned beside it. */
+  /** Core Semantic TCB, or the proved checker / low-level IR pinned beside it. */
   layer: 'core' | 'checker'
 }
 
 export const pinnedFiles: PinnedFile[] = [
   {
     file: 'Lang.lean',
-    role: 'Calls, chain inputs, signed word ops, and outcomes (~150 lines used by Evm.lean; internal IR only applies to low-level Build kernels)',
+    role: 'Calls, chain inputs, signed word ops, precompiles, and outcomes (174 lines)',
     layer: 'core',
   },
   {
     file: 'Plain.lean',
-    role: 'Primitives of ordinary Lean functions',
+    role: 'Primitives of ordinary Lean functions and Kernel.preAt (256 lines)',
     layer: 'core',
   },
   {
     file: 'Evm.lean',
-    role: 'Instruction behavior, Runs and Returns',
+    role: 'Instruction behavior, Runs and Returns (457 lines)',
     layer: 'core',
   },
   {
     file: 'Core.lean',
-    role: 'Operations used by the proved normalization',
+    role: 'Operations used by proved normalization (113 lines; no IR imports)',
     layer: 'core',
   },
   {
+    file: 'DynamicReturnDef.lean',
+    role: 'Dynamic-slice return encoding result / Pair.result, only when used (49 lines)',
+    layer: 'core',
+  },
+  {
+    file: 'IR.lean',
+    role: 'Internal graph IR, only in TCB for low-level Build kernels (552 lines)',
+    layer: 'checker',
+  },
+  {
     file: 'Check.lean',
-    role: 'The checker, proved sound once',
+    role: 'The checker, proved sound once (1,475 lines)',
     layer: 'checker',
   },
 ]

@@ -5,9 +5,9 @@ export function TcbCard() {
   return (
     <section className={styles.root} data-tarn aria-label="Trusted computing base">
       <p>
-        Four core semantic files (~1,500 lines total) define calls, outcomes, and EVM execution.
-        The fifth file, <code>Check.lean</code>, is the checker proved sound against them.{' '}
-        <code>tarn audit</code> pins all five files and enforces exact axioms{' '}
+        Four core semantic files (1,000 lines total) define calls, outcomes, pure primitives, and
+        EVM execution, plus 49-line <code>DynamicReturnDef.lean</code> for dynamic-slice returns.{' '}
+        <code>tarn audit</code> pins all seven core, IR, and checker files and enforces exact axioms{' '}
         <code>[propext, Quot.sound]</code>.
       </p>
       <table aria-label="Pinned TCB files">

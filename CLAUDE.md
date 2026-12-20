@@ -131,17 +131,23 @@ Read the proposition in `Statements.lean` and follow the definitions it
 uses. For a high-level project, divide the reading list into three categories:
 
 1. **Definitions reachable from the theorem statement**:
-   - `Evm.lean` (instruction behavior, `Runs`, `Returns`), `Lang.lean` (~150
-     lines for `Call`, `Chain`, `Precompile`, signed word ops, and `Outcome`;
-     the remaining ~560 lines of internal graph IR and lemmas only enter the
-     TCB for low-level `Build` kernels), `Plain.lean`, and `Core.lean`.
+   - `Evm.lean` (457 lines: instruction behavior, `Runs`, `Returns`), `Lang.lean`
+     (174 lines: `Call`, `Chain`, `Precompile`, signed word ops, `maskFor`, and
+     `Outcome`), `Plain.lean` (256 lines: pure primitives and `Kernel.preAt`),
+     and `Core.lean` (113 lines; imports `Plain.lean`, not `Kernel.lean` or
+     `IR.lean`).
+   - `DynamicReturnDef.lean` (49 lines at `formal/Tarn/DynamicReturnDef.lean`:
+     `count`, `limit`, `payload`, `encode`, `result`, `Pair.encode`,
+     `Pair.result`, where slice length wraps by `n % 2^248`) — only for
+     dynamic-slice returns.
+   - `IR.lean` (552 lines: internal graph IR `Op`, `Node`, `Loops`, `evalNode`,
+     `Compiled`, `outcomeOf`, and helper lemmas) — only for low-level `Build`
+     kernels, never in high-level `Verified.bytecode`.
    - `src/Main.lean`, its imports, the configured entry, and whichever of
      `Pure.lean`, `Types.lean`, `Checked.lean`, `PreludeSpec.lean`,
      `Cursor.lean`, `Precompiles.lean` (including every `Precompiles.tryWord`,
-     where EIP-150 can leave gas for a failure arm), `StdDo.lean` lines 1–151
-     (`Action` and arithmetic/loop instances), and `DynamicReturn.lean` lines
-     16–27 & 263–271 (`result` / `Pair.result`, where slice length wraps by
-     `n % 2^248`) the contract actually uses.
+     where EIP-150 can leave gas for a failure arm), and `StdDo.lean` lines
+     1–151 (`Action` and arithmetic/loop instances) the contract actually uses.
    - `Precompile.ofAddr` covers 0x01–0x0a, seven BLS12-381 operations, and
      P256Verify at 0x100; default failure (`none`) must REVERT unless
      `Precompiles.tryWord` opts into local fallback.
@@ -149,15 +155,17 @@ uses. For a high-level project, divide the reading list into three categories:
    - `PreludeABI.lean` (`route`: selectors, word counts, and ABI offsets),
      `Prelude.lean` (`@[external]` wrapper generation), and `StdDo.lean`
      (`accesses` and `std_action%`).
-   - Reading the expanded entry with `tarn inspect --expanded` lets an auditor
-     skip this entire category.
+   - Reading `.tarn/out/<name>.statement.txt` and pinning `--statement-sha256`
+     (or inspecting `tarn inspect --expanded`) lets an auditor skip this entire
+     category.
 3. **Proofs and syntax-only linters (outside the semantic TCB)**:
-   - `Check.lean`, `Proof/Sound.lean`, `DynamicReturn.lean` proofs (~375
-     lines), `StdDo.lean` `lint`, `Forward.lean`, `Read/` normalizer, `Gen/`,
-     and the Rust optimizer.
+   - `Check.lean`, `Proof/Sound.lean`, `DynamicReturn.lean` (exit bytecode &
+     proofs, 372 lines), `StdDo.lean` `lint`, `Forward.lean`, `Read/`
+     normalizer, `Gen/`, and the Rust optimizer.
 
-`tarn audit` pins the sources of `Lang`, `Plain`, `Evm`, `Core` and `Check`
-to the CLI build. These five hashes cannot
+`tarn audit` pins the seven core/IR/checker sources (`Lang`, `Plain`, `Evm`,
+`Core`, `DynamicReturnDef`, `IR`, and `Check`) to the CLI build. These seven
+hashes cannot
 establish that the entry, its wrappers or its dependencies express the
 intended specification. Use a trusted toolchain and Tarn checkout. Run
 third-party builds in isolation because Lake and Lean can execute project code.
@@ -176,17 +184,19 @@ third-party builds in isolation because Lake and Lean can execute project code.
 
 - What a call of a function means is part of what is read of a kernel
   written with `Build`: `applied`, `callEnv` and `loopsBelow` in
-  `Lang.lean`. A function read from an ordinary Lean function adds
+  `IR.lean`. A function read from an ordinary Lean function adds
   nothing to read: `@[internal]` is the reader's, and the theorem states
   the function that calls, as written.
 - An ordinary function that uses a signed operation adds to what is read
   `sdivW`, `smodW`, `sltW` and `sarW` with `signed`, `isNeg` and `mag` in
   `Lang.lean`: its `Statements.lean` names them.
-- A kernel's modulus is part of what is read: `Compiled.modulus` and its
-  default in `Lang.lean`, the `Mod` operations in `Plain.lean`, and the
-  `rfl` line in the example's `Statements.lean` that pins it.
-- Report every edit to `Lang.lean`, `Plain.lean`, `Evm.lean` or `Core.lean`
-  as a change to what is trusted. Fail on unmodelled behavior.
+- A kernel's modulus is part of what is read: `Compiled.modulus` in
+  `IR.lean` and its default `P` in `Lang.lean`, the `Mod` operations in
+  `Plain.lean`, and the `rfl` line in the example's `Statements.lean` that
+  pins it.
+- Report every edit to `Lang.lean`, `Plain.lean`, `Evm.lean`, `Core.lean`,
+  `DynamicReturnDef.lean`, or `IR.lean` as a change to what is trusted. Fail
+  on unmodelled behavior.
 - Never weaken `Check.lean` to make an artifact pass. Fix the optimizer or
   the witness.
 - No `sorry`, no `native_decide`, no new axioms. Compiler proofs, including

@@ -18,6 +18,7 @@ have none, and no code is compiled from them. No reader makes an `acopy`:
 it is the optimizer's, in the copy it lowers (`RefineArr.lean`).
 -/
 import Tarn.Plain
+import Tarn.IR
 
 namespace Tarn.Kernel
 
@@ -176,13 +177,6 @@ def partBytes (cd : Call) (vals : List Nat) (avals : List (List Nat)) : Part →
 /-- The two word projections of the same deterministic call. -/
 def projectCall (status : Bool) (out : Option Nat) : Nat :=
   if status then out.isSome.toNat else out.getD 0
-
-/-- Projection zero preserves the original one-word interface. Every positive
-    lane k reads the zero-padded word at byte offset 32 * (k - 1) on success.
-    The surface reader restricts explicit output lanes to 1–8. -/
-def preAt (cd : Call) (p : Precompile) (input : List Nat) : Nat → Option Nat
-  | 0 => precompileWord cd p input
-  | k+1 => (precompileBytes cd p input).map fun bs => loadWord (fun i => bs.getD i 0) (32*k)
 
 def callParts (data : Bool) (xs : List Nat) : List Part :=
   match data, xs with
