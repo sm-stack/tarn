@@ -2,7 +2,7 @@
 
 ## 1. End-to-End Protocol Proofs (Soundness Bridge Pattern)
 
-Compose `Verified.bytecode` directly with an upstream formal specification (as in `benchmarks/lean-sphincs-160/bridge/Bridge.lean`):
+Compose `Verified.bytecode` directly with an upstream formal specification (as in `benchmarks/lean-sphincs-160/bridge/Functional.lean`):
 
 ```lean
 theorem bytecode_returns_one_implies_spec_true (cd : Call) (oracle : Matches cd)

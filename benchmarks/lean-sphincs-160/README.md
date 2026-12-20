@@ -290,7 +290,11 @@ through EthLib's top-level `processMessage` or a full transaction.
   32 and 8 bytes at 68 and 100 for the message, and 6,772 bytes starting
   at 36 plus the big-endian word at 132. The entry permits relocated or
   unaligned signatures and trailing data, so this implication is one-way
-  and makes no claim of strict decoding. The modular calldata size is
+  and makes no claim of strict decoding. The proof internally recovers
+  `ValidABI` (declared length 6,772, zero right-padding on seed, root and
+  tail words, and `offset < 2^64`), while the public conclusion states the
+  value, bounds and upstream verification properties directly. The modular
+  calldata size is
   bounded above by the actual byte length, which suffices for these reads.
 
 [Runtime.lean](bridge/Runtime.lean) checks the literal against the verified
