@@ -647,10 +647,15 @@ def lowerEntry (source : Name) : CommandElabM (Option Name) := do
   let frames := !pending.isEmpty
   if frames then
     links := #[``selectNonzero]
-  -- Replace inline do definitions by their proved Core forms. Retained
-  -- frames use the same equation locally when building their body below.
+  -- Keep parameterized helpers named so enter binds each argument once.
+  -- Rewriting a call with the lambda equation would duplicate its arguments.
   for n in standard do
-    unless pending.contains n do
+    if pending.contains n then continue
+    -- The ABI wrapper must see the entry body to lower result encoders.
+    let entry := n == sourceName source || (ABI.routes.getState env).any (·.1 == n)
+    if !entry && (← getConstInfo n).type.isForall then
+      pending := pending.push n
+    else
       inline := inline.erase n
       links := links.push (← StdDo.equation n)
   let mut reachedNames : NameMap (Array Name) := {}
@@ -660,11 +665,12 @@ def lowerEntry (source : Name) : CommandElabM (Option Name) := do
       m == n || !pending.contains m) | throwError "recursive context helper"
     pending := pending.erase n
     inline := inline.erase n
-    let name := n ++ `withCall
+    let frame := plainFn.hasTag env n
+    let name := n ++ (if frame then `withCall else `stdDef)
     let link := name ++ `same
     if !(← getEnv).contains name then
       let .defnInfo helper ← getConstInfo n | unreachable!
-      let ctx := helper.type.isForall && isContext helper.type.bindingDomain!
+      let ctx := frame && helper.type.isForall && isContext helper.type.bindingDomain!
       let view := isView helper.type
       let mut rules := links
       if standard.contains n then rules := rules.push (← StdDo.equation n)
@@ -685,7 +691,7 @@ def lowerEntry (source : Name) : CommandElabM (Option Name) := do
           forallTelescope helper.type fun xs t => do mkForallFVars xs (← headForm t)
         else inferType value
       liftCoreM <| addDecl (.defnDecl {helper with name, type, value})
-      elabCommand (← `(attribute [internal] $(mkIdent (`_root_ ++ name))))
+      if frame then elabCommand (← `(attribute [internal] $(mkIdent (`_root_ ++ name))))
       let (type,pr) ← liftTermElabM do
         unless ctx do
           let type ← mkEq (mkConst n) (mkConst name)
@@ -697,7 +703,8 @@ def lowerEntry (source : Name) : CommandElabM (Option Name) := do
           return (type,pr)
       liftCoreM <| addDecl (.thmDecl {name := link, levelParams := [], type, value := pr})
     links := links.push link
-    if let some witness ← witnessFrame name then links := links.push witness
+    if frame then
+      if let some witness ← witnessFrame name then links := links.push witness
   let .defnInfo info ← getConstInfo source | return none
   -- Retain let bindings across frame boundaries and in Pure programs.
   -- Keep computed array lengths shared with the corresponding loop bound.

@@ -164,7 +164,7 @@ theorem chooseLe (x y a b : Nat) :
 private def exposeFlags (e : Expr) : CoreM Expr :=
   Core.transform e (post := fun x => do
     if let .letE _ ty val body _ := x then
-      if val.isBVar || val.isFVar || ty.isConstOf ``Bool || (ty.isAppOf ``Array && (val.getUsedConstants.contains ``Array.push || val.isAppOf `Tarn.Surface.mapRange)) then
+      if val.isBVar || val.isFVar || ty.isConstOf ``Bool || inlineArray ty val body then
         return .done (body.instantiate1 val)
       -- The bound proof needs the value of a named range endpoint.
       if ty.isConstOf ``Nat && [``wand, ``wmod, ``wsub].any val.isAppOf &&

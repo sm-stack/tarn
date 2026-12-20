@@ -707,18 +707,19 @@ partial def enter (fenv : Array Expr) (f : Expr) (aenv : Array Expr) (args : Arr
   match f with
   | .mdata _ b => enter fenv b aenv args i
   | .lam _ type body _ =>
-    let x ← bind aenv (type.instantiateRev fenv) args[i]!
+    -- An existing word already has a name. Let its first use determine
+    -- loop capture order instead of capturing it in parameter order.
+    let arg := args[i]!
+    let x ← if arg.isMVar && (← get).atoms.contains arg.mvarId! then pure arg
+      else bind aenv (type.instantiateRev fenv) arg
     called x f.bindingName!.eraseMacroScopes
     enter (fenv.push x) body aenv args (i + 1)
   | _ =>
     if i + 1 == args.size then
       let x := args[i]!.instantiateRev aenv
-      -- A Pure tail call needs its Call before we inspect the retained
-      -- frame. Seen partially applied, it looks like a scalar function.
-      let env ← getEnv
-      let direct := f.getAppFn.constName?.any fun n =>
-        n.getPrefix == `Tarn.Core || plainFn.hasTag env n
-      if (← get).call == some x && (direct || f.isLet) then
+      -- Saturate Pure tail calls before entering a named helper or frame.
+      -- Otherwise the helper reaches a Core action without its Call.
+      if (← get).call == some x && (f.getAppFn.isConst || f.isLet) then
         return ← head #[] (applyCall (f.instantiateRev fenv) x)
     let g ← head fenv f
     unless g.isLambda || g.getAppFn.isConst do refuse g "it is not a function"
