@@ -128,33 +128,33 @@ inside the project. Omit selectors, argument lists and function names.
 ### Trust Boundary
 
 Read the proposition in `Statements.lean` and follow the definitions it
-uses. The audit reading list under `formal/Tarn/` is `Lang.lean`,
-`Plain.lean`, `Evm.lean` and `Core.lean`. Include `Check.lean` when
-reviewing checker rules. For a high-level project, the meaning of the
-specification includes all of the following where used.
+uses. For a high-level project, divide the reading list into three categories:
 
-- `src/Main.lean`, its imports, the configured entry and any generated
-  `entry`, `asWords` or `response` wrapper determine the function being proved.
-- `PreludeSpec.lean`, `Types.lean`, `Pure.lean` and `Cursor.lean` cover word
-  operations, type conversions, slices and calldata reads. Review the ABI
-  layout in `PreludeABI.lean` and the expanded entry for selectors, argument
-  decoding, value checks and reverts. `Prelude.lean` contains the frontend.
-- `Precompile.ofAddr` covers the ten standard addresses 0x01–0x0a,
-  seven BLS12-381 operations and P256Verify at 0x100. Default failure
-  (`none`) must REVERT. Only an explicit `Precompiles.tryWord` permits
-  a local fallback for that call.
-- Review `Precompiles.lean` and every use of `Precompiles.tryWord`. EIP-150
-  can leave gas for the failure arm even when the subcall runs out of gas.
-- `DynamicReturn.lean` encodes the response. Each dynamic calldata slice
-  uses the byte length `n % 2^248` before copying and padding. This reduction
-  wraps oversized lengths. Paired responses apply it to both slices.
-- `Lang.lean` defines calls, chain inputs, words and outcomes, and also the
-  language for kernels written with `Build`. `Plain.lean` gives the ordinary
-  function primitives. `Core.lean` defines the operations used by
-  `tarn_do`, including checked array access, sequencing and loops.
-  `Evm.lean` defines instruction behavior and the
-  `Runs` and `Returns` predicates. The model abstracts hashes and precompiles
-  and does not establish gas or physical memory bounds.
+1. **Definitions reachable from the theorem statement**:
+   - `Evm.lean` (instruction behavior, `Runs`, `Returns`), `Lang.lean` (~150
+     lines for `Call`, `Chain`, `Precompile`, signed word ops, and `Outcome`;
+     the remaining ~560 lines of internal graph IR and lemmas only enter the
+     TCB for low-level `Build` kernels), `Plain.lean`, and `Core.lean`.
+   - `src/Main.lean`, its imports, the configured entry, and whichever of
+     `Pure.lean`, `Types.lean`, `Checked.lean`, `PreludeSpec.lean`,
+     `Cursor.lean`, `Precompiles.lean` (including every `Precompiles.tryWord`,
+     where EIP-150 can leave gas for a failure arm), `StdDo.lean` lines 1–151
+     (`Action` and arithmetic/loop instances), and `DynamicReturn.lean` lines
+     16–27 & 263–271 (`result` / `Pair.result`, where slice length wraps by
+     `n % 2^248`) the contract actually uses.
+   - `Precompile.ofAddr` covers 0x01–0x0a, seven BLS12-381 operations, and
+     P256Verify at 0x100; default failure (`none`) must REVERT unless
+     `Precompiles.tryWord` opts into local fallback.
+2. **Elaboration rewrites (trusted only when reading raw `Main.lean` text)**:
+   - `PreludeABI.lean` (`route`: selectors, word counts, and ABI offsets),
+     `Prelude.lean` (`@[external]` wrapper generation), and `StdDo.lean`
+     (`accesses` and `std_action%`).
+   - Reading the expanded entry with `tarn inspect --expanded` lets an auditor
+     skip this entire category.
+3. **Proofs and syntax-only linters (outside the semantic TCB)**:
+   - `Check.lean`, `Proof/Sound.lean`, `DynamicReturn.lean` proofs (~375
+     lines), `StdDo.lean` `lint`, `Forward.lean`, `Read/` normalizer, `Gen/`,
+     and the Rust optimizer.
 
 `tarn audit` pins the sources of `Lang`, `Plain`, `Evm`, `Core` and `Check`
 to the CLI build. These five hashes cannot

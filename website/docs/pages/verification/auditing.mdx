@@ -14,9 +14,15 @@ and replays the entire import closure with `leanchecker --fresh`.
 ```sh
 tarn doctor
 tarn ship
+tarn inspect --expanded
 cast code "$ADDRESS" --rpc-url "$RPC_URL" > deployed.hex
 tarn audit deployed.hex
 ```
+
+Reviewing the expanded entry with `tarn inspect --expanded` lets an auditor
+skip trusting elaboration-time rewrites (`PreludeABI.lean` `route`, `Prelude.lean`
+wrapper generation, and `StdDo.lean` `accesses` / `std_action%`) and read the
+exact entry term named in `Verified.bytecode`.
 
 Without an argument, `tarn audit` checks `.tarn/out/<name>.hex`. Use the
 **runtime** code at the target address (for proxies, fetch the implementation).
