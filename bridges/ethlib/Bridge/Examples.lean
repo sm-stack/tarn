@@ -155,19 +155,6 @@ def emptyEntry (_ : Call) : May (List Nat) := .ok []
 theorem emptyBytecode (cd : Call) :
     Runs cd (bytes emptyCode) (Outcome.of (emptyEntry cd)) := ⟨3, rfl⟩
 
-def inputOf (m : Msg) : Call :=
-  ⟨mem m.data, m.data.size, m.value.toNat,
-    {hash := fun ns => (keccak ⟨(ns.map UInt8.ofNat).toArray⟩).toNat}⟩
-
-private theorem input_ok (m : Msg) (s : TransactionState) (u : Substate) (g : Nat) :
-    Inputs (inputOf m) (start m s u g) := by
-  refine ⟨rfl, rfl, rfl, ?_⟩
-  intro b
-  have roundtrip : (bytes b).map UInt8.ofNat = b.data.toList := by
-    simp [bytes, List.map_map, Function.comp_def]
-  simp only [inputOf, roundtrip]
-  exact Nat.mod_eq_of_lt (keccak b).isLt
-
 -- Only ordinary steps with no account reads or children are reachable.
 private inductive LocalRun : Frame → Prop where
   | halt {e} (h : e.running = false) : LocalRun e
@@ -235,5 +222,16 @@ theorem verified_empty (msg : Msg) (s : TransactionState) (u : Substate) :
   have env := input_ok m s u 4
   exact ⟨z, execOk, rfl, env, matchesEnv, discipline,
     verified_bytecode emptyEntry emptyBytecode 4 rfl env execOk matchesEnv discipline rfl⟩
+
+-- PUSH1 1, PUSH0, MSTORE, PUSH1 32, PUSH0, RETURN
+open SolidityABI in
+theorem returns_bool {msg : Msg} {s : TransactionState} {u : Substate} {g : Nat} {z : Frame}
+    (eth : Executes msg s u g z)
+    (code : [0x60,1,0x5f,0x52,0x60,32,0x5f,0xf3] = bytes msg.code)
+    (success : z.error = none) :
+    z.output = encodeTuple [.bool] [.flag true] ∧
+      decodeTuple [.bool] z.output = some [.flag true] := by
+  exact callFree_abi_agrees (out := .returns [1]) (by decide +kernel)
+    ⟨6,rfl⟩ eth code success rfl rfl
 
 end Osaka.Examples

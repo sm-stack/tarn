@@ -1,0 +1,6 @@
+name = "solidityABI"
+defaultTargets = ["SolidityABI"]
+
+[[lean_lib]]
+name = "SolidityABI"
+roots = ["SolidityABI", "SolidityABI.Proofs"]

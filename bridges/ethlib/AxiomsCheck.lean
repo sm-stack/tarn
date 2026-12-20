@@ -159,3 +159,23 @@ open Osaka
 /-- info: 'Osaka.matching_of_callFree' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms matching_of_callFree
+
+/-- info: 'Osaka.input_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms input_ok
+
+/-- info: 'Osaka.callFree_agrees' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms callFree_agrees
+
+/-- info: 'Osaka.callFree_abi_agrees' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms callFree_abi_agrees
+
+/-- info: 'Osaka.callFree_returns_abi' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms callFree_returns_abi
+
+/-- info: 'Osaka.Examples.returns_bool' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Examples.returns_bool
