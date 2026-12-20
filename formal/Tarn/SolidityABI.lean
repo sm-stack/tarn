@@ -1,5 +1,5 @@
+/-! Canonical Solidity ABI encoding and strict decoding shared by Tarn and the EVM bridge. -/
 namespace SolidityABI
-
 inductive AbiType where
   | uint (bits : Nat) | int (bits : Nat) | address | bool
   | fixedBytes (n : Nat) | bytes | string

@@ -6,12 +6,6 @@ import Tarn.Proof.SolidityWords
 namespace Tarn.ABI
 open SolidityABI Prelude Kernel
 
-def callOf (chain : Chain) (b : ByteArray) : Call :=
-  ⟨fun i => (b.data.toList.map UInt8.toNat).getD i 0, b.size, 0, chain⟩
-
-def At (cd : Call) (i : Nat) (bs : Bytes) : Prop :=
-  bytesAt cd.data i bs.length = bs.map UInt8.toNat
-
 theorem At.split {cd i a b} (h : At cd i (a ++ b)) :
     At cd i a ∧ At cd (i + a.length) b := by
   unfold At at *

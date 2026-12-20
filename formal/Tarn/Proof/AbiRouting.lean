@@ -47,8 +47,6 @@ private theorem arm_ok {cd : Call} {m : Method} (n : Nat)
     simp only [List.forall_mem_cons] at zero
     simp [zero.1,all _ zero.2]
 
-def Distinct (ms : List Method) := ms.Pairwise fun a b => a.selector ≠ b.selector
-
 private theorem select_ok {ms : List Method} {cd : Call} {m : Method} (n : Nat)
     (distinct : Distinct ms) (mem : m ∈ ms) (sel : selector cd = m.selector.toNat) :
     dispatchList cd n ms = arm cd n m := by
@@ -100,15 +98,6 @@ theorem dispatch_hit {ms : List Method} {cd : Call} {m : Method}
       select_ok _ distinct mem sel,arm_ok _ size good]
     split <;> rfl
 
--- On arbitrary calldata the decoder can accept padding or trailing bytes.
--- Describe the actual word and slice reads, without requiring re-encoding.
-inductive Decodes (cd : Call) (w : Nat) : (ps : List AbiParam) → Nat → ParamsType ps → Prop
-  | nil (i) : Decodes cd w [] i ()
-  | cons {p ps i} {x : AbiParam.Value p} {xs : ParamsType ps}
-      (head : ∀ k, readParam cd w i p k = k x)
-      (rest : Decodes cd w ps (i+p.width) xs) :
-      Decodes cd w (p :: ps) i (x,xs)
-
 private theorem param_cases (cd w i p) :
     (∃ err, ∀ k, readParam cd w i p k = .error err) ∨
     ∃ x, ∀ k, readParam cd w i p k = k x := by
@@ -143,11 +132,39 @@ private theorem reads_sound {cd w ps i k out}
     obtain ⟨xs,dec,ok⟩ := ih h
     exact ⟨(x,xs),.cons e dec,ok⟩
 
-def Via (cd : Call) (m : Method) (out : List Nat) : Prop :=
-  selector cd = m.selector.toNat ∧
-  ∃ xs, Decodes cd (width m.params) m.params 0 xs ∧ m.handler cd xs = .ok out
+private theorem checks_zero {bs : List Nat} {a : Nat} (h : bs.foldl wor a = 0) :
+    a = 0 ∧ ∀ b ∈ bs, b = 0 := by
+  induction bs generalizing a with
+  | nil => exact ⟨h,by simp⟩
+  | cons b bs ih =>
+    obtain ⟨ab,rest⟩ := ih (a := wor a b) h
+    obtain ⟨ha,hb⟩ := Nat.or_eq_zero_iff.mp ab
+    exact ⟨ha,List.forall_mem_cons.mpr ⟨hb,rest⟩⟩
 
-private theorem list_sound {cd n ms out} (h : dispatchList cd n ms = .ok out) :
+private theorem arm_sound {cd n m out} (small : 4 + 32*n ≤ dataSize cd)
+    (h : arm cd n m = .ok out) :
+    4 + 32 * width m.params ≤ dataSize cd ∧ m.invoke cd = .ok out := by
+  unfold arm at h
+  dsimp only at h
+  generalize eq : overlaps .. ++ _ = checks at h
+  have ok : (∀ b ∈ checks, b = 0) ∧ m.invoke cd = .ok out := by
+    cases checks with
+    | nil => exact ⟨by simp,h⟩
+    | cons b bs =>
+      simp only at h
+      split at h
+      · contradiction
+      rename_i passed
+      exact ⟨List.forall_mem_cons.mpr (checks_zero (Decidable.not_not.mp passed)),h⟩
+  refine ⟨?_,ok.2⟩
+  by_cases same : width m.params = n
+  · rwa [same]
+  have bound := ok.1 (wlt (dataSize cd) (4 + 32 * width m.params))
+    (by rw [← eq]; simp [same])
+  simpa [wlt] using bound
+
+private theorem list_sound {cd n ms out} (val : callValue cd = 0)
+    (size : 4 + 32*n ≤ dataSize cd) (h : dispatchList cd n ms = .ok out) :
     ∃ m ∈ ms, Via cd m out := by
   induction ms with
   | nil => cases h
@@ -155,14 +172,20 @@ private theorem list_sound {cd n ms out} (h : dispatchList cd n ms = .ok out) :
     rw [dispatchList] at h
     split at h
     · rename_i sel
-      refine ⟨m,by simp,by simpa [weq] using sel, reads_sound ?_⟩
-      unfold arm at h
-      dsimp only at h
-      split at h
-      · exact h
-      split at h <;> first | contradiction | exact h
+      obtain ⟨bound,invoke⟩ := arm_sound size h
+      exact ⟨m,by simp,by simpa [weq] using sel,val,bound,reads_sound invoke⟩
     obtain ⟨m',mem,via⟩ := ih h
     exact ⟨m',List.mem_cons_of_mem _ mem,via⟩
+
+private theorem guard_sound {cd : Call} {k : Nat}
+    (h : wand (wiszero (callValue cd)) (wiszero (wlt (dataSize cd) k)) ≠ 0) :
+    callValue cd = 0 ∧ k ≤ dataSize cd := by
+  by_cases val : callValue cd = 0
+  · refine ⟨val,Nat.le_of_not_lt fun short => h ?_⟩
+    rw [val,wlt,ite_eq_left short]
+    rfl
+  rw [wiszero,ite_eq_right val,show ∀ n, wand 0 n = 0 from Nat.zero_and] at h
+  contradiction
 
 theorem dispatch_sound {cd ms out} (h : dispatch ms cd = .ok out) :
     ∃ m ∈ ms, Via cd m out := by
@@ -172,18 +195,34 @@ theorem dispatch_sound {cd ms out} (h : dispatch ms cd = .ok out) :
     rw [dispatch,single] at h
     split at h
     · rename_i flag
-      refine ⟨m,by simp,?_,reads_sound h⟩
-      apply Decidable.byContradiction
-      intro ne
       have zero (l : List Nat) : l.foldl (fun a b => wand a (wiszero b)) 0 = 0 := by
         induction l with
         | nil => rfl
         | cons b l ih => rw [List.foldl_cons,show wand 0 _ = 0 from Nat.zero_and _, ih]
-      apply flag
-      rw [matchSelector,weq,ite_eq_right ne,show ∀ n, wand 0 n = 0 from fun _ => Nat.zero_and _,zero]
+      unfold matchSelector weq at flag
+      split at flag
+      · rename_i sel
+        have guards := guard_sound (cd := cd) (k := 4 + 32 * width m.params) (by
+          intro bad
+          apply flag
+          rw [bad,show wand 1 0 = 0 from rfl,zero])
+        exact ⟨m,by simp,sel,guards.1,guards.2,reads_sound h⟩
+      rw [show ∀ n, wand 0 n = 0 from fun _ => Nat.zero_and _,zero] at flag
+      contradiction
     contradiction
   | a :: b :: ms =>
     rw [dispatch] at h
-    split at h <;> split at h <;> first | contradiction | exact list_sound h
+    split at h
+    · rename_i empty
+      split at h
+      · rename_i passed
+        obtain ⟨val,size⟩ := guard_sound passed
+        exact list_sound val (by rw [empty]; simpa using size) h
+      contradiction
+    split at h
+    · contradiction
+    rename_i passed
+    obtain ⟨val,size⟩ := Nat.or_eq_zero_iff.mp (Decidable.not_not.mp passed)
+    exact list_sound val (by simpa [wlt] using size) h
 
 end Tarn.ABI

@@ -5,61 +5,6 @@ import Tarn.Proof.AbiReads
 namespace Tarn.ABI
 open Prelude SolidityABI
 
-def AbiParam.body (p : AbiParam) (v : AbiValue) : Bytes :=
-  ((codec p.toAbiType).bind (·.put v)).getD []
-
-def count : AbiValue → Nat
-  | .bytes b => b.size
-  | .seq vs => vs.length
-  | _ => 0
-
-def AbiParam.value (i off : Nat) (v : AbiValue) : (p : AbiParam) → p.Value
-  | .tail .. => (36+off, count v)
-  | .tuple _ _ d => if d then 4+off else 4+32*i
-  | p@(.uint256) => Word256.ofNat (number (p.body v))
-  | p@(.bytes32) => Word256.ofNat (number (p.body v))
-  | p@(.nat _) => number (p.body v)
-  | p@(.bool) => decide (number (p.body v) = 1)
-  | p@(.address) => Address.ofWord (number (p.body v))
-  | p@(.int _) => ⟨number (p.body v) % W, Nat.mod_lt _ (by decide)⟩
-  | p@(@AbiParam.field _ _) => Fp.ofWord (number (p.body v))
-
-def AbiParam.tailSize (p : AbiParam) (v : AbiValue) :=
-  if p.dynamic then (p.body v).length else 0
-
-def argsAt : (ps : List AbiParam) → List AbiValue → Nat → Nat → ParamsType ps
-  | [], _, _, _ => ()
-  | p :: ps, vs, i, off =>
-    let v := vs.headD (.num 0)
-    (p.value i off v, argsAt ps vs.tail (i+p.width) (off+p.tailSize v))
-
-def decodeArgs (ps : List AbiParam) (vs : List AbiValue) :=
-  argsAt ps vs 0 (32 * width ps)
-
--- Conditions on the encoded value alone. A field has a narrower range
--- than its uint256 wire type. Arrays need one complete head per element.
-def AbiParam.range (v : AbiValue) (b : Bytes) : AbiParam → Prop
-  | .tail e _ => b = be 32 (count v) ++ b.drop 32 ∧ count v < W ∧
-      count v ≤ (b.drop 32).length / 32 * (if e.isNone then 32 else 1)
-  | .bool => number b < 2
-  | .address => number b < 1 <<< 160
-  | @AbiParam.field p _ => number b < p
-  | .int bits => bits < 256 → signedFits (number b) bits ≠ 0
-  | _ => True
-
-structure Fits (p : AbiParam) (v : AbiValue) : Prop where
-  codec_ok : ∃ c, codec p.toAbiType = some c ∧ c.put v = some (p.body v) ∧
-    c.width = 32*p.width ∧ c.dynamic = p.dynamic
-  positive : 0 < p.width
-  aligned : (p.body v).length % 32 = 0
-  size : (if p.dynamic then 32 else (p.body v).length) = 32*p.width
-  range : p.range v (p.body v)
-
-def Valid : List AbiParam → List AbiValue → Prop
-  | [], [] => True
-  | p :: ps, v :: vs => Fits p v ∧ Valid ps vs
-  | _, _ => False
-
 private theorem scalar_ok {cd : Call} {w i : Nat} {p : AbiParam} {v : AbiValue}
     (fit : Fits p v) (static : p.dynamic = false)
     (hi : i < w) (size : 4+32*w ≤ dataSize cd) (h : At cd (4+32*i) (p.body v)) (off : Nat) :
@@ -121,8 +66,6 @@ private theorem dynamic_ok {cd : Call} {w i off : Nat} {p : AbiParam} {v : AbiVa
       split at room <;> split <;> first | contradiction | omega)]
     rfl
 
-def abiTypes (ps : List AbiParam) := ps.map AbiParam.toAbiType
-
 private theorem codecWidth {ps vs cs} (valid : Valid ps vs) (hc : codecs (abiTypes ps) = some cs) :
     headSize cs = 32 * width ps := by
   induction ps generalizing vs cs with
@@ -139,15 +82,6 @@ private theorem codecWidth {ps vs cs} (valid : Valid ps vs) (hc : codecs (abiTyp
       specialize ih rest h
       simp [headSize,width,sz,Nat.mul_add] at ih ⊢
       exact ih
-
-/-- Each static body starts at its head slot. Each dynamic body starts
-    at the tail cursor, including the length word for bytes and arrays. -/
-def Bodies (cd : Call) : List AbiParam → List AbiValue → Nat → Nat → Prop
-  | [], [], _, _ => True
-  | p :: ps, v :: vs, i, off =>
-    At cd (if p.dynamic then 4+off else 4+32*i) (p.body v) ∧
-    Bodies cd ps vs (i+p.width) (off+p.tailSize v)
-  | _, _, _, _ => False
 
 private theorem fields_ok {ps vs cs off h t}
     (valid : Valid ps vs) (hc : codecs (abiTypes ps) = some cs)
@@ -220,14 +154,6 @@ theorem Decodes.apply {cd w ps i xs} (h : Decodes cd w ps i xs) (k) :
   induction h with
   | nil => rfl
   | cons head _ ih => rw [readParams,head,ih]
-
-def Method.input (m : Method) (chain : Chain) (vs : List AbiValue) :=
-  callOf chain (encodeCall m.selector (abiTypes m.params) vs)
-
-structure Canonical (m : Method) (vs : List AbiValue) : Prop where
-  valid : Valid m.params vs
-  encoded : WellFormed (abiTypes m.params) vs
-  size : (encodeCall m.selector (abiTypes m.params) vs).size < W
 
 -- Concrete calls can discharge the full input condition by kernel reduction.
 instance (p : AbiParam) (v : AbiValue) (b : Bytes) : Decidable (p.range v b) := by

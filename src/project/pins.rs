@@ -35,7 +35,7 @@ pub const CORE: &[(&str, &str)] = &[
 pub const SURFACE: &[(&str, &str)] = &[
     (
         "Prelude",
-        "5e9e2989181c733fdd857f318fc645451b425589cbba3daa6cde107a3489e90d",
+        "6b6b3f4efdc8cebd6cd4f0f32da2933c1d1b4054f925a6f793c024a039018c03",
     ),
     (
         "Precompiles",
@@ -83,11 +83,11 @@ pub const SURFACE: &[(&str, &str)] = &[
     ),
     (
         "Surface/Dispatch",
-        "d584285f31576c538993c984bfb232fddec23d5b812328c6fe52d68e02da70f9",
+        "9b8fcea76b5c951f67de39b7fb09ce1b0f8a1e1eeacf7552f91da13a69e47278",
     ),
     (
         "SolidityABI",
-        "7ecd6d4fcd98c8c274a43d735842d34ab68c1c879488c9ab8527333ff48c5173",
+        "c09206f41062816c04091e7eb2ca74967e9230b4f026cbe0b68dd2a7740f5424",
     ),
     (
         "Surface/Forward",

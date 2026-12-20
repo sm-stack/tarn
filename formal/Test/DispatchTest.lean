@@ -7,6 +7,9 @@ open Tarn Tarn.ABI
 open Tarn.Surface
 @[external] def identityN (x : U256) := x
 @[external] def blobSize (x : BytesSlice) (xs : CallArray U256) : U256 := .ofNat (x.len + xs.len)
+@[external "scalars(bool,address,int256,uint256,bytes32)(bool)"]
+def scalars (b : Bool) (_ : Address) (_ : IntN 256) (_ : Fp 97) (_ : Bytes32) := b
+@[external] def nested (pair : U256 × Bool) (_ : Address × BytesSlice) (_ : Array Bool) := pair.1
 set_option maxHeartbeats 4000000
 set_option maxRecDepth 65536
 run_cmd do discard <| Tarn.Prelude.exportContract `DispatchTest.contract
@@ -16,6 +19,25 @@ theorem distinct : Distinct contract.entry.methods :=
 
 def first : Method := contract.entry.methods[0]
 def second : Method := contract.entry.methods[1]
+
+example : layoutsOK contract.entry.methods = true := by decide +kernel
+
+-- Corrupt a later method, including the second parameter, to test both traversals.
+private def malformed (p : AbiParam) : Method :=
+  ⟨0, [.bool,p], fun _ _ => .ok []⟩
+
+example : layoutsOK [first, malformed (.int 12)] = false := by decide +kernel
+example : layoutsOK [first, malformed (.tuple [.bool,.address] 1 false)] = false := by decide +kernel
+example : layoutsOK [first, malformed (.tuple [.bytes] 1 false)] = false := by decide +kernel
+example : layoutsOK [first, malformed (.tuple [.bool] 0 false)] = false := by decide +kernel
+
+theorem scalar_inputs : Canonical contract.entry.methods[2]
+    [.flag true, .num (2^160 - 1), .num (2^256 - 1), .num 96,
+     .bytes (SolidityABI.encodeWord 42)] := by decide +kernel
+
+theorem nested_inputs : Canonical contract.entry.methods[3]
+    [.seq [.num 7,.flag false], .seq [.num 1,.bytes ⟨#[1,2,3]⟩],
+     .seq [.flag true,.flag false]] := by decide +kernel
 
 def inputs : List SolidityABI.AbiValue := [.bytes ⟨#[1,2,3]⟩,.seq [.num 9,.num 10]]
 theorem static_ok : Canonical first [.num 13] := by

@@ -60,10 +60,8 @@ def ReturnEncoding.apply (cd : Call) (r : May (List Nat)) : ReturnEncoding → O
   | .pair => Kernel.DynamicReturn.Pair.result cd (Outcome.of r)
 
 structure Method where
-  signature : String
   selector : BitVec 32
   params : List AbiParam
-  encoding : ReturnEncoding
   handler : Call → ParamsType params → May (List Nat)
 
 abbrev Result := May (List Nat)
@@ -135,5 +133,111 @@ def dispatch (methods : List Method) (cd : Call) : Result :=
       else .error []
     else if wor (callValue cd) (wlt (dataSize cd) (4 + 32 * minimum)) ≠ 0 then .error []
     else dispatchList cd minimum methods
+
+/- Statement definitions for canonical inputs and successful dispatch. -/
+open SolidityABI
+
+/-- Check the entire exported table independently of any argument values. -/
+def layoutsOK (ms : List Method) : Bool :=
+  ms.all fun m => m.params.all fun p =>
+    match codec p.toAbiType with
+    | none => false
+    | some c => c.width == 32 * p.width && c.dynamic == p.dynamic && 0 < p.width
+
+def callOf (chain : Chain) (b : ByteArray) : Call :=
+  ⟨fun i => (b.data.toList.map UInt8.toNat).getD i 0, b.size, 0, chain⟩
+
+def At (cd : Call) (i : Nat) (bs : Bytes) : Prop :=
+  bytesAt cd.data i bs.length = bs.map UInt8.toNat
+
+def Distinct (ms : List Method) := ms.Pairwise fun a b => a.selector ≠ b.selector
+
+-- On arbitrary calldata the decoder can accept padding or trailing bytes.
+-- Describe the actual word and slice reads, without requiring re-encoding.
+inductive Decodes (cd : Call) (w : Nat) : (ps : List AbiParam) → Nat → ParamsType ps → Prop
+  | nil (i) : Decodes cd w [] i ()
+  | cons {p ps i} {x : AbiParam.Value p} {xs : ParamsType ps}
+      (head : ∀ k, readParam cd w i p k = k x)
+      (rest : Decodes cd w ps (i+p.width) xs) :
+      Decodes cd w (p :: ps) i (x,xs)
+
+def Via (cd : Call) (m : Method) (out : List Nat) : Prop :=
+  selector cd = m.selector.toNat ∧ callValue cd = 0 ∧
+  4 + 32 * width m.params ≤ dataSize cd ∧
+  ∃ xs, Decodes cd (width m.params) m.params 0 xs ∧ m.handler cd xs = .ok out
+
+def AbiParam.body (p : AbiParam) (v : AbiValue) : Bytes :=
+  ((codec p.toAbiType).bind (·.put v)).getD []
+
+def count : AbiValue → Nat
+  | .bytes b => b.size
+  | .seq vs => vs.length
+  | _ => 0
+
+def AbiParam.value (i off : Nat) (v : AbiValue) : (p : AbiParam) → p.Value
+  | .tail .. => (36+off, count v)
+  | .tuple _ _ d => if d then 4+off else 4+32*i
+  | p@(.uint256) => Word256.ofNat (number (p.body v))
+  | p@(.bytes32) => Word256.ofNat (number (p.body v))
+  | p@(.nat _) => number (p.body v)
+  | p@(.bool) => decide (number (p.body v) = 1)
+  | p@(.address) => Address.ofWord (number (p.body v))
+  | p@(.int _) => ⟨number (p.body v) % W, Nat.mod_lt _ (by decide)⟩
+  | p@(@AbiParam.field _ _) => Fp.ofWord (number (p.body v))
+
+def AbiParam.tailSize (p : AbiParam) (v : AbiValue) :=
+  if p.dynamic then (p.body v).length else 0
+
+def argsAt : (ps : List AbiParam) → List AbiValue → Nat → Nat → ParamsType ps
+  | [], _, _, _ => ()
+  | p :: ps, vs, i, off =>
+    let v := vs.headD (.num 0)
+    (p.value i off v, argsAt ps vs.tail (i+p.width) (off+p.tailSize v))
+
+def decodeArgs (ps : List AbiParam) (vs : List AbiValue) :=
+  argsAt ps vs 0 (32 * width ps)
+
+-- Conditions on the encoded value alone. A field has a narrower range
+-- than its uint256 wire type. Arrays need one complete head per element.
+def AbiParam.range (v : AbiValue) (b : Bytes) : AbiParam → Prop
+  | .tail e _ => b = be 32 (count v) ++ b.drop 32 ∧ count v < W ∧
+      count v ≤ (b.drop 32).length / 32 * (if e.isNone then 32 else 1)
+  | .bool => number b < 2
+  | .address => number b < 1 <<< 160
+  | @AbiParam.field p _ => number b < p
+  | .int bits => bits < 256 → signedFits (number b) bits ≠ 0
+  | _ => True
+
+structure Fits (p : AbiParam) (v : AbiValue) : Prop where
+  codec_ok : ∃ c, codec p.toAbiType = some c ∧ c.put v = some (p.body v) ∧
+    c.width = 32*p.width ∧ c.dynamic = p.dynamic
+  positive : 0 < p.width
+  aligned : (p.body v).length % 32 = 0
+  size : (if p.dynamic then 32 else (p.body v).length) = 32*p.width
+  range : p.range v (p.body v)
+
+def Valid : List AbiParam → List AbiValue → Prop
+  | [], [] => True
+  | p :: ps, v :: vs => Fits p v ∧ Valid ps vs
+  | _, _ => False
+
+def abiTypes (ps : List AbiParam) := ps.map AbiParam.toAbiType
+
+/-- Each static body starts at its head slot. Each dynamic body starts
+    at the tail cursor, including the length word for bytes and arrays. -/
+def Bodies (cd : Call) : List AbiParam → List AbiValue → Nat → Nat → Prop
+  | [], [], _, _ => True
+  | p :: ps, v :: vs, i, off =>
+    At cd (if p.dynamic then 4+off else 4+32*i) (p.body v) ∧
+    Bodies cd ps vs (i+p.width) (off+p.tailSize v)
+  | _, _, _, _ => False
+
+def Method.input (m : Method) (chain : Chain) (vs : List AbiValue) :=
+  callOf chain (encodeCall m.selector (abiTypes m.params) vs)
+
+structure Canonical (m : Method) (vs : List AbiValue) : Prop where
+  valid : Valid m.params vs
+  encoded : WellFormed (abiTypes m.params) vs
+  size : (encodeCall m.selector (abiTypes m.params) vs).size < W
 
 end Tarn.ABI

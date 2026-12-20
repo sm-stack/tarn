@@ -705,6 +705,10 @@ revert = ""
         assert!(proof.contains("Tarn.Outcome.of (contract.entry cd)"));
         let statements = fs::read_to_string(dir.join(".tarn/Statements.lean")).unwrap();
         assert!(statements.contains("theorem encodedCall"), "{statements}");
+        assert!(
+            statements.contains("layoutsOK _root_.contract.entry.methods = true := by decide +kernel"),
+            "{statements}"
+        );
         assert!(!dir.join(".tarn/out/bundle.json").exists());
         if name == "routes" {
             assert!(

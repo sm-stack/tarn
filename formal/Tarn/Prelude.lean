@@ -614,11 +614,7 @@ private def handler (cd : Ident) (name : Name) (sig : String) : TermElabM (Term 
   for (pair, decoder) in adapters.reverse do
     invoke ← `(Except.bind $decoder (fun $pair => $invoke))
   let .ok (id, _, _) := ABI.route sig | throwError "invalid ABI signature {sig}"
-  let env ← getEnv
-  let enc ← if pairedReturn env then `(Tarn.ABI.ReturnEncoding.pair)
-    else if (returnSlots env).isSome then `(Tarn.ABI.ReturnEncoding.slice)
-    else `(Tarn.ABI.ReturnEncoding.words)
-  let method ← `(Tarn.ABI.Method.mk $(quote sig) $(quote id) [$ps,*] $enc
+  let method ← `(Tarn.ABI.Method.mk $(quote id) [$ps,*]
     (fun $cd $args => $invoke))
   return (body, false, some method)
 

@@ -384,6 +384,8 @@ impl Project {
             let assumptions = pins.replace("cd.chain", "chain");
             let encoded = format!(
                 r#"
+example : _root_.Tarn.ABI.layoutsOK _root_.{entry}.methods = true := by decide +kernel
+
 open _root_.Tarn.ABI in
 theorem encodedCall (m : Method) (mem : m ∈ _root_.{entry}.methods)
     (vs : List _root_.SolidityABI.AbiValue) (ok : Canonical m vs)
