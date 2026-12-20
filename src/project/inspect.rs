@@ -3,28 +3,43 @@ use super::*;
 use std::fmt::Write;
 use tarn::pack::{Param, Signature};
 
+enum RouteSource {
+    External,
+    Inline,
+    Manifest,
+}
+
 fn routing_table(
     entry: &str,
     signatures: &[Signature],
     handlers: &[(u32, (String, bool))],
-    manifest: bool,
-) -> String {
+    source: RouteSource,
+) -> Result<String> {
     let mut table = String::from("ABI routing table\n");
     if signatures.is_empty() {
         table.push_str("  none\n");
-        return table;
+        return Ok(table);
     }
-    if manifest {
+    if matches!(source, RouteSource::Manifest) {
         table.push_str("  Tarn.toml metadata only. The entry controls dispatch.\n");
     }
     table.push_str("  Selector    Lean handler  Solidity signature  Head words\n");
     let types = |ps: &[Param]| ps.iter().map(|p| p.ty.text()).collect::<Vec<_>>().join(",");
     for sig in signatures {
         let selector = deploy::selector(sig);
-        let (handler, packed) = handlers
-            .iter()
-            .find(|(id, _)| id.to_be_bytes() == selector)
-            .map_or((entry, false), |(_, (name, packed))| (name.as_str(), *packed));
+        let (handler, packed) = match handlers.iter().find(|(id, _)| id.to_be_bytes() == selector) {
+            Some((_, (name, packed))) => (name.as_str(), *packed),
+            None if matches!(source, RouteSource::Manifest | RouteSource::Inline) => (entry, false),
+            None => {
+                return Err(format!(
+                    "no Lean route for selector 0x{} ({}({}))",
+                    evmrun::to_hex(&selector),
+                    sig.name,
+                    types(&sig.inputs)
+                )
+                .into());
+            }
+        };
         writeln!(
             table,
             "  0x{}  {handler}  {}({}) → ({})  {}",
@@ -61,7 +76,7 @@ fn routing_table(
             slot += width;
         }
     }
-    table
+    Ok(table)
 }
 
 fn safety_notes(sites: &str) -> String {
@@ -98,13 +113,22 @@ impl Project {
         println!("Entry {entry}");
         let handlers: Vec<(u32, (String, bool))> =
             serde_json::from_slice(&fs::read("Inspect.routes")?)?;
-        let manifest = !self.signatures.is_empty()
-            && !fs::read_to_string(format!("{module}.source"))?
-                .lines()
-                .any(|line| line.split_whitespace().nth(1) == Some("abi"));
+        let spans = fs::read_to_string(format!("{module}.source"))?;
+        let source = if !handlers.is_empty() || spans.lines().any(|line| line.ends_with(" wrapper"))
+        {
+            RouteSource::External
+        } else if spans
+            .lines()
+            .any(|line| line.split_whitespace().nth(1) == Some("abi"))
+        {
+            // dispatch! and dispatchMay! have inline arms, no separate Lean handlers.
+            RouteSource::Inline
+        } else {
+            RouteSource::Manifest
+        };
         print!(
             "{}",
-            routing_table(&entry, &self.abi(module)?, &handlers, manifest)
+            routing_table(&entry, &self.abi(module)?, &handlers, source)?
         );
         println!("{}", safety_notes(&fs::read_to_string("Inspect.safety")?));
         println!("Surface specification boundary");
@@ -135,9 +159,28 @@ fn inspect_safety_lists_distinct_sites_and_explicit_none() {
 #[test]
 fn manifest_layout_counts_inline_tuple_and_offset_slots() {
     let sig = Signature::parse("run((uint256,bool),bytes,bytes32[])(bool)").unwrap();
-    let table = routing_table("App.run", &[sig], &[], true);
+    let table = routing_table("App.run", &[sig], &[], RouteSource::Manifest).unwrap();
     assert!(table.contains("metadata only"));
     assert!(table.contains("App.run  run((uint256,bool),bytes,bytes32[]) → (bool)  4"));
     assert!(table.contains("slot 2 (byte 68)  arg2 bytes  offset relative to byte 4"));
     assert!(table.contains("slot 3 (byte 100)  arg3 bytes32[]  offset relative to byte 4"));
+}
+
+#[test]
+fn external_selector_must_match_a_lean_route() {
+    let sig = Signature::parse("transfer(address,uint256)(bool)").unwrap();
+    let routes = [(0xdeadbeef, ("unexpected".into(), false))];
+    let err = routing_table("App.run", &[sig], &routes, RouteSource::External).unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        "no Lean route for selector 0xa9059cbb (transfer(address,uint256))"
+    );
+}
+
+#[test]
+fn inline_dispatch_uses_entry_without_manifest_label() {
+    let sig = Signature::parse("add(uint256,uint256)(uint256)").unwrap();
+    let table = routing_table("App.run", &[sig], &[], RouteSource::Inline).unwrap();
+    assert!(table.contains("App.run  add(uint256,uint256)"));
+    assert!(!table.contains("metadata only"));
 }

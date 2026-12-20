@@ -106,7 +106,8 @@ The ABI routing table lists selectors, Lean handlers, canonical input and
 output signatures, and the head size in words. Each argument shows its
 zero-based slot and absolute byte position. A dynamic offset counts bytes
 from byte 4, after the selector. A static tuple can occupy multiple slots.
-For `Tarn.toml` signatures, the table describes metadata and names the
+For `@[external]` methods, inspection fails if a selector computed in Rust
+has no matching Lean route. For manifest-only `Tarn.toml` signatures, the table describes metadata and names the
 configured entry. Review its dispatch logic separately.
 
 The expanded Lean entry, reachable handlers, axioms and safety notes follow.
