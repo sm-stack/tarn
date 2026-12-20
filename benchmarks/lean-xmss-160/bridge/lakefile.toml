@@ -36,3 +36,7 @@ allowNonModules = true
 name = "Composition"
 roots = ["FrameABI", "KeccakEquiv", "KeccakBytes", "KeccakHash", "Composition"]
 allowNonModules = true
+
+[[lean_lib]]
+name = "SolidityABI"
+srcDir = "../../../bridges/abi"

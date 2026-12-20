@@ -27,7 +27,7 @@ RERUN_JOBS ?= 4
 # the threads of each are held to this.
 export LEAN_NUM_THREADS ?= 2
 
-.PHONY: build test check-smoke check-bridge lean rules check rerun $(addprefix check@,$(ALL)) $(addprefix rerun@,$(ALL))
+.PHONY: build test check-smoke check-abi check-bridge lean rules check rerun $(addprefix check@,$(ALL)) $(addprefix rerun@,$(ALL))
 
 build:
 	cargo build --release --workspace
@@ -38,6 +38,9 @@ test:
 # Prebuild shared imports. The example Makefiles run the three full suites by name.
 check-smoke: lean
 	TARN_STRICT_TRIALS=1 LEAN_NUM_THREADS=2 CHECK_JOBS=2 CARGO_BUILD_JOBS=2 RAYON_NUM_THREADS=2 cargo test --release --test project -- --ignored --test-threads=4 --skip highlevel_frontend --skip osaka_clz --skip osaka_rom
+
+check-abi:
+	cd bridges/abi && lake build && lake env leanchecker --fresh SolidityABI.Proofs
 
 check-bridge:
 	@if [ ! -d bridges/ethlib/.upstream ]; then \
@@ -55,7 +58,7 @@ rules: build test lean
 	cd formal && lake env lean --run scripts/Opcodes.lean | diff ../target/opcodes.txt -
 	@$(MAKE) -j$(CHECK_JOBS) $(addprefix check@,$(TESTS))
 
-check: rules
+check: rules check-abi
 	@$(MAKE) -j$(CHECK_JOBS) $(addprefix check@,$(EXAMPLES))
 
 # One directory's check, into its log. The directory's own make is given

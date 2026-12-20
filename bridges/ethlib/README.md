@@ -23,12 +23,13 @@ The fetch script creates a shallow sparse checkout in `.upstream/`, checks
 the remote, verifies HEAD against `ethlib.pin` and compares toolchains. Lake builds the
 import closure of the executable spec from that checkout. It reads just
 `Tarn.Lang`, `Tarn.Plain` and `Tarn.Evm` from `../../formal` as a local source
-library. All build products live under the bridge's `.lake/`. The manifest has
+library. It also loads the local [ABI codec](../abi/README.md) and its proofs.
+All build products live under the bridge's `.lake/`. The manifest has
 no package dependencies. This standalone package needs neither Mathlib nor VCVio.
 
 `make check-bridge` fails if `.upstream/` is missing. Otherwise it runs
 `lake build` in `bridges/ethlib/`, including [regression tests](Bridge/Examples.lean)
-and [39 axiom checks](AxiomsCheck.lean) using `#guard_msgs`. The offline
+and [44 axiom checks](AxiomsCheck.lean) using `#guard_msgs`. The offline
 `make check` target runs separately. To repeat just the axiom checks after
 building, run `lake env lean AxiomsCheck.lean` from `bridges/ethlib/`.
 The main theorems depend on
@@ -100,13 +101,43 @@ suffix across every live `Visit`, including dynamic jumps through the
 JUMPDEST table. A terminal step has no live successor. The strict scan
 therefore excludes both external account reads and child frames.
 
+## ABI results for local contracts
+
+[Bridge/ABI.lean](Bridge/ABI.lean) constructs `inputOf` using EthLib Keccak.
+With `callFree true code 0 = true`, modeled execution, matching code and a
+successful frame, `Osaka.callFree_agrees` supplies `SameOutcome`.
+
+The execution result is equality between the modeled payload and EthLib's
+output bytes. `Osaka.callFree_abi_agrees` uses a known encoding of the
+modeled payload to establish `z.output = encodeTuple ts vs`.
+`Osaka.callFree_returns_abi` assumes that output equality and recovers
+the modeled return words for a word-returning entry. In both cases,
+`decodeTuple ts z.output = some vs` follows directly from the equality,
+`WellFormed ts vs` and `decodeTuple_encodeTuple`. Neither wrapper infers
+canonical calldata from execution.
+
+`Osaka.Examples.returns_bool` applies the first ABI wrapper to an eight-byte
+program returning true. These wrappers do not establish frame success.
+
 ## Level 3 EthLib execution
 
 The optional [XMSS composition](../../benchmarks/lean-xmss-160/bridge/Composition.lean)
 uses the strict scan on the generated runtime. Its separate benchmark
 package imports lean-xmss, VCVio and Mathlib. See the
 [Level 3 theorem and checks](../../benchmarks/lean-xmss-160/README.md#level-3-ethlib-execution)
-for the statement boundary, external dependencies and reproduction steps.
+for the external dependencies and reproduction steps. The XMSS theorem
+assumes `msg.data.size < 2^256` to recover the exact natural-number length
+from the entry's modular `CALLDATASIZE`. Its local statement boundary
+counts the whole codec once and declaration spans for other definitions.
+
+| Source | Definitions with line counts | Lines |
+| --- | --- | ---: |
+| Shared ABI | Entire `SolidityABI.lean`, counted once across contracts | 148 |
+| Osaka Decode, Loop | `Frame` 1, `Msg` 1, `children` 5, `execute` 2 | 9 |
+| Osaka Frame, Memory | `start` 2, `Executes` 2, `bytes` 1 | 5 |
+| XMSS Oracle | `run` 1, `concrete` 4 | 5 |
+| XMSS Composition | `runtimeNumber` 6 (including elaborator), `runtime` 2 | 8 |
+| **Total** | **One shared file plus 27 definition lines** | **175** |
 
 ## Proof route
 

@@ -19,3 +19,7 @@ allowNonModules = true
 
 [[lean_lib]]
 name = "AxiomsCheck"
+
+[[lean_lib]]
+name = "SolidityABI"
+srcDir = "../abi"
