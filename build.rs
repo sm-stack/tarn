@@ -5,10 +5,10 @@ use std::fs;
 mod pins;
 
 fn main() {
-    for &(name, expected) in pins::CORE.iter().chain(pins::SURFACE) {
+    for &(name, expected) in pins::all() {
         let path = format!("formal/Tarn/{name}.lean");
         println!("cargo:rerun-if-changed={path}");
-        let hash = Sha256::digest(fs::read(&path).expect("read Tarn core"));
+        let hash = Sha256::digest(fs::read(&path).expect("read pinned Tarn source"));
         assert_eq!(
             format!("{hash:x}"),
             expected,

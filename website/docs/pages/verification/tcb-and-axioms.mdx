@@ -31,8 +31,8 @@ core files into **three categories**:
 | Category | Files / slices | When you must read it |
 | --- | --- | --- |
 | **1. Definitions reachable from the theorem statement** | `Evm.lean` (457), `Lang.lean` (174: `Call`, `Chain`, `Outcome`, `Precompile`, signed ops), `Plain.lean` (256: pure primitives and `Kernel.preAt`), `Core.lean` (113: imports `Plain`, not `Kernel` or `IR`); `DynamicReturnDef.lean` (49: `result` / `Pair.result`, only for dynamic-slice returns); `IR.lean` (552: only for low-level `Build` kernels, never in high-level `Verified.bytecode`); `Surface/Dispatch.lean` (fixed ABI interpreter), `SolidityABI.lean` (canonical encoding for `Verified.encodedCall`), plus whichever of `Pure.lean` (37), `Types.lean` (275), `Checked.lean` (158), `PreludeSpec.lean` (472), `Cursor.lean` (152), `Precompiles.lean` (251), and `StdDo.lean` lines 1 to 151 (`Action` & arithmetic/loop instances) the contract uses | Always, for Level 1 (`Verified.bytecode`). At Level 2 (complete independent `Spec`), `Plain`, `Core`, and Surface drop out and are replaced by the spec's own calldata decoders and predicates. At Level 3 (`lean-xmss-160`), `Evm.lean`, `Lang.lean`, and per-contract ABI decoders also drop out, leaving only the shared 148-line `SolidityABI.lean` codec, 27 local bridge/runtime lines, and external standards. |
-| **2. Pinned library macros (audited once)** | ABI layout and wrappers in `PreludeABI`, `SurfaceAbi` and `Prelude`, checked arithmetic and indexing in `StdDo` | Review each pinned version once. Check project-specific signatures and handlers with `tarn inspect`. |
-| **3. Proofs and syntax-only linters** | `Check.lean` (1,475), `Sound.lean`, `DynamicReturn.lean` (372: exit bytecode & proofs), `StdDo.lean` `lint`, `Forward.lean`, `Read/` normalizer, `Gen/`, Rust optimizer | Never required for soundness. A bug here can reject a valid build; it cannot forge `Verified.bytecode`. |
+| **2. Pinned library macros (audited once)** | ABI layout and wrappers in `PreludeABI`, `SurfaceAbi` and `Prelude`, checked arithmetic and indexing in `StdDo`, `tarn_do` and `kernel_do` in `Forward`, tags in `Helpers` and macros in `Packed`, `Buffer` and `Table` | Review each pinned version once. Check project-specific signatures and handlers with `tarn inspect`. |
+| **3. Proofs and syntax-only linters** | `Check.lean` (1,475), `Sound.lean`, `DynamicReturn.lean` (372: exit bytecode & proofs), `StdDo.lean` and `Forward.lean` lint checks, `Read/` normalizer, `Gen/`, Rust optimizer | Never required for soundness. A bug here can reject a valid build; it cannot forge `Verified.bytecode`. |
 
 ### What each Core Semantic TCB file defines
 
@@ -90,13 +90,19 @@ Two failure modes auditors ask about are both blocked by the kernel:
   a weaker conclusion, `Verified.bytecode` would fail to type-check when
   `leanchecker --fresh` replays it.
 
-`tarn audit` checks 21 SHA-256 pins under `formal/Tarn/`. It also scans
+`tarn audit` checks 27 SHA-256 pins under `formal/Tarn/`. It also scans
 project sources and the seven core, IR and checker files (`Lang`, `Plain`,
 `Evm`, `Core`, `DynamicReturnDef`, `IR`, `Check`) for prohibited tokens.
 The remaining files use exact hashes alone because the library defines
 elaborators. They are `Prelude`, `Precompiles`, `SolidityABI` and these modules in
 `Surface/` – `Pure`, `Types`, `Checked`, `Do`, `For`, `PreludeSpec`, `PreludeABI`,
-`SurfaceAbi`, `Cursor`, `StdDo` and `Dispatch`.
+`SurfaceAbi`, `Cursor`, `StdDo`, `Dispatch`, `Forward`, `Packed`, `Buffer`, `Table`,
+`Helpers` and `ByteSwap`.
+
+The security suite follows transitive imports of `Tarn.Prelude` and requires
+pins for syntax, macros, elaborators and initializers. Only proof production
+in `Surface/Read/`, `Proof/` and `Gen/` is exempt. Imports through those
+directories are still checked.
 
 ## Why frontend lowering also sits outside the TCB
 

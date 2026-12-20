@@ -465,7 +465,7 @@ fn bytecode_axioms(report: &str) -> Result<&str> {
 
 fn library_hashes(core: &Path) -> Result<Vec<(String, String)>> {
     let mut hashes = Vec::new();
-    for &(stem, expected) in pins::CORE.iter().chain(pins::SURFACE) {
+    for &(stem, expected) in pins::all() {
         let name = format!("{stem}.lean");
         let source = fs::read(core.join(&name))?;
         let actual = format!("{:x}", Sha256::digest(&source));

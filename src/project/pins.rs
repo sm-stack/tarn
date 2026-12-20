@@ -89,4 +89,32 @@ pub const SURFACE: &[(&str, &str)] = &[
         "SolidityABI",
         "7ecd6d4fcd98c8c274a43d735842d34ab68c1c879488c9ab8527333ff48c5173",
     ),
+    (
+        "Surface/Forward",
+        "798f9d90119b81be6fa1addeb5c6c978d2b21587f39f63ab49e1b97eb512a8fd",
+    ),
+    (
+        "Surface/Packed",
+        "6674c48cd540b324fb16ab20fb429b96d79661842f74709154b4a436aa95b26b",
+    ),
+    (
+        "Surface/Buffer",
+        "99560d2d8130aa8d0061511ad63b4f0034b7b4699d1ca9a4411353ef70fcf82f",
+    ),
+    (
+        "Surface/Table",
+        "ef027697c23a3f948cdf4ab2f5ec3f9f094d331930fc108e668421a86207a7fd",
+    ),
+    (
+        "Surface/Helpers",
+        "eb700be02d7046d99e731cfb40d8d218c372ac96859337989a210505ec15e861",
+    ),
+    (
+        "Surface/ByteSwap",
+        "11d2850b406c24438eff0e042f20e5a4d864dfe8e22dab81a16728a5ea4ce740",
+    ),
 ];
+
+pub fn all() -> impl Iterator<Item = &'static (&'static str, &'static str)> {
+    CORE.iter().chain(SURFACE)
+}

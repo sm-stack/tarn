@@ -153,20 +153,28 @@ uses. For a high-level project, divide the reading list into three categories:
      `Precompiles.tryWord` opts into local fallback.
 2. **Pinned library macros (audited once)**:
    - Review ABI layout and wrappers in `PreludeABI`, `SurfaceAbi` and `Prelude`,
-     and checked arithmetic and indexing in `StdDo` once per pinned version.
+     checked arithmetic and indexing in `StdDo`, `tarn_do` and `kernel_do` in
+     `Forward`, helper registration in `Helpers`, and `Packed`, `Buffer` and
+     `Table` macros once per pinned version.
      Use `tarn inspect --expanded` to follow a particular project.
 3. **Proofs and syntax-only linters (outside the semantic TCB)**:
    - `Check.lean`, `Proof/Sound.lean`, `DynamicReturn.lean` (exit bytecode &
-     proofs, 372 lines), `StdDo.lean` `lint`, `Forward.lean`, `Read/`
+     proofs, 372 lines), `StdDo.lean` and `Forward.lean` lint checks, `Read/`
      normalizer, `Gen/`, and the Rust optimizer.
 
-`tarn audit` checks 21 SHA-256 pins under `formal/Tarn/`. It also scans
+`tarn audit` checks 27 SHA-256 pins under `formal/Tarn/`. It also scans
 project sources and the seven core, IR and checker files (`Lang`, `Plain`,
 `Evm`, `Core`, `DynamicReturnDef`, `IR`, `Check`) for prohibited tokens.
 The remaining files use exact hashes alone because the library defines
 elaborators. They are `Prelude`, `Precompiles`, `SolidityABI` and these modules in
 `Surface/` – `Pure`, `Types`, `Checked`, `Do`, `For`, `PreludeSpec`, `PreludeABI`,
-`SurfaceAbi`, `Cursor`, `StdDo` and `Dispatch`. These hashes cannot
+`SurfaceAbi`, `Cursor`, `StdDo`, `Dispatch`, `Forward`, `Packed`, `Buffer`, `Table`,
+`Helpers` and `ByteSwap`.
+
+The security suite follows transitive imports of `Tarn.Prelude` and requires
+pins for syntax, macros, elaborators and initializers. Only proof production
+in `Surface/Read/`, `Proof/` and `Gen/` is exempt. Imports through those
+directories are still checked. These hashes cannot
 establish that the entry, its wrappers or its dependencies express the
 intended specification. Use a trusted toolchain and Tarn checkout. Run
 third-party builds in isolation because Lake and Lean can execute project code.

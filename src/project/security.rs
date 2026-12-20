@@ -36,13 +36,68 @@ fn audit_rejects_hidden_tokens_and_shadow_declarations() {
 }
 
 #[test]
-fn audit_rejects_a_modified_core_in_another_checkout() {
+fn prelude_frontend_extensions_are_pinned() {
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    let output = std::process::Command::new("lean")
+        .current_dir("formal")
+        .args(["--run", "../src/project/PreludeImports.lean"])
+        .output()
+        .unwrap();
+    let imports = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        output.status.success(),
+        "{imports}{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    // Exercise both direct and transitive edges, including a module with only attributes.
+    for expected in ["Surface/Forward", "Surface/Helpers"] {
+        assert!(
+            imports.lines().any(|name| name == expected),
+            "missing {expected}"
+        );
+    }
+    for name in imports.lines() {
+        // Proof production is exempt, but imports through it are still visited.
+        if ["Surface/Read/", "Proof/", "Gen/"]
+            .iter()
+            .any(|dir| name.starts_with(dir))
+            || pins::all().any(|&(stem, _)| stem == name)
+        {
+            continue;
+        }
+        let path = format!("formal/Tarn/{name}.lean");
+        let source = fs::read_to_string(&path).unwrap();
+        // Conservative tripwire, including scoped declarations and attributes.
+        // Mentions in comments or strings also require review.
+        for token in source.split(|c: char| !c.is_alphanumeric() && c != '_') {
+            assert!(
+                !matches!(
+                    token,
+                    "syntax"
+                        | "declare_syntax_cat"
+                        | "macro"
+                        | "macro_rules"
+                        | "elab"
+                        | "elab_rules"
+                        | "term_elab"
+                        | "command_elab"
+                        | "initialize"
+                        | "builtin_initialize"
+                ),
+                "unpinned {token} in {path}"
+            );
+        }
+    }
+}
+
+#[test]
+fn audit_rejects_each_modified_pin_in_another_checkout() {
     let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
     let formal = root.join("formal");
     fs::create_dir_all(formal.join("Tarn/Surface")).unwrap();
-    for &(name, _) in pins::CORE.iter().chain(pins::SURFACE) {
+    for &(name, _) in pins::all() {
         let path = format!("Tarn/{name}.lean");
         fs::copy(Path::new("formal").join(&path), formal.join(path)).unwrap();
     }
@@ -51,12 +106,8 @@ fn audit_rejects_a_modified_core_in_another_checkout() {
     }
     tarn(root, &["init", "client"], true);
     let dir = root.join("client");
-    fs::write(
-        dir.join("Tarn.toml"),
-        "name = 'client'\ntarn_path = '..'\n",
-    )
-    .unwrap();
-    for &(name, _) in pins::CORE.iter().chain(pins::SURFACE) {
+    fs::write(dir.join("Tarn.toml"), "name = 'client'\ntarn_path = '..'\n").unwrap();
+    for &(name, _) in pins::all() {
         let file = formal.join(format!("Tarn/{name}.lean"));
         let original = fs::read_to_string(&file).unwrap();
         fs::write(&file, format!("{original}\n-- altered\n")).unwrap();
@@ -203,5 +254,8 @@ fn audit_rejects_reserved_roots() {
     fs::create_dir_all(dir.join("src/Tarn")).unwrap();
     fs::write(dir.join("src/Tarn/Sneaky.lean"), "def x := 1\n").unwrap();
     let reserved = tarn(&dir, &["audit", "--test-reuse-lib"], false);
-    assert!(reserved.contains("reserved root module name Tarn"), "{reserved}");
+    assert!(
+        reserved.contains("reserved root module name Tarn"),
+        "{reserved}"
+    );
 }
