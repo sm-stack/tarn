@@ -12,10 +12,9 @@ property of the Lean source and compose it with `Verified.bytecode` to obtain a
 theorem directly about EVM execution.
 
 :::tip[Why every audited contract should attach a spec]
-At Level 1 (`Verified.bytecode` alone), auditing the elaborated entry means
-reading `.tarn/out/<name>.statement.txt` (which expands every typeclass
-instance and ABI check explicitly) plus the Surface definitions your contract
-calls. Attaching a concise functional specification drops the implementation
+At Level 1, review the entry and reachable handlers with `tarn inspect`.
+The 19 file pins cover shared definitions and Category 2 library macros
+(audited once per version). Attaching a concise functional specification drops the implementation
 and Surface library out of the theorem statement, leaving only a short spec
 statement (and at Level 3, the shared 148-line `SolidityABI` codec plus EthLib).
 :::

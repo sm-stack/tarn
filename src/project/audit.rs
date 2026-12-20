@@ -32,31 +32,6 @@ impl Checker {
     }
 }
 
-pub(super) fn parse_sha256(flag: &str, value: &str) -> Result<String> {
-    let hex = value.strip_prefix("0x").unwrap_or(value);
-    if hex.len() != 64 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return Err(format!("{flag} expects a 64-character hex SHA-256 digest").into());
-    }
-    Ok(hex.to_ascii_lowercase())
-}
-
-fn verify_statement_pin(expanded: &[u8], expected: Option<&str>, out_path: &str) -> Result<String> {
-    if expanded.is_empty() {
-        return Err("Audit.lean produced an empty expanded statement".into());
-    }
-    let actual = format!("{:x}", Sha256::digest(expanded));
-    if let Some(pin) = expected {
-        let pin = parse_sha256("statement_sha256", pin)?;
-        if actual != pin {
-            return Err(format!(
-                "expanded statement SHA-256 mismatch ({out_path}): expected {pin}, got {actual}"
-            )
-            .into());
-        }
-    }
-    Ok(actual)
-}
-
 pub(super) fn input(arg: &str) -> Result<Vec<u8>> {
     if arg.starts_with("0x") {
         bytes(arg)
@@ -488,18 +463,11 @@ fn bytecode_axioms(report: &str) -> Result<&str> {
     }
 }
 
-fn core_hashes(core: &Path) -> Result<Vec<(&'static str, String)>> {
+fn library_hashes(core: &Path) -> Result<Vec<(String, String)>> {
     let mut hashes = Vec::new();
-    for (name, expected) in [
-        ("Lang.lean", env!("TARN_CORE_Lang")),
-        ("Plain.lean", env!("TARN_CORE_Plain")),
-        ("Evm.lean", env!("TARN_CORE_Evm")),
-        ("Check.lean", env!("TARN_CORE_Check")),
-        ("Core.lean", env!("TARN_CORE_Core")),
-        ("DynamicReturnDef.lean", env!("TARN_CORE_DynamicReturnDef")),
-        ("IR.lean", env!("TARN_CORE_IR")),
-    ] {
-        let source = fs::read(core.join(name))?;
+    for &(stem, expected) in pins::CORE.iter().chain(pins::SURFACE) {
+        let name = format!("{stem}.lean");
+        let source = fs::read(core.join(&name))?;
         let actual = format!("{:x}", Sha256::digest(&source));
         if actual != expected {
             return Err(format!(
@@ -507,7 +475,9 @@ fn core_hashes(core: &Path) -> Result<Vec<(&'static str, String)>> {
             )
             .into());
         }
-        scan(Path::new(name), std::str::from_utf8(&source)?)?;
+        if pins::CORE.iter().any(|&(n, _)| n == stem) {
+            scan(Path::new(&name), std::str::from_utf8(&source)?)?;
+        }
         hashes.push((name, actual));
     }
     Ok(hashes)
@@ -524,7 +494,7 @@ impl Project {
         for file in &files {
             scan(file.strip_prefix("..")?, &fs::read_to_string(file)?)?;
         }
-        let hashes = core_hashes(&core)?;
+        let hashes = library_hashes(&core)?;
         self.ensure_formal()?;
         if self.workers.is_none() {
             self.workers = worker::Pool::discover(self)?;
@@ -562,7 +532,7 @@ impl Project {
             })?;
         }
         let code = self.check_proof(runs, true)?;
-        core_hashes(&core)?;
+        library_hashes(&core)?;
         if self.rom("out")? != rom {
             return Err("ROM changed during audit".into());
         }
@@ -585,21 +555,6 @@ impl Project {
                     .and_then(|s| s.strip_suffix(" := by"))
             })
             .ok_or("missing Verified.bytecode statement")?;
-        let expanded = fs::read("AuditStatement.txt")
-            .map_err(|e| format!("missing expanded audit statement AuditStatement.txt: {e}"))?;
-        let _ = fs::remove_file("AuditStatement.txt");
-        let statement_path = format!("out/{}.statement.txt", self.name);
-        write_changed(&statement_path, std::str::from_utf8(&expanded)?)?;
-        let expanded_sha = verify_statement_pin(
-            &expanded,
-            self.statement_sha256.as_deref(),
-            &statement_path,
-        )?;
-        let pin_status = if self.statement_sha256.is_some() {
-            "pinned"
-        } else {
-            "not pinned"
-        };
         println!(
             "Audit passed · {} · {} B identical to Verified.code",
             self.name,
@@ -632,11 +587,9 @@ impl Project {
             Sha256::digest(format!("theorem bytecode {claim}").as_bytes())
         );
         println!(
-            "  Expanded statement SHA-256 {expanded_sha} ({statement_path}, {pin_status})"
-        );
-        println!(
-            "  Clean source scan · {} project files + {} core files",
+            "  Clean source scan · {} project files + {} core files · {} library pins checked",
             files.len(),
+            pins::CORE.len(),
             hashes.len()
         );
         for (name, hash) in hashes {
@@ -649,26 +602,6 @@ impl Project {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn statement_pin_validates_format_and_digest() {
-        let body = b"theorem Verified.bytecode : True\n";
-        let digest = verify_statement_pin(body, None, "out/x.statement.txt").unwrap();
-        assert_eq!(digest.len(), 64);
-        assert_eq!(
-            verify_statement_pin(body, Some(&digest.to_uppercase()), "out/x.statement.txt").unwrap(),
-            digest
-        );
-        assert_eq!(
-            verify_statement_pin(body, Some(&format!("0x{digest}")), "out/x.statement.txt").unwrap(),
-            digest
-        );
-        let wrong = "0".repeat(64);
-        assert!(verify_statement_pin(body, Some(&wrong), "out/x.statement.txt").is_err());
-        assert!(verify_statement_pin(b"", None, "out/x.statement.txt").is_err());
-        assert!(parse_sha256("--statement-sha256", "abcd").is_err());
-        assert!(parse_sha256("--statement-sha256", &"z".repeat(64)).is_err());
-    }
 
     #[test]
     fn every_byte_and_truncation_is_compared() {

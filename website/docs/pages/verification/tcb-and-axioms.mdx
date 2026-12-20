@@ -31,7 +31,7 @@ core files into **three categories**:
 | Category | Files / slices | When you must read it |
 | --- | --- | --- |
 | **1. Definitions reachable from the theorem statement** | `Evm.lean` (457), `Lang.lean` (174: `Call`, `Chain`, `Outcome`, `Precompile`, signed ops), `Plain.lean` (256: pure primitives and `Kernel.preAt`), `Core.lean` (113: imports `Plain`, not `Kernel` or `IR`); `DynamicReturnDef.lean` (49: `result` / `Pair.result`, only for dynamic-slice returns); `IR.lean` (552: only for low-level `Build` kernels, never in high-level `Verified.bytecode`); plus whichever of `Pure.lean` (37), `Types.lean` (275), `Checked.lean` (158), `PreludeSpec.lean` (472), `Cursor.lean` (152), `Precompiles.lean` (251), and `StdDo.lean` lines 1 to 151 (`Action` & arithmetic/loop instances) the contract uses | Always, for Level 1 (`Verified.bytecode`). At Level 2 (complete independent `Spec`), `Plain`, `Core`, and Surface drop out and are replaced by the spec's own calldata decoders and predicates. At Level 3 (`lean-xmss-160`), `Evm.lean`, `Lang.lean`, and per-contract ABI decoders also drop out, leaving only the shared 148-line `SolidityABI.lean` codec, 27 local bridge/runtime lines, and external standards. |
-| **2. Elaboration rewrites (trusted only when reading raw `Main.lean`)** | `PreludeABI.lean` (`route`: computes selectors, word counts, and ABI arg offsets), `Prelude.lean` (`@[external]` wrapper generation), `StdDo.lean` (`accesses` array/unchecked rewrites and `std_action%` instance swap) | Only if you read unexpanded `Main.lean` source text. **Inspect `.tarn/out/<name>.statement.txt` (emitted by `tarn audit` with explicit binders, instances, and proofs) and pin it with `tarn audit --statement-sha256 <HEX>`, or review `tarn inspect --expanded`, to skip this entire category.** |
+| **2. Pinned library macros (audited once)** | ABI layout and wrappers in `PreludeABI`, `SurfaceAbi` and `Prelude`, checked arithmetic and indexing in `StdDo` | Review each pinned version once. Check project-specific signatures and handlers with `tarn inspect`. |
 | **3. Proofs and syntax-only linters** | `Check.lean` (1,475), `Sound.lean`, `DynamicReturn.lean` (372: exit bytecode & proofs), `StdDo.lean` `lint`, `Forward.lean`, `Read/` normalizer, `Gen/`, Rust optimizer | Never required for soundness. A bug here can reject a valid build; it cannot forge `Verified.bytecode`. |
 
 ### What each Core Semantic TCB file defines
@@ -90,10 +90,13 @@ Two failure modes auditors ask about are both blocked by the kernel:
   a weaker conclusion, `Verified.bytecode` would fail to type-check when
   `leanchecker --fresh` replays it.
 
-`tarn audit` still pins `Check.lean` and `IR.lean` alongside the core semantic
-files (`Lang`, `Plain`, `Evm`, `Core`, and `DynamicReturnDef`) so auditors get
-a deterministic seven-file digest, while high-level semantic soundness depends
-only on the core files and the Lean kernel.
+`tarn audit` checks 19 SHA-256 pins under `formal/Tarn/`. It also scans
+project sources and the seven core, IR and checker files (`Lang`, `Plain`,
+`Evm`, `Core`, `DynamicReturnDef`, `IR`, `Check`) for prohibited tokens.
+The remaining files use exact hashes alone because the library defines
+elaborators. They are `Prelude`, `Precompiles` and the following modules in
+`Surface/` – `Pure`, `Types`, `Checked`, `Do`, `For`, `PreludeSpec`, `PreludeABI`,
+`SurfaceAbi`, `Cursor` and `StdDo`.
 
 ## Why frontend lowering also sits outside the TCB
 
@@ -117,9 +120,8 @@ The definitions in Category 1 (`Pure.lean`, `Types.lean`, `Checked.lean`,
 `StdDo.lean`) remain reachable from `Verified.bytecode` at Level 1 because
 `entry` references them directly. Category 2 (`PreludeABI.lean` `route`,
 `Prelude.lean` wrapper generation, and `StdDo.lean` `accesses` / `std_action%`)
-determines how raw `Main.lean` text expands into `entry`; review
-`.tarn/out/<name>.statement.txt` and pin `--statement-sha256` (or run
-`tarn inspect --expanded`) to avoid trusting Category 2. Category 3
+determines how source expands into `entry`. Review those macros once per
+pinned version. Category 3
 (`DynamicReturn.lean` exit proofs and `StdDo.lean` `lint`) never affects
 soundness.
 

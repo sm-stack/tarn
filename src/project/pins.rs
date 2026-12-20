@@ -1,0 +1,84 @@
+//! Reviewed files relative to formal/Tarn. Shared by the build and audit.
+
+pub const CORE: &[(&str, &str)] = &[
+    (
+        "Lang",
+        "4cb3ca0742a657c9a628b09c0f22695c02879e537c1bc3aa68b406a9907576ea",
+    ),
+    (
+        "Plain",
+        "a05764acaf374f76e1338038bef023cf31a53783720ab44f64f7bc8b7eb26dbd",
+    ),
+    (
+        "Evm",
+        "4f74e252f2e270bd8111d60d78a3c84af0fd0cdba358f954d6a095ceccbf766f",
+    ),
+    (
+        "Check",
+        "44af97142eb43edb1f25cd621c3b0496d695b012b0a0915c80e275952476dd3b",
+    ),
+    (
+        "Core",
+        "385f3b51434c044f15eec26e92759508576ce86c973f1c93a5b97bebc2c05112",
+    ),
+    (
+        "DynamicReturnDef",
+        "bd3db4ee04b39b02d24947eb7891a1ef5f7dda503c25f43b73302d1b787d04c1",
+    ),
+    (
+        "IR",
+        "ce755626f5125cc20052302dc30dcbe65291c952d2b60ad8db96f7918144beaf",
+    ),
+];
+
+// These files implement the elaborators prohibited in user source.
+pub const SURFACE: &[(&str, &str)] = &[
+    (
+        "Prelude",
+        "8dd5dea8590f3dd98e25d978ec3e22edc4bf2031a9873890ca8092723b9c828c",
+    ),
+    (
+        "Precompiles",
+        "f7d6c234e36744d63ab2c06b51d50e19fd6e25c966a58bb8a7bcdc1ede85624e",
+    ),
+    (
+        "Surface/Pure",
+        "a4c019948d813958bf844cf8185df20f68534453e814d7ddfdbf9fa2c4e0b9d3",
+    ),
+    (
+        "Surface/Types",
+        "2fec4dd72a6deeb0f4c45dbb9ff427191092578e2078c52841aa9b2923063c95",
+    ),
+    (
+        "Surface/Checked",
+        "c206cd66f4d43d2e0ac5773dbecaef887a462744ffdac32414f13f8fa92ec929",
+    ),
+    (
+        "Surface/Do",
+        "3a165a1d6583635176e6b4ad7a1ffc5649ebe8b60c4deaf7c06615325331a1a9",
+    ),
+    (
+        "Surface/For",
+        "4fb1b19ebf0be8be7e2d6355d95f4d07bccb45c34edede60fd679dd22ff8c907",
+    ),
+    (
+        "Surface/PreludeSpec",
+        "796c9e7a82e69edb0632c2a484fbfd6a7c89696f7a018124be374efb4a8b5165",
+    ),
+    (
+        "Surface/PreludeABI",
+        "f3171d3891b74aa76c6c01a1bb3173e4065fb02978abe15f54ae7a378c2ef7dd",
+    ),
+    (
+        "Surface/SurfaceAbi",
+        "b5b22057365fca2d4f709d74a8c2dcc59de560c1714cff234e58ce28951393d8",
+    ),
+    (
+        "Surface/Cursor",
+        "9cb103a9e4e313d51a7a685bc671434beedad02026c33261646ca1aaacc32183",
+    ),
+    (
+        "Surface/StdDo",
+        "2801d88c5b44c3cff7f259b1008ad073c893111af69ce3525c133ad138650b0f",
+    ),
+];

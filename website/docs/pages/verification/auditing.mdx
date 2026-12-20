@@ -17,39 +17,29 @@ tarn ship
 tarn inspect --expanded
 cast code "$ADDRESS" --rpc-url "$RPC_URL" > deployed.hex
 tarn audit deployed.hex
-# Once you have reviewed .tarn/out/<name>.statement.txt, pin its SHA-256:
-tarn audit --statement-sha256 "$STATEMENT_SHA256" deployed.hex
 ```
-
-Reviewing `.tarn/out/<name>.statement.txt` (emitted automatically by `tarn audit`
-with explicit binders, typeclass instances, universes, and proofs) and pinning
-its digest with `--statement-sha256` lets an auditor skip trusting
-elaboration-time rewrites (`PreludeABI.lean` `route`, `Prelude.lean` wrapper
-generation, and `StdDo.lean` `accesses` / `std_action%`) and verify the exact
-elaborated entry term named in `Verified.bytecode`. `tarn inspect --expanded`
-provides a concise human-readable view of the same entry during development.
 
 Without an argument, `tarn audit` checks `.tarn/out/<name>.hex`. Use the
 **runtime** code at the target address (for proxies, fetch the implementation).
 
-## Pinning the elaborated statement (`--statement-sha256`)
+## Library pins
 
-Every `tarn audit` exports the full elaborated type of `Verified.bytecode` plus
-the transitive project definition closure (including inductives, constructors,
-and recursors) to `.tarn/out/<name>.statement.txt` using Lean's pretty printer
-in fully explicit mode (`pp.fullNames`, `pp.notation=false`, `pp.explicit`,
-`pp.proofs`, `pp.privateNames`, `pp.universes`, `pp.piBinderNames`).
+`tarn audit` checks 19 SHA-256 pins under `formal/Tarn/`. It also scans
+project sources and the seven core, IR and checker files (`Lang`, `Plain`,
+`Evm`, `Core`, `DynamicReturnDef`, `IR`, `Check`) for prohibited tokens.
+The remaining files use exact hashes alone because the library defines
+elaborators. They are `Prelude`, `Precompiles` and the following modules in
+`Surface/` – `Pure`, `Types`, `Checked`, `Do`, `For`, `PreludeSpec`, `PreludeABI`,
+`SurfaceAbi`, `Cursor` and `StdDo`.
 
-- **Fail-closed export**: pretty-printer failures, truncated output (`⋯`),
-  unexpanded project declarations, reserved module roots (`Init`, `Std`, `Lean`,
-  `Tarn`), and custom pretty-printer hooks (`delab`, `formatter`, `parenthesizer`)
-  are rejected.
-- **Third-party auditors**: review `.tarn/out/<name>.statement.txt` once, record
-  its SHA-256 digest, and pass `--statement-sha256 <HEX>` on the CLI on every
-  subsequent audit (relative to the pinned Lean toolchain and Tarn checkout).
-- **Project owners**: you may also set `statement_sha256 = "<HEX>"` in
-  `Tarn.toml` for drift detection; third-party auditors should always pass
-  `--statement-sha256` on the CLI rather than trusting the repository's manifest.
+Category 2 covers pinned library macros (audited once). Review the checked
+arithmetic and ABI macros again when their hashes change. Review your own
+source, imports and `tarn inspect` output on each change. Library pins cannot
+detect changes to a project's handlers or signatures.
+
+**Migration from v0.1.0-beta.1** The explicit statement dump and
+`--statement-sha256` have been removed. Delete the corresponding manifest
+setting and flag from scripts.
 
 ## Dual-kernel audit (`leap-kernel`)
 
@@ -112,15 +102,12 @@ requires both stock `leanchecker --fresh` and `leap-kernel` to accept the proof.
    through `leanchecker --fresh`.
 3. **Strict axiom check** confirming `#print axioms Verified.bytecode` returns
    exactly `[propext, Quot.sound]`.
-4. **Core file pin check and token scan** verifying the seven pinned core, IR,
-   and checker files (`Lang`, `Plain`, `Evm`, `Core`, `DynamicReturnDef`, `IR`,
-   `Check`), rejecting reserved module roots (`Init`, `Std`, `Lean`, `Tarn`),
+4. **Library integrity and source checks** covering all 19 pins,
+   rejecting reserved module roots (`Init`, `Std`, `Lean`, `Tarn`),
    and scanning for prohibited tokens (`sorry`, `axiom`, `#eval`, `term_elab`,
    `tactic`, `delab`, `formatter`, `parenthesizer`).
 5. **Two tamper rejections** confirming the checker refuses altered runtimes.
-6. **Elaborated statement export and optional SHA-256 pin** writing
-   `.tarn/out/<name>.statement.txt` fail-closed and verifying `--statement-sha256`
-   (or `statement_sha256` in `Tarn.toml`) before reporting `Audit passed`.
+6. **Compiled theorem type check** against the entry derived from the source.
 
 ```console
 $ tarn audit deployed.hex

@@ -14,7 +14,7 @@ Usage: tarn <command> [options]
   test [--fuzz N]
   build [--fast] [--runs N] [--verify-ir] [--strict-trials]
   ship [--fast] [--runs N]
-  audit [--checker leanchecker|leap|both] [--statement-sha256 HEX] [file|0xHEX [rom-file|0xHEX]]
+  audit [--checker leanchecker|leap|both] [file|0xHEX [rom-file|0xHEX]]
   export --sol | deploy [--rpc-url URL --broadcast]
 ```
 
@@ -125,18 +125,12 @@ tarn audit
 tarn audit deployed.hex
 tarn audit deployed.hex deployed.rom.hex
 tarn audit --checker both deployed.hex
-tarn audit --statement-sha256 <SHA256> deployed.hex
 ```
 
-Rechecks the proof, writes the fully explicit elaborated statement and entry to
-`.tarn/out/<name>.statement.txt`, and compares runtime bytes with
-`Verified.code`. Use `--checker leanchecker` (default), `--checker leap`, or
-`--checker both` for dual-kernel replay with `leap-kernel`. Pass
-`--statement-sha256 <HEX>` on the CLI to pin the elaborated statement digest
-against a reviewed `.statement.txt` (relative to the pinned Lean toolchain and
-Tarn checkout); `statement_sha256 = "<HEX>"` in `Tarn.toml` is for owner drift
-detection while third-party auditors should pass `--statement-sha256` on the
-CLI. See [Auditing Deployed Bytecode](/verification/auditing).
+Checks 19 library pins, rechecks the compiled theorem and compares runtime
+bytes with `Verified.code`. Use `--checker leanchecker` (default), `--checker leap`,
+or `--checker both` for dual-kernel replay with `leap-kernel`.
+See [Auditing Deployed Bytecode](/verification/auditing).
 
 ### `tarn ship`
 

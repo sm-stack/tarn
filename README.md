@@ -86,11 +86,10 @@ and on-chain `tarn audit deployed.hex`.
 
 - **Translation validation**: an untrusted Rust optimizer searches layouts and
   emits a witness; a sound checker in Lean (`formal/Tarn/Check.lean`) verifies
-  the chosen bytes inside Lean's kernel. `tarn audit` pins the core/IR/checker
-  files (`Lang`, `Plain`, `Evm`, `Core`, `DynamicReturnDef`, `IR`, `Check`),
-  checks `[propext, Quot.sound]`,
-  exports and optionally pins the explicit elaborated statement
-  (`--statement-sha256`), and replays with `leanchecker --fresh` (plus optional
+  the chosen bytes inside Lean's kernel. `tarn audit` checks 19 SHA-256 pins including the
+  [Surface library and macros](CLAUDE.md#trust-boundary) audited once per
+  version, checks `[propext, Quot.sound]`, and replays with
+  `leanchecker --fresh` (plus optional
   `--checker both` dual-kernel replay with `leap-kernel`).
 - **Level 3 zero-compiler-TCB composition**: on `lean-xmss-160`,
   [Composition.lean](benchmarks/lean-xmss-160/bridge/Composition.lean) composes
