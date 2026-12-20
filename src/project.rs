@@ -192,6 +192,20 @@ fn lean_sources(root: &Path) -> Result<Vec<PathBuf>> {
     let mut paths = vec![];
     visit(root, &mut paths)?;
     paths.sort();
+    for path in &paths {
+        let rel = path.strip_prefix(root).unwrap_or(path);
+        if let Some(first) = rel.components().next() {
+            let name = first.as_os_str().to_string_lossy();
+            let top = name.strip_suffix(".lean").unwrap_or(&name);
+            if matches!(top, "Init" | "Std" | "Lean" | "Tarn") {
+                return Err(format!(
+                    "{}: reserved root module name {top}",
+                    path.display()
+                )
+                .into());
+            }
+        }
+    }
     Ok(paths)
 }
 
@@ -1089,4 +1103,18 @@ fn audit_checker_invalid_options() {
             "{err}"
         );
     }
+}
+
+#[test]
+fn lean_sources_reject_reserved_module_roots() {
+    let base = env::temp_dir().join(format!("tarn-reserved-roots-{}", std::process::id()));
+    for bad in ["Tarn.lean", "Tarn/Foo.lean", "Init/Bar.lean", "Std/Baz.lean", "Lean/Qux.lean"] {
+        let _ = fs::remove_dir_all(&base);
+        let file = base.join(bad);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, "def x := 1\n").unwrap();
+        let err = lean_sources(&base).unwrap_err().to_string();
+        assert!(err.contains("reserved root module name"), "{bad}: {err}");
+    }
+    let _ = fs::remove_dir_all(&base);
 }

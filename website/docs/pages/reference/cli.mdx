@@ -132,9 +132,11 @@ Rechecks the proof, writes the fully explicit elaborated statement and entry to
 `.tarn/out/<name>.statement.txt`, and compares runtime bytes with
 `Verified.code`. Use `--checker leanchecker` (default), `--checker leap`, or
 `--checker both` for dual-kernel replay with `leap-kernel`. Pass
-`--statement-sha256 <HEX>` (or set `statement_sha256 = "<HEX>"` in `Tarn.toml`)
-to pin the elaborated statement digest so elaboration rewrites cannot silently
-drift. See [Auditing Deployed Bytecode](/verification/auditing).
+`--statement-sha256 <HEX>` on the CLI to pin the elaborated statement digest
+against a reviewed `.statement.txt` (relative to the pinned Lean toolchain and
+Tarn checkout); `statement_sha256 = "<HEX>"` in `Tarn.toml` is for owner drift
+detection while third-party auditors should pass `--statement-sha256` on the
+CLI. See [Auditing Deployed Bytecode](/verification/auditing).
 
 ### `tarn ship`
 

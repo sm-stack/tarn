@@ -19,6 +19,9 @@ fn audit_rejects_hidden_tokens_and_shadow_declarations() {
         (format!("set_option debug.{option} true").as_str(), format!("token {option}").as_str()),
         ("macro_rules", "token macro_rules"),
         ("run_cmd pure ()", "token run_cmd"),
+        ("@[delab app.add] def fake := 0", "token delab"),
+        ("@[app_delab add] def fake := 0", "token app_delab"),
+        ("@[app_unexpander add] def fake := 0", "token app_unexpander"),
         ("namespace Verified\nnamespace Tarn\ndef Runs (_ : _root_.Tarn.Call) (_ : List Nat) (_ : _root_.Tarn.Outcome) : Prop := True\nend Tarn\nend Verified", "reserved Verified.Tarn"),
     ] {
         fs::write(&main, format!("{good}\n{source}\n")).unwrap();
@@ -189,4 +192,85 @@ fn audit_checks_the_compiled_type_even_with_identical_source() {
     fs::write(&source, original).unwrap();
     let log = tarn(&dir, &["audit"], false);
     assert!(log.contains("wrong kernel type"), "{log}");
+}
+
+#[test]
+fn audit_pins_expanded_statement_tracks_inductives_and_rejects_reserved_roots() {
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("pin");
+    tarn(tmp.path(), &["init", "pin"], true);
+    let main = dir.join("src/Main.lean");
+    let repo_root = std::env::current_dir().unwrap();
+    fs::write(
+        dir.join("Tarn.toml"),
+        format!("name = 'pin'\ntarn_path = '{}'\n", repo_root.display()),
+    )
+    .unwrap();
+    let source = r#"import Tarn.Prelude
+open Tarn.Surface
+
+inductive Mode where
+  | keep
+  | bump
+
+def delta (m : Mode) : U256 :=
+  match m with
+  | .keep => 0
+  | .bump => 1
+
+@[external]
+def compute (a : U256) : Pure U256 := tarn_do
+  let y ← a + delta .bump
+  return y
+"#;
+    fs::write(&main, source).unwrap();
+    tarn(&dir, &["build", "--fast"], true);
+    tarn(&dir, &["verify"], true);
+    let log = tarn(&dir, &["audit", "--test-reuse-lib"], true);
+    assert!(log.contains("out/pin.statement.txt, not pinned"), "{log}");
+    assert!(!dir.join(".tarn/AuditStatement.txt").exists());
+    let stmt_path = dir.join(".tarn/out/pin.statement.txt");
+    let stmt = fs::read_to_string(&stmt_path).unwrap();
+    assert!(stmt.contains("inductive Mode"), "{stmt}");
+    assert!(stmt.contains("Mode.keep") && stmt.contains("Mode.bump"), "{stmt}");
+    assert!(stmt.contains("Tarn.Surface.Checked.instArithmeticU256"), "{stmt}");
+    assert!(!stmt.contains('⋯'), "{stmt}");
+    let pin = log
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("Expanded statement SHA-256 "))
+        .and_then(|s| s.split_whitespace().next())
+        .unwrap()
+        .to_owned();
+    let pinned_log = tarn(
+        &dir,
+        &["audit", "--test-reuse-lib", "--statement-sha256", &pin],
+        true,
+    );
+    assert!(pinned_log.contains("out/pin.statement.txt, pinned"), "{pinned_log}");
+    let wrong = "0".repeat(64);
+    let bad_log = tarn(
+        &dir,
+        &["audit", "--test-reuse-lib", "--statement-sha256", &wrong],
+        false,
+    );
+    assert!(bad_log.contains("expanded statement SHA-256 mismatch"), "{bad_log}");
+    assert!(!bad_log.contains("Audit passed"), "{bad_log}");
+
+    // Renaming the @[external] function changes the selector and breaks the old pin.
+    fs::write(&main, source.replace("def compute ", "def compute2 ")).unwrap();
+    tarn(&dir, &["build", "--fast"], true);
+    tarn(&dir, &["verify"], true);
+    let drifted = tarn(
+        &dir,
+        &["audit", "--test-reuse-lib", "--statement-sha256", &pin],
+        false,
+    );
+    assert!(drifted.contains("expanded statement SHA-256 mismatch"), "{drifted}");
+
+    // Reserved root module names under src/ must be rejected before audit proceeds.
+    fs::create_dir_all(dir.join("src/Tarn")).unwrap();
+    fs::write(dir.join("src/Tarn/Sneaky.lean"), "def x := 1\n").unwrap();
+    let reserved = tarn(&dir, &["audit", "--test-reuse-lib"], false);
+    assert!(reserved.contains("reserved root module name Tarn"), "{reserved}");
 }

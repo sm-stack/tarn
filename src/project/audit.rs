@@ -180,6 +180,9 @@ fn scan(file: &Path, source: &str) -> Result<()> {
                         | "declare_syntax_cat"
                         | "syntax_cat"
                         | "local_macro"
+                        | "delab"
+                        | "app_delab"
+                        | "app_unexpander"
                 ) {
                     return Err(format!(
                         "{}:{}: prohibited Lean token {token}",
@@ -577,6 +580,7 @@ impl Project {
             .ok_or("missing Verified.bytecode statement")?;
         let expanded = fs::read("AuditStatement.txt")
             .map_err(|e| format!("missing expanded audit statement AuditStatement.txt: {e}"))?;
+        let _ = fs::remove_file("AuditStatement.txt");
         let statement_path = format!("out/{}.statement.txt", self.name);
         write_changed(&statement_path, std::str::from_utf8(&expanded)?)?;
         let expanded_sha = verify_statement_pin(
@@ -584,6 +588,11 @@ impl Project {
             self.statement_sha256.as_deref(),
             &statement_path,
         )?;
+        let pin_status = if self.statement_sha256.is_some() {
+            "pinned"
+        } else {
+            "not pinned"
+        };
         println!(
             "Audit passed · {} · {} B identical to Verified.code",
             self.name,
@@ -616,7 +625,7 @@ impl Project {
             Sha256::digest(format!("theorem bytecode {claim}").as_bytes())
         );
         println!(
-            "  Expanded statement SHA-256 {expanded_sha} ({statement_path})"
+            "  Expanded statement SHA-256 {expanded_sha} ({statement_path}, {pin_status})"
         );
         println!(
             "  Clean source scan · {} project files + {} core files",
@@ -682,7 +691,16 @@ mod tests {
         assert!(check("/- unclosed").is_err());
         check("def eval := 1\n#check eval\n#evaluate eval -- #eval").unwrap();
         assert!(check("#\n eval 1").is_err());
-        for token in ["sorry", "axiom", "native_decide", "admit", "unsafe"] {
+        for token in [
+            "sorry",
+            "axiom",
+            "native_decide",
+            "admit",
+            "unsafe",
+            "delab",
+            "app_delab",
+            "app_unexpander",
+        ] {
             let e = check(&format!("/- note -/\nby {token}")).unwrap_err();
             assert!(e.to_string().contains("src/X.lean:2"));
             check(&format!(
