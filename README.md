@@ -41,14 +41,14 @@ runtime sizes exclude creation code.
 | [leanXMSS-160](benchmarks/lean-xmss-160/README.md) | Post-Quantum | **14,785** | Upstream Geas (19,635 on `key0_0`) | **-24.70%** | 8,653 B |
 | [leanSPHINCS-144](benchmarks/lean-sphincs-144/README.md) | Post-Quantum | **70,642** | Official Solidity (81,822) · ZeroDev asm (70,681) | **-13.7% / -39 gas** | 21,690 B |
 | [leanSPHINCS-160](benchmarks/lean-sphincs-160/README.md) | Post-Quantum | **79,204** | Upstream Solidity (90,020, 10-call mean) | **-12.0%** | 24,558 B |
-| [ML-DSA-44](benchmarks/mldsa/README.md) | Post-Quantum | **1,605,911** | Fireblocks Solidity (1,725,817, 100-KAT mean) | **-6.95%** | 19,843 B |
+| [ML-DSA-44](benchmarks/mldsa/README.md) | Post-Quantum | **1,597,079** | Fireblocks Solidity (1,725,817, 100-KAT mean) | **-7.46%** | 19,831 B |
 | [Falcon-512](benchmarks/falcon512/README.md) | Post-Quantum | **829,083** | ZKNOX `ETHFALCON` hand-tuned Yul (1,337,449, 100-KAT mean) | **-38.01%** | 4,675 B |
 | [Airbender v3](benchmarks/airbender/README.md) | ZK (STARK) | **3,218,268** | ZKsync published generated Yul (3,656,477, wrapped) | **-11.98%** | 44,324 B (3) |
 | [Ziren STARK](benchmarks/ziren/README.md) | ZK (STARK) | **9,542,016** | OPSuccinct Solidity (10,580,055 raw · 13.7× smaller deploy) | **-9.81%** | 48,233 B (3) |
 | [Lighter PLONK](benchmarks/zklighter/README.md) | ZK (PLONK) | **354,160** | Lighter Solidity (357,074 · 95.2% precompile-bound) | **-0.82%** | 10,281 B |
 | [Curve StableSwap-NG](benchmarks/curve-stableswap/README.md) | DeFi | **35,626** | `solc 0.8.30 --via-ir` (74,150 across 13 fixtures) | **-52.0%** | 2,272 B |
 | [Broadcaster](benchmarks/broadcaster/README.md) | Storage Proof | **191,844** | Open Intents Solidity (796,502, mainnet slot 2) | **-75.9% (4.15×)** | 3,629 B |
-| [Nitro P-384](benchmarks/nitro-p384/README.md) | ECDSA | **13,866,000** | Base Solidity hinted (24,749,459, 5 sigs) · hintless Jacobian: 27,183,950 (-98.15% calldata) | **-43.97%** | 4,017 B / 4,896 B |
+| [Nitro P-384](benchmarks/nitro-p384/README.md) | ECDSA | **13,866,000** | Base Solidity hinted (24,749,459, 5 sigs) · hintless Jacobian: 27,172,430 (-98.15% calldata) | **-43.97%** | 4,017 B / 4,894 B |
 
 Full methodology, encoding notes, tradeoffs (such as `leanXMSS-160` vs upstream
 Geas, `Airbender` wrapped vs raw, and `Falcon-512` on-chain decompression),
@@ -87,20 +87,30 @@ and on-chain `tarn audit deployed.hex`.
 - **Translation validation**: an untrusted Rust optimizer searches layouts and
   emits a witness; a sound checker in Lean (`formal/Tarn/Check.lean`) verifies
   the chosen bytes inside Lean's kernel. `tarn audit` pins the five core files
-  (`Lang`, `Plain`, `Evm`, `Core`, `Check`), checks `[propext, Quot.sound]`, and
-  replays with `leanchecker --fresh`.
+  (`Lang`, `Plain`, `Evm`, `Core`, `Check`), checks `[propext, Quot.sound]`,
+  exports and optionally pins the explicit elaborated statement
+  (`--statement-sha256`), and replays with `leanchecker --fresh` (plus optional
+  `--checker both` dual-kernel replay with `leap-kernel`).
+- **Level 3 zero-compiler-TCB composition**: on `lean-xmss-160`,
+  [Composition.lean](benchmarks/lean-xmss-160/bridge/Composition.lean) composes
+  Ethereum's [EthLib](bridges/ethlib/README.md) frame execution with the shared
+  148-line [SolidityABI](bridges/abi/README.md) codec and upstream
+  `ethereum/lean-xmss` `Spec.verify` (zero `Tarn.*`, `Verified.*`, or
+  per-contract ABI definitions in the theorem statement, enforced by a
+  build-time closure guard).
 - **Current scope**: stateless `Pure` contracts today (verifiers, math kernels,
   precompiles, multi-contract satellite splits). Contract storage (`SLOAD`/
   `SSTORE`), storage-reading `View` methods, events (`LOG*`), `msg.sender`, and
   state-modifying `CALL` are not yet supported; stateful `View`/`Tx`,
   Glamsterdam, and Hegota EIP-8141 Frame transactions are on the
-  [roadmap](https://sm-stack.github.io/tarn/reference/roadmap).
+  [roadmap](https://sm-stack.github.io/tarn/reference/limits#roadmap).
 - **Model boundaries**: `Verified.bytecode` proves gasless functional
   equivalence under `Evm.lean`. Gas sufficiency, physical memory limits, the
   1,024-word stack limit, and EIP-150 63/64 `STATICCALL` gas forwarding sit
   outside the theorem (generated code reverts on status `0` by default;
   `Precompiles.tryWord` explicitly opts into local fallback). See
-  [TCB & Limits](https://sm-stack.github.io/tarn/verification/tcb) and the
+  [TCB & Axiom Policy](https://sm-stack.github.io/tarn/verification/tcb-and-axioms),
+  the [shared ABI codec](bridges/abi/README.md), and the
   [EthLib Osaka bridge](bridges/ethlib/README.md).
 
 ## AI Agent Skills (Claude Code & Codex)
@@ -125,6 +135,7 @@ Or install directly inside Claude Code as a plugin:
 | [formal/](formal/) | Lean 4 semantics, `tarn_do` frontend, checker, soundness proofs, and `Tarn.Spec` |
 | [evmrun/](evmrun/) | Local revm execution and gas profiler |
 | [benchmarks/](benchmarks/README.md) | 11 verified benchmarks with fixtures and reproduction scripts |
+| [bridges/](bridges/ethlib/README.md) | Optional external EthLib EVM bridge (`bridges/ethlib`) and shared 148-line ABI codec (`bridges/abi`) |
 | [examples/](examples/README.md) | Worked contracts and low-level kernels |
 | [tests/](tests/) | Kernel suites and compiler regression fixtures |
 | [website/](website/) | Public Vocs documentation site (isolated from compiler builds) |

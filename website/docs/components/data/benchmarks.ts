@@ -95,7 +95,7 @@ export const benchmarks: Benchmark[] = [
     tradeoffs: [
       'Tarn saves 24.97% across six valid calls. CREATE costs 1,764,927 gas vs 188,217 for Geas.',
     ],
-    note: 'The bridge proves that a return of one implies valid ABI and upstream acceptance under matching Keccak.',
+    note: 'Level 3 composition proves EthLib frame execution returning one implies strict shared SolidityABI decoding and upstream acceptance.',
     href: '/benchmarks/lean-xmss-160',
     source: `${repo}/lean-xmss-160`,
   },
@@ -187,7 +187,7 @@ export const benchmarks: Benchmark[] = [
     measurements: [
       {
         label: '100 KATs, mean',
-        tarn: 1_605_911,
+        tarn: 1_597_079,
         baseline: {
           name: 'Fireblocks',
           kind: 'Solidity',
@@ -196,11 +196,11 @@ export const benchmarks: Benchmark[] = [
             'https://github.com/fireblocks-labs/evm-ml-dsa-verifier/tree/cca262b537a5ac2ee55efb427e5c61de0308e566',
           repoLabel: 'fireblocks-labs/evm-ml-dsa-verifier',
         },
-        delta: '-6.95%',
+        delta: '-7.46%',
       },
       {
         label: 'Seed call, adapted',
-        tarn: 1_131_367,
+        tarn: 1_122_535,
         baseline: {
           name: 'Fireblocks',
           kind: 'Solidity',
@@ -209,15 +209,15 @@ export const benchmarks: Benchmark[] = [
             'https://github.com/fireblocks-labs/evm-ml-dsa-verifier/tree/cca262b537a5ac2ee55efb427e5c61de0308e566',
           repoLabel: 'fireblocks-labs/evm-ml-dsa-verifier',
         },
-        delta: '-7.11%',
+        delta: '-7.83%',
       },
-      { label: 'Seed call, kernel only', tarn: 1_124_853 },
+      { label: 'Seed call, kernel only', tarn: 1_116_021 },
     ],
-    runtime: '19,843 B kernel',
+    runtime: '19,831 B kernel',
     proofModules: '38',
     forge: '15/15',
     tradeoffs: ['Adapted figures include a 483 B Solidity adapter outside the theorem.'],
-    note: 'Faster than Fireblocks on 100/100 KATs (mean 1,605,911 vs 1,725,817 gas; 160.59M vs 172.58M total).',
+    note: 'Faster than Fireblocks on 100/100 KATs (mean 1,597,079 vs 1,725,817 gas; 159.71M vs 172.58M total).',
     href: '/benchmarks/pqc-and-crypto',
     source: `${repo}/mldsa`,
   },
@@ -510,10 +510,10 @@ export const benchmarks: Benchmark[] = [
       },
       {
         label: 'Jacobian, hintless (5 sigs)',
-        tarn: 27_183_950,
+        tarn: 27_172_430,
       },
     ],
-    runtime: '4,017 B hinted · 4,896 B Jacobian',
+    runtime: '4,017 B hinted · 4,894 B Jacobian',
     proofModules: '33 hinted · 32 Jacobian',
     forge: '18/18',
     tradeoffs: [

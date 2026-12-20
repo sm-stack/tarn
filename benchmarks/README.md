@@ -11,13 +11,13 @@ sizes exclude creation code.
 | [Falcon-512](falcon512/README.md) · ETHFALCON 100 KATs / KAT 16 | 829,083 mean / 827,495 KAT 16 | 4,675 B | ZKNOX `ZKNOX_ethfalcon.sol` (Solidity + hand-tuned Yul, `solc 0.8.25`, 10k runs, Osaka) used 1,337,449 mean (−38.01% for Tarn) and 1,335,452 on KAT 16 (−38.04%) in 7,136 B. Tarn uses packed calldata and decompresses `s2` on-chain; ZKNOX uses Solidity ABI with pre-decompressed `s2`. | 10 | 3/3 |
 | [leanSPHINCS-144](lean-sphincs-144/README.md) · `key0_0` | 70,642 | 21,690 B | 13.7% below official Solidity (81,822) and 39 gas below hand-tuned ZeroDev (70,681). The `kat` fixture used 70,629 gas. | 219 | 4/4 |
 | [leanSPHINCS-160](lean-sphincs-160/README.md) · `key0_0` | 79,193 | 24,558 B | Ten valid calls averaged 79,203.9 gas vs 90,019.8 for Solidity (−12.0%). Solidity rejected bad checksums more cheaply by exiting early. Only 18 B remain under EIP-170. | 190 | 12/12 |
-| [ML-DSA-44](mldsa/README.md) · `seed` | 1,124,853 kernel / 1,131,367 adapted | 19,843 B kernel | Tarn used less gas on 100/100 KATs, totaling 160,591,095 gas vs 172,581,722 for Fireblocks (−6.95%). | 38 | 15/15 |
+| [ML-DSA-44](mldsa/README.md) · `seed` | 1,116,021 kernel / 1,122,535 adapted | 19,831 B kernel | Tarn used less gas on 100/100 KATs, totaling 159,707,895 gas vs 172,581,722 for Fireblocks (−7.46%). | 38 | 15/15 |
 | [Lighter BLS12-381 PLONK](zklighter/README.md) · batches 293213 and 293211 | 354,160 | 10,281 B | Solidity used 357,074 gas (−0.82% for Tarn) and 8,073 B. | 55 per key | 12/12 |
 | [Ziren STARK](ziren/README.md) · `CompactShrink` | **9,542,016** raw / 9,845,147 Mode 3 | 48,233 B across 3 contracts | OPSuccinct used 10,580,055 gas raw (−9.81% for Tarn) and 10,790,610 in Mode 3 (−8.76%). | 257 | 5/5 |
 | [Airbender v3](airbender/README.md) · `ethproofs_soundcalc` | **3,218,268** wrapped / 3,056,007 raw | 43,734 B across 2 contracts (raw) | The wrapped call used 3,218,268 gas vs 3,656,477 for ZKsync’s published verifier (generated Yul via `solc --via-ir`, −11.98%). The raw figure (−16.42%) omits the adapter and first registry mark. | 153 | 54/54 |
 | [Curve StableSwap-NG Math](curve-stableswap/README.md) · 13 fixtures covering `get_D`, `get_y` and `get_y_D` on 2-, 3- and 4-coin pools plus `exp` | 35,626 total | 2,272 B | Solidity 0.8.30 (`--via-ir`) used 74,150 gas (−52.0% for Tarn) and 2,825 B. | 11 | 14/14 (5 × 512 = 2,560 fuzz runs) |
 | [leanXMSS-160](lean-xmss-160/README.md) · `key0_0` | 14,785 | 8,653 B | Tarn saved 24.70% against Geas (19,635 gas in 780 B). On six valid calls Tarn used 88,435 gas vs 117,872 (−24.97%). | 67 | 4/4 |
-| [Nitro P-384](nitro-p384/README.md) · 5 signatures | 13,866,000 hinted (~2.77M/sig) / 27,183,950 Jacobian (~5.44M/sig) | 4,017 B / 4,896 B | Hinted saved 43.97% vs Base Solidity (24,749,459). Jacobian is a separate hintless mechanism (2,580 B calldata, −98.15% vs hinted; no hintless baseline in Base). | 33 / 32 | 18/18 combined |
+| [Nitro P-384](nitro-p384/README.md) · 5 signatures | 13,866,000 hinted (~2.77M/sig) / 27,172,430 Jacobian (~5.43M/sig) | 4,017 B / 4,894 B | Hinted saved 43.97% vs Base Solidity (24,749,459). Jacobian is a separate hintless mechanism (2,580 B calldata, −98.15% vs hinted; no hintless baseline in Base). | 33 / 32 | 18/18 combined |
 
 <details>
 <summary>Audited runtime SHA-256 digests</summary>
@@ -27,7 +27,7 @@ sizes exclude creation code.
 | Broadcaster | `97030fb1322f7750aa3372b465751e82ecf829ab07315d7fd6cab26f97842fb7` |
 | Falcon-512 | `0ecae535863f9047f147294eea6d81c971cded1e2af1acf41ba186e3bbbd74c1` |
 | Curve StableSwap-NG Math | `e9d5c34a8d87c8f89ca399ba9774816eb1d9098500137ed3beecc932f6ae821a` |
-| ML-DSA-44 | `7a0d3c7c0beabc64c0d91c1968172a676a498506812fc86f32609ae962532a49` |
+| ML-DSA-44 | `c7b13e3fcfc064aec27bc38dcd0de1155e391f21e6764a163e86e139ea8df426` |
 | Lighter · Ethereum | `4a8056fa5d253eb78990f91290aa7bd32c0c4958f2f465840fecf29632992d2d` |
 | Lighter · GitHub | `c00a634b38445c4a175034123042348ab0d3fddda3d54f2a2a607aba4595bc7a` |
 | Ziren · Main | `9b6fce513e75ae96e7642c55dffca09f2a2804232ac6bd5cd1ce847d5be695e3` |
@@ -37,7 +37,7 @@ sizes exclude creation code.
 | Airbender · satellite | `5694fe1e3841d3e00b5d4f9885200a3555f0e5f141d73882c220a7188ba09419` |
 | leanXMSS-160 | `fd5127abd44d341169d37439ea311185cd3d609d4727441f5ab1eeb67a2b891c` |
 | Nitro P-384 · hinted | `dcf29960018f03a96d5eab70885f567f0be061b992f8e71936b072c98f740bc0` |
-| Nitro P-384 · Jacobian | `2f077403e3b855fe9622b513543288c9ebfb227dbd0c74deafa469539d84582e` |
+| Nitro P-384 · Jacobian | `d2f4d8bc53ff60d6e5e5578bc0376e660763aefe02070b7aa1eebb98a54fd27f` |
 
 </details>
 
@@ -70,8 +70,8 @@ require separate evidence.
   return of one, assuming matching Keccak. Signers must track leaf use.
 - **ML-DSA-44** includes a separate 483 B Solidity adapter in the adapted
   seed and KAT comparisons. The adapter lies outside the theorem. With it,
-  Tarn saved 86,578 gas on the seed call against Fireblocks (1,217,945 gas)
-  and 11,990,627 gas across the 100 KATs. Both implementations use prepared
+  Tarn saved 95,410 gas on the seed call against Fireblocks (1,217,945 gas)
+  and 12,873,827 gas across the 100 KATs. Both implementations use prepared
   keys. Measurements exclude registration, key preparation and deployment.
 - **Lighter** spends 95.2% of execution gas on precompiles for batch 293213.
   Both proofs pass with the Ethereum mainnet key and fail with the GitHub
