@@ -22,13 +22,13 @@ statement (and at Level 3, the shared 148-line `SolidityABI` codec plus EthLib).
 
 ## End-to-end example: `leanSPHINCS-160` soundness bridge
 
-The repository's [leanSPHINCS-160 bridge](https://github.com/sm-stack/tarn/blob/main/benchmarks/lean-sphincs-160/bridge/Bridge.lean)
+The repository's [leanSPHINCS-160 functional bridge](https://github.com/sm-stack/tarn/blob/main/benchmarks/lean-sphincs-160/bridge/Functional.lean)
 connects the compiled 24,558 B EVM runtime directly to the upstream
 [ethereum/lean-sphincs](https://github.com/ethereum/lean-sphincs/tree/27c690a43fef4df2077002ab50bbbd0fd5c79f49)
-specification and its Mathlib cryptographic security theorems:
+specification (while [Bridge.lean](https://github.com/sm-stack/tarn/blob/main/benchmarks/lean-sphincs-160/bridge/Bridge.lean) connects the upstream Mathlib security theorems and [Composition.lean](https://github.com/sm-stack/tarn/blob/main/benchmarks/lean-sphincs-160/bridge/Composition.lean) composes with EthLib):
 
 ```lean
--- From benchmarks/lean-sphincs-160/bridge/Bridge.lean
+-- From benchmarks/lean-sphincs-160/bridge/Functional.lean
 theorem bytecode_returns_one_implies_spec_true (cd : Call) (oracle : Matches cd)
     (ok : Runs cd Verified.code (Outcome.of (.ok [1]))) :
     ValidABI cd ∧ run concrete (Spec.verify (publicKey cd) (payload cd) (signature cd)) = true := by

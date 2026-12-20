@@ -17,4 +17,26 @@ path = "contract"
 
 [[lean_lib]]
 name = "Bridge"
-roots = ["Oracle", "Encoding", "Layout", "Predicates", "Recovery", "VerifySpec", "Concrete", "Sum", "Packing", "Address", "Paths", "RecoverEvm", "LayerEvm", "Entry", "Bridge"]
+roots = ["Oracle", "Encoding", "Layout", "Predicates", "Recovery", "VerifySpec", "Concrete", "Sum", "Packing", "Address", "Paths", "RecoverEvm", "LayerEvm", "Entry", "Functional", "Bridge"]
+
+# Optional Level 3 target. Reuse this package's single tarn dependency.
+[[lean_lib]]
+name = "EthLib"
+srcDir = "../../../bridges/ethlib/.upstream"
+requiresModuleSystem = true
+
+[[lean_lib]]
+name = "Osaka"
+srcDir = "../../../bridges/ethlib"
+roots = []
+globs = ["Bridge.+"]
+allowNonModules = true
+
+[[lean_lib]]
+name = "Composition"
+roots = ["Runtime", "FrameABI", "KeccakEquiv", "KeccakBytes", "KeccakHash", "Composition"]
+allowNonModules = true
+
+[[lean_lib]]
+name = "SolidityABI"
+srcDir = "../../../bridges/abi"

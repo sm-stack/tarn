@@ -58,9 +58,10 @@ require separate evidence.
   change the ranking.
 - **leanSPHINCS-160** covers 37 vectors and 552,000 single-bit mutations.
   SHA-256 digests of the Correctness and Security files match upstream
-  `ethereum/lean-sphincs/formal`. The [soundness bridge](lean-sphincs-160/bridge/Bridge.lean)
+  `ethereum/lean-sphincs/formal`. The [functional bridge](lean-sphincs-160/bridge/Functional.lean)
   proves that for every call with matching oracles, returning one
-  implies valid ABI input and upstream acceptance. Exact boolean equivalence
+  implies valid ABI input and upstream acceptance (and [Composition.lean](lean-sphincs-160/bridge/Composition.lean)
+  composes it end-to-end with EthLib and the shared `SolidityABI` codec). Exact boolean equivalence
   requires canonical calls.
 - **leanXMSS-160** uses the same three dynamic ABI arguments as upstream
   Geas. Inlining 80 chains saves execution gas on every valid fixture.

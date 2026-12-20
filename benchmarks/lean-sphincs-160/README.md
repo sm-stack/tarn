@@ -109,7 +109,7 @@ The [Mathlib bridge](#optional-lean-bridge) rebuilt successfully against
 the Tarn library on `main`. Its graph and frame list matched the exports
 in `.tarn/` byte for byte. All six `#guard_msgs` axiom checks passed for
 the three upstream theorems, `Verified.bytecode` and the two bytecode
-theorems in [Bridge.lean](bridge/Bridge.lean).
+theorems in [Functional.lean](bridge/Functional.lean).
 
 ## Reproduce
 
@@ -175,7 +175,7 @@ a different runtime changes the proof part count, match the wrapper's
 
 ### What the bridge proves
 
-[Bridge.lean](bridge/Bridge.lean) connects the generated `Verified.bytecode`
+[Functional.lean](bridge/Functional.lean) connects the generated `Verified.bytecode`
 to upstream's executable verifier. In Tarn's EVM semantics, every successful
 return of one implies both the ABI checks and acceptance by upstream.
 
@@ -211,12 +211,13 @@ The supporting proofs in namespace `Bridge` connect the following steps.
 | `standard_verifier`, `standard_correctness` | Identify the verifier in `Spec.scheme .standard` and specialize upstream's `correctness .standard`. |
 
 <details>
-<summary>All 109 theorem declarations in the bridge sources</summary>
+<summary>All 109 theorem declarations in the default bridge</summary>
 
 | Module | Theorems in namespace `Bridge` |
 | --- | --- |
 | [Address](bridge/Address.lean) | `join`, `header_word`, `header_eq`, `zero_suffix`, `fors_suffix`, `chain_header`, `chain_suffix`, `tree_suffix` |
-| [Bridge](bridge/Bridge.lean) | `chunks_ok`, `standard_verifier`, `standard_correctness`, `accepts_equiv_upstream`, `entry_equiv_upstream`, `bytecode_equiv_upstream`, `bytecode_returns_one_implies_spec_true` |
+| [Bridge](bridge/Bridge.lean) | `standard_verifier`, `standard_correctness` |
+| [Functional](bridge/Functional.lean) | `chunks_ok`, `accepts_equiv_upstream`, `entry_equiv_upstream`, `bytecode_equiv_upstream`, `bytecode_returns_one_implies_spec_true` |
 | [Concrete](bridge/Concrete.lean) | `concrete_forward` |
 | [Encoding](bridge/Encoding.lean) | `snoc`, `bound`, `be_succ`, `roundtrip`, `be_length`, `number_be`, `number_append`, `number_take`, `number_drop`, `be_inj` |
 | [Entry](bridge/Entry.lean) | `accepts_eq`, `decode`, `accepted_root`, `revert_view` (private), `pass` (private), `decode_success` |
@@ -259,3 +260,86 @@ probability by q × 2⁻¹⁵⁹, counting direct and final verification queries
 154, 148, 144 and 140 bits for up to 2¹⁰, 2²⁰, 2³⁰ and 2⁴⁰ users respectively.
 The bridge proves functional equivalence under concrete Keccak. It does
 not establish a random permutation security bound for a fixed permutation.
+
+## Level 3 EthLib execution
+
+[Composition.lean](bridge/Composition.lean) relates the 24,558-byte runtime
+to upstream `leanSphincs.Spec.verify` evaluated with concrete Keccak.
+It imports the functional bridge directly. The default [Bridge](bridge/Bridge.lean)
+also checks upstream correctness and security theorems.
+All three frame theorems in `Bridge.Fusaka` assume `Osaka.Executes msg s u g z`,
+`runtime = Osaka.bytes msg.code` and `z.error = none`. The bridge defines
+`Executes` at the EVM frame after message setup. It does not establish entry
+through EthLib's top-level `processMessage` or a full transaction.
+
+* **`frame_canonical_equiv`** assumes zero call value and the shared
+  `SolidityABI.encodeCall` encoding of the five arguments described above.
+  The seed, root and final eight message bytes include explicit right
+  padding inside their bytes32 words. For these 6,980-byte calls the
+  output is exactly `encodeTuple [.uint 256] [.num decision.toNat]`,
+  where `decision` is `run concrete (Spec.verify (seed ++ root) (m₀ ++ m₁) sig.data.toList)`.
+  This covers both the zero and one results.
+* **`frame_acceptance_canonical`** uses a successful strict
+  `SolidityABI.decodeCall` with the same field constraints. Returning one
+  is equivalent to that decision being true. Both directions require a
+  successful frame. Neither establishes gas sufficiency or existence of
+  a successful execution for every valid signature.
+* **`frame_acceptance`** assumes only the common hypotheses and a return
+  word of one. It proves zero call value, an in-bounds signature and
+  upstream acceptance. It takes 20 bytes at offsets 4 and 36 for the key,
+  32 and 8 bytes at 68 and 100 for the message, and 6,772 bytes starting
+  at 36 plus the big-endian word at 132. The entry permits relocated or
+  unaligned signatures and trailing data, so this implication is one-way
+  and makes no claim of strict decoding. The proof internally recovers
+  `ValidABI` (declared length 6,772, zero right-padding on seed, root and
+  tail words, and `offset < 2^64`), while the public conclusion states the
+  value, bounds and upstream verification properties directly. The modular
+  calldata size is
+  bounded above by the actual byte length, which suffices for these reads.
+
+[Runtime.lean](bridge/Runtime.lean) checks the literal against the verified
+bytecode and scans instruction boundaries for calls and external code
+reads. [KeccakHash.lean](bridge/KeccakHash.lean) proves equality of the two
+Keccak digests for arbitrary byte arrays. The proof adapts the XMSS bridge
+to the upstream leanSphincs namespace. The Osaka wrappers discharge input
+and execution conditions internally. A build-time guard traverses all
+three statements, following types, non-theorem bodies and inductive
+families. It rejects Tarn and Verified constants and allows only the
+listed Bridge definitions and their generated auxiliaries.
+
+| Local statement boundary | Definitions | Lines |
+| --- | --- | ---: |
+| Shared ABI | Entire [SolidityABI.lean](../../bridges/abi/SolidityABI.lean), counted once | 148 |
+| Osaka Decode and Loop | `Frame` 1, `Msg` 1, `children` 5, `execute` 2 | 9 |
+| Osaka Frame and Memory | `start` 2, `Executes` 2, `bytes` 1 | 5 |
+| Oracle and Concrete | `run` 1, `concrete` 4 | 5 |
+| Runtime | `runtimeNumber` 6 including elaborator, `runtime` 2 | 8 |
+| **Total** | **148 shared codec lines plus 27 definition lines** | **175** |
+
+Counts use declaration spans outside the codec, excluding imports,
+separators, proofs and theorem statements. Review the field lengths and
+offsets in the statements themselves as well. The external TCB includes
+[EthLib 8af1eef](https://github.com/ethereum/EthLib/tree/8af1eef8b3de9fdff4fffbb64de9d969cf6f5b9e),
+[ethereum/lean-sphincs 27c690a](https://github.com/ethereum/lean-sphincs/tree/27c690a43fef4df2077002ab50bbbd0fd5c79f49),
+the VCVio and Mathlib definitions reached by the Spec, and the Lean 4
+kernel. The axiom guards expect no axioms for `Bridge.runtime_local`
+and `Bridge.Fusaka.runtime_eq`, and exactly
+`[propext, Classical.choice, Quot.sound]` for the three frame theorems.
+
+After generating the contract and preparing the optional Lean bridge cache
+above, run from the repository root. This optional target is outside CI,
+`make check`, `make check-bridge` and the default benchmark bridge build.
+
+```sh
+export LEAN_NUM_THREADS=2 CHECK_JOBS=2 CARGO_BUILD_JOBS=2 RAYON_NUM_THREADS=2
+bridges/ethlib/fetch.sh
+make -C benchmarks/lean-sphincs-160 check-composition
+cast keccak "0x$(cat benchmarks/lean-sphincs-160/.tarn/out/sphincs160.hex)"
+cast sig 'verify(bytes32,bytes32,bytes32,bytes32,bytes)'
+```
+
+The target runs `lake build Composition` and
+`lake env leanchecker --fresh Composition`. EthLib evaluation checks
+the runtime EXTCODEHASH
+`0x3bb9abcd61620f4989e9ec7f60ce6c40412b0eb01c631c7bd2dad713b533927f`
+and selector `0xf2fd7e98` against the Foundry values.
