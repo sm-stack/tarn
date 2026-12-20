@@ -10,7 +10,7 @@ export type PinnedFile = {
 export const pinnedFiles: PinnedFile[] = [
   {
     file: 'Lang.lean',
-    role: 'Calls, chain inputs, words and outcomes',
+    role: 'Calls, chain inputs, signed word ops, and outcomes (~150 lines used by Evm.lean; internal IR only applies to low-level Build kernels)',
     layer: 'core',
   },
   {
@@ -54,9 +54,9 @@ export const outside: Outside[] = [
     why: 'Proves a kernel-checked equality (f.stdCore) from Lean standard do to Tarn.Core.',
   },
   {
-    name: 'Macros and linter',
-    where: 'Prelude.lean · Forward.lean · StdDo.lean',
-    why: 'Lints forbidden syntax and delegates control flow to Lean standard do. Inspect with tarn inspect --expanded.',
+    name: 'Macros, ABI Keccak, and linter',
+    where: 'Prelude.lean · PreludeABI.lean · Forward.lean · StdDo.lean',
+    why: 'Computes 4-byte selectors at macro time, lints forbidden syntax, and delegates control flow to Lean standard do. Inspect with tarn inspect --expanded.',
   },
   {
     name: 'solc',
