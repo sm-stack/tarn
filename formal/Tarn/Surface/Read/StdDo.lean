@@ -488,8 +488,8 @@ def normalize (v : Expr) : MetaM Simp.Result := do
             (used.contains ``Array.set! || used.contains ``throw)) then
           return .visit {expr := body.instantiate1 val}
       if ty.isConstOf ``Bool || val.isLambda || (!legacy && val.isFVar) ||
-          [``Prod.fst, ``Prod.snd, ``MProd.fst, ``MProd.snd, ``Prod.mk, ``List.toArray].any val.isAppOf ||
-          (ty.isAppOf ``Array && (val.isAppOf ``Surface.mapRange || val.getUsedConstants.contains ``Array.push)) then
+          [``Prod.fst, ``Prod.snd, ``MProd.fst, ``MProd.snd, ``Prod.mk].any val.isAppOf ||
+          inlineArray ty val body then
         return .visit {expr := body.instantiate1 val}
     -- The Core reader needs literal constants and exposed Boolean guards.
     if let .const c _ := e then

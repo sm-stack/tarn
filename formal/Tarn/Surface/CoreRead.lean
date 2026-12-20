@@ -200,6 +200,26 @@ def tableCertificate? (a : Expr) : MetaM (Option (Expr × Expr)) := do
 
 def literal (n : Nat) : Expr := mkApp (mkConst ``E.num) (mkRawNatLit n)
 
+-- Packed hashes need their array producer exposed. Follow the unique use
+-- through lets, but never move an allocation under a loop or continuation.
+def linearUse (body : Expr) (idx : Nat := 0) : Bool :=
+  if !body.hasLooseBVar idx then true else
+  match body with
+  | .bvar _ => true
+  | .mdata _ b | .proj _ _ b => linearUse b idx
+  | .app f a =>
+    if f.hasLooseBVar idx then !a.hasLooseBVar idx && linearUse f idx
+    else linearUse a idx
+  | .letE _ t v b _ =>
+    !t.hasLooseBVar idx &&
+      (if v.hasLooseBVar idx then !b.hasLooseBVar (idx + 1) && linearUse v idx
+       else linearUse b (idx + 1))
+  | _ => false
+
+def inlineArray (ty val body : Expr) : Bool :=
+  ty.isAppOf ``Array && (val.isAppOf ``List.toArray || val.isAppOf `Tarn.Surface.mapRange ||
+    val.getUsedConstants.contains ``Array.push) && linearUse body
+
 -- Apply the environment once, without touching a continuation's body.
 partial def applyCall (x cd : Expr) : Expr :=
   match x.consumeMData with

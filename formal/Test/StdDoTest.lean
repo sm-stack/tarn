@@ -437,6 +437,37 @@ def limbArrayRead (x : Nat) : Pure Limb := tarn_do
     return pos
 plain_kernel limbArrayRead
 
+def sharedTable (x : Nat) : Pure Nat := tarn_do
+  let table := #[x, 1, 2, 3]
+  let mut acc := 0
+  unchecked do
+    for i in [0:2] do
+      acc := wadd acc (wadd table[i] table[wadd i 1])
+    return acc
+plain_kernel sharedTable
+
+def readLane (xs : Array Nat) (i : Nat) : Pure Nat := tarn_do
+  let some w ← Tarn.Core.preArray .bls12G1Msm xs 0 xs.size i | revert! stringPayload "msm"
+  return w
+
+def fourLanes (xs : Array Nat) : Pure (Nat × Nat × Nat × Nat) := tarn_do
+  return (← readLane xs 1, ← readLane xs 2, ← readLane xs 3, ← readLane xs 4)
+
+def sharedInput (x : Nat) : Pure (Nat × Nat × Nat × Nat) := tarn_do
+  return ← fourLanes #[x, 2, 3, 4, 5]
+plain_kernel sharedInput
+
+-- Both programs should allocate one input buffer outside any loop.
+private def bufferLoopFlags : Ap → List Bool
+  | .ret _ => []
+  | .arr _ (.anew ..) k => false :: bufferLoopFlags k
+  | .loop _ _ _ _ _ _ b _ k => (bufferLoopFlags b).map (fun _ => true) ++ bufferLoopFlags k
+  | .join _ a b _ _ k => bufferLoopFlags a ++ bufferLoopFlags b ++ bufferLoopFlags k
+  | .arr _ _ k | .word _ _ k | .req _ _ _ _ k | .call _ _ _ _ k => bufferLoopFlags k
+
+#guard bufferLoopFlags sharedTable.raw == [false]
+#guard bufferLoopFlags sharedInput.raw == [false]
+
 -- Nat comparisons returned as Bool stay in a Core branch before Bool.toNat reduces.
 def natBeqReturn (x : Nat) : Pure Bool := tarn_do
   if x = 0 then return false
