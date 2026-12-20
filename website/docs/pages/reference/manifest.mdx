@@ -40,6 +40,7 @@ above the first `[build]`, `[[bench]]`, or `[[test]]` section.
 | `tarn_path` | path | Local Tarn repository root |
 | `tarn_git`, `tarn_rev` | string | Pinned Git URL and commit SHA, in place of `tarn_path` |
 | `theorems` | list | Public Lean theorem names checked and reported by `ship` and `audit` |
+| `statement_sha256` | string | Optional 64-hex SHA-256 digest of `.tarn/out/<name>.statement.txt` checked by `tarn audit` (owner drift detection; third-party auditors should pass `--statement-sha256` on the CLI) |
 | `signatures` | list | Client metadata and `fn` routing for a raw entry (does not enforce dispatch) |
 | `bounded_layout` | bool | Fixes initial loop order and narrows search for large nested loops |
 | `proof_split_segments` | integer | Splits Lean proof files sooner than the default 24 plan segments |

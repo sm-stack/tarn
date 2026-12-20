@@ -20,7 +20,7 @@ against the upstream implementation it replaces.
   against 19,635 for upstream Geas. Both agree on all 33 vectors.
   leanSPHINCS-144 beats Solidity by 13.7% and edges out ZeroDev
   hand-tuned assembly. ML-DSA-44 beats Fireblocks on 100 of 100 KATs (mean
-  1,605,911 vs 1,725,817 gas). Falcon-512 beats ZKNOX hand-tuned inline-Yul
+  1,597,079 vs 1,725,817 gas, -7.46%). Falcon-512 beats ZKNOX hand-tuned inline-Yul
   `ETHFALCON` by -38.01% across 100 KATs (829,083 vs 1,337,449 gas) while also
   decompressing signatures on-chain.
 - [Airbender v3](/benchmarks/zk-verifiers) uses 11.98% less gas than ZKsync's
@@ -51,9 +51,11 @@ against the upstream implementation it replaces.
 - **Profile-guided layouts**: `tarn build` optimizes against each project's
   `[[bench]]` fixtures.
 - **Proof boundary**: `Verified.bytecode` proves gasless equivalence to the
-  Lean entry (`[propext, Quot.sound]`). [Level 2 bridges](/verification/tcb-and-axioms)
-  connect selected runtimes to independent specifications. Tests measure gas
-  and check agreement with baselines and external adapters.
+  Lean entry (`[propext, Quot.sound]`). [Level 2 and Level 3 bridges](/verification/tcb-and-axioms)
+  connect selected runtimes to independent specifications (and for
+  `leanXMSS-160`, end-to-end to EthLib execution and the shared 148-line
+  `SolidityABI` codec). Tests measure gas and check agreement with baselines
+  and external adapters.
 
 ## Reproduce
 
