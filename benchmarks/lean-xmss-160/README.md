@@ -98,6 +98,138 @@ The signer must use each leaf at most once and generate independent seeds
 for different keys. The verifier cannot enforce this policy. The execution
 proof does not establish ideal randomness for concrete Keccak.
 
+## Level 3 EthLib execution
+
+In `Bridge.Fusaka`, the following implications hold for every Fusaka
+message, transaction state, substate, initial gas amount and result frame.
+The first uses the generated runtime directly. The second has no Tarn
+compiler or interpreter definitions even in the definitions of its inputs.
+
+```lean
+variable {msg : Osaka.Msg} {s : TransactionState} {u : Substate} {g : Nat} {z : Osaka.Frame}
+
+theorem ethlib_returns_one_implies_spec_true
+    (eth : Osaka.Executes msg s u g z) (code : Verified.code = Osaka.bytes msg.code)
+    (success : z.error = none) (one : Osaka.bytes z.output = wordsBytes [1]) :
+    ValidABI msg ∧ run concrete (Spec.verify (publicKey msg) (payload msg) (signature msg)) = true
+
+theorem frame_acceptance
+    (eth : Osaka.Executes msg s u g z) (code : runtime = Osaka.bytes msg.code)
+    (success : z.error = none) (one : Osaka.bytes z.output = List.replicate 31 0 ++ [1]) :
+    ValidABI msg ∧ run concrete (Spec.verify (publicKey msg) (payload msg) (signature msg)) = true
+```
+
+`input_ok` constructs the call from the message and uses EthLib's EVM
+Keccak for the chain hash. `Bridge.runtime_local` checks 8,653 bytes
+with kernel reduction. The scan skips PUSH operands, including embedded
+`0xfa` and `0x3c`. Thus `Osaka.discipline_of_callFree` and
+`Osaka.matching_of_callFree` discharge the control-flow and external
+environment conditions. No precompile, satellite or gas bound is assumed.
+
+EthLib and leanXMSS implement Keccak separately. The equality of their
+hashes on arbitrary input needs a proof. `Bridge.KeccakEquiv.digest`
+relates all 24 rounds, little-endian lanes, full 136-byte blocks, final
+padding (including both suffix bits in one byte) and the 32-byte digest.
+`keccak_word` proves the big-endian word conversion and `hash_matches`
+supplies the Level 2 oracle agreement. There is no hash hypothesis.
+
+The result concerns a successful ordinary bytecode frame after message
+setup. It derives the ABI checks from the returned word, with calldata
+size taken modulo 2^256 as in the entry. It does not establish deployment,
+transaction admission, sufficient gas, or cryptographic security.
+`runtimeNumber` elaborates to a numeral from the generated artifact.
+`runtime_eq` independently checks its entire big-endian expansion against
+`Verified.code`. The runtime equality in either theorem still needs to be
+checked against the code being executed.
+
+### Statement boundary
+
+Each theorem has **40 local definition lines**. The external trusted
+computing base includes the [EthLib interpreter at 8af1eef](https://github.com/ethereum/EthLib/tree/8af1eef8b3de9fdff4fffbb64de9d969cf6f5b9e),
+the [ethereum/lean-xmss Spec at 3b90ffe](https://github.com/ethereum/lean-xmss/tree/3b90ffe0b12ca3686240cb4024d1c30a3e7bc345),
+the VCVio and Mathlib definitions reached by that Spec, the Lean 4 kernel
+and `[propext, Classical.choice, Quot.sound]`.
+
+**The implication is one-way.** For the specified runtime, returning 1
+without error implies canonical ABI checks and upstream `Spec.verify = true`.
+Passing revm and Foundry vectors provide evidence of non-vacuity. We have
+no Lean proof yet that EthLib returns 1 on valid signatures.
+`Osaka.Executes` is a bridge definition for EVM frame execution after
+message setup. The bridge has yet to connect this starting frame to
+EthLib's top-level `processMessage` or full transaction entry.
+
+Count physical declaration
+spans including type aliases and bodies, excluding preceding documentation,
+imports, blank separators, proofs and external dependencies (Lean, EthLib,
+leanXMSS and its libraries). The first four rows are shared, totaling 32.
+
+| Source | Definitions with line counts | Lines |
+| --- | --- | ---: |
+| Osaka Decode, Loop | `Frame` 1, `Msg` 1, `children` 5, `execute` 2 | 9 |
+| Osaka Frame, Memory | `start` 2, `Executes` 2, `bytes` 1 | 5 |
+| FrameABI | `data` 1, `word` 1, `ValidABI` 5, `publicKey` 1, `payload` 1, `signature` 1 | 10 |
+| Layout, Oracle | `Data` 1, `slice` 2, `run` 1, `concrete` 4 | 8 |
+| Generated Statements and Tarn Evm, first theorem only | `Verified.code` 1, `bytesRev` 3, `bytesOf` 1, `wordsBytes` 3 | 8 |
+| Composition, second theorem only | `runtimeNumber` 6 (including elaborator), `runtime` 2 | 8 |
+
+`Inputs`, `Matching`, `Matches`, `Discipline`, `Call`, `Chain` and `Runs`
+each contribute zero statement lines. Both proofs use the compiler's
+correctness theorem internally. These counts measure local source to
+review for the statements, excluding the proofs and their dependencies.
+
+### Level 3 checks
+
+After generating the benchmark proof and setting up the Level 2 cache
+as described in the benchmark reproduction steps, run from the repository root.
+
+```sh
+export LEAN_NUM_THREADS=2 CHECK_JOBS=2 CARGO_BUILD_JOBS=2 RAYON_NUM_THREADS=2
+export PATH="$HOME/.elan/bin:$HOME/.cargo/bin:$HOME/.foundry/bin:$PATH"
+bridges/ethlib/fetch.sh
+make -C benchmarks/lean-xmss-160 check-composition
+```
+
+The target runs `lake build Composition` and
+`lake env leanchecker --fresh Composition` in `bridge/` with two Lean
+threads. Run it explicitly. Neither `make check`, `make check-bridge`
+nor CI runs Composition. The CI frontend check for this benchmark runs
+`tarn check` only.
+
+The build checks the 8,653-byte length and scans the transitive dependencies
+of the type of `frame_acceptance`. It rejects any `Tarn` or `Verified`
+constant, following types, non-theorem bodies and inductive declarations
+across packages. Theorem proofs are outside this statement check.
+
+EthLib's evaluated Keccak-256 of the runtime must equal
+`0x8d9411f823e5d0470107e3d2280b11fb0775e8d8304a6dad81a506a50154c4d9`.
+Compare this with EXTCODEHASH at the intended address. The reference
+comes from the generated runtime, without init code. Reproduce it from
+the benchmark directory with `cast keccak "0x$(cat .tarn/out/xmss160.hex)"`.
+This build-time cross-check does not attest to any deployment.
+
+The optional target shares Level 2's Tarn dependency. The default build
+continues to work without an EthLib checkout. The standalone Osaka package
+keeps separate Lake outputs.
+
+On Lean 4.36.0, both builds passed (7,530 and 7,886 jobs), all nine
+axiom guards, the statement dependency guard and the runtime hash check passed, and `lake env leanchecker --fresh Composition`
+exited 0. The standalone Osaka build passed all 39 guards
+and `lake env leanchecker --fresh AxiomsCheck` exited 0.
+The composition guards check these
+`#print axioms` results.
+
+```text
+'Bridge.runtime_local' does not depend on any axioms
+'Bridge.Fusaka.runtime_eq' does not depend on any axioms
+'Bridge.KeccakEquiv.digest' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Bridge.Fusaka.input_ok' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Bridge.Fusaka.valid_eq' depends on axioms: [propext, Quot.sound]
+'Bridge.Fusaka.keccak_word' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Bridge.Fusaka.hash_matches' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Bridge.Fusaka.ethlib_returns_one_implies_spec_true' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Bridge.Fusaka.frame_acceptance' depends on axioms: [propext, Classical.choice, Quot.sound]
+```
+
 ## Reproduce
 
 From the repository root with Rust, elan, Ruby and Foundry installed, run

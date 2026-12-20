@@ -151,3 +151,11 @@ open Osaka
 /-- info: 'Osaka.Examples.verified_empty' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Examples.verified_empty
+
+/-- info: 'Osaka.discipline_of_callFree' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms discipline_of_callFree
+
+/-- info: 'Osaka.matching_of_callFree' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms matching_of_callFree

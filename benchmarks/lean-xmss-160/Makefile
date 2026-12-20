@@ -7,7 +7,7 @@ export CHECK_JOBS := 2
 export CARGO_BUILD_JOBS := 2
 export RAYON_NUM_THREADS := 2
 
-.PHONY: fetch fast gate
+.PHONY: fetch fast gate check-composition
 fetch:
 	@test -d $(REPO)/.git || git init -q $(REPO)
 	@git -C $(REPO) cat-file -e $(REV)^{commit} 2>/dev/null || git -C $(REPO) fetch --depth=1 $(UPSTREAM) $(REV)
@@ -26,3 +26,6 @@ gate: fetch
 	$(TARN) verify -j 2
 	$(TARN) audit -j 2
 	forge test -j 2 -vv
+
+check-composition:
+	cd bridge && lake build Composition && lake env leanchecker --fresh Composition

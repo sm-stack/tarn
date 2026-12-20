@@ -24,11 +24,11 @@ the remote, verifies HEAD against `ethlib.pin` and compares toolchains. Lake bui
 import closure of the executable spec from that checkout. It reads just
 `Tarn.Lang`, `Tarn.Plain` and `Tarn.Evm` from `../../formal` as a local source
 library. All build products live under the bridge's `.lake/`. The manifest has
-no package dependencies. Neither Mathlib nor VCVio is needed.
+no package dependencies. This standalone package needs neither Mathlib nor VCVio.
 
 `make check-bridge` fails if `.upstream/` is missing. Otherwise it runs
 `lake build` in `bridges/ethlib/`, including [regression tests](Bridge/Examples.lean)
-and [36 axiom checks](AxiomsCheck.lean) using `#guard_msgs`. The offline
+and [39 axiom checks](AxiomsCheck.lean) using `#guard_msgs`. The offline
 `make check` target runs separately. To repeat just the axiom checks after
 building, run `lake env lean AxiomsCheck.lean` from `bridges/ethlib/`.
 The main theorems depend on
@@ -39,7 +39,7 @@ The bridge introduces no additional trusted declarations.
 ## Choosing a theorem
 
 All statements below take the actual initial frame gas `g : Nat`. See
-[Bridge.lean](Bridge.lean) for the full signatures.
+[Bridge/Frame.lean](Bridge/Frame.lean) for the full signatures.
 
 | Theorem | Additional evidence | Conclusion |
 | --- | --- | --- |
@@ -82,6 +82,31 @@ All statements below take the actual initial frame gas `g : Nat`. See
   INVALID, and rejects short PUSH data and non-byte immediates. Osaka zero-pads
   short PUSH data. Its code already consists of bytes. For a
   non-word-sized RETURN Tarn uses `.raw`.
+
+## Call-free certificates
+
+[CallFree](Bridge/CallFree.lean) supplies two kernel-checkable shortcuts.
+Start the scan with zero pending PUSH bytes. For any result frame and gas,
+`callFree false (bytes msg.code) 0 = true` proves `discipline_of_callFree`.
+With `true` the scan also excludes EXTCODECOPY, so
+`matching_of_callFree` supplies `Matching` for every chain and mode.
+Neither lemma needs an execution or success premise. The hash clause is
+part of `Inputs` and still applies.
+
+The scan accepts Tarn-decodable non-call instructions, STOP and INVALID.
+It is sufficient and conservative. It checks even unreachable instructions,
+skips PUSH data and rejects truncated pushes. The proof tracks the current
+suffix across every live `Visit`, including dynamic jumps through the
+JUMPDEST table. A terminal step has no live successor. The strict scan
+therefore excludes both external account reads and child frames.
+
+## Level 3 EthLib execution
+
+The optional [XMSS composition](../../benchmarks/lean-xmss-160/bridge/Composition.lean)
+uses the strict scan on the generated runtime. Its separate benchmark
+package imports lean-xmss, VCVio and Mathlib. See the
+[Level 3 theorem and checks](../../benchmarks/lean-xmss-160/README.md#level-3-ethlib-execution)
+for the statement boundary, external dependencies and reproduction steps.
 
 ## Proof route
 
