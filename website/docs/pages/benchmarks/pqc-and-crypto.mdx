@@ -38,9 +38,15 @@ Upstream: [ethereum/lean-sphincs](https://github.com/ethereum/lean-sphincs/tree/
   (**-13.7%**) and **70,681** hand-tuned ZeroDev assembly (-39 gas), in 21,690 B.
 - **leanSPHINCS-160** (10 valid calls, mean): **79,204 gas** vs **90,020**
   Solidity (**-12.0%**), in 24,558 B (18 B under EIP-170). Solidity rejected bad
-  checksums earlier by exiting early. A separate Lean bridge connects
-  `Verified.bytecode` directly to upstream cryptographic security theorems (see
-  [Proving Contract Specs](/verification/tarn-spec)).
+  checksums earlier by exiting early. Separate Lean bridges prove both Level 2
+  soundness against upstream cryptographic security theorems
+  ([`Functional.lean`](https://github.com/sm-stack/tarn/blob/main/benchmarks/lean-sphincs-160/bridge/Functional.lean)
+  and [`Bridge.lean`](https://github.com/sm-stack/tarn/blob/main/benchmarks/lean-sphincs-160/bridge/Bridge.lean))
+  and Level 3 end-to-end EthLib + shared `SolidityABI` frame equivalence
+  ([`Composition.lean`](https://github.com/sm-stack/tarn/blob/main/benchmarks/lean-sphincs-160/bridge/Composition.lean):
+  `frame_canonical_equiv`, `frame_acceptance_canonical`, and `frame_acceptance`,
+  with 0 `Tarn.*` constants in statement closure). See
+  [Proving Contract Specs](/verification/tarn-spec).
 
 ## Lattice signatures
 

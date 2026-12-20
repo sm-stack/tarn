@@ -1,56 +1,55 @@
 ---
 title: Auditing Deployed Bytecode
-description: Compare on-chain runtime bytes with Verified.code and replay the proof in a fresh Lean kernel.
+description: Compare on-chain runtime bytes with Verified.code, inspect the ABI routing table, and replay the proof in a fresh Lean kernel.
 showAskAi: false
 ---
 
 # Auditing Deployed Bytecode [Verify the exact bytes on chain]
 
-`tarn audit` links on-chain bytecode to `Verified.code`, regenerates the proof,
-and replays the entire import closure with `leanchecker --fresh`.
+`tarn audit` links on-chain bytecode to `Verified.code`, checks all 27 library SHA-256 pins,
+and replays the entire import closure from scratch with `leanchecker --fresh`.
+
+## Three steps to audit a deployed contract
+
+1. **Verify the on-chain bytes and proof replay (`tarn audit`)**: confirms exact byte equality with `Verified.code`, checks all 27 pinned Tarn library hashes, enforces exact axioms `[propext, Quot.sound]`, and replays the compiled proof in a fresh kernel.
+2. **Check the external ABI surface (`tarn inspect`)**: compares every Solidity signature, 4-byte selector, Lean handler, and calldata head/slot offset against the intended interface.
+3. **Read the specification (not the bytecode)**:
+   - At **Level 1**: read your Lean handlers in `Main.lean` (for canonical `@[external]` calls, `Verified.encodedCall` already connects `SolidityABI.encodeCall` to each handler).
+   - At **Level 2 / Level 3**: read the mathematical `Spec` theorem listed in `Tarn.toml` or the EthLib `Composition.lean` theorem; your `Main.lean` implementation drops out of the statement.
 
 ## Run an audit
 
 ```sh
 tarn doctor
 tarn ship
-tarn inspect --expanded
+tarn inspect
 cast code "$ADDRESS" --rpc-url "$RPC_URL" > deployed.hex
 tarn audit deployed.hex
 ```
 
-Without an argument, `tarn audit` checks `.tarn/out/<name>.hex`. Use the
+Without an argument, `tarn audit` checks `.tarn/out/<name>.hex`. Always fetch the
 **runtime** code at the target address (for proxies, fetch the implementation).
+Pass `tarn inspect --expanded` if you also want to review the macro-expanded entry body.
 
 ## Library pins
 
-`tarn audit` checks 27 SHA-256 pins under `formal/Tarn/`. It also scans
-project sources and the seven core, IR and checker files (`Lang`, `Plain`,
-`Evm`, `Core`, `DynamicReturnDef`, `IR`, `Check`) for prohibited tokens.
-The remaining files use exact hashes alone because the library defines
-elaborators. They are `Prelude`, `Precompiles`, `SolidityABI` and these modules in
-`Surface/` – `Pure`, `Types`, `Checked`, `Do`, `For`, `PreludeSpec`, `PreludeABI`,
-`SurfaceAbi`, `Cursor`, `StdDo`, `Dispatch`, `Forward`, `Packed`, `Buffer`, `Table`,
-`Helpers` and `ByteSwap`.
+`tarn audit` verifies **27 SHA-256 pins** under `formal/Tarn/`:
 
-The security suite follows transitive imports of `Tarn.Prelude` and requires
-pins for syntax, macros, elaborators and initializers. Only proof production
-in `Surface/Read/`, `Proof/` and `Gen/` is exempt. Imports through those
-directories are still checked.
+- **7 Core, IR, and checker files** (`Lang`, `Plain`, `Evm`, `Core`, `DynamicReturnDef`, `IR`, `Check`): exact SHA-256 plus prohibited-token scanning.
+- **20 Surface and ABI library files** (`Prelude`, `Precompiles`, `SolidityABI`, and `Surface/{Pure, Types, Checked, Do, For, PreludeSpec, PreludeABI, SurfaceAbi, Cursor, StdDo, Dispatch, Forward, Packed, Buffer, Table, Helpers, ByteSwap}`): exact SHA-256 (these modules legitimately define library macros and elaborators).
 
-Use the `tarn inspect` ABI routing table to compare the selector, method,
-signature and calldata slots with the intended interface. For standard
-`@[external]` routes, check the fixed `Tarn.ABI.dispatch` table and
-[canonical call theorem](/verification/tarn-spec#canonical-calls-at-level-1).
+The security test suite walks the transitive import closure of `Tarn.Prelude` and
+requires a pin on every file declaring `syntax`, `macro`, `elab`, `term_elab`,
+`command_elab`, or `initialize` (only proof-producing directories `Surface/Read/`,
+`Proof/`, and `Gen/` are exempt).
 
-Category 2 covers pinned library macros (audited once). Review the checked
-arithmetic and ABI macros again when their hashes change. Review your own
-source, imports and `tarn inspect` output on each change. Library pins cannot
-detect changes to a project's handlers or signatures.
+Category 2 library macros are audited once per pinned Tarn version. Review your own
+project source, imports, and `tarn inspect` ABI table on every contract change.
 
-**Migration from v0.1.0-beta.1** The explicit statement dump and
-`--statement-sha256` have been removed. Delete the corresponding manifest
-setting and flag from scripts.
+**Migration from v0.1.0-beta.1:** The unreadable explicit statement dump (`.statement.txt`)
+and `--statement-sha256` flag have been removed in favor of the 27 library pins, the
+`tarn inspect` ABI routing table, and the proved `Verified.encodedCall` theorem. Remove
+`statement_sha256` from `Tarn.toml` and `--statement-sha256` from audit scripts.
 
 ## Dual-kernel audit (`leap-kernel`)
 
@@ -110,9 +109,9 @@ requires both stock `leanchecker --fresh` and `leap-kernel` to accept the proof.
 1. **Exact byte match** between the supplied runtime and `Verified.code` (a
    single differing byte fails with its offset).
 2. **Fresh proof replay** of `.tarn/Statements.lean` and all imported modules
-   through `leanchecker --fresh`.
-3. **Strict axiom check** confirming `#print axioms Verified.bytecode` returns
-   exactly `[propext, Quot.sound]`.
+   through `leanchecker --fresh` (plus `leap-kernel` under `--checker both`).
+3. **Strict axiom check** confirming `Verified.bytecode` (and `Verified.encodedCall`
+   when generated) depend on exactly `[propext, Quot.sound]`.
 4. **Library integrity and source checks** covering all 27 pins,
    rejecting reserved module roots (`Init`, `Std`, `Lean`, `Tarn`),
    and scanning for prohibited tokens (`sorry`, `axiom`, `#eval`, `term_elab`,
@@ -139,4 +138,4 @@ Audit passed · CurveStableSwap · 2272 B identical to Verified.code
 
 - Fetching bytes from the right chain, address, and block is your responsibility.
 - Lean elaboration and Lake execute project code; build untrusted projects in isolation.
-- An audit proves bytecode matches the Lean entry, not protocol intent or gas sufficiency.
+- A Level 1 audit proves bytecode matches the Lean entry, not protocol intent or gas sufficiency (attach a Level 2/3 spec for protocol intent).
