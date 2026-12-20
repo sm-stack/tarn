@@ -12,8 +12,8 @@ written with (`formal/Tarn/Plain.lean`, and `P` in `Lang.lean`),
 language.
 
 `sixteenBuild_bytecode` states a kernel written with `Build`
-(`sixteenBuild` in `Straight/Sixteen.lean`): to read it takes `Lang.lean`
-(what a kernel means) and `Evm.lean`.
+(`sixteenBuild` in `Straight/Sixteen.lean`): to read it takes `IR.lean`
+(and `Lang.lean`, what a kernel means) and `Evm.lean`.
 
 The checker, its soundness proof and the generated artifact files need no
 review: Lean's kernel checks them.
@@ -33,7 +33,7 @@ open Tarn
 namespace Straight
 
 /-! The modulus of each kernel here is `P`, the BN254 scalar field's order:
-    the one a kernel has when it names none (`Compiled` in `Lang.lean`). -/
+    the one a kernel has when it names none (`Compiled` in `IR.lean`). -/
 
 example : mix.kernel.modulus = P := rfl
 example : sixteen.kernel.modulus = P := rfl

@@ -11,7 +11,7 @@ import Tarn.Surface.Checked
 import Tarn.Surface.Buffer
 import Tarn.Surface.Table
 import Tarn.Surface.SurfaceAbi
-import Tarn.Surface.DynamicReturn
+import Tarn.DynamicReturnDef
 
 namespace Tarn.ABI
 open Lean Meta

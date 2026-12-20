@@ -30,28 +30,34 @@ core files into **three categories**:
 
 | Category | Files / slices | When you must read it |
 | --- | --- | --- |
-| **1. Definitions reachable from the theorem statement** | `Evm.lean` (457), `Lang.lean` (~150 statement lines: `Call`, `Chain`, `Outcome`, `Precompile`, signed ops), `Plain.lean` (245), `Core.lean` (113); plus whichever of `Pure.lean` (37), `Types.lean` (275), `Checked.lean` (158), `PreludeSpec.lean` (472), `Cursor.lean` (152), `Precompiles.lean` (251) the contract uses; `StdDo.lean` lines 1 to 151 (`Action` & arithmetic/loop instances); `DynamicReturn.lean` lines 16 to 27 & 263 to 271 (`result` / `Pair.result`, only for dynamic-slice returns) | Always, for Level 1 (`Verified.bytecode`). At Level 2 (complete independent `Spec`), `Plain`, `Core`, and Surface drop out and are replaced by the spec's own calldata decoders and predicates. At Level 3 (`lean-xmss-160`), `Evm.lean`, `Lang.lean`, and per-contract ABI decoders also drop out, leaving only the shared 148-line `SolidityABI.lean` codec, 27 local bridge/runtime lines, and external standards. |
+| **1. Definitions reachable from the theorem statement** | `Evm.lean` (457), `Lang.lean` (174: `Call`, `Chain`, `Outcome`, `Precompile`, signed ops), `Plain.lean` (256: pure primitives and `Kernel.preAt`), `Core.lean` (113: imports `Plain`, not `Kernel` or `IR`); `DynamicReturnDef.lean` (49: `result` / `Pair.result`, only for dynamic-slice returns); `IR.lean` (552: only for low-level `Build` kernels, never in high-level `Verified.bytecode`); plus whichever of `Pure.lean` (37), `Types.lean` (275), `Checked.lean` (158), `PreludeSpec.lean` (472), `Cursor.lean` (152), `Precompiles.lean` (251), and `StdDo.lean` lines 1 to 151 (`Action` & arithmetic/loop instances) the contract uses | Always, for Level 1 (`Verified.bytecode`). At Level 2 (complete independent `Spec`), `Plain`, `Core`, and Surface drop out and are replaced by the spec's own calldata decoders and predicates. At Level 3 (`lean-xmss-160`), `Evm.lean`, `Lang.lean`, and per-contract ABI decoders also drop out, leaving only the shared 148-line `SolidityABI.lean` codec, 27 local bridge/runtime lines, and external standards. |
 | **2. Elaboration rewrites (trusted only when reading raw `Main.lean`)** | `PreludeABI.lean` (`route`: computes selectors, word counts, and ABI arg offsets), `Prelude.lean` (`@[external]` wrapper generation), `StdDo.lean` (`accesses` array/unchecked rewrites and `std_action%` instance swap) | Only if you read unexpanded `Main.lean` source text. **Inspect `.tarn/out/<name>.statement.txt` (emitted by `tarn audit` with explicit binders, instances, and proofs) and pin it with `tarn audit --statement-sha256 <HEX>`, or review `tarn inspect --expanded`, to skip this entire category.** |
-| **3. Proofs and syntax-only linters** | `Check.lean` (1,475), `Sound.lean`, `Lang.lean` internal graph IR & lemmas (~560 lines; only in TCB for low-level `Build` kernels), `DynamicReturn.lean` proofs (~375 lines), `StdDo.lean` `lint`, `Forward.lean`, `Read/` normalizer, `Gen/`, Rust optimizer | Never required for soundness. A bug here can reject a valid build; it cannot forge `Verified.bytecode`. |
+| **3. Proofs and syntax-only linters** | `Check.lean` (1,475), `Sound.lean`, `DynamicReturn.lean` (372: exit bytecode & proofs), `StdDo.lean` `lint`, `Forward.lean`, `Read/` normalizer, `Gen/`, Rust optimizer | Never required for soundness. A bug here can reject a valid build; it cannot forge `Verified.bytecode`. |
 
 ### What each Core Semantic TCB file defines
 
 - **`Evm.lean`** (457 lines): Operational semantics of EVM bytecode (`Instr`,
   `Machine`, `execI`, and `Runs`). This defines what `Verified.code` actually
   executes.
-- **`Lang.lean`** (~150 statement lines; 714 total): Shares `Call` (calldata,
-  value, chain oracle for `keccak`, precompiles, and `codeAt`), `Precompile`,
-  256-bit signed word helpers (`sdivW`, `smodW`, `sltW`, `sarW`, `clzW`), and
-  `Outcome` (`returns`, `raw`, `reverts`). The remaining ~560 lines define the
-  internal graph IR (`Op`, `Node`, `Loops`, `evalNode`, `Compiled`, `outcomeOf`)
-  and helper lemmas, which do not appear in high-level `Verified.bytecode`
-  theorems (they appear only in low-level `Build` kernel tests).
-- **`Plain.lean`** (245 lines): Ordinary pure Lean primitives (`May α`,
-  wrapping word arithmetic, `keccakOf`, panic payloads) used by contracts and
-  proofs.
+- **`Lang.lean`** (174 lines): Defines `Call` (calldata, value, chain oracle
+  for `keccak`, precompiles, and `codeAt`), `Precompile`, 256-bit signed word
+  helpers (`sdivW`, `smodW`, `sltW`, `sarW`, `clzW`), `maskFor`, and `Outcome`
+  (`returns`, `raw`, `reverts`). The internal graph IR (`Op`, `Node`, `Loops`,
+  `evalNode`, `Compiled`, `outcomeOf`) and its helper lemmas live separately in
+  `Tarn/IR.lean` (552 lines), which `Evm.lean`, `Plain.lean`, and `Core.lean`
+  do not import.
+- **`Plain.lean`** (256 lines): Ordinary pure Lean primitives (`May α`,
+  wrapping word arithmetic, `keccakOf`, `Kernel.preAt`, panic payloads) used by
+  contracts and proofs.
 - **`Core.lean`** (113 lines): The compact imperative combinator interface
   (`Core.seq`, `Core.ret`, `Core.fail`, `Core.branch`, `Core.forLoop`,
-  `Core.arrGet`, `Core.arrSet`) targeted by proved normalization.
+  `Core.arrGet`, `Core.arrSet`) targeted by proved normalization. Imports
+  `Plain.lean` directly without pulling in `Kernel.lean` or `IR.lean`.
+- **`DynamicReturnDef.lean`** (49 lines): Statement-level definitions
+  (`count`, `limit`, `payload`, `encode`, `result`, `Pair.encode`,
+  `Pair.result`) reached only by contracts with dynamic-slice returns; its
+  exit bytecode and proofs sit separately in `Surface/DynamicReturn.lean` (372
+  lines).
 
 ## Why the checker and proofs sit outside the TCB
 
@@ -84,9 +90,10 @@ Two failure modes auditors ask about are both blocked by the kernel:
   a weaker conclusion, `Verified.bytecode` would fail to type-check when
   `leanchecker --fresh` replays it.
 
-`tarn audit` still pins `Check.lean` alongside the four core semantic files so
-auditors get a deterministic five-file digest, while semantic soundness depends
-only on the four core files and the Lean kernel.
+`tarn audit` still pins `Check.lean` and `IR.lean` alongside the core semantic
+files (`Lang`, `Plain`, `Evm`, `Core`, and `DynamicReturnDef`) so auditors get
+a deterministic seven-file digest, while high-level semantic soundness depends
+only on the core files and the Lean kernel.
 
 ## Why frontend lowering also sits outside the TCB
 
@@ -105,14 +112,15 @@ flow with an unverified macro:
   fail a build, whereas it cannot silently change the meaning of your contract.
 
 The definitions in Category 1 (`Pure.lean`, `Types.lean`, `Checked.lean`,
-`PreludeSpec.lean`, optional `Cursor.lean` and `Precompiles.lean`, the ~25-line
-`result` definitions of `DynamicReturn.lean` for dynamic-slice returns, and
-lines 1 to 151 of `StdDo.lean`) remain reachable from `Verified.bytecode` at
-Level 1 because `entry` references them directly. Category 2 (`PreludeABI.lean`
-`route`, `Prelude.lean` wrapper generation, and `StdDo.lean` `accesses` /
-`std_action%`) determines how raw `Main.lean` text expands into `entry`; review
-the expanded entry with `tarn inspect --expanded` to avoid trusting Category 2.
-Category 3 (`DynamicReturn.lean` proofs and `StdDo.lean` `lint`) never affects
+`PreludeSpec.lean`, optional `Cursor.lean` and `Precompiles.lean`, the 49-line
+`DynamicReturnDef.lean` for dynamic-slice returns, and lines 1 to 151 of
+`StdDo.lean`) remain reachable from `Verified.bytecode` at Level 1 because
+`entry` references them directly. Category 2 (`PreludeABI.lean` `route`,
+`Prelude.lean` wrapper generation, and `StdDo.lean` `accesses` / `std_action%`)
+determines how raw `Main.lean` text expands into `entry`; review
+`.tarn/out/<name>.statement.txt` and pin `--statement-sha256` (or run
+`tarn inspect --expanded`) to avoid trusting Category 2. Category 3
+(`DynamicReturn.lean` exit proofs and `StdDo.lean` `lint`) never affects
 soundness.
 
 :::warning[Inspect your expanded entry]
@@ -129,7 +137,7 @@ auditor must read changes cleanly:
 
 | Level | Final theorem shape | What leaves the TCB | What you still read and trust |
 | --- | --- | --- | --- |
-| **Level 1: Compiler equivalence** (`Verified.bytecode`) | `∀ cd, Tarn.Runs cd code (Outcome.of (entry cd))` | Rust optimizer, `Check.lean`, proof generators, `Read/` normalizer, `Lang.lean` IR (~560 lines), `PreludeABI.lean`, `DynamicReturn` proofs (~375 lines), `StdDo` linter/macros (~180 lines) | Lean kernel (`[propext, Quot.sound]`), `Evm.lean`, `Lang.lean` (~150 lines), `Plain.lean`, `Core.lean`, Surface definitions actually called by `entry`, and your contract `entry` |
+| **Level 1: Compiler equivalence** (`Verified.bytecode`) | `∀ cd, Tarn.Runs cd code (Outcome.of (entry cd))` | Rust optimizer, `Check.lean`, `IR.lean` (552 lines), proof generators, `Read/` normalizer, `PreludeABI.lean`, `DynamicReturn.lean` proofs (372 lines), `StdDo` linter/macros (~180 lines) | Lean kernel (`[propext, Quot.sound]`), `Evm.lean` (457), `Lang.lean` (174), `Plain.lean` (256), `Core.lean` (113), Surface definitions actually called by `entry` (including `DynamicReturnDef.lean` if dynamic-slice return), and your contract `entry` |
 | **Level 2: Protocol spec** (`Tarn.Spec` + bridge, e.g. `lean-xmss-160`, `lean-sphincs-160`) | `∀ cd, Matches cd → Tarn.Runs cd code (.returns [1]) → ValidABI cd ∧ Spec.verify ... = true` | Everything in Level 1 plus `Plain.lean`, `Core.lean`, and the entire Surface & ABI library (`entry` disappears from the statement) | Lean kernel (plus `Classical.choice` if used by the spec), `Evm.lean`, `Call`/`Chain`/`Outcome`, the bridge's calldata decoder and oracle predicates (`Matches`, `ValidABI`, `publicKey`, etc.), and the independent mathematical `Spec` |
 | **Level 3: External EVM + shared ABI codec** (`bridges/ethlib` + `bridges/abi` + Level 2, e.g. `lean-xmss-160`) | EthLib frame execution on `runtime` returning `encodeTuple [.uint 256] [.num 1]` implies `decodeCall ... msg.data = some ... ∧ Spec.verify ... = true` | Everything in Level 2 plus `Evm.lean`, `Lang.lean`, `Verified.*`, and per-contract hand-written ABI decoders (`Tarn.*` count in statement closure = 0) | Lean kernel (`Classical.choice` included), EthLib EVM semantics (`8af1eef`), the shared 148-line `bridges/abi/SolidityABI.lean` codec, 27 local bridge/runtime lines, and the upstream `Spec` (plus its libraries) |
 
@@ -184,8 +192,8 @@ You never need to read or trust any of the following to accept a proof:
 - **Rust optimizer and layout search** (`src/`): emits candidate bytecode and
   witnesses; every candidate is checked from scratch by Lean.
 - **Proof generators and checked exits** (`formal/Tarn/Gen/`, `tarn-gen-worker`,
-  and the ~375-line proof sections of `DynamicReturn.lean`): emit or check proof
-  terms; every proof term is type-checked by the kernel.
+  and `DynamicReturn.lean` exit proofs, 372 lines): emit or check proof terms;
+  every proof term is type-checked by the kernel.
 - **Symbolic checker and soundness proofs** (`Check.lean`, `Proof/Sound.lean`,
   `Proof/Refine.lean`, `Proof/RefineArr.lean`): verified by the kernel.
 - **Syntax-only linters** (`Forward.lean`, `StdDo.lean` `lint`): only reject

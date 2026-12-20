@@ -10,22 +10,6 @@ namespace Tarn.Kernel.DynamicReturn
 
 open CountedReturn
 
--- Leave ample room for the header and rounding. The frontend rejects
--- oversized slices before scaling. Even arbitrary descriptors cannot
--- wrap a memory address or expose uninitialized scratch space.
-def limit : Nat := 2^248
-
-def payload (cd : Call) (off n : Nat) : List Nat :=
-  readWords (fun i => if i < n then cd.data (off+i) else 0) 0 ((n+31)/32)
-
-def encode (cd : Call) : List Nat → List Nat
-  | h :: off :: n :: xs => xs.take (count (xs.length+1) h) ++ payload cd off (n % limit)
-  | _ => []
-
-def result (cd : Call) : Outcome → Outcome
-  | .returns ws => .returns (encode cd ws)
-  | x => x
-
 def suffixFor (base sizeAt : Nat) : List Instr :=
   [.mload, .push 1, .push 248, .shl, .push sizeAt, .mload, .mod,
    .push 0, .dup 4, .push base, .add, .dup 3, .add, .mstore,
@@ -257,18 +241,6 @@ theorem static_abi (cd : Call) (xs unused : List Nat) :
   exact List.append_nil _
 
 namespace Pair
--- [head count, first offset/size, second offset/size, length, present, head...].
--- The optional word is the second tail's ABI length (bytes or elements).
--- Without it the descriptor also covers a single tail or a static result.
-def encode (cd : Call) : List Nat → List Nat
-  | h::a::n::b::k::v::p::xs =>
-    xs.take (count (xs.length+1) h) ++ payload cd a (n % limit) ++
-      [v].take (p % 2) ++ payload cd b (k % limit)
-  | _ => []
-
-def result (cd : Call) : Outcome → Outcome
-  | .returns ws => .returns (encode cd ws)
-  | x => x
 
 def bridge : List Instr :=
   [.dup 2, .add, .push 160, .mload, .swap 1, .mstore,

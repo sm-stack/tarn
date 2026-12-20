@@ -2,7 +2,7 @@
 Writing kernels: each operation appends a node and returns its position, so a
 kernel written with `do` is its own node list.
 -/
-import Tarn.Lang
+import Tarn.IR
 
 namespace Tarn
 

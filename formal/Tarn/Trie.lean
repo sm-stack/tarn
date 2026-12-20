@@ -3,7 +3,7 @@ A map from positions to values that Lean's kernel reads in logarithmic time.
 The checker never builds one: it is handed a literal and checks it against the
 list it stands for, so no property of insertion is needed.
 -/
-import Tarn.Lang
+import Tarn.IR
 
 namespace Tarn
 

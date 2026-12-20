@@ -2,13 +2,12 @@
 The first word counts the payload and is never part of the response.
 An oversized count cannot expose memory past the end of the buffer. -/
 import Tarn.Proof.Rom
+import Tarn.DynamicReturnDef
 
 namespace Tarn.Kernel.CountedReturn
 
 def program (slots : Nat) : List Instr :=
   [.push 0, .mload, .dup 1, .push slots, .swap 1, .lt, .mul, .push 5, .shl, .push 32]
-
-def count (slots n : Nat) := if n < slots then n else 0
 
 theorem setup (cd : Call) (code s : List Nat) (m : Nat → Nat) (slots : Nat)
     (fit : 32 * slots < W) :

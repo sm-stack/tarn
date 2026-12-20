@@ -6,7 +6,7 @@ is meant to be used.
 What to read: the kernels written with `Build` (`Control/GoldRounds.lean`,
 whose modulus is another: `modulo` in `Build.lean` names it, and
 `Control/Calls.lean`, whose kernels call functions), and in the compiler's
-`formal/Tarn`, `Lang.lean` (what a kernel means) and `Evm.lean` (what the
+`formal/Tarn`, `IR.lean` and `Lang.lean` (what a kernel means) and `Evm.lean` (what the
 opcodes do, and what `Returns` says). The checker, its soundness proof and the
 generated artifact files need no review: Lean's kernel checks them.
 
@@ -55,7 +55,7 @@ open Tarn
 namespace Control
 
 /-! The modulus of each kernel here is `P`, the BN254 scalar field's order:
-    the one a kernel has when it names none (`Compiled` in `Lang.lean`). -/
+    the one a kernel has when it names none (`Compiled` in `IR.lean`). -/
 
 example : roundsPlain.kernel.modulus = P := rfl
 
@@ -95,7 +95,7 @@ theorem roundsPlain_bytecode (cd : Call) :
 #print axioms roundsPlain_bytecode
 
 /-! Kernels with functions (`Control/Calls.lean`). What a `call` node means
-    is `applied` in `Lang.lean`: the function's body, its parameters the
+    is `applied` in `IR.lean`: the function's body, its parameters the
     arguments. -/
 
 example : (compile tower).modulus = P := rfl

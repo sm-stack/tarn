@@ -6,7 +6,7 @@ arithmetic, with nothing of the kernel language in it. A theorem about a
 kernel read from a function (`Read.lean`) has that function on its right-hand
 side, so this file and the function are what the right-hand side means.
 `Expr.lean` proves once that each operation is the instruction of the same
-name in `Lang.lean` (`un_eval`, `bin_eval`, `ter_eval`).
+name in `IR.lean` (`un_eval`, `bin_eval`, `ter_eval`).
 
 A kernel's field arithmetic is arithmetic modulo one number, its modulus:
 `Mod.add m a b` and the rest take it first, and a function uses one modulus
@@ -241,5 +241,16 @@ def entryAt (table : List Nat) (r : Nat) : Nat :=
   match Nat.land r (maskFor table.length) with
   | 0 => 0
   | i + 1 => table.getD i 0 % P
+
+namespace Kernel
+
+/-- Projection zero preserves the original one-word interface. Every positive
+    lane k reads the zero-padded word at byte offset 32 * (k - 1) on success.
+    The surface reader restricts explicit output lanes to 1–8. -/
+def preAt (cd : Call) (p : Precompile) (input : List Nat) : Nat → Option Nat
+  | 0 => precompileWord cd p input
+  | k+1 => (precompileBytes cd p input).map fun bs => loadWord (fun i => bs.getD i 0) (32*k)
+
+end Kernel
 
 end Tarn
