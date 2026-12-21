@@ -157,7 +157,13 @@ that window or for a missing list entry. An empty stack is stuck.
 
 DELEGATECALL, CALLCODE, CREATE, CREATE2, SELFDESTRUCT, BALANCE,
 EXTCODESIZE, EXTCODEHASH and BLOBHASH are stuck. The generated-code
-checker has no rule for a question.
+checker has no rule for a question. [AskSlice](../../Test/Tx/AskSlice.lean)
+is a test of the interface: it adds rules for GAS and for CALL with an
+empty return window at `DAG.Resume` and joins them with the production
+Flow checker. `DAG.check_ok` needs a return buffer shorter than 2^256
+because RETURNDATASIZE pushes its length as a word. Nothing in `Reply` bounds
+it, so the slice takes no Flow piece after a CALL. Settle this before the
+production Flow gets a CALL rule.
 
 [Lift](Lift.lean) proves `lift_runs` for every extension of a stock run's
 call and every initial `Own`, given `Backed`: the run copies code only from

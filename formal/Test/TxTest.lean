@@ -1,6 +1,7 @@
 /- Positive and negative runs of the prototype checker. The mutants
    deliberately retain valid jump destinations and balanced stacks. -/
 import Test.Tx.Statements
+import Test.Tx.AskSlice
 import Tarn.Tx.Spec
 import Tarn.Tx.Lift
 
