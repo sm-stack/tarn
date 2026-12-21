@@ -24,7 +24,7 @@ example : layoutsOK contract.entry.methods = true := by decide +kernel
 
 -- Corrupt a later method, including the second parameter, to test both traversals.
 private def malformed (p : AbiParam) : Method :=
-  ⟨0, [.bool,p], fun _ _ => .ok []⟩
+  ⟨0, [.bool,p], (fun _ _ => .ok []), false⟩
 
 example : layoutsOK [first, malformed (.int 12)] = false := by decide +kernel
 example : layoutsOK [first, malformed (.tuple [.bool,.address] 1 false)] = false := by decide +kernel
@@ -94,4 +94,7 @@ theorem dynamic_runs (chain : Chain) (code : List Nat)
 #guard_msgs in
 #print axioms Tarn.ABI.runs_encodeCall
 
+
+example (chain : Chain) : Tarn.ABI.dispatch ([] : List Method) (callOf chain .empty) (.perMethod (.ok [17])) =
+    .ok [17] := by rfl
 end DispatchTest

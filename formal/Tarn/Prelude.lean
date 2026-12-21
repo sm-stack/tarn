@@ -614,8 +614,8 @@ private def handler (cd : Ident) (name : Name) (sig : String) : TermElabM (Term 
   for (pair, decoder) in adapters.reverse do
     invoke ← `(Except.bind $decoder (fun $pair => $invoke))
   let .ok (id, _, _) := ABI.route sig | throwError "invalid ABI signature {sig}"
-  let method ← `(Tarn.ABI.Method.mk $(quote id) [$ps,*]
-    (fun $cd $args => $invoke))
+  let method ← `(Tarn.ABI.MethodOf.mk $(quote id) [$ps,*]
+    (fun $cd $args => $invoke) false)
   return (body, false, some method)
 
 -- Reduce projections of ABI tuples and immutable arrays before the ordinary

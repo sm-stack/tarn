@@ -59,10 +59,23 @@ def ReturnEncoding.apply (cd : Call) (r : May (List Nat)) : ReturnEncoding → O
   | .slice => Kernel.DynamicReturn.result cd (Outcome.of r)
   | .pair => Kernel.DynamicReturn.Pair.result cd (Outcome.of r)
 
-structure Method where
+structure MethodOf (α : Type) where
   selector : BitVec 32
   params : List AbiParam
-  handler : Call → ParamsType params → May (List Nat)
+  handler : Call → ParamsType params → May α
+  payable : Bool := false
+
+abbrev Method := MethodOf (List Nat)
+abbrev Method.selector (m : Method) := MethodOf.selector m
+
+/-- A closed nonpayable table can fuse the common checks. With a fallback,
+    check payment only after selecting a method. Decoder failures never
+    reach the fallback. -/
+inductive Policy (α : Type) where
+  | nonpayable
+  | perMethod (fallback : May α)
+
+variable {α : Type}
 
 abbrev Result := May (List Nat)
 
@@ -72,7 +85,7 @@ def readTail (cd : Call) (w slot : Nat) (bytes legacy : Bool) :=
     if bytes then abiBytes cd slot else abiUintArray cd slot
   else abiTailAt cd 4 slot (if bytes then fun n => wmul n 32 else id) w
 
-def readParam (cd : Call) (w slot : Nat) : (p : AbiParam) → (p.Value → Result) → Result
+def readParam (cd : Call) (w slot : Nat) : (p : AbiParam) → (p.Value → May α) → May α
   | .tail elem legacy, k => (readTail cd w slot elem.isNone legacy).bind k
   | .tuple _ _ true, k => (abiPointer cd 4 slot w).bind k
   | .tuple _ _ false, k => k (wadd 4 (wmul slot 32))
@@ -87,11 +100,11 @@ def readParam (cd : Call) (w slot : Nat) : (p : AbiParam) → (p.Value → Resul
     if bits < 256 then (checkedSigned (cd off) bits).bind fun _ => k (IntN.read cd off)
     else k (IntN.read cd off)
 
-def readParams (cd : Call) (w : Nat) : (ps : List AbiParam) → Nat → (ParamsType ps → Result) → Result
+def readParams (cd : Call) (w : Nat) : (ps : List AbiParam) → Nat → (ParamsType ps → May α) → May α
   | [], _, k => k ()
   | p :: ps, i, k => readParam cd w i p fun x => readParams cd w ps (i+p.width) fun xs => k (x,xs)
 
-def Method.invoke (m : Method) (cd : Call) := readParams cd (width m.params) m.params 0 (m.handler cd)
+def MethodOf.invoke (m : MethodOf α) (cd : Call) := readParams cd (width m.params) m.params 0 (m.handler cd)
 
 -- A final dynamic slot is already protected by its decoder. Earlier
 -- offsets also have to clear the rest of the enclosing head.
@@ -101,7 +114,7 @@ def overlaps (cd : Call) (w : Nat) : List AbiParam → Nat → List Nat
     let rest := overlaps cd w ps (i + p.width)
     if p.dynamic && i + 1 < w then wlt (argWord cd i) (32*w) :: rest else rest
 
-def arm (cd : Call) (minimum : Nat) (m : Method) : Result :=
+def arm (cd : Call) (minimum : Nat) (m : MethodOf α) : May α :=
   let w := width m.params
   let checks := overlaps cd w m.params 0 ++
     (if w = minimum then [] else [wlt (dataSize cd) (4 + 32*w)])
@@ -109,19 +122,26 @@ def arm (cd : Call) (minimum : Nat) (m : Method) : Result :=
   | [] => m.invoke cd
   | h :: t => if t.foldl wor h ≠ 0 then .error [] else m.invoke cd
 
-def dispatchList (cd : Call) (minimum : Nat) : List Method → Result
-  | [] => .error []
+def selectMethod (cd : Call) (hit : MethodOf α → May α) (miss : May α) :
+    List (MethodOf α) → May α
+  | [] => miss
   | m :: ms =>
-    if weq (selector cd) m.selector.toNat ≠ 0 then arm cd minimum m
-    else dispatchList cd minimum ms
+    if weq (selector cd) m.selector.toNat ≠ 0 then hit m
+    else selectMethod cd hit miss ms
 
-def single (cd : Call) (m : Method) : Result :=
+def dispatchList (cd : Call) (minimum : Nat) :=
+  selectMethod (α := α) cd (arm cd minimum) (.error [])
+
+def paidArm (cd : Call) (m : MethodOf α) : May α :=
+  if m.payable || callValue cd == 0 then arm cd 0 m else .error []
+
+def single (cd : Call) (m : MethodOf α) : May α :=
   let w := width m.params
   let flag := (overlaps cd w m.params 0).foldl (fun a b => wand a (wiszero b))
     (matchSelector cd m.selector.toNat w)
   if flag ≠ 0 then m.invoke cd else .error []
 
-def dispatch (methods : List Method) (cd : Call) : Result :=
+def closed (methods : List (MethodOf α)) (cd : Call) : May α :=
   match methods with
   | [] => .error []
   | [m] => single cd m
@@ -134,11 +154,18 @@ def dispatch (methods : List Method) (cd : Call) : Result :=
     else if wor (callValue cd) (wlt (dataSize cd) (4 + 32 * minimum)) ≠ 0 then .error []
     else dispatchList cd minimum methods
 
+def dispatch (methods : List (MethodOf α)) (cd : Call)
+    (policy : Policy α := .nonpayable) : May α :=
+  match policy with
+  | .nonpayable => closed methods cd
+  | .perMethod fallback =>
+    if 4 ≤ dataSize cd then selectMethod cd (paidArm cd) fallback methods else fallback
+
 /- Statement definitions for canonical inputs and successful dispatch. -/
 open SolidityABI
 
 /-- Check the entire exported table independently of any argument values. -/
-def layoutsOK (ms : List Method) : Bool :=
+def layoutsOK (ms : List (MethodOf α)) : Bool :=
   ms.all fun m => m.params.all fun p =>
     match codec p.toAbiType with
     | none => false
@@ -150,14 +177,14 @@ def callOf (chain : Chain) (b : ByteArray) : Call :=
 def At (cd : Call) (i : Nat) (bs : Bytes) : Prop :=
   bytesAt cd.data i bs.length = bs.map UInt8.toNat
 
-def Distinct (ms : List Method) := ms.Pairwise fun a b => a.selector ≠ b.selector
+def Distinct (ms : List (MethodOf α)) := ms.Pairwise fun a b => a.selector ≠ b.selector
 
 -- On arbitrary calldata the decoder can accept padding or trailing bytes.
 -- Describe the actual word and slice reads, without requiring re-encoding.
 inductive Decodes (cd : Call) (w : Nat) : (ps : List AbiParam) → Nat → ParamsType ps → Prop
   | nil (i) : Decodes cd w [] i ()
   | cons {p ps i} {x : AbiParam.Value p} {xs : ParamsType ps}
-      (head : ∀ k, readParam cd w i p k = k x)
+      (head : ∀ {β : Type} (k : p.Value → May β), readParam cd w i p k = k x)
       (rest : Decodes cd w ps (i+p.width) xs) :
       Decodes cd w (p :: ps) i (x,xs)
 
@@ -232,10 +259,11 @@ def Bodies (cd : Call) : List AbiParam → List AbiValue → Nat → Nat → Pro
     Bodies cd ps vs (i+p.width) (off+p.tailSize v)
   | _, _, _, _ => False
 
-def Method.input (m : Method) (chain : Chain) (vs : List AbiValue) :=
-  callOf chain (encodeCall m.selector (abiTypes m.params) vs)
+def MethodOf.input (m : MethodOf α) (chain : Chain) (vs : List AbiValue)
+    (value : Nat := 0) : Call :=
+  { callOf chain (encodeCall m.selector (abiTypes m.params) vs) with value }
 
-structure Canonical (m : Method) (vs : List AbiValue) : Prop where
+structure Canonical (m : MethodOf α) (vs : List AbiValue) : Prop where
   valid : Valid m.params vs
   encoded : WellFormed (abiTypes m.params) vs
   size : (encodeCall m.selector (abiTypes m.params) vs).size < W

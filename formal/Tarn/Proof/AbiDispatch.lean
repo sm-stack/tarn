@@ -8,7 +8,7 @@ open Prelude SolidityABI
 private theorem scalar_ok {cd : Call} {w i : Nat} {p : AbiParam} {v : AbiValue}
     (fit : Fits p v) (static : p.dynamic = false)
     (hi : i < w) (size : 4+32*w ≤ dataSize cd) (h : At cd (4+32*i) (p.body v)) (off : Nat) :
-    ∀ k, readParam cd w i p k = k (p.value i off v) := by
+    ∀ {β : Type} (k : p.Value → May β), readParam cd w i p k = k (p.value i off v) := by
   obtain ⟨a,b⟩ := offset_eq hi size
   have read (one : p.width = 1) : cd (4+32*i) = number (p.body v) := by
     have len := fit.size
@@ -17,7 +17,7 @@ private theorem scalar_ok {cd : Call} {w i : Nat} {p : AbiParam} {v : AbiValue}
     rw [len] at h
     rw [Call.word,loadWord,h,number_eq]
   have range := fit.range
-  intro k
+  intro β k
   cases p
   case tail => contradiction
   case tuple ts n d =>
@@ -50,8 +50,8 @@ private theorem dynamic_ok {cd : Call} {w i off : Nat} {p : AbiParam} {v : AbiVa
     (hi : i < w) (head : 32*w ≤ off) (align : off % 32 = 0)
     (size : 4+off+(p.body v).length ≤ dataSize cd)
     (h : cd (4+32*i) = off) (t : At cd (4+off) (p.body v)) :
-    ∀ k, readParam cd w i p k = k (p.value i off v) := by
-  intro k
+    ∀ {β : Type} (k : p.Value → May β), readParam cd w i p k = k (p.value i off v) := by
+  intro β k
   cases p <;> try contradiction
   case tuple ts n d =>
     cases d
@@ -149,7 +149,7 @@ private theorem fields_ok {ps vs cs off h t}
             exact ⟨trivial,good⟩
           exact good
 
-theorem Decodes.apply {cd w ps i xs} (h : Decodes cd w ps i xs) (k) :
+theorem Decodes.apply {cd w ps i xs} (h : Decodes cd w ps i xs) {β : Type} (k : ParamsType ps → May β) :
     readParams cd w ps i k = k xs := by
   induction h with
   | nil => rfl
@@ -174,20 +174,20 @@ instance decidableValid : (ps : List AbiParam) → (vs : List AbiValue) → Deci
     letI := decidableValid ps vs
     inferInstanceAs (Decidable (Fits p v ∧ Valid ps vs))
 
-instance (m : Method) (vs : List AbiValue) : Decidable (Canonical m vs) :=
+instance {α : Type} (m : MethodOf α) (vs : List AbiValue) : Decidable (Canonical m vs) :=
   decidable_of_iff (Valid m.params vs ∧ (encode? (abiTypes m.params) vs).isSome = true ∧
     (encodeCall m.selector (abiTypes m.params) vs).size < W)
     ⟨fun ⟨a,b,c⟩ => ⟨a,b,c⟩,fun ⟨a,b,c⟩ => ⟨a,b,c⟩⟩
 
-theorem Canonical.layout {m : Method} {vs : List AbiValue} (ok : Canonical m vs)
-    (chain : Chain) :
-    let cd := m.input chain vs
+theorem Canonical.layout {α : Type} {m : MethodOf α} {vs : List AbiValue} (ok : Canonical m vs)
+    (chain : Chain) (amount : Nat := 0) :
+    let cd := m.input chain vs amount
     let w := width m.params
     selector cd = m.selector.toNat ∧ 4 + 32*w ≤ dataSize cd ∧
     Decodes cd w m.params 0 (decodeArgs m.params vs) ∧
     Bodies cd m.params vs 0 (32*w) ∧
     ∀ b ∈ overlaps cd w m.params 0, b = 0 := by
-  let cd := m.input chain vs
+  let cd := m.input chain vs amount
   have wf := ok.encoded
   simp only [WellFormed,Option.isSome_iff_exists,encode?,Option.bind_eq_some_iff,
     putFields,Option.map_eq_some_iff,Prod.exists] at wf
