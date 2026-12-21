@@ -236,7 +236,7 @@ theorem returns_bool {msg : Msg} {s : TransactionState} {u : Substate} {g : Nat}
 
 -- A nonpayable method that accepts only the word 7 and returns no data.
 private def acceptSeven : ABI.Method :=
-  ⟨0x12345678, [.uint256], fun _ args => if args.1.val = 7 then .ok [] else .error []⟩
+  ⟨0x12345678, [.uint256], fun _ args => if args.1.val = 7 then .ok [] else .error [], false⟩
 
 open SolidityABI in
 theorem dispatch_seven (msg : Msg) (s : TransactionState) (u : Substate) :
