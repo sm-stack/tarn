@@ -16,4 +16,12 @@ initialize leafHelpers : TagAttribute ←
     unless (`Tarn).isPrefixOf (← getEnv).mainModule do
       throwError "tarn_leaf is reserved for the Tarn library"
 
+-- Optional action types register their nominal head once. Both the do
+-- elaborator and the ABI inference pass consult the same registration.
+initialize actionTypes : SimplePersistentEnvExtension Name (Array Name) ←
+  registerSimplePersistentEnvExtension { addEntryFn := Array.push, addImportedFn := Array.flatten }
+
+def registeredAction (env : Environment) (ty : Expr) : Bool :=
+  ty.getAppNumArgs == 1 && (actionTypes.getState env).any ty.isAppOf
+
 end Tarn.Surface.Forward
