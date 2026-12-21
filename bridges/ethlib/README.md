@@ -30,7 +30,7 @@ and proves its empty return decodes correctly. This standalone package needs nei
 
 `make check-bridge` fails if `.upstream/` is missing. Otherwise it runs
 `lake build` in `bridges/ethlib/`, including [regression tests](Bridge/Examples.lean)
-and [114 axiom checks](AxiomsCheck.lean) using `#guard_msgs`. It then runs
+and [118 axiom checks](AxiomsCheck.lean) using `#guard_msgs`. It then runs
 `lake env leanchecker --fresh --verbose AxiomsCheck` over the entire
 stateless and stateful import closure. The offline
 `make check` target runs separately. To repeat just the axiom checks after
@@ -247,8 +247,11 @@ against EthLib dispatch independently of the stateless `Ordinary` relation.
 `gas_step` proves that a successful EthLib GAS step from a related frame is
 the machine's `.ask .gas` boundary, answered with the gas EthLib has left after
 paying for the instruction. `from_agrees` takes the answer from the actual run and
-continues at it. The relation says what one execution answered. It proves
-no bound on gas.
+continues at it. [GasExample](Bridge/StoreExample.lean) is a concrete frame:
+`GAS PUSH0 SSTORE PUSH0 PUSH0 RETURN` with 30,000 gas stores 29,998 in slot 0.
+`GasExample.agrees` applies the refinement to it, and `GasExample.refuted`
+shows that `Agree` fails for a source that stores 1 instead. The relation
+says what one execution answered. It proves no bound on gas.
 
 ### Open calls
 

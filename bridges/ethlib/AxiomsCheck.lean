@@ -461,3 +461,19 @@ open Osaka
 /-- info: 'Osaka.Tx.from_agrees' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Osaka.Tx.from_agrees
+
+/-- info: 'Osaka.Tx.GasExample.model' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.GasExample.model
+
+/-- info: 'Osaka.Tx.GasExample.funded_gas' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.GasExample.funded_gas
+
+/-- info: 'Osaka.Tx.GasExample.agrees' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.GasExample.agrees
+
+/-- info: 'Osaka.Tx.GasExample.refuted' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.GasExample.refuted
