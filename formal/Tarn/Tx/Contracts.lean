@@ -12,7 +12,7 @@ def balanceDelta : Tx (List Nat) := do
   let target ← Core.callWord 0
   let amt ← Core.callWord 32
   let before ← sload self
-  let (ok, data) ← call ⟨target, 0, bytesOf 32 (self % W) ++ bytesOf 32 (amt % W)⟩
+  let (ok, data) ← call target 0 (W-1) (bytesOf 32 (self % W) ++ bytesOf 32 (amt % W))
   Core.req ok []
   Core.req (decide (data.length = 32)) []
   Core.req (decide (loadWord (fun i => data.getD i 0) 0 = 1)) []
@@ -45,7 +45,7 @@ def withdraw : Tx (List Nat) := do
   let bal ← sload sender
   Core.req (decide (amt ≤ bal)) []
   sstore sender (bal - amt)
-  let (ok, _) ← call ⟨sender, amt, []⟩
+  let (ok, _) ← call sender amt (W-1) []
   Core.req ok []
   tstore LOCK 0
   return []
@@ -53,7 +53,7 @@ def withdraw : Tx (List Nat) := do
 def batch (n : Nat) : Tx (List Nat) := do
   let sender ← caller
   for _ in [0:n] do
-    let _ ← call ⟨sender, 0, []⟩
+    let _ ← call sender 0 (W-1) []
   return []
 
 def batchCall : Tx (List Nat) := do

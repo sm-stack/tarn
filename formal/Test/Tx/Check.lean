@@ -22,8 +22,8 @@ inductive Plan where
   | write (rest : Plan)
   | branch (cond : Sym) (fall jump : Plan)
   | bounds (retId endOff : Nat) (rest : Plan)
-  | calls (s : SymStore) (addr amount : Sym) (input : Input) (failed ok : Plan)
-  | asks (s : SymStore) (addr : Sym) (input : Input) (failed ok : Plan)
+  | calls (s : SymStore) (addr amount : Sym) (gas : Nat) (input : Input) (failed ok : Plan)
+  | asks (s : SymStore) (addr : Sym) (gas : Nat) (input : Input) (failed ok : Plan)
   | join
   | back (frame : Frame)
   deriving DecidableEq
@@ -38,30 +38,30 @@ def Plan.eval (next : Env → Run) (tail : Tail) (e : Env) : Plan → Run
   | .write p => if e.cd.static then .halts else p.eval next tail e
   | .branch c f j => if c.den e = 0 then f.eval next tail e else j.eval next tail e
   | .bounds retId last p => if last ≤ (e.replies retId).length then p.eval next tail e else .halts
-  | .calls s a v i f k =>
+  | .calls s a v gas i f k =>
     if e.cd.static && v.den e > 0 then .halts else
-    .calls ⟨a.den e % 2^160, v.den e, i.den e⟩ (s.den e) fun
+    .ask (.call (a.den e % 2^160) (v.den e) gas (i.den e)) (s.den e) fun
       | .failed d => f.eval next tail (e.reply i.retId d)
       | .ok d st added => k.eval next tail (e.success s.gen i.retId ((s.den e).afterCall st added) d)
-  | .asks s a i f k => .asks ⟨a.den e % 2^160, 0, i.den e⟩ (s.den e)
-      fun b d => if b then k.eval next tail (e.reply i.retId d) else f.eval next tail (e.reply i.retId d)
+  | .asks s a gas i f k => .ask (.static (a.den e % 2^160) gas (i.den e)) (s.den e) fun r =>
+      if r.1 then k.eval next tail (e.reply i.retId r.2) else f.eval next tail (e.reply i.retId r.2)
   | .join => next e
   | .back f => tail (f.den e)
 
 abbrev Plan.den := Plan.eval (fun _ => .halts)
 
 -- These are proof obligations, never inputs to Boolean equality. Closed
--- satellite proofs remain in Tarn. Here an ASK requires an open address.
+-- satellite proofs remain in Tarn.
 def Plan.Needs (next : Env → Prop) (code : List Nat) (tail : Tail) (e : Env) : Plan → Prop
   | .invalid => False
   | .ret .. | .revert | .error36 .. => True
   | .write p => p.Needs next code tail e
   | .branch c f j => if c.den e = 0 then f.Needs next code tail e else j.Needs next code tail e
   | .bounds _ _ p => p.Needs next code tail e
-  | .calls s _ _ i f k => (∀ d, f.Needs next code tail (e.reply i.retId d)) ∧
+  | .calls s _ _ _ i f k => (∀ d, f.Needs next code tail (e.reply i.retId d)) ∧
       ∀ d st added, k.Needs next code tail (e.success s.gen i.retId ((s.den e).afterCall st added) d)
-  | .asks _ a i f k => isOpen e.cd (a.den e % 2^160) = true ∧
-      (∀ d, f.Needs next code tail (e.reply i.retId d)) ∧ ∀ d, k.Needs next code tail (e.reply i.retId d)
+  | .asks _ _ _ i f k => (∀ d, f.Needs next code tail (e.reply i.retId d)) ∧
+      ∀ d, k.Needs next code tail (e.reply i.retId d)
   | .join => next e
   | .back f => From e.cd code (f.den e) (tail (f.den e))
 
@@ -70,7 +70,7 @@ abbrev Plan.Ready := Plan.Needs (fun _ => False)
 def Plan.valid : Plan → Bool
   | .invalid => false
   | .write p | .bounds _ _ p => p.valid
-  | .branch _ f j | .calls _ _ _ _ f j | .asks _ _ _ f j => f.valid && j.valid
+  | .branch _ f j | .calls _ _ _ _ _ f j | .asks _ _ _ _ f j => f.valid && j.valid
   | _ => true
 
 -- No expression may anticipate a future reply or storage snapshot.
@@ -151,15 +151,15 @@ def tick (destOK : Nat → Bool) (go : Frame → Plan) (pc : Nat) (s : SymStore)
   | .base .revert, .lit 0 :: .lit 0 :: _, _ => .revert
   | .base .revert, .lit 0 :: .lit 36 :: _, .store (.store _ 0 (.lit a)) 32 (.lit b) => .error36 a b
   | .call, .lit gas :: a :: v :: .lit i :: .lit n :: .lit o :: .lit l :: st, m =>
-    if decide (gas = W - 1) && a.addrOK && inScope s retId st m then
+    if a.addrOK && inScope s retId st m then
       let out := m.output (retId+1) o l
-      .calls s a v ⟨retId,m,i,n⟩ (go ⟨pc, .lit 0 :: st, out, s, retId+1⟩)
+      .calls s a v gas ⟨retId,m,i,n⟩ (go ⟨pc, .lit 0 :: st, out, s, retId+1⟩)
         (go ⟨pc, .lit 1 :: st, out, .root (s.gen+1), retId+1⟩)
     else .invalid
   | .base .staticcall, .lit gas :: a :: .lit i :: .lit n :: .lit o :: .lit l :: st, m =>
-    if decide (gas = W - 1) && a.addrOK && inScope s retId st m then
+    if decide (gas ≠ W - 1) && a.addrOK && inScope s retId st m then
       let out := m.output (retId+1) o l
-      .asks s a ⟨retId,m,i,n⟩ (go ⟨pc, .lit 0 :: st, out, s, retId+1⟩)
+      .asks s a gas ⟨retId,m,i,n⟩ (go ⟨pc, .lit 0 :: st, out, s, retId+1⟩)
         (go ⟨pc, .lit 1 :: st, out, s, retId+1⟩)
     else .invalid
   | _, _, _ => .invalid
@@ -256,6 +256,6 @@ def Segments.Ready (code : List Nat) (tail : Tail) : Segments → Env → Prop
 def countedPlan (pc : Nat) (target : Sym) : Plan :=
   let back := fun g => Plan.back
     { pc, stack := [.sub .count (.lit 1)], own := .root g, retId := 1 }
-  .branch (.zero .count) (.calls .init target (.lit 0) {} (back 0) (back 1)) (.ret .init none)
+  .branch (.zero .count) (.calls .init target (.lit 0) (W-1) {} (back 0) (back 1)) (.ret .init none)
 
 end Tarn.Tx

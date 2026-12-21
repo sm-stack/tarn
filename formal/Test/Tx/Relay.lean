@@ -3,6 +3,7 @@
    certificate, independent of the number of iterations. -/
 import Test.Tx.Programs
 import Test.Tx.Sound
+import Tarn.Tx.Normalize
 
 namespace Tarn.Tx.Relay
 
@@ -37,7 +38,7 @@ def pending := SymStore.log (.temp (.slot .init (.lit 7) (.arg 0)) (.lit 0) (.li
 def fork : Frame := ⟨forkPC, [.arg 0], payload, pending, 0⟩
 def joined : Frame := ⟨joinPC, [.arg 0], payload, .root 1, 1⟩
 def arm (offset : Nat) : Plan :=
-  .calls pending (.low160 (.arg offset)) (.lit 0) { mem := payload, len := 32 } .revert .join
+  .calls pending (.low160 (.arg offset)) (.lit 0) (W-1) { mem := payload, len := 32 } .revert .join
 def diamond : Plan := .branch (.arg 32) (arm 64) (arm 96)
 def continuation : Plan :=
   .branch (.eq (.size 1) (.lit 32)) .revert (.back { joined with pc := 3 })
@@ -52,7 +53,7 @@ def dispatch : Segments :=
 def headFrame : Frame := ⟨3, [.count], payload, .root 1, 1⟩
 def back (gen : Nat) : Plan :=
   .back ⟨3, [.sub .count (.lit 1)], payload, .root gen, 2⟩
-def notify : Plan := .calls (.root 1) .caller (.lit 0)
+def notify : Plan := .calls (.root 1) .caller (.lit 0) (W-1)
   { retId := 1, mem := payload, len := 32 } (back 1) (back 2)
 def loopPath : Segments :=
   .link headFrame 24 (.branch (.zero .count) notify .join) <|
@@ -69,7 +70,7 @@ def message (cd : TxCall) := bytesOf 32 (cd.toCall 0 % W)
 
 def notifications (cd : TxCall) : Nat → Own → List Nat → Run
   | 0, s, d => if cd.static then .halts else .pure [d.length % W] (s.tstore 0 0)
-  | n+1, s, _ => .calls ⟨cd.sender, 0, message cd⟩ s fun
+  | n+1, s, _ => .ask (.call cd.sender 0 (W-1) (message cd)) s fun
     | .failed d => notifications cd n s d
     | .ok d w added => notifications cd n (s.afterCall w added) d
 
@@ -95,7 +96,7 @@ theorem notifications_sound (cd : TxCall) (n : Nat) (s : Own) (d : List Nat) (hn
       Sym.den, SymStore.den, SymStore.gen, small, Input.den, Kernel.bytesAt_word,
       Kernel.loadWord_store_same, message, TxCall.sender] at h ⊢
     refine Eq.mp (congrArg (From cd code _) ?_) h
-    apply congrArg (RunWith.calls _ _)
+    apply congrArg (RunWith.ask _ _)
     funext r
     cases r <;> rfl
 
@@ -103,7 +104,7 @@ def relay (cd : TxCall) (s : Own) : Run :=
   if cd.static then .halts else
   let target := cd.toCall (if cd.toCall 32 = 0 then 64 else 96)
   let staged := ((s.sstore 7 (cd.toCall 0)).tstore 0 1).emit ⟨[], message cd⟩
-  .calls ⟨target % 2^160, 0, message cd⟩ staged fun
+  .ask (.call (target % 2^160) 0 (W-1) (message cd)) staged fun
     | .failed _ => .reverts []
     | .ok d w added => if d.length = 32 then notifications cd (cd.toCall 0) (staged.afterCall w added) d else .reverts []
 

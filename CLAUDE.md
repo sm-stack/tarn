@@ -198,6 +198,11 @@ and `tarn audit [runtime]`. The default runtime is `out/Witness.hex`.
    `Tarn.Tx` modules `Run`, `Machine`, `Actions` (including `boolWord`) and
    `External`. The gasless model begins after message setup. There is
    no receive() support. Empty calldata reverts even with value.
+   The types in `Run` are frozen as v2: a tree has one interaction form,
+   `ask`, and `Question.Answer` types the reply. A closed STATICCALL has the
+   gas operand `W - 1` and nothing else does. EXTCODECOPY of an account
+   without code is stuck. Opcodes without a rule are listed at the head of
+   `Machine.lean`.
 2. **Frontend.** Review `Schema`, `Dispatch`, `Reader` and `Segments` with
    the shared frontend. Action types register through `Surface/Helpers`.
    Rust recomputes selectors and event topic0 from the elaborated signatures.

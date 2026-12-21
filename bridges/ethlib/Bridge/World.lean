@@ -12,7 +12,8 @@ def context (m : Msg) : BlockCtx :=
   ⟨b.timestamp.toNat, b.number, b.chainId.toNat, b.coinbase.toU256.toNat,
    b.baseFeePerGas (by decide), (U256.fromBeBytes (b.prevRandao (by decide))).toNat,
    m.txEnv.gasPrice, m.txEnv.origin.toU256.toNat, b.gasLimit, b.blobBaseFee (by decide),
-   fun n => (blockHash b.blockHashes b.number n).toNat⟩
+   fun n => (blockHash b.blockHashes b.number n).toNat,
+   fun n => (blobHash (m.txEnv.blobVersionedHashes (by decide)) (BitVec.ofNat 256 n)).toNat⟩
 
 structure Env (cd : TxCall) (e : Frame) : Prop extends Inputs cd.toCall e where
   self : cd.self % 2^160 = e.message.currentTarget.toU256.toNat

@@ -16,6 +16,22 @@ theorem Tx.map_apply (k : α → β) (x : Tx α) (cd : TxCall) (s : Own) :
 theorem Tx.pure_apply (a : α) (cd : TxCall) (s : Own) :
     (pure a : Tx α) cd s = .pure a s := rfl
 
+/-! A continuation's type depends on its question, so `simp` leaves the
+operands of an `ask` alone. Fixing the constructor fixes the answer type,
+and these rules let it rewrite operands and continuation together. -/
+
+@[congr] theorem ask_call_congr {a a' v v' g g' : Nat} {i i' : List Nat} {s s' : Own}
+    {k k' : Reply → RunWith α} (ha : a = a') (hv : v = v') (hg : g = g') (hi : i = i')
+    (hs : s = s') (hk : ∀ r, k r = k' r) :
+    RunWith.ask (.call a v g i) s k = .ask (.call a' v' g' i') s' k' := by
+  subst_vars; rw [funext hk]
+
+@[congr] theorem ask_static_congr {a a' g g' : Nat} {i i' : List Nat} {s s' : Own}
+    {k k' : Bool × List Nat → RunWith α} (ha : a = a') (hg : g = g') (hi : i = i')
+    (hs : s = s') (hk : ∀ r, k r = k' r) :
+    RunWith.ask (.static a g i) s k = .ask (.static a' g' i') s' k' := by
+  subst_vars; rw [funext hk]
+
 theorem req_apply (b : Bool) (cd : TxCall) (s : Own) :
     (Core.req b [] : Tx Unit) cd s = if b then .pure () s else .reverts [] := by
   cases b <;> unfold Core.req <;> rfl

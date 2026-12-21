@@ -7,7 +7,7 @@ namespace Tarn.Tx
 -- tree recurrence, with neither bytecode nor the source function in it.
 def repeatCalls (addr : Nat) : Nat → Own → Run
   | 0, s => .pure [] s
-  | n+1, s => .calls ⟨addr % 2^160, 0, []⟩ s fun
+  | n+1, s => .ask (.call (addr % 2^160) 0 (W-1) []) s fun
     | .failed _ => repeatCalls addr n s
     | .ok _ w added => repeatCalls addr n (s.afterCall w added)
 
@@ -15,7 +15,7 @@ def loopTail (addr : Nat) : Tail := fun m => repeatCalls addr (m.stack.headD 0) 
 
 theorem turns_calls (addr n : Nat) (cd : TxCall) (s : Own) :
     Run.bind (turns (fun _ (_ : Unit) =>
-      call ⟨addr, 0, []⟩ >>= fun _ => pure (.yield ())) n () cd s)
+      call addr 0 (W-1) [] >>= fun _ => pure (.yield ())) n () cd s)
       (fun _ w => .pure [] w) = repeatCalls addr n s := by
   induction n generalizing s with
   | zero => rfl

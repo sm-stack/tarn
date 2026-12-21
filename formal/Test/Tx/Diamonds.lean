@@ -27,7 +27,7 @@ def wholeCheck (n : Nat) := check (code n 0) (9*n+4) entry (tree n)
 -- Count inspected branch nodes in the two certificate representations.
 def forks : Plan → Nat
   | .branch _ f j => 1 + forks f + forks j
-  | .calls _ _ _ _ f j | .asks _ _ _ f j => forks f + forks j
+  | .calls _ _ _ _ _ f j | .asks _ _ _ _ f j => forks f + forks j
   | .write p | .bounds _ _ p => forks p
   | _ => 0
 

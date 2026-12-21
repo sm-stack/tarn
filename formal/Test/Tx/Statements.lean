@@ -28,23 +28,24 @@ theorem balanceDelta_runs (cd : TxCall) (pre : Own) :
     (by simp [deltaPath, Segments.Ready, Plan.Ready, Plan.Needs, deltaRequest, deltaEnd])
 
 def copyResult (cd : TxCall) (pre : Own) : Run :=
-  .asks ⟨cd.toCall 0 % 2^160, 0, []⟩ pre fun _ d =>
-    if 33 ≤ d.length then .pure [loadWord (fun i => (d.drop 1).getD i 0) 0 % W] pre
+  .ask (.static (cd.toCall 0 % 2^160) (W-2) []) pre fun r =>
+    if 33 ≤ r.2.length then .pure [loadWord (fun i => (r.2.drop 1).getD i 0) 0 % W] pre
     else .halts
 
-theorem copy_runs (cd : TxCall) (pre : Own) (ho : isOpen cd (cd.toCall 0 % 2^160) = true) :
+-- Nothing is assumed of the target. It may be a precompile or a satellite.
+theorem copy_runs (cd : TxCall) (pre : Own) :
     Runs cd pre copyCode (copyResult cd pre) := by
   have eq : copyPlan.den closedTail (Env.start cd pre 0) = copyResult cd pre := by
     simp only [copyResult, copyPlan, Plan.den, Plan.eval, SymStore.den, Sym.den, Mem.den, Env.start, Env.reply,
       Input.den, bytesAt, Nat.mod_mod, Option.toList, List.map_cons, List.map_nil, ite_true, ite_self]
-    apply congrArg (RunWith.asks _ _)
-    funext b d
+    apply congrArg (RunWith.ask _ _)
+    funext r
     split
-    · rw [copied_word (d.drop 1) 32 _ (by simp; omega)]
+    · rw [copied_word (r.2.drop 1) 32 _ (by simp; omega)]
     · rfl
   rw [← eq]
   refine check_sound copy_checked closedTail (Env.start cd pre 0) ?_
-  simp [copyPlan, Plan.Ready, Plan.Needs, Sym.den, Env.start, ho]
+  simp [copyPlan, Plan.Ready, Plan.Needs, Env.start]
 
 theorem loop_calls_sound (cd : TxCall) (n : Nat) (pre : Own) (d : List Nat) (hn : n < W) :
     From cd batchCode ⟨⟨2, [n], fun _ => 0⟩, pre, d⟩ (repeatCalls cd.sender n pre) := by
@@ -87,7 +88,7 @@ theorem relay_runs (cd : TxCall) (pre : Own) :
   all_goals try exact h
   all_goals
     refine Eq.mp (congrArg (From cd code _) ?_) h
-    apply congrArg (RunWith.calls _ _)
+    apply congrArg (RunWith.ask _ _)
     funext r
     cases r <;> rfl
 

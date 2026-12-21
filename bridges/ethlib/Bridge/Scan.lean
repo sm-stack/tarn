@@ -1,5 +1,5 @@
 /- A sufficient instruction scan for local Tx frames. Exclude calls,
-   external code and RETURNDATASIZE. PUSH data is never executed. -/
+   external code, GAS and RETURNDATASIZE. PUSH data is never executed. -/
 import Bridge.Token
 
 namespace Osaka.Tx
@@ -191,7 +191,7 @@ theorem supported_of_scan {msg : Msg} {t : TransactionState} {u : Substate} {g :
   unfold localByte at h
   split at h
   · contradiction
-  · exact ⟨Option.isSome_iff_exists.mp h,by intro eq; contradiction⟩
+  · exact ⟨.inr (Option.isSome_iff_exists.mp h),by intro eq; contradiction⟩
 
 set_option maxRecDepth 8192 in
 set_option maxHeartbeats 8000000 in

@@ -1,5 +1,5 @@
 /- Relate the pinned extension decoder to Fusaka dispatch, including
-   return-buffer operations. Open calls are excluded. -/
+   return-buffer operations and GAS. Open calls are excluded. -/
 import Bridge.StateStep
 
 namespace Osaka.Tx
@@ -161,15 +161,20 @@ def localOp : Tarn.Tx.Op → Option Opcode
   | .retCopy => some .returndatacopy
   | _ => none
 
+-- GAS is not local: Tx asks for its value.
+private def tagOf : Tarn.Tx.Op → Option Opcode
+  | .gas => some .gas
+  | op => localOp op
+
 set_option maxHeartbeats 5000000 in
 private theorem ext_table : ∀ i : Fin 256,
-    let tag := (extension [i.val]).bind localOp
+    let tag := (extension [i.val]).bind tagOf
     tag = none ∨ EthLib.Execution.Evm.Op.ofByte .fusaka (UInt8.ofNat i.val) = tag := by
   decide +kernel
 
-theorem extension_step {e : Frame} {op : Tarn.Tx.Op} {tag : Opcode}
-    (dec : extension (Tarn.drop e.pc (bytes e.code)) = some op) (supported : localOp op = some tag) :
-    ∃ run, Local op run ∧ EthLib.Execution.Evm.step .fusaka e = (.next <$> run e) := by
+private theorem fetched {e : Frame} {op : Tarn.Tx.Op} {tag : Opcode}
+    (dec : extension (Tarn.drop e.pc (bytes e.code)) = some op) (supported : tagOf op = some tag) :
+    ∃ hp : e.pc < e.code.size, EthLib.Execution.Evm.Op.ofByte .fusaka e.code[e.pc] = some tag := by
   rw [drop_eq] at dec
   by_cases hp : e.pc < e.code.size
   · rw [front _ hp] at dec
@@ -179,7 +184,15 @@ theorem extension_step {e : Frame} {op : Tarn.Tx.Op} {tag : Opcode}
     rw [one] at dec
     have ht := ext_table ⟨_,e.code[e.pc].toNat_lt⟩
     simp only [UInt8.ofNat_toNat, dec, Option.bind_some, supported, reduceCtorEq, false_or] at ht
-    simp only [EthLib.Execution.Evm.step,stepWith,dite_eq_left hp,ht,id]
+    exact ⟨hp,ht⟩
+  · rw [List.drop_eq_nil_of_le (by rw [length_bytes]; omega)] at dec
+    cases dec
+
+theorem extension_step {e : Frame} {op : Tarn.Tx.Op} {tag : Opcode}
+    (dec : extension (Tarn.drop e.pc (bytes e.code)) = some op) (supported : localOp op = some tag) :
+    ∃ run, Local op run ∧ EthLib.Execution.Evm.step .fusaka e = (.next <$> run e) := by
+  obtain ⟨hp,ht⟩ := fetched dec (tag := tag) (by cases op <;> first | exact supported | cases supported)
+  · simp only [EthLib.Execution.Evm.step,stepWith,dite_eq_left hp,ht,id]
     cases op <;> simp only [localOp] at supported
     all_goals try split at supported
     all_goals cases supported
@@ -205,8 +218,48 @@ theorem extension_step {e : Frame} {op : Tarn.Tx.Op} {tag : Opcode}
       | exact ⟨_,retSize_step,rfl⟩
       | exact ⟨_,retCopy_step,rfl⟩
       | exact ⟨_,log_step _,rfl⟩
-  · rw [List.drop_eq_nil_of_le (by rw [length_bytes]; omega)] at dec
-    cases dec
+
+abbrev readGas := readFrame (fork := .fusaka) (Meter := Nat) OPCODE_GAS
+  fun e => BitVec.ofNat 256 (GasMeter.gasLeft e.gas)
+
+theorem gas_dispatch {e : Frame} (dec : extension (Tarn.drop e.pc (bytes e.code)) = some .gas) :
+    EthLib.Execution.Evm.step .fusaka e = (.next <$> readGas e) := by
+  obtain ⟨hp,ht⟩ := fetched dec rfl
+  simp only [EthLib.Execution.Evm.step,stepWith,dite_eq_left hp,ht,id]
+  rfl
+
+/-- The answer to GAS is the gas left after its own charge. -/
+theorem gas_step {cd : TxCall} {s : Own} {e f : Frame} (h : Rel cd (state e s) e)
+    (hr : readGas e = .ok f) :
+    ∃ k, Tarn.Tx.execute cd (bytes e.code) (state e s) (e.pc+1) .gas = .exit (.ask .gas s k) ∧
+      k f.gas = state f s ∧ Rel cd (state f s) f ∧ f.code = e.code ∧ f.message = e.message := by
+  rcases e with ⟨p,⟨st,hs⟩,m,k,j,g,r,msg,o,t,a,u,z⟩
+  simp only [readGas,readFrame,chargeGas,GasMeter.charge,bindIf,bindOk,bindErr,
+    Pure.pure,Except.pure,pushWord,Stack.push,bindDif] at hr
+  repeat' first | (split at hr) | (cases hr; done)
+  all_goals cases hr
+  refine ⟨_,rfl,?_,⟨⟨rfl,h.base.running,h.base.clean,h.base.aligned,h.base.flags⟩,
+    h.env.move rfl,h.world,rfl⟩,rfl,rfl⟩
+  simp only [state,view,advance,List.map_cons,BitVec.toNat_ofNat,GasMeter.gasLeft]
+  rfl
+
+theorem gas_next {cd : TxCall} {s : Own} {e : Frame} {res : Result} (h : Rel cd (state e s) e)
+    (dec : decode (Tarn.drop e.pc (bytes e.code)) = none)
+    (ext : extension (Tarn.drop e.pc (bytes e.code)) = some .gas)
+    (hr : EthLib.Execution.Evm.step .fusaka e = .ok res) :
+    ∃ f k, res = .next f ∧
+      Tarn.Tx.step cd (bytes e.code) (state e s) = .exit (.ask .gas s k) ∧
+      k f.gas = state f s ∧ Rel cd (state f s) f ∧ f.code = e.code ∧ f.message = e.message := by
+  rw [gas_dispatch ext] at hr
+  cases he : readGas e with
+  | error => rw [he] at hr; cases hr
+  | ok f =>
+    rw [he] at hr; cases hr
+    obtain ⟨k,ask,rest⟩ := gas_step h he
+    refine ⟨f,k,rfl,?_,rest⟩
+    have pc : (view e).pc = e.pc := rfl
+    simp only [Tarn.Tx.step,fetch,decodeAt,pc,dec,ext,Option.map_some]
+    exact ask
 
 theorem extension_next {cd : TxCall} {s : Own} {e : Frame} {res : Result}
     {op : Tarn.Tx.Op} {tag : Opcode} (h : Rel cd (state e s) e)
