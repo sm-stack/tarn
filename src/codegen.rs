@@ -4,7 +4,8 @@
 //! DUP/SWAP/PUSH/POP arranges its operands on top of the stack; a beam search
 //! over stack layouts picks those sequences to minimise gas. A detected loop is
 //! emitted once, with its per-iteration constants in a table after the code.
-//! Nothing here is trusted: `lift` checks the emitted bytes against the source.
+//! The ordinary path checks the bytes again with `lift`. Ordered Tx
+//! graphs instead use the Lean segment checker and source equation.
 
 mod beam;
 mod builder;

@@ -1,0 +1,161 @@
+/- One upper certificate per entry. All boundary operands are positions
+   in that same graph. No instruction builds an expression tree. -/
+import Tarn.Tx.Piece
+import Tarn.Proof.Rewrite
+import Tarn.Proof.Refine
+
+namespace Tarn.Tx.DAG
+open Kernel
+
+abbrev Nodes := List Kernel.Node
+
+def index {α} (xs : List α) : Trie α :=
+  (xs.foldl (fun (t : Trie α × Nat) a => (t.1.put (t.2+1) t.2 a, t.2+1)) (.nil,0)).1
+
+def bare (g : Nodes) : Ctx := ⟨index g,g.length,.nil,0,[],[]⟩
+
+structure Witness where
+  low : Nodes
+  ids : List Nat
+  mid : Nodes
+  rewrite : List Nat
+  facts : List Kernel.Entry
+  links : List Nat
+
+def Witness.graph (w : Witness) : Graph := ⟨index w.low,w.low.length⟩
+def Witness.cert (w : Witness) (src : Nodes) : Simplify.Cert := ⟨bare src,bare w.mid,index w.rewrite⟩
+def Witness.atN (w : Witness) := mw (index w.ids)
+def Witness.frame (w : Witness) : Kernel.Frame := ⟨List.replicate (w.mid.length+w.ids.length) W,[],[]⟩
+
+-- Pair every possible boundary operand through the two stock certificates.
+-- Effect edges are discharged by Flow. Their results here are wvar leaves.
+def pairs (w : Witness) : Nat → Bool
+  | 0 => true
+  | n+1 => outsOk P (bare w.mid) (index w.facts) w.facts.length
+      [mw (index w.rewrite) n] [w.atN n] [mw (index w.links) n] && pairs w n
+
+def upper (src : Nodes) (w : Witness) :=
+  Kernel.graphOk src (index src) src.length &&
+  Kernel.graphOk w.mid (index w.mid) w.mid.length &&
+  Kernel.graphOk w.low (index w.low) w.low.length &&
+  Simplify.checks (w.cert src) [] none 0 src.length &&
+  factsOk P w.frame (bare w.mid) (bare w.low) (index w.facts) 0 w.facts.length &&
+  pairs w src.length
+
+abbrev value (g : Nodes) (cd : TxCall) (e : Kernel.Env) :=
+  Kernel.den P cd.toCall Kernel.noLoops e g
+
+def Bounded (e : Kernel.Env) := ∀ j, e.word j < W
+
+private theorem wordsBound {e : Kernel.Env} (h : Bounded e) (n : Nat) :
+    EnvRel P (List.replicate n W) e e := by
+  refine ⟨?_,rfl,h _⟩
+  intro j b hb
+  have eq : b = W := by
+    clear h
+    induction n generalizing j with
+    | zero => cases j <;> contradiction
+    | succ n ih =>
+      rw [List.replicate_succ] at hb
+      cases j with
+      | zero => cases hb; rfl
+      | succ j => exact ih j hb
+  subst b
+  exact ⟨rfl,Nat.le_of_lt (h j),fun _ => ⟨rfl,h j⟩⟩
+
+structure Valid (src : Nodes) (w : Witness) : Prop where
+  low : CtxOk w.low (bare w.low)
+  refines : ∀ cd e i, Bounded e → i < src.length → value w.low cd e (w.atN i) = value src cd e i
+
+private local instance : Modulus P := ⟨by decide, by decide⟩
+
+theorem upper_ok {src w} (h : upper src w = true) : Valid src w := by
+  simp only [upper,Bool.and_eq_true] at h
+  obtain ⟨⟨⟨⟨⟨srcOk,midOk⟩,lowOk⟩,rew⟩,facts⟩,paired⟩ := h
+  have hm : CtxOk w.mid (bare w.mid) := ⟨midOk,rfl⟩
+  have hl : CtxOk w.low (bare w.low) := ⟨lowOk,rfl⟩
+  refine ⟨hl,?_⟩
+  intro cd e i he lt
+  have all := Simplify.passed rew
+  have covered := covered_of facts
+  rw [Nat.zero_add] at all covered
+  have same := (Simplify.agree (μ := P) (cd := cd.toCall) (env := e) (g := src) (ir := w.mid)
+    (L := Kernel.noLoops) (L' := Kernel.noLoops)
+    ⟨fun _ _ _ _ => rfl,fun _ _ _ => rfl⟩ ⟨srcOk,rfl⟩ hm
+    (by intro j eq; contradiction) all).word lt
+  have pair : outsOk P (bare w.mid) (index w.facts) w.facts.length
+      [mw (index w.rewrite) i] [w.atN i] [mw (index w.links) i] = true := by
+    generalize src.length = n at paired lt
+    induction n with
+    | zero => omega
+    | succ n ih =>
+      rw [pairs,Bool.and_eq_true] at paired
+      by_cases eq : i = n
+      · exact eq.symm ▸ paired.1
+      · exact ih paired.2 (by omega)
+  have lower := refine_outs (cd := cd.toCall) (L := Kernel.noLoops) (Li := Kernel.noLoops)
+    (F := w.frame) hm hl (wordsBound he _) ⟨by intros; contradiction,by intros; contradiction⟩
+    covered _ _ _ pair
+  exact (List.cons.inj lower).1.trans same
+
+def bindWord (e : Kernel.Env) (j a : Nat) : Kernel.Env :=
+  {e with word := put e.word j a}
+
+private def freeOf (j : Nat) : Kernel.Node → Bool
+  | .wvar k | .var k | .pick _ _ k => k != j
+  | _ => true
+
+private theorem sameNode {nd j} (h : freeOf j nd = true)
+    (cd : Call) (e : Kernel.Env) (a : Nat) (v av) :
+    Kernel.evalNode P cd Kernel.noLoops (bindWord e j a) v av nd =
+      Kernel.evalNode P cd Kernel.noLoops e v av nd := by
+  cases nd <;> try rfl
+  all_goals simp only [freeOf,bne_iff_ne] at h
+  all_goals simp [Kernel.evalNode,bindWord,put,h]
+
+private theorem before (cd : Call) (e : Kernel.Env) (j a i : Nat) :
+    ∀ (g : Nodes) (n : Nat) v av, (g.take n).all (freeOf j) = true → i < v.length + n →
+    nth (Kernel.evalFrom P cd Kernel.noLoops (bindWord e j a) g v av).1 i =
+    nth (Kernel.evalFrom P cd Kernel.noLoops e g v av).1 i
+  | [], _, _, _, _, _ => rfl
+  | _::_, 0, v, av, _, lt => by
+    rw [Nat.add_zero] at lt
+    rw [Kernel.evalFrom_prefix _ _ _ _ _ _ _ _ lt,Kernel.evalFrom_prefix _ _ _ _ _ _ _ _ lt]
+  | x::xs, n+1, v, av, h, lt => by
+    simp only [List.take_succ_cons,List.all_cons,Bool.and_eq_true] at h
+    rw [Kernel.evalFrom, Kernel.evalFrom, sameNode h.1]
+    apply before cd e j a i xs n _ _ h.2
+    simp only [List.length_append,List.length_singleton]
+    omega
+
+-- Unknown memory is safe. Retain live stack slots only if rebinding
+-- the result cannot change their interpretation.
+def live (r : Nat) : Tag → Bool
+  | .lit _ | .word _ | .kept _ => true
+  | .is i => decide (i < r)
+  | _ => false
+
+def fresh (g : Nodes) (j r : Nat) (ts : List Tag) :=
+  (g.take r).all (freeOf j) && ts.all (live r)
+
+abbrev Stack (g : Nodes) (cd : TxCall) (e : Kernel.Env) :=
+  Rel (TagOk P cd.toCall Kernel.noLoops e g)
+
+theorem rebind {g j r ts cd e st} (h : fresh g j r ts = true) (a : Nat)
+    (hs : Stack g cd e ts st) : Stack g cd (bindWord e j a) ts st := by
+  induction ts generalizing st with
+  | nil => cases st <;> first | trivial | contradiction
+  | cons t ts ih =>
+    obtain ⟨x,xs,rfl,hx,ht⟩ := rel_cons hs
+    simp only [fresh,List.all_cons,Bool.and_eq_true] at h
+    refine ⟨?_,ih (Bool.and_eq_true_iff.mpr ⟨h.1,h.2.2⟩) ht⟩
+    have l := h.2.1
+    cases t <;> try contradiction
+    · exact hx
+    · rename_i i
+      refine ⟨hx.1.trans ?_,hx.2⟩
+      exact (before cd.toCall e j a i g r [] [] h.1 (by simpa using of_decide_eq_true l)).symm
+    · exact hx
+    · exact hx
+
+end Tarn.Tx.DAG

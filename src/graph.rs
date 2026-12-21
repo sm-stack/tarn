@@ -16,8 +16,54 @@ pub enum CallInput {
     BytePrefix = 3,
 }
 
+/// Ordered operations. Check and Panic consume a success predicate.
+/// Select connects a predicate to two terminal control edges. Return
+/// consumes every word in one arm. Neither produces a value.
+/// Finish anchors an arm's last effect to its returned word.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Effect {
+    Caller, Address, SLoad, SStore, TLoad, TStore, Log, LogWords(u8), Check, Panic, Finish, Select, Return,
+    Origin, GasPrice, BlockHash, Coinbase, Timestamp, Number, PrevRandao,
+    GasLimit, ChainId, SelfBalance, BaseFee, BlobBaseFee, ReturnDataSize,
+}
+
+impl Effect {
+    fn parse(s: &str, arity: usize) -> Self {
+        use Effect::*;
+        if let Some(count) = s.strip_prefix("LogWords(").and_then(|n| n.strip_suffix(')')) {
+            let n: u8 = count.parse().expect("LOG data words");
+            assert!(n <= 7 && (n as usize..=n as usize + 4).contains(&arity));
+            return LogWords(n);
+        }
+        match (s, arity) {
+            ("Origin", 0) => Origin,
+            ("GasPrice", 0) => GasPrice,
+            ("BlockHash", 1) => BlockHash,
+            ("Coinbase", 0) => Coinbase,
+            ("Timestamp", 0) => Timestamp,
+            ("Number", 0) => Number,
+            ("PrevRandao", 0) => PrevRandao,
+            ("GasLimit", 0) => GasLimit,
+            ("ChainId", 0) => ChainId,
+            ("SelfBalance", 0) => SelfBalance,
+            ("BaseFee", 0) => BaseFee,
+            ("BlobBaseFee", 0) => BlobBaseFee,
+            ("ReturnDataSize", 0) => ReturnDataSize,
+            ("Caller", 0) => Caller, ("Address", 0) => Address,
+            ("SLoad", 1) => SLoad, ("SStore", 2) => SStore,
+            ("TLoad", 1) => TLoad, ("TStore", 2) => TStore,
+            ("Log", 1..=5) => Log, ("Check", 1) => Check,
+            ("Select", 3) => Select, ("Return", _) => Return,
+            ("Panic", 1) => Panic, ("Finish", 1) => Finish,
+            _ => panic!("invalid effect {s} with {arity} operands"),
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum FNode {
+    /// The predecessor is a control dependency, never an EVM stack argument.
+    Effect(Effect, Parts, Option<u32>),
     /// The calldata word at this byte offset, read as its residue mod p.
     Input(u32),
     Const(U256),
@@ -258,6 +304,7 @@ impl FNode {
             HashPrefix(a, l, n) => HashPrefix(to(a), to(l), to(n)),
             HashMem(a, len) => HashMem(to(a), to(len)),
             WVar(_) | WLoop(..) | Size | Value => *self,
+            Effect(op, xs, prev) => Effect(op, xs.of(&xs.words().into_iter().map(&mut to).collect::<Vec<_>>()), prev.map(to)),
             Read(a) => Read(to(a)),
             Hash(count, words) => {
                 let mut read = words;
@@ -423,7 +470,7 @@ impl FGraph {
     fn intern(&mut self, node: FNode) -> u32 {
         // A new array is a place of its own, though another of its
         // length is the same array: the two are written apart.
-        if self.faithful || matches!(node, FNode::ANew(..)) {
+        if self.faithful || matches!(node, FNode::ANew(..) | FNode::Effect(..)) {
             self.nodes.push(node);
             return self.nodes.len() as u32 - 1;
         }
@@ -605,7 +652,23 @@ impl FGraph {
             None => out.node(node),
         };
         let mut to: Vec<u32> = Vec::with_capacity(self.nodes.len());
+        // At the end of a terminal arm, restore the set of available
+        // expressions at its fork. In particular retain hashes computed
+        // before a nested branch, never hoist sibling-only mapping keys.
+        let mut resume = HashMap::new();
+        if share {
+            for node in &self.nodes {
+                if let FNode::Effect(Effect::Select, args, prev) = node {
+                    resume.insert(args.words()[1], *prev);
+                }
+            }
+        }
         for node in &self.nodes {
+            if let Some(prev) = resume.get(&(to.len() as u32)) {
+                let limit = prev.map(|id| to[id as usize]);
+                out.index.retain(|n, id| limit.is_some_and(|last| *id <= last)
+                    || matches!(n, FNode::Word(0) | FNode::Num(_) | FNode::ShrBy(..)));
+            }
             if local {
                 use FNode::*;
                 if matches!(node, Ite(..) | WLoop(..) | Loop(..)) || out.index.len() >= 16 {
@@ -635,7 +698,7 @@ impl FGraph {
                 array @ (FNode::ALit(_) | FNode::ANew(..) | FNode::ASet(..) | FNode::AIte(..) | FNode::AGet(..) | FNode::ALen(_) | FNode::Pre(..) | FNode::HashData(..) | FNode::HashArr(..) | FNode::ACopy(..)) => out.node(array.reading(t)),
                 memory @ (FNode::Slice(..) | FNode::Rom(..) | FNode::MLoad(_) | FNode::MStore(..) | FNode::Base(Some(_)) | FNode::HashPrefix(..) | FNode::HashMem(..) | FNode::PackLow(..) | FNode::Reserve(..) | FNode::Fill(..) | FNode::Forward(..) | FNode::After(..) | FNode::JoinLen(..) | FNode::JoinCopy(..) | FNode::MemCopy(..) | FNode::CdCopy(..)) => out.node(memory.reading(t)),
                 FNode::Read(a) => out.node(FNode::Read(t(a))),
-                hash @ (FNode::Hash(..) | FNode::HashOf(..)) => out.node(hash.reading(t)),
+                hash @ (FNode::Effect(..) | FNode::Hash(..) | FNode::HashOf(..)) => out.node(hash.reading(t)),
                 FNode::Byte(a, b) => out.node(FNode::Byte(t(a), t(b))),
                 FNode::Ite(c, x, y) => out.node(FNode::Ite(t(c), t(x), t(y))),
                 FNode::Neg(a) => out.node(FNode::Neg(t(a))),
@@ -840,7 +903,7 @@ impl FGraph {
                 FNode::Read(a) => u32::try_from(v[a as usize]).map_or(U256::ZERO, &word),
                 FNode::Size => U256::from(calldata.len()),
                 FNode::Value => U256::ZERO,
-                FNode::Hash(..) | FNode::HashOf(..) | FNode::Pre(..) | FNode::HashData(..) | FNode::Slice(..) | FNode::HashArr(..) | FNode::HashPrefix(..) | FNode::HashMem(..) => panic!("a hash is not evaluated here"),
+                FNode::Effect(..) | FNode::Hash(..) | FNode::HashOf(..) | FNode::Pre(..) | FNode::HashData(..) | FNode::Slice(..) | FNode::HashArr(..) | FNode::HashPrefix(..) | FNode::HashMem(..) => panic!("a hash is not evaluated here"),
                 FNode::ALit(_) | FNode::Rom(..) | FNode::ANew(..) | FNode::ASet(..) | FNode::AIte(..) | FNode::AVar(_) | FNode::AGet(..) | FNode::ALen(_) | FNode::ALoop(..) | FNode::ACopy(..) => panic!("arrays are not evaluated here"),
                 FNode::MLoad(_) | FNode::MStore(..) | FNode::Base(_) | FNode::PackLow(..) | FNode::Reserve(..) | FNode::Fill(..) | FNode::Forward(..) | FNode::After(..) | FNode::JoinLen(..) | FNode::JoinCopy(..) | FNode::MemCopy(..) | FNode::CdCopy(..) => panic!("memory is not evaluated here"),
                 FNode::Byte(i, a) => match u32::try_from(v[i as usize]) {
@@ -1102,6 +1165,11 @@ pub fn parse(text: &str) -> Parsed {
             "WV" => graph.node(FNode::WVar(number(0))),
             "read" => graph.node(FNode::Read(at(0))),
             "size" => graph.node(FNode::Size),
+            "effect" => {
+                let xs: Vec<_> = (2..args.len()).map(at).collect();
+                let prev = (args[1] != "-").then(|| at(1));
+                graph.node(FNode::Effect(Effect::parse(args[0], xs.len()), Parts::new(&xs, &vec![(0, 32); xs.len()]), prev))
+            }
             "keccak" => {
                 assert!(args.len() <= 4, "a hash of more than four words");
                 let mut words = [0u32; 4];
@@ -1279,6 +1347,9 @@ impl FGraph {
                 }
                 FNode::WVar(j) => format!("WV {j}\n"),
                 FNode::Read(a) => format!("read {a}\n"),
+                FNode::Effect(op, xs, prev) => format!("effect {op:?} {} {}\n",
+                    prev.map_or("-".into(), |i| i.to_string()),
+                    xs.words().iter().map(u32::to_string).collect::<Vec<_>>().join(" ")),
                 FNode::Size => "size\n".to_string(),
                 FNode::Hash(count, words) => {
                     let words: Vec<String> = hashed(count, &words).iter().map(|word| word.to_string()).collect();

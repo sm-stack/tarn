@@ -1060,4 +1060,10 @@ theorem linkScheduled (m : Nat) (cd : Call) (body : Ap) (fns rawFns : List (List
       (fun vals c _ => .ok (wds m cd vals c 0)) = v := by
   rw [h, link]
 
+/-- Close a structurally assembled source equation with the same kernel
+    check as a stateless link. No tactic search or reduction budget override. -/
+def checkEquation (name : Name) (lhs rhs pr : Expr) : MetaM Unit := do
+  let type ← mkEq lhs rhs
+  if let some ex ← addWithin (.thmDecl {name, type, value := ShareCommon.shareCommon pr, levelParams := []}) then throw ex
+
 end Tarn.Read

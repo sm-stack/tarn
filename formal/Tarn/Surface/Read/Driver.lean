@@ -161,6 +161,7 @@ deriving instance Lean.ToExpr for E
 deriving instance Lean.ToExpr for NOp
 deriving instance Lean.ToExpr for Cnd
 deriving instance Lean.ToExpr for Val
+deriving instance Lean.ToExpr for Effect
 deriving instance Lean.ToExpr for WOp
 deriving instance Lean.ToExpr for AOp
 deriving instance Lean.ToExpr for Ap
@@ -507,7 +508,7 @@ def declareLowered (source name base : Name) (link : Option Name := none) : Comm
     where a pure function calls one kept as a function (`internal`), the same
     under `f.placed` for the kernel with every function written out where
     it is called: both state `f`, and the optimizer keeps the cheaper. -/
-elab "plain_kernel " f:ident : command => do
+elab (name := plainKernel) "plain_kernel " f:ident : command => do
   if ← deferKernel then return
   let name ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo f
   liftTermElabM <| checkControl name

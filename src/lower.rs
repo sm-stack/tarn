@@ -18,6 +18,7 @@ use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum LOp {
+    Effect(crate::graph::Effect, crate::graph::Parts, Option<u32>),
     Input(u32),
     Const(U256),
     Add(u32, u32),
@@ -236,6 +237,7 @@ impl LOp {
             Rom(..) => memory(M::ROM_SCRATCH, M::ROM_SCRATCH, O1),
             MLoad(_) => memory(arrays | M::ZERO, M::NONE, O1),
             MStore(..) => memory(M::NONE, arrays | M::ZERO, O1),
+            Effect(..) => memory(hash, hash, Dynamic),
             Hash(..) | HashOf(_) | HashAt(_) => memory(hash, hash, O1),
             HashPair(..) => memory(hash | M::CALLDATA, hash, O1),
             HashMem(..) | HashPrefix(..) => memory(arrays, M::NONE, Dynamic),
@@ -295,6 +297,7 @@ impl LOp {
             LOp::WAddMod(a, b, n) | LOp::WMulMod(a, b, n) => vec![(a, true), (b, true), (n, true)],
             LOp::Read(a) | LOp::Data(a) => vec![(a, true)],
             LOp::Byte(a, b) => vec![(a, true), (b, true)],
+            LOp::Effect(_, xs, prev) => xs.words().into_iter().chain(prev).map(|i| (i, true)).collect(),
             LOp::HashOf(parts) => parts.words().into_iter().map(|word| (word, true)).collect(),
             LOp::HashPair(parts, _, place) => parts.words().into_iter().chain(place).map(|word| (word, true)).collect(),
             LOp::Hash(count, words) => hashed(count, &words).iter().map(|&word| (word, true)).collect(),
@@ -355,6 +358,10 @@ impl LOp {
             LOp::Read(_) => LOp::Read(to[0]),
             LOp::Data(_) => LOp::Data(to[0]),
             LOp::Byte(..) => LOp::Byte(to[0], to[1]),
+            LOp::Effect(op, xs, prev) => {
+                let n = xs.words().len();
+                LOp::Effect(op, xs.of(&to[..n]), prev.map(|_| to[n]))
+            }
             LOp::HashOf(parts) => LOp::HashOf(parts.of(&to[..parts.words().len()])),
             LOp::HashPair(parts, at, _) => {
                 let count = parts.words().len();
@@ -496,6 +503,7 @@ fn model_cost(op: &LOp) -> u64 {
             36 + 6 * cuts.len() as u64 + 6 * bytes.div_ceil(32)
         }
         // A PUSH and an MSTORE a word, the length and the offset, and 30 with 6 a word.
+        LOp::Effect(..) => 0, // State-dependent. Never price competing storage rewrites.
         LOp::Hash(count, _) => 35 + 12 * *count as u64,
         LOp::Sel(..) => 0,
         // Two words stored at fixed places, a third where the bit says, and the hash of both.
@@ -705,6 +713,7 @@ fn lower_graph(
             FNode::WVar(_) => (LOp::Turns, U256::MAX, true),
             FNode::Read(a) => (LOp::Read(a), U256::MAX, true),
             FNode::Size => (LOp::Size, U256::MAX, true),
+            FNode::Effect(op, xs, prev) => (LOp::Effect(op, xs, prev), U256::MAX, true),
             FNode::Hash(count, words) => (LOp::Hash(count, words), U256::MAX, true),
             FNode::HashOf(parts) => (LOp::HashOf(parts), U256::MAX, true),
             FNode::Byte(i, a) => (LOp::Byte(i, a), U256::from(255), true),

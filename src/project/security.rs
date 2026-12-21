@@ -1,6 +1,8 @@
 //! End-to-end negative tests run by make test.
 #[path = "pins.rs"]
 mod pins;
+#[path = "source.rs"]
+mod source;
 
 use super::{tarn_command as tarn, LAKE};
 use evmrun::{create2_address, from_hex, keccak, to_hex, World, PROXY};
@@ -49,6 +51,9 @@ fn prelude_frontend_extensions_are_pinned() {
         "{imports}{}",
         String::from_utf8_lossy(&output.stderr)
     );
+    for &(name, _) in pins::TX {
+        assert!(!pins::all().any(|&(stem, _)| stem == name), "duplicate pin {name}");
+    }
     // Exercise both direct and transitive edges, including a module with only attributes.
     for expected in ["Surface/Forward", "Surface/Helpers"] {
         assert!(
@@ -57,6 +62,10 @@ fn prelude_frontend_extensions_are_pinned() {
         );
     }
     for name in imports.lines() {
+        assert!(
+            name != "Tx" && !name.starts_with("Tx/"),
+            "Tarn.Prelude imports {name}"
+        );
         // Proof production is exempt, but imports through it are still visited.
         if ["Surface/Read/", "Proof/", "Gen/"]
             .iter()
@@ -69,6 +78,7 @@ fn prelude_frontend_extensions_are_pinned() {
         let source = fs::read_to_string(&path).unwrap();
         // Conservative tripwire, including scoped declarations and attributes.
         // Mentions in comments or strings also require review.
+        assert!(!source.contains("#eval"), "unpinned #eval in {path}");
         for token in source.split(|c: char| !c.is_alphanumeric() && c != '_') {
             assert!(
                 !matches!(
@@ -83,6 +93,14 @@ fn prelude_frontend_extensions_are_pinned() {
                         | "command_elab"
                         | "initialize"
                         | "builtin_initialize"
+                        | "prefix"
+                        | "postfix"
+                        | "tactic"
+                        | "run_cmd"
+                        | "run_meta"
+                        | "simproc"
+                        | "unif_hint"
+                        | "default_instance"
                 ),
                 "unpinned {token} in {path}"
             );
@@ -258,4 +276,288 @@ fn audit_rejects_reserved_roots() {
         reserved.contains("reserved root module name Tarn"),
         "{reserved}"
     );
+}
+
+#[test]
+fn tx_frontend_extensions_are_pinned() {
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    for &(stem, _) in pins::all() {
+        let source = fs::read_to_string(format!("formal/Tarn/{stem}.lean")).unwrap();
+        assert!(
+            !source.contains(concat!("Tx", "Proto")),
+            "stateful name in {stem}"
+        );
+    }
+    let output = std::process::Command::new("lean")
+        .current_dir("formal")
+        .args([
+            "--run",
+            "../src/project/PreludeImports.lean",
+            "Tarn.Tx.Dispatch",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let imports = String::from_utf8(output.stdout).unwrap();
+    for expected in ["Tx/Dispatch", "Tx/Actions", "Surface/Forward"] {
+        assert!(
+            imports.lines().any(|name| name == expected),
+            "missing {expected}"
+        );
+    }
+    assert!(!imports.lines().any(|name| name == "Tx/Timer"));
+    for name in imports.lines() {
+        // No proof-directory exemption. Check the entire transitive closure.
+        if pins::all().chain(pins::TX).any(|&(stem, _)| stem == name) {
+            continue;
+        }
+        let path = format!("formal/Tarn/{name}.lean");
+        source::unpinned(Path::new(&path), &fs::read_to_string(&path).unwrap()).unwrap();
+    }
+    println!("{} modules in Tx dispatch closure", imports.lines().count());
+}
+
+fn tx_project(main: &str, dependency: &str, raw: bool) -> tempfile::TempDir {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let package = root.join("formal");
+    let dep = root.join("dependency");
+    fs::create_dir(&package).unwrap();
+    fs::create_dir(&dep).unwrap();
+    fs::write(
+        root.join("Tarn.toml"),
+        format!("kind='tx'\nname='fault'\nentry='dispatch'\nraw_entry={raw}\n"),
+    )
+    .unwrap();
+    fs::copy("formal/lean-toolchain", package.join("lean-toolchain")).unwrap();
+    fs::write(
+        package.join("lakefile.toml"),
+        "name='client'\n[[require]]\nname='fault'\npath='../dependency'\n\
+         [[lean_lib]]\nname='Statements'\nroots=['Main','Statements','Witness']\n",
+    )
+    .unwrap();
+    fs::write(
+        dep.join("lakefile.toml"),
+        format!(
+        "name='fault'\n[[require]]\nname='tarn'\npath='{}/formal'\n[[lean_lib]]\nname='Fault'\n",
+        env!("CARGO_MANIFEST_DIR")),
+    )
+    .unwrap();
+    fs::write(
+        dep.join("Fault.lean"),
+        format!("import Tarn.Tx.Dispatch\nopen Lean Tarn.Tx\n{dependency}\n"),
+    )
+    .unwrap();
+    fs::write(package.join("Main.lean"), main).unwrap();
+    tmp
+}
+
+fn tx_audit_fault(main: &str, dependency: &str, raw: bool, expected: &str) {
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    let tmp = tx_project(main, dependency, raw);
+    let log = tarn(tmp.path(), &["audit"], false);
+    assert!(log.contains(expected), "{log}");
+}
+
+// Keep the runtime literal and public theorem syntax fixed across both cases.
+fn tx_statements_fault(imports: &str, proof: &str, expected: &str) {
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    let tmp = tx_project(
+        "import Tarn.Tx.Reader\ndef dispatch : Tarn.Tx.Tx (List Nat) := pure []\n",
+        "def harmless := 1",
+        true,
+    );
+    let root = tmp.path();
+    fs::create_dir(root.join("out")).unwrap();
+    fs::write(root.join("out/Witness.hex"), "5f5ff3").unwrap();
+    fs::write(
+        root.join("formal/Witness.lean"),
+        "import Main\nnamespace Verified\n\
+         @[irreducible] def code : _root_.List _root_.Nat := _root_.Tarn.bytesOf 3 0x5f5ff3\n\
+         end Verified\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("formal/Statements.lean"),
+        format!(
+            "{imports}\nopen Tarn.Tx\n\
+             theorem Verified.bytecode (cd : TxCall) (pre : Own) :\n  \
+             Runs cd pre Verified.code (dispatch cd pre) := {proof}\n"
+        ),
+    )
+    .unwrap();
+    let log = tarn(root, &["audit"], false);
+    assert!(log.contains(expected), "{log}");
+}
+
+#[test]
+fn tx_statements_rejects_disjoint_environment() {
+    tx_statements_fault(
+        r#"
+def Tarn.Tx.TxCall := Unit
+def Tarn.Tx.Own := Unit
+def Tarn.bytesOf (_ _ : Nat) : List Nat := []
+def Tarn.Tx.Runs (_ : Tarn.Tx.TxCall) (_ : Tarn.Tx.Own) (_ _ : List Nat) : Prop := True
+def dispatch (_ : Tarn.Tx.TxCall) (_ : Tarn.Tx.Own) : List Nat := []
+def Verified.code := Tarn.bytesOf 3 0x5f5ff3
+"#,
+        "True.intro",
+        "Statements must import Main",
+    );
+}
+
+#[test]
+fn tx_statements_rejects_external_import() {
+    // The actual proof imports Main transitively via Witness.
+    tx_statements_fault(
+        "import Witness\nimport Fault",
+        "by
+  unfold Verified.code Runs
+  change From cd _ _ (.pure [] pre)
+  rw [From]
+  exact ⟨3, rfl⟩",
+        "unscanned external import Fault in Statements",
+    );
+}
+
+#[test]
+fn tx_audit_rejects_tampered_selector() {
+    tx_audit_fault(
+        "import Fault\n",
+        r#"
+@[external "supply()(uint256)"] def supply : View Tarn.U256 := pure 1
+def dispatch.methods : List External.Method :=
+  [External.method 42 false [] (fun _ => pure [1])]
+run_cmd modifyEnv fun env => External.tables.addEntry env (`dispatch, #[``supply])
+"#,
+        false,
+        "selector mismatch for supply",
+    );
+}
+
+#[test]
+fn tx_audit_rejects_tampered_topic() {
+    tx_audit_fault(
+        "import Fault\n",
+        r#"
+abbrev wrongTopic : Nat := 42
+run_cmd modifyEnv fun env => events.addEntry env ("Paid(uint256)", ``wrongTopic)
+"#,
+        false,
+        "topic0 mismatch for Paid",
+    );
+}
+
+#[test]
+fn tx_audit_rejects_external_import() {
+    tx_audit_fault(
+        "import Fault\nopen Tarn.Tx\ndef dispatch : Tx (List Nat) := pure [1]\n",
+        "def harmless := 1",
+        true,
+        "unscanned external import Fault",
+    );
+}
+
+#[test]
+fn tx_audit_rejects_unpinned_timer() {
+    tx_audit_fault(
+        "import Tarn.Tx.Reader\nimport Tarn.Tx.Timer\nopen Tarn.Tx\ndef dispatch : Tx (List Nat) := pure [1]\n",
+        "",
+        true,
+        "unpinned import Tarn.Tx.Timer",
+    );
+}
+
+#[test]
+fn tx_audit_requires_registered_entry() {
+    // An unrelated registered table must not authorize the manifest entry.
+    tx_audit_fault(
+        r#"import Tarn.Tx.Dispatch
+open Tarn.Tx
+@[external] def supply : View Tarn.U256 := pure 1
+tx_dispatch other [supply]
+def dispatch : External.Entry :=
+  External.dispatch [External.method 42 false [] (fun _ => pure [1])]
+"#,
+        "",
+        false,
+        "entry dispatch requires a registered tx_dispatch table",
+    );
+}
+
+#[test]
+fn tx_audit_rejects_raw_abi_alias() {
+    tx_audit_fault(
+        r#"import Tarn.Tx.Dispatch
+open Tarn.Tx
+def manual := External.dispatch [External.method 42 false [] (fun _ => pure [1])]
+def dispatch := manual
+"#,
+        "",
+        true,
+        "entry dispatch requires a registered tx_dispatch table",
+    );
+}
+
+#[test]
+fn tx_audit_requires_explicit_raw_opt_in() {
+    tx_audit_fault(
+        "import Tarn.Tx.Reader\nopen Tarn.Tx\ndef dispatch : Tx (List Nat) := pure [1]\n",
+        "",
+        false,
+        "entry dispatch requires a registered tx_dispatch table",
+    );
+}
+
+#[test]
+fn tx_import_tokens() {
+    let path = Path::new("Tarn/Test.lean");
+    source::scan(path, "def exampleName := 0").unwrap();
+    source::unpinned(path, "/- prefix /- postfix -/ -/ -- tactic").unwrap();
+    for token in [
+        "prefix",
+        "postfix",
+        "tactic",
+        "run_cmd",
+        "run_meta",
+        "#eval",
+        "simproc",
+        "unif_hint",
+        "default_instance",
+        "infixl",
+        "infixr",
+        "attribute",
+        "instance",
+    ] {
+        assert!(source::unpinned(path, token).is_err(), "accepted {token}");
+    }
+}
+
+#[test]
+fn tx_audit_checks_unimported_sources_and_reserved_roots() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(
+        root.join("Tarn.toml"),
+        "kind='tx'\nname='test'\nentry='dispatch'\n",
+    )
+    .unwrap();
+    for (name, err) in [
+        ("Nested", "prohibited Lean token run_cmd"),
+        ("Init", "reserved root"),
+        ("Lean", "reserved root"),
+        ("Std", "reserved root"),
+        ("Tarn", "reserved root"),
+    ] {
+        let path = root.join("formal").join(name);
+        fs::create_dir_all(&path).unwrap();
+        fs::write(path.join("Hidden.lean"), "run_cmd pure ()").unwrap();
+        let log = tarn(root, &["audit"], false);
+        assert!(log.contains(err), "{log}");
+        fs::remove_dir_all(path).unwrap();
+    }
 }

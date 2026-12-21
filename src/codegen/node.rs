@@ -166,6 +166,54 @@ impl<'a> Builder<'a> {
             | LOp::Word(_)
             | LOp::Num(_) => {}
 
+            LOp::Effect(op, xs, _) => {
+                use crate::graph::Effect::*;
+                let mut args = xs.words();
+                match op {
+                    Caller | Address | Origin | GasPrice | BlockHash | Coinbase | Timestamp
+                    | Number | PrevRandao | GasLimit | ChainId | SelfBalance | BaseFee
+                    | BlobBaseFee | ReturnDataSize => {
+                        let (opcode, gas) = match op {
+                            Address => (0x30, 2), Origin => (0x32, 2), Caller => (0x33, 2),
+                            GasPrice => (0x3a, 2), ReturnDataSize => (0x3d, 2),
+                            BlockHash => (0x40, 20), Coinbase => (0x41, 2), Timestamp => (0x42, 2),
+                            Number => (0x43, 2), PrevRandao => (0x44, 2), GasLimit => (0x45, 2),
+                            ChainId => (0x46, 2), SelfBalance => (0x47, 5), BaseFee => (0x48, 2),
+                            BlobBaseFee => (0x4a, 2),
+                            _ => unreachable!(),
+                        };
+                        self.emit(ops, &args, false, false, r, opcode, gas, None);
+                    }
+                    SLoad | TLoad => self.emit(ops, &args, false, false, r,
+                        if op == SLoad { 0x54 } else { 0x5c }, 100, None),
+                    SStore | TStore => {
+                        args.reverse();
+                        self.emit(ops, &args, false, false, None,
+                            if op == SStore { 0x55 } else { 0x5d }, 100, None);
+                    }
+                    Log | LogWords(_) => {
+                        let count = if let LogWords(n) = op { n as usize } else { 1 };
+                        for (i, word) in args[..count].iter().enumerate() {
+                            self.emit(ops, &[*word], false, false, None, 0x52, 3, Some(U256::from(i * 32)));
+                        }
+                        let topics = &mut args[count..];
+                        topics.reverse();
+                        let gas = 380 + 256 * count as u32 + 375 * topics.len() as u32;
+                        self.emit(ops, topics, false, false, None, 0, gas, None);
+                        ops.last_mut().unwrap().tail = vec![0x60, 32 * count as u8, 0x5f, 0xa0 + topics.len() as u8];
+                    }
+                    Select => return Err("unplanned terminal branch".into()),
+                    Return => {
+                        for (i, &word) in args.iter().enumerate() {
+                            self.emit(ops, &[word], false, false, None, 0x52, 3, Some(U256::from(i * 32)));
+                        }
+                    }
+                    Finish | Check | Panic => {
+                        self.emit(ops, &args, false, false, (op == Finish).then_some(id as u32), 0, 0, None);
+                        ops.last_mut().unwrap().tail.clear();
+                    }
+                }
+            }
             LOp::Read(a) => self.emit(ops, &[a], false, false, r, 0x35, 3, None),
             // Each word stored at its place from offset 0, an operation each
             // (`stores`). Then the length and the offset, and KECCAK256: an
@@ -317,6 +365,9 @@ impl<'a> Builder<'a> {
                 });
             }
             LOp::Shr(k, a) => self.emit(ops, &[a], false, false, r, 0x1c, 3, Some(U256::from(k))),
+            // Preserve operand orientation in ordered traces.
+            LOp::Eq(a, b) if self.ordered => self.emit(ops, &[b, a], false, false, r, 0x14, 3, None),
+            LOp::WAdd(a, b) if self.ordered => self.emit(ops, &[b, a], false, false, r, 0x01, 3, None),
             LOp::Eq(a, b) => self.emit(ops, &[a, b], false, true, r, 0x14, 3, None),
             // LT asks whether the top is below the one under it.
             LOp::Lt(a, b) => self.emit(ops, &[b, a], false, false, r, 0x10, 3, None),
@@ -654,13 +705,14 @@ impl<'a> Builder<'a> {
             }
         }
         for instruction in &mut ops[before..] {
-            if instruction.result == r {
+            if instruction.result == r || matches!(op, LOp::Effect(..)) {
                 instruction.traits = Some(op.traits());
             }
         }
         // The checker takes a node for each of these: an addition or a product,
         // and the reduction of a raw calldata word.
         let asks = match self.low.ops[id] {
+            LOp::Effect(..) => false,
             LOp::Add(..) | LOp::AddMod(..) | LOp::MulMod(..) | LOp::Mul(..) | LOp::Shl(1, _) => {
                 true
             }

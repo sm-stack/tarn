@@ -1,8 +1,8 @@
 import Lean.Elab.Import
 
 -- Parse the checkout's headers without executing or relying on compiled modules.
-def main : IO Unit := do
-  let mut pending := [`Tarn.Prelude]
+def main (args : List String) : IO Unit := do
+  let mut pending := [(args.headD "Tarn.Prelude").toName]
   let mut seen : Lean.NameSet := {}
   while let name :: rest := pending do
     pending := rest

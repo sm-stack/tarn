@@ -383,6 +383,35 @@ fn lowered_with_stops(text: &str, stops: bool) -> (Lowered, crate::words::Words)
     (low, words)
 }
 
+#[test]
+fn ordered_guard_cannot_cross_a_write() {
+    let (_, _, built) = laid("W 0\nU 1\neffect SStore - 1 0\neffect Check 2 0\neffect SStore 3 0 1\neffect Finish 4 0\nO 5\n");
+    let world = evmrun::World::new(&built.linked());
+    for (input, expected) in [([0; 32], vec![0x55, 0x57, 0xfd]), ([1; 32], vec![0x55, 0x57, 0x55])] {
+        let (_, trace) = world.profile(&input);
+        let actual: Vec<_> = trace.steps.iter().map(|s| s.1)
+            .filter(|op| matches!(op, 0x55 | 0x57 | 0xfd)).collect();
+        assert_eq!(actual, expected);
+    }
+}
+
+#[test]
+fn effect_dependencies_survive_dead_results_and_repeated_operands() {
+    let (_, _, built) = laid("effect Caller -\neffect Address 0\neffect SLoad 1 0\n\
+        effect SLoad 2 0\neffect SStore 3 1 3\neffect SStore 4 1 3\n\
+        effect TStore 5 0 3\neffect TLoad 6 0\neffect Log 7 7\neffect Log 8 7 0\n\
+        effect Log 9 7 0 1\neffect Log 10 7 0 1 3\neffect Log 11 7 0 1 3 7\n\
+        effect Finish 12 7\nO 13\n");
+    let world = evmrun::World::new(&built.linked());
+    let (result, trace) = world.profile(&[]);
+    assert!(result.error.is_none(), "{:?}", result.error);
+    let effects: Vec<_> = trace.steps.iter().map(|s| s.1)
+        .filter(|op| matches!(op, 0x30 | 0x33 | 0x54 | 0x55 | 0x5c | 0x5d | 0xa0..=0xa4))
+        .collect();
+    assert_eq!(effects, [0x33, 0x30, 0x54, 0x54, 0x55, 0x55, 0x5d, 0x5c,
+        0xa0, 0xa1, 0xa2, 0xa3, 0xa4]);
+}
+
 /// A turn adds n to a sum and takes one from n. With `ends` it stops
 /// at n = 0 and requires the sum not to wrap.
 fn summing(ends: bool) -> &'static str {
@@ -866,7 +895,7 @@ fn leaving_preserves_both_spill_maps_for_the_continuing_arm() {
     let mut e = Emitter {
         low: &low, opt: &opt, body_opt: opt, functions: &BTreeMap::new(), inner: &[], numbers: &[],
         memory: 0, nested: vec![], keeps_p: false, sites: vec![], rets: vec![], calls: vec![],
-        orient_turns: false, in_body: false, turn: true, focused: false, arrays: false, compact: false,
+        orient_turns: false, in_body: false, turn: true, focused: false, arrays: false, compact: false, ordered: false, direct_returns: false,
         failure: None, minus: None, delayed: HashMap::new(), position: (0..4).collect(), inverse: &HashMap::new(),
         shifts: HashMap::new(), p: 7, ops: vec![vec![]; 4], tables: vec![], shapes: vec![],
         turns: vec![], data: vec![], refs: vec![], region: vec![0; 4], arms: HashMap::from([(3, (1, 2))]),
@@ -2204,5 +2233,20 @@ fn switch_setup_spills_a_wide_selector() {
         let result = world.call(&data);
         assert_eq!(result.error, None);
         assert_eq!(U256::from_be_slice(&result.output), U256::from((x+x*x)&3));
+    }
+}
+
+#[test]
+fn frame_reads_have_osaka_stack_effects() {
+    for (name, opcode) in [
+        ("Origin", 0x32), ("GasPrice", 0x3a), ("ReturnDataSize", 0x3d),
+        ("BlockHash", 0x40), ("Coinbase", 0x41), ("Timestamp", 0x42),
+        ("Number", 0x43), ("PrevRandao", 0x44), ("GasLimit", 0x45),
+        ("ChainId", 0x46), ("SelfBalance", 0x47), ("BaseFee", 0x48), ("BlobBaseFee", 0x4a),
+    ] {
+        let arg = if opcode == 0x40 { " 0" } else { "" };
+        let (_, _, built) = laid(&format!("W 0\neffect {name} -{arg}\neffect Finish 1 1\nO 2\n"));
+        let (_, trace) = evmrun::World::new(&built.linked()).profile(&[0; 32]);
+        assert!(trace.steps.iter().any(|s| s.1 == opcode), "{name}");
     }
 }

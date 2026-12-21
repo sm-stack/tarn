@@ -880,6 +880,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
         return;
     }
     let mut source = read_graph(path);
+    let ordered = source.graph.nodes.iter().any(|n| matches!(n, tarn::graph::FNode::Effect(..)));
     let mut scalar = None;
     let mut unrolled = None;
     if share.simplify && source.graph.loops.len() == 1 && source.graph.has_arrays() {
@@ -1040,6 +1041,12 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
         }
         if share.save_cost {
             std::fs::write(format!("{outdir}/{name}.cost"), built.hot_cost(opt).1.to_string()).expect("write");
+        }
+        if ordered {
+            let witness = format!("import Tarn.Tx.Flow\nnamespace Verified\n\
+                @[irreducible] def code : _root_.List _root_.Nat := _root_.Tarn.bytesOf {} 0x{}\n\
+                end Verified\n", code.len(), to_hex(&code));
+            std::fs::write(format!("{outdir}/{name}.lean"), witness).expect("write certificate");
         }
         builds.push(Build { tag: "structured", file: name.to_string(), code, gas: built.gas, words: lowered.graph, facts: lowered.facts, low: lowered.low, guide: ("plan", built.plan.join("\n") + "\n"), model: built.model() });
     } else {

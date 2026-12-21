@@ -3,6 +3,7 @@ import Test.DocSnippets
 import Test.FrameLengthTest
 import Test.ForwardTest
 import Test.CoreTest
+import Test.DecodeGapTest
 import Test.NewtonSpecTest
 import Test.SpecTest
 import Test.StdDoTest
@@ -20,5 +21,6 @@ import Test.SatelliteTest
 import Test.SurfaceAbiTest
 import Test.SurfaceSafetyTest
 import Test.SwarTest
+import Test.TxTest
 import Test.TypesTest
 import Test.WordCopyTest

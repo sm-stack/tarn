@@ -1,0 +1,283 @@
+/- Structural link steps. These lemmas are checked against Actions. -/
+import Tarn.Tx.Actions
+import Tarn.Tx.Flow
+
+namespace Tarn.Tx
+open Surface
+
+namespace DAG
+open Kernel
+
+-- Keep the symbolic operand last so reduction never peels successors
+-- from the 256-bit modulus when evaluating a checked subtraction.
+private def scalar : Tarn.Op → List Nat → Nat
+  | .sub, [x,y] => wsub x y
+  | o, xs => o.eval xs
+
+private theorem scalar_eq (o : Tarn.Op) (xs : List Nat) : scalar o xs = o.eval xs := by
+  unfold scalar
+  split
+  · simp [wsub,Op.eval,W,Nat.add_comm]
+  · rfl
+
+-- For the reader equation reduce just the referenced nodes. Reducing
+-- evalFrom at each bind would materialize every unrelated method too.
+private def lookup (g : Nodes) (cd : TxCall) (hash : List Nat → Nat) (e : Kernel.Env) : Nat → Nat → Nat
+  | 0, i => value g cd e i
+  | n+1, i =>
+    match Kernel.nodeAt g i with
+    | some (.num x) => x
+    | some (.word x) => cd.toCall x
+    | some .size => cd.size % W
+    | some .value => cd.value % W
+    | some (.wvar j) => e.word j
+    | some (.keccak xs) =>
+      if allBelowB i xs then hash (xs.map (lookup g cd hash e n)) else value g cd e i
+    | some (.op op xs) =>
+      if allBelowB i xs then scalar op (xs.map (lookup g cd hash e n)) else value g cd e i
+    | _ => value g cd e i
+
+private theorem lookup_eq (g : Nodes) (cd : TxCall) (e : Kernel.Env) (n : Nat) :
+    lookup g cd cd.toCall.hashWords e n = value g cd e := by
+  induction n with
+  | zero => rfl
+  | succ n ih =>
+    funext i
+    rw [lookup]
+    split <;> try rfl
+    all_goals rename_i hn
+    · exact (Kernel.den_num _ _ _ _ _ hn).symm
+    · exact (Kernel.den_word _ _ _ _ _ hn).symm
+    · exact (Kernel.den_size _ _ _ _ _ hn).symm
+    · exact (Kernel.den_value _ _ _ _ _ hn).symm
+    · exact (Kernel.den_wvar _ _ _ _ _ hn).symm
+    · rw [ih]; split
+      · exact (Kernel.den_keccak _ _ _ _ _ hn (allBelowB_sound _ ‹_›)).symm
+      · rfl
+    · rw [ih]; split
+      · rw [scalar_eq]
+        exact (Kernel.den_op _ _ _ _ _ hn (allBelowB_sound _ ‹_›)).symm
+      · rfl
+
+-- Surface mapping slots and the stock KECCAK node encode identical words.
+theorem bytes_mod (x : Nat) : bytesOf 32 (x % W) = bytesOf 32 x := by
+  have h := Kernel.bytesOf_beNat (bytesOf 32 x) (Kernel.bytesOf_lt 32 x)
+  rw [Kernel.bytesOf_length,Kernel.beNat_bytesOf] at h
+  exact h
+
+private theorem pair (cd : TxCall) (x y : Nat) :
+    hashPair cd x y = cd.toCall.hashWords [x,y] := by
+  simp [hashPair, Call.hashWords, Kernel.wordBytes_eq, bytes_mod]
+
+def sourceRun (a : Entry) (cd : TxCall) (hash : List Nat → Nat) (s : Own) :=
+  a.body.eval (fun e => lookup a.nodes cd hash e a.nodes.length) cd [] (fun _ _ => .halts) Kernel.noEnv s
+
+def Represents (cd : TxCall) (hash : List Nat → Nat) :=
+  ∀ x y, hashPair cd x y = hash [x,y]
+
+theorem linked (a : Entry) (f : Tx (List Nat))
+    (h : ∀ cd hash, Represents cd hash → ∀ s, f cd s = sourceRun a cd hash s) : f = a.run := by
+  funext cd s
+  rw [h cd cd.toCall.hashWords (pair cd)]
+  unfold sourceRun Entry.run Flow.run
+  rw [show (fun e => lookup a.nodes cd cd.toCall.hashWords e a.nodes.length) = value a.nodes cd from
+    funext fun e => lookup_eq _ _ e _]
+
+end DAG
+
+namespace Link
+
+abbrev Entry := Tx (List Nat)
+
+def test (p : Prop) [Decidable p] := if p then 1 else 0
+def invert (x : Nat) := if x = 0 then 1 else 0
+
+theorem mapping (cd : TxCall) (hash : List Nat → Nat) (eq : DAG.Represents cd hash) (s : Own) (keys : List Nat) (base : Nat)
+    (k : Nat → Entry) {r : Run}
+    (h : k (keys.foldl (fun acc key => hash [key,acc]) base) cd s = r) :
+    (mappingSlot keys base >>= k) cd s = r := by
+  change k (keys.foldl (fun acc key => hashPair cd key acc) base) cd s = r
+  unfold DAG.Represents at eq
+  simp only [eq]
+  exact h
+
+theorem key (cd : TxCall) (hash : List Nat → Nat) (eq : DAG.Represents cd hash) (s : Own) (x : Nat) (k : Nat → Entry) {r : Run}
+    (h : k (hash [x,0]) cd s = r) : (mappingKey x >>= k) cd s = r := by
+  rw [← eq] at h
+  exact h
+
+theorem logged (cd : TxCall) (s : Own) (ts : List Nat) (d : U256) (k : Unit → Entry)
+    {r : Run} (h : k () cd (s.emit ⟨ts,wordsBytes [d.val]⟩) = r) :
+    (logWord ts d >>= k) cd s = if cd.static then .halts else r := by
+  simp only [wordsBytes,List.append_nil] at h
+  unfold logWord
+  rw [DAG.bytes_mod]
+  change Run.bind (if cd.static then .halts else .pure () (s.emit ⟨ts,bytesOf 32 d.val⟩))
+    (fun a => k a cd) = _
+  split
+  · rfl
+  · exact h
+
+theorem loggedWords (cd : TxCall) (s : Own) (ts ds : List Nat) (k : Unit → Entry)
+    {r : Run} (h : k () cd (s.emit ⟨ts,wordsBytes ds⟩) = r) :
+    (logWords ts ds >>= k) cd s = if cd.static then .halts else r := by
+  change Run.bind (if cd.static then .halts else .pure () (s.emit ⟨ts,wordsBytes ds⟩))
+    (fun a => k a cd) = _
+  split
+  · rfl
+  · exact h
+
+theorem sender (cd : TxCall) (s : Own) (k : Nat → Entry) {r : Run}
+    (h : k (cd.sender % 2^160) cd s = r) : (caller >>= k) cd s = r := by
+  unfold TxCall.sender at h
+  rw [Nat.mod_mod] at h
+  exact h
+
+theorem branch (cd : TxCall) (s : Own) (x y : Nat) (a b : Entry) {r t : Run}
+    (ha : a cd s = r) (hb : b cd s = t) :
+    (if x = y then a else b) cd s = if test (x = y) = 0 then t else r := by
+  by_cases h : x = y <;> simp [test, h, ha, hb]
+
+theorem elseFail (cd : TxCall) (s : Own) (x y : Nat) (a : Entry) {r : Run}
+    (ha : a cd s = r) :
+    (if x = y then a else (throw [] : Entry)) cd s =
+      if test (x = y) = 0 then .reverts [] else r := by
+  by_cases h : x = y
+  · simpa [h, test] using ha
+  · simp [h, test]; rfl
+
+theorem le (cd : TxCall) (s : Own) (x y : Nat) (k : Unit → Entry) {r : Run}
+    (h : k () cd s = r) :
+    (Core.req (decide (x ≤ y)) [] >>= k) cd s =
+      if invert (test (y < x)) = 0 then .reverts [] else r := by
+  unfold Core.req
+  by_cases ok : x ≤ y
+  · simpa [ok, invert, test, Nat.not_lt.mpr ok, Tx.pure_bind] using h
+  · simp [ok, invert, test, Nat.lt_of_not_ge ok]; rfl
+
+theorem zero (cd : TxCall) (s : Own) (x : Nat) (k : Unit → Entry) {r : Run}
+    (h : k () cd s = r) :
+    (Core.req (decide (x = 0)) [] >>= k) cd s =
+      if invert x = 0 then .reverts [] else r := by
+  unfold Core.req
+  by_cases ok : x = 0
+  · simpa [ok, invert, Tx.pure_bind] using h
+  · simp [ok, invert]; rfl
+
+theorem eq (cd : TxCall) (s : Own) (x y : Nat) (k : Unit → Entry) {r : Run}
+    (h : k () cd s = r) :
+    (Core.req (decide (x = y)) [] >>= k) cd s =
+      if test (x = y) = 0 then .reverts [] else r := by
+  unfold Core.req
+  by_cases ok : x = y
+  · simpa [ok, test, Tx.pure_bind] using h
+  · simp [ok, test]; rfl
+
+theorem write (cd : TxCall) (s : Own) (f : Own → Own) (k : Unit → Entry) {r : Run}
+    (h : k () cd (f s) = r) :
+    (Tx.write f >>= k) cd s = if cd.static then .halts else r := by
+  change Run.bind (if cd.static then .halts else .pure () (f s)) (fun a => k a cd) = _
+  split
+  · rfl
+  · exact h
+
+def debit (a b : U256) : U256 := ⟨wsub a.val b.val, Nat.mod_lt _ (by decide)⟩
+def credit (a b : U256) : U256 := ⟨(a.val + b.val) % W, Nat.mod_lt _ (by decide)⟩
+
+private theorem wordEq {x y : U256} (h : x.val = y.val) : x = y := by
+  cases x; cases y; simp_all
+
+theorem packSub (a b : U256) : Checked.Operand.pack (wsub a.val b.val) = debit a b := by
+  apply wordEq
+  change ((W + a.val - b.val) % W + 0) % W = (W + a.val - b.val) % W
+  rw [Nat.add_zero, Nat.mod_mod]
+
+theorem packAdd (a b : U256) : Checked.Operand.pack (wadd a.val b.val) = credit a b := by
+  apply wordEq
+  change ((a.val + b.val) % W + 0) % W = (a.val + b.val) % W
+  rw [Nat.add_zero, Nat.mod_mod]
+
+theorem sub (cd : TxCall) (s : Own) (a b : U256) (k : U256 → Entry) {r : Run}
+    (h : k (debit a b) cd s = r) :
+    (Checked.sub a b >>= k) cd s =
+      if invert (test (a.val < b.val)) = 0 then .reverts (panicPayload 0x11) else r := by
+  unfold Checked.sub
+  change ((if a.val < b.val then throw (panicPayload 0x11) else
+    pure (Checked.Operand.pack (wsub a.val b.val))) >>= k) cd s = _
+  rw [packSub]
+  by_cases ok : a.val < b.val
+  · simp [ok, invert, test]; rfl
+  · simpa [ok, invert, test, Tx.pure_bind] using h
+
+theorem add (cd : TxCall) (s : Own) (a b : U256) (k : U256 → Entry) {r : Run}
+    (h : k (credit a b) cd s = r) :
+    (Checked.add a b >>= k) cd s =
+      if invert (test (wadd a.val b.val < a.val)) = 0 then .reverts (panicPayload 0x11) else r := by
+  unfold Checked.add
+  change ((if wadd a.val b.val < a.val then throw (panicPayload 0x11) else
+    pure (Checked.Operand.pack (wadd a.val b.val))) >>= k) cd s = _
+  rw [packAdd]
+  by_cases ok : wadd a.val b.val < a.val
+  · simp [invert, test, ok]; rfl
+  · simpa [invert, test, ok, Tx.pure_bind] using h
+
+end Link
+
+/-- A successful view returns exactly the input store and log prefix.
+    A failed view can only revert, including in a static frame. -/
+theorem View.preserves (x : View α) (cd : TxCall) (pre : Own) :
+    (∃ a, x.toTx cd pre = .pure a pre) ∨ (∃ data, x.toTx cd pre = .reverts data) := by
+  unfold View.toTx
+  cases x cd pre <;> simp
+
+theorem View.bind_eq (x : View α) (k : α → View β) :
+    (x >>= k).toTx = (x.toTx >>= fun a => (k a).toTx) := by
+  funext cd s
+  change (match (x cd s).bind (fun a => k a cd s) with
+    | .ok a => RunWith.pure a s | .error b => .reverts b) =
+      Run.bind (x.toTx cd s) (fun a => (k a).toTx cd)
+  unfold View.toTx
+  cases x cd s <;> rfl
+
+theorem View.pure_eq (a : α) : (pure a : View α).toTx = pure a := rfl
+theorem View.lift_eq (x : View α) : (liftM x : Tx α) = x.toTx := rfl
+theorem View.lift_pure (a : α) :
+    (liftM (pure a : Surface.Pure α) : View α) = pure a := rfl
+
+theorem View.lift_bind (x : Surface.Pure α) (k : α → Surface.Pure β) :
+    (liftM (x >>= k) : View β) = (liftM x >>= fun a => liftM (k a)) := rfl
+
+theorem View.lift_word (off : Nat) :
+    (liftM (Core.callWord off : Surface.Pure Nat) : View Nat).toTx = Core.callWord off := by
+  unfold Core.callWord
+  rfl
+
+theorem View.lift_size :
+    (liftM (Core.callSize : Surface.Pure Nat) : View Nat).toTx = Core.callSize := by
+  unfold Core.callSize
+  rfl
+
+theorem View.lift_value :
+    (liftM (Core.callValue : Surface.Pure Nat) : View Nat).toTx = Core.callValue := by
+  unfold Core.callValue
+  rfl
+
+theorem View.slot_eq (key : Nat) : (View.readSlot key).toTx = Tx.readSlot key := rfl
+theorem View.arg_eq (i : Nat) : (View.argument i).toTx = Tx.argument i := rfl
+theorem View.caller_eq : View.caller.toTx = Tx.caller := rfl
+theorem View.address_eq : View.address.toTx = Tx.address := rfl
+theorem View.map_eq (ks base) : (View.mappingSlot ks base).toTx = Tx.mappingSlot ks base := rfl
+theorem View.origin_eq : (View.origin).toTx = Tx.origin := rfl
+theorem View.gasprice_eq : (View.gasprice).toTx = Tx.gasprice := rfl
+theorem View.blockhash_eq (i : Nat) : (View.blockhash i).toTx = Tx.blockhash i := rfl
+theorem View.coinbase_eq : (View.coinbase).toTx = Tx.coinbase := rfl
+theorem View.timestamp_eq : (View.timestamp).toTx = Tx.timestamp := rfl
+theorem View.number_eq : (View.number).toTx = Tx.number := rfl
+theorem View.prevrandao_eq : (View.prevrandao).toTx = Tx.prevrandao := rfl
+theorem View.gaslimit_eq : (View.gaslimit).toTx = Tx.gaslimit := rfl
+theorem View.chainid_eq : (View.chainid).toTx = Tx.chainid := rfl
+theorem View.selfbalance_eq : (View.selfbalance).toTx = Tx.selfbalance := rfl
+theorem View.basefee_eq : (View.basefee).toTx = Tx.basefee := rfl
+theorem View.blobbasefee_eq : (View.blobbasefee).toTx = Tx.blobbasefee := rfl
+
+end Tarn.Tx

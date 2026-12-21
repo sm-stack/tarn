@@ -1,0 +1,274 @@
+/- Tx is an opt-in frontend for Tarn.Read. Surface.Pure imports no Tx module. -/
+import Tarn.Surface.Read
+import Tarn.Tx.Link
+import Tarn.Tx.Schema
+import Tarn.Tx.Export
+
+namespace Tarn.Read
+open Lean Meta Elab Command Tx
+
+-- An atom carries the underlying Nat in Reading. Keep the U256 constructor
+-- only until its projection or the next checked arithmetic action.
+private def taggedWord (x : Nat) : U256 := Word256.ofNat x
+
+private def scalarArg (e : Expr) : Expr :=
+  -- A typed slot can feed a mask or comparison inside a mapping/event.
+  -- Strip tags there too. The reader equation checks the recovered expression.
+  let e := e.consumeMData.replace fun t =>
+    if t.isAppOfArity ``Word256.val 2 && t.appArg!.consumeMData.isAppOfArity ``taggedWord 1 then
+      some t.appArg!.consumeMData.appArg!
+    else none
+  let e := if e.isAppOf ``Word256.val then e.appArg!.consumeMData else e
+  if e.isConstOf ``U256.max then mkRawNatLit U256.max.val
+  else if e.isAppOf ``taggedWord then e.appArg! else e
+
+private def taggedCont (k : Expr) : Expr :=
+  .lam `x (mkConst ``Nat) (k.beta #[mkApp (mkConst ``taggedWord) (.bvar 0)]) .default
+
+private partial def txWords (e : Expr) : MetaM (Array Expr) := do
+  let e := e.consumeMData
+  if e.isAppOf ``List.nil then return #[]
+  unless e.isAppOf ``List.cons do throwError "expected a literal list of symbolic words"
+  return #[scalarArg e.appFn!.appArg!] ++ (← txWords e.appArg!)
+
+-- Only expose wrappers that reduce in one step to a known primitive.
+private def primitive (a : Expr) : MetaM Expr := do
+  if let some b ← unfoldDefinition? a then
+    if b.isAppOf ``mappingSlot || b.isAppOf ``logWord then return b
+  return a
+
+private def txHead (e : Expr) : MetaM (Option ActionHead) := do
+  if let some b ← actionBody? ``Tx e then return some (.unfold b)
+  if e.isAppOfArity ``_root_.ite 5 && (e.getArg! 0).isAppOf ``Tx then
+    -- Stop before mayIf packs terminal alternatives into one result tuple.
+    -- A failing final alternative is a guard on the last leaf.
+    let b := e.appArg!.consumeMData
+    if b.isAppOf ``throw || b.isAppOf ``MonadExceptOf.throw then
+      unless b.appArg!.consumeMData.isAppOf ``List.nil do throwError "expected empty fallback"
+      return some (.guard (e.getArg! 1) (.lam `u (mkConst ``Unit) (e.getArg! 3) .default))
+    return some (.result e)
+  if e.isAppOf ``Pure.pure then
+    let xs := e.appArg!.consumeMData
+    if xs.isAppOf ``List.cons then
+      return some (.result (← mkListLit (mkConst ``Nat) (← txWords xs).toList))
+    return some (.result xs)
+  if e.isAppOf ``throw || e.isAppOf ``MonadExceptOf.throw then return some (.fail e.appArg!)
+  unless e.isAppOfArity ``Bind.bind 6 do return none
+  let a ← primitive (e.getArg! 4).consumeMData
+  let k := e.appArg!.consumeMData
+  let step (op : Name) (args : Array Expr := #[]) (typed := false) :=
+    some (ActionHead.bind op args (if typed then taggedCont k else k))
+  if a.isAppOf ``Core.req && a.appArg!.consumeMData.isAppOf ``List.nil then
+    let b := a.appFn!.appArg!.consumeMData
+    if b.isAppOf ``decide then return some (.guard (scalarArg (b.getArg! 0)) k)
+  if a.isAppOf ``Core.callWord then return step ``E.arg #[a.appArg!]
+  if a.isAppOf ``Core.callSize then return step ``E.size
+  if a.isAppOf ``Core.callValue then return step ``E.value
+  if a.isAppOf ``Tx.selector then return step ``Tarn.Op.shr #[a.appArg!]
+  if a.isAppOf ``argument then return step ``E.arg #[a.appArg!] true
+  if a.isAppOf ``mappingKey then return step ``E.hash2 #[mkRawNatLit 0, scalarArg a.appArg!]
+  if a.isAppOf ``mappingSlot then
+    return step ``E.hash2 (#[a.appArg!] ++ (← txWords a.appFn!.appArg!))
+  if a.isAppOf ``Tx.origin then return step ``Effect.origin
+  if a.isAppOf ``Tx.gasprice then return step ``Effect.gasprice
+  if a.isAppOf ``Tx.blockhash then return step ``Effect.blockhash #[scalarArg a.appArg!]
+  if a.isAppOf ``Tx.coinbase then return step ``Effect.coinbase
+  if a.isAppOf ``Tx.timestamp then return step ``Effect.timestamp
+  if a.isAppOf ``Tx.number then return step ``Effect.number
+  if a.isAppOf ``Tx.prevrandao then return step ``Effect.prevrandao
+  if a.isAppOf ``Tx.gaslimit then return step ``Effect.gaslimit
+  if a.isAppOf ``Tx.chainid then return step ``Effect.chainid
+  if a.isAppOf ``Tx.selfbalance then return step ``Effect.selfbalance
+  if a.isAppOf ``Tx.basefee then return step ``Effect.basefee
+  if a.isAppOf ``Tx.blobbasefee then return step ``Effect.blobbasefee
+  if a.isConstOf ``caller then return step ``Effect.caller
+  if a.isConstOf ``address then return step ``Effect.address
+  if a.isAppOf ``readSlot then return step ``Effect.sload #[a.appArg!] true
+  if a.isAppOf ``sload then return step ``Effect.sload #[a.appArg!]
+  if a.isAppOf ``tload then return step ``Effect.tload #[a.appArg!]
+  if a.isAppOf ``logWords then
+    let ds ← txWords a.appArg!
+    let ts ← txWords a.appFn!.appArg!
+    unless ds.size ≤ 7 do throwError "LOG data exceeds seven words"
+    unless ts.size ≤ 4 do throwError "LOG takes at most four topics"
+    return step ``Effect.log (#[mkRawNatLit ds.size] ++ ds ++ ts)
+  if a.isAppOf ``logWord then
+    let ts ← txWords a.appFn!.appArg!
+    unless ts.size ≤ 4 do throwError "LOG takes at most four topics"
+    return step ``Effect.log (#[mkRawNatLit 1, scalarArg a.appArg!] ++ ts)
+  if a.getAppNumArgs ≥ 2 then
+    let pair := #[scalarArg a.appFn!.appArg!, scalarArg a.appArg!]
+    if a.isAppOf ``sstore then return step ``Effect.sstore pair
+    if a.isAppOf ``tstore then return step ``Effect.tstore pair
+    if a.isAppOf ``HAdd.hAdd then return step ``Tarn.Op.add pair true
+    if a.isAppOf ``HSub.hSub then return step ``Tarn.Op.sub pair true
+  throwError "unsupported Tx primitive {a.getAppFn}"
+
+-- Read each alternative in its parent's lexical environment. The exporter
+-- assigns global IDs, while siblings may reuse their local slot numbers.
+private partial def readArms (call : Expr) : ReadM Expr := do
+  let start := (← get).depth
+  modify fun s => {s with items := #[]}
+  let v ← head #[] call
+  unless v.isAppOf ``Except.ok do throwError "expected a terminal return"
+  let t := v.appArg!
+  let block (xs : Array Expr) : ReadM Expr := do
+    let ap ← assembleAp (← get).items start (← apRet (xs.map valW))
+    return ap.replace fun e => (varNo? e).map mkRawNatLit
+  if t.isAppOfArity ``_root_.ite 5 then
+    let p := (t.getArg! 1).consumeMData
+    unless p.isAppOf ``Eq do throwError "expected an equality"
+    let c ← test (← mkEq (scalarArg p.appFn!.appArg!) (scalarArg p.appArg!))
+    let pre ← block #[mkApp (mkConst ``Cnd.word) c]
+    let parent ← get
+    let yes ← readArms (t.getArg! 3)
+    set parent
+    return mkApp3 (mkConst ``DAG.Arms.sel) pre yes (← readArms t.appArg!)
+  let xs ← items (← head #[] t)
+  return mkApp (mkConst ``DAG.Arms.leaf) (← block xs.toArray)
+
+elab "ordered_ap% " f:ident : term => do
+  let name ← realizeGlobalConstNoOverloadWithInfo f
+  let (tree, _) ← (readArms (mkConst name)).run
+    {imperative := true, action? := some txHead, path := #[name]}
+  return tree
+
+deriving instance ToExpr for Tarn.Kernel.Part
+deriving instance ToExpr for Tarn.Kernel.Out
+deriving instance ToExpr for Tarn.Kernel.Node
+deriving instance ToExpr for DAG.Read
+deriving instance ToExpr for DAG.Flow
+deriving instance ToExpr for DAG.Entry
+
+elab "ordered_entry% " f:ident : term => do
+  let ap ← unsafe Term.evalTerm DAG.Arms (mkConst ``DAG.Arms) f
+  match DAG.lowerMany ap with
+  | .ok (entry,_) => return ShareCommon.shareCommon (toExpr entry)
+  | .error msg => throwError msg
+
+/-- Link one bind at a time. The rule's premise supplies the exact next
+    expression and state. Pure reads reduce at the head only. -/
+private partial def linkAction (cd hash eq s src : Expr) : MetaM Expr := do
+  let e := src.headBeta.consumeMData
+  if let .letE _ _ v body _ := e then return ← linkAction cd hash eq s (body.instantiate1 v)
+  if let some b ← actionBody? ``Tx e then return ← linkAction cd hash eq s b
+  let continueWith (rule : Expr) : MetaM Expr := do
+    let t ← inferType rule
+    let premise := t.bindingBody!.bindingDomain!
+    let lhs := premise.appFn!.appArg!
+    let pr ← linkAction cd hash eq lhs.appArg!.headBeta lhs.appFn!.appFn!
+    return mkApp2 rule (← inferType pr).appArg! pr
+  if e.isAppOfArity ``_root_.ite 5 then
+    let p := (e.getArg! 1).consumeMData
+    unless p.isAppOf ``Eq do throwError "expected an equality in an ordered branch"
+    let args := #[cd, s, p.appFn!.appArg!, p.appArg!, e.getArg! 3]
+    let b := e.appArg!.consumeMData
+    if b.isAppOf ``throw || b.isAppOf ``MonadExceptOf.throw then
+      return ← continueWith (mkAppN (mkConst ``Link.elseFail) args)
+    let yes ← linkAction cd hash eq s (e.getArg! 3)
+    let no ← linkAction cd hash eq s b
+    return mkAppN (mkConst ``Link.branch)
+      (args ++ #[b, (← inferType yes).appArg!, (← inferType no).appArg!, yes, no])
+  if e.isAppOf ``Pure.pure then return ← mkEqRefl (mkApp2 e cd s)
+  unless e.isAppOfArity ``Bind.bind 6 do throwError "unsupported ordered link {e}"
+  let a ← primitive (e.getArg! 4).consumeMData
+  let k := e.appArg!.consumeMData
+  if a.isConstOf ``caller then return ← continueWith (mkApp3 (mkConst ``Link.sender) cd s k)
+  if a.isAppOf ``Core.req then
+    let p := (a.appFn!.appArg!.consumeMData.getArg! 0).consumeMData
+    let x := p.appFn!.appArg!
+    let y := p.appArg!
+    if p.isAppOf ``Eq && (← isDefEq y (mkRawNatLit 0)) then
+      return ← continueWith (mkApp4 (mkConst ``Link.zero) cd s x k)
+    let r := if p.isAppOf ``LE.le then ``Link.le else ``Link.eq
+    return ← continueWith (mkApp5 (mkConst r) cd s x y k)
+  if a.isAppOf ``HAdd.hAdd || a.isAppOf ``HSub.hSub then
+    let r := if a.isAppOf ``HAdd.hAdd then ``Link.add else ``Link.sub
+    return ← continueWith (mkApp5 (mkConst r) cd s a.appFn!.appArg! a.appArg! k)
+  if a.isAppOf ``logWords then
+    return ← continueWith (mkApp5 (mkConst ``Link.loggedWords) cd s a.appFn!.appArg! a.appArg! k)
+  if a.isAppOf ``mappingSlot || a.isAppOf ``logWord then
+    let rule := if a.isAppOf ``mappingSlot then ``Link.mapping else ``Link.logged
+    let args := if rule == ``Link.mapping then #[cd,hash,eq] else #[cd]
+    return ← continueWith (mkAppN (mkConst rule) (args ++ #[s,a.appFn!.appArg!,a.appArg!,k]))
+  if a.isAppOf ``mappingKey then
+    return ← continueWith (mkApp6 (mkConst ``Link.key) cd hash eq s a.appArg! k)
+  if a.isAppOf ``sstore || a.isAppOf ``tstore then
+    let w ← withCanUnfoldPred (fun _ c => pure (c.name != ``Tx.write)) (whnf a)
+    unless w.isAppOf ``Tx.write do throwError "expected a state update, got {w}"
+    return ← continueWith (mkApp4 (mkConst ``Link.write) cd s w.appArg! k)
+  let read ← withTransparency .all <| whnf (mkApp2 a cd s)
+  unless read.isAppOf ``RunWith.pure do throwError "expected a read, got {read}"
+  linkAction cd hash eq s (k.beta #[read.appFn!.appArg!])
+
+private theorem flag_word (n : Nat) : boolWord (decide (n = 1)) = weq n 1 := by
+  by_cases h : n = 1 <;> simp [boolWord, weq, h]
+
+private theorem not_flag (n : Nat) :
+    (!decide (n = 1)) = decide (weq n 1 = 0) := by
+  by_cases h : n = 1 <;> simp [weq, h]
+
+private theorem addr_word (n : Nat) : (Address.ofWord n).val = wand n (2^160-1) := rfl
+
+/-- Normalize typed actions before reification. External tables supply the
+    decoder equations in addition to the common source rules. -/
+def specializeTx (name : Name) (decls rulesABI : Array Name) : CommandElabM Unit := do
+  let .defnInfo info ← getConstInfo name | throwError "expected a definition"
+  let (value,proof) ← liftTermElabM do
+    let mut rules : SimpTheorems := {}
+    for n in rulesABI ++ #[``not_flag,``flag_word,``addr_word,
+        ``View.lift_pure,``View.lift_bind,``View.lift_word,``View.lift_size,``View.lift_value,
+        ``View.slot_eq,``View.arg_eq,``View.caller_eq,``View.address_eq,``View.map_eq,
+        ``View.bind_eq,``View.pure_eq,``View.lift_eq,
+        ``View.origin_eq,``View.gasprice_eq,``View.blockhash_eq,``View.coinbase_eq,
+        ``View.timestamp_eq,``View.number_eq,``View.prevrandao_eq,``View.gaslimit_eq,
+        ``View.chainid_eq,``View.selfbalance_eq,``View.basefee_eq,``View.blobbasefee_eq,
+        ``Tx.bind_assoc,``Tx.pure_bind,``eq_self,``ite_true,``ite_false,``Bool.false_eq_true] do
+      rules ← rules.addConst n
+    for n in (accessors.getState (← getEnv)) ++ decls do rules ← rules.addDeclToUnfold n
+    let ctx ← Simp.mkContext (simpTheorems := #[rules])
+    let (r,_) ← Meta.simp info.value ctx
+    return (r.expr, ← r.getProof)
+  let spec := name ++ `specialized
+  liftCoreM <| addDecl (.defnDecl {info with name := spec, value})
+  liftTermElabM <| Read.checkEquation (spec ++ `same) (mkConst name) (mkConst spec) proof
+
+private def linkEntry (name source : Name) : MetaM Unit := do
+  let lhs := mkConst source
+  let rhs := mkApp (mkConst ``DAG.Entry.run) (mkConst (name ++ `read))
+  let proof ← withLocalDeclD `cd (mkConst ``TxCall) fun cd => do
+    withLocalDeclD `hash (← mkArrow (toTypeExpr (List Nat)) (mkConst ``Nat)) fun hash =>
+    withLocalDeclD `eq (mkApp2 (mkConst ``DAG.Represents) cd hash) fun eq =>
+    withLocalDeclD `pre (mkConst ``Own) fun pre => do
+      let h ← linkAction cd hash eq pre lhs
+      mkLambdaFVars #[cd,hash,eq,pre] h
+  let linked := mkApp3 (mkConst ``DAG.linked) (mkConst (name ++ `read)) lhs proof
+  let pr ← if name == source then pure linked else mkEqTrans (mkConst (source ++ `same)) linked
+  checkEquation (name ++ `stdCore) (mkConst name) rhs pr
+
+@[command_elab plainKernel] def txKernel : CommandElab := fun stx => do
+  let f := stx[1]
+  let name ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo f
+  let .defnInfo info ← getConstInfo name | throwUnsupportedSyntax
+  unless info.type.isAppOf ``Tx do throwUnsupportedSyntax
+  liftTermElabM <| checkControl name
+  let used := info.value.getUsedConstants
+  let wrappers := accessors.getState (← getEnv)
+  let source ← if used.any wrappers.contains || used.contains ``View.toTx || used.contains ``liftM then do
+    specializeTx name #[] #[]
+    pure (name ++ `specialized)
+  else pure name
+  let id := mkIdent (`_root_ ++ name)
+  let normalized := mkIdent (`_root_ ++ source)
+  let body := mkIdent (`_root_ ++ name ++ `read)
+  let ap := mkIdent (`_root_ ++ name ++ `ap)
+  elabCommand (← `(def $ap : DAG.Arms := ordered_ap% $normalized))
+  elabCommand (← `(def $body : DAG.Entry := ordered_entry% $ap))
+  unless (← get).messages.hasErrors do
+    liftTermElabM <| linkEntry name source
+    let eq := mkIdent (`_root_ ++ name ++ `stdCore)
+    let runEq := mkIdent (`_root_ ++ name ++ `run_eq)
+    elabCommand (← `(theorem $runEq (cd : TxCall) (pre : Own) :
+        ($body).run cd pre = $id cd pre := congrFun (congrFun (Eq.symm $eq) cd) pre))
+
+end Tarn.Read

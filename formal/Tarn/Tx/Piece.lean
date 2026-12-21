@@ -1,0 +1,183 @@
+/- A local stock checker context over a suffix of the actual runtime.
+   Only the prefix up to the next effect, transfer of control or size
+   limit needs a table. PC-relative relocation never invents bytes. -/
+import Tarn.Proof.Sound
+import Tarn.Proof.WordBounds
+import Tarn.Tx.Lift
+
+namespace Tarn.Tx.DAG
+open Kernel
+
+private local instance : Modulus P := ⟨by decide, by decide⟩
+
+private def table : List Nat → Nat → Nat → Trie (Instr × Nat)
+  | [], _, _ => .nil
+  | _ :: rest, pc, n+1 => table rest (pc+1) n
+  | op :: rest, pc, 0 =>
+    match decode (op :: rest) with
+    | some i => (table rest (pc+1) (i.2-1)).put (pc+1) pc i
+    | none => .nil
+
+def width : Nat → List Nat → Nat
+  | 0, _ => 0
+  | n+1, bs =>
+    match decode bs with
+    | some (.jump, _) | some (.jumpi, _) | some (.codecopy, _) | some (.staticcall, _) => 0
+    | some (.ret, _) | some (.revert, _) => 0
+    | some (_, len) => len + width n (drop len bs)
+    | none => 0
+
+structure Graph where
+  nodes : Trie Kernel.Node
+  size : Nat
+
+def Graph.Valid (g : List Kernel.Node) (x : Graph) := Kernel.graphOk g x.nodes x.size = true
+
+def context (x : Graph) (bytes : List Nat) (n : Nat) : Ctx :=
+  ⟨x.nodes, x.size, table (bytes.take n) 0 0, n, bytes, []⟩
+
+private def localOp : Instr → Bool
+  | .jump | .jumpi | .staticcall | .codecopy | .ret | .revert => false
+  | _ => true
+
+private def straight (c : Ctx) := (List.range c.stop).all fun pc =>
+  match c.instr pc with
+  | some (i, _) => localOp i
+  | none => true
+
+def piece (x : Graph) (bs : List Nat) (n : Nat) :=
+  decide ((bs.take n).length = n) && pieceOk (context x bs n).table (bs.take n) 0 0 &&
+    straight (context x bs n)
+
+theorem context_ok {bs n x g} (v : Graph.Valid g x) (h : piece x bs n = true) :
+    CtxOk g (context x bs n) := by
+  obtain ⟨⟨size, ok⟩,_⟩ := (by simpa only [piece, Bool.and_eq_true] using h :
+    (_ ∧ _) ∧ straight (context x bs n) = true)
+  refine ⟨v, ?_⟩
+  have he : tableOk (context x bs n).table n (bs.drop n) (0 + (bs.take n).length) 0 = true := by
+    rw [of_decide_eq_true size, Nat.zero_add]
+    cases bs.drop n <;> simp [tableOk]
+  have t := table_pieces _ _ _ _ ok he
+  rw [List.take_append_drop] at t
+  exact t
+
+structure Cache where
+  base : Nat
+  ctx : Ctx
+
+structure Cache.Valid (g : List Kernel.Node) (code : List Nat) (p : Cache) : Prop where
+  valid : CtxOk g p.ctx
+  suffix : p.ctx.code = drop p.base code
+  linear : straight p.ctx = true
+
+theorem hit {p code g} (v : Cache.Valid g code p) {pc i len}
+    (h : p.ctx.instr pc = some (i,len)) :
+    fetch code (p.base + pc) = some (.base i,p.base + (pc+len)) := by
+  have d := instr_decode v.valid h
+  rw [v.suffix, drop_drop] at d
+  simp only [fetch, decodeAt, d, Nat.add_assoc]
+
+def shift (base : Nat) (m : Machine) : Machine := {m with pc := base + m.pc}
+
+private theorem relocate {cd : TxCall} {bs i pc m t} (ok : localOp i = true)
+    (h : execI cd.toCall bs i pc m = .next t) (code base own ret) :
+    execute cd code ⟨shift base m,own,ret⟩ (base+pc) (.base i) =
+      .next ⟨shift base t,own,ret⟩ := by
+  cases i <;> simp only [localOp] at ok <;> try contradiction
+  all_goals simp only [execute, baseStep, baseRet, execI, shift] at h ⊢
+  all_goals repeat' first | cases h <;> rfl | split at h
+
+/-- The middle-of-frame form of lift_runs. Run the stock lower checker once
+    on the suffix. The continuation sees the original frame and absolute PC. -/
+theorem lift_segment {p code g} (v : Cache.Valid g code p)
+    {cd : TxCall} {env : Kernel.Env} {own ret out} {b : CState}
+    (k : ∀ m', StateOk P cd.toCall Kernel.noLoops env g b m' →
+      From cd code ⟨shift p.base m',own,ret⟩ out) :
+    ∀ (n : Nat) (s : CState) (w : List Nat) (m : Machine),
+      StateOk P cd.toCall Kernel.noLoops env g s m → crun P p.ctx n s w = .at b →
+      From cd code ⟨shift p.base m,own,ret⟩ out
+  | 0, _, _, m, hs, h => by
+    cases h
+    exact k m hs
+  | n+1, s, w, m, hs, h => by
+    rw [crun] at h
+    split at h <;> try contradiction
+    rename_i s' w' st
+    obtain ⟨m', step', hs'⟩ := cstep_next v.valid hs st
+    apply onward _ (lift_segment v k n s' w' m' hs' h)
+    obtain ⟨_,_,raw,_⟩ := cstep_raw st
+    unfold rawStep at raw
+    split at raw <;> try contradiction
+    rename_i i len hi
+    have lt : s.pc < p.ctx.stop := by
+      unfold Ctx.instr at hi
+      split at hi <;> first | assumption | contradiction
+    have ok := List.all_eq_true.mp v.linear s.pc (List.mem_range.mpr lt)
+    simp only [hi] at ok
+    simp only [Tarn.step,hs.1,instr_decode v.valid hi] at step'
+    simp only [step,shift,hs.1,hit v hi]
+    exact relocate ok step' code p.base own ret
+
+end Tarn.Tx.DAG
+
+namespace Tarn.Tx.DAG
+open Kernel
+
+structure Span where
+  steps : Nat
+  witness : List Nat
+  deriving Repr
+
+-- Give kernel reduction a common subterm for successive suffixes.
+-- Each chunk starts from the preceding chunk, independent of the
+-- absolute PC of the caller. No table of untrusted bytes is needed.
+private def chunk (code : List Nat) : Nat → List Nat
+  | 0 => code
+  | n+1 => drop 16 (chunk code n)
+
+private theorem chunk_eq (code : List Nat) (n : Nat) : chunk code n = drop (16*n) code := by
+  induction n with
+  | zero => rfl
+  | succ n ih => rw [chunk,ih,drop_drop,Nat.mul_succ]
+
+def suffixAt (code : List Nat) (pc : Nat) := drop (pc%16) (chunk code (pc/16))
+
+theorem suffix_eq (code : List Nat) (pc : Nat) : suffixAt code pc = drop pc code := by
+  rw [suffixAt,chunk_eq,drop_drop,Nat.div_add_mod]
+
+def opcode (code : List Nat) (pc : Nat) := decodeAt (suffixAt code pc) pc
+
+theorem opcode_eq (code : List Nat) (pc : Nat) : opcode code pc = fetch code pc := by
+  rw [opcode,suffix_eq]; rfl
+
+def advance (x : Graph) (code : List Nat) (s : CState) (b : Span) : Option CState :=
+  let bs := suffixAt code s.pc
+  let len := width b.steps bs
+  if piece x bs len then
+    match crun P (context x bs len) b.steps {s with pc := 0} b.witness with
+    | .at t => some {t with pc := s.pc + t.pc}
+    | _ => none
+  else none
+
+abbrev At (g : List Kernel.Node) (cd : TxCall) (e : Kernel.Env) :=
+  StateOk P cd.toCall Kernel.noLoops e g
+
+theorem advance_ok {x g code s b t} (v : Graph.Valid g x) (h : advance x code s b = some t)
+    {m cd e own ret out} (hs : At g cd e s m)
+    (k : ∀ m', At g cd e t m' → From cd code ⟨m',own,ret⟩ out) :
+    From cd code ⟨m,own,ret⟩ out := by
+  unfold advance at h
+  simp only [suffix_eq] at h
+  split at h <;> try contradiction
+  rename_i ok
+  split at h <;> try contradiction
+  rename_i a run
+  cases h
+  let p : Cache := ⟨s.pc,context x (drop s.pc code) (width b.steps (drop s.pc code))⟩
+  have vp : Cache.Valid g code p := ⟨context_ok v ok,rfl,(Bool.and_eq_true_iff.mp ok).2⟩
+  have eq : shift p.base {m with pc := 0} = m := by simp [p,shift,← hs.1]
+  rw [← eq]
+  refine lift_segment (b := a) vp ?_ b.steps {s with pc := 0} b.witness _ ⟨rfl,hs.2⟩ run
+  exact fun u hu => k _ ⟨congrArg (p.base + ·) hu.1,hu.2⟩
+
+end Tarn.Tx.DAG

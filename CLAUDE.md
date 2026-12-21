@@ -184,6 +184,44 @@ establish that the entry, its wrappers or its dependencies express the
 intended specification. Use a trusted toolchain and Tarn checkout. Run
 third-party builds in isolation because Lake and Lean can execute project code.
 
+#### Stateful projects
+
+Set `kind = "tx"`, `name`, `entry` and optionally `optimizer_runs` in
+`Tarn.toml`. The Lake package in `formal/` supplies `Main.lean` and
+`Statements.lean`. Reserve `Witness.lean` and `Witness.hex` for generation.
+From the manifest directory run `tarn build`, `tarn verify`, `tarn inspect`
+and `tarn audit [runtime]`. The default runtime is `out/Witness.hex`.
+
+1. **Statement definitions.** Read the entry and its dependencies, the
+   shared definitions in `Lang.lean`, `Plain.lean`, `Core.lean`, `Evm.lean`,
+   `Surface/Types.lean`, `Surface/Checked.lean`, the ABI definitions and
+   `Tarn.Tx` modules `Run`, `Machine`, `Actions` (including `boolWord`) and
+   `External`. The gasless model begins after message setup. There is
+   no receive() support. Empty calldata reverts even with value.
+2. **Frontend.** Review `Schema`, `Dispatch`, `Reader` and `Segments` with
+   the shared frontend. Action types register through `Surface/Helpers`.
+   Rust recomputes selectors and event topic0 from the elaborated signatures.
+3. **Proof production.** `Link`, `ExternalProof`, `Lift`, `Graph`, `Piece`,
+   `Boundary`, `Control`, `Counted`, `Loop`, `Flow`, `Export`, `Generate`,
+   normalization and the Rust optimizer produce or check witnesses. The
+   public claim names the source directly. `Bridge.Token` is a separate
+   Osaka refinement. Matching, Separation and Enabled remain hypotheses,
+   along with funding for the exact execution result.
+
+Tx audit checks **63 pins** (27 stateless plus 36 additional). The
+additional pins include shared proof modules that introduce syntax or
+instances. The transitive `Tarn.Tx.Dispatch` guard has no proof-directory
+exception. Audit scans all project Lean sources under `formal/` outside
+Lake's build directory, enforces reserved module roots, compares the
+runtime to the kernel theorem and runs fresh replay of Statements.
+Audit also checks the actual imports of Main against the scanned project,
+the toolchain's Init, Std and Lean modules, and the selected Tarn checkout.
+Unpinned Tarn imports must pass the frontend token scan. Other packages
+are rejected. The manifest entry must have a nonempty `tx_dispatch` table.
+Use `raw_entry = true` only for low-level entries that do not use either
+ABI dispatcher. Audit reports when selector checks are unavailable.
+See [the Tx design](formal/Tarn/Tx/DESIGN.md) for scope and examples.
+
 For standard `@[external]` methods the generated entry calls
 `Tarn.ABI.dispatch` on `contract.entry.methods`. The table records selectors,
 parameter layouts and typed handlers. The contract selects a single return
