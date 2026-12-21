@@ -935,7 +935,9 @@ fn join_guards(g: &mut FGraph, i: u32, j: u32) -> u32 {
 /// Each run marker is a barrier, even when it is conditional. Do not
 /// speculate array operations, precompiles or hashes on a failure path.
 fn coalesce(g: &mut FGraph, reqs: &mut Vec<Requirement>, runs: &mut [&mut usize], to: &mut [u32]) -> Vec<u32> {
-    if reqs.len() < 2 || g.has_arrays() || g.nodes.iter().any(|n| matches!(n, Hash(..) | HashOf(..))) {
+    // An ordered guard is an Effect in the predecessor chain. Never move
+    // a separate requirement across a frame effect, even if it is cheap.
+    if reqs.len() < 2 || g.has_arrays() || g.nodes.iter().any(|n| matches!(n, Effect(..) | Hash(..) | HashOf(..))) {
         return vec![];
     }
     // Once a product is known nonzero, testing either factor cannot

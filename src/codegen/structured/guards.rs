@@ -205,7 +205,11 @@ impl<'a> Emitter<'a> {
         }
         let (test, _, xor) = self.predicate(pending, need, value, false, self.turn);
         if !xor { pending.extend(self.branch_ops(test, need)); }
-        let mut at = self.run_with(&std::mem::take(pending), at, need, false, spine)?;
+        let at = self.run_with(&std::mem::take(pending), at, need, false, spine)?;
+        self.guard_exit(id, data, Some(asked), at, need, xor)
+    }
+
+    pub(super) fn guard_exit(&mut self, id: usize, data: &[u8], requirement: Option<usize>, mut at: LiveState, need: &mut [u32], xor: bool) -> Result<LiveState, LayoutError> {
         let holds = self.label();
         self.jump_target(holds, xor, &mut at);
         self.cut(&format!("REQUIRE {}", self.position[id]));
@@ -214,7 +218,7 @@ impl<'a> Emitter<'a> {
         // PUSH2 and the JUMPI not taken; what the revert itself costs is the data's.
         self.paths.push(at.cost + 13);
         let before = self.code.len();
-        let args = &self.low.requires[asked].2;
+        let args = requirement.map_or(&[][..], |i| &self.low.requires[i].2[..]);
         if !args.is_empty() {
             if data.len() != 4 { return Err("custom error needs a four-byte selector".into()); }
             // The failure edge owns its stack. Stage the whole payload before
@@ -287,7 +291,9 @@ impl<'a> Emitter<'a> {
         self.plan.push(PlanLine::Raw(format!("REVERT {}", instructions(&self.code[before..]))));
         self.code.push(0xfd);
         self.marks.push((jumpi, Mark::Revert(at.cost as i64 + 13, revert_gas(&self.code[before..]))));
-        self.trace.last_mut().expect("a list of steps").push(Step::Revert { asked, upto: at.cost + 13, tail: revert_gas(&self.code[before..]) });
+        if let Some(asked) = requirement {
+            self.trace.last_mut().expect("a list of steps").push(Step::Revert { asked, upto: at.cost + 13, tail: revert_gas(&self.code[before..]) });
+        }
         self.place(holds);
         // PUSH2, JUMPI and the JUMPDEST.
         Ok(LiveState { cost: at.cost + 14, ..at })
@@ -295,6 +301,7 @@ impl<'a> Emitter<'a> {
 
     /// The arm's value becomes the value of `ite`: no instruction, a new name.
     pub(super) fn arm_end(&self, ite: usize, value: u32) -> Vec<Op> {
+        if self.direct_returns && ite != value as usize { return Vec::new(); }
         let (req, imms) = match self.low.ops[value as usize] {
             LOp::Const(c) | LOp::Num(c) if !self.pinned(value) => (vec![IMM], vec![c]),
             _ => (vec![value], vec![]),

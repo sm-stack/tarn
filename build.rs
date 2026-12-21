@@ -5,7 +5,7 @@ use std::fs;
 mod pins;
 
 fn main() {
-    for &(name, expected) in pins::all() {
+    for &(name, expected) in pins::all().chain(pins::TX) {
         let path = format!("formal/Tarn/{name}.lean");
         println!("cargo:rerun-if-changed={path}");
         let hash = Sha256::digest(fs::read(&path).expect("read pinned Tarn source"));

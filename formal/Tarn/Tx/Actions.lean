@@ -1,0 +1,88 @@
+/- Statement definitions for ordered actions and read-only methods. -/
+import Tarn.Tx.Run
+import Tarn.Surface.Forward
+
+namespace Tarn.Tx
+open Surface
+
+instance : HAdd U256 U256 (Tx U256) := ⟨Checked.add⟩
+instance : HSub U256 U256 (Tx U256) := ⟨Checked.sub⟩
+
+def boolWord (b : Bool) : Nat := if b then 1 else 0
+
+def argument (off : Nat) : Tx U256 := fun cd s =>
+  .pure ⟨cd.toCall off, cd.toCall.word_lt off⟩ s
+
+def readSlot (key : Nat) : Tx U256 := fun _ s =>
+  .pure ⟨s.slot key % W, Nat.mod_lt _ (by decide)⟩ s
+
+def mappingSlot (keys : List Nat) (base : Nat) : Tx Nat := fun cd s =>
+  .pure (keys.foldl (fun acc key => hashPair cd key acc) base) s
+
+def selector (x : Nat) : Tx Nat := pure (wshr 224 x)
+def logWord (topics : List Nat) (word : U256) : Tx Unit :=
+  emit ⟨topics, bytesOf 32 (word.val % W)⟩
+
+def logWords (topics data : List Nat) : Tx Unit := emit ⟨topics, wordsBytes data⟩
+
+/-- Read-only computations have no output state or effect channel. -/
+def View (α : Type) := TxCall → Own → May α
+
+open Lean in
+run_cmd modifyEnv fun env =>
+  Forward.actionTypes.addEntry (Forward.actionTypes.addEntry env ``Tx) ``View
+
+def View.toTx (x : View α) : Tx α := fun cd s =>
+  match x cd s with
+  | .ok a => .pure a s
+  | .error data => .reverts data
+
+def View.readSlot (key : Nat) : View U256 := fun _ s =>
+  .ok ⟨s.slot key % W, Nat.mod_lt _ (by decide)⟩
+
+instance : Monad View where
+  pure a := fun _ _ => .ok a
+  bind x k := fun cd s => (x cd s).bind fun a => k a cd s
+
+instance : MonadExceptOf (List Nat) View where
+  throw e := fun _ _ => .error e
+  tryCatch x k := fun cd s => tryCatch (x cd s) fun e => k e cd s
+
+instance : MonadLift Surface.Pure View where
+  monadLift x := fun cd _ => x cd.toCall
+
+instance : MonadLift View Tx := ⟨View.toTx⟩
+
+def View.argument (off : Nat) : View U256 := fun cd _ =>
+  .ok ⟨cd.toCall off, cd.toCall.word_lt off⟩
+def View.caller : View Nat := fun cd _ => .ok cd.sender
+def View.address : View Nat := fun cd _ => .ok (cd.self % 2^160)
+def View.mappingSlot (keys : List Nat) (base : Nat) : View Nat := fun cd _ =>
+  .ok (keys.foldl (fun acc key => hashPair cd key acc) base)
+
+def View.origin : View Nat := fun cd _ => .ok (cd.blockCtx.origin % W)
+def origin : Tx Nat := View.origin.toTx
+def View.gasprice : View Nat := fun cd _ => .ok (cd.blockCtx.gasprice % W)
+def gasprice : Tx Nat := View.gasprice.toTx
+def View.blockhash (i : Nat) : View Nat := fun cd _ => .ok (cd.blockCtx.blockhash i % W)
+def blockhash (i : Nat) : Tx Nat := (View.blockhash i).toTx
+def View.coinbase : View Nat := fun cd _ => .ok (cd.blockCtx.coinbase % W)
+def coinbase : Tx Nat := View.coinbase.toTx
+def View.timestamp : View Nat := fun cd _ => .ok (cd.blockCtx.timestamp % W)
+def timestamp : Tx Nat := View.timestamp.toTx
+def View.number : View Nat := fun cd _ => .ok (cd.blockCtx.number % W)
+def number : Tx Nat := View.number.toTx
+def View.prevrandao : View Nat := fun cd _ => .ok (cd.blockCtx.prevrandao % W)
+def prevrandao : Tx Nat := View.prevrandao.toTx
+def View.gaslimit : View Nat := fun cd _ => .ok (cd.blockCtx.gaslimit % W)
+def gaslimit : Tx Nat := View.gaslimit.toTx
+def View.chainid : View Nat := fun cd _ => .ok (cd.blockCtx.chainid % W)
+def chainid : Tx Nat := View.chainid.toTx
+def View.selfbalance : View Nat := fun _ s => .ok (s.store.balance % W)
+def selfbalance : Tx Nat := View.selfbalance.toTx
+def View.basefee : View Nat := fun cd _ => .ok (cd.blockCtx.basefee % W)
+def basefee : Tx Nat := View.basefee.toTx
+def View.blobbasefee : View Nat := fun cd _ => .ok (cd.blockCtx.blobbasefee % W)
+def blobbasefee : Tx Nat := View.blobbasefee.toTx
+
+end Tarn.Tx

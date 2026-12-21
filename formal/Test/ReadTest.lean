@@ -8,6 +8,13 @@ import Tarn.Proof.Call
 import Tarn.Proof.WideBlock
 import Test.PrecompileTest
 
+-- Stateless projects must not replay the stateful checker or reader.
+open Lean in
+run_meta do
+  for name in (← getEnv).header.moduleNames do
+    if (`Tarn.Tx).isPrefixOf name then
+      throwError "unexpected stateful import {name}"
+
 namespace Tarn.ReadTest
 
 -- Keep the message-only regression cases independent of line numbers.

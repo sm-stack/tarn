@@ -1,0 +1,461 @@
+# Experimental stateful Tarn v1 · schema review
+
+`Tarn.Tx` is an opt-in experiment. The proofs target the **gasless
+Tx model**. The [EthLib bridge](../../../bridges/ethlib/README.md#phase-c-stateful-frames)
+relates closed runs to Osaka execution after message setup. Atomic
+initialization in creation code remains external. The original
+fixtures check hand-assembled runtimes against independent Lean programs. The
+[transfer regression](../../../tests/tx/formal/Main.lean) and the
+[ten-entry ERC-20](../../../tests/erc20/README.md) run the source
+reader, Rust stack optimizer, certificate checker and manifest-based
+`tarn audit` path together.
+
+## Project interface
+
+A [manifest](../../../tests/erc20/Tarn.toml) selects `kind = "tx"`, the project
+name, the Lean entry and optionally optimizer runs (default 500). Put the
+Lake package in `formal/`. Define the entry in Main and supply the composition
+of the kernel checks in Statements. Run `tarn build [--runs N]` to generate
+`out/Witness.hex` and the Lake inputs `formal/Witness.{lean,hex}`.
+`tarn verify` checks the compiled claim and `tarn inspect [module]` prints
+selectors and event topics. `tarn audit [file|0xHEX]` additionally runs
+fresh replay. The standalone `--tx` audit and inspection forms still work
+inside the Lake package.
+
+By default the manifest entry must be registered by `tx_dispatch`.
+For a raw entry such as [accumulate](../../../tests/phaseb/formal/Main.lean),
+set `raw_entry = true` in the manifest or append `--raw-entry` to the
+standalone audit command. Audit reports `selectors not checked (raw_entry)`
+for an unregistered raw entry. The opt-in cannot exempt a definition that
+uses `Tarn.Tx.External.dispatch` or `Tarn.ABI.dispatch`, even through aliases.
+Registered selectors and event topics are always checked.
+
+Audit reads Main's transitive module list and checks resolved object paths
+using Lake's standard `.lake/build/lib/lean` layout. Only scanned project
+modules, toolchain modules under Init, Std and Lean, and modules from the
+audited Tarn checkout are allowed. Each unpinned Tarn import must pass
+the same frontend token scan as the dispatch closure test. Keep timers and
+test builders in separate modules outside Main's imports. This check assumes
+a trusted toolchain and build environment. Run untrusted projects in isolation.
+
+The gasless proof starts after message setup. In Bridge.Token, Matching,
+Separation and Enabled remain hypotheses. Exact agreement also requires
+funding. Empty calldata with value reverts. No receive() method exists.
+
+## Source tiers
+
+| Source type | Permitted observations and effects |
+| --- | --- |
+| `Pure α` | Stateless computation in the existing `Call → May α` environment, with checked arithmetic and explicit failures |
+| `View α` | Also read the frame, including block context, balance and storage |
+| `Tx α` | Also write storage, append logs and perform open calls |
+
+[Actions](Actions.lean) provides one-way lifts from `Tarn.Surface.Pure` to
+`View` and from `View` to `Tx`. A view returns only `May α`. It has no
+output frame, log channel or call continuation. [View.preserves](Link.lean)
+proves that lifting any view either returns the exact input frame or
+reverts, for either value of `cd.static`. A lifted read sees all preceding
+writes in the current frame. `View.caller` reads the immediate sender,
+while `View.origin` reads the transaction origin. `View.blockhash` uses the
+frame's ancestor lookup and `View.selfbalance` includes incoming value.
+
+## External methods and typed actions
+
+Import `Tarn.Tx.Dispatch`. See the [explicit](../../../tests/tx/formal/Api.lean)
+and [inferred](../../../tests/phaseb/formal/Api.lean) signatures. Use
+`@[external, payable]` to accept value. By default a selected method
+rejects nonzero value. Unknown selectors and short calldata revert.
+`tx_dispatch dispatch [update, query]` builds a table for the shared
+`ABI.dispatch` interpreter and specializes it to ordered binds. The
+kernel checks the specialization and `dispatch.run_eq`. The final
+[proof](../../../tests/ApiProof.lean) uses `tx_segments` and
+`tx_encoded_call` to relate the same runtime to the source table and
+canonical Solidity calls, with arbitrary initial ownership and static flag.
+
+`storage!` supplies `.get` in View and `.set` in Tx for whole-slot
+`U256`, `Address` and `Bool` values. Nested `Mapping Address` keys
+are applied from the outside in. Addresses read the low 160 bits.
+A Boolean reads true for the word 1 and writes 0 or 1. Raw base slots
+and paths remain available to specifications. `event!` supplies
+`.emit` with typed fields in declaration order. The signature includes
+all fields. Up to three indexed words follow topic0, and the remaining
+zero to seven words occupy consecutive 32-byte memory slots. From a
+fixture's `formal/` directory, `tarn inspect --tx Api` compares each
+elaborated topic with Rust Keccak of its signature. Omit `Api` for `Main`.
+
+The Tx adapter accepts static scalar arguments and returns either a
+`U256` or explicit ABI words. `abiString! "Tarn"` generates a literal
+offset, UTF-8 byte count and right-padded words. The fixtures check those
+bytes against `SolidityABI.encodeTuple` and Osaka. The reader keeps a selector tree with
+one Ap per method and lowers all arms into the same graph. Each terminal
+effect carries its own list of return words. Only intra-method joins
+need to agree on live values. The encoded-call theorem relates the EVM to
+the handler's word list. Empty calldata reverts even with value, since
+there is no receive() hook.
+
+## Frozen v1 frame interface
+
+| Type | Fields and meaning |
+| --- | --- |
+| `TxCall extends Call` | Inherit `data`, `size`, `value`, `chain`. Require `caller`, `static`, `self` and `blockCtx` explicitly. |
+| `BlockCtx` | `timestamp`, `number`, `chainid`, `coinbase`, `basefee`, `prevrandao`, `gasprice`, `origin`, `gaslimit`, `blobbasefee` as `Nat`, plus `blockhash : Nat → Nat`. |
+| `Store` | Current address's `slot` and `temp` maps and `balance : Nat`. SELFBALANCE reads the current `balance % W`. |
+| `Own` | Mutable `store` and append-only `logs : List Log`. `Log` carries topics and bytes. |
+| `Request` | Checked 160-bit address, value and exact input bytes. The value for a static query is zero. |
+| `Reply` | `failed data` resumes with the saved frame. `ok data store addedLogs` replaces account state after reentrancy and appends the child logs to the saved prefix. |
+| `RunWith α` | `pure a own`, terminal `raw data own`, `reverts data`, `halts`, `calls req own k` or `asks req own k`. An ask receives only a success bit and bytes. |
+| `State extends Machine` | Keep PC, stack and memory. Add `own` and the complete latest return buffer `ret`, initially empty. |
+
+`Tx α = TxCall → Own → RunWith α`. Bind threads ownership through `pure`
+and beneath both interaction continuations. Revert and exceptional halt
+discard frame effects. A failed child still supplies returndata. `From`
+requires finite execution to the next node for **each** reply separately.
+An unmodelled instruction or exhausted reflection budget supplies no proof.
+
+[Machine](Machine.lean) gives the stock decoder priority and delegates base
+operations to `execI`. Extend decoding only where needed. Mask storage reads
+to 256 bits and address reads to 160 bits. Static writes, logs and nonzero
+value calls halt for supported operands. Match stock `execI` on both CALL
+and STATICCALL. Require `gas = W - 1` and `addr < 2^160` before exposing a
+node. Invalid operands are stuck. Dynamic targets must be narrowed in
+the code itself. Every supported non-halting CALL is open. STATICCALL uses stock precompile
+and satellite execution when available and an ask otherwise. Resuming copies
+only the returned prefix that fits in the output window, retaining the full
+buffer even on failure. Out-of-bounds RETURNDATACOPY halts.
+
+The v1 model in [Run](Run.lean) and [Machine](Machine.lean) is frozen.
+At frame entry, `pre.store.balance` is the post-transfer balance, already
+including incoming `cd.value`. SELFBALANCE (0x47) reads the current store
+even after a successful child replaces it. It never adds the call value.
+
+ORIGIN (0x32), GASPRICE (0x3a), COINBASE (0x41), TIMESTAMP (0x42),
+NUMBER (0x43), PREVRANDAO (0x44), GASLIMIT (0x45), CHAINID (0x46),
+BASEFEE (0x48) and BLOBBASEFEE (0x4a) push the corresponding context
+field modulo `W`. BLOCKHASH (0x40) replaces the top word `n` with
+`blockCtx.blockhash n % W`. The supplied function implements Osaka's
+window. EthLib reads the big-endian hash at index `number - n - 1` in
+the reversed list when `n < number ≤ n + 256`, returning zero outside
+that window or for a missing list entry. An empty stack is stuck.
+
+DELEGATECALL, CREATE, CREATE2, SELFDESTRUCT, GAS, BALANCE(addr) and
+CALL with gas ≠ 2^256 - 1 remain out of scope and stuck in v1.
+The new reads are machine operations. The symbolic checker still rejects
+instructions for which it has no rule.
+
+[Lift](Lift.lean) proves `lift_runs` for every stock run, every extension
+of its call and every initial `Own`. [Logs](Logs.lean) proves preservation
+along instruction sequences. [Spec](Spec.lean) derives `call_final_logs`
+for every reply and every successful leaf, including raw returns, with
+no restrictions on the store or log suffix supplied by the callee.
+
+## Hand-assembled model tests
+
+The [open-call fixtures](../../Test/Tx/Statements.lean) cover
+CALL, STATICCALL, reply histories and an inductive notification loop.
+Their symbolic walker lives exclusively under `Test.Tx`. Neither
+the compiler nor the ERC-20 proofs import it. The generated-code path
+uses [Flow](Flow.lean) for both the reader and synthetic fixtures.
+
+## Checked entries and the shared compiler
+
+The executable regression in [Main](../../../tests/tx/formal/Main.lean)
+has one nonpayable ABI dispatcher. It tests the selector in the high four
+bytes of the first calldata word. The two arms check minimum argument
+lengths and reject noncanonical addresses. Unknown selectors revert.
+`transfer` loads the recipient **after** debiting the sender, so a
+self-transfer restores the same slot. The add and subtract in source
+are checked U256 actions. Both arithmetic failures revert with the full
+36-byte `Panic(0x11)` payload, including a failure after the debit.
+
+1. [Forward](../Surface/Forward.lean) selects `std_tx%` for a Tx result.
+   It runs the checked StdDo lints, access rewriting, action checks and the
+   same memoized scalar helper checks as `Pure`. The U256 instances in [Actions](Actions.lean) use
+   `Surface.Checked.add` and `sub`. The old `tx_normalize` tactic is
+   confined to the original hand-built tree experiments.
+2. Import [Reader](Reader.lean) to enable Tx for `plain_kernel`.
+   The ordinary reader has an optional action recognizer. Transform
+   expands saturated Tx definitions such as `moveTokens` in both allowance
+   arms after `checkControl` visits their dependencies. Reify handles binds, operands, guards and
+   `mayIf`, and Program assembles the same `Ap` with `WOp.effect` bindings.
+   The stateless interpreter refuses to compile those operations.
+   The stateless driver imports no Tx modules. The import check in
+   [ReadTest](../../Test/ReadTest.lean) guards this boundary.
+3. [Export](Export.lean) lowers the ordered `Ap` to a `DAG.Entry` and
+   the optimizer input together. The reader publishes `f.read`, the
+   equation `f.stdCore : f = f.read.run` and its pointwise converse
+   `f.run_eq`. Each read binds a graph word variable. Writes and logs
+   update the current frame before the next read. To avoid evaluating
+   unrelated nodes while linking, [Link](Link.lean) proves that
+   demand-driven lookup agrees with the stock graph denotation.
+   The kernel checks the equation independently of serialization.
+4. Scalar operands use `ecomp` and `exportKernelNode`. In the Rust
+   [graph](../../../src/graph.rs), each ordered node carries a predecessor.
+   The two sides of a branch inherit the same predecessor. Terminal return edges
+   retain the last effect even for a constant result. Pure rewrites stay
+   enabled. Guard motion stops at effects. There is no load forwarding
+   or dead store elimination.
+5. [Segments](Segments.lean) generates a separate `decide +kernel` for
+   the upper certificate, each method or nested arm and the dispatcher.
+   A `method` marker has no runtime effect. The dispatcher must match
+   its exact body, PC, stack and memory to a certified arm. Each proof
+   quantifies over every admissible environment and current frame.
+   Reverse source order makes nested arms available to their parent
+   and prevents circular proofs. Labels identify the decisions and
+   carry no semantic authority. The lower check consumes original bytes
+   throughout, including any jump to a shared return. A failed guard
+   uses stock `crevert` to check the actual memory slice byte for byte.
+   [Statements](../../../tests/tx/formal/Statements.lean) composes the
+   checks with the source equation for all calls and initial states.
+6. From the fixture's Lake package, `tarn audit --tx dispatch Witness.hex --raw-entry`
+   checks the literal and compiled runtime, kernel type, transitive proof
+   dependencies and fresh replay. It reports the 27 stateless pins and
+   36 additional SHA-256 pins for the kernel language, checked
+   surface, stateful semantics and simulation proofs. The reviewed
+   [pins](../../../src/project/pins.rs) are independent of the project
+   being audited. The dispatch closure requires pins even for proof
+   modules defining instances or local macros. Audit scans every project
+   Lean module outside .lake, rejects reserved roots and checks selectors
+   and event topic0 independently with Rust Keccak.
+
+Reproduce with the thread limits in the contributor guide.
+
+```sh
+make build lean
+make -C tests/tx check audit
+cd tests/tx/formal
+lake env lean Main.lean
+lake env lean Statements.lean
+```
+
+These commands replay the reader and kernel decisions. The reader
+timers exclude imports. Lean reports one budget
+unit per 1,000 raw heartbeats. The source fixture limits each command to
+99,000 units. The extra `effects` fixture covers CALLER, ADDRESS, storage,
+transient storage, discarded reads, repeated stores and LOG0 through LOG4.
+The Rust trace test checks the exact order of those opcodes and the
+four returned words, including a projected U256 and a transient read.
+The [offline Osaka tests](../../../evmrun/tests/tx.rs) run with
+`make -C tests/tx check` or the standalone `osaka` target. They commit
+transactions in revm and compare return data, storage, logs, reverts,
+gas and refunds without a node or RPC.
+[Dependencies](../../../tests/tx/Dependencies.lean) walks the dependencies
+of the compiled proof to guard use of the reader equation, actual arm
+certificates, upper refinement, stock lower steps and revert rule.
+
+### Osaka costs
+
+The 287-byte dispatcher consumes 12,123 execution gas on a transfer
+between two nonzero balances that remain nonzero. Of this, 4,200 goes
+to the cold reads, 5,800 to warm writes, 84 to the hashes and 1,756 to
+LOG3. An empty recipient slot costs another 17,100. The calldata for
+`transfer(0x1111111111111111111111111111111111111111, 10^18)` costs
+21,632 including transaction base gas. Receipts use 33,755 and 50,855
+respectively. A self-transfer executes in 7,323 gas before the 2,800
+refund for restoring a slot. Receipt totals also depend on calldata
+and the transaction gas floor. The optimizer's model omits dynamic
+storage charges. These are execution measurements on seeded balances.
+
+For scale, an OpenZeppelin
+[ERC20 v5.4.0](https://github.com/OpenZeppelin/openzeppelin-contracts/blob/v5.4.0/contracts/token/ERC20/ERC20.sol)
+subclass with only a constructor calling `ERC20("Token", "TKN")`, built
+with solc 0.8.34 `--via-ir --optimize --optimize-runs 500 --evm-version osaka`,
+used 34,140 and 51,240 receipt gas in the same two cases. Seed balances
+at slot 0 and total supply at slot 2. The 385 gas difference includes
+other selectors and token policy. It does not establish a general
+compiler saving.
+
+### Discipline for external calls
+
+The closed STATICCALL rule for a satellite or default precompile must
+check that **status zero leads to REVERT** before the frame can return
+successfully. Enforce this in the checker even if an untrusted reader
+or optimizer drops the guard. EIP-150 permits an adversarial gas limit
+to cause subcall failure. A closed specification cannot justify keeping
+writes or logs on that path.
+
+Fallible operations such as `tryWord` must lower to an open `asks` node
+with both continuations visible, including failure with empty bytes.
+A stateful entry that requires failure atomicity must prove that every
+such failure continuation reverts or halts. An open tree alone permits
+a program to handle failure and commit. The discipline rules out that
+success leaf wherever a gas-induced failure must roll back. This
+distinction also requires explicit open-call classification for fallible
+queries to known addresses. The generated fragment currently rejects
+external calls. The original tree fixtures cover open interactions
+independently. Apply this gate before adding queries to generated Tx.
+
+### Remaining integration work
+
+The reader handles mixed-width returns, intra-method joins,
+nested address mappings, up to seven data words per event, and a limited set of
+source primitives. The public dispatcher checks payability. Its standalone
+transfer helper assumes its caller already dispatched. Neither imposes
+a zero-address policy. Execution equivalence needs no hash injectivity.
+
+For general continuations extend the existing reader's tuple packing,
+helper discovery and loop rules with explicit status, return buffer and
+frame arguments. Keep `refine_outcome` for stateless regions. For
+interaction nodes match requests and visible frames, then prove each
+continuation for **every** reply. Use the frame relation at joins and
+an invariant with a decreasing bound at loop back edges. A response
+strategy belongs in a specification proof only.
+
+## ERC-20 runtime milestone
+
+[Main](../../../tests/erc20/formal/Main.lean) implements a ten-selector
+nonpayable entry with minimum argument lengths. [Schema](Schema.lean)
+turns `storage!` into literal base slots and nested key lookups. The
+reader folds each address into the previous slot using `E.hash2`.
+`event!` computes the signature topic during elaboration and emits a
+word with up to three indexed addresses. [The lock](../../../tests/erc20/storage.lock.json)
+records Solidity types, names, slots, offsets, widths and mapping bases.
+An independent solc probe checks the accepted layout. Fields that would
+share a word are rejected until the reader supports masked updates.
+
+The finite and infinite allowance branches both end in `moveTokens`.
+Only the finite branch debits allowance. Each later load reads the
+updated frame, including when keys alias.
+[Statements](../../../tests/erc20/formal/Statements.lean) checks ten
+methods, two nested allowance arms, routing and upper refinement. The
+transferFrom method checks its own prefix through the allowance test.
+
+[Spec](../../../tests/erc20/formal/Spec.lean) characterizes transfer
+success and the exact returned state and event. It derives local balance
+conservation for different addresses assuming that their two storage
+locations and the total supply cell are distinct. Self-transfer balance
+restoration needs no separation. The same movement lemma applies to
+both transferFrom branches, with local separation of allowance, balances
+and supply. The proofs cover the Approval event and allowance update,
+finite spending, preservation of unlimited approval, minting and a
+second initialization that reverts with the first frame intact.
+The [Osaka fixture](../../../tests/erc20/README.md)
+explains the independent Solady comparison and the deployment conditions.
+Use fresh zeroed storage and initialize from a factory atomically. The
+initializer accepts the first caller. Revert the creation transaction
+if initialization fails. There is no creation code in this proof.
+
+The gasless model abstracts hashes, precompiles and external replies.
+The EthLib bridge assumes matching inputs and world state. Exact agreement
+requires funding and call depth conditions. Agreement on successful runs
+under arbitrary gas requires failure propagation. The proof covers closed
+STATICCALLs to stateless satellites and precompiles. Open calls still need
+a reply relation covering reentrancy, value transfer, rollback and ordered
+logs across frames.
+
+## Stock DAG entries
+
+[Reader](Reader.lean) and [Export](Export.lean) supply the production
+entry. [Build](Build.lean) is an internal fixture builder for generated
+sharing depths, diamonds, runtime loops and buffer exits. It uses the same
+graph IDs and proof rules. Neither the reader nor the certificate generator
+imports it. The simplification regression uses `tarn_do` directly.
+
+### Checking an entry
+
+1. The export carries predecessor edges including distinct reads,
+   writes and logs. The optimizer can share, fold, simplify, keep hot
+   words and reduce pure expressions. It cannot merge reads or remove
+   unused stores. Ordered guards must stay on the chain. Moving a guard
+   before a static write could turn an exceptional halt into a revert.
+2. [Generate](Generate.lean) proposes a witness from the actual IR,
+   rewrite map and lowering facts. It replaces each effect row with
+   a word variable and leaves its opcode, arguments and order to
+   [Flow](Flow.lean). Removed constants can be appended as dead literal
+   nodes with checked facts. No generator result is trusted.
+3. [Graph](Graph.lean) checks the upper certificate once per entry.
+   `Simplify.checks` connects the source to the rewritten graph.
+   `factsOk` and `outsOk` connect rewritten IDs to the lowered nodes.
+   `upper_ok` uses `refine_outs` to supply equality at any boundary
+   under any bounded word environment. Every span uses this same graph.
+4. [Piece](Piece.lean) builds a local `Ctx` over a suffix of the original
+   bytes. `pieceOk` checks instruction boundaries. The stock lower
+   checker `crun` checks a whole span and returns stack and memory tags.
+   `lift_segment` is the intermediate-state counterpart of `lift_runs`.
+   It relocates the checked steps to the original PC via `cstep_next`.
+   The span excludes control transfers, code copies, calls and exits.
+5. [Boundary](Boundary.lean) checks the next instruction and its operands
+   against the source IDs. Reads bind a fresh `wvar` after checking
+   independence of retained tags. They forget scratch memory. Reads
+   include persistent and transient storage, caller, address, block
+   context, self balance and return data size. Writes and word logs
+   (LOG0 through LOG4) thread the current `Own` into the continuation.
+   In static frames both halt. The symbolic state is the continuation's
+   variable `own` plus ordered updates on graph IDs. Each load executes
+   on that current state, including when two keys alias.
+
+### Joins, loops and results
+
+[Control](Control.lean) checks JUMPI, jump destinations, and either a
+JUMP or fallthrough into the same cut. Both arms must establish the
+same live stack tags. Scratch memory facts are forgotten. `Flow.branch`
+contains the continuation once. The proof checks it once for every
+admissible environment and store, then applies it to each incoming
+edge. Arms can leave different stores and logs. The builder takes
+`Build Unit` arms and uses a zero control token, so distinct branch-local
+values cannot be merged into a new user register at the cut.
+
+[Loop](Loop.lean) supports one top-level countdown loop. The count is
+the first calldata word. Zero skips the body. Each nonzero iteration
+runs the same stack-balanced prefix, decrements by one and jumps back.
+The generator requires a straight body ending at an effect boundary,
+with only the counter live on the back edge. There are no user registers
+carried across turns. The generator inserts the header and back edge
+around the lowered prefix. Use `out/<name>.runtime.hex` for this final
+runtime. `out/<name>.hex` is the intermediate straight-line output.
+The checker validates both edges and the exact code at the final PCs.
+`Loop.verified` inducts on the count, generalizing memory and `Own`.
+`rebase` resets word bindings at each header and records the counter as
+`.kept 0`. The new store base is the whole frame left by the last turn.
+This supports persistent and transient updates without unrolling.
+Open CALL replies, nested loops and gas sufficiency are outside the rule.
+
+Fixed returns check every memory word, byte length and RETURN.
+[Counted](Counted.lean) uses the stock counted setup and, for dynamic
+bytes, the calldata copy and padding suffix. `block_back` and `lift_exec`
+transport the exit proof to an arbitrary PC and preserve frame effects.
+With `some false`, the first word counts the following output slots.
+A count beyond capacity selects zero words. With `some true`, supply
+the count, calldata offset, byte length and head words for
+`DynamicReturn.encode`. These are closed word buffers and calldata
+slices. They do not implement arbitrary allocation or open calls.
+
+### Reproduction
+
+Run `make -C tests/phaseb check audit` and `make -C tests/tx check audit`.
+[Statements](../../../tests/phaseb/formal/Statements.lean) and
+[ExtraProofs](../../../tests/phaseb/formal/ExtraProofs.lean) include
+Tx equations for accumulation and runtime iteration.
+[Negative](../../../tests/phaseb/formal/Negative.lean) changes bytes,
+operand IDs, rewrite and fact evidence. The [Osaka harness](../../../evmrun/tests/phaseb.rs)
+compares storage, event contents and return bytes at both sites,
+including all 340 paths in the four diamond fixtures.
+
+[Measure](../../../tests/phaseb/Measure.lean) times the kernel
+comparison of each closed checker result with true. The test bounds
+raw heartbeats per unit to 125% of the smallest instance in each
+series. Times depend on host load. The finite series detects repeated
+path or expression expansion and gives no asymptotic guarantee.
+
+On Lean 4.36.0, arm64 with two Lean threads, two invocations of
+`cd tests/phaseb/formal && lake env lean ../Measure.lean` gave identical
+heartbeat counts. Times below are from the second run. Sharing squares
+the previous loaded value at each level. Each diamond writes on both
+paths, then the common tail loads the last slot, stores it and emits LOG1.
+
+| Case | Raw heartbeats | Kernel ms |
+| --- | ---: | ---: |
+| XOR with zero removed | 745,973 | 58.912 |
+| Share 4 | 906,606 | 66.594 |
+| Share 8 | 1,413,294 | 109.275 |
+| Share 12 | 1,954,568 | 150.296 |
+| Share 16 | 2,530,631 | 208.885 |
+| Diamond 2 | 2,979,904 | 249.035 |
+| Diamond 4 | 5,667,172 | 493.684 |
+| Diamond 6 | 8,693,654 | 845.046 |
+| Diamond 8 | 12,059,929 | 1,102.530 |
+
+The held-out accumulation kernel stores and returns
+`(sload(7) + calldata[0]) XOR 0`. The simplify trace selected 17 bytes
+and 233 modelled gas, down from 19 bytes and 238. The output IR has
+one addition and no XOR. The numbers are optimizer estimates for this
+layout. The Osaka tests independently check the output and storage.

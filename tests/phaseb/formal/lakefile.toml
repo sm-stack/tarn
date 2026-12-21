@@ -1,0 +1,10 @@
+name = "phaseb"
+defaultTargets = ["Statements"]
+
+[[require]]
+name = "tarn"
+path = "../../../formal"
+
+[[lean_lib]]
+name = "Statements"
+roots = ["ExtraProofs", "Fixtures", "Api", "ApiWitness", "Main", "Witness", "Statements", "Kernels"]

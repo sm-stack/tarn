@@ -326,6 +326,28 @@ fn emit_unit(low: &Lowered, places: &Places, opt: &Options, base: usize, functio
 fn emit_unit_as(low: &Lowered, places: &Places, opt: &Options, base: usize, function: Option<(usize, &[u8])>, functions: &BTreeMap<usize, Function>, memory: usize) -> Result<Structured, LayoutError> {
     let price = |built: &Structured| if opt.objects { u128::from(built.gas) }
         else { built.gas as u128 * opt.runs as u128 + 200 * built.code.len() as u128 };
+    // Keep the topological order of effects. Still search stack layouts
+    // and reconcile branch exits with the ordinary structured scheduler.
+    if low.ops.iter().any(|op| matches!(op, LOp::Effect(..))) {
+        // Only Check/Panic on an explicit effect edge may guard this frame.
+        // The independent requirement scheduler has no order relative to SSTORE.
+        if !low.requires.is_empty() {
+            return Err("ordered guards must be effects".into());
+        }
+        // Use the region planner's binary fork for control only. Keep the
+        // original effect nodes in both graphs and in the fact certificates.
+        if low.ops.iter().any(|op| matches!(op, LOp::Effect(crate::graph::Effect::Select, ..))) {
+            let mut tree = low.clone();
+            for op in &mut tree.ops {
+                if let LOp::Effect(crate::graph::Effect::Select, args, _) = *op {
+                    let [c, y, n] = args.words()[..] else { return Err("invalid selector".into()) };
+                    *op = LOp::Ite(c, y, n);
+                }
+            }
+            return emit_shaped(&tree, places, opt, base, function, functions, memory, Variant::default());
+        }
+        return emit_shaped(low, places, opt, base, function, functions, memory, Variant::default());
+    }
     if opt.pressure {
         let mut tests = HashSet::new();
         let together = low.ops.iter().any(|op| matches!(op, LOp::Ite(c, ..) if !tests.insert(*c)));

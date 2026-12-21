@@ -866,6 +866,8 @@ struct Emitter<'a> {
     /// Whether the kernel keeps arrays (`dropping_first`).
     arrays: bool,
     compact: bool,
+    ordered: bool,
+    direct_returns: bool,
     failure: Option<usize>,
     /// Loop-invariant -1 and the single-use calldata loads deferred to entry.
     minus: Option<u32>,

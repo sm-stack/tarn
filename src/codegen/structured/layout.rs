@@ -75,6 +75,8 @@ pub(super) fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: 
         None => low,
     };
     let mut b = Builder::new(low, opt);
+    let direct_returns = b.ordered && low.ops.iter().any(|op|
+        matches!(op, LOp::Effect(crate::graph::Effect::Return, ..)));
     if let Some(frame) = turn {
         // A turn pushes its own constants, and finds its tables in memory.
         b.pin = false;
@@ -240,7 +242,7 @@ pub(super) fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: 
     // readers. A load shared by nested arms need not run in sibling routes.
     let mut local_loads = Vec::new();
     for id in (0..n as u32).filter(|&id| early[id as usize]) {
-        if variant.together && !variant.needed && !variant.ahead && region[id as usize] != 0 {
+        if (direct_returns || variant.together && !variant.needed && !variant.ahead) && region[id as usize] != 0 {
             b.load(id, &mut local_loads);
         } else {
             b.load(id, &mut prologue);
@@ -492,7 +494,7 @@ pub(super) fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: 
             let names: Vec<u32> = (0..size).map(|_| fresh()).collect();
             leaving = Some(Exit { label: 0, layout: lay(results, &names, zero), names, zero: turn.guard.is_none().then_some(zero) });
         }
-    } else {
+    } else if !direct_returns {
         b.outputs(&mut tail);
     }
 
@@ -775,6 +777,8 @@ pub(super) fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: 
         focused: turn.is_some_and(|t| t.focused),
         arrays: opt.array_base > 0,
         minus, delayed: HashMap::new(),
+        ordered: b.ordered,
+        direct_returns,
         compact: variant.compact && frame.is_none() && opt.array_base == 0,
         failure: None,
         position,
@@ -967,7 +971,9 @@ pub(super) fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: 
             let init = 9 * e.pool.len() as u32;
             let at = e.run(&prologue, LiveState { stack: vec![], cost: init, ..initial }, &mut need)?;
             let at = e.region(0, at, &mut need, tail, None)?;
-            let end = if opt.dynamic_return {
+            let end = if direct_returns {
+                e.return_tail(low.outputs[0] as usize)
+            } else if opt.dynamic_return {
                 // Tarn.Kernel.DynamicReturn.check verifies the entire suffix.
                 // END_DYNAMIC counts only the preceding ordinary instructions.
                 let descriptor = if opt.pair_return { 7 } else { 3 };

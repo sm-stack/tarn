@@ -190,6 +190,38 @@ impl World {
         self.db.insert_account_storage(at, slot, value).expect("empty backing database");
     }
 
+    /// All nonzero words, including any unexpected writes. EmptyDB has no backing slots.
+    pub fn storage(&self, at: Address) -> BTreeMap<U256, U256> {
+        self.db.cache.accounts[&at].storage.iter()
+            .filter(|(_, v)| !v.is_zero()).map(|(&k, &v)| (k, v)).collect()
+    }
+
+    /// Provision a sender before a sequence of transactions.
+    pub fn fund(&mut self, at: Address, balance: U256) {
+        let info = self.db.load_account(at).expect("empty backing database").info.clone();
+        self.db.insert_account_info(at, info.with_balance(balance));
+    }
+
+    /// Native balance after the last committed transaction.
+    pub fn balance(&mut self, at: Address) -> U256 {
+        self.db.load_account(at).expect("empty backing database").info.balance
+    }
+
+    /// Profile a full transaction and commit its journal, including sender nonce.
+    /// Each transaction gets fresh warm sets and transient storage.
+    pub fn transact(&mut self, caller: Address, value: U256, data: &[u8]) -> (ExecutionResult, Profile) {
+        let nonce = self.db.load_account(caller).expect("empty backing database").info.nonce;
+        let tx = TxEnv { caller, value, nonce, ..self.tx(data) };
+        let context = Context::mainnet().with_db(&mut self.db).modify_cfg_chained(|cfg| cfg.spec = SpecId::OSAKA);
+        let mut evm = context.build_mainnet_with_inspector(Tracer::default());
+        let result = evm.inspect_one_tx(tx).expect("transaction is valid");
+        let state = evm.finalize();
+        let profile = std::mem::take(&mut evm.inspector.profile);
+        drop(evm);
+        self.db.commit(state);
+        (result, profile)
+    }
+
     /// Send `init` to the deployment proxy with `salt`, and keep what it
     /// makes: the contract is in this world afterwards. An error where the
     /// proxy reverts, which is what it does when the creation fails.

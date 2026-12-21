@@ -14,8 +14,10 @@ mod pins;
 mod profile;
 mod revert;
 mod rom;
+mod source;
 mod spans;
 mod split;
+mod tx;
 mod verify;
 mod worker;
 
@@ -51,6 +53,8 @@ const HELP: &str = "Usage: tarn <command> [options]
   doctor   Check tools, pinned Lean version and Tarn library
   check    Elaborate the entry and check the supported subset without generating bytecode or proofs
   inspect  Print the expanded Lean entry, its dependencies, axioms, ABI and safety notes
+           With --tx [module], check selectors and event topics in a Lake package
+  Tx       Set kind = \"tx\" and entry in Tarn.toml for build, verify, inspect and audit
   audit    Recheck the proof and compare deployed runtime bytes with Verified.code
   ship     Run check, test, build, inspect, verify and audit in order
   init     Create Tarn.toml and src/Main.lean
@@ -180,7 +184,11 @@ fn lean_sources(root: &Path) -> Result<Vec<PathBuf>> {
             let item = item?;
             let path = item.path();
             if item.file_type()?.is_dir() {
-                visit(&path, paths)?;
+                // The standalone Lake package stores build products and
+                // dependencies under .lake, outside its source modules.
+                if path != Path::new("./.lake") {
+                    visit(&path, paths)?;
+                }
             } else if path.extension().is_some_and(|ext| ext == "lean") {
                 paths.push(path);
             }
@@ -821,11 +829,31 @@ fn execute(args: &[String]) -> Result<()> {
         println!("{HELP}");
         return Ok(());
     }
+    if cmd == "inspect" && rest.first().is_some_and(|s| s == "--tx") {
+        return match rest {
+            [_] => inspect::tx("Main"),
+            [_, module] => inspect::tx(module),
+            _ => Err("expected inspect --tx [module]".into()),
+        };
+    }
+    if cmd == "audit" && rest.first().is_some_and(|s| s == "--tx") {
+        let (entry, runtime, raw) = match rest {
+            [_, entry, runtime] => (entry, runtime, false),
+            [_, entry, runtime, flag] if flag == "--raw-entry" => (entry, runtime, true),
+            _ => return Err("expected audit --tx <entry> <runtime.hex> [--raw-entry]".into()),
+        };
+        let supplied = audit::input(runtime)?;
+        let core = audit::tx_frontend(entry, raw)?;
+        return audit::tx(entry, &supplied, true, &core);
+    }
     if cmd == "init" && rest.len() == 1 {
         return init(Path::new(&rest[0]));
     }
     if cmd == "doctor" && rest.is_empty() {
         return doctor::run();
+    }
+    if let Some(project) = tx::manifest()? {
+        return project.execute(cmd, rest);
     }
     let mut jobs = None;
     let mut opt_jobs = None;

@@ -1,0 +1,10 @@
+name = "tx"
+defaultTargets = ["Statements"]
+
+[[require]]
+name = "tarn"
+path = "../../../formal"
+
+[[lean_lib]]
+name = "Statements"
+roots = ["ExtraProofs", "Api", "ApiWitness", "Main", "Statements", "Witness", "Single", "Effects", "Spend", "Ordered", "Kernels", "OrderedProofs"]

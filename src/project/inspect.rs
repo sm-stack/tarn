@@ -184,3 +184,67 @@ fn inline_dispatch_uses_entry_without_manifest_label() {
     assert!(table.contains("App.run  add(uint256,uint256)"));
     assert!(!table.contains("metadata only"));
 }
+
+// Tx fixtures are standalone Lake projects, just like audit --tx.
+#[derive(Deserialize)]
+pub(super) struct TxAbi {
+    selectors: Vec<(String, u32)>,
+    events: Vec<(String, String)>,
+    pub registered: bool,
+    pub uses_abi: bool,
+}
+
+pub(super) fn tx(module: &str) -> Result<()> {
+    tx_abi(module, "").map(|_| ())
+}
+
+pub(super) fn tx_abi(module: &str, entry: &str) -> Result<TxAbi> {
+    if !module.split('.').all(|s| valid_name(s) && !s.contains('-')) {
+        return Err("invalid Tx module name".into());
+    }
+    run_command(Command::new("lake").args(["build", &format!("+{module}"), "+Tarn.Tx.Dispatch"]))?;
+    let probe = include_str!("TxInspect.lean")
+        .replace("@MODULE@", module)
+        .replace("@ENTRY@", entry);
+    write_changed(".lake/TxInspect.lean", &probe)?;
+    let output = run_command(Command::new("lake").args(["env", "lean", ".lake/TxInspect.lean"]))?;
+    let text = String::from_utf8(output)?;
+    let line = text
+        .lines()
+        .rev()
+        .find_map(|s| s.strip_prefix("Tx ABI "))
+        .ok_or("missing Tx ABI metadata")?;
+    let report: TxAbi = serde_json::from_str(line)?;
+    println!("Selectors in {module}");
+    for (sig, id) in &report.selectors {
+        let expected = u32::from_be_bytes(deploy::selector(&Signature::parse(sig)?));
+        if *id != expected {
+            return Err(format!(
+                "selector mismatch for {sig}: Lean 0x{id:08x}, Rust 0x{expected:08x}"
+            )
+            .into());
+        }
+        println!("  {sig}  selector 0x{id:08x}");
+    }
+    println!("Events in {module}");
+    for (sig, topic) in &report.events {
+        println!("  {}", checked_event(sig, topic)?);
+    }
+    Ok(report)
+}
+
+fn checked_event(signature: &str, topic: &str) -> Result<String> {
+    let hash = evmrun::to_hex(&evmrun::keccak(signature.as_bytes()));
+    if topic != hash {
+        return Err(format!("topic0 mismatch for {signature}: Lean 0x{topic}, Rust 0x{hash}").into());
+    }
+    Ok(format!("{signature}  topic0 0x{hash}"))
+}
+
+#[test]
+fn reject_wrong_topic() {
+    let sig = "Transfer(address,address,uint256)";
+    let topic = "ddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
+    assert!(checked_event(sig, topic).is_ok());
+    assert!(checked_event(sig, &"00".repeat(32)).is_err());
+}

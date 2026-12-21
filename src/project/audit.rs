@@ -1,5 +1,6 @@
 //! Audit decoded runtime bytes. Neither an ABI, a span file, nor a hash
 //! reported by the compiler is evidence for the theorem's code literal.
+use super::source::scan;
 use super::*;
 use sha2::{Digest, Sha256};
 use std::io::Write;
@@ -59,7 +60,7 @@ fn literal(statement: &str) -> Result<Vec<u8>> {
     Ok(code)
 }
 
-fn compare(deployed: &[u8], proved: &[u8]) -> Result<()> {
+pub(super) fn compare(deployed: &[u8], proved: &[u8]) -> Result<()> {
     let actual = Sha256::digest(deployed);
     let expected = Sha256::digest(proved);
     if deployed != proved || actual != expected {
@@ -75,117 +76,6 @@ fn compare(deployed: &[u8], proved: &[u8]) -> Result<()> {
         return Err(format!(
             "runtime mismatch at byte {offset} (zero-based): supplied {} ({} B), Verified.code {} ({} B)\n  Supplied SHA-256 {actual:x}\n  Literal  SHA-256 {expected:x}",
             show(deployed), deployed.len(), show(proved), proved.len()).into());
-    }
-    Ok(())
-}
-
-// Keep new prohibited spellings out of source diffs, including test data.
-// These patterns are exact, compile-time strings.
-const SKIP_KERNEL_TC: &str = concat!("skip", "KernelTC");
-const IMPLEMENTED_BY: &str = concat!("implemented", "_by");
-
-// This is an extra source hygiene check, independent of Lean's transitive
-// axiom check. Ignore ordinary string literals, line and nested block comments.
-fn scan(file: &Path, source: &str) -> Result<()> {
-    let mut depth = 0;
-    let mut after_hash = false;
-    for (line, text) in source.lines().enumerate() {
-        let mut quoted = false;
-        let mut chars = text.chars().peekable();
-        while let Some(ch) = chars.next() {
-            if quoted {
-                match ch {
-                    '\\' => {
-                        chars.next();
-                    }
-                    '"' => quoted = false,
-                    _ => {}
-                }
-            } else if ch == '/' && chars.next_if_eq(&'-').is_some() {
-                depth += 1;
-            } else if depth > 0 {
-                if ch == '-' && chars.next_if_eq(&'/').is_some() {
-                    depth -= 1;
-                }
-            } else if ch == '-' && chars.next_if_eq(&'-').is_some() {
-                break;
-            } else if ch == '\'' && chars.clone().take(2).eq(['"', '\'']) {
-                after_hash = false;
-                chars.nth(1); // the character literal '"'
-            } else if ch == '"' {
-                after_hash = false;
-                quoted = true;
-            } else if ch.is_alphanumeric() || ch == '_' {
-                let mut token = ch.to_string();
-                while let Some(c) =
-                    chars.next_if(|c| c.is_alphanumeric() || matches!(c, '_' | '\''))
-                {
-                    token.push(c);
-                }
-                if after_hash && token == "eval" {
-                    token.insert(0, '#');
-                }
-                after_hash = false;
-                if matches!(
-                    token.as_str(),
-                    "sorry" | "sorryAx" | "admit" | "axiom" | "native_decide" | "unsafe"
-                ) || matches!(
-                    token.as_str(),
-                    "macro_rules"
-                        | "macro"
-                        | "elab"
-                        | "elab_rules"
-                        | "notation"
-                        | "syntax"
-                        | "run_cmd"
-                        | "run_meta"
-                        | SKIP_KERNEL_TC
-                        | "ofReduceBool"
-                        | IMPLEMENTED_BY
-                        | "extern"
-                        | "opaque"
-                        | "csimp"
-                        | "initialize"
-                        | "builtin_initialize"
-                        | "run_tac"
-                        | "command_elab"
-                        | "#eval"
-                        | "term_elab"
-                        | "tactic"
-                        | "declare_syntax_cat"
-                        | "syntax_cat"
-                        | "local_macro"
-                        | "delab"
-                        | "app_delab"
-                        | "app_unexpander"
-                        | "formatter"
-                        | "parenthesizer"
-                        | "category_parenthesizer"
-                        | "combinator_formatter"
-                        | "combinator_parenthesizer"
-                ) {
-                    return Err(format!(
-                        "{}:{}: prohibited Lean token {token}",
-                        file.display(),
-                        line + 1
-                    )
-                    .into());
-                }
-            } else if !ch.is_whitespace() {
-                after_hash = ch == '#';
-            }
-        }
-        if quoted {
-            return Err(format!(
-                "{}:{}: unterminated or multiline string",
-                file.display(),
-                line + 1
-            )
-            .into());
-        }
-    }
-    if depth != 0 {
-        return Err(format!("{}: unterminated block comment", file.display()).into());
     }
     Ok(())
 }
@@ -463,9 +353,9 @@ fn bytecode_axioms(report: &str) -> Result<&str> {
     }
 }
 
-fn library_hashes(core: &Path) -> Result<Vec<(String, String)>> {
+fn library_hashes(core: &Path, extra: &'static [(&str, &str)]) -> Result<Vec<(String, String)>> {
     let mut hashes = Vec::new();
-    for &(stem, expected) in pins::all() {
+    for &(stem, expected) in pins::all().chain(extra) {
         let name = format!("{stem}.lean");
         let source = fs::read(core.join(&name))?;
         let actual = format!("{:x}", Sha256::digest(&source));
@@ -483,6 +373,133 @@ fn library_hashes(core: &Path) -> Result<Vec<(String, String)>> {
     Ok(hashes)
 }
 
+fn scan_tx() -> Result<Vec<PathBuf>> {
+    let paths = lean_sources(Path::new("."))?;
+    for path in &paths {
+        scan(path, &fs::read_to_string(path)?)?;
+    }
+    Ok(paths)
+}
+
+// Both probes import Main alone. The claim probe loads Statements into a
+// separate environment and reports the modules from that exact environment.
+fn tx_probe(path: &str, body: &str) -> Result<String> {
+    let prelude = include_str!("TxImports.lean");
+    write_changed(path, &format!("{prelude}\n{body}"))?;
+    let out = run_command(Command::new("lake").args(["env", "lean", path]))?;
+    Ok(String::from_utf8(out)?)
+}
+
+// The module name alone does not establish provenance. In particular, a
+// dependency can share a name with a scanned (but unused) project file.
+fn tx_imports(root: &str, text: &str, core: &Path, sources: &[PathBuf]) -> Result<()> {
+    let line = text
+        .lines()
+        .rev()
+        .find_map(|s| s.strip_prefix("Tx imports "))
+        .ok_or_else(|| format!("missing {root} import closure"))?;
+    let modules: Vec<(String, PathBuf)> = serde_json::from_str(line)?;
+    let project = env::current_dir()?;
+    let library = core.canonicalize()?;
+    let package = library.parent().ok_or("missing Tarn package root")?;
+    if !modules.iter().any(|(name, _)| name == root) {
+        return Err(format!("{root} absent from import closure").into());
+    }
+    for (name, loaded) in &modules {
+        if !name.split('.').all(valid_name) {
+            return Err(format!("invalid Tx module name {name}").into());
+        }
+        let stem = name.replace('.', "/");
+        let package_root = if let Some(rel) = stem.strip_prefix("Tarn/") {
+            let path = library.join(format!("{rel}.lean"));
+            if path.canonicalize()? != path {
+                return Err(format!("unexpected Tarn source path for {name}").into());
+            }
+            if !pins::all().chain(pins::TX).any(|&(n, _)| n == rel) {
+                source::unpinned(&path, &fs::read_to_string(&path)?)
+                    .map_err(|e| format!("unpinned import {name}: {e}"))?;
+            }
+            package
+        } else {
+            let path = Path::new(".").join(format!("{stem}.lean"));
+            if !sources.contains(&path) || path.canonicalize()? != project.join(&path) {
+                return Err(format!("unscanned external import {name} in {root}").into());
+            }
+            &project
+        };
+        if *loaded
+            != package_root
+                .join(".lake/build/lib/lean")
+                .join(format!("{stem}.olean"))
+        {
+            return Err(format!("unexpected import path for {name}: {}", loaded.display()).into());
+        }
+    }
+    println!(
+        "  {root} import closure checked · {} non-core modules",
+        modules.len()
+    );
+    Ok(())
+}
+
+// Check Main before generating or importing any witness, including on a
+// clean audit where no runtime exists yet.
+pub(super) fn tx_frontend(entry: &str, raw: bool) -> Result<PathBuf> {
+    if !entry.split('.').all(valid_name) {
+        return Err("invalid Tx entry name".into());
+    }
+    let sources = scan_tx()?;
+    let paths = run_command(Command::new("lake").args(["env", "printenv", "LEAN_SRC_PATH"]))?;
+    let core = env::split_paths(String::from_utf8(paths)?.trim())
+        .map(|p| p.join("Tarn"))
+        .find(|p| p.join("Tx/Machine.lean").is_file())
+        .ok_or("cannot locate Tx in the Lake source path")?;
+    library_hashes(&core, pins::TX)?;
+    let abi = inspect::tx_abi("Main", entry)?;
+    let report = tx_probe(
+        ".lake/TxImports.lean",
+        "run_meta do reportTxImports (← Lean.getEnv)",
+    )?;
+    tx_imports("Main", &report, &core, &sources)?;
+    if !abi.registered {
+        if abi.uses_abi || !raw {
+            return Err(format!("entry {entry} requires a registered tx_dispatch table").into());
+        }
+        println!("  {entry}: selectors not checked (raw_entry)");
+    }
+    Ok(core)
+}
+
+// Check the generated runtime, compiled claim and fresh replay.
+pub(super) fn tx(entry: &str, supplied: &[u8], fresh: bool, core: &Path) -> Result<()> {
+    // A clean audit can generate Witness after the Main preflight.
+    let sources = scan_tx()?;
+    let witness = fs::read_to_string("Witness.lean")?;
+    compare(supplied, &literal(&witness)?)?;
+    lake(&["build", "+Statements"])?;
+    let probe = include_str!("TxAudit.lean")
+        .replace("@ENTRY@", entry)
+        .replace("@LENGTH@", &supplied.len().to_string())
+        .replace("@HEX@", &evmrun::to_hex(&supplied));
+    let report = tx_probe(".lake/TxAudit.lean", &probe)?;
+    tx_imports("Statements", &report, core, &sources)?;
+    let claim = report.lines().find(|s| s.starts_with("Verified.bytecode Tx kernel type checked "))
+        .ok_or("missing Tx kernel type check")?;
+    if !fresh {
+        println!("  {claim}");
+        return Ok(());
+    }
+    lake(&["env", "leanchecker", "--fresh", "Statements"])?;
+    let hashes = library_hashes(core, pins::TX)?;
+    for (name, digest) in &hashes {
+        println!("  {name} SHA-256 {digest}");
+    }
+    println!("  {claim}");
+    println!("  {} B · SHA-256 {:x} · {} library pins · fresh Tx replay passed",
+        supplied.len(), Sha256::digest(&supplied), hashes.len());
+    Ok(())
+}
+
 impl Project {
     pub(super) fn audit(
         &mut self,
@@ -494,7 +511,7 @@ impl Project {
         for file in &files {
             scan(file.strip_prefix("..")?, &fs::read_to_string(file)?)?;
         }
-        let hashes = library_hashes(&core)?;
+        let hashes = library_hashes(&core, &[])?;
         self.ensure_formal()?;
         if self.workers.is_none() {
             self.workers = worker::Pool::discover(self)?;
@@ -532,7 +549,7 @@ impl Project {
             })?;
         }
         let code = self.check_proof(runs, true)?;
-        library_hashes(&core)?;
+        library_hashes(&core, &[])?;
         if self.rom("out")? != rom {
             return Err("ROM changed during audit".into());
         }

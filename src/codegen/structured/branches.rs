@@ -1,6 +1,18 @@
 use super::*;
 
 impl<'a> Emitter<'a> {
+    /// The scheduler has stored every result. Nested forks have
+    /// already returned on both sides and need no common suffix.
+    pub(super) fn return_tail(&mut self, id: usize) -> u64 {
+        let LOp::Effect(crate::graph::Effect::Return, args, _) = self.low.ops[id] else { return 0 };
+        let bytes = args.words().len() * 32;
+        self.code.extend(push_bytes(U256::from(bytes)));
+        self.code.extend([0x5f, 0xf3]);
+        self.steps += 3;
+        self.cut("END");
+        if bytes == 0 { 4 } else { 5 }
+    }
+
     /// Lay out `region`, then `tail`.
     pub(super) fn region(&mut self, region: usize, at: LiveState, need: &mut Vec<u32>, tail: Vec<Op>, target: Option<&[u32]>) -> Result<LiveState, LayoutError> {
         let lead = if region == 0 { std::mem::take(&mut self.lead) } else { Vec::new() };
@@ -55,6 +67,17 @@ impl<'a> Emitter<'a> {
             if !matches!(self.low.ops[id], LOp::Ite(..)) {
                 self.held_here(id, &at)?;
                 pending.extend(self.ops[id].iter().cloned());
+                use crate::graph::Effect::{Check, Panic};
+                if let LOp::Effect(op @ (Check | Panic), ..) = self.low.ops[id] {
+                    at = self.run_with(&std::mem::take(&mut pending), at, need, false, region == 0)?;
+                    let mut data = Vec::new();
+                    if op == Panic {
+                        data.extend([0x4e, 0x48, 0x7b, 0x71]);
+                        data.resize(36, 0);
+                        data[35] = 0x11;
+                    }
+                    at = self.guard_exit(id, &data, None, at, need, false)?;
+                }
                 at = self.due(region, Some(place), &mut pending, at, need)?;
                 continue;
             }
@@ -91,6 +114,11 @@ impl<'a> Emitter<'a> {
             // A branch whose sides meet here.
             let mut join = Join { label: self.label(), meet: None, after: Vec::new(), costs: Vec::new(), into: None };
             self.fork(id, std::mem::take(&mut pending), at, need, &[], &mut join, true)?;
+            if self.direct_returns {
+                at = LiveState { cost: *join.costs.iter().max().ok_or("empty return tree")?, ..Default::default() };
+                need.fill(0);
+                continue;
+            }
             self.place(join.label);
             // Each way through, with the JUMPDEST they meet at.
             self.paths.extend(join.costs.iter().map(|cost| cost + 1));
@@ -205,7 +233,7 @@ impl<'a> Emitter<'a> {
                 }
             }
         }
-        let can_flip = !self.shared.contains_key(&id) && join.into.is_none() && self.weight(other) <= self.weight(taken) && !self.opt.fall_cheap;
+        let can_flip = !self.ordered && !self.shared.contains_key(&id) && join.into.is_none() && self.weight(other) <= self.weight(taken) && !self.opt.fall_cheap;
         let reverse = self.compact && falls && join.meet.is_none() && can_flip
             && need[c as usize] == 1 && matches!(self.low.ops[c as usize], LOp::IsZero(_))
             && pending.last().is_some_and(|op| op.result == Some(c) && op.tail == [0x15]);
@@ -265,7 +293,9 @@ impl<'a> Emitter<'a> {
         // Each choice's value on a side takes the choice's name.
         let ends = |e: &Self, went: bool| chosen.iter().flat_map(|&(choice, x, y)| e.arm_end(choice, if went { x } else { y })).chain(tail.iter().cloned()).collect::<Vec<Op>>();
         let (heavy, light) = (self.weight(other), self.weight(taken));
-        let apart = entered.is_none() && if self.opt.fall_cheap { heavy < light } else { heavy > light };
+        // Ordered certificates cut at a common terminal JUMPDEST. Keep
+        // both arms before it, with the reader's original polarity.
+        let apart = !self.ordered && entered.is_none() && if self.opt.fall_cheap { heavy < light } else { heavy > light };
         // Two opposite choices on values already on the stack are just
         // a conditional exchange. Let the true path keep the incoming
         // layout. The false path executes one SWAP before the join.
@@ -437,6 +467,7 @@ impl<'a> Emitter<'a> {
             self.trace.last_mut().expect("a list of steps").push(Step::Fork { test: c, less, taken: steps_taken, other: steps_other });
         }
 
+        if self.direct_returns { return Ok(()); }
         // The choices the join gives a value, and after them the
         // requirements the sides tested.
         let nodes = |ids: &mut dyn Iterator<Item = usize>| ids.map(|id| self.position[id].to_string()).collect::<Vec<_>>().join(" ");
@@ -778,7 +809,9 @@ impl<'a> Emitter<'a> {
     /// from it: that branch's sides go where this one would.
     pub(super) fn side(&mut self, region: usize, at: LiveState, need: &mut Vec<u32>, first: Vec<Op>, tail: Vec<Op>, join: &mut Join, falls: bool) -> Result<(), LayoutError> {
         let last = self.order.iter().rev().copied().find(|&id| self.region[id] == region);
-        let inner = match self.together {
+        let inner = if self.direct_returns {
+            last.filter(|id| self.arms.contains_key(id))
+        } else { match self.together {
             false => last.filter(|&id| self.arms.contains_key(&id) && tail.first().is_some_and(|op| op.req == [id as u32])),
             // With several choices to a branch: the branch the side's last
             // operation belongs to, where nothing else of the side follows
@@ -790,7 +823,7 @@ impl<'a> Emitter<'a> {
                 let waits = self.asks.get(&region).is_some_and(|asks| asks.iter().any(|ask| matches!(ask.2, Ask::Here(Some(after)) if after >= place(*leader))));
                 alone && !waits && !self.switches.contains_key(leader)
             }),
-        };
+        }};
         let (at, mut pending) = self.steps_of(region, at, need, inner, first)?;
         if let Some(id) = inner {
             return self.fork(id, pending, at, need, &tail, join, falls);
@@ -800,6 +833,12 @@ impl<'a> Emitter<'a> {
         }
         pending.extend(tail);
         let at = self.run(&pending, at, need)?;
+        if self.direct_returns {
+            let cost = self.return_tail(last.ok_or("missing terminal operation")?);
+            if cost == 0 { return Err("expected a terminal return".into()); }
+            join.costs.push(at.cost + cost as u32);
+            return Ok(());
+        }
         let at = match &mut join.meet {
             None => {
                 let after = need.clone();
