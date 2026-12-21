@@ -1,0 +1,4 @@
+kind = "tx"
+name = "erc20"
+entry = "dispatch"
+optimizer_runs = 2000

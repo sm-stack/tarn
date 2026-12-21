@@ -19,7 +19,7 @@
 
 EXAMPLES := $(patsubst %/Makefile,%,$(wildcard examples/*/Makefile))
 # Require the ordered pipeline even if its Makefile is accidentally removed.
-TX_TESTS := tests/tx tests/phaseb
+TX_TESTS := tests/tx tests/erc20 tests/phaseb
 TESTS    := $(filter-out tests/fixtures $(TX_TESTS),$(patsubst %/Makefile,%,$(wildcard tests/*/Makefile))) $(TX_TESTS)
 ALL      := $(TESTS) $(EXAMPLES)
 
