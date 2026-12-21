@@ -1,4 +1,4 @@
-# Experimental stateful Tarn v1 · schema review
+# Experimental stateful Tarn v2 · schema review
 
 `Tarn.Tx` is an opt-in experiment. The proofs target the **gasless
 Tx model**. The [EthLib bridge](../../../bridges/ethlib/README.md#phase-c-stateful-frames)
@@ -52,7 +52,7 @@ funding. Empty calldata with value reverts. No receive() method exists.
 
 [Actions](Actions.lean) provides one-way lifts from `Tarn.Surface.Pure` to
 `View` and from `View` to `Tx`. A view returns only `May α`. It has no
-output frame, log channel or call continuation. [View.preserves](Link.lean)
+output frame, log channel or question. [View.preserves](Link.lean)
 proves that lifting any view either returns the exact input frame or
 reverts, for either value of `cd.static`. A lifted read sees all preceding
 writes in the current frame. `View.caller` reads the immediate sender,
@@ -93,37 +93,55 @@ need to agree on live values. The encoded-call theorem relates the EVM to
 the handler's word list. Empty calldata reverts even with value, since
 there is no receive() hook.
 
-## Frozen v1 frame interface
+## Frozen v2 frame interface
 
 | Type | Fields and meaning |
 | --- | --- |
 | `TxCall extends Call` | Inherit `data`, `size`, `value`, `chain`. Require `caller`, `static`, `self` and `blockCtx` explicitly. |
-| `BlockCtx` | `timestamp`, `number`, `chainid`, `coinbase`, `basefee`, `prevrandao`, `gasprice`, `origin`, `gaslimit`, `blobbasefee` as `Nat`, plus `blockhash : Nat → Nat`. |
+| `BlockCtx` | `timestamp`, `number`, `chainid`, `coinbase`, `basefee`, `prevrandao`, `gasprice`, `origin`, `gaslimit`, `blobbasefee` as `Nat`, plus `blockhash` and `blobhash`, both `Nat → Nat`. |
 | `Store` | Current address's `slot` and `temp` maps and `balance : Nat`. SELFBALANCE reads the current `balance % W`. |
 | `Own` | Mutable `store` and append-only `logs : List Log`. `Log` carries topics and bytes. |
-| `Request` | Checked 160-bit address, value and exact input bytes. The value for a static query is zero. |
+| `Question` | What a frame can ask: `call`, `callcode`, `delegate`, `static`, `create`, `gas`, `balance`, `codeSize`, `codeHash` or `code`. A call carries its gas operand, recorded and not interpreted, and the exact input bytes. |
+| `Question.Answer` | `Reply` for the calls that can change the account, `Bool × List Nat` for `static`, `Created` for `create`, bytes for `code` and a `Nat` for the rest. |
 | `Reply` | `failed data` resumes with the saved frame. `ok data store addedLogs` replaces account state after reentrancy and appends the child logs to the saved prefix. |
-| `RunWith α` | `pure a own`, terminal `raw data own`, `reverts data`, `halts`, `calls req own k` or `asks req own k`. An ask receives only a success bit and bytes. |
+| `Created` | `failed data`, or `ok addr store addedLogs`. |
+| `RunWith α` | `pure a own`, terminal `raw data own`, `reverts data`, `halts`, `destroys to own` or `ask q own k` with `k : q.Answer → RunWith α`. The `own` of `destroys` is the state before the transfer to `to`. |
 | `State extends Machine` | Keep PC, stack and memory. Add `own` and the complete latest return buffer `ret`, initially empty. |
 
 `Tx α = TxCall → Own → RunWith α`. Bind threads ownership through `pure`
-and beneath both interaction continuations. Revert and exceptional halt
+and beneath a question's continuation. Revert and exceptional halt
 discard frame effects. A failed child still supplies returndata. `From`
-requires finite execution to the next node for **each** reply separately.
+requires finite execution to the next node for **each** answer separately.
 An unmodelled instruction or exhausted reflection budget supplies no proof.
 
 [Machine](Machine.lean) gives the stock decoder priority and delegates base
 operations to `execI`. Extend decoding only where needed. Mask storage reads
 to 256 bits and address reads to 160 bits. Static writes, logs and nonzero
-value calls halt for supported operands. Match stock `execI` on both CALL
-and STATICCALL. Require `gas = W - 1` and `addr < 2^160` before exposing a
-node. Invalid operands are stuck. Dynamic targets must be narrowed in
-the code itself. Every supported non-halting CALL is open. STATICCALL uses stock precompile
-and satellite execution when available and an ask otherwise. Resuming copies
-only the returned prefix that fits in the output window, retaining the full
-buffer even on failure. Out-of-bounds RETURNDATACOPY halts.
+value calls halt for supported operands. An address of 2^160 or more is
+stuck, so dynamic targets must be narrowed in the code itself. Resuming
+copies only the returned prefix that fits in the output window, retaining
+the full buffer even on failure. Out-of-bounds RETURNDATACOPY halts.
 
-The v1 model in [Run](Run.lean) and [Machine](Machine.lean) is frozen.
+Every supported non-halting CALL is a question, whatever its gas operand.
+STATICCALL is cut on that operand. With `gas = W - 1` the call is closed and
+runs the stock precompile or satellite. An open target is then stuck. With any other
+gas it is always a question, even at a precompile or a satellite, because
+the callee may run out. The source forwards everything with `W - 2`.
+
+EXTCODECOPY reads `codeAt`, the code as of the frame's start. Code that is
+there stays for the transaction, but an account without code can get some
+during an open call. The rule is therefore stuck when `codeAt` is empty
+and stock otherwise. [Piece](Piece.lean) refuses the instruction in a span,
+since the stock lower checker would follow the uncut rule. The cut applies
+to the frame's own instructions. Code run by a closed satellite still
+follows stock, and the bridge's `Matching` has to hold there.
+
+GAS (0x5a) asks `gas` and pushes the answer modulo `W`. The model puts no
+bound on it and does not relate two answers.
+
+The types in [Run](Run.lean) are frozen. `Boundary` in [Machine](Machine.lean)
+has two forms, `done` and `ask`. An opcode gets a rule there together with its
+step in the EthLib bridge, so most questions have a type and no rule yet.
 At frame entry, `pre.store.balance` is the post-transfer balance, already
 including incoming `cd.value`. SELFBALANCE (0x47) reads the current store
 even after a successful child replaces it. It never adds the call value.
@@ -137,13 +155,14 @@ window. EthLib reads the big-endian hash at index `number - n - 1` in
 the reversed list when `n < number ≤ n + 256`, returning zero outside
 that window or for a missing list entry. An empty stack is stuck.
 
-DELEGATECALL, CREATE, CREATE2, SELFDESTRUCT, GAS, BALANCE(addr) and
-CALL with gas ≠ 2^256 - 1 remain out of scope and stuck in v1.
-The new reads are machine operations. The symbolic checker still rejects
-instructions for which it has no rule.
+DELEGATECALL, CALLCODE, CREATE, CREATE2, SELFDESTRUCT, BALANCE,
+EXTCODESIZE, EXTCODEHASH and BLOBHASH are stuck. The generated-code
+checker has no rule for a question.
 
-[Lift](Lift.lean) proves `lift_runs` for every stock run, every extension
-of its call and every initial `Own`. [Logs](Logs.lean) proves preservation
+[Lift](Lift.lean) proves `lift_runs` for every extension of a stock run's
+call and every initial `Own`, given `Backed`: the run copies code only from
+accounts that have some. `Backed.of_code` supplies it for a code without
+EXTCODECOPY. [Logs](Logs.lean) proves preservation
 along instruction sequences. [Spec](Spec.lean) derives `call_final_logs`
 for every reply and every successful leaf, including raw returns, with
 no restrictions on the store or log suffix supplied by the callee.
@@ -273,7 +292,7 @@ or optimizer drops the guard. EIP-150 permits an adversarial gas limit
 to cause subcall failure. A closed specification cannot justify keeping
 writes or logs on that path.
 
-Fallible operations such as `tryWord` must lower to an open `asks` node
+Fallible operations such as `tryWord` must lower to an open `static` question
 with both continuations visible, including failure with empty bytes.
 A stateful entry that requires failure atomicity must prove that every
 such failure continuation reverts or halts. An open tree alone permits
@@ -295,8 +314,8 @@ a zero-address policy. Execution equivalence needs no hash injectivity.
 For general continuations extend the existing reader's tuple packing,
 helper discovery and loop rules with explicit status, return buffer and
 frame arguments. Keep `refine_outcome` for stateless regions. For
-interaction nodes match requests and visible frames, then prove each
-continuation for **every** reply. Use the frame relation at joins and
+interaction nodes match questions and visible frames, then prove each
+continuation for **every** answer. Use the frame relation at joins and
 an invariant with a decreasing bound at loop back edges. A response
 strategy belongs in a specification proof only.
 
@@ -411,8 +430,8 @@ Open CALL replies, nested loops and gas sufficiency are outside the rule.
 
 Fixed returns check every memory word, byte length and RETURN.
 [Counted](Counted.lean) uses the stock counted setup and, for dynamic
-bytes, the calldata copy and padding suffix. `block_back` and `lift_exec`
-transport the exit proof to an arbitrary PC and preserve frame effects.
+bytes, the calldata copy and padding suffix. `block_back`
+transports the exit proof to an arbitrary PC and preserves frame effects.
 With `some false`, the first word counts the following output slots.
 A count beyond capacity selects zero words. With `some true`, supply
 the count, calldata offset, byte length and head words for

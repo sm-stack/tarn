@@ -64,7 +64,7 @@ def release (s : SymStore) : Plan := .write (.ret (s.temp (.lit 0) (.lit 0)) non
 def withdrawPlanWith (remaining : Sym) : Plan :=
   let locked := SymStore.temp .init (.lit 0) (.lit 1)
   let debit := locked.slot .caller remaining
-  let pay := Plan.calls debit .caller (.arg 0) {} .revert (release (.root 1))
+  let pay := Plan.calls debit .caller (.arg 0) (W-1) {} .revert (release (.root 1))
   .branch (.temp 0 (.lit 0))
     (.write (.branch (.lt (.slot 0 .caller) (.arg 0)) (.write pay) .revert)) .revert
 
@@ -109,7 +109,7 @@ def deltaEnd : Plan :=
   .branch (.eq (.size 1) (.lit 32)) .revert accepted
 
 def deltaRequest (success : Plan) :=
-  Plan.calls .init (.low160 (.arg 0)) (.lit 0) {mem := deltaInput, len := 64} .revert success
+  Plan.calls .init (.low160 (.arg 0)) (.lit 0) (W-1) {mem := deltaInput, len := 64} .revert success
 
 def deltaPlan := deltaRequest deltaEnd
 
@@ -123,16 +123,16 @@ def deltaPath : Segments :=
 theorem delta_segments_checked : checkSegments deltaCode deltaPath = true := by
   tx_check_segments deltaPath
 
--- STATICCALL with no output window. Return bytes [1,33) of either
+-- An open STATICCALL (gas W - 2) with no output window. Return bytes [1,33) of either
 -- success or revert data. A short response causes an exceptional halt.
 def copyCode : List Nat := [
-  0x5f,0x5f,0x5f,0x5f,0x5f,0x35] ++ narrowAddress ++ [0x5f,0x19,0xfa,0x50,
+  0x5f,0x5f,0x5f,0x5f,0x5f,0x35] ++ narrowAddress ++ [0x60,1,0x19,0xfa,0x50,
   0x60,32,0x60,1,0x60,32,0x3e,0x60,32,0x51,0x5f,0x52,0x60,32,0x5f,0xf3]
 
 def copyPlan : Plan :=
   let out := Sym.read (.copy .empty 1 32 1 32) 32
   let read := Plan.bounds 1 33 (.ret .init (some out))
-  .asks .init (.low160 (.arg 0)) {} read read
+  .asks .init (.low160 (.arg 0)) (W-2) {} read read
 
 theorem delta_checked : check deltaCode 48 entry deltaPlan = true := by decide +kernel
 theorem copy_checked : check copyCode 26 entry copyPlan = true := by decide +kernel

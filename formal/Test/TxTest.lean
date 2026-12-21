@@ -52,10 +52,51 @@ example : step cd [0x4a] ⟨⟨0, st, mem⟩, s, ret⟩ =
 
 example : step cd [0x40] ⟨⟨0, [], mem⟩, s, ret⟩ = .stuck := rfl
 
-example : [0xf4, 0xf0, 0xf5, 0xff, 0x5a, 0x31].all
+-- DELEGATECALL, CALLCODE, CREATE, CREATE2, SELFDESTRUCT, BALANCE,
+-- EXTCODESIZE, EXTCODEHASH and BLOBHASH have types but no rule yet.
+example : [0xf4, 0xf2, 0xf0, 0xf5, 0xff, 0x31, 0x3b, 0x3f, 0x49].all
     (fun b => (decodeAt [b] 0).isNone) = true := by decide +kernel
 
-example : step cd [0xf1] ⟨⟨0, [1, 0, 0, 0, 0, 0, 0], mem⟩, s, ret⟩ = .stuck := rfl
+example : step cd [0x5a] ⟨⟨0, st, mem⟩, s, ret⟩ =
+    .exit (.ask .gas s fun g => ⟨⟨1, g % W :: st, mem⟩, s, ret⟩) := rfl
+
+-- CALL records any gas operand. Only the address is checked.
+example (gas : Nat) : ∃ k, step cd [0xf1] ⟨⟨0, [gas, 7, 0, 0, 0, 0, 0], mem⟩, s, ret⟩ =
+    .exit (.ask (.call 7 0 gas []) s k) := by
+  cases hs : cd.static <;> exact ⟨_, by simp [step, fetch, decodeAt, decode, opInstr, extension, execute, hs]; rfl⟩
+
+example (gas : Nat) :
+    step cd [0xf1] ⟨⟨0, [gas, 2^160, 0, 0, 0, 0, 0], mem⟩, s, ret⟩ = .stuck := rfl
+
+-- STATICCALL: a gas operand of W - 1 cannot open a call, and any other
+-- cannot run a closed one, whatever the chain says of the address.
+example (h : isOpen cd 32 = true) :
+    step cd [0xfa] ⟨⟨0, [W-1, 32, 0, 0, 0, 0], mem⟩, s, ret⟩ = .stuck := by
+  change baseStep cd [0xfa] ⟨⟨0, [W-1, 32, 0, 0, 0, 0], mem⟩, s, ret⟩ 1 .staticcall = _
+  simp [baseStep, h]
+
+example (gas addr : Nat) (hg : gas ≠ W-1) (ha : addr < 2^160) :
+    step cd [0xfa] ⟨⟨0, [gas, addr, 0, 0, 0, 0], mem⟩, s, ret⟩ =
+      .exit (.ask (.static addr gas []) s fun a => resume 1 [] mem 0 0 s a.1 a.2) := by
+  change baseStep cd [0xfa] ⟨⟨0, [gas, addr, 0, 0, 0, 0], mem⟩, s, ret⟩ 1 .staticcall = _
+  simp [baseStep, hg, ha, bytesAt]
+
+example (gas : Nat) (hg : gas ≠ W-1) :
+    step cd [0xfa] ⟨⟨0, [gas, 2^160, 0, 0, 0, 0], mem⟩, s, ret⟩ = .stuck := by
+  change baseStep cd [0xfa] ⟨⟨0, [gas, 2^160, 0, 0, 0, 0], mem⟩, s, ret⟩ 1 .staticcall = _
+  simp [baseStep, hg]
+
+-- EXTCODECOPY reads a ROM and nothing else.
+example (addr : Nat) (h : (cd.chain.codeAt (addr % 2^160)).isEmpty = true) :
+    step cd [0x3c] ⟨⟨0, [addr, 0, 0, 32], mem⟩, s, ret⟩ = .stuck := by
+  change baseStep cd [0x3c] ⟨⟨0, [addr, 0, 0, 32], mem⟩, s, ret⟩ 1 .extcodecopy = _
+  simp [baseStep, h]
+
+example (addr : Nat) (h : (cd.chain.codeAt (addr % 2^160)).isEmpty = false) :
+    step cd [0x3c] ⟨⟨0, [addr, 0, 0, 32], mem⟩, s, ret⟩ =
+      .next ⟨⟨1, [], Tarn.copyCode (cd.chain.codeAt (addr % 2^160)) 0 0 32 mem⟩, s, ret⟩ := by
+  change baseStep cd [0x3c] ⟨⟨0, [addr, 0, 0, 32], mem⟩, s, ret⟩ 1 .extcodecopy = _
+  simp [baseStep, h, execI, liftStep, baseRet]
 end
 
 -- Remove the acquisition, or discard the balance and amount without
@@ -111,26 +152,31 @@ example : check (writes ++ reload) 20 entry (.write (.write known)) = true ∧
 -- A CALL to address 1 still opens the world. Only its failed continuation
 -- may reuse both values. An open STATICCALL always keeps both.
 def invoke : List Nat := [0x5f,0x5f,0x5f,0x5f,0x5f,0x60,1,0x5f,0x19,0xf1,0x50]
-def query : List Nat := [0x5f,0x5f,0x5f,0x5f,0x60,32,0x5f,0x19,0xfa,0x50]
--- Replace NOT with JUMPDEST, preserving PUSH0 as the gas operand.
--- A second mutant supplies an out-of-range address with valid gas.
+def query : List Nat := [0x5f,0x5f,0x5f,0x5f,0x60,32,0x60,1,0x19,0xfa,0x50]
+-- Replace NOT with JUMPDEST, leaving the pushed word as the gas operand.
+-- `closedGas` asks for W - 1, which only a closed call may pass.
+-- Another mutant supplies an out-of-range address.
 def zeroGas := invoke.set 8 0x5b
-def zeroAskGas := query.set 7 0x5b
+def oneAskGas := query.set 8 0x5b
+def closedGas := query.set 7 0
 def largeTarget := invoke.take 5 ++ [0x74,1] ++ List.replicate 20 0 ++ invoke.drop 7
 
 theorem reject_call_operands :
-    let p := Plan.calls .init (.lit 1) (.lit 0) {} .revert .revert
-    let q := Plan.asks .init (.lit 32) {} .revert .revert
-    check (invoke ++ abortCode) 16 entry p = true ∧
-    check (zeroGas ++ abortCode) 16 entry p = false ∧
-    check (query ++ abortCode) 16 entry q = true ∧
-    check (zeroAskGas ++ abortCode) 16 entry q = false ∧
+    let p := fun gas => Plan.calls .init (.lit 1) (.lit 0) gas {} .revert .revert
+    let q := fun gas => Plan.asks .init (.lit 32) gas {} .revert .revert
+    check (invoke ++ abortCode) 16 entry (p (W-1)) = true ∧
+    check (zeroGas ++ abortCode) 16 entry (p (W-1)) = false ∧
+    check (zeroGas ++ abortCode) 16 entry (p 0) = true ∧
+    check (query ++ abortCode) 16 entry (q (W-2)) = true ∧
+    check (oneAskGas ++ abortCode) 16 entry (q (W-2)) = false ∧
+    check (oneAskGas ++ abortCode) 16 entry (q 1) = true ∧
+    check (closedGas ++ abortCode) 16 entry (q (W-1)) = false ∧
     check (largeTarget ++ abortCode) 16 entry
-      (.calls .init (.lit (2^160)) (.lit 0) {} .revert .revert) = false := by
+      (.calls .init (.lit (2^160)) (.lit 0) (W-1) {} .revert .revert) = false := by
   decide +kernel
 
-def acrossCall := Plan.write (.write (.calls dirty (.lit 1) (.lit 0) {} known changed))
-def acrossAsk := Plan.write (.write (.asks dirty (.lit 32) {} known known))
+def acrossCall := Plan.write (.write (.calls dirty (.lit 1) (.lit 0) (W-1) {} known changed))
+def acrossAsk := Plan.write (.write (.asks dirty (.lit 32) (W-2) {} known known))
 
 theorem call_invalidates :
     check (writes ++ invoke ++ reload) 32 entry acrossCall = true ∧
@@ -144,8 +190,8 @@ theorem ask_preserves :
 -- at the node can distinguish the writes. Even the write counts agree.
 def wrongLock : List Nat := [0x60,9,0x5f,0x55, 0x60,0,0x5f,0x5d]
 def abort : List Nat := [0x5f,0x5f,0xfd]
-def atCall := Plan.write (.write (.calls dirty (.lit 1) (.lit 0) {} .revert .revert))
-def atAsk := Plan.write (.write (.asks dirty (.lit 32) {} .revert .revert))
+def atCall := Plan.write (.write (.calls dirty (.lit 1) (.lit 0) (W-1) {} .revert .revert))
+def atAsk := Plan.write (.write (.asks dirty (.lit 32) (W-2) {} .revert .revert))
 
 theorem barriers :
     check (writes ++ invoke ++ abort) 24 entry atCall = true ∧
@@ -153,34 +199,40 @@ theorem barriers :
     check (writes ++ query ++ abort) 24 entry atAsk = true ∧
     check (wrongLock ++ query ++ abort) 24 entry atAsk = false := by decide +kernel
 
--- This also discharges the openness side condition, which is separate
--- from reflection because codeAt is part of the call context.
-theorem ask_runs (cd : TxCall) (pre : Own) (ho : isOpen cd 32 = true) :
+-- No assumption on the target. It may even be a satellite of the chain.
+theorem ask_runs (cd : TxCall) (pre : Own) :
     Runs cd pre (writes ++ query ++ cached)
       (acrossAsk.den (fun _ => .halts) (Env.start cd pre 0)) := by
   refine check_sound ask_preserves.2 _ (Env.start cd pre 0) ?_
-  exact ⟨ho, fun _ => trivial, fun _ => trivial⟩
+  exact ⟨fun _ => trivial, fun _ => trivial⟩
 
-example (cd : TxCall) (pre : Own) (ho : isOpen cd 32 = true) :
-    Runs cd pre (query ++ [0x5f,0x5f,0xf3]) ((ask 32 [] >>= fun _ => pure []) cd pre) := by
+example (cd : TxCall) (pre : Own) :
+    Runs cd pre (query ++ [0x5f,0x5f,0xf3]) ((static 32 (W-2) [] >>= fun _ => pure []) cd pre) := by
   have h : check (query ++ [0x5f,0x5f,0xf3]) 16 entry
-      (.asks .init (.lit 32) {} (.ret .init none) (.ret .init none)) = true := by decide +kernel
+      (.asks .init (.lit 32) (W-2) {} (.ret .init none) (.ret .init none)) = true := by decide +kernel
   have run := check_sound h (fun _ => .halts) (Env.start cd pre 0)
-    ⟨ho, fun _ => trivial, fun _ => trivial⟩
+    ⟨fun _ => trivial, fun _ => trivial⟩
   simp [Plan.den, Plan.eval, Sym.den, SymStore.den] at run
   exact run
 
--- STATICCALL resolves both kinds of closed target without an ask.
+-- STATICCALL with all the gas resolves both kinds of closed target
+-- without an ask.
+def closedQuery (addr : Nat) := [0x5f,0x5f,0x5f,0x5f,0x60,addr,0x5f,0x19,0xfa,0x50]
+
 def closedContext : TxCall :=
   ⟨⟨fun _ => 0, 0, 0, { hash := fun _ => 0, codeAt := fun _ => [0x5f,0x5f,0xf3] }⟩, 0, true, 0,
-    ⟨0, 0, 1, 0, 0, 0, 0, 0, 0, 0, fun _ => 0⟩⟩
+    ⟨0, 0, 1, 0, 0, 0, 0, 0, 0, 0, fun _ => 0, fun _ => 0⟩⟩
 
 example (pre : Own) :
-    Runs closedContext pre (query ++ [0x5f,0x5f,0xf3]) (.returns [] pre) ∧
-    Runs closedContext pre
-      [0x5f,0x5f,0x5f,0x5f,0x60,1,0x5f,0x19,0xfa,0x50,0x5f,0x5f,0xf3]
-      (.returns [] pre) := by
+    Runs closedContext pre (closedQuery 32 ++ [0x5f,0x5f,0xf3]) (.returns [] pre) ∧
+    Runs closedContext pre (closedQuery 1 ++ [0x5f,0x5f,0xf3]) (.returns [] pre) := by
   exact ⟨⟨16, rfl⟩, ⟨16, rfl⟩⟩
+
+-- The same satellite is a question when the call names its gas.
+example (pre : Own) :
+    Runs closedContext pre (query ++ abortCode)
+      (.ask (.static 32 (W-2) []) pre fun _ => .reverts []) :=
+  ⟨16, _, rfl, fun _ => ⟨8, rfl⟩⟩
 
 -- Both closed routes retain the complete buffer despite an empty window.
 def closedBuffers : TxCall :=
@@ -192,10 +244,8 @@ def closedBuffers : TxCall :=
 def readBuffer := [0x3d,0x5f,0x5f,0x3e,0x3d,0x5f,0xf3]
 
 theorem closed_retained (pre : Own) :
-    Runs closedBuffers pre (query ++ readBuffer) (.raw [0,0,0] pre) ∧
-    Runs closedBuffers pre
-      ([0x5f,0x5f,0x5f,0x5f,0x60,1,0x5f,0x19,0xfa,0x50] ++ readBuffer)
-      (.raw [7,8] pre) := by
+    Runs closedBuffers pre (closedQuery 32 ++ readBuffer) (.raw [0,0,0] pre) ∧
+    Runs closedBuffers pre (closedQuery 1 ++ readBuffer) (.raw [7,8] pre) := by
   exact ⟨⟨20, rfl⟩, ⟨20, rfl⟩⟩
 
 -- Observe reads directly in SSTORE keys and values, before any arithmetic
@@ -213,8 +263,8 @@ def event (topic : Nat) : List Nat :=
 
 def logged := SymStore.log .init [.lit 1, .lit 0, .lit 0] (.lit 8)
 def eventInput : Input := {mem := .store .empty 0 (.lit 8)}
-def logCall := Plan.write (.calls logged (.lit 1) (.lit 0) eventInput .revert .revert)
-def logAsk := Plan.write (.asks logged (.lit 32) eventInput .revert .revert)
+def logCall := Plan.write (.calls logged (.lit 1) (.lit 0) (W-1) eventInput .revert .revert)
+def logAsk := Plan.write (.asks logged (.lit 32) (W-2) eventInput .revert .revert)
 
 theorem log_visible :
     check (event 1 ++ invoke ++ abort) 28 entry logCall = true ∧
@@ -232,7 +282,7 @@ theorem reject_stale_delta : (walk staleDelta 48 entry).valid = true ∧
 
 -- The saved value in memory is still from generation 0 on either branch.
 def saved := Mem.store .empty 0 (.slot 0 .caller)
-def savedPlan := Plan.calls .init (.lit 1) (.lit 0) {mem := saved}
+def savedPlan := Plan.calls .init (.lit 1) (.lit 0) (W-1) {mem := saved}
   (.ret .init (some (.read saved 0))) (.ret (.root 1) (some (.read saved 0)))
 
 theorem saved_across_call :
@@ -244,9 +294,9 @@ theorem saved_across_call :
 def twoCalls : Plan :=
   let result := fun g => Plan.ret (.root g)
     (some (.add (.slot g .caller) (.add (.size 2) (.size 1))))
-  let second := fun g => Plan.calls (.root g) (.lit 1) (.lit 0) {retId := 1}
+  let second := fun g => Plan.calls (.root g) (.lit 1) (.lit 0) (W-1) {retId := 1}
     (result g) (result (g+1))
-  .calls .init (.lit 1) (.lit 0) {} (second 0) (second 1)
+  .calls .init (.lit 1) (.lit 0) (W-1) {} (second 0) (second 1)
 
 theorem independent_indices :
     check (invoke ++ [0x3d] ++ invoke ++ [0x3d,0x01,0x33,0x54] ++ finish)
@@ -275,7 +325,7 @@ theorem static_halts (cd : TxCall) (pre : Own) :
 -- the address of a precompile.
 example (cd : TxCall) (pre : Own) :
     Runs { cd with static := true } pre (invoke ++ abort)
-      (.calls ⟨1, 0, []⟩ pre fun _ => .reverts []) := by
+      (.ask (.call 1 0 (W-1) []) pre fun _ => .reverts []) := by
   unfold Runs
   rw [From]
   refine ⟨9, _, rfl, ?_⟩
@@ -311,19 +361,21 @@ private theorem spin (cd : TxCall) (pre : Own) (n : Nat) (d : List Nat) (hn : n 
       spinTail] using run
 
 theorem reply_dependent_fuel (cd : TxCall) (pre : Own) :
-    Runs cd pre spinCode (.calls ⟨1, 0, []⟩ pre fun
+    Runs cd pre spinCode (.ask (.call 1 0 (W-1) []) pre fun
       | .failed _ => .pure [] pre
       | .ok _ world added => .pure [] (pre.afterCall world added)) := by
   let back := fun g => Plan.back
     { pc := 3, stack := [.slot g (.lit 0)], own := .root g, retId := 1 }
-  have checked : check spinCode 20 entry (.calls .init (.lit 1) (.lit 0) {} (back 0) (back 1)) =
+  have checked : check spinCode 20 entry (.calls .init (.lit 1) (.lit 0) (W-1) {} (back 0) (back 1)) =
       true := by decide +kernel
   have run := check_sound checked spinTail (Env.start cd pre 0)
     ⟨fun d => spin cd pre (pre.slot 0 % W) d (Nat.mod_lt _ (by decide)),
      fun d s added => spin cd (pre.afterCall s added) (s.slot 0 % W) d (Nat.mod_lt _ (by decide))⟩
   simp [entry, Frame.den, Mem.den, back, Plan.den, Plan.eval, Sym.den, SymStore.den, spinTail, Env.start,
     Env.success, Env.reply, SymStore.gen, Input.den, bytesAt] at run
-  exact run
+  refine Eq.mp (congrArg (From cd spinCode _) (congrArg (RunWith.ask _ _) ?_)) run
+  funext r
+  cases r <;> rfl
 
 -- Both branches have the right PC. Changing even one history index,
 -- stack item, memory write, or event invalidates the cut.
@@ -346,26 +398,30 @@ theorem reject_missing_event :
 -- but distinct concrete buffers. The following CALL updates retId again.
 def mixed : Segments :=
   let result := fun gen => Plan.ret (.root gen) (some (.add (.size 2) (.size 1)))
-  .link entry 10 (.asks .init (.lit 32) {} .join .join) <|
+  .link entry 11 (.asks .init (.lit 32) (W-2) {} .join .join) <|
   .last { pc := query.length, retId := 1 } 24
-    (.calls .init (.lit 1) (.lit 0) {retId := 1} (result 0) (result 1))
+    (.calls .init (.lit 1) (.lit 0) (W-1) {retId := 1} (result 0) (result 1))
 
 theorem mixed_checked :
     checkSegments (query ++ [0x3d] ++ invoke ++ [0x3d] ++ finish) mixed = true := by
   tx_check_segments mixed
 
-theorem mixed_runs (cd : TxCall) (pre : Own) (ho : isOpen cd 32 = true) :
+theorem mixed_runs (cd : TxCall) (pre : Own) :
     Runs cd pre (query ++ [0x3d] ++ invoke ++ [0x3d] ++ finish)
-      (.asks ⟨32, 0, []⟩ pre fun _ d =>
-        .calls ⟨1, 0, []⟩ pre fun
-          | .failed r => .pure [(r.length + d.length) % W] pre
-          | .ok r w added => .pure [(r.length + d.length) % W] (pre.afterCall w added)) := by
+      (.ask (.static 32 (W-2) []) pre fun a =>
+        .ask (.call 1 0 (W-1) []) pre fun
+          | .failed r => .pure [(r.length + a.2.length) % W] pre
+          | .ok r w added => .pure [(r.length + a.2.length) % W] (pre.afterCall w added)) := by
   have h := checkSegments_sound mixed_checked (fun _ => .halts) (Env.start cd pre 0)
-    ⟨ho, fun _ => ⟨fun _ => trivial, fun _ _ _ => trivial⟩,
-         fun _ => ⟨fun _ => trivial, fun _ _ _ => trivial⟩⟩
+    ⟨fun _ => ⟨fun _ => trivial, fun _ _ _ => trivial⟩,
+     fun _ => ⟨fun _ => trivial, fun _ _ _ => trivial⟩⟩
   simp [mixed, Segments.den, Plan.den, Plan.eval, SymStore.den, SymStore.gen,
     Sym.den, Env.start, Env.reply, Env.success, Input.den, bytesAt] at h
-  exact h
+  refine Eq.mp (congrArg (From cd _ _) (congrArg (RunWith.ask _ _) ?_)) h
+  funext a
+  refine congrArg (RunWith.ask _ _) ?_
+  funext r
+  cases r <;> rfl
 
 -- Preserve instruction widths and destinations. A non-decreasing counter
 -- on the back edge or a lost final buffer at the exit breaks the invariant.

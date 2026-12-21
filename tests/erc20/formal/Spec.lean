@@ -310,7 +310,7 @@ theorem runtime_approve (cd : TxCall) (s : Own) (sel : wshr 224 (cd.toCall 0) = 
 def committed (s : Own) : Run → Option Own
   | .pure _ t | .raw _ t => some t
   | .reverts _ | .halts => some s
-  | .calls .. | .asks .. => none
+  | .destroys .. | .ask .. => none
 
 def initialized (cd : TxCall) (s : Own) :=
   let n := cd.toCall 36

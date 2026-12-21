@@ -131,15 +131,15 @@ pub const TX: &[(&str, &str)] = &[
     ),
     (
         "Tx/Run",
-        "118c0f117fd1fb95e93974b0b6bfe1d6bfa45eaabb4c7c80cf69f26c903c759d",
+        "c7ceac05a9f2565b1b4586f9b9f9cd96cb26949feec3734a112666600d4cbf62",
     ),
     (
         "Tx/Machine",
-        "d1fe43f66fd7891acdd231feb845e189dd5526313c5851ea89e64fedeab55a09",
+        "8947381656534284dc5a7221281d5e2de6602605d60fc0f41732ad93fe7ed1bd",
     ),
     (
         "Tx/Lift",
-        "f129483b726eb785519d119259d34cff3376cc3ca19192167acde12017084856",
+        "56f2811a15351c97ca83ca0330ecaa8834a1588af34a12ce90b4ea01ebc02dd8",
     ),
     (
         "Tx/Schema",
@@ -147,7 +147,7 @@ pub const TX: &[(&str, &str)] = &[
     ),
     (
         "Tx/Piece",
-        "73b225ec0cddde06d08e00c7565a96bfbfe18199280f12987e0dde959377af99",
+        "cca6a830f921fcd700e078b758f3c2cbdc78aee120cb13b300cb2d39d2d06e35",
     ),
     (
         "Tx/Graph",
@@ -163,7 +163,7 @@ pub const TX: &[(&str, &str)] = &[
     ),
     (
         "Tx/Counted",
-        "8b61ad0cf179bb27b1d04819f2b4bea6f89dcc540ad4ad986fd54bc7f14148fd",
+        "d1c3c3f833ec4cc1b01f9a408356da3d13138dba66d6f44c1484976c2fe38932",
     ),
     (
         "Tx/Flow",
@@ -263,6 +263,6 @@ pub const TX: &[(&str, &str)] = &[
     ),
     (
         "Tx/Normalize",
-        "3da47327a9e0677fa13491d3367a046caf4500a13341bd3aabe995472d1a9a94",
+        "2f3aa7d713a8f6db44eba758254f67be22e3a401ff0213eec72a3230eaf955bb",
     ),
 ];

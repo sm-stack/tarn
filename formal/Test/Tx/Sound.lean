@@ -257,13 +257,11 @@ private theorem tick_sound {code tail cont needs go} {destOK : Nat → Bool}
       liftStep, ofOutcome, error_bytes]
   · split
     · rename_i o l st clean
-      obtain ⟨guards, clean⟩ := Bool.and_eq_true_iff.mp clean
-      obtain ⟨gasOk, addrOk⟩ := Bool.and_eq_true_iff.mp guards
+      obtain ⟨addrOk, clean⟩ := Bool.and_eq_true_iff.mp clean
       have small := Sym.addrOK_lt e _ addrOk
-      have valid := decide_eq_true (And.intro (of_decide_eq_true gasOk) small)
       rw [Plan.eval, Plan.Needs]
       intro hr
-      simp only [Frame.den, List.map_cons, execute, Sym.den, callArgs, valid, Bool.not_true, Bool.false_eq_true, ite_false] at hs
+      simp only [Frame.den, List.map_cons, execute, Sym.den, Nat.not_le.mpr small, ite_false] at hs
       rw [Nat.mod_eq_of_lt small]
       split <;> rename_i guard
       · rw [From]
@@ -291,16 +289,15 @@ private theorem tick_sound {code tail cont needs go} {destOK : Nat → Bool}
       obtain ⟨guards, clean⟩ := Bool.and_eq_true_iff.mp clean
       obtain ⟨gasOk, addrOk⟩ := Bool.and_eq_true_iff.mp guards
       have small := Sym.addrOK_lt e _ addrOk
-      have valid := decide_eq_true (And.intro (of_decide_eq_true gasOk) small)
       rw [Plan.eval, Plan.Needs, From]
-      rintro ⟨ho, hf, hk⟩
-      rw [Nat.mod_eq_of_lt small] at ho ⊢
-      simp only [Frame.den, List.map_cons, execute, baseStep, Sym.den, ho, ite_true,
-        callArgs, valid, Bool.not_true, Bool.false_eq_true, ite_false] at hs
+      rintro ⟨hf, hk⟩
+      rw [Nat.mod_eq_of_lt small]
+      simp only [Frame.den, List.map_cons, execute, baseStep, Sym.den, small, ite_true,
+        of_decide_eq_true gasOk, ite_false] at hs
       refine ⟨1, ?_⟩
       simp only [segment, Frame.den, List.map_cons, Sym.den, hs, Input.den]
       refine ⟨_, rfl, ?_⟩
-      intro b d
+      rintro ⟨b, d⟩
       cases b
       · have post := ih _ _ (hf d)
         have eq := resume_same e s st mem pc r o l false d clean

@@ -16,35 +16,34 @@ theorem logs_append_only {cd pre code r} (h : Runs cd pre code r) :
   From.keepsLogs h _ (List.prefix_refl _)
 
 theorem call_logs_prefix {cd code m q s k}
-    (h : From cd code m (.calls q s k)) (reply : Reply) :
+    (h : From cd code m (.ask q s k)) (reply : q.Answer) :
     Run.KeepsLogs s.logs (k reply) :=
   (From.keepsLogs h _ (List.prefix_refl _)).2 reply
 
 -- Quantify over complete paths, retaining the original prefix across
 -- any number of intervening interactions.
 def Run.FinalLogs (ls : List Log) : Run → Prop
-  | .pure _ s | .raw _ s => ls <+: s.logs
+  | .pure _ s | .raw _ s | .destroys _ s => ls <+: s.logs
   | .reverts _ | .halts => True
-  | .calls _ _ k => ∀ r, FinalLogs ls (k r)
-  | .asks _ _ k => ∀ b d, FinalLogs ls (k b d)
+  | .ask _ _ k => ∀ a, FinalLogs ls (k a)
 
 theorem Run.KeepsLogs.final {r : Run} {ls initial : List Log}
     (h : KeepsLogs ls r) (p : initial <+: ls) : FinalLogs initial r := by
   induction r generalizing ls with
-  | calls _ _ _ ih => exact fun a => ih a (h.2 a) (p.trans h.1)
-  | asks _ _ _ ih => exact fun b d => ih b d (h.2 b d) (p.trans h.1)
-  | pure | raw => exact p.trans h
+  | ask _ _ _ ih => exact fun a => ih a (h.2 a) (p.trans h.1)
+  | pure | raw | destroys => exact p.trans h
   | reverts | halts => trivial
 
 theorem call_final_logs {cd code m q s k}
-    (h : From cd code m (.calls q s k)) (reply : Reply) :
+    (h : From cd code m (.ask q s k)) (reply : q.Answer) :
     Run.FinalLogs s.logs (k reply) :=
   Run.KeepsLogs.final (call_logs_prefix h reply) (List.prefix_refl _)
 
 def debited (cd : TxCall) (pre : Own) : Own :=
   (pre.tstore LOCK 1).sstore cd.sender (pre.slot cd.sender % W - cd.toCall 0)
 
-def payment (cd : TxCall) : Request := ⟨cd.sender, cd.toCall 0, []⟩
+-- The runtime passes all its gas. The model only records the operand.
+abbrev payment (cd : TxCall) : Question := .call cd.sender (cd.toCall 0) (W-1) []
 
 def afterPayment (s : Own) : Reply → Run
   | .failed _ => .reverts []
@@ -55,7 +54,7 @@ theorem withdraw_tree (cd : TxCall) (pre : Own) :
       if pre.temp LOCK % W = 0 then
         if cd.static then .halts
         else if cd.toCall 0 ≤ pre.slot cd.sender % W then
-          .calls (payment cd) (debited cd pre) (afterPayment (debited cd pre))
+          .ask (payment cd) (debited cd pre) (afterPayment (debited cd pre))
         else .reverts []
       else .reverts [] := by
   simp only [withdraw, payment, debited]
@@ -69,17 +68,16 @@ theorem withdraw_tree (cd : TxCall) (pre : Own) :
         Tx.bind_apply, Tx.map_apply, Own.tstore, Own.slot, word_apply])
     | split
 
-def Run.allCalls (P : Request → Own → Prop) : Run → Prop
-  | .calls q s k => P q s ∧ ∀ r, allCalls P (k r)
-  | .asks _ _ k => ∀ b d, allCalls P (k b d)
+def Run.allAsks (P : Question → Own → Prop) : Run → Prop
+  | .ask q s k => P q s ∧ ∀ a, allAsks P (k a)
   | _ => True
 
 theorem withdraw_safe (cd : TxCall) (pre : Own) :
-    Run.allCalls (fun q s => q = payment cd ∧ s.temp LOCK = 1 ∧
+    Run.allAsks (fun q s => q = payment cd ∧ s.temp LOCK = 1 ∧
       s.slot cd.sender = pre.slot cd.sender % W - cd.toCall 0) (withdraw cd pre) := by
   rw [withdraw_tree]
   repeat' split
-  all_goals simp [Run.allCalls, debited, Own.tstore, Own.slot, Own.temp, Own.sstore, put]
+  all_goals simp [Run.allAsks, debited, Own.tstore, Own.slot, Own.temp, Own.sstore, put]
   intro reply
   cases reply <;> trivial
 
@@ -88,36 +86,35 @@ def Enabled (cd : TxCall) (pre : Own) : Prop :=
 
 -- Reaching the payment is unconditional under Enabled. Payment can fail.
 theorem withdraw_live (cd : TxCall) (pre : Own) (h : Enabled cd pre) :
-    withdraw cd pre = .calls (payment cd) (debited cd pre) (afterPayment (debited cd pre)) := by
+    withdraw cd pre = .ask (payment cd) (debited cd pre) (afterPayment (debited cd pre)) := by
   simp [withdraw_tree, h.1, h.2.1, h.2.2]
 
-structure Strategy where
-  calls : Request → Own → Reply
-  asks : Request → Own → Bool × List Nat
+abbrev Strategy := (q : Question) → Own → q.Answer
 
 inductive Resolved where
   | returns (out : List Nat) (s : Own)
   | raw (data : List Nat) (s : Own)
   | reverts (data : List Nat)
   | halts
+  | destroys (to : Nat) (s : Own)
 
 def Run.under (env : Strategy) : Run → Resolved
   | .pure a s => .returns a s
   | .raw d s => .raw d s
   | .reverts d => .reverts d
   | .halts => .halts
-  | .calls q s k => under env (k (env.calls q s))
-  | .asks q s k =>
-    let (b, d) := env.asks q s
-    under env (k b d)
+  | .destroys to s => .destroys to s
+  | .ask q s k => under env (k (env q s))
 
 -- A single exceptional postcondition suffices for total correctness.
 -- Using Prop for both assertions avoids the generic Pi complete lattice.
+-- An Outcome cannot name a SELFDESTRUCT, so it never meets the return
+-- postcondition. State such a result on `Resolved` itself.
 instance resolvedWP : WP Resolved (Outcome × Own) Prop Prop where
   trans x := ⟨fun post failure => match x with
     | .returns a s => post (.returns a, s)
     | .raw d s => post (.raw d, s)
-    | .reverts _ | .halts => failure⟩
+    | .reverts _ | .halts | .destroys .. => failure⟩
   trans_monotone x := by
     intro p p' e e' he hp
     cases x <;> first | exact he | exact hp _
@@ -125,7 +122,7 @@ instance resolvedWP : WP Resolved (Outcome × Own) Prop Prop where
 theorem withdraw_post (cd : TxCall) (pre : Own) (env : Strategy)
     (data : List Nat) (world : Store) (added : List Log) :
     Triple (Run.under env (withdraw cd pre))
-      (Enabled cd pre ∧ env.calls (payment cd) (debited cd pre) = .ok data world added)
+      (Enabled cd pre ∧ env (payment cd) (debited cd pre) = .ok data world added)
       (fun r => r.1 = .returns [] ∧ r.2 = (pre.afterCall world added).tstore LOCK 0 ∧
         r.2.temp LOCK = 0 ∧ r.2.slot = world.slot ∧ r.2.logs = pre.logs ++ added) False := by
   refine ⟨fun h => ?_⟩
@@ -133,7 +130,7 @@ theorem withdraw_post (cd : TxCall) (pre : Own) (env : Strategy)
   exact ⟨rfl, rfl, by simp [Own.tstore, Own.temp, put], rfl, rfl⟩
 
 theorem withdraw_failed (cd : TxCall) (pre : Own) (env : Strategy) (data : List Nat)
-    (h : Enabled cd pre) (hf : env.calls (payment cd) (debited cd pre) = .failed data) :
+    (h : Enabled cd pre) (hf : env (payment cd) (debited cd pre) = .failed data) :
     Run.under env (withdraw cd pre) = .reverts [] := by
   rw [withdraw_live cd pre h, Run.under, hf]
   rfl

@@ -52,19 +52,19 @@ variable {cd : TxCall} {s : Own} {msg : Msg} {t : TransactionState} {u : Substat
 
 theorem runtime (ex : Execution cd s Verified.code msg t u g z true)
     (paid : Funded (start msg t u g) z) :
-    Agree msg.currentTarget z (_root_.dispatch cd s) :=
+    Agree (start msg t u g) z (_root_.dispatch cd s) :=
   runs_refines_ethlib_fusaka ex (Verified.bytecode cd s) (dispatch_closed cd s) paid
 
 theorem successful_runtime (ex : Execution cd s Verified.code msg t u g z false)
     (guarded : Discipline (start msg t u g) z) (success : z.error = none) :
-    Agree msg.currentTarget z (_root_.dispatch cd s) :=
+    Agree (start msg t u g) z (_root_.dispatch cd s) :=
   no_oog_forgery_under_arbitrary_gas ex (Verified.bytecode cd s) (dispatch_closed cd s) guarded success
 
 theorem initialization (ex : Execution cd s Verified.code msg t u g z true)
     (paid : Funded (start msg t u g) z) (h : InitCall cd) (live : cd.static = false)
     (zero : ∀ k, s.slot k = 0) (sep : Ledger.initialized ≠ key cd (cd.toCall 4)) :
     let postInit := initialized cd s
-    Agree msg.currentTarget z (.pure [1] postInit) ∧
+    Agree (start msg t u g) z (.pure [1] postInit) ∧
     postInit.slot Ledger.initialized = 1 ∧ postInit.slot Ledger.totalSupply = cd.toCall 36 ∧
     postInit.slot (key cd (cd.toCall 4)) = cd.toCall 36 ∧
     postInit.logs = s.logs ++ [⟨[Transfer.topic,0,cd.toCall 4],bytesOf 32 (cd.toCall 36)⟩] ∧
@@ -78,7 +78,7 @@ theorem conservation (ex : Execution cd s Verified.code msg t u g z true)
     (paid : Funded (start msg t u g) z)
     (sel : wshr 224 (cd.toCall 0) = 0xa9059cbb) (free : callValue cd.toCall = 0)
     (ok : Enabled cd s) (different : cd.sender ≠ cd.toCall 4) (safe : Separation cd) :
-    Agree msg.currentTarget z (.pure [1] (post cd s)) ∧ Conserved cd s (post cd s) := by
+    Agree (start msg t u g) z (.pure [1] (post cd s)) ∧ Conserved cd s (post cd s) := by
   obtain ⟨run,kept⟩ := runtime_conservation cd s sel free ok different safe
   exact ⟨runs_refines_ethlib_fusaka ex run trivial paid,kept⟩
 
@@ -94,7 +94,7 @@ theorem approval (ex : Execution cd s Verified.code msg t u g z true)
     (paid : Funded (start msg t u g) z)
     (sel : wshr 224 (cd.toCall 0) = 0x095ea7b3) (ok : CanApprove cd) :
     let k := limitKey cd cd.sender (cd.toCall 4)
-    Agree msg.currentTarget z (.pure [1] (approved cd s)) ∧
+    Agree (start msg t u g) z (.pure [1] (approved cd s)) ∧
     (approved cd s).slot k = cd.toCall 36 ∧
     (approved cd s).logs = s.logs ++ [⟨[Approval.topic,cd.sender,cd.toCall 4],bytesOf 32 (cd.toCall 36)⟩] ∧
     ∀ q, q ≠ k → (approved cd s).slot q = s.slot q := by
@@ -104,7 +104,7 @@ theorem approval (ex : Execution cd s Verified.code msg t u g z true)
 theorem transferFrom_result (ex : Execution cd s Verified.code msg t u g z true)
     (paid : Funded (start msg t u g) z) (h : SpendCall cd)
     (safe : SpendSeparation cd) (ok : CanSpend cd s) :
-    Agree msg.currentTarget z (.pure [1] (spent cd s)) ∧ SpendEffects cd s (spent cd s) ∧
+    Agree (start msg t u g) z (.pure [1] (spent cd s)) ∧ SpendEffects cd s (spent cd s) ∧
     (spent cd s).slot (spendKey cd) =
       if limit cd s = W - 1 then s.slot (spendKey cd) else limit cd s - cd.toCall 68 := by
   split
@@ -137,6 +137,7 @@ theorem storage_conservation (ex : Execution cd s Verified.code msg t u g z true
     storage z.state a src + storage z.state a dst = storage t a src + storage t a dst ∧
     storage z.state a Ledger.totalSupply = storage t a Ledger.totalSupply := by
   obtain ⟨⟨result,w⟩,sum,supply,_⟩ := conservation ex paid sel free ok different safe
+  change World msg.currentTarget _ _ _ at w
   refine ⟨result.error,result.output,?_,?_⟩
   · rw [read_key w,read_key w,read_key ex.world,read_key ex.world]
     exact sum

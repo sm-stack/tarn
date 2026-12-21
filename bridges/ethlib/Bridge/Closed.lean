@@ -6,6 +6,12 @@ namespace Osaka.Tx
 open EthLib.Base EthLib.Execution.Evm Tarn.Tx
 open Tarn hiding Address U256 Bytes32
 
+/-- The boundaries that StateRun relates to EthLib. A question joins with
+    its step. Until then no theorem of the bridge speaks about it. -/
+def Known : Boundary → Prop
+  | .done _ | .ask .gas .. => True
+  | _ => False
+
 theorem closed_child {cd : TxCall} {s : Own} {e c child : Frame} {msg : Msg} {a : Args} {k : Resume}
     (h : StateRel (view e) e) (p : Prepared e c msg k a) (body : ChildRun c msg child)
     (target : Target cd.chain a c msg)
@@ -14,23 +20,27 @@ theorem closed_child {cd : TxCall} {s : Own} {e c child : Frame} {msg : Msg} {a 
         ⟨0,[],fun _ => 0⟩ = some out →
         child.error = failure out ∧ bytes child.output = payload out ∧
           (effects child = effects (initial c msg)))
-    {out : Run}
+    {b : Boundary} (known : Known b)
     (dec : AtCall e)
-    (hr : segment cd (bytes e.code) (fuel+1) (state e s) = some (.done out)) :
-    segment cd (bytes e.code) fuel ⟨a.after e child,s,bytes child.output⟩ = some (.done out) ∧
+    (hr : segment cd (bytes e.code) (fuel+1) (state e s) = some b) :
+    segment cd (bytes e.code) fuel ⟨a.after e child,s,bytes child.output⟩ = some b ∧
       effects child = effects (initial c msg) := by
   change decode _ = _ at dec
   rw [segment, Tarn.Tx.step] at hr
   simp only [fetch, decodeAt, state, view, dec, Tarn.Tx.execute, baseStep,
     p.stack, Args.stack, List.map_cons] at hr
+  by_cases gas : a.gas.toNat = W - 1
+  case neg =>
+    rw [ite_eq_right gas] at hr
+    by_cases small : a.addr.toNat < 2^160
+    · rw [ite_eq_left small] at hr; cases hr; cases known
+    · rw [ite_eq_right small] at hr; cases hr
+  rw [ite_eq_left gas] at hr
   by_cases opened : isOpen cd a.addr.toNat = true
-  · rw [ite_eq_left opened] at hr
-    cases ha : callArgs a.gas.toNat a.addr.toNat <;> simp [ha] at hr
+  · rw [ite_eq_left opened] at hr; cases hr
   · rw [ite_eq_right opened] at hr
     simp only [execI,baseRet] at hr
-    by_cases gas : a.gas.toNat ≠ W - 1
-    · rw [ite_eq_left gas] at hr; cases hr
-    simp only [gas, ↓reduceIte] at hr
+    simp only [gas, ne_eq, not_true_eq_false, ↓reduceIte] at hr
     by_cases high : a.addr.toNat ≥ 2^160
     · rw [ite_eq_left high] at hr; cases hr
     rw [ite_eq_right high] at hr

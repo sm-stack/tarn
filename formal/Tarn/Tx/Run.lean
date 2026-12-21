@@ -1,10 +1,11 @@
 /- Open execution trees and the Tx interpretation of Core. No world or gas
    oracle is needed to construct a tree. Reverts discard the entire frame.
 
-   Frozen v1 starts after message setup, as in an EthLib execution frame.
-   pre.store.balance already includes the incoming cd.value transfer.
-   DELEGATECALL, CREATE, CREATE2, SELFDESTRUCT, GAS, BALANCE(addr) and
-   CALL with gas ≠ 2^256 - 1 remain stuck in v1. -/
+   The types here are frozen for the whole EVM (v2). They start after
+   message setup, as in an EthLib execution frame: pre.store.balance
+   already includes the incoming cd.value transfer. Gas is an oracle. A
+   call records its gas operand, GAS is a question, and no result says
+   out of gas. A type without a rule in Machine has no execution yet. -/
 import Tarn.Core
 
 namespace Tarn.Tx
@@ -22,6 +23,8 @@ structure BlockCtx where
   blobbasefee : Nat
   /-- Osaka BLOCKHASH result, including the 256-ancestor window check. -/
   blockhash : Nat → Nat
+  /-- BLOBHASH result, zero at an index past the transaction's blobs. -/
+  blobhash : Nat → Nat
 
 structure TxCall extends Call where
   caller : Nat
@@ -56,22 +59,47 @@ def Own.sstore (s : Own) (k v : Nat) : Own := { s with store.slot := put s.slot 
 def Own.tstore (s : Own) (k v : Nat) : Own := { s with store.temp := put s.temp k v }
 def Own.emit (s : Own) (l : Log) : Own := { s with logs := s.logs ++ [l] }
 
-structure Request where
-  addr : Nat
-  value : Nat
-  input : List Nat
-
 inductive Reply where
   | failed (data : List Nat)
   | ok (data : List Nat) (store : Store) (addedLogs : List Log)
+
+inductive Created where
+  | failed (data : List Nat)
+  | ok (addr : Nat) (store : Store) (addedLogs : List Log)
+
+/-- What a frame can ask of its environment. `gas` in a call is the
+    operand, recorded and not interpreted. DELEGATECALL has no value. -/
+inductive Question where
+  | call (addr value gas : Nat) (input : List Nat)
+  | callcode (addr value gas : Nat) (input : List Nat)
+  | delegate (addr gas : Nat) (input : List Nat)
+  | static (addr gas : Nat) (input : List Nat)
+  | create (value : Nat) (salt : Option Nat) (initcode : List Nat)
+  | gas
+  | balance (addr : Nat)
+  | codeSize (addr : Nat)
+  | codeHash (addr : Nat)
+  | code (addr : Nat)
+
+/-- A static call cannot answer with a new own state. In a static frame
+    the other calls still get a `Reply`, which allows more than the chain
+    does. This is an `abbrev` so that instances see through it. -/
+abbrev Question.Answer : Question → Type
+  | .call .. | .callcode .. | .delegate .. => Reply
+  | .static .. => Bool × List Nat
+  | .create .. => Created
+  | .code _ => List Nat
+  | .gas | .balance _ | .codeSize _ | .codeHash _ => Nat
 
 inductive RunWith (α : Type) where
   | pure (a : α) (own : Own)
   | raw (data : List Nat) (own : Own)
   | reverts (data : List Nat)
   | halts
-  | calls (req : Request) (own : Own) (next : Reply → RunWith α)
-  | asks (req : Request) (own : Own) (next : Bool → List Nat → RunWith α)
+  /-- SELFDESTRUCT. `own` is the state before the transfer: its balance
+      is what the frame held before the sweep to `to`. -/
+  | destroys (to : Nat) (own : Own)
+  | ask (q : Question) (own : Own) (next : q.Answer → RunWith α)
 
 abbrev Run := RunWith (List Nat)
 abbrev Run.returns := @RunWith.pure (List Nat)
@@ -84,8 +112,8 @@ def Run.bind (r : RunWith α) (k : α → Own → RunWith β) : RunWith β :=
   | .raw b s => .raw b s
   | .reverts b => .reverts b
   | .halts => .halts
-  | .calls q s f => .calls q s fun a => bind (f a) k
-  | .asks q s f => .asks q s fun b d => bind (f b d) k
+  | .destroys to s => .destroys to s
+  | .ask q s f => .ask q s fun a => bind (f a) k
 
 theorem Run.bind_pure (r : RunWith α) : bind r .pure = r := by
   induction r <;> simp only [bind, *]
@@ -120,8 +148,7 @@ instance lawfulTx : LawfulMonad Tx := LawfulMonad.mk' Tx
 def Run.recover (r : RunWith α) (k : List Nat → RunWith α) : RunWith α :=
   match r with
   | .reverts b => k b
-  | .calls q s f => .calls q s fun a => recover (f a) k
-  | .asks q s f => .asks q s fun b d => recover (f b d) k
+  | .ask q s f => .ask q s fun a => recover (f a) k
   | other => other
 
 instance : MonadExceptOf (List Nat) Tx where
@@ -161,14 +188,18 @@ def sstore (k v : Nat) : Tx Unit := write (·.sstore k v)
 def tstore (k v : Nat) : Tx Unit := write (·.tstore k v)
 def emit (l : Log) : Tx Unit := write (·.emit l)
 
-def call (req : Request) : Tx (Bool × List Nat) := fun cd s =>
-  if cd.static && req.value > 0 then .halts else
-  .calls { req with addr := req.addr % 2^160 } s fun
+/-- The gas left, as the environment says. No theorem can bound it. -/
+def gas : Tx Nat := fun _ s => .ask .gas s fun g => .pure (g % W) s
+
+def call (addr value gas : Nat) (input : List Nat) : Tx (Bool × List Nat) := fun cd s =>
+  if cd.static && value > 0 then .halts else
+  .ask (.call (addr % 2^160) value gas input) s fun
     | .failed d => .pure (false, d) s
     | .ok d st added => .pure (true, d) (s.afterCall st added)
 
--- An open STATICCALL. The bytecode proof must discharge isOpen.
-def ask (addr : Nat) (input : List Nat) : Tx (Bool × List Nat) := fun _ s =>
-  .asks ⟨addr % 2^160, 0, input⟩ s fun b d => .pure (b, d) s
+/-- An open STATICCALL. The machine keeps `gas = W - 1` for closed calls,
+    so pass `W - 2` to forward everything. -/
+def static (addr gas : Nat) (input : List Nat) : Tx (Bool × List Nat) := fun _ s =>
+  .ask (.static (addr % 2^160) gas input) s fun a => .pure a s
 
 end Tarn.Tx

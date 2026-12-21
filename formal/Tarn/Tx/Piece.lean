@@ -36,8 +36,10 @@ def Graph.Valid (g : List Kernel.Node) (x : Graph) := Kernel.graphOk g x.nodes x
 def context (x : Graph) (bytes : List Nat) (n : Nat) : Ctx :=
   ⟨x.nodes, x.size, table (bytes.take n) 0 0, n, bytes, []⟩
 
+-- The stock lower checker accepts EXTCODECOPY. Tx cuts its rule, so a
+-- span cannot contain one.
 private def localOp : Instr → Bool
-  | .jump | .jumpi | .staticcall | .codecopy | .ret | .revert => false
+  | .jump | .jumpi | .staticcall | .codecopy | .extcodecopy | .ret | .revert => false
   | _ => true
 
 private def straight (c : Ctx) := (List.range c.stop).all fun pc =>

@@ -66,7 +66,7 @@ private theorem progress {e : Frame} (h : Live e) :
     (∀ n, decode (Tarn.drop e.pc (bytes e.code)) ≠ some (.extcodecopy,n)) ∧
     ¬ AtCall e ∧
     (∀ op, extension (Tarn.drop e.pc (bytes e.code)) = some op →
-      (∃ tag, localOp op = some tag) ∧ (op = .retSize → e.returnData.size < W)) := by
+      Stepped op ∧ (op = .retSize → e.returnData.size < W)) := by
   cases h
   all_goals
     refine ⟨rfl,rfl,?_,?_,?_,?_⟩
@@ -75,7 +75,7 @@ private theorem progress {e : Frame} (h : Live e) :
     · intro n h; cases h
     · intro h; cases h
     · intro op eq; cases eq <;>
-        exact ⟨⟨_,rfl⟩,by intro h; cases h⟩
+        exact ⟨.inr ⟨_,rfl⟩,by intro h; cases h⟩
 
 private theorem visited {e f : Frame} (v : Visit root z e f) (run : e.running = true) :
     Live e := by

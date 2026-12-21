@@ -1,6 +1,9 @@
 /- Gasless bytecode semantics. Reuse Tarn's decoder and stateless machine
    for ordinary instructions and closed STATICCALLs. Unknown instructions
-   and stuck executions give no evidence, even for a halt. -/
+   and stuck executions give no evidence, even for a halt. An opcode gets
+   a rule here with its step in the EthLib bridge. Until then it is stuck:
+   DELEGATECALL, CALLCODE, CREATE, CREATE2, SELFDESTRUCT, BALANCE,
+   EXTCODESIZE, EXTCODEHASH and BLOBHASH. -/
 import Tarn.Tx.Run
 import Tarn.Evm
 
@@ -12,8 +15,7 @@ structure State extends Machine where
 
 inductive Boundary where
   | done (r : Run)
-  | calls (q : Request) (s : Own) (resume : Reply → State)
-  | asks (q : Request) (s : Own) (resume : Bool → List Nat → State)
+  | ask (q : Question) (s : Own) (resume : q.Answer → State)
 
 inductive Action where
   | next (m : State)
@@ -25,7 +27,7 @@ inductive Op where
   | base (i : Instr)
   | origin | gasprice | blockhash | coinbase | timestamp | number
   | prevrandao | gaslimit | chainid | selfbalance | basefee | blobbasefee
-  | address | retSize | retCopy | caller | sload | sstore | tload | tstore | call
+  | address | retSize | retCopy | caller | sload | sstore | tload | tstore | gas | call
   | log (topics : Nat)
 
 def extension : List Nat → Option Op
@@ -47,6 +49,7 @@ def extension : List Nat → Option Op
   | 0x4a :: _ => some .blobbasefee
   | 0x54 :: _ => some .sload
   | 0x55 :: _ => some .sstore
+  | 0x5a :: _ => some .gas
   | 0x5c :: _ => some .tload
   | 0x5d :: _ => some .tstore
   | 0xf1 :: _ => some .call
@@ -97,17 +100,26 @@ def baseRet (cd : TxCall) (m : State) (i : Instr) : List Nat :=
     | none => []
   | _, _ => m.ret
 
--- Match the two stock STATICCALL operand checks before exposing a node.
-def callArgs (gas addr : Nat) := decide (gas = W - 1 ∧ addr < 2^160)
+/-- Two stock rules depend on values and are cut here.
 
+    STATICCALL: a gas operand of `W - 1` is a closed call and nothing
+    else, so an open target is stuck. Any other gas is always a question,
+    even at a precompile or a satellite, since the callee may run out.
+
+    EXTCODECOPY: stock reads `codeAt` as of the frame's start. Code there
+    stays, but an account without code can get some during an open call. -/
 def baseStep (cd : TxCall) (code : List Nat) (m : State) (pc : Nat) (i : Instr) : Action :=
   let result := execI cd.toCall code i pc m.toMachine
   match i, m.stack with
   | .staticcall, gas :: addr :: off :: len :: o :: l :: st =>
-    if isOpen cd addr then
-      if !callArgs gas addr then .stuck else
-      .exit (.asks ⟨addr, 0, bytesAt m.mem off len⟩ m.own
-        (resume pc st m.mem o l m.own))
+    if gas = W - 1 then
+      if isOpen cd addr then .stuck else liftStep m.own (baseRet cd m i) result
+    else if addr < 2^160 then
+      .exit (.ask (.static addr gas (bytesAt m.mem off len)) m.own fun a =>
+        resume pc st m.mem o l m.own a.1 a.2)
+    else .stuck
+  | .extcodecopy, addr :: _ =>
+    if (cd.chain.codeAt (addr % 2^160)).isEmpty then .stuck
     else liftStep m.own (baseRet cd m i) result
   | _, _ => liftStep m.own (baseRet cd m i) result
 
@@ -142,10 +154,11 @@ def execute (cd : TxCall) (code : List Nat) (m : State) (pc : Nat) (op : Op) : A
     match splitN n st with
     | some (ts, rest) => protect cd ⟨⟨pc, rest, mem⟩, s.emit ⟨ts, bytesAt mem off len⟩, m.ret⟩
     | none => .stuck
+  | .gas, st => .exit (.ask .gas s fun g => ⟨⟨pc, g % W :: st, mem⟩, s, m.ret⟩)
   | .call, gas :: addr :: v :: i :: n :: o :: l :: st =>
-    if !callArgs gas addr then .stuck else
+    if 2^160 ≤ addr then .stuck else
     if cd.static && v > 0 then .exit (.done .halts) else
-    .exit (.calls ⟨addr, v, bytesAt mem i n⟩ s fun
+    .exit (.ask (.call addr v gas (bytesAt mem i n)) s fun
       | .failed d => resume pc st mem o l s false d
       | .ok d store added => resume pc st mem o l (s.afterCall store added) true d)
   | .base i, _ => baseStep cd code m pc i
@@ -169,17 +182,16 @@ def segment (cd : TxCall) (code : List Nat) : Nat → State → Option Boundary
     | .stuck => none
 
 /-- A separate finite segment at every node, including *inside* the
-    quantifier over replies. No uniform bound on all subtrees. -/
+    quantifier over answers. No uniform bound on all subtrees. -/
 def From (cd : TxCall) (code : List Nat) (m : State) (r : Run) : Prop :=
   match r with
-    | .calls q s f => ∃ fuel k, segment cd code fuel m = some (.calls q s k) ∧
+    | .ask q s f => ∃ fuel k, segment cd code fuel m = some (.ask q s k) ∧
         ∀ a, From cd code (k a) (f a)
-    | .asks q s f => ∃ fuel k, segment cd code fuel m = some (.asks q s k) ∧
-        ∀ b d, From cd code (k b d) (f b d)
     | .pure a s => ∃ fuel, segment cd code fuel m = some (.done (.pure a s))
     | .raw d s => ∃ fuel, segment cd code fuel m = some (.done (.raw d s))
     | .reverts d => ∃ fuel, segment cd code fuel m = some (.done (.reverts d))
     | .halts => ∃ fuel, segment cd code fuel m = some (.done .halts)
+    | .destroys to s => ∃ fuel, segment cd code fuel m = some (.done (.destroys to s))
   termination_by structural r
 
 def Runs (cd : TxCall) (pre : Own) (code : List Nat) (r : Run) : Prop :=

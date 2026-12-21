@@ -441,3 +441,23 @@ open Osaka
 /-- info: 'Osaka.Tx.Token.supported' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Osaka.Tx.Token.supported
+
+/-- info: 'Osaka.Tx.gas_dispatch' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.gas_dispatch
+
+/-- info: 'Osaka.Tx.gas_step' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.gas_step
+
+/-- info: 'Osaka.Tx.gas_next' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.gas_next
+
+/-- info: 'Osaka.Tx.Agree.before' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.Agree.before
+
+/-- info: 'Osaka.Tx.from_agrees' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.from_agrees

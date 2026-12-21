@@ -30,7 +30,7 @@ and proves its empty return decodes correctly. This standalone package needs nei
 
 `make check-bridge` fails if `.upstream/` is missing. Otherwise it runs
 `lake build` in `bridges/ethlib/`, including [regression tests](Bridge/Examples.lean)
-and [109 axiom checks](AxiomsCheck.lean) using `#guard_msgs`. It then runs
+and [114 axiom checks](AxiomsCheck.lean) using `#guard_msgs`. It then runs
 `lake env leanchecker --fresh --verbose AxiomsCheck` over the entire
 stateless and stateful import closure. The offline
 `make check` target runs separately. To repeat just the axiom checks after
@@ -160,7 +160,7 @@ child and continuation fuel witnesses.
 
 ## Phase C stateful frames
 
-Import [Bridge.StateRun](Bridge/StateRun.lean) for the frozen Tx model
+Import [Bridge.StateRun](Bridge/StateRun.lean) for the frozen v2 Tx model
 and [Bridge.Token](Bridge/Token.lean) for the ERC-20 application. Names in
 this section are relative to `Osaka.Tx` unless qualified. The stateless API in
 `Bridge` still uses `Osaka`.
@@ -168,7 +168,7 @@ this section are relative to `Osaka.Tx` unless qualified. The stateless API in
 `Rel cd m e` adds three pieces to `Osaka.StateRel m.toMachine e`.
 
 * `Env` extends `Inputs` with the low 160 bits of caller and self, the static
-  flag and all eleven fields of `context e.message`. Storage uses
+  flag and all twelve fields of `context e.message`. Storage uses
   `currentTarget`, including when the code address differs.
 * `World` compares all 256-bit keys in the current account, using big-endian
   keys and word-masked values. It reads EthLib's layered `getStorage` and
@@ -181,16 +181,19 @@ this section are relative to `Osaka.Tx` unless qualified. The stateless API in
 
 `Execution` packages code equality, the initial environment and world, actual
 `Executes`, `Matching` and `Supported`. The latter restricts extension bytes at
-running suffixes ending in the original result to local instructions and
+running suffixes ending in the original result to local instructions and GAS, and
 requires the return buffer length to fit in a word at RETURNDATASIZE. [Token.supported](Bridge/Scan.lean)
 derives this path premise from the token bytecode scan and the existing
 environment and world relations. The scan skips PUSH data, checks fallthrough
-and follows valid jump destinations. It excludes calls, external code reads
-and RETURNDATASIZE. [StoreExample.funded_store](Bridge/StoreExample.lean)
+and follows valid jump destinations. It excludes calls, external code reads,
+GAS and RETURNDATASIZE. [StoreExample.funded_store](Bridge/StoreExample.lean)
 exhibits a concrete frame satisfying both `Execution` and `Funded` with
-30,000 gas and a successful write of 1 to slot 0. `Closed` excludes open request nodes.
-The result `Agree` compares RETURN bytes (word or raw) and the final `World`,
-or REVERT error and data. A modeled halt excludes success. The proof does
+30,000 gas and a successful write of 1 to slot 0. `Closed` allows GAS as the only question.
+The result `Agree e z r` follows the tree `r` from the frame `e`. At a leaf it
+compares RETURN bytes (word or raw) and the final `World`, or REVERT error and data.
+At a question it gives a frame that EthLib reaches from `e` with the same
+`World`, the answer EthLib produces there and `Agree` from the next frame
+with the continuation at that answer. A modeled halt excludes success. The proof does
 not identify error codes for every exceptional halt.
 
 | Theorem | What it proves |
@@ -218,7 +221,7 @@ ordinary satellites and the actual EthLib precompile runner for precompiles.
 `Osaka.resume_effects` handles success and rollback. This proof uses
 `Osaka.single_step`, `Tx.liftStep` and the recursive stock `Tarn.exec`
 inside `segment`. `Tx.lift_exec` alone covers only a wholly stateless
-run. The arbitrary-gas result assumes a Tarn run. It does not construct a
+run that copies no code from an empty account. The arbitrary-gas result assumes a Tarn run. It does not construct a
 reverse run from arbitrary Osaka bytecode. Discipline is still a caller
 obligation.
 
@@ -239,8 +242,18 @@ incoming value transfer. Recording this read preserves the observed
 world. [Preservation](Bridge/Preservation.lean) checks ordinary instructions
 against EthLib dispatch independently of the stateless `Ordinary` relation.
 
+### GAS
+
+`gas_step` proves that a successful EthLib GAS step from a related frame is
+the machine's `.ask .gas` boundary, answered with the gas EthLib has left after
+paying for the instruction. `from_agrees` takes the answer from the actual run and
+continues at it. The relation says what one execution answered. It proves
+no bound on gas.
+
 ### Open calls
 
+The other questions have no bridge rule. `Answered` is false for them, so
+no theorem here covers a tree that asks one.
 Phase D needs a relation on open CALL and open STATICCALL replies, including
 target resolution, value transfer, depth failures, reentrancy, nested changes
 to the caller's storage, log emitter identities and rollback across frames.
