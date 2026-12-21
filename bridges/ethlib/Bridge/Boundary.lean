@@ -84,13 +84,14 @@ theorem child_success {root result e z c child f : Frame} {msg : Msg} {k : Resum
   · exact good
   exact False.elim (guarded vis live dec (.resumed hc body back) tail (failed_resume p back good) success)
 
-theorem precompile_result {c child t : Frame} {msg : Msg} {addr : Nat}
+theorem precompile_result_effects {c child t : Frame} {msg : Msg} {addr : Nat}
     (body : ChildRun c msg child) (target : msg.target.isSome = true)
     (value : msg.value = 0) (addrEq : precompileAddress .fusaka msg = some addr)
     (enabled : msg.disablePrecompiles = false)
     (run : runPrecompile .fusaka addr (initial c msg) = some t) :
     child.error = t.error ∧ child.output = t.output ∧
-      (child.error.isNone = false → child.output = .empty) := by
+      (child.error.isNone = false → child.output = .empty) ∧
+      (effects child = effects (initial c msg)) := by
   have empty : t.error.isNone = false → t.output = .empty := by
     rcases runPrecompile_eq_some_iff.mp run with
       ⟨_,_,rfl⟩ | ⟨_,_,_,_,rfl⟩ | ⟨_,_,_,_,rfl⟩
@@ -114,19 +115,33 @@ theorem precompile_result {c child t : Frame} {msg : Msg} {addr : Nat}
       rw [run] at he
       cases he; cases body
       dsimp only [rollbackOnError]
-      split <;> exact ⟨rfl,rfl,empty⟩
+      split <;> refine ⟨rfl,rfl,empty,?_⟩ <;>
+        rcases runPrecompile_eq_some_iff.mp run with
+          ⟨_,_,rfl⟩ | ⟨_,_,_,_,rfl⟩ | ⟨_,_,_,_,rfl⟩ <;> rfl
     · rename_i he
       simp only [value, not_true_eq_false, and_false, ↓reduceIte] at he
       change runPrecompile .fusaka addr (initial c msg) = none at he
       rw [run] at he; cases he
 
-theorem from_child {cd : Call} {e c child : Frame} {msg : Msg} {a : Args} {k : Resume}
+theorem precompile_result {c child t : Frame} {msg : Msg} {addr : Nat}
+    (body : ChildRun c msg child) (target : msg.target.isSome = true)
+    (value : msg.value = 0) (addrEq : precompileAddress .fusaka msg = some addr)
+    (enabled : msg.disablePrecompiles = false)
+    (run : runPrecompile .fusaka addr (initial c msg) = some t) :
+    child.error = t.error ∧ child.output = t.output ∧
+      (child.error.isNone = false → child.output = .empty) := by
+  obtain ⟨err,out,empty,_⟩ := precompile_result_effects body target value addrEq enabled run
+  exact ⟨err,out,empty⟩
+
+-- Thread an additional fact about the child through both kinds of STATICCALL.
+theorem from_child_with {P : Prop} {cd : Call} {e c child : Frame} {msg : Msg} {a : Args} {k : Resume}
     (h : StateRel (view e) e) (p : Prepared e c msg k a) (body : ChildRun c msg child)
     (target : Target cd.chain a c msg)
+    (preserved : effects child = effects (initial c msg) → P)
     {fuel : Nat} (satellite : Precompile.ofAddr a.addr.toNat = none →
       ∀ out, exec (a.input e cd.chain) (cd.chain.codeAt a.addr.toNat) fuel
         ⟨0,[],fun _ => 0⟩ = some out →
-        child.error = failure out ∧ bytes child.output = payload out)
+        child.error = failure out ∧ bytes child.output = payload out ∧ P)
     {out : Outcome}
     (hr : (match execI cd (bytes e.code) .staticcall (e.pc+1) (view e) with
       | .next m => exec cd (bytes e.code) fuel m
@@ -136,7 +151,7 @@ theorem from_child {cd : Call} {e c child : Frame} {msg : Msg} {a : Args} {k : R
         | none => none
       | .done y => some y
       | .fail => none) = some out) :
-    exec cd (bytes e.code) fuel (a.after e child) = some out := by
+    exec cd (bytes e.code) fuel (a.after e child) = some out ∧ P := by
   simp only [view, p.stack, Args.stack, List.map_cons, execI] at hr
   by_cases gas : a.gas.toNat ≠ W - 1
   · rw [ite_eq_left gas] at hr; cases hr
@@ -149,8 +164,9 @@ theorem from_child {cd : Call} {e c child : Frame} {msg : Msg} {a : Args} {k : R
   | some pre =>
     rw [hp] at target hr
     obtain ⟨addr,enabled,t,run,oracle⟩ := target
-    obtain ⟨err,output,empty⟩ := precompile_result body (by rw [p.target]; rfl)
+    obtain ⟨err,output,empty,safe⟩ := precompile_result_effects body (by rw [p.target]; rfl)
       p.zero addr enabled run
+    refine ⟨?_,preserved safe⟩
     rw [← err, ← output, input_eq h p] at oracle
     simp only [oracle] at hr
     cases he : child.error.isNone with
@@ -180,9 +196,31 @@ theorem from_child {cd : Call} {e c child : Frame} {msg : Msg} {a : Args} {k : R
     split at hr
     · rename_i y hy
       have eq := satellite hp y hy
+      refine ⟨?_,eq.2.2⟩
       unfold Args.after status
-      rw [eq.1,eq.2]
+      rw [eq.1,eq.2.1]
       cases y <;> exact hr
     · cases hr
+
+theorem from_child {cd : Call} {e c child : Frame} {msg : Msg} {a : Args} {k : Resume}
+    (h : StateRel (view e) e) (p : Prepared e c msg k a) (body : ChildRun c msg child)
+    (target : Target cd.chain a c msg)
+    {fuel : Nat} (satellite : Precompile.ofAddr a.addr.toNat = none →
+      ∀ out, exec (a.input e cd.chain) (cd.chain.codeAt a.addr.toNat) fuel
+        ⟨0,[],fun _ => 0⟩ = some out →
+        child.error = failure out ∧ bytes child.output = payload out)
+    {out : Outcome}
+    (hr : (match execI cd (bytes e.code) .staticcall (e.pc+1) (view e) with
+      | .next m => exec cd (bytes e.code) fuel m
+      | .invoke input code resume =>
+        match exec input code fuel ⟨0,[],fun _ => 0⟩ with
+        | some result => exec cd (bytes e.code) fuel (resume result)
+        | none => none
+      | .done y => some y
+      | .fail => none) = some out) :
+    exec cd (bytes e.code) fuel (a.after e child) = some out := by
+  refine (from_child_with (P := True) h p body target (fun _ => trivial) ?_ hr).1
+  intro hp y hy
+  exact ⟨(satellite hp y hy).1,(satellite hp y hy).2,trivial⟩
 
 end Osaka

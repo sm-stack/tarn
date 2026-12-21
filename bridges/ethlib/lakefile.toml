@@ -21,3 +21,11 @@ name = "AxiomsCheck"
 [[lean_lib]]
 name = "SolidityABI"
 srcDir = "../abi"
+
+[[lean_lib]]
+name = "Token"
+srcDir = "../../tests/erc20/formal"
+roots = ["Main", "Statements", "Spec"]
+
+[[lean_lib]]
+name = "Witness"
