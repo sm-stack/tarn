@@ -44,7 +44,7 @@ def Read.get (cd : TxCall) (s : Own) (ret : List Nat) (v : Nat → Nat) : Read �
   | .selfbalance => s.store.balance % W
   | .basefee => cd.blockCtx.basefee % W
   | .blobbasefee => cd.blockCtx.blobbasefee % W
-  | .retSize => ret.length
+  | .retSize => ret.length % W
 
 def operands (g : Nodes) (w : Witness) (ts : List Tag) (xs : List Nat) :=
   allBelowB g.length xs && exactAll P (bare w.low) ts (xs.map w.atN)
@@ -80,7 +80,7 @@ def Resume (g : Nodes) (code : List Nat) (cd : TxCall) (ret : List Nat) (s : CSt
   ∀ (e : Kernel.Env) own m, e.kept 0 = z → Bounded e → At g cd e s m → From cd code ⟨m,own,ret⟩ (k e own)
 
 theorem load_ok {z g w code cd ret s q j t k} (v : Valid g w)
-    (h : load g w code s q j = some t) (hr : List.length ret < W)
+    (h : load g w code s q j = some t)
     (next : Resume w.low code cd ret t z k) :
     Resume w.low code cd ret s z fun e own =>
       k (bindWord e j (q.get cd own ret (value g cd e))) own := by
@@ -96,7 +96,6 @@ theorem load_ok {z g w code cd ret s q j t k} (v : Valid g w)
     cases q <;> first
       | exact Nat.mod_lt _ (by decide)
       | exact Nat.lt_trans (Nat.mod_lt _ (by decide : 0 < 2^160)) (by decide : 2^160 < W)
-      | exact hr
   have bound : Bounded (bindWord e j a) := by
     intro k
     simp only [bindWord,put]

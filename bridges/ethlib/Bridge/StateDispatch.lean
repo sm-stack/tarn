@@ -7,7 +7,7 @@ open EthLib.Base EthLib.Execution.Evm Tarn.Tx GasCosts
 open Tarn hiding Address U256 Bytes32
 
 theorem retCopy_step : Local .retCopy returndatacopyStep := by
-  intro cd e f s h hr _ _
+  intro cd e f s h hr _
   rcases e with ⟨p, ⟨_|⟨x,_|⟨y,_|⟨w,st⟩⟩⟩, hs⟩,m,k,j,g,r,msg,o,t,a,u,z⟩
   · cases hr
   · cases hr
@@ -33,7 +33,7 @@ theorem retCopy_step : Local .retCopy returndatacopyStep := by
 
 theorem retSize_step : Local .retSize
     (readFrame OPCODE_RETURNDATASIZE fun e => BitVec.ofNat 256 e.returnData.size) := by
-  intro cd e f s h hr bound _
+  intro cd e f s h hr _
   rcases e with ⟨p, ⟨st, hs⟩,m,k,j,g,r,msg,o,t,a,u,z⟩
   simp only [readFrame, chargeGas, GasMeter.charge, bindIf, bindOk, bindErr,
     Pure.pure, Except.pure, pushWord, Stack.push, bindDif] at hr
@@ -41,15 +41,15 @@ theorem retSize_step : Local .retSize
   all_goals cases hr
   refine ⟨s, ?_, ⟨⟨rfl,h.base.running,h.base.clean,h.base.aligned,h.base.flags⟩,
     h.env.move rfl,h.world,rfl⟩,rfl,rfl⟩
-  have lt : t.size < 2^256 := bound rfl
-  simp only [state,view,Tarn.Tx.execute,advance,List.map_cons,length_bytes,BitVec.toNat_ofNat,Nat.mod_eq_of_lt lt]
+  simp only [state,view,Tarn.Tx.execute,advance,List.map_cons,length_bytes,BitVec.toNat_ofNat]
+  rfl
 
 -- EthLib's readNumber rejects overflows. A successful read pushes the
 -- same word as the machine's reduction modulo W.
 private theorem word_mod (x : U256) : x.toNat % W = x.toNat := Nat.mod_eq_of_lt x.isLt
 
 local macro "prove_context_read" : tactic => `(tactic| (
-  intro cd e f s h hr _ _
+  intro cd e f s h hr _
   have ctx := h.env.block
   rcases e with ⟨p,⟨st,hs⟩,m,k,j,g,live,msg,o,t,a,u,z⟩
   dsimp only at ctx
@@ -105,7 +105,7 @@ theorem blobbasefee_step : Local .blobbasefee
   prove_context_read
 
 theorem blockhash_step : Local .blockhash blockhashStep := by
-  intro cd e f s h hr _ _
+  intro cd e f s h hr _
   have ctx := h.env.block
   rcases e with ⟨p,⟨_|⟨x,st⟩,hs⟩,m,k,j,g,live,msg,o,t,a,u,z⟩
   · cases hr
@@ -122,7 +122,7 @@ theorem blockhash_step : Local .blockhash blockhashStep := by
 theorem selfbalance_step : Local .selfbalance (fun e => readFrame OPCODE_SELFBALANCE
     (fun e => (e.state.getAccount e.message.currentTarget).balance)
     (recordAccountRead e e.message.currentTarget)) := by
-  intro cd e f s h hr _ _
+  intro cd e f s h hr _
   have bal := h.world.balance
   rcases e with ⟨p,⟨st,hs⟩,m,k,j,g,live,msg,o,t,a,u,z⟩
   dsimp only [state] at bal
@@ -265,7 +265,7 @@ theorem extension_next {cd : TxCall} {s : Own} {e : Frame} {res : Result}
     {op : Tarn.Tx.Op} {tag : Opcode} (h : Rel cd (state e s) e)
     (dec : decode (Tarn.drop e.pc (bytes e.code)) = none)
     (ext : extension (Tarn.drop e.pc (bytes e.code)) = some op)
-    (supported : localOp op = some tag) (bound : op = .retSize → e.returnData.size < W)
+    (supported : localOp op = some tag)
     (clean : op = .sstore → ∀ f, res = .next f → ¬ Exceptional f)
     (hr : EthLib.Execution.Evm.step .fusaka e = .ok res) :
     ∃ f, res = .next f ∧ Advances cd e f (Tarn.Tx.step cd (bytes e.code) (state e s)) := by
@@ -278,7 +278,7 @@ theorem extension_next {cd : TxCall} {s : Own} {e : Frame} {res : Result}
     refine ⟨f,rfl,?_⟩
     have pc : (view e).pc = e.pc := rfl
     simp only [Tarn.Tx.step,fetch,decodeAt,pc,dec,ext,Option.map_some]
-    exact sim h he bound (fun hs => clean hs f rfl)
+    exact sim h he (fun hs => clean hs f rfl)
 
 -- No extra path assumptions for these twelve bytes. This also checks
 -- that stock decoding cannot shadow any of them, for any suffix.
@@ -292,6 +292,6 @@ theorem context_step {cd : TxCall} {s : Own} {e : Frame} {res : Result}
   rcases read with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
   all_goals
     exact extension_next h (by rw [atPC]; rfl) (by rw [atPC]; rfl) rfl
-      (by intro eq; cases eq) (by intro eq; cases eq) hr
+      (by intro eq; cases eq) hr
 
 end Osaka.Tx

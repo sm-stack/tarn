@@ -98,9 +98,9 @@ there is no receive() hook.
 | Type | Fields and meaning |
 | --- | --- |
 | `TxCall extends Call` | Inherit `data`, `size`, `value`, `chain`. Require `caller`, `static`, `self` and `blockCtx` explicitly. |
-| `BlockCtx` | `timestamp`, `number`, `chainid`, `coinbase`, `basefee`, `prevrandao`, `gasprice`, `origin`, `gaslimit`, `blobbasefee` as `Nat`, plus `blockhash` and `blobhash`, both `Nat → Nat`. |
+| `BlockCtx` | `timestamp`, `number`, `chainid`, `coinbase`, `basefee`, `prevrandao`, `gasprice`, `origin`, `gaslimit`, `blobbasefee` as `Nat`, plus `blockhash` and `blobhash`, both `Nat → Nat`, and `slotnum : Nat := 0` for SLOTNUM of EIP-7843 (Glamsterdam). No rule reads `slotnum` yet. |
 | `Store` | Current address's `slot` and `temp` maps and `balance : Nat`. SELFBALANCE reads the current `balance % W`. |
-| `Own` | Mutable `store` and append-only `logs : List Log`. `Log` carries topics and bytes. |
+| `Own` | Mutable `store` and append-only `logs : List Log`. `Log` carries topics and bytes, and no address: every log here was emitted by the current account. |
 | `Question` | What a frame can ask: `call`, `callcode`, `delegate`, `static`, `create`, `gas`, `balance`, `codeSize`, `codeHash` or `code`. A call carries its gas operand, recorded and not interpreted, and the exact input bytes. |
 | `Question.Answer` | `Reply` for the calls that can change the account, `Bool × List Nat` for `static`, `Created` for `create`, bytes for `code` and a `Nat` for the rest. |
 | `Reply` | `failed data` resumes with the saved frame. `ok data store addedLogs` replaces account state after reentrancy and appends the child logs to the saved prefix. |
@@ -127,6 +127,9 @@ STATICCALL is cut on that operand. With `gas = W - 1` the call is closed and
 runs the stock precompile or satellite. An open target is then stuck. With any other
 gas it is always a question, even at a precompile or a satellite, because
 the callee may run out. The source forwards everything with `W - 2`.
+The closed path stays because `Surface.Pure` lifts into Tx: it computes a
+precompile from `cd.chain.precompile` and a satellite from `codeAt`, and `Pure`
+has no way to ask.
 
 EXTCODECOPY reads `codeAt`, the code as of the frame's start. Code that is
 there stays for the transaction, but an account without code can get some
@@ -156,14 +159,24 @@ the reversed list when `n < number ≤ n + 256`, returning zero outside
 that window or for a missing list entry. An empty stack is stuck.
 
 DELEGATECALL, CALLCODE, CREATE, CREATE2, SELFDESTRUCT, BALANCE,
-EXTCODESIZE, EXTCODEHASH and BLOBHASH are stuck. The generated-code
-checker has no rule for a question. [AskSlice](../../Test/Tx/AskSlice.lean)
-is a test of the interface: it adds rules for GAS and for CALL with an
-empty return window at `DAG.Resume` and joins them with the production
-Flow checker. `DAG.check_ok` needs a return buffer shorter than 2^256
-because RETURNDATASIZE pushes its length as a word. Nothing in `Reply` bounds
-it, so the slice takes no Flow piece after a CALL. Settle this before the
-production Flow gets a CALL rule.
+EXTCODESIZE, EXTCODEHASH, BLOBHASH and SLOTNUM (0x4b) are stuck.
+
+RETURNDATASIZE pushes the length of the buffer modulo `W`, as EthLib does.
+`Reply` puts no bound on the length, and `DAG.check_ok` needs none. A source
+that tests a reply's length must therefore write `data.length % W`. A buffer
+of `W + 32` bytes, which no chain can produce, reads as 32. The copy that
+follows stays in bounds, because `length % W ≤ length`.
+
+A CREATE address depends on the creator's nonce. `Store` has no nonce, so
+the model cannot state that formula, and `Created.ok addr` allows any
+address. The formula belongs to the bridge.
+
+The generated-code checker has no rule for a question.
+[AskSlice](../../Test/Tx/AskSlice.lean) is a test of the interface. It adds
+rules at `DAG.Resume` for GAS, for CALL with an empty return window and for a
+one-word RETURNDATACOPY, and joins them with the production Flow checker.
+Its largest program calls, checks RETURNDATASIZE in a Flow piece, copies the
+reply and then logs, writes and returns in another, for every reply.
 
 [Lift](Lift.lean) proves `lift_runs` for every extension of a stock run's
 call and every initial `Own`, given `Backed`: the run copies code only from
@@ -172,6 +185,15 @@ EXTCODECOPY. [Logs](Logs.lean) proves preservation
 along instruction sequences. [Spec](Spec.lean) derives `call_final_logs`
 for every reply and every successful leaf, including raw returns, with
 no restrictions on the store or log suffix supplied by the callee.
+
+`Run.wp allowed r post` states that every path of `r` along allowed answers
+ends in `post`. `Allowed` is a relation between a question, the state it was
+asked in and an answer. It is not a function: GAS asked twice in one state may
+get two answers, and `gas_answers_differ` in [TxTest](../../Test/TxTest.lean)
+refutes a specification that makes them equal. `Allowed` sees no history, so a
+tie between two answers belongs in the theorem that uses them. A question
+without an allowed answer makes the statement vacuous. `Open allowed` carries
+the same predicate into `Std.WP` triples.
 
 ## Hand-assembled model tests
 
@@ -322,8 +344,8 @@ helper discovery and loop rules with explicit status, return buffer and
 frame arguments. Keep `refine_outcome` for stateless regions. For
 interaction nodes match questions and visible frames, then prove each
 continuation for **every** answer. Use the frame relation at joins and
-an invariant with a decreasing bound at loop back edges. A response
-strategy belongs in a specification proof only.
+an invariant with a decreasing bound at loop back edges. A restriction on
+answers belongs in a specification proof only.
 
 ## ERC-20 runtime milestone
 
@@ -364,8 +386,9 @@ The EthLib bridge assumes matching inputs and world state. Exact agreement
 requires funding and call depth conditions. Agreement on successful runs
 under arbitrary gas requires failure propagation. The proof covers closed
 STATICCALLs to stateless satellites and precompiles. Open calls still need
-a reply relation covering reentrancy, value transfer, rollback and ordered
-logs across frames.
+a reply relation covering reentrancy, value transfer and rollback across
+frames. The bridge compares only logs emitted by the current account, so logs
+of a callee at another address do not disturb the relation.
 
 ## Stock DAG entries
 

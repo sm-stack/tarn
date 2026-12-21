@@ -477,3 +477,39 @@ open Osaka
 /-- info: 'Osaka.Tx.GasExample.refuted' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Osaka.Tx.GasExample.refuted
+
+/-- info: 'Osaka.Tx.World.returned' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.World.returned
+
+/-- info: 'Osaka.Tx.World.foreign' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.World.foreign
+
+/-- info: 'Osaka.Tx.LogExample.drive_runs' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.LogExample.drive_runs
+
+/-- info: 'Osaka.Tx.LogExample.runs' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.LogExample.runs
+
+/-- info: 'Osaka.Tx.LogExample.emitters' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.LogExample.emitters
+
+/-- info: 'Osaka.Tx.LogExample.model' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.LogExample.model
+
+/-- info: 'Osaka.Tx.LogExample.world' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.LogExample.world
+
+/-- info: 'Osaka.Tx.LogExample.missing_refused' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.LogExample.missing_refused
+
+/-- info: 'Osaka.Tx.LogExample.foreign_refused' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.LogExample.foreign_refused

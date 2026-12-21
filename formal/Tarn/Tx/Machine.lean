@@ -3,7 +3,7 @@
    and stuck executions give no evidence, even for a halt. An opcode gets
    a rule here with its step in the EthLib bridge. Until then it is stuck:
    DELEGATECALL, CALLCODE, CREATE, CREATE2, SELFDESTRUCT, BALANCE,
-   EXTCODESIZE, EXTCODEHASH and BLOBHASH. -/
+   EXTCODESIZE, EXTCODEHASH, BLOBHASH and SLOTNUM. -/
 import Tarn.Tx.Run
 import Tarn.Evm
 
@@ -140,7 +140,7 @@ def execute (cd : TxCall) (code : List Nat) (m : State) (pc : Nat) (op : Op) : A
   | .selfbalance, st => .next ⟨⟨pc, s.store.balance % W :: st, mem⟩, s, m.ret⟩
   | .basefee, st => .next ⟨⟨pc, cd.blockCtx.basefee % W :: st, mem⟩, s, m.ret⟩
   | .blobbasefee, st => .next ⟨⟨pc, cd.blockCtx.blobbasefee % W :: st, mem⟩, s, m.ret⟩
-  | .retSize, st => .next ⟨⟨pc, m.ret.length :: st, mem⟩, s, m.ret⟩
+  | .retSize, st => .next ⟨⟨pc, m.ret.length % W :: st, mem⟩, s, m.ret⟩
   | .retCopy, dst :: off :: len :: st =>
     if off + len ≤ m.ret.length then
       .next ⟨⟨pc, st, copyBytes (m.ret.drop off) dst len mem⟩, s, m.ret⟩

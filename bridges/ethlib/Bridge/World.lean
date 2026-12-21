@@ -1,5 +1,6 @@
 /- Relate a frame to Tx, including slot lookup after writes. Only the
-   current account and the frame log sequence are observable here. -/
+   current account and the logs it emitted, in order, are observable here.
+   Logs of other addresses, and their order among these, are not. -/
 import Bridge.Refinement
 import Tarn.Tx.Lift
 
@@ -7,13 +8,14 @@ namespace Osaka.Tx
 open EthLib.Base EthLib.Execution.Evm EthLib.Execution.State Tarn.Tx
 open Tarn hiding Address U256 Bytes32
 
+-- SLOTNUM starts at Glamsterdam. Fusaka has no value for it.
 def context (m : Msg) : BlockCtx :=
   let b := m.blockEnv
   ⟨b.timestamp.toNat, b.number, b.chainId.toNat, b.coinbase.toU256.toNat,
    b.baseFeePerGas (by decide), (U256.fromBeBytes (b.prevRandao (by decide))).toNat,
    m.txEnv.gasPrice, m.txEnv.origin.toU256.toNat, b.gasLimit, b.blobBaseFee (by decide),
    fun n => (blockHash b.blockHashes b.number n).toNat,
-   fun n => (blobHash (m.txEnv.blobVersionedHashes (by decide)) (BitVec.ofNat 256 n)).toNat⟩
+   fun n => (blobHash (m.txEnv.blobVersionedHashes (by decide)) (BitVec.ofNat 256 n)).toNat, 0⟩
 
 structure Env (cd : TxCall) (e : Frame) : Prop extends Inputs cd.toCall e where
   self : cd.self % 2^160 = e.message.currentTarget.toU256.toNat
@@ -29,11 +31,14 @@ def observed (l : EthLib.Execution.Blocks.Log) := (l.address,l.topics,bytes l.da
 def emitted (a : Address) (l : Tarn.Tx.Log) :=
   (a,l.topics.map fun n => U256.toBeBytes (BitVec.ofNat 256 n),l.data)
 
+/-- The logs that `a` emitted. `Own` holds no log of another address. -/
+def own (a : Address) (u : Substate) := u.logs.toList.filter fun l => l.address = a
+
 structure World (a : Address) (s : Own) (t : TransactionState) (u : Substate) : Prop where
   slot : ∀ k : U256, s.slot k.toNat % W = (t.getStorage a (U256.toBeBytes k)).toNat
   temp : ∀ k : U256, s.temp k.toNat % W = (t.getTransientStorage a (U256.toBeBytes k)).toNat
   balance : s.store.balance = (t.getAccount a).balance.toNat
-  logs : s.logs.map (emitted a) = u.logs.toList.map observed
+  logs : s.logs.map (emitted a) = (own a u).map observed
 
 structure Rel (cd : TxCall) (m : Tarn.Tx.State) (e : Frame) : Prop where
   base : StateRel m.toMachine e
@@ -98,5 +103,40 @@ theorem World.tstore (w : World a s t u) (k v : U256) :
   split <;>
     simp only [Std.ExtTreeMap.getElem?_erase, Std.ExtTreeMap.getElem?_insert,
       Std.compare_eq_iff_eq, ne, ite_false, lookup] <;> exact old
+
+/-- After a callee that succeeds, the frame holds its own logs followed by
+    those the callee tree emitted from the same address. -/
+theorem World.returned {caller child : Frame} (ok : child.error = none) {l : List Tarn.Tx.Log}
+    (w : World a s child.state caller.substate)
+    (emits : l.map (emitted a) = (own a child.substate).map observed) :
+    World a {s with logs := s.logs ++ l} (incorporateChild .fusaka caller child).state
+      (incorporateChild .fusaka caller child).substate := by
+  have st : (incorporateChild .fusaka caller child).state = child.state := by
+    unfold incorporateChild; split <;> rfl
+  have lg : (incorporateChild .fusaka caller child).substate.logs =
+      caller.substate.logs ++ child.substate.logs := by
+    unfold incorporateChild; rw [ok]; rfl
+  rw [st]
+  refine ⟨w.slot,w.temp,w.balance,?_⟩
+  have old := w.logs
+  unfold own at old emits ⊢
+  rw [lg,Array.toList_append,List.filter_append,List.map_append,List.map_append,old,emits]
+
+/-- Logs of other addresses change nothing, whether the callee succeeds,
+    reverts or halts. -/
+theorem World.foreign {caller child : Frame} (w : World a s child.state caller.substate)
+    (other : ∀ l ∈ child.substate.logs.toList, l.address ≠ a) :
+    World a s (incorporateChild .fusaka caller child).state
+      (incorporateChild .fusaka caller child).substate := by
+  by_cases ok : child.error = none
+  · have none : own a child.substate = [] :=
+      List.filter_eq_nil_iff.mpr fun l hl => by simpa using other l hl
+    have h := w.returned ok (l := []) (by rw [none]; rfl)
+    rwa [List.append_nil] at h
+  · have bad : child.error.isNone = false := by
+      cases h : child.error <;> first | exact absurd h ok | rfl
+    unfold incorporateChild
+    rw [bad]
+    exact ⟨w.slot,w.temp,w.balance,w.logs⟩
 
 end Osaka.Tx

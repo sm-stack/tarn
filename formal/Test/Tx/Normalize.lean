@@ -3,6 +3,12 @@ import Tarn.Tx.Normalize
 
 namespace Tarn.Tx
 
+-- RETURNDATASIZE is the length modulo W, and a residue of 32 is enough.
+private theorem copied_exact (data : List Nat) (dst : Nat) (mem : Nat → Nat)
+    (enough : data.length % W = 32) :
+    loadWord (copyBytes data dst 32 mem) dst = loadWord (fun i => data.getD i 0) 0 :=
+  copied_word data dst mem (enough ▸ Nat.mod_le _ _)
+
 -- A counted, zero-value call loop. The continuation is an independent
 -- tree recurrence, with neither bytecode nor the source function in it.
 def repeatCalls (addr : Nat) : Nat → Own → Run
@@ -56,7 +62,7 @@ macro "tx_finish" : tactic =>
     | (apply (lt_zero _ _).mpr; assumption)
     | (funext reply; cases reply)
     | (simp_all [Run.bind, masked_debit, Sym.den, sender_mask, Env.success, Env.reply,
-        SymStore.gen, Input.den, Mem.den, copied_word, Tx.bind_apply, Tx.map_apply,
+        SymStore.gen, Input.den, Mem.den, copied_exact, Tx.bind_apply, Tx.map_apply,
         Tx.pure_apply, write, req_apply, mappingKey, sload, tload, caller, word_apply,
         call, Own.tstore, Own.slot, Own.temp, bytesAt])
     | split)

@@ -27,7 +27,7 @@ def balanceDelta : Tx (List Nat) := do
   let before ← sload self
   let (ok, data) ← call target 0 (W-1) (bytesOf 32 (self % W) ++ bytesOf 32 (amt % W))
   Core.req ok []
-  Core.req (decide (data.length = 32)) []
+  Core.req (decide (data.length % W = 32)) []
   Core.req (decide (loadWord (fun i => data.getD i 0) 0 = 1)) []
   let after ← sload self
   return [(after + W - before) % W]

@@ -54,9 +54,15 @@ example : step cd [0x4a] ⟨⟨0, st, mem⟩, s, ret⟩ =
 example : step cd [0x40] ⟨⟨0, [], mem⟩, s, ret⟩ = .stuck := rfl
 
 -- DELEGATECALL, CALLCODE, CREATE, CREATE2, SELFDESTRUCT, BALANCE,
--- EXTCODESIZE, EXTCODEHASH and BLOBHASH have types but no rule yet.
-example : [0xf4, 0xf2, 0xf0, 0xf5, 0xff, 0x31, 0x3b, 0x3f, 0x49].all
+-- EXTCODESIZE, EXTCODEHASH, BLOBHASH and SLOTNUM have types but no rule yet.
+example : [0xf4, 0xf2, 0xf0, 0xf5, 0xff, 0x31, 0x3b, 0x3f, 0x49, 0x4b].all
     (fun b => (decodeAt [b] 0).isNone) = true := by decide +kernel
+
+example : step cd [0x4b] ⟨⟨0, st, mem⟩, s, ret⟩ = .stuck := rfl
+
+-- RETURNDATASIZE is a word whatever the length of the buffer.
+example : step cd [0x3d] ⟨⟨0, st, mem⟩, s, ret⟩ =
+    .next ⟨⟨1, ret.length % W :: st, mem⟩, s, ret⟩ := rfl
 
 example : step cd [0x5a] ⟨⟨0, st, mem⟩, s, ret⟩ =
     .exit (.ask .gas s fun g => ⟨⟨1, g % W :: st, mem⟩, s, ret⟩) := rfl
@@ -222,7 +228,7 @@ def closedQuery (addr : Nat) := [0x5f,0x5f,0x5f,0x5f,0x60,addr,0x5f,0x19,0xfa,0x
 
 def closedContext : TxCall :=
   ⟨⟨fun _ => 0, 0, 0, { hash := fun _ => 0, codeAt := fun _ => [0x5f,0x5f,0xf3] }⟩, 0, true, 0,
-    ⟨0, 0, 1, 0, 0, 0, 0, 0, 0, 0, fun _ => 0, fun _ => 0⟩⟩
+    ⟨0, 0, 1, 0, 0, 0, 0, 0, 0, 0, fun _ => 0, fun _ => 0, 0⟩⟩
 
 example (pre : Own) :
     Runs closedContext pre (closedQuery 32 ++ [0x5f,0x5f,0xf3]) (.returns [] pre) ∧
@@ -437,6 +443,26 @@ theorem reject_immediate_dest :
     let path := Segments.link entry 2 .join (.last { pc := 2 } 5 (.back { pc := 3 }))
     checkSegments code path = false := by decide +kernel
 
+-- Two GAS in one state may get different answers, so no postcondition can
+-- make the two words equal. A bound that holds of every answer carries over.
+theorem gas_answers_differ (cd : TxCall) (s : Own) :
+    ¬ Run.wp (fun _ _ _ => True) (AskSlice.twice cd s) fun r => ∃ g, r = .returns [g,g] s := by
+  intro h
+  obtain ⟨g,eq⟩ := h (0 : Nat) trivial (1 : Nat) trivial
+  injection eq with eq
+  injection eq with a rest
+  injection rest with b
+  exact absurd (a.trans b.symm) (by decide)
+
+def smallGas : Allowed := fun q _ => match q with
+  | .gas => fun g => g ≤ 30000000
+  | _ => fun _ => True
+
+theorem gas_answers_bounded (cd : TxCall) (s : Own) :
+    Run.wp smallGas (AskSlice.twice cd s) fun r =>
+      ∃ a b, r = .returns [a,b] s ∧ a ≤ 30000000 ∧ b ≤ 30000000 :=
+  fun _ ha _ hb => ⟨_,_,rfl,Nat.le_trans (Nat.mod_le _ _) ha,Nat.le_trans (Nat.mod_le _ _) hb⟩
+
 end Tarn.Tx.Test
 
 open Tarn.Tx
@@ -509,6 +535,12 @@ open Tarn.Tx
 
 /-- info: 'Tarn.Tx.withdraw_post' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms withdraw_post
+
+/-- info: 'Tarn.Tx.Test.gas_answers_differ' does not depend on any axioms -/
+#guard_msgs in #print axioms Test.gas_answers_differ
+
+/-- info: 'Tarn.Tx.Run.wp_mono' does not depend on any axioms -/
+#guard_msgs in #print axioms Run.wp_mono
 
 /-- info: 'Tarn.Tx.withdraw_failed' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms withdraw_failed

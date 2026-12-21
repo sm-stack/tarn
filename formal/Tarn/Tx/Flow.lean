@@ -170,7 +170,7 @@ theorem next_ok {g w l code s t k cd ret z} (v : Valid g w)
 
 abbrev check := checkWith none
 
-theorem checkWith_ok {arms g w l code} (v : Valid g w) (cd ret) (hr : List.length ret < W)
+theorem checkWith_ok {arms g w l code} (v : Valid g w) (cd ret)
     (known : ∀ as, arms = some as → ∀ a ∈ as, ∀ z k,
       Resume w.low code cd ret a.2 z (a.1.run g cd ret k)) :
     ∀ p s goal z k, checkWith arms g w l code p s goal = true →
@@ -179,7 +179,7 @@ theorem checkWith_ok {arms g w l code} (v : Valid g w) (cd ret) (hr : List.lengt
   | .require i data p,s,goal,z,k,h,hk => by
     simp only [checkWith,Option.any_eq_true,Bool.and_eq_true] at h
     obtain ⟨t,hs,⟨u,r⟩,hf,⟨f,hv,hf'⟩,hp⟩ := h
-    exact next_ok v hs (fork_ok v hf (checkWith_ok v cd ret hr known p u goal z k hp hk)
+    exact next_ok v hs (fork_ok v hf (checkWith_ok v cd ret known p u goal z k hp hk)
       (next_ok v hv (reverts_ok v hf' cd ret z)))
   | .revert data,s,_,z,_,h,_ => by
     simp only [checkWith,Option.any_eq_true] at h
@@ -188,34 +188,34 @@ theorem checkWith_ok {arms g w l code} (v : Valid g w) (cd ret) (hr : List.lengt
   | .choose i a b,s,goal,z,k,h,hk => by
     simp only [checkWith,Option.any_eq_true,Bool.and_eq_true] at h
     obtain ⟨t,hs,⟨u,r⟩,hf,ha,hb⟩ := h
-    exact next_ok v hs (fork_ok v hf (checkWith_ok v cd ret hr known a u goal z k ha hk)
-      (checkWith_ok v cd ret hr known b r goal z k hb hk))
+    exact next_ok v hs (fork_ok v hf (checkWith_ok v cd ret known a u goal z k ha hk)
+      (checkWith_ok v cd ret known b r goal z k hb hk))
   | .method p,s,goal,z,k,h,hk => by
     rw [checkWith] at h
     unfold methodOk at h
     split at h
-    · exact checkWith_ok v cd ret hr known p s goal z k h hk
+    · exact checkWith_ok v cd ret known p s goal z k h hk
     · rename_i as
       exact known as rfl (p,s) (of_decide_eq_true (Bool.and_eq_true_iff.mp h).2) z k
   | .read q j p,s,goal,z,k,h,hk => by
     simp only [checkWith,Option.any_eq_true,Option.bind_eq_some_iff] at h
     obtain ⟨u,⟨t,hs,ht⟩,hp⟩ := h
-    exact next_ok v hs (load_ok v ht hr (checkWith_ok v cd ret hr known p u goal z k hp hk))
+    exact next_ok v hs (load_ok v ht (checkWith_ok v cd ret known p u goal z k hp hk))
   | .write temp x y p,s,goal,z,k,h,hk => by
     simp only [checkWith,Option.any_eq_true,Option.bind_eq_some_iff] at h
     obtain ⟨u,⟨t,hs,ht⟩,hp⟩ := h
-    exact next_ok v hs (store_ok v ht (checkWith_ok v cd ret hr known p u goal z k hp hk))
+    exact next_ok v hs (store_ok v ht (checkWith_ok v cd ret known p u goal z k hp hk))
   | .log d ts p,s,goal,z,k,h,hk => by
     simp only [checkWith,Option.any_eq_true,Option.bind_eq_some_iff] at h
     obtain ⟨u,⟨t,hs,ht⟩,hp⟩ := h
-    exact next_ok v hs (record_ok v ht (checkWith_ok v cd ret hr known p u goal z k hp hk))
+    exact next_ok v hs (record_ok v ht (checkWith_ok v cd ret known p u goal z k hp hk))
   | .branch i a b p,s,goal,z,k,h,hk => by
     simp only [checkWith,Option.any_eq_true,Bool.and_eq_true] at h
     obtain ⟨t,hs,⟨u,r⟩,hf,j,_,⟨ha,hb⟩,hp⟩ := h
-    have join := checkWith_ok v cd ret hr known p j goal z k hp hk
+    have join := checkWith_ok v cd ret known p j goal z k hp hk
     exact next_ok v hs (fork_ok v hf
-      (checkWith_ok v cd ret hr known a u (some j) z _ ha (by rintro _ ⟨⟩; exact join))
-      (checkWith_ok v cd ret hr known b r (some j) z _ hb (by rintro _ ⟨⟩; exact join)))
+      (checkWith_ok v cd ret known a u (some j) z _ ha (by rintro _ ⟨⟩; exact join))
+      (checkWith_ok v cd ret known b r (some j) z _ hb (by rintro _ ⟨⟩; exact join)))
   | .pass,s,goal,z,k,h,hk => by
     simp only [checkWith,Option.any_eq_true] at h
     obtain ⟨j,hj,t,hs,ht⟩ := h
@@ -232,11 +232,11 @@ theorem checkWith_ok {arms g w l code} (v : Valid g w) (cd ret) (hr : List.lengt
     · exact next_ok v hs (finish_ok v ok cd ret z)
     · exact next_ok v hs (pass_ok hj (next_ok v hr' (finish_ok v ok cd ret z)))
 
-theorem check_ok {g w l code} (v : Valid g w) (cd ret) (hr : List.length ret < W) :
+theorem check_ok {g w l code} (v : Valid g w) (cd ret) :
     ∀ p s goal z k, check g w l code p s goal = true →
       (∀ t, goal = some t → Resume w.low code cd ret t z k) →
       Resume w.low code cd ret s z (p.run g cd ret k) :=
-  checkWith_ok v cd ret hr (by simp)
+  checkWith_ok v cd ret (by simp)
 
 def accepts (a : Entry) (w : Witness) (l : Layout) (code : List Nat) :=
   upper a.nodes w && check a.nodes w l code a.body ⟨0,[],[]⟩ none
@@ -244,7 +244,7 @@ def accepts (a : Entry) (w : Witness) (l : Layout) (code : List Nat) :=
 theorem verified {a w l code} (h : accepts a w l code = true) (cd pre) :
     Runs cd pre code (a.run cd pre) := by
   obtain ⟨u,c⟩ := Bool.and_eq_true_iff.mp h
-  exact check_ok (upper_ok u) cd [] (by decide) _ _ none 0 (fun _ _ => .halts) c (by simp) Kernel.noEnv pre
+  exact check_ok (upper_ok u) cd [] _ _ none 0 (fun _ _ => .halts) c (by simp) Kernel.noEnv pre
     ⟨0,[],fun _ => 0⟩ rfl (fun _ => Nat.zero_lt_succ _) ⟨rfl,trivial,memOk_nil' _⟩
 
 theorem verifiedSource {f : Tx (List Nat)} {a : Entry} {w l code} (eq : f = a.run)

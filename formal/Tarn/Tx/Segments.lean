@@ -25,7 +25,7 @@ theorem addArm {g w l code a} {as : List Arm}
   intro v cd b hb
   rcases List.mem_cons.mp hb with rfl | mem
   · intro z k
-    exact checkWith_ok v cd [] (by decide) (by rintro _ ⟨⟩; exact hs v cd)
+    exact checkWith_ok v cd [] (by rintro _ ⟨⟩; exact hs v cd)
       _ _ none z k h (by simp)
   · exact hs v cd b mem
 
@@ -35,7 +35,7 @@ theorem segmented {a : Entry} {src w l code arms} (eq : src = a.run)
     (cd pre) : Runs cd pre code (src cd pre) := by
   subst src
   have v := upper_ok u
-  exact checkWith_ok v cd [] (by decide) (by rintro _ ⟨⟩; exact hs v cd)
+  exact checkWith_ok v cd [] (by rintro _ ⟨⟩; exact hs v cd)
     _ _ none 0 (fun _ _ => .halts) h (by simp) Tarn.Kernel.noEnv pre
     ⟨0,[],fun _ => 0⟩ rfl (fun _ => Nat.zero_lt_succ _) ⟨rfl,trivial,Tarn.Kernel.memOk_nil' _⟩
 

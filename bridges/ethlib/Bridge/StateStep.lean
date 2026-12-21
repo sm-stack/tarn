@@ -19,11 +19,11 @@ theorem Exceptional.failed {f : Frame} (h : Exceptional f) : f.error ≠ none :=
 
 def Local (op : Tarn.Tx.Op) (run : Frame → Except EvmError Frame) :=
   ∀ {cd : TxCall} {e f : Frame} {s : Own}, Rel cd (state e s) e → run e = .ok f →
-    (op = .retSize → e.returnData.size < W) → (op = .sstore → ¬ Exceptional f) →
+    (op = .sstore → ¬ Exceptional f) →
       Advances cd e f (Tarn.Tx.execute cd (bytes e.code) (state e s) (e.pc+1) op)
 
 theorem caller_step : Local .caller (readFrame OPCODE_CALLER fun e => e.message.caller.toU256) := by
-  intro cd e f s h hr _ _
+  intro cd e f s h hr _
   rcases e with ⟨p, ⟨st, hs⟩,m,k,j,g,r,msg,o,t,a,u,z⟩
   simp only [readFrame, chargeGas, GasMeter.charge, bindIf, bindOk, bindErr,
     Pure.pure, Except.pure, pushWord, Stack.push, bindDif] at hr
@@ -37,7 +37,7 @@ theorem caller_step : Local .caller (readFrame OPCODE_CALLER fun e => e.message.
   <;> rfl
 
 theorem address_step : Local .address (readFrame OPCODE_ADDRESS fun e => e.message.currentTarget.toU256) := by
-  intro cd e f s h hr _ _
+  intro cd e f s h hr _
   rcases e with ⟨p, ⟨st, hs⟩,m,k,j,g,r,msg,o,t,a,u,z⟩
   simp only [readFrame, chargeGas, GasMeter.charge, bindIf, bindOk, bindErr,
     Pure.pure, Except.pure, pushWord, Stack.push, bindDif] at hr
@@ -51,7 +51,7 @@ theorem address_step : Local .address (readFrame OPCODE_ADDRESS fun e => e.messa
   <;> rfl
 
 theorem sload_step : Local .sload sloadStep := by
-  intro cd e f s h hr _ _
+  intro cd e f s h hr _
   rcases e with ⟨p, ⟨_|⟨x,st⟩, hs⟩,m,k,j,g,r,msg,o,t,a,u,z⟩
   · cases hr
   simp only [sloadStep, chargeGas, GasMeter.charge, bindIf, bindOk, bindErr,
@@ -67,7 +67,7 @@ theorem sload_step : Local .sload sloadStep := by
   <;> rfl
 
 theorem tload_step : Local .tload tloadStep := by
-  intro cd e f s h hr _ _
+  intro cd e f s h hr _
   rcases e with ⟨p, ⟨_|⟨x,st⟩, hs⟩,m,k,j,g,r,msg,o,t,a,u,z⟩
   · cases hr
   simp only [tloadStep, chargeGas, GasMeter.charge, bindIf, bindOk, bindErr,
@@ -82,7 +82,7 @@ theorem tload_step : Local .tload tloadStep := by
   <;> rfl
 
 theorem tstore_step : Local .tstore tstoreStep := by
-  intro cd e f s h hr _ _
+  intro cd e f s h hr _
   rcases e with ⟨p, ⟨_|⟨x,_|⟨y,st⟩⟩, hs⟩,m,k,j,g,r,msg,o,t,a,u,z⟩
   · cases hr
   · cases hr
@@ -97,7 +97,7 @@ theorem tstore_step : Local .tstore tstoreStep := by
   split <;> first | contradiction | rfl
 
 theorem sstore_step : Local .sstore sstoreStep := by
-  intro cd e f s h hr _ clean
+  intro cd e f s h hr clean
   obtain ⟨_,x,e₁,y,e₂,hx,hy,_,rest⟩ := sstoreStep_eq_ok hr
   rcases rest with ⟨e₄,e₅,t',gas,cost,live,write,rfl⟩ | ⟨err,_,rfl⟩
   · obtain ⟨_,_,hg⟩ := bind_ok_iff.mp gas
@@ -144,7 +144,7 @@ private theorem topics {e f : Frame} {ts : List Hash32} {n : Nat}
     exact ⟨x::l,by simp only [List.map_cons, splitN, sp],rfl,eq⟩
 
 theorem log_step (n : Nat) : Local (.log n) (logStep n) := by
-  intro cd e f s h hr _ _
+  intro cd e f s h hr _
   rcases e with ⟨p, ⟨_|⟨x,_|⟨y,st⟩⟩, hs⟩,m,k,j,g,r,msg,o,t,a,u,z⟩
   · cases hr
   · cases hr
@@ -169,6 +169,8 @@ theorem log_step (n : Nat) : Local (.log n) (logStep n) := by
     split <;> first | contradiction | rfl
   · have old := h.world.logs
     dsimp only [state] at old
-    simp [Own.emit,advance,old,observed,emitted,data,Function.comp_def]
+    unfold own at old ⊢
+    simp [Own.emit,advance,old,observed,emitted,data,Function.comp_def,List.filter_append]
+    rfl
 
 end Osaka.Tx
