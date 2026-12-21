@@ -19,7 +19,7 @@ theorem World.move {a : Address} (h : World a s e.state e.substate)
     · simpa only [TransactionState.getStorage,hp,hw,hc] using h.slot
     · simpa only [TransactionState.getTransientStorage,ht] using h.temp
     · simpa only [TransactionState.getAccount,TransactionState.getAccountOptional,hp,ha] using h.balance
-    · rw [hl]; exact h.logs
+    · unfold own; rw [hl]; exact h.logs
 
 /-- Steps of one frame. A child it called appears as one step. -/
 inductive Path : Frame → Frame → Prop where
@@ -65,11 +65,10 @@ theorem Agree.before {out : Run} (path : Path e f) (msg : f.message = e.message)
 -- An opcode with a proved step. No open CALL.
 def Stepped (op : Tarn.Tx.Op) : Prop := op = .gas ∨ ∃ tag, localOp op = some tag
 
--- RETURNDATASIZE needs the actual length to fit in a word.
 def Supported (root result : Frame) : Prop :=
   ∀ ⦃e⦄, Visit root result e result → e.running = true →
     ∀ op, extension (Tarn.drop e.pc (bytes e.code)) = some op →
-      Stepped op ∧ (op = .retSize → e.returnData.size < W)
+      Stepped op
 
 theorem Stepped.no_child {op : Tarn.Tx.Op} (h : Stepped op)
     (ext : extension (Tarn.drop e.pc (bytes e.code)) = some op) {c msg k} :
@@ -157,7 +156,7 @@ theorem segment_agrees (matchingEnv : Matching cd.chain root result mode)
         cases ext : extension (Tarn.drop e.pc (bytes e.code)) with
         | none => simp [Tarn.Tx.step,view,fetch,decodeAt,dec,ext] at model
         | some op =>
-          obtain ⟨rfl | ⟨tag,ht⟩,bound⟩ := supported vis live op ext
+          obtain rfl | ⟨tag,ht⟩ := supported vis live op ext
           · obtain ⟨_,k,eq,ask,ans,next,code,msg⟩ := gas_next h dec ext hs
             cases eq
             rw [ask] at model
@@ -172,7 +171,7 @@ theorem segment_agrees (matchingEnv : Matching cd.chain root result mode)
             · cases (paid exactMode).2 vis live dec hs
             · rw [stopped tail rfl] at success
               cases success
-          obtain ⟨_,eq,s',action,next,code,msg⟩ := extension_next h dec ext ht bound clean hs
+          obtain ⟨_,eq,s',action,next,code,msg⟩ := extension_next h dec ext ht clean hs
           cases eq
           rw [action] at model
           exact go next code msg model
@@ -210,7 +209,7 @@ theorem segment_agrees (matchingEnv : Matching cd.chain root result mode)
         cases ext : extension (Tarn.drop e.pc (bytes e.code)) with
         | none => simp [segment,Tarn.Tx.step,view,fetch,decodeAt,dec,ext] at model
         | some op =>
-          exact absurd hs ((supported vis live op ext).1.no_child ext)
+          exact absurd hs ((supported vis live op ext).no_child ext)
       | some pair =>
         obtain ⟨i,n⟩ := pair
         cases single_step rel env (fun eq => acc _ rfl n (eq ▸ dec)) dec hs with
@@ -393,9 +392,7 @@ theorem static_no_commit {e z : Frame} {cd : TxCall} {s : Own}
     · obtain ⟨_,_,rfl⟩ := bad
       rw [stopped tail rfl]; exact ⟨_,_,rfl⟩
     exfalso
-    have bound : op = .retSize → e.returnData.size < Tarn.W := by
-      intro he; subst op; cases write
-    obtain ⟨_,ha,_⟩ := sim h hr bound (fun _ => bad)
+    obtain ⟨_,ha,_⟩ := sim h hr (fun _ => bad)
     have halt := static_halt (code := bytes e.code) (m := state e s) (pc := e.pc+1) static write (fun stuck => by rw [ha] at stuck; cases stuck)
     rw [ha] at halt
     cases halt

@@ -1,18 +1,14 @@
 /- A sufficient instruction scan for local Tx frames. Exclude calls,
-   external code, GAS and RETURNDATASIZE. PUSH data is never executed. -/
+   external code and GAS. PUSH data is never executed. -/
 import Bridge.Token
 
 namespace Osaka.Tx
 open EthLib.Base EthLib.Execution.Evm Tarn.Tx Tarn
 open EthLib.Execution.State (TransactionState)
 
-private def localByte : Tarn.Tx.Op → Bool
-  | .retSize => false
-  | op => (localOp op).isSome
-
 private def allowed (l : List Nat) : Bool :=
   match extension l with
-  | some op => localByte op && decide (width (l.headD 0) = 0)
+  | some op => (localOp op).isSome && decide (width (l.headD 0) = 0)
   | none =>
     match decode l with
     | some (i,_) => decide (i ≠ .staticcall ∧ i ≠ .extcodecopy)
@@ -78,7 +74,7 @@ private theorem fall {l : List Nat} {i : Instr} {n : Nat}
     exact (Bool.and_eq_true_iff.mp ok).2
 
 private theorem ext_pc {m m' : Tarn.Tx.State} {op : Tarn.Tx.Op} {code : List Nat} {pc : Nat}
-    (tag : localByte op = true) (ha : Tarn.Tx.execute cd code m pc op = .next m') :
+    (tag : (localOp op).isSome = true) (ha : Tarn.Tx.execute cd code m pc op = .next m') :
     m'.pc = pc := by
   unfold Tarn.Tx.execute at ha
   split at ha <;> try cases tag
@@ -114,17 +110,14 @@ private theorem Safe.advance {r : Result} (h : Safe cd e)
   cases ext : extension (Tarn.drop e.pc (bytes e.code)) with
   | some op =>
     rw [ext] at ok
-    obtain ⟨good,small⟩ : localByte op = true ∧ decide (width ((Tarn.drop e.pc (bytes e.code)).headD 0) = 0) = true := Bool.and_eq_true_iff.mp ok
-    have tag : (localOp op).isSome = true := by
-      unfold localByte at good
-      split at good <;> first | contradiction | exact good
-    obtain ⟨_,ht⟩ := Option.isSome_iff_exists.mp tag
+    obtain ⟨good,small⟩ : (localOp op).isSome = true ∧ decide (width ((Tarn.drop e.pc (bytes e.code)).headD 0) = 0) = true := Bool.and_eq_true_iff.mp ok
+    obtain ⟨_,ht⟩ := Option.isSome_iff_exists.mp good
     obtain ⟨run,sim,eq⟩ := extension_step ext ht
     rw [eq] at hs
     cases hr : run e <;> rw [hr] at hs <;> cases hs
     rename_i f
     refine ⟨f,rfl,fun live => ?_⟩
-    obtain ⟨t,ha,next,code,_⟩ := sim rel hr (by intro he; subst op; cases good)
+    obtain ⟨t,ha,next,code,_⟩ := sim rel hr
       (by rintro _ ⟨_,_,rfl⟩; cases live)
     have pc : f.pc = e.pc + 1 := ext_pc good ha
     refine ⟨⟨t,next⟩,by rw [code]; exact h.full,?_⟩
@@ -187,11 +180,7 @@ theorem supported_of_scan {msg : Msg} {t : TransactionState} {u : Substate} {g :
   rw [drop_eq] at ext
   have h := allowed_here (safe vis live).here (by intro eq; rw [eq] at ext; cases ext)
   simp only [allowed,ext] at h
-  have h := (Bool.and_eq_true_iff.mp h).1
-  unfold localByte at h
-  split at h
-  · contradiction
-  · exact ⟨.inr (Option.isSome_iff_exists.mp h),by intro eq; contradiction⟩
+  exact .inr (Option.isSome_iff_exists.mp (Bool.and_eq_true_iff.mp h).1)
 
 set_option maxRecDepth 8192 in
 set_option maxHeartbeats 8000000 in

@@ -30,7 +30,7 @@ and proves its empty return decodes correctly. This standalone package needs nei
 
 `make check-bridge` fails if `.upstream/` is missing. Otherwise it runs
 `lake build` in `bridges/ethlib/`, including [regression tests](Bridge/Examples.lean)
-and [118 axiom checks](AxiomsCheck.lean) using `#guard_msgs`. It then runs
+and [127 axiom checks](AxiomsCheck.lean) using `#guard_msgs`. It then runs
 `lake env leanchecker --fresh --verbose AxiomsCheck` over the entire
 stateless and stateful import closure. The offline
 `make check` target runs separately. To repeat just the axiom checks after
@@ -168,25 +168,30 @@ this section are relative to `Osaka.Tx` unless qualified. The stateless API in
 `Rel cd m e` adds three pieces to `Osaka.StateRel m.toMachine e`.
 
 * `Env` extends `Inputs` with the low 160 bits of caller and self, the static
-  flag and all twelve fields of `context e.message`. Storage uses
+  flag and all fields of `context e.message`. The last one, `slotnum`, is
+  zero, since EthLib has a slot number only from Glamsterdam. Storage uses
   `currentTarget`, including when the code address differs.
 * `World` compares all 256-bit keys in the current account, using big-endian
   keys and word-masked values. It reads EthLib's layered `getStorage` and
-  `getTransientStorage` and compares the account balance and ordered frame
-  logs. Each Tarn log gets the current address, 32-byte topics and the exact
-  data bytes. An initial log prefix must already match that encoding. Usually
-  both lists start empty. Transient storage is frame input within a transaction.
+  `getTransientStorage` and compares the account balance and the logs. `Own`
+  holds only what this account emitted, so EthLib's `substate.logs` is first
+  filtered by `address = currentTarget`. Each Tarn log gets the current
+  address, 32-byte topics and the exact data bytes, and the order among own
+  logs is compared. Logs of other addresses, and how they interleave with own
+  ones, are not. An initial log prefix must already match that encoding.
+  Usually both lists start empty. Transient storage is frame input within a transaction.
   Reset between transactions is external.
 * `ret` compares the entire return buffer, even for a short copy window.
 
 `Execution` packages code equality, the initial environment and world, actual
 `Executes`, `Matching` and `Supported`. The latter restricts extension bytes at
-running suffixes ending in the original result to local instructions and GAS, and
-requires the return buffer length to fit in a word at RETURNDATASIZE. [Token.supported](Bridge/Scan.lean)
+running suffixes ending in the original result to local instructions and GAS.
+RETURNDATASIZE pushes the length modulo 2^256 on both sides, so it needs no
+bound on the buffer. [Token.supported](Bridge/Scan.lean)
 derives this path premise from the token bytecode scan and the existing
 environment and world relations. The scan skips PUSH data, checks fallthrough
-and follows valid jump destinations. It excludes calls, external code reads,
-GAS and RETURNDATASIZE. [StoreExample.funded_store](Bridge/StoreExample.lean)
+and follows valid jump destinations. It excludes calls, external code reads
+and GAS. [StoreExample.funded_store](Bridge/StoreExample.lean)
 exhibits a concrete frame satisfying both `Execution` and `Funded` with
 30,000 gas and a successful write of 1 to slot 0. `Closed` allows GAS as the only question.
 The result `Agree e z r` follows the tree `r` from the frame `e`. At a leaf it
@@ -256,10 +261,30 @@ says what one execution answered. It proves no bound on gas.
 ### Open calls
 
 The other questions have no bridge rule. `Answered` is false for them, so
-no theorem here covers a tree that asks one.
+no refinement theorem here covers a tree that asks one.
+
+What is proved is how a callee's logs enter `World`. After
+`incorporateChild`, `World.returned` appends the logs that a successful callee
+tree emitted from this address, as in a reentrant call. `World.foreign` keeps
+the own logs unchanged when every callee log has another address, whether the
+callee succeeds or fails. Both assume that slots, transient slots and balance
+already match the state the callee left.
+[LogExample](Bridge/StoreExample.lean) runs a concrete frame with 30,000 gas:
+LOG0, a CALL to address 512 whose code emits LOG1, LOG1 and RETURN.
+`emitters` shows that EthLib keeps three logs with the callee's in the middle.
+`world` relates the last state to the two own logs. `missing_refused` and
+`foreign_refused` show that dropping an own log or claiming the callee's breaks
+the relation. `model` runs the same bytes in Tx, and `answered` evaluates the
+tree at the reply that EthLib's callee corresponds to. That correspondence is
+read off here, not derived by a bridge rule for CALL.
+
+CREATE and CREATE2 stay without a rule. A CREATE address depends on the
+creator's nonce, which `Store` does not hold, so only a bridge rule could
+constrain `Created.ok addr`.
+
 Phase D needs a relation on open CALL and open STATICCALL replies, including
 target resolution, value transfer, depth failures, reentrancy, nested changes
-to the caller's storage, log emitter identities and rollback across frames.
+to the caller's storage and rollback across frames.
 The current proof covers only stateless satellites and precompiles for closed
 STATICCALL. It starts after message setup and assumes an execution returning
 a frame. It excludes transaction validation and host aborts.

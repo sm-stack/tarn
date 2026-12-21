@@ -1,5 +1,5 @@
 /- Mapping and withdrawal specifications. Keep the open tree for universal safety
-   and progress. Resolve replies only for a strategy-specific postcondition.
+   and progress. A postcondition ranges over every path along allowed answers.
    Uses the Triple interface underlying Tarn.Spec. -/
 import Tarn.Spec
 import Tarn.Tx.Normalize
@@ -89,8 +89,13 @@ theorem withdraw_live (cd : TxCall) (pre : Own) (h : Enabled cd pre) :
     withdraw cd pre = .ask (payment cd) (debited cd pre) (afterPayment (debited cd pre)) := by
   simp [withdraw_tree, h.1, h.2.1, h.2.2]
 
-abbrev Strategy := (q : Question) → Own → q.Answer
+/-- Which answers the environment may give to a question in a state. It is
+    a relation, not a function: GAS asked twice in one state, or one call
+    made twice, may be answered differently. It sees no history, so a tie
+    between two answers belongs in the statement that uses them. -/
+abbrev Allowed := (q : Question) → Own → q.Answer → Prop
 
+/-- How a path of the tree ends. -/
 inductive Resolved where
   | returns (out : List Nat) (s : Own)
   | raw (data : List Nat) (s : Own)
@@ -98,41 +103,64 @@ inductive Resolved where
   | halts
   | destroys (to : Nat) (s : Own)
 
-def Run.under (env : Strategy) : Run → Resolved
-  | .pure a s => .returns a s
-  | .raw d s => .raw d s
-  | .reverts d => .reverts d
-  | .halts => .halts
-  | .destroys to s => .destroys to s
-  | .ask q s k => under env (k (env q s))
+/-- Every path along allowed answers ends in `post`. A question that has no
+    allowed answer makes this true, so show that one exists where it
+    matters. -/
+def Run.wp (allowed : Allowed) (r : Run) (post : Resolved → Prop) : Prop :=
+  match r with
+  | .pure a s => post (.returns a s)
+  | .raw d s => post (.raw d s)
+  | .reverts d => post (.reverts d)
+  | .halts => post .halts
+  | .destroys to s => post (.destroys to s)
+  | .ask q s k => ∀ a, allowed q s a → wp allowed (k a) post
+
+/-- Fewer answers and a weaker postcondition keep it. -/
+theorem Run.wp_mono {allowed fewer : Allowed} {r : Run} {post post' : Resolved → Prop}
+    (sub : ∀ q s a, fewer q s a → allowed q s a) (imp : ∀ x, post x → post' x)
+    (h : r.wp allowed post) : r.wp fewer post' := by
+  induction r with
+  | ask q s k ih => exact fun a ok => ih a (h a (sub q s a ok))
+  | _ => exact imp _ h
+
+/-- A run with the answers it may get, as a program of `Std.WP`. -/
+structure Open (allowed : Allowed) where
+  run : Run
 
 -- A single exceptional postcondition suffices for total correctness.
 -- Using Prop for both assertions avoids the generic Pi complete lattice.
 -- An Outcome cannot name a SELFDESTRUCT, so it never meets the return
--- postcondition. State such a result on `Resolved` itself.
-instance resolvedWP : WP Resolved (Outcome × Own) Prop Prop where
-  trans x := ⟨fun post failure => match x with
+-- postcondition. State such a result with `Run.wp` itself.
+instance openWP (allowed : Allowed) : WP (Open allowed) (Outcome × Own) Prop Prop where
+  trans x := ⟨fun post failure => x.run.wp allowed fun
     | .returns a s => post (.returns a, s)
     | .raw d s => post (.raw d, s)
     | .reverts _ | .halts | .destroys .. => failure⟩
   trans_monotone x := by
     intro p p' e e' he hp
-    cases x <;> first | exact he | exact hp _
+    refine Run.wp_mono (fun _ _ _ ok => ok) fun y => ?_
+    cases y <;> first | exact he | exact hp _
 
-theorem withdraw_post (cd : TxCall) (pre : Own) (env : Strategy)
+theorem withdraw_post (cd : TxCall) (pre : Own) (allowed : Allowed)
     (data : List Nat) (world : Store) (added : List Log) :
-    Triple (Run.under env (withdraw cd pre))
-      (Enabled cd pre ∧ env (payment cd) (debited cd pre) = .ok data world added)
+    Triple (Open.mk (allowed := allowed) (withdraw cd pre))
+      (Enabled cd pre ∧ ∀ a, allowed (payment cd) (debited cd pre) a → a = .ok data world added)
       (fun r => r.1 = .returns [] ∧ r.2 = (pre.afterCall world added).tstore LOCK 0 ∧
         r.2.temp LOCK = 0 ∧ r.2.slot = world.slot ∧ r.2.logs = pre.logs ++ added) False := by
   refine ⟨fun h => ?_⟩
-  rw [withdraw_live cd pre h.1, Run.under, h.2, afterPayment, Run.under]
+  change Run.wp allowed (withdraw cd pre) _
+  rw [withdraw_live cd pre h.1]
+  intro a ok
+  rw [h.2 a ok]
   exact ⟨rfl, rfl, by simp [Own.tstore, Own.temp, put], rfl, rfl⟩
 
-theorem withdraw_failed (cd : TxCall) (pre : Own) (env : Strategy) (data : List Nat)
-    (h : Enabled cd pre) (hf : env (payment cd) (debited cd pre) = .failed data) :
-    Run.under env (withdraw cd pre) = .reverts [] := by
-  rw [withdraw_live cd pre h, Run.under, hf]
+theorem withdraw_failed (cd : TxCall) (pre : Own) (allowed : Allowed)
+    (h : Enabled cd pre)
+    (hf : ∀ a, allowed (payment cd) (debited cd pre) a → ∃ data, a = .failed data) :
+    Run.wp allowed (withdraw cd pre) (· = .reverts []) := by
+  rw [withdraw_live cd pre h]
+  intro a ok
+  obtain ⟨_, rfl⟩ := hf a ok
   rfl
 
 -- The credit guard rules out arithmetic wrap on every successful transfer.

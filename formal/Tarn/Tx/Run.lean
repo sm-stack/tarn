@@ -25,6 +25,8 @@ structure BlockCtx where
   blockhash : Nat → Nat
   /-- BLOBHASH result, zero at an index past the transaction's blobs. -/
   blobhash : Nat → Nat
+  /-- SLOTNUM of EIP-7843 (Glamsterdam). No rule reads it yet. -/
+  slotnum : Nat := 0
 
 structure TxCall extends Call where
   caller : Nat

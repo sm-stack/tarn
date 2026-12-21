@@ -61,7 +61,7 @@ def Sym.den (e : Env) : Sym → Nat
   | .shr n a => if n < 256 then a.den e / 2 ^ n else 0
   | .slot gen k => (e.worlds gen).slot (k.den e) % W
   | .temp gen k => (e.worlds gen).temp (k.den e) % W
-  | .size retId => (e.replies retId).length
+  | .size retId => (e.replies retId).length % W
   | .read m off => loadWord (m.den e) off
   | .hash k b => hashPair e.cd (k.den e) (b.den e)
   | .low160 a => a.den e % 2^160

@@ -62,7 +62,7 @@ theorem Loop.verified {a w l code b} (ok : Loop.accepts a w l code b = true) (cd
         move (pc' := b+7) (st' := [0]) ?_ <|
         move (pc' := b+8) (st' := [0]) ?_ <|
         move (pc' := b+9) (st' := []) ?_ <|
-        check_ok v cd [] (by decide) _ _ _ 0 (fun _ _ => .halts) done (by simp) Kernel.noEnv
+        check_ok v cd [] _ _ _ 0 (fun _ _ => .halts) done (by simp) Kernel.noEnv
           own ⟨b+9,[],mem⟩ rfl (fun _ => Nat.zero_lt_succ _) ⟨rfl,trivial,memOk_nil' _⟩
       all_goals simp only [step,p2,p3,p4,p5,p8,h7,h8,execute,baseStep,execI,de] <;> rfl
     | succ n ih =>
@@ -90,7 +90,7 @@ theorem Loop.verified {a w l code b} (ok : Loop.accepts a w l code b = true) (cd
         move (pc' := 5) (st' := [0,n+1]) ?_ <|
         move (pc' := 8) (st' := [b+7,0,n+1]) ?_ <|
         move (pc' := 9) (st' := [n+1]) ?_ <|
-        check_ok v cd [] (by decide) _ _ _ (n+1) (fun _ => a.iter cd n) body
+        check_ok v cd [] _ _ _ (n+1) (fun _ => a.iter cd n) body
           (by rintro _ ⟨⟩; exact back) (rebase (n+1)) own ⟨9,[n+1],mem⟩ rfl (fun _ => Nat.zero_lt_succ _)
           ⟨rfl,⟨⟨rfl,lt⟩,trivial⟩,memOk_nil' _⟩
       all_goals simp only [step,p2,p3,p4,p5,p8] <;> rfl

@@ -82,6 +82,7 @@ theorem notifications_sound (cd : TxCall) (n : Nat) (s : Own) (d : List Nat) (hn
       (notifications cd n s d) := by
   induction n generalizing s d with
   | zero =>
+    rw [notifications, ← Nat.mod_mod d.length W]
     apply checkSegments_sound loop_checked (resumeLoop cd) (Env.start cd s 0 d)
       (by simp [loopPath, Segments.Ready, Plan.Ready, Plan.Needs, Sym.den, Env.start])
   | succ n ih =>
@@ -106,6 +107,6 @@ def relay (cd : TxCall) (s : Own) : Run :=
   let staged := ((s.sstore 7 (cd.toCall 0)).tstore 0 1).emit ⟨[], message cd⟩
   .ask (.call (target % 2^160) 0 (W-1) (message cd)) staged fun
     | .failed _ => .reverts []
-    | .ok d w added => if d.length = 32 then notifications cd (cd.toCall 0) (staged.afterCall w added) d else .reverts []
+    | .ok d w added => if d.length % W = 32 then notifications cd (cd.toCall 0) (staged.afterCall w added) d else .reverts []
 
 end Tarn.Tx.Relay

@@ -1,10 +1,10 @@
-/- A slice of the checker for GAS and for CALL with an empty return
-   window, one rule per question. The rules meet the production ones at
-   DAG.Resume: spans, reads, writes, forks and whole Flow pieces on both
-   sides of a question are Flow.lean's own. No generator emits this form.
-   DAG.check_ok needs a return buffer shorter than 2^256, which nothing
-   says of a CALL's reply, so no Flow piece is taken after one. -/
+/- A slice of the checker for GAS, for CALL with an empty return window and
+   for reading the reply's bytes, one rule each. The rules meet the
+   production ones at DAG.Resume: Flow.lean's own checker takes the pieces
+   before, between and after them, for a reply of any length. No generator
+   emits this form. -/
 import Tarn.Tx.Flow
+import Tarn.Tx.Normalize
 
 namespace Tarn.Tx.AskSlice
 open Kernel DAG
@@ -139,90 +139,117 @@ theorem call_ok {z g w code cd ret s gas addr value data j t k} (v : Valid g w)
         exact next d _ _ _ hz (bounded he (by decide))
           ⟨rfl,bound v (by decide) node fr h4,memOk_nil' _⟩
 
+/-- RETURNDATACOPY of one word. The word becomes word `j` and is all that
+    is known of memory afterwards. -/
+def copy (w : Witness) (code : List Nat) (s : CState) (off j : Nat) : Option CState :=
+  match s.tags with
+  | .lit dst :: .lit o :: .lit len :: ts =>
+    let r := w.atN j
+    if (opcode code s.pc = some (Tx.Op.retCopy,s.pc+1) ∧ o = off ∧ len = 32) ∧
+        (bare w.low).node r = some (.wvar j) ∧ fresh w.low j r ts = true then
+      some ⟨s.pc+1,ts,[Seg.word dst (.is r)]⟩
+    else none
+  | _ => none
+
+/-- Bytes past the end of the return buffer halt. -/
+def copies (ret : List Nat) (off j : Nat) (k : Tail) : Tail := fun e own =>
+  if off + 32 ≤ ret.length then
+    k (bindWord e j (loadWord (fun i => (ret.drop off).getD i 0) 0)) own
+  else .halts
+
+theorem copy_ok {z g w code cd ret s off j t k} (v : Valid g w)
+    (h : copy w code s off j = some t) (next : Resume w.low code cd ret t z k) :
+    Resume w.low code cd ret s z (copies ret off j k) := by
+  intro e own m hz he hm
+  simp only [copy,opcode_eq] at h
+  split at h <;> try contradiction
+  rename_i dst o len ts tags
+  split at h <;> try contradiction
+  rename_i ok
+  cases h
+  obtain ⟨⟨dec,rfl,rfl⟩,node,fr⟩ := ok
+  have stack := hm.2.1
+  rw [tags] at stack
+  obtain ⟨_,_,eq,ha,h1⟩ := rel_cons stack
+  obtain ⟨_,_,rfl,hb,h2⟩ := rel_cons h1
+  obtain ⟨_,r,rfl,hc,h3⟩ := rel_cons h2
+  cases ha; cases hb; cases hc
+  unfold copies
+  split
+  · rename_i enough
+    have lt := loadWord_lt (fun i => (ret.drop o).getD i 0) 0
+    have top := bound v lt node fr h3
+    refine onward (m' := ⟨⟨s.pc+1,r,copyBytes (ret.drop o) dst 32 m.mem⟩,own,ret⟩)
+      (by simp only [step,hm.1,dec,execute,eq,enough,ite_true])
+      (next _ _ _ hz (bounded he lt) ⟨rfl,top.2,fun asm _ => ?_⟩)
+    have len : min 32 (ret.drop o).length = 32 := by
+      rw [List.length_drop]; exact Nat.min_eq_left (by omega)
+    refine holds_here (w := Seg.word dst _) (a := dst) rfl top.1 (fun k h1 h2 => ?_)
+      (fun k hk => ?_) (fun _ _ => lt) (memOk_nil' m.mem asm ‹_›)
+    · have h2' : k < dst + 32 := h2
+      rw [Nat.zero_add,getD_loadWord _ 0 (by omega : k - dst < 32)]
+      simp only [copyBytes,len]
+      rw [ite_eq_left ⟨h1,h2'⟩,Nat.mod_mod,Nat.zero_add]
+    · have hk' : k < dst ∨ dst + 32 ≤ k := hk
+      simp only [copyBytes,len]
+      rw [ite_eq_right (by omega)]
+  · rename_i short
+    rw [From]
+    exact ⟨1,by simp only [segment,step,hm.1,dec,execute,eq,short,ite_false]⟩
+
 inductive Slice where
   | gas (j : Nat) (next : Slice)
   | call (gas addr value : Nat) (data : List Nat) (j : Nat) (next : Slice)
+  | copy (off j : Nat) (next : Slice)
   /-- A Flow piece that ends in the state `cut`, where `next` starts. -/
   | seq (p : Flow) (cut : CState) (next : Slice)
   | flow (p : Flow)
-  | write (temp : Bool) (key val : Nat) (next : Slice)
-  | choose (cond : Nat) (yes no : Slice)
-  | revert (data : List Nat)
-  | finish (xs : List Nat)
 
 def Slice.eval (v : Kernel.Env → Nat → Nat) (cd : TxCall) : Slice → List Nat → Tail
   | .gas j p,ret => fun e own => .ask .gas own fun a => eval v cd p ret (bindWord e j (a % W)) own
   | .call a b c d j p,_ => asks v cd a b c d j (eval v cd p)
+  | .copy off j p,ret => copies ret off j (eval v cd p ret)
   | .seq p _ q,ret => p.eval v cd ret (eval v cd q ret)
   | .flow p,ret => p.eval v cd ret fun _ _ => .halts
-  | .write temp x y p,ret => fun e own =>
-    if cd.static then .halts else eval v cd p ret e (update temp own (v e x) (v e y))
-  | .choose i a b,ret => fun e own =>
-    if v e i = 0 then eval v cd b ret e own else eval v cd a ret e own
-  | .revert data,_ => fun _ _ => .reverts data
-  | .finish xs,_ => fun e own => .pure (xs.map (v e)) own
 
-/-- `short` says that the return buffer is still the frame's first one. -/
 def Slice.check (g : Nodes) (w : Witness) (l : Layout) (code : List Nat) :
-    Bool → Slice → CState → Bool
-  | short,.gas j p,s =>
-    ((l.next w code s).bind fun t => AskSlice.gas w code t j).any (check g w l code short p)
-  | _,.call a b c d j p,s =>
-    ((l.next w code s).bind fun t => AskSlice.call g w code t a b c d j).any (check g w l code false p)
-  | short,.seq p t q,s => short && DAG.check g w l code p s (some t) && check g w l code short q t
-  | short,.flow p,s => short && DAG.check g w l code p s none
-  | short,.write temp x y p,s =>
-    ((l.next w code s).bind fun t => store g w code t temp x y).any (check g w l code short p)
-  | short,.choose i a b,s => (l.next w code s).any fun t => (fork g w code t i).any fun (u,r) =>
-    check g w l code short a u && check g w l code short b r
-  | _,.revert data,s => (l.next w code s).any fun t => reverts w code t data
-  | _,.finish xs,s => (l.next w code s).any fun t => DAG.finish g w code t xs
+    Slice → CState → Bool
+  | .gas j p,s => ((l.next w code s).bind fun t => AskSlice.gas w code t j).any (check g w l code p)
+  | .call a b c d j p,s =>
+    ((l.next w code s).bind fun t => AskSlice.call g w code t a b c d j).any (check g w l code p)
+  | .copy off j p,s =>
+    ((l.next w code s).bind fun t => AskSlice.copy w code t off j).any (check g w l code p)
+  | .seq p t q,s => DAG.check g w l code p s (some t) && check g w l code q t
+  | .flow p,s => DAG.check g w l code p s none
 
 theorem Slice.check_ok {g w l code} (v : Valid g w) (cd z) :
-    ∀ (p : Slice) short s ret, check g w l code short p s = true →
-      (short = true → List.length ret < W) →
+    ∀ (p : Slice) s ret, check g w l code p s = true →
       Resume w.low code cd ret s z (p.eval (DAG.value g cd) cd ret)
-  | .gas j p,short,s,ret,h,hr => by
+  | .gas j p,s,ret,h => by
     simp only [check,Option.any_eq_true,Option.bind_eq_some_iff] at h
     obtain ⟨u,⟨t,hs,ht⟩,hp⟩ := h
-    exact next_ok v hs (gas_ok v ht (check_ok v cd z p short u ret hp hr))
-  | .call a b c d j p,_,s,ret,h,_ => by
+    exact next_ok v hs (gas_ok v ht (check_ok v cd z p u ret hp))
+  | .call a b c d j p,s,ret,h => by
     simp only [check,Option.any_eq_true,Option.bind_eq_some_iff] at h
     obtain ⟨u,⟨t,hs,ht⟩,hp⟩ := h
-    exact next_ok v hs (call_ok v ht fun d => check_ok v cd z p false u d hp (by simp))
-  | .seq p t q,short,s,ret,h,hr => by
+    exact next_ok v hs (call_ok v ht fun d => check_ok v cd z p u d hp)
+  | .copy off j p,s,ret,h => by
+    simp only [check,Option.any_eq_true,Option.bind_eq_some_iff] at h
+    obtain ⟨u,⟨t,hs,ht⟩,hp⟩ := h
+    exact next_ok v hs (copy_ok v ht (check_ok v cd z p u ret hp))
+  | .seq p t q,s,ret,h => by
     simp only [check,Bool.and_eq_true] at h
-    obtain ⟨⟨yes,hp⟩,hq⟩ := h
-    exact DAG.check_ok v cd ret (hr yes) p s (some t) z _ hp
-      (by rintro _ ⟨⟩; exact check_ok v cd z q short t ret hq hr)
-  | .flow p,short,s,ret,h,hr => by
-    simp only [check,Bool.and_eq_true] at h
-    exact DAG.check_ok v cd ret (hr h.1) p s none z _ h.2 (by simp)
-  | .write temp x y p,short,s,ret,h,hr => by
-    simp only [check,Option.any_eq_true,Option.bind_eq_some_iff] at h
-    obtain ⟨u,⟨t,hs,ht⟩,hp⟩ := h
-    exact next_ok v hs (store_ok v ht (check_ok v cd z p short u ret hp hr))
-  | .choose i a b,short,s,ret,h,hr => by
-    simp only [check,Option.any_eq_true,Bool.and_eq_true] at h
-    obtain ⟨t,hs,⟨u,r⟩,hf,ha,hb⟩ := h
-    exact next_ok v hs (fork_ok v hf (check_ok v cd z a short u ret ha hr)
-      (check_ok v cd z b short r ret hb hr))
-  | .revert data,_,s,ret,h,_ => by
-    simp only [check,Option.any_eq_true] at h
-    obtain ⟨t,hs,ht⟩ := h
-    exact next_ok v hs (reverts_ok v ht cd ret z)
-  | .finish xs,_,s,ret,h,_ => by
-    simp only [check,Option.any_eq_true] at h
-    obtain ⟨t,hs,ht⟩ := h
-    exact next_ok v hs (finish_ok v ht cd ret z)
+    exact DAG.check_ok v cd ret p s (some t) z _ h.1
+      (by rintro _ ⟨⟩; exact check_ok v cd z q t ret h.2)
+  | .flow p,s,ret,h => DAG.check_ok v cd ret p s none z _ h (by simp)
 
 def accepts (g : Nodes) (p : Slice) (w : Witness) (l : Layout) (code : List Nat) :=
-  upper g w && p.check g w l code true ⟨0,[],[]⟩
+  upper g w && p.check g w l code ⟨0,[],[]⟩
 
 theorem verified {g p w l code} (h : accepts g p w l code = true) (cd pre) :
     Runs cd pre code (p.eval (DAG.value g cd) cd [] Kernel.noEnv pre) := by
   obtain ⟨u,c⟩ := Bool.and_eq_true_iff.mp h
-  exact p.check_ok (upper_ok u) cd 0 true _ [] c (fun _ => by decide) Kernel.noEnv pre
+  exact p.check_ok (upper_ok u) cd 0 _ [] c Kernel.noEnv pre
     ⟨0,[],fun _ => 0⟩ rfl (fun _ => Nat.zero_lt_succ _) ⟨rfl,trivial,memOk_nil' _⟩
 
 /-! GAS, then a Flow that returns the answer. -/
@@ -240,42 +267,101 @@ theorem gas_runs (cd : TxCall) (pre : Own) :
     Runs cd pre gasCode ((do return [← Tx.gas] : Tx (List Nat)) cd pre) :=
   verified gas_checked cd pre
 
+/-! Two GAS in a row are two questions. Nothing makes the answers equal. -/
+
+def twiceCode : List Nat := [0x5a,0x5a,0x60,32,0x52,0x5f,0x52,0x60,64,0x5f,0xf3]
+def twiceNodes : Nodes := [.wvar 0,.wvar 1]
+def twiceWitness : Witness :=
+  ⟨twiceNodes,[0,1],twiceNodes,[0,1],[.node ⟨0,.is 0,[]⟩,.node ⟨1,.is 1,[]⟩],[0,1]⟩
+def twiceCuts : Layout := layout [(0,⟨0,[]⟩),(1,⟨0,[]⟩),(2,⟨6,[]⟩)]
+def twicePath : Slice := .gas 0 <| .gas 1 <| .flow (.finish [0,1])
+def twice : Tx (List Nat) := do return [← Tx.gas,← Tx.gas]
+
+theorem twice_checked : accepts twiceNodes twicePath twiceWitness twiceCuts twiceCode = true := by
+  decide +kernel
+
+theorem twice_runs (cd : TxCall) (pre : Own) : Runs cd pre twiceCode (twice cd pre) :=
+  verified twice_checked cd pre
+
 /-! A read, GAS, and a CALL that forwards exactly that answer with 32
-    bytes of input. A failure reverts. A success stores the answer over
-    what the callee left and returns the word read before the call. -/
+    bytes of input. A failure or a reply shorter than a word reverts. The
+    first word of the reply is logged and comes back beside the word read
+    before the call, after a write over what the callee left. -/
 
 def relayCode : List Nat :=
   [0x60,1,0x54,0x5a,0x5f,0x5f,0x60,32,0x5f,0x85,0x61,16,0,0x5f,0x35,0x5f,0x52,0x86,0xf1,
-   0x60,25,0x57,0x5f,0x5f,0xfd,0x5b,0x5f,0x55,0x5f,0x52,0x60,32,0x5f,0xf3]
+   0x60,25,0x57,0x5f,0x5f,0xfd,0x5b,0x3d,0x60,31,0x10,0x60,36,0x57,0x5f,0x5f,0xfd,
+   0x5b,0x60,32,0x5f,0x5f,0x3e,0x60,32,0x5f,0xa0,0x5f,0x55,0x60,32,0x52,0x60,64,0x5f,0xf3]
 
 def relay : Tx (List Nat) := do
   let v ← sload 1
   let g ← Tx.gas
   let word ← MonadTarn.readCall (· 0)
-  let (ok,_) ← Tx.call 0x1000 v g (wordsBytes [word])
-  if ok then
-    sstore 0 g
-    return [v]
-  else throw []
+  let (ok,data) ← Tx.call 0x1000 v g (wordsBytes [word])
+  Core.req ok []
+  Core.req (decide (32 ≤ data.length % W)) []
+  let first := loadWord (fun i => data.getD i 0) 0
+  emit ⟨[],wordsBytes [first]⟩
+  sstore 0 g
+  return [first,v]
 
-def relayNodes : Nodes := [.num 1,.wvar 1,.wvar 2,.num 0x1000,.word 0,.wvar 5,.num 0]
+def relayNodes : Nodes :=
+  [.num 1,.wvar 1,.wvar 2,.num 0x1000,.word 0,.wvar 5,.num 0,.wvar 7,.num 31,.op .lt [8,7],.wvar 10]
 def relayWitness : Witness :=
-  ⟨relayNodes,[0,1,2,3,4,5,6],relayNodes,[0,1,2,3,4,5,6],
+  ⟨relayNodes,List.range 11,relayNodes,List.range 11,
    [.node ⟨0,.lit 1,[]⟩,.node ⟨1,.is 1,[]⟩,.node ⟨2,.is 2,[]⟩,.node ⟨3,.lit 0x1000,[]⟩,
-    .node ⟨4,.word 0,[]⟩,.node ⟨5,.is 5,[]⟩,.node ⟨6,.lit 0,[]⟩],[0,1,2,3,4,5,6]⟩
+    .node ⟨4,.word 0,[]⟩,.node ⟨5,.is 5,[]⟩,.node ⟨6,.lit 0,[]⟩,.node ⟨7,.is 7,[]⟩,
+    .node ⟨8,.lit 31,[]⟩,.node ⟨9,.is 9,[8,7]⟩,.node ⟨10,.is 10,[]⟩],List.range 11⟩
 def relayCuts : Layout := layout
-  [(0,⟨1,[]⟩),(3,⟨0,[]⟩),(4,⟨11,[]⟩),(19,⟨1,[]⟩),(22,⟨2,[]⟩),(25,⟨2,[]⟩),(28,⟨4,[]⟩)]
-def relayPath (gas addr value : Nat) (data : List Nat) : Slice :=
+  [(0,⟨1,[]⟩),(3,⟨0,[]⟩),(4,⟨11,[]⟩),(19,⟨1,[]⟩),(22,⟨2,[]⟩),(25,⟨1,[]⟩),(27,⟨3,[9]⟩),(33,⟨2,[]⟩),
+   (36,⟨4,[]⟩),(41,⟨0,[]⟩),(42,⟨2,[]⟩),(46,⟨1,[]⟩),(48,⟨4,[]⟩)]
+
+/-- After the CALL. The first Flow piece reads RETURNDATASIZE. The last
+    one logs, writes and returns. -/
+def replyPath (off word : Nat) : Slice :=
+  .seq (.require 5 [] (.read .retSize 7 (.require 9 [] .pass)))
+    ⟨41,[.lit 0,.lit 0,.lit 32,.is 2,.is 1],[]⟩ <|
+  .copy off 10 <| .flow (.log [word] [] (.write false 6 2 (.finish [word,1])))
+
+def relayPath (gas addr value : Nat) (data : List Nat) (off word : Nat) : Slice :=
   .seq (.read (.slot 0) 1 .pass) ⟨3,[.is 1],[]⟩ <|
-  .gas 2 <| .call gas addr value data 5 <|
-  .choose 5 (.write false 6 2 (.finish [1])) (.revert [])
+  .gas 2 <| .call gas addr value data 5 <| replyPath off word
 
 theorem relay_checked :
-    accepts relayNodes (relayPath 2 3 1 [4]) relayWitness relayCuts relayCode = true := by
+    accepts relayNodes (relayPath 2 3 1 [4] 0 10) relayWitness relayCuts relayCode = true := by
   decide +kernel
 
+/-- What follows a successful CALL, with the bound words in place. -/
+private theorem relay_reply (cd : TxCall) (own : Own) (d : List Nat) (e : Kernel.Env) :
+    (replyPath 0 10).eval (DAG.value relayNodes cd) cd d (bindWord e 5 1) own =
+      if (if 31 < d.length % W then 1 else 0) = 0 then .reverts [] else
+      if 0 + 32 ≤ d.length then
+        if cd.static then .halts else
+          let first := loadWord (fun i => (d.drop 0).getD i 0) 0
+          .pure [first,e.word 1] ((own.emit ⟨[],wordsBytes [first]⟩).sstore 0 (e.word 2))
+      else .halts := by
+  have tree (v : Kernel.Env → Nat → Nat) (e : Kernel.Env) :
+      (replyPath 0 10).eval v cd d e own =
+        let e7 := bindWord e 7 (d.length % W)
+        let e10 := bindWord e7 10 (loadWord (fun i => (d.drop 0).getD i 0) 0)
+        if v e 5 = 0 then .reverts [] else if v e7 9 = 0 then .reverts [] else
+        if 0 + 32 ≤ d.length then
+          if cd.static then .halts else if cd.static then .halts else
+            .pure [v e10 10,v e10 1]
+              ((own.emit ⟨[],wordsBytes [v e10 10]⟩).sstore (v e10 6) (v e10 2))
+        else .halts := rfl
+  have v1 (e) : DAG.value relayNodes cd e 1 = e.word 1 := rfl
+  have v2 (e) : DAG.value relayNodes cd e 2 = e.word 2 := rfl
+  have v5 (e) : DAG.value relayNodes cd e 5 = e.word 5 := rfl
+  have v6 (e) : DAG.value relayNodes cd e 6 = 0 := rfl
+  have v9 (e) : DAG.value relayNodes cd e 9 = if 31 < e.word 7 then 1 else 0 := rfl
+  have v10 (e) : DAG.value relayNodes cd e 10 = e.word 10 := rfl
+  rw [tree]
+  simp only [v1,v2,v5,v6,v9,v10,bindWord,put]
+  cases cd.static <;> rfl
+
 theorem relay_runs (cd : TxCall) (pre : Own) : Runs cd pre relayCode (relay cd pre) := by
-  have eq : relay cd pre = (relayPath 2 3 1 [4]).eval (DAG.value relayNodes cd) cd []
+  have eq : relay cd pre = (relayPath 2 3 1 [4] 0 10).eval (DAG.value relayNodes cd) cd []
       Kernel.noEnv pre := by
     simp only [relay,bind,Run.bind,sload,Tx.gas,Tx.call,MonadTarn.readCall]
     refine congrArg (RunWith.ask _ _) (funext fun a => ?_)
@@ -284,10 +370,20 @@ theorem relay_runs (cd : TxCall) (pre : Own) : Runs cd pre relayCode (relay cd p
     · rfl
     · refine congrArg (RunWith.ask _ _) (funext fun r => ?_)
       cases r with
-      | failed d => rfl
+      | failed d => simp only [Run.bind,req_apply]; rfl
       | ok d store added =>
-        show Run.bind (if cd.static then _ else _) _ = if cd.static then _ else _
-        split <;> rfl
+        simp only [Run.bind,req_apply,ite_true,decide_eq_true_eq]
+        refine Eq.trans ?_ (relay_reply cd _ d _).symm
+        -- The size is read modulo W, so the copy cannot run past the end.
+        by_cases long : 32 ≤ d.length % W
+        · have fits : 0 + 32 ≤ d.length := by
+            rw [Nat.zero_add]; exact Nat.le_trans long (Nat.mod_le _ _)
+          rw [ite_eq_left long,ite_eq_left (show 31 < d.length % W from long),ite_eq_left fits,
+            ite_eq_right (by decide)]
+          simp only [emit,sstore,Tx.write]
+          cases cd.static <;> rfl
+        · rw [ite_eq_right long,ite_eq_right (show ¬ 31 < d.length % W from long),ite_eq_left rfl]
+          rfl
   rw [eq]
   exact verified relay_checked cd pre
 
@@ -298,23 +394,28 @@ def refused (p : Slice) (code : List Nat) : Bool :=
 
 theorem reject_relay_mutations :
     -- The value for the gas, the gas for the value, no input, another word.
-    (refused (relayPath 1 3 1 [4]) relayCode && refused (relayPath 2 3 2 [4]) relayCode &&
-     refused (relayPath 2 3 1 []) relayCode && refused (relayPath 2 3 1 [1]) relayCode) = true ∧
+    (refused (relayPath 1 3 1 [4] 0 10) relayCode && refused (relayPath 2 3 2 [4] 0 10) relayCode &&
+     refused (relayPath 2 3 1 [] 0 10) relayCode && refused (relayPath 2 3 1 [1] 0 10) relayCode) = true ∧
     -- The gas on top is the value, another target, a window of 32 bytes.
-    (refused (relayPath 2 3 1 [4]) (relayCode.set 17 0x87) &&
-     refused (relayPath 2 3 1 [4]) (relayCode.set 11 17) &&
-     refused (relayPath 2 3 1 [4]) (relayCode.set 4 0x59)) = true ∧
+    (refused (relayPath 2 3 1 [4] 0 10) (relayCode.set 17 0x87) &&
+     refused (relayPath 2 3 1 [4] 0 10) (relayCode.set 11 17) &&
+     refused (relayPath 2 3 1 [4] 0 10) (relayCode.set 4 0x59)) = true ∧
     -- CALLCODE for CALL, PC for GAS, a success that reverts.
-    (refused (relayPath 2 3 1 [4]) (relayCode.set 18 0xf2) &&
-     refused (relayPath 2 3 1 [4]) (relayCode.set 3 0x58) &&
-     refused (relayPath 2 3 1 [4]) (relayCode.set 20 22)) = true := by
+    (refused (relayPath 2 3 1 [4] 0 10) (relayCode.set 18 0xf2) &&
+     refused (relayPath 2 3 1 [4] 0 10) (relayCode.set 3 0x58) &&
+     refused (relayPath 2 3 1 [4] 0 10) (relayCode.set 20 22)) = true := by
   decide +kernel
 
-/-- No Flow piece after a CALL, where the return buffer may be of any
-    length. -/
-theorem reject_flow_after_call :
-    refused (.seq (.read (.slot 0) 1 .pass) ⟨3,[.is 1],[]⟩ <| .gas 2 <| .call 2 3 1 [4] 5 <|
-      .flow (.choose 5 (.write false 6 2 (.finish [1])) (.revert []))) relayCode = true := by
+theorem reject_reply_mutations :
+    -- Another offset in the source, or the size returned for the word.
+    (refused (relayPath 2 3 1 [4] 1 10) relayCode && refused (relayPath 2 3 1 [4] 0 7) relayCode) = true ∧
+    -- CALLDATASIZE for the size, a bound of 30, CALLDATACOPY for the copy,
+    -- 31 bytes copied, no copy at all.
+    (refused (relayPath 2 3 1 [4] 0 10) (relayCode.set 26 0x36) &&
+     refused (relayPath 2 3 1 [4] 0 10) (relayCode.set 28 30) &&
+     refused (relayPath 2 3 1 [4] 0 10) (relayCode.set 41 0x37) &&
+     refused (relayPath 2 3 1 [4] 0 10) (relayCode.set 38 31) &&
+     refused (relayPath 2 3 1 [4] 0 10) (relayCode.set 41 0x5b)) = true := by
   decide +kernel
 
 /-- A span is stock code. It cannot hide an EXTCODECOPY, whose rule the Tx
@@ -331,11 +432,17 @@ end Tarn.Tx.AskSlice
 /-- info: 'Tarn.Tx.AskSlice.call_ok' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Tarn.Tx.AskSlice.call_ok
 
+/-- info: 'Tarn.Tx.AskSlice.copy_ok' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Tarn.Tx.AskSlice.copy_ok
+
 /-- info: 'Tarn.Tx.AskSlice.verified' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Tarn.Tx.AskSlice.verified
 
 /-- info: 'Tarn.Tx.AskSlice.gas_runs' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Tarn.Tx.AskSlice.gas_runs
+
+/-- info: 'Tarn.Tx.AskSlice.twice_runs' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Tarn.Tx.AskSlice.twice_runs
 
 /-- info: 'Tarn.Tx.AskSlice.relay_runs' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Tarn.Tx.AskSlice.relay_runs
