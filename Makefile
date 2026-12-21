@@ -50,6 +50,7 @@ check-bridge:
 	  exit 1; \
 	fi
 	cd bridges/ethlib && lake build
+	cd bridges/ethlib && lake env leanchecker --fresh --verbose AxiomsCheck
 
 lean:
 	cd formal && lake build Tarn Test tarn-gen-worker

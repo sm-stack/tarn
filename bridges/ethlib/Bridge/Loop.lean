@@ -1,4 +1,4 @@
-import Bridge.Dispatch
+import Bridge.Preservation
 
 namespace Osaka
 open EthLib.Base EthLib.Execution.Evm
@@ -72,10 +72,11 @@ theorem unroll {e final : Frame} (h : RunsFrame e final) (run : e.running = true
 def initial (c : Frame) (msg : Msg) : Frame :=
   startFrame msg c.state c.substate.child msg.gas
 
-theorem child_loop {c child : Frame} {msg : Msg} (body : ChildRun c msg child)
+theorem child_loop_effects {c child : Frame} {msg : Msg} (body : ChildRun c msg child)
     (target : msg.target.isSome = true) (value : msg.value = 0)
     (ordinary : precompileAddress .fusaka msg = none) :
-    ∃ f, RunsFrame (initial c msg) f ∧ child.error = f.error ∧ child.output = f.output := by
+    ∃ f, RunsFrame (initial c msg) f ∧ child.error = f.error ∧ child.output = f.output ∧
+      (effects f = effects (initial c msg) → effects child = effects (initial c msg)) := by
   obtain ⟨b,hb,body⟩ := body
   unfold children at body
   cases ht : msg.target with
@@ -90,9 +91,21 @@ theorem child_loop {c child : Frame} {msg : Msg} (body : ChildRun c msg child)
     | error => cases body
     | ok f =>
       cases body
-      refine ⟨f.val, ⟨msg.gas, Nat.le_refl _, ?_⟩, ?_, ?_⟩
+      refine ⟨f.val, ⟨msg.gas, Nat.le_refl _, ?_⟩, ?_, ?_, ?_⟩
       · exact congrArg (Functor.map Subtype.val) hr
       · dsimp only [rollbackOnError]; split <;> rfl
       · dsimp only [rollbackOnError]; split <;> rfl
+      · dsimp only [rollbackOnError]; split
+        · intro eq
+          simp only [effects, Prod.mk.injEq] at eq
+          exact Prod.ext eq.1 (Prod.ext rfl (Prod.ext rfl (Prod.ext rfl (Prod.ext rfl eq.2.2.2.2.2))))
+        · exact id
+
+theorem child_loop {c child : Frame} {msg : Msg} (body : ChildRun c msg child)
+    (target : msg.target.isSome = true) (value : msg.value = 0)
+    (ordinary : precompileAddress .fusaka msg = none) :
+    ∃ f, RunsFrame (initial c msg) f ∧ child.error = f.error ∧ child.output = f.output := by
+  obtain ⟨f,run,err,out,_⟩ := child_loop_effects body target value ordinary
+  exact ⟨f,run,err,out⟩
 
 end Osaka
