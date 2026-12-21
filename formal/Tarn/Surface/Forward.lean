@@ -118,9 +118,11 @@ private def checkArrays (block : Syntax) (term : Expr) : MetaM Unit := term.forE
     if ← StdDo.isAction (e.getArg! 2) then throwError StdDo.discardMessage
 
 elab:max "tarn_do " block:doSeq : term <= expected => do
-  unless (← instantiateMVars expected).isAppOf ``Surface.Pure do
+  let ty ← instantiateMVars expected
+  let tx := Surface.Forward.registeredAction (← getEnv) ty
+  unless tx || ty.isAppOf ``Surface.Pure do
     throwError "tarn_do requires a Pure return type; low-level May/Id kernels use kernel_do"
-  let t ← `(std_view% $block)
+  let t ← if tx then `(std_tx% $block) else `(std_view% $block)
   let e ← elabTermEnsuringType t expected
   synthesizeSyntheticMVarsNoPostponing
   let e ← instantiateMVars e

@@ -71,7 +71,7 @@ pub const SURFACE: &[(&str, &str)] = &[
     ),
     (
         "Surface/SurfaceAbi",
-        "b5b22057365fca2d4f709d74a8c2dcc59de560c1714cff234e58ce28951393d8",
+        "6523e44a9e7dd6216d04d37a501705305d918de60e24b385a81855448f07e300",
     ),
     (
         "Surface/Cursor",
@@ -79,7 +79,7 @@ pub const SURFACE: &[(&str, &str)] = &[
     ),
     (
         "Surface/StdDo",
-        "2801d88c5b44c3cff7f259b1008ad073c893111af69ce3525c133ad138650b0f",
+        "c57f9ab233412b1eda354fbe6d2f90afe9a78b28705883a0913b723e533b004b",
     ),
     (
         "Surface/Dispatch",
@@ -91,7 +91,7 @@ pub const SURFACE: &[(&str, &str)] = &[
     ),
     (
         "Surface/Forward",
-        "798f9d90119b81be6fa1addeb5c6c978d2b21587f39f63ab49e1b97eb512a8fd",
+        "394bf719d5921af2b7be40974bfbfea68a39aae520d0c0a7d8ad0c3bb0b871d3",
     ),
     (
         "Surface/Packed",
@@ -107,7 +107,7 @@ pub const SURFACE: &[(&str, &str)] = &[
     ),
     (
         "Surface/Helpers",
-        "eb700be02d7046d99e731cfb40d8d218c372ac96859337989a210505ec15e861",
+        "1493a0b5f02633a8aad900c3ce7b91d0b365e48c40a0226f43b0714cfa604d2f",
     ),
     (
         "Surface/ByteSwap",

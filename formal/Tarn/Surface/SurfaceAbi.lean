@@ -1,5 +1,6 @@
 /- Infer the same canonical routes consumed by the dispatcher, metadata
    writer and audit. Keep nominal word domains until after inference. -/
+import Tarn.Surface.Helpers
 import Tarn.Surface.PreludeABI
 import Tarn.Surface.Checked
 
@@ -77,7 +78,9 @@ def inferSignature (decl : Name) : MetaM String := do
         -- The selector names a byte payload. Its wire format is the layout.
         ins := ins.push "bytes"
       else ins := ins.push (← canonical t)
-    let mut t ← whnf (if result.isAppOf ``Surface.Pure then mkApp (mkConst ``May [0]) result.appArg! else result)
+    -- Keep opt-in monads outside the Prelude import closure.
+    let action := result.isAppOf ``Surface.Pure || Surface.Forward.registeredAction (← getEnv) result
+    let mut t ← whnf (if action then mkApp (mkConst ``May [0]) result.appArg! else result)
     if t.isAppOfArity ``Except 2 then
       unless ← isDefEq (t.getArg! 0) (mkApp (mkConst ``List [0]) (mkConst ``Nat)) do unsupported result
       t ← whnf t.appArg!
