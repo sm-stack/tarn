@@ -271,7 +271,7 @@ and `tarn audit [runtime]`. The default runtime is `out/Witness.hex`.
    execution result. `Bridge.Vault` also has `Outer` and `Faithful`,
    and `Bridge.Deploy` has `Builds` for the frame of the child's constructor.
 
-Tx audit checks **78 pins** (29 stateless plus 49 additional). The
+Tx audit checks **79 pins** (29 stateless plus 50 additional). The
 additional pins include shared proof modules that introduce syntax or
 instances. The transitive `Tarn.Tx.Dispatch` guard has no proof-directory
 exception. Audit scans all project Lean sources under `formal/` outside
