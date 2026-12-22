@@ -286,11 +286,13 @@ fn layout_price(built: &codegen::Structured, opt: &codegen::Options) -> u128 {
     }
 }
 
-/// Cheaper over the expected calls and no return path dearer.
+/// Cheaper over the expected calls and no return path dearer. An ordered
+/// frame has its own in `whole`, and `paths` has none of them.
 fn nowhere_dearer(new: &codegen::Structured, kept: &codegen::Structured, opt: &codegen::Options) -> bool {
     let price = |b: &codegen::Structured| layout_price(b, opt);
     let no_dearer = |a: &[u32], b: &[u32]| a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x <= y);
     price(new) < price(kept) && new.gas <= kept.gas && no_dearer(&new.paths, &kept.paths) && no_dearer(&new.turns, &kept.turns)
+        && new.whole.nowhere_dearer(&kept.whole)
 }
 
 impl Kernel {
@@ -632,25 +634,32 @@ impl Kernel {
                 if take { built = new; }
             }
             // No call takes two methods of an ordered frame: each has the
-            // schedule that is cheapest for it.
-            let lay = |arm_forms: [u8; 32]| {
-                let trial = codegen::Options { pressure: true, shapes: false, arm_forms, ..*opt };
-                codegen::worked(|| codegen::emit_structured(&low, &words.places, &trial, base)).0.ok()
-            };
+            // schedule that is cheapest for it of those by which none of its
+            // ways and turns gets dearer. The dispatch is laid out with
+            // `pressure` and without: what it leaves on the stack is where
+            // each method begins.
             let ways: usize = built.methods.iter().map(|m| m.returns.len()).sum();
-            if ways > 1 {
-                let loops = low.ops.iter().any(|op| matches!(op, LOp::Effect(tarn::graph::Effect::Head, ..)));
-                let forms = (0..5u8).chain((0..5).filter(|_| loops).map(|form| form + codegen::DROPS));
+            let loops = low.ops.iter().any(|op| matches!(op, LOp::Effect(tarn::graph::Effect::Head, ..)));
+            for (pressure, dispatch) in [(true, "pressure"), (false, "plain")].into_iter().filter(|_| ways > 1) {
+                let lay = |arm_forms: [u8; 32]| {
+                    let trial = codegen::Options { pressure, shapes: false, arm_forms, ..*opt };
+                    codegen::worked(|| codegen::emit_structured(&low, &words.places, &trial, base)).0.ok()
+                };
+                // The form that is the dispatch's own is form 0.
+                let own = if pressure { 5 } else { 1 };
+                let forms = (0..6u8).filter(|&form| form != own);
+                let forms = forms.clone().chain(forms.filter(|_| loops).map(|form| form + codegen::DROPS));
                 let all: Vec<(u8, codegen::Structured)> = forms.filter_map(|form| Some((form, lay([form; 32])?))).collect();
                 let mut mixed = [0u8; 32];
                 for (k, form) in mixed.iter_mut().enumerate() {
-                    let price = |(_, built): &&(u8, codegen::Structured)| built.methods.get(k).map_or(u64::MAX, |m| m.price(opt.runs, ways));
-                    *form = all.iter().min_by_key(price).map_or(0, |(form, _)| *form);
+                    let Some(kept) = built.methods.get(k) else { break };
+                    let fair = all.iter().filter_map(|(form, new)| new.methods.get(k).filter(|m| m.nowhere_dearer(kept)).map(|m| (m.price(opt.runs, ways), *form)));
+                    *form = fair.min().map_or(0, |(_, form)| form);
                 }
                 if let Some(new) = lay(mixed) {
                     let take = new.improves_ways(&built, opt.runs);
                     let said: String = mixed.iter().take(new.methods.len()).map(|form| format!(" {form}")).collect();
-                    println!("  [{label}, each method by its own schedule:{said}] {} B, modelled gas {}{}", new.linked().len(), new.gas, if take { ", kept" } else { "" });
+                    println!("  [{label}, each method by its own schedule after a {dispatch} dispatch:{said}] {} B, modelled gas {}{}", new.linked().len(), new.gas, if take { ", kept" } else { "" });
                     if take { built = new; }
                 }
             }

@@ -292,11 +292,11 @@ pub fn stricter(opt: &Options, spent: u64) -> Result<Options, Option<&'static st
 
 /// The schedules an arm of an ordered frame's dispatch may have: as given,
 /// without `pressure`, that with no copy of a last read or with swaps to any
-/// depth, and with cheap words made again. An arm that has a loop may first
-/// drop what is dead on top, which `DROPS` more says.
+/// depth, and with `pressure`, cheap words made again or not. An arm that
+/// has a loop may first drop what is dead on top, which `DROPS` more says.
 pub const DROPS: u8 = 8;
 
-pub(crate) fn forms(opt: &Options) -> [Options; 5] {
+pub(crate) fn forms(opt: &Options) -> [Options; 6] {
     let plain = Options { pressure: false, remat: false, ..*opt };
     [
         *opt,
@@ -304,6 +304,7 @@ pub(crate) fn forms(opt: &Options) -> [Options; 5] {
         Options { strict: true, ..plain },
         Options { max_swap: WIDE_SWAP, ..plain },
         Options { pressure: true, remat: true, ..*opt },
+        Options { pressure: true, remat: false, ..*opt },
     ]
 }
 

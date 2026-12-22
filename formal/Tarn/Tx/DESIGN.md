@@ -1090,15 +1090,21 @@ may read.
 
 The optimizer builds the whole contract with several schedules and keeps one.
 With effects in order one method can gain from what costs another, so it then
-builds each arm of the dispatch by its own: as the contract was, without
+builds each arm of the dispatch by its own: as the dispatch is, with or without
 rearrangement, with exact order, with wide swaps, and with values computed
 again under pressure. In an arm with a loop each of these is tried also with
-the words popped that the arm does not use. A mix is kept if all the ways to
-a return and the code together are cheaper by the model (`improves_ways`).
-One way alone may get dearer there, which `txgas --against` finds. This is in
-[main.rs](../../../src/main.rs) and `Options.arm_forms`. The checker sees one
-code and knows nothing of it, and a stateless contract does not take this
-path.
+the words popped that the arm does not use. Where the contract has a
+`receive`, the arms are those behind the test for calldata.
+
+`improves_ways` compares the new layout with the one it would replace way by
+way. No way that returns may cost more, and neither may a turn of a loop from
+its own head: what is saved before a loop is saved once. A way that reverts
+may cost up to 16 gas more, as in every other layout. One way that returns
+has to be cheaper, and the bytes have to be worth it over `--runs` calls of
+each way. A contract that `txgas --against` does not cover is held to this by
+the model alone. This is in [main.rs](../../../src/main.rs) and
+`Options.arm_forms`. The checker sees one code and knows nothing of it, and a
+stateless contract does not take this path.
 
 ### Tests that jump where they fail
 
