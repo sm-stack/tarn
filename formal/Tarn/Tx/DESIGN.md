@@ -369,8 +369,9 @@ are checked U256 actions. Both arithmetic failures revert with the full
    [graph](../../../src/graph.rs), each ordered node carries a predecessor.
    The two sides of a branch inherit the same predecessor. Terminal return edges
    retain the last effect even for a constant result. Pure rewrites stay
-   enabled. Guard motion stops at effects. There is no load forwarding
-   or dead store elimination.
+   enabled. Guard motion stops at effects. The optimizer neither forwards a
+   load nor drops a store: `fuse` does, in the graph it is given
+   ([below](#storage-that-is-read-or-written-twice)).
 5. [Segments](Segments.lean) generates a separate `decide +kernel` for
    the upper certificate, each method or nested arm and the dispatcher.
    A `method` marker has no runtime effect. The dispatcher must match
@@ -408,9 +409,10 @@ These commands replay the reader and kernel decisions. The reader
 timers exclude imports. Lean reports one budget
 unit per 1,000 raw heartbeats. The source fixture limits each command to
 99,000 units. The extra `effects` fixture covers CALLER, ADDRESS, storage,
-transient storage, discarded reads, repeated stores and LOG0 through LOG4.
-The Rust trace test checks the exact order of those opcodes and the
-four returned words, including a projected U256 and a transient read.
+transient storage, repeated reads and stores, and LOG0 through LOG4.
+The Rust trace test checks the exact order of the opcodes that `fuse`
+leaves and the four returned words, including a projected U256 and a
+transient word read back.
 The [offline Osaka tests](../../../evmrun/tests/tx.rs) run with
 `make -C tests/tx check` or the standalone `osaka` target. They commit
 transactions in revm and compare return data, storage, logs, reverts,
@@ -914,7 +916,8 @@ imports it. The simplification regression uses `tarn_do` directly.
 1. The export carries predecessor edges including distinct reads,
    writes and logs. The optimizer can share, fold, simplify, keep hot
    words and reduce pure expressions. It cannot merge reads or remove
-   unused stores. Ordered guards must stay on the chain. Moving a guard
+   unused stores: [`fuse`](#storage-that-is-read-or-written-twice) does that
+   before the export, with a proof. Ordered guards must stay on the chain. Moving a guard
    before a static write could turn an exceptional halt into a revert.
 2. [Generate](Generate.lean) proposes a witness from the actual IR,
    rewrite map and lowering facts. It replaces each effect row with
@@ -941,6 +944,49 @@ imports it. The simplification regression uses `tarn_do` directly.
    In static frames both halt. The symbolic state is the continuation's
    variable `own` plus ordered updates on graph IDs. Each load executes
    on that current state, including when two keys alias.
+
+### Storage that is read or written twice
+
+A field of a packed slot is read with its slot and written back with it, so
+two fields in a row read one slot twice and write it twice. [Fuse](Fuse.lean)
+takes that out of the entry: `Entry.fuse` goes from `Flow` to `Flow` over the
+same nodes, and `fuse_eval` proves that the entry it leaves runs as the one
+that was read, for every image, argument, call and state. `tx_segments` and
+`tx_deploys` write that entry out as `fused`, prove `fuses` with
+`decide +kernel` and check the code against it. The theorem still names the
+source. The spec layer and the bridge see nothing of it.
+
+- **A read that repeats.** What was last read or written at a key is known, a
+  read of that key becomes `.alias`, and the word it had is used again. A
+  write forgets the other keys of its store, unless both keys are constants
+  that differ. Reads of anything else, logs, guards and arguments change no
+  storage and forget nothing. Calls, creations, ecrecover, questions, copies
+  of code and of replies, joins and loops forget everything. Both arms of a
+  `choose` know what was known before it.
+- **A write that the next one covers.** It goes if the next write of the same
+  key follows with nothing between but aliases, arguments, other writes, and
+  reads of the environment or of the other store. A guard, a log, a read of
+  the same store, a question, a call, an exit, a join or a loop keeps it. The
+  first pass makes aliases of the reads that would keep it.
+
+Two keys are the same where `twin` finds nodes of one form, so a mapping's key
+that is hashed twice is one key. Any other two may be equal at run time. A
+node must not depend on a word that is bound in between: words have the
+numbers of their nodes (`named`), so it is enough that the node comes first
+(`avoids`, `steady`). An entry whose words have other numbers is left as it
+is.
+
+`.alias y j` binds word `j` to the value of node `y` and has no instruction.
+In the check (`rename`), one slot of the stack that holds `y` holds `j` from
+there on. `Flow.eval` binds the value modulo `W`, as a read does. The checker
+needs no such step in the code: `exactIs` says that what lies in the slot is
+below `W`. In the text of the graph an alias is a `Carry`, and a write that is
+gone leaves the number 0 in its place, off the chain.
+
+The warm read that goes costs 100 gas and an alias at most a DUP. A path that
+reverts between the two reads can cost those 3 gas more, since the word has
+been kept for nothing. The table of both forks is in
+[Gas of the Tx projects](../../../docs/design/tx-gas.md).
 
 ### Joins, loops and results
 

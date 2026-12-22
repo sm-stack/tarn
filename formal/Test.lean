@@ -27,5 +27,6 @@ import Test.Tx.Loops
 import Test.Tx.Questions
 import Test.Tx.Rules
 import Test.Tx.Try
+import Test.Tx.Fuse
 import Test.TypesTest
 import Test.WordCopyTest

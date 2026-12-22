@@ -1,6 +1,6 @@
 /- Each cut proves its body for every incoming environment and store.
    Only previously checked cuts can discharge a nested method edge. -/
-import Tarn.Tx.Link
+import Tarn.Tx.Reader
 import Lean
 
 namespace Tarn.Tx.DAG
@@ -12,7 +12,7 @@ def Flow.methods : Flow → List Flow
   | .branch _ a b p => a.methods ++ b.methods ++ p.methods
   | .require _ _ p | .read _ _ p | .write _ _ _ p | .log _ _ p | .arg _ _ p | .recover _ _ p | .ask _ _ _ p | .look _ _ p
   | .create _ _ _ _ p
-  | .code _ _ _ p | .reply _ _ p => p.methods
+  | .code _ _ _ p | .reply _ _ p | .alias _ _ p => p.methods
   | .loop _ a p => a.methods ++ p.methods
   | _ => []
 
@@ -34,66 +34,82 @@ theorem addArm {g w l code a} {as : List Arm}
   · exact hs v cd ex size b mem
 
 /-- The checked instructions run with any image of the given length and any
-    arguments after them. -/
-theorem segmentedWith {a : Entry} {w l code arms}
-    (u : upper a.nodes w = true) (hs : Checked a.nodes w code l.image arms)
-    (h : checkWith (some arms) a.nodes w l code a.body (cut 0 []) none = true)
+    arguments after them. The check is of `b`, the entry that `fuse` leaves. -/
+theorem segmentedWith {a b : Entry} {w l code arms} (fused : b = a.fuse)
+    (u : upper b.nodes w = true) (hs : Checked b.nodes w code l.image arms)
+    (h : checkWith (some arms) b.nodes w l code b.body (cut 0 []) none = true)
     (image args : List Nat) (size : image.length = l.image) (cd pre) :
-    Runs cd pre (code ++ (image ++ args)) (a.runWith image args cd pre) :=
-  checkWith_ok (upper_ok u) cd ⟨[],image,args⟩ size
+    Runs cd pre (code ++ (image ++ args)) (a.runWith image args cd pre) := by
+  rw [← fuse_eval,← fused]
+  exact checkWith_ok (upper_ok u) cd ⟨[],image,args⟩ size
     (by rintro _ ⟨⟩ a ha d; exact hs (upper_ok u) cd ⟨d,image,args⟩ size a ha)
     _ _ none (fun _ => True) (fun _ _ => .halts) h (by simp) Tarn.Kernel.noEnv pre
     ⟨0,[],fun _ => 0⟩ trivial (fun _ => Nat.zero_lt_succ _) ⟨rfl,trivial,Tarn.Kernel.memOk_nil' _⟩
 
-theorem segmented {a : Entry} {src w l code arms} (eq : src = a.run)
-    (u : upper a.nodes w = true) (hs : Checked a.nodes w code l.image arms)
+theorem segmented {a b : Entry} {src w l code arms} (eq : src = a.run)
+    (fused : b = a.fuse) (u : upper b.nodes w = true) (hs : Checked b.nodes w code l.image arms)
     (size : l.image = 0)
-    (h : checkWith (some arms) a.nodes w l code a.body (cut 0 []) none = true)
+    (h : checkWith (some arms) b.nodes w l code b.body (cut 0 []) none = true)
     (cd pre) : Runs cd pre code (src cd pre) := by
   subst src
-  have run := segmentedWith u hs h [] [] size.symm cd pre
+  have run := segmentedWith fused u hs h [] [] size.symm cd pre
   rwa [List.append_nil,List.append_nil] at run
 
 /-- With immutable words after the code. The account's own code is what
     the source reads them from. -/
-theorem segmentedData {a : Entry} {src w l code arms n} (eq : src = a.runData n)
-    (u : upper a.nodes w = true) (hs : Checked a.nodes w code l.image arms)
+theorem segmentedData {a b : Entry} {src w l code arms n} (eq : src = a.runData n)
+    (fused : b = a.fuse) (u : upper b.nodes w = true) (hs : Checked b.nodes w code l.image arms)
     (size : l.image = 0)
-    (h : checkWith (some arms) a.nodes w l code a.body (cut 0 []) none = true)
+    (h : checkWith (some arms) b.nodes w l code b.body (cut 0 []) none = true)
     (data : List Nat) (words : data.length = 32*n) (cd pre)
     (own : cd.chain.codeAt (cd.self % 2^160) = code ++ data) :
     Runs cd pre (code ++ data) (src cd pre) := by
   subst src
-  have run := segmentedWith u hs h [] data size.symm cd pre
+  have run := segmentedWith fused u hs h [] data size.symm cd pre
   unfold Entry.runData
   rwa [ownData_eq words own]
 
 /-- With the image that the entry's creations run after the code. -/
-theorem segmentedImage {a : Entry} {src w l code arms image} (eq : src = a.runWith image [])
-    (u : upper a.nodes w = true) (hs : Checked a.nodes w code l.image arms)
+theorem segmentedImage {a b : Entry} {src w l code arms image} (eq : src = a.runWith image [])
+    (fused : b = a.fuse) (u : upper b.nodes w = true) (hs : Checked b.nodes w code l.image arms)
     (size : image.length = l.image)
-    (h : checkWith (some arms) a.nodes w l code a.body (cut 0 []) none = true)
+    (h : checkWith (some arms) b.nodes w l code b.body (cut 0 []) none = true)
     (cd pre) : Runs cd pre (code ++ image) (src cd pre) := by
   subst src
-  have run := segmentedWith u hs h image [] size cd pre
+  have run := segmentedWith fused u hs h image [] size cd pre
   rwa [List.append_nil] at run
 
 /-- With both: the image and then the immutable words. -/
-theorem segmentedBoth {a : Entry} {src w l code arms image n} (eq : src = a.runBoth image n)
-    (u : upper a.nodes w = true) (hs : Checked a.nodes w code l.image arms)
+theorem segmentedBoth {a b : Entry} {src w l code arms image n} (eq : src = a.runBoth image n)
+    (fused : b = a.fuse) (u : upper b.nodes w = true) (hs : Checked b.nodes w code l.image arms)
     (size : image.length = l.image)
-    (h : checkWith (some arms) a.nodes w l code a.body (cut 0 []) none = true)
+    (h : checkWith (some arms) b.nodes w l code b.body (cut 0 []) none = true)
     (data : List Nat) (words : data.length = 32*n) (cd pre)
     (own : cd.chain.codeAt (cd.self % 2^160) = code ++ image ++ data) :
     Runs cd pre (code ++ image ++ data) (src cd pre) := by
   subst src
-  have run := segmentedWith u hs h image data size cd pre
+  have run := segmentedWith fused u hs h image data size cd pre
   unfold Entry.runBoth
   rwa [ownData_eq words own,List.append_assoc]
 
+/-- The flow that `fuse` leaves of an entry, written out. -/
+elab "fused_body% " f:ident : term => do
+  let a ← unsafe Term.evalTerm Entry (mkConst ``Entry) f
+  return ShareCommon.shareCommon (toExpr a.fuse.body)
+
+/-- `fused`, the entry that is checked in place of `read`, and `fuses`, that
+    it is the one `fuse` leaves. -/
+def addFused (read : Ident) : CommandElabM (Ident × Ident) := do
+  let fused := mkIdent `fused
+  let fuses := mkIdent `fuses
+  elabCommand (← `(def $fused : Entry := ⟨($read).nodes,fused_body% $read⟩))
+  elabCommand (← `(theorem $fuses : $fused = ($read).fuse :=
+    fuse_of_body (p := ($fused).body) (by decide +kernel)))
+  return (fused,fuses)
+
 elab "tx_segments " source:ident runtime:ident w:ident l:ident states:ident "[" names:ident,* "]" : command => do
   let src ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo source
-  let body := mkIdent (`_root_ ++ src ++ `read)
+  let (body,fuses) ← addFused (mkIdent (`_root_ ++ src ++ `read))
   let eq := mkIdent (`_root_ ++ src ++ `stdCore)
   let upperProof := mkIdent `upperCheck
   elabCommand (← `(theorem $upperProof : upper ($body).nodes $w = true := by decide +kernel))
@@ -123,11 +139,11 @@ elab "tx_segments " source:ident runtime:ident w:ident l:ident states:ident "[" 
       elabCommand (← `(theorem $bytecode (data : List Nat) (size : data.length = 32*$(quote n))
           (cd : TxCall) (pre : Own) (own : cd.chain.codeAt (cd.self % 2^160) = $runtime ++ data) :
           Runs cd pre ($runtime ++ data) ($source cd pre) :=
-        segmentedData (arms := $all) $eq $upperProof $proofs rfl $checked data size cd pre own))
+        segmentedData (arms := $all) $eq $fuses $upperProof $proofs rfl $checked data size cd pre own))
     else
       elabCommand (← `(theorem $bytecode (cd : TxCall) (pre : Own) :
           Runs cd pre $runtime ($source cd pre) :=
-        segmented (arms := $all) $eq $upperProof $proofs rfl $checked cd pre))
+        segmented (arms := $all) $eq $fuses $upperProof $proofs rfl $checked cd pre))
   let image := mkIdent (`_root_ ++ c)
   let size := mkIdent `imageSize
   elabCommand (← `(theorem $size : ($image).length = ($l).image := by decide +kernel))
@@ -135,10 +151,10 @@ elab "tx_segments " source:ident runtime:ident w:ident l:ident states:ident "[" 
     elabCommand (← `(theorem $bytecode (data : List Nat) (size : data.length = 32*$(quote n))
         (cd : TxCall) (pre : Own) (own : cd.chain.codeAt (cd.self % 2^160) = $runtime ++ $image ++ data) :
         Runs cd pre ($runtime ++ $image ++ data) ($source cd pre) :=
-      segmentedBoth (arms := $all) $eq $upperProof $proofs $size $checked data size cd pre own))
+      segmentedBoth (arms := $all) $eq $fuses $upperProof $proofs $size $checked data size cd pre own))
   else
     elabCommand (← `(theorem $bytecode (cd : TxCall) (pre : Own) :
         Runs cd pre ($runtime ++ $image) ($source cd pre) :=
-      segmentedImage (arms := $all) $eq $upperProof $proofs $size $checked cd pre))
+      segmentedImage (arms := $all) $eq $fuses $upperProof $proofs $size $checked cd pre))
 
 end Tarn.Tx.DAG

@@ -64,13 +64,13 @@ elab "tx_constructor " id:ident " := " body:ident : command => do
 
 /-- The prologue followed by any image of the length in the layout and any
     arguments. A constructor is small: one check covers it. -/
-theorem deploys {a : DAG.Entry} {src : List Nat → List Nat → Entry} {w l code}
+theorem deploys {a b : DAG.Entry} {src : List Nat → List Nat → Entry} {w l code}
     (eq : ∀ image args, src image args = a.runWith image args)
-    (u : DAG.upper a.nodes w = true)
-    (h : DAG.check a.nodes w l code a.body (DAG.cut 0 []) none = true)
+    (fused : b = a.fuse) (u : DAG.upper b.nodes w = true)
+    (h : DAG.check b.nodes w l code b.body (DAG.cut 0 []) none = true)
     {image : List Nat} (size : image.length = l.image) (args : List Nat) (cd pre) :
     Runs cd pre (code ++ (image ++ args)) (src image args cd pre) := by
-  rw [eq]
+  rw [eq,← DAG.fuse_eval,← fused]
   exact DAG.check_ok (DAG.upper_ok u) cd ⟨[],image,args⟩ size
     _ _ none (fun _ => True) (fun _ _ => .halts) h (by simp) Tarn.Kernel.noEnv pre
     ⟨0,[],fun _ => 0⟩ trivial (fun _ => Nat.zero_lt_succ _) ⟨rfl,trivial,Tarn.Kernel.memOk_nil' _⟩
@@ -79,7 +79,7 @@ theorem deploys {a : DAG.Entry} {src : List Nat → List Nat → Entry} {w l cod
     runtime: whatever ABI words follow it. -/
 elab "tx_deploys " source:ident runtime:ident code:ident w:ident l:ident : command => do
   let src ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo source
-  let read := mkIdent (`_root_ ++ src ++ `read)
+  let (read,fuses) ← DAG.addFused (mkIdent (`_root_ ++ src ++ `read))
   let eq := mkIdent (`_root_ ++ src ++ `stdCore)
   elabCommand (← `(theorem $(mkIdent `upperCheck) : DAG.upper ($read).nodes $w = true := by decide +kernel))
   elabCommand (← `(theorem $(mkIdent `checked) : DAG.check ($read).nodes $w $l $code ($read).body
@@ -87,6 +87,6 @@ elab "tx_deploys " source:ident runtime:ident code:ident w:ident l:ident : comma
   elabCommand (← `(theorem $(mkIdent `imageSize) : ($runtime).length = ($l).image := by decide +kernel))
   elabCommand (← `(theorem $(mkIdent `bytecode) (args : List Nat) (cd : TxCall) (pre : Own) :
       Runs cd pre ($code ++ ($runtime ++ args)) ($source $runtime args cd pre) :=
-    deploys $eq $(mkIdent `upperCheck) $(mkIdent `checked) $(mkIdent `imageSize) args cd pre))
+    deploys $eq $fuses $(mkIdent `upperCheck) $(mkIdent `checked) $(mkIdent `imageSize) args cd pre))
 
 end Tarn.Tx.Constructor
