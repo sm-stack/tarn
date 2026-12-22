@@ -1,9 +1,11 @@
 /- The rules of `Tx/Rules`, `Tx/Frame` and `Tx/Triples` on small sources: each
    kind of field reads what was put in it and keeps its neighbours, mapping
    slots under a visible hypothesis, all five checked operations, a transient
-   word, a SELFDESTRUCT in a postcondition, and `vcgen`. -/
+   word, a SELFDESTRUCT in a postcondition, and `vcgen`. And a callee that
+   calls back, by `Tx/Reenter`. -/
 import Tarn.Tx.Triples
 import Tarn.Tx.Frame
+import Tarn.Tx.Reenter
 import Tarn.Tx.Dispatch
 import Tarn.Surface.StdDo
 
@@ -206,6 +208,36 @@ example :
       | .halts => cd.static = true
       | _ => False := by
   simp +contextual only [close, Pot.owner.get, Pot.shut.set, Pot.owner.of, Pot.shut.of, tx_wp, tx_frame]
+
+/-! A contract that is called back in the middle of its call. -/
+
+/-- Adds to the total and pays before it returns. -/
+def join (n : U256) : Tx (List Nat) := tarn_do
+  let old ← Pot.total.get
+  let total ← old + n
+  Pot.total.set total
+  let r ← Tx.call 7 0 9 []
+  succeed r
+  return []
+
+def Grown (n : Nat) (s : Own) : Prop := n ≤ s.slot 1 % W
+
+theorem join_grows (n : Nat) (cd : TxCall) (s : Own) (before : Grown n s) :
+    Run.wp (Preserves (Grown n)) (join (Word256.read cd.toCall 0) cd s) (Leaves (Grown n)) := by
+  unfold Grown at before
+  simp +contextual only [join, Pot.total.get, Pot.total.set, Grown, Nat.le_add_right_of_le before, tx_wp, tx_frame]
+
+/-- Nothing is assumed of the total. The callee may call `join`, that call's
+    callee may too, and nobody else writes. -/
+theorem join_reentered (n : Nat) (before : Grown n s) :
+    Run.wp (Reentered fun cd => join (Word256.read cd.toCall 0) cd) (join (Word256.read cd.toCall 0) cd s)
+      (Leaves (Grown n)) :=
+  Run.wp_reentered (fun {s t} same h => by unfold Grown; rwa [same.slot 1 (by decide)]) (join_grows n)
+    (join_grows n cd s before)
+
+/-- Such callees exist: this one calls back a contract that writes slot 1. -/
+example : Reentered (fun _ s => .pure [] (s.sstore 1 5)) (.call 7 0 9 []) s (.ok [] (s.sstore 1 5).store []) :=
+  .next (.call (cd := cd) .returns rfl) (.still ⟨fun _ _ => rfl,fun _ _ => rfl⟩)
 
 /-! The same rules as triples. -/
 

@@ -2,12 +2,15 @@
    each payee and each child answers. A callee may call back in the middle of
    a loop. What is assumed of that is `Preserves (Booked n)`: it does not
    lower the amount booked as paid. `books_last` proves the same of every call
-   of this contract. That the chain keeps the assumption, and which address
+   of this contract, so the assumption holds of a callee that can only call
+   the contract back (`Reentered`), and the claims with that name drop it.
+   That the chain lets nobody else write the storage, and which address
    CREATE2 gives, is not claimed here. Nothing is said of ether. -/
 import Statements
 import Tarn.Tx.Inverse
 import Tarn.Tx.Rules
 import Tarn.Tx.Frame
+import Tarn.Tx.Reenter
 
 set_option maxRecDepth 16000
 
@@ -137,6 +140,23 @@ theorem books_last (n : Nat) (cd : TxCall) (s : Own) (before : Booked n s) :
   · exact payOne_booked cd s n xs.1 xs.2.1 xs.2.2.1 before
   · exact makeAll_booked cd s n xs.1 xs.2.1 xs.2.2.1 before
 
+private theorem booked_same {n : Nat} {s t : Own} (same : Own.Same s t) (h : Booked n s) : Booked n t := by
+  unfold Booked
+  rwa [same.slot Book.paid (by decide)]
+
+/-- The contract against itself: callees may call any method, and those may
+    call out again. -/
+theorem books_reentered (n : Nat) (cd : TxCall) (s : Own) (before : Booked n s) :
+    Run.wp (Reentered dispatch) (dispatch cd s) (Leaves (Booked n)) :=
+  Run.wp_reentered booked_same (books_last n) (books_last n cd s before)
+
+/-- `payAll_booked` for such callees. -/
+theorem payAll_reentered (cd : TxCall) (s : Own) (n : Nat) (to : CallArray Address) (amounts : CallArray U256)
+    (before : Booked n s) :
+    Run.wp (Reentered dispatch) ((payAll to amounts >>= fun total => pure [total.val]) cd s)
+      (PaidAll cd s n to amounts) :=
+  Run.wp_reentered booked_same (books_last n) (payAll_booked cd s n to amounts before)
+
 /-! ### The runtime
 
 It carries the child's code after its own. The first two are calls in
@@ -164,6 +184,19 @@ theorem runtime_books (n : Nat) (cd : TxCall) (s : Own) (before : Booked n s) :
     ∃ r, Runs cd s (Verified.code ++ Child.code) r ∧ Run.wp (Preserves (Booked n)) r (Leaves (Booked n)) :=
   ⟨_,Verified.bytecode cd s,books_last n cd s before⟩
 
+/-- `runtime_payAll` and `runtime_books` with nothing assumed of a callee but
+    that it writes the storage only by calling the contract. -/
+theorem runtime_reentered (cd : TxCall) (s : Own) (n : Nat) (before : Booked n s) :
+    (∃ r, Runs cd s (Verified.code ++ Child.code) r ∧ Run.wp (Reentered dispatch) r (Leaves (Booked n))) ∧
+    ∀ vs (_ : ABI.Canonical dispatch.methods[0] vs),
+      let sent := External.input dispatch.methods[0] vs cd
+      let xs := ABI.decodeArgs dispatch.methods[0].params vs
+      ∃ r, Runs sent s (Verified.code ++ Child.code) r ∧
+        Run.wp (Reentered dispatch) r (PaidAll sent s n (External.list xs.1) (External.list xs.2.1)) :=
+  ⟨⟨_,Verified.bytecode cd s,books_reentered n cd s before⟩,fun vs ok =>
+    External.encodedCall_wp dispatch.distinct (List.getElem_mem _) ok cd s (.inl rfl) (Verified.bytecode _ s)
+      (payAll_reentered _ s n _ _ before)⟩
+
 /-- info: 'PayoutsSpec.runtime_payAll' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms runtime_payAll
 
@@ -172,5 +205,8 @@ theorem runtime_books (n : Nat) (cd : TxCall) (s : Own) (before : Booked n s) :
 
 /-- info: 'PayoutsSpec.runtime_books' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms runtime_books
+
+/-- info: 'PayoutsSpec.runtime_reentered' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms runtime_reentered
 
 end PayoutsSpec

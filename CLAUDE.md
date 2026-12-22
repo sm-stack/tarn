@@ -252,7 +252,7 @@ and `tarn audit [runtime]`. The default runtime is `out/Witness.hex`.
    `Boundary`, `Copy`, `Control`, `Counted`, `Loop`, `Turns`, `Countdown`, `Recover`, `Open`, `Code`, `Create`, `Flow`, `Fuse`,
    `Export`, `Generate`,
    normalization and the Rust optimizer produce or check witnesses. `Inverse`,
-   `Cases`, `Questions` and `Patch` serve the Spec and Negative files of projects,
+   `Cases`, `Reenter`, `Questions` and `Patch` serve the Spec and Negative files of projects,
    and so do `Rules`, `Frame`, `Triples` and `RuleSets`: prove a claim about a
    source with `simp only [f, tx_wp, tx_frame]` and keep a `Pairwise` hypothesis
    over mapping slots in its statement. State a final claim as `Run.wp allowed ..`,
