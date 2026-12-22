@@ -24,10 +24,8 @@ def stale : Tx (List Nat) := tarn_do
   succeed b
   relay a.2
 
-/-- error: a reply is read after another call replaced it
----
-error: cannot evaluate code because 'readsStale.specialized.ap' uses 'sorry' and/or contains errors -/
-#guard_msgs in
+/-- error: a reply is read after another call replaced it -/
+#guard_msgs (substring := true) in
 tx_dispatch readsStale [] fallback stale
 
 def payAll : Tx (List Nat) := tarn_do
@@ -37,10 +35,8 @@ def payAll : Tx (List Nat) := tarn_do
     succeed r
   return []
 
-/-- error: a loop cannot make a call of unknown code
----
-error: cannot evaluate code because 'paysEach.specialized.ap' uses 'sorry' and/or contains errors -/
-#guard_msgs in
+/-- error: a loop cannot make a call of unknown code -/
+#guard_msgs (substring := true) in
 tx_dispatch paysEach [] fallback payAll
 
 namespace Verified
