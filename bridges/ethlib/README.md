@@ -477,10 +477,10 @@ this directory, lists what each says. The conclusions use `SameOutcome`,
 `World` and `seen`, which are equations about fields of EthLib's state, and no
 definition of the template file but `Gives`, which is a premise. An entry
 without `receive` and `fallback` is one with them by `External.dispatch_route`.
-The premises that remain are `Started`, `Carries` for the messages that come
-back, success of the frame and, for the child, that the hash of its runtime is
-not that of empty code. A creation with value, one by CREATE and what happens
-to the child afterwards are not covered.
+The head of the file lists every premise. The main ones are `Started`,
+`Carries` for the messages that come back, success of the frame and, for the
+child, that the hash of its runtime is not that of empty code. A creation with
+value, one by CREATE and what happens to the child afterwards are not covered.
 
 ### A vault under a lock
 

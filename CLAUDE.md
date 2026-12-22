@@ -141,7 +141,8 @@ stateless or stateful, from the project's directory or from a Lake package:
 - `axioms` enters every proof. An axiom other than `propext`, `Quot.sound` and
   `Classical.choice` is an error with exit code 1. `Classical.choice` is one
   too under `--strict-axioms`, which claims in `Verified` and `Created` always
-  have, and there an edited pinned module in the closure is an error as well.
+  have, and there an edited pinned module among the imports and a toolchain
+  other than the library's are errors as well.
   The `#guard_msgs` pins stay beside it.
 
 It replays no proof: `tarn audit` and `leanchecker --fresh` do. The current

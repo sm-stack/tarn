@@ -775,9 +775,10 @@ module, and warns of each one outside the pinned library. Put the module
 first: `Main`, a module under `src/`, or `Statements` for
 `Statements.Verified.bytecode` after `tarn verify`. The command exits with
 an error if the proof rests on an axiom other than `propext`, `Quot.sound`
-and `Classical.choice`. `--strict-axioms` refuses `Classical.choice` too.
-It replays no proof, which `tarn audit` does for the theorems listed in
-`Tarn.toml`.
+and `Classical.choice`. `--strict-axioms`, which claims in `Verified` always
+have, refuses `Classical.choice` too, and also an edited pinned module among
+the imports and a toolchain other than the library's. It replays no proof,
+which `tarn audit` does for the theorems listed in `Tarn.toml`.
 
 The **Safety notes (unchecked & wrapping)** section points to source
 locations for `unchecked do`, wrapping `Word` uses, wrapping operators and

@@ -1,6 +1,6 @@
 use super::*;
 
-const PIN: &str = include_str!("../../formal/lean-toolchain");
+pub(super) const PIN: &str = include_str!("../../formal/lean-toolchain");
 const GIT_FORMAL: &str = ".tarn/.lake/packages/tarn/formal";
 
 impl Project {
