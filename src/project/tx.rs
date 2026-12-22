@@ -92,7 +92,7 @@ impl TxProject {
         let trace = run_command(
             Command::new("lake")
                 .args(["env", "lean", "--run", ".lake/TxExport.lean"])
-                .arg(env::current_exe()?)
+                .arg(own_exe()?)
                 .args(["lean", "../out/Witness.graph", "../out", "Witness"])
                 .args(["--verify-ir", "--runs", &runs.to_string()]),
         )?;

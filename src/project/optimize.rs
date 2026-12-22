@@ -902,7 +902,7 @@ impl Project {
         let library = cache::Key::library(self)?;
         let layout_cache = (!self.no_cache).then_some(&library);
         let mut project = library.clone();
-        project.file(env::current_exe()?)?;
+        project.add(fs::read(own_exe()?)?);
         for path in sources()? {
             project.file(path)?;
         }
@@ -910,7 +910,7 @@ impl Project {
         let lean = LeanSlots(Mutex::new(self.jobs.min(2)), Condvar::new());
         let trial = |placement: &str, module: &str, flags: &str| -> Result<SplitCandidate> {
             let out = tempfile::tempdir_in(tmp)?.keep();
-            let mut cmd = Command::new(env::current_exe()?);
+            let mut cmd = Command::new(own_exe()?);
             cmd.env("TARN_VERIFY_IR", "1")
                 .args(["__candidate", &format!("{module}.graph")])
                 .arg(&out)
@@ -1130,7 +1130,7 @@ impl Project {
             let mut seeds = vec![("bounded", "--simplify 0".to_owned())];
             while let Some((label, extra)) = seeds.pop() {
                 let out = tmp.path().join(label);
-                let mut cmd = Command::new(env::current_exe()?);
+                let mut cmd = Command::new(own_exe()?);
                 cmd.env("TARN_VERIFY_IR", "1")
                     .args(["__candidate", "Export.graph"])
                     .arg(&out)
@@ -1357,7 +1357,7 @@ impl Project {
                         continue;
                     }
                     let out = tmp.path().join(format!("{module}-{i}"));
-                    let mut cmd = Command::new(env::current_exe()?);
+                    let mut cmd = Command::new(own_exe()?);
                     cmd.env("TARN_VERIFY_IR", "1").arg("__candidate")
                         .arg(format!("{module}.graph"))
                         .arg(&out)
@@ -1659,7 +1659,7 @@ impl Project {
                     let input = tmp.path().join(format!("inline-{i}.graph"));
                     let out = tmp.path().join(format!("inline-{i}"));
                     fs::write(&input, text)?;
-                    let mut cmd = Command::new(env::current_exe()?);
+                    let mut cmd = Command::new(own_exe()?);
                     cmd.env("TARN_VERIFY_IR", "1")
                         .arg("__candidate")
                         .arg(&input)
@@ -1810,7 +1810,7 @@ impl Project {
                 // when a proof budget forced a cut below the protocol limit.
                 let emit = |objects: bool| -> Result<PathBuf> {
                     let out = tmp.path().join(if objects { "objects" } else { "frames" });
-                    let mut cmd = Command::new(env::current_exe()?);
+                    let mut cmd = Command::new(own_exe()?);
                     cmd.env("TARN_VERIFY_IR", "1").args(["__candidate", "Export.graph"])
                         .arg(&out)
                         .args(DEV[1].split_whitespace())

@@ -1,3 +1,3 @@
 .PHONY: check
 check:
-	cd ../.. && cargo test --release --test project osaka_rom -- --ignored --exact --nocapture
+	cd ../.. && cargo test --release --workspace --test project osaka_rom -- --ignored --exact --nocapture

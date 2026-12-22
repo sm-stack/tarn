@@ -314,6 +314,16 @@ fn strict_candidate_failure_classification() {
     assert!(!fatal_candidate(Some(101), "panicked", false, false));
 }
 
+/// The binary that is running, to start again or to hash. A build may
+/// replace its file meanwhile: Linux then reads the path as
+/// "tarn (deleted)", while `/proc` still opens the running one.
+fn own_exe() -> Result<PathBuf> {
+    if cfg!(target_os = "linux") {
+        return Ok(format!("/proc/{}/exe", std::process::id()).into());
+    }
+    Ok(env::current_exe()?)
+}
+
 fn run_command(cmd: &mut Command) -> Result<Vec<u8>> {
     let out = cmd
         .output()
