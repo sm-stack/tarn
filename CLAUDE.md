@@ -226,10 +226,11 @@ and `tarn audit [runtime]`. The default runtime is `out/Witness.hex`.
    `Export`, `Generate`,
    normalization and the Rust optimizer produce or check witnesses. `Inverse`,
    `Cases` and `Patch` serve the Spec and Negative files of projects. The
-   public claim names the source directly. `Bridge.Token` and
-   `Bridge.Vault` are separate Osaka refinements. Matching,
+   public claim names the source directly. `Bridge.Token`,
+   `Bridge.Vault` and `Bridge.Deploy` are separate Osaka refinements. Matching,
    Separation and Enabled remain hypotheses, along with funding for the exact
-   execution result. `Bridge.Vault` also has `Outer` and `Faithful`.
+   execution result. `Bridge.Vault` also has `Outer` and `Faithful`,
+   and `Bridge.Deploy` has `Builds` for the frame of the child's constructor.
 
 Tx audit checks **73 pins** (27 stateless plus 46 additional). The
 additional pins include shared proof modules that introduce syntax or

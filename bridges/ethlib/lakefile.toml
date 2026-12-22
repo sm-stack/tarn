@@ -44,3 +44,24 @@ roots = ["Safe", "SafeSpec"]
 # import two that are called Verified. `make -C tests/router check` compares.
 [[lean_lib]]
 name = "SafeWitness"
+
+[[lean_lib]]
+name = "Wallet"
+srcDir = "../../tests/factory/wallet/formal"
+roots = ["Wallet", "WalletSpec"]
+
+[[lean_lib]]
+name = "Factory"
+srcDir = "../../tests/factory/factory/formal"
+roots = ["Factory", "WalletCode", "FactorySpec"]
+
+# The same for the wallet, its constructor and the factory of tests/factory,
+# compared by `make -C tests/factory check`.
+[[lean_lib]]
+name = "WalletWitness"
+
+[[lean_lib]]
+name = "WalletCreation"
+
+[[lean_lib]]
+name = "FactoryWitness"

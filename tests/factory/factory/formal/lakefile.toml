@@ -1,0 +1,15 @@
+name = "factory"
+defaultTargets = ["Statements"]
+
+[[require]]
+name = "tarn"
+path = "../../../../formal"
+
+[[lean_lib]]
+name = "Statements"
+roots = ["Main", "Factory", "WalletCode", "Statements", "Witness"]
+
+# Checked by name, and again only when something they import changes.
+[[lean_lib]]
+name = "Checks"
+roots = ["FactorySpec", "Negative"]

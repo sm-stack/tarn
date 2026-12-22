@@ -1,0 +1,14 @@
+{"version": 1,
+ "fields":
+ [{"type": "uint256",
+   "slot": 0,
+   "offset": 0,
+   "name": "count",
+   "mappingBase": null,
+   "bytes": 32},
+  {"type": "mapping(address=>address)",
+   "slot": 1,
+   "offset": 0,
+   "name": "owners",
+   "mappingBase": 1,
+   "bytes": 32}]}

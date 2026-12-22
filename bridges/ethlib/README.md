@@ -30,7 +30,7 @@ and proves its empty return decodes correctly. This standalone package needs nei
 
 `make check-bridge` fails if `.upstream/` is missing. Otherwise it runs
 `lake build` in `bridges/ethlib/`, including [regression tests](Bridge/Examples.lean)
-and [212 axiom checks](AxiomsCheck.lean) using `#guard_msgs`. It then runs
+and [221 axiom checks](AxiomsCheck.lean) using `#guard_msgs`. It then runs
 `lake env leanchecker --fresh --verbose AxiomsCheck` over the entire
 stateless and stateful import closure. The offline
 `make check` target runs separately. To repeat just the axiom checks after
@@ -358,6 +358,31 @@ with CREATE2 and calls it, and the child destroys itself. `answered` and
 `lives` apply the theorems to it, and `born_and_gone` reads from EthLib's
 state that the child has its code to the end and is on the list to delete.
 The address was computed by the kernel from EthLib's `create2Address`.
+
+### A factory and its wallets
+
+[Bridge.Deploy](Bridge/Deploy.lean) applies this to the factory of
+[tests/factory](../../tests/factory/README.md). `Deploy.deployed` takes a frame
+of the factory's proved runtime that ran `deploy(salt, owner)` and did not
+fail. It gives:
+
+* the one word returned, `create2At` of the factory, the salt and the initcode
+  with the owner after it,
+* the final `World`, in which the factory's mapping has the owner under that
+  address,
+* `Born`: at some frame of the run the address had no nonce and no code, and
+  right after the creation it has the wallet's runtime `WalletRun.code`, the
+  owner in slot 0 and zero in every other slot.
+
+`WalletRun.bytecode` says what that runtime does. The premises are
+`Execution`, `Discipline`, the shape of the call and `Builds` of each creation
+in the run. `Born` is not a claim about the end of the frame or of the
+transaction. No EthLib run of this code is constructed. The calls in revm are
+the test that such runs exist, and [MakeExample](Bridge/MakeExample.lean) is
+the concrete run for the theorems underneath.
+
+[WalletRun](Bridge/WalletRun.lean) proves the three bytecode theorems again
+from copies of the witnesses, which `make -C tests/factory check` compares.
 
 ### Reentrancy
 
