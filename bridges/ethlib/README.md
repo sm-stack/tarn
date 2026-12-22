@@ -32,7 +32,7 @@ and proves its empty return decodes correctly. This standalone package needs nei
 optimizer, generates the witnesses of `tests/erc20`, `tests/router` and
 `tests/factory` where they are, since none is checked in, and runs
 `lake build` in `bridges/ethlib/`, including [regression tests](Bridge/Examples.lean)
-and [225 axiom checks](AxiomsCheck.lean) using `#guard_msgs`. It then runs
+and [239 axiom checks](AxiomsCheck.lean) using `#guard_msgs`. It then runs
 `lake env leanchecker --fresh --verbose AxiomsCheck` over the entire
 stateless and stateful import closure. The offline
 `make check` target runs separately. To repeat just the axiom checks after
@@ -349,7 +349,8 @@ output as data, or none where no child ran.
 Keccak-256, so a Spec about the source can use it. `factory_installs` is for a
 creation without value. Its premise `Builds` asks `Env`, `Matches` and
 `Discipline` of the initcode's own frame. `plain_builds` proves it for an
-initcode that passes `plainCode`, its arguments included. As in
+[scanned](#which-code-needs-no-assumption) initcode, whatever its arguments
+are. As in
 [Creation messages](#creation-messages), the hash of the returned code must
 not be that of empty code.
 
@@ -379,14 +380,14 @@ fail. It gives:
   owner in slot 0 and zero in every other slot.
 
 `WalletRun.bytecode` says what that runtime does. The premises are
-`Started`, a chain function without code (`inspect` copies some), the shape of
-the call and `Builds` of each creation of the wallet's initcode in the run.
-`Deploy.builds` proves the last for an owner whose 32 bytes pass `bareCode`.
-For the others it stays a hypothesis: the owner stands behind the initcode,
-nothing jumps there, and the scan cannot tell. `Born` is not a claim about the end of the frame or of the
-transaction. No EthLib run of this code is constructed. The calls in revm are
-the test that such runs exist, and [MakeExample](Bridge/MakeExample.lean) is
-the concrete run for the theorems underneath.
+`Started`, a chain function without code (`inspect` copies some) and the shape
+of the call. Nothing is asked of the constructor's own frame: `Deploy.scanned`
+holds for every owner, although the owner's 32 bytes stand behind the initcode
+and may be any instruction. `Born` is not a claim about the end of the frame or
+of the transaction. No EthLib run of this code is constructed. The calls in
+revm are the test that such runs exist, and
+[MakeExample](Bridge/MakeExample.lean) is the concrete run for the theorems
+underneath.
 
 [WalletRun](Bridge/WalletRun.lean) proves the three bytecode theorems again
 from the projects' own `Wallet.Witness`, `Wallet.Creation` and
@@ -413,30 +414,83 @@ DELEGATECALL and CALLCODE, which run foreign code as the account itself.
 
 `Faithful` and `Outer` are hypotheses about the messages that come back to the
 contract. Each runs the proved code (no precompile address, no code changed by
-EIP-7702), and has an `Env`, `Matches` and `Discipline` of its own. The last
-two come from the code alone where it has no closed STATICCALL.
-[Scan](Bridge/Scan.lean) has the test `plainCode`, one pass that skips the
-data of each PUSH and takes a STATICCALL only right after a PUSH of a gas
-other than `W - 1`, and `plain_matches`, `plain_discipline`, `plain_faithful`
-and `Started.outer` for a code that passes. A code with an EXTCODECOPY passes
-`plainCode true`, and then the chain function must have no code. A code with
-neither byte passes `bareCode`. `Env` holds of
-every message (`env`). What is left is `Carries`: the message runs this code
-and no precompile. `Trace.faithful` proves it for a concrete run.
+EIP-7702), and has an `Env`, `Matches` and `Discipline` of its own. `fits` is
+the condition of the bytecode theorem on a call. It is `True` for most
+contracts. One with immutables asks that `codeAt` has the account's code, and
+the scan gives that for each message. What is left is `Carries`: the message
+runs this code and no precompile. `Trace.faithful` proves it for a concrete run.
+
+An invariant is asked for in two strengths. `Keeps` is about where a call
+starts and ends, which is all that `invariant_sound` needs. `Invariant` adds
+that it holds wherever the contract asks, and `invariant_run` then gives that
+of the frame too. A run that fails may stop between two writes, and EthLib then
+restores the state it started from.
+
 [LockExample](Bridge/LockExample.lean) fills `Locks` and `Outer` together: a
 contract of 31 bytes takes a transient lock and calls an account that calls it
 back. `LockExample.unchanged` is `locked_run` at that frame, and
-`LockExample.reentered` shows that a message to the contract is inside. The invariant is stated at
-questions and at the end of a run that commits. A run that fails may stop
-between two writes, and EthLib then restores the state it started from.
+`LockExample.reentered` shows that a message to the contract is inside.
+
+### Which code needs no assumption
+
+`Matches` and `Discipline` come from the code alone where no run reaches a
+closed STATICCALL. [Scan](Bridge/Scan.lean) decides it in one pass, which skips
+the data of each PUSH and takes a STATICCALL only right after a PUSH of a gas
+other than `W - 1`. `Scanned copies code` is what `plain_matches`,
+`plain_discipline`, `plain_faithful`, `plain_builds` and `Started.outer` ask
+for. There are two ways to it.
+
+| Test | Of | What it reads |
+| --- | --- | --- |
+| `tightCode copies front` | A front of the code, `Scanned.front` | Nothing behind the front. Each jump has to follow a PUSH of a place inside, and the last instruction may not fall through |
+| `plainCode copies code` | All of it, `Scanned.whole` | Every byte but those between an instruction that does not fall through and the next JUMPDEST |
+
+With `tightCode` the bytes behind may be anything: immutable words, an owner,
+the image of a child. 0xfa, 0x3c and JUMPDEST in them change nothing
+(`LockExample.untouched`). A code that jumps to a place from deeper in the
+stack, as the return of an internal function does, has only `plainCode`, where
+a JUMPDEST behind the code counts as reached. The vault, the factory and the
+wallet's constructor below pass `tightCode`.
+
+A code with an EXTCODECOPY passes with `copies`, and then the chain function
+must have no code. A code with a closed STATICCALL, such as one to a pinned
+satellite, passes neither test, and `Matches` and `Discipline` stay hypotheses.
+`Env` holds of every message (`env`).
+
+### Templates
+
+[Template](Bridge/Template.lean) has the theorems to instantiate for a
+contract. They take facts about each method of the dispatch table, about
+`receive` and about `fallback`, and the source's claim about the call.
+
+| Theorem | Facts for each method | Conclusion |
+| --- | --- | --- |
+| `Template.locked_run` | `Locks` | The frame returned what the source says, and `World`: EthLib's storage, transient storage, balance and logs are those of the source's final state |
+| `Template.locked_sound` | `Locks` | A message sent under the lock leaves each slot of both storages as it was and logs nothing in the contract's name |
+| `Template.invariant_run` | `Keeps I` | As the first, under `Preserves I`, and `I` of EthLib's final storage |
+| `Template.invariant_sound` | `Keeps I` | Any message keeps `I` |
+| `Template.create2_installs` | The child's constructor | Right after a CREATE2 without value: the address of EIP-1014, no contract there before, the runtime and each slot now |
+| `Template.factory_run` | The same | The frame of the factory returned what the source says, with an address of which all of this holds |
+
+`tarn inspect --claim Bridge.Template.Osaka.Tx.Template.locked_run`, from
+this directory, lists what each says. The conclusions use `SameOutcome`,
+`World` and `seen`, which are equations about fields of EthLib's state, and no
+definition of the template file but `Gives`, which is a premise. An entry
+without `receive` and `fallback` is one with them by `External.dispatch_route`.
+The premises that remain are `Started`, `Carries` for the messages that come
+back, success of the frame and, for the child, that the hash of its runtime is
+not that of empty code. A creation with value, one by CREATE and what happens
+to the child afterwards are not covered.
 
 ### A vault under a lock
 
 [Bridge.Vault](Bridge/Vault.lean) applies this to the ether vault of
 [tests/router](../../tests/router/README.md), whose `withdraw` pays with a
 CALL that forwards all gas. `Vault.locks` is the source's side of the lock.
-`Vault.untouched` is `locked_sound` for its runtime: while the lock is 1, no
-message changes the vault's storage or logs in its name. `Vault.withdrawal`
+`Vault.untouched` is `Template.locked_sound` for its runtime: while the lock is
+1, no message changes the vault's storage or logs in its name.
+`Vault.reopened` is `Template.invariant_sound` for "the lock is open": a message
+that finds it open leaves it open, though it is closed where the vault pays. `Vault.withdrawal`
 says of a `withdraw` frame that did not fail that the caller's balance and the
 total fell by the amount once, the lock is open and one event was added,
 whoever was paid. Its premises are `Started`, a call of the right shape, that

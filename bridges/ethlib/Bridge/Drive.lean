@@ -322,7 +322,7 @@ private theorem sent_in {e z c : Frame} {msg : Msg} (tr : Trace H e z) (h : Sent
 theorem Trace.faithful {root z : Frame} {code : List Nat} {b : Address}
     (tr : Trace (fun msg => msg.currentTarget = b → code = bytes msg.code) root z)
     {c c' : Frame} {msg msg' : Msg} (sent : Sent root c msg) (inner : Inner c msg c' msg')
-    (aim : Aimed b c' msg') : Faithful code c' msg' := by
+    (aim : Aimed b c' msg') : Faithful (fun _ => True) code c' msg' := by
   have known := sent_in tr sent
   clear sent
   induction inner with
@@ -332,7 +332,7 @@ theorem Trace.faithful {root z : Frame} {code : List Nat} {b : Address}
     case inr => cases launch.target.symm.trans (born_iff p).1
     refine ⟨(plain_iff p).2.2,known.1 aim.1,fun s enters => ?_⟩
     rw [enters_only p enters]
-    refine ⟨callOf _,env _ _ _ _,fun z run => ?_⟩
+    refine ⟨callOf _,env _ _ _ _,trivial,fun z run => ?_⟩
     rw [tr.only run]
     exact ⟨tr.matches (fun _ => rfl) _,tr.discipline⟩
   | deeper enters sent _ ih =>

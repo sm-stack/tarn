@@ -4,7 +4,16 @@
    takes a STATICCALL (0xfa) only right after a PUSH of a gas other than
    `W - 1`, which makes the call a question. An EXTCODECOPY (0x3c) is one
    too where the chain function has no code. The scan says nothing about the
-   code that the frame calls or creates. -/
+   code that the frame calls or creates.
+
+   The pass follows control flow in two ways. After an instruction that does
+   not fall through it reads nothing until the next JUMPDEST. And where each
+   jump of a code goes to a PUSH before it that names a place inside, and the
+   last instruction does not fall through, no run leaves the code: whatever
+   is appended to it, immutable words, an owner or the image of a child, may
+   have any bytes (`tightCode`). A jump whose place comes from deeper in the
+   stack is not followed. A code with one has only `plainCode`, for which a
+   JUMPDEST in the appended bytes counts as reached. -/
 import Bridge.Reentry
 import Bridge.Factory
 
@@ -12,22 +21,44 @@ namespace Osaka.Tx
 open EthLib.Base EthLib.Execution.Evm EthLib.Execution.State Tarn.Tx
 open Tarn hiding Address U256 Bytes32
 
-/-- The instruction pushes a gas that no closed call has. -/
-def opens (l : List Nat) : Bool :=
+/-- What the scan knows at a byte: no run gets there, or one may, and `top`
+    is the word that a PUSH right before it left on the stack. -/
+inductive Spot where
+  | dead
+  | live (top : Option Nat)
+
+/-- The word that the instruction pushes. -/
+def putWord (l : List Nat) : Option Nat :=
   match decode l with
-  | some (.push v, _) => !(v == W - 1)
-  | _ => false
+  | some (.push v, _) => some v
+  | _ => none
 
-/-- The scan. `n` bytes of PUSH data are still to skip, and `gas` says that
-    the instruction before them `opens` a call. -/
-def plainFrom (copies : Bool) : List Nat → (n : Nat) → (gas : Bool) → Bool
-  | [], _, _ => true
-  | _ :: t, n+1, gas => plainFrom copies t n gas
-  | b :: t, 0, gas => (!(b == 0xfa) || gas) && (!(b == 0x3c) || copies) &&
-      plainFrom copies t (width b) (opens (b :: t))
+/-- STOP, JUMP, RETURN, REVERT, INVALID and SELFDESTRUCT do not fall through. -/
+def stops (b : Nat) : Bool := b == 0 || b == 0x56 || b == 0xf3 || b == 0xfd || b == 0xfe || b == 0xff
 
-/-- No instruction is a closed STATICCALL, nor an EXTCODECOPY unless `copies`. -/
-def plainCode (copies : Bool) (l : List Nat) : Bool := plainFrom copies l 0 false
+/-- No closed STATICCALL, no EXTCODECOPY unless `copies`, and with a `size`
+    no jump except to a known place below it. -/
+def allowed (copies : Bool) (size : Option Nat) (b : Nat) (top : Option Nat) : Bool :=
+  (!(b == 0xfa) || top.any fun v => !(v == W - 1)) && (!(b == 0x3c) || copies) &&
+    (!(b == 0x56 || b == 0x57) || size.all fun n => top.any fun v => Nat.blt v n)
+
+/-- The scan. `n` bytes of PUSH data are still to skip. With a `size` the
+    code must end where nothing falls through. -/
+def scan (copies : Bool) (size : Option Nat) : List Nat → (n : Nat) → Spot → Bool
+  | [], _, .live _ => size.isNone
+  | [], n, .dead => size.isNone || n == 0
+  | _ :: t, n+1, s => scan copies size t n s
+  | b :: t, 0, .live top => allowed copies size b top &&
+      scan copies size t (width b) (bif stops b then .dead else .live (putWord (b :: t)))
+  | b :: t, 0, .dead => bif b == 0x5b then scan copies size t 0 (.live none)
+      else scan copies size t (width b) .dead
+
+/-- No instruction that can run is a closed STATICCALL, nor an EXTCODECOPY
+    unless `copies`. This is a test of the account's whole code. -/
+def plainCode (copies : Bool) (l : List Nat) : Bool := scan copies none l 0 (.live none)
+
+/-- The same, and no run leaves `l`. This is a test of the front of a code. -/
+def tightCode (copies : Bool) (l : List Nat) : Bool := scan copies (some l.length) l 0 (.live none)
 
 example : plainCode true [0xfa] = false := by decide +kernel
 example : plainCode false [0x60,1,0x3c] = false := by decide +kernel
@@ -38,40 +69,169 @@ example : plainCode true (0x7f :: bytesOf 32 (W-1) ++ [0xfa]) = false := by deci
 example : plainCode true [0x60,1,0x80,0xfa] = false := by decide +kernel
 example : plainCode true [0x60,1,0x5b,0xfa] = false := by decide +kernel
 example : plainCode true (0x7f :: bytesOf 32 (W-2) ++ [0xfa]) = true := by decide +kernel
+-- Behind a STOP nothing runs before the next JUMPDEST, in no PUSH data.
+example : plainCode false [0x00,0xfa,0x3c] = true := by decide +kernel
+example : plainCode false [0x00,0x60,0x5b,0xfa] = true := by decide +kernel
+example : plainCode false [0x00,0x5b,0xfa] = false := by decide +kernel
+example : plainCode false [0x01,0xfa] = false := by decide +kernel
+-- `tightCode` refuses a jump out of the code, one to a place it does not
+-- know, a code that falls out of its end and one that ends in PUSH data.
+example : tightCode false [0x60,3,0x56,0x5b,0x00] = true := by decide +kernel
+example : tightCode false [0x60,5,0x56,0x5b,0x00] = false := by decide +kernel
+example : tightCode false [0x60,3,0x80,0x56,0x5b,0x00] = false := by decide +kernel
+example : tightCode false [0x60,3,0x60,1,0x80,0x57,0x00] = false := by decide +kernel
+example : tightCode false [0x60,3,0x56,0x5b] = false := by decide +kernel
+example : tightCode false [0x00,0x61,0] = false := by decide +kernel
+example : tightCode false [0x60,3,0x56,0x5b,0xfa,0x00] = false := by decide +kernel
 
-variable {copies : Bool}
+/-- What the theorems below ask of the code of an account: all of it passes
+    `plainCode`, or a front of it passes `tightCode`. -/
+def Scanned (copies : Bool) (code : List Nat) : Prop :=
+  plainCode copies code = true ∨ ∃ front tail, code = front ++ tail ∧ tightCode copies front = true
 
-private theorem skipped (l : List Nat) (n : Nat) (gas : Bool) :
-    plainFrom copies l n gas = plainFrom copies (l.drop n) 0 gas := by
+theorem Scanned.whole {copies : Bool} {code : List Nat} (ok : plainCode copies code = true) :
+    Scanned copies code := .inl ok
+
+/-- The bytes behind a tight code are free. -/
+theorem Scanned.front {copies : Bool} {code : List Nat} (ok : tightCode copies code = true)
+    (tail : List Nat) : Scanned copies (code ++ tail) := .inr ⟨_,_,rfl,ok⟩
+
+/-- `Scanned` as one scan of a front `l`. Without a `size` it is everything. -/
+private structure Read (copies : Bool) (size : Option Nat) (l tail : List Nat) : Prop where
+  full : scan copies size l 0 (.live none) = true
+  bound : size = some l.length ∨ (size = none ∧ tail = [])
+
+private theorem Scanned.read {copies : Bool} {code : List Nat} (h : Scanned copies code) :
+    ∃ size l tail, code = l ++ tail ∧ Read copies size l tail := by
+  rcases h with ok | ⟨l,tail,eq,ok⟩
+  · exact ⟨none,code,[],(List.append_nil _).symm,ok,.inr ⟨rfl,rfl⟩⟩
+  · exact ⟨_,l,tail,eq,ok,.inl rfl⟩
+
+variable {copies : Bool} {size : Option Nat}
+
+private theorem skipped (l : List Nat) (n : Nat) (s : Spot) (ok : scan copies size l n s = true) :
+    scan copies size (l.drop n) 0 s = true := by
   induction n generalizing l with
-  | zero => rfl
-  | succ n ih => cases l <;> simp [plainFrom, ih]
+  | zero => exact ok
+  | succ n ih =>
+    cases l with
+    | nil => cases s <;> cases size <;> first | rfl | cases ok
+    | cons b t => exact ih t ok
 
-private theorem jump_scan (l : List Nat) (p k d : Nat) (gas : Bool)
-    (ok : plainFrom copies l k gas = true) (hit : elem d (jumpdests l p k) = true) :
-    ∃ n, d = p+n ∧ plainFrom copies (l.drop n) 0 false = true := by
-  induction l generalizing p k gas with
+private theorem lands {t : List Nat} {s : Spot} (ok : scan copies size (0x5b :: t) 0 s = true) :
+    scan copies size (0x5b :: t) 0 (.live none) = true := by
+  cases s with
+  | dead => exact ok
+  | live top => exact ok
+
+private theorem dest_ge {d : Nat} {l : List Nat} {p k : Nat} (hit : elem d (jumpdests l p k) = true) : p ≤ d := by
+  induction l generalizing p k with
   | nil => cases k <;> cases hit
   | cons b t ih =>
-    have next (w : Nat) (g : Bool) (h : plainFrom copies t w g = true)
-        (hd : elem d (jumpdests t (p+1) w) = true) :
-        ∃ n, d = p+n ∧ plainFrom copies ((b :: t).drop n) 0 false = true := by
-      obtain ⟨n,eq,hs⟩ := ih _ _ _ h hd
+    cases k with
+    | succ k => exact Nat.le_of_succ_le (ih hit)
+    | zero =>
+      rw [jumpdests] at hit
+      split at hit
+      · rw [elem] at hit
+        split at hit
+        · rename_i eq; exact Nat.le_of_eq eq
+        · exact Nat.le_of_succ_le (ih hit)
+      · exact Nat.le_of_succ_le (ih hit)
+
+private theorem dest_lt {d : Nat} {l : List Nat} (hit : isDest l d = true) : d < l.length := by
+  suffices ∀ p k, elem d (jumpdests l p k) = true → d < p + l.length by simpa using this 0 0 hit
+  clear hit
+  induction l with
+  | nil => intro p k hit; cases k <;> cases hit
+  | cons b t ih =>
+    intro p k hit
+    rw [List.length_cons]
+    cases k with
+    | succ k => have := ih _ _ hit; omega
+    | zero =>
+      rw [jumpdests] at hit
+      split at hit
+      · rw [elem] at hit
+        split at hit
+        · omega
+        · have := ih _ _ hit; omega
+      · have := ih _ _ hit; omega
+
+private theorem jump_scan (l tail : List Nat) (p k d : Nat) (s : Spot)
+    (ok : scan copies size l k s = true) (hit : elem d (jumpdests (l ++ tail) p k) = true)
+    (inside : d < p + l.length) :
+    ∃ n, d = p+n ∧ scan copies size (l.drop n) 0 (.live none) = true := by
+  induction l generalizing p k s with
+  | nil => exact absurd (dest_ge hit) (Nat.not_le.mpr inside)
+  | cons b t ih =>
+    have inside : d < p + 1 + t.length := by rw [List.length_cons] at inside; omega
+    have next (w : Nat) (s : Spot) (h : scan copies size t w s = true)
+        (hd : elem d (jumpdests (t ++ tail) (p+1) w) = true) :
+        ∃ n, d = p+n ∧ scan copies size ((b :: t).drop n) 0 (.live none) = true := by
+      obtain ⟨n,eq,hs⟩ := ih _ _ _ h hd inside
       exact ⟨n+1, by omega, hs⟩
     cases k with
     | succ k => exact next k _ ok hit
     | zero =>
-      have tail := (Bool.and_eq_true_iff.mp ok).2
-      rw [jumpdests] at hit
+      rw [List.cons_append,jumpdests] at hit
+      have tail_ : ∃ s, scan copies size t (width b) s = true := by
+        cases s with
+        | live top => exact ⟨_,(Bool.and_eq_true_iff.mp ok).2⟩
+        | dead =>
+          rw [scan] at ok
+          cases dest : b == 0x5b with
+          | false => rw [dest] at ok; exact ⟨_,ok⟩
+          | true => rw [dest] at ok; rw [show b = 0x5b by simpa using dest]; exact ⟨_,ok⟩
+      obtain ⟨s',tail_⟩ := tail_
       split at hit
       · rename_i dest
         rw [elem] at hit
         split at hit
         · refine ⟨0,by omega,?_⟩
           subst dest
-          exact ok
-        · exact next _ _ tail hit
-      · exact next _ _ tail hit
+          exact lands ok
+        · exact next _ _ tail_ hit
+      · exact next _ _ tail_ hit
+
+private theorem split_append {n : Nat} {l h r t : List Nat} (hs : splitN n l = some (h,r)) :
+    splitN n (l ++ t) = some (h,r ++ t) := by
+  induction n generalizing l h with
+  | zero => simp [splitN] at hs ⊢; exact ⟨hs.1,by rw [hs.2]⟩
+  | succ n ih =>
+    cases l with
+    | nil => simp [splitN] at hs
+    | cons x l =>
+      rw [splitN] at hs
+      split at hs
+      · rename_i he
+        cases hs
+        rw [List.cons_append,splitN,ih he]
+      · cases hs
+
+private theorem word_append {l t : List Nat} {v : Nat} (h : putWord l = some v) :
+    ∃ n, decode (l ++ t) = some (.push v,n) := by
+  unfold putWord at h
+  split at h
+  case h_2 => cases h
+  rename_i w n dec
+  cases h
+  cases l with
+  | nil => cases dec
+  | cons b l =>
+    rw [decode] at dec
+    rw [List.cons_append,decode]
+    split at dec
+    · rename_i range
+      rw [ite_eq_left range]
+      split at dec
+      · rename_i hs
+        rw [split_append hs]
+        exact ⟨n,dec⟩
+      · cases dec
+    · rename_i range
+      rw [ite_eq_right range]
+      exact ⟨n,dec⟩
 
 /-- A frame that goes on at the same place. -/
 private structure Stays (e f : Frame) : Prop where
@@ -82,19 +242,31 @@ private structure Stays (e f : Frame) : Prop where
 private theorem Stays.trans {e f g : Frame} (h : Stays e f) (k : Stays f g) : Stays e g :=
   ⟨k.pc.trans h.pc,k.code.trans h.code,k.flags.trans h.flags⟩
 
-/-- Where a step goes on: after its instruction and `n` bytes of data, or at
-    a JUMPDEST. -/
-private structure Goes (e f : Frame) (n : Nat) : Prop where
-  code : f.code = e.code
-  flags : f.validJumpDestinations = e.validJumpDestinations
-  pc : f.running = true → f.pc = e.pc + 1 + n ∨ isValidJumpDest e.validJumpDestinations f.pc = true
-
-private theorem Stays.then {e f g : Frame} {n : Nat} (h : Stays e f) (k : Goes f g n) : Goes e g n :=
-  ⟨k.code.trans h.code,k.flags.trans h.flags,h.pc ▸ h.flags ▸ k.pc⟩
-
 private def data : Opcode → Nat
   | .push i => i.val
   | _ => 0
+
+private def ends : Opcode → Bool
+  | .stop | .jump | .return | .revert | .selfdestruct => true
+  | _ => false
+
+private def leaps : Opcode → Bool
+  | .jump | .jumpi => true
+  | _ => false
+
+/-- Where a step goes on: after its instruction and the data, or at the
+    JUMPDEST that the top of the stack names. -/
+private structure Goes (e f : Frame) (n : Nat) (stop leap : Bool) : Prop where
+  code : f.code = e.code
+  flags : f.validJumpDestinations = e.validJumpDestinations
+  pc : f.running = true → (stop = false ∧ f.pc = e.pc + 1 + n) ∨
+    (leap = true ∧ isValidJumpDest e.validJumpDestinations f.pc = true ∧
+      e.stack.val.head?.map BitVec.toNat = some f.pc)
+
+private theorem Stays.then {e f g : Frame} {n : Nat} {stop : Bool} (h : Stays e f) (k : Goes f g n stop false) :
+    Goes e g n stop false :=
+  ⟨k.code.trans h.code,k.flags.trans h.flags,fun live =>
+    .inl ((k.pc live).elim (fun ⟨a,b⟩ => ⟨a,h.pc ▸ b⟩) fun ⟨bad,_⟩ => by cases bad)⟩
 
 private theorem popped' {e f : Frame} {x : U256} (h : popWord e = .ok (x,f)) : Stays e f := by
   obtain ⟨_,-,h⟩ := bind_ok_iff.mp h; cases h; exact ⟨rfl,rfl,rfl⟩
@@ -114,118 +286,141 @@ private theorem topped' {e f : Frame} {ts : List Hash32} {n : Nat}
     obtain ⟨⟨_,_⟩,ht,h⟩ := bind_ok_iff.mp h
     cases h
     exact (popped' hx).trans (ih ht)
+private theorem top_of {e f : Frame} {x : U256} (h : popWord e = .ok (x,f)) : e.stack.val.head? = some x := by
+  rcases e with ⟨p,⟨st,hs⟩,m,k,j,g,r,msg,o,t,a,u,z⟩
+  rcases st with _|⟨y,st⟩ <;> cases h
+  rfl
+
+private theorem leapt {op : Opcode} {run : Frame → Except EvmError Frame} {e f : Frame} (jump : leaps op = true)
+    (at_ : instruction .fusaka op = some run) (h : run e = .ok f) : Goes e f 0 (ends op) true := by
+  cases op <;> cases jump <;> cases at_
+  · obtain ⟨⟨x,e1⟩,h1,h⟩ := bind_ok_iff.mp h
+    obtain ⟨e2,h2,h⟩ := bind_ok_iff.mp h
+    have all := (popped' h1).trans (charged' h2)
+    split at h <;> cases h
+    exact ⟨all.code,all.flags,fun _ => .inr ⟨rfl,all.flags ▸ ‹_›,by rw [top_of h1]; rfl⟩⟩
+  · obtain ⟨⟨x,e1⟩,h1,h⟩ := bind_ok_iff.mp h
+    obtain ⟨⟨y,e2⟩,h2,h⟩ := bind_ok_iff.mp h
+    obtain ⟨e3,h3,h⟩ := bind_ok_iff.mp h
+    have all := ((popped' h1).trans (popped' h2)).trans (charged' h3)
+    split at h
+    · cases h
+      exact ⟨all.code,all.flags,fun _ => .inl ⟨rfl,congrArg (· + 1) all.pc⟩⟩
+    split at h <;> cases h
+    exact ⟨all.code,all.flags,fun _ => .inr ⟨rfl,all.flags ▸ ‹_›,by rw [top_of h1]; rfl⟩⟩
 
 set_option maxHeartbeats 8000000 in
 private theorem goes {op : Opcode} {run : Frame → Except EvmError Frame} {e f : Frame}
-    (at_ : instruction .fusaka op = some run) (h : run e = .ok f) : Goes e f (data op) := by
-  have firstSome {α : Type} (x : α) (y : Option α) : (some x <|> y) = some x := rfl
-  have skipNone {α : Type} (y : Option α) : (none <|> y) = y := rfl
-  cases w : writes op with
-  | false =>
-    cases op <;> cases w
-    all_goals
-      simp only [instruction,stackOnlyStep,controlFlowStep,memoryDataStep,returnOpStep,
-        environmentStep,accountStep,storageStep,transientStorageStep,logOpStep,selfdestructOpStep,
-        firstSome,skipNone] at at_
-      repeat' split at at_
-      all_goals cases at_
-    all_goals try exact absurd ‹Fork.glamsterdam ≤ Fork.fusaka› (by decide)
-    all_goals
-      try simp only [binaryOp,unaryOp,ternaryOp,expStep,keccak256Step,popStep,pushN,
-        EthLib.Execution.Evm.dupN,EthLib.Execution.Evm.swapN,jumpStep,jumpiStep,jumpdestStep,
-        readFrame,readNumber,calldataloadStep,mloadStep,mstoreStep,mstore8Step,mcopyStep,copyToMemory,
-        extcodecopyStep,returnStep,revertStep,haltWithOutput,chargeGasAndMemory,chargeGas,
-        popWord,pushWord,returndatacopyStep,balanceStep,extcodesizeStep,extcodehashStep,sloadStep,
-        tloadStep,blockhashStep,blobhashStep,stopStep,bind_assoc,pure_bind] at h
-      repeat' first
-        | (obtain ⟨_, -, h⟩ := bind_ok_iff.mp h; try dsimp only at h)
-        | split at h
-        | (cases h <;> first
-            | exact ⟨rfl,rfl,fun _ => .inl rfl⟩
-            | exact ⟨rfl,rfl,fun _ => .inl (Nat.add_assoc ..).symm⟩
-            | exact ⟨rfl,rfl,fun _ => .inr (by assumption)⟩
-            | exact ⟨rfl,rfl,nofun⟩)
+    (at_ : instruction .fusaka op = some run) (h : run e = .ok f) :
+    Goes e f (data op) (ends op) (leaps op) := by
+  cases jump : leaps op with
   | true =>
-    cases op <;> try contradiction
-    case sstore =>
-      cases at_
-      obtain ⟨_,x,e1,y,e2,hx,hy,_,rest⟩ := sstoreStep_eq_ok h
-      have start := (popped' hx).trans (popped' hy)
-      have read (k) : Stays e2 (recordStorageRead (accessStorageKey e2 e2.message.currentTarget k).2
-          e2.message.currentTarget k) := by
-        unfold accessStorageKey; split <;> exact ⟨rfl,rfl,rfl⟩
-      rcases rest with ⟨e4,e5,t',gas,cost,live,write,rfl⟩ | ⟨err,_,rfl⟩
-      · have all := ((start.trans (read _)).trans ((show Stays _ _ from ⟨rfl,rfl,rfl⟩).trans (charged' gas))).trans
-          (state_charged' cost)
-        exact all.then ⟨rfl,rfl,fun _ => .inl rfl⟩
-      · exact (start.trans (read (U256.toBeBytes x))).then ⟨rfl,rfl,nofun⟩
-    case tstore =>
-      cases at_
-      obtain ⟨⟨_,_⟩,h1,h⟩ := bind_ok_iff.mp h
-      obtain ⟨⟨_,_⟩,h2,h⟩ := bind_ok_iff.mp h
-      obtain ⟨_,h3,h⟩ := bind_ok_iff.mp h
-      have all := ((popped' h1).trans (popped' h2)).trans (charged' h3)
-      split at h <;> cases h
-      exact all.then ⟨rfl,rfl,fun _ => .inl rfl⟩
-    case log =>
-      cases at_
-      obtain ⟨⟨_,_⟩,h1,h⟩ := bind_ok_iff.mp h
-      obtain ⟨⟨_,_⟩,h2,h⟩ := bind_ok_iff.mp h
-      obtain ⟨⟨_,_⟩,h3,h⟩ := bind_ok_iff.mp h
-      obtain ⟨_,h4,h⟩ := bind_ok_iff.mp h
-      have all := (((popped' h1).trans (popped' h2)).trans (topped' h3)).trans (grown' h4)
-      split at h <;> cases h
-      exact all.then ⟨rfl,rfl,fun _ => .inl rfl⟩
-    case selfdestruct =>
-      cases at_
-      unfold selfdestructStep at h
-      simp only [show ¬ Fork.fusaka ≥ .glamsterdam by decide,false_and,ite_false] at h
-      obtain ⟨⟨w,e1⟩,h1,h⟩ := bind_ok_iff.mp h
-      obtain ⟨_,-,h⟩ := bind_ok_iff.mp h
-      have start : Stays e (recordAccountRead (accessAddress e1 (toAddressMasked w)).2 (toAddressMasked w)) :=
-        (popped' h1).trans (by unfold accessAddress; split <;> exact ⟨rfl,rfl,rfl⟩)
-      rcases keepReads_eq_ok h with h | ⟨_,rfl⟩
-      · obtain ⟨_,h2,h⟩ := bind_ok_iff.mp h
+    have := leapt jump at_ h
+    cases op <;> first | exact this | cases jump
+  | false =>
+    have firstSome {α : Type} (x : α) (y : Option α) : (some x <|> y) = some x := rfl
+    have skipNone {α : Type} (y : Option α) : (none <|> y) = y := rfl
+    cases w : writes op with
+    | false =>
+      cases op <;> cases w <;> try cases jump
+      all_goals
+        simp only [instruction,stackOnlyStep,controlFlowStep,memoryDataStep,returnOpStep,
+          environmentStep,accountStep,storageStep,transientStorageStep,logOpStep,selfdestructOpStep,
+          firstSome,skipNone] at at_
+        repeat' split at at_
+        all_goals cases at_
+      all_goals try exact absurd ‹Fork.glamsterdam ≤ Fork.fusaka› (by decide)
+      all_goals
+        try simp only [binaryOp,unaryOp,ternaryOp,expStep,keccak256Step,popStep,pushN,
+          EthLib.Execution.Evm.dupN,EthLib.Execution.Evm.swapN,jumpdestStep,
+          readFrame,readNumber,calldataloadStep,mloadStep,mstoreStep,mstore8Step,mcopyStep,copyToMemory,
+          extcodecopyStep,returnStep,revertStep,haltWithOutput,chargeGasAndMemory,chargeGas,
+          popWord,pushWord,returndatacopyStep,balanceStep,extcodesizeStep,extcodehashStep,sloadStep,
+          tloadStep,blockhashStep,blobhashStep,stopStep,bind_assoc,pure_bind] at h
+        repeat' first
+          | (obtain ⟨_, -, h⟩ := bind_ok_iff.mp h; try dsimp only at h)
+          | split at h
+          | (cases h <;> first
+              | exact ⟨rfl,rfl,fun _ => .inl ⟨rfl,rfl⟩⟩
+              | exact ⟨rfl,rfl,fun _ => .inl ⟨rfl,(Nat.add_assoc ..).symm⟩⟩
+              | exact ⟨rfl,rfl,nofun⟩)
+    | true =>
+      cases op <;> try contradiction
+      case sstore =>
+        cases at_
+        obtain ⟨_,x,e1,y,e2,hx,hy,_,rest⟩ := sstoreStep_eq_ok h
+        have start := (popped' hx).trans (popped' hy)
+        have read (k) : Stays e2 (recordStorageRead (accessStorageKey e2 e2.message.currentTarget k).2
+            e2.message.currentTarget k) := by
+          unfold accessStorageKey; split <;> exact ⟨rfl,rfl,rfl⟩
+        rcases rest with ⟨e4,e5,t',gas,cost,live,write,rfl⟩ | ⟨err,_,rfl⟩
+        · have all := ((start.trans (read _)).trans ((show Stays _ _ from ⟨rfl,rfl,rfl⟩).trans (charged' gas))).trans
+            (state_charged' cost)
+          exact all.then ⟨rfl,rfl,fun _ => .inl ⟨rfl,rfl⟩⟩
+        · exact (start.trans (read (U256.toBeBytes x))).then ⟨rfl,rfl,nofun⟩
+      case tstore =>
+        cases at_
+        obtain ⟨⟨_,_⟩,h1,h⟩ := bind_ok_iff.mp h
+        obtain ⟨⟨_,_⟩,h2,h⟩ := bind_ok_iff.mp h
         obtain ⟨_,h3,h⟩ := bind_ok_iff.mp h
-        unfold finishSelfdestruct at h
-        have all := (start.trans (charged' h2)).trans (state_charged' h3)
-        split at h
-        · cases h
-        obtain ⟨s,hs,h⟩ := bind_ok_iff.mp h
-        cases h
-        exact all.then ⟨rfl,rfl,nofun⟩
-      · exact start.then ⟨rfl,rfl,nofun⟩
-
-/-- The bytes of data after the instruction at the frame's place. -/
-private def ahead (e : Frame) : Nat := width ((bytes e.code).getD e.pc 0)
+        have all := ((popped' h1).trans (popped' h2)).trans (charged' h3)
+        split at h <;> cases h
+        exact all.then ⟨rfl,rfl,fun _ => .inl ⟨rfl,rfl⟩⟩
+      case log =>
+        cases at_
+        obtain ⟨⟨_,_⟩,h1,h⟩ := bind_ok_iff.mp h
+        obtain ⟨⟨_,_⟩,h2,h⟩ := bind_ok_iff.mp h
+        obtain ⟨⟨_,_⟩,h3,h⟩ := bind_ok_iff.mp h
+        obtain ⟨_,h4,h⟩ := bind_ok_iff.mp h
+        have all := (((popped' h1).trans (popped' h2)).trans (topped' h3)).trans (grown' h4)
+        split at h <;> cases h
+        exact all.then ⟨rfl,rfl,fun _ => .inl ⟨rfl,rfl⟩⟩
+      case selfdestruct =>
+        cases at_
+        unfold selfdestructStep at h
+        simp only [show ¬ Fork.fusaka ≥ .glamsterdam by decide,false_and,ite_false] at h
+        obtain ⟨⟨w,e1⟩,h1,h⟩ := bind_ok_iff.mp h
+        obtain ⟨_,-,h⟩ := bind_ok_iff.mp h
+        have start : Stays e (recordAccountRead (accessAddress e1 (toAddressMasked w)).2 (toAddressMasked w)) :=
+          (popped' h1).trans (by unfold accessAddress; split <;> exact ⟨rfl,rfl,rfl⟩)
+        rcases keepReads_eq_ok h with h | ⟨_,rfl⟩
+        · obtain ⟨_,h2,h⟩ := bind_ok_iff.mp h
+          obtain ⟨_,h3,h⟩ := bind_ok_iff.mp h
+          unfold finishSelfdestruct at h
+          have all := (start.trans (charged' h2)).trans (state_charged' h3)
+          split at h
+          · cases h
+          obtain ⟨s,hs,h⟩ := bind_ok_iff.mp h
+          cases h
+          exact all.then ⟨rfl,rfl,nofun⟩
+        · exact start.then ⟨rfl,rfl,nofun⟩
 
 @[irreducible] private def tame (b : UInt8) : Bool :=
-  (EthLib.Execution.Evm.Op.ofByte .fusaka b).all fun op => data op == width b.toNat
+  (EthLib.Execution.Evm.Op.ofByte .fusaka b).all fun op => data op == width b.toNat &&
+    (!stops b.toNat || ends op) && leaps op == (b.toNat == 0x56 || b.toNat == 0x57)
 
 private theorem all_tame : ∀ i : Fin 256, tame (UInt8.ofNat i.val) = true := by decide +kernel
 
-private theorem data_eq {b : UInt8} {op : Opcode}
-    (h : EthLib.Execution.Evm.Op.ofByte .fusaka b = some op) : data op = width b.toNat := by
+private theorem byte_eq {b : UInt8} {op : Opcode} (h : EthLib.Execution.Evm.Op.ofByte .fusaka b = some op) :
+    data op = width b.toNat ∧ (stops b.toNat = true → ends op = true) ∧
+      leaps op = (b.toNat == 0x56 || b.toNat == 0x57) := by
   have all := all_tame ⟨b.toNat,b.toNat_lt⟩
   rw [UInt8.ofNat_toNat] at all
   unfold tame at all
   rw [h] at all
-  simpa using all
+  simp only [Option.all_some,Bool.and_eq_true,beq_iff_eq,Bool.or_eq_true,Bool.not_eq_true'] at all
+  exact ⟨all.1.1,fun s => all.1.2.resolve_left (by rw [s]; exact nofun),by simpa using all.2⟩
 
-private theorem ahead_eq {e : Frame} (h : e.pc < e.code.size) : ahead e = width e.code[e.pc].toNat := by
-  unfold ahead
-  congr 1
-  have get := congrArg List.head? (front e.code h)
-  rw [List.head?_drop] at get
-  rw [List.getD_eq_getElem?_getD,get]
-  rfl
+/-- `Goes` for the byte at the frame's place. -/
+private def Walks (e f : Frame) : Prop := ∃ h : e.pc < e.code.size,
+  Goes e f (width e.code[e.pc].toNat) (stops e.code[e.pc].toNat)
+    (e.code[e.pc].toNat == 0x56 || e.code[e.pc].toNat == 0x57)
 
-private theorem core_goes {e f : Frame} {n : Nat} {st m}
-    (h : core f = (e.pc+1,st,m,e.running,e.error,e.validJumpDestinations,e.code,e.message))
-    (none : n = 0) : Goes e f n := by
+private theorem core_goes {e f : Frame} {st m} {leap : Bool}
+    (h : core f = (e.pc+1,st,m,e.running,e.error,e.validJumpDestinations,e.code,e.message)) :
+    Goes e f 0 false leap := by
   simp only [core,Prod.mk.injEq] at h
-  subst none
-  exact ⟨h.2.2.2.2.2.2.1,h.2.2.2.2.2.1,fun _ => .inl h.1⟩
+  exact ⟨h.2.2.2.2.2.2.1,h.2.2.2.2.2.1,fun _ => .inl ⟨rfl,h.1⟩⟩
 
 private theorem no_child {f c : Frame} {msg : Msg} {k} {p : Prop} (h : (.next f : Result) = .child c msg k) : p := by
   cases h
@@ -233,8 +428,8 @@ private theorem no_child {f c : Frame} {msg : Msg} {k} {p : Prop} (h : (.next f 
 set_option maxHeartbeats 1000000 in
 /-- Where any step of any code goes on, the way back of a message included. -/
 private theorem step_goes {e : Frame} {r : Result} (h : EthLib.Execution.Evm.step .fusaka e = .ok r) :
-    (∀ f, r = .next f → f.running = true → Goes e f (ahead e)) ∧
-    ∀ c msg k child f, r = .child c msg k → k child = .ok f → Goes e f (ahead e) := by
+    (∀ f, r = .next f → f.running = true → Walks e f) ∧
+    ∀ c msg k child f, r = .child c msg k → k child = .ok f → Walks e f := by
   simp only [EthLib.Execution.Evm.step,stepWith] at h
   split at h
   case isFalse =>
@@ -242,26 +437,33 @@ private theorem step_goes {e : Frame} {r : Result} (h : EthLib.Execution.Evm.ste
     obtain ⟨f,rfl,stop⟩ := this
     exact ⟨fun _ eq live => (by cases eq; rw [stop] at live; cases live),fun _ _ _ _ _ eq => no_child eq⟩
   rename_i inside
-  rw [ahead_eq inside]
   split at h
   · cases h
   rename_i op at_op
-  have eq : data op = _ := data_eq at_op
-  rw [← eq]
+  obtain ⟨size,stop,leap⟩ := byte_eq at_op
+  have moves {f : Frame} (g : Goes e f (data op) (ends op) (leaps op)) : Walks e f := by
+    refine ⟨inside,g.code,g.flags,fun live => ?_⟩
+    rw [← size,← leap]
+    refine (g.pc live).imp_left fun ⟨falls,pc⟩ => ⟨?_,pc⟩
+    cases hs : stops e.code[e.pc].toNat with
+    | false => rfl
+    | true => rw [stop hs] at falls; cases falls
   split at h
   · rename_i run at_
     cases hr : run e with
     | error => rw [hr] at h; cases h
     | ok f =>
       rw [hr] at h; cases h
-      exact ⟨fun _ eq _ => (by cases eq; exact goes at_ hr),fun _ _ _ _ _ eq => no_child eq⟩
+      exact ⟨fun _ eq _ => (by cases eq; exact moves (goes at_ hr)),fun _ _ _ _ _ eq => no_child eq⟩
   split at h
   · rename_i run at_
     rcases messageInstruction_eq_some at_ with ⟨kind,rfl⟩ | ⟨two,rfl⟩
-    all_goals have none : data op = 0 := by cases op <;> first | rfl | cases at_
+    all_goals
+      have none : data op = 0 ∧ ends op = false := by cases op <;> first | exact ⟨rfl,rfl⟩ | cases at_
+      rw [none.1,none.2] at moves
     · rcases call_cases h with ⟨f,rfl,held,stop,_⟩ | ⟨f,o,rfl,why,_⟩ | ⟨c,msg,k,o,rfl,l⟩
       · exact ⟨fun _ eq live => (by cases eq; rw [stop] at live; cases live),fun _ _ _ _ _ eq => no_child eq⟩
-      · exact ⟨fun _ eq _ => (by cases eq; exact core_goes why.after none),fun _ _ _ _ _ eq => no_child eq⟩
+      · exact ⟨fun _ eq _ => (by cases eq; exact moves (core_goes why.after)),fun _ _ _ _ _ eq => no_child eq⟩
       · refine ⟨fun _ eq => no_child eq.symm,fun _ _ _ _ f eq back => ?_⟩
         cases eq
         obtain ⟨_,rfl⟩ := l.back
@@ -270,10 +472,10 @@ private theorem step_goes {e : Frame} {r : Result} (h : EthLib.Execution.Evm.ste
         obtain ⟨pc,_,_,run,err,flags,code,msg⟩ := hc
         have hf := (resumed back).1
         rw [pc,run,err,flags,code,msg] at hf
-        exact core_goes hf none
+        exact moves (core_goes hf)
     · rcases make_cases h with ⟨f,rfl,stop,_⟩ | ⟨f,o,rfl,why,_⟩ | ⟨c,msg,k,o,rfl,l,_⟩
       · exact ⟨fun _ eq live => (by cases eq; rw [stop] at live; cases live),fun _ _ _ _ _ eq => no_child eq⟩
-      · exact ⟨fun _ eq _ => (by cases eq; exact core_goes why.after none),fun _ _ _ _ _ eq => no_child eq⟩
+      · exact ⟨fun _ eq _ => (by cases eq; exact moves (core_goes why.after)),fun _ _ _ _ _ eq => no_child eq⟩
       · refine ⟨fun _ eq => no_child eq.symm,fun _ _ _ _ f eq back => ?_⟩
         cases eq
         obtain ⟨_,rfl⟩ := l.back
@@ -282,7 +484,7 @@ private theorem step_goes {e : Frame} {r : Result} (h : EthLib.Execution.Evm.ste
         obtain ⟨pc,_,_,run,err,flags,code,msg⟩ := hc
         have hf := (remade back).1
         rw [pc,run,err,flags,code,msg] at hf
-        exact core_goes hf none
+        exact moves (core_goes hf)
   · cases h
 
 /-- After a PUSH the frame goes on with the word on top. -/
@@ -309,43 +511,72 @@ private theorem push_top {e : Frame} {r : Result} {v n : Nat}
     rw [← (charged' paid).code,← (charged' paid).pc]
     rfl
 
-/-- A running frame of plain code stands at one of its instructions. `gas`
-    is what the scan knows of the top of the stack there. -/
-private structure Along (copies : Bool) (e : Frame) : Prop where
+/-- A running frame of scanned code stands at a live instruction of the
+    front. The scan knows `top` of its stack. -/
+private structure Along (copies : Bool) (size : Option Nat) (l tail : List Nat) (e : Frame) : Prop where
   flags : e.validJumpDestinations = validJumpDestinations e.code
-  full : plainCode copies (bytes e.code) = true
-  here : ∃ gas, plainFrom copies ((bytes e.code).drop e.pc) 0 gas = true ∧
-    (gas = true → e.stack.val.head?.map BitVec.toNat ≠ some (W-1))
+  code : bytes e.code = l ++ tail
+  here : ∃ top, scan copies size (l.drop e.pc) 0 (.live top) = true ∧
+    ∀ v, top = some v → e.stack.val.head?.map BitVec.toNat = some v
 
-private theorem Along.next {e f : Frame} {r : Result} (h : Along copies e)
+variable {l tail : List Nat}
+
+/-- The instruction there, in the front and in the code. -/
+private theorem Along.at_ {e : Frame} (h : Along copies size l tail e) (read : Read copies size l tail)
+    (hp : e.pc < e.code.size) : e.pc < l.length ∧ l.drop e.pc = e.code[e.pc].toNat :: l.drop (e.pc+1) := by
+  have total : l.length + tail.length = e.code.size := by
+    rw [← List.length_append,← h.code,length_bytes]
+  have low : e.pc < l.length := by
+    refine Decidable.byContradiction fun out => ?_
+    obtain ⟨_,ok,_⟩ := h.here
+    rw [List.drop_eq_nil_of_le (by omega)] at ok
+    rcases read.bound with eq | ⟨_,eq⟩
+    · rw [eq] at ok; cases ok
+    · rw [eq] at total; simp at total; omega
+  refine ⟨low,?_⟩
+  have get := front _ hp
+  rw [h.code,List.drop_append_of_le_length (by omega),List.drop_append_of_le_length (by omega),
+    List.drop_eq_getElem_cons low,List.cons_append] at get
+  rw [List.drop_eq_getElem_cons low,(List.cons.inj get).1]
+
+private theorem Along.next {e f : Frame} {r : Result} (h : Along copies size l tail e)
+    (read : Read copies size l tail)
     (hs : EthLib.Execution.Evm.step .fusaka e = .ok r) (from_ : r = .next f ∨ ∀ g, r ≠ .next g)
-    (g : Goes e f (ahead e)) (live : f.running = true) : Along copies f := by
-  refine ⟨by rw [g.flags,g.code,h.flags],by rw [g.code]; exact h.full,?_⟩
-  rw [g.code]
-  rcases g.pc live with pc | dest
-  · rw [pc]
-    by_cases hp : e.pc < e.code.size
-    · obtain ⟨_,ok,_⟩ := h.here
-      rw [front _ hp,plainFrom] at ok
-      have tail := (Bool.and_eq_true_iff.mp ok).2
-      rw [skipped,List.drop_drop,← ahead_eq hp] at tail
-      refine ⟨_,tail,fun top => ?_⟩
-      rw [← front _ hp,← drop_eq,opens] at top
-      split at top
-      · rename_i v n dec
-        obtain ⟨f',eq,head⟩ := push_top dec hs
-        rcases from_ with eq' | none
-        · cases eq.symm.trans eq'
-          rw [head]
-          intro same
-          cases same
-          simp at top
-        · exact absurd eq (none _)
-      · cases top
-    · exact ⟨false,by rw [List.drop_eq_nil_of_le (by rw [length_bytes]; omega)]; rfl,nofun⟩
-  · rw [h.flags,← dest_eq] at dest
-    obtain ⟨k,hk,safe⟩ := jump_scan _ 0 0 _ _ h.full dest
-    exact ⟨false,by rwa [hk,Nat.zero_add],nofun⟩
+    (g : Walks e f) (live : f.running = true) : Along copies size l tail f := by
+  obtain ⟨hp,g⟩ := g
+  obtain ⟨low,byte⟩ := h.at_ read hp
+  obtain ⟨top,ok,known⟩ := h.here
+  refine ⟨by rw [g.flags,g.code,h.flags],by rw [g.code]; exact h.code,?_⟩
+  rw [byte,scan,Bool.and_eq_true_iff] at ok
+  rcases g.pc live with ⟨falls,pc⟩ | ⟨leap,dest,to_⟩
+  · have rest := ok.2
+    rw [falls] at rest
+    have rest := skipped _ _ _ rest
+    rw [List.drop_drop,← pc] at rest
+    refine ⟨_,rest,fun v push => ?_⟩
+    rw [← byte] at push
+    obtain ⟨n,dec⟩ := word_append (t := tail) push
+    rw [← List.drop_append_of_le_length (Nat.le_of_lt low),← h.code,← drop_eq] at dec
+    obtain ⟨f',eq,head⟩ := push_top dec hs
+    rcases from_ with eq' | none
+    · cases eq.symm.trans eq'; exact head
+    · exact absurd eq (none _)
+  · rw [h.flags,← dest_eq,h.code] at dest
+    have inside : f.pc < 0 + l.length := by
+      rw [Nat.zero_add]
+      rcases read.bound with eq | ⟨_,eq⟩
+      · have jump := (Bool.and_eq_true_iff.mp ok.1).2
+        rw [leap,eq] at jump
+        cases top with
+        | none => cases jump
+        | some v =>
+          rw [known v rfl] at to_
+          cases to_
+          exact Nat.le_of_ble_eq_true jump
+      · rw [eq,List.append_nil] at dest
+        exact dest_lt dest
+    obtain ⟨k,hk,safe⟩ := jump_scan _ _ 0 0 _ _ read.full dest inside
+    exact ⟨none,by rwa [hk,Nat.zero_add],nofun⟩
 
 private theorem calls_at : ∀ i : Fin 256, (opInstr i.val = some .staticcall → i.val = 0xfa) ∧
     (opInstr i.val = some .extcodecopy → i.val = 0x3c) := by decide +kernel
@@ -364,61 +595,69 @@ private theorem byte_of {b n : Nat} {t : List Nat} {i : Instr} (lt : b < 256)
     rename_i ho
     exact ⟨fun eq => table.1 (eq ▸ ho),fun eq => table.2 (eq ▸ ho)⟩
 
-private theorem Along.no_call {e : Frame} (h : Along copies e) : ¬ Sealed e := by
-  intro ⟨dec,top⟩
-  obtain ⟨gas,ok,other⟩ := h.here
+private theorem Along.no_call {e : Frame} (h : Along copies size l tail e) (read : Read copies size l tail) :
+    ¬ Sealed e := by
+  intro ⟨dec,head⟩
   unfold AtCall at dec
   rw [drop_eq] at dec
   by_cases hp : e.pc < e.code.size
-  · rw [front _ hp] at ok dec
+  · obtain ⟨top,ok,known⟩ := h.here
+    rw [front _ hp] at dec
     have call := (byte_of e.code[e.pc].toNat_lt dec).1 rfl
-    rw [plainFrom,call] at ok
-    cases gas with
-    | false => simp at ok
-    | true => exact other rfl top
+    rw [(h.at_ read hp).2,call] at ok
+    have gas := (Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp ok).1).1).1
+    cases top with
+    | none => cases gas
+    | some v =>
+      rw [known v rfl] at head
+      cases head
+      simp at gas
   · rw [List.drop_eq_nil_of_le (by rw [length_bytes]; omega)] at dec
     cases dec
 
-private theorem Along.no_copy {e : Frame} (h : Along copies e) {n : Nat}
-    (dec : decode (Tarn.drop e.pc (bytes e.code)) = some (.extcodecopy,n)) : copies = true := by
-  obtain ⟨gas,ok,_⟩ := h.here
+private theorem Along.no_copy {e : Frame} (h : Along copies size l tail e) (read : Read copies size l tail)
+    {n : Nat} (dec : decode (Tarn.drop e.pc (bytes e.code)) = some (.extcodecopy,n)) : copies = true := by
   rw [drop_eq] at dec
   by_cases hp : e.pc < e.code.size
-  · rw [front _ hp] at ok dec
+  · obtain ⟨top,ok,_⟩ := h.here
+    rw [front _ hp] at dec
     have copy := (byte_of e.code[e.pc].toNat_lt dec).2 rfl
-    rw [plainFrom,copy] at ok
-    cases copies <;> simp_all
+    rw [(h.at_ read hp).2,copy] at ok
+    exact (Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp ok).1).1).2
   · rw [List.drop_eq_nil_of_le (by rw [length_bytes]; omega)] at dec
     cases dec
 
 variable {msg : Msg} {t : TransactionState} {u : Substate} {g : Nat} {z : Frame}
 
-private theorem along {e y : Frame} (ok : plainCode copies (bytes msg.code) = true)
-    (vis : Visit (start msg t u g) z e y) (live : e.running = true) : Along copies e := by
+private theorem along {e y : Frame} (same : bytes msg.code = l ++ tail) (read : Read copies size l tail)
+    (vis : Visit (start msg t u g) z e y) (live : e.running = true) : Along copies size l tail e := by
   induction vis with
-  | start => exact ⟨rfl,ok,false,ok,nofun⟩
-  | next _ running hs _ ih => exact (ih running).next hs (.inl rfl) ((step_goes hs).1 _ rfl live) live
+  | start => exact ⟨rfl,same,none,read.full,nofun⟩
+  | next _ running hs _ ih => exact (ih running).next read hs (.inl rfl) ((step_goes hs).1 _ rfl live) live
   | resume _ running hs _ back _ ih =>
-    exact (ih running).next hs (.inr fun _ eq => no_child eq.symm) ((step_goes hs).2 _ _ _ _ _ rfl back) live
-  | enter _ running closed _ _ _ _ _ _ ih => exact absurd closed (ih running).no_call
+    exact (ih running).next read hs (.inr fun _ eq => no_child eq.symm) ((step_goes hs).2 _ _ _ _ _ rfl back) live
+  | enter _ running closed _ _ _ _ _ _ ih => exact absurd closed ((ih running).no_call read)
 
-/-- Plain code makes no closed call, so none can fail unnoticed. -/
-theorem plain_discipline (ok : plainCode copies (bytes msg.code) = true) : Discipline (start msg t u g) z :=
-  fun _ _ _ vis live closed => absurd closed (along ok vis live).no_call
+/-- Scanned code makes no closed call, so none can fail unnoticed. -/
+theorem plain_discipline (ok : Scanned copies (bytes msg.code)) : Discipline (start msg t u g) z := by
+  obtain ⟨_,_,_,same,read⟩ := ok.read
+  exact fun _ _ _ vis live closed => absurd closed ((along same read vis live).no_call read)
 
-/-- Plain code asks nothing of the chain function, except that it has no code
-    for an account that is copied. -/
-theorem plain_matches {ch : Chain} {mode : Bool} (ok : plainCode copies (bytes msg.code) = true)
-    (blank : copies = true → ∀ a, ch.codeAt a = []) : Matches ch (start msg t u g) z mode := fun e vis live _ =>
-  ⟨fun _ _ _ dec => by
-      have none := blank ((along ok vis live).no_copy dec)
+/-- Scanned code asks nothing of the chain function, except that it has no
+    code for an account that is copied. -/
+theorem plain_matches {ch : Chain} {mode : Bool} (ok : Scanned copies (bytes msg.code))
+    (blank : copies = true → ∀ a, ch.codeAt a = []) : Matches ch (start msg t u g) z mode := by
+  obtain ⟨_,_,_,same,read⟩ := ok.read
+  exact fun e vis live _ =>
+    ⟨fun _ _ _ dec => by
+      have none := blank ((along same read vis live).no_copy read dec)
       cases top : e.stack.val.head? with
       | some x => exact .inl ⟨x,top,none _⟩
       | none => exact .inr fun _ _ some => absurd (top.symm.trans some) nofun,
-    fun closed => absurd closed (along ok vis live).no_call⟩
+    fun closed => absurd closed ((along same read vis live).no_call read)⟩
 
 /-! The environment of any message, and the premises of the other files
-    filled in for plain code. -/
+    filled in for scanned code. -/
 
 /-- The Tx environment of a message. -/
 def callOf (msg : Msg) : TxCall :=
@@ -440,57 +679,38 @@ theorem env (msg : Msg) (t : TransactionState) (u : Substate) (g : Nat) :
     Env (callOf msg) (start msg t u g) :=
   ⟨input_ok msg t u g,narrow _,(Nat.mod_mod ..).trans (narrow _),rfl,rfl⟩
 
+/-- The same, where the chain function has the code of the account itself. A
+    contract with immutables reads that. -/
+def heldOf (msg : Msg) : TxCall :=
+  let cd := callOf msg
+  {cd with chain := {cd.chain with codeAt := fun a => if a = cd.self then bytes msg.code else []}}
+
+theorem held_env (msg : Msg) (t : TransactionState) (u : Substate) (g : Nat) :
+    Env (heldOf msg) (start msg t u g) :=
+  have h := env msg t u g
+  ⟨⟨h.data,h.size,h.value,h.hash⟩,h.self,h.sender,h.static,h.block⟩
+
 /-- A message runs `code` itself, and no precompile. -/
 def Carries (code : List Nat) (msg : Msg) : Prop :=
   precompileAddress .fusaka msg = none ∧ code = bytes msg.code
 
-theorem plain_faithful {code : List Nat} {c : Frame} (ok : plainCode copies code = true) (h : Carries code msg) :
-    Faithful code c msg :=
-  ⟨h.1,h.2,fun _ enters => by
-    have ok := h.2 ▸ ok
-    cases enters <;> exact ⟨callOf msg,env ..,fun _ _ => ⟨plain_matches ok fun _ _ => rfl,plain_discipline ok⟩⟩⟩
+/-- A bytecode theorem may ask that `codeAt` has the code of the account,
+    unless the code copies an account's. -/
+theorem plain_faithful {code : List Nat} {c : Frame} {fits : TxCall → Prop} (ok : Scanned copies code)
+    (fit : ∀ cd : TxCall, (copies = false → cd.chain.codeAt (cd.self % 2^160) = code) → fits cd)
+    (h : Carries code msg) : Faithful fits code c msg := by
+  refine ⟨h.1,h.2,fun _ enters => ?_⟩
+  have ok := h.2 ▸ ok
+  cases copies with
+  | true => cases enters <;> exact ⟨callOf msg,env ..,fit _ nofun,
+      fun _ _ => ⟨plain_matches ok fun _ _ => rfl,plain_discipline ok⟩⟩
+  | false =>
+    have own : (heldOf msg).chain.codeAt ((heldOf msg).self % 2^160) = code := by
+      rw [h.2]; exact ite_eq_left (narrow msg.currentTarget)
+    cases enters <;> exact ⟨heldOf msg,held_env ..,fit _ fun _ => own,
+      fun _ _ => ⟨plain_matches ok nofun,plain_discipline ok⟩⟩
 
-/-- No instruction is STATICCALL or EXTCODECOPY at all. -/
-def bareCode : List Nat → Nat → Bool
-  | [], _ => true
-  | _ :: t, n+1 => bareCode t n
-  | b :: t, 0 => !(b == 0xfa) && !(b == 0x3c) && bareCode t (width b)
-
-theorem bare_plain {l : List Nat} (ok : bareCode l 0 = true) : plainCode false l = true := by
-  suffices ∀ n gas, bareCode l n = true → plainFrom false l n gas = true from this 0 false ok
-  clear ok
-  induction l with
-  | nil => intro n _ _; cases n <;> rfl
-  | cons b t ih =>
-    intro n gas ok
-    cases n with
-    | succ n => exact ih n gas ok
-    | zero =>
-      rw [bareCode,Bool.and_eq_true_iff,Bool.and_eq_true_iff] at ok
-      rw [plainFrom,ok.1.1,ok.1.2,ih _ _ ok.2]
-      rfl
-
-/-- Two codes one after the other, where the first ends with an instruction. -/
-theorem bare_append {a b : List Nat} (ok : bareCode a 0 = true) (whole : bareCode (a ++ [0xfa]) 0 = false)
-    (rest : bareCode b 0 = true) : bareCode (a ++ b) 0 = true := by
-  suffices ∀ k, bareCode a k = true → bareCode (a ++ [0xfa]) k = false → bareCode (a ++ b) k = true from
-    this 0 ok whole
-  clear ok whole
-  induction a with
-  | nil => intro k _ whole; cases k with
-    | zero => exact rest
-    | succ => cases whole
-  | cons x a ih =>
-    intro k ok whole
-    cases k with
-    | succ k => exact ih k ok whole
-    | zero =>
-      simp only [List.cons_append,bareCode] at ok whole ⊢
-      rw [Bool.and_eq_true_iff] at ok ⊢
-      rw [ok.1,Bool.true_and] at whole
-      exact ⟨ok.1,ih _ ok.2 whole⟩
-
-theorem plain_builds {c : Frame} (ok : plainCode copies (bytes msg.code) = true) : Builds c msg :=
+theorem plain_builds {c : Frame} (ok : Scanned copies (bytes msg.code)) : Builds c msg :=
   fun _ _ => ⟨callOf msg,env ..,fun _ _ => ⟨plain_matches ok fun _ _ => rfl,plain_discipline ok⟩⟩
 
 /-- `Execution` without what it asks of the chain function. -/
@@ -502,24 +722,26 @@ structure Started (cd : TxCall) (s : Own) (code : List Nat) (msg : Msg)
   eth : Executes msg t u g z
   alive : Occupied msg.currentTarget t
 
-theorem Started.execution {code : List Nat} {cd : TxCall} {s : Own} {mode : Bool} (ok : plainCode copies code = true)
+theorem Started.execution {code : List Nat} {cd : TxCall} {s : Own} {mode : Bool} (ok : Scanned copies code)
     (blank : copies = true → ∀ a, cd.chain.codeAt a = [])
     (h : Started cd s code msg t u g z) : Execution cd s code msg t u g z mode :=
   ⟨h.bytesEq,h.env,h.world,h.eth,plain_matches (h.bytesEq ▸ ok) blank,h.alive⟩
 
-theorem Started.guarded {code : List Nat} {cd : TxCall} {s : Own} (ok : plainCode copies code = true)
+theorem Started.guarded {code : List Nat} {cd : TxCall} {s : Own} (ok : Scanned copies code)
     (h : Started cd s code msg t u g z) : Discipline (start msg t u g) z :=
   plain_discipline (h.bytesEq ▸ ok)
 
-/-- For plain code `Outer` asks only that the messages back to the contract
+/-- For scanned code `Outer` asks only that the messages back to the contract
     run its code. -/
-theorem Started.outer {code : List Nat} {cd : TxCall} {s : Own} (ok : plainCode copies code = true)
+theorem Started.outer {code : List Nat} {cd : TxCall} {s : Own} {fits : TxCall → Prop} (ok : Scanned copies code)
     (blank : copies = true → ∀ a, cd.chain.codeAt a = [])
-    (h : Started cd s code msg t u g z)
+    (fit : ∀ cd : TxCall, (copies = false → cd.chain.codeAt (cd.self % 2^160) = code) → fits cd)
+    (h : Started cd s code msg t u g z) (covered : fits cd)
     (back : ∀ {c m c' m'}, Sent (start msg t u g) c m → Inner c m c' m' →
-      Aimed msg.currentTarget c' m' → Carries code m') : Outer code cd s msg t u g z where
+      Aimed msg.currentTarget c' m' → Carries code m') : Outer fits code cd s msg t u g z where
   toExecution := h.execution ok blank
   guarded := h.guarded ok
-  faithful sent inner aim := plain_faithful ok (back sent inner aim)
+  covered := covered
+  faithful sent inner aim := plain_faithful ok fit (back sent inner aim)
 
 end Osaka.Tx

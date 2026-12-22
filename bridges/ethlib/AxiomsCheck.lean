@@ -4,6 +4,7 @@ import Bridge.LockExample
 import Bridge.DestroyExample
 import Bridge.MakeExample
 import Bridge.Token
+import Bridge.Template
 import Bridge.Vault
 import Bridge.Deploy
 import Bridge.Examples
@@ -680,6 +681,50 @@ open Osaka
 #guard_msgs in
 #print axioms Osaka.Tx.Started.outer
 
+/-- info: 'Osaka.Tx.plain_faithful' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.plain_faithful
+
+/-- info: 'Osaka.Tx.plain_builds' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.plain_builds
+
+/-- info: 'Osaka.Tx.keeps_run' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.keeps_run
+
+/-- info: 'Osaka.Tx.Template.locks' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.Template.locks
+
+/-- info: 'Osaka.Tx.Template.keeps' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.Template.keeps
+
+/-- info: 'Osaka.Tx.Template.locked_run' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.Template.locked_run
+
+/-- info: 'Osaka.Tx.Template.locked_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.Template.locked_sound
+
+/-- info: 'Osaka.Tx.Template.invariant_run' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.Template.invariant_run
+
+/-- info: 'Osaka.Tx.Template.invariant_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.Template.invariant_sound
+
+/-- info: 'Osaka.Tx.Template.create2_installs' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.Template.create2_installs
+
+/-- info: 'Osaka.Tx.Template.factory_run' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.Template.factory_run
+
 /-- info: 'Osaka.Tx.Deploy.builds' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Osaka.Tx.Deploy.builds
@@ -695,6 +740,10 @@ open Osaka
 /-- info: 'Osaka.Tx.Vault.untouched' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Osaka.Tx.Vault.untouched
+
+/-- info: 'Osaka.Tx.Vault.reopened' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.Vault.reopened
 
 /-- info: 'Osaka.Tx.Vault.withdrawal' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
@@ -767,6 +816,14 @@ open Osaka
 /-- info: 'Osaka.Tx.LockExample.unchanged' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Osaka.Tx.LockExample.unchanged
+
+/-- info: 'Osaka.Tx.LockExample.runs_tail' depends on axioms: [propext] -/
+#guard_msgs in
+#print axioms Osaka.Tx.LockExample.runs_tail
+
+/-- info: 'Osaka.Tx.LockExample.untouched' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.LockExample.untouched
 
 /-- info: 'Osaka.Tx.LockExample.reentered' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
@@ -883,10 +940,6 @@ open Osaka
 /-- info: 'Osaka.Tx.Deploy.constructor' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms Osaka.Tx.Deploy.constructor
-
-/-- info: 'Osaka.Tx.Deploy.born' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in
-#print axioms Osaka.Tx.Deploy.born
 
 /-- info: 'Osaka.Tx.Deploy.deployed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
