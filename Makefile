@@ -16,7 +16,7 @@
 # queue of `check` holds the Rust tests and the ABI proofs as well. Each
 # goes into a log of its own, `target/check/<directory>.log` and
 # `target/rerun/<directory>.out`. One that fails ends the run, after
-# those already started, with the end of its log.
+# those already started, with the errors and the end of its log.
 
 EXAMPLES := $(patsubst %/Makefile,%,$(wildcard examples/*/Makefile))
 # Require the ordered pipeline even if its Makefile is accidentally removed.
@@ -81,6 +81,13 @@ prepare: build test lean opcodes
 check: prepare
 	@$(MAKE) -j$(CHECK_JOBS) $(addprefix check@,$(QUEUE))
 
+# What a failed log says: a panic with what follows it, the other lines
+# that name an error, then the end. Tests that expect errors print some too.
+report = echo "failed in $(1), the errors in $(2):"; \
+  grep -nE -A8 "panicked at" $(2) | cut -c1-400 | tail -60; \
+  grep -nE "FAILED|timed out|did not finish|error(\\[|:)|No such file|[Kk]illed|\\*\\*\\* " $(2) | cut -c1-400 | tail -40; \
+  echo "the end of $(2):"; tail -80 $(2)
+
 # One directory's check, or one goal of this file, into its log. Its make
 # is given one job, so that what it lists runs in the order written.
 # Recursive make still runs under -n, while mkdir does not. Print the
@@ -94,7 +101,7 @@ else
 	@mkdir -p target/check
 	@echo "$*: check started"
 	@$(MAKE) -j1 $(queued) > target/check/$(subst /,-,$*).log 2>&1 \
-	  || { echo "failed in $*, the end of target/check/$(subst /,-,$*).log:"; tail -30 target/check/$(subst /,-,$*).log; exit 1; }
+	  || { $(call report,$*,target/check/$(subst /,-,$*).log); exit 1; }
 	@echo "$*: check passed"
 endif
 
