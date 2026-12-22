@@ -5,6 +5,7 @@ import Bridge.DestroyExample
 import Bridge.MakeExample
 import Bridge.Token
 import Bridge.Vault
+import Bridge.Deploy
 import Bridge.Examples
 
 open Osaka
@@ -858,3 +859,39 @@ open Osaka
 /-- info: 'Osaka.Tx.MakeExample.lives' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Osaka.Tx.MakeExample.lives
+
+/-- info: 'Osaka.Tx.Deploy.constructor' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.Deploy.constructor
+
+/-- info: 'Osaka.Tx.Deploy.born' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.Deploy.born
+
+/-- info: 'Osaka.Tx.Deploy.deployed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.Deploy.deployed
+
+/-- info: 'WalletRun.bytecode' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms WalletRun.bytecode
+
+/-- info: 'WalletMade.bytecode' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms WalletMade.bytecode
+
+/-- info: 'FactoryRun.bytecode' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms FactoryRun.bytecode
+
+/-- info: 'FactoryRun.initcode' does not depend on any axioms -/
+#guard_msgs in
+#print axioms FactoryRun.initcode
+
+/-- info: 'Wallet.created' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms Wallet.created
+
+/-- info: 'Factory.deploy_entry' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms Factory.deploy_entry

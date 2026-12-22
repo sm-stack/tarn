@@ -623,6 +623,9 @@ address an answer has or that its code is what the initcode returned. The
 [bridge](../../../bridges/ethlib/README.md#creations-by-a-contract) says both.
 [tests/create](../../../tests/create/README.md) has a method for each form,
 and its Negative file the codes that the rule refuses.
+[tests/factory](../../../tests/factory/README.md) is a factory whose child is
+a Tx project with a proved constructor. Its bridge theorem gives the address
+and the code there.
 
 ### Discipline for external calls
 
