@@ -1,0 +1,503 @@
+/- Finds the entry that `tidyOk` compares with what `fuse` leaves, and what
+   shows that it does the same. Nothing here is trusted. It walks the
+   entry with the checker's own functions, gives each node the simplest one
+   that they accept, and then drops what nothing reads any more. An entry
+   that has a `branch` stays as `fuse` leaves it, and so does one for which
+   the check fails. -/
+import Tarn.Tx.Tidy
+
+namespace Tarn.Tx.DAG
+open Kernel
+
+namespace Tidying
+
+/-- The second entry so far. `lines` has the source node of each effect. -/
+private structure Work where
+  m : Match
+  src : Array Kernel.Node
+  /-- How many read a node, by whichever name. -/
+  uses : Array Nat
+  /-- Nodes that keep their form. -/
+  form : List Nat
+  /-- Nodes that are one with an equal node before them, or all. -/
+  merged : Option (List Nat)
+  /-- Nodes that a fact was found by. -/
+  asked : List Nat := []
+  /-- Constants that a test came down to. The checker goes by them even
+      where no node reads them. -/
+  held : List Nat := []
+  /-- The last effect. -/
+  run : Nat := 0
+  nodes : Array Kernel.Node := #[]
+  lines : Array (Option Nat) := #[]
+  bits : Array (Nat × Nat) := #[]
+  pos : Nat := 0
+
+/-- What a path knows, and the nodes it can use again. -/
+private structure Path where
+  st : Seen := {}
+  table : List (Kernel.Node × Nat × Nat) := []
+  live : Bool := false
+
+private abbrev Walk := StateT Work (Except String)
+
+private def push (n : Kernel.Node) (line : Option Nat := none) : Walk Nat := do
+  let w ← get
+  let t := w.nodes.size
+  set {w with nodes := w.nodes.push n, lines := w.lines.push line,
+              m := {w.m with b := {w.m.b with graph := w.m.b.graph.put (t+1) t n, nodes := t+1}}}
+  return t
+
+private def node (n : Kernel.Node) (p : Path) : Walk (Nat × Path) := do
+  if let some (_,t,_) := p.table.find? (·.1 == n) then return (t,p)
+  let t ← push n
+  return (t,{p with table := (n,t,(← get).run)::p.table})
+
+/-- The image of node `i` of the source. Of two that are equal with no effect
+    between them the optimizer sees both, unless they are to be merged. -/
+private def own (i : Nat) (n : Kernel.Node) (p : Path) : Walk (Nat × Path) := do
+  let w ← get
+  if w.merged.all (·.contains i) then return ← node n p
+  if let some (_,t,_) := p.table.find? fun (m,_,run) => run != w.run && m == n then return (t,p)
+  let t ← push n
+  return (t,{p with table := (n,t,w.run)::p.table})
+
+/-- Node `x` was tested on this way as another node with the same image. -/
+private def told (x : Nat) (st : Seen) : Walk Unit := modify fun w =>
+  let xs := (st.yes ++ st.no).filter fun y => y != x && w.m.at_ y == w.m.at_ x
+  if xs.isEmpty then w else {w with asked := x :: xs ++ w.asked}
+
+private def send (i t : Nat) : Walk Unit := modify fun w => {w with m := {w.m with to := w.m.to.put (i+1) i t}}
+
+private def bound (i v : Nat) : Walk Unit := do
+  if v < W-1 then modify fun w => {w with m := {w.m with bits := w.m.bits.put (i+1) i v}, bits := w.bits.push (i,v)}
+
+/-- The image of node `x`, or of one that is equal here and came first. -/
+private def image (m : Match) (st : Seen) (x : Nat) : Nat :=
+  st.same.foldl (fun t p => if p.1 == x then min t (m.at_ p.2) else if p.2 == x then min t (m.at_ p.1) else t) (m.at_ x)
+
+private def rename (f : Nat → Nat) : Kernel.Node → Kernel.Node
+  | .op o xs => .op o (xs.map f)
+  | .read x => .read (f x)
+  | .keccak xs => .keccak (xs.map f)
+  | .hash xs cs => .hash (xs.map f) cs
+  | n => n
+
+/-- The bits of node `x` in `k`, by the rules of `Match.cut`. A word that
+    others read too is not taken apart. -/
+private def keep : Nat → Bool → Nat → Nat → Path → Walk (Nat × Path)
+  | 0,_,x,_,_ => throw s!"node {x} is too deep"
+  | n+1,first,x,k,p => do
+    let w ← get
+    let r := w.m.reach p.st x
+    if r &&& k == 0 then return ← node (.num 0) p
+    if let some y := Match.named x p.st.same then
+      if w.src[x]? matches some (.wvar _) then return ← keep n first y k p
+    if !first && inside r k && w.uses.getD x 0 != 1 then return (w.m.at_ x,p)
+    if first || w.uses.getD x 0 == 1 then
+      match w.src[x]? with
+      | some (.op .and [a,b]) =>
+        if let some v := Match.number w.m.a b then return ← keep n false a (k &&& v) p
+        if let some v := Match.number w.m.a a then return ← keep n false b (k &&& v) p
+      | some (.op .or [a,b]) =>
+        if w.m.reach p.st a &&& k == 0 then return ← keep n false b k p
+        if w.m.reach p.st b &&& k == 0 then return ← keep n false a k p
+        let (u,p) ← keep n false a k p
+        let (v,p) ← keep n false b k p
+        return ← node (.op .or [u,v]) p
+      | _ => pure ()
+    if inside r k then return (w.m.at_ x,p)
+    let (c,p) ← node (.num k) p
+    node (.op .and [w.m.at_ x,c]) p
+
+/-- Node `i`, which no effect makes. `plain` keeps its form. -/
+private def pure_ (i : Nat) (plain : Bool) (p : Path) : Walk Path := do
+  let w ← get
+  let plain := plain || w.form.contains i
+  let some n := w.src[i]? | throw "a node is missing"
+  if n matches .wvar _ then return p
+  if let some v := w.m.own p.st i then bound i v
+  let m := (← get).m
+  let same ← own i (rename (if plain then m.at_ else image m p.st) n) p
+  let mut found := same
+  if let .op o xs := n then unless plain do
+    let zero := m.own p.st i == some 0
+    if let some v := if zero then some 0 else m.told p.st o xs then
+      if o matches .iszero then xs.forM (told · p.st)
+      -- A sum is compared with one of its own operands, by whichever name.
+      if let (.lt,[x,y]) := (o,xs) then if let some (.op .add ys) := w.src[x]? then
+        modify fun w => {w with asked := y :: ys ++ w.asked}
+      found ← node (.num v) p
+      let t := found.1
+      modify fun w => {w with held := t :: w.held}
+    else if let some x := xs.find? fun x => m.leaves p.st (m.at_ x) o xs then found := (m.at_ x,p)
+    else if o matches .and | .or then
+      let seen := {p with st := m.visit i p.st}
+      let (t,q) ← keep 24 true i (W-1) seen
+      found := (t,{q with st := p.st})
+  let m := (← get).m
+  let after := (m.visit i p.st)
+  let (t,q) := if m.pair after i found.1 then found else same
+  send i t
+  return {q with st := (← get).m.visit i p.st}
+
+private def upTo (hi : Nat) (plain : List Nat) (p : Path) : Walk Path := do
+  let mut p := p
+  for i in [(← get).pos:hi] do p ← pure_ i (plain.contains i) p
+  modify fun w => {w with pos := max w.pos hi}
+  return p
+
+/-- The next effect of the text, and the nodes before it. -/
+private def effect (p : Path) : Walk (Nat × Path) := do
+  let w ← get
+  let some j := (List.range (w.src.size - w.pos)).findSome? fun k =>
+    if w.src[w.pos+k]? matches some (.wvar _) then some (w.pos+k) else none | throw "an effect is missing"
+  let p ← upTo j [] p
+  modify fun w => {w with pos := j+1, run := j}
+  return (j,p)
+
+/-- Its line in the second graph. -/
+private def line (j : Nat) : Walk Nat := do
+  let t ← push (.wvar (← get).nodes.size) (some j)
+  send j t
+  return t
+
+private def bind (v j : Nat) (p : Path) : Walk (Nat × Path) := do
+  bound j v
+  let t ← line j
+  let some st := (← get).m.both p.st v j | throw s!"word {j} is bound out of order"
+  return (t,{p with st})
+
+private partial def walk (c : Ctx) (n : Nat) : Flow → Path → Walk (Flow × Plan)
+  | f,p => do
+    let lo := (← get).pos
+    let one (k : Nat → Path → Walk (Path × (Flow → Flow) × Bool)) (rest : Flow) (live := p.live) : Walk (Flow × Plan) := do
+      let (j,p) ← effect p
+      let (p,g,skip) ← k j p
+      let (b,pl) ← walk c n rest {p with live}
+      return (if skip then b else g b,.step lo j skip pl .done)
+    let last (g : (Nat → Nat) → Flow) : Walk (Flow × Plan) := do
+      let (j,_) ← effect p
+      discard <| line j
+      return (g (← get).m.at_,.step lo j false .done .done)
+    let reads (v : Nat) (g : (Nat → Nat) → Nat → Flow → Flow) := one fun j p => do
+      let f := (← get).m.at_
+      let (t,p) ← bind v j p
+      return (p,g f t,false)
+    let writes (g : (Nat → Nat) → Flow → Flow) (rest : Flow) := one (fun j p => do
+      discard <| line j
+      return (p,g (← get).m.at_,false)) rest true
+    match f with
+    | .read q _ r => reads q.width (fun f => .read (q.map f)) r
+    | .arg i _ r => reads (W-1) (fun _ => .arg i) r
+    | .recover xs _ r => reads (W-1) (fun f => .recover (xs.map f)) r
+    | .ask q x _ r => reads 1 (fun f => .ask (q.map f) (x.map f)) r
+    | .look q _ r => reads (W-1) (fun f => .look (q.map f)) r
+    | .create a salt x _ r => reads (2^160-1) (fun f => .create (f a) (salt.map f) (x.map f)) r
+    | .reply off _ r => reads (W-1) (fun f => .reply (f off)) r
+    | .write t x y r => do
+      if covered c n t x p.live r then
+        -- `fuse` left it out: the text has its line and the flow has none.
+        let (_,p) ← effect p
+        let (b,pl) ← walk c n r p
+        return (b,match pl with | .step _ hi s a b => .step lo hi s a b | .done => .done)
+      writes (fun f => .write t (f x) (f y)) r
+    | .log d ts r => writes (fun f => .log (d.map f) (ts.map f)) r
+    | .require i d r => one (rest := r) fun j p => do
+        let m := (← get).m
+        if m.nonzero p.st i then
+          told i p.st
+          return (p,id,true)
+        discard <| line j
+        return ({p with st := m.know 16 true i p.st},.require (m.at_ i) d,false)
+    | .alias y _ r => one (rest := r) fun j p => do
+        let m := (← get).m
+        let v := m.reach p.st y
+        bound j v
+        send j (m.at_ y)
+        let some st := (← get).m.one p.st v j | throw s!"alias {j} is bound out of order"
+        return ({p with st := {st with done := mark st.done j, same := (j,y)::st.same}},id,true)
+    | .method r => do
+      let (b,pl) ← walk c n r p
+      return (.method b,.step lo lo false pl .done)
+    | .choose i a b => do
+      let p ← upTo (i+1) [] p
+      let m := (← get).m
+      let hi := (← get).pos
+      let (a,pa) ← walk c n a {p with st := m.know 16 true i p.st}
+      let (b,pb) ← walk c n b {p with st := (← get).m.know 16 false i p.st}
+      let (j,_) ← effect p
+      discard <| line j
+      return (.choose (m.at_ i) a b,.step lo hi false pa pb)
+    | .code a off ids r => do
+      let (j,p) ← effect p
+      discard <| line j
+      let f := (← get).m.at_
+      let mut p := p
+      for id in ids do
+        let (k,q) ← effect p
+        unless k == id do throw "a copied word is missing"
+        p := (← bind (W-1) id q).2
+      let (b,pl) ← walk c n r p
+      return (.code (f a) (f off) (ids.map (← get).m.at_) b,.step lo j false pl .done)
+    | .loop h a b => do
+      let (i,p) ← effect p
+      unless i == h.i do throw "a loop starts at its index"
+      let xs := h.xs.map (← get).m.at_
+      let count := (← get).m.at_ h.count
+      let some one := (← get).src[h.up]?.bind (fun | .op .add [_,u] => some u | _ => none) | throw "a loop has no next index"
+      let (_,p) ← bind (ones ((← get).m.reach p.st h.count)) i p
+      -- The checker sees the nodes between the words after all of them.
+      let mut p := p
+      let mut between := #[]
+      for j in h.js do
+        for k in [(← get).pos:j] do between := between.push k
+        let q := p
+        for k in between do
+          if (← get).m.to.get k |>.isNone then
+            let t ← push (rename (← get).m.at_ (((← get).src[k]?).getD (.num 0)))
+            send k t
+        modify fun w => {w with pos := j+1}
+        p := (← bind (W-1) j q).2
+      p ← if h.js.isEmpty then upTo (h.up+1) [one,h.up] p else pure p
+      let (head,p') ← effect p
+      p := p'
+      discard <| line head
+      p ← upTo (h.test+1) [h.test] p
+      let w ← get
+      p := {p with st := w.m.visits (h.test+1-h.i) h.i p.st}
+      let hi := i
+      let h' : Head := ⟨w.m.at_ h.i,w.m.at_ h.start,w.m.at_ h.test,w.m.at_ h.up,count,h.js.map w.m.at_,xs⟩
+      let (a,pa) ← walk c n a {p with st := w.m.know 4 true h.test p.st}
+      let m := (← get).m
+      let st := m.know 4 false h.test p.st
+      let st := if bit st.seen h.i && bit st.seen h.count then {st with same := (h.i,h.count)::st.same} else st
+      let (b,pb) ← walk c n b {p with st}
+      let (j,_) ← effect p
+      discard <| line j
+      return (.loop h' a b,.step lo hi false pa pb)
+    | .next js ys => do
+      let mut p := p
+      let mut hi := lo
+      for _ in [0:ys.length+2] do
+        let (j,q) ← effect p
+        if hi == lo then hi := j
+        discard <| line j
+        p := q
+      let f := (← get).m.at_
+      return (.next (js.map f) (ys.map f),.step lo hi false .done .done)
+    | .buffer dyn xs => last fun f => .buffer dyn (xs.map f)
+    | .finish xs => last fun f => .finish (xs.map f)
+    | .deploy xs => last fun f => .deploy (xs.map f)
+    | .destroys x => last fun f => .destroys (f x)
+    | .relay ok => last fun _ => .relay ok
+    | .revert x => last fun f => .revert (x.map f)
+    | .pass | .branch .. => throw "arms that meet again"
+
+/-- Nodes and words with other numbers. -/
+private def Flow.map (f : Nat → Nat) : Flow → Flow
+  | .read q j p => .read (q.map f) (f j) (Flow.map f p)
+  | .write t x y p => .write t (f x) (f y) (Flow.map f p)
+  | .log d ts p => .log (d.map f) (ts.map f) (Flow.map f p)
+  | .branch i a b p => .branch (f i) (Flow.map f a) (Flow.map f b) (Flow.map f p)
+  | .require i d p => .require (f i) d (Flow.map f p)
+  | .revert x => .revert (x.map f)
+  | .choose i a b => .choose (f i) (Flow.map f a) (Flow.map f b)
+  | .method p => .method (Flow.map f p)
+  | .pass => .pass
+  | .buffer dyn xs => .buffer dyn (xs.map f)
+  | .finish xs => .finish (xs.map f)
+  | .arg i j p => .arg i (f j) (Flow.map f p)
+  | .deploy xs => .deploy (xs.map f)
+  | .recover xs j p => .recover (xs.map f) (f j) (Flow.map f p)
+  | .ask q x j p => .ask (q.map f) (x.map f) (f j) (Flow.map f p)
+  | .look q j p => .look (q.map f) (f j) (Flow.map f p)
+  | .code a off js p => .code (f a) (f off) (js.map f) (Flow.map f p)
+  | .create a salt x j p => .create (f a) (salt.map f) (x.map f) (f j) (Flow.map f p)
+  | .destroys x => .destroys (f x)
+  | .reply off j p => .reply (f off) (f j) (Flow.map f p)
+  | .relay ok => .relay ok
+  | .loop h a b => .loop ⟨f h.i,f h.start,f h.test,f h.up,f h.count,h.js.map f,h.xs.map f⟩ (Flow.map f a) (Flow.map f b)
+  | .next js ys => .next (js.map f) (ys.map f)
+  | .alias y j p => .alias (f y) (f j) (Flow.map f p)
+
+/-- Leaves out the reads whose word nothing uses. -/
+private partial def drop (dead : Nat → Bool) : Flow → Plan → Flow × Plan
+  | b,.step lo hi true p q => let (b,p) := drop dead b p; (b,.step lo hi true p q)
+  | .read q j r,.step lo hi false p o =>
+    let (r,p) := drop dead r p
+    if dead j then (r,.step lo hi true p o) else (.read q j r,.step lo hi false p o)
+  | .choose i a b,.step lo hi s p q =>
+    let (a,p) := drop dead a p; let (b,q) := drop dead b q; (.choose i a b,.step lo hi s p q)
+  | .loop h a b,.step lo hi s p q =>
+    let (a,p) := drop dead a p; let (b,q) := drop dead b q; (.loop h a b,.step lo hi s p q)
+  | b,.step lo hi s p q =>
+    let on (r : Flow) (g : Flow → Flow) := let (r,p) := drop dead r p; (g r,Plan.step lo hi s p q)
+    match b with
+    | .write t x y r => on r (.write t x y)
+    | .log d ts r => on r (.log d ts)
+    | .require i d r => on r (.require i d)
+    | .method r => on r .method
+    | .arg i j r => on r (.arg i j)
+    | .recover xs j r => on r (.recover xs j)
+    | .ask x y j r => on r (.ask x y j)
+    | .look x j r => on r (.look x j)
+    | .code a off js r => on r (.code a off js)
+    | .create a salt x j r => on r (.create a salt x j)
+    | .reply off j r => on r (.reply off j)
+    | b => (b,.step lo hi s p q)
+  | b,.done => (b,.done)
+
+private def args : Kernel.Node → List Nat
+  | .op _ xs | .keccak xs | .hash xs _ => xs
+  | .read x => [x]
+  | _ => []
+
+/-- The nodes that a flow names, and the words only a read binds. -/
+private def named : Flow → List Nat × List Nat
+  | .read q j p => let (a,b) := named p; (q.args ++ a,j::b)
+  | .write _ x y p => on [x,y] p
+  | .log d ts p => on (d ++ ts) p
+  | .branch i a b p => both (both (on [i] a) (named b)) (named p)
+  | .require i _ p => on [i] p
+  | .revert x => (x.args,[])
+  | .choose i a b => both (on [i] a) (named b)
+  | .method p => named p
+  | .pass | .relay _ => ([],[])
+  | .buffer _ xs | .finish xs | .deploy xs => (xs,[])
+  | .arg _ j p => on [j] p
+  | .recover xs j p => on (j::xs) p
+  | .ask q x j p => on (j::q.args ++ x.args) p
+  | .look q j p => on (j::q.args) p
+  | .code a off js p => on (a::off::js) p
+  | .create a salt x j p => on (a::j::salt.toList ++ x.args) p
+  | .destroys x => ([x],[])
+  | .reply off j p => on [off,j] p
+  | .loop h a b => both (on (h.i::h.start::h.test::h.up::h.count::h.js ++ h.xs) a) (named b)
+  | .next js ys => (js ++ ys,[])
+  | .alias y j p => on [y,j] p
+where
+  on (xs : List Nat) (p : Flow) := let (a,b) := named p; (xs ++ a,b)
+  both (x y : List Nat × List Nat) := (x.1 ++ y.1,x.2 ++ y.2)
+
+/-- For each node how often it is read. Another name counts for the word. -/
+private def counted (g : Array Kernel.Node) (p : Flow) : Array Nat := Id.run do
+  let rec aliases : Flow → List (Nat × Nat)
+    | .alias y j p => (j,y) :: aliases p
+    | .choose _ a b | .loop _ a b => aliases a ++ aliases b
+    | .branch _ a b p => aliases a ++ aliases b ++ aliases p
+    | .read _ _ p | .write _ _ _ p | .log _ _ p | .require _ _ p | .method p | .arg _ _ p | .recover _ _ p
+    | .ask _ _ _ p | .look _ _ p | .code _ _ _ p | .create _ _ _ _ p | .reply _ _ p => aliases p
+    | _ => []
+  let mut root := Array.range g.size
+  for (j,y) in aliases p do root := root.setIfInBounds j (root.getD y y)
+  let mut n := Array.replicate g.size 0
+  let names := (named p).1
+  for x in names do n := n.modify (root.getD x x) (· + 1)
+  for (_,y) in aliases p do
+    n := n.modify (root.getD y y) (· - 2)
+  for nd in g do for x in args nd do n := n.modify (root.getD x x) (· + 1)
+  return n
+
+structure Result where
+  entry : Entry
+  tidy : Tidy
+  /-- The number each node has now, or none. -/
+  moved : Array (Option Nat)
+  /-- The source node of each effect that is left, by its number now. -/
+  lines : Array (Option Nat)
+  /-- The nodes that a fact was found by, with what they read. -/
+  asked : List Nat
+
+def guess (a : Entry) (form : List Nat := []) (merged : Option (List Nat) := none) : Except String Result := do
+  unless a.plain do throw "words have other numbers than their nodes"
+  let c := bare a.nodes
+  let n := a.nodes.length
+  let first := forward c n [] a.body
+  let src := a.nodes.toArray
+  let start : Work := {m := ⟨c,⟨.nil,0,.nil,0,[],[]⟩,.nil,.nil⟩, src, uses := counted src a.fuse.body, form, merged}
+  let ((b,plan),w) ← (walk c n first {}).run start
+  -- What nothing reads goes, from the last node to the first.
+  let (names,reads) := named b
+  let mut live := Array.replicate w.nodes.size false
+  for x in names ++ w.held do live := live.setIfInBounds x true
+  for i in [0:w.nodes.size] do
+    if w.lines[i]?.join.isSome && !reads.contains i then live := live.setIfInBounds i true
+  for k in [0:w.nodes.size] do
+    let i := w.nodes.size-1-k
+    if live.getD i false then
+      for x in args (w.nodes.getD i (.num 0)) do live := live.setIfInBounds x true
+  let mut next := 0
+  let mut moved := #[]
+  for i in [0:w.nodes.size] do
+    moved := moved.push (if live.getD i false then some next else none)
+    if live.getD i false then next := next+1
+  let f x := (moved.getD x none).getD 0
+  let mut nodes := #[]
+  let mut lines := #[]
+  for i in [0:w.nodes.size] do
+    if live.getD i false then
+      nodes := nodes.push (match w.nodes.getD i (.num 0) with | .wvar j => .wvar (f j) | n => rename f n)
+      lines := lines.push (w.lines.getD i none)
+  let (b,plan) := drop (fun j => !live.getD j false) b plan
+  let to := (List.range n).map fun i => (w.m.to.get i).bind fun t => moved.getD t none
+  let mut asked := Array.replicate n false
+  for x in w.asked do asked := asked.setIfInBounds x true
+  for k in [0:n] do
+    let i := n-1-k
+    if asked.getD i false then for x in args (src.getD i (.num 0)) do asked := asked.setIfInBounds x true
+  let found := (List.range n).filter (asked.getD · false)
+  return ⟨⟨nodes.toList,Flow.map f b⟩,⟨to,w.bits.toList,plan⟩,to.toArray,lines,found⟩
+
+/-- For the address of each call whether the checker of the code sees that
+    it is below 2^160. -/
+private def near (g : Nodes) (f : Flow) (fs : List Nat) : List Bool :=
+  let c := bare g
+  match f with
+  | .ask q _ j p => (narrow c q.addr || fs.contains q.addr) :: near g p (kept g [j] fs)
+  | .require i _ p => near g p (learn c 16 true i fs)
+  | .choose i a b => near g a (learn c 16 true i fs) ++ near g b (learn c 16 false i fs)
+  | .branch i a b p => near g a (learn c 16 true i fs) ++ near g b (learn c 16 false i fs) ++
+      near g p (kept g (a.binds ++ b.binds) fs)
+  | .method p => near g p []
+  | .write _ _ _ p | .log _ _ p => near g p fs
+  | .read q j p => near g p (cond q.narrow (address c j (kept g [j] fs)) (kept g [j] fs))
+  | .create _ _ _ j p => near g p (address c j (kept g [j] fs))
+  | .code _ _ js p => near g p (kept g js fs)
+  | .loop h a b => near g a [] ++ near g b (kept g h.ids fs)
+  | .arg _ j p | .recover _ j p | .look _ j p | .reply _ j p | .alias _ j p => near g p (kept g [j] fs)
+  | _ => []
+
+private def calls : Flow → List Nat
+  | .ask q _ _ p => q.addr :: calls p
+  | .choose _ a b | .loop _ a b => calls a ++ calls b
+  | .branch _ a b p => calls a ++ calls b ++ calls p
+  | .read _ _ p | .write _ _ _ p | .log _ _ p | .require _ _ p | .method p | .arg _ _ p | .recover _ _ p
+  | .look _ _ p | .code _ _ _ p | .create _ _ _ _ p | .reply _ _ p | .alias _ _ p => calls p
+  | _ => []
+
+def find (a : Entry) : Except String Result := do
+  let wide (r : Result) := ((calls a.body).zip (near r.entry.nodes r.entry.body [])).filterMap fun (x,ok) =>
+    if ok then none else some x
+  -- Equal nodes are one at first, so that a test is found again. Then only
+  -- those that led to something are, and the optimizer decides on the others.
+  let first ← guess a
+  let mut form := wide first
+  let mut r ← guess a form first.asked
+  for _ in [0:3] do
+    let more := wide r
+    if more.all form.contains then break
+    form := more ++ form
+    r ← guess a form first.asked
+  unless tidyOk a.fuse r.entry r.tidy do throw "the simpler entry does not pass"
+  return r
+
+end Tidying
+
+/-- The entry that is lowered: a simpler one, or what `fuse` leaves. -/
+def Entry.tidied (a : Entry) : Entry :=
+  match Tidying.find a with
+  | .ok r => r.entry
+  | .error _ => a.fuse
+
+end Tarn.Tx.DAG

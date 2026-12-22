@@ -1,6 +1,6 @@
 /- Extend Tarn's graph exporter with ordered edges. Scalar expressions
    compile through ecomp and exportKernelNode, including Cnd.word and hash2. -/
-import Tarn.Tx.Fuse
+import Tarn.Tx.Tidying
 import Tarn.Surface.DoArr
 import Tarn.Surface.Checked
 import Tarn.Surface.Export
@@ -308,26 +308,54 @@ def lowerMany (body : Arms) : Except String (Entry × Tarn.Graph) := do
   return (⟨g.nodes.toList,p⟩,⟨P, [], g.lines.toList, [out], []⟩)
 
 /-- The aliases in a forwarded flow, and for each write in the order of
-    the graph whether it is covered. -/
-private def edits (c : Kernel.Ctx) (n : Nat) : Flow → Array (Nat × Nat) × Array Bool
-  | .alias y j p => let (a,w) := edits c n p; (#[(j,y)] ++ a,w)
-  | .write t x _ p => let (a,w) := edits c n p; (a,#[covered c n t x p] ++ w)
-  | .choose _ p q | .loop _ p q => both (edits c n p) (edits c n q)
-  | .branch _ p q r => both (both (edits c n p) (edits c n q)) (edits c n r)
-  | .read _ _ p | .arg _ _ p | .log _ _ p | .require _ _ p | .method p | .recover _ _ p | .ask _ _ _ p
-  | .look _ _ p | .code _ _ _ p | .create _ _ _ _ p | .reply _ _ p => edits c n p
+    the graph whether it is covered. `l` is what `prune` goes by. -/
+private def edits (c : Kernel.Ctx) (n : Nat) (l : Bool) : Flow → Array (Nat × Nat) × Array Bool
+  | .alias y j p => let (a,w) := edits c n l p; (#[(j,y)] ++ a,w)
+  | .write t x _ p => let gone := covered c n t x l p
+    let (a,w) := edits c n (l || !gone) p; (a,#[gone] ++ w)
+  | .log _ _ p => edits c n true p
+  | .choose _ p q | .loop _ p q => both (edits c n l p) (edits c n l q)
+  | .branch _ p q r => both (both (edits c n l p) (edits c n l q)) (edits c n l r)
+  | .read _ _ p | .arg _ _ p | .require _ _ p | .method p | .recover _ _ p | .ask _ _ _ p
+  | .look _ _ p | .code _ _ _ p | .create _ _ _ _ p | .reply _ _ p => edits c n l p
   | _ => (#[],#[])
 where
   both (x y : Array (Nat × Nat) × Array Bool) := (x.1 ++ y.1,x.2 ++ y.2)
+
+/-- The text for the entry that `Tidying.find` gives. What followed an
+    effect that is gone follows what was before it. -/
+private partial def retell (r : Tidying.Result) (g : Tarn.Graph) : Except String Tarn.Graph := do
+  let old := g.nodes.toArray.map (·.splitOn " ")
+  let mut now : Array (Option Nat) := Array.replicate old.size none
+  for j in r.lines, i in [0:r.lines.size] do if let some j := j then now := now.setIfInBounds j (some i)
+  let rec before (p : String) : String := match p.toNat? with
+    | none => p
+    | some j => match now.getD j none,old[j]? with
+      | some i,_ => toString i
+      | none,some ("effect"::_::p::_) => before p
+      | _,_ => p
+  let move (x : String) : Except String String := do
+    let some i := x.toNat?.bind fun x => r.moved.getD x none | throw s!"node {x} is gone"
+    return toString i
+  let tell (n : Kernel.Node) (j : Option Nat) : Except String String := do
+    let some j := j | exportKernelNode n
+    let "effect"::op::prev::xs := old.getD j [] | throw s!"line {j} is no effect"
+    return " ".intercalate ("effect"::op::before prev::(← xs.mapM move))
+  let mut out := #[]
+  for n in r.entry.nodes, j in r.lines do out := out.push (← tell n j)
+  return {g with nodes := out.toList, outs := ← g.outs.mapM fun x => do
+    let some i := r.moved.getD x none | throw "the end is gone"
+    return i}
 
 /-- The text for the entry that `fuse` leaves. An alias is a `Carry`. A
     write that is gone leaves a number, and what followed it follows what
     was before it. -/
 def redraw (a : Entry) (g : Tarn.Graph) : Except String Tarn.Graph := do
+  if let .ok r := Tidying.find a then return ← retell r g
   unless a.plain do return g
   let c := bare a.nodes
   let n := a.nodes.length
-  let (aliases,writes) := edits c n (forward c n [] a.body)
+  let (aliases,writes) := edits c n false (forward c n [] a.body)
   let zero ← exportKernelNode (.num 0)
   let mut out := #[]
   let mut at_ := 0

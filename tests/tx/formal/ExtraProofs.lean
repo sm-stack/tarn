@@ -13,12 +13,15 @@ set_option maxRecDepth 8000
 
 namespace Effects
 
--- The repeated write is gone from the code, so the entry is fused first.
-theorem checked : DAG.accepts effects.read.fuse witness cuts code = true := by decide +kernel
+-- The repeated write is gone from the code, so it is the simpler entry
+-- that is checked.
+tx_tidied effects.read
+
+theorem checked : DAG.accepts tidied witness cuts code = true := by decide +kernel
 
 theorem bytecode (cd : TxCall) (pre : Own) :
     Runs cd pre code (effects cd pre) :=
-  DAG.verifiedSource (effects.stdCore.trans (DAG.fuse_eval effects.read [] []).symm) checked cd pre
+  DAG.verifiedSource (effects.stdCore.trans (tidies [] []).symm) checked cd pre
 
 /-- info: 'Effects.bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Effects.bytecode
@@ -27,12 +30,14 @@ end Effects
 
 namespace Single
 
+tx_tidied transfer.read
+
 #measure_tx transferCheck in
-theorem checked : DAG.accepts transfer.read witness cuts code = true := by decide +kernel
+theorem checked : DAG.accepts tidied witness cuts code = true := by decide +kernel
 
 theorem bytecode (cd : TxCall) (pre : Own) :
     Runs cd pre code (transfer cd pre) :=
-  DAG.verifiedSource transfer.stdCore checked cd pre
+  DAG.verifiedSource (transfer.stdCore.trans (tidies [] []).symm) checked cd pre
 
 end Single
 

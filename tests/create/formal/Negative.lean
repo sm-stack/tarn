@@ -41,7 +41,7 @@ tx_dispatch embedsLiteral [] fallback literal
 namespace Verified
 
 private def accepts (a : Arm) (bs : List Nat) :=
-  check dispatch.read.nodes witness cuts bs a.1 a.2 none
+  check tidied.nodes witness cuts bs a.1 a.2 none
 
 /-- The patch applies, the arm passes before it and is refused after it. -/
 private def refused (a : Arm) (old new : List Nat) : Bool :=
@@ -68,9 +68,10 @@ theorem rejectLostValue : refused plainArm [0x34,0x60,0x04] [0x5f,0x60,0x04] = t
 
 theorem rejectOffset : refused childArm [0x5f,0x5f,0x60,0x1a] [0x59,0x5f,0x60,0x1a] = true := by decide +kernel
 theorem rejectLength : refused childArm [0x60,0x3a,0x5f] [0x60,0x39,0x5f] = true := by decide +kernel
-theorem rejectImageOffset : refused childArm [0x61,0x01,0x83] [0x61,0x01,0x82] = true := by decide +kernel
+theorem rejectImageOffset : refused childArm [0x61,0x01,0x53] [0x61,0x01,0x52] = true := by decide +kernel
 theorem rejectImageLength : refused childArm [0x60,0x1a,0x61] [0x60,0x19,0x61] = true := by decide +kernel
-theorem rejectImageTarget : refused childArm [0x61,0x01,0x83,0x5f] [0x61,0x01,0x83,0x59] = true := by decide +kernel
+theorem rejectImageTarget : refused childArm [0x61,0x01,0x53,0x5f] [0x61,0x01,0x53,0x59] = true := by
+  decide +kernel
 theorem rejectImageOfCalldata : refused childArm [0x5f,0x39,0xf5] [0x5f,0x37,0xf5] = true := by decide +kernel
 theorem rejectNoImage : refused childArm [0x5f,0x39,0xf5] [0x50,0x50,0xf5] = true := by decide +kernel
 theorem rejectArgument : refused childArm [0x60,0x24,0x35,0x60,0x1a] [0x60,0x04,0x35,0x60,0x1a] = true := by decide +kernel
@@ -78,7 +79,7 @@ theorem rejectArgumentPlace : refused childArm [0x60,0x1a,0x52] [0x60,0x1b,0x52]
 theorem rejectWords : refused plainArm [0x60,0x20,0x52,0x5f] [0x60,0x21,0x52,0x5f] = true := by decide +kernel
 theorem rejectWordsLength : refused plainArm [0x60,0x40,0x91] [0x60,0x20,0x91] = true := by decide +kernel
 theorem rejectOtherImage : (accepts childArm code &&
-    !check dispatch.read.nodes witness {cuts with image := cuts.image - 1} code childArm.1 childArm.2 none) = true := by
+    !check tidied.nodes witness {cuts with image := cuts.image - 1} code childArm.1 childArm.2 none) = true := by
   decide +kernel
 
 -- The runtime theorem names the bytes behind the code. Others are refuted
@@ -128,7 +129,7 @@ theorem rejectBinding : changed renamed childArm = true := by decide +kernel
     before the next call, whatever the code is. -/
 theorem rejectJoined {arms g w l code c a salt x j p b n r s goal} :
     checkWith arms g w l code (.branch c (.create a salt x j p) b (.read .retSize n r)) s goal = false := by
-  simp [checkWith,Flow.still,Flow.deaf]
+  simp [checkWith,checkFrom,Flow.still,Flow.deaf]
 
 end Verified
 

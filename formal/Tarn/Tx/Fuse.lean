@@ -5,11 +5,14 @@
    entry that comes out.
 
    A read becomes an alias where the same key was read or written before
-   and nothing between could change it. What is known ends at a call, a
-   creation, a join and a loop. A write goes away only where the next write
-   of its key follows with nothing between but aliases, arguments, other
-   writes and reads of something else. Two keys are one where their nodes
-   have the same form; they differ only where both are constants. -/
+   and nothing between could change it. What is known ends at a call and a
+   creation. A join keeps what both arms leave known, and a loop what no
+   turn can change, where a turn calls nobody. A write goes away only where
+   the next write of its key follows with nothing between but aliases,
+   arguments, logs, other writes and reads of something else, and checks
+   where the frame is known to be no static one: a static frame halts at
+   the write and would revert at the check. Two keys are one where their
+   nodes have the same form; they differ only where both are constants. -/
 import Tarn.Tx.Flow
 
 namespace Tarn.Tx.DAG
@@ -69,13 +72,56 @@ def Read.store : Read → Option (Bool × Nat)
   | .temp x => some (true,x)
   | _ => none
 
+/-- What a read into word `j` leaves known. -/
+def Known.read (c : Ctx) (q : Read) (j : Nat) (ks : Known) : Known :=
+  match q.store with
+  | some (t,x) => if Nat.blt x j && decide (c.node j = some (.wvar j)) then (t,x,j) :: ks.keep j else ks.keep j
+  | none => ks.keep j
+
+/-- What both of two paths leave known. A path that ends has no say. -/
+def Known.meet (c : Ctx) (n : Nat) : Option Known → Option Known → Option Known
+  | none,b => b
+  | a,none => a
+  | some a,some b => some (a.filter fun k => b.any fun l =>
+      k.1 == l.1 && twin c n k.2.1 l.2.1 && twin c n k.2.2 l.2.2)
+
+/-- A turn that calls nobody, writes no key that may be `k` and binds no
+    word below `m`. -/
+def spares (c : Ctx) (m : Nat) (k : Bool × Nat × Nat) : Flow → Bool
+  | .read _ j p | .arg _ j p | .alias _ j p => Nat.ble m j && spares c m k p
+  | .write t x _ p => (k.1 != t || apart c k.2.1 x) && spares c m k p
+  | .log _ _ p | .require _ _ p | .method p => spares c m k p
+  | .choose _ a b => spares c m k a && spares c m k b
+  | .branch _ a b p => spares c m k a && spares c m k b && spares c m k p
+  | .loop h a p => h.ids.all (Nat.ble m) && spares c m k a && spares c m k p
+  | .next js _ => js.all (Nat.ble m)
+  | .recover .. | .ask .. | .look .. | .code .. | .create .. | .reply .. => false
+  | _ => true
+
+/-- What holds in every turn of a loop and after the last. -/
+def Known.turns (c : Ctx) (h : Head) (body : Flow) (ks : Known) : Known :=
+  let m := h.js.foldl min h.i
+  if h.ids.all (Nat.ble m) then (ks.keep m).filter (spares c m · body) else []
+
+/-- What a flow leaves known where it goes on, if it does. -/
+def after (c : Ctx) (n : Nat) : Known → Flow → Option Known
+  | ks,.read q j p => after c n (ks.read c q j) p
+  | ks,.write t x y p => after c n (ks.set c t x y) p
+  | ks,.alias _ j p | ks,.arg _ j p => after c n (ks.keep j) p
+  | ks,.log _ _ p | ks,.require _ _ p | ks,.method p => after c n ks p
+  | ks,.choose _ a b => Known.meet c n (after c n ks a) (after c n ks b)
+  | ks,.branch _ a b p => (Known.meet c n (after c n ks a) (after c n ks b)).bind (after c n · p)
+  | ks,.loop h a p => after c n (ks.turns c h a) p
+  | _,.recover _ _ p | _,.ask _ _ _ p | _,.look _ _ p | _,.code _ _ _ p | _,.create _ _ _ _ p
+  | _,.reply _ _ p => after c n [] p
+  | ks,.pass => some ks
+  | _,.next _ _ => some []
+  | _,_ => none
+
 def forward (c : Ctx) (n : Nat) : Known → Flow → Flow
-  | ks,.read q j p => match q.store with
-    | none => .read q j (forward c n (ks.keep j) p)
-    | some (t,x) => match ks.find c n t x with
-      | some y => .alias y j (forward c n (ks.keep j) p)
-      | none => .read q j (forward c n
-          (if Nat.blt x j && decide (c.node j = some (.wvar j)) then (t,x,j) :: ks.keep j else ks.keep j) p)
+  | ks,.read q j p => match q.store.bind fun (t,x) => ks.find c n t x with
+    | some y => .alias y j (forward c n (ks.keep j) p)
+    | none => .read q j (forward c n (ks.read c q j) p)
   | ks,.write t x y p => .write t x y (forward c n (ks.set c t x y) p)
   | ks,.alias y j p => .alias y j (forward c n (ks.keep j) p)
   | ks,.arg i j p => .arg i j (forward c n (ks.keep j) p)
@@ -83,8 +129,9 @@ def forward (c : Ctx) (n : Nat) : Known → Flow → Flow
   | ks,.require i d p => .require i d (forward c n ks p)
   | ks,.method p => .method (forward c n ks p)
   | ks,.choose i a b => .choose i (forward c n ks a) (forward c n ks b)
-  | ks,.branch i a b p => .branch i (forward c n ks a) (forward c n ks b) (forward c n [] p)
-  | _,.loop h a p => .loop h (forward c n [] a) (forward c n [] p)
+  | ks,.branch i a b p => .branch i (forward c n ks a) (forward c n ks b)
+      (forward c n ((Known.meet c n (after c n ks a) (after c n ks b)).getD []) p)
+  | ks,.loop h a p => .loop h (forward c n (ks.turns c h a) a) (forward c n (ks.turns c h a) p)
   | _,.recover xs j p => .recover xs j (forward c n [] p)
   | _,.ask q x j p => .ask q x j (forward c n [] p)
   | _,.look q j p => .look q j (forward c n [] p)
@@ -100,31 +147,35 @@ def Read.other (t : Bool) (q : Read) : Bool :=
   | none => true
 
 /-- The key at node `x` of store `t` is written again before a read of
-    that store or a way out. -/
-def covered (c : Ctx) (n : Nat) (t : Bool) (x : Nat) : Flow → Bool
-  | .alias _ j p | .arg _ j p => Nat.blt x j && covered c n t x p
-  | .read q j p => q.other t && Nat.blt x j && covered c n t x p
-  | .write t' x' _ p => (t' == t && twin c n x x') || covered c n t x p
-  | _ => false
+    that store or a way out. Only a frame that is `live`, so no static one,
+    may meet a check on the way. After a write or a log it is. -/
+def covered (c : Ctx) (n : Nat) (t : Bool) (x : Nat) : Bool → Flow → Bool
+  | l,.alias _ j p | l,.arg _ j p => Nat.blt x j && covered c n t x l p
+  | l,.read q j p => q.other t && Nat.blt x j && covered c n t x l p
+  | _,.write t' x' _ p => (t' == t && twin c n x x') || covered c n t x true p
+  | _,.log _ _ p => covered c n t x true p
+  | l,.require _ _ p => l && covered c n t x l p
+  | _,_ => false
 
-def prune (c : Ctx) (n : Nat) : Flow → Flow
-  | .write t x y p => if covered c n t x p then prune c n p else .write t x y (prune c n p)
-  | .read q j p => .read q j (prune c n p)
-  | .alias y j p => .alias y j (prune c n p)
-  | .arg i j p => .arg i j (prune c n p)
-  | .log d ts p => .log d ts (prune c n p)
-  | .require i d p => .require i d (prune c n p)
-  | .method p => .method (prune c n p)
-  | .choose i a b => .choose i (prune c n a) (prune c n b)
-  | .branch i a b p => .branch i (prune c n a) (prune c n b) (prune c n p)
-  | .loop h a p => .loop h (prune c n a) (prune c n p)
-  | .recover xs j p => .recover xs j (prune c n p)
-  | .ask q x j p => .ask q x j (prune c n p)
-  | .look q j p => .look q j (prune c n p)
-  | .code a off js p => .code a off js (prune c n p)
-  | .create a salt x j p => .create a salt x j (prune c n p)
-  | .reply off j p => .reply off j (prune c n p)
-  | p => p
+/-- `live` says that a write or a log ran before, and stays. -/
+def prune (c : Ctx) (n : Nat) : Bool → Flow → Flow
+  | l,.write t x y p => if covered c n t x l p then prune c n l p else .write t x y (prune c n true p)
+  | l,.read q j p => .read q j (prune c n l p)
+  | l,.alias y j p => .alias y j (prune c n l p)
+  | l,.arg i j p => .arg i j (prune c n l p)
+  | _,.log d ts p => .log d ts (prune c n true p)
+  | l,.require i d p => .require i d (prune c n l p)
+  | l,.method p => .method (prune c n l p)
+  | l,.choose i a b => .choose i (prune c n l a) (prune c n l b)
+  | l,.branch i a b p => .branch i (prune c n l a) (prune c n l b) (prune c n l p)
+  | l,.loop h a p => .loop h (prune c n l a) (prune c n l p)
+  | l,.recover xs j p => .recover xs j (prune c n l p)
+  | l,.ask q x j p => .ask q x j (prune c n l p)
+  | l,.look q j p => .look q j (prune c n l p)
+  | l,.code a off js p => .code a off js (prune c n l p)
+  | l,.create a salt x j p => .create a salt x j (prune c n l p)
+  | l,.reply off j p => .reply off j (prune c n l p)
+  | _,p => p
 
 /-- Whether the numbers of the words are what the proof goes by. -/
 def Entry.plain (a : Entry) : Bool :=
@@ -133,7 +184,7 @@ def Entry.plain (a : Entry) : Bool :=
 def Entry.fuse (a : Entry) : Entry :=
   let c := bare a.nodes
   let n := a.nodes.length
-  cond a.plain ⟨a.nodes,prune c n (forward c n [] a.body)⟩ a
+  cond a.plain ⟨a.nodes,prune c n false (forward c n [] a.body)⟩ a
 
 theorem fuse_nodes (a : Entry) : a.fuse.nodes = a.nodes := by
   unfold Entry.fuse; cases a.plain <;> rfl
@@ -267,6 +318,261 @@ theorem store_get {q : Read} {t x} (h : q.store = some (t,x)) (s : Own) (v : Nat
 
 private theorem holds_nil {e s} : Holds g cd e s [] := by intro _ h; cases h
 
+theorem Holds.read (hc : CtxOk g c) (hn : named 0 g = true) {e s ks} (h : Holds g cd e s ks) (q : Read) (j : Nat) :
+    Holds g cd (bindWord e j (q.get cd s ex (value g cd e))) s (ks.read c q j) := by
+  unfold Known.read
+  split
+  · rename_i t x eq
+    split
+    · rename_i ok
+      obtain ⟨lt,node⟩ := Bool.and_eq_true_iff.mp ok
+      intro r mem
+      rcases List.mem_cons.mp mem with rfl | mem
+      · rw [value_bind hn (Nat.blt_eq.mp lt),store_get eq]
+        rw [show value g cd (bindWord e j _) j = _ from
+          Kernel.den_wvar _ _ _ _ _ (ctx_node hc (of_decide_eq_true node))]
+        simp [bindWord,put]
+      · exact h.keep hn _ _ r mem
+    · exact h.keep hn _ _
+  · exact h.keep hn _ _
+
+private theorem holds_meet (hc : CtxOk g c) {n e s} {a b : Option Known}
+    (h : (∃ xs, a = some xs ∧ Holds g cd e s xs) ∨ (∃ xs, b = some xs ∧ Holds g cd e s xs)) :
+    ∃ xs, Known.meet c n a b = some xs ∧ Holds g cd e s xs := by
+  rcases a with _ | a <;> rcases b with _ | b
+  · rcases h with ⟨_,h,_⟩ | ⟨_,h,_⟩ <;> cases h
+  · rcases h with ⟨_,h,_⟩ | ⟨_,⟨⟩,h⟩
+    · cases h
+    · exact ⟨_,rfl,h⟩
+  · rcases h with ⟨_,⟨⟩,h⟩ | ⟨_,h,_⟩
+    · exact ⟨_,rfl,h⟩
+    · cases h
+  · refine ⟨_,rfl,fun k mem => ?_⟩
+    obtain ⟨mem,ok⟩ := List.mem_filter.mp mem
+    rcases h with ⟨_,⟨⟩,h⟩ | ⟨_,⟨⟩,h⟩
+    · exact h k mem
+    · obtain ⟨l,inb,same⟩ := List.any_eq_true.mp ok
+      simp only [Bool.and_eq_true] at same
+      rw [twin_ok hc e _ _ _ same.1.2,twin_ok hc e _ _ _ same.2,eq_of_beq same.1.1]
+      exact h l inb
+
+/-! ### Turns -/
+
+/-- Nodes below `m` are worth the same. -/
+private def Below (g : Nodes) (cd : TxCall) (m : Nat) (e e' : Kernel.Env) : Prop :=
+  ∀ x, x < m → value g cd e' x = value g cd e x
+
+private theorem Below.bind (hn : named 0 g = true) {m e e'} (h : Below g cd m e e') {j} (le : m ≤ j) (a : Nat) :
+    Below g cd m e (bindWord e' j a) := fun x lt => (value_bind hn (by omega) _ _).trans (h x lt)
+
+private theorem Below.carry (hn : named 0 g = true) {m e} : ∀ {js : List Nat} {xs e'}, Below g cd m e e' →
+    js.all (Nat.ble m) = true → Below g cd m e (carry e' js xs)
+  | [],_,_,h,_ => h
+  | j::js,xs,_,h,le => by
+    obtain ⟨a,b⟩ := Bool.and_eq_true_iff.mp le
+    exact Below.carry (js := js) (e' := bindWord _ j _) hn (h.bind hn (Nat.ble_eq.mp a) _) b
+
+private theorem Below.assign (hn : named 0 g = true) {m e} : ∀ {js : List Nat} {xs e'}, Below g cd m e e' →
+    js.all (Nat.ble m) = true → Below g cd m e (assign e' js xs)
+  | [],_,_,h,_ => h
+  | _::_,[],_,h,_ => h
+  | j::js,x::xs,_,h,le => by
+    obtain ⟨a,b⟩ := Bool.and_eq_true_iff.mp le
+    exact Below.assign (js := js) (e' := bindWord _ j _) hn (h.bind hn (Nat.ble_eq.mp a) _) b
+
+private theorem Below.env (hn : named 0 g = true) {m e e'} (h : Below g cd m e e') {hd : Head}
+    (le : hd.ids.all (Nat.ble m) = true) (i ys) : Below g cd m e (hd.env e' i ys) := by
+  obtain ⟨a,b⟩ := Bool.and_eq_true_iff.mp le
+  exact (h.bind hn (Nat.ble_eq.mp a) _).carry hn b
+
+/-- Loops whose turns and ends agree wherever `I` holds, and keep it. -/
+private theorem turns_same {v : Kernel.Env → Nat → Nat} {h : Head} {body body' : Tail → Tail} {rest rest' : Tail}
+    {e : Kernel.Env} (I : Own → Prop)
+    (turn : ∀ m ys (k k' : List Nat → Own → Run), (∀ ys s, I s → k ys s = k' ys s) → ∀ s, I s →
+      body (fun e' => k (h.js.map e'.word)) (h.env e m ys) s = body' (fun e' => k' (h.js.map e'.word)) (h.env e m ys) s)
+    (fin : ∀ ys s, I s → rest (h.env e (v e h.count) ys) s = rest' (h.env e (v e h.count) ys) s)
+    (s : Own) (hs : I s) : h.eval v body rest e s = h.eval v body' rest' e s := by
+  unfold Head.eval
+  suffices ∀ r ys s, I s → iterate (fun m ys k => body (fun e' => k (h.js.map e'.word)) (h.env e m ys))
+      (fun ys => rest (h.env e (v e h.count) ys)) (v e h.count) r ys s =
+      iterate (fun m ys k => body' (fun e' => k (h.js.map e'.word)) (h.env e m ys))
+      (fun ys => rest' (h.env e (v e h.count) ys)) (v e h.count) r ys s from this _ _ s hs
+  intro r
+  induction r with
+  | zero => exact fin
+  | succ r ih => intro ys s hs; exact turn _ ys _ _ ih s hs
+
+private theorem Below.holds {m e e'} (h : Below g cd m e e') {ks : Known} (low : ∀ k ∈ ks, k.2.1 < m ∧ k.2.2 < m)
+    (s : Own) : Holds g cd e' s ks ↔ Holds g cd e s ks := by
+  constructor <;> intro hs k mem
+  · rw [← h _ (low k mem).1,← h _ (low k mem).2]; exact hs k mem
+  · rw [h _ (low k mem).1,h _ (low k mem).2]; exact hs k mem
+
+/-- What a turn spares holds at its end, so tails that agree there are one.
+    A key `r` that is spared bounds the words that are bound. -/
+private theorem spares_eval (hc : CtxOk g c) (hn : named 0 g = true) {m : Nat} {e0 : Kernel.Env} {ks : Known}
+    (low : ∀ k ∈ ks, k.2.1 < m ∧ k.2.2 < m) {r} (hr : r ∈ ks) : ∀ (p : Flow) (ex : Extra) (k k' : Tail),
+      (∀ r ∈ ks, spares c m r p = true) →
+      (∀ e s, Below g cd m e0 e → Holds g cd e0 s ks → k e s = k' e s) →
+      ∀ e s, Below g cd m e0 e → Holds g cd e0 s ks → p.run g cd ex k e s = p.run g cd ex k' e s := by
+  intro p
+  unfold Flow.run
+  induction p with
+  | read q j p ih | arg i j p ih | alias y j p ih =>
+    intro ex k k' ok same e s be hs
+    simp only [spares,Bool.and_eq_true] at ok
+    simp only [Flow.eval]
+    exact ih ex k k' (fun r h => (ok r h).2) same _ _ (be.bind hn (Nat.ble_eq.mp (ok r hr).1) _) hs
+  | write t x y p ih =>
+    intro ex k k' ok same e s be hs
+    simp only [spares,Bool.and_eq_true] at ok
+    simp only [Flow.eval]
+    split
+    · rfl
+    refine ih ex k k' (fun r h => (ok r h).2) same _ _ be fun l mem => ?_
+    rw [held_update,ite_eq_right]
+    · exact hs l mem
+    rintro ⟨eq,at_⟩
+    rcases Bool.or_eq_true_iff.mp (ok l mem).1 with ne | ne
+    · simp [eq] at ne
+    · exact apart_ok (cd := cd) hc e ne ((be _ (low l mem).1).trans at_)
+  | log d ts p ih =>
+    intro ex k k' ok same e s be hs
+    simp only [Flow.eval]
+    split
+    · rfl
+    · exact ih ex k k' ok same _ _ be hs
+  | require i d p ih =>
+    intro ex k k' ok same e s be hs
+    simp only [Flow.eval]
+    rw [ih ex k k' ok same _ _ be hs]
+  | method p ih => intro ex k k' ok same e s be hs; exact ih ex k k' ok same _ _ be hs
+  | choose i a b iha ihb =>
+    intro ex k k' ok same e s be hs
+    simp only [spares,Bool.and_eq_true] at ok
+    simp only [Flow.eval]
+    rw [iha ex k k' (fun r h => (ok r h).1) same _ _ be hs,ihb ex k k' (fun r h => (ok r h).2) same _ _ be hs]
+  | branch i a b p iha ihb ihp =>
+    intro ex k k' ok same e s be hs
+    simp only [spares,Bool.and_eq_true] at ok
+    have rest := ihp ex k k' (fun r h => (ok r h).2) same
+    simp only [Flow.eval]
+    rw [iha ex _ _ (fun r h => (ok r h).1.1) rest _ _ be hs,ihb ex _ _ (fun r h => (ok r h).1.2) rest _ _ be hs]
+  | loop h a p iha ihp =>
+    intro ex k k' ok same e s be hs
+    simp only [spares,Bool.and_eq_true] at ok
+    have env (i ys) := be.env hn (ok r hr).1.1 i ys
+    simp only [Flow.eval]
+    exact turns_same (fun s => Holds g cd e0 s ks)
+      (fun i ys _ _ eq s hs => iha ex _ _ (fun r h => (ok r h).1.2) (fun _ s _ hs => eq _ s hs) _ s (env i ys) hs)
+      (fun ys s hs => ihp ex k k' (fun r h => (ok r h).2) same _ s (env _ ys) hs) s hs
+  | next js ys =>
+    intro ex k k' ok same e s be hs
+    simp only [Flow.eval]
+    exact same _ _ (be.assign hn (ok r hr)) hs
+  | pass => intro ex k k' _ same e s be hs; exact same e s be hs
+  | recover | ask | look | code | create | reply => intro ex k k' ok; cases ok r hr
+  | _ => intros; rfl
+
+/-- A loop may run another body and another rest that do the same wherever
+    what no turn changes holds. -/
+private theorem loop_eval (hc : CtxOk g c) (hn : named 0 g = true) {h : Head} {a a' : Flow} {rest rest' : Tail}
+    {ks : Known} (ex : Extra)
+    (ha : ∀ k e s, Holds g cd e s (ks.turns c h a) → a'.run g cd ex k e s = a.run g cd ex k e s)
+    (hr : ∀ e s, Holds g cd e s (ks.turns c h a) → rest' e s = rest e s) {e s} (hs : Holds g cd e s ks) :
+    h.eval (value g cd) (a'.run g cd ex) rest' e s = h.eval (value g cd) (a.run g cd ex) rest e s := by
+  have none (eq : ks.turns c h a = []) :
+      h.eval (value g cd) (a'.run g cd ex) rest' e s = h.eval (value g cd) (a.run g cd ex) rest e s := by
+    rw [eq] at ha hr
+    rw [funext fun k => funext fun e => funext fun s => ha k e s holds_nil,
+      funext fun e => funext fun s => hr e s holds_nil]
+  unfold Known.turns at none ha hr
+  dsimp only at none ha hr
+  split at none
+  case isFalse => exact none rfl
+  rename_i ids
+  rw [ite_eq_left ids] at ha hr
+  generalize h.js.foldl min h.i = m at none ha hr ids
+  generalize eq : List.filter _ _ = ts at none ha hr
+  cases ts with
+  | nil => exact none rfl
+  | cons r ts =>
+    have inside : ∀ k ∈ r :: ts, k ∈ ks ∧ (k.2.1 < m ∧ k.2.2 < m) ∧ spares c m k a = true := by
+      intro k mem
+      rw [← eq] at mem
+      obtain ⟨mem,ok⟩ := List.mem_filter.mp mem
+      obtain ⟨mem,lt⟩ := List.mem_filter.mp mem
+      obtain ⟨l,u⟩ := Bool.and_eq_true_iff.mp lt
+      exact ⟨mem,⟨Nat.blt_eq.mp l,Nat.blt_eq.mp u⟩,ok⟩
+    have low := fun k mem => (inside k mem).2.1
+    have env (i ys) := Below.env (cd := cd) (e := e) hn (fun _ _ => rfl) ids i ys
+    refine turns_same (fun s => Holds g cd e s (r :: ts)) (fun i ys _ _ same s hs => ?_)
+      (fun ys s hs => hr _ s (((env _ ys).holds low s).mpr hs)) s fun k mem => hs k (inside k mem).1
+    refine (ha _ _ s (((env i ys).holds low s).mpr hs)).trans ?_
+    exact spares_eval hc hn low List.mem_cons_self a ex _ _ (fun k mem => (inside k mem).2.2)
+      (fun _ s _ hs => same _ s hs) _ s (env i ys) hs
+
+/-- Tails that agree wherever `after` holds are one behind the flow. -/
+private theorem after_eval (hc : CtxOk g c) (hn : named 0 g = true) (n) : ∀ (p : Flow) (ex : Extra) ks (k k' : Tail),
+    (∀ e s, (∃ xs, after c n ks p = some xs ∧ Holds g cd e s xs) → k e s = k' e s) →
+    ∀ e s, Holds g cd e s ks → p.run g cd ex k e s = p.run g cd ex k' e s := by
+  intro p
+  have none {p : Flow} (ih : ∀ (ex : Extra) ks (k k' : Tail),
+      (∀ e s, (∃ xs, after c n ks p = some xs ∧ Holds g cd e s xs) → k e s = k' e s) →
+      ∀ e s, Holds g cd e s ks → p.run g cd ex k e s = p.run g cd ex k' e s) (ex) (k k' : Tail)
+      (same : ∀ e s, (∃ xs, after c n [] p = some xs ∧ Holds g cd e s xs) → k e s = k' e s) :
+      p.run g cd ex k = p.run g cd ex k' := funext fun e => funext fun s => ih ex [] k k' same e s holds_nil
+  unfold Flow.run at none ⊢
+  induction p with
+  | read q j p ih =>
+    intro ex ks k k' same e s hs
+    simp only [Flow.eval]
+    exact ih ex _ k k' same _ _ (hs.read hc hn q j)
+  | arg i j p ih | alias y j p ih =>
+    intro ex ks k k' same e s hs
+    simp only [Flow.eval]
+    exact ih ex _ k k' same _ _ (hs.keep hn _ _)
+  | write t x y p ih =>
+    intro ex ks k k' same e s hs
+    simp only [Flow.eval]
+    split
+    · rfl
+    · exact ih ex _ k k' same _ _ (hs.set hc t x y)
+  | log d ts p ih =>
+    intro ex ks k k' same e s hs
+    simp only [Flow.eval]
+    split
+    · rfl
+    · exact ih ex ks k k' same _ _ hs
+  | require i d p ih =>
+    intro ex ks k k' same e s hs
+    simp only [Flow.eval]
+    rw [ih ex ks k k' same _ _ hs]
+  | method p ih => intro ex ks k k' same e s hs; exact ih ex ks k k' same _ _ hs
+  | choose i a b iha ihb =>
+    intro ex ks k k' same e s hs
+    simp only [Flow.eval]
+    rw [iha ex ks k k' (fun e s h => same e s (holds_meet hc (.inl h))) _ _ hs,
+      ihb ex ks k k' (fun e s h => same e s (holds_meet hc (.inr h))) _ _ hs]
+  | branch i a b p iha ihb ihp =>
+    intro ex ks k k' same e s hs
+    have rest (e s) (h : ∃ xs, Known.meet c n (after c n ks a) (after c n ks b) = some xs ∧ Holds g cd e s xs) :
+        p.eval (value g cd) cd ex k e s = p.eval (value g cd) cd ex k' e s := by
+      obtain ⟨xs,eq,hs⟩ := h
+      exact ihp ex xs k k' (fun e s h => same e s (by rwa [after,eq])) e s hs
+    simp only [Flow.eval]
+    rw [iha ex ks _ _ (fun e s h => rest e s (holds_meet hc (.inl h))) _ _ hs,
+      ihb ex ks _ _ (fun e s h => rest e s (holds_meet hc (.inr h))) _ _ hs]
+  | loop h a p iha ihp =>
+    intro ex ks k k' same e s hs
+    exact loop_eval hc hn ex (fun _ _ _ _ => rfl) (ihp ex _ k k' same) hs
+  | recover xs j p ih | ask q x j p ih | look q j p ih | code a off js p ih | create a salt x j p ih | reply off j p ih =>
+    intro ex ks k k' same e s _
+    simp only [Flow.eval,none ih _ k k' same]
+  | pass => intro ex ks k k' same e s hs; exact same e s ⟨ks,rfl,hs⟩
+  | next js ys => intro ex ks k k' same e s _; exact same _ s ⟨[],rfl,holds_nil⟩
+  | _ => intros; rfl
+
 theorem forward_eval (hc : CtxOk g c) (hn : named 0 g = true) (n) :
     ∀ (p : Flow) (ex : Extra) ks (k : Tail) e s, Holds g cd e s ks → (forward c n ks p).run g cd ex k e s = p.run g cd ex k e s := by
   intro p
@@ -279,26 +585,13 @@ theorem forward_eval (hc : CtxOk g c) (hn : named 0 g = true) (n) :
     intro ex ks k e s h
     rw [forward]
     split
-    · simp only [Flow.eval]; exact ih _ _ _ _ _ (h.keep hn _ _)
-    rename_i t x eq
-    split
     · rename_i y found
+      obtain ⟨⟨t,x⟩,eq,found⟩ := Option.bind_eq_some_iff.mp found
       simp only [Flow.eval]
       rw [store_get eq,h.find hc found]
       exact ih _ _ _ _ _ (h.keep hn _ _)
     · simp only [Flow.eval]
-      refine ih _ _ _ _ _ ?_
-      split
-      · rename_i ok
-        obtain ⟨lt,node⟩ := Bool.and_eq_true_iff.mp ok
-        intro r mem
-        rcases List.mem_cons.mp mem with rfl | mem
-        · rw [value_bind hn (Nat.blt_eq.mp lt),store_get eq]
-          rw [show value g cd (bindWord e j _) j = _ from
-            Kernel.den_wvar _ _ _ _ _ (ctx_node hc (of_decide_eq_true node))]
-          simp [bindWord,put]
-        · exact h.keep hn _ _ r mem
-      · exact h.keep hn _ _
+      exact ih _ _ _ _ _ (h.read hc hn q j)
   | write t x y p ih =>
     intro ex ks k e s h
     simp only [forward,Flow.eval]
@@ -330,11 +623,20 @@ theorem forward_eval (hc : CtxOk g c) (hn : named 0 g = true) (n) :
   | branch i a b p iha ihb ihp =>
     intro ex ks k e s h
     simp only [forward,Flow.eval]
-    rw [none ihp,iha _ _ _ _ _ h,ihb _ _ _ _ _ h]
+    rw [iha _ _ _ _ _ h,ihb _ _ _ _ _ h]
+    have rest (e s) (h : ∃ xs, Known.meet c n (after c n ks a) (after c n ks b) = some xs ∧ Holds g cd e s xs) :
+        (forward c n ((Known.meet c n (after c n ks a) (after c n ks b)).getD []) p).eval (value g cd) cd ex k e s =
+          p.eval (value g cd) cd ex k e s := by
+      obtain ⟨xs,eq,hs⟩ := h
+      rw [eq]
+      exact ihp ex xs k e s hs
+    have left := after_eval hc hn n a ex ks _ _ (fun e s x => rest e s (holds_meet hc (.inl x))) e s h
+    have right := after_eval hc hn n b ex ks _ _ (fun e s x => rest e s (holds_meet hc (.inr x))) e s h
+    unfold Flow.run at left right
+    rw [left,right]
   | loop h a p iha ihp =>
-    intro ex ks k e s _
-    simp only [forward,Flow.eval]
-    rw [none ihp,funext fun k => none iha ex k]
+    intro ex ks k e s hs
+    exact loop_eval hc hn ex (fun k => iha ex _ k) (ihp ex _ k) hs
   | recover xs j p ih | ask q x j p ih | look q j p ih | code a off js p ih | create a salt x j p ih | reply off j p ih =>
     intro ex ks k e s _
     simp only [forward,Flow.eval,none ih]
@@ -351,31 +653,34 @@ private theorem update_swap (t t' : Bool) (s : Own) (k a k' b : Nat) (h : ¬ (t 
     funext q; simp only [put]; split <;> split <;> first | rfl | (subst_vars; contradiction)
   cases t <;> cases t' <;> simp_all [update,Own.sstore,Own.tstore,Own.slot,Own.temp]
 
+private theorem update_emit (t : Bool) (s : Own) (k a : Nat) (l : Log) :
+    (update t s k a).emit l = update t (s.emit l) k a := by cases t <;> rfl
+
 private theorem other_get {q : Read} {t} (h : q.other t = true) (s : Own) (k a : Nat) (v : Nat → Nat) :
     q.get cd (update t s k a) ex v = q.get cd s ex v := by
   cases q <;> cases t <;> first | rfl | cases h
 
 /-- A covered write leaves no trace. -/
 theorem covered_eval (hc : CtxOk g c) (hn : named 0 g = true) (n t x) (ex : Extra) (k : Tail) :
-    ∀ (p : Flow) e s a, covered c n t x p = true →
+    ∀ (p : Flow) l e s a, covered c n t x l p = true →
       p.run g cd ex k e (update t s (value g cd e x) a) = p.run g cd ex k e s := by
   unfold Flow.run
   intro p
   induction p with
   | alias y j p ih | arg i j p ih =>
-    intro e s a h
+    intro l e s a h
     obtain ⟨lt,h⟩ := Bool.and_eq_true_iff.mp h
     simp only [Flow.eval]
-    refine Eq.trans ?_ (ih (bindWord e j _) s a h)
+    refine Eq.trans ?_ (ih l (bindWord e j _) s a h)
     rw [value_bind hn (Nat.blt_eq.mp lt)]
   | read q j p ih =>
-    intro e s a h
+    intro l e s a h
     simp only [covered,Bool.and_eq_true] at h
     simp only [Flow.eval,other_get h.1.1]
-    have := ih (bindWord e j (q.get cd s ex (value g cd e))) s a h.2
+    have := ih l (bindWord e j (q.get cd s ex (value g cd e))) s a h.2
     rwa [value_bind hn (Nat.blt_eq.mp h.1.2)] at this
   | write t' x' y p ih =>
-    intro e s a h
+    intro l e s a h
     simp only [Flow.eval]
     split
     · rfl
@@ -384,47 +689,74 @@ theorem covered_eval (hc : CtxOk g c) (hn : named 0 g = true) (n t x) (ex : Extr
     rcases Bool.or_eq_true_iff.mp h with h | h
     · obtain ⟨a,b⟩ := Bool.and_eq_true_iff.mp h
       exact absurd ⟨(eq_of_beq a).symm,twin_ok hc e _ _ _ b⟩ same
-    · rw [update_swap _ _ _ _ _ _ _ same]; exact ih e _ a h
-  | _ => intro e s a h; cases h
+    · rw [update_swap _ _ _ _ _ _ _ same]; exact ih true e _ a h
+  | log d ts p ih =>
+    intro l e s a h
+    simp only [Flow.eval,update_emit]
+    split
+    · rfl
+    · exact ih true e _ a h
+  | require i d p ih =>
+    intro l e s a h
+    simp only [Flow.eval]
+    rw [ih l e s a (Bool.and_eq_true_iff.mp h).2]
+  | _ => intro l e s a h; cases l <;> cases h
 
-/-- What a covered write is followed by halts in a static frame too. -/
+/-- What a covered write is followed by halts in a static frame too, where
+    no check stands before the next write or log. -/
 theorem covered_static {n t x} (st : cd.static = true) (ex : Extra) (k : Tail) :
-    ∀ (p : Flow) e s, covered c n t x p = true → p.run g cd ex k e s = .halts := by
+    ∀ (p : Flow) e s, covered c n t x false p = true → p.run g cd ex k e s = .halts := by
   unfold Flow.run
   intro p
   induction p with
   | alias y j p ih | arg i j p ih => intro e s h; exact ih _ _ (Bool.and_eq_true_iff.mp h).2
   | read q j p ih => intro e s h; exact ih _ _ (Bool.and_eq_true_iff.mp h).2
-  | write t' x' y p ih => intro e s h; simp only [Flow.eval,st,ite_true]
+  | write t' x' y p ih | log d ts p ih => intro e s h; simp only [Flow.eval,st,ite_true]
   | _ => intro e s h; cases h
 
 theorem prune_eval (hc : CtxOk g c) (hn : named 0 g = true) (n) :
-    ∀ (p : Flow) (ex : Extra) (k : Tail), (prune c n p).run g cd ex k = p.run g cd ex k := by
+    ∀ (p : Flow) (l : Bool), (l = true → cd.static = false) → ∀ (ex : Extra) (k : Tail),
+      (prune c n l p).run g cd ex k = p.run g cd ex k := by
   intro p
   have gone := @covered_eval g c cd hc hn n
   have static := @covered_static g c cd n
   unfold Flow.run at gone static ⊢
   induction p with
   | write t x y p ih =>
-    intro ex k
+    intro l live ex k
     rw [prune]
     split
     · rename_i h
-      rw [ih]
+      rw [ih l live]
       funext e s
       simp only [Flow.eval]
       split
-      · rename_i st; exact static st ex k p e s h
-      · exact (gone t x ex k p e s _ h).symm
-    · funext e s; simp only [Flow.eval,ih]
-  | choose i a b iha ihb => intro ex k; funext e s; simp only [prune,Flow.eval,iha,ihb]
-  | branch i a b p iha ihb ihp => intro ex k; funext e s; simp only [prune,Flow.eval,iha,ihb,ihp]
-  | loop h a p iha ihp => intro ex k; simp only [prune,Flow.eval,ihp,funext fun k => iha ex k]
-  | method p ih => intro ex k; simp only [prune,Flow.eval,ih]
-  | read q j p ih | alias y j p ih | arg i j p ih | log d ts p ih | require i d p ih | recover xs j p ih
+      · rename_i st
+        cases l
+        · exact static st ex k p e s h
+        · simp [live rfl] at st
+      · exact (gone t x ex k p l e s _ h).symm
+    · funext e s
+      simp only [Flow.eval]
+      split
+      · rfl
+      · rename_i st; rw [ih true fun _ => Bool.not_eq_true _ ▸ st]
+  | log d ts p ih =>
+    intro l live ex k
+    funext e s
+    simp only [prune,Flow.eval]
+    split
+    · rfl
+    · rename_i st; rw [ih true fun _ => Bool.not_eq_true _ ▸ st]
+  | choose i a b iha ihb => intro l live ex k; funext e s; simp only [prune,Flow.eval,iha l live,ihb l live]
+  | branch i a b p iha ihb ihp =>
+    intro l live ex k; funext e s; simp only [prune,Flow.eval,iha l live,ihb l live,ihp l live]
+  | loop h a p iha ihp => intro l live ex k; simp only [prune,Flow.eval,ihp l live,funext fun k => iha l live ex k]
+  | method p ih => intro l live ex k; simp only [prune,Flow.eval,ih l live]
+  | read q j p ih | alias y j p ih | arg i j p ih | require i d p ih | recover xs j p ih
   | ask q x j p ih | look q j p ih | code a off js p ih | create a salt x j p ih | reply off j p ih =>
-    intro ex k; funext e s; simp only [prune,Flow.eval,ih]
-  | _ => intros; rfl
+    intro l live ex k; funext e s; simp only [prune,Flow.eval,ih l live]
+  | _ => intro l _ ex k; cases l <;> rfl
 
 /-- The entry that is lowered runs as the one that was read. -/
 theorem fuse_eval (a : Entry) (image args : List Nat) : a.fuse.runWith image args = a.runWith image args := by
@@ -436,7 +768,8 @@ theorem fuse_eval (a : Entry) (image args : List Nat) : a.fuse.runWith image arg
     funext cd s
     simp only [Bool.cond_true]
     unfold Entry.runWith
-    rw [prune_eval hc hn]
+    dsimp only
+    rw [prune_eval hc hn _ _ false nofun]
     exact forward_eval hc hn _ _ _ _ _ _ _ holds_nil
 
 end Tarn.Tx.DAG

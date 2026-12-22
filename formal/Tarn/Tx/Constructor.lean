@@ -66,11 +66,11 @@ elab "tx_constructor " id:ident " := " body:ident : command => do
     arguments. A constructor is small: one check covers it. -/
 theorem deploys {a b : DAG.Entry} {src : List Nat → List Nat → Entry} {w l code}
     (eq : ∀ image args, src image args = a.runWith image args)
-    (fused : b = a.fuse) (u : DAG.upper b.nodes w = true)
+    (same : b.Same a) (u : DAG.upper b.nodes w = true)
     (h : DAG.check b.nodes w l code b.body (DAG.cut 0 []) none = true)
     {image : List Nat} (size : image.length = l.image) (args : List Nat) (cd pre) :
     Runs cd pre (code ++ (image ++ args)) (src image args cd pre) := by
-  rw [eq,← DAG.fuse_eval,← fused]
+  rw [eq,← same]
   exact DAG.check_ok (DAG.upper_ok u) cd ⟨[],image,args⟩ size
     _ _ none (fun _ => True) (fun _ _ => .halts) h (by simp) Tarn.Kernel.noEnv pre
     ⟨0,[],fun _ => 0⟩ trivial (fun _ => Nat.zero_lt_succ _) ⟨rfl,trivial,Tarn.Kernel.memOk_nil' _⟩

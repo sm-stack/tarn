@@ -995,23 +995,33 @@ A field of a packed slot is read with its slot and written back with it, so
 two fields in a row read one slot twice and write it twice. [Fuse](Fuse.lean)
 takes that out of the entry: `Entry.fuse` goes from `Flow` to `Flow` over the
 same nodes, and `fuse_eval` proves that the entry it leaves runs as the one
-that was read, for every image, argument, call and state. `tx_segments` and
-`tx_deploys` write that entry out as `fused`, prove `fuses` with
-`decide +kernel` and check the code against it. The theorem still names the
-source. The spec layer and the bridge see nothing of it.
+that was read, for every image, argument, call and state. What
+[is known on the way](#what-is-known-on-the-way) then makes it simpler still.
+`tx_segments` and `tx_deploys` write out what is left as `tidied` and check
+the code against it. The theorem still names the source. The spec layer and
+the bridge see nothing of it.
 
 - **A read that repeats.** What was last read or written at a key is known, a
   read of that key becomes `.alias`, and the word it had is used again. A
   write forgets the other keys of its store, unless both keys are constants
   that differ. Reads of anything else, logs, guards and arguments change no
-  storage and forget nothing. Calls, creations, ecrecover, questions, copies
-  of code and of replies, joins and loops forget everything. Both arms of a
-  `choose` know what was known before it.
+  storage and forget nothing. Calls, creations, ecrecover, questions, and
+  copies of code and of replies forget everything. Both arms of a fork know
+  what was known before it. Where they meet, a key is known if both arms
+  leave the same word there. An arm that ends has no say.
+- **A loop.** What was known before it is known in every turn and after the
+  last, if no turn calls, creates, or asks, and every write of the body goes
+  to the other store or to a constant key that differs. What the turn itself
+  reads is known until its end only.
 - **A write that the next one covers.** It goes if the next write of the same
   key follows with nothing between but aliases, arguments, other writes, and
-  reads of the environment or of the other store. A guard, a log, a read of
-  the same store, a question, a call, an exit, a join or a loop keeps it. The
-  first pass makes aliases of the reads that would keep it.
+  reads of the environment or of the other store. A guard or a log may stand
+  between too, if a write or a log that stays was before: the frame is not
+  static then. Without one the first write is what makes a static frame halt,
+  and a guard that fails after it would make a revert of it (`static_sees` in
+  [the tests](../../Test/Tx/Fuse.lean)). A read of the same store, a question,
+  a call, an exit, a join or a loop keeps the write. The first pass makes
+  aliases of the reads that would keep it.
 
 Two keys are the same where `twin` finds nodes of one form, so a mapping's key
 that is hashed twice is one key. Any other two may be equal at run time. A
@@ -1031,6 +1041,50 @@ The warm read that goes costs 100 gas and an alias at most a DUP. A path that
 reverts between the two reads can cost those 3 gas more, since the word has
 been kept for nothing. The table of both forks is in
 [Gas of the Tx projects](../../../docs/design/tx-gas.md).
+
+### What is known on the way
+
+A source checks what it does not know to hold: that a counter of 64 bits does
+not wrap at 2^256, that an index is below each of two lengths that are equal,
+that a word it compared with `2^160 - 1` has no higher bits. [Tidy](Tidy.lean)
+leaves these out. [Tidying](Tidying.lean) proposes a second entry with nodes
+of its own, and says for each step of the first whether the second has it.
+`tidyOk` walks both side by side, and `tidy_eval` in
+[TidyProof](TidyProof.lean) proves that the second runs as the first. The
+proposal is trusted for nothing: `tidies` is one `decide +kernel`. If the
+search finds nothing that passes, the entry that `fuse` leaves is used.
+
+What the walk knows at a point:
+
+- **Bits.** The bits each node can have, from constants, AND, OR, shifts, sums
+  and products that stay below 2^256, comparisons, CALLER, ADDRESS, the
+  address of a creation and the flag of a call. A field of a packed slot is a
+  shift and a mask, so its width comes from there.
+- **Tests.** Which tests came out how: both sides of an AND that held, what an
+  ISZERO says of its operand, an upper bound from LT, and equal words from EQ.
+  A fact ends with its arm. Every turn of a loop knows the head's test, and
+  what follows the loop knows that the index is the count.
+- **Equal words.** Those of an EQ that held, and an alias with its source.
+
+What goes because of it: a `require` that holds, a comparison with one value,
+a mask that covers all the bits there are, a shift by zero, and OR, XOR or ADD
+with zero. For a slot that is put together from fields, `cut` follows a mask
+down to the parts that it keeps. A part that no later field keeps is not
+computed, and a slot that is written over whole is not read. A `require` that
+goes was never going to fail, so no revert changes.
+
+An entry with a `branch`, whose arms meet again, is left as `fuse` leaves it.
+Facts are about words and never about storage, and a bound of one word by
+another that is no constant is used only for its bits.
+
+The check of the code has one rule of its own for this. The machine is stuck
+at a CALL of an address above 2^160, so the code had to mask it in sight of
+the call. [Narrow](Narrow.lean) carries the nodes that are known to be below:
+by a test against a constant, by CALLER or ADDRESS, or as the address of a
+creation. `checkFrom` in [Flow](Flow.lean) passes them on, and `ask` takes the
+address of a node on the list as it is. The list is empty where a method or
+the body of a loop begins, and a node leaves it when a word is bound that it
+may read.
 
 ### A schedule for each method
 

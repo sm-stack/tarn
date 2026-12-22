@@ -1,6 +1,7 @@
 /- Each cut proves its body for every incoming environment and store.
    Only previously checked cuts can discharge a nested method edge. -/
 import Tarn.Tx.Reader
+import Tarn.Tx.TidyProof
 import Lean
 
 namespace Tarn.Tx.DAG
@@ -34,61 +35,62 @@ theorem addArm {g w l code a} {as : List Arm}
   · exact hs v cd ex size b mem
 
 /-- The checked instructions run with any image of the given length and any
-    arguments after them. The check is of `b`, the entry that `fuse` leaves. -/
-theorem segmentedWith {a b : Entry} {w l code arms} (fused : b = a.fuse)
+    arguments after them. The check is of `b`, a simpler entry
+    that runs as `a` does. -/
+theorem segmentedWith {a b : Entry} {w l code arms} (same : b.Same a)
     (u : upper b.nodes w = true) (hs : Checked b.nodes w code l.image arms)
     (h : checkWith (some arms) b.nodes w l code b.body (cut 0 []) none = true)
     (image args : List Nat) (size : image.length = l.image) (cd pre) :
     Runs cd pre (code ++ (image ++ args)) (a.runWith image args cd pre) := by
-  rw [← fuse_eval,← fused]
+  rw [← same]
   exact checkWith_ok (upper_ok u) cd ⟨[],image,args⟩ size
     (by rintro _ ⟨⟩ a ha d; exact hs (upper_ok u) cd ⟨d,image,args⟩ size a ha)
     _ _ none (fun _ => True) (fun _ _ => .halts) h (by simp) Tarn.Kernel.noEnv pre
     ⟨0,[],fun _ => 0⟩ trivial (fun _ => Nat.zero_lt_succ _) ⟨rfl,trivial,Tarn.Kernel.memOk_nil' _⟩
 
 theorem segmented {a b : Entry} {src w l code arms} (eq : src = a.run)
-    (fused : b = a.fuse) (u : upper b.nodes w = true) (hs : Checked b.nodes w code l.image arms)
+    (same : b.Same a) (u : upper b.nodes w = true) (hs : Checked b.nodes w code l.image arms)
     (size : l.image = 0)
     (h : checkWith (some arms) b.nodes w l code b.body (cut 0 []) none = true)
     (cd pre) : Runs cd pre code (src cd pre) := by
   subst src
-  have run := segmentedWith fused u hs h [] [] size.symm cd pre
+  have run := segmentedWith same u hs h [] [] size.symm cd pre
   rwa [List.append_nil,List.append_nil] at run
 
 /-- With immutable words after the code. The account's own code is what
     the source reads them from. -/
 theorem segmentedData {a b : Entry} {src w l code arms n} (eq : src = a.runData n)
-    (fused : b = a.fuse) (u : upper b.nodes w = true) (hs : Checked b.nodes w code l.image arms)
+    (same : b.Same a) (u : upper b.nodes w = true) (hs : Checked b.nodes w code l.image arms)
     (size : l.image = 0)
     (h : checkWith (some arms) b.nodes w l code b.body (cut 0 []) none = true)
     (data : List Nat) (words : data.length = 32*n) (cd pre)
     (own : cd.chain.codeAt (cd.self % 2^160) = code ++ data) :
     Runs cd pre (code ++ data) (src cd pre) := by
   subst src
-  have run := segmentedWith fused u hs h [] data size.symm cd pre
+  have run := segmentedWith same u hs h [] data size.symm cd pre
   unfold Entry.runData
   rwa [ownData_eq words own]
 
 /-- With the image that the entry's creations run after the code. -/
 theorem segmentedImage {a b : Entry} {src w l code arms image} (eq : src = a.runWith image [])
-    (fused : b = a.fuse) (u : upper b.nodes w = true) (hs : Checked b.nodes w code l.image arms)
+    (same : b.Same a) (u : upper b.nodes w = true) (hs : Checked b.nodes w code l.image arms)
     (size : image.length = l.image)
     (h : checkWith (some arms) b.nodes w l code b.body (cut 0 []) none = true)
     (cd pre) : Runs cd pre (code ++ image) (src cd pre) := by
   subst src
-  have run := segmentedWith fused u hs h image [] size cd pre
+  have run := segmentedWith same u hs h image [] size cd pre
   rwa [List.append_nil] at run
 
 /-- With both: the image and then the immutable words. -/
 theorem segmentedBoth {a b : Entry} {src w l code arms image n} (eq : src = a.runBoth image n)
-    (fused : b = a.fuse) (u : upper b.nodes w = true) (hs : Checked b.nodes w code l.image arms)
+    (same : b.Same a) (u : upper b.nodes w = true) (hs : Checked b.nodes w code l.image arms)
     (size : image.length = l.image)
     (h : checkWith (some arms) b.nodes w l code b.body (cut 0 []) none = true)
     (data : List Nat) (words : data.length = 32*n) (cd pre)
     (own : cd.chain.codeAt (cd.self % 2^160) = code ++ image ++ data) :
     Runs cd pre (code ++ image ++ data) (src cd pre) := by
   subst src
-  have run := segmentedWith fused u hs h image data size cd pre
+  have run := segmentedWith same u hs h image data size cd pre
   unfold Entry.runBoth
   rwa [ownData_eq words own,List.append_assoc]
 
@@ -97,15 +99,33 @@ elab "fused_body% " f:ident : term => do
   let a ← unsafe Term.evalTerm Entry (mkConst ``Entry) f
   return ShareCommon.shareCommon (toExpr a.fuse.body)
 
-/-- `fused`, the entry that is checked in place of `read`, and `fuses`, that
-    it is the one `fuse` leaves. -/
+deriving instance ToExpr for Plan
+deriving instance ToExpr for Tidy
+
+/-- The entry that is checked in place of `read`, and that it runs as `read`
+    does. `fused` is what `fuse` leaves. `tidied` is the simpler one that is
+    compared with it, where there is one. -/
 def addFused (read : Ident) : CommandElabM (Ident × Ident) := do
-  let fused := mkIdent `fused
-  let fuses := mkIdent `fuses
+  let (fused,fuses) := (mkIdent `fused,mkIdent `fuses)
   elabCommand (← `(def $fused : Entry := ⟨($read).nodes,fused_body% $read⟩))
-  elabCommand (← `(theorem $fuses : $fused = ($read).fuse :=
-    fuse_of_body (p := ($fused).body) (by decide +kernel)))
-  return (fused,fuses)
+  elabCommand (← `(theorem $fuses : ($fused).Same $read :=
+    fused_same (fuse_of_body (p := ($fused).body) (by decide +kernel))))
+  let a ← liftTermElabM do unsafe Term.evalTerm Entry (mkConst ``Entry) read
+  let .ok r := Tidying.find a | return (fused,fuses)
+  let (tidied,tidies,tidy) := (mkIdent `tidied,mkIdent `tidies,mkIdent `tidy)
+  liftTermElabM do
+    let add (id : Ident) (type : Name) (x : Expr) : TermElabM Unit := do
+      let name := (← getCurrNamespace) ++ id.getId
+      addAndCompile (.defnDecl {name, levelParams := [], type := mkConst type, value := ShareCommon.shareCommon x,
+                                hints := .regular 0, safety := .safe})
+    add tidied ``Entry (toExpr r.entry)
+    add tidy ``Tidy (toExpr r.tidy)
+  elabCommand (← `(theorem $tidies : ($tidied).Same $read :=
+    tidy_same $fuses (t := $tidy) (by decide +kernel)))
+  return (tidied,tidies)
+
+/-- The simpler entry alone: `tidied`, or `fused`, with why it runs the same. -/
+elab "tx_tidied " read:ident : command => discard (addFused read)
 
 /-- How many nodes or facts one declaration checks. -/
 private def stretch := 512

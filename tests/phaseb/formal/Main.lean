@@ -4,7 +4,7 @@ import Tarn.Tx.Reader
 def accumulate : Tarn.Tx.Tx (List Nat) := tarn_do
   let old ← Tarn.Tx.sload 7
   let delta ← Tarn.Core.callWord 0
-  let n := Tarn.wxor (Tarn.wadd old delta) 0
+  let n := Tarn.wsub (Tarn.wadd old delta) 0
   Tarn.Tx.sstore 7 n
   return [n]
 

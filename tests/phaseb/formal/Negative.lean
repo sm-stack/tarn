@@ -4,21 +4,21 @@ open Tarn.Tx.DAG
 set_option maxRecDepth 16000
 
 -- ADD → SUB in the span following SLOAD.
-example : accepts accumulate.read Verified.witness Verified.cuts
+example : accepts Verified.tidied Verified.witness Verified.cuts
     (Verified.code.set 6 0x03) = false := by decide +kernel
 
--- Redirect the XOR rewrite to the input, losing the storage term.
-example : accepts accumulate.read
+-- Redirect the SUB rewrite to the input, losing the storage term.
+example : accepts Verified.tidied
     {Verified.witness with rewrite := Verified.witness.rewrite.set 5 2}
     Verified.cuts Verified.code = false := by decide +kernel
 
 -- Cite the calldata word twice in the ADD fact, dropping the load.
-example : accepts accumulate.read
+example : accepts Verified.tidied
     {Verified.witness with facts := Verified.witness.facts.set 4 (.node ⟨4,.is 3,[3,3]⟩)}
     Verified.cuts Verified.code = false := by decide +kernel
 
 -- Redirect the boundary ID to the input instead of the sum.
-example : accepts accumulate.read {Verified.witness with ids := Verified.witness.ids.set 5 2}
+example : accepts Verified.tidied {Verified.witness with ids := Verified.witness.ids.set 5 2}
     Verified.cuts Verified.code = false := by decide +kernel
 
 -- Jump over the next diamond to a valid but incorrect JUMPDEST.
@@ -60,12 +60,12 @@ replies. A read of the reply there is refused whatever the code is. -/
 
 theorem rejectStaleJoin {arms g w l code c a b p s goal} (calls : (a.still && b.still) = false)
     (reads : p.deaf = false) : checkWith arms g w l code (.branch c a b p) s goal = false := by
-  simp [checkWith,calls,reads]
+  simp [checkWith,checkFrom,calls,reads]
 
 theorem rejectStaleLoop {arms g w l code h body rest s goal} (calls : body.still = false)
     (reads : (body.deaf && rest.deaf) = false) :
     checkWith arms g w l code (.loop h body rest) s goal = false := by
-  simp [checkWith,calls,reads]
+  simp [checkWith,checkFrom,calls,reads]
 
 private def staleAt : Flow → Bool
   | .ask _ _ _ (.branch _ a b p) => !(a.still && b.still) && !p.deaf

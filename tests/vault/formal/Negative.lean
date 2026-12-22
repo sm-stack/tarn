@@ -2,6 +2,7 @@
    bytes after the runtime. Each case finds one instruction of the checked
    artifact, replaces it and is refused where the original passes. -/
 import Spec
+import Tarn.Tx.Patch
 
 open Tarn.Tx Tarn.Tx.DAG
 
@@ -20,24 +21,10 @@ storage! Mixed { a : U8, m : Mapping Address U16, b : U128, c : U136, d : U120 }
 example : Mixed.a = 0 ∧ Mixed.b = 2 ∧ Mixed.c = 3 ∧ Mixed.d = 3 := by decide +kernel
 example : Mixed.d.of (2^256-1) = 2^120-1 ∧ Mixed.d.of (2^136) = 1 := by decide +kernel
 
-/-- Where `old` first stands at or after byte `n`. -/
-private def find (old : List Nat) : List Nat → Nat → Nat → Option Nat
-  | [], _, _ => none
-  | b :: bs, at_, n =>
-    match Nat.ble n at_ && (b :: bs).take old.length == old with
-    | true => some at_
-    | false => find old bs (at_+1) n
-
-/-- The code with the first `old` from `n` on replaced, if there is one. -/
-private def patch (code : List Nat) (n : Nat) (old new : List Nat) : Option (List Nat) :=
-  match find old code 0 n, old.length == new.length with
-  | some i, true => some (code.take i ++ new ++ code.drop (i+old.length))
-  | _, _ => none
-
 namespace Verified
 
 private def accepts (a : Arm) (bs : List Nat) :=
-  check dispatch.read.nodes witness cuts bs a.1 a.2 none
+  check tidied.nodes witness cuts bs a.1 a.2 none
 
 /-- The patch applies, and the check of the arm it lies in refuses it. -/
 private def refused (a : Arm) (old new : List Nat) : Bool :=
@@ -74,31 +61,70 @@ theorem rejectReadMask : refused fieldsArm [0x61,0xff,0xff,0x16] [0x61,0x7f,0xff
 theorem rejectReadUnmasked : refused fieldsArm [0x61,0xff,0xff,0x16] [0x61,0xff,0xff,0x17] = true := by
   decide +kernel
 
-/-! A word that is used again has no instruction to say so. The slot it
-    is read from has to hold it. -/
+/-! ### What the simpler entry leaves out
 
--- The nonce is taken from the slot below, and the fee from no slot at all.
+The code is checked against `tidied`, which has none of the checks that hold
+and reads a word once. Each case is the source with one thing changed, and
+the proposal that was made for the source has to fail for it. -/
+
+-- The nonce is taken from the slot below.
 theorem rejectOtherSlot : refused depositArm [0x80,0x60,0xb8,0x1c] [0x81,0x60,0xb8,0x1c] = true := by
   decide +kernel
-theorem rejectNoSlot : refused fieldsArm [0x54,0x80,0x81,0x82] [0x54,0x80,0x81,0x5f] = true := by decide +kernel
--- The high half is written over another word than the one just written.
-theorem rejectStaleHalf : refused depositArm [0x92,0x16,0x82,0x60,0x80,0x1b] [0x91,0x16,0x82,0x60,0x80,0x1b] = true := by
-  decide +kernel
+
+/-- None of the checks that are left can go, whatever the plan says of it. -/
+theorem allChecksNeeded : allNeeded fused tidied tidy = true := by decide +kernel
+
+/-- The source with other nodes. -/
+private def with_ (f : Tarn.Kernel.Node → Tarn.Kernel.Node) : DAG.Entry := ⟨fused.nodes.map f,fused.body⟩
+private def proposed (a : DAG.Entry) : Bool := tidyOk a tidied tidy
+example : proposed (with_ id) = true := by decide +kernel
+
+-- A nonce of all the bits there are can wrap, so its check does not hold.
+theorem rejectWideNonce :
+    proposed (with_ fun | .num n => .num (cond (n == 2^64-1) (2^256-1) n) | n => n) = false := by decide +kernel
+-- An owner from the calldata may be wider than an address.
+theorem rejectWideOwner :
+    proposed (with_ fun | .num n => .num (cond (n == 2^160-1) (2^168-1) n) | n => n) = false := by decide +kernel
 
 /-- The flow with every alias of another node: the word written or read last
     is not the one that is used. -/
 private def misnamed : Flow → Flow
+  | .choose i p q => .choose i (misnamed p) (misnamed q)
+  | .method p => .method (misnamed p)
   | .alias y j p => .alias (y-1) j (misnamed p)
   | .read q j p => .read q j (misnamed p)
   | .write t x y p => .write t x y (misnamed p)
+  | .log d ts p => .log d ts (misnamed p)
   | .require i d p => .require i d (misnamed p)
   | .arg i j p => .arg i j (misnamed p)
   | p => p
 
-theorem rejectMisnamed : (accepts depositArm code && accepts fieldsArm code &&
-    misnamed depositArm.1 != depositArm.1 && misnamed fieldsArm.1 != fieldsArm.1 &&
-    !accepts (misnamed depositArm.1,depositArm.2) code &&
-    !accepts (misnamed fieldsArm.1,fieldsArm.2) code) = true := by decide +kernel
+theorem rejectMisnamed : misnamed fused.body ≠ fused.body ∧
+    proposed ⟨fused.nodes,misnamed fused.body⟩ = false := by decide +kernel
+
+/-- The flow without its first write to storage. -/
+private def unwritten : Flow → Flow
+  | .write _ _ _ p => p
+  | .method p => .method (unwritten p)
+  | .require i d p => .require i d (unwritten p)
+  | .read q j p => .read q j (unwritten p)
+  | .alias y j p => .alias y j (unwritten p)
+  | p => p
+
+private def writes : Flow → Nat
+  | .write _ _ _ p => writes p + 1
+  | .method p | .require _ _ p | .read _ _ p | .alias _ _ p | .log _ _ p | .arg _ _ p => writes p
+  | _ => 0
+
+/-- `deposit` writes slot 2 twice with a check between. The first write goes
+    because slot 0 was written before both: the frame is not static. Without
+    that write it stays, for a static frame has to halt at it and not revert
+    at the check. -/
+theorem keepsFirstWrite :
+    let p := dispatch.read.body.methods.getLastD .pass
+    writes p = 4 ∧ writes (DAG.Entry.fuse ⟨dispatch.read.nodes,p⟩).body = 3 ∧
+    writes (unwritten p) = 3 ∧ writes (DAG.Entry.fuse ⟨dispatch.read.nodes,unwritten p⟩).body = 3 := by
+  decide +kernel
 
 /-! The two words follow the code. -/
 
@@ -126,7 +152,7 @@ private def stores (n : Nat) := Verified.past n ++ [0x52]
 
 private def refused (old new : List Nat) : Bool :=
   match patch code 0 old new with
-  | some bs => !check create.read.nodes witness cuts bs fused.body (cut 0 []) none
+  | some bs => !check tidied.nodes witness cuts bs tidied.body (cut 0 []) none
   | none => false
 
 example : refused (returns 64) (returns 64) = false ∧
@@ -140,3 +166,27 @@ theorem rejectStoreOffset : refused (stores 0) (stores 1) = true := by decide +k
 theorem rejectStoreSwap : refused (stores 0) (stores 32) = true := by decide +kernel
 
 end Created
+
+/-! `Tidying` leaves no alias in this entry. Where it proposes nothing the
+code is checked against one: a slot is returned as two words, assembled by
+hand. The alias has no instruction, so the slot of the stack that it names
+has to hold the word. -/
+namespace Named
+
+private def entry (y : Nat) : DAG.Entry :=
+  ⟨[.num 0,.wvar 1,.wvar 2],.read (.slot 0) 1 (.alias y 2 (.finish [1,2]))⟩
+private def twice := [0x5f,0x54,0x80,0x5f,0x52,0x60,32,0x52,0x60,64,0x5f,0xf3]
+
+private def node (i : Nat) (tag : Tarn.Kernel.Tag) : Tarn.Kernel.Entry := .node ⟨i,tag,[]⟩
+private def witness : Witness :=
+  ⟨(entry 1).nodes,[0,1,2],(entry 1).nodes,[0,1,2],[node 0 (.lit 0),node 1 (.is 1),node 2 (.is 2)],[0,1,2]⟩
+-- The alias stands after the DUP.
+private def cuts := layout [(0,⟨1,[]⟩),(2,⟨1,[]⟩),(3,⟨6,[]⟩)]
+
+theorem acceptNamed : accepts (entry 1) witness cuts twice = true := by decide +kernel
+/-- The alias names the key. -/
+theorem rejectNamed : accepts (entry 0) witness cuts twice = false := by decide +kernel
+/-- The second word is the size of the calldata. -/
+theorem rejectNoSlot : accepts (entry 1) witness cuts (twice.set 2 0x36) = false := by decide +kernel
+
+end Named

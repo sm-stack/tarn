@@ -64,6 +64,7 @@ private theorem wordsBound {e : Kernel.Env} (h : Bounded e) (n : Nat) :
   exact ⟨rfl,Nat.le_of_lt (h j),fun _ => ⟨rfl,h j⟩⟩
 
 structure Valid (src : Nodes) (w : Witness) : Prop where
+  given : CtxOk src (bare src)
   low : CtxOk w.low (bare w.low)
   refines : ∀ cd e i, Bounded e → i < src.length → value w.low cd e (w.atN i) = value src cd e i
 
@@ -74,7 +75,7 @@ theorem upper_ok {src w} (h : upper src w = true) : Valid src w := by
   obtain ⟨⟨⟨⟨⟨srcOk,midOk⟩,lowOk⟩,rew⟩,facts⟩,paired⟩ := h
   have hm : CtxOk w.mid (bare w.mid) := ⟨midOk,rfl⟩
   have hl : CtxOk w.low (bare w.low) := ⟨lowOk,rfl⟩
-  refine ⟨hl,?_⟩
+  refine ⟨⟨srcOk,rfl⟩,hl,?_⟩
   intro cd e i he lt
   have all := Simplify.passed rew
   have covered := covered_of facts

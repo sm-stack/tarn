@@ -13,10 +13,10 @@ set_option maxRecDepth 16000
 namespace Verified
 open Safe.Witness (witness cuts)
 
-private def accepts (a : Arm) := check Safe.dispatch.read.nodes witness cuts code a.1 a.2 none
+private def accepts (a : Arm) := check tidied.nodes witness cuts code a.1 a.2 none
 private def refused (a : Arm) (old new : List Nat) : Bool :=
-  stands Safe.dispatch.read.nodes witness cuts code a old &&
-  refuses Safe.dispatch.read.nodes witness cuts code a old new
+  stands tidied.nodes witness cuts code a old &&
+  refuses tidied.nodes witness cuts code a old new
 
 /-! ### The lock -/
 
@@ -35,15 +35,17 @@ theorem rejectKeptAtOne : refused withdrawDoneArm [0x5f,0x5f,0x5d] [0x47,0x5f,0x
 
 /-! ### The payment -/
 
-theorem rejectForeignPayee : refused withdrawArm [0x88,0x85,0x5f,0x19,0xf1] [0x88,0x32,0x5f,0x19,0xf1] = true := by
+theorem rejectForeignPayee : refused withdrawArm [0x85,0x85,0x5f,0x19,0xf1] [0x85,0x32,0x5f,0x19,0xf1] = true := by
   decide +kernel
-theorem rejectWholeBalance : refused withdrawArm [0x88,0x85,0x5f,0x19,0xf1] [0x47,0x85,0x5f,0x19,0xf1] = true := by
+theorem rejectWholeBalance : refused withdrawArm [0x85,0x85,0x5f,0x19,0xf1] [0x47,0x85,0x5f,0x19,0xf1] = true := by
   decide +kernel
 -- The guard of the debit is `old < amount`.
-theorem rejectUncovered : refused withdrawArm [0x86,0x81,0x10,0x61] [0x81,0x86,0x10,0x61] = true := by decide +kernel
-theorem rejectUndebited : refused withdrawArm [0x86,0x90,0x03,0x90,0x55] [0x86,0x90,0x50,0x90,0x55] = true := by
+theorem rejectUncovered : refused withdrawArm [0x83,0x81,0x10,0x61] [0x81,0x83,0x10,0x61] = true := by
   decide +kernel
-theorem rejectCreditedCaller : refused depositArm [0x33,0x34] [0x32,0x34] = true := by decide +kernel
+theorem rejectUndebited : refused withdrawArm [0x83,0x90,0x03,0x90,0x55] [0x83,0x90,0x50,0x90,0x55] = true := by
+  decide +kernel
+theorem rejectCreditedCaller : refused depositArm [0x33,0x80,0x5f,0x52] [0x32,0x80,0x5f,0x52] = true := by
+  decide +kernel
 
 /-! The code is the same, and the source pays before it writes: the total's
 write, and then the lock's, comes after the call. -/
@@ -70,7 +72,7 @@ theorem rejectUnlockedSource : unlocked withdrawArm.1 ≠ withdrawArm.1 ∧
 
 /-! ### The question to another vault -/
 
-theorem rejectOtherOwner : refused acrossArm [0x60,0x24,0x60,0x1c,0x85] [0x60,0x24,0x60,0x1c,0x30] = true := by
+theorem rejectOtherOwner : refused acrossArm [0x60,0x24,0x60,0x1c,0x84] [0x60,0x24,0x60,0x1c,0x30] = true := by
   decide +kernel
 theorem rejectClosedGas : refused acrossArm ((0x7f :: Tarn.bytesOf 32 (Tarn.W-2)) ++ [0xfa])
     ((0x7f :: Tarn.bytesOf 32 (Tarn.W-1)) ++ [0xfa]) = true := by decide +kernel
