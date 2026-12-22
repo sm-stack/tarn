@@ -185,8 +185,9 @@ def layout (xs : Spans) (js : Joins := []) (image : Nat := 0) : Layout :=
 def Layout.next (l : Layout) (w : Witness) (code : List Nat) (s : CState) : Option CState :=
   (l.spans.get s.pc).bind (advance w.graph code s)
 
+/-- RETURN of the words from memory. Without words a STOP does. -/
 def finish (g : Nodes) (w : Witness) (code : List Nat) (s : CState) (xs : List Nat) :=
-  match s.tags with
+  (xs.isEmpty && decide (opcode code s.pc = some (.stop,s.pc+1))) || match s.tags with
   | .lit off :: .lit len :: _ =>
     decide (opcode code s.pc = some (Tx.Op.base .ret,s.pc+1) ∧ len = 32 * xs.length) &&
     allBelowB g.length xs && checkOuts P (bare w.low) s.mem off (xs.map w.atN)
@@ -196,7 +197,12 @@ theorem finish_ok {g w code s xs} (v : Valid g w)
     (h : finish g w code s xs = true) (cd ex z) :
     Resume w.low code cd ex s z fun e own => .pure (xs.map (value g cd e)) own := by
   intro e own m _ he hm
-  simp only [finish,opcode_eq] at h
+  simp only [finish,opcode_eq,Bool.or_eq_true] at h
+  rcases h with h | h
+  · simp only [Bool.and_eq_true,decide_eq_true_eq,List.isEmpty_iff] at h
+    obtain ⟨rfl,dec⟩ := h
+    replace dec := ex.fetch dec
+    exact ⟨1,by simp only [segment,step,hm.1,dec,execute,List.map_nil]⟩
   split at h <;> try contradiction
   rename_i off len ts tags
   simp only [Bool.and_eq_true,decide_eq_true_eq] at h

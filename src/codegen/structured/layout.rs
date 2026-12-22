@@ -973,7 +973,7 @@ pub(super) fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: 
             let at = e.run(&prologue, LiveState { stack: vec![], cost: init, ..initial }, &mut need)?;
             let at = e.region(0, at, &mut need, tail, None)?;
             let end = if direct_returns {
-                e.return_tail(low.outputs[0] as usize)
+                e.return_tail(low.outputs[0] as usize).unwrap_or(0)
             } else if opt.dynamic_return {
                 // Tarn.Kernel.DynamicReturn.check verifies the entire suffix.
                 // END_DYNAMIC counts only the preceding ordinary instructions.

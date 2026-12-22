@@ -416,6 +416,24 @@ fn a_constructor_reads_its_arguments_and_returns_the_image() {
 }
 
 #[test]
+fn an_arm_without_words_ends_in_stop() {
+    // Arrange: one arm stores a word and returns nothing, the other returns it.
+    let (_, _, built) = laid("W 0\nW 32\neffect SStore - 1 0\neffect Return 2\neffect Return - 1\neffect Select - 0 3 4\nO 5\n");
+    let code = built.linked();
+
+    for (flag, word, last) in [(1u64, 9u64, 0x00), (0, 9, 0xf3)] {
+        // Act
+        let input = [flag, word].map(|w| U256::from(w).to_be_bytes::<32>()).concat();
+        let (_, trace) = evmrun::World::new(&code).profile(&input);
+        let (out, _) = evmrun::World::new(&code).transact(Default::default(), U256::ZERO, &input);
+
+        // Assert
+        assert_eq!(trace.steps.last().unwrap().1, last);
+        assert_eq!(out.output().unwrap().len(), if flag == 1 { 0 } else { 32 });
+    }
+}
+
+#[test]
 fn a_turn_carries_its_words_and_keeps_what_was_there() {
     // Arrange: sum i * x * x for i < n, with every sum stored at slot i.
     // The square comes before the loop and every turn reads it.

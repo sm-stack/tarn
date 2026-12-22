@@ -152,6 +152,8 @@ pub struct World {
     limit: u64,
     /// The versioned hashes of the blobs of every `transact`.
     blobs: Vec<B256>,
+    /// The rules every transaction runs under.
+    spec: SpecId,
 }
 
 /// What every transaction pays before its first opcode.
@@ -172,7 +174,7 @@ fn outcome(result: ExecutionResult, calldata: &[u8]) -> Outcome {
 
 impl World {
     pub fn new(code: &[u8]) -> Self {
-        let mut world = World { db: CacheDB::new(EmptyDB::new()), value: U256::ZERO, limit: GAS_LIMIT, blobs: vec![] };
+        let mut world = World { db: CacheDB::new(EmptyDB::new()), value: U256::ZERO, limit: GAS_LIMIT, blobs: vec![], spec: SpecId::OSAKA };
         world.deploy(TARGET, code);
         world
     }
@@ -217,6 +219,12 @@ impl World {
         self
     }
 
+    /// Run every later transaction under the rules of another fork.
+    pub fn under(mut self, spec: SpecId) -> Self {
+        self.spec = spec;
+        self
+    }
+
     /// Every later `transact` carries blobs with these versioned hashes.
     pub fn carrying(mut self, blobs: Vec<B256>) -> Self {
         self.blobs = blobs;
@@ -238,7 +246,7 @@ impl World {
             tx.blob_hashes = self.blobs.clone();
             tx.max_fee_per_blob_gas = 1;
         }
-        let context = Context::mainnet().with_db(&mut self.db).modify_cfg_chained(|cfg| cfg.spec = SpecId::OSAKA);
+        let context = Context::mainnet().with_db(&mut self.db).modify_cfg_chained(|cfg| cfg.set_spec_and_mainnet_gas_params(self.spec));
         let mut evm = context.build_mainnet_with_inspector(Tracer::default());
         let result = evm.inspect_one_tx(tx).expect("transaction is valid");
         let state = evm.finalize();
@@ -254,7 +262,7 @@ impl World {
     pub fn create(&mut self, salt: &[u8; 32], init: &[u8]) -> Result<Deployed, String> {
         self.deploy(PROXY, &from_hex(PROXY_CODE));
         let calldata = [&salt[..], init].concat();
-        let context = Context::mainnet().with_db(self.db.clone()).modify_cfg_chained(|cfg| cfg.spec = SpecId::OSAKA);
+        let context = Context::mainnet().with_db(self.db.clone()).modify_cfg_chained(|cfg| cfg.set_spec_and_mainnet_gas_params(self.spec));
         let mut evm = context.build_mainnet();
         let result = evm.transact_one(self.tx_to(PROXY, &calldata)).expect("transaction is valid");
         // What the transaction did to its sender is not kept: the next one is
@@ -298,7 +306,7 @@ impl World {
 
     /// Execute a call at an address installed in this world, including CREATE2 deployments.
     pub fn call_at(&self, at: Address, calldata: &[u8]) -> Outcome {
-        let context = Context::mainnet().with_db(self.db.clone()).modify_cfg_chained(|cfg| cfg.spec = SpecId::OSAKA);
+        let context = Context::mainnet().with_db(self.db.clone()).modify_cfg_chained(|cfg| cfg.set_spec_and_mainnet_gas_params(self.spec));
         let mut evm = context.build_mainnet();
         let result = evm.transact_one(self.tx_to(at, calldata)).expect("transaction is valid");
         outcome(result, calldata)
@@ -306,7 +314,7 @@ impl World {
 
     /// The same call, with the gas of every executed opcode.
     pub fn profile(&self, calldata: &[u8]) -> (Outcome, Profile) {
-        let context = Context::mainnet().with_db(self.db.clone()).modify_cfg_chained(|cfg| cfg.spec = SpecId::OSAKA);
+        let context = Context::mainnet().with_db(self.db.clone()).modify_cfg_chained(|cfg| cfg.set_spec_and_mainnet_gas_params(self.spec));
         let mut evm = context.build_mainnet_with_inspector(Tracer::default());
         let result = evm.inspect_one_tx(self.tx(calldata)).expect("transaction is valid");
         (outcome(result, calldata), std::mem::take(&mut evm.inspector.profile))

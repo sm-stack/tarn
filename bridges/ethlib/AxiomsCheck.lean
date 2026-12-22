@@ -736,6 +736,10 @@ open Osaka
 #guard_msgs in
 #print axioms Osaka.Tx.known_hash
 
+/-- info: 'Osaka.Tx.stop_ends' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.stop_ends
+
 /-- info: 'Osaka.Tx.destroy_ends' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Osaka.Tx.destroy_ends

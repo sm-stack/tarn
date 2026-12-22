@@ -4,8 +4,9 @@
 
    Every rule here has a proved step in the EthLib bridge, and the bridge
    covers every tree that a run can have. Nothing else has a rule, so
-   SLOTNUM is stuck, and so is what the stock decoder omits: STOP,
-   SIGNEXTEND, CODESIZE, PC, MSIZE and INVALID. -/
+   SLOTNUM is stuck, and so is what the stock decoder omits but STOP:
+   SIGNEXTEND, CODESIZE, PC, MSIZE and INVALID. STOP is the byte 0x00 in
+   the code. A run that goes past the last byte is stuck. -/
 import Tarn.Tx.Run
 import Tarn.Evm
 
@@ -27,6 +28,7 @@ inductive Action where
 
 inductive Op where
   | base (i : Instr)
+  | stop
   | origin | gasprice | blockhash | coinbase | timestamp | number
   | prevrandao | gaslimit | chainid | selfbalance | basefee | blobbasefee
   | address | retSize | retCopy | caller | sload | sstore | tload | tstore | gas
@@ -35,6 +37,7 @@ inductive Op where
   | log (topics : Nat)
 
 def extension : List Nat → Option Op
+  | 0x00 :: _ => some .stop
   | 0x30 :: _ => some .address
   | 0x31 :: _ => some .balance
   | 0x32 :: _ => some .origin
@@ -162,6 +165,7 @@ def execute (cd : TxCall) (code : List Nat) (m : State) (pc : Nat) (op : Op) : A
   let s := m.own
   let mem := m.mem
   match op, m.stack with
+  | .stop, _ => .exit (.done (.pure [] s))
   | .address, st => .next ⟨⟨pc, cd.self % 2^160 :: st, mem⟩, s, m.ret⟩
   | .origin, st => .next ⟨⟨pc, cd.blockCtx.origin % W :: st, mem⟩, s, m.ret⟩
   | .gasprice, st => .next ⟨⟨pc, cd.blockCtx.gasprice % W :: st, mem⟩, s, m.ret⟩

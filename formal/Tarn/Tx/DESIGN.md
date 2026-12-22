@@ -220,11 +220,20 @@ starts no initcode (balance, nonce, depth, an address in use) and one whose
 code is not deposited both fail with no data. The nonce of the account rises
 in some of these cases, which `Store` does not show.
 
-These opcodes have no rule, so a run that reaches one proves nothing: SLOTNUM
-(0x4b), which Osaka does not have, and STOP, SIGNEXTEND, CODESIZE, PC, MSIZE
-and INVALID, which the stock decoder omits. The generator emits none of them.
-A source has no name for the code's own layout or for memory, ends with an
-empty return instead of STOP, and writes a sign extension as arithmetic.
+STOP (0x00) ends the frame with no output and keeps the account's state:
+`.pure []`. It is the byte 0x00 in the code. A run that goes past the last
+byte stops on a real chain too, but here it is stuck, so no theorem rests on
+what is not in the code. `DAG.finish` takes a STOP where a method returns no
+words, and the layout writes one there instead of PUSH0 PUSH0 RETURN: 1 byte
+instead of 3 and 4 gas less.
+
+Six opcodes have no rule, so a run that reaches one proves nothing, and the
+generator emits none of them. SIGNEXTEND (0x0b) would need an instruction in
+the shared core, and a source writes a sign extension as arithmetic. CODESIZE
+(0x38), PC (0x58) and MSIZE (0x59) tell of the code's own layout or of memory,
+for which a source has no name. INVALID (0xfe) takes all the gas, and no
+source asks for that: a check reverts. SLOTNUM (0x4b, EIP-7843) is not in
+Osaka, which the bridge is about.
 
 RETURNDATASIZE pushes the length of the buffer modulo `W`, as EthLib does.
 `Reply` puts no bound on the length, and `DAG.check_ok` needs none. A source

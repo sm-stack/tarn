@@ -10,7 +10,7 @@ one ABI word, the minter, which becomes the immutable word of the runtime.
 ## What is proved
 
 `Verified.bytecode` in [Statements](formal/Statements.lean) states that the
-810-byte runtime followed by the minter's word behaves as `dispatch`, **if
+804-byte runtime followed by the minter's word behaves as `dispatch`, **if
 the account's code is exactly that**. `Created.bytecode` covers the creation
 frame. [Spec](formal/Spec.lean) derives `transfer_result`: a transfer that
 returned was of a token its `src` owned, was sent by that owner or the
@@ -27,7 +27,8 @@ make -C tests/erc721 osaka         # needs forge and an installed solc 0.8.34
 ```
 
 [Negative](formal/Negative.lean) keeps the approval, lets anybody transfer or
-approve, credits two tokens, drops a write or a topic and mints twice. Each
+approve, credits two tokens, drops a write or a topic, mints twice, stops too
+early or without the word it owes, and goes on where it has to stop. Each
 is refused. The [runner](../../evmrun/examples/tokens.rs) sends 1,657 calls
 to revm Osaka and compares output, logs and storage with a model.
 
@@ -35,11 +36,11 @@ Mean receipt gas of the successful calls, both at 2,000 runs.
 
 | Method | Calls | Tarn | solc | Difference |
 | --- | ---: | ---: | ---: | ---: |
-| `approve` | 368 | 40,302 | 40,438 | −136 |
+| `approve` | 368 | 40,298 | 40,438 | −140 |
 | `balanceOf` | 15 | 23,728 | 23,956 | −228 |
 | `getApproved` | 300 | 25,698 | 25,767 | −69 |
-| `mint` | 7 | 58,428 | 58,659 | −231 |
+| `mint` | 7 | 58,424 | 58,659 | −235 |
 | `ownerOf` | 6 | 23,634 | 23,814 | −180 |
-| `transferFrom` | 380 | 40,413 | 40,701 | −288 |
-| Runtime bytes | | 810 | 1,085 | −275 |
-| Init code bytes | | 880 | 1,211 | −331 |
+| `transferFrom` | 380 | 40,409 | 40,701 | −292 |
+| Runtime bytes | | 804 | 1,085 | −281 |
+| Init code bytes | | 874 | 1,211 | −337 |

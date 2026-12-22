@@ -191,6 +191,7 @@ private def tagOf : Tarn.Tx.Op → Option Opcode
   | .selfdestruct => some .selfdestruct
   | .create => some .create
   | .create2 => some .create2
+  | .stop => some .stop
   | op => localOp op
 
 set_option maxHeartbeats 5000000 in
@@ -249,7 +250,7 @@ theorem extension_step {e : Frame} {op : Tarn.Tx.Op} {tag : Opcode}
 
 /-- The opcodes that are not a step of the account alone. -/
 def far : List Tarn.Tx.Op :=
-  [.gas,.call,.callcode,.delegate,.balance,.codeSize,.codeHash,.selfdestruct,.create,.create2]
+  [.gas,.call,.callcode,.delegate,.balance,.codeSize,.codeHash,.selfdestruct,.create,.create2,.stop]
 
 theorem op_cases (op : Tarn.Tx.Op) (ext : ∃ l, extension l = some op) :
     op ∈ far ∨ ∃ tag, localOp op = some tag := by
@@ -328,6 +329,30 @@ theorem destroy_dispatch {e : Frame} (dec : extension (Tarn.drop e.pc (bytes e.c
   obtain ⟨hp,ht⟩ := fetched dec rfl
   simp only [EthLib.Execution.Evm.step,stepWith,dite_eq_left hp,ht,id]
   rfl
+
+theorem stop_dispatch {e : Frame} (dec : extension (Tarn.drop e.pc (bytes e.code)) = some .stop) :
+    EthLib.Execution.Evm.step .fusaka e = (.next <$> stopStep e) := by
+  obtain ⟨hp,ht⟩ := fetched dec rfl
+  simp only [EthLib.Execution.Evm.step,stepWith,dite_eq_left hp,ht,id]
+  rfl
+
+/-- STOP ends the frame with no output and keeps the account as it is. -/
+theorem stop_ends {cd : TxCall} {s : Own} {e f : Frame} (h : Rel cd (state e s) e) (fresh : e.output = .empty)
+    (dec : decode (Tarn.drop e.pc (bytes e.code)) = none)
+    (ext : extension (Tarn.drop e.pc (bytes e.code)) = some .stop)
+    (hs : EthLib.Execution.Evm.step .fusaka e = .ok (.next f)) :
+    Tarn.Tx.step cd (bytes e.code) (state e s) = .exit (.done (.pure [] s)) ∧
+      SameOutcome (.returns []) f ∧ World e.message.currentTarget s f.state f.substate ∧
+      f.message = e.message := by
+  rw [stop_dispatch ext] at hs
+  cases hs
+  refine ⟨?_,⟨rfl,h.base.clean,?_,fun _ _ => ?_⟩,h.world,rfl⟩
+  · have pc : (view e).pc = e.pc := rfl
+    simp only [Tarn.Tx.step,fetch,decodeAt,pc,dec,ext,Option.map_some,state,Tarn.Tx.execute]
+  · show bytes e.output = _
+    rw [fresh]; rfl
+  · show _ = Outcome.returns (words e.output)
+    rw [fresh]; rfl
 
 /-- The answer to GAS is the gas left after its own charge. -/
 theorem gas_step {cd : TxCall} {s : Own} {e f : Frame} (h : Rel cd (state e s) e)
