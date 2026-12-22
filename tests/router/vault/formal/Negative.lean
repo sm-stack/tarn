@@ -11,6 +11,7 @@ open Tarn.Tx Tarn.Tx.DAG
 set_option maxRecDepth 16000
 
 namespace Verified
+open Safe.Witness (witness cuts)
 
 private def accepts (a : Arm) := check Safe.dispatch.read.nodes witness cuts code a.1 a.2 none
 private def refused (a : Arm) (old new : List Nat) : Bool :=

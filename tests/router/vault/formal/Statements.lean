@@ -1,5 +1,5 @@
 import Main
-import Witness
+import Safe.Witness
 import Tarn.Tx.Segments
 
 open Tarn.Tx
@@ -10,6 +10,9 @@ set_option maxRecDepth 16000
 theorem layoutLocked : Safe.Vault.layout = include_str "../storage.lock.json" := by decide +kernel
 
 namespace Verified
+open Safe.Witness (witness cuts states)
+
+@[irreducible] def code : List Nat := Safe.Witness.code
 
 tx_segments Safe.dispatch code witness cuts states [got, deposit, withdraw, withdrawDone, withdrawFailed,
   total, balanceOf, across, acrossDone, acrossFailed, other]

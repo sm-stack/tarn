@@ -2,3 +2,4 @@ kind = "tx"
 name = "vault"
 entry = "Safe.dispatch"
 optimizer_runs = 2000
+namespace = "Safe"

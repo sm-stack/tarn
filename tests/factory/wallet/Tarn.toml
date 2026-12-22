@@ -3,3 +3,4 @@ name = "wallet"
 entry = "Wallet.dispatch"
 constructor = "Wallet.create"
 optimizer_runs = 2000
+namespace = "Wallet"

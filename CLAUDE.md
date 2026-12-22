@@ -189,7 +189,9 @@ third-party builds in isolation because Lake and Lean can execute project code.
 Set `kind = "tx"`, `name`, `entry` and optionally `constructor`,
 `immutables` (words after the deployed runtime) and `optimizer_runs` in `Tarn.toml`. The Lake package in `formal/` supplies
 `Main.lean` and `Statements.lean`. Reserve `Witness.lean`, `Witness.hex` and
-`Creation.lean` for generation.
+`Creation.lean` for generation. With `namespace = "Safe"` they are
+`Safe/Witness.lean` and `Safe/Creation.lean`, so that one module can import
+the witnesses of several projects.
 From the manifest directory run `tarn build`, `tarn verify`, `tarn inspect`
 and `tarn audit [runtime]`. The default runtime is `out/Witness.hex`.
 

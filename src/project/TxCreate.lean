@@ -13,4 +13,4 @@ def main (args : List String) : IO Unit := do
     try Tarn.exportGraph _root_.@CREATE@.ap finally discard <| IO.setStdout out
   let code ← (← IO.Process.spawn { cmd, args := args.toArray }).wait
   unless code == 0 do throw (IO.userError s!"the optimizer exited with {code}")
-  Tarn.Tx.DAG.emitEntry "Prologue" "Prologue" _root_.@CREATE@.read image "Created"
+  Tarn.Tx.DAG.emitEntry "Prologue" "Prologue" _root_.@CREATE@.read image "@NAMESPACE@"

@@ -2,3 +2,4 @@ kind = "tx"
 name = "factory"
 entry = "Factory.dispatch"
 optimizer_runs = 2000
+namespace = "Factory"

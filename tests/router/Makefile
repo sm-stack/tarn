@@ -2,7 +2,6 @@
 # their own, and the tests here run both runtimes in one world.
 # check   for each: the layout lock, the build, the theorems, Spec and
 #         Negative. Then the calls between them in revm.
-#         A copy of the vault's witness in the bridge has to be the same.
 # audit   check, then `tarn audit` of both runtimes.
 RUNS ?= 2000
 TARN := ../../../target/release/tarn
@@ -12,7 +11,6 @@ TARN := ../../../target/release/tarn
 check: regen
 	cd vault/formal && lake build +SafeSpec +Negative
 	cd router/formal && lake build +Negative
-	sed -E "s/^(namespace|end) Verified/\\1 SafeRun/" vault/out/Witness.lean | cmp - ../../bridges/ethlib/SafeWitness.lean
 	cd ../.. && cargo test --offline --release -p evmrun --test router -- --ignored
 
 layout:

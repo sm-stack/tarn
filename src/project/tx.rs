@@ -15,6 +15,9 @@ pub(super) struct TxProject {
     optimizer_runs: Option<u64>,
     #[serde(default)]
     raw_entry: bool,
+    /// Generate `<namespace>/Witness.lean` and `<namespace>/Creation.lean`, so
+    /// that one module can import the witnesses of several projects.
+    namespace: Option<String>,
 }
 
 pub(super) fn manifest() -> Result<Option<TxProject>> {
@@ -31,13 +34,13 @@ pub(super) fn manifest() -> Result<Option<TxProject>> {
     let p: TxProject = toml::from_str(&config)?;
     if p.kind != "tx"
         || !valid_name(&p.name)
-        || ![Some(&p.entry), p.constructor.as_ref()]
+        || ![Some(&p.entry), p.constructor.as_ref(), p.namespace.as_ref()]
             .into_iter()
             .flatten()
             .flat_map(|name| name.split('.'))
             .all(|s| valid_name(s) && !s.contains('-') && !s.as_bytes()[0].is_ascii_digit())
     {
-        return Err("expected kind = \"tx\", a project name and Lean names of the entry and any constructor".into());
+        return Err("expected kind = \"tx\", a project name and Lean names of the entry and any constructor and namespace".into());
     }
     Ok(Some(p))
 }
@@ -90,7 +93,8 @@ impl TxProject {
                 // The build puts the initcode of the entry's creations last.
                 let tail = if Path::new("../out/Embedded.hex").exists() { audit::input("../out/Embedded.hex")? } else { vec![] };
                 let code = bytes.strip_suffix(&tail[..]).ok_or("Witness.hex does not end in Embedded.hex")?;
-                let claim = audit::Claim { code, embedded: &tail, immutables: self.immutables, creation: creation.as_ref() };
+                let files = [self.module("Witness"), self.module("Creation")];
+                let claim = audit::Claim { code, embedded: &tail, immutables: self.immutables, creation: creation.as_ref(), files: &files };
                 audit::tx(&self.entry, self.raw_entry, claim, cmd == "audit")
             }
             _ => Err(
@@ -100,10 +104,31 @@ impl TxProject {
         }
     }
 
+    /// The generated module `name` as a Lean name.
+    fn module(&self, name: &str) -> String {
+        self.namespace.as_ref().map_or(name.into(), |ns| format!("{ns}.{name}"))
+    }
+
+    /// The namespace inside it. Without the key it is the one Statements uses.
+    fn inside(&self, name: &str, plain: &str) -> String {
+        self.namespace.as_ref().map_or(plain.into(), |_| self.module(name))
+    }
+
+    fn install(&self, name: &str, from: &str) -> Result<()> {
+        let path = audit::module_path(&self.module(name));
+        if let Some(dir) = path.parent() {
+            fs::create_dir_all(dir)?;
+        }
+        write_changed(&path.to_string_lossy(), &fs::read_to_string(from)?)?;
+        Ok(())
+    }
+
     fn build(&self, runs: u64) -> Result<()> {
         fs::create_dir_all("../out")?;
         lake(&["build", "+Main", "+Tarn.Tx.Generate"])?;
-        let script = include_str!("TxExport.lean").replace("@ENTRY@", &self.entry);
+        let script = include_str!("TxExport.lean")
+            .replace("@ENTRY@", &self.entry)
+            .replace("@NAMESPACE@", &self.inside("Witness", "Verified"));
         write_changed(".lake/TxExport.lean", &script)?;
         // Lean runs the optimizer between the graph and the certificate.
         let trace = run_command(
@@ -115,7 +140,7 @@ impl TxProject {
         )?;
         fs::write("../out/Witness.trace", &trace)?;
         print!("{}", String::from_utf8(trace)?);
-        write_changed("Witness.lean", &fs::read_to_string("../out/Witness.lean")?)?;
+        self.install("Witness", "../out/Witness.lean")?;
         let tail = fs::read_to_string("../out/Embedded.hex")?;
         if tail.is_empty() {
             fs::remove_file("../out/Embedded.hex")?;
@@ -136,7 +161,9 @@ impl TxProject {
     /// creation transaction carries before the ABI words of the arguments.
     fn create(&self, name: &str) -> Result<()> {
         let runtime = audit::input("../out/Witness.hex")?;
-        let script = include_str!("TxCreate.lean").replace("@CREATE@", name);
+        let script = include_str!("TxCreate.lean")
+            .replace("@CREATE@", name)
+            .replace("@NAMESPACE@", &self.inside("Creation", "Created"));
         write_changed(".lake/TxCreate.lean", &script)?;
         let trace = run_command(
             Command::new("lake")
@@ -147,7 +174,7 @@ impl TxProject {
         )?;
         fs::write("../out/Prologue.trace", &trace)?;
         print!("{}", String::from_utf8(trace)?);
-        write_changed("Creation.lean", &fs::read_to_string("../out/Prologue.lean")?)?;
+        self.install("Creation", "../out/Prologue.lean")?;
         let initcode = [audit::input("../out/Prologue.hex")?, runtime].concat();
         write_changed("../out/Creation.hex", &evmrun::to_hex(&initcode))?;
         println!("{} built out/Creation.hex", self.name);

@@ -4,9 +4,9 @@
    runtime. -/
 import Wallet
 import Factory
-import WalletWitness
-import WalletCreation
-import FactoryWitness
+import Wallet.Witness
+import Wallet.Creation
+import Factory.Witness
 import Tarn.Tx.Segments
 
 set_option Elab.async false
@@ -14,6 +14,7 @@ set_option maxRecDepth 16000
 
 namespace WalletRun
 open Tarn.Tx
+export Wallet.Witness (code witness cuts states)
 
 tx_segments Wallet.dispatch code witness cuts states [got, owner, pay, payDone, payFailed, close]
 
@@ -22,6 +23,7 @@ end WalletRun
 
 namespace WalletMade
 open Tarn.Tx
+export Wallet.Creation (code witness cuts)
 
 tx_deploys Wallet.create WalletRun.code code witness cuts
 
@@ -30,6 +32,7 @@ end WalletMade
 
 namespace FactoryRun
 open Tarn.Tx
+export Factory.Witness (code witness cuts states)
 
 tx_segments Factory.dispatch code witness cuts states [deploy, deployFailed, deployMade,
   spawn, spawnFailed, spawnMade, collect, collectFailed, collectDone, collectRefused, inspect]
