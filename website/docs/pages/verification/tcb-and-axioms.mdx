@@ -20,7 +20,7 @@ Depending on how far you verify, you peel away the remaining layers in three cle
 | Bytecode checker (`Check.lean`) & lowering (`Read/`) | N/A | **Outside TCB** | **Outside TCB** | **Outside TCB** |
 | ABI dispatcher & canonical decoding | Trusted | **`SolidityABI.lean` (148 lines)** | **`SolidityABI.lean` / spec decoder** | **`SolidityABI.lean` (148 lines)** |
 | `tarn_do` stdlib & `Main.lean` body | Trusted | Trusted (pinned stdlib + handler) | **Gone (0 lines)** | **Gone (0 lines)** |
-| EVM semantics | Implicit | `Evm.lean` + `Lang.lean` (631 lines) | `Evm.lean` + `Lang.lean` (631 lines) | **External EthLib (`0 Tarn.*`)** |
+| EVM semantics | Implicit | `Machine.lean` + `Tx/Tree.lean` + `Lang.lean` (791 lines) | `Machine.lean` + `Tx/Tree.lean` + `Lang.lean` (791 lines) | **External EthLib (`0 Tarn.*`)** |
 | Specification & kernel | Manual review | `Main.lean` + Lean kernel | Pure math `Spec` + Lean kernel | Pure math `Spec` + EthLib + kernel |
 
 ## Level 1: Default build
@@ -30,17 +30,18 @@ Every `tarn verify` emits `Verified.bytecode` on `[propext, Quot.sound]`, and fo
 
 ```lean
 -- Bytecode matches your Lean entry on every call:
-theorem Verified.bytecode (cd : Tarn.Call) :
-    Tarn.Runs cd Verified.code (Tarn.Outcome.of (entry cd))
+theorem Verified.bytecode (cd : Tarn.Tx.TxCall) (own : Tarn.Tx.Own) :
+    Tarn.EVM.Runs cd own Verified.code (Tarn.EVM.ended own (Tarn.Outcome.of (entry cd.toCall)))
 
 -- Canonical SolidityABI.encodeCall inputs execute your handler directly:
 theorem Verified.encodedCall (m : Method) (mem : m ∈ entry.methods)
-    (vs : List SolidityABI.AbiValue) (ok : Canonical m vs) (chain : Tarn.Chain) : ...
+    (vs : List SolidityABI.AbiValue) (ok : Canonical m vs)
+    (cd : Tarn.Tx.TxCall) (own : Tarn.Tx.Own) (sent : cd.toCall = m.input cd.chain vs) : ...
 ```
 
 **What you trust at Level 1:**
 - Lean's kernel (`[propext, Quot.sound]`), optionally dual-checked with safe-Rust `leap-kernel`.
-- The 1,000-line core semantics (`Evm.lean`, `Lang.lean`, `Plain.lean`, `Core.lean`) plus optional 49-line `DynamicReturnDef.lean`.
+- The 1,160-line core semantics (`Machine.lean`, `Tx/Tree.lean`, `Lang.lean`, `Plain.lean`, `Core.lean`) plus optional 49-line `DynamicReturnDef.lean`.
 - `SolidityABI.lean` (148 lines, zero imports) for canonical ABI encoding, plus `tarn inspect` to review your selectors and slots.
 - Your `Main.lean` handler and the pinned `tarn_do` stdlib definitions it calls (`U256`, checked arithmetic, `Cursor`), because Level 1 has no separate math spec yet.
 
@@ -52,7 +53,7 @@ Prove in a separate file that your Lean handler equals a pure mathematical funct
 
 - **Your `Main.lean` body and the entire `tarn_do` frontend library drop out of the theorem statement** (0 lines of frontend TCB).
 - For `@[external]` contracts, `Verified.encodedCall` already connects `SolidityABI.encodeCall` to your handler, so you write **0 lines of ABI glue**.
-- What remains: Lean's kernel, `Evm.lean` + `Call`/`Chain`/`Outcome`, the ABI codec or spec decoder, and your mathematical `Spec`. (Any execution path omitted by a partial spec still requires reading `Main.lean`.)
+- What remains: Lean's kernel, `Machine.lean` + `Call`/`Chain`/`Outcome`, the ABI codec or spec decoder, and your mathematical `Spec`. (Any execution path omitted by a partial spec still requires reading `Main.lean`.)
 
 See [Proving Contract Specs with `Tarn.Spec`](/verification/tarn-spec) for a concrete 5-step guide.
 
@@ -61,8 +62,8 @@ See [Proving Contract Specs with `Tarn.Spec`](/verification/tarn-spec) for a con
 Compose your Level 2 theorem with [EthLib](https://github.com/ethereum/EthLib/tree/8af1eef8b3de9fdff4fffbb64de9d969cf6f5b9e)
 (`bridges/ethlib`) and the shared 148-line `SolidityABI.lean`:
 
-- **`Evm.lean`, `Lang.lean`, and `Verified.*` all disappear from the final theorem.** A build-time guard confirms **0 `Tarn.*` constants** in the statement's transitive closure.
-- EthLib is larger than `Evm.lean` and uses `Classical.choice`; Level 3 does not shrink external line count, it replaces Tarn's internal EVM model with an external standard so an auditor reads zero compiler internals.
+- **`Machine.lean`, `Lang.lean`, and `Verified.*` all disappear from the final theorem.** A build-time guard confirms **0 `Tarn.*` constants** in the statement's transitive closure.
+- EthLib is larger than `Machine.lean` and uses `Classical.choice`; Level 3 does not shrink external line count, it replaces Tarn's internal EVM model with an external standard so an auditor reads zero compiler internals.
 - What remains: Lean's kernel, EthLib (`8af1eef`), 148-line `SolidityABI.lean` (tested against Foundry `cast abi-encode` in `make check-abi`), 27 local bridge/runtime lines, and your upstream `Spec`.
 
 ### Proven end-to-end at Level 3 today
@@ -94,5 +95,5 @@ are exempt).
 - **Strict axioms**: `Verified.bytecode` and `Verified.encodedCall` must depend on `[propext, Quot.sound]` only (zero `sorry`, zero `native_decide`, zero `Classical.choice`). Keep user `Tarn.Spec` or Mathlib/EthLib proofs in a separate file so they do not add `Classical.choice` to the bytecode proof.
 - **Source & module guards**: `tarn audit` rejects reserved module roots (`Init`, `Std`, `Lean`, `Tarn`) and scans project and core files for prohibited tokens (`sorry`, `axiom`, `#eval`, `term_elab`, `tactic`, `delab`, `app_delab`, `app_unexpander`, `formatter`, `parenthesizer`).
 - **Dual-kernel replay**: run `tarn audit --checker both` to cross-check `Verified.bytecode` in both stock C++ `leanchecker --fresh` and zkSecurity's independent safe-Rust [`leap-kernel`](https://github.com/zksecurity/leap) ([setup guide](/verification/auditing#dual-kernel-audit-leap-kernel)).
-- **Gasless EVM model**: `Evm.lean` omits gas accounting, physical memory limits, and the 1,024-word stack cap. Proofs hold whenever execution does not run out of gas or hit stack limits.
+- **Gasless EVM model**: `Machine.lean` omits gas accounting, physical memory limits, and the 1,024-word stack cap. Proofs hold whenever execution does not run out of gas or hit stack limits.
 - **Oracles & pinned code**: `keccak` and precompiles are abstract parameters in `Call.chain` at Levels 1 and 2 (discharged against EthLib's Keccak at Level 3, and tested against `revm` and Forge). Satellite bundles and external ROMs quantify over calls under pinned code assumptions.

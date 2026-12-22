@@ -150,11 +150,16 @@ output goes before the lists below, which say what the files are for. For a
 high-level project, divide the reading list into three categories:
 
 1. **Definitions reachable from the theorem statement**:
-   - `Evm.lean` (457 lines: instruction behavior, `Runs`, `Returns`), `Lang.lean`
-     (174 lines: `Call`, `Chain`, `Precompile`, signed word ops, `maskFor`, and
-     `Outcome`), `Plain.lean` (256 lines: pure primitives and `Kernel.preAt`),
-     and `Core.lean` (113 lines; imports `Plain.lean`, not `Kernel.lean` or
-     `IR.lean`).
+   - `Machine.lean` (487 lines: the EVM, with `Runs`, and `ended`, the end of
+     a frame that does what a pure function says) over `Tx/Tree.lean` (111
+     lines: `TxCall`, `Own`, `Run`), `Lang.lean` (193 lines: `Call`, `Chain`,
+     `Precompile`, signed word ops, `maskFor`, `bytesOf`, `wordsBytes`,
+     `readWords` and `Outcome`), `Plain.lean` (256 lines: pure primitives and
+     `Kernel.preAt`), and `Core.lean` (113 lines; imports `Plain.lean`, not
+     `Kernel.lean` or `IR.lean`). Stateful projects read the same machine.
+     `Evm.lean` is in no statement: `Check.lean` is proved against that
+     stock machine, `Verified.stock` states its result, and
+     `Proof/Machine.lean` takes it over (`runs_of_pins`).
    - `DynamicReturnDef.lean` (49 lines at `formal/Tarn/DynamicReturnDef.lean`:
      `count`, `limit`, `payload`, `encode`, `result`, `Pair.encode`,
      `Pair.result`, where slice length wraps by `n % 2^248`) — only for
@@ -184,13 +189,14 @@ high-level project, divide the reading list into three categories:
      `Table` macros once per pinned version.
      Use `tarn inspect --expanded` to follow a particular project.
 3. **Proofs and syntax-only linters (outside the semantic TCB)**:
-   - `Check.lean`, `Proof/Sound.lean`, `DynamicReturn.lean` (exit bytecode &
+   - `Evm.lean`, `Check.lean`, `Proof/Sound.lean`, `Proof/Machine.lean`, `DynamicReturn.lean` (exit bytecode &
      proofs, 372 lines), `StdDo.lean` and `Forward.lean` lint checks, `Read/`
      normalizer, `Gen/`, and the Rust optimizer.
 
-`tarn audit` checks 27 SHA-256 pins under `formal/Tarn/`. It also scans
-project sources and the seven core, IR and checker files (`Lang`, `Plain`,
-`Evm`, `Core`, `DynamicReturnDef`, `IR`, `Check`) for prohibited tokens.
+`tarn audit` checks 29 SHA-256 pins under `formal/Tarn/`. It also scans
+project sources and the nine core, IR and checker files (`Lang`, `Plain`,
+`Tx/Tree`, `Machine`, `Core`, `DynamicReturnDef`, `IR`, `Proof/WordBounds`,
+`Check`) for prohibited tokens.
 The remaining files use exact hashes alone because the library defines
 elaborators. They are `Prelude`, `Precompiles`, `SolidityABI` and these modules in
 `Surface/` – `Pure`, `Types`, `Checked`, `Do`, `For`, `PreludeSpec`, `PreludeABI`,
@@ -218,8 +224,7 @@ and `tarn audit [runtime]`. The default runtime is `out/Witness.hex`.
 
 1. **Statement definitions.** Read the entry and its dependencies, the
    shared definitions in `Lang.lean`, `Plain.lean`, `Core.lean`,
-   `Machine.lean` (the EVM, with `Runs`; of `Evm.lean` only the byte helpers
-   `bytesRev`, `bytesOf` and `wordsBytes`), `Surface/Types.lean`, `Surface/Checked.lean`, `Surface/PreludeSpec.lean`
+   `Machine.lean` (the EVM, with `Runs`), `Surface/Types.lean`, `Surface/Checked.lean`, `Surface/PreludeSpec.lean`
    (`errorPayload`, `argWord` and selectors), the ABI definitions
    (`Surface/Dispatch.lean`, `SolidityABI.lean`) and `Tarn.Tx` modules
    `Tree`, `Run`, `Actions` (including `boolWord`, and
@@ -265,7 +270,7 @@ and `tarn audit [runtime]`. The default runtime is `out/Witness.hex`.
    execution result. `Bridge.Vault` also has `Outer` and `Faithful`,
    and `Bridge.Deploy` has `Builds` for the frame of the child's constructor.
 
-Tx audit checks **77 pins** (27 stateless plus 50 additional). The
+Tx audit checks **77 pins** (29 stateless plus 48 additional). The
 additional pins include shared proof modules that introduce syntax or
 instances. The transitive `Tarn.Tx.Dispatch` guard has no proof-directory
 exception. Audit scans all project Lean sources under `formal/` outside
@@ -287,15 +292,15 @@ first-order specialization only after the kernel checks its equality to
 the entry. Custom packed parsers keep their own wire format.
 
 `tarn verify` also generates `Verified.encodedCall` for these tables. It
-specializes `Tarn.ABI.runs_encodeCall` to `Verified.code` and proves selector
+specializes `Tarn.ABI.dispatch_encodeCall` to `Verified.code` and proves selector
 uniqueness. A separate `decide +kernel` check of `layoutsOK` runs for every
 table before the theorem. Each parameter must have a codec with matching
 dynamic status and a byte width equal to 32 times its positive head word
 count. A mismatch fails verification even if nobody supplies a concrete call.
 
-Supply a method in the table, its `Canonical` arguments and the
-chain (including any code pins). The input is a zero-value
-`SolidityABI.encodeCall`. The result is the handler applied to `decodeArgs`,
+Supply a method in the table, its `Canonical` arguments, any code pins and
+a `TxCall` whose data, size, value and chain are the method's input. That
+input is a zero-value `SolidityABI.encodeCall`. The result is the handler applied to `decodeArgs`,
 with the contract's word, slice or pair return encoding. The proof covers
 reverts too. `Canonical` requires successful encoding, a call size below
 2^256, matching layouts, aligned bodies and type-specific bounds, including
@@ -310,14 +315,23 @@ full method head, word and slice reads, and the handler result.
 Trailing bytes or noncanonical offsets can still be accepted. A strict
 `decodeCall` conclusion needs separate canonicality checks.
 
-At Level 3, `Osaka.callFree_dispatch_agrees` combines the input theorem with
+At Level 3, bridges take `Verified.stock`. `Osaka.callFree_dispatch_agrees` combines the input theorem with
 `Osaka.callFree_abi_agrees` for successful call-free frames and canonical
 handler output. The EthLib layer retains its own assumptions.
 
-- A final theorem quantifies over every `cd : Call`. Satellite and ROM
+- A final theorem quantifies over every `cd : TxCall` and every `own : Own`,
+  the state of the account that runs. A kernel's meaning reads `cd.toCall`
+  alone and leaves `own` as it was. Satellite and ROM
   bundles require the stated `cd.chain.codeAt` equalities on each call.
   Main checks the hashes at deployment only. Do not add restrictions on
   calldata to make a proof pass. Each byte is read modulo 256 by `bytesAt`.
+
+- Each code of a bundle has a `copiesKnown` theorem in `Statements.lean`: an
+  EXTCODECOPY in reach names a pinned account, since on any other the machine
+  asks. A table that lies in the code can fail it, where a byte 0x5b of the
+  data leads to a 0x3c through opcodes that all have a stock rule. Put such a
+  table in a ROM. `seal Tarn.EVM.Runs in` goes before a theorem that states
+  `Runs` of a large entry: the elaborator else runs the entry.
 
 - The hash is a parameter: `Chain` in `Lang.lean`. Which bytes a hash of
   parts takes is `cutBytes` there, and `keccakOf` in `Plain.lean`. A theorem about a kernel
@@ -338,7 +352,7 @@ handler output. The EthLib layer retains its own assumptions.
   `IR.lean` and its default `P` in `Lang.lean`, the `Mod` operations in
   `Plain.lean`, and the `rfl` line in the example's `Statements.lean` that
   pins it.
-- Report every edit to `Lang.lean`, `Plain.lean`, `Evm.lean`, `Machine.lean`,
+- Report every edit to `Lang.lean`, `Plain.lean`, `Machine.lean`, `Tx/Tree.lean`,
   `Core.lean`, `DynamicReturnDef.lean`, or `IR.lean` as a change to what is trusted. Fail
   on unmodelled behavior.
 - Never weaken `Check.lean` to make an artifact pass. Fix the optimizer or
@@ -473,7 +487,7 @@ is committed: it pins revm, and the gas figures depend on it.
 - Check `Cargo.toml` for Rust dependencies. Add a dependency only when asked.
 - Lean: state each final theorem in a `Statements.lean` that says what a
   reader has to review. A kernel that requires something is stated with
-  `Runs` and `outcome`, one that does not with `Returns` and `denote`.
+  `outcome`, one that does not with `denote`, each under `EVM.Runs` and `ended`.
 - Write "modulus", not "field": it need not be prime.
 
 ## Design Notes

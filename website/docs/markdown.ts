@@ -125,14 +125,14 @@ const pipeline: MarkdownRenderer = () =>
       [
         paragraph(
           text(
-            "Four files define the Core Semantic TCB. The audit pins those files and the checker. A checker proved sound once checks the witness for the chosen bytes, evaluated by Lean's kernel.",
+            "Five files define the Core Semantic TCB. The audit pins those files and the checker. A checker proved sound once checks the witness for the chosen bytes, evaluated by Lean's kernel.",
           ),
         ),
       ],
     ]),
     paragraph(
       text('The result is '),
-      code('Verified.bytecode : ∀ cd, Tarn.Runs cd Verified.code (Tarn.Outcome.of (entry cd))'),
+      code('Verified.bytecode : ∀ cd own, Tarn.EVM.Runs cd own Verified.code (Tarn.EVM.ended own (Tarn.Outcome.of (entry cd.toCall)))'),
       text(', with axioms '),
       code('[propext, Quot.sound]'),
       text('.'),

@@ -4,6 +4,9 @@ The compiler hands Lean a plan describing where execution can go.
 The plan is evidence to check. Its labels do not define the behavior
 of the bytecode. [Evm](../../formal/Tarn/Evm.lean) determines the next
 machine, and the proof must account for each reachable successor.
+`Evm` is the checker's machine. [Proof/Machine](../../formal/Tarn/Proof/Machine.lean)
+takes the finished proof to [Machine](../../formal/Tarn/Machine.lean), which
+the final theorem names.
 
 ## Reading a plan
 
@@ -192,7 +195,7 @@ Fixed words, a counted prefix and a dynamic response have different
 encoding obligations. A dynamic response can include copying and
 padding after the last ordinary computation.
 
-`Runs.unique` identifies the outcome of two runs with the same call
+`Runs.unique` (`EVM.Runs.once` on `Machine`) identifies the outcome of two runs with the same call
 and bytes. This permits comparison of two source representations when
 both have proofs about identical code. Byte equality alone establishes
 no source equation without the proofs.

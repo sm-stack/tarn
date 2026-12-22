@@ -58,14 +58,14 @@ The following modules answer different review questions.
 | What output reaches the caller? | Entry, `asWords` or `response`, `DynamicReturn` |
 | Can subcall failure be accepted? | `Precompiles` and each explicit `tryWord` |
 | What constitutes a call and its result? | `Lang`, `Plain` |
-| How do the bytes execute? | `Evm`, including chain inputs and fuel |
+| How do the bytes execute? | `Machine` over `Tx/Tree`, including chain inputs and fuel |
 | Which equalities are assumptions? | The generated statement and its dependencies |
 
 `Prelude` provides syntax and elaboration. A macro can generate a valid
 but unintended specification. Compare the printed entry with the desired
 ABI, especially value checks, narrowing conversions and dynamic lengths.
 
-`build.rs` pins the sources of Lang, Plain, Evm, Core and Check in the CLI.
+`build.rs` pins the sources of Lang, Plain, Tx/Tree, Machine, Core and Check in the CLI.
 An audit compares these pins. Surface definitions, user code and the
 selected toolchain still require review. Lake and Lean can execute code
 while preparing a project. Isolate untrusted inputs.

@@ -50,8 +50,8 @@ the Core operations.
 
 ## Verification boundary
 
-Tarn checked 11 proof modules with `Tarn.Kernel.GenArr`. For every call `cd`, `Verified.bytecode`
-proves `Tarn.Runs cd Verified.code (Tarn.Outcome.of (contract.entry cd))`.
+Tarn checked 11 proof modules with `Tarn.Kernel.GenArr`. For every call `cd` and account state `own`, `Verified.bytecode`
+proves `Tarn.EVM.Runs cd own Verified.code (Tarn.EVM.ended own (Tarn.Outcome.of (contract.entry cd.toCall)))`.
 This covers dispatch, decoding, arithmetic, returns and reverts in Tarn’s
 gasless EVM model. Agreement with Solidity is tested. The theorem does
 not establish equivalence to an upstream deployment, convergence of the

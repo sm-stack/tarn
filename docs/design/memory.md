@@ -1,6 +1,7 @@
 # Memory and byte ranges
 
-[Evm](../../formal/Tarn/Evm.lean) models memory as bytes, initially zero.
+[Machine](../../formal/Tarn/Machine.lean), like the checker's
+[Evm](../../formal/Tarn/Evm.lean), models memory as bytes, initially zero.
 MLOAD reads a big-endian word and MSTORE writes 32 bytes.
 MSTORE8 changes only the low byte at the requested destination.
 A byte offset need not be word-aligned.

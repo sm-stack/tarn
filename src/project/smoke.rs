@@ -1872,7 +1872,7 @@ revert = ""
             ] {
                 assert!(audit.contains(expected), "{audit}");
             }
-            for file in ["Lang", "Plain", "Evm", "Check", "Core"] {
+            for file in ["Lang", "Plain", "Tx/Tree", "Machine", "Check", "Core"] {
                 let hash = Sha256::digest(fs::read(format!("formal/Tarn/{file}.lean")).unwrap());
                 assert!(audit.contains(&format!("{file}.lean SHA-256 {hash:x}")));
             }

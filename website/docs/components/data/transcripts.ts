@@ -54,7 +54,7 @@ def add (a b : U256) : Pure U256 := tarn_do
       { tone: 'stage', parts: ['==> inspect'] },
       'elide',
       { tone: 'stage', parts: ['==> verify'] },
-      { parts: ['  ∀ cd, Tarn.Runs cd Verified.code (Tarn.Outcome.of (add.entry cd))'] },
+      { parts: ['  ∀ cd own, Tarn.EVM.Runs cd own Verified.code (Tarn.EVM.ended own (Tarn.Outcome.of (add.entry cd.toCall)))'] },
       { parts: ['  Axioms ', axioms, ' · ', ['2 tamper checks passed', 'ok']] },
       { tone: 'stage', parts: ['==> audit'] },
       {
@@ -102,7 +102,7 @@ def add (a b : U256) : Pure U256 := tarn_do
       { parts: [['Audit passed', 'ok'], ' · CurveStableSwap · 2272 B identical to Verified.code'] },
       {
         parts: [
-          '  Verified.bytecode (cd : Tarn.Call) : Tarn.Runs cd code (Tarn.Outcome.of (contract.entry cd))',
+          '  Verified.bytecode (cd : Tarn.Tx.TxCall) (own : Tarn.Tx.Own) : Tarn.EVM.Runs cd own code (Tarn.EVM.ended own (Tarn.Outcome.of (contract.entry cd.toCall)))',
         ],
       },
       { parts: ['  Compiled kernel type checked · fresh replay of all modules'] },

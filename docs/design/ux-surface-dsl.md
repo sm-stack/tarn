@@ -42,7 +42,8 @@ for precompile failure and word semantics.
    Lean checks the following proposition, including malformed calls.
 
 ```lean
-∀ cd : Tarn.Call, Tarn.Runs cd Verified.code (Tarn.Outcome.of (add.entry cd))
+∀ (cd : Tarn.Tx.TxCall) (own : Tarn.Tx.Own),
+  Tarn.EVM.Runs cd own Verified.code (Tarn.EVM.ended own (Tarn.Outcome.of (add.entry cd.toCall)))
 ```
 
 The proof relates the concrete runtime to the generated Lean entry under

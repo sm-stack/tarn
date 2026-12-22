@@ -2,13 +2,13 @@
 
 ## 1. End-to-End Protocol Proofs (Soundness Bridge Pattern)
 
-Compose `Verified.bytecode` directly with an upstream formal specification (as in `benchmarks/lean-sphincs-160/bridge/Functional.lean`):
+Compose `Verified.stock`, the theorem over a bare `Call` that `Verified.bytecode` comes from, directly with an upstream formal specification (as in `benchmarks/lean-sphincs-160/bridge/Functional.lean`):
 
 ```lean
 theorem bytecode_returns_one_implies_spec_true (cd : Call) (oracle : Matches cd)
     (ok : Runs cd Verified.code (Outcome.of (.ok [1]))) :
     ValidABI cd ∧ run concrete (Spec.verify (publicKey cd) (payload cd) (signature cd)) = true := by
-  have out := (Verified.bytecode cd).unique ok
+  have out := (Verified.stock cd).unique ok
   ...
 ```
 
@@ -34,10 +34,10 @@ set_option experimental.vcgen true
 > **Critical pitfall**: `OnSuccess` and `Refines` are vacuously satisfied by a function that **always reverts**. Never switch a spec from `Succeeds`/`RefinesTotal` to `OnSuccess`/`Refines` just to get a proof to pass when valid inputs are required to return.
 
 ### Three EVM bytecode lift lemmas
-Given `bytecode : ∀ cd, Runs cd code (Outcome.of (entry cd))`:
-- `h.runs bytecode` (`Succeeds` -> `∃ res, Returns cd code res ∧ Q res cd`)
-- `h.returns bytecode` (`OnSuccess` -> `∀ res, Returns cd code res → Q res cd`)
-- `h.runs bytecode` (`RevertsWhen` -> `∃ e, Runs cd code (.reverts e) ∧ E e`)
+Given `bytecode : Computes code fun cd => Outcome.of (entry cd)`, which `Verified.bytecode` is, for every `cd : TxCall` and `own : Own`:
+- `h.runs bytecode` (`Succeeds` -> `∃ res, EVM.Runs cd own code (.pure res own) ∧ Q res cd.toCall`)
+- `h.returns bytecode` (`OnSuccess` -> `∀ res t, EVM.Runs cd own code (.pure res t) → Q res cd.toCall`)
+- `h.runs bytecode` (`RevertsWhen` -> `∃ e, EVM.Runs cd own code (.reverts e) ∧ E e`)
 
 ### Single-shot loop verification
 Run `plain_kernel f` once for the definition and rewrite with `rw [f.stdCore]` before loop verification. Supply `vcgen invariants` with a predicate over the loop index, loop state, and call. Early `break` passes its state directly to post-loop `require!` and `return` in one `vcgen` pass (see `formal/Test/NewtonSpecTest.lean`).

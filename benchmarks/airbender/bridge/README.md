@@ -11,7 +11,7 @@ Mathlib stay outside the compiler build.
 `AirBridge.bytecode_with_arklib_batch` proves that, given the satellite
 code pin, running `Verified.code` produces the outcome of the raw verifier
 with its handoff loop expressed using `Whir.LinearClaim.combine`. The proof
-uses `Verified.bytecode`, `entry_eq` and `handoff_eq`. The latter replaces
+uses `Verified.stock`, `entry_eq` and `handoff_eq`. The latter replaces
 the loop in [Fold](../src/Fold.lean) while preserving gamma writes,
 the surrounding transcript, the work check and cap reads.
 

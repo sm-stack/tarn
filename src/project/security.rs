@@ -115,7 +115,9 @@ fn audit_rejects_each_modified_pin_in_another_checkout() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
     let formal = root.join("formal");
-    fs::create_dir_all(formal.join("Tarn/Surface")).unwrap();
+    for dir in ["Surface", "Tx", "Proof"] {
+        fs::create_dir_all(formal.join("Tarn").join(dir)).unwrap();
+    }
     for &(name, _) in pins::all() {
         let path = format!("Tarn/{name}.lean");
         fs::copy(Path::new("formal").join(&path), formal.join(path)).unwrap();

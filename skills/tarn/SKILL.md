@@ -6,7 +6,7 @@ description: Write, compile, verify, audit, and prove functional specs for state
 # Tarn — Verified Lean 4 to EVM Compiler
 
 Tarn compiles imperative Lean 4 (`tarn_do`) into gas-optimized EVM bytecode
-and proves functional equivalence (`∀ cd, Tarn.Runs cd Verified.code (Tarn.Outcome.of (entry cd))`)
+and proves functional equivalence (`∀ cd own, Tarn.EVM.Runs cd own Verified.code (Tarn.EVM.ended own (Tarn.Outcome.of (entry cd.toCall)))`)
 inside Lean 4's kernel via translation validation. Compiled bytecode theorems
 depend strictly on `[propext, Quot.sound]` (zero `sorry`, zero `native_decide`,
 zero `solc` in the trust chain).
@@ -100,12 +100,12 @@ Place all top-level keys (`name`, `entry`, `optimizer_runs`, `tarn_path` or
 - **Never** add artificial calldata preconditions to a theorem just to force a proof through.
 - **Never** use `unchecked do`, `open scoped Tarn.Surface.Unchecked`, or `CallArray.getUnchecked` merely to silence a checked-arithmetic or bounds panic without proving the bound.
 - **Never** hand-edit generated files under `.tarn/`.
-- **Never** add `sorry`, `axiom`, `native_decide`, or `Classical.choice` to compilation proofs, and never casually edit the 5 pinned core files (`formal/Tarn/{Lang,Plain,Evm,Core,Check}.lean`).
+- **Never** add `sorry`, `axiom`, `native_decide`, or `Classical.choice` to compilation proofs, and never casually edit the pinned core files (`formal/Tarn/{Lang,Plain,Tx/Tree,Machine,Core,Check}.lean`).
 
 ## Current Scope & Trust Boundary
 
 - **Stateless `Pure` today**: storage (`SLOAD`/`SSTORE`), storage-reading `View` methods, transient storage, events (`LOG*`), `msg.sender`, and state-modifying external `CALL` stay in the calling contract. (Stateful `View`/`Tx`, Glamsterdam, and Hegota EIP-8141 Frame transactions are on the roadmap.)
-- **Gasless model**: `Evm.lean` omits gas accounting, physical memory limits, and the 1,024-word stack limit; hashes and precompiles are abstract `Chain` parameters verified against revm/Forge.
+- **Gasless model**: `Machine.lean` omits gas accounting, physical memory limits, and the 1,024-word stack limit; hashes and precompiles are abstract `Chain` parameters verified against revm/Forge.
 
 ## Deeper References
 

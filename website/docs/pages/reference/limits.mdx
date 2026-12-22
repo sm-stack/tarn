@@ -26,9 +26,12 @@ in tail position outside loops.
 model:
 
 - **Gas & physical limits.** Gas sufficiency, physical memory limits, and the
-  1,024-word EVM stack cap sit outside `Evm.lean`.
+  1,024-word EVM stack cap sit outside `Machine.lean`.
 - **Abstract chain oracles.** Hashes and precompiles are chain parameters;
   agreement with real chains is tested in revm and Forge.
+- **Tables in the code.** The theorem needs a proof that the code copies only
+  its own accounts' code. A large inline table can fail that check by chance;
+  put it in an external ROM.
 - **Pinned code.** Bundle and external ROM theorems assume exact bytes at each
   pinned address.
 - **Specification intent.** `Verified.bytecode` proves bytecode matches your
