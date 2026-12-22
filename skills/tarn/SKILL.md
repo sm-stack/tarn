@@ -35,6 +35,7 @@ tarn test           # fast build + [[test]] cases in revm (--fuzz N compares aga
 tarn build          # profile-guided layout search against [[bench]] or [[test]] fixtures
 tarn profile        # gas breakdown per call, opcode class, loop, and frame size
 tarn inspect        # prints ABI, expanded Core entry (--expanded), safety notes, axioms
+tarn inspect --claim Main.my_spec  # what a theorem says (definitions reached) and its axioms, fails on others
 tarn verify         # checks .tarn/out/<name>.hex + 2 tamper rejections
 tarn audit          # compares bytes, verifies axioms, replays with leanchecker --fresh (--checker leap|both adds leap-kernel)
 tarn ship           # runs check -> test -> build -> inspect -> verify -> audit in order

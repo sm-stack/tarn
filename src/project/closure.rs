@@ -1,0 +1,422 @@
+//! `inspect --claim`: what a theorem says and what its proof rests on.
+//!
+//! The first section is for a person. It lists every definition that the
+//! statement reaches, so that none can hide behind another, and marks those
+//! that no pin covers. The second one decides the exit code: an axiom outside
+//! the allowed set is an error. Neither replays a proof, as `audit` does.
+use super::*;
+use sha2::{Digest, Sha256};
+use std::{collections::BTreeSet, fmt::Write};
+
+const USAGE: &str = "expected inspect --claim <Module.theorem> [--strict-axioms]";
+
+const STRICT: &[&str] = &["propext", "Quot.sound"];
+const CHOICE: &str = "Classical.choice";
+
+pub(super) struct Request {
+    name: String,
+    strict: bool,
+}
+
+/// None if these are the arguments of another form of inspect.
+pub(super) fn request(args: &[String]) -> Result<Option<Request>> {
+    if !args.iter().any(|a| a == "--claim" || a == "--strict-axioms") {
+        return Ok(None);
+    }
+    let (mut name, mut strict) = (None, false);
+    let mut rest = args.iter();
+    while let Some(arg) = rest.next() {
+        match arg.as_str() {
+            "--claim" if name.is_none() => name = Some(rest.next().ok_or(USAGE)?.clone()),
+            "--strict-axioms" if !strict => strict = true,
+            _ => return Err(USAGE.into()),
+        }
+    }
+    let name = name.ok_or(USAGE)?;
+    // Every part goes into Lean source as a string.
+    let plain = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_alphanumeric() || "_'!?".contains(c));
+    if name.split('.').count() < 2 || !name.split('.').all(plain) {
+        return Err(USAGE.into());
+    }
+    // A claim about generated code is one of the compiler's, which never
+    // needs choice.
+    let strict = strict || name.split('.').any(|s| s == "Verified" || s == "Created");
+    Ok(Some(Request { name, strict }))
+}
+
+#[derive(Deserialize)]
+struct Constant {
+    name: String,
+    kind: String,
+    /// The constant that led to this one.
+    via: String,
+    lines: Option<(usize, usize)>,
+    module: usize,
+}
+
+#[derive(Deserialize)]
+struct Module {
+    name: String,
+    olean: PathBuf,
+    core: bool,
+}
+
+#[derive(Deserialize)]
+struct Report {
+    claim: Constant,
+    statement: String,
+    modules: Vec<Module>,
+    closure: Vec<Constant>,
+    axioms: Vec<Constant>,
+}
+
+/// The project's Main as `export` puts it into a module of its own.
+struct Embedded {
+    module: &'static str,
+    offset: usize,
+    lines: usize,
+}
+
+struct Source {
+    path: PathBuf,
+    /// The file as a reader finds it.
+    shown: String,
+    lines: usize,
+    owner: Owner,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Owner {
+    /// A pin covers the file and its hash is the pinned one.
+    Pinned,
+    Project,
+    Library,
+    Edited,
+    Package,
+}
+
+impl Owner {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Pinned => "pinned",
+            Self::Project => "project",
+            Self::Library => "Tarn, not pinned",
+            Self::Edited => "Tarn, DIFFERS FROM ITS PIN",
+            Self::Package => "other package",
+        }
+    }
+}
+
+fn source_dirs() -> Result<Vec<PathBuf>> {
+    let paths = run_command(Command::new("lake").args(["env", "printenv", "LEAN_SRC_PATH"]))?;
+    let mut dirs: Vec<PathBuf> = env::split_paths(String::from_utf8(paths)?.trim())
+        .filter_map(|p| p.canonicalize().ok())
+        .collect();
+    dirs.sort();
+    dirs.dedup();
+    Ok(dirs)
+}
+
+fn read_lines(path: &Path) -> Result<usize> {
+    Ok(fs::read_to_string(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?.lines().count())
+}
+
+fn owner(module: &str, package: &Path, project: &Path, text: &[u8]) -> Owner {
+    let Some(rel) = module.strip_prefix("Tarn.").map(|s| s.replace('.', "/")) else {
+        return if package == project { Owner::Project } else { Owner::Package };
+    };
+    match pins::all().chain(pins::TX).find(|&&(n, _)| n == rel) {
+        None => Owner::Library,
+        Some(&(_, hash)) if format!("{:x}", Sha256::digest(text)) == hash => Owner::Pinned,
+        Some(_) => Owner::Edited,
+    }
+}
+
+fn source(m: &Module, dirs: &[PathBuf], root: &Path, main: Option<&Embedded>) -> Result<Source> {
+    let stem = m.name.replace('.', "/");
+    let object = Path::new(".lake/build/lib/lean").join(format!("{stem}.olean"));
+    let package = m.olean.to_str().zip(object.to_str())
+        .and_then(|(path, tail)| path.strip_suffix(tail))
+        .map(|p| PathBuf::from(p.trim_end_matches('/')))
+        .ok_or_else(|| format!("unexpected object path for {}: {}", m.name, m.olean.display()))?;
+    let mut found: Vec<_> = dirs.iter().map(|d| d.join(format!("{stem}.lean"))).filter(|p| p.is_file()).collect();
+    if found.len() > 1 {
+        found.retain(|p| *p == package.join(format!("{stem}.lean")));
+    }
+    let [path] = &found[..] else {
+        return Err(format!("cannot tell the source file of {}", m.name).into());
+    };
+    let owner = owner(&m.name, &package, &env::current_dir()?.canonicalize()?, &fs::read(path)?);
+    let (path, lines) = match main.filter(|e| e.module == m.name) {
+        Some(e) => (root.join("src/Main.lean"), e.lines),
+        None => (path.clone(), read_lines(path)?),
+    };
+    let base = if m.name.starts_with("Tarn.") { &package } else { root };
+    let shown = path.strip_prefix(base).unwrap_or(&path).display().to_string();
+    Ok(Source { path, shown, lines, owner })
+}
+
+/// `file:first-last`, or why there is none.
+fn place(c: &Constant, s: &Source, main: Option<&Embedded>) -> String {
+    let Some((mut a, mut b)) = c.lines else {
+        return format!("{} (no line of its own)", s.shown);
+    };
+    let mut shown = s.shown.as_str();
+    let generated;
+    if let Some(e) = main.filter(|_| s.path.ends_with("src/Main.lean")) {
+        if a > e.offset && b <= e.offset + e.lines {
+            (a, b) = (a - e.offset, b - e.offset);
+        } else {
+            generated = format!(".tarn/{}.lean", e.module);
+            shown = &generated;
+        }
+    }
+    if a == b { format!("{shown}:{a}") } else { format!("{shown}:{a}-{b}") }
+}
+
+/// How many lines the constants stand on together.
+fn covered(rows: &[&Constant]) -> usize {
+    rows.iter().filter_map(|c| c.lines).flat_map(|(a, b)| a..=b).collect::<BTreeSet<_>>().len()
+}
+
+/// A part of an inductive type that is listed itself.
+fn part(c: &Constant) -> bool {
+    matches!(c.kind.as_str(), "constructor" | "recursor" | "projection")
+}
+
+fn wrapped(out: &mut String, indent: &str, names: impl Iterator<Item = String>) {
+    let mut width = 0;
+    for name in names {
+        if width == 0 || width + name.len() + 2 > 96 {
+            out.push_str(if width == 0 { indent } else { "\n" });
+            if width != 0 {
+                out.push_str(indent);
+            }
+            width = indent.len();
+        } else {
+            out.push_str("  ");
+            width += 2;
+        }
+        width += name.len();
+        out.push_str(&name);
+    }
+    if width != 0 {
+        out.push('\n');
+    }
+}
+
+fn closure(report: &Report, sources: &[Option<Source>], main: Option<&Embedded>) -> String {
+    let mut out = String::from("closure (what the statement says: its type, every definition and instance under it, no proof)\n");
+    for line in report.statement.lines() {
+        writeln!(out, "  | {line}").unwrap();
+    }
+    let rows = |i: usize| report.closure.iter().filter(move |c| c.module == i).collect::<Vec<_>>();
+    let used: Vec<usize> = (0..report.modules.len()).filter(|&i| report.closure.iter().any(|c| c.module == i)).collect();
+    out.push_str("  Modules to read. `reached` counts the lines of the constants listed.\n");
+    out.push_str("     lines  reached  constants  module\n");
+    for &i in &used {
+        let Some(s) = &sources[i] else { continue };
+        let all = rows(i);
+        let name = &report.modules[i].name;
+        let from = main.filter(|e| e.module == name).map_or("", |_| " (src/Main.lean)");
+        writeln!(out, "    {:>6}  {:>7}  {:>9}  {name}{from}  [{}]", s.lines, covered(&all), all.len(), s.owner.label()).unwrap();
+        if s.owner == Owner::Pinned {
+            wrapped(&mut out, "      ", all.iter().filter(|c| !part(c) && c.lines.is_some()).map(|c| c.name.clone()));
+        }
+    }
+    let toolchain: Vec<_> = used.iter().filter(|&&i| sources[i].is_none()).map(|&i| (rows(i).len(), &report.modules[i].name)).collect();
+    writeln!(out, "  Lean toolchain: {} constants in {} modules", toolchain.iter().map(|t| t.0).sum::<usize>(), toolchain.len()).unwrap();
+    wrapped(&mut out, "    ", toolchain.iter().map(|(n, name)| format!("{name} {n}")));
+
+    let loose: Vec<_> = report.closure.iter()
+        .filter_map(|c| sources[c.module].as_ref().filter(|s| s.owner != Owner::Pinned).map(|s| (c, s)))
+        .filter(|(c, _)| !part(c))
+        .collect();
+    if loose.is_empty() {
+        out.push_str("  Every constant is Lean's or in a pinned module.\n");
+    } else {
+        writeln!(out, "  WARNING: {} constants of the statement are in no pinned module. Read each one:", loose.len()).unwrap();
+        for (c, s) in loose {
+            writeln!(out, "    {} {}  {}  via {}", c.kind, c.name, place(c, s, main), c.via).unwrap();
+        }
+    }
+    for c in report.closure.iter().filter(|c| c.kind == "opaque" || c.kind == "axiom") {
+        let mark = if report.modules[c.module].core { "Note" } else { "WARNING" };
+        writeln!(out, "  {mark}: {} {} of {} does not unfold, via {}", c.kind, c.name, report.modules[c.module].name, c.via).unwrap();
+    }
+    out
+}
+
+/// The section and, if the proof rests on more than is allowed, the error.
+fn axioms(report: &Report, strict: bool) -> (String, Option<String>) {
+    let mut out = String::from("axioms (what the proof rests on: every proof under it is entered)\n");
+    let mut bad = vec![];
+    for c in &report.axioms {
+        let module = &report.modules[c.module];
+        let known = module.core && (STRICT.contains(&&*c.name) || c.name == CHOICE);
+        let why = if known && (!strict || c.name != CHOICE) {
+            "allowed"
+        } else if known {
+            "REFUSED: not in a compiler claim or under --strict-axioms"
+        } else if c.name == "sorryAx" {
+            "REFUSED: a proof is missing"
+        } else if c.name.starts_with("Lean.ofReduce") || c.name == "Lean.trustCompiler" || c.name.contains("._native.") {
+            "REFUSED: trusts compiled code"
+        } else {
+            "REFUSED: an added axiom"
+        };
+        writeln!(out, "  {}  {why}  {} via {}", c.name, module.name, c.via).unwrap();
+        if why != "allowed" {
+            bad.push(c.name.clone());
+        }
+    }
+    if report.axioms.is_empty() {
+        out.push_str("  none\n");
+    }
+    let choice = report.axioms.iter().any(|c| c.name == CHOICE);
+    writeln!(out, "  {CHOICE} is {}used", if choice { "" } else { "not " }).unwrap();
+    writeln!(out, "  Allowed here: [{}{}]", STRICT.join(", "), if strict { String::new() } else { format!(", {CHOICE}") }).unwrap();
+    let error = (!bad.is_empty()).then(|| format!("{} rests on axioms that are not allowed: {}", report.claim.name, bad.join(", ")));
+    (out, error)
+}
+
+impl Request {
+    /// In a Lake package. `root` is where shown paths start and `main` the
+    /// embedded Main of a stateless project.
+    fn run(&self, root: &Path, main: Option<&Embedded>) -> Result<()> {
+        let root = root.canonicalize()?;
+        let dirs = source_dirs()?;
+        let parts: Vec<&str> = self.name.split('.').collect();
+        // The theorem may or may not repeat its module's name.
+        let mut claims = vec![];
+        for i in 1..parts.len() {
+            let mut module = parts[..i].join(".");
+            if module == "Main" {
+                module = main.map_or(module, |e| e.module.into());
+            }
+            let file = format!("{}.lean", module.replace('.', "/"));
+            if dirs.iter().any(|d| d.join(&file).is_file()) {
+                claims.push((module, parts[i..].join(".")));
+            }
+        }
+        if claims.is_empty() {
+            return Err(format!("no module of this package begins {}. {USAGE}", self.name).into());
+        }
+        let mut build = vec!["build".to_owned()];
+        build.extend(claims.iter().map(|(m, _)| format!("+{m}")));
+        run_command(Command::new("lake").args(&build))?;
+        let pairs: Vec<_> = claims.iter().map(|(m, n)| format!("(\"{m}\".toName, [\"{n}\".toName, \"{}\".toName])", self.name)).collect();
+        write_changed(".lake/Closure.lean", &format!(
+            "{}\nrun_cmd liftTermElabM (Closure.run [{}])\n", include_str!("Closure.lean"), pairs.join(", ")))?;
+        let text = String::from_utf8(run_command(Command::new("lake").args(["env", "lean", ".lake/Closure.lean"]))?)?;
+        let line = text.lines().rev().find_map(|s| s.strip_prefix("Claim ")).ok_or("missing claim report")?;
+        let report: Report = serde_json::from_str(line)?;
+        let mut sources = vec![];
+        for (i, m) in report.modules.iter().enumerate() {
+            let read = i == report.claim.module || report.closure.iter().any(|c| c.module == i);
+            sources.push(if m.core || !read { None } else { Some(source(m, &dirs, &root, main)?) });
+        }
+        let at = sources[report.claim.module].as_ref().map_or("Lean".into(), |s| place(&report.claim, s, main));
+        println!("Claim {}  {at}\n", report.claim.name);
+        println!("{}", closure(&report, &sources, main));
+        let (section, error) = axioms(&report, self.strict);
+        print!("{section}");
+        println!("  No proof was replayed. `lake env leanchecker --fresh {}` does that.", report.modules[report.claim.module].name);
+        error.map_or(Ok(()), |e| Err(e.into()))
+    }
+
+    /// In the directory of a manifest, or in a Lake package without one.
+    pub(super) fn execute(&self) -> Result<()> {
+        if tx::manifest()?.is_some() {
+            env::set_current_dir("formal")?;
+            return self.run(Path::new(".."), None);
+        }
+        if !["Tarn.toml", "tarn.toml"].iter().any(|p| Path::new(p).is_file()) {
+            return self.run(Path::new("."), None);
+        }
+        let p = Project::open()?;
+        p.ensure_formal()?;
+        // Main is no module of its own. A verified project has it in the
+        // export that Statements imports.
+        if self.name.starts_with("Main.") {
+            p.export(&ExportPlan::Spec)?;
+        } else if self.name.starts_with("Statements.") && !Path::new("Statements.lean").is_file() {
+            return Err("there is no compiler claim yet. Run tarn verify first".into());
+        }
+        let main = Embedded { module: "Export", offset: export_offset(), lines: read_lines(Path::new("../src/Main.lean"))? };
+        self.run(Path::new(".."), Some(&main))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(args: &str) -> Result<Option<Request>> {
+        request(&args.split(' ').map(String::from).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn other_forms_of_inspect_are_left_alone() {
+        for args in ["--expanded", "--tx", "--tx Api", "Api"] {
+            assert!(parse(args).unwrap().is_none(), "{args}");
+        }
+        assert!(request(&[]).unwrap().is_none());
+    }
+
+    #[test]
+    fn compiler_claims_are_strict() {
+        for (args, strict) in [
+            ("--claim Spec.f", false),
+            ("--claim Spec.f --strict-axioms", true),
+            ("--strict-axioms --claim Spec.f", true),
+            ("--claim Statements.Verified.bytecode", true),
+            ("--claim Statements.Created.bytecode", true),
+        ] {
+            assert_eq!(parse(args).unwrap().unwrap().strict, strict, "{args}");
+        }
+    }
+
+    #[test]
+    fn malformed_claims_are_refused() {
+        for args in ["--claim", "--strict-axioms", "--claim f", "--claim Spec.", "--claim Spec.f\".g",
+            "--claim Spec.f extra", "--claim Spec.f --claim Spec.g", "--tx --claim Spec.f"]
+        {
+            assert!(parse(args).is_err(), "{args}");
+        }
+    }
+
+    #[test]
+    fn only_the_pinned_bytes_are_pinned() {
+        let dir = Path::new("package");
+        let text = fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/formal/Tarn/Tx/Run.lean")).unwrap();
+        assert!(owner("Tarn.Tx.Run", dir, dir, &text) == Owner::Pinned);
+        assert!(owner("Tarn.Tx.Run", dir, dir, &[&text[..], b"\n"].concat()) == Owner::Edited);
+        assert!(owner("Tarn.Tx.Rules", dir, dir, &text) == Owner::Library);
+        assert!(owner("Run", dir, dir, &text) == Owner::Project);
+        assert!(owner("Run", Path::new("elsewhere"), dir, &text) == Owner::Package);
+    }
+
+    // Lean 4.36 gives each `native_decide` an axiom of its own and has none of
+    // the older names, so the allowed set decides and not a list of bad ones.
+    // An allowed name counts only for the toolchain's own axiom.
+    #[test]
+    fn only_the_toolchains_three_axioms_are_allowed() {
+        let report = |name: &str, core| Report {
+            claim: Constant { name: "f".into(), kind: "theorem".into(), via: String::new(), lines: None, module: 0 },
+            statement: String::new(),
+            modules: vec![Module { name: "Init.Core".into(), olean: PathBuf::new(), core }],
+            closure: vec![],
+            axioms: vec![Constant { name: name.into(), kind: "axiom".into(), via: "f".into(), lines: None, module: 0 }],
+        };
+        for name in STRICT {
+            assert!(axioms(&report(name, true), true).1.is_none());
+            assert!(axioms(&report(name, false), false).1.is_some());
+        }
+        assert!(axioms(&report(CHOICE, true), false).1.is_none());
+        assert!(axioms(&report(CHOICE, true), true).1.is_some());
+        for name in ["Lean.ofReduceBool", "Lean.ofReduceNat", "Lean.trustCompiler", "sorryAx", "f._native.native_decide.ax_1"] {
+            assert!(axioms(&report(name, true), false).1.is_some(), "{name}");
+        }
+    }
+}

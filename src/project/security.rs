@@ -234,8 +234,16 @@ fn audit_checks_the_compiled_type_even_with_identical_source() {
     let tmp = tempfile::tempdir().unwrap();
     tarn(tmp.path(), &["init", "compiled"], true);
     let dir = tmp.path().join("compiled");
+    let early = tarn(&dir, &["inspect", "--claim", "Statements.Verified.bytecode"], false);
+    assert!(early.contains("Run tarn verify first"), "{early}");
     tarn(&dir, &["build", "--fast"], true);
     tarn(&dir, &["verify"], true);
+    let claim = tarn(&dir, &["inspect", "--claim", "Statements.Verified.bytecode"], true);
+    for module in ["Tarn.Evm", "Tarn.Lang", "Tarn.Surface.Dispatch"] {
+        assert!(closure_lines(&claim, module, "pinned") > 0, "{claim}");
+    }
+    assert!(closure_lines(&claim, "Export", "project") > 0, "{claim}");
+    assert!(claim.contains("Allowed here: [propext, Quot.sound]\n"), "{claim}");
     let work = dir.join(".tarn");
     let source = work.join("Statements.lean");
     let original = fs::read_to_string(&source).unwrap();
@@ -585,4 +593,166 @@ fn tx_audit_checks_unimported_sources_and_reserved_roots() {
         assert!(log.contains(err), "{log}");
         fs::remove_dir_all(path).unwrap();
     }
+}
+
+/// The source lines that a claim's report gives for a module with `label`.
+/// No test names a count: the files behind it change.
+fn closure_lines(log: &str, module: &str, label: &str) -> usize {
+    let row = log.lines().find(|l| {
+        let mut words = l.split_whitespace().skip(3);
+        words.next() == Some(module) && l.ends_with(&format!("[{label}]"))
+    });
+    let row = row.unwrap_or_else(|| panic!("no {label} module {module} in\n{log}"));
+    let count = |i: usize| row.split_whitespace().nth(i).unwrap().parse::<usize>().unwrap();
+    assert!(count(1) <= count(0) && count(2) > 0, "{row}");
+    count(0)
+}
+
+/// What the report warns of, by name.
+fn unpinned<'a>(log: &'a str, name: &str) -> Option<&'a str> {
+    log.lines().skip_while(|l| !l.contains("in no pinned module")).find(|l| l.split_whitespace().nth(1) == Some(name))
+}
+
+/// A Tx project whose Spec says less than it seems to, or proves it by
+/// means that no claim may rest on. It lives in a temporary directory.
+fn claims_project() -> tempfile::TempDir {
+    let tmp = tx_project(
+        "import Tarn.Tx.Dispatch\ndef dispatch : Tarn.Tx.Tx (List Nat) := pure [1]\n",
+        concat!(
+            "/-- Holds of everything. -/\n",
+            "def Fault.Quiet (_ : Run) : Prop := True\n",
+            "theorem Fault.borrowed : 2 + 2 = 5 := by ", "sor", "ry\n",
+        ),
+        true,
+    );
+    let formal = tmp.path().join("formal");
+    let lake = formal.join("lakefile.toml");
+    let config = fs::read_to_string(&lake).unwrap();
+    fs::write(lake, config.replace("'Witness'", "'Witness','Spec'")).unwrap();
+    fs::write(
+        formal.join("Spec.lean"),
+        concat!(
+            r#"import Main
+import Fault
+open Tarn.Tx
+namespace Hidden
+def Good (r : Run) : Prop := Fault.Quiet r
+class Judge (α : Type) where
+  accepts : α → Prop
+instance lax : Judge Run := ⟨fun _ => True⟩
+def slack : Nat := 7
+instance : LE Run := ⟨fun _ _ => slack = 7⟩
+
+theorem byDefinition (cd : TxCall) (s : Own) (r : Run) (_ : Runs cd s [] r) :
+    Good (dispatch cd s) := trivial
+theorem byInstance (cd : TxCall) (s : Own) : Judge.accepts (dispatch cd s) := trivial
+theorem byNotation (cd : TxCall) (s : Own) : dispatch cd s ≤ dispatch cd s := rfl
+private theorem inside : slack = 7 := rfl
+
+theorem missing : 1 + 1 = 3 := by "#, "sor", "ry", r#"
+theorem lemmaMissing : 1 + 1 = 3 ∨ 2 + 2 = 5 := .inr Fault.borrowed
+def hole : Nat := "#, "sor", "ry", r#"
+theorem statementMissing : hole = hole := rfl
+theorem compiled : 10007 % 3 = 2 := by "#, "native", "_decide", r#"
+"#, "ax", "iom", r#" wish : 1 = 2
+theorem wished : 1 = 2 := wish
+"#, "ax", "iom", r#" Classical.choice.again : 1 = 2
+theorem disguised : 1 = 2 := Classical.choice.again
+theorem chosen (p : Prop) : p ∨ ¬p := Classical.em p
+end Hidden
+theorem Verified.chosen (p : Prop) : p ∨ ¬p := Classical.em p
+"#),
+    )
+    .unwrap();
+    tmp
+}
+
+#[test]
+fn claim_closure_enters_definitions_and_instances() {
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    let tmp = claims_project();
+    let inspect = |name: &str| tarn(tmp.path(), &["inspect", "--claim", name], true);
+
+    let log = inspect("Spec.Hidden.byDefinition");
+    for module in ["Tarn.Tx.Run", "Tarn.Tx.Machine", "Tarn.Lang", "Tarn.Evm"] {
+        assert!(closure_lines(&log, module, "pinned") > 0);
+    }
+    assert!(closure_lines(&log, "Main", "project") > 0);
+    assert!(closure_lines(&log, "Spec", "project") > 0);
+    assert!(closure_lines(&log, "Fault", "other package") > 0);
+    assert!(unpinned(&log, "Hidden.Good").is_some_and(|l| l.contains("formal/Spec.lean:5 ")), "{log}");
+    // The definition behind the definition, in a package of its own.
+    assert!(unpinned(&log, "Fault.Quiet").is_some_and(|l| l.ends_with("via Hidden.Good")), "{log}");
+    assert!(unpinned(&log, "dispatch").is_some(), "{log}");
+    // A proof is entered for its axioms only, and other claims not at all.
+    assert!(unpinned(&log, "Hidden.lax").is_none() && !log.contains("borrowed"), "{log}");
+
+    let log = inspect("Spec.Hidden.byInstance");
+    assert!(unpinned(&log, "Hidden.lax").is_some_and(|l| l.trim().starts_with("instance ")), "{log}");
+    assert!(unpinned(&log, "Hidden.Judge").is_some_and(|l| l.trim().starts_with("class ")), "{log}");
+
+    // `≤` in the source names neither the instance nor what it uses.
+    let log = inspect("Spec.Hidden.byNotation");
+    assert!(unpinned(&log, "Hidden.slack").is_some(), "{log}");
+
+    let log = inspect("Spec.Hidden.inside");
+    assert!(log.starts_with("Claim Hidden.inside (private)  formal/Spec.lean:"), "{log}");
+}
+
+#[test]
+fn claim_axioms_fail_closed() {
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    let tmp = claims_project();
+    let hole = concat!("sor", "ryAx");
+    for (name, axiom, why) in [
+        ("missing", hole, "a proof is missing"),
+        ("lemmaMissing", hole, "a proof is missing"),
+        ("statementMissing", hole, "a proof is missing"),
+        ("compiled", "._native.", "trusts compiled code"),
+        ("wished", "Hidden.wish", "an added axiom"),
+        ("disguised", "Hidden.Classical.choice.again", "an added axiom"),
+    ] {
+        let log = tarn(tmp.path(), &["inspect", "--claim", &format!("Spec.Hidden.{name}")], false);
+        let refused = log.lines().find(|l| l.contains("REFUSED: ")).unwrap_or_else(|| panic!("{log}"));
+        assert!(refused.contains(axiom) && refused.contains(why), "{refused}");
+        assert!(log.contains(&format!("tarn: Hidden.{name} rests on axioms that are not allowed: ")), "{log}");
+    }
+
+    // Choice is a user's to use and never the compiler's.
+    let log = tarn(tmp.path(), &["inspect", "--claim", "Spec.Hidden.chosen"], true);
+    assert!(log.contains("Classical.choice is used"), "{log}");
+    for args in [&["Spec.Hidden.chosen", "--strict-axioms"][..], &["Spec.Verified.chosen"]] {
+        let log = tarn(tmp.path(), &[&["inspect", "--claim"], args].concat(), false);
+        assert!(log.contains("not allowed: Classical.choice"), "{log}");
+    }
+
+    // Only a theorem can be a claim.
+    for (name, error) in [("Spec.Hidden.wish", "is not a theorem"), ("Spec.Hidden.Good", "is not a theorem"),
+        ("Spec.Hidden.absent", "no theorem of that name"), ("Absent.claim", "no module")]
+    {
+        let log = tarn(tmp.path(), &["inspect", "--claim", name], false);
+        assert!(log.contains(error), "{log}");
+    }
+}
+
+#[test]
+fn claims_of_a_stateless_project() {
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    let tmp = tempfile::tempdir().unwrap();
+    tarn(tmp.path(), &["init", "plain"], true);
+    let dir = tmp.path().join("plain");
+    fs::write(dir.join("src/Lib.lean"), "import Tarn.Prelude\ndef Lib.fits (x : Nat) : Prop := x < Tarn.W ∨ True\n").unwrap();
+    fs::write(dir.join("src/Spec.lean"), "import Lib\ntheorem Spec.small (x : Nat) : Lib.fits x := .inr trivial\n").unwrap();
+    let main = dir.join("src/Main.lean");
+    let text = fs::read_to_string(&main).unwrap();
+    let line = text.lines().count() + 2;
+    fs::write(&main, format!("{text}\ndef limit : Nat := 9\ntheorem capped : limit = 9 := rfl\n")).unwrap();
+
+    let log = tarn(&dir, &["inspect", "--claim", "Spec.small"], true);
+    assert!(log.starts_with("Claim Spec.small  src/Spec.lean:2\n"), "{log}");
+    assert!(unpinned(&log, "Lib.fits").is_some_and(|l| l.contains("src/Lib.lean:2 ")), "{log}");
+    assert!(closure_lines(&log, "Tarn.Lang", "pinned") > 0);
+
+    let log = tarn(&dir, &["inspect", "--claim", "Main.capped", "--strict-axioms"], true);
+    assert!(unpinned(&log, "limit").is_some_and(|l| l.contains(&format!("src/Main.lean:{line} "))), "{log}");
 }

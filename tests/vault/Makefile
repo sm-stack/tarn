@@ -11,6 +11,7 @@ RUN := cargo run --offline --release -p evmrun --example vault
 
 check: tamper
 	cd formal && lake build +Spec +Negative
+	$(TARN) inspect --claim Spec.VaultSpec.deposit_result --strict-axioms
 	$(RUN)
 
 # Change the first byte of the constructor, then the last of its runtime.

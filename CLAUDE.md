@@ -34,6 +34,7 @@ copy and `RefineArr`. The Yul fragment path has only a Rust check.
 
 ```bash
 tarn inspect                          # ABI routing table, head slots, entry, axioms and helpers
+tarn inspect --claim Spec.TokenSpec.conservation  # What a theorem says and rests on, exit 1 on any other axiom
 make build                             # Optimizer, EVM runner, example crates
 make test                              # Rust unit tests
 make lean                              # Checker and its soundness proof
@@ -129,7 +130,21 @@ inside the project. Omit selectors, argument lists and function names.
 ### Trust Boundary
 
 Read the proposition in `Statements.lean` and follow the definitions it
-uses. For a high-level project, divide the reading list into three categories:
+uses. `tarn inspect --claim <Module.theorem>` prints that list for one theorem,
+stateless or stateful, from the project's directory or from a Lake package:
+
+- `closure` starts from the theorem's type and enters every definition,
+  instance and inductive type. It takes the types of theorems, never their
+  proofs. It gives the lines of each module and warns of each constant that is
+  neither Lean's nor in a file whose hash is its pin.
+- `axioms` enters every proof. An axiom other than `propext`, `Quot.sound` and
+  `Classical.choice` is an error with exit code 1. `Classical.choice` is one
+  too under `--strict-axioms`, which claims in `Verified` and `Created` always
+  have. The `#guard_msgs` pins stay beside it.
+
+It replays no proof: `tarn audit` and `leanchecker --fresh` do. The current
+output goes before the lists below, which say what the files are for. For a
+high-level project, divide the reading list into three categories:
 
 1. **Definitions reachable from the theorem statement**:
    - `Evm.lean` (457 lines: instruction behavior, `Runs`, `Returns`), `Lang.lean`
@@ -151,7 +166,9 @@ uses. For a high-level project, divide the reading list into three categories:
      The proofs live in `Proof/Abi*.lean`.
    - `src/Main.lean`, its imports, the configured entry, and whichever of
      `Pure.lean`, `Types.lean`, `Checked.lean`, `PreludeSpec.lean`,
-     `Cursor.lean`, `ByteSwap.lean`, `Precompiles.lean` (including every `Precompiles.tryWord`,
+     `For.lean` (the turns of a `for`), `Proof/WordBounds.lean`
+     (`Call.word_lt`, a bound that `Word256.read` carries), `Cursor.lean`,
+     `ByteSwap.lean`, `Precompiles.lean` (including every `Precompiles.tryWord`,
      where EIP-150 can leave gas for a failure arm), and `StdDo.lean` lines
      1–151 (`Action` and arithmetic/loop instances) the contract actually uses.
    - `Precompile.ofAddr` covers 0x01–0x0a, seven BLS12-381 operations, and
@@ -198,8 +215,10 @@ and `tarn audit [runtime]`. The default runtime is `out/Witness.hex`.
 
 1. **Statement definitions.** Read the entry and its dependencies, the
    shared definitions in `Lang.lean`, `Plain.lean`, `Core.lean`, `Evm.lean`,
-   `Surface/Types.lean`, `Surface/Checked.lean`, the ABI definitions and
-   `Tarn.Tx` modules `Run`, `Machine`, `Actions` (including `boolWord`, and
+   `Surface/Types.lean`, `Surface/Checked.lean`, `Surface/PreludeSpec.lean`
+   (`errorPayload`, `argWord` and selectors), the ABI definitions
+   (`Surface/Dispatch.lean`, `SolidityABI.lean`) and `Tarn.Tx` modules
+   `Run`, `Machine`, `Actions` (including `boolWord`, and
    `fieldOf` and `withField` for fields that share a slot, and `Element` and
    `CallArray.item` for arrays) and `External`. For ecrecover also read
    `Tx.recover` in `Recover`: its answer is a parameter of the model. With
