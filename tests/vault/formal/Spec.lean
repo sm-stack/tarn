@@ -204,13 +204,8 @@ structure FeeCall (cd : TxCall) : Prop where
   live : cd.static = false
 
 private theorem fee_dispatched (cd : TxCall) (s : Own) (h : FeeCall cd) :
-    dispatch cd s = setFee (Word256.read cd.toCall 4) cd s := by
-  have hit := ABI.paid_hit (α := External.Entry) (.error []) (cd := cd.toCall)
-    dispatch.distinct (show dispatch.methods[5] ∈ dispatch.methods from List.getElem_mem _)
-    h.selector (.inr h.free) h.size (by change ∀ b ∈ ([] : List Nat), b = 0; simp)
-  unfold dispatch External.dispatch
-  rw [hit]
-  rfl
+    dispatch cd s = setFee (Word256.read cd.toCall 4) cd s :=
+  External.dispatch_hit (m := dispatch.methods[5]) dispatch.distinct (List.getElem_mem _) h.selector (.inr h.free) h.size rfl
 
 /-- The admin the constructor fixed changes the fee and nothing beside it. -/
 theorem runtime_setFee (cd : TxCall) (s : Own) (admin : Address) (cap : U256) (h : FeeCall cd)

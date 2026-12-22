@@ -35,6 +35,8 @@ changes under a payment, which is what the theorems below rest on.
 - `Osaka.Tx.Vault.withdrawal`: a `withdraw` that did not fail took the amount
   from the caller's balance and from the total once, opened the lock and
   logged one event, whoever was paid.
+- `Osaka.Tx.Vault.reopened`: a message that finds the lock open leaves it
+  open, whatever the vault's callees do.
 
 ## What is not
 

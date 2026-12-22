@@ -35,9 +35,9 @@ stuck.
 | `Factory.collect_own` | `collect` makes only the factory's own wallet at a salt hashed with the caller, and sends no value |
 | [`Osaka.Tx.Deploy.deployed`](../../bridges/ethlib/Bridge/Deploy.lean) | In EthLib that address is keccak(0xff ++ factory ++ salt ++ keccak(initcode)), and right after CREATE2 it has the wallet's proved runtime and its owner |
 
-The last one takes a `deploy` that did not fail, and assumes `Discipline` of
-the frame and `Builds` of the constructor's frame. It speaks of the state
-right after CREATE2. No theorem here follows a wallet to the end of the
+The last one takes a `deploy` that did not fail, with any owner. A scan of
+both codes shows what the bridge otherwise assumes of the frame and of the
+constructor's. It speaks of the state right after CREATE2. No theorem here follows a wallet to the end of the
 transaction or says how much ether anyone has. That `collect` finds the
 caller's own address relies on the hash.
 

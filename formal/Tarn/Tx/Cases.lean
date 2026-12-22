@@ -1,7 +1,8 @@
 /- What an entry can do, for claims about every call of a contract. Any
    calldata either reverts in the decoder or runs one handler, so a claim
    about the entry follows from one claim for each. Which handler runs is
-   not said here (`route_encodeCall` and `route_miss` do). -/
+   said by `route_encodeCall` and `route_miss` and, for calldata of which only
+   the selector and the length are known, by `dispatch_hit` and `route_hit`. -/
 import Tarn.Tx.ExternalProof
 import Tarn.Tx.Answers
 import Tarn.Tx.Link
@@ -93,6 +94,68 @@ theorem route_all {ms : List Method} {receive : Option Entry} {miss : Entry} {cd
     split
     · exact empty f rfl
     · exact rest
+
+/-! ### From a selector to its method
+
+For calldata that is only known to name a method and to be long enough, with
+whatever trails. `args` says what the decoder makes of it. For words it holds
+by `rfl`, and `checked_address` rewrites an address. -/
+
+theorem checked_address {x : Nat} (h : x < 2^160) : Prelude.checkedAddress x = .ok x := by
+  simp [Prelude.checkedAddress,Prelude.checkedWord,wlt,show 1 <<< 160 = (2^160 : Nat) by decide,h]
+
+/-- The entry runs the method that the selector names. -/
+theorem dispatch_hit {ms : List Method} {m : Method} {f : Entry} {cd : TxCall} {s : Own}
+    (distinct : ABI.Distinct ms) (mem : m ∈ ms) (sel : Prelude.selector cd.toCall = m.selector.toNat)
+    (pay : m.payable = true ∨ callValue cd.toCall = 0) (size : 4 + 32 * ABI.width m.params ≤ dataSize cd.toCall)
+    (args : m.invoke cd.toCall = .ok f)
+    (good : ∀ b ∈ ABI.overlaps cd.toCall (ABI.width m.params) m.params 0, b = 0 := by intro _ h; cases h) :
+    dispatch ms cd s = f cd s := by
+  unfold dispatch
+  rw [ABI.paid_hit _ distinct mem sel pay size good,args]
+  rfl
+
+/-- The same with a `receive` or a `fallback`. -/
+theorem route_hit {ms : List Method} {m : Method} {receive : Option Entry} {miss f : Entry} {cd : TxCall} {s : Own}
+    (distinct : ABI.Distinct ms) (mem : m ∈ ms) (sel : Prelude.selector cd.toCall = m.selector.toNat)
+    (pay : m.payable = true ∨ callValue cd.toCall = 0) (size : 4 + 32 * ABI.width m.params ≤ dataSize cd.toCall)
+    (args : m.invoke cd.toCall = .ok f)
+    (good : ∀ b ∈ ABI.overlaps cd.toCall (ABI.width m.params) m.params 0, b = 0 := by intro _ h; cases h) :
+    route ms receive miss cd s = f cd s := by
+  have hit : named ms cd.toCall = true := by
+    simp only [named,Bool.and_eq_true,decide_eq_true_eq,List.any_eq_true,beq_iff_eq]
+    exact ⟨by omega,m,mem,sel⟩
+  have some : dataSize cd.toCall ≠ 0 := by omega
+  rw [← dispatch_hit distinct mem sel pay size args good]
+  cases receive <;> simp only [route,hit,some,ite_true,ite_false]
+
+/-- Without either, calldata that names no method reverts, as if `fallback` did. -/
+theorem dispatch_route (ms : List Method) : dispatch ms = route ms none (throw []) := by
+  funext cd s
+  unfold route
+  dsimp only
+  split
+  · rfl
+  rename_i no
+  unfold dispatch ABI.dispatch
+  dsimp only
+  split
+  case isFalse => rfl
+  rename_i enough
+  have miss : ∀ l : List Method, named l cd.toCall = false →
+      ABI.selectMethod cd.toCall (ABI.paidArm cd.toCall) (.error []) l = .error [] := by
+    intro l
+    induction l with
+    | nil => exact fun _ => rfl
+    | cons m l ih =>
+      intro no
+      simp only [named,enough,decide_true,Bool.true_and,List.any_cons,Bool.or_eq_false_iff,beq_eq_false_iff_ne] at no
+      rw [ABI.selectMethod]
+      have other : Prelude.selector cd.toCall ≠ m.selector.toNat := no.1
+      simp only [weq,other,ite_false]
+      exact ih (by simpa only [named,enough,decide_true,Bool.true_and] using no.2)
+  rw [miss ms (Bool.eq_false_iff.mpr no)]
+  rfl
 
 /-- A handler that rejects value runs or reverts. -/
 theorem unpaid_all {f : Entry} {cd : TxCall} {s : Own} {P : Run → Prop}

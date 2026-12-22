@@ -2,7 +2,8 @@
    changes its storage or logs, whatever its own callees do (`locks`). And a
    withdrawal that returns took the amount from the caller and from the total
    once, given that the payment came back with the storage untouched, which
-   `bridges/ethlib` proves of every callee. Ether is not covered: that the
+   `bridges/ethlib` proves of every callee. The facts for each method and for
+   `receive` and `fallback` are what its templates take. Ether is not covered: that the
    account can pay is the callers' to know, and a payment that fails reverts. -/
 import Safe
 import Tarn.Tx.Rules
@@ -17,8 +18,8 @@ open Tarn.Tx Tarn.Tx.External
 private abbrev plain : Question → Prop := fun q => q.sharesStorage = false
 
 /-- What the lock asks of one run. -/
-private def Good (s : Own) (r : Run) : Prop :=
-  r.allAsks (fun q _ => plain q) ∧ (s.temp LOCK % W = 1 → s.logs = [] →
+def Good (s : Own) (r : Run) : Prop :=
+  r.allAsks (fun q _ => q.sharesStorage = false) ∧ (s.temp LOCK % W = 1 → s.logs = [] →
     r.wp (Locked LOCK) (Leaves fun t => Own.Same s t ∧ t.logs = []))
 
 private theorem still {s : Own} {r : Run} (asks : r.allAsks fun q t => plain q ∧ t = s)
@@ -51,33 +52,83 @@ private theorem after_credit (k : U256 → Tx (List Nat)) (hk : ∀ a, (k a).Sil
     (cd : TxCall) (s : Own) : Good s ((credit >>= k) cd s) :=
   ⟨Tx.Asks.ofRun (credit_asks.bind hk).any cd s,fun taken _ => by simp only [credit, taken, tx_wp, tx_frame]⟩
 
-private theorem dispatch_good (cd : TxCall) (s : Own) : Good s (dispatch cd s) := by
+/-- Each method of the table, with any arguments. -/
+theorem method_good (m : Method) (mem : m ∈ dispatch.methods) (xs : ABI.ParamsType m.params)
+    (cd : TxCall) (s : Own) : Good s (run (m.handler cd.toCall xs) cd s) := by
+  simp only [dispatch.methods,List.mem_cons,List.not_mem_nil,or_false] at mem
+  rcases mem with rfl | rfl | rfl | rfl | rfl
+  · exact after_credit (fun x => pure [x.val]) (fun _ => inferInstance) cd s
+  · refine ⟨(withdraw_asks _).ofRun cd s,fun taken _ => ?_⟩
+    change Run.wp _ (withdraw xs.1 cd s) _
+    simp only [withdraw, taken, tx_wp, tx_frame]
+  · exact view_good total (fun x => [x.val]) cd s
+  · exact view_good (balanceOf xs.1) (fun x => [x.val]) cd s
+  · exact have h := (Query.preserves (across xs.1 xs.2.1) cd s).keeps (Locked LOCK); still h.1 h.2
+
+theorem receive_good (cd : TxCall) (s : Own) : Good s (quiet got cd s) := by
+  rw [show quiet got = credit >>= fun _ => pure [] from Tx.bind_assoc ..]
+  exact after_credit (fun _ => pure []) (fun _ => inferInstance) cd s
+
+theorem fallback_good (cd : TxCall) (s : Own) : Good s (quiet other cd s) := by
   have := credit_asks
-  unfold dispatch
-  refine route_all (fun e => ⟨trivial,fun _ _ => trivial⟩) ?_ ?_ ?_
-  · intro m mem xs
-    simp only [dispatch.methods,List.mem_cons,List.not_mem_nil,or_false] at mem
-    rcases mem with rfl | rfl | rfl | rfl | rfl
-    · exact after_credit (fun x => pure [x.val]) (fun _ => inferInstance) cd s
-    · refine ⟨(withdraw_asks _).ofRun cd s,fun taken _ => ?_⟩
-      change Run.wp _ (withdraw xs.1 cd s) _
-      simp only [withdraw, taken, tx_wp, tx_frame]
-    · exact view_good total (fun x => [x.val]) cd s
-    · exact view_good (balanceOf xs.1) (fun x => [x.val]) cd s
-    · exact have h := (Query.preserves (across xs.1 xs.2.1) cd s).keeps (Locked LOCK); still h.1 h.2
-  · intro f h
-    cases h
-    rw [show quiet got = credit >>= fun _ => pure [] from Tx.bind_assoc ..]
-    exact after_credit (fun _ => pure []) (fun _ => inferInstance) cd s
-  · have silent : (other >>= fun _ => (pure [] : Tx (List Nat))).Silent := by tx_silent [other]
-    refine ⟨silent.any.ofRun cd s,fun taken _ => ?_⟩
-    change Run.wp _ ((other >>= fun _ => pure []) cd s) _
-    simp +contextual only [other, credit, taken, tx_wp, tx_frame]
+  have silent : (other >>= fun _ => (pure [] : Tx (List Nat))).Silent := by tx_silent [other]
+  refine ⟨silent.any.ofRun cd s,fun taken _ => ?_⟩
+  change Run.wp _ ((other >>= fun _ => pure []) cd s) _
+  simp +contextual only [other, credit, taken, tx_wp, tx_frame]
+
+private theorem dispatch_good (cd : TxCall) (s : Own) : Good s (dispatch cd s) :=
+  route_all (fun _ => ⟨trivial,fun _ _ => trivial⟩) (fun m mem xs => method_good m mem xs cd s)
+    (fun f h => by cases h; exact receive_good cd s) (fallback_good cd s)
 
 theorem locks : (∀ cd s, Run.allAsks (fun q _ => q.sharesStorage = false) (dispatch cd s)) ∧
     ∀ cd s, s.temp LOCK % W = 1 → s.logs = [] →
       Run.wp (Locked LOCK) (dispatch cd s) (Leaves fun t => Own.Same s t ∧ t.logs = []) :=
   ⟨fun cd s => (dispatch_good cd s).1,fun cd s => (dispatch_good cd s).2⟩
+
+/-- No payment is on its way. -/
+def Open (s : Own) : Prop := s.temp LOCK % W = 0
+
+private theorem withdraw_open (cd : TxCall) (s : Own) (amount : U256) :
+    Run.wp (Preserves Open) (withdraw amount cd s) (Leaves Open) := by
+  unfold Open
+  simp +contextual only [withdraw, Vault.balances.get, Vault.balances.set, Vault.total.get, Vault.total.set,
+    Withdrawn.emit, tx_wp, tx_frame]
+
+/-- A method that starts with the lock open leaves it open, whatever its
+    callees do to it: `withdraw` opens it after the payment. -/
+theorem method_open (m : Method) (mem : m ∈ dispatch.methods) (xs : ABI.ParamsType m.params)
+    (cd : TxCall) (s : Own) (free : Open s) :
+    Run.wp (Preserves Open) (run (m.handler cd.toCall xs) cd s) (Leaves Open) := by
+  have view {α : Type} (x : View α) (f : α → List Nat) :
+      Run.wp (Preserves Open) ((x.toTx >>= fun a => pure (f a)) cd s) (Leaves Open) := by
+    rw [Tx.bind_apply]
+    rcases View.preserves x cd s with ⟨a,h⟩ | ⟨e,h⟩ <;> rw [h]
+    · exact free
+    · trivial
+  simp only [dispatch.methods,List.mem_cons,List.not_mem_nil,or_false] at mem
+  unfold Open at free ⊢
+  rcases mem with rfl | rfl | rfl | rfl | rfl
+  · change Run.wp _ ((credit >>= fun x => pure [x.val]) cd s) _
+    simp +contextual only [credit, Vault.balances.get, Vault.balances.set, Vault.total.get, Vault.total.set,
+      Deposited.emit, free, tx_wp, tx_frame]
+  · exact withdraw_open cd s xs.1
+  · exact view total fun x => [x.val]
+  · exact view (balanceOf xs.1) fun x => [x.val]
+  · refine Run.wp_mono (fun _ _ _ h => h) (fun x hx => ?_) ((Query.preserves (across xs.1 xs.2.1) cd s).keeps _).2
+    cases x <;> first | trivial | (cases hx; exact free)
+
+/-- The same of `receive` and of `fallback`. -/
+theorem other_open (cd : TxCall) (s : Own) (free : Open s) :
+    Run.wp (Preserves Open) (quiet got cd s) (Leaves Open) ∧
+    Run.wp (Preserves Open) (quiet other cd s) (Leaves Open) := by
+  unfold Open at free ⊢
+  constructor
+  · change Run.wp _ ((got >>= fun _ => pure []) cd s) _
+    simp +contextual only [got, credit, Vault.balances.get, Vault.balances.set, Vault.total.get, Vault.total.set,
+      Deposited.emit, free, tx_wp, tx_frame]
+  · change Run.wp _ ((other >>= fun _ => pure []) cd s) _
+    simp +contextual only [other, credit, Vault.balances.get, Vault.balances.set, Vault.total.get, Vault.total.set,
+      Deposited.emit, free, tx_wp, tx_frame]
 
 /-! ### A withdrawal that returns -/
 
@@ -117,19 +168,8 @@ structure WithdrawCall (cd : TxCall) : Prop where
   size : 36 ≤ dataSize cd.toCall
 
 theorem withdraw_dispatched (cd : TxCall) (s : Own) (h : WithdrawCall cd) :
-    dispatch cd s = withdraw (Word256.read cd.toCall 4) cd s := by
-  have hit := ABI.paid_hit (α := External.Entry) (.error []) (cd := cd.toCall)
-    dispatch.distinct (show dispatch.methods[1] ∈ dispatch.methods from List.getElem_mem _)
-    h.selector (.inr h.free) h.size (by change ∀ b ∈ ([] : List Nat), b = 0; simp)
-  have found : named dispatch.methods cd.toCall = true := by
-    simp only [named,Bool.and_eq_true,decide_eq_true_eq,List.any_eq_true,beq_iff_eq]
-    exact ⟨Nat.le_trans (by decide) h.size,dispatch.methods[1],List.getElem_mem _,h.selector⟩
-  have some : dataSize cd.toCall ≠ 0 := fun z => by have := h.size; omega
-  unfold dispatch route
-  simp only [found,some,ite_true,ite_false]
-  unfold External.dispatch
-  rw [hit]
-  rfl
+    dispatch cd s = withdraw (Word256.read cd.toCall 4) cd s :=
+  route_hit (m := dispatch.methods[1]) dispatch.distinct (List.getElem_mem _) h.selector (.inr h.free) h.size rfl
 
 /-- `withdraw_paid` for the entry. -/
 theorem withdraw_entry (cd : TxCall) (s : Own) (h : WithdrawCall cd)
@@ -143,6 +183,9 @@ theorem withdraw_entry (cd : TxCall) (s : Own) (h : WithdrawCall cd)
 
 /-- info: 'Safe.locks' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms locks
+
+/-- info: 'Safe.method_open' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms method_open
 
 /-- info: 'Safe.withdraw_entry' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms withdraw_entry

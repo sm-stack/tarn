@@ -168,16 +168,9 @@ structure DeployCall (cd : TxCall) : Prop where
 
 theorem deploy_dispatched (cd : TxCall) (s : Own) (h : DeployCall cd) :
     dispatch cd s = deploy (Word256.read cd.toCall 4) (Address.ofWord (cd.toCall 36)) cd s := by
-  have hit := ABI.paid_hit (α := External.Entry) (.error []) (cd := cd.toCall)
-    dispatch.distinct (show dispatch.methods[0] ∈ dispatch.methods from List.getElem_mem _)
-    h.selector (.inr h.free) h.size (by change ∀ b ∈ ([] : List Nat), b = 0; simp)
-  unfold dispatch External.dispatch
-  rw [hit]
-  change run ((Prelude.checkedAddress (cd.toCall 36)).bind fun x =>
-    .ok (deploy (Word256.read cd.toCall 4) (Address.ofWord x))) cd s = _
-  have low : cd.toCall 36 < 1 <<< 160 := h.owner
-  have one : wlt (cd.toCall 36) (1 <<< 160) = 1 := ite_eq_left low
-  simp only [Prelude.checkedAddress,Prelude.checkedWord,one,Nat.succ_ne_zero,ite_false]
+  refine dispatch_hit (m := dispatch.methods[0]) dispatch.distinct (List.getElem_mem _) h.selector (.inr h.free) h.size ?_
+  change (Prelude.checkedAddress (cd.toCall 36)).bind _ = _
+  rw [checked_address h.owner]
   rfl
 
 /-- `deploy_made` for the entry. -/

@@ -19,9 +19,12 @@ long batch may run out of it and is then taken back whole.
 | `runtime_payAll` | the amounts add up to what is returned, are booked on top of the `n` there, and are logged in order | it does not lower what is booked below `n` |
 | `runtime_makeAll` | `count` children at consecutive salts, and the last of them returned | CREATE2 answers an address with `P` |
 | `runtime_books` | no call of this contract lowers what is booked below `n` | the same as for `payAll` |
+| `runtime_reentered` | what `runtime_payAll` and `runtime_books` say | it writes this contract's storage only by calling the contract, any number of times and at any depth |
 
-Nothing here takes a lock, so a callee may raise `paid` and may log. That the
-chain keeps the assumptions is not proved here, nor is anything said of ether.
+Nothing here takes a lock, so a callee may raise `paid` and may log. The last
+row is the third one applied to the contract's own callees
+([Reenter](../../formal/Tarn/Tx/Reenter.lean)). That the chain keeps the
+assumptions is not proved here, nor is anything said of ether.
 
 A turn leaves a reply in the return buffer that the next turn and the rest do
 not read. [Tx design](../../formal/Tarn/Tx/DESIGN.md#the-return-buffer-where-paths-meet)

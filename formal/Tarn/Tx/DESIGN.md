@@ -330,8 +330,22 @@ state with `I` comes back to one. In Tx both are assumptions. The bridge proves
 them for EthLib runs from what the contract's own entries keep
 (`locked_sound`, `invariant_sound`). [Cases](Cases.lean) helps with the
 latter: `route_all` splits a claim about every call of a contract into one for
-each handler, and `Tx.Asks` says which questions a source asks. Neither holds across DELEGATECALL or
-CALLCODE, which `Question.sharesStorage` marks.
+each handler, and `Tx.Asks` says which questions a source asks. Neither holds
+across DELEGATECALL or CALLCODE, which `Question.sharesStorage` marks.
+
+A claim under `Preserves I` can also be closed in Tx, against the contract
+itself. `Reentered entry` of [Reenter](Reenter.lean) allows a callee any number
+of calls of the contract, which may call out again, and no other write of its
+storage. If each call of the entry leaves `I` when its own callees preserve it,
+`Run.wp_reentered` turns `Preserves I` into `Reentered entry`. `books_reentered`
+of the [payouts](../../../tests/payouts/formal/Spec.lean) is `books_last` closed
+that way. That nobody else writes the storage is still assumed there, and the
+bridge proves it.
+
+A claim about calldata of which only the selector, the value and the length are
+known starts with `dispatch_hit` or `route_hit` of `Cases`: the entry is then
+the method, with the arguments that the decoder reads. `withdraw_dispatched` of
+the [vault](../../../tests/router/vault/formal/SafeSpec.lean) is one line.
 
 ## Hand-assembled model tests
 

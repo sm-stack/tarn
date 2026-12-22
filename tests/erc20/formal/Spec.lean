@@ -232,13 +232,9 @@ theorem approve_result (cd : TxCall) (s t : Own) (out : List Nat)
   · rename_i free
     split
     · rename_i h
-      simp only [free,h.1,h.2,true_and,approve,Tx.bind_apply,Run.bind,caller,Ledger.allowances.set,
-        mappingSlot,List.foldl,sstore,write,Approval.emit,logWords,wordsBytes,List.append_nil,Tx.emit,
-        addr_val h.2,addr_val (sender_lt cd),Word256.read]
-      cases hs : cd.static <;> simp only [Run.bind,Tx.bind_apply,write,Tx.pure_apply,hs,
-        Bool.true_eq_false,Bool.false_eq_true,ite_false,ite_true,reduceCtorEq,true_and,
-        false_and,RunWith.pure.injEq,approved,limitKey]
-      exact and_congr eq_comm eq_comm
+      rw [returns_iff (by tx_silent [approve, Ledger.allowances.set, Approval.emit])]
+      simp only [approve, Ledger.allowances.set, Approval.emit, approved, limitKey, free, h.1, h.2, true_and,
+        address_val h.2, address_val (sender_lt cd), Word256.read, tx_wp]
     · rename_i h
       exact iff_of_false (by simp) (fun e => h ⟨e.1.2.1,e.1.2.2.1⟩)
   · rename_i paid
@@ -357,19 +353,14 @@ def CanSpend (cd : TxCall) (s : Own) : Prop :=
 
 theorem spend_result (cd : TxCall) (s t : Own) (out : List Nat) (h : SpendCall cd) :
     dispatch cd s = .pure out t ↔ CanSpend cd s ∧ out = [1] ∧ t = spent cd s := by
-  have hit := ABI.paid_hit (α := External.Entry) (.error []) (cd := cd.toCall)
-    dispatch.distinct (show dispatch.methods[6] ∈ dispatch.methods from List.getElem_mem _)
-    h.selector (.inr h.free) (show 100 ≤ dataSize cd.toCall from Nat.le_of_eq h.size.symm)
-    (by change ∀ b ∈ ([] : List Nat), b = 0; simp)
-  unfold dispatch External.dispatch
-  rw [hit]
-  change External.run ((Prelude.checkedAddress (cd.toCall 4)).bind fun x =>
-    (Prelude.checkedAddress (cd.toCall 36)).bind fun y =>
-      .ok (transferFrom (Address.ofWord x) (Address.ofWord y) (Word256.read cd.toCall 68))) cd s = _ ↔ _
-  have ok (x : Nat) (hx : x < 2^160) : Prelude.checkedAddress x = .ok x := by
-    simp [Prelude.checkedAddress,Prelude.checkedWord,wlt,show 1 <<< 160 = (2^160 : Nat) by decide,hx]
-  rw [ok _ h.owner,ok _ h.recipient]
-  change transferFrom (Address.ofWord (cd.toCall 4)) (Address.ofWord (cd.toCall 36)) (Word256.read cd.toCall 68) cd s = _ ↔ _
+  rw [show dispatch cd s = _ from External.dispatch_hit (m := dispatch.methods[6]) dispatch.distinct
+    (List.getElem_mem _) h.selector (.inr h.free) (Nat.le_of_eq h.size.symm) (f := transferFrom
+      (Address.ofWord (cd.toCall 4)) (Address.ofWord (cd.toCall 36)) (Word256.read cd.toCall 68)) (by
+    change (Prelude.checkedAddress (cd.toCall 4)).bind _ = _
+    rw [External.checked_address h.owner]
+    change (Prelude.checkedAddress (cd.toCall 36)).bind _ = _
+    rw [External.checked_address h.recipient]
+    rfl)]
   rw [returns_iff (by tx_silent [transferFrom, moveTokens, Ledger.allowances.set, Ledger.balances.set, Transfer.emit])]
   have top : cd.toCall 68 ≤ W - 1 := Nat.le_pred_of_lt (cd.toCall.word_lt 68)
   by_cases inf : limit cd s = W - 1 <;>
