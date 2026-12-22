@@ -1,0 +1,6 @@
+kind = "tx"
+name = "pool"
+entry = "dispatch"
+constructor = "create"
+immutables = 3
+optimizer_runs = 2000

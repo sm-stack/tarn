@@ -1,10 +1,13 @@
 //! The gas of every method of the Tx projects under tests/, on each path
 //! that ends in another way, under Osaka and under Glamsterdam. Prints the
 //! table of docs/design/tx-gas.md. `--against <table>` compares with an
-//! older one and fails where a call that succeeds costs more. Every project
-//! has to be built. revm has the prices of both forks: EIP-8037 charges
-//! Glamsterdam's new slots, accounts and code as state gas, counted here.
-use evmrun::{create2_address, from_hex, keccak, load_code, World, TARGET};
+//! older one and fails where a call that succeeds costs more. `--stack`
+//! says instead what the code itself spends on each path that succeeds, by
+//! kind of opcode. Every project has to be built. revm has the prices of
+//! both forks: EIP-8037 charges Glamsterdam's new slots, accounts and code
+//! as state gas, counted here.
+use evmrun::{create2_address, from_hex, keccak, load_code, Profile, World, TARGET};
+use revm::bytecode::opcode::OpCode;
 use revm::context::result::{ExecutionResult, Output};
 use revm::primitives::hardfork::SpecId;
 use revm::primitives::{address, Address, TxKind, U256};
@@ -46,12 +49,44 @@ fn pairs(signature: &str, xs: &[U256], ys: &[U256]) -> Vec<u8> {
     encode(signature, &[&[n(64), n(96) + (a << 5), a][..], xs, &[b], ys].concat())
 }
 
+/// Kinds of opcodes that only the code decides on, and how to know one.
+/// What is left is storage, logs, calls, creations and what a precompile
+/// costs: no arrangement of the stack changes it.
+const KINDS: [(&str, fn(&str) -> bool); 6] = [
+    ("SWAP, POP", |op| op.starts_with("SWAP") || op == "POP"),
+    ("DUP", |op| op.starts_with("DUP")),
+    ("PUSH", |op| op.starts_with("PUSH")),
+    ("Memory", |op| ["MLOAD", "MSTORE", "MSTORE8", "MCOPY"].contains(&op)),
+    ("Jumps", |op| op.starts_with("JUMP")),
+    ("Computing", |op| !["SLOAD", "SSTORE", "TLOAD", "TSTORE", "CALL", "STATICCALL", "DELEGATECALL", "CALLCODE",
+        "CREATE", "CREATE2", "SELFDESTRUCT", "BALANCE", "EXTCODESIZE", "EXTCODECOPY", "EXTCODEHASH"].contains(&op)
+        && !op.starts_with("LOG")),
+];
+
 struct Row {
     project: String,
     path: String,
     ok: bool,
+    /// Gas of each kind in the called contract under Osaka.
+    spent: [u64; KINDS.len()],
     /// Execution gas before any refund, state gas included.
     gas: [u64; 2],
+}
+
+fn kinds(profile: &Profile, at: Address) -> [u64; KINDS.len()] {
+    let mut spent = [0; KINDS.len()];
+    let mut turns = profile.contracts.iter().peekable();
+    let mut here = Address::ZERO;
+    for (i, &(_, op, gas)) in profile.steps.iter().enumerate() {
+        while let Some(&(_, next)) = turns.next_if(|t| t.0 <= i) {
+            here = next;
+        }
+        let name = OpCode::new(op).map_or("INVALID", |op| op.as_str());
+        if let (true, Some(k)) = (here == at, KINDS.iter().position(|k| k.1(name))) {
+            spent[k] += gas;
+        }
+    }
+    spent
 }
 
 /// One project in both forks, call by call.
@@ -95,7 +130,7 @@ impl Run {
         let ExecutionResult::Success { output: Output::Create(_, Some(at)), .. } = made[0] else { panic!("{made:?}") };
         assert!(made[1].is_success(), "{made:?}");
         run.at = at;
-        run.rows.push(Row { project: project.into(), path: "creation transaction".into(), ok: true, gas });
+        run.rows.push(Row { project: project.into(), path: "creation transaction".into(), ok: true, spent: [0; KINDS.len()], gas });
         run
     }
 
@@ -105,9 +140,12 @@ impl Run {
     }
 
     fn to(&mut self, to: Address, ok: bool, path: &str, from: Address, value: u64, data: &[u8]) -> Vec<u8> {
-        let mut said = vec![];
+        let (mut said, mut spent) = (vec![], [0; KINDS.len()]);
         let gas = [0, 1].map(|i| {
-            let result = self.worlds[i].transact_to(TxKind::Call(to), from, n(value), data).0;
+            let (result, profile) = self.worlds[i].transact_to(TxKind::Call(to), from, n(value), data);
+            if i == 0 {
+                spent = kinds(&profile, to);
+            }
             assert_eq!(result.is_success(), ok, "{} {path} {:?}: {result:?}", self.project, FORKS[i]);
             said = result.output().map_or(vec![], |out| out.to_vec());
             // What the transaction costs when the account's code is a STOP.
@@ -117,7 +155,7 @@ impl Run {
             let base = idle.transact_to(TxKind::Call(to), from, n(value), data).0;
             result.gas().total_gas_spent() - base.gas().total_gas_spent()
         });
-        self.rows.push(Row { project: self.project.into(), path: path.into(), ok, gas });
+        self.rows.push(Row { project: self.project.into(), path: path.into(), ok, spent, gas });
         said
     }
 
@@ -413,6 +451,54 @@ fn deployer() -> Run {
     r
 }
 
+fn pool() -> Run {
+    let (one, two) = (OTHER, ROUTER);
+    let mut r = Run::created("pool", &[word(one), word(two), word(ANN), n(30)]);
+    // Answers every call with 1.
+    let token = from_hex("60015f5260205ff3");
+    r.worlds.iter_mut().for_each(|w| [one, two].iter().for_each(|t| w.deploy(*t, &token)));
+    let seed = encode("seed(uint256,uint256,address)", &[n(5_000_000), n(7_000_000), word(ANN)]);
+    let swap = |up, x, least, by| encode("swap(bool,uint256,uint256,address,uint256)",
+        &[n(up), n(x), n(least), word(BOB), n(by)]);
+    let mint = |x, most: u64| encode("mint(uint256,uint256,uint256,address)", &[n(x), n(most), n(most), word(BOB)]);
+    let burn = |x, least| encode("burn(uint256,uint256,uint256,address)", &[n(x), n(least), n(least), word(BOB)]);
+    let collect = encode("collect(address)", &[word(BOB)]);
+    r.fails("swap, no shares yet", BOB, 0, &swap(1, 9000, 1, 9));
+    r.ok("seed", ANN, 0, &seed);
+    r.fails("seed, a second time", ANN, 0, &seed);
+    // Prices are summed where time went by: a second after a stamp of 0.
+    let aged = n(5_000_000) | n(7_000_000) << 112;
+    r.set(n(0), aged);
+    r.ok("swap, new price sums", BOB, 0, &swap(1, 90_000, 1, 9));
+    r.set(n(0), aged);
+    r.ok("swap, later", BOB, 0, &swap(1, 90_000, 1, 9));
+    r.ok("swap, in the same second", BOB, 0, &swap(1, 90_000, 1, 9));
+    r.ok("swap, the other way", BOB, 0, &swap(0, 90_000, 1, 9));
+    r.fails("swap, expired", BOB, 0, &swap(1, 9000, 1, 0));
+    r.fails("swap, less than asked", BOB, 0, &swap(1, 9000, 90_000, 9));
+    r.fails("swap, nothing out", BOB, 0, &swap(1, 0, 0, 9));
+    r.ok("mint, new holder", BOB, 0, &mint(50_000, 1 << 40));
+    r.ok("mint, old holder", BOB, 0, &mint(50_000, 1 << 40));
+    r.fails("mint, more than allowed", BOB, 0, &mint(50_000, 9));
+    r.ok("burn", BOB, 0, &burn(40_000, 1));
+    r.fails("burn, less than asked", BOB, 0, &burn(1000, 1 << 40));
+    r.fails("burn, too much", BOB, 0, &burn(70_000, 1));
+    r.ok("burn, all of it", BOB, 0, &burn(60_000, 1));
+    r.ok("collect", ANN, 0, &collect);
+    r.ok("collect, nothing there", ANN, 0, &collect);
+    r.fails("collect, by another", BOB, 0, &collect);
+    r.ok("setFee", ANN, 0, &encode("setFee(uint256)", &[n(20)]));
+    r.fails("setFee, too high", ANN, 0, &encode("setFee(uint256)", &[n(101)]));
+    r.fails("setFee, by another", BOB, 0, &encode("setFee(uint256)", &[n(1)]));
+    r.ok("reserves", BOB, 0, &encode("reserves()", &[]));
+    r.ok("sharesOf", BOB, 0, &encode("sharesOf(address)", &[word(ANN)]));
+    // A token that says no undoes all of it.
+    r.worlds.iter_mut().for_each(|w| w.deploy(one, &from_hex("5f5f5260205ff3")));
+    r.fails("swap, the token refuses", BOB, 0, &swap(1, 9000, 1, 9));
+    r.misses(&swap(1, 9000, 1, 9));
+    r
+}
+
 const HEAD: &str = "| Project | Path | Ends | Osaka | Glamsterdam |\n| --- | --- | --- | --- | --- |";
 const SIZES: &str = "| Project | Runtime bytes | Deposit, Osaka | Deposit, Glamsterdam |\n| --- | --- | --- | --- |";
 
@@ -455,7 +541,7 @@ fn compare(old: &str, runs: &[Run]) -> bool {
 
 fn main() {
     let args: Vec<_> = std::env::args().skip(1).collect();
-    let runs = [erc20(), vault(), permit(), erc721(), router(), factory(), payouts(), errors(), deployer()];
+    let runs = [erc20(), vault(), permit(), erc721(), router(), factory(), payouts(), errors(), deployer(), pool()];
     match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         [] => {
             println!("{HEAD}");
@@ -474,6 +560,17 @@ fn main() {
                 exit(1);
             }
         }
-        _ => panic!("expected nothing or --against <table>"),
+        ["--stack"] => {
+            let names = KINDS.map(|k| k.0).join(" | ");
+            println!("| Project | Path | Gas | Fixed | The rest | {names} | SWAP, POP of the rest |");
+            println!("|{}", " --- |".repeat(KINDS.len() + 6));
+            for row in runs.iter().flat_map(|r| &r.rows).filter(|r| r.ok && r.path != "creation transaction") {
+                let rest: u64 = row.spent.iter().sum();
+                let cells = row.spent.map(|x| x.to_string()).join(" | ");
+                let share = 100.0 * row.spent[0] as f64 / rest as f64;
+                println!("| {} | {} | {} | {} | {rest} | {cells} | {share:.1}% |", row.project, row.path, row.gas[0], row.gas[0] - rest);
+            }
+        }
+        _ => panic!("expected nothing, --stack or --against <table>"),
     }
 }

@@ -107,12 +107,43 @@ def addFused (read : Ident) : CommandElabM (Ident × Ident) := do
     fuse_of_body (p := ($fused).body) (by decide +kernel)))
   return (fused,fuses)
 
+/-- How many nodes or facts one declaration checks. -/
+private def stretch := 512
+
+/-- `upperCheck`, whole or from stretches. -/
+private def addUpper (body w : Ident) : CommandElabM Unit := do
+  let upperProof := mkIdent `upperCheck
+  let count (t : Term) : CommandElabM Nat := liftTermElabM do
+    unsafe Term.evalTerm Nat (mkConst ``Nat) (← `(term| $t))
+  let nodes ← count (← `(($body).nodes.length))
+  let facts ← count (← `(($w).facts.length))
+  if max nodes facts ≤ stretch then
+    return ← elabCommand (← `(theorem $upperProof : upper ($body).nodes $w = true := by decide +kernel))
+  let whole (kind : Name) (size : Nat) : CommandElabM Term := do
+    let mut proof : Option Term := none
+    for i in [0:(size + stretch - 1) / stretch] do
+      let name := mkIdent (.mkSimple s!"{kind}Check{i}")
+      let lo := i*stretch
+      let n := min stretch (size-lo)
+      elabCommand (← `(theorem $name : Stretch.ok ($body).nodes $w $(mkIdent (``Stretch ++ kind))
+          $(quote lo) $(quote n) = true := by decide +kernel))
+      proof := some (← match proof with
+        | none => `($name)
+        | some p => `(Stretch.join (lo := 0) (m := $(quote lo)) (n := $(quote n)) _ $p $name))
+    return proof.getD (← `(rfl))
+  let rewrite ← whole `rewrite nodes
+  let ofFacts ← whole `facts facts
+  let paired ← whole `pairs nodes
+  elabCommand (← `(theorem $upperProof : upper ($body).nodes $w = true :=
+    upper_of (n := $(quote nodes)) (m := $(quote facts)) (by decide +kernel) (by decide +kernel) (by decide +kernel)
+      $rewrite $ofFacts $paired))
+
 elab "tx_segments " source:ident runtime:ident w:ident l:ident states:ident "[" names:ident,* "]" : command => do
   let src ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo source
   let (body,fuses) ← addFused (mkIdent (`_root_ ++ src ++ `read))
   let eq := mkIdent (`_root_ ++ src ++ `stdCore)
   let upperProof := mkIdent `upperCheck
-  elabCommand (← `(theorem $upperProof : upper ($body).nodes $w = true := by decide +kernel))
+  addUpper body w
   let labels := names.getElems
   elabCommand (← `(example : ($body).body.methods.length = $(quote labels.size) ∧
       ($states).length = $(quote labels.size) := by decide +kernel))
