@@ -702,7 +702,7 @@ revert = ""
         run(&["build", "--fast"]);
         let profile = run(&["profile"]);
         let proof = run(&["verify"]);
-        assert!(proof.contains("Tarn.Outcome.of (contract.entry cd)"));
+        assert!(proof.contains("Tarn.Outcome.of (contract.entry cd.toCall)"));
         let statements = fs::read_to_string(dir.join(".tarn/Statements.lean")).unwrap();
         assert!(statements.contains("theorem encodedCall"), "{statements}");
         assert!(
@@ -1430,7 +1430,7 @@ returns = ["{expected}"]
     // Keep full large-bundle replay available for stress runs.
     if array || std::env::var_os("TARN_SMOKE_LARGE_PROOF").is_some() {
         let audit = tarn(&dir, &["audit"], true);
-        assert!(audit.contains("codeAt") && audit.contains("Tarn.Outcome.of (add.entry cd)"));
+        assert!(audit.contains("codeAt") && audit.contains("Tarn.Outcome.of (add.entry cd.toCall)"));
         assert!(audit.contains("kernel replay passed"));
         let sat = out.join("sat_0.hex");
         let original = fs::read_to_string(&sat).unwrap();
@@ -2195,7 +2195,7 @@ returns = [428717762, 643076643, 1071794405, 1500512167]
         assert_eq!(marker.exists(), refined);
         let verify = tarn(dir, &["verify"], true);
         assert!(
-            verify.contains("∀ cd, Tarn.Runs cd Verified.code (Tarn.Outcome.of (contract cd))")
+            verify.contains("∀ cd own, Tarn.EVM.Runs cd own Verified.code (Tarn.EVM.ended own (Tarn.Outcome.of (contract cd.toCall)))")
         );
         let audit = tarn(dir, &["audit"], true);
         assert!(audit.contains(
@@ -2233,7 +2233,7 @@ fn frontend_control_cursor() {
         tarn(dir, &["build"], true);
         let log = tarn(dir, &["test", "--fuzz", "64"], true);
         assert!(log.contains("PASS") && log.contains("64 passed · Lean vs revm"));
-        assert!(tarn(dir, &["verify"], true).contains("∀ cd, Tarn.Runs cd Verified.code"));
+        assert!(tarn(dir, &["verify"], true).contains("∀ cd own, Tarn.EVM.Runs cd own Verified.code"));
         // Audit replays Export, every Artifact module and Statements with leanchecker.
         assert!(tarn(dir, &["audit"], true).contains(
             "Axioms [propext, Quot.sound] · 2 tamper checks passed · kernel replay passed"
@@ -2528,7 +2528,7 @@ def contract (cd : Call) : May (List Word) := kernel_do
     }
     let log = tarn(dir, &["test", "--fuzz", "64"], true);
     assert!(log.contains("64 passed · Lean vs revm"));
-    assert!(tarn(dir, &["verify"], true).contains("∀ cd, Tarn.Runs cd Verified.code"));
+    assert!(tarn(dir, &["verify"], true).contains("∀ cd own, Tarn.EVM.Runs cd own Verified.code"));
     let proof = fs::read_to_string(dir.join(".tarn/Artifact.lean")).unwrap();
     for rule in [
         "ArrayJoin.count_to",
@@ -3333,12 +3333,12 @@ fn highlevel_types() {
             optimized_budget("tests/fixtures/typed-abi/pair", &profile);
         }
         match name {
-            "standalone" => assert!(audit.contains("(next.asWords cd)"), "{audit}"),
+            "standalone" => assert!(audit.contains("(next.asWords cd.toCall)"), "{audit}"),
             "fast" | "guarded" => {
                 assert!(build.contains("Selected library"), "{build}");
                 assert!(dir.join(format!(".tarn/out/{name}.refinement")).exists());
                 if name == "fast" {
-                    assert!(audit.contains("[target (cd 4) (cd 36)]"), "{audit}");
+                    assert!(audit.contains("[target (cd.toCall 4) (cd.toCall 36)]"), "{audit}");
                     assert!(
                         profile.contains("Hotspot: mix (")
                             && profile.contains("@[impl mix fastFn]")

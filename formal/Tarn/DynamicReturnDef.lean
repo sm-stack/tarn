@@ -3,7 +3,7 @@ Statement-level definitions for checked dynamic-slice returns.
 The exit bytecode and soundness proofs live separately in
 `Tarn/Surface/DynamicReturn.lean`.
 -/
-import Tarn.Evm
+import Tarn.Lang
 
 namespace Tarn.Kernel.CountedReturn
 

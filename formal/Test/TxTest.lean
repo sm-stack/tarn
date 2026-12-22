@@ -662,11 +662,11 @@ open Tarn.Tx
 /-- info: 'Tarn.Tx.Test.static_halts' depends on axioms: [propext] -/
 #guard_msgs in #print axioms Test.static_halts
 
-/-- info: 'Tarn.Tx.lift_exec' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms lift_exec
+/-- info: 'Tarn.EVM.lift_exec' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Tarn.EVM.lift_exec
 
-/-- info: 'Tarn.Tx.lift_runs' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms lift_runs
+/-- info: 'Tarn.EVM.lift_runs' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Tarn.EVM.lift_runs
 
 /-- info: 'Tarn.Tx.transfer_normalized' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms transfer_normalized

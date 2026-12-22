@@ -1,6 +1,7 @@
 /-
-EVM semantics for the opcodes kernels are compiled to. Trusted: every bytecode
-theorem assumes these opcodes behave as written here.
+The stock machine: EVM semantics for the opcodes kernels are compiled to. A
+tool of the proofs and not trusted. Check.lean is proved against it, and
+Proof/Machine takes its runs over to Machine.lean, which the theorems name.
 
 The machine has a program counter, so jumps are modelled. Simplifications, all
 on the safe side of "returns the stated words" (the model fails where it does
@@ -76,24 +77,6 @@ def swapN {α : Type} (j : Nat) (l : List α) : Option (List α) :=
 def lookup {α : Type} : List (Nat × α) → Nat → Option α
   | [], _ => none
   | (k, v) :: l, q => if k = q then some v else lookup l q
-
-/-- `n` words of memory from offset `off` on. -/
-def readWords (mem : Nat → Nat) : Nat → Nat → List Nat
-  | _, 0 => []
-  | off, n + 1 => loadWord mem off :: readWords mem (off + 32) n
-
-/-- `len` bytes of `n`, least significant first. -/
-def bytesRev : Nat → Nat → List Nat
-  | 0, _ => []
-  | len + 1, n => n % 256 :: bytesRev len (n / 256)
-
-/-- A big-endian number of `len` bytes as a byte list. -/
-def bytesOf (len n : Nat) : List Nat := (bytesRev len n).reverse
-
-/-- The bytes of some words, 32 each. -/
-def wordsBytes : List Nat → List Nat
-  | [] => []
-  | w :: ws => bytesOf 32 w ++ wordsBytes ws
 
 /-- Memory with the 32 bytes of the word `v` from offset `o` on, big end
     first; of a number of more than 32 bytes, its low 32. -/

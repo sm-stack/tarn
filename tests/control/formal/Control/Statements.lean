@@ -6,8 +6,8 @@ is meant to be used.
 What to read: the kernels written with `Build` (`Control/GoldRounds.lean`,
 whose modulus is another: `modulo` in `Build.lean` names it, and
 `Control/Calls.lean`, whose kernels call functions), and in the compiler's
-`formal/Tarn`, `IR.lean` and `Lang.lean` (what a kernel means) and `Evm.lean` (what the
-opcodes do, and what `Returns` says). The checker, its soundness proof and the
+`formal/Tarn`, `IR.lean` and `Lang.lean` (what a kernel means) and `Machine.lean` (what the
+opcodes do, and what `Runs` and `ended` say). The checker, its soundness proof and the
 generated artifact files need no review: Lean's kernel checks them.
 
 `roundsPlain_bytecode`, `twoPowersPlain_bytecode`, `twoWaysPlain_bytecode`,
@@ -20,10 +20,14 @@ ordinary Lean functions. To read them takes the functions (`Control/Plain.lean`,
 `Control/Rounds.lean`), what they are written with
 (`formal/Tarn/Plain.lean`: the arithmetic, `iterate`, `entryAt` and
 `keccakOf`; and `P`, `maskFor`, `Outcome` and `Chain` in `Lang.lean`), and
-`Evm.lean` with `Call` and `W`: nothing of the kernel language, and no
+`Machine.lean` with `Call` and `W`: nothing of the kernel language, and no
 loop of it.
+
+`Machine.lean` reads with `Tx/Tree.lean`. Each `_stock` theorem is what the
+checker proves, on the machine of `Evm.lean`: a step of the proof, and
+nothing to review.
 -/
-import Tarn.Proof.Sound
+import Tarn.Proof.Machine
 import Control.Rounds
 import Control.GoldRounds
 import Control.GoldRoundsArtifact
@@ -51,6 +55,7 @@ import Control.PickWordArtifact
 import Control.BitPairsArtifact
 
 open Tarn
+open Tx (TxCall Own)
 
 namespace Control
 
@@ -65,13 +70,17 @@ example : (compile goldRounds).modulus = goldilocks := rfl
 /-- The bytes compiled from `goldRounds`: its code, then its table of constants. -/
 def goldRoundsCode : List Nat := GoldRoundsArtifact.code
 
+theorem goldRounds_stock (cd : Call) :
+    Runs cd goldRoundsCode (outcome goldRounds cd) :=
+  GoldRoundsArtifact.runs cd
+
 /-- On every calldata the code does what `goldRounds` says, modulo the
     Goldilocks prime: it reverts where the number of turns is 9 or more, and
     otherwise returns the state after that many turns, each reading its
     constant from the table. -/
-theorem goldRounds_bytecode (cd : Call) :
-    Runs cd goldRoundsCode (outcome goldRounds cd) :=
-  GoldRoundsArtifact.runs cd
+theorem goldRounds_bytecode (cd : TxCall) (own : Own) :
+    EVM.Runs cd own goldRoundsCode (EVM.ended own (outcome goldRounds cd.toCall)) :=
+  (EVM.runs_of_stock (by decide +kernel) goldRounds_stock cd own :)
 
 /-- info: 'Control.goldRounds_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
@@ -83,12 +92,16 @@ theorem goldRounds_bytecode (cd : Call) :
     that kernel nothing is proved. -/
 def roundsPlainCode : List Nat := RoundsPlainArtifact.code
 
-/-- On every calldata the code does what `roundsPlain` of the two argument
-    words is: a revert from 17 turns on, and else the state after them. -/
-theorem roundsPlain_bytecode (cd : Call) :
+theorem roundsPlain_stock (cd : Call) :
     Runs cd roundsPlainCode (roundsPlain (cd 4) (cd 36)) := by
   have h : Runs cd roundsPlainCode (roundsPlain.kernel.outcome cd) := RoundsPlainArtifact.runs cd
   rwa [roundsPlain.outcome] at h
+
+/-- On every calldata the code does what `roundsPlain` of the two argument
+    words is: a revert from 17 turns on, and else the state after them. -/
+theorem roundsPlain_bytecode (cd : TxCall) (own : Own) :
+    EVM.Runs cd own roundsPlainCode (EVM.ended own (roundsPlain (cd.toCall 4) (cd.toCall 36))) :=
+  (EVM.runs_of_stock (by decide +kernel) roundsPlain_stock cd own :)
 
 /-- info: 'Control.roundsPlain_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
@@ -104,10 +117,15 @@ example : (compile tower).modulus = P := rfl
     which calls twice the function that holds a loop. -/
 def towerCode : List Nat := TowerArtifact.code
 
+theorem tower_stock (cd : Call) :
+    Returns cd towerCode (denote tower cd) :=
+  TowerArtifact.returns cd
+
 /-- On every calldata, whatever the two counts, the code returns what
     `tower` denotes. -/
-theorem tower_bytecode (cd : Call) : Returns cd towerCode (denote tower cd) :=
-  TowerArtifact.returns cd
+theorem tower_bytecode (cd : TxCall) (own : Own) :
+    EVM.Runs cd own towerCode (EVM.ended own (.returns (denote tower cd.toCall))) :=
+  (EVM.runs_of_stock (by decide +kernel) tower_stock cd own :)
 
 /-- info: 'Control.tower_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
@@ -136,10 +154,14 @@ theorem tower_bytecode (cd : Call) : Returns cd towerCode (denote tower cd) :=
 /-- The bytes compiled from `twoPowersPlain`. -/
 def twoPowersPlainCode : List Nat := TwoPowersPlainArtifact.code
 
-/-- On every calldata the code returns `twoPowersPlain` of the two argument words. -/
-theorem twoPowersPlain_bytecode (cd : Call) :
+theorem twoPowersPlain_stock (cd : Call) :
     Returns cd twoPowersPlainCode [twoPowersPlain (cd 4) (cd 36)] :=
   TwoPowersPlainArtifact.function cd
+
+/-- On every calldata the code returns `twoPowersPlain` of the two argument words. -/
+theorem twoPowersPlain_bytecode (cd : TxCall) (own : Own) :
+    EVM.Runs cd own twoPowersPlainCode (EVM.ended own (.returns [twoPowersPlain (cd.toCall 4) (cd.toCall 36)])) :=
+  (EVM.runs_of_stock (by decide +kernel) twoPowersPlain_stock cd own :)
 
 /-- info: 'Control.twoPowersPlain_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
@@ -152,10 +174,15 @@ example : (compile twoPicks).modulus = P := rfl
 /-- The bytes compiled from `twoPicks`. -/
 def twoPicksCode : List Nat := TwoPicksArtifact.code
 
+theorem twoPicks_stock (cd : Call) :
+    Returns cd twoPicksCode (denote twoPicks cd) :=
+  TwoPicksArtifact.returns cd
+
 /-- On every calldata the code returns what `twoPicks` denotes, whichever
     side each call of the function takes. -/
-theorem twoPicks_bytecode (cd : Call) : Returns cd twoPicksCode (denote twoPicks cd) :=
-  TwoPicksArtifact.returns cd
+theorem twoPicks_bytecode (cd : TxCall) (own : Own) :
+    EVM.Runs cd own twoPicksCode (EVM.ended own (.returns (denote twoPicks cd.toCall))) :=
+  (EVM.runs_of_stock (by decide +kernel) twoPicks_stock cd own :)
 
 /-- info: 'Control.twoPicks_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
@@ -168,11 +195,15 @@ theorem twoPicks_bytecode (cd : Call) : Returns cd twoPicksCode (denote twoPicks
 /-- The bytes compiled from `twoWaysPlain`. -/
 def twoWaysPlainCode : List Nat := TwoWaysPlainArtifact.code
 
-/-- On every calldata the code returns `twoWaysPlain` of the three argument words. -/
-theorem twoWaysPlain_bytecode (cd : Call) :
+theorem twoWaysPlain_stock (cd : Call) :
     Returns cd twoWaysPlainCode [twoWaysPlain (cd 4) (cd 36) (cd 68)] := by
   have h : Returns cd twoWaysPlainCode (twoWaysPlain.kernel.denote cd) := TwoWaysPlainArtifact.returns cd
   rwa [twoWaysPlain.denote] at h
+
+/-- On every calldata the code returns `twoWaysPlain` of the three argument words. -/
+theorem twoWaysPlain_bytecode (cd : TxCall) (own : Own) :
+    EVM.Runs cd own twoWaysPlainCode (EVM.ended own (.returns [twoWaysPlain (cd.toCall 4) (cd.toCall 36) (cd.toCall 68)])) :=
+  (EVM.runs_of_stock (by decide +kernel) twoWaysPlain_stock cd own :)
 
 /-- info: 'Control.twoWaysPlain_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
@@ -186,11 +217,15 @@ theorem twoWaysPlain_bytecode (cd : Call) :
 /-- The bytes compiled from `skipWayPlain`. -/
 def skipWayPlainCode : List Nat := SkipWayPlainArtifact.code
 
-/-- On every calldata the code returns `skipWayPlain` of the two argument words. -/
-theorem skipWayPlain_bytecode (cd : Call) :
+theorem skipWayPlain_stock (cd : Call) :
     Returns cd skipWayPlainCode [skipWayPlain (cd 4) (cd 36)] := by
   have h : Returns cd skipWayPlainCode (skipWayPlain.kernel.denote cd) := SkipWayPlainArtifact.returns cd
   rwa [skipWayPlain.denote] at h
+
+/-- On every calldata the code returns `skipWayPlain` of the two argument words. -/
+theorem skipWayPlain_bytecode (cd : TxCall) (own : Own) :
+    EVM.Runs cd own skipWayPlainCode (EVM.ended own (.returns [skipWayPlain (cd.toCall 4) (cd.toCall 36)])) :=
+  (EVM.runs_of_stock (by decide +kernel) skipWayPlain_stock cd own :)
 
 /-- info: 'Control.skipWayPlain_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
@@ -208,11 +243,16 @@ example : (compile twoHashes).modulus = P := rfl
 /-- The bytes compiled from `hashRounds`. -/
 def hashRoundsCode : List Nat := HashRoundsArtifact.code
 
+theorem hashRounds_stock (cd : Call) :
+    Runs cd hashRoundsCode (outcome hashRounds cd) :=
+  HashRoundsArtifact.runs cd
+
 /-- On every calldata the code does what `hashRounds` says: it reverts
     where the count is 17 or more, and else returns the word after that
     many turns. -/
-theorem hashRounds_bytecode (cd : Call) : Runs cd hashRoundsCode (outcome hashRounds cd) :=
-  HashRoundsArtifact.runs cd
+theorem hashRounds_bytecode (cd : TxCall) (own : Own) :
+    EVM.Runs cd own hashRoundsCode (EVM.ended own (outcome hashRounds cd.toCall)) :=
+  (EVM.runs_of_stock (by decide +kernel) hashRounds_stock cd own :)
 
 /-- info: 'Control.hashRounds_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
@@ -221,9 +261,14 @@ theorem hashRounds_bytecode (cd : Call) : Runs cd hashRoundsCode (outcome hashRo
 /-- The bytes compiled from `twoHashes`. -/
 def twoHashesCode : List Nat := TwoHashesArtifact.code
 
-/-- On every calldata the code returns what `twoHashes` denotes. -/
-theorem twoHashes_bytecode (cd : Call) : Returns cd twoHashesCode (denote twoHashes cd) :=
+theorem twoHashes_stock (cd : Call) :
+    Returns cd twoHashesCode (denote twoHashes cd) :=
   TwoHashesArtifact.returns cd
+
+/-- On every calldata the code returns what `twoHashes` denotes. -/
+theorem twoHashes_bytecode (cd : TxCall) (own : Own) :
+    EVM.Runs cd own twoHashesCode (EVM.ended own (.returns (denote twoHashes cd.toCall))) :=
+  (EVM.runs_of_stock (by decide +kernel) twoHashes_stock cd own :)
 
 /-- info: 'Control.twoHashes_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
@@ -249,12 +294,16 @@ theorem twoHashes_bytecode (cd : Call) : Returns cd twoHashesCode (denote twoHas
 /-- The bytes compiled from `landThen`. -/
 def landThenCode : List Nat := LandThenArtifact.code
 
-/-- On every call the code returns `landThen` of the call and its three
-    argument words. -/
-theorem landThen_bytecode (cd : Call) :
+theorem landThen_stock (cd : Call) :
     Returns cd landThenCode [landThen cd (cd 4) (cd 36) (cd 68)] := by
   have h : Returns cd landThenCode (landThen.kernel.denote cd) := LandThenArtifact.returns cd
   rwa [landThen.denote] at h
+
+/-- On every call the code returns `landThen` of the call and its three
+    argument words. -/
+theorem landThen_bytecode (cd : TxCall) (own : Own) :
+    EVM.Runs cd own landThenCode (EVM.ended own (.returns [landThen cd.toCall (cd.toCall 4) (cd.toCall 36) (cd.toCall 68)])) :=
+  (EVM.runs_of_stock (by decide +kernel) landThen_stock cd own :)
 
 /-- info: 'Control.landThen_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
@@ -263,12 +312,16 @@ theorem landThen_bytecode (cd : Call) :
 /-- The bytes compiled from `landIn`. -/
 def landInCode : List Nat := LandInArtifact.code
 
-/-- On every call the code returns `landIn` of the call and its three
-    argument words. -/
-theorem landIn_bytecode (cd : Call) :
+theorem landIn_stock (cd : Call) :
     Returns cd landInCode [landIn cd (cd 4) (cd 36) (cd 68)] := by
   have h : Returns cd landInCode (landIn.kernel.denote cd) := LandInArtifact.returns cd
   rwa [landIn.denote] at h
+
+/-- On every call the code returns `landIn` of the call and its three
+    argument words. -/
+theorem landIn_bytecode (cd : TxCall) (own : Own) :
+    EVM.Runs cd own landInCode (EVM.ended own (.returns [landIn cd.toCall (cd.toCall 4) (cd.toCall 36) (cd.toCall 68)])) :=
+  (EVM.runs_of_stock (by decide +kernel) landIn_stock cd own :)
 
 /-- info: 'Control.landIn_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
@@ -293,12 +346,16 @@ theorem landIn_bytecode (cd : Call) :
 /-- The bytes compiled from `landWays`. -/
 noncomputable def landWaysCode : List Nat := LandWaysArtifact.code
 
-/-- On every call the code returns `landWays` of the call and its three
-    argument words. -/
-theorem landWays_bytecode (cd : Call) :
+theorem landWays_stock (cd : Call) :
     Returns cd landWaysCode [landWays cd (cd 4) (cd 36) (cd 68)] := by
   have h : Returns cd landWaysCode (landWays.kernel.denote cd) := LandWaysArtifact.returns cd
   rwa [landWays.denote] at h
+
+/-- On every call the code returns `landWays` of the call and its three
+    argument words. -/
+theorem landWays_bytecode (cd : TxCall) (own : Own) :
+    EVM.Runs cd own landWaysCode (EVM.ended own (.returns [landWays cd.toCall (cd.toCall 4) (cd.toCall 36) (cd.toCall 68)])) :=
+  (EVM.runs_of_stock (by decide +kernel) landWays_stock cd own :)
 
 /-- info: 'Control.landWays_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
@@ -314,12 +371,16 @@ theorem landWays_bytecode (cd : Call) :
 /-- The bytes compiled from `pickPair`. -/
 def pickPairCode : List Nat := PickPairArtifact.code
 
-/-- On every call the code does what `pickPair` of the three argument
-    words says: it returns its word, or reverts with no data. -/
-theorem pickPair_bytecode (cd : Call) :
+theorem pickPair_stock (cd : Call) :
     Runs cd pickPairCode (pickPair (cd 4) (cd 36) (cd 68)) := by
   have h : Runs cd pickPairCode (pickPair.kernel.outcome cd) := PickPairArtifact.runs cd
   rwa [pickPair.outcome] at h
+
+/-- On every call the code does what `pickPair` of the three argument
+    words says: it returns its word, or reverts with no data. -/
+theorem pickPair_bytecode (cd : TxCall) (own : Own) :
+    EVM.Runs cd own pickPairCode (EVM.ended own (pickPair (cd.toCall 4) (cd.toCall 36) (cd.toCall 68))) :=
+  (EVM.runs_of_stock (by decide +kernel) pickPair_stock cd own :)
 
 /-- info: 'Control.pickPair_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
@@ -334,12 +395,16 @@ theorem pickPair_bytecode (cd : Call) :
 /-- The bytes compiled from `pickApart`. -/
 def pickApartCode : List Nat := PickApartArtifact.code
 
-/-- On every call the code returns the four words of `pickApart` of the
-    three argument words. -/
-theorem pickApart_bytecode (cd : Call) :
+theorem pickApart_stock (cd : Call) :
     Returns cd pickApartCode (pickApart (cd 4) (cd 36) (cd 68)) := by
   have h : Returns cd pickApartCode (pickApart.kernel.denote cd) := PickApartArtifact.returns cd
   rwa [pickApart.denote] at h
+
+/-- On every call the code returns the four words of `pickApart` of the
+    three argument words. -/
+theorem pickApart_bytecode (cd : TxCall) (own : Own) :
+    EVM.Runs cd own pickApartCode (EVM.ended own (.returns (pickApart (cd.toCall 4) (cd.toCall 36) (cd.toCall 68)))) :=
+  (EVM.runs_of_stock (by decide +kernel) pickApart_stock cd own :)
 
 /-- info: 'Control.pickApart_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
@@ -354,12 +419,16 @@ theorem pickApart_bytecode (cd : Call) :
 /-- The bytes compiled from `blendTwice`. -/
 def blendTwiceCode : List Nat := BlendTwiceArtifact.code
 
-/-- On every call the code returns `blendTwice` of the two argument
-    words. -/
-theorem blendTwice_bytecode (cd : Call) :
+theorem blendTwice_stock (cd : Call) :
     Returns cd blendTwiceCode [blendTwice (cd 4) (cd 36)] := by
   have h : Returns cd blendTwiceCode (blendTwice.kernel.denote cd) := BlendTwiceArtifact.returns cd
   rwa [blendTwice.denote] at h
+
+/-- On every call the code returns `blendTwice` of the two argument
+    words. -/
+theorem blendTwice_bytecode (cd : TxCall) (own : Own) :
+    EVM.Runs cd own blendTwiceCode (EVM.ended own (.returns [blendTwice (cd.toCall 4) (cd.toCall 36)])) :=
+  (EVM.runs_of_stock (by decide +kernel) blendTwice_stock cd own :)
 
 /-- info: 'Control.blendTwice_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
@@ -376,9 +445,14 @@ theorem blendTwice_bytecode (cd : Call) :
 /-- The bytes compiled from `lateSum`, in the form the optimizer kept. -/
 def lateSumCode : List Nat := LateSumArtifact.code
 
-/-- On every call the code returns `lateSum` of the argument word. -/
-theorem lateSum_bytecode (cd : Call) : Returns cd lateSumCode [lateSum (cd 4)] :=
+theorem lateSum_stock (cd : Call) :
+    Returns cd lateSumCode [lateSum (cd 4)] :=
   LateSumArtifact.function cd
+
+/-- On every call the code returns `lateSum` of the argument word. -/
+theorem lateSum_bytecode (cd : TxCall) (own : Own) :
+    EVM.Runs cd own lateSumCode (EVM.ended own (.returns [lateSum (cd.toCall 4)])) :=
+  (EVM.runs_of_stock (by decide +kernel) lateSum_stock cd own :)
 
 /-- info: 'Control.lateSum_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
@@ -387,9 +461,14 @@ theorem lateSum_bytecode (cd : Call) : Returns cd lateSumCode [lateSum (cd 4)] :
 /-- The bytes compiled from `lateSum` with `twoOf` called. -/
 def lateSumCalledCode : List Nat := LateSumCalledArtifact.code
 
-/-- On every call that code too returns `lateSum` of the argument word. -/
-theorem lateSumCalled_bytecode (cd : Call) : Returns cd lateSumCalledCode [lateSum (cd 4)] :=
+theorem lateSumCalled_stock (cd : Call) :
+    Returns cd lateSumCalledCode [lateSum (cd 4)] :=
   LateSumCalledArtifact.function cd
+
+/-- On every call that code too returns `lateSum` of the argument word. -/
+theorem lateSumCalled_bytecode (cd : TxCall) (own : Own) :
+    EVM.Runs cd own lateSumCalledCode (EVM.ended own (.returns [lateSum (cd.toCall 4)])) :=
+  (EVM.runs_of_stock (by decide +kernel) lateSumCalled_stock cd own :)
 
 /-- info: 'Control.lateSumCalled_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
@@ -405,12 +484,16 @@ theorem lateSumCalled_bytecode (cd : Call) : Returns cd lateSumCalledCode [lateS
 /-- The bytes compiled from `askTwice`. -/
 def askTwiceCode : List Nat := AskTwiceArtifact.code
 
-/-- On every call the code does what `askTwice` of the two argument
-    words says: it returns its word, or reverts with no data. -/
-theorem askTwice_bytecode (cd : Call) :
+theorem askTwice_stock (cd : Call) :
     Runs cd askTwiceCode (askTwice (cd 4) (cd 36)) := by
   have h : Runs cd askTwiceCode (askTwice.kernel.outcome cd) := AskTwiceArtifact.runs cd
   rwa [askTwice.outcome] at h
+
+/-- On every call the code does what `askTwice` of the two argument
+    words says: it returns its word, or reverts with no data. -/
+theorem askTwice_bytecode (cd : TxCall) (own : Own) :
+    EVM.Runs cd own askTwiceCode (EVM.ended own (askTwice (cd.toCall 4) (cd.toCall 36))) :=
+  (EVM.runs_of_stock (by decide +kernel) askTwice_stock cd own :)
 
 /-- info: 'Control.askTwice_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
@@ -427,12 +510,16 @@ theorem askTwice_bytecode (cd : Call) :
 /-- The bytes compiled from `sideAsk`. -/
 def sideAskCode : List Nat := SideAskArtifact.code
 
-/-- On every call the code does what `sideAsk` of the two argument words
-    says: it returns its word, or reverts with no data or with the error. -/
-theorem sideAsk_bytecode (cd : Call) :
+theorem sideAsk_stock (cd : Call) :
     Runs cd sideAskCode (sideAsk (cd 4) (cd 36)) := by
   have h : Runs cd sideAskCode (sideAsk.kernel.outcome cd) := SideAskArtifact.runs cd
   rwa [sideAsk.outcome] at h
+
+/-- On every call the code does what `sideAsk` of the two argument words
+    says: it returns its word, or reverts with no data or with the error. -/
+theorem sideAsk_bytecode (cd : TxCall) (own : Own) :
+    EVM.Runs cd own sideAskCode (EVM.ended own (sideAsk (cd.toCall 4) (cd.toCall 36))) :=
+  (EVM.runs_of_stock (by decide +kernel) sideAsk_stock cd own :)
 
 /-- info: 'Control.sideAsk_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
@@ -446,12 +533,16 @@ theorem sideAsk_bytecode (cd : Call) :
 /-- The bytes compiled from `pickWord`. -/
 def pickWordCode : List Nat := PickWordArtifact.code
 
-/-- On every call the code returns `pickWord` of the three argument
-    words. -/
-theorem pickWord_bytecode (cd : Call) :
+theorem pickWord_stock (cd : Call) :
     Returns cd pickWordCode [pickWord (cd 4) (cd 36) (cd 68)] := by
   have h : Returns cd pickWordCode (pickWord.kernel.denote cd) := PickWordArtifact.returns cd
   rwa [pickWord.denote] at h
+
+/-- On every call the code returns `pickWord` of the three argument
+    words. -/
+theorem pickWord_bytecode (cd : TxCall) (own : Own) :
+    EVM.Runs cd own pickWordCode (EVM.ended own (.returns [pickWord (cd.toCall 4) (cd.toCall 36) (cd.toCall 68)])) :=
+  (EVM.runs_of_stock (by decide +kernel) pickWord_stock cd own :)
 
 /-- info: 'Control.pickWord_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
@@ -465,12 +556,16 @@ theorem pickWord_bytecode (cd : Call) :
 /-- The bytes compiled from `bitPairs`. -/
 def bitPairsCode : List Nat := BitPairsArtifact.code
 
-/-- On every call the code returns the two words of `bitPairs` of the
-    argument word. -/
-theorem bitPairs_bytecode (cd : Call) :
+theorem bitPairs_stock (cd : Call) :
     Returns cd bitPairsCode (bitPairs (cd 4)) := by
   have h : Returns cd bitPairsCode (bitPairs.kernel.denote cd) := BitPairsArtifact.returns cd
   rwa [bitPairs.denote] at h
+
+/-- On every call the code returns the two words of `bitPairs` of the
+    argument word. -/
+theorem bitPairs_bytecode (cd : TxCall) (own : Own) :
+    EVM.Runs cd own bitPairsCode (EVM.ended own (.returns (bitPairs (cd.toCall 4)))) :=
+  (EVM.runs_of_stock (by decide +kernel) bitPairs_stock cd own :)
 
 /-- info: 'Control.bitPairs_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in

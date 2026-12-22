@@ -339,6 +339,8 @@ impl Project {
         let spec = fs::read_to_string(format!("{module}.spec"))?;
         let dispatch = spec.strip_prefix("Dispatch ");
         let spec = dispatch.unwrap_or(&spec);
+        // The value names the call `cd`, as the stock theorem does. In the
+        // unified theorem that is the data and chain of a frame's call.
         let (claim, value) = spec.split_once(' ').ok_or("missing Lean statement")?;
         let paired = claim == "Pair";
         let dynamic = paired || claim == "Dynamic";
@@ -363,6 +365,46 @@ impl Project {
         } else {
             bundle.as_ref().map(split::Bundle::pins).unwrap_or_default()
         };
+        let outcome = if claim == "Returns" {
+            format!("(_root_.Tarn.Outcome.returns {value})")
+        } else {
+            value.to_owned()
+        };
+        let framed = with_call(&outcome, "cd.toCall");
+        let accounts = rom
+            .iter()
+            .map(|r| {
+                format!("(0x{}, _root_.Tarn.bytesOf {} 0x{})", r.address(), r.code.len(), evmrun::to_hex(&r.code))
+            })
+            .chain(bundle.iter().flat_map(|b| {
+                b.runtimes().enumerate().map(|(i, (addr, _))| format!("(0x{addr}, _root_.ArtifactSat{i}.code)"))
+            }))
+            .collect::<Vec<_>>();
+        let names: Vec<_> = if rom.is_some() {
+            vec!["pinRom".to_owned()]
+        } else {
+            (0..accounts.len()).map(|i| format!("pin{i}")).collect()
+        };
+        // One pass a code, each a theorem of its own: the kernel keeps what
+        // it computes until the theorem ends.
+        let passes = accounts
+            .iter()
+            .enumerate()
+            .map(|(i, a)| {
+                format!("theorem copies{i} : _root_.Tarn.EVM.copiesKnown pinned.has {a}.2 = true := by decide +kernel\n")
+            })
+            .collect::<String>();
+        let each = |f: &dyn Fn(usize) -> String| {
+            (0..accounts.len()).rev().fold("nofun".to_owned(), |rest, i| {
+                format!("(_root_.List.forall_mem_cons.mpr ⟨{}, {rest}⟩)", f(i))
+            })
+        };
+        let copied = each(&|i| format!("copies{i}"));
+        let given = each(&|i| names[i].clone());
+        let held = (0..accounts.len())
+            .map(|i| format!(" (held _ {}(.head _){})", "(.tail _ ".repeat(i), ")".repeat(i)))
+            .collect::<String>();
+        let accounts = accounts.join(", ");
         let kernel = format!("(_root_.{entry}.kernel.{meaning} cd)");
         let kernel = if paired {
             format!("(_root_.Tarn.Kernel.DynamicReturn.Pair.result cd {kernel})")
@@ -381,21 +423,23 @@ impl Project {
             } else {
                 "words"
             };
-            let assumptions = pins.replace("cd.chain", "chain");
             let encoded = format!(
                 r#"
 example : _root_.Tarn.ABI.layoutsOK _root_.{entry}.methods = true := by decide +kernel
 
 open _root_.Tarn.ABI in
+seal _root_.Tarn.EVM.Runs in
 theorem encodedCall (m : Method) (mem : m ∈ _root_.{entry}.methods)
     (vs : List _root_.SolidityABI.AbiValue) (ok : Canonical m vs)
-    (chain : _root_.Tarn.Chain){assumptions} :
-    _root_.Tarn.Runs (m.input chain vs) code
-      (ReturnEncoding.apply (m.input chain vs)
-        (m.handler (m.input chain vs) (decodeArgs m.params vs)) .{enc}) := by
+    (cd : _root_.Tarn.Tx.TxCall) (own : _root_.Tarn.Tx.Own) (sent : cd.toCall = m.input cd.chain vs){pins} :
+    _root_.Tarn.EVM.Runs cd own code (_root_.Tarn.EVM.ended own
+      (ReturnEncoding.apply cd.toCall (m.handler cd.toCall (decodeArgs m.params vs)) .{enc})) := by
   have distinct : Distinct _root_.{entry}.methods :=
     List.pairwise_map.mp (show (_root_.{entry}.methods.map Method.selector).Nodup by decide +kernel)
-  apply runs_encodeCall (enc := .{enc}) distinct mem ok chain
+  have handled : dispatch _root_.{entry}.methods cd.toCall = m.handler cd.toCall (decodeArgs m.params vs) := by
+    rw [sent]
+    exact dispatch_encodeCall distinct mem ok _
+  rw [← handled]
   apply bytecode
   all_goals assumption
 
@@ -410,9 +454,10 @@ theorem encodedCall (m : Method) (mem : m ∈ _root_.{entry}.methods)
         };
         let statements = format!(
             r#"import Artifact
+import Tarn.Proof.Machine
 {import}
 -- Review src/Main.lean and its imports, Prelude/Surface, Types, Cursor, ABI routing
--- and DynamicReturn (slice length n % 2^248), plus Lang, Plain and Evm.
+-- and DynamicReturn (slice length n % 2^248), plus Lang, Plain, Tx/Tree and Machine.
 -- The codeAt hypotheses pin external runtimes for the duration of each call.
 -- This model does not bound gas or physical memory. Chain supplies hashes and precompiles.
 namespace Verified
@@ -422,13 +467,27 @@ set_option maxHeartbeats 4000000
 
 @[irreducible] def code : _root_.List _root_.Nat := _root_.Tarn.bytesOf {len} 0x{hex}
 
-theorem bytecode (cd : _root_.Tarn.Call){pins} : _root_.Tarn.{claim} cd code {value} := by
+/-- What the checker proves, on the stock machine of Evm.lean. A step on the way to `bytecode`. -/
+theorem stock (cd : _root_.Tarn.Call){pins} : _root_.Tarn.{claim} cd code {value} := by
 {instance}  have h : _root_.Tarn.{claim} cd _root_.Artifact.code {kernel} := _root_.Artifact.{lemma} cd
   have same : _root_.Artifact.code = code := by
     unfold _root_.Artifact.code code
     rfl
   rw [_root_.{entry}.{meaning}, same] at h
   exact h
+
+/-- The accounts whose code the theorem assumes. -/
+noncomputable def pinned : _root_.Tarn.EVM.Pins := [{accounts}]
+
+-- Each code copies no other account. Data of a table can look like such a
+-- copy, and then this fails: put the table in a ROM of its own.
+theorem copies : _root_.Tarn.EVM.copiesKnown pinned.has code = true := by decide +kernel
+{passes}
+-- Without the seal the elaborator runs the source to see what `Runs` says.
+seal _root_.Tarn.EVM.Runs in
+theorem bytecode (cd : _root_.Tarn.Tx.TxCall) (own : _root_.Tarn.Tx.Own){pins} : _root_.Tarn.EVM.Runs cd own code (_root_.Tarn.EVM.ended own {framed}) := by
+  exact _root_.Tarn.EVM.runs_of_pins (F := fun cd => {outcome}) pinned copies {copied}
+    (fun cd held => stock cd{held}) cd {given} own
 
 /-- info: 'Verified.bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
@@ -510,11 +569,37 @@ end Verified
             println!("Verified {} · {generator} ({mode})", self.name);
         }
         let pins = pins.replace("_root_.", "");
-        let value = value.replace("_root_.", "");
-        println!("  ∀ cd{pins}, Tarn.{claim} cd Verified.code {value}");
+        let framed = framed.replace("_root_.", "");
+        println!("  ∀ cd own{pins}, Tarn.EVM.Runs cd own Verified.code (Tarn.EVM.ended own {framed})");
         println!("  Axioms [propext, Quot.sound] · 2 tamper checks passed");
         println!("  Runtime SHA-256 {:x}", Sha256::digest(&code));
         println!("  .tarn/Statements.lean");
         Ok(code)
+    }
+}
+
+/// The statement's value with another name for the call: `cd` stands in it as
+/// a word of its own, never inside a name.
+fn with_call(value: &str, call: &str) -> String {
+    let name = |c: char| c.is_alphanumeric() || matches!(c, '_' | '.' | '\'');
+    let mut out = String::new();
+    let mut rest = value;
+    while let Some(i) = rest.find("cd") {
+        let (head, tail) = rest.split_at(i);
+        let whole = !head.ends_with(name) && !tail[2..].starts_with(name);
+        out += head;
+        out += if whole { call } else { "cd" };
+        rest = &tail[2..];
+    }
+    out + rest
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn only_the_call_itself_is_renamed() {
+        let value = "(_root_.cd.abcd cd (cd 4) cd' x.cd [cd])";
+        let framed = super::with_call(value, "cd.toCall");
+        assert_eq!(framed, "(_root_.cd.abcd cd.toCall (cd.toCall 4) cd' x.cd [cd.toCall])");
     }
 }

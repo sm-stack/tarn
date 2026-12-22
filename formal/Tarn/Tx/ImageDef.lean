@@ -2,7 +2,7 @@
    what a frame returns, what a constructor installs and the initcode an entry
    embeds. Statement definitions only. Their lemmas are in Image. -/
 import Tarn.Tx.Run
-import Tarn.Evm
+import Tarn.Lang
 import Tarn.Proof.WordBounds
 
 namespace Tarn.Tx

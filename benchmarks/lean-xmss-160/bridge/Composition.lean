@@ -65,7 +65,7 @@ theorem frame_acceptance
       pk.size = 40 ∧ payload.size = 40 ∧ sig.size = 2264 ∧
       run concrete (Spec.verify pk.data.toList payload.data.toList sig.data.toList) = true := by
   have hr := (Osaka.callFree_returns_abi (ts := [.uint 256]) (vs := [.num 1])
-    runtime_local.2 (Verified.bytecode (inputOf msg))
+    runtime_local.2 (Verified.stock (inputOf msg))
     eth (runtime_eq.trans code) success rfl one).1
   change Runs _ _ (Outcome.of (.ok [1])) at hr
   have accepted := bytecode_returns_one_implies_spec_true (inputOf msg) (hash_matches msg) hr

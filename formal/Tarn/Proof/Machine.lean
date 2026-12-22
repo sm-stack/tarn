@@ -213,11 +213,6 @@ def said : Outcome → Bool × List Nat
   | .raw d => (true,d)
   | .reverts d => (false,d)
 
-def ended (own : Own) : Outcome → Run
-  | .returns ws => .pure ws own
-  | .raw d => .raw d own
-  | .reverts d => .reverts d
-
 /-- The action is the stock step, in a frame whose account it leaves alone.
     `buffer` is what RETURNDATACOPY reads after it. -/
 def Agrees (own : Own) (buffer : List Nat → Prop) : Tarn.Step → Action → Prop
@@ -976,5 +971,569 @@ theorem From.mono {cd : TxCall} {code : List Nat} {B : Chain} (ext : Extends cd.
 theorem Runs.mono {cd : TxCall} {own : Own} {code : List Nat} {r : Run} {B : Chain}
     (h : Runs cd own code r) (ext : Extends cd.chain B) (no : AsksNoCode r) :
     Runs (onChain cd B) own code r := From.mono ext r _ no h
+
+/-! ### Runs of the stock machine -/
+
+theorem opcode_big (op : Nat) (big : 256 ≤ op) : opcode op = none := by
+  unfold opcode
+  split <;> first | omega | skip
+  repeat (rw [ite_eq_right (by omega)])
+
+/-- A closed call runs code of the chain, on the same chain. -/
+theorem invokes {cd input : Call} {code target : List Nat} {i : Tarn.Instr} {pc : Nat} {m : Tarn.Machine}
+    {k : Outcome → Tarn.Machine} (h : execI cd code i pc m = .invoke input target k) :
+    (∃ a, target = cd.chain.codeAt a) ∧ input.chain = cd.chain := by
+  cases i <;> simp only [execI] at h <;> repeat' split at h
+  all_goals first | contradiction | (cases h; exact ⟨⟨_,rfl⟩,rfl⟩)
+
+/-- An EXTCODECOPY in this step names an account with code. -/
+def BackedStep (cd : Call) (code : List Nat) (m : Tarn.Machine) : Prop :=
+  ∀ n, Tarn.decode (Tarn.drop m.pc code) = some (.extcodecopy,n) → ∀ a, m.stack.head? = some a →
+    (cd.chain.codeAt (a % 2^160)).isEmpty = false
+
+/-- One step of a frame whose next instruction is a stock one. -/
+theorem step_lift (cd : TxCall) (code : List Nat) (m : Tarn.Machine) (own : Own) (ret : List Nat)
+    (runs : Tarn.step cd.toCall code m ≠ .fail) (backed : BackedStep cd.toCall code m) :
+    Agrees own (fun _ => True) (Tarn.step cd.toCall code m) (step cd code (frame m own ret)) ∧
+    readsOwn code m.pc = false := by
+  unfold Tarn.step at runs ⊢
+  cases d : Tarn.decode (Tarn.drop m.pc code) with
+  | none => rw [d] at runs; exact absurd rfl runs
+  | some x =>
+    obtain ⟨i,n⟩ := x
+    simp only [d] at runs ⊢
+    have f := fetch_stock d
+    have shut : ¬ Opens cd.chain i m.stack := by
+      intro opens
+      unfold Opens at opens
+      split at opens
+      · rename_i eq
+        exact runs (by simp only [execI,eq]; rw [ite_eq_left opens.2])
+      · rename_i a _ _ _ _ eq
+        have some_ := backed n d a (by rw [eq]; rfl)
+        rw [show cd.toCall.chain.codeAt (a%2^160) = [] from opens] at some_
+        cases some_
+      · exact opens
+    refine ⟨?_,by rw [readsOwn,f]; cases i <;> rfl⟩
+    have b := base_step cd code (frame m own ret) (m.pc+n) i shut
+    rw [step,show (frame m own ret).pc = m.pc from rfl,f]
+    revert b
+    show Agrees own _ (execI cd.toCall code i (m.pc+n) m) _ → Agrees own _ (execI cd.toCall code i (m.pc+n) m) _
+    cases execI cd.toCall code i (m.pc+n) m with
+    | next m' => exact fun ⟨r,_,h⟩ => ⟨r,trivial,h⟩
+    | done | invoke | fail => exact id
+
+/-! ### A run -/
+
+/-- Along a run, in the code and in each callee, EXTCODECOPY names only
+    accounts whose code the chain knows. -/
+def Served (cd : Call) (code : List Nat) : Nat → Tarn.Machine → Prop
+  | 0, _ => True
+  | n+1, m => BackedStep cd code m ∧
+    match Tarn.step cd code m with
+    | .next m' => Served cd code n m'
+    | .invoke input target k => Served input target n ⟨0,[],fun _ => 0⟩ ∧
+        ∀ out, exec input target n ⟨0,[],fun _ => 0⟩ = some out → Served cd code n (k out)
+    | _ => True
+
+/-- What `exec` computes the closed driver computes, for any caller, block
+    and account. -/
+theorem exec_closed : ∀ (fuel : Nat) (cd : TxCall) (code : List Nat) (m : Tarn.Machine) (own : Own)
+    (ret : List Nat) (out : Outcome), exec cd.toCall code fuel m = some out → Served cd.toCall code fuel m →
+    closed cd code fuel (frame m own ret) = some (said out)
+  | 0, _, _, _, _, _, _, h, _ => by cases h
+  | n+1, cd, code, m, own, ret, out, h, served => by
+    rw [exec] at h
+    obtain ⟨here,rest⟩ := served
+    have runs : Tarn.step cd.toCall code m ≠ .fail := fun f => by rw [f] at h; cases h
+    obtain ⟨b,reads⟩ := step_lift cd code m own ret runs here
+    rw [closed,show (frame m own ret).pc = m.pc from rfl,reads]
+    cases s : Tarn.step cd.toCall code m with
+    | next m' =>
+      simp only [s] at h rest b
+      obtain ⟨r,_,b⟩ := b
+      rw [b]
+      exact exec_closed n cd code m' own r out h rest
+    | done o =>
+      simp only [s] at h b
+      cases h
+      rw [show step cd code (frame m own ret) = _ from b]
+      cases out <;> simp only [ended,answer,said,Kernel.flatMap_wordBytes] <;> rfl
+    | invoke input target k =>
+      simp only [s] at h rest b
+      obtain ⟨cd',k',b,same,back⟩ := b
+      subst same
+      cases e : exec cd'.toCall target n ⟨0,[],fun _ => 0⟩ with
+      | none => rw [e] at h; cases h
+      | some o =>
+        rw [e] at h
+        rw [b]
+        have inner := exec_closed n cd' target ⟨0,[],fun _ => 0⟩ blank [] o e rest.1
+        simp only [Bool.false_eq_true,ite_false]
+        rw [show start blank = frame ⟨0,[],fun _ => 0⟩ blank [] from rfl,inner]
+        dsimp only
+        rw [back o]
+        exact exec_closed n cd code (k o) own _ out h (rest.2 o e)
+    | fail => exact absurd s runs
+
+/-- A stock run is a run of the unified machine, with the account as it was.
+    With this, stateless theorems can be stated by `Runs` (13d). -/
+theorem lift_exec : ∀ (fuel : Nat) (cd : TxCall) (code : List Nat) (m : Tarn.Machine) (own : Own)
+    (ret : List Nat) (out : Outcome), exec cd.toCall code fuel m = some out → Served cd.toCall code fuel m →
+    segment cd code fuel (frame m own ret) = some (.done (ended own out))
+  | 0, _, _, _, _, _, _, h, _ => by cases h
+  | n+1, cd, code, m, own, ret, out, h, served => by
+    rw [exec] at h
+    obtain ⟨here,rest⟩ := served
+    have runs : Tarn.step cd.toCall code m ≠ .fail := fun f => by rw [f] at h; cases h
+    have b := (step_lift cd code m own ret runs here).1
+    rw [segment]
+    cases s : Tarn.step cd.toCall code m with
+    | next m' =>
+      simp only [s] at h rest b
+      obtain ⟨r,_,b⟩ := b
+      rw [b]
+      exact lift_exec n cd code m' own r out h rest
+    | done o =>
+      simp only [s] at h b
+      cases h
+      rw [show step cd code (frame m own ret) = _ from b]
+    | invoke input target k =>
+      simp only [s] at h rest b
+      obtain ⟨cd',k',b,same,back⟩ := b
+      subst same
+      cases e : exec cd'.toCall target n ⟨0,[],fun _ => 0⟩ with
+      | none => rw [e] at h; cases h
+      | some o =>
+        rw [e] at h
+        rw [b]
+        have inner := exec_closed n cd' target ⟨0,[],fun _ => 0⟩ blank [] o e rest.1
+        dsimp only
+        rw [show start blank = frame ⟨0,[],fun _ => 0⟩ blank [] from rfl,inner]
+        dsimp only
+        rw [back o]
+        exact lift_exec n cd code (k o) own _ out h (rest.2 o e)
+    | fail => exact absurd s runs
+
+theorem lift_runs {cd : TxCall} {code : List Nat} {out : Outcome} (h : Tarn.Runs cd.toCall code out)
+    (own : Own) (served : ∀ n, Served cd.toCall code n ⟨0,[],fun _ => 0⟩) :
+    Runs cd own code (ended own out) := by
+  obtain ⟨fuel,h⟩ := h
+  have run := lift_exec fuel cd code _ own [] out h (served fuel)
+  cases out <;> exact ⟨fuel,run⟩
+
+/-! ### A stock theorem on every chain with its satellites
+
+A stock theorem assumes `cd.chain.codeAt addr = rom` for each account of its
+bundle and nothing of the others. `lift_runs` wants `Served`, which such a
+chain need not give: a satellite may copy the code of an account that the
+chain does not know. So take the chain that knows the bundle and nothing
+else. There one pass over each code gives `Served`, and `Runs.mono` carries
+the run to the chain of the call. -/
+
+/-- A bit for each opcode after which a stock run goes on to the next
+    instruction: the stock opcodes but JUMP, RETURN and REVERT. One number,
+    so that the kernel looks a bit up at once. -/
+def passes : Nat := 0x40000000000000000000000ffffffffffffffffc88f000012f000017fff07fe
+
+/-- Control does not reach the byte after it. The machine fails at an opcode
+    without a rule, so a run that ends well meets none. Data read as code,
+    after a table's byte 0x5b, soon has one. -/
+def stops (op : Nat) : Bool := Nat.beq (Nat.land (Nat.shiftRight passes op) 1) 0
+
+/-- Each EXTCODECOPY in reach comes right after the PUSH of an account in
+    `known`. `dead` says that only a jump reaches this byte, and `pushed`
+    that such a PUSH was the last instruction. `cond` computes `dead` at each
+    byte: left as a term it would grow with the code. -/
+def copiesKnown (known : Nat → Bool) : (code : List Nat) → (skip : Nat := 0) → (dead pushed : Bool := false) → Bool
+  | [], _, _, _ => true
+  | _ :: rest, skip + 1, dead, pushed => copiesKnown known rest skip dead pushed
+  | op :: rest, 0, dead, pushed =>
+    cond (Nat.beq op 0x3c && !(dead || pushed)) false <|
+    cond (stops op || (dead && !Nat.beq op 0x5b))
+      (copiesKnown known rest (dataLen op) true (isPush op && known (beNat (rest.take (dataLen op)) 0)))
+      (copiesKnown known rest (dataLen op) false (isPush op && known (beNat (rest.take (dataLen op)) 0)))
+
+variable {known : Nat → Bool}
+
+theorem copies_cons (op : Nat) (rest : List Nat) (dead pushed : Bool) :
+    copiesKnown known (op :: rest) 0 dead pushed = ((!Nat.beq op 0x3c || dead || pushed) &&
+      copiesKnown known rest (dataLen op) (stops op || (dead && !Nat.beq op 0x5b))
+        (isPush op && known (beNat (rest.take (dataLen op)) 0))) := by
+  rw [copiesKnown]
+  cases Nat.beq op 0x3c <;> cases dead <;> cases pushed <;> cases stops op <;> cases Nat.beq op 0x5b <;> rfl
+
+theorem copies_skip : ∀ (code : List Nat) (skip : Nat) (dead pushed : Bool),
+    copiesKnown known code skip dead pushed = copiesKnown known (code.drop skip) 0 dead pushed
+  | _, 0, _, _ => rfl
+  | [], _+1, _, _ => rfl
+  | _ :: rest, skip+1, dead, pushed => copies_skip rest skip dead pushed
+
+/-- A JUMPDEST is reached by jumps, whatever stood before it. -/
+theorem copies_dest : ∀ (code : List Nat) (d skip : Nat) (dead pushed : Bool),
+    copiesKnown known code skip dead pushed = true → isDest code d skip = true →
+    copiesKnown known (code.drop d) = true
+  | [], _, _, _, _, _, h => by cases h
+  | _ :: rest, 0, skip+1, _, _, _, h => by
+    simp only [isDest,Bool.and_eq_true] at h; cases h.1
+  | op :: rest, 0, 0, dead, pushed, ok, h => by
+    simp only [isDest,Bool.and_eq_true] at h
+    cases Nat.eq_of_beq_eq_true h.2
+    rw [List.drop_zero]
+    rw [copies_cons,Bool.and_eq_true] at ok ⊢
+    refine ⟨rfl,?_⟩
+    have := ok.2
+    cases dead <;> exact this
+  | op :: rest, d+1, 0, dead, pushed, ok, h => by
+    rw [copies_cons,Bool.and_eq_true] at ok
+    exact copies_dest rest d _ _ _ ok.2 h
+  | _ :: rest, d+1, skip+1, dead, pushed, ok, h => copies_dest rest d skip dead pushed ok h
+
+/-- A stock machine at an instruction that the pass went over. -/
+def Here (known : Nat → Bool) (code : List Nat) (m : Tarn.Machine) : Prop :=
+  ∃ pushed, copiesKnown known (code.drop m.pc) 0 false pushed = true ∧
+    (pushed = true → ∃ v st, m.stack = v :: st ∧ known v = true)
+
+/-- Where a stock instruction leads: on, or to a JUMPDEST. -/
+theorem goes {cd : Call} {code : List Nat} {i : Tarn.Instr} {pc : Nat} {m m' : Tarn.Machine}
+    (h : execI cd code i pc m = .next m') :
+    Tarn.isDest code m'.pc = true ∨ (m'.pc = pc ∧ i ≠ .jump ∧ i ≠ .ret ∧ i ≠ .revert ∧
+      ∀ v, i = .push v → m'.stack = v :: m.stack) := by
+  cases i <;> simp only [execI] at h <;> repeat' split at h
+  all_goals first
+    | contradiction
+    | (cases h; exact .inr ⟨rfl,nofun,nofun,nofun,fun _ e => by first | cases e; rfl | cases e⟩)
+    | (cases h; exact .inl (by assumption))
+
+theorem calls_back {cd input : Call} {code target : List Nat} {i : Tarn.Instr} {pc : Nat} {m : Tarn.Machine}
+    {k : Outcome → Tarn.Machine} (h : execI cd code i pc m = .invoke input target k) :
+    i = .staticcall ∧ ∀ out, (k out).pc = pc := by
+  cases i <;> simp only [execI] at h <;> repeat' split at h
+  all_goals first | contradiction | (cases h; exact ⟨rfl,fun out => by cases out <;> rfl⟩)
+
+theorem push_passes : ∀ op, isPush op = true → stops op = false := by
+  have table : ∀ op : Fin 256, isPush op = true → stops op = false := by decide +kernel
+  exact fun op p => table ⟨op,Nat.lt_of_le_of_lt (of_decide_eq_true p).2 (by decide)⟩ p
+
+/-- What the pass takes an opcode for is what it is. -/
+theorem decode_shape {op n : Nat} {rest : List Nat} {i : Tarn.Instr} (h : Tarn.decode (op :: rest) = some (i,n)) :
+    n = dataLen op + 1 ∧ (isPush op = true → i = .push (beNat (rest.take (dataLen op)) 0)) ∧
+    (stops op = true → i = .jump ∨ i = .ret ∨ i = .revert) ∧ (i = .extcodecopy → op = 0x3c) := by
+  cases p : isPush op with
+  | true =>
+    have s := decode_stock h
+    simp only [decode,p,ite_true] at s
+    split at s
+    · simp only [Option.some.injEq,Prod.mk.injEq] at s
+      obtain ⟨e,rfl⟩ := s
+      have e : i = .push (beNat (rest.take (dataLen op)) 0) := by cases i <;> cases e; rfl
+      refine ⟨rfl,fun _ => e,fun last => ?_,fun c => by rw [e] at c; cases c⟩
+      rw [push_passes op p] at last; cases last
+    · cases s
+  | false =>
+    have table : ∀ op : Fin 256, isPush op = false → (opInstr op).all (fun i =>
+        (!stops op || i == .jump || i == .ret || i == .revert) && (i != .extcodecopy || op.val == 0x3c)) = true := by
+      decide +kernel
+    have p' := of_decide_eq_false p
+    simp only [Tarn.decode,p',ite_false] at h
+    cases o : opInstr op with
+    | none => rw [o] at h; cases h
+    | some j =>
+      rw [o] at h; cases h
+      have lt : op < 256 := by
+        refine Decidable.byContradiction fun big => ?_
+        have := opcode_stock op p _ o
+        rw [opcode_big op (by omega)] at this; cases this
+      have t := table ⟨op,lt⟩ p
+      simp only [o,Option.all_some,Bool.and_eq_true,Bool.or_eq_true,Bool.not_eq_true',beq_iff_eq,bne_iff_ne] at t
+      refine ⟨by rw [dataLen,p]; rfl,nofun,fun last => ?_,fun c => ?_⟩
+      · rcases t.1 with ((n | a) | a) | a
+        · rw [last] at n; cases n
+        · exact .inl a
+        · exact .inr (.inl a)
+        · exact .inr (.inr a)
+      · rcases t.2 with n | a
+        · exact absurd c n
+        · exact a
+
+/-- The pass goes with the machine: to the next instruction, or to a
+    JUMPDEST. -/
+theorem Here.on {code : List Nat} {m m' : Tarn.Machine} {i : Tarn.Instr} {n : Nat}
+    (ok : copiesKnown known code = true) (here : Here known code m)
+    (d : Tarn.decode (Tarn.drop m.pc code) = some (i,n))
+    (to : Tarn.isDest code m'.pc = true ∨ (m'.pc = m.pc+n ∧ i ≠ .jump ∧ i ≠ .ret ∧ i ≠ .revert ∧
+      ∀ v, i = .push v → m'.stack = v :: m.stack)) : Here known code m' := by
+  rcases to with jump | ⟨pc,j,r,v,push⟩
+  · exact ⟨false,copies_dest code _ 0 false false ok (isDest_eq code _ ▸ jump),nofun⟩
+  · obtain ⟨pushed,scan,_⟩ := here
+    rw [drop_eq] at d
+    cases s : code.drop m.pc with
+    | nil => rw [s] at d; cases d
+    | cons op rest =>
+      rw [s] at d scan
+      obtain ⟨rfl,isPush_,last,_⟩ := decode_shape d
+      rw [copies_cons,Bool.and_eq_true] at scan
+      have go : stops op = false := by
+        cases e : stops op with
+        | false => rfl
+        | true => rcases last e with h | h | h <;> contradiction
+      have next := scan.2
+      rw [copies_skip,go,Bool.false_and,Bool.false_or] at next
+      have at_ : code.drop m'.pc = rest.drop (dataLen op) := by
+        rw [pc,← List.drop_drop,s,List.drop_succ_cons]
+      refine ⟨_,at_ ▸ next,fun h => ?_⟩
+      · simp only [Bool.and_eq_true] at h
+        exact ⟨_,_,push _ (isPush_ h.1),h.2⟩
+
+/-- The accounts that a chain knows, by the word that names them. -/
+def knows (ch : Chain) (v : Nat) : Bool := !(ch.codeAt (v % 2^160)).isEmpty
+
+theorem served_of_copies (ch : Chain) (sat : ∀ a, copiesKnown (knows ch) (ch.codeAt a) = true) :
+    ∀ (n : Nat) (cd : Call) (code : List Nat) (m : Tarn.Machine), cd.chain = ch →
+    copiesKnown (knows ch) code = true → Here (knows ch) code m → Served cd code n m
+  | 0, _, _, _, _, _, _ => trivial
+  | n+1, cd, code, m, chain, ok, here => by
+    refine ⟨fun k d a top => ?_,?_⟩
+    · obtain ⟨pushed,scan,known⟩ := here
+      rw [drop_eq] at d
+      cases s : code.drop m.pc with
+      | nil => rw [s] at d; cases d
+      | cons op rest =>
+        rw [s] at d scan
+        cases (decode_shape d).2.2.2 rfl
+        cases pushed with
+        | false => rw [copies_cons,Bool.and_eq_true] at scan; cases scan.1
+        | true =>
+          obtain ⟨v,st,e,k⟩ := known rfl
+          rw [e] at top; cases top
+          rw [chain]
+          exact (Bool.not_eq_true' _).mp k
+    · cases s : Tarn.step cd code m with
+      | done | fail => trivial
+      | next m' =>
+        unfold Tarn.step at s
+        split at s
+        · rename_i i k d
+          exact served_of_copies ch sat n cd code m' chain ok (here.on ok d (goes s))
+        · cases s
+      | invoke input target k =>
+        unfold Tarn.step at s
+        split at s
+        · rename_i i l d
+          obtain ⟨⟨a,rfl⟩,same⟩ := invokes s
+          obtain ⟨rfl,back⟩ := calls_back s
+          refine ⟨served_of_copies ch sat n input _ _ (same.trans chain) (by rw [chain]; exact sat a)
+            ⟨false,by rw [chain]; exact sat a,nofun⟩,fun out _ => ?_⟩
+          exact served_of_copies ch sat n cd code (k out) chain ok
+            (here.on ok d (.inr ⟨back out,nofun,nofun,nofun,nofun⟩))
+        · cases s
+
+/-- `Action.Moves` for the stock machine. -/
+def StockMoves (A B : Chain) : Tarn.Step → Tarn.Step → Prop
+  | .fail, _ => True
+  | .invoke cd code k, s => cd.chain = A ∧ s = .invoke { cd with chain := B } code k
+  | .next m, s => s = .next m
+  | .done out, s => s = .done out
+
+theorem stock_moves (cd : Call) (B : Chain) (ext : Extends cd.chain B) (code : List Nat) (m : Tarn.Machine)
+    (backed : BackedStep cd code m) :
+    StockMoves cd.chain B (Tarn.step cd code m) (Tarn.step { cd with chain := B } code m) := by
+  unfold Tarn.step
+  cases d : Tarn.decode (Tarn.drop m.pc code) with
+  | none => trivial
+  | some x =>
+    obtain ⟨i,n⟩ := x
+    obtain ⟨data,size,value,⟨hash,pre,codeAt⟩⟩ := cd
+    obtain ⟨hash',pre',codeAt'⟩ := B
+    obtain ⟨h,q,known⟩ := ext
+    dsimp only at h q known ⊢
+    subst h q
+    by_cases copy : i = .extcodecopy
+    · subst copy
+      obtain ⟨p,stack,mem⟩ := m
+      rcases stack with _|⟨a,_|⟨b,_|⟨c,_|⟨e,st⟩⟩⟩⟩ <;> try trivial
+      have some_ : codeAt (a%2^160) ≠ [] := by
+        intro none
+        have : (codeAt (a%2^160)).isEmpty = false := backed n d a rfl
+        rw [none] at this; cases this
+      simp only [execI,known _ some_]; rfl
+    by_cases call : i = .staticcall
+    · subst call
+      obtain ⟨p,stack,mem⟩ := m
+      rcases stack with _|⟨gas,_|⟨a,_|⟨i,_|⟨l,_|⟨o,_|⟨r,st⟩⟩⟩⟩⟩⟩ <;> try trivial
+      simp only [execI]
+      by_cases asks : gas ≠ W-1
+      · rw [ite_eq_left asks]; trivial
+      rw [ite_eq_right asks,ite_eq_right asks]
+      by_cases big : a ≥ 2^160
+      · rw [ite_eq_left big]; trivial
+      rw [ite_eq_right big,ite_eq_right big]
+      cases Precompile.ofAddr a with
+      | some p => dsimp only; cases pre' p (bytesAt mem i l) <;> rfl
+      | none =>
+        dsimp only
+        cases e : codeAt a with
+        | nil => trivial
+        | cons b bs => rw [known _ (by rw [e]; exact List.cons_ne_nil _ _),e]; exact ⟨rfl,rfl⟩
+    · have same : execI ⟨data,size,value,⟨hash',pre',codeAt'⟩⟩ code i (m.pc+n) m =
+          execI ⟨data,size,value,⟨hash',pre',codeAt⟩⟩ code i (m.pc+n) m := by
+        cases i <;> first | rfl | contradiction
+      rw [same]
+      cases s : execI ⟨data,size,value,⟨hash',pre',codeAt⟩⟩ code i (m.pc+n) m with
+      | invoke => exact absurd (calls_back s).1 call
+      | next | done => rfl
+      | fail => trivial
+
+/-- A stock run is one on each chain that knows more, too. -/
+theorem exec_mono (B : Chain) : ∀ (fuel : Nat) (cd : Call) (code : List Nat) (m : Tarn.Machine) (out : Outcome),
+    Extends cd.chain B → Served cd code fuel m → exec cd code fuel m = some out →
+    exec { cd with chain := B } code fuel m = some out
+  | 0, _, _, _, _, _, _, h => by cases h
+  | n+1, cd, code, m, out, ext, ⟨here,rest⟩, h => by
+    rw [exec] at h ⊢
+    have moves := stock_moves cd B ext code m here
+    revert h moves rest
+    cases Tarn.step cd code m with
+    | fail => intro _ h; cases h
+    | next m' => intro rest h moves; rw [show Tarn.step _ code m = _ from moves]; exact exec_mono B n cd code m' out ext rest h
+    | done o => intro _ h moves; rw [show Tarn.step _ code m = _ from moves]; exact h
+    | invoke input target k =>
+      intro rest h ⟨same,moves⟩
+      rw [moves]
+      dsimp only at h ⊢
+      cases e : exec input target n ⟨0,[],fun _ => 0⟩ with
+      | none => rw [e] at h; cases h
+      | some o =>
+        rw [e] at h
+        rw [exec_mono B n input target _ o (same ▸ ext) rest.1 e]
+        exact exec_mono B n cd code (k o) out ext (rest.2 o e) h
+
+/-- Two runs of one call end the same. -/
+theorem ends_once {cd : Call} {code : List Nat} {a b : Outcome} (ha : Tarn.Runs cd code a) (hb : Tarn.Runs cd code b) :
+    a = b := by
+  obtain ⟨n,ha⟩ := ha
+  obtain ⟨k,hb⟩ := hb
+  have ha := Kernel.exec_more cd code n k _ a ha
+  have hb := Kernel.exec_more cd code k n _ b hb
+  rw [Nat.add_comm] at hb
+  exact Option.some.inj (ha.symm.trans hb)
+
+/-- Accounts and their code, as a bundle lists them. -/
+abbrev Pins := List (Nat × List Nat)
+
+def Pins.codeAt (l : Pins) (a : Nat) : List Nat := ((l.find? fun p => p.1 == a).map (·.2)).getD []
+
+/-- The chain with the bundle and nothing else. -/
+def Pins.on (l : Pins) (ch : Chain) : Chain := { ch with codeAt := l.codeAt }
+
+/-- The accounts that a bundle has the code of, by the word that names them. -/
+def Pins.has (l : Pins) (v : Nat) : Bool := !(l.codeAt (v % 2^160)).isEmpty
+
+theorem Pins.found (l : Pins) (a : Nat) : l.codeAt a = [] ∨ (a,l.codeAt a) ∈ l := by
+  unfold Pins.codeAt
+  cases f : l.find? fun p => p.1 == a with
+  | none => exact .inl rfl
+  | some p =>
+    have e : p.1 = a := Nat.eq_of_beq_eq_true (List.find?_some (p := fun p : Nat × List Nat => p.1 == a) f)
+    exact .inr (e ▸ List.mem_of_find?_eq_some f)
+
+/-- A stock theorem holds in the unified machine under the equations that it
+    has, and no more. `root` and `sats` are one pass over each code, a theorem
+    each, since the kernel keeps what it computes in one. On the chain of the bundle alone the run is `Served`,
+    and both machines keep it on the chain of the call. A stock run has one
+    outcome, so what `F` reads of the chain does not matter. -/
+theorem runs_of_pins {code : List Nat} {F : Call → Outcome} (l : Pins)
+    (root : copiesKnown l.has code = true) (sats : ∀ p ∈ l, copiesKnown l.has p.2 = true)
+    (stock : ∀ cd : Call, (∀ p ∈ l, cd.chain.codeAt p.1 = p.2) → Tarn.Runs cd code (F cd))
+    (cd : TxCall) (pins : ∀ p ∈ l, cd.chain.codeAt p.1 = p.2) (own : Own) :
+    Runs cd own code (ended own (F cd.toCall)) := by
+  have ext : Extends (l.on cd.chain) cd.chain := by
+    refine ⟨rfl,rfl,fun a some_ => ?_⟩
+    rcases l.found a with none | mem
+    · exact absurd none some_
+    · exact pins _ mem
+  have held : ∀ p ∈ l, l.codeAt p.1 = p.2 := by
+    intro p mem
+    have : ∃ q, l.find? (fun q => q.1 == p.1) = some q := by
+      cases f : l.find? fun q => q.1 == p.1 with
+      | some q => exact ⟨q,rfl⟩
+      | none => exact absurd (Nat.beq_refl p.1) (List.find?_eq_none.mp f p mem)
+    obtain ⟨q,f⟩ := this
+    have e : q.1 = p.1 := Nat.eq_of_beq_eq_true (List.find?_some (p := fun q : Nat × List Nat => q.1 == p.1) f)
+    rw [Pins.codeAt,f]
+    exact (pins q (List.mem_of_find?_eq_some f)).symm.trans ((congrArg _ e).trans (pins p mem))
+  have sat (a : Nat) : copiesKnown (knows (l.on cd.chain)) (l.codeAt a) = true := by
+    rcases l.found a with none | mem
+    · rw [none]; rfl
+    · exact sats _ mem
+  have served (n : Nat) : Served (onChain cd (l.on cd.chain)).toCall code n ⟨0,[],fun _ => 0⟩ :=
+    served_of_copies _ sat n _ code _ rfl root ⟨false,root,nofun⟩
+  have small := stock (onChain cd (l.on cd.chain)).toCall held
+  have once : F (onChain cd (l.on cd.chain)).toCall = F cd.toCall := by
+    obtain ⟨fuel,h⟩ := small
+    exact ends_once ⟨fuel,exec_mono cd.chain fuel _ code _ _ ext (served fuel) h⟩ (stock cd.toCall pins)
+  have run := lift_runs small own served
+  rw [once] at run
+  exact run.mono ext (by cases F cd.toCall <;> trivial)
+
+/-- The same for a code that names no account. -/
+theorem runs_of_stock {code : List Nat} {F : Call → Outcome} (root : copiesKnown (fun _ => false) code = true)
+    (stock : ∀ cd : Call, Tarn.Runs cd code (F cd)) (cd : TxCall) (own : Own) :
+    Runs cd own code (ended own (F cd.toCall)) :=
+  runs_of_pins [] root nofun (fun cd _ => stock cd) cd nofun own
+
+/-! ### A run has one outcome -/
+
+theorem closed_more : ∀ (fuel k : Nat) (cd : TxCall) (code : List Nat) (m : State) (a : Bool × List Nat),
+    closed cd code fuel m = some a → closed cd code (fuel+k) m = some a
+  | 0, _, _, _, _, _, h => by cases h
+  | n+1, k, cd, code, m, a, h => by
+    rw [show n+1+k = n+k+1 by omega]
+    rw [closed] at h ⊢
+    split
+    · rename_i r; rw [ite_eq_left r] at h; cases h
+    rename_i r
+    rw [ite_eq_right r] at h
+    revert h
+    cases step cd code m with
+    | next m' => exact closed_more n k cd code m' a
+    | stuck => exact nofun
+    | exit b => cases b <;> exact id
+    | invoke cd' code' r =>
+      dsimp only
+      cases e : closed cd' code' n (start blank) with
+      | none => exact nofun
+      | some b => rw [closed_more n k cd' code' _ b e]; exact closed_more n k cd code (r b) a
+
+theorem segment_more : ∀ (fuel k : Nat) (cd : TxCall) (code : List Nat) (m : State) (b : Boundary),
+    segment cd code fuel m = some b → segment cd code (fuel+k) m = some b
+  | 0, _, _, _, _, _, h => by cases h
+  | n+1, k, cd, code, m, b, h => by
+    rw [show n+1+k = n+k+1 by omega]
+    rw [segment] at h ⊢
+    revert h
+    cases step cd code m with
+    | next m' => exact segment_more n k cd code m' b
+    | stuck => exact nofun
+    | exit b' => exact id
+    | invoke cd' code' r =>
+      dsimp only
+      cases e : closed cd' code' n (start blank) with
+      | none => exact nofun
+      | some a => rw [closed_more n k cd' code' _ a e]; exact segment_more n k cd code (r a) b
+
+/-- A code that does what a pure function says does nothing else. -/
+theorem Runs.once {cd : TxCall} {own : Own} {code : List Nat} {out : Outcome} {r : Run}
+    (h : Runs cd own code (ended own out)) (run : Runs cd own code r) : r = ended own out := by
+  have h : ∃ fuel, segment cd code fuel (start own) = some (.done (ended own out)) := by cases out <;> exact h
+  obtain ⟨a,h⟩ := h
+  have same {b x} (g : segment cd code b (start own) = some x) : x = .done (ended own out) := by
+    have h := segment_more a b cd code _ _ h
+    have g := segment_more b a cd code _ _ g
+    rw [Nat.add_comm] at g
+    exact Option.some.inj (g.symm.trans h)
+  cases r with
+  | ask => obtain ⟨_,_,g,_⟩ := run; cases same g
+  | pure | raw | reverts | halts | destroys => obtain ⟨_,g⟩ := run; exact Boundary.done.inj (same g)
 
 end Tarn.EVM

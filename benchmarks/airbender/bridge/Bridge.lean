@@ -40,7 +40,7 @@ theorem bytecode_with_arklib_batch {n : ℕ} (w : Fin 14 → Whir.EvaluableWeigh
     (cd : Call) [Artifact.Pins cd.chain] :
     Runs cd Verified.code (Outcome.of (verifyWith (handoffLoop (arkLoop w)) cd)) := by
   rw [← entry_eq w]
-  exact Verified.bytecode cd (Artifact.Pins.pin0 (chain := cd.chain))
+  exact Verified.stock cd (Artifact.Pins.pin0 (chain := cd.chain))
 
 /-- info: 'Verified.bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in

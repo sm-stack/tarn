@@ -112,7 +112,8 @@ def Precompile.ofAddr : Nat → Option Precompile
 structure Chain where
   hash : List Nat → Nat
   precompile : Precompile → List Nat → Option (List Nat) := fun _ _ => none
-  /-- Stateless satellite runtimes. Unknown addresses have no code. -/
+  /-- The code of the accounts that the chain knows. `[]` says nothing of
+      an account, and not that it has none. -/
   codeAt : Nat → List Nat := fun _ => []
 
 /-- Big-endian bytes as a number. -/
@@ -128,6 +129,24 @@ def bytesAt (bytes : Nat → Nat) : Nat → Nat → List Nat
 
 /-- The word that the 32 bytes from offset `o` on make, big end first. -/
 def loadWord (bytes : Nat → Nat) (o : Nat) : Nat := beNat (bytesAt bytes o 32) 0
+
+/-- `n` words of memory from offset `off` on. -/
+def readWords (mem : Nat → Nat) : Nat → Nat → List Nat
+  | _, 0 => []
+  | off, n + 1 => loadWord mem off :: readWords mem (off + 32) n
+
+/-- `len` bytes of `n`, least significant first. -/
+def bytesRev : Nat → Nat → List Nat
+  | 0, _ => []
+  | len + 1, n => n % 256 :: bytesRev len (n / 256)
+
+/-- A big-endian number of `len` bytes as a byte list. -/
+def bytesOf (len n : Nat) : List Nat := (bytesRev len n).reverse
+
+/-- The bytes of some words, 32 each. -/
+def wordsBytes : List Nat → List Nat
+  | [] => []
+  | w :: ws => bytesOf 32 w ++ wordsBytes ws
 
 /-- What a call brings: its data, a byte at each offset, the length of that
     data in bytes, and the value sent with it; and the chain it runs on.

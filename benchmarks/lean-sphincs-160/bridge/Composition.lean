@@ -80,7 +80,7 @@ theorem frame_acceptance
       run concrete (Spec.verify (((bs.drop 4).take 20) ++ ((bs.drop 36).take 20))
         (((bs.drop 68).take 32) ++ ((bs.drop 100).take 8)) ((bs.drop pos).take 6772)) = true := by
   have hr := (Osaka.callFree_returns_abi (ts := [.uint 256]) (vs := [.num 1])
-    runtime_local.2 (Verified.bytecode (inputOf msg))
+    runtime_local.2 (Verified.stock (inputOf msg))
     eth (runtime_eq.trans code) success rfl one).1
   change Runs _ _ (Outcome.of (.ok [1])) at hr
   obtain ⟨abi,ok⟩ := bytecode_returns_one_implies_spec_true _ (hash_matches msg) hr

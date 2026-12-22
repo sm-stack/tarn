@@ -30,6 +30,7 @@ fn audit_rejects_hidden_tokens_and_shadow_declarations() {
         ("@[formatter Lean.Parser.Term.app] def fake := 0", "token formatter"),
         ("@[parenthesizer Lean.Parser.Term.app] def fake := 0", "token parenthesizer"),
         ("namespace Verified\nnamespace Tarn\ndef Runs (_ : _root_.Tarn.Call) (_ : List Nat) (_ : _root_.Tarn.Outcome) : Prop := True\nend Tarn\nend Verified", "reserved Verified.Tarn"),
+        ("def Verified.Tarn.EVM.Runs : Prop := True", "reserved Verified.Tarn"),
     ] {
         fs::write(&main, format!("{good}\n{source}\n")).unwrap();
         let log = tarn(&dir, &["audit"], false);
@@ -239,9 +240,11 @@ fn audit_checks_the_compiled_type_even_with_identical_source() {
     tarn(&dir, &["build", "--fast"], true);
     tarn(&dir, &["verify"], true);
     let claim = tarn(&dir, &["inspect", "--claim", "Statements.Verified.bytecode"], true);
-    for module in ["Tarn.Evm", "Tarn.Lang", "Tarn.Surface.Dispatch"] {
+    for module in ["Tarn.Machine", "Tarn.Tx.Tree", "Tarn.Lang", "Tarn.Surface.Dispatch"] {
         assert!(closure_lines(&claim, module, "pinned") > 0, "{claim}");
     }
+    // The stock machine is a tool of the proof, in no statement.
+    assert!(!claim.contains("Tarn.Evm "), "{claim}");
     assert!(closure_lines(&claim, "Export", "project") > 0, "{claim}");
     assert!(claim.contains("Allowed here: [propext, Quot.sound]\n"), "{claim}");
     let work = dir.join(".tarn");

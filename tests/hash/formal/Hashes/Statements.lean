@@ -10,7 +10,7 @@ What to read. Each theorem states an ordinary Lean function: the function
 (`Hashes/Pieces.lean`), what it is written with (the arithmetic on words,
 `iterate`, `choose` and `keccakOf` in `formal/Tarn/Plain.lean`; `Call`,
 `Chain` and, for which bytes a hash takes, `cutBytes` in `Lang.lean`), and
-`Evm.lean` with `W`. Nothing of the kernel language. The
+`Machine.lean` with `W`. Nothing of the kernel language. The
 checker, its soundness proof and the generated artifact files need no
 review: Lean's kernel checks them.
 
@@ -25,8 +25,12 @@ what the verifier's statements compute is the run against them, `chain3`
 on prefix words whose last byte is 1, as a chain's at step 0 is. A path is
 read from calldata as the EVM reads it, with nothing checked of the call.
 The model has no gas.
+
+`Machine.lean` reads with `Tx/Tree.lean`. Each `_stock` theorem is what the
+checker proves, on the machine of `Evm.lean`: a step of the proof, and
+nothing to review.
 -/
-import Tarn.Proof.Sound
+import Tarn.Proof.Machine
 import Hashes.Pieces
 import Hashes.ClimbArtifact
 import Hashes.Climb8Artifact
@@ -37,6 +41,7 @@ import Hashes.Leaf4WalkArtifact
 import Hashes.HopsArtifact
 
 open Tarn
+open Tx (TxCall Own)
 
 namespace Hashes
 
@@ -52,11 +57,15 @@ example : leaf4.placing.walk.kernel.modulus = P := rfl
 /-- The bytes compiled from the function `climb`. -/
 def climbCode : List Nat := ClimbArtifact.code
 
-/-- On every call the code returns `climb` of the call and its six argument
-    words, for every height. -/
-theorem climb_bytecode (cd : Call) :
+theorem climb_stock (cd : Call) :
     Returns cd climbCode [climb cd (cd 4) (cd 36) (cd 68) (cd 100) (cd 132) (cd 164)] :=
   ClimbArtifact.function cd
+
+/-- On every call the code returns `climb` of the call and its six argument
+    words, for every height. -/
+theorem climb_bytecode (cd : TxCall) (own : Own) :
+    EVM.Runs cd own climbCode (EVM.ended own (.returns [climb cd.toCall (cd.toCall 4) (cd.toCall 36) (cd.toCall 68) (cd.toCall 100) (cd.toCall 132) (cd.toCall 164)])) :=
+  (EVM.runs_of_stock (by decide +kernel) climb_stock cd own :)
 
 /-- info: 'Hashes.climb_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
@@ -65,12 +74,16 @@ theorem climb_bytecode (cd : Call) :
 /-- The bytes compiled from the function `climb8`. -/
 def climb8Code : List Nat := Climb8Artifact.code
 
-/-- On every call the code returns `climb8` of the call and its five
-    argument words. -/
-theorem climb8_bytecode (cd : Call) :
+theorem climb8_stock (cd : Call) :
     Returns cd climb8Code [climb8 cd (cd 4) (cd 36) (cd 68) (cd 100) (cd 132)] := by
   have h : Returns cd climb8Code (climb8.kernel.denote cd) := Climb8Artifact.returns cd
   rwa [climb8.denote] at h
+
+/-- On every call the code returns `climb8` of the call and its five
+    argument words. -/
+theorem climb8_bytecode (cd : TxCall) (own : Own) :
+    EVM.Runs cd own climb8Code (EVM.ended own (.returns [climb8 cd.toCall (cd.toCall 4) (cd.toCall 36) (cd.toCall 68) (cd.toCall 100) (cd.toCall 132)])) :=
+  (EVM.runs_of_stock (by decide +kernel) climb8_stock cd own :)
 
 /-- info: 'Hashes.climb8_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
@@ -79,12 +92,16 @@ theorem climb8_bytecode (cd : Call) :
 /-- The bytes compiled from the function `chain3`. -/
 def chain3Code : List Nat := Chain3Artifact.code
 
-/-- On every call the code returns `chain3` of the call and its two
-    argument words. -/
-theorem chain3_bytecode (cd : Call) :
+theorem chain3_stock (cd : Call) :
     Returns cd chain3Code [chain3 cd (cd 4) (cd 36)] := by
   have h : Returns cd chain3Code (chain3.kernel.denote cd) := Chain3Artifact.returns cd
   rwa [chain3.denote] at h
+
+/-- On every call the code returns `chain3` of the call and its two
+    argument words. -/
+theorem chain3_bytecode (cd : TxCall) (own : Own) :
+    EVM.Runs cd own chain3Code (EVM.ended own (.returns [chain3 cd.toCall (cd.toCall 4) (cd.toCall 36)])) :=
+  (EVM.runs_of_stock (by decide +kernel) chain3_stock cd own :)
 
 /-- info: 'Hashes.chain3_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
@@ -97,21 +114,33 @@ noncomputable def leaf4Code : List Nat := Leaf4Artifact.code
 noncomputable def leaf4CalledCode : List Nat := Leaf4CalledArtifact.code
 noncomputable def leaf4WalkCode : List Nat := Leaf4WalkArtifact.code
 
-/-- On every call the code returns `leaf4` of the call and its six
-    argument words. -/
-theorem leaf4_bytecode (cd : Call) :
+theorem leaf4_stock (cd : Call) :
     Returns cd leaf4Code [leaf4 cd (cd 4) (cd 36) (cd 68) (cd 100) (cd 132) (cd 164)] :=
   Leaf4Artifact.function cd
 
-/-- The same of the code with `walk` called. -/
-theorem leaf4_called_bytecode (cd : Call) :
+/-- On every call the code returns `leaf4` of the call and its six
+    argument words. -/
+theorem leaf4_bytecode (cd : TxCall) (own : Own) :
+    EVM.Runs cd own leaf4Code (EVM.ended own (.returns [leaf4 cd.toCall (cd.toCall 4) (cd.toCall 36) (cd.toCall 68) (cd.toCall 100) (cd.toCall 132) (cd.toCall 164)])) :=
+  (EVM.runs_of_stock (by decide +kernel) leaf4_stock cd own :)
+
+theorem leaf4_called_stock (cd : Call) :
     Returns cd leaf4CalledCode [leaf4 cd (cd 4) (cd 36) (cd 68) (cd 100) (cd 132) (cd 164)] :=
   Leaf4CalledArtifact.function cd
 
-/-- The same of the code with `walk` written out where it is called. -/
-theorem leaf4_walk_bytecode (cd : Call) :
+/-- The same of the code with `walk` called. -/
+theorem leaf4_called_bytecode (cd : TxCall) (own : Own) :
+    EVM.Runs cd own leaf4CalledCode (EVM.ended own (.returns [leaf4 cd.toCall (cd.toCall 4) (cd.toCall 36) (cd.toCall 68) (cd.toCall 100) (cd.toCall 132) (cd.toCall 164)])) :=
+  (EVM.runs_of_stock (by decide +kernel) leaf4_called_stock cd own :)
+
+theorem leaf4_walk_stock (cd : Call) :
     Returns cd leaf4WalkCode [leaf4 cd (cd 4) (cd 36) (cd 68) (cd 100) (cd 132) (cd 164)] :=
   Leaf4WalkArtifact.function cd
+
+/-- The same of the code with `walk` written out where it is called. -/
+theorem leaf4_walk_bytecode (cd : TxCall) (own : Own) :
+    EVM.Runs cd own leaf4WalkCode (EVM.ended own (.returns [leaf4 cd.toCall (cd.toCall 4) (cd.toCall 36) (cd.toCall 68) (cd.toCall 100) (cd.toCall 132) (cd.toCall 164)])) :=
+  (EVM.runs_of_stock (by decide +kernel) leaf4_walk_stock cd own :)
 
 /-- info: 'Hashes.leaf4_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
@@ -129,10 +158,15 @@ theorem leaf4_walk_bytecode (cd : Call) :
     of its steps. -/
 noncomputable def hopsCode : List Nat := HopsArtifact.code
 
+theorem hops_stock (cd : Call) :
+    Returns cd hopsCode [hops cd (cd 4) (cd 36) (cd 68) (cd 100)] :=
+  HopsArtifact.function cd
+
 /-- On every call the code returns `hops` of the call and its four
     argument words: the function as it is written, each walk a loop. -/
-theorem hops_bytecode (cd : Call) : Returns cd hopsCode [hops cd (cd 4) (cd 36) (cd 68) (cd 100)] :=
-  HopsArtifact.function cd
+theorem hops_bytecode (cd : TxCall) (own : Own) :
+    EVM.Runs cd own hopsCode (EVM.ended own (.returns [hops cd.toCall (cd.toCall 4) (cd.toCall 36) (cd.toCall 68) (cd.toCall 100)])) :=
+  (EVM.runs_of_stock (by decide +kernel) hops_stock cd own :)
 
 /-- info: 'Hashes.hops_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
