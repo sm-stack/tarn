@@ -39,6 +39,8 @@ inductive Arms where
   | relay (ok : Bool) (body : Ap)
   /-- SELFDESTRUCT. The body ends in the account that takes the balance. -/
   | destroy (body : Ap)
+  /-- Revert with a selector and the words after it. -/
+  | abort (body : Ap)
   | sel (test : Ap) (yes no : Arms)
   /-- `pre` ends in the first values of the carried words and the count.
       The index is variable `slot`, the carried words come after it. -/
@@ -233,6 +235,16 @@ private partial def graph (done : Exit) (ctx : Trie Nat) : Ap → Emit (Nat × F
     done ctx xs
   | _ => throw "unsupported ordered Ap operation"
 
+private def Arms.fails : Arms → Bool
+  | .abort _ => true
+  | _ => false
+
+-- Another choice, as a dispatcher makes. One with an error on a side is
+-- where a method starts that checks something.
+private def Arms.chooses : Arms → Bool
+  | .sel _ yes no => !(yes.fails || no.fails)
+  | _ => false
+
 -- `turn` holds, inside a loop, its carried words and the next index. A
 -- turn's arms end at the back edge, so none of them is a method.
 private def lowerArms (turn : Option (List Nat × Nat)) (env : Trie Nat) : Arms → Emit (Nat × Flow)
@@ -245,6 +257,10 @@ private def lowerArms (turn : Option (List Nat × Nat)) (env : Trie Nat) : Arms 
   | .relay ok body => graph (fun _ _ => do
       let id ← effect (if ok then "Relay" else "Bubble") []
       return (id,.relay ok)) env body
+  | .abort body => graph (fun _ xs => do
+      let sel::args := xs | throw "an error has a selector"
+      let id ← effect "Revert" xs
+      return (id,.revert (.typed sel args))) env body
   | .destroy body => graph (fun _ xs => do
       let [to] := xs | throw "SELFDESTRUCT takes an address"
       let id ← effect "SelfDestruct" [to]
@@ -283,8 +299,9 @@ private def lowerArms (turn : Option (List Nat × Nat)) (env : Trie Nat) : Arms 
       let (b,n) ← lowerArms turn ctx no
       modify fun g => {g with last := prev}
       let id ← effect "Select" [x,a,b]
-      if turn.isSome then return (id,.choose x y n)
-      return (id,.choose x (.method y) (if no matches .sel .. then n else .method n))) env preludeAp
+      -- An error is a way out of the arm it is in, and no arm of its own.
+      if turn.isSome || yes.fails || no.fails then return (id,.choose x y n)
+      return (id,.choose x (.method y) (if no.chooses then n else .method n))) env preludeAp
 
 def lowerMany (body : Arms) : Except String (Entry × Tarn.Graph) := do
   let ((out,p),g) ← (lowerArms none .nil body).run {}

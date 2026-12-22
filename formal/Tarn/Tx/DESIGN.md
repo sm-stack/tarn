@@ -511,6 +511,32 @@ and gives the checker five wrong states at the head.
 The older countdown loop of the generated fixtures is in
 [Countdown](Countdown.lean).
 
+### Custom errors
+
+`error! Short (held : U256) (asked : U256)` defines `Short a b`, the bytes
+that Solidity reverts with: `callData` of the selector and one word for each
+argument. An argument is an `Address`, a `Bool` or a `U256`. `Error` and
+`Panic` are names Solidity keeps. The bytes go to `throw` or to `Core.req`:
+
+```lean
+Core.req (decide (amount.val ≤ old.val)) (Short old amount)
+```
+
+The theorem names the bytes through `callData` in `Calls` and the literal
+`Short.selector`. Lean computes the selector while it elaborates, and
+`tarn inspect` and `tarn audit` compute it again in Rust from the signature.
+Other data than an `error!` or none is refused by the reader.
+
+The reader turns both into an `if` whose other side is `Link.abort`, and the
+graph has no node of its own for them: `Flow.revert` takes an `Input`, the
+type of what a call sends. `raises` checks the REVERT with the same
+`Input.lies` that a call uses. So the arguments are computed only on the side
+that fails. A guard with no data stays `Flow.require`, and `coalesce` joins
+only guards with equal data. It never crosses an error, which is a branch.
+
+[tests/errors](../../../tests/errors/README.md) has an error in each place a
+revert can stand, and what an error costs.
+
 ### Array arguments
 
 `uint256[]` and `address[]` decode to a `CallArray` of offset and length. The

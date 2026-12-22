@@ -1,12 +1,16 @@
-/- Layout and log declarations elaborate to literal slots, mapping paths
-   and event signatures. The structural reader checks the resulting terms. -/
-import Tarn.Tx.Actions
+/- Layout, log and error declarations elaborate to literal slots, mapping
+   paths and signatures. The structural reader checks the resulting terms. -/
+import Tarn.Tx.Calls
 import Tarn.Surface.PreludeABI
 
 namespace Tarn.Tx
 open Lean Elab Command
 
 initialize events : SimplePersistentEnvExtension (String × Name) (Array (String × Name)) ←
+  registerSimplePersistentEnvExtension { addEntryFn := Array.push, addImportedFn := Array.flatten }
+
+/-- The signature of each `error!`, the definition and its selector. -/
+initialize errors : SimplePersistentEnvExtension (String × Name × Name) (Array (String × Name × Name)) ←
   registerSimplePersistentEnvExtension { addEntryFn := Array.push, addImportedFn := Array.flatten }
 
 initialize accessors : SimplePersistentEnvExtension Name (Array Name) ←
@@ -185,6 +189,32 @@ elab "event! " id:ident args:("(" (&"indexed")? (ident <|> &"from" <|> &"to") " 
     let raw := names.pop
     elabCommand (← `(def $id $[($raw : Nat)]* (word : U256) : Tx Unit :=
       logWord [$topic, $raw,*] word))
+
+/-- A Solidity error of static values. `Short a b` is the bytes to revert
+    with, for `throw` and `Core.req`: the selector, then a word for each. -/
+elab "error! " id:ident args:("(" (ident <|> &"from" <|> &"to") " : " ident ")")* : command => do
+  let short := id.getId.getString!
+  if short == "Error" || short == "Panic" then throwErrorAt id "Solidity reserves the name {short}"
+  let mut types := #[]
+  let mut params := #[]
+  let mut names := #[]
+  let mut data := #[]
+  for arg in args, i in [:args.size] do
+    let f ← field ⟨arg.raw[3]⟩
+    let x := mkIdent (.mkSimple s!"field{i}")
+    types := types.push f.sol
+    params := params.push (← scalarType f.sol)
+    names := names.push x
+    data := data.push (← fieldWord f.sol x)
+  let sig := short ++ "(" ++ String.intercalate "," types.toList ++ ")"
+  let digest := ABI.keccak256 (sig.toUTF8.data.toList.map UInt8.toNat)
+  let sel := mkIdent (id.getId ++ `selector)
+  elabCommand (← `(abbrev $sel : Nat := $(quote (digest >>> 224))))
+  elabCommand (← `(def $id $[($names : $params)]* : List Nat := callData $sel [$data,*]))
+  expose id
+  let name (x : Ident) := liftCoreM <| realizeGlobalConstNoOverloadWithInfo x
+  let entry := (sig,← name id,← name sel)
+  modifyEnv fun env => errors.addEntry env entry
 
 -- A single dynamic string has a fixed offset, byte length and padded body.
 elab "abiString! " s:str : term => do

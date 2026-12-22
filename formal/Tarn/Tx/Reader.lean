@@ -203,6 +203,9 @@ private def txHead (e : Expr) : MetaM (Option ActionHead) := do
   if e.isAppOf ``Tx.relay || e.isAppOf ``Tx.bubble then
     isReply e.appArg!
     return some (.result e)
+  if e.isAppOfArity ``Link.abort 3 then
+    let ws := #[scalarArg (e.getArg! 1)] ++ (← txWords e.appArg!)
+    return some (.result (mkApp (mkConst ``Link.abort) (← mkListLit (mkConst ``Nat) ws.toList)))
   if e.isAppOfArity ``Tx.destroy 2 then
     return some (.result (mkApp2 (mkConst ``Tx.destroy) (e.getArg! 0) (scalarArg e.appArg!)))
   -- The image is no operand. The checker takes its length from the layout.
@@ -215,7 +218,7 @@ private def txHead (e : Expr) : MetaM (Option ActionHead) := do
     -- A failing final alternative is a guard on the last leaf.
     let b := e.appArg!.consumeMData
     if b.isAppOf ``throw || b.isAppOf ``MonadExceptOf.throw then
-      unless b.appArg!.consumeMData.isAppOf ``List.nil do throwError "expected empty fallback"
+      unless b.appArg!.consumeMData.isAppOf ``List.nil do throwError "a revert has no data or that of an error!"
       return some (.guard (← condition (e.getArg! 1)) (.lam `u (mkConst ``Unit) (e.getArg! 3) .default))
     return some (.result e)
   if e.isAppOf ``Pure.pure then
@@ -349,6 +352,9 @@ private partial def readArms (call : Expr) : ReadM Expr := do
     return mkApp4 (mkConst ``DAG.Arms.loop) pre (mkRawNatLit slot) body (← readArms (rest.beta #[a]))
   if t.isAppOf ``Tx.relay || t.isAppOf ``Tx.bubble then
     return mkApp2 (mkConst ``DAG.Arms.relay) (toExpr (t.isAppOf ``Tx.relay)) (← block #[])
+  if t.isAppOf ``Link.abort then
+    let xs ← items (← head #[] t.appArg!)
+    return mkApp (mkConst ``DAG.Arms.abort) (← block xs.toArray)
   if t.isAppOf ``Tx.destroy then
     let xs ← items (← head #[] (← mkListLit (mkConst ``Nat) [t.appArg!]))
     return mkApp (mkConst ``DAG.Arms.destroy) (← block xs.toArray)
@@ -390,7 +396,7 @@ elab "ordered_entry% " f:ident : term => do
 private partial def linkAction (cd hash eq s src : Expr) : MetaM Expr := do
   let e := src.headBeta.consumeMData
   if let .letE _ _ v body _ := e then return ← linkAction cd hash eq s (body.instantiate1 v)
-  if [``deploy,``Link.leave,``Tx.relay,``Tx.bubble,``Tx.destroy].any e.isAppOf then return ← mkEqRefl (mkApp2 e cd s)
+  if [``deploy,``Link.leave,``Tx.relay,``Tx.bubble,``Tx.destroy,``Link.abort].any e.isAppOf then return ← mkEqRefl (mkApp2 e cd s)
   if e.isAppOf ``Link.loop then
     let #[type,n,init,turn,rest] := e.getAppArgs | throwError "expected a loop"
     let inst ← synthInstance (← mkAppM ``Carried #[type])
@@ -542,7 +548,7 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) : CommandElabM Unit
         ``Query.size_eq,``Query.value_eq,``Query.view_eq,``Query.static_eq,``Query.codeSize_eq,
         ``Query.hash_eq,``Query.gas_eq,``Query.balance_eq,``Query.codeHash_eq,``Query.codeWords_eq,
         ``Query.replySize_eq,``Query.replyWord_eq,``Query.bubble_eq,``Query.succeed_eq,
-        ``Link.call_eq,``Link.callcode_eq,``Link.delegate_eq,``Link.static_eq,``Link.succeed_eq,``Link.bubble_eq,``Link.destroy_eq,``Link.create_eq,``Link.installed_eq,``Link.wide,
+        ``Link.call_eq,``Link.callcode_eq,``Link.delegate_eq,``Link.static_eq,``Link.succeed_eq,``Link.bubble_eq,``Link.abort_eq,``Link.abort_bind,``Link.abort_req,``Link.destroy_eq,``Link.create_eq,``Link.installed_eq,``Link.wide,
         ``decide_eq_true_eq,``Link.range,``Link.settled,``Link.stopped,``Link.split,
         ``Tx.bind_assoc,``Tx.pure_bind,``eq_self,``ite_true,``ite_false,``Bool.false_eq_true] do
       rules ← rules.addConst n

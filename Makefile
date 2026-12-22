@@ -21,7 +21,8 @@
 EXAMPLES := $(patsubst %/Makefile,%,$(wildcard examples/*/Makefile))
 # Require the ordered pipeline even if its Makefile is accidentally removed.
 TX_TESTS := tests/tx tests/erc20 tests/phaseb tests/vault tests/batch tests/erc721 tests/permit \
-  tests/calls tests/router tests/evm tests/create tests/factory tests/deployer tests/payouts
+  tests/calls tests/router tests/evm tests/create tests/factory tests/deployer tests/payouts \
+  tests/errors
 TESTS    := $(filter-out tests/fixtures $(TX_TESTS),$(patsubst %/Makefile,%,$(wildcard tests/*/Makefile))) $(TX_TESTS)
 ALL      := $(TESTS) $(EXAMPLES)
 # Goals of this file that `check` queues beside the directories.
@@ -32,7 +33,7 @@ LONGEST  := test examples/highlevel tests/array examples/clz tests/control \
   examples/rom tests/tx check-abi tests/do tests/phaseb tests/erc20 \
   tests/hash tests/batch tests/permit tests/erc721 tests/straight \
   tests/vault tests/router tests/factory tests/calls tests/evm tests/create \
-  tests/payouts tests/deployer tests/meaning
+  tests/payouts tests/errors tests/deployer tests/meaning
 QUEUE    := $(filter $(ALL) $(GOALS),$(LONGEST)) $(filter-out $(LONGEST),$(GOALS) $(ALL))
 
 CHECK_JOBS ?= 2

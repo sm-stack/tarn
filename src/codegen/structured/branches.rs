@@ -4,8 +4,8 @@ impl<'a> Emitter<'a> {
     /// The scheduler has stored every result. Nested forks have
     /// already returned on both sides and need no common suffix.
     pub(super) fn return_tail(&mut self, id: usize) -> u64 {
-        use crate::graph::Effect::{Bubble, Deploy, Relay, Return, SelfDestruct};
-        let LOp::Effect(end @ (Return | Deploy | Relay | Bubble | SelfDestruct), args, _) = self.low.ops[id] else { return 0 };
+        use crate::graph::Effect::{Bubble, Deploy, Relay, Return, Revert, SelfDestruct};
+        let LOp::Effect(end @ (Return | Deploy | Relay | Bubble | Revert | SelfDestruct), args, _) = self.low.ops[id] else { return 0 };
         // The operation itself is the exit.
         if end == SelfDestruct {
             self.cut("END");
@@ -19,6 +19,14 @@ impl<'a> Emitter<'a> {
             return 13;
         }
         let mut bytes = args.words().len() * 32;
+        if end == Revert {
+            // The selector is the last four bytes of the first word.
+            self.code.extend(push_bytes(U256::from(bytes - 28)));
+            self.code.extend([0x60, 28, 0xfd]);
+            self.steps += 3;
+            self.cut("END");
+            return 6;
+        }
         let mut copy = 0;
         if end == Deploy {
             // The image goes below the words. Nothing reads memory after.

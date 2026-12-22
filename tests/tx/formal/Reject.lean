@@ -71,8 +71,8 @@ theorem rejectPanic :
 
 -- Exercise a standalone revert at the empty-payload exit as well.
 theorem standaloneRevert :
-    check dispatch.read.nodes witness cuts code (.revert []) (cut 27 []) none = true ∧
-    check dispatch.read.nodes witness cuts code (.revert [1]) (cut 27 []) none = false :=
+    check dispatch.read.nodes witness cuts code (.revert (.words [])) (cut 27 []) none = true ∧
+    check dispatch.read.nodes witness cuts code (.revert (.words [0])) (cut 27 []) none = false :=
   by decide +kernel
 
 private def route (as : List Arm) :=

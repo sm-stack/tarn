@@ -171,7 +171,7 @@ private def focusId : Flow → Option Nat
   | .write _ x y _ => some (max x y)
   | .log xs .. => xs.head?
   | .ask _ (.words xs) .. => xs.head?
-  | .ask _ (.typed _ xs) .. => xs.head?
+  | .ask _ (.typed _ xs) .. | .revert (.typed _ xs) => xs.head?
   | .create _ _ (.plain (.words xs)) .. | .create _ _ (.image xs) .. => xs.head?
   | .reply i .. | .code i .. | .destroys i | .create i .. => some i
   | .look q .. => q.args.head?
@@ -208,8 +208,8 @@ def discover (a : Entry) (w : Witness) (code : List Nat) (image : Nat) :
         unless reverts w code r data do throw s!"revert payload at PC {r.pc}"
         let next ← discover a w code image p u goal turn
         pure {next with spans := (v.pc,f)::next.spans}
-      | .revert data => do
-        unless reverts w code t data do throw s!"revert at PC {t.pc}"
+      | .revert x => do
+        unless raises a.nodes w code t x do throw s!"revert at PC {t.pc}, {Gen.state t}"
         pure {}
       | .choose i y n => do
         let some (u,v) := fork a.nodes w code t i | throw s!"condition {i} at PC {t.pc}, {Gen.state t}"

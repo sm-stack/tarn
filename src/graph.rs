@@ -35,7 +35,8 @@ pub enum Form {
 /// Recover calls ecrecover and reverts where the call fails.
 /// Call, CallCode, Delegate and Static take the address, the value where
 /// there is one, the gas and the input, and answer with the status. Relay
-/// and Bubble end an arm with the bytes of the last reply.
+/// and Bubble end an arm with the bytes of the last reply, and Revert with
+/// four bytes of its first operand and the words after it.
 /// Create and Create2 take the value, the salt of CREATE2 and the initcode,
 /// and answer with the address, zero where the creation failed.
 /// CodeCopy(n) puts n words of an account's code in memory, from the byte
@@ -45,7 +46,7 @@ pub enum Form {
 pub enum Effect {
     Caller, Address, SLoad, SStore, TLoad, TStore, Log, LogWords(u8), Check, Panic, Finish, Select, Return,
     Carry, Head, Next(u32), Recover,
-    Call(Form), CallCode(Form), Delegate(Form), Static(Form), Create(Form), Create2(Form), CodeSize, ReplyWord, Relay, Bubble,
+    Call(Form), CallCode(Form), Delegate(Form), Static(Form), Create(Form), Create2(Form), CodeSize, ReplyWord, Relay, Bubble, Revert,
     Gas, Balance, CodeHash, BlobHash, CodeCopy(u8), CodeWord(u8), SelfDestruct,
     /// Word `i` of what follows the code and its image, and a return of
     /// the image with every operand after it. `Options::image` is its size.
@@ -68,7 +69,7 @@ impl Effect {
 
     /// Whether an arm ends here with what it returns or reverts with.
     pub fn exits(self) -> bool {
-        matches!(self, Effect::Return | Effect::Deploy | Effect::Relay | Effect::Bubble | Effect::SelfDestruct)
+        matches!(self, Effect::Return | Effect::Deploy | Effect::Relay | Effect::Bubble | Effect::Revert | Effect::SelfDestruct)
     }
 
     fn parse(s: &str, arity: usize) -> Self {
@@ -115,7 +116,7 @@ impl Effect {
             ("CodeSize", 1) => CodeSize, ("ReplyWord", 1) => ReplyWord,
             ("Gas", 0) => Gas, ("Balance", 1) => Balance, ("CodeHash", 1) => CodeHash,
             ("BlobHash", 1) => BlobHash, ("SelfDestruct", 1) => SelfDestruct,
-            ("Relay", 0) => Relay, ("Bubble", 0) => Bubble,
+            ("Relay", 0) => Relay, ("Bubble", 0) => Bubble, ("Revert", 1..) => Revert,
             ("Origin", 0) => Origin,
             ("GasPrice", 0) => GasPrice,
             ("BlockHash", 1) => BlockHash,

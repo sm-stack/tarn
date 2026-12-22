@@ -227,6 +227,35 @@ theorem input_ok {g w code cd} {ex : Extra} {s x pc off len n e m own} (v : Vali
     · simp only [step,p2]; rfl
     · simp only [step,p3]; rfl
 
+/-- REVERT with bytes that hold words. -/
+def raises (g : Nodes) (w : Witness) (code : List Nat) (s : CState) (x : Input) : Bool :=
+  match s.tags with
+  | .lit off :: len :: _ => (x.copied code s.pc).any fun pc =>
+      decide (opcode code pc = some (.base .revert,pc+1)) && x.lies g w s off len
+  | _ => false
+
+theorem raises_ok {z g w code cd} {ex : Extra} {s x} (v : Valid g w) (h : raises g w code s x = true) :
+    Resume w.low code cd ex s z fun e _ => .reverts (x.bytes cd.toCall (value g cd e)) := by
+  intro e own m _ he hm
+  simp only [raises] at h
+  split at h <;> try contradiction
+  rename_i off len ts tags
+  simp only [Option.any_eq_true,Bool.and_eq_true,decide_eq_true_eq,opcode_eq] at h
+  obtain ⟨pc,copied,dec,lies⟩ := h
+  replace dec := ex.fetch dec
+  have stack := hm.2.1
+  rw [tags] at stack
+  obtain ⟨o,_,eq,ho,h1⟩ := rel_cons stack
+  obtain ⟨n,_,rfl,hn,_⟩ := rel_cons h1
+  change o = off at ho
+  subst o
+  obtain ⟨mem,bytes,back⟩ := input_ok (own := own) v he hm hn copied lies
+  refine back _ ?_
+  rw [From]
+  refine ⟨1,?_⟩
+  simp only [segment,step,dec,eq,execute,baseStep,execI,← bytes]
+  rfl
+
 /-- The call instruction itself. The stack and the input are given. -/
 theorem asks_ok {code cd} {ex : Extra} {pc : Nat} {q : Ask} {v : Nat → Nat} {own : Own}
     {off len o : Nat} {rest : List Nat} {mem : Nat → Nat} {e : Kernel.Env} {j : Nat}

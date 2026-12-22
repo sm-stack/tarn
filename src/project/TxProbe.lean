@@ -60,7 +60,7 @@ def imports (env : Environment) (root : Name) (within : Array ModuleIdx) : CoreM
       modules := modules.push (n.toString, path.toString)
   IO.println s!"Tx imports {root} {(toJson modules).compress}"
 
-/-- The routes, dispatch tables and events of `modules`, and whether `target`
+/-- The routes, dispatch tables, events and errors of `modules`, and whether `target`
     is a registered table or reaches an ABI interpreter without one. -/
 def abi (env : Environment) (modules : Array ModuleIdx) (target : Name) : MetaM Unit := do
   let routes := rows Tarn.ABI.routes env modules
@@ -102,6 +102,16 @@ def abi (env : Environment) (modules : Array ModuleIdx) (target : Name) : MetaM 
     let some n ← getNatValue? d.value | throwError "invalid event topic {name}"
     let hex := (String.ofList (Nat.toDigits 16 n)).toLower
     topics := topics.push (signature, String.ofList (List.replicate (64 - hex.length) '0') ++ hex)
+  -- The bytes of an error have to begin with the selector that is reported.
+  let mut errors : Array (String × Nat) := #[]
+  for (signature, name, selector) in rows Tarn.Tx.errors env modules do
+    let some d := definition? env modules name | throwError "unknown error {name}"
+    let bytes := d.value.getLambdaBody
+    unless bytes.isAppOfArity ``Tarn.Tx.callData 2 && (bytes.getArg! 0).isConstOf selector do
+      throwError "invalid error {name}"
+    let some s := definition? env modules selector | throwError "unknown error selector {selector}"
+    let some n ← getNatValue? s.value | throwError "invalid error selector {selector}"
+    errors := errors.push (signature,n)
   -- Raw entries can wrap other definitions. Follow the compiled constants,
   -- including aliases, so raw_entry cannot opt an ABI interpreter out.
   let mut pending := if registered || target.isAnonymous then [] else [target]
@@ -117,7 +127,7 @@ def abi (env : Environment) (modules : Array ModuleIdx) (target : Name) : MetaM 
       break
     if let some (.defnInfo d) := env.find? n then
       pending := d.value.getUsedConstants.toList ++ pending
-  let report := Json.mkObj [("selectors", toJson selectors), ("doors", toJson doors), ("events", toJson topics),
+  let report := Json.mkObj [("selectors", toJson selectors), ("doors", toJson doors), ("events", toJson topics), ("errors", toJson errors),
     ("registered", toJson registered), ("uses_abi", toJson usesABI)]
   IO.println s!"Tx ABI {report.compress}"
 
