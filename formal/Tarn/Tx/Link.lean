@@ -1,6 +1,7 @@
 /- Structural link steps. These lemmas are checked against Actions. -/
 import Tarn.Tx.Actions
 import Tarn.Tx.Flow
+import Tarn.Tx.Immutable
 
 namespace Tarn.Tx
 open Surface
@@ -9,19 +10,25 @@ namespace DAG
 open Kernel
 
 -- Keep the symbolic operand last so reduction never peels successors
--- from the 256-bit modulus when evaluating a checked subtraction.
+-- from the 256-bit modulus or a power of two.
 private def scalar : Tarn.Op → List Nat → Nat
   | .sub, [x,y] => wsub x y
+  | .shl, [x,y] => wshl x y
+  | .or, [x,y] => wor x y
   | o, xs => o.eval xs
 
 private theorem scalar_eq (o : Tarn.Op) (xs : List Nat) : scalar o xs = o.eval xs := by
   unfold scalar
   split
   · simp [wsub,Op.eval,W,Nat.add_comm]
+  · simp [wshl,Op.eval,W]
+  · rfl
   · rfl
 
 -- For the reader equation reduce just the referenced nodes. Reducing
 -- evalFrom at each bind would materialize every unrelated method too.
+-- The kernel unfolds a taller word operation before it decides an `if`,
+-- so the test on the operands is a match.
 private def lookup (g : Nodes) (cd : TxCall) (hash : List Nat → Nat) (e : Kernel.Env) : Nat → Nat → Nat
   | 0, i => value g cd e i
   | n+1, i =>
@@ -32,9 +39,13 @@ private def lookup (g : Nodes) (cd : TxCall) (hash : List Nat → Nat) (e : Kern
     | some .value => cd.value % W
     | some (.wvar j) => e.word j
     | some (.keccak xs) =>
-      if allBelowB i xs then hash (xs.map (lookup g cd hash e n)) else value g cd e i
+      match allBelowB i xs with
+      | true => hash (xs.map (lookup g cd hash e n))
+      | false => value g cd e i
     | some (.op op xs) =>
-      if allBelowB i xs then scalar op (xs.map (lookup g cd hash e n)) else value g cd e i
+      match allBelowB i xs with
+      | true => scalar op (xs.map (lookup g cd hash e n))
+      | false => value g cd e i
     | _ => value g cd e i
 
 private theorem lookup_eq (g : Nodes) (cd : TxCall) (e : Kernel.Env) (n : Nat) :
@@ -92,6 +103,30 @@ theorem linked (a : Entry) (f : Tx (List Nat))
   unfold sourceRun Entry.run Entry.runWith Flow.run
   rw [show (fun e => lookup a.nodes cd cd.toCall.hashWords e a.nodes.length) = value a.nodes cd from
     funext fun e => lookup_eq _ _ e _]
+
+/-- The entry of an account whose code ends in `n` immutable words. -/
+def Entry.runData (a : Entry) (n : Nat) : Tx (List Nat) := fun cd => a.runWith [] (ownData n cd) cd
+
+theorem linkedData (a : Entry) (n : Nat) (f : Tx (List Nat))
+    (h : ∀ cd hash, Represents cd hash → ∀ s, f cd s = sourceRun a cd hash s ⟨[],[],ownData n cd⟩) :
+    f = a.runData n := by
+  funext cd s
+  rw [h cd cd.toCall.hashWords (pair cd)]
+  unfold sourceRun Entry.runData Entry.runWith Flow.run
+  rw [show (fun e => lookup a.nodes cd cd.toCall.hashWords e a.nodes.length) = value a.nodes cd from
+    funext fun e => lookup_eq _ _ e _]
+
+open Lean Meta in
+/-- The number of immutable words in an equation `f = read.runData n`. -/
+def runWords (eq : Name) : MetaM (Option Nat) := do
+  let some (_,_,rhs) := (← getConstInfo eq).type.eq? | throwError "expected an equation {eq}"
+  if rhs.isAppOf ``Entry.runData then getNatValue? rhs.appArg! else return none
+
+open Lean Meta in
+def runOf (eq : Name) (read : Ident) : MetaM Term := do
+  match ← runWords eq with
+  | none => `(($read).run)
+  | some n => `(($read).runData $(quote n))
 
 end DAG
 

@@ -186,8 +186,8 @@ third-party builds in isolation because Lake and Lean can execute project code.
 
 #### Stateful projects
 
-Set `kind = "tx"`, `name`, `entry` and optionally `constructor` and
-`optimizer_runs` in `Tarn.toml`. The Lake package in `formal/` supplies
+Set `kind = "tx"`, `name`, `entry` and optionally `constructor`,
+`immutables` (words after the deployed runtime) and `optimizer_runs` in `Tarn.toml`. The Lake package in `formal/` supplies
 `Main.lean` and `Statements.lean`. Reserve `Witness.lean`, `Witness.hex` and
 `Creation.lean` for generation.
 From the manifest directory run `tarn build`, `tarn verify`, `tarn inspect`
@@ -196,8 +196,10 @@ and `tarn audit [runtime]`. The default runtime is `out/Witness.hex`.
 1. **Statement definitions.** Read the entry and its dependencies, the
    shared definitions in `Lang.lean`, `Plain.lean`, `Core.lean`, `Evm.lean`,
    `Surface/Types.lean`, `Surface/Checked.lean`, the ABI definitions and
-   `Tarn.Tx` modules `Run`, `Machine`, `Actions` (including `boolWord`) and
-   `External`. For a constructor also read `Constructor` and, in `Image`,
+   `Tarn.Tx` modules `Run`, `Machine`, `Actions` (including `boolWord`, and
+   `fieldOf` and `withField` for fields that share a slot) and `External`. With
+   immutables also read `ownData` and `View.immutable` in `Immutable`: the
+   theorem assumes that the account's code is the runtime and then the words. For a constructor also read `Constructor` and, in `Image`,
    `codeArg`, `deploy`, `output`, `wordAt` and `returnedBytes`. The gasless model begins after message setup. There is
    no receive() support. Empty calldata reverts even with value.
    The types in `Run` are frozen as v2: a tree has one interaction form,
@@ -215,7 +217,7 @@ and `tarn audit [runtime]`. The default runtime is `out/Witness.hex`.
    Osaka refinement. Matching, Separation and Enabled remain hypotheses,
    along with funding for the exact execution result.
 
-Tx audit checks **66 pins** (27 stateless plus 39 additional). The
+Tx audit checks **67 pins** (27 stateless plus 40 additional). The
 additional pins include shared proof modules that introduce syntax or
 instances. The transitive `Tarn.Tx.Dispatch` guard has no proof-directory
 exception. Audit scans all project Lean sources under `formal/` outside

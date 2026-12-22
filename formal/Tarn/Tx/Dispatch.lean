@@ -66,10 +66,11 @@ elab "tx_dispatch " id:ident " [" fs:ident,+ "]" : command => do
   unless (← get).messages.hasErrors do
     elabCommand (← `(abbrev $(sub `ap) := $(sub `specialized.ap)))
     elabCommand (← `(abbrev $(sub `read) := $(sub `specialized.read)))
-    elabCommand (← `(theorem $(sub `stdCore) : $id = ($(sub `read)).run :=
+    let run ← liftTermElabM <| DAG.runOf (name ++ `specialized.stdCore) (sub `read)
+    elabCommand (← `(theorem $(sub `stdCore) : $id = $run :=
       Eq.trans $(sub `specialized.same) $(sub `specialized.stdCore)))
     elabCommand (← `(theorem $(sub `run_eq) (cd : TxCall) (pre : Own) :
-      ($(sub `read)).run cd pre = $id cd pre :=
+      $run cd pre = $id cd pre :=
         congrFun (congrFun (Eq.symm $(sub `stdCore)) cd) pre))
 
 elab "tx_encoded_call " source:ident runtime:ident : command => do
@@ -78,6 +79,14 @@ elab "tx_encoded_call " source:ident runtime:ident : command => do
   let distinct := mkIdent (`_root_ ++ name ++ `distinct)
   elabCommand (← `(theorem $(mkIdent `layoutsOK) : ABI.layoutsOK $table = true := by decide +kernel))
   let proof := mkIdent `bytecode
+  if let some n ← liftTermElabM <| DAG.runWords (name ++ `stdCore) then
+    elabCommand (← `(theorem $(mkIdent `encodedCall) {m : Method} {vs : List SolidityABI.AbiValue}
+        (mem : m ∈ $table) (ok : ABI.Canonical m vs) (cd : TxCall) (pre : Own)
+        (pay : m.payable = true ∨ cd.value = 0) {data : List Nat} (size : data.length = 32*$(quote n))
+        (own : cd.chain.codeAt (cd.self % 2^160) = $runtime ++ data) :
+        Runs (input m vs cd) pre ($runtime ++ data) (invoked m vs cd (input m vs cd) pre) :=
+      runs_encodeCall $distinct mem ok cd pre pay ($proof data size _ _ own)))
+    return
   elabCommand (← `(theorem $(mkIdent `encodedCall) {m : Method} {vs : List SolidityABI.AbiValue}
       (mem : m ∈ $table) (ok : ABI.Canonical m vs) (cd : TxCall) (pre : Own)
       (pay : m.payable = true ∨ cd.value = 0) :

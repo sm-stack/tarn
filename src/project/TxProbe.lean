@@ -115,7 +115,7 @@ def abi (env : Environment) (modules : Array ModuleIdx) (target : Name) : MetaM 
 
 /-- Check the compiled claim against `entry` of Main and the supplied bytes. -/
 def claim (compiled : Environment) (main : Array ModuleIdx) (entry : Name)
-    (length bytes : Nat) (creation : Option (Name × Nat × Nat)) : MetaM Unit := do
+    (length bytes immutables : Nat) (creation : Option (Name × Nat × Nat)) : MetaM Unit := do
   let some fn := definition? compiled main entry
     | throwError "expected a Tx definition from Main"
   let txType := mkApp (mkConst `Tarn.Tx.Tx) (mkApp (mkConst `List [0]) (mkConst `Nat))
@@ -126,10 +126,24 @@ def claim (compiled : Environment) (main : Array ModuleIdx) (entry : Name)
   let equal := Lean.Kernel.isDefEqGuarded compiled {}
   let code := mkApp2 (mkConst `Tarn.bytesOf) (mkRawNatLit length) (mkRawNatLit bytes)
   unless equal (mkConst `Verified.code) code do throwError "different compiled Tx runtime"
+  let words := mkApp (mkConst `List [0]) (mkConst `Nat)
+  let append (xs ys : Expr) := mkApp3 (mkConst `List.append [0]) (mkConst `Nat) xs ys
+  let equation (type x y : Expr) := mkApp3 (mkConst `Eq [1]) type x y
   let expected ← withLocalDeclD `cd (mkConst `Tarn.Tx.TxCall) fun cd =>
-    withLocalDeclD `pre (mkConst `Tarn.Tx.Own) fun pre =>
-      mkForallFVars #[cd, pre] (mkApp4 (mkConst `Tarn.Tx.Runs) cd pre code
-        (mkApp2 (mkConst entry) cd pre))
+    withLocalDeclD `pre (mkConst `Tarn.Tx.Own) fun pre => do
+      let run := mkApp2 (mkConst entry) cd pre
+      if immutables == 0 then
+        return ← mkForallFVars #[cd, pre] (mkApp4 (mkConst `Tarn.Tx.Runs) cd pre code run)
+      -- The account's own code is the checked bytes and then its words.
+      let self := mkApp2 (mkConst `Nat.mod) (mkApp (mkConst `Tarn.Tx.TxCall.self) cd) (mkRawNatLit (2^160))
+      let chain := mkApp (mkConst `Tarn.Call.chain) (mkApp (mkConst `Tarn.Tx.TxCall.toCall) cd)
+      withLocalDeclD `data words fun data => do
+        let size := equation (mkConst `Nat) (mkApp2 (mkConst `List.length [0]) (mkConst `Nat) data)
+          (mkRawNatLit (32*immutables))
+        let own := equation words (mkApp2 (mkConst `Tarn.Chain.codeAt) chain self) (append code data)
+        withLocalDeclD `size size fun size => withLocalDeclD `own own fun own =>
+          mkForallFVars #[data, size, cd, pre, own]
+            (mkApp4 (mkConst `Tarn.Tx.Runs) cd pre (append code data) run)
   unless thm.levelParams.isEmpty && equal thm.type expected do
     throwError "compiled Tx theorem has the wrong kernel type"
   let deps ← withEnv compiled (collectAxioms `Verified.bytecode)
@@ -138,7 +152,6 @@ def claim (compiled : Environment) (main : Array ModuleIdx) (entry : Name)
   IO.println s!"Verified.bytecode Tx kernel type checked {deps.toList}"
   let some (create,size,prologue) := creation | return
   -- The runtime's own bytes stand between the prologue and any arguments.
-  let words := mkApp (mkConst `List [0]) (mkConst `Nat)
   let some fn := definition? compiled main create
     | throwError "expected a constructor from Main"
   let createType ← mkArrow words (← mkArrow words txType)
@@ -150,8 +163,7 @@ def claim (compiled : Environment) (main : Array ModuleIdx) (entry : Name)
   unless equal (mkConst `Created.code) init do throwError "different compiled Tx constructor"
   let expected ← withLocalDeclD `args words fun args =>
     withLocalDeclD `cd (mkConst `Tarn.Tx.TxCall) fun cd =>
-    withLocalDeclD `pre (mkConst `Tarn.Tx.Own) fun pre => do
-      let append (xs ys : Expr) := mkApp3 (mkConst `List.append [0]) (mkConst `Nat) xs ys
+    withLocalDeclD `pre (mkConst `Tarn.Tx.Own) fun pre =>
       mkForallFVars #[args, cd, pre] (mkApp4 (mkConst `Tarn.Tx.Runs) cd pre
         (append init (append code args)) (mkApp4 (mkConst create) code args cd pre))
   unless thm.levelParams.isEmpty && equal thm.type expected do
@@ -162,7 +174,7 @@ def claim (compiled : Environment) (main : Array ModuleIdx) (entry : Name)
   IO.println s!"Created.bytecode Tx kernel type checked {deps.toList}"
 
 /-- Report on `target` as Main gives it, reading Main from `root`. -/
-def main (root target : Name) (claimed : Option (Nat × Nat × Option (Name × Nat × Nat))) : MetaM Unit := do
+def main (root target : Name) (claimed : Option (Nat × Nat × Nat × Option (Name × Nat × Nat))) : MetaM Unit := do
   let own ← getEnv
   imports own `Tarn.Tx.Dispatch (← closure own `Tarn.Tx.Dispatch)
   let env ← load root
@@ -174,9 +186,9 @@ def main (root target : Name) (claimed : Option (Nat × Nat × Option (Name × N
   let modules ← closure env `Main
   imports env `Main modules
   abi env modules target
-  if let some (length,bytes,creation) := claimed then
+  if let some (length,bytes,immutables,creation) := claimed then
     imports env root (← closure env root)
-    claim env modules target length bytes creation
+    claim env modules target length bytes immutables creation
 
 /-- Report on the tables of any one module. -/
 def inspect (root : Name) : MetaM Unit := do

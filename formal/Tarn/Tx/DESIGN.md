@@ -19,6 +19,8 @@ of the kernel checks in Statements. Run `tarn build [--runs N]` to generate
 `out/Witness.hex` and the Lake inputs `formal/Witness.{lean,hex}`.
 With `constructor = "create"` in the manifest it also writes
 `formal/Creation.lean` and `out/Creation.hex`, see [Constructors](#constructors).
+`immutables = n` says that `n` words follow the deployed runtime, see
+[Immutable words](#immutable-words).
 `tarn verify` checks the compiled claim and `tarn inspect [module]` prints
 selectors and event topics. `tarn audit [file|0xHEX]` additionally runs
 fresh replay. The standalone `--tx` audit and inspection forms still work
@@ -258,7 +260,7 @@ are checked U256 actions. Both arithmetic failures revert with the full
 6. From the fixture's Lake package, `tarn audit --tx dispatch Witness.hex --raw-entry`
    checks the literal and compiled runtime, kernel type, transitive proof
    dependencies and fresh replay. It reports the 27 stateless pins and
-   39 additional SHA-256 pins for the kernel language, checked
+   40 additional SHA-256 pins for the kernel language, checked
    surface, stateful semantics and simulation proofs. The reviewed
    [pins](../../../src/project/pins.rs) are independent of the project
    being audited. The dispatch closure requires pins even for proof
@@ -321,6 +323,59 @@ the arguments to it. `tarn audit` compares both parts with the Lean literals
 and checks the kernel type and axioms of `Created.bytecode`.
 [Osaka.Tx.creation_installs](../../../bridges/ethlib/Bridge/Create.lean)
 continues from the returned bytes to the installed code.
+
+### Immutable words
+
+[Immutable](Immutable.lean) expands `immutables! Config { admin : Address }`
+into a getter for each word and `Config.words`, the list a constructor body
+returns. The creation frame then returns `runtime ++ wordsBytes words`, by the
+`installs` rule. No byte of the runtime depends on the words, so one proof of
+the runtime serves every deployment.
+
+A getter reads the last `32*n` bytes of `cd.chain.codeAt cd.self`. In the
+runtime it is the `arg` rule of a constructor with an empty image, a CODECOPY
+at an offset past the checked code. `tx_segments` states for such an entry
+
+```
+data.length = 32*n → codeAt self = code ++ data →
+  Runs cd pre (code ++ data) (dispatch cd pre)
+```
+
+The second hypothesis is about the chain, like those of satellites, and must
+hold at each call. Under DELEGATECALL the running code is not the code of
+`self`, and the theorem says nothing. `immutable_word` turns the hypothesis
+into the word the constructor returned.
+
+`tarn verify` requires this form exactly when the manifest has `immutables`.
+`tarn audit` takes the runtime alone, or a deployed code whose last `32*n`
+bytes it prints as words. It cannot tell whether they are the intended ones.
+
+### Packed storage
+
+[Schema](Schema.lean) places fields from the low end of a word as Solidity
+does. A field alone in its slot is read and written as a word. Fields that
+share one are read as `fieldOf shift mask w` and written as
+`withField shift keep w v`, both in [Actions](Actions.lean). A setter is a
+fresh read, a mask and a write, and the ordered graph keeps each of them, so
+two setters of one slot store twice. A U8 through U248 field is a `U256` in
+the source. Its setter reverts with empty data when the value does not fit. A
+Bool is true for the field value 1 only, where solc takes any nonzero byte.
+
+The masks and shifts are graph constants that the reader takes from the
+source term, and the certificate ties each instruction to them. What they
+mean is proved apart from any artifact. [PackedProof](PackedProof.lean) has
+`field_same`, the written field reads the value, and `field_other`, a field
+sharing no bit with it reads what it did. Their layout hypotheses are closed
+and decided for each pair of fields.
+
+The [vault fixture](../../../tests/vault/README.md) uses both features.
+[Spec](../../../tests/vault/formal/Spec.lean) proves for each setter that the
+neighbours and all other slots stay, and for the constructor and one admin
+method that the words returned are those read.
+[Negative](../../../tests/vault/formal/Negative.lean) replaces a shift, a mask,
+a preserved neighbour, an offset or CODECOPY itself and the checker refuses.
+The [Osaka runner](../../../evmrun/examples/vault.rs) finds a difference from
+its model for these changes too, so none of them is an equivalent program.
 
 ### Osaka costs
 
@@ -389,8 +444,8 @@ reader folds each address into the previous slot using `E.hash2`.
 `event!` computes the signature topic during elaboration and emits a
 word with up to three indexed addresses. [The lock](../../../tests/erc20/storage.lock.json)
 records Solidity types, names, slots, offsets, widths and mapping bases.
-An independent solc probe checks the accepted layout. Fields that would
-share a word are rejected until the reader supports masked updates.
+An independent solc probe checks the accepted layout. No two fields here
+share a word, see [Packed storage](#packed-storage).
 
 The finite and infinite allowance branches both end in `moveTokens`.
 Only the finite branch debits allowance. Each later load reads the

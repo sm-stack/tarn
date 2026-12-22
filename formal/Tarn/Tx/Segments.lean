@@ -1,6 +1,6 @@
 /- Each cut proves its body for every incoming environment and store.
    Only previously checked cuts can discharge a nested method edge. -/
-import Tarn.Tx.Flow
+import Tarn.Tx.Link
 import Lean
 
 namespace Tarn.Tx.DAG
@@ -51,6 +51,20 @@ theorem segmented {a : Entry} {src w l code arms} (eq : src = a.run)
   have run := segmentedWith u hs h [] [] size.symm cd pre
   rwa [List.append_nil,List.append_nil] at run
 
+/-- With immutable words after the code. The account's own code is what
+    the source reads them from. -/
+theorem segmentedData {a : Entry} {src w l code arms n} (eq : src = a.runData n)
+    (u : upper a.nodes w = true) (hs : Checked a.nodes w code l.image arms)
+    (size : l.image = 0)
+    (h : checkWith (some arms) a.nodes w l code a.body (cut 0 []) none = true)
+    (data : List Nat) (words : data.length = 32*n) (cd pre)
+    (own : cd.chain.codeAt (cd.self % 2^160) = code ++ data) :
+    Runs cd pre (code ++ data) (src cd pre) := by
+  subst src
+  have run := segmentedWith u hs h [] data size.symm cd pre
+  unfold Entry.runData
+  rwa [ownData_eq words own]
+
 elab "tx_segments " source:ident runtime:ident w:ident l:ident states:ident "[" names:ident,* "]" : command => do
   let src ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo source
   let body := mkIdent (`_root_ ++ src ++ `read)
@@ -77,6 +91,12 @@ elab "tx_segments " source:ident runtime:ident w:ident l:ident states:ident "[" 
   elabCommand (← `(def $all : List Arm := [$ids,*]))
   elabCommand (← `(theorem $checked : checkWith (some $all) ($body).nodes $w $l $runtime
       ($body).body (cut 0 []) none = true := by decide +kernel))
+  if let some n ← liftTermElabM <| runWords (src ++ `stdCore) then
+    elabCommand (← `(theorem $bytecode (data : List Nat) (size : data.length = 32*$(quote n))
+        (cd : TxCall) (pre : Own) (own : cd.chain.codeAt (cd.self % 2^160) = $runtime ++ data) :
+        Runs cd pre ($runtime ++ data) ($source cd pre) :=
+      segmentedData (arms := $all) $eq $upperProof $proofs rfl $checked data size cd pre own))
+    return
   elabCommand (← `(theorem $bytecode (cd : TxCall) (pre : Own) :
       Runs cd pre $runtime ($source cd pre) :=
     segmented (arms := $all) $eq $upperProof $proofs rfl $checked cd pre))

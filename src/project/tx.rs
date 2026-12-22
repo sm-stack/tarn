@@ -9,6 +9,9 @@ pub(super) struct TxProject {
     name: String,
     entry: String,
     constructor: Option<String>,
+    /// How many words of the constructor follow the code in the account.
+    #[serde(default)]
+    immutables: usize,
     optimizer_runs: Option<u64>,
     #[serde(default)]
     raw_entry: bool,
@@ -75,10 +78,17 @@ impl TxProject {
                 }
                 let bytes = audit::input("../out/Witness.hex")?;
                 if let Some(actual) = supplied {
-                    audit::compare(&actual, &bytes)?;
+                    // Deployed code carries its immutable words, the build does not.
+                    let deployed = self.immutables > 0 && actual.len() == bytes.len() + 32 * self.immutables;
+                    let (code, words) = actual.split_at(if deployed { bytes.len() } else { actual.len() });
+                    audit::compare(code, &bytes)?;
+                    for (i, word) in words.chunks(32).enumerate() {
+                        println!("  immutable word {i} 0x{}", evmrun::to_hex(word));
+                    }
                 }
                 let creation = self.creation(&bytes)?;
-                audit::tx(&self.entry, self.raw_entry, &bytes, creation.as_ref(), cmd == "audit")
+                let claim = audit::Claim { code: &bytes, immutables: self.immutables, creation: creation.as_ref() };
+                audit::tx(&self.entry, self.raw_entry, claim, cmd == "audit")
             }
             _ => Err(
                 "Tx commands: build [--runs N], verify, inspect [module], audit [file|0xHEX]"
