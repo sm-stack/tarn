@@ -3,7 +3,8 @@
    the account holds what was returned, is the hypothesis `own`. -/
 import Statements
 import Tarn.Tx.Inverse
-import Tarn.Tx.PackedProof
+import Tarn.Tx.Rules
+import Tarn.Tx.Frame
 
 set_option maxRecDepth 16000
 
@@ -255,39 +256,10 @@ theorem deposit_result {cd : TxCall} {s t : Own} {a b total : U256} {admin : Add
     first t = (first s).set 3 (Vault.nonce.of (s.slot 0 % W) + 1) ∧ third t = [a.val,b.val] ∧
     t.slot 1 = total.val ∧ total.val ≤ cap.val ∧ total.val = s.slot 1 % W + a.val + b.val ∧
     ∀ q, q ≠ 0 → q ≠ 1 → q ≠ 2 → t.slot q = s.slot q := by
-  unfold deposit at h
-  obtain ⟨_,_,r,h1⟩ := ran h; cases r
-  obtain ⟨_,_,r,h2⟩ := ran h1; obtain ⟨_,rfl⟩ := required r
-  obtain ⟨nonce,_,r,h3⟩ := ran h2; cases r
-  obtain ⟨next,_,r,h4⟩ := ran h3; obtain ⟨step,rfl⟩ := added r
-  obtain ⟨_,s1,r1,h5⟩ := ran h4
-  obtain ⟨_,s2,r2,h6⟩ := ran h5
-  obtain ⟨_,s3,r3,h7⟩ := ran h6
-  obtain ⟨old,_,r,h8⟩ := ran h7; cases r
-  obtain ⟨part,_,r,h9⟩ := ran h8; obtain ⟨sum,rfl⟩ := added r
-  obtain ⟨total',_,r,h10⟩ := ran h9; obtain ⟨sum',rfl⟩ := added r
-  obtain ⟨_,_,r,h11⟩ := ran h10
-  rw [View.lift_eq,cap_apply own] at r; cases r
-  obtain ⟨_,_,r,h12⟩ := ran h11; obtain ⟨le,rfl⟩ := required r
-  obtain ⟨_,s4,r4,h13⟩ := ran h12; cases h13
-  obtain ⟨_,a1,b1⟩ := nonce_set r1
-  obtain ⟨_,a2,b2⟩ := low_set r2
-  obtain ⟨_,a3,b3⟩ := high_set r3
-  have e := stored r4
-  have b4 : ∀ q, q ≠ 1 → t.slot q = s3.slot q := Only.other e
-  clear h h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12
-  have f4 : first t = first s3 := by unfold first; rw [b4 0 (by decide)]
-  have f3 : first s3 = first s1 := by unfold first; rw [b3 0 (by decide),b2 0 (by decide)]
-  have t4 : third t = third s3 := by unfold third; rw [b4 2 (by decide)]
-  refine ⟨?_,?_,?_,of_decide_eq_true le,?_,?_⟩
-  · rw [f4,f3,a1,step]; rfl
-  · rw [t4,a3,a2]; rfl
-  · rw [e,put_slot]
-  · rw [sum',sum]
-    change s3.slot 1 % W + _ + _ = _
-    rw [b3 1 (by decide),b2 1 (by decide),b1 1 (by decide)]
-  · intro q n0 n1 n2
-    rw [b4 q n1,b3 q n2,b2 q n2,b1 q n0]
+  refine returnedWord total t h ?_
+  simp +contextual only [deposit, Vault.paused.get, Vault.nonce.get, Vault.nonce.set, Vault.low.set,
+    Vault.high.set, Vault.total.get, Vault.total.set, Run.wp_known (cap_apply own), first, third, List.set,
+    Vault.owner.of, Vault.paused.of, Vault.fee.of, Vault.nonce.of, Vault.low.of, Vault.high.of, tx_wp, tx_frame]
 
 /-- info: 'VaultSpec.deposit_result' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms deposit_result

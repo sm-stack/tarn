@@ -1,7 +1,8 @@
 /- Functional claims about the source of Verified.bytecode. No global
    assumption on Keccak, the initial balances or the rest of storage. -/
 import Statements
-import Tarn.Tx.Cases
+import Tarn.Tx.Rules
+import Tarn.Tx.Frame
 
 namespace TokenSpec
 open Tarn hiding dispatch
@@ -67,51 +68,12 @@ private theorem sub_apply (cd : TxCall) (s : Own) (x y : U256) :
   rw [Link.packSub]
   split <;> rfl
 
-private theorem add_apply (cd : TxCall) (s : Own) (x y : U256) :
-    (x + y : Tx U256) cd s =
-      if x.val + y.val < W then .pure (Link.credit x y) s
-      else .reverts (Surface.panicPayload 17) := by
-  change (Surface.Checked.add x y : Tx U256) cd s = _
-  unfold Surface.Checked.add
-  change ((if (x.val + y.val) % W < x.val then throw (Surface.panicPayload 17) else
-    pure (Surface.Checked.Operand.pack (wadd x.val y.val))) : Tx U256) cd s = _
-  rw [Link.packAdd]
-  have hx : x.val < W := x.bound
-  have hy : y.val < W := y.bound
-  by_cases ok : x.val + y.val < W
-  · rw [Nat.mod_eq_of_lt ok, ite_eq_left ok, ite_eq_right (by omega)]
-    rfl
-  rw [Nat.mod_eq_sub_mod (Nat.le_of_not_gt ok), Nat.mod_eq_of_lt (by omega),
-    ite_eq_right ok, ite_eq_left (by omega)]
-  rfl
-
 private theorem move_result (cd : TxCall) (s t : Own) (out : List Nat) (a b : Address) (n : U256) :
     moveTokens a b n cd s = .pure out t ↔
       CanMove cd s a.val b.val n.val ∧ out = [1] ∧ t = moved cd s a.val b.val n.val := by
-  simp only [moveTokens, Ledger.balances.get, Ledger.balances.set, View.lift_eq, View.bind_eq,
-    View.map_eq, View.slot_eq, Tx.bind_apply, mappingSlot, List.foldl,
-    Run.bind, readSlot, sub_apply, sstore, CanMove]
-  split
-  · rename_i low
-    simp only [Run.bind, reduceCtorEq, false_iff, key, balance]
-    omega
-  rename_i enough
-  have funds := Nat.le_of_not_gt enough
-  simp only [Run.bind, Tx.bind_apply, mappingSlot, List.foldl, write, Link.debit, checked_debit funds]
-  split
-  · rename_i static
-    simp only [Run.bind, reduceCtorEq, static, Bool.true_eq_false, false_and]
-  rename_i nonstatic
-  simp only [Run.bind, mappingSlot, List.foldl, readSlot, add_apply, Transfer.emit, logWords, wordsBytes, List.append_nil, Tx.emit, Tx.bind_apply,
-    Bool.not_eq_true _ |>.mp nonstatic, true_and, balance, key, funds, debit]
-  split
-  · rename_i fits
-    simp only [Run.bind, Tx.bind_apply, Tx.pure_apply, mappingSlot, List.foldl, write, ite_eq_right nonstatic, Link.credit,
-      Nat.mod_eq_of_lt fits, RunWith.pure.injEq, fits, true_and,
-      moved, debit, balance, key]
-    exact and_congr eq_comm eq_comm
-  · rename_i fails
-    simp only [Run.bind, reduceCtorEq, fails, false_and]
+  rw [returns_iff (by tx_silent [moveTokens, Ledger.balances.set, Transfer.emit])]
+  simp only [moveTokens, Ledger.balances.get, Ledger.balances.set, Transfer.emit, CanMove, moved,
+    TokenSpec.balance, debit, key, tx_wp, and_assoc, and_left_comm]
 
 private theorem addr_val {x : Nat} (h : x < 2^160) : (Address.ofWord x).val = x :=
   and_mask 160 x h
@@ -160,19 +122,26 @@ private theorem move_conservation (cd : TxCall) (s : Own) (a b n : Nat)
     balance cd t a + balance cd t b = balance cd s a + balance cd s b ∧
     ∀ k, k ≠ key cd a → k ≠ key cd b → t.slot k = s.slot k := by
   obtain ⟨_, funds, fits⟩ := h
-  constructor
-  · have bound : balance cd s a < W := Nat.mod_lt _ (by decide)
-    have small := Nat.mod_eq_of_lt (Nat.lt_of_le_of_lt (Nat.sub_le _ n) bound)
-    simp only [balance, debit, Own.slot, Own.sstore, put] at fits small funds
-    by_cases same : key cd a = key cd b
-    · simp only [balance, moved, debit, Own.slot, Own.emit, Own.sstore, put, ← same,
-        ite_true, small, Nat.sub_add_cancel funds, Nat.mod_mod]
-    · rw [ite_eq_right (Ne.symm same)] at fits
-      simp only [balance, moved, debit, Own.slot, Own.emit, Own.sstore, put, ite_eq_right same,
-        ite_eq_right (Ne.symm same), ite_true, small, Nat.mod_eq_of_lt fits]
-      omega
-  · intro k ha hb
-    simp only [moved, debit, Own.emit, Own.slot, Own.sstore, put, ite_eq_right ha, ite_eq_right hb]
+  by_cases same : key cd b = key cd a <;>
+    simp +contextual only [moved, TokenSpec.balance, debit, same, tx_frame,
+      @eq_comm _ (key cd a) (key cd b)] at funds fits ⊢ <;>
+    simp only [tx_frame, fits] <;> omega
+
+/-- What a transfer changes, when the slots that it touches differ. The hash is
+    a parameter of the model, so that they do is a hypothesis. -/
+theorem move_apart (cd : TxCall) (s t : Own) (out : List Nat) (a b : Address) (n : U256)
+    (apart : [Ledger.totalSupply, key cd a.val, key cd b.val].Pairwise (· ≠ ·))
+    (ok : moveTokens a b n cd s = .pure out t) :
+    balance cd t a.val = balance cd s a.val - n.val ∧ balance cd t b.val = balance cd s b.val + n.val ∧
+    t.slot Ledger.totalSupply = s.slot Ledger.totalSupply ∧
+    ∀ q, q ∉ [key cd a.val, key cd b.val] → t.slot q = s.slot q := by
+  obtain ⟨⟨_, funds, fits⟩, _, rfl⟩ := (move_result cd s t out a b n).mp ok
+  simp only [tx_apart] at apart
+  simp +contextual only [moved, TokenSpec.balance, debit, apart, tx_frame] at funds fits ⊢
+  exact Nat.mod_eq_of_lt fits
+
+/-- info: 'TokenSpec.move_apart' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms move_apart
 
 theorem conservation (cd : TxCall) (s t : Own) (out : List Nat)
     (_different : cd.sender ≠ cd.toCall 4) (safe : Separation cd)
@@ -258,11 +227,8 @@ theorem self_balance (cd : TxCall) (s t : Own) (out : List Nat)
     (same : cd.toCall 4 = cd.sender) (ok : transferAction cd s = .pure out t) :
     balance cd t cd.sender = balance cd s cd.sender := by
   obtain ⟨⟨_, _, _, funds, _⟩, _, rfl⟩ := (transfer_result cd s t out).mp ok
-  have bound : balance cd s cd.sender < W := Nat.mod_lt _ (by decide)
-  have debit := Nat.mod_eq_of_lt (Nat.lt_of_le_of_lt (Nat.sub_le _ (cd.toCall 36)) bound)
-  simp only [balance, Own.slot] at debit funds
-  simp only [balance, post, moved, TokenSpec.debit, same, Own.emit, Own.slot, Own.sstore, put,
-    ite_true, debit, Nat.sub_add_cancel funds, Nat.mod_mod]
+  simp only [TokenSpec.balance] at funds
+  simp only [TokenSpec.balance, post, moved, debit, same, tx_frame, Nat.sub_add_cancel funds]
 
 def limitKey (cd : TxCall) (owner spender : Nat) := hashPair cd spender (hashPair cd owner 3)
 
