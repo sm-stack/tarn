@@ -87,6 +87,12 @@ zero to seven words occupy consecutive 32-byte memory slots. From a
 fixture's `formal/` directory, `tarn inspect --tx Api` compares each
 elaborated topic with Rust Keccak of its signature. Omit `Api` for `Main`.
 
+`Core.req` and `if` take comparisons of words with `<`, `≤`, `>`, `≥`, `=`
+and `≠`, joined by `¬`, `∨` and `∧`, or by `!`, `||` and `&&` as flags. The
+graph tests one word for the whole condition, so both sides of an `∨` are
+evaluated. [Link](Link.lean) has one rule for all of them, `Test.words`. Any
+other condition is refused by name.
+
 The Tx adapter accepts static scalar arguments, `Bytes32` and a `uint8`
 among them, and [arrays](#array-arguments) of `U256` or `Address`. It returns
 either a `U256` or explicit ABI words. `abiString! "Tarn"` generates a literal

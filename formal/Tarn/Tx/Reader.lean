@@ -57,6 +57,65 @@ private partial def stateOf (type : Expr) (xs : List Expr) : MetaM Expr := do
       #[type.getArg! 0,type.getArg! 1,← stateOf (type.getArg! 0) (xs.take 1),← stateOf (type.getArg! 1) (xs.drop 1)]
   return mkApp (mkConst ``taggedWord) xs.head!
 
+/-! ### Conditions
+
+`Core.req` takes a Bool and `if` a Prop. Both are read as tests of words. -/
+
+/-- The proposition a flag decides, its instance and why. -/
+private partial def flagOf (b : Expr) : MetaM (Expr × Expr × Expr) := do
+  let b := b.consumeMData
+  if b.isAppOfArity ``Decidable.decide 2 && !(b.getArg! 0).getAppArgs.contains (mkConst ``Bool) then
+    return (b.getArg! 0,b.appArg!,← mkEqRefl b)
+  if b.isAppOfArity ``Bool.not 1 then
+    let (p,i,h) ← flagOf b.appArg!
+    return (mkNot p,mkApp2 (mkConst ``instDecidableNot) p i,mkApp4 (mkConst ``Link.flag_not) b.appArg! p i h)
+  if b.isAppOfArity ``Bool.or 2 || b.isAppOfArity ``Bool.and 2 then
+    let (p,i,h) ← flagOf (b.getArg! 0)
+    let (q,j,g) ← flagOf b.appArg!
+    let args := #[b.getArg! 0,b.appArg!,p,q,i,j,h,g]
+    if b.isAppOf ``Bool.or then
+      return (mkOr p q,mkApp4 (mkConst ``instDecidableOr) p q i j,mkAppN (mkConst ``Link.flag_or) args)
+    return (mkAnd p q,mkApp4 (mkConst ``instDecidableAnd) p q i j,mkAppN (mkConst ``Link.flag_and) args)
+  throwError "a condition compares words, or joins such tests with `!`, `||` and `&&`, not {b}"
+
+/-- The flag in `b = true`. -/
+private def isFlag? (p : Expr) : Option Expr :=
+  if p.isAppOfArity ``Eq 3 && (p.getArg! 0).isConstOf ``Bool && p.appArg!.isConstOf ``Bool.true then
+    some (p.getArg! 1) else none
+
+/-- A condition as the common reader takes it, without the tags of words. -/
+private partial def condition (p : Expr) : MetaM Expr := do
+  let p := p.consumeMData
+  if let some b := isFlag? p then return ← condition (← flagOf b).1
+  if p.isAppOfArity ``Not 1 then return mkNot (← condition p.appArg!)
+  if p.isAppOfArity ``Or 2 then return mkOr (← condition (p.getArg! 0)) (← condition p.appArg!)
+  if p.isAppOfArity ``And 2 then return mkAnd (← condition (p.getArg! 0)) (← condition p.appArg!)
+  if [``Eq,``Ne,``LT.lt,``LE.le,``GT.gt,``GE.ge].any p.isAppOf then
+    return mkApp2 p.appFn!.appFn! (scalarArg p.appFn!.appArg!) (scalarArg p.appArg!)
+  return p
+
+/-- The same condition as a `Link.Test`, which holds where it does by
+    unfolding. -/
+private partial def testOf (p : Expr) : MetaM Expr := do
+  let p := p.consumeMData
+  let join (c : Name) (a b : Expr) := mkApp2 (mkConst c) a b
+  let same : MetaM Expr := do
+    if ← isDefEq p.appArg! (mkRawNatLit 0) then return mkApp (mkConst ``Link.Test.zero) p.appFn!.appArg!
+    return join ``Link.Test.eq p.appFn!.appArg! p.appArg!
+  if p.isAppOfArity ``Not 1 then return mkApp (mkConst ``Link.Test.not) (← testOf p.appArg!)
+  if p.isAppOfArity ``Or 2 then return join ``Link.Test.or (← testOf (p.getArg! 0)) (← testOf p.appArg!)
+  if p.isAppOfArity ``And 2 then return join ``Link.Test.and (← testOf (p.getArg! 0)) (← testOf p.appArg!)
+  if p.isAppOfArity ``Eq 3 then return ← same
+  if p.isAppOfArity ``Ne 3 then return mkApp (mkConst ``Link.Test.not) (← same)
+  if p.isAppOfArity ``LT.lt 4 then return join ``Link.Test.lt (p.getArg! 2) p.appArg!
+  if p.isAppOfArity ``LE.le 4 then return join ``Link.Test.le (p.getArg! 2) p.appArg!
+  if p.isAppOfArity ``GT.gt 4 then return join ``Link.Test.lt p.appArg! (p.getArg! 2)
+  if p.isAppOfArity ``GE.ge 4 then return join ``Link.Test.le p.appArg! (p.getArg! 2)
+  throwError "no rule for the condition {p}"
+
+private def testProof (p t step : Expr) : MetaM Expr :=
+  mkExpectedTypeHint step (mkApp2 (mkConst ``Iff) p (mkApp (mkConst ``Link.Test.holds) t))
+
 -- A name for what the exporter knows and the pinned `Effect` does not.
 private def marked (n : Nat) (args : Array Expr) (k : Expr) : Option ActionHead :=
   some (.bind ``Effect.log (#[mkRawNatLit n] ++ args) k)
@@ -157,7 +216,7 @@ private def txHead (e : Expr) : MetaM (Option ActionHead) := do
     let b := e.appArg!.consumeMData
     if b.isAppOf ``throw || b.isAppOf ``MonadExceptOf.throw then
       unless b.appArg!.consumeMData.isAppOf ``List.nil do throwError "expected empty fallback"
-      return some (.guard (e.getArg! 1) (.lam `u (mkConst ``Unit) (e.getArg! 3) .default))
+      return some (.guard (← condition (e.getArg! 1)) (.lam `u (mkConst ``Unit) (e.getArg! 3) .default))
     return some (.result e)
   if e.isAppOf ``Pure.pure then
     let xs := e.appArg!.consumeMData
@@ -171,8 +230,7 @@ private def txHead (e : Expr) : MetaM (Option ActionHead) := do
   let step (op : Name) (args : Array Expr := #[]) (typed := false) :=
     some (ActionHead.bind op args (if typed then taggedCont k else k))
   if a.isAppOf ``Core.req && a.appArg!.consumeMData.isAppOf ``List.nil then
-    let b := a.appFn!.appArg!.consumeMData
-    if b.isAppOf ``decide then return some (.guard (scalarArg (b.getArg! 0)) k)
+    return some (.guard (← condition (← flagOf a.appFn!.appArg!).1) k)
   if a.isAppOf ``Core.callWord || a.isAppOf ``argument then
     let k := if a.isAppOf ``argument then taggedCont k else k
     if a.appArg!.hasExprMVar then return marked DAG.readCount #[scalarArg a.appArg!] k
@@ -261,9 +319,7 @@ private partial def readArms (call : Expr) : ReadM Expr := do
     let ap ← assembleAp (← get).items start (← apRet (xs.map valW))
     return ap.replace fun e => (varNo? e).map mkRawNatLit
   if t.isAppOfArity ``_root_.ite 5 then
-    let p := (t.getArg! 1).consumeMData
-    unless p.isAppOf ``Eq do throwError "expected an equality"
-    let c ← test (← mkEq (scalarArg p.appFn!.appArg!) (scalarArg p.appArg!))
+    let c ← test (← condition (t.getArg! 1))
     let pre ← block #[mkApp (mkConst ``Cnd.word) c]
     let parent ← get
     let yes ← readArms (t.getArg! 3)
@@ -374,11 +430,23 @@ private partial def linkAction (cd hash eq s src : Expr) : MetaM Expr := do
     return mkApp2 rule (← inferType pr).appArg! pr
   if e.isAppOfArity ``_root_.ite 5 then
     let p := (e.getArg! 1).consumeMData
-    unless p.isAppOf ``Eq do throwError "expected an equality in an ordered branch"
-    let args := #[cd, s, p.appFn!.appArg!, p.appArg!, e.getArg! 3]
     let b := e.appArg!.consumeMData
-    if b.isAppOf ``throw || b.isAppOf ``MonadExceptOf.throw then
-      return ← continueWith (mkAppN (mkConst ``Link.elseFail) args)
+    let reverts := b.isAppOf ``throw || b.isAppOf ``MonadExceptOf.throw
+    unless p.isAppOf ``Eq && (isFlag? p).isNone do
+      let (t,is) ← match isFlag? p with
+        | some b => do
+          let (q,i,h) ← flagOf b
+          let t ← testOf q
+          pure (t,← testProof p t (mkApp4 (mkConst ``Link.flag_is) b q i h))
+        | none => do
+          let t ← testOf p
+          pure (t,← testProof p t (mkApp (mkConst ``Iff.refl) p))
+      let yes ← linkAction cd hash eq s (e.getArg! 3)
+      let no ← if reverts then mkEqRefl (mkApp2 b cd s) else linkAction cd hash eq s b
+      return mkAppN (mkConst ``Link.split_on) #[cd,s,t,p,e.getArg! 2,is,e.getArg! 3,b,
+        (← inferType yes).appArg!,(← inferType no).appArg!,yes,no]
+    let args := #[cd, s, p.appFn!.appArg!, p.appArg!, e.getArg! 3]
+    if reverts then return ← continueWith (mkAppN (mkConst ``Link.elseFail) args)
     let yes ← linkAction cd hash eq s (e.getArg! 3)
     let no ← linkAction cd hash eq s b
     return mkAppN (mkConst ``Link.branch)
@@ -389,7 +457,14 @@ private partial def linkAction (cd hash eq s src : Expr) : MetaM Expr := do
   let k := e.appArg!.consumeMData
   if a.isConstOf ``caller then return ← continueWith (mkApp3 (mkConst ``Link.sender) cd s k)
   if a.isAppOf ``Core.req then
-    let p := (a.appFn!.appArg!.consumeMData.getArg! 0).consumeMData
+    let b := a.appFn!.appArg!.consumeMData
+    let (p,i,same) ← flagOf b
+    let p := p.consumeMData
+    -- A lone comparison has a rule of its own.
+    unless b.isAppOf ``Decidable.decide && [``Eq,``LT.lt,``LE.le].any p.isAppOf do
+      let t ← testOf p
+      return ← continueWith (mkAppN (mkConst ``Link.required)
+        #[cd,s,t,p,i,b,same,← testProof p t (mkApp (mkConst ``Iff.refl) p),k])
     let x := p.appFn!.appArg!
     let y := p.appArg!
     if p.isAppOf ``Eq && (← isDefEq y (mkRawNatLit 0)) then

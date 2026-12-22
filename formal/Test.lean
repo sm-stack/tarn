@@ -22,5 +22,6 @@ import Test.SurfaceAbiTest
 import Test.SurfaceSafetyTest
 import Test.SwarTest
 import Test.TxTest
+import Test.Tx.Conditions
 import Test.TypesTest
 import Test.WordCopyTest
