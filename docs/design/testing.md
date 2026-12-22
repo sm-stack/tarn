@@ -136,6 +136,12 @@ preserved regions, route counts and damaged dependencies.
 `split_pgo_replays_and_pins_each_winner` checks the selected linked files.
 A split without manifest cases must also work using static costs.
 
+The `claim` tests of `src/project/security.rs` build theorems whose
+statements hide a condition in a definition, an instance or a notation, and
+theorems that rest on a missing proof, compiled code or an axiom. The latter
+must fail. They live in a temporary package, and no test names a line count
+of a library file.
+
 Keep CLI coverage for `tarn inspect`, `calldata_file` in tests and
 benchmarks, a returned allocation and a prefix product without explicit
 frames or a profile. The `h1a_` cases include resource wraparound,

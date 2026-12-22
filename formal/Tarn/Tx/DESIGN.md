@@ -67,6 +67,51 @@ writes in the current frame. `View.caller` reads the immediate sender,
 while `View.origin` reads the transaction origin. `View.blockhash` uses the
 frame's ancestor lookup and `View.selfbalance` includes incoming value.
 
+## Stateless and stateful side by side
+
+| | Stateless | Stateful |
+| --- | --- | --- |
+| Source | `Pure α`: a `Call` to a value or a revert | `View α` and `Tx α`: a `TxCall` and an `Own` to a `Run` |
+| Semantics | [Evm](../Evm.lean): `Runs cd code out`, where `out : Outcome` | [Machine](Machine.lean): `Runs cd pre code run`, where `run` is a tree that goes on at each `ask` for every answer |
+| Compiler theorem | `Verified.bytecode`, for every `cd`, and `Verified.encodedCall` | `Verified.bytecode`, for every `cd` and `pre`, `Created.bytecode` for a constructor, and `tx_encoded_call` |
+| Claim of a user | `OnSuccess`, `Succeeds`, `Refines`, `RefinesTotal` of [Spec](../Spec.lean) | `Run.wp allowed run post` of [Answers](Answers.lean) |
+| Its proof | `vcgen` with the `@[spec]` rules of [CoreSpec](../CoreSpec.lean) | `simp only [f, tx_wp, tx_frame]`, see [Claims about a source](#claims-about-a-source) |
+| From source to code | `Succeeds.runs`, `OnSuccess.returns` | `External.encodedCall_wp` |
+| Loops | `vcgen invariants` with a predicate of index, state and call, `forLoop_spec` | `Run.wp_forIn` with an invariant `I` and an exit predicate `Q`, where `I` has to survive answers |
+| Errors | `error!` with `throw` or `require!`, claimed by `RevertsWhen` and its payload | `error!` with `throw` or `Core.req`, claimed in `post`, which ranges over `Resolved`: `reverts`, `halts`, `raw` and `destroys` |
+| Assumed of the world | Hash, precompiles and `codeAt` in `cd.chain` | The same, the `allowed` answers and any `Pairwise` slots in the statement |
+| Axioms of a user's claim | `Classical.choice` comes in with `Std.WP` | None beyond `[propext, Quot.sound]` without `Triples` |
+| Audit | `tarn audit`, 27 pins | `tarn audit`, 76 pins, and the import closure of Main |
+| Reading list | `tarn inspect --claim Main.f`, `Spec.f` or `Statements.Verified.bytecode` | `tarn inspect --claim Spec.f`, `Statements.Verified.bytecode` or `Statements.Created.bytecode` |
+
+### What a claim says and rests on
+
+`tarn inspect --claim <Module.theorem>` is one command for both. The name is
+the module and then the theorem, private or not, with its namespace. The
+module's name need not be repeated if the namespace begins with it.
+
+`closure` answers what an auditor has to read. It starts from the type of the
+theorem and enters definitions, instances, inductive types with their
+constructors and recursors, and the bodies of opaque constants. A theorem met
+there gives its type and not its proof, which cannot change what is said. Each
+module comes with its lines and with those that the constants stand on. A
+module counts as pinned only if the hash of its file is the pin, so an edited
+one is named as such. Every constant that is neither pinned nor Lean's is
+listed under WARNING with its place and the constant that led to it. That
+includes this library's own unpinned modules, such as Answers. An axiom or
+opaque constant in the statement is named wherever it comes from.
+
+`axioms` enters every proof under the theorem and does not take the list that
+an object file carries for `#print axioms`. What is not allowed is an error
+and not a warning. The allowed set decides, since Lean 4.36 mints an axiom of
+its own for each `native_decide`. `Classical.choice` is reported either way,
+allowed for a user's claim and refused for one in `Verified` or `Created` or
+under `--strict-axioms`.
+
+The command loads modules as data and replays no proof. It cannot tell whether
+an environment was filled past the kernel, which `leanchecker --fresh` does.
+It lists what is to be read and does not judge whether it says what was meant.
+
 ## External methods and typed actions
 
 Import `Tarn.Tx.Dispatch`. See the [explicit](../../../tests/tx/formal/Api.lean)
@@ -740,6 +785,10 @@ arithmetic has to be named.
 allowed answers of a `Triple` come from an instance that its statement does
 not show. Use one inside a proof and leave it by `runTriple`. No Spec of a
 project uses `Triples` yet, and questions and loops have no triple.
+
+The rules of `tx_wp` and `tx_frame` rewrite the Specs of all projects. After
+an edit to one of them run `make check-tx`: `lake build Tarn Test` alone does
+not build a Spec.
 
 A claim starts in one of three ways. `returnedWord` and `returnedWords` take
 `f cd s = .pure a t` and leave a goal in `Run.wp`. `returns_iff` turns the

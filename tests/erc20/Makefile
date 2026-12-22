@@ -8,6 +8,8 @@ SOLADY_SHA := 0b96ce470f2ab3facccaa56c7aa9dd244dffb967ac9331f0747b5ad1c68f203d
 
 check: tamper
 	cd formal && lake build +Spec +Negative +Dependencies
+	$(TARN) inspect --claim Spec.TokenSpec.move_result --strict-axioms
+	$(TARN) inspect --claim Statements.Verified.bytecode
 	$(RUN)
 
 # Change the first byte of the constructor, then the last of its runtime.

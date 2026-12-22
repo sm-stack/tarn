@@ -769,6 +769,16 @@ macro. Compare the printed ABI with the interface your callers use.
 Read the expanded entry and its dependencies, including generated guards
 and return encoders. Check the reported axioms.
 
+For a theorem, `tarn inspect --claim Main.scan_correct` lists every
+definition and instance that its statement reaches, with the lines of each
+module, and warns of each one outside the pinned library. Put the module
+first: `Main`, a module under `src/`, or `Statements` for
+`Statements.Verified.bytecode` after `tarn verify`. The command exits with
+an error if the proof rests on an axiom other than `propext`, `Quot.sound`
+and `Classical.choice`. `--strict-axioms` refuses `Classical.choice` too.
+It replays no proof, which `tarn audit` does for the theorems listed in
+`Tarn.toml`.
+
 The **Safety notes (unchecked & wrapping)** section points to source
 locations for `unchecked do`, wrapping `Word` uses, wrapping operators and
 unchecked reads.

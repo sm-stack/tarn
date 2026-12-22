@@ -2,6 +2,7 @@
 mod audit;
 mod cache;
 mod cases;
+mod closure;
 mod deploy;
 mod diag;
 mod doctor;
@@ -54,6 +55,8 @@ const HELP: &str = "Usage: tarn <command> [options]
   check    Elaborate the entry and check the supported subset without generating bytecode or proofs
   inspect  Print the expanded Lean entry, its dependencies, axioms, ABI and safety notes
            With --tx [module], check selectors and event topics in a Lake package
+           With --claim <Module.theorem> [--strict-axioms], list every definition that the
+           theorem's statement reaches and fail on any axiom outside the allowed set
   Tx       Set kind = \"tx\" and entry in Tarn.toml for build, verify, inspect and audit
   audit    Recheck the proof and compare deployed runtime bytes with Verified.code
   ship     Run check, test, build, inspect, verify and audit in order
@@ -838,6 +841,11 @@ fn execute(args: &[String]) -> Result<()> {
     if matches!(cmd.as_str(), "-h" | "--help") || rest == ["--help"] {
         println!("{HELP}");
         return Ok(());
+    }
+    if cmd == "inspect" {
+        if let Some(claim) = closure::request(rest)? {
+            return claim.execute();
+        }
     }
     if cmd == "inspect" && rest.first().is_some_and(|s| s == "--tx") {
         return match rest {
