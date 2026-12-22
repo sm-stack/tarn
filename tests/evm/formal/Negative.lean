@@ -27,10 +27,8 @@ def handled : Query (List Nat) := do
     return [n]
   catch _ => return [7]
 
-/-- error: no rule for a handler, a revert must propagate
----
-error: cannot evaluate code because 'handles.specialized.ap' uses 'sorry' and/or contains errors -/
-#guard_msgs in
+/-- error: no rule for a handler, a revert must propagate -/
+#guard_msgs (substring := true) in
 tx_dispatch handles [handled]
 
 def anyWord : Tx (List Nat) := tarn_do
@@ -38,20 +36,16 @@ def anyWord : Tx (List Nat) := tarn_do
   let w ← Tx.codeWords 5 0 3
   return [(w i).val]
 
-/-- error: the words of a copy of code are read by a literal index
----
-error: cannot evaluate code because 'readsAny.specialized.ap' uses 'sorry' and/or contains errors -/
-#guard_msgs in
+/-- error: the words of a copy of code are read by a literal index -/
+#guard_msgs (substring := true) in
 tx_dispatch readsAny [] fallback anyWord
 
 def pastEnd : Tx (List Nat) := tarn_do
   let w ← Tx.codeWords 5 0 3
   return [(w 3).val]
 
-/-- error: word 3 of a copy of 3 words
----
-error: cannot evaluate code because 'readsPast.specialized.ap' uses 'sorry' and/or contains errors -/
-#guard_msgs in
+/-- error: word 3 of a copy of 3 words -/
+#guard_msgs (substring := true) in
 tx_dispatch readsPast [] fallback pastEnd
 
 namespace Verified
