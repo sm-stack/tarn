@@ -24,7 +24,7 @@ TX_TESTS := tests/tx tests/erc20 tests/phaseb
 TESTS    := $(filter-out tests/fixtures $(TX_TESTS),$(patsubst %/Makefile,%,$(wildcard tests/*/Makefile))) $(TX_TESTS)
 ALL      := $(TESTS) $(EXAMPLES)
 # Goals of this file that `check` queues beside the directories.
-GOALS    := test check-abi
+GOALS    := check-abi
 # The longest first, so that none is left to run alone at the end. The
 # order decides only the time: what is not listed runs last.
 LONGEST  := test examples/highlevel tests/array examples/clz tests/control \
@@ -75,8 +75,7 @@ rules: build test lean opcodes
 # Build first what several of the queue use, so that no two write it at
 # once: the binaries, the library, the test programs, and the packages
 # under tests/fixtures/legacy that both tests/do and tests/fixtures require.
-prepare: build lean opcodes
-	cargo test --release --workspace --no-run
+prepare: build test lean opcodes
 	cargo test --release --test project --no-run
 	cd tests/fixtures && lake build
 
