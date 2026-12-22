@@ -505,6 +505,55 @@ fn an_arm_without_words_ends_in_stop() {
 }
 
 #[test]
+fn a_method_has_a_schedule_of_its_own() {
+    // Arrange: a dispatch on the first word to two methods and a third arm.
+    // Each stores something else and returns it.
+    let (low, words) = lowered_with_stops("W 0\nW 32\nwmul 1 1\nwadd 2 0\neffect SStore - 1 3\neffect Return 4 3\n\
+        wadd 1 1\nwmul 6 1\neffect SStore - 0 7\neffect Return 8 7\neffect Return - 1\nU 2\nS 0 11\nU 1\nS 0 13\n\
+        effect Select - 12 9 10\neffect Select - 14 5 15\nO 16\n", true);
+    let lay = |arm_forms| {
+        let options = Options { pressure: true, arm_forms, ..Options::default() };
+        emit_structured(&low, &words.places, &options, 0).unwrap()
+    };
+    let given = lay([0; 32]);
+    let mut second = [0; 32];
+    second[1] = 1;
+
+    // Act
+    let mixed = lay(second);
+
+    // Assert: the other arm is as it was.
+    assert!(given.methods.len() >= 2);
+    assert_eq!(given.methods.len(), mixed.methods.len());
+    assert_eq!((given.methods[0].size, &given.methods[0].returns), (mixed.methods[0].size, &mixed.methods[0].returns));
+    for built in [&given, &mixed] {
+        for (kind, x, value) in [(0u64, 5u64, 25u64), (1, 5, 50), (3, 5, 5)] {
+            let input = [kind, x].map(|w| U256::from(w).to_be_bytes::<32>()).concat();
+            let (out, _) = evmrun::World::new(&built.linked()).transact(Default::default(), U256::ZERO, &input);
+            assert_eq!(out.output().unwrap().as_ref(), U256::from(value).to_be_bytes::<32>());
+        }
+    }
+}
+
+#[test]
+fn a_mix_of_schedules_is_priced_with_the_code() {
+    // Arrange
+    let with = |returns: &[u32]| {
+        let (_, _, built) = laid("W 0\nW 32\neffect SStore - 1 0\neffect Return 2\neffect Return - 1\neffect Select - 0 3 4\nO 5\n");
+        Structured { methods: vec![Method { size: 0, returns: returns.to_vec() }], ..built }
+    };
+    let base = with(&[100, 100]);
+
+    // Assert: a way may get dearer by less than another gains, and no more.
+    assert!(with(&[90, 105]).improves_ways(&base, 200));
+    assert!(!with(&[90, 110]).improves_ways(&base, 200));
+    assert!(!with(&[90]).improves_ways(&base, 200));
+    let mut deeper = with(&[90, 105]);
+    deeper.top += 1;
+    assert!(!deeper.improves_ways(&base, 200));
+}
+
+#[test]
 fn a_turn_carries_its_words_and_keeps_what_was_there() {
     // Arrange: sum i * x * x for i < n, with every sum stored at slot i.
     // The square comes before the loop and every turn reads it.
@@ -1158,7 +1207,7 @@ fn leaving_preserves_both_spill_maps_for_the_continuing_arm() {
         failure: None, stubs: Vec::new(), reverts: Vec::new(), minus: None, delayed: HashMap::new(), position: (0..4).collect(), inverse: &HashMap::new(),
         shifts: HashMap::new(), p: 7, ops: vec![vec![]; 4], tables: vec![], shapes: vec![],
         turns: vec![], data: vec![], refs: vec![], region: vec![0; 4], arms: HashMap::from([(3, (1, 2))]),
-        pins: HashSet::new(), offsets: HashMap::new(), pairs: HashMap::new(), paths: vec![],
+        pins: HashSet::new(), offsets: HashMap::new(), pairs: HashMap::new(), paths: vec![], methods: vec![], forms: &crate::codegen::forms(&opt), spine: (0, 0),
         required: vec![], asks: HashMap::new(), asked: HashMap::new(), members: HashMap::from([(3, vec![3])]),
         led: HashSet::new(), loose: HashSet::new(), together: false, trace: vec![vec![]], loops: vec![],
         first: HashMap::new(), code: vec![], relocs: vec![], fixups: vec![], labels: vec![usize::MAX],

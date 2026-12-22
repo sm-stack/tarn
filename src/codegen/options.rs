@@ -128,6 +128,9 @@ pub struct Options {
     pub reduce: bool,
     /// Competing layout using demand-driven DAG scheduling.
     pub pressure: bool,
+    /// How each arm of an ordered frame's dispatch is scheduled, by its
+    /// depth (`forms`): 0 as the dispatch is.
+    pub arm_forms: [u8; 32],
     /// Split cheap live ranges in the pressure layout.
     pub remat: bool,
 }
@@ -186,6 +189,7 @@ impl Default for Options {
             external_rom: false,
             reduce: false,
             pressure: false,
+            arm_forms: [0; 32],
             remat: false,
         }
     }
@@ -284,6 +288,23 @@ pub fn stricter(opt: &Options, spent: u64) -> Result<Options, Option<&'static st
         limit: STRICT_TIMES * spent.max(100_000),
         ..*opt
     })
+}
+
+/// The schedules an arm of an ordered frame's dispatch may have: as given,
+/// without `pressure`, that with no copy of a last read or with swaps to any
+/// depth, and with cheap words made again. An arm that has a loop may first
+/// drop what is dead on top, which `DROPS` more says.
+pub const DROPS: u8 = 8;
+
+pub(crate) fn forms(opt: &Options) -> [Options; 5] {
+    let plain = Options { pressure: false, remat: false, ..*opt };
+    [
+        *opt,
+        plain,
+        Options { strict: true, ..plain },
+        Options { max_swap: WIDE_SWAP, ..plain },
+        Options { pressure: true, remat: true, ..*opt },
+    ]
 }
 
 /// The builds to try after one as given that did `spent` work, each with

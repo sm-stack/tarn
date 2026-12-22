@@ -212,6 +212,8 @@ pub struct Structured {
     /// up to the REVERT of each requirement, and through each side of each
     /// branch to where the two meet.
     pub paths: Vec<u32>,
+    /// The arms of an ordered frame's dispatch, from the first test on.
+    pub methods: Vec<Method>,
     /// Places in `code` holding a two-byte offset into this code itself: a
     /// jump's target, the address a call returns to. They move with the code.
     pub jumps: Vec<usize>,
@@ -314,6 +316,22 @@ fn raise(steps: &mut [Step], by: u32) {
             }
             Step::Ways => {}
         }
+    }
+}
+
+/// An arm of the dispatch of an ordered frame: its bytes, and what each of
+/// its ways through costs up to where it returns.
+#[derive(Clone, Default, Debug)]
+pub struct Method {
+    pub size: usize,
+    pub returns: Vec<u32>,
+}
+
+impl Method {
+    /// Its part of what `runs` calls of each of `ways` ways cost with the
+    /// code of the whole.
+    pub fn price(&self, runs: u64, ways: usize) -> u64 {
+        self.returns.iter().map(|&g| u64::from(g)).sum::<u64>() * runs + (self.size * 200 * ways) as u64
     }
 }
 
@@ -542,6 +560,19 @@ impl Structured {
             && self.loops_at.iter().zip(&old.loops_at).all(|(a, b)| a.1 <= b.1)
             && (self.gas < old.gas || self.code.len() < old.code.len() || self.turns != old.turns)
             && no_way_dearer(self, old)
+    }
+
+    /// No call of an ordered frame takes two of its methods. Take what is
+    /// cheaper for all ways that return together, with the code, though
+    /// one way gets a little dearer.
+    pub fn improves_ways(&self, old: &Self, runs: u64) -> bool {
+        let ways: usize = self.methods.iter().map(|m| m.returns.len()).sum();
+        let price = |s: &Self| s.methods.iter().map(|m| Method { size: 0, ..m.clone() }.price(runs, ways)).sum::<u64>()
+            + (s.linked().len() * 200 * ways) as u64;
+        ways > 0 && self.memory_end <= old.memory_end && self.top <= old.top
+            && self.methods.len() == old.methods.len()
+            && self.methods.iter().zip(&old.methods).all(|(a, b)| a.returns.len() == b.returns.len())
+            && price(self) < price(old)
     }
 
     /// With one unconditional, fixed-count loop compare the actual
@@ -906,6 +937,12 @@ struct Emitter<'a> {
     pairs: HashMap<u32, Vec<u32>>,
     /// See `Structured::paths`.
     paths: Vec<u32>,
+    /// See `Structured::methods`.
+    methods: Vec<Method>,
+    /// What `Options::arm_forms` names.
+    forms: &'a [Options; 5],
+    /// The region the dispatch has come to, and how many arms it has left.
+    spine: (usize, usize),
     /// The operations whose word must be nonzero, each with the data to revert
     /// with, in the order they are to be tested.
     required: Vec<(usize, Vec<u8>)>,

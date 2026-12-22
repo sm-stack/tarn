@@ -23,8 +23,8 @@ mod tests;
 
 pub use emit::{compete, emit, emit_fragment, Emitted};
 pub(crate) use hashes::{apart_hashes, fed_hashes, Fed};
-pub(crate) use options::work_done;
-pub use options::{deeper, order_untried, others, stricter, wider, worked, Options};
+pub(crate) use options::{forms, work_done};
+pub use options::{DROPS, deeper, order_untried, others, stricter, wider, worked, Options};
 pub use structured::{emit_structured, link, try_link, Structured};
 
 use beam::{run_with, Chunk, State};
