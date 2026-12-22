@@ -124,10 +124,11 @@ theorem rejectEarlySize : changed moved twinsArm = true := by decide +kernel
 theorem rejectSwapped : changed swapped twinsArm = true := by decide +kernel
 theorem rejectBinding : changed renamed childArm = true := by decide +kernel
 
-/-- No path with a creation in it goes to a join, whatever the code is. -/
-theorem rejectJoined {arms g w l code a salt x j p s goal} :
-    checkWith arms g w l code (.create a salt x j p) s (some goal) = false := by
-  simp [checkWith]
+/-- After a join that one path reaches with a creation, no reply is read
+    before the next call, whatever the code is. -/
+theorem rejectJoined {arms g w l code c a salt x j p b n r s goal} :
+    checkWith arms g w l code (.branch c (.create a salt x j p) b (.read .retSize n r)) s goal = false := by
+  simp [checkWith,Flow.still,Flow.deaf]
 
 end Verified
 

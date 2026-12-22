@@ -38,7 +38,9 @@ def border (code : List Nat) (b : Nat) := decide (
 def Loop.accepts (a : Loop) (w : Witness) (l : Layout) (code : List Nat) (b : Nat) :=
   upper a.after.nodes w && border code b &&
     check a.after.nodes w l code a.turn (cut 9 [.kept 0]) (some (cut b [.kept 0])) &&
-    check a.after.nodes w l code a.after.body (cut (b+9) []) none && decide (l.image = 0)
+    check a.after.nodes w l code a.after.body (cut (b+9) []) none && decide (l.image = 0) &&
+    -- Every turn starts with the empty buffer of the frame.
+    a.turn.still
 
 private theorem move {cd code own mem pc st pc' st' out}
     (h : step cd code ⟨⟨pc,st,mem⟩,own,[]⟩ = .next ⟨⟨pc',st',mem⟩,own,[]⟩)
@@ -48,7 +50,7 @@ private theorem move {cd code own mem pc st pc' st' out}
 theorem Loop.verified {a w l code b} (ok : Loop.accepts a w l code b = true) (cd pre) :
     Runs cd pre code (a.run cd pre) := by
   simp only [Loop.accepts,Bool.and_eq_true,border,decide_eq_true_eq] at ok
-  obtain ⟨⟨⟨⟨up,h⟩,body⟩,done⟩,size⟩ := ok
+  obtain ⟨⟨⟨⟨⟨up,h⟩,body⟩,done⟩,size⟩,quiet⟩ := ok
   obtain ⟨p0,p1,p2,p3,p4,p5,p8,h0,h2,h3,h4,h6,h7,h8,d2,de⟩ := h
   have v := upper_ok up
   have full := Extra.full_ret code []
@@ -96,7 +98,7 @@ theorem Loop.verified {a w l code b} (ok : Loop.accepts a w l code b = true) (cd
         move (pc' := 8) (st' := [b+7,0,n+1]) ?_ <|
         move (pc' := 9) (st' := [n+1]) ?_ <|
         start (z := fun e => e.kept 0 = n+1) (k := fun _ => a.iter cd n) body
-          (by rintro _ ⟨⟩; exact back) (rebase (n+1)) own ⟨9,[n+1],mem⟩ rfl (fun _ => Nat.zero_lt_succ _)
+          (by rintro d _ ⟨⟩ same; rw [same quiet]; exact back) (rebase (n+1)) own ⟨9,[n+1],mem⟩ rfl (fun _ => Nat.zero_lt_succ _)
           ⟨rfl,⟨⟨rfl,lt⟩,trivial⟩,memOk_nil' _⟩
       all_goals simp only [step,p2,p3,p4,p5,p8] <;> rfl
   refine move (pc' := 1) (st' := [0]) ?_ <| move (pc' := 2) (st' := [cd.toCall 0]) ?_

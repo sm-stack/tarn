@@ -21,4 +21,5 @@ which answers a chain can give, of gas, or of what a callee does. The
 [Negative.lean](formal/Negative.lean) has the changed codes that the checker
 refuses: another opcode, other operands, the gas `W - 1` of a closed call, a
 copy or a length that is off, a size bound to another word, and a read or a
-write on the other side of a call.
+write on the other side of a call. It also has the sources that read a reply
+after a loop or another call replaced it.

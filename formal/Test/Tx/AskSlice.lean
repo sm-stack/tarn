@@ -222,7 +222,7 @@ def Slice.check (g : Nodes) (w : Witness) (l : Layout) (code : List Nat) :
     ((l.next w code s).bind fun t => AskSlice.call g w code t a b c d j).any (check g w l code p)
   | .copy off j p,s =>
     ((l.next w code s).bind fun t => AskSlice.copy w code t off j).any (check g w l code p)
-  | .seq p t q,s => DAG.check g w l code p s (some t) && check g w l code q t
+  | .seq p t q,s => p.still && DAG.check g w l code p s (some t) && check g w l code q t
   | .flow p,s => DAG.check g w l code p s none
 
 theorem Slice.check_ok {g w l code} (v : Valid g w) (size : l.image = 0) (cd) :
@@ -242,8 +242,8 @@ theorem Slice.check_ok {g w l code} (v : Valid g w) (size : l.image = 0) (cd) :
     exact next_ok v hs (copy_ok v ht (check_ok v size cd p u ex _ no hp))
   | .seq p t q,s,ex,z,no,h => by
     simp only [check,Bool.and_eq_true] at h
-    exact DAG.check_ok v cd ex (by rw [no,size]; rfl) p s (some t) z _ h.1
-      (by rintro _ ⟨⟩; exact check_ok v size cd q t ex _ no h.2)
+    exact DAG.check_ok v cd ex (by rw [no,size]; rfl) p s (some t) z _ h.1.2
+      (by rintro d _ ⟨⟩ st; rw [st h.1.1]; exact check_ok v size cd q t ex _ no h.2)
   | .flow p,s,ex,z,no,h => DAG.check_ok v cd ex (by rw [no,size]; rfl) p s none z _ h (by simp)
 
 def accepts (g : Nodes) (p : Slice) (w : Witness) (l : Layout) (code : List Nat) :=

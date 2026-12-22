@@ -109,6 +109,16 @@ theorem compiled (cd : TxCall) (s : Own) :
 #guard_msgs in #print axioms compiled
 end Totals
 
+namespace Notify
+
+theorem checked : accepts (entry notify) witness cuts code = true := by decide +kernel
+
+-- The mask of the address is a power, which unification would unfold.
+attribute [local irreducible] notify in
+theorem bytecode (cd : TxCall) (pre : Own) : Runs cd pre code ((entry notify).run cd pre) :=
+  DAG.verified checked cd pre
+end Notify
+
 namespace NameWords
 
 theorem checked : accepts (entry nameWords (some false)) witness cuts code = true := by
@@ -133,6 +143,8 @@ end EchoBytes
 #guard_msgs in #print axioms Totals.bytecode
 /-- info: 'Diamond8.bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Diamond8.bytecode
+/-- info: 'Notify.bytecode' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Notify.bytecode
 /-- info: 'NameWords.bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms NameWords.bytecode
 /-- info: 'EchoBytes.bytecode' depends on axioms: [propext, Quot.sound] -/

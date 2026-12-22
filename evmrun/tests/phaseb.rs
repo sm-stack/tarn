@@ -188,3 +188,23 @@ fn ordered() {
         &[U256::from(32), n, U256::from(65535) << 240],
     );
 }
+
+/// A callee that keeps the word it is sent, on one side of a branch.
+#[test]
+#[ignore = "make -C tests/phaseb check"]
+fn kernels_call_before_a_join() {
+    let them = address!("0000000000000000000000000000000000000309");
+    let sender = address!("f39fd6e51aad88f6f4ce6ab8827279cfffb92266");
+    for (cond, told, kept) in [(0u64, 0u64, 0u64), (7, 7, 0)] {
+        let mut world = World::new(&load_code("../tests/phaseb/out/Notify.hex"));
+        world.fund(sender, U256::ONE);
+        // CALLDATALOAD(0) to slot 5, then 32 bytes of reply.
+        world.deploy(them, &[0x5f, 0x35, 0x60, 5, 0x55, 0x60, 32, 0x5f, 0xf3]);
+        world.set_storage(TARGET, U256::from(1), U256::from(40));
+        let args = [U256::from_be_bytes(them.into_word().0), U256::from(cond)].map(|w| w.to_be_bytes::<32>()).concat();
+        let (result, _) = world.transact(sender, U256::ZERO, &args);
+        assert_eq!(result.output().unwrap().as_ref(), U256::from(41).to_be_bytes::<32>());
+        let slot = |at, key: u64| world.storage(at).get(&U256::from(key)).copied().unwrap_or_default();
+        assert_eq!((slot(them, 5), slot(TARGET, 1), slot(TARGET, 2)), (U256::from(told), U256::from(41), U256::from(kept)));
+    }
+}

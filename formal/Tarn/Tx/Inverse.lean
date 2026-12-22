@@ -1,7 +1,9 @@
-/- What a source that returned must have done, one step at a time. For the
-   functional claims of a project. Compilation does not use this. -/
+/- What a source that returned must have done, one step at a time, and what
+   holds after a loop whose turns ask. For the functional claims of a
+   project. Compilation does not use this. -/
 import Tarn.Tx.Normalize
 import Tarn.Tx.Turns
+import Tarn.Tx.Answers
 
 namespace Tarn.Tx.Inverse
 open Surface
@@ -109,3 +111,34 @@ theorem looped {σ : Type} {n : Nat} {pos : 0 < 1} {init a : σ} {f : Nat → σ
     exact ih b _ (by omega) (by rwa [show n-(r+1)+1 = n-r by omega] at q) h
 
 end Tarn.Tx.Inverse
+
+namespace Tarn.Tx
+
+/-- A postcondition over every allowed answer, for a loop and what follows it.
+    `I i a s` holds before turn `i` of the carried words and the state, so it
+    has to survive each question that a turn asks. `next` is what a turn goes
+    on with. Every end of a turn that is not a next turn or a break has to
+    meet the postcondition itself. -/
+theorem Run.wp_forIn {σ : Type} {n : Nat} {pos : 0 < 1} {init : σ} {f : Nat → σ → Tx (ForInStep σ)}
+    {k : σ → Tx (List Nat)} {cd : TxCall} {s : Own} {allowed : Allowed} {post : Resolved → Prop}
+    (I : Nat → σ → Own → Prop) (first : I 0 init s)
+    (turn : ∀ i a s (next : ForInStep σ → Tx (List Nat)), i < n → I i a s →
+      (∀ b t, I (i+1) b t → Run.wp allowed (next (.yield b) cd t) post) →
+      (∀ b t, I n b t → Run.wp allowed (next (.done b) cd t) post) →
+      Run.wp allowed ((f i a >>= next) cd s) post)
+    (last : ∀ a s, I n a s → Run.wp allowed (k a cd s) post) :
+    Run.wp allowed ((forIn (m := Tx) (Std.Legacy.Range.mk 0 n 1 pos) init f >>= k) cd s) post := by
+  rw [Link.range]
+  suffices ∀ r a s, r ≤ n → I (n-r) a s →
+      Run.wp allowed (Link.loopFrom n (fun i a next => f i a >>= Link.settle next k) k cd r a s) post from
+    this n init s (Nat.le_refl _) (by rwa [Nat.sub_self])
+  intro r
+  induction r with
+  | zero => exact fun a s _ h => last a s h
+  | succ r ih =>
+    intro a s le h
+    rw [Link.loopFrom,Nat.min_eq_left le]
+    exact turn _ a s _ (by omega) h
+      (fun b t h => ih b t (by omega) (by rwa [show n-(r+1)+1 = n-r by omega] at h)) last
+
+end Tarn.Tx

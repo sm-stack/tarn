@@ -23,6 +23,30 @@ def diamonds (k : Nat) : Build (List Nat) := do
   log x [key]
   return [x]
 
+/-- Calls the first word on one side of a branch, and counts after it. -/
+def notify : Build (List Nat) := do
+  let to ← node (.op .and [← node (.word 0),← node (.num (2^160-1))])
+  let cond ← node (.word 32)
+  let gas ← node (.num 50000)
+  let zero ← node (.num 0)
+  let key ← node (.num 1)
+  branch cond (do discard <| call to zero gas [cond]) (write (← node (.num 2)) cond)
+  let x ← read (.slot key)
+  let y ← node (.op .add [x,← node (.num 1)])
+  write key y
+  return [y]
+
+/-- The size of the last reply after such a branch. No code has a proof: the
+    paths to the join leave different buffers. -/
+def staleSize : Build (List Nat) := do
+  let to ← node (.op .and [← node (.word 0),← node (.num (2^160-1))])
+  let cond ← node (.word 32)
+  let gas ← node (.num 50000)
+  let zero ← node (.num 0)
+  discard <| call to zero gas []
+  branch cond (do discard <| call to zero gas [cond]) (pure ())
+  return [← read .retSize]
+
 def increment : Build Unit := do
   let key ← node (.num 9)
   let x ← read (.slot key)
