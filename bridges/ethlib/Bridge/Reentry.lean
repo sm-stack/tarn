@@ -70,6 +70,12 @@ private theorem Went.reach {kind : CallKind} {e f : Frame} {o : Operands} {w : O
   | refused hs => exact .next live hs .refl
   | ran hs _ body back => exact .child live hs body back .refl
 
+private theorem Made.reach {e f : Frame} {o : Making} {w} (live : e.running = true)
+    (g : Made e f o w) : Reach e f := by
+  cases g with
+  | refused hs => exact .next live hs .refl
+  | ran hs _ body back => exact .child live hs body back .refl
+
 theorem Answered.reach {s : Own} {e f : Frame} {q : Question} {ans : q.Answer}
     (h : Answered s e f q ans) : Reach e f := by
   obtain ⟨live,h⟩ := h
@@ -79,6 +85,7 @@ theorem Answered.reach {s : Own} {e f : Frame} {q : Question} {ans : q.Answer}
   case codeSize => exact .next live h.2.1 .refl
   case codeHash => exact .next live h.2.1 .refl
   case code => exact .next live h.2.1 .refl
+  case create => obtain ⟨_,⟨_,_,_,g,_⟩,_⟩ := h; exact g.reach live
   all_goals
     obtain ⟨w,⟨_,o,g,_⟩,_⟩ := h
     exact g.reach live
@@ -191,6 +198,32 @@ private theorem honoured (lasting : Lasting J L) {s : Own} {a f : Frame} {q : Qu
   case codeHash => exact .inr fun _ _ _ _ h => by cases h
   case code => exact .inr fun _ _ _ _ h => by cases h
   case static => exact .inr fun _ _ _ _ h => by cases h
+  case create =>
+    refine .inr fun i hi st added h => ?_
+    cases ans with
+    | failed => cases h
+    | ok addr st' added' =>
+      cases h
+      obtain ⟨child,⟨_,_,o,went,_⟩,replied⟩ := answered
+      cases went with
+      | refused => cases replied
+      | @ran c msg k child hs starts body back =>
+        obtain ⟨good,_,w'⟩ := replied
+        rw [after.1,self] at w'
+        have other : msg.currentTarget ≠ b := fun eq => starts.free (eq ▸ alive)
+        have kept := starts.state.kept alive
+        have first : Held' b J i c.state := lasting.same (w.same.trans kept.toUnmoved.same) hi
+        obtain ⟨kept,logs⟩ := below (.here live hs) body (.inr other) ⟨kept.occupied,fun _ => other⟩ i first
+        obtain ⟨more,hm,lm⟩ := logs good
+        obtain ⟨state,_,_,logs,_⟩ := starts.returns back
+        refine ⟨lasting.same w'.same.symm (state ▸ kept),lasting.alike (a := b) ?_ lm⟩
+        have all := w'.logs
+        have old := w.logs
+        unfold own at all old hm
+        rw [logs,good] at all
+        simp only [Own.afterCall,Option.isNone_none,ite_true,Array.toList_append,List.filter_append,
+          List.map_append,starts.logs,old] at all
+        exact hm.trans (List.append_cancel_left all).symm
   case call =>
     refine .inr fun i hi st added h => ?_
     cases ans with
@@ -452,6 +485,7 @@ theorem static_answer {s : Own} {a f : Frame} {q : Question} {ans : q.Answer}
   case codeSize => exact local_ answered.2.1
   case codeHash => exact local_ answered.2.1
   case code => exact local_ answered.2.1
+  case create => obtain ⟨_,⟨_,_,_,g,_⟩,_⟩ := answered; rw [g.dynamic] at static; cases static
   all_goals
     obtain ⟨_,⟨_,_,g,_⟩,_⟩ := answered
     exact call_ g

@@ -455,11 +455,13 @@ pub(super) struct Creation {
     pub(super) prologue: Vec<u8>,
 }
 
-/// What a compiled project claims: its code, the immutable words that follow
-/// it in the account and the constructor that puts both there.
+/// What a compiled project claims: its code, the initcode that its creations
+/// run and the immutable words, both after it in the account, and the
+/// constructor that puts all of it there.
 #[derive(Clone, Copy)]
 pub(super) struct Claim<'a> {
     pub(super) code: &'a [u8],
+    pub(super) embedded: &'a [u8],
     pub(super) immutables: usize,
     pub(super) creation: Option<&'a Creation>,
 }
@@ -473,10 +475,10 @@ fn tx_probe(entry: &str, raw: bool, core: &Path, supplied: Option<Claim>) -> Res
     if let Some(c) = supplied {
         root = "Statements";
         modules.push("+Statements");
-        let bytes = |code: &[u8]| format!("{}, 0x{}", code.len(), evmrun::to_hex(code));
+        let bytes = |code: &[u8]| format!("{}, 0x0{}", code.len(), evmrun::to_hex(code));
         let creation = c.creation.map_or("none".into(), |c|
             format!("(some (\"{}\".toName, {}))", c.entry, bytes(&c.prologue)));
-        claim = format!("(some ({}, {}, {creation}))", bytes(c.code), c.immutables);
+        claim = format!("(some ({}, {}, ({}), {creation}))", bytes(c.code), c.immutables, bytes(c.embedded));
     }
     let report = tx::probe(
         &modules,
@@ -508,7 +510,7 @@ pub(super) fn tx_main(entry: &str, raw: bool) -> Result<()> {
 
 // Check the entry, the generated runtime, the compiled claim and fresh replay.
 pub(super) fn tx(entry: &str, raw: bool, claimed: Claim, fresh: bool) -> Result<()> {
-    let Claim { code: supplied, immutables, creation } = claimed;
+    let Claim { code: supplied, embedded, immutables, creation } = claimed;
     let core = tx_sources(entry)?;
     let witness = fs::read_to_string("Witness.lean")?;
     compare(supplied, &literal(&witness)?)?;
@@ -538,15 +540,19 @@ pub(super) fn tx(entry: &str, raw: bool, claimed: Claim, fresh: bool) -> Result<
     println!("  {claim}");
     created.iter().for_each(|line| println!("  {line}"));
     if let Some(c) = creation {
-        let initcode = [&c.prologue, supplied].concat();
+        let initcode = [&c.prologue, supplied, embedded].concat();
         println!("  constructor {} B, initcode {} B · SHA-256 {:x}",
             c.prologue.len(), initcode.len(), Sha256::digest(&initcode));
+    }
+    if !embedded.is_empty() {
+        println!("  {} B of initcode follow {} B of checked code · SHA-256 {:x}",
+            embedded.len(), supplied.len(), Sha256::digest(embedded));
     }
     if immutables > 0 {
         println!("  {immutables} immutable words follow the code, as the theorem's premise on codeAt says");
     }
     println!("  {} B · SHA-256 {:x} · {} library pins · fresh Tx replay passed",
-        supplied.len(), Sha256::digest(supplied), hashes.len());
+        supplied.len() + embedded.len(), Sha256::digest([supplied, embedded].concat()), hashes.len());
     Ok(())
 }
 

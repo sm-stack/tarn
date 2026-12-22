@@ -153,6 +153,73 @@ theorem typed_bytes (f : Nat → Nat) (o n : Nat) :
   rfl
 
 
+/-- The input bytes are in memory at the instruction, and the code up to it
+    changes nothing else. -/
+theorem input_ok {g w code cd} {ex : Extra} {s x pc off len n e m own} (v : Valid g w) (he : Bounded e)
+    (hm : At w.low cd e s m) (hn : TagOk P cd.toCall Kernel.noLoops e w.low len n)
+    (copied : Input.copied code s.pc x = some pc) (lies : x.lies g w s off len = true) :
+    ∃ mem, bytesAt mem off n = x.bytes cd.toCall (value g cd e) ∧ ∀ r,
+      From cd (ex.full code) ⟨⟨pc,m.stack,mem⟩,own,ex.ret⟩ r → From cd (ex.full code) ⟨m,own,ex.ret⟩ r := by
+  cases x with
+  | words xs =>
+    cases copied
+    simp only [Input.lies,Bool.and_eq_true,decide_eq_true_eq] at lies
+    obtain ⟨⟨rfl,lt⟩,outs⟩ := lies
+    change n = 32 * xs.length at hn
+    subst n
+    have mem := checkOuts_sound v.low hm.2.2 _ _ outs
+    rw [List.length_map,refs v cd e he xs lt] at mem
+    refine ⟨m.mem,by rw [bytesAt_words,mem]; rfl,fun r run => ?_⟩
+    rwa [← hm.1] at run
+  | typed sel xs =>
+    cases copied
+    simp only [Input.lies,Bool.and_eq_true,decide_eq_true_eq] at lies
+    obtain ⟨⟨⟨big,rfl⟩,lt⟩,outs⟩ := lies
+    change n = 4 + 32 * xs.length at hn
+    subst n
+    have mem := checkOuts_sound v.low hm.2.2 _ _ outs
+    rw [List.length_map,refs v cd e he _ lt] at mem
+    simp only [List.length_cons,readWords,List.map_cons,List.cons.injEq] at mem
+    refine ⟨m.mem,?_,fun r run => ?_⟩
+    · have b := typed_bytes m.mem (off-28) xs.length
+      rw [Nat.sub_add_cancel big,mem.1,mem.2] at b
+      exact b
+    · rwa [← hm.1] at run
+  | whole i =>
+    simp only [Input.copied] at copied
+    split at copied <;> try contradiction
+    rename_i steps
+    cases copied
+    simp only [Input.lies,Bool.and_eq_true,decide_eq_true_eq] at lies
+    obtain ⟨⟨⟨rfl,lt⟩,tag⟩,sized⟩ := lies
+    simp only [wholeCode,List.all_cons,List.all_nil,Bool.and_true,Bool.and_eq_true,decide_eq_true_eq,opcode_eq] at steps
+    obtain ⟨p0,p1,p2,p3⟩ := steps
+    replace p0 := ex.fetch p0
+    rw [Nat.add_zero] at p0
+    replace p1 := ex.fetch p1
+    replace p2 := ex.fetch p2
+    replace p3 := ex.fetch p3
+    have hn : n = value w.low cd e (w.atN i) := (exactIs_sound v.low hn tag).1
+    have size : value w.low cd e (w.atN i) = cd.size % W := Kernel.den_size _ _ _ _ _ (ctx_node v.low sized)
+    have width : n = cd.size % W := hn.trans size
+    refine ⟨copyData cd.data 0 0 n m.mem,?_,fun r run => ?_⟩
+    · show _ = bytesAt cd.data 0 (value g cd e i)
+      rw [← v.refines cd e i he lt,← hn]
+      refine bytesAt_congr _ _ _ fun i hi => ?_
+      simp only [copyData,Nat.zero_add]
+      rw [ite_eq_left ⟨Nat.zero_le _,hi⟩,Nat.sub_zero,Nat.mod_mod]
+    obtain ⟨pc,st,mem⟩ := m
+    have hpc : pc = s.pc := hm.1
+    subst hpc
+    refine onward (m' := ⟨⟨s.pc+1,n::st,mem⟩,own,ex.ret⟩) ?_ <|
+      onward (m' := ⟨⟨s.pc+2,0::n::st,mem⟩,own,ex.ret⟩) ?_ <|
+      onward (m' := ⟨⟨s.pc+3,0::0::n::st,mem⟩,own,ex.ret⟩) ?_ <|
+      onward (m' := ⟨⟨s.pc+4,st,copyData cd.data 0 0 n mem⟩,own,ex.ret⟩) ?_ run
+    · rw [width]; simp only [step,p0]; rfl
+    · simp only [step,p1]; rfl
+    · simp only [step,p2]; rfl
+    · simp only [step,p3]; rfl
+
 /-- The call instruction itself. The stack and the input are given. -/
 theorem asks_ok {code cd} {ex : Extra} {pc : Nat} {q : Ask} {v : Nat → Nat} {own : Own}
     {off len o : Nat} {rest : List Nat} {mem : Nat → Nat} {e : Kernel.Env} {j : Nat}
@@ -253,72 +320,13 @@ theorem ask_ok {z g w code cd} {ex : Extra} {s q x j t} {k : List Nat → Tail} 
     rw [Kernel.den_num _ _ _ _ _ (ctx_node v.low nd)]
     rintro rfl
     exact ne (by decide)
-  have go (mem : Nat → Nat) (same : bytesAt mem off n = x.bytes cd.toCall (value g cd e)) :
-      From cd (ex.full code) ⟨⟨pc,m.stack,mem⟩,own,ex.ret⟩
-        (q.eval cd (value g cd e) own (x.bytes cd.toCall (value g cd e)) fun d a s => k d (bindWord e j a) s) := by
-    rw [eq,← same]
-    refine asks_ok dec near far fun d a own lt => ?_
-    have lt : a < W := Nat.lt_trans lt (by decide)
-    exact next d _ _ _ (reach_bind hz j _) (bounded he lt) ⟨rfl,bound v lt node fr h4,memOk_nil' _⟩
-  cases x with
-  | words xs =>
-    cases copied
-    simp only [Input.lies,Bool.and_eq_true,decide_eq_true_eq] at lies
-    obtain ⟨⟨rfl,lt⟩,outs⟩ := lies
-    change n = 32 * xs.length at hn
-    subst n
-    have mem := checkOuts_sound v.low hm.2.2 _ _ outs
-    rw [List.length_map,refs v cd e he xs lt] at mem
-    have run := go m.mem (by rw [bytesAt_words,mem]; rfl)
-    rwa [← hm.1] at run
-  | typed sel xs =>
-    cases copied
-    simp only [Input.lies,Bool.and_eq_true,decide_eq_true_eq] at lies
-    obtain ⟨⟨⟨big,rfl⟩,lt⟩,outs⟩ := lies
-    change n = 4 + 32 * xs.length at hn
-    subst n
-    have mem := checkOuts_sound v.low hm.2.2 _ _ outs
-    rw [List.length_map,refs v cd e he _ lt] at mem
-    simp only [List.length_cons,readWords,List.map_cons,List.cons.injEq] at mem
-    have run := go m.mem (by
-      have b := typed_bytes m.mem (off-28) xs.length
-      rw [Nat.sub_add_cancel big,mem.1,mem.2] at b
-      exact b)
-    rwa [← hm.1] at run
-  | whole i =>
-    simp only [Input.copied] at copied
-    split at copied <;> try contradiction
-    rename_i steps
-    cases copied
-    simp only [Input.lies,Bool.and_eq_true,decide_eq_true_eq] at lies
-    obtain ⟨⟨⟨rfl,lt⟩,tag⟩,sized⟩ := lies
-    simp only [wholeCode,List.all_cons,List.all_nil,Bool.and_true,Bool.and_eq_true,decide_eq_true_eq,opcode_eq] at steps
-    obtain ⟨p0,p1,p2,p3⟩ := steps
-    replace p0 := ex.fetch p0
-    rw [Nat.add_zero] at p0
-    replace p1 := ex.fetch p1
-    replace p2 := ex.fetch p2
-    replace p3 := ex.fetch p3
-    have hn : n = value w.low cd e (w.atN i) := (exactIs_sound v.low hn tag).1
-    have size : value w.low cd e (w.atN i) = cd.size % W := Kernel.den_size _ _ _ _ _ (ctx_node v.low sized)
-    have width : n = cd.size % W := hn.trans size
-    have run := go (copyData cd.data 0 0 n m.mem) (by
-      show _ = bytesAt cd.data 0 (value g cd e i)
-      rw [← v.refines cd e i he lt,← hn]
-      refine bytesAt_congr _ _ _ fun i hi => ?_
-      simp only [copyData,Nat.zero_add]
-      rw [ite_eq_left ⟨Nat.zero_le _,hi⟩,Nat.sub_zero,Nat.mod_mod])
-    obtain ⟨pc,st,mem⟩ := m
-    have hpc : pc = s.pc := hm.1
-    subst hpc
-    refine onward (m' := ⟨⟨s.pc+1,n::st,mem⟩,own,ex.ret⟩) ?_ <|
-      onward (m' := ⟨⟨s.pc+2,0::n::st,mem⟩,own,ex.ret⟩) ?_ <|
-      onward (m' := ⟨⟨s.pc+3,0::0::n::st,mem⟩,own,ex.ret⟩) ?_ <|
-      onward (m' := ⟨⟨s.pc+4,st,copyData cd.data 0 0 n mem⟩,own,ex.ret⟩) ?_ run
-    · rw [width]; simp only [step,p0]; rfl
-    · simp only [step,p1]; rfl
-    · simp only [step,p2]; rfl
-    · simp only [step,p3]; rfl
+  obtain ⟨mem,same,go⟩ := input_ok v (own := own) he hm hn copied lies
+  refine go _ ?_
+  dsimp only
+  rw [eq,← same]
+  refine asks_ok dec near far fun d a own lt => ?_
+  have lt : a < W := Nat.lt_trans lt (by decide)
+  exact next d _ _ _ (reach_bind hz j _) (bounded he lt) ⟨rfl,bound v lt node fr h4,memOk_nil' _⟩
 
 /-- A question about one word: the gas left, or what an account has at this
     point. The machine cuts the address itself. -/

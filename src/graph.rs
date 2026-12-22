@@ -17,10 +17,11 @@ pub enum CallInput {
 }
 
 /// What a call of unknown code sends: whole words, the last four bytes of a
-/// word and then words, or all of the calldata.
+/// word and then words, or all of the calldata. A creation can also run the
+/// image that follows the code, with words after it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Form {
-    Words, Typed, Whole,
+    Words, Typed, Whole, Image,
 }
 
 /// Ordered operations. Check and Panic consume a success predicate.
@@ -35,6 +36,8 @@ pub enum Form {
 /// Call, CallCode, Delegate and Static take the address, the value where
 /// there is one, the gas and the input, and answer with the status. Relay
 /// and Bubble end an arm with the bytes of the last reply.
+/// Create and Create2 take the value, the salt of CREATE2 and the initcode,
+/// and answer with the address, zero where the creation failed.
 /// CodeCopy(n) puts n words of an account's code in memory, from the byte
 /// at its second operand on, and CodeWord reads one of them right after.
 /// SelfDestruct ends an arm and names who takes the balance.
@@ -42,7 +45,7 @@ pub enum Form {
 pub enum Effect {
     Caller, Address, SLoad, SStore, TLoad, TStore, Log, LogWords(u8), Check, Panic, Finish, Select, Return,
     Carry, Head, Next(u32), Recover,
-    Call(Form), CallCode(Form), Delegate(Form), Static(Form), CodeSize, ReplyWord, Relay, Bubble,
+    Call(Form), CallCode(Form), Delegate(Form), Static(Form), Create(Form), Create2(Form), CodeSize, ReplyWord, Relay, Bubble,
     Gas, Balance, CodeHash, BlobHash, CodeCopy(u8), CodeWord(u8), SelfDestruct,
     /// Word `i` of what follows the code and its image, and a return of
     /// the image with every operand after it. `Options::image` is its size.
@@ -52,12 +55,13 @@ pub enum Effect {
 }
 
 impl Effect {
-    /// How many operands of a call come before its input.
+    /// How many operands of a call or a creation come before its input.
     pub fn operands(self) -> usize {
         use Effect::*;
         match self {
             Call(_) | CallCode(_) => 3,
-            Delegate(_) | Static(_) => 2,
+            Delegate(_) | Static(_) | Create2(_) => 2,
+            Create(_) => 1,
             _ => 0,
         }
     }
@@ -91,6 +95,7 @@ impl Effect {
                 "Words" => (Form::Words, 0),
                 "Typed" => (Form::Typed, 1),
                 "Whole" => (Form::Whole, 1),
+                "Image" => (Form::Image, 0),
                 _ => panic!("invalid call input {form}"),
             };
             let op = match call {
@@ -98,8 +103,11 @@ impl Effect {
                 "CallCode" => CallCode(form),
                 "Delegate" => Delegate(form),
                 "Static" => Static(form),
+                "Create" => Create(form),
+                "Create2" => Create2(form),
                 _ => panic!("invalid effect {s}"),
             };
+            assert!(form != Form::Image || matches!(op, Create(_) | Create2(_)), "a call cannot send the image");
             assert!(arity >= op.operands() + least && (form != Form::Whole || arity == op.operands() + 1));
             return op;
         }

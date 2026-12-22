@@ -853,7 +853,7 @@ fn execute(args: &[String]) -> Result<()> {
             _ => return Err("expected audit --tx <entry> <runtime.hex> [--raw-entry]".into()),
         };
         let supplied = audit::input(runtime)?;
-        return audit::tx(entry, raw, audit::Claim { code: &supplied, immutables: 0, creation: None }, true);
+        return audit::tx(entry, raw, audit::Claim { code: &supplied, embedded: &[], immutables: 0, creation: None }, true);
     }
     if cmd == "init" && rest.len() == 1 {
         return init(Path::new(&rest[0]));

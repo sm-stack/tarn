@@ -175,7 +175,7 @@ bound on it and does not relate two answers.
 
 The types in [Run](Run.lean) are frozen. `Boundary` in [Machine](Machine.lean)
 has two forms, `done` and `ask`. An opcode gets a rule there together with its
-step in the EthLib bridge, so most questions have a type and no rule yet.
+step in the EthLib bridge.
 At frame entry, `pre.store.balance` is the post-transfer balance, already
 including incoming `cd.value`. SELFBALANCE (0x47) reads the current store
 even after a successful child replaces it. It never adds the call value.
@@ -196,7 +196,19 @@ the code of the target runs as this account. CALLCODE sends its value to the
 account itself, so a static frame allows it. EXTCODESIZE (0x3b) asks for a
 number, taken modulo `W`. The bridge ties each answer to the callee's own run.
 
-CREATE, CREATE2 and SLOTNUM (0x4b) are stuck.
+CREATE (0xf0) and CREATE2 (0xf5) halt in a static frame, and with more than
+49,152 bytes of initcode (EIP-3860). Otherwise they ask `create value salt
+init`, where CREATE has no salt. `ok addr` pushes the address and empties the
+return buffer. `failed data` pushes 0 and keeps the data. A creation that
+starts no initcode (balance, nonce, depth, an address in use) and one whose
+code is not deposited both fail with no data. The nonce of the account rises
+in some of these cases, which `Store` does not show.
+
+These opcodes have no rule, so a run that reaches one proves nothing: SLOTNUM
+(0x4b), which Osaka does not have, and STOP, SIGNEXTEND, CODESIZE, PC, MSIZE
+and INVALID, which the stock decoder omits. The generator emits none of them.
+A source has no name for the code's own layout or for memory, ends with an
+empty return instead of STOP, and writes a sign extension as arithmetic.
 
 RETURNDATASIZE pushes the length of the buffer modulo `W`, as EthLib does.
 `Reply` puts no bound on the length, and `DAG.check_ok` needs none. A source
@@ -208,10 +220,10 @@ A CREATE address depends on the creator's nonce. `Store` has no nonce, so
 the model cannot state that formula, and `Created.ok addr` allows any
 address. The formula belongs to the bridge.
 
-The generated-code checker has no rule for a question. Its one call is the
-closed one of [ecrecover](#ecrecover).
-[AskSlice](../../Test/Tx/AskSlice.lean) is a test of the interface. It adds
-rules at `DAG.Resume` for GAS, for CALL with an empty return window and for a
+The generated-code checker has a rule for each question, see
+[Calls of unknown code](#calls-of-unknown-code) and the sections after it.
+[AskSlice](../../Test/Tx/AskSlice.lean) is an older test of the interface. It
+adds rules at `DAG.Resume` for GAS, for CALL with an empty return window and for a
 one-word RETURNDATACOPY, and joins them with the production Flow checker.
 Its largest program calls, checks RETURNDATASIZE in a Flow piece, copies the
 reply and then logs, writes and returns in another, for every reply.
@@ -304,7 +316,7 @@ are checked U256 actions. Both arithmetic failures revert with the full
 6. From the fixture's Lake package, `tarn audit --tx dispatch Witness.hex --raw-entry`
    checks the literal and compiled runtime, kernel type, transitive proof
    dependencies and fresh replay. It reports the 27 stateless pins and
-   45 additional SHA-256 pins for the kernel language, checked
+   46 additional SHA-256 pins for the kernel language, checked
    surface, stateful semantics and simulation proofs. The reviewed
    [pins](../../../src/project/pins.rs) are independent of the project
    being audited. The dispatch closure requires pins even for proof
@@ -578,6 +590,39 @@ read like TIMESTAMP and asks nothing.
 Each keeps the order of effects as a call does, and none can stand in a loop
 or before the join of a branch. [tests/evm](../../../tests/evm/README.md) has a
 method for each, and its Negative file the codes that the rules refuse.
+
+### Creations
+
+`create value salt init` in [Actions](Actions.lean) gives the address and the
+bytes of the reply, `installed` the address alone, reverting with those bytes
+when it is zero. The initcode is one of the inputs of a call, or
+`embed child words` in [Image](Image.lean): a list of bytes with a name of its
+own, and then words. The build appends those bytes to the runtime, and the
+theorem is about both:
+
+```
+Runs cd pre (code ++ child) (dispatch cd pre)
+```
+
+[Create](Create.lean) has the rule and [Flow](Flow.lean) the node.
+
+- The initcode is written right before the instruction, from memory 0 on. For
+  `embed` the words are stored where the child ends, and one CODECOPY brings
+  the child. The rule fixes its three operands: the size of the child, the end
+  of the checked code and 0. No other CODECOPY passes there.
+- What follows is checked for every answer. No fact about memory survives, so
+  a second creation writes its initcode again. No effect or read crosses it.
+- The return buffer after it is the creation's. After a success it is empty.
+- A creation cannot stand in a loop or before the join of a branch.
+- An entry embeds one child. A constructor, or an entry with immutable words,
+  embeds none, since the bytes after their code have another meaning.
+
+`tarn build` writes `out/Witness.hex` with the child in it. `tarn audit`
+compares both parts with the Lean literals. The theorem does not say which
+address an answer has or that its code is what the initcode returned. The
+[bridge](../../../bridges/ethlib/README.md#creations-by-a-contract) says both.
+[tests/create](../../../tests/create/README.md) has a method for each form,
+and its Negative file the codes that the rule refuses.
 
 ### Discipline for external calls
 

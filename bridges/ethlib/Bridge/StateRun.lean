@@ -172,6 +172,13 @@ private theorem copy_goes_on {c : Frame} {msg : Msg} {k : Resume} {n : Nat}
   rw [eq] at hs
   cases hr : extcodecopyStep e <;> rw [hr] at hs <;> cases hs
 
+private theorem at_make {o : Making} {two : Bool} (salted : o.salt.isSome = two)
+    (ext : extension (Tarn.drop e.pc (bytes e.code)) = some (if two then .create2 else .create)) :
+    AtMake (o.salt.map BitVec.toNat) e := by
+  unfold AtMake
+  rw [Option.isSome_map,salted]
+  exact ext
+
 theorem segment_agrees (matchingEnv : Matches cd.chain root result mode)
     (paid : mode = true → Funded root result)
     (guarded : mode = false → Discipline root result)
@@ -231,6 +238,11 @@ theorem segment_agrees (matchingEnv : Matches cd.chain root result mode)
         rcases call_cases hc with ⟨_,eq,_,halt,bad⟩ | ⟨_,o,eq,why,dynamic⟩ | ⟨_,_,_,_,eq,_⟩ <;> cases eq
         · exact False.elim (sound at_ halt bad)
         · exact ⟨o,.refused hs why,dynamic⟩
+      have unmade {two : Bool} (at_ : decode (Tarn.drop e.pc (bytes e.code)) = none)
+          (hc : createStep two e = .ok (.next f)) : ∃ o, Made e f o none ∧ o.salt.isSome = two := by
+        rcases make_cases hc with ⟨_,eq,halt,bad⟩ | ⟨_,o,eq,why,salted⟩ | ⟨_,_,_,_,eq,_⟩ <;> cases eq
+        · exact False.elim (sound (.inl at_) halt bad)
+        · exact ⟨o,.refused hs why,salted⟩
       cases dec : decode (Tarn.drop e.pc (bytes e.code)) with
       | none =>
         cases ext : extension (Tarn.drop e.pc (bytes e.code)) with
@@ -239,7 +251,7 @@ theorem segment_agrees (matchingEnv : Matches cd.chain root result mode)
           rcases op_cases op ⟨_,ext⟩ with away | ⟨tag,ht⟩
           case inl =>
             simp only [far,List.mem_cons,List.not_mem_nil,or_false] at away
-            rcases away with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+            rcases away with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
             · obtain ⟨_,k,eq,ask,ans,next,code,msg⟩ := gas_next h dec ext hs
               cases eq
               exact meets here tail lives mute (.inr ⟨_,k,f.gas,s,ask,⟨live,ext,hs,rfl⟩,ans,next,code,msg⟩)
@@ -258,6 +270,10 @@ theorem segment_agrees (matchingEnv : Matches cd.chain root result mode)
               cases model
               rw [stopped tail (destroy_stops ext hs)]
               exact ⟨.next live hs .refl,ends,msg⟩
+            · obtain ⟨o,made,salted⟩ := unmade dec (create_dispatch ext ▸ hs)
+              exact meets here tail lives mute (.inr (made.meets h alive dec (at_make salted ext)))
+            · obtain ⟨o,made,salted⟩ := unmade dec (create2_dispatch ext ▸ hs)
+              exact meets here tail lives mute (.inr (made.meets h alive dec (at_make salted ext)))
           rw [segment] at model
           have clean : op = .sstore → ∀ b, (.next f : Result) = .next b → ¬ Exceptional b := by
             rintro _ b eq bad
@@ -313,6 +329,10 @@ theorem segment_agrees (matchingEnv : Matches cd.chain root result mode)
             (kind = .call → e.message.isStatic = true → o.value = 0) := by
         rcases call_cases hc with ⟨_,eq,_⟩ | ⟨_,_,eq,_⟩ | ⟨_,_,_,o,eq,l⟩ <;> cases eq
         exact ⟨o,.ran hs l body back,l.dynamic⟩
+      have made {two : Bool} (hc : createStep two e = .ok (.child c msg k)) :
+          ∃ o, Made e f o (some (msg.currentTarget,child)) ∧ o.salt.isSome = two := by
+        rcases make_cases hc with ⟨_,eq,_⟩ | ⟨_,_,eq,_⟩ | ⟨_,_,_,o,eq,l,salted⟩ <;> cases eq
+        exact ⟨o,.ran hs l body back,salted⟩
       cases dec : decode (Tarn.drop e.pc (bytes e.code)) with
       | none =>
         cases ext : extension (Tarn.drop e.pc (bytes e.code)) with
@@ -321,7 +341,7 @@ theorem segment_agrees (matchingEnv : Matches cd.chain root result mode)
           rcases op_cases op ⟨_,ext⟩ with away | ⟨tag,ht⟩
           case inl =>
             simp only [far,List.mem_cons,List.not_mem_nil,or_false] at away
-            rcases away with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+            rcases away with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
             · rw [gas_dispatch ext] at hs
               cases hr : readGas e <;> rw [hr] at hs <;> cases hs
             · obtain ⟨o,went,dynamic⟩ := ran (call_dispatch ext ▸ hs)
@@ -338,6 +358,10 @@ theorem segment_agrees (matchingEnv : Matches cd.chain root result mode)
               cases hr : extcodehashStep e <;> rw [hr] at hs <;> cases hs
             · rw [destroy_dispatch ext] at hs
               cases hr : selfdestructStep .fusaka e <;> rw [hr] at hs <;> cases hs
+            · obtain ⟨o,made,salted⟩ := made (create_dispatch ext ▸ hs)
+              exact meets here tail lives mute (.inr (made.meets h alive dec (at_make salted ext)))
+            · obtain ⟨o,made,salted⟩ := made (create2_dispatch ext ▸ hs)
+              exact meets here tail lives mute (.inr (made.meets h alive dec (at_make salted ext)))
           obtain ⟨run,_,eq⟩ := extension_step ext ht
           rw [eq] at hs
           cases hr : run e <;> rw [hr] at hs <;> cases hs

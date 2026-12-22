@@ -121,9 +121,18 @@ def abi (env : Environment) (modules : Array ModuleIdx) (target : Name) : MetaM 
     ("registered", toJson registered), ("uses_abi", toJson usesABI)]
   IO.println s!"Tx ABI {report.compress}"
 
-/-- Check the compiled claim against `entry` of Main and the supplied bytes. -/
+/-- The definition of the initcode that the equation of `entry` with its
+    graph puts after the code. -/
+def imageOf (env : Environment) (entry : Name) : Option Expr := do
+  let .thmInfo thm ← env.find? (entry ++ `stdCore) | none
+  let (_,_,rhs) ← thm.type.eq?
+  guard (rhs.isAppOfArity `Tarn.Tx.DAG.Entry.runWith 3)
+  return rhs.getArg! 1
+
+/-- Check the compiled claim against `entry` of Main and the supplied bytes.
+    `embedded` is the length and the bytes of what follows the checked code. -/
 def claim (compiled : Environment) (main : Array ModuleIdx) (entry : Name)
-    (length bytes immutables : Nat) (creation : Option (Name × Nat × Nat)) : MetaM Unit := do
+    (length bytes immutables : Nat) (embedded : Nat × Nat) (creation : Option (Name × Nat × Nat)) : MetaM Unit := do
   let some fn := definition? compiled main entry
     | throwError "expected a Tx definition from Main"
   let txType := mkApp (mkConst `Tarn.Tx.Tx) (mkApp (mkConst `List [0]) (mkConst `Nat))
@@ -136,12 +145,20 @@ def claim (compiled : Environment) (main : Array ModuleIdx) (entry : Name)
   unless equal (mkConst `Verified.code) code do throwError "different compiled Tx runtime"
   let words := mkApp (mkConst `List [0]) (mkConst `Nat)
   let append (xs ys : Expr) := mkApp3 (mkConst `List.append [0]) (mkConst `Nat) xs ys
+  let image := imageOf compiled entry
+  unless image.isSome == (embedded.1 != 0) do throwError "the entry and the runtime disagree on embedded initcode"
+  let runtime ← match image with
+    | none => pure code
+    | some e => do
+      let tail := mkApp2 (mkConst `Tarn.bytesOf) (mkRawNatLit embedded.1) (mkRawNatLit embedded.2)
+      unless equal e tail do throwError "different embedded initcode"
+      pure (append code e)
   let equation (type x y : Expr) := mkApp3 (mkConst `Eq [1]) type x y
   let expected ← withLocalDeclD `cd (mkConst `Tarn.Tx.TxCall) fun cd =>
     withLocalDeclD `pre (mkConst `Tarn.Tx.Own) fun pre => do
       let run := mkApp2 (mkConst entry) cd pre
       if immutables == 0 then
-        return ← mkForallFVars #[cd, pre] (mkApp4 (mkConst `Tarn.Tx.Runs) cd pre code run)
+        return ← mkForallFVars #[cd, pre] (mkApp4 (mkConst `Tarn.Tx.Runs) cd pre runtime run)
       -- The account's own code is the checked bytes and then its words.
       let self := mkApp2 (mkConst `Nat.mod) (mkApp (mkConst `Tarn.Tx.TxCall.self) cd) (mkRawNatLit (2^160))
       let chain := mkApp (mkConst `Tarn.Call.chain) (mkApp (mkConst `Tarn.Tx.TxCall.toCall) cd)
@@ -173,7 +190,7 @@ def claim (compiled : Environment) (main : Array ModuleIdx) (entry : Name)
     withLocalDeclD `cd (mkConst `Tarn.Tx.TxCall) fun cd =>
     withLocalDeclD `pre (mkConst `Tarn.Tx.Own) fun pre =>
       mkForallFVars #[args, cd, pre] (mkApp4 (mkConst `Tarn.Tx.Runs) cd pre
-        (append init (append code args)) (mkApp4 (mkConst create) code args cd pre))
+        (append init (append runtime args)) (mkApp4 (mkConst create) runtime args cd pre))
   unless thm.levelParams.isEmpty && equal thm.type expected do
     throwError "compiled Tx constructor theorem has the wrong kernel type"
   let deps ← withEnv compiled (collectAxioms `Created.bytecode)
@@ -182,7 +199,7 @@ def claim (compiled : Environment) (main : Array ModuleIdx) (entry : Name)
   IO.println s!"Created.bytecode Tx kernel type checked {deps.toList}"
 
 /-- Report on `target` as Main gives it, reading Main from `root`. -/
-def main (root target : Name) (claimed : Option (Nat × Nat × Nat × Option (Name × Nat × Nat))) : MetaM Unit := do
+def main (root target : Name) (claimed : Option (Nat × Nat × Nat × (Nat × Nat) × Option (Name × Nat × Nat))) : MetaM Unit := do
   let own ← getEnv
   imports own `Tarn.Tx.Dispatch (← closure own `Tarn.Tx.Dispatch)
   let env ← load root
@@ -194,9 +211,9 @@ def main (root target : Name) (claimed : Option (Nat × Nat × Nat × Option (Na
   let modules ← closure env `Main
   imports env `Main modules
   abi env modules target
-  if let some (length,bytes,immutables,creation) := claimed then
+  if let some (length,bytes,immutables,embedded,creation) := claimed then
     imports env root (← closure env root)
-    claim env modules target length bytes immutables creation
+    claim env modules target length bytes immutables embedded creation
 
 /-- Report on the tables of any one module. -/
 def inspect (root : Name) : MetaM Unit := do

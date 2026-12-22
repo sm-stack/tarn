@@ -4,7 +4,8 @@
 
    Every rule here has a proved step in the EthLib bridge, and the bridge
    covers every tree that a run can have. Nothing else has a rule, so
-   CREATE, CREATE2 and SLOTNUM are stuck. -/
+   SLOTNUM is stuck, and so is what the stock decoder omits: STOP,
+   SIGNEXTEND, CODESIZE, PC, MSIZE and INVALID. -/
 import Tarn.Tx.Run
 import Tarn.Evm
 
@@ -30,7 +31,7 @@ inductive Op where
   | prevrandao | gaslimit | chainid | selfbalance | basefee | blobbasefee
   | address | retSize | retCopy | caller | sload | sstore | tload | tstore | gas
   | call | callcode | delegate | balance | codeSize | codeHash
-  | blobhash | selfdestruct
+  | blobhash | selfdestruct | create | create2
   | log (topics : Nat)
 
 def extension : List Nat → Option Op
@@ -59,9 +60,11 @@ def extension : List Nat → Option Op
   | 0x5a :: _ => some .gas
   | 0x5c :: _ => some .tload
   | 0x5d :: _ => some .tstore
+  | 0xf0 :: _ => some .create
   | 0xf1 :: _ => some .call
   | 0xf2 :: _ => some .callcode
   | 0xf4 :: _ => some .delegate
+  | 0xf5 :: _ => some .create2
   | 0xff :: _ => some .selfdestruct
   | op :: _ =>
     if 0xa0 ≤ op ∧ op ≤ 0xa4 then some (.log (op - 0xa0)) else none
@@ -103,6 +106,18 @@ def replied (pc : Nat) (stack : List Nat) (mem : Nat → Nat) (off len : Nat)
     (own : Own) : Reply → State
   | .failed d => resume pc stack mem off len own false d
   | .ok d store added => resume pc stack mem off len (own.afterCall store added) true d
+
+/-- Where the frame goes on after a creation. The address is on the stack
+    and the return buffer is empty, or zero is and the buffer has what the
+    initcode reverted with. A creation that never started one, for want of
+    balance, of depth or of a nonce, or at an address in use, failed with no
+    data. The nonce of the account is not part of its `Store`. -/
+def created (pc : Nat) (stack : List Nat) (mem : Nat → Nat) (own : Own) : Created → State
+  | .failed d => ⟨⟨pc, 0 :: stack, mem⟩, own, d⟩
+  | .ok a store added => ⟨⟨pc, a % 2^160 :: stack, mem⟩, own.afterCall store added, []⟩
+
+/-- The longest initcode (EIP-3860). A longer one halts the frame. -/
+def initLimit : Nat := 49152
 
 def protect (cd : TxCall) (m : State) : Action :=
   if cd.static then .exit (.done .halts) else .next m
@@ -185,6 +200,12 @@ def execute (cd : TxCall) (code : List Nat) (m : State) (pc : Nat) (op : Op) : A
   | .delegate, gas :: addr :: i :: n :: o :: l :: st =>
     if 2^160 ≤ addr then .stuck else
     .exit (.ask (.delegate addr gas (bytesAt mem i n)) s (replied pc st mem o l s))
+  | .create, v :: off :: len :: st =>
+    if (cd.static || decide (initLimit < len)) = true then .exit (.done .halts) else
+    .exit (.ask (.create v none (bytesAt mem off len)) s (created pc st mem s))
+  | .create2, v :: off :: len :: salt :: st =>
+    if (cd.static || decide (initLimit < len)) = true then .exit (.done .halts) else
+    .exit (.ask (.create v (some salt) (bytesAt mem off len)) s (created pc st mem s))
   | .balance, a :: st =>
     .exit (.ask (.balance (a % 2^160)) s fun n => ⟨⟨pc, n % W :: st, mem⟩, s, m.ret⟩)
   | .codeSize, a :: st =>

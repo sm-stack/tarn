@@ -191,6 +191,16 @@ theorem call {a v g : Nat} {i : List Nat} (h : P (.call (a % 2^160) v g i)) : As
   · refine ⟨h,fun a => ?_⟩
     cases a <;> trivial
 
+theorem installed (r : Nat × List Nat) : Asks P (Tx.installed r) := branch (none (by intros; exact nofun)) (pure _)
+
+theorem create {v : Nat} {salt : Option Nat} {i : List Nat} (h : P (.create v salt i)) : Asks P (Tx.create v salt i) := by
+  intro cd s
+  unfold Tx.create
+  split
+  · trivial
+  · refine ⟨h,fun a => ?_⟩
+    cases a <;> trivial
+
 end Tx.Asks
 
 end Tarn.Tx

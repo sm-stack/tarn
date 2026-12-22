@@ -161,6 +161,8 @@ fn walk(
                 0xa0..=0xa4 => (2 + usize::from(op - 0xa0), 0),
                 0xf1 | 0xf2 => (7, 1),
                 0xf4 | 0xfa => (6, 1),
+                0xf0 => (3, 1),
+                0xf5 => (4, 1),
                 _ => return Err(format!("unknown stack effect of opcode {op:#x} at pc {pc}")),
             };
             height = height
