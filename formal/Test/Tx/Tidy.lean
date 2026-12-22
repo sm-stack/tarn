@@ -74,6 +74,70 @@ private def bareWord (g : Nodes) (p : Flow) (i x : Nat) (q : Flow) : Bool :=
   ⟨who.set 1 (.num (addr-1)),.read .caller 0 (.finish [2])⟩]
 #guard only ⟨who,.read .caller 0 (.finish [5])⟩ [⟨who.set 3 (.num 1),.read .caller 0 (.finish [5])⟩]
 
+-- What a product, a quotient, a remainder and a shift leave of the bits.
+private def product (a b : Nat) : Nodes :=
+  [.word 4,.num a,.op .and [0,1],.word 36,.num b,.op .and [3,4],.op .mul [2,5],.num low,.op .and [6,7],.wvar 9]
+#guard becomes (product m64 m64) (.finish [8]) (.finish [6])
+#guard only ⟨product m64 m64,.finish [8]⟩ [⟨product m64 (2^65-1),.finish [8]⟩,⟨product (2^65-1) m64,.finish [8]⟩,
+  ⟨product (2^256-1) m64,.finish [8]⟩,⟨(product m64 m64).set 7 (.num (low-1)),.finish [8]⟩]
+#guard bareWord (product m64 (2^65-1)) (.finish [8]) 8 6 (.finish [6])
+
+private def part (o : Tarn.Op) (bits : Nat) (xs : List Nat) : DAG.Entry :=
+  ⟨[.word 4,.num bits,.op .and [0,1],.word 36,.op o xs,.num m64,.op .and [4,5],.wvar 7],.finish [6]⟩
+#guard [Tarn.Op.div,.mod].all fun o => (tidied (part o m64 [2,3])).any (·.1.body == .finish [4]) &&
+  only (part o m64 [2,3]) [part o (2^65-1) [2,3],part o (2^256-1) [2,3],part .add m64 [2,3]] &&
+  bareWord (part o (2^65-1) [2,3]).nodes (.finish [6]) 6 4 (.finish [4])
+-- The divisor bounds no quotient.
+#guard only (part .div m64 [2,3]) [part .div m64 [3,2]]
+
+private def shifted (by_ : Tarn.Kernel.Node) : Nodes := [.word 4,by_,.op .shr [1,0],.num addr,.op .and [2,3],.wvar 5]
+#guard becomes (shifted (.num 96)) (.finish [4]) (.finish [2])
+#guard only ⟨shifted (.num 96),.finish [4]⟩ [⟨shifted (.num 95),.finish [4]⟩,⟨shifted (.word 36),.finish [4]⟩]
+#guard bareWord (shifted (.num 95)) (.finish [4]) 4 2 (.finish [2])
+#guard bareWord (shifted (.word 36)) (.finish [4]) 4 2 (.finish [2])
+
+-- OR and XOR have the bits of both sides, and a comparison has one.
+private def joined (o : Tarn.Op) (bits : Nat) : DAG.Entry :=
+  ⟨[.word 4,.num bits,.op .and [0,1],.word 36,.num 255,.op .and [3,4],.op o [2,5],.op .and [6,4],.wvar 8],.finish [7]⟩
+#guard [Tarn.Op.or,.xor].all fun o => only (joined o 255) [joined o 256,joined o (2^256-1),joined .add 255]
+private def sign (o : Tarn.Op) : DAG.Entry := ⟨[.word 4,.word 36,.op o [0,1],.num 1,.op .and [2,3],.wvar 5],.finish [4]⟩
+#guard [Tarn.Op.lt,.eq].all fun o => (tidied (sign o)).any (·.1.body == .finish [2]) &&
+  only (sign o) [sign .sub,sign .xor,sign .or]
+
+-- Nothing is added by zero, and one is.
+#guard [Tarn.Op.or,.xor,.add].all fun o => [[0,1],[1,0]].all fun xs =>
+  only ⟨[.word 4,.num 0,.op o xs,.wvar 3],.finish [2]⟩ [⟨[.word 4,.num 1,.op o xs,.wvar 3],.finish [2]⟩]
+#guard [Tarn.Op.shl,.shr].all fun o =>
+  only ⟨[.word 4,.num 0,.op o [1,0],.wvar 3],.finish [2]⟩ [⟨[.word 4,.num 1,.op o [1,0],.wvar 3],.finish [2]⟩]
+
+-- A comparison with a constant that the bits decide, either way.
+private def below (bits c : Nat) : Nodes := [.word 4,.num bits,.op .and [0,1],.num c,.op .lt [2,3],.wvar 5,.wvar 6]
+private def above (bits c : Nat) : Nodes :=
+  [.word 4,.num bits,.op .and [0,1],.num c,.op .lt [3,2],.op .iszero [4],.wvar 6,.wvar 7]
+#guard checks (below m64 (2^64)) (.require 4 [] (.finish [2])) = some 0
+#guard checks (above m64 m64) (.require 5 [] (.finish [2])) = some 0
+#guard only ⟨below m64 (2^64),.require 4 [] (.finish [2])⟩ [⟨below m64 m64,.require 4 [] (.finish [2])⟩,
+  ⟨below (2^65-1) (2^64),.require 4 [] (.finish [2])⟩]
+#guard only ⟨above m64 m64,.require 5 [] (.finish [2])⟩ [⟨above m64 (m64-1),.require 5 [] (.finish [2])⟩,
+  ⟨above (2^65-1) m64,.require 5 [] (.finish [2])⟩]
+
+-- The address of a creation is one, and no other answer is known to be.
+private def child : Nodes := [.num 0,.wvar 1,.num addr,.op .and [1,2],.wvar 4]
+private def creates (salt : Option Nat) (p : Flow) : Flow := .create 0 salt (.plain (.words [])) 1 p
+#guard [none,some 0].all fun salt => becomes child (creates salt (.finish [3])) (creates salt (.finish [1])) &&
+  only ⟨child,creates salt (.finish [3])⟩ [⟨child.set 2 (.num (addr-1)),creates salt (.finish [3])⟩,
+    ⟨child.set 2 (.num (2^159-1)),creates salt (.finish [3])⟩]
+#guard ([.look .gas 1,.look (.codeHash 0) 1,.reply 0 1,.arg 0 1,.recover [0,0,0,0] 1,.read .origin 1] : List (Flow → Flow)).all
+  fun f => bareWord child (f (.finish [3])) 3 1 (f (.finish [1]))
+-- That it has one bit less is no proposal that passes.
+#guard (tidied ⟨child,creates none (.finish [3])⟩).any fun (b,t) =>
+  t.bits.contains (1,addr) && !tidyOk ⟨child,creates none (.finish [3])⟩ b {t with bits := (1,2^159-1) :: t.bits.erase (1,addr)}
+
+-- A call answers with a flag, and nothing else does.
+private def sent : Nodes := [.num 0,.wvar 1,.num 1,.op .and [1,2],.wvar 4]
+#guard becomes sent (.ask (.call 0 0 0) (.words []) 1 (.finish [3])) (.ask (.call 0 0 0) (.words []) 1 (.finish [1]))
+#guard ([.look .gas 1,.reply 0 1,.arg 0 1] : List (Flow → Flow)).all fun f => bareWord sent (f (.finish [3])) 3 1 (f (.finish [1]))
+
 /-! ### Tests on the way -/
 
 -- `x ≤ addr` and then `x & addr`.
@@ -84,6 +148,16 @@ private def ranged (bound : Nat) : Nodes := [.word 4,.num bound,.op .lt [1,0],.o
   ⟨ranged addr,.finish [6]⟩]
 #guard bareWord (ranged (addr+1)) (.require 3 [] (.finish [6])) 6 0 (.require 3 [] (.finish [0]))
 #guard bareWord (ranged addr) (.require 2 [] (.finish [6])) 6 0 (.require 2 [] (.finish [0]))
+-- `x < c` bounds `x` too, if `c` has no more bits.
+private def under (c : Nat) : DAG.Entry :=
+  ⟨[.word 4,.num c,.op .lt [0,1],.wvar 3,.num addr,.op .and [0,4],.wvar 6],.require 2 [] (.finish [5])⟩
+#guard only (under addr) [under (2^160+1),under (2^256-1)]
+-- Both sides of an AND that is not zero are not, and both of an OR that is zero are.
+private def sided (o : Tarn.Op) (a b : Nat) : DAG.Entry :=
+  ⟨[.word 4,.word 36,.op o [0,1],.op .iszero [2],.wvar 4,.op .iszero [0],.op .iszero [1],.wvar 7,.wvar 8],
+   .require a [] (.require b [] (.finish []))⟩
+#guard [0,1].all fun b => only (sided .and 2 b) [sided .or 2 b,sided .xor 2 b,sided .add 2 b,sided .and 3 b]
+#guard [5,6].all fun b => only (sided .or 3 b) [sided .and 3 b,sided .xor 3 b,sided .add 3 b,sided .or 2 b]
 -- The arm where the test failed knows nothing of the kind, whatever is proposed.
 private def sides : Nodes := [.word 4,.num addr,.op .lt [1,0],.op .iszero [2],.op .and [0,1],.wvar 5,.op .and [0,1],.wvar 7,.wvar 8]
 private def fork : Tarn.Tx.DAG.Entry := ⟨sides,.choose 3 (.finish [4]) (.finish [6])⟩
@@ -101,6 +175,29 @@ private def twice (p : Flow) : Flow := .require 5 [] (.require 7 [] p)
   (.require 3 [] (.require 5 [] (.finish [2]))) = some 2
 #guard only ⟨lengths,.require 2 [] (twice (.finish [4]))⟩ [⟨lengths.set 2 (.op .lt [0,1]),.require 2 [] (twice (.finish [4]))⟩,
   ⟨lengths,.require 2 [] (.require 7 [] (.require 7 [] (.finish [4])))⟩,⟨lengths,twice (.finish [4])⟩]
+
+-- A word that is equal to one of 64 bits has no more.
+private def equals (test : Tarn.Kernel.Node) : Nodes :=
+  [.word 4,.word 36,.num m64,.op .and [1,2],test,.wvar 5,.op .and [0,2],.wvar 7,.wvar 8]
+private def told : Flow := .require 4 [] (.finish [6])
+#guard becomes (equals (.op .eq [0,3])) told (.require 4 [] (.finish [0]))
+-- Equal to a word without a bound, not equal, equal words of others, and no test.
+#guard only ⟨equals (.op .eq [0,3]),told⟩ [⟨equals (.op .eq [0,1]),told⟩,⟨equals (.op .xor [0,3]),told⟩,
+  ⟨equals (.op .eq [1,3]),told⟩,⟨equals (.op .eq [0,3]),.finish [6]⟩]
+#guard [Tarn.Kernel.Node.op .eq [0,1],.op .xor [0,3],.op .eq [1,3]].all fun test =>
+  bareWord (equals test) told 6 0 (.require 4 [] (.finish [0]))
+-- The arm where the words differ keeps its mask.
+private def either : DAG.Entry :=
+  ⟨[.word 4,.word 36,.num m64,.op .and [1,2],.op .eq [0,3],.op .and [0,2],.wvar 6,.op .and [0,2],.wvar 8,.wvar 9],
+   .choose 4 (.finish [5]) (.finish [7])⟩
+#guard (tidied either).any fun (b,t) => match b.body with
+  | .choose i (.finish [0]) (.finish [j]) => j != 0 &&
+      !tidyOk either ⟨b.nodes,.choose i (.finish [0]) (.finish [0])⟩ {t with to := t.to.set 7 (some 0)}
+  | _ => false
+-- A flag is one where it equals one. A word of two bits, and zero, are not that.
+private def flag (bits c : Nat) : Nodes := [.word 4,.num bits,.op .and [0,1],.num c,.op .eq [2,3],.wvar 5]
+#guard becomes (flag 1 1) (.finish [4]) (.finish [2])
+#guard only ⟨flag 1 1,.finish [4]⟩ [⟨flag 3 1,.finish [4]⟩,⟨flag 1 0,.finish [4]⟩,⟨flag 3 2,.finish [4]⟩]
 
 -- A test inside its own arm holds, and in the other it does not.
 private def ways : Nodes := [.word 4,.word 36,.op .lt [0,1],.op .lt [1,0],.wvar 4,.wvar 5,.wvar 6,.wvar 7,.wvar 8]
@@ -121,6 +218,27 @@ private def walk (i : Nat) : Flow := loop (.require i [] (.next [4] [5])) (.fini
 #guard only ⟨turns,walk 7⟩ [⟨turns,walk 8⟩]
 -- After the last turn it failed.
 #guard checks turns (loop (.next [4] [5]) (.require 7 [] (.finish [4]))) = some 1
+
+-- There the index is the count, and `i < n` is false. In a turn neither is so.
+private def last : Nodes := turns.set 11 (.op .iszero [7]) |>.set 8 (.wvar 8)
+#guard checks last (loop (.next [4] [5]) (.require 11 [] (.finish [4]))) = some 0
+#guard needed (turns.set 8 (.op .iszero [7])) (loop (.require 8 [] (.next [4] [5])) (.finish [4]))
+private def stored (turn : Bool) : DAG.Entry := ⟨turns,if turn then loop (.write false 0 3 (.next [4] [5])) (.finish [4])
+  else loop (.next [4] [5]) (.write false 0 3 (.finish [4]))⟩
+/-- The count is stored in place of the index. -/
+private def asCount (turn : Bool) : Bool := (tidied (stored turn)).any fun (b,t) =>
+  let n := (t.to.getD 1 none).getD 0
+  match b.body with
+  | .loop h (.write false k v p) q => v != n && tidyOk (stored turn) ⟨b.nodes,.loop h (.write false k n p) q⟩ t
+  | .loop h p (.write false k v q) => v != n && tidyOk (stored turn) ⟨b.nodes,.loop h p (.write false k n q)⟩ t
+  | _ => false
+#guard asCount false && !asCount true && (tidied (stored true)).isSome
+-- An index has no more bits than the count.
+private def bounded (bits : Nat) : DAG.Entry :=
+  ⟨[.num 0,.word 4,.num bits,.op .and [1,2],.num 1,.wvar 5,.op .add [5,4],.wvar 7,.op .lt [5,3],
+    .num m64,.op .and [5,9],.wvar 11,.wvar 12,.wvar 13,.wvar 14,.wvar 15],
+   .loop ⟨5,0,8,6,3,[],[]⟩ (.write false 0 10 (.next [] [])) (.finish [])⟩
+#guard only (bounded m64) [bounded (2^65-1),bounded (2^256-1)]
 
 -- What does not hold cannot be left out: a sum that may wrap, a test under
 -- other words than those that are equal, in the other arm, of the next turn
@@ -150,6 +268,13 @@ private def packed : Flow := .read (.slot 0) 1 (.write false 0 14 (.finish []))
   | _ => false
 #guard only ⟨halves low,packed⟩ [⟨halves (low+2^128),packed⟩,⟨halves (low-1),packed⟩,
   ⟨(halves low).set 6 (.num (high+1)),packed⟩,⟨(halves low).set 5 (.num 127),packed⟩]
+
+/-! ### Entries that are left as they are -/
+
+-- Arms that meet again: the trace says why, and the entry is that of `fuse`.
+private def meets : DAG.Entry := ⟨count m64,.branch 7 .pass .pass bump⟩
+#guard meets.tidied.1.body == meets.fuse.body && meets.tidied.2 == some "tidy skipped: entry contains branch"
+#guard (DAG.Entry.mk (count m64) bump).tidied.2 == none
 
 /-! ### Proposals that are wrong on their own -/
 
@@ -190,6 +315,9 @@ example : facts [.word 4,.num (2^160),.op .lt [0,1]] true 2 = [0] ∧
 -- Both sides of a conjunction that held, neither of one that failed.
 private def two : Nodes := [.word 4,.word 36,.num (2^160),.op .lt [0,2],.op .lt [1,2],.op .and [3,4]]
 example : facts two true 5 = [1,0] ∧ facts two false 5 = [] := by decide +kernel
+-- Both sides of a disjunction that failed, neither of one that held.
+private def oneOf : Nodes := [.word 4,.num addr,.op .lt [1,0],.word 36,.op .lt [1,3],.op .or [2,4]]
+example : facts oneOf false 5 = [3,0] ∧ facts oneOf true 5 = [] := by decide +kernel
 -- A fact about a word goes when the word is bound again.
 example : kept [.word 4,.wvar 1,.op .add [0,1]] [1] [0,1,2] = [0] := by decide +kernel
 

@@ -234,4 +234,28 @@ theorem onlyFact :
     checkFrom none (entry .origin).nodes witness cuts (runtime 0x32)
       (.ask (.call 0 1 2) (.words []) 3 (.finish [1])) [] ⟨1,[.is 0],.nil⟩ none = false := by decide +kernel
 
+-- A creation answers with an address. What GAS says is none, and the word
+-- after the address may be 2^160. Nothing cuts what is called.
+private def child (f : Flow → Flow) (to : Nat) : DAG.Entry :=
+  ⟨[.wvar 0,.num 0,.num 9,.num 1,.op .add [3,0],.wvar 5],f (.ask (.call to 1 2) (.words []) 5 (.finish [1]))⟩
+private def create : Flow → Flow := .create 1 none (.plain (.words [])) 0
+private def rest := (runtime 0).drop 1
+private def born (to : Nat) : Witness :=
+  ⟨(child create to).nodes,[0,1,2,3,4,5],(child create to).nodes,[0,1,2,3,4,5],
+   [node 0 (.is 0),node 1 (.lit 0),node 2 (.lit 9),node 3 (.lit 1),.node ⟨4,.is 4,[3,0]⟩,node 5 (.is 5)],[0,1,2,3,4,5]⟩
+private def next := layout [(0,⟨3,[]⟩),(4,⟨9,[4]⟩),(16,⟨6,[]⟩)]
+
+theorem acceptChild : accepts (child create 0) (born 0) (layout [(0,⟨3,[]⟩),(4,⟨7,[]⟩),(13,⟨6,[]⟩)])
+    ([0x5f,0x5f,0x5f,0xf0] ++ rest) = true := by decide +kernel
+theorem rejectGasAsChild : accepts (child (.look .gas 0) 0) (born 0) cuts ([0x5a] ++ rest) = false ∧
+    checkFrom none (child create 0).nodes (born 0) cuts ([0x5a] ++ rest)
+      (.ask (.call 0 1 2) (.words []) 5 (.finish [1])) [0] ⟨1,[.is 0],.nil⟩ none = true := by decide +kernel
+/-- With the fact given the code passes, so nothing else is wrong with it. -/
+theorem rejectAfterChild :
+    let code := [0x5f,0x5f,0x5f,0xf0,0x60,1,0x01] ++ rest
+    let call : Flow := .ask (.call 4 1 2) (.words []) 5 (.finish [1])
+    accepts (child create 4) (born 4) next code = false ∧
+    checkFrom none (child create 4).nodes (born 4) next code call [4] ⟨4,[.is 0],.nil⟩ none = true ∧
+    checkFrom none (child create 4).nodes (born 4) next code call [0] ⟨4,[.is 0],.nil⟩ none = false := by decide +kernel
+
 end Narrowed
