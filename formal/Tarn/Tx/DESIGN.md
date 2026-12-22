@@ -72,8 +72,8 @@ frame's ancestor lookup and `View.selfbalance` includes incoming value.
 | | Stateless | Stateful |
 | --- | --- | --- |
 | Source | `Pure α`: a `Call` to a value or a revert | `View α` and `Tx α`: a `TxCall` and an `Own` to a `Run` |
-| Semantics | [Evm](../Evm.lean): `Runs cd code out`, where `out : Outcome` | [Machine](../Machine.lean): `Runs cd pre code run`, where `run` is a tree that goes on at each `ask` for every answer |
-| Compiler theorem | `Verified.bytecode`, for every `cd`, and `Verified.encodedCall` | `Verified.bytecode`, for every `cd` and `pre`, `Created.bytecode` for a constructor, and `tx_encoded_call` |
+| Semantics | [Machine](../Machine.lean): `Runs cd own code (ended own out)`, where `out : Outcome` | The same `Runs cd pre code run`, where `run` is a tree that goes on at each `ask` for every answer |
+| Compiler theorem | `Verified.bytecode`, for every `cd` and `own`, and `Verified.encodedCall` | `Verified.bytecode`, for every `cd` and `pre`, `Created.bytecode` for a constructor, and `tx_encoded_call` |
 | Claim of a user | `OnSuccess`, `Succeeds`, `Refines`, `RefinesTotal` of [Spec](../Spec.lean) | `Run.wp allowed run post` of [Answers](Answers.lean) |
 | Its proof | `vcgen` with the `@[spec]` rules of [CoreSpec](../CoreSpec.lean) | `simp only [f, tx_wp, tx_frame]`, see [Claims about a source](#claims-about-a-source) |
 | From source to code | `Succeeds.runs`, `OnSuccess.returns` | `External.encodedCall_wp` |
@@ -81,7 +81,7 @@ frame's ancestor lookup and `View.selfbalance` includes incoming value.
 | Errors | `error!` with `throw` or `require!`, claimed by `RevertsWhen` and its payload | `error!` with `throw` or `Core.req`, claimed in `post`, which ranges over `Resolved`: `reverts`, `halts`, `raw` and `destroys` |
 | Assumed of the world | Hash, precompiles and `codeAt` in `cd.chain` | The same, the `allowed` answers and any `Pairwise` slots in the statement |
 | Axioms of a user's claim | `Classical.choice` comes in with `Std.WP` | None beyond `[propext, Quot.sound]` without `Triples` |
-| Audit | `tarn audit`, 27 pins | `tarn audit`, 77 pins, and the import closure of Main |
+| Audit | `tarn audit`, 29 pins | `tarn audit`, 77 pins, and the import closure of Main |
 | Reading list | `tarn inspect --claim Main.f`, `Spec.f` or `Statements.Verified.bytecode` | `tarn inspect --claim Spec.f`, `Statements.Verified.bytecode` or `Statements.Created.bytecode` |
 
 ### What a claim says and rests on
@@ -205,12 +205,15 @@ An unmodelled instruction or exhausted reflection budget supplies no proof.
 
 [Machine](../Machine.lean) is one machine with every rule: `execute` runs one
 instruction, `step` fetches it, and `segment` goes on to the frame's end or its
-next question. It uses nothing of [Evm](../Evm.lean), the stock machine that
-the stateless theorems are stated with. [Proof/Machine](../Proof/Machine.lean)
-proves that the two agree on what both have, and through it the stock lower
-checker serves here too. Storage reads are masked to 256 bits and address reads
-to 160 bits. Static writes, logs and nonzero
-value calls halt for supported operands. An address of 2^160 or more is
+next question. Stateless theorems are stated with it too. It uses nothing of
+[Evm](../Evm.lean), the stock machine that the checker is proved against.
+[Proof/Machine](../Proof/Machine.lean) proves that the two agree on what both
+have (`base_step`), and through it the stock lower checker serves here too.
+The proof that it equals the Tx machine it replaced went with that file: see
+`formal/Test/MachineProbe.lean` at `df16fad6`.
+
+Storage reads are masked to 256 bits and address reads to 160 bits. Static
+writes, logs and nonzero value calls halt for supported operands. An address of 2^160 or more is
 stuck, so dynamic targets must be narrowed in the code itself. Resuming
 copies only the returned prefix that fits in the output window, retaining
 the full buffer even on failure. Out-of-bounds RETURNDATACOPY halts.
@@ -421,8 +424,8 @@ are checked U256 actions. Both arithmetic failures revert with the full
    checks with the source equation for all calls and initial states.
 6. From the fixture's Lake package, `tarn audit --tx dispatch Witness.hex --raw-entry`
    checks the literal and compiled runtime, kernel type, transitive proof
-   dependencies and fresh replay. It reports the 27 stateless pins and
-   50 additional SHA-256 pins for the kernel language, checked
+   dependencies and fresh replay. It reports the 29 stateless pins and
+   48 additional SHA-256 pins for the kernel language, checked
    surface, stateful semantics and simulation proofs. The reviewed
    [pins](../../../src/project/pins.rs) are independent of the project
    being audited. The dispatch closure requires pins even for proof

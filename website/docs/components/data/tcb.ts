@@ -1,4 +1,4 @@
-// Core semantic definitions and the full 27-file SHA-256 integrity pin list checked by `tarn audit`.
+// Core semantic definitions and the full 29-file SHA-256 integrity pin list checked by `tarn audit`.
 
 export type PinnedFile = {
   file: string
@@ -6,16 +6,21 @@ export type PinnedFile = {
   layer: 'core' | 'abi' | 'checker' | 'surface'
 }
 
-/** Semantic TCB files for Level 1 high-level contracts (1,000 core lines + optional 49 + 148 ABI). */
+/** Semantic TCB files for Level 1 high-level contracts (1,160 core lines + optional 49 + 148 ABI). */
 export const coreFiles: PinnedFile[] = [
   {
-    file: 'Evm.lean',
-    role: 'EVM instruction semantics, Runs and Returns (457 lines)',
+    file: 'Machine.lean',
+    role: 'EVM instruction semantics, Runs and ended (487 lines)',
+    layer: 'core',
+  },
+  {
+    file: 'Tx/Tree.lean',
+    role: 'The call, the account state and the tree a run follows (111 lines)',
     layer: 'core',
   },
   {
     file: 'Lang.lean',
-    role: 'Call, Chain oracles, signed word ops, precompiles and Outcome (174 lines)',
+    role: 'Call, Chain oracles, signed word ops, precompiles, byte helpers and Outcome (193 lines)',
     layer: 'core',
   },
   {
@@ -40,9 +45,9 @@ export const coreFiles: PinnedFile[] = [
   },
 ]
 
-/** All 27 files pinned by SHA-256 in `tarn audit` for supply-chain integrity (pinning != TCB). */
+/** All 29 files pinned by SHA-256 in `tarn audit` for supply-chain integrity (pinning != TCB). */
 export const pinnedFiles: PinnedFile[] = [
-  ...coreFiles.slice(0, 5),
+  ...coreFiles.slice(0, 6),
   {
     file: 'IR.lean',
     role: 'Graph IR; outside high-level TCB, used only by low-level Build kernels (552 lines)',
@@ -53,7 +58,12 @@ export const pinnedFiles: PinnedFile[] = [
     role: 'Bytecode checker, proved sound once in Sound.lean; outside TCB, pinned for integrity (1,475 lines)',
     layer: 'checker',
   },
-  coreFiles[5],
+  {
+    file: 'Proof/WordBounds.lean',
+    role: 'Bounds of the words of a call, a lemma that typed reads carry (64 lines)',
+    layer: 'checker',
+  },
+  coreFiles[6],
   {
     file: 'Surface/Dispatch.lean',
     role: 'Typed method tables, fixed ABI interpreter and Verified.encodedCall definitions',

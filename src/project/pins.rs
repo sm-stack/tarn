@@ -10,8 +10,12 @@ pub const CORE: &[(&str, &str)] = &[
         "a05764acaf374f76e1338038bef023cf31a53783720ab44f64f7bc8b7eb26dbd",
     ),
     (
-        "Evm",
-        "0917dceeadf0ecfba3e8826a9f885891a11bb73242cb77a8fdf3ae710dee83f8",
+        "Tx/Tree",
+        "418eef4ff2fff0d9dcc98b9b3582ecd29a240e6b8de51dac81ffd4b179887875",
+    ),
+    (
+        "Machine",
+        "4ffa4897bc0cc02c276f318411b09396534c352519b687e6af374fd9580eab6b",
     ),
     (
         "Check",
@@ -28,6 +32,10 @@ pub const CORE: &[(&str, &str)] = &[
     (
         "IR",
         "ce755626f5125cc20052302dc30dcbe65291c952d2b60ad8db96f7918144beaf",
+    ),
+    (
+        "Proof/WordBounds",
+        "3969b1d2cb3fb4d0bb9cda849452a60e68bc4d04e8d42c914e3bf4b29bd1a141",
     ),
 ];
 
@@ -130,16 +138,8 @@ pub const TX: &[(&str, &str)] = &[
         "d13e2955a47505383807ad9632e70359412f5620d1a5b59198b83df68fa4e81f",
     ),
     (
-        "Tx/Tree",
-        "418eef4ff2fff0d9dcc98b9b3582ecd29a240e6b8de51dac81ffd4b179887875",
-    ),
-    (
         "Tx/Run",
         "7f0ba5761d057d5defb5622671b813c463299357d60ef24b2a74dca886859e92",
-    ),
-    (
-        "Machine",
-        "4ffa4897bc0cc02c276f318411b09396534c352519b687e6af374fd9580eab6b",
     ),
     (
         "Tx/Lift",

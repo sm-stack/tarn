@@ -6,12 +6,12 @@ showAskAi: false
 
 # Auditing Deployed Bytecode [Verify the exact bytes on chain]
 
-`tarn audit` links on-chain bytecode to `Verified.code`, checks all 27 library SHA-256 pins,
+`tarn audit` links on-chain bytecode to `Verified.code`, checks all 29 library SHA-256 pins,
 and replays the entire import closure from scratch with `leanchecker --fresh`.
 
 ## Three steps to audit a deployed contract
 
-1. **Verify the on-chain bytes and proof replay (`tarn audit`)**: confirms exact byte equality with `Verified.code`, checks all 27 pinned Tarn library hashes, enforces exact axioms `[propext, Quot.sound]`, and replays the compiled proof in a fresh kernel.
+1. **Verify the on-chain bytes and proof replay (`tarn audit`)**: confirms exact byte equality with `Verified.code`, checks all 29 pinned Tarn library hashes, enforces exact axioms `[propext, Quot.sound]`, and replays the compiled proof in a fresh kernel.
 2. **Check the external ABI surface (`tarn inspect`)**: compares every Solidity signature, 4-byte selector, Lean handler, and calldata head/slot offset against the intended interface.
 3. **Read the specification (not the bytecode)**:
    - At **Level 1**: read your Lean handlers in `Main.lean` (for canonical `@[external]` calls, `Verified.encodedCall` already connects `SolidityABI.encodeCall` to each handler).
@@ -33,9 +33,9 @@ Pass `tarn inspect --expanded` if you also want to review the macro-expanded ent
 
 ## Library pins
 
-`tarn audit` verifies **27 SHA-256 pins** under `formal/Tarn/`:
+`tarn audit` verifies **29 SHA-256 pins** under `formal/Tarn/`:
 
-- **7 Core, IR, and checker files** (`Lang`, `Plain`, `Evm`, `Core`, `DynamicReturnDef`, `IR`, `Check`): exact SHA-256 plus prohibited-token scanning.
+- **9 Core, IR, and checker files** (`Lang`, `Plain`, `Tx/Tree`, `Machine`, `Core`, `DynamicReturnDef`, `IR`, `Proof/WordBounds`, `Check`): exact SHA-256 plus prohibited-token scanning.
 - **20 Surface and ABI library files** (`Prelude`, `Precompiles`, `SolidityABI`, and `Surface/{Pure, Types, Checked, Do, For, PreludeSpec, PreludeABI, SurfaceAbi, Cursor, StdDo, Dispatch, Forward, Packed, Buffer, Table, Helpers, ByteSwap}`): exact SHA-256 (these modules legitimately define library macros and elaborators).
 
 The security test suite walks the transitive import closure of `Tarn.Prelude` and
@@ -47,7 +47,7 @@ The pinned Surface library macros are audited once per pinned Tarn version. Revi
 project source, imports, and `tarn inspect` ABI table on every contract change.
 
 **Migration from v0.1.0-beta.1:** The unreadable explicit statement dump (`.statement.txt`)
-and `--statement-sha256` flag have been removed in favor of the 27 library pins, the
+and `--statement-sha256` flag have been removed in favor of the 29 library pins, the
 `tarn inspect` ABI routing table, and the proved `Verified.encodedCall` theorem. Remove
 `statement_sha256` from `Tarn.toml` and `--statement-sha256` from audit scripts.
 
@@ -112,7 +112,7 @@ requires both stock `leanchecker --fresh` and `leap-kernel` to accept the proof.
    through `leanchecker --fresh` (plus `leap-kernel` under `--checker both`).
 3. **Strict axiom check** confirming `Verified.bytecode` (and `Verified.encodedCall`
    when generated) depend on exactly `[propext, Quot.sound]`.
-4. **Library integrity and source checks** covering all 27 pins,
+4. **Library integrity and source checks** covering all 29 pins,
    rejecting reserved module roots (`Init`, `Std`, `Lean`, `Tarn`),
    and scanning for prohibited tokens (`sorry`, `axiom`, `#eval`, `term_elab`,
    `tactic`, `delab`, `formatter`, `parenthesizer`).
@@ -123,7 +123,7 @@ requires both stock `leanchecker --fresh` and `leap-kernel` to accept the proof.
 $ tarn audit deployed.hex
   Axioms [propext, Quot.sound] · 2 tamper checks passed · kernel replay passed
 Audit passed · CurveStableSwap · 2272 B identical to Verified.code
-  Verified.bytecode (cd : Tarn.Call) : Tarn.Runs cd code (Tarn.Outcome.of (contract.entry cd))
+  Verified.bytecode (cd : Tarn.Tx.TxCall) (own : Tarn.Tx.Own) : Tarn.EVM.Runs cd own code (Tarn.EVM.ended own (Tarn.Outcome.of (contract.entry cd.toCall)))
   Compiled kernel type checked · fresh replay of all modules
 ```
 

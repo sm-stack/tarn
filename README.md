@@ -27,7 +27,8 @@ Every build emits `Verified.bytecode` with axioms strictly `[propext, Quot.sound
 (zero `sorry`, zero `native_decide`, zero `solc` in the trust chain):
 
 ```lean
-∀ cd : Tarn.Call, Tarn.Runs cd Verified.code (Tarn.Outcome.of (add.entry cd))
+∀ (cd : Tarn.Tx.TxCall) (own : Tarn.Tx.Own),
+  Tarn.EVM.Runs cd own Verified.code (Tarn.EVM.ended own (Tarn.Outcome.of (add.entry cd.toCall)))
 ```
 
 ## Benchmarks
@@ -87,7 +88,7 @@ and on-chain `tarn audit deployed.hex`.
 
 - **Translation validation**: an untrusted Rust optimizer searches layouts and
   emits a witness; a sound checker in Lean (`formal/Tarn/Check.lean`) verifies
-  the chosen bytes inside Lean's kernel. `tarn audit` checks 27 SHA-256 pins including the
+  the chosen bytes inside Lean's kernel. `tarn audit` checks 29 SHA-256 pins including the
   [Surface library and macros](CLAUDE.md#trust-boundary) audited once per
   version, checks `[propext, Quot.sound]`, and replays with
   `leanchecker --fresh` (plus optional
@@ -110,7 +111,7 @@ and on-chain `tarn audit deployed.hex`.
   Glamsterdam, and Hegota EIP-8141 Frame transactions are on the
   [roadmap](https://sm-stack.github.io/tarn/reference/limits#roadmap).
 - **Model boundaries**: `Verified.bytecode` proves gasless functional
-  equivalence under `Evm.lean`. Gas sufficiency, physical memory limits, the
+  equivalence under `Machine.lean`. Gas sufficiency, physical memory limits, the
   1,024-word stack limit, and EIP-150 63/64 `STATICCALL` gas forwarding sit
   outside the theorem (generated code reverts on status `0` by default;
   `Precompiles.tryWord` explicitly opts into local fallback). See

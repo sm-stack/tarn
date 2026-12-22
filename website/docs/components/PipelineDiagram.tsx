@@ -128,11 +128,11 @@ const stages: Stage[] = [
     title: 'Core Semantic TCB',
     node: 'Lean kernel',
     trustLabel: 'Pinned checker',
-    count: '4 files + checker',
+    count: '5 files + checker',
     parts: [
       <>
-        <code>Evm</code> · <code>Lang</code> · <code>Plain</code> · <code>Core</code> ·{' '}
-        <code>Check</code>
+        <code>Machine</code> · <code>Tx/Tree</code> · <code>Lang</code> · <code>Plain</code> ·{' '}
+        <code>Core</code> · <code>Check</code>
       </>,
       <>Lean 4.36 kernel</>,
       <code key="c">[propext, Quot.sound]</code>,
@@ -213,7 +213,7 @@ export function PipelineDiagram() {
         </div>
       </div>
       <figcaption className={styles.result}>
-        <code>∀ cd, Tarn.Runs cd Verified.code (Tarn.Outcome.of (entry cd))</code>
+        <code>∀ cd own, Tarn.EVM.Runs cd own Verified.code (Tarn.EVM.ended own (Tarn.Outcome.of (entry cd.toCall)))</code>
         <span>
           Axioms <code>[propext, Quot.sound]</code>
         </span>

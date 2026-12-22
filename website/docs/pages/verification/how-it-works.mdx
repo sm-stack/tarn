@@ -66,9 +66,12 @@ invariant over loop state that covers zero iterations and early exits.
 `.tarn/Statements.lean` combines the checked segments into one theorem:
 
 ```lean
-theorem bytecode (cd : Tarn.Call) :
-    Tarn.Runs cd code (Tarn.Outcome.of (add.entry cd))
+theorem bytecode (cd : Tarn.Tx.TxCall) (own : Tarn.Tx.Own) :
+    Tarn.EVM.Runs cd own code (Tarn.EVM.ended own (Tarn.Outcome.of (add.entry cd.toCall)))
 ```
+
+`cd` is the call and `own` the state of the account that runs. `ended` says that
+the run returns or reverts as the Lean entry does and leaves that state as it was.
 
 `tarn verify` confirms that `Verified.bytecode` uses exactly
 `[propext, Quot.sound]` and rejects two tampered runtimes.
@@ -77,7 +80,7 @@ theorem bytecode (cd : Tarn.Call) :
 
 - **Specification review**: check the generated ABI wrapper with `tarn inspect`
   and prove source properties with [`Tarn.Spec`](/verification/tarn-spec).
-- **Gasless model**: `Evm.lean` omits gas accounting, physical memory limits,
+- **Gasless model**: `Machine.lean` omits gas accounting, physical memory limits,
   and the 1,024-word EVM stack cap.
 - **Chain oracles**: hashes and precompiles are modeled as abstract chain
   parameters and tested empirically against revm and Forge.

@@ -36,5 +36,5 @@ export LEAN_NUM_THREADS=2 CHECK_JOBS=2 CARGO_BUILD_JOBS=2 RAYON_NUM_THREADS=2
 ## Non-Negotiable Safety Rules
 
 - Never add `sorry`, `axiom`, `native_decide`, or `Classical.choice` to `formal/Tarn/` compilation proofs (`Verified.bytecode` must stay on `[propext, Quot.sound]`).
-- Treat `formal/Tarn/{Lang,Plain,Evm,Core,Check}.lean` as the pinned TCB/checker boundary: `build.rs` and `tarn audit` pin their SHA-256 digests.
+- Treat `formal/Tarn/{Lang,Plain,Tx/Tree,Machine,Core,Check}.lean` as the pinned TCB/checker boundary: `build.rs` and `tarn audit` pin their SHA-256 digests.
 - Keep `website/` completely isolated from `make check` (no Node/Bun dependency in compiler builds).

@@ -120,7 +120,7 @@ A word-returning kernel uses `denote`. A kernel with requirements uses
 A source returning `May` can expose its answer through `Outcome.of`.
 Read the generated response for variable-length results.
 
-`Returns` and `Runs` describe a modeled execution. Fuel witnesses allow
+`EVM.Runs` describes a modeled execution. Fuel witnesses allow
 reasoning about termination without assigning a gas price.
 The theorem leaves gas, physical memory, precompile implementations and
 the intended application policy to separate review.

@@ -175,7 +175,7 @@ a different runtime changes the proof part count, match the wrapper's
 
 ### What the bridge proves
 
-[Functional.lean](bridge/Functional.lean) connects the generated `Verified.bytecode`
+[Functional.lean](bridge/Functional.lean) connects the generated `Verified.stock`
 to upstream's executable verifier. In Tarn's EVM semantics, every successful
 return of one implies both the ABI checks and acceptance by upstream.
 

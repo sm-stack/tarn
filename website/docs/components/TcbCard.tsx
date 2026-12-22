@@ -5,12 +5,12 @@ export function TcbCard() {
   return (
     <section className={styles.root} data-tarn aria-label="Trusted computing base">
       <p>
-        Zero compiler, optimizer, or checker code sits in the TCB. At Level 1, four core semantic
-        files (1,000 lines) define EVM execution and pure primitives, alongside 148-line{' '}
+        Zero compiler, optimizer, or checker code sits in the TCB. At Level 1, five core semantic
+        files (1,160 lines) define EVM execution and pure primitives, alongside 148-line{' '}
         <code>SolidityABI.lean</code> for canonical calls and optional 49-line{' '}
         <code>DynamicReturnDef.lean</code>. Attach a <code>Tarn.Spec</code> (Level 2) to drop the
         frontend library and <code>Main.lean</code>, or compose with EthLib (Level 3) to drop{' '}
-        <code>Evm.lean</code> too.
+        <code>Machine.lean</code> too.
       </p>
       <table aria-label="Core semantic TCB files">
         <thead>

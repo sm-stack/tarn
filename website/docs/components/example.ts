@@ -1,9 +1,10 @@
 import { examples } from './data/transcripts.ts'
 
 // The proposition in the quickstart, typeset to fit beside the starter.
-export const proposition = `∀ cd : Tarn.Call,
-  Tarn.Runs cd Verified.code
-    (Tarn.Outcome.of (add.entry cd))`
+export const proposition = `∀ (cd : Tarn.Tx.TxCall) (own : Tarn.Tx.Own),
+  Tarn.EVM.Runs cd own Verified.code
+    (Tarn.EVM.ended own
+      (Tarn.Outcome.of (add.entry cd.toCall)))`
 
 export const transcripts = examples.map((example) => ({
   ...example,

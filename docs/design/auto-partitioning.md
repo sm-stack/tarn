@@ -118,9 +118,12 @@ argument of `tarn audit` supplies Main. The satellites come from local files.
 
 ## Proof boundary
 
-The model uses a default-empty `Chain.codeAt` in
+The checker's model uses a default-empty `Chain.codeAt` in
 [Lang](../../formal/Tarn/Lang.lean) and a nested `STATICCALL` step in
-[Evm](../../formal/Tarn/Evm.lean). The existing Osaka precompile lookup
+[Evm](../../formal/Tarn/Evm.lean). The final theorem is on
+[Machine](../../formal/Tarn/Machine.lean), where empty code is unknown code.
+There `copiesKnown` proves for each code of the bundle that an EXTCODECOPY in
+reach names a pinned account. The existing Osaka precompile lookup
 takes priority, including addresses 11 through 17 and 256. Empty code still
 fails outside the precompile cases. The nested call has zero value, fresh
 stack and memory, bounded input bytes and the same chain. Both recursive
@@ -139,7 +142,8 @@ partition choices, reported hashes and generated proof text are untrusted.
 
 Each satellite imports the endpoints that follow it in the manifest.
 An intermediate endpoint takes `[Pins cd.chain]` for their runtime bytes.
-The final satellite needs no further pins and has this statement.
+The final satellite needs no further pins and has this statement, on the
+checker's machine.
 
 ```lean
 theorem runs (cd : Call) : Runs cd code (Outcome.of (entry cd))
@@ -165,10 +169,10 @@ original source. For a two-satellite ABI entry the public statement is
 equivalent to the following, with concrete addresses in the generated file.
 
 ```lean
-∀ cd : Tarn.Call,
+∀ (cd : Tarn.Tx.TxCall) (own : Tarn.Tx.Own),
   cd.chain.codeAt addr0 = ArtifactSat0.code →
   cd.chain.codeAt addr1 = ArtifactSat1.code →
-  Tarn.Runs cd Verified.code (Tarn.Outcome.of (add.entry cd))
+  Tarn.EVM.Runs cd own Verified.code (Tarn.EVM.ended own (Tarn.Outcome.of (add.entry cd.toCall)))
 ```
 
 These are exact code equalities. The proof assumes neither hash injectivity

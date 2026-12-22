@@ -84,20 +84,20 @@ Compose your source-level proof with `Verified.bytecode` (via the three one-line
 
   ```lean
   -- h : Succeeds P contract.entry Q
-  -- h.runs Verified.bytecode cd hp :
-  --   ∃ res, Tarn.Returns cd Verified.code res ∧ Q res cd
+  -- h.runs Verified.bytecode cd own hp :
+  --   ∃ res, Tarn.EVM.Runs cd own Verified.code (.pure res own) ∧ Q res cd.toCall
 
   -- h : OnSuccess P contract.entry Q
-  -- h.returns Verified.bytecode cd hp res run : Q res cd
+  -- h.returns Verified.bytecode cd own hp res t run : Q res cd.toCall
 
   -- h : RevertsWhen P contract.entry E
-  -- h.runs Verified.bytecode cd hp :
-  --   ∃ e, Tarn.Runs cd Verified.code (.reverts e) ∧ E e
+  -- h.runs Verified.bytecode cd own hp :
+  --   ∃ e, Tarn.EVM.Runs cd own Verified.code (.reverts e) ∧ E e
   ```
 
 - **Option B: Compose with auto-generated `Verified.encodedCall`** (zero ABI glue for `@[external]` contracts):
 
-  `Verified.encodedCall` gives `Tarn.Runs (m.input chain vs) Verified.code (ReturnEncoding.apply ... (m.handler ... (decodeArgs m.params vs)) .words)` for any method `m ∈ contract.entry.methods` and `ok : Canonical m vs` (for concrete values, `by decide +kernel` proves `Canonical`). Rewrite the handler result using your `safeAdd_succeeds` / `safeAdd_reverts` proof, and the final theorem states directly:
+  `Verified.encodedCall` gives, for every `cd` with `cd.toCall = m.input cd.chain vs`, `Tarn.EVM.Runs cd own Verified.code (Tarn.EVM.ended own (ReturnEncoding.apply ... (m.handler ... (decodeArgs m.params vs)) .words))` for any method `m ∈ contract.entry.methods` and `ok : Canonical m vs` (for concrete values, `by decide +kernel` proves `Canonical`). Rewrite the handler result using your `safeAdd_succeeds` / `safeAdd_reverts` proof, and the final theorem states directly:
 
   > For any canonical `SolidityABI.encodeCall` of `safeAdd(a, b)` with `a + b < 2^256`, executing `Verified.code` returns `[a + b]`.
 
@@ -173,13 +173,13 @@ For standard `@[external]` contracts, Tarn compiles the entrypoint to a fixed in
 
 1. **`layoutsOK contract.entry.methods = true` (`decide +kernel`)**: verifies every parameter has a matching `SolidityABI.codec` (same `dynamic` flag, byte width equal to `32 * headWords`, positive width). Any layout mismatch fails verification instead of making `Canonical` vacuous.
 2. **Selector uniqueness (`Nodup`, `decide +kernel`)**: proves all method selectors in the dispatch table are distinct.
-3. **`Verified.encodedCall` (`[propext, Quot.sound]`)**: specializes `Tarn.ABI.runs_encodeCall` (proved once by structural induction on `List AbiParam` in [`Proof/AbiDispatch.lean`](https://github.com/sm-stack/tarn/blob/main/formal/Tarn/Proof/AbiDispatch.lean)) to `Verified.code`. Covers both returns and reverts on canonical zero-value `SolidityABI.encodeCall` calls.
+3. **`Verified.encodedCall` (`[propext, Quot.sound]`)**: specializes `Tarn.ABI.dispatch_encodeCall` (proved once by structural induction on `List AbiParam` in [`Proof/AbiDispatch.lean`](https://github.com/sm-stack/tarn/blob/main/formal/Tarn/Proof/AbiDispatch.lean)) to `Verified.code`. Covers both returns and reverts on canonical zero-value `SolidityABI.encodeCall` calls.
 
 For arbitrary (possibly non-canonical) successful calls, `Tarn.ABI.dispatch_sound` recovers the selected method, selector equality, `callValue cd = 0`, the minimum head byte length (`4 + 32 * width <= dataSize cd`), decoded argument reads, and the handler result. Note that `dispatch_sound` allows non-canonical offsets and trailing bytes unless your contract or spec checks strict `SolidityABI.decodeCall` separately.
 
 ## Going to Level 3: EthLib + shared `SolidityABI`
 
-Level 2 removes the frontend and `Main.lean` from the TCB, leaving `Evm.lean`. To remove `Evm.lean`, `Lang.lean`, and `Verified.*` too, compose your Level 2 theorem with [`bridges/ethlib/Bridge/ABI.lean`](https://github.com/sm-stack/tarn/blob/main/bridges/ethlib/Bridge/ABI.lean) (`Osaka.callFree_dispatch_agrees` for `@[external]` tables, or `Osaka.callFree_abi_agrees` / `callFree_returns_abi` for custom entry points) and the shared 148-line [`formal/Tarn/SolidityABI.lean`](https://github.com/sm-stack/tarn/blob/main/formal/Tarn/SolidityABI.lean).
+Level 2 removes the frontend and `Main.lean` from the TCB, leaving `Machine.lean`. To remove `Machine.lean`, `Lang.lean`, and `Verified.*` too, compose your source-level proof and `Verified.stock` (the same result over a bare `Tarn.Call`) with [`bridges/ethlib/Bridge/ABI.lean`](https://github.com/sm-stack/tarn/blob/main/bridges/ethlib/Bridge/ABI.lean) (`Osaka.callFree_dispatch_agrees` for `@[external]` tables, or `Osaka.callFree_abi_agrees` / `callFree_returns_abi` for custom entry points) and the shared 148-line [`formal/Tarn/SolidityABI.lean`](https://github.com/sm-stack/tarn/blob/main/formal/Tarn/SolidityABI.lean).
 
 Both post-quantum hash-based verifiers in this repository are proved end-to-end at Level 3 with a build-time `run_meta` guard confirming **0 `Tarn.*` or `Verified.*` constants** in the final statement closure:
 
