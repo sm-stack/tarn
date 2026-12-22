@@ -2,22 +2,37 @@
    as a tree of what the frame asks of its environment (`Run`).
 
    Trusted once theorems are stated with it. Today it is a probe: no
-   artifact uses it, and Test/MachineProbe proves that it agrees with
-   Evm.lean and Tx/Machine.lean. It uses the words of Lang and Plain and
-   the trees of Tree, and no definition of the other two machines.
+   artifact uses it. Proof/Machine and Test/MachineProbe prove that it agrees
+   with Evm.lean and Tx/Machine.lean. It uses the words of Lang and Plain
+   and the trees of Tree, and no definition of the other two machines.
 
    Where the model does not follow the EVM it is stuck, and a stuck run
    gives no evidence, not even of a halt:
    - an opcode without a rule: CODESIZE, PC, MSIZE, INVALID and SLOTNUM;
    - a PUSH cut off by the end of the code, and a step past the last byte;
-   - a stack too short, a jump to no JUMPDEST, and an address of 2^160 or
-     more where a call takes one.
-   Gas and the limit of 1024 stack items are absent: `Runs` says what the
-   code does when it has gas to finish.
+   - a stack too short, and a jump to no JUMPDEST;
+   - an address of 2^160 or more in STATICCALL, CALL, CALLCODE and
+     DELEGATECALL. The EVM cuts it to 160 bits, and so do BALANCE,
+     EXTCODESIZE, EXTCODECOPY, EXTCODEHASH and SELFDESTRUCT here, which
+     only name an account. A call's operand picks the code that runs and
+     stands in the question as it is, so code has to cut it before.
 
-   Every stack item is meant below 2^256, as each rule leaves it. Memory is
-   a byte at each offset, 0 where nothing was written. The hash and the
-   precompiles are the chain's (`Chain`), functions nothing is assumed of. -/
+   `codeAt a = []` means that the chain does not know the code of `a`. It
+   says nothing of that account, and not that it has none.
+
+   `Runs` says what the code does when it has the means to finish:
+   - gas is absent. A closed call, which passes `W - 1`, is answered as if
+     its callee had enough to finish, though the EVM passes on 63/64 of
+     what is left. A callee that runs out is outside the model;
+   - the limit of 1024 on the depth of calls is absent. The EVM fails a
+     call past it, and a closed call there is outside the model. An open
+     call may be answered as failed, so nothing is missing there;
+   - the limit of 1024 stack items is absent.
+
+   Every stack item is meant below 2^256, as each rule leaves it (`step_words`
+   in Proof/Machine). Memory is a byte at each offset, 0 where nothing was
+   written. The hash and the precompiles are the chain's (`Chain`),
+   functions nothing is assumed of. -/
 import Tarn.Lang
 import Tarn.Plain
 import Tarn.Tx.Tree
@@ -247,7 +262,10 @@ def execute (cd : TxCall) (code : List Nat) (m : State) (pc : Nat) (i : Instr) :
   let replied stack off len : Reply → State
     | .failed d => back stack off len s (false, d)
     | .ok d st added => back stack off len (s.afterCall st added) (true, d)
-  -- After a creation: the address, or zero and what the initcode reverted with.
+  -- After a creation: the address, or zero and what the initcode reverted
+  -- with. One that never ran its initcode, for want of balance, of depth or
+  -- of a nonce, or at an address in use, failed with no data. The nonce of
+  -- the account is not part of its `Store`.
   let created stack : Created → State
     | .failed d => ⟨pc, 0 :: stack, mem, s, d⟩
     | .ok a st added => ⟨pc, a % 2^160 :: stack, mem, s.afterCall st added, []⟩
