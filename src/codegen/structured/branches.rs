@@ -108,21 +108,21 @@ impl<'a> Emitter<'a> {
             if !matches!(self.low.ops[id], LOp::Ite(..)) {
                 self.held_here(id, &at)?;
                 pending.extend(self.ops[id].iter().cloned());
-                use crate::graph::Effect::{Check, Head, Panic};
+                use crate::graph::Effect::{Check, Head, Panic, Refuse};
                 if let LOp::Effect(Head, ..) = self.low.ops[id] {
                     at = self.run_with(&std::mem::take(&mut pending), at, need, false, false)?;
                     at = self.head(id, at, need)?;
                     continue;
                 }
-                if let LOp::Effect(op @ (Check | Panic), ..) = self.low.ops[id] {
+                if let LOp::Effect(op @ (Check | Panic | Refuse(_)), ..) = self.low.ops[id] {
                     at = self.run_with(&std::mem::take(&mut pending), at, need, false, region == 0)?;
                     let mut data = Vec::new();
-                    if op == Panic {
+                    if matches!(op, Panic | Refuse(true)) {
                         data.extend([0x4e, 0x48, 0x7b, 0x71]);
                         data.resize(36, 0);
                         data[35] = 0x11;
                     }
-                    at = self.guard_exit(id, &data, None, at, need, false)?;
+                    at = if matches!(op, Refuse(_)) { self.refuse(id, &data, at) } else { self.guard_exit(id, &data, None, at, need, false)? };
                 }
                 at = self.due(region, Some(place), &mut pending, at, need)?;
                 continue;
@@ -474,6 +474,7 @@ impl<'a> Emitter<'a> {
                 start.path.push((c, true));
             }
             self.side(taken, start, &mut need_taken, Vec::new(), ends(self, true), join, !apart && falls)?;
+            if self.direct_returns { self.share_revert(to_taken); }
             let mut steps_taken = self.trace.pop().expect("the side's steps");
             // What each side costs at most, to where the sides meet: a call
             // that goes the cheaper way costs that much less than the model's.
@@ -551,7 +552,7 @@ impl<'a> Emitter<'a> {
     /// to each is `by` more.
     pub(super) fn dearer(&mut self, marks: std::ops::Range<usize>, apart: std::ops::Range<usize>, by: u32, steps: &mut [Step]) {
         let add = |mark: &mut (usize, Mark)| {
-            if let Mark::Revert(upto, _) | Mark::Fail(upto) = &mut mark.1 {
+            if let Mark::Revert(upto, _) | Mark::Fail(upto, _) = &mut mark.1 {
                 *upto += by as i64;
             }
         };

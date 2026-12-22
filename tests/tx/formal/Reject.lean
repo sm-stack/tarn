@@ -69,10 +69,13 @@ private def panicIndex := (code.zip code.tail).idxOf (0x60,0x11) + 1
 theorem rejectPanic :
     code[panicIndex]? = some 0x11 ∧ lower (code.set panicIndex 0x12) = false := by decide +kernel
 
+/-- The code ends with the empty revert and the Panic that all checks share. -/
+private def stubs := code.length - 27
+
 -- Exercise a standalone revert at the empty-payload exit as well.
 theorem standaloneRevert :
-    check dispatch.read.nodes witness cuts code (.revert (.words [])) (cut 27 []) none = true ∧
-    check dispatch.read.nodes witness cuts code (.revert (.words [0])) (cut 27 []) none = false :=
+    check dispatch.read.nodes witness cuts code (.revert (.words [])) (cut stubs []) none = true ∧
+    check dispatch.read.nodes witness cuts code (.revert (.words [0])) (cut stubs []) none = false :=
   by decide +kernel
 
 private def route (as : List Arm) :=
@@ -86,10 +89,11 @@ theorem rejectWrongStack :
     route [(transferArm.1, {transferArm.2 with tags := [.lit 1]}), balanceOfArm] = false :=
   by decide +kernel
 
+-- The last RETURN of a word stands before the stubs.
 private def short : Layout := {cuts with
-  spans := cuts.spans.put code.length (code.length - 8) ⟨4,[]⟩}
+  spans := cuts.spans.put code.length (stubs - 8) ⟨4,[]⟩}
 
 theorem rejectShortSuffix : lower code short = false := by decide +kernel
-theorem rejectSuffixWrite : lower (code.set (code.length-1) 0x55) = false := by decide +kernel
+theorem rejectSuffixWrite : lower (code.set (stubs-1) 0x55) = false := by decide +kernel
 
 end Verified

@@ -395,6 +395,77 @@ fn ordered_guard_cannot_cross_a_write() {
     }
 }
 
+/// `x + 7` and then `y + 7` stored, where a carry is Panic(0x11).
+const CARRIES: &str = "W 0\nW 32\nU 7\nwadd 0 2\nS 3 0\nZ 4\neffect Panic - 5\n\
+    effect SStore 6 2 3\nwadd 1 2\nS 8 1\nZ 9\neffect Panic 7 10\neffect SStore 11 0 8\n";
+
+#[test]
+fn checks_that_fail_alike_jump_to_one_stub() {
+    // Arrange
+    let (_, _, built) = laid(&format!("{CARRIES}effect Return 12 0\nO 13\n"));
+    let code = built.linked();
+    let max = U256::MAX;
+    let mut panic = vec![0; 36];
+    panic[..4].copy_from_slice(&[0x4e, 0x48, 0x7b, 0x71]);
+    panic[35] = 0x11;
+
+    // The Panic is in the code once, and no test is negated.
+    assert_eq!(code.windows(5).filter(|w| *w == [0x63, 0x4e, 0x48, 0x7b, 0x71]).count(), 1);
+    assert!(!code.contains(&0x15));
+    for (x, y, holds) in [(U256::from(1), U256::from(2), true), (max, U256::ZERO, false), (U256::ZERO, max, false)] {
+        // Act
+        let input = [x, y].map(|w| w.to_be_bytes::<32>()).concat();
+        let mut world = evmrun::World::new(&code);
+        let (out, trace) = world.transact(Default::default(), U256::ZERO, &input);
+
+        // Assert
+        assert_eq!(out.is_success(), holds);
+        assert_eq!(out.output().unwrap().as_ref(), if holds { &input[..32] } else { &panic[..] });
+        assert_eq!(world.storage(evmrun::TARGET).len(), if holds { 2 } else { 0 });
+        // Only the path that fails pays for a JUMPDEST.
+        assert_eq!(trace.ops.get("JUMPDEST").map_or(0, |n| n.1), !holds as u64);
+    }
+}
+
+#[test]
+fn a_test_that_something_else_reads_keeps_its_iszero() {
+    // Arrange: the negated carry is returned as well.
+    let (_, _, built) = laid(&format!("{CARRIES}effect Return 12 5\nO 13\n"));
+
+    // Act
+    let input = [U256::from(1), U256::MAX].map(|w| w.to_be_bytes::<32>()).concat();
+    let (out, _) = evmrun::World::new(&built.linked()).transact(Default::default(), U256::ZERO, &input);
+    let ok = [U256::from(1), U256::from(2)].map(|w| w.to_be_bytes::<32>()).concat();
+    let (done, _) = evmrun::World::new(&built.linked()).transact(Default::default(), U256::ZERO, &ok);
+
+    // Assert
+    assert_eq!(built.linked().iter().filter(|&&op| op == 0x15).count(), 1);
+    assert!(!out.is_success());
+    assert_eq!(done.output().unwrap().as_ref(), U256::from(1).to_be_bytes::<32>());
+}
+
+#[test]
+fn arms_that_revert_alike_are_one_whatever_lies_under_them() {
+    // Arrange: `error(5)` where the first word is 5 or more, or the second.
+    // More words wait on the stack at the first test than at the second.
+    let (_, _, built) = laid("W 0\nW 32\nU 5\nS 0 2\nZ 3\nZ 4\nS 1 2\nZ 6\nZ 7\nU 0a0b0c0d\n\
+        effect Revert - 9 2\neffect Return - 0 1\neffect Select - 8 11 10\neffect Select - 5 12 10\nO 13\n");
+    let code = built.linked();
+
+    // Assert: the selector is pushed once.
+    assert_eq!(code.windows(5).filter(|w| *w == [0x63, 0x0a, 0x0b, 0x0c, 0x0d]).count(), 1);
+    for (x, y) in [(4u64, 4u64), (5, 4), (4, 5), (9, 9)] {
+        // Act
+        let input = [x, y].map(|w| U256::from(w).to_be_bytes::<32>()).concat();
+        let (out, _) = evmrun::World::new(&code).transact(Default::default(), U256::ZERO, &input);
+
+        // Assert
+        let data = [&[0x0a, 0x0b, 0x0c, 0x0d][..], &U256::from(5).to_be_bytes::<32>()].concat();
+        assert_eq!(out.is_success(), x < 5 && y < 5);
+        assert_eq!(out.output().unwrap().as_ref(), if out.is_success() { &input[..] } else { &data[..] });
+    }
+}
+
 #[test]
 fn a_constructor_reads_its_arguments_and_returns_the_image() {
     // Arrange: 35 bytes of image, so that neither suffix is aligned.
@@ -1084,7 +1155,7 @@ fn leaving_preserves_both_spill_maps_for_the_continuing_arm() {
         low: &low, opt: &opt, body_opt: opt, functions: &BTreeMap::new(), inner: &[], numbers: &[],
         memory: 0, nested: vec![], keeps_p: false, sites: vec![], rets: vec![], calls: vec![],
         orient_turns: false, in_body: false, turn: true, focused: false, arrays: false, compact: false, ordered: false, direct_returns: false,
-        failure: None, minus: None, delayed: HashMap::new(), position: (0..4).collect(), inverse: &HashMap::new(),
+        failure: None, stubs: Vec::new(), reverts: Vec::new(), minus: None, delayed: HashMap::new(), position: (0..4).collect(), inverse: &HashMap::new(),
         shifts: HashMap::new(), p: 7, ops: vec![vec![]; 4], tables: vec![], shapes: vec![],
         turns: vec![], data: vec![], refs: vec![], region: vec![0; 4], arms: HashMap::from([(3, (1, 2))]),
         pins: HashSet::new(), offsets: HashMap::new(), pairs: HashMap::new(), paths: vec![],

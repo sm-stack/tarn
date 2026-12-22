@@ -41,7 +41,7 @@ private def word (i : Nat) := 0x61 :: Tarn.bytesOf 2 (code.length + 32*i)
 
 theorem rejectOtherToken : refused swapArm (word 0) (word 1) = true := by decide +kernel
 theorem rejectPastWords : refused swapArm (word 1) (word 3) = true := by decide +kernel
-theorem rejectOrigin : refused collectArm [0x5b,0x33,0x60,0x20] [0x5b,0x32,0x60,0x20] = true := by decide +kernel
+theorem rejectOrigin : refused collectArm [0x33,0x60,0x20] [0x32,0x60,0x20] = true := by decide +kernel
 /-- The fees are asked for with another method. -/
 theorem rejectSelector : refused swapPaidArm [0xa9,0x05,0x9c,0xbb] [0xa9,0x05,0x9c,0xba] = true := by decide +kernel
 /-- A token that failed is taken to have paid. -/

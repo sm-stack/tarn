@@ -351,7 +351,8 @@ def discover (a : Entry) (w : Witness) (code : List Nat) (image : Nat) :
 def render (name : String) (code : List Nat) (hex : String) (w : Witness)
     (d : Discovery) (back := 0) (image := 0) : String :=
   let joins := Gen.list (d.joins.map fun (pc,j) => s!"({pc},cut {j.pc} {Gen.list (j.tags.map Gen.tag)})")
-  let spans := Gen.list (d.spans.map fun (pc,b) => s!"({pc},⟨{b.steps},{b.witness}⟩)")
+  -- Tests that fail alike lead to one stub, whose span is one.
+  let spans := Gen.list (d.spans.map fun (pc,b) => s!"({pc},⟨{b.steps},{b.witness}⟩)").eraseDups
   let runtime := if hex.isEmpty then "" else s!"@[irreducible] def code : List Nat := Tarn.bytesOf {code.length} 0x{hex}\n"
   s!"namespace {name}\nset_option maxRecDepth 65536\n{runtime}def states : List Tarn.Kernel.CState := {Gen.list (d.methods.map Gen.state)}\n" ++
     s!"def witness : Witness := ⟨{Gen.list (w.low.map Gen.node)},{w.ids},\n  {Gen.list (w.mid.map Gen.node)},{w.rewrite},\n  {Gen.list (w.facts.map Gen.entry)},{w.links}⟩\n" ++

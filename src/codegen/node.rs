@@ -355,7 +355,7 @@ impl<'a> Builder<'a> {
                         op.tail = RECOVER.to_vec();
                         op.relocate(RelocKind::Recover, 0, RECOVER.len());
                     }
-                    Finish | Carry | Check | Panic => {
+                    Finish | Carry | Check | Panic | Refuse(_) => {
                         self.emit(ops, &args, false, false, matches!(op, Finish | Carry).then_some(id as u32), 0, 0, None);
                         ops.last_mut().unwrap().tail.clear();
                     }

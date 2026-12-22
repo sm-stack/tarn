@@ -310,7 +310,7 @@ impl<'a> Emitter<'a> {
             let shift = at.cost as i64 + loaded + 11 - cost as i64;
             let moved = self.marks[marks..].iter_mut().chain(self.apart[apart..].iter_mut().flat_map(|apart| apart.marks.iter_mut()));
             for mark in moved {
-                if let Mark::Revert(upto, _) | Mark::Fail(upto) = &mut mark.1 {
+                if let Mark::Revert(upto, _) | Mark::Fail(upto, _) = &mut mark.1 {
                     *upto += shift;
                 }
             }

@@ -142,8 +142,16 @@ pub const TX: &[(&str, &str)] = &[
         "88366f6e685f9d8dd0df610af812455c248a52f1f7e4674f738b778046dc4522",
     ),
     (
+        "Tx/Answers",
+        "3347bf42d484ae8fd337f6dcd6a280c64a82077148a704ba2f92ece2ba244428",
+    ),
+    (
         "Tx/Schema",
         "0b395372a7e1f24eda4d7a1e675be15cc4918a92875df30c8dc1ef56c2c82cec",
+    ),
+    (
+        "Proof/WordBounds",
+        "3969b1d2cb3fb4d0bb9cda849452a60e68bc4d04e8d42c914e3bf4b29bd1a141",
     ),
     (
         "Tx/ImageDef",
@@ -163,7 +171,7 @@ pub const TX: &[(&str, &str)] = &[
     ),
     (
         "Tx/Graph",
-        "d27c0ab197556406a87fc9c2b9080218c57abb94ce0a2ae4877e065dc97455dc",
+        "b66793ac0bc9ec86a3bfb7d6cc308c3528235524fe869f0780bd48e3734d1d44",
     ),
     (
         "Tx/Boundary",
@@ -175,7 +183,7 @@ pub const TX: &[(&str, &str)] = &[
     ),
     (
         "Tx/Control",
-        "86f7d6592cf3aa1ceee95baa3a6a9a7f888a696b47d4c2110626e74a92c4fedf",
+        "664a70fdf4107a1d2bc97adaba219ee81c4d91cef0cc651414fc7d04349d244a",
     ),
     (
         "Tx/Counted",

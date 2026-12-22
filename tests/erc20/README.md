@@ -12,7 +12,7 @@ decrements it without emitting Approval. A maximum allowance never changes.
 
 **Deploy with the constructor.** `construct(owner, amount)` in Main sets the
 flag, mints the supply and emits Transfer in the creation transaction itself.
-Send `out/Creation.hex` followed by the two ABI words. It is a 140-byte
+Send `out/Creation.hex` followed by the two ABI words. It is a 134-byte
 prologue and the runtime. The constructor refuses value and an owner wider
 than 160 bits. Missing argument bytes read as zeros, where solc reverts.
 
@@ -192,11 +192,11 @@ run count on both compilers. Foundry uses solc 0.8.34 via IR for Osaka.
 
 | Runs | Tarn bytes | Solady bytes | Change from Step 2 (1,235 B) |
 | ---: | ---: | ---: | ---: |
-| 500 | 1,109 | 1,944 | −126 |
-| 2,000 | 1,155 | 2,184 | −80 |
+| 500 | 913 | 1,944 | −322 |
+| 2,000 | 959 | 2,184 | −276 |
 
 The default 2,000-run runtime is the EthLib witness. At Osaka's 200 gas/B,
-the smaller ten-entry runtimes save 25,200 and 16,000 gas respectively on
+the smaller ten-entry runtimes save 64,400 and 55,200 gas respectively on
 code deposit alone. Reprice deployment under Glamsterdam's applicable
 schedule before projecting these savings. The gasless proof covers neither
 deployment nor fees.

@@ -41,7 +41,7 @@ make lean                              # Checker and its soundness proof
 make rules                             # Tests, the library, then the check of each kernel under tests/
 make check-smoke                       # Prebuild Lean, run isolated project tests on four workers
 make check                             # Rules, examples and ABI proofs in one queue, separate from check-smoke
-make check-tx                          # The stateful projects alone, for a change to formal/Tarn/Tx
+make check-tx                          # The stateful projects alone and their gas against docs/design/tx-gas.md, for a change to formal/Tarn/Tx
 make -C tests/do check                 # Lean proofs, tamper rejection, EVM comparison and packaging
 make -C tests/do regen                 # Rebuild the proved artifact
 make -C tests/do proofs                # Rewrite only its Lean proof
@@ -264,7 +264,7 @@ and `tarn audit [runtime]`. The default runtime is `out/Witness.hex`.
    execution result. `Bridge.Vault` also has `Outer` and `Faithful`,
    and `Bridge.Deploy` has `Builds` for the frame of the child's constructor.
 
-Tx audit checks **76 pins** (27 stateless plus 49 additional). The
+Tx audit checks **78 pins** (27 stateless plus 51 additional). The
 additional pins include shared proof modules that introduce syntax or
 instances. The transitive `Tarn.Tx.Dispatch` guard has no proof-directory
 exception. Audit scans all project Lean sources under `formal/` outside

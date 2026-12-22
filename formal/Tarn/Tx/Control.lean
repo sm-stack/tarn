@@ -7,24 +7,38 @@ open Kernel
 -- exactly the same live stack, including any saved loop counter.
 def cut (pc : Nat) (ts : List Tag) : CState := ⟨pc,ts,[]⟩
 
-def fork (g : Nodes) (w : Witness) (code : List Nat) (s : CState) (i : Nat) :
-    Option (CState × CState) :=
+private local instance : Modulus P := ⟨by decide, by decide⟩
+
+/-- The two ways of a JUMPI whose condition is `ok` on top: where it jumps
+    to, and on. -/
+def jumps (code : List Nat) (s : CState) (ok : List Tag → Bool) : Option (CState × CState) :=
   match s.tags with
   | .lit d :: ts =>
-    if opcode code s.pc = some (.base .jumpi,s.pc+1) ∧ isDest code d = true ∧
-        operands g w ts [i] = true then
+    if opcode code s.pc = some (.base .jumpi,s.pc+1) ∧ isDest code d = true ∧ ok ts = true then
       some (cut d (drop 1 ts), cut (s.pc+1) (drop 1 ts))
     else none
   | _ => none
 
-/-- Each side is asked for only where the value leads to it. -/
-theorem fork_to {g w code cd} {ex : Extra} {s i a b k} {z : Kernel.Env → Prop} (v : Valid g w)
-    (h : fork g w code s i = some (a,b))
-    (ha : Resume w.low code cd ex a (fun e => z e ∧ value g cd e i ≠ 0) k)
-    (hb : Resume w.low code cd ex b (fun e => z e ∧ value g cd e i = 0) k) :
-    Resume w.low code cd ex s z k := by
+/-- Where node `i` is not zero, and where it is. A code can test `i`, or
+    what `i` is the ISZERO of. The two ways change places then. -/
+def fork (g : Nodes) (w : Witness) (code : List Nat) (s : CState) (i : Nat) :
+    Option (CState × CState) :=
+  match jumps code s fun ts => operands g w ts [i] with
+  | some ways => some ways
+  | none =>
+    match negatedTest (bare w.low) (w.atN i) with
+    | some r => (jumps code s fun ts => decide (i < g.length) && exactAll P (bare w.low) ts [r]).map Prod.swap
+    | none => none
+
+private theorem jumps_to {code cd} {ex : Extra} {s ok a b k low} {z : Kernel.Env → Prop} {n : Kernel.Env → Nat}
+    (h : jumps code s ok = some (a,b))
+    (top : ∀ ts st e, ok ts = true → Bounded e → Stack low cd e ts st →
+      ∃ rest, st = n e :: rest ∧ Stack low cd e (drop 1 ts) rest)
+    (ha : Resume low code cd ex a (fun e => z e ∧ n e ≠ 0) k)
+    (hb : Resume low code cd ex b (fun e => z e ∧ n e = 0) k) :
+    Resume low code cd ex s z k := by
   intro e own m hz he hm
-  simp only [fork,opcode_eq] at h
+  simp only [jumps,opcode_eq] at h
   split at h <;> try contradiction
   rename_i d ts tags
   split at h <;> try contradiction
@@ -38,13 +52,53 @@ theorem fork_to {g w code cd} {ex : Extra} {s i a b k} {z : Kernel.Env → Prop}
   rw [tags] at stack
   obtain ⟨x,xs,eq,hx,tail⟩ := rel_cons stack
   change x = d at hx
-  obtain ⟨r,rfl,hs⟩ := pop v args he tail
+  obtain ⟨r,rfl,hs⟩ := top ts xs e args he tail
   subst x
-  by_cases zero : value g cd e i = 0
+  by_cases zero : n e = 0
   · refine onward ?_ (hb e own ⟨s.pc+1,r,m.mem⟩ ⟨hz,zero⟩ he ⟨rfl,hs,memOk_nil' _⟩)
     simp [step,hm.1,dec,execute,baseStep,execI,eq,zero,liftStep,baseRet]
   · refine onward ?_ (ha e own ⟨d,r,m.mem⟩ ⟨hz,zero⟩ he ⟨rfl,hs,memOk_nil' _⟩)
     simp [step,hm.1,dec,execute,baseStep,execI,eq,zero,dest,liftStep,baseRet]
+
+/-- Each side is asked for only where the value leads to it. -/
+theorem fork_to {g w code cd} {ex : Extra} {s i a b k} {z : Kernel.Env → Prop} (v : Valid g w)
+    (h : fork g w code s i = some (a,b))
+    (ha : Resume w.low code cd ex a (fun e => z e ∧ value g cd e i ≠ 0) k)
+    (hb : Resume w.low code cd ex b (fun e => z e ∧ value g cd e i = 0) k) :
+    Resume w.low code cd ex s z k := by
+  unfold fork at h
+  split at h
+  · rename_i ways hj
+    cases h
+    exact jumps_to hj (fun ts st e ok he hs => pop v ok he hs) ha hb
+  split at h <;> try contradiction
+  rename_i r hr
+  obtain ⟨⟨u,t⟩,hj,eq⟩ := Option.map_eq_some_iff.mp h
+  cases eq
+  have lt : i < g.length := by
+    apply Decidable.byContradiction
+    intro no
+    unfold jumps at hj
+    split at hj <;> simp [no] at hj
+  have flips : ∀ e, Bounded e → (value g cd e i = 0 ↔ value w.low cd e r ≠ 0) := by
+    intro e he
+    rw [← v.refines cd e i he lt]
+    unfold negatedTest at hr
+    split at hr <;> try contradiction
+    rename_i hn
+    split at hr <;> try contradiction
+    rename_i below
+    cases hr
+    have den := Kernel.den_op P cd.toCall Kernel.noLoops e w.low (ctx_node v.low hn) (⟨below,trivial⟩ : allBelow _ [_])
+    simp only [List.map_cons,List.map_nil,Op.eval] at den
+    change value w.low cd e (w.atN i) = if value w.low cd e r = 0 then 1 else 0 at den
+    rw [den]
+    split <;> simp [*]
+  refine jumps_to (n := fun e => value w.low cd e r) hj (fun ts st e ok he hs => ?_) ?_ ?_
+  · obtain ⟨rest,eq,_,tail⟩ := exactAll_sound v.low _ _ _ (Bool.and_eq_true_iff.mp ok).2 hs
+    exact ⟨rest,eq,tail⟩
+  · exact fun e own m hz he hm => hb e own m ⟨hz.1,(flips e he).mpr hz.2⟩ he hm
+  · exact fun e own m hz he hm => ha e own m ⟨hz.1,fun h => (flips e he).mp h hz.2⟩ he hm
 
 theorem fork_ok {g w code cd ex s i a b yes no z} (v : Valid g w)
     (h : fork g w code s i = some (a,b))
